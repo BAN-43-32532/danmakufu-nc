@@ -54,6 +54,13 @@
       "cacheVariables": {
         "DNH_ENABLE_ANALYZER": "ON"
       }
+    },
+    {
+      "name": "ubsan",
+      "inherits": "debug",
+      "cacheVariables": {
+        "DNH_ENABLE_UBSAN": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -75,6 +82,11 @@
     {
       "name": "analyzer",
       "configurePreset": "analyzer",
+      "jobs": 6
+    },
+    {
+      "name": "ubsan",
+      "configurePreset": "ubsan",
       "jobs": 6
     }
   ]

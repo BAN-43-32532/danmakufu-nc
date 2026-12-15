@@ -18,7 +18,6 @@ DirectGraphicsConfig::DirectGraphicsConfig()
 	colorMode_ = COLOR_MODE_32BIT;
 	bUseTripleBuffer_ = true;
 	bUseWaitTimer_ = false;
-	bPseudoFullScreen_ = true;
 }
 DirectGraphicsConfig::~DirectGraphicsConfig()
 {
@@ -301,11 +300,20 @@ void DirectGraphics::BeginScene(bool bClear)
 	pDevice_->BeginScene();
 	camera_->UpdateDeviceWorldViewMatrix();
 }
-void DirectGraphics::EndScene()
+void DirectGraphics::EndScene(bool screenshot)
 {
 	pDevice_->EndScene();
 
-	HRESULT hr = pDevice_->Present(NULL, NULL, NULL, NULL);
+	if (screenshot) {
+		SYSTEMTIME stamp{};
+		GetLocalTime(&stamp);
+		auto name = StringUtility::Format(L"screenshot-%04d%02d%02d-%02d%02d%02d-%03d.bmp",
+			stamp.wYear, stamp.wMonth, stamp.wDay, stamp.wHour, stamp.wMinute, stamp.wSecond, stamp.wMilliseconds);
+		SaveBackSurfaceToFile(PathProperty::GetModuleDirectory() + name);
+	}
+	RECT dest = GetPresentationRect();
+	if (IsRectEmpty(&dest)) return;
+	HRESULT hr = pDevice_->Present(nullptr, &dest, nullptr, nullptr);
 	if (FAILED(hr)) {
 		_Restore();
 		_InitializeDeviceState();
@@ -594,53 +602,35 @@ int DirectGraphics::GetScreenHeight()
 {
 	return config_.GetScreenHeight();
 }
+// Keep the logical backbuffer and the client-space mouse transform in sync.
+RECT DirectGraphics::GetPresentationRect()
+{
+	RECT client{};
+	if (!hAttachedWindow_ || !GetClientRect(hAttachedWindow_, &client)) return {};
+	int w = config_.GetScreenWidth(), h = config_.GetScreenHeight();
+	double scale = min(double(client.right) / w, double(client.bottom) / h);
+	int width = int(w * scale + 0.5), height = int(h * scale + 0.5);
+	int x = (client.right - width) / 2, y = (client.bottom - height) / 2;
+	return {x, y, x + width, y + height};
+}
 double DirectGraphics::GetScreenWidthRatio()
 {
-	if (!hAttachedWindow_) return 1;
-	RECT rect;
-	::GetWindowRect(hAttachedWindow_, &rect);
-	double widthWindow = rect.right - rect.left;
-	double widthView = config_.GetScreenWidth();
-
-	DWORD style = ::GetWindowLong(hAttachedWindow_, GWL_STYLE);
-	if (modeScreen_ == SCREENMODE_WINDOW && (style & (WS_OVERLAPPEDWINDOW - WS_SIZEBOX)) > 0) {
-		widthWindow -= GetSystemMetrics(SM_CXEDGE) + 10 + GetSystemMetrics(SM_CXBORDER) + GetSystemMetrics(SM_CXDLGFRAME);
-	}
-
-	return widthWindow / widthView;
+	auto r = GetPresentationRect();
+	return hAttachedWindow_ ? double(r.right - r.left) / config_.GetScreenWidth() : 1;
 }
 double DirectGraphics::GetScreenHeightRatio()
 {
-	if (!hAttachedWindow_) return 1;
-	RECT rect;
-	::GetWindowRect(hAttachedWindow_, &rect);
-	double heightWindow = rect.bottom - rect.top;
-	double heightView = config_.GetScreenHeight();
-
-	DWORD style = ::GetWindowLong(hAttachedWindow_, GWL_STYLE);
-	if (modeScreen_ == SCREENMODE_WINDOW && (style & (WS_OVERLAPPEDWINDOW - WS_SIZEBOX)) > 0) {
-		heightWindow -= GetSystemMetrics(SM_CYEDGE) + 10 + GetSystemMetrics(SM_CYBORDER) + GetSystemMetrics(SM_CYDLGFRAME) + GetSystemMetrics(SM_CYCAPTION);
-	}
-
-	return heightWindow / heightView;
+	auto r = GetPresentationRect();
+	return hAttachedWindow_ ? double(r.bottom - r.top) / config_.GetScreenHeight() : 1;
 }
 POINT DirectGraphics::GetMousePosition()
 {
-	POINT res = { 0, 0 };
-	if (!hAttachedWindow_) return res;
-	GetCursorPos(&res);
-	ScreenToClient(hAttachedWindow_, &res);
-
-	double ratioWidth = GetScreenWidthRatio();
-	double ratioHeight = GetScreenHeightRatio();
-	if (ratioWidth != 0) {
-		res.x = (int)(res.x / ratioWidth);
-	}
-	if (ratioHeight != 0) {
-		res.y = (int)(res.y / ratioHeight);
-	}
-
-	return res;
+	auto r = GetPresentationRect();
+	POINT pos{};
+	if (IsRectEmpty(&r) || !GetCursorPos(&pos) || !ScreenToClient(hAttachedWindow_, &pos)) return {};
+	pos.x = int(double(pos.x - r.left) * config_.GetScreenWidth() / (r.right - r.left));
+	pos.y = int(double(pos.y - r.top) * config_.GetScreenHeight() / (r.bottom - r.top));
+	return pos;
 }
 void DirectGraphics::SaveBackSurfaceToFile(std::wstring path)
 {
@@ -658,311 +648,6 @@ bool DirectGraphics::IsPixelShaderSupported(int major, int minor)
 	pDevice_->GetDeviceCaps(&caps);
 	bool res = caps.PixelShaderVersion >= D3DPS_VERSION(major, minor);
 	return res;
-}
-
-/**********************************************************
-//DirectGraphicsPrimaryWindow
-**********************************************************/
-DirectGraphicsPrimaryWindow::DirectGraphicsPrimaryWindow()
-{
-}
-DirectGraphicsPrimaryWindow::~DirectGraphicsPrimaryWindow()
-{
-}
-void DirectGraphicsPrimaryWindow::_PauseDrawing()
-{
-	//	gstd::Application::GetBase()->SetActive(false);
-	// ウインドウのメニューバーを描画する
-	::DrawMenuBar(hWnd_);
-	// ウインドウのフレームを描画する
-	::RedrawWindow(hWnd_, NULL, NULL, RDW_FRAME);
-}
-void DirectGraphicsPrimaryWindow::_RestartDrawing()
-{
-	gstd::Application::GetBase()->SetActive(true);
-}
-bool DirectGraphicsPrimaryWindow::Initialize()
-{
-	this->Initialize(config_);
-	return true;
-}
-bool DirectGraphicsPrimaryWindow::Initialize(DirectGraphicsConfig& config)
-{
-	HINSTANCE hInst = ::GetModuleHandle(NULL);
-	{
-		std::wstring nameClass = L"DirectGraphicsPrimaryWindow";
-		WNDCLASSEX wcex;
-		ZeroMemory(&wcex, sizeof(wcex));
-		wcex.cbSize = sizeof(WNDCLASSEX);
-		// wcex.style=CS_HREDRAW|CS_VREDRAW;
-		wcex.lpfnWndProc = (WNDPROC)WindowBase::_StaticWindowProcedure;
-		wcex.hInstance = hInst;
-		wcex.hIcon = NULL;
-		wcex.hCursor = LoadCursor(NULL, IDC_ARROW);
-		wcex.hbrBackground = (HBRUSH)(COLOR_WINDOW + 5);
-		wcex.lpszMenuName = NULL;
-		wcex.lpszClassName = nameClass.c_str();
-		wcex.hIconSm = NULL;
-		::RegisterClassEx(&wcex);
-
-		int wWidth = config.GetScreenWidth();
-		int wHeight = config.GetScreenHeight();
-		int tw = ::GetSystemMetrics(SM_CXEDGE) + 10 + GetSystemMetrics(SM_CXBORDER) + GetSystemMetrics(SM_CXDLGFRAME);
-		int th = ::GetSystemMetrics(SM_CYEDGE) + 10 + GetSystemMetrics(SM_CYBORDER) + GetSystemMetrics(SM_CYDLGFRAME) + GetSystemMetrics(SM_CYCAPTION);
-		wWidth += tw;
-		wHeight += th;
-
-		hWnd_ = ::CreateWindow(wcex.lpszClassName,
-			L"",
-			WS_OVERLAPPEDWINDOW - WS_SIZEBOX,
-			0, 0, wWidth, wHeight, NULL, NULL, hInst, NULL);
-	}
-
-	HWND hWndGraphics = NULL;
-	if (config.IsPseudoFullScreen()) {
-		//擬似フルスクリーンの場合は、子ウィンドウにDirectGraphicsを配置する
-		std::wstring nameClass = L"DirectGraphicsPrimaryWindow.Child";
-		WNDCLASSEX wcex;
-		ZeroMemory(&wcex, sizeof(wcex));
-		wcex.cbSize = sizeof(WNDCLASSEX);
-		wcex.style = CS_HREDRAW | CS_VREDRAW;
-		wcex.lpfnWndProc = (WNDPROC)WindowBase::_StaticWindowProcedure;
-		wcex.hInstance = hInst;
-		wcex.hCursor = LoadCursor(NULL, IDC_ARROW);
-		wcex.hbrBackground = (HBRUSH)(COLOR_WINDOW + 5);
-		wcex.lpszClassName = nameClass.c_str();
-		::RegisterClassEx(&wcex);
-
-		int screenWidth = config_.GetScreenWidth() + ::GetSystemMetrics(SM_CXEDGE) + 10;
-		int screenHeight = config_.GetScreenHeight() + ::GetSystemMetrics(SM_CYEDGE) + 10;
-		HWND hWnd = ::CreateWindow(wcex.lpszClassName,
-			L"",
-			WS_CHILD | WS_VISIBLE,
-			0, 0, screenWidth, screenHeight, hWnd_, NULL, hInst, NULL);
-		wndGraphics_.Attach(hWnd);
-
-		hWndGraphics = hWnd;
-	} else {
-		if (config.IsShowWindow())
-			::ShowWindow(hWnd_, SW_SHOW);
-		hWndGraphics = hWnd_;
-	}
-	::UpdateWindow(hWnd_);
-	this->Attach(hWnd_);
-
-	//Windowを画面の中央に移動
-	RECT drect, mrect;
-	HWND hDesk = ::GetDesktopWindow();
-	::GetWindowRect(hDesk, &drect);
-	::GetWindowRect(hWnd_, &mrect);
-	int tWidth = mrect.right - mrect.left;
-	int tHeight = mrect.bottom - mrect.top;
-	int left = drect.right / 2 - tWidth / 2;
-	int top = drect.bottom / 2 - tHeight / 2;
-	::MoveWindow(hWnd_, left, top, tWidth, tHeight, TRUE);
-
-	DirectGraphics::Initialize(hWndGraphics, config);
-
-	return true;
-}
-
-LRESULT DirectGraphicsPrimaryWindow::_WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
-{
-	switch (uMsg) {
-	case WM_CLOSE: {
-		::DestroyWindow(hWnd);
-		return FALSE;
-	}
-	case WM_DESTROY: {
-		::PostQuitMessage(0);
-		return FALSE;
-	}
-	case WM_ACTIVATEAPP: {
-		if ((BOOL)wParam)
-			_RestartDrawing();
-		else
-			_PauseDrawing();
-		return FALSE;
-	}
-	case WM_ENTERMENULOOP: {
-		//メニューが選択されたら動作を停止する
-		_PauseDrawing();
-		return FALSE;
-	}
-	case WM_EXITMENULOOP: {
-		//メニューの選択が解除されたら動作を再開する
-		_RestartDrawing();
-		return FALSE;
-	}
-	case WM_SIZE: {
-		if (wndGraphics_.GetWindowHandle() != NULL) {
-			RECT rect;
-			::GetClientRect(hWnd, &rect);
-			int width = rect.right;
-			int height = rect.bottom;
-
-			int screenWidth = config_.GetScreenWidth();
-			int screenHeight = config_.GetScreenHeight();
-
-			double ratioWH = (double)screenWidth / (double)screenHeight;
-			if (width > rect.right)
-				width = rect.right;
-			height = (double)width / ratioWH;
-
-			double ratioHW = (double)screenHeight / (double)screenWidth;
-			if (height > rect.bottom)
-				height = rect.bottom;
-			width = (double)height / ratioHW;
-
-			int wX = (rect.right - width) / 2;
-			int wY = (rect.bottom - height) / 2;
-			wndGraphics_.SetBounds(wX, wY, width, height);
-		}
-		return FALSE;
-	}
-	case WM_GETMINMAXINFO: {
-		int tw = ::GetSystemMetrics(SM_CXEDGE) + 10 + GetSystemMetrics(SM_CXBORDER) + GetSystemMetrics(SM_CXDLGFRAME);
-		int th = ::GetSystemMetrics(SM_CYEDGE) + 10 + GetSystemMetrics(SM_CYBORDER) + GetSystemMetrics(SM_CYDLGFRAME) + GetSystemMetrics(SM_CYCAPTION);
-
-		MINMAXINFO* info = (MINMAXINFO*)lParam;
-		int wWidth = ::GetSystemMetrics(SM_CXFULLSCREEN);
-		int wHeight = ::GetSystemMetrics(SM_CYFULLSCREEN);
-
-		int screenWidth = config_.GetScreenWidth();
-		int screenHeight = config_.GetScreenHeight();
-		int width = wWidth;
-		int height = wHeight;
-
-		double ratioWH = (double)screenWidth / (double)screenHeight;
-		if (width > wWidth)
-			width = wWidth;
-		height = (double)width / ratioWH;
-
-		double ratioHW = (double)screenHeight / (double)screenWidth;
-		if (height > wHeight)
-			height = wHeight;
-		width = (double)height / ratioHW;
-
-		info->ptMaxSize.x = width + tw;
-		info->ptMaxSize.y = height + th;
-		return FALSE;
-	}
-	case WM_KEYDOWN: {
-		switch (wParam) {
-		case VK_F12:
-			::PostMessage(hWnd, WM_CLOSE, 0, 0);
-			break;
-		}
-		return FALSE;
-	}
-	case WM_SYSCHAR: {
-		if (wParam == VK_RETURN)
-			this->ChangeScreenMode();
-		return FALSE;
-	}
-	}
-	return _CallPreviousWindowProcedure(hWnd, uMsg, wParam, lParam);
-}
-
-void DirectGraphicsPrimaryWindow::ChangeScreenMode()
-{
-	if (!config_.IsPseudoFullScreen()) {
-		if (modeScreen_ == SCREENMODE_WINDOW) {
-			int screenWidth = config_.GetScreenWidth() + ::GetSystemMetrics(SM_CXEDGE) + 10;
-			int screenHeight = config_.GetScreenHeight() + ::GetSystemMetrics(SM_CYEDGE) + 10;
-			int wWidth = ::GetSystemMetrics(SM_CXFULLSCREEN);
-			int wHeight = ::GetSystemMetrics(SM_CYFULLSCREEN);
-			bool bFullScreenEnable = screenWidth <= wWidth && screenHeight <= wHeight;
-			if (!bFullScreenEnable) {
-				std::wstring log = StringUtility::Format(
-					L"this display cannot change full screen : display[%d-%d] screen[%d-%d]", wWidth, wHeight, screenWidth, screenHeight);
-				Logger::WriteTop(log);
-				return;
-			}
-		}
-
-		Application::GetBase()->SetActive(true);
-
-		//テクスチャ解放
-		_ReleaseDxResource();
-
-		if (modeScreen_ == SCREENMODE_FULLSCREEN) {
-			pDevice_->Reset(&d3dppWin_);
-			::SetWindowLong(hAttachedWindow_, GWL_STYLE, wndStyleWin_);
-			::ShowWindow(hAttachedWindow_, SW_SHOW);
-
-			//Windowを画面の中央に移動
-			int tw = ::GetSystemMetrics(SM_CXEDGE) + 10 + GetSystemMetrics(SM_CXBORDER) + GetSystemMetrics(SM_CXDLGFRAME);
-			int th = ::GetSystemMetrics(SM_CYEDGE) + 10 + GetSystemMetrics(SM_CYBORDER) + GetSystemMetrics(SM_CYDLGFRAME) + GetSystemMetrics(SM_CYCAPTION);
-			RECT drect, mrect;
-			HWND hDesk = ::GetDesktopWindow();
-			::GetWindowRect(hDesk, &drect);
-			::GetWindowRect(hAttachedWindow_, &mrect);
-			int wWidth = mrect.right - mrect.left;
-			int wHeight = mrect.bottom - mrect.top;
-			int left = drect.right / 2 - wWidth / 2;
-			int top = drect.bottom / 2 - wHeight / 2;
-			::MoveWindow(hAttachedWindow_, left, top, wWidth + tw, wHeight + th, TRUE);
-
-			::SetWindowPos(hAttachedWindow_, HWND_NOTOPMOST,
-				0, 0, 0, 0,
-				SWP_NOSIZE | SWP_NOMOVE | SWP_NOREDRAW | SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOSENDCHANGING);
-
-			modeScreen_ = SCREENMODE_WINDOW;
-			while (::ShowCursor(TRUE) < 0) {
-			}; //マウスカーソルを出現させる
-		} else {
-			pDevice_->Reset(&d3dppFull_);
-			::SetWindowLong(hAttachedWindow_, GWL_STYLE, wndStyleFull_);
-			::ShowWindow(hAttachedWindow_, SW_SHOW);
-			modeScreen_ = SCREENMODE_FULLSCREEN;
-		}
-
-		//テクスチャレストア
-		_RestoreDxResource();
-	} else {
-		if (modeScreen_ == SCREENMODE_FULLSCREEN) {
-			::SetWindowLong(hWnd_, GWL_STYLE, wndStyleWin_);
-			::ShowWindow(hWnd_, SW_SHOW);
-
-			//Windowを画面の中央に移動
-			int tw = ::GetSystemMetrics(SM_CXEDGE) + 10 + GetSystemMetrics(SM_CXBORDER) + GetSystemMetrics(SM_CXDLGFRAME);
-			int th = ::GetSystemMetrics(SM_CYEDGE) + 10 + GetSystemMetrics(SM_CYBORDER) + GetSystemMetrics(SM_CYDLGFRAME) + GetSystemMetrics(SM_CYCAPTION);
-
-			int wWidth = ::GetSystemMetrics(SM_CXFULLSCREEN);
-			int wHeight = ::GetSystemMetrics(SM_CYFULLSCREEN);
-			int screenWidth = config_.GetScreenWidth();
-			int screenHeight = config_.GetScreenHeight();
-			int width = screenWidth;
-			int height = screenHeight;
-
-			double ratioWH = (double)screenWidth / (double)screenHeight;
-			if (width > wWidth)
-				width = wWidth;
-			height = (double)width / ratioWH;
-
-			double ratioHW = (double)screenHeight / (double)screenWidth;
-			if (height > wHeight)
-				height = wHeight;
-			width = (double)height / ratioHW;
-
-			width += tw;
-			height += th;
-
-			SetBounds(0, 0, width, height);
-			MoveWindowCenter();
-
-			modeScreen_ = SCREENMODE_WINDOW;
-		} else {
-			RECT rect;
-			GetWindowRect(GetDesktopWindow(), &rect);
-			::SetWindowLong(hWnd_, GWL_STYLE, wndStyleFull_);
-			::ShowWindow(hWnd_, SW_SHOW);
-			::MoveWindow(hWnd_, 0, 0, rect.right, rect.bottom, TRUE);
-
-			modeScreen_ = SCREENMODE_FULLSCREEN;
-		}
-	}
 }
 
 /**********************************************************

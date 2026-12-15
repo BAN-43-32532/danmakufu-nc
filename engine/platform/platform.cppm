@@ -5,6 +5,8 @@ module;
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <SDL3/SDL_events.h>
+#include <string>
 #include <string_view>
 
 export module dnh.engine.platform;
@@ -48,6 +50,9 @@ class FramePacer {
   auto work_p99_ns() const -> std::int64_t { return p99_; }
 
   auto dynamic_delay_ns() const -> std::int64_t;
+
+  auto reset_deadline() -> void { origin_ = 0; }
+
   auto begin_frame() -> void;
   auto end_frame() -> std::int64_t;
 
@@ -124,8 +129,40 @@ struct MouseMotion {
   std::int64_t x{}, y{}, wheel{}, horizontal{};
 };
 
+struct WindowConfig {
+  std::string title;
+  int         width{}, height{};
+  bool        fullscreen{};
+};
+
+struct WindowMetrics {
+  int         width{}, height{};
+  int         pixel_width{}, pixel_height{};
+  DisplayRate rate{60, 1};
+};
+
+class Window {
+ public:
+  Window();
+  Window(Window&&) noexcept;
+  auto operator=(Window&&) noexcept -> Window&;
+  ~Window();
+  auto open(WindowConfig const& config) -> status;
+  auto show() -> status;
+  auto toggle_fullscreen() -> status;
+  auto native_handle() const -> void*;
+  auto metrics() const -> WindowMetrics;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+class GamepadHub;
+
 class InputState {
  public:
+  auto consume(SDL_Event const& event, GamepadHub& hub) -> void;
   auto on_key_down(std::size_t scan) -> void;
   auto on_key_up(std::size_t scan) -> void;
   auto on_mouse_button(std::size_t button, bool down) -> void;
@@ -198,6 +235,7 @@ class GamepadHub {
   GamepadHub(GamepadHub const&)                    = delete;
   auto operator=(GamepadHub const&) -> GamepadHub& = delete;
   auto initialize() -> status;
+  auto consume(SDL_Event const& event, InputState& input) -> void;
   auto poll(InputState& input) -> void;
   auto count() const -> std::size_t;
   auto name(std::size_t slot) const -> std::string_view;

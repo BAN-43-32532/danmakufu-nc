@@ -4,6 +4,7 @@
 #include "GstdConstant.hpp"
 #include "SmartPointer.hpp"
 #include <memory>
+#include <functional>
 
 namespace gstd {
 
@@ -25,7 +26,9 @@ public:
 	virtual void SetTimerEnable(bool b) { bUseTimer_ = b; }
 
 	void BeginFrame();
-	void Wait(bool (*step)() = nullptr);
+	void WaitForSample(std::function_ref<bool()> step);
+	void EndFrame();
+	void ResetPacing();
 	virtual bool IsSkip() { return false; }
 	virtual void SetCriticalFrame() { bCriticalFrame_ = true; }
 	virtual float GetCurrentFps() { return GetCurrentRenderFps(); }

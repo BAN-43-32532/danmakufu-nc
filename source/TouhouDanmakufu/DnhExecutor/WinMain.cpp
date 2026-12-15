@@ -1,31 +1,64 @@
 #include "GcLibImpl.hpp"
 #include <filesystem>
 #include <fstream>
+#include <SDL3/SDL.h>
+#define SDL_MAIN_USE_CALLBACKS 1
+#include <SDL3/SDL_main.h>
+import dnh.engine.platform;
 
-/**********************************************************
-WinMain
-**********************************************************/
-int APIENTRY wWinMain(HINSTANCE hInstance,
-	HINSTANCE hPrevInstance,
-	LPWSTR lpCmdLine,
-	int nCmdShow)
+namespace {
+struct Session {
+	engine::platform::Window window;
+	EApplication* app{};
+};
+
+auto configure(DnhConfiguration& config) -> engine::platform::WindowConfig
+{
+	auto title = config.GetWindowTitle();
+	if (title.empty()) title = std::wstring(L"東方弾幕風 ph3 ") + DNH_VERSION;
+	int width = config.GetScreenWidth(), height = config.GetScreenHeight();
+	// The legacy size presets only scale the original canvas. Custom sizes are already in game units.
+	if (width == 640 && height == 480) {
+		constexpr int widths[] = {640, 800, 960, 1280, 1600, 1920};
+		auto index = config.GetWindowSize();
+		if (index >= 0 && index < std::ssize(widths)) {
+			width = widths[index];
+			height = width * 3 / 4;
+		}
+	}
+	return {StringUtility::ConvertWideToMulti(title, CP_UTF8), width, height,
+		config.GetScreenMode() == DirectGraphics::SCREENMODE_FULLSCREEN};
+}
+
+// Keep Woo's native log menu without subclassing input or taking ownership of the window.
+LRESULT CALLBACK log_menu(HWND window, UINT message, WPARAM param, LPARAM data, UINT_PTR id, DWORD_PTR)
+{
+	if (message == WM_SYSCOMMAND && (param & 0xffff) == WindowLogger::MENU_ID_OPEN) {
+		ELogger::GetInstance()->ShowLogWindow();
+		return 0;
+	}
+	if (message == WM_NCDESTROY) RemoveWindowSubclass(window, log_menu, id);
+	return DefSubclassProc(window, message, param, data);
+}
+
+auto initialize(void** state, int argc, char** argv) -> SDL_AppResult
 {
 	gstd::DebugUtility::DumpMemoryLeaksOnExit();
 	bool headless = false;
 	int limit = 0, stage_limit = 0;
 	std::map<int, int> keys;
-	for (int i = 1; i < __argc; ++i) {
-		std::wstring_view arg = __wargv[i];
-		if (arg == L"--headless") headless = true;
-		else if (arg == L"--frames" || arg == L"--stage-frames") {
-			if (++i >= __argc) return 2;
-			wchar_t* end = nullptr;
-			long n = wcstol(__wargv[i], &end, 10);
-			if (*end || n <= 0 || n == INT_MAX) return 2;
-			(arg == L"--frames" ? limit : stage_limit) = n;
-		} else if (arg == L"--keys") {
-			if (++i >= __argc) return 2;
-			std::ifstream file{std::filesystem::path(__wargv[i])};
+	for (int i = 1; i < argc; ++i) {
+		std::string_view arg = argv[i];
+		if (arg == "--headless") headless = true;
+		else if (arg == "--frames" || arg == "--stage-frames") {
+			if (++i >= argc) return SDL_APP_FAILURE;
+			char* end = nullptr;
+			long n = strtol(argv[i], &end, 10);
+			if (*end || n <= 0 || n == INT_MAX) return SDL_APP_FAILURE;
+			(arg == "--frames" ? limit : stage_limit) = n;
+		} else if (arg == "--keys") {
+			if (++i >= argc) return SDL_APP_FAILURE;
+			std::ifstream file{std::filesystem::path(reinterpret_cast<char8_t const*>(argv[i]))};
 			const std::map<std::string, int> ids{{"SHOT", EDirectInput::KEY_SHOT}, {"BOMB", EDirectInput::KEY_BOMB},
 				{"UP", EDirectInput::KEY_UP}, {"DOWN", EDirectInput::KEY_DOWN}, {"LEFT", EDirectInput::KEY_LEFT},
 				{"RIGHT", EDirectInput::KEY_RIGHT}, {"OK", EDirectInput::KEY_OK}};
@@ -34,47 +67,130 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
 			// A one-based menu frame and a virtual key name per tap.
 			while (file >> std::ws && !file.eof()) {
 				if (!(file >> frame >> key) || frame <= 0 || !ids.contains(key) || !keys.emplace(frame, ids.at(key)).second)
-					return 2;
+					return SDL_APP_FAILURE;
 			}
-			if (!file.eof() || keys.empty()) return 2;
+			if (!file.eof() || keys.empty()) return SDL_APP_FAILURE;
 		}
 	}
-	if (!headless && (!keys.empty() || stage_limit)) return 2;
+	if (!headless && (!keys.empty() || stage_limit)) return SDL_APP_FAILURE;
 	if (!keys.empty() && !stage_limit) stage_limit = 2000;
-	int result = headless ? 1 : 0;
-	try {
-		DnhConfiguration* config = DnhConfiguration::CreateInstance();
-		ELogger* logger = ELogger::CreateInstance();
-		logger->Initialize(headless || config->IsLogFile(), !headless && config->IsLogWindow());
-		EPathProperty::CreateInstance();
-
-		EApplication* app = EApplication::CreateInstance();
-		app->headless = headless;
-		app->stage_limit = stage_limit;
-		app->frame_limit = limit ? limit : stage_limit ? 3000 : 300;
-		app->keys = std::move(keys);
-		app->started = timeGetTime();
-		app->Initialize();
-		app->Run();
-		if (headless) {
-			result = app->exit_code;
-			if (result && !app->frames)
-				printf("headless frames=0 scene=-1 package_objects=0 script_threads=0 state=startup_failed\n");
-		}
-	} catch (std::exception& e) {
-		std::wstring log = StringUtility::ConvertMultiToWide(e.what());
-		Logger::WriteTop(log);
-	} catch (gstd::wexception& e) {
-		Logger::WriteTop(e.what());
+	auto* session = new Session;
+	*state = session;
+	auto* config = DnhConfiguration::CreateInstance();
+	if (!headless && !session->window.open(configure(*config))) {
+		SDL_Log("SDL window initialization failed: %s", SDL_GetError());
+		return SDL_APP_FAILURE;
 	}
-	// catch(...) {
-	// 	Logger::WriteTop("不明なエラー");
-	// }
+	auto* logger = ELogger::CreateInstance();
+	logger->Initialize(headless || config->IsLogFile(), !headless && config->IsLogWindow());
+	EPathProperty::CreateInstance();
+	auto* app = session->app = EApplication::CreateInstance();
+	app->headless = headless;
+	app->stage_limit = stage_limit;
+	app->frame_limit = limit ? limit : stage_limit ? 3000 : 300;
+	app->keys = std::move(keys);
+	app->started = timeGetTime();
+	auto window = static_cast<HWND>(session->window.native_handle());
+	if (window) {
+		SetWindowSubclass(window, log_menu, 1, 0);
+		if (!config->IsMouseVisible()) SDL_HideCursor();
+		auto info = session->window.metrics();
+		Logger::WriteTop(StringUtility::Format(
+			L"SDL window=%dx%d pixels=%dx%d logical=%dx%d refresh=%.3f Hz ratio=%.3f",
+			info.width, info.height, info.pixel_width, info.pixel_height,
+			config->GetScreenWidth(), config->GetScreenHeight(), info.rate.hz, info.rate.ticks_ratio));
+	}
+	if (!app->Start(window)) return SDL_APP_FAILURE;
+	if (window && !session->window.show()) return SDL_APP_FAILURE;
+	return SDL_APP_CONTINUE;
+}
 
+template<class action>
+auto guarded(action fn) -> SDL_AppResult
+{
+	try {
+		return fn();
+	} catch (std::exception const& ex) {
+		Logger::WriteTop(StringUtility::ConvertMultiToWide(ex.what()));
+	} catch (gstd::wexception& ex) {
+		Logger::WriteTop(ex.what());
+	} catch (...) {
+		SDL_Log("Unhandled executor exception");
+	}
+	return SDL_APP_FAILURE;
+}
+} // namespace
+
+SDL_AppResult SDLCALL SDL_AppInit(void** state, int argc, char** argv)
+{
+	return guarded([&] { return initialize(state, argc, argv); });
+}
+
+SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event)
+{
+	auto& session = *static_cast<Session*>(state);
+	auto* app = session.app;
+	if (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+		return SDL_APP_SUCCESS;
+	if (app->headless) return SDL_APP_CONTINUE;
+	EDirectInput::GetInstance()->OnEvent(*event);
+	if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SDL_EVENT_WINDOW_FOCUS_GAINED)
+		EFpsController::GetInstance()->ResetPacing();
+	if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
+		auto const key = event->key.scancode;
+		if (key == SDL_SCANCODE_F12) return SDL_APP_SUCCESS;
+		if (key == SDL_SCANCODE_PRINTSCREEN) app->screenshot = true;
+		if ((key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER) && (event->key.mod & SDL_KMOD_ALT)) {
+			if (!session.window.toggle_fullscreen()) SDL_Log("Fullscreen change failed: %s", SDL_GetError());
+		}
+	}
+	return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult SDLCALL SDL_AppIterate(void* state)
+{
+	auto* app = static_cast<Session*>(state)->app;
+	return guarded([&] {
+		if (!app->headless) {
+			auto* fps = EFpsController::GetInstance();
+			auto focused = [&] {
+				auto window = GetForegroundWindow();
+				return window && (window == app->main_window || window == ELogger::GetInstance()->GetWindowHandle());
+			};
+			if (!focused()) {
+				fps->ResetPacing();
+				SDL_WaitEventTimeout(nullptr, 10);
+				return SDL_APP_CONTINUE;
+			}
+			SDL_AppResult result = SDL_APP_CONTINUE;
+			SDL_Event event{};
+			// Bound each wait to 1 ms. The pacer reserves the final 2 ms for timer alignment.
+			fps->WaitForSample([&] {
+				if (SDL_WaitEventTimeout(&event, 1)) result = SDL_AppEvent(state, &event);
+				return result == SDL_APP_CONTINUE;
+			});
+			// Drain arrivals during the final timer wait before committing this frame.
+			while (result == SDL_APP_CONTINUE && SDL_PollEvent(&event)) result = SDL_AppEvent(state, &event);
+			if (result != SDL_APP_CONTINUE) return result;
+			if (!focused()) return SDL_APP_CONTINUE;
+		}
+		if (app->Iterate()) return SDL_APP_CONTINUE;
+		return app->headless && app->exit_code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
+	});
+}
+
+void SDLCALL SDL_AppQuit(void* state, SDL_AppResult)
+{
+	std::unique_ptr<Session> session(static_cast<Session*>(state));
+	if (!session) return;
+	if (auto* app = session->app) {
+		if (app->headless && !app->frames)
+			std::puts("headless frames=0 scene=-1 package_objects=0 script_threads=0 state=startup_failed");
+		if (app->main_window) RemoveWindowSubclass(app->main_window, log_menu, 1);
+		guarded([&] { app->Finish(); return SDL_APP_SUCCESS; });
+	}
 	EApplication::DeleteInstance();
 	EPathProperty::DeleteInstance();
 	ELogger::DeleteInstance();
 	DnhConfiguration::DeleteInstance();
-
-	return result;
 }

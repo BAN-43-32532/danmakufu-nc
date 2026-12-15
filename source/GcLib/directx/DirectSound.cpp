@@ -128,6 +128,7 @@ ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool
 		Logger::WriteTop(ErrorUtility::GetFileNotFoundErrorMessage(path));
 		return NULL;
 	}
+	bool smallFile = reader->GetFileSize() < 1024 * 1024;
 	auto handle = system.create_voice({new AudioReader(reader), {AudioReader::Read, AudioReader::Seek,
 		AudioReader::Tell, AudioReader::Size, AudioReader::Destroy}});
 	if (!handle) {
@@ -135,6 +136,7 @@ ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool
 		return NULL;
 	}
 	ref_count_ptr<SoundPlayer> player = new SoundPlayer(std::make_unique<SoundVoice>(session_, *handle), path);
+	player->smallFile_ = smallFile;
 	Lock guard(lock_);
 	mapPlayer_[path].push_back(player);
 	return player;
@@ -198,7 +200,12 @@ bool SoundPlayer::Play(PlayStyle& style)
 	auto s = voice_->owner.lock();
 	if (!s) return false;
 	audio::PlayParams p{style.GetStartTime(), style.IsLoopEnable(), style.GetLoopStartTime(),
-		style.GetLoopEndTime(), style.IsRestart()};
+		style.GetLoopEndTime()};
+	auto snapshot = s->context.audio.voice_snapshot(voice_->handle);
+	if (!snapshot) return false;
+	p.resume_from_pause = style.IsRestart();
+	p.retrigger_if_playing = (smallFile_ && snapshot->stream.codec == audio::codec::wav) ||
+		(snapshot->division == audio::division::se && !p.loop_enable);
 	if (auto manager = DirectSoundManager::GetBase(); manager && p.loop_start == 0 && p.loop_end == 0) {
 		auto info = manager->GetSoundInfo(path_);
 		if (info != NULL) {

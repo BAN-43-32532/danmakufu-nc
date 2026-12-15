@@ -20,8 +20,6 @@ void EStgSystemController::DoRetry()
 **********************************************************/
 void PStgSystemController::DoEnd()
 {
-	EDirectGraphics* graphics = EDirectGraphics::CreateInstance();
-	graphics->SetWindowVisible(false);
 	EApplication::GetInstance()->End();
 }
 void PStgSystemController::DoRetry()

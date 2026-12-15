@@ -37,8 +37,6 @@ public:
 	void SetTripleBufferEnable(bool bEnable) { bUseTripleBuffer_ = bEnable; }
 	bool IsWaitTimerEnable() { return bUseWaitTimer_; }
 	void SetWaitTimerEnable(bool bEnable) { bUseWaitTimer_ = bEnable; }
-	bool IsPseudoFullScreen() { return bPseudoFullScreen_; }
-	void SetbPseudoFullScreen(bool b) { bPseudoFullScreen_ = b; }
 
 protected:
 	bool bShowWindow_;
@@ -49,7 +47,6 @@ protected:
 	int colorMode_;
 	bool bUseTripleBuffer_;
 	bool bUseWaitTimer_;
-	bool bPseudoFullScreen_;
 };
 
 class DirectGraphicsListener {
@@ -102,7 +99,7 @@ public:
 	DirectGraphicsConfig& GetConfigData() { return config_; }
 
 	void BeginScene(bool bClear = true); //描画開始
-	void EndScene(); //描画終了
+	void EndScene(bool screenshot = false); //描画終了
 	void ClearRenderTarget();
 	void ClearRenderTarget(RECT rect);
 	void SetRenderTarget(gstd::ref_count_ptr<Texture> texture);
@@ -132,6 +129,7 @@ public:
 
 	int GetScreenWidth();
 	int GetScreenHeight();
+	RECT GetPresentationRect();
 	double GetScreenWidthRatio();
 	double GetScreenHeightRatio();
 	POINT GetMousePosition();
@@ -164,24 +162,6 @@ protected:
 	void _RestoreDxResource();
 	void _Restore();
 	void _InitializeDeviceState();
-};
-
-/**********************************************************
-//DirectGraphicsPrimaryWindow
-**********************************************************/
-class DirectGraphicsPrimaryWindow : public DirectGraphics, public gstd::WindowBase {
-public:
-	DirectGraphicsPrimaryWindow();
-	~DirectGraphicsPrimaryWindow();
-	virtual bool Initialize();
-	virtual bool Initialize(DirectGraphicsConfig& config);
-	void ChangeScreenMode();
-
-protected:
-	gstd::WindowBase wndGraphics_;
-	virtual LRESULT _WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam); //オーバーライド用プロシージャ
-	void _PauseDrawing();
-	void _RestartDrawing();
 };
 
 /**********************************************************

@@ -1,4 +1,5 @@
 #include "DirectInput.hpp"
+#include <SDL3/SDL_events.h>
 import dnh.engine.platform;
 
 using namespace gstd;
@@ -15,70 +16,21 @@ DirectInput* DirectInput::thisBase_ = nullptr;
 DirectInput::DirectInput() : impl_(std::make_unique<Impl>()) {}
 DirectInput::~DirectInput()
 {
-	if (impl_->window) {
-		WindowBase::SetInputHandler(impl_->window, nullptr);
-		RAWINPUTDEVICE devices[] = {{1, 6, RIDEV_REMOVE, nullptr}, {1, 2, RIDEV_REMOVE, nullptr}};
-		RegisterRawInputDevices(devices, 2, sizeof(RAWINPUTDEVICE));
-	}
 	if (thisBase_ == this) thisBase_ = nullptr;
 }
 
 bool DirectInput::Initialize(HWND hWnd)
 {
 	if (thisBase_) return false;
-	if (hWnd) {
-		RAWINPUTDEVICE devices[] = {{1, 6, 0, hWnd}, {1, 2, 0, hWnd}};
-		if (!RegisterRawInputDevices(devices, 2, sizeof(RAWINPUTDEVICE))) {
-			Logger::WriteTop(StringUtility::Format(L"Raw Input registration failed (%lu)", GetLastError()));
-			return false;
-		}
-		impl_->window = hWnd;
-		if (!WindowBase::SetInputHandler(hWnd, [](UINT message, WPARAM wParam, LPARAM lParam) {
-			if (thisBase_) thisBase_->OnInputMessage(message, wParam, lParam);
-		})) return false;
-		if (!impl_->pads.initialize()) Logger::WriteTop(L"SDL gamepad initialization failed");
-	}
+	impl_->window = hWnd;
+	if (hWnd && !impl_->pads.initialize()) Logger::WriteTop(L"SDL gamepad initialization failed");
 	thisBase_ = this;
 	return true;
 }
 
-void DirectInput::OnInputMessage(UINT message, WPARAM wParam, LPARAM lParam)
+void DirectInput::OnEvent(const SDL_Event& event)
 {
-	auto& state = impl_->state;
-	if (message == WM_ACTIVATEAPP) {
-		if (!wParam) state.reset_live_state();
-		return;
-	}
-	if (message != WM_INPUT || GET_RAWINPUT_CODE_WPARAM(wParam) != RIM_INPUT) return;
-	RAWINPUT raw{};
-	UINT size = sizeof(raw);
-	if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) == UINT(-1)) return;
-	if (raw.header.dwType == RIM_TYPEKEYBOARD) {
-		auto& key = raw.data.keyboard;
-		if (key.VKey == 255 || key.MakeCode == KEYBOARD_OVERRUN_MAKE_CODE) return;
-		auto code = key.MakeCode ? key.MakeCode : MapVirtualKeyW(key.VKey, MAPVK_VK_TO_VSC);
-		if (key.Flags & RI_KEY_E0) {
-			if (code == 0x2a || code == 0x36) return; // Synthetic shift around Print Screen.
-			code |= 0x80;
-		}
-		if (key.VKey == VK_NUMLOCK) code = DIK_NUMLOCK;
-		if ((key.Flags & RI_KEY_E1) || key.VKey == VK_PAUSE) code = DIK_PAUSE;
-		if (key.VKey == VK_SNAPSHOT) code = DIK_SYSRQ;
-		auto scan = platform::dik_to_scancode(static_cast<std::uint8_t>(code));
-		if (key.Flags & RI_KEY_BREAK) state.on_key_up(scan);
-		else state.on_key_down(scan);
-	} else if (raw.header.dwType == RIM_TYPEMOUSE) {
-		auto& mouse = raw.data.mouse;
-		if (!(mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) state.on_mouse_motion({mouse.lLastX, mouse.lLastY});
-		for (int i = 0; i < MAX_MOUSE_BUTTON; ++i) {
-			if (mouse.usButtonFlags & (RI_MOUSE_BUTTON_1_DOWN << (2 * i))) state.on_mouse_button(i, true);
-			if (mouse.usButtonFlags & (RI_MOUSE_BUTTON_1_UP << (2 * i))) state.on_mouse_button(i, false);
-		}
-		auto delta = static_cast<SHORT>(mouse.usButtonData);
-		constexpr USHORT horizontalWheel = 0x0800; // RI_MOUSE_HWHEEL in the Windows SDK
-		if (mouse.usButtonFlags & RI_MOUSE_WHEEL) state.on_mouse_motion({.wheel = delta});
-		if (mouse.usButtonFlags & horizontalWheel) state.on_mouse_motion({.horizontal = delta});
-	}
+	impl_->state.consume(event, impl_->pads);
 }
 
 void DirectInput::Update()

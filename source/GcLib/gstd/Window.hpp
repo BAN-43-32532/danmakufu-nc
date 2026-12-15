@@ -17,11 +17,6 @@ public:
 public:
 	WindowBase();
 	virtual ~WindowBase();
-	using InputHandler = void (*)(UINT, WPARAM, LPARAM);
-	static bool SetInputHandler(HWND window, InputHandler handler);
-private:
-	InputHandler inputHandler_{};
-public:
 	HWND GetWindowHandle() { return hWnd_; }
 	bool IsDialog() { return ::GetWindowLongPtr(hWnd_, DWLP_DLGPROC) != 0; }
 

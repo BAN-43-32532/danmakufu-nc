@@ -76,14 +76,6 @@ bool WindowBase::Detach()
 	return true;
 }
 
-bool WindowBase::SetInputHandler(HWND window, InputHandler handler)
-{
-	auto* target = static_cast<WindowBase*>(::GetProp(window, PROP_THIS));
-	if (!target) return false;
-	target->inputHandler_ = handler;
-	return true;
-}
-
 LRESULT CALLBACK WindowBase::_StaticWindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
 	WindowBase* tWnd = (WindowBase*)::GetProp(hWnd, PROP_THIS);
@@ -99,8 +91,6 @@ LRESULT CALLBACK WindowBase::_StaticWindowProcedure(HWND hWnd, UINT uMsg, WPARAM
 	}
 
 	if (tWnd) {
-		if (tWnd->inputHandler_ && (uMsg == WM_INPUT || uMsg == WM_ACTIVATEAPP))
-			tWnd->inputHandler_(uMsg, wParam, lParam);
 		LRESULT lResult = tWnd->_WindowProcedure(hWnd, uMsg, wParam, lParam);
 		if (uMsg == WM_DESTROY)
 			tWnd->Detach();

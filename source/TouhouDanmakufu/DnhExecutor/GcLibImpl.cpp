@@ -22,26 +22,15 @@ bool EApplication::_Initialize()
 
 	EFpsController* fpsController = EFpsController::CreateInstance();
 
-	std::wstring appName = L"東方弾幕風 ph3 ";
-	appName += DNH_VERSION;
-
-	DnhConfiguration* config = DnhConfiguration::CreateInstance();
-	std::wstring configWindowTitle = config->GetWindowTitle();
-	if (configWindowTitle.size() > 0)
-		appName = configWindowTitle;
-
-	//マウス表示
-	if (!headless && !config->IsMouseVisible())
-		WindowUtility::SetMouseVisible(false);
-
-	//DirectX初期化
+	DnhConfiguration* config = DnhConfiguration::GetInstance();
 	EDirectGraphics* graphics = EDirectGraphics::CreateInstance();
-	graphics->Initialize();
-	HWND hWndMain = headless ? nullptr : graphics->GetWindowHandle();
-	if (!headless) {
+	if (!graphics->Initialize(main_window)) return false;
+	HWND hWndMain = main_window;
+	if (hWndMain) {
 		WindowLogger::InsertOpenCommandInSystemMenu(hWndMain);
-		::SetWindowText(hWndMain, appName.c_str());
-		::SetClassLongPtr(hWndMain, GCLP_HICON, (LONG_PTR)LoadIcon(GetApplicationHandle(), MAKEINTRESOURCE(IDI_ICON)));
+		auto icon = LoadIcon(GetApplicationHandle(), MAKEINTRESOURCE(IDI_ICON));
+		SendMessage(hWndMain, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
+		SendMessage(hWndMain, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
 		ErrorDialog::SetParentWindowHandle(hWndMain);
 	}
 
@@ -111,19 +100,10 @@ bool EApplication::_Loop()
 	EFpsController* fpsController = EFpsController::GetInstance();
 	EDirectGraphics* graphics = EDirectGraphics::GetInstance();
 
-	HWND hWndFocused = headless ? nullptr : ::GetForegroundWindow();
-	HWND hWndGraphics = graphics->GetWindowHandle();
-	HWND hWndLogger = ELogger::GetInstance()->GetWindowHandle();
-	if (!headless && hWndFocused != hWndGraphics && hWndFocused != hWndLogger) {
-		//非アクティブ時は動作しない
-		::Sleep(10);
-		return true;
-	}
-
 	EDirectInput* input = EDirectInput::GetInstance();
 	if (!headless) {
-		fpsController->BeginFrame();
 		input->Update();
+		fpsController->BeginFrame();
 	} else {
 		input->ClearKeyState();
 		if (auto it = keys.find(frames); it != keys.end()) input->GetVirtualKey(it->second)->SetKeyState(KEY_PULL);
@@ -137,11 +117,13 @@ bool EApplication::_Loop()
 
 	taskManager->CallWorkFunction();
 
-	if (!headless && !fpsController->IsSkip()) {
+	if (!headless && (screenshot || !fpsController->IsSkip())) {
 		graphics->BeginScene();
 		taskManager->CallRenderFunction();
-		graphics->EndScene();
+		graphics->EndScene(screenshot);
+		screenshot = false;
 	}
+	if (!headless) fpsController->EndFrame();
 
 	EDirectSoundManager::GetInstance()->Update();
 	if (headless) {
@@ -227,8 +209,6 @@ bool EApplication::_Loop()
 		if (fpsController->IsFastMode())
 			fpsController->SetFastMode(false);
 	}
-	// Post-Present maintenance slot. No retirement queue until the renderer migration.
-	fpsController->Wait([] { return false; });
 	return true;
 }
 bool EApplication::_Finalize()
@@ -236,7 +216,7 @@ bool EApplication::_Finalize()
 	Logger::WriteTop(L"アプリケーション終了処理開始");
 	SystemController::DeleteInstance();
 	ETaskManager::DeleteInstance();
-	EFileManager::GetInstance()->EndLoadThread();
+	if (auto* files = FileManager::GetBase()) files->EndLoadThread();
 	EDirectInput::DeleteInstance();
 	EDirectSoundManager::DeleteInstance();
 	EDxTextRenderer::DeleteInstance();
@@ -263,96 +243,14 @@ EDirectGraphics::EDirectGraphics()
 EDirectGraphics::~EDirectGraphics()
 {
 }
-bool EDirectGraphics::Initialize()
+bool EDirectGraphics::Initialize(HWND window)
 {
-	DnhConfiguration* dnhConfig = DnhConfiguration::GetInstance();
-	int screenWidth = dnhConfig->GetScreenWidth();
-	int screenHeight = dnhConfig->GetScreenHeight();
-	int screenMode = dnhConfig->GetScreenMode();
-	int windowSize = dnhConfig->GetWindowSize();
-
-	bool bUserSize = screenWidth != 640 || screenHeight != 480;
-	if (!bUserSize) {
-		if (windowSize == DnhConfiguration::WINDOW_SIZE_640x480 && screenWidth > 640)
-			windowSize = DnhConfiguration::WINDOW_SIZE_800x600;
-		if (windowSize == DnhConfiguration::WINDOW_SIZE_800x600 && screenWidth > 800)
-			windowSize = DnhConfiguration::WINDOW_SIZE_960x720;
-		if (windowSize == DnhConfiguration::WINDOW_SIZE_960x720 && screenWidth > 960)
-			windowSize = DnhConfiguration::WINDOW_SIZE_1280x960;
-		if (windowSize == DnhConfiguration::WINDOW_SIZE_1280x960 && screenWidth > 1280)
-			windowSize = DnhConfiguration::WINDOW_SIZE_1600x1200;
-		if (windowSize == DnhConfiguration::WINDOW_SIZE_1600x1200 && screenWidth > 1600)
-			windowSize = DnhConfiguration::WINDOW_SIZE_1920x1200;
-	}
-
-	bool bShowWindow = screenMode == DirectGraphics::SCREENMODE_FULLSCREEN || windowSize == DnhConfiguration::WINDOW_SIZE_640x480;
-
-	DirectGraphicsConfig dxConfig;
-	dxConfig.SetScreenWidth(screenWidth);
-	dxConfig.SetScreenHeight(screenHeight);
-	bool headless = EApplication::GetInstance()->headless;
-	dxConfig.SetShowWindow(!headless && bShowWindow);
-	if (headless) return DirectGraphics::Initialize(nullptr, dxConfig);
-	bool res = DirectGraphicsPrimaryWindow::Initialize(dxConfig);
-
-	int wWidth = ::GetSystemMetrics(SM_CXFULLSCREEN);
-	int wHeight = ::GetSystemMetrics(SM_CYFULLSCREEN);
-	bool bFullScreenEnable = screenWidth <= wWidth && screenHeight <= wHeight;
-
-	//コンフィグ反映
-	if (screenMode == DirectGraphics::SCREENMODE_FULLSCREEN && bFullScreenEnable) {
-		ChangeScreenMode();
-	} else {
-		if (windowSize != DnhConfiguration::WINDOW_SIZE_640x480 || bUserSize) {
-			int width = screenWidth;
-			int height = screenHeight;
-			if (!bUserSize) {
-				switch (windowSize) {
-				case DnhConfiguration::WINDOW_SIZE_800x600:
-					width = 800;
-					height = 600; // + ::GetSystemMetrics(SM_CXEDGE) + 10 ; + ::GetSystemMetrics(SM_CXEDGE) + 10 ;
-					break;
-				case DnhConfiguration::WINDOW_SIZE_960x720:
-					width = 960;
-					height = 720; // + ::GetSystemMetrics(SM_CXEDGE) + 10 ; + ::GetSystemMetrics(SM_CXEDGE) + 10 ;
-					break;
-				case DnhConfiguration::WINDOW_SIZE_1280x960:
-					width = 1280;
-					height = 960; // + ::GetSystemMetrics(SM_CXEDGE) + 10 ; + ::GetSystemMetrics(SM_CXEDGE) + 10 ;
-					break;
-				case DnhConfiguration::WINDOW_SIZE_1600x1200:
-					width = 1600;
-					height = 1200; // + ::GetSystemMetrics(SM_CXEDGE) + 10 ; + ::GetSystemMetrics(SM_CXEDGE) + 10 ;
-					break;
-				case DnhConfiguration::WINDOW_SIZE_1920x1200:
-					width = 1920;
-					height = 1200; // + ::GetSystemMetrics(SM_CXEDGE) + 10 ; + ::GetSystemMetrics(SM_CXEDGE) + 10 ;
-					break;
-				}
-			}
-
-			double ratioWH = (double)screenWidth / (double)screenHeight;
-			if (width > wWidth)
-				width = wWidth;
-			height = (double)width / ratioWH;
-
-			double ratioHW = (double)screenHeight / (double)screenWidth;
-			if (height > wHeight)
-				height = wHeight;
-			width = (double)height / ratioHW;
-
-			int tw = ::GetSystemMetrics(SM_CXEDGE) + 10 + GetSystemMetrics(SM_CXBORDER) + GetSystemMetrics(SM_CXDLGFRAME);
-			int th = ::GetSystemMetrics(SM_CYEDGE) + 10 + GetSystemMetrics(SM_CYBORDER) + GetSystemMetrics(SM_CYDLGFRAME) + GetSystemMetrics(SM_CYCAPTION);
-			width += tw;
-			height += th;
-
-			SetBounds(0, 0, width, height);
-			MoveWindowCenter();
-		}
-	}
-	SetWindowVisible(true);
-
-	return res;
+	auto* config = DnhConfiguration::GetInstance();
+	DirectGraphicsConfig graphics;
+	graphics.SetScreenWidth(config->GetScreenWidth());
+	graphics.SetScreenHeight(config->GetScreenHeight());
+	graphics.SetShowWindow(window != nullptr);
+	return DirectGraphics::Initialize(window, graphics);
 }
 void EDirectGraphics::SetRenderStateFor2D(int blend)
 {
@@ -360,15 +258,4 @@ void EDirectGraphics::SetRenderStateFor2D(int blend)
 	graphics->SetBlendMode(blend);
 	graphics->SetZBufferEnable(false);
 	graphics->SetZWriteEnalbe(false);
-}
-LRESULT EDirectGraphics::_WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
-{
-	switch (uMsg) {
-	case WM_SYSCOMMAND:
-		int nId = wParam & 0xffff;
-		if (nId == WindowLogger::MENU_ID_OPEN)
-			ELogger::GetInstance()->ShowLogWindow();
-		break;
-	}
-	return DirectGraphicsPrimaryWindow::_WindowProcedure(hWnd, uMsg, wParam, lParam);
 }

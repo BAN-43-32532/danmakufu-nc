@@ -13,6 +13,13 @@ class EApplication : public Singleton<EApplication>, public Application {
 private:
 	EApplication();
 
+public:
+	bool Start(HWND window) { main_window = window; return Initialize() && _Initialize(); }
+	bool Iterate() { return IsRun() && _Loop() && IsRun(); }
+	void Finish() { End(); _Finalize(); }
+	HWND main_window{};
+	bool screenshot{};
+
 protected:
 	bool _Initialize();
 	bool _Loop();
@@ -31,18 +38,16 @@ public:
 /**********************************************************
 //EDirectGraphics
 **********************************************************/
-class EDirectGraphics : public Singleton<EDirectGraphics>, public DirectGraphicsPrimaryWindow {
+class EDirectGraphics : public Singleton<EDirectGraphics>, public DirectGraphics {
 	friend Singleton<EDirectGraphics>;
 
 private:
 	EDirectGraphics();
 
-protected:
-	virtual LRESULT _WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
 public:
 	~EDirectGraphics();
-	virtual bool Initialize();
+	bool Initialize(HWND window) override;
 	void SetRenderStateFor2D(int blend);
 };
 

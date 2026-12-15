@@ -50,7 +50,9 @@ public:
 	void SetTimerEnable(bool b) { controller_->SetTimerEnable(b); }
 
 	void BeginFrame() { controller_->BeginFrame(); }
-	void Wait(bool (*step)() = nullptr) { controller_->Wait(step); }
+	void WaitForSample(std::function_ref<bool()> step) { controller_->WaitForSample(step); }
+	void EndFrame() { controller_->EndFrame(); }
+	void ResetPacing() { controller_->ResetPacing(); }
 	bool IsSkip() { return controller_->IsSkip(); }
 	void SetCriticalFrame() { controller_->SetCriticalFrame(); }
 	float GetCurrentFps() { return controller_->GetCurrentFps(); }

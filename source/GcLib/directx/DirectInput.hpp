@@ -4,6 +4,8 @@
 #include "DxConstant.hpp"
 #include <memory>
 
+union SDL_Event;
+
 // Stable key IDs in scripts, replay data and config.dat.
 enum : int {
 	DIK_ESCAPE = 0x01,
@@ -195,7 +197,7 @@ public:
 	int GetMouseState(int button);
 	int GetPadState(int padNo, int button);
 
-	void OnInputMessage(UINT message, WPARAM wParam, LPARAM lParam);
+	void OnEvent(const SDL_Event& event);
 	int GetMouseMoveX();
 	int GetMouseMoveY();
 	int GetMouseMoveZ();

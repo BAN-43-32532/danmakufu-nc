@@ -4,6 +4,7 @@ module;
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <expected>
@@ -85,6 +86,9 @@ struct Channel {
   std::array<std::vector<float>, 3> buffers;
   std::size_t                       next{};
   std::uint64_t                     revision{}, played{}, sent{};
+  VoiceHandle                       handle{};
+  std::uint32_t                     rate{}, channels{};
+  std::uint64_t                     baseline{};
   Loop                              loop{};
   bool                              eof{}, started{}, drained{};
 
@@ -93,9 +97,10 @@ struct Channel {
   }
 
   auto open(Endpoint& endpoint, Playback const& job) -> HRESULT {
-    auto const&  s        = job.state;
-    auto const   rate     = s.stream.sample_rate;
-    auto const   channels = s.stream.channels;
+    auto const& s = job.state;
+    handle        = job.handle;
+    rate          = s.stream.sample_rate;
+    channels      = s.stream.channels;
     WAVEFORMATEX format{
       WAVE_FORMAT_IEEE_FLOAT,
       static_cast<WORD>(channels),
@@ -108,8 +113,37 @@ struct Channel {
     auto const hr = IXAudio2_CreateSourceVoice(
       endpoint.device, &voice, &format, XAUDIO2_VOICE_NOPITCH, 1.0F, nullptr, nullptr, nullptr
     );
-    if (FAILED(hr)) return hr;
-    auto const frame = [&](double time) {
+    return hr;
+  }
+
+  auto flush() -> HRESULT {
+    auto hr = IXAudio2SourceVoice_Stop(voice, 0, 0);
+    if (SUCCEEDED(hr)) hr = IXAudio2SourceVoice_FlushSourceBuffers(voice);
+    started  = false;
+    revision = 0;
+    return hr;
+  }
+
+  auto prepare(Playback const& job) -> HRESULT {
+    if (revision == job.revision) return S_OK;
+    if (revision) {
+      auto const hr = flush();
+      if (FAILED(hr)) return hr;
+    }
+    // Stop is asynchronous. Keep the old PCM storage intact until every packet has left the queue.
+    XAUDIO2_VOICE_STATE current{};
+    IXAudio2SourceVoice_GetState(voice, &current, 0);
+    if (current.BuffersQueued) {
+      // The first flush may have retained the playing packet until Stop took effect.
+      auto const hr = IXAudio2SourceVoice_FlushSourceBuffers(voice);
+      return FAILED(hr) ? hr : S_FALSE;
+    }
+    baseline = current.SamplesPlayed;
+    played = sent = next = 0;
+    eof = drained     = false;
+    loop              = {};
+    auto const& s     = job.state;
+    auto const  frame = [&](double time) {
       return std::min(s.stream.frames, static_cast<std::uint64_t>(std::llround(time * rate)));
     };
     if (s.play.loop_enable) loop = {frame(s.play.loop_start), frame(s.play.loop_end)};
@@ -120,9 +154,8 @@ struct Channel {
   }
 
   auto pump(Endpoint& endpoint, Playback const& job, std::uint64_t& submitted) -> HRESULT {
-    auto const& s        = job.state;
-    auto const  channels = s.stream.channels;
-    auto        hr       = IXAudio2SourceVoice_SetVolume(voice, static_cast<float>(s.gain), 0);
+    auto const& s  = job.state;
+    auto        hr = IXAudio2SourceVoice_SetVolume(voice, static_cast<float>(s.gain), 0);
     if (FAILED(hr)) return hr;
     auto const pan   = static_cast<float>(s.pan / 100.0);
     auto const left  = 1.0F - std::max(pan, 0.0F);
@@ -137,7 +170,7 @@ struct Channel {
     XAUDIO2_VOICE_STATE current{};
     IXAudio2SourceVoice_GetState(voice, &current, 0);
     drained = eof && !current.BuffersQueued;
-    played  = drained ? sent : current.SamplesPlayed;
+    played  = drained ? sent : current.SamplesPlayed - baseline;
     for (auto queued = current.BuffersQueued; !eof && queued < buffers.size(); ++queued) {
       auto& block = buffers[next];
       auto  count = job.decoder->read(block, loop);
@@ -147,8 +180,8 @@ struct Channel {
       XAUDIO2_BUFFER packet{};
       packet.pAudioData = reinterpret_cast<const BYTE*>(block.data());
       packet.AudioBytes = static_cast<UINT32>(*count * channels * sizeof(float));
-      if (eof) packet.Flags = XAUDIO2_END_OF_STREAM;
-      hr = IXAudio2SourceVoice_SubmitSourceBuffer(voice, &packet, nullptr);
+      // Keep SamplesPlayed cumulative across flushes. Queue exhaustion marks EOF.
+      hr                = IXAudio2SourceVoice_SubmitSourceBuffer(voice, &packet, nullptr);
       if (FAILED(hr)) return hr;
       sent += *count;
       ++submitted;
@@ -217,16 +250,40 @@ struct AudioSystem::Impl {
   std::vector<Slot>     slots;
   std::array<double, 3> divisions{100, 100, 100};
 
-  std::mutex    mutex;
-  OutputStatus  output{};
-  std::uint64_t revision{};
-  std::jthread  worker;  // Joined before slots or mutex are destroyed.
+  std::mutex              mutex;
+  std::condition_variable wake;
+  bool                    pending{};
+  OutputStatus            output{};
+  std::uint64_t           revision{};
+  std::jthread            worker;  // Joined before slots or mutex are destroyed.
 
   explicit Impl(audio_output_mode mode) {
     if (mode == audio_output_mode::auto_xaudio2) {
       output.ready = false;
       worker       = std::jthread([this](std::stop_token const& stop) { run(stop); });
     }
+  }
+
+  ~Impl() {
+    if (worker.joinable()) {
+      worker.request_stop();
+      {
+        std::lock_guard guard(mutex);
+        signal();
+      }
+      worker.join();
+    }
+  }
+
+  auto signal() -> void {
+    pending = true;
+    wake.notify_one();
+  }
+
+  auto wait(std::stop_token const& stop) -> void {
+    std::unique_lock lock(mutex);
+    wake.wait_for(lock, std::chrono::milliseconds(4), [&] { return pending || stop.stop_requested(); });
+    pending = false;
   }
 
   auto snapshot(Slot const& slot) const -> VoiceSnapshot {
@@ -265,21 +322,46 @@ struct AudioSystem::Impl {
           auto& slot = slots[i];
           if (!slot.decoder) continue;
           if (!slot.state.playing) {
-            if (auto decoder = slot.tick(dt)) retired.push_back(std::move(decoder));
-          } else
-            work.push_back({
-              {i, slot.generation},
-              slot.revision, slot.decoder, snapshot(slot)
-            });
+            if (auto decoder = slot.tick(dt)) {
+              retired.push_back(std::move(decoder));
+              continue;
+            }
+            if (!voices.contains(i)) continue;
+          }
+          work.push_back({
+            {i, slot.generation},
+            slot.revision, slot.decoder, snapshot(slot)
+          });
         }
       }
       std::erase_if(voices, [&](auto const& node) {
-        return std::ranges::none_of(work, [&](auto const& job) { return job.revision == node.second.revision; });
+        auto const& channel = node.second;
+        // Jobs are collected in slot order. Avoid a full rescan per cached voice.
+        auto const  job =
+          std::ranges::lower_bound(work, node.first, {}, [](Playback const& item) { return item.handle.index; });
+        return job == work.end()
+            || job->handle != channel.handle
+            || job->state.stream.sample_rate != channel.rate
+            || job->state.stream.channels != channel.channels;
       });
       for (auto const& job: work) {
         if (stop.stop_requested()) break;
+        if (!job.state.playing) {
+          if (auto it = voices.find(job.handle.index); it != voices.end() && it->second.revision) {
+            hr = it->second.flush();
+            if (FAILED(hr)) return hr;
+          }
+          continue;
+        }
         auto& channel = voices[job.handle.index];
-        if (!channel.voice) hr = channel.open(endpoint, job);
+        if (!channel.voice) {
+          hr = channel.open(endpoint, job);
+          if (FAILED(hr)) return hr;
+          std::lock_guard guard(mutex);
+          ++output.source_voices_created;
+        }
+        hr = channel.prepare(job);
+        if (hr == S_FALSE) continue;
         auto const    previous = channel.played;
         std::uint64_t submitted{};
         if (SUCCEEDED(hr)) hr = channel.pump(endpoint, job, submitted);
@@ -300,7 +382,7 @@ struct AudioSystem::Impl {
         output.frames_played += frames;
         released              = slot->tick(static_cast<double>(frames) / job.state.stream.sample_rate, channel.drained);
       }
-      Sleep(4);
+      wait(stop);
     }
     return S_OK;
   }
@@ -317,7 +399,7 @@ struct AudioSystem::Impl {
     std::fprintf(stderr, "XAudio2 unavailable HRESULT=0x%08lX, using silent clock\n", static_cast<unsigned long>(hr));
     auto last = std::chrono::steady_clock::now();
     while (!stop.stop_requested()) {
-      Sleep(4);
+      wait(stop);
       auto const now = std::chrono::steady_clock::now();
       advance(std::chrono::duration<double>(now - last).count());
       last = now;
@@ -378,6 +460,7 @@ auto AudioSystem::destroy_voice(VoiceHandle handle) -> status {
   auto*                    slot = impl_->find(handle);
   if (!slot) return std::unexpected(error::invalid_handle);
   retired = slot->release();
+  impl_->signal();
   return {};
 }
 
@@ -387,6 +470,7 @@ auto AudioSystem::clear() -> void {
   retired.reserve(impl_->slots.size());
   for (auto& slot: impl_->slots)
     if (slot.decoder) retired.push_back(slot.release());
+  impl_->signal();
 }
 
 auto AudioSystem::play(VoiceHandle handle, PlayParams params) -> status {
@@ -394,11 +478,11 @@ auto AudioSystem::play(VoiceHandle handle, PlayParams params) -> status {
   auto*           slot = impl_->find(handle);
   if (!slot) return std::unexpected(error::invalid_handle);
   auto& state = slot->state;
-  if (state.playing && !params.restart) return {};
+  if (state.playing && !params.retrigger_if_playing) return {};
   auto const duration = state.stream.duration();
   if (params.loop_end == 0 || (params.loop_enable && params.loop_end > duration && std::isfinite(params.loop_end)))
     params.loop_end = duration;
-  if (slot->paused && !params.restart) params.start_time = slot->playback.seconds;
+  if (!state.playing && slot->paused && params.resume_from_pause) params.start_time = slot->playback.seconds;
   if (!(params.start_time >= 0 && params.start_time < duration) ||
       (params.loop_enable && !(params.loop_start >= 0 && params.loop_start < params.loop_end &&
                                params.loop_end <= duration && params.start_time < params.loop_end)))
@@ -412,6 +496,7 @@ auto AudioSystem::play(VoiceHandle handle, PlayParams params) -> status {
   if (state.fade_delete) state.volume = 100;
   state.fade_delete = false;
   state.fade_rate   = 0;
+  impl_->signal();
   return {};
 }
 
@@ -423,6 +508,7 @@ auto AudioSystem::stop(VoiceHandle handle) -> status {
   if (slot->state.playing) slot->paused = true;
   slot->state.playing = false;
   if (slot->state.auto_delete) retired = slot->release();
+  impl_->signal();
   return {};
 }
 
@@ -443,6 +529,7 @@ auto AudioSystem::seek(VoiceHandle handle, double seconds) -> status {
     state.playing = false;
     if (state.auto_delete) retired = slot->release();
   }
+  impl_->signal();
   return {};
 }
 

@@ -82,6 +82,7 @@ public:
 private:
 	std::unique_ptr<SoundVoice> voice_;
 	std::wstring path_;
+	bool smallFile_{};
 };
 
 class SoundPlayer::PlayStyle {

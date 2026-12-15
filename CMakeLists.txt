@@ -11,6 +11,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
 option(DNH_ENABLE_ANALYZER "Run GCC's static analyzer on engine targets" OFF)
+option(DNH_ENABLE_UBSAN "Run GCC trap-mode UBSan and stack protector on engine targets" OFF)
 option(DNH_ENABLE_LTO "Enable GCC link-time optimization" OFF)
 set(DNH_PGO_MODE OFF CACHE STRING "GCC profile-guided optimization mode")
 set_property(CACHE DNH_PGO_MODE PROPERTY STRINGS OFF GENERATE USE)
@@ -25,7 +26,8 @@ add_link_options(${dnh_optimization_flags})
 function(dnh_apply_engine_checks target)
     target_compile_options(${target} PRIVATE
         "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall;-Wextra;-Wshadow;-Wconversion>"
-        "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<BOOL:${DNH_ENABLE_ANALYZER}>>:-fanalyzer>")
+        "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<BOOL:${DNH_ENABLE_ANALYZER}>>:-fanalyzer>"
+        "$<$<BOOL:${DNH_ENABLE_UBSAN}>:-fsanitize=undefined;-fsanitize-undefined-trap-on-error;-fstack-protector-strong>")
 endfunction()
 
 file(GLOB zlib_sources CONFIGURE_DEPENDS third_party/zlib/*.c)
@@ -59,7 +61,7 @@ target_sources(dnh_engine
         engine/core/type.cppm engine/audio/audio.cppm engine/core/context.cppm
         engine/platform/platform.cppm
     PRIVATE engine/audio/decoder.cpp engine/audio/system.cpp
-        engine/platform/clock.cpp engine/platform/input.cpp)
+        engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp)
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 target_link_libraries(dnh_engine PRIVATE vorbis dr_mp3 ole32 SDL3::SDL3-static
@@ -77,6 +79,7 @@ foreach(name IN ITEMS audio platform)
     add_test(NAME ${name} COMMAND ${target})
 endforeach()
 target_link_libraries(dnh_platform_test PRIVATE SDL3::SDL3-static)
+target_compile_definitions(dnh_platform_test PRIVATE _WIN32_WINNT=0x0A00)
 
 set(executor source/TouhouDanmakufu/DnhExecutor)
 file(GLOB woo_sources CONFIGURE_DEPENDS
@@ -87,7 +90,7 @@ target_include_directories(dnh_woo2 PRIVATE ${executor})
 target_compile_definitions(dnh_woo2 PRIVATE WIN32 _WINDOWS UNICODE _UNICODE)
 target_link_options(dnh_woo2 PRIVATE -municode -static-libgcc -static-libstdc++)
 target_link_libraries(dnh_woo2 PRIVATE
-    zlib dnh_engine d3d9 d3dx9_43 dxguid d3dxof dxerr9
+    zlib dnh_engine SDL3::SDL3-static d3d9 d3dx9_43 dxguid d3dxof dxerr9
     winmm comctl32 pdh gdi32 shlwapi psapi)
 
 foreach(game IN ITEMS hsob dlw)

@@ -4,9 +4,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <expected>
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_hints.h>
 #include <source_location>
 #include <string_view>
+#include <windows.h>
 import dnh.engine.platform;
 
 namespace {
@@ -99,6 +102,31 @@ auto input() -> void {
   InputState state;
   GamepadHub hub;
   hub.poll(state);
+  SDL_Event event{};
+  event.type         = SDL_EVENT_KEY_DOWN;
+  event.key.scancode = SDL_SCANCODE_Z;
+  state.consume(event, hub);
+  event.type = SDL_EVENT_KEY_UP;
+  state.consume(event, hub);
+  event.type          = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  event.button.button = SDL_BUTTON_RIGHT;
+  event.button.down   = true;
+  state.consume(event, hub);
+  event.type        = SDL_EVENT_MOUSE_BUTTON_UP;
+  event.button.down = false;
+  state.consume(event, hub);
+  event.type            = SDL_EVENT_MOUSE_WHEEL;
+  event.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+  event.wheel.y         = 0.5F;
+  event.wheel.x         = -1;
+  state.consume(event, hub);
+  state.commit_frame();
+  check(state.key(SDL_SCANCODE_Z) == key_state::push && state.mouse_button(1) == key_state::push);
+  check(state.mouse_motion().wheel == 60 && state.mouse_motion().horizontal == -120);
+  event.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+  state.consume(event, hub);
+  state.commit_frame();
+  check(state.key(SDL_SCANCODE_Z) == key_state::pull && state.mouse_button(1) == key_state::pull);
   check(hub.count() == 0 && state.key(4) == key_state::free);
   state.on_key_down(4);
   state.on_key_up(4);
@@ -154,6 +182,8 @@ auto gamepad() -> void {
   check(id != 0);
   InputState state;
   auto const sample = [&] {
+    SDL_Event event{};
+    while (SDL_PollEvent(&event)) state.consume(event, hub);
     hub.poll(state);
     state.commit_frame();
   };
@@ -167,10 +197,13 @@ auto gamepad() -> void {
   sample();
   check(state.pad_button(slot, 0) == key_state::push && state.pad_button(slot, 4) == key_state::push);
   check(SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN, true));
+  check(SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFTX, 25000));
   SDL_UpdateJoysticks();
+  check(SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFTX, 0));
   check(SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN, false));
   sample();
   check(state.pad_button(slot, 3) == key_state::push && state.pad_button(slot, 4) == key_state::hold);
+  check(state.pad_button(slot, 1) == key_state::push);
   check(SDL_DetachVirtualJoystick(id));
   sample();
   check(state.pad_button(slot, 4) == key_state::pull && hub.name(slot).empty());
@@ -179,6 +212,26 @@ auto gamepad() -> void {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
+  if (argc == 2 && std::string_view{argv[1]} == "--window") {
+    Window window;
+    check(window.open({"dnh platform", 854, 480}).has_value());
+    auto hwnd = static_cast<HWND>(window.native_handle());
+    check(hwnd && IsWindow(hwnd) && !IsWindowVisible(hwnd));
+    check(SDL_GetHintBoolean(SDL_HINT_WINDOWS_RAW_KEYBOARD, false));
+    check(AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(hwnd), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
+    std::puts("Per-Monitor V2 and SDL raw keyboard hint verified");
+    auto const info = window.metrics();
+    check(info.width > 0 && info.height > 0 && info.pixel_width > 0 && info.pixel_height > 0 && info.rate.hz > 0);
+    std::printf(
+      "SDL hidden HWND %dx%d pixels=%dx%d %.2f Hz\n",
+      info.width,
+      info.height,
+      info.pixel_width,
+      info.pixel_height,
+      info.rate.hz
+    );
+    return 0;
+  }
   if (argc == 2 && std::string_view{argv[1]} == "--gamepad") {
     gamepad();
     return 0;

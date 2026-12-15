@@ -124,8 +124,9 @@ bool EApplication::_Loop()
 	}
 
 	EDirectInput* input = EDirectInput::GetInstance();
-	fpsController->BeginFrame();
+	fpsController->WaitForSample([] { return false; });
 	input->Update();
+	fpsController->BeginFrame();
 	if (input->GetKeyState(DIK_R) == KEY_PUSH) {
 		//リセット
 		// SystemController* systemController = SystemController::CreateInstance();
@@ -140,7 +141,7 @@ bool EApplication::_Loop()
 		graphics->EndScene();
 	}
 
-	fpsController->Wait();
+	fpsController->EndFrame();
 
 	//ログ関連
 	SYSTEMTIME time;

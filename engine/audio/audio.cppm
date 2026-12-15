@@ -52,6 +52,7 @@ struct OutputStatus {
   std::uint64_t     frames_played{};
   std::uint64_t     voices_created{};
   std::uint64_t     voices_played{};
+  std::uint64_t     source_voices_created{};
 };
 enum class division : std::uint8_t { bgm, se, voice };
 
@@ -60,7 +61,8 @@ struct PlayParams {
   bool   loop_enable{};
   double loop_start{};
   double loop_end{};  // Zero selects the end of the stream.
-  bool   restart{};   // Force replay even if already playing.
+  bool   resume_from_pause{};
+  bool   retrigger_if_playing{};
 };
 
 struct VoiceSnapshot {

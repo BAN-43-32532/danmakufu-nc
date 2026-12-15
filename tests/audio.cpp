@@ -134,17 +134,29 @@ auto clock_test(Bytes const& bytes) -> void {
   check(a.play(h, {.start_time = 0.125}) && a.advance(0.125) && a.is_playing(h));
   check(a.play(h) && a.voice_snapshot(h)->position == 0.25);
   check(a.output_status().voices_created == 1 && a.output_status().voices_played == 1);
-  check(a.play(h, {.restart = true}) && a.voice_snapshot(h)->position == 0);
+  for (unsigned i = 0; i < 16; ++i) {
+    check(a.play(h, {.start_time = 0.125, .retrigger_if_playing = true}) && a.voice_snapshot(h)->position == 0.125);
+    check(a.output_status().voices_played == 2 + i && a.advance(0.125));
+  }
+  check(
+    a.play(h, {.start_time = 0.5}) && a.voice_snapshot(h)->position == 0.25 && a.output_status().voices_played == 17
+  );
+  check(a.stop(h) && a.play(h, {.resume_from_pause = true}) && a.voice_snapshot(h)->position == 0.25);
+  check(
+    a.stop(h) && a.play(h, {.start_time = 0.125, .resume_from_pause = false}) && a.voice_snapshot(h)->position == 0.125
+  );
   check(a.stop(h) && !a.is_playing(h) && a.seek(h, 0.5) && a.advance(1) && a.voice_snapshot(h)->position == 0.5);
   check(!a.advance(-1) && !a.seek(h, -1) && !a.play(h, {.loop_enable = true, .loop_start = 0.5, .loop_end = 0.25}));
   check(
-    a.play(h, {0, true, 0.25, 1.0001})
+    a.play(h, {0, true, 0.25, 1.0001, true})
     && a.voice_snapshot(h)->position == 0.5
     && a.voice_snapshot(h)->play.loop_end == 1
   );
-  check(a.stop(h) && a.play(h, {.start_time = 0.125, .restart = true}) && a.voice_snapshot(h)->position == 0.125);
   check(
-    a.stop(h) && a.play(h, {0, true, 0.25, 0.75, true}) && a.advance(100.875) && a.voice_snapshot(h)->position == 0.375
+    a.stop(h) && a.play(h, {.start_time = 0.125, .resume_from_pause = false}) && a.voice_snapshot(h)->position == 0.125
+  );
+  check(
+    a.stop(h) && a.play(h, {0, true, 0.25, 0.75, false}) && a.advance(100.875) && a.voice_snapshot(h)->position == 0.375
   );
   check(a.seek(h, 0.625) && a.advance(0.125) && a.voice_snapshot(h)->position == 0.25);
   check(a.seek(h, 0.75) && a.voice_snapshot(h)->position == 0.25);
@@ -189,6 +201,16 @@ auto hardware(Bytes const& bytes) -> void {
   if (status.mode == audio_output_mode::auto_xaudio2)
     check(!status.hresult && status.buffers_submitted >= 3 && status.frames_played > 0);
   else check(status.hresult < 0);
+  if (status.mode == audio_output_mode::auto_xaudio2) {
+    for (unsigned i = 0; i < 6; ++i) {
+      auto const before = a.output_status().buffers_submitted;
+      check(a.play(*h, {.start_time = 0.125, .loop_enable = true, .retrigger_if_playing = true}).has_value());
+      for (int retry = 0; retry < 200 && a.output_status().buffers_submitted < before + 3; ++retry)
+        std::this_thread::sleep_for(2ms);
+      check(a.output_status().buffers_submitted >= before + 3 && a.output_status().source_voices_created == 1);
+    }
+    std::puts("6 hardware retriggers, 1 source voice");
+  }
   check(a.stop(*h) && !a.is_playing(*h) && a.play(*h) && a.seek(*h, 0.125));
   std::this_thread::sleep_for(30ms);
   auto const stream = a.voice_snapshot(*h)->stream;

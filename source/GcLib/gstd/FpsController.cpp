@@ -5,6 +5,7 @@ using namespace gstd;
 
 struct FpsController::Timing {
 	engine::platform::FramePacer pacer;
+	std::int64_t deadline{};
 	std::int64_t epoch = pacer.now_ns();
 	unsigned work{}, render{};
 	float workFps = 60, renderFps = 60;
@@ -26,15 +27,25 @@ void FpsController::BeginFrame()
 	pacer.begin_frame();
 }
 
-void FpsController::Wait(bool (*step)())
+void FpsController::ResetPacing()
+{
+	timing_->deadline = 0;
+	timing_->pacer.reset_deadline();
+}
+
+void FpsController::WaitForSample(std::function_ref<bool()> step)
+{
+	timing_->pacer.run_slack_maintenance(timing_->deadline, 2'000'000, step);
+}
+
+void FpsController::EndFrame()
 {
 	auto& timer = *timing_;
-	auto deadline = timer.pacer.end_frame();
+	timer.deadline = timer.pacer.end_frame();
 	++timer.work;
 	if (!IsSkip()) ++timer.render;
 	AdvanceSkip();
 	bCriticalFrame_ = false;
-	timer.pacer.run_slack_maintenance(deadline, 500'000, [step] { return step && step(); });
 
 	auto now = timer.pacer.now_ns();
 	if (now - timer.epoch >= 1'000'000'000) {
