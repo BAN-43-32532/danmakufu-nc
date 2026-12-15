@@ -34,4 +34,11 @@ target_link_options(dnh_woo2 PRIVATE -municode -static-libgcc -static-libstdc++)
 target_link_libraries(dnh_woo2 PRIVATE
     zlib vorbis d3d9 d3dx9_43 dxguid dinput8 dsound d3dxof dxerr9
     msacm32 winmm comctl32 pdh gdi32 shlwapi psapi
-    -Wl,--whole-archive -l:libwinpthread.a -Wl,--no-whole-archive)
+    # Resolve the thread functions needed by the implicit libstdc++ link.
+    -Wl,--undefined=pthread_once -l:libwinpthread.a)
+
+set(playtest "${PROJECT_SOURCE_DIR}/playtest/hsob")
+add_custom_command(TARGET dnh_woo2 POST_BUILD
+    COMMAND cmd /C if exist "${playtest}/." "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:dnh_woo2>" "${playtest}/dnh_woo2.exe"
+    VERBATIM)

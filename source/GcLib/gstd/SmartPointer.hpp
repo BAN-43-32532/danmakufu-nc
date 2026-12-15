@@ -276,7 +276,7 @@ private:
 
 		if (SYNC) {
 			if (InterlockedDecrement(info_.countRef_) == 0) {
-				delete[] info_.pPtr_;
+				delete info_.pPtr_;
 				info_.pPtr_ = NULL;
 			}
 			if (InterlockedDecrement(info_.countWeak_) == 0) {
@@ -287,7 +287,7 @@ private:
 			}
 		} else {
 			if (--(*info_.countRef_) == 0) {
-				delete[] info_.pPtr_;
+				delete info_.pPtr_;
 				info_.pPtr_ = NULL;
 			}
 			if (--(*info_.countWeak_) == 0) {

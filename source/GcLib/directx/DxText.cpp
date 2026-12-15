@@ -1,4 +1,5 @@
 #include "DxText.hpp"
+#include <vector>
 #include "DirectGraphics.hpp"
 #include "DxUtility.hpp"
 #include "RenderObject.hpp"
@@ -47,20 +48,32 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont)
 	HFONT oldFont = (HFONT)SelectObject(hDC, winFont.GetHandle());
 
 	// フォントビットマップ取得
-	TEXTMETRIC tm;
-	::GetTextMetrics(hDC, &tm);
-	GLYPHMETRICS gm;
+	TEXTMETRIC tm{};
+	const bool have_metrics = ::GetTextMetrics(hDC, &tm);
+	GLYPHMETRICS gm{};
 	CONST MAT2 mat = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
 	int uFormat = GGO_GRAY2_BITMAP; //typeBorder == DxFont::BORDER_FULL ? GGO_BITMAP : GGO_GRAY2_BITMAP;
 	if (dxFont.GetLogFont().lfHeight <= 12)
 		uFormat = GGO_BITMAP;
 	DWORD size = ::GetGlyphOutline(hDC, code, uFormat, &gm, 0, NULL, &mat);
-	ref_count_ptr<BYTE> ptr = new BYTE[size];
-	::GetGlyphOutline(hDC, code, uFormat, &gm, size, ptr.GetPointer(), &mat);
+	std::vector<BYTE> bitmap;
+	if (size != GDI_ERROR && size != 0) {
+		bitmap.resize(size);
+		if (::GetGlyphOutline(hDC, code, uFormat, &gm, size, bitmap.data(), &mat) != size)
+			size = GDI_ERROR;
+	}
 
 	// デバイスコンテキストとフォントハンドルの解放
 	::SelectObject(hDC, oldFont);
 	::ReleaseDC(NULL, hDC);
+	if (!have_metrics || size == GDI_ERROR)
+		return false;
+
+	const auto stride = uFormat == GGO_BITMAP
+		? ((gm.gmBlackBoxX + 31) / 32) * 4
+		: ((gm.gmBlackBoxX + 3) / 4) * 4;
+	if (!bitmap.empty() && gm.gmBlackBoxY > 0 && stride > bitmap.size() / gm.gmBlackBoxY)
+		return false;
 
 	//テクスチャ作成
 	int tex_x = gm.gmCellIncX + widthBorder * 2;
@@ -98,36 +111,35 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont)
 	}
 	int iOfs_x = gm.gmptGlyphOrigin.x;
 	int iOfs_y = tm.tmAscent - gm.gmptGlyphOrigin.y;
-	int iBmp_w = uFormat != GGO_BITMAP ? gm.gmBlackBoxX + (4 - (gm.gmBlackBoxX % 4)) % 4 : gm.gmBlackBoxX;
+	int iBmp_w = uFormat == GGO_BITMAP ? gm.gmBlackBoxX : stride;
 	int iBmp_h = gm.gmBlackBoxY;
 	int level = 5; //GGO_GRAY4_BITMAP;
-	FillMemory(lock.pBits, lock.Pitch * tm.tmHeight, 0);
+	FillMemory(lock.pBits, lock.Pitch * heightTexture, 0);
 
-	double gapColor = 1.0 / (double)iBmp_h;
+	double gapColor = iBmp_h > 0 ? 1.0 / iBmp_h : 0.0;
 	double gapColorR = (double)(ColorAccess::GetColorR(colorTop) - ColorAccess::GetColorR(colorBottom)) * gapColor;
 	double gapColorG = (double)(ColorAccess::GetColorG(colorTop) - ColorAccess::GetColorG(colorBottom)) * gapColor;
 	double gapColorB = (double)(ColorAccess::GetColorB(colorTop) - ColorAccess::GetColorB(colorBottom)) * gapColor;
 
 	int xMax = iBmp_w + iOfs_x + widthBorder * 2;
 	int yMax = iBmp_h + iOfs_y + widthBorder * 2;
-	for (int iy = 0; iy < yMax && size > 0; iy++) {
+	for (int iy = 0; iy < yMax && iy < heightTexture && !bitmap.empty(); iy++) {
 		int yBmp = iy - iOfs_y - widthBorder;
 		int colorR = ColorAccess::GetColorR(colorTop) - gapColorR * yBmp;
 		int colorG = ColorAccess::GetColorG(colorTop) - gapColorG * yBmp;
 		int colorB = ColorAccess::GetColorB(colorTop) - gapColorB * yBmp;
 
-		for (int ix = 0; ix < xMax; ix++) {
+		for (int ix = 0; ix < xMax && ix < widthTexture; ix++) {
 			int xBmp = ix - iOfs_x - widthBorder;
 
 			DWORD alpha = 255;
 			if (uFormat != GGO_BITMAP) {
 				int posBmp = xBmp + iBmp_w * yBmp;
-				alpha = xBmp >= 0 && xBmp < iBmp_w && yBmp >= 0 && yBmp < iBmp_h ? (255 * ptr[posBmp]) / (level - 1) : 0;
+				alpha = xBmp >= 0 && xBmp < iBmp_w && yBmp >= 0 && yBmp < iBmp_h ? (255 * bitmap[posBmp]) / (level - 1) : 0;
 			} else {
 				if (xBmp >= 0 && xBmp < iBmp_w && yBmp >= 0 && yBmp < iBmp_h) {
-					int lineByte = (1 + (iBmp_w / 32)) * 4; // 1行に使用しているBYTE数（4バイト境界あり）
-					int posBmp = xBmp / 8 + lineByte * yBmp;
-					alpha = BitAccess::GetBit(ptr[posBmp], 7 - xBmp % 8) ? 255 : 0;
+					int posBmp = xBmp / 8 + stride * yBmp;
+					alpha = BitAccess::GetBit(bitmap[posBmp], 7 - xBmp % 8) ? 255 : 0;
 				} else
 					alpha = 0;
 			}
@@ -148,12 +160,11 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont)
 
 							DWORD tAlpha = 255;
 							if (uFormat != GGO_BITMAP) {
-								tAlpha = ax >= 0 && ax < iBmp_w && ay >= 0 && ay < iBmp_h ? (255 * ptr[ax + iBmp_w * ay]) / (level - 1) : 0;
+								tAlpha = ax >= 0 && ax < iBmp_w && ay >= 0 && ay < iBmp_h ? (255 * bitmap[ax + iBmp_w * ay]) / (level - 1) : 0;
 							} else {
 								if (ax >= 0 && ax < iBmp_w && ay >= 0 && ay < iBmp_h) {
-									int lineByte = (1 + (iBmp_w / 32)) * 4; // 1行に使用しているBYTE数（4バイト境界あり）
-									int tPos = ax / 8 + lineByte * ay;
-									tAlpha = BitAccess::GetBit(ptr[tPos], 7 - ax % 8) ? 255 : 0;
+									int tPos = ax / 8 + stride * ay;
+									tAlpha = BitAccess::GetBit(bitmap[tPos], 7 - ax % 8) ? 255 : 0;
 								} else
 									tAlpha = 0;
 							}
@@ -192,12 +203,11 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont)
 						for (int ay = yBmp - cDist; ay <= by; ay++) {
 							DWORD tAlpha = 255;
 							if (uFormat != GGO_BITMAP) {
-								tAlpha = tAlpha = ax >= 0 && ax < iBmp_w && ay >= 0 && ay < iBmp_h ? (255 * ptr[ax + iBmp_w * ay]) / (level - 1) : 0;
+								tAlpha = ax >= 0 && ax < iBmp_w && ay >= 0 && ay < iBmp_h ? (255 * bitmap[ax + iBmp_w * ay]) / (level - 1) : 0;
 							} else {
 								if (ax >= 0 && ax < iBmp_w && ay >= 0 && ay < iBmp_h) {
-									int lineByte = (1 + (iBmp_w / 32)) * 4; // 1行に使用しているBYTE数（4バイト境界あり）
-									int tPos = ax / 8 + lineByte * ay;
-									tAlpha = BitAccess::GetBit(ptr[tPos], 7 - ax % 8) ? 255 : 0;
+									int tPos = ax / 8 + stride * ay;
+									tAlpha = BitAccess::GetBit(bitmap[tPos], 7 - ax % 8) ? 255 : 0;
 								} else
 									tAlpha = 0;
 							}
@@ -1249,7 +1259,8 @@ void DxTextRenderer::_CreateRenderObject(gstd::ref_count_ptr<DxTextRenderObject>
 		if (dxChar == NULL) {
 			//キャッシュにない場合、作成して追加
 			dxChar = new DxChar();
-			dxChar->Create(code, winFont_, dxFont);
+			if (!dxChar->Create(code, winFont_, dxFont))
+				continue;
 			cache_.AddChar(keyFont, dxChar);
 		}
 
