@@ -1,0 +1,373 @@
+module;
+#include <initguid.h>
+
+// The DirectWrite declarations use the C interface.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <dwrite_2.h>
+#include <expected>
+#include <limits>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+#include <windows.h>
+
+module dnh.engine.text;
+import dnh.engine.core.types;
+import dnh.engine.graphics;
+import dnh.engine.math;
+
+namespace engine::text {
+namespace {
+constexpr auto unavailable = std::unexpected(error::platform_unavailable);
+constexpr auto invalid     = std::unexpected(error::invalid_argument);
+
+template<class object_type>
+class Com {
+ public:
+  Com() = default;
+
+  ~Com() { reset(); }
+
+  Com(Com&& other) noexcept: ptr_(std::exchange(other.ptr_, nullptr)) {}
+
+  auto operator=(Com&& other) noexcept -> Com& {
+    if (this != &other) {
+      reset();
+      ptr_ = std::exchange(other.ptr_, nullptr);
+    }
+    return *this;
+  }
+
+  auto reset() -> void {
+    if (ptr_) IUnknown_Release(reinterpret_cast<IUnknown*>(ptr_));
+    ptr_ = nullptr;
+  }
+
+  auto get() const -> object_type* { return ptr_; }
+
+  auto put() -> object_type** {
+    reset();
+    return &ptr_;
+  }
+
+  auto address() -> void** { return reinterpret_cast<void**>(put()); }
+
+ private:
+  object_type* ptr_{};
+};
+
+auto widen(std::string_view value) -> std::wstring {
+  if (value.empty() || value.size() > INT_MAX) return {};
+
+  auto const n =
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0);
+  if (!n) return {};
+  std::wstring result(static_cast<std::size_t>(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), result.data(), n);
+  return result;
+}
+
+struct FontKey {
+  std::wstring name;
+  bool         bold, italic;
+  auto         operator<=>(FontKey const&) const = default;
+};
+
+struct Face {
+  Com<IDWriteFontFace> font;
+  unsigned             id{};
+};
+
+struct GlyphKey {
+  unsigned face;
+  UINT16   glyph;
+  float    size;
+  unsigned radius;
+  auto     operator<=>(GlyphKey const&) const = default;
+};
+
+struct Glyph {
+  unsigned x{}, y{}, width{}, height{};
+  int      left{}, top{};
+};
+
+struct Character {
+  Face*  face;
+  UINT16 glyph;
+  UINT32 position;
+};
+
+constexpr unsigned gutter = 2;
+}  // namespace
+
+struct GlyphAtlas::Impl {
+  Com<IDWriteFactory2>       factory;
+  Com<IDWriteFontCollection> collection;
+  std::map<FontKey, Face>    fonts;
+  std::map<GlyphKey, Glyph>  cache;
+  unsigned                   side{}, x{}, y{}, row_height{};
+  bool                       dirty{};
+  std::vector<std::uint8_t>  data;
+
+  explicit Impl(unsigned extent) {
+    if (extent <= gutter * 2 || extent > 16384) return;
+    if (
+      FAILED(DWriteCreateFactory(
+        DWRITE_FACTORY_TYPE_SHARED, IID_IDWriteFactory2, reinterpret_cast<IUnknown**>(factory.put())
+      ))
+      || FAILED(IDWriteFactory2_GetSystemFontCollection(factory.get(), collection.put(), false))
+    )
+      return;
+    side = extent;
+    data.resize(std::size_t{side} * side);
+  }
+
+  auto font(FontKey const& key) -> Face* {
+    if (auto it = fonts.find(key); it != fonts.end()) return &it->second;
+    UINT32 index{};
+    BOOL   exists{};
+    if (FAILED(IDWriteFontCollection_FindFamilyName(collection.get(), key.name.c_str(), &index, &exists)) || !exists)
+      return nullptr;
+    Com<IDWriteFontFamily> family;
+    Com<IDWriteFont>       match;
+    Face                   face;
+    if (
+      FAILED(IDWriteFontCollection_GetFontFamily(collection.get(), index, family.put()))
+      || FAILED(IDWriteFontFamily_GetFirstMatchingFont(
+        family.get(),
+        key.bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL,
+        key.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
+        match.put()
+      ))
+      || FAILED(IDWriteFont_CreateFontFace(match.get(), face.font.put()))
+    )
+      return nullptr;
+    face.id = static_cast<unsigned>(fonts.size());
+    return &fonts.emplace(key, std::move(face)).first->second;
+  }
+
+  auto raster(Face const& face, GlyphKey const& key) -> result<Glyph> {
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    DWRITE_GLYPH_RUN             run{face.font.get(), key.size, 1, &key.glyph, nullptr, nullptr, false, 0};
+    Com<IDWriteGlyphRunAnalysis> analysis;
+    if (
+      FAILED(IDWriteFactory2_CreateGlyphRunAnalysis(
+        factory.get(),
+        &run,
+        nullptr,
+        DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+        DWRITE_MEASURING_MODE_NATURAL,
+        DWRITE_GRID_FIT_MODE_DISABLED,
+        DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+        0,
+        0,
+        analysis.put()
+      ))
+    )
+      return unavailable;
+    RECT           rect{};
+    constexpr auto mask = DWRITE_TEXTURE_ALIASED_1x1;
+    if (FAILED(IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis.get(), mask, &rect))) return unavailable;
+    if (rect.right <= rect.left || rect.bottom <= rect.top) return Glyph{};
+    auto const width  = static_cast<unsigned>(rect.right - rect.left),
+               height = static_cast<unsigned>(rect.bottom - rect.top);
+    auto const radius = key.radius;
+    auto const w = width + 2 * radius, h = height + 2 * radius;
+    if (w + 2 * gutter > side || h + 2 * gutter > side) return invalid;
+    if (x + w + 2 * gutter > side) {
+      x          = 0;
+      y         += row_height;
+      row_height = 0;
+    }
+    if (y + h + 2 * gutter > side) return unavailable;
+    std::vector<BYTE> coverage(std::size_t{width} * height);
+    if (
+      FAILED(IDWriteGlyphRunAnalysis_CreateAlphaTexture(
+        analysis.get(), mask, &rect, coverage.data(), static_cast<UINT32>(coverage.size())
+      ))
+    )
+      return unavailable;
+    Glyph glyph{
+      x + gutter, y + gutter, w, h, rect.left - static_cast<int>(radius), rect.top - static_cast<int>(radius)
+    };
+    // Dilate the coverage mask with a circular kernel for the stroke.
+    for (unsigned j = 0; j < height; ++j)
+      for (unsigned i = 0; i < width; ++i) {
+        auto const alpha = coverage[j * width + i];
+        if (!alpha) continue;
+        for (unsigned dy = 0; dy <= 2 * radius; ++dy) {
+          auto const v = static_cast<int>(dy) - static_cast<int>(radius);
+          auto const span =
+            static_cast<unsigned>(std::sqrt(static_cast<double>(radius * radius - static_cast<unsigned>(v * v))));
+          auto const start = (glyph.y + j + dy) * side + glyph.x + i + radius - span;
+          for (unsigned k = 0; k <= span * 2; ++k) data[start + k] = std::max(data[start + k], alpha);
+        }
+      }
+    x         += w + 2 * gutter;
+    row_height = std::max(row_height, h + 2 * gutter);
+    dirty      = true;
+    cache.emplace(key, glyph);
+    return glyph;
+  }
+
+  auto layout(std::wstring const& value, TextStyle const& style) -> result<TextQuads> {
+    if (!side) return unavailable;
+    auto const scale = style.raster_scale, em = style.font_size_px * scale;
+    if (
+      !(style.font_size_px > 0
+        && scale > 0
+        && em >= 1
+        && em <= static_cast<float>(side)
+        && style.max_width >= 0
+        && style.max_width <= 1e7f
+        && style.outline_width_px >= 0
+        && style.outline_width_px * scale <= 64)
+      || style.align > alignment::trailing
+    )
+      return invalid;
+    std::vector<std::wstring> names{
+      widen(style.family), L"Yu Gothic UI", L"Segoe UI", L"Meiryo", L"Microsoft YaHei", L"MS Gothic"
+    };
+    auto const find_face = [&](std::wstring const& name) { return font({name, style.bold, style.italic}); };
+    auto const primary   = std::ranges::find_if(names, find_face);
+    if (primary == names.end()) return unavailable;
+    Com<IDWriteTextFormat> format;
+    if (
+      FAILED(IDWriteFactory2_CreateTextFormat(
+        factory.get(),
+        primary->c_str(),
+        collection.get(),
+        style.bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+        style.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL,
+        style.font_size_px,
+        L"ja-JP",
+        format.put()
+      ))
+    )
+      return unavailable;
+    Com<IDWriteTextLayout> layout;
+    if (
+      FAILED(IDWriteFactory2_CreateTextLayout(
+        factory.get(),
+        value.data(),
+        static_cast<UINT32>(value.size()),
+        format.get(),
+        style.max_width > 0 ? style.max_width : 1e7f,
+        1e7f,
+        layout.put()
+      ))
+    )
+      return unavailable;
+    std::vector<Character> characters;
+    for (UINT32 i = 0; i < value.size();) {
+      auto const pos = i;
+      UINT32     cp  = value[i++];
+      if (cp >= 0xd800 && cp <= 0xdbff && i < value.size()) cp = 0x10000 + (cp - 0xd800) * 1024 + value[i++] - 0xdc00;
+      if (cp <= 32 || cp == 0x3000) continue;
+      UINT16 glyph{};
+      for (auto const& name: names) {
+        auto* face = find_face(name);
+        if (!face || FAILED(IDWriteFontFace_GetGlyphIndices(face->font.get(), &cp, 1, &glyph)) || !glyph) continue;
+        if (
+          name != *primary
+          && FAILED(IDWriteTextLayout_SetFontFamilyName(layout.get(), name.c_str(), DWRITE_TEXT_RANGE{pos, i - pos}))
+        )
+          return unavailable;
+        characters.push_back({face, glyph, pos});
+        break;
+      }
+      if (characters.empty() || characters.back().position != pos) return std::unexpected(error::unsupported_format);
+    }
+    if (style.max_width > 0) {
+      auto const align = style.align == alignment::center   ? DWRITE_TEXT_ALIGNMENT_CENTER
+                       : style.align == alignment::trailing ? DWRITE_TEXT_ALIGNMENT_TRAILING
+                                                            : DWRITE_TEXT_ALIGNMENT_LEADING;
+      if (FAILED(IDWriteTextLayout_SetTextAlignment(layout.get(), align))) return unavailable;
+    }
+    DWRITE_TEXT_METRICS metrics{};
+    if (FAILED(IDWriteTextLayout_GetMetrics(layout.get(), &metrics))) return unavailable;
+    UINT32                           count{};
+    std::vector<DWRITE_LINE_METRICS> lines(metrics.lineCount);
+    if (
+      lines.empty() || FAILED(IDWriteTextLayout_GetLineMetrics(layout.get(), lines.data(), metrics.lineCount, &count))
+    )
+      return unavailable;
+    TextQuads                             result{metrics.widthIncludingTrailingWhitespace, metrics.height, {}};
+    std::vector<graphics::SpriteInstance> strokes, body;
+    auto const                            radius = static_cast<unsigned>(std::ceil(style.outline_width_px * scale));
+    unsigned                              line{}, end = lines.front().length;
+    for (auto ch: characters) {
+      while (ch.position >= end && line + 1 < count) end += lines[++line].length;
+      float                   px{}, py{};
+      DWRITE_HIT_TEST_METRICS hit{};
+      if (FAILED(IDWriteTextLayout_HitTestTextPosition(layout.get(), ch.position, false, &px, &py, &hit)))
+        return unavailable;
+      auto const quad = [&](Glyph const& g, math::Color color) {
+        graphics::SpriteInstance item;
+        item.x            = px + static_cast<float>(g.left) / scale;
+        item.y            = py + lines[line].baseline + static_cast<float>(g.top) / scale;
+        item.w            = static_cast<float>(g.width) / scale;
+        item.h            = static_cast<float>(g.height) / scale;
+        auto const extent = static_cast<float>(side);
+        item.u0           = static_cast<float>(g.x) / extent;
+        item.v0           = static_cast<float>(g.y) / extent;
+        item.u1           = static_cast<float>(g.x + g.width) / extent;
+        item.v1           = static_cast<float>(g.y + g.height) / extent;
+        item.mode         = graphics::sprite_mode::glyph;
+        item.color        = color.to_argb_u32();
+        return item;
+      };
+      auto base = raster(*ch.face, {ch.face->id, ch.glyph, em, 0});
+      if (!base) return std::unexpected(base.error());
+      if (!base->width) continue;
+      if (style.shadow_offset_x != 0 || style.shadow_offset_y != 0) {
+        auto shadow = quad(*base, style.shadow_color);
+        shadow.x   += style.shadow_offset_x;
+        shadow.y   += style.shadow_offset_y;
+        result.instances.push_back(shadow);
+      }
+      if (radius) {
+        auto outline = raster(*ch.face, {ch.face->id, ch.glyph, em, radius});
+        if (!outline) return std::unexpected(outline.error());
+        strokes.push_back(quad(*outline, style.outline_color));
+      }
+      auto item         = quad(*base, style.top_color);
+      item.mode         = graphics::sprite_mode::gradient_glyph;
+      item.bottom_color = style.bottom_color.to_argb_u32();
+      body.push_back(item);
+    }
+    result.instances.insert(result.instances.end(), strokes.begin(), strokes.end());
+    result.instances.insert(result.instances.end(), body.begin(), body.end());
+    return result;
+  }
+};
+
+GlyphAtlas::GlyphAtlas(std::uint32_t side): impl_(std::make_unique<Impl>(side)) {}
+
+GlyphAtlas::~GlyphAtlas()                                        = default;
+GlyphAtlas::GlyphAtlas(GlyphAtlas&&) noexcept                    = default;
+auto GlyphAtlas::operator=(GlyphAtlas&&) noexcept -> GlyphAtlas& = default;
+
+auto GlyphAtlas::layout(std::string_view utf8, TextStyle const& style) -> result<TextQuads> {
+  if (utf8.empty()) return TextQuads{};
+  auto value = widen(utf8);
+  if (value.empty()) return invalid;
+  return impl_->layout(value, style);
+}
+
+auto GlyphAtlas::side() const -> std::uint32_t { return impl_->side; }
+
+auto GlyphAtlas::pixels() const -> std::span<std::uint8_t const> { return impl_->data; }
+
+auto GlyphAtlas::dirty() const -> bool { return impl_->dirty; }
+
+auto GlyphAtlas::mark_uploaded() -> void { impl_->dirty = false; }
+}  // namespace engine::text

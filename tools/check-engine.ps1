@@ -65,8 +65,8 @@ try {
     foreach ($file in $files) {
         Write-Host "Check $($file.Name)"
         $lang = @('-x', 'c++') + $cxx + $pcm
-        if ($file.Name -eq 'd3d12.cpp') { $lang += '-DWIDL_C_INLINE_WRAPPERS' }
-        if ($file.Name -in 'system.cpp','d3d12.cpp') { $lang += '-DCINTERFACE', '-DCOBJMACROS' }
+        if ($file.Name -in 'd3d12.cpp','text.cpp') { $lang += '-DWIDL_C_INLINE_WRAPPERS' }
+        if ($file.Name -in 'system.cpp','d3d12.cpp','text.cpp') { $lang += '-DCINTERFACE', '-DCOBJMACROS' }
         if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
         & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `
             --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @gnu @lang @flags

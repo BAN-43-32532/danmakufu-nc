@@ -2,9 +2,11 @@ module;
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 export module dnh.engine.graphics;
@@ -75,34 +77,164 @@ enum class blend_factor : std::uint8_t {
 enum class blend_operation : std::uint8_t { add, subtract, reverse_subtract, minimum, maximum };
 
 struct BlendSpec {
-  blend_factor    source, destination;
-  blend_operation operation{blend_operation::add};
+  blend_factor    color_src, color_dst;
+  blend_operation color_op;
+  blend_factor    alpha_src, alpha_dst;
+  blend_operation alpha_op;
 };
+
+constexpr unsigned blend_count = static_cast<unsigned>(blend_mode::exclusive_or) + 1;
 
 consteval auto blend_spec(blend_mode mode) -> BlendSpec {
   using enum blend_factor;
+  using enum blend_operation;
+  // Straight RGB uses source coverage once. Alpha always uses scalar coverage factors.
   constexpr BlendSpec specs[]{
-    {one, zero},
-    {src_alpha, inv_src_alpha},
-    {one, one},
-    {src_alpha, one},
-    {zero, src_color},
-    {src_alpha, one, blend_operation::reverse_subtract},
-    {zero, inv_src_color},
-    {inv_dest_color, inv_src_color},
-    {one, inv_src_alpha},
-    {one, inv_src_color},
-    {one, one, blend_operation::minimum},
-    {one, one, blend_operation::maximum},
-    {one, one, blend_operation::reverse_subtract},
-    {one, one, blend_operation::subtract},
-    {inv_dest_alpha, one},
-    {dest_alpha, zero},
-    {zero, src_alpha},
-    {inv_dest_alpha, inv_src_alpha}
+    {           one,          zero,              add,            one,          zero,              add},
+    {     src_alpha, inv_src_alpha,              add,            one, inv_src_alpha,              add},
+    {           one,           one,              add,            one,           one,              add},
+    {     src_alpha,           one,              add,            one,           one,              add},
+    {          zero,     src_color,              add,           zero,     src_alpha,              add},
+    {     src_alpha,           one, reverse_subtract,            one,           one, reverse_subtract},
+    {          zero, inv_src_color,              add,           zero, inv_src_alpha,              add},
+    {inv_dest_color, inv_src_color,              add, inv_dest_alpha, inv_src_alpha,              add},
+    {           one, inv_src_alpha,              add,            one, inv_src_alpha,              add},
+    {           one, inv_src_color,              add,            one, inv_src_alpha,              add},
+    {           one,           one,          minimum,            one,           one,          minimum},
+    {           one,           one,          maximum,            one,           one,          maximum},
+    {           one,           one, reverse_subtract,            one,           one, reverse_subtract},
+    {           one,           one,         subtract,            one,           one,         subtract},
+    {inv_dest_alpha,           one,              add, inv_dest_alpha,           one,              add},
+    {    dest_alpha,          zero,              add,     dest_alpha,          zero,              add},
+    {          zero,     src_alpha,              add,           zero,     src_alpha,              add},
+    {inv_dest_alpha, inv_src_alpha,              add, inv_dest_alpha, inv_src_alpha,              add}
   };
+  static_assert(sizeof(specs) / sizeof(BlendSpec) == blend_count);
   return specs[static_cast<unsigned>(mode)];
 }
+
+consteval auto valid_blends() -> bool {
+  for (unsigned i = 0; i < blend_count; ++i) {
+    auto const b      = blend_spec(static_cast<blend_mode>(i));
+    auto const scalar = [](blend_factor f) {
+      return f <= blend_factor::inv_src_alpha || f == blend_factor::dest_alpha || f == blend_factor::inv_dest_alpha;
+    };
+    if (
+      !scalar(b.alpha_src)
+      || !scalar(b.alpha_dst)
+      || b.color_src > blend_factor::inv_dest_alpha
+      || b.color_dst > blend_factor::inv_dest_alpha
+      || b.alpha_op > blend_operation::maximum
+      || b.color_op > blend_operation::maximum
+    )
+      return false;
+  }
+  return true;
+}
+
+static_assert(blend_count == 18 && valid_blends());
+enum class alpha_scope : std::uint8_t { straight, premultiplied };
+enum class sampler_mode : std::uint8_t { point_clamp, linear_clamp, anisotropic_wrap };
+enum class sprite_mode : std::uint8_t { solid, texture, glyph, gradient_glyph };
+enum class cull_mode : std::uint8_t { none, front, back };
+
+struct MeshHandle {
+  std::uint32_t index{}, generation{};
+  auto          operator==(MeshHandle const&) const -> bool = default;
+};
+
+static_assert(sizeof(MeshHandle) == 8);
+
+struct Vertex3d {
+  float         x, y, z, nx, ny, nz, u, v;
+  std::uint32_t color;
+};
+
+static_assert(
+  std::is_standard_layout_v<Vertex3d>
+  && sizeof(Vertex3d) == 36
+  && offsetof(Vertex3d, nx) == 12
+  && offsetof(Vertex3d, u) == 24
+  && offsetof(Vertex3d, color) == 32
+);
+
+// The anchor is a pixel offset in the unrotated sprite, relative to its upper left.
+struct SpriteInstance {
+  float         x{}, y{}, z{}, w{}, h{}, origin_x{}, origin_y{}, angle_rad{};
+  float         u0{}, v0{}, u1{1}, v1{1};
+  std::uint32_t color{0xffffffff};
+  sprite_mode   mode{};
+  std::uint32_t bottom_color{0xffffffff};
+};
+
+static_assert(
+  std::is_standard_layout_v<SpriteInstance>
+  && sizeof(SpriteInstance) == 60
+  && offsetof(SpriteInstance, w) == 12
+  && offsetof(SpriteInstance, origin_x) == 20
+  && offsetof(SpriteInstance, u0) == 32
+  && offsetof(SpriteInstance, color) == 48
+  && offsetof(SpriteInstance, mode) == 52
+  && offsetof(SpriteInstance, bottom_color) == 56
+);
+
+struct DrawSprites2d {
+  std::vector<SpriteInstance> instances;
+  TextureHandle               texture{};
+  blend_mode                  blend{blend_mode::alpha};
+  sampler_mode                sampler{};
+  // Describes the texture data. Vertex tint is always straight.
+  alpha_scope                 scope{};
+};
+
+struct TextureDesc {
+  bool generate_mipmaps{};
+};
+
+struct RenderTargetDesc {
+  std::uint32_t width{}, height{};
+  bool          with_depth{};
+  std::uint8_t  sample_count{1};
+};
+
+struct Camera3d {
+  math::Mat4 view{math::identity()}, projection{math::identity()};
+};
+
+struct FogParams {
+  bool        enabled{};
+  float       start{}, end{1};
+  math::Color color{};
+};
+
+struct ClearDepth {
+  float depth{1};
+  bool  enabled{true};
+};
+
+struct DrawMesh3d {
+  MeshHandle    mesh{};
+  math::Mat4    world{math::identity()};
+  TextureHandle texture{};
+  blend_mode    blend{};
+  sampler_mode  sampler{sampler_mode::anisotropic_wrap};
+  bool          depth_test{true}, depth_write{true}, fog_enable{};
+  cull_mode     cull{};
+};
+enum class present_filter : std::uint8_t { compat_bilinear, integer_nearest, sharp_bilinear, bicubic_lanczos };
+enum class present_aa : std::uint8_t { none, fxaa };
+
+struct PresentConfig {
+  present_filter filter{present_filter::sharp_bilinear};
+  present_aa     aa{};
+  bool           enable_cas{};
+  float          cas_sharpness{0.5f};
+};
+
+struct PresentPass {
+  RenderTargetHandle source{}, destination{};
+  PresentConfig      config{};
+};
 
 // Colors are numeric ARGB. Each consecutive triple forms one triangle.
 struct Vertex2d {
@@ -133,13 +265,19 @@ struct Draw2d {
 
 // A default target selects the current back buffer in windowed mode.
 struct RenderPass {
-  RenderTargetHandle  target{};
-  ClearTarget         clear{};
-  std::vector<Draw2d> draws;
+  RenderTargetHandle         target{};
+  ClearTarget                clear{};
+  std::vector<Draw2d>        draws{};
+  Camera3d                   camera{};
+  FogParams                  fog{};
+  ClearDepth                 clear_depth{};
+  std::vector<DrawMesh3d>    meshes{};
+  std::vector<DrawSprites2d> sprites{};
 };
 
 struct RenderFrame {
-  std::vector<RenderPass> passes;
+  std::vector<RenderPass>  passes{};
+  std::vector<PresentPass> presents{};
 };
 
 struct DeviceConfig {
@@ -157,7 +295,7 @@ struct FrameTelemetry {
   bool          device_removed{};
   std::int32_t  last_hresult{};
   bool          debug_layer_active{}, gbv_active{};
-  std::uint64_t debug_error_count{};
+  std::uint64_t debug_error_count{}, sprite_draws{}, sprite_instances{}, mesh_uploads{}, mesh_draws{};
 };
 
 template<class backend_type>
@@ -174,6 +312,17 @@ concept render_backend = requires(
   RenderFrame const&         frame,
   std::vector<std::uint8_t>& out
 ) {
+  requires std::same_as<decltype(backend_type::backend_name), std::string_view const>;
+  requires std::same_as<decltype(backend_type::sdl_window_flags), std::uint64_t const>;
+  requires(!backend_type::backend_name.empty());
+  typename std::integral_constant<std::uint64_t, backend_type::sdl_window_flags>;
+  { backend_type::probe(config) } -> std::same_as<bool>;
+  {
+    backend.create_mesh(std::span<Vertex3d const>{}, std::span<std::uint32_t const>{})
+  } -> std::same_as<result<MeshHandle>>;
+  { backend.destroy_mesh(MeshHandle{}) } -> std::same_as<status>;
+  { backend.create_render_target(RenderTargetDesc{}) } -> std::same_as<result<RenderTargetHandle>>;
+  { backend.create_texture(width, height, format, rgba, TextureDesc{}) } -> std::same_as<result<TextureHandle>>;
   { backend.initialize(config) } -> std::same_as<status>;
   { backend.resize(width, height) } -> std::same_as<status>;
   { backend.create_texture(width, height, format, rgba) } -> std::same_as<result<TextureHandle>>;
@@ -189,16 +338,44 @@ concept render_backend = requires(
   { view.telemetry() } -> std::same_as<FrameTelemetry>;
 };
 
+template<render_backend... backends>
+struct BackendList {
+  static auto select_and_run(std::string_view requested, DeviceConfig const& config, auto&& action) -> status {
+    status     outcome = std::unexpected(error::platform_unavailable);
+    auto const attempt = [&]<class backend_type>(std::type_identity<backend_type> tag) {
+      if ((!requested.empty() && requested != backend_type::backend_name) || !backend_type::probe(config)) return false;
+      if constexpr (std::same_as<decltype(action(tag)), void>) {
+        action(tag);
+        outcome = {};
+      } else outcome = action(tag);
+      return true;
+    };
+    if ((attempt(std::type_identity<backends>{}) || ...)) return outcome;
+    return std::unexpected(error::platform_unavailable);
+  }
+};
+
 class D3d12Backend {
  public:
+  static constexpr std::string_view backend_name     = "d3d12";
+  static constexpr std::uint64_t    sdl_window_flags = 0;
+  static auto                       probe(DeviceConfig const& config) -> bool;
   D3d12Backend();
   ~D3d12Backend();
   D3d12Backend(D3d12Backend&&) noexcept;
   auto operator=(D3d12Backend&&) noexcept -> D3d12Backend&;
   auto initialize(DeviceConfig const& config) -> status;
   auto resize(std::uint32_t width, std::uint32_t height) -> status;
-  auto create_texture(std::uint32_t width, std::uint32_t height, pixel_format format, std::span<std::byte const> rgba)
-    -> result<TextureHandle>;
+  auto create_texture(
+    std::uint32_t              width,
+    std::uint32_t              height,
+    pixel_format               format,
+    std::span<std::byte const> rgba,
+    TextureDesc                desc = {}
+  ) -> result<TextureHandle>;
+  auto create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices) -> result<MeshHandle>;
+  auto destroy_mesh(MeshHandle mesh) -> status;
+  auto create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;
   auto destroy_texture(TextureHandle texture) -> status;
   auto create_render_target(std::uint32_t width, std::uint32_t height) -> result<RenderTargetHandle>;
   auto render_target_texture(RenderTargetHandle target) const -> result<TextureHandle>;
@@ -226,9 +403,24 @@ class Renderer {
 
   auto resize(std::uint32_t width, std::uint32_t height) -> status { return backend_.resize(width, height); }
 
-  auto create_texture(std::uint32_t width, std::uint32_t height, pixel_format format, std::span<std::byte const> rgba)
-    -> result<TextureHandle> {
-    return backend_.create_texture(width, height, format, rgba);
+  auto create_texture(
+    std::uint32_t              width,
+    std::uint32_t              height,
+    pixel_format               format,
+    std::span<std::byte const> rgba,
+    TextureDesc                desc = {}
+  ) -> result<TextureHandle> {
+    return backend_.create_texture(width, height, format, rgba, desc);
+  }
+
+  auto create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices) -> result<MeshHandle> {
+    return backend_.create_mesh(vertices, indices);
+  }
+
+  auto destroy_mesh(MeshHandle mesh) -> status { return backend_.destroy_mesh(mesh); }
+
+  auto create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle> {
+    return backend_.create_render_target(desc);
   }
 
   auto destroy_texture(TextureHandle texture) -> status { return backend_.destroy_texture(texture); }

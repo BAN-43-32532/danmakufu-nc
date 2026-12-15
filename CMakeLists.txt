@@ -60,13 +60,15 @@ target_sources(dnh_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
         engine/core/type.cppm engine/audio/audio.cppm engine/core/context.cppm
         engine/platform/platform.cppm engine/math/math.cppm engine/image/image.cppm engine/graphics/graphics.cppm
+        engine/text/text.cppm
     PRIVATE engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
-        engine/image/image.cpp engine/graphics/d3d12.cpp)
-set_source_files_properties(engine/graphics/d3d12.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
+        engine/image/image.cpp engine/graphics/d3d12.cpp engine/text/text.cpp)
+set_source_files_properties(engine/graphics/d3d12.cpp engine/text/text.cpp
+    PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
-target_link_libraries(dnh_engine PRIVATE zlib d3d12 dxgi d3dcompiler_47 vorbis dr_mp3 ole32 SDL3::SDL3-static
+target_link_libraries(dnh_engine PRIVATE zlib d3d12 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 SDL3::SDL3-static
     # Resolve GCC TLS and unwind helpers before the implicit dynamic pthread import.
     -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnh_apply_engine_checks(dnh_engine)

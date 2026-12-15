@@ -4,7 +4,9 @@ module;
 // Instantiate the SDK interface identifiers in this translation unit only.
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +18,7 @@ module;
 #include <deque>
 #include <dxgi1_6.h>
 #include <expected>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -101,8 +104,9 @@ auto buffer(ID3D12Device* device, std::uint64_t size, D3D12_HEAP_TYPE type, Com<
   desc.Height = desc.MipLevels = desc.DepthOrArraySize = 1;
   desc.SampleDesc.Count                                = 1;
   desc.Layout                                          = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-  auto const state =
-    type == D3D12_HEAP_TYPE_UPLOAD ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COPY_DEST;
+  auto const state = type == D3D12_HEAP_TYPE_UPLOAD  ? D3D12_RESOURCE_STATE_GENERIC_READ
+                   : type == D3D12_HEAP_TYPE_DEFAULT ? D3D12_RESOURCE_STATE_COMMON
+                                                     : D3D12_RESOURCE_STATE_COPY_DEST;
   return ID3D12Device_CreateCommittedResource(
     device, &props, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr, IID_ID3D12Resource, out.address()
   );
@@ -207,6 +211,7 @@ struct Queue {
 };
 
 struct Page {
+  std::uint64_t              alignment{};
   Com<ID3D12Heap>            heap;
   bool                       target{};
   std::vector<unsigned char> used;
@@ -222,6 +227,20 @@ struct Page {
 };
 
 struct Surface {
+  std::unique_ptr<Surface> depth, multisample;
+  unsigned                 samples{1}, levels{1};
+
+  auto output() -> Surface& { return multisample ? *multisample : *this; }
+
+  auto finish(ID3D12GraphicsCommandList* list) -> void {
+    if (!multisample) return;
+    multisample->transition(list, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+    transition(list, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+    ID3D12GraphicsCommandList_ResolveSubresource(
+      list, resource.get(), 0, multisample->resource.get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM
+    );
+  }
+
   Com<ID3D12Resource>   resource;
   std::size_t           page{}, offset{}, tiles{};
   unsigned              width{}, height{}, generation{1};
@@ -239,7 +258,17 @@ struct Surface {
   }
 
   auto transition(ID3D12GraphicsCommandList* list, D3D12_RESOURCE_STATES next) -> void {
+    // Placed RT/DS resources require initialization before any read or resolve.
+    auto const first = needs_activation;
     activate(list);
+    if (first && target) {
+      change_state(list, next == D3D12_RESOURCE_STATE_DEPTH_WRITE ? next : D3D12_RESOURCE_STATE_RENDER_TARGET);
+      ID3D12GraphicsCommandList_DiscardResource(list, resource.get(), nullptr);
+    }
+    change_state(list, next);
+  }
+
+  auto change_state(ID3D12GraphicsCommandList* list, D3D12_RESOURCE_STATES next) -> void {
     if (state == next) return;
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type       = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -252,6 +281,15 @@ struct Surface {
 struct Retirement {
   unsigned      index;
   std::uint64_t graphics, copy;
+  bool          mesh{};
+};
+
+struct Mesh {
+  Com<ID3D12Resource>      resource;
+  D3D12_VERTEX_BUFFER_VIEW vertices{};
+  D3D12_INDEX_BUFFER_VIEW  indices{};
+  unsigned                 generation{1};
+  bool                     retiring{};
 };
 
 auto footprint(unsigned width, unsigned height, DXGI_FORMAT format, unsigned pitch) -> D3D12_TEXTURE_COPY_LOCATION {
@@ -269,19 +307,135 @@ auto subresource(Surface const& surface) -> D3D12_TEXTURE_COPY_LOCATION {
 }
 
 constexpr char shader[] = R"(
-cbuffer Scene : register(b0) { row_major float4x4 projection; uint textured; };
+cbuffer Scene : register(b0) {
+ row_major float4x4 projection;
+ row_major float4x4 model_view;
+ uint4 control;
+ float4 fog_color;
+ float4 options;
+};
 Texture2D atlas : register(t0);
 SamplerState point_clamp : register(s0);
-struct Vertex {float4 position : SV_Position; float2 uv : TEXCOORD; float4 color : COLOR;};
-Vertex vs_main(float3 position : POSITION,float2 uv : TEXCOORD,float4 color : COLOR) {
+SamplerState linear_clamp : register(s1);
+SamplerState anisotropic_wrap : register(s2);
+
+struct Vertex {
+ float4 position : SV_Position;
+ float2 uv : TEXCOORD;
+ float4 color : COLOR;
+ nointerpolation uint mode : TEXCOORD1;
+ float fog : TEXCOORD2;
+};
+Vertex vs_main(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
  Vertex v;
- v.position=mul(float4(position,1),projection);
+ v.position=mul(float4(pos,1),projection);
  v.uv=uv;
  v.color=color.bgra;
+ v.mode=control.x;
+ v.fog=0;
  return v;
 }
-float4 ps_main(Vertex v) : SV_Target {
- return textured ? atlas.Sample(point_clamp,v.uv)*v.color : v.color;
+float2 corner(uint id){
+ return float2(id==1 || id>=4,id==2 || id==3 || id==5);
+}
+Vertex vs_sprite(uint id:SV_VertexID,float3 pos:POSITION,float2 size:TEXCOORD0,float3 anchor:TEXCOORD1,
+ float4 rect:TEXCOORD2,float4 color:COLOR0,uint mode:TEXCOORD3,float4 bottom:COLOR1){
+ float2 t=corner(id);
+ float2 d=t*size-anchor.xy;
+ float s,c;
+ sincos(anchor.z,s,c);
+ pos.xy+=float2(c*d.x-s*d.y,s*d.x+c*d.y);
+ Vertex v=vs_main(pos,lerp(rect.xy,rect.zw,t),mode==3?lerp(color,bottom,t.y):color);
+ v.mode=mode;
+ return v;
+}
+Vertex vs_mesh(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
+ float4 eye=mul(float4(pos,1),model_view);
+ Vertex v=vs_main(pos,uv,color);
+ v.position=mul(eye,projection);
+ v.fog=saturate((eye.z-options.x)*options.y);
+ return v;
+}
+float4 ps_main(Vertex v):SV_Target{
+ float4 result=v.color;
+ if(v.mode!=0){
+ float4 texel=control.y==0?atlas.Sample(point_clamp,v.uv):control.y==1?atlas.Sample(linear_clamp,v.uv):atlas.Sample(anisotropic_wrap,v.uv);
+ if(v.mode>=2) result.a*=texel.r;
+ else {
+ if(control.z!=0)texel.rgb=texel.a>0?texel.rgb/texel.a:0;
+ result*=texel;
+ }
+ }
+ result.rgb=lerp(result.rgb,fog_color.rgb,v.fog);
+ if(control.w!=0)result.rgb*=result.a;
+ return result;
+}
+
+struct Screen {float4 position:SV_Position;float2 uv:TEXCOORD;};
+Screen vs_present(uint id:SV_VertexID){
+ Screen v;
+ v.uv=corner(id);
+ v.position=float4(v.uv*float2(2,-2)+float2(-1,1),0,1);
+ return v;
+}
+float4 linear_sample(float2 uv){return atlas.SampleLevel(linear_clamp,uv,0);}
+float4 cubic(float t){
+ float t2=t*t,t3=t*t2;
+ return float4(-t+2*t2-t3,2-5*t2+3*t3,t+4*t2-3*t3,-t2+t3)*0.5;
+}
+float4 resample(float2 uv,float2 size){
+ if(control.x==0)return linear_sample(uv);
+ if(control.x==1)return atlas.SampleLevel(point_clamp,uv,0);
+ float2 p=uv*size;
+ if(control.x==2){
+ float2 delta=frac(p)-0.5;
+ float2 scale=max(1,options.xy);
+ float2 edge=0.5-0.5/scale;
+ return linear_sample((floor(p)+0.5+(delta-clamp(delta,-edge,edge))*scale)/size);
+ }
+ p-=0.5;
+ float4 wx=cubic(frac(p.x)),wy=cubic(frac(p.y)),sum=0;
+ [unroll] for(int y=0;y<4;++y)
+ [unroll] for(int x=0;x<4;++x)
+ sum+=wx[x]*wy[y]*linear_sample((floor(p)+float2(x,y)-0.5)/size);
+ return saturate(sum);
+}
+float luma(float3 c){return dot(c,float3(0.299,0.587,0.114));}
+float3 antialias(float2 uv,float2 step_uv,float3 center){
+ float nw=luma(linear_sample(uv-step_uv).rgb);
+ float ne=luma(linear_sample(uv+step_uv*float2(1,-1)).rgb);
+ float sw=luma(linear_sample(uv+step_uv*float2(-1,1)).rgb);
+ float se=luma(linear_sample(uv+step_uv).rgb);
+ float lo=min(luma(center),min(min(nw,ne),min(sw,se)));
+ float hi=max(luma(center),max(max(nw,ne),max(sw,se)));
+ if(hi-lo<max(0.0312,hi*0.125))return center;
+ float2 dir=float2(sw+se-nw-ne,nw+sw-ne-se);
+ float norm=min(abs(dir.x),abs(dir.y))+max((nw+ne+sw+se)/32,1.0/128);
+ dir=clamp(dir/norm,-8,8)*step_uv;
+ float3 a=(linear_sample(uv-dir/6).rgb+linear_sample(uv+dir/6).rgb)*0.5;
+ float3 b=a*0.5+(linear_sample(uv-dir*0.5).rgb+linear_sample(uv+dir*0.5).rgb)*0.25;
+ return luma(b)<lo || luma(b)>hi?a:b;
+}
+// FidelityFX CAS cross kernel, with a per-channel contrast limit.
+float3 sharpen(float2 uv,float2 step_uv,float3 center){
+ float3 n=linear_sample(uv-float2(0,step_uv.y)).rgb;
+ float3 s=linear_sample(uv+float2(0,step_uv.y)).rgb;
+ float3 e=linear_sample(uv+float2(step_uv.x,0)).rgb;
+ float3 w=linear_sample(uv-float2(step_uv.x,0)).rgb;
+ float3 lo=min(center,min(min(n,s),min(e,w)));
+ float3 hi=max(center,max(max(n,s),max(e,w)));
+ float3 amp=sqrt(saturate(min(lo,1-hi)/max(hi,0.00001)));
+ float3 weight=-amp/lerp(8,5,options.z);
+ return saturate((center+weight*(n+s+e+w))/(1+4*weight));
+}
+float4 ps_present(Screen v):SV_Target{
+ uint w,h;
+ atlas.GetDimensions(w,h);
+ float2 size=float2(w,h);
+ float4 color=resample(v.uv,size);
+ if(control.y!=0)color.rgb=antialias(v.uv,1/size,color.rgb);
+ if(control.z!=0)color.rgb=sharpen(v.uv,1/size,color.rgb);
+ return color;
 }
 )";
 
@@ -321,52 +475,67 @@ consteval auto blend_state(blend_mode mode) -> D3D12_RENDER_TARGET_BLEND_DESC {
     D3D12_BLEND_DEST_ALPHA,
     D3D12_BLEND_INV_DEST_ALPHA
   };
-  auto const                     spec = blend_spec(mode);
-  auto const                     dest = factors[static_cast<unsigned>(spec.destination)];
-  D3D12_RENDER_TARGET_BLEND_DESC desc{
+  constexpr D3D12_BLEND_OP operations[]{
+    D3D12_BLEND_OP_ADD, D3D12_BLEND_OP_SUBTRACT, D3D12_BLEND_OP_REV_SUBTRACT, D3D12_BLEND_OP_MIN, D3D12_BLEND_OP_MAX
+  };
+  auto const spec = blend_spec(mode);
+  return {
     mode != blend_mode::opaque,
     false,
-    factors[static_cast<unsigned>(spec.source)],
-    dest,
-    D3D12_BLEND_OP_ADD,
-    D3D12_BLEND_ONE,
-    mode == blend_mode::alpha ? D3D12_BLEND_INV_SRC_ALPHA : dest,
-    D3D12_BLEND_OP_ADD,
+    factors[static_cast<unsigned>(spec.color_src)],
+    factors[static_cast<unsigned>(spec.color_dst)],
+    operations[static_cast<unsigned>(spec.color_op)],
+    factors[static_cast<unsigned>(spec.alpha_src)],
+    factors[static_cast<unsigned>(spec.alpha_dst)],
+    operations[static_cast<unsigned>(spec.alpha_op)],
     D3D12_LOGIC_OP_NOOP,
     D3D12_COLOR_WRITE_ENABLE_ALL
   };
-  return desc;
 }
 
-constexpr std::array blends{
-  blend_state(blend_mode::opaque),
-  blend_state(blend_mode::alpha),
-  blend_state(blend_mode::add_rgb),
-  blend_state(blend_mode::add_argb)
+constexpr auto blends = []() consteval {
+  std::array<D3D12_RENDER_TARGET_BLEND_DESC, blend_count> states;
+  for (unsigned i = 0; i < blend_count; ++i) states[i] = blend_state(static_cast<blend_mode>(i));
+  return states;
+}();
+enum class stream_kind : std::uint8_t { triangles, sprites, mesh, present };
+
+struct PipelineKey {
+  stream_kind kind{};
+  blend_mode  blend{};
+  unsigned    samples{1};
+  bool        test{}, write{};
+  cull_mode   cull{};
+  auto        operator<=>(PipelineKey const&) const = default;
 };
+
+constexpr auto depth_format = DXGI_FORMAT_D24_UNORM_S8_UINT;
 constexpr auto color_format = DXGI_FORMAT_R8G8B8A8_UNORM;
 using clock_type            = std::chrono::steady_clock;
 }  // namespace
 
 struct D3d12Backend::Impl {
-  bool                                                initialized{};
-  FrameTelemetry                                      stats;
-  Com<IDXGIFactory4>                                  factory;
-  Com<ID3D12Device>                                   device;
-  Com<ID3D12InfoQueue>                                info;
-  Queue                                               graphics, copy;
-  Com<IDXGISwapChain3>                                swap;
-  HANDLE                                              latency{};
-  bool                                                tearing{};
-  std::array<Surface, back_count>                     buffers;
-  Descriptors                                         srv, rtv, visible;
-  Com<ID3D12RootSignature>                            root;
-  std::array<Com<ID3D12PipelineState>, blends.size()> pipelines;
-  std::vector<Page>                                   pages;
-  std::vector<Surface>                                surfaces;
-  std::deque<Retirement>                              retired;
-  clock_type::time_point                              previous{};
-  std::array<std::int64_t, 120>                       intervals{};
+  bool                                            initialized{};
+  FrameTelemetry                                  stats;
+  Com<IDXGIFactory4>                              factory;
+  Com<ID3D12Device>                               device;
+  Com<ID3D12InfoQueue>                            info;
+  Queue                                           graphics, copy;
+  Com<IDXGISwapChain3>                            swap;
+  HANDLE                                          latency{};
+  bool                                            tearing{};
+  std::array<Surface, back_count>                 buffers;
+  Descriptors                                     srv, rtv, visible, dsv;
+  std::vector<Mesh>                               meshes;
+  Com<ID3D12RootSignature>                        root;
+  std::map<PipelineKey, Com<ID3D12PipelineState>> pipelines;
+  std::array<Com<ID3DBlob>, 4>                    vertex_code;
+  Com<ID3DBlob>                                   pixel_code, present_code;
+  std::vector<Page>                               pages;
+  std::vector<Surface>                            surfaces;
+  std::deque<Retirement>                          retired;
+  clock_type::time_point                          previous{};
+  std::array<std::int64_t, 120>                   intervals{};
 
   ~Impl() {
     graphics.wait(graphics.serial);
@@ -404,7 +573,12 @@ struct D3d12Backend::Impl {
         }
       }
     }
-    if (!check(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))) return false;
+    if (
+      (!config.enable_debug_layer
+       || FAILED(CreateDXGIFactory2(DXGI_CREATE_FACTORY_DEBUG, IID_IDXGIFactory4, factory.address())))
+      && !check(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))
+    )
+      return false;
     auto const create = [&](IDXGIAdapter1* adapter, bool warp) {
       DXGI_ADAPTER_DESC1 desc{};
       if (FAILED(IDXGIAdapter1_GetDesc1(adapter, &desc)) || (!warp && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)))
@@ -416,10 +590,13 @@ struct D3d12Backend::Impl {
         if (warp) check(hr);
         return false;
       }
-      char name[512]{};
-      WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof(name), nullptr, nullptr);
-      stats.adapter_name = name;
-      stats.is_warp      = warp;
+      auto const length = WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, nullptr, 0, nullptr, nullptr);
+      if (length > 0) {
+        stats.adapter_name.resize(static_cast<std::size_t>(length));
+        WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, stats.adapter_name.data(), length, nullptr, nullptr);
+        stats.adapter_name.pop_back();
+      }
+      stats.is_warp = warp;
       return true;
     };
     Com<IDXGIAdapter1> adapter;
@@ -456,7 +633,7 @@ struct D3d12Backend::Impl {
     D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
     D3D12_ROOT_PARAMETER   params[2]{};
     params[0].ParameterType                   = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    params[0].Constants                       = {0, 0, 17};
+    params[0].Constants                       = {0, 0, 44};
     params[1].ParameterType                   = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[1].DescriptorTable                 = {1, &range};
     params[1].ShaderVisibility                = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -476,10 +653,18 @@ struct D3d12Backend::Impl {
       0,
       D3D12_SHADER_VISIBILITY_PIXEL
     };
+    auto samplers              = std::array{sampler, sampler, sampler};
+    samplers[1].Filter         = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    samplers[1].ShaderRegister = 1;
+    auto& wrap                 = samplers[2];
+    wrap.ShaderRegister        = 2;
+    wrap.Filter                = D3D12_FILTER_ANISOTROPIC;
+    wrap.MaxAnisotropy         = 16;
+    wrap.AddressU = wrap.AddressV = wrap.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
     D3D12_ROOT_SIGNATURE_DESC signature{
-      2, params, 1, &sampler, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
+      2, params, 3, samplers.data(), D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
     };
-    Com<ID3DBlob> blob, vs, ps;
+    Com<ID3DBlob> blob;
     if (!check(D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1, blob.put(), nullptr)))
       return false;
     auto const data = binary(blob.get());
@@ -487,10 +672,37 @@ struct D3d12Backend::Impl {
       !check(ID3D12Device_CreateRootSignature(
         device.get(), 0, data.pShaderBytecode, data.BytecodeLength, IID_ID3D12RootSignature, root.address()
       ))
-      || !check(compile("vs_main", "vs_5_0", vs))
-      || !check(compile("ps_main", "ps_5_0", ps))
+      || !check(compile("ps_main", "ps_5_0", pixel_code))
+      || !check(compile("ps_present", "ps_5_0", present_code))
     )
       return false;
+    constexpr char const* entries[]{"vs_main", "vs_sprite", "vs_mesh", "vs_present"};
+    for (unsigned i = 0; i < vertex_code.size(); ++i)
+      if (!check(compile(entries[i], "vs_5_0", vertex_code[i]))) return false;
+    for (unsigned i = 0; i < blend_count; ++i)
+      if (!prepare({stream_kind::triangles, static_cast<blend_mode>(i)})) return false;
+    return true;
+  }
+
+  auto prepare(PipelineKey key) -> bool {
+    if (static_cast<unsigned>(key.blend) >= blends.size() || key.cull > cull_mode::back) return false;
+    if (pipelines.contains(key)) return true;
+    constexpr auto                     instance = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
+    constexpr D3D12_INPUT_ELEMENT_DESC sprites[]{
+      {"POSITION", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, instance, 1},
+      {"TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 12, instance, 1},
+      {"TEXCOORD", 1,    DXGI_FORMAT_R32G32B32_FLOAT, 0, 20, instance, 1},
+      {"TEXCOORD", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 32, instance, 1},
+      {   "COLOR", 0,                   color_format, 0, 48, instance, 1},
+      {"TEXCOORD", 3,            DXGI_FORMAT_R8_UINT, 0, 52, instance, 1},
+      {   "COLOR", 1,                   color_format, 0, 56, instance, 1}
+    };
+    constexpr auto                     vertex = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+    constexpr D3D12_INPUT_ELEMENT_DESC mesh[]{
+      {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
+      {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 24, vertex, 0},
+      {   "COLOR", 0,                color_format, 0, 32, vertex, 0}
+    };
     constexpr D3D12_INPUT_ELEMENT_DESC layout[]{
       {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
       {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
@@ -502,8 +714,8 @@ struct D3d12Backend::Impl {
     constexpr auto                     off = blends[0];
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{
       .pRootSignature = root.get(),
-      .VS             = binary(vs.get()),
-      .PS             = binary(ps.get()),
+      .VS             = binary(vertex_code[static_cast<unsigned>(key.kind)].get()),
+      .PS             = binary(key.kind == stream_kind::present ? present_code.get() : pixel_code.get()),
       .DS             = {},
       .HS             = {},
       .GS             = {},
@@ -529,13 +741,24 @@ struct D3d12Backend::Impl {
       .CachedPSO             = {},
       .Flags                 = D3D12_PIPELINE_STATE_FLAG_NONE
     };
-    for (unsigned i = 0; i < blends.size(); ++i) {
-      desc.BlendState.RenderTarget[0] = blends[i];
-      if (!check(ID3D12Device_CreateGraphicsPipelineState(
-            device.get(), &desc, IID_ID3D12PipelineState, pipelines[i].address()
-          )))
-        return false;
+    if (key.kind == stream_kind::sprites) desc.InputLayout = {sprites, 7};
+    if (key.kind == stream_kind::mesh) desc.InputLayout = {mesh, 3};
+    if (key.kind == stream_kind::present) desc.InputLayout = {};
+    desc.BlendState.RenderTarget[0]        = blends[static_cast<unsigned>(key.blend)];
+    desc.SampleDesc.Count                  = key.samples;
+    desc.RasterizerState.MultisampleEnable = key.samples > 1;
+    constexpr D3D12_CULL_MODE modes[]{D3D12_CULL_MODE_NONE, D3D12_CULL_MODE_FRONT, D3D12_CULL_MODE_BACK};
+    desc.RasterizerState.CullMode = modes[static_cast<unsigned>(key.cull)];
+    if (key.test || key.write) {
+      desc.DSVFormat                        = depth_format;
+      desc.DepthStencilState.DepthEnable    = true;
+      desc.DepthStencilState.DepthWriteMask = key.write ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
+      desc.DepthStencilState.DepthFunc = key.test ? D3D12_COMPARISON_FUNC_LESS_EQUAL : D3D12_COMPARISON_FUNC_ALWAYS;
     }
+    Com<ID3D12PipelineState> state;
+    if (!check(ID3D12Device_CreateGraphicsPipelineState(device.get(), &desc, IID_ID3D12PipelineState, state.address())))
+      return false;
+    pipelines.emplace(key, std::move(state));
     return true;
   }
 
@@ -599,6 +822,7 @@ struct D3d12Backend::Impl {
       || !check(copy.create(device.get(), D3D12_COMMAND_LIST_TYPE_COPY))
       || !check(srv.create(device.get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, capacity + 1))
       || !check(rtv.create(device.get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, capacity + back_count))
+      || !check(dsv.create(device.get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, capacity))
       || !check(visible.create(device.get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, capacity * ring_size, true))
       || !pipeline()
     )
@@ -614,30 +838,47 @@ struct D3d12Backend::Impl {
 
   auto place(Surface& s, DXGI_FORMAT format) -> bool {
     D3D12_RESOURCE_DESC desc{};
-    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    desc.Width     = s.width;
-    desc.Height    = s.height;
-    desc.MipLevels = desc.DepthOrArraySize = 1;
-    desc.Format                            = format;
-    desc.SampleDesc.Count                  = 1;
-    if (s.target) desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    desc.Dimension        = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width            = s.width;
+    desc.Height           = s.height;
+    desc.MipLevels        = static_cast<UINT16>(s.levels);
+    desc.DepthOrArraySize = 1;
+    desc.Format           = format;
+    desc.SampleDesc.Count = s.samples;
+    if (s.target)
+      desc.Flags =
+        format == depth_format ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    if (s.samples > 1) {
+      D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS query{
+        format, s.samples, D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE, 0
+      };
+      if (
+        !check(ID3D12Device_CheckFeatureSupport(
+          device.get(), D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &query, sizeof(query)
+        ))
+        || !query.NumQualityLevels
+      )
+        return false;
+    }
     auto const alloc = ID3D12Device_GetResourceAllocationInfo(device.get(), 0, 1, &desc);
-    if (alloc.SizeInBytes == UINT64_MAX || alloc.Alignment > tile) return check(E_INVALIDARG);
-    s.tiles = (alloc.SizeInBytes + tile - 1) / tile;
+    if (alloc.SizeInBytes == UINT64_MAX || !alloc.Alignment) return check(E_INVALIDARG);
+    auto const alignment = s.samples > 1 ? std::uint64_t{D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT} : tile;
+    s.tiles              = (alloc.SizeInBytes + alignment - 1) / alignment;
     for (s.page = 0; s.page < pages.size(); ++s.page) {
       auto const& page = pages[s.page];
-      if (page.target != s.target) continue;
+      if (page.target != s.target || page.alignment != alignment) continue;
       s.offset = page.find(s.tiles);
       if (s.offset < page.used.size()) break;
     }
     if (s.page == pages.size()) {
       Page page;
-      page.target = s.target;
-      page.used.resize(std::max<std::size_t>(256, s.tiles));
+      page.target    = s.target;
+      page.alignment = alignment;
+      page.used.resize(std::max<std::size_t>(16uz * 1024 * 1024 / alignment, s.tiles));
       D3D12_HEAP_DESC heap{
-        page.used.size() * tile,
+        page.used.size() * alignment,
         {D3D12_HEAP_TYPE_DEFAULT, D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_MEMORY_POOL_UNKNOWN, 1, 1},
-        0,
+        alignment,
         s.target ? D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES : D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES
       };
       if (!check(ID3D12Device_CreateHeap(device.get(), &heap, IID_ID3D12Heap, page.heap.address()))) return false;
@@ -648,7 +889,7 @@ struct D3d12Backend::Impl {
     if (!check(ID3D12Device_CreatePlacedResource(
           device.get(),
           page.heap.get(),
-          s.offset * tile,
+          s.offset * alignment,
           &desc,
           D3D12_RESOURCE_STATE_COMMON,
           nullptr,
@@ -660,15 +901,25 @@ struct D3d12Backend::Impl {
     return true;
   }
 
-  auto release(unsigned index) -> void {
-    auto& s = surfaces[index];
+  auto free_range(Surface& s) -> void {
+    if (!s.resource.get()) return;
     s.resource.reset();
     std::fill_n(pages[s.page].used.data() + s.offset, s.tiles, 0);
+  }
+
+  auto release(unsigned index) -> void {
+    auto& s = surfaces[index];
+    if (s.depth) free_range(*s.depth);
+    if (s.multisample) free_range(*s.multisample);
+    s.depth.reset();
+    s.multisample.reset();
+    free_range(s);
     s.retiring = false;
     if (++s.generation == 0) ++s.generation;
   }
 
-  auto allocate(unsigned width, unsigned height, DXGI_FORMAT format, bool target) -> result<TextureHandle> {
+  auto allocate(unsigned width, unsigned height, DXGI_FORMAT format, bool target, unsigned levels = 1)
+    -> result<TextureHandle> {
     if (
       !width || !height || width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION
     )
@@ -681,11 +932,12 @@ struct D3d12Backend::Impl {
     s.width            = width;
     s.height           = height;
     s.target           = target;
+    s.levels           = levels;
     s.state            = D3D12_RESOURCE_STATE_COMMON;
     s.needs_activation = true;
     if (!place(s, format)) return unavailable;
     ID3D12Device_CreateShaderResourceView(device.get(), s.resource.get(), nullptr, srv.cpu(index));
-    if (target) ID3D12Device_CreateRenderTargetView(device.get(), s.resource.get(), nullptr, rtv.cpu(index));
+
     return TextureHandle{index, s.generation};
   }
 
@@ -712,34 +964,89 @@ struct D3d12Backend::Impl {
     return {};
   }
 
+  auto valid_mesh(MeshHandle h) const -> bool {
+    return h.index < meshes.size()
+        && meshes[h.index].resource.get()
+        && !meshes[h.index].retiring
+        && meshes[h.index].generation == h.generation;
+  }
+
   auto ready() const -> bool {
     return !retired.empty() && graphics.complete(retired.front().graphics) && copy.complete(retired.front().copy);
+  }
+
+  auto destination(RenderTargetHandle handle) -> Surface* {
+    if (handle != RenderTargetHandle{}) return find(handle);
+    if (!swap.get()) return nullptr;
+    auto& b = buffers[IDXGISwapChain3_GetCurrentBackBufferIndex(swap.get())];
+    return b.resource.get() ? &b : nullptr;
+  }
+
+  static auto mesh_key(DrawMesh3d const& draw, unsigned samples) -> PipelineKey {
+    return {stream_kind::mesh, draw.blend, samples, draw.depth_test, draw.depth_write, draw.cull};
   }
 
   auto validate(RenderFrame const& frame) -> result<std::size_t> {
     std::size_t bytes{};
     unsigned    draws{};
     for (auto const& pass: frame.passes) {
-      if (pass.target == RenderTargetHandle{}) {
-        if (!swap.get() || !buffers[IDXGISwapChain3_GetCurrentBackBufferIndex(swap.get())].resource.get())
-          return bad_handle;
-      } else if (!find(pass.target)) return bad_handle;
-      for (auto const& draw: pass.draws) {
+      auto* surface = destination(pass.target);
+      if (!surface) return bad_handle;
+      auto const samples       = surface->output().samples;
+      auto const valid_texture = [&](TextureHandle t) {
+        if (t == TextureHandle{}) return true;
+        auto* source = find(t);
+        return source && source != surface;
+      };
+      auto const append = [&](auto const& data) {
+        auto const size = data.size() * sizeof(data.front());
+        if (!size || size > UINT_MAX || ++draws > capacity) return false;
+        bytes += size;
+        return true;
+      };
+      if (surface->depth && pass.clear_depth.enabled && !(pass.clear_depth.depth >= 0 && pass.clear_depth.depth <= 1))
+        return bad_argument;
+      for (auto const& draw: pass.meshes) {
+        if (!valid_mesh(draw.mesh) || !valid_texture(draw.texture)) return bad_handle;
         if (
-          draw.texture != TextureHandle{}
-          && (!find(draw.texture) || (pass.target.generation && draw.texture.index == pass.target.index))
-        )
-          return bad_handle;
-        if (
-          draw.vertices.empty()
-          || draw.vertices.size() % 3
-          || draw.vertices.size() > UINT_MAX / sizeof(Vertex2d)
-          || ++draws > capacity
-          || static_cast<unsigned>(draw.blend) >= blends.size()
+          ++draws > capacity
+          || draw.sampler > sampler_mode::anisotropic_wrap
+          || ((draw.depth_test || draw.depth_write) && !surface->depth)
+          || (draw.fog_enable && pass.fog.enabled && !(pass.fog.end > pass.fog.start))
         )
           return bad_argument;
-        bytes += draw.vertices.size() * sizeof(Vertex2d);
+        if (!prepare(mesh_key(draw, samples))) return unavailable;
       }
+      for (auto const& draw: pass.draws) {
+        if (!valid_texture(draw.texture)) return bad_handle;
+        if (draw.vertices.size() % 3 || !append(draw.vertices)) return bad_argument;
+        if (!prepare({stream_kind::triangles, draw.blend, samples})) return unavailable;
+      }
+      for (auto const& draw: pass.sprites) {
+        if (!valid_texture(draw.texture)) return bad_handle;
+        if (
+          !append(draw.instances)
+          || draw.sampler > sampler_mode::anisotropic_wrap
+          || draw.scope > alpha_scope::premultiplied
+        )
+          return bad_argument;
+        for (auto const& item: draw.instances)
+          if (item.mode > sprite_mode::gradient_glyph || (item.mode != sprite_mode::solid && !draw.texture.generation))
+            return bad_argument;
+        if (!prepare({stream_kind::sprites, draw.blend, samples})) return unavailable;
+      }
+    }
+    for (auto const& pass: frame.presents) {
+      auto* out = destination(pass.destination);
+      if (!out || !find(pass.source) || pass.source == pass.destination) return bad_handle;
+      if (
+        ++draws > capacity
+        || pass.config.filter > present_filter::bicubic_lanczos
+        || pass.config.aa > present_aa::fxaa
+        || !std::isfinite(pass.config.cas_sharpness)
+      )
+        return bad_argument;
+      if (!prepare({stream_kind::present, blend_mode::opaque, out->output().samples})) return unavailable;
     }
     return bytes;
   }
@@ -749,51 +1056,163 @@ struct D3d12Backend::Impl {
     unsigned    descriptor;
   };
 
-  auto record(RenderPass const& pass, Cursor& cursor) -> void {
-    auto& [offset, descriptor] = cursor;
-    auto&      slot            = graphics.current();
-    auto*      list            = slot.commands.get();
-    auto const windowed        = pass.target == RenderTargetHandle{};
-    auto const index           = windowed ? IDXGISwapChain3_GetCurrentBackBufferIndex(swap.get()) : pass.target.index;
-    auto&      target          = windowed ? buffers[index] : surfaces[index];
-    auto const handle          = rtv.cpu(windowed ? capacity + index : index);
+  struct Constants {
+    math::Mat4              projection{}, model_view{};
+    std::array<unsigned, 4> control{};
+    math::Color             fog{};
+    std::array<float, 4>    options{};
+  };
+
+  static_assert(sizeof(Constants) == 44 * sizeof(float));
+
+  auto bind(Cursor& cursor, PipelineKey key, TextureHandle texture, Constants const& values) -> void {
+    auto* list = graphics.current().commands.get();
+    if (texture.generation) surfaces[texture.index].transition(list, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    auto const descriptor = cursor.descriptor++;
+    ID3D12Device_CopyDescriptorsSimple(
+      device.get(),
+      1,
+      visible.cpu(descriptor),
+      srv.cpu(texture.generation ? texture.index : capacity),
+      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV
+    );
+    ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(list, 1, visible.gpu(descriptor));
+    ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(list, 0, 44, &values, 0);
+    ID3D12GraphicsCommandList_SetPipelineState(list, pipelines.at(key).get());
+  }
+
+  auto upload(Cursor& cursor, auto const& items) -> void {
+    auto&          slot   = graphics.current();
+    constexpr auto stride = sizeof(items.front());
+    auto const     bytes  = items.size() * stride;
+    std::memcpy(slot.mapped + cursor.offset, items.data(), bytes);
+    D3D12_VERTEX_BUFFER_VIEW vertices{
+      ID3D12Resource_GetGPUVirtualAddress(slot.upload.get()) + cursor.offset, static_cast<unsigned>(bytes), stride
+    };
+    ID3D12GraphicsCommandList_IASetVertexBuffers(slot.commands.get(), 0, 1, &vertices);
+    cursor.offset += bytes;
+  }
+
+  auto begin_target(RenderTargetHandle handle, ClearTarget clear) -> D3D12_CPU_DESCRIPTOR_HANDLE {
+    auto*      list   = graphics.current().commands.get();
+    auto&      target = destination(handle)->output();
+    auto const index =
+      handle.generation ? handle.index : capacity + IDXGISwapChain3_GetCurrentBackBufferIndex(swap.get());
+    auto const view = rtv.cpu(index);
     target.transition(list, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &handle, false, nullptr);
-    if (pass.clear.enabled) {
-      auto const  c = pass.clear.color;
+    ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &view, false, nullptr);
+    if (clear.enabled) {
+      auto const  c = clear.color;
       float const color[]{c.r, c.g, c.b, c.a};
-      ID3D12GraphicsCommandList_ClearRenderTargetView(list, handle, color, 0, nullptr);
+      ID3D12GraphicsCommandList_ClearRenderTargetView(list, view, color, 0, nullptr);
     }
-    auto const           w = static_cast<float>(target.width), h = static_cast<float>(target.height);
-    D3D12_VIEWPORT const viewport{0, 0, w, h, 0, 1};
+    D3D12_VIEWPORT const viewport{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
     D3D12_RECT const     rect{0, 0, static_cast<LONG>(target.width), static_cast<LONG>(target.height)};
     ID3D12GraphicsCommandList_RSSetViewports(list, 1, &viewport);
     ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &rect);
-    auto const projection = math::ortho_off_center_lh(0, w, h, 0, 0, 1);
-    ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(list, 0, 16, &projection, 0);
-    for (auto const& draw: pass.draws) {
-      bool const textured = draw.texture.generation != 0;
-      if (textured) surfaces[draw.texture.index].transition(list, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-      ID3D12Device_CopyDescriptorsSimple(
-        device.get(),
-        1,
-        visible.cpu(descriptor),
-        srv.cpu(textured ? draw.texture.index : capacity),
-        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV
-      );
-      ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(list, 1, visible.gpu(descriptor++));
-      ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstant(list, 0, textured, 16);
-      ID3D12GraphicsCommandList_SetPipelineState(list, pipelines[static_cast<unsigned>(draw.blend)].get());
-      auto const bytes = draw.vertices.size() * sizeof(Vertex2d);
-      std::memcpy(slot.mapped + offset, draw.vertices.data(), bytes);
-      D3D12_VERTEX_BUFFER_VIEW const vertices{
-        ID3D12Resource_GetGPUVirtualAddress(slot.upload.get()) + offset, static_cast<unsigned>(bytes), sizeof(Vertex2d)
-      };
-      ID3D12GraphicsCommandList_IASetVertexBuffers(list, 0, 1, &vertices);
-      ID3D12GraphicsCommandList_DrawInstanced(list, static_cast<unsigned>(draw.vertices.size()), 1, 0, 0);
-      offset += bytes;
+    return view;
+  }
+
+  auto end_target(RenderTargetHandle handle) -> void {
+    auto* list   = graphics.current().commands.get();
+    auto& target = *destination(handle);
+    if (handle.generation) target.finish(list);
+    else target.transition(list, D3D12_RESOURCE_STATE_PRESENT);
+  }
+
+  auto record(RenderPass const& pass, Cursor& cursor) -> void {
+    auto*      list    = graphics.current().commands.get();
+    auto&      target  = *destination(pass.target);
+    auto const samples = target.output().samples;
+    auto const view    = begin_target(pass.target, pass.clear);
+    auto const depth   = dsv.cpu(pass.target.index);
+    if (target.depth) {
+      target.depth->transition(list, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+      if (pass.clear_depth.enabled)
+        ID3D12GraphicsCommandList_ClearDepthStencilView(
+          list, depth, D3D12_CLEAR_FLAG_DEPTH, pass.clear_depth.depth, 0, 0, nullptr
+        );
     }
-    if (windowed) target.transition(list, D3D12_RESOURCE_STATE_PRESENT);
+    for (auto const& draw: pass.meshes) {
+      auto const& mesh = meshes[draw.mesh.index];
+      ID3D12GraphicsCommandList_OMSetRenderTargets(
+        list, 1, &view, false, draw.depth_test || draw.depth_write ? &depth : nullptr
+      );
+      Constants values{pass.camera.projection, math::mul(draw.world, pass.camera.view)};
+      values.control = {
+        draw.texture.generation != 0,
+        static_cast<unsigned>(draw.sampler),
+        0,
+        draw.blend == blend_mode::premultiplied_alpha
+      };
+      if (draw.fog_enable && pass.fog.enabled) {
+        values.fog     = pass.fog.color;
+        values.options = {pass.fog.start, 1 / (pass.fog.end - pass.fog.start), 0, 0};
+      }
+      bind(cursor, mesh_key(draw, samples), draw.texture, values);
+      ID3D12GraphicsCommandList_IASetVertexBuffers(list, 0, 1, &mesh.vertices);
+      ID3D12GraphicsCommandList_IASetIndexBuffer(list, &mesh.indices);
+      ID3D12GraphicsCommandList_DrawIndexedInstanced(list, mesh.indices.SizeInBytes / 4, 1, 0, 0, 0);
+      ++stats.mesh_draws;
+    }
+    ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &view, false, nullptr);
+    auto const projection =
+      math::ortho_off_center_lh(0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 0, 1);
+    for (auto const& draw: pass.draws) {
+      Constants values{projection};
+      values.control[0] = draw.texture.generation != 0;
+      bind(cursor, {stream_kind::triangles, draw.blend, samples}, draw.texture, values);
+      upload(cursor, draw.vertices);
+      ID3D12GraphicsCommandList_DrawInstanced(list, static_cast<unsigned>(draw.vertices.size()), 1, 0, 0);
+    }
+    for (auto const& draw: pass.sprites) {
+      Constants values{projection};
+      values.control = {
+        0,
+        static_cast<unsigned>(draw.sampler),
+        draw.scope == alpha_scope::premultiplied,
+        draw.blend == blend_mode::premultiplied_alpha
+      };
+      bind(cursor, {stream_kind::sprites, draw.blend, samples}, draw.texture, values);
+      upload(cursor, draw.instances);
+      ID3D12GraphicsCommandList_DrawInstanced(list, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
+      ++stats.sprite_draws;
+      stats.sprite_instances += draw.instances.size();
+    }
+    end_target(pass.target);
+  }
+
+  auto record(PresentPass const& pass, Cursor& cursor) -> void {
+    auto& source = *find(pass.source);
+    auto& target = *destination(pass.destination);
+    begin_target(
+      pass.destination,
+      {
+        {0, 0, 0, 1}
+    }
+    );
+    auto const w = static_cast<float>(source.width), h = static_cast<float>(source.height);
+    auto const dw = static_cast<float>(target.width), dh = static_cast<float>(target.height);
+    auto       scale   = std::min(dw / w, dh / h);
+    auto const integer = pass.config.filter == present_filter::integer_nearest;
+    if (integer && scale >= 1) scale = std::floor(scale);
+    auto const           x = (dw - w * scale) * 0.5f, y = (dh - h * scale) * 0.5f;
+    D3D12_VIEWPORT const viewport{integer ? std::floor(x) : x, integer ? std::floor(y) : y, w * scale, h * scale, 0, 1};
+    auto*                list = graphics.current().commands.get();
+    ID3D12GraphicsCommandList_RSSetViewports(list, 1, &viewport);
+    Constants values;
+    values.control = {
+      static_cast<unsigned>(pass.config.filter), pass.config.aa == present_aa::fxaa, pass.config.enable_cas, 0
+    };
+    values.options = {scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), 0};
+    bind(
+      cursor,
+      {stream_kind::present, blend_mode::opaque, target.output().samples},
+      {pass.source.index, pass.source.generation},
+      values
+    );
+    ID3D12GraphicsCommandList_DrawInstanced(list, 6, 1, 0, 0);
+    end_target(pass.destination);
   }
 };
 
@@ -801,6 +1220,22 @@ D3d12Backend::D3d12Backend()                                           = default
 D3d12Backend::~D3d12Backend()                                          = default;
 D3d12Backend::D3d12Backend(D3d12Backend&&) noexcept                    = default;
 auto D3d12Backend::operator=(D3d12Backend&&) noexcept -> D3d12Backend& = default;
+
+auto D3d12Backend::probe(DeviceConfig const& config) -> bool {
+  Com<IDXGIFactory4> factory;
+  if (FAILED(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))) return false;
+  Com<IDXGIAdapter1> adapter;
+  auto const         supported = [&]() {
+    return SUCCEEDED(
+      D3D12CreateDevice(reinterpret_cast<IUnknown*>(adapter.get()), D3D_FEATURE_LEVEL_11_0, IID_ID3D12Device, nullptr)
+    );
+  };
+  if (!config.prefer_warp) {
+    for (unsigned i = 0; SUCCEEDED(IDXGIFactory4_EnumAdapters1(factory.get(), i, adapter.put())); ++i)
+      if (supported()) return true;
+  }
+  return SUCCEEDED(IDXGIFactory4_EnumWarpAdapter(factory.get(), IID_IDXGIAdapter1, adapter.address())) && supported();
+}
 
 auto D3d12Backend::initialize(DeviceConfig const& config) -> status {
   if (config.native_window && (!config.width || !config.height)) return bad_argument;
@@ -829,7 +1264,8 @@ auto D3d12Backend::create_texture(
   std::uint32_t              width,
   std::uint32_t              height,
   pixel_format               format,
-  std::span<std::byte const> rgba
+  std::span<std::byte const> rgba,
+  TextureDesc                desc
 ) -> result<TextureHandle> {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
   auto&       d = *impl_;
@@ -840,23 +1276,60 @@ auto D3d12Backend::create_texture(
   case pixel_format::r8_unorm   : native = DXGI_FORMAT_R8_UNORM; break;
   default                       : return std::unexpected(error::unsupported_format);
   }
-  auto const row = std::size_t{width} * (format == pixel_format::r8_unorm ? 1 : 4);
-  if (width > 16384 || height > 16384 || rgba.size() != row * height) return bad_argument;
-  auto handle = d.allocate(width, height, native, false);
+  auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
+  if (!width || !height || width > 16384 || height > 16384 || rgba.size() != std::size_t{width} * height * channels)
+    return bad_argument;
+  auto const levels = desc.generate_mipmaps ? std::bit_width(std::max(width, height)) : 1u;
+  auto       handle = d.allocate(width, height, native, false, levels);
   if (!handle) return handle;
-  auto const pitch = static_cast<unsigned>((row + 255) & ~255ull);
-  if (!d.check(d.copy.begin(d.device.get(), std::size_t{pitch} * height))) {
+  auto&                                           surface = d.surfaces[handle->index];
+  std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> layouts(levels);
+  D3D12_RESOURCE_DESC const                       resource_desc = ID3D12Resource_GetDesc(surface.resource.get());
+  UINT64                                          total{};
+  ID3D12Device_GetCopyableFootprints(
+    d.device.get(), &resource_desc, 0, levels, 0, layouts.data(), nullptr, nullptr, &total
+  );
+  if (!d.check(d.copy.begin(d.device.get(), total))) {
     d.release(handle->index);
     return unavailable;
   }
   auto& slot = d.copy.current();
-  for (unsigned y = 0; y < height; ++y) std::memcpy(slot.mapped + std::size_t{y} * pitch, rgba.data() + row * y, row);
-  auto src      = footprint(width, height, native, pitch);
-  src.pResource = slot.upload.get();
-  d.surfaces[handle->index].activate(slot.commands.get());
-  auto const dst = subresource(d.surfaces[handle->index]);
-  // COPY promotes COMMON to COPY_DEST and decays it back to COMMON at ExecuteCommandLists.
-  ID3D12GraphicsCommandList_CopyTextureRegion(slot.commands.get(), &dst, 0, 0, 0, &src, nullptr);
+  surface.activate(slot.commands.get());
+  auto                   dst = subresource(surface);
+  std::vector<std::byte> previous;
+  for (unsigned level = 0; level < levels; ++level) {
+    auto const& layout = layouts[level];
+    auto const& fp     = layout.Footprint;
+    if (level) {
+      auto const&            parent = layouts[level - 1].Footprint;
+      // Partition odd dimensions as well, so the last row and column contribute.
+      std::vector<std::byte> filtered(std::size_t{fp.Width} * fp.Height * channels);
+      for (unsigned y = 0; y < fp.Height; ++y)
+        for (unsigned x = 0; x < fp.Width; ++x) {
+          auto const left = x * parent.Width / fp.Width, right = (x + 1) * parent.Width / fp.Width;
+          auto const top = y * parent.Height / fp.Height, bottom = (y + 1) * parent.Height / fp.Height;
+          auto const count = (right - left) * (bottom - top);
+          for (unsigned c = 0; c < channels; ++c) {
+            unsigned sum{};
+            for (auto j = top; j < bottom; ++j)
+              for (auto i = left; i < right; ++i)
+                sum += std::to_integer<unsigned>(rgba[(j * parent.Width + i) * channels + c]);
+            filtered[(y * fp.Width + x) * channels + c] = static_cast<std::byte>((sum + count / 2) / count);
+          }
+        }
+      previous = std::move(filtered);
+      rgba     = previous;
+    }
+    auto const row = std::size_t{fp.Width} * channels;
+    for (unsigned y = 0; y < fp.Height; ++y)
+      std::memcpy(slot.mapped + layout.Offset + std::size_t{y} * fp.RowPitch, rgba.data() + row * y, row);
+    D3D12_TEXTURE_COPY_LOCATION src{};
+    src.pResource        = slot.upload.get();
+    src.Type             = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    src.PlacedFootprint  = layout;
+    dst.SubresourceIndex = level;
+    ID3D12GraphicsCommandList_CopyTextureRegion(slot.commands.get(), &dst, 0, 0, 0, &src, nullptr);
+  }
   if (!d.check(d.copy.execute())) {
     d.release(handle->index);
     return unavailable;
@@ -864,10 +1337,80 @@ auto D3d12Backend::create_texture(
   return handle;
 }
 
-auto D3d12Backend::create_render_target(std::uint32_t width, std::uint32_t height) -> result<RenderTargetHandle> {
+auto D3d12Backend::create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices)
+  -> result<MeshHandle> {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
-  auto h = impl_->allocate(width, height, color_format, true);
+  if (
+    vertices.empty()
+    || indices.empty()
+    || indices.size() % 3
+    || vertices.size_bytes() > UINT_MAX
+    || indices.size_bytes() > UINT_MAX
+    || std::ranges::any_of(indices, [&](unsigned index) { return index >= vertices.size(); })
+  )
+    return bad_argument;
+  auto&    d = *impl_;
+  unsigned index{};
+  while (index < d.meshes.size() && d.meshes[index].resource.get()) ++index;
+  if (index == d.meshes.size()) d.meshes.emplace_back();
+  auto&               mesh  = d.meshes[index];
+  auto const          total = vertices.size_bytes() + indices.size_bytes();
+  Com<ID3D12Resource> resource;
+  if (
+    !d.check(buffer(d.device.get(), total, D3D12_HEAP_TYPE_DEFAULT, resource))
+    || !d.check(d.copy.begin(d.device.get(), total))
+  )
+    return unavailable;
+  auto& slot = d.copy.current();
+  std::memcpy(slot.mapped, vertices.data(), vertices.size_bytes());
+  std::memcpy(slot.mapped + vertices.size_bytes(), indices.data(), indices.size_bytes());
+  ID3D12GraphicsCommandList_CopyBufferRegion(slot.commands.get(), resource.get(), 0, slot.upload.get(), 0, total);
+  if (!d.check(d.copy.execute())) return unavailable;
+  auto const address = ID3D12Resource_GetGPUVirtualAddress(resource.get());
+  mesh.vertices      = {address, static_cast<unsigned>(vertices.size_bytes()), sizeof(Vertex3d)};
+  mesh.indices  = {address + vertices.size_bytes(), static_cast<unsigned>(indices.size_bytes()), DXGI_FORMAT_R32_UINT};
+  mesh.resource = std::move(resource);
+  ++d.stats.mesh_uploads;
+  return MeshHandle{index, mesh.generation};
+}
+
+auto D3d12Backend::destroy_mesh(MeshHandle handle) -> status {
+  if (!impl_ || !impl_->valid_mesh(handle)) return bad_handle;
+  impl_->retired.push_back({handle.index, impl_->graphics.serial, impl_->copy.serial, true});
+  impl_->meshes[handle.index].retiring = true;
+  return {};
+}
+
+auto D3d12Backend::create_render_target(std::uint32_t width, std::uint32_t height) -> result<RenderTargetHandle> {
+  return create_render_target({width, height});
+}
+
+auto D3d12Backend::create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle> {
+  if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
+  if (desc.sample_count != 1 && desc.sample_count != 4) return bad_argument;
+  auto& d = *impl_;
+  auto  h = d.allocate(desc.width, desc.height, color_format, true);
   if (!h) return std::unexpected(h.error());
+  auto&      s      = d.surfaces[h->index];
+  auto const attach = [&](std::unique_ptr<Surface>& attachment, DXGI_FORMAT format) {
+    attachment                   = std::make_unique<Surface>();
+    attachment->width            = desc.width;
+    attachment->height           = desc.height;
+    attachment->samples          = desc.sample_count;
+    attachment->target           = true;
+    attachment->needs_activation = true;
+    return d.place(*attachment, format);
+  };
+  if (
+    (desc.sample_count == 4 && !attach(s.multisample, color_format))
+    || (desc.with_depth && !attach(s.depth, depth_format))
+  ) {
+    d.release(h->index);
+    return unavailable;
+  }
+  if (s.depth)
+    ID3D12Device_CreateDepthStencilView(d.device.get(), s.depth->resource.get(), nullptr, d.dsv.cpu(h->index));
+  ID3D12Device_CreateRenderTargetView(d.device.get(), s.output().resource.get(), nullptr, d.rtv.cpu(h->index));
   return RenderTargetHandle{h->index, h->generation};
 }
 
@@ -888,7 +1431,13 @@ auto D3d12Backend::destroy_render_target(RenderTargetHandle target) -> status {
 
 auto D3d12Backend::drain_retired_step() -> bool {
   if (!impl_ || !impl_->ready()) return false;
-  impl_->release(impl_->retired.front().index);
+  auto const item = impl_->retired.front();
+  if (item.mesh) {
+    auto& m = impl_->meshes[item.index];
+    m.resource.reset();
+    m.retiring = false;
+    if (++m.generation == 0) ++m.generation;
+  } else impl_->release(item.index);
   impl_->retired.pop_front();
   ++impl_->stats.retired_resources;
   return impl_->ready();
@@ -910,6 +1459,7 @@ auto D3d12Backend::submit(RenderFrame const& frame) -> status {
   ID3D12GraphicsCommandList_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   Impl::Cursor cursor{0, static_cast<unsigned>(q.serial % ring_size) * capacity};
   for (auto const& pass: frame.passes) d.record(pass, cursor);
+  for (auto const& pass: frame.presents) d.record(pass, cursor);
   if (!d.check(q.execute())) return unavailable;
   return {};
 }
