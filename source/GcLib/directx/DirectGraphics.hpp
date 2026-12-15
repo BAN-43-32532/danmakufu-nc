@@ -1,7 +1,7 @@
 #ifndef __DIRECTX_DIRECTGRAPHICS__
 #define __DIRECTX_DIRECTGRAPHICS__
 
-#include "DxConstant.hpp"
+#include "GraphicsSession.hpp"
 
 namespace directx {
 
@@ -91,12 +91,18 @@ public:
 	virtual bool Initialize(HWND hWnd, DirectGraphicsConfig& config);
 	void AddDirectGraphicsListener(DirectGraphicsListener* listener);
 	void RemoveDirectGraphicsListener(DirectGraphicsListener* listener);
-	int GetScreenMode() { return modeScreen_; }
-	D3DPRESENT_PARAMETERS GetFullScreenPresentParameter() { return d3dppFull_; }
-	D3DPRESENT_PARAMETERS GetWindowPresentParameter() { return d3dppWin_; }
+  int          GetScreenMode() { return modeScreen_; }
 
-	IDirect3DDevice9* GetDevice() { return pDevice_; }
-	DirectGraphicsConfig& GetConfigData() { return config_; }
+  GraphicsSession session;
+
+  auto rendering() const -> bool { return bool(session.renderer); }
+
+  auto windowed() const -> bool { return hAttachedWindow_ != nullptr; }
+
+  auto                  clear_depth() -> void;
+  auto                  save_surface(Texture* target, std::wstring const& path, RECT const* rect) -> bool;
+  auto                  resize(unsigned width, unsigned height, float dpi) -> void;
+  DirectGraphicsConfig& GetConfigData() { return config_; }
 
 	void BeginScene(bool bClear = true); //描画開始
 	void EndScene(bool screenshot = false); //描画終了
@@ -140,12 +146,6 @@ public:
 	bool IsPixelShaderSupported(int major, int minor);
 
 protected:
-	IDirect3D9* pDirect3D_;
-	IDirect3DDevice9* pDevice_;
-	D3DPRESENT_PARAMETERS d3dppFull_;
-	D3DPRESENT_PARAMETERS d3dppWin_;
-	IDirect3DSurface9* pBackSurf_;
-	IDirect3DSurface9* pZBuffer_;
 
 	DirectGraphicsConfig config_;
 	HWND hAttachedWindow_;
@@ -172,8 +172,8 @@ public:
 	DxCamera();
 	virtual ~DxCamera();
 	void Reset();
-	D3DXVECTOR3 GetCameraPosition();
-	D3DXVECTOR3 GetFocusPosition() { return pos_; }
+	woo::Vec3 GetCameraPosition();
+	woo::Vec3 GetFocusPosition() { return pos_; }
 	void SetFocus(float x, float y, float z)
 	{
 		pos_.x = x;
@@ -200,19 +200,19 @@ public:
 	double GetNearClip() { return clipNear_; }
 	double GetFarClip() { return clipFar_; }
 
-	D3DXMATRIX GetMatrixLookAtLH();
+	woo::Mat4 GetMatrixLookAtLH();
 	void UpdateDeviceWorldViewMatrix();
 	void SetProjectionMatrix(float width, float height, float posNear, float posFar);
 	void UpdateDeviceProjectionMatrix();
 
-	D3DXVECTOR2 TransformCoordinateTo2D(D3DXVECTOR3 pos);
+	woo::Vec2 TransformCoordinateTo2D(woo::Vec3 pos);
 
 private:
-	D3DXVECTOR3 pos_; //焦点
+	woo::Vec3 pos_; //焦点
 	float radius_;
 	float angleAzimuth_;
 	float angleElevation_;
-	D3DXMATRIX matProjection_;
+	woo::Mat4 matProjection_;
 
 	float yaw_;
 	float pitch_;
@@ -233,7 +233,7 @@ public:
 	bool IsEnable() { return bEnable_; }
 	void SetEnable(bool bEnable) { bEnable_ = bEnable; }
 
-	D3DXVECTOR2 GetFocusPosition() { return pos_; }
+	woo::Vec2 GetFocusPosition() { return pos_; }
 	float GetFocusX() { return pos_.x; }
 	float GetFocusY() { return pos_.y; }
 	void SetFocus(float x, float y)
@@ -241,7 +241,7 @@ public:
 		pos_.x = x;
 		pos_.y = y;
 	}
-	void SetFocus(D3DXVECTOR2 pos) { pos_ = pos; }
+	void SetFocus(woo::Vec2 pos) { pos_ = pos; }
 	void SetFocusX(float x) { pos_.x = x; }
 	void SetFocusY(float y) { pos_.y = y; }
 	double GetRatio() { return max(ratioX_, ratioY_); }
@@ -260,24 +260,24 @@ public:
 	RECT GetClip() { return rcClip_; }
 	void SetClip(RECT rect) { rcClip_ = rect; }
 
-	void SetResetFocus(gstd::ref_count_ptr<D3DXVECTOR2> pos) { posReset_ = pos; }
+	void SetResetFocus(gstd::ref_count_ptr<woo::Vec2> pos) { posReset_ = pos; }
 	void Reset();
-	inline D3DXVECTOR2 GetLeftTopPosition();
-	inline static D3DXVECTOR2 GetLeftTopPosition(D3DXVECTOR2 focus, double ratio);
-	inline static D3DXVECTOR2 GetLeftTopPosition(D3DXVECTOR2 focus, double ratioX, double ratioY);
-	inline static D3DXVECTOR2 GetLeftTopPosition(D3DXVECTOR2 focus, double ratioX, double ratioY, RECT rcClip);
+	inline woo::Vec2 GetLeftTopPosition();
+	inline static woo::Vec2 GetLeftTopPosition(woo::Vec2 focus, double ratio);
+	inline static woo::Vec2 GetLeftTopPosition(woo::Vec2 focus, double ratioX, double ratioY);
+	inline static woo::Vec2 GetLeftTopPosition(woo::Vec2 focus, double ratioX, double ratioY, RECT rcClip);
 
-	D3DXMATRIX GetMatrix();
+	woo::Mat4 GetMatrix();
 
 private:
 	bool bEnable_;
-	D3DXVECTOR2 pos_; //焦点
+	woo::Vec2 pos_; //焦点
 	double ratioX_; //拡大率
 	double ratioY_;
 	double angleZ_;
 	RECT rcClip_; //視野
 
-	gstd::ref_count_ptr<D3DXVECTOR2> posReset_;
+	gstd::ref_count_ptr<woo::Vec2> posReset_;
 };
 
 } // namespace directx

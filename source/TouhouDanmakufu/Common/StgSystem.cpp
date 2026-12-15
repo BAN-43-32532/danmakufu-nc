@@ -125,7 +125,7 @@ void StgSystemController::Work()
 		if (infoSystem_->IsError()) {
 			std::wstring error = infoSystem_->GetErrorMessage();
 			if (error.size() > 0) {
-				if (DirectGraphics::GetBase()->GetDevice()) ErrorDialog::ShowErrorDialog(error);
+				if (DirectGraphics::GetBase()->windowed()) ErrorDialog::ShowErrorDialog(error);
 				else Logger::WriteTop(error);
 			} else {
 				//リトライ
@@ -420,7 +420,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 						if (objMesh != NULL) {
 							gstd::ref_count_ptr<DxMesh> mesh = objMesh->GetMesh();
 							if (mesh != NULL && mesh->IsCoordinate2D()) {
-								graphics->GetDevice()->Clear(0, NULL, D3DCLEAR_ZBUFFER, D3DCOLOR_XRGB(0, 0, 0), 1.0, 0);
+								graphics->clear_depth();
 								bClearZBufferFor2DCoordinate = true;
 							}
 						}
@@ -451,7 +451,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 						if (objMesh != NULL) {
 							gstd::ref_count_ptr<DxMesh> mesh = objMesh->GetMesh();
 							if (mesh != NULL && mesh->IsCoordinate2D()) {
-								graphics->GetDevice()->Clear(0, NULL, D3DCLEAR_ZBUFFER, D3DCOLOR_XRGB(0, 0, 0), 1.0, 0);
+								graphics->clear_depth();
 								bClearZBufferFor2DCoordinate = true;
 							}
 						}

@@ -29,18 +29,18 @@ public:
 	TextureData();
 	virtual ~TextureData();
 	std::wstring GetName() { return name_; }
-	D3DXIMAGE_INFO GetImageInfo() { return infoImage_; }
+	ImageSize GetImageInfo() { return infoImage_; }
 
 protected:
 	int type_;
 	TextureManager* manager_;
-	IDirect3DTexture9* pTexture_;
-	D3DXIMAGE_INFO infoImage_;
-	std::wstring name_;
+  auto                      load_image(std::wstring const& path, std::span<std::byte const> bytes) -> void;
+  std::shared_ptr<GpuImage> image = std::make_shared<GpuImage>();
+  ImageSize                 infoImage_;
+  std::wstring name_;
 	volatile bool bLoad_;
 
-	IDirect3DSurface9* lpRenderSurface_; //バックバッファ実体(レンダリングターゲット用)
-	IDirect3DSurface9* lpRenderZ_; //バックバッファのZバッファ実体(レンダリングターゲット用)
+
 };
 
 class Texture : public gstd::FileManager::LoadObject {
@@ -59,12 +59,10 @@ public:
 	bool CreateRenderTarget(std::wstring name);
 	bool CreateFromFileInLoadThread(std::wstring path, bool bLoadImageInfo = false);
 
-	void SetTexture(IDirect3DTexture9* pTexture);
-	IDirect3DTexture9* GetD3DTexture();
-	IDirect3DSurface9* GetD3DSurface();
-	IDirect3DSurface9* GetD3DZBuffer();
+  auto asset() -> std::shared_ptr<GpuImage>;
+  void use_atlas();
 
-	int GetWidth();
+  int GetWidth();
 	int GetHeight();
 	bool IsLoad() { return data_ != NULL && data_->bLoad_; }
 

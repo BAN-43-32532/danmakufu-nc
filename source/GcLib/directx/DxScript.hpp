@@ -79,12 +79,12 @@ public:
 	virtual void SetColor(int r, int g, int b) = 0;
 	virtual void SetAlpha(int alpha) = 0;
 
-	D3DXVECTOR3 GetPosition() { return position_; }
-	D3DXVECTOR3 GetAngle() { return angle_; }
-	D3DXVECTOR3 GetScale() { return scale_; }
-	void SetPosition(D3DXVECTOR3 pos) { position_ = pos; }
-	void SetAngle(D3DXVECTOR3 angle) { angle_ = angle; }
-	void SetScale(D3DXVECTOR3 scale) { scale_ = scale; }
+	woo::Vec3 GetPosition() { return position_; }
+	woo::Vec3 GetAngle() { return angle_; }
+	woo::Vec3 GetScale() { return scale_; }
+	void SetPosition(woo::Vec3 pos) { position_ = pos; }
+	void SetAngle(woo::Vec3 angle) { angle_ = angle; }
+	void SetScale(woo::Vec3 scale) { scale_ = scale; }
 
 	int GetBlendType() { return typeBlend_; }
 	void SetRelativeObject(int id, std::wstring bone)
@@ -104,9 +104,9 @@ protected:
 	bool bFogEnable_;
 	int modeCulling_;
 
-	D3DXVECTOR3 position_; //移動先座標
-	D3DXVECTOR3 angle_; //回転角度
-	D3DXVECTOR3 scale_; //拡大率
+	woo::Vec3 position_; //移動先座標
+	woo::Vec3 angle_; //回転角度
+	woo::Vec3 scale_; //拡大率
 	int typeBlend_;
 
 	int idRelative_;
@@ -148,7 +148,7 @@ public:
 	virtual void SetVertexUV(int index, float u, float v) = 0;
 	virtual void SetVertexAlpha(int index, int alpha) = 0;
 	virtual void SetVertexColor(int index, int r, int g, int b) = 0;
-	virtual D3DXVECTOR3 GetVertexPosition(int index) = 0;
+	virtual woo::Vec3 GetVertexPosition(int index) = 0;
 
 	virtual gstd::ref_count_ptr<Shader> GetShader();
 	virtual void SetShader(gstd::ref_count_ptr<Shader> shader);
@@ -174,7 +174,7 @@ public:
 	virtual void SetVertexAlpha(int index, int alpha);
 	virtual void SetVertexColor(int index, int r, int g, int b);
 	void SetPermitCamera(bool bPermit);
-	virtual D3DXVECTOR3 GetVertexPosition(int index);
+	virtual woo::Vec3 GetVertexPosition(int index);
 };
 
 /**********************************************************
@@ -218,7 +218,7 @@ public:
 	virtual void SetVertexUV(int index, float u, float v);
 	virtual void SetVertexAlpha(int index, int alpha);
 	virtual void SetVertexColor(int index, int r, int g, int b);
-	virtual D3DXVECTOR3 GetVertexPosition(int index);
+	virtual woo::Vec3 GetVertexPosition(int index);
 };
 /**********************************************************
 //DxScriptSpriteObject3D
@@ -247,7 +247,7 @@ public:
 	virtual void SetVertexUV(int index, float u, float v){};
 	virtual void SetVertexAlpha(int index, int alpha){};
 	virtual void SetVertexColor(int index, int r, int g, int b){};
-	virtual D3DXVECTOR3 GetVertexPosition(int index) { return D3DXVECTOR3(0, 0, 0); }
+	virtual woo::Vec3 GetVertexPosition(int index) { return woo::Vec3(0, 0, 0); }
 };
 
 /**********************************************************
@@ -435,7 +435,7 @@ protected:
 	DxText text_;
 	gstd::ref_count_ptr<DxTextInfo> textInfo_;
 	gstd::ref_count_ptr<DxTextRenderObject> objRender_;
-	D3DXVECTOR2 center_; //座標変換の中心
+	woo::Vec2 center_; //座標変換の中心
 	bool bAutoCenter_;
 
 	void _UpdateRenderer();

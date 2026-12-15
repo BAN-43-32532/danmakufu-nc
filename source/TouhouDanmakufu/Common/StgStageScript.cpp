@@ -183,7 +183,7 @@ void StgStageScriptObjectManager::RenderObject(int priMin, int priMax)
 				if (objMesh != NULL) {
 					gstd::ref_count_ptr<DxMesh>& mesh = objMesh->GetMesh();
 					if (mesh != NULL && mesh->IsCoordinate2D()) {
-						graphics->GetDevice()->Clear(0, NULL, D3DCLEAR_ZBUFFER, D3DCOLOR_XRGB(0,0,0), 1.0,0);
+						graphics->clear_depth();
 						bClearZBufferFor2DCoordinate = true;
 					}
 				}

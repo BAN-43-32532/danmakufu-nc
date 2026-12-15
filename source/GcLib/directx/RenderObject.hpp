@@ -17,123 +17,123 @@ class RenderManager;
 struct VERTEX_TL {
 	//座標3D変換済み、ライティング済み
 	VERTEX_TL() {}
-	VERTEX_TL(D3DXVECTOR4 pos, D3DCOLOR dcol)
+	VERTEX_TL(woo::Vec4 pos, D3DCOLOR dcol)
 		: position(pos)
 		, diffuse_color(dcol)
 	{
 	}
-	D3DXVECTOR4 position;
+	woo::Vec4 position;
 	D3DCOLOR diffuse_color;
-	enum { fvf = (D3DFVF_XYZRHW | D3DFVF_DIFFUSE) };
+
 };
 
 struct VERTEX_TLX {
 	//座標3D変換済み、ライティング済み、テクスチャ有り
 	VERTEX_TLX() {}
-	VERTEX_TLX(D3DXVECTOR4 pos, D3DCOLOR diffcol, D3DXVECTOR2 tex)
+	VERTEX_TLX(woo::Vec4 pos, D3DCOLOR diffcol, woo::Vec2 tex)
 		: position(pos)
 		, diffuse_color(diffcol)
 		, texcoord(tex)
 	{
 	}
-	D3DXVECTOR4 position;
+	woo::Vec4 position;
 	D3DCOLOR diffuse_color;
-	D3DXVECTOR2 texcoord;
-	enum { fvf = (D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1) };
+	woo::Vec2 texcoord;
+
 };
 
 struct VERTEX_L {
 	//ライティング済み
 	VERTEX_L() {}
-	VERTEX_L(const D3DXVECTOR3& pos, const D3DCOLOR& col)
+	VERTEX_L(const woo::Vec3& pos, const D3DCOLOR& col)
 		: position(pos)
 		, diffuse_color(col)
 	{
 	}
-	D3DXVECTOR3 position;
+	woo::Vec3 position;
 	D3DCOLOR diffuse_color;
-	enum { fvf = (D3DFVF_XYZ | D3DFVF_DIFFUSE) };
+
 };
 
 struct VERTEX_LX {
 	//ライティング済み、テクスチャ有り
 	VERTEX_LX() {}
-	VERTEX_LX(D3DXVECTOR3& pos, D3DCOLOR& diffcol, D3DXVECTOR2 tex)
+	VERTEX_LX(woo::Vec3& pos, D3DCOLOR& diffcol, woo::Vec2 tex)
 		: position(pos)
 		, diffuse_color(diffcol)
 		, texcoord(tex)
 	{
 	}
-	D3DXVECTOR3 position;
+	woo::Vec3 position;
 	D3DCOLOR diffuse_color;
-	D3DXVECTOR2 texcoord;
-	enum { fvf = (D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1) };
+	woo::Vec2 texcoord;
+
 };
 
 struct VERTEX_N {
 	//未ライティング
 	VERTEX_N() {}
-	VERTEX_N(D3DXVECTOR3 pos, D3DXVECTOR3 n)
+	VERTEX_N(woo::Vec3 pos, woo::Vec3 n)
 		: position(pos)
 		, normal(n)
 	{
 	}
-	D3DXVECTOR3 position;
-	D3DXVECTOR3 normal;
-	enum { fvf = (D3DFVF_XYZ | D3DFVF_NORMAL) };
+	woo::Vec3 position;
+	woo::Vec3 normal;
+
 };
 
 struct VERTEX_NX {
 	//未ライティング、テクスチャ有り
 	VERTEX_NX() {}
-	VERTEX_NX(D3DXVECTOR3& pos, D3DXVECTOR3& n, D3DXVECTOR2& tc)
+	VERTEX_NX(woo::Vec3& pos, woo::Vec3& n, woo::Vec2& tc)
 		: position(pos)
 		, normal(n)
 		, texcoord(tc)
 	{
 	}
-	D3DXVECTOR3 position;
-	D3DXVECTOR3 normal;
-	D3DXVECTOR2 texcoord;
-	enum { fvf = (D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1) };
+	woo::Vec3 position;
+	woo::Vec3 normal;
+	woo::Vec2 texcoord;
+
 };
 
 struct VERTEX_NXG {
 	VERTEX_NXG() {}
-	VERTEX_NXG(D3DXVECTOR3& pos, D3DXVECTOR3& n, D3DXVECTOR2& tc)
+	VERTEX_NXG(woo::Vec3& pos, woo::Vec3& n, woo::Vec2& tc)
 		: position(pos)
 		, normal(n)
 		, texcoord(tc)
 	{
 	}
-	D3DXVECTOR3 position;
+	woo::Vec3 position;
 	float blend[3];
-	D3DXVECTOR3 normal;
-	D3DXVECTOR2 texcoord;
-	enum { fvf = (D3DFVF_XYZB3 | D3DFVF_NORMAL | D3DFVF_TEX1) };
+	woo::Vec3 normal;
+	woo::Vec2 texcoord;
+
 };
 
 struct VERTEX_B1NX {
 	//未ライティング、テクスチャ有り、頂点ブレンド1
 	VERTEX_B1NX() {}
-	VERTEX_B1NX(D3DXVECTOR3& pos, DWORD bi, D3DXVECTOR3& n, D3DXVECTOR2& tc)
+	VERTEX_B1NX(woo::Vec3& pos, DWORD bi, woo::Vec3& n, woo::Vec2& tc)
 		: position(pos)
 		, normal(n)
 		, texcoord(tc)
 	{
 		blendIndex = bi;
 	}
-	D3DXVECTOR3 position;
+	woo::Vec3 position;
 	DWORD blendIndex;
-	D3DXVECTOR3 normal;
-	D3DXVECTOR2 texcoord;
-	enum { fvf = (D3DFVF_XYZB1 | D3DFVF_LASTBETA_UBYTE4 | D3DFVF_NORMAL | D3DFVF_TEX1) };
+	woo::Vec3 normal;
+	woo::Vec2 texcoord;
+
 };
 
 struct VERTEX_B2NX {
 	//未ライティング、テクスチャ有り、頂点ブレンド2
 	VERTEX_B2NX() {}
-	VERTEX_B2NX(D3DXVECTOR3& pos, float rate, BYTE index1, BYTE index2, D3DXVECTOR3& n, D3DXVECTOR2& tc)
+	VERTEX_B2NX(woo::Vec3& pos, float rate, BYTE index1, BYTE index2, woo::Vec3& n, woo::Vec2& tc)
 		: position(pos)
 		, normal(n)
 		, texcoord(tc)
@@ -142,18 +142,18 @@ struct VERTEX_B2NX {
 		gstd::BitAccess::SetByte(blendIndex, 0, index1);
 		gstd::BitAccess::SetByte(blendIndex, 8, index2);
 	}
-	D3DXVECTOR3 position;
+	woo::Vec3 position;
 	float blendRate;
 	DWORD blendIndex;
-	D3DXVECTOR3 normal;
-	D3DXVECTOR2 texcoord;
-	enum { fvf = (D3DFVF_XYZB2 | D3DFVF_LASTBETA_UBYTE4 | D3DFVF_NORMAL | D3DFVF_TEX1) };
+	woo::Vec3 normal;
+	woo::Vec2 texcoord;
+
 };
 
 struct VERTEX_B4NX {
 	//未ライティング、テクスチャ有り、頂点ブレンド4
 	VERTEX_B4NX() {}
-	VERTEX_B4NX(D3DXVECTOR3& pos, float rate[3], BYTE index[4], D3DXVECTOR3& n, D3DXVECTOR2& tc)
+	VERTEX_B4NX(woo::Vec3& pos, float rate[3], BYTE index[4], woo::Vec3& n, woo::Vec2& tc)
 		: position(pos)
 		, normal(n)
 		, texcoord(tc)
@@ -163,12 +163,12 @@ struct VERTEX_B4NX {
 		for (int iIndex = 0; iIndex < 4; iIndex++)
 			gstd::BitAccess::SetByte(blendIndex, 8 * iIndex, index[iIndex]);
 	}
-	D3DXVECTOR3 position;
+	woo::Vec3 position;
 	float blendRate[3];
 	DWORD blendIndex;
-	D3DXVECTOR3 normal;
-	D3DXVECTOR2 texcoord;
-	enum { fvf = (D3DFVF_XYZB4 | D3DFVF_LASTBETA_UBYTE4 | D3DFVF_NORMAL | D3DFVF_TEX1) };
+	woo::Vec3 normal;
+	woo::Vec2 texcoord;
+
 };
 
 class RenderStateFunction;
@@ -192,18 +192,18 @@ public:
 
 	void SetRenderObject(gstd::ref_count_ptr<RenderObject> obj) { obj_ = obj; }
 	gstd::ref_count_ptr<RenderObject> GetRenderObject() { return obj_; }
-	void SetPosition(D3DXVECTOR3& pos) { position_ = pos; }
-	void SetAngle(D3DXVECTOR3& angle) { angle_ = angle; }
-	void SetScale(D3DXVECTOR3& scale) { scale_ = scale; }
+	void SetPosition(woo::Vec3& pos) { position_ = pos; }
+	void SetAngle(woo::Vec3& angle) { angle_ = angle; }
+	void SetScale(woo::Vec3& scale) { scale_ = scale; }
 
 protected:
 	float posSortKey_;
 	gstd::ref_count_ptr<RenderStateFunction> func_;
 	gstd::ref_count_ptr<RenderObject> obj_;
 
-	D3DXVECTOR3 position_; //移動先座標
-	D3DXVECTOR3 angle_; //回転角度
-	D3DXVECTOR3 scale_; //拡大率
+	woo::Vec3 position_; //移動先座標
+	woo::Vec3 angle_; //回転角度
+	woo::Vec3 scale_; //拡大率
 };
 
 class RenderBlocks {
@@ -288,15 +288,15 @@ public:
 	{
 		matrix_.resize(size);
 		for (int iMat = 0; iMat < size; iMat++) {
-			D3DXMatrixIdentity(&matrix_[iMat]);
+			woo::identity(&matrix_[iMat]);
 		}
 	}
 	int GetSize() { return matrix_.size(); }
-	void SetMatrix(int index, const D3DXMATRIX& mat) { matrix_[index] = mat; }
-	D3DXMATRIX& GetMatrix(int index) { return matrix_[index]; }
+	void SetMatrix(int index, const woo::Mat4& mat) { matrix_[index] = mat; }
+	woo::Mat4& GetMatrix(int index) { return matrix_[index]; }
 
 private:
-	std::vector<D3DXMATRIX> matrix_;
+	std::vector<woo::Mat4> matrix_;
 };
 
 /**********************************************************
@@ -313,10 +313,10 @@ public:
 	virtual void Render() = 0;
 	virtual void InitializeVertexBuffer() {}
 	virtual void CalculateWeightCenter() {}
-	D3DXVECTOR3 GetWeightCenter() { return posWeightCenter_; }
+	woo::Vec3 GetWeightCenter() { return posWeightCenter_; }
 	gstd::ref_count_ptr<Texture> GetTexture(int pos = 0) { return texture_[pos]; }
 
-	void SetRalativeMatrix(D3DXMATRIX mat) { matRelative_ = mat; }
+	void SetRalativeMatrix(woo::Mat4 mat) { matRelative_ = mat; }
 
 	//頂点設定
 	void SetPrimitiveType(D3DPRIMITIVETYPE type) { typePrimitive_ = type; }
@@ -330,7 +330,7 @@ public:
 	gstd::ByteBuffer* GetVertexPointer() { return &vertex_; }
 
 	//描画用設定
-	void SetPosition(D3DXVECTOR3& pos) { position_ = pos; }
+	void SetPosition(woo::Vec3& pos) { position_ = pos; }
 	void SetPosition(float x, float y, float z)
 	{
 		position_.x = x;
@@ -340,14 +340,14 @@ public:
 	void SetX(float x) { position_.x = x; }
 	void SetY(float y) { position_.y = y; }
 	void SetZ(float z) { position_.z = z; }
-	void SetAngle(D3DXVECTOR3& angle) { angle_ = angle; }
+	void SetAngle(woo::Vec3& angle) { angle_ = angle; }
 	void SetAngleXYZ(float angx = 0.0f, float angy = 0.0f, float angz = 0.0f)
 	{
 		angle_.x = angx;
 		angle_.y = angy;
 		angle_.z = angz;
 	}
-	void SetScale(D3DXVECTOR3& scale) { scale_ = scale; }
+	void SetScale(woo::Vec3& scale) { scale_ = scale; }
 	void SetScaleXYZ(float sx = 1.0f, float sy = 1.0f, float sz = 1.0f)
 	{
 		scale_.x = sx;
@@ -371,23 +371,19 @@ protected:
 	gstd::ByteBuffer vertex_; //頂点
 	std::vector<short> vertexIndices_;
 	std::vector<gstd::ref_count_ptr<Texture>> texture_; //テクスチャ
-	D3DXVECTOR3 posWeightCenter_; //重心
+	woo::Vec3 posWeightCenter_; //重心
 
 	//シェーダ用
-	IDirect3DVertexDeclaration9* pVertexDecl_;
-	IDirect3DVertexBuffer9* pVertexBuffer_;
-	IDirect3DIndexBuffer9* pIndexBuffer_;
 
-	D3DXVECTOR3 position_; //移動先座標
-	D3DXVECTOR3 angle_; //回転角度
-	D3DXVECTOR3 scale_; //拡大率
-	D3DXMATRIX matRelative_; //関係行列
+
+	woo::Vec3 position_; //移動先座標
+	woo::Vec3 angle_; //回転角度
+	woo::Vec3 scale_; //拡大率
+	woo::Mat4 matRelative_; //関係行列
 	bool bCoordinate2D_; //2D座標指定
 	gstd::ref_count_ptr<Shader> shader_;
 
-	virtual void _ReleaseVertexBuffer();
-	virtual void _RestoreVertexBuffer();
-	virtual void _CreateVertexDeclaration() {}
+
 
 	int _GetPrimitiveCount();
 	void _SetTextureStageCount(int count)
@@ -396,7 +392,7 @@ protected:
 		for (int i = 0; i < count; i++)
 			texture_[i] = NULL;
 	}
-	virtual D3DXMATRIX _CreateWorldTransformMaxtrix(); //position_,angle_,scale_から作成
+	virtual woo::Mat4 _CreateWorldTransformMaxtrix(); //position_,angle_,scale_から作成
 	void _SetCoordinate2dDeviceMatrix();
 };
 
@@ -432,7 +428,7 @@ protected:
 	bool bPermitCamera_;
 	gstd::ByteBuffer vertCopy_;
 
-	virtual void _CreateVertexDeclaration();
+
 };
 
 /**********************************************************
@@ -460,7 +456,7 @@ public:
 	void SetAlpha(int alpha);
 
 protected:
-	virtual void _CreateVertexDeclaration();
+
 };
 
 /**********************************************************
@@ -483,7 +479,7 @@ public:
 
 protected:
 	D3DCOLOR color_;
-	virtual void _CreateVertexDeclaration();
+
 };
 
 /**********************************************************
@@ -494,13 +490,8 @@ protected:
 **********************************************************/
 class RenderObjectBNX : public RenderObject {
 public:
-	struct Vertex {
-		D3DXVECTOR3 position;
-		D3DXVECTOR4 blendRate;
-		D3DXVECTOR4 blendIndex;
-		D3DXVECTOR3 normal;
-		D3DXVECTOR2 texcoord;
-	};
+using Vertex=gfx::SkinVertex;
+std::vector<Vertex> skin;
 
 public:
 	RenderObjectBNX();
@@ -515,8 +506,8 @@ public:
 protected:
 	gstd::ref_count_ptr<Matrices> matrix_;
 	D3DCOLOR color_;
-	D3DMATERIAL9 materialBNX_;
-	virtual void _CreateVertexDeclaration();
+	Material materialBNX_;
+
 	virtual void _CopyVertexBufferOnInitialize() = 0;
 };
 
@@ -660,7 +651,7 @@ public:
 
 protected:
 	bool bBillboard_;
-	virtual D3DXMATRIX _CreateWorldTransformMaxtrix();
+	virtual woo::Mat4 _CreateWorldTransformMaxtrix();
 };
 
 /**********************************************************
@@ -673,8 +664,8 @@ public:
 	~TrajectoryObject3D();
 	virtual void Work();
 	virtual void Render();
-	void SetInitialLine(D3DXVECTOR3 pos1, D3DXVECTOR3 pos2);
-	void AddPoint(D3DXMATRIX mat);
+	void SetInitialLine(woo::Vec3 pos1, woo::Vec3 pos2);
+	void AddPoint(woo::Mat4 mat);
 	void SetAlphaVariation(int diff) { diffAlpha_ = diff; }
 	void SetComplementCount(int count) { countComplement_ = count; }
 	void SetColor(D3DCOLOR color) { color_ = color; }
@@ -682,8 +673,8 @@ public:
 private:
 	struct Data {
 		int alpha;
-		D3DXVECTOR3 pos1;
-		D3DXVECTOR3 pos2;
+		woo::Vec3 pos1;
+		woo::Vec3 pos2;
 	};
 
 protected:
@@ -694,7 +685,7 @@ protected:
 	Data dataLast1_;
 	Data dataLast2_;
 	std::list<Data> listData_;
-	virtual D3DXMATRIX _CreateWorldTransformMaxtrix();
+	virtual woo::Mat4 _CreateWorldTransformMaxtrix();
 
 };
 
@@ -739,7 +730,7 @@ public:
 
 	virtual void Render() = 0;
 	virtual void Render(std::wstring nameAnime, int time) { Render(); }
-	void SetPosition(D3DXVECTOR3 pos) { position_ = pos; }
+	void SetPosition(woo::Vec3 pos) { position_ = pos; }
 	void SetPosition(float x, float y, float z)
 	{
 		position_.x = x;
@@ -749,14 +740,14 @@ public:
 	void SetX(float x) { position_.x = x; }
 	void SetY(float y) { position_.y = y; }
 	void SetZ(float z) { position_.z = z; }
-	void SetAngle(D3DXVECTOR3 angle) { angle_ = angle; }
+	void SetAngle(woo::Vec3 angle) { angle_ = angle; }
 	void SetAngleXYZ(float angx = 0.0f, float angy = 0.0f, float angz = 0.0f)
 	{
 		angle_.x = angx;
 		angle_.y = angy;
 		angle_.z = angz;
 	}
-	void SetScale(D3DXVECTOR3 scale) { scale_ = scale; }
+	void SetScale(woo::Vec3 scale) { scale_ = scale; }
 	void SetScaleXYZ(float sx = 1.0f, float sy = 1.0f, float sz = 1.0f)
 	{
 		scale_.x = sx;
@@ -772,19 +763,19 @@ public:
 	void SetCoordinate2D(bool b) { bCoordinate2D_ = b; }
 
 	gstd::ref_count_ptr<RenderBlocks> CreateRenderBlocks() { return NULL; }
-	virtual D3DXMATRIX GetAnimationMatrix(std::wstring nameAnime, double time, std::wstring nameBone)
+	virtual woo::Mat4 GetAnimationMatrix(std::wstring nameAnime, double time, std::wstring nameBone)
 	{
-		D3DXMATRIX mat;
-		D3DXMatrixIdentity(&mat);
+		woo::Mat4 mat;
+		woo::identity(&mat);
 		return mat;
 	}
 	gstd::ref_count_ptr<Shader> GetShader() { return shader_; }
 	void SetShader(gstd::ref_count_ptr<Shader> shader) { shader_ = shader; }
 
 protected:
-	D3DXVECTOR3 position_; //移動先座標
-	D3DXVECTOR3 angle_; //回転角度
-	D3DXVECTOR3 scale_; //拡大率
+	woo::Vec3 position_; //移動先座標
+	woo::Vec3 angle_; //回転角度
+	woo::Vec3 scale_; //拡大率
 	D3DCOLOR color_;
 	bool bCoordinate2D_; //2D座標指定
 	gstd::ref_count_ptr<Shader> shader_;

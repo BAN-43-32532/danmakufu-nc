@@ -1,5 +1,6 @@
 module;
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -136,7 +137,7 @@ consteval auto valid_blends() -> bool {
 
 static_assert(blend_count == 18 && valid_blends());
 enum class alpha_scope : std::uint8_t { straight, premultiplied };
-enum class sampler_mode : std::uint8_t { point_clamp, linear_clamp, anisotropic_wrap };
+enum class sampler_mode : std::uint8_t { point_clamp, linear_clamp, anisotropic_wrap, point_wrap, linear_wrap };
 enum class sprite_mode : std::uint8_t { solid, texture, glyph, gradient_glyph };
 enum class cull_mode : std::uint8_t { none, front, back };
 
@@ -274,11 +275,38 @@ struct ClearTarget {
   bool        enabled{true};
 };
 
+enum class topology : std::uint8_t { triangles, lines, points };
+
+struct Region {
+  int left{}, top{}, right{}, bottom{};
+};
+
+struct SkinVertex {
+  math::Vec3 position;
+  math::Vec4 weights, indices;
+  math::Vec3 normal;
+  math::Vec2 uv;
+};
+
+static_assert(sizeof(SkinVertex) == 64);
+
+constexpr auto target_extent(unsigned logical) -> unsigned {
+  return logical && logical < 16384 ? std::bit_ceil(logical + 1) : 0;
+}
+
+constexpr auto pixel_edge(float stored, int origin = 0) -> float { return stored + 0.5F - static_cast<float>(origin); }
+
 struct Draw2d {
-  std::vector<Vertex2d> vertices;
-  TextureHandle         texture{};
-  blend_mode            blend{};
-  ShaderBinding         shader{};
+  std::vector<Vertex2d>   vertices;
+  TextureHandle           texture{};
+  blend_mode              blend{};
+  ShaderBinding           shader{};
+  sampler_mode            sampler{};
+  topology                primitive{};
+  cull_mode               cull{};
+  bool                    depth_test{}, depth_write{}, projected{}, glyph{}, legacy_blend{};
+  float                   alpha_threshold{-1};
+  std::vector<SkinVertex> skin{};
 };
 
 // A default target selects the current back buffer in windowed mode.
@@ -291,6 +319,8 @@ struct RenderPass {
   ClearDepth                 clear_depth{};
   std::vector<DrawMesh3d>    meshes{};
   std::vector<DrawSprites2d> sprites{};
+  Region                     viewport{}, clear_rect{};
+  float                      logical_width{}, logical_height{};
 };
 
 struct RenderFrame {

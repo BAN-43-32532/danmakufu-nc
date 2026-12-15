@@ -30,32 +30,6 @@ struct SoundVoice {
 };
 
 // Each call to GetFileReader opens a distinct cursor, including for archived entries.
-struct AudioReader {
-	ref_count_ptr<FileReader> file;
-	CriticalSection lock;
-	explicit AudioReader(ref_count_ptr<FileReader> reader) : file(reader) {}
-	static auto Read(void* p, std::span<std::byte> bytes) noexcept -> size_t {
-		auto& r = *static_cast<AudioReader*>(p);
-		Lock guard(r.lock);
-		return r.file->Read(bytes.data(), static_cast<DWORD>(bytes.size()));
-	}
-	static auto Seek(void* p, uint64_t pos) noexcept -> bool {
-		auto& r = *static_cast<AudioReader*>(p);
-		Lock guard(r.lock);
-		return r.file->Seek(static_cast<LONG>(pos)) != FALSE;
-	}
-	static auto Tell(void* p) noexcept -> uint64_t {
-		auto& r = *static_cast<AudioReader*>(p);
-		Lock guard(r.lock);
-		return r.file->GetFilePointer();
-	}
-	static auto Size(void* p) noexcept -> uint64_t {
-		auto& r = *static_cast<AudioReader*>(p);
-		Lock guard(r.lock);
-		return r.file->GetFileSize();
-	}
-	static void Destroy(void* p) noexcept { delete static_cast<AudioReader*>(p); }
-};
 } // namespace directx
 
 DirectSoundManager* DirectSoundManager::thisBase_ = nullptr;
@@ -132,8 +106,12 @@ ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool
 		return NULL;
 	}
 	bool smallFile = reader->GetFileSize() < 1024 * 1024;
-	auto handle = system.create_voice({new AudioReader(reader), {AudioReader::Read, AudioReader::Seek,
-		AudioReader::Tell, AudioReader::Size, AudioReader::Destroy}});
+	auto handle = system.create_voice({static_cast<uint64_t>(reader->GetFileSize()),
+		[reader, lock = std::make_unique<CriticalSection>()](uint64_t offset, std::span<std::byte> out) mutable -> size_t {
+			Lock guard(*lock);
+			if (out.empty()) return reader->Seek(static_cast<LONG>(offset)) != FALSE;
+			return reader->Read(out.data(), static_cast<DWORD>(out.size()));
+		}});
 	if (!handle) {
 		Logger::WriteTop(L"Audio decode failed: " + path);
 		return NULL;

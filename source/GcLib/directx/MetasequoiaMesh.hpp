@@ -33,7 +33,7 @@ protected:
 private:
 	struct NormalData {
 		std::vector<int> listIndex_;
-		D3DXVECTOR3 normal_;
+		woo::Vec3 normal_;
 		virtual ~NormalData() {}
 	};
 };
@@ -43,12 +43,12 @@ class MetasequoiaMeshData::Material {
 	friend MetasequoiaMeshData::RenderObject;
 
 public:
-	Material() { ZeroMemory(&mat_, sizeof(D3DMATERIAL9)); };
+	Material() { ZeroMemory(&mat_, sizeof(mat_)); };
 	virtual ~Material(){};
 
 protected:
 	std::wstring name_; //材質名
-	D3DMATERIAL9 mat_;
+	::Material mat_;
 	gstd::ref_count_ptr<Texture> texture_; //模様マッピング 相対パス
 	std::string pathTextureAlpha_; //透明マッピングの名前 相対パス(未使用)
 	std::string pathTextureBump_; //凹凸マッピングの名前 相対パス(未使用)
@@ -66,7 +66,7 @@ protected:
 		//面の頂点
 		struct Vertex {
 			long indexVertex_; //頂点のインデックス
-			D3DXVECTOR2 tcoord_; //テクスチャの座標
+			woo::Vec2 tcoord_; //テクスチャの座標
 		};
 		long indexMaterial_; //マテリアルのインデックス
 		std::vector<Vertex> vertices_; //面の頂点
@@ -74,7 +74,7 @@ protected:
 	};
 	bool bVisible_;
 	std::wstring name_; //オブジェクト名
-	std::vector<D3DXVECTOR3> vertices_; //頂点たち
+	std::vector<woo::Vec3> vertices_; //頂点たち
 	std::vector<Face> faces_; //面たち
 };
 

@@ -170,36 +170,17 @@ void RenderStateFunction::SetTextureFilter(DWORD mode, int stage)
 RenderObject::RenderObject()
 {
 	typePrimitive_ = D3DPT_TRIANGLELIST;
-	position_ = D3DXVECTOR3(0.0f, 0.0f, 0.0f);
-	angle_ = D3DXVECTOR3(0.0f, 0.0f, 0.0f);
-	scale_ = D3DXVECTOR3(1.0f, 1.0f, 1.0f);
-	posWeightCenter_ = D3DXVECTOR3(0.0f, 0.0f, 0.0f);
-	D3DXMatrixIdentity(&matRelative_);
+	position_ = woo::Vec3(0.0f, 0.0f, 0.0f);
+	angle_ = woo::Vec3(0.0f, 0.0f, 0.0f);
+	scale_ = woo::Vec3(1.0f, 1.0f, 1.0f);
+	posWeightCenter_ = woo::Vec3(0.0f, 0.0f, 0.0f);
+	woo::identity(&matRelative_);
 
-	pVertexDecl_ = NULL;
-	pVertexBuffer_ = NULL;
-	pIndexBuffer_ = NULL;
+
 	bCoordinate2D_ = false;
 }
 RenderObject::~RenderObject()
 {
-	_ReleaseVertexBuffer();
-}
-void RenderObject::_ReleaseVertexBuffer()
-{
-	if (pIndexBuffer_ != NULL)
-		pIndexBuffer_->Release();
-	if (pVertexBuffer_ != NULL)
-		pVertexBuffer_->Release();
-	if (pVertexDecl_ != NULL)
-		pVertexDecl_->Release();
-	pVertexDecl_ = NULL;
-	pVertexBuffer_ = NULL;
-	pIndexBuffer_ = NULL;
-}
-void RenderObject::_RestoreVertexBuffer()
-{
-	InitializeVertexBuffer();
 }
 int RenderObject::_GetPrimitiveCount()
 {
@@ -230,28 +211,30 @@ int RenderObject::_GetPrimitiveCount()
 
 	return res;
 }
-D3DXMATRIX RenderObject::_CreateWorldTransformMaxtrix()
+woo::Mat4 RenderObject::_CreateWorldTransformMaxtrix()
 {
-	D3DXMATRIX mat;
-	D3DXMatrixIdentity(&mat);
+	woo::Mat4 mat;
+	woo::identity(&mat);
 	bool bPos = position_.x != 0.0f || position_.y != 0.0f || position_.z != 0.0f;
 	bool bAngle = angle_.x != 0.0f || angle_.y != 0.0f || angle_.z != 0.0f;
 	bool bScale = scale_.x != 1.0f || scale_.y != 1.0f || scale_.z != 1.0f;
 	if (bPos || bAngle || bScale) {
 		if (bScale) {
-			D3DXMATRIX matScale;
-			D3DXMatrixScaling(&matScale, scale_.x, scale_.y, scale_.z);
+			woo::Mat4 matScale;
+			woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
 			mat = mat * matScale;
 		}
 		if (bAngle) {
-			D3DXMATRIX matRot;
-			D3DXMatrixRotationYawPitchRoll(&matRot, D3DXToRadian(angle_.y), D3DXToRadian(angle_.x), D3DXToRadian(angle_.z));
-			mat = mat * matRot;
+      woo::Mat4 matRot;
+      woo::rotate(
+        &matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z)
+      );
+      mat = mat * matRot;
 		}
 
 		if (bPos) {
-			D3DXMATRIX matTrans;
-			D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
+			woo::Mat4 matTrans;
+			woo::translation(&matTrans, position_.x, position_.y, position_.z);
 			mat = mat * matTrans;
 		}
 	}
@@ -259,48 +242,48 @@ D3DXMATRIX RenderObject::_CreateWorldTransformMaxtrix()
 
 	if (bCoordinate2D_) {
 		DirectGraphics* graphics = DirectGraphics::GetBase();
-		IDirect3DDevice9* device = graphics->GetDevice();
+		auto* device = &graphics->session;
 
-		D3DVIEWPORT9 viewPort;
-		device->GetViewport(&viewPort);
+		Viewport viewPort;
+		viewPort=device->viewport;
 		float width = viewPort.Width;
 		float height = viewPort.Height;
 
 		DxCamera2D* camera2D = graphics->GetCamera2D().GetPointer();
 		if (camera2D->IsEnable()) {
-			D3DXMATRIX matCamera = camera2D->GetMatrix();
+			woo::Mat4 matCamera = camera2D->GetMatrix();
 			mat = mat * matCamera;
 		}
 
-		D3DXMATRIX matViewPort;
-		D3DXMatrixIdentity(&matViewPort);
-		matViewPort._11 = width / 2.0f;
-		matViewPort._41 = width / 2.0f;
-		matViewPort._22 = -height / 2.0f;
-		matViewPort._42 = height / 2.0f;
+		woo::Mat4 matViewPort;
+		woo::identity(&matViewPort);
+		matViewPort.m[0][0] = width / 2.0f;
+		matViewPort.m[3][0] = width / 2.0f;
+		matViewPort.m[1][1] = -height / 2.0f;
+		matViewPort.m[3][1] = height / 2.0f;
 
-		D3DXMATRIX matView;
-		device->GetTransform(D3DTS_VIEW, &matView);
-		D3DXMATRIX matProj;
-		device->GetTransform(D3DTS_PROJECTION, &matProj);
+		woo::Mat4 matView;
+		matView = device->view;
+		woo::Mat4 matProj;
+		matProj = device->projection;
 
-		D3DXMATRIX matTrans;
-		D3DXMatrixIdentity(&matTrans);
-		D3DXMatrixTranslation(&matTrans, -width / 2.0f, -height / 2.0f, 0);
+		woo::Mat4 matTrans;
+		woo::identity(&matTrans);
+		woo::translation(&matTrans, -width / 2.0f, -height / 2.0f, 0);
 
-		D3DXMATRIX matScale;
-		D3DXMatrixIdentity(&matScale);
-		D3DXMatrixScaling(&matScale, 200.0f, 200.0f, -0.002f);
+		woo::Mat4 matScale;
+		woo::identity(&matScale);
+		woo::scale(&matScale, 200.0f, 200.0f, -0.002f);
 
-		D3DXMATRIX matInvView;
-		D3DXMATRIX matInvProj;
-		D3DXMATRIX matInvViewPort;
-		D3DXMatrixInverse(&matInvView, NULL, &matView);
-		D3DXMatrixInverse(&matInvProj, NULL, &matProj);
-		D3DXMatrixInverse(&matInvViewPort, NULL, &matViewPort);
+		woo::Mat4 matInvView;
+		woo::Mat4 matInvProj;
+		woo::Mat4 matInvViewPort;
+		woo::inverse(&matInvView, NULL, &matView);
+		woo::inverse(&matInvProj, NULL, &matProj);
+		woo::inverse(&matInvViewPort, NULL, &matViewPort);
 
 		mat = mat * matTrans * matScale * matInvViewPort * matInvProj * matInvView;
-		mat._43 *= -1;
+		mat.m[3][2] *= -1;
 	}
 	return mat;
 }
@@ -310,23 +293,23 @@ void RenderObject::_SetCoordinate2dDeviceMatrix()
 		return;
 
 	DirectGraphics* graphics = DirectGraphics::GetBase();
-	IDirect3DDevice9* device = graphics->GetDevice();
+	auto* device = &graphics->session;
 	float width = graphics->GetScreenWidth();
 	float height = graphics->GetScreenHeight();
 
-	D3DVIEWPORT9 viewPort;
-	device->GetViewport(&viewPort);
+	Viewport viewPort;
+	viewPort=device->viewport;
 
-	D3DXMATRIX viewMat;
-	D3DXMATRIX persMat;
-	D3DVECTOR viewFrom = D3DXVECTOR3(0, 0, -100);
-	const D3DXVECTOR3 origin(0, 0, 0), up(0, 1, 0);
-	D3DXMatrixLookAtLH(&viewMat, (D3DXVECTOR3*)&viewFrom, &origin, &up);
-	D3DXMatrixPerspectiveFovLH(&persMat, D3DXToRadian(180),
+	woo::Mat4 viewMat;
+	woo::Mat4 persMat;
+	D3DVECTOR viewFrom = woo::Vec3(0, 0, -100);
+	const woo::Vec3 origin(0, 0, 0), up(0, 1, 0);
+	woo::look_at(&viewMat, (woo::Vec3*)&viewFrom, &origin, &up);
+	woo::perspective(&persMat, woo::degrees_to_radians(180),
 		(float)viewPort.Width / (float)viewPort.Height, 1, 2000);
 
-	device->SetTransform(D3DTS_VIEW, &viewMat);
-	device->SetTransform(D3DTS_PROJECTION, &persMat);
+	device->view = viewMat;
+	device->projection = persMat;
 }
 void RenderObject::SetTexture(Texture* texture, int stage)
 {
@@ -353,14 +336,7 @@ void RenderObject::BeginShader()
 	if (shader_ == NULL)
 		return;
 
-	// if(pVertexDecl_ == NULL)
-	// 	_CreateVertexDeclaration();
-
-	shader_->Begin();
-
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	IDirect3DDevice9* device = graphics->GetDevice();
-	// device->SetVertexDeclaration(pVertexDecl_);
+  shader_->Begin();
 }
 void RenderObject::EndShader()
 {
@@ -368,9 +344,7 @@ void RenderObject::EndShader()
 		return;
 	shader_->End();
 
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	IDirect3DDevice9* device = graphics->GetDevice();
-	device->SetVertexDeclaration(NULL);
+
 }
 
 /**********************************************************
@@ -386,32 +360,15 @@ RenderObjectTLX::RenderObjectTLX()
 RenderObjectTLX::~RenderObjectTLX()
 {
 }
-void RenderObjectTLX::_CreateVertexDeclaration()
-{
-	if (pVertexDecl_ != NULL)
-		return;
 
-	//D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1
-	IDirect3DDevice9* device = DirectGraphics::GetBase()->GetDevice();
-	D3DVERTEXELEMENT9 element[] = {
-		{ 0, 0, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITIONT, 0 },
-		{ 0, 16, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0 },
-		{ 0, 20, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
-		D3DDECL_END() // 配列の終わり
-	};
-	device->CreateVertexDeclaration(element, &pVertexDecl_);
-}
 void RenderObjectTLX::Render()
 {
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	DxCamera2D* camera = graphics->GetCamera2D().GetPointer();
-	IDirect3DDevice9* device = graphics->GetDevice();
+	auto* device = &graphics->session;
 	ref_count_ptr<Texture>& texture = texture_[0];
-	if (texture != NULL)
-		device->SetTexture(0, texture->GetD3DTexture());
-	else
-		device->SetTexture(0, NULL);
-	device->SetFVF(VERTEX_TLX::fvf);
+
+
 
 	//座標変換
 	bool bPos = position_.x != 0.0f || position_.y != 0.0f || position_.z != 0.0f;
@@ -420,26 +377,28 @@ void RenderObjectTLX::Render()
 	bool bCamera = camera->IsEnable() && bPermitCamera_;
 	if (bPos || bAngle || bScale || bCamera) {
 		//座標変換有りなら、座標3D変換済みなため自前で変換をかける
-		D3DXMATRIX mat;
-		D3DXMatrixIdentity(&mat);
+		woo::Mat4 mat;
+		woo::identity(&mat);
 		if (bScale) {
-			D3DXMATRIX matScale;
-			D3DXMatrixScaling(&matScale, scale_.x, scale_.y, scale_.z);
+			woo::Mat4 matScale;
+			woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
 			mat = mat * matScale;
 		}
 		if (bAngle) {
-			D3DXMATRIX matRot;
-			D3DXMatrixRotationYawPitchRoll(&matRot, D3DXToRadian(angle_.y), D3DXToRadian(angle_.x), D3DXToRadian(angle_.z));
-			mat = mat * matRot;
+      woo::Mat4 matRot;
+      woo::rotate(
+        &matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z)
+      );
+      mat = mat * matRot;
 		}
 		if (bPos) {
-			D3DXMATRIX matTrans;
-			D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
+			woo::Mat4 matTrans;
+			woo::translation(&matTrans, position_.x, position_.y, position_.z);
 			mat = mat * matTrans;
 		}
 
 		if (bCamera) {
-			D3DXMATRIX matCamera = camera->GetMatrix();
+			woo::Mat4 matCamera = camera->GetMatrix();
 			mat = mat * matCamera;
 		}
 
@@ -451,36 +410,22 @@ void RenderObjectTLX::Render()
 		for (int iVert = 0; iVert < countVertex; iVert++) {
 			int pos = iVert * strideVertexStreamZero_;
 			VERTEX_TLX* vert = (VERTEX_TLX*)vertCopy_.GetPointer(pos);
-			D3DXVec3TransformCoord((D3DXVECTOR3*)&vert->position, (D3DXVECTOR3*)&vert->position, &mat);
+			woo::coord((woo::Vec3*)&vert->position, (woo::Vec3*)&vert->position, &mat);
 		}
 
 		//描画
 		BeginShader();
 		int oldSamplerState = 0;
-		if (vertexIndices_.size() == 0) {
-			device->DrawPrimitiveUP(typePrimitive_, _GetPrimitiveCount(), vertCopy_.GetPointer(), strideVertexStreamZero_);
-		} else {
-			device->DrawIndexedPrimitiveUP(typePrimitive_, 0,
-				GetVertexCount(), _GetPrimitiveCount(),
-				&vertexIndices_[0], D3DFMT_INDEX16,
-				vertCopy_.GetPointer(), strideVertexStreamZero_);
-		}
-		EndShader();
+    device->draw(typePrimitive_, _GetPrimitiveCount(), vertCopy_.GetPointer(), vertexIndices_, texture.GetPointer(), 0);
+    EndShader();
 
 		//頂点情報を元に戻す
 		// memcpy(vertex_.GetPointer(), vertCopy_.GetPointer(), vertex_.GetSize());
 	} else {
 		//座標変換無しならそのまま描画
 		BeginShader();
-		if (vertexIndices_.size() == 0) {
-			device->DrawPrimitiveUP(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), strideVertexStreamZero_);
-		} else {
-			device->DrawIndexedPrimitiveUP(typePrimitive_, 0,
-				GetVertexCount(), _GetPrimitiveCount(),
-				&vertexIndices_[0], D3DFMT_INDEX16,
-				vertex_.GetPointer(), strideVertexStreamZero_);
-		}
-		EndShader();
+    device->draw(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture.GetPointer(), 0);
+    EndShader();
 	}
 }
 void RenderObjectTLX::SetVertexCount(int count)
@@ -582,45 +527,21 @@ RenderObjectLX::RenderObjectLX()
 RenderObjectLX::~RenderObjectLX()
 {
 }
-void RenderObjectLX::_CreateVertexDeclaration()
-{
-	if (pVertexDecl_ != NULL)
-		return;
 
-	//D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1
-	IDirect3DDevice9* device = DirectGraphics::GetBase()->GetDevice();
-	D3DVERTEXELEMENT9 element[] = {
-		{ 0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0 },
-		{ 0, 12, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0 },
-		{ 0, 16, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
-		D3DDECL_END() // 配列の終わり
-	};
-	device->CreateVertexDeclaration(element, &pVertexDecl_);
-}
 void RenderObjectLX::Render()
 {
-	IDirect3DDevice9* device = DirectGraphics::GetBase()->GetDevice();
+	auto* device = &DirectGraphics::GetBase()->session;
 	ref_count_ptr<Texture>& texture = texture_[0];
-	if (texture != NULL)
-		device->SetTexture(0, texture->GetD3DTexture());
-	else
-		device->SetTexture(0, NULL);
 
-	D3DXMATRIX mat = _CreateWorldTransformMaxtrix();
-	device->SetTransform(D3DTS_WORLD, &mat);
 
-	device->SetFVF(VERTEX_LX::fvf);
+	woo::Mat4 mat = _CreateWorldTransformMaxtrix();
+	device->world = mat;
+
+
 
 	BeginShader();
-	if (vertexIndices_.size() == 0) {
-		device->DrawPrimitiveUP(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), strideVertexStreamZero_);
-	} else {
-		device->DrawIndexedPrimitiveUP(typePrimitive_, 0,
-			GetVertexCount(), _GetPrimitiveCount(),
-			&vertexIndices_[0], D3DFMT_INDEX16,
-			vertex_.GetPointer(), strideVertexStreamZero_);
-	}
-	EndShader();
+  device->draw(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture.GetPointer(), 1);
+  EndShader();
 }
 void RenderObjectLX::SetVertexCount(int count)
 {
@@ -719,60 +640,36 @@ RenderObjectNX::RenderObjectNX()
 RenderObjectNX::~RenderObjectNX()
 {
 }
-void RenderObjectNX::_CreateVertexDeclaration()
-{
-	if (pVertexDecl_ != NULL)
-		return;
 
-	//D3DFVF_XYZ|D3DFVF_NORMAL|D3DFVF_TEX1
-	IDirect3DDevice9* device = DirectGraphics::GetBase()->GetDevice();
-	D3DVERTEXELEMENT9 element[] = {
-		{ 0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0 },
-		{ 0, 12, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL, 0 },
-		{ 0, 24, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
-		D3DDECL_END() // 配列の終わり
-	};
-	device->CreateVertexDeclaration(element, &pVertexDecl_);
-}
 void RenderObjectNX::Render()
 {
-	IDirect3DDevice9* device = DirectGraphics::GetBase()->GetDevice();
+	auto* device = &DirectGraphics::GetBase()->session;
 	ref_count_ptr<Texture>& texture = texture_[0];
-	if (texture != NULL)
-		device->SetTexture(0, texture->GetD3DTexture());
-	else
-		device->SetTexture(0, NULL);
+
 
 	DWORD bFogEnable = FALSE;
-	D3DXMATRIX matView;
-	D3DXMATRIX matProj;
+	woo::Mat4 matView;
+	woo::Mat4 matProj;
 	if (bCoordinate2D_) {
-		device->GetTransform(D3DTS_VIEW, &matView);
-		device->GetTransform(D3DTS_PROJECTION, &matProj);
-		device->GetRenderState(D3DRS_FOGENABLE, &bFogEnable);
-		device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+		matView = device->view;
+		matProj = device->projection;
+		bFogEnable=device->fog.enabled;
+		device->fog.enabled=false;
 		_SetCoordinate2dDeviceMatrix();
 	}
 
-	D3DXMATRIX mat = _CreateWorldTransformMaxtrix();
-	device->SetTransform(D3DTS_WORLD, &mat);
+	woo::Mat4 mat = _CreateWorldTransformMaxtrix();
+	device->world = mat;
 
-	device->SetFVF(VERTEX_NX::fvf);
+
 	BeginShader();
-	if (vertexIndices_.size() == 0) {
-		device->DrawPrimitiveUP(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), strideVertexStreamZero_);
-	} else {
-		device->DrawIndexedPrimitiveUP(typePrimitive_, 0,
-			GetVertexCount(), _GetPrimitiveCount(),
-			&vertexIndices_[0], D3DFMT_INDEX16,
-			vertex_.GetPointer(), strideVertexStreamZero_);
-	}
-	EndShader();
+  device->draw(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture.GetPointer(), 2);
+  EndShader();
 
 	if (bCoordinate2D_) {
-		device->SetTransform(D3DTS_VIEW, &matView);
-		device->SetTransform(D3DTS_PROJECTION, &matProj);
-		device->SetRenderState(D3DRS_FOGENABLE, bFogEnable);
+		device->view = matView;
+		device->projection = matProj;
+		device->fog.enabled=bFogEnable;
 	}
 }
 VERTEX_NX* RenderObjectNX::GetVertex(int index)
@@ -826,7 +723,7 @@ RenderObjectBNX::RenderObjectBNX()
 	_SetTextureStageCount(1);
 	color_ = D3DCOLOR_ARGB(255, 255, 255, 255);
 
-	_CreateVertexDeclaration();
+
 	materialBNX_.Diffuse.a = 1.0f;
 	materialBNX_.Diffuse.r = 1.0f;
 	materialBNX_.Diffuse.g = 1.0f;
@@ -844,109 +741,46 @@ RenderObjectBNX::RenderObjectBNX()
 	materialBNX_.Emissive.g = 1.0f;
 	materialBNX_.Emissive.b = 1.0f;
 }
-RenderObjectBNX::~RenderObjectBNX()
-{
-}
-void RenderObjectBNX::_CreateVertexDeclaration()
-{
-	if (pVertexDecl_ != NULL)
-		return;
-	IDirect3DDevice9* device = DirectGraphics::GetBase()->GetDevice();
-	D3DVERTEXELEMENT9 element[] = {
-		{ 0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0 },
-		{ 0, 12, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_BLENDWEIGHT, 0 },
-		{ 0, 28, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_BLENDINDICES, 0 },
-		{ 0, 44, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL, 0 },
-		{ 0, 56, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
-		D3DDECL_END() // 配列の終わり
-	};
-	device->CreateVertexDeclaration(element, &pVertexDecl_);
-}
-void RenderObjectBNX::InitializeVertexBuffer()
-{
-	int countVertex = GetVertexCount();
-	IDirect3DDevice9* device = DirectGraphics::GetBase()->GetDevice();
-	device->CreateVertexBuffer(countVertex * sizeof(Vertex), 0, 0, D3DPOOL_MANAGED, &pVertexBuffer_, NULL);
+RenderObjectBNX::~RenderObjectBNX() {}
 
-	//コピー
-	_CopyVertexBufferOnInitialize();
-
-	int countIndex = vertexIndices_.size();
-	if (countIndex != 0) {
-		device->CreateIndexBuffer(sizeof(short) * countIndex,
-			D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_MANAGED, &pIndexBuffer_, NULL);
-
-		BYTE* bufIndex;
-		HRESULT hrLockIndex = pIndexBuffer_->Lock(0, 0, reinterpret_cast<void**>(&bufIndex), 0);
-		if (!FAILED(hrLockIndex)) {
-			memcpy(bufIndex, &vertexIndices_[0], sizeof(short) * countIndex);
-			pIndexBuffer_->Unlock();
-		}
-	}
+void RenderObjectBNX::InitializeVertexBuffer() {
+  skin.resize(GetVertexCount());
+  _CopyVertexBufferOnInitialize();
 }
 void RenderObjectBNX::Render()
 {
-	IDirect3DDevice9* device = DirectGraphics::GetBase()->GetDevice();
+	auto* device = &DirectGraphics::GetBase()->session;
 	ref_count_ptr<Texture>& texture = texture_[0];
-	if (texture != NULL)
-		device->SetTexture(0, texture->GetD3DTexture());
-	else
-		device->SetTexture(0, NULL);
+
 
 	DWORD bFogEnable = FALSE;
-	D3DXMATRIX matView;
-	D3DXMATRIX matProj;
+	woo::Mat4 matView;
+	woo::Mat4 matProj;
 	if (bCoordinate2D_) {
-		device->GetTransform(D3DTS_VIEW, &matView);
-		device->GetTransform(D3DTS_PROJECTION, &matProj);
-		device->GetRenderState(D3DRS_FOGENABLE, &bFogEnable);
-		device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+		matView = device->view;
+		matProj = device->projection;
+		bFogEnable=device->fog.enabled;
+		device->fog.enabled=false;
 		_SetCoordinate2dDeviceMatrix();
 	}
 
-	if (false) {
-		D3DXMATRIX mat = _CreateWorldTransformMaxtrix();
-		device->SetTransform(D3DTS_WORLD, &mat);
-
-		int sizeMatrix = matrix_->GetSize();
-		for (int iMatrix = 0; iMatrix < sizeMatrix; iMatrix++) {
-			D3DXMATRIX matrix = matrix_->GetMatrix(iMatrix) * mat;
-			device->SetTransform(D3DTS_WORLDMATRIX(iMatrix),
-				&matrix);
-		}
-
-		device->SetRenderState(D3DRS_INDEXEDVERTEXBLENDENABLE, TRUE);
-		device->SetRenderState(D3DRS_VERTEXBLEND, D3DVBF_1WEIGHTS);
-
-		device->SetFVF(VERTEX_B2NX::fvf);
-		if (vertexIndices_.size() == 0) {
-			device->DrawPrimitiveUP(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), strideVertexStreamZero_);
-		} else {
-			device->DrawIndexedPrimitiveUP(typePrimitive_, 0,
-				GetVertexCount(), _GetPrimitiveCount(),
-				&vertexIndices_[0], D3DFMT_INDEX16,
-				vertex_.GetPointer(), strideVertexStreamZero_);
-		}
-
-		device->SetRenderState(D3DRS_INDEXEDVERTEXBLENDENABLE, FALSE);
-		device->SetRenderState(D3DRS_VERTEXBLEND, D3DVBF_DISABLE);
-	} else {
+{
 		ShaderManager* manager = ShaderManager::GetBase();
 		ref_count_ptr<Shader> shader = manager->GetDefaultSkinnedMeshShader();
 		if (shader != NULL) {
 			shader->SetTechnique("BasicTec");
 
-			D3DXMATRIX matView;
-			device->GetTransform(D3DTS_VIEW, &matView);
-			D3DXMATRIX matProj;
-			device->GetTransform(D3DTS_PROJECTION, &matProj);
+			woo::Mat4 matView;
+			matView = device->view;
+			woo::Mat4 matProj;
+			matProj = device->projection;
 
-			D3DXMATRIX view_proj = matView * matProj;
+			woo::Mat4 view_proj = matView * matProj;
 			shader->SetMatrix("mViewProj", view_proj);
 
-			D3DXMATRIX matWorld = _CreateWorldTransformMaxtrix();
-			D3DLIGHT9 light;
-			device->GetLight(0, &light);
+			woo::Mat4 matWorld = _CreateWorldTransformMaxtrix();
+			Light light;
+			light=device->light;
 			D3DCOLORVALUE diffuse = materialBNX_.Diffuse;
 			diffuse.r = min(diffuse.r + light.Diffuse.r, 1.0f);
 			diffuse.g = min(diffuse.g + light.Diffuse.g, 1.0f);
@@ -960,57 +794,41 @@ void RenderObjectBNX::Render()
 			ambient = ColorAccess::SetColor(ambient, color_);
 
 			//ライト
-			D3DXVECTOR4 white(1.0f, 1.0f, 1.0f, 1.0f);
+			woo::Vec4 white(1.0f, 1.0f, 1.0f, 1.0f);
 			shader->SetVector("lightDirection", white);
 			shader->SetVector("lightDiffuse", white);
-			shader->SetVector("materialDiffuse", (D3DXVECTOR4&)diffuse);
-			shader->SetVector("materialAmbient", (D3DXVECTOR4&)ambient);
+			shader->SetVector("materialDiffuse", (woo::Vec4&)diffuse);
+			shader->SetVector("materialAmbient", (woo::Vec4&)ambient);
 
 			//フォグ
-			DWORD fogNear = 0;
-			DWORD fogFar = 0;
-			device->GetRenderState(D3DRS_FOGSTART, &fogNear);
-			device->GetRenderState(D3DRS_FOGEND, &fogFar);
-			shader->SetFloat("fogNear", (float&)fogNear);
-			shader->SetFloat("fogFar", (float&)fogFar);
+      shader->SetFloat("fogNear", device->fog.start);
+      shader->SetFloat("fogFar", device->fog.end);
 
-			//座標変換
+      //座標変換
 			int sizeMatrix = matrix_->GetSize();
-			std::vector<D3DXMATRIX> listMatrix(sizeMatrix);
+			std::vector<woo::Mat4> listMatrix(sizeMatrix);
 			for (int iMatrix = 0; iMatrix < sizeMatrix; iMatrix++) {
-				D3DXMATRIX matrix = matrix_->GetMatrix(iMatrix) * matWorld;
+				woo::Mat4 matrix = matrix_->GetMatrix(iMatrix) * matWorld;
 				listMatrix[iMatrix] = matrix;
 			}
 			shader->SetMatrixArray("mWorldMatrixArray", listMatrix);
 
 			unsigned int numPass = shader->Begin();
 
-			device->SetVertexDeclaration(pVertexDecl_);
-			device->SetStreamSource(0, pVertexBuffer_, 0, sizeof(Vertex));
-			if (vertexIndices_.size() == 0) {
-				device->SetIndices(NULL);
-				device->DrawPrimitive(typePrimitive_, 0, _GetPrimitiveCount());
-			} else {
-				device->SetIndices(pIndexBuffer_);
-				device->DrawIndexedPrimitive(typePrimitive_, 0,
-					0, GetVertexCount(),
-					0, _GetPrimitiveCount());
-			}
+      device->draw(typePrimitive_, _GetPrimitiveCount(), skin.data(), vertexIndices_, texture.GetPointer(), 3);
 
-			shader->End();
+      shader->End();
 		} else {
 			Logger::WriteTop(StringUtility::Format(L"Shader error[%s]", "DEFAULT"));
 		}
 
-		device->SetVertexDeclaration(NULL);
-		device->SetIndices(NULL);
-		device->SetTexture(0, NULL);
+
 	}
 
 	if (bCoordinate2D_) {
-		device->SetTransform(D3DTS_VIEW, &matView);
-		device->SetTransform(D3DTS_PROJECTION, &matProj);
-		device->SetRenderState(D3DRS_FOGENABLE, bFogEnable);
+		device->view = matView;
+		device->projection = matProj;
+		device->fog.enabled=bFogEnable;
 	}
 }
 
@@ -1027,28 +845,27 @@ RenderObjectB2NX::~RenderObjectB2NX()
 void RenderObjectB2NX::_CopyVertexBufferOnInitialize()
 {
 	int countVertex = GetVertexCount();
-	Vertex* bufVertex;
-	HRESULT hrLockVertex = pVertexBuffer_->Lock(0, 0, reinterpret_cast<void**>(&bufVertex), D3DLOCK_NOSYSLOCK);
-	if (!FAILED(hrLockVertex)) {
-		for (int iVert = 0; iVert < countVertex; iVert++) {
+  auto  lane        = [](woo::Vec4& v, int i) -> float& { return i == 0 ? v.x : i == 1 ? v.y : i == 2 ? v.z : v.w; };
+  auto* bufVertex   = skin.data();
+  {
+    for (int iVert = 0; iVert < countVertex; iVert++) {
 			Vertex* dest = &bufVertex[iVert];
 			VERTEX_B2NX* src = GetVertex(iVert);
 			ZeroMemory(dest, sizeof(Vertex));
 
 			dest->position = src->position;
 			dest->normal = src->normal;
-			dest->texcoord = src->texcoord;
+			dest->uv = src->texcoord;
 
 			for (int iBlend = 0; iBlend < 2; iBlend++) {
 				int indexBlend = BitAccess::GetByte(src->blendIndex, iBlend * 8);
-				dest->blendIndex[iBlend] = indexBlend;
+				lane(dest->indices,iBlend) = indexBlend;
 			}
 
-			dest->blendRate[0] = src->blendRate;
-			dest->blendRate[1] = 1.0f - dest->blendRate[0];
+			lane(dest->weights,0) = src->blendRate;
+			lane(dest->weights,1) = 1.0f - lane(dest->weights,0);
 		}
-		pVertexBuffer_->Unlock();
-	}
+  }
 }
 
 void RenderObjectB2NX::CalculateWeightCenter()
@@ -1149,33 +966,32 @@ RenderObjectB4NX::~RenderObjectB4NX()
 void RenderObjectB4NX::_CopyVertexBufferOnInitialize()
 {
 	int countVertex = GetVertexCount();
-	Vertex* bufVertex;
-	HRESULT hrLockVertex = pVertexBuffer_->Lock(0, 0, reinterpret_cast<void**>(&bufVertex), D3DLOCK_NOSYSLOCK);
-	if (!FAILED(hrLockVertex)) {
-		for (int iVert = 0; iVert < countVertex; iVert++) {
+  auto  lane        = [](woo::Vec4& v, int i) -> float& { return i == 0 ? v.x : i == 1 ? v.y : i == 2 ? v.z : v.w; };
+  auto* bufVertex   = skin.data();
+  {
+    for (int iVert = 0; iVert < countVertex; iVert++) {
 			Vertex* dest = &bufVertex[iVert];
 			VERTEX_B4NX* src = GetVertex(iVert);
 			ZeroMemory(dest, sizeof(Vertex));
 
 			dest->position = src->position;
 			dest->normal = src->normal;
-			dest->texcoord = src->texcoord;
+			dest->uv = src->texcoord;
 
 			for (int iBlend = 0; iBlend < 4; iBlend++) {
 				int indexBlend = BitAccess::GetByte(src->blendIndex, iBlend * 8);
-				dest->blendIndex[iBlend] = indexBlend;
+				lane(dest->indices,iBlend) = indexBlend;
 			}
 
 			float lastRate = 1.0f;
 			for (int iRate = 0; iRate < 3; iRate++) {
 				float rate = src->blendRate[iRate];
-				dest->blendRate[iRate] = rate;
+				lane(dest->weights,iRate) = rate;
 				lastRate -= rate;
 			}
-			dest->blendRate[3] = lastRate;
+			lane(dest->weights,3) = lastRate;
 		}
-		pVertexBuffer_->Unlock();
-	}
+  }
 }
 
 void RenderObjectB4NX::CalculateWeightCenter()
@@ -1367,13 +1183,10 @@ void SpriteList2D::Render()
 {
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	DxCamera2D* camera = graphics->GetCamera2D().GetPointer();
-	IDirect3DDevice9* device = graphics->GetDevice();
+	auto* device = &graphics->session;
 	ref_count_ptr<Texture>& texture = texture_[0];
-	if (texture != NULL)
-		device->SetTexture(0, texture->GetD3DTexture());
-	else
-		device->SetTexture(0, NULL);
-	device->SetFVF(VERTEX_TLX::fvf);
+
+
 
 	//座標変換
 	bool bPos = position_.x != 0.0f || position_.y != 0.0f || position_.z != 0.0f;
@@ -1382,29 +1195,34 @@ void SpriteList2D::Render()
 	bool bCamera = camera->IsEnable() && bPermitCamera_;
 	if (bPos || bAngle || bScale || bCamera) {
 		//座標変換有りなら、座標3D変換済みなため自前で変換をかける
-		D3DXMATRIX mat;
-		D3DXMatrixIdentity(&mat);
+		woo::Mat4 mat;
+		woo::identity(&mat);
 
 		if (bCloseVertexList_) {
 			if (bScale) {
-				D3DXMATRIX matScale;
-				D3DXMatrixScaling(&matScale, scale_.x, scale_.y, scale_.z);
+				woo::Mat4 matScale;
+				woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
 				mat = mat * matScale;
 			}
 			if (bAngle) {
-				D3DXMATRIX matRot;
-				D3DXMatrixRotationYawPitchRoll(&matRot, D3DXToRadian(angle_.y), D3DXToRadian(angle_.x), D3DXToRadian(angle_.z));
-				mat = mat * matRot;
+        woo::Mat4 matRot;
+        woo::rotate(
+          &matRot,
+          woo::degrees_to_radians(angle_.y),
+          woo::degrees_to_radians(angle_.x),
+          woo::degrees_to_radians(angle_.z)
+        );
+        mat = mat * matRot;
 			}
 			if (bPos) {
-				D3DXMATRIX matTrans;
-				D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
+				woo::Mat4 matTrans;
+				woo::translation(&matTrans, position_.x, position_.y, position_.z);
 				mat = mat * matTrans;
 			}
 		}
 
 		if (bCamera) {
-			D3DXMATRIX matCamera = camera->GetMatrix();
+			woo::Mat4 matCamera = camera->GetMatrix();
 			mat = mat * matCamera;
 		}
 
@@ -1416,37 +1234,23 @@ void SpriteList2D::Render()
 		for (int iVert = 0; iVert < countVertex; iVert++) {
 			int pos = iVert * strideVertexStreamZero_;
 			VERTEX_TLX* vert = (VERTEX_TLX*)vertCopy_.GetPointer(pos);
-			D3DXVec3TransformCoord((D3DXVECTOR3*)&vert->position, (D3DXVECTOR3*)&vert->position, &mat);
+			woo::coord((woo::Vec3*)&vert->position, (woo::Vec3*)&vert->position, &mat);
 		}
 
 		//描画
 		int oldSamplerState = 0;
 
 		BeginShader();
-		if (vertexIndices_.size() == 0) {
-			device->DrawPrimitiveUP(typePrimitive_, _GetPrimitiveCount(), vertCopy_.GetPointer(), strideVertexStreamZero_);
-		} else {
-			device->DrawIndexedPrimitiveUP(typePrimitive_, 0,
-				GetVertexCount(), _GetPrimitiveCount(),
-				&vertexIndices_[0], D3DFMT_INDEX16,
-				vertCopy_.GetPointer(), strideVertexStreamZero_);
-		}
-		EndShader();
+    device->draw(typePrimitive_, _GetPrimitiveCount(), vertCopy_.GetPointer(), vertexIndices_, texture.GetPointer(), 0);
+    EndShader();
 
 		//頂点情報を元に戻す
 		// memcpy(vertex_.GetPointer(), vertCopy_.GetPointer(), vertex_.GetSize());
 	} else {
 		//座標変換無しならそのまま描画
 		BeginShader();
-		if (vertexIndices_.size() == 0) {
-			device->DrawPrimitiveUP(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), strideVertexStreamZero_);
-		} else {
-			device->DrawIndexedPrimitiveUP(typePrimitive_, 0,
-				GetVertexCount(), _GetPrimitiveCount(),
-				&vertexIndices_[0], D3DFMT_INDEX16,
-				vertex_.GetPointer(), strideVertexStreamZero_);
-		}
-		EndShader();
+    device->draw(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture.GetPointer(), 0);
+    EndShader();
 	}
 }
 int SpriteList2D::GetVertexCount()
@@ -1480,8 +1284,8 @@ void SpriteList2D::AddVertex()
 	int width = texture->GetWidth();
 	int height = texture->GetHeight();
 
-	D3DXMATRIX mat;
-	D3DXMatrixIdentity(&mat);
+	woo::Mat4 mat;
+	woo::identity(&mat);
 
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	bool bPos = position_.x != 0.0f || position_.y != 0.0f || position_.z != 0.0f;
@@ -1489,18 +1293,20 @@ void SpriteList2D::AddVertex()
 	bool bScale = scale_.x != 1.0f || scale_.y != 1.0f || scale_.z != 1.0f;
 
 	if (bScale) {
-		D3DXMATRIX matScale;
-		D3DXMatrixScaling(&matScale, scale_.x, scale_.y, scale_.z);
+		woo::Mat4 matScale;
+		woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
 		mat = mat * matScale;
 	}
 	if (bAngle) {
-		D3DXMATRIX matRot;
-		D3DXMatrixRotationYawPitchRoll(&matRot, D3DXToRadian(angle_.y), D3DXToRadian(angle_.x), D3DXToRadian(angle_.z));
-		mat = mat * matRot;
+    woo::Mat4 matRot;
+    woo::rotate(
+      &matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z)
+    );
+    mat = mat * matRot;
 	}
 	if (bPos) {
-		D3DXMATRIX matTrans;
-		D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
+		woo::Mat4 matTrans;
+		woo::translation(&matTrans, position_.x, position_.y, position_.z);
 		mat = mat * matTrans;
 	}
 
@@ -1553,9 +1359,9 @@ void SpriteList2D::CloseVertex()
 {
 	bCloseVertexList_ = true;
 
-	position_ = D3DXVECTOR3(0.0f, 0.0f, 0.0f);
-	angle_ = D3DXVECTOR3(0.0f, 0.0f, 0.0f);
-	scale_ = D3DXVECTOR3(1.0f, 1.0f, 1.0f);
+	position_ = woo::Vec3(0.0f, 0.0f, 0.0f);
+	angle_ = woo::Vec3(0.0f, 0.0f, 0.0f);
+	scale_ = woo::Vec3(1.0f, 1.0f, 1.0f);
 }
 
 /**********************************************************
@@ -1570,57 +1376,59 @@ Sprite3D::Sprite3D()
 Sprite3D::~Sprite3D()
 {
 }
-D3DXMATRIX Sprite3D::_CreateWorldTransformMaxtrix()
+woo::Mat4 Sprite3D::_CreateWorldTransformMaxtrix()
 {
-	D3DXMATRIX mat;
-	D3DXMatrixIdentity(&mat);
+	woo::Mat4 mat;
+	woo::identity(&mat);
 	bool bPos = position_.x != 0.0f || position_.y != 0.0f || position_.z != 0.0f;
 	bool bAngle = angle_.x != 0.0f || angle_.y != 0.0f || angle_.z != 0.0f;
 	bool bScale = scale_.x != 1.0f || scale_.y != 1.0f || scale_.z != 1.0f;
 	if (bPos || bAngle || bScale || bBillboard_) {
 		if (bScale) {
-			D3DXMATRIX matScale;
-			D3DXMatrixScaling(&matScale, scale_.x, scale_.y, scale_.z);
+			woo::Mat4 matScale;
+			woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
 			mat = mat * matScale;
 		}
 		if (bAngle) {
-			D3DXMATRIX matRot;
-			D3DXMatrixRotationYawPitchRoll(&matRot, D3DXToRadian(angle_.y), D3DXToRadian(angle_.x), D3DXToRadian(angle_.z));
-			mat = mat * matRot;
+      woo::Mat4 matRot;
+      woo::rotate(
+        &matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z)
+      );
+      mat = mat * matRot;
 		}
 		if (bBillboard_) {
 			DirectGraphics* graph = DirectGraphics::GetBase();
-			IDirect3DDevice9* device = graph->GetDevice();
-			D3DXMATRIX matView;
-			device->GetTransform(D3DTS_VIEW, &matView);
+			auto* device = &graph->session;
+			woo::Mat4 matView;
+			matView = device->view;
 
-			D3DXMATRIX matInv;
-			D3DXMatrixIdentity(&matInv);
-			matInv._11 = matView._11;
-			matInv._12 = matView._21;
-			matInv._13 = matView._31;
-			matInv._21 = matView._12;
-			matInv._22 = matView._22;
-			matInv._23 = matView._32;
-			matInv._31 = matView._13;
-			matInv._32 = matView._23;
-			matInv._33 = matView._33;
+			woo::Mat4 matInv;
+			woo::identity(&matInv);
+			matInv.m[0][0] = matView.m[0][0];
+			matInv.m[0][1] = matView.m[1][0];
+			matInv.m[0][2] = matView.m[2][0];
+			matInv.m[1][0] = matView.m[0][1];
+			matInv.m[1][1] = matView.m[1][1];
+			matInv.m[1][2] = matView.m[2][1];
+			matInv.m[2][0] = matView.m[0][2];
+			matInv.m[2][1] = matView.m[1][2];
+			matInv.m[2][2] = matView.m[2][2];
 			mat = mat * matInv;
 		}
 		if (bPos) {
-			D3DXMATRIX matTrans;
-			D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
+			woo::Mat4 matTrans;
+			woo::translation(&matTrans, position_.x, position_.y, position_.z);
 			mat = mat * matTrans;
 		}
 	}
 
 	if (bBillboard_) {
-		D3DXMATRIX matRelative;
-		D3DXMatrixIdentity(&matRelative);
-		D3DXVECTOR3 pos;
-		const D3DXVECTOR3 origin(0, 0, 0);
-		D3DXVec3TransformCoord(&pos, &origin, &matRelative_);
-		D3DXMatrixTranslation(&matRelative, pos.x, pos.y, pos.z);
+		woo::Mat4 matRelative;
+		woo::identity(&matRelative);
+		woo::Vec3 pos;
+		const woo::Vec3 origin(0, 0, 0);
+		woo::coord(&pos, &origin, &matRelative_);
+		woo::translation(&matRelative, pos.x, pos.y, pos.z);
 		mat = mat * matRelative;
 	} else {
 		mat = mat * matRelative_;
@@ -1691,10 +1499,10 @@ TrajectoryObject3D::TrajectoryObject3D()
 TrajectoryObject3D::~TrajectoryObject3D()
 {
 }
-D3DXMATRIX TrajectoryObject3D::_CreateWorldTransformMaxtrix()
+woo::Mat4 TrajectoryObject3D::_CreateWorldTransformMaxtrix()
 {
-	D3DXMATRIX mat;
-	D3DXMatrixIdentity(&mat);
+	woo::Mat4 mat;
+	woo::identity(&mat);
 	return mat;
 }
 void TrajectoryObject3D::Work()
@@ -1728,7 +1536,7 @@ void TrajectoryObject3D::Render()
 		int alpha = data.alpha;
 		for (int iPos = 0; iPos < 2; iPos++) {
 			int index = iData * 2 + iPos;
-			D3DXVECTOR3& pos = iPos == 0 ? data.pos1 : data.pos2;
+			woo::Vec3& pos = iPos == 0 ? data.pos1 : data.pos2;
 			float u = dWidth * iData;
 			float v = iPos == 0 ? 0 : 1;
 
@@ -1743,19 +1551,19 @@ void TrajectoryObject3D::Render()
 	}
 	RenderObjectLX::Render();
 }
-void TrajectoryObject3D::SetInitialLine(D3DXVECTOR3 pos1, D3DXVECTOR3 pos2)
+void TrajectoryObject3D::SetInitialLine(woo::Vec3 pos1, woo::Vec3 pos2)
 {
 	dataInit_.pos1 = pos1;
 	dataInit_.pos2 = pos2;
 }
-void TrajectoryObject3D::AddPoint(D3DXMATRIX mat)
+void TrajectoryObject3D::AddPoint(woo::Mat4 mat)
 {
 	Data data;
 	data.alpha = 255;
 	data.pos1 = dataInit_.pos1;
 	data.pos2 = dataInit_.pos2;
-	D3DXVec3TransformCoord((D3DXVECTOR3*)&data.pos1, (D3DXVECTOR3*)&data.pos1, &mat);
-	D3DXVec3TransformCoord((D3DXVECTOR3*)&data.pos2, (D3DXVECTOR3*)&data.pos2, &mat);
+	woo::coord((woo::Vec3*)&data.pos1, (woo::Vec3*)&data.pos1, &mat);
+	woo::coord((woo::Vec3*)&data.pos2, (woo::Vec3*)&data.pos2, &mat);
 
 	if (listData_.size() <= 1) {
 		listData_.push_back(data);
@@ -1768,21 +1576,21 @@ void TrajectoryObject3D::AddPoint(D3DXMATRIX mat)
 			Data cData;
 			float flame = cDiff * (iCount + 1);
 			for (int iPos = 0; iPos < 2; iPos++) {
-				D3DXVECTOR3& outPos = iPos == 0 ? cData.pos1 : cData.pos2;
-				D3DXVECTOR3& cPos = iPos == 0 ? data.pos1 : data.pos2;
-				D3DXVECTOR3& lPos1 = iPos == 0 ? dataLast1_.pos1 : dataLast1_.pos2;
-				D3DXVECTOR3& lPos2 = iPos == 0 ? dataLast2_.pos1 : dataLast2_.pos2;
+				woo::Vec3& outPos = iPos == 0 ? cData.pos1 : cData.pos2;
+				woo::Vec3& cPos = iPos == 0 ? data.pos1 : data.pos2;
+				woo::Vec3& lPos1 = iPos == 0 ? dataLast1_.pos1 : dataLast1_.pos2;
+				woo::Vec3& lPos2 = iPos == 0 ? dataLast2_.pos1 : dataLast2_.pos2;
 
-				D3DXVECTOR3 vPos1 = lPos1 - lPos2;
-				D3DXVECTOR3 vPos2 = lPos2 - cPos + vPos1;
+				woo::Vec3 vPos1 = lPos1 - lPos2;
+				woo::Vec3 vPos2 = lPos2 - cPos + vPos1;
 
-				// D3DXVECTOR3 vPos1 = lPos2 - lPos1;
-				// D3DXVECTOR3 vPos2 = lPos2 - cPos + vPos1;
+				// woo::Vec3 vPos1 = lPos2 - lPos1;
+				// woo::Vec3 vPos2 = lPos2 - cPos + vPos1;
 
-				// D3DXVECTOR3 vPos1 = lPos1 - lPos2;
-				// D3DXVECTOR3 vPos2 = cPos - lPos1;
+				// woo::Vec3 vPos1 = lPos1 - lPos2;
+				// woo::Vec3 vPos2 = cPos - lPos1;
 
-				D3DXVec3Hermite(&outPos, &lPos1, &vPos1, &cPos, &vPos2, flame);
+				woo::hermite(&outPos, &lPos1, &vPos1, &cPos, &vPos2, flame);
 			}
 
 			cData.alpha = 255 - diffAlpha * (countComplement_ - iCount - 1);
@@ -1807,9 +1615,9 @@ DxMeshData::~DxMeshData()
 
 DxMesh::DxMesh()
 {
-	position_ = D3DXVECTOR3(0.0f, 0.0f, 0.0f);
-	angle_ = D3DXVECTOR3(0.0f, 0.0f, 0.0f);
-	scale_ = D3DXVECTOR3(1.0f, 1.0f, 1.0f);
+	position_ = woo::Vec3(0.0f, 0.0f, 0.0f);
+	angle_ = woo::Vec3(0.0f, 0.0f, 0.0f);
+	scale_ = woo::Vec3(1.0f, 1.0f, 1.0f);
 	color_ = D3DCOLOR_ARGB(255, 255, 255, 255);
 	bCoordinate2D_ = false;
 }

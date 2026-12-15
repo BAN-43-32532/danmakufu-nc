@@ -42,55 +42,101 @@ LRESULT CALLBACK log_menu(HWND window, UINT message, WPARAM param, LPARAM data, 
 	return DefSubclassProc(window, message, param, data);
 }
 
-auto initialize(void** state, int argc, char** argv) -> SDL_AppResult
-{
-	gstd::DebugUtility::DumpMemoryLeaksOnExit();
-	bool headless = false;
-	int limit = 0, stage_limit = 0;
-	std::map<int, int> keys;
-	for (int i = 1; i < argc; ++i) {
-		std::string_view arg = argv[i];
-		if (arg == "--headless") headless = true;
-		else if (arg == "--frames" || arg == "--stage-frames") {
-			if (++i >= argc) return SDL_APP_FAILURE;
-			char* end = nullptr;
-			long n = strtol(argv[i], &end, 10);
-			if (*end || n <= 0 || n == INT_MAX) return SDL_APP_FAILURE;
-			(arg == "--frames" ? limit : stage_limit) = n;
-		} else if (arg == "--keys") {
-			if (++i >= argc) return SDL_APP_FAILURE;
-			std::ifstream file{std::filesystem::path(reinterpret_cast<char8_t const*>(argv[i]))};
-			const std::map<std::string, int> ids{{"SHOT", EDirectInput::KEY_SHOT}, {"BOMB", EDirectInput::KEY_BOMB},
-				{"UP", EDirectInput::KEY_UP}, {"DOWN", EDirectInput::KEY_DOWN}, {"LEFT", EDirectInput::KEY_LEFT},
-				{"RIGHT", EDirectInput::KEY_RIGHT}, {"OK", EDirectInput::KEY_OK}};
-			int frame;
-			std::string key;
-			// A one-based menu frame and a virtual key name per tap.
-			while (file >> std::ws && !file.eof()) {
-				if (!(file >> frame >> key) || frame <= 0 || !ids.contains(key) || !keys.emplace(frame, ids.at(key)).second)
-					return SDL_APP_FAILURE;
-			}
-			if (!file.eof() || keys.empty()) return SDL_APP_FAILURE;
-		}
-	}
-	if (!headless && (!keys.empty() || stage_limit)) return SDL_APP_FAILURE;
-	if (!keys.empty() && !stage_limit) stage_limit = 2000;
-	auto* session = new Session;
-	*state = session;
-	auto* config = DnhConfiguration::CreateInstance();
-	if (!headless && !session->window.open(configure(*config))) {
-		SDL_Log("SDL window initialization failed: %s", SDL_GetError());
-		return SDL_APP_FAILURE;
-	}
-	auto* logger = ELogger::CreateInstance();
-	logger->Initialize(headless || config->IsLogFile(), !headless && config->IsLogWindow());
-	EPathProperty::CreateInstance();
-	auto* app = session->app = EApplication::CreateInstance();
-	app->headless = headless;
-	app->stage_limit = stage_limit;
-	app->frame_limit = limit ? limit : stage_limit ? 3000 : 300;
-	app->keys = std::move(keys);
-	app->started = timeGetTime();
+auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
+  gstd::DebugUtility::DumpMemoryLeaksOnExit();
+  bool                               headless = false, warp = false, dump_layers = false;
+  int                                warp_from{};
+  std::wstring                       dump;
+  std::map<std::string, std::string> options;
+  std::ifstream                      ini(std::filesystem::path(PathProperty::GetModuleDirectory()) / "dnh_woo2.ini");
+  for (std::string line; std::getline(ini, line);) {
+    auto split = line.find('=');
+    if (split != std::string::npos) options[line.substr(0, split)] = line.substr(split + 1);
+  }
+  if (auto env = std::getenv("DNH_BACKEND")) options["backend"] = env;
+  int                limit = 0, stage_limit = 0;
+  std::map<int, int> keys;
+  for (int i = 1; i < argc; ++i) {
+    std::string_view arg = argv[i];
+    if (arg == "--headless") headless = true;
+    else if (arg == "--warp-render") warp = true;
+    else if (arg == "--dump-layers") dump_layers = true;
+    else if (arg == "--dump-frame") {
+      if (++i >= argc) return SDL_APP_FAILURE;
+      dump = std::filesystem::path(reinterpret_cast<char8_t const*>(argv[i])).wstring();
+    } else if (arg.starts_with("--") && arg.contains('=')) {
+      auto split                                     = arg.find('=');
+      options[std::string(arg.substr(2, split - 2))] = arg.substr(split + 1);
+    } else if (arg == "--frames" || arg == "--stage-frames" || arg == "--warp-from") {
+      if (++i >= argc) return SDL_APP_FAILURE;
+      char* end = nullptr;
+      long  n   = strtol(argv[i], &end, 10);
+      if (*end || n <= 0 || n == INT_MAX) return SDL_APP_FAILURE;
+      (arg == "--warp-from" ? warp_from : arg == "--frames" ? limit : stage_limit) = n;
+    } else if (arg == "--keys") {
+      if (++i >= argc) return SDL_APP_FAILURE;
+      std::ifstream                    file{std::filesystem::path(reinterpret_cast<char8_t const*>(argv[i]))};
+      std::map<std::string, int> const ids{
+        { "SHOT",  EDirectInput::KEY_SHOT},
+        { "BOMB",  EDirectInput::KEY_BOMB},
+        {   "UP",    EDirectInput::KEY_UP},
+        { "DOWN",  EDirectInput::KEY_DOWN},
+        { "LEFT",  EDirectInput::KEY_LEFT},
+        {"RIGHT", EDirectInput::KEY_RIGHT},
+        {   "OK",    EDirectInput::KEY_OK}
+      };
+      int         frame;
+      std::string key;
+      // A one-based menu frame and a virtual key name per tap.
+      while (file >> std::ws && !file.eof()) {
+        if (!(file >> frame >> key) || frame <= 0 || !ids.contains(key) || !keys.emplace(frame, ids.at(key)).second)
+          return SDL_APP_FAILURE;
+      }
+      if (!file.eof() || keys.empty()) return SDL_APP_FAILURE;
+    }
+  }
+  if ((!warp && !dump.empty()) || (!headless && (warp || !keys.empty() || stage_limit))) return SDL_APP_FAILURE;
+  if (!keys.empty() && !stage_limit) stage_limit = 2000;
+  if ((warp_from || dump_layers) && (!warp || !stage_limit || warp_from > stage_limit || (dump_layers && dump.empty())))
+    return SDL_APP_FAILURE;
+  auto* session   = new Session;
+  *state          = session;
+  auto* config    = DnhConfiguration::CreateInstance();
+  auto  requested = options["backend"];
+  auto  wc        = configure(*config);
+  if (!headless || warp) {
+    auto result = gfx::BackendList<gfx::D3d12Backend>::select_and_run(requested, {.prefer_warp = warp}, [&](auto tag) {
+      using backend = typename decltype(tag)::type;
+      wc.flags      = backend::sdl_window_flags;
+    });
+    if (!result) {
+      std::fprintf(stderr, "Unavailable backend: %s\n", requested.c_str());
+      return SDL_APP_FAILURE;
+    }
+  } else if (!requested.empty() && requested != "d3d12") {
+    std::fprintf(stderr, "Unknown backend: %s\n", requested.c_str());
+    return SDL_APP_FAILURE;
+  }
+  if (!headless && !session->window.open(wc)) return SDL_APP_FAILURE;
+  auto* logger = ELogger::CreateInstance();
+  logger->Initialize(headless || config->IsLogFile(), !headless && config->IsLogWindow());
+  EPathProperty::CreateInstance();
+  auto* app = session->app = EApplication::CreateInstance();
+  app->headless            = headless;
+  app->warp                = warp;
+  app->dump                = std::move(dump);
+  app->warp_from           = warp_from;
+  app->dump_layers         = dump_layers;
+  auto filter              = options["filter"];
+  if (filter == "integer_nearest") app->present.filter = gfx::present_filter::integer_nearest;
+  else if (filter == "compat_bilinear") app->present.filter = gfx::present_filter::compat_bilinear;
+  else if (filter == "bicubic_lanczos") app->present.filter = gfx::present_filter::bicubic_lanczos;
+  app->present.enable_cas = options["cas"] == "1";
+  if (options["fxaa"] == "1") app->present.aa = gfx::present_aa::fxaa;
+  app->stage_limit = stage_limit;
+  app->frame_limit = limit ? limit : stage_limit ? 3000 : 300;
+  app->keys        = std::move(keys);
+  app->started = timeGetTime();
 	auto window = static_cast<HWND>(session->window.native_handle());
 	if (window) {
 		SetWindowSubclass(window, log_menu, 1, 0);
@@ -103,8 +149,9 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult
 			config->GetScreenWidth(), config->GetScreenHeight(), info.rate.hz, info.rate.ticks_ratio));
 	}
 	if (!app->Start(window)) return SDL_APP_FAILURE;
-	if (window && !session->window.show()) return SDL_APP_FAILURE;
-	return SDL_APP_CONTINUE;
+  if (window) EDirectGraphics::GetInstance()->session.dpi = session->metrics.display_scale;
+  if (window && !session->window.show()) return SDL_APP_FAILURE;
+  return SDL_APP_CONTINUE;
 }
 
 template<class action>
@@ -113,9 +160,10 @@ auto guarded(action fn) -> SDL_AppResult
 	try {
 		return fn();
 	} catch (std::exception const& ex) {
-		Logger::WriteTop(StringUtility::ConvertMultiToWide(ex.what()));
-	} catch (gstd::wexception& ex) {
-		Logger::WriteTop(ex.what());
+    std::fprintf(stderr, "executor: %s\n", ex.what());
+    Logger::WriteTop(StringUtility::ConvertMultiToWide(ex.what()));
+  } catch (gstd::wexception& ex) {
+		std::fprintf(stderr,"executor: %ls\n",ex.what());Logger::WriteTop(ex.what());
 	} catch (...) {
 		SDL_Log("Unhandled executor exception");
 	}
@@ -137,9 +185,11 @@ SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event)
 	if (app->headless) return SDL_APP_CONTINUE;
 	if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED ||
 		event->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) {
-		// The next renderer can resize from this physical extent without changing Woo's logical canvas.
-		session.window.refresh_metrics(*event, session.metrics);
-	}
+    session.window.refresh_metrics(*event, session.metrics);
+    auto& m = session.metrics;
+    EDirectGraphics::GetInstance()->resize(m.pixel_width, m.pixel_height, m.display_scale);
+    EFpsController::GetInstance()->ResetPacing();
+  }
 	EDirectInput::GetInstance()->OnEvent(*event);
 	if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SDL_EVENT_WINDOW_FOCUS_GAINED)
 		EFpsController::GetInstance()->ResetPacing();
@@ -173,7 +223,8 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state)
 			SDL_Event event{};
 			// Bound each wait to 1 ms. The pacer reserves the final 2 ms for timer alignment.
 			fps->WaitForSample([&] {
-				if (SDL_WaitEventTimeout(&event, 1)) result = SDL_AppEvent(state, &event);
+				if(EDirectGraphics::GetInstance()->session.renderer->drain_retired_step())return true;
+ if (SDL_WaitEventTimeout(&event, 1)) result = SDL_AppEvent(state, &event);
 				return result == SDL_APP_CONTINUE;
 			});
 			// Drain arrivals during the final timer wait before committing this frame.

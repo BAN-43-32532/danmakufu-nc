@@ -33,6 +33,14 @@ DxChar::~DxChar()
 {
 }
 
+namespace {
+auto utf8(std::wstring_view input) -> std::string {
+  int         n = WideCharToMultiByte(CP_UTF8, 0, input.data(), input.size(), nullptr, 0, nullptr, nullptr);
+  std::string result(n, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, input.data(), input.size(), result.data(), n, nullptr, nullptr);
+  return result;
+}
+}  // namespace
 bool DxChar::Create(int code, Font& winFont, DxFont& dxFont)
 {
 	code_ = code;
@@ -49,199 +57,38 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont)
 
 	// フォントビットマップ取得
 	TEXTMETRIC tm{};
-	const bool have_metrics = ::GetTextMetrics(hDC, &tm);
-	GLYPHMETRICS gm{};
-	CONST MAT2 mat = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
-	int uFormat = GGO_GRAY2_BITMAP; //typeBorder == DxFont::BORDER_FULL ? GGO_BITMAP : GGO_GRAY2_BITMAP;
-	if (dxFont.GetLogFont().lfHeight <= 12)
-		uFormat = GGO_BITMAP;
-	DWORD size = ::GetGlyphOutline(hDC, code, uFormat, &gm, 0, NULL, &mat);
-	std::vector<BYTE> bitmap;
-	if (size != GDI_ERROR && size != 0) {
-		bitmap.resize(size);
-		if (::GetGlyphOutline(hDC, code, uFormat, &gm, size, bitmap.data(), &mat) != size)
-			size = GDI_ERROR;
-	}
+  bool         have_metrics = GetTextMetricsW(hDC, &tm);
+  GLYPHMETRICS gm{};
+  MAT2         mat{
+    {0, 1},
+    {0, 0},
+    {0, 0},
+    {0, 1}
+  };
+  auto size = GetGlyphOutlineW(hDC, code, GGO_METRICS, &gm, 0, nullptr, &mat);
+  SelectObject(hDC, oldFont);
+  ReleaseDC(nullptr, hDC);
+  if (!have_metrics || size == GDI_ERROR) return false;
+  auto&                   session = DirectGraphics::GetBase()->session;
+  auto                    lf      = font_.GetLogFont();
+  engine::text::TextStyle style;
+  style.family        = utf8(lf.lfFaceName);
+  style.bold          = lf.lfWeight >= FW_BOLD;
+  style.italic        = lf.lfItalic;
+  style.font_size_px  = std::max(1L, tm.tmHeight - tm.tmInternalLeading);
+  style.raster_scale  = std::max({1.f, session.dpi, session.scale});
+  style.top_color     = woo::m::Color::from_argb_u32(colorTop);
+  style.bottom_color  = woo::m::Color::from_argb_u32(colorBottom);
+  style.outline_color = style.shadow_color = woo::m::Color::from_argb_u32(colorBorder);
+  if (typeBorder == DxFont::BORDER_FULL) style.outline_width_px = widthBorder;
+  if (typeBorder == DxFont::BORDER_SHADOW) style.shadow_offset_x = style.shadow_offset_y = widthBorder;
+  auto result = session.atlas.layout(utf8(std::wstring(1, wchar_t(code))), style);
+  if (!result) throw gstd::wexception(StringUtility::Format(L"DirectWrite glyph layout failed U+%04X", code).c_str());
+  quads    = std::move(*result);
+  texture_ = new Texture();
+  texture_->use_atlas();
 
-	// デバイスコンテキストとフォントハンドルの解放
-	::SelectObject(hDC, oldFont);
-	::ReleaseDC(NULL, hDC);
-	if (!have_metrics || size == GDI_ERROR)
-		return false;
-
-	const auto stride = uFormat == GGO_BITMAP
-		? ((gm.gmBlackBoxX + 31) / 32) * 4
-		: ((gm.gmBlackBoxX + 3) / 4) * 4;
-	if (!bitmap.empty() && gm.gmBlackBoxY > 0 && stride > bitmap.size() / gm.gmBlackBoxY)
-		return false;
-
-	//テクスチャ作成
-	int tex_x = gm.gmCellIncX + widthBorder * 2;
-	int tex_y = tm.tmHeight + widthBorder * 2;
-	int widthTexture = 0;
-	int heightTexture = 0;
-	int num_x = 1;
-	while (TRUE) {
-		tex_x /= 2;
-		if (tex_x == 0) {
-			widthTexture = pow(2., num_x);
-			break;
-		}
-		num_x++;
-	}
-	int num_y = 1;
-	while (TRUE) {
-		tex_y /= 2;
-		if (tex_y == 0) {
-			heightTexture = pow(2., num_y);
-			break;
-		}
-		num_y++;
-	}
-	IDirect3DTexture9* pTexture = NULL;
-	HRESULT hr = DirectGraphics::GetBase()->GetDevice()->CreateTexture(
-		widthTexture, heightTexture,
-		1, D3DPOOL_DEFAULT, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &pTexture, NULL);
-	if (FAILED(hr))
-		return false;
-
-	D3DLOCKED_RECT lock;
-	if (FAILED(pTexture->LockRect(0, &lock, NULL, D3DLOCK_DISCARD))) {
-		return false;
-	}
-	int iOfs_x = gm.gmptGlyphOrigin.x;
-	int iOfs_y = tm.tmAscent - gm.gmptGlyphOrigin.y;
-	int iBmp_w = uFormat == GGO_BITMAP ? gm.gmBlackBoxX : stride;
-	int iBmp_h = gm.gmBlackBoxY;
-	int level = 5; //GGO_GRAY4_BITMAP;
-	FillMemory(lock.pBits, lock.Pitch * heightTexture, 0);
-
-	double gapColor = iBmp_h > 0 ? 1.0 / iBmp_h : 0.0;
-	double gapColorR = (double)(ColorAccess::GetColorR(colorTop) - ColorAccess::GetColorR(colorBottom)) * gapColor;
-	double gapColorG = (double)(ColorAccess::GetColorG(colorTop) - ColorAccess::GetColorG(colorBottom)) * gapColor;
-	double gapColorB = (double)(ColorAccess::GetColorB(colorTop) - ColorAccess::GetColorB(colorBottom)) * gapColor;
-
-	int xMax = iBmp_w + iOfs_x + widthBorder * 2;
-	int yMax = iBmp_h + iOfs_y + widthBorder * 2;
-	for (int iy = 0; iy < yMax && iy < heightTexture && !bitmap.empty(); iy++) {
-		int yBmp = iy - iOfs_y - widthBorder;
-		int colorR = ColorAccess::GetColorR(colorTop) - gapColorR * yBmp;
-		int colorG = ColorAccess::GetColorG(colorTop) - gapColorG * yBmp;
-		int colorB = ColorAccess::GetColorB(colorTop) - gapColorB * yBmp;
-
-		for (int ix = 0; ix < xMax && ix < widthTexture; ix++) {
-			int xBmp = ix - iOfs_x - widthBorder;
-
-			DWORD alpha = 255;
-			if (uFormat != GGO_BITMAP) {
-				int posBmp = xBmp + iBmp_w * yBmp;
-				alpha = xBmp >= 0 && xBmp < iBmp_w && yBmp >= 0 && yBmp < iBmp_h ? (255 * bitmap[posBmp]) / (level - 1) : 0;
-			} else {
-				if (xBmp >= 0 && xBmp < iBmp_w && yBmp >= 0 && yBmp < iBmp_h) {
-					int posBmp = xBmp / 8 + stride * yBmp;
-					alpha = BitAccess::GetBit(bitmap[posBmp], 7 - xBmp % 8) ? 255 : 0;
-				} else
-					alpha = 0;
-			}
-
-			DWORD color = 0;
-			if (typeBorder != DxFont::BORDER_NONE && alpha != 255) {
-				if (alpha == 0) {
-					int count = 0;
-					int antiDist = 0;
-					int bx = typeBorder == DxFont::BORDER_FULL ? xBmp + widthBorder + antiDist : xBmp + 1;
-					int by = typeBorder == DxFont::BORDER_FULL ? yBmp + widthBorder + antiDist : yBmp + 1;
-					int minAlphaEnableDist = 255 * 255;
-					for (int ax = xBmp - widthBorder - antiDist; ax <= bx; ax++) {
-						for (int ay = yBmp - widthBorder - antiDist; ay <= by; ay++) {
-							int dist = abs(ax - xBmp) + abs(ay - yBmp);
-							if (dist > widthBorder + antiDist || dist == 0)
-								continue;
-
-							DWORD tAlpha = 255;
-							if (uFormat != GGO_BITMAP) {
-								tAlpha = ax >= 0 && ax < iBmp_w && ay >= 0 && ay < iBmp_h ? (255 * bitmap[ax + iBmp_w * ay]) / (level - 1) : 0;
-							} else {
-								if (ax >= 0 && ax < iBmp_w && ay >= 0 && ay < iBmp_h) {
-									int tPos = ax / 8 + stride * ay;
-									tAlpha = BitAccess::GetBit(bitmap[tPos], 7 - ax % 8) ? 255 : 0;
-								} else
-									tAlpha = 0;
-							}
-
-							if (tAlpha > 0)
-								minAlphaEnableDist = min(minAlphaEnableDist, dist);
-
-							int tCount = tAlpha /= dist;
-							tCount *= 2;
-							if (typeBorder == DxFont::BORDER_SHADOW && (ax >= xBmp || ay >= yBmp))
-								tCount /= 2;
-							count += tCount;
-						}
-					}
-					color = colorBorder;
-
-					int destAlpha = 0;
-					if (minAlphaEnableDist < widthBorder)
-						destAlpha = 255;
-					else if (minAlphaEnableDist == widthBorder)
-						destAlpha = count;
-					else
-						destAlpha = 0;
-					//color = ColorAccess::SetColorA(color, ColorAccess::GetColorA(colorBorder)*count/255);
-					color = ColorAccess::SetColorA(color, ColorAccess::GetColorA(colorBorder) * destAlpha / 255);
-				} else {
-					int oAlpha = alpha + 64;
-					if (alpha > 255)
-						alpha = 255;
-
-					int count = 0;
-					int cDist = 1;
-					int bx = typeBorder == DxFont::BORDER_FULL ? xBmp + cDist : xBmp + 1;
-					int by = typeBorder == DxFont::BORDER_FULL ? yBmp + cDist : yBmp + 1;
-					for (int ax = xBmp - cDist; ax <= bx; ax++) {
-						for (int ay = yBmp - cDist; ay <= by; ay++) {
-							DWORD tAlpha = 255;
-							if (uFormat != GGO_BITMAP) {
-								tAlpha = ax >= 0 && ax < iBmp_w && ay >= 0 && ay < iBmp_h ? (255 * bitmap[ax + iBmp_w * ay]) / (level - 1) : 0;
-							} else {
-								if (ax >= 0 && ax < iBmp_w && ay >= 0 && ay < iBmp_h) {
-									int tPos = ax / 8 + stride * ay;
-									tAlpha = BitAccess::GetBit(bitmap[tPos], 7 - ax % 8) ? 255 : 0;
-								} else
-									tAlpha = 0;
-							}
-
-							if (tAlpha > 0)
-								count++;
-						}
-					}
-					if (count >= 2)
-						oAlpha = alpha;
-
-					int bAlpha = 255 - oAlpha;
-					color = ColorAccess::SetColorA(color, 255);
-					color = ColorAccess::SetColorR(color, colorR * oAlpha / 255 + ColorAccess::GetColorR(colorBorder) * bAlpha / 255);
-					color = ColorAccess::SetColorG(color, colorG * oAlpha / 255 + ColorAccess::GetColorG(colorBorder) * bAlpha / 255);
-					color = ColorAccess::SetColorB(color, colorB * oAlpha / 255 + ColorAccess::GetColorB(colorBorder) * bAlpha / 255);
-				}
-			} else {
-				if (typeBorder != DxFont::BORDER_NONE && alpha > 0)
-					alpha = 255;
-				color = 0x00ffffff | (alpha << 24);
-				color = ColorAccess::SetColorR(color, colorR);
-				color = ColorAccess::SetColorG(color, colorG);
-				color = ColorAccess::SetColorB(color, colorB);
-			}
-			memcpy((BYTE*)lock.pBits + lock.Pitch * iy + 4 * ix, &color, sizeof(DWORD));
-		}
-	}
-	pTexture->UnlockRect(0);
-
-	texture_ = new Texture();
-	texture_->SetTexture(pTexture);
-
-	width_ = gm.gmCellIncX + widthBorder * 2;
+  width_ = gm.gmCellIncX + widthBorder * 2;
 	height_ = tm.tmHeight + widthBorder * 2;
 
 	return true;
@@ -809,9 +656,9 @@ DxTextRenderObject::DxTextRenderObject()
 	position_.x = 0;
 	position_.y = 0;
 
-	angle_ = D3DXVECTOR3(0.0f, 0.0f, 0.0f);
-	scale_ = D3DXVECTOR3(1.0f, 1.0f, 1.0f);
-	center_ = D3DXVECTOR2(0.0f, 0.0f);
+	angle_ = woo::Vec3(0.0f, 0.0f, 0.0f);
+	scale_ = woo::Vec3(1.0f, 1.0f, 1.0f);
+	center_ = woo::Vec2(0.0f, 0.0f);
 	bAutoCenter_ = true;
 	bPermitCamera_ = true;
 }
@@ -822,20 +669,22 @@ void DxTextRenderObject::Render()
 	bool bAngle = angle_.x != 0.0f || angle_.y != 0.0f || angle_.z != 0.0f;
 	bool bScale = scale_.x != 1.0f || scale_.y != 1.0f || scale_.z != 1.0f;
 	bool bMatrix = bAngle || bScale;
-	D3DXMATRIX mat;
-	D3DXMatrixIdentity(&mat);
+	woo::Mat4 mat;
+	woo::identity(&mat);
 	if (bScale) {
-		D3DXMATRIX matScale;
-		D3DXMatrixScaling(&matScale, scale_.x, scale_.y, scale_.z);
+		woo::Mat4 matScale;
+		woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
 		mat = mat * matScale;
 	}
 	if (bAngle) {
-		D3DXMATRIX matRot;
-		D3DXMatrixRotationYawPitchRoll(&matRot, D3DXToRadian(angle_.y), D3DXToRadian(angle_.x), D3DXToRadian(angle_.z));
-		mat = mat * matRot;
+    woo::Mat4 matRot;
+    woo::rotate(
+      &matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z)
+    );
+    mat = mat * matRot;
 	}
 
-	D3DXVECTOR2 center = center_;
+	woo::Vec2 center = center_;
 	if (bMatrix && bAutoCenter_) {
 		RECT rect;
 		ZeroMemory(&rect, sizeof(RECT));
@@ -858,9 +707,14 @@ void DxTextRenderObject::Render()
 		ObjectData obj = *itr;
 		POINT bias = obj.bias;
 		gstd::ref_count_ptr<Sprite2D> sprite = obj.sprite;
-		sprite->SetColorRGB(color_);
-		sprite->SetAlpha(ColorAccess::GetColorA(color_));
-		RECT_D rcDestCopy = sprite->GetDestinationRect();
+    auto                          tint   = [&](D3DCOLOR base) {
+      unsigned color = 0;
+      for (int shift = 0; shift < 32; shift += 8)
+        color |= (((base >> shift) & 255) * ((color_ >> shift) & 255) / 255) << shift;
+      return color;
+    };
+    for (int i = 0; i < 4; ++i) sprite->SetVertexColor(i, tint(i < 2 ? obj.top : obj.bottom));
+    RECT_D rcDestCopy = sprite->GetDestinationRect();
 
 		//座標変換
 		if (bMatrix) {
@@ -869,7 +723,7 @@ void DxTextRenderObject::Render()
 				VERTEX_TLX* vert = sprite->GetVertex(iVert);
 				vert->position.x -= center.x;
 				vert->position.y -= center.y;
-				D3DXVec3TransformCoord((D3DXVECTOR3*)&vert->position, (D3DXVECTOR3*)&vert->position, &mat);
+				woo::coord((woo::Vec3*)&vert->position, (woo::Vec3*)&vert->position, &mat);
 				vert->position.x += center.x + pos.x + bias.x;
 				vert->position.y += center.y + pos.y + bias.y;
 			}
@@ -888,11 +742,11 @@ void DxTextRenderObject::Render()
 		sprite->SetDestinationRect(rcDestCopy);
 	}
 }
-void DxTextRenderObject::AddRenderObject(gstd::ref_count_ptr<Sprite2D> obj)
+void DxTextRenderObject::AddRenderObject(gstd::ref_count_ptr<Sprite2D> obj,D3DCOLOR top,D3DCOLOR bottom)
 {
 	ObjectData data;
 	ZeroMemory(&data.bias, sizeof(POINT));
-	data.sprite = obj;
+data.sprite=obj;data.top=top;data.bottom=bottom;
 	listData_.push_back(data);
 }
 void DxTextRenderObject::AddRenderObject(gstd::ref_count_ptr<DxTextRenderObject> obj, POINT bias)
@@ -1255,7 +1109,13 @@ void DxTextRenderer::_CreateRenderObject(gstd::ref_count_ptr<DxTextRenderObject>
 		//キャッシュに存在するか確認
 		keyFont.code_ = code;
 		keyFont.font_ = dxFont;
-		ref_count_ptr<DxChar> dxChar = cache_.GetChar(keyFont);
+    auto& session = DirectGraphics::GetBase()->session;
+    auto  scale   = std::max({1.f, session.dpi, session.scale});
+    if (scale != raster_scale) {
+      cache_.Clear();
+      raster_scale = scale;
+    }
+    ref_count_ptr<DxChar> dxChar = cache_.GetChar(keyFont);
 		if (dxChar == NULL) {
 			//キャッシュにない場合、作成して追加
 			dxChar = new DxChar();
@@ -1263,24 +1123,21 @@ void DxTextRenderer::_CreateRenderObject(gstd::ref_count_ptr<DxTextRenderObject>
 				continue;
 			cache_.AddChar(keyFont, dxChar);
 		}
+    for (auto const& q: dxChar->quads.instances) {
+      ref_count_ptr<Sprite2D> spriteText = new Sprite2D();
+      auto                    texture    = dxChar->GetTexture();
+      spriteText->SetTexture(texture);
+      auto   side = session.atlas.side();
+      double x = xRender + dxFont.GetBorderWidth() + q.x, y = pos.y + dxFont.GetBorderWidth() + q.y;
+      RECT_D rcDest{x, y, x + q.w, y + q.h};
+      RECT_D rcSrc{q.u0 * side, q.v0 * side, q.u1 * side, q.v1 * side};
+      spriteText->SetVertex(rcSrc, rcDest, colorVertex_);
+      objRender->AddRenderObject(
+        spriteText, q.color, q.mode == gfx::sprite_mode::gradient_glyph ? q.bottom_color : q.color
+      );
+    }
 
-		//描画
-		ref_count_ptr<Sprite2D> spriteText = new Sprite2D();
-		int yGap = 0;
-		yRender = pos.y + yGap;
-		ref_count_ptr<Texture> texture = dxChar->GetTexture();
-		spriteText->SetTexture(texture);
-
-		//		int objWidth = texture->GetWidth();//dxChar->GetWidth();
-		//		int objHeight = texture->GetHeight();//dxChar->GetHeight();
-		int objWidth = dxChar->GetWidth();
-		int objHeight = dxChar->GetHeight();
-		RECT_D rcDest = { (double)xRender, (double)yRender, (double)(objWidth + xRender), (double)(objHeight + yRender) };
-		RECT_D rcSrc = { 0., 0., (double)objWidth, (double)objHeight };
-		spriteText->SetVertex(rcSrc, rcDest, colorVertex_);
-		objRender->AddRenderObject(spriteText);
-
-		//次の文字
+    //次の文字
 		xRender += dxChar->GetWidth() - dxFont.GetBorderWidth() + textLine->GetSidePitch();
 	}
 }
@@ -1378,6 +1235,9 @@ void DxTextRenderer::Render(DxText* dxText, gstd::ref_count_ptr<DxTextInfo> text
 }
 bool DxTextRenderer::AddFontFromFile(std::wstring path)
 {
+Lock guard(lock_);
+ path=PathProperty::GetUnique(path);
+ if(fonts.contains(path))return true;
 	ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
 	if (reader == NULL)
 		throw gstd::wexception(StringUtility::Format(L"フォントファイルが見つかりません(%s)", path.c_str()).c_str());
@@ -1386,14 +1246,21 @@ bool DxTextRenderer::AddFontFromFile(std::wstring path)
 
 	int size = reader->GetFileSize();
 	ByteBuffer buf;
-	buf.SetSize(size);
-	reader->Read(buf.GetPointer(), size);
+  if (size <= 0 || size > 128 * 1024 * 1024) throw gstd::wexception(L"Invalid font size");
+  buf.SetSize(size);
+  if (reader->Read(buf.GetPointer(), size) != DWORD(size))
+    throw gstd::wexception((L"Font read failed " + path).c_str());
 
-	DWORD count = 0;
-	HANDLE handle = ::AddFontMemResourceEx(buf.GetPointer(), size, NULL, &count);
-
-	Logger::WriteTop(L"フォント読み込み：" + path);
-	return handle != 0;
+  DWORD count = 0;
+  std::unique_ptr<void, FontRelease> handle(AddFontMemResourceEx(buf.GetPointer(), size, nullptr, &count));
+  auto&                              session = DirectGraphics::GetBase()->session;
+  if (!handle || !session.atlas.install_font(std::as_bytes(std::span(buf.GetPointer(), size))))
+    throw gstd::wexception((L"Cannot register font " + path).c_str());
+  fonts.emplace(path, std::move(handle));
+  ++session.fonts;
+  cache_.Clear();
+  Logger::WriteTop(L"フォント読み込み：" + path);
+  return true;
 }
 
 /**********************************************************

@@ -47,8 +47,9 @@ auto Window::open(WindowConfig const& config) -> status {
   }
   auto const width  = std::max(1, static_cast<int>(std::round(config.width * scale)));
   auto const height = std::max(1, static_cast<int>(std::round(config.height * scale)));
-  impl_->window =
-    SDL_CreateWindow(config.title.c_str(), width, height, SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
+  impl_->window     = SDL_CreateWindow(
+    config.title.c_str(), width, height, SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN | config.flags
+  );
   if (!impl_->window || !native_handle() || (config.fullscreen && !SDL_SetWindowFullscreen(impl_->window, true))) {
     impl_.reset();
     return std::unexpected(error::platform_unavailable);

@@ -27,7 +27,7 @@ public:
 
 private:
 	ShaderManager* manager_;
-	ID3DXEffect* effect_;
+std::shared_ptr<GpuEffect> effect_=std::make_shared<GpuEffect>();
 	std::wstring name_;
 	volatile bool bLoad_;
 	volatile bool bText_;
@@ -36,7 +36,7 @@ private:
 /**********************************************************
 //ShaderManager
 **********************************************************/
-class ShaderManager : public DirectGraphicsListener {
+class ShaderManager {
 	friend Shader;
 	friend ShaderData;
 
@@ -48,10 +48,10 @@ public:
 	gstd::CriticalSection& GetLock() { return lock_; }
 	void Clear();
 
-	virtual void ReleaseDirectGraphics() { ReleaseDxResource(); }
-	virtual void RestoreDirectGraphics() { RestoreDxResource(); }
-	void ReleaseDxResource();
-	void RestoreDxResource();
+
+
+
+
 
 	virtual bool IsDataExists(std::wstring name);
 	gstd::ref_count_ptr<ShaderData> GetShaderData(std::wstring name);
@@ -107,12 +107,12 @@ public:
 	virtual ~ShaderParameter();
 
 	int GetType() { return type_; }
-	void SetMatrix(D3DXMATRIX& matrix);
-	D3DXMATRIX GetMatrix();
-	void SetMatrixArray(std::vector<D3DXMATRIX>& matrix);
-	std::vector<D3DXMATRIX> GetMatrixArray();
-	void SetVector(D3DXVECTOR4& vector);
-	D3DXVECTOR4 GetVector();
+	void SetMatrix(woo::Mat4& matrix);
+	woo::Mat4 GetMatrix();
+	void SetMatrixArray(std::vector<woo::Mat4>& matrix);
+	std::vector<woo::Mat4> GetMatrixArray();
+	void SetVector(woo::Vec4& vector);
+	woo::Vec4 GetVector();
 	void SetFloat(float value);
 	float GetFloat();
 	void SetFloatArray(std::vector<float>& values);
@@ -141,18 +141,18 @@ public:
 	int Begin(int pass = 0);
 	void End();
 
-	ID3DXEffect* GetEffect();
-	void ReleaseDxResource();
-	void RestoreDxResource();
+
+
+
 
 	bool CreateFromFile(std::wstring path);
 	bool CreateFromText(std::string& source);
 	bool IsLoad() { return data_ != NULL && data_->bLoad_; }
 
 	bool SetTechnique(std::string name);
-	bool SetMatrix(std::string name, D3DXMATRIX& matrix);
-	bool SetMatrixArray(std::string name, std::vector<D3DXMATRIX>& matrix);
-	bool SetVector(std::string name, D3DXVECTOR4& vector);
+	bool SetMatrix(std::string name, woo::Mat4& matrix);
+	bool SetMatrixArray(std::string name, std::vector<woo::Mat4>& matrix);
+	bool SetVector(std::string name, woo::Vec4& vector);
 	bool SetFloat(std::string name, float value);
 	bool SetFloatArray(std::string name, std::vector<float>& values);
 	bool SetTexture(std::string name, gstd::ref_count_ptr<Texture> texture);
@@ -161,8 +161,7 @@ protected:
 	gstd::ref_count_ptr<ShaderData> data_;
 
 	// bool bLoadShader_;
-	// IDirect3DVertexShader9* pVertexShader_;
-	// IDirect3DPixelShader9* pPixelShader_;
+unsigned selected{};
 
 	std::string technique_;
 	std::map<std::string, gstd::ref_count_ptr<ShaderParameter>> mapParam_;
@@ -174,7 +173,7 @@ protected:
 	void _End();
 	void _BeginPass(int pass = 0);
 	void _EndPass();
-	bool _SetupParameter();
+
 };
 
 } // namespace directx

@@ -601,7 +601,7 @@ gstd::value StgControlScript::Func_GetReservedRenderTargetName(gstd::script_mach
 
 gstd::value StgControlScript::Func_RenderToTextureA1(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-	if (!DirectGraphics::GetBase()->GetDevice()) return value();
+	if (!DirectGraphics::GetBase()->rendering()) return value();
 	StgControlScript* script = (StgControlScript*)machine->data;
 	ETextureManager* textureManager = ETextureManager::GetInstance();
 	StgSystemController* systemController = script->systemController_;
@@ -627,23 +627,12 @@ gstd::value StgControlScript::Func_RenderToTextureA1(gstd::script_machine* machi
 
 	graphics->EndScene();
 	graphics->SetRenderTarget(NULL);
-/*
-	{
-		static int count = 0;
-		std::string path = StringUtility::Format("R:/TEMP/temp_%04d.bmp", count);
-		RECT rect = {0, 0, 640, 480};
-		IDirect3DSurface9* pBackSurface = texture->GetD3DSurface();
-		D3DXSaveSurfaceToFile(path.c_str(), D3DXIFF_BMP,
-								pBackSurface, NULL, &rect );
-		count++;
-	}
-*/
 	return value();
 }
 
 gstd::value StgControlScript::Func_RenderToTextureB1(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-	if (!DirectGraphics::GetBase()->GetDevice()) return value();
+	if (!DirectGraphics::GetBase()->rendering()) return value();
 	StgControlScript* script = (StgControlScript*)machine->data;
 	ETextureManager* textureManager = ETextureManager::GetInstance();
 
@@ -678,7 +667,7 @@ gstd::value StgControlScript::Func_RenderToTextureB1(gstd::script_machine* machi
 
 gstd::value StgControlScript::Func_SaveSnapShotA1(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-	if (!DirectGraphics::GetBase()->GetDevice()) return value();
+	if (!DirectGraphics::GetBase()->rendering()) return value();
 	StgControlScript* script = (StgControlScript*)machine->data;
 	ETextureManager* textureManager = ETextureManager::GetInstance();
 	StgSystemController* systemController = script->systemController_;
@@ -699,17 +688,15 @@ gstd::value StgControlScript::Func_SaveSnapShotA1(gstd::script_machine* machine,
 	fDir.CreateDirectory();
 
 	//保存
-	IDirect3DSurface9* pSurface = texture->GetD3DSurface();
 	RECT rect = { 0, 0, graphics->GetScreenWidth(), graphics->GetScreenHeight() };
-	HRESULT hr = D3DXSaveSurfaceToFile(path.c_str(), D3DXIFF_BMP,
-		pSurface, NULL, &rect);
+	DirectGraphics::GetBase()->save_surface(texture.GetPointer(),path,&rect);
 
 	return value();
 }
 
 gstd::value StgControlScript::Func_SaveSnapShotA2(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-	if (!DirectGraphics::GetBase()->GetDevice()) return value();
+	if (!DirectGraphics::GetBase()->rendering()) return value();
 	StgControlScript* script = (StgControlScript*)machine->data;
 	ETextureManager* textureManager = ETextureManager::GetInstance();
 	StgSystemController* systemController = script->systemController_;
@@ -735,10 +722,8 @@ gstd::value StgControlScript::Func_SaveSnapShotA2(gstd::script_machine* machine,
 	fDir.CreateDirectory();
 
 	//保存
-	IDirect3DSurface9* pSurface = texture->GetD3DSurface();
 	RECT rect = { rcLeft, rcTop, rcRight, rcBottom };
-	HRESULT hr = D3DXSaveSurfaceToFile(path.c_str(), D3DXIFF_BMP,
-		pSurface, NULL, &rect);
+	DirectGraphics::GetBase()->save_surface(texture.GetPointer(),path,&rect);
 	return value();
 }
 

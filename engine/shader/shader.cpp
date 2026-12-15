@@ -7,6 +7,7 @@ module;
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <d3d12shader.h>
 #include <d3dcompiler.h>
 #include <expected>
@@ -338,7 +339,7 @@ struct Compiler {
         globals += (kind == "const" ? "static " : "") + tokens.join(start, i + 1) + "\n";
       else {
         auto last = start;
-        while (last < i && tokens[last] != ":" && tokens[last] != "=") ++last;
+        while (last < i && tokens[last] != ":") ++last;
         constants += tokens.join(start + (kind == "uniform" ? 1 : 0), last) + ";\n";
       }
       ++i;
@@ -495,12 +496,31 @@ struct Compiler {
       if (pass.cbuffer_size && pass.cbuffer_size != info.Size) return std::unexpected("Inconsistent constant layout");
       if (pass.cbuffer_size) continue;
       pass.cbuffer_size = info.Size;
+      pass.defaults.resize(info.Size);
       for (UINT j = 0; j < info.Variables; ++j) {
         auto*                      variable = ID3D12ShaderReflectionConstantBuffer_GetVariableByIndex(buffer, j);
         D3D12_SHADER_VARIABLE_DESC var{};
         if (!variable || FAILED(ID3D12ShaderReflectionVariable_GetDesc(variable, &var)))
           return std::unexpected("Invalid constant");
-        pass.constants.push_back({var.Name, var.StartOffset, var.Size});
+        auto*                  type = ID3D12ShaderReflectionVariable_GetType(variable);
+        D3D12_SHADER_TYPE_DESC shape{};
+        if (
+          !type
+          || FAILED(ID3D12ShaderReflectionType_GetDesc(type, &shape))
+          || var.StartOffset > info.Size
+          || var.Size > info.Size - var.StartOffset
+        )
+          return std::unexpected("Invalid parameter layout");
+        if (var.DefaultValue) std::memcpy(pass.defaults.data() + var.StartOffset, var.DefaultValue, var.Size);
+        pass.constants.push_back(
+          {var.Name,
+           var.StartOffset,
+           var.Size,
+           shape.Rows,
+           shape.Columns,
+           shape.Elements,
+           shape.Class == D3D_SVC_MATRIX_ROWS}
+        );
       }
     }
     return {};

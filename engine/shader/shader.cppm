@@ -13,7 +13,8 @@ using bytecode = std::vector<std::byte>;
 
 struct Constant {
   std::string   name;
-  std::uint32_t offset{}, size{};
+  std::uint32_t offset{}, size{}, rows{}, columns{}, elements{};
+  bool          row_major{};
 };
 
 struct Texture {
@@ -29,7 +30,7 @@ struct Sampler {
 
 struct Pass {
   std::string           name;
-  bytecode              vertex, pixel;
+  bytecode              vertex, pixel, defaults;
   std::uint32_t         cbuffer_size{};
   std::vector<Constant> constants;
   std::vector<Texture>  textures;

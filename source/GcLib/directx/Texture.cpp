@@ -10,22 +10,27 @@ using namespace directx;
 TextureData::TextureData()
 {
 	manager_ = NULL;
-	pTexture_ = NULL;
-	lpRenderSurface_ = NULL;
-	lpRenderZ_ = NULL;
+
 	bLoad_ = true;
 
-	ZeroMemory(&infoImage_, sizeof(D3DXIMAGE_INFO));
+	ZeroMemory(&infoImage_, sizeof(ImageSize));
 	type_ = TYPE_TEXTURE;
 }
-TextureData::~TextureData()
-{
-	if (pTexture_ != NULL)
-		pTexture_->Release();
-	if (lpRenderSurface_ != NULL)
-		lpRenderSurface_->Release();
-	if (lpRenderZ_ != NULL)
-		lpRenderZ_->Release();
+
+TextureData::~TextureData() = default;
+
+auto TextureData::load_image(std::wstring const& path, std::span<std::byte const> bytes) -> void {
+  if (!DirectGraphics::GetBase()->rendering()) {
+    auto info = engine::image::probe(bytes);
+    if (!info) throw gstd::wexception(L"Invalid image header");
+    infoImage_ = {info->width, info->height};
+    return;
+  }
+  auto decoded = engine::image::decode(bytes);
+  if (!decoded) throw gstd::wexception(L"Image decoding failed");
+  engine::image::apply_color_key(*decoded, path.find(L".bmp") != std::wstring::npos);
+  infoImage_    = {decoded->width, decoded->height};
+  image->pixels = std::move(*decoded);
 }
 
 /**********************************************************
@@ -127,76 +132,25 @@ bool Texture::CreateFromFileInLoadThread(std::wstring path, bool bLoadImageInfo)
 
 	return res;
 }
-void Texture::SetTexture(IDirect3DTexture9* pTexture)
-{
-	{
-		Lock lock(TextureManager::GetBase()->GetLock());
-		if (data_ != NULL)
-			Release();
-		TextureData* textureData = new TextureData();
-		textureData->pTexture_ = pTexture;
-		D3DSURFACE_DESC desc;
-		pTexture->GetLevelDesc(0, &desc);
 
-		D3DXIMAGE_INFO* infoImage = &textureData->infoImage_;
-		infoImage->Width = desc.Width;
-		infoImage->Height = desc.Height;
-		infoImage->Format = desc.Format;
-		infoImage->ImageFileFormat = D3DXIFF_BMP;
-		infoImage->ResourceType = D3DRTYPE_TEXTURE;
-		data_ = textureData;
-	}
+void Texture::use_atlas() {
+  data_               = new TextureData();
+  data_->image->glyph = true;
+  auto side           = DirectGraphics::GetBase()->session.atlas.side();
+  data_->infoImage_   = {side, side};
 }
 
-IDirect3DTexture9* Texture::GetD3DTexture()
-{
-	IDirect3DTexture9* res = NULL;
-	{
-		bool bWait = true;
-		int time = timeGetTime();
-		while (bWait) {
-			Lock lock(TextureManager::GetBase()->GetLock());
-			if (data_ != NULL) {
-				bWait = !data_->bLoad_;
-				if (!bWait)
-					res = _GetTextureData()->pTexture_;
-
-				if (bWait && abs((int)(timeGetTime() - time)) > 10000) {
-					//一定時間たってもだめだったらロック？
-					std::wstring path = data_->GetName();
-					Logger::WriteTop(
-						StringUtility::Format(L"テクスチャ読み込みを行えていません。ロック？ ：%s", path.c_str()));
-					data_->bLoad_ = true;
-					break;
-				}
-			} else
-				break;
-
-			if (bWait)
-				::Sleep(1);
-		}
-	}
-	return res;
-}
-IDirect3DSurface9* Texture::GetD3DSurface()
-{
-	IDirect3DSurface9* res = NULL;
-	{
-		Lock lock(TextureManager::GetBase()->GetLock());
-		if (data_ != NULL)
-			res = _GetTextureData()->lpRenderSurface_;
-	}
-	return res;
-}
-IDirect3DSurface9* Texture::GetD3DZBuffer()
-{
-	IDirect3DSurface9* res = NULL;
-	{
-		Lock lock(TextureManager::GetBase()->GetLock());
-		if (data_ != NULL)
-			res = _GetTextureData()->lpRenderZ_;
-	}
-	return res;
+auto Texture::asset() -> std::shared_ptr<GpuImage> {
+  auto start = timeGetTime();
+  for (;;) {
+    {
+      Lock lock(TextureManager::GetBase()->GetLock());
+      if (data_ == NULL) return {};
+      if (data_->bLoad_) return data_->image;
+    }
+    if (timeGetTime() - start > 10000) throw gstd::wexception(L"Texture loading timed out");
+    Sleep(1);
+  }
 }
 int Texture::GetWidth()
 {
@@ -275,55 +229,24 @@ void TextureManager::_ReleaseTextureData(std::wstring name)
 		}
 	}
 }
-void TextureManager::ReleaseDxResource()
-{
-	std::map<std::wstring, gstd::ref_count_ptr<TextureData>>::iterator itrMap;
-	{
-		Lock lock(GetLock());
-		for (itrMap = mapTextureData_.begin(); itrMap != mapTextureData_.end(); itrMap++) {
-			std::wstring name = itrMap->first;
-			TextureData* data = (itrMap->second).GetPointer();
-			if (data->type_ == TextureData::TYPE_RENDER_TARGET) {
-				if (data->pTexture_ != NULL)
-					data->pTexture_->Release();
-				if (data->lpRenderSurface_ != NULL)
-					data->lpRenderSurface_->Release();
-				if (data->lpRenderZ_ != NULL)
-					data->lpRenderZ_->Release();
-			}
-		}
-	}
-}
-void TextureManager::RestoreDxResource()
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	std::map<std::wstring, gstd::ref_count_ptr<TextureData>>::iterator itrMap;
-	{
-		Lock lock(GetLock());
-		for (itrMap = mapTextureData_.begin(); itrMap != mapTextureData_.end(); itrMap++) {
-			std::wstring name = itrMap->first;
-			TextureData* data = (itrMap->second).GetPointer();
-			if (data->type_ == TextureData::TYPE_RENDER_TARGET) {
-				int width = data->infoImage_.Width;
-				int height = data->infoImage_.Height;
 
-				HRESULT hr;
-				// Zバッファ生成
-				hr = graphics->GetDevice()->CreateDepthStencilSurface(width, height, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, FALSE, &data->lpRenderZ_, NULL);
-				//テクスチャ作成
-				D3DFORMAT fmt;
-				if (graphics->GetScreenMode() == DirectGraphics::SCREENMODE_FULLSCREEN)
-					fmt = graphics->GetFullScreenPresentParameter().BackBufferFormat;
-				else
-					fmt = graphics->GetWindowPresentParameter().BackBufferFormat;
-
-				hr = graphics->GetDevice()->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, &data->pTexture_, NULL);
-				data->pTexture_->GetSurfaceLevel(0, &data->lpRenderSurface_);
-			}
-		}
-	}
+// The session owns GPU handles. CPU images survive a device rebuild.
+void TextureManager::ReleaseDxResource() {
+  Lock lock(lock_);
+  for (auto& [name, data]: mapTextureData_) {
+    auto& asset  = *data->image;
+    asset.rt     = {};
+    asset.handle = {};
+    asset.mip    = {};
+  }
 }
 
+void TextureManager::RestoreDxResource() {
+  Lock  lock(lock_);
+  auto& session = DirectGraphics::GetBase()->session;
+  for (auto& [name, data]: mapTextureData_)
+    if (data->image->target) session.resolve(data->image);
+}
 bool TextureManager::_CreateFromFile(std::wstring path)
 {
 	if (IsDataExists(path)) {
@@ -343,39 +266,13 @@ bool TextureManager::_CreateFromFile(std::wstring path)
 		buf.SetSize(size);
 		reader->Read(buf.GetPointer(), size);
 
-		// D3DXIMAGE_INFO info;
-		// D3DXGetImageInfoFromFileInMemory(buf.GetPointer(), size, &info);
+    ref_count_ptr<TextureData> data(new TextureData());
+    data->load_image(path, std::as_bytes(std::span(buf.GetPointer(), size)));
 
-		D3DCOLOR colorKey = D3DCOLOR_ARGB(255, 0, 0, 0);
-		if (path.find(L".bmp") == std::wstring::npos) //bmpのみカラーキー適応
-			colorKey = 0;
-		D3DFORMAT pixelFormat = D3DFMT_A8R8G8B8;
-
-		ref_count_ptr<TextureData> data(new TextureData());
-
-		auto* device = DirectGraphics::GetBase()->GetDevice();
-		HRESULT hr = device ? D3DXCreateTextureFromFileInMemoryEx(device,
-			buf.GetPointer(), size,
-			D3DX_DEFAULT, D3DX_DEFAULT,
-			//info.Width, info.Height,
-			0,
-			0,
-			pixelFormat,
-			D3DPOOL_MANAGED,
-			D3DX_FILTER_BOX,
-			D3DX_DEFAULT,
-			colorKey,
-			NULL,
-			NULL,
-			&data->pTexture_) : D3DXGetImageInfoFromFileInMemory(buf.GetPointer(), size, &data->infoImage_);
-		if (FAILED(hr)) {
-			throw gstd::wexception(L"D3DXCreateTextureFromFileInMemoryEx失敗");
-		}
-
-		mapTextureData_[path] = data;
+    mapTextureData_[path] = data;
 		data->manager_ = this;
 		data->name_ = path;
-		if (device) D3DXGetImageInfoFromFileInMemory(buf.GetPointer(), size, &data->infoImage_);
+
 
 		Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを読み込みました[%s]", path.c_str()));
 	} catch (gstd::wexception& e) {
@@ -395,42 +292,13 @@ bool TextureManager::_CreateRenderTarget(std::wstring name)
 	try {
 		ref_count_ptr<TextureData> data = new TextureData();
 		DirectGraphics* graphics = DirectGraphics::GetBase();
-		int screenWidth = graphics->GetScreenWidth();
-		int screenHeight = graphics->GetScreenHeight();
-		int width = 2;
-		int height = 2;
-		while (width <= screenWidth) {
-			width *= 2;
-		}
-		while (height <= screenHeight) {
-			height *= 2;
-		}
+    auto                       width    = gfx::target_extent(graphics->GetScreenWidth()),
+                               height   = gfx::target_extent(graphics->GetScreenHeight());
+    if (!width || !height) throw gstd::wexception(L"Invalid target dimensions");
+    data->image->target = true;
+    data->image->pixels = {width, height, {}};
 
-		if (graphics->GetDevice()) {
-			HRESULT hr;
-			hr = graphics->GetDevice()->CreateDepthStencilSurface(width, height, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, FALSE, &data->lpRenderZ_, NULL);
-			if (FAILED(hr))
-				throw false;
-			D3DFORMAT fmt = D3DFMT_A8R8G8B8;
-			hr = graphics->GetDevice()->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, &data->pTexture_, NULL);
-			if (FAILED(hr)) {
-				//テクスチャを正方形にする
-				if (width > height)
-					height = width;
-				else if (height > width)
-					width = height;
-				hr = graphics->GetDevice()->CreateDepthStencilSurface(width, height, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, FALSE, &data->lpRenderZ_, NULL);
-				if (FAILED(hr))
-					throw false;
-				D3DFORMAT fmt = D3DFMT_A8R8G8B8;
-				hr = graphics->GetDevice()->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, &data->pTexture_, NULL);
-				if (FAILED(hr))
-					throw false;
-			}
-			data->pTexture_->GetSurfaceLevel(0, &data->lpRenderSurface_);
-		}
-
-		mapTextureData_[name] = data;
+    mapTextureData_[name] = data;
 		data->manager_ = this;
 		data->name_ = name;
 		data->type_ = TextureData::TYPE_RENDER_TARGET;
@@ -517,14 +385,12 @@ gstd::ref_count_ptr<Texture> TextureManager::CreateFromFileInLoadThread(std::wst
 						buf.SetSize(size);
 						reader->Read(buf.GetPointer(), size);
 
-						D3DXIMAGE_INFO info;
-						HRESULT hr = D3DXGetImageInfoFromFileInMemory(buf.GetPointer(), size, &info);
-						if (FAILED(hr)) {
-							throw gstd::wexception(L"D3DXGetImageInfoFromFileInMemory失敗");
-						}
+            auto bytes = std::as_bytes(std::span(buf.GetPointer(), size));
+            auto info  = engine::image::probe(bytes);
+            if (!info) throw gstd::wexception(L"Invalid image header");
+            data->infoImage_ = {info->width, info->height};
 
-						data->infoImage_ = info;
-					} catch (gstd::wexception& e) {
+          } catch (gstd::wexception& e) {
 						std::wstring str = StringUtility::Format(L"TextureManager：テクスチャ読み込み失敗[%s]\n\t%s", path.c_str(), e.what());
 						Logger::WriteTop(str);
 						data->bLoad_ = true; //読み込み完了扱い
@@ -576,33 +442,9 @@ void TextureManager::CallFromLoadThread(ref_count_ptr<FileManager::LoadThreadEve
 			buf.SetSize(size);
 			reader->Read(buf.GetPointer(), size);
 
-			D3DCOLOR colorKey = D3DCOLOR_ARGB(255, 0, 0, 0);
-			if (path.find(L".bmp") == std::wstring::npos) //bmpのみカラーキー適応
-				colorKey = 0;
+      data->load_image(path, std::as_bytes(std::span(buf.GetPointer(), size)));
 
-			D3DFORMAT pixelFormat = D3DFMT_A8R8G8B8;
-
-			auto* device = DirectGraphics::GetBase()->GetDevice();
-			HRESULT hr = device ? D3DXCreateTextureFromFileInMemoryEx(device,
-				buf.GetPointer(), size,
-				D3DX_DEFAULT, D3DX_DEFAULT,
-				0,
-				0,
-				pixelFormat,
-				D3DPOOL_MANAGED,
-				D3DX_FILTER_BOX,
-				D3DX_DEFAULT,
-				colorKey,
-				NULL,
-				NULL,
-				&data->pTexture_) : D3DXGetImageInfoFromFileInMemory(buf.GetPointer(), size, &data->infoImage_);
-			if (FAILED(hr)) {
-				throw gstd::wexception(L"D3DXCreateTextureFromFileInMemoryEx失敗");
-			}
-
-			if (device) D3DXGetImageInfoFromFileInMemory(buf.GetPointer(), size, &data->infoImage_);
-
-			Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを読み込みました(LT)[%s]", path.c_str()));
+      Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを読み込みました(LT)[%s]", path.c_str()));
 		} catch (gstd::wexception& e) {
 			std::wstring str = StringUtility::Format(L"TextureManager：テクスチャ読み込み失敗(LT)[%s]\n\t%s", path.c_str(), e.what());
 			Logger::WriteTop(str);
@@ -738,7 +580,7 @@ void TextureInfoPanel::Update(TextureManager* manager)
 			}
 
 			int countRef = (itrMap->second).GetReferenceCount();
-			D3DXIMAGE_INFO* infoImage = &data->infoImage_;
+			ImageSize* infoImage = &data->infoImage_;
 
 			wndListView_.SetText(index, ROW_NAME, PathProperty::GetFileName(name));
 			wndListView_.SetText(index, ROW_FULLNAME, name);

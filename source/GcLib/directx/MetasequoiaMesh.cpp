@@ -225,7 +225,7 @@ void MetasequoiaMeshData::_ReadObject(gstd::Scanner& scanner)
 					face->vertices_[1].indexVertex_,
 					face->vertices_[2].indexVertex_,
 				};
-				D3DXVECTOR3 normal = DxMath::Normalize(
+				woo::Vec3 normal = DxMath::Normalize(
 					DxMath::CrossProduct(
 						obj.vertices_[indexVert[1]] - obj.vertices_[indexVert[0]],
 						obj.vertices_[indexVert[2]] - obj.vertices_[indexVert[0]]));
@@ -244,7 +244,7 @@ void MetasequoiaMeshData::_ReadObject(gstd::Scanner& scanner)
 						norlamData->normal_ = normal;
 						listNormalData[mqoVertexIndex] = norlamData;
 					} else {
-						D3DXVECTOR3 tNormal = norlamData->normal_;
+						woo::Vec3 tNormal = norlamData->normal_;
 						int norlamCountOld = norlamData->listIndex_.size();
 						int normalCountNew = norlamCountOld + 1;
 						norlamData->normal_.x = tNormal.x * norlamCountOld / normalCountNew + normal.x / normalCountNew;
@@ -262,7 +262,7 @@ void MetasequoiaMeshData::_ReadObject(gstd::Scanner& scanner)
 					face->vertices_[2].indexVertex_,
 					face->vertices_[3].indexVertex_,
 				};
-				D3DXVECTOR3 normals[2] = {
+				woo::Vec3 normals[2] = {
 					DxMath::Normalize(
 						DxMath::CrossProduct(
 							obj.vertices_[indexVert[1]] - obj.vertices_[indexVert[0]],
@@ -296,7 +296,7 @@ void MetasequoiaMeshData::_ReadObject(gstd::Scanner& scanner)
 						norlamData->normal_ = vert->normal;
 						listNormalData[mqoVertexIndex] = norlamData;
 					} else {
-						D3DXVECTOR3 tNormal = norlamData->normal_;
+						woo::Vec3 tNormal = norlamData->normal_;
 						int norlamCountOld = norlamData->listIndex_.size();
 						int normalCountNew = norlamCountOld + 1;
 						norlamData->normal_.x = tNormal.x * norlamCountOld / normalCountNew + vert->normal.x / normalCountNew;
@@ -329,13 +329,13 @@ void MetasequoiaMeshData::_ReadObject(gstd::Scanner& scanner)
 //MetasequoiaMeshData::RenderObject
 void MetasequoiaMeshData::RenderObject::Render()
 {
-	IDirect3DDevice9* device = DirectGraphics::GetBase()->GetDevice();
+	auto* device = &DirectGraphics::GetBase()->session;
 	MetasequoiaMeshData::Material* material = material_.GetPointer();
 	if (material != NULL) {
 		if (material->texture_ != NULL)
 			SetTexture(material->texture_);
-		D3DMATERIAL9 tMaterial = ColorAccess::SetColor(material->mat_, color_);
-		device->SetMaterial(&tMaterial);
+		::Material tMaterial = ColorAccess::SetColor(material->mat_, color_);
+		device->material=tMaterial;
 	}
 
 	RenderObjectNX::Render();

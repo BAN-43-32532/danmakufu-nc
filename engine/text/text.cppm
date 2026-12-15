@@ -1,4 +1,5 @@
 module;
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -42,6 +43,8 @@ class GlyphAtlas {
   ~GlyphAtlas();
   GlyphAtlas(GlyphAtlas&&) noexcept;
   auto operator=(GlyphAtlas&&) noexcept -> GlyphAtlas&;
+  auto install_font(std::span<std::byte const> bytes) -> status;
+  auto has_family(std::string_view family) const -> bool;
   auto layout(std::string_view utf8, TextStyle const& style) -> result<TextQuads>;
   auto pixels() const -> std::span<std::uint8_t const>;
   auto side() const -> std::uint32_t;

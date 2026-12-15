@@ -7,6 +7,7 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <source_location>
 #include <span>
 #include <thread>
@@ -104,17 +105,17 @@ auto short_reads(byte_buffer const& bytes) -> void {
   } reader{ByteSource::memory(bytes)};
 
   {
-    ByteSource::Ops const ops{
-      [](void* p, std::span<std::byte> out) noexcept {
-      return static_cast<Reader*>(p)->data.read(out.first(std::min<std::size_t>(3, out.size())));
-    },
-      [](void* p, std::uint64_t n) noexcept { return static_cast<Reader*>(p)->data.seek(n); },
-      [](void* p) noexcept { return static_cast<Reader*>(p)->data.tell(); },
-      [](void* p) noexcept { return static_cast<Reader*>(p)->data.size(); },
-      [](void* p) noexcept { ++static_cast<Reader*>(p)->closed; },
+    auto       release = [&](Reader* r) { ++r->closed; };
+    ByteSource source{
+      bytes.size(),
+      [r = std::unique_ptr<Reader, decltype(release)>(&reader, release)](
+        std::uint64_t offset, std::span<std::byte> out
+      ) -> std::size_t {
+      if (out.empty()) return r->data.seek(offset);
+      return r->data.read(out.first(std::min<std::size_t>(3, out.size())));
+    }
     };
-    ByteSource source{&reader, ops};
-    auto       d = Decoder::open(std::move(source));
+    auto d = Decoder::open(std::move(source));
     check(d && reader.data.tell() == 44);
     std::vector<float> block(7);
     check(d->read(block) == 7 && reader.data.tell() == 58 && !reader.closed);

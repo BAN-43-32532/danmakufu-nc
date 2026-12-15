@@ -319,6 +319,8 @@ Texture2D atlas : register(t0);
 SamplerState point_clamp : register(s0);
 SamplerState linear_clamp : register(s1);
 SamplerState anisotropic_wrap : register(s2);
+SamplerState point_wrap : register(s3);
+SamplerState linear_wrap : register(s4);
 
 struct Vertex {
  float4 position : SV_Position;
@@ -334,6 +336,7 @@ Vertex vs_main(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
  v.color=color.bgra;
  v.mode=control.x;
  v.fog=0;
+ if(options.w>0){float4 eye=mul(float4(pos,1),model_view);v.fog=saturate((eye.z-options.x)*options.y);}
  return v;
 }
 float2 corner(uint id){
@@ -360,18 +363,28 @@ Vertex vs_mesh(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
 float4 ps_main(Vertex v):SV_Target{
  float4 result=v.color;
  if(v.mode!=0){
- float4 texel=control.y==0?atlas.Sample(point_clamp,v.uv):control.y==1?atlas.Sample(linear_clamp,v.uv):atlas.Sample(anisotropic_wrap,v.uv);
+ float4 texel=control.y==0?atlas.Sample(point_clamp,v.uv):control.y==1?atlas.Sample(linear_clamp,v.uv):control.y==3?atlas.Sample(point_wrap,v.uv):control.y==4?atlas.Sample(linear_wrap,v.uv):atlas.Sample(anisotropic_wrap,v.uv);
  if(v.mode>=2) result.a*=texel.r;
  else {
- if(control.z!=0)texel.rgb=texel.a>0?texel.rgb/texel.a:0;
+ if(control.z==2)result.a=1;
+ if(control.z==1)texel.rgb=texel.a>0?texel.rgb/texel.a:0;
  result*=texel;
  }
  }
  result.rgb=lerp(result.rgb,fog_color.rgb,v.fog);
  if(control.w!=0)result.rgb*=result.a;
+ if(options.z>0 && result.a<=options.z-1)discard;
  return result;
 }
 
+struct SkinOutput {float4 position:SV_Position;float4 diffuse:COLOR;float2 uv:TEXCOORD0;float fog:FOG;};
+float4 ps_skin(SkinOutput v):SV_Target{
+ float4 result=v.diffuse;
+ if(control.x!=0)result*=atlas.Sample(point_clamp,v.uv);
+ if(options.z>0 && result.a<=options.z-1)discard;
+ result.rgb=lerp(result.rgb,fog_color.rgb,saturate(1-v.fog)*options.w);
+ return result;
+}
 struct Screen {float4 position:SV_Position;float2 uv:TEXCOORD;};
 Screen vs_present(uint id:SV_VertexID){
  Screen v;
@@ -508,6 +521,8 @@ struct PipelineKey {
   bool        test{}, write{};
   cull_mode   cull{};
   unsigned    technique{}, pass{};
+  topology    primitive{};
+  bool        skin{}, legacy{};
   auto        operator<=>(PipelineKey const&) const = default;
 };
 
@@ -665,8 +680,7 @@ struct D3d12Backend::Impl {
       0,
       D3D12_SHADER_VISIBILITY_PIXEL
     };
-    std::array<D3D12_STATIC_SAMPLER_DESC, shader_slots> samplers;
-    samplers.fill(sampler);
+    std::vector<D3D12_STATIC_SAMPLER_DESC> samplers(shader_slots, sampler);
     samplers[1].Filter         = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
     samplers[1].ShaderRegister = 1;
     auto& wrap                 = samplers[2];
@@ -674,6 +688,12 @@ struct D3d12Backend::Impl {
     wrap.Filter                = D3D12_FILTER_ANISOTROPIC;
     wrap.MaxAnisotropy         = 16;
     wrap.AddressU = wrap.AddressV = wrap.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    for (unsigned i: {3u, 4u}) {
+      auto& item          = samplers[i];
+      item                = samplers[i - 3];
+      item.ShaderRegister = i;
+      item.AddressU = item.AddressV = item.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    }
     if (program) {
       params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
       params[2].ParameterType    = D3D12_ROOT_PARAMETER_TYPE_CBV;
@@ -700,7 +720,7 @@ struct D3d12Backend::Impl {
     D3D12_ROOT_SIGNATURE_DESC signature{
       program ? 3u : 2u,
       params,
-      program ? shader_slots : 3u,
+      program ? shader_slots : 5u,
       samplers.data(),
       D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
     };
@@ -713,7 +733,10 @@ struct D3d12Backend::Impl {
     ));
   }
 
+  Com<ID3DBlob> skin_code;
+
   auto pipeline() -> bool {
+    if (!check(compile("ps_skin", "ps_5_0", skin_code))) return false;
     if (
       !make_root(root)
       || !check(compile("ps_main", "ps_5_0", pixel_code))
@@ -797,9 +820,27 @@ struct D3d12Backend::Impl {
       .Flags                 = D3D12_PIPELINE_STATE_FLAG_NONE
     };
     if (key.kind == stream_kind::sprites) desc.InputLayout = {sprites, 7};
+    constexpr D3D12_INPUT_ELEMENT_DESC skin_layout[]{
+      {    "POSITION", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
+      { "BLENDWEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 12, vertex, 0},
+      {"BLENDINDICES", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 28, vertex, 0},
+      {      "NORMAL", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0, 44, vertex, 0},
+      {    "TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 56, vertex, 0}
+    };
+    if (key.skin) {
+      desc.InputLayout = {skin_layout, 5};
+      desc.PS          = binary(skin_code.get());
+    }
+    if (key.primitive == topology::lines) desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
+    if (key.primitive == topology::points) desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
     if (key.kind == stream_kind::mesh) desc.InputLayout = {mesh, 3};
     if (key.kind == stream_kind::present) desc.InputLayout = {};
-    desc.BlendState.RenderTarget[0]        = blends[static_cast<unsigned>(key.blend)];
+    desc.BlendState.RenderTarget[0] = blends[static_cast<unsigned>(key.blend)];
+    if (
+      key.legacy
+      && (key.blend == blend_mode::alpha || key.blend == blend_mode::add_argb || key.blend == blend_mode::subtract)
+    )
+      desc.BlendState.RenderTarget[0].SrcBlendAlpha = D3D12_BLEND_SRC_ALPHA;
     desc.SampleDesc.Count                  = key.samples;
     desc.RasterizerState.MultisampleEnable = key.samples > 1;
     constexpr D3D12_CULL_MODE modes[]{D3D12_CULL_MODE_NONE, D3D12_CULL_MODE_FRONT, D3D12_CULL_MODE_BACK};
@@ -1048,6 +1089,22 @@ struct D3d12Backend::Impl {
     return {stream_kind::mesh, draw.blend, samples, draw.depth_test, draw.depth_write, draw.cull};
   }
 
+  static auto draw_key(Draw2d const& draw, unsigned samples) -> PipelineKey {
+    return {
+      stream_kind::triangles,
+      draw.blend,
+      samples,
+      draw.depth_test,
+      draw.depth_write,
+      draw.cull,
+      0,
+      0,
+      draw.primitive,
+      !draw.skin.empty(),
+      draw.legacy_blend
+    };
+  }
+
   auto validate(RenderFrame const& frame) -> result<std::size_t> {
     std::size_t bytes{};
     unsigned    draws{};
@@ -1092,7 +1149,7 @@ struct D3d12Backend::Impl {
         if (!valid_mesh(draw.mesh) || !valid_texture(draw.texture)) return bad_handle;
         if (
           ++draws > capacity
-          || draw.sampler > sampler_mode::anisotropic_wrap
+          || draw.sampler > sampler_mode::linear_wrap
           || ((draw.depth_test || draw.depth_write) && !surface->depth)
           || (draw.fog_enable && pass.fog.enabled && !(pass.fog.end > pass.fog.start))
         )
@@ -1101,16 +1158,24 @@ struct D3d12Backend::Impl {
       }
       for (auto const& draw: pass.draws) {
         if (!valid_texture(draw.texture)) return bad_handle;
-        if (draw.vertices.size() % 3 || !append(draw.vertices)) return bad_argument;
+        if (
+          draw.primitive > topology::points
+          || draw.sampler > sampler_mode::linear_wrap
+          || ((draw.depth_test || draw.depth_write) && !surface->depth)
+        )
+          return bad_argument;
+        auto const group = draw.primitive == topology::triangles ? 3u : draw.primitive == topology::lines ? 2u : 1u;
+        if (draw.skin.empty()) {
+          if (draw.vertices.size() % group || !append(draw.vertices)) return bad_argument;
+        } else if (draw.skin.size() % group || !draw.shader.shader.generation || !append(draw.skin))
+          return bad_argument;
         if (auto ok = validate_binding(draw.shader); !ok) return std::unexpected(ok.error());
-        if (!prepare({stream_kind::triangles, draw.blend, samples}, draw.shader)) return unavailable;
+        if (!prepare(draw_key(draw, samples), draw.shader)) return unavailable;
       }
       for (auto const& draw: pass.sprites) {
         if (!valid_texture(draw.texture)) return bad_handle;
         if (
-          !append(draw.instances)
-          || draw.sampler > sampler_mode::anisotropic_wrap
-          || draw.scope > alpha_scope::premultiplied
+          !append(draw.instances) || draw.sampler > sampler_mode::linear_wrap || draw.scope > alpha_scope::premultiplied
         )
           return bad_argument;
         for (auto const& item: draw.instances)
@@ -1209,7 +1274,8 @@ struct D3d12Backend::Impl {
     cursor.offset += bytes;
   }
 
-  auto begin_target(RenderTargetHandle handle, ClearTarget clear) -> D3D12_CPU_DESCRIPTOR_HANDLE {
+  auto begin_target(RenderTargetHandle handle, ClearTarget clear, D3D12_RECT const* area = nullptr)
+    -> D3D12_CPU_DESCRIPTOR_HANDLE {
     auto*      list   = graphics.current().commands.get();
     auto&      target = destination(handle)->output();
     auto const index =
@@ -1220,7 +1286,7 @@ struct D3d12Backend::Impl {
     if (clear.enabled) {
       auto const  c = clear.color;
       float const color[]{c.r, c.g, c.b, c.a};
-      ID3D12GraphicsCommandList_ClearRenderTargetView(list, view, color, 0, nullptr);
+      ID3D12GraphicsCommandList_ClearRenderTargetView(list, view, color, area ? 1u : 0u, area);
     }
     D3D12_VIEWPORT const viewport{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
     D3D12_RECT const     rect{0, 0, static_cast<LONG>(target.width), static_cast<LONG>(target.height)};
@@ -1237,16 +1303,35 @@ struct D3d12Backend::Impl {
   }
 
   auto record(RenderPass const& pass, Cursor& cursor) -> void {
-    auto*      list    = graphics.current().commands.get();
-    auto&      target  = *destination(pass.target);
-    auto const samples = target.output().samples;
-    auto const view    = begin_target(pass.target, pass.clear);
-    auto const depth   = dsv.cpu(pass.target.index);
+    auto*            list    = graphics.current().commands.get();
+    auto&            target  = *destination(pass.target);
+    auto const       samples = target.output().samples;
+    auto const&      r       = pass.clear_rect;
+    D3D12_RECT const region{r.left, r.top, r.right, r.bottom};
+    auto const*      area = r.right > r.left && r.bottom > r.top ? &region : nullptr;
+    auto const       view = begin_target(pass.target, pass.clear, area);
+    auto const&      rect = pass.viewport;
+    D3D12_VIEWPORT   vp{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
+    if (rect.right > rect.left && rect.bottom > rect.top) {
+      vp = {
+        static_cast<float>(rect.left),
+        static_cast<float>(rect.top),
+        static_cast<float>(rect.right - rect.left),
+        static_cast<float>(rect.bottom - rect.top),
+        0,
+        1
+      };
+      D3D12_RECT const clip{rect.left, rect.top, rect.right, rect.bottom};
+      ID3D12GraphicsCommandList_RSSetViewports(list, 1, &vp);
+      ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &clip);
+    }
+
+    auto const depth = dsv.cpu(pass.target.index);
     if (target.depth) {
       target.depth->transition(list, D3D12_RESOURCE_STATE_DEPTH_WRITE);
       if (pass.clear_depth.enabled)
         ID3D12GraphicsCommandList_ClearDepthStencilView(
-          list, depth, D3D12_CLEAR_FLAG_DEPTH, pass.clear_depth.depth, 0, 0, nullptr
+          list, depth, D3D12_CLEAR_FLAG_DEPTH, pass.clear_depth.depth, 0, area ? 1u : 0u, area
         );
     }
     for (auto const& draw: pass.meshes) {
@@ -1272,15 +1357,59 @@ struct D3d12Backend::Impl {
       ++stats.mesh_draws;
     }
     ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &view, false, nullptr);
-    auto const projection =
-      math::ortho_off_center_lh(0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 0, 1);
+    auto const projection = math::ortho_off_center_lh(
+      0,
+      pass.logical_width > 0 ? pass.logical_width : static_cast<float>(target.width),
+      pass.logical_height > 0 ? pass.logical_height : static_cast<float>(target.height),
+      0,
+      0,
+      1
+    );
     for (auto const& draw: pass.draws) {
-      Constants values{projection};
-      values.control[0] = draw.texture.generation != 0;
-      bind(cursor, {stream_kind::triangles, draw.blend, samples}, draw.texture, values, draw.shader);
-      upload(cursor, draw.vertices);
-      ID3D12GraphicsCommandList_DrawInstanced(list, static_cast<unsigned>(draw.vertices.size()), 1, 0, 0);
+      ID3D12GraphicsCommandList_OMSetRenderTargets(
+        list, 1, &view, false, draw.depth_test || draw.depth_write ? &depth : nullptr
+      );
+      // At near = 0, z and w are identical. Force exact far depth so that
+      // clipping different triangles cannot turn a tie into a failed LEQUAL.
+      bool const far_plane =
+        draw.projected
+        && !draw.shader.shader.generation
+        && (draw.depth_test || draw.depth_write)
+        && std::ranges::all_of(pass.camera.projection.m, [](auto const& row) { return row[2] == row[3]; });
+      if (far_plane) {
+        auto fixed     = vp;
+        fixed.MinDepth = 1;
+        ID3D12GraphicsCommandList_RSSetViewports(list, 1, &fixed);
+      }
+      Constants values{draw.projected ? pass.camera.projection : projection, pass.camera.view};
+      values.control = {
+        draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
+        static_cast<unsigned>(draw.sampler),
+        draw.legacy_blend
+            && (draw.blend == blend_mode::opaque || draw.blend == blend_mode::add_rgb || draw.blend == blend_mode::multiply || draw.blend == blend_mode::shadow)
+          ? 2u
+          : 0u,
+        0
+      };
+      if (draw.projected && pass.fog.enabled && pass.fog.end != pass.fog.start) {
+        values.fog     = pass.fog.color;
+        values.options = {pass.fog.start, 1 / (pass.fog.end - pass.fog.start), 0, 1};
+      }
+      values.options[2] = 1 + draw.alpha_threshold;
+      bind(cursor, draw_key(draw, samples), draw.texture, values, draw.shader);
+      if (draw.skin.empty()) upload(cursor, draw.vertices);
+      else upload(cursor, draw.skin);
+      auto const type = draw.primitive == topology::triangles ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+                      : draw.primitive == topology::points    ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
+                                                              : D3D_PRIMITIVE_TOPOLOGY_LINELIST;
+      ID3D12GraphicsCommandList_IASetPrimitiveTopology(list, type);
+      ID3D12GraphicsCommandList_DrawInstanced(
+        list, static_cast<unsigned>(draw.skin.empty() ? draw.vertices.size() : draw.skin.size()), 1, 0, 0
+      );
+      if (far_plane) ID3D12GraphicsCommandList_RSSetViewports(list, 1, &vp);
     }
+    ID3D12GraphicsCommandList_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &view, false, nullptr);
     for (auto const& draw: pass.sprites) {
       Constants values{projection};
       values.control = {

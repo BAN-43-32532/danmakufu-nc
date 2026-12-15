@@ -6,8 +6,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <expected>
+#include <fstream>
 #include <source_location>
 #include <span>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -23,6 +25,10 @@ using namespace engine;
 using namespace engine::graphics;
 using namespace engine::math;
 static_assert(render_backend<D3d12Backend>);
+static_assert(target_extent(640) == 1024 && target_extent(480) == 512 && target_extent(512) == 1024);
+static_assert(pixel_edge(-0.5f) == 0 && pixel_edge(639.5f) == 640);
+static_assert(pixel_edge(223.5f, 32) == 192 && pixel_edge(239.5f, 16) == 224);
+static_assert(perspective_from_scale_lh(2, 1, 0, 768).m[2][3] == 1);
 static_assert(blend_spec(blend_mode::alpha).color_src == blend_factor::src_alpha);
 static_assert(blend_spec(blend_mode::subtract).color_op == blend_operation::reverse_subtract);
 constexpr auto transform = mul(translation(2, 3, 4), scale(3, 2, 1));
@@ -208,6 +214,32 @@ auto instancing(device_type& r) -> void {
   std::puts("WARP sprites=512 draws=1 pixels=2048 rotation and alpha scopes passed");
 }
 
+auto equal_depth(device_type& r) -> void {
+  auto target = r.create_render_target({96, 112, true});
+  check(target.has_value());
+  RenderPass pass{*target};
+  pass.viewport          = {0, 0, 96, 112};
+  pass.camera.projection = perspective_from_scale_lh(1, 1, 0, 768);
+  // Cross the clip planes with many differently sloped overlapping polygons.
+  for (unsigned i = 1; i <= 32; ++i) {
+    auto& draw      = pass.draws.emplace_back();
+    draw.depth_test = draw.depth_write = draw.projected = true;
+    float z                                             = 17.19f * static_cast<float>(i);
+    auto  vertex                                        = [&](float x, float y, float depth) {
+      return Vertex2d{x * depth, y * depth, depth, 0, 0, 0xff000000u | i};
+    };
+    draw.vertices = {vertex(-2, -2, z), vertex(7, -2, 591.73f - z), vertex(-2, 8, z + 17.3f)};
+  }
+  auto image = render(r, pass);
+  for (unsigned y = 0; y < image.height; ++y)
+    for (unsigned x = 0; x < image.width; ++x) check(image.at(x, y)[2] == 32);
+  pass.clear_depth.depth = 0.5f;
+  pass.clear.color       = Color::from_argb_u32(0xff000000);
+  check(render(r, pass).at(48, 56)[2] == 0);
+  check(r.destroy_render_target(*target).has_value());
+  std::puts("WARP near=0 clipped layers=32 exact far-depth ties=10752 nearer depth preserved");
+}
+
 auto geometry(device_type& r) -> void {
   check(!r.create_render_target({32, 32, true, 2}));
   auto target = r.create_render_target({32, 32, true, 4});
@@ -285,8 +317,12 @@ auto geometry(device_type& r) -> void {
 }
 
 auto lettering(device_type& r) -> void {
-  text::GlyphAtlas atlas;
-  text::TextStyle  style;
+  text::GlyphAtlas  atlas;
+  std::ifstream     file(std::string(std::getenv("WINDIR")) + "/Fonts/segoeui.ttf", std::ios::binary);
+  std::vector<char> font{std::istreambuf_iterator<char>(file), {}};
+  check(!font.empty() && atlas.install_font(std::as_bytes(std::span(font))) && atlas.has_family("Segoe UI"));
+  check(!atlas.install_font({}));
+  text::TextStyle style;
   style.family                     = "Segoe UI";
   style.font_size_px               = 24;
   style.top_color                  = {1, 1, 1, 1};
@@ -473,6 +509,20 @@ auto warp() -> void {
   RenderPass      pass{*a, {Color::from_rgba8(clear)}, {}};
   check(r.submit({{pass}}) && r.present());
   verify(*a, [&](unsigned, unsigned) { return clear; });
+  pass.clear_rect  = {2, 1, 5, 3};
+  pass.clear.color = Color::from_rgba8(red);
+  check(r.submit({{pass}}).has_value());
+  verify(*a, [&](unsigned x, unsigned y) { return x >= 2 && x < 5 && y >= 1 && y < 3 ? red : clear; });
+  pass.clear_rect     = {};
+  pass.clear.color    = Color::from_rgba8(clear);
+  pass.logical_width  = 8;
+  pass.logical_height = 8;
+  pass.viewport       = {0, 0, 8, 8};
+  pass.draws          = {rectangle(pixel_edge(-0.5f), 0, pixel_edge(7.5f), 8, 0xffff0000)};
+  check(r.submit({{pass}}).has_value());
+  verify(*a, [&](unsigned x, unsigned y) { return x < 8 && y < 8 ? red : clear; });
+  pass = {*a, {Color::from_rgba8(clear)}, {}};
+  check(r.submit({{pass}}).has_value());
   auto const inside  = [](unsigned x, unsigned y) { return x >= 2 && x < 11 && y >= 3 && y < 14; };
   pass.clear.enabled = false;
   pass.draws         = {rectangle(2, 3, 11, 14, 0xffff0000)};
@@ -484,6 +534,13 @@ auto warp() -> void {
   check(texture.has_value());
   pass.draws = {rectangle(0, 0, 16, 16, 0xffffffff, *texture)};
   check(r.submit({{pass}}) && r.present());
+  verify(*a, [&](unsigned x, unsigned y) { return board[(y / 4) * 4 + x / 4]; });
+  for (auto& v: pass.draws.front().vertices) {
+    v.u -= 1;
+    v.v += 2;
+  }
+  pass.draws.front().sampler = sampler_mode::point_wrap;
+  check(r.submit({{pass}}).has_value());
   verify(*a, [&](unsigned x, unsigned y) { return board[(y / 4) * 4 + x / 4]; });
   auto view = r.render_target_texture(*a);
   check(view && !r.destroy_texture(*view));
@@ -523,6 +580,7 @@ auto warp() -> void {
   blending(r);
   instancing(r);
   geometry(r);
+  equal_depth(r);
   lettering(r);
   presentation(r);
   check(r.wait_for_frame().has_value());
@@ -539,7 +597,7 @@ auto warp() -> void {
   );
   check(
     info.pending_retirements == 0
-    && info.retired_resources == 27
+    && info.retired_resources == 28
     && !info.device_removed
     && info.debug_error_count == 0
     && info.frames_presented == 4
@@ -611,6 +669,12 @@ auto images() -> void {
   byte_buffer       expected;
   for (int i = 0; i < 5; ++i) expected.insert(expected.end(), {10, 20, 30, 255, 40, 50, 60, 0});
   expect(data, image_format::png, expected);
+  byte_buffer profile;
+  chunk(profile, "iCCP", {1, 2, 3});
+  profile.back() ^= 1;
+  auto damaged    = data;
+  damaged.insert(damaged.begin() + 33, profile.begin(), profile.end());
+  expect(damaged, image_format::png, expected);
   auto image = decode(bytes(data));
   dilate_alpha_edges(*image);
   for (std::size_t i = 0; i < expected.size(); i += 8)
@@ -696,6 +760,18 @@ auto images() -> void {
 
 auto main() -> int {
   selection();
+  image::Image key{
+    3, 1, {0, 0, 0, 255, 1, 0, 0, 255, 0, 4, 8, 255}
+  };
+  auto encoded = image::encode_bmp(key);
+  check(encoded.has_value());
+  auto decoded = image::decode(*encoded);
+  check(decoded && decoded->rgba == key.rgba);
+  image::apply_color_key(key, false);
+  check(key.rgba[3] == 255);
+  image::apply_color_key(key, true);
+  check(key.rgba[3] == 0 && key.rgba[7] == 255 && key.rgba[11] == 255);
+  std::puts("Woo BMP roundtrip, key, RT size and pixel center checks passed");
   images();
   warp();
 }

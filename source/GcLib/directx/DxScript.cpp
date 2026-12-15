@@ -43,9 +43,9 @@ DxScriptRenderObject::DxScriptRenderObject()
 	bFogEnable_ = false;
 	typeBlend_ = DirectGraphics::MODE_BLEND_ALPHA;
 	modeCulling_ = D3DCULL_NONE;
-	position_ = D3DXVECTOR3(0.0f, 0.0f, 0.0f);
-	angle_ = D3DXVECTOR3(0.0f, 0.0f, 0.0f);
-	scale_ = D3DXVECTOR3(1.0f, 1.0f, 1.0f);
+	position_ = woo::Vec3(0.0f, 0.0f, 0.0f);
+	angle_ = woo::Vec3(0.0f, 0.0f, 0.0f);
+	scale_ = woo::Vec3(1.0f, 1.0f, 1.0f);
 }
 
 /**********************************************************
@@ -110,7 +110,7 @@ void DxScriptPrimitiveObject2D::Render()
 	//フォグを解除する
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	DWORD bEnableFog = FALSE;
-	graphics->GetDevice()->GetRenderState(D3DRS_FOGENABLE, &bEnableFog);
+	bEnableFog=graphics->IsFogEnable();
 	if (bEnableFog)
 		graphics->SetFogEnable(false);
 
@@ -202,9 +202,9 @@ void DxScriptPrimitiveObject2D::SetPermitCamera(bool bPermit)
 	RenderObjectTLX* obj = GetObjectPointer();
 	obj->SetPermitCamera(bPermit);
 }
-D3DXVECTOR3 DxScriptPrimitiveObject2D::GetVertexPosition(int index)
+woo::Vec3 DxScriptPrimitiveObject2D::GetVertexPosition(int index)
 {
-	D3DXVECTOR3 res(0, 0, 0);
+	woo::Vec3 res(0, 0, 0);
 	if (!IsValidVertexIndex(index))
 		return res;
 	RenderObjectTLX* obj = GetObjectPointer();
@@ -279,9 +279,9 @@ void DxScriptSpriteListObject2D::CloseVertex()
 	SpriteList2D* obj = GetSpritePointer();
 	obj->CloseVertex();
 
-	position_ = D3DXVECTOR3(0.0f, 0.0f, 0.0f);
-	angle_ = D3DXVECTOR3(0.0f, 0.0f, 0.0f);
-	scale_ = D3DXVECTOR3(1.0f, 1.0f, 1.0f);
+	position_ = woo::Vec3(0.0f, 0.0f, 0.0f);
+	angle_ = woo::Vec3(0.0f, 0.0f, 0.0f);
+	scale_ = woo::Vec3(1.0f, 1.0f, 1.0f);
 }
 
 /**********************************************************
@@ -318,7 +318,7 @@ void DxScriptPrimitiveObject3D::SetRenderState()
 				int frameAnime = objMesh->GetAnimeFrame();
 				std::wstring nameAnime = objMesh->GetAnimeName();
 				ref_count_ptr<DxMesh> mesh = objMesh->GetMesh();
-				D3DXMATRIX mat = mesh->GetAnimationMatrix(nameAnime, frameAnime, nameRelativeBone_);
+				woo::Mat4 mat = mesh->GetAnimationMatrix(nameAnime, frameAnime, nameRelativeBone_);
 				objRender_->SetRalativeMatrix(mat);
 			}
 		}
@@ -407,9 +407,9 @@ void DxScriptPrimitiveObject3D::SetVertexColor(int index, int r, int g, int b)
 	color = ColorAccess::SetColorG(color, g);
 	color = ColorAccess::SetColorB(color, b);
 }
-D3DXVECTOR3 DxScriptPrimitiveObject3D::GetVertexPosition(int index)
+woo::Vec3 DxScriptPrimitiveObject3D::GetVertexPosition(int index)
 {
-	D3DXVECTOR3 res(0, 0, 0);
+	woo::Vec3 res(0, 0, 0);
 	if (!IsValidVertexIndex(index))
 		return res;
 	RenderObjectLX* obj = GetObjectPointer();
@@ -448,7 +448,7 @@ void DxScriptTrajectoryObject3D::Work()
 				int frameAnime = objMesh->GetAnimeFrame();
 				std::wstring nameAnime = objMesh->GetAnimeName();
 				ref_count_ptr<DxMesh> mesh = objMesh->GetMesh();
-				D3DXMATRIX matAnime = mesh->GetAnimationMatrix(nameAnime, frameAnime, nameRelativeBone_);
+				woo::Mat4 matAnime = mesh->GetAnimationMatrix(nameAnime, frameAnime, nameRelativeBone_);
 
 				TrajectoryObject3D* objRender = GetObjectPointer();
 				objRender->AddPoint(matAnime);
@@ -562,14 +562,14 @@ DxScriptTextObject::DxScriptTextObject()
 	typeObject_ = DxScript::OBJ_TEXT;
 	bChange_ = true;
 	bAutoCenter_ = true;
-	center_ = D3DXVECTOR2(0, 0);
+	center_ = woo::Vec2(0, 0);
 }
 void DxScriptTextObject::Render()
 {
 	//フォグを解除する
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	DWORD bEnableFog = FALSE;
-	graphics->GetDevice()->GetRenderState(D3DRS_FOGENABLE, &bEnableFog);
+	bEnableFog=graphics->IsFogEnable();
 	if (bEnableFog)
 		graphics->SetFogEnable(false);
 
@@ -1061,6 +1061,7 @@ void DxScriptObjectManager::AddRenderObject(gstd::ref_count_ptr<DxScriptObjectBa
 
 	int renderSize = objRender_.size();
 	double pri = obj->priRender_;
+	if (!(pri >= 0 && pri <= 1)) throw gstd::wexception(StringUtility::Format(L"Render priority out of range [0,1]: %.9g", double(pri)).c_str());
 	int tPri = (int)(pri * (objRender_.size() - 1) + 0.5);
 	if (tPri > objRender_.size() - 1)
 		tPri = objRender_.size() - 1;
@@ -1897,7 +1898,7 @@ value DxScript::Func_GetTextureWidth(script_machine* machine, int argc, value co
 
 	gstd::ref_count_ptr<TextureData> textureData = textureManager->GetTextureData(path);
 	if (textureData != NULL) {
-		D3DXIMAGE_INFO imageInfo = textureData->GetImageInfo();
+		ImageSize imageInfo = textureData->GetImageInfo();
 		res = imageInfo.Width;
 	}
 	return value(machine->get_engine()->get_real_type(), res);
@@ -1912,7 +1913,7 @@ value DxScript::Func_GetTextureHeight(script_machine* machine, int argc, value c
 
 	gstd::ref_count_ptr<TextureData> textureData = textureManager->GetTextureData(path);
 	if (textureData != NULL) {
-		D3DXIMAGE_INFO imageInfo = textureData->GetImageInfo();
+		ImageSize imageInfo = textureData->GetImageInfo();
 		res = imageInfo.Height;
 	}
 	return value(machine->get_engine()->get_real_type(), res);
@@ -1966,7 +1967,7 @@ gstd::value DxScript::Func_SetRenderTarget(gstd::script_machine* machine, int ar
 
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	ref_count_ptr<Texture> current = graphics->GetRenderTarget();
-	if (!graphics->GetDevice()) return value();
+	if (!graphics->rendering()) return value();
 	graphics->SetRenderTarget(texture);
 	graphics->ClearRenderTarget();
 	graphics->SetRenderTarget(current);
@@ -1998,10 +1999,8 @@ gstd::value DxScript::Func_SaveRenderedTextureA1(gstd::script_machine* machine, 
 		fDir.CreateDirectory();
 
 		//保存
-		IDirect3DSurface9* pSurface = texture->GetD3DSurface();
 		RECT rect = { 0, 0, graphics->GetScreenWidth(), graphics->GetScreenHeight() };
-		D3DXSaveSurfaceToFile(path.c_str(), D3DXIFF_BMP,
-			pSurface, NULL, &rect);
+	DirectGraphics::GetBase()->save_surface(texture.GetPointer(),path,&rect);
 	}
 	return value();
 }
@@ -2031,10 +2030,8 @@ gstd::value DxScript::Func_SaveRenderedTextureA2(gstd::script_machine* machine, 
 		fDir.CreateDirectory();
 
 		//保存
-		IDirect3DSurface9* pSurface = texture->GetD3DSurface();
 		RECT rect = { rcLeft, rcTop, rcRight, rcBottom };
-		D3DXSaveSurfaceToFile(path.c_str(), D3DXIFF_BMP,
-			pSurface, NULL, &rect);
+	DirectGraphics::GetBase()->save_surface(texture.GetPointer(),path,&rect);
 	}
 	return value();
 }
@@ -2395,9 +2392,9 @@ gstd::value DxScript::Func_GetObject2dPosition(gstd::script_machine* machine, in
 
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	gstd::ref_count_ptr<DxCamera> camera = graphics->GetCamera();
-	D3DXVECTOR3 pos = obj->GetPosition();
+	woo::Vec3 pos = obj->GetPosition();
 
-	D3DXVECTOR2 point = camera->TransformCoordinateTo2D(pos);
+	woo::Vec2 point = camera->TransformCoordinateTo2D(pos);
 	std::vector<long double> listRes;
 	listRes.push_back(point.x);
 	listRes.push_back(point.y);
@@ -2412,11 +2409,11 @@ gstd::value DxScript::Func_Get2dPosition(gstd::script_machine* machine, int argc
 	double py = argv[1].as_real();
 	double pz = argv[2].as_real();
 
-	D3DXVECTOR3 pos(px, py, pz);
+	woo::Vec3 pos(px, py, pz);
 
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	gstd::ref_count_ptr<DxCamera> camera = graphics->GetCamera();
-	D3DXVECTOR2 point = camera->TransformCoordinateTo2D(pos);
+	woo::Vec2 point = camera->TransformCoordinateTo2D(pos);
 	std::vector<long double> listRes;
 	listRes.push_back(point.x);
 	listRes.push_back(point.y);
@@ -3059,7 +3056,7 @@ gstd::value DxScript::Func_ObjShader_SetMatrix(gstd::script_machine* machine, in
 	if (arrayLength != 16)
 		return value();
 
-	D3DXMATRIX matrix;
+	woo::Mat4 matrix;
 	for (int iRow = 0; iRow < 4; iRow++) {
 		for (int iCol = 0; iCol < 4; iCol++) {
 			int index = iRow * 4 + iCol;
@@ -3090,7 +3087,7 @@ gstd::value DxScript::Func_ObjShader_SetMatrixArray(gstd::script_machine* machin
 		return value();
 
 	int dataLength = array.length_as_array();
-	std::vector<D3DXMATRIX> listMatrix;
+	std::vector<woo::Mat4> listMatrix;
 	for (int iArray = 0; iArray < dataLength; iArray++) {
 		value& sMatrix = array.index_as_array(iArray);
 		type_data::type_kind kind = sMatrix.get_type()->get_kind();
@@ -3100,7 +3097,7 @@ gstd::value DxScript::Func_ObjShader_SetMatrixArray(gstd::script_machine* machin
 		if (arrayLength != 16)
 			return value();
 
-		D3DXMATRIX matrix;
+		woo::Mat4 matrix;
 		for (int iRow = 0; iRow < 4; iRow++) {
 			for (int iCol = 0; iCol < 4; iCol++) {
 				int index = iRow * 4 + iCol;
@@ -3127,7 +3124,7 @@ gstd::value DxScript::Func_ObjShader_SetVector(gstd::script_machine* machine, in
 		return value();
 
 	std::string name = StringUtility::ConvertWideToMulti(argv[1].as_string());
-	D3DXVECTOR4 vect4;
+	woo::Vec4 vect4;
 	vect4.x = (float)argv[2].as_real();
 	vect4.y = (float)argv[3].as_real();
 	vect4.z = (float)argv[4].as_real();
@@ -3348,7 +3345,7 @@ value DxScript::Func_ObjPrimitive_GetVertexPosition(script_machine* machine, int
 	int id = (int)argv[0].as_real();
 	int index = (int)argv[1].as_real();
 
-	D3DXVECTOR3 pos = D3DXVECTOR3(0, 0, 0);
+	woo::Vec3 pos = woo::Vec3(0, 0, 0);
 	DxScriptPrimitiveObject* obj = dynamic_cast<DxScriptPrimitiveObject*>(script->GetObjectPointer(id));
 	if (obj != NULL)
 		pos = obj->GetVertexPosition(index);
@@ -3563,8 +3560,8 @@ value DxScript::Func_ObjTrajectory3D_SetInitialPoint(script_machine* machine, in
 	if (obj == NULL)
 		return value();
 
-	D3DXVECTOR3 pos1(argv[1].as_real(), argv[2].as_real(), argv[3].as_real());
-	D3DXVECTOR3 pos2(argv[4].as_real(), argv[5].as_real(), argv[6].as_real());
+	woo::Vec3 pos1(argv[1].as_real(), argv[2].as_real(), argv[3].as_real());
+	woo::Vec3 pos2(argv[4].as_real(), argv[5].as_real(), argv[6].as_real());
 	obj->GetObjectPointer()->SetInitialLine(pos1, pos2);
 	return value();
 }
@@ -3660,9 +3657,9 @@ value DxScript::Func_ObjMesh_SetAnimation(script_machine* machine, int argc, val
 	obj->anime_ = anime;
 	obj->time_ = (int)argv[2].as_real();
 
-	//	D3DXMATRIX mat = obj->mesh_->GetAnimationMatrix(anime, obj->time_, "悠久前部");
-	//	D3DXVECTOR3 pos;
-	//	D3DXVec3TransformCoord(&pos, &D3DXVECTOR3(0,0,0), &mat);
+	//	woo::Mat4 mat = obj->mesh_->GetAnimationMatrix(anime, obj->time_, "悠久前部");
+	//	woo::Vec3 pos;
+	//	woo::coord(&pos, &woo::Vec3(0,0,0), &mat);
 	return value();
 }
 gstd::value DxScript::Func_ObjMesh_SetCoordinate2D(gstd::script_machine* machine, int argc, gstd::value const* argv)
@@ -3875,7 +3872,7 @@ gstd::value DxScript::Func_ObjText_SetTransCenter(gstd::script_machine* machine,
 	double centerX = argv[1].as_real();
 	double centerY = argv[2].as_real();
 
-	obj->center_ = D3DXVECTOR2(centerX, centerY);
+	obj->center_ = woo::Vec2(centerX, centerY);
 	return value();
 }
 gstd::value DxScript::Func_ObjText_SetAutoTransCenter(gstd::script_machine* machine, int argc, gstd::value const* argv)

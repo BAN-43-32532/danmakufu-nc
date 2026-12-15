@@ -102,7 +102,7 @@ string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${en
 file(CONFIGURE OUTPUT woo.specs CONTENT "@end_files@\n\n" @ONLY)
 target_link_options(dnh_woo2 PRIVATE -specs=${CMAKE_CURRENT_BINARY_DIR}/woo.specs -municode -static-libgcc -static-libstdc++)
 target_link_libraries(dnh_woo2 PRIVATE
-    zlib dnh_engine SDL3::SDL3-static d3d9 d3dx9_43 dxguid d3dxof dxerr9
+    zlib dnh_engine SDL3::SDL3-static
     winmm comctl32 pdh gdi32 shlwapi psapi)
 
 foreach(game IN ITEMS hsob dlw)

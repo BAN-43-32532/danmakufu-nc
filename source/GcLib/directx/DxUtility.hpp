@@ -26,7 +26,7 @@ public:
 	static D3DCOLOR& SetColorB(D3DCOLOR& color, int blue);
 
 	static D3DCOLORVALUE SetColor(D3DCOLORVALUE value, D3DCOLOR color);
-	static D3DMATERIAL9 SetColor(D3DMATERIAL9 mat, D3DCOLOR color);
+	static Material SetColor(Material mat, D3DCOLOR color);
 	static D3DCOLOR& ApplyAlpha(D3DCOLOR& color, double alpha);
 
 	static D3DCOLOR& SetColorHSV(D3DCOLOR& color, int hue, int saturation, int value);
@@ -100,24 +100,24 @@ private:
 class DxLine3D {
 public:
 	DxLine3D(){};
-	DxLine3D(const D3DXVECTOR3& p1, const D3DXVECTOR3& p2)
+	DxLine3D(const woo::Vec3& p1, const woo::Vec3& p2)
 	{
 		vertex_[0] = p1;
 		vertex_[1] = p2;
 	}
 
-	D3DXVECTOR3& GetPosition(int index) { return vertex_[index]; }
-	D3DXVECTOR3& GetPosition1() { return vertex_[0]; }
-	D3DXVECTOR3& GetPosition2() { return vertex_[1]; }
+	woo::Vec3& GetPosition(int index) { return vertex_[index]; }
+	woo::Vec3& GetPosition1() { return vertex_[0]; }
+	woo::Vec3& GetPosition2() { return vertex_[1]; }
 
 private:
-	D3DXVECTOR3 vertex_[2];
+	woo::Vec3 vertex_[2];
 };
 
 class DxTriangle {
 public:
 	DxTriangle() {}
-	DxTriangle(const D3DXVECTOR3& p1, const D3DXVECTOR3& p2, const D3DXVECTOR3& p3)
+	DxTriangle(const woo::Vec3& p1, const woo::Vec3& p2, const woo::Vec3& p3)
 	{
 		vertex_[0] = p1;
 		vertex_[1] = p2;
@@ -125,30 +125,30 @@ public:
 		_Compute();
 	}
 
-	D3DXVECTOR3& GetPosition(int index) { return vertex_[index]; }
-	D3DXVECTOR3& GetPosition1() { return vertex_[0]; }
-	D3DXVECTOR3& GetPosition2() { return vertex_[1]; }
-	D3DXVECTOR3& GetPosition3() { return vertex_[2]; }
+	woo::Vec3& GetPosition(int index) { return vertex_[index]; }
+	woo::Vec3& GetPosition1() { return vertex_[0]; }
+	woo::Vec3& GetPosition2() { return vertex_[1]; }
+	woo::Vec3& GetPosition3() { return vertex_[2]; }
 
 private:
-	D3DXVECTOR3 vertex_[3];
-	D3DXVECTOR3 normal_;
+	woo::Vec3 vertex_[3];
+	woo::Vec3 normal_;
 
 	void _Compute()
 	{
-		D3DXVECTOR3 lv[3];
+		woo::Vec3 lv[3];
 		lv[0] = vertex_[1] - vertex_[0];
-		D3DXVec3Normalize(&lv[0], &lv[0]);
+		woo::unit(&lv[0], &lv[0]);
 
 		lv[1] = vertex_[2] - vertex_[1];
-		D3DXVec3Normalize(&lv[1], &lv[1]);
+		woo::unit(&lv[1], &lv[1]);
 
 		lv[2] = vertex_[0] - vertex_[2];
-		D3DXVec3Normalize(&lv[2], &lv[2]);
+		woo::unit(&lv[2], &lv[2]);
 
-		D3DXVECTOR3 cross;
-		D3DXVec3Cross(&cross, &lv[0], &lv[1]);
-		D3DXVec3Normalize(&normal_, &cross);
+		woo::Vec3 cross;
+		woo::normal(&cross, &lv[0], &lv[1]);
+		woo::unit(&normal_, &cross);
 	}
 };
 
@@ -157,39 +157,39 @@ private:
 **********************************************************/
 class DxMath {
 public:
-	static D3DXVECTOR2 Normalize(const D3DXVECTOR2& v)
+	static woo::Vec2 Normalize(const woo::Vec2& v)
 	{
-		D3DXVECTOR2 result;
-		return *D3DXVec2Normalize(&result, &v);
+		woo::Vec2 result;
+		return *woo::unit(&result, &v);
 	}
-	static D3DXVECTOR3 Normalize(const D3DXVECTOR3& v)
+	static woo::Vec3 Normalize(const woo::Vec3& v)
 	{
-		D3DXVECTOR3 result;
-		return *D3DXVec3Normalize(&result, &v);
+		woo::Vec3 result;
+		return *woo::unit(&result, &v);
 	}
-	static float DotProduct(const D3DXVECTOR2& v1, const D3DXVECTOR2& v2)
+	static float DotProduct(const woo::Vec2& v1, const woo::Vec2& v2)
 	{
-		return D3DXVec2Dot(&v1, &v2);
+		return woo::product(&v1, &v2);
 	}
-	static float DotProduct(const D3DXVECTOR3& v1, const D3DXVECTOR3& v2)
+	static float DotProduct(const woo::Vec3& v1, const woo::Vec3& v2)
 	{
-		return D3DXVec3Dot(&v1, &v2);
+		return woo::product(&v1, &v2);
 	}
-	static float CrossProduct(const D3DXVECTOR2& v1, const D3DXVECTOR2& v2)
+	static float CrossProduct(const woo::Vec2& v1, const woo::Vec2& v2)
 	{
-		return D3DXVec2CCW(&v1, &v2);
+		return woo::ccw(&v1, &v2);
 	}
-	static D3DXVECTOR3 CrossProduct(const D3DXVECTOR3& v1, const D3DXVECTOR3& v2)
+	static woo::Vec3 CrossProduct(const woo::Vec3& v1, const woo::Vec3& v2)
 	{
-		D3DXVECTOR3 result;
-		return *D3DXVec3Cross(&result, &v1, &v2);
+		woo::Vec3 result;
+		return *woo::normal(&result, &v1, &v2);
 	}
 
 	//ベクトルと行列の積
-	static D3DXVECTOR4 VectMatMulti(D3DXVECTOR4 v, D3DMATRIX& mat);
+	static woo::Vec4 VectMatMulti(woo::Vec4 v, woo::Mat4& mat);
 
 	//衝突判定：点－多角形
-	static bool IsIntersected(D3DXVECTOR2& pos, std::vector<D3DXVECTOR2>& list);
+	static bool IsIntersected(woo::Vec2& pos, std::vector<woo::Vec2>& list);
 
 	//衝突判定：円-円
 	static bool IsIntersected(DxCircle& circle1, DxCircle& circle2);
@@ -201,7 +201,7 @@ public:
 	static bool IsIntersected(DxWidthLine& line1, DxWidthLine& line2);
 
 	//衝突判定：直線：三角
-	static bool IsIntersected(DxLine3D& line, std::vector<DxTriangle>& triangles, std::vector<D3DXVECTOR3>& out);
+	static bool IsIntersected(DxLine3D& line, std::vector<DxTriangle>& triangles, std::vector<woo::Vec3>& out);
 };
 
 struct RECT_D {

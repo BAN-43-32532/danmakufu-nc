@@ -131,9 +131,10 @@ struct MouseMotion {
 };
 
 struct WindowConfig {
-  std::string title;
-  int         width{}, height{};
-  bool        fullscreen{};
+  std::string   title;
+  int           width{}, height{};
+  bool          fullscreen{};
+  std::uint64_t flags{};
 };
 
 struct WindowMetrics {

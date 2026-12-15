@@ -168,7 +168,7 @@ bool EDirectInput::Initialize(HWND hWnd)
 {
 	padIndex_ = 0;
 
-	if (!VirtualKeyManager::Initialize(hWnd)) return false;
+	VirtualKeyManager::Initialize(hWnd);
 
 	ResetVirtualKeyMap();
 

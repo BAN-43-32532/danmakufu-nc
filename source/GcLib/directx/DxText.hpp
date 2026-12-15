@@ -66,6 +66,7 @@ public:
 	int GetHeight() { return height_; }
 	LOGFONT GetInfo() { return font_.GetLogFont(); }
 
+engine::text::TextQuads quads;
 private:
 	gstd::ref_count_ptr<Texture> texture_;
 	int code_;
@@ -384,6 +385,7 @@ private:
 	struct ObjectData {
 		POINT bias;
 		gstd::ref_count_ptr<Sprite2D> sprite;
+D3DCOLOR top,bottom;
 	};
 
 public:
@@ -391,7 +393,7 @@ public:
 	virtual ~DxTextRenderObject() {}
 
 	void Render();
-	void AddRenderObject(gstd::ref_count_ptr<Sprite2D> obj);
+void AddRenderObject(gstd::ref_count_ptr<Sprite2D> obj,D3DCOLOR top,D3DCOLOR bottom);
 	void AddRenderObject(gstd::ref_count_ptr<DxTextRenderObject> obj, POINT bias);
 
 	POINT GetPosition() { return position_; }
@@ -407,9 +409,9 @@ public:
 	}
 	void SetVertexColor(D3DCOLOR color) { color_ = color; }
 
-	void SetAngle(D3DXVECTOR3& angle) { angle_ = angle; }
-	void SetScale(D3DXVECTOR3& scale) { scale_ = scale; }
-	void SetTransCenter(D3DXVECTOR2& center) { center_ = center; }
+	void SetAngle(woo::Vec3& angle) { angle_ = angle; }
+	void SetScale(woo::Vec3& scale) { scale_ = scale; }
+	void SetTransCenter(woo::Vec2& center) { center_ = center; }
 	void SetAutoCenter(bool bAuto) { bAutoCenter_ = bAuto; }
 	void SetPermitCamera(bool bPermit) { bPermitCamera_ = bPermit; }
 
@@ -418,11 +420,11 @@ public:
 
 protected:
 	POINT position_; //移動先座標
-	D3DXVECTOR3 angle_; //回転角度
-	D3DXVECTOR3 scale_; //拡大率
+	woo::Vec3 angle_; //回転角度
+	woo::Vec3 scale_; //拡大率
 	D3DCOLOR color_;
 	std::list<ObjectData> listData_;
-	D3DXVECTOR2 center_; //座標変換の中心
+	woo::Vec2 center_; //座標変換の中心
 	bool bAutoCenter_;
 	bool bPermitCamera_;
 	gstd::ref_count_ptr<Shader> shader_;
@@ -463,15 +465,35 @@ public:
 	bool AddFontFromFile(std::wstring path);
 
 protected:
-	DxCharCache cache_;
-	gstd::Font winFont_;
-	D3DCOLOR colorVertex_;
-	gstd::CriticalSection lock_;
+ DxCharCache cache_;
 
-	SIZE _GetTextSize(HDC hDC, wchar_t* pText);
-	gstd::ref_count_ptr<DxTextLine> _GetTextInfoSub(std::wstring text, DxText* dxText, DxTextInfo* textInfo, gstd::ref_count_ptr<DxTextLine> textLine, HDC& hDC, int& totalWidth, int& totalHeight);
-	void _CreateRenderObject(gstd::ref_count_ptr<DxTextRenderObject> objRender, POINT pos, DxFont& dxFont, gstd::ref_count_ptr<DxTextLine> textLine);
-	std::wstring _ReplaceRenderText(std::wstring& text);
+ struct FontRelease {
+   auto operator()(void* h) const -> void { RemoveFontMemResourceEx(h); }
+ };
+
+ std::map<std::wstring, std::unique_ptr<void, FontRelease>> fonts;
+ float                                                      raster_scale{};
+ gstd::Font                                                 winFont_;
+ D3DCOLOR                                                   colorVertex_;
+ gstd::CriticalSection                                      lock_;
+
+ SIZE                            _GetTextSize(HDC hDC, wchar_t* pText);
+ gstd::ref_count_ptr<DxTextLine> _GetTextInfoSub(
+   std::wstring                    text,
+   DxText*                         dxText,
+   DxTextInfo*                     textInfo,
+   gstd::ref_count_ptr<DxTextLine> textLine,
+   HDC&                            hDC,
+   int&                            totalWidth,
+   int&                            totalHeight
+ );
+ void _CreateRenderObject(
+   gstd::ref_count_ptr<DxTextRenderObject> objRender,
+   POINT                                   pos,
+   DxFont&                                 dxFont,
+   gstd::ref_count_ptr<DxTextLine>         textLine
+ );
+ std::wstring _ReplaceRenderText(std::wstring& text);
 };
 
 /**********************************************************

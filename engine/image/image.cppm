@@ -22,5 +22,7 @@ struct Image {
 
 auto probe(std::span<std::byte const> bytes) -> result<ImageInfo>;
 auto decode(std::span<std::byte const> bytes) -> result<Image>;
+auto encode_bmp(Image const& image) -> result<std::vector<std::byte>>;
+auto apply_color_key(Image& image, bool enabled) -> void;
 auto dilate_alpha_edges(Image& image) -> void;
 }  // namespace engine::image

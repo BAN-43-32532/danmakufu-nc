@@ -115,7 +115,7 @@ void StgItemManager::Render(int targetPriority)
 
 	//フォグを解除する
 	DWORD bEnableFog = FALSE;
-	graphics->GetDevice()->GetRenderState(D3DRS_FOGENABLE, &bEnableFog);
+	bEnableFog=graphics->IsFogEnable();
 	if (bEnableFog)
 		graphics->SetFogEnable(false);
 
@@ -523,15 +523,7 @@ int StgItemRenderer::GetVertexCount()
 void StgItemRenderer::Render()
 {
 	DirectGraphics* graphics = DirectGraphics::GetBase();
-	IDirect3DDevice9* device = graphics->GetDevice();
-	ref_count_ptr<Texture>& texture = texture_[0];
-	if (texture != NULL)
-		device->SetTexture(0, texture->GetD3DTexture());
-	else
-		device->SetTexture(0, NULL);
-	device->SetFVF(VERTEX_TLX::fvf);
-
-	device->DrawPrimitiveUP(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), strideVertexStreamZero_);
+	graphics->session.draw(typePrimitive_,_GetPrimitiveCount(),vertex_.GetPointer(),vertexIndices_,texture_[0].GetPointer(),0);
 
 	//描画対象をクリアする
 	countRenderVertex_ = 0;

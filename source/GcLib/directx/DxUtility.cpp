@@ -66,7 +66,7 @@ D3DCOLORVALUE ColorAccess::SetColor(D3DCOLORVALUE value, D3DCOLOR color)
 	value.a *= a;
 	return value;
 }
-D3DMATERIAL9 ColorAccess::SetColor(D3DMATERIAL9 mat, D3DCOLOR color)
+Material ColorAccess::SetColor(Material mat, D3DCOLOR color)
 {
 	float a = (float)GetColorA(color) / 255.0f;
 	float r = (float)GetColorR(color) / 255.0f;
@@ -154,7 +154,7 @@ D3DCOLOR& ColorAccess::SetColorHSV(D3DCOLOR& color, int hue, int saturation, int
 /**********************************************************
 //DxMath
 **********************************************************/
-D3DXVECTOR4 DxMath::VectMatMulti(D3DXVECTOR4 v, D3DMATRIX& mat)
+woo::Vec4 DxMath::VectMatMulti(woo::Vec4 v, woo::Mat4& mat)
 {
 	float x, y, z;
 
@@ -162,14 +162,14 @@ D3DXVECTOR4 DxMath::VectMatMulti(D3DXVECTOR4 v, D3DMATRIX& mat)
 	y = v.y;
 	z = v.z;
 
-	v.x = (x * mat._11) + (y * mat._21) + (z * mat._31) + mat._41;
-	v.y = (x * mat._12) + (y * mat._22) + (z * mat._32) + mat._42;
-	v.z = (x * mat._13) + (y * mat._23) + (z * mat._33) + mat._43;
-	v.w = (x * mat._14) + (y * mat._24) + (z * mat._34) + mat._44;
+	v.x = (x * mat.m[0][0]) + (y * mat.m[1][0]) + (z * mat.m[2][0]) + mat.m[3][0];
+	v.y = (x * mat.m[0][1]) + (y * mat.m[1][1]) + (z * mat.m[2][1]) + mat.m[3][1];
+	v.z = (x * mat.m[0][2]) + (y * mat.m[1][2]) + (z * mat.m[2][2]) + mat.m[3][2];
+	v.w = (x * mat.m[0][3]) + (y * mat.m[1][3]) + (z * mat.m[2][3]) + mat.m[3][3];
 
 	return v;
 }
-bool DxMath::IsIntersected(D3DXVECTOR2& pos, std::vector<D3DXVECTOR2>& list)
+bool DxMath::IsIntersected(woo::Vec2& pos, std::vector<woo::Vec2>& list)
 {
 	if (list.size() <= 2)
 		return false;
@@ -245,27 +245,27 @@ bool DxMath::IsIntersected(DxWidthLine& line1, DxWidthLine& line2)
 {
 	return false;
 }
-bool DxMath::IsIntersected(DxLine3D& line, std::vector<DxTriangle>& triangles, std::vector<D3DXVECTOR3>& out)
+bool DxMath::IsIntersected(DxLine3D& line, std::vector<DxTriangle>& triangles, std::vector<woo::Vec3>& out)
 {
 	out.clear();
 
 	for (int iTri = 0; iTri < triangles.size(); iTri++) {
 		DxTriangle& tri = triangles[iTri];
-		D3DXPLANE plane; //3角形の面
-		D3DXPlaneFromPoints(&plane, &tri.GetPosition(0), &tri.GetPosition(1), &tri.GetPosition(2));
+		woo::Vec4 plane; //3角形の面
+		woo::plane(&plane, &tri.GetPosition(0), &tri.GetPosition(1), &tri.GetPosition(2));
 
-		D3DXVECTOR3 vOut; // 面と視線の交点の座標
-		if (D3DXPlaneIntersectLine(&vOut, &plane, &line.GetPosition(0), &line.GetPosition(1))) {
+		woo::Vec3 vOut; // 面と視線の交点の座標
+		if (woo::intersect(&vOut, &plane, &line.GetPosition(0), &line.GetPosition(1))) {
 			// 内外判定
-			D3DXVECTOR3 vN[3];
-			D3DXVECTOR3 vv1, vv2, vv3;
+			woo::Vec3 vN[3];
+			woo::Vec3 vv1, vv2, vv3;
 			vv1 = tri.GetPosition(0) - vOut;
 			vv2 = tri.GetPosition(1) - vOut;
 			vv3 = tri.GetPosition(2) - vOut;
-			D3DXVec3Cross(&vN[0], &vv1, &vv3);
-			D3DXVec3Cross(&vN[1], &vv2, &vv1);
-			D3DXVec3Cross(&vN[2], &vv3, &vv2);
-			if (D3DXVec3Dot(&vN[0], &vN[1]) < 0 || D3DXVec3Dot(&vN[0], &vN[2]) < 0)
+			woo::normal(&vN[0], &vv1, &vv3);
+			woo::normal(&vN[1], &vv2, &vv1);
+			woo::normal(&vN[2], &vv3, &vv2);
+			if (woo::product(&vN[0], &vN[1]) < 0 || woo::product(&vN[0], &vN[2]) < 0)
 				continue;
 			else { // 内側(3角形に接触)
 				out.push_back(vOut);

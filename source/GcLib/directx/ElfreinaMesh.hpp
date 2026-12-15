@@ -61,13 +61,13 @@ public:
 	virtual ~Bone(){};
 	int GetParentIndex() { return indexParent_; }
 	std::vector<int>& GetChildIndex() { return indexChild_; }
-	D3DXMATRIX& GetOffsetMatrix() { return matOffset_; }
-	D3DXMATRIX& GetInitPostureMatrix() { return matInitPosture_; }
+	woo::Mat4& GetOffsetMatrix() { return matOffset_; }
+	woo::Mat4& GetInitPostureMatrix() { return matInitPosture_; }
 
 protected:
 	std::wstring name_;
-	D3DXMATRIX matOffset_;
-	D3DXMATRIX matInitPosture_;
+	woo::Mat4 matOffset_;
+	woo::Mat4 matInitPosture_;
 
 	int indexParent_;
 	std::vector<int> indexChild_;
@@ -83,7 +83,7 @@ public:
 
 protected:
 	std::wstring name_;
-	D3DMATERIAL9 mat_;
+	::Material mat_;
 	gstd::ref_count_ptr<Texture> texture_;
 };
 class ElfreinaMeshData::Mesh : public RenderObjectB4NX {
@@ -124,8 +124,8 @@ protected:
 	bool bLoop_;
 	std::vector<gstd::ref_count_ptr<ElfreinaMeshData::BoneAnimationPart>> animeBone_;
 
-	void _CreateBoneAnimationMatrix(int time, ElfreinaMeshData* mesh, gstd::ref_count_ptr<Matrices> matrix, int indexOwn, D3DXMATRIX& matrixParentAnime);
-	D3DXMATRIX _CalculateMatrix(double time, int index);
+	void _CreateBoneAnimationMatrix(int time, ElfreinaMeshData* mesh, gstd::ref_count_ptr<Matrices> matrix, int indexOwn, woo::Mat4& matrixParentAnime);
+	woo::Mat4 _CalculateMatrix(double time, int index);
 };
 class ElfreinaMeshData::BoneAnimationPart {
 	friend ElfreinaMeshData;
@@ -134,15 +134,15 @@ public:
 	BoneAnimationPart(){};
 	virtual ~BoneAnimationPart(){};
 	std::vector<float>& GetTimeKey() { return keyTime_; }
-	std::vector<D3DXVECTOR3>& GetTransKey() { return keyTrans_; }
-	std::vector<D3DXQUATERNION>& GetRotateKey() { return keyRotate_; }
-	std::vector<D3DXVECTOR3>& GetScaleKey() { return keyScale_; }
+	std::vector<woo::Vec3>& GetTransKey() { return keyTrans_; }
+	std::vector<woo::Vec4>& GetRotateKey() { return keyRotate_; }
+	std::vector<woo::Vec3>& GetScaleKey() { return keyScale_; }
 
 protected:
 	std::vector<float> keyTime_;
-	std::vector<D3DXVECTOR3> keyTrans_;
-	std::vector<D3DXQUATERNION> keyRotate_;
-	std::vector<D3DXVECTOR3> keyScale_;
+	std::vector<woo::Vec3> keyTrans_;
+	std::vector<woo::Vec4> keyRotate_;
+	std::vector<woo::Vec3> keyScale_;
 };
 
 class RenderObjectElfreinaBlock : public RenderObjectB2NXBlock {
@@ -166,7 +166,7 @@ public:
 	gstd::ref_count_ptr<RenderBlocks> CreateRenderBlocks(std::wstring nameAnime, double time);
 
 	gstd::ref_count_ptr<Matrices> CreateAnimationMatrix(std::wstring nameAnime, double time);
-	virtual D3DXMATRIX GetAnimationMatrix(std::wstring nameAnime, double time, std::wstring nameBone);
+	virtual woo::Mat4 GetAnimationMatrix(std::wstring nameAnime, double time, std::wstring nameBone);
 
 protected:
 	double _CalcFrameToTime(double time, gstd::ref_count_ptr<ElfreinaMeshData::AnimationData> anime);

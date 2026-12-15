@@ -17,6 +17,7 @@
 
 #include "../source/GcLib/directx/HLSL.hpp"
 import dnh.engine.shader;
+import dnh.engine.math;
 import dnh.engine.graphics;
 import dnh.engine.core.types;
 
@@ -30,11 +31,11 @@ auto require(bool value, std::source_location loc = std::source_location::curren
   }
 }
 
-auto warp() -> void {
+auto warp(fx::Program const& skin) -> void {
   using namespace engine::graphics;
   static_assert(render_backend<D3d12Backend> && sizeof(ShaderHandle) == 8);
   auto program = fx::compile(R"fx(
- /* technique bogus { */ float gain;float4 tint;
+ /* technique bogus { */ float gain = 0.5;float4 tint = float4(0.5,1,1,1);
  texture first;texture second;
  sampler2D left_sample=sampler_state{Texture=<first>;MinFilter=Point;MagFilter=Point;};
  sampler2D right_sample:register(s7)=sampler_state{Texture=<second>;AddressV=Clamp;};
@@ -77,6 +78,8 @@ auto warp() -> void {
   };
   set("gain", 0, 0.5F);
   set("tint", 16, std::array{0.5F, 1.F, 1.F, 1.F});
+  require(layout.defaults == binding.cbuffer_bytes);
+  binding.cbuffer_bytes = layout.defaults;
   for (auto const& t: layout.textures) {
     require((t.name == "first" && t.slot == 0) || (t.name == "second" && t.slot == 7));
     binding.textures.at(t.slot) = t.name == "first" ? *red : *green;
@@ -121,6 +124,38 @@ auto warp() -> void {
   draw.shader.cbuffer_bytes.clear();
   verify({192, 0, 0, 128});
   require(r.destroy_shader(*handle) && !r.destroy_shader(*handle) && !r.submit({{pass}}));
+  auto skinned = r.create_shader(skin);
+  require(skinned.has_value());
+  auto const& vs     = skin.techniques.at(0).passes.at(0);
+  draw               = {};
+  draw.shader.shader = *skinned;
+  auto& data         = draw.shader.cbuffer_bytes;
+  data               = vs.defaults;
+  for (auto const& c: vs.constants) {
+    auto store = [&](unsigned i, float value) {
+      require(i * 4 < c.size);
+      std::memcpy(data.data() + c.offset + i * 4, &value, 4);
+    };
+    if (c.name == "mWorldMatrixArray" || c.name == "mViewProj") {
+      for (unsigned i = 0; i < c.columns; ++i) store(5 * i, 1);
+    } else if (c.name == "materialAmbient") {
+      store(0, 1);
+      store(3, 1);
+    } else if (c.name == "materialDiffuse") store(3, 1);
+    else if (c.name == "fogFar") store(0, 100);
+  }
+  for (auto p: std::array<engine::math::Vec3, 3>{
+         {{-1, -1, 0}, {-1, 3, 0}, {3, -1, 0}}
+  })
+    draw.skin.push_back({
+      p, {1, 0, 0, 0},
+       {},
+       {0, 0, 1},
+       {}
+    });
+  verify({255, 0, 0, 255});
+  require(r.destroy_shader(*skinned).has_value());
+  std::cout << "WARP skin pixels=64 exact, FX defaults verified\n";
   require(r.destroy_texture(*red) && r.destroy_texture(*green) && r.destroy_render_target(*rt) && r.wait_for_frame());
   while (r.drain_retired_step()) {}
   auto const stats = r.telemetry();
@@ -134,7 +169,7 @@ auto warp() -> void {
     << " pending="
     << stats.pending_retirements
     << '\n';
-  require(stats.pending_retirements == 0 && stats.retired_resources == 4 && stats.debug_error_count == 0);
+  require(stats.pending_retirements == 0 && stats.retired_resources == 5 && stats.debug_error_count == 0);
   auto next = r.create_shader(*program);
   require(
     next && next->index == handle->index && *next != *handle && !r.destroy_shader(*handle) && r.destroy_shader(*next)
@@ -179,6 +214,6 @@ auto main(int argc, char** argv) -> int {
   auto const& vs = skin->techniques.at(0).passes.at(0);
   if (vs.vertex.empty() || vs.constants.empty()) return 1;
   std::cout << "Shader skin VS bytes=" << vs.vertex.size() << " constants=" << vs.constants.size() << '\n';
-  warp();
+  warp(*skin);
   return 0;
 }

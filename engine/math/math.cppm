@@ -184,13 +184,18 @@ constexpr auto ortho_off_center_lh(float left, float right, float bottom, float 
   };
 }
 
-constexpr auto perspective_fov_lh(double fov, float aspect, float near_z, float far_z) noexcept -> Mat4 {
-  if (!(fov > 0 && fov < std::numbers::pi && aspect > 0 && far_z > near_z && near_z > 0)) return {};
-  auto const [s, c] = detail::sine_cosine(fov * 0.5);
-  auto const y = c / s, z = far_z / (far_z - near_z);
+// Raw projection coefficients also cover the legacy zero near plane.
+constexpr auto perspective_from_scale_lh(float y, float aspect, float near_z, float far_z) noexcept -> Mat4 {
+  auto const z = far_z / (far_z - near_z);
   return {
     {{y / aspect, 0, 0, 0}, {0, y, 0, 0}, {0, 0, z, 1}, {0, 0, -near_z * z, 0}}
   };
+}
+
+constexpr auto perspective_fov_lh(double fov, float aspect, float near_z, float far_z) noexcept -> Mat4 {
+  if (!(fov > 0 && fov < std::numbers::pi && aspect > 0 && far_z > near_z && near_z > 0)) return {};
+  auto const [s, c] = detail::sine_cosine(fov * 0.5);
+  return perspective_from_scale_lh(c / s, aspect, near_z, far_z);
 }
 
 constexpr auto look_at_lh(Vec3 eye, Vec3 target, Vec3 up) noexcept -> Mat4 {

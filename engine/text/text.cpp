@@ -5,7 +5,7 @@ module;
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <dwrite_2.h>
+#include <dwrite_3.h>
 #include <expected>
 #include <limits>
 #include <map>
@@ -107,13 +107,72 @@ constexpr unsigned gutter = 2;
 }  // namespace
 
 struct GlyphAtlas::Impl {
-  Com<IDWriteFactory2>       factory;
-  Com<IDWriteFontCollection> collection;
-  std::map<FontKey, Face>    fonts;
-  std::map<GlyphKey, Glyph>  cache;
-  unsigned                   side{}, x{}, y{}, row_height{};
-  bool                       dirty{};
-  std::vector<std::uint8_t>  data;
+  Com<IDWriteFactory2>               factory;
+  Com<IDWriteFontCollection>         collection;
+  Com<IDWriteFactory5>               custom;
+  Com<IDWriteInMemoryFontFileLoader> loader;
+  std::vector<Com<IDWriteFontFile>>  files;
+
+  ~Impl() {
+    if (loader.get())
+      IDWriteFactory5_UnregisterFontFileLoader(custom.get(), reinterpret_cast<IDWriteFontFileLoader*>(loader.get()));
+  }
+
+  auto install(std::span<std::byte const> bytes) -> status {
+    if (bytes.empty() || bytes.size() > UINT32_MAX || !side) return invalid;
+    if (!loader.get()) {
+      if (
+        FAILED(IDWriteFactory2_QueryInterface(factory.get(), IID_IDWriteFactory5, custom.address()))
+        || FAILED(IDWriteFactory5_CreateInMemoryFontFileLoader(custom.get(), loader.put()))
+      )
+        return unavailable;
+      if (
+        FAILED(
+          IDWriteFactory5_RegisterFontFileLoader(custom.get(), reinterpret_cast<IDWriteFontFileLoader*>(loader.get()))
+        )
+      ) {
+        loader.reset();
+        return unavailable;
+      }
+    }
+    Com<IDWriteFontFile>        file;
+    Com<IDWriteFontSetBuilder1> builder;
+    Com<IDWriteFontSet>         system, combined;
+    Com<IDWriteFontCollection1> updated;
+    if (
+      FAILED(IDWriteInMemoryFontFileLoader_CreateInMemoryFontFileReference(
+        loader.get(),
+        reinterpret_cast<IDWriteFactory*>(factory.get()),
+        bytes.data(),
+        static_cast<UINT32>(bytes.size()),
+        nullptr,
+        file.put()
+      ))
+      || FAILED(IDWriteFactory5_CreateFontSetBuilder(custom.get(), builder.put()))
+      || FAILED(IDWriteFontSetBuilder1_AddFontFile(builder.get(), file.get()))
+    )
+      return invalid;
+    for (auto& installed: files)
+      if (FAILED(IDWriteFontSetBuilder1_AddFontFile(builder.get(), installed.get()))) return unavailable;
+    if (
+      FAILED(IDWriteFactory5_GetSystemFontSet(custom.get(), system.put()))
+      || FAILED(IDWriteFontSetBuilder1_AddFontSet(builder.get(), system.get()))
+      || FAILED(IDWriteFontSetBuilder1_CreateFontSet(builder.get(), combined.put()))
+      || FAILED(IDWriteFactory5_CreateFontCollectionFromFontSet(custom.get(), combined.get(), updated.put()))
+      || FAILED(IDWriteFontCollection1_QueryInterface(updated.get(), IID_IDWriteFontCollection, collection.address()))
+    )
+      return unavailable;
+    files.push_back(std::move(file));
+    fonts.clear();
+    cache.clear();
+    return {};
+  }
+
+  std::map<FontKey, Face>   fonts;
+  std::map<GlyphKey, Glyph> cache;
+  unsigned                  side{}, x{}, y{}, row_height{};
+  bool                      dirty{};
+  std::vector<std::uint8_t> data;
 
   explicit Impl(unsigned extent) {
     if (extent <= gutter * 2 || extent > 16384) return;
@@ -364,6 +423,18 @@ auto GlyphAtlas::layout(std::string_view utf8, TextStyle const& style) -> result
 }
 
 auto GlyphAtlas::side() const -> std::uint32_t { return impl_->side; }
+
+auto GlyphAtlas::install_font(std::span<std::byte const> bytes) -> status { return impl_->install(bytes); }
+
+auto GlyphAtlas::has_family(std::string_view family) const -> bool {
+  UINT32 index{};
+  BOOL   exists{};
+  return impl_->collection.get()
+      && SUCCEEDED(
+           IDWriteFontCollection_FindFamilyName(impl_->collection.get(), widen(family).c_str(), &index, &exists)
+      )
+      && exists;
+}
 
 auto GlyphAtlas::pixels() const -> std::span<std::uint8_t const> { return impl_->data; }
 

@@ -3,7 +3,7 @@
 import dnh.engine.math;
 
 namespace woo {
-// Preserve D3DX's single-precision conversion factor even for double angles.
+// Preserve Woo's single-precision conversion factor even for double angles.
 constexpr auto radians(auto degrees) noexcept -> decltype(degrees * 1.f) {
   return degrees * (3.141592654f / 180.f);
 }

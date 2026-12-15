@@ -211,7 +211,7 @@ void ElfreinaMeshData::_ReadMaterials(gstd::Scanner& scanner, Material& material
 			tok = scanner.Next();
 			material.name_ = tok.GetString();
 		} else if (tok.GetElement() == L"Diffuse" || tok.GetElement() == L"Ambient" || tok.GetElement() == L"Emissive" || tok.GetElement() == L"Specular") {
-			D3DMATERIAL9& mat = material.mat_;
+			::Material& mat = material.mat_;
 			D3DCOLORVALUE* color;
 			if (tok.GetElement() == L"Diffuse")
 				color = &mat.Diffuse;
@@ -630,7 +630,7 @@ void ElfreinaMeshData::_ReadBoneAnimationPart(gstd::Scanner& scanner, AnimationD
 				float z = scanner.Next().GetReal();
 
 				if (bTrans || bScale) {
-					D3DXVECTOR3 vect(x, y, z);
+					woo::Vec3 vect(x, y, z);
 					if (bTrans)
 						part->keyTrans_.push_back(vect);
 					else if (bScale)
@@ -639,7 +639,7 @@ void ElfreinaMeshData::_ReadBoneAnimationPart(gstd::Scanner& scanner, AnimationD
 					scanner.CheckType(scanner.Next(), Token::TK_COLON);
 					float w = scanner.Next().GetReal();
 
-					D3DXQUATERNION vect(x, y, z, w);
+					woo::Vec4 vect(x, y, z, w);
 					part->keyRotate_.push_back(vect);
 				}
 
@@ -661,11 +661,11 @@ ElfreinaMeshData::Mesh::~Mesh()
 }
 void ElfreinaMeshData::Mesh::Render()
 {
-	IDirect3DDevice9* device = DirectGraphics::GetBase()->GetDevice();
+	auto* device = &DirectGraphics::GetBase()->session;
 	ElfreinaMeshData::Material* material = material_.GetPointer();
 	SetTexture(material->texture_);
 	materialBNX_ = material->mat_;
-	device->SetMaterial(&materialBNX_);
+	device->material=materialBNX_;
 	RenderObjectB4NX::Render();
 	//RenderObjectB2NX::Render();
 	/*
@@ -709,9 +709,9 @@ gstd::ref_count_ptr<Matrices> ElfreinaMeshData::AnimationData::CreateBoneAnimati
 		if (bones[iBone]->GetParentIndex() != ElfreinaMeshData::Bone::NO_PARENT)
 			continue;
 
-		D3DXMATRIX& matInit = bones[iBone]->GetInitPostureMatrix();
-		D3DXMATRIX& matOffset = bones[iBone]->GetOffsetMatrix();
-		D3DXMATRIX mat = _CalculateMatrix(time, iBone) * matInit;
+		woo::Mat4& matInit = bones[iBone]->GetInitPostureMatrix();
+		woo::Mat4& matOffset = bones[iBone]->GetOffsetMatrix();
+		woo::Mat4 mat = _CalculateMatrix(time, iBone) * matInit;
 
 		//自身の行列を設定
 		matrix->SetMatrix(iBone, matOffset * mat);
@@ -726,13 +726,13 @@ gstd::ref_count_ptr<Matrices> ElfreinaMeshData::AnimationData::CreateBoneAnimati
 
 	return matrix;
 }
-void ElfreinaMeshData::AnimationData::_CreateBoneAnimationMatrix(int time, ElfreinaMeshData* mesh, gstd::ref_count_ptr<Matrices> matrix, int indexOwn, D3DXMATRIX& matrixParentAnime)
+void ElfreinaMeshData::AnimationData::_CreateBoneAnimationMatrix(int time, ElfreinaMeshData* mesh, gstd::ref_count_ptr<Matrices> matrix, int indexOwn, woo::Mat4& matrixParentAnime)
 {
 	std::vector<gstd::ref_count_ptr<Bone>>& bones = mesh->GetBones();
 
-	D3DXMATRIX& matInit = bones[indexOwn]->GetInitPostureMatrix();
-	D3DXMATRIX& matOffset = bones[indexOwn]->GetOffsetMatrix();
-	D3DXMATRIX mat = _CalculateMatrix(time, indexOwn) * matInit * matrixParentAnime;
+	woo::Mat4& matInit = bones[indexOwn]->GetInitPostureMatrix();
+	woo::Mat4& matOffset = bones[indexOwn]->GetOffsetMatrix();
+	woo::Mat4 mat = _CalculateMatrix(time, indexOwn) * matInit * matrixParentAnime;
 
 	//自身の行列を設定
 	matrix->SetMatrix(indexOwn, matOffset * mat);
@@ -744,12 +744,12 @@ void ElfreinaMeshData::AnimationData::_CreateBoneAnimationMatrix(int time, Elfre
 		_CreateBoneAnimationMatrix(time, mesh, matrix, index, mat);
 	}
 }
-D3DXMATRIX ElfreinaMeshData::AnimationData::_CalculateMatrix(double time, int index)
+woo::Mat4 ElfreinaMeshData::AnimationData::_CalculateMatrix(double time, int index)
 {
-	D3DXMATRIX res;
+	woo::Mat4 res;
 	BoneAnimationPart* part = animeBone_[index].GetPointer();
 	if (part == NULL) {
-		D3DXMatrixIdentity(&res);
+		woo::identity(&res);
 		return res;
 	}
 
@@ -780,30 +780,30 @@ D3DXMATRIX ElfreinaMeshData::AnimationData::_CalculateMatrix(double time, int in
 	float rateToNext = timeDiffKey != 0.0f ? timeDiffAnime / timeDiffKey : 0;
 
 	//各行列を作成
-	std::vector<D3DXVECTOR3>& keyTrans = part->GetTransKey();
-	D3DXMATRIX matTrans;
-	D3DXMatrixIdentity(&matTrans);
-	D3DXVECTOR3 pos;
+	std::vector<woo::Vec3>& keyTrans = part->GetTransKey();
+	woo::Mat4 matTrans;
+	woo::identity(&matTrans);
+	woo::Vec3 pos;
 	pos.x = keyTrans[keyPrevious].x + (keyTrans[keyNext].x - keyTrans[keyPrevious].x) * rateToNext;
 	pos.y = keyTrans[keyPrevious].y + (keyTrans[keyNext].y - keyTrans[keyPrevious].y) * rateToNext;
 	pos.z = keyTrans[keyPrevious].z + (keyTrans[keyNext].z - keyTrans[keyPrevious].z) * rateToNext;
-	D3DXMatrixTranslation(&matTrans, pos.x, pos.y, pos.z);
+	woo::translation(&matTrans, pos.x, pos.y, pos.z);
 
-	std::vector<D3DXVECTOR3>& keyScale = part->GetScaleKey();
-	D3DXMATRIX matScale;
-	D3DXMatrixIdentity(&matScale);
-	D3DXVECTOR3 scale;
+	std::vector<woo::Vec3>& keyScale = part->GetScaleKey();
+	woo::Mat4 matScale;
+	woo::identity(&matScale);
+	woo::Vec3 scale;
 	scale.x = keyScale[keyPrevious].x + (keyScale[keyNext].x - keyScale[keyPrevious].x) * rateToNext;
 	scale.y = keyScale[keyPrevious].y + (keyScale[keyNext].y - keyScale[keyPrevious].y) * rateToNext;
 	scale.z = keyScale[keyPrevious].z + (keyScale[keyNext].z - keyScale[keyPrevious].z) * rateToNext;
-	D3DXMatrixScaling(&matScale, scale.x, scale.y, scale.z);
+	woo::scale(&matScale, scale.x, scale.y, scale.z);
 
-	std::vector<D3DXQUATERNION>& keyRotate = part->GetRotateKey();
-	D3DXMATRIX matRotate;
-	D3DXMatrixIdentity(&matRotate);
-	D3DXQUATERNION quat;
-	D3DXQuaternionSlerp(&quat, &keyRotate[keyPrevious], &keyRotate[keyNext], rateToNext);
-	D3DXMatrixRotationQuaternion(&matRotate, &quat);
+	std::vector<woo::Vec4>& keyRotate = part->GetRotateKey();
+	woo::Mat4 matRotate;
+	woo::identity(&matRotate);
+	woo::Vec4 quat;
+	woo::slerp(&quat, &keyRotate[keyPrevious], &keyRotate[keyNext], rateToNext);
+	woo::rotation_matrix(&matRotate, &quat);
 
 	res = matScale * matRotate * matTrans;
 	return res;
@@ -816,7 +816,7 @@ RenderObjectElfreinaBlock::~RenderObjectElfreinaBlock()
 bool RenderObjectElfreinaBlock::IsTranslucent()
 {
 	ElfreinaMeshData::Mesh* obj = (ElfreinaMeshData::Mesh*)obj_.GetPointer();
-	D3DMATERIAL9& mat = obj->material_->mat_;
+	Material& mat = obj->material_->mat_;
 	bool bTrans = true;
 	bTrans &= (mat.Diffuse.a != 1.0f);
 	return RenderObjectB2NXBlock::IsTranslucent() || bTrans;
@@ -824,19 +824,19 @@ bool RenderObjectElfreinaBlock::IsTranslucent()
 void RenderObjectElfreinaBlock::CalculateZValue()
 {
 	DirectGraphics* graph = DirectGraphics::GetBase();
-	IDirect3DDevice9* pDevice = graph->GetDevice();
+	auto* pDevice = &graph->session;
 	ElfreinaMeshData::Mesh* obj = (ElfreinaMeshData::Mesh*)obj_.GetPointer();
 
-	D3DXMATRIX matTrans = obj->_CreateWorldTransformMaxtrix();
-	D3DXMATRIX matView;
-	D3DXMATRIX matPers;
-	pDevice->GetTransform(D3DTS_VIEW, &matView);
-	pDevice->GetTransform(D3DTS_PROJECTION, &matPers);
-	D3DXMATRIX matAnime = matrix_->GetMatrix(obj->indexWeightForCalucZValue_);
+	woo::Mat4 matTrans = obj->_CreateWorldTransformMaxtrix();
+	woo::Mat4 matView;
+	woo::Mat4 matPers;
+	matView = pDevice->view;
+	matPers = pDevice->projection;
+	woo::Mat4 matAnime = matrix_->GetMatrix(obj->indexWeightForCalucZValue_);
 
-	D3DXMATRIX mat = matAnime * matTrans * matView * matPers;
-	D3DXVECTOR3 posCenter = obj->GetWeightCenter();
-	D3DXVec3TransformCoord(&posCenter, &posCenter, &mat);
+	woo::Mat4 mat = matAnime * matTrans * matView * matPers;
+	woo::Vec3 posCenter = obj->GetWeightCenter();
+	woo::coord(&posCenter, &posCenter, &mat);
 	posSortKey_ = posCenter.z;
 }
 
@@ -988,9 +988,9 @@ gstd::ref_count_ptr<Matrices> ElfreinaMesh::CreateAnimationMatrix(std::wstring n
 	return matrix;
 }
 
-D3DXMATRIX ElfreinaMesh::GetAnimationMatrix(std::wstring nameAnime, double time, std::wstring nameBone)
+woo::Mat4 ElfreinaMesh::GetAnimationMatrix(std::wstring nameAnime, double time, std::wstring nameBone)
 {
-	D3DXMATRIX res;
+	woo::Mat4 res;
 	ElfreinaMeshData* data = (ElfreinaMeshData*)data_.GetPointer();
 	if (data->mapBoneNameIndex_.find(nameBone) != data->mapBoneNameIndex_.end()) {
 		int indexBone = data->mapBoneNameIndex_[nameBone];
@@ -1001,25 +1001,25 @@ D3DXMATRIX ElfreinaMesh::GetAnimationMatrix(std::wstring nameAnime, double time,
 			//ループ有無で時間を計算する
 			time = _CalcFrameToTime(time, anime);
 			gstd::ref_count_ptr<Matrices> matrix = anime->CreateBoneAnimationMatrix(time, data);
-			D3DXMATRIX matBone = matrix->GetMatrix(indexBone);
+			woo::Mat4 matBone = matrix->GetMatrix(indexBone);
 
-			D3DXMATRIX matInv = data->bone_[indexBone]->matOffset_;
-			D3DXMatrixInverse(&matInv, NULL, &matInv);
-			// D3DXVECTOR3 pos;
-			// D3DXVec3TransformCoord(&pos, &D3DXVECTOR3(0, 0, 0), &matInv);
-			// D3DXMatrixTranslation(&matInv, pos.x, pos.y, pos.z);
+			woo::Mat4 matInv = data->bone_[indexBone]->matOffset_;
+			woo::inverse(&matInv, NULL, &matInv);
+			// woo::Vec3 pos;
+			// woo::coord(&pos, &woo::Vec3(0, 0, 0), &matInv);
+			// woo::translation(&matInv, pos.x, pos.y, pos.z);
 			res = matInv * matBone;
 
-			D3DXMATRIX matScale;
-			D3DXMatrixScaling(&matScale, scale_.x, scale_.y, scale_.z);
+			woo::Mat4 matScale;
+			woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
 			res = res * matScale;
 
-			D3DXMATRIX matRot;
-			D3DXMatrixRotationYawPitchRoll(&matRot, D3DXToRadian(angle_.y), D3DXToRadian(angle_.x), D3DXToRadian(angle_.z));
+			woo::Mat4 matRot;
+			woo::rotate(&matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z));
 			res = res * matRot;
 
-			D3DXMATRIX matTrans;
-			D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
+			woo::Mat4 matTrans;
+			woo::translation(&matTrans, position_.x, position_.y, position_.z);
 			res = res * matTrans;
 		}
 	}

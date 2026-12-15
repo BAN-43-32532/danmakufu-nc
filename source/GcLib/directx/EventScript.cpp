@@ -1886,15 +1886,15 @@ void EventScriptObjectManager::Read(gstd::RecordBuffer& record)
 		sprite->SetTexture(texture);
 
 		int countVertex = recObj.GetRecordAsInteger("countVertex");
-		D3DXVECTOR3 pos;
-		D3DXVECTOR3 angle;
-		D3DXVECTOR3 scale;
+		woo::Vec3 pos;
+		woo::Vec3 angle;
+		woo::Vec3 scale;
 		sprite->SetVertexCount(countVertex);
 		VERTEX_TLX* pVertex = sprite->GetVertex(0);
 		recObj.GetRecord("vertex", pVertex, countVertex * sizeof(VERTEX_TLX));
-		recObj.GetRecord("pos", &pos, sizeof(D3DXVECTOR3));
-		recObj.GetRecord("angle", &angle, sizeof(D3DXVECTOR3));
-		recObj.GetRecord("scale", &scale, sizeof(D3DXVECTOR3));
+		recObj.GetRecord("pos", &pos, sizeof(woo::Vec3));
+		recObj.GetRecord("angle", &angle, sizeof(woo::Vec3));
+		recObj.GetRecord("scale", &scale, sizeof(woo::Vec3));
 		obj->SetPosition(pos);
 		obj->SetAngle(angle);
 		obj->SetScale(scale);
@@ -1934,15 +1934,15 @@ void EventScriptObjectManager::Write(gstd::RecordBuffer& record)
 		recObj.SetRecordAsStringW("texture", pathTexture);
 
 		int countVertex = sprite->GetVertexCount();
-		D3DXVECTOR3 pos = obj->GetPosition();
-		D3DXVECTOR3 angle = obj->GetAngle();
-		D3DXVECTOR3 scale = obj->GetScale();
+		woo::Vec3 pos = obj->GetPosition();
+		woo::Vec3 angle = obj->GetAngle();
+		woo::Vec3 scale = obj->GetScale();
 		recObj.SetRecordAsInteger("countVertex", countVertex);
 		VERTEX_TLX* pVertex = sprite->GetVertex(0);
 		recObj.SetRecord("vertex", pVertex, countVertex * sizeof(VERTEX_TLX));
-		recObj.SetRecord("pos", &pos, sizeof(D3DXVECTOR3));
-		recObj.SetRecord("angle", &angle, sizeof(D3DXVECTOR3));
-		recObj.SetRecord("scale", &scale, sizeof(D3DXVECTOR3));
+		recObj.SetRecord("pos", &pos, sizeof(woo::Vec3));
+		recObj.SetRecord("angle", &angle, sizeof(woo::Vec3));
+		recObj.SetRecord("scale", &scale, sizeof(woo::Vec3));
 		record.SetRecordAsRecordBuffer(StringUtility::Format("vertex%d", iObj), recObj);
 	}
 }

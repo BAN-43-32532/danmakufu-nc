@@ -24,8 +24,11 @@ bool EApplication::_Initialize()
 
 	DnhConfiguration* config = DnhConfiguration::GetInstance();
 	EDirectGraphics* graphics = EDirectGraphics::CreateInstance();
-	if (!graphics->Initialize(main_window)) return false;
-	HWND hWndMain = main_window;
+  graphics->session.device.prefer_warp        = warp;
+  graphics->session.device.enable_debug_layer = warp;
+  graphics->session.present                   = present;
+  if (!graphics->Initialize(main_window)) return false;
+  HWND hWndMain = main_window;
 	if (hWndMain) {
 		WindowLogger::InsertOpenCommandInSystemMenu(hWndMain);
 		auto icon = LoadIcon(GetApplicationHandle(), MAKEINTRESOURCE(IDI_ICON));
@@ -93,46 +96,94 @@ bool EApplication::_Initialize()
 
 	return true;
 }
-bool EApplication::_Loop()
-{
-	ELogger* logger = ELogger::GetInstance();
-	ETaskManager* taskManager = ETaskManager::GetInstance();
-	EFpsController* fpsController = EFpsController::GetInstance();
-	EDirectGraphics* graphics = EDirectGraphics::GetInstance();
+// Optional WARP diagnostics. Keep draw order and depth contents across readbacks.
+static auto dump_projected_layers(GraphicsSession& session, std::wstring const& path) -> void {
+  auto passes = std::move(session.frame.passes);
+  session.frame.passes.clear();
+  unsigned index = 0;
+  for (auto& pass: passes) {
+    auto& p = session.frame.passes.emplace_back(std::move(pass));
+    if (p.draws.empty() || p.target != session.canvas || !p.draws.front().projected || index >= 64) continue;
+    auto const& draw = p.draws.front();
+    if (draw.vertices.empty()) continue;
+    auto const& v      = draw.vertices.front();
+    auto const& matrix = p.camera.projection;
+    std::printf(
+      "layer=%u texture=%u vertices=%zu color=%08x fog=%d near=%g far=%g depth=%d write=%d\n",
+      index,
+      draw.texture.index,
+      draw.vertices.size(),
+      v.color,
+      p.fog.enabled,
+      p.fog.start,
+      p.fog.end,
+      draw.depth_test,
+      draw.depth_write
+    );
+    if (draw.vertices.size() == 6)
+      for (auto const& point: draw.vertices) {
+        auto pos  = woo::Vec4{point.x, point.y, point.z, 1};
+        auto clip = woo::m::mul(pos, matrix);
+        auto eye  = woo::m::mul(pos, p.camera.view);
+        std::printf(
+          "  %.3f %.3f z=%.2f uv=%.3f,%.3f argb=%08x\n",
+          p.viewport.left + p.logical_width * (1 + clip.x / clip.w) / 2,
+          p.viewport.top + p.logical_height * (1 - clip.y / clip.w) / 2,
+          eye.z,
+          point.u,
+          point.v,
+          point.color
+        );
+      }
+    if (!session.capture(session.canvas, path + L".layer-" + std::to_wstring(index++) + L".bmp", nullptr))
+      throw gstd::wexception(L"Layer readback failed");
+  }
+}
 
-	EDirectInput* input = EDirectInput::GetInstance();
-	if (!headless) {
-		input->Update();
-		fpsController->BeginFrame();
-	} else {
-		input->ClearKeyState();
-		if (auto it = keys.find(frames); it != keys.end()) input->GetVirtualKey(it->second)->SetKeyState(KEY_PULL);
-		if (auto it = keys.find(frames + 1); it != keys.end()) input->GetVirtualKey(it->second)->SetKeyState(KEY_PUSH);
-	}
-	if (input->GetKeyState(DIK_LCONTROL) == KEY_HOLD && input->GetKeyState(DIK_LSHIFT) == KEY_HOLD && input->GetKeyState(DIK_R) == KEY_PUSH) {
-		//リセット
-		SystemController* systemController = SystemController::CreateInstance();
-		systemController->Reset();
-	}
+bool EApplication::_Loop() {
+  ELogger*         logger        = ELogger::GetInstance();
+  ETaskManager*    taskManager   = ETaskManager::GetInstance();
+  EFpsController*  fpsController = EFpsController::GetInstance();
+  EDirectGraphics* graphics      = EDirectGraphics::GetInstance();
 
-	taskManager->CallWorkFunction();
+  EDirectInput* input = EDirectInput::GetInstance();
+  if (!headless) {
+    input->Update();
+    fpsController->BeginFrame();
+  } else {
+    input->ClearKeyState();
+    if (auto it = keys.find(frames); it != keys.end()) input->GetVirtualKey(it->second)->SetKeyState(KEY_PULL);
+    if (auto it = keys.find(frames + 1); it != keys.end()) input->GetVirtualKey(it->second)->SetKeyState(KEY_PUSH);
+  }
+  if (
+    input->GetKeyState(DIK_LCONTROL) == KEY_HOLD
+    && input->GetKeyState(DIK_LSHIFT) == KEY_HOLD
+    && input->GetKeyState(DIK_R) == KEY_PUSH
+  ) {
+    // リセット
+    SystemController* systemController = SystemController::CreateInstance();
+    systemController->Reset();
+  }
 
-	if (!headless && (screenshot || !fpsController->IsSkip())) {
-		graphics->BeginScene();
-		taskManager->CallRenderFunction();
-		graphics->EndScene(screenshot);
-		screenshot = false;
-	}
-	if (!headless) fpsController->EndFrame();
+  taskManager->CallWorkFunction();
 
-	EDirectSoundManager::GetInstance()->Update();
-	if (headless) {
-		++frames;
-		if (!stage_limit && frames < frame_limit && IsRun()) return true;
-		auto task = taskManager->GetTask(typeid(PStgSystemController));
-		auto* stg = dynamic_cast<StgSystemController*>(task.GetPointer());
-		auto* package = stg ? stg->GetPackageController() : nullptr;
-		auto info = stg ? stg->GetSystemInformation() : ref_count_ptr<StgSystemInformation>();
+  if ((warp && sampled_frame + 1 >= warp_from) || (!headless && (screenshot || !fpsController->IsSkip()))) {
+    graphics->BeginScene();
+    taskManager->CallRenderFunction();
+    if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(graphics->session, dump);
+    graphics->EndScene(screenshot);
+    screenshot = false;
+  }
+  if (!headless) fpsController->EndFrame();
+
+  EDirectSoundManager::GetInstance()->Update();
+  if (headless) {
+    ++frames;
+    if (!stage_limit && frames < frame_limit && IsRun()) return true;
+    auto  task         = taskManager->GetTask(typeid(PStgSystemController));
+    auto* stg          = dynamic_cast<StgSystemController*>(task.GetPointer());
+    auto* package      = stg ? stg->GetPackageController() : nullptr;
+    auto info = stg ? stg->GetSystemInformation() : ref_count_ptr<StgSystemInformation>();
 		auto* stage = stg ? stg->GetStageController() : nullptr;
 		auto data = stage ? stage->GetStageInformation() : ref_count_ptr<StgStageInformation>();
 		bool replay = data != NULL && data->IsReplay();
@@ -151,7 +202,8 @@ bool EApplication::_Loop()
 		if (stage_limit && !failed && !ended && stage_frames < stage_limit &&
 			frames - stage_frames < frame_limit) return true;
 		exit_code = failed || (stage_limit && (!replay || !stage_frames || (!ended && stage_frames < stage_limit)));
-		double life = 0;
+		if(warp&&!graphics->session.capture(graphics->session.output,dump,nullptr,true))exit_code=1;
+ double life = 0;
 		if (stage && !failed) {
 			auto player = stage->GetPlayerObject();
 			if (player != NULL) life = player->GetLife();
@@ -177,9 +229,9 @@ bool EApplication::_Loop()
 		printf("%ls\n", summary.c_str());
 		fflush(stdout);
 		return false;
-	}
+  }
 
-	//ログ関連
+  //ログ関連
 	SYSTEMTIME time;
 	GetLocalTime(&time);
 	std::wstring fps = StringUtility::Format(L"Work：%.2ffps、Draw：%.2ffps",

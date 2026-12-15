@@ -49,7 +49,7 @@ void StgShotManager::Render(int targetPriority)
 	// 			MODE_TEXTURE_FILTER_LINEAR,//線形補間
 	//フォグを解除する
 	DWORD bEnableFog = FALSE;
-	graphics->GetDevice()->GetRenderState(D3DRS_FOGENABLE, &bEnableFog);
+	bEnableFog=graphics->IsFogEnable();
 	if (bEnableFog)
 		graphics->SetFogEnable(false);
 
@@ -641,15 +641,7 @@ int StgShotRenderer::GetVertexCount()
 void StgShotRenderer::Render()
 {
 	DirectGraphics* graphics = DirectGraphics::GetBase();
-	IDirect3DDevice9* device = graphics->GetDevice();
-	ref_count_ptr<Texture>& texture = texture_[0];
-	if (texture != NULL)
-		device->SetTexture(0, texture->GetD3DTexture());
-	else
-		device->SetTexture(0, NULL);
-	device->SetFVF(VERTEX_TLX::fvf);
-
-	device->DrawPrimitiveUP(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), strideVertexStreamZero_);
+	graphics->session.draw(typePrimitive_,_GetPrimitiveCount(),vertex_.GetPointer(),vertexIndices_,texture_[0].GetPointer(),0);
 
 	//描画対象をクリアする
 	countRenderVertex_ = 0;
@@ -1186,9 +1178,18 @@ void StgNormalShotObject::RenderOnShotManager(engine::math::Mat4& matO)
 	if (delay_ > 0) {
 		//遅延時間
 		shotBlendType = stageController_->GetShotManager()->delay_blend;
-		if (shotBlendType == DirectGraphics::MODE_BLEND_NONE) shotBlendType = GetSourceBlendType();
-		if (shotBlendType == DirectGraphics::MODE_BLEND_NONE) shotBlendType = shotData->GetDelayRenderType();
-		renderer = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
+		if (shotBlendType != DirectGraphics::MODE_BLEND_NONE) {
+			renderer = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
+		} else {
+			shotBlendType = DirectGraphics::MODE_BLEND_ALPHA;
+			int objDelayBlendType = GetSourceBlendType();
+			if (objDelayBlendType == DirectGraphics::MODE_BLEND_NONE) {
+				shotBlendType = shotData->GetDelayRenderType();
+				renderer = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
+			} else {
+				renderer = shotData->GetRendererFromGraphicsBlendType(objDelayBlendType);
+			}
+		}
 	} else {
 		int objBlendType = GetBlendType();
 		if (objBlendType == DirectGraphics::MODE_BLEND_NONE) {

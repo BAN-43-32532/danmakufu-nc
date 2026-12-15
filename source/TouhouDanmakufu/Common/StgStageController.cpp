@@ -410,7 +410,7 @@ void StgStageController::Render()
 }
 void StgStageController::RenderToTransitionTexture()
 {
-	if (!DirectGraphics::GetBase()->GetDevice()) return;
+	if (!DirectGraphics::GetBase()->rendering()) return;
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	TextureManager* textureManager = ETextureManager::GetInstance();
 	ref_count_ptr<Texture> texture = textureManager->GetTexture(TextureManager::TARGET_TRANSITION);

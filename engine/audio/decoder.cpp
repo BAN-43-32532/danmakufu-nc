@@ -12,7 +12,6 @@ module;
 #include <memory>
 #include <span>
 #include <utility>
-#include <variant>
 #include <vector>
 #include <vorbis/vorbisfile.h>
 
@@ -209,18 +208,26 @@ struct OggDecoder {
 };
 
 struct Decoder::Impl {
-  Input                                            input;
-  std::variant<WavDecoder, OggDecoder, Mp3Decoder> backend{};
-  StreamInfo                                       info{};
-  std::uint64_t                                    cursor{};
+  Input                       input;
+  WavDecoder                  wav{};
+  std::unique_ptr<OggDecoder> ogg{};
+  std::unique_ptr<Mp3Decoder> mp3{};
+
+  auto dispatch(auto action) {
+    if (ogg) return action(*ogg);
+    if (mp3) return action(*mp3);
+    return action(wav);
+  }
+
+  StreamInfo    info{};
+  std::uint64_t cursor{};
 
   // RIFF bounds, padding and extensible subtypes follow dnh-woo/platform/audio_wave.cpp.
   auto wave() -> status {
     std::uint32_t size{}, tag{};
     if (!input.fetch(size) || !input.fetch(tag) || tag != 0x45564157 || size < 4 || size > input.length - 8)
       return std::unexpected(error::invalid_stream);  // WAVE
-    input.length      = 8ULL + size;
-    auto&         wav = std::get<WavDecoder>(backend);
+    input.length = 8ULL + size;
     std::uint64_t payload{}, bytes{};
     while (input.tell() < input.length) {
       if (!input.fetch(tag) || !input.fetch(size)) return std::unexpected(error::invalid_stream);
@@ -260,7 +267,7 @@ struct Decoder::Impl {
     input.offset = payload;
     input.length = bytes;
     if (wav.format == 0x0055) {
-      info = backend.emplace<Mp3Decoder>().open(input);
+      info = (mp3 = std::make_unique<Mp3Decoder>())->open(input);
       return {};
     }
     bool const pcm = wav.format == 1 && (wav.bits == 8 || wav.bits == 16 || wav.bits == 24 || wav.bits == 32);
@@ -279,8 +286,8 @@ struct Decoder::Impl {
     if (tag == 0x5367674f) {  // OggS
       // This vorbisfile ABI has a signed 32-bit tell callback on Windows.
       if (input.length > LONG_MAX) return std::unexpected(error::unsupported_format);
-      info = backend.emplace<OggDecoder>().open(input);
-    } else info = backend.emplace<Mp3Decoder>().open(input);
+      info = (ogg = std::make_unique<OggDecoder>())->open(input);
+    } else info = (mp3 = std::make_unique<Mp3Decoder>())->open(input);
     return {};
   }
 };
@@ -307,9 +314,7 @@ auto Decoder::tell() const -> std::uint64_t { return impl_->cursor; }
 
 auto Decoder::seek(std::uint64_t frame) -> status {
   if (frame > info().frames) return std::unexpected(error::invalid_argument);
-  if (frame != info().frames && !std::visit([&](auto& decoder) {
-    return decoder.seek(impl_->input, frame);
-  }, impl_->backend))
+  if (frame != info().frames && !impl_->dispatch([&](auto& decoder) { return decoder.seek(impl_->input, frame); }))
     return std::unexpected(error::seek_failed);
   if (impl_->input.failed) return std::unexpected(error::read_failed);
   impl_->cursor = frame;
@@ -328,9 +333,9 @@ auto Decoder::read(std::span<float> samples, Loop loop) -> result<std::size_t> {
       if (!seek(loop.begin)) return std::unexpected(error::seek_failed);
     }
     auto const frames = std::min(samples.size() / channels, end - tell());
-    auto const n      = std::visit([&](auto& decoder) {
+    auto const n      = impl_->dispatch([&](auto& decoder) {
       return decoder.read(impl_->input, samples.first(frames * channels), frames);
-    }, impl_->backend);
+    });
     if (impl_->input.failed) return std::unexpected(error::read_failed);
     if (!n) break;
     done          += n;

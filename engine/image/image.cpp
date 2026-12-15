@@ -102,8 +102,10 @@ struct Png {
     for (std::size_t pos = 8; data.size() - pos >= 12;) {
       auto const* p = data.data() + pos;
       auto const  n = be32(p);
-      if (n > 0x7fffffff || n > data.size() - pos - 12 || crc32_z(0, p + 4, n + 4ull) != be32(p + 8 + n)) return false;
-      auto const tag     = std::string_view(reinterpret_cast<char const*>(p + 4), 4);
+      if (n > 0x7fffffff || n > data.size() - pos - 12) return false;
+      auto const tag = std::string_view(reinterpret_cast<char const*>(p + 4), 4);
+      // Some Woo PNGs have a damaged optional ICC profile. Never consume it or relax the pixel CRC.
+      if (tag != "iCCP" && crc32_z(0, p + 4, n + 4ull) != be32(p + 8 + n)) return false;
       auto const payload = data.subspan(pos + 8, n);
       pos               += 12ull + n;
       if (started && tag != "IDAT") ended = true;
@@ -303,6 +305,35 @@ auto decode(std::span<std::byte const> bytes) -> result<Image> {
   }
   if (!ok) return invalid;
   return image;
+}
+
+auto apply_color_key(Image& image, bool enabled) -> void {
+  if (!enabled) return;
+  for (std::size_t i = 0; i + 3 < image.rgba.size(); i += 4)
+    if (!image.rgba[i] && !image.rgba[i + 1] && !image.rgba[i + 2]) image.rgba[i + 3] = 0;
+}
+
+auto encode_bmp(Image const& image) -> result<std::vector<std::byte>> {
+  auto const w = image.width, h = image.height;
+  if (!w || !h || std::size_t{w} * h > max_pixels || image.rgba.size() != std::size_t{w} * h * 4) return invalid;
+  auto const             pitch = (w * 3 + 3) & ~3u;
+  std::vector<std::byte> out(54 + std::size_t{pitch} * h);
+  auto                   put = [&](unsigned offset, std::uint32_t value) {
+    for (unsigned n = 0; n < 4; ++n) out[offset + n] = static_cast<std::byte>((value >> (8 * n)) & 255u);
+  };
+  put(0, 0x4d42);
+  put(2, static_cast<unsigned>(out.size()));
+  put(10, 54);
+  put(14, 40);
+  put(18, w);
+  put(22, h);
+  put(26, 0x180001);
+  put(34, pitch * h);
+  for (unsigned y = 0; y < h; ++y)
+    for (unsigned x = 0; x < w; ++x)
+      for (unsigned k = 0; k < 3; ++k)
+        out[54 + (h - y - 1) * pitch + 3 * x + k] = static_cast<std::byte>(image.rgba[4 * (y * w + x) + 2 - k]);
+  return out;
 }
 
 // One texel of padding. Alpha stays zero, so new colors never propagate across atlas gaps.
