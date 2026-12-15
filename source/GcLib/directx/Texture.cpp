@@ -725,8 +725,8 @@ void TextureInfoPanel::Update(TextureManager* manager)
 			std::wstring name = itrMap->first;
 			TextureData* data = (itrMap->second).GetPointer();
 
-			int address = (int)data;
-			std::wstring key = StringUtility::Format(L"%08x", address);
+			void* address = data;
+			std::wstring key = StringUtility::Format(L"%p", address);
 			int index = wndListView_.GetIndexInColumn(key, ROW_ADDRESS);
 			if (index == -1) {
 				index = wndListView_.GetRowCount();

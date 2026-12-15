@@ -176,10 +176,10 @@ bool ShaderManager::_CreateFromText(std::string& source)
 	std::string tStr = StringUtility::Slice(source, 128);
 	if (FAILED(hr)) {
 		res = false;
-		char* err = "";
+		const char* err = "";
 		if (pErr != NULL)
 			err = (char*)pErr->GetBufferPointer();
-		std::wstring log = StringUtility::Format(L"Shader読み込み失敗(Load Shader Failed)：\r\n%s\r\n[%s]", tStr.c_str(), err);
+		std::wstring log = StringUtility::Format(L"Shader読み込み失敗(Load Shader Failed)：\r\n%hs\r\n[%hs]", tStr.c_str(), err);
 		Logger::WriteTop(log);
 		lastError_ = log;
 	} else {
@@ -333,7 +333,7 @@ gstd::ref_count_ptr<Shader> ShaderManager::CreateFromText(std::string source)
 }
 gstd::ref_count_ptr<Shader> ShaderManager::CreateFromFileInLoadThread(std::wstring path)
 {
-	return false;
+	return {};
 }
 void ShaderManager::CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::LoadThreadEvent> event)
 {
@@ -405,7 +405,8 @@ void ShaderParameter::SetMatrix(D3DXMATRIX& matrix)
 }
 D3DXMATRIX ShaderParameter::GetMatrix()
 {
-	D3DXMATRIX res = (D3DXMATRIX&)*value_->GetPointer();
+	D3DXMATRIX res;
+	memcpy(&res, value_->GetPointer(), sizeof(res));
 	return res;
 }
 void ShaderParameter::SetMatrixArray(std::vector<D3DXMATRIX>& listMatrix)
@@ -440,7 +441,8 @@ void ShaderParameter::SetVector(D3DXVECTOR4& vector)
 }
 D3DXVECTOR4 ShaderParameter::GetVector()
 {
-	D3DXVECTOR4 res = (D3DXVECTOR4&)*value_->GetPointer();
+	D3DXVECTOR4 res;
+	memcpy(&res, value_->GetPointer(), sizeof(res));
 	return res;
 }
 void ShaderParameter::SetFloat(float value)

@@ -341,16 +341,20 @@ DxTextScanner::DxTextScanner(wchar_t* str, int charCount)
 	}
 
 	buf.push_back(L'\0');
-	this->DxTextScanner::DxTextScanner(buf);
+	init_buffer(buf);
 }
 DxTextScanner::DxTextScanner(std::wstring str)
 {
 	std::vector<wchar_t> buf;
 	buf.resize(str.size() + 1);
 	memcpy(&buf[0], str.c_str(), (str.size() + 1) * sizeof(wchar_t));
-	this->DxTextScanner::DxTextScanner(buf);
+	init_buffer(buf);
 }
 DxTextScanner::DxTextScanner(std::vector<wchar_t>& buf)
+{
+	init_buffer(buf);
+}
+void DxTextScanner::init_buffer(std::vector<wchar_t>& buf)
 {
 	buffer_ = buf;
 	pointer_ = buffer_.begin();
@@ -922,7 +926,7 @@ SIZE DxTextRenderer::_GetTextSize(HDC hDC, wchar_t* pText)
 }
 ref_count_ptr<DxTextLine> DxTextRenderer::_GetTextInfoSub(std::wstring text, DxText* dxText, DxTextInfo* textInfo, ref_count_ptr<DxTextLine> textLine, HDC& hDC, int& totalWidth, int& totalHeight)
 {
-	DxFont& dxFont = dxText->GetFont();
+	DxFont dxFont = dxText->GetFont();
 	int sidePitch = dxText->GetSidePitch();
 	int linePitch = dxText->GetLinePitch();
 	int widthMax = dxText->GetMaxWidth();
@@ -987,7 +991,7 @@ gstd::ref_count_ptr<DxTextInfo> DxTextRenderer::GetTextInfo(DxText* dxText)
 	SetFont(dxText->dxFont_.GetLogFont());
 	DxTextInfo* res = new DxTextInfo();
 	std::wstring& text = dxText->GetText();
-	DxFont& dxFont = dxText->GetFont();
+	DxFont dxFont = dxText->GetFont();
 	int linePitch = dxText->GetLinePitch();
 	int widthMax = dxText->GetMaxWidth();
 	int heightMax = dxText->GetMaxHeight();
@@ -1280,7 +1284,7 @@ gstd::ref_count_ptr<DxTextRenderObject> DxTextRenderer::CreateRenderObject(DxTex
 		objRender->SetPermitCamera(dxText->IsPermitCamera());
 		objRender->SetShader(dxText->GetShader());
 
-		DxFont& dxFont = dxText->GetFont();
+		DxFont dxFont = dxText->GetFont();
 		int linePitch = dxText->GetLinePitch();
 		int widthMax = dxText->GetMaxWidth();
 		int heightMax = dxText->GetMaxHeight();

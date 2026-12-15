@@ -218,6 +218,9 @@ public:
 	DxTextScanner(wchar_t* str, int charCount);
 	DxTextScanner(std::wstring str);
 	DxTextScanner(std::vector<wchar_t>& buf);
+private:
+	void init_buffer(std::vector<wchar_t>& buf);
+public:
 	virtual ~DxTextScanner();
 
 	DxTextToken& GetToken(); //現在のトークンを取得
@@ -446,7 +449,7 @@ public:
 	gstd::CriticalSection& GetLock() { return lock_; }
 
 	void ClearCache() { cache_.Clear(); }
-	void SetFont(LOGFONT& logFont) { winFont_.CreateFontIndirect(logFont); }
+	void SetFont(const LOGFONT& logFont) { winFont_.CreateFontIndirect(logFont); }
 	void SetVertexColor(D3DCOLOR color) { colorVertex_ = color; }
 	gstd::ref_count_ptr<DxTextInfo> GetTextInfo(DxText* dxText);
 

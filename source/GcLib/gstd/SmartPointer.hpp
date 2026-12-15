@@ -91,7 +91,7 @@ public:
 
 	// コピーコンストラクタ（暗黙的アップキャスト付き）
 	template <class T2>
-	ref_count_ptr(ref_count_ptr<T2, SYNC>& src)
+	ref_count_ptr(const ref_count_ptr<T2, SYNC>& src)
 	{
 		// 相手のポインタをコピー
 		info_.countRef_ = src._GetReferenceCountPointer();
@@ -140,7 +140,7 @@ public:
 
 	// =代入演算子（明示的アップキャスト付き）
 	template <class T2>
-	ref_count_ptr& operator=(ref_count_ptr<T2, SYNC>& src)
+	ref_count_ptr& operator=(const ref_count_ptr<T2, SYNC>& src)
 	{
 		// 自分自身への代入は不正で意味が無いので
 		// 行わない。
@@ -220,11 +220,11 @@ public:
 	}
 
 	// ポインタの貸し出し
-	inline T* GetPointer() { return info_.pPtr_; }
+	inline T* GetPointer() const { return info_.pPtr_; }
 
 	// 参照カウンタへのポインタを取得
-	inline long* _GetReferenceCountPointer() { return info_.countRef_; } //この関数は外部からしようしないこと
-	inline long* _GetWeakCountPointer() { return info_.countWeak_; } //この関数は外部からしようしないこと
+	inline long* _GetReferenceCountPointer() const { return info_.countRef_; } //この関数は外部からしようしないこと
+	inline long* _GetWeakCountPointer() const { return info_.countWeak_; } //この関数は外部からしようしないこと
 	int GetReferenceCount()
 	{
 		int res = info_.countRef_ != NULL ? (int)*info_.countRef_ : 0;
@@ -232,7 +232,7 @@ public:
 	}
 
 	template <class T2>
-	static ref_count_ptr<T, SYNC> DownCast(ref_count_ptr<T2, SYNC>& src)
+	static ref_count_ptr<T, SYNC> DownCast(const ref_count_ptr<T2, SYNC>& src)
 	{
 		// 引数のスマートポインタが持つポインタが、
 		// 自分の登録しているポインタに
@@ -314,7 +314,7 @@ public:
 	ref_count_weak_ptr(T* src)
 	{
 		if (src != NULL)
-			throw std::exception("ref_count_weak_ptrコンストラクタに非NULLを代入しようとしました");
+			throw std::runtime_error("ref_count_weak_ptrコンストラクタに非NULLを代入しようとしました");
 	}
 	// コピーコンストラクタ
 	ref_count_weak_ptr(const ref_count_weak_ptr<T, SYNC>& src)
@@ -328,7 +328,7 @@ public:
 
 	// コピーコンストラクタ（暗黙的アップキャスト付き）
 	template <class T2>
-	ref_count_weak_ptr(ref_count_weak_ptr<T2, SYNC>& src)
+	ref_count_weak_ptr(const ref_count_weak_ptr<T2, SYNC>& src)
 	{
 		// 相手のポインタをコピー
 		info_.countRef_ = src._GetReferenceCountPointer();
@@ -340,7 +340,7 @@ public:
 	}
 
 	template <class T2>
-	ref_count_weak_ptr(ref_count_ptr<T2, SYNC>& src)
+	ref_count_weak_ptr(const ref_count_ptr<T2, SYNC>& src)
 	{
 		info_ = src.info_;
 		_AddRef();
@@ -356,7 +356,7 @@ public:
 	ref_count_weak_ptr<T, SYNC>& operator=(T* src)
 	{
 		if (src != NULL)
-			throw std::exception("ref_count_weak_ptr =に非NULLを代入しようとしました");
+			throw std::runtime_error("ref_count_weak_ptr =に非NULLを代入しようとしました");
 		_Release();
 		info_.pPtr_ = src;
 		info_.countRef_ = NULL;
@@ -408,7 +408,7 @@ public:
 
 	// =代入演算子（明示的アップキャスト付き）
 	template <class T2>
-	ref_count_weak_ptr& operator=(ref_count_weak_ptr<T2, SYNC>& src)
+	ref_count_weak_ptr& operator=(const ref_count_weak_ptr<T2, SYNC>& src)
 	{
 		// 自分自身への代入は不正で意味が無いので
 		// 行わない。
@@ -470,20 +470,20 @@ public:
 	}
 
 	// ポインタの貸し出し
-	inline T* GetPointer() { return IsExists() ? info_.pPtr_ : NULL; }
+	inline T* GetPointer() const { return IsExists() ? info_.pPtr_ : NULL; }
 
 	// 参照カウンタへのポインタを取得
-	inline long* _GetReferenceCountPointer() { return info_.countRef_; } //この関数は外部からしようしないこと
-	inline long* _GetWeakCountPointer() { return info_.countWeak_; } //この関数は外部からしようしないこと
+	inline long* _GetReferenceCountPointer() const { return info_.countRef_; } //この関数は外部からしようしないこと
+	inline long* _GetWeakCountPointer() const { return info_.countWeak_; } //この関数は外部からしようしないこと
 	int GetReferenceCount()
 	{
 		int res = info_.countRef_ != NULL ? (int)*info_.countRef_ : 0;
 		return res;
 	}
-	bool IsExists() { return info_.countRef_ != NULL ? (*info_.countRef_ > 0) : false; }
+	bool IsExists() const { return info_.countRef_ != NULL ? (*info_.countRef_ > 0) : false; }
 
 	template <class T2>
-	static ref_count_weak_ptr<T, SYNC> DownCast(ref_count_weak_ptr<T2, SYNC>& src)
+	static ref_count_weak_ptr<T, SYNC> DownCast(const ref_count_weak_ptr<T2, SYNC>& src)
 	{
 		// 引数のスマートポインタが持つポインタが、
 		// 自分の登録しているポインタに

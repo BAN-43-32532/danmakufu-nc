@@ -515,7 +515,7 @@ void SoundInfoPanel::Update(DirectSoundManager* soundManager)
 				if (player == NULL)
 					continue;
 
-				int address = (int)player;
+				void* address = player;
 				Info info;
 				info.address = address;
 				info.path = path;
@@ -529,10 +529,10 @@ void SoundInfoPanel::Update(DirectSoundManager* soundManager)
 	std::list<Info>::iterator itrInfo;
 	for (itrInfo = listInfo.begin(); itrInfo != listInfo.end(); itrInfo++) {
 		Info& info = *itrInfo;
-		int address = info.address;
+		void* address = info.address;
 		std::wstring path = info.path;
 		int countRef = info.countRef;
-		std::wstring key = StringUtility::Format(L"%08x", address);
+		std::wstring key = StringUtility::Format(L"%p", address);
 		int index = wndListView_.GetIndexInColumn(key, ROW_ADDRESS);
 		if (index == -1) {
 			index = wndListView_.GetRowCount();

@@ -174,9 +174,7 @@ std::wstring value::as_string() const
 	else {
 		switch (data->type->get_kind()) {
 		case type_data::tk_real: {
-			wchar_t buffer[128];
-			std::swprintf(buffer, L"%Lf", data->real_value);
-			return std::wstring(buffer);
+			return StringUtility::Format(L"%f", static_cast<double>(data->real_value));
 		}
 
 		case type_data::tk_char: {

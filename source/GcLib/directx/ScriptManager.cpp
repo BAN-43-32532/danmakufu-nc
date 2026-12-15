@@ -242,7 +242,7 @@ void ScriptManager::CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::Lo
 		SetError(e.what());
 	}
 }
-void ScriptManager::RequestEventAll(int type, std::vector<gstd::value>& listValue)
+void ScriptManager::RequestEventAll(int type, const std::vector<gstd::value>& listValue)
 {
 	{
 		std::list<ref_count_ptr<ManagedScript>>::iterator itrScript = listScriptRun_.begin();
@@ -331,7 +331,7 @@ void ManagedScript::SetScriptManager(ScriptManager* manager)
 	mainThreadID_ = scriptManager_->GetMainThreadID();
 	idScript_ = scriptManager_->IssueScriptID();
 }
-gstd::value ManagedScript::RequestEvent(int type, std::vector<gstd::value>& listValue)
+gstd::value ManagedScript::RequestEvent(int type, const std::vector<gstd::value>& listValue)
 {
 	gstd::value res;
 	std::string event = "Event";

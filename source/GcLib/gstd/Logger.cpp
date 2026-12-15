@@ -1,3 +1,5 @@
+#include <cpuid.h>
+#include <x86intrin.h>
 #include "Logger.hpp"
 
 using namespace gstd;
@@ -413,7 +415,8 @@ void WindowLogger::InsertOpenCommandInSystemMenu(HWND hWnd)
 	mii.fMask = MIIM_ID | MIIM_TYPE;
 	mii.fType = MFT_STRING;
 	mii.wID = MENU_ID_OPEN;
-	mii.dwTypeData = L"ログウィンドウ表示";
+	wchar_t label[] = L"ログウィンドウ表示";
+	mii.dwTypeData = label;
 
 	InsertMenuItem(hMenu, 0, 1, &mii);
 }
@@ -551,126 +554,22 @@ void WindowLogger::InfoCollectThread::_Run()
 }
 WindowLogger::InfoCollectThread::CpuInfo WindowLogger::InfoCollectThread::_GetCpuInformation()
 {
-	int cpuid_supported;
-	char VenderID[13];
-	char name[17];
-	int eax1cpuid_supported;
-	int eax_flags;
-	int edx_flags;
-	unsigned long CPUClock;
-	unsigned long start;
-
-	CpuInfo ci;
-	ZeroMemory(&ci, sizeof(CpuInfo));
-
+	CpuInfo ci{};
 	try {
-		/*CPUID命令をサポートしているか調べる。
-		（Pentium以降のCPUならばサポートしているらしい…）
-		フラグレジスタの２１ビット目を変えることができればサポートしている。*/
-		_asm
-		{
-			pushfd                ; フラグレジスタの内容をスタックに保存
-			pushfd                ; フラグレジスタの内容をスタックに入れる
-			pop eax	              ; スタックの内容をeaxレジスタに取り出す
-			xor eax,00200000h     ; eaxレジスタの21ビット目をビット反転、残りはそのまま
-			push eax              ; eaxレジスタの内容をスタックに入れる
-			popfd                 ; スタックの内容をフラグレジスタに取り出す
-			pushfd                ; フラグレジスタの内容をスタックに入れる
-			pop ebx               ; スタックの内容をebxレジスタに取り出す
-			popfd                 ; フラグレジスタの内容を復元
-			cmp eax,ebx           ; 比較
-			je supported          ; 等しいならばジャンプ
-			mov cpuid_supported,0 ; 変数代入
-			jmp exitasm           ; 無条件ジャンプ
-
-			supported:
-				mov cpuid_supported,1	; 変数代入
-			exitasm:
-		};
-
-		if (!cpuid_supported) { //CPUID 命令をサポートしてない
+		unsigned eax_flags, ebx, ecx, edx_flags;
+		if (!__get_cpuid(0, &eax_flags, &ebx, &ecx, &edx_flags) || eax_flags < 1)
 			throw gstd::wexception();
+		memcpy(ci.venderID, &ebx, 4);
+		memcpy(ci.venderID + 4, &edx_flags, 4);
+		memcpy(ci.venderID + 8, &ecx, 4);
+		if (strcmp(ci.venderID, "AuthenticAMD") == 0) {
+			for (unsigned i = 0; i < 3; ++i) {
+				unsigned words[4];
+				__cpuid(0x80000002u + i, words[0], words[1], words[2], words[3]);
+				memcpy(ci.name + 16 * i, words, sizeof(words));
+			}
 		}
-
-		/*eax=0でCPUIDを呼び出し、
-		・ベンダーIDの取得（ベンダーIDはebx -> edx -> ecxの順にコピーされます）
-		・ベンダーIDがAuthenticAMDならCPU名を取得
-		・eax=1のときCPUID命令がサポートされているかの調査
-		をします。*/
-		_asm
-		{
-			mov	eax,0
-			cpuid
-			mov DWORD PTR [VenderID+0], ebx  ; 各値をバッファにコピー
-			mov DWORD PTR [VenderID+4], edx
-			mov DWORD PTR [VenderID+8], ecx
-			mov BYTE PTR [VenderID+12], 0    ; 最後にNULLを入れる
-			mov	eax1cpuid_supported,eax
-		};
-
-		//ベンダーIDをコピー
-		strcpy(ci.venderID, VenderID);
-
-		//VenderIDがAuthenticAMDならCPU名を取得できます。
-		if (0 == strcmp(ci.venderID, "AuthenticAMD")) {
-			//CPU名を取得するためにeax=08000002hでCPUIDを呼び出します。
-			_asm
-			{
-				mov	eax,08000002h
-				cpuid
-				mov DWORD PTR [name+0 ], eax  ; 各値をバッファにコピー
-				mov DWORD PTR [name+4 ], ebx
-				mov DWORD PTR [name+8 ], ecx
-				mov DWORD PTR [name+12], edx
-				mov BYTE PTR [name+16], 0    ; 最後にNULLを入れる
-			};
-			strcpy(ci.name, name);
-
-			_asm
-			{
-				mov	eax,08000003h
-				cpuid
-				mov DWORD PTR [name+0 ], eax  ; 各値をバッファにコピー
-				mov DWORD PTR [name+4 ], ebx
-				mov DWORD PTR [name+8 ], ecx
-				mov DWORD PTR [name+12], edx
-				mov BYTE PTR [name+16], 0    ; 最後にNULLを入れる
-			};
-			strcat(ci.name, name);
-
-			_asm
-			{
-				mov	eax,08000004h
-				cpuid
-				mov DWORD PTR [name+0 ], eax  ; 各値をバッファにコピー
-				mov DWORD PTR [name+4 ], ebx
-				mov DWORD PTR [name+8 ], ecx
-				mov DWORD PTR [name+12], edx
-				mov BYTE PTR [name+16], 0    ; 最後にNULLを入れる
-			};
-			strcat(ci.name, name);
-		}
-
-		//ax=1のときCPUID命令がサポートされているかの調査
-		if (1 > eax1cpuid_supported) {
-			//eaxレジスタが１の時にCPUID命令がサポートされていない
-			throw gstd::wexception();
-		}
-
-		/*eaxレジスタに1を入れてCPUIDを呼び出し、
-		・CPUのtype,family,Mode,stepping
-		・MMX命令のサポート
-		・SIMD命令のサポート
-		・3DNow!のサポート
-		・RDTSC命令のサポート（サポートしていればクロック周波数を測定）
-		を調べます。*/
-		_asm
-			{
-			mov	eax,1
-			cpuid
-			mov eax_flags,eax
-			mov	edx_flags,edx
-			};
+		__cpuid(1, eax_flags, ebx, ecx, edx_flags);
 
 		//CPUのtype,family,Mode,steppingを調べる
 		ci.type = (eax_flags >> 12) & 0xF;
@@ -692,15 +591,10 @@ WindowLogger::InfoCollectThread::CpuInfo WindowLogger::InfoCollectThread::_GetCp
 			//サポートしていればクロック周波数を測定
 			//RDTSR命令はCPUコアのTime Stamp Counterをeaxレジスタに格納する命令です。
 			//Time Stamp CounterはCPU1クロックごとにカウントアップしています。
-			_asm rdtsc;
-			_asm mov CPUClock, eax;
-			start = timeGetTime();
-			while (timeGetTime() - start < 1000) {}; //1000ms待つ
-			//			Sleep(1000);
-			_asm rdtsc;
-			_asm sub eax, CPUClock; /*引き算*/
-			_asm mov CPUClock, eax;
-			ci.clock = (double)(CPUClock);
+			const auto cycles = static_cast<DWORD>(__rdtsc());
+			const DWORD start = timeGetTime();
+			while (timeGetTime() - start < 1000) {}
+			ci.clock = static_cast<DWORD>(__rdtsc()) - cycles;
 		} else {
 			//RDTSC命令をサポートしていない。
 			throw gstd::wexception();

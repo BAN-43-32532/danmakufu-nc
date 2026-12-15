@@ -73,7 +73,7 @@ DWORD Thread::Join(int mills)
 //CriticalSection
 CriticalSection::CriticalSection()
 {
-	idThread_ = NULL;
+	idThread_ = 0;
 	countLock_ = 0;
 	::InitializeCriticalSection(&cs_);
 }
@@ -84,7 +84,7 @@ CriticalSection::~CriticalSection()
 void CriticalSection::Enter()
 {
 	if (::GetCurrentThreadId() == idThread_) { //カレントスレッド
-		countLock_++;
+		countLock_ = countLock_ + 1;
 		return;
 	}
 
@@ -95,15 +95,15 @@ void CriticalSection::Enter()
 void CriticalSection::Leave()
 {
 	if (::GetCurrentThreadId() == idThread_) {
-		countLock_--;
+		countLock_ = countLock_ - 1;
 		if (countLock_ != 0)
 			return;
 		if (countLock_ < 0)
-			throw std::exception("CriticalSection：Lockしていません");
+			throw std::runtime_error("CriticalSection：Lockしていません");
 	} else {
-		throw std::exception("CriticalSection：LockしていないのにUnlockしようとしました");
+		throw std::runtime_error("CriticalSection：LockしていないのにUnlockしようとしました");
 	}
-	idThread_ = NULL;
+	idThread_ = 0;
 	::LeaveCriticalSection(&cs_);
 }
 

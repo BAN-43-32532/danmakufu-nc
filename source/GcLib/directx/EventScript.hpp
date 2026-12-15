@@ -120,6 +120,9 @@ public:
 	EventScriptScanner(char* str, int size);
 	EventScriptScanner(std::string str);
 	EventScriptScanner(std::vector<char>& buf);
+private:
+	void init_buffer(std::vector<char>& buf);
+public:
 	virtual ~EventScriptScanner();
 
 	EventScriptToken& GetToken(); //現在のトークンを取得

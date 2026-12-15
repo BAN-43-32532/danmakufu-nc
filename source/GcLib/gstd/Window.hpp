@@ -18,7 +18,7 @@ public:
 	WindowBase();
 	virtual ~WindowBase();
 	HWND GetWindowHandle() { return hWnd_; }
-	bool IsDialog() { return ::GetWindowLong(hWnd_, DWL_DLGPROC) != 0; }
+	bool IsDialog() { return ::GetWindowLongPtr(hWnd_, DWLP_DLGPROC) != 0; }
 
 	bool Attach(HWND hWnd); //セット
 	bool Detach(); //解除

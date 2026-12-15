@@ -320,7 +320,8 @@ void RenderObject::_SetCoordinate2dDeviceMatrix()
 	D3DXMATRIX viewMat;
 	D3DXMATRIX persMat;
 	D3DVECTOR viewFrom = D3DXVECTOR3(0, 0, -100);
-	D3DXMatrixLookAtLH(&viewMat, (D3DXVECTOR3*)&viewFrom, &D3DXVECTOR3(0, 0, 0), &D3DXVECTOR3(0, 1, 0));
+	const D3DXVECTOR3 origin(0, 0, 0), up(0, 1, 0);
+	D3DXMatrixLookAtLH(&viewMat, (D3DXVECTOR3*)&viewFrom, &origin, &up);
 	D3DXMatrixPerspectiveFovLH(&persMat, D3DXToRadian(180),
 		(float)viewPort.Width / (float)viewPort.Height, 1, 2000);
 
@@ -940,7 +941,8 @@ void RenderObjectBNX::Render()
 			D3DXMATRIX matProj;
 			device->GetTransform(D3DTS_PROJECTION, &matProj);
 
-			shader->SetMatrix("mViewProj", matView * matProj);
+			D3DXMATRIX view_proj = matView * matProj;
+			shader->SetMatrix("mViewProj", view_proj);
 
 			D3DXMATRIX matWorld = _CreateWorldTransformMaxtrix();
 			D3DLIGHT9 light;
@@ -958,8 +960,9 @@ void RenderObjectBNX::Render()
 			ambient = ColorAccess::SetColor(ambient, color_);
 
 			//ライト
-			shader->SetVector("lightDirection", D3DXVECTOR4(1.0f, 1.0f, 1.0f, 1.0f));
-			shader->SetVector("lightDiffuse", D3DXVECTOR4(1.0f, 1.0f, 1.0f, 1.0f));
+			D3DXVECTOR4 white(1.0f, 1.0f, 1.0f, 1.0f);
+			shader->SetVector("lightDirection", white);
+			shader->SetVector("lightDiffuse", white);
 			shader->SetVector("materialDiffuse", (D3DXVECTOR4&)diffuse);
 			shader->SetVector("materialAmbient", (D3DXVECTOR4&)ambient);
 
@@ -1615,7 +1618,8 @@ D3DXMATRIX Sprite3D::_CreateWorldTransformMaxtrix()
 		D3DXMATRIX matRelative;
 		D3DXMatrixIdentity(&matRelative);
 		D3DXVECTOR3 pos;
-		D3DXVec3TransformCoord(&pos, &D3DXVECTOR3(0, 0, 0), &matRelative_);
+		const D3DXVECTOR3 origin(0, 0, 0);
+		D3DXVec3TransformCoord(&pos, &origin, &matRelative_);
 		D3DXMatrixTranslation(&matRelative, pos.x, pos.y, pos.z);
 		mat = mat * matRelative;
 	} else {
@@ -2089,8 +2093,8 @@ void DxMeshInfoPanel::Update(DxMeshManager* manager)
 			std::wstring name = itrMap->first;
 			DxMeshData* data = (itrMap->second).GetPointer();
 
-			int address = (int)data;
-			std::wstring key = StringUtility::Format(L"%08x", address);
+			void* address = data;
+			std::wstring key = StringUtility::Format(L"%p", address);
 			int index = wndListView_.GetIndexInColumn(key, ROW_ADDRESS);
 			if (index == -1) {
 				index = wndListView_.GetRowCount();

@@ -18,7 +18,6 @@
 #define DIRECTINPUT_VERSION 0x0800
 #define DIRECTSOUND_VERSION 0x0900
 
-#define DWORD_PTR DWORD*
 
 #ifdef _DEBUG
 #undef new
@@ -37,8 +36,8 @@
 #include <dsound.h>
 #include <dxerr9.h>
 
-#include "../ext/codec.h"
-#include "../ext/vorbisfile.h"
+#include <vorbis/codec.h>
+#include <vorbis/vorbisfile.h>
 
 #if defined(UNICODE) || defined(_UNICODE)
 #pragma comment(linker, "/entry:\"wWinMainCRTStartup\"")

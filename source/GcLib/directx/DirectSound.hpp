@@ -124,7 +124,7 @@ public:
 
 protected:
 	struct Info {
-		int address;
+		void* address;
 		std::wstring path;
 		int countRef;
 	};

@@ -16,7 +16,9 @@
 //http://www1.kokusaika.jp/advisory/org/ja/win32_unicode.html
 
 //Win2000以降
+#ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0500
+#endif
 
 //lib
 #pragma comment(lib, "winmm.lib")
@@ -45,12 +47,19 @@
 //std
 #include <cstdlib>
 #include <cwchar>
+#include <cstdint>
+using _int64 = std::int64_t;
+
+// Preserve Win32 comparisons and conversions for mixed arithmetic types.
+constexpr auto min(auto a, auto b) { return a < b ? a : b; }
+constexpr auto max(auto a, auto b) { return a > b ? a : b; }
 
 #include <algorithm>
 #include <bitset>
 #include <cmath>
 #include <cstdlib>
 #include <exception>
+#include <stdexcept>
 #include <list>
 #include <map>
 #include <memory>

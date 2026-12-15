@@ -100,14 +100,9 @@ std::string StringUtility::ConvertUtf8ToMulti(std::vector<char>& text)
 }
 std::wstring StringUtility::ConvertUtf8ToWide(std::vector<char>& text)
 {
-	int posText = 0;
-	if ((unsigned char)&text[0] == 0xef && (unsigned char)&text[1] == 0xbb && (unsigned char)&text[2] == 0xbf) {
-		posText += 3;
-	}
-
-	std::string str = &text[posText];
-	std::wstring wstr = ConvertMultiToWide(str, CP_UTF8); //UTF16に変換
-	return wstr;
+	// Woo compared consecutive address bytes with EF BB BF, so it always
+	// decoded from byte zero. Keep that behavior without narrowing pointers.
+	return ConvertMultiToWide(text.data(), CP_UTF8);
 }
 
 //----------------------------------------------------------------
@@ -152,7 +147,7 @@ void StringUtility::Split(std::string str, std::string delim, std::vector<std::s
 	*/
 }
 
-std::string StringUtility::Format(char* str, ...)
+std::string StringUtility::Format(const char* str, ...)
 {
 	std::string res;
 	char buf[256];
@@ -235,7 +230,7 @@ std::string StringUtility::Replace(std::string& source, std::string pattern, std
 	std::string res = ReplaceAll(source, pattern, placement, 1);
 	return res;
 }
-std::string StringUtility::ReplaceAll(std::string& source, std::string pattern, std::string placement, int replaceCount, int start, int end)
+std::string StringUtility::ReplaceAll(const std::string& source, std::string pattern, std::string placement, int replaceCount, int start, int end)
 {
 	bool bDBCSLeadByteCheck = (pattern.size() == 1);
 	std::string result;
@@ -326,7 +321,7 @@ void StringUtility::Split(std::wstring str, std::wstring delim, std::vector<std:
 		res.push_back(s);
 	}
 }
-std::wstring StringUtility::Format(wchar_t* str, ...)
+std::wstring StringUtility::Format(const wchar_t* str, ...)
 {
 	std::wstring res;
 	wchar_t buf[256];
@@ -350,7 +345,7 @@ std::wstring StringUtility::Format(wchar_t* str, ...)
 	va_end(vl);
 	return res;
 }
-std::wstring StringUtility::FormatToWide(char* str, ...)
+std::wstring StringUtility::FormatToWide(const char* str, ...)
 {
 	std::string res;
 	char buf[256];
@@ -403,7 +398,7 @@ std::wstring StringUtility::Replace(std::wstring& source, std::wstring pattern, 
 	std::wstring res = ReplaceAll(source, pattern, placement, 1);
 	return res;
 }
-std::wstring StringUtility::ReplaceAll(std::wstring& source, std::wstring pattern, std::wstring placement, int replaceCount, int start, int end)
+std::wstring StringUtility::ReplaceAll(const std::wstring& source, std::wstring pattern, std::wstring placement, int replaceCount, int start, int end)
 {
 	std::wstring result;
 	if (end == 0)
@@ -540,11 +535,7 @@ std::wstring ErrorUtility::GetParseErrorMessage(std::wstring path, int line, std
 //Math
 void Math::InitializeFPU()
 {
-	__asm
-	{
-		finit
-	}
-	;
+	__asm__ volatile ("finit");
 }
 
 //================================================================
@@ -572,14 +563,14 @@ Scanner::Scanner(char* str, int size)
 	buf.resize(size);
 	memcpy(&buf[0], str, size);
 	buf.push_back('\0');
-	this->Scanner::Scanner(buf);
+	init_buffer(buf);
 }
 Scanner::Scanner(std::string str)
 {
 	std::vector<char> buf;
 	buf.resize(str.size() + 1);
 	memcpy(&buf[0], str.c_str(), str.size() + 1);
-	this->Scanner::Scanner(buf);
+	init_buffer(buf);
 }
 Scanner::Scanner(std::wstring wstr)
 {
@@ -588,9 +579,13 @@ Scanner::Scanner(std::wstring wstr)
 	buf.resize(textSize + 4);
 	memcpy(&buf[0], &Encoding::BOM_UTF16LE[0], 2);
 	memcpy(&buf[2], wstr.c_str(), textSize + 2);
-	this->Scanner::Scanner(buf);
+	init_buffer(buf);
 }
 Scanner::Scanner(std::vector<char>& buf)
+{
+	init_buffer(buf);
+}
+void Scanner::init_buffer(std::vector<char>& buf)
 {
 	bPermitSignNumber_ = true;
 	buffer_ = buf;
@@ -1353,7 +1348,7 @@ void Font::CreateFont(const wchar_t* type, int size, bool bBold, bool bItalic, b
 
 	this->CreateFontIndirect(fontInfo);
 }
-void Font::CreateFontIndirect(LOGFONT& fontInfo)
+void Font::CreateFontIndirect(const LOGFONT& fontInfo)
 {
 	if (hFont_ != NULL)
 		this->Clear();

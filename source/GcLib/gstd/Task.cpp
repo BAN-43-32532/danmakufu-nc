@@ -469,7 +469,7 @@ void TaskInfoPanel::Update(TaskManager* taskManager)
 	itemRoot->SetParam((LPARAM)taskManager);
 	_UpdateTreeView(taskManager, itemRoot);
 
-	int addressManager = 0;
+	LPARAM addressManager = 0;
 	ref_count_ptr<WTreeView::Item> itemSelected = wndTreeView_.GetSelectedItem();
 	if (itemSelected != NULL) {
 		addressManager = itemSelected->GetParam();
@@ -479,7 +479,7 @@ void TaskInfoPanel::Update(TaskManager* taskManager)
 void TaskInfoPanel::_UpdateTreeView(TaskManager* taskManager, ref_count_ptr<WTreeView::Item> item)
 {
 	//登録
-	std::set<int> setAddress;
+	std::set<LPARAM> setAddress;
 	{
 		std::list<ref_count_ptr<TaskBase>> listTask = taskManager->GetTaskList();
 		std::list<ref_count_ptr<TaskBase>>::iterator itrTask;
@@ -490,7 +490,7 @@ void TaskInfoPanel::_UpdateTreeView(TaskManager* taskManager, ref_count_ptr<WTre
 			if (task == NULL)
 				continue;
 
-			int address = (int)task;
+			LPARAM address = reinterpret_cast<LPARAM>(task);
 			ref_count_ptr<WTreeView::Item> itemChild = NULL;
 			std::list<ref_count_ptr<WTreeView::Item>> listChild = item->GetChildList();
 			std::list<ref_count_ptr<WTreeView::Item>>::iterator itrChild;
@@ -528,7 +528,7 @@ void TaskInfoPanel::_UpdateTreeView(TaskManager* taskManager, ref_count_ptr<WTre
 }
 void TaskInfoPanel::_UpdateListView(TaskManager* taskManager)
 {
-	if (addressLastFindManager_ != (int)taskManager) {
+	if (addressLastFindManager_ != reinterpret_cast<LPARAM>(taskManager)) {
 		wndListView_.Clear();
 	}
 
@@ -554,8 +554,8 @@ void TaskInfoPanel::_UpdateListView(TaskManager* taskManager)
 				std::string keyList;
 
 				TaskFunction* func = itrFunc->GetPointer();
-				int address = (int)func;
-				std::wstring key = StringUtility::Format(L"%08x", address);
+				void* address = func;
+				std::wstring key = StringUtility::Format(L"%p", address);
 				int index = wndListView_.GetIndexInColumn(key, ROW_FUNC_ADDRESS);
 				if (index == -1) {
 					index = wndListView_.GetRowCount();
@@ -584,7 +584,7 @@ void TaskInfoPanel::_UpdateListView(TaskManager* taskManager)
 			wndListView_.DeleteRow(iRow);
 	}
 
-	addressLastFindManager_ = (int)taskManager;
+	addressLastFindManager_ = reinterpret_cast<LPARAM>(taskManager);
 }
 /**********************************************************
 //WorkRenderTaskManager

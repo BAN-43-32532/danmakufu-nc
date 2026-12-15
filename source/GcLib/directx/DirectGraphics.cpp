@@ -230,7 +230,8 @@ void DirectGraphics::_InitializeDeviceState()
 		camera_->UpdateDeviceWorldViewMatrix();
 	} else {
 		D3DVECTOR viewFrom = D3DXVECTOR3(100, 300, -500);
-		D3DXMatrixLookAtLH(&viewMat, (D3DXVECTOR3*)&viewFrom, &D3DXVECTOR3(0, 0, 0), &D3DXVECTOR3(0, 1, 0));
+		const D3DXVECTOR3 origin(0, 0, 0), up(0, 1, 0);
+		D3DXMatrixLookAtLH(&viewMat, (D3DXVECTOR3*)&viewFrom, &origin, &up);
 	}
 	D3DXMatrixPerspectiveFovLH(&persMat, D3DXToRadian(45.0),
 		(float)config_.GetScreenWidth() / (float)config_.GetScreenHeight(), 10, 2000);

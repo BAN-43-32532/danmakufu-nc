@@ -33,6 +33,7 @@
 
 //-------- 汎用
 namespace gstd {
+class parser;
 
 std::string to_mbcs(std::wstring const& s);
 std::wstring to_wide(std::string const& s);

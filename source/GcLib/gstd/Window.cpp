@@ -50,14 +50,14 @@ bool WindowBase::Attach(HWND hWnd)
 		return false;
 	hWnd_ = hWnd;
 	//ダイアログかウィンドウかを判定
-	int typeProc = ::GetWindowLong(hWnd, DWL_DLGPROC) != 0 ? DWL_DLGPROC : GWL_WNDPROC;
+	int typeProc = ::GetWindowLongPtr(hWnd, DWLP_DLGPROC) != 0 ? DWLP_DLGPROC : GWLP_WNDPROC;
 
 	//プロパティにインスタンスを登録
 	::SetProp(hWnd_, PROP_THIS, (HANDLE)this);
 
 	//既存のウィンドウをサブクラス化
-	if (::GetWindowLong(hWnd_, typeProc) != (LONG)_StaticWindowProcedure)
-		oldWndProc_ = (WNDPROC)::SetWindowLong(hWnd_, typeProc, (LONG)_StaticWindowProcedure);
+	if (::GetWindowLongPtr(hWnd_, typeProc) != (LONG_PTR)_StaticWindowProcedure)
+		oldWndProc_ = (WNDPROC)::SetWindowLongPtr(hWnd_, typeProc, (LONG_PTR)_StaticWindowProcedure);
 	return true;
 }
 
@@ -68,8 +68,8 @@ bool WindowBase::Detach()
 
 	//サブクラス化を解除
 	if (oldWndProc_) {
-		int typeProc = ::GetWindowLong(hWnd_, DWL_DLGPROC) != 0 ? DWL_DLGPROC : GWL_WNDPROC;
-		::SetWindowLong(hWnd_, typeProc, (DWORD)oldWndProc_);
+		int typeProc = ::GetWindowLongPtr(hWnd_, DWLP_DLGPROC) != 0 ? DWLP_DLGPROC : GWLP_WNDPROC;
+		::SetWindowLongPtr(hWnd_, typeProc, (LONG_PTR)oldWndProc_);
 		oldWndProc_ = NULL;
 	}
 	::RemoveProp(hWnd_, PROP_THIS);
@@ -98,7 +98,7 @@ LRESULT CALLBACK WindowBase::_StaticWindowProcedure(HWND hWnd, UINT uMsg, WPARAM
 	}
 
 	//ダイアログとウィンドウで返す値を分ける
-	return ::GetWindowLong(hWnd, DWL_DLGPROC) ? FALSE : ::DefWindowProc(hWnd, uMsg, wParam, lParam);
+	return ::GetWindowLongPtr(hWnd, DWLP_DLGPROC) ? FALSE : ::DefWindowProc(hWnd, uMsg, wParam, lParam);
 }
 LRESULT WindowBase::_WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
@@ -110,7 +110,7 @@ LRESULT WindowBase::_CallPreviousWindowProcedure(HWND hWnd, UINT uMsg, WPARAM wP
 		return CallWindowProc(oldWndProc_, hWnd, uMsg, wParam, lParam);
 
 	//ダイアログとウィンドウで返す値を分ける
-	return ::GetWindowLong(hWnd, DWL_DLGPROC) ? FALSE : ::DefWindowProc(hWnd, uMsg, wParam, lParam);
+	return ::GetWindowLongPtr(hWnd, DWLP_DLGPROC) ? FALSE : ::DefWindowProc(hWnd, uMsg, wParam, lParam);
 }
 void WindowBase::MoveWindowCenter()
 {
@@ -142,7 +142,7 @@ HWND WindowBase::GetTopParentWindow(HWND hWnd)
 void ModalDialog::Create(HWND hParent, LPCTSTR resource)
 {
 	hParent_ = hParent;
-	hWnd_ = CreateDialog((HINSTANCE)GetWindowLong(hParent, GWL_HINSTANCE),
+	hWnd_ = CreateDialog((HINSTANCE)GetWindowLongPtr(hParent, GWLP_HINSTANCE),
 		resource,
 		hParent, (DLGPROC)this->_StaticWindowProcedure);
 	this->Attach(hWnd_);
@@ -179,12 +179,12 @@ void ModalDialog::_FinishMessageLoop()
 **********************************************************/
 void WPanel::Create(HWND hWndParent)
 {
-	HINSTANCE hInst = (HINSTANCE)::GetWindowLong(hWndParent, GWL_HINSTANCE);
+	HINSTANCE hInst = (HINSTANCE)::GetWindowLongPtr(hWndParent, GWLP_HINSTANCE);
 
 	hWnd_ = ::CreateWindowEx(
 		0, L"STATIC", NULL,
 		WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
-		0, 0, 0, 0, hWndParent, (HMENU)GetWindowId(),
+		0, 0, 0, 0, hWndParent, (HMENU)(INT_PTR)GetWindowId(),
 		hInst, NULL);
 	this->Attach(hWnd_);
 	this->SetWindowStyle(SS_NOTIFY);
@@ -210,12 +210,12 @@ WLabel::WLabel()
 }
 void WLabel::Create(HWND hWndParent)
 {
-	HINSTANCE hInst = (HINSTANCE)::GetWindowLong(hWndParent, GWL_HINSTANCE);
+	HINSTANCE hInst = (HINSTANCE)::GetWindowLongPtr(hWndParent, GWLP_HINSTANCE);
 
 	hWnd_ = ::CreateWindowEx(
 		0, L"STATIC", NULL,
 		WS_CHILD | WS_VISIBLE,
-		0, 0, 0, 0, hWndParent, (HMENU)GetWindowId(),
+		0, 0, 0, 0, hWndParent, (HMENU)(INT_PTR)GetWindowId(),
 		hInst, NULL);
 	this->Attach(hWnd_);
 	::SendMessage(hWnd_, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), MAKELPARAM(FALSE, 0));
@@ -228,7 +228,7 @@ LRESULT WLabel::_WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPa
 		::SetTextColor((HDC)wParam, colorText_);
 		::SetBkColor((HDC)wParam, colorBack_);
 		// ::SetBkMode((HDC)wParam, TRANSPARENT);
-		return (BOOL)::GetStockObject(NULL_BRUSH);
+		return reinterpret_cast<LRESULT>(::GetStockObject(NULL_BRUSH));
 	}
 	}
 	return _CallPreviousWindowProcedure(hWnd, uMsg, wParam, lParam);
@@ -269,23 +269,23 @@ int WLabel::GetTextLength()
 **********************************************************/
 void WButton::Create(HWND hWndParent)
 {
-	HINSTANCE hInst = (HINSTANCE)::GetWindowLong(hWndParent, GWL_HINSTANCE);
+	HINSTANCE hInst = (HINSTANCE)::GetWindowLongPtr(hWndParent, GWLP_HINSTANCE);
 	hWnd_ = ::CreateWindow(
 		L"BUTTON", L"",
 		WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-		0, 0, 0, 0, hWndParent, (HMENU)GetWindowId(),
+		0, 0, 0, 0, hWndParent, (HMENU)(INT_PTR)GetWindowId(),
 		hInst, NULL);
 	this->Attach(hWnd_);
 	::SendMessage(hWnd_, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), MAKELPARAM(FALSE, 0));
 }
 void WButton::Create(HWND hWndParent, WButton::Style& style)
 {
-	HINSTANCE hInst = (HINSTANCE)::GetWindowLong(hWndParent, GWL_HINSTANCE);
+	HINSTANCE hInst = (HINSTANCE)::GetWindowLongPtr(hWndParent, GWLP_HINSTANCE);
 
 	hWnd_ = ::CreateWindowEx(
 		style.GetStyleEx(), L"BUTTON", NULL,
 		style.GetStyle(),
-		0, 0, 0, 0, hWndParent, (HMENU)GetWindowId(),
+		0, 0, 0, 0, hWndParent, (HMENU)(INT_PTR)GetWindowId(),
 		hInst, NULL);
 
 	this->Attach(hWnd_);
@@ -306,11 +306,11 @@ bool WButton::IsChecked()
 **********************************************************/
 void WGroupBox::Create(HWND hWndParent)
 {
-	HINSTANCE hInst = (HINSTANCE)::GetWindowLong(hWndParent, GWL_HINSTANCE);
+	HINSTANCE hInst = (HINSTANCE)::GetWindowLongPtr(hWndParent, GWLP_HINSTANCE);
 	hWnd_ = ::CreateWindow(
 		L"BUTTON", L"",
 		WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
-		0, 0, 0, 0, hWndParent, (HMENU)GetWindowId(),
+		0, 0, 0, 0, hWndParent, (HMENU)(INT_PTR)GetWindowId(),
 		hInst, NULL);
 	this->Attach(hWnd_);
 	::SendMessage(hWnd_, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), MAKELPARAM(FALSE, 0));
@@ -326,13 +326,13 @@ void WGroupBox::SetText(std::wstring text)
 **********************************************************/
 void WEditBox::Create(HWND hWndParent, WEditBox::Style& style)
 {
-	HINSTANCE hInst = (HINSTANCE)::GetWindowLong(hWndParent, GWL_HINSTANCE);
+	HINSTANCE hInst = (HINSTANCE)::GetWindowLongPtr(hWndParent, GWLP_HINSTANCE);
 
 	// DWORD style = 0;//ES_MULTILINE|ES_READONLY|ES_AUTOHSCROLL|ES_AUTOVSCROLL|WS_HSCROLL|WS_VSCROLL;
 	hWnd_ = ::CreateWindowEx(
 		style.GetStyleEx(), L"EDIT", NULL,
 		style.GetStyle(),
-		0, 0, 0, 0, hWndParent, (HMENU)GetWindowId(),
+		0, 0, 0, 0, hWndParent, (HMENU)(INT_PTR)GetWindowId(),
 		hInst, NULL);
 
 	this->Attach(hWnd_);
@@ -367,13 +367,13 @@ int WEditBox::GetTextLength()
 //http://web.kyoto-inet.or.jp/people/ysskondo/from16/chap17.html
 void WListBox::Create(HWND hWndParent, WListBox::Style& style)
 {
-	HINSTANCE hInst = (HINSTANCE)::GetWindowLong(hWndParent, GWL_HINSTANCE);
+	HINSTANCE hInst = (HINSTANCE)::GetWindowLongPtr(hWndParent, GWLP_HINSTANCE);
 
 	// DWORD style = 0;//ES_MULTILINE|ES_READONLY|ES_AUTOHSCROLL|ES_AUTOVSCROLL|WS_HSCROLL|WS_VSCROLL;
 	hWnd_ = ::CreateWindowEx(
 		style.GetStyleEx(), L"LISTBOX", NULL,
 		style.GetStyle(),
-		0, 0, 0, 0, hWndParent, (HMENU)GetWindowId(),
+		0, 0, 0, 0, hWndParent, (HMENU)(INT_PTR)GetWindowId(),
 		hInst, NULL);
 
 	this->Attach(hWnd_);
@@ -423,12 +423,12 @@ std::wstring WListBox::GetText(int index)
 **********************************************************/
 void WComboBox::Create(HWND hWndParent, WComboBox::Style& style)
 {
-	HINSTANCE hInst = (HINSTANCE)::GetWindowLong(hWndParent, GWL_HINSTANCE);
+	HINSTANCE hInst = (HINSTANCE)::GetWindowLongPtr(hWndParent, GWLP_HINSTANCE);
 
 	hWnd_ = ::CreateWindowEx(
 		style.GetStyleEx(), L"COMBOBOX", NULL,
 		style.GetStyle(),
-		0, 0, 0, 0, hWndParent, (HMENU)GetWindowId(),
+		0, 0, 0, 0, hWndParent, (HMENU)(INT_PTR)GetWindowId(),
 		hInst, NULL);
 
 	this->Attach(hWnd_);
@@ -484,11 +484,11 @@ void WListView::Create(HWND hWndParent, Style& style)
 {
 	//WS_EX_CLIENTEDGE
 	//WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS
-	HINSTANCE hInst = (HINSTANCE)::GetWindowLong(hWndParent, GWL_HINSTANCE);
+	HINSTANCE hInst = (HINSTANCE)::GetWindowLongPtr(hWndParent, GWLP_HINSTANCE);
 	hWnd_ = ::CreateWindowEx(
 		style.GetStyleEx(), WC_LISTVIEW, NULL,
 		style.GetStyle(),
-		0, 0, 0, 0, hWndParent, (HMENU)GetWindowId(),
+		0, 0, 0, 0, hWndParent, (HMENU)(INT_PTR)GetWindowId(),
 		hInst, NULL);
 
 	DWORD styleListViewEx = ListView_GetExtendedListViewStyle(hWnd_);
@@ -541,7 +541,8 @@ void WListView::SetText(int row, int column, std::wstring text)
 		item.mask = LVIF_TEXT | LVIF_PARAM;
 		item.iItem = iRow;
 		item.iSubItem = 0;
-		item.pszText = L"";
+		wchar_t empty[] = L"";
+		item.pszText = empty;
 		item.lParam = iRow;
 		ListView_InsertItem(hWnd_, &item);
 	}
@@ -629,11 +630,11 @@ WTreeView::~WTreeView()
 void WTreeView::Create(HWND hWndParent, Style& style)
 {
 	//TVS_HASLINES | TVS_HASBUTTONS | TVS_LINESATROOT
-	HINSTANCE hInst = (HINSTANCE)::GetWindowLong(hWndParent, GWL_HINSTANCE);
+	HINSTANCE hInst = (HINSTANCE)::GetWindowLongPtr(hWndParent, GWLP_HINSTANCE);
 	hWnd_ = CreateWindowEx(style.GetStyleEx(), WC_TREEVIEW, L"",
 		style.GetStyle(),
 		0, 0, 0, 0,
-		hWndParent, (HMENU)GetWindowId(), hInst, NULL);
+		hWndParent, (HMENU)(INT_PTR)GetWindowId(), hInst, NULL);
 	this->Attach(hWnd_);
 	::SendMessage(hWnd_, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), MAKELPARAM(FALSE, 0));
 }
@@ -746,11 +747,11 @@ WTabControll::~WTabControll()
 }
 void WTabControll::Create(HWND hWndParent)
 {
-	HINSTANCE hInst = (HINSTANCE)::GetWindowLong(hWndParent, GWL_HINSTANCE);
+	HINSTANCE hInst = (HINSTANCE)::GetWindowLongPtr(hWndParent, GWLP_HINSTANCE);
 	hWnd_ = ::CreateWindowEx(
 		0, WC_TABCONTROL, NULL,
 		WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
-		0, 0, 0, 0, hWndParent, (HMENU)GetWindowId(),
+		0, 0, 0, 0, hWndParent, (HMENU)(INT_PTR)GetWindowId(),
 		hInst, NULL);
 	this->Attach(hWnd_);
 	::SendMessage(hWnd_, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), MAKELPARAM(FALSE, 0));
@@ -812,7 +813,7 @@ void WTabControll::LocateParts()
 **********************************************************/
 void WStatusBar::Create(HWND hWndParent)
 {
-	hWnd_ = CreateStatusWindow(WS_CHILD | WS_VISIBLE | CCS_BOTTOM | SBARS_SIZEGRIP, NULL, hWndParent, NULL);
+	hWnd_ = CreateStatusWindow(WS_CHILD | WS_VISIBLE | CCS_BOTTOM | SBARS_SIZEGRIP, NULL, hWndParent, 0);
 	this->Attach(hWnd_);
 	::SendMessage(hWnd_, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), MAKELPARAM(FALSE, 0));
 }
@@ -845,11 +846,11 @@ void WSplitter::Create(HWND hWndParent, SplitType type)
 {
 	//WS_EX_DLGMODALFRAME
 	type_ = type;
-	HINSTANCE hInst = (HINSTANCE)::GetWindowLong(hWndParent, GWL_HINSTANCE);
+	HINSTANCE hInst = (HINSTANCE)::GetWindowLongPtr(hWndParent, GWLP_HINSTANCE);
 	hWnd_ = ::CreateWindowEx(
 		0, L"STATIC", NULL,
 		WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
-		0, 0, 0, 0, hWndParent, (HMENU)GetWindowId(),
+		0, 0, 0, 0, hWndParent, (HMENU)(INT_PTR)GetWindowId(),
 		hInst, NULL);
 	this->Attach(hWnd_);
 	this->SetWindowStyle(SS_NOTIFY);
@@ -896,10 +897,10 @@ LRESULT WSplitter::_WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM 
 		if (pt.x >= rect.left && pt.x <= rect.right && pt.y > rect.top && pt.y < rect.bottom) {
 			wchar_t* cursor = type_ == TYPE_VERTICAL ? IDC_SIZEWE : IDC_SIZENS;
 			SetCursor(LoadCursor(NULL, cursor));
-			SetClassLong(hWnd, GCL_HCURSOR, 0);
+			SetClassLongPtr(hWnd, GCLP_HCURSOR, 0);
 		} else {
 			SetCursor(LoadCursor(NULL, IDC_ARROW));
-			SetClassLong(hWnd, GCL_HCURSOR, (LONG)LoadCursor(NULL, IDC_ARROW));
+			SetClassLongPtr(hWnd, GCLP_HCURSOR, (LONG_PTR)LoadCursor(NULL, IDC_ARROW));
 		}
 		break;
 	}
@@ -919,7 +920,7 @@ LRESULT WSplitter::_WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM 
 		break;
 	}
 	case WM_LBUTTONUP: {
-		SetClassLong(hWnd, GCL_HCURSOR, (LONG)LoadCursor(NULL, IDC_ARROW));
+		SetClassLongPtr(hWnd, GCLP_HCURSOR, (LONG_PTR)LoadCursor(NULL, IDC_ARROW));
 		bCapture_ = false;
 		ReleaseCapture();
 		break;

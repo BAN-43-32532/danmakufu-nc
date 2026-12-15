@@ -641,7 +641,7 @@ value ScriptClientBase::CreateStringValue(std::wstring s)
 	value res(typeManager->get_string_type(), s);
 	return res;
 }
-value ScriptClientBase::CreateRealArrayValue(std::vector<long double>& list)
+value ScriptClientBase::CreateRealArrayValue(const std::vector<long double>& list)
 {
 	script_type_manager* typeManager = GetEngine()->GetEngine().GetPointer()->get_type_manager();
 	value res(typeManager->get_string_type(), std::wstring());
@@ -851,7 +851,7 @@ value ScriptClientBase::Func_ItoA(script_machine* machine, int argc, value const
 }
 value ScriptClientBase::Func_RtoA(script_machine* machine, int argc, value const* argv)
 {
-	std::wstring res = StringUtility::Format(L"%f", argv[0].as_real());
+	std::wstring res = StringUtility::Format(L"%f", static_cast<double>(argv[0].as_real()));
 	return value(machine->get_engine()->get_string_type(), res);
 }
 value ScriptClientBase::Func_RtoS(script_machine* machine, int argc, value const* argv)
@@ -947,7 +947,7 @@ value ScriptClientBase::Func_VtoS(script_machine* machine, int argc, value const
 		if (strstr(fmt, "d") != NULL)
 			res = StringUtility::Format(fmt, (int)argv[1].as_real());
 		else if (strstr(fmt, "f") != NULL)
-			res = StringUtility::Format(fmt, argv[1].as_real());
+			res = StringUtility::Format(fmt, static_cast<double>(argv[1].as_real()));
 		else if (strstr(fmt, "s") != NULL)
 			res = StringUtility::Format(fmt, to_mbcs(argv[1].as_string()).c_str());
 	} catch (...) {
@@ -1457,7 +1457,7 @@ gstd::value ScriptCommonData::_ReadRecord(gstd::ByteBuffer& buffer)
 		int arrayLength = buffer.ReadInteger();
 		value v;
 		for (int iArray = 0; iArray < arrayLength; iArray++) {
-			value& arrayValue = _ReadRecord(buffer);
+			value arrayValue = _ReadRecord(buffer);
 			v.append(scriptTypeManager->get_array_type(arrayValue.get_type()),
 				arrayValue);
 		}

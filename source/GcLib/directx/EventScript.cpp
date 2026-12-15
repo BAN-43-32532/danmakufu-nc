@@ -49,16 +49,20 @@ EventScriptScanner::EventScriptScanner(char* str, int size)
 	}
 
 	buf.push_back('\0');
-	this->EventScriptScanner::EventScriptScanner(buf);
+	init_buffer(buf);
 }
 EventScriptScanner::EventScriptScanner(std::string str)
 {
 	std::vector<char> buf;
 	buf.resize(str.size() + 1);
 	memcpy(&buf[0], str.c_str(), str.size() + 1);
-	this->EventScriptScanner::EventScriptScanner(buf);
+	init_buffer(buf);
 }
 EventScriptScanner::EventScriptScanner(std::vector<char>& buf)
+{
+	init_buffer(buf);
+}
+void EventScriptScanner::init_buffer(std::vector<char>& buf)
 {
 	buffer_ = buf;
 	pointer_ = buffer_.begin();
@@ -949,7 +953,7 @@ gstd::ref_count_ptr<EventScriptSource> EventScriptCompiler::Compile()
 	ref_count_ptr<FileReader> reader = fileManager->GetFileReader(path_);
 	if (reader == NULL || !reader->Open()) {
 		Logger::WriteTop(ErrorUtility::GetFileNotFoundErrorMessage(path_));
-		return false;
+		return {};
 	}
 
 	int size = reader->GetFileSize();

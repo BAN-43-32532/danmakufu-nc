@@ -39,7 +39,7 @@ bool EApplication::_Initialize()
 	HWND hWndMain = graphics->GetWindowHandle();
 	WindowLogger::InsertOpenCommandInSystemMenu(hWndMain);
 	::SetWindowText(hWndMain, appName.c_str());
-	::SetClassLong(hWndMain, GCL_HICON, (LONG)LoadIcon(GetApplicationHandle(), MAKEINTRESOURCE(IDI_ICON)));
+	::SetClassLongPtr(hWndMain, GCLP_HICON, (LONG_PTR)LoadIcon(GetApplicationHandle(), MAKEINTRESOURCE(IDI_ICON)));
 
 	ErrorDialog::SetParentWindowHandle(hWndMain);
 

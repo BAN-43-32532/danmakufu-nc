@@ -69,14 +69,14 @@ public:
 	//----------------------------------------------------------------
 	static std::vector<std::string> Split(std::string str, std::string delim);
 	static void Split(std::string str, std::string delim, std::vector<std::string>& res);
-	static std::string Format(char* str, ...);
+	static std::string Format(const char* str, ...);
 
 	static int CountCharacter(std::string& str, char c);
 	static int CountCharacter(std::vector<char>& str, char c);
 	static int ToInteger(std::string const& s);
 	static double ToDouble(std::string const& s);
 	static std::string Replace(std::string& source, std::string pattern, std::string placement);
-	static std::string ReplaceAll(std::string& source, std::string pattern, std::string placement, int replaceCount = INT_MAX, int start = 0, int end = 0);
+	static std::string ReplaceAll(const std::string& source, std::string pattern, std::string placement, int replaceCount = INT_MAX, int start = 0, int end = 0);
 	static std::string Slice(std::string const& s, int length);
 	static std::string Trim(const std::string& str);
 
@@ -84,14 +84,14 @@ public:
 	//std::wstring.sizeは文字数を返す。バイト数ではない。
 	static std::vector<std::wstring> Split(std::wstring str, std::wstring delim);
 	static void Split(std::wstring str, std::wstring delim, std::vector<std::wstring>& res);
-	static std::wstring Format(wchar_t* str, ...);
-	static std::wstring FormatToWide(char* str, ...);
+	static std::wstring Format(const wchar_t* str, ...);
+	static std::wstring FormatToWide(const char* str, ...);
 
 	static int CountCharacter(std::wstring& str, wchar_t c);
 	static int ToInteger(std::wstring const& s);
 	static double ToDouble(std::wstring const& s);
 	static std::wstring Replace(std::wstring& source, std::wstring pattern, std::wstring placement);
-	static std::wstring ReplaceAll(std::wstring& source, std::wstring pattern, std::wstring placement, int replaceCount = INT_MAX, int start = 0, int end = 0);
+	static std::wstring ReplaceAll(const std::wstring& source, std::wstring pattern, std::wstring placement, int replaceCount = INT_MAX, int start = 0, int end = 0);
 	static std::wstring Slice(std::wstring const& s, int length);
 	static std::wstring Trim(const std::wstring& str);
 	static int CountAsciiSizeCharacter(std::wstring& str);
@@ -341,9 +341,9 @@ public:
 	virtual ~IStringInfo() {}
 	virtual std::wstring GetInfoAsString()
 	{
-		int address = (int)this;
+		void* address = this;
 		char* name = (char*)typeid(*this).name();
-		std::string str = StringUtility::Format("%s[%08x]", name, address);
+		std::string str = StringUtility::Format("%s[%p]", name, address);
 		std::wstring res = StringUtility::ConvertMultiToWide(str);
 		return res;
 	}
@@ -380,7 +380,7 @@ public:
 	static T* GetInstance()
 	{
 		if (_This() == NULL) {
-			throw std::exception("Singleton::GetInstance 未初期化");
+			throw std::runtime_error("Singleton::GetInstance 未初期化");
 		}
 		return _This();
 	}
@@ -491,6 +491,9 @@ public:
 	Scanner(std::string str);
 	Scanner(std::wstring wstr);
 	Scanner(std::vector<char>& buf);
+private:
+	void init_buffer(std::vector<char>& buf);
+public:
 	virtual ~Scanner();
 
 	void SetPermitSignNumber(bool bEnable) { bPermitSignNumber_ = bEnable; }
@@ -626,7 +629,7 @@ public:
 	Font();
 	virtual ~Font();
 	void CreateFont(const wchar_t* type, int size, bool bBold = false, bool bItalic = false, bool bLine = false);
-	void CreateFontIndirect(LOGFONT& fontInfo);
+	void CreateFontIndirect(const LOGFONT& fontInfo);
 	void Clear();
 	HFONT GetHandle() { return hFont_; }
 	LOGFONT GetInfo() { return info_; }
@@ -696,7 +699,7 @@ protected:
 			std::list<gstd::ref_count_ptr<T, SYNC>>* listUsed = &listUsedPool_[iType];
 			std::vector<gstd::ref_count_ptr<T, SYNC>>* listCache = &listCachePool_[iType];
 
-			std::list<gstd::ref_count_ptr<T, SYNC>>::iterator itr = listUsed->begin();
+			auto itr = listUsed->begin();
 			for (; itr != listUsed->end();) {
 				gstd::ref_count_ptr<T, SYNC> obj = (*itr);
 				if (obj.GetReferenceCount() == 2) {

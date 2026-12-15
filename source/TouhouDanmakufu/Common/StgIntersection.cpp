@@ -624,7 +624,7 @@ std::wstring StgIntersectionTarget::GetInfoAsString()
 	}
 	res += L"] ";
 
-	res += StringUtility::Format(L"address[%08x] ", (int)this);
+	res += StringUtility::Format(L"address[%p] ", static_cast<void*>(this));
 
 	res += L"obj[";
 	if (obj_ == NULL) {
@@ -634,9 +634,9 @@ std::wstring StgIntersectionTarget::GetInfoAsString()
 		if (dxObj == NULL)
 			res += L"UNKNOWN";
 		else {
-			int address = (int)dxObj.GetPointer();
+			void* address = dxObj.GetPointer();
 			char* className = (char*)typeid(*this).name();
-			res += StringUtility::Format(L"ref=%d, delete=%s, active=%s, class=%s[%08x]",
+			res += StringUtility::Format(L"ref=%d, delete=%s, active=%s, class=%s[%p]",
 				dxObj.GetReferenceCount(),
 				dxObj->IsDeleted() ? L"true" : L"false",
 				dxObj->IsActive() ? L"true" : L"false",

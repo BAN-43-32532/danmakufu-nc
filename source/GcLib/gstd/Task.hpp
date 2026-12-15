@@ -178,7 +178,7 @@ protected:
 	WListView wndListView_;
 	int timeLastUpdate_;
 	int timeUpdateInterval_;
-	int addressLastFindManager_;
+	LPARAM addressLastFindManager_;
 
 	virtual bool _AddedLogger(HWND hTab);
 	void _UpdateTreeView(TaskManager* taskManager, ref_count_ptr<WTreeView::Item> item);

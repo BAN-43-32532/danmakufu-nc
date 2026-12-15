@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 4.3)
+project(dnh_woo2 LANGUAGES C CXX RC)
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_CXX_STANDARD 26)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES ON)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+set(cpu "$<IF:$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>,x86-64,i686>")
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-march=${cpu};-mno-fma;-ffp-contract=off>")
+
+file(GLOB zlib_sources CONFIGURE_DEPENDS third_party/zlib/*.c)
+add_library(zlib STATIC ${zlib_sources})
+target_include_directories(zlib PUBLIC third_party/zlib)
+
+add_library(ogg STATIC third_party/ogg/src/bitwise.c third_party/ogg/src/framing.c)
+target_include_directories(ogg PUBLIC third_party/ogg/include)
+
+file(GLOB vorbis_sources CONFIGURE_DEPENDS third_party/vorbis/lib/*.c)
+add_library(vorbis STATIC ${vorbis_sources})
+target_include_directories(vorbis PUBLIC third_party/vorbis/include PRIVATE third_party/vorbis/lib)
+target_link_libraries(vorbis PUBLIC ogg)
+
+set(executor source/TouhouDanmakufu/DnhExecutor)
+file(GLOB woo_sources CONFIGURE_DEPENDS
+    source/GcLib/gstd/*.cpp source/GcLib/directx/*.cpp
+    source/TouhouDanmakufu/Common/*.cpp ${executor}/*.cpp)
+add_executable(dnh_woo2 WIN32 ${woo_sources} ${executor}/DnhExecuter.rc)
+target_include_directories(dnh_woo2 PRIVATE ${executor})
+target_compile_definitions(dnh_woo2 PRIVATE WIN32 _WINDOWS UNICODE _UNICODE NDEBUG)
+target_link_options(dnh_woo2 PRIVATE -municode -mcrtdll=ucrtbase -static -static-libgcc -static-libstdc++)
+target_link_libraries(dnh_woo2 PRIVATE
+    zlib vorbis d3d9 d3dx9_43 dxguid dinput8 dsound d3dxof dxerr9
+    msacm32 winmm comctl32 pdh gdi32 shlwapi psapi winpthread)

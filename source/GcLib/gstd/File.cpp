@@ -2,7 +2,7 @@
 #include "GstdUtility.hpp"
 #include "Logger.hpp"
 #include <cassert>
-#include "../zlib/zlib.h"
+#include <zlib.h>
 
 using namespace gstd;
 
@@ -745,7 +745,7 @@ ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path)
 	} else {
 		std::vector<ref_count_ptr<ArchiveFileEntry>> listEntry;
 
-		std::map<int, std::wstring> mapArchivePath;
+		std::map<ArchiveFileEntry*, std::wstring> mapArchivePath;
 		std::wstring key = PathProperty::GetFileName(path);
 		std::map<std::wstring, ref_count_ptr<ArchiveFile>>::iterator itr;
 		for (itr = mapArchiveFile_.begin(); itr != mapArchiveFile_.end(); itr++) {
@@ -759,14 +759,14 @@ ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path)
 			listEntry.insert(listEntry.end(), list.begin(), list.end());
 			for (int iEntry = 0; iEntry < list.size(); iEntry++) {
 				ref_count_ptr<ArchiveFileEntry> entry = list[iEntry];
-				int addr = (int)entry.GetPointer();
+				auto* addr = entry.GetPointer();
 				mapArchivePath[addr] = pathArchive;
 			}
 		}
 
 		if (listEntry.size() == 1) {
 			ref_count_ptr<ArchiveFileEntry> entry = listEntry[0];
-			int addr = (int)entry.GetPointer();
+			auto* addr = entry.GetPointer();
 			std::wstring pathArchive = mapArchivePath[addr];
 			ref_count_ptr<File> file = new File(pathArchive);
 			res = new ManagedFileReader(file, entry);
@@ -781,7 +781,7 @@ ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path)
 				if (target.find(dir) == std::wstring::npos)
 					continue;
 
-				int addr = (int)entry.GetPointer();
+				auto* addr = entry.GetPointer();
 				std::wstring pathArchive = mapArchivePath[addr];
 				ref_count_ptr<File> file = new File(pathArchive);
 				res = new ManagedFileReader(file, entry);
