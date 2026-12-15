@@ -9,7 +9,24 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
-add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-m64;-march=x86-64;-mno-fma;-ffp-contract=off>")
+
+option(DNH_ENABLE_ANALYZER "Run GCC's static analyzer on engine targets" OFF)
+option(DNH_ENABLE_LTO "Enable GCC link-time optimization" OFF)
+set(DNH_PGO_MODE OFF CACHE STRING "GCC profile-guided optimization mode")
+set_property(CACHE DNH_PGO_MODE PROPERTY STRINGS OFF GENERATE USE)
+
+set(dnh_optimization_flags
+    "$<$<BOOL:${DNH_ENABLE_LTO}>:-flto>"
+    "$<$<STREQUAL:${DNH_PGO_MODE},GENERATE>:-fprofile-generate=${CMAKE_BINARY_DIR}/pgo>"
+    "$<$<STREQUAL:${DNH_PGO_MODE},USE>:-fprofile-use=${CMAKE_BINARY_DIR}/pgo>")
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-m64;-march=x86-64;-mno-fma;-ffp-contract=off;${dnh_optimization_flags}>")
+add_link_options(${dnh_optimization_flags})
+
+function(dnh_apply_engine_checks target)
+    target_compile_options(${target} PRIVATE
+        "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall;-Wextra;-Wshadow;-Wconversion>"
+        "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<BOOL:${DNH_ENABLE_ANALYZER}>>:-fanalyzer>")
+endfunction()
 
 file(GLOB zlib_sources CONFIGURE_DEPENDS third_party/zlib/*.c)
 add_library(zlib STATIC ${zlib_sources})
@@ -39,6 +56,6 @@ target_link_libraries(dnh_woo2 PRIVATE
 
 set(playtest "${PROJECT_SOURCE_DIR}/playtest/hsob")
 add_custom_command(TARGET dnh_woo2 POST_BUILD
-    COMMAND cmd /C if exist "${playtest}/." "${CMAKE_COMMAND}" -E copy_if_different
+    COMMAND cmd /C if $<CONFIG:Release>==1 if exist "${playtest}/." "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:dnh_woo2>" "${playtest}/dnh_woo2.exe"
     VERBATIM)

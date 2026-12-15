@@ -1,0 +1,84 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "winlibs",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-${presetName}",
+      "environment": {
+        "PATH": "C:/Project/tools/mingw64-x86_64/bin;$penv{PATH}",
+        "INCLUDE": null,
+        "CPATH": null,
+        "CPLUS_INCLUDE_PATH": null,
+        "C_INCLUDE_PATH": null
+      },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "C:/Project/tools/mingw64-x86_64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "C:/Project/tools/mingw64-x86_64/bin/g++.exe",
+        "CMAKE_RC_COMPILER": "C:/Project/tools/mingw64-x86_64/bin/windres.exe",
+        "CMAKE_MAKE_PROGRAM": "C:/Project/tools/mingw64-x86_64/bin/ninja.exe",
+        "CMAKE_C_COMPILER_ID_FLAGS_ALWAYS": "-c",
+        "CMAKE_CXX_COMPILER_ID_FLAGS_ALWAYS": "-c",
+        "CMAKE_TRY_COMPILE_TARGET_TYPE": "STATIC_LIBRARY",
+        "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
+        "CMAKE_C_FLAGS_DEBUG": "-Og -g",
+        "CMAKE_CXX_FLAGS_DEBUG": "-Og -g -D_GLIBCXX_ASSERTIONS"
+      }
+    },
+    {
+      "name": "release",
+      "inherits": "winlibs",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "relwithdebinfo",
+      "inherits": "winlibs",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
+      "name": "debug",
+      "inherits": "winlibs",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "analyzer",
+      "inherits": "debug",
+      "cacheVariables": {
+        "DNH_ENABLE_ANALYZER": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "jobs": 6
+    },
+    {
+      "name": "relwithdebinfo",
+      "configurePreset": "relwithdebinfo",
+      "jobs": 6
+    },
+    {
+      "name": "debug",
+      "configurePreset": "debug",
+      "jobs": 6
+    },
+    {
+      "name": "analyzer",
+      "configurePreset": "analyzer",
+      "jobs": 6
+    }
+  ]
+}
