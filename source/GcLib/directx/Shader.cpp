@@ -42,6 +42,7 @@ bool ShaderManager::Initialize()
 	thisBase_ = this;
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	graphics->AddDirectGraphicsListener(this);
+	if (!graphics->GetDevice()) return true;
 
 	ref_count_ptr<Shader> shaderSkinedMesh = new Shader();
 	std::string sourceSkinedMesh = HLSL_DEFAULT_SKINED_MESH;
@@ -90,6 +91,25 @@ void ShaderManager::_ReleaseShaderData(std::wstring name)
 		}
 	}
 }
+static auto create_effect(IDirect3DDevice9* device, std::string_view source, ID3DXEffect** effect, ID3DXBuffer** errors) -> HRESULT
+{
+	if (device)
+		return D3DXCreateEffect(device, source.data(), source.size(), nullptr, nullptr, 0, nullptr, effect, errors);
+
+	// Validate the same effect offline when no render device exists.
+	ID3DXEffectCompiler* compiler = nullptr;
+	auto hr = D3DXCreateEffectCompiler(source.data(), source.size(), nullptr, nullptr, 0, &compiler, errors);
+	if (FAILED(hr)) return hr;
+	if (*errors) {
+		(*errors)->Release();
+		*errors = nullptr;
+	}
+	ID3DXBuffer* code = nullptr;
+	hr = compiler->CompileEffect(0, &code, errors);
+	if (code) code->Release();
+	compiler->Release();
+	return hr;
+}
 bool ShaderManager::_CreateFromFile(std::wstring path)
 {
 	lastError_ = L"";
@@ -119,15 +139,7 @@ bool ShaderManager::_CreateFromFile(std::wstring path)
 
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	ID3DXBuffer* pErr = NULL;
-	HRESULT hr = D3DXCreateEffect(
-		graphics->GetDevice(),
-		source.c_str(),
-		source.size(),
-		NULL, NULL,
-		0,
-		NULL,
-		&data->effect_,
-		&pErr);
+	HRESULT hr = create_effect(graphics->GetDevice(), source, &data->effect_, &pErr);
 
 	bool res = true;
 	if (FAILED(hr)) {
@@ -148,6 +160,7 @@ bool ShaderManager::_CreateFromFile(std::wstring path)
 		data->manager_ = this;
 		data->name_ = path;
 	}
+	if (pErr) pErr->Release();
 	return res;
 }
 bool ShaderManager::_CreateFromText(std::string& source)
@@ -163,15 +176,7 @@ bool ShaderManager::_CreateFromText(std::string& source)
 
 	gstd::ref_count_ptr<ShaderData> data(new ShaderData());
 	ID3DXBuffer* pErr = NULL;
-	HRESULT hr = D3DXCreateEffect(
-		graphics->GetDevice(),
-		source.c_str(),
-		source.size(),
-		NULL, NULL,
-		0,
-		NULL,
-		&data->effect_,
-		&pErr);
+	HRESULT hr = create_effect(graphics->GetDevice(), source, &data->effect_, &pErr);
 
 	std::string tStr = StringUtility::Slice(source, 128);
 	if (FAILED(hr)) {
@@ -192,6 +197,7 @@ bool ShaderManager::_CreateFromText(std::string& source)
 		data->name_ = id;
 		data->bText_ = true;
 	}
+	if (pErr) pErr->Release();
 	return res;
 }
 std::wstring ShaderManager::_GetTextSourceID(std::string& source)

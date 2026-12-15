@@ -301,6 +301,9 @@ function const stgFunction[] = {
 	{ "SetShotIntersectionLine", StgStageScript::Func_SetShotIntersectionLine, 5 },
 	{ "GetShotIdInCircleA1", StgStageScript::Func_GetShotIdInCircleA1, 3 },
 	{ "GetShotIdInCircleA2", StgStageScript::Func_GetShotIdInCircleA2, 4 },
+	{ "GetShotDelayRenderBlendType", StgStageScript::delay_blend, 0 },
+	{ "SetShotDelayRenderBlendType", StgStageScript::delay_blend, 1 },
+	{ "ObjShot_SetGrazeInvalidFrame", StgStageScript::set_graze_interval, 2 },
 	{ "GetShotCount", StgStageScript::Func_GetShotCount, 1 },
 	{ "SetShotAutoDeleteClip", StgStageScript::Func_SetShotAutoDeleteClip, 4 },
 	{ "GetShotDataInfoA1", StgStageScript::Func_GetShotDataInfoA1, 3 },
@@ -1848,6 +1851,21 @@ gstd::value StgStageScript::Func_GetShotIdInCircleA2(gstd::script_machine* machi
 	gstd::value res = script->CreateRealArrayValue(listRes);
 
 	return res;
+}
+auto StgStageScript::delay_blend(gstd::script_machine* machine, int argc, gstd::value const* argv) -> gstd::value
+{
+	auto* script = static_cast<StgStageScript*>(machine->data);
+	auto& blend = script->stageController_->GetShotManager()->delay_blend;
+	if (!argc) return value(machine->get_engine()->get_real_type(), static_cast<long double>(blend));
+	blend = static_cast<int>(argv[0].as_real());
+	return {};
+}
+auto StgStageScript::set_graze_interval(gstd::script_machine* machine, int, gstd::value const* argv) -> gstd::value
+{
+	auto* script = static_cast<StgStageScript*>(machine->data);
+	auto* shot = dynamic_cast<StgNormalShotObject*>(script->GetObjectPointer(static_cast<int>(argv[0].as_real())));
+	if (shot) shot->graze_interval = std::max(1, static_cast<int>(argv[1].as_real()));
+	return {};
 }
 gstd::value StgStageScript::Func_GetShotCount(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {

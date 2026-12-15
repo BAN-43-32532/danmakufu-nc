@@ -45,6 +45,11 @@ bool DirectInput::Initialize(HWND hWnd)
 {
 	if (thisBase_ != NULL)
 		return false;
+	if (!hWnd) {
+		thisBase_ = this;
+		ResetInputState();
+		return true;
+	}
 	Logger::WriteTop(L"DirectInput：初期化");
 	hWnd_ = hWnd;
 

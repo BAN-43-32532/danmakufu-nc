@@ -1966,6 +1966,7 @@ gstd::value DxScript::Func_SetRenderTarget(gstd::script_machine* machine, int ar
 
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	ref_count_ptr<Texture> current = graphics->GetRenderTarget();
+	if (!graphics->GetDevice()) return value();
 	graphics->SetRenderTarget(texture);
 	graphics->ClearRenderTarget();
 	graphics->SetRenderTarget(current);

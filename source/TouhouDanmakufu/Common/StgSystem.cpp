@@ -124,7 +124,8 @@ void StgSystemController::Work()
 		if (infoSystem_->IsError()) {
 			std::wstring error = infoSystem_->GetErrorMessage();
 			if (error.size() > 0) {
-				ErrorDialog::ShowErrorDialog(error);
+				if (DirectGraphics::GetBase()->GetDevice()) ErrorDialog::ShowErrorDialog(error);
+				else Logger::WriteTop(error);
 			} else {
 				//リトライ
 				bRetry = true;

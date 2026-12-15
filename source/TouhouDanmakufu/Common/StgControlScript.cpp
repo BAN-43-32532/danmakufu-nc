@@ -601,6 +601,7 @@ gstd::value StgControlScript::Func_GetReservedRenderTargetName(gstd::script_mach
 
 gstd::value StgControlScript::Func_RenderToTextureA1(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
+	if (!DirectGraphics::GetBase()->GetDevice()) return value();
 	StgControlScript* script = (StgControlScript*)machine->data;
 	ETextureManager* textureManager = ETextureManager::GetInstance();
 	StgSystemController* systemController = script->systemController_;
@@ -642,6 +643,7 @@ gstd::value StgControlScript::Func_RenderToTextureA1(gstd::script_machine* machi
 
 gstd::value StgControlScript::Func_RenderToTextureB1(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
+	if (!DirectGraphics::GetBase()->GetDevice()) return value();
 	StgControlScript* script = (StgControlScript*)machine->data;
 	ETextureManager* textureManager = ETextureManager::GetInstance();
 
@@ -676,6 +678,7 @@ gstd::value StgControlScript::Func_RenderToTextureB1(gstd::script_machine* machi
 
 gstd::value StgControlScript::Func_SaveSnapShotA1(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
+	if (!DirectGraphics::GetBase()->GetDevice()) return value();
 	StgControlScript* script = (StgControlScript*)machine->data;
 	ETextureManager* textureManager = ETextureManager::GetInstance();
 	StgSystemController* systemController = script->systemController_;
@@ -706,6 +709,7 @@ gstd::value StgControlScript::Func_SaveSnapShotA1(gstd::script_machine* machine,
 
 gstd::value StgControlScript::Func_SaveSnapShotA2(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
+	if (!DirectGraphics::GetBase()->GetDevice()) return value();
 	StgControlScript* script = (StgControlScript*)machine->data;
 	ETextureManager* textureManager = ETextureManager::GetInstance();
 	StgSystemController* systemController = script->systemController_;

@@ -50,6 +50,7 @@ public:
 	std::vector<int> GetShotIdInCircle(int typeOnwer, int cx, int cy, int radius);
 	int GetShotCount(int typeOnwer);
 	int GetShotCountAll() { return listObj_.size(); }
+	int delay_blend = DirectGraphics::MODE_BLEND_NONE;
 	std::vector<bool> GetValidRenderPriorityList();
 
 	void SetDeleteEventEnableByType(int type, bool bEnable);
@@ -340,6 +341,7 @@ class StgNormalShotObject : public StgShotObject {
 public:
 	StgNormalShotObject(StgStageController* stageController);
 	virtual ~StgNormalShotObject();
+	int graze_interval = INT_MAX;
 	virtual void Work();
 	virtual void RenderOnShotManager(D3DXMATRIX& mat);
 	virtual void ClearShotObject();

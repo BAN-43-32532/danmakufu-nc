@@ -50,12 +50,12 @@ target_sources(dnh_engine
         engine/core/type.cppm engine/audio/audio.cppm engine/core/context.cppm
     PRIVATE engine/audio/decoder.cpp engine/audio/system.cpp)
 target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
-target_link_libraries(dnh_engine PRIVATE vorbis dr_mp3)
+target_link_libraries(dnh_engine PRIVATE vorbis dr_mp3 ole32)
 dnh_apply_engine_checks(dnh_engine)
 
 enable_testing()
 add_executable(dnh_audio_test tests/audio.cpp)
-target_link_libraries(dnh_audio_test PRIVATE dnh_engine -Wl,--undefined=pthread_once -l:libwinpthread.a)
+target_link_libraries(dnh_audio_test PRIVATE dnh_engine -l:libstdc++.a -l:libwinpthread.a)
 target_link_options(dnh_audio_test PRIVATE -static-libgcc -static-libstdc++)
 add_test(NAME audio COMMAND dnh_audio_test)
 
@@ -68,13 +68,15 @@ target_include_directories(dnh_woo2 PRIVATE ${executor})
 target_compile_definitions(dnh_woo2 PRIVATE WIN32 _WINDOWS UNICODE _UNICODE)
 target_link_options(dnh_woo2 PRIVATE -municode -static-libgcc -static-libstdc++)
 target_link_libraries(dnh_woo2 PRIVATE
-    zlib vorbis d3d9 d3dx9_43 dxguid dinput8 dsound d3dxof dxerr9
-    msacm32 winmm comctl32 pdh gdi32 shlwapi psapi
-    # Resolve the thread functions needed by the implicit libstdc++ link.
-    -Wl,--undefined=pthread_once -l:libwinpthread.a)
+    zlib dnh_engine d3d9 d3dx9_43 dxguid dinput8 d3dxof dxerr9
+    winmm comctl32 pdh gdi32 shlwapi psapi
+    # Resolve libstdc++ thread and clock symbols before GCC adds its implicit libraries.
+    -l:libstdc++.a -l:libwinpthread.a)
 
-set(playtest "${PROJECT_SOURCE_DIR}/playtest/hsob")
-add_custom_command(TARGET dnh_woo2 POST_BUILD
-    COMMAND cmd /C if $<CONFIG:Release>==1 if exist "${playtest}/." "${CMAKE_COMMAND}" -E copy_if_different
-            "$<TARGET_FILE:dnh_woo2>" "${playtest}/dnh_woo2.exe"
-    VERBATIM)
+foreach(game IN ITEMS hsob dlw)
+    set(playtest "${PROJECT_SOURCE_DIR}/playtest/${game}")
+    add_custom_command(TARGET dnh_woo2 POST_BUILD
+        COMMAND cmd /C if $<CONFIG:Release>==1 if exist "${playtest}/." "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:dnh_woo2>" "${playtest}/dnh_woo2.exe"
+        VERBATIM)
+endforeach()

@@ -62,6 +62,16 @@ bool DirectGraphics::Initialize(HWND hWnd, DirectGraphicsConfig& config)
 	if (thisBase_ != NULL)
 		return false;
 
+	// Logic-only execution retains screen geometry and CPU camera transforms.
+	if (!hWnd) {
+		config_ = config;
+		hAttachedWindow_ = nullptr;
+		modeScreen_ = SCREENMODE_WINDOW;
+		thisBase_ = this;
+		camera2D_->Reset();
+		return true;
+	}
+
 	Logger::WriteTop(L"DirectGraphics：初期化");
 	pDirect3D_ = Direct3DCreate9(D3D_SDK_VERSION);
 	if (pDirect3D_ == NULL)
@@ -586,6 +596,7 @@ int DirectGraphics::GetScreenHeight()
 }
 double DirectGraphics::GetScreenWidthRatio()
 {
+	if (!hAttachedWindow_) return 1;
 	RECT rect;
 	::GetWindowRect(hAttachedWindow_, &rect);
 	double widthWindow = rect.right - rect.left;
@@ -600,6 +611,7 @@ double DirectGraphics::GetScreenWidthRatio()
 }
 double DirectGraphics::GetScreenHeightRatio()
 {
+	if (!hAttachedWindow_) return 1;
 	RECT rect;
 	::GetWindowRect(hAttachedWindow_, &rect);
 	double heightWindow = rect.bottom - rect.top;
@@ -615,6 +627,7 @@ double DirectGraphics::GetScreenHeightRatio()
 POINT DirectGraphics::GetMousePosition()
 {
 	POINT res = { 0, 0 };
+	if (!hAttachedWindow_) return res;
 	GetCursorPos(&res);
 	ScreenToClient(hAttachedWindow_, &res);
 
@@ -640,6 +653,7 @@ void DirectGraphics::SaveBackSurfaceToFile(std::wstring path)
 }
 bool DirectGraphics::IsPixelShaderSupported(int major, int minor)
 {
+	if (!pDevice_) return false;
 	D3DCAPS9 caps;
 	pDevice_->GetDeviceCaps(&caps);
 	bool res = caps.PixelShaderVersion >= D3DPS_VERSION(major, minor);
@@ -1032,7 +1046,7 @@ void DxCamera::UpdateDeviceWorldViewMatrix()
 	IDirect3DDevice9* device = graph->GetDevice();
 
 	D3DXMATRIX matView = GetMatrixLookAtLH();
-	device->SetTransform(D3DTS_VIEW, &matView);
+	if (device) device->SetTransform(D3DTS_VIEW, &matView);
 }
 void DxCamera::SetProjectionMatrix(float width, float height, float posNear, float posFar)
 {
@@ -1070,7 +1084,7 @@ void DxCamera::UpdateDeviceProjectionMatrix()
 	if (graph == NULL)
 		return;
 	IDirect3DDevice9* device = graph->GetDevice();
-	device->SetTransform(D3DTS_PROJECTION, &matProjection_);
+	if (device) device->SetTransform(D3DTS_PROJECTION, &matProjection_);
 }
 D3DXVECTOR2 DxCamera::TransformCoordinateTo2D(D3DXVECTOR3 pos)
 {
@@ -1080,9 +1094,11 @@ D3DXVECTOR2 DxCamera::TransformCoordinateTo2D(D3DXVECTOR3 pos)
 	int height = graphics->GetConfigData().GetScreenHeight();
 
 	D3DXMATRIX matView;
-	device->GetTransform(D3DTS_VIEW, &matView);
+	if (device) device->GetTransform(D3DTS_VIEW, &matView);
+	else matView = GetMatrixLookAtLH();
 	D3DXMATRIX matPers;
-	device->GetTransform(D3DTS_PROJECTION, &matPers);
+	if (device) device->GetTransform(D3DTS_PROJECTION, &matPers);
+	else matPers = matProjection_;
 
 	D3DXMATRIX mat = matView * matPers;
 	D3DXVECTOR4 vect;

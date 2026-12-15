@@ -236,6 +236,8 @@ public:
 	static gstd::value Func_SetShotIntersectionLine(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_GetShotIdInCircleA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_GetShotIdInCircleA2(gstd::script_machine* machine, int argc, gstd::value const* argv);
+	static auto delay_blend(gstd::script_machine*, int, gstd::value const*) -> gstd::value;
+	static auto set_graze_interval(gstd::script_machine*, int, gstd::value const*) -> gstd::value;
 	static gstd::value Func_GetShotCount(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_SetShotAutoDeleteClip(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_GetShotDataInfoA1(gstd::script_machine* machine, int argc, gstd::value const* argv);

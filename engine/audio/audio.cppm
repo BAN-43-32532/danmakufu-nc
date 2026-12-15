@@ -42,7 +42,17 @@ class Decoder {
   std::unique_ptr<Impl> impl_;
 };
 
-enum class AudioOutputMode : std::uint8_t { SilentVirtualClock };
+enum class AudioOutputMode : std::uint8_t { silent_virtual_clock, auto_xaudio2 };
+
+struct OutputStatus {
+  AudioOutputMode mode{AudioOutputMode::silent_virtual_clock};
+  bool            ready{true};
+  std::int32_t    hresult{};
+  std::uint64_t   buffers_submitted{};
+  std::uint64_t   frames_played{};
+  std::uint64_t   voices_created{};
+  std::uint64_t   voices_played{};
+};
 enum class Division : std::uint8_t { bgm, se, voice };
 
 struct PlayParams {
@@ -72,11 +82,12 @@ auto woo_gain(double rate) -> double;
 
 class AudioSystem {
  public:
-  explicit AudioSystem(AudioOutputMode mode = AudioOutputMode::SilentVirtualClock);
+  explicit AudioSystem(AudioOutputMode mode = AudioOutputMode::silent_virtual_clock);
   AudioSystem(AudioSystem&&) noexcept;
   auto operator=(AudioSystem&&) noexcept -> AudioSystem&;
   ~AudioSystem();
 
+  auto output_status() const -> OutputStatus;
   auto output_mode() const -> AudioOutputMode;
   auto create_voice(ByteSource source) -> Result<VoiceHandle>;
   auto destroy_voice(VoiceHandle handle) -> Status;

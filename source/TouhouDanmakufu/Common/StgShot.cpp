@@ -1016,6 +1016,7 @@ StgNormalShotObject::~StgNormalShotObject()
 }
 void StgNormalShotObject::Work()
 {
+	if (frameGrazeInvalid_ > 0 && frameGrazeInvalid_ != INT_MAX) --frameGrazeInvalid_;
 	_Move();
 	if (delay_ == 0) {
 		_AddReservedShotWork();
@@ -1184,13 +1185,10 @@ void StgNormalShotObject::RenderOnShotManager(D3DXMATRIX& matO)
 	int shotBlendType = DirectGraphics::MODE_BLEND_ALPHA;
 	if (delay_ > 0) {
 		//遅延時間
-		int objDelayBlendType = GetSourceBlendType();
-		if (objDelayBlendType == DirectGraphics::MODE_BLEND_NONE) {
-			shotBlendType = shotData->GetDelayRenderType();
-			renderer = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
-		} else {
-			renderer = shotData->GetRendererFromGraphicsBlendType(objDelayBlendType);
-		}
+		shotBlendType = stageController_->GetShotManager()->delay_blend;
+		if (shotBlendType == DirectGraphics::MODE_BLEND_NONE) shotBlendType = GetSourceBlendType();
+		if (shotBlendType == DirectGraphics::MODE_BLEND_NONE) shotBlendType = shotData->GetDelayRenderType();
+		renderer = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
 	} else {
 		int objBlendType = GetBlendType();
 		if (objBlendType == DirectGraphics::MODE_BLEND_NONE) {
@@ -1298,7 +1296,7 @@ void StgNormalShotObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 	switch (otherType) {
 	case StgIntersectionTarget::TYPE_PLAYER: {
 		//自機
-		frameGrazeInvalid_ = INT_MAX;
+		if (IsValidGraze()) frameGrazeInvalid_ = graze_interval;
 		break;
 	}
 	case StgIntersectionTarget::TYPE_PLAYER_SHOT: {

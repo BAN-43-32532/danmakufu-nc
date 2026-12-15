@@ -353,7 +353,8 @@ bool TextureManager::_CreateFromFile(std::wstring path)
 
 		ref_count_ptr<TextureData> data(new TextureData());
 
-		HRESULT hr = D3DXCreateTextureFromFileInMemoryEx(DirectGraphics::GetBase()->GetDevice(),
+		auto* device = DirectGraphics::GetBase()->GetDevice();
+		HRESULT hr = device ? D3DXCreateTextureFromFileInMemoryEx(device,
 			buf.GetPointer(), size,
 			D3DX_DEFAULT, D3DX_DEFAULT,
 			//info.Width, info.Height,
@@ -366,7 +367,7 @@ bool TextureManager::_CreateFromFile(std::wstring path)
 			colorKey,
 			NULL,
 			NULL,
-			&data->pTexture_);
+			&data->pTexture_) : D3DXGetImageInfoFromFileInMemory(buf.GetPointer(), size, &data->infoImage_);
 		if (FAILED(hr)) {
 			throw gstd::wexception(L"D3DXCreateTextureFromFileInMemoryEx失敗");
 		}
@@ -374,7 +375,7 @@ bool TextureManager::_CreateFromFile(std::wstring path)
 		mapTextureData_[path] = data;
 		data->manager_ = this;
 		data->name_ = path;
-		D3DXGetImageInfoFromFileInMemory(buf.GetPointer(), size, &data->infoImage_);
+		if (device) D3DXGetImageInfoFromFileInMemory(buf.GetPointer(), size, &data->infoImage_);
 
 		Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを読み込みました[%s]", path.c_str()));
 	} catch (gstd::wexception& e) {
@@ -405,27 +406,29 @@ bool TextureManager::_CreateRenderTarget(std::wstring name)
 			height *= 2;
 		}
 
-		HRESULT hr;
-		hr = graphics->GetDevice()->CreateDepthStencilSurface(width, height, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, FALSE, &data->lpRenderZ_, NULL);
-		if (FAILED(hr))
-			throw false;
-		D3DFORMAT fmt = D3DFMT_A8R8G8B8;
-		hr = graphics->GetDevice()->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, &data->pTexture_, NULL);
-		if (FAILED(hr)) {
-			//テクスチャを正方形にする
-			if (width > height)
-				height = width;
-			else if (height > width)
-				width = height;
+		if (graphics->GetDevice()) {
+			HRESULT hr;
 			hr = graphics->GetDevice()->CreateDepthStencilSurface(width, height, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, FALSE, &data->lpRenderZ_, NULL);
 			if (FAILED(hr))
 				throw false;
 			D3DFORMAT fmt = D3DFMT_A8R8G8B8;
 			hr = graphics->GetDevice()->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, &data->pTexture_, NULL);
-			if (FAILED(hr))
-				throw false;
+			if (FAILED(hr)) {
+				//テクスチャを正方形にする
+				if (width > height)
+					height = width;
+				else if (height > width)
+					width = height;
+				hr = graphics->GetDevice()->CreateDepthStencilSurface(width, height, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, FALSE, &data->lpRenderZ_, NULL);
+				if (FAILED(hr))
+					throw false;
+				D3DFORMAT fmt = D3DFMT_A8R8G8B8;
+				hr = graphics->GetDevice()->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, &data->pTexture_, NULL);
+				if (FAILED(hr))
+					throw false;
+			}
+			data->pTexture_->GetSurfaceLevel(0, &data->lpRenderSurface_);
 		}
-		data->pTexture_->GetSurfaceLevel(0, &data->lpRenderSurface_);
 
 		mapTextureData_[name] = data;
 		data->manager_ = this;
@@ -579,7 +582,8 @@ void TextureManager::CallFromLoadThread(ref_count_ptr<FileManager::LoadThreadEve
 
 			D3DFORMAT pixelFormat = D3DFMT_A8R8G8B8;
 
-			HRESULT hr = D3DXCreateTextureFromFileInMemoryEx(DirectGraphics::GetBase()->GetDevice(),
+			auto* device = DirectGraphics::GetBase()->GetDevice();
+			HRESULT hr = device ? D3DXCreateTextureFromFileInMemoryEx(device,
 				buf.GetPointer(), size,
 				D3DX_DEFAULT, D3DX_DEFAULT,
 				0,
@@ -591,12 +595,12 @@ void TextureManager::CallFromLoadThread(ref_count_ptr<FileManager::LoadThreadEve
 				colorKey,
 				NULL,
 				NULL,
-				&data->pTexture_);
+				&data->pTexture_) : D3DXGetImageInfoFromFileInMemory(buf.GetPointer(), size, &data->infoImage_);
 			if (FAILED(hr)) {
 				throw gstd::wexception(L"D3DXCreateTextureFromFileInMemoryEx失敗");
 			}
 
-			D3DXGetImageInfoFromFileInMemory(buf.GetPointer(), size, &data->infoImage_);
+			if (device) D3DXGetImageInfoFromFileInMemory(buf.GetPointer(), size, &data->infoImage_);
 
 			Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを読み込みました(LT)[%s]", path.c_str()));
 		} catch (gstd::wexception& e) {

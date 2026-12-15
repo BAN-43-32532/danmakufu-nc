@@ -52,6 +52,7 @@ void SystemController::ClearTaskWithoutSystem()
 }
 void SystemController::ShowErrorDialog(std::wstring msg)
 {
+	if (EApplication::GetInstance()->headless) throw gstd::wexception(msg.c_str());
 	HWND hParent = EDirectGraphics::GetInstance()->GetAttachedWindowHandle();
 	ErrorDialog dialog(hParent);
 	dialog.ShowModal(msg);
@@ -307,6 +308,7 @@ void TransitionManager::_AddTask(ref_count_ptr<TransitionEffect> effect)
 }
 void TransitionManager::DoFadeOut()
 {
+	if (EApplication::GetInstance()->headless) return;
 	TextureManager* textureManager = ETextureManager::GetInstance();
 	ref_count_ptr<Texture> texture = textureManager->GetTexture(TextureManager::TARGET_TRANSITION);
 	_CreateCurrentSceneTexture();

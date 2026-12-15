@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -8,6 +9,7 @@
 #include <fstream>
 #include <source_location>
 #include <span>
+#include <thread>
 #include <utility>
 #include <vector>
 import dnh.engine.core;
@@ -126,15 +128,24 @@ auto clock_test(Bytes const& bytes) -> void {
     check(v.has_value());
     return *v;
   };
-  check(a.output_mode() == AudioOutputMode::SilentVirtualClock);
+  check(a.output_mode() == AudioOutputMode::silent_virtual_clock);
   auto const h = create();
   check(!a.is_playing(h) && a.sample_rate(h) == 8000 && a.volume(h) == 100);
   check(a.play(h, {.start_time = 0.125}) && a.advance(0.125) && a.is_playing(h));
   check(a.play(h) && a.voice_snapshot(h)->position == 0.25);
+  check(a.output_status().voices_created == 1 && a.output_status().voices_played == 1);
   check(a.play(h, {.restart = true}) && a.voice_snapshot(h)->position == 0);
   check(a.stop(h) && !a.is_playing(h) && a.seek(h, 0.5) && a.advance(1) && a.voice_snapshot(h)->position == 0.5);
   check(!a.advance(-1) && !a.seek(h, -1) && !a.play(h, {.loop_enable = true, .loop_start = 0.5, .loop_end = 0.25}));
-  check(a.play(h, {0, true, 0.25, 0.75}) && a.advance(100.875) && a.voice_snapshot(h)->position == 0.375);
+  check(
+    a.play(h, {0, true, 0.25, 1.0001})
+    && a.voice_snapshot(h)->position == 0.5
+    && a.voice_snapshot(h)->play.loop_end == 1
+  );
+  check(a.stop(h) && a.play(h, {.start_time = 0.125, .restart = true}) && a.voice_snapshot(h)->position == 0.125);
+  check(
+    a.stop(h) && a.play(h, {0, true, 0.25, 0.75, true}) && a.advance(100.875) && a.voice_snapshot(h)->position == 0.375
+  );
   check(a.seek(h, 0.625) && a.advance(0.125) && a.voice_snapshot(h)->position == 0.25);
   check(a.seek(h, 0.75) && a.voice_snapshot(h)->position == 0.25);
   check(a.set_pan(h, -120) && a.voice_snapshot(h)->pan == -100 && a.set_volume(h, 150) && a.volume(h) == 100);
@@ -158,6 +169,36 @@ auto clock_test(Bytes const& bytes) -> void {
   auto h4 = create(), h5 = create();
   a.clear();
   check(!a.volume(h4) && !a.play(h5) && create() != h4);
+}
+
+auto hardware(Bytes const& bytes) -> void {
+  using namespace std::chrono_literals;
+  AudioSystem a(AudioOutputMode::auto_xaudio2);
+  auto        h = a.create_voice(ByteSource::memory(bytes));
+  check(h && a.set_volume(*h, 1) && a.set_pan(*h, -25) && a.play(*h, {.loop_enable = true}));
+  for (int i = 0; i < 500 && a.voice_snapshot(*h)->position == 0; ++i) std::this_thread::sleep_for(10ms);
+  auto status = a.output_status();
+  std::printf(
+    "output=%s HRESULT=0x%08X submitted=%llu played=%llu\n",
+    status.mode == AudioOutputMode::auto_xaudio2 ? "XAudio2" : "silent_virtual_clock",
+    static_cast<unsigned>(status.hresult),
+    status.buffers_submitted,
+    status.frames_played
+  );
+  check(status.ready && a.voice_snapshot(*h)->position > 0);
+  if (status.mode == AudioOutputMode::auto_xaudio2)
+    check(!status.hresult && status.buffers_submitted >= 3 && status.frames_played > 0);
+  else check(status.hresult < 0);
+  check(a.stop(*h) && !a.is_playing(*h) && a.play(*h) && a.seek(*h, 0.125));
+  std::this_thread::sleep_for(30ms);
+  auto const stream = a.voice_snapshot(*h)->stream;
+  auto const tail   = stream.duration() - 250.25 / stream.sample_rate;
+  check(a.set_auto_delete(*h) && a.seek(*h, tail));
+  for (int i = 0; i < 200 && a.is_playing(*h); ++i) std::this_thread::sleep_for(10ms);
+  check(!a.voice_snapshot(*h));
+  auto const active = a.create_voice(ByteSource::memory(bytes));
+  check(active && a.set_volume(*active, 0) && a.play(*active, {.loop_enable = true}));
+  std::this_thread::sleep_for(30ms);  // Shut down while a voice is still queued.
 }
 }  // namespace
 
@@ -189,7 +230,9 @@ auto main() -> int {
   auto               d        = Decoder::open(ByteSource::memory(extended));
   std::vector<float> out(f.size());
   check(d && d->read(out) == f.size() && out == f);
-  decode(tone("tone.ogg"), Codec::ogg);
+  auto const ogg = tone("tone.ogg");
+  decode(ogg, Codec::ogg);
+  hardware(ogg);
   auto const mp3 = tone("tone.mp3");
   decode(mp3, Codec::mp3);
   decode(tone("packed.wav"), Codec::mp3);
