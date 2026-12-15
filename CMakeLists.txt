@@ -40,6 +40,25 @@ add_library(vorbis STATIC ${vorbis_sources})
 target_include_directories(vorbis PUBLIC third_party/vorbis/include PRIVATE third_party/vorbis/lib)
 target_link_libraries(vorbis PUBLIC ogg)
 
+add_library(dr_mp3 STATIC third_party/dr_mp3/dr_mp3.c)
+target_include_directories(dr_mp3 PUBLIC third_party/dr_mp3)
+target_compile_definitions(dr_mp3 PUBLIC DR_MP3_NO_STDIO PRIVATE DR_MP3_IMPLEMENTATION DR_MP3_FLOAT_OUTPUT)
+
+add_library(dnh_engine STATIC)
+target_sources(dnh_engine
+    PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
+        engine/core/type.cppm engine/audio/audio.cppm engine/core/context.cppm
+    PRIVATE engine/audio/decoder.cpp engine/audio/system.cpp)
+target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
+target_link_libraries(dnh_engine PRIVATE vorbis dr_mp3)
+dnh_apply_engine_checks(dnh_engine)
+
+enable_testing()
+add_executable(dnh_audio_test tests/audio.cpp)
+target_link_libraries(dnh_audio_test PRIVATE dnh_engine -Wl,--undefined=pthread_once -l:libwinpthread.a)
+target_link_options(dnh_audio_test PRIVATE -static-libgcc -static-libstdc++)
+add_test(NAME audio COMMAND dnh_audio_test)
+
 set(executor source/TouhouDanmakufu/DnhExecutor)
 file(GLOB woo_sources CONFIGURE_DEPENDS
     source/GcLib/gstd/*.cpp source/GcLib/directx/*.cpp

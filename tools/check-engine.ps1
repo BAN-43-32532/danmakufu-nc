@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
-$engine = Join-Path (Split-Path $PSScriptRoot) 'engine'
+$root = Split-Path $PSScriptRoot
+$engine = Join-Path $root 'engine'
 $files = @(
     if (Test-Path -LiteralPath $engine -PathType Container) {
         Get-ChildItem -LiteralPath $engine -File -Recurse | Where-Object {
@@ -18,25 +19,56 @@ $triple = 'x86_64-w64-mingw32'
 $sysroot = "$winlibs/$triple"
 $cpp = "$winlibs/include/c++/16.2.0"
 $gcc = "$winlibs/lib/gcc/$triple/16.2.0"
+$gnu = @('--target=x86_64-w64-windows-gnu', "--sysroot=$sysroot")
+$clean = @('-E', 'env', '--unset=CPATH', '--unset=CPLUS_INCLUDE_PATH', '--unset=C_INCLUDE_PATH', '--unset=INCLUDE')
 $flags = @(
-    '--target=x86_64-w64-windows-gnu', "--sysroot=$sysroot"
-    '-nostdlibinc', "-I$engine", '-D_UCRT'
+    '-nostdlibinc', "-I$engine", '-D_UCRT', '-DDR_MP3_NO_STDIO', '-DOV_EXCLUDE_STATIC_CALLBACKS'
+    "-isystem$root/third_party/ogg/include", "-isystem$root/third_party/vorbis/include", "-isystem$root/third_party/dr_mp3"
     "-isystem$sysroot/include", "-isystem$winlibs/include"
     "-idirafter$gcc/include", "-idirafter$gcc/include-fixed"
+)
+$cxx = @(
+    '-std=c++26', '-nostdinc++', '-Wno-pragma-once-outside-header'
+    "-isystem$cpp", "-isystem$cpp/$triple", "-isystem$cpp/backward"
 )
 
 foreach ($file in $files) {
     & "$llvm\clang-format.exe" --dry-run --Werror $file.FullName
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
 
-    # Use an explicit command line, independent of any ambient compilation database.
-    $lang = @(
-        '-x', 'c++', '-std=c++26', '-Wno-pragma-once-outside-header', '-nostdinc++'
-        "-isystem$cpp", "-isystem$cpp/$triple", "-isystem$cpp/backward"
-    )
-    if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
-    & "$winlibs/bin/cmake.exe" -E env --unset=CPATH --unset=CPLUS_INCLUDE_PATH --unset=C_INCLUDE_PATH --unset=INCLUDE `
-        "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `
-        --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @lang @flags
-    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+# Clang and GCC use different BMI formats. Build a fresh Clang graph in dependency order.
+$bmi = [IO.Directory]::CreateTempSubdirectory('dnh-bmi-').FullName
+try {
+    $modules = @{}
+    foreach ($file in $files) {
+        $text = Get-Content -LiteralPath $file.FullName -Raw
+        if ($text -match '(?m)^export module ([\w.]+);') { $modules.Add($Matches[1], $file) }
+    }
+    $pcm = "-fprebuilt-module-path=$bmi"
+    while ($modules.Count) {
+        $before = $modules.Count
+        foreach ($name in @($modules.Keys)) {
+            $file = $modules[$name]
+            $imports = Select-String -LiteralPath $file.FullName -Pattern '^(?:export )?import ([\w.]+);'
+            if ($imports | Where-Object { $modules.ContainsKey($_.Matches[0].Groups[1].Value) }) { continue }
+            Write-Host "Precompile $name"
+            & "$winlibs/bin/cmake.exe" @clean "$llvm\clang++.exe" @gnu @cxx @flags $pcm -x c++-module --precompile $file.FullName -o "$bmi/$name.pcm"
+            if ($LASTEXITCODE) { throw "BMI failed: $name" }
+            $modules.Remove($name)
+        }
+        if ($before -eq $modules.Count) { throw 'Circular module dependency' }
+    }
+
+    foreach ($file in $files) {
+        Write-Host "Check $($file.Name)"
+        $lang = @('-x', 'c++') + $cxx + $pcm
+        if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
+        & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `
+            --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @gnu @lang @flags
+        if ($LASTEXITCODE) { throw "clang-tidy failed: $($file.Name)" }
+    }
+} finally {
+    Get-ChildItem -LiteralPath $bmi -File | Remove-Item
+    Remove-Item -LiteralPath $bmi
 }
