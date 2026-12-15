@@ -3,6 +3,7 @@
 
 #include "GstdConstant.hpp"
 #include "SmartPointer.hpp"
+#include <memory>
 
 namespace gstd {
 
@@ -23,12 +24,13 @@ public:
 	virtual int GetFps() { return fps_; }
 	virtual void SetTimerEnable(bool b) { bUseTimer_ = b; }
 
-	virtual void Wait() = 0;
+	void BeginFrame();
+	void Wait(bool (*step)() = nullptr);
 	virtual bool IsSkip() { return false; }
 	virtual void SetCriticalFrame() { bCriticalFrame_ = true; }
-	virtual float GetCurrentFps() = 0;
-	virtual float GetCurrentWorkFps() { return GetCurrentFps(); }
-	virtual float GetCurrentRenderFps() { return GetCurrentFps(); }
+	virtual float GetCurrentFps() { return GetCurrentRenderFps(); }
+	float GetCurrentWorkFps();
+	float GetCurrentRenderFps();
 	bool IsFastMode() { return bFastMode_; }
 	void SetFastMode(bool b) { bFastMode_ = b; }
 
@@ -44,80 +46,32 @@ protected:
 
 	std::list<ref_count_weak_ptr<FpsControlObject>> listFpsControlObject_;
 
-	inline int _GetTime();
-	inline void _Sleep(int msec);
+	struct Timing;
+	std::unique_ptr<Timing> timing_;
+	virtual void AdvanceSkip() = 0;
 };
 
-/**********************************************************
-//StaticFpsController
-**********************************************************/
 class StaticFpsController : public FpsController {
 public:
-	StaticFpsController();
-	~StaticFpsController();
-
-	virtual void Wait();
-	virtual bool IsSkip();
-	virtual void SetCriticalFrame()
-	{
-		bCriticalFrame_ = true;
-		timeError_ = 0;
-		countSkip_ = 0;
-	}
-
-	void SetSkipRate(int value);
-	virtual float GetCurrentFps();
-	virtual float GetCurrentWorkFps();
-	virtual float GetCurrentRenderFps();
-
-protected:
-	float fpsCurrent_; //現在のFPS
-	int timePrevious_; //前回Waitしたときの時間
-	int timeError_; //持ち越し時間(誤差)
-	int timeCurrentFpsUpdate_; //1秒を測定するための時間保持
-	int rateSkip_; //描画スキップ数
-	int countSkip_; //描画スキップカウント
-	std::list<int> listFps_; //1秒ごとに現在fpsを計算するためにfpsを保持
+	bool IsSkip() override;
+	void SetCriticalFrame() override { bCriticalFrame_ = true; countSkip_ = 0; }
+	void SetSkipRate(int value) { rateSkip_ = value; countSkip_ = 0; }
 
 private:
-	enum {
-		FAST_MODE_SKIP_RATE = 10,
-	};
+	void AdvanceSkip() override;
+	int rateSkip_{};
+	int countSkip_{};
 };
 
-/**********************************************************
-//AutoSkipFpsController
-**********************************************************/
 class AutoSkipFpsController : public FpsController {
 public:
-	AutoSkipFpsController();
-	~AutoSkipFpsController();
+	bool IsSkip() override { return !bCriticalFrame_ && countSkip_ > 0; }
+	void SetCriticalFrame() override { bCriticalFrame_ = true; countSkip_ = 0; }
+	float GetCurrentFps() override { return GetCurrentWorkFps(); }
 
-	virtual void Wait();
-	virtual bool IsSkip();
-	virtual void SetCriticalFrame()
-	{
-		bCriticalFrame_ = true;
-		timeError_ = 0;
-		countSkip_ = 0;
-	}
-
-	virtual float GetCurrentFps() { return GetCurrentWorkFps(); }
-	float GetCurrentWorkFps() { return fpsCurrentWork_; };
-	float GetCurrentRenderFps() { return fpsCurrentRender_; };
-
-protected:
-	float fpsCurrentWork_; //実際のfps
-	float fpsCurrentRender_; //実際のfps
-	int timePrevious_; //前回Waitしたときの時間
-	int timePreviousWork_;
-	int timePreviousRender_;
-	int timeError_; //持ち越し時間(誤差)
-	int timeCurrentFpsUpdate_; //1秒を測定するための時間保持
-	std::list<int> listFpsWork_;
-	std::list<int> listFpsRender_;
-	double countSkip_; //連続描画スキップ数
-	int countSkipMax_; //最大連続描画スキップ数
+private:
+	void AdvanceSkip() override;
+	int countSkip_{};
 };
 
 /**********************************************************

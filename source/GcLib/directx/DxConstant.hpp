@@ -7,13 +7,11 @@
 #pragma comment(lib, "d3d9.lib")
 #pragma comment(lib, "d3dx9.lib")
 #pragma comment(lib, "dxguid.lib")
-#pragma comment(lib, "dinput8.lib")
 #pragma comment(lib, "d3dxof.lib")
 #pragma comment(lib, "dxerr9.lib")
 
 //define
 #define D3D_OVERLOADS
-#define DIRECTINPUT_VERSION 0x0800
 
 
 #ifdef _DEBUG
@@ -27,7 +25,6 @@
 #include <basetsd.h>
 #include <d3d9.h>
 #include <d3dx9.h>
-#include <dinput.h>
 #include <dxerr9.h>
 
 

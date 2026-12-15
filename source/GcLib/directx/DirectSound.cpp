@@ -15,7 +15,7 @@ struct AudioSession {
 	bool silent;
 	long lastError{};
 	explicit AudioSession(bool headless)
-		: context{audio::AudioSystem(headless ? audio::AudioOutputMode::silent_virtual_clock : audio::AudioOutputMode::auto_xaudio2)},
+		: context{audio::AudioSystem(headless ? audio::audio_output_mode::silent_virtual_clock : audio::audio_output_mode::auto_xaudio2)},
 		  silent(headless) {}
 };
 
@@ -93,7 +93,7 @@ void DirectSoundManager::Update()
 	if (status.hresult != session_->lastError) {
 		session_->lastError = status.hresult;
 		Logger::WriteTop(StringUtility::Format(L"XAudio2 HRESULT=0x%08X, silent=%d", status.hresult,
-			status.mode == audio::AudioOutputMode::silent_virtual_clock));
+			status.mode == audio::audio_output_mode::silent_virtual_clock));
 	}
 	// Destroy voices after releasing the manager lock.
 	std::list<ref_count_ptr<SoundPlayer>> retired;
@@ -161,7 +161,7 @@ ref_count_ptr<SoundDivision> DirectSoundManager::GetSoundDivision(int index)
 void SoundDivision::SetVolumeRate(double rate)
 {
 	if (auto owner = session_.lock())
-		if (owner->context.audio.set_division_volume(static_cast<audio::Division>(index_), rate))
+		if (owner->context.audio.set_division_volume(static_cast<audio::division>(index_), rate))
 			rateVolume_ = std::clamp(rate, 0.0, 100.0);
 }
 ref_count_ptr<SoundInfo> DirectSoundManager::GetSoundInfo(std::wstring path)
@@ -251,7 +251,7 @@ bool SoundPlayer::SetPanRate(double rate)
 }
 void SoundPlayer::SetSoundDivision(int index)
 {
-	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->context.audio.set_division(voice_->handle, static_cast<audio::Division>(index));
+	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->context.audio.set_division(voice_->handle, static_cast<audio::division>(index));
 }
 void SoundPlayer::SetFade(double rate)
 {

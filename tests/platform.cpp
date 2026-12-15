@@ -1,0 +1,188 @@
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <expected>
+#include <SDL3/SDL_gamepad.h>
+#include <source_location>
+#include <string_view>
+import dnh.engine.platform;
+
+namespace {
+using namespace engine::platform;
+
+auto check(bool condition, std::source_location where = std::source_location::current()) -> void {
+  if (condition) return;
+  std::fprintf(stderr, "platform check failed at %s:%u\n", where.file_name(), where.line());
+  std::exit(1);
+}
+
+auto timing() -> void {
+  FrameClock                  clock;
+  std::array<std::int64_t, 9> errors{};
+  for (auto& error: errors) {
+    auto const deadline = clock.now_ns() + 4'000'000;
+    clock.sleep_until(deadline);
+    error = clock.now_ns() - deadline;
+    check(error >= 0);
+  }
+  std::ranges::sort(errors);
+  std::printf("sleep median=%lld ns max=%lld ns\n", errors[4], errors.back());
+  check(errors[4] < 1'000'000);
+  FramePacer cadence;
+  cadence.begin_frame();
+  auto const first = cadence.end_frame();
+  cadence.run_slack_maintenance(first, 500'000, [] { return false; });
+  cadence.begin_frame();
+  auto const previous_delay = cadence.dynamic_delay_ns();
+  auto const second         = cadence.end_frame();
+  check(second - first == cadence.period_ns() + cadence.dynamic_delay_ns() - previous_delay);
+  FramePacer pacer;
+  check(pacer.period_ns() == 16'666'667);
+  check(!pacer.configure({.tick_hz = 0}));
+  check(pacer.configure({.fast_mode = true}) && pacer.period_ns() == 833'333);
+  check(pacer.configure({.pseudo_slow = 0.5}) && pacer.period_ns() == 33'333'333);
+  check(pacer.configure({.tick_hz = 100}) && pacer.period_ns() == 10'000'000);
+  for (int i = 0; i < 118; ++i) pacer.record_work(2'000'000);
+  pacer.record_work(4'000'000);
+  pacer.record_work(15'000'000);
+  check(pacer.work_p99_ns() == 4'000'000 && pacer.dynamic_delay_ns() == 5'500'000);
+  for (int i = 0; i < 119; ++i) pacer.record_work(1'000'000);
+  check(pacer.work_p99_ns() == 1'000'000);
+  check(pacer.configure({.frame_delay = false}) && pacer.dynamic_delay_ns() == 0);
+  auto const rate = display_rate({.tick_hz = 30});
+  check(rate.hz == 60 && rate.ticks_ratio == 2);
+  auto const     deadline = pacer.now_ns() + 6'000'000;
+  constexpr auto reserve  = 2'000'000;
+  std::int64_t   last{};
+  int            steps{};
+  pacer.run_slack_maintenance(deadline, reserve, [&] {
+    last = pacer.now_ns();
+    ++steps;
+    return true;
+  });
+  check(steps > 0 && last < deadline - reserve && last < deadline && pacer.now_ns() >= deadline);
+  std::printf("maintenance steps=%d remaining=%lld ns\n", steps, deadline - last);
+  pacer.run_slack_maintenance(deadline, 0, [] {
+    check(false);
+    return true;
+  });
+  steps = 0;
+  pacer.run_slack_maintenance(pacer.now_ns() + 4'000'000, reserve, [&] {
+    ++steps;
+    return false;
+  });
+  check(steps == 1);
+  check(pacer.configure({.uncapped = true}).has_value());
+  pacer.begin_frame();
+  auto const end = pacer.end_frame();
+  check(end <= pacer.now_ns() && pacer.dynamic_delay_ns() == 0);
+  pacer.run_slack_maintenance(pacer.now_ns() + 1'000'000, 0, [] {
+    check(false);
+    return true;
+  });
+}
+
+auto input() -> void {
+  static_assert(dik_to_scancode(0x1e) == 4 && dik_to_scancode(0x9d) == 228);
+  static_assert(dik_to_scancode(0xc8) == 82 && dik_to_scancode(0x48) == 96);
+  static_assert(scancode_to_dik(88) == 0x9c && scancode_to_dik(69) == 0x58);
+  unsigned mapped{};
+  for (unsigned i = 0; i < 256; ++i) {
+    auto const scan = dik_to_scancode(static_cast<std::uint8_t>(i));
+    if (!scan) continue;
+    check(scancode_to_dik(scan) == i);
+    ++mapped;
+  }
+  check(mapped >= 140 && scancode_to_dik(512) == 0);
+  InputState state;
+  GamepadHub hub;
+  hub.poll(state);
+  check(hub.count() == 0 && state.key(4) == key_state::free);
+  state.on_key_down(4);
+  state.on_key_up(4);
+  state.on_mouse_button(4, true);
+  state.on_mouse_button(4, false);
+  state.on_mouse_motion({1, 2});
+  state.on_mouse_motion({2, -3});
+  state.on_mouse_motion({.wheel = 120});
+  state.on_mouse_motion({.wheel = 120, .horizontal = -120});
+  state.on_pad_button(3, 35, true);
+  state.on_pad_button(3, 35, false);
+  state.on_pad_button(0, 2, true);
+  state.inject_virtual(6, true);
+  state.commit_frame();
+  check(state.key(4) == key_state::push && state.held_frames(4) == 1);
+  check(state.mouse_button(4) == key_state::push && state.pad_button(3, 35) == key_state::push);
+  check(state.mouse_motion().x == 3 && state.mouse_motion().y == -1);
+  check(state.mouse_motion().wheel == 240 && state.mouse_motion().horizontal == -120);
+  check(state.virtual_key(6) == key_state::push && state.pad_button(0, 2) == key_state::push);
+  state.on_key_down(511);
+  state.commit_frame();
+  check(state.key(4) == key_state::pull && state.released_frames(4) == 1 && state.held_frames(4) == 0);
+  check(state.mouse_button(4) == key_state::pull && state.pad_button(3, 35) == key_state::pull);
+  check(state.mouse_motion().x == 0 && state.mouse_motion().wheel == 0);
+  check(state.virtual_key(6) == key_state::hold && state.pad_button(0, 2) == key_state::hold);
+  state.commit_frame();
+  check(state.key(4) == key_state::free && state.released_frames(4) == 2);
+  check(state.key(511) == key_state::hold && state.held_frames(511) == 2);
+  state.reset_keyboard();
+  check(state.key(511) == key_state::free);
+  state.commit_frame();
+  check(state.key(511) == key_state::push);
+  state.on_key_down(5);
+  state.reset_live_state();
+  state.commit_frame();
+  check(state.key(5) == key_state::free && state.key(511) == key_state::pull);
+  check(state.virtual_key(6) == key_state::pull && state.pad_button(0, 2) == key_state::pull);
+  check(state.pad_button(4, 0) == key_state::free && state.key(512) == key_state::free);
+  std::printf("DIK round trips=%u, sub-frame taps and focus reset passed\n", mapped);
+}
+
+// Run explicitly on an isolated desktop. The default test never opens an input device.
+auto gamepad() -> void {
+  GamepadHub hub;
+  check(hub.initialize().has_value());
+  SDL_VirtualJoystickDesc desc{};
+  SDL_INIT_INTERFACE(&desc);
+  desc.type     = SDL_JOYSTICK_TYPE_GAMEPAD;
+  desc.name     = "dnh virtual pad";
+  desc.naxes    = SDL_GAMEPAD_AXIS_COUNT;
+  desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+  auto const id = SDL_AttachVirtualJoystick(&desc);
+  check(id != 0);
+  InputState state;
+  auto const sample = [&] {
+    hub.poll(state);
+    state.commit_frame();
+  };
+  sample();
+  std::size_t slot{};
+  while (slot < hub.count() && hub.name(slot) != desc.name) ++slot;
+  check(slot < hub.count());
+  auto* pad = SDL_GetJoystickFromID(id);
+  check(pad && SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_SOUTH, true));
+  check(SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFTX, -25000));
+  sample();
+  check(state.pad_button(slot, 0) == key_state::push && state.pad_button(slot, 4) == key_state::push);
+  check(SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN, true));
+  SDL_UpdateJoysticks();
+  check(SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN, false));
+  sample();
+  check(state.pad_button(slot, 3) == key_state::push && state.pad_button(slot, 4) == key_state::hold);
+  check(SDL_DetachVirtualJoystick(id));
+  sample();
+  check(state.pad_button(slot, 4) == key_state::pull && hub.name(slot).empty());
+  std::puts("SDL virtual gamepad hotplug, stick, D-pad tap and disconnect passed");
+}
+}  // namespace
+
+auto main(int argc, char** argv) -> int {
+  if (argc == 2 && std::string_view{argv[1]} == "--gamepad") {
+    gamepad();
+    return 0;
+  }
+  timing();
+  input();
+}

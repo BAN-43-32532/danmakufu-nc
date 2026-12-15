@@ -49,7 +49,8 @@ public:
 	int GetFps() { return controller_->GetFps(); }
 	void SetTimerEnable(bool b) { controller_->SetTimerEnable(b); }
 
-	void Wait() { controller_->Wait(); }
+	void BeginFrame() { controller_->BeginFrame(); }
+	void Wait(bool (*step)() = nullptr) { controller_->Wait(step); }
 	bool IsSkip() { return controller_->IsSkip(); }
 	void SetCriticalFrame() { controller_->SetCriticalFrame(); }
 	float GetCurrentFps() { return controller_->GetCurrentFps(); }

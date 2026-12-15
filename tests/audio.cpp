@@ -70,11 +70,11 @@ auto wave(unsigned format, unsigned bits, Bytes const& data) -> Bytes {
   return bytes;
 }
 
-auto decode(Bytes const& bytes, Codec codec) -> void {
+auto decode(Bytes const& bytes, codec codec) -> void {
   auto d = Decoder::open(ByteSource::memory(bytes));
   check(d && d->info().codec == codec);
   auto const [kind, rate, channels, frames] = d->info();
-  check(frames > 500 && (codec == Codec::wav ? rate == 8000 && channels == 1 : rate == 44100 && channels == 2));
+  check(frames > 500 && (codec == codec::wav ? rate == 8000 && channels == 1 : rate == 44100 && channels == 2));
   std::vector<float> reference(frames * channels), block(127 * channels);
   for (std::size_t n = 0; n < frames;) {
     auto const count = d->read(block);
@@ -128,7 +128,7 @@ auto clock_test(Bytes const& bytes) -> void {
     check(v.has_value());
     return *v;
   };
-  check(a.output_mode() == AudioOutputMode::silent_virtual_clock);
+  check(a.output_mode() == audio_output_mode::silent_virtual_clock);
   auto const h = create();
   check(!a.is_playing(h) && a.sample_rate(h) == 8000 && a.volume(h) == 100);
   check(a.play(h, {.start_time = 0.125}) && a.advance(0.125) && a.is_playing(h));
@@ -149,9 +149,9 @@ auto clock_test(Bytes const& bytes) -> void {
   check(a.seek(h, 0.625) && a.advance(0.125) && a.voice_snapshot(h)->position == 0.25);
   check(a.seek(h, 0.75) && a.voice_snapshot(h)->position == 0.25);
   check(a.set_pan(h, -120) && a.voice_snapshot(h)->pan == -100 && a.set_volume(h, 150) && a.volume(h) == 100);
-  check(a.set_volume(h, 50) && a.set_division(h, Division::bgm) && a.set_division_volume(Division::bgm, 50));
+  check(a.set_volume(h, 50) && a.set_division(h, division::bgm) && a.set_division_volume(division::bgm, 50));
   check(std::abs(a.voice_snapshot(h)->gain - std::pow(0.25, 1.66)) < 1e-10);
-  check(a.set_division(h, Division::voice) && a.voice_snapshot(h)->division_volume == 100);
+  check(a.set_division(h, division::voice) && a.voice_snapshot(h)->division_volume == 100);
   check(a.set_fade(h, 20) && a.fade_rate(h) == 20 && a.advance(0.5) && a.volume(h) == 60);
   check(a.set_volume(h, 20) && a.set_fade_delete(h, 20));
   for (int i = 0; i < 60; ++i) check(a.advance(1.0 / 60).has_value());
@@ -173,20 +173,20 @@ auto clock_test(Bytes const& bytes) -> void {
 
 auto hardware(Bytes const& bytes) -> void {
   using namespace std::chrono_literals;
-  AudioSystem a(AudioOutputMode::auto_xaudio2);
+  AudioSystem a(audio_output_mode::auto_xaudio2);
   auto        h = a.create_voice(ByteSource::memory(bytes));
   check(h && a.set_volume(*h, 1) && a.set_pan(*h, -25) && a.play(*h, {.loop_enable = true}));
   for (int i = 0; i < 500 && a.voice_snapshot(*h)->position == 0; ++i) std::this_thread::sleep_for(10ms);
   auto status = a.output_status();
   std::printf(
     "output=%s HRESULT=0x%08X submitted=%llu played=%llu\n",
-    status.mode == AudioOutputMode::auto_xaudio2 ? "XAudio2" : "silent_virtual_clock",
+    status.mode == audio_output_mode::auto_xaudio2 ? "XAudio2" : "silent_virtual_clock",
     static_cast<unsigned>(status.hresult),
     status.buffers_submitted,
     status.frames_played
   );
   check(status.ready && a.voice_snapshot(*h)->position > 0);
-  if (status.mode == AudioOutputMode::auto_xaudio2)
+  if (status.mode == audio_output_mode::auto_xaudio2)
     check(!status.hresult && status.buffers_submitted >= 3 && status.frames_played > 0);
   else check(status.hresult < 0);
   check(a.stop(*h) && !a.is_playing(*h) && a.play(*h) && a.seek(*h, 0.125));
@@ -221,20 +221,20 @@ auto main() -> int {
     file.pop_back();
     check(!Decoder::open(ByteSource::memory(file)));
   }
-  decode(wav, Codec::wav);
+  decode(wav, codec::wav);
   std::vector<float> f(8000);
   for (std::size_t i = 0; i < f.size(); ++i) f[i] = std::sin(static_cast<float>(i) * 0.001F);
   auto const raw = std::as_bytes(std::span(f));
-  decode(wave(3, 32, {raw.begin(), raw.end()}), Codec::wav);
+  decode(wave(3, 32, {raw.begin(), raw.end()}), codec::wav);
   auto const         extended = wave(0xfffe, 32, {raw.begin(), raw.end()});
   auto               d        = Decoder::open(ByteSource::memory(extended));
   std::vector<float> out(f.size());
   check(d && d->read(out) == f.size() && out == f);
   auto const ogg = tone("tone.ogg");
-  decode(ogg, Codec::ogg);
+  decode(ogg, codec::ogg);
   hardware(ogg);
   auto const mp3 = tone("tone.mp3");
-  decode(mp3, Codec::mp3);
-  decode(tone("packed.wav"), Codec::mp3);
+  decode(mp3, codec::mp3);
+  decode(tone("packed.wav"), codec::mp3);
   std::puts("PASS: clock, short reads, PCM8/16/24/32, float/extensible, Vorbis, VBR MP3, RIFF 85, seek and loop");
 }

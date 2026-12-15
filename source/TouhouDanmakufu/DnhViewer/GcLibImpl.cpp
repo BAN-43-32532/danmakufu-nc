@@ -124,6 +124,7 @@ bool EApplication::_Loop()
 	}
 
 	EDirectInput* input = EDirectInput::GetInstance();
+	fpsController->BeginFrame();
 	input->Update();
 	if (input->GetKeyState(DIK_R) == KEY_PUSH) {
 		//リセット

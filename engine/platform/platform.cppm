@@ -1,0 +1,209 @@
+module;
+#include <array>
+#include <bitset>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <string_view>
+
+export module dnh.engine.platform;
+export import dnh.engine.core.types;
+
+export namespace engine::platform {
+class FrameClock {
+ public:
+  FrameClock();
+  ~FrameClock();
+  FrameClock(FrameClock const&)                    = delete;
+  auto operator=(FrameClock const&) -> FrameClock& = delete;
+  auto now_ns() const -> std::int64_t;
+  auto sleep_until(std::int64_t deadline_ns) const -> void;
+
+ private:
+  std::int64_t frequency_{};
+  void*        timer_{};
+};
+
+struct Pacing {
+  double       tick_hz{60};
+  double       pseudo_slow{1};
+  double       fast_hz{1200};
+  bool         fast_mode{};
+  bool         uncapped{};
+  bool         frame_delay{true};
+  std::int64_t safety_margin_ns{500'000};
+};
+
+class FramePacer {
+ public:
+  auto configure(Pacing config) -> status;
+
+  auto period_ns() const -> std::int64_t { return period_; }
+
+  auto now_ns() const -> std::int64_t { return clock_.now_ns(); }
+
+  auto record_work(std::int64_t work_and_render_ns) -> void;
+
+  auto work_p99_ns() const -> std::int64_t { return p99_; }
+
+  auto dynamic_delay_ns() const -> std::int64_t;
+  auto begin_frame() -> void;
+  auto end_frame() -> std::int64_t;
+
+  auto last_work_ns() const -> std::int64_t { return work_; }
+
+  // Each step must fit the reserve. Leave one extra microsecond for dispatch.
+  template<class step_fn>
+  auto run_slack_maintenance(std::int64_t deadline_ns, std::int64_t reserve_ns, step_fn&& step) const -> void {
+    if (config_.uncapped || deadline_ns <= 0) return;
+    if (reserve_ns >= 0) {
+      while (now_ns() + 1'000 < deadline_ns - reserve_ns) {
+        if (!step()) break;
+      }
+    }
+    clock_.sleep_until(deadline_ns);
+  }
+
+ private:
+  FrameClock                    clock_;
+  Pacing                        config_;
+  std::int64_t                  period_{16'666'667};
+  std::int64_t                  origin_{};
+  std::int64_t                  start_{};
+  std::int64_t                  work_{};
+  std::int64_t                  p99_{};
+  std::array<std::int64_t, 120> samples_{};
+  std::size_t                   cursor_{};
+  std::size_t                   count_{};
+};
+
+struct DisplayRate {
+  double hz;
+  double ticks_ratio;
+};
+
+struct DisplayQuery {
+  double        tick_hz{60};
+  std::uint32_t display_id{};
+};
+
+auto display_rate(DisplayQuery query = {}) -> DisplayRate;
+
+// Legacy set-1 codes to SDL3 USB usages. Zero is unmapped.
+// The reserved SDL range 400+ keeps legacy-only keys distinct.
+inline constexpr std::array<std::uint16_t, 256> scan_table{
+  0,   41,  30,  31,  32,  33,  34,  35,  36,  37,  38,  39,  45,  46,  42,  43,  20,  26,  8,   21,  23,  28,  24,  12,
+  18,  19,  47,  48,  40,  224, 4,   22,  7,   9,   10,  11,  13,  14,  15,  51,  52,  53,  225, 49,  29,  27,  6,   25,
+  5,   17,  16,  54,  55,  56,  229, 85,  226, 44,  57,  58,  59,  60,  61,  62,  63,  64,  65,  66,  67,  83,  71,  95,
+  96,  97,  86,  92,  93,  94,  87,  89,  90,  91,  98,  99,  0,   0,   100, 68,  69,  0,   0,   0,   0,   0,   0,   0,
+  0,   0,   0,   0,   104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 0,   136, 0,   0,   135, 0,   0,   115, 0,
+  0,   138, 0,   139, 0,   137, 140, 0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   103, 0,   0,
+  268, 400, 401, 402, 145, 120, 403, 404, 0,   267, 0,   0,   88,  228, 0,   0,   127, 405, 271, 0,   269, 0,   0,   0,
+  0,   0,   0,   0,   0,   0,   129, 0,   128, 0,   281, 133, 0,   84,  0,   70,  230, 0,   0,   0,   0,   0,   0,   0,
+  0,   0,   0,   0,   0,   72,  0,   74,  82,  75,  0,   80,  0,   79,  0,   77,  81,  78,  73,  76,  0,   0,   0,   0,
+  0,   0,   0,   227, 231, 101, 102, 258, 0,   0,   0,   259, 0,   280, 286, 285, 284, 283, 282, 406, 407, 272, 0,   0
+};
+
+constexpr auto dik_to_scancode(std::uint8_t dik) -> std::uint16_t { return scan_table[dik]; }
+
+constexpr auto scancode_to_dik(std::uint16_t scan) -> std::uint8_t {
+  static constexpr auto inverse = [] {
+    std::array<std::uint8_t, 512> table{};
+    for (std::size_t i = 1; i < scan_table.size(); ++i) {
+      if (scan_table[i]) table[scan_table[i]] = static_cast<std::uint8_t>(i);
+    }
+    return table;
+  }();
+  return scan < inverse.size() ? inverse[scan] : 0;
+}
+
+enum class key_state : std::uint8_t { free, push, pull, hold };
+
+struct MouseMotion {
+  std::int64_t x{}, y{}, wheel{}, horizontal{};
+};
+
+class InputState {
+ public:
+  auto on_key_down(std::size_t scan) -> void;
+  auto on_key_up(std::size_t scan) -> void;
+  auto on_mouse_button(std::size_t button, bool down) -> void;
+  auto on_mouse_motion(MouseMotion delta) -> void;
+  auto on_pad_button(std::size_t slot, std::size_t button, bool down) -> void;
+  auto inject_virtual(std::size_t id, bool down) -> void;
+  auto commit_frame() -> void;
+  auto reset_live_state() -> void;
+  auto reset_keyboard() -> void;
+  auto reset_mouse() -> void;
+  auto reset_pads() -> void;
+  auto key(std::size_t scan) const -> key_state;
+  auto held_frames(std::size_t scan) const -> std::uint32_t;
+  auto released_frames(std::size_t scan) const -> std::uint32_t;
+  auto mouse_button(std::size_t button) const -> key_state;
+
+  auto mouse_motion() const -> MouseMotion { return motion_; }
+
+  auto pad_button(std::size_t slot, std::size_t button) const -> key_state;
+  auto virtual_key(std::size_t id) const -> key_state;
+
+ private:
+  template<std::size_t capacity>
+  struct Buttons {
+    std::bitset<capacity> previous, current, live, tapped;
+
+    auto set(std::size_t index, bool down) -> void {
+      if (index >= capacity) return;
+      if (down && !current[index]) tapped.set(index);
+      live.set(index, down);
+    }
+
+    auto commit() -> void {
+      previous = current;
+      current  = live | tapped;
+      tapped.reset();
+    }
+
+    // Scene resets clear edges but keep physically held keys until their break event.
+    auto reset_frame() -> void {
+      previous.reset();
+      current.reset();
+      tapped.reset();
+    }
+
+    auto release() -> void {
+      live.reset();
+      tapped.reset();
+    }
+
+    auto get(std::size_t index) const -> key_state {
+      if (index >= capacity) return key_state::free;
+      if (current[index]) return previous[index] ? key_state::hold : key_state::push;
+      return previous[index] ? key_state::pull : key_state::free;
+    }
+  };
+
+  Buttons<512>                   keys_;
+  std::array<std::uint32_t, 512> durations_{};
+  Buttons<5>                     mouse_;
+  MouseMotion                    pending_{}, motion_{};
+  std::array<Buttons<36>, 4>     pads_{};
+  Buttons<256>                   injected_;
+};
+
+class GamepadHub {
+ public:
+  GamepadHub();
+  ~GamepadHub();
+  GamepadHub(GamepadHub const&)                    = delete;
+  auto operator=(GamepadHub const&) -> GamepadHub& = delete;
+  auto initialize() -> status;
+  auto poll(InputState& input) -> void;
+  auto count() const -> std::size_t;
+  auto name(std::size_t slot) const -> std::string_view;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+}  // namespace engine::platform

@@ -17,17 +17,18 @@ struct VoiceHandle {
 
 static_assert(sizeof(VoiceHandle) == 8);
 
-enum class Error : std::uint8_t {
+enum class error : std::uint8_t {
   invalid_argument,
   invalid_handle,
   invalid_stream,
   unsupported_format,
   read_failed,
+  platform_unavailable,
   seek_failed
 };
-template<class T>
-using Result = std::expected<T, Error>;
-using Status = Result<void>;
+template<class value_type>
+using result = std::expected<value_type, error>;
+using status = result<void>;
 
 // Callbacks use absolute byte offsets. A zero read means EOF or failure.
 class ByteSource {

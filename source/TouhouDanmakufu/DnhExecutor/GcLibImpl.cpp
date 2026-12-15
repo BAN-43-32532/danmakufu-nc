@@ -61,7 +61,7 @@ bool EApplication::_Initialize()
 	soundManager->Initialize(hWndMain, headless);
 
 	EDirectInput* input = EDirectInput::CreateInstance();
-	input->Initialize(hWndMain);
+	if (!input->Initialize(hWndMain)) return false;
 
 	ETaskManager* taskManager = ETaskManager::CreateInstance();
 	taskManager->Initialize();
@@ -121,8 +121,10 @@ bool EApplication::_Loop()
 	}
 
 	EDirectInput* input = EDirectInput::GetInstance();
-	if (!headless) input->Update();
-	else {
+	if (!headless) {
+		fpsController->BeginFrame();
+		input->Update();
+	} else {
 		input->ClearKeyState();
 		if (auto it = keys.find(frames); it != keys.end()) input->GetVirtualKey(it->second)->SetKeyState(KEY_PULL);
 		if (auto it = keys.find(frames + 1); it != keys.end()) input->GetVirtualKey(it->second)->SetKeyState(KEY_PUSH);
@@ -194,7 +196,6 @@ bool EApplication::_Loop()
 		fflush(stdout);
 		return false;
 	}
-	fpsController->Wait();
 
 	//ログ関連
 	SYSTEMTIME time;
@@ -226,6 +227,8 @@ bool EApplication::_Loop()
 		if (fpsController->IsFastMode())
 			fpsController->SetFastMode(false);
 	}
+	// Post-Present maintenance slot. No retirement queue until the renderer migration.
+	fpsController->Wait([] { return false; });
 	return true;
 }
 bool EApplication::_Finalize()

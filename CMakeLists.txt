@@ -44,20 +44,39 @@ add_library(dr_mp3 STATIC third_party/dr_mp3/dr_mp3.c)
 target_include_directories(dr_mp3 PUBLIC third_party/dr_mp3)
 target_compile_definitions(dr_mp3 PUBLIC DR_MP3_NO_STDIO PRIVATE DR_MP3_IMPLEMENTATION DR_MP3_FLOAT_OUTPUT)
 
+# Keep Windows video and HID/XInput, without SDL's legacy DirectInput backend.
+foreach(feature IN ITEMS STATIC DISABLE_INSTALL VIDEO EVENTS JOYSTICK HAPTIC HIDAPI XINPUT)
+    set(SDL_${feature} ON CACHE BOOL "" FORCE)
+endforeach()
+foreach(feature IN ITEMS SHARED TEST_LIBRARY TESTS EXAMPLES INSTALL AUDIO RENDER GPU CAMERA DIALOG DIRECTX)
+    set(SDL_${feature} OFF CACHE BOOL "" FORCE)
+endforeach()
+add_subdirectory(third_party/sdl3 EXCLUDE_FROM_ALL)
+
 add_library(dnh_engine STATIC)
 target_sources(dnh_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
         engine/core/type.cppm engine/audio/audio.cppm engine/core/context.cppm
-    PRIVATE engine/audio/decoder.cpp engine/audio/system.cpp)
+        engine/platform/platform.cppm
+    PRIVATE engine/audio/decoder.cpp engine/audio/system.cpp
+        engine/platform/clock.cpp engine/platform/input.cpp)
+set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
-target_link_libraries(dnh_engine PRIVATE vorbis dr_mp3 ole32)
+target_link_libraries(dnh_engine PRIVATE vorbis dr_mp3 ole32 SDL3::SDL3-static
+    # Resolve GCC TLS and unwind helpers before the implicit dynamic pthread import.
+    -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnh_apply_engine_checks(dnh_engine)
 
 enable_testing()
-add_executable(dnh_audio_test tests/audio.cpp)
-target_link_libraries(dnh_audio_test PRIVATE dnh_engine -l:libstdc++.a -l:libwinpthread.a)
-target_link_options(dnh_audio_test PRIVATE -static-libgcc -static-libstdc++)
-add_test(NAME audio COMMAND dnh_audio_test)
+foreach(name IN ITEMS audio platform)
+    set(target dnh_${name}_test)
+    add_executable(${target} tests/${name}.cpp)
+    target_link_libraries(${target} PRIVATE dnh_engine)
+    target_link_options(${target} PRIVATE -static-libgcc -static-libstdc++)
+    dnh_apply_engine_checks(${target})
+    add_test(NAME ${name} COMMAND ${target})
+endforeach()
+target_link_libraries(dnh_platform_test PRIVATE SDL3::SDL3-static)
 
 set(executor source/TouhouDanmakufu/DnhExecutor)
 file(GLOB woo_sources CONFIGURE_DEPENDS
@@ -68,10 +87,8 @@ target_include_directories(dnh_woo2 PRIVATE ${executor})
 target_compile_definitions(dnh_woo2 PRIVATE WIN32 _WINDOWS UNICODE _UNICODE)
 target_link_options(dnh_woo2 PRIVATE -municode -static-libgcc -static-libstdc++)
 target_link_libraries(dnh_woo2 PRIVATE
-    zlib dnh_engine d3d9 d3dx9_43 dxguid dinput8 d3dxof dxerr9
-    winmm comctl32 pdh gdi32 shlwapi psapi
-    # Resolve libstdc++ thread and clock symbols before GCC adds its implicit libraries.
-    -l:libstdc++.a -l:libwinpthread.a)
+    zlib dnh_engine d3d9 d3dx9_43 dxguid d3dxof dxerr9
+    winmm comctl32 pdh gdi32 shlwapi psapi)
 
 foreach(game IN ITEMS hsob dlw)
     set(playtest "${PROJECT_SOURCE_DIR}/playtest/${game}")

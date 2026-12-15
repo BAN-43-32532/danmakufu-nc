@@ -57,9 +57,9 @@ struct Input {
     return n;
   }
 
-  template<class T>
-  auto fetch(T& field) -> bool {
-    return read(std::as_writable_bytes(std::span{&field, 1})) == sizeof(T);
+  template<class value_type>
+  auto fetch(value_type& field) -> bool {
+    return read(std::as_writable_bytes(std::span{&field, 1})) == sizeof(value_type);
   }
 };
 
@@ -120,7 +120,7 @@ struct Mp3Decoder {
     ready = drmp3_init(&state, read_bytes, reposition, position, nullptr, &input, nullptr) != 0;
     if (!ready) return {};
     total = drmp3_get_pcm_frame_count(&state);
-    return {Codec::mp3, state.sampleRate, state.channels, total};
+    return {codec::mp3, state.sampleRate, state.channels, total};
   }
 
   auto seek(Input&, std::uint64_t frame) -> bool {
@@ -178,7 +178,7 @@ struct OggDecoder {
       if (!next || next->channels != info->channels || next->rate != info->rate) return {};
     }
     return {
-      Codec::ogg,
+      codec::ogg,
       static_cast<std::uint32_t>(info->rate),
       static_cast<std::uint32_t>(info->channels),
       static_cast<std::uint64_t>(frames)
@@ -210,25 +210,25 @@ struct OggDecoder {
 
 struct Decoder::Impl {
   Input                                            input;
-  std::variant<WavDecoder, OggDecoder, Mp3Decoder> codec{};
+  std::variant<WavDecoder, OggDecoder, Mp3Decoder> backend{};
   StreamInfo                                       info{};
   std::uint64_t                                    cursor{};
 
   // RIFF bounds, padding and extensible subtypes follow dnh-woo/platform/audio_wave.cpp.
-  auto wave() -> Status {
+  auto wave() -> status {
     std::uint32_t size{}, tag{};
     if (!input.fetch(size) || !input.fetch(tag) || tag != 0x45564157 || size < 4 || size > input.length - 8)
-      return std::unexpected(Error::invalid_stream);  // WAVE
+      return std::unexpected(error::invalid_stream);  // WAVE
     input.length      = 8ULL + size;
-    auto&         wav = std::get<WavDecoder>(codec);
+    auto&         wav = std::get<WavDecoder>(backend);
     std::uint64_t payload{}, bytes{};
     while (input.tell() < input.length) {
-      if (!input.fetch(tag) || !input.fetch(size)) return std::unexpected(Error::invalid_stream);
+      if (!input.fetch(tag) || !input.fetch(size)) return std::unexpected(error::invalid_stream);
       auto const start  = input.tell();
       auto const padded = static_cast<std::uint64_t>(size) + (size & 1U);
-      if (padded > input.length - start) return std::unexpected(Error::invalid_stream);
+      if (padded > input.length - start) return std::unexpected(error::invalid_stream);
       if (tag == 0x20746d66) {  // fmt
-        if (size < sizeof(wav) || !input.fetch(wav)) return std::unexpected(Error::invalid_stream);
+        if (size < sizeof(wav) || !input.fetch(wav)) return std::unexpected(error::invalid_stream);
         if (wav.format == 0xfffe) {
           struct Extension {
             std::uint16_t length, valid_bits;
@@ -246,41 +246,41 @@ struct Decoder::Impl {
             || ext.guid_b != 0xaa000080
             || ext.guid_c != 0x719b3800
           )
-            return std::unexpected(Error::invalid_stream);
+            return std::unexpected(error::invalid_stream);
           wav.format = static_cast<std::uint16_t>(ext.subtype);
         }
       } else if (tag == 0x61746164) {  // data
         payload = start;
         bytes   = size;
       }
-      if (!input.seek(start + padded)) return std::unexpected(Error::seek_failed);
+      if (!input.seek(start + padded)) return std::unexpected(error::seek_failed);
     }
-    if (!bytes || !wav.format) return std::unexpected(Error::invalid_stream);
-    if (!input.seek(payload)) return std::unexpected(Error::seek_failed);
+    if (!bytes || !wav.format) return std::unexpected(error::invalid_stream);
+    if (!input.seek(payload)) return std::unexpected(error::seek_failed);
     input.offset = payload;
     input.length = bytes;
     if (wav.format == 0x0055) {
-      info = codec.emplace<Mp3Decoder>().open(input);
+      info = backend.emplace<Mp3Decoder>().open(input);
       return {};
     }
     bool const pcm = wav.format == 1 && (wav.bits == 8 || wav.bits == 16 || wav.bits == 24 || wav.bits == 32);
-    if (!pcm && !(wav.format == 3 && wav.bits == 32)) return std::unexpected(Error::unsupported_format);
+    if (!pcm && !(wav.format == 3 && wav.bits == 32)) return std::unexpected(error::unsupported_format);
     if (!wav.channels || !wav.rate || wav.alignment != wav.channels * (wav.bits / 8) || bytes % wav.alignment)
-      return std::unexpected(Error::invalid_stream);
-    info = {Codec::wav, wav.rate, wav.channels, bytes / wav.alignment};
+      return std::unexpected(error::invalid_stream);
+    info = {codec::wav, wav.rate, wav.channels, bytes / wav.alignment};
     return {};
   }
 
-  auto open() -> Status {
+  auto open() -> status {
     std::uint32_t tag{};
-    if (!input.seek(0) || !input.fetch(tag)) return std::unexpected(Error::invalid_stream);
+    if (!input.seek(0) || !input.fetch(tag)) return std::unexpected(error::invalid_stream);
     if (tag == 0x46464952) return wave();  // RIFF
-    if (!input.seek(0)) return std::unexpected(Error::seek_failed);
+    if (!input.seek(0)) return std::unexpected(error::seek_failed);
     if (tag == 0x5367674f) {  // OggS
       // This vorbisfile ABI has a signed 32-bit tell callback on Windows.
-      if (input.length > LONG_MAX) return std::unexpected(Error::unsupported_format);
-      info = codec.emplace<OggDecoder>().open(input);
-    } else info = codec.emplace<Mp3Decoder>().open(input);
+      if (input.length > LONG_MAX) return std::unexpected(error::unsupported_format);
+      info = backend.emplace<OggDecoder>().open(input);
+    } else info = backend.emplace<Mp3Decoder>().open(input);
     return {};
   }
 };
@@ -291,13 +291,13 @@ Decoder::Decoder(Decoder&&) noexcept                    = default;
 auto Decoder::operator=(Decoder&&) noexcept -> Decoder& = default;
 Decoder::~Decoder()                                     = default;
 
-auto Decoder::open(ByteSource source) -> Result<Decoder> {
+auto Decoder::open(ByteSource source) -> result<Decoder> {
   Decoder    decoder(std::move(source));
   auto const result = decoder.impl_->open();
-  if (decoder.impl_->input.failed) return std::unexpected(Error::read_failed);
+  if (decoder.impl_->input.failed) return std::unexpected(error::read_failed);
   if (!result) return std::unexpected(result.error());
   auto const info = decoder.info();
-  if (!info.frames || !info.sample_rate || !info.channels) return std::unexpected(Error::invalid_stream);
+  if (!info.frames || !info.sample_rate || !info.channels) return std::unexpected(error::invalid_stream);
   return decoder;
 }
 
@@ -305,33 +305,33 @@ auto Decoder::info() const -> StreamInfo { return impl_->info; }
 
 auto Decoder::tell() const -> std::uint64_t { return impl_->cursor; }
 
-auto Decoder::seek(std::uint64_t frame) -> Status {
-  if (frame > info().frames) return std::unexpected(Error::invalid_argument);
+auto Decoder::seek(std::uint64_t frame) -> status {
+  if (frame > info().frames) return std::unexpected(error::invalid_argument);
   if (frame != info().frames && !std::visit([&](auto& decoder) {
     return decoder.seek(impl_->input, frame);
-  }, impl_->codec))
-    return std::unexpected(Error::seek_failed);
-  if (impl_->input.failed) return std::unexpected(Error::read_failed);
+  }, impl_->backend))
+    return std::unexpected(error::seek_failed);
+  if (impl_->input.failed) return std::unexpected(error::read_failed);
   impl_->cursor = frame;
   return {};
 }
 
-auto Decoder::read(std::span<float> samples, Loop loop) -> Result<std::size_t> {
+auto Decoder::read(std::span<float> samples, Loop loop) -> result<std::size_t> {
   auto const channels = info().channels;
   auto const end      = loop.end ? loop.end : info().frames;
   if ((!loop.end && loop.begin) || samples.size() % channels || end > info().frames || (loop.end && loop.begin >= end))
-    return std::unexpected(Error::invalid_argument);
+    return std::unexpected(error::invalid_argument);
   std::size_t done{};
   while (!samples.empty()) {
     if (tell() >= end) {
       if (!loop.end) break;
-      if (!seek(loop.begin)) return std::unexpected(Error::seek_failed);
+      if (!seek(loop.begin)) return std::unexpected(error::seek_failed);
     }
     auto const frames = std::min(samples.size() / channels, end - tell());
     auto const n      = std::visit([&](auto& decoder) {
       return decoder.read(impl_->input, samples.first(frames * channels), frames);
-    }, impl_->codec);
-    if (!n || impl_->input.failed) return std::unexpected(Error::read_failed);
+    }, impl_->backend);
+    if (!n || impl_->input.failed) return std::unexpected(error::read_failed);
     done          += n;
     impl_->cursor += n;
     samples        = samples.subspan(n * channels);

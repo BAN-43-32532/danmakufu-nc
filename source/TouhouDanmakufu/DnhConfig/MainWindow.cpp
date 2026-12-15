@@ -349,8 +349,8 @@ bool KeyPanel::StartUp()
 	int padCount = input->GetPadDeviceCount();
 	for(int iPad = 0; iPad < padCount ; iPad++)
 	{
-		DIDEVICEINSTANCE info = input->GetPadDeviceInformation(iPad);
-		std::wstring strPad = StringUtility::Format(L"%d : %s [%s]", iPad+1, info.tszInstanceName, info.tszProductName);
+		auto name = input->GetPadDeviceInformation(iPad);
+		std::wstring strPad = StringUtility::Format(L"%d : %s", iPad+1, name.c_str());
 		comboPadIndex_.AddString(strPad);
 
 		int textCount = StringUtility::CountAsciiSizeCharacter(strPad);

@@ -24,6 +24,7 @@ $clean = @('-E', 'env', '--unset=CPATH', '--unset=CPLUS_INCLUDE_PATH', '--unset=
 $flags = @(
     '-nostdlibinc', "-I$engine", '-D_UCRT', '-DDR_MP3_NO_STDIO', '-DOV_EXCLUDE_STATIC_CALLBACKS'
     "-isystem$root/third_party/ogg/include", "-isystem$root/third_party/vorbis/include", "-isystem$root/third_party/dr_mp3"
+    "-isystem$root/third_party/sdl3/include"
     "-isystem$sysroot/include", "-isystem$winlibs/include"
     "-idirafter$gcc/include", "-idirafter$gcc/include-fixed"
 )
@@ -38,7 +39,7 @@ foreach ($file in $files) {
 }
 
 # Clang and GCC use different BMI formats. Build a fresh Clang graph in dependency order.
-$bmi = [IO.Directory]::CreateTempSubdirectory('dnh-bmi-').FullName
+$bmi = [IO.Directory]::CreateDirectory((Join-Path $root ('build/bmi-' + [guid]::NewGuid()))).FullName
 try {
     $modules = @{}
     foreach ($file in $files) {
@@ -63,6 +64,7 @@ try {
     foreach ($file in $files) {
         Write-Host "Check $($file.Name)"
         $lang = @('-x', 'c++') + $cxx + $pcm
+        if ($file.Name -eq 'system.cpp') { $lang += '-DCINTERFACE', '-DCOBJMACROS' }
         if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
         & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `
             --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @gnu @lang @flags
