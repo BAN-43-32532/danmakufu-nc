@@ -331,7 +331,8 @@ auto Decoder::read(std::span<float> samples, Loop loop) -> result<std::size_t> {
     auto const n      = std::visit([&](auto& decoder) {
       return decoder.read(impl_->input, samples.first(frames * channels), frames);
     }, impl_->backend);
-    if (!n || impl_->input.failed) return std::unexpected(error::read_failed);
+    if (impl_->input.failed) return std::unexpected(error::read_failed);
+    if (!n) break;
     done          += n;
     impl_->cursor += n;
     samples        = samples.subspan(n * channels);

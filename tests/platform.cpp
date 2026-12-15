@@ -54,6 +54,10 @@ auto timing() -> void {
   for (int i = 0; i < 119; ++i) pacer.record_work(1'000'000);
   check(pacer.work_p99_ns() == 1'000'000);
   check(pacer.configure({.frame_delay = false}) && pacer.dynamic_delay_ns() == 0);
+  check(pacer.work_p99_ns() == 0);
+  check(pacer.configure({.fast_mode = true}).has_value());
+  pacer.record_work(30'000);
+  check(pacer.configure({}) && pacer.work_p99_ns() == 0 && pacer.dynamic_delay_ns() == 0);
   auto const rate = display_rate({.tick_hz = 30});
   check(rate.hz == 60 && rate.ticks_ratio == 2);
   auto const     deadline = pacer.now_ns() + 6'000'000;

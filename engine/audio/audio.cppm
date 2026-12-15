@@ -16,7 +16,7 @@ struct StreamInfo {
   std::uint32_t channels{};
   std::uint64_t frames{};
 
-  auto duration() const -> double { return static_cast<double>(frames) / sample_rate; }
+  auto duration() const -> double { return sample_rate ? static_cast<double>(frames) / sample_rate : 0.0; }
 };
 
 struct Loop {

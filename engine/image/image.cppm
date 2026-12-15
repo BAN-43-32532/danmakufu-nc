@@ -1,0 +1,26 @@
+module;
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+export module dnh.engine.image;
+import dnh.engine.core.types;
+
+export namespace engine::image {
+enum class image_format : std::uint8_t { png, bmp, tga };
+
+struct ImageInfo {
+  image_format  format{};
+  std::uint32_t width{}, height{};
+  std::uint8_t  channels{};
+};
+
+struct Image {
+  std::uint32_t             width{}, height{};
+  std::vector<std::uint8_t> rgba;
+};
+
+auto probe(std::span<std::byte const> bytes) -> result<ImageInfo>;
+auto decode(std::span<std::byte const> bytes) -> result<Image>;
+auto dilate_alpha_edges(Image& image) -> void;
+}  // namespace engine::image

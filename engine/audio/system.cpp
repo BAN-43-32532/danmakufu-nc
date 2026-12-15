@@ -149,7 +149,7 @@ struct Channel {
     if (s.play.loop_enable) loop = {frame(s.play.loop_start), frame(s.play.loop_end)};
     if (!job.decoder->seek(frame(s.position))) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     revision = job.revision;
-    for (auto& block: buffers) block.resize((static_cast<std::size_t>(rate) / 50) * channels);
+    for (auto& block: buffers) block.resize(std::max<std::size_t>(1, static_cast<std::size_t>(rate) / 50) * channels);
     return S_OK;
   }
 
@@ -175,7 +175,7 @@ struct Channel {
       auto& block = buffers[next];
       auto  count = job.decoder->read(block, loop);
       if (!count) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-      eof = !loop.end && job.decoder->tell() == s.stream.frames;
+      eof = *count < block.size() / channels || (!loop.end && job.decoder->tell() == s.stream.frames);
       if (!*count) break;
       XAUDIO2_BUFFER packet{};
       packet.pAudioData = reinterpret_cast<const BYTE*>(block.data());

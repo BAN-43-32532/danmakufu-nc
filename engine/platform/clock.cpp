@@ -17,6 +17,7 @@ FrameClock::FrameClock() {
   frequency_ = frequency.QuadPart;
   timer_ =
     CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE);
+  high_resolution_ = timer_ != nullptr;
   if (!timer_) timer_ = CreateWaitableTimerW(nullptr, false, nullptr);
 }
 
@@ -33,14 +34,15 @@ auto FrameClock::now_ns() const -> std::int64_t {
 
 auto FrameClock::sleep_until(std::int64_t deadline_ns) const -> void {
   if (deadline_ns <= 0) return;
-  auto const bulk = deadline_ns - now_ns() - 400'000;
+  auto const remaining = deadline_ns - now_ns();
+  auto const bulk      = remaining - (high_resolution_ ? 700'000 : 16'000'000);
   if (bulk >= 100) {
     LARGE_INTEGER due{};
     due.QuadPart = -(bulk / 100);
     if (timer_ && SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, false)) {
       WaitForSingleObject(timer_, INFINITE);
-    } else if (bulk >= 1'000'000) {
-      Sleep(static_cast<DWORD>(bulk / 1'000'000));
+    } else if (remaining > 16'000'000) {
+      Sleep(static_cast<DWORD>((remaining - 16'000'000) / 1'000'000));
     }
   }
   while (now_ns() < deadline_ns) _mm_pause();
@@ -54,8 +56,17 @@ auto FramePacer::configure(Pacing config) -> status {
   )
     return std::unexpected(error::invalid_argument);
   auto const period = std::llround(1e9 / hz);
-  if (period != period_ || config.uncapped != config_.uncapped || config.frame_delay != config_.frame_delay)
+  if (
+    period != period_
+    || config.uncapped != config_.uncapped
+    || config.frame_delay != config_.frame_delay
+    || config.fast_mode != config_.fast_mode
+  ) {
     origin_ = 0;
+    samples_.fill(0);
+    count_ = cursor_ = 0;
+    p99_             = 0;
+  }
   period_ = period;
   config_ = config;
   return {};

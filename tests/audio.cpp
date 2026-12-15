@@ -17,7 +17,7 @@ import dnh.engine.core;
 namespace {
 using namespace engine;
 using namespace engine::audio;
-using Bytes = std::vector<std::byte>;
+using byte_buffer = std::vector<std::byte>;
 
 auto check(bool condition, std::source_location loc = std::source_location::current()) -> void {
   if (!condition) {
@@ -26,18 +26,18 @@ auto check(bool condition, std::source_location loc = std::source_location::curr
   }
 }
 
-auto tone(char const* name) -> Bytes {
+auto tone(char const* name) -> byte_buffer {
   std::ifstream in(std::filesystem::path(__FILE__).parent_path() / name, std::ios::binary | std::ios::ate);
   check(in.good());
-  Bytes bytes(static_cast<std::size_t>(in.tellg()));
+  byte_buffer bytes(static_cast<std::size_t>(in.tellg()));
   in.seekg(0).read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
   check(in.good());
   return bytes;
 }
 
-auto wave(unsigned format, unsigned bits, Bytes const& data) -> Bytes {
-  Bytes      bytes;
-  auto const put = [&](unsigned v, unsigned n = 4) {
+auto wave(unsigned format, unsigned bits, byte_buffer const& data) -> byte_buffer {
+  byte_buffer bytes;
+  auto const  put = [&](unsigned v, unsigned n = 4) {
     for (unsigned i = 0; i < n; ++i) bytes.push_back(static_cast<std::byte>(v >> (i * 8)));
   };
   auto const width    = bits / 8;
@@ -70,7 +70,7 @@ auto wave(unsigned format, unsigned bits, Bytes const& data) -> Bytes {
   return bytes;
 }
 
-auto decode(Bytes const& bytes, codec codec) -> void {
+auto decode(byte_buffer const& bytes, codec codec) -> void {
   auto d = Decoder::open(ByteSource::memory(bytes));
   check(d && d->info().codec == codec);
   auto const [kind, rate, channels, frames] = d->info();
@@ -95,7 +95,7 @@ auto decode(Bytes const& bytes, codec codec) -> void {
     check(std::abs(block[i] - reference[loop * channels + (42 * channels + i) % (50 * channels)]) < 1e-5F);
 }
 
-auto short_reads(Bytes const& bytes) -> void {
+auto short_reads(byte_buffer const& bytes) -> void {
   struct Reader {
     ByteSource data;
     int        closed{};
@@ -120,7 +120,7 @@ auto short_reads(Bytes const& bytes) -> void {
   check(reader.closed == 1);
 }
 
-auto clock_test(Bytes const& bytes) -> void {
+auto clock_test(byte_buffer const& bytes) -> void {
   EngineContext context;
   auto&         a      = context.audio;
   auto          create = [&] {
@@ -183,7 +183,7 @@ auto clock_test(Bytes const& bytes) -> void {
   check(!a.volume(h4) && !a.play(h5) && create() != h4);
 }
 
-auto hardware(Bytes const& bytes) -> void {
+auto hardware(byte_buffer const& bytes) -> void {
   using namespace std::chrono_literals;
   AudioSystem a(audio_output_mode::auto_xaudio2);
   auto        h = a.create_voice(ByteSource::memory(bytes));
@@ -225,14 +225,15 @@ auto hardware(Bytes const& bytes) -> void {
 }  // namespace
 
 auto main() -> int {
-  Bytes pcm(16000);
+  check(StreamInfo{}.duration() == 0.0);
+  byte_buffer pcm(16000);
   for (std::size_t i = 1; i < pcm.size(); i += 2) pcm[i] = static_cast<std::byte>(i);
   auto const wav = wave(1, 16, pcm);
   short_reads(wav);
   clock_test(wav);
   for (unsigned bits: {8, 16, 24, 32}) {
-    auto const width = bits / 8;
-    Bytes      data(width * 3);
+    auto const  width = bits / 8;
+    byte_buffer data(width * 3);
     data[width - 1]         = static_cast<std::byte>(bits == 8 ? 0 : 128);
     data[2 * width - 1]     = static_cast<std::byte>(bits == 8 ? 128 : 0);
     data[3 * width - 1]     = static_cast<std::byte>(bits == 8 ? 192 : 64);

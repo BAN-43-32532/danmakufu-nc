@@ -25,6 +25,7 @@ class FrameClock {
  private:
   std::int64_t frequency_{};
   void*        timer_{};
+  bool         high_resolution_{};
 };
 
 struct Pacing {
