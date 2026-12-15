@@ -9,6 +9,7 @@ import dnh.engine.platform;
 namespace {
 struct Session {
 	engine::platform::Window window;
+	engine::platform::WindowMetrics metrics;
 	EApplication* app{};
 };
 
@@ -94,7 +95,8 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult
 	if (window) {
 		SetWindowSubclass(window, log_menu, 1, 0);
 		if (!config->IsMouseVisible()) SDL_HideCursor();
-		auto info = session->window.metrics();
+		session->metrics = session->window.metrics();
+		auto const& info = session->metrics;
 		Logger::WriteTop(StringUtility::Format(
 			L"SDL window=%dx%d pixels=%dx%d logical=%dx%d refresh=%.3f Hz ratio=%.3f",
 			info.width, info.height, info.pixel_width, info.pixel_height,
@@ -133,6 +135,11 @@ SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event)
 	if (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
 		return SDL_APP_SUCCESS;
 	if (app->headless) return SDL_APP_CONTINUE;
+	if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED ||
+		event->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) {
+		// The next renderer can resize from this physical extent without changing Woo's logical canvas.
+		session.window.refresh_metrics(*event, session.metrics);
+	}
 	EDirectInput::GetInstance()->OnEvent(*event);
 	if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SDL_EVENT_WINDOW_FOCUS_GAINED)
 		EFpsController::GetInstance()->ResetPacing();

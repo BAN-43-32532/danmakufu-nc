@@ -1,4 +1,5 @@
 module;
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +13,7 @@ module;
 export module dnh.engine.graphics;
 import dnh.engine.core.types;
 import dnh.engine.math;
+import dnh.engine.shader;
 
 export namespace engine::graphics {
 struct TextureHandle {
@@ -138,6 +140,20 @@ enum class sampler_mode : std::uint8_t { point_clamp, linear_clamp, anisotropic_
 enum class sprite_mode : std::uint8_t { solid, texture, glyph, gradient_glyph };
 enum class cull_mode : std::uint8_t { none, front, back };
 
+struct ShaderHandle {
+  std::uint32_t index{}, generation{};
+  auto          operator==(ShaderHandle const&) const -> bool = default;
+};
+
+static_assert(sizeof(ShaderHandle) == 8);
+
+struct ShaderBinding {
+  ShaderHandle                 shader{};
+  std::uint32_t                technique{}, pass{};
+  std::vector<std::byte>       cbuffer_bytes{};
+  std::array<TextureHandle, 8> textures{};
+};
+
 struct MeshHandle {
   std::uint32_t index{}, generation{};
   auto          operator==(MeshHandle const&) const -> bool = default;
@@ -185,6 +201,7 @@ struct DrawSprites2d {
   sampler_mode                sampler{};
   // Describes the texture data. Vertex tint is always straight.
   alpha_scope                 scope{};
+  ShaderBinding               shader{};
 };
 
 struct TextureDesc {
@@ -261,6 +278,7 @@ struct Draw2d {
   std::vector<Vertex2d> vertices;
   TextureHandle         texture{};
   blend_mode            blend{};
+  ShaderBinding         shader{};
 };
 
 // A default target selects the current back buffer in windowed mode.
@@ -320,6 +338,8 @@ concept render_backend = requires(
   {
     backend.create_mesh(std::span<Vertex3d const>{}, std::span<std::uint32_t const>{})
   } -> std::same_as<result<MeshHandle>>;
+  { backend.create_shader(shader::Program{}) } -> std::same_as<result<ShaderHandle>>;
+  { backend.destroy_shader(ShaderHandle{}) } -> std::same_as<status>;
   { backend.destroy_mesh(MeshHandle{}) } -> std::same_as<status>;
   { backend.create_render_target(RenderTargetDesc{}) } -> std::same_as<result<RenderTargetHandle>>;
   { backend.create_texture(width, height, format, rgba, TextureDesc{}) } -> std::same_as<result<TextureHandle>>;
@@ -374,6 +394,8 @@ class D3d12Backend {
     TextureDesc                desc = {}
   ) -> result<TextureHandle>;
   auto create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices) -> result<MeshHandle>;
+  auto create_shader(shader::Program const& program) -> result<ShaderHandle>;
+  auto destroy_shader(ShaderHandle handle) -> status;
   auto destroy_mesh(MeshHandle mesh) -> status;
   auto create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;
   auto destroy_texture(TextureHandle texture) -> status;
@@ -416,6 +438,10 @@ class Renderer {
   auto create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices) -> result<MeshHandle> {
     return backend_.create_mesh(vertices, indices);
   }
+
+  auto create_shader(shader::Program const& program) -> result<ShaderHandle> { return backend_.create_shader(program); }
+
+  auto destroy_shader(ShaderHandle handle) -> status { return backend_.destroy_shader(handle); }
 
   auto destroy_mesh(MeshHandle mesh) -> status { return backend_.destroy_mesh(mesh); }
 

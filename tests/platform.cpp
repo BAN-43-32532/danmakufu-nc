@@ -10,6 +10,8 @@
 #include <source_location>
 #include <string_view>
 #include <windows.h>
+
+#include "../source/GcLib/Compatibility.hpp"
 import dnh.engine.platform;
 
 namespace {
@@ -22,6 +24,29 @@ auto check(bool condition, std::source_location where = std::source_location::cu
 }
 
 auto timing() -> void {
+  for (int i = 0; i < 4; ++i) {
+    check(woo::next_key(true, i) == std::array{1, 3, 3, 3}[i]);
+    check(woo::next_key(false, i) == std::array{0, 2, 0, 2}[i]);
+  }
+  check(!woo::timed(false, 0) && woo::timed(false, 1) && woo::timed(true, 0) && woo::timed(true, 2));
+  check(!woo::wait_for_sample(1) && woo::wait_for_sample(0) && woo::wait_for_sample(-1));
+  std::puts("Woo key transitions=8/8 static timer and auto catch-up passed");
+  InputState live;
+  int        previous = 0;
+  for (auto expected: {1, 2, 3, 2, 0}) {
+    if (expected == 1 || expected == 3) {
+      live.on_key_down(4);
+      live.on_key_up(4);
+      live.on_mouse_button(0, true);
+      live.on_mouse_button(0, false);
+      live.on_pad_button(0, 4, true);
+      live.on_pad_button(0, 4, false);
+    }
+    live.commit_frame();
+    for (auto state: {live.key(4), live.mouse_button(0), live.pad_button(0, 4)})
+      check(woo::next_key(state == key_state::push || state == key_state::hold, previous) == expected);
+    previous = expected;
+  }
   FrameClock                  clock;
   std::array<std::int64_t, 9> errors{};
   for (auto& error: errors) {

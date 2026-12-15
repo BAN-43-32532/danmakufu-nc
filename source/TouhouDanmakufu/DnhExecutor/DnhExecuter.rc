@@ -69,3 +69,6 @@ IDI_ICON                ICON                    "th_dnh.ico"
 /////////////////////////////////////////////////////////////////////////////
 #endif    // not APSTUDIO_INVOKED
 
+
+LANGUAGE 0, 0
+1 24 "dnh_woo2.manifest"

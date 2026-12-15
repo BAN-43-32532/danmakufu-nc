@@ -3,6 +3,7 @@
 
 #include "StgCommon.hpp"
 #include "StgIntersection.hpp"
+#include "WooMath.hpp"
 
 class StgItemDataList;
 class StgItemObject;
@@ -167,7 +168,7 @@ public:
 	StgItemObject(StgStageController* stageController);
 	virtual void Work();
 	virtual void Render() {} //一括で描画するためオブジェクト管理での描画はしない
-	virtual void RenderOnItemManager(D3DXMATRIX mat);
+	virtual void RenderOnItemManager(engine::math::Mat4 mat);
 	virtual void SetRenderState() {}
 	virtual void Activate() {}
 
@@ -263,7 +264,7 @@ class StgItemObject_User : public StgItemObject {
 public:
 	StgItemObject_User(StgStageController* stageController);
 	virtual void Work();
-	virtual void RenderOnItemManager(D3DXMATRIX mat);
+	virtual void RenderOnItemManager(engine::math::Mat4 mat);
 	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
 
 	void SetImageID(int id);

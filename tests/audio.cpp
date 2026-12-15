@@ -12,6 +12,8 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include "../source/GcLib/Compatibility.hpp"
 import dnh.engine.core;
 
 namespace {
@@ -165,7 +167,10 @@ auto clock_test(byte_buffer const& bytes) -> void {
   check(std::abs(a.voice_snapshot(h)->gain - std::pow(0.25, 1.66)) < 1e-10);
   check(a.set_division(h, division::voice) && a.voice_snapshot(h)->division_volume == 100);
   check(a.set_fade(h, 20) && a.fade_rate(h) == 20 && a.advance(0.5) && a.volume(h) == 60);
-  check(a.set_volume(h, 20) && a.set_fade_delete(h, 20));
+  check(a.set_volume(h, 20) && a.set_fade_delete(h, 20) && a.fade_rate(h) == 20);
+  check(a.advance(0.25) && a.volume(h) == 25);
+  check(a.set_fade_delete(h, 0) && a.advance(0.25) && a.volume(h) == 25 && a.voice_snapshot(h)->fade_delete);
+  check(a.set_volume(h, 20) && a.set_fade_delete(h, -20));
   for (int i = 0; i < 60; ++i) check(a.advance(1.0 / 60).has_value());
   check(!a.voice_snapshot(h));
   auto const h2 = create();
@@ -225,6 +230,17 @@ auto hardware(byte_buffer const& bytes) -> void {
 }  // namespace
 
 auto main() -> int {
+  for (auto format: {codec::wav, codec::ogg, codec::mp3})
+    for (bool small: {true, false}) {
+      PlayParams p{.loop_enable = true, .loop_start = 1, .loop_end = 2};
+      p.retrigger_if_playing = woo::retrigger(small, format == codec::wav);
+      woo::apply_sound_info(p, 3, 4);
+      bool const local = small && format == codec::wav;
+      check(p.retrigger_if_playing == local && p.loop_start == (local ? 1 : 3) && p.loop_end == (local ? 2 : 4));
+    }
+  check(woo::keep_player(true, false, false) && woo::keep_player(true, true, true));
+  check(!woo::keep_player(false, false, true) && !woo::keep_player(true, true, false));
+  std::puts("Woo retrigger, SoundInfo and cached-player lifetime passed");
   check(StreamInfo{}.duration() == 0.0);
   byte_buffer pcm(16000);
   for (std::size_t i = 1; i < pcm.size(); i += 2) pcm[i] = static_cast<std::byte>(i);

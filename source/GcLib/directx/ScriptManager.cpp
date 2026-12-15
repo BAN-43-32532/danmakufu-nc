@@ -344,6 +344,7 @@ gstd::value ManagedScript::RequestEvent(int type, const std::vector<gstd::value>
 
 	//値を退避(Run中に書き換わる可能性があるため)
 	int tEventType = typeEvent_;
+	auto tListValue = listValueEvent_;
 	gstd::value tValue = valueRes_;
 
 	typeEvent_ = type;
@@ -355,6 +356,7 @@ gstd::value ManagedScript::RequestEvent(int type, const std::vector<gstd::value>
 
 	//値を戻す
 	typeEvent_ = tEventType;
+	listValueEvent_ = std::move(tListValue);
 	valueRes_ = tValue;
 
 	return res;

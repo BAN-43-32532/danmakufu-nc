@@ -41,9 +41,9 @@ void StgMoveObject::_AttachReservedPattern(ref_count_ptr<StgMovePattern>::unsync
 	int newMoveType = pattern->GetType();
 	if (newMoveType == StgMovePattern::TYPE_ANGLE) {
 		StgMovePattern_Angle* angPattern = (StgMovePattern_Angle*)pattern.GetPointer();
-		if (angPattern->GetSpeed() == StgMovePattern::NO_CHANGE)
+		if (angPattern->GetSpeed() == static_cast<double>(StgMovePattern::NO_CHANGE))
 			angPattern->SetSpeed(pattern_->GetSpeed());
-		if (angPattern->GetDirectionAngle() == StgMovePattern::NO_CHANGE)
+		if (angPattern->GetDirectionAngle() == static_cast<double>(StgMovePattern::NO_CHANGE))
 			angPattern->SetDirectionAngle(pattern_->GetDirectionAngle());
 	} else if (newMoveType == StgMovePattern::TYPE_XY) {
 		StgMovePattern_XY* xyPattern = (StgMovePattern_XY*)pattern.GetPointer();
@@ -56,9 +56,9 @@ void StgMoveObject::_AttachReservedPattern(ref_count_ptr<StgMovePattern>::unsync
 		double speedX = speed * c;
 		double speedY = speed * s;
 
-		if (xyPattern->GetSpeedX() == StgMovePattern::NO_CHANGE)
+		if (xyPattern->GetSpeedX() == static_cast<double>(StgMovePattern::NO_CHANGE))
 			xyPattern->SetSpeedX(speedX);
-		if (xyPattern->GetSpeedY() == StgMovePattern::NO_CHANGE)
+		if (xyPattern->GetSpeedY() == static_cast<double>(StgMovePattern::NO_CHANGE))
 			xyPattern->SetSpeedY(speedY);
 	}
 

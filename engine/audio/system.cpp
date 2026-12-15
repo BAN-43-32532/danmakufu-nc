@@ -581,8 +581,7 @@ auto AudioSystem::set_fade(VoiceHandle handle, double rate) -> status {
   if (!slot) return std::unexpected(error::invalid_handle);
   if (!std::isfinite(rate)) return std::unexpected(error::invalid_argument);
   slot->reset_fade();
-  slot->state.fade_rate   = rate;
-  slot->state.fade_delete = false;
+  slot->state.fade_rate = rate;
   return {};
 }
 
@@ -590,9 +589,9 @@ auto AudioSystem::set_fade_delete(VoiceHandle handle, double rate) -> status {
   std::lock_guard guard(impl_->mutex);
   auto*           slot = impl_->find(handle);
   if (!slot) return std::unexpected(error::invalid_handle);
-  if (rate == 0 || !std::isfinite(rate)) return std::unexpected(error::invalid_argument);
+  if (!std::isfinite(rate)) return std::unexpected(error::invalid_argument);
   slot->reset_fade();
-  slot->state.fade_rate   = -std::abs(rate);
+  slot->state.fade_rate   = rate;
   slot->state.fade_delete = true;
   return {};
 }

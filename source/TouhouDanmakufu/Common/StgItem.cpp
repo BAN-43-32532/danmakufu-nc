@@ -121,7 +121,7 @@ void StgItemManager::Render(int targetPriority)
 
 	//拡大率など計算
 	DxCamera2D* camera = graphics->GetCamera2D().GetPointer();
-	D3DXMATRIX matCamera = camera->GetMatrix();
+	engine::math::Mat4 matCamera = woo::matrix(camera->GetMatrix());
 
 	std::list<ref_count_ptr<StgItemObject>::unsync>::iterator itr = listObj_.begin();
 	for (; itr != listObj_.end(); itr++) {
@@ -589,7 +589,7 @@ void StgItemObject::Work()
 
 	_DeleteInAutoClip();
 }
-void StgItemObject::RenderOnItemManager(D3DXMATRIX mat)
+void StgItemObject::RenderOnItemManager(engine::math::Mat4 mat)
 {
 	StgItemManager* itemManager = stageController_->GetItemManager();
 	SpriteList2D* renderer = typeItem_ == ITEM_SCORE ? itemManager->GetDigitRenderer() : itemManager->GetItemRenderer();
@@ -995,7 +995,7 @@ void StgItemObject_User::Work()
 	StgItemObject::Work();
 	frameWork_++;
 }
-void StgItemObject_User::RenderOnItemManager(D3DXMATRIX mat)
+void StgItemObject_User::RenderOnItemManager(engine::math::Mat4 mat)
 {
 	if (!IsVisible())
 		return;
@@ -1009,9 +1009,9 @@ void StgItemObject_User::RenderOnItemManager(D3DXMATRIX mat)
 	if (renderer == NULL)
 		return;
 
-	D3DXMATRIX matScale;
-	D3DXMATRIX matRot;
-	D3DXMATRIX matTrans;
+	engine::math::Mat4 matScale;
+	engine::math::Mat4 matRot;
+	engine::math::Mat4 matTrans;
 	RECT rcSrc;
 	D3DCOLOR color;
 	{
@@ -1025,16 +1025,16 @@ void StgItemObject_User::RenderOnItemManager(D3DXMATRIX mat)
 
 		double angleZ = angle_.z;
 		if (!bOutY) {
-			D3DXMatrixScaling(&matScale, scale_.x, scale_.y, scale_.z);
-			D3DXMatrixRotationYawPitchRoll(&matRot, D3DXToRadian(angle_.y), D3DXToRadian(angle_.x), D3DXToRadian(angleZ));
-			D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
+			matScale = engine::math::scale(scale_.x, scale_.y, scale_.z);
+			matRot = woo::rotation(woo::radians(angle_.y), woo::radians(angle_.x), woo::radians(angleZ));
+			matTrans = engine::math::translation(position_.x, position_.y, position_.z);
 		} else {
-			D3DXMatrixIdentity(&matScale);
-			D3DXMatrixIdentity(&matRot);
-			D3DXMatrixTranslation(&matTrans, position_.x, (rcSrc.bottom - rcSrc.top) / 2, position_.z);
+			matScale = engine::math::identity();
+			matRot = engine::math::identity();
+			matTrans = engine::math::translation(position_.x, (rcSrc.bottom - rcSrc.top) / 2, position_.z);
 		}
 
-		mat = matScale * matRot * matTrans * mat;
+		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
 
 		bool bBlendAddRGB = (objBlendType == DirectGraphics::MODE_BLEND_ADD_RGB);
 
@@ -1067,7 +1067,7 @@ void StgItemObject_User::RenderOnItemManager(D3DXMATRIX mat)
 		_SetVertexUV(verts[iVert], srcX[iVert], srcY[iVert]);
 		_SetVertexPosition(verts[iVert], destX[iVert], destY[iVert]);
 		_SetVertexColorARGB(verts[iVert], color);
-		verts[iVert].position = DxMath::VectMatMulti(verts[iVert].position, mat);
+		verts[iVert].position = woo::transform(verts[iVert].position, mat);
 	}
 
 	renderer->AddVertex(verts[0]);

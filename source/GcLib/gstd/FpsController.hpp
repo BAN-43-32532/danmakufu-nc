@@ -33,7 +33,7 @@ public:
 	virtual void SetCriticalFrame() { bCriticalFrame_ = true; }
 	virtual float GetCurrentFps() { return GetCurrentRenderFps(); }
 	float GetCurrentWorkFps();
-	float GetCurrentRenderFps();
+	virtual float GetCurrentRenderFps();
 	bool IsFastMode() { return bFastMode_; }
 	void SetFastMode(bool b) { bFastMode_ = b; }
 
@@ -46,6 +46,8 @@ protected:
 	bool bUseTimer_; //タイマー制御
 	bool bCriticalFrame_;
 	bool bFastMode_;
+	int rateSkip_{};
+	int autoSkipCount_{};
 
 	std::list<ref_count_weak_ptr<FpsControlObject>> listFpsControlObject_;
 
@@ -58,23 +60,22 @@ class StaticFpsController : public FpsController {
 public:
 	bool IsSkip() override;
 	void SetCriticalFrame() override { bCriticalFrame_ = true; countSkip_ = 0; }
+	float GetCurrentRenderFps() override { return GetCurrentWorkFps() / (rateSkip_ + 1); }
 	void SetSkipRate(int value) { rateSkip_ = value; countSkip_ = 0; }
 
 private:
 	void AdvanceSkip() override;
-	int rateSkip_{};
 	int countSkip_{};
 };
 
 class AutoSkipFpsController : public FpsController {
 public:
-	bool IsSkip() override { return !bCriticalFrame_ && countSkip_ > 0; }
-	void SetCriticalFrame() override { bCriticalFrame_ = true; countSkip_ = 0; }
+	bool IsSkip() override { return !bCriticalFrame_ && autoSkipCount_ > 0; }
+	void SetCriticalFrame() override { bCriticalFrame_ = true; autoSkipCount_ = 0; }
 	float GetCurrentFps() override { return GetCurrentWorkFps(); }
 
 private:
 	void AdvanceSkip() override;
-	int countSkip_{};
 };
 
 /**********************************************************

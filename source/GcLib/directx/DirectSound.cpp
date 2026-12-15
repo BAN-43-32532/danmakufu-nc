@@ -1,4 +1,5 @@
 #include "DirectSound.hpp"
+#include "../Compatibility.hpp"
 #include <algorithm>
 #include <expected>
 #include <span>
@@ -60,6 +61,7 @@ struct AudioReader {
 DirectSoundManager* DirectSoundManager::thisBase_ = nullptr;
 bool DirectSoundManager::Initialize(HWND, bool silent)
 {
+	if (thisBase_) return false;
 	thisBase_ = this;
 	session_ = std::make_shared<AudioSession>(silent);
 	for (int i = 0; i < 3; ++i) CreateSoundDivision(i);
@@ -67,7 +69,7 @@ bool DirectSoundManager::Initialize(HWND, bool silent)
 }
 DirectSoundManager::~DirectSoundManager()
 {
-	thisBase_ = nullptr;
+	if (thisBase_ == this) thisBase_ = nullptr;
 	if (session_) Clear();
 	session_.reset();
 }
@@ -78,7 +80,8 @@ void DirectSoundManager::Clear()
 		Lock guard(lock_);
 		old.swap(mapPlayer_);
 	}
-	session_->context.audio.clear();
+	for (auto& [path, players] : old)
+		for (auto& player : players) player->Stop();
 }
 auto DirectSoundManager::voice_counts() const -> std::pair<uint64_t, uint64_t>
 {
@@ -103,8 +106,8 @@ void DirectSoundManager::Update()
 			auto& players = it->second;
 			for (auto next = players.begin(); next != players.end();) {
 				auto player = next++;
-				if (!system.sample_rate((*player)->voice_->handle) ||
-					(player->GetReferenceCount() == 1 && !(*player)->IsPlaying()))
+				auto snapshot = system.voice_snapshot((*player)->voice_->handle);
+				if (!woo::keep_player(snapshot.has_value(), snapshot && snapshot->auto_delete, snapshot && snapshot->playing))
 					retired.splice(retired.end(), players, player);
 			}
 			if (it->second.empty()) it = mapPlayer_.erase(it);
@@ -115,7 +118,6 @@ void DirectSoundManager::Update()
 }
 ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool createAlways)
 {
-	path = PathProperty::GetUnique(path);
 	auto& system = session_->context.audio;
 	if (!createAlways) {
 		Lock guard(lock_);
@@ -123,8 +125,9 @@ ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool
 			for (auto& player : it->second)
 				if (system.sample_rate(player->voice_->handle)) return player;
 	}
+	path = PathProperty::GetUnique(path);
 	auto reader = FileManager::GetBase()->GetFileReader(path);
-	if (reader == NULL || !reader->Open() || reader->GetFileSize() <= 0) {
+	if (reader == NULL || !reader->Open() || reader->GetFileSize() <= 64) {
 		Logger::WriteTop(ErrorUtility::GetFileNotFoundErrorMessage(path));
 		return NULL;
 	}
@@ -204,14 +207,10 @@ bool SoundPlayer::Play(PlayStyle& style)
 	auto snapshot = s->context.audio.voice_snapshot(voice_->handle);
 	if (!snapshot) return false;
 	p.resume_from_pause = style.IsRestart();
-	p.retrigger_if_playing = (smallFile_ && snapshot->stream.codec == audio::codec::wav) ||
-		(snapshot->division == audio::division::se && !p.loop_enable);
-	if (auto manager = DirectSoundManager::GetBase(); manager && p.loop_start == 0 && p.loop_end == 0) {
+	p.retrigger_if_playing = woo::retrigger(smallFile_, snapshot->stream.codec == audio::codec::wav);
+	if (auto manager = DirectSoundManager::GetBase(); manager && !p.retrigger_if_playing) {
 		auto info = manager->GetSoundInfo(path_);
-		if (info != NULL) {
-			p.loop_start = info->GetLoopStartTime();
-			p.loop_end = info->GetLoopEndTime();
-		}
+		if (info != NULL) woo::apply_sound_info(p, info->GetLoopStartTime(), info->GetLoopEndTime());
 	}
 	return s->context.audio.play(voice_->handle, p).has_value();
 }
@@ -258,7 +257,8 @@ bool SoundPlayer::SetPanRate(double rate)
 }
 void SoundPlayer::SetSoundDivision(int index)
 {
-	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->context.audio.set_division(voice_->handle, static_cast<audio::division>(index));
+	if (index >= 0 && index <= SoundDivision::DIVISION_VOICE)
+		if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->context.audio.set_division(voice_->handle, static_cast<audio::division>(index));
 }
 void SoundPlayer::SetFade(double rate)
 {

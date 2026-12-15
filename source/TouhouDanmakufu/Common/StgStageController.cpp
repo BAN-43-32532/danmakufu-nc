@@ -473,7 +473,8 @@ StgStageInformation::~StgStageInformation()
 void StgStageInformation::SetStgFrameRect(RECT rect, bool bUpdateFocusResetValue)
 {
 	rcStgFrame_ = rect;
-	gstd::ref_count_ptr<D3DXVECTOR2> pos = new D3DXVECTOR2();
+	using focus_type = decltype(std::declval<DxCamera2D&>().GetFocusPosition());
+	gstd::ref_count_ptr<focus_type> pos = new focus_type();
 	pos->x = (rect.right - rect.left) / 2;
 	pos->y = (rect.bottom - rect.top) / 2;
 

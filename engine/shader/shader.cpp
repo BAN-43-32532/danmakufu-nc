@@ -1,0 +1,561 @@
+module;
+#include <initguid.h>
+
+// Use the SDK's C wrappers for reflection and blob ownership.
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <d3d12shader.h>
+#include <d3dcompiler.h>
+#include <expected>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+#include <windows.h>
+
+module dnh.engine.shader;
+
+namespace engine::shader {
+namespace {
+template<class value_type>
+using result        = std::expected<value_type, std::string>;
+using status        = result<void>;
+using view          = std::string_view;
+using index         = std::size_t;
+constexpr auto none = view::npos;
+
+template<class object_type>
+struct Com {
+  object_type* ptr{};
+  Com()                              = default;
+  Com(Com const&)                    = delete;
+  auto operator=(Com const&) -> Com& = delete;
+
+  ~Com() {
+    if (ptr) IUnknown_Release(reinterpret_cast<IUnknown*>(ptr));
+  }
+};
+
+auto identifier(char c) -> bool { return c == '_' || std::isalpha(static_cast<unsigned char>(c)); }
+
+auto digit(char c) -> bool { return c >= '0' && c <= '9'; }
+
+auto lower(view word) -> std::string {
+  std::string text(word);
+  for (auto& c: text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return text;
+}
+
+struct Token {
+  view  text;
+  index close{};
+};
+
+struct Tokens {
+  std::vector<Token> data;
+
+  auto operator[](index i) const -> view { return i < data.size() ? data[i].text : view{}; }
+
+  auto close(index i) const -> index { return i < data.size() ? data[i].close : none; }
+
+  auto lex(view source) -> status {
+    std::vector<index> stack;
+    if (source.starts_with("\xef\xbb\xbf")) source.remove_prefix(3);
+    for (index i = 0; i < source.size();) {
+      auto const start = i;
+      auto const c     = source[i++];
+      auto       peek  = [&]() { return i < source.size() ? source[i] : '\0'; };
+      if (std::isspace(static_cast<unsigned char>(c))) continue;
+      if (c == '/' && peek() == '/') {
+        i = source.find_first_of("\r\n", i);
+        continue;
+      }
+      if (c == '/' && peek() == '*') {
+        auto const end = source.find("*/", i + 1);
+        if (end == none) return std::unexpected("Unclosed block comment");
+        i = end + 2;
+        continue;
+      }
+      if (c == '"' || c == '\'') {
+        while (i < source.size() && peek() != c) {
+          if (peek() == '\\') ++i;
+          ++i;
+        }
+        if (i >= source.size()) return std::unexpected("Unclosed string");
+        ++i;
+      } else if (identifier(c)) {
+        while (identifier(peek()) || digit(peek())) ++i;
+      } else if (digit(c) || (c == '.' && digit(peek()))) {
+        while (identifier(peek()) || digit(peek()) || peek() == '.') {
+          auto const part = source[i++];
+          if ((part == 'e' || part == 'E') && (peek() == '+' || peek() == '-')) ++i;
+        }
+      } else if (view("({[").find(c) != none) stack.push_back(data.size());
+      else if (auto const kind = view(")}]").find(c); kind != none) {
+        if (stack.empty() || data[stack.back()].text.front() != view("({[")[kind])
+          return std::unexpected("Unmatched delimiter");
+        data[stack.back()].close = data.size();
+        stack.pop_back();
+      } else if (
+        (peek() == '=' && view("<>=!+-*/%&|^").find(c) != none) || (c == peek() && view("+-&|<>").find(c) != none)
+      )
+        ++i;
+      else if (!c) return std::unexpected("Embedded NUL");
+      data.push_back({source.substr(start, i - start), data.size()});
+    }
+    if (!stack.empty()) return std::unexpected("Missing closing delimiter");
+    return {};
+  }
+
+  auto join(index begin, index end) const -> std::string {
+    std::string text;
+    for (auto i = begin; i < end; ++i) {
+      text += data[i].text;
+      text += ' ';
+    }
+    return text;
+  }
+};
+
+struct Entry {
+  std::string              name;
+  std::vector<std::string> arguments;
+};
+
+struct StagePair {
+  std::string name;
+  Entry       vs, ps;
+};
+
+struct Group {
+  std::string            name;
+  std::vector<StagePair> passes;
+};
+
+struct Resource {
+  std::string name, texture;
+  int         slot{-1};
+  Sampler     sampler;
+};
+
+struct Range {
+  index begin, end;
+};
+
+template<class... parts>
+auto append(std::string& target, parts const&... fragments) -> void {
+  (target.append(fragments), ...);
+}
+
+struct Compiler {
+  Tokens                                    tokens;
+  std::string                               constants, globals, resources;
+  std::vector<Resource>                     samplers;
+  std::vector<std::string>                  textures;
+  std::vector<Group>                        groups;
+  std::map<std::string, Range, std::less<>> functions, structures;
+  std::vector<Range>                        body;
+  Program                                   program;
+
+  auto arguments(index open) -> std::vector<Range> {
+    std::vector<Range> args;
+    auto const         end   = tokens.close(open);
+    auto               start = open + 1;
+    for (auto i = start; i < end; i = tokens.close(i) + 1) {
+      if (tokens[i] == ",") {
+        args.push_back({start, i});
+        start = i + 1;
+      }
+    }
+    if (start < end) args.push_back({start, end});
+    return args;
+  }
+
+  auto technique(index start, index end) -> status {
+    Group group{std::string(tokens[start]), {}};
+    for (auto i = start + 2; i < end;) {
+      if (tokens[i] == ";") {
+        ++i;
+        continue;
+      }
+      if (tokens[i++] != "pass") return std::unexpected("Expected pass");
+      StagePair stage{};
+      if (tokens[i] != "{") stage.name = tokens[i++];
+      if (tokens[i] != "{") return std::unexpected("Expected pass body");
+      auto const stop = tokens.close(i);
+      for (++i; i < stop;) {
+        if (tokens[i] == ";") {
+          ++i;
+          continue;
+        }
+        auto const name   = lower(tokens[i]);
+        bool const vertex = name == "vertexshader";
+        if (!vertex && name != "pixelshader") return std::unexpected("Unsupported pass state: " + name);
+        if (tokens[i + 1] != "=" || tokens[i + 2] != "compile" || tokens[i + 5] != "(" || i + 5 >= stop)
+          return std::unexpected("Invalid compile statement");
+        auto const profile = tokens[i + 3];
+        if (vertex ? (profile != "vs_2_0" && profile != "vs_3_0") : (profile != "ps_2_0" && profile != "ps_3_0"))
+          return std::unexpected("Unsupported shader profile");
+        auto& entry = vertex ? stage.vs : stage.ps;
+        if (!entry.name.empty()) return std::unexpected("Duplicate stage");
+        entry.name = tokens[i + 4];
+        for (auto arg: arguments(i + 5)) entry.arguments.push_back(tokens.join(arg.begin, arg.end));
+        i = tokens.close(i + 5) + 1;
+        if (tokens[i++] != ";") return std::unexpected("Missing compile terminator");
+      }
+      if (stage.vs.name.empty() && stage.ps.name.empty()) return std::unexpected("Empty pass");
+      group.passes.push_back(std::move(stage));
+      ++i;
+    }
+    if (group.passes.empty()) return std::unexpected("Empty technique");
+    groups.push_back(std::move(group));
+    return {};
+  }
+
+  auto sampler(index start, index end) -> status {
+    Resource value{std::string(tokens[start + 1]), {}, -1, {}};
+    for (auto i = start + 2; i < end; ++i) {
+      auto const key = lower(tokens[i]);
+      if (key == "register") {
+        auto const reg = tokens[i + 2];
+        if (
+          tokens[i + 1] != "("
+          || tokens[i + 3] != ")"
+          || reg.size() != 2
+          || reg[0] != 's'
+          || reg[1] < '0'
+          || reg[1] > '7'
+        )
+          return std::unexpected("Invalid sampler register");
+        value.slot = reg[1] - '0';
+        i         += 3;
+      } else if (tokens[i + 1] == "=" && key != "sampler_state") {
+        auto const setting = lower(tokens[i + 2]);
+        if (key == "texture") {
+          if ((setting != "<" && setting != "(") || tokens[i + 4] != (setting == "<" ? ">" : ")"))
+            return std::unexpected("Invalid texture binding");
+          value.texture = tokens[i + 3];
+        } else if (key == "addressu" || key == "addressv") {
+          auto& address = key == "addressu" ? value.sampler.u : value.sampler.v;
+          if (setting == "wrap" || setting == "1") address = address_mode::wrap;
+          else if (setting == "mirror" || setting == "2") address = address_mode::mirror;
+          else if (setting == "clamp" || setting == "3") address = address_mode::clamp;
+          else return std::unexpected("Unsupported address mode");
+        } else if (key == "minfilter" || key == "magfilter" || key == "mipfilter") {
+          if (setting != "linear" && setting != "point" && setting != "none")
+            return std::unexpected("Unsupported filter");
+          if (key == "minfilter") value.sampler.min_linear = setting == "linear";
+          if (key == "magfilter") value.sampler.mag_linear = setting == "linear";
+          if (key == "mipfilter") {
+            value.sampler.mip_enabled = setting != "none";
+            value.sampler.mip_linear  = setting == "linear";
+          }
+        }
+      }
+    }
+    samplers.push_back(std::move(value));
+    return {};
+  }
+
+  auto slots() -> status {
+    std::array<bool, 8> occupied{};
+    for (auto const& s: samplers)
+      if (s.slot >= 0) {
+        auto& used = occupied[static_cast<index>(s.slot)];
+        if (used) return std::unexpected("Duplicate sampler register");
+        used = true;
+      }
+    for (auto& s: samplers) {
+      if (s.slot < 0) {
+        auto it = std::ranges::find(occupied, false);
+        if (it == occupied.end()) return std::unexpected("More than eight samplers");
+        *it    = true;
+        s.slot = static_cast<int>(it - occupied.begin());
+      }
+      if (s.texture.empty()) s.texture = s.name;
+      else if (std::ranges::find(textures, s.texture) == textures.end())
+        return std::unexpected("Undeclared texture: " + s.texture);
+      program.samplers[static_cast<index>(s.slot)] = s.sampler;
+      auto const n                                 = std::to_string(s.slot);
+      append(
+        resources,
+        "Texture2D dnh_texture",
+        n,
+        " : register(t",
+        n,
+        "); SamplerState dnh_sampler",
+        n,
+        " : register(s",
+        n,
+        ");\n"
+      );
+    }
+    return {};
+  }
+
+  auto parse() -> status {
+    for (index i = 0; i < tokens.data.size();) {
+      if (tokens[i] == ";") {
+        ++i;
+        continue;
+      }
+      auto const start = i;
+      auto const kind  = lower(tokens[i]);
+      if (kind == "technique" || kind == "struct") {
+        if (tokens[i + 2] != "{" || tokens[i + 1].empty() || !identifier(tokens[i + 1][0]))
+          return std::unexpected("Missing name or body");
+        auto const end = tokens.close(i + 2);
+        if (kind == "technique") {
+          if (auto ok = technique(i + 1, end); !ok) return ok;
+        } else {
+          structures.emplace(std::string(tokens[i + 1]), Range{i + 3, end});
+          body.push_back({i, end + 1});
+        }
+        i = end + 1;
+        continue;
+      }
+      if (tokens[i + 2] == "(") {
+        auto const close = tokens.close(i + 2);
+        auto const brace = close + (tokens[close + 1] == ":" ? 3 : 1);
+        if (tokens[brace] != "{") return std::unexpected("Missing function body");
+        auto const end = tokens.close(brace) + 1;
+        functions.emplace(std::string(tokens[i + 1]), Range{start, end});
+        body.push_back({start, end});
+        i = end;
+        continue;
+      }
+      while (i < tokens.data.size() && tokens[i] != ";") i = tokens.close(i) + 1;
+      if (i == tokens.data.size() || i <= start + 1) return std::unexpected("Malformed global declaration");
+      if (kind == "sampler" || kind == "sampler2d") {
+        if (auto ok = sampler(start, i); !ok) return ok;
+      } else if (kind == "texture" || kind == "texture2d") textures.emplace_back(tokens[start + 1]);
+      else if (kind == "static" || kind == "const")
+        globals += (kind == "const" ? "static " : "") + tokens.join(start, i + 1) + "\n";
+      else {
+        auto last = start;
+        while (last < i && tokens[last] != ":" && tokens[last] != "=") ++last;
+        constants += tokens.join(start + (kind == "uniform" ? 1 : 0), last) + ";\n";
+      }
+      ++i;
+    }
+    if (groups.empty()) return std::unexpected("No techniques");
+    return slots();
+  }
+
+  auto translate(Entry const& entry, bool vertex, bool standalone) -> result<std::string> {
+    auto const fn = functions.find(entry.name);
+    if (fn == functions.end()) return std::unexpected("Unknown entry: " + entry.name);
+    auto const  first    = fn->second.begin;
+    auto const  close    = tokens.close(first + 2);
+    bool const  semantic = tokens[close + 1] == ":";
+    auto const  brace    = close + (semantic ? 3 : 1);
+    std::string output   = globals + resources;
+    if (!constants.empty()) output += "cbuffer UserParams:register(b1){\n" + constants + "};\n";
+    std::vector<std::string> words;
+    words.reserve(tokens.data.size());
+    for (auto const& token: tokens.data) words.emplace_back(token.text);
+    auto adjust = [&](index i, bool position) {
+      auto const name = lower(tokens[i]);
+      if (position && (name == "position" || name == "position0")) words[i] = "SV_Position";
+      if (!position && (name == "color" || name == "color0")) words[i] = "SV_Target";
+    };
+    auto fields = [&](view type, auto action) {
+      if (auto it = structures.find(type); it != structures.end()) {
+        for (auto i = it->second.begin; i + 1 < it->second.end; ++i)
+          if (tokens[i] == ":") action(i + 1);
+      }
+    };
+    fields(tokens[first], [&](index i) { adjust(i, vertex); });
+    if (semantic) {
+      if (structures.contains(tokens[first])) {
+        words[close + 1].clear();
+        words[close + 2].clear();
+      } else adjust(close + 2, vertex);
+    }
+    std::string wrapper, params, locals, args;
+    index       uniform = 0;
+    // The stock vertex shaders share this signature. Preserve its register order even for sparse PS inputs.
+    if (!vertex && standalone)
+      wrapper = std::string(tokens[first])
+              + " dnh_pixel(float4 dnh_pos:SV_Position,float2 dnh_uv:TEXCOORD0,float4 dnh_color:COLOR0)"
+              + (structures.contains(tokens[first]) ? "" : ":SV_Target")
+              + "{\n";
+    auto input = [](view name) -> std::string {
+      auto const key = lower(name);
+      if (key == "texcoord0" || key == "texcoord") return "dnh_uv";
+      if (key == "color0" || key == "color") return "dnh_color";
+      if (key == "vpos") return "floor(dnh_pos.xy)";
+      if (key == "position0" || key == "position" || key == "sv_position") return "dnh_pos";
+      return {};
+    };
+    for (auto arg: arguments(first + 2)) {
+      if (arg.begin == arg.end) return std::unexpected("Missing argument");
+      if (tokens[arg.begin] == "uniform") {
+        if (uniform >= entry.arguments.size()) return std::unexpected("Missing uniform value");
+        locals += "const " + tokens.join(arg.begin + 1, arg.end) + "=(" + entry.arguments[uniform++] + ");\n";
+        continue;
+      }
+      if (tokens[arg.begin] == "in") ++arg.begin;
+      if (arg.begin + 2 > arg.end) return std::unexpected("Invalid entry parameter");
+      auto const type = tokens[arg.begin];
+      if (!vertex) {
+        fields(type, [&](index i) { adjust(i, true); });
+        if (tokens[arg.begin + 2] == ":" && arg.begin + 3 < arg.end) adjust(arg.begin + 3, true);
+      }
+      if (!params.empty()) params += ',';
+      for (auto i = arg.begin; i < arg.end; ++i) append(params, words[i], " ");
+      if (wrapper.empty()) continue;
+      if (!args.empty()) args += ',';
+      if (structures.contains(type)) {
+        auto const var = std::string(tokens[arg.begin + 1]);
+        wrapper       += std::string(type) + " " + var + ";\n";
+        fields(type, [&](index i) {
+          wrapper += var + "." + std::string(tokens[i - 2]) + "=" + input(tokens[i]) + ";\n";
+        });
+        args += var;
+      } else {
+        if (arg.begin + 4 != arg.end || tokens[arg.begin + 2] != ":") return std::unexpected("Missing pixel semantic");
+        auto const value = input(tokens[arg.begin + 3]);
+        if (value.empty()) return std::unexpected("Unsupported pixel input");
+        args += value;
+      }
+    }
+    if (uniform != entry.arguments.size()) return std::unexpected("Too many uniform values");
+    words[first + 2] = "(" + params;
+    for (auto i = first + 3; i < close; ++i) words[i].clear();
+    words[brace] += "\n" + locals;
+    if (!wrapper.empty()) wrapper += "return " + entry.name + "(" + args + ");}\n";
+    for (auto const& s: samplers) {
+      auto const n      = std::to_string(s.slot);
+      auto const tex    = "dnh_texture" + n;
+      auto const sample = "(dnh_sampler" + n + ",uv.xy";
+      append(output, "float4 dnh_tex2Dlod", n, "(float4 uv){return ", tex, ".SampleLevel", sample, ",uv.w);}\n");
+      append(output, "float4 dnh_tex2Dbias", n, "(float4 uv){return ", tex, ".SampleBias", sample, ",uv.w);}\n");
+      append(output, "float4 dnh_tex2Dproj", n, "(float4 uv){return ", tex, ".Sample", sample, "/uv.w);}\n");
+    }
+    for (auto range: body) {
+      for (auto i = range.begin; i < range.end; ++i) {
+        auto const op = tokens[i];
+        if (op.starts_with("tex2D") && tokens[i + 1] == "(" && tokens[i + 3] == ",") {
+          auto const it = std::ranges::find(samplers, tokens[i + 2], &Resource::name);
+          if (it == samplers.end()) return std::unexpected("Undeclared sampler");
+          auto const n = std::to_string(it->slot);
+          if (op == "tex2D" || op == "tex2Dgrad") {
+            words[i]     = "dnh_texture" + n + (op == "tex2D" ? ".Sample" : ".SampleGrad");
+            words[i + 2] = "dnh_sampler" + n;
+          } else {
+            words[i] = "dnh_" + std::string(op) + n;
+            words[i + 2].clear();
+            words[i + 3].clear();
+          }
+        }
+        append(output, words[i], " ");
+      }
+      if (tokens[range.begin] == "struct") output += ';';
+      output += '\n';
+    }
+    return output + wrapper;
+  }
+
+  auto reflect(bytecode const& code, Pass& pass) -> status {
+    Com<ID3D12ShaderReflection> reflection;
+    if (
+      FAILED(
+        D3DReflect(code.data(), code.size(), IID_ID3D12ShaderReflection, reinterpret_cast<void**>(&reflection.ptr))
+      )
+    )
+      return std::unexpected("D3DReflect failed");
+    D3D12_SHADER_DESC desc{};
+    if (FAILED(ID3D12ShaderReflection_GetDesc(reflection.ptr, &desc)))
+      return std::unexpected("Missing shader descriptor");
+    for (UINT i = 0; i < desc.BoundResources; ++i) {
+      D3D12_SHADER_INPUT_BIND_DESC resource{
+        nullptr, D3D_SIT_CBUFFER, 0, 0, 0, D3D_RETURN_TYPE_FLOAT, D3D_SRV_DIMENSION_UNKNOWN, 0, 0, 0
+      };
+      if (FAILED(ID3D12ShaderReflection_GetResourceBindingDesc(reflection.ptr, i, &resource)))
+        return std::unexpected("Invalid binding");
+      if (resource.Type == D3D_SIT_TEXTURE) {
+        auto const it = std::ranges::find(samplers, static_cast<int>(resource.BindPoint), &Resource::slot);
+        if (it == samplers.end()) return std::unexpected("Unmapped texture");
+        if (std::ranges::find(pass.textures, resource.BindPoint, &Texture::slot) == pass.textures.end())
+          pass.textures.push_back({it->texture, resource.BindPoint});
+      }
+      if (resource.Type != D3D_SIT_CBUFFER) continue;
+      if (resource.BindPoint != 1 || view(resource.Name) != "UserParams")
+        return std::unexpected("Unexpected constant buffer");
+      auto*                    buffer = ID3D12ShaderReflection_GetConstantBufferByName(reflection.ptr, resource.Name);
+      D3D12_SHADER_BUFFER_DESC info{};
+      if (!buffer || FAILED(ID3D12ShaderReflectionConstantBuffer_GetDesc(buffer, &info)))
+        return std::unexpected("Missing constant layout");
+      if (pass.cbuffer_size && pass.cbuffer_size != info.Size) return std::unexpected("Inconsistent constant layout");
+      if (pass.cbuffer_size) continue;
+      pass.cbuffer_size = info.Size;
+      for (UINT j = 0; j < info.Variables; ++j) {
+        auto*                      variable = ID3D12ShaderReflectionConstantBuffer_GetVariableByIndex(buffer, j);
+        D3D12_SHADER_VARIABLE_DESC var{};
+        if (!variable || FAILED(ID3D12ShaderReflectionVariable_GetDesc(variable, &var)))
+          return std::unexpected("Invalid constant");
+        pass.constants.push_back({var.Name, var.StartOffset, var.Size});
+      }
+    }
+    return {};
+  }
+
+  auto compile_stage(Pass& pass, Entry const& entry, bool vertex, bool standalone) -> status {
+    if (entry.name.empty()) return {};
+    auto text = translate(entry, vertex, standalone);
+    if (!text) return std::unexpected(text.error());
+    Com<ID3DBlob> code, errors;
+    auto const*   name = !vertex && standalone ? "dnh_pixel" : entry.name.c_str();
+    if (
+      FAILED(D3DCompile(
+        text->data(),
+        text->size(),
+        nullptr,
+        nullptr,
+        nullptr,
+        name,
+        vertex ? "vs_5_0" : "ps_5_0",
+        D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY,
+        0,
+        &code.ptr,
+        &errors.ptr
+      ))
+    ) {
+      return std::unexpected(
+        errors.ptr ? std::string(static_cast<char const*>(ID3D10Blob_GetBufferPointer(errors.ptr)))
+                   : "D3DCompile failed"
+      );
+    }
+    auto&       bytes = vertex ? pass.vertex : pass.pixel;
+    auto const* start = static_cast<std::byte const*>(ID3D10Blob_GetBufferPointer(code.ptr));
+    bytes.assign(start, start + ID3D10Blob_GetBufferSize(code.ptr));
+    return reflect(bytes, pass);
+  }
+
+  auto run(view source) -> result<Program> {
+    if (auto ok = tokens.lex(source); !ok) return std::unexpected(ok.error());
+    if (auto ok = parse(); !ok) return std::unexpected(ok.error());
+    for (auto const& group: groups) {
+      auto& tech = program.techniques.emplace_back();
+      tech.name  = group.name;
+      for (auto const& stage: group.passes) {
+        auto& pass = tech.passes.emplace_back();
+        pass.name  = stage.name;
+        if (auto ok = compile_stage(pass, stage.vs, true, false); !ok) return std::unexpected(ok.error());
+        if (auto ok = compile_stage(pass, stage.ps, false, stage.vs.name.empty()); !ok)
+          return std::unexpected(ok.error());
+      }
+    }
+    return std::move(program);
+  }
+};
+}  // namespace
+
+auto compile(std::string_view source) -> std::expected<Program, std::string> { return Compiler{}.run(source); }
+}  // namespace engine::shader

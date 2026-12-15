@@ -139,6 +139,7 @@ struct WindowConfig {
 struct WindowMetrics {
   int         width{}, height{};
   int         pixel_width{}, pixel_height{};
+  float       display_scale{1};
   DisplayRate rate{60, 1};
 };
 
@@ -153,6 +154,7 @@ class Window {
   auto toggle_fullscreen() -> status;
   auto native_handle() const -> void*;
   auto metrics() const -> WindowMetrics;
+  auto refresh_metrics(SDL_Event const& event, WindowMetrics& current) const -> bool;
 
  private:
   struct Impl;

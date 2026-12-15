@@ -181,8 +181,8 @@ public:
 	enum {
 		MAX_JOYPAD = 4,
 		MAX_KEY = 256,
-		MAX_MOUSE_BUTTON = 5,
-		MAX_PAD_BUTTON = 36,
+		MAX_MOUSE_BUTTON = 4,
+		MAX_PAD_BUTTON = 16,
 	};
 
 public:

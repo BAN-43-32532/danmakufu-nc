@@ -1851,7 +1851,7 @@ value DxScript::Func_LoadTexture(script_machine* machine, int argc, value const*
 
 	if (script->mapTexture_.find(path) == script->mapTexture_.end()) {
 		ref_count_ptr<Texture> texture = new Texture();
-		bool res = texture->CreateFromFile(path);
+		res = texture->CreateFromFile(path);
 		if (res) {
 			Lock lock(script->criticalSection_);
 			script->mapTexture_[path] = texture;

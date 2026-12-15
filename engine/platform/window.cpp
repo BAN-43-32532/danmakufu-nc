@@ -3,6 +3,7 @@ module;
 #include <cmath>
 #include <expected>
 #include <memory>
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_video.h>
@@ -80,8 +81,22 @@ auto Window::metrics() const -> WindowMetrics {
     auto* window = impl_->window;
     SDL_GetWindowSize(window, &info.width, &info.height);
     SDL_GetWindowSizeInPixels(window, &info.pixel_width, &info.pixel_height);
+    if (auto const scale = SDL_GetWindowDisplayScale(window); scale > 0) info.display_scale = scale;
     info.rate = display_rate({.display_id = SDL_GetDisplayForWindow(window)});
   }
   return info;
+}
+
+auto Window::refresh_metrics(SDL_Event const& event, WindowMetrics& current) const -> bool {
+  if (!impl_) return false;
+  if (
+    event.type != SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED
+    && event.type != SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED
+    && event.type != SDL_EVENT_WINDOW_DISPLAY_CHANGED
+  )
+    return false;
+  if (event.window.windowID != SDL_GetWindowID(impl_->window)) return false;
+  current = metrics();
+  return true;
 }
 }  // namespace engine::platform

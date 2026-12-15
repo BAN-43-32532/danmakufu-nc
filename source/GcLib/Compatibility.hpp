@@ -1,0 +1,31 @@
+#pragma once
+
+namespace woo {
+// KEY_FREE, KEY_PUSH, KEY_PULL, KEY_HOLD are stable script/replay values.
+constexpr auto next_key(bool down, int previous) noexcept -> int {
+  if (down) return previous == 0 ? 1 : 3;
+  return previous == 1 || previous == 3 ? 2 : 0;
+}
+
+constexpr auto timed(bool timer, int skip_rate) noexcept -> bool {
+  return timer || skip_rate != 0;
+}
+
+constexpr auto wait_for_sample(int auto_skip_count) noexcept -> bool {
+  return auto_skip_count <= 0;
+}
+
+constexpr auto retrigger(bool small_file, bool wav) noexcept -> bool {
+  return small_file && wav;
+}
+
+constexpr auto keep_player(bool valid, bool auto_delete, bool playing) noexcept -> bool {
+  return valid && (!auto_delete || playing);
+}
+
+constexpr auto apply_sound_info(auto& params, double start, double end) noexcept -> void {
+  if (params.retrigger_if_playing) return;
+  params.loop_start = start;
+  params.loop_end = end;
+}
+}  // namespace woo

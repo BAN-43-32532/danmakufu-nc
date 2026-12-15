@@ -1,0 +1,184 @@
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <expected>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <source_location>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "../source/GcLib/directx/HLSL.hpp"
+import dnh.engine.shader;
+import dnh.engine.graphics;
+import dnh.engine.core.types;
+
+namespace {
+namespace fx = engine::shader;
+
+auto require(bool value, std::source_location loc = std::source_location::current()) -> void {
+  if (!value) {
+    std::cerr << "Shader test failed at line " << loc.line() << '\n';
+    std::exit(1);
+  }
+}
+
+auto warp() -> void {
+  using namespace engine::graphics;
+  static_assert(render_backend<D3d12Backend> && sizeof(ShaderHandle) == 8);
+  auto program = fx::compile(R"fx(
+ /* technique bogus { */ float gain;float4 tint;
+ texture first;texture second;
+ sampler2D left_sample=sampler_state{Texture=<first>;MinFilter=Point;MagFilter=Point;};
+ sampler2D right_sample:register(s7)=sampler_state{Texture=<second>;AddressV=Clamp;};
+ float4 shade(float2 uv:TEXCOORD0,uniform float mix_value):COLOR0 {
+ // pass fake { }
+ return (tex2D(left_sample,uv)*gain+tex2D(right_sample,uv)*mix_value)*tint;
+ }
+ struct link_data { float4 pos:POSITION; float2 uv:TEXCOORD0; };
+ link_data transform(float3 pos:POSITION, float2 uv:TEXCOORD0,uniform float scale) {
+ link_data v;
+ v.pos=float4(pos.x*scale-1,1-pos.y*scale,0,1);v.uv=uv;return v;
+ }
+ float4 paired(link_data v):COLOR0{return tex2D(left_sample,v.uv);}
+ technique initial {pass p0 { PixelShader=compile ps_2_0 shade(0.5); }}
+ technique second_tech {
+ pass p1 { PixelShader=compile ps_3_0 shade(1); }
+ pass p2 { PixelShader=compile ps_3_0 shade(0.25); }
+ pass pair { VertexShader=compile vs_3_0 transform(0.25); PixelShader=compile ps_2_0 paired(); }
+ }
+ )fx");
+  if (!program) std::cerr << program.error();
+  require(program.has_value());
+  Renderer<D3d12Backend> r;
+  require(r.initialize({.prefer_warp = true, .enable_debug_layer = true}).has_value() && r.telemetry().is_warp);
+  auto handle  = r.create_shader(*program);
+  auto rt      = r.create_render_target(8, 8);
+  auto texture = [&](std::array<std::uint8_t, 4> rgba) {
+    return r.create_texture(1, 1, pixel_format::rgba8_unorm, std::as_bytes(std::span(rgba)));
+  };
+  auto red = texture({192, 0, 0, 128}), green = texture({0, 160, 0, 128});
+  require(handle && rt && red && green);
+  auto const& layout = program->techniques.at(0).passes.at(0);
+  require(layout.constants.size() == 2 && layout.textures.size() == 2 && layout.cbuffer_size == 32);
+  ShaderBinding binding{*handle};
+  binding.cbuffer_bytes.resize(layout.cbuffer_size);
+  auto set = [&](std::string_view name, unsigned offset, auto const& value) {
+    auto const it = std::ranges::find(layout.constants, name, &fx::Constant::name);
+    require(it != layout.constants.end() && it->offset == offset && it->size == sizeof(value));
+    std::memcpy(binding.cbuffer_bytes.data() + it->offset, &value, sizeof(value));
+  };
+  set("gain", 0, 0.5F);
+  set("tint", 16, std::array{0.5F, 1.F, 1.F, 1.F});
+  for (auto const& t: layout.textures) {
+    require((t.name == "first" && t.slot == 0) || (t.name == "second" && t.slot == 7));
+    binding.textures.at(t.slot) = t.name == "first" ? *red : *green;
+  }
+  RenderPass pass{*rt};
+  auto&      draw = pass.draws.emplace_back();
+  draw.vertices   = {
+    {0, 0, 0, 0, 0, 0xffffffff},
+    {8, 0, 0, 1, 0, 0xffffffff},
+    {0, 8, 0, 0, 1, 0xffffffff},
+    {0, 8, 0, 0, 1, 0xffffffff},
+    {8, 0, 0, 1, 0, 0xffffffff},
+    {8, 8, 0, 1, 1, 0xffffffff}
+  };
+  draw.shader      = binding;
+  draw.shader.pass = 5;
+  require(!r.submit({{pass}}));
+  draw.shader.pass = 0;
+  draw.shader.cbuffer_bytes.pop_back();
+  require(!r.submit({{pass}}));
+  draw.shader = binding;
+  auto verify = [&](std::array<std::uint8_t, 4> expected) {
+    std::vector<std::uint8_t> pixels;
+    unsigned                  w{}, h{};
+    require(r.submit({{pass}}) && r.readback_rgba(*rt, w, h, pixels) && w == 8 && h == 8 && pixels.size() == 256);
+    for (std::size_t i = 0; i < pixels.size(); ++i) require(pixels[i] == expected[i % 4]);
+  };
+  verify({48, 80, 0, 128});
+  auto& sprites = pass.sprites.emplace_back();
+  sprites.instances.push_back({.w = 8, .h = 8});
+  sprites.blend = blend_mode::opaque;
+  set("gain", 0, 0.25F);
+  binding.technique = 1;
+  binding.pass      = 1;
+  sprites.shader    = binding;
+  verify({24, 40, 0, 64});
+  sprites.shader.pass = 0;
+  verify({24, 160, 0, 160});
+  pass.sprites.clear();
+  draw.shader.pass      = 2;
+  draw.shader.technique = 1;
+  draw.shader.cbuffer_bytes.clear();
+  verify({192, 0, 0, 128});
+  require(r.destroy_shader(*handle) && !r.destroy_shader(*handle) && !r.submit({{pass}}));
+  require(r.destroy_texture(*red) && r.destroy_texture(*green) && r.destroy_render_target(*rt) && r.wait_for_frame());
+  while (r.drain_retired_step()) {}
+  auto const stats = r.telemetry();
+  std::cout
+    << "WARP FX pixels=4x64 exact b1=32 t0+t7 debug_layer="
+    << stats.debug_layer_active
+    << " debug_error_count="
+    << stats.debug_error_count
+    << " retired="
+    << stats.retired_resources
+    << " pending="
+    << stats.pending_retirements
+    << '\n';
+  require(stats.pending_retirements == 0 && stats.retired_resources == 4 && stats.debug_error_count == 0);
+  auto next = r.create_shader(*program);
+  require(
+    next && next->index == handle->index && *next != *handle && !r.destroy_shader(*handle) && r.destroy_shader(*next)
+  );
+  while (r.drain_retired_step()) {}
+}
+
+auto corpus(std::filesystem::path const& root) -> int {
+  int total = 0, passed = 0;
+  for (auto const& item: std::filesystem::recursive_directory_iterator(root)) {
+    if (!item.is_regular_file() || item.path().extension() != ".fx") continue;
+    std::ifstream file(item.path(), std::ios::binary);
+    std::string   source(std::istreambuf_iterator<char>(file), {});
+    auto          program = fx::compile(source);
+    ++total;
+    if (program) ++passed;
+    std::cout << item.path().lexically_relative(root) << ' ' << (program ? "OK" : program.error()) << '\n';
+  }
+  std::cout << "Shader corpus " << passed << '/' << total << '\n';
+  return passed == total && total > 0 ? 0 : 1;
+}
+}  // namespace
+
+auto main(int argc, char** argv) -> int {
+  if (argc == 3 && std::string_view(argv[1]) == "--corpus") return corpus(argv[2]);
+  if (argc != 1) return 1;
+  for (auto malformed:
+       {"",
+        "/*",
+        "float4 P():COLOR0{return bad;} technique t{pass{PixelShader=compile ps_2_0 P();}}",
+        "float4 P(uniform float n):COLOR0{return n;} technique t{pass{PixelShader=compile ps_2_0 P();}}",
+        "sampler s:register(s1);sampler b:register(s1);technique t{pass{PixelShader=compile ps_3_0 P();}}",
+        "technique t {pass{",
+        "technique t {pass{PixelShader=compile ps_3_0 absent();}}",
+        "sampler x:register(s8);technique t{pass{PixelShader=compile ps_2_0 P();}}"})
+    if (fx::compile(malformed)) return 1;
+  auto skin = fx::compile(directx::HLSL_DEFAULT_SKINED_MESH);
+  if (!skin) {
+    std::cerr << skin.error();
+    return 1;
+  }
+  auto const& vs = skin->techniques.at(0).passes.at(0);
+  if (vs.vertex.empty() || vs.constants.empty()) return 1;
+  std::cout << "Shader skin VS bytes=" << vs.vertex.size() << " constants=" << vs.constants.size() << '\n';
+  warp();
+  return 0;
+}

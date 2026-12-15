@@ -60,11 +60,11 @@ target_sources(dnh_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
         engine/core/type.cppm engine/audio/audio.cppm engine/core/context.cppm
         engine/platform/platform.cppm engine/math/math.cppm engine/image/image.cppm engine/graphics/graphics.cppm
-        engine/text/text.cppm
+        engine/text/text.cppm engine/shader/shader.cppm
     PRIVATE engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
-        engine/image/image.cpp engine/graphics/d3d12.cpp engine/text/text.cpp)
-set_source_files_properties(engine/graphics/d3d12.cpp engine/text/text.cpp
+        engine/image/image.cpp engine/graphics/d3d12.cpp engine/text/text.cpp engine/shader/shader.cpp)
+set_source_files_properties(engine/graphics/d3d12.cpp engine/text/text.cpp engine/shader/shader.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
@@ -74,7 +74,7 @@ target_link_libraries(dnh_engine PRIVATE zlib d3d12 dxgi d3dcompiler_47 dwrite v
 dnh_apply_engine_checks(dnh_engine)
 
 enable_testing()
-foreach(name IN ITEMS audio platform graphics)
+foreach(name IN ITEMS audio platform graphics shader)
     set(target dnh_${name}_test)
     add_executable(${target} tests/${name}.cpp)
     target_link_libraries(${target} PRIVATE dnh_engine)
@@ -91,9 +91,16 @@ file(GLOB woo_sources CONFIGURE_DEPENDS
     source/GcLib/gstd/*.cpp source/GcLib/directx/*.cpp
     source/TouhouDanmakufu/Common/*.cpp ${executor}/*.cpp)
 add_executable(dnh_woo2 WIN32 ${woo_sources} ${executor}/DnhExecuter.rc)
+set_property(SOURCE ${executor}/DnhExecuter.rc APPEND PROPERTY OBJECT_DEPENDS
+    "${PROJECT_SOURCE_DIR}/${executor}/dnh_woo2.manifest")
 target_include_directories(dnh_woo2 PRIVATE ${executor})
 target_compile_definitions(dnh_woo2 PRIVATE WIN32 _WINDOWS UNICODE _UNICODE)
-target_link_options(dnh_woo2 PRIVATE -municode -static-libgcc -static-libstdc++)
+# Keep GCC's end files except the second RT_MANIFEST injected by WinLibs.
+execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -dumpspecs OUTPUT_VARIABLE gcc_specs)
+string(REGEX MATCH "\\*endfile:\n[^\n]+" end_files "${gcc_specs}")
+string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${end_files}")
+file(CONFIGURE OUTPUT woo.specs CONTENT "@end_files@\n\n" @ONLY)
+target_link_options(dnh_woo2 PRIVATE -specs=${CMAKE_CURRENT_BINARY_DIR}/woo.specs -municode -static-libgcc -static-libstdc++)
 target_link_libraries(dnh_woo2 PRIVATE
     zlib dnh_engine SDL3::SDL3-static d3d9 d3dx9_43 dxguid d3dxof dxerr9
     winmm comctl32 pdh gdi32 shlwapi psapi)

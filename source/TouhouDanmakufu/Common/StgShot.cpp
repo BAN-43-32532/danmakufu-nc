@@ -54,7 +54,7 @@ void StgShotManager::Render(int targetPriority)
 		graphics->SetFogEnable(false);
 
 	DxCamera2D* camera = graphics->GetCamera2D().GetPointer();
-	D3DXMATRIX matCamera = camera->GetMatrix();
+	engine::math::Mat4 matCamera = woo::matrix(camera->GetMatrix());
 
 	std::list<ref_count_ptr<StgShotObject>::unsync>::iterator itr = listObj_.begin();
 	for (; itr != listObj_.end(); itr++) {
@@ -147,7 +147,7 @@ void StgShotManager::DeleteInCircle(int typeDelete, int typeTo, int typeOnwer, i
 		if (typeOnwer != StgShotObject::OWNER_NULL && obj->GetOwnerType() != typeOnwer)
 			continue;
 
-		if (typeDelete == DEL_TYPE_SHOT && obj->GetLife() == StgShotObject::LIFE_SPELL_REGIST)
+		if (typeDelete == DEL_TYPE_SHOT && obj->GetLife() == static_cast<double>(StgShotObject::LIFE_SPELL_REGIST))
 			continue;
 
 		double sx = obj->GetPositionX();
@@ -1089,8 +1089,8 @@ void StgNormalShotObject::_AddIntersectionRelativeTarget()
 			else
 				angleZ = angle_.z;
 
-			double px = circle.GetX() * cos(D3DXToRadian(angleZ)) - (-circle.GetY()) * sin(D3DXToRadian(angleZ));
-			double py = circle.GetX() * sin(D3DXToRadian(angleZ)) + (-circle.GetY()) * cos(D3DXToRadian(angleZ));
+			double px = circle.GetX() * cos(woo::radians(angleZ)) - (-circle.GetY()) * sin(woo::radians(angleZ));
+			double py = circle.GetX() * sin(woo::radians(angleZ)) + (-circle.GetY()) * cos(woo::radians(angleZ));
 			circle.SetX(px + posX_);
 			circle.SetY(py + posY_);
 		} else {
@@ -1154,8 +1154,8 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgNormalShotObject::G
 			else
 				angleZ = angle_.z;
 
-			double px = circle.GetX() * cos(D3DXToRadian(angleZ)) - (-circle.GetY()) * sin(D3DXToRadian(angleZ));
-			double py = circle.GetX() * sin(D3DXToRadian(angleZ)) + (-circle.GetY()) * cos(D3DXToRadian(angleZ));
+			double px = circle.GetX() * cos(woo::radians(angleZ)) - (-circle.GetY()) * sin(woo::radians(angleZ));
+			double py = circle.GetX() * sin(woo::radians(angleZ)) + (-circle.GetY()) * cos(woo::radians(angleZ));
 			circle.SetX(px + posX_);
 			circle.SetY(py + posY_);
 		} else {
@@ -1170,11 +1170,11 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgNormalShotObject::G
 	return res;
 }
 
-void StgNormalShotObject::RenderOnShotManager(D3DXMATRIX& matO)
+void StgNormalShotObject::RenderOnShotManager(engine::math::Mat4& matO)
 {
 	if (!IsVisible())
 		return;
-	D3DXMATRIX mat = matO;
+	engine::math::Mat4 mat = matO;
 
 	StgShotData* shotData = _GetShotData();
 	if (shotData == NULL)
@@ -1202,9 +1202,9 @@ void StgNormalShotObject::RenderOnShotManager(D3DXMATRIX& matO)
 	if (renderer == NULL)
 		return;
 
-	D3DXMATRIX matScale;
-	D3DXMATRIX matRot;
-	D3DXMATRIX matTrans;
+	engine::math::Mat4 matScale;
+	engine::math::Mat4 matRot;
+	engine::math::Mat4 matTrans;
 	RECT rcSrc;
 	D3DCOLOR color;
 	if (delay_ > 0) {
@@ -1219,10 +1219,10 @@ void StgNormalShotObject::RenderOnShotManager(D3DXMATRIX& matO)
 		else
 			angleZ = angle_.z;
 
-		D3DXMatrixScaling(&matScale, expa, expa, 1.0f);
-		D3DXMatrixRotationYawPitchRoll(&matRot, D3DXToRadian(angle_.y), D3DXToRadian(angle_.x), D3DXToRadian(angleZ));
-		D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
-		mat = matScale * matRot * matTrans * mat;
+		matScale = engine::math::scale(expa, expa, 1.0f);
+		matRot = woo::rotation(woo::radians(angle_.y), woo::radians(angle_.x), woo::radians(angleZ));
+		matTrans = engine::math::translation(position_.x, position_.y, position_.z);
+		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
 
 		rcSrc = shotData->GetDelayRect();
 		color = shotData->GetDelayColor();
@@ -1233,10 +1233,10 @@ void StgNormalShotObject::RenderOnShotManager(D3DXMATRIX& matO)
 		else
 			angleZ = angle_.z;
 
-		D3DXMatrixScaling(&matScale, scale_.x, scale_.y, scale_.z);
-		D3DXMatrixRotationYawPitchRoll(&matRot, D3DXToRadian(angle_.y), D3DXToRadian(angle_.x), D3DXToRadian(angleZ));
-		D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
-		mat = matScale * matRot * matTrans * mat;
+		matScale = engine::math::scale(scale_.x, scale_.y, scale_.z);
+		matRot = woo::rotation(woo::radians(angle_.y), woo::radians(angle_.x), woo::radians(angleZ));
+		matTrans = engine::math::translation(position_.x, position_.y, position_.z);
+		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
 
 		rcSrc = shotData->GetRect(frameWork_);
 		color = color_;
@@ -1274,7 +1274,7 @@ void StgNormalShotObject::RenderOnShotManager(D3DXMATRIX& matO)
 		_SetVertexUV(verts[iVert], srcX[iVert], srcY[iVert]);
 		_SetVertexPosition(verts[iVert], destX[iVert], destY[iVert]);
 		_SetVertexColorARGB(verts[iVert], color);
-		verts[iVert].position = DxMath::VectMatMulti(verts[iVert].position, mat);
+		verts[iVert].position = woo::transform(verts[iVert].position, mat);
 	}
 
 	renderer->AddVertex(verts[0]);
@@ -1304,7 +1304,7 @@ void StgNormalShotObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 		StgShotObject* shot = (StgShotObject*)otherTarget->GetObject().GetPointer();
 		if (shot != NULL) {
 			bool bEraseShot = shot->IsEraseShot();
-			if (bEraseShot && life_ != LIFE_SPELL_REGIST)
+			if (bEraseShot && life_ != static_cast<double>(LIFE_SPELL_REGIST))
 				ConvertToItem();
 		}
 		break;
@@ -1314,7 +1314,7 @@ void StgNormalShotObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 		StgPlayerSpellObject* spell = (StgPlayerSpellObject*)otherTarget->GetObject().GetPointer();
 		if (spell != NULL) {
 			bool bEraseShot = spell->IsEraseShot();
-			if (bEraseShot && life_ != LIFE_SPELL_REGIST)
+			if (bEraseShot && life_ != static_cast<double>(LIFE_SPELL_REGIST))
 				ConvertToItem();
 		}
 		break;
@@ -1326,7 +1326,7 @@ void StgNormalShotObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 	}
 	}
 
-	if (life_ != LIFE_SPELL_REGIST)
+	if (life_ != static_cast<double>(LIFE_SPELL_REGIST))
 		life_ = max(life_ - damage, 0);
 }
 void StgNormalShotObject::_ConvertToItemAndSendEvent()
@@ -1452,7 +1452,7 @@ void StgLaserObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownT
 		StgShotObject* shot = (StgShotObject*)otherTarget->GetObject().GetPointer();
 		if (shot != NULL) {
 			bool bEraseShot = shot->IsEraseShot();
-			if (bEraseShot && life_ != LIFE_SPELL_REGIST) {
+			if (bEraseShot && life_ != static_cast<double>(LIFE_SPELL_REGIST)) {
 				damage = shot->GetDamage();
 				ConvertToItem();
 			}
@@ -1464,7 +1464,7 @@ void StgLaserObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownT
 		StgPlayerSpellObject* spell = (StgPlayerSpellObject*)otherTarget->GetObject().GetPointer();
 		if (spell != NULL) {
 			bool bEraseShot = spell->IsEraseShot();
-			if (bEraseShot && life_ != LIFE_SPELL_REGIST) {
+			if (bEraseShot && life_ != static_cast<double>(LIFE_SPELL_REGIST)) {
 				damage = spell->GetDamage();
 				ConvertToItem();
 			}
@@ -1472,7 +1472,7 @@ void StgLaserObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownT
 		break;
 	}
 	}
-	if (life_ != LIFE_SPELL_REGIST)
+	if (life_ != static_cast<double>(LIFE_SPELL_REGIST))
 		life_ = max(life_ - damage, 0);
 }
 
@@ -1589,11 +1589,11 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgLooseLaserObject::G
 	return res;
 }
 
-void StgLooseLaserObject::RenderOnShotManager(D3DXMATRIX& matO)
+void StgLooseLaserObject::RenderOnShotManager(engine::math::Mat4& matO)
 {
 	if (!IsVisible())
 		return;
-	D3DXMATRIX mat = matO;
+	engine::math::Mat4 mat = matO;
 
 	StgShotData* shotData = _GetShotData();
 	if (shotData == NULL)
@@ -1624,9 +1624,9 @@ void StgLooseLaserObject::RenderOnShotManager(D3DXMATRIX& matO)
 	if (renderer == NULL)
 		return;
 
-	D3DXMATRIX matScale;
-	D3DXMATRIX matRot;
-	D3DXMATRIX matTrans;
+	engine::math::Mat4 matScale;
+	engine::math::Mat4 matRot;
+	engine::math::Mat4 matTrans;
 	RECT rcSrc;
 	RECT rcDest;
 	D3DCOLOR color;
@@ -1636,10 +1636,10 @@ void StgLooseLaserObject::RenderOnShotManager(D3DXMATRIX& matO)
 		if (expa > 3.5)
 			expa = 3.5;
 
-		D3DXMatrixScaling(&matScale, expa, expa, 1.0f);
-		D3DXMatrixRotationYawPitchRoll(&matRot, 0, 0, D3DXToRadian(GetDirectionAngle() + 90));
-		D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
-		mat = matScale * matRot * matTrans * mat;
+		matScale = engine::math::scale(expa, expa, 1.0f);
+		matRot = woo::rotation(0, 0, woo::radians(GetDirectionAngle() + 90));
+		matTrans = engine::math::translation(position_.x, position_.y, position_.z);
+		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
 
 		rcSrc = shotData->GetDelayRect();
 		color = shotData->GetDelayColor();
@@ -1652,10 +1652,10 @@ void StgLooseLaserObject::RenderOnShotManager(D3DXMATRIX& matO)
 		if (height % 2 == 1)
 			rcDest.bottom += 1;
 	} else {
-		D3DXMatrixScaling(&matScale, 1.0f, 1.0f, 1.0f);
-		D3DXMatrixRotationYawPitchRoll(&matRot, 0, 0, D3DXToRadian(GetDirectionAngle() + 90));
-		D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
-		mat = matScale * matRot * matTrans * mat;
+		matScale = engine::math::scale(1.0f, 1.0f, 1.0f);
+		matRot = woo::rotation(0, 0, woo::radians(GetDirectionAngle() + 90));
+		matTrans = engine::math::translation(position_.x, position_.y, position_.z);
+		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
 
 		double radius = pow(pow(posXE_ - posX_, 2) + pow(posYE_ - posY_, 2), 0.5);
 		rcSrc = shotData->GetRect(frameWork_);
@@ -1687,7 +1687,7 @@ void StgLooseLaserObject::RenderOnShotManager(D3DXMATRIX& matO)
 		_SetVertexUV(verts[iVert], srcX[iVert], srcY[iVert]);
 		_SetVertexPosition(verts[iVert], destX[iVert], destY[iVert]);
 		_SetVertexColorARGB(verts[iVert], color);
-		verts[iVert].position = DxMath::VectMatMulti(verts[iVert].position, mat);
+		verts[iVert].position = woo::transform(verts[iVert].position, mat);
 	}
 
 	renderer->AddVertex(verts[0]);
@@ -1874,11 +1874,11 @@ void StgStraightLaserObject::_AddReservedShot(ref_count_ptr<StgShotObject>::unsy
 	obj->Activate();
 	objectManager->ActivateObject(obj->GetObjectID(), true);
 }
-void StgStraightLaserObject::RenderOnShotManager(D3DXMATRIX& matO)
+void StgStraightLaserObject::RenderOnShotManager(engine::math::Mat4& matO)
 {
 	if (!IsVisible())
 		return;
-	D3DXMATRIX mat = matO;
+	engine::math::Mat4 mat = matO;
 	StgShotData* shotData = _GetShotData();
 	if (shotData == NULL)
 		return;
@@ -1897,16 +1897,16 @@ void StgStraightLaserObject::RenderOnShotManager(D3DXMATRIX& matO)
 			return;
 
 		//レーザー
-		D3DXMATRIX matScale;
-		D3DXMATRIX matRot;
-		D3DXMATRIX matTrans;
+		engine::math::Mat4 matScale;
+		engine::math::Mat4 matRot;
+		engine::math::Mat4 matTrans;
 		RECT rcSrc;
 		RECT rcDest;
 		D3DCOLOR color;
-		D3DXMatrixScaling(&matScale, scaleX_, 1.0f, 1.0f);
-		D3DXMatrixRotationYawPitchRoll(&matRot, 0, 0, D3DXToRadian(angLaser_ + 270));
-		D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
-		D3DXMATRIX matLaser = matScale * matRot * matTrans * mat;
+		matScale = engine::math::scale(scaleX_, 1.0f, 1.0f);
+		matRot = woo::rotation(0, 0, woo::radians(angLaser_ + 270));
+		matTrans = engine::math::translation(position_.x, position_.y, position_.z);
+		engine::math::Mat4 matLaser = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
 
 		rcSrc = shotData->GetRect(frameWork_);
 		color = color_;
@@ -1938,7 +1938,7 @@ void StgStraightLaserObject::RenderOnShotManager(D3DXMATRIX& matO)
 			_SetVertexUV(verts[iVert], srcX[iVert], srcY[iVert]);
 			_SetVertexPosition(verts[iVert], destX[iVert], destY[iVert]);
 			_SetVertexColorARGB(verts[iVert], color);
-			verts[iVert].position = DxMath::VectMatMulti(verts[iVert].position, matLaser);
+			verts[iVert].position = woo::transform(verts[iVert].position, matLaser);
 		}
 
 		renderer->AddVertex(verts[0]);
@@ -1964,16 +1964,16 @@ void StgStraightLaserObject::RenderOnShotManager(D3DXMATRIX& matO)
 			return;
 
 		//光源
-		D3DXMATRIX matScale;
-		D3DXMATRIX matRot;
-		D3DXMATRIX matTrans;
+		engine::math::Mat4 matScale;
+		engine::math::Mat4 matRot;
+		engine::math::Mat4 matTrans;
 		RECT rcSrc;
 		RECT rcDest;
 		D3DCOLOR color;
-		D3DXMatrixScaling(&matScale, 1.0f, 1.0f, 1.0f);
-		D3DXMatrixRotationYawPitchRoll(&matRot, 0, 0, D3DXToRadian(angLaser_ + 270));
-		D3DXMatrixTranslation(&matTrans, position_.x, position_.y, position_.z);
-		D3DXMATRIX matSource = matScale * matRot * matTrans * mat;
+		matScale = engine::math::scale(1.0f, 1.0f, 1.0f);
+		matRot = woo::rotation(0, 0, woo::radians(angLaser_ + 270));
+		matTrans = engine::math::translation(position_.x, position_.y, position_.z);
+		engine::math::Mat4 matSource = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
 
 		rcSrc = shotData->GetDelayRect();
 		color = shotData->GetDelayColor();
@@ -1990,7 +1990,7 @@ void StgStraightLaserObject::RenderOnShotManager(D3DXMATRIX& matO)
 			_SetVertexUV(verts[iVert], srcX[iVert], srcY[iVert]);
 			_SetVertexPosition(verts[iVert], destX[iVert], destY[iVert]);
 			_SetVertexColorARGB(verts[iVert], color);
-			verts[iVert].position = DxMath::VectMatMulti(verts[iVert].position, matSource);
+			verts[iVert].position = woo::transform(verts[iVert].position, matSource);
 		}
 
 		renderer->AddVertex(verts[0]);
@@ -2193,8 +2193,8 @@ double StgShotObject::cssn(double s, double ang)
 }
 
 //Extremely special thanks to Natashi for making this not awful
-void StgCurveLaserObject::RenderOnShotManager(D3DXMATRIX& mat)
-{ //original: (D3DXMATRIX mat)
+void StgCurveLaserObject::RenderOnShotManager(engine::math::Mat4& mat)
+{ //original: (engine::math::Mat4 mat)
 	if (!IsVisible())
 		return;
 
@@ -2235,7 +2235,7 @@ void StgCurveLaserObject::RenderOnShotManager(D3DXMATRIX& mat)
 		if (expa > 3.5)
 			expa = 3.5;
 
-		double ang = GetDirectionAngle() + D3DXToRadian(270); //D3DXToRadian(GetDirectionAngle() + 270)
+		double ang = GetDirectionAngle() + woo::radians(270); //woo::radians(GetDirectionAngle() + 270)
 		double c = cos(ang);
 		double s = sin(ang);
 
@@ -2267,7 +2267,7 @@ void StgCurveLaserObject::RenderOnShotManager(D3DXMATRIX& mat)
 			vt.position.y = (px * s + py * c) + position_.y;
 			vt.position.z = position_.z;
 
-			vt.position = DxMath::VectMatMulti(vt.position, mat);
+			vt.position = woo::transform(vt.position, mat);
 			verts[iVert] = vt;
 		}
 
@@ -2365,7 +2365,7 @@ void StgCurveLaserObject::RenderOnShotManager(D3DXMATRIX& mat)
 				vt.position.x = (px * c - py * s) + posXS;
 				vt.position.y = (px * s + py * c) + posYS;
 				vt.position.z = position_.z;
-				vt.position = DxMath::VectMatMulti(vt.position, mat);
+				vt.position = woo::transform(vt.position, mat);
 				verts[iVert] = vt;
 			}
 

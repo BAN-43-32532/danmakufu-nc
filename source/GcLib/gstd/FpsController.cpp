@@ -1,4 +1,5 @@
 #include "FpsController.hpp"
+#include "../Compatibility.hpp"
 import dnh.engine.platform;
 
 using namespace gstd;
@@ -22,7 +23,7 @@ void FpsController::BeginFrame()
 	config.tick_hz = max(1, fps_);
 	config.pseudo_slow = max(1, GetControlObjectFps()) / config.tick_hz;
 	config.fast_mode = bFastMode_;
-	config.uncapped = !bUseTimer_;
+	config.uncapped = !woo::timed(bUseTimer_, rateSkip_);
 	pacer.configure(config).value();
 	pacer.begin_frame();
 }
@@ -35,6 +36,7 @@ void FpsController::ResetPacing()
 
 void FpsController::WaitForSample(std::function_ref<bool()> step)
 {
+	if (!woo::wait_for_sample(autoSkipCount_)) return;
 	timing_->pacer.run_slack_maintenance(timing_->deadline, 2'000'000, step);
 }
 
@@ -67,14 +69,15 @@ void StaticFpsController::AdvanceSkip()
 
 bool StaticFpsController::IsSkip()
 {
-	return !bCriticalFrame_ && (bFastMode_ || rateSkip_) && countSkip_ != 0;
+	int rate = bFastMode_ ? 10 : rateSkip_;
+	return !bCriticalFrame_ && rate != 0 && countSkip_ % (rate + 1) != 0;
 }
 
 void AutoSkipFpsController::AdvanceSkip()
 {
-	if (bCriticalFrame_) countSkip_ = 0;
-	else if (countSkip_ > 0) --countSkip_;
-	else countSkip_ = static_cast<int>(min(20, timing_->pacer.last_work_ns() / timing_->pacer.period_ns()));
+	if (bCriticalFrame_) autoSkipCount_ = 0;
+	else if (autoSkipCount_ > 0) --autoSkipCount_;
+	else autoSkipCount_ = static_cast<int>(min(20, timing_->pacer.last_work_ns() / timing_->pacer.period_ns()));
 }
 
 void FpsController::AddFpsControlObject(ref_count_weak_ptr<FpsControlObject> obj)

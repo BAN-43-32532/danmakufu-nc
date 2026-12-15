@@ -3,6 +3,7 @@
 
 #include "StgCommon.hpp"
 #include "StgIntersection.hpp"
+#include "WooMath.hpp"
 
 class StgShotDataList;
 class StgShotData;
@@ -195,7 +196,7 @@ public:
 	virtual void Work();
 	virtual void Render() {} //一括で描画するためオブジェクト管理での描画はしない
 	virtual void Activate() {}
-	virtual void RenderOnShotManager(D3DXMATRIX& mat) {}
+	virtual void RenderOnShotManager(engine::math::Mat4& mat) {}
 	double cssn(double s, double ang);
 	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
 	virtual void ClearShotObject() { ClearIntersectionRelativeTarget(); }
@@ -343,7 +344,7 @@ public:
 	virtual ~StgNormalShotObject();
 	int graze_interval = INT_MAX;
 	virtual void Work();
-	virtual void RenderOnShotManager(D3DXMATRIX& mat);
+	virtual void RenderOnShotManager(engine::math::Mat4& mat);
 	virtual void ClearShotObject();
 	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
 
@@ -398,7 +399,7 @@ class StgLooseLaserObject : public StgLaserObject {
 public:
 	StgLooseLaserObject(StgStageController* stageController);
 	virtual void Work();
-	virtual void RenderOnShotManager(D3DXMATRIX& mat);
+	virtual void RenderOnShotManager(engine::math::Mat4& mat);
 
 	virtual void RegistIntersectionTarget();
 	virtual std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> GetIntersectionTargetList();
@@ -429,7 +430,7 @@ class StgStraightLaserObject : public StgLaserObject {
 public:
 	StgStraightLaserObject(StgStageController* stageController);
 	virtual void Work();
-	virtual void RenderOnShotManager(D3DXMATRIX& mat);
+	virtual void RenderOnShotManager(engine::math::Mat4& mat);
 	virtual void RegistIntersectionTarget();
 	virtual std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> GetIntersectionTargetList();
 
@@ -466,7 +467,7 @@ protected:
 public:
 	StgCurveLaserObject(StgStageController* stageController);
 	virtual void Work();
-	virtual void RenderOnShotManager(D3DXMATRIX& mat);
+	virtual void RenderOnShotManager(engine::math::Mat4& mat);
 	virtual void RegistIntersectionTarget();
 	virtual std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> GetIntersectionTargetList();
 	void SetTipDecrement(double dec) { tipDecrement_ = dec; }

@@ -1,4 +1,5 @@
 #include "StgStageScript.hpp"
+#include "WooMath.hpp"
 #include "StgItem.hpp"
 #include "StgPlayer.hpp"
 #include "StgShot.hpp"
@@ -131,8 +132,8 @@ void StgStageScriptObjectManager::RenderObject(int priMin, int priMax)
 	int priCamera = stageInfo->GetCameraFocusPermitPriority();
 
 	double focusRatio = camera2D->GetRatio();
-	D3DXVECTOR2 orgFocusPos = camera2D->GetFocusPosition();
-	D3DXVECTOR2 focusPos = orgFocusPos;
+	auto orgFocusPos = woo::focus(camera2D->GetFocusPosition());
+	auto focusPos = orgFocusPos;
 	focusPos.x -= stgWidth / 2;
 	focusPos.y -= stgHeight / 2;
 
@@ -205,7 +206,7 @@ void StgStageScriptObjectManager::RenderObject(int priMin, int priMax)
 			bClearZBufferFor2DCoordinate = false;
 		}
 	}
-	camera2D->SetFocus(orgFocusPos);
+	camera2D->SetFocus(orgFocusPos.x, orgFocusPos.y);
 	camera2D->SetRatio(focusRatio);
 */
 }
@@ -3259,7 +3260,7 @@ gstd::value StgStageScript::Func_ObjShot_SetSpellResist(gstd::script_machine* ma
 	if (bRegist) {
 		life = StgShotObject::LIFE_SPELL_REGIST;
 	} else {
-		if (life >= StgShotObject::LIFE_SPELL_UNREGIST)
+		if (life >= static_cast<double>(StgShotObject::LIFE_SPELL_UNREGIST))
 			life = StgShotObject::LIFE_SPELL_UNREGIST;
 	}
 	obj->SetLife(life);
@@ -3554,7 +3555,7 @@ gstd::value StgStageScript::Func_ObjShot_IsSpellResist(gstd::script_machine* mac
 	if (obj == NULL)
 		return value();
 
-	bool res = obj->GetLife() == StgShotObject::LIFE_SPELL_REGIST;
+	bool res = obj->GetLife() == static_cast<double>(StgShotObject::LIFE_SPELL_REGIST);
 	return value(machine->get_engine()->get_boolean_type(), res);
 }
 

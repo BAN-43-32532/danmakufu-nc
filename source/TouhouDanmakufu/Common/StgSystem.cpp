@@ -1,4 +1,5 @@
 #include "StgSystem.hpp"
+#include "WooMath.hpp"
 
 #include "StgPackageController.hpp"
 #include "StgPlayer.hpp"
@@ -287,8 +288,8 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 	double focusRatioX = camera2D->GetRatioX();
 	double focusRatioY = camera2D->GetRatioY();
 	double focusAngleZ = camera2D->GetAngleZ();
-	D3DXVECTOR2 orgFocusPos = camera2D->GetFocusPosition();
-	D3DXVECTOR2 focusPos = orgFocusPos;
+	auto orgFocusPos = woo::focus(camera2D->GetFocusPosition());
+	auto focusPos = orgFocusPos;
 
 	ref_count_ptr<StgStageInformation> stageInfo = NULL;
 	if (bValidStage) {
@@ -297,12 +298,13 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 
 		//pause後に、フォーカスリセット値が上書きされていることがあるので
 		//STGシーン用にリセット値を更新する
-		gstd::ref_count_ptr<D3DXVECTOR2> pos = new D3DXVECTOR2();
+		using focus_type = decltype(std::declval<DxCamera2D&>().GetFocusPosition());
+		gstd::ref_count_ptr<focus_type> pos = new focus_type();
 		pos->x = (rcStgFrame.right - rcStgFrame.left) / 2;
 		pos->y = (rcStgFrame.bottom - rcStgFrame.top) / 2;
 		camera2D->SetResetFocus(pos);
 
-		orgFocusPos = camera2D->GetFocusPosition();
+		orgFocusPos = woo::focus(camera2D->GetFocusPosition());
 		focusPos = orgFocusPos;
 	} else {
 		stageInfo = new StgStageInformation();
@@ -315,7 +317,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 		stageInfo->SetStgFrameRect(rect);
 		if (scene != StgSystemInformation::SCENE_STG) {
 			//STGシーンでないならカメラ座標をリセットしておく
-			orgFocusPos = camera2D->GetFocusPosition();
+			orgFocusPos = woo::focus(camera2D->GetFocusPosition());
 			focusPos = orgFocusPos;
 		}
 	}
@@ -478,7 +480,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 			bClearZBufferFor2DCoordinate = false;
 		}
 	}
-	camera2D->SetFocus(orgFocusPos);
+	camera2D->SetFocus(orgFocusPos.x, orgFocusPos.y);
 	camera2D->SetRatioX(focusRatioX);
 	camera2D->SetRatioY(focusRatioY);
 	camera2D->SetAngleZ(focusAngleZ);
