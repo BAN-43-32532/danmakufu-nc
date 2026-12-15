@@ -48,11 +48,15 @@
 #include <cstdlib>
 #include <cwchar>
 #include <cstdint>
+#include <type_traits>
 using _int64 = std::int64_t;
 
 // Preserve Win32 comparisons and conversions for mixed arithmetic types.
-constexpr auto min(auto a, auto b) { return a < b ? a : b; }
-constexpr auto max(auto a, auto b) { return a > b ? a : b; }
+template <typename T>
+concept WooArithmetic = std::is_arithmetic_v<T>;
+
+constexpr auto min(WooArithmetic auto a, WooArithmetic auto b) { return a < b ? a : b; }
+constexpr auto max(WooArithmetic auto a, WooArithmetic auto b) { return a > b ? a : b; }
 
 #include <algorithm>
 #include <bitset>

@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 4.3)
+set(CMAKE_BUILD_TYPE_INIT Release)
 project(dnh_woo2 LANGUAGES C CXX RC)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -8,8 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
-set(cpu "$<IF:$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>,x86-64,i686>")
-add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-march=${cpu};-mno-fma;-ffp-contract=off>")
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-m64;-march=x86-64;-mno-fma;-ffp-contract=off>")
 
 file(GLOB zlib_sources CONFIGURE_DEPENDS third_party/zlib/*.c)
 add_library(zlib STATIC ${zlib_sources})
@@ -29,8 +29,9 @@ file(GLOB woo_sources CONFIGURE_DEPENDS
     source/TouhouDanmakufu/Common/*.cpp ${executor}/*.cpp)
 add_executable(dnh_woo2 WIN32 ${woo_sources} ${executor}/DnhExecuter.rc)
 target_include_directories(dnh_woo2 PRIVATE ${executor})
-target_compile_definitions(dnh_woo2 PRIVATE WIN32 _WINDOWS UNICODE _UNICODE NDEBUG)
-target_link_options(dnh_woo2 PRIVATE -municode -mcrtdll=ucrtbase -static -static-libgcc -static-libstdc++)
+target_compile_definitions(dnh_woo2 PRIVATE WIN32 _WINDOWS UNICODE _UNICODE)
+target_link_options(dnh_woo2 PRIVATE -municode -static-libgcc -static-libstdc++)
 target_link_libraries(dnh_woo2 PRIVATE
     zlib vorbis d3d9 d3dx9_43 dxguid dinput8 dsound d3dxof dxerr9
-    msacm32 winmm comctl32 pdh gdi32 shlwapi psapi winpthread)
+    msacm32 winmm comctl32 pdh gdi32 shlwapi psapi
+    -Wl,--whole-archive -l:libwinpthread.a -Wl,--no-whole-archive)
