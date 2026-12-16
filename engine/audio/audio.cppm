@@ -17,6 +17,11 @@ struct StreamInfo {
   std::uint32_t channels{};
   std::uint64_t frames{};
 
+  [[nodiscard]] constexpr auto uses_static_buffer(std::uint64_t file_bytes) const noexcept -> bool {
+    if (codec == audio::codec::wav) return file_bytes < (1u << 20u);
+    return sample_rate && frames <= 2ULL * sample_rate;
+  }
+
   auto duration() const -> double { return sample_rate ? static_cast<double>(frames) / sample_rate : 0.0; }
 };
 
@@ -27,7 +32,7 @@ struct Loop {
 
 class Decoder {
  public:
-  static auto open(ByteSource source, bool cache_short_wave = true) -> result<Decoder>;
+  static auto open(ByteSource source, bool cache_static = true) -> result<Decoder>;
   Decoder(Decoder&&) noexcept;
   auto operator=(Decoder&&) noexcept -> Decoder&;
   ~Decoder();
@@ -43,7 +48,7 @@ class Decoder {
   std::unique_ptr<Impl> impl_;
 };
 
-enum class audio_output_mode : std::uint8_t { silent_virtual_clock, auto_xaudio2 };
+enum class audio_output_mode : std::uint8_t { silent_virtual_clock, auto_xaudio2, offline_pcm };
 
 struct OutputStatus {
   audio_output_mode mode{audio_output_mode::silent_virtual_clock};
@@ -77,6 +82,7 @@ struct VoiceSnapshot {
   double          position{};  // Seconds
   double          volume{100};
   double          pan{};
+  float           left{1}, right{1};
   audio::division division{division::se};
   double          division_volume{100};
   double          gain{1};
@@ -95,28 +101,30 @@ class AudioSystem {
   auto operator=(AudioSystem&&) noexcept -> AudioSystem&;
   ~AudioSystem();
 
-  auto output_status() const -> OutputStatus;
-  auto output_mode() const -> audio_output_mode;
-  auto create_voice(ByteSource source) -> result<VoiceHandle>;
-  auto destroy_voice(VoiceHandle handle) -> status;
-  auto play(VoiceHandle handle, PlayParams params = {}) -> status;
-  auto stop(VoiceHandle handle) -> status;
-  auto seek(VoiceHandle handle, double seconds) -> status;
-  auto read_activity(std::vector<VoiceActivity>& activity) const -> void;
-  auto is_playing(VoiceHandle handle) const -> bool;
-  auto clear() -> void;
-  auto set_volume(VoiceHandle handle, double percent) -> status;
-  auto volume(VoiceHandle handle) const -> result<double>;
-  auto set_pan(VoiceHandle handle, double pan) -> status;
-  auto set_division(VoiceHandle handle, division division) -> status;
-  auto set_division_volume(division division, double percent) -> status;
-  auto set_fade(VoiceHandle handle, double rate) -> status;
-  auto set_fade_delete(VoiceHandle handle, double rate) -> status;
-  auto set_auto_delete(VoiceHandle handle, bool enabled = true) -> status;
-  auto fade_rate(VoiceHandle handle) const -> result<double>;
-  auto sample_rate(VoiceHandle handle) const -> result<std::uint32_t>;
-  auto voice_snapshot(VoiceHandle handle) const -> result<VoiceSnapshot>;
-  auto advance(double dt_sec) -> status;
+  auto               output_status() const -> OutputStatus;
+  auto               output_mode() const -> audio_output_mode;
+  auto               create_voice(ByteSource source) -> result<VoiceHandle>;
+  auto               destroy_voice(VoiceHandle handle) -> status;
+  auto               play(VoiceHandle handle, PlayParams params = {}) -> status;
+  auto               stop(VoiceHandle handle) -> status;
+  auto               seek(VoiceHandle handle, double seconds) -> status;
+  auto               read_activity(std::vector<VoiceActivity>& activity) const -> void;
+  auto               is_playing(VoiceHandle handle) const -> bool;
+  auto               clear() -> void;
+  auto               set_volume(VoiceHandle handle, double percent) -> status;
+  auto               volume(VoiceHandle handle) const -> result<double>;
+  auto               set_pan(VoiceHandle handle, double pan) -> status;
+  auto               set_division(VoiceHandle handle, division division) -> status;
+  auto               set_division_volume(division division, double percent) -> status;
+  auto               set_fade(VoiceHandle handle, double rate) -> status;
+  auto               set_fade_delete(VoiceHandle handle, double rate) -> status;
+  auto               set_auto_delete(VoiceHandle handle, bool enabled = true) -> status;
+  auto               fade_rate(VoiceHandle handle) const -> result<double>;
+  auto               sample_rate(VoiceHandle handle) const -> result<std::uint32_t>;
+  auto               voice_snapshot(VoiceHandle handle) const -> result<VoiceSnapshot>;
+  auto               advance(double dt_sec) -> status;
+  // Single-voice, interleaved float PCM before gain and pan, at the source sample rate.
+  [[nodiscard]] auto render_offline(VoiceHandle handle, std::span<float> samples) -> result<std::size_t>;
 
  private:
   struct Impl;

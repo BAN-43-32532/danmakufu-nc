@@ -81,6 +81,17 @@ struct Playback {
   VoiceSnapshot            state;
 };
 
+namespace {
+[[nodiscard]] auto pcm_frame(StreamInfo const& stream, double time) noexcept -> std::uint64_t {
+  return std::min(stream.frames, static_cast<std::uint64_t>(std::llround(time * stream.sample_rate)));
+}
+
+[[nodiscard]] auto pcm_loop(VoiceSnapshot const& state) noexcept -> Loop {
+  if (!state.play.loop_enable) return {};
+  return {pcm_frame(state.stream, state.play.loop_start), pcm_frame(state.stream, state.play.loop_end)};
+}
+}  // namespace
+
 struct Channel {
   IXAudio2SourceVoice*              voice{};
   std::array<std::vector<float>, 3> buffers;
@@ -136,14 +147,10 @@ struct Channel {
     IXAudio2SourceVoice_GetState(voice, &current, 0);
     baseline = current.SamplesPlayed;
     played = sent = next = 0;
-    eof = drained     = false;
-    loop              = {};
-    auto const& s     = job.state;
-    auto const  frame = [&](double time) {
-      return std::min(s.stream.frames, static_cast<std::uint64_t>(std::llround(time * rate)));
-    };
-    if (s.play.loop_enable) loop = {frame(s.play.loop_start), frame(s.play.loop_end)};
-    if (!job.decoder->seek(frame(s.position))) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    eof = drained = false;
+    auto const& s = job.state;
+    loop          = pcm_loop(s);
+    if (!job.decoder->seek(pcm_frame(s.stream, s.position))) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     revision = job.revision;
     for (auto& block: buffers) block.resize(std::max<std::size_t>(1, static_cast<std::size_t>(rate) / 50) * channels);
     return S_OK;
@@ -153,11 +160,8 @@ struct Channel {
     auto const& s  = job.state;
     auto        hr = IXAudio2SourceVoice_SetVolume(voice, static_cast<float>(s.gain), 0);
     if (FAILED(hr)) return hr;
-    auto const pan   = static_cast<float>(s.pan / 100.0);
-    auto const left  = 1.0F - std::max(pan, 0.0F);
-    auto const right = 1.0F + std::min(pan, 0.0F);
     if (channels <= 2) {
-      std::array const matrix{left, channels == 1 ? right : 0.0F, 0.0F, right};
+      std::array const matrix{s.left, channels == 1 ? s.right : 0.0F, 0.0F, s.right};
       hr = IXAudio2SourceVoice_SetOutputMatrix(
         voice, reinterpret_cast<IXAudio2Voice*>(endpoint.master), channels, 2, matrix.data(), 0
       );
@@ -251,9 +255,11 @@ struct AudioSystem::Impl {
   bool                    pending{};
   OutputStatus            output{};
   std::uint64_t           revision{};
+  bool const              offline;
   std::jthread            worker;  // Joined before slots or mutex are destroyed.
 
-  explicit Impl(audio_output_mode mode) {
+  explicit Impl(audio_output_mode mode): offline(mode == audio_output_mode::offline_pcm) {
+    if (offline) output.mode = mode;
     if (mode == audio_output_mode::auto_xaudio2) {
       output.ready = false;
       worker       = std::jthread([this](std::stop_token const& stop) { run(stop); });
@@ -469,7 +475,7 @@ auto AudioSystem::output_mode() const -> audio_output_mode { return output_statu
 
 auto AudioSystem::create_voice(ByteSource source) -> result<VoiceHandle> {
   // The silent clock advances from stream metadata and never requests a PCM buffer.
-  auto decoder = Decoder::open(std::move(source), impl_->worker.joinable());
+  auto decoder = Decoder::open(std::move(source), impl_->offline || impl_->worker.joinable());
   if (!decoder) return std::unexpected(decoder.error());
   auto            owned = std::make_shared<Decoder>(std::move(*decoder));
   std::lock_guard guard(impl_->mutex);
@@ -596,7 +602,15 @@ auto AudioSystem::set_pan(VoiceHandle handle, double pan) -> status {
   auto*           slot = impl_->find(handle);
   if (!slot) return std::unexpected(error::invalid_handle);
   if (!std::isfinite(pan)) return std::unexpected(error::invalid_argument);
-  slot->state.pan = std::clamp(pan, -100.0, 100.0);
+  // Woo computes DirectSound pan in hundredths of a decibel at SetPanRate time.
+  auto& s                = slot->state;
+  s.pan                  = std::clamp(pan, -100.0, 100.0);
+  auto const rate        = s.volume / 100.0 * impl_->divisions[std::to_underlying(s.division)] / 100.0;
+  auto const span        = static_cast<std::int32_t>(10000 * rate) / 2;
+  auto const attenuation = static_cast<std::int32_t>(span * std::abs(s.pan) / 100.0);
+  auto const gain        = static_cast<float>(std::pow(10.0, -attenuation / 2000.0));
+  s.left                 = s.pan > 0 ? gain : 1.F;
+  s.right                = s.pan < 0 ? gain : 1.F;
   return {};
 }
 
@@ -663,6 +677,27 @@ auto AudioSystem::fade_rate(VoiceHandle handle) const -> result<double> {
 
 auto AudioSystem::sample_rate(VoiceHandle handle) const -> result<std::uint32_t> {
   return voice_snapshot(handle).transform([](auto const& s) { return s.stream.sample_rate; });
+}
+
+auto AudioSystem::render_offline(VoiceHandle handle, std::span<float> samples) -> result<std::size_t> {
+  if (!impl_->offline) return std::unexpected(error::invalid_argument);
+  std::shared_ptr<Decoder> retired;
+  std::lock_guard          guard(impl_->mutex);
+  auto* const              slot = impl_->find(handle);
+  if (!slot) return std::unexpected(error::invalid_handle);
+  auto const& s = slot->state;
+  if (samples.size() % s.stream.channels) return std::unexpected(error::invalid_argument);
+  std::ranges::fill(samples, 0.F);
+  if (!s.playing || samples.empty()) return 0;
+  auto const start   = pcm_frame(s.stream, slot->playback.seconds);
+  auto&      decoder = *slot->decoder;
+  if (start != decoder.tell() && !decoder.seek(start)) return std::unexpected(error::seek_failed);
+  auto const count = decoder.read(samples, pcm_loop(s));
+  if (!count) return std::unexpected(count.error());
+  retired = slot->tick(
+    static_cast<double>(*count) / s.stream.sample_rate, !s.play.loop_enable && decoder.tell() == s.stream.frames
+  );
+  return *count;
 }
 
 auto AudioSystem::advance(double dt_sec) -> status {

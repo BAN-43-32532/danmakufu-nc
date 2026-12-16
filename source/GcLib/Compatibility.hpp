@@ -15,8 +15,8 @@ constexpr auto wait_for_sample(int auto_skip_count) noexcept -> bool {
   return auto_skip_count <= 0;
 }
 
-constexpr auto retrigger(bool small_file, bool wav) noexcept -> bool {
-  return small_file && wav;
+constexpr auto retrigger(auto file_bytes, auto const& stream) noexcept -> bool {
+  return stream.uses_static_buffer(file_bytes);
 }
 
 constexpr auto keep_player(bool valid, bool auto_delete, bool playing) noexcept -> bool {

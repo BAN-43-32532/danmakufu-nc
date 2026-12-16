@@ -2,6 +2,7 @@
 #include "../Compatibility.hpp"
 #include <algorithm>
 #include <expected>
+#include <cstdio>
 #include <span>
 #include <utility>
 import dnh.engine.core;
@@ -14,11 +15,13 @@ namespace directx {
 struct AudioSession {
 	engine::EngineContext context;
 	bool silent;
+	bool trace{};
+	uint64_t frame{1};
 	long lastError{};
 	std::vector<audio::VoiceActivity> activity;
 	explicit AudioSession(bool headless)
 		: context{audio::AudioSystem(headless ? audio::audio_output_mode::silent_virtual_clock : audio::audio_output_mode::auto_xaudio2)},
-		  silent(headless) {}
+		  silent(headless), trace(headless && GetEnvironmentVariableW(L"DNH_AUDIO_TRACE", nullptr, 0) > 0) {}
 };
 
 struct SoundVoice {
@@ -66,6 +69,7 @@ auto DirectSoundManager::voice_counts() const -> std::pair<uint64_t, uint64_t>
 void DirectSoundManager::Update()
 {
 	auto& system = session_->context.audio;
+	if (session_->trace) ++session_->frame;
 	if (session_->silent && !system.advance(1.0 / 60.0)) Logger::WriteTop(L"Audio clock error");
 	auto status = system.output_status();
 	if (status.hresult != session_->lastError) {
@@ -109,8 +113,8 @@ ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool
 		Logger::WriteTop(ErrorUtility::GetFileNotFoundErrorMessage(path));
 		return NULL;
 	}
-	bool smallFile = reader->GetFileSize() < 1024 * 1024;
-	auto handle = system.create_voice({static_cast<uint64_t>(reader->GetFileSize()),
+	auto const fileBytes = static_cast<uint64_t>(reader->GetFileSize());
+	auto handle = system.create_voice({fileBytes,
 		[reader, lock = std::make_unique<CriticalSection>()](uint64_t offset, std::span<std::byte> out) mutable -> size_t {
 			Lock guard(*lock);
 			if (out.empty()) return reader->Seek(static_cast<LONG>(offset)) != FALSE;
@@ -121,7 +125,7 @@ ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool
 		return NULL;
 	}
 	ref_count_ptr<SoundPlayer> player = new SoundPlayer(std::make_unique<SoundVoice>(session_, *handle), path);
-	player->smallFile_ = smallFile;
+	player->fileBytes_ = fileBytes;
 	Lock guard(lock_);
 	mapPlayer_[path].push_back(player);
 	return player;
@@ -189,12 +193,20 @@ bool SoundPlayer::Play(PlayStyle& style)
 	auto snapshot = s->context.audio.voice_snapshot(voice_->handle);
 	if (!snapshot) return false;
 	p.resume_from_pause = style.IsRestart();
-	p.retrigger_if_playing = woo::retrigger(smallFile_, snapshot->stream.codec == audio::codec::wav);
+	p.retrigger_if_playing = woo::retrigger(fileBytes_, snapshot->stream);
 	if (auto manager = DirectSoundManager::GetBase(); manager && !p.retrigger_if_playing) {
 		auto info = manager->GetSoundInfo(path_);
 		if (info != NULL) woo::apply_sound_info(p, info->GetLoopStartTime(), info->GetLoopEndTime());
 	}
-	return s->context.audio.play(voice_->handle, p).has_value();
+	auto& audio = s->context.audio;
+	if (!s->trace) return audio.play(voice_->handle, p).has_value();
+	// The headless game advances on one thread. Count starts, including accepted restarts.
+	auto before = audio.output_status().voices_played;
+	auto result = audio.play(voice_->handle, p);
+	std::printf("audio_event frame=%llu active=%d local=%d started=%llu file=%ls\n",
+		s->frame, snapshot->playing, p.retrigger_if_playing, audio.output_status().voices_played - before,
+		PathProperty::GetFileName(path_).c_str());
+	return result.has_value();
 }
 WAVEFORMATEX SoundPlayer::GetWaveFormat()
 {

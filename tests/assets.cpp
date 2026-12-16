@@ -1,13 +1,17 @@
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "../source/GcLib/Compatibility.hpp"
 #include "../source/GcLib/gstd/File.hpp"
 import dnh.engine.core.types;
 import dnh.engine.image;
@@ -17,7 +21,77 @@ import dnh.engine.shader;
 namespace fs = std::filesystem;
 
 namespace {
+// Replay the recorded main-shot requests against the actual file, without emitting sound.
+auto replay_shots(fs::path const& log, std::string const& name, std::span<std::byte const> bytes, unsigned expected)
+  -> bool {
+  using namespace engine::audio;
+  using namespace std::chrono_literals;
+  std::ifstream         trace(log);
+  std::string           line;
+  std::vector<unsigned> frames;
+  while (std::getline(trace, line)) {
+    constexpr std::string_view prefix{"audio_event frame="};
+    if (!line.starts_with(prefix) || !line.ends_with(" file=" + name)) continue;
+    unsigned   frame{};
+    auto const parsed = std::from_chars(line.data() + prefix.size(), line.data() + line.size(), frame);
+    if (
+      parsed.ec != std::errc{}
+      || !line.contains(" local=1 started=1 ")
+      || frame > 4000
+      || (!frames.empty() && frame <= frames.back())
+    )
+      return false;
+    frames.push_back(frame);
+  }
+  if (frames.size() != expected) return false;
+  AudioSystem audio(audio_output_mode::auto_xaudio2);
+  auto const  h = audio.create_voice(engine::ByteSource::memory(bytes));
+  if (!h || !audio.set_volume(*h, 0)) return false;
+  auto const info = audio.voice_snapshot(*h)->stream;
+  PlayParams params{.retrigger_if_playing = woo::retrigger(bytes.size(), info)};
+  if (!params.retrigger_if_playing) return false;
+  for (int i = 0; i < 500 && !audio.output_status().ready; ++i) std::this_thread::sleep_for(2ms);
+  if (audio.output_mode() != audio_output_mode::auto_xaudio2) return false;
+  auto previous = frames.front();
+  for (auto frame: frames) {
+    std::this_thread::sleep_for(std::chrono::duration<double>((frame - previous) / 60.0));
+    if (!audio.play(*h, params)) return false;
+    previous = frame;
+  }
+  for (int i = 0; i < 200 && audio.output_status().source_starts < expected; ++i) std::this_thread::sleep_for(2ms);
+  if (!audio.destroy_voice(*h)) return false;
+  for (int i = 0; i < 500; ++i) {
+    auto const status = audio.output_status();
+    if (status.source_voices_created == status.source_voices_destroyed) break;
+    std::this_thread::sleep_for(2ms);
+  }
+  auto const status = audio.output_status();
+  std::cout
+    << "XAudio2 "
+    << log.filename()
+    << " "
+    << name
+    << " starts="
+    << status.source_starts
+    << "/"
+    << expected
+    << " created="
+    << status.source_voices_created
+    << " destroyed="
+    << status.source_voices_destroyed
+    << " HRESULT="
+    << status.hresult
+    << std::endl;
+  return status.mode == audio_output_mode::auto_xaudio2
+      && !status.hresult
+      && status.source_starts == expected
+      && status.source_voices_created == 2
+      && status.source_voices_destroyed == status.source_voices_created;
+}
+
 struct Audit {
+  fs::path                      traces;
+  unsigned                      experiments{};
   std::map<std::string, size_t> counts;
   std::ofstream                 translated;
   size_t                        errors{};
@@ -62,7 +136,39 @@ struct Audit {
       using namespace engine::audio;
       auto decoder = Decoder::open(engine::ByteSource::memory(bytes));
       if (!decoder) return fail(name, "audio open");
-      auto               info = decoder->info();
+      if (!traces.empty()) {
+        auto const file = name.filename().string();
+        auto       run  = [&](char const* log, unsigned count) {
+          if (!replay_shots(traces / log, file, bytes, count)) fail(name, log);
+          ++experiments;
+        };
+        if (file == "se_plst00.ogg") run("hsob.log", 85);
+        if (file == "se_plst00.wav") {
+          run("dlw.log", 663);
+          run("stage4.log", 514);
+        }
+      }
+      auto       info   = decoder->info();
+      auto const local  = info.uses_static_buffer(bytes.size());
+      auto const format = info.codec == codec::ogg ? "ogg"
+                        : info.codec == codec::wav ? "wav"
+                        : text.starts_with("RIFF") ? "tag85"
+                                                   : "mp3";
+      ++counts[std::string(format) + (local ? "_resident" : "_stream")];
+      std::cout
+        << "audio "
+        << name.filename()
+        << " format="
+        << format
+        << " rate="
+        << info.sample_rate
+        << " frames="
+        << info.frames
+        << " seconds="
+        << info.duration()
+        << " resident="
+        << local
+        << '\n';
       std::vector<float> samples(8192 * info.channels);
       while (decoder->tell() < info.frames) {
         auto n = decoder->read(samples);
@@ -151,6 +257,13 @@ int main(int argc, char** argv) {
   Audit audit;
   audit.translated.open(argv[1]);
   if (!audit.translated) return 2;
-  for (int i = 2; i < argc; ++i) audit.scan(fs::absolute(argv[i]), files);
+  int first = 2;
+  if (std::string_view(argv[first]) == "--shot-traces") {
+    if (argc < 5) return 2;
+    audit.traces = argv[3];
+    first        = 4;
+  }
+  for (int i = first; i < argc; ++i) audit.scan(fs::absolute(argv[i]), files);
+  if (!audit.traces.empty() && audit.experiments != 3) return 1;
   return audit.errors ? 1 : 0;
 }

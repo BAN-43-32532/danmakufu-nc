@@ -37,7 +37,7 @@ public:
  gfx::PresentConfig present;
  int                frames = 0, frame_limit = 300, exit_code = 1;
  bool               live_stage{};
- int                stage_limit = 0, max_shots = 0, sampled_frame = 0;
+ int                stage_seed{}, stage_limit = 0, max_shots = 0, sampled_frame = 0;
  uint64_t           input_hash = 14695981039346656037ULL;
  DWORD              started    = 0;
  std::map<int, int> keys;

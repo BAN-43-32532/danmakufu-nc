@@ -308,18 +308,20 @@ Decoder::Decoder(Decoder&&) noexcept                    = default;
 auto Decoder::operator=(Decoder&&) noexcept -> Decoder& = default;
 Decoder::~Decoder()                                     = default;
 
-auto Decoder::open(ByteSource source, bool cache_short_wave) -> result<Decoder> {
+auto Decoder::open(ByteSource source, bool cache_static) -> result<Decoder> {
   Decoder    decoder(std::move(source));
   auto const result = decoder.impl_->open();
   if (decoder.impl_->input.failed) return std::unexpected(error::read_failed);
   if (!result) return std::unexpected(result.error());
   auto const info = decoder.info();
   if (!info.frames || !info.sample_rate || !info.channels) return std::unexpected(error::invalid_stream);
-  if (cache_short_wave && info.codec == codec::wav && decoder.impl_->input.source.size() < (1u << 20u)) {
+  if (cache_static && info.uses_static_buffer(decoder.impl_->input.source.size())) {
     std::vector<float> samples(info.frames * info.channels);
     if (decoder.read(samples) != info.frames) return std::unexpected(error::read_failed);
-    decoder.impl_->resident     = std::move(samples);
-    decoder.impl_->cursor       = 0;
+    decoder.impl_->resident = std::move(samples);
+    decoder.impl_->cursor   = 0;
+    decoder.impl_->ogg.reset();
+    decoder.impl_->mp3.reset();
     decoder.impl_->input.source = ByteSource{0, {}};
   }
   return decoder;

@@ -24,6 +24,7 @@ public:
 	};
 
 public:
+	int liveStageSeed{};
 	StgSystemController();
 	~StgSystemController();
 	void Initialize(ref_count_ptr<StgSystemInformation> infoSystem);

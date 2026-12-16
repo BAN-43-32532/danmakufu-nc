@@ -240,6 +240,7 @@ void SceneManager::TransPackageScene(ref_count_ptr<ScriptInformation> infoMain, 
 			task = new EStgSystemController();
 		else
 			task = new PStgSystemController();
+		task->liveStageSeed = EApplication::GetInstance()->stage_seed;
 
 		//STGタスク初期化
 		ETaskManager* taskManager = ETaskManager::GetInstance();

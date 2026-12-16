@@ -275,6 +275,8 @@ bool EApplication::_Loop() {
     if (replay && package) {
       auto recording = package->GetPackageInformation()->GetReplayInformation();
       if (recording != NULL) summary += L" replay_file=" + PathProperty::GetFileName(recording->GetPath());
+    }
+    if (tracking) {
       summary += StringUtility::Format(
         L" seed=%d input_hash=%016llx paused=%d", data->GetMersenneTwister()->GetSeed(), input_hash, data->IsPause()
       );

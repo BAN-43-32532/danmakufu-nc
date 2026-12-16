@@ -86,7 +86,9 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	//リプレイ関連(スクリプト初期化前)
 	if (!infoStage_->IsReplay()) {
 		//乱数
-		int randSeed = infoStage_->GetMersenneTwister()->SeedRNG();
+		int randSeed = systemController_->liveStageSeed;
+		if (randSeed) infoStage_->SetMersenneTwisterSeed(randSeed);
+		else randSeed = infoStage_->GetMersenneTwister()->SeedRNG();
 		replayStageData->SetRandSeed(randSeed);
 
 		//ステージ情報
