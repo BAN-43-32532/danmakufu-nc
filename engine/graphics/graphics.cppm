@@ -1,10 +1,13 @@
 module;
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -404,20 +407,33 @@ concept render_backend = requires(
   { view.telemetry() } -> std::same_as<FrameTelemetry>;
 };
 
+struct BackendStatus {
+  std::string_view name;
+  bool             available{};
+};
+
 template<render_backend... backends>
 struct BackendList {
+  static auto enumerate(DeviceConfig const& config) -> std::array<BackendStatus, sizeof...(backends)> {
+    return {
+      BackendStatus{backends::backend_name, backends::probe(config)}
+      ...
+    };
+  }
+
   static auto select_and_run(std::string_view requested, DeviceConfig const& config, auto&& action) -> status {
-    status     outcome = std::unexpected(error::platform_unavailable);
-    auto const attempt = [&]<class backend_type>(std::type_identity<backend_type> tag) {
-      if ((!requested.empty() && requested != backend_type::backend_name) || !backend_type::probe(config)) return false;
+    bool const automatic = requested.empty() || requested == "auto";
+    status     outcome   = std::unexpected(error::platform_unavailable);
+    auto const attempt   = [&]<class backend_type>(std::type_identity<backend_type> tag) {
+      if ((!automatic && requested != backend_type::backend_name) || !backend_type::probe(config)) return false;
       if constexpr (std::same_as<decltype(action(tag)), void>) {
         action(tag);
         outcome = {};
       } else outcome = action(tag);
-      return true;
+      return !automatic || outcome.has_value();
     };
-    if ((attempt(std::type_identity<backends>{}) || ...)) return outcome;
-    return std::unexpected(error::platform_unavailable);
+    static_cast<void>((attempt(std::type_identity<backends>{}) || ...));
+    return outcome;
   }
 };
 
@@ -463,6 +479,49 @@ class D3d12Backend {
 };
 
 static_assert(render_backend<D3d12Backend>);
+
+class D3d11Backend {
+ public:
+  static constexpr std::string_view backend_name     = "d3d11";
+  static constexpr std::uint64_t    sdl_window_flags = 0;
+  static auto                       probe(DeviceConfig const& config) -> bool;
+  D3d11Backend();
+  ~D3d11Backend();
+  D3d11Backend(D3d11Backend&&) noexcept;
+  auto operator=(D3d11Backend&&) noexcept -> D3d11Backend&;
+  auto initialize(DeviceConfig const& config) -> status;
+  auto resize(std::uint32_t width, std::uint32_t height) -> status;
+  auto create_texture(
+    std::uint32_t              width,
+    std::uint32_t              height,
+    pixel_format               format,
+    std::span<std::byte const> rgba,
+    TextureDesc                desc = {}
+  ) -> result<TextureHandle>;
+  auto create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices) -> result<MeshHandle>;
+  auto create_shader(shader::Program const& program) -> result<ShaderHandle>;
+  auto destroy_shader(ShaderHandle handle) -> status;
+  auto destroy_mesh(MeshHandle mesh) -> status;
+  auto create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;
+  auto destroy_texture(TextureHandle texture) -> status;
+  auto create_render_target(std::uint32_t width, std::uint32_t height) -> result<RenderTargetHandle>;
+  auto render_target_texture(RenderTargetHandle target) const -> result<TextureHandle>;
+  auto destroy_render_target(RenderTargetHandle target) -> status;
+  auto submit(RenderFrame const& frame) -> status;
+  auto present() -> status;
+  auto wait_for_frame() -> status;
+  auto drain_retired_step() -> bool;
+  auto
+  readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
+    -> status;
+  auto telemetry() const -> FrameTelemetry;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+static_assert(render_backend<D3d11Backend>);
 
 template<render_backend backend_type>
 class Renderer {
@@ -527,3 +586,189 @@ class Renderer {
   backend_type backend_;
 };
 }  // namespace engine::graphics
+
+// Internal draw contracts shared by the concrete backends.
+namespace engine::graphics::detail {
+enum class stream_kind : std::uint8_t { triangles, sprites, mesh, present };
+
+struct PipelineKey {
+  stream_kind kind{};
+  blend_mode  blend{};
+  unsigned    samples{1};
+  bool        test{}, write{};
+  cull_mode   cull{};
+  unsigned    technique{}, pass{};
+  topology    primitive{};
+  bool        skin{}, legacy{};
+  auto        operator<=>(PipelineKey const&) const = default;
+};
+
+inline auto mesh_key(DrawMesh3d const& draw, unsigned samples) -> PipelineKey {
+  return {stream_kind::mesh, draw.blend, samples, draw.depth_test, draw.depth_write, draw.cull};
+}
+
+inline auto draw_key(Draw2d const& draw, unsigned samples) -> PipelineKey {
+  return {
+    stream_kind::triangles,
+    draw.blend,
+    samples,
+    draw.depth_test,
+    draw.depth_write,
+    draw.cull,
+    0,
+    0,
+    draw.primitive,
+    !draw.skin.empty(),
+    draw.legacy_blend
+  };
+}
+
+// Resolve t0 identically when validating and when copying SRVs.
+inline auto sampled_texture(ShaderBinding const& binding, TextureHandle fallback, unsigned slot) -> TextureHandle {
+  auto t = binding.textures[slot];
+  return slot == 0 && !t.generation ? fallback : t;
+}
+
+auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size_t> {
+  std::size_t bytes{};
+  unsigned    draws{};
+  for (auto const& pass: frame.passes) {
+    auto* surface = backend.destination(pass.target);
+    if (!surface) return std::unexpected(error::invalid_handle);
+    auto const samples       = surface->output().samples;
+    auto const valid_texture = [&](TextureHandle t) {
+      if (t == TextureHandle{}) return true;
+      auto* source = backend.find(t);
+      return source && source != surface;
+    };
+    auto const validate_binding = [&](ShaderBinding const& binding, TextureHandle fallback) -> status {
+      if (binding.shader == ShaderHandle{}) {
+        if (
+          binding.technique
+          || binding.pass
+          || !binding.cbuffer_bytes.empty()
+          || std::ranges::any_of(binding.textures, [](auto h) { return h != TextureHandle{}; })
+        )
+          return std::unexpected(error::invalid_argument);
+        return {};
+      }
+      if (!backend.valid_shader(binding.shader)) return std::unexpected(error::invalid_handle);
+      for (unsigned i = 0; i < 8u; ++i)
+        if (!valid_texture(sampled_texture(binding, fallback, i))) return std::unexpected(error::invalid_handle);
+      auto const& techniques = backend.effects[binding.shader.index].program.techniques;
+      if (binding.technique >= techniques.size()) return std::unexpected(error::invalid_argument);
+      auto const& passes = techniques[binding.technique].passes;
+      if (binding.pass >= passes.size() || binding.cbuffer_bytes.size() != passes[binding.pass].cbuffer_size)
+        return std::unexpected(error::invalid_argument);
+      bytes += 255 + binding.cbuffer_bytes.size();
+      return {};
+    };
+    auto const append = [&](auto const& data) {
+      auto const size = data.size() * sizeof(data.front());
+      if (!size || size > std::numeric_limits<unsigned>::max() || ++draws > submission_capacity) return false;
+      bytes += size;
+      return true;
+    };
+    if (surface->depth && pass.clear_depth.enabled && !(pass.clear_depth.depth >= 0 && pass.clear_depth.depth <= 1))
+      return std::unexpected(error::invalid_argument);
+    for (auto const& draw: pass.meshes) {
+      if (!backend.valid_mesh(draw.mesh) || !valid_texture(draw.texture)) return std::unexpected(error::invalid_handle);
+      if (
+        ++draws > submission_capacity
+        || draw.sampler > sampler_mode::linear_wrap
+        || ((draw.depth_test || draw.depth_write) && !surface->depth)
+        || (draw.fog_enable && pass.fog.enabled && !(pass.fog.end > pass.fog.start))
+      )
+        return std::unexpected(error::invalid_argument);
+      if (!backend.prepare(mesh_key(draw, samples))) return std::unexpected(error::platform_unavailable);
+    }
+    for (auto const& draw: pass.draws) {
+      if (!valid_texture(draw.texture)) return std::unexpected(error::invalid_handle);
+      if (
+        draw.comparison < alpha_compare::never
+        || draw.comparison > alpha_compare::always
+        || !std::isfinite(draw.alpha_threshold)
+      )
+        return std::unexpected(error::invalid_argument);
+      if (
+        draw.primitive > topology::points
+        || draw.sampler > sampler_mode::linear_wrap
+        || ((draw.depth_test || draw.depth_write) && !surface->depth)
+      )
+        return std::unexpected(error::invalid_argument);
+      auto const group = draw.primitive == topology::triangles ? 3u : draw.primitive == topology::lines ? 2u : 1u;
+      if (draw.skin.empty()) {
+        if (draw.vertices.size() % group || !append(draw.vertices)) return std::unexpected(error::invalid_argument);
+      } else if (draw.skin.size() % group || !draw.shader.shader.generation || !append(draw.skin))
+        return std::unexpected(error::invalid_argument);
+      if (auto ok = validate_binding(draw.shader, draw.texture); !ok) return std::unexpected(ok.error());
+      if (!backend.prepare(draw_key(draw, samples), draw.shader)) return std::unexpected(error::platform_unavailable);
+    }
+    for (auto const& draw: pass.sprites) {
+      if (!valid_texture(draw.texture)) return std::unexpected(error::invalid_handle);
+      if (
+        !append(draw.instances) || draw.sampler > sampler_mode::linear_wrap || draw.scope > alpha_scope::premultiplied
+      )
+        return std::unexpected(error::invalid_argument);
+      for (auto const& item: draw.instances)
+        if (
+          item.mode > sprite_mode::gradient_glyph
+          || (item.mode != sprite_mode::solid && !draw.texture.generation && !draw.shader.shader.generation)
+        )
+          return std::unexpected(error::invalid_argument);
+      if (auto ok = validate_binding(draw.shader, draw.texture); !ok) return std::unexpected(ok.error());
+      if (!backend.prepare({stream_kind::sprites, draw.blend, samples}, draw.shader))
+        return std::unexpected(error::platform_unavailable);
+    }
+  }
+  for (auto const& pass: frame.presents) {
+    auto* out = backend.destination(pass.destination);
+    if (!out || !backend.find(pass.source) || pass.source == pass.destination)
+      return std::unexpected(error::invalid_handle);
+    if (
+      ++draws > submission_capacity
+      || pass.config.filter > present_filter::bicubic_lanczos
+      || pass.config.aa > present_aa::fxaa
+      || !std::isfinite(pass.config.cas_sharpness)
+    )
+      return std::unexpected(error::invalid_argument);
+    if (!backend.prepare({stream_kind::present, blend_mode::opaque, out->output().samples}))
+      return std::unexpected(error::platform_unavailable);
+  }
+  return bytes;
+}
+
+struct Extent {
+  unsigned width, height;
+};
+
+struct Constants {
+  math::Mat4              projection{}, model_view{};
+  std::array<unsigned, 4> control{};
+  math::Color             fog{};
+  std::array<float, 4>    options{};
+};
+
+static_assert(sizeof(Constants) == 44 * sizeof(float));
+
+inline auto next_level(std::span<std::byte const> rgba, Extent parent, unsigned channels) -> std::vector<std::byte> {
+  auto const [parent_width, parent_height] = parent;
+  auto const             width = std::max(1u, parent_width / 2), height = std::max(1u, parent_height / 2);
+  // Partition odd dimensions as well, so the last row and column contribute.
+  std::vector<std::byte> filtered(std::size_t{width} * height * channels);
+  for (unsigned y = 0; y < height; ++y)
+    for (unsigned x = 0; x < width; ++x) {
+      auto const left = x * parent_width / width, right = (x + 1) * parent_width / width;
+      auto const top = y * parent_height / height, bottom = (y + 1) * parent_height / height;
+      auto const count = std::max(1u, (right - left) * (bottom - top));
+      for (unsigned c = 0; c < channels; ++c) {
+        unsigned sum{};
+        for (auto j = top; j < bottom; ++j)
+          for (auto i = left; i < right; ++i)
+            sum += std::to_integer<unsigned>(rgba[(j * parent_width + i) * channels + c]);
+        filtered[(y * width + x) * channels + c] = static_cast<std::byte>((sum + count / 2) / count);
+      }
+    }
+  return filtered;
+}
+}  // namespace engine::graphics::detail

@@ -614,11 +614,12 @@ gstd::value StgControlScript::Func_RenderToTextureA1(gstd::script_machine* machi
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	ref_count_ptr<Texture> texture = script->_GetTexture(name);
 	if (texture == NULL)
-		textureManager->GetTexture(name);
+		texture = textureManager->GetTexture(name);
 	if (texture == NULL && textureManager->IsDataExists(name)) {
 		texture = new Texture();
-		texture->CreateRenderTarget(name);
+		if (!texture->CreateRenderTarget(name)) return value();
 	}
+	if (texture == NULL) return value();
 
 	graphics->SetRenderTarget(texture);
 	graphics->BeginScene(bClear);
@@ -647,12 +648,13 @@ gstd::value StgControlScript::Func_RenderToTextureB1(gstd::script_machine* machi
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	ref_count_ptr<Texture> texture = script->_GetTexture(name);
 	if (texture == NULL)
-		textureManager->GetTexture(name);
+		texture = textureManager->GetTexture(name);
 
 	if (texture == NULL && textureManager->IsDataExists(name)) {
 		texture = new Texture();
-		texture->CreateRenderTarget(name);
+		if (!texture->CreateRenderTarget(name)) return value();
 	}
+	if (texture == NULL) return value();
 
 	graphics->SetRenderTarget(texture);
 	graphics->BeginScene(bClear);

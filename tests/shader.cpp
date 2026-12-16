@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../source/GcLib/directx/HLSL.hpp"
+#include "pixel.hpp"
 import dnh.engine.shader;
 import dnh.engine.math;
 import dnh.engine.graphics;
@@ -31,7 +32,8 @@ auto require(bool value, std::source_location loc = std::source_location::curren
   }
 }
 
-auto warp(fx::Program const& skin) -> void {
+template<engine::graphics::render_backend backend_type>
+auto warp(fx::Program const& skin, PixelComparison& diff) -> void {
   using namespace engine::graphics;
   static_assert(render_backend<D3d12Backend> && sizeof(ShaderHandle) == 8);
   auto program = fx::compile(R"fx(
@@ -58,7 +60,8 @@ auto warp(fx::Program const& skin) -> void {
  )fx");
   if (!program) std::cerr << program.error();
   require(program.has_value());
-  Renderer<D3d12Backend> r;
+  std::cout << "backend=" << backend_type::backend_name << "\n";
+  Renderer<backend_type> r;
   require(r.initialize({.prefer_warp = true, .enable_debug_layer = true}).has_value() && r.telemetry().is_warp);
   auto handle  = r.create_shader(*program);
   auto rt      = r.create_render_target(8, 8);
@@ -105,6 +108,7 @@ auto warp(fx::Program const& skin) -> void {
     std::vector<std::uint8_t> pixels;
     unsigned                  w{}, h{};
     require(r.submit({{pass}}) && r.readback_rgba(*rt, w, h, pixels) && w == 8 && h == 8 && pixels.size() == 256);
+    diff.record(pixels);
     for (std::size_t i = 0; i < pixels.size(); ++i) require(pixels[i] == expected[i % 4]);
   };
   auto view = r.render_target_texture(*rt);
@@ -261,6 +265,10 @@ auto main(int argc, char** argv) -> int {
   auto const& vs = skin->techniques.at(0).passes.at(0);
   if (vs.vertex.empty() || vs.constants.empty()) return 1;
   std::cout << "Shader skin VS bytes=" << vs.vertex.size() << " constants=" << vs.constants.size() << '\n';
-  warp(*skin);
+  PixelComparison diff;
+  warp<engine::graphics::D3d12Backend>(*skin, diff);
+  diff.comparing = true;
+  warp<engine::graphics::D3d11Backend>(*skin, diff);
+  require(diff.exact());
   return 0;
 }

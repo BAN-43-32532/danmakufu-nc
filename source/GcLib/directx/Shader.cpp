@@ -221,8 +221,8 @@ void ShaderManager::_EndShader(Shader* shader)
 	shader->_End();
 
 	if (preShader != NULL) {
-		shader->_Begin();
-		shader->_BeginPass();
+		preShader->_Begin();
+		preShader->_BeginPass();
 	}
 }
 

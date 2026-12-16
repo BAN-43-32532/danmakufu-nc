@@ -1,3 +1,4 @@
+#include <bit>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -7,17 +8,34 @@
 using namespace directx;
 
 namespace {
+// Only inspect driver availability. Power policy remains under driver control.
+auto probe_nvapi() -> void {
+  auto module = LoadLibraryExW(L"nvapi64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!module) return;
+  using query_type               = void* (*)(unsigned);
+  using call_type                = int    (*)();
+  auto                     query = std::bit_cast<query_type>(GetProcAddress(module, "nvapi_QueryInterface"));
+  if (query) {
+    auto init   = std::bit_cast<call_type>(query(0x0150e828u));
+    auto unload = std::bit_cast<call_type>(query(0xd22bdd7eu));
+    if (init && unload && init() == 0) unload();
+  }
+  FreeLibrary(module);
+}
+
 auto release_resource(engine::status status) -> void {
-  if (!status) throw gstd::wexception(L"Invalid D3D12 resource retirement");
+  if (!status) throw gstd::wexception(L"Invalid GPU resource retirement");
 }
 
 auto checked(auto r) -> typename decltype(r)::value_type {
-  if (!r) throw gstd::wexception(L"D3D12 resource allocation failed");
+  if (!r) throw gstd::wexception(L"GPU resource allocation failed");
   return *r;
 }
 }  // namespace
 
 auto GraphicsSession::start() -> void {
+  pending_.clear();
+  batches_.clear();
   frame        = {};
   queued_draws = 0;
   binding      = {};
@@ -35,26 +53,58 @@ auto GraphicsSession::start() -> void {
   canvas  = {};
   output  = {};
   current = {};
-  renderer.reset();
-  renderer = std::make_unique<renderer_type>();
-  if (!renderer->initialize(device)) throw gstd::wexception(L"D3D12 initialization failed");
+  renderer12_.reset();
+  renderer11_.reset();
+  auto attempt = [&]<class backend_type>(std::type_identity<backend_type>) -> engine::status {
+    auto candidate = std::make_unique<gfx::Renderer<backend_type>>();
+    auto ok        = candidate->initialize(device);
+    if (!ok) {
+      auto message = std::string("Backend initialization failed: ") + backend_type::backend_name.data();
+      std::fprintf(stderr, "%s (hr=0x%08x)\n", message.c_str(), unsigned(candidate->telemetry().last_hresult));
+      gstd::Logger::WriteTop(gstd::StringUtility::ConvertMultiToWide(message));
+      return ok;
+    }
+    if constexpr (std::same_as<backend_type, gfx::D3d12Backend>) {
+      kind_       = backend_kind::d3d12;
+      renderer12_ = std::move(candidate);
+    } else {
+      kind_       = backend_kind::d3d11;
+      renderer11_ = std::move(candidate);
+    }
+    return {};
+  };
+  auto result = graphics_backends::select_and_run(request.name, device, attempt);
+  if (!result && !request.strict && request.name != "auto" && !request.name.empty()) {
+    std::fprintf(stderr, "Configured backend %s unavailable, falling back to auto\n", request.name.c_str());
+    gstd::Logger::WriteTop(L"Configured backend unavailable, falling back to auto");
+    request.name = "auto";
+    result       = graphics_backends::select_and_run(request.name, device, attempt);
+  }
+  if (!result) {
+    std::fprintf(stderr, "Unavailable backend: %s\n", request.name.c_str());
+    throw gstd::wexception(L"Unavailable graphics backend: " + gstd::StringUtility::ConvertMultiToWide(request.name));
+  }
+  if (device.native_window && !device.prefer_warp && request.gpu_boost) {
+    auto stats = with_renderer([](auto& r) { return r.telemetry(); });
+    if (!stats.is_warp && stats.adapter_name.contains("NVIDIA")) probe_nvapi();
+  }
   resize(device.width, device.height);
 }
 
 auto GraphicsSession::resize(unsigned w, unsigned h) -> void {
-  if (!renderer || !w || !h) return;
+  if (!active() || !w || !h) return;
   bool const resizing_canvas = current == canvas;
   if (canvas.generation) {
     if (device.width == w && device.height == h) return;
     flush();
-    if (failed || !renderer->resize(w, h)) {
+    if (failed || !with_renderer([&](auto& gpu) { return gpu.resize(w, h); })) {
       failed = true;
       return;
     }
-    release_resource(renderer->destroy_render_target(canvas));
+    release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(canvas); }));
     canvas = {};
     if (!device.native_window && output.generation) {
-      release_resource(renderer->destroy_render_target(output));
+      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(output); }));
       output = {};
     }
   }
@@ -63,32 +113,38 @@ auto GraphicsSession::resize(unsigned w, unsigned h) -> void {
   scale         = std::min(float(w) / width, float(h) / height);
   if (present.filter == gfx::present_filter::compat_bilinear || present.filter == gfx::present_filter::integer_nearest)
     scale = 1;
-  canvas = checked(
-    renderer->create_render_target({unsigned(std::lround(width * scale)), unsigned(std::lround(height * scale)), true})
-  );
+  canvas = checked(with_renderer([&](auto& gpu) {
+    return gpu.create_render_target(
+      {unsigned(std::lround(width * scale)), unsigned(std::lround(height * scale)), true}
+    );
+  }));
   if (resizing_canvas) current = canvas;
-  if (!device.native_window) output = checked(renderer->create_render_target(w, h));
+  if (!device.native_window) output = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target(w, h); }));
 }
 
 auto GraphicsSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) -> gfx::TextureHandle {
-  if (!image || !renderer) return {};
+  if (!image || !active()) return {};
   if (image->glyph) {
     // A text object can span more than one atlas page before its first draw.
     if (image->page != atlas.page()) {
       auto& handle = old_pages[image->page];
       if (!handle.generation) {
-        handle = checked(renderer->create_texture(
-          atlas.side(), atlas.side(), gfx::pixel_format::r8_unorm, std::as_bytes(std::span(*image->page))
-        ));
+        handle = checked(with_renderer([&](auto& gpu) {
+          return gpu.create_texture(
+            atlas.side(), atlas.side(), gfx::pixel_format::r8_unorm, std::as_bytes(std::span(*image->page))
+          );
+        }));
         stale_maps.push_back(handle);
       }
       return handle;
     }
     if (!glyph_map.generation || atlas.dirty()) {
       if (glyph_map.generation) stale_maps.push_back(glyph_map);
-      glyph_map = checked(
-        renderer->create_texture(atlas.side(), atlas.side(), gfx::pixel_format::r8_unorm, std::as_bytes(atlas.pixels()))
-      );
+      glyph_map = checked(with_renderer([&](auto& gpu) {
+        return gpu.create_texture(
+          atlas.side(), atlas.side(), gfx::pixel_format::r8_unorm, std::as_bytes(atlas.pixels())
+        );
+      }));
       atlas.mark_uploaded();
     }
     return glyph_map;
@@ -99,38 +155,41 @@ auto GraphicsSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) 
   if (!image->target && p.rgba.empty()) return {};
   if (!image->mip.generation && !image->handle.generation) images.push_back(image);
   if (image->target) {
-    image->rt = checked(renderer->create_render_target({p.width, p.height, true}));
-    h         = checked(renderer->render_target_texture(image->rt));
+    image->rt = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target({p.width, p.height, true}); }));
+    h         = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(image->rt); }));
   } else
-    h = checked(renderer->create_texture(
-      p.width, p.height, gfx::pixel_format::rgba8_unorm, std::as_bytes(std::span(p.rgba)), {mip}
-    ));
+    h = checked(with_renderer([&](auto& gpu) {
+      return gpu.create_texture(
+        p.width, p.height, gfx::pixel_format::rgba8_unorm, std::as_bytes(std::span(p.rgba)), {mip}
+      );
+    }));
   return h;
 }
 
 auto GraphicsSession::resolve(std::shared_ptr<GpuEffect> const& effect) -> gfx::ShaderHandle {
-  if (!effect || !renderer) return {};
+  if (!effect || !active()) return {};
   if (!effect->handle.generation) {
-    effect->handle = checked(renderer->create_shader(effect->program));
+    effect->handle = checked(with_renderer([&](auto& gpu) { return gpu.create_shader(effect->program); }));
     effects.push_back(effect);
   }
   return effect->handle;
 }
 
 auto GraphicsSession::collect() -> void {
-  for (auto h: stale_maps) release_resource(renderer->destroy_texture(h));
+  for (auto h: stale_maps) release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_texture(h); }));
   stale_maps.clear();
   old_pages.clear();
   std::erase_if(images, [&](auto const& i) {
     if (i.use_count() != 1) return false;
-    if (i->rt.generation) release_resource(renderer->destroy_render_target(i->rt));
-    else if (i->handle.generation) release_resource(renderer->destroy_texture(i->handle));
-    if (i->mip.generation) release_resource(renderer->destroy_texture(i->mip));
+    if (i->rt.generation) release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(i->rt); }));
+    else if (i->handle.generation)
+      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_texture(i->handle); }));
+    if (i->mip.generation) release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_texture(i->mip); }));
     return true;
   });
   std::erase_if(effects, [&](auto const& e) {
     if (e.use_count() != 1) return false;
-    release_resource(renderer->destroy_shader(e->handle));
+    release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_shader(e->handle); }));
     return true;
   });
 }
@@ -160,11 +219,32 @@ auto GraphicsSession::pass(bool clearing) -> gfx::RenderPass& {
   return p;
 }
 
-auto GraphicsSession::flush() -> void {
-  if (!frame.passes.empty() || !frame.presents.empty()) {
-    if (!renderer->submit(frame)) {
+auto GraphicsSession::prepare_frame() -> void {
+  for (auto const& item: pending_) {
+    auto& batch  = item.batch == batches_.size() ? frame : batches_[item.batch];
+    auto& draw   = batch.passes[item.pass].draws[item.draw];
+    draw.texture = resolve(item.image, draw.projected);
+  }
+  pending_.clear();
+  for (auto const& batch: batches_) {
+    if (!with_renderer([&](auto& gpu) { return gpu.submit(batch); })) {
       failed = true;
-      if (!renderer->telemetry().device_removed) throw gstd::wexception(L"D3D12 frame submission failed");
+      if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
+        throw gstd::wexception(L"Graphics batch submission failed");
+      break;
+    }
+    passes += batch.passes.size();
+  }
+  batches_.clear();
+}
+
+auto GraphicsSession::flush() -> void {
+  prepare_frame();
+  if (!frame.passes.empty() || !frame.presents.empty()) {
+    if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) {
+      failed = true;
+      if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
+        throw gstd::wexception(L"Graphics frame submission failed");
     }
     passes      += frame.passes.size();
     queued_draws = 0;
@@ -179,7 +259,7 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
   auto&                w    = image.width;
   auto&                h    = image.height;
   auto&                data = image.rgba;
-  if (!renderer->readback_rgba(handle, w, h, data)) return false;
+  if (!with_renderer([&](auto& gpu) { return gpu.readback_rgba(handle, w, h, data); })) return false;
   if (rect) {
     RECT bounds{0, 0, LONG(w), LONG(h)}, r{};
     if (!IntersectRect(&r, &bounds, rect)) return false;
@@ -206,13 +286,15 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
     sum      += 54 * r + 183 * g + 19 * b;
   }
   collect();
-  if (!renderer->wait_for_frame()) return false;
-  while (renderer->drain_retired_step()) {}
-  auto t = renderer->telemetry();
+  if (!with_renderer([&](auto& gpu) { return gpu.wait_for_frame(); })) return false;
+  while (drain_retired_step()) {}
+  auto t = with_renderer([&](auto& gpu) { return gpu.telemetry(); });
   std::printf(
-    "warp adapter=%s is_warp=%d debug_active=%d debug_error_count=%llu pending_retirements=%llu device_removed=%d "
+    "warp backend=%s adapter=%s is_warp=%d debug_active=%d debug_error_count=%llu pending_retirements=%llu "
+    "device_removed=%d "
     "recoveries=%llu frames=%llu size=%ux%u nonblack=%u colored=%u mean_luma=%.2f draws=%llu meshes=%llu fx=%llu "
     "glyphs=%llu fonts=%llu targets=%llu passes=%llu\n",
+    kind_ == backend_kind::d3d12 ? "d3d12" : "d3d11",
     t.adapter_name.c_str(),
     t.is_warp,
     t.debug_layer_active,
@@ -254,14 +336,18 @@ auto GraphicsSession::draw(
   Texture*               texture,
   int                    format
 ) -> void {
-  if (!renderer || count <= 0) return;
+  if (!active() || count <= 0) return;
   auto image = texture ? texture->asset() : nullptr;
-  // Reserve one descriptor group for the final presentation draw.
-  if (queued_draws >= gfx::submission_capacity - 1) flush();
+  // Split only the recorded data here. Submission happens at frame or capture boundaries.
+  if (queued_draws >= gfx::submission_capacity - 1) {
+    batches_.push_back(std::move(frame));
+    frame        = {};
+    queued_draws = 0;
+  }
   ++queued_draws;
-  auto& p              = pass(false);
-  auto& draw           = p.draws.emplace_back();
-  draw.texture         = resolve(image, format != 0);
+  auto& p    = pass(false);
+  auto& draw = p.draws.emplace_back();
+  if (image) pending_.push_back({batches_.size(), frame.passes.size() - 1, p.draws.size() - 1, image});
   draw.shader          = binding;
   draw.glyph           = image && image->glyph;
   draw.legacy_blend    = true;

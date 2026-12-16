@@ -23,10 +23,11 @@ module;
 #include <memory>
 #include <span>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 #include <windows.h>
+
+#include "builtin.hpp"
 
 module dnh.engine.graphics;
 import dnh.engine.math;
@@ -34,6 +35,8 @@ import dnh.engine.shader;
 import dnh.engine.core.types;
 
 namespace engine::graphics {
+using namespace detail;
+
 namespace {
 constexpr auto unavailable  = std::unexpected(error::platform_unavailable);
 constexpr auto bad_argument = std::unexpected(error::invalid_argument);
@@ -308,171 +311,6 @@ auto subresource(Surface const& surface) -> D3D12_TEXTURE_COPY_LOCATION {
   return location;
 }
 
-constexpr char shader[] = R"(
-cbuffer Scene : register(b0) {
- row_major float4x4 projection;
- row_major float4x4 model_view;
- uint4 control;
- float4 fog_color;
- float4 options;
-};
-Texture2D atlas : register(t0);
-SamplerState point_clamp : register(s8);
-SamplerState linear_clamp : register(s9);
-SamplerState anisotropic_wrap : register(s10);
-SamplerState point_wrap : register(s11);
-SamplerState linear_wrap : register(s12);
-
-struct Vertex {
- float4 position : SV_Position;
- float2 uv : TEXCOORD;
- float4 color : COLOR;
- nointerpolation uint mode : TEXCOORD1;
- float fog : TEXCOORD2;
-};
-Vertex vs_main(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
- Vertex v;
- v.position=mul(float4(pos,1),projection);
- v.uv=uv;
- v.color=color.bgra;
- v.mode=control.x;
- v.fog=0;
- if(options.w>0){float4 eye=mul(float4(pos,1),model_view);v.fog=saturate((eye.z-options.x)*options.y);}
- return v;
-}
-float2 corner(uint id){
- return float2(id==1 || id>=4,id==2 || id==3 || id==5);
-}
-Vertex vs_sprite(uint id:SV_VertexID,float3 pos:POSITION,float2 size:TEXCOORD0,float3 anchor:TEXCOORD1,
- float4 rect:TEXCOORD2,float4 color:COLOR0,uint mode:TEXCOORD3,float4 bottom:COLOR1){
- float2 t=corner(id);
- float2 d=t*size-anchor.xy;
- float s,c;
- sincos(anchor.z,s,c);
- pos.xy+=float2(c*d.x-s*d.y,s*d.x+c*d.y);
- Vertex v=vs_main(pos,lerp(rect.xy,rect.zw,t),mode==3?lerp(color,bottom,t.y):color);
- v.mode=mode;
- return v;
-}
-Vertex vs_mesh(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
- float4 eye=mul(float4(pos,1),model_view);
- Vertex v=vs_main(pos,uv,color);
- v.position=mul(eye,projection);
- v.fog=saturate((eye.z-options.x)*options.y);
- return v;
-}
-float4 sample_atlas(float2 uv) {
- if(control.y==0) return atlas.Sample(point_clamp,uv);
- if(control.y==1) return atlas.Sample(linear_clamp,uv);
- if(control.y==3) return atlas.Sample(point_wrap,uv);
- if(control.y==4) return atlas.Sample(linear_wrap,uv);
- return atlas.Sample(anisotropic_wrap,uv);
-}
-bool passes_alpha(float alpha) {
- uint op=control.w>>1;
- if(op==0 || op==8)return true;
- float a=round(saturate(alpha)*255), ref=round(options.z*255);
- if(op==2)return a<ref;
- if(op==3)return a==ref;
- if(op==4)return a<=ref;
- if(op==5)return a>ref;
- if(op==6)return a!=ref;
- if(op==7)return a>=ref;
- return false;
-}
-float4 ps_main(Vertex v):SV_Target{
- float4 result=v.color;
- if(v.mode!=0){
- float4 texel=sample_atlas(v.uv);
- if(v.mode>=2) result.a*=texel.r;
- else {
- if(control.z==2)result.a=1;
- if(control.z==1)texel.rgb=texel.a>0?texel.rgb/texel.a:0;
- result*=texel;
- }
- }
- result.rgb=lerp(result.rgb,fog_color.rgb,v.fog);
- if((control.w&1)!=0)result.rgb*=result.a;
- if(!passes_alpha(result.a))discard;
- return result;
-}
-
-struct SkinOutput {float4 position:SV_Position;float4 diffuse:COLOR;float2 uv:TEXCOORD0;float fog:FOG;};
-float4 ps_skin(SkinOutput v):SV_Target{
- float4 result=v.diffuse;
- if(control.x!=0)result*=sample_atlas(v.uv);
- if(!passes_alpha(result.a))discard;
- result.rgb=lerp(result.rgb,fog_color.rgb,saturate(1-v.fog)*options.w);
- return result;
-}
-struct Screen {float4 position:SV_Position;float2 uv:TEXCOORD;};
-Screen vs_present(uint id:SV_VertexID){
- Screen v;
- v.uv=corner(id);
- v.position=float4(v.uv*float2(2,-2)+float2(-1,1),0,1);
- return v;
-}
-float4 linear_sample(float2 uv){return atlas.SampleLevel(linear_clamp,uv,0);}
-float4 cubic(float t){
- float t2=t*t,t3=t*t2;
- return float4(-t+2*t2-t3,2-5*t2+3*t3,t+4*t2-3*t3,-t2+t3)*0.5;
-}
-float4 resample(float2 uv,float2 size){
- if(control.x==0)return linear_sample(uv);
- if(control.x==1)return atlas.SampleLevel(point_clamp,uv,0);
- float2 p=uv*size;
- if(control.x==2){
- float2 delta=frac(p)-0.5;
- float2 scale=max(1,options.xy);
- float2 edge=0.5-0.5/scale;
- return linear_sample((floor(p)+0.5+(delta-clamp(delta,-edge,edge))*scale)/size);
- }
- p-=0.5;
- float4 wx=cubic(frac(p.x)),wy=cubic(frac(p.y)),sum=0;
- [unroll] for(int y=0;y<4;++y)
- [unroll] for(int x=0;x<4;++x)
- sum+=wx[x]*wy[y]*linear_sample((floor(p)+float2(x,y)-0.5)/size);
- return saturate(sum);
-}
-float luma(float3 c){return dot(c,float3(0.299,0.587,0.114));}
-float3 antialias(float2 uv,float2 step_uv,float3 center){
- float nw=luma(linear_sample(uv-step_uv).rgb);
- float ne=luma(linear_sample(uv+step_uv*float2(1,-1)).rgb);
- float sw=luma(linear_sample(uv+step_uv*float2(-1,1)).rgb);
- float se=luma(linear_sample(uv+step_uv).rgb);
- float lo=min(luma(center),min(min(nw,ne),min(sw,se)));
- float hi=max(luma(center),max(max(nw,ne),max(sw,se)));
- if(hi-lo<max(0.0312,hi*0.125))return center;
- float2 dir=float2(sw+se-nw-ne,nw+sw-ne-se);
- float norm=min(abs(dir.x),abs(dir.y))+max((nw+ne+sw+se)/32,1.0/128);
- dir=clamp(dir/norm,-8,8)*step_uv;
- float3 a=(linear_sample(uv-dir/6).rgb+linear_sample(uv+dir/6).rgb)*0.5;
- float3 b=a*0.5+(linear_sample(uv-dir*0.5).rgb+linear_sample(uv+dir*0.5).rgb)*0.25;
- return luma(b)<lo || luma(b)>hi?a:b;
-}
-// FidelityFX CAS cross kernel, with a per-channel contrast limit.
-float3 sharpen(float2 uv,float2 step_uv,float3 center){
- float3 n=linear_sample(uv-float2(0,step_uv.y)).rgb;
- float3 s=linear_sample(uv+float2(0,step_uv.y)).rgb;
- float3 e=linear_sample(uv+float2(step_uv.x,0)).rgb;
- float3 w=linear_sample(uv-float2(step_uv.x,0)).rgb;
- float3 lo=min(center,min(min(n,s),min(e,w)));
- float3 hi=max(center,max(max(n,s),max(e,w)));
- float3 amp=sqrt(saturate(min(lo,1-hi)/max(hi,0.00001)));
- float3 weight=-amp/lerp(8,5,options.z);
- return saturate((center+weight*(n+s+e+w))/(1+4*weight));
-}
-float4 ps_present(Screen v):SV_Target{
- uint w,h;
- atlas.GetDimensions(w,h);
- float2 size=float2(w,h);
- float4 color=resample(v.uv,size);
- if(control.y!=0)color.rgb=antialias(v.uv,1/size,color.rgb);
- if(control.z!=0)color.rgb=sharpen(v.uv,1/size,color.rgb);
- return color;
-}
-)";
-
 auto binary(ID3DBlob* blob) -> D3D12_SHADER_BYTECODE {
   return {ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob)};
 }
@@ -480,8 +318,8 @@ auto binary(ID3DBlob* blob) -> D3D12_SHADER_BYTECODE {
 auto compile(char const* entry, char const* profile, Com<ID3DBlob>& code) -> HRESULT {
   Com<ID3DBlob> diagnostics;
   auto const    hr = D3DCompile(
-    shader,
-    sizeof(shader) - 1,
+    builtin::source,
+    sizeof(builtin::source) - 1,
     nullptr,
     nullptr,
     nullptr,
@@ -532,19 +370,6 @@ constexpr auto blends = []() consteval {
   for (unsigned i = 0; i < blend_count; ++i) states[i] = blend_state(static_cast<blend_mode>(i));
   return states;
 }();
-enum class stream_kind : std::uint8_t { triangles, sprites, mesh, present };
-
-struct PipelineKey {
-  stream_kind kind{};
-  blend_mode  blend{};
-  unsigned    samples{1};
-  bool        test{}, write{};
-  cull_mode   cull{};
-  unsigned    technique{}, pass{};
-  topology    primitive{};
-  bool        skin{}, legacy{};
-  auto        operator<=>(PipelineKey const&) const = default;
-};
 
 struct Effect {
   shader::Program                                 program;
@@ -891,11 +716,12 @@ struct D3d12Backend::Impl {
          | (tearing ? static_cast<unsigned>(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) : 0u);
   }
 
-  auto acquire(unsigned width, unsigned height) -> bool {
+  auto acquire(Extent size) -> bool {
     for (unsigned i = 0; i < back_count; ++i) {
-      auto& b                     = buffers[i];
-      std::tie(b.width, b.height) = std::pair{width, height};
-      b.state                     = D3D12_RESOURCE_STATE_PRESENT;
+      auto& b  = buffers[i];
+      b.width  = size.width;
+      b.height = size.height;
+      b.state  = D3D12_RESOURCE_STATE_PRESENT;
       if (!check(IDXGISwapChain3_GetBuffer(swap.get(), i, IID_ID3D12Resource, b.resource.address()))) return false;
       ID3D12Device_CreateRenderTargetView(device.get(), b.resource.get(), nullptr, rtv.cpu(capacity + i));
     }
@@ -936,7 +762,7 @@ struct D3d12Backend::Impl {
     )
       return false;
     latency = IDXGISwapChain3_GetFrameLatencyWaitableObject(swap.get());
-    return latency && acquire(config.width, config.height);
+    return latency && acquire({config.width, config.height});
   }
 
   auto setup(DeviceConfig const& config) -> bool {
@@ -1108,152 +934,11 @@ struct D3d12Backend::Impl {
     return b.resource.get() ? &b : nullptr;
   }
 
-  static auto mesh_key(DrawMesh3d const& draw, unsigned samples) -> PipelineKey {
-    return {stream_kind::mesh, draw.blend, samples, draw.depth_test, draw.depth_write, draw.cull};
-  }
-
-  static auto draw_key(Draw2d const& draw, unsigned samples) -> PipelineKey {
-    return {
-      stream_kind::triangles,
-      draw.blend,
-      samples,
-      draw.depth_test,
-      draw.depth_write,
-      draw.cull,
-      0,
-      0,
-      draw.primitive,
-      !draw.skin.empty(),
-      draw.legacy_blend
-    };
-  }
-
-  // Resolve t0 identically when validating and when copying SRVs.
-  static auto sampled_texture(ShaderBinding const& binding, TextureHandle fallback, unsigned slot) -> TextureHandle {
-    auto t = binding.textures[slot];
-    return slot == 0 && !t.generation ? fallback : t;
-  }
-
-  auto validate(RenderFrame const& frame) -> result<std::size_t> {
-    std::size_t bytes{};
-    unsigned    draws{};
-    for (auto const& pass: frame.passes) {
-      auto* surface = destination(pass.target);
-      if (!surface) return bad_handle;
-      auto const samples       = surface->output().samples;
-      auto const valid_texture = [&](TextureHandle t) {
-        if (t == TextureHandle{}) return true;
-        auto* source = find(t);
-        return source && source != surface;
-      };
-      auto const validate_binding = [&](ShaderBinding const& binding, TextureHandle fallback) -> status {
-        if (binding.shader == ShaderHandle{}) {
-          if (
-            binding.technique
-            || binding.pass
-            || !binding.cbuffer_bytes.empty()
-            || std::ranges::any_of(binding.textures, [](auto h) { return h != TextureHandle{}; })
-          )
-            return bad_argument;
-          return {};
-        }
-        if (!valid_shader(binding.shader)) return bad_handle;
-        for (unsigned i = 0; i < shader_slots; ++i)
-          if (!valid_texture(sampled_texture(binding, fallback, i))) return bad_handle;
-        auto const& techniques = effects[binding.shader.index].program.techniques;
-        if (binding.technique >= techniques.size()) return bad_argument;
-        auto const& passes = techniques[binding.technique].passes;
-        if (binding.pass >= passes.size() || binding.cbuffer_bytes.size() != passes[binding.pass].cbuffer_size)
-          return bad_argument;
-        bytes += 255 + binding.cbuffer_bytes.size();
-        return {};
-      };
-      auto const append = [&](auto const& data) {
-        auto const size = data.size() * sizeof(data.front());
-        if (!size || size > UINT_MAX || ++draws > capacity) return false;
-        bytes += size;
-        return true;
-      };
-      if (surface->depth && pass.clear_depth.enabled && !(pass.clear_depth.depth >= 0 && pass.clear_depth.depth <= 1))
-        return bad_argument;
-      for (auto const& draw: pass.meshes) {
-        if (!valid_mesh(draw.mesh) || !valid_texture(draw.texture)) return bad_handle;
-        if (
-          ++draws > capacity
-          || draw.sampler > sampler_mode::linear_wrap
-          || ((draw.depth_test || draw.depth_write) && !surface->depth)
-          || (draw.fog_enable && pass.fog.enabled && !(pass.fog.end > pass.fog.start))
-        )
-          return bad_argument;
-        if (!prepare(mesh_key(draw, samples))) return unavailable;
-      }
-      for (auto const& draw: pass.draws) {
-        if (!valid_texture(draw.texture)) return bad_handle;
-        if (
-          draw.comparison < alpha_compare::never
-          || draw.comparison > alpha_compare::always
-          || !std::isfinite(draw.alpha_threshold)
-        )
-          return bad_argument;
-        if (
-          draw.primitive > topology::points
-          || draw.sampler > sampler_mode::linear_wrap
-          || ((draw.depth_test || draw.depth_write) && !surface->depth)
-        )
-          return bad_argument;
-        auto const group = draw.primitive == topology::triangles ? 3u : draw.primitive == topology::lines ? 2u : 1u;
-        if (draw.skin.empty()) {
-          if (draw.vertices.size() % group || !append(draw.vertices)) return bad_argument;
-        } else if (draw.skin.size() % group || !draw.shader.shader.generation || !append(draw.skin))
-          return bad_argument;
-        if (auto ok = validate_binding(draw.shader, draw.texture); !ok) return std::unexpected(ok.error());
-        if (!prepare(draw_key(draw, samples), draw.shader)) return unavailable;
-      }
-      for (auto const& draw: pass.sprites) {
-        if (!valid_texture(draw.texture)) return bad_handle;
-        if (
-          !append(draw.instances) || draw.sampler > sampler_mode::linear_wrap || draw.scope > alpha_scope::premultiplied
-        )
-          return bad_argument;
-        for (auto const& item: draw.instances)
-          if (
-            item.mode > sprite_mode::gradient_glyph
-            || (item.mode != sprite_mode::solid && !draw.texture.generation && !draw.shader.shader.generation)
-          )
-            return bad_argument;
-        if (auto ok = validate_binding(draw.shader, draw.texture); !ok) return std::unexpected(ok.error());
-        if (!prepare({stream_kind::sprites, draw.blend, samples}, draw.shader)) return unavailable;
-      }
-    }
-    for (auto const& pass: frame.presents) {
-      auto* out = destination(pass.destination);
-      if (!out || !find(pass.source) || pass.source == pass.destination) return bad_handle;
-      if (
-        ++draws > capacity
-        || pass.config.filter > present_filter::bicubic_lanczos
-        || pass.config.aa > present_aa::fxaa
-        || !std::isfinite(pass.config.cas_sharpness)
-      )
-        return bad_argument;
-      if (!prepare({stream_kind::present, blend_mode::opaque, out->output().samples})) return unavailable;
-    }
-    return bytes;
-  }
-
   struct Cursor {
     std::size_t    offset;
     unsigned       descriptor;
     Surface const* active{};
   };
-
-  struct Constants {
-    math::Mat4              projection{}, model_view{};
-    std::array<unsigned, 4> control{};
-    math::Color             fog{};
-    std::array<float, 4>    options{};
-  };
-
-  static_assert(sizeof(Constants) == 44 * sizeof(float));
 
   auto bind(
     Cursor&              cursor,
@@ -1543,7 +1228,7 @@ auto D3d12Backend::resize(std::uint32_t width, std::uint32_t height) -> status {
   for (auto& b: d.buffers) b.resource.reset();
   if (
     !d.check(IDXGISwapChain3_ResizeBuffers(d.swap.get(), back_count, width, height, color_format, d.swap_flags()))
-    || !d.acquire(width, height)
+    || !d.acquire({width, height})
   )
     return unavailable;
   return {};
@@ -1590,24 +1275,9 @@ auto D3d12Backend::create_texture(
     auto const& layout = layouts[level];
     auto const& fp     = layout.Footprint;
     if (level) {
-      auto const&            parent = layouts[level - 1].Footprint;
-      // Partition odd dimensions as well, so the last row and column contribute.
-      std::vector<std::byte> filtered(std::size_t{fp.Width} * fp.Height * channels);
-      for (unsigned y = 0; y < fp.Height; ++y)
-        for (unsigned x = 0; x < fp.Width; ++x) {
-          auto const left = x * parent.Width / fp.Width, right = (x + 1) * parent.Width / fp.Width;
-          auto const top = y * parent.Height / fp.Height, bottom = (y + 1) * parent.Height / fp.Height;
-          auto const count = (right - left) * (bottom - top);
-          for (unsigned c = 0; c < channels; ++c) {
-            unsigned sum{};
-            for (auto j = top; j < bottom; ++j)
-              for (auto i = left; i < right; ++i)
-                sum += std::to_integer<unsigned>(rgba[(j * parent.Width + i) * channels + c]);
-            filtered[(y * fp.Width + x) * channels + c] = static_cast<std::byte>((sum + count / 2) / count);
-          }
-        }
-      previous = std::move(filtered);
-      rgba     = previous;
+      auto const& parent = layouts[level - 1].Footprint;
+      previous           = next_level(rgba, {parent.Width, parent.Height}, channels);
+      rgba               = previous;
     }
     auto const row = std::size_t{fp.Width} * channels;
     for (unsigned y = 0; y < fp.Height; ++y)
@@ -1768,7 +1438,7 @@ auto D3d12Backend::drain_retired_step() -> bool {
 auto D3d12Backend::submit(RenderFrame const& frame) -> status {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
   auto& d     = *impl_;
-  auto  bytes = d.validate(frame);
+  auto  bytes = validate_frame(d, frame);
   if (!bytes) return std::unexpected(bytes.error());
   auto& q = d.graphics;
   if (d.copy.serial && !d.check(ID3D12CommandQueue_Wait(q.queue.get(), d.copy.fence.get(), d.copy.serial)))
@@ -1853,7 +1523,7 @@ auto D3d12Backend::readback_rgba(
     std::memcpy(out.data() + y * row, static_cast<std::byte const*>(data) + std::size_t{y} * pitch, row);
   D3D12_RANGE empty{};
   ID3D12Resource_Unmap(readback.get(), 0, &empty);
-  std::tie(width, height) = std::pair{s->width, s->height};
+  std::pair<std::uint32_t&, std::uint32_t&>{width, height} = std::pair{s->width, s->height};
   return {};
 }
 

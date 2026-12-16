@@ -6,6 +6,11 @@
 #include <SDL3/SDL_main.h>
 import dnh.engine.platform;
 
+extern "C" {
+__declspec(dllexport) DWORD NvOptimusEnablement                  = 1;
+__declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 1;
+}
+
 namespace {
 struct Session {
 	engine::platform::Window window;
@@ -53,7 +58,11 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     auto split = line.find('=');
     if (split != std::string::npos) options[line.substr(0, split)] = line.substr(split + 1);
   }
-  if (auto env = std::getenv("DNH_BACKEND")) options["backend"] = env;
+  bool strict = false;
+  if (auto env = std::getenv("DNH_BACKEND")) {
+    options["backend"] = env;
+    strict             = true;
+  }
   int                limit = 0, stage_limit = 0;
   std::map<int, int> keys;
   for (int i = 1; i < argc; ++i) {
@@ -65,6 +74,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       if (++i >= argc) return SDL_APP_FAILURE;
       dump = std::filesystem::path(reinterpret_cast<char8_t const*>(argv[i])).wstring();
     } else if (arg.starts_with("--") && arg.contains('=')) {
+      if (arg.starts_with("--backend=")) strict = true;
       auto split                                     = arg.find('=');
       options[std::string(arg.substr(2, split - 2))] = arg.substr(split + 1);
     } else if (arg == "--frames" || arg == "--stage-frames" || arg == "--warp-from") {
@@ -99,22 +109,18 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   if (!keys.empty() && !stage_limit) stage_limit = 2000;
   if ((warp_from || dump_layers) && (!warp || !stage_limit || warp_from > stage_limit || (dump_layers && dump.empty())))
     return SDL_APP_FAILURE;
-  auto* session   = new Session;
-  *state          = session;
-  auto* config    = DnhConfiguration::CreateInstance();
-  auto  requested = options["backend"];
-  auto  wc        = configure(*config);
-  if (!headless || warp) {
-    auto result = gfx::BackendList<gfx::D3d12Backend>::select_and_run(requested, {.prefer_warp = warp}, [&](auto tag) {
-      using backend = typename decltype(tag)::type;
-      wc.flags      = backend::sdl_window_flags;
-    });
-    if (!result) {
-      std::fprintf(stderr, "Unavailable backend: %s\n", requested.c_str());
-      return SDL_APP_FAILURE;
-    }
-  } else if (!requested.empty() && requested != "d3d12") {
-    std::fprintf(stderr, "Unknown backend: %s\n", requested.c_str());
+  auto* session         = new Session;
+  *state                = session;
+  auto*          config = DnhConfiguration::CreateInstance();
+  BackendRequest request{options["backend"], strict, options["gpu_boost"] != "0"};
+  if (request.name.empty()) request.name = "auto";
+  auto wc = configure(*config);
+  // Both DXGI backends use the same window even after an initialization fallback.
+  static_assert(gfx::D3d12Backend::sdl_window_flags == gfx::D3d11Backend::sdl_window_flags);
+  wc.flags         = gfx::D3d12Backend::sdl_window_flags;
+  bool const known = request.name == "auto" || request.name == "d3d12" || request.name == "d3d11";
+  if (!known && strict) {
+    std::fprintf(stderr, "Unknown backend: %s\n", request.name.c_str());
     return SDL_APP_FAILURE;
   }
   if (!headless && !session->window.open(wc)) return SDL_APP_FAILURE;
@@ -122,6 +128,12 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   logger->Initialize(headless || config->IsLogFile(), !headless && config->IsLogWindow());
   EPathProperty::CreateInstance();
   auto* app = session->app = EApplication::CreateInstance();
+  if (!known) {
+    std::fprintf(stderr, "Unknown configured backend: %s, falling back to auto\n", request.name.c_str());
+    Logger::WriteTop(L"Unknown configured backend, falling back to auto");
+    request.name = "auto";
+  }
+  app->backend_request     = std::move(request);
   app->headless            = headless;
   app->warp                = warp;
   app->dump                = std::move(dump);
@@ -230,7 +242,7 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
       // Bound each wait to 1 ms. The pacer reserves the final 2 ms for timer alignment.
       fps->WaitForSample([&] {
         auto* graphics = EDirectGraphics::GetInstance();
-        if (graphics && graphics->session.renderer && graphics->session.renderer->drain_retired_step()) return true;
+        if (graphics && graphics->session.drain_retired_step()) return true;
         if (SDL_WaitEventTimeout(&event, 1)) result = SDL_AppEvent(state, &event);
         return result == SDL_APP_CONTINUE;
       });

@@ -148,12 +148,12 @@ void DirectGraphics::EndScene(bool screenshot) {
   }
   session.frame.presents.push_back({session.canvas, session.output, session.present});
   session.flush();
-  if (session.failed || !session.renderer->present()) _Restore();
+  if (session.failed || !session.present_frame()) _Restore();
   else {
     session.collect();
     // Headless replay has no pacing callback. Only retire already completed work.
     if (!session.device.native_window)
-      while (session.renderer->drain_retired_step()) {}
+      while (session.drain_retired_step()) {}
     ++session.frames;
   }
 }

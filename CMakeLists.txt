@@ -63,12 +63,12 @@ target_sources(dnh_engine
         engine/text/text.cppm engine/shader/shader.cppm
     PRIVATE engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
-        engine/image/image.cpp engine/graphics/d3d12.cpp engine/text/text.cpp engine/shader/shader.cpp)
-set_source_files_properties(engine/graphics/d3d12.cpp engine/text/text.cpp engine/shader/shader.cpp
+        engine/image/image.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/text/text.cpp engine/shader/shader.cpp)
+set_source_files_properties(engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/text/text.cpp engine/shader/shader.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
-target_link_libraries(dnh_engine PRIVATE zlib d3d12 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 SDL3::SDL3-static
+target_link_libraries(dnh_engine PRIVATE zlib d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 SDL3::SDL3-static
     # Resolve GCC TLS and unwind helpers before the implicit dynamic pthread import.
     -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnh_apply_engine_checks(dnh_engine)

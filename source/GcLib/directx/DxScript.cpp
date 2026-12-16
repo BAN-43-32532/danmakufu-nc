@@ -1949,7 +1949,7 @@ gstd::value DxScript::Func_CreateRenderTarget(gstd::script_machine* machine, int
 
 	if (script->mapTexture_.find(name) == script->mapTexture_.end()) {
 		ref_count_ptr<Texture> texture = new Texture();
-		bool res = texture->CreateRenderTarget(name);
+		res = texture->CreateRenderTarget(name);
 		if (res) {
 			Lock lock(script->criticalSection_);
 			script->mapTexture_[name] = texture;
@@ -2958,7 +2958,6 @@ gstd::value DxScript::Func_ObjShader_Create(gstd::script_machine* machine, int a
 {
 	DxScript* script = (DxScript*)machine->data;
 	script->CheckRunInMainThread();
-	int type = (int)argv[0].as_real();
 	ref_count_ptr<DxScriptShaderObject>::unsync obj = new DxScriptShaderObject();
 
 	int id = ID_INVALID;

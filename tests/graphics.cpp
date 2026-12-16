@@ -15,6 +15,8 @@
 #include <type_traits>
 #include <vector>
 #include <zlib.h>
+
+#include "pixel.hpp"
 import dnh.engine.core.types;
 import dnh.engine.math;
 import dnh.engine.image;
@@ -69,27 +71,42 @@ auto rectangle(
   };
 }
 
-using device_type  = Renderer<D3d12Backend>;
-using backend_list = BackendList<D3d12Backend>;
-static_assert(valid_blends() && blend_count == 18);
+using backend_list = BackendList<D3d12Backend, D3d11Backend>;
+static_assert(render_backend<D3d11Backend> && valid_blends() && blend_count == 18);
 static_assert(sizeof(MeshHandle) == 8 && sizeof(Vertex3d) == 36 && sizeof(SpriteInstance) == 60);
-static_assert(D3d12Backend::backend_name == "d3d12" && D3d12Backend::sdl_window_flags == 0);
-static_assert(requires {
-  backend_list::select_and_run("", DeviceConfig{}, [](std::type_identity<D3d12Backend>) -> status { return {}; });
-});
+static_assert(D3d12Backend::sdl_window_flags == 0 && D3d11Backend::sdl_window_flags == 0);
 
 auto selection() -> void {
   DeviceConfig config{.prefer_warp = true};
-  int          hits{};
-  auto const   action = [&](std::type_identity<D3d12Backend>) -> status {
-    ++hits;
+  auto         list = backend_list::enumerate(config);
+  check(
+    list.size() == 2 && list[0].name == "d3d12" && list[1].name == "d3d11" && list[0].available && list[1].available
+  );
+  std::vector<std::string_view> hits;
+  bool                          fail_first = false;
+  auto                          action     = [&]<class backend_type>(std::type_identity<backend_type>) -> status {
+    hits.push_back(backend_type::backend_name);
+    if (fail_first && hits.back() == "d3d12") return std::unexpected(error::platform_unavailable);
     return {};
   };
-  check(backend_list::select_and_run("d3d12", config, action) && hits == 1);
+  for (auto request: {"d3d12", "d3d11", "auto", ""}) {
+    hits.clear();
+    check(
+      backend_list::select_and_run(request, config, action)
+      && hits.size() == 1
+      && hits.front() == (std::string_view(request) == "d3d11" ? "d3d11" : "d3d12")
+    );
+  }
+  hits.clear();
   auto unknown = backend_list::select_and_run("unknown", config, action);
-  check(!unknown && unknown.error() == error::platform_unavailable && hits == 1);
-  check(backend_list::select_and_run("", config, action) && hits == 2);
-  std::puts("WARP backend explicit=d3d12 unknown=unavailable auto=d3d12");
+  check(!unknown && unknown.error() == error::platform_unavailable && hits.empty());
+  fail_first = true;
+  check(!backend_list::select_and_run("d3d12", config, action) && hits.size() == 1);
+  hits.clear();
+  check(
+    backend_list::select_and_run("auto", config, action) && hits == std::vector<std::string_view>{"d3d12", "d3d11"}
+  );
+  std::puts("WARP enumerate=2 explicit=d3d12,d3d11 unknown=unavailable auto=d3d12 failed_init=d3d11");
 }
 
 struct Readback {
@@ -104,15 +121,18 @@ struct Readback {
   }
 };
 
-auto read(device_type& r, RenderTargetHandle target) -> Readback {
+auto read(auto& r, PixelComparison& comparison_log, RenderTargetHandle target) -> Readback {
   Readback image;
   check(r.readback_rgba(target, image.width, image.height, image.pixels).has_value());
+  comparison_log.record(image.pixels);
   return image;
 }
 
-auto render(device_type& r, RenderPass const& pass) -> Readback {
-  check(r.submit({{pass}}).has_value());
-  return read(r, pass.target);
+auto render(auto& r, PixelComparison& comparison_log, RenderPass const& pass) -> Readback {
+  RenderFrame frame;
+  frame.passes.emplace_back(pass);
+  check(r.submit(frame).has_value());
+  return read(r, comparison_log, pass.target);
 }
 
 // Independent reference equations in normalized channel space.
@@ -141,7 +161,7 @@ auto reference(blend_mode mode, double src, double dst, double sa, double da, bo
   std::abort();
 }
 
-auto blending(device_type& r) -> void {
+auto blending(auto& r, PixelComparison& comparison_log) -> void {
   auto target = r.create_render_target(8, 8);
   check(target.has_value());
   constexpr rgba8 dst{135, 39, 202, 173};
@@ -152,7 +172,7 @@ auto blending(device_type& r) -> void {
     RenderPass pass{
       *target, {Color::from_rgba8(dst)}, {rectangle(0, 0, 8, 8, Color::from_rgba8(src).to_argb_u32(), {}, mode)}
     };
-    auto out = render(r, pass);
+    auto out = render(r, comparison_log, pass);
     for (unsigned y = 0; y < 8; ++y)
       for (unsigned x = 0; x < 8; ++x)
         for (unsigned c = 0; c < 4; ++c) {
@@ -167,7 +187,7 @@ auto blending(device_type& r) -> void {
   std::printf("WARP blend=18/18 channels=4608 max_error=%u LSB\n", worst);
 }
 
-auto instancing(device_type& r) -> void {
+auto instancing(auto& r, PixelComparison& comparison_log) -> void {
   auto target = r.create_render_target(64, 32);
   check(target.has_value());
   DrawSprites2d draw;
@@ -182,7 +202,7 @@ auto instancing(device_type& r) -> void {
   RenderPass pass{*target};
   pass.sprites.push_back(draw);
   auto const before = r.telemetry();
-  auto       out    = render(r, pass);
+  auto       out    = render(r, comparison_log, pass);
   for (unsigned y = 0; y < 32; ++y)
     for (unsigned x = 0; x < 64; ++x)
       check(out.at(x, y) == Color::from_argb_u32(draw.instances[(y / 2) * 32 + x / 2].color).to_rgba8());
@@ -208,19 +228,21 @@ auto instancing(device_type& r) -> void {
   };
   for (auto mode: {blend_mode::alpha, blend_mode::premultiplied_alpha}) {
     batch.blend = mode;
-    auto pixels = render(r, pass);
+    auto pixels = render(r, comparison_log, pass);
     check(pixels.at(10, 7) == source && pixels.at(7, 10) == rgba8{});
   }
   check(r.destroy_texture(*texture) && r.destroy_render_target(*target));
   std::puts("WARP sprites=512 draws=1 pixels=2048 rotation and alpha scopes passed");
 }
 
-auto batched_draws(device_type& r) -> void {
+auto batched_draws(auto& r, PixelComparison& comparison_log) -> void {
   auto target = r.create_render_target({40, 32, true});
   check(target.has_value());
   RenderPass pass{*target};
+  pass.draws.resize(1280);
   for (unsigned i = 0; i < 1280; ++i) {
-    auto& draw             = pass.draws.emplace_back(rectangle(0, 0, 1, 1, 0xffff0000));
+    auto& draw             = pass.draws.at(i);
+    draw                   = rectangle(0, 0, 1, 1, 0xffff0000);
     draw.projected         = true;
     draw.camera.view       = translation(static_cast<float>(i % 40), static_cast<float>(i / 40), 0.5f);
     draw.camera.projection = mul(draw.camera.view, ortho_off_center_lh(0, 40, 32, 0, 0, 1));
@@ -230,40 +252,42 @@ auto batched_draws(device_type& r) -> void {
       };
     draw.depth_test = i % 3 == 0;
   }
-  auto image = render(r, pass);
+  auto image = render(r, comparison_log, pass);
   for (unsigned i = 0; i < 1280; ++i)
     check(image.at(i % 40, i / 40) == (i % 2 ? rgba8{0, 255, 0, 255} : rgba8{255, 0, 0, 255}));
   auto texture = r.render_target_texture(*target);
   check(texture.has_value());
   pass.draws.front().texture = *texture;
   check(!r.submit({{pass}}));
-  pass.draws.clear();
+  pass.draws.resize(24);
   // Each column is a different comparison, rows are below, equal, above.
   constexpr std::array<unsigned, 8> accepts{0, 1, 2, 3, 4, 5, 6, 7};
   for (unsigned y = 0; y < 3; ++y) {
     for (unsigned x = 0; x < 8; ++x) {
       float left = static_cast<float>(x), top = static_cast<float>(y);
-      auto& draw           = pass.draws.emplace_back(rectangle(left, top, left + 1, top + 1, 0x7fffffff + (y << 24)));
+      auto& draw           = pass.draws.at(8 * y + x);
+      draw                 = rectangle(left, top, left + 1, top + 1, 0x7fffffff + (y << 24));
       draw.alpha_threshold = 128.f / 255;
       draw.comparison      = static_cast<alpha_compare>(x + 1);
     }
   }
-  image = render(r, pass);
+  image = render(r, comparison_log, pass);
   for (unsigned y = 0; y < 3; ++y)
     for (unsigned x = 0; x < 8; ++x) check(image.at(x, y)[0] == ((accepts[x] & (1u << y)) ? 255 : 0));
   check(r.destroy_render_target(*target).has_value());
   std::puts("WARP single pass draws=1280 camera+fog pixels=1280 alpha comparisons=24/24 self-sampling rejected");
 }
 
-auto equal_depth(device_type& r) -> void {
+auto equal_depth(auto& r, PixelComparison& comparison_log) -> void {
   auto target = r.create_render_target({96, 112, true});
   check(target.has_value());
   RenderPass pass{*target};
   pass.viewport        = {0, 0, 96, 112};
   auto const zero_near = perspective_from_scale_lh(1, 1, 0, 768);
   // Cross the clip planes with many differently sloped overlapping polygons.
+  pass.draws.resize(32);
   for (unsigned i = 1; i <= 32; ++i) {
-    auto& draw             = pass.draws.emplace_back();
+    auto& draw             = pass.draws.at(i - 1);
     draw.camera.projection = zero_near;
     draw.depth_test = draw.depth_write = draw.projected = true;
     float z                                             = 17.19f * static_cast<float>(i);
@@ -272,17 +296,17 @@ auto equal_depth(device_type& r) -> void {
     };
     draw.vertices = {vertex(-2, -2, z), vertex(7, -2, 591.73f - z), vertex(-2, 8, z + 17.3f)};
   }
-  auto image = render(r, pass);
+  auto image = render(r, comparison_log, pass);
   for (unsigned y = 0; y < image.height; ++y)
     for (unsigned x = 0; x < image.width; ++x) check(image.at(x, y)[2] == 32);
   pass.clear_depth.depth = 0.5f;
   pass.clear.color       = Color::from_argb_u32(0xff000000);
-  check(render(r, pass).at(48, 56)[2] == 0);
+  check(render(r, comparison_log, pass).at(48, 56)[2] == 0);
   check(r.destroy_render_target(*target).has_value());
   std::puts("WARP near=0 clipped layers=32 exact far-depth ties=10752 nearer depth preserved");
 }
 
-auto geometry(device_type& r) -> void {
+auto geometry(auto& r, PixelComparison& comparison_log) -> void {
   check(!r.create_render_target({32, 32, true, 2}));
   auto target = r.create_render_target({32, 32, true, 4});
   check(target.has_value());
@@ -301,7 +325,7 @@ auto geometry(device_type& r) -> void {
   RenderPass pass{*target};
   pass.camera.projection = perspective_fov_lh(to_radians(90), 1, 1, 8);
   pass.meshes.push_back({*mesh});
-  auto first = render(r, pass);
+  auto first = render(r, comparison_log, pass);
   check(first.at(16, 16) == rgba8{255, 0, 0, 255});
   unsigned partial{};
   for (unsigned y = 0; y < 32; ++y)
@@ -312,13 +336,13 @@ auto geometry(device_type& r) -> void {
   check(partial > 0);
   auto& draw      = pass.meshes.front();
   draw.depth_test = draw.depth_write = false;
-  check(render(r, pass).at(16, 16) == rgba8{0, 255, 0, 255});
+  check(render(r, comparison_log, pass).at(16, 16) == rgba8{0, 255, 0, 255});
   draw.depth_test = draw.depth_write = true;
   draw.fog_enable                    = true;
   pass.fog                           = {
     true, 1, 3, {0, 0, 1, 1}
   };
-  auto const fog = render(r, pass).at(16, 16);
+  auto const fog = render(r, comparison_log, pass).at(16, 16);
   check(std::abs(fog[0] - 128) <= 1 && fog[1] == 0 && std::abs(fog[2] - 128) <= 1);
   draw.fog_enable = false;
   std::array<rgba8, 64> checker{};
@@ -326,24 +350,24 @@ auto geometry(device_type& r) -> void {
   auto texture = r.create_texture(8, 8, pixel_format::rgba8_unorm, std::as_bytes(std::span(checker)), {true});
   check(texture.has_value());
   draw.texture   = *texture;
-  auto const mip = render(r, pass).at(16, 16);
+  auto const mip = render(r, comparison_log, pass).at(16, 16);
   check(std::abs(mip[0] - 128) <= 1 && mip[1] == 0 && mip[2] == 0);
   auto single = r.create_render_target({32, 32, true});
   auto view   = r.render_target_texture(*target);
   check(single && view);
   RenderPass sampled{*single, {}, {rectangle(0, 0, 32, 32, 0xffffffff, *view)}};
-  check(render(r, sampled).at(16, 16) == mip);
+  check(render(r, comparison_log, sampled).at(16, 16) == mip);
   // Point sampling separates minification through the mip chain from base-level interpolation.
   draw.sampler = sampler_mode::point_clamp;
-  check(render(r, pass).at(16, 16) == mip);
+  check(render(r, comparison_log, pass).at(16, 16) == mip);
   auto base = r.create_texture(8, 8, pixel_format::rgba8_unorm, std::as_bytes(std::span(checker)));
   check(base.has_value());
   draw.texture        = *base;
-  auto const base_red = render(r, pass).at(16, 16)[0];
+  auto const base_red = render(r, comparison_log, pass).at(16, 16)[0];
   check((base_red == 0 || base_red == 255) && r.destroy_texture(*base));
   pass.target  = *single;
   draw.texture = {};
-  check(render(r, pass).at(16, 16) == rgba8{255, 0, 0, 255});
+  check(render(r, comparison_log, pass).at(16, 16) == rgba8{255, 0, 0, 255});
   check(r.telemetry().mesh_uploads == before.mesh_uploads + 1 && r.telemetry().mesh_draws == before.mesh_draws + 7);
   check(r.destroy_mesh(*mesh) && !r.destroy_mesh(*mesh) && !r.submit({{pass}}));
   check(r.destroy_texture(*texture) && r.destroy_render_target(*target) && r.destroy_render_target(*single));
@@ -358,7 +382,7 @@ auto geometry(device_type& r) -> void {
   );
 }
 
-auto lettering(device_type& r) -> void {
+auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   text::GlyphAtlas  atlas;
   std::ifstream     file(std::string(std::getenv("WINDIR")) + "/Fonts/segoeui.ttf", std::ios::binary);
   std::vector<char> font{std::istreambuf_iterator<char>(file), {}};
@@ -457,7 +481,7 @@ auto lettering(device_type& r) -> void {
   }
   RenderPass pass{*target};
   pass.sprites.push_back(draw);
-  auto     output = render(r, pass);
+  auto     output = render(r, comparison_log, pass);
   unsigned ink{}, gray{}, gradient{};
   for (unsigned y = 0; y < 96; ++y)
     for (unsigned x = 0; x < 512; ++x) {
@@ -478,24 +502,25 @@ auto lettering(device_type& r) -> void {
   );
 }
 
-auto presentation(device_type& r) -> void {
+auto presentation(auto& r, PixelComparison& comparison_log) -> void {
   auto source = r.create_render_target(8, 8), out = r.create_render_target(80, 52);
   check(source && out);
   RenderPass pattern{*source};
+  pattern.draws.resize(64);
   for (unsigned y = 0; y < 8; ++y)
     for (unsigned x = 0; x < 8; ++x) {
-      auto const color = x == y ? 0xffc07090u : (x + y) % 2 ? 0xff505050u : 0xffa0a0a0u;
-      pattern.draws.push_back(rectangle(
+      auto const color            = x == y ? 0xffc07090u : (x + y) % 2 ? 0xff505050u : 0xffa0a0a0u;
+      pattern.draws.at(y * 8 + x) = rectangle(
         static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + 1), static_cast<float>(y + 1), color
-      ));
+      );
     }
   check(r.submit({{pattern}}).has_value());
-  auto raw     = read(r, *source);
+  auto raw     = read(r, comparison_log, *source);
   auto display = [&](PresentConfig config) {
     RenderFrame frame;
     frame.presents.push_back({*source, *out, config});
     check(r.submit(frame).has_value());
-    auto image = read(r, *out);
+    auto image = read(r, comparison_log, *out);
     for (unsigned y = 0; y < 52; ++y)
       for (unsigned x = 0; x < 80; ++x) {
         auto const p = image.at(x, y);
@@ -532,8 +557,69 @@ auto presentation(device_type& r) -> void {
   check(r.destroy_render_target(*source) && r.destroy_render_target(*out));
 }
 
-auto warp() -> void {
-  Renderer<D3d12Backend> r;
+auto legacy_paths(auto& r, PixelComparison& comparison_log) -> void {
+  check(r.resize(640, 480).has_value() && !r.resize(0, 1));
+  auto rt = r.create_render_target({16, 16, true});
+  check(rt.has_value());
+  RenderPass pass{*rt};
+  auto       quad = rectangle(0, 0, 16, 16, 0xffff0000);
+  quad.depth_test = quad.depth_write = true;
+  for (auto& v: quad.vertices) v.z = 0.2f;
+  pass.draws = {quad};
+  check(r.submit({{pass}}).has_value());
+  // A depth-only rectangle must not clear existing color or depth outside its bounds.
+  pass.clear.enabled = false;
+  pass.clear_rect    = {4, 4, 12, 12};
+  for (auto& v: pass.draws.front().vertices) {
+    v.z     = 0.8f;
+    v.color = 0xff00ff00;
+  }
+  auto image = render(r, comparison_log, pass);
+  for (unsigned y = 0; y < 16; ++y)
+    for (unsigned x = 0; x < 16; ++x)
+      check(image.at(x, y) == (x >= 4 && x < 12 && y >= 4 && y < 12 ? rgba8{0, 255, 0, 255} : rgba8{255, 0, 0, 255}));
+  pass.clear = {
+    {0, 0, 1, 1}
+  };
+  pass.clear_depth.enabled = false;
+  pass.draws.clear();
+  image = render(r, comparison_log, pass);
+  check(image.at(0, 0)[0] == 255 && image.at(6, 6)[2] == 255);
+  pass.clear_rect    = {};
+  pass.viewport      = {4, 4, 12, 12};
+  pass.logical_width = pass.logical_height = 8;
+  pass.clear                               = {
+    {0, 0, 0, 0}
+  };
+  quad              = rectangle(0, 0, 8, 8, 0x80ff0000, {}, blend_mode::alpha);
+  quad.legacy_blend = true;
+  quad.cull         = cull_mode::back;
+  pass.draws        = {quad};
+  image             = render(r, comparison_log, pass);
+  check(image.at(3, 4) == rgba8{} && image.at(4, 4) == rgba8{128, 0, 0, 64} && image.at(12, 11) == rgba8{});
+  pass.draws[0].cull = cull_mode::front;
+  Draw2d line;
+  line.primitive = topology::lines;
+  line.vertices  = {
+    {0.5f, 1.5f, 0, 0, 0, 0xffff0000},
+    {7.5f, 1.5f, 0, 0, 0, 0xffff0000}
+  };
+  pass.draws.push_back(line);
+  line.primitive = topology::points;
+  line.vertices  = {
+    {3.5f, 4.5f, 0, 0, 0, 0xff00ff00}
+  };
+  pass.draws.push_back(line);
+  image = render(r, comparison_log, pass);
+  check(image.at(7, 8)[1] == 255 && image.at(7, 5)[0] == 255 && image.at(6, 6) == rgba8{});
+  check(r.destroy_render_target(*rt) && !r.submit({{pass}}));
+  std::puts("WARP partial depth+color clear, legacy alpha, viewport, cull, lines, points passed");
+}
+
+template<render_backend backend_type>
+auto warp(PixelComparison& comparison_log) -> void {
+  std::printf("backend=%s\n", backend_type::backend_name.data());
+  Renderer<backend_type> r;
   auto const             init = r.initialize({.prefer_warp = true, .enable_debug_layer = true});
   auto                   info = r.telemetry();
   std::printf(
@@ -551,6 +637,7 @@ auto warp() -> void {
     unsigned    w{}, h{};
     byte_buffer out;
     check(r.readback_rgba(target, w, h, out) && w == 16 && h == 16 && out.size() == 1024);
+    comparison_log.record(out);
     for (unsigned y = 0; y < h; ++y)
       for (unsigned x = 0; x < w; ++x) {
         auto const  p = expected(x, y);
@@ -646,13 +733,14 @@ auto warp() -> void {
   }
   check(r.wait_for_frame().has_value());
   while (r.drain_retired_step()) {}
-  blending(r);
-  instancing(r);
-  geometry(r);
-  equal_depth(r);
-  batched_draws(r);
-  lettering(r);
-  presentation(r);
+  legacy_paths(r, comparison_log);
+  blending(r, comparison_log);
+  instancing(r, comparison_log);
+  geometry(r, comparison_log);
+  equal_depth(r, comparison_log);
+  batched_draws(r, comparison_log);
+  lettering(r, comparison_log);
+  presentation(r, comparison_log);
   check(r.wait_for_frame().has_value());
   while (r.drain_retired_step()) {}
   info = r.telemetry();
@@ -667,7 +755,7 @@ auto warp() -> void {
   );
   check(
     info.pending_retirements == 0
-    && info.retired_resources == 29
+    && info.retired_resources == 30
     && !info.device_removed
     && info.debug_error_count == 0
     && info.frames_presented == 4
@@ -843,5 +931,9 @@ auto main() -> int {
   check(key.rgba[3] == 0 && key.rgba[7] == 255 && key.rgba[11] == 255);
   std::puts("Woo BMP roundtrip, key, RT size and pixel center checks passed");
   images();
-  warp();
+  PixelComparison diff;
+  warp<D3d12Backend>(diff);
+  diff.comparing = true;
+  warp<D3d11Backend>(diff);
+  check(diff.exact());
 }

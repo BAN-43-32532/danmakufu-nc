@@ -29,6 +29,7 @@ public:
  ~EApplication();
  bool               headless = false, warp = false, dump_layers = false;
  int                warp_from{};
+ BackendRequest     backend_request;
  float              initial_dpi{1};
  std::wstring       dump;
  gfx::PresentConfig present;

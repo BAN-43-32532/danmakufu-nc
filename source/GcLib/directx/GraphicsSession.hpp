@@ -1,4 +1,6 @@
 #pragma once
+#include <utility>
+
 #include "DxConstant.hpp"
 import dnh.engine.core.types;
 import dnh.engine.image;
@@ -23,9 +25,50 @@ struct GpuEffect {
   gfx::ShaderHandle       handle{};
 };
 
+using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend>;
+
+struct BackendRequest {
+  std::string name{"auto"};
+  bool        strict{}, gpu_boost{true};
+};
+
 struct GraphicsSession {
-  using renderer_type = gfx::Renderer<gfx::D3d12Backend>;
-  std::unique_ptr<renderer_type>                         renderer;
+ private:
+  enum class backend_kind : std::uint8_t { d3d12, d3d11 };
+  backend_kind                                      kind_{};
+  std::unique_ptr<gfx::Renderer<gfx::D3d12Backend>> renderer12_;
+  std::unique_ptr<gfx::Renderer<gfx::D3d11Backend>> renderer11_;
+  std::vector<gfx::RenderFrame>                     batches_;
+
+  struct PendingImage {
+    std::size_t               batch, pass, draw;
+    std::shared_ptr<GpuImage> image;
+  };
+
+  std::vector<PendingImage> pending_;
+
+  auto with_renderer(auto&& fn) -> decltype(auto) {
+    switch (kind_) {
+    case backend_kind::d3d12: return fn(*renderer12_);
+    case backend_kind::d3d11: return fn(*renderer11_);
+    }
+    std::unreachable();
+  }
+
+ public:
+  BackendRequest request;
+
+  auto active() const -> bool { return renderer12_ || renderer11_; }
+
+  auto drain_retired_step() -> bool {
+    return active() && with_renderer([](auto& r) { return r.drain_retired_step(); });
+  }
+
+  auto present_frame() -> engine::status {
+    return with_renderer([](auto& r) { return r.present(); });
+  }
+
+  auto                                                   prepare_frame() -> void;
   gfx::DeviceConfig                                      device{};
   gfx::PresentConfig                                     present{};
   gfx::RenderTargetHandle                                canvas{}, output{}, current{};

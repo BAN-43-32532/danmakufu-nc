@@ -112,7 +112,8 @@ public:
 			return font_.colorTop_ < key.font_.colorTop_;
 		if (font_.colorBottom_ != key.font_.colorBottom_)
 			return font_.colorBottom_ < key.font_.colorBottom_;
-		//				if(font_.typeBorder_ != key.font_.typeBorder_)return (font_.typeBorder_ != key.font_.typeBorder_ );
+		if (font_.typeBorder_ != key.font_.typeBorder_)
+			return font_.typeBorder_ < key.font_.typeBorder_;
 		if (font_.widthBorder_ != key.font_.widthBorder_)
 			return font_.widthBorder_ < key.font_.widthBorder_;
 		if (font_.colorBorder_ != key.font_.colorBorder_)

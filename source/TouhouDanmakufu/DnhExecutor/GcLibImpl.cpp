@@ -24,6 +24,7 @@ bool EApplication::_Initialize()
 
 	DnhConfiguration* config = DnhConfiguration::GetInstance();
   EDirectGraphics*  graphics                  = EDirectGraphics::CreateInstance();
+  graphics->session.request                   = backend_request;
   graphics->session.dpi                       = initial_dpi;
   graphics->session.device.prefer_warp        = warp;
   graphics->session.device.enable_debug_layer = warp;
@@ -100,6 +101,7 @@ bool EApplication::_Initialize()
 
 // Optional WARP diagnostics. Keep draw order and depth contents across readbacks.
 static auto dump_projected_layers(GraphicsSession& session, std::wstring const& path) -> void {
+  session.prepare_frame();
   auto passes = std::move(session.frame.passes);
   session.frame.passes.clear();
   unsigned index = 0;

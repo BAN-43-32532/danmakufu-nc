@@ -95,7 +95,7 @@ public:
 
   GraphicsSession session;
 
-  auto rendering() const -> bool { return bool(session.renderer); }
+  auto rendering() const -> bool { return session.active(); }
 
   auto windowed() const -> bool { return hAttachedWindow_ != nullptr; }
 

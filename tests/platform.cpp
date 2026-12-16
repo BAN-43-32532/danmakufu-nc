@@ -204,7 +204,7 @@ auto gamepad() -> void {
   SDL_VirtualJoystickDesc desc{};
   SDL_INIT_INTERFACE(&desc);
   desc.type     = SDL_JOYSTICK_TYPE_GAMEPAD;
-  desc.name     = "dnh virtual pad";
+  desc.name     = "dnh simulated pad";
   desc.naxes    = SDL_GAMEPAD_AXIS_COUNT;
   desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
   auto const id = SDL_AttachVirtualJoystick(&desc);
@@ -236,7 +236,7 @@ auto gamepad() -> void {
   check(SDL_DetachVirtualJoystick(id));
   sample();
   check(state.pad_button(slot, 4) == key_state::pull && hub.name(slot).empty());
-  std::puts("SDL virtual gamepad hotplug, stick, D-pad tap and disconnect passed");
+  std::puts("SDL simulated gamepad hotplug, stick, D-pad tap and disconnect passed");
 }
 }  // namespace
 

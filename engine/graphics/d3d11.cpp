@@ -1,0 +1,1283 @@
+module;
+#include <initguid.h>
+
+// Instantiate the SDK interface identifiers in this translation unit only.
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cassert>
+#include <chrono>
+#include <cmath>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <d3d11_1.h>
+#include <d3d11sdklayers.h>
+#include <d3dcompiler.h>
+#include <deque>
+#include <dxgi1_6.h>
+#include <expected>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+#include <windows.h>
+
+#include "builtin.hpp"
+
+module dnh.engine.graphics;
+import dnh.engine.math;
+import dnh.engine.shader;
+import dnh.engine.core.types;
+
+namespace engine::graphics {
+using namespace detail;
+
+namespace {
+constexpr auto unavailable  = std::unexpected(error::platform_unavailable);
+constexpr auto bad_argument = std::unexpected(error::invalid_argument);
+constexpr auto bad_handle   = std::unexpected(error::invalid_handle);
+
+template<class object_type>
+class Com {
+ public:
+  Com() = default;
+
+  ~Com() { reset(); }
+
+  Com(Com&& other) noexcept: ptr_(std::exchange(other.ptr_, nullptr)) {}
+
+  auto operator=(Com&& other) noexcept -> Com& {
+    if (this != &other) {
+      reset();
+      ptr_ = std::exchange(other.ptr_, nullptr);
+    }
+    return *this;
+  }
+
+  auto reset() -> void {
+    if (ptr_) IUnknown_Release(reinterpret_cast<IUnknown*>(ptr_));
+    ptr_ = nullptr;
+  }
+
+  explicit operator bool() const { return ptr_ != nullptr; }
+
+  auto get() const -> object_type* { return ptr_; }
+
+  auto put() -> object_type** {
+    reset();
+    return &ptr_;
+  }
+
+  auto address() -> void** { return reinterpret_cast<void**>(put()); }
+
+ private:
+  object_type* ptr_{};
+};
+
+auto compile(char const* entry, char const* profile, Com<ID3DBlob>& code) -> HRESULT {
+  Com<ID3DBlob> diagnostics;
+  auto const    hr = D3DCompile(
+    builtin::source,
+    sizeof(builtin::source) - 1,
+    nullptr,
+    nullptr,
+    nullptr,
+    entry,
+    profile,
+    D3DCOMPILE_ENABLE_STRICTNESS,
+    0,
+    code.put(),
+    diagnostics.put()
+  );
+  if (FAILED(hr) && diagnostics.get())
+    std::fputs(static_cast<char const*>(ID3D10Blob_GetBufferPointer(diagnostics.get())), stderr);
+  return hr;
+}
+
+consteval auto blend_state(blend_mode mode) -> D3D11_RENDER_TARGET_BLEND_DESC {
+  static constexpr D3D11_BLEND factors[]{
+    D3D11_BLEND_ZERO,
+    D3D11_BLEND_ONE,
+    D3D11_BLEND_SRC_ALPHA,
+    D3D11_BLEND_INV_SRC_ALPHA,
+    D3D11_BLEND_SRC_COLOR,
+    D3D11_BLEND_INV_SRC_COLOR,
+    D3D11_BLEND_INV_DEST_COLOR,
+    D3D11_BLEND_DEST_ALPHA,
+    D3D11_BLEND_INV_DEST_ALPHA
+  };
+  static constexpr D3D11_BLEND_OP operations[]{
+    D3D11_BLEND_OP_ADD, D3D11_BLEND_OP_SUBTRACT, D3D11_BLEND_OP_REV_SUBTRACT, D3D11_BLEND_OP_MIN, D3D11_BLEND_OP_MAX
+  };
+  auto const spec = blend_spec(mode);
+  return {
+    mode != blend_mode::opaque,
+    factors[static_cast<unsigned>(spec.color_src)],
+    factors[static_cast<unsigned>(spec.color_dst)],
+    operations[static_cast<unsigned>(spec.color_op)],
+    factors[static_cast<unsigned>(spec.alpha_src)],
+    factors[static_cast<unsigned>(spec.alpha_dst)],
+    operations[static_cast<unsigned>(spec.alpha_op)],
+    D3D11_COLOR_WRITE_ENABLE_ALL
+  };
+}
+
+constexpr auto blends = []() consteval {
+  std::array<D3D11_RENDER_TARGET_BLEND_DESC, blend_count> states;
+  for (unsigned i = 0; i < blend_count; ++i) states[i] = blend_state(static_cast<blend_mode>(i));
+  return states;
+}();
+constexpr unsigned shader_slots = 8;
+constexpr auto     depth_format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+constexpr auto     color_format = DXGI_FORMAT_R8G8B8A8_UNORM;
+using clock_type                = std::chrono::steady_clock;
+
+constexpr unsigned back_count = 2;
+
+constexpr D3D11_SAMPLER_DESC default_sampler{
+  D3D11_FILTER_MIN_MAG_MIP_POINT,
+  D3D11_TEXTURE_ADDRESS_CLAMP,
+  D3D11_TEXTURE_ADDRESS_CLAMP,
+  D3D11_TEXTURE_ADDRESS_CLAMP,
+  0,
+  1,
+  D3D11_COMPARISON_ALWAYS,
+  {},
+  0,
+  D3D11_FLOAT32_MAX
+};
+
+struct Surface {
+  unsigned                      width{}, height{}, generation{1}, samples{1};
+  bool                          target{}, retiring{};
+  Com<ID3D11Texture2D>          resource, multisample;
+  Com<ID3D11ShaderResourceView> srv;
+  Com<ID3D11RenderTargetView>   view;
+  Com<ID3D11DepthStencilView>   depth;
+
+  auto output() -> Surface& { return *this; }
+};
+
+struct Mesh {
+  unsigned          generation{1}, count{};
+  bool              retiring{};
+  Com<ID3D11Buffer> resource, indices;
+};
+
+struct Pipeline {
+  Com<ID3D11VertexShader>      vs;
+  Com<ID3D11PixelShader>       ps;
+  Com<ID3D11InputLayout>       layout;
+  Com<ID3D11RasterizerState>   raster;
+  Com<ID3D11DepthStencilState> depth;
+  Com<ID3D11BlendState>        blend;
+};
+
+struct Effect {
+  unsigned                                          generation{1};
+  bool                                              retiring{};
+  shader::Program                                   program;
+  std::map<PipelineKey, Pipeline>                   pipelines;
+  std::array<Com<ID3D11SamplerState>, shader_slots> samplers;
+};
+enum class resource_kind : std::uint8_t { surface, mesh, effect };
+
+struct Retirement {
+  resource_kind    kind;
+  unsigned         index;
+  Com<ID3D11Query> fence;
+};
+
+auto recycle(auto& slot) -> void {
+  auto const generation = slot.generation + 1;
+  slot                  = {};
+  slot.generation       = generation ? generation : 1;
+}
+
+auto insert(auto& slots, auto item) -> unsigned {
+  unsigned index{};
+  while (index < slots.size() && slots[index].resource.get()) ++index;
+  if (index == slots.size()) slots.emplace_back();
+  item.generation = slots[index].generation;
+  slots[index]    = std::move(item);
+  return index;
+}
+
+auto make_device(IDXGIAdapter1* adapter, bool debug, ID3D11Device** device, ID3D11DeviceContext** context) -> HRESULT {
+  constexpr auto level = D3D_FEATURE_LEVEL_11_0;
+  return D3D11CreateDevice(
+    reinterpret_cast<IDXGIAdapter*>(adapter),
+    adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_WARP,
+    nullptr,
+    debug ? D3D11_CREATE_DEVICE_DEBUG : 0,
+    &level,
+    1,
+    D3D11_SDK_VERSION,
+    device,
+    nullptr,
+    context
+  );
+}
+}  // namespace
+
+struct D3d11Backend::Impl {
+  bool                                                initialized{}, tearing{};
+  FrameTelemetry                                      stats;
+  Com<IDXGIFactory4>                                  factory;
+  Com<ID3D11Device>                                   device;
+  Com<ID3D11DeviceContext>                            context;
+  Com<ID3D11DeviceContext1>                           extended;
+  Com<ID3D11InfoQueue>                                info;
+  Com<IDXGISwapChain3>                                swap;
+  HANDLE                                              latency{};
+  Surface                                             back;
+  std::vector<Surface>                                surfaces;
+  std::vector<Mesh>                                   meshes;
+  std::vector<Effect>                                 effects;
+  std::deque<Retirement>                              retired;
+  std::map<PipelineKey, Pipeline>                     pipelines;
+  std::array<Com<ID3DBlob>, 4>                        vertex_code;
+  Com<ID3DBlob>                                       pixel_code, present_code, skin_code;
+  Com<ID3D11Buffer>                                   vertices, scene;
+  unsigned                                            vertex_capacity{};
+  std::map<unsigned, Com<ID3D11Buffer>>               parameters;
+  std::array<Com<ID3D11SamplerState>, 5>              samplers;
+  std::array<ID3D11ShaderResourceView*, shader_slots> views{};
+  std::array<ID3D11SamplerState*, shader_slots>       states{};
+  std::array<float, 4>                                clear_color{};
+  clock_type::time_point                              previous{};
+  std::array<std::int64_t, 120>                       intervals{}, sorted_intervals{};
+
+  ~Impl() {
+    if (context.get()) {
+      ID3D11DeviceContext_ClearState(context.get());
+      ID3D11DeviceContext_Flush(context.get());
+    }
+    if (latency) CloseHandle(latency);
+  }
+
+  auto check(HRESULT hr) -> bool {
+    if (SUCCEEDED(hr)) return true;
+    stats.last_hresult = hr;
+    if (
+      hr == DXGI_ERROR_DEVICE_REMOVED
+      || hr == DXGI_ERROR_DEVICE_RESET
+      || (device.get() && FAILED(ID3D11Device_GetDeviceRemovedReason(device.get())))
+    )
+      stats.device_removed = true;
+    return false;
+  }
+
+  auto select(DeviceConfig const& config) -> bool {
+    if (
+      (!config.enable_debug_layer
+       || FAILED(CreateDXGIFactory2(DXGI_CREATE_FACTORY_DEBUG, IID_IDXGIFactory4, factory.address())))
+      && !check(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))
+    )
+      return false;
+    auto create = [&](IDXGIAdapter1* adapter) {
+      DXGI_ADAPTER_DESC1 desc{};
+      if (adapter && (FAILED(IDXGIAdapter1_GetDesc1(adapter, &desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)))
+        return false;
+      bool const debug =
+        config.enable_debug_layer && SUCCEEDED(make_device(adapter, true, device.put(), context.put()));
+      if (!debug) {
+        auto const hr = make_device(adapter, false, device.put(), context.put());
+        if (FAILED(hr)) {
+          if (!adapter) check(hr);
+          return false;
+        }
+      }
+      stats.debug_layer_active = debug;
+      stats.is_warp            = !adapter;
+      if (!adapter) {
+        Com<IDXGIDevice>   dxgi;
+        Com<IDXGIAdapter>  actual;
+        Com<IDXGIAdapter1> selected;
+        if (
+          !check(ID3D11Device_QueryInterface(device.get(), IID_IDXGIDevice, dxgi.address()))
+          || !check(IDXGIDevice_GetAdapter(dxgi.get(), actual.put()))
+          || !check(IDXGIAdapter_QueryInterface(actual.get(), IID_IDXGIAdapter1, selected.address()))
+          || !check(IDXGIAdapter1_GetDesc1(selected.get(), &desc))
+        )
+          return false;
+      }
+      auto const length = WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, nullptr, 0, nullptr, nullptr);
+      if (length > 0) {
+        stats.adapter_name.resize(static_cast<std::size_t>(length));
+        WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, stats.adapter_name.data(), length, nullptr, nullptr);
+        stats.adapter_name.pop_back();
+      }
+
+      return true;
+    };
+    if (!config.prefer_warp) {
+      Com<IDXGIAdapter1> adapter;
+      Com<IDXGIFactory6> preferred;
+      IDXGIFactory4_QueryInterface(factory.get(), IID_IDXGIFactory6, preferred.address());
+      for (unsigned i = 0;; ++i) {
+        auto const hr =
+          preferred.get()
+            ? IDXGIFactory6_EnumAdapterByGpuPreference(
+                preferred.get(), i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_IDXGIAdapter1, adapter.address()
+              )
+            : IDXGIFactory4_EnumAdapters1(factory.get(), i, adapter.put());
+        if (FAILED(hr) || create(adapter.get())) break;
+      }
+    }
+    if (!device.get() && !create(nullptr)) return false;
+    if (!check(ID3D11DeviceContext_QueryInterface(context.get(), IID_ID3D11DeviceContext1, extended.address())))
+      return false;
+    if (stats.debug_layer_active) {
+      if (!check(ID3D11Device_QueryInterface(device.get(), IID_ID3D11InfoQueue, info.address()))) return false;
+      std::vector<D3D11_MESSAGE_SEVERITY> errors{D3D11_MESSAGE_SEVERITY_ERROR, D3D11_MESSAGE_SEVERITY_CORRUPTION};
+      D3D11_INFO_QUEUE_FILTER             filter{};
+      filter.AllowList.NumSeverities = 2;
+      filter.AllowList.pSeverityList = errors.data();
+      if (!check(ID3D11InfoQueue_PushStorageFilter(info.get(), &filter))) return false;
+    }
+    return true;
+  }
+
+  auto swap_flags() const -> unsigned {
+    return static_cast<unsigned>(DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
+         | (tearing ? static_cast<unsigned>(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) : 0u);
+  }
+
+  auto acquire(Extent size) -> bool {
+    back.width  = size.width;
+    back.height = size.height;
+    return check(IDXGISwapChain3_GetBuffer(swap.get(), 0, IID_ID3D11Texture2D, back.resource.address()))
+        && check(ID3D11Device_CreateRenderTargetView(
+          device.get(), reinterpret_cast<ID3D11Resource*>(back.resource.get()), nullptr, back.view.put()
+        ));
+  }
+
+  auto window(DeviceConfig const& config) -> bool {
+    Com<IDXGIFactory5> features;
+    BOOL               supported{};
+    tearing = config.allow_tearing
+           && SUCCEEDED(IDXGIFactory4_QueryInterface(factory.get(), IID_IDXGIFactory5, features.address()))
+           && SUCCEEDED(IDXGIFactory5_CheckFeatureSupport(
+             features.get(), DXGI_FEATURE_PRESENT_ALLOW_TEARING, &supported, sizeof(supported)
+           ))
+           && supported;
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    desc.Width            = config.width;
+    desc.Height           = config.height;
+    desc.Format           = color_format;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage      = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount      = back_count;
+    desc.SwapEffect       = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    desc.Flags            = swap_flags();
+    Com<IDXGISwapChain1> chain;
+    if (
+      !check(IDXGIFactory4_CreateSwapChainForHwnd(
+        factory.get(),
+        reinterpret_cast<IUnknown*>(device.get()),
+        static_cast<HWND>(config.native_window),
+        &desc,
+        nullptr,
+        nullptr,
+        chain.put()
+      ))
+      || !check(IDXGISwapChain1_QueryInterface(chain.get(), IID_IDXGISwapChain3, swap.address()))
+      || !check(IDXGISwapChain3_SetMaximumFrameLatency(swap.get(), 1))
+    )
+      return false;
+    latency = IDXGISwapChain3_GetFrameLatencyWaitableObject(swap.get());
+    return latency && acquire({config.width, config.height});
+  }
+
+  auto buffer(Com<ID3D11Buffer>& out, unsigned bytes, D3D11_BIND_FLAG flags, void const* data = nullptr) -> bool {
+    D3D11_BUFFER_DESC desc{};
+    desc.ByteWidth = bytes;
+    desc.BindFlags = flags;
+    desc.Usage     = data ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT;
+    D3D11_SUBRESOURCE_DATA initial{data, 0, 0};
+    return check(ID3D11Device_CreateBuffer(device.get(), &desc, data ? &initial : nullptr, out.put()));
+  }
+
+  auto setup(DeviceConfig const& config) -> bool {
+    if (
+      !select(config)
+      || !buffer(scene, sizeof(Constants), D3D11_BIND_CONSTANT_BUFFER)
+      || !check(compile("ps_skin", "ps_5_0", skin_code))
+      || !check(compile("ps_main", "ps_5_0", pixel_code))
+      || !check(compile("ps_present", "ps_5_0", present_code))
+    )
+      return false;
+    static constexpr char const* entries[]{"vs_main", "vs_sprite", "vs_mesh", "vs_present"};
+    for (unsigned i = 0; i < vertex_code.size(); ++i)
+      if (!check(compile(entries[i], "vs_5_0", vertex_code[i]))) return false;
+    for (unsigned i = 0; i < blend_count; ++i)
+      if (!prepare({stream_kind::triangles, static_cast<blend_mode>(i)})) return false;
+
+    for (unsigned i = 0; i < samplers.size(); ++i) {
+      auto desc     = default_sampler;
+      desc.Filter   = i == 2           ? D3D11_FILTER_ANISOTROPIC
+                    : i == 1 || i == 4 ? D3D11_FILTER_MIN_MAG_MIP_LINEAR
+                                       : D3D11_FILTER_MIN_MAG_MIP_POINT;
+      desc.AddressU = desc.AddressV = desc.AddressW = i >= 2 ? D3D11_TEXTURE_ADDRESS_WRAP : D3D11_TEXTURE_ADDRESS_CLAMP;
+      desc.MaxAnisotropy                            = i == 2 ? 16 : 1;
+      desc.ComparisonFunc                           = D3D11_COMPARISON_ALWAYS;
+      desc.MaxLOD                                   = D3D11_FLOAT32_MAX;
+      if (!check(ID3D11Device_CreateSamplerState(device.get(), &desc, samplers[i].put()))) return false;
+      auto* state = samplers[i].get();
+      ID3D11DeviceContext_PSSetSamplers(context.get(), shader_slots + i, 1, &state);
+    }
+    return !config.native_window || window(config);
+  }
+
+  auto valid_shader(ShaderHandle h) const -> bool {
+    return h.index < effects.size()
+        && effects[h.index].generation == h.generation
+        && !effects[h.index].retiring
+        && !effects[h.index].program.techniques.empty();
+  }
+
+  auto prepare(PipelineKey key, ShaderBinding const& binding = {}) -> bool {
+    if (static_cast<unsigned>(key.blend) >= blends.size() || key.cull > cull_mode::back) return false;
+    auto* effect  = binding.shader.generation ? &effects[binding.shader.index] : nullptr;
+    auto& cache   = effect ? effect->pipelines : pipelines;
+    key.technique = binding.technique;
+    key.pass      = binding.pass;
+    if (cache.contains(key)) return true;
+    constexpr auto                            instance = D3D11_INPUT_PER_INSTANCE_DATA;
+    static constexpr D3D11_INPUT_ELEMENT_DESC sprites[]{
+      {"POSITION", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, instance, 1},
+      {"TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 12, instance, 1},
+      {"TEXCOORD", 1,    DXGI_FORMAT_R32G32B32_FLOAT, 0, 20, instance, 1},
+      {"TEXCOORD", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 32, instance, 1},
+      {   "COLOR", 0,                   color_format, 0, 48, instance, 1},
+      {"TEXCOORD", 3,            DXGI_FORMAT_R8_UINT, 0, 52, instance, 1},
+      {   "COLOR", 1,                   color_format, 0, 56, instance, 1}
+    };
+    constexpr auto                            vertex = D3D11_INPUT_PER_VERTEX_DATA;
+    static constexpr D3D11_INPUT_ELEMENT_DESC mesh[]{
+      {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
+      {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 24, vertex, 0},
+      {   "COLOR", 0,                color_format, 0, 32, vertex, 0}
+    };
+    static constexpr D3D11_INPUT_ELEMENT_DESC layout[]{
+      {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+      {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
+      {   "COLOR", 0,                color_format, 0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0}
+    };
+    static constexpr D3D11_INPUT_ELEMENT_DESC skin_layout[]{
+      {    "POSITION", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
+      { "BLENDWEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 12, vertex, 0},
+      {"BLENDINDICES", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 28, vertex, 0},
+      {      "NORMAL", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0, 44, vertex, 0},
+      {    "TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 56, vertex, 0}
+    };
+
+    auto* code  = vertex_code[static_cast<unsigned>(key.kind)].get();
+    auto* pixel = key.skin ? skin_code.get() : key.kind == stream_kind::present ? present_code.get() : pixel_code.get();
+    void const* vs      = ID3D10Blob_GetBufferPointer(code);
+    void const* ps      = ID3D10Blob_GetBufferPointer(pixel);
+    auto        vs_size = ID3D10Blob_GetBufferSize(code), ps_size = ID3D10Blob_GetBufferSize(pixel);
+    if (effect) {
+      auto const& pass = effect->program.techniques[key.technique].passes[key.pass];
+      if (!pass.vertex.empty()) {
+        vs      = pass.vertex.data();
+        vs_size = pass.vertex.size();
+      }
+      if (!pass.pixel.empty()) {
+        ps      = pass.pixel.data();
+        ps_size = pass.pixel.size();
+      }
+    }
+    Pipeline item;
+    auto*    dev = device.get();
+    if (
+      !check(ID3D11Device_CreateVertexShader(dev, vs, vs_size, nullptr, item.vs.put()))
+      || !check(ID3D11Device_CreatePixelShader(dev, ps, ps_size, nullptr, item.ps.put()))
+    )
+      return false;
+    std::span<D3D11_INPUT_ELEMENT_DESC const> elements = layout;
+    if (key.skin) elements = skin_layout;
+    else if (key.kind == stream_kind::sprites) elements = sprites;
+    else if (key.kind == stream_kind::mesh) elements = mesh;
+    else if (key.kind == stream_kind::present) elements = {};
+    if (
+      !elements.empty()
+      && !check(ID3D11Device_CreateInputLayout(
+        dev, elements.data(), static_cast<unsigned>(elements.size()), vs, vs_size, item.layout.put()
+      ))
+    )
+      return false;
+    constexpr auto   off = blends[0];
+    D3D11_BLEND_DESC desc{
+      false, false, {off, off, off, off, off, off, off, off}
+    };
+    desc.RenderTarget[0] = blends[static_cast<unsigned>(key.blend)];
+    if (
+      key.legacy
+      && (key.blend == blend_mode::alpha || key.blend == blend_mode::add_argb || key.blend == blend_mode::subtract)
+    )
+      desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_SRC_ALPHA;
+    auto const                           cull = key.cull == cull_mode::front ? D3D11_CULL_FRONT
+                                              : key.cull == cull_mode::back  ? D3D11_CULL_BACK
+                                                                             : D3D11_CULL_NONE;
+    D3D11_RASTERIZER_DESC                rs{D3D11_FILL_SOLID, cull, false, 0, 0, 0, true, true, key.samples > 1, false};
+    constexpr D3D11_DEPTH_STENCILOP_DESC face{
+      D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_COMPARISON_ALWAYS
+    };
+    D3D11_DEPTH_STENCIL_DESC ds{
+      key.test || key.write,
+      key.write ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO,
+      key.test ? D3D11_COMPARISON_LESS_EQUAL : D3D11_COMPARISON_ALWAYS,
+      false,
+      0,
+      0,
+      face,
+      face
+    };
+    if (
+      !check(ID3D11Device_CreateBlendState(dev, &desc, item.blend.put()))
+      || !check(ID3D11Device_CreateRasterizerState(dev, &rs, item.raster.put()))
+      || !check(ID3D11Device_CreateDepthStencilState(dev, &ds, item.depth.put()))
+    )
+      return false;
+    cache.emplace(key, std::move(item));
+    return true;
+  }
+
+  auto mark(Com<ID3D11Query>& fence) -> bool {
+    D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
+    if (!check(ID3D11Device_CreateQuery(device.get(), &desc, fence.put()))) return false;
+    ID3D11DeviceContext_End(context.get(), reinterpret_cast<ID3D11Asynchronous*>(fence.get()));
+    return true;
+  }
+
+  auto ready() -> bool {
+    if (retired.empty()) return false;
+    auto const hr = ID3D11DeviceContext_GetData(
+      context.get(),
+      reinterpret_cast<ID3D11Asynchronous*>(retired.front().fence.get()),
+      nullptr,
+      0,
+      D3D11_ASYNC_GETDATA_DONOTFLUSH
+    );
+    return check(hr) && hr == S_OK;
+  }
+
+  auto idle() -> bool {
+    Com<ID3D11Query> fence;
+    if (!mark(fence)) return false;
+    ID3D11DeviceContext_Flush(context.get());
+    for (;;) {
+      auto const hr =
+        ID3D11DeviceContext_GetData(context.get(), reinterpret_cast<ID3D11Asynchronous*>(fence.get()), nullptr, 0, 0);
+      if (hr != S_FALSE) return check(hr);
+      Sleep(1);
+    }
+  }
+
+  auto enqueue(resource_kind kind, unsigned index, bool& retiring) -> status {
+    Retirement entry{kind, index, {}};
+    if (!mark(entry.fence)) return unavailable;
+    retired.push_back(std::move(entry));
+    retiring = true;
+    return {};
+  }
+
+  template<class handle_type>
+  auto find(handle_type handle) -> Surface* {
+    if (handle.index >= surfaces.size()) return nullptr;
+    auto& s = surfaces[handle.index];
+    if (
+      !s.resource.get()
+      || s.retiring
+      || s.generation != handle.generation
+      || (std::same_as<handle_type, RenderTargetHandle> && !s.target)
+    )
+      return nullptr;
+    return &s;
+  }
+
+  template<class handle_type>
+  auto retire(handle_type handle) -> status {
+    auto* s = find(handle);
+    if (!s || s->target != std::same_as<handle_type, RenderTargetHandle>) return bad_handle;
+    return enqueue(resource_kind::surface, handle.index, s->retiring);
+  }
+
+  auto valid_mesh(MeshHandle h) const -> bool {
+    return h.index < meshes.size()
+        && meshes[h.index].resource.get()
+        && !meshes[h.index].retiring
+        && meshes[h.index].generation == h.generation;
+  }
+
+  auto destination(RenderTargetHandle handle) -> Surface* {
+    if (handle != RenderTargetHandle{}) return find(handle);
+    return back.view.get() ? &back : nullptr;
+  }
+
+  auto set_resources() -> void {
+    ID3D11DeviceContext_VSSetShaderResources(context.get(), 0, shader_slots, views.data());
+    ID3D11DeviceContext_PSSetShaderResources(context.get(), 0, shader_slots, views.data());
+  }
+
+  auto bind(PipelineKey key, TextureHandle texture, Constants const& values, ShaderBinding const& binding = {})
+    -> void {
+    auto* list    = context.get();
+    auto* effect  = binding.shader.generation ? &effects[binding.shader.index] : nullptr;
+    key.technique = binding.technique;
+    key.pass      = binding.pass;
+    auto& state   = (effect ? effect->pipelines : pipelines).at(key);
+    ID3D11DeviceContext_IASetInputLayout(list, state.layout.get());
+    ID3D11DeviceContext_VSSetShader(list, state.vs.get(), nullptr, 0);
+    ID3D11DeviceContext_PSSetShader(list, state.ps.get(), nullptr, 0);
+    ID3D11DeviceContext_OMSetBlendState(list, state.blend.get(), nullptr, UINT_MAX);
+    ID3D11DeviceContext_RSSetState(list, state.raster.get());
+    ID3D11DeviceContext_OMSetDepthStencilState(list, state.depth.get(), 0);
+    for (unsigned i = 0; i < shader_slots; ++i) {
+      auto const t = sampled_texture(binding, texture, i);
+      views[i]     = t.generation ? surfaces[t.index].srv.get() : nullptr;
+      if (effect) states[i] = effect->samplers[i].get();
+    }
+    set_resources();
+    if (effect) {
+      ID3D11DeviceContext_VSSetSamplers(list, 0, shader_slots, states.data());
+      ID3D11DeviceContext_PSSetSamplers(list, 0, shader_slots, states.data());
+    }
+    auto update = [&](unsigned slot, ID3D11Buffer* cb, void const* data) {
+      ID3D11DeviceContext_UpdateSubresource(list, reinterpret_cast<ID3D11Resource*>(cb), 0, nullptr, data, 0, 0);
+      ID3D11DeviceContext_VSSetConstantBuffers(list, slot, 1, &cb);
+      ID3D11DeviceContext_PSSetConstantBuffers(list, slot, 1, &cb);
+    };
+    update(0, scene.get(), &values);
+    if (!binding.cbuffer_bytes.empty())
+      update(1, parameters.at(static_cast<unsigned>(binding.cbuffer_bytes.size())).get(), binding.cbuffer_bytes.data());
+  }
+
+  // Pack dynamic geometry once per submission. Static meshes stay in immutable buffers.
+  auto upload(RenderFrame const& frame, std::size_t bytes) -> bool {
+    if (!bytes) return true;
+    if (bytes > UINT_MAX) return false;
+    if (bytes > vertex_capacity) {
+      D3D11_BUFFER_DESC desc{};
+      desc.BindFlags      = D3D11_BIND_VERTEX_BUFFER;
+      desc.ByteWidth      = std::max(65536u, static_cast<unsigned>(bytes));
+      desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+      desc.Usage          = D3D11_USAGE_DYNAMIC;
+      Com<ID3D11Buffer> fresh;
+      if (!check(ID3D11Device_CreateBuffer(device.get(), &desc, nullptr, fresh.put()))) return false;
+      vertices        = std::move(fresh);
+      vertex_capacity = desc.ByteWidth;
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    auto*                    resource = reinterpret_cast<ID3D11Resource*>(vertices.get());
+    if (!check(ID3D11DeviceContext_Map(context.get(), resource, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+    auto* dst    = static_cast<std::byte*>(mapped.pData);
+    auto  append = [&](auto const& items) {
+      auto const n = items.size() * sizeof(items.front());
+      std::memcpy(dst, items.data(), n);
+      dst += n;
+    };
+    for (auto const& pass: frame.passes) {
+      for (auto const& draw: pass.draws) {
+        if (draw.skin.empty()) append(draw.vertices);
+        else append(draw.skin);
+      }
+      for (auto const& draw: pass.sprites) append(draw.instances);
+    }
+    ID3D11DeviceContext_Unmap(context.get(), resource, 0);
+    return true;
+  }
+
+  auto stream(unsigned& offset, auto const& items) -> void {
+    auto*              vb     = vertices.get();
+    constexpr unsigned stride = sizeof(items.front());
+    ID3D11DeviceContext_IASetVertexBuffers(context.get(), 0, 1, &vb, &stride, &offset);
+    offset += static_cast<unsigned>(items.size()) * stride;
+  }
+
+  auto begin_target(RenderTargetHandle handle, ClearTarget clear, D3D11_RECT const* area = nullptr) -> void {
+    auto* list   = context.get();
+    auto& target = *destination(handle);
+    auto* view   = target.view.get();
+    ID3D11DeviceContext_OMSetRenderTargets(list, 1, &view, target.depth.get());
+    ID3D11DeviceContext_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    if (clear.enabled) {
+      auto const c = clear.color;
+      clear_color  = {c.r, c.g, c.b, c.a};
+      if (area)
+        ID3D11DeviceContext1_ClearView(
+          extended.get(), reinterpret_cast<ID3D11View*>(view), clear_color.data(), area, 1
+        );
+      else ID3D11DeviceContext_ClearRenderTargetView(list, view, clear_color.data());
+    }
+    D3D11_VIEWPORT const vp{0, 0, float(target.width), float(target.height), 0, 1};
+    D3D11_RECT const     rect{0, 0, LONG(target.width), LONG(target.height)};
+    ID3D11DeviceContext_RSSetViewports(list, 1, &vp);
+    ID3D11DeviceContext_RSSetScissorRects(list, 1, &rect);
+  }
+
+  auto end_target(RenderTargetHandle handle) -> void {
+    auto& target = *destination(handle);
+    views.fill(nullptr);
+    set_resources();
+    ID3D11DeviceContext_OMSetRenderTargets(context.get(), 0, nullptr, nullptr);
+    if (target.samples > 1)
+      ID3D11DeviceContext_ResolveSubresource(
+        context.get(),
+        reinterpret_cast<ID3D11Resource*>(target.resource.get()),
+        0,
+        reinterpret_cast<ID3D11Resource*>(target.multisample.get()),
+        0,
+        color_format
+      );
+  }
+
+  auto record(RenderPass const& pass, unsigned& cursor) -> void {
+    auto*            list    = context.get();
+    auto&            target  = *destination(pass.target);
+    auto const       samples = target.samples;
+    auto const&      r       = pass.clear_rect;
+    D3D11_RECT const region{r.left, r.top, r.right, r.bottom};
+    auto const*      area = r.right > r.left && r.bottom > r.top ? &region : nullptr;
+    begin_target(pass.target, pass.clear, area);
+    if (target.depth.get() && pass.clear_depth.enabled) {
+      if (!area)
+        ID3D11DeviceContext_ClearDepthStencilView(
+          list, target.depth.get(), D3D11_CLEAR_DEPTH, pass.clear_depth.depth, 0
+        );
+      else {
+        // Clear just the selected depth rectangle without touching color or stencil.
+        bind({stream_kind::present, blend_mode::opaque, samples, false, true}, {}, {});
+        ID3D11DeviceContext_PSSetShader(list, nullptr, nullptr, 0);
+        ID3D11DeviceContext_OMSetRenderTargets(list, 0, nullptr, target.depth.get());
+        D3D11_VIEWPORT const plane{
+          0, 0, float(target.width), float(target.height), pass.clear_depth.depth, pass.clear_depth.depth
+        };
+        ID3D11DeviceContext_RSSetViewports(list, 1, &plane);
+        ID3D11DeviceContext_RSSetScissorRects(list, 1, area);
+        ID3D11DeviceContext_Draw(list, 6, 0);
+        begin_target(pass.target, {{}, false});
+      }
+    }
+    auto const&    rect = pass.viewport;
+    D3D11_VIEWPORT vp{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
+    if (rect.right > rect.left && rect.bottom > rect.top) {
+      vp = {
+        static_cast<float>(rect.left),
+        static_cast<float>(rect.top),
+        static_cast<float>(rect.right - rect.left),
+        static_cast<float>(rect.bottom - rect.top),
+        0,
+        1
+      };
+      D3D11_RECT const clip{rect.left, rect.top, rect.right, rect.bottom};
+      ID3D11DeviceContext_RSSetViewports(list, 1, &vp);
+      ID3D11DeviceContext_RSSetScissorRects(list, 1, &clip);
+    }
+    for (auto const& draw: pass.meshes) {
+      auto const& mesh = meshes[draw.mesh.index];
+      Constants   values{pass.camera.projection, math::mul(draw.world, pass.camera.view)};
+      values.control = {
+        draw.texture.generation != 0,
+        static_cast<unsigned>(draw.sampler),
+        0,
+        draw.blend == blend_mode::premultiplied_alpha
+      };
+      if (draw.fog_enable && pass.fog.enabled) {
+        values.fog     = pass.fog.color;
+        values.options = {pass.fog.start, 1 / (pass.fog.end - pass.fog.start), 0, 0};
+      }
+      bind(mesh_key(draw, samples), draw.texture, values);
+      auto*              vb     = mesh.resource.get();
+      constexpr unsigned stride = sizeof(Vertex3d), offset = 0;
+      ID3D11DeviceContext_IASetVertexBuffers(list, 0, 1, &vb, &stride, &offset);
+      ID3D11DeviceContext_IASetIndexBuffer(list, mesh.indices.get(), DXGI_FORMAT_R32_UINT, 0);
+      ID3D11DeviceContext_DrawIndexed(list, mesh.count, 0, 0);
+      ++stats.mesh_draws;
+    }
+    auto const projection = math::ortho_off_center_lh(
+      0,
+      pass.logical_width > 0 ? pass.logical_width : static_cast<float>(target.width),
+      pass.logical_height > 0 ? pass.logical_height : static_cast<float>(target.height),
+      0,
+      0,
+      1
+    );
+    for (auto const& draw: pass.draws) {
+      // At near = 0, z and w are identical. Force exact far depth so that
+      // clipping different triangles cannot turn a tie into a failed LEQUAL.
+      bool const far_plane =
+        draw.projected
+        && !draw.shader.shader.generation
+        && (draw.depth_test || draw.depth_write)
+        && std::ranges::all_of(draw.camera.projection.m, [](auto const& row) { return row[2] == row[3]; });
+      if (far_plane) {
+        auto fixed     = vp;
+        fixed.MinDepth = 1;
+        ID3D11DeviceContext_RSSetViewports(list, 1, &fixed);
+      }
+      Constants values{draw.projected ? draw.camera.projection : projection, draw.camera.view};
+      values.control = {
+        draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
+        static_cast<unsigned>(draw.sampler),
+        draw.legacy_blend
+            && (draw.blend == blend_mode::opaque || draw.blend == blend_mode::add_rgb || draw.blend == blend_mode::multiply || draw.blend == blend_mode::shadow)
+          ? 2u
+          : 0u,
+        0
+      };
+      if (draw.projected && draw.fog.enabled && draw.fog.end != draw.fog.start) {
+        values.fog     = draw.fog.color;
+        values.options = {draw.fog.start, 1 / (draw.fog.end - draw.fog.start), 0, 1};
+      }
+      if (draw.alpha_threshold >= 0) {
+        values.options[2] = draw.alpha_threshold;
+        values.control[3] = static_cast<unsigned>(draw.comparison) << 1u;
+      }
+      bind(draw_key(draw, samples), draw.texture, values, draw.shader);
+      if (draw.skin.empty()) stream(cursor, draw.vertices);
+      else stream(cursor, draw.skin);
+      auto const type = draw.primitive == topology::triangles ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+                      : draw.primitive == topology::points    ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
+                                                              : D3D_PRIMITIVE_TOPOLOGY_LINELIST;
+      ID3D11DeviceContext_IASetPrimitiveTopology(list, type);
+      ID3D11DeviceContext_DrawInstanced(
+        list, static_cast<unsigned>(draw.skin.empty() ? draw.vertices.size() : draw.skin.size()), 1, 0, 0
+      );
+      if (far_plane) ID3D11DeviceContext_RSSetViewports(list, 1, &vp);
+    }
+    ID3D11DeviceContext_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    for (auto const& draw: pass.sprites) {
+      Constants values{projection};
+      values.control = {
+        0,
+        static_cast<unsigned>(draw.sampler),
+        draw.scope == alpha_scope::premultiplied,
+        draw.blend == blend_mode::premultiplied_alpha
+      };
+      bind({stream_kind::sprites, draw.blend, samples}, draw.texture, values, draw.shader);
+      stream(cursor, draw.instances);
+      ID3D11DeviceContext_DrawInstanced(list, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
+      ++stats.sprite_draws;
+      stats.sprite_instances += draw.instances.size();
+    }
+    end_target(pass.target);
+  }
+
+  auto record(PresentPass const& pass) -> void {
+    auto& source = *find(pass.source);
+    auto& target = *destination(pass.destination);
+
+    begin_target(
+      pass.destination,
+      {
+        {0, 0, 0, 1}
+    }
+    );
+    auto const w = static_cast<float>(source.width), h = static_cast<float>(source.height);
+    auto const dw = static_cast<float>(target.width), dh = static_cast<float>(target.height);
+    auto       scale   = std::min(dw / w, dh / h);
+    auto const integer = pass.config.filter == present_filter::integer_nearest;
+    if (integer && scale >= 1) scale = std::floor(scale);
+    auto const           x = (dw - w * scale) * 0.5f, y = (dh - h * scale) * 0.5f;
+    D3D11_VIEWPORT const viewport{integer ? std::floor(x) : x, integer ? std::floor(y) : y, w * scale, h * scale, 0, 1};
+    auto*                list = context.get();
+    ID3D11DeviceContext_RSSetViewports(list, 1, &viewport);
+    Constants values;
+    values.control = {
+      static_cast<unsigned>(pass.config.filter), pass.config.aa == present_aa::fxaa, pass.config.enable_cas, 0
+    };
+    values.options = {scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), 0};
+    bind(
+      {stream_kind::present, blend_mode::opaque, target.output().samples},
+      {pass.source.index, pass.source.generation},
+      values
+    );
+    ID3D11DeviceContext_DrawInstanced(list, 6, 1, 0, 0);
+    end_target(pass.destination);
+  }
+};
+
+D3d11Backend::D3d11Backend()                                           = default;
+D3d11Backend::~D3d11Backend()                                          = default;
+D3d11Backend::D3d11Backend(D3d11Backend&&) noexcept                    = default;
+auto D3d11Backend::operator=(D3d11Backend&&) noexcept -> D3d11Backend& = default;
+
+auto D3d11Backend::probe(DeviceConfig const& config) -> bool {
+  Com<IDXGIFactory4> factory;
+  if (FAILED(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))) return false;
+  auto supported = [](IDXGIAdapter1* adapter) {
+    D3D_FEATURE_LEVEL level    = D3D_FEATURE_LEVEL_11_0;
+    constexpr auto    required = D3D_FEATURE_LEVEL_11_0;
+    return SUCCEEDED(D3D11CreateDevice(
+      reinterpret_cast<IDXGIAdapter*>(adapter),
+      adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_WARP,
+      nullptr,
+      0,
+      &required,
+      1,
+      D3D11_SDK_VERSION,
+      nullptr,
+      &level,
+      nullptr
+    ));
+  };
+  if (!config.prefer_warp) {
+    Com<IDXGIAdapter1> adapter;
+    for (unsigned i = 0; SUCCEEDED(IDXGIFactory4_EnumAdapters1(factory.get(), i, adapter.put())); ++i) {
+      DXGI_ADAPTER_DESC1 desc{};
+      if (
+        SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter.get(), &desc))
+        && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+        && supported(adapter.get())
+      )
+        return true;
+    }
+  }
+  return supported(nullptr);
+}
+
+auto D3d11Backend::initialize(DeviceConfig const& config) -> status {
+  if (config.native_window && (!config.width || !config.height)) return bad_argument;
+  if (impl_ && impl_->initialized) return bad_argument;
+  impl_ = std::make_unique<Impl>();
+  if (!impl_->setup(config)) return unavailable;
+  impl_->initialized = true;
+  return {};
+}
+
+auto D3d11Backend::resize(std::uint32_t width, std::uint32_t height) -> status {
+  if (!impl_ || !impl_->initialized || !width || !height) return bad_argument;
+  auto& d = *impl_;
+  if (!d.swap.get()) return {};
+  if (!d.idle()) return unavailable;
+  d.back = {};
+  if (
+    !d.check(IDXGISwapChain3_ResizeBuffers(d.swap.get(), back_count, width, height, color_format, d.swap_flags()))
+    || !d.acquire({width, height})
+  )
+    return unavailable;
+  return {};
+}
+
+auto D3d11Backend::create_texture(
+  std::uint32_t              width,
+  std::uint32_t              height,
+  pixel_format               format,
+  std::span<std::byte const> rgba,
+  TextureDesc                desc
+) -> result<TextureHandle> {
+  if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
+  auto&       d = *impl_;
+  DXGI_FORMAT native{};
+  switch (format) {
+  case pixel_format::rgba8_unorm: native = color_format; break;
+  case pixel_format::bgra8_unorm: native = DXGI_FORMAT_B8G8R8A8_UNORM; break;
+  case pixel_format::r8_unorm   : native = DXGI_FORMAT_R8_UNORM; break;
+  default                       : return std::unexpected(error::unsupported_format);
+  }
+  auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
+  if (!width || !height || width > 16384 || height > 16384 || rgba.size() != std::size_t{width} * height * channels)
+    return bad_argument;
+  auto const levels = desc.generate_mipmaps ? std::bit_width(std::max(width, height)) : 1u;
+
+  D3D11_TEXTURE2D_DESC info{
+    width, height, levels, 1, native, {1, 0},
+         D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0
+  };
+  std::vector<D3D11_SUBRESOURCE_DATA> data(levels);
+  std::vector<std::vector<std::byte>> chain(levels);
+  for (unsigned i = 0; i < levels; ++i) {
+    if (i) {
+      chain[i] = next_level(rgba, {width, height}, channels);
+      rgba     = chain[i];
+      width    = std::max(1u, width / 2);
+      height   = std::max(1u, height / 2);
+    }
+    data[i] = {rgba.data(), width * channels, 0};
+  }
+  Surface item;
+  item.width  = info.Width;
+  item.height = info.Height;
+  if (
+    !d.check(ID3D11Device_CreateTexture2D(d.device.get(), &info, data.data(), item.resource.put()))
+    || !d.check(ID3D11Device_CreateShaderResourceView(
+      d.device.get(), reinterpret_cast<ID3D11Resource*>(item.resource.get()), nullptr, item.srv.put()
+    ))
+  )
+    return unavailable;
+  auto const index = insert(d.surfaces, std::move(item));
+  return TextureHandle{index, d.surfaces[index].generation};
+}
+
+auto D3d11Backend::create_shader(shader::Program const& program) -> result<ShaderHandle> {
+  if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
+  if (program.techniques.empty()) return bad_argument;
+  for (auto const& tech: program.techniques) {
+    if (tech.passes.empty()) return bad_argument;
+    for (auto const& pass: tech.passes)
+      if ((pass.vertex.empty() && pass.pixel.empty()) || pass.cbuffer_size > 65536 || pass.cbuffer_size % 16)
+        return bad_argument;
+  }
+
+  auto&  d = *impl_;
+  Effect item;
+  item.program = program;
+  for (auto const& tech: program.techniques)
+    for (auto const& pass: tech.passes) {
+      if (pass.cbuffer_size) {
+        auto& cb = d.parameters[pass.cbuffer_size];
+        if (!cb.get() && !d.buffer(cb, pass.cbuffer_size, D3D11_BIND_CONSTANT_BUFFER)) return unavailable;
+      }
+    }
+  auto address = [](shader::address_mode mode) {
+    if (mode == shader::address_mode::wrap) return D3D11_TEXTURE_ADDRESS_WRAP;
+    if (mode == shader::address_mode::mirror) return D3D11_TEXTURE_ADDRESS_MIRROR;
+    return D3D11_TEXTURE_ADDRESS_CLAMP;
+  };
+  for (unsigned i = 0; i < shader_slots; ++i) {
+    auto const& state = program.samplers[i];
+    auto        desc  = default_sampler;
+    desc.AddressU     = address(state.u);
+    desc.AddressV     = address(state.v);
+    desc.AddressW     = D3D11_TEXTURE_ADDRESS_CLAMP;
+    desc.Filter       = static_cast<D3D11_FILTER>(
+      (state.min_linear ? 16u : 0u) | (state.mag_linear ? 4u : 0u) | (state.mip_linear ? 1u : 0u)
+    );
+    desc.ComparisonFunc = D3D11_COMPARISON_ALWAYS;
+    desc.MaxAnisotropy  = 1;
+    desc.MaxLOD         = state.mip_enabled ? D3D11_FLOAT32_MAX : 0;
+    if (!d.check(ID3D11Device_CreateSamplerState(d.device.get(), &desc, item.samplers[i].put()))) return unavailable;
+  }
+  unsigned index{};
+  while (index < d.effects.size() && !d.effects[index].program.techniques.empty()) ++index;
+  if (index == d.effects.size()) d.effects.emplace_back();
+  item.generation  = d.effects[index].generation;
+  d.effects[index] = std::move(item);
+  return ShaderHandle{index, d.effects[index].generation};
+}
+
+auto D3d11Backend::destroy_shader(ShaderHandle handle) -> status {
+  if (!impl_ || !impl_->valid_shader(handle)) return bad_handle;
+  return impl_->enqueue(resource_kind::effect, handle.index, impl_->effects[handle.index].retiring);
+}
+
+auto D3d11Backend::create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices)
+  -> result<MeshHandle> {
+  if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
+  if (
+    vertices.empty()
+    || indices.empty()
+    || indices.size() % 3
+    || vertices.size_bytes() > UINT_MAX
+    || indices.size_bytes() > UINT_MAX
+    || std::ranges::any_of(indices, [&](unsigned index) { return index >= vertices.size(); })
+  )
+    return bad_argument;
+  auto& d = *impl_;
+
+  Mesh item;
+  item.count = static_cast<unsigned>(indices.size());
+  if (
+    !d.buffer(item.resource, static_cast<unsigned>(vertices.size_bytes()), D3D11_BIND_VERTEX_BUFFER, vertices.data())
+    || !d.buffer(item.indices, static_cast<unsigned>(indices.size_bytes()), D3D11_BIND_INDEX_BUFFER, indices.data())
+  )
+    return unavailable;
+  auto const index = insert(d.meshes, std::move(item));
+  ++d.stats.mesh_uploads;
+  return MeshHandle{index, d.meshes[index].generation};
+}
+
+auto D3d11Backend::destroy_mesh(MeshHandle handle) -> status {
+  if (!impl_ || !impl_->valid_mesh(handle)) return bad_handle;
+  return impl_->enqueue(resource_kind::mesh, handle.index, impl_->meshes[handle.index].retiring);
+}
+
+auto D3d11Backend::create_render_target(std::uint32_t width, std::uint32_t height) -> result<RenderTargetHandle> {
+  return create_render_target({width, height});
+}
+
+auto D3d11Backend::create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle> {
+  if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
+  if (desc.sample_count != 1 && desc.sample_count != 4) return bad_argument;
+  auto& d = *impl_;
+
+  if (!desc.width || !desc.height || desc.width > 16384 || desc.height > 16384) return bad_argument;
+  Surface item;
+  item.width   = desc.width;
+  item.height  = desc.height;
+  item.samples = desc.sample_count;
+  item.target  = true;
+  D3D11_TEXTURE2D_DESC info{
+    desc.width,
+    desc.height,
+    1,
+    1,
+    color_format,
+    {1, 0},
+    D3D11_USAGE_DEFAULT,
+    D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
+    0,
+    0
+  };
+  auto* dev = d.device.get();
+  if (!d.check(ID3D11Device_CreateTexture2D(dev, &info, nullptr, item.resource.put()))) return unavailable;
+  auto* color = reinterpret_cast<ID3D11Resource*>(item.resource.get());
+  if (!d.check(ID3D11Device_CreateShaderResourceView(dev, color, nullptr, item.srv.put()))) return unavailable;
+  info.SampleDesc.Count = item.samples;
+  if (item.samples == 4) {
+    info.BindFlags = D3D11_BIND_RENDER_TARGET;
+    if (!d.check(ID3D11Device_CreateTexture2D(dev, &info, nullptr, item.multisample.put()))) return unavailable;
+    color = reinterpret_cast<ID3D11Resource*>(item.multisample.get());
+  }
+  if (!d.check(ID3D11Device_CreateRenderTargetView(dev, color, nullptr, item.view.put()))) return unavailable;
+  if (desc.with_depth) {
+    Com<ID3D11Texture2D> depth;
+    info.Format    = depth_format;
+    info.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    if (
+      !d.check(ID3D11Device_CreateTexture2D(dev, &info, nullptr, depth.put()))
+      || !d.check(ID3D11Device_CreateDepthStencilView(
+        dev, reinterpret_cast<ID3D11Resource*>(depth.get()), nullptr, item.depth.put()
+      ))
+    )
+      return unavailable;
+  }
+  auto const index = insert(d.surfaces, std::move(item));
+  return RenderTargetHandle{index, d.surfaces[index].generation};
+}
+
+auto D3d11Backend::render_target_texture(RenderTargetHandle target) const -> result<TextureHandle> {
+  if (!impl_ || !impl_->find(target)) return bad_handle;
+  return TextureHandle{target.index, target.generation};
+}
+
+auto D3d11Backend::destroy_texture(TextureHandle texture) -> status {
+  if (!impl_) return bad_handle;
+  return impl_->retire(texture);
+}
+
+auto D3d11Backend::destroy_render_target(RenderTargetHandle target) -> status {
+  if (!impl_) return bad_handle;
+  return impl_->retire(target);
+}
+
+auto D3d11Backend::drain_retired_step() -> bool {
+  if (!impl_ || !impl_->ready()) return false;
+
+  auto const& entry = impl_->retired.front();
+  switch (entry.kind) {
+  case resource_kind::surface: recycle(impl_->surfaces[entry.index]); break;
+  case resource_kind::mesh   : recycle(impl_->meshes[entry.index]); break;
+  case resource_kind::effect : recycle(impl_->effects[entry.index]); break;
+  }
+  impl_->retired.pop_front();
+  ++impl_->stats.retired_resources;
+  return impl_->ready();
+}
+
+auto D3d11Backend::submit(RenderFrame const& frame) -> status {
+  if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
+  auto& d     = *impl_;
+  auto  bytes = validate_frame(d, frame);
+  if (!bytes) return std::unexpected(bytes.error());
+  for (auto const& pass: frame.passes) {
+    auto& target = *d.destination(pass.target);
+    if (
+      target.depth.get()
+      && pass.clear_depth.enabled
+      && pass.clear_rect != Region{}
+      && !d.prepare({stream_kind::present, blend_mode::opaque, target.samples, false, true})
+    )
+      return unavailable;
+  }
+  if (!d.upload(frame, *bytes)) return unavailable;
+  unsigned offset{};
+  for (auto const& pass: frame.passes) d.record(pass, offset);
+  for (auto const& pass: frame.presents) d.record(pass);
+  if (!d.check(ID3D11Device_GetDeviceRemovedReason(d.device.get()))) return unavailable;
+  return {};
+}
+
+auto D3d11Backend::wait_for_frame() -> status {
+  if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
+  if (impl_->latency) {
+    if (WaitForSingleObject(impl_->latency, INFINITE) != WAIT_OBJECT_0) return unavailable;
+  } else if (!impl_->idle()) return unavailable;
+  return {};
+}
+
+auto D3d11Backend::present() -> status {
+  if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
+  auto& d = *impl_;
+  if (
+    d.swap.get()
+    && !d.check(IDXGISwapChain3_Present(d.swap.get(), d.tearing ? 0 : 1, d.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0))
+  )
+    return unavailable;
+  auto const now   = clock_type::now();
+  auto&      stats = d.stats;
+  auto const count = stats.frames_presented++;
+  if (count) {
+    auto const ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - d.previous).count();
+    if (ns > 20'830'000) ++stats.present_spikes_over_20_83ms;
+    d.intervals[(count - 1) % d.intervals.size()] = ns;
+    auto& sorted                                  = d.sorted_intervals;
+    sorted                                        = d.intervals;
+    auto const n   = static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(count, sorted.size()));
+    auto const nth = sorted.begin() + (99 * n - 1) / 100;
+    std::nth_element(sorted.begin(), nth, sorted.begin() + n);
+    stats.present_p99_ns = *nth;
+  }
+  d.previous = now;
+  return {};
+}
+
+auto D3d11Backend::readback_rgba(
+  RenderTargetHandle         target,
+  std::uint32_t&             width,
+  std::uint32_t&             height,
+  std::vector<std::uint8_t>& out
+) -> status {
+  if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
+  auto& d = *impl_;
+  auto* s = d.find(target);
+  if (!s) return bad_handle;
+
+  D3D11_TEXTURE2D_DESC info{
+    s->width, s->height, 1, 1, color_format, {1, 0},
+         D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0
+  };
+  Com<ID3D11Texture2D> staging;
+  if (!d.check(ID3D11Device_CreateTexture2D(d.device.get(), &info, nullptr, staging.put()))) return unavailable;
+  auto* dst  = reinterpret_cast<ID3D11Resource*>(staging.get());
+  auto* list = d.context.get();
+  ID3D11DeviceContext_CopyResource(list, dst, reinterpret_cast<ID3D11Resource*>(s->resource.get()));
+  D3D11_MAPPED_SUBRESOURCE mapped{};
+  auto const               stride = std::size_t{s->width} * 4;
+  out.resize(stride * s->height);
+  if (!d.check(ID3D11DeviceContext_Map(list, dst, 0, D3D11_MAP_READ, 0, &mapped))) return unavailable;
+  for (unsigned y = 0; y < s->height; ++y)
+    std::memcpy(
+      out.data() + stride * y, static_cast<std::byte*>(mapped.pData) + std::size_t{mapped.RowPitch} * y, stride
+    );
+  ID3D11DeviceContext_Unmap(list, dst, 0);
+  std::pair<std::uint32_t&, std::uint32_t&>{width, height} = std::pair{s->width, s->height};
+  return {};
+}
+
+auto D3d11Backend::telemetry() const -> FrameTelemetry {
+  if (!impl_) return {};
+  auto stats                = impl_->stats;
+  stats.pending_retirements = impl_->retired.size();
+  if (auto* info = impl_->info.get()) stats.debug_error_count = ID3D11InfoQueue_GetNumStoredMessages(info);
+  return stats;
+}
+}  // namespace engine::graphics
