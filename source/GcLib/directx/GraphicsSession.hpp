@@ -47,6 +47,16 @@ struct GraphicsSession {
 
   std::vector<PendingImage> pending_;
 
+  struct Snapshot {
+    unsigned                width, height;
+    gfx::RenderTargetHandle target;
+  };
+
+  std::vector<Snapshot> scratch_;
+  unsigned long long    snapshots_{};
+  auto                  scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTargetHandle;
+  auto                  release_scratch() noexcept -> void;
+
   auto with_renderer(auto&& fn) -> decltype(auto) {
     switch (kind_) {
     case backend_kind::d3d12: return fn(*renderer12_);
@@ -56,6 +66,8 @@ struct GraphicsSession {
   }
 
  public:
+  ~GraphicsSession() { release_scratch(); }
+
   BackendRequest request;
 
   auto active() const -> bool { return renderer12_ || renderer11_; }

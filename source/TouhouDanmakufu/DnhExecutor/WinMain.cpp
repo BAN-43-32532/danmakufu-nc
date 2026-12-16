@@ -63,11 +63,13 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     options["backend"] = env;
     strict             = true;
   }
+  bool live_stage = false;
   int                limit = 0, stage_limit = 0;
   std::map<int, int> keys;
   for (int i = 1; i < argc; ++i) {
     std::string_view arg = argv[i];
     if (arg == "--headless") headless = true;
+    else if (arg == "--live-stage") live_stage = true;
     else if (arg == "--warp-render") warp = true;
     else if (arg == "--dump-layers") dump_layers = true;
     else if (arg == "--dump-frame") {
@@ -106,6 +108,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     }
   }
   if ((!warp && !dump.empty()) || (!headless && (warp || !keys.empty() || stage_limit))) return SDL_APP_FAILURE;
+  if (live_stage && (!headless || !stage_limit)) return SDL_APP_FAILURE;
   if (!keys.empty() && !stage_limit) stage_limit = 2000;
   if ((warp_from || dump_layers) && (!warp || !stage_limit || warp_from > stage_limit || (dump_layers && dump.empty())))
     return SDL_APP_FAILURE;
@@ -145,6 +148,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   else if (filter == "bicubic_lanczos") app->present.filter = gfx::present_filter::bicubic_lanczos;
   app->present.enable_cas = options["cas"] == "1";
   if (options["fxaa"] == "1") app->present.aa = gfx::present_aa::fxaa;
+  app->live_stage = live_stage;
   app->stage_limit = stage_limit;
   app->frame_limit = limit ? limit : stage_limit ? 3000 : 300;
   app->keys        = std::move(keys);

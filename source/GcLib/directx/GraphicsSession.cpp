@@ -34,6 +34,7 @@ auto checked(auto r) -> typename decltype(r)::value_type {
 }  // namespace
 
 auto GraphicsSession::start() -> void {
+  release_scratch();
   pending_.clear();
   batches_.clear();
   frame        = {};
@@ -101,6 +102,7 @@ auto GraphicsSession::resize(unsigned w, unsigned h) -> void {
       failed = true;
       return;
     }
+    release_scratch();
     release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(canvas); }));
     canvas = {};
     if (!device.native_window && output.generation) {
@@ -205,7 +207,7 @@ auto GraphicsSession::pass(bool clearing) -> gfx::RenderPass& {
   auto rect         = area({x, y, x + w, y + h});
   if (!clearing && !frame.passes.empty()) {
     auto& last = frame.passes.back();
-    // A resource written by an earlier pass is sampled only after changing targets.
+    // prepare_frame splits any reads of the active target after texture resolution.
     if (last.target == current && last.viewport == rect && last.logical_width == w && last.logical_height == h)
       return last;
   }
@@ -219,6 +221,30 @@ auto GraphicsSession::pass(bool clearing) -> gfx::RenderPass& {
   return p;
 }
 
+auto GraphicsSession::release_scratch() noexcept -> void {
+  for (auto const& entry: scratch_)
+    if (!with_renderer([&](auto& gpu) { return gpu.destroy_render_target(entry.target); })) failed = true;
+  scratch_.clear();
+}
+
+auto GraphicsSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTargetHandle {
+  unsigned w = device.width, h = device.height;
+  if (target == canvas) {
+    w = unsigned(std::lround(width * scale));
+    h = unsigned(std::lround(height * scale));
+  } else if (target != output) {
+    auto const it = std::ranges::find_if(images, [&](auto const& image) { return image->rt == target; });
+    if (it == images.end()) throw gstd::wexception(L"Unknown snapshot target");
+    w = (*it)->pixels.width;
+    h = (*it)->pixels.height;
+  }
+  for (auto const& entry: scratch_)
+    if (entry.width == w && entry.height == h) return entry.target;
+  auto const rt = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target({w, h, false}); }));
+  scratch_.push_back({w, h, rt});
+  return rt;
+}
+
 auto GraphicsSession::prepare_frame() -> void {
   for (auto const& item: pending_) {
     auto& batch  = item.batch == batches_.size() ? frame : batches_[item.batch];
@@ -226,7 +252,16 @@ auto GraphicsSession::prepare_frame() -> void {
     draw.texture = resolve(item.image, draw.projected);
   }
   pending_.clear();
-  for (auto const& batch: batches_) {
+  // Splitting a pass invalidates the indices in pending_. Resolve every batch first.
+  auto const snapshot_feedback = [&](gfx::RenderFrame& batch) {
+    snapshots_ += gfx::snapshot_feedback(
+      batch,
+      [&](auto target) { return checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(target); })); },
+      [&](auto target) { return scratch_for(target); }
+    );
+  };
+  for (auto& batch: batches_) {
+    snapshot_feedback(batch);
     if (!with_renderer([&](auto& gpu) { return gpu.submit(batch); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
@@ -236,6 +271,7 @@ auto GraphicsSession::prepare_frame() -> void {
     passes += batch.passes.size();
   }
   batches_.clear();
+  snapshot_feedback(frame);
 }
 
 auto GraphicsSession::flush() -> void {
@@ -285,6 +321,7 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
     colored  += std::max({r, g, b}) - std::min({r, g, b}) > 8;
     sum      += 54 * r + 183 * g + 19 * b;
   }
+  release_scratch();
   collect();
   if (!with_renderer([&](auto& gpu) { return gpu.wait_for_frame(); })) return false;
   while (drain_retired_step()) {}
@@ -293,7 +330,7 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
     "warp backend=%s adapter=%s is_warp=%d debug_active=%d debug_error_count=%llu pending_retirements=%llu "
     "device_removed=%d "
     "recoveries=%llu frames=%llu size=%ux%u nonblack=%u colored=%u mean_luma=%.2f draws=%llu meshes=%llu fx=%llu "
-    "glyphs=%llu fonts=%llu targets=%llu passes=%llu\n",
+    "glyphs=%llu fonts=%llu targets=%llu passes=%llu snapshots=%llu\n",
     kind_ == backend_kind::d3d12 ? "d3d12" : "d3d11",
     t.adapter_name.c_str(),
     t.is_warp,
@@ -314,7 +351,8 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
     letters,
     fonts,
     targets,
-    passes
+    passes,
+    snapshots_
   );
   std::fflush(stdout);
   return frames

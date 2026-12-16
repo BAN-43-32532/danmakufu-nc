@@ -740,8 +740,17 @@ struct D3d11Backend::Impl {
   }
 
   auto record(RenderPass const& pass, unsigned& cursor) -> void {
-    auto*            list    = context.get();
-    auto&            target  = *destination(pass.target);
+    auto* list   = context.get();
+    auto& target = *destination(pass.target);
+    if (pass.copy_source.generation) {
+      auto const& source = *destination(pass.copy_source);
+      ID3D11DeviceContext_CopyResource(
+        list,
+        reinterpret_cast<ID3D11Resource*>(target.resource.get()),
+        reinterpret_cast<ID3D11Resource*>(source.resource.get())
+      );
+      return;
+    }
     auto const       samples = target.samples;
     auto const&      r       = pass.clear_rect;
     D3D11_RECT const region{r.left, r.top, r.right, r.bottom};

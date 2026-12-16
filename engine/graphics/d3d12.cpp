@@ -1026,8 +1026,15 @@ struct D3d12Backend::Impl {
   }
 
   auto record(RenderPass const& pass, Cursor& cursor) -> void {
-    auto* list               = graphics.current().commands.get();
-    auto& target             = *destination(pass.target);
+    auto* list   = graphics.current().commands.get();
+    auto& target = *destination(pass.target);
+    if (pass.copy_source.generation) {
+      auto& source = *destination(pass.copy_source);
+      source.transition(list, D3D12_RESOURCE_STATE_COPY_SOURCE);
+      target.transition(list, D3D12_RESOURCE_STATE_COPY_DEST);
+      ID3D12GraphicsCommandList_CopyResource(list, target.resource.get(), source.resource.get());
+      return;
+    }
     cursor.active            = &target;
     auto const       samples = target.output().samples;
     auto const&      r       = pass.clear_rect;

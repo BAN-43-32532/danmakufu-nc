@@ -13,6 +13,7 @@ module;
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 export module dnh.engine.graphics;
 import dnh.engine.core.types;
@@ -340,12 +341,66 @@ struct RenderPass {
   std::vector<DrawSprites2d> sprites{};
   Region                     viewport{}, clear_rect{};
   float                      logical_width{}, logical_height{};
+  // A copy pass replaces the entire destination color plane. No draw, clear or depth operation.
+  RenderTargetHandle         copy_source{};
 };
 
 struct RenderFrame {
   std::vector<RenderPass>  passes{};
   std::vector<PresentPass> presents{};
 };
+
+// Run after resolving texture handles. A draw reads the color produced by all preceding draws,
+// including earlier feedback draws in this pass. Leave frames without feedback in place.
+auto snapshot_feedback(RenderFrame& frame, auto&& texture_for, auto&& scratch_for) -> std::size_t {
+  std::vector<RenderPass> split;
+  std::size_t             copies{};
+  for (auto it = frame.passes.begin(); it != frame.passes.end(); ++it) {
+    auto&      pass   = *it;
+    auto const active = pass.target.generation && !pass.draws.empty() ? texture_for(pass.target) : TextureHandle{};
+    auto const reads_target = [&](Draw2d const& draw) {
+      return draw.texture == active || std::ranges::contains(draw.shader.textures, active);
+    };
+    if (!active.generation || std::ranges::none_of(pass.draws, reads_target)) {
+      if (copies) split.push_back(std::move(pass));
+      continue;
+    }
+    if (!copies) {
+      split.reserve(frame.passes.size() + 2);
+      for (auto prev = frame.passes.begin(); prev != it; ++prev) split.push_back(std::move(*prev));
+    }
+    auto const scratch  = scratch_for(pass.target);
+    auto const snapshot = texture_for(scratch);
+    // Meshes precede Draw2d and sprites follow it. Never repeat either on a resumed pass.
+    auto       draws    = std::exchange(pass.draws, {});
+    auto       sprites  = std::exchange(pass.sprites, {});
+    auto       meshes   = std::exchange(pass.meshes, {});
+    auto       segment  = pass;
+    segment.meshes      = std::move(meshes);
+    pass.clear.enabled = pass.clear_depth.enabled = false;
+    for (auto& draw: draws) {
+      if (reads_target(draw)) {
+        if (segment.clear.enabled || segment.clear_depth.enabled || !segment.meshes.empty() || !segment.draws.empty())
+          split.push_back(std::move(segment));
+        split.push_back(
+          {.target      = scratch,
+           .clear       = {.enabled = false},
+           .clear_depth = {.enabled = false},
+           .copy_source = pass.target}
+        );
+        ++copies;
+        segment = pass;
+        if (draw.texture == active) draw.texture = snapshot;
+        std::ranges::replace(draw.shader.textures, active, snapshot);
+      }
+      segment.draws.push_back(std::move(draw));
+    }
+    segment.sprites = std::move(sprites);
+    split.push_back(std::move(segment));
+  }
+  if (copies) frame.passes = std::move(split);
+  return copies;
+}
 
 struct DeviceConfig {
   void*         native_window{};
@@ -635,7 +690,22 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
   for (auto const& pass: frame.passes) {
     auto* surface = backend.destination(pass.target);
     if (!surface) return std::unexpected(error::invalid_handle);
-    auto const samples       = surface->output().samples;
+    auto const samples = surface->output().samples;
+    if (pass.copy_source != RenderTargetHandle{}) {
+      auto const* source = backend.find(pass.copy_source);
+      if (!source || !pass.target.generation) return std::unexpected(error::invalid_handle);
+      if (
+        source == surface
+        || samples != 1
+        || source->width != surface->width
+        || source->height != surface->height
+        || !pass.draws.empty()
+        || !pass.sprites.empty()
+        || !pass.meshes.empty()
+      )
+        return std::unexpected(error::invalid_argument);
+      continue;
+    }
     auto const valid_texture = [&](TextureHandle t) {
       if (t == TextureHandle{}) return true;
       auto* source = backend.find(t);

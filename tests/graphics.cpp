@@ -21,6 +21,7 @@ import dnh.engine.core.types;
 import dnh.engine.math;
 import dnh.engine.image;
 import dnh.engine.graphics;
+import dnh.engine.shader;
 import dnh.engine.text;
 
 namespace {
@@ -700,6 +701,72 @@ auto warp(PixelComparison& comparison_log) -> void {
   verify(*a, [&](unsigned x, unsigned y) { return board[(y / 4) * 4 + x / 4]; });
   auto view = r.render_target_texture(*a);
   check(view && !r.destroy_texture(*view));
+  // Copy the entire color plane. Reject bad copies and unchanged RTV/SRV conflicts.
+  auto const scratch = r.render_target_texture(*b);
+  auto const wrong   = r.create_render_target(16, 8);
+  check(scratch && wrong);
+  RenderPass copy{.target = *b, .copy_source = *a};
+  check(r.submit({{copy}}).has_value());
+  verify(*b, [&](unsigned x, unsigned y) { return board[(y / 4) * 4 + x / 4]; });
+  copy.target = *wrong;
+  check(!r.submit({{copy}}));
+  copy.target = *a;
+  check(!r.submit({{copy}}));
+  copy.target = *b;
+  copy.draws  = pass.draws;
+  check(!r.submit({{copy}}));
+  check(r.destroy_render_target(*wrong).has_value());
+  copy.draws.clear();
+  copy.copy_source = *wrong;
+  check(!r.submit({{copy}}));
+
+  // Mirror twice in the same pass, first with the default texture and then through FX slot 7.
+  auto program = shader::compile(R"fx(
+    texture image;
+    sampler2D source:register(s7)=sampler_state{Texture=<image>;MinFilter=Point;MagFilter=Point;};
+    float4 shade(float2 uv:TEXCOORD0):COLOR0 {return tex2D(source,uv);}
+    technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
+  )fx");
+  check(program.has_value());
+  auto const effect = r.create_shader(*program);
+  check(effect.has_value());
+  auto mirror = rectangle(0, 0, 16, 16, 0xffffffff, *view);
+  for (auto& vertex: mirror.vertices) vertex.u = 1 - vertex.u;
+  auto fx                 = mirror;
+  fx.texture              = *texture;
+  fx.shader.shader        = *effect;
+  fx.shader.cbuffer_bytes = program->techniques.front().passes.front().defaults;
+  fx.shader.textures[0] = fx.shader.textures[7] = *view;
+  fx.shader.textures[3]                         = *texture;
+  RenderPass feedback{
+    *a, {Color::from_rgba8(blue)},
+     {rectangle(0, 0, 8, 16, 0xffff0000), mirror, fx}
+  };
+  check(!r.submit({{feedback}}));
+  auto split = [&](RenderFrame& frame) {
+    return snapshot_feedback(frame, [&](auto rt) { return r.render_target_texture(rt).value(); }, [&](auto rt) {
+      check(rt == *a);
+      return *b;
+    });
+  };
+  RenderFrame sequence{{feedback}};
+  check(split(sequence) == 2 && sequence.passes.size() == 5);
+  auto const& resumed = sequence.passes.back();
+  auto const& slots   = resumed.draws.front().shader.textures;
+  check(!resumed.clear.enabled && !resumed.clear_depth.enabled);
+  check(slots[0] == *scratch && slots[7] == *scratch && slots[3] == *texture);
+  check(resumed.draws.front().texture == *texture && split(sequence) == 0);
+  check(r.submit(sequence).has_value());
+  verify(*b, [&](unsigned x, unsigned) { return x < 8 ? blue : red; });
+  verify(*a, [&](unsigned x, unsigned) { return x < 8 ? red : blue; });
+  feedback.draws = {fx};
+  check(!r.submit({{feedback}}));
+  sequence = {{feedback}};
+  check(split(sequence) == 1 && sequence.passes.size() == 3 && r.submit(sequence));
+  verify(*a, [&](unsigned, unsigned) { return blue; });
+  check(r.destroy_shader(*effect) && r.telemetry().debug_error_count == 0);
+  std::puts("RT copy, ordered default and FX feedback snapshots exact");
+
   pass.clear = {};
   pass.draws = {rectangle(2, 3, 11, 14, 0xffff0000)};
   RenderPass composite{*b, {Color::from_rgba8(blue)}, {rectangle(0, 0, 16, 16, 0x80ffffff, *view, blend_mode::alpha)}};
@@ -720,10 +787,10 @@ auto warp(PixelComparison& comparison_log) -> void {
   std::puts("WARP pixels=6x256 clear rectangle checkerboard rt_alpha add_rgb add_argb exact");
   check(r.destroy_texture(*texture) && r.destroy_render_target(*a) && r.destroy_render_target(*b));
   check(!r.destroy_texture(*texture) && !r.render_target_texture(*a) && !r.submit({{pass}}));
-  check(r.wait_for_frame() && r.telemetry().pending_retirements == 3);
-  check(r.drain_retired_step() && r.telemetry().pending_retirements == 2);
+  check(r.wait_for_frame() && r.telemetry().pending_retirements == 5);
+  check(r.drain_retired_step() && r.telemetry().pending_retirements == 4);
   while (r.drain_retired_step()) {}
-  check(r.telemetry().retired_resources == 3);
+  check(r.telemetry().retired_resources == 5);
   for (int i = 0; i < 6; ++i) {
     auto t    = r.create_texture(4, 4, pixel_format::rgba8_unorm, std::as_bytes(std::span(board)));
     auto dest = r.create_render_target(16, 16);
@@ -755,7 +822,7 @@ auto warp(PixelComparison& comparison_log) -> void {
   );
   check(
     info.pending_retirements == 0
-    && info.retired_resources == 30
+    && info.retired_resources == 32
     && !info.device_removed
     && info.debug_error_count == 0
     && info.frames_presented == 4

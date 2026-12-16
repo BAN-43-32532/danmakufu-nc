@@ -199,21 +199,22 @@ bool EApplication::_Loop() {
     auto* stage        = stg ? stg->GetStageController() : nullptr;
     auto  data         = stage ? stage->GetStageInformation() : ref_count_ptr<StgStageInformation>();
     bool  replay       = data != NULL && data->IsReplay();
-    int   stage_frames = replay ? data->GetCurrentFrame() : 0;
+    bool const tracking = live_stage ? data != NULL && !replay : replay;
+    int   stage_frames = tracking ? data->GetCurrentFrame() : 0;
     // Package scripts may start temporary stages before activating a replay.
     if (stage) keys.clear();
-    if (replay && !info->IsError() && stage_frames > sampled_frame) {
+    if (tracking && !info->IsError() && stage_frames > sampled_frame) {
       sampled_frame = stage_frames;
       max_shots     = std::max(max_shots, stage->GetShotManager()->GetShotCountAll());
       // FNV-1a over the live virtual keys (left through user2), once per stage frame.
       for (int key = EDirectInput::KEY_LEFT; key <= EDirectInput::KEY_USER2; ++key)
         input_hash = (input_hash ^ input->GetVirtualKeyState(key)) * 1099511628211ULL;
     }
-    bool ended  = !IsRun() || (replay && data->IsEnd());
+    bool ended  = !IsRun() || (tracking && data->IsEnd());
     bool failed = info == NULL || info->IsError();
     if (stage_limit && !failed && !ended && stage_frames < stage_limit && frames - stage_frames < frame_limit)
       return true;
-    exit_code = failed || (stage_limit && (!replay || !stage_frames || (!ended && stage_frames < stage_limit)));
+    exit_code = failed || (stage_limit && (!tracking || !stage_frames || (!ended && stage_frames < stage_limit)));
     if (warp && !graphics->session.capture(graphics->session.output, dump, nullptr, true)) exit_code = 1;
     double life = 0;
     if (stage && !failed) {

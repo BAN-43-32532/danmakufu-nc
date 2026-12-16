@@ -1,4 +1,5 @@
-# Run the Release executor against an isolated Woo package. No game assets are required.
+# Use -PackageOnly on checkouts without HSoB playtest assets.
+param([string]$HSoBRoot = "$PSScriptRoot/../playtest/hsob", [switch]$PackageOnly)
 $ErrorActionPreference = 'Stop'
 $build = Join-Path (Split-Path $PSScriptRoot) build
 $work = (New-Item -ItemType Directory -Path (Join-Path $build ('woo-' + [guid]::NewGuid()))).FullName
@@ -90,6 +91,39 @@ function Test-WooBackend([string]$label, [string]$choice, [string]$expected) {
     Write-Output "outline=$outline shadow=$shadow"
 }
 
+
+function Test-HSoB([string]$backend) {
+    # Keep game saves and logs isolated, even between backends.
+    $game = (New-Item -ItemType Directory -Path "$work/hsob-$backend").FullName
+    Copy-Item -LiteralPath "$work/dnh_woo2.exe", "$HSoBRoot/th_dnh.def", "$HSoBRoot/config.dat" -Destination $game
+    Copy-Item -LiteralPath "$PSScriptRoot/../tools/hsob-start.keys" -Destination $game
+    try {
+        Copy-Item -Recurse -LiteralPath "$HSoBRoot/script" -Destination $game
+        $arguments = "--headless --warp-render --backend=$backend --keys hsob-start.keys --live-stage --stage-frames 180 --frames 1800 --dump-frame stage1.bmp"
+        $run = Start-Process -FilePath "$game/dnh_woo2.exe" -ArgumentList $arguments -WorkingDirectory $game -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$game/run.out" -RedirectStandardError "$game/run.err"
+        $stdout = Get-Content -LiteralPath "$game/run.out" -Raw
+        $stderr = Get-Content -LiteralPath "$game/run.err" -Raw
+        Write-Output "HSoB $backend exit=$($run.ExitCode) $stderr$stdout"
+        if ($run.ExitCode -or !$stdout -or $stdout -notmatch "warp backend=$backend " -or
+            $stdout -notmatch 'is_warp=1 debug_active=1 debug_error_count=0 pending_retirements=0 device_removed=0 ' -or
+            $stdout -notmatch 'snapshots=[1-9]\d*\b' -or
+            $stdout -notmatch 'state=running replay=0 stage=1 stage_frames=180 ' -or
+            (Get-Item -LiteralPath "$game/stage1.bmp").Length -ne 921654) {
+            throw "HSoB $backend failed in $game"
+        }
+        $log = Get-Content -LiteralPath "$game/dnh_woo2.log" -Raw
+        if (!$log -or $log -notmatch '(?s)/title/title00a\.png.*?/title/rank_select00\.png.*?/title/plPic\d+\.png.*?/world/stg1img/stgmqo01\.mqo') {
+            throw "Missing title, difficulty, player or stage 1 checkpoint in $game"
+        }
+    } finally {
+        # Only discard the copied package under this run's newly created directory.
+        $copy = Join-Path $game 'script'
+        if ((Test-Path -LiteralPath $copy) -and (Resolve-Path -LiteralPath $copy).Path -eq [IO.Path]::Combine($work, "hsob-$backend", 'script')) {
+            Remove-Item -LiteralPath $copy -Recurse -Force
+        }
+    }
+}
+
 $saved = $env:DNH_BACKEND
 try {
     $env:DNH_BACKEND = $null
@@ -100,6 +134,11 @@ try {
     Test-WooBackend invalid '--backend=unknown' ''
     $env:DNH_BACKEND = 'unknown_env'
     Test-WooBackend invalid_env '' ''
+    if (!$PackageOnly) {
+        $env:DNH_BACKEND = $null
+        Test-HSoB d3d12
+        Test-HSoB d3d11
+    }
 } finally {
     $env:DNH_BACKEND = $saved
 }
