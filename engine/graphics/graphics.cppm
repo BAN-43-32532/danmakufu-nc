@@ -321,7 +321,7 @@ struct Draw2d {
   sampler_mode            sampler{};
   topology                primitive{};
   cull_mode               cull{};
-  bool                    depth_test{}, depth_write{}, projected{}, glyph{}, legacy_blend{};
+  bool                    depth_test{}, depth_write{}, projected{}, glyph{}, legacy_blend{}, wireframe{};
   float                   alpha_threshold{-1};
   std::vector<SkinVertex> skin{};
   Camera3d                camera{};
@@ -654,8 +654,13 @@ struct PipelineKey {
   cull_mode   cull{};
   unsigned    technique{}, pass{};
   topology    primitive{};
-  bool        skin{}, legacy{};
-  auto        operator<=>(PipelineKey const&) const = default;
+  bool        skin{}, legacy{}, projected{}, wireframe{};
+
+  [[nodiscard]] constexpr auto depth_clip() const noexcept -> bool {
+    return projected || kind == stream_kind::mesh || kind == stream_kind::present;
+  }
+
+  auto operator<=>(PipelineKey const&) const = default;
 };
 
 inline auto mesh_key(DrawMesh3d const& draw, unsigned samples) -> PipelineKey {
@@ -674,7 +679,9 @@ inline auto draw_key(Draw2d const& draw, unsigned samples) -> PipelineKey {
     0,
     draw.primitive,
     !draw.skin.empty(),
-    draw.legacy_blend
+    draw.legacy_blend,
+    draw.projected,
+    draw.wireframe
   };
 }
 
@@ -819,9 +826,22 @@ struct Constants {
   std::array<unsigned, 4> control{};
   math::Color             fog{};
   std::array<float, 4>    options{};
+  std::array<float, 4>    pixel_scale{1, 1, 0, 0};
 };
 
-static_assert(sizeof(Constants) == 44 * sizeof(float));
+inline constexpr unsigned scene_words = sizeof(Constants) / sizeof(float);
+
+[[nodiscard]] inline auto logical_pixel_scale(RenderPass const& pass, float width, float height) noexcept
+  -> std::array<float, 4> {
+  return {
+    pass.logical_width > 0 ? pass.logical_width / width : 1,
+    pass.logical_height > 0 ? pass.logical_height / height : 1,
+    0,
+    0
+  };
+}
+
+static_assert(sizeof(Constants) == 48 * sizeof(float));
 
 inline auto next_level(std::span<std::byte const> rgba, Extent parent, unsigned channels) -> std::vector<std::byte> {
   auto const [parent_width, parent_height] = parent;

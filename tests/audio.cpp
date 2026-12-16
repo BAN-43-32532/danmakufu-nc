@@ -116,9 +116,9 @@ auto short_reads(byte_buffer const& bytes) -> void {
     }
     };
     auto d = Decoder::open(std::move(source));
-    check(d && reader.data.tell() == 44);
+    check(d && reader.closed == 1 && reader.data.tell() == bytes.size());
     std::vector<float> block(7);
-    check(d->read(block) == 7 && reader.data.tell() == 58 && !reader.closed);
+    for (unsigned i = 0; i < 100; ++i) check(d->seek(i) && d->read(block) == 7 && reader.data.tell() == bytes.size());
   }
   check(reader.closed == 1);
 }
@@ -135,6 +135,11 @@ auto clock_test(byte_buffer const& bytes) -> void {
   auto const h = create();
   check(!a.is_playing(h) && a.sample_rate(h) == 8000 && a.volume(h) == 100);
   check(a.play(h, {.start_time = 0.125}) && a.advance(0.125) && a.is_playing(h));
+  std::vector<VoiceActivity> activity;
+  a.read_activity(activity);
+  check(
+    activity.at(h.index).generation == h.generation && activity.at(h.index).playing && !activity.at(h.index).auto_delete
+  );
   check(a.play(h) && a.voice_snapshot(h)->position == 0.25);
   check(a.output_status().voices_created == 1 && a.output_status().voices_played == 1);
   for (unsigned i = 0; i < 16; ++i) {
@@ -208,14 +213,22 @@ auto hardware(byte_buffer const& bytes) -> void {
     check(!status.hresult && status.buffers_submitted >= 3 && status.frames_played > 0);
   else check(status.hresult < 0);
   if (status.mode == audio_output_mode::auto_xaudio2) {
-    for (unsigned i = 0; i < 6; ++i) {
-      auto const before = a.output_status().buffers_submitted;
+    check(a.set_volume(*h, 0).has_value());
+    auto const count = a.voice_snapshot(*h)->stream.codec == codec::wav ? 80u : 6u;
+    for (unsigned i = 0; i < count; ++i) {
       check(a.play(*h, {.start_time = 0.125, .loop_enable = true, .retrigger_if_playing = true}).has_value());
-      for (int retry = 0; retry < 200 && a.output_status().buffers_submitted < before + 3; ++retry)
-        std::this_thread::sleep_for(2ms);
-      check(a.output_status().buffers_submitted >= before + 3 && a.output_status().source_voices_created == 1);
+      std::this_thread::sleep_for(i % 2 ? 33ms : 17ms);
     }
-    std::puts("6 hardware retriggers, 1 source voice");
+    auto const current = a.output_status();
+    std::printf(
+      "%llu/%u retriggers started, %llu voices\n",
+      current.source_starts - status.source_starts,
+      count,
+      current.source_voices_created
+    );
+    check(
+      current.source_starts == status.source_starts + count && current.source_voices_created == 2 && !current.hresult
+    );
   }
   check(a.stop(*h) && !a.is_playing(*h) && a.play(*h) && a.seek(*h, 0.125));
   std::this_thread::sleep_for(30ms);
@@ -224,6 +237,14 @@ auto hardware(byte_buffer const& bytes) -> void {
   check(a.set_auto_delete(*h) && a.seek(*h, tail));
   for (int i = 0; i < 200 && a.is_playing(*h); ++i) std::this_thread::sleep_for(10ms);
   check(!a.voice_snapshot(*h));
+  if (status.mode == audio_output_mode::auto_xaudio2) {
+    for (int i = 0; i < 200 && a.output_status().source_voices_created != a.output_status().source_voices_destroyed;
+         ++i)
+      std::this_thread::sleep_for(2ms);
+    auto const done = a.output_status();
+    check(done.source_voices_created == done.source_voices_destroyed && !done.hresult);
+    std::printf("released %llu/%llu voices\n", done.source_voices_destroyed, done.source_voices_created);
+  }
   auto const active = a.create_voice(ByteSource::memory(bytes));
   check(active && a.set_volume(*active, 0) && a.play(*active, {.loop_enable = true}));
   std::this_thread::sleep_for(30ms);  // Shut down while a voice is still queued.
@@ -247,6 +268,10 @@ auto main() -> int {
   for (std::size_t i = 1; i < pcm.size(); i += 2) pcm[i] = static_cast<std::byte>(i);
   auto const wav = wave(1, 16, pcm);
   short_reads(wav);
+  auto               streamed = Decoder::open(ByteSource::memory(wav), false);
+  auto               cached   = Decoder::open(ByteSource::memory(wav));
+  std::vector<float> a(8000), b(8000);
+  check(streamed && cached && streamed->read(a) == 8000 && cached->read(b) == 8000 && a == b);
   clock_test(wav);
   for (unsigned bits: {8, 16, 24, 32}) {
     auto const  width = bits / 8;
@@ -273,6 +298,7 @@ auto main() -> int {
   auto const ogg = tone("tone.ogg");
   decode(ogg, codec::ogg);
   hardware(ogg);
+  hardware(wave(1, 16, byte_buffer(16000)));
   auto const mp3 = tone("tone.mp3");
   decode(mp3, codec::mp3);
   decode(tone("packed.wav"), codec::mp3);

@@ -35,6 +35,7 @@ auto checked(auto r) -> typename decltype(r)::value_type {
 
 auto GraphicsSession::start() -> void {
   release_scratch();
+  initial_clears_.clear();
   pending_.clear();
   batches_.clear();
   frame        = {};
@@ -159,6 +160,10 @@ auto GraphicsSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) 
   if (image->target) {
     image->rt = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target({p.width, p.height, true}); }));
     h         = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(image->rt); }));
+    // Linear filtering can reach outside the logical viewport into the power-of-two padding.
+    auto& clear       = initial_clears_.emplace_back();
+    clear.target      = image->rt;
+    clear.clear.color = {0, 0, 0, 0};
   } else
     h = checked(with_renderer([&](auto& gpu) {
       return gpu.create_texture(
@@ -252,7 +257,12 @@ auto GraphicsSession::prepare_frame() -> void {
     draw.texture = resolve(item.image, draw.projected);
   }
   pending_.clear();
-  // Splitting a pass invalidates the indices in pending_. Resolve every batch first.
+  // Only change pass indices after all pending draws have been resolved.
+  if (!initial_clears_.empty()) {
+    auto& first = batches_.empty() ? frame : batches_.front();
+    first.passes.insert_range(first.passes.begin(), initial_clears_);
+    initial_clears_.clear();
+  }
   auto const snapshot_feedback = [&](gfx::RenderFrame& batch) {
     snapshots_ += gfx::snapshot_feedback(
       batch,
@@ -415,6 +425,10 @@ auto GraphicsSession::draw(
   draw.primitive = type == D3DPT_POINTLIST ? gfx::topology::points
                  : type <= D3DPT_LINESTRIP ? gfx::topology::lines
                                            : gfx::topology::triangles;
+  if (draw.primitive == gfx::topology::triangles) {
+    draw.wireframe = fill == D3DFILL_WIREFRAME;
+    if (fill == D3DFILL_POINT) draw.primitive = gfx::topology::points;
+  }
   auto emit      = [&](int i) {
     if (!indices.empty()) i = static_cast<unsigned short>(indices[i]);
     if (format == 3) {

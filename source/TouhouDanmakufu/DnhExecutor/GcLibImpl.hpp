@@ -28,7 +28,9 @@ protected:
 public:
  ~EApplication();
  bool               headless = false, warp = false, dump_layers = false;
- int                warp_from{};
+ int                warp_from{}, warp_scale{1};
+ bool               sample_only{}, hold_shot{};
+ std::map<int, int> captures, stage_captures;
  BackendRequest     backend_request;
  float              initial_dpi{1};
  std::wstring       dump;

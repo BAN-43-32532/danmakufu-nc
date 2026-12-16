@@ -124,20 +124,16 @@ struct Channel {
     return hr;
   }
 
+  auto busy() const -> bool {
+    XAUDIO2_VOICE_STATE state{};
+    IXAudio2SourceVoice_GetState(voice, &state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+    return state.BuffersQueued != 0;
+  }
+
   auto prepare(Playback const& job) -> HRESULT {
     if (revision == job.revision) return S_OK;
-    if (revision) {
-      auto const hr = flush();
-      if (FAILED(hr)) return hr;
-    }
-    // Stop is asynchronous. Keep the old PCM storage intact until every packet has left the queue.
     XAUDIO2_VOICE_STATE current{};
     IXAudio2SourceVoice_GetState(voice, &current, 0);
-    if (current.BuffersQueued) {
-      // The first flush may have retained the playing packet until Stop took effect.
-      auto const hr = IXAudio2SourceVoice_FlushSourceBuffers(voice);
-      return FAILED(hr) ? hr : S_FALSE;
-    }
     baseline = current.SamplesPlayed;
     played = sent = next = 0;
     eof = drained     = false;
@@ -303,7 +299,12 @@ struct AudioSystem::Impl {
       output.mode  = audio_output_mode::auto_xaudio2;
       output.ready = true;
     }
-    std::map<std::uint32_t, Channel>      voices;
+
+    struct Pair {
+      std::unique_ptr<Channel> active, standby;
+    };
+
+    std::map<std::uint32_t, Pair>         voices;
     std::vector<Playback>                 work;
     std::vector<std::shared_ptr<Decoder>> retired;
     auto                                  last = std::chrono::steady_clock::now();
@@ -334,43 +335,73 @@ struct AudioSystem::Impl {
           });
         }
       }
+      std::uint64_t destroyed{};
       std::erase_if(voices, [&](auto const& node) {
-        auto const& channel = node.second;
+        auto const& channel = *node.second.active;
         // Jobs are collected in slot order. Avoid a full rescan per cached voice.
         auto const  job =
           std::ranges::lower_bound(work, node.first, {}, [](Playback const& item) { return item.handle.index; });
-        return job == work.end()
-            || job->handle != channel.handle
-            || job->state.stream.sample_rate != channel.rate
-            || job->state.stream.channels != channel.channels;
+        if (
+          job != work.end()
+          && job->handle == channel.handle
+          && job->state.stream.sample_rate == channel.rate
+          && job->state.stream.channels == channel.channels
+        )
+          return false;
+        destroyed += node.second.standby ? 2u : 1u;
+        return true;
       });
+      if (destroyed) {
+        std::lock_guard guard(mutex);
+        output.source_voices_destroyed += destroyed;
+      }
       for (auto const& job: work) {
         if (stop.stop_requested()) break;
         if (!job.state.playing) {
-          if (auto it = voices.find(job.handle.index); it != voices.end() && it->second.revision) {
-            hr = it->second.flush();
+          if (auto it = voices.find(job.handle.index); it != voices.end() && it->second.active->revision) {
+            hr = it->second.active->flush();
             if (FAILED(hr)) return hr;
           }
           continue;
         }
-        auto& channel = voices[job.handle.index];
-        if (!channel.voice) {
-          hr = channel.open(endpoint, job);
+        auto&                    pair = voices[job.handle.index];
+        // Stop is asynchronous. Keep queued PCM alive and start the next revision on the other voice.
+        std::unique_ptr<Channel> retiring;
+        if (pair.active && pair.active->revision != job.revision) {
+          if (pair.active->revision) {
+            hr = pair.active->flush();
+            if (FAILED(hr)) return hr;
+          }
+          pair.active.swap(pair.standby);
+          if (pair.active && pair.active->busy()) {
+            hr = pair.active->flush();
+            if (FAILED(hr)) return hr;
+            if (pair.active->busy()) retiring = std::move(pair.active);
+          }
+        }
+        if (!pair.active) {
+          pair.active = std::make_unique<Channel>();
+          hr          = pair.active->open(endpoint, job);
           if (FAILED(hr)) return hr;
           std::lock_guard guard(mutex);
           ++output.source_voices_created;
         }
-        hr = channel.prepare(job);
-        if (hr == S_FALSE) continue;
+        auto& channel          = *pair.active;
+        hr                     = channel.prepare(job);
+        auto const    starting = !channel.started;
         auto const    previous = channel.played;
         std::uint64_t submitted{};
         if (SUCCEEDED(hr)) hr = channel.pump(endpoint, job, submitted);
         if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_INVALID_DATA)) return hr;
-        auto const               result = std::exchange(hr, S_OK);
+        auto const result   = std::exchange(hr, S_OK);
+        bool const replaced = static_cast<bool>(retiring);
+        retiring.reset();
         std::shared_ptr<Decoder> released;
         std::lock_guard          guard(mutex);
         output.buffers_submitted += submitted;
-        auto* slot                = find(job.handle);
+        if (replaced) ++output.source_voices_destroyed;
+        if (starting && SUCCEEDED(result)) ++output.source_starts;
+        auto* slot = find(job.handle);
         if (!slot || slot->revision != job.revision || !slot->state.playing) continue;
         if (FAILED(result)) {
           slot->state.playing = false;
@@ -437,7 +468,8 @@ auto AudioSystem::output_status() const -> OutputStatus {
 auto AudioSystem::output_mode() const -> audio_output_mode { return output_status().mode; }
 
 auto AudioSystem::create_voice(ByteSource source) -> result<VoiceHandle> {
-  auto decoder = Decoder::open(std::move(source));
+  // The silent clock advances from stream metadata and never requests a PCM buffer.
+  auto decoder = Decoder::open(std::move(source), impl_->worker.joinable());
   if (!decoder) return std::unexpected(decoder.error());
   auto            owned = std::make_shared<Decoder>(std::move(*decoder));
   std::lock_guard guard(impl_->mutex);
@@ -531,6 +563,16 @@ auto AudioSystem::seek(VoiceHandle handle, double seconds) -> status {
   }
   impl_->signal();
   return {};
+}
+
+// Sample the manager's lifetime flags in one pass, without computing per-voice gains.
+auto AudioSystem::read_activity(std::vector<VoiceActivity>& activity) const -> void {
+  std::lock_guard guard(impl_->mutex);
+  activity.resize(impl_->slots.size());
+  for (std::size_t i = 0; i < activity.size(); ++i) {
+    auto const& slot = impl_->slots[i];
+    activity[i]      = {slot.decoder ? slot.generation : 0, slot.state.playing, slot.state.auto_delete};
+  }
 }
 
 auto AudioSystem::is_playing(VoiceHandle handle) const -> bool {

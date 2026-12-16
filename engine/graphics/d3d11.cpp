@@ -487,10 +487,21 @@ struct D3d11Backend::Impl {
       && (key.blend == blend_mode::alpha || key.blend == blend_mode::add_argb || key.blend == blend_mode::subtract)
     )
       desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_SRC_ALPHA;
-    auto const                           cull = key.cull == cull_mode::front ? D3D11_CULL_FRONT
-                                              : key.cull == cull_mode::back  ? D3D11_CULL_BACK
-                                                                             : D3D11_CULL_NONE;
-    D3D11_RASTERIZER_DESC                rs{D3D11_FILL_SOLID, cull, false, 0, 0, 0, true, true, key.samples > 1, false};
+    auto const            cull = key.cull == cull_mode::front ? D3D11_CULL_FRONT
+                               : key.cull == cull_mode::back  ? D3D11_CULL_BACK
+                                                              : D3D11_CULL_NONE;
+    D3D11_RASTERIZER_DESC rs{
+      key.wireframe ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID,
+      cull,
+      false,
+      0,
+      0,
+      0,
+      key.depth_clip(),
+      true,
+      key.samples > 1,
+      false
+    };
     constexpr D3D11_DEPTH_STENCILOP_DESC face{
       D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_COMPARISON_ALWAYS
     };
@@ -797,7 +808,8 @@ struct D3d11Backend::Impl {
         ID3D11DeviceContext_RSSetViewports(list, 1, &fixed);
       }
       Constants values{draw.projected ? draw.camera.projection : projection, draw.camera.view};
-      values.control = {
+      values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
+      values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
         static_cast<unsigned>(draw.sampler),
         draw.legacy_blend
@@ -829,7 +841,8 @@ struct D3d11Backend::Impl {
     ID3D11DeviceContext_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     for (auto const& draw: pass.sprites) {
       Constants values{projection};
-      values.control = {
+      values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
+      values.control     = {
         0,
         static_cast<unsigned>(draw.sampler),
         draw.scope == alpha_scope::premultiplied,
@@ -986,7 +999,7 @@ auto D3d11Backend::create_shader(shader::Program const& program) -> result<Shade
     auto        desc  = default_sampler;
     desc.AddressU     = address(state.u);
     desc.AddressV     = address(state.v);
-    desc.AddressW     = D3D11_TEXTURE_ADDRESS_CLAMP;
+    desc.AddressW     = desc.AddressU;
     desc.Filter       = static_cast<D3D11_FILTER>(
       (state.min_linear ? 16u : 0u) | (state.mag_linear ? 4u : 0u) | (state.mip_linear ? 1u : 0u)
     );

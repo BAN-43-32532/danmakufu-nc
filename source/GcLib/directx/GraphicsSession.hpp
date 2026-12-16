@@ -39,6 +39,7 @@ struct GraphicsSession {
   std::unique_ptr<gfx::Renderer<gfx::D3d12Backend>> renderer12_;
   std::unique_ptr<gfx::Renderer<gfx::D3d11Backend>> renderer11_;
   std::vector<gfx::RenderFrame>                     batches_;
+  std::vector<gfx::RenderPass>                      initial_clears_;
 
   struct PendingImage {
     std::size_t               batch, pass, draw;

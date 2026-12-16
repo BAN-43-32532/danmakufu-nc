@@ -69,11 +69,11 @@ target_sources(dnh_engine
     PRIVATE engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/text/text.cpp engine/shader/shader.cpp)
-set_source_files_properties(engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/text/text.cpp engine/shader/shader.cpp
+set_source_files_properties(engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/text/text.cpp engine/shader/shader.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
-target_link_libraries(dnh_engine PRIVATE zlib d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 SDL3::SDL3-static
+target_link_libraries(dnh_engine PRIVATE zlib d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi SDL3::SDL3-static
     # Resolve GCC TLS and unwind helpers before the implicit dynamic pthread import.
     -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnh_apply_engine_checks(dnh_engine)
@@ -108,6 +108,10 @@ target_compile_definitions(woo_base PUBLIC WIN32 _WINDOWS UNICODE _UNICODE)
 target_link_libraries(woo_base PUBLIC zlib dnh_engine SDL3::SDL3-static
     winmm comctl32 pdh gdi32 shlwapi psapi)
 
+add_executable(dnh_asset_audit EXCLUDE_FROM_ALL tests/assets.cpp)
+target_link_libraries(dnh_asset_audit PRIVATE woo_base)
+target_link_options(dnh_asset_audit PRIVATE -static-libgcc -static-libstdc++)
+
 file(GLOB woo_sources CONFIGURE_DEPENDS ${gstd}/*.cpp source/GcLib/directx/*.cpp ${common}/*.cpp)
 list(TRANSFORM base_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 list(REMOVE_ITEM woo_sources ${base_sources})
@@ -130,7 +134,6 @@ string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${en
 file(CONFIGURE OUTPUT woo.specs CONTENT "@end_files@\n\n" @ONLY)
 target_link_libraries(dnh_config PRIVATE woo_base)
 target_link_libraries(dnh_woo2 PRIVATE woo_common)
-target_compile_options(dnh_config PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-O2>")
 
 foreach(app IN ITEMS dnh_woo2 dnh_config)
     target_include_directories(${app} PRIVATE ${executor})

@@ -154,6 +154,7 @@ auto append(std::string& target, parts const&... fragments) -> void {
 }
 
 struct Compiler {
+  Diagnostics*                              diagnostics{};
   Tokens                                    tokens;
   std::string                               constants, globals, resources;
   std::vector<Resource>                     samplers;
@@ -356,6 +357,25 @@ struct Compiler {
     bool const  semantic = tokens[close + 1] == ":";
     auto const  brace    = close + (semantic ? 3 : 1);
     std::string output   = globals + resources;
+    if (!vertex)
+      output += R"(
+cbuffer DnhScene:register(b0){
+ uint4 dnh_control:packoffset(c8);
+ float4 dnh_options:packoffset(c10);
+ float2 dnh_scale:packoffset(c11);
+};
+bool dnh_passes(float alpha) {
+ uint op=dnh_control.w>>1;
+ float a=round(saturate(alpha)*255), ref=round(dnh_options.z*255);
+ if(op==2)return a<ref;
+ if(op==3)return a==ref;
+ if(op==4)return a<=ref;
+ if(op==5)return a>ref;
+ if(op==6)return a!=ref;
+ if(op==7)return a>=ref;
+ return op==0 || op==8;
+}
+)";
     if (!constants.empty()) output += "cbuffer UserParams:register(b1){\n" + constants + "};\n";
     std::vector<std::string> words;
     words.reserve(tokens.data.size());
@@ -390,7 +410,7 @@ struct Compiler {
       auto const key = lower(name);
       if (key == "texcoord0" || key == "texcoord") return "dnh_uv";
       if (key == "color0" || key == "color") return "dnh_color";
-      if (key == "vpos") return "floor(dnh_pos.xy)";
+      if (key == "vpos") return "floor(dnh_pos.xy*dnh_scale)";
       if (key == "position0" || key == "position" || key == "sv_position") return "dnh_pos";
       return {};
     };
@@ -410,8 +430,12 @@ struct Compiler {
       }
       if (!params.empty()) params += ',';
       for (auto i = arg.begin; i < arg.end; ++i) append(params, words[i], " ");
-      if (wrapper.empty()) continue;
+      if (vertex) continue;
       if (!args.empty()) args += ',';
+      if (!standalone) {
+        args += tokens[arg.begin + 1];
+        continue;
+      }
       if (structures.contains(type)) {
         auto const var = std::string(tokens[arg.begin + 1]);
         wrapper       += std::string(type) + " " + var + ";\n";
@@ -430,7 +454,25 @@ struct Compiler {
     words[first + 2] = "(" + params;
     for (auto i = first + 3; i < close; ++i) words[i].clear();
     words[brace] += "\n" + locals;
-    if (!wrapper.empty()) wrapper += "return " + entry.name + "(" + args + ");}\n";
+    if (!vertex) {
+      auto const type = std::string(tokens[first]);
+      if (!standalone)
+        wrapper = type + " dnh_pixel(" + params + ")" + (structures.contains(type) ? "" : ":SV_Target") + "{\n";
+      auto alpha = std::string{"1.0"};
+      if (type.ends_with('4')) alpha = "dnh_result.a";
+      fields(type, [&](index i) {
+        if (words[i] == "SV_Target" && tokens[i - 3].ends_with('4'))
+          alpha = "dnh_result." + std::string(tokens[i - 2]) + ".a";
+      });
+      wrapper += type
+               + " dnh_result="
+               + entry.name
+               + "("
+               + args
+               + ");if(!dnh_passes("
+               + alpha
+               + ")) discard;return dnh_result;}\n";
+    }
     for (auto const& s: samplers) {
       auto const n      = std::to_string(s.slot);
       auto const tex    = "dnh_texture" + n;
@@ -442,6 +484,17 @@ struct Compiler {
     for (auto range: body) {
       for (auto i = range.begin; i < range.end; ++i) {
         auto const op = tokens[i];
+        // Legacy effect accumulators (SoftBlur2 etc.) read the local before the first assignment.
+        if (
+          tokens[range.begin] != "struct"
+          && tokens[i + 2] == ";"
+          && !tokens[i + 1].empty()
+          && identifier(tokens[i + 1].front())
+        ) {
+          auto const base = op.size() > 1 && op.back() >= '1' && op.back() <= '4' ? op.substr(0, op.size() - 1) : op;
+          if (base == "float" || base == "half" || base == "int" || base == "uint" || base == "bool")
+            words[i + 1] += "=0";
+        }
         if (op.starts_with("tex2D") && tokens[i + 1] == "(" && tokens[i + 3] == ",") {
           auto const it = std::ranges::find(samplers, tokens[i + 2], &Resource::name);
           if (it == samplers.end()) return std::unexpected("Undeclared sampler");
@@ -487,6 +540,7 @@ struct Compiler {
           pass.textures.push_back({it->texture, resource.BindPoint});
       }
       if (resource.Type != D3D_SIT_CBUFFER) continue;
+      if (resource.BindPoint == 0 && view(resource.Name) == "DnhScene") continue;
       if (resource.BindPoint != 1 || view(resource.Name) != "UserParams")
         return std::unexpected("Unexpected constant buffer");
       auto*                    buffer = ID3D12ShaderReflection_GetConstantBufferByName(reflection.ptr, resource.Name);
@@ -534,8 +588,9 @@ struct Compiler {
     if (entry.name.empty()) return {};
     auto text = translate(entry, vertex, standalone);
     if (!text) return std::unexpected(text.error());
+    if (diagnostics) diagnostics->translated += *text;
     Com<ID3DBlob> code, errors;
-    auto const*   name = !vertex && standalone ? "dnh_pixel" : entry.name.c_str();
+    auto const*   name = !vertex ? "dnh_pixel" : entry.name.c_str();
     if (
       FAILED(D3DCompile(
         text->data(),
@@ -556,6 +611,8 @@ struct Compiler {
                    : "D3DCompile failed"
       );
     }
+    if (diagnostics && errors.ptr)
+      diagnostics->warnings += static_cast<char const*>(ID3D10Blob_GetBufferPointer(errors.ptr));
     auto&       bytes = vertex ? pass.vertex : pass.pixel;
     auto const* start = static_cast<std::byte const*>(ID3D10Blob_GetBufferPointer(code.ptr));
     bytes.assign(start, start + ID3D10Blob_GetBufferSize(code.ptr));
@@ -581,5 +638,10 @@ struct Compiler {
 };
 }  // namespace
 
-auto compile(std::string_view source) -> std::expected<Program, std::string> { return Compiler{}.run(source); }
+auto compile(std::string_view source, Diagnostics* diagnostics) -> std::expected<Program, std::string> {
+  Compiler compiler;
+  compiler.diagnostics = diagnostics;
+  if (diagnostics) *diagnostics = {};
+  return compiler.run(source);
+}
 }  // namespace engine::shader

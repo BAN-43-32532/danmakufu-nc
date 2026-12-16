@@ -6,10 +6,15 @@ module;
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
+#include <shlwapi.h>
 #include <span>
 #include <string_view>
 #include <vector>
+#include <wincodec.h>
+#include <windows.h>
 #include <zlib.h>
+
+#include "../graphics/com.hpp"
 module dnh.engine.image;
 import dnh.engine.core.types;
 
@@ -28,6 +33,56 @@ auto le32(byte const* p) -> unsigned { return le16(p) | (le16(p + 2) << 16u); }
 auto be16(byte const* p) -> unsigned { return (unsigned{p[0]} << 8u) | p[1]; }
 
 auto be32(byte const* p) -> unsigned { return (be16(p) << 16u) | be16(p + 2); }
+
+// Restrict WIC to the system JPEG decoder. Other Woo formats stay on their native paths.
+[[nodiscard]] auto jpeg(bytes_view data, Image* output) -> result<ImageInfo> {
+  using graphics::detail::Com;
+  if (data.size() > UINT_MAX) return invalid;
+
+  struct Apartment {
+    HRESULT status{CoInitializeEx(nullptr, COINIT_MULTITHREADED)};
+
+    ~Apartment() {
+      if (SUCCEEDED(status)) CoUninitialize();
+    }
+  } apartment;
+
+  if (FAILED(apartment.status) && apartment.status != RPC_E_CHANGED_MODE) return invalid;
+  Com<IStream> stream;
+  *stream.put() = SHCreateMemStream(data.data(), static_cast<UINT>(data.size()));
+  Com<IWICBitmapDecoder>     decoder;
+  Com<IWICBitmapFrameDecode> frame;
+  ImageInfo                  info{image_format::jpeg, 0, 0, 3};
+  if (
+    !stream
+    || FAILED(
+      CoCreateInstance(CLSID_WICJpegDecoder, nullptr, CLSCTX_INPROC_SERVER, IID_IWICBitmapDecoder, decoder.address())
+    )
+    || FAILED(IWICBitmapDecoder_Initialize(decoder.get(), stream.get(), WICDecodeMetadataCacheOnDemand))
+    || FAILED(IWICBitmapDecoder_GetFrame(decoder.get(), 0, frame.put()))
+    || FAILED(IWICBitmapFrameDecode_GetSize(frame.get(), &info.width, &info.height))
+    || !info.width
+    || !info.height
+    || std::size_t{info.width} * info.height > max_pixels
+  )
+    return invalid;
+  if (output) {
+    Com<IWICBitmapSource> rgba;
+    if (
+      FAILED(WICConvertBitmapSource(
+        GUID_WICPixelFormat32bppRGBA, reinterpret_cast<IWICBitmapSource*>(frame.get()), rgba.put()
+      ))
+    )
+      return invalid;
+    output->width   = info.width;
+    output->height  = info.height;
+    auto const size = info.width * info.height * 4;
+    output->rgba.resize(size);
+    if (FAILED(IWICBitmapSource_CopyPixels(rgba.get(), nullptr, info.width * 4, size, output->rgba.data())))
+      return invalid;
+  }
+  return info;
+}
 
 auto header(bytes_view data) -> result<ImageInfo> {
   auto const*    p = data.data();
@@ -49,10 +104,12 @@ auto header(bytes_view data) -> result<ImageInfo> {
       return invalid;
     return ImageInfo{image_format::png, be32(p + 16), be32(p + 20), channels[type]};
   }
+  if (data.size() >= 3 && p[0] == 255 && p[1] == 216 && p[2] == 255) return jpeg(data, nullptr);
   if (data.size() >= 2 && p[0] == 'B' && p[1] == 'M') {
     if (data.size() < 54 || le32(p + 14) < 40 || le32(p + 14) > data.size() - 14 || le16(p + 26) != 1) return invalid;
     auto const depth = le16(p + 28), kind = le32(p + 30), h = le32(p + 22);
-    if ((depth != 24 && depth != 32) || (kind != 0 && kind != 3)) return std::unexpected(error::unsupported_format);
+    if ((depth != 24 && depth != 32 && !(depth == 8 && kind == 0)) || (kind != 0 && kind != 3))
+      return std::unexpected(error::unsupported_format);
     return ImageInfo{image_format::bmp, le32(p + 18), h >> 31u ? 0u - h : h, static_cast<byte>(depth / 8)};
   }
   if (data.size() >= 18 && !p[1] && (p[2] == 2 || p[2] == 10) && (p[16] == 24 || p[16] == 32) && !(p[17] & 192u))
@@ -104,8 +161,8 @@ struct Png {
       auto const  n = be32(p);
       if (n > 0x7fffffff || n > data.size() - pos - 12) return false;
       auto const tag = std::string_view(reinterpret_cast<char const*>(p + 4), 4);
-      // Some Woo PNGs have a damaged optional ICC profile. Never consume it or relax the pixel CRC.
-      if (tag != "iCCP" && crc32_z(0, p + 4, n + 4ull) != be32(p + 8 + n)) return false;
+      // Ignore damaged metadata only. Transparency and critical chunks still require a valid CRC.
+      if ((!(p[4] & 32u) || tag == "tRNS") && crc32_z(0, p + 4, n + 4ull) != be32(p + 8 + n)) return false;
       auto const payload = data.subspan(pos + 8, n);
       pos               += 12ull + n;
       if (started && tag != "IDAT") ended = true;
@@ -138,7 +195,7 @@ struct Png {
         if (ended || (type == 3 && palette.empty()) || compressed.size() + n > 0x7fffffff) return false;
         started = true;
         compressed.insert(compressed.end(), payload.begin(), payload.end());
-      } else if (tag == "IEND") return n == 0 && started && pos == data.size();
+      } else if (tag == "IEND") return n == 0 && started;
       else if (!(p[4] & 32u)) return false;
     }
     return false;
@@ -198,7 +255,7 @@ struct Png {
     if (inflateInit(&stream) != Z_OK) return false;
     auto const rc = inflate(&stream, Z_FINISH);
     inflateEnd(&stream);
-    if (rc != Z_STREAM_END || stream.total_out != total || stream.avail_in) return false;
+    if (rc != Z_STREAM_END || stream.total_out != total) return false;
     image.rgba.resize(4ull * image.width * image.height);
     std::span<byte> raw(storage);
     for (auto pass: layout) {
@@ -226,6 +283,21 @@ auto bmp(bytes_view data, Image& image, unsigned stride) -> bool {
   auto const  end = offset + std::size_t{pitch} * image.height;
   if (offset < 14ull + dib || end > data.size() || (le32(p + 2) && (end > le32(p + 2) || le32(p + 2) > data.size())))
     return false;
+  if (stride == 1) {
+    auto const count = le32(p + 46) ? le32(p + 46) : 256u;
+    if (count > 256 || 14ull + dib + 4ull * count > offset) return false;
+    auto const* palette = p + 14 + dib;
+    image.rgba.resize(4ull * image.width * image.height);
+    for (unsigned y = 0; y < image.height; ++y) {
+      auto const* row = p + offset + std::size_t{pitch} * y;
+      for (unsigned x = 0; x < image.width; ++x) {
+        if (row[x] >= count) return false;
+        auto const* entry = palette + 4uz * row[x];
+        put(image, x, le32(p + 22) >> 31u ? y : image.height - y - 1, {entry[2], entry[1], entry[0], 255});
+      }
+    }
+    return true;
+  }
   std::array<unsigned, 4> masks{0xff0000, 0xff00, 0xff, stride == 4 ? 0xff000000u : 0u};
   if (le32(p + 30) == 3) {
     if (offset < 66 || (dib != 40 && dib < 52)) return false;
@@ -299,9 +371,10 @@ auto decode(std::span<std::byte const> bytes) -> result<Image> {
   Image      image{w, h, {}};
   bool       ok{};
   switch (format) {
-  case image_format::png: ok = Png{data[24], data[25], channels, {}, {}, {}}.decode(data, image); break;
-  case image_format::bmp: ok = bmp(data, image, channels); break;
-  case image_format::tga: ok = tga(data, image, channels); break;
+  case image_format::png : ok = Png{data[24], data[25], channels, {}, {}, {}}.decode(data, image); break;
+  case image_format::jpeg: ok = jpeg(data, &image).has_value(); break;
+  case image_format::bmp : ok = bmp(data, image, channels); break;
+  case image_format::tga : ok = tga(data, image, channels); break;
   }
   if (!ok) return invalid;
   return image;

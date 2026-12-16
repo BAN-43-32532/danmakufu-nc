@@ -19,6 +19,26 @@ TextureData::TextureData()
 
 TextureData::~TextureData() = default;
 
+namespace {
+// Dimension-only loads need just IHDR for PNG. Other formats can carry
+// variable-length headers, so fall back to the complete input for them.
+auto read_texture(FileReader& reader, bool dimensions) -> std::vector<std::byte> {
+  auto const size = reader.GetFileSize();
+  if (size <= 0) throw gstd::wexception(L"Empty image");
+  auto const length = static_cast<DWORD>(size);
+  auto const prefix = dimensions ? std::min<DWORD>(33, length) : length;
+  std::vector<std::byte> bytes(prefix);
+  if (reader.Read(bytes.data(), prefix) != prefix) throw gstd::wexception(L"Short image read");
+  if (prefix == length) return bytes;
+  auto const info = engine::image::probe(bytes);
+  if (info && info->format == engine::image::image_format::png) return bytes;
+  bytes.resize(length);
+  if (reader.Read(bytes.data() + prefix, length - prefix) != length - prefix)
+    throw gstd::wexception(L"Short image read");
+  return bytes;
+}
+} // namespace
+
 auto TextureData::load_image(std::wstring const& path, std::span<std::byte const> bytes) -> void {
   if (!DirectGraphics::GetBase()->rendering()) {
     auto info = engine::image::probe(bytes);
@@ -262,13 +282,8 @@ bool TextureManager::_CreateFromFile(std::wstring path)
 		if (!reader->Open())
 			throw gstd::wexception(L"ファイルが開けません");
 
-		int size = reader->GetFileSize();
-		ByteBuffer buf;
-		buf.SetSize(size);
-		reader->Read(buf.GetPointer(), size);
-
     ref_count_ptr<TextureData> data(new TextureData());
-    data->load_image(path, std::as_bytes(std::span(buf.GetPointer(), size)));
+    data->load_image(path, read_texture(*reader, !DirectGraphics::GetBase()->rendering()));
 
     mapTextureData_[path] = data;
 		data->manager_ = this;
@@ -381,12 +396,7 @@ gstd::ref_count_ptr<Texture> TextureManager::CreateFromFileInLoadThread(std::wst
 						if (!reader->Open())
 							throw gstd::wexception(L"ファイルが開けません");
 
-						int size = reader->GetFileSize();
-						ByteBuffer buf;
-						buf.SetSize(size);
-						reader->Read(buf.GetPointer(), size);
-
-            auto bytes = std::as_bytes(std::span(buf.GetPointer(), size));
+            auto bytes = read_texture(*reader, true);
             auto info  = engine::image::probe(bytes);
             if (!info) throw gstd::wexception(L"Invalid image header");
             data->infoImage_ = {info->width, info->height};
@@ -438,12 +448,7 @@ void TextureManager::CallFromLoadThread(ref_count_ptr<FileManager::LoadThreadEve
 			if (!reader->Open())
 				throw gstd::wexception(L"ファイルが開けません");
 
-			int size = reader->GetFileSize();
-			ByteBuffer buf;
-			buf.SetSize(size);
-			reader->Read(buf.GetPointer(), size);
-
-      data->load_image(path, std::as_bytes(std::span(buf.GetPointer(), size)));
+      data->load_image(path, read_texture(*reader, !DirectGraphics::GetBase()->rendering()));
 
       Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを読み込みました(LT)[%s]", path.c_str()));
 		} catch (gstd::wexception& e) {

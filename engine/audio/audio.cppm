@@ -3,6 +3,7 @@ module;
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 export module dnh.engine.audio;
 export import dnh.engine.core.types;
@@ -26,7 +27,7 @@ struct Loop {
 
 class Decoder {
  public:
-  static auto open(ByteSource source) -> result<Decoder>;
+  static auto open(ByteSource source, bool cache_short_wave = true) -> result<Decoder>;
   Decoder(Decoder&&) noexcept;
   auto operator=(Decoder&&) noexcept -> Decoder&;
   ~Decoder();
@@ -52,7 +53,7 @@ struct OutputStatus {
   std::uint64_t     frames_played{};
   std::uint64_t     voices_created{};
   std::uint64_t     voices_played{};
-  std::uint64_t     source_voices_created{};
+  std::uint64_t     source_voices_created{}, source_voices_destroyed{}, source_starts{};
 };
 enum class division : std::uint8_t { bgm, se, voice };
 
@@ -63,6 +64,11 @@ struct PlayParams {
   double loop_end{};  // Zero selects the end of the stream.
   bool   resume_from_pause{};
   bool   retrigger_if_playing{};
+};
+
+struct VoiceActivity {
+  std::uint32_t generation{};
+  bool          playing{}, auto_delete{};
 };
 
 struct VoiceSnapshot {
@@ -96,6 +102,7 @@ class AudioSystem {
   auto play(VoiceHandle handle, PlayParams params = {}) -> status;
   auto stop(VoiceHandle handle) -> status;
   auto seek(VoiceHandle handle, double seconds) -> status;
+  auto read_activity(std::vector<VoiceActivity>& activity) const -> void;
   auto is_playing(VoiceHandle handle) const -> bool;
   auto clear() -> void;
   auto set_volume(VoiceHandle handle, double percent) -> status;

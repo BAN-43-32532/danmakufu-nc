@@ -65,8 +65,8 @@ try {
     foreach ($file in $files) {
         Write-Host "Check $($file.Name)"
         $lang = @('-x', 'c++') + $cxx + $pcm
-        if ($file.Name -in 'com.hpp','probe.cpp','d3d12.cpp','d3d11.cpp','text.cpp','shader.cpp') { $lang += '-DWIDL_C_INLINE_WRAPPERS' }
-        if ($file.Name -in 'system.cpp','com.hpp','probe.cpp','d3d12.cpp','d3d11.cpp','text.cpp','shader.cpp') { $lang += '-DCINTERFACE', '-DCOBJMACROS' }
+        if ($file.Name -in 'com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','text.cpp','shader.cpp') { $lang += '-DWIDL_C_INLINE_WRAPPERS' }
+        if ($file.Name -in 'system.cpp','com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','text.cpp','shader.cpp') { $lang += '-DCINTERFACE', '-DCOBJMACROS' }
         if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
         & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `
             --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @gnu @lang @flags

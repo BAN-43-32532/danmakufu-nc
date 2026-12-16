@@ -133,6 +133,48 @@ auto warp(fx::Program const& skin, PixelComparison& diff) -> void {
   draw.shader.cbuffer_bytes.clear();
   verify({192, 0, 0, 128});
   require(r.destroy_shader(*handle) && !r.destroy_shader(*handle) && !r.submit({{pass}}));
+  auto const& left  = program->samplers[0];
+  auto const& right = program->samplers[7];
+  require(!left.min_linear && !left.mag_linear && left.v == fx::address_mode::wrap);
+  require(
+    right.u == fx::address_mode::wrap && right.v == fx::address_mode::clamp && right.min_linear && right.mag_linear
+  );
+  auto logical = fx::compile(R"fx(
+struct Output {float4 color:COLOR0;};
+Output check_pixel(float2 pos:VPOS,float4 color:COLOR0){
+ float4 pix;
+ pix+=float4(color.r,pos.y/3,0,pos.x/3);
+ Output o;o.color=pix;return o;
+}
+technique main {pass p {PixelShader=compile ps_3_0 check_pixel();}}
+)fx");
+  require(logical.has_value());
+  auto test = r.create_shader(*logical);
+  require(test.has_value());
+  auto scaled          = pass;
+  scaled.logical_width = scaled.logical_height = 4;
+  scaled.clear.color                           = {0, 0, 1, 1};
+  auto& quad                                   = scaled.draws.front();
+  quad.shader                                  = {*test};
+  quad.alpha_threshold                         = 0.5F;
+  for (auto& v: quad.vertices) {
+    v.x    /= 2;
+    v.y    /= 2;
+    v.z     = v.x == 0 ? -50.F : 50.F;
+    v.color = 0xffff0000;
+  }
+  std::vector<std::uint8_t> pixels;
+  unsigned                  width{}, height{};
+  require(r.submit({{scaled}}) && r.readback_rgba(*rt, width, height, pixels) && width == 8 && height == 8);
+  diff.record(pixels);
+  for (unsigned y = 0; y < 8; ++y)
+    for (unsigned x = 0; x < 8; ++x) {
+      auto const i = (y * 8 + x) * 4;
+      if (x < 4) require(pixels[i] == 0 && pixels[i + 2] == 255);
+      else
+        require(pixels[i] == 255 && pixels[i + 1] == y / 2 * 85 && pixels[i + 2] == 0 && pixels[i + 3] == x / 2 * 85);
+    }
+  require(r.destroy_shader(*test).has_value());
   auto typed = fx::compile(R"fx(
 int toggle;
 bool live;
@@ -220,7 +262,7 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
     << " pending="
     << stats.pending_retirements
     << '\n';
-  require(stats.pending_retirements == 0 && stats.retired_resources == 7 && stats.debug_error_count == 0);
+  require(stats.pending_retirements == 0 && stats.retired_resources == 8 && stats.debug_error_count == 0);
   auto next = r.create_shader(*program);
   require(
     next && next->index == handle->index && *next != *handle && !r.destroy_shader(*handle) && r.destroy_shader(*next)

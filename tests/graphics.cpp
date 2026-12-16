@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <expected>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <source_location>
 #include <span>
@@ -598,7 +599,15 @@ auto legacy_paths(auto& r, PixelComparison& comparison_log) -> void {
   pass.draws        = {quad};
   image             = render(r, comparison_log, pass);
   check(image.at(3, 4) == rgba8{} && image.at(4, 4) == rgba8{128, 0, 0, 64} && image.at(12, 11) == rgba8{});
-  pass.draws[0].cull = cull_mode::front;
+  pass.draws[0].wireframe = true;
+  image                   = render(r, comparison_log, pass);
+  check(image.at(6, 6) == rgba8{});
+  unsigned covered{};
+  for (unsigned y = 4; y < 12; ++y)
+    for (unsigned x = 4; x < 12; ++x) covered += image.at(x, y)[0] != 0;
+  check(covered > 0 && covered < 64);
+  pass.draws[0].wireframe = false;
+  pass.draws[0].cull      = cull_mode::front;
   Draw2d line;
   line.primitive = topology::lines;
   line.vertices  = {
@@ -850,9 +859,13 @@ auto chunk(byte_buffer& data, std::string_view tag, byte_buffer const& payload) 
   append(data, crc32_z(0, data.data() + start, data.size() - start));
 }
 
-auto
-png(byte_buffer const& header, byte_buffer const& rows, byte_buffer const& palette = {}, byte_buffer const& alpha = {})
-  -> byte_buffer {
+auto png(
+  byte_buffer const& header,
+  byte_buffer const& rows,
+  byte_buffer const& palette = {},
+  byte_buffer const& alpha   = {},
+  bool               padded  = false
+) -> byte_buffer {
   byte_buffer data{137, 80, 78, 71, 13, 10, 26, 10};
   chunk(data, "IHDR", header);
   if (!palette.empty()) chunk(data, "PLTE", palette);
@@ -871,6 +884,7 @@ png(byte_buffer const& header, byte_buffer const& rows, byte_buffer const& palet
   };
   encoded.insert(encoded.end(), rows.begin(), rows.end());
   append(encoded, adler32(1, rows.data(), n));
+  if (padded) encoded.insert(encoded.end(), {0, 0, 0});
   chunk(data, "IDAT", {encoded.begin(), encoded.begin() + 2});
   chunk(data, "IDAT", {encoded.begin() + 2, encoded.end()});
   chunk(data, "IEND", {});
@@ -906,6 +920,26 @@ auto images() -> void {
   auto damaged    = data;
   damaged.insert(damaged.begin() + 33, profile.begin(), profile.end());
   expect(damaged, image_format::png, expected);
+  auto padded = png(header, raw, {}, {}, true);
+  padded.push_back(0);
+  check(decode(bytes(padded))->rgba == expected);
+  byte_buffer note;
+  chunk(note, "tEXt", {1, 0, 1});
+  note.back() ^= 1;
+  padded.insert(padded.begin() + 33, note.begin(), note.end());
+  check(decode(bytes(padded))->rgba == expected);
+  // One neutral grayscale JPEG block, constant DC and EOB.
+  byte_buffer jpg{255, 216, 255, 219, 0, 67, 0};
+  jpg.insert(jpg.end(), 64, 1);
+  jpg.insert(jpg.end(), {255, 192, 0, 11, 8, 0, 8, 0, 8, 1, 1, 17, 0, 255, 196, 0, 38});
+  for (auto id: {0, 16}) {
+    jpg.push_back(static_cast<std::uint8_t>(id));
+    jpg.push_back(1);
+    jpg.insert(jpg.end(), 16, 0);
+  }
+  jpg.insert(jpg.end(), {255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 63, 255, 217});
+  auto const gray = decode(bytes(jpg));
+  check(gray && gray->width == 8 && gray->height == 8 && gray->rgba[0] == 128 && gray->rgba[3] == 255);
   auto image = decode(bytes(data));
   dilate_alpha_edges(*image);
   for (std::size_t i = 0; i < expected.size(); i += 8)
@@ -950,13 +984,21 @@ auto images() -> void {
     {1, 2, 3, 255, 4, 5, 6, 255}
   );
   byte_buffer bmp(54);
-  bmp[0]  = 'B';
-  bmp[1]  = 'M';
-  bmp[10] = 54;
-  bmp[14] = 40;
-  bmp[18] = 1;
-  bmp[22] = 2;
-  bmp[26] = 1;
+  bmp[0]       = 'B';
+  bmp[1]       = 'M';
+  bmp[10]      = 54;
+  bmp[14]      = 40;
+  bmp[18]      = 1;
+  bmp[22]      = 2;
+  bmp[26]      = 1;
+  auto indexed = bmp;
+  indexed[28]  = 8;
+  indexed[10]  = 62;
+  indexed[46]  = 2;
+  indexed.insert(indexed.end(), {3, 2, 1, 0, 6, 5, 4, 0, 0, 0, 0, 0, 1, 0, 0, 0});
+  expect(indexed, image_format::bmp, {4, 5, 6, 255, 1, 2, 3, 255});
+  indexed[62] = 2;
+  check(!decode(bytes(indexed)));
   bmp[28] = 24;
   bmp.insert(bmp.end(), {3, 2, 1, 0, 6, 5, 4, 0});
   expect(bmp, image_format::bmp, {4, 5, 6, 255, 1, 2, 3, 255});
@@ -987,9 +1029,93 @@ auto images() -> void {
   check(!decode(bytes(tga)));
   std::puts("Image PNG filters=5 Adam7 palette tRNS 16bit dilation BMP TGA RLE invalid-input checks passed");
 }
+
+// Read the exact bottom-up BMPs written by the headless renderer via the engine decoder.
+auto scene_image(char const* path, unsigned scale_factor) -> image::Image {
+  std::ifstream file(path, std::ios::binary);
+  byte_buffer   data(std::istreambuf_iterator<char>(file), {});
+  auto          decoded = image::decode(bytes(data));
+  check(decoded && decoded->width == 640 * scale_factor && decoded->height == 480 * scale_factor);
+  if (scale_factor == 1) return std::move(*decoded);
+  image::Image small{640, 480, {}};
+  small.rgba.resize(640 * 480 * 4);
+  for (unsigned y = 0; y < 480; ++y)
+    for (unsigned x = 0; x < 640; ++x)
+      for (unsigned c = 0; c < 4; ++c) {
+        auto const* p                     = decoded->rgba.data() + 8 * (y * 1280 + x) + c;
+        small.rgba[(y * 640 + x) * 4 + c] = static_cast<std::uint8_t>((p[0] + p[4] + p[5120] + p[5124] + 2) / 4);
+      }
+  return small;
+}
+
+auto scene_checks(image::Image const& frame, std::string_view label) -> bool {
+  std::array<unsigned, 7> colors{};
+  unsigned                left{}, right{}, white{}, dark{}, edge{}, ink{};
+  for (int y = 0; y < 480; ++y)
+    for (int x = 0; x < 640; ++x) {
+      auto const* p = frame.rgba.data() + 4 * (640 * y + x);
+      int const   r = p[0], g = p[1], b = p[2], hi = std::max({r, g, b}), lo = std::min({r, g, b});
+      ink += hi > 55;
+      if (x < 4 || x >= 636 || y < 4 || y >= 476) edge += b > 40 && b > r;
+      if (y >= 222 && y < 258 && x >= 250 && x < 575 && hi > 183 && lo > 85) ++(x < 419 ? left : right);
+      if (x < 300 || x >= 560 || y < 115 || y >= 260) continue;
+      white += lo > 190 && hi - lo < 30;
+      dark  += hi < 70 && hi - lo < 15 && x >= 375 && x < 495 && y < 170;
+      if (hi < 165 || hi - lo < 85) continue;
+      double h = (r == hi   ? double(g - b) / (hi - lo)
+                  : g == hi ? 2.0 + double(b - r) / (hi - lo)
+                            : 4.0 + double(r - g) / (hi - lo))
+               * 60;
+      if (h < 0) h += 360;
+      auto const k = h < 15 || h >= 335 ? 0 : h < 45 ? 1 : h < 85 ? 2 : h < 155 ? 3 : h < 200 ? 4 : h < 260 ? 5 : 6;
+      ++colors[k];
+    }
+  std::printf(" ink=%u", ink);
+  if (label == "balls") {
+    std::printf(" hues=");
+    for (auto n: colors) std::printf("%u,", n);
+    return std::ranges::min(colors) > 400;
+  }
+  if (label == "mono") {
+    std::printf(" white=%u dark=%u", white, dark);
+    return white > 2100 && dark > 650;
+  }
+  if (label == "flip") {
+    std::printf(" text=%u/%u", left, right);
+    return left > 1550 && right > 1550;
+  }
+  if (label == "mask") {
+    std::printf(" blue_edge=%u", edge);
+    return edge > 8400;
+  }
+  if (label == "rotate") return std::ranges::count_if(colors, [](auto n) { return n > 70; }) >= 5;
+  return ink > 10000;
+}
+
+auto compare_scene(char const* first, char const* second, std::string_view label, bool same_scale = false) -> int {
+  auto const    a = scene_image(first, 1), b = scene_image(second, same_scale ? 1 : 2);
+  std::uint64_t sum{}, edge{};
+  for (unsigned y = 0; y < 480; ++y)
+    for (unsigned x = 0; x < 640; ++x)
+      for (unsigned c = 0; c < 3; ++c) {
+        auto const i     = (y * 640 + x) * 4 + c;
+        auto const delta = static_cast<unsigned>(std::abs(int(a.rgba[i]) - int(b.rgba[i])));
+        sum             += delta;
+        if (x < 4 || x >= 636 || y < 4 || y >= 476) edge += delta;
+      }
+  auto const mae = double(sum) / (640 * 480 * 3), edge_mae = double(edge) / ((640 * 480 - 632 * 472) * 3);
+  std::printf("%s MAE=%.3f edge=%.3f", first, mae, edge_mae);
+  auto const one = scene_checks(a, label), two = scene_checks(b, label);
+  std::puts("");
+  return one && two && mae < (label == "mask" ? 3 : 10) && (label != "mask" || edge_mae < 9) ? 0 : 1;
+}
 }  // namespace
 
-auto main() -> int {
+auto main(int argc, char** argv) -> int {
+  if (argc == 5 && std::string_view(argv[1]) == "--compare-scene") return compare_scene(argv[2], argv[3], argv[4]);
+  if (argc == 5 && std::string_view(argv[1]) == "--compare-backends")
+    return compare_scene(argv[2], argv[3], argv[4], true);
+  if (argc != 1) return 2;
   selection();
   image::Image key{
     3, 1, {0, 0, 0, 255, 1, 0, 0, 255, 0, 4, 8, 255}

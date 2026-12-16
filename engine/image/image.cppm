@@ -7,7 +7,7 @@ export module dnh.engine.image;
 import dnh.engine.core.types;
 
 export namespace engine::image {
-enum class image_format : std::uint8_t { png, bmp, tga };
+enum class image_format : std::uint8_t { png, bmp, tga, jpeg };
 
 struct ImageInfo {
   image_format  format{};

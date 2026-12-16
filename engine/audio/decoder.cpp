@@ -75,6 +75,15 @@ struct WavDecoder {
     auto       bytes = std::as_writable_bytes(out).first(frames * alignment);
     auto const count = input.read(bytes) / alignment;
     if (format == 3) return count;
+    if (bits == 16) {
+      for (auto i = count * channels; i != 0;) {
+        --i;
+        std::int16_t sample{};
+        std::memcpy(&sample, bytes.data() + i * sizeof(sample), sizeof(sample));
+        out[i] = static_cast<float>(sample) / 32768.F;
+      }
+      return count;
+    }
     for (auto i = count * channels; i != 0;) {
       --i;
       auto const sample = bytes.subspan(i * width, width);
@@ -210,6 +219,7 @@ struct OggDecoder {
 struct Decoder::Impl {
   Input                       input;
   WavDecoder                  wav{};
+  std::vector<float>          resident{};
   std::unique_ptr<OggDecoder> ogg{};
   std::unique_ptr<Mp3Decoder> mp3{};
 
@@ -298,13 +308,20 @@ Decoder::Decoder(Decoder&&) noexcept                    = default;
 auto Decoder::operator=(Decoder&&) noexcept -> Decoder& = default;
 Decoder::~Decoder()                                     = default;
 
-auto Decoder::open(ByteSource source) -> result<Decoder> {
+auto Decoder::open(ByteSource source, bool cache_short_wave) -> result<Decoder> {
   Decoder    decoder(std::move(source));
   auto const result = decoder.impl_->open();
   if (decoder.impl_->input.failed) return std::unexpected(error::read_failed);
   if (!result) return std::unexpected(result.error());
   auto const info = decoder.info();
   if (!info.frames || !info.sample_rate || !info.channels) return std::unexpected(error::invalid_stream);
+  if (cache_short_wave && info.codec == codec::wav && decoder.impl_->input.source.size() < (1u << 20u)) {
+    std::vector<float> samples(info.frames * info.channels);
+    if (decoder.read(samples) != info.frames) return std::unexpected(error::read_failed);
+    decoder.impl_->resident     = std::move(samples);
+    decoder.impl_->cursor       = 0;
+    decoder.impl_->input.source = ByteSource{0, {}};
+  }
   return decoder;
 }
 
@@ -314,7 +331,9 @@ auto Decoder::tell() const -> std::uint64_t { return impl_->cursor; }
 
 auto Decoder::seek(std::uint64_t frame) -> status {
   if (frame > info().frames) return std::unexpected(error::invalid_argument);
-  if (frame != info().frames && !impl_->dispatch([&](auto& decoder) { return decoder.seek(impl_->input, frame); }))
+  if (impl_->resident.empty() && frame != info().frames && !impl_->dispatch([&](auto& decoder) {
+    return decoder.seek(impl_->input, frame);
+  }))
     return std::unexpected(error::seek_failed);
   if (impl_->input.failed) return std::unexpected(error::read_failed);
   impl_->cursor = frame;
@@ -334,6 +353,10 @@ auto Decoder::read(std::span<float> samples, Loop loop) -> result<std::size_t> {
     }
     auto const frames = std::min(samples.size() / channels, end - tell());
     auto const n      = impl_->dispatch([&](auto& decoder) {
+      if (!impl_->resident.empty()) {
+        std::ranges::copy(std::span(impl_->resident).subspan(tell() * channels, frames * channels), samples.begin());
+        return frames;
+      }
       return decoder.read(impl_->input, samples.first(frames * channels), frames);
     });
     if (impl_->input.failed) return std::unexpected(error::read_failed);

@@ -15,6 +15,7 @@ struct AudioSession {
 	engine::EngineContext context;
 	bool silent;
 	long lastError{};
+	std::vector<audio::VoiceActivity> activity;
 	explicit AudioSession(bool headless)
 		: context{audio::AudioSystem(headless ? audio::audio_output_mode::silent_virtual_clock : audio::audio_output_mode::auto_xaudio2)},
 		  silent(headless) {}
@@ -76,12 +77,15 @@ void DirectSoundManager::Update()
 	std::list<ref_count_ptr<SoundPlayer>> retired;
 	{
 		Lock guard(lock_);
+		auto& activity = session_->activity;
+		system.read_activity(activity);
 		for (auto it = mapPlayer_.begin(); it != mapPlayer_.end();) {
 			auto& players = it->second;
 			for (auto next = players.begin(); next != players.end();) {
 				auto player = next++;
-				auto snapshot = system.voice_snapshot((*player)->voice_->handle);
-				if (!woo::keep_player(snapshot.has_value(), snapshot && snapshot->auto_delete, snapshot && snapshot->playing))
+				auto handle = (*player)->voice_->handle;
+				auto state = handle.index < activity.size() ? activity[handle.index] : audio::VoiceActivity{};
+				if (!woo::keep_player(state.generation == handle.generation, state.auto_delete, state.playing))
 					retired.splice(retired.end(), players, player);
 			}
 			if (it->second.empty()) it = mapPlayer_.erase(it);

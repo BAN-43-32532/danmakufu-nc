@@ -51,7 +51,9 @@ LRESULT CALLBACK log_menu(HWND window, UINT message, WPARAM param, LPARAM data, 
 auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   gstd::DebugUtility::DumpMemoryLeaksOnExit();
   bool                               headless = false, warp = false, dump_layers = false;
-  int                                warp_from{};
+  int warp_from{}, warp_scale{1};
+  bool sample_only{},hold_shot{};
+  std::map<int,int> captures, stage_captures;
   std::wstring                       dump;
   auto options = backend_settings::load();
   bool strict = false;
@@ -67,6 +69,18 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     if (arg == "--headless") headless = true;
     else if (arg == "--live-stage") live_stage = true;
     else if (arg == "--warp-render") warp = true;
+    else if (arg == "--sample-only") sample_only = true;
+    else if (arg == "--hold-shot") hold_shot = true;
+    else if (arg == "--capture-frame" || arg == "--capture-stage" || arg == "--warp-scale") {
+      if (++i >= argc) return SDL_APP_FAILURE;
+      char* end = nullptr;
+      long n = strtol(argv[i], &end, 10);
+      if (*end || n <= 0 || n == INT_MAX) return SDL_APP_FAILURE;
+      if (arg == "--warp-scale") {
+        if (n > 2) return SDL_APP_FAILURE;
+        warp_scale = n;
+      } else (arg == "--capture-frame" ? captures : stage_captures).emplace(n, n);
+    }
     else if (arg == "--dump-layers") dump_layers = true;
     else if (arg == "--dump-frame") {
       if (++i >= argc) return SDL_APP_FAILURE;
@@ -108,6 +122,8 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   if (!keys.empty() && !stage_limit) stage_limit = 2000;
   if ((warp_from || dump_layers) && (!warp || !stage_limit || warp_from > stage_limit || (dump_layers && dump.empty())))
     return SDL_APP_FAILURE;
+  if ((sample_only || !captures.empty() || !stage_captures.empty()) && (!warp || dump.empty())) return SDL_APP_FAILURE;
+  if ((hold_shot && !live_stage) || (warp_scale != 1 && !warp) || (!stage_captures.empty() && !stage_limit)) return SDL_APP_FAILURE;
   auto* session         = new Session;
   *state                = session;
   auto*          config = DnhConfiguration::CreateInstance();
@@ -137,6 +153,11 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   app->warp                = warp;
   app->dump                = std::move(dump);
   app->warp_from           = warp_from;
+  app->warp_scale          = warp_scale;
+  app->sample_only         = sample_only;
+  app->hold_shot           = hold_shot;
+  app->captures            = std::move(captures);
+  app->stage_captures      = std::move(stage_captures);
   app->dump_layers         = dump_layers;
   auto filter              = options["filter"];
   if (filter == "integer_nearest") app->present.filter = gfx::present_filter::integer_nearest;

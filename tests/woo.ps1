@@ -147,33 +147,60 @@ function Test-BackendSettings {
 }
 
 function Test-HSoB([string]$backend) {
-    # Keep game saves and logs isolated, even between backends.
-    $game = (New-Item -ItemType Directory -Path "$work/hsob-$backend").FullName
-    Copy-Item -LiteralPath "$work/dnh_woo2.exe", "$HSoBRoot/th_dnh.def", "$HSoBRoot/config.dat" -Destination $game
-    Copy-Item -LiteralPath "$PSScriptRoot/../tools/hsob-start.keys" -Destination $game
-    try {
-        Copy-Item -Recurse -LiteralPath "$HSoBRoot/script" -Destination $game
-        $arguments = "--headless --warp-render --backend=$backend --keys hsob-start.keys --live-stage --stage-frames 180 --frames 1800 --dump-frame stage1.bmp"
-        $run = Start-Process -FilePath "$game/dnh_woo2.exe" -ArgumentList $arguments -WorkingDirectory $game -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$game/run.out" -RedirectStandardError "$game/run.err"
-        $stdout = Get-Content -LiteralPath "$game/run.out" -Raw
-        $stderr = Get-Content -LiteralPath "$game/run.err" -Raw
-        Write-Output "HSoB $backend exit=$($run.ExitCode) $stderr$stdout"
-        if ($run.ExitCode -or !$stdout -or $stdout -notmatch "warp backend=$backend " -or
-            $stdout -notmatch 'is_warp=1 debug_active=1 debug_error_count=0 pending_retirements=0 device_removed=0 ' -or
-            $stdout -notmatch 'snapshots=[1-9]\d*\b' -or
-            $stdout -notmatch 'state=running replay=0 stage=1 stage_frames=180 ' -or
-            (Get-Item -LiteralPath "$game/stage1.bmp").Length -ne 921654) {
-            throw "HSoB $backend failed in $game"
+    $scenes = @{
+        337 = 'cursor'; 436 = 'rank'; 474 = 'rank'
+        583 = 'flip'; 587 = 'flip'; 591 = 'flip'
+        705 = 'balls'; 733 = 'balls'; 754 = 'rotate'; 798 = 'mono'
+        843 = 'transition'; 858 = 'transition'; 878 = 'mask'
+    }
+    $shots = ($scenes.Keys | ForEach-Object { "--capture-frame $_" }) -join ' '
+    foreach ($scale in 1,2) {
+        $game = (New-Item -ItemType Directory -Path "$work/hsob-$backend-$scale").FullName
+        Copy-Item -LiteralPath "$work/dnh_woo2.exe", "$HSoBRoot/th_dnh.def", "$HSoBRoot/config.dat", "$PSScriptRoot/../tools/hsob-scenes.keys" -Destination $game
+        try {
+            # Menu memory changes the selected character and equipment. Start each copy without saves.
+            $package = (New-Item -ItemType Directory -Path "$game/script/th_hsob" -Force).FullName
+            Get-ChildItem -LiteralPath "$HSoBRoot/script/th_hsob" | Where-Object Name -ne 'data' | Copy-Item -Recurse -Destination $package
+            $arguments = "--headless --warp-render --backend=$backend --keys hsob-scenes.keys --live-stage --hold-shot --stage-frames 180 --frames 1800 --warp-scale $scale --dump-frame stage1.bmp $shots"
+            if ($scale -eq 2) { $arguments += ' --sample-only' }
+            $run = Start-Process -FilePath "$game/dnh_woo2.exe" -ArgumentList $arguments -WorkingDirectory $game -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$game/run.out" -RedirectStandardError "$game/run.err"
+            $stdout = Get-Content -LiteralPath "$game/run.out" -Raw
+            $stderr = Get-Content -LiteralPath "$game/run.err" -Raw
+            Write-Output "HSoB $backend ${scale}x exit=$($run.ExitCode) $stderr$stdout"
+            if ($run.ExitCode -or !$stdout -or $stdout -notmatch "warp backend=$backend " -or
+                $stdout -notmatch 'is_warp=1 debug_active=1 debug_error_count=0 pending_retirements=0 device_removed=0 recoveries=0 ' -or
+                $stdout -notmatch 'snapshots=[1-9]\d*\b' -or
+                $stdout -notmatch 'state=running replay=0 stage=1 stage_frames=180 ' -or
+                (Get-Item -LiteralPath "$game/stage1.bmp").Length -ne (54 + 921600 * $scale * $scale)) {
+                throw "HSoB $backend failed in $game"
+            }
+            $log = Get-Content -LiteralPath "$game/dnh_woo2.log" -Raw
+            if (!$log -or $log -notmatch '(?s)/title/title00a\.png.*?/title/rank_select00\.png.*?/title/plPic\d+\.png.*?/world/stg1img/stgmqo01\.mqo') {
+                throw "Missing title, difficulty, player or stage 1 checkpoint in $game"
+            }
+        } finally {
+            $copy = Join-Path $game 'script'
+            if ((Test-Path -LiteralPath $copy) -and (Resolve-Path -LiteralPath $copy).Path -eq [IO.Path]::Combine($game,'script')) {
+                Remove-Item -LiteralPath $copy -Recurse -Force
+            }
         }
-        $log = Get-Content -LiteralPath "$game/dnh_woo2.log" -Raw
-        if (!$log -or $log -notmatch '(?s)/title/title00a\.png.*?/title/rank_select00\.png.*?/title/plPic\d+\.png.*?/world/stg1img/stgmqo01\.mqo') {
-            throw "Missing title, difficulty, player or stage 1 checkpoint in $game"
-        }
-    } finally {
-        # Only discard the copied package under this run's newly created directory.
-        $copy = Join-Path $game 'script'
-        if ((Test-Path -LiteralPath $copy) -and (Resolve-Path -LiteralPath $copy).Path -eq [IO.Path]::Combine($work, "hsob-$backend", 'script')) {
-            Remove-Item -LiteralPath $copy -Recurse -Force
+    }
+    foreach ($n in $scenes.Keys | Sort-Object) {
+        $name = "stage1.bmp.f$n.bmp"
+        & "$build/bin/dnh_graphics_test.exe" --compare-scene "$work/hsob-$backend-1/$name" "$work/hsob-$backend-2/$name" $scenes[$n]
+        if ($LASTEXITCODE) { throw "$backend scene $n failed in $work" }
+    }
+    & "$build/bin/dnh_graphics_test.exe" --compare-scene "$work/hsob-$backend-1/stage1.bmp" "$work/hsob-$backend-2/stage1.bmp" stage
+    if ($LASTEXITCODE) { throw "$backend stage failed in $work" }
+    if ($backend -eq 'd3d11') {
+        $names = @('stage1.bmp') + @($scenes.Keys | ForEach-Object { "stage1.bmp.f$_.bmp" })
+        foreach ($scale in 1,2) {
+            foreach ($name in $names) {
+                $a = (Get-FileHash -LiteralPath "$work/hsob-d3d12-$scale/$name" -Algorithm SHA256).Hash
+                $b = (Get-FileHash -LiteralPath "$work/hsob-d3d11-$scale/$name" -Algorithm SHA256).Hash
+                if ($a -ne $b) { throw "HSoB backend mismatch at ${scale}x $name in $work" }
+            }
+            Write-Output "HSoB ${scale}x identical backend captures=$($names.Count)"
         }
     }
 }

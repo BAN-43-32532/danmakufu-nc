@@ -53,8 +53,8 @@ struct Texture {
 enum class address_mode : std::uint8_t { wrap, mirror, clamp };
 
 struct Sampler {
-  address_mode u{address_mode::clamp}, v{address_mode::clamp};
-  bool         min_linear{}, mag_linear{}, mip_linear{}, mip_enabled{};
+  address_mode u{address_mode::wrap}, v{address_mode::wrap};
+  bool         min_linear{true}, mag_linear{true}, mip_linear{}, mip_enabled{};
 };
 
 struct Pass {
@@ -75,5 +75,9 @@ struct Program {
   std::vector<Technique> techniques;
 };
 
-auto compile(std::string_view source) -> std::expected<Program, std::string>;
+struct Diagnostics {
+  std::string translated, warnings;
+};
+
+auto compile(std::string_view source, Diagnostics* diagnostics = nullptr) -> std::expected<Program, std::string>;
 }  // namespace engine::shader

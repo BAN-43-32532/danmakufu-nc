@@ -30,6 +30,11 @@ bool EApplication::_Initialize()
   graphics->session.device.enable_debug_layer = warp;
   graphics->session.present                   = present;
   if (!graphics->Initialize(main_window)) return false;
+  if (warp_scale > 1) {
+    auto& session = graphics->session;
+    session.resize(session.width * warp_scale, session.height * warp_scale);
+    if (session.failed) return false;
+  }
   HWND hWndMain = main_window;
   if (hWndMain) {
 		WindowLogger::InsertOpenCommandInSystemMenu(hWndMain);
@@ -164,6 +169,8 @@ bool EApplication::_Loop() {
     fpsController->BeginFrame();
   } else {
     input->ClearKeyState();
+    if (hold_shot && sampled_frame)
+      input->GetVirtualKey(EDirectInput::KEY_SHOT)->SetKeyState(sampled_frame == 1 ? KEY_PUSH : KEY_HOLD);
     if (auto it = keys.find(frames); it != keys.end()) input->GetVirtualKey(it->second)->SetKeyState(KEY_PULL);
     if (auto it = keys.find(frames + 1); it != keys.end()) input->GetVirtualKey(it->second)->SetKeyState(KEY_PUSH);
   }
@@ -179,11 +186,30 @@ bool EApplication::_Loop() {
 
   taskManager->CallWorkFunction();
 
-  if ((warp && sampled_frame + 1 >= warp_from) || (!headless && (screenshot || !fpsController->IsSkip()))) {
+  int stage_tick = sampled_frame + 1;
+  if (warp && (sample_only || !stage_captures.empty())) {
+    auto task = taskManager->GetTask(typeid(PStgSystemController));
+    auto* system = dynamic_cast<StgSystemController*>(task.GetPointer());
+    auto* stage = system ? system->GetStageController() : nullptr;
+    auto data = stage ? stage->GetStageInformation() : ref_count_ptr<StgStageInformation>();
+    stage_tick = data != NULL && data->IsReplay() != live_stage ? data->GetCurrentFrame() : 0;
+  }
+  bool const capture_frame = warp && captures.contains(frames + 1);
+  bool const capture_stage = warp && stage_captures.contains(stage_tick);
+  bool const render = warp && (capture_frame || capture_stage ||
+      (sample_only ? (stage_limit ? stage_tick == stage_limit : frames + 1 == frame_limit) : stage_tick >= warp_from));
+  if (render || (!headless && (screenshot || !fpsController->IsSkip()))) {
     graphics->BeginScene();
     taskManager->CallRenderFunction();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(graphics->session, dump);
     graphics->EndScene(screenshot);
+    auto save = [&](wchar_t const* suffix, int n) {
+      return graphics->session.capture(graphics->session.output, dump + suffix + std::to_wstring(n) + L".bmp", nullptr);
+    };
+    if ((capture_frame && !save(L".f", frames + 1)) || (capture_stage && !save(L".s", stage_tick))) {
+      exit_code = 1;
+      return false;
+    }
     screenshot = false;
   }
   if (!headless) fpsController->EndFrame();

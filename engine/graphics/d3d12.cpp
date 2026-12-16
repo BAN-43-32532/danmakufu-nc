@@ -472,7 +472,7 @@ struct D3d12Backend::Impl {
     D3D12_DESCRIPTOR_RANGE            range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, program ? shader_slots : 1u, 0, 0, 0};
     std::vector<D3D12_ROOT_PARAMETER> params(program ? 3u : 2u);
     params[0].ParameterType                   = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    params[0].Constants                       = {0, 0, 44};
+    params[0].Constants                       = {0, 0, scene_words};
     params[1].ParameterType                   = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[1].DescriptorTable                 = {1, &range};
     params[1].ShaderVisibility                = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -523,9 +523,9 @@ struct D3d12Backend::Impl {
         item                  = sampler;
         item.ShaderRegister   = i;
         item.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-        item.AddressU         = address(state.u);
-        item.AddressV         = address(state.v);
-        item.Filter           = static_cast<D3D12_FILTER>(
+        item.AddressW = item.AddressU = address(state.u);
+        item.AddressV                 = address(state.v);
+        item.Filter                   = static_cast<D3D12_FILTER>(
           (state.min_linear ? 16u : 0u) | (state.mag_linear ? 4u : 0u) | (state.mip_linear ? 1u : 0u)
         );
         if (!state.mip_enabled) item.MaxLOD = 0;
@@ -655,7 +655,9 @@ struct D3d12Backend::Impl {
       && (key.blend == blend_mode::alpha || key.blend == blend_mode::add_argb || key.blend == blend_mode::subtract)
     )
       desc.BlendState.RenderTarget[0].SrcBlendAlpha = D3D12_BLEND_SRC_ALPHA;
-    desc.SampleDesc.Count                  = key.samples;
+    desc.SampleDesc.Count = key.samples;
+    if (key.wireframe) desc.RasterizerState.FillMode = D3D12_FILL_MODE_WIREFRAME;
+    desc.RasterizerState.DepthClipEnable   = key.depth_clip();
     desc.RasterizerState.MultisampleEnable = key.samples > 1;
     constexpr D3D12_CULL_MODE modes[]{D3D12_CULL_MODE_NONE, D3D12_CULL_MODE_FRONT, D3D12_CULL_MODE_BACK};
     desc.RasterizerState.CullMode = modes[static_cast<unsigned>(key.cull)];
@@ -946,7 +948,7 @@ struct D3d12Backend::Impl {
       }
     }
     ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(list, 1, visible.gpu(descriptor));
-    ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(list, 0, 44, &values, 0);
+    ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(list, 0, scene_words, &values, 0);
     auto& cache = effect ? effect->pipelines : pipelines;
     ID3D12GraphicsCommandList_SetPipelineState(list, cache.at(key).get());
   }
@@ -1080,7 +1082,8 @@ struct D3d12Backend::Impl {
         ID3D12GraphicsCommandList_RSSetViewports(list, 1, &fixed);
       }
       Constants values{draw.projected ? draw.camera.projection : projection, draw.camera.view};
-      values.control = {
+      values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
+      values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
         static_cast<unsigned>(draw.sampler),
         draw.legacy_blend
@@ -1113,7 +1116,8 @@ struct D3d12Backend::Impl {
     attach_depth(false);
     for (auto const& draw: pass.sprites) {
       Constants values{projection};
-      values.control = {
+      values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
+      values.control     = {
         0,
         static_cast<unsigned>(draw.sampler),
         draw.scope == alpha_scope::premultiplied,
