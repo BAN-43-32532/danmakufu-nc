@@ -122,7 +122,7 @@ struct Device: vk::Instance {
   PFN_vkCmdBlitImage                            cmd_blit_image{};
   PFN_vkCmdBeginRenderPass                      cmd_begin_render_pass{};
   PFN_vkCmdEndRenderPass                        cmd_end_render_pass{};
-  PFN_vkCmdClearAttachments                     cmd_clear_attachments;
+  PFN_vkCmdClearAttachments                     cmd_clear_attachments{};
   PFN_vkCmdSetViewport                          cmd_set_viewport{};
   PFN_vkCmdSetScissor                           cmd_set_scissor{};
   PFN_vkCmdBindPipeline                         cmd_bind_pipeline{};

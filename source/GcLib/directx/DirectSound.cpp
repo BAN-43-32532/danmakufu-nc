@@ -96,7 +96,6 @@ void DirectSoundManager::Update()
 			else ++it;
 		}
 	}
-	if (panelInfo_ != NULL) panelInfo_->Update(this);
 }
 ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool createAlways)
 {
@@ -114,12 +113,20 @@ ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool
 		return NULL;
 	}
 	auto const fileBytes = static_cast<uint64_t>(reader->GetFileSize());
-	auto handle = system.create_voice({fileBytes,
-		[reader, lock = std::make_unique<CriticalSection>()](uint64_t offset, std::span<std::byte> out) mutable -> size_t {
-			Lock guard(*lock);
-			if (out.empty()) return reader->Seek(static_cast<LONG>(offset)) != FALSE;
-			return reader->Read(out.data(), static_cast<DWORD>(out.size()));
-		}});
+	engine::ByteSource source;
+	auto* managed = static_cast<ManagedFileReader*>(reader.GetPointer());
+	if (managed->IsCompressed()) {
+		std::vector<std::byte> bytes(fileBytes);
+		if (reader->Read(bytes.data(), static_cast<DWORD>(bytes.size())) != bytes.size()) return NULL;
+		source = engine::ByteSource::owned(std::move(bytes));
+	} else {
+		auto const offset = managed->BackingOffset();
+		if (offset < 0) return NULL;
+		auto const backing = managed->BackingPath();
+		reader->Close();
+		source = engine::ByteSource::file(backing.c_str(), {static_cast<uint64_t>(offset), fileBytes});
+	}
+	auto handle = system.create_voice(std::move(source));
 	if (!handle) {
 		Logger::WriteTop(L"Audio decode failed: " + path);
 		return NULL;
@@ -365,100 +372,4 @@ bool DirectSoundManager::AddSoundInfoFromFile(std::wstring path)
 	}
 
 	return res;
-}
-
-SoundInfoPanel::SoundInfoPanel()
-{
-	timeLastUpdate_ = 0;
-	timeUpdateInterval_ = 500;
-}
-bool SoundInfoPanel::_AddedLogger(HWND hTab)
-{
-	Create(hTab);
-
-	gstd::WListView::Style styleListView;
-	styleListView.SetStyle(WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL | LVS_NOSORTHEADER);
-	styleListView.SetStyleEx(WS_EX_CLIENTEDGE);
-	styleListView.SetListViewStyleEx(LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-	wndListView_.Create(hWnd_, styleListView);
-
-	wndListView_.AddColumn(64, ROW_ADDRESS, L"Address");
-	wndListView_.AddColumn(96, ROW_FILENAME, L"Name");
-	wndListView_.AddColumn(48, ROW_FULLPATH, L"Path");
-	wndListView_.AddColumn(32, ROW_COUNT_REFFRENCE, L"Ref");
-
-	return true;
-}
-void SoundInfoPanel::LocateParts()
-{
-	int wx = GetClientX();
-	int wy = GetClientY();
-	int wWidth = GetClientWidth();
-	int wHeight = GetClientHeight();
-
-	wndListView_.SetBounds(wx, wy, wWidth, wHeight);
-}
-void SoundInfoPanel::Update(DirectSoundManager* soundManager)
-{
-	if (!IsWindowVisible())
-		return;
-	int time = timeGetTime();
-	if (abs(time - timeLastUpdate_) < timeUpdateInterval_)
-		return;
-	timeLastUpdate_ = time;
-
-	//クリティカルセクション内で、ウィンドウにメッセージを送ると
-	//ロックする可能性があるので、表示する情報のみをコピーする
-	std::list<Info> listInfo;
-	{
-		Lock lock(soundManager->GetLock());
-		std::map<std::wstring, std::list<gstd::ref_count_ptr<SoundPlayer>>>& mapPlayer = soundManager->mapPlayer_;
-		std::map<std::wstring, std::list<gstd::ref_count_ptr<SoundPlayer>>>::iterator itrNameMap;
-		for (itrNameMap = mapPlayer.begin(); itrNameMap != mapPlayer.end(); itrNameMap++) {
-			std::wstring path = itrNameMap->first;
-			std::list<gstd::ref_count_ptr<SoundPlayer>>& listPlayer = itrNameMap->second;
-			std::list<gstd::ref_count_ptr<SoundPlayer>>::iterator itrPlayer;
-			for (itrPlayer = listPlayer.begin(); itrPlayer != listPlayer.end(); itrPlayer++) {
-				SoundPlayer* player = (*itrPlayer).GetPointer();
-				if (player == NULL)
-					continue;
-
-				void* address = player;
-				Info info;
-				info.address = address;
-				info.path = path;
-				info.countRef = (*itrPlayer).GetReferenceCount();
-				listInfo.push_back(info);
-			}
-		}
-	}
-
-	std::set<std::wstring> setKey;
-	std::list<Info>::iterator itrInfo;
-	for (itrInfo = listInfo.begin(); itrInfo != listInfo.end(); itrInfo++) {
-		Info& info = *itrInfo;
-		void* address = info.address;
-		std::wstring path = info.path;
-		int countRef = info.countRef;
-		std::wstring key = StringUtility::Format(L"%p", address);
-		int index = wndListView_.GetIndexInColumn(key, ROW_ADDRESS);
-		if (index == -1) {
-			index = wndListView_.GetRowCount();
-			wndListView_.SetText(index, ROW_ADDRESS, key);
-		}
-
-		wndListView_.SetText(index, ROW_FILENAME, PathProperty::GetFileName(path));
-		wndListView_.SetText(index, ROW_FULLPATH, path);
-		wndListView_.SetText(index, ROW_COUNT_REFFRENCE, StringUtility::Format(L"%d", countRef));
-
-		setKey.insert(key);
-	}
-
-	for (int iRow = 0; iRow < wndListView_.GetRowCount();) {
-		std::wstring key = wndListView_.GetText(iRow, ROW_ADDRESS);
-		if (setKey.find(key) != setKey.end())
-			iRow++;
-		else
-			wndListView_.DeleteRow(iRow);
-	}
 }

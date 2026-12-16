@@ -7,12 +7,10 @@ namespace directx {
 struct AudioSession;
 struct SoundVoice;
 class SoundPlayer;
-class SoundInfoPanel;
 class SoundDivision;
 class SoundInfo;
 
 class DirectSoundManager {
-	friend SoundInfoPanel;
 public:
 	virtual ~DirectSoundManager();
 	static DirectSoundManager* GetBase() { return thisBase_; }
@@ -25,7 +23,6 @@ public:
 	gstd::ref_count_ptr<SoundDivision> CreateSoundDivision(int index);
 	gstd::ref_count_ptr<SoundDivision> GetSoundDivision(int index);
 	gstd::ref_count_ptr<SoundInfo> GetSoundInfo(std::wstring path);
-	void SetInfoPanel(gstd::ref_count_ptr<SoundInfoPanel> panel) { panelInfo_ = panel; }
 	bool AddSoundInfoFromFile(std::wstring path);
 	std::vector<gstd::ref_count_ptr<SoundInfo>> GetSoundInfoList();
 	void SetFadeDeleteAll();
@@ -37,7 +34,6 @@ private:
 	std::map<std::wstring, std::list<gstd::ref_count_ptr<SoundPlayer>>> mapPlayer_;
 	std::map<int, gstd::ref_count_ptr<SoundDivision>> mapDivision_;
 	std::map<std::wstring, gstd::ref_count_ptr<SoundInfo>> mapInfo_;
-	gstd::ref_count_ptr<SoundInfoPanel> panelInfo_;
 };
 
 class SoundDivision {
@@ -129,31 +125,6 @@ private:
 	double timeLoopEnd_;
 };
 
-class SoundInfoPanel : public gstd::WindowLogger::Panel {
-public:
-	SoundInfoPanel();
-	void SetUpdateInterval(int time) { timeUpdateInterval_ = time; }
-	virtual void LocateParts();
-	virtual void Update(DirectSoundManager* soundManager);
-
-protected:
-	struct Info {
-		void* address;
-		std::wstring path;
-		int countRef;
-	};
-	enum {
-		ROW_ADDRESS,
-		ROW_FILENAME,
-		ROW_FULLPATH,
-		ROW_COUNT_REFFRENCE,
-	};
-	gstd::WListView wndListView_;
-	int timeLastUpdate_;
-	int timeUpdateInterval_;
-
-	virtual bool _AddedLogger(HWND hTab);
-};
 
  } // namespace directx
 #endif

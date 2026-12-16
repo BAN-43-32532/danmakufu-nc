@@ -109,12 +109,6 @@ LRESULT MainWindow::_WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM
 			DestroyWindow(hWnd_);
 			break;
 
-		case ID_MENUITEM_MAIN_LOGWINDOW: {
-			bool bVisible = !ELogger::GetInstance()->IsWindowVisible();
-			ELogger::GetInstance()->SetWindowVisible(bVisible);
-			break;
-		}
-
 		case ID_MENUITEM_MAIN_DEBUGWINDOW: {
 			bool bVisible = !wndDebug_->IsWindowVisible();
 			wndDebug_->SetWindowVisible(bVisible);
@@ -127,14 +121,6 @@ LRESULT MainWindow::_WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM
 			panelScene_->LocateParts();
 			break;
 		}
-		}
-		break;
-	}
-
-	case WM_SYSCOMMAND: {
-		int nId = wParam & 0xffff;
-		if (nId == WindowLogger::MENU_ID_OPEN) {
-			ELogger::GetInstance()->ShowLogWindow();
 		}
 		break;
 	}
@@ -152,8 +138,6 @@ LRESULT MainWindow::_WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM
 		// int pos = LOWORD(lParam);         // サブメニュー項目の位置
 		HMENU hMenuMain = GetMenu(hWnd_);
 
-		DWORD valueLog = ELogger::GetInstance()->IsWindowVisible() ? MFS_CHECKED : MFS_UNCHECKED;
-		CheckMenuItem(hMenuMain, ID_MENUITEM_MAIN_LOGWINDOW, valueLog | MF_BYCOMMAND);
 
 		DWORD valueDebug = wndDebug_->IsWindowVisible() ? MFS_CHECKED : MFS_UNCHECKED;
 		CheckMenuItem(hMenuMain, ID_MENUITEM_MAIN_DEBUGWINDOW, valueDebug | MF_BYCOMMAND);

@@ -252,7 +252,9 @@ public:
 		data->real_value = v;
 	}
 
-	value(type_data* t, wchar_t v)
+	value(type_data* t, wchar_t v) : value(t, static_cast<char32_t>(v)) {}
+
+	value(type_data* t, char32_t v)
 	{
 		data = new body();
 		data->ref_count = 1;
@@ -315,7 +317,7 @@ public:
 	void concatenate(value const& x);
 
 	long double as_real() const;
-	wchar_t as_char() const;
+	char32_t as_char() const;
 	bool as_boolean() const;
 	std::wstring as_string() const;
 	unsigned length_as_array() const;
@@ -355,7 +357,7 @@ private:
 
 		union {
 			long double real_value;
-			wchar_t char_value;
+			char32_t char_value;
 			bool boolean_value;
 		};
 	};

@@ -1,5 +1,9 @@
 #include "GstdUtility.hpp"
 #include "Logger.hpp"
+#include <expected>
+#include <span>
+import dnh.engine.core.types;
+import dnh.engine.unicode;
 using namespace gstd;
 
 //================================================================
@@ -20,6 +24,17 @@ int Encoding::Detect(const void* data, int dataSize)
 {
 	return UNKNOWN;
 }
+std::vector<char> Encoding::ScriptBuffer(std::vector<char> const& bytes)
+{
+	auto decoded = engine::text::decode_text(std::as_bytes(std::span(bytes)));
+	if (!decoded) throw wexception(L"Invalid text encoding");
+	auto const& text = decoded->text;
+	std::vector<char> out(2 + text.size() * sizeof(wchar_t));
+	memcpy(out.data(), BOM_UTF16LE, 2);
+	memcpy(out.data() + 2, text.data(), text.size() * sizeof(wchar_t));
+	return out;
+}
+
 bool Encoding::IsUtf16Le(const void* data, int dataSize)
 {
 	if (dataSize < 2)
@@ -72,14 +87,14 @@ std::string StringUtility::ConvertWideToMulti(std::wstring const& wstr, int code
 
 std::wstring StringUtility::ConvertMultiToWide(std::string const& str, int codeMulti)
 {
-	if (str == "")
-		return L"";
+	if (str.empty())
+		return {};
 
 	//UNICODE変換後のサイズを調べます
 	//MultiByteToWideCharの第6引数に0を渡すと変換後のサイズが返ります
 	int sizeWide = ::MultiByteToWideChar(codeMulti, 0, str.c_str(), -1, NULL, 0);
 	if (sizeWide == 0)
-		return L""; //失敗(とりあえず空文字とします)
+		return {}; //失敗(とりあえず空文字とします)
 
 	//最後の\0が含まれるため
 	sizeWide = sizeWide - 1;
@@ -202,7 +217,8 @@ int StringUtility::CountCharacter(std::vector<char>& str, char c)
 	char* ebuf = &str[str.size() - 1];
 	while (pbuf <= ebuf) {
 		if (encoding == Encoding::UTF16LE) {
-			wchar_t ch = (wchar_t&)*pbuf;
+			wchar_t ch{};
+			memcpy(&ch, pbuf, sizeof(ch));
 			if (ch == (wchar_t)c)
 				count++;
 			pbuf += 2;
@@ -560,16 +576,12 @@ void ByteOrder::Reverse(LPVOID buf, DWORD size)
 Scanner::Scanner(char* str, int size)
 {
 	std::vector<char> buf;
-	buf.resize(size);
-	memcpy(&buf[0], str, size);
-	buf.push_back('\0');
+	if (size > 0) buf.assign(str, str + size);
 	init_buffer(buf);
 }
 Scanner::Scanner(std::string str)
 {
-	std::vector<char> buf;
-	buf.resize(str.size() + 1);
-	memcpy(&buf[0], str.c_str(), str.size() + 1);
+	std::vector<char> buf(str.begin(), str.end());
 	init_buffer(buf);
 }
 Scanner::Scanner(std::wstring wstr)
@@ -588,21 +600,10 @@ Scanner::Scanner(std::vector<char>& buf)
 void Scanner::init_buffer(std::vector<char>& buf)
 {
 	bPermitSignNumber_ = true;
-	buffer_ = buf;
-	pointer_ = 0;
-	textStartPointer_ = 0;
-
-	typeEncoding_ = Encoding::SHIFT_JIS;
-	if (Encoding::IsUtf16Le(&buf[0], buf.size())) {
-		typeEncoding_ = Encoding::UTF16LE;
-		textStartPointer_ = Encoding::GetBomSize(&buf[0], buf.size());
-	}
-
-	buffer_.push_back(0);
-	if (typeEncoding_ == Encoding::UTF16LE) {
-		buffer_.push_back(0);
-	}
-
+	buffer_ = Encoding::ScriptBuffer(buf);
+	typeEncoding_ = Encoding::UTF16LE;
+	textStartPointer_ = 2;
+	buffer_.resize(buffer_.size() + 2);
 	SetPointerBegin();
 }
 Scanner::~Scanner()
@@ -856,13 +857,7 @@ Token& Scanner::Next()
 	}
 
 	default: {
-		if (IsDBCSLeadByteEx(Encoding::CP_SHIFT_JIS, ch)) {
-			//Shift-JIS先行バイト
-			//たぶん識別子
-			while (iswalpha(ch) || iswdigit(ch) || ch == L'_' || IsDBCSLeadByteEx(Encoding::CP_SHIFT_JIS, ch))
-				ch = _NextChar(); //たぶん識別子な間ポインタを進める
-			type = Token::TK_ID;
-		} else if (iswdigit(ch)) {
+		if (iswdigit(ch)) {
 			//整数か実数
 			while (iswdigit(ch))
 				ch = _NextChar(); //数字だけの間ポインタを進める
@@ -883,9 +878,9 @@ Token& Scanner::Next()
 				type = Token::TK_REAL;
 			}
 
-		} else if (iswalpha(ch) || ch == L'_') {
+		} else if (iswalpha(ch) || ch == L'_' || ch >= 0x80) {
 			//たぶん識別子
-			while (iswalpha(ch) || iswdigit(ch) || ch == L'_')
+			while (iswalpha(ch) || iswdigit(ch) || ch == L'_' || ch >= 0x80)
 				ch = _NextChar(); //たぶん識別子な間ポインタを進める
 			type = Token::TK_ID;
 		} else {

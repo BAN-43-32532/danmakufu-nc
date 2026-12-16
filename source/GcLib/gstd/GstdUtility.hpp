@@ -51,6 +51,7 @@ public:
 
 public:
 	static int Detect(const void* data, int dataSize);
+	static std::vector<char> ScriptBuffer(std::vector<char> const& bytes);
 	static bool IsUtf16Le(const void* data, int dataSize);
 	static int GetBomSize(const void* data, int dataSize);
 

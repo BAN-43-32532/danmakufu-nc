@@ -788,11 +788,9 @@ protected:
 /**********************************************************
 //DxMeshManager
 **********************************************************/
-class DxMeshInfoPanel;
 class DxMeshManager : public gstd::FileManager::LoadThreadListener {
 	friend DxMeshData;
 	friend DxMesh;
-	friend DxMeshInfoPanel;
 
 public:
 	DxMeshManager();
@@ -809,13 +807,11 @@ public:
 	gstd::ref_count_ptr<DxMesh> CreateFromFileInLoadThread(std::wstring path, int type);
 	virtual void CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::LoadThreadEvent> event);
 
-	void SetInfoPanel(gstd::ref_count_ptr<DxMeshInfoPanel> panel) { panelInfo_ = panel; }
 
 protected:
 	gstd::CriticalSection lock_;
 	std::map<std::wstring, gstd::ref_count_ptr<DxMesh>> mapMesh_;
 	std::map<std::wstring, gstd::ref_count_ptr<DxMeshData>> mapMeshData_;
-	gstd::ref_count_ptr<DxMeshInfoPanel> panelInfo_;
 
 	void _AddMeshData(std::wstring name, gstd::ref_count_ptr<DxMeshData> data);
 	gstd::ref_count_ptr<DxMeshData> _GetMeshData(std::wstring name);
@@ -825,25 +821,6 @@ private:
 	static DxMeshManager* thisBase_;
 };
 
-class DxMeshInfoPanel : public gstd::WindowLogger::Panel, public gstd::Thread {
-public:
-	DxMeshInfoPanel();
-	~DxMeshInfoPanel();
-	virtual void LocateParts();
-	virtual void Update(DxMeshManager* manager);
-
-protected:
-	enum {
-		ROW_ADDRESS,
-		ROW_NAME,
-		ROW_FULLNAME,
-		ROW_COUNT_REFFRENCE,
-	};
-	int timeUpdateInterval_;
-	gstd::WListView wndListView_;
-	virtual bool _AddedLogger(HWND hTab);
-	void _Run();
-};
 
 } // namespace directx
 

@@ -1,4 +1,6 @@
 #include "DxText.hpp"
+#include <string_view>
+import dnh.engine.unicode;
 #include <vector>
 #include "DirectGraphics.hpp"
 #include "DxUtility.hpp"
@@ -65,7 +67,7 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont) {
     {0, 0},
     {0, 1}
   };
-  auto size = GetGlyphOutlineW(hDC, code, GGO_METRICS, &gm, 0, nullptr, &mat);
+  auto size = code > 0xffff ? GDI_ERROR : GetGlyphOutlineW(hDC, code, GGO_METRICS, &gm, 0, nullptr, &mat);
   if (size == GDI_ERROR) size = GetGlyphOutlineW(hDC, 0, GGO_METRICS | GGO_GLYPH_INDEX, &gm, 0, nullptr, &mat);
   SelectObject(hDC, oldFont);
   ReleaseDC(nullptr, hDC);
@@ -83,7 +85,9 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont) {
   style.outline_color = style.shadow_color = woo::m::Color::from_argb_u32(colorBorder);
   if (typeBorder == DxFont::BORDER_FULL) style.outline_width_px = widthBorder;
   if (typeBorder == DxFont::BORDER_SHADOW) style.shadow_offset_x = style.shadow_offset_y = widthBorder;
-  auto result = session.atlas.layout(utf8(std::wstring(1, wchar_t(code))), style);
+  std::wstring glyph;
+  engine::text::append_point(glyph, static_cast<char32_t>(code));
+  auto result = session.atlas.layout(utf8(glyph), style);
   if (!result) throw gstd::wexception(StringUtility::Format(L"DirectWrite glyph layout failed U+%04X", code).c_str());
   quads = std::move(*result);
   textures_.clear();
@@ -98,7 +102,7 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont) {
     }
   }
 
-  width_  = gm.gmCellIncX + widthBorder * 2;
+  width_  = (code > 0xffff ? static_cast<int>(std::ceil(quads.width)) : gm.gmCellIncX) + widthBorder * 2;
   height_ = tm.tmHeight + widthBorder * 2;
 
   return true;
@@ -790,8 +794,7 @@ bool DxTextRenderer::Initialize()
 SIZE DxTextRenderer::_GetTextSize(HDC hDC, wchar_t* pText)
 {
 	//文字コード
-	int charCount = 1;
-	int code = 0;
+	int charCount = IS_SURROGATE_PAIR(pText[0], pText[1]) ? 2 : 1;
 
 	//文字サイズ計算
 	SIZE size;
@@ -817,8 +820,9 @@ ref_count_ptr<DxTextLine> DxTextRenderer::_GetTextInfoSub(std::wstring text, DxT
 			break;
 
 		//文字コード
-		int charCount = 1;
-		int code = *pText;
+		std::wstring_view remaining(pText, static_cast<size_t>(eText - pText));
+		int code = static_cast<int>(engine::text::take_point(remaining));
+		int charCount = code > 0xffff && code <= 0x10ffff ? 2 : 1;
 
 		//禁則処理
 		SIZE sizeNext;
@@ -835,7 +839,7 @@ ref_count_ptr<DxTextLine> DxTextRenderer::_GetTextInfoSub(std::wstring text, DxT
 		SIZE size = _GetTextSize(hDC, pText);
 		int lw = size.cx + widthBorder + sidePitch;
 		int lh = size.cy;
-		if (textLine->width_ + lw + sizeNext.cx >= widthMax) {
+		if (!textLine->code_.empty() && textLine->width_ + lw + sizeNext.cx >= widthMax) {
 			//改行
 			totalWidth = max(totalWidth, textLine->width_);
 			totalHeight += textLine->height_ + linePitch;
@@ -1428,16 +1432,15 @@ void DxTextStepper::_Next()
 	if (source_[posNext_] == DxTextScanner::TAG_START[0]) {
 		text_ += source_[posNext_];
 		posNext_++;
-		while (true) {
-			bool bBreak = (source_[posNext_] == DxTextScanner::TAG_END[0]);
-			text_ += source_[posNext_];
-			posNext_++;
-			if (bBreak)
-				break;
+		while (HasNext()) {
+			auto unit = source_[posNext_++];
+			text_ += unit;
+			if (unit == DxTextScanner::TAG_END[0]) break;
 		}
 	} else {
-		text_ += source_[posNext_];
-		posNext_++;
+		auto remaining = std::wstring_view(source_).substr(posNext_);
+		engine::text::append_point(text_, engine::text::take_point(remaining));
+		posNext_ = static_cast<int>(source_.size() - remaining.size());
 	}
 }
 void DxTextStepper::Next()

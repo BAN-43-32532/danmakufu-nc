@@ -19,7 +19,7 @@ ref_count_ptr<ScriptInformation> ScriptInformation::CreateScriptInformation(std:
 	std::string source = "";
 	int size = reader->GetFileSize();
 	source.resize(size);
-	reader->Read(&source[0], size);
+	if (size) reader->Read(source.data(), size);
 
 	ref_count_ptr<ScriptInformation> res = CreateScriptInformation(pathScript, L"", source, bNeedHeader);
 	return res;
@@ -28,9 +28,8 @@ ref_count_ptr<ScriptInformation> ScriptInformation::CreateScriptInformation(std:
 {
 	ref_count_ptr<ScriptInformation> res = NULL;
 
-	Scanner scanner(source);
-	int encoding = scanner.GetEncoding();
 	try {
+		Scanner scanner(source);
 		bool bScript = false;
 		int type = TYPE_SINGLE;
 		if (!bNeedHeader) {
@@ -54,14 +53,7 @@ ref_count_ptr<ScriptInformation> ScriptInformation::CreateScriptInformation(std:
 			} else if (tok.GetType() == Token::TK_SHARP) {
 				tok = scanner.Next();
 				std::wstring element = tok.GetElement();
-				bool bShiftJisDanmakufu = false;
-				if (encoding == Encoding::SHIFT_JIS) {
-					int start = tok.GetStartPointer();
-					int end = tok.GetEndPointer();
-					bShiftJisDanmakufu = scanner.CompareMemory(start, end, "東方弾幕風");
-				}
-
-				if (element == L"東方弾幕風" || element == L"TouhouDanmakufu" || bShiftJisDanmakufu) {
+				if (element == L"東方弾幕風" || element == L"TouhouDanmakufu") {
 					bScript = true;
 					if (scanner.Next().GetType() != Token::TK_OPENB)
 						continue;
@@ -196,7 +188,7 @@ std::vector<ref_count_ptr<ScriptInformation>> ScriptInformation::CreatePlayerScr
 		std::string source = "";
 		int size = reader->GetFileSize();
 		source.resize(size);
-		reader->Read(&source[0], size);
+		if (size) reader->Read(source.data(), size);
 
 		ref_count_ptr<ScriptInformation> info = ScriptInformation::CreateScriptInformation(path, L"", source);
 		if (info != NULL && info->GetType() == ScriptInformation::TYPE_PLAYER) {

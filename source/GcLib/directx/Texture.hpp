@@ -9,7 +9,6 @@ namespace directx {
 class TextureData;
 class Texture;
 class TextureManager;
-class TextureInfoPanel;
 
 /**********************************************************
 //Texture
@@ -17,7 +16,6 @@ class TextureInfoPanel;
 class TextureData {
 	friend Texture;
 	friend TextureManager;
-	friend TextureInfoPanel;
 
 public:
 	enum {
@@ -46,7 +44,6 @@ protected:
 class Texture : public gstd::FileManager::LoadObject {
 	friend TextureData;
 	friend TextureManager;
-	friend TextureInfoPanel;
 
 public:
 	Texture();
@@ -77,7 +74,6 @@ protected:
 class TextureManager : public DirectGraphicsListener, public gstd::FileManager::LoadThreadListener {
 	friend Texture;
 	friend TextureData;
-	friend TextureInfoPanel;
 	static TextureManager* thisBase_;
 
 public:
@@ -107,43 +103,17 @@ public:
 	gstd::ref_count_ptr<Texture> CreateFromFileInLoadThread(std::wstring path, bool bLoadImageInfo = false);
 	virtual void CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::LoadThreadEvent> event);
 
-	void SetInfoPanel(gstd::ref_count_ptr<TextureInfoPanel> panel) { panelInfo_ = panel; }
 
 protected:
 	gstd::CriticalSection lock_;
 	std::map<std::wstring, gstd::ref_count_ptr<Texture>> mapTexture_;
 	std::map<std::wstring, gstd::ref_count_ptr<TextureData>> mapTextureData_;
-	gstd::ref_count_ptr<TextureInfoPanel> panelInfo_;
 
 	void _ReleaseTextureData(std::wstring name);
 	bool _CreateFromFile(std::wstring path);
 	bool _CreateRenderTarget(std::wstring name);
 };
 
-/**********************************************************
-	//TextureInfoPanel
-	**********************************************************/
-class TextureInfoPanel : public gstd::WindowLogger::Panel, public gstd::Thread {
-public:
-	TextureInfoPanel();
-	~TextureInfoPanel();
-	virtual void LocateParts();
-	virtual void Update(TextureManager* manager);
-
-protected:
-	enum {
-		ROW_ADDRESS,
-		ROW_NAME,
-		ROW_FULLNAME,
-		ROW_COUNT_REFFRENCE,
-		ROW_WIDTH_IMAGE,
-		ROW_HEIGHT_IMAGE,
-	};
-	int timeUpdateInterval_;
-	gstd::WListView wndListView_;
-	virtual bool _AddedLogger(HWND hTab);
-	void _Run();
-};
 
 } // namespace directx
 

@@ -17,6 +17,7 @@ import dnh.engine.core.types;
 import dnh.engine.image;
 import dnh.engine.audio;
 import dnh.engine.shader;
+import dnh.engine.unicode;
 
 namespace fs = std::filesystem;
 
@@ -102,15 +103,60 @@ struct Audit {
     std::cerr << name << " " << reason << '\n';
   }
 
+  bool text_only{};
+
   void inspect(fs::path const& name, gstd::FileReader& file, bool archived) {
     ++counts[archived ? "entries" : "loose"];
     if (!file.Open() || file.GetFileSize() < 0) return fail(name, "open");
     std::vector<std::byte> bytes(file.GetFileSize());
     if (!bytes.empty() && file.Read(bytes.data(), DWORD(bytes.size())) != bytes.size()) return fail(name, "short read");
-    if (bytes.empty()) return;
+
     auto ext = name.extension().wstring();
     std::ranges::transform(ext, ext.begin(), [](wchar_t c) { return wchar_t(towlower(c)); });
     std::string_view text(reinterpret_cast<char const*>(bytes.data()), bytes.size());
+    std::string      normalized;
+    if (
+      ext == L".txt"
+      || ext == L".dnh"
+      || ext == L".def"
+      || ext == L".fx"
+      || ext == L".hlsl"
+      || ext == L".ini"
+      || ext == L".csv"
+      || ext == L".mqo"
+      || ext == L".fxh"
+    ) {
+      auto decoded = engine::text::decode_text(bytes);
+      if (!decoded) return fail(name, "text decode");
+      auto encoded = engine::text::to_utf8(decoded->text);
+      if (!encoded) return fail(name, "text encode");
+      normalized = std::move(*encoded);
+      text       = normalized;
+      using enum engine::text::Encoding;
+      auto const encoding = decoded->encoding;
+      auto const label    = encoding == cp932        ? "cp932"
+                          : encoding == utf16_le     ? "utf16le"
+                          : encoding == utf16_le_bom ? "utf16le-bom"
+                          : encoding == utf16_be_bom ? "utf16be-bom"
+                          : encoding == utf8_bom     ? "utf8-bom"
+                                                     : "utf8";
+      ++counts[label];
+      if (text_only) {
+        // Length-prefixed source and output allow an independent codec to check archive members too.
+        translated
+          << label
+          << ' '
+          << bytes.size()
+          << ' '
+          << text.size()
+          << ' '
+          << *engine::text::to_utf8(name.generic_wstring())
+          << '\n';
+        translated.write(reinterpret_cast<char const*>(bytes.data()), bytes.size());
+        translated.write(text.data(), text.size());
+      }
+    }
+    if (text_only || bytes.empty()) return;
     if (
       ext == L".png"
       || ext == L".bmp"
@@ -280,9 +326,11 @@ int main(int argc, char** argv) {
   gstd::FileManager files;
   if (!files.Initialize()) return 2;
   Audit audit;
-  audit.translated.open(argv[1]);
+  audit.text_only = std::string_view(argv[2]) == "--text";
+  audit.translated.open(argv[1], std::ios::binary);
   if (!audit.translated) return 2;
-  int first = 2;
+  int first = audit.text_only ? 3 : 2;
+  if (first >= argc) return 2;
   if (std::string_view(argv[first]) == "--shot-traces") {
     if (argc < 5) return 2;
     audit.traces = argv[3];

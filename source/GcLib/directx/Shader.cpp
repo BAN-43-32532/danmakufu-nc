@@ -1,6 +1,10 @@
 #include "Shader.hpp"
 #include "HLSL.hpp"
 
+#include <expected>
+#include <span>
+import dnh.engine.unicode;
+import dnh.engine.core.types;
 using namespace gstd;
 using namespace directx;
 
@@ -111,13 +115,17 @@ bool ShaderManager::_CreateFromFile(std::wstring path) {
   buf.SetSize(size);
   reader->Read(buf.GetPointer(), size);
 
-  std::string source;
-  source.resize(size);
-  memcpy(&source[0], buf.GetPointer(), size);
+  auto decoded = engine::text::decode_text({reinterpret_cast<std::byte const*>(buf.GetPointer()), static_cast<size_t>(size)});
+  if (!decoded) {
+    Logger::WriteTop(L"Invalid shader encoding: " + path);
+    return false;
+  }
+  auto source = engine::text::to_utf8(decoded->text);
+  if (!source) return false;
 
   gstd::ref_count_ptr<ShaderData> data(new ShaderData());
 
-  auto program = engine::shader::compile(source);
+  auto program = engine::shader::compile(*source);
   if (program) data->effect_->program = std::move(*program);
   bool res = bool(program);
   if (!res) {

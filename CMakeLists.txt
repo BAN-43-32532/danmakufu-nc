@@ -60,13 +60,21 @@ target_compile_definitions(SDL3-static PRIVATE SDL_LEAN_AND_MEAN SDL_DISABLE_STB
 # Discard unused C library internals across archive members, leaving engine modules at -O3.
 set_property(TARGET SDL3-static zlib ogg vorbis dr_mp3 PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 
+add_library(spdlog STATIC third_party/spdlog/src/spdlog.cpp third_party/spdlog/src/async.cpp)
+target_include_directories(spdlog SYSTEM PUBLIC third_party/spdlog/include)
+target_compile_definitions(spdlog PUBLIC SPDLOG_COMPILED_LIB SPDLOG_USE_STD_FORMAT SPDLOG_DISABLE_DEFAULT_LOGGER)
+# spdlog's exception diagnostic pulls in the full format parser for unused source locations.
+target_compile_definitions(spdlog PRIVATE SPDLOG_NO_EXCEPTIONS)
+set_property(SOURCE engine/core/log.cpp APPEND PROPERTY COMPILE_DEFINITIONS SPDLOG_NO_EXCEPTIONS)
+set_property(TARGET spdlog PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+
 add_library(dnh_engine STATIC)
 target_sources(dnh_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
-        engine/core/type.cppm engine/audio/audio.cppm engine/core/context.cppm
+        engine/core/type.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
         engine/platform/platform.cppm engine/math/math.cppm engine/image/image.cppm engine/graphics/graphics.cppm
         engine/text/text.cppm engine/shader/shader.cppm
-    PRIVATE engine/audio/decoder.cpp engine/audio/system.cpp
+    PRIVATE engine/core/log.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
         engine/shader/spirv.cpp engine/shader/validate.cpp)
@@ -74,22 +82,20 @@ set_source_files_properties(engine/image/image.cpp engine/graphics/probe.cpp eng
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/graphics/probe.cpp engine/graphics/vulkan.cpp
     PROPERTIES COMPILE_OPTIONS "-isystem${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/src/video/khronos")
-# Shader translation runs at load time. Keep the executor small without changing frame code.
-set_property(SOURCE engine/shader/spirv.cpp engine/shader/validate.cpp APPEND PROPERTY
-    COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
-target_link_libraries(dnh_engine PRIVATE zlib d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi SDL3::SDL3-static
+target_link_libraries(dnh_engine PRIVATE spdlog zlib d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi SDL3::SDL3-static
     # Resolve GCC TLS and unwind helpers before the implicit dynamic pthread import.
     -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnh_apply_engine_checks(dnh_engine)
 
 enable_testing()
-foreach(name IN ITEMS audio platform graphics shader vulkan)
+foreach(name IN ITEMS audio platform graphics shader vulkan log unicode)
     set(target dnh_${name}_test)
     add_executable(${target} tests/${name}.cpp)
     target_link_libraries(${target} PRIVATE dnh_engine)
     target_link_options(${target} PRIVATE -static-libgcc -static-libstdc++)
+    set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
     dnh_apply_engine_checks(${target})
     add_test(NAME ${name} COMMAND ${target})
 endforeach()
@@ -112,7 +118,7 @@ set(base_sources
 add_library(woo_base STATIC ${base_sources})
 target_compile_definitions(woo_base PUBLIC WIN32 _WINDOWS UNICODE _UNICODE)
 target_link_libraries(woo_base PUBLIC zlib dnh_engine SDL3::SDL3-static
-    winmm comctl32 pdh gdi32 shlwapi psapi)
+    winmm comctl32 gdi32 shlwapi psapi)
 
 add_executable(dnh_asset_audit EXCLUDE_FROM_ALL tests/assets.cpp)
 target_link_libraries(dnh_asset_audit PRIVATE woo_base)
@@ -123,7 +129,8 @@ list(TRANSFORM base_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 list(REMOVE_ITEM woo_sources ${base_sources})
 add_library(woo_common STATIC ${woo_sources})
 target_link_libraries(woo_common PUBLIC woo_base)
-set_property(TARGET woo_common PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+# Keep expected<T, E> instantiations in one GCC LTO domain across module importers.
+set_property(TARGET woo_base woo_common dnh_engine dnh_asset_audit PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 
 file(GLOB executor_sources CONFIGURE_DEPENDS ${executor}/*.cpp)
 file(GLOB config_sources CONFIGURE_DEPENDS ${config}/*.cpp)
@@ -140,6 +147,14 @@ string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${en
 file(CONFIGURE OUTPUT woo.specs CONTENT "@end_files@\n\n" @ONLY)
 target_link_libraries(dnh_config PRIVATE woo_base)
 target_link_libraries(dnh_woo2 PRIVATE woo_common)
+add_test(NAME script_unicode COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR}/tests/unicode.ps1"
+    -Exe "$<TARGET_FILE:dnh_woo2>")
+
+# Importers of instrumented GCC module templates must use the same sanitizer settings.
+foreach(target IN ITEMS woo_base woo_common dnh_asset_audit)
+    target_compile_options(${target} PRIVATE
+        "$<$<BOOL:${DNH_ENABLE_UBSAN}>:-fsanitize=undefined;-fsanitize-undefined-trap-on-error;-fstack-protector-strong>")
+endforeach()
 
 foreach(app IN ITEMS dnh_woo2 dnh_config)
     target_include_directories(${app} PRIVATE ${executor})

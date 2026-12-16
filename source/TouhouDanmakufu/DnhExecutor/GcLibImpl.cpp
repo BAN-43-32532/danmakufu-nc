@@ -14,7 +14,6 @@ EApplication::~EApplication()
 }
 bool EApplication::_Initialize()
 {
-	ELogger* logger = ELogger::GetInstance();
 	Logger::WriteTop(L"アプリケーション初期化");
 
 	EFileManager* fileManager = EFileManager::CreateInstance();
@@ -37,7 +36,6 @@ bool EApplication::_Initialize()
   }
   HWND hWndMain = main_window;
   if (hWndMain) {
-		WindowLogger::InsertOpenCommandInSystemMenu(hWndMain);
 		auto icon = LoadIcon(GetApplicationHandle(), MAKEINTRESOURCE(IDI_ICON));
 		SendMessage(hWndMain, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
 		SendMessage(hWndMain, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
@@ -64,37 +62,6 @@ bool EApplication::_Initialize()
 
 	ETaskManager* taskManager = ETaskManager::CreateInstance();
 	taskManager->Initialize();
-
-	gstd::ref_count_ptr<gstd::TaskInfoPanel> panelTask = new gstd::TaskInfoPanel();
-	bool bAddTaskPanel = logger->AddPanel(panelTask, L"Task");
-	if (bAddTaskPanel)
-		taskManager->SetInfoPanel(panelTask);
-
-	gstd::ref_count_ptr<directx::TextureInfoPanel> panelTexture = new directx::TextureInfoPanel();
-	bool bTexturePanel = logger->AddPanel(panelTexture, L"Texture");
-	if (bTexturePanel)
-		textureManager->SetInfoPanel(panelTexture);
-
-	gstd::ref_count_ptr<directx::DxMeshInfoPanel> panelMesh = new directx::DxMeshInfoPanel();
-	bool bMeshPanel = logger->AddPanel(panelMesh, L"Mesh");
-	if (bMeshPanel)
-		meshManager->SetInfoPanel(panelMesh);
-
-	gstd::ref_count_ptr<directx::SoundInfoPanel> panelSound = new directx::SoundInfoPanel();
-	bool bSoundPanel = logger->AddPanel(panelSound, L"Sound");
-	if (bSoundPanel)
-		soundManager->SetInfoPanel(panelSound);
-
-	gstd::ref_count_ptr<gstd::ScriptCommonDataInfoPanel> panelCommonData = logger->GetScriptCommonDataInfoPanel();
-	logger->AddPanel(panelCommonData, L"Common Data");
-
-	gstd::ref_count_ptr<ScriptInfoPanel> panelScript = new ScriptInfoPanel();
-	logger->AddPanel(panelScript, L"Script");
-
-	if (!headless && config->IsLogWindow()) {
-		logger->LoadState();
-		logger->SetWindowVisible(true);
-	}
 
 	SystemController* systemController = SystemController::CreateInstance();
 	systemController->Reset();
@@ -158,7 +125,6 @@ static auto dump_projected_layers(GraphicsSession& session, std::wstring const& 
 }
 
 bool EApplication::_Loop() {
-  ELogger*         logger        = ELogger::GetInstance();
   ETaskManager*    taskManager   = ETaskManager::GetInstance();
   EFpsController*  fpsController = EFpsController::GetInstance();
   EDirectGraphics* graphics      = EDirectGraphics::GetInstance();
@@ -287,27 +253,6 @@ bool EApplication::_Loop() {
     return false;
   }
 
-  // ログ関連
-  SYSTEMTIME time;
-  GetLocalTime(&time);
-	std::wstring fps = StringUtility::Format(L"Work：%.2ffps、Draw：%.2ffps",
-		fpsController->GetCurrentWorkFps(),
-		fpsController->GetCurrentRenderFps());
-	logger->SetInfo(0, L"fps", fps);
-
-	int widthConfig = graphics->GetConfigData().GetScreenWidth();
-	int heightConfig = graphics->GetConfigData().GetScreenHeight();
-	int widthScreen = widthConfig * graphics->GetScreenWidthRatio();
-	int heightScreen = heightConfig * graphics->GetScreenHeightRatio();
-
-	std::wstring screen = StringUtility::Format(L"width：%d/%d、height：%d/%d",
-		widthScreen, widthConfig,
-		heightScreen, heightConfig);
-	logger->SetInfo(1, L"screen", screen);
-
-	logger->SetInfo(2, L"font cache",
-		StringUtility::Format(L"%d", EDxTextRenderer::GetInstance()->GetCacheCount()));
-
 	//高速動作
 	int fastModeKey = fpsController->GetFastModeKey();
 	if (input->GetKeyState(fastModeKey) == KEY_HOLD) {
@@ -335,8 +280,6 @@ bool EApplication::_Finalize()
 	EFpsController::DeleteInstance();
 	EFileManager::DeleteInstance();
 
-	ELogger* logger = ELogger::GetInstance();
-	if (!headless) logger->SaveState();
 
 	Logger::WriteTop(L"アプリケーション終了処理完了");
 	return true;

@@ -77,22 +77,11 @@ std::wstring EPathProperty::ExtendRelativeToFull(std::wstring dir, std::wstring 
 ELogger::ELogger()
 {
 }
-void ELogger::Initialize(bool bFile, bool bWindow)
+void ELogger::Initialize(bool bFile, bool)
 {
-	gstd::ref_count_ptr<gstd::FileLogger> fileLogger = new gstd::FileLogger();
-	fileLogger->Initialize(bFile);
-	fileLogger->Clear();
-
-	this->AddLogger(fileLogger);
-
+	FileLogger::Initialize(bFile);
+	Clear();
 	Logger::SetTop(this);
-	WindowLogger::Initialize(bWindow);
-
-	panelCommonData_ = new gstd::ScriptCommonDataInfoPanel();
-}
-void ELogger::UpdateCommonDataInfoPanel(gstd::ref_count_ptr<ScriptCommonDataManager> commonDataManager)
-{
-	panelCommonData_->Update(commonDataManager);
 }
 
 /**********************************************************

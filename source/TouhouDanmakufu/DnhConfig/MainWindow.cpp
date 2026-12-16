@@ -103,16 +103,6 @@ LRESULT MainWindow::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lP
 			break;
 		}
 
-		case WM_SYSCOMMAND:
-		{
-			int nId = wParam & 0xffff;
-			if (nId == WindowLogger::MENU_ID_OPEN)
-			{
-				ConfigLogger::GetInstance()->ShowLogWindow();
-			}
-			break;
-		}
-
 		case WM_NOTIFY:
 		{
 			switch (((NMHDR *)lParam)->code)

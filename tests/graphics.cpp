@@ -447,7 +447,10 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   style.shadow_offset_x            = 2;
   style.shadow_offset_y            = 2;
   constexpr std::string_view label = "Score 12345 \xe5\xbc\xbe\xe5\xb9\x95";
-  text::GlyphAtlas           small(128);
+  text::GlyphAtlas           unicode;
+  auto                       supplementary = unicode.layout("𠀋🌟", style);
+  check(supplementary && supplementary->instances.size() == 6);
+  text::GlyphAtlas small(128);
   check(small.epoch() == 1);
   auto run = small.layout("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", style);
   check(run && small.epoch() > 1 && run->pages.size() == 186 && run->pages.size() == run->instances.size());

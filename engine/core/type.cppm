@@ -2,10 +2,12 @@ module;
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <expected>
-#include <functional>
+#include <memory>
 #include <span>
 #include <utility>
+#include <vector>
 
 export module dnh.engine.core.types;
 
@@ -31,49 +33,105 @@ template<class value_type>
 using result = std::expected<value_type, error>;
 using status = result<void>;
 
-// Callbacks use absolute byte offsets. A zero read means EOF or failure.
+// Memory views borrow their storage. Owned buffers and file slices move with the decoder.
 class ByteSource {
  public:
-  // One owned range reader. An empty destination requests a seek.
-  using reader = std::move_only_function<std::size_t(std::uint64_t, std::span<std::byte>)>;
+  ByteSource()                                     = default;
+  ByteSource(ByteSource const&)                    = delete;
+  auto operator=(ByteSource const&) -> ByteSource& = delete;
 
-  ByteSource(std::uint64_t length, reader read_at): length_(length), read_at_(std::move(read_at)) {}
+  ByteSource(ByteSource&& other) noexcept { *this = std::move(other); }
 
-  static auto memory(std::span<std::byte const> bytes) -> ByteSource {
-    return {bytes.size(), [bytes](std::uint64_t offset, std::span<std::byte> out) -> std::size_t {
-      if (out.empty()) return 1;
-      auto range = bytes.subspan(offset);
-      auto n     = std::min(out.size(), range.size());
-      std::ranges::copy(range.first(n), out.begin());
-      return n;
-    }};
+  auto operator=(ByteSource&& other) noexcept -> ByteSource& {
+    if (this != &other) {
+      view_   = std::exchange(other.view_, {});
+      bytes_  = std::move(other.bytes_);
+      file_   = std::move(other.file_);
+      start_  = other.start_;
+      length_ = std::exchange(other.length_, 0);
+      cursor_ = std::exchange(other.cursor_, 0);
+      limit_  = other.limit_;
+    }
+    return *this;
   }
 
-  auto seek(std::uint64_t offset) -> bool {
-    if (!read_at_ || offset > length_ || !read_at_(offset, {})) return false;
+  [[nodiscard]] static auto memory(std::span<std::byte const> bytes) noexcept -> ByteSource {
+    ByteSource result;
+    result.view_   = bytes;
+    result.length_ = bytes.size();
+    return result;
+  }
+
+  [[nodiscard]] static auto owned(std::vector<std::byte> bytes) noexcept -> ByteSource {
+    ByteSource result;
+    result.length_ = bytes.size();
+    result.bytes_  = std::move(bytes);
+    return result;
+  }
+
+  struct Slice {
+    std::uint64_t offset{}, length{};
+  };
+
+  [[nodiscard]] static auto file(wchar_t const* path, Slice slice) noexcept -> ByteSource {
+    ByteSource result;
+    result.file_.reset(_wfopen(path, L"rb"));
+    if (!result.file_ || _fseeki64(result.file_.get(), 0, SEEK_END) != 0) return {};
+    auto const end = _ftelli64(result.file_.get());
+    if (
+      end < 0
+      || slice.offset > static_cast<std::uint64_t>(end)
+      || slice.length > static_cast<std::uint64_t>(end) - slice.offset
+    )
+      return {};
+    result.start_  = slice.offset;
+    result.length_ = slice.length;
+    if (!result.seek(0)) return {};
+    return result;
+  }
+
+  auto set_read_limit(std::size_t bytes) noexcept -> void { limit_ = bytes; }
+
+  [[nodiscard]] auto seek(std::uint64_t offset) noexcept -> bool {
+    if (!length_ || offset > length_) return false;
+    if (file_ && _fseeki64(file_.get(), static_cast<std::int64_t>(start_ + offset), SEEK_SET) != 0) return false;
     cursor_ = offset;
     return true;
   }
 
-  auto size() const -> std::uint64_t { return read_at_ ? length_ : 0; }
+  [[nodiscard]] auto size() const noexcept -> std::uint64_t { return length_; }
 
-  auto tell() const -> std::uint64_t { return read_at_ ? cursor_ : 0; }
+  [[nodiscard]] auto tell() const noexcept -> std::uint64_t { return cursor_; }
 
-  auto read(std::span<std::byte> out) -> std::size_t {
-    if (!read_at_) return 0;
-    out = out.first(std::min(out.size(), length_ - cursor_));
+  [[nodiscard]] auto read(std::span<std::byte> out) noexcept -> std::size_t {
+    auto const  count = std::min(out.size(), length_ - cursor_);
     std::size_t done{};
-    while (done < out.size()) {
-      auto n = read_at_(cursor_, out.subspan(done));
-      if (!n || n > out.size() - done) break;
-      cursor_ += n;
+    while (done < count) {
+      auto const chunk = std::min(count - done, limit_);
+      if (!chunk) break;
+      auto const part = out.subspan(done, chunk);
+      auto       n    = chunk;
+      if (file_) n = std::fread(part.data(), 1, part.size(), file_.get());
+      else {
+        auto const bytes = view_.empty() ? std::span<std::byte const>{bytes_.data(), bytes_.size()} : view_;
+        std::ranges::copy(bytes.subspan(cursor_, chunk), part.begin());
+      }
+      if (!n) break;
       done    += n;
+      cursor_ += n;
     }
     return done;
   }
 
  private:
-  std::uint64_t length_{}, cursor_{};
-  reader        read_at_;
+  struct Close {
+    auto operator()(std::FILE* f) const noexcept -> void { std::fclose(f); }
+  };
+
+  std::span<std::byte const>        view_;
+  std::vector<std::byte>            bytes_;
+  std::unique_ptr<std::FILE, Close> file_;
+  std::uint64_t                     start_{}, length_{}, cursor_{};
+  std::size_t                       limit_{SIZE_MAX};
 };
 }  // namespace engine

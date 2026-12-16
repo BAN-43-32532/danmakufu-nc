@@ -83,6 +83,8 @@ function Test-WooBackend([string]$label, [string]$choice, [string]$expected) {
         $stdout -notmatch 'debug_error_count=0 pending_retirements=0 device_removed=0' -or
         $stdout -notmatch 'frames=5 size=640x480' -or $stdout -notmatch 'targets=4 ') { throw $label }
     if ($label -eq 'ini' -and $stderr -notmatch 'falling back to auto') { throw $label }
+    $log = [IO.File]::ReadAllText("$work/dnh_woo2.log", [Text.UTF8Encoding]::new($false, $true))
+    if ($log -notmatch 'created target') { throw "WriteLog missing for $label" }
     # The engine emits bottom-up BGR24. Inner red must give way to outer green.
     $bmp = [IO.File]::ReadAllBytes("$work/$label.bmp")
     $left = 54 + (379 * 640 + 160) * 3

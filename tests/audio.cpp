@@ -101,29 +101,31 @@ auto decode(byte_buffer const& bytes, codec codec) -> void {
 }
 
 auto short_reads(byte_buffer const& bytes) -> void {
-  struct Reader {
-    ByteSource data;
-    int        closed{};
-  } reader{ByteSource::memory(bytes)};
+  auto source = ByteSource::owned(bytes);
+  source.set_read_limit(3);
+  auto d = Decoder::open(std::move(source));
+  check(d && !source.size() && !source.seek(0));
+  std::vector<float> block(7 * d->info().channels);
+  for (unsigned i = 0; i < 100; ++i) check(d->seek(i) && d->read(block) == 7);
 
+  auto const path =
+    std::filesystem::current_path()
+    / ("dnh_audio_slice_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
   {
-    auto       release = [&](Reader* r) { ++r->closed; };
-    ByteSource source{
-      bytes.size(),
-      [r = std::unique_ptr<Reader, decltype(release)>(&reader, release)](
-        std::uint64_t offset, std::span<std::byte> out
-      ) -> std::size_t {
-      if (out.empty()) return r->data.seek(offset);
-      return r->data.read(out.first(std::min<std::size_t>(3, out.size())));
-    }
-    };
-    auto d = Decoder::open(std::move(source));
-    check(d && reader.closed == 1);
-    auto const         pos = reader.data.tell();
-    std::vector<float> block(7 * d->info().channels);
-    for (unsigned i = 0; i < 100; ++i) check(d->seek(i) && d->read(block) == 7 && reader.data.tell() == pos);
+    std::ofstream out(path, std::ios::binary);
+    out << "skip";
+    out.write(reinterpret_cast<char const*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    out << "tail";
   }
-  check(reader.closed == 1);
+  check(!ByteSource::file(path.c_str(), {5, bytes.size() + 4}).size());
+  auto file = ByteSource::file(path.c_str(), {4, bytes.size()});
+  file.set_read_limit(3);
+  check(file.seek(bytes.size() - 2));
+  std::vector<std::byte> last(4);
+  check(file.read(last) == 2 && last[1] == bytes.back() && file.read(last) == 0 && file.seek(0));
+  auto cached = Decoder::open(std::move(file));
+  check(cached && std::filesystem::remove(path));
+  check(cached->read(block) == 7);
 }
 
 auto clock_test(byte_buffer const& bytes) -> void {

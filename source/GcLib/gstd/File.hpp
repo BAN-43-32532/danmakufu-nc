@@ -409,6 +409,9 @@ public:
 	virtual bool IsArchived();
 	virtual bool IsCompressed();
 
+  std::wstring const& BackingPath() { return file_->GetPath(); }
+  int BackingOffset() { return type_ == TYPE_ARCHIVED ? entry_->GetOffset() : 0; }
+
 private:
 	enum FILETYPE {
 		TYPE_NORMAL,

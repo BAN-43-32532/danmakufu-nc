@@ -72,8 +72,6 @@ void StgSystemController::Work()
 	try {
 		_ControlScene();
 
-		ELogger* logger = ELogger::GetInstance();
-		logger->UpdateCommonDataInfoPanel(commonDataManager_);
 	} catch (gstd::wexception e) {
 		Logger::WriteTop(e.what());
 		infoSystem_->SetError(e.what());
@@ -138,8 +136,6 @@ void StgSystemController::Work()
 			soundManager->Clear();
 		}
 
-		ELogger* logger = ELogger::GetInstance();
-		logger->UpdateCommonDataInfoPanel(NULL);
 
 		EFpsController* fpsController = EFpsController::GetInstance();
 		fpsController->SetFastModeKey(DIK_LCONTROL);
@@ -550,35 +546,6 @@ void StgSystemController::_ControlScene()
 		}
 	}
 
-	ELogger* logger = ELogger::GetInstance();
-	if (logger->IsWindowVisible()) {
-		//ログ関連
-		int taskCount = 0;
-		int objectCount = 0;
-		if (packageController_ != NULL) {
-			ref_count_ptr<StgControlScriptManager> scriptManager = packageController_->GetScriptManager();
-			if (scriptManager != NULL)
-				taskCount = scriptManager->GetAllScriptThreadCount();
-
-			ref_count_ptr<DxScriptObjectManager> objectManager = packageController_->GetMainObjectManager();
-			if (objectManager != NULL)
-				objectCount += objectManager->GetAliveObjectCount();
-		}
-		if (stageController_ != NULL) {
-			ref_count_ptr<StgStageInformation> infoStage = stageController_->GetStageInformation();
-			if (!infoStage->IsEnd()) {
-				StgControlScriptManager* scriptManager = stageController_->GetScriptManagerP();
-				if (scriptManager != NULL)
-					taskCount = scriptManager->GetAllScriptThreadCount();
-
-				ref_count_ptr<DxScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-				if (objectManager != NULL)
-					objectCount += objectManager->GetAliveObjectCount();
-			}
-		}
-		logger->SetInfo(4, L"script_task_count", StringUtility::Format(L"%d", taskCount));
-		logger->SetInfo(5, L"object_count", StringUtility::Format(L"%d", objectCount));
-	}
 }
 void StgSystemController::StartStgScene(ref_count_ptr<StgStageInformation> infoStage, ref_count_ptr<ReplayInformation::StageData> replayStageData)
 {

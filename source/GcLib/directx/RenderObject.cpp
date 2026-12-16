@@ -1705,7 +1705,6 @@ DxMeshManager::~DxMeshManager()
 {
 	this->Clear();
 	FileManager::GetBase()->RemoveLoadThreadListener(this);
-	panelInfo_ = NULL;
 	thisBase_ = NULL;
 }
 bool DxMeshManager::Initialize()
@@ -1838,92 +1837,5 @@ void DxMeshManager::CallFromLoadThread(ref_count_ptr<FileManager::LoadThreadEven
 			Logger::WriteTop(StringUtility::Format(L"メッシュを読み込み失敗[%s]", path.c_str()));
 		}
 		data->bLoad_ = true;
-	}
-}
-
-//DxMeshInfoPanel
-DxMeshInfoPanel::DxMeshInfoPanel()
-{
-	timeUpdateInterval_ = 500;
-}
-DxMeshInfoPanel::~DxMeshInfoPanel()
-{
-	Stop();
-	Join(1000);
-}
-bool DxMeshInfoPanel::_AddedLogger(HWND hTab)
-{
-	Create(hTab);
-
-	gstd::WListView::Style styleListView;
-	styleListView.SetStyle(WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL | LVS_NOSORTHEADER);
-	styleListView.SetStyleEx(WS_EX_CLIENTEDGE);
-	styleListView.SetListViewStyleEx(LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-	wndListView_.Create(hWnd_, styleListView);
-
-	wndListView_.AddColumn(64, ROW_ADDRESS, L"Address");
-	wndListView_.AddColumn(96, ROW_NAME, L"Name");
-	wndListView_.AddColumn(48, ROW_FULLNAME, L"FullName");
-	wndListView_.AddColumn(32, ROW_COUNT_REFFRENCE, L"Ref");
-
-	Start();
-
-	return true;
-}
-void DxMeshInfoPanel::LocateParts()
-{
-	int wx = GetClientX();
-	int wy = GetClientY();
-	int wWidth = GetClientWidth();
-	int wHeight = GetClientHeight();
-
-	wndListView_.SetBounds(wx, wy, wWidth, wHeight);
-}
-void DxMeshInfoPanel::_Run()
-{
-	while (GetStatus() == RUN) {
-		DxMeshManager* manager = DxMeshManager::GetBase();
-		if (manager != NULL)
-			Update(manager);
-		Sleep(timeUpdateInterval_);
-	}
-}
-void DxMeshInfoPanel::Update(DxMeshManager* manager)
-{
-	if (!IsWindowVisible())
-		return;
-	std::set<std::wstring> setKey;
-	std::map<std::wstring, gstd::ref_count_ptr<DxMeshData>>& mapData = manager->mapMeshData_;
-	std::map<std::wstring, gstd::ref_count_ptr<DxMeshData>>::iterator itrMap;
-	{
-		Lock lock(manager->GetLock());
-		for (itrMap = mapData.begin(); itrMap != mapData.end(); itrMap++) {
-			std::wstring name = itrMap->first;
-			DxMeshData* data = (itrMap->second).GetPointer();
-
-			void* address = data;
-			std::wstring key = StringUtility::Format(L"%p", address);
-			int index = wndListView_.GetIndexInColumn(key, ROW_ADDRESS);
-			if (index == -1) {
-				index = wndListView_.GetRowCount();
-				wndListView_.SetText(index, ROW_ADDRESS, key);
-			}
-
-			int countRef = (itrMap->second).GetReferenceCount();
-
-			wndListView_.SetText(index, ROW_NAME, PathProperty::GetFileName(name));
-			wndListView_.SetText(index, ROW_FULLNAME, name);
-			wndListView_.SetText(index, ROW_COUNT_REFFRENCE, StringUtility::Format(L"%d", countRef));
-
-			setKey.insert(key);
-		}
-	}
-
-	for (int iRow = 0; iRow < wndListView_.GetRowCount();) {
-		std::wstring key = wndListView_.GetText(iRow, ROW_ADDRESS);
-		if (setKey.find(key) != setKey.end())
-			iRow++;
-		else
-			wndListView_.DeleteRow(iRow);
 	}
 }

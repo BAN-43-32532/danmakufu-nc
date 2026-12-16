@@ -26,16 +26,10 @@ public:
 /**********************************************************
 //ELogger
 **********************************************************/
-class ELogger : public Singleton<ELogger>, public WindowLogger {
+class ELogger : public Singleton<ELogger>, public FileLogger {
 public:
 	ELogger();
 	void Initialize(bool bFile, bool bWindow);
-
-	gstd::ref_count_ptr<gstd::ScriptCommonDataInfoPanel> GetScriptCommonDataInfoPanel() { return panelCommonData_; }
-	void UpdateCommonDataInfoPanel(gstd::ref_count_ptr<ScriptCommonDataManager> commonDataManager);
-
-private:
-	gstd::ref_count_ptr<gstd::ScriptCommonDataInfoPanel> panelCommonData_;
 };
 
 /**********************************************************

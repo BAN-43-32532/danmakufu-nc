@@ -322,7 +322,7 @@ auto Decoder::open(ByteSource source, bool cache_static) -> result<Decoder> {
     decoder.impl_->cursor   = 0;
     decoder.impl_->ogg.reset();
     decoder.impl_->mp3.reset();
-    decoder.impl_->input.source = ByteSource{0, {}};
+    decoder.impl_->input.source = ByteSource{};
   }
   return decoder;
 }

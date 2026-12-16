@@ -2,6 +2,8 @@
 #include "File.hpp"
 #include "Logger.hpp"
 
+#include <string_view>
+import dnh.engine.unicode;
 using namespace gstd;
 
 /**********************************************************
@@ -191,61 +193,25 @@ void ScriptClientBase::_RaiseErrorFromMachine()
 }
 std::wstring ScriptClientBase::_GetErrorLineSource(int line)
 {
-	if (line == 0)
-		return L"";
-	int encoding = engine_->GetEncoding();
-	std::vector<char>& source = engine_->GetSource();
-	char* pbuf = (char*)&source[0];
-	char* sbuf = pbuf;
-	char* ebuf = sbuf + source.size();
-
-	int tLine = 1;
-	int rLine = line;
-	while (pbuf < ebuf) {
-		if (tLine == rLine)
-			break;
-
-		if (encoding == Encoding::UTF16LE) {
-			wchar_t ch = (wchar_t&)*pbuf;
-			if (ch == L'\n')
-				tLine++;
-			pbuf += 2;
-
-		} else {
-			if (IsDBCSLeadByte(*pbuf))
-				pbuf += 2;
-			else {
-				if (*pbuf == '\n')
-					tLine++;
-				pbuf++;
-			}
-		}
+	if (line <= 0) return {};
+	auto const& source = engine_->GetSource();
+	if (source.size() < 2) return {};
+	std::wstring text((source.size() - 2) / 2, L'\0');
+	memcpy(text.data(), source.data() + 2, text.size() * 2);
+	std::wstring_view rest(text);
+	while (--line) {
+		auto const next = rest.find(L'\n');
+		if (next == rest.npos) return {};
+		rest.remove_prefix(next + 1);
 	}
-
-	const int countMax = 256;
-	int count = 0;
-	sbuf = pbuf;
-	while (pbuf < ebuf && count < countMax) {
-		pbuf++;
-		count++;
-	}
-
-	int size = max(count - 1, 0);
-	std::wstring res;
-	if (encoding == Encoding::UTF16LE) {
-		wchar_t* wbufS = (wchar_t*)sbuf;
-		wchar_t* wbufE = wbufS + size;
-		res = std::wstring(wbufS, wbufE);
-	} else {
-		std::string sStr = std::string(sbuf, sbuf + size);
-		res = StringUtility::ConvertMultiToWide(sStr);
-	}
-
-	return res;
+	std::wstring result;
+	while (!rest.empty() && rest.front() && rest.front() != L'\r' && rest.front() != L'\n' && result.size() < 256)
+		engine::text::append_point(result, engine::text::take_point(rest));
+	return result;
 }
+
 std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 {
-	//TODO とりあえず実装
 	std::wstring pathSource = engine_->GetPath();
 	std::vector<char> res = source;
 	FileManager* fileManager = FileManager::GetBase();
@@ -258,14 +224,12 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 		1,
 		StringUtility::CountCharacter(source, '\n') + 1);
 
-	int encoding = Encoding::SHIFT_JIS;
 	bool bEnd = false;
 	while (true) {
 		if (bEnd)
 			break;
 		Scanner scanner(res);
-		encoding = scanner.GetEncoding();
-		int resSize = res.size();
+
 
 		bEnd = true;
 		while (scanner.HasNext()) {
@@ -273,10 +237,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 			if (tok.GetType() == Token::TK_EOF) { //Eofの識別子が来たらファイルの調査終了
 				break;
 			} else if (tok.GetType() == Token::TK_SHARP) {
-				int posInclude = scanner.GetCurrentPointer() - 1;
-				if (encoding == Encoding::UTF16LE)
-					posInclude--;
-
+				int posInclude = tok.GetStartPointer();
 				tok = scanner.Next();
 				if (tok.GetElement() != L"include")
 					continue;
@@ -284,7 +245,6 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 				bEnd = false;
 				int posCurrent = scanner.GetCurrentPointer();
 				std::wstring wPath = scanner.Next().GetString();
-				bool bNeedNewLine = false;
 				if (scanner.HasNext()) {
 					int posBeforeNewLine = scanner.GetCurrentPointer();
 					if (scanner.Next().GetType() != Token::TK_NEWLINE) {
@@ -298,8 +258,6 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 						_RaiseError(line, error);
 					}
 					scanner.SetCurrentPointer(posBeforeNewLine);
-				} else {
-					// bNeedNewLine = true;
 				}
 				int posAfterInclude = scanner.GetCurrentPointer();
 				scanner.SetCurrentPointer(posCurrent);
@@ -321,14 +279,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 
 				bool bReadPath = setReadPath.find(wPath) != setReadPath.end();
 				if (bReadPath) { //すでに読み込まれていた
-					std::vector<char> newSource;
-					int size1 = posInclude;
-					int size2 = res.size() - posAfterInclude;
-					newSource.resize(size1 + size2);
-					memcpy(&newSource[0], &res[0], size1);
-					memcpy(&newSource[size1], &res[posAfterInclude], size2);
-
-					res = newSource;
+					res.erase(res.begin() + posInclude, res.begin() + posAfterInclude);
 					break;
 				}
 
@@ -346,148 +297,27 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 					_RaiseError(line, error);
 				}
 
-				//ファイルを読み込み最後に改行を付加
-				int targetBomSize = 0;
-				int targetEncoding = Encoding::SHIFT_JIS;
-				if (reader->GetFileSize() >= 2) {
-					char data[2];
-					reader->Read(&data[0], 2);
-					if (Encoding::IsUtf16Le(&data[0], 2)) {
-						targetEncoding = Encoding::UTF16LE;
-						targetBomSize = Encoding::GetBomSize(&data[0], 2);
-					}
-					//ファイルポインタを最初に戻す
-					reader->SetFilePointerBegin();
+				auto const length = reader->GetFileSize();
+				auto const line = scanner.GetCurrentLine();
+				if (length < 0) _RaiseError(line, wPath);
+				placement.resize(length);
+				if (length && reader->Read(placement.data(), length) != DWORD(length)) _RaiseError(line, wPath);
+				try {
+					placement = Encoding::ScriptBuffer(placement);
+				} catch (gstd::wexception const&) {
+					engine_->SetSource(res);
+					_RaiseError(line, L"Invalid text encoding: " + wPath);
 				}
-
-				if (targetEncoding == Encoding::UTF16LE) {
-					//読み込み対象がUTF16LE
-					int newLineSize = bNeedNewLine ? 4 : 0;
-					reader->Seek(targetBomSize);
-					placement.resize(reader->GetFileSize() - targetBomSize + newLineSize); //-BOM読み込み分+最後の改行
-					int readSize = reader->GetFileSize() - targetBomSize;
-					reader->Read(&placement[0], readSize);
-					memcpy(&placement[readSize], L"\r\n", newLineSize);
-
-					//結合先がShiftJISの場合、結合先をUTF16LEに変換する。
-					if (encoding == Encoding::SHIFT_JIS) {
-						encoding = Encoding::UTF16LE;
-						int resSize = res.size();
-						std::string sRes = std::string(&res[0], &res[resSize]);
-						std::wstring wRes = StringUtility::ConvertMultiToWide(sRes);
-
-						int dataSize = wRes.size() * sizeof(wchar_t);
-						res.resize(dataSize + 2);
-						memcpy(&res[0], Encoding::BOM_UTF16LE, 2);
-						memcpy(&res[2], &wRes[0], dataSize);
-
-						//再度scanしなおす
-						break;
-					}
-				} else {
-					//読み込み対象がShiftJis
-					int newLineSize = bNeedNewLine ? 2 : 0;
-					placement.resize(reader->GetFileSize() + newLineSize);
-					reader->Read(&placement[0], reader->GetFileSize());
-					memcpy(&placement[reader->GetFileSize() - 1], "\r\n", newLineSize);
-
-					//結合先がUTF16LEの場合、読み込んだデータをUTF16LEに変換する。
-					if (encoding == Encoding::UTF16LE) {
-						int placementSize = placement.size();
-						std::string sPlacement = std::string(&placement[0], &placement[placementSize]);
-						std::wstring wPlacement = StringUtility::ConvertMultiToWide(sPlacement);
-
-						int dataSize = wPlacement.size() * sizeof(wchar_t);
-						placement.resize(dataSize);
-						memcpy(&placement[0], &wPlacement[0], dataSize);
-					}
-				}
-				mapLine->AddEntry(wPath,
-					scanner.GetCurrentLine(),
-					StringUtility::CountCharacter(placement, '\n') + 1);
-
-				{ //置換
-					std::vector<char> newSource;
-					int size1 = posInclude;
-					int size2 = res.size() - posAfterInclude;
-					int sizeP = placement.size();
-					newSource.resize(size1 + sizeP + size2);
-					memcpy(&newSource[0], &res[0], size1);
-					memcpy(&newSource[size1], &placement[0], sizeP);
-					memcpy(&newSource[size1 + sizeP], &res[posAfterInclude], size2);
-
-					res = newSource;
-				}
+				mapLine->AddEntry(wPath, line, StringUtility::CountCharacter(placement, '\n') + 1);
+				auto at = res.erase(res.begin() + posInclude, res.begin() + posAfterInclude);
+				res.insert(at, placement.begin() + 2, placement.end());
 				setReadPath.insert(wPath);
-
-				if (false) {
-					static int countTest = 0;
-					static std::wstring tPath = L"";
-					if (tPath != pathSource) {
-						countTest = 0;
-						tPath = pathSource;
-					}
-					std::wstring pathTest = PathProperty::GetModuleDirectory() + StringUtility::Format(L"temp\\script_%s%03d.txt", PathProperty::GetFileName(pathSource).c_str(), countTest);
-					File file(pathTest);
-					file.CreateDirectory();
-					file.Create();
-					file.Write(&res[0], res.size());
-
-					std::string strNewLine = "\r\n";
-					std::wstring strNewLineW = L"\r\n";
-					if (encoding == Encoding::UTF16LE) {
-						file.Write(&strNewLineW[0], strNewLine.size() * sizeof(wchar_t));
-						file.Write(&strNewLineW[0], strNewLine.size() * sizeof(wchar_t));
-					} else {
-						file.Write(&strNewLine[0], strNewLine.size());
-						file.Write(&strNewLine[0], strNewLine.size());
-					}
-
-					std::list<ScriptFileLineMap::Entry> listEntry = mapLine->GetEntryList();
-					std::list<ScriptFileLineMap::Entry>::iterator itr = listEntry.begin();
-					for (; itr != listEntry.end(); itr++) {
-						if (encoding == Encoding::UTF16LE) {
-							ScriptFileLineMap::Entry entry = (*itr);
-							std::wstring strPath = entry.path_ + L"\r\n";
-							std::wstring strLineStart = StringUtility::Format(L"  lineStart   :%4d\r\n", entry.lineStart_);
-							std::wstring strLineEnd = StringUtility::Format(L"  lineEnd     :%4d\r\n", entry.lineEnd_);
-							std::wstring strLineStartOrg = StringUtility::Format(L"  lineStartOrg:%4d\r\n", entry.lineStartOriginal_);
-							std::wstring strLineEndOrg = StringUtility::Format(L"  lineEndOrg  :%4d\r\n", entry.lineEndOriginal_);
-
-							file.Write(&strPath[0], strPath.size() * sizeof(wchar_t));
-							file.Write(&strLineStart[0], strLineStart.size() * sizeof(wchar_t));
-							file.Write(&strLineEnd[0], strLineEnd.size() * sizeof(wchar_t));
-							file.Write(&strLineStartOrg[0], strLineStartOrg.size() * sizeof(wchar_t));
-							file.Write(&strLineEndOrg[0], strLineEndOrg.size() * sizeof(wchar_t));
-							file.Write(&strNewLineW[0], strNewLineW.size() * sizeof(wchar_t));
-						} else {
-							ScriptFileLineMap::Entry entry = (*itr);
-							std::string strPath = StringUtility::ConvertWideToMulti(entry.path_) + "\r\n";
-							std::string strLineStart = StringUtility::Format("  lineStart   :%4d\r\n", entry.lineStart_);
-							std::string strLineEnd = StringUtility::Format("  lineEnd     :%4d\r\n", entry.lineEnd_);
-							std::string strLineStartOrg = StringUtility::Format("  lineStartOrg:%4d\r\n", entry.lineStartOriginal_);
-							std::string strLineEndOrg = StringUtility::Format("  lineEndOrg  :%4d\r\n", entry.lineEndOriginal_);
-
-							file.Write(&strPath[0], strPath.size());
-							file.Write(&strLineStart[0], strLineStart.size());
-							file.Write(&strLineEnd[0], strLineEnd.size());
-							file.Write(&strLineStartOrg[0], strLineStartOrg.size());
-							file.Write(&strLineEndOrg[0], strLineEndOrg.size());
-							file.Write(&strNewLine[0], strNewLine.size());
-						}
-					}
-
-					countTest++;
-				}
-
 				break;
 			}
 		}
 	}
 
-	res.push_back(0);
-	if (encoding == Encoding::UTF16LE)
-		res.push_back(0);
+	res.resize(res.size() + 2);
 
 	return res;
 }
@@ -522,7 +352,7 @@ bool ScriptClientBase::SetSourceFromFile(std::wstring path)
 	int size = reader->GetFileSize();
 	std::vector<char> source;
 	source.resize(size);
-	reader->Read(&source[0], size);
+	if (size) reader->Read(source.data(), size);
 	this->SetSource(source);
 	return true;
 }
@@ -530,14 +360,15 @@ void ScriptClientBase::SetSource(std::string source)
 {
 	std::vector<char> vect;
 	vect.resize(source.size());
-	memcpy(&vect[0], &source[0], source.size());
+	if (!source.empty()) memcpy(vect.data(), source.data(), source.size());
 	this->SetSource(vect);
 }
 void ScriptClientBase::SetSource(std::vector<char>& source)
 {
-	engine_->SetSource(source);
+	auto normalized = Encoding::ScriptBuffer(source);
+	engine_->SetSource(normalized);
 	gstd::ref_count_ptr<ScriptFileLineMap> mapLine = engine_->GetScriptFileLineMap();
-	mapLine->AddEntry(engine_->GetPath(), 1, StringUtility::CountCharacter(source, '\n') + 1);
+	mapLine->AddEntry(engine_->GetPath(), 1, StringUtility::CountCharacter(normalized, '\n') + 1);
 }
 void ScriptClientBase::Compile()
 {
@@ -1257,43 +1088,30 @@ void ScriptFileLineMap::AddEntry(std::wstring path, int lineAdd, int lineCount)
 		return;
 	}
 
-	Entry* pEntryDivide = NULL;
-	std::list<Entry>::iterator itrInsert;
-	for (itrInsert = listEntry_.begin(); itrInsert != listEntry_.end(); itrInsert++) {
-		pEntryDivide = (Entry*)&*itrInsert;
-		if (lineAdd >= pEntryDivide->lineStart_ && lineAdd <= pEntryDivide->lineEnd_)
-			break;
+	// Replace exactly one directive line, preserving both sides' original coordinates.
+	auto it = listEntry_.begin();
+	while (it != listEntry_.end() && it->lineEnd_ < lineAdd) ++it;
+	if (it == listEntry_.end() || it->lineStart_ > lineAdd) throw ScriptException(L"Invalid include line");
+	auto const old = *it;
+	it = listEntry_.erase(it);
+	auto const original = old.lineStartOriginal_ + lineAdd - old.lineStart_;
+	if (old.lineStart_ < lineAdd) {
+		auto left = old;
+		left.lineEnd_ = lineAdd - 1;
+		left.lineEndOriginal_ = original - 1;
+		listEntry_.insert(it, left);
 	}
-
-	Entry& entryDivide = *pEntryDivide;
-	if (entryDivide.lineStart_ == lineAdd) {
-		entryDivide.lineStartOriginal_++;
-		listEntry_.insert(itrInsert, entryNew);
-	} else if (entryDivide.lineEnd_ == lineAdd) {
-		entryDivide.lineEnd_--;
-		entryDivide.lineEndOriginal_--;
-
-		listEntry_.insert(itrInsert, entryNew);
-		itrInsert++;
-	} else {
-		Entry entryNew2 = entryDivide;
-		entryDivide.lineEnd_ = lineAdd - 1;
-		entryDivide.lineEndOriginal_ = lineAdd - entryDivide.lineStart_;
-
-		entryNew2.lineStartOriginal_ = entryDivide.lineEndOriginal_ + 2;
-		entryNew2.lineStart_ = entryNew.lineEnd_ + 1;
-		entryNew2.lineEnd_ += lineCount - 1;
-
-		if (itrInsert != listEntry_.end())
-			itrInsert++;
-		listEntry_.insert(itrInsert, entryNew);
-		listEntry_.insert(itrInsert, entryNew2);
+	listEntry_.insert(it, entryNew);
+	if (lineAdd < old.lineEnd_) {
+		auto right = old;
+		right.lineStart_ = entryNew.lineEnd_ + 1;
+		right.lineStartOriginal_ = original + 1;
+		right.lineEnd_ += lineCount - 1;
+		listEntry_.insert(it, right);
 	}
-
-	for (; itrInsert != listEntry_.end(); itrInsert++) {
-		Entry& entry = *itrInsert;
-		entry.lineStart_ += lineCount - 1;
-		entry.lineEnd_ += lineCount - 1;
+	for (; it != listEntry_.end(); ++it) {
+		it->lineStart_ += lineCount - 1;
+		it->lineEnd_ += lineCount - 1;
 	}
 }
 ScriptFileLineMap::Entry ScriptFileLineMap::GetEntry(int line)
@@ -1449,19 +1267,33 @@ gstd::value ScriptCommonData::_ReadRecord(gstd::ByteBuffer& buffer)
 	} else if (kind == type_data::tk_char) {
 		wchar_t data;
 		buffer.Read(&data, sizeof(wchar_t));
-		res = gstd::value(scriptTypeManager->get_char_type(), data);
+		// A top-level character has its own length-delimited record.
+		if (data >= 0xd800 && data <= 0xdbff && buffer.GetSize() - buffer.GetOffset() == sizeof(wchar_t)) {
+			std::wstring units(1, data);
+			buffer.Read(&data, sizeof(wchar_t));
+			units += data;
+			std::wstring_view view(units);
+			res = gstd::value(scriptTypeManager->get_char_type(), engine::text::take_point(view));
+		} else {
+			res = gstd::value(scriptTypeManager->get_char_type(), data);
+		}
 	} else if (kind == type_data::tk_boolean) {
 		bool data = buffer.ReadBoolean();
 		res = gstd::value(scriptTypeManager->get_boolean_type(), data);
 	} else if (kind == type_data::tk_array) {
 		int arrayLength = buffer.ReadInteger();
 		value v;
+		std::wstring units;
 		for (int iArray = 0; iArray < arrayLength; iArray++) {
 			value arrayValue = _ReadRecord(buffer);
+			if (arrayValue.get_type() == scriptTypeManager->get_char_type()) {
+				units += static_cast<wchar_t>(arrayValue.as_char());
+				continue;
+			}
 			v.append(scriptTypeManager->get_array_type(arrayValue.get_type()),
 				arrayValue);
 		}
-		res = v;
+		res = units.empty() ? v : value(scriptTypeManager->get_array_type(scriptTypeManager->get_char_type()), units);
 	}
 
 	return res;
@@ -1488,11 +1320,21 @@ void ScriptCommonData::_WriteRecord(gstd::ByteBuffer& buffer, gstd::value& comVa
 	if (kind == type_data::tk_real) {
 		buffer.WriteDouble(comValue.as_real());
 	} else if (kind == type_data::tk_char) {
-		wchar_t wch = comValue.as_char();
-		buffer.Write(&wch, sizeof(wchar_t));
+		auto text = comValue.as_string();
+		buffer.Write(text.data(), text.size() * sizeof(wchar_t));
 	} else if (kind == type_data::tk_boolean) {
 		buffer.WriteBoolean(comValue.as_boolean());
 	} else if (kind == type_data::tk_array) {
+		// Legacy string arrays count UTF-16 units, each with its own tk_char tag.
+		if (comValue.get_type()->get_element() == ScriptClientBase::GetDefaultScriptTypeManager()->get_char_type()) {
+			auto text = comValue.as_string();
+			buffer.WriteInteger(static_cast<int>(text.size()));
+			for (auto unit : text) {
+				buffer.WriteInteger(type_data::tk_char);
+				buffer.Write(&unit, sizeof(unit));
+			}
+			return;
+		}
 		int arrayLength = comValue.length_as_array();
 		buffer.WriteInteger(arrayLength);
 
@@ -1500,162 +1342,5 @@ void ScriptCommonData::_WriteRecord(gstd::ByteBuffer& buffer, gstd::value& comVa
 			value& arrayValue = comValue.index_as_array(iArray);
 			_WriteRecord(buffer, arrayValue);
 		}
-	}
-}
-
-/**********************************************************
-//ScriptCommonDataPanel
-**********************************************************/
-ScriptCommonDataInfoPanel::ScriptCommonDataInfoPanel()
-{
-	timeLastUpdate_ = 0;
-	timeUpdateInterval_ = 500;
-	commonDataManager_ = new ScriptCommonDataManager();
-}
-bool ScriptCommonDataInfoPanel::_AddedLogger(HWND hTab)
-{
-	Create(hTab);
-
-	gstd::WListView::Style styleListViewArea;
-	styleListViewArea.SetStyle(WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL | LVS_NOCOLUMNHEADER);
-	styleListViewArea.SetStyleEx(WS_EX_CLIENTEDGE);
-	styleListViewArea.SetListViewStyleEx(LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-	wndListViewArea_.Create(hWnd_, styleListViewArea);
-	wndListViewArea_.AddColumn(256, 0, L"area");
-
-	gstd::WListView::Style styleListViewValue;
-	styleListViewValue.SetStyle(WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL | LVS_NOSORTHEADER);
-	styleListViewValue.SetStyleEx(WS_EX_CLIENTEDGE);
-	styleListViewValue.SetListViewStyleEx(LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-	wndListViewValue_.Create(hWnd_, styleListViewValue);
-	wndListViewValue_.AddColumn(96, COL_KEY, L"Key");
-	wndListViewValue_.AddColumn(256, COL_VALUE, L"Value");
-
-	wndSplitter_.Create(hWnd_, WSplitter::TYPE_HORIZONTAL);
-	wndSplitter_.SetRatioY(0.25f);
-
-	return true;
-}
-void ScriptCommonDataInfoPanel::LocateParts()
-{
-	int wx = GetClientX();
-	int wy = GetClientY();
-	int wWidth = GetClientWidth();
-	int wHeight = GetClientHeight();
-
-	int ySplitter = (int)((float)wHeight * wndSplitter_.GetRatioY());
-	int heightSplitter = 6;
-
-	wndSplitter_.SetBounds(wx, ySplitter, wWidth, heightSplitter);
-	wndListViewArea_.SetBounds(wx, wy, wWidth, ySplitter);
-	wndListViewValue_.SetBounds(wx, ySplitter + heightSplitter, wWidth, wHeight - ySplitter - heightSplitter);
-}
-void ScriptCommonDataInfoPanel::Update(gstd::ref_count_ptr<ScriptCommonDataManager> commonDataManager)
-{
-	if (!IsWindowVisible())
-		return;
-	{
-		Lock lock(lock_);
-		commonDataManager_->Clear();
-
-		if (commonDataManager != NULL) {
-			std::vector<std::string> listKey = commonDataManager->GetKeyList();
-			for (int iKey = 0; iKey < listKey.size(); iKey++) {
-				std::string area = listKey[iKey];
-				gstd::ref_count_ptr<ScriptCommonData> dataSrc = commonDataManager->GetData(area);
-				gstd::ref_count_ptr<ScriptCommonData> dataDest = new ScriptCommonData();
-				dataDest->Copy(dataSrc);
-				commonDataManager_->SetData(area, dataDest);
-			}
-		}
-
-		_UpdateAreaView();
-		_UpdateValueView();
-	}
-}
-void ScriptCommonDataInfoPanel::_UpdateListViewKey(WListView* listView, std::vector<std::string> listKey)
-{
-	std::set<std::string> listManageData;
-	std::set<std::string> listAdd;
-
-	int iKey = 0;
-	for (iKey = 0; iKey < listKey.size(); iKey++) {
-		std::string area = listKey[iKey];
-		listManageData.insert(area);
-		listAdd.insert(area);
-	}
-
-	int countView = listView->GetRowCount();
-	int iRow = 0;
-	for (iRow = 0; iRow < countView; iRow++) {
-		std::wstring wArea = listView->GetText(iRow, COL_KEY);
-		std::string area = StringUtility::ConvertWideToMulti(wArea);
-		listAdd.erase(area);
-	}
-
-	//削除
-	for (iRow = 0; iRow < listView->GetRowCount();) {
-		std::wstring wKey = listView->GetText(iRow, COL_KEY);
-		std::string key = StringUtility::ConvertWideToMulti(wKey);
-		if (listManageData.find(key) != listManageData.end())
-			iRow++;
-		else
-			listView->DeleteRow(iRow);
-	}
-
-	//追加
-	iRow = 0;
-	countView = listView->GetRowCount();
-	std::set<std::string>::iterator itr = listAdd.begin();
-	for (; itr != listAdd.end();) {
-		std::string str1 = *itr;
-		for (; iRow < listView->GetRowCount(); iRow++) {
-			std::wstring wstr2 = listView->GetText(iRow, COL_KEY);
-			std::string str2 = StringUtility::ConvertWideToMulti(wstr2);
-			int index = strcmp(str1.c_str(), str2.c_str());
-			if (index < 0) {
-				std::wstring wstr1 = StringUtility::ConvertMultiToWide(str1);
-				listView->SetText(iRow, COL_KEY, wstr1);
-				break;
-			}
-		}
-		if (iRow >= listView->GetRowCount())
-			break;
-		itr = listAdd.erase(itr);
-	}
-
-	itr = listAdd.begin();
-	for (; itr != listAdd.end(); itr++) {
-		std::string str1 = *itr;
-		std::wstring wstr1 = StringUtility::ConvertMultiToWide(str1);
-		listView->SetText(listView->GetRowCount(), COL_KEY, wstr1);
-	}
-}
-void ScriptCommonDataInfoPanel::_UpdateAreaView()
-{
-	std::vector<std::string> listKey = commonDataManager_->GetKeyList();
-	_UpdateListViewKey(&wndListViewArea_, listKey);
-}
-void ScriptCommonDataInfoPanel::_UpdateValueView()
-{
-	int indexArea = wndListViewArea_.GetSelectedRow();
-	if (indexArea < 0) {
-		if (wndListViewValue_.GetRowCount() > 0)
-			wndListViewValue_.Clear();
-		return;
-	}
-
-	std::wstring wArea = wndListViewArea_.GetText(indexArea, COL_AREA);
-	std::string area = StringUtility::ConvertWideToMulti(wArea);
-	gstd::ref_count_ptr<ScriptCommonData> commonData = commonDataManager_->GetData(area);
-	std::vector<std::string> listKey = commonData->GetKeyList();
-	_UpdateListViewKey(&wndListViewValue_, listKey);
-
-	int countView = wndListViewValue_.GetRowCount();
-	for (int iRow = 0; iRow < countView; iRow++) {
-		std::wstring wKey = wndListViewValue_.GetText(iRow, COL_KEY);
-		std::string key = StringUtility::ConvertWideToMulti(wKey);
-		gstd::value val = commonData->GetValue(key);
-		wndListViewValue_.SetText(iRow, COL_VALUE, val.as_string());
 	}
 }

@@ -23,7 +23,6 @@
 //lib
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "comctl32.lib")
-#pragma comment(lib, "pdh.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "psapi.lib")
@@ -77,7 +76,6 @@ constexpr auto max(WooArithmetic auto a, WooArithmetic auto b) { return a > b ? 
 
 #include <commctrl.h>
 #include <mmsystem.h>
-#include <pdh.h>
 #include <process.h>
 #include <shlwapi.h>
 #include <wingdi.h>

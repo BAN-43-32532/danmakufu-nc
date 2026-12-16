@@ -5,7 +5,7 @@
 #include "Constant.hpp"
 
 // Config has no script VM or script data inspector.
-class ConfigLogger : public Singleton<ConfigLogger>, public WindowLogger {};
+class ConfigLogger : public Singleton<ConfigLogger>, public FileLogger {};
 
 /**********************************************************
 //EApplication

@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <vector>
 #include <windows.h>
+#include <string_view>
+import dnh.engine.unicode;
 
 #ifdef _MSC_VER
 #define for if (0); else for
@@ -74,8 +76,9 @@ value::value(type_data* t, std::wstring v)
 	data = new body();
 	data->ref_count = 1;
 	data->type = t;
-	for (unsigned i = 0; i < v.size(); ++i)
-		data->array_value.push_back(value(t->get_element(), v[i]));
+	std::wstring_view rest(v);
+	while (!rest.empty())
+		data->array_value.push_back(value(t->get_element(), engine::text::take_point(rest)));
 }
 
 void value::append(type_data* t, value const& x)
@@ -124,7 +127,7 @@ long double value::as_real() const
 	}
 }
 
-wchar_t value::as_char() const
+char32_t value::as_char() const
 {
 	if (data == NULL)
 		return 0.0L;
@@ -179,7 +182,7 @@ std::wstring value::as_string() const
 
 		case type_data::tk_char: {
 			std::wstring result;
-			result += data->char_value;
+			engine::text::append_point(result, data->char_value);
 			return result;
 		}
 
@@ -190,7 +193,7 @@ std::wstring value::as_string() const
 			if (data->type->get_element()->get_kind() == type_data::tk_char) {
 				std::wstring result;
 				for (unsigned i = 0; i < data->array_value.size(); ++i)
-					result += data->array_value[i].as_char();
+					engine::text::append_point(result, data->array_value[i].as_char());
 				return result;
 			} else {
 				std::wstring result = L"[";
@@ -337,7 +340,7 @@ public:
 	token_kind next;
 	std::string word;
 	long double real_value;
-	wchar_t char_value;
+	char32_t char_value{};
 	std::wstring string_value;
 	int line;
 
@@ -646,6 +649,7 @@ void scanner::advance()
 		if (encoding == Encoding::UTF16LE) {
 			std::wstring s;
 			while (true) {
+				if (!ch) throw parser_error(L"Unterminated string literal");
 				if (ch == q && pre != L'\\')
 					break;
 
@@ -664,6 +668,7 @@ void scanner::advance()
 		} else {
 			std::string s;
 			while (true) {
+				if (!ch) throw parser_error(L"Unterminated string literal");
 				if (ch == q && pre != L'\\')
 					break;
 
@@ -687,9 +692,9 @@ void scanner::advance()
 		}
 
 		if (q == L'\'') {
-			if (string_value.size() == 1)
-				char_value = string_value[0];
-			else
+			std::wstring_view rest(string_value);
+			char_value = engine::text::take_point(rest);
+			if (!rest.empty() || !engine::text::scalar(char_value))
 				throw parser_error(L"文字型の値の長さは1だけです");
 		}
 	} break;
@@ -939,8 +944,8 @@ value compare(script_machine* machine, int argc, value const* argv)
 		} break;
 
 		case type_data::tk_char: {
-			wchar_t a = argv[0].as_char();
-			wchar_t b = argv[1].as_char();
+			char32_t a = argv[0].as_char();
+			char32_t b = argv[1].as_char();
 			r = (a == b) ? 0 : (a < b) ? -1 : 1;
 		} break;
 
@@ -990,7 +995,7 @@ value predecessor(script_machine* machine, int argc, value const* argv)
 	case type_data::tk_real:
 		return value(argv[0].get_type(), argv[0].as_real() - 1);
 	case type_data::tk_char: {
-		wchar_t c = argv[0].as_char();
+		char32_t c = argv[0].as_char();
 		--c;
 		return value(argv[0].get_type(), c);
 	}
@@ -1014,7 +1019,7 @@ value successor(script_machine* machine, int argc, value const* argv)
 		return value(argv[0].get_type(), argv[0].as_real() + 1);
 
 	case type_data::tk_char: {
-		wchar_t c = argv[0].as_char();
+		char32_t c = argv[0].as_char();
 		++c;
 		return value(argv[0].get_type(), c);
 	}
@@ -1652,7 +1657,8 @@ void parser::parse_clause(script_engine::block* block)
 		std::wstring str = lex->string_value;
 		lex->advance();
 		while (lex->next == tk_string || lex->next == tk_char) {
-			str += (lex->next == tk_string) ? lex->string_value : (std::wstring() + lex->char_value);
+			if (lex->next == tk_string) str += lex->string_value;
+			else engine::text::append_point(str, lex->char_value);
 			lex->advance();
 		}
 		block->codes.push_back(code(lex->line, script_engine::pc_push_value, value(engine->get_string_type(), str)));

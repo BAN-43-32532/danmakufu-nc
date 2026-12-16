@@ -18,6 +18,7 @@ module;
 #include <windows.h>
 
 module dnh.engine.text;
+import dnh.engine.unicode;
 import dnh.engine.core.types;
 import dnh.engine.graphics;
 import dnh.engine.math;
@@ -340,9 +341,11 @@ struct GlyphAtlas::Impl {
       return unavailable;
     std::vector<Character> characters;
     for (UINT32 i = 0; i < value.size();) {
-      auto const pos = i;
-      UINT32     cp  = value[i++];
-      if (cp >= 0xd800 && cp <= 0xdbff && i < value.size()) cp = 0x10000 + (cp - 0xd800) * 1024 + value[i++] - 0xdc00;
+      auto const   pos  = i;
+      auto         rest = std::wstring_view{value}.substr(i);
+      UINT32 const cp   = take_point(rest);
+      if (!scalar(cp)) return invalid;
+      i = static_cast<UINT32>(value.size() - rest.size());
       if (cp <= 32 || cp == 0x3000) continue;
       UINT16 glyph{};
       for (auto const& name: names) {

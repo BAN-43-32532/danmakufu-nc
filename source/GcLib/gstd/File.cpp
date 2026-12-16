@@ -1389,24 +1389,24 @@ bool PropertyFile::Load(std::wstring path)
 		}
 
 		int size = reader->GetFileSize();
-		text.resize(size + 1);
+		text.resize(size);
 		reader->Read(&text[0], size);
-		text[size] = '\0';
 	} else {
 		File file(path);
 		if (!file.Open())
 			return false;
 
 		int size = file.GetSize();
-		text.resize(size + 1);
+		text.resize(size);
 		file.Read(&text[0], size);
-		text[size] = '\0';
 	}
 
 	bool res = false;
-	gstd::Scanner scanner(text);
+	int line = 1;
 	try {
+		gstd::Scanner scanner(text);
 		while (scanner.HasNext()) {
+			line = scanner.GetCurrentLine();
 			gstd::Token& tok = scanner.Next();
 			if (tok.GetType() != Token::TK_ID)
 				continue;
@@ -1448,7 +1448,7 @@ bool PropertyFile::Load(std::wstring path)
 	} catch (gstd::wexception& e) {
 		mapEntry_.clear();
 		Logger::WriteTop(
-			ErrorUtility::GetParseErrorMessage(path, scanner.GetCurrentLine(), e.what()));
+			ErrorUtility::GetParseErrorMessage(path, line, e.what()));
 		res = false;
 	}
 	return res;

@@ -37,17 +37,6 @@ auto configure(DnhConfiguration& config) -> engine::platform::WindowConfig
 		config.GetScreenMode() == DirectGraphics::SCREENMODE_FULLSCREEN};
 }
 
-// Keep Woo's native log menu without subclassing input or taking ownership of the window.
-LRESULT CALLBACK log_menu(HWND window, UINT message, WPARAM param, LPARAM data, UINT_PTR id, DWORD_PTR)
-{
-	if (message == WM_SYSCOMMAND && (param & 0xffff) == WindowLogger::MENU_ID_OPEN) {
-		ELogger::GetInstance()->ShowLogWindow();
-		return 0;
-	}
-	if (message == WM_NCDESTROY) RemoveWindowSubclass(window, log_menu, id);
-	return DefSubclassProc(window, message, param, data);
-}
-
 auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   gstd::DebugUtility::DumpMemoryLeaksOnExit();
   bool                               headless = false, warp = false, dump_layers = false;
@@ -183,7 +172,6 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   app->started     = timeGetTime();
   auto window      = static_cast<HWND>(session->window.native_handle());
   if (window) {
-    SetWindowSubclass(window, log_menu, 1, 0);
     if (!config->IsMouseVisible()) SDL_HideCursor();
     session->metrics = session->window.metrics();
     auto const& info = session->metrics;
@@ -262,7 +250,7 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
       auto* fps     = EFpsController::GetInstance();
       auto  focused = [&] {
         auto window = GetForegroundWindow();
-        return window && (window == app->main_window || window == ELogger::GetInstance()->GetWindowHandle());
+        return window && window == app->main_window;
       };
       if (!focused()) {
         fps->ResetPacing();
@@ -294,7 +282,6 @@ void SDLCALL SDL_AppQuit(void* state, SDL_AppResult) {
 	if (auto* app = session->app) {
 		if (app->headless && !app->frames)
 			std::puts("headless frames=0 scene=-1 package_objects=0 script_threads=0 state=startup_failed");
-		if (app->main_window) RemoveWindowSubclass(app->main_window, log_menu, 1);
 		guarded([&] { app->Finish(); return SDL_APP_SUCCESS; });
 	}
 	EApplication::DeleteInstance();

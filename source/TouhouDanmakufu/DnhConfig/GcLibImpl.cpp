@@ -19,7 +19,6 @@ bool EApplication::_Initialize()
 	fileManager->Initialize();
 
 	HWND hWndMain = MainWindow::GetInstance()->GetWindowHandle();
-	WindowLogger::InsertOpenCommandInSystemMenu(hWndMain);
 	// ::SetWindowText(hWndMain, "DnhViewer");
 	// ::SetClassLong(hWndMain, GCL_HICON, (LONG)LoadIcon(GetApplicationHandle(), MAKEINTRESOURCE(IDI_ICON)));
 
@@ -39,8 +38,7 @@ bool EApplication::_Loop()
 	MainWindow* mainWindow = MainWindow::GetInstance();
 	HWND hWndFocused = ::GetForegroundWindow();
 	HWND hWndMain = mainWindow->GetWindowHandle();
-	HWND hWndLogger = ConfigLogger::GetInstance()->GetWindowHandle();
-	if (hWndFocused != hWndMain && hWndFocused != hWndLogger) {
+	if (hWndFocused != hWndMain) {
 		//非アクティブ時は動作しない
 		::Sleep(10);
 		return true;

@@ -35,7 +35,7 @@ int WINAPI wWinMain(HINSTANCE hInstance,
 		InitCommonControls();
 		DnhConfiguration::CreateInstance();
 		ConfigLogger* logger = ConfigLogger::CreateInstance();
-		logger->Initialize(false);
+		logger->Initialize(DnhConfiguration::GetInstance()->IsLogFile());
 		Logger::SetTop(logger);
 		EPathProperty::CreateInstance();
 		MainWindow* wndMain = MainWindow::CreateInstance();
