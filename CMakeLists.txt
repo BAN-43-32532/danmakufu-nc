@@ -114,7 +114,7 @@ target_link_libraries(dnh_engine PRIVATE spdlog deflate zlib d3d12 d3d11 dxgi d3
 dnh_apply_engine_checks(dnh_engine)
 
 enable_testing()
-foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay)
+foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms)
     set(target dnh_${name}_test)
     add_executable(${target} tests/${name}.cpp)
     target_link_libraries(${target} PRIVATE dnh_engine)
@@ -123,6 +123,7 @@ foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs lat
     dnh_apply_engine_checks(${target})
     add_test(NAME ${name} COMMAND ${target})
 endforeach()
+target_compile_options(dnh_algorithms_test PRIVATE -fno-tree-vectorize)
 target_link_libraries(dnh_graphics_test PRIVATE zlib)
 target_link_libraries(dnh_vulkan_test PRIVATE SDL3::SDL3-static)
 target_include_directories(dnh_vulkan_test SYSTEM PRIVATE third_party/sdl3/src/video/khronos)
