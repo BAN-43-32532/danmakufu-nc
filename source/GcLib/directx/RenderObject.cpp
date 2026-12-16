@@ -1703,8 +1703,8 @@ DxMeshManager::DxMeshManager()
 }
 DxMeshManager::~DxMeshManager()
 {
-	this->Clear();
 	FileManager::GetBase()->RemoveLoadThreadListener(this);
+	this->Clear();
 	thisBase_ = NULL;
 }
 bool DxMeshManager::Initialize()

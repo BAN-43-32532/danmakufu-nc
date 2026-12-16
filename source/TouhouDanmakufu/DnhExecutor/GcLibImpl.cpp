@@ -2,6 +2,7 @@
 #include "StgScene.hpp"
 #include "System.hpp"
 #include "../Common/StgPackageController.hpp"
+#include "../../GcLib/gstd/EngineServices.hpp"
 
 /**********************************************************
 //EApplication
@@ -17,7 +18,11 @@ bool EApplication::_Initialize()
 	Logger::WriteTop(L"アプリケーション初期化");
 
 	EFileManager* fileManager = EFileManager::CreateInstance();
-	fileManager->Initialize();
+	if (context) {
+		if (!context->jobs.start()) return false;
+		fileManager->BindJobs(*context);
+	}
+	if (!fileManager->Initialize()) return false;
 
 	EFpsController* fpsController = EFpsController::CreateInstance();
 
@@ -55,7 +60,7 @@ bool EApplication::_Initialize()
 	textRenderer->Initialize();
 
 	EDirectSoundManager* soundManager = EDirectSoundManager::CreateInstance();
-	soundManager->Initialize(hWndMain, headless);
+	if (!soundManager->Initialize(hWndMain, headless, context)) return false;
 
 	EDirectInput* input = EDirectInput::CreateInstance();
 	if (!input->Initialize(hWndMain)) return false;
@@ -267,9 +272,9 @@ bool EApplication::_Loop() {
 bool EApplication::_Finalize()
 {
 	Logger::WriteTop(L"アプリケーション終了処理開始");
+	if (auto* files = FileManager::GetBase()) files->EndLoadThread();
 	SystemController::DeleteInstance();
 	ETaskManager::DeleteInstance();
-	if (auto* files = FileManager::GetBase()) files->EndLoadThread();
 	EDirectInput::DeleteInstance();
 	EDirectSoundManager::DeleteInstance();
 	EDxTextRenderer::DeleteInstance();

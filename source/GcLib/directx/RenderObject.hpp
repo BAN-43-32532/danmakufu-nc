@@ -1,6 +1,7 @@
 #ifndef __DIRECTX_RENDEROBJECT__
 #define __DIRECTX_RENDEROBJECT__
 
+#include <atomic>
 #include "DxConstant.hpp"
 #include "DxUtility.hpp"
 #include "Shader.hpp"
@@ -712,7 +713,7 @@ public:
 protected:
 	std::wstring name_;
 	DxMeshManager* manager_;
-	volatile bool bLoad_;
+	std::atomic<bool> bLoad_{};
 };
 class DxMesh : public gstd::FileManager::LoadObject {
 public:

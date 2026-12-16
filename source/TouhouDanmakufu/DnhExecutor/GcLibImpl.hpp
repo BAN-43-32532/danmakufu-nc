@@ -17,6 +17,7 @@ public:
 	bool Start(HWND window) { main_window = window; return Initialize() && _Initialize(); }
 	bool Iterate() { return IsRun() && _Loop() && IsRun(); }
 	void Finish() { End(); _Finalize(); }
+	gstd::EngineServices* context{};
 	HWND main_window{};
 	bool screenshot{};
 

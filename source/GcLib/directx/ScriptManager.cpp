@@ -184,8 +184,8 @@ _int64 ScriptManager::_LoadScript(std::wstring path, ref_count_ptr<ManagedScript
 
 	{
 		Lock lock(lock_);
-		script->bLoad_ = true;
 		mapScriptLoad_[res] = script;
+		script->bLoad_ = true;
 	}
 
 	return res;
@@ -238,8 +238,8 @@ void ScriptManager::CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::Lo
 		_LoadScript(path, script);
 	} catch (gstd::wexception& e) {
 		Logger::WriteTop(e.what());
-		script->bLoad_ = true;
 		SetError(e.what());
+		script->bLoad_ = true;
 	}
 }
 void ScriptManager::RequestEventAll(int type, const std::vector<gstd::value>& listValue)

@@ -698,6 +698,7 @@ StgSystemInformation::~StgSystemInformation()
 }
 std::wstring StgSystemInformation::GetErrorMessage()
 {
+	gstd::Lock guard(errorLock_);
 	std::wstring res = L"";
 	std::list<std::wstring>::iterator itr = listError_.begin();
 	for (; itr != listError_.end(); itr++) {
@@ -717,6 +718,7 @@ void StgSystemInformation::ResetRetry()
 {
 	bEndStg_ = false;
 	bRetry_ = false;
+	gstd::Lock guard(errorLock_);
 	listError_.clear();
 }
 void StgSystemInformation::SetInvaridRenderPriority(int priMin, int priMax)

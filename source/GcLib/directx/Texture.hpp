@@ -1,6 +1,7 @@
 #ifndef __DIRECTX_TEXTURE__
 #define __DIRECTX_TEXTURE__
 
+#include <atomic>
 #include "DirectGraphics.hpp"
 #include "DxConstant.hpp"
 
@@ -36,7 +37,7 @@ protected:
   std::shared_ptr<GpuImage> image = std::make_shared<GpuImage>();
   ImageSize                 infoImage_;
   std::wstring name_;
-	volatile bool bLoad_;
+	std::atomic<bool> bLoad_{};
 
 
 };

@@ -1,6 +1,7 @@
 #ifndef __DIRECTX_SCRIPTMANAGER__
 #define __DIRECTX_SCRIPTMANAGER__
 
+#include <atomic>
 #include "DxScript.hpp"
 
 namespace directx {
@@ -23,8 +24,9 @@ public:
 	virtual void Work(int targetType);
 	virtual void Render();
 
-	virtual void SetError(std::wstring error) { error_ = error; }
-	virtual bool IsError() { return error_ != L""; }
+	virtual void SetError(std::wstring error) { gstd::Lock guard(lock_); error_ = error; }
+	virtual bool IsError() { gstd::Lock guard(lock_); return !error_.empty(); }
+	std::wstring LoadError() { gstd::Lock guard(lock_); return error_; }
 
 	int GetMainThreadID() { return mainThreadID_; }
 	_int64 IssueScriptID()
@@ -128,7 +130,7 @@ protected:
 
 	int typeScript_;
 	gstd::ref_count_ptr<ManagedScriptParameter> scriptParam_;
-	volatile bool bLoad_;
+	std::atomic<bool> bLoad_{};
 	bool bEndScript_;
 	bool bAutoDeleteObject_;
 

@@ -44,6 +44,7 @@ class FileLogger : public Logger {
 public:
 	FileLogger();
 	~FileLogger();
+	void BindLog(EngineServices& services);
 	void Clear();
 	bool Initialize(bool bEnable = true);
 	bool Initialize(std::wstring path, bool bEnable = true);

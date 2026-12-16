@@ -2,6 +2,7 @@
 #define __DIRECTX_DIRECTSOUND__
 #include "DxConstant.hpp"
 #include <memory>
+namespace gstd {struct EngineServices;}
 
 namespace directx {
 struct AudioSession;
@@ -14,7 +15,7 @@ class DirectSoundManager {
 public:
 	virtual ~DirectSoundManager();
 	static DirectSoundManager* GetBase() { return thisBase_; }
-	bool Initialize(HWND, bool silent = false);
+	bool Initialize(HWND, bool silent = false, gstd::EngineServices* services = nullptr);
 	void Clear();
 	void Update();
 	std::pair<uint64_t, uint64_t> voice_counts() const;

@@ -94,8 +94,8 @@ public:
 	void SetStgEnd() { bEndStg_ = true; }
 	bool IsRetry() { return bRetry_; }
 	void SetRetry() { bRetry_ = true; }
-	bool IsError() { return listError_.size() > 0; }
-	void SetError(std::wstring error) { listError_.push_back(error); }
+	bool IsError() { gstd::Lock guard(errorLock_); return !listError_.empty(); }
+	void SetError(std::wstring error) { gstd::Lock guard(errorLock_); listError_.push_back(error); }
 	std::wstring GetErrorMessage();
 
 	std::wstring GetPauseScriptPath() { return pathPauseScript_; }
@@ -127,6 +127,7 @@ private:
 	std::wstring pathEndSceneScript_;
 	std::wstring pathReplaySaveSceneScript_;
 
+	gstd::CriticalSection errorLock_;
 	std::list<std::wstring> listError_;
 	ref_count_ptr<ScriptInformation> infoMain_;
 	ref_count_ptr<ReplayInformation> infoReplayActive_; //アクティブリプレイ情報

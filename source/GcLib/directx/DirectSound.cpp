@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <span>
 #include <utility>
-import dnh.engine.core;
+#include "../gstd/EngineServices.hpp"
 
 using namespace gstd;
 using namespace directx;
@@ -13,14 +13,17 @@ namespace audio = engine::audio;
 
 namespace directx {
 struct AudioSession {
-	engine::EngineContext context;
+	std::unique_ptr<audio::AudioSystem> fallback;
+	audio::AudioSystem& system;
 	bool silent;
 	bool trace{};
 	uint64_t frame{1};
 	long lastError{};
 	std::vector<audio::VoiceActivity> activity;
-	explicit AudioSession(bool headless)
-		: context{audio::AudioSystem(headless ? audio::audio_output_mode::silent_virtual_clock : audio::audio_output_mode::auto_xaudio2)},
+	AudioSession(bool headless, audio::AudioSystem* borrowed)
+		: fallback(borrowed ? nullptr : std::make_unique<audio::AudioSystem>(
+			  headless ? audio::audio_output_mode::silent_virtual_clock : audio::audio_output_mode::auto_xaudio2)),
+		  system(borrowed ? *borrowed : *fallback),
 		  silent(headless), trace(headless && GetEnvironmentVariableW(L"DNH_AUDIO_TRACE", nullptr, 0) > 0) {}
 };
 
@@ -29,7 +32,7 @@ struct SoundVoice {
 	engine::VoiceHandle handle;
 	~SoundVoice() {
 		if (auto session = owner.lock())
-			[[maybe_unused]] auto result = session->context.audio.destroy_voice(handle);
+			[[maybe_unused]] auto result = session->system.destroy_voice(handle);
 	}
 };
 
@@ -37,11 +40,11 @@ struct SoundVoice {
 } // namespace directx
 
 DirectSoundManager* DirectSoundManager::thisBase_ = nullptr;
-bool DirectSoundManager::Initialize(HWND, bool silent)
+bool DirectSoundManager::Initialize(HWND, bool silent, EngineServices* services)
 {
 	if (thisBase_) return false;
 	thisBase_ = this;
-	session_ = std::make_shared<AudioSession>(silent);
+	session_ = std::make_shared<AudioSession>(silent, services ? &services->audio : nullptr);
 	for (int i = 0; i < 3; ++i) CreateSoundDivision(i);
 	return true;
 }
@@ -63,12 +66,12 @@ void DirectSoundManager::Clear()
 }
 auto DirectSoundManager::voice_counts() const -> std::pair<uint64_t, uint64_t>
 {
-	auto status = session_->context.audio.output_status();
+	auto status = session_->system.output_status();
 	return {status.voices_created, status.voices_played};
 }
 void DirectSoundManager::Update()
 {
-	auto& system = session_->context.audio;
+	auto& system = session_->system;
 	if (session_->trace) ++session_->frame;
 	if (session_->silent && !system.advance(1.0 / 60.0)) Logger::WriteTop(L"Audio clock error");
 	auto status = system.output_status();
@@ -99,7 +102,7 @@ void DirectSoundManager::Update()
 }
 ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool createAlways)
 {
-	auto& system = session_->context.audio;
+	auto& system = session_->system;
 	if (!createAlways) {
 		Lock guard(lock_);
 		if (auto it = mapPlayer_.find(path); it != mapPlayer_.end())
@@ -159,7 +162,7 @@ ref_count_ptr<SoundDivision> DirectSoundManager::GetSoundDivision(int index)
 void SoundDivision::SetVolumeRate(double rate)
 {
 	if (auto owner = session_.lock())
-		if (owner->context.audio.set_division_volume(static_cast<audio::division>(index_), rate))
+		if (owner->system.set_division_volume(static_cast<audio::division>(index_), rate))
 			rateVolume_ = std::clamp(rate, 0.0, 100.0);
 }
 ref_count_ptr<SoundInfo> DirectSoundManager::GetSoundInfo(std::wstring path)
@@ -197,7 +200,7 @@ bool SoundPlayer::Play(PlayStyle& style)
 	if (!s) return false;
 	audio::PlayParams p{style.GetStartTime(), style.IsLoopEnable(), style.GetLoopStartTime(),
 		style.GetLoopEndTime()};
-	auto snapshot = s->context.audio.voice_snapshot(voice_->handle);
+	auto snapshot = s->system.voice_snapshot(voice_->handle);
 	if (!snapshot) return false;
 	p.resume_from_pause = style.IsRestart();
 	p.retrigger_if_playing = woo::retrigger(fileBytes_, snapshot->stream);
@@ -205,7 +208,7 @@ bool SoundPlayer::Play(PlayStyle& style)
 		auto info = manager->GetSoundInfo(path_);
 		if (info != NULL) woo::apply_sound_info(p, info->GetLoopStartTime(), info->GetLoopEndTime());
 	}
-	auto& audio = s->context.audio;
+	auto& audio = s->system;
 	if (!s->trace) return audio.play(voice_->handle, p).has_value();
 	// The headless game advances on one thread. Count starts, including accepted restarts.
 	auto before = audio.output_status().voices_played;
@@ -219,7 +222,7 @@ WAVEFORMATEX SoundPlayer::GetWaveFormat()
 {
 	WAVEFORMATEX format{};
 	if (auto s = voice_->owner.lock()) {
-		auto snapshot = s->context.audio.voice_snapshot(voice_->handle);
+		auto snapshot = s->system.voice_snapshot(voice_->handle);
 		if (snapshot) {
 			format.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
 			format.nSamplesPerSec = snapshot->stream.sample_rate;
@@ -234,58 +237,58 @@ WAVEFORMATEX SoundPlayer::GetWaveFormat()
 bool SoundPlayer::Stop()
 {
 	auto s = voice_->owner.lock();
-	return s && s->context.audio.stop(voice_->handle);
+	return s && s->system.stop(voice_->handle);
 }
 bool SoundPlayer::IsPlaying()
 {
 	auto s = voice_->owner.lock();
-	return s && s->context.audio.is_playing(voice_->handle);
+	return s && s->system.is_playing(voice_->handle);
 }
 bool SoundPlayer::Seek(double time)
 {
 	auto s = voice_->owner.lock();
-	return s && s->context.audio.seek(voice_->handle, time);
+	return s && s->system.seek(voice_->handle, time);
 }
 bool SoundPlayer::SetVolumeRate(double rate)
 {
 	auto s = voice_->owner.lock();
-	return s && s->context.audio.set_volume(voice_->handle, rate);
+	return s && s->system.set_volume(voice_->handle, rate);
 }
 bool SoundPlayer::SetPanRate(double rate)
 {
 	auto s = voice_->owner.lock();
-	return s && s->context.audio.set_pan(voice_->handle, rate);
+	return s && s->system.set_pan(voice_->handle, rate);
 }
 void SoundPlayer::SetSoundDivision(int index)
 {
 	if (index >= 0 && index <= SoundDivision::DIVISION_VOICE)
-		if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->context.audio.set_division(voice_->handle, static_cast<audio::division>(index));
+		if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->system.set_division(voice_->handle, static_cast<audio::division>(index));
 }
 void SoundPlayer::SetFade(double rate)
 {
-	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->context.audio.set_fade(voice_->handle, rate);
+	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->system.set_fade(voice_->handle, rate);
 }
 void SoundPlayer::SetFadeDelete(double rate)
 {
-	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->context.audio.set_fade_delete(voice_->handle, rate);
+	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->system.set_fade_delete(voice_->handle, rate);
 }
 void SoundPlayer::SetAutoDelete(bool enabled)
 {
-	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->context.audio.set_auto_delete(voice_->handle, enabled);
+	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->system.set_auto_delete(voice_->handle, enabled);
 }
 void SoundPlayer::Delete()
 {
-	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->context.audio.destroy_voice(voice_->handle);
+	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->system.destroy_voice(voice_->handle);
 }
 double SoundPlayer::GetVolumeRate()
 {
 	auto s = voice_->owner.lock();
-	return s ? s->context.audio.volume(voice_->handle).value_or(0) : 0;
+	return s ? s->system.volume(voice_->handle).value_or(0) : 0;
 }
 double SoundPlayer::GetFadeVolumeRate()
 {
 	auto s = voice_->owner.lock();
-	return s ? s->context.audio.fade_rate(voice_->handle).value_or(0) : 0;
+	return s ? s->system.fade_rate(voice_->handle).value_or(0) : 0;
 }
 
 bool DirectSoundManager::AddSoundInfoFromFile(std::wstring path)

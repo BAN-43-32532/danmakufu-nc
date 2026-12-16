@@ -2,7 +2,10 @@
 #include "GstdUtility.hpp"
 #include "Logger.hpp"
 #include <cassert>
+#include <expected>
+#include <mutex>
 #include <zlib.h>
+#include "EngineServices.hpp"
 
 using namespace gstd;
 
@@ -666,33 +669,53 @@ ref_count_ptr<ByteBuffer> ArchiveFile::GetBuffer(std::string name)
 //FileManager
 **********************************************************/
 FileManager* FileManager::thisBase_ = NULL;
-FileManager::FileManager()
-{
-}
+struct FileManager::Loading {
+	// A queued event keeps just its registration alive. Reusing a listener address
+	// after removal cannot redirect old events to the new object.
+	struct Registration {
+		std::recursive_mutex callback;
+		LoadThreadListener* listener{};
+	};
+	std::mutex gate;
+	std::map<LoadThreadListener*, std::shared_ptr<Registration>> listeners;
+	std::unique_ptr<engine::jobs::JobSystem> fallback;
+	engine::jobs::JobSystem* jobs{};
+	bool closed{};
+};
+
+FileManager::FileManager() : loading_(std::make_unique<Loading>()) {}
 FileManager::~FileManager()
 {
 	EndLoadThread();
+	if (thisBase_ == this) thisBase_ = nullptr;
 }
+
+void FileManager::BindJobs(EngineServices& services)
+{
+	loading_->jobs = &services.jobs;
+}
+
 bool FileManager::Initialize()
 {
-	if (thisBase_ != NULL)
-		return false;
+	if (thisBase_ != NULL) return false;
 	thisBase_ = this;
-	threadLoad_ = new LoadThread();
-	threadLoad_->Start();
 	return true;
 }
+
 void FileManager::EndLoadThread()
 {
+	auto& state = *loading_;
+	engine::jobs::JobSystem* jobs;
 	{
-		Lock lock(lock_);
-		if (threadLoad_ == NULL)
-			return;
-		threadLoad_->Stop();
-		threadLoad_->Join();
-		threadLoad_ = NULL;
+		std::lock_guard lock(state.gate);
+		state.closed = true;
+		jobs = state.jobs;
 	}
+	if (!jobs || jobs->is_loading_thread()) return;
+	jobs->wait_loading_idle();
+	if (state.fallback) jobs->stop();
 }
+
 bool FileManager::AddArchiveFile(std::wstring path)
 {
 	if (mapArchiveFile_.find(path) != mapArchiveFile_.end())
@@ -774,7 +797,7 @@ ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path)
 			std::wstring module = PathProperty::GetModuleDirectory();
 			module = PathProperty::GetUnique(module);
 
-			std::wstring target = StringUtility::ReplaceAll(path, module, L"");
+			std::wstring target = StringUtility::ReplaceAll(path, module, std::wstring{});
 			for (int iEntry = 0; iEntry < listEntry.size(); iEntry++) {
 				ref_count_ptr<ArchiveFileEntry> entry = listEntry[iEntry];
 				std::wstring dir = entry->GetDirectory();
@@ -825,146 +848,65 @@ void FileManager::_ReleaseByteBuffer(ref_count_ptr<ArchiveFileEntry> entry)
 		}
 	}
 }
-void FileManager::AddLoadThreadEvent(ref_count_ptr<FileManager::LoadThreadEvent> event)
+void FileManager::AddLoadThreadEvent(ref_count_ptr<LoadThreadEvent> event)
 {
-	{
-		Lock lock(lock_);
-		if (threadLoad_ == NULL)
-			return;
-		threadLoad_->AddEvent(event);
+	auto& state = *loading_;
+	std::lock_guard lock(state.gate);
+	if (state.closed && (!state.jobs || !state.jobs->is_loading_thread())) return;
+	auto it = state.listeners.find(event->GetListener());
+	if (it == state.listeners.end()) return;
+	if (!state.jobs) {
+		// Standalone tools that only read files never launch a pool.
+		auto jobs = std::make_unique<engine::jobs::JobSystem>();
+		if (!jobs->start({1})) throw wexception(L"Cannot start file loader");
+		state.fallback = std::move(jobs);
+		state.jobs = state.fallback.get();
 	}
+	if (!state.jobs->post_loading([registration = it->second, event] {
+		std::lock_guard guard(registration->callback);
+		if (registration->listener) registration->listener->CallFromLoadThread(event);
+	})) throw wexception(L"File loader unavailable");
 }
-void FileManager::AddLoadThreadListener(FileManager::LoadThreadListener* listener)
+
+void FileManager::AddLoadThreadListener(LoadThreadListener* listener)
 {
-	{
-		Lock lock(lock_);
-		if (threadLoad_ == NULL)
-			return;
-		threadLoad_->AddListener(listener);
-	}
+	auto& state = *loading_;
+	std::lock_guard lock(state.gate);
+	if (state.closed || !listener || state.listeners.contains(listener)) return;
+	auto registration = std::make_shared<Loading::Registration>();
+	registration->listener = listener;
+	state.listeners.emplace(listener, std::move(registration));
 }
-void FileManager::RemoveLoadThreadListener(FileManager::LoadThreadListener* listener)
+
+void FileManager::RemoveLoadThreadListener(LoadThreadListener* listener)
 {
+	std::shared_ptr<Loading::Registration> registration;
 	{
-		Lock lock(lock_);
-		if (threadLoad_ == NULL)
-			return;
-		threadLoad_->RemoveListener(listener);
+		std::lock_guard lock(loading_->gate);
+		auto node = loading_->listeners.extract(listener);
+		if (node.empty()) return;
+		registration = std::move(node.mapped());
 	}
+	// Never wait for a callback under the file, queue or listener-map lock.
+	std::lock_guard guard(registration->callback);
+	registration->listener = nullptr;
 }
+
+bool FileManager::IsThreadLoadComplete()
+{
+	std::lock_guard lock(loading_->gate);
+	return !loading_->jobs || loading_->jobs->is_loading_idle();
+}
+
 void FileManager::WaitForThreadLoadComplete()
 {
-	while (!threadLoad_->IsThreadLoadComplete()) {
-		Sleep(1);
-	}
-}
-
-//FileManager::LoadThread
-FileManager::LoadThread::LoadThread()
-{
-}
-FileManager::LoadThread::~LoadThread()
-{
-}
-void FileManager::LoadThread::_Run()
-{
-	while (this->GetStatus() == RUN) {
-		signal_.Wait(10);
-
-		while (this->GetStatus() == RUN) {
-			// Logger::WriteTop(StringUtility::Format("ロードイベント取り出し開始"));
-			ref_count_ptr<FileManager::LoadThreadEvent> event = NULL;
-			{
-				Lock lock(lockEvent_);
-				if (listEvent_.size() == 0)
-					break;
-				event = listEvent_.front();
-				//listPath_.erase(event->GetPath());
-				listEvent_.pop_front();
-			}
-			// Logger::WriteTop(StringUtility::Format("ロードイベント取り出し完了：%s", event->GetPath().c_str()));
-
-			// Logger::WriteTop(StringUtility::Format("ロード開始：%s", event->GetPath().c_str()));
-			{
-				Lock lock(lockListener_);
-				std::list<FileManager::LoadThreadListener*>::iterator itr;
-				for (itr = listListener_.begin(); itr != listListener_.end(); itr++) {
-					FileManager::LoadThreadListener* listener = (*itr);
-					if (event->GetListener() == listener)
-						listener->CallFromLoadThread(event);
-				}
-			}
-			// Logger::WriteTop(StringUtility::Format("ロード完了：%s", event->GetPath().c_str()));
-		}
-		Sleep(1); //TODO なぜか待機入れると落ちづらい？
-	}
-
+	engine::jobs::JobSystem* jobs;
 	{
-		Lock lock(lockListener_);
-		listListener_.clear();
+		std::lock_guard lock(loading_->gate);
+		jobs = loading_->jobs;
 	}
-}
-void FileManager::LoadThread::Stop()
-{
-	Thread::Stop();
-	signal_.SetSignal();
-}
-bool FileManager::LoadThread::IsThreadLoadComplete()
-{
-	bool res = false;
-	{
-		Lock lock(lockEvent_);
-		res = listEvent_.size() == 0;
-	}
-	return res;
-}
-bool FileManager::LoadThread::IsThreadLoadExists(std::wstring path)
-{
-	bool res = false;
-	{
-		Lock lock(lockEvent_);
-		// res = listPath_.find(path) != listPath_.end();
-	}
-	return res;
-}
-void FileManager::LoadThread::AddEvent(ref_count_ptr<FileManager::LoadThreadEvent> event)
-{
-	{
-		Lock lock(lockEvent_);
-		std::wstring path = event->GetPath();
-		if (IsThreadLoadExists(path))
-			return;
-		listEvent_.push_back(event);
-		// listPath_.insert(path);
-		signal_.SetSignal();
-		signal_.SetSignal(false);
-	}
-}
-void FileManager::LoadThread::AddListener(FileManager::LoadThreadListener* listener)
-{
-	{
-		Lock lock(lockListener_);
-		std::list<FileManager::LoadThreadListener*>::iterator itr;
-		for (itr = listListener_.begin(); itr != listListener_.end(); itr++) {
-			if (*itr == listener)
-				return;
-		}
-
-		listListener_.push_back(listener);
-	}
-}
-void FileManager::LoadThread::RemoveListener(FileManager::LoadThreadListener* listener)
-{
-	{
-		Lock lock(lockListener_);
-		std::list<FileManager::LoadThreadListener*>::iterator itr;
-		for (itr = listListener_.begin(); itr != listListener_.end(); itr++) {
-			if (*itr != listener)
-				continue;
-			listListener_.erase(itr);
-			break;
-		}
-	}
+	// The single consumer cannot wait for its own callback to finish.
+	if (jobs && !jobs->is_loading_thread()) jobs->wait_loading_idle();
 }
 
 /**********************************************************

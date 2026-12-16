@@ -66,28 +66,23 @@
   "buildPresets": [
     {
       "name": "release",
-      "configurePreset": "release",
-      "jobs": 6
+      "configurePreset": "release"
     },
     {
       "name": "relwithdebinfo",
-      "configurePreset": "relwithdebinfo",
-      "jobs": 6
+      "configurePreset": "relwithdebinfo"
     },
     {
       "name": "debug",
-      "configurePreset": "debug",
-      "jobs": 6
+      "configurePreset": "debug"
     },
     {
       "name": "analyzer",
-      "configurePreset": "analyzer",
-      "jobs": 6
+      "configurePreset": "analyzer"
     },
     {
       "name": "ubsan",
-      "configurePreset": "ubsan",
-      "jobs": 6
+      "configurePreset": "ubsan"
     }
   ]
 }

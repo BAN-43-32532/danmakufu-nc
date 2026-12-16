@@ -1,6 +1,7 @@
 # Use -PackageOnly on checkouts without HSoB playtest assets.
-param([string]$HSoBRoot = "$PSScriptRoot/../playtest/hsob", [switch]$PackageOnly)
+param([string]$HSoBRoot = "$PSScriptRoot/../playtest/hsob", [switch]$PackageOnly, [switch]$HSoB1xOnly)
 $ErrorActionPreference = 'Stop'
+if ($PackageOnly -and $HSoB1xOnly) { throw 'Choose either -PackageOnly or -HSoB1xOnly.' }
 $build = Join-Path (Split-Path $PSScriptRoot) build
 $work = (New-Item -ItemType Directory -Path (Join-Path $build ('woo-' + [guid]::NewGuid()))).FullName
 foreach ($exe in 'dnh_woo2.exe', 'config.exe') {
@@ -149,6 +150,7 @@ function Test-BackendSettings {
 }
 
 function Test-HSoB([string]$backend) {
+    $scales = if ($HSoB1xOnly) { 1 } else { 1,2 }
     $device = if ($backend -eq 'vulkan') { 'is_warp=[01] debug_active=[01]' } else { 'is_warp=1 debug_active=1' }
     $scenes = @{
         337 = 'cursor'; 436 = 'rank'; 474 = 'rank'
@@ -157,7 +159,7 @@ function Test-HSoB([string]$backend) {
         843 = 'transition'; 858 = 'transition'; 878 = 'mask'
     }
     $shots = ($scenes.Keys | ForEach-Object { "--capture-frame $_" }) -join ' '
-    foreach ($scale in 1,2) {
+    foreach ($scale in $scales) {
         $game = (New-Item -ItemType Directory -Path "$work/hsob-$backend-$scale").FullName
         Copy-Item -LiteralPath "$work/dnh_woo2.exe", "$HSoBRoot/th_dnh.def", "$HSoBRoot/config.dat", "$PSScriptRoot/../tools/hsob-scenes.keys" -Destination $game
         try {
@@ -188,15 +190,17 @@ function Test-HSoB([string]$backend) {
             }
         }
     }
-    foreach ($n in $scenes.Keys | Sort-Object) {
-        $name = "stage1.bmp.f$n.bmp"
-        & "$build/bin/dnh_graphics_test.exe" --compare-scene "$work/hsob-$backend-1/$name" "$work/hsob-$backend-2/$name" $scenes[$n]
-        if ($LASTEXITCODE) { throw "$backend scene $n failed in $work" }
+    if (!$HSoB1xOnly) {
+        foreach ($n in $scenes.Keys | Sort-Object) {
+            $name = "stage1.bmp.f$n.bmp"
+            & "$build/bin/dnh_graphics_test.exe" --compare-scene "$work/hsob-$backend-1/$name" "$work/hsob-$backend-2/$name" $scenes[$n]
+            if ($LASTEXITCODE) { throw "$backend scene $n failed in $work" }
+        }
+        & "$build/bin/dnh_graphics_test.exe" --compare-scene "$work/hsob-$backend-1/stage1.bmp" "$work/hsob-$backend-2/stage1.bmp" stage
+        if ($LASTEXITCODE) { throw "$backend stage failed in $work" }
     }
-    & "$build/bin/dnh_graphics_test.exe" --compare-scene "$work/hsob-$backend-1/stage1.bmp" "$work/hsob-$backend-2/stage1.bmp" stage
-    if ($LASTEXITCODE) { throw "$backend stage failed in $work" }
     if ($backend -eq 'vulkan') {
-        foreach ($scale in 1,2) {
+        foreach ($scale in $scales) {
             foreach ($name in @('stage1.bmp') + @($scenes.Keys | ForEach-Object { "stage1.bmp.f$_.bmp" })) {
                 & "$build/bin/dnh_graphics_test.exe" --compare-pixels "$work/hsob-d3d12-$scale/$name" "$work/hsob-vulkan-$scale/$name"
                 if ($LASTEXITCODE) { throw "Vulkan difference at $name in $work" }
@@ -205,7 +209,7 @@ function Test-HSoB([string]$backend) {
     }
     if ($backend -eq 'd3d11') {
         $names = @('stage1.bmp') + @($scenes.Keys | ForEach-Object { "stage1.bmp.f$_.bmp" })
-        foreach ($scale in 1,2) {
+        foreach ($scale in $scales) {
             foreach ($name in $names) {
                 $a = (Get-FileHash -LiteralPath "$work/hsob-d3d12-$scale/$name" -Algorithm SHA256).Hash
                 $b = (Get-FileHash -LiteralPath "$work/hsob-d3d11-$scale/$name" -Algorithm SHA256).Hash
@@ -219,15 +223,17 @@ function Test-HSoB([string]$backend) {
 $saved = $env:DNH_BACKEND
 try {
     $env:DNH_BACKEND = $null
-    Test-BackendSettings
     $hasVulkan = (ConvertFrom-StringData (Invoke-Config '--list-backends')).vulkan -eq '1'
-    if ($hasVulkan) { Test-WooBackend vk '--backend=vulkan' vulkan }
-    $env:DNH_BACKEND = 'd3d11'
-    Test-WooBackend environment '' d3d11
-    Test-WooBackend cli '--backend=d3d12' d3d12
-    Test-WooBackend invalid '--backend=unknown' ''
-    $env:DNH_BACKEND = 'unknown_env'
-    Test-WooBackend invalid_env '' ''
+    if (!$HSoB1xOnly) {
+        Test-BackendSettings
+        if ($hasVulkan) { Test-WooBackend vk '--backend=vulkan' vulkan }
+        $env:DNH_BACKEND = 'd3d11'
+        Test-WooBackend environment '' d3d11
+        Test-WooBackend cli '--backend=d3d12' d3d12
+        Test-WooBackend invalid '--backend=unknown' ''
+        $env:DNH_BACKEND = 'unknown_env'
+        Test-WooBackend invalid_env '' ''
+    }
     if (!$PackageOnly) {
         $env:DNH_BACKEND = $null
         Test-HSoB d3d12

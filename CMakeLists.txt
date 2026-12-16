@@ -17,11 +17,26 @@ set(DNH_PGO_MODE OFF CACHE STRING "GCC profile-guided optimization mode")
 set_property(CACHE DNH_PGO_MODE PROPERTY STRINGS OFF GENERATE USE)
 
 set(dnh_optimization_flags
-    "$<$<BOOL:${DNH_ENABLE_LTO}>:-flto>"
+    "$<$<BOOL:${DNH_ENABLE_LTO}>:-flto=auto>"
     "$<$<STREQUAL:${DNH_PGO_MODE},GENERATE>:-fprofile-generate=${CMAKE_BINARY_DIR}/pgo>"
     "$<$<STREQUAL:${DNH_PGO_MODE},USE>:-fprofile-use=${CMAKE_BINARY_DIR}/pgo>")
 add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-ffunction-sections;-fdata-sections;-m64;-march=x86-64;-mno-fma;-ffp-contract=off;${dnh_optimization_flags}>")
 add_link_options(${dnh_optimization_flags} -Wl,--gc-sections "$<$<CONFIG:Release>:-s>")
+
+# WinLibs auto-detection reports one LTRANS slot on Windows. Give the
+# linker the host's count explicitly and run only one LTO link at a time.
+cmake_host_system_information(RESULT dnh_cores QUERY NUMBER_OF_LOGICAL_CORES)
+cmake_host_system_information(RESULT dnh_ram_mb QUERY TOTAL_PHYSICAL_MEMORY)
+# GCC module builds and LTRANS overlap. Budget one pair per 2 GiB of RAM.
+math(EXPR dnh_memory_slots "(${dnh_ram_mb} + 2047) / 2048")
+set(dnh_limits ${dnh_cores} ${dnh_memory_slots})
+list(SORT dnh_limits COMPARE NATURAL)
+list(GET dnh_limits 0 dnh_lto_jobs)
+find_program(dnh_lto_make mingw32-make REQUIRED)
+set(CMAKE_CXX_LINKER_LAUNCHER "${CMAKE_COMMAND};-E;env;MAKE=${dnh_lto_make}")
+set_property(GLOBAL PROPERTY JOB_POOLS lto_link=1 module_compile=${dnh_memory_slots})
+set(CMAKE_JOB_POOL_LINK lto_link)
+add_link_options("$<$<CONFIG:Release>:-flto=auto;-flto=${dnh_lto_jobs}>")
 
 function(dnh_apply_engine_checks target)
     target_compile_options(${target} PRIVATE
@@ -60,6 +75,7 @@ target_compile_definitions(SDL3-static PRIVATE SDL_LEAN_AND_MEAN SDL_DISABLE_STB
 # Discard unused C library internals across archive members, leaving engine modules at -O3.
 set_property(TARGET SDL3-static zlib ogg vorbis dr_mp3 PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 
+set(CMAKE_JOB_POOL_COMPILE module_compile)
 add_library(spdlog STATIC third_party/spdlog/src/spdlog.cpp third_party/spdlog/src/async.cpp)
 target_include_directories(spdlog SYSTEM PUBLIC third_party/spdlog/include)
 target_compile_definitions(spdlog PUBLIC SPDLOG_COMPILED_LIB SPDLOG_USE_STD_FORMAT SPDLOG_DISABLE_DEFAULT_LOGGER)
@@ -71,10 +87,10 @@ set_property(TARGET spdlog PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 add_library(dnh_engine STATIC)
 target_sources(dnh_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
-        engine/core/type.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
+        engine/core/type.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
         engine/platform/platform.cppm engine/math/math.cppm engine/image/image.cppm engine/graphics/graphics.cppm
         engine/text/text.cppm engine/shader/shader.cppm
-    PRIVATE engine/core/log.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
+    PRIVATE engine/jobs/jobs.cpp engine/core/log.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
         engine/shader/spirv.cpp engine/shader/validate.cpp)
@@ -82,6 +98,7 @@ set_source_files_properties(engine/image/image.cpp engine/graphics/probe.cpp eng
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/graphics/probe.cpp engine/graphics/vulkan.cpp
     PROPERTIES COMPILE_OPTIONS "-isystem${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/src/video/khronos")
+set_source_files_properties(engine/jobs/jobs.cpp PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 target_link_libraries(dnh_engine PRIVATE spdlog zlib d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi SDL3::SDL3-static
@@ -90,7 +107,7 @@ target_link_libraries(dnh_engine PRIVATE spdlog zlib d3d12 d3d11 dxgi d3dcompile
 dnh_apply_engine_checks(dnh_engine)
 
 enable_testing()
-foreach(name IN ITEMS audio platform graphics shader vulkan log unicode)
+foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs)
     set(target dnh_${name}_test)
     add_executable(${target} tests/${name}.cpp)
     target_link_libraries(${target} PRIVATE dnh_engine)
@@ -119,6 +136,11 @@ add_library(woo_base STATIC ${base_sources})
 target_compile_definitions(woo_base PUBLIC WIN32 _WINDOWS UNICODE _UNICODE)
 target_link_libraries(woo_base PUBLIC zlib dnh_engine SDL3::SDL3-static
     winmm comctl32 gdi32 shlwapi psapi)
+
+target_sources(dnh_jobs_test PRIVATE tests/loading.cpp)
+target_include_directories(dnh_jobs_test SYSTEM PRIVATE source/GcLib)
+target_link_libraries(dnh_jobs_test PRIVATE woo_base)
+set_tests_properties(jobs PROPERTIES TIMEOUT 60)
 
 add_executable(dnh_asset_audit EXCLUDE_FROM_ALL tests/assets.cpp)
 target_link_libraries(dnh_asset_audit PRIVATE woo_base)

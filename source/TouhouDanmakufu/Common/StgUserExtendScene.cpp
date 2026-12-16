@@ -94,7 +94,7 @@ void StgUserExtendSceneScriptManager::Work()
 		StgControlScriptManager::Work();
 		objectManager_->WorkObject();
 	} else {
-		systemController_->GetSystemInformation()->SetError(error_);
+		systemController_->GetSystemInformation()->SetError(LoadError());
 	}
 }
 void StgUserExtendSceneScriptManager::Render()

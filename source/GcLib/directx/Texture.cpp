@@ -205,11 +205,11 @@ TextureManager::TextureManager()
 }
 TextureManager::~TextureManager()
 {
+	FileManager::GetBase()->RemoveLoadThreadListener(this);
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	graphics->RemoveDirectGraphicsListener(this);
 	this->Clear();
 
-	FileManager::GetBase()->RemoveLoadThreadListener(this);
 
 	thisBase_ = NULL;
 }

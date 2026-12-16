@@ -27,7 +27,7 @@ void StgStageScriptManager::SetError(std::wstring error)
 }
 bool StgStageScriptManager::IsError()
 {
-	bool res = error_ != L"" || stageController_->GetSystemInformation()->IsError();
+	bool res = StgControlScriptManager::IsError() || stageController_->GetSystemInformation()->IsError();
 	return res;
 }
 

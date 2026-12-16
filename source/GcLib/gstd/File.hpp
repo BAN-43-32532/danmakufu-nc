@@ -4,8 +4,10 @@
 #include "GstdConstant.hpp"
 #include "GstdUtility.hpp"
 #include "Thread.hpp"
+#include <memory>
 
 namespace gstd {
+struct EngineServices;
 
 const std::string HEADER_ARCHIVEFILE = "ArchiveFile";
 const std::string HEADER_RECORDFILE = "RecordBufferFile";
@@ -302,7 +304,6 @@ class ManagedFileReader;
 class FileManager {
 public:
 	class LoadObject;
-	class LoadThread;
 	class LoadThreadListener;
 	class LoadThreadEvent;
 	friend ManagedFileReader;
@@ -312,6 +313,8 @@ public:
 	FileManager();
 	virtual ~FileManager();
 	virtual bool Initialize();
+	void BindJobs(EngineServices& services);
+	bool IsThreadLoadComplete();
 	void EndLoadThread();
 	bool AddArchiveFile(std::wstring path);
 	bool RemoveArchiveFile(std::wstring path);
@@ -324,7 +327,8 @@ public:
 
 protected:
 	gstd::CriticalSection lock_;
-	gstd::ref_count_ptr<LoadThread> threadLoad_;
+	struct Loading;
+	std::unique_ptr<Loading> loading_;
 	std::map<std::wstring, ref_count_ptr<ArchiveFile>> mapArchiveFile_;
 	std::map<std::wstring, ref_count_ptr<ByteBuffer>> mapByteBuffer_;
 
@@ -338,29 +342,6 @@ private:
 class FileManager::LoadObject {
 public:
 	virtual ~LoadObject(){};
-};
-
-class FileManager::LoadThread : public Thread {
-public:
-	LoadThread();
-	virtual ~LoadThread();
-	virtual void Stop();
-	bool IsThreadLoadComplete();
-	bool IsThreadLoadExists(std::wstring path);
-	void AddEvent(ref_count_ptr<FileManager::LoadThreadEvent> event);
-	void AddListener(FileManager::LoadThreadListener* listener);
-	void RemoveListener(FileManager::LoadThreadListener* listener);
-
-protected:
-	virtual void _Run();
-	// std::set<std::string> listPath_;
-	std::list<ref_count_ptr<FileManager::LoadThreadEvent>> listEvent_;
-	std::list<FileManager::LoadThreadListener*> listListener_;
-
-private:
-	gstd::CriticalSection lockEvent_;
-	gstd::CriticalSection lockListener_;
-	gstd::ThreadSignal signal_;
 };
 
 class FileManager::LoadThreadListener {

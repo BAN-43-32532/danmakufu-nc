@@ -1,6 +1,7 @@
 #ifndef __DIRECTX_SHADER__
 #define __DIRECTX_SHADER__
 
+#include <atomic>
 #include "DirectGraphics.hpp"
 #include "DxConstant.hpp"
 #include "Texture.hpp"
@@ -29,7 +30,7 @@ private:
 	ShaderManager* manager_;
 std::shared_ptr<GpuEffect> effect_=std::make_shared<GpuEffect>();
 	std::wstring name_;
-	volatile bool bLoad_;
+	std::atomic<bool> bLoad_{};
 	volatile bool bText_;
 };
 

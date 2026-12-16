@@ -98,7 +98,7 @@ void ShaderManager::_ReleaseShaderData(std::wstring name)
 }
 
 bool ShaderManager::_CreateFromFile(std::wstring path) {
-  lastError_ = L"";
+  lastError_.clear();
   if (IsDataExists(path)) { return true; }
 
   path                             = PathProperty::GetUnique(path);
@@ -147,7 +147,7 @@ bool ShaderManager::_CreateFromFile(std::wstring path) {
 }
 
 bool ShaderManager::_CreateFromText(std::string& source) {
-  lastError_      = L"";
+  lastError_.clear();
   std::wstring id = _GetTextSourceID(source);
   if (IsDataExists(id)) { return true; }
 

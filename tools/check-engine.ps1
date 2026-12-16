@@ -1,3 +1,4 @@
+#Requires -Version 7.2
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $engine = Join-Path $root 'engine'
@@ -61,20 +62,41 @@ try {
         if ($before -eq $modules.Count) { throw 'Circular module dependency' }
     }
 
-    $failed = @()
-    foreach ($file in $files) {
-        Write-Host "Check $($file.Name)"
-        $lang = @('-x', 'c++') + $cxx + $pcm
-        if ($file.Name -in 'com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','vulkan.cpp','text.cpp','shader.cpp') { $lang += '-DWIDL_C_INLINE_WRAPPERS' }
-        if ($file.Name -in 'system.cpp','com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','vulkan.cpp','text.cpp','shader.cpp') { $lang += '-DCINTERFACE', '-DCOBJMACROS' }
-        if ($file.Name -eq 'log.cpp') {
-            $lang += "-isystem$root/third_party/spdlog/include", '-DSPDLOG_COMPILED_LIB', '-DSPDLOG_USE_STD_FORMAT', '-DSPDLOG_DISABLE_DEFAULT_LOGGER', '-DSPDLOG_NO_EXCEPTIONS'
+    # The PCM graph is immutable here. Keep LLVM's per-process working sets bounded.
+    $throttle = [Math]::Clamp([Environment]::ProcessorCount, 1, 6)
+    Write-Host "clang-tidy parallelism=$throttle"
+    $failed = @($files | ForEach-Object -Parallel {
+        $ErrorActionPreference = 'Stop'
+        $file = $_
+        $winlibs = $using:winlibs
+        $llvm = $using:llvm
+        $sysroot = $using:sysroot
+        $root = $using:root
+        $clean = $using:clean
+        $gnu = $using:gnu
+        $cxx = $using:cxx
+        $pcm = $using:pcm
+        $flags = $using:flags
+        try {
+            Write-Host "Check $($file.Name)"
+            $lang = @('-x', 'c++') + $cxx + $pcm
+            if ($file.Name -in 'com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','vulkan.cpp','text.cpp','shader.cpp') { $lang += '-DWIDL_C_INLINE_WRAPPERS' }
+            if ($file.Name -in 'system.cpp','com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','vulkan.cpp','text.cpp','shader.cpp') { $lang += '-DCINTERFACE', '-DCOBJMACROS' }
+            if ($file.Name -eq 'jobs.cpp') { $lang += '-D_WIN32_WINNT=0x0A00' }
+            if ($file.Name -eq 'log.cpp') {
+                $lang += "-isystem$root/third_party/spdlog/include", '-DSPDLOG_COMPILED_LIB', '-DSPDLOG_USE_STD_FORMAT', '-DSPDLOG_DISABLE_DEFAULT_LOGGER', '-DSPDLOG_NO_EXCEPTIONS'
+            }
+            if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
+            $diagnostics = & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `
+                --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @gnu @lang @flags 2>&1
+            $code = $LASTEXITCODE
+            if ($diagnostics) { Write-Host ($diagnostics -join [Environment]::NewLine) }
+            if ($code) { $file.FullName }
+        } catch {
+            Write-Host ($_ | Out-String)
+            $file.FullName
         }
-        if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
-        & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `
-            --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @gnu @lang @flags
-        if ($LASTEXITCODE) { $failed += $file.Name }
-    }
+    } -ThrottleLimit $throttle)
     if ($failed.Count) { throw "clang-tidy failed: $($failed -join ', ')" }
 } finally {
     Get-ChildItem -LiteralPath $bmi -File | Remove-Item

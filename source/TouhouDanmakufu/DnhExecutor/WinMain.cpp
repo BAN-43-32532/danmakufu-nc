@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL_main.h>
+#include "../../GcLib/gstd/EngineServices.hpp"
 import dnh.engine.platform;
 
 extern "C" {
@@ -14,6 +15,11 @@ __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 1;
 
 namespace {
 struct Session {
+	explicit Session(bool headless)
+		: core(headless ? engine::audio::audio_output_mode::silent_virtual_clock
+		                : engine::audio::audio_output_mode::auto_xaudio2) {}
+	engine::EngineContext core;
+	gstd::EngineServices services{core.log, core.jobs, core.audio};
 	engine::platform::Window window;
 	engine::platform::WindowMetrics metrics;
 	EApplication* app{};
@@ -114,7 +120,8 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     return SDL_APP_FAILURE;
   if ((sample_only || !captures.empty() || !stage_captures.empty()) && (!warp || dump.empty())) return SDL_APP_FAILURE;
   if (((hold_shot || stage_seed) && !live_stage) || (warp_scale != 1 && !warp) || (!stage_captures.empty() && !stage_limit)) return SDL_APP_FAILURE;
-  auto* session         = new Session;
+  if (!headless) (void)engine::jobs::apply_performance_qos();
+  auto* session         = new Session(headless);
   *state                = session;
   auto*          config = DnhConfiguration::CreateInstance();
   BackendRequest request{options["backend"], strict, options["gpu_boost"] != "0"};
@@ -135,6 +142,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     window_fallback = true;
   }
   auto* logger = ELogger::CreateInstance();
+  logger->BindLog(session->services);
   logger->Initialize(headless || config->IsLogFile(), !headless && config->IsLogWindow());
   EPathProperty::CreateInstance();
   auto* app = session->app = EApplication::CreateInstance();
@@ -147,6 +155,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     Logger::WriteTop(L"Unknown configured backend, falling back to auto");
     request.name = "auto";
   }
+  app->context = &session->services;
   app->backend_request     = std::move(request);
   app->headless            = headless;
   app->warp                = warp;
