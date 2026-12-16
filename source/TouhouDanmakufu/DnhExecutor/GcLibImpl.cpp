@@ -23,13 +23,14 @@ bool EApplication::_Initialize()
 	EFpsController* fpsController = EFpsController::CreateInstance();
 
 	DnhConfiguration* config = DnhConfiguration::GetInstance();
-	EDirectGraphics* graphics = EDirectGraphics::CreateInstance();
+  EDirectGraphics*  graphics                  = EDirectGraphics::CreateInstance();
+  graphics->session.dpi                       = initial_dpi;
   graphics->session.device.prefer_warp        = warp;
   graphics->session.device.enable_debug_layer = warp;
   graphics->session.present                   = present;
   if (!graphics->Initialize(main_window)) return false;
   HWND hWndMain = main_window;
-	if (hWndMain) {
+  if (hWndMain) {
 		WindowLogger::InsertOpenCommandInSystemMenu(hWndMain);
 		auto icon = LoadIcon(GetApplicationHandle(), MAKEINTRESOURCE(IDI_ICON));
 		SendMessage(hWndMain, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
@@ -94,49 +95,58 @@ bool EApplication::_Initialize()
 
 	Logger::WriteTop(L"アプリケーション初期化完了");
 
-	return true;
+  return true;
 }
+
 // Optional WARP diagnostics. Keep draw order and depth contents across readbacks.
 static auto dump_projected_layers(GraphicsSession& session, std::wstring const& path) -> void {
   auto passes = std::move(session.frame.passes);
   session.frame.passes.clear();
   unsigned index = 0;
   for (auto& pass: passes) {
-    auto& p = session.frame.passes.emplace_back(std::move(pass));
-    if (p.draws.empty() || p.target != session.canvas || !p.draws.front().projected || index >= 64) continue;
-    auto const& draw = p.draws.front();
-    if (draw.vertices.empty()) continue;
-    auto const& v      = draw.vertices.front();
-    auto const& matrix = p.camera.projection;
-    std::printf(
-      "layer=%u texture=%u vertices=%zu color=%08x fog=%d near=%g far=%g depth=%d write=%d\n",
-      index,
-      draw.texture.index,
-      draw.vertices.size(),
-      v.color,
-      p.fog.enabled,
-      p.fog.start,
-      p.fog.end,
-      draw.depth_test,
-      draw.depth_write
-    );
-    if (draw.vertices.size() == 6)
-      for (auto const& point: draw.vertices) {
-        auto pos  = woo::Vec4{point.x, point.y, point.z, 1};
-        auto clip = woo::m::mul(pos, matrix);
-        auto eye  = woo::m::mul(pos, p.camera.view);
-        std::printf(
-          "  %.3f %.3f z=%.2f uv=%.3f,%.3f argb=%08x\n",
-          p.viewport.left + p.logical_width * (1 + clip.x / clip.w) / 2,
-          p.viewport.top + p.logical_height * (1 - clip.y / clip.w) / 2,
-          eye.z,
-          point.u,
-          point.v,
-          point.color
-        );
-      }
-    if (!session.capture(session.canvas, path + L".layer-" + std::to_wstring(index++) + L".bmp", nullptr))
-      throw gstd::wexception(L"Layer readback failed");
+    auto draws = std::move(pass.draws);
+    pass.draws.clear();
+    session.frame.passes.push_back(pass);
+    pass.clear.enabled       = false;
+    pass.clear_depth.enabled = false;
+    for (auto& item: draws) {
+      if (session.frame.passes.empty()) session.frame.passes.push_back(pass);
+      auto&       p    = session.frame.passes.back();
+      auto const& draw = p.draws.emplace_back(std::move(item));
+      if (p.target != session.canvas || !draw.projected || index >= 64 || draw.vertices.empty()) continue;
+      auto const& v      = draw.vertices.front();
+      auto const& matrix = draw.camera.projection;
+      std::printf(
+        "layer=%u texture=%u vertices=%zu color=%08x fog=%d near=%g far=%g depth=%d write=%d\n",
+        index,
+        draw.texture.index,
+        draw.vertices.size(),
+        v.color,
+        draw.fog.enabled,
+        draw.fog.start,
+        draw.fog.end,
+        draw.depth_test,
+        draw.depth_write
+      );
+      if (draw.vertices.size() == 6)
+        for (auto const& point: draw.vertices) {
+          auto pos  = woo::Vec4{point.x, point.y, point.z, 1};
+          auto clip = woo::m::mul(pos, matrix);
+          if (clip.w == 0) continue;
+          auto eye = woo::m::mul(pos, draw.camera.view);
+          std::printf(
+            "  %.3f %.3f z=%.2f uv=%.3f,%.3f argb=%08x\n",
+            p.viewport.left + p.logical_width * (1 + clip.x / clip.w) / 2,
+            p.viewport.top + p.logical_height * (1 - clip.y / clip.w) / 2,
+            eye.z,
+            point.u,
+            point.v,
+            point.color
+          );
+        }
+      if (!session.capture(session.canvas, path + L".layer-" + std::to_wstring(index++) + L".bmp", nullptr))
+        throw gstd::wexception(L"Layer readback failed");
+    }
   }
 }
 
@@ -183,57 +193,72 @@ bool EApplication::_Loop() {
     auto  task         = taskManager->GetTask(typeid(PStgSystemController));
     auto* stg          = dynamic_cast<StgSystemController*>(task.GetPointer());
     auto* package      = stg ? stg->GetPackageController() : nullptr;
-    auto info = stg ? stg->GetSystemInformation() : ref_count_ptr<StgSystemInformation>();
-		auto* stage = stg ? stg->GetStageController() : nullptr;
-		auto data = stage ? stage->GetStageInformation() : ref_count_ptr<StgStageInformation>();
-		bool replay = data != NULL && data->IsReplay();
-		int stage_frames = replay ? data->GetCurrentFrame() : 0;
-		// Package scripts may start temporary stages before activating a replay.
-		if (stage) keys.clear();
-		if (replay && !info->IsError() && stage_frames > sampled_frame) {
-			sampled_frame = stage_frames;
-			max_shots = std::max(max_shots, stage->GetShotManager()->GetShotCountAll());
-			// FNV-1a over the live virtual keys (left through user2), once per stage frame.
-			for (int key = EDirectInput::KEY_LEFT; key <= EDirectInput::KEY_USER2; ++key)
-				input_hash = (input_hash ^ input->GetVirtualKeyState(key)) * 1099511628211ULL;
-		}
-		bool ended = !IsRun() || (replay && data->IsEnd());
-		bool failed = info == NULL || info->IsError();
-		if (stage_limit && !failed && !ended && stage_frames < stage_limit &&
-			frames - stage_frames < frame_limit) return true;
-		exit_code = failed || (stage_limit && (!replay || !stage_frames || (!ended && stage_frames < stage_limit)));
-		if(warp&&!graphics->session.capture(graphics->session.output,dump,nullptr,true))exit_code=1;
- double life = 0;
-		if (stage && !failed) {
-			auto player = stage->GetPlayerObject();
-			if (player != NULL) life = player->GetLife();
-		}
-		auto [created, played] = EDirectSoundManager::GetInstance()->voice_counts();
-		auto summary = StringUtility::Format(
-			L"headless frames=%d scene=%d package_objects=%d script_threads=%d state=%ls replay=%d stage=%d "
-			L"stage_frames=%d score=%lld graze=%lld life=%g max_shots=%d audio_voices_created=%llu "
-			L"audio_voices_played=%llu elapsed_ms=%lu",
-			frames, info != NULL ? info->GetScene() : -1, package ? package->GetMainObjectManager()->GetAliveObjectCount() : 0,
-			stage && !failed ? stage->GetScriptManagerP()->GetAllScriptThreadCount() :
-				package ? package->GetScriptManager()->GetAllScriptThreadCount() : 0,
-			exit_code ? L"error" : ended ? L"ended" : L"running", replay, data != NULL ? data->GetStageIndex() : -1,
-			stage_frames, data != NULL ? data->GetScore() : 0, data != NULL ? data->GetGraze() : 0, life,
-			max_shots, created, played, timeGetTime() - started);
-		if (replay && package) {
-			auto recording = package->GetPackageInformation()->GetReplayInformation();
-			if (recording != NULL) summary += L" replay_file=" + PathProperty::GetFileName(recording->GetPath());
-			summary += StringUtility::Format(L" seed=%d input_hash=%016llx paused=%d",
-				data->GetMersenneTwister()->GetSeed(), input_hash, data->IsPause());
-		}
-		Logger::WriteTop(summary);
-		printf("%ls\n", summary.c_str());
-		fflush(stdout);
-		return false;
+    auto  info         = stg ? stg->GetSystemInformation() : ref_count_ptr<StgSystemInformation>();
+    auto* stage        = stg ? stg->GetStageController() : nullptr;
+    auto  data         = stage ? stage->GetStageInformation() : ref_count_ptr<StgStageInformation>();
+    bool  replay       = data != NULL && data->IsReplay();
+    int   stage_frames = replay ? data->GetCurrentFrame() : 0;
+    // Package scripts may start temporary stages before activating a replay.
+    if (stage) keys.clear();
+    if (replay && !info->IsError() && stage_frames > sampled_frame) {
+      sampled_frame = stage_frames;
+      max_shots     = std::max(max_shots, stage->GetShotManager()->GetShotCountAll());
+      // FNV-1a over the live virtual keys (left through user2), once per stage frame.
+      for (int key = EDirectInput::KEY_LEFT; key <= EDirectInput::KEY_USER2; ++key)
+        input_hash = (input_hash ^ input->GetVirtualKeyState(key)) * 1099511628211ULL;
+    }
+    bool ended  = !IsRun() || (replay && data->IsEnd());
+    bool failed = info == NULL || info->IsError();
+    if (stage_limit && !failed && !ended && stage_frames < stage_limit && frames - stage_frames < frame_limit)
+      return true;
+    exit_code = failed || (stage_limit && (!replay || !stage_frames || (!ended && stage_frames < stage_limit)));
+    if (warp && !graphics->session.capture(graphics->session.output, dump, nullptr, true)) exit_code = 1;
+    double life = 0;
+    if (stage && !failed) {
+      auto player = stage->GetPlayerObject();
+      if (player != NULL) life = player->GetLife();
+    }
+    auto [created, played] = EDirectSoundManager::GetInstance()->voice_counts();
+    auto summary           = StringUtility::Format(
+      L"headless frames=%d scene=%d package_objects=%d script_threads=%d state=%ls replay=%d stage=%d "
+      L"stage_frames=%d score=%lld graze=%lld life=%g max_shots=%d audio_voices_created=%llu "
+      L"audio_voices_played=%llu elapsed_ms=%lu",
+      frames,
+      info != NULL ? info->GetScene() : -1,
+      package ? package->GetMainObjectManager()->GetAliveObjectCount() : 0,
+      stage && !failed ? stage->GetScriptManagerP()->GetAllScriptThreadCount()
+      : package        ? package->GetScriptManager()->GetAllScriptThreadCount()
+                       : 0,
+      exit_code ? L"error"
+      : ended   ? L"ended"
+                : L"running",
+      replay,
+      data != NULL ? data->GetStageIndex() : -1,
+      stage_frames,
+      data != NULL ? data->GetScore() : 0,
+      data != NULL ? data->GetGraze() : 0,
+      life,
+      max_shots,
+      created,
+      played,
+      timeGetTime() - started
+    );
+    if (replay && package) {
+      auto recording = package->GetPackageInformation()->GetReplayInformation();
+      if (recording != NULL) summary += L" replay_file=" + PathProperty::GetFileName(recording->GetPath());
+      summary += StringUtility::Format(
+        L" seed=%d input_hash=%016llx paused=%d", data->GetMersenneTwister()->GetSeed(), input_hash, data->IsPause()
+      );
+    }
+    Logger::WriteTop(summary);
+    printf("%ls\n", summary.c_str());
+    fflush(stdout);
+    return false;
   }
 
-  //ログ関連
-	SYSTEMTIME time;
-	GetLocalTime(&time);
+  // ログ関連
+  SYSTEMTIME time;
+  GetLocalTime(&time);
 	std::wstring fps = StringUtility::Format(L"Work：%.2ffps、Draw：%.2ffps",
 		fpsController->GetCurrentWorkFps(),
 		fpsController->GetCurrentRenderFps());

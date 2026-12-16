@@ -28,9 +28,13 @@ struct TextStyle {
 };
 
 // Positions and metrics are logical pixels. UVs address the physical R8 atlas.
+using glyph_page = std::shared_ptr<std::vector<std::uint8_t> const>;
+
 struct TextQuads {
   float                                 width{}, height{};
   std::vector<graphics::SpriteInstance> instances;
+  // Parallel to instances: an outline or a long run may span a page boundary.
+  std::vector<glyph_page>               pages{};
 
   auto sprites(graphics::TextureHandle texture) const -> graphics::DrawSprites2d {
     return {instances, texture, graphics::blend_mode::alpha, graphics::sampler_mode::linear_clamp};
@@ -46,6 +50,9 @@ class GlyphAtlas {
   auto install_font(std::span<std::byte const> bytes) -> status;
   auto has_family(std::string_view family) const -> bool;
   auto layout(std::string_view utf8, TextStyle const& style) -> result<TextQuads>;
+  auto reset() -> void;
+  auto epoch() const -> std::uint64_t;
+  auto page() const -> glyph_page;
   auto pixels() const -> std::span<std::uint8_t const>;
   auto side() const -> std::uint32_t;
   auto dirty() const -> bool;

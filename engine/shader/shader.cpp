@@ -519,7 +519,11 @@ struct Compiler {
            shape.Rows,
            shape.Columns,
            shape.Elements,
-           shape.Class == D3D_SVC_MATRIX_ROWS}
+           shape.Class == D3D_SVC_MATRIX_ROWS,
+           shape.Type == D3D_SVT_INT    ? scalar_type::int_type
+           : shape.Type == D3D_SVT_UINT ? scalar_type::uint_type
+           : shape.Type == D3D_SVT_BOOL ? scalar_type::bool_type
+                                        : scalar_type::float_type}
         );
       }
     }

@@ -33,26 +33,25 @@ ShaderManager::~ShaderManager()
 
 	Clear();
 }
-bool ShaderManager::Initialize()
-{
-	if (thisBase_ != NULL)
-		return false;
 
-	bool res = true;
-	thisBase_ = this;
-	DirectGraphics* graphics = DirectGraphics::GetBase();
+bool ShaderManager::Initialize() {
+  if (thisBase_ != NULL) return false;
+
+  bool res                 = true;
+  thisBase_                = this;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
 
   if (!graphics->rendering()) return true;
 
   ref_count_ptr<Shader> shaderSkinedMesh = new Shader();
-	std::string sourceSkinedMesh = HLSL_DEFAULT_SKINED_MESH;
-	if(!shaderSkinedMesh->CreateFromText(sourceSkinedMesh))throw gstd::wexception(GetLastError().c_str());
-	AddShader(NAME_DEFAULT_SKINNED_MESH, shaderSkinedMesh);
+  std::string           sourceSkinedMesh = HLSL_DEFAULT_SKINED_MESH;
+  if (!shaderSkinedMesh->CreateFromText(sourceSkinedMesh)) throw gstd::wexception(GetLastError().c_str());
+  AddShader(NAME_DEFAULT_SKINNED_MESH, shaderSkinedMesh);
 
-	// shaderSkinedMesh->Begin();
-	// shaderSkinedMesh->End();
+  // shaderSkinedMesh->Begin();
+  // shaderSkinedMesh->End();
 
-	/*
+  /*
 	ref_count_ptr<Shader> shaderTest = new Shader();
 	std::string pathDir = PathProperty::GetModuleDirectory() + "shader\\";
 	shaderTest->CreateFromFile(pathDir + "Sharder_SkinnedMesh.txt");
@@ -85,97 +84,98 @@ void ShaderManager::_ReleaseShaderData(std::wstring name)
 	{
 		Lock lock(lock_);
 		if (IsDataExists(name)) {
-			mapShaderData_[name]->bLoad_ = true; //読み込み完了扱い
-			mapShaderData_.erase(name);
-			Logger::WriteTop(StringUtility::Format(L"ShaderManager：Shaderを解放しました(Shader Released)[%s]", name.c_str()));
-		}
-	}
+      mapShaderData_[name]->bLoad_ = true;  // 読み込み完了扱い
+      mapShaderData_.erase(name);
+      Logger::WriteTop(
+        StringUtility::Format(L"ShaderManager：Shaderを解放しました(Shader Released)[%s]", name.c_str())
+      );
+    }
+  }
 }
 
-bool ShaderManager::_CreateFromFile(std::wstring path)
-{
-	lastError_ = L"";
-	if (IsDataExists(path)) {
-		return true;
-	}
+bool ShaderManager::_CreateFromFile(std::wstring path) {
+  lastError_ = L"";
+  if (IsDataExists(path)) { return true; }
 
-	path = PathProperty::GetUnique(path);
-	ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
-	if (reader == NULL || !reader->Open()) {
-		std::wstring log = StringUtility::Format(L"Shader読み込み失敗(Shader Load Failed)：\r\n%s", path.c_str());
-		Logger::WriteTop(log);
-		lastError_ = log;
-		return false;
-	}
+  path                             = PathProperty::GetUnique(path);
+  ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
+  if (reader == NULL || !reader->Open()) {
+    std::wstring log = StringUtility::Format(L"Shader読み込み失敗(Shader Load Failed)：\r\n%s", path.c_str());
+    Logger::WriteTop(log);
+    lastError_ = log;
+    return false;
+  }
 
-	int size = reader->GetFileSize();
-	ByteBuffer buf;
-	buf.SetSize(size);
-	reader->Read(buf.GetPointer(), size);
+  int        size = reader->GetFileSize();
+  ByteBuffer buf;
+  buf.SetSize(size);
+  reader->Read(buf.GetPointer(), size);
 
-	std::string source;
-	source.resize(size);
-	memcpy(&source[0], buf.GetPointer(), size);
+  std::string source;
+  source.resize(size);
+  memcpy(&source[0], buf.GetPointer(), size);
 
-	gstd::ref_count_ptr<ShaderData> data(new ShaderData());
+  gstd::ref_count_ptr<ShaderData> data(new ShaderData());
 
   auto program = engine::shader::compile(source);
   if (program) data->effect_->program = std::move(*program);
   bool res = bool(program);
   if (!res) {
-    auto err = StringUtility::ConvertMultiToWide(program.error().c_str());
-    std::wstring log = StringUtility::Format(L"Shader読み込み失敗(Shader Load Failed)：\r\n%s\r\n[%s]", path.c_str(), err.c_str());
-		Logger::WriteTop(log);
-		lastError_ = log;
+    auto         err = StringUtility::ConvertMultiToWide(program.error().c_str());
+    std::wstring log =
+      StringUtility::Format(L"Shader読み込み失敗(Shader Load Failed)：\r\n%s\r\n[%s]", path.c_str(), err.c_str());
+    Logger::WriteTop(log);
+    lastError_ = log;
   } else {
     std::wstring log = StringUtility::Format(L"Shader読み込み(Shader Load Success)：\r\n%s", path.c_str());
-		Logger::WriteTop(log);
+    Logger::WriteTop(log);
 
-		mapShaderData_[path] = data;
-		data->manager_ = this;
-		data->name_ = path;
+    mapShaderData_[path] = data;
+    data->manager_       = this;
+    data->name_          = path;
   }
 
   return res;
 }
-bool ShaderManager::_CreateFromText(std::string& source)
-{
-	lastError_ = L"";
-	std::wstring id = _GetTextSourceID(source);
-	if (IsDataExists(id)) {
-		return true;
-	}
 
-	bool res = true;
-	DirectGraphics* graphics = DirectGraphics::GetBase();
+bool ShaderManager::_CreateFromText(std::string& source) {
+  lastError_      = L"";
+  std::wstring id = _GetTextSourceID(source);
+  if (IsDataExists(id)) { return true; }
 
-	gstd::ref_count_ptr<ShaderData> data(new ShaderData());
+  bool            res      = true;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+
+  gstd::ref_count_ptr<ShaderData> data(new ShaderData());
   auto                            program = engine::shader::compile(source);
   if (program) data->effect_->program = std::move(*program);
 
   std::string tStr = StringUtility::Slice(source, 128);
-if(!program){res=false;auto err=program.error().c_str();
-		std::wstring log = StringUtility::Format(L"Shader読み込み失敗(Load Shader Failed)：\r\n%hs\r\n[%hs]", tStr.c_str(), err);
-		Logger::WriteTop(log);
-		lastError_ = log;
-	} else {
-		std::wstring log = L"Shader読み込み(Load Shader Success)：";
-		log += StringUtility::FormatToWide("%s", tStr.c_str());
-		Logger::WriteTop(log);
+  if (!program) {
+    res              = false;
+    auto         err = program.error().c_str();
+    std::wstring log =
+      StringUtility::Format(L"Shader読み込み失敗(Load Shader Failed)：\r\n%hs\r\n[%hs]", tStr.c_str(), err);
+    Logger::WriteTop(log);
+    lastError_ = log;
+  } else {
+    std::wstring log = L"Shader読み込み(Load Shader Success)：";
+    log             += StringUtility::FormatToWide("%s", tStr.c_str());
+    Logger::WriteTop(log);
 
-		mapShaderData_[id] = data;
-		data->manager_ = this;
-		data->name_ = id;
-		data->bText_ = true;
-	}
+    mapShaderData_[id] = data;
+    data->manager_     = this;
+    data->name_        = id;
+    data->bText_       = true;
+  }
 
-	return res;
+  return res;
 }
-std::wstring ShaderManager::_GetTextSourceID(std::string& source)
-{
-	std::wstring res = StringUtility::ConvertMultiToWide(source);
-	res = StringUtility::Slice(res, 64);
-	return res;
+
+std::wstring ShaderManager::_GetTextSourceID(std::string& source) {
+  std::wstring res = StringUtility::ConvertMultiToWide(source);
+  res              = StringUtility::Slice(res, 64);
+  return res;
 }
 void ShaderManager::_BeginShader(Shader* shader, int pass)
 {
@@ -396,43 +396,44 @@ void ShaderParameter::SetVector(woo::Vec4& vector)
 }
 woo::Vec4 ShaderParameter::GetVector()
 {
-	woo::Vec4 res;
-	memcpy(&res, value_->GetPointer(), sizeof(res));
-	return res;
+  woo::Vec4 res;
+  memcpy(&res, value_->GetPointer(), sizeof(res));
+  return res;
 }
-void ShaderParameter::SetFloat(float value)
-{
-	type_ = TYPE_FLOAT;
-	int size = sizeof(float);
-	value_->Seek(0);
-	value_->Write(&value, size);
-}
-float ShaderParameter::GetFloat()
-{
-	float res;std::memcpy(&res,value_->GetPointer(),sizeof(res));
-	return res;
-}
-void ShaderParameter::SetFloatArray(std::vector<float>& values)
-{
-	type_ = TYPE_FLOAT_ARRAY;
-	int size = sizeof(float) * values.size();
-	value_->Seek(0);
-	if(size)value_->Write(values.data(), size);
-}
-std::vector<float> ShaderParameter::GetFloatArray()
-{
-	std::vector<float> res;
-	int count = value_->GetSize() / sizeof(float);
-	res.resize(count);
 
-	value_->Seek(0);
-	if(count)value_->Read(res.data(), value_->GetSize());
-	return res;
+void ShaderParameter::SetFloat(float value) {
+  type_    = TYPE_FLOAT;
+  int size = sizeof(float);
+  value_->Seek(0);
+  value_->Write(&value, size);
 }
-void ShaderParameter::SetTexture(gstd::ref_count_ptr<Texture> texture)
-{
-	type_ = TYPE_TEXTURE;
-	texture_ = texture;
+
+float ShaderParameter::GetFloat() {
+  float res;
+  std::memcpy(&res, value_->GetPointer(), sizeof(res));
+  return res;
+}
+
+void ShaderParameter::SetFloatArray(std::vector<float>& values) {
+  type_    = TYPE_FLOAT_ARRAY;
+  int size = sizeof(float) * values.size();
+  value_->Seek(0);
+  if (size) value_->Write(values.data(), size);
+}
+
+std::vector<float> ShaderParameter::GetFloatArray() {
+  std::vector<float> res;
+  int                count = value_->GetSize() / sizeof(float);
+  res.resize(count);
+
+  value_->Seek(0);
+  if (count) value_->Read(res.data(), value_->GetSize());
+  return res;
+}
+
+void ShaderParameter::SetTexture(gstd::ref_count_ptr<Texture> texture) {
+  type_    = TYPE_TEXTURE;
+  texture_ = texture;
 }
 gstd::ref_count_ptr<Texture> ShaderParameter::GetTexture()
 {
@@ -561,10 +562,7 @@ void Shader::_BeginPass(int pass) {
   for (auto const& c: code.constants) {
     auto param = _GetParameter(c.name, false);
     if (param == NULL) continue;
-    auto put = [&](unsigned offset, float value) {
-      if (offset + 4 <= c.size && c.offset + offset + 4 <= b.cbuffer_bytes.size())
-        std::memcpy(b.cbuffer_bytes.data() + c.offset + offset, &value, 4);
-    };
+    auto put    = [&](unsigned offset, float value) { c.set_float(offset, b.cbuffer_bytes, value); };
     auto matrix = [&](woo::Mat4 const& m, unsigned i) {
       for (unsigned r = 0; r < c.rows && r < 4; ++r)
         for (unsigned k = 0; k < c.columns && k < 4; ++k)
@@ -587,9 +585,10 @@ void Shader::_BeginPass(int pass) {
       break;
     }
     case ShaderParameter::TYPE_FLOAT_ARRAY: {
-      unsigned i = 0;
+      unsigned   i       = 0;
+      auto const columns = std::max(1u, c.columns);
       for (float v: param->GetFloatArray()) {
-        put(c.elements ? (i / c.columns) * 16 + (i % c.columns) * 4 : i * 4, v);
+        put(c.elements ? (i / columns) * 16 + (i % columns) * 4 : i * 4, v);
         ++i;
       }
       break;
@@ -598,14 +597,13 @@ void Shader::_BeginPass(int pass) {
   }
 }
 
-void                                 Shader::_EndPass() { DirectGraphics::GetBase()->session.binding = {}; }
-gstd::ref_count_ptr<ShaderParameter> Shader::_GetParameter(std::string name, bool bCreate)
-{
-	bool bFind = mapParam_.find(name) != mapParam_.end();
-	if (!bFind && !bCreate)
-		return NULL;
+void Shader::_EndPass() { DirectGraphics::GetBase()->session.binding = {}; }
 
-	gstd::ref_count_ptr<ShaderParameter> res = NULL;
+gstd::ref_count_ptr<ShaderParameter> Shader::_GetParameter(std::string name, bool bCreate) {
+  bool bFind = mapParam_.find(name) != mapParam_.end();
+  if (!bFind && !bCreate) return NULL;
+
+  gstd::ref_count_ptr<ShaderParameter> res = NULL;
 	if (!bFind) {
 		res = new ShaderParameter();
 		mapParam_[name] = res;
@@ -613,73 +611,48 @@ gstd::ref_count_ptr<ShaderParameter> Shader::_GetParameter(std::string name, boo
 		res = mapParam_[name];
 	}
 
-	return res;
+  return res;
 }
-bool Shader::SetTechnique(std::string name)
-{
 
-
-
-
-
-	technique_ = name;
-	return true;
+bool Shader::SetTechnique(std::string name) {
+  technique_ = name;
+  return true;
 }
-bool Shader::SetMatrix(std::string name, woo::Mat4& matrix)
-{
 
+bool Shader::SetMatrix(std::string name, woo::Mat4& matrix) {
+  gstd::ref_count_ptr<ShaderParameter> param = _GetParameter(name, true);
+  param->SetMatrix(matrix);
 
-
-
-
-	gstd::ref_count_ptr<ShaderParameter> param = _GetParameter(name, true);
-	param->SetMatrix(matrix);
-
-	return true;
+  return true;
 }
-bool Shader::SetMatrixArray(std::string name, std::vector<woo::Mat4>& matrix)
-{
 
+bool Shader::SetMatrixArray(std::string name, std::vector<woo::Mat4>& matrix) {
+  gstd::ref_count_ptr<ShaderParameter> param = _GetParameter(name, true);
+  param->SetMatrixArray(matrix);
 
-
-
-
-	gstd::ref_count_ptr<ShaderParameter> param = _GetParameter(name, true);
-	param->SetMatrixArray(matrix);
-
-	return true;
+  return true;
 }
-bool Shader::SetVector(std::string name, woo::Vec4& vector)
-{
 
-
-
-
-
-	gstd::ref_count_ptr<ShaderParameter> param = _GetParameter(name, true);
-	param->SetVector(vector);
-	return true;
+bool Shader::SetVector(std::string name, woo::Vec4& vector) {
+  gstd::ref_count_ptr<ShaderParameter> param = _GetParameter(name, true);
+  param->SetVector(vector);
+  return true;
 }
-bool Shader::SetFloat(std::string name, float value)
-{
 
-
-
-
-
-	gstd::ref_count_ptr<ShaderParameter> param = _GetParameter(name, true);
-	param->SetFloat(value);
-	return true;
+bool Shader::SetFloat(std::string name, float value) {
+  gstd::ref_count_ptr<ShaderParameter> param = _GetParameter(name, true);
+  param->SetFloat(value);
+  return true;
 }
-bool Shader::SetFloatArray(std::string name, std::vector<float>& values)
-{
-	gstd::ref_count_ptr<ShaderParameter> param = _GetParameter(name, true);
-	param->SetFloatArray(values);
-	return true;
+
+bool Shader::SetFloatArray(std::string name, std::vector<float>& values) {
+  gstd::ref_count_ptr<ShaderParameter> param = _GetParameter(name, true);
+  param->SetFloatArray(values);
+  return true;
 }
-bool Shader::SetTexture(std::string name, gstd::ref_count_ptr<Texture> texture)
-{
-	gstd::ref_count_ptr<ShaderParameter> param = _GetParameter(name, true);
-	param->SetTexture(texture);
-	return true;
+
+bool Shader::SetTexture(std::string name, gstd::ref_count_ptr<Texture> texture) {
+  gstd::ref_count_ptr<ShaderParameter> param = _GetParameter(name, true);
+  param->SetTexture(texture);
+  return true;
 }

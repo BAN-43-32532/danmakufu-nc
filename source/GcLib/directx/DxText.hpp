@@ -60,16 +60,21 @@ class DxChar {
 public:
 	DxChar();
 	virtual ~DxChar();
-	bool Create(int code, gstd::Font& winFont, DxFont& dxFont);
-	gstd::ref_count_ptr<Texture> GetTexture() { return texture_; }
-	int GetWidth() { return width_; }
-	int GetHeight() { return height_; }
-	LOGFONT GetInfo() { return font_.GetLogFont(); }
+  bool Create(int code, gstd::Font& winFont, DxFont& dxFont);
 
-engine::text::TextQuads quads;
-private:
-	gstd::ref_count_ptr<Texture> texture_;
-	int code_;
+  gstd::ref_count_ptr<Texture> GetTexture(size_t i) { return textures_.at(i); }
+
+  int GetWidth() { return width_; }
+
+  int GetHeight() { return height_; }
+
+  LOGFONT GetInfo() { return font_.GetLogFont(); }
+
+  engine::text::TextQuads quads;
+
+ private:
+  std::vector<gstd::ref_count_ptr<Texture>> textures_;
+  int code_;
 	DxFont font_;
 
 	int width_;
@@ -473,6 +478,8 @@ protected:
 
  std::map<std::wstring, std::unique_ptr<void, FontRelease>> fonts;
  float                                                      raster_scale{};
+ std::uint64_t                                              atlas_epoch{};
+ void                                                       sync_atlas();
  gstd::Font                                                 winFont_;
  D3DCOLOR                                                   colorVertex_;
  gstd::CriticalSection                                      lock_;

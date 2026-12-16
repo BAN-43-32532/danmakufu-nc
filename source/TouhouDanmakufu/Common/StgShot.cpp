@@ -49,8 +49,8 @@ void StgShotManager::Render(int targetPriority)
 	// 			MODE_TEXTURE_FILTER_LINEAR,//線形補間
 	//フォグを解除する
 	DWORD bEnableFog = FALSE;
-	bEnableFog=graphics->IsFogEnable();
-	if (bEnableFog)
+  bEnableFog       = graphics->IsFogEnable();
+  if (bEnableFog)
 		graphics->SetFogEnable(false);
 
 	DxCamera2D* camera = graphics->GetCamera2D().GetPointer();
@@ -641,9 +641,11 @@ int StgShotRenderer::GetVertexCount()
 void StgShotRenderer::Render()
 {
 	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->session.draw(typePrimitive_,_GetPrimitiveCount(),vertex_.GetPointer(),vertexIndices_,texture_[0].GetPointer(),0);
+  graphics->session.draw(
+    typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture_[0].GetPointer(), 0
+  );
 
-	//描画対象をクリアする
+  //描画対象をクリアする
 	countRenderVertex_ = 0;
 }
 void StgShotRenderer::AddVertex(VERTEX_TLX& vertex)
@@ -1176,31 +1178,31 @@ void StgNormalShotObject::RenderOnShotManager(engine::math::Mat4& matO)
 
 	int shotBlendType = DirectGraphics::MODE_BLEND_ALPHA;
 	if (delay_ > 0) {
-		//遅延時間
-		shotBlendType = stageController_->GetShotManager()->delay_blend;
-		if (shotBlendType != DirectGraphics::MODE_BLEND_NONE) {
-			renderer = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
-		} else {
-			shotBlendType = DirectGraphics::MODE_BLEND_ALPHA;
-			int objDelayBlendType = GetSourceBlendType();
-			if (objDelayBlendType == DirectGraphics::MODE_BLEND_NONE) {
-				shotBlendType = shotData->GetDelayRenderType();
-				renderer = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
-			} else {
-				renderer = shotData->GetRendererFromGraphicsBlendType(objDelayBlendType);
-			}
-		}
-	} else {
-		int objBlendType = GetBlendType();
-		if (objBlendType == DirectGraphics::MODE_BLEND_NONE) {
+    // 遅延時間
+    shotBlendType = stageController_->GetShotManager()->delay_blend;
+    if (shotBlendType != DirectGraphics::MODE_BLEND_NONE) {
+      renderer = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
+    } else {
+      shotBlendType         = DirectGraphics::MODE_BLEND_ALPHA;
+      int objDelayBlendType = GetSourceBlendType();
+      if (objDelayBlendType == DirectGraphics::MODE_BLEND_NONE) {
+        shotBlendType = shotData->GetDelayRenderType();
+        renderer      = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
+      } else {
+        renderer = shotData->GetRendererFromGraphicsBlendType(objDelayBlendType);
+      }
+    }
+  } else {
+    int objBlendType = GetBlendType();
+    if (objBlendType == DirectGraphics::MODE_BLEND_NONE) {
 			renderer = shotData->GetRenderer();
 			shotBlendType = shotData->GetRenderType();
 		} else {
 			renderer = shotData->GetRendererFromGraphicsBlendType(objBlendType);
 		}
-	}
+  }
 
-	if (renderer == NULL)
+  if (renderer == NULL)
 		return;
 
 	engine::math::Mat4 matScale;

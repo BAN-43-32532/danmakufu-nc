@@ -18,10 +18,12 @@ auto checked(auto r) -> typename decltype(r)::value_type {
 }  // namespace
 
 auto GraphicsSession::start() -> void {
-  frame     = {};
-  binding   = {};
-  glyph_map = {};
+  frame        = {};
+  queued_draws = 0;
+  binding      = {};
+  glyph_map    = {};
   stale_maps.clear();
+  old_pages.clear();
   for (auto& i: images) {
     i->handle = {};
     i->mip    = {};
@@ -41,13 +43,20 @@ auto GraphicsSession::start() -> void {
 
 auto GraphicsSession::resize(unsigned w, unsigned h) -> void {
   if (!renderer || !w || !h) return;
+  bool const resizing_canvas = current == canvas;
   if (canvas.generation) {
     if (device.width == w && device.height == h) return;
-    if (!renderer->resize(w, h)) {
+    flush();
+    if (failed || !renderer->resize(w, h)) {
       failed = true;
       return;
     }
     release_resource(renderer->destroy_render_target(canvas));
+    canvas = {};
+    if (!device.native_window && output.generation) {
+      release_resource(renderer->destroy_render_target(output));
+      output = {};
+    }
   }
   device.width  = w;
   device.height = h;
@@ -57,13 +66,24 @@ auto GraphicsSession::resize(unsigned w, unsigned h) -> void {
   canvas = checked(
     renderer->create_render_target({unsigned(std::lround(width * scale)), unsigned(std::lround(height * scale)), true})
   );
-  current = canvas;
+  if (resizing_canvas) current = canvas;
   if (!device.native_window) output = checked(renderer->create_render_target(w, h));
 }
 
 auto GraphicsSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) -> gfx::TextureHandle {
   if (!image || !renderer) return {};
   if (image->glyph) {
+    // A text object can span more than one atlas page before its first draw.
+    if (image->page != atlas.page()) {
+      auto& handle = old_pages[image->page];
+      if (!handle.generation) {
+        handle = checked(renderer->create_texture(
+          atlas.side(), atlas.side(), gfx::pixel_format::r8_unorm, std::as_bytes(std::span(*image->page))
+        ));
+        stale_maps.push_back(handle);
+      }
+      return handle;
+    }
     if (!glyph_map.generation || atlas.dirty()) {
       if (glyph_map.generation) stale_maps.push_back(glyph_map);
       glyph_map = checked(
@@ -100,6 +120,7 @@ auto GraphicsSession::resolve(std::shared_ptr<GpuEffect> const& effect) -> gfx::
 auto GraphicsSession::collect() -> void {
   for (auto h: stale_maps) release_resource(renderer->destroy_texture(h));
   stale_maps.clear();
+  old_pages.clear();
   std::erase_if(images, [&](auto const& i) {
     if (i.use_count() != 1) return false;
     if (i->rt.generation) release_resource(renderer->destroy_render_target(i->rt));
@@ -120,14 +141,20 @@ auto GraphicsSession::area(RECT r) const -> gfx::Region {
   return {pixel(r.left), pixel(r.top), pixel(r.right), pixel(r.bottom)};
 }
 
-auto GraphicsSession::pass() -> gfx::RenderPass& {
-  if (frame.passes.size() >= 1024) flush();
+auto GraphicsSession::pass(bool clearing) -> gfx::RenderPass& {
+  auto [x, y, w, h] = viewport;
+  auto rect         = area({x, y, x + w, y + h});
+  if (!clearing && !frame.passes.empty()) {
+    auto& last = frame.passes.back();
+    // A resource written by an earlier pass is sampled only after changing targets.
+    if (last.target == current && last.viewport == rect && last.logical_width == w && last.logical_height == h)
+      return last;
+  }
   auto& p               = frame.passes.emplace_back();
   p.clear.enabled       = false;
   p.clear_depth.enabled = false;
   p.target              = current;
-  auto [x, y, w, h]     = viewport;
-  p.viewport            = area({x, y, x + w, y + h});
+  p.viewport            = rect;
   p.logical_width       = float(w);
   p.logical_height      = float(h);
   return p;
@@ -139,7 +166,9 @@ auto GraphicsSession::flush() -> void {
       failed = true;
       if (!renderer->telemetry().device_removed) throw gstd::wexception(L"D3D12 frame submission failed");
     }
-    frame = {};
+    passes      += frame.passes.size();
+    queued_draws = 0;
+    frame        = {};
   }
 }
 
@@ -183,7 +212,7 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
   std::printf(
     "warp adapter=%s is_warp=%d debug_active=%d debug_error_count=%llu pending_retirements=%llu device_removed=%d "
     "recoveries=%llu frames=%llu size=%ux%u nonblack=%u colored=%u mean_luma=%.2f draws=%llu meshes=%llu fx=%llu "
-    "glyphs=%llu fonts=%llu targets=%llu\n",
+    "glyphs=%llu fonts=%llu targets=%llu passes=%llu\n",
     t.adapter_name.c_str(),
     t.is_warp,
     t.debug_layer_active,
@@ -202,7 +231,8 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
     shaders,
     letters,
     fonts,
-    targets
+    targets,
+    passes
   );
   std::fflush(stdout);
   return frames
@@ -225,8 +255,11 @@ auto GraphicsSession::draw(
   int                    format
 ) -> void {
   if (!renderer || count <= 0) return;
-  auto  image          = texture ? texture->asset() : nullptr;
-  auto& p              = pass();
+  auto image = texture ? texture->asset() : nullptr;
+  // Reserve one descriptor group for the final presentation draw.
+  if (queued_draws >= gfx::submission_capacity - 1) flush();
+  ++queued_draws;
+  auto& p              = pass(false);
   auto& draw           = p.draws.emplace_back();
   draw.texture         = resolve(image, format != 0);
   draw.shader          = binding;
@@ -236,19 +269,21 @@ auto GraphicsSession::draw(
   draw.depth_test      = depth;
   draw.depth_write     = depth && write_depth;
   draw.alpha_threshold = threshold;
+  draw.comparison      = comparison;
   draw.cull            = cull == D3DCULL_CCW ? gfx::cull_mode::back
                        : cull == D3DCULL_CW  ? gfx::cull_mode::front
                                              : gfx::cull_mode::none;
   draw.projected       = format != 0;
   // Legacy samplers wrap scrolling UVs. Glyph atlas pages always clamp.
-  draw.sampler = format ? gfx::sampler_mode::anisotropic_wrap
-               : draw.glyph ? gfx::sampler_mode::linear_clamp
-               : filter == DirectGraphics::MODE_TEXTURE_FILTER_LINEAR ? gfx::sampler_mode::linear_wrap
-                                                                     : gfx::sampler_mode::point_wrap;
-  p.fog                = fog;
-  p.camera.view        = world * view;
-  p.camera.projection  = p.camera.view * projection;
-  if (format == 0) p.fog.enabled = false;
+  draw.sampler         = format                                               ? gfx::sampler_mode::anisotropic_wrap
+                       : draw.glyph                                           ? gfx::sampler_mode::linear_clamp
+                       : filter == DirectGraphics::MODE_TEXTURE_FILTER_LINEAR ? gfx::sampler_mode::linear_wrap
+                                                                              : gfx::sampler_mode::point_wrap;
+  if (draw.projected) {
+    draw.fog               = fog;
+    draw.camera.view       = world * view;
+    draw.camera.projection = draw.camera.view * projection;
+  }
   ++draws;
   meshes        += format >= 2;
   shaders       += bool(binding.shader.generation);

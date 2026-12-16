@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <expected>
 #include <fstream>
+#include <memory>
 #include <source_location>
 #include <span>
 #include <string>
@@ -214,15 +215,56 @@ auto instancing(device_type& r) -> void {
   std::puts("WARP sprites=512 draws=1 pixels=2048 rotation and alpha scopes passed");
 }
 
+auto batched_draws(device_type& r) -> void {
+  auto target = r.create_render_target({40, 32, true});
+  check(target.has_value());
+  RenderPass pass{*target};
+  for (unsigned i = 0; i < 1280; ++i) {
+    auto& draw             = pass.draws.emplace_back(rectangle(0, 0, 1, 1, 0xffff0000));
+    draw.projected         = true;
+    draw.camera.view       = translation(static_cast<float>(i % 40), static_cast<float>(i / 40), 0.5f);
+    draw.camera.projection = mul(draw.camera.view, ortho_off_center_lh(0, 40, 32, 0, 0, 1));
+    if (i % 2)
+      draw.fog = {
+        true, 0, 0.5f, {0, 1, 0, 1}
+      };
+    draw.depth_test = i % 3 == 0;
+  }
+  auto image = render(r, pass);
+  for (unsigned i = 0; i < 1280; ++i)
+    check(image.at(i % 40, i / 40) == (i % 2 ? rgba8{0, 255, 0, 255} : rgba8{255, 0, 0, 255}));
+  auto texture = r.render_target_texture(*target);
+  check(texture.has_value());
+  pass.draws.front().texture = *texture;
+  check(!r.submit({{pass}}));
+  pass.draws.clear();
+  // Each column is a different comparison, rows are below, equal, above.
+  constexpr std::array<unsigned, 8> accepts{0, 1, 2, 3, 4, 5, 6, 7};
+  for (unsigned y = 0; y < 3; ++y) {
+    for (unsigned x = 0; x < 8; ++x) {
+      float left = static_cast<float>(x), top = static_cast<float>(y);
+      auto& draw           = pass.draws.emplace_back(rectangle(left, top, left + 1, top + 1, 0x7fffffff + (y << 24)));
+      draw.alpha_threshold = 128.f / 255;
+      draw.comparison      = static_cast<alpha_compare>(x + 1);
+    }
+  }
+  image = render(r, pass);
+  for (unsigned y = 0; y < 3; ++y)
+    for (unsigned x = 0; x < 8; ++x) check(image.at(x, y)[0] == ((accepts[x] & (1u << y)) ? 255 : 0));
+  check(r.destroy_render_target(*target).has_value());
+  std::puts("WARP single pass draws=1280 camera+fog pixels=1280 alpha comparisons=24/24 self-sampling rejected");
+}
+
 auto equal_depth(device_type& r) -> void {
   auto target = r.create_render_target({96, 112, true});
   check(target.has_value());
   RenderPass pass{*target};
-  pass.viewport          = {0, 0, 96, 112};
-  pass.camera.projection = perspective_from_scale_lh(1, 1, 0, 768);
+  pass.viewport        = {0, 0, 96, 112};
+  auto const zero_near = perspective_from_scale_lh(1, 1, 0, 768);
   // Cross the clip planes with many differently sloped overlapping polygons.
   for (unsigned i = 1; i <= 32; ++i) {
-    auto& draw      = pass.draws.emplace_back();
+    auto& draw             = pass.draws.emplace_back();
+    draw.camera.projection = zero_near;
     draw.depth_test = draw.depth_write = draw.projected = true;
     float z                                             = 17.19f * static_cast<float>(i);
     auto  vertex                                        = [&](float x, float y, float depth) {
@@ -332,7 +374,34 @@ auto lettering(device_type& r) -> void {
   style.shadow_offset_x            = 2;
   style.shadow_offset_y            = 2;
   constexpr std::string_view label = "Score 12345 \xe5\xbc\xbe\xe5\xb9\x95";
-  auto                       low   = atlas.layout(label, style);
+  text::GlyphAtlas           small(128);
+  check(small.epoch() == 1);
+  auto run = small.layout("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", style);
+  check(run && small.epoch() > 1 && run->pages.size() == 186 && run->pages.size() == run->instances.size());
+  auto first_page = run->pages.front();
+  check(first_page != small.page());
+  auto const has_ink = [](std::span<std::uint8_t const> p) {
+    return std::ranges::any_of(p, [](auto x) { return x != 0; });
+  };
+  check(has_ink(*first_page));
+  auto epoch = small.epoch();
+  small.mark_uploaded();
+  check(!small.install_font({}) && small.epoch() == epoch && !small.dirty());
+  check(small.install_font(std::as_bytes(std::span(font))) && small.epoch() == epoch + 1 && small.dirty());
+  check(!has_ink(small.pixels()) && has_ink(*first_page));
+  auto missing = small.layout("\xf4\x8f\xbf\xbf", style);
+  check(missing.has_value());
+  small.reset();
+  check(small.epoch() == epoch + 2 && !has_ink(small.pixels()));
+  auto one = small.layout("A", style);
+  check(
+    one && !one->instances.empty() && one->instances.front().u0 == 2.f / 128 && one->instances.front().v0 == 2.f / 128
+  );
+  std::printf(
+    "DirectWrite 128x128 epochs=%llu retained page, install, missing U+10FFFF, reset passed\n",
+    static_cast<unsigned long long>(small.epoch())
+  );
+  auto low = atlas.layout(label, style);
   check(low && low->instances.size() == 36 && atlas.dirty());
   atlas.mark_uploaded();
   style.raster_scale = 2;
@@ -581,6 +650,7 @@ auto warp() -> void {
   instancing(r);
   geometry(r);
   equal_depth(r);
+  batched_draws(r);
   lettering(r);
   presentation(r);
   check(r.wait_for_frame().has_value());
@@ -597,7 +667,7 @@ auto warp() -> void {
   );
   check(
     info.pending_retirements == 0
-    && info.retired_resources == 28
+    && info.retired_resources == 29
     && !info.device_removed
     && info.debug_error_count == 0
     && info.frames_presented == 4

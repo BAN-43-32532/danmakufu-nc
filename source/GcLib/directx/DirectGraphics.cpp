@@ -42,12 +42,10 @@ DirectGraphics::~DirectGraphics()
 	thisBase_ = NULL;
 	Logger::WriteTop(L"DirectGraphics：終了完了");
 }
-bool DirectGraphics::Initialize(HWND hWnd)
-{
-	return this->Initialize(hWnd, config_);
-}
-bool DirectGraphics::Initialize(HWND hWnd, DirectGraphicsConfig& config)
-{
+
+bool DirectGraphics::Initialize(HWND hWnd) { return this->Initialize(hWnd, config_); }
+
+bool DirectGraphics::Initialize(HWND hWnd, DirectGraphicsConfig& config) {
   if (thisBase_) return false;
   config_                      = config;
   hAttachedWindow_             = hWnd;
@@ -76,6 +74,7 @@ void DirectGraphics::_RestoreDxResource() {
 }
 
 void DirectGraphics::_Restore() {
+  textureTarget_ = NULL;
   _ReleaseDxResource();
   ++session.recoveries;
   session.start();
@@ -104,48 +103,57 @@ auto DirectGraphics::resize(unsigned w, unsigned h, float dpi) -> void {
   session.resize(w, h);
   if (session.failed) _Restore();
 }
-void DirectGraphics::AddDirectGraphicsListener(DirectGraphicsListener* listener)
-{
-	std::list<DirectGraphicsListener*>::iterator itr;
-	for (itr = listListener_.begin(); itr != listListener_.end(); itr++) {
-		if ((*itr) == listener)
-			return;
-	}
-	listListener_.push_back(listener);
-}
-void DirectGraphics::RemoveDirectGraphicsListener(DirectGraphicsListener* listener)
-{
-	std::list<DirectGraphicsListener*>::iterator itr;
-	for (itr = listListener_.begin(); itr != listListener_.end(); itr++) {
-		if ((*itr) != listener)
-			continue;
-		listListener_.erase(itr);
-		break;
-	}
-}
-void DirectGraphics::BeginScene(bool bClear)
-{
-	if (bClear)
-		ClearRenderTarget();
 
-	camera_->UpdateDeviceWorldViewMatrix();
+void DirectGraphics::AddDirectGraphicsListener(DirectGraphicsListener* listener) {
+  std::list<DirectGraphicsListener*>::iterator itr;
+  for (itr = listListener_.begin(); itr != listListener_.end(); itr++) {
+    if ((*itr) == listener) return;
+  }
+  listListener_.push_back(listener);
 }
-void DirectGraphics::EndScene(bool screenshot)
-{
 
+void DirectGraphics::RemoveDirectGraphicsListener(DirectGraphicsListener* listener) {
+  std::list<DirectGraphicsListener*>::iterator itr;
+  for (itr = listListener_.begin(); itr != listListener_.end(); itr++) {
+    if ((*itr) != listener) continue;
+    listListener_.erase(itr);
+    break;
+  }
+}
 
-	if (screenshot) {
-		SYSTEMTIME stamp{};
-		GetLocalTime(&stamp);
-		auto name = StringUtility::Format(L"screenshot-%04d%02d%02d-%02d%02d%02d-%03d.bmp",
-			stamp.wYear, stamp.wMonth, stamp.wDay, stamp.wHour, stamp.wMinute, stamp.wSecond, stamp.wMilliseconds);
-		SaveBackSurfaceToFile(PathProperty::GetModuleDirectory() + name);
-	}
+void DirectGraphics::BeginScene(bool bClear) {
+  if (bClear) ClearRenderTarget();
+
+  camera_->UpdateDeviceWorldViewMatrix();
+}
+
+void DirectGraphics::EndScene(bool screenshot) {
+  // Offscreen passes stay ordered in the current frame. A snapshot flushes its own readback.
+  if (textureTarget_ != NULL) return;
+
+  if (screenshot) {
+    SYSTEMTIME stamp{};
+    GetLocalTime(&stamp);
+    auto name = StringUtility::Format(
+      L"screenshot-%04d%02d%02d-%02d%02d%02d-%03d.bmp",
+      stamp.wYear,
+      stamp.wMonth,
+      stamp.wDay,
+      stamp.wHour,
+      stamp.wMinute,
+      stamp.wSecond,
+      stamp.wMilliseconds
+    );
+    SaveBackSurfaceToFile(PathProperty::GetModuleDirectory() + name);
+  }
   session.frame.presents.push_back({session.canvas, session.output, session.present});
   session.flush();
   if (session.failed || !session.renderer->present()) _Restore();
   else {
     session.collect();
+    // Headless replay has no pacing callback. Only retire already completed work.
+    if (!session.device.native_window)
+      while (session.renderer->drain_retired_step()) {}
     ++session.frames;
   }
 }
@@ -177,7 +185,6 @@ auto DirectGraphics::clear_depth() -> void {
 }
 
 void DirectGraphics::SetRenderTarget(ref_count_ptr<Texture> texture) {
-  textureTarget_ = texture;
   if (texture != NULL) {
     auto image = texture->asset();
     if (!image || !image->target) throw gstd::wexception(L"Invalid render target");
@@ -185,6 +192,7 @@ void DirectGraphics::SetRenderTarget(ref_count_ptr<Texture> texture) {
     session.current = image->rt;
     ++session.targets;
   } else session.current = session.canvas;
+  textureTarget_ = texture;
   _InitializeDeviceState();
 }
 
@@ -200,7 +208,10 @@ void DirectGraphics::SetZBufferEnable(bool b) { session.depth = b; }
 
 void DirectGraphics::SetZWriteEnalbe(bool b) { session.write_depth = b; }
 
-void DirectGraphics::SetAlphaTest(bool b, DWORD ref, D3DCMPFUNC) { session.threshold = b ? ref / 255.f : -1; }
+void DirectGraphics::SetAlphaTest(bool enabled, DWORD ref, D3DCMPFUNC func) {
+  session.threshold = enabled ? (ref & 0xffu) / 255.f : -1.f;
+  if (enabled) session.comparison = static_cast<gfx::alpha_compare>(func);
+}
 
 void DirectGraphics::SetBlendMode(DWORD mode, int) {
   if (mode <= MODE_BLEND_INV_DESTRGB) session.blend = mode;
@@ -216,7 +227,7 @@ void DirectGraphics::SetVertexFog(bool b, D3DCOLOR color, float start, float end
   session.fog = {b, start, end, woo::m::Color::from_argb_u32(color)};
 }
 
-void DirectGraphics::SetPixelFog(bool b, D3DCOLOR color, float start, float end) { SetVertexFog(b, color, start, end); }
+void DirectGraphics::SetPixelFog(bool, D3DCOLOR, float, float) {}
 
 void DirectGraphics::SetTextureFilter(DWORD mode, int) {
   if (mode >= MODE_TEXTURE_FILTER_NONE && mode <= MODE_TEXTURE_FILTER_LINEAR) session.filter = mode;
@@ -227,47 +238,41 @@ DWORD DirectGraphics::GetTextureFilter(int) { return session.filter; }
 void DirectGraphics::SetDirectionalLight(D3DVECTOR& dir) { session.light.direction = dir; }
 
 void DirectGraphics::SetViewPort(int x, int y, int width, int height) { session.viewport = {x, y, width, height}; }
-void DirectGraphics::ResetViewPort()
-{
-	SetViewPort(0, 0, GetScreenWidth(), GetScreenHeight());
-}
-int DirectGraphics::GetScreenWidth()
-{
-	return config_.GetScreenWidth();
-}
-int DirectGraphics::GetScreenHeight()
-{
-	return config_.GetScreenHeight();
-}
+
+void DirectGraphics::ResetViewPort() { SetViewPort(0, 0, GetScreenWidth(), GetScreenHeight()); }
+
+int DirectGraphics::GetScreenWidth() { return config_.GetScreenWidth(); }
+
+int DirectGraphics::GetScreenHeight() { return config_.GetScreenHeight(); }
+
 // Keep the logical backbuffer and the client-space mouse transform in sync.
-RECT DirectGraphics::GetPresentationRect()
-{
-	RECT client{};
-	if (!hAttachedWindow_ || !GetClientRect(hAttachedWindow_, &client)) return {};
-	int w = config_.GetScreenWidth(), h = config_.GetScreenHeight();
-	double scale = min(double(client.right) / w, double(client.bottom) / h);
-	int width = int(w * scale + 0.5), height = int(h * scale + 0.5);
-	int x = (client.right - width) / 2, y = (client.bottom - height) / 2;
-	return {x, y, x + width, y + height};
+RECT DirectGraphics::GetPresentationRect() {
+  RECT client{};
+  if (!hAttachedWindow_ || !GetClientRect(hAttachedWindow_, &client)) return {};
+  int    w = config_.GetScreenWidth(), h = config_.GetScreenHeight();
+  double scale = min(double(client.right) / w, double(client.bottom) / h);
+  int    width = int(w * scale + 0.5), height = int(h * scale + 0.5);
+  int    x = (client.right - width) / 2, y = (client.bottom - height) / 2;
+  return {x, y, x + width, y + height};
 }
-double DirectGraphics::GetScreenWidthRatio()
-{
-	auto r = GetPresentationRect();
-	return hAttachedWindow_ ? double(r.right - r.left) / config_.GetScreenWidth() : 1;
+
+double DirectGraphics::GetScreenWidthRatio() {
+  auto r = GetPresentationRect();
+  return hAttachedWindow_ ? double(r.right - r.left) / config_.GetScreenWidth() : 1;
 }
-double DirectGraphics::GetScreenHeightRatio()
-{
-	auto r = GetPresentationRect();
-	return hAttachedWindow_ ? double(r.bottom - r.top) / config_.GetScreenHeight() : 1;
+
+double DirectGraphics::GetScreenHeightRatio() {
+  auto r = GetPresentationRect();
+  return hAttachedWindow_ ? double(r.bottom - r.top) / config_.GetScreenHeight() : 1;
 }
-POINT DirectGraphics::GetMousePosition()
-{
-	auto r = GetPresentationRect();
-	POINT pos{};
-	if (IsRectEmpty(&r) || !GetCursorPos(&pos) || !ScreenToClient(hAttachedWindow_, &pos)) return {};
-	pos.x = int(double(pos.x - r.left) * config_.GetScreenWidth() / (r.right - r.left));
-	pos.y = int(double(pos.y - r.top) * config_.GetScreenHeight() / (r.bottom - r.top));
-	return pos;
+
+POINT DirectGraphics::GetMousePosition() {
+  auto  r = GetPresentationRect();
+  POINT pos{};
+  if (IsRectEmpty(&r) || !GetCursorPos(&pos) || !ScreenToClient(hAttachedWindow_, &pos)) return {};
+  pos.x = int(double(pos.x - r.left) * config_.GetScreenWidth() / (r.right - r.left));
+  pos.y = int(double(pos.y - r.top) * config_.GetScreenHeight() / (r.bottom - r.top));
+  return pos;
 }
 
 auto DirectGraphics::save_surface(Texture* target, std::wstring const& path, RECT const* rect) -> bool {

@@ -30,7 +30,18 @@ enum {
   D3DPT_TRIANGLEFAN
 };
 
-enum { D3DCULL_NONE = 1, D3DCULL_CW, D3DCULL_CCW, D3DCMP_GREATER = 5 };
+enum { D3DCULL_NONE = 1, D3DCULL_CW, D3DCULL_CCW };
+
+enum {
+  D3DCMP_NEVER = 1,
+  D3DCMP_LESS,
+  D3DCMP_EQUAL,
+  D3DCMP_LESSEQUAL,
+  D3DCMP_GREATER,
+  D3DCMP_NOTEQUAL,
+  D3DCMP_GREATEREQUAL,
+  D3DCMP_ALWAYS
+};
 
 constexpr auto D3DCOLOR_ARGB(unsigned a, unsigned r, unsigned g, unsigned b) -> D3DCOLOR {
   return (a << 24) | ((r & 255) << 16) | ((g & 255) << 8) | (b & 255);

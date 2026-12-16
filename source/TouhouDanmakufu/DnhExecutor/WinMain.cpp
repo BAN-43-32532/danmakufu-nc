@@ -136,110 +136,116 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   app->stage_limit = stage_limit;
   app->frame_limit = limit ? limit : stage_limit ? 3000 : 300;
   app->keys        = std::move(keys);
-  app->started = timeGetTime();
-	auto window = static_cast<HWND>(session->window.native_handle());
-	if (window) {
-		SetWindowSubclass(window, log_menu, 1, 0);
-		if (!config->IsMouseVisible()) SDL_HideCursor();
-		session->metrics = session->window.metrics();
-		auto const& info = session->metrics;
-		Logger::WriteTop(StringUtility::Format(
-			L"SDL window=%dx%d pixels=%dx%d logical=%dx%d refresh=%.3f Hz ratio=%.3f",
-			info.width, info.height, info.pixel_width, info.pixel_height,
-			config->GetScreenWidth(), config->GetScreenHeight(), info.rate.hz, info.rate.ticks_ratio));
-	}
-	if (!app->Start(window)) return SDL_APP_FAILURE;
-  if (window) EDirectGraphics::GetInstance()->session.dpi = session->metrics.display_scale;
+  app->started     = timeGetTime();
+  auto window      = static_cast<HWND>(session->window.native_handle());
+  if (window) {
+    SetWindowSubclass(window, log_menu, 1, 0);
+    if (!config->IsMouseVisible()) SDL_HideCursor();
+    session->metrics = session->window.metrics();
+    auto const& info = session->metrics;
+    Logger::WriteTop(
+      StringUtility::Format(
+        L"SDL window=%dx%d pixels=%dx%d logical=%dx%d refresh=%.3f Hz ratio=%.3f",
+        info.width,
+        info.height,
+        info.pixel_width,
+        info.pixel_height,
+        config->GetScreenWidth(),
+        config->GetScreenHeight(),
+        info.rate.hz,
+        info.rate.ticks_ratio
+      )
+    );
+  }
+  if (window) app->initial_dpi = session->metrics.display_scale;
+  if (!app->Start(window)) return SDL_APP_FAILURE;
   if (window && !session->window.show()) return SDL_APP_FAILURE;
   return SDL_APP_CONTINUE;
 }
 
 template<class action>
-auto guarded(action fn) -> SDL_AppResult
-{
-	try {
-		return fn();
-	} catch (std::exception const& ex) {
+auto guarded(action fn) -> SDL_AppResult {
+  try {
+    return fn();
+  } catch (std::exception const& ex) {
     std::fprintf(stderr, "executor: %s\n", ex.what());
     Logger::WriteTop(StringUtility::ConvertMultiToWide(ex.what()));
   } catch (gstd::wexception& ex) {
-		std::fprintf(stderr,"executor: %ls\n",ex.what());Logger::WriteTop(ex.what());
-	} catch (...) {
-		SDL_Log("Unhandled executor exception");
-	}
-	return SDL_APP_FAILURE;
+    std::fprintf(stderr, "executor: %ls\n", ex.what());
+    Logger::WriteTop(ex.what());
+  } catch (...) { SDL_Log("Unhandled executor exception"); }
+  return SDL_APP_FAILURE;
 }
-} // namespace
+}  // namespace
 
-SDL_AppResult SDLCALL SDL_AppInit(void** state, int argc, char** argv)
-{
-	return guarded([&] { return initialize(state, argc, argv); });
+SDL_AppResult SDLCALL SDL_AppInit(void** state, int argc, char** argv) {
+  return guarded([&] { return initialize(state, argc, argv); });
 }
 
-SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event)
-{
-	auto& session = *static_cast<Session*>(state);
-	auto* app = session.app;
-	if (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
-		return SDL_APP_SUCCESS;
-	if (app->headless) return SDL_APP_CONTINUE;
-	if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED ||
-		event->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) {
+SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) {
+  auto& session = *static_cast<Session*>(state);
+  auto* app     = session.app;
+  if (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return SDL_APP_SUCCESS;
+  if (app->headless) return SDL_APP_CONTINUE;
+  if (
+    event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED
+    || event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED
+    || event->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED
+  ) {
     session.window.refresh_metrics(*event, session.metrics);
     auto& m = session.metrics;
     EDirectGraphics::GetInstance()->resize(m.pixel_width, m.pixel_height, m.display_scale);
     EFpsController::GetInstance()->ResetPacing();
   }
-	EDirectInput::GetInstance()->OnEvent(*event);
-	if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SDL_EVENT_WINDOW_FOCUS_GAINED)
-		EFpsController::GetInstance()->ResetPacing();
-	if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
-		auto const key = event->key.scancode;
-		if (key == SDL_SCANCODE_F12) return SDL_APP_SUCCESS;
-		if (key == SDL_SCANCODE_PRINTSCREEN) app->screenshot = true;
-		if ((key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER) && (event->key.mod & SDL_KMOD_ALT)) {
-			if (!session.window.toggle_fullscreen()) SDL_Log("Fullscreen change failed: %s", SDL_GetError());
-		}
-	}
-	return SDL_APP_CONTINUE;
+  EDirectInput::GetInstance()->OnEvent(*event);
+  if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SDL_EVENT_WINDOW_FOCUS_GAINED)
+    EFpsController::GetInstance()->ResetPacing();
+  if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
+    auto const key = event->key.scancode;
+    if (key == SDL_SCANCODE_F12) return SDL_APP_SUCCESS;
+    if (key == SDL_SCANCODE_PRINTSCREEN) app->screenshot = true;
+    if ((key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER) && (event->key.mod & SDL_KMOD_ALT)) {
+      if (!session.window.toggle_fullscreen()) SDL_Log("Fullscreen change failed: %s", SDL_GetError());
+    }
+  }
+  return SDL_APP_CONTINUE;
 }
 
-SDL_AppResult SDLCALL SDL_AppIterate(void* state)
-{
-	auto* app = static_cast<Session*>(state)->app;
-	return guarded([&] {
-		if (!app->headless) {
-			auto* fps = EFpsController::GetInstance();
-			auto focused = [&] {
-				auto window = GetForegroundWindow();
-				return window && (window == app->main_window || window == ELogger::GetInstance()->GetWindowHandle());
-			};
-			if (!focused()) {
-				fps->ResetPacing();
-				SDL_WaitEventTimeout(nullptr, 10);
-				return SDL_APP_CONTINUE;
-			}
-			SDL_AppResult result = SDL_APP_CONTINUE;
-			SDL_Event event{};
-			// Bound each wait to 1 ms. The pacer reserves the final 2 ms for timer alignment.
-			fps->WaitForSample([&] {
-				if(EDirectGraphics::GetInstance()->session.renderer->drain_retired_step())return true;
- if (SDL_WaitEventTimeout(&event, 1)) result = SDL_AppEvent(state, &event);
-				return result == SDL_APP_CONTINUE;
-			});
-			// Drain arrivals during the final timer wait before committing this frame.
-			while (result == SDL_APP_CONTINUE && SDL_PollEvent(&event)) result = SDL_AppEvent(state, &event);
-			if (result != SDL_APP_CONTINUE) return result;
-			if (!focused()) return SDL_APP_CONTINUE;
-		}
-		if (app->Iterate()) return SDL_APP_CONTINUE;
-		return app->headless && app->exit_code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
-	});
+SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
+  auto* app = static_cast<Session*>(state)->app;
+  return guarded([&] {
+    if (!app->headless) {
+      auto* fps     = EFpsController::GetInstance();
+      auto  focused = [&] {
+        auto window = GetForegroundWindow();
+        return window && (window == app->main_window || window == ELogger::GetInstance()->GetWindowHandle());
+      };
+      if (!focused()) {
+        fps->ResetPacing();
+        SDL_WaitEventTimeout(nullptr, 10);
+        return SDL_APP_CONTINUE;
+      }
+      SDL_AppResult result = SDL_APP_CONTINUE;
+      SDL_Event     event{};
+      // Bound each wait to 1 ms. The pacer reserves the final 2 ms for timer alignment.
+      fps->WaitForSample([&] {
+        auto* graphics = EDirectGraphics::GetInstance();
+        if (graphics && graphics->session.renderer && graphics->session.renderer->drain_retired_step()) return true;
+        if (SDL_WaitEventTimeout(&event, 1)) result = SDL_AppEvent(state, &event);
+        return result == SDL_APP_CONTINUE;
+      });
+      // Drain arrivals during the final timer wait before committing this frame.
+      while (result == SDL_APP_CONTINUE && SDL_PollEvent(&event)) result = SDL_AppEvent(state, &event);
+      if (result != SDL_APP_CONTINUE) return result;
+      if (!focused()) return SDL_APP_CONTINUE;
+    }
+    if (app->Iterate()) return SDL_APP_CONTINUE;
+    return app->headless && app->exit_code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
+  });
 }
 
-void SDLCALL SDL_AppQuit(void* state, SDL_AppResult)
-{
-	std::unique_ptr<Session> session(static_cast<Session*>(state));
+void SDLCALL SDL_AppQuit(void* state, SDL_AppResult) {
+  std::unique_ptr<Session> session(static_cast<Session*>(state));
 	if (!session) return;
 	if (auto* app = session->app) {
 		if (app->headless && !app->frames)

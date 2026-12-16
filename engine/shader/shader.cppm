@@ -1,8 +1,12 @@
 module;
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <expected>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -11,10 +15,35 @@ export module dnh.engine.shader;
 export namespace engine::shader {
 using bytecode = std::vector<std::byte>;
 
+enum class scalar_type : std::uint8_t { float_type, int_type, uint_type, bool_type };
+
 struct Constant {
   std::string   name;
   std::uint32_t offset{}, size{}, rows{}, columns{}, elements{};
   bool          row_major{};
+  scalar_type   type{};
+
+  // A script passes floats even when the shader declares integral components.
+  auto set_float(std::size_t relative, std::span<std::byte> bytes, float value) const -> void {
+    if (offset > bytes.size() || size > bytes.size() - offset || relative > size || size - relative < 4) return;
+    std::uint32_t word{};
+    switch (type) {
+    case scalar_type::float_type: word = std::bit_cast<std::uint32_t>(value); break;
+    case scalar_type::int_type:
+      if (!std::isnan(value))
+        word = static_cast<std::uint32_t>(
+          value >= 2147483648.f    ? INT32_MAX
+          : value <= -2147483648.f ? INT32_MIN
+                                   : static_cast<std::int32_t>(value)
+        );
+      break;
+    case scalar_type::uint_type:
+      if (value > 0) word = value >= 4294967296.f ? UINT32_MAX : static_cast<std::uint32_t>(value);
+      break;
+    case scalar_type::bool_type: word = value != 0.f ? 1u : 0u; break;
+    }
+    std::memcpy(bytes.data() + offset + relative, &word, sizeof(word));
+  }
 };
 
 struct Texture {

@@ -5,6 +5,7 @@ module;
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <concepts>
@@ -94,7 +95,7 @@ struct Descriptors {
   }
 };
 
-constexpr unsigned      ring_size = 3, capacity = 4096, back_count = 2;
+constexpr unsigned      ring_size = 3, capacity = submission_capacity, back_count = 2;
 constexpr std::uint64_t tile = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
 
 auto buffer(ID3D12Device* device, std::uint64_t size, D3D12_HEAP_TYPE type, Com<ID3D12Resource>& out) -> HRESULT {
@@ -316,11 +317,11 @@ cbuffer Scene : register(b0) {
  float4 options;
 };
 Texture2D atlas : register(t0);
-SamplerState point_clamp : register(s0);
-SamplerState linear_clamp : register(s1);
-SamplerState anisotropic_wrap : register(s2);
-SamplerState point_wrap : register(s3);
-SamplerState linear_wrap : register(s4);
+SamplerState point_clamp : register(s8);
+SamplerState linear_clamp : register(s9);
+SamplerState anisotropic_wrap : register(s10);
+SamplerState point_wrap : register(s11);
+SamplerState linear_wrap : register(s12);
 
 struct Vertex {
  float4 position : SV_Position;
@@ -360,10 +361,29 @@ Vertex vs_mesh(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
  v.fog=saturate((eye.z-options.x)*options.y);
  return v;
 }
+float4 sample_atlas(float2 uv) {
+ if(control.y==0) return atlas.Sample(point_clamp,uv);
+ if(control.y==1) return atlas.Sample(linear_clamp,uv);
+ if(control.y==3) return atlas.Sample(point_wrap,uv);
+ if(control.y==4) return atlas.Sample(linear_wrap,uv);
+ return atlas.Sample(anisotropic_wrap,uv);
+}
+bool passes_alpha(float alpha) {
+ uint op=control.w>>1;
+ if(op==0 || op==8)return true;
+ float a=round(saturate(alpha)*255), ref=round(options.z*255);
+ if(op==2)return a<ref;
+ if(op==3)return a==ref;
+ if(op==4)return a<=ref;
+ if(op==5)return a>ref;
+ if(op==6)return a!=ref;
+ if(op==7)return a>=ref;
+ return false;
+}
 float4 ps_main(Vertex v):SV_Target{
  float4 result=v.color;
  if(v.mode!=0){
- float4 texel=control.y==0?atlas.Sample(point_clamp,v.uv):control.y==1?atlas.Sample(linear_clamp,v.uv):control.y==3?atlas.Sample(point_wrap,v.uv):control.y==4?atlas.Sample(linear_wrap,v.uv):atlas.Sample(anisotropic_wrap,v.uv);
+ float4 texel=sample_atlas(v.uv);
  if(v.mode>=2) result.a*=texel.r;
  else {
  if(control.z==2)result.a=1;
@@ -372,16 +392,16 @@ float4 ps_main(Vertex v):SV_Target{
  }
  }
  result.rgb=lerp(result.rgb,fog_color.rgb,v.fog);
- if(control.w!=0)result.rgb*=result.a;
- if(options.z>0 && result.a<=options.z-1)discard;
+ if((control.w&1)!=0)result.rgb*=result.a;
+ if(!passes_alpha(result.a))discard;
  return result;
 }
 
 struct SkinOutput {float4 position:SV_Position;float4 diffuse:COLOR;float2 uv:TEXCOORD0;float fog:FOG;};
 float4 ps_skin(SkinOutput v):SV_Target{
  float4 result=v.diffuse;
- if(control.x!=0)result*=atlas.Sample(point_clamp,v.uv);
- if(options.z>0 && result.a<=options.z-1)discard;
+ if(control.x!=0)result*=sample_atlas(v.uv);
+ if(!passes_alpha(result.a))discard;
  result.rgb=lerp(result.rgb,fog_color.rgb,saturate(1-v.fog)*options.w);
  return result;
 }
@@ -562,7 +582,8 @@ struct D3d12Backend::Impl {
   std::vector<Surface>                            surfaces;
   std::deque<Retirement>                          retired;
   clock_type::time_point                          previous{};
-  std::array<std::int64_t, 120>                   intervals{};
+  std::array<std::int64_t, 120>                   intervals{}, sorted_intervals{};
+  std::array<float, 4>                            clear_color{};
 
   ~Impl() {
     graphics.wait(graphics.serial);
@@ -647,18 +668,18 @@ struct D3d12Backend::Impl {
       return false;
     if (stats.debug_layer_active) {
       if (!check(ID3D12Device_QueryInterface(device.get(), IID_ID3D12InfoQueue, info.address()))) return false;
-      D3D12_MESSAGE_SEVERITY  errors[]{D3D12_MESSAGE_SEVERITY_ERROR, D3D12_MESSAGE_SEVERITY_CORRUPTION};
-      D3D12_INFO_QUEUE_FILTER filter{};
+      std::vector<D3D12_MESSAGE_SEVERITY> errors{D3D12_MESSAGE_SEVERITY_ERROR, D3D12_MESSAGE_SEVERITY_CORRUPTION};
+      D3D12_INFO_QUEUE_FILTER             filter{};
       filter.AllowList.NumSeverities = 2;
-      filter.AllowList.pSeverityList = errors;
+      filter.AllowList.pSeverityList = errors.data();
       if (!check(ID3D12InfoQueue_PushStorageFilter(info.get(), &filter))) return false;
     }
     return true;
   }
 
   auto make_root(Com<ID3D12RootSignature>& output, shader::Program const* program = nullptr) -> bool {
-    D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, program ? shader_slots : 1u, 0, 0, 0};
-    D3D12_ROOT_PARAMETER   params[3]{};
+    D3D12_DESCRIPTOR_RANGE            range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, program ? shader_slots : 1u, 0, 0, 0};
+    std::vector<D3D12_ROOT_PARAMETER> params(program ? 3u : 2u);
     params[0].ParameterType                   = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     params[0].Constants                       = {0, 0, 44};
     params[1].ParameterType                   = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -694,7 +715,9 @@ struct D3d12Backend::Impl {
       item.ShaderRegister = i;
       item.AddressU = item.AddressV = item.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
     }
+    for (unsigned i = 0; i < 5; ++i) samplers[i].ShaderRegister = shader_slots + i;
     if (program) {
+      samplers.insert(samplers.begin(), shader_slots, sampler);
       params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
       params[2].ParameterType    = D3D12_ROOT_PARAMETER_TYPE_CBV;
       params[2].Descriptor       = {1, 0};
@@ -719,8 +742,8 @@ struct D3d12Backend::Impl {
     }
     D3D12_ROOT_SIGNATURE_DESC signature{
       program ? 3u : 2u,
-      params,
-      program ? shader_slots : 5u,
+      params.data(),
+      program ? shader_slots + 5u : 5u,
       samplers.data(),
       D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
     };
@@ -765,8 +788,8 @@ struct D3d12Backend::Impl {
     key.technique = binding.technique;
     key.pass      = binding.pass;
     if (cache.contains(key)) return true;
-    constexpr auto                     instance = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
-    constexpr D3D12_INPUT_ELEMENT_DESC sprites[]{
+    constexpr auto                            instance = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
+    static constexpr D3D12_INPUT_ELEMENT_DESC sprites[]{
       {"POSITION", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, instance, 1},
       {"TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 12, instance, 1},
       {"TEXCOORD", 1,    DXGI_FORMAT_R32G32B32_FLOAT, 0, 20, instance, 1},
@@ -775,13 +798,13 @@ struct D3d12Backend::Impl {
       {"TEXCOORD", 3,            DXGI_FORMAT_R8_UINT, 0, 52, instance, 1},
       {   "COLOR", 1,                   color_format, 0, 56, instance, 1}
     };
-    constexpr auto                     vertex = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
-    constexpr D3D12_INPUT_ELEMENT_DESC mesh[]{
+    constexpr auto                            vertex = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+    static constexpr D3D12_INPUT_ELEMENT_DESC mesh[]{
       {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
       {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 24, vertex, 0},
       {   "COLOR", 0,                color_format, 0, 32, vertex, 0}
     };
-    constexpr D3D12_INPUT_ELEMENT_DESC layout[]{
+    static constexpr D3D12_INPUT_ELEMENT_DESC layout[]{
       {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
       {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
       {   "COLOR", 0,                color_format, 0, 20, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0}
@@ -820,7 +843,7 @@ struct D3d12Backend::Impl {
       .Flags                 = D3D12_PIPELINE_STATE_FLAG_NONE
     };
     if (key.kind == stream_kind::sprites) desc.InputLayout = {sprites, 7};
-    constexpr D3D12_INPUT_ELEMENT_DESC skin_layout[]{
+    static constexpr D3D12_INPUT_ELEMENT_DESC skin_layout[]{
       {    "POSITION", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
       { "BLENDWEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 12, vertex, 0},
       {"BLENDINDICES", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 28, vertex, 0},
@@ -1105,6 +1128,12 @@ struct D3d12Backend::Impl {
     };
   }
 
+  // Resolve t0 identically when validating and when copying SRVs.
+  static auto sampled_texture(ShaderBinding const& binding, TextureHandle fallback, unsigned slot) -> TextureHandle {
+    auto t = binding.textures[slot];
+    return slot == 0 && !t.generation ? fallback : t;
+  }
+
   auto validate(RenderFrame const& frame) -> result<std::size_t> {
     std::size_t bytes{};
     unsigned    draws{};
@@ -1117,7 +1146,7 @@ struct D3d12Backend::Impl {
         auto* source = find(t);
         return source && source != surface;
       };
-      auto const validate_binding = [&](ShaderBinding const& binding) -> status {
+      auto const validate_binding = [&](ShaderBinding const& binding, TextureHandle fallback) -> status {
         if (binding.shader == ShaderHandle{}) {
           if (
             binding.technique
@@ -1128,7 +1157,9 @@ struct D3d12Backend::Impl {
             return bad_argument;
           return {};
         }
-        if (!valid_shader(binding.shader) || !std::ranges::all_of(binding.textures, valid_texture)) return bad_handle;
+        if (!valid_shader(binding.shader)) return bad_handle;
+        for (unsigned i = 0; i < shader_slots; ++i)
+          if (!valid_texture(sampled_texture(binding, fallback, i))) return bad_handle;
         auto const& techniques = effects[binding.shader.index].program.techniques;
         if (binding.technique >= techniques.size()) return bad_argument;
         auto const& passes = techniques[binding.technique].passes;
@@ -1159,6 +1190,12 @@ struct D3d12Backend::Impl {
       for (auto const& draw: pass.draws) {
         if (!valid_texture(draw.texture)) return bad_handle;
         if (
+          draw.comparison < alpha_compare::never
+          || draw.comparison > alpha_compare::always
+          || !std::isfinite(draw.alpha_threshold)
+        )
+          return bad_argument;
+        if (
           draw.primitive > topology::points
           || draw.sampler > sampler_mode::linear_wrap
           || ((draw.depth_test || draw.depth_write) && !surface->depth)
@@ -1169,7 +1206,7 @@ struct D3d12Backend::Impl {
           if (draw.vertices.size() % group || !append(draw.vertices)) return bad_argument;
         } else if (draw.skin.size() % group || !draw.shader.shader.generation || !append(draw.skin))
           return bad_argument;
-        if (auto ok = validate_binding(draw.shader); !ok) return std::unexpected(ok.error());
+        if (auto ok = validate_binding(draw.shader, draw.texture); !ok) return std::unexpected(ok.error());
         if (!prepare(draw_key(draw, samples), draw.shader)) return unavailable;
       }
       for (auto const& draw: pass.sprites) {
@@ -1184,7 +1221,7 @@ struct D3d12Backend::Impl {
             || (item.mode != sprite_mode::solid && !draw.texture.generation && !draw.shader.shader.generation)
           )
             return bad_argument;
-        if (auto ok = validate_binding(draw.shader); !ok) return std::unexpected(ok.error());
+        if (auto ok = validate_binding(draw.shader, draw.texture); !ok) return std::unexpected(ok.error());
         if (!prepare({stream_kind::sprites, draw.blend, samples}, draw.shader)) return unavailable;
       }
     }
@@ -1204,8 +1241,9 @@ struct D3d12Backend::Impl {
   }
 
   struct Cursor {
-    std::size_t offset;
-    unsigned    descriptor;
+    std::size_t    offset;
+    unsigned       descriptor;
+    Surface const* active{};
   };
 
   struct Constants {
@@ -1230,8 +1268,8 @@ struct D3d12Backend::Impl {
     auto const descriptor = cursor.descriptor;
     ID3D12GraphicsCommandList_SetGraphicsRootSignature(list, effect ? effect->root.get() : root.get());
     for (unsigned i = 0; i < (effect ? shader_slots : 1u); ++i) {
-      auto t = binding.textures[i];
-      if (!i && !t.generation) t = texture;
+      auto const t = sampled_texture(binding, texture, i);
+      assert(!t.generation || &surfaces[t.index] != cursor.active);
       if (t.generation)
         surfaces[t.index].transition(
           list, effect ? D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
@@ -1284,9 +1322,9 @@ struct D3d12Backend::Impl {
     target.transition(list, D3D12_RESOURCE_STATE_RENDER_TARGET);
     ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &view, false, nullptr);
     if (clear.enabled) {
-      auto const  c = clear.color;
-      float const color[]{c.r, c.g, c.b, c.a};
-      ID3D12GraphicsCommandList_ClearRenderTargetView(list, view, color, area ? 1u : 0u, area);
+      auto const c = clear.color;
+      clear_color  = {c.r, c.g, c.b, c.a};
+      ID3D12GraphicsCommandList_ClearRenderTargetView(list, view, clear_color.data(), area ? 1u : 0u, area);
     }
     D3D12_VIEWPORT const viewport{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
     D3D12_RECT const     rect{0, 0, static_cast<LONG>(target.width), static_cast<LONG>(target.height)};
@@ -1303,8 +1341,9 @@ struct D3d12Backend::Impl {
   }
 
   auto record(RenderPass const& pass, Cursor& cursor) -> void {
-    auto*            list    = graphics.current().commands.get();
-    auto&            target  = *destination(pass.target);
+    auto* list               = graphics.current().commands.get();
+    auto& target             = *destination(pass.target);
+    cursor.active            = &target;
     auto const       samples = target.output().samples;
     auto const&      r       = pass.clear_rect;
     D3D12_RECT const region{r.left, r.top, r.right, r.bottom};
@@ -1334,11 +1373,15 @@ struct D3d12Backend::Impl {
           list, depth, D3D12_CLEAR_FLAG_DEPTH, pass.clear_depth.depth, 0, area ? 1u : 0u, area
         );
     }
+    bool has_depth    = false;
+    auto attach_depth = [&](bool enabled) {
+      if (has_depth == enabled) return;
+      ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &view, false, enabled ? &depth : nullptr);
+      has_depth = enabled;
+    };
     for (auto const& draw: pass.meshes) {
       auto const& mesh = meshes[draw.mesh.index];
-      ID3D12GraphicsCommandList_OMSetRenderTargets(
-        list, 1, &view, false, draw.depth_test || draw.depth_write ? &depth : nullptr
-      );
+      attach_depth(draw.depth_test || draw.depth_write);
       Constants values{pass.camera.projection, math::mul(draw.world, pass.camera.view)};
       values.control = {
         draw.texture.generation != 0,
@@ -1356,7 +1399,6 @@ struct D3d12Backend::Impl {
       ID3D12GraphicsCommandList_DrawIndexedInstanced(list, mesh.indices.SizeInBytes / 4, 1, 0, 0, 0);
       ++stats.mesh_draws;
     }
-    ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &view, false, nullptr);
     auto const projection = math::ortho_off_center_lh(
       0,
       pass.logical_width > 0 ? pass.logical_width : static_cast<float>(target.width),
@@ -1366,22 +1408,20 @@ struct D3d12Backend::Impl {
       1
     );
     for (auto const& draw: pass.draws) {
-      ID3D12GraphicsCommandList_OMSetRenderTargets(
-        list, 1, &view, false, draw.depth_test || draw.depth_write ? &depth : nullptr
-      );
+      attach_depth(draw.depth_test || draw.depth_write);
       // At near = 0, z and w are identical. Force exact far depth so that
       // clipping different triangles cannot turn a tie into a failed LEQUAL.
       bool const far_plane =
         draw.projected
         && !draw.shader.shader.generation
         && (draw.depth_test || draw.depth_write)
-        && std::ranges::all_of(pass.camera.projection.m, [](auto const& row) { return row[2] == row[3]; });
+        && std::ranges::all_of(draw.camera.projection.m, [](auto const& row) { return row[2] == row[3]; });
       if (far_plane) {
         auto fixed     = vp;
         fixed.MinDepth = 1;
         ID3D12GraphicsCommandList_RSSetViewports(list, 1, &fixed);
       }
-      Constants values{draw.projected ? pass.camera.projection : projection, pass.camera.view};
+      Constants values{draw.projected ? draw.camera.projection : projection, draw.camera.view};
       values.control = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
         static_cast<unsigned>(draw.sampler),
@@ -1391,11 +1431,14 @@ struct D3d12Backend::Impl {
           : 0u,
         0
       };
-      if (draw.projected && pass.fog.enabled && pass.fog.end != pass.fog.start) {
-        values.fog     = pass.fog.color;
-        values.options = {pass.fog.start, 1 / (pass.fog.end - pass.fog.start), 0, 1};
+      if (draw.projected && draw.fog.enabled && draw.fog.end != draw.fog.start) {
+        values.fog     = draw.fog.color;
+        values.options = {draw.fog.start, 1 / (draw.fog.end - draw.fog.start), 0, 1};
       }
-      values.options[2] = 1 + draw.alpha_threshold;
+      if (draw.alpha_threshold >= 0) {
+        values.options[2] = draw.alpha_threshold;
+        values.control[3] = static_cast<unsigned>(draw.comparison) << 1u;
+      }
       bind(cursor, draw_key(draw, samples), draw.texture, values, draw.shader);
       if (draw.skin.empty()) upload(cursor, draw.vertices);
       else upload(cursor, draw.skin);
@@ -1409,7 +1452,7 @@ struct D3d12Backend::Impl {
       if (far_plane) ID3D12GraphicsCommandList_RSSetViewports(list, 1, &vp);
     }
     ID3D12GraphicsCommandList_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &view, false, nullptr);
+    attach_depth(false);
     for (auto const& draw: pass.sprites) {
       Constants values{projection};
       values.control = {
@@ -1428,8 +1471,9 @@ struct D3d12Backend::Impl {
   }
 
   auto record(PresentPass const& pass, Cursor& cursor) -> void {
-    auto& source = *find(pass.source);
-    auto& target = *destination(pass.destination);
+    auto& source  = *find(pass.source);
+    auto& target  = *destination(pass.destination);
+    cursor.active = &target;
     begin_target(
       pass.destination,
       {
@@ -1765,7 +1809,8 @@ auto D3d12Backend::present() -> status {
     auto const ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - d.previous).count();
     if (ns > 20'830'000) ++stats.present_spikes_over_20_83ms;
     d.intervals[(count - 1) % d.intervals.size()] = ns;
-    auto       sorted                             = d.intervals;
+    auto& sorted                                  = d.sorted_intervals;
+    sorted                                        = d.intervals;
     auto const n   = static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(count, sorted.size()));
     auto const nth = sorted.begin() + (99 * n - 1) / 100;
     std::nth_element(sorted.begin(), nth, sorted.begin() + n);

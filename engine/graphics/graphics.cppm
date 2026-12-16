@@ -278,7 +278,8 @@ struct ClearTarget {
 enum class topology : std::uint8_t { triangles, lines, points };
 
 struct Region {
-  int left{}, top{}, right{}, bottom{};
+  auto operator==(Region const&) const -> bool = default;
+  int  left{}, top{}, right{}, bottom{};
 };
 
 struct SkinVertex {
@@ -296,6 +297,18 @@ constexpr auto target_extent(unsigned logical) -> unsigned {
 
 constexpr auto pixel_edge(float stored, int origin = 0) -> float { return stored + 0.5F - static_cast<float>(origin); }
 
+inline constexpr unsigned submission_capacity = 4096;
+enum class alpha_compare : std::uint8_t {
+  never = 1,
+  less,
+  equal,
+  less_equal,
+  greater,
+  not_equal,
+  greater_equal,
+  always
+};
+
 struct Draw2d {
   std::vector<Vertex2d>   vertices;
   TextureHandle           texture{};
@@ -307,6 +320,9 @@ struct Draw2d {
   bool                    depth_test{}, depth_write{}, projected{}, glyph{}, legacy_blend{};
   float                   alpha_threshold{-1};
   std::vector<SkinVertex> skin{};
+  Camera3d                camera{};
+  FogParams               fog{};
+  alpha_compare           comparison{alpha_compare::greater};
 };
 
 // A default target selects the current back buffer in windowed mode.

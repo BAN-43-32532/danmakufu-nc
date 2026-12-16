@@ -107,6 +107,11 @@ auto warp(fx::Program const& skin) -> void {
     require(r.submit({{pass}}) && r.readback_rgba(*rt, w, h, pixels) && w == 8 && h == 8 && pixels.size() == 256);
     for (std::size_t i = 0; i < pixels.size(); ++i) require(pixels[i] == expected[i % 4]);
   };
+  auto view = r.render_target_texture(*rt);
+  require(view.has_value());
+  draw.shader.textures[7] = *view;
+  require(!r.submit({{pass}}));
+  draw.shader = binding;
   verify({48, 80, 0, 128});
   auto& sprites = pass.sprites.emplace_back();
   sprites.instances.push_back({.w = 8, .h = 8});
@@ -124,6 +129,38 @@ auto warp(fx::Program const& skin) -> void {
   draw.shader.cbuffer_bytes.clear();
   verify({192, 0, 0, 128});
   require(r.destroy_shader(*handle) && !r.destroy_shader(*handle) && !r.submit({{pass}}));
+  auto typed = fx::compile(R"fx(
+int toggle;
+bool live;
+uint level;
+int2 pair[2];
+float4 shade(float2 uv:TEXCOORD0):COLOR0{
+  return float4(toggle==1,live,level==3,pair[1].y==-2);
+}
+technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
+)fx");
+  if (!typed) std::cerr << typed.error();
+  require(typed.has_value());
+  auto typed_handle = r.create_shader(*typed);
+  require(typed_handle.has_value());
+  auto const& typed_layout  = typed->techniques.front().passes.front();
+  draw.shader               = {*typed_handle};
+  draw.shader.cbuffer_bytes = typed_layout.defaults;
+  auto set_float            = [&](std::string_view name, fx::scalar_type type, float value, unsigned relative = 0) {
+    auto const it = std::ranges::find(typed_layout.constants, name, &fx::Constant::name);
+    require(it != typed_layout.constants.end() && it->type == type);
+    it->set_float(relative, draw.shader.cbuffer_bytes, value);
+  };
+  set_float("toggle", fx::scalar_type::int_type, 1.f);
+  set_float("live", fx::scalar_type::bool_type, 1.f);
+  set_float("level", fx::scalar_type::uint_type, 3.75f);
+  set_float("pair", fx::scalar_type::int_type, -2.5f, 20);
+  verify({255, 255, 255, 255});
+  set_float("toggle", fx::scalar_type::int_type, 0.f);
+  set_float("live", fx::scalar_type::bool_type, 0.f);
+  verify({0, 0, 255, 255});
+  require(r.destroy_shader(*typed_handle).has_value());
+  std::cout << "WARP typed FX int/bool/uint/int2[] pixels=2x64 exact, RTV feedback rejected\n";
   auto skinned = r.create_shader(skin);
   require(skinned.has_value());
   auto const& vs     = skin.techniques.at(0).passes.at(0);
@@ -154,6 +191,16 @@ auto warp(fx::Program const& skin) -> void {
        {}
     });
   verify({255, 0, 0, 255});
+  std::array<std::uint8_t, 8> stripes{255, 255, 255, 255, 0, 0, 0, 255};
+  auto stripe = r.create_texture(2, 1, pixel_format::rgba8_unorm, std::as_bytes(std::span(stripes)));
+  require(stripe.has_value());
+  draw.texture = *stripe;
+  for (auto& v: draw.skin) v.uv = {1.25f, 0.5f};
+  draw.sampler = sampler_mode::point_clamp;
+  verify({0, 0, 0, 255});
+  draw.sampler = sampler_mode::point_wrap;
+  verify({255, 0, 0, 255});
+  require(r.destroy_texture(*stripe).has_value());
   require(r.destroy_shader(*skinned).has_value());
   std::cout << "WARP skin pixels=64 exact, FX defaults verified\n";
   require(r.destroy_texture(*red) && r.destroy_texture(*green) && r.destroy_render_target(*rt) && r.wait_for_frame());
@@ -169,7 +216,7 @@ auto warp(fx::Program const& skin) -> void {
     << " pending="
     << stats.pending_retirements
     << '\n';
-  require(stats.pending_retirements == 0 && stats.retired_resources == 5 && stats.debug_error_count == 0);
+  require(stats.pending_retirements == 0 && stats.retired_resources == 7 && stats.debug_error_count == 0);
   auto next = r.create_shader(*program);
   require(
     next && next->index == handle->index && *next != *handle && !r.destroy_shader(*handle) && r.destroy_shader(*next)

@@ -431,14 +431,16 @@ public:
 	virtual void SetShader(gstd::ref_count_ptr<Shader> shader);
 
 protected:
-	bool bChange_;
-	DxText text_;
-	gstd::ref_count_ptr<DxTextInfo> textInfo_;
-	gstd::ref_count_ptr<DxTextRenderObject> objRender_;
-	woo::Vec2 center_; //座標変換の中心
-	bool bAutoCenter_;
+ bool                                    bChange_;
+ std::uint64_t                           atlas_epoch{};
+ float                                   raster_scale{};
+ DxText                                  text_;
+ gstd::ref_count_ptr<DxTextInfo>         textInfo_;
+ gstd::ref_count_ptr<DxTextRenderObject> objRender_;
+ woo::Vec2                               center_;  // 座標変換の中心
+ bool                                    bAutoCenter_;
 
-	void _UpdateRenderer();
+ void _UpdateRenderer();
 };
 
 /**********************************************************

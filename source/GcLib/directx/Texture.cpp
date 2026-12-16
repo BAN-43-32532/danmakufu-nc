@@ -133,9 +133,10 @@ bool Texture::CreateFromFileInLoadThread(std::wstring path, bool bLoadImageInfo)
 	return res;
 }
 
-void Texture::use_atlas() {
+void Texture::use_atlas(engine::text::glyph_page page) {
   data_               = new TextureData();
   data_->image->glyph = true;
+  data_->image->page  = std::move(page);
   auto side           = DirectGraphics::GetBase()->session.atlas.side();
   data_->infoImage_   = {side, side};
 }

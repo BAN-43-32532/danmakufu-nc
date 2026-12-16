@@ -138,6 +138,7 @@ struct GlyphAtlas::Impl {
     Com<IDWriteFontFile>        file;
     Com<IDWriteFontSetBuilder1> builder;
     Com<IDWriteFontSet>         system, combined;
+    Com<IDWriteFontCollection>  replacement;
     Com<IDWriteFontCollection1> updated;
     if (
       FAILED(IDWriteInMemoryFontFileLoader_CreateInMemoryFontFileReference(
@@ -159,20 +160,32 @@ struct GlyphAtlas::Impl {
       || FAILED(IDWriteFontSetBuilder1_AddFontSet(builder.get(), system.get()))
       || FAILED(IDWriteFontSetBuilder1_CreateFontSet(builder.get(), combined.put()))
       || FAILED(IDWriteFactory5_CreateFontCollectionFromFontSet(custom.get(), combined.get(), updated.put()))
-      || FAILED(IDWriteFontCollection1_QueryInterface(updated.get(), IID_IDWriteFontCollection, collection.address()))
+      || FAILED(IDWriteFontCollection1_QueryInterface(updated.get(), IID_IDWriteFontCollection, replacement.address()))
     )
       return unavailable;
     files.push_back(std::move(file));
+    collection = std::move(replacement);
     fonts.clear();
-    cache.clear();
+    reset();
     return {};
   }
 
-  std::map<FontKey, Face>   fonts;
-  std::map<GlyphKey, Glyph> cache;
-  unsigned                  side{}, x{}, y{}, row_height{};
-  bool                      dirty{};
-  std::vector<std::uint8_t> data;
+  std::map<FontKey, Face>                    fonts;
+  std::map<GlyphKey, Glyph>                  cache;
+  unsigned                                   side{}, x{}, y{}, row_height{};
+  bool                                       dirty{};
+  std::uint64_t                              epoch{1};
+  std::shared_ptr<std::vector<std::uint8_t>> data = std::make_shared<std::vector<std::uint8_t>>();
+
+  auto reset() -> void {
+    x = y = row_height = 0;
+    cache.clear();
+    // Quads that have not yet been submitted must retain the previous page.
+    if (data.use_count() == 1) std::ranges::fill(*data, 0);
+    else data = std::make_shared<std::vector<std::uint8_t>>(std::size_t{side} * side);
+    dirty = true;
+    ++epoch;
+  }
 
   explicit Impl(unsigned extent) {
     if (extent <= gutter * 2 || extent > 16384) return;
@@ -184,7 +197,7 @@ struct GlyphAtlas::Impl {
     )
       return;
     side = extent;
-    data.resize(std::size_t{side} * side);
+    data->resize(std::size_t{side} * side);
   }
 
   auto font(FontKey const& key) -> Face* {
@@ -245,7 +258,7 @@ struct GlyphAtlas::Impl {
       y         += row_height;
       row_height = 0;
     }
-    if (y + h + 2 * gutter > side) return unavailable;
+    if (y + h + 2 * gutter > side) reset();
     std::vector<BYTE> coverage(std::size_t{width} * height);
     if (
       FAILED(IDWriteGlyphRunAnalysis_CreateAlphaTexture(
@@ -266,7 +279,7 @@ struct GlyphAtlas::Impl {
           auto const span =
             static_cast<unsigned>(std::sqrt(static_cast<double>(radius * radius - static_cast<unsigned>(v * v))));
           auto const start = (glyph.y + j + dy) * side + glyph.x + i + radius - span;
-          for (unsigned k = 0; k <= span * 2; ++k) data[start + k] = std::max(data[start + k], alpha);
+          for (unsigned k = 0; k <= span * 2; ++k) (*data)[start + k] = std::max((*data)[start + k], alpha);
         }
       }
     x         += w + 2 * gutter;
@@ -343,7 +356,7 @@ struct GlyphAtlas::Impl {
         characters.push_back({face, glyph, pos});
         break;
       }
-      if (characters.empty() || characters.back().position != pos) return std::unexpected(error::unsupported_format);
+      if (characters.empty() || characters.back().position != pos) characters.push_back({find_face(*primary), 0, pos});
     }
     if (style.max_width > 0) {
       auto const align = style.align == alignment::center   ? DWRITE_TEXT_ALIGNMENT_CENTER
@@ -361,6 +374,7 @@ struct GlyphAtlas::Impl {
       return unavailable;
     TextQuads                             result{metrics.widthIncludingTrailingWhitespace, metrics.height, {}};
     std::vector<graphics::SpriteInstance> strokes, body;
+    std::vector<glyph_page>               stroke_pages, body_pages;
     auto const                            radius = static_cast<unsigned>(std::ceil(style.outline_width_px * scale));
     unsigned                              line{}, end = lines.front().length;
     for (auto ch: characters) {
@@ -387,16 +401,19 @@ struct GlyphAtlas::Impl {
       auto base = raster(*ch.face, {ch.face->id, ch.glyph, em, 0});
       if (!base) return std::unexpected(base.error());
       if (!base->width) continue;
+      body_pages.push_back(data);
       if (style.shadow_offset_x != 0 || style.shadow_offset_y != 0) {
         auto shadow = quad(*base, style.shadow_color);
         shadow.x   += style.shadow_offset_x;
         shadow.y   += style.shadow_offset_y;
         result.instances.push_back(shadow);
+        result.pages.push_back(data);
       }
       if (radius) {
         auto outline = raster(*ch.face, {ch.face->id, ch.glyph, em, radius});
         if (!outline) return std::unexpected(outline.error());
         strokes.push_back(quad(*outline, style.outline_color));
+        stroke_pages.push_back(data);
       }
       auto item         = quad(*base, style.top_color);
       item.mode         = graphics::sprite_mode::gradient_glyph;
@@ -405,6 +422,8 @@ struct GlyphAtlas::Impl {
     }
     result.instances.insert(result.instances.end(), strokes.begin(), strokes.end());
     result.instances.insert(result.instances.end(), body.begin(), body.end());
+    result.pages.insert(result.pages.end(), stroke_pages.begin(), stroke_pages.end());
+    result.pages.insert(result.pages.end(), body_pages.begin(), body_pages.end());
     return result;
   }
 };
@@ -436,7 +455,13 @@ auto GlyphAtlas::has_family(std::string_view family) const -> bool {
       && exists;
 }
 
-auto GlyphAtlas::pixels() const -> std::span<std::uint8_t const> { return impl_->data; }
+auto GlyphAtlas::reset() -> void { impl_->reset(); }
+
+auto GlyphAtlas::epoch() const -> std::uint64_t { return impl_->epoch; }
+
+auto GlyphAtlas::page() const -> glyph_page { return impl_->data; }
+
+auto GlyphAtlas::pixels() const -> std::span<std::uint8_t const> { return *impl_->data; }
 
 auto GlyphAtlas::dirty() const -> bool { return impl_->dirty; }
 

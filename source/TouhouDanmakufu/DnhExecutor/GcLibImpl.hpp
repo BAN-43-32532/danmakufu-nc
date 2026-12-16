@@ -26,16 +26,17 @@ protected:
 	bool _Finalize();
 
 public:
-	~EApplication();
-  bool               headless = false, warp = false, dump_layers = false;
-  int                warp_from{};
-  std::wstring       dump;
-  gfx::PresentConfig present;
-  int                frames = 0, frame_limit = 300, exit_code = 1;
-  int                stage_limit = 0, max_shots = 0, sampled_frame = 0;
-  uint64_t input_hash = 14695981039346656037ULL;
-	DWORD started = 0;
-	std::map<int, int> keys;
+ ~EApplication();
+ bool               headless = false, warp = false, dump_layers = false;
+ int                warp_from{};
+ float              initial_dpi{1};
+ std::wstring       dump;
+ gfx::PresentConfig present;
+ int                frames = 0, frame_limit = 300, exit_code = 1;
+ int                stage_limit = 0, max_shots = 0, sampled_frame = 0;
+ uint64_t           input_hash = 14695981039346656037ULL;
+ DWORD              started    = 0;
+ std::map<int, int> keys;
 };
 
 /**********************************************************

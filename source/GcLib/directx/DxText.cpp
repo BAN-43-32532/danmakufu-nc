@@ -41,22 +41,22 @@ auto utf8(std::wstring_view input) -> std::string {
   return result;
 }
 }  // namespace
-bool DxChar::Create(int code, Font& winFont, DxFont& dxFont)
-{
-	code_ = code;
-	font_ = dxFont;
 
-	int typeBorder = font_.GetBorderType();
-	D3DCOLOR colorTop = font_.GetTopColor();
-	D3DCOLOR colorBottom = font_.GetBottomColor();
-	D3DCOLOR colorBorder = font_.GetBorderColor();
-	int widthBorder = typeBorder != DxFont::BORDER_NONE ? font_.GetBorderWidth() : 0;
+bool DxChar::Create(int code, Font& winFont, DxFont& dxFont) {
+  code_ = code;
+  font_ = dxFont;
 
-	HDC hDC = ::GetDC(NULL);
-	HFONT oldFont = (HFONT)SelectObject(hDC, winFont.GetHandle());
+  int      typeBorder  = font_.GetBorderType();
+  D3DCOLOR colorTop    = font_.GetTopColor();
+  D3DCOLOR colorBottom = font_.GetBottomColor();
+  D3DCOLOR colorBorder = font_.GetBorderColor();
+  int      widthBorder = typeBorder != DxFont::BORDER_NONE ? font_.GetBorderWidth() : 0;
 
-	// フォントビットマップ取得
-	TEXTMETRIC tm{};
+  HDC   hDC     = ::GetDC(NULL);
+  HFONT oldFont = (HFONT) SelectObject(hDC, winFont.GetHandle());
+
+  // フォントビットマップ取得
+  TEXTMETRIC   tm{};
   bool         have_metrics = GetTextMetricsW(hDC, &tm);
   GLYPHMETRICS gm{};
   MAT2         mat{
@@ -66,6 +66,7 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont)
     {0, 1}
   };
   auto size = GetGlyphOutlineW(hDC, code, GGO_METRICS, &gm, 0, nullptr, &mat);
+  if (size == GDI_ERROR) size = GetGlyphOutlineW(hDC, 0, GGO_METRICS | GGO_GLYPH_INDEX, &gm, 0, nullptr, &mat);
   SelectObject(hDC, oldFont);
   ReleaseDC(nullptr, hDC);
   if (!have_metrics || size == GDI_ERROR) return false;
@@ -76,7 +77,7 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont)
   style.bold          = lf.lfWeight >= FW_BOLD;
   style.italic        = lf.lfItalic;
   style.font_size_px  = std::max(1L, tm.tmHeight - tm.tmInternalLeading);
-  style.raster_scale  = std::max({1.f, session.dpi, session.scale});
+  style.raster_scale  = session.raster_scale();
   style.top_color     = woo::m::Color::from_argb_u32(colorTop);
   style.bottom_color  = woo::m::Color::from_argb_u32(colorBottom);
   style.outline_color = style.shadow_color = woo::m::Color::from_argb_u32(colorBorder);
@@ -84,14 +85,23 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont)
   if (typeBorder == DxFont::BORDER_SHADOW) style.shadow_offset_x = style.shadow_offset_y = widthBorder;
   auto result = session.atlas.layout(utf8(std::wstring(1, wchar_t(code))), style);
   if (!result) throw gstd::wexception(StringUtility::Format(L"DirectWrite glyph layout failed U+%04X", code).c_str());
-  quads    = std::move(*result);
-  texture_ = new Texture();
-  texture_->use_atlas();
+  quads = std::move(*result);
+  textures_.clear();
+  for (auto const& page: quads.pages) {
+    if (!textures_.empty() && page == quads.pages[textures_.size() - 1]) {
+      auto previous = textures_.back();
+      textures_.push_back(previous);
+    } else {
+      ref_count_ptr<Texture> texture = new Texture();
+      texture->use_atlas(page);
+      textures_.push_back(texture);
+    }
+  }
 
-  width_ = gm.gmCellIncX + widthBorder * 2;
-	height_ = tm.tmHeight + widthBorder * 2;
+  width_  = gm.gmCellIncX + widthBorder * 2;
+  height_ = tm.tmHeight + widthBorder * 2;
 
-	return true;
+  return true;
 }
 
 /**********************************************************
@@ -1055,80 +1065,93 @@ std::wstring DxTextRenderer::_ReplaceRenderText(std::wstring& text)
 	return text;
 }
 
-void DxTextRenderer::_CreateRenderObject(gstd::ref_count_ptr<DxTextRenderObject> objRender, POINT pos, DxFont& dxFont, gstd::ref_count_ptr<DxTextLine> textLine)
-{
-	SetFont(dxFont.GetLogFont());
-	DxCharCacheKey keyFont;
-	keyFont.font_ = dxFont;
-	int textHeight = textLine->GetHeight();
+void DxTextRenderer::sync_atlas() {
+  auto& session = DirectGraphics::GetBase()->session;
+  auto  scale   = session.raster_scale();
+  if (raster_scale != scale) {
+    if (raster_scale != 0) session.atlas.reset();
+    raster_scale = scale;
+  }
+  if (atlas_epoch != session.atlas.epoch()) {
+    cache_.Clear();
+    atlas_epoch = session.atlas.epoch();
+  }
+}
 
-	int xRender = pos.x;
-	int yRender = pos.y;
+void DxTextRenderer::_CreateRenderObject(
+  gstd::ref_count_ptr<DxTextRenderObject> objRender,
+  POINT                                   pos,
+  DxFont&                                 dxFont,
+  gstd::ref_count_ptr<DxTextLine>         textLine
+) {
+  SetFont(dxFont.GetLogFont());
+  DxCharCacheKey keyFont;
+  keyFont.font_  = dxFont;
+  int textHeight = textLine->GetHeight();
 
-	int countTag = textLine->GetTagCount();
-	int indexTag = 0;
-	int countCode = textLine->code_.size();
-	for (int iCode = 0; iCode < countCode; iCode++) {
-		for (; indexTag < countTag;) {
-			gstd::ref_count_ptr<DxTextTag> tag = textLine->GetTag(indexTag);
-			int tagNo = tag->GetTagIndex();
-			if (tagNo != iCode)
-				break;
-			int type = tag->GetTagType();
-			if (type == DxTextTag::TYPE_FONT) {
-				DxTextTag_Font* font = (DxTextTag_Font*)tag.GetPointer();
-				dxFont = font->GetFont();
-				keyFont.font_ = dxFont;
-				winFont_.CreateFontIndirect(dxFont.GetLogFont());
-				indexTag++;
-			} else if (type == DxTextTag::TYPE_RUBY) {
-				DxTextTag_Ruby* ruby = (DxTextTag_Ruby*)tag.GetPointer();
-				ref_count_ptr<DxText> textRuby = ruby->GetRenderText();
+  int xRender = pos.x;
+  int yRender = pos.y;
 
-				RECT margin;
-				ZeroMemory(&margin, sizeof(RECT));
-				margin.left = xRender + ruby->GetLeftMargin();
-				margin.top = pos.y - textRuby->GetFontSize();
-				textRuby->SetMargin(margin);
+  int countTag  = textLine->GetTagCount();
+  int indexTag  = 0;
+  int countCode = textLine->code_.size();
+  for (int iCode = 0; iCode < countCode; iCode++) {
+    for (; indexTag < countTag;) {
+      gstd::ref_count_ptr<DxTextTag> tag   = textLine->GetTag(indexTag);
+      int                            tagNo = tag->GetTagIndex();
+      if (tagNo != iCode) break;
+      int type = tag->GetTagType();
+      if (type == DxTextTag::TYPE_FONT) {
+        DxTextTag_Font* font = (DxTextTag_Font*) tag.GetPointer();
+        dxFont               = font->GetFont();
+        keyFont.font_        = dxFont;
+        winFont_.CreateFontIndirect(dxFont.GetLogFont());
+        indexTag++;
+      } else if (type == DxTextTag::TYPE_RUBY) {
+        DxTextTag_Ruby*       ruby     = (DxTextTag_Ruby*) tag.GetPointer();
+        ref_count_ptr<DxText> textRuby = ruby->GetRenderText();
 
-				POINT bias;
-				ZeroMemory(&bias, sizeof(POINT));
+        RECT margin;
+        ZeroMemory(&margin, sizeof(RECT));
+        margin.left = xRender + ruby->GetLeftMargin();
+        margin.top  = pos.y - textRuby->GetFontSize();
+        textRuby->SetMargin(margin);
 
-				objRender->AddRenderObject(textRuby->CreateRenderObject(), bias);
+        POINT bias;
+        ZeroMemory(&bias, sizeof(POINT));
 
-				SetFont(dxFont.GetLogFont());
+        objRender->AddRenderObject(textRuby->CreateRenderObject(), bias);
 
-				indexTag++;
-			} else
-				break;
-		}
+        SetFont(dxFont.GetLogFont());
 
-		//文字コード
-		int code = textLine->code_[iCode];
-
-		//キャッシュに存在するか確認
-		keyFont.code_ = code;
-		keyFont.font_ = dxFont;
-    auto& session = DirectGraphics::GetBase()->session;
-    auto  scale   = std::max({1.f, session.dpi, session.scale});
-    if (scale != raster_scale) {
-      cache_.Clear();
-      raster_scale = scale;
+        indexTag++;
+      } else break;
     }
+
+    // 文字コード
+    int code = textLine->code_[iCode];
+
+    // キャッシュに存在するか確認
+    keyFont.code_ = code;
+    keyFont.font_ = dxFont;
+    auto& session = DirectGraphics::GetBase()->session;
+    sync_atlas();
     ref_count_ptr<DxChar> dxChar = cache_.GetChar(keyFont);
-		if (dxChar == NULL) {
-			//キャッシュにない場合、作成して追加
-			dxChar = new DxChar();
-			if (!dxChar->Create(code, winFont_, dxFont))
-				continue;
-			cache_.AddChar(keyFont, dxChar);
-		}
+    if (dxChar == NULL) {
+      // キャッシュにない場合、作成して追加
+      dxChar = new DxChar();
+      if (!dxChar->Create(code, winFont_, dxFont)) continue;
+      sync_atlas();
+      cache_.AddChar(keyFont, dxChar);
+    }
+    int const border = dxFont.GetBorderType() != DxFont::BORDER_NONE ? dxFont.GetBorderWidth() : 0;
+    size_t    index  = 0;
     for (auto const& q: dxChar->quads.instances) {
       ref_count_ptr<Sprite2D> spriteText = new Sprite2D();
-      auto                    texture    = dxChar->GetTexture();
+      auto                    texture    = dxChar->GetTexture(index++);
       spriteText->SetTexture(texture);
       auto   side = session.atlas.side();
-      double x = xRender + dxFont.GetBorderWidth() + q.x, y = pos.y + dxFont.GetBorderWidth() + q.y;
+      double x = xRender + border + q.x, y = pos.y + border + q.y;
       RECT_D rcDest{x, y, x + q.w, y + q.h};
       RECT_D rcSrc{q.u0 * side, q.v0 * side, q.u1 * side, q.v1 * side};
       spriteText->SetVertex(rcSrc, rcDest, colorVertex_);
@@ -1137,9 +1160,9 @@ void DxTextRenderer::_CreateRenderObject(gstd::ref_count_ptr<DxTextRenderObject>
       );
     }
 
-    //次の文字
-		xRender += dxChar->GetWidth() - dxFont.GetBorderWidth() + textLine->GetSidePitch();
-	}
+    // 次の文字
+    xRender += dxChar->GetWidth() - dxFont.GetBorderWidth() + textLine->GetSidePitch();
+  }
 }
 
 gstd::ref_count_ptr<DxTextRenderObject> DxTextRenderer::CreateRenderObject(DxText* dxText, ref_count_ptr<DxTextInfo> textInfo)
@@ -1233,25 +1256,25 @@ void DxTextRenderer::Render(DxText* dxText, gstd::ref_count_ptr<DxTextInfo> text
 		objRender->Render();
 	}
 }
-bool DxTextRenderer::AddFontFromFile(std::wstring path)
-{
-Lock guard(lock_);
- path=PathProperty::GetUnique(path);
- if(fonts.contains(path))return true;
-	ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
-	if (reader == NULL)
-		throw gstd::wexception(StringUtility::Format(L"フォントファイルが見つかりません(%s)", path.c_str()).c_str());
-	if (!reader->Open())
-		throw gstd::wexception(StringUtility::Format(L"フォントファイルを開けません(%s)", path.c_str()).c_str());
 
-	int size = reader->GetFileSize();
-	ByteBuffer buf;
+bool DxTextRenderer::AddFontFromFile(std::wstring path) {
+  Lock guard(lock_);
+  path = PathProperty::GetUnique(path);
+  if (fonts.contains(path)) return true;
+  ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
+  if (reader == NULL)
+    throw gstd::wexception(StringUtility::Format(L"フォントファイルが見つかりません(%s)", path.c_str()).c_str());
+  if (!reader->Open())
+    throw gstd::wexception(StringUtility::Format(L"フォントファイルを開けません(%s)", path.c_str()).c_str());
+
+  int        size = reader->GetFileSize();
+  ByteBuffer buf;
   if (size <= 0 || size > 128 * 1024 * 1024) throw gstd::wexception(L"Invalid font size");
   buf.SetSize(size);
   if (reader->Read(buf.GetPointer(), size) != DWORD(size))
     throw gstd::wexception((L"Font read failed " + path).c_str());
 
-  DWORD count = 0;
+  DWORD                              count = 0;
   std::unique_ptr<void, FontRelease> handle(AddFontMemResourceEx(buf.GetPointer(), size, nullptr, &count));
   auto&                              session = DirectGraphics::GetBase()->session;
   if (!handle || !session.atlas.install_font(std::as_bytes(std::span(buf.GetPointer(), size))))

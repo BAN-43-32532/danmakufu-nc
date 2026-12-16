@@ -597,13 +597,17 @@ void DxScriptTextObject::SetRenderState()
 	graphics->SetBlendMode(typeBlend_);
 	graphics->SetCullingMode(D3DCULL_NONE);
 }
-void DxScriptTextObject::_UpdateRenderer()
-{
-	if (bChange_) {
-		textInfo_ = text_.GetTextInfo();
-		objRender_ = text_.CreateRenderObject(textInfo_);
-	}
-	bChange_ = false;
+
+void DxScriptTextObject::_UpdateRenderer() {
+  auto& session = DirectGraphics::GetBase()->session;
+  if (atlas_epoch != session.atlas.epoch() || raster_scale != session.raster_scale()) bChange_ = true;
+  if (bChange_) {
+    textInfo_    = text_.GetTextInfo();
+    objRender_   = text_.CreateRenderObject(textInfo_);
+    atlas_epoch  = session.atlas.epoch();
+    raster_scale = session.raster_scale();
+  }
+  bChange_ = false;
 }
 
 std::vector<int> DxScriptTextObject::GetTextCountCU()
