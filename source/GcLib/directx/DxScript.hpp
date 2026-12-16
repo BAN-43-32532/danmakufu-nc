@@ -1,6 +1,7 @@
 #ifndef __DIRECTX_DXSCRIPT__
 #define __DIRECTX_DXSCRIPT__
 
+#include <span>
 #include "DirectSound.hpp"
 #include "DxConstant.hpp"
 #include "DxText.hpp"
@@ -41,10 +42,10 @@ public:
 	void SetRenderPriority(double pri) { priRender_ = pri; }
 	void SetRenderPriorityI(int pri);
 
-	bool IsObjectValueExists(std::wstring key) { return mapObjectValue_.find(key) != mapObjectValue_.end(); }
-	gstd::value GetObjectValue(std::wstring key) { return mapObjectValue_[key]; }
-	void SetObjectValue(std::wstring key, gstd::value val) { mapObjectValue_[key] = val; }
-	void DeleteObjectValue(std::wstring key) { mapObjectValue_.erase(key); }
+	bool IsObjectValueExists(std::wstring key);
+ gstd::value GetObjectValue(std::wstring key);
+ void SetObjectValue(std::wstring key,gstd::value val);
+ void DeleteObjectValue(std::wstring key);
 
 protected:
 	int idObject_;
@@ -56,7 +57,9 @@ protected:
 	bool bDeleted_;
 	bool bActive_;
 
-	std::map<std::wstring, gstd::value> mapObjectValue_;
+	using Values = std::map<std::wstring, gstd::value>;
+ std::unique_ptr<Values> detached_;
+ Values* ValuesFor(bool create);
 };
 
 /**********************************************************
@@ -554,7 +557,15 @@ public:
 	int GetMaxObject() { return obj_.size(); }
 	void SetMaxObject(int max);
 	int GetAliveObjectCount() { return obj_.size() - listUnusedIndex_.size(); }
-	int GetRenderBucketCapacity() { return objRender_.size(); }
+	using Entry=gstd::ref_count_ptr<DxScriptObjectBase>::unsync;
+ struct Bucket {
+  std::span<Entry> elements;
+  auto begin(){return elements.begin();}
+  auto end(){return elements.end();}
+  void clear(){for(auto& object:elements)object=NULL;elements={};}
+ };
+ using Buckets=std::vector<Bucket>;
+ int GetRenderBucketCapacity() { return objRender_.size(); }
 	void SetRenderBucketCapacity(int capacity);
 	virtual int AddObject(gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
 	void AddObject(int id, gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
@@ -571,7 +582,7 @@ public:
 
 	void PrepareRenderObject();
 	void ClearRenderObject();
-	std::vector<std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync>>* GetRenderObjectListPointer() { return &objRender_; }
+	Buckets* GetRenderObjectListPointer() { return &objRender_; }
 
 	void SetShader(gstd::ref_count_ptr<Shader> shader, double min, double max);
 	void ResetShader();
@@ -591,8 +602,12 @@ public:
 protected:
 	_int64 totalObjectCreateCount_;
 	std::list<int> listUnusedIndex_;
+ struct Storage;
+ std::unique_ptr<Storage> storage_;
 	std::vector<gstd::ref_count_ptr<DxScriptObjectBase>::unsync> obj_; //オブジェクト
-	std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync> listActiveObject_;
+	std::vector<Entry> listActiveObject_;
+ virtual void WorkActive();
+
 	std::map<std::wstring, gstd::ref_count_ptr<SoundInfo>> mapReservedSound_;
 
 	//フォグ
@@ -601,7 +616,7 @@ protected:
 	float fogStart_;
 	float fogEnd_;
 
-	std::vector<std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync>> objRender_; //描画バケットソート
+	Buckets objRender_; //描画バケットソート
 	std::vector<gstd::ref_count_ptr<Shader>> listShader_;
 
 	void _SetObjectID(DxScriptObjectBase* obj, int index)

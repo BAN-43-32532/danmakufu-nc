@@ -56,6 +56,7 @@ public:
 
 	void SetDeleteEventEnableByType(int type, bool bEnable);
 	bool IsDeleteEventEnable(int bit);
+	bool EventsEnabled() const {return listDeleteEventEnable_.any();}
 
 protected:
 	StgStageController* stageController_;
@@ -174,6 +175,7 @@ private:
 //StgShotObject
 **********************************************************/
 class StgShotObject : public DxScriptRenderObject, public StgMoveObject, public StgIntersectionObject {
+ friend class StgStageScriptObjectManager;
 public:
 	enum {
 		OWNER_PLAYER = 0,
@@ -269,7 +271,7 @@ protected:
 	bool bEraseShot_; //弾削除機能
 	bool bSpellFactor_; //スペル付加
 	int frameAutoDelete_; //自動削除フレーム
-	ref_count_ptr<ReserveShotList>::unsync listReserveShot_;
+	StgComponent<ReserveShotList> reservations_;
 
 	bool bUserIntersectionMode_; //ユーザ定義あたり判定モード
 	bool bIntersectionEnable_;
@@ -339,8 +341,10 @@ private:
 //StgNormalShotObject
 **********************************************************/
 class StgNormalShotObject : public StgShotObject {
+ friend class StgStageScriptObjectManager;
 public:
 	StgNormalShotObject(StgStageController* stageController);
+	void FinishMove(bool checkClip);
 	virtual ~StgNormalShotObject();
 	int graze_interval = INT_MAX;
 	virtual void Work();

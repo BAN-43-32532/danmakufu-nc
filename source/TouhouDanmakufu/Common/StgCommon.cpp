@@ -20,13 +20,13 @@ void StgMoveObject::_Move()
 	if (pattern_ == NULL)
 		return;
 
-	if (mapPattern_.size() > 0) {
-		std::map<int, ref_count_ptr<StgMovePattern>::unsync>::iterator itr = mapPattern_.begin();
+	if (auto* plans=plans_.Find();plans&&!plans->empty()) {
+		std::map<int, ref_count_ptr<StgMovePattern>::unsync>::iterator itr = plans->begin();
 		int frame = itr->first;
 		if (frame == framePattern_) {
 			ref_count_ptr<StgMovePattern>::unsync pattern = itr->second;
 			_AttachReservedPattern(pattern);
-			mapPattern_.erase(frame);
+			plans->erase(frame);
 		}
 	}
 
@@ -101,7 +101,7 @@ void StgMoveObject::AddPattern(int frameDelay, ref_count_ptr<StgMovePattern>::un
 		_AttachReservedPattern(pattern);
 	else {
 		int frame = frameDelay + framePattern_;
-		mapPattern_[frame] = pattern;
+		plans_.Get()[frame] = pattern;
 	}
 }
 double StgMoveObject::cssn(double s, double ang)

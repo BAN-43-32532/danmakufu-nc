@@ -251,8 +251,8 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 {
 	ref_count_ptr<StgStageScriptObjectManager> objectManagerStage = NULL;
 	ref_count_ptr<DxScriptObjectManager> objectManagerPackage = NULL;
-	std::vector<std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync>>* pRenderListStage = NULL;
-	std::vector<std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync>>* pRenderListPackage = NULL;
+	DxScriptObjectManager::Buckets* pRenderListStage = NULL;
+	DxScriptObjectManager::Buckets* pRenderListPackage = NULL;
 
 	int scene = infoSystem_->GetScene();
 	bool bPause = false;
@@ -411,8 +411,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 			}
 
 			if (pRenderListStage != NULL && iPri < (*pRenderListStage).size()) {
-				std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync>::iterator itr;
-				for (itr = (*pRenderListStage)[iPri].begin(); itr != (*pRenderListStage)[iPri].end(); itr++) {
+				for (auto itr = (*pRenderListStage)[iPri].begin(); itr != (*pRenderListStage)[iPri].end(); itr++) {
 					if (!bClearZBufferFor2DCoordinate) {
 						DxScriptMeshObject* objMesh = dynamic_cast<DxScriptMeshObject*>((*itr).GetPointer());
 						if (objMesh != NULL) {
@@ -442,8 +441,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 			}
 
 			if (pRenderListPackage != NULL && iPri < (*pRenderListPackage).size()) {
-				std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync>::iterator itr;
-				for (itr = (*pRenderListPackage)[iPri].begin(); itr != (*pRenderListPackage)[iPri].end(); itr++) {
+				for (auto itr = (*pRenderListPackage)[iPri].begin(); itr != (*pRenderListPackage)[iPri].end(); itr++) {
 					if (!bClearZBufferFor2DCoordinate) {
 						DxScriptMeshObject* objMesh = dynamic_cast<DxScriptMeshObject*>((*itr).GetPointer());
 						if (objMesh != NULL) {

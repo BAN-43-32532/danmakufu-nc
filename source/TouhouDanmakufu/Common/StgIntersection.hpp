@@ -63,6 +63,7 @@ public:
 	StgIntersectionSpace();
 	virtual ~StgIntersectionSpace();
 	bool Initialize(int level, int left, int top, int right, int bottom);
+  void SetGrid(double left, double top, double right, double bottom, double pitch);
 	bool RegistTarget(int type, ref_count_ptr<StgIntersectionTarget>::unsync& target);
 	bool RegistTargetA(ref_count_ptr<StgIntersectionTarget>::unsync& target) { return RegistTarget(TYPE_A, target); }
 	bool RegistTargetB(ref_count_ptr<StgIntersectionTarget>::unsync& target) { return RegistTarget(TYPE_B, target); }
@@ -78,6 +79,7 @@ protected:
 
 	// Cell TARGETA/B listTarget
 	std::vector<std::vector<std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>>> listCell_;
+	std::vector<std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>> ancestors_{2};
 	int listCountLevel_[MAX_LEVEL + 1]; // 各レベルのセル数
 	double spaceWidth_; // 領域のX軸幅
 	double spaceHeight_; // 領域のY軸幅
@@ -91,43 +93,48 @@ protected:
 };
 
 class StgIntersectionCheckList {
-public:
-	StgIntersectionCheckList() { count_ = 0; }
-	virtual ~StgIntersectionCheckList() {}
+ public:
+  using Target = ref_count_ptr<StgIntersectionTarget>::unsync;
+  StgIntersectionCheckList();
+  ~StgIntersectionCheckList();
 
-	void Clear() { count_ = 0; }
-	int GetCheckCount() { return count_; }
-	void Add(ref_count_ptr<StgIntersectionTarget>::unsync& targetA, ref_count_ptr<StgIntersectionTarget>::unsync& targetB)
-	{
-		if (listTargetA_.size() <= count_) {
-			listTargetA_.push_back(targetA);
-			listTargetB_.push_back(targetB);
-		} else {
-			listTargetA_[count_] = targetA;
-			listTargetB_[count_] = targetB;
-		}
-		count_++;
-	}
-	ref_count_ptr<StgIntersectionTarget>::unsync GetTargetA(int index)
-	{
-		ref_count_ptr<StgIntersectionTarget>::unsync res = listTargetA_[index];
-		listTargetA_[index] = NULL;
-		return res;
-	}
-	ref_count_ptr<StgIntersectionTarget>::unsync GetTargetB(int index)
-	{
-		ref_count_ptr<StgIntersectionTarget>::unsync res = listTargetB_[index];
-		listTargetB_[index] = NULL;
-		return res;
-	}
+  void Clear() {
+    targets_.clear();
+    groups_.clear();
+  }
 
-private:
-	int count_;
-	std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> listTargetA_;
-	std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> listTargetB_;
+  void Add(std::vector<Target>& rows, std::vector<Target>& cols, bool reverse = false) {
+    if (rows.empty() || cols.empty()) return;
+    groups_.push_back({targets_.size(), rows.size(), cols.size(), reverse});
+    targets_.insert(targets_.end(), rows.begin(), rows.end());
+    targets_.insert(targets_.end(), cols.begin(), cols.end());
+  }
+
+  enum class Strategy { automatic, direct, indexed };
+  // A cell comparable to the diameter of a small shot/player envelope:
+  // a box up to 32 px across touches at most two cells per axis.
+  static constexpr double defaultPitch = 32.;
+  void Configure(double left, double top, double right, double bottom, double pitch = defaultPitch);
+  void Run(Strategy strategy = Strategy::automatic);
+
+ private:
+  struct Group {
+    std::size_t first, rows, cols;
+    bool        reverse;
+  };
+  struct Scratch;
+  std::unique_ptr<Scratch> scratch_;
+  std::vector<Group>       groups_;
+  std::vector<Target>      targets_;
 };
 
+struct StgHitboxes {
+  std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> targets;
+  std::vector<DxCircle>                                     circles;
+  std::vector<DxWidthLine>                                  lines;
+};
 class StgIntersectionObject {
+ friend class StgStageScriptObjectManager;
 public:
 	StgIntersectionObject()
 	{
@@ -158,11 +165,11 @@ public:
 
 	void ClearIntersectionRelativeTarget();
 	void AddIntersectionRelativeTarget(ref_count_ptr<StgIntersectionTarget>::unsync target);
-	ref_count_ptr<StgIntersectionTarget>::unsync GetIntersectionRelativeTarget(int index) { return listRelativeTarget_[index]; }
+	ref_count_ptr<StgIntersectionTarget>::unsync GetIntersectionRelativeTarget(int index) { return boxes_.Find()->targets[index]; }
 
 	void UpdateIntersectionRelativeTarget(int posX, int posY, double angle);
 	void RegistIntersectionRelativeTarget(StgIntersectionManager* manager);
-	int GetIntersectionRelativeTargetCount() { return listRelativeTarget_.size(); }
+	int GetIntersectionRelativeTargetCount() { auto* data=boxes_.Find();return data?int(data->targets.size()):0; }
 	int GetDxScriptObjectID();
 
 	virtual std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> GetIntersectionTargetList() { return std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>(); }
@@ -170,9 +177,7 @@ public:
 protected:
 	bool bIntersected_; //衝突判定
 	int intersectedCount_;
-	std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> listRelativeTarget_;
-	std::vector<DxCircle> listOrgCircle_;
-	std::vector<DxWidthLine> listOrgLine_;
+	StgComponent<StgHitboxes> boxes_;
 	std::vector<int> listIntersectedID_;
 };
 
@@ -195,6 +200,7 @@ public:
 	};
 
 public:
+	static inline thread_local std::uint64_t revision{};
 	StgIntersectionTarget() { mortonNo_ = -1; }
 	virtual ~StgIntersectionTarget() {}
 	virtual RECT GetIntersectionSapceRect() = 0;
@@ -247,7 +253,7 @@ public:
 	}
 
 	DxCircle& GetCircle() { return circle_; }
-	void SetCircle(DxCircle& circle) { circle_ = circle; }
+	void SetCircle(DxCircle& circle) { circle_ = circle; ++revision; }
 
 private:
 	DxCircle circle_;
@@ -303,7 +309,7 @@ public:
 	}
 
 	DxWidthLine& GetLine() { return line_; }
-	void SetLine(DxWidthLine& line) { line_ = line; }
+	void SetLine(DxWidthLine& line) { line_ = line; ++revision; }
 
 private:
 	DxWidthLine line_;

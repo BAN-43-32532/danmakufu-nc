@@ -1,3 +1,4 @@
+#include "FrameProfile.hpp"
 #include "Script.hpp"
 #include "GstdUtility.hpp"
 
@@ -2523,6 +2524,7 @@ void script_machine::dispose_environment(environment* object)
 
 void script_machine::run()
 {
+	woo::Measure timer(woo::Profile::vm);
 	if (bTerminate)
 		return;
 
@@ -2544,6 +2546,7 @@ void script_machine::run()
 
 void script_machine::resume()
 {
+	woo::Measure timer(woo::Profile::vm);
 	if (bTerminate)
 		return;
 
@@ -2559,6 +2562,7 @@ void script_machine::resume()
 
 void script_machine::call(std::string event_name)
 {
+	woo::Measure timer(woo::Profile::vm);
 	if (bTerminate)
 		return;
 

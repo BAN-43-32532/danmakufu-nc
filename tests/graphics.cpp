@@ -1309,6 +1309,13 @@ auto main(int argc, char** argv) -> int {
   auto const   discrete = budget.soft_limit();
   budget.uma            = true;
   check(budget.soft_limit() < discrete);
+  budget.used = budget.local - budget.local / 8;
+  check(!budget.soft_limit());
+  budget.used = 0;
+  budget.shared = budget.local;
+  budget.shared_used = budget.shared - budget.shared / 8;
+  check(!budget.soft_limit());
+  budget.shared_used = 0;
   budget.used = budget.local;
   check(!budget.soft_limit() && MemoryBudget{}.soft_limit() > 0);
   if (integrated) {

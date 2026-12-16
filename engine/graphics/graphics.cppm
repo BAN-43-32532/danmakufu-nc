@@ -455,11 +455,21 @@ struct MemoryBudget {
   bool          uma{};
 
   [[nodiscard]] auto soft_limit() const noexcept -> std::uint64_t {
-    constexpr std::uint64_t mib = 1'048'576;
-    auto const              cap = (uma ? 64u : 256u) * mib;
-    if (!local) return 32 * mib;
-    if (used >= local - local / 8 || (shared && shared_used >= shared - shared / 8)) return 0;
-    return std::min(cap, (local - used) / (uma ? 8u : 4u));
+    // Policy in RGBA8 4K pages (4096² texels). Keep four pages on discrete
+    // memory, one on a shared heap and at most half a page without telemetry.
+    constexpr std::uint64_t page             = 4096ull * 4096 * 4;
+    constexpr auto          discrete_pages   = 4u;
+    // Split free space between live textures, targets, transfers and cache.
+    // Share the cache slice with CPU users on UMA. Reserve that same 1/8
+    // of each total budget for transient peaks before keeping any cold data.
+    constexpr auto          consumers        = 4u;
+    constexpr auto          shared_consumers = consumers * 2;
+    constexpr auto          reserve_divisor  = shared_consumers;
+    auto const              cap              = uma ? page : page * discrete_pages;
+    if (!local) return page / 2;
+    if (used >= local - local / reserve_divisor || (shared && shared_used >= shared - shared / reserve_divisor))
+      return 0;
+    return std::min(cap, (local - used) / (uma ? shared_consumers : consumers));
   }
 };
 

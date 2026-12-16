@@ -429,10 +429,20 @@ struct D3d12Backend::Impl {
         if (warp) check(hr);
         return false;
       }
+      stats.luid = std::bit_cast<std::uint64_t>(desc.AdapterLuid);
+      // Node zero owns this device. Only on unsupported drivers infer shared memory
+      // from the absence of a non-local segment. Unknown budgets use the smaller cache.
+      D3D12_FEATURE_DATA_ARCHITECTURE1 arch{};
+      D3D12_FEATURE_DATA_ARCHITECTURE  legacy{};
+      if (SUCCEEDED(ID3D12Device_CheckFeatureSupport(device.get(), D3D12_FEATURE_ARCHITECTURE1, &arch, sizeof(arch))))
+        stats.uma = arch.UMA != 0;
+      else if (
+        SUCCEEDED(ID3D12Device_CheckFeatureSupport(device.get(), D3D12_FEATURE_ARCHITECTURE, &legacy, sizeof(legacy)))
+      )
+        stats.uma = legacy.UMA != 0;
+      else stats.uma = memory_budget(stats.luid, false).shared == 0;
       auto const length = WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, nullptr, 0, nullptr, nullptr);
       if (length > 0) {
-        stats.luid = std::bit_cast<std::uint64_t>(desc.AdapterLuid);
-        stats.uma  = desc.DedicatedVideoMemory <= 512ull * 1024 * 1024;
         stats.adapter_name.resize(static_cast<std::size_t>(length));
         WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, stats.adapter_name.data(), length, nullptr, nullptr);
         stats.adapter_name.pop_back();

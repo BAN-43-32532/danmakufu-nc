@@ -1,3 +1,4 @@
+#include "../../GcLib/gstd/FrameProfile.hpp"
 #include "GcLibImpl.hpp"
 #include "StgScene.hpp"
 #include "System.hpp"
@@ -187,6 +188,7 @@ bool EApplication::_Loop() {
   bool const draw = render || (!headless && (screenshot || !fpsController->IsSkip()));
   bool const present = headless || fpsController->PresentDue(sync_display_hz, draw);
   if (draw) {
+    woo::Measure timer(woo::Profile::rendering);
     graphics->BeginScene();
     taskManager->CallRenderFunction();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(graphics->session, dump);

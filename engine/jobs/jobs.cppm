@@ -236,6 +236,10 @@ class JobSystem {
   [[nodiscard]] auto start(JobConfig config = {}) -> status;
   auto               stop() noexcept -> void;
   [[nodiscard]] auto telemetry() const -> JobTelemetry;
+
+  // Excludes stopped pools and recursive dispatch from our own workers.
+  [[nodiscard]] auto compute_workers() const noexcept -> std::size_t { return helpers(); }
+
   [[nodiscard]] auto loading_pending() const noexcept -> std::uint64_t;
 
   [[nodiscard]] auto is_loading_idle() const noexcept -> bool { return !loading_pending(); }

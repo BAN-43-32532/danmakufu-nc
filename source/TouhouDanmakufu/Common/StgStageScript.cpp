@@ -4,6 +4,7 @@
 #include "StgPlayer.hpp"
 #include "StgShot.hpp"
 #include "StgSystem.hpp"
+#include "../../GcLib/gstd/BatchContext.hpp"
 
 /**********************************************************
 //StgStageScriptManager
@@ -76,8 +77,224 @@ ref_count_ptr<ManagedScript> StgStageScriptManager::GetShotScript()
 /**********************************************************
 //StgStageScriptObjectManager
 **********************************************************/
+// Script objects retain identity. Only independent, consecutive moves enter a batch.
+template<class T>
+struct StgComponent<T>::Store {
+  engine::ecs::SparseSet<T> entries;
+};
+
+template<class T>
+StgComponent<T>::~StgComponent() {
+  if (table_) table_->entries.erase(id_);
+}
+
+template<class T>
+void StgComponent<T>::Bind(std::shared_ptr<Store> store, unsigned id) {
+  if (table_ == store && id_ == id) return;
+  if (auto* value = Find()) {
+    store->entries.get(id) = std::move(*value);
+    table_->entries.erase(id_);
+  }
+  table_ = std::move(store);
+  id_    = id;
+}
+
+template<class T>
+T* StgComponent<T>::Find() const {
+  return table_ ? table_->entries.find(id_) : nullptr;
+}
+
+template<class T>
+T& StgComponent<T>::Get() {
+  if (!table_) table_ = std::make_shared<Store>();
+  return table_->entries.get(id_);
+}
+template class StgComponent<StgMovePlans>;
+template class StgComponent<StgHitboxes>;
+template class StgComponent<StgShotObject::ReserveShotList>;
+
+struct StgStageScriptObjectManager::Batch {
+  std::shared_ptr<StgComponent<StgMovePlans>::Store> plans = std::make_shared<StgComponent<StgMovePlans>::Store>();
+  std::shared_ptr<StgComponent<StgHitboxes>::Store>  boxes = std::make_shared<StgComponent<StgHitboxes>::Store>();
+  std::shared_ptr<StgComponent<StgShotObject::ReserveShotList>::Store> reservations =
+    std::make_shared<StgComponent<StgShotObject::ReserveShotList>::Store>();
+  engine::ecs::Motion motion;
+  bool                active{};
+};
+
+int StgStageScriptObjectManager::AddObject(Entry obj, bool active) {
+  int id = DxScriptObjectManager::AddObject(obj, active);
+  if (id < 0) return id;
+  switch (obj->GetObjectType()) {
+  case StgStageScript::OBJ_SHOT          :
+  case StgStageScript::OBJ_LOOSE_LASER   :
+  case StgStageScript::OBJ_STRAIGHT_LASER:
+  case StgStageScript::OBJ_CURVE_LASER   : {
+    auto* shot = static_cast<StgShotObject*>(obj.GetPointer());
+    shot->plans_.Bind(batch_->plans, id);
+    shot->boxes_.Bind(batch_->boxes, id);
+    shot->reservations_.Bind(batch_->reservations, id);
+    break;
+  }
+  case StgStageScript::OBJ_ITEM: {
+    auto* item = static_cast<StgItemObject*>(obj.GetPointer());
+    item->plans_.Bind(batch_->plans, id);
+    item->boxes_.Bind(batch_->boxes, id);
+    break;
+  }
+  }
+  return id;
+}
+
+void StgStageScriptObjectManager::WorkActive() {
+  using namespace engine::ecs;
+  auto* ctx     = woo::BatchContext::active;
+  auto* manager = stageController_->GetShotManager();
+  if (!ctx || !manager || batch_->active || manager->EventsEnabled()) {
+    DxScriptObjectManager::WorkActive();
+    return;
+  }
+
+  struct Guard {
+    Batch& b;
+
+    ~Guard() {
+      b.motion.clear();
+      b.active = false;
+    }
+  } guard{*batch_};
+
+  batch_->active = true;
+  auto& motion   = batch_->motion;
+  auto* profile  = woo::Profile::current;
+  auto  gather   = [&](DxScriptObjectBase* base) {
+    auto const id = static_cast<Id>(base->GetObjectID());
+    if (id >= obj_.size() || obj_[id].GetPointer() != base || motion.contains(id)) return false;
+    auto const tag = base->GetObjectType();
+    if (tag == StgStageScript::OBJ_ITEM) {
+      auto* item = static_cast<StgItemObject*>(base);
+      auto* p    = item->pattern_.GetPointer();
+      if (
+        !p
+        || p->target_ != item
+        || p->typeMove_ != StgMovePattern::TYPE_OTHER
+        || item->IsMoveToPlayer()
+        || item->PlanDue()
+      )
+        return false;
+      auto* m    = static_cast<StgMovePattern_Item*>(p);
+      bool  down = m->typeMove_ == StgMovePattern_Item::MOVE_DOWN;
+      if (!down && m->typeMove_ != StgMovePattern_Item::MOVE_SCORE) return false;
+      // StgMovePattern_Item::Move defines these angles, float acceleration and speed cap.
+      motion.append(
+        id,
+        Kind::item,
+        {item->posX_,
+         item->posY_,
+         down ? m->speed_ : 1.,
+         down ? 90. : 270.,
+         down ? double(3.0f / 60.0f) : 0.,
+         0.,
+         2.5,
+         0.}
+      );
+      return true;
+    }
+    if (tag != StgStageScript::OBJ_SHOT) return false;
+    auto* shot = static_cast<StgNormalShotObject*>(base);
+    auto* p    = shot->pattern_.GetPointer();
+    if (
+      shot->reservations_.Find()
+      || shot->PlanDue()
+      || (p && (p->target_ != shot || p->idShotData_ != StgMovePattern::NO_CHANGE))
+    )
+      return false;
+    double x = shot->posX_, y = shot->posY_;
+    if (shot->delay_ != 0) {
+      motion.append(id, Kind::delay, {x, y, 0., 0., 0., 0., 0., 0.});
+    } else if (p && p->typeMove_ == StgMovePattern::TYPE_ANGLE) {
+      auto* a = static_cast<StgMovePattern_Angle*>(p);
+      if (!a->frameWork_ && a->idRalativeID_ != DxScript::ID_INVALID) return false;
+      motion.append(
+        id,
+        shot->frameFadeDelete_ >= 0 ? Kind::fade : Kind::polar,
+        {x, y, a->speed_, a->angDirection_, a->acceleration_, a->angularVelocity_, a->maxSpeed_, 0.}
+      );
+    } else if (p && p->typeMove_ == StgMovePattern::TYPE_XY) {
+      auto* a = static_cast<StgMovePattern_XY*>(p);
+      motion.append(
+        id,
+        Kind::linear,
+        {x, y, a->speedX_, a->speedY_, a->accelerationX_, a->accelerationY_, a->maxSpeedX_, a->maxSpeedY_}
+      );
+    } else return false;
+    return true;
+  };
+  auto flush = [&] {
+    if (motion.order().empty()) return;
+    RECT r = manager->GetShotAutoDeleteClipRect();
+    bool parallel =
+      motion.run(ctx->plan, {double(r.left), double(r.top), double(r.right), double(r.bottom)}, ctx->jobs);
+    if (profile) {
+      profile->moved    += motion.order().size();
+      profile->parallel += parallel;
+    }
+    for (auto h: motion.order()) {
+      auto* base = obj_[h.id].GetPointer();
+      auto* slot = motion.slot(h);
+      if (!base || !slot || base->IsDeleted()) continue;
+      auto result = motion.result(*slot);
+      if (slot->kind() == Kind::item) {
+        auto* item       = static_cast<StgItemObject*>(base);
+        auto* p          = static_cast<StgMovePattern_Item*>(item->pattern_.GetPointer());
+        p->speed_        = result.a;
+        p->angDirection_ = result.b;
+        ++p->frame_;
+        ++item->framePattern_;
+        item->posX_  = result.x;
+        item->posY_  = result.y;
+        item->moved_ = true;
+        item->Work();
+        continue;
+      }
+      auto* shot = static_cast<StgNormalShotObject*>(base);
+      if (slot->kind() != Kind::delay) {
+        auto* p = shot->pattern_.GetPointer();
+        if (slot->kind() == Kind::linear) {
+          auto* a    = static_cast<StgMovePattern_XY*>(p);
+          a->speedX_ = result.a;
+          a->speedY_ = result.b;
+        } else {
+          auto* a          = static_cast<StgMovePattern_Angle*>(p);
+          a->speed_        = result.a;
+          a->angDirection_ = result.b;
+        }
+        ++p->frameWork_;
+        ++shot->framePattern_;
+        shot->posX_ = result.x;
+        shot->posY_ = result.y;
+      }
+      if (shot->frameGrazeInvalid_ > 0 && shot->frameGrazeInvalid_ != INT_MAX) --shot->frameGrazeInvalid_;
+      shot->SetX(shot->posX_);
+      shot->SetY(shot->posY_);
+      shot->FinishMove(result.outside);
+    }
+    motion.clear();
+  };
+  for (std::size_t i = 0; i < listActiveObject_.size(); ++i) {
+    auto* obj = listActiveObject_[i].GetPointer();
+    if (!obj || obj->IsDeleted()) continue;
+    if (!manager->EventsEnabled() && gather(obj)) continue;
+    flush();
+    if (profile) ++profile->deferred;
+    auto keep = listActiveObject_[i];
+    if (!keep->IsDeleted()) keep->Work();
+  }
+  flush();
+}
 StgStageScriptObjectManager::StgStageScriptObjectManager(StgStageController* stageController)
 {
+	batch_=std::make_unique<Batch>();
 	stageController_ = stageController;
 	SetMaxObject(256 * 256);
 

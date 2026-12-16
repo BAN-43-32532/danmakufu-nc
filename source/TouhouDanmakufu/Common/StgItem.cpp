@@ -567,16 +567,19 @@ StgItemObject::StgItemObject(StgStageController* stageController)
 }
 void StgItemObject::Work()
 {
-	bool bDefaultMovePattern = ref_count_ptr<StgMovePattern_Item>::unsync::DownCast(GetPattern()) != NULL;
-	if (!bDefaultMovePattern && IsMoveToPlayer()) {
-		double speed = 8;
-		ref_count_ptr<StgPlayerObject>::unsync objPlayer = stageController_->GetPlayerObject();
-		double angle = atan2(objPlayer->GetY() - GetPositionY(), objPlayer->GetX() - GetPositionX());
-		double angDirection = Math::RadianToDegree(angle);
-		SetSpeed(speed);
-		SetDirectionAngle(angDirection);
+	if (!moved_) {
+		bool bDefaultMovePattern = ref_count_ptr<StgMovePattern_Item>::unsync::DownCast(GetPattern()) != NULL;
+		if (!bDefaultMovePattern && IsMoveToPlayer()) {
+			double speed = 8;
+			ref_count_ptr<StgPlayerObject>::unsync objPlayer = stageController_->GetPlayerObject();
+			double angle = atan2(objPlayer->GetY() - GetPositionY(), objPlayer->GetX() - GetPositionX());
+			double angDirection = Math::RadianToDegree(angle);
+			SetSpeed(speed);
+			SetDirectionAngle(angDirection);
+		}
+		StgMoveObject::_Move();
 	}
-	StgMoveObject::_Move();
+	moved_=false;
 	SetX(posX_);
 	SetY(posY_);
 

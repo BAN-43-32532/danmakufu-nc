@@ -17,7 +17,25 @@ class StgMovePattern;
 /**********************************************************
 //StgMoveObject
 **********************************************************/
+// A registered component uses its script ID. Unregistered objects keep private storage.
+// Owning the table until the last shell dies also covers delayed release after stage exit.
+template<class T>
+class StgComponent {
+public:
+ struct Store;
+ StgComponent()=default;
+ ~StgComponent();
+ void Bind(std::shared_ptr<Store> store, unsigned id);
+ T* Find() const;
+ T& Get();
+private:
+ std::shared_ptr<Store> table_;
+ unsigned id_{};
+};
+using StgMovePlans=std::map<int,ref_count_ptr<StgMovePattern>::unsync>;
+
 class StgMoveObject {
+ friend class StgStageScriptObjectManager;
 	friend StgMovePattern;
 
 public:
@@ -47,8 +65,9 @@ protected:
 	double posY_;
 	ref_count_ptr<StgMovePattern>::unsync pattern_;
 
+	bool PlanDue() const {auto* p=plans_.Find();return p&&!p->empty()&&p->begin()->first==framePattern_;}
 	int framePattern_;
-	std::map<int, ref_count_ptr<StgMovePattern>::unsync> mapPattern_;
+	StgComponent<StgMovePlans> plans_;
 	virtual void _Move();
 	void _AttachReservedPattern(ref_count_ptr<StgMovePattern>::unsync pattern);
 
@@ -60,6 +79,7 @@ private:
 //StgMovePattern
 **********************************************************/
 class StgMovePattern {
+ friend class StgStageScriptObjectManager;
 public:
 	enum {
 		TYPE_OTHER,
@@ -96,6 +116,7 @@ protected:
 };
 
 class StgMovePattern_Angle : public StgMovePattern {
+ friend class StgStageScriptObjectManager;
 public:
 	StgMovePattern_Angle(StgMoveObject* target);
 	virtual void Move();
@@ -122,6 +143,7 @@ protected:
 };
 
 class StgMovePattern_XY : public StgMovePattern {
+ friend class StgStageScriptObjectManager;
 public:
 	StgMovePattern_XY(StgMoveObject* target);
 	virtual void Move();

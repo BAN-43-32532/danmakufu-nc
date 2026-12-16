@@ -271,10 +271,17 @@ struct D3d11Backend::Impl {
         )
           return false;
       }
+      stats.luid = std::bit_cast<std::uint64_t>(desc.AdapterLuid);
+      // Node zero owns this device. Only on unsupported drivers infer shared memory
+      // from the absence of a non-local segment. Unknown budgets use the smaller cache.
+      D3D11_FEATURE_DATA_D3D11_OPTIONS2 options{};
+      stats.uma         = SUCCEEDED(ID3D11Device_CheckFeatureSupport(
+                            device.get(), D3D11_FEATURE_D3D11_OPTIONS2, &options, sizeof(options)
+                          ))
+                          ? options.UnifiedMemoryArchitecture != 0
+                          : memory_budget(stats.luid, false).shared == 0;
       auto const length = WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, nullptr, 0, nullptr, nullptr);
       if (length > 0) {
-        stats.luid = std::bit_cast<std::uint64_t>(desc.AdapterLuid);
-        stats.uma  = desc.DedicatedVideoMemory <= 512ull * 1024 * 1024;
         stats.adapter_name.resize(static_cast<std::size_t>(length));
         WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, stats.adapter_name.data(), length, nullptr, nullptr);
         stats.adapter_name.pop_back();

@@ -48,6 +48,11 @@ public:
 	~StgStageScriptObjectManager();
 	virtual void RenderObject();
 	virtual void RenderObject(int priMin, int priMax);
+ using DxScriptObjectManager::AddObject;
+ int AddObject(Entry obj,bool active=true) override;
+ void WorkActive() override;
+ struct Batch;
+ std::unique_ptr<Batch> batch_;
 
 	int GetPlayerObjectID() { return idObjPleyer_; }
 	int CreatePlayerObject();

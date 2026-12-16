@@ -702,8 +702,7 @@ StgShotObject::StgShotObject(StgStageController* stageController)
 }
 StgShotObject::~StgShotObject()
 {
-	if (listReserveShot_ != NULL)
-		listReserveShot_->Clear(stageController_);
+	if (auto* pending=reservations_.Find())pending->Clear(stageController_);
 }
 void StgShotObject::Work()
 {
@@ -815,9 +814,9 @@ void StgShotObject::_AddReservedShotWork()
 {
 	if (IsDeleted())
 		return;
-	if (listReserveShot_ == NULL)
-		return;
-	ref_count_ptr<ReserveShotList::ListElement>::unsync listData = listReserveShot_->GetNextFrameData();
+	auto* pending=reservations_.Find();
+	if (!pending)return;
+	ref_count_ptr<ReserveShotList::ListElement>::unsync listData = pending->GetNextFrameData();
 	if (listData == NULL)
 		return;
 
@@ -920,9 +919,7 @@ void StgShotObject::AddShot(int frame, int idShot, int radius, int angle)
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 	objectManager->ActivateObject(idShot, false);
 
-	if (listReserveShot_ == NULL)
-		listReserveShot_ = new ReserveShotList();
-	listReserveShot_->AddData(frame, idShot, radius, angle);
+	reservations_.Get().AddData(frame, idShot, radius, angle);
 }
 void StgShotObject::ConvertToItem()
 {
@@ -982,8 +979,9 @@ void StgShotObject::ReserveShotList::Clear(StgStageController* stageController)
 	if (objectManager == NULL)
 		return;
 
-	std::map<int, ref_count_ptr<ListElement>::unsync>::iterator itrMap = mapData_.begin();
-	for (; itrMap != mapData_.end(); itrMap++) {
+	// Child destruction may swap-remove another entry in the same sparse set.
+ auto pending = std::move(mapData_);
+ for (auto itrMap = pending.begin(); itrMap != pending.end(); ++itrMap) {
 		ref_count_ptr<ListElement>::unsync listElement = itrMap->second;
 		std::list<ReserveShotListData>* list = listElement->GetDataList();
 		std::list<ReserveShotListData>::iterator itr = list->begin();
@@ -1014,6 +1012,10 @@ void StgNormalShotObject::Work()
 {
 	if (frameGrazeInvalid_ > 0 && frameGrazeInvalid_ != INT_MAX) --frameGrazeInvalid_;
 	_Move();
+	FinishMove(true);
+}
+void StgNormalShotObject::FinishMove(bool checkClip)
+{
 	if (delay_ == 0) {
 		_AddReservedShotWork();
 	}
@@ -1027,7 +1029,7 @@ void StgNormalShotObject::Work()
 		frameFadeDelete_--;
 	}
 
-	_DeleteInAutoClip();
+	if (checkClip) _DeleteInAutoClip();
 	_DeleteInLife();
 	_DeleteInFadeDelete();
 	_DeleteInAutoDeleteFrame();

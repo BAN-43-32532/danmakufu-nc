@@ -1,7 +1,10 @@
+#include <climits>
+#include <limits>
 #include "StgIntersection.hpp"
 #include "StgEnemy.hpp"
 #include "StgPlayer.hpp"
 #include "StgShot.hpp"
+#include "../../GcLib/gstd/BatchContext.hpp"
 
 /**********************************************************
 //StgIntersectionManager
@@ -10,68 +13,200 @@ StgIntersectionManager::StgIntersectionManager()
 {
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	int screenWidth = graphics->GetScreenWidth();
-	int screenHeight = graphics->GetScreenWidth();
+	// Legacy Morton cells use a square based on width. Changing them changes
+  // callback order. The independent grid covers the full logical viewport.
+  int screenHeight = graphics->GetScreenHeight();
+  constexpr int margin = 100; // Woo intersection registration margin
 
 	_CreatePool(2);
 	listSpace_.resize(3);
 	for (int iSpace = 0; iSpace < listSpace_.size(); iSpace++) {
 		StgIntersectionSpace* space = new StgIntersectionSpace();
-		space->Initialize(4, -100, -100, screenWidth + 100, screenHeight + 100);
+		space->Initialize(4, -margin, -margin, screenWidth + margin, screenWidth + margin);
+    space->SetGrid(-margin,-margin,screenWidth+margin,screenHeight+margin,StgIntersectionCheckList::defaultPitch);
 		listSpace_[iSpace] = space;
 	}
 }
 StgIntersectionManager::~StgIntersectionManager()
 {
 }
-void StgIntersectionManager::Work()
-{
-	listEnemyTargetPoint_ = listEnemyTargetPointNext_;
-	listEnemyTargetPointNext_.clear();
+namespace {
+using Target = StgIntersectionCheckList::Target;
+using Shape  = StgIntersectionTarget;
 
-	int totalCheck = 0;
-	std::vector<ref_count_ptr<StgIntersectionSpace>>::iterator itr = listSpace_.begin();
-	for (; itr != listSpace_.end(); itr++) {
-		StgIntersectionSpace* space = (*itr).GetPointer();
-		ref_count_ptr<StgIntersectionCheckList>::unsync listCheck = space->CreateIntersectionCheckList();
-		int countCheck = listCheck->GetCheckCount();
-		for (int iCheck = 0; iCheck < countCheck; iCheck++) {
-			//Getは1回しか使用できません
-			ref_count_ptr<StgIntersectionTarget>::unsync targetA = listCheck->GetTargetA(iCheck);
-			ref_count_ptr<StgIntersectionTarget>::unsync targetB = listCheck->GetTargetB(iCheck);
+auto circle_of(Target& t) -> DxCircle& {
+  return static_cast<StgIntersectionTarget_Circle*>(t.GetPointer())->GetCircle();
+}
 
-			bool bIntersected = IsIntersected(targetA, targetB);
-			if (!bIntersected)
-				continue;
+auto line_of(Target& t) -> DxWidthLine& { return static_cast<StgIntersectionTarget_Line*>(t.GetPointer())->GetLine(); }
 
-			//Grazeの関係で、先に自機の当たり判定をする必要がある。
-			ref_count_weak_ptr<StgIntersectionObject>::unsync objA = targetA->GetObject();
-			ref_count_weak_ptr<StgIntersectionObject>::unsync objB = targetB->GetObject();
-			if (objA != NULL) {
-				objA->Intersect(targetA, targetB);
-				objA->SetIntersected();
+auto envelope(Target& t) -> engine::ecs::Box {
+  // Use unclipped coordinates. Woo truncates and clamps only to select the Morton cell.
+  if (t->GetShape() == Shape::SHAPE_CIRCLE) {
+    auto&  c = circle_of(t);
+    double r = std::abs(c.GetR()) + 1.;
+    return {c.GetX() - r, c.GetY() - r, c.GetX() + r, c.GetY() + r};
+  }
+  auto&  l = line_of(t);
+  double w = std::abs(l.GetWidth()) + 1.;
+  return {
+    std::min(l.GetX1(), l.GetX2()) - w,
+    std::min(l.GetY1(), l.GetY2()) - w,
+    std::max(l.GetX1(), l.GetX2()) + w,
+    std::max(l.GetY1(), l.GetY2()) + w
+  };
+}
 
-				if (objB != NULL) {
-					int idObject = objB->GetDxScriptObjectID();
-					objA->AddIntersectedId(idObject);
-				}
-			}
+void deliver(Target targetA, Target targetB) {
+  // Grazeの関係で、先に自機の当たり判定をする必要がある。
+  ref_count_weak_ptr<StgIntersectionObject>::unsync objA = targetA->GetObject();
+  ref_count_weak_ptr<StgIntersectionObject>::unsync objB = targetB->GetObject();
+  if (objA != NULL) {
+    objA->Intersect(targetA, targetB);
+    objA->SetIntersected();
 
-			if (objB != NULL) {
-				objB->Intersect(targetB, targetA);
-				objB->SetIntersected();
-				if (objA != NULL) {
-					int idObject = objA->GetDxScriptObjectID();
-					objB->AddIntersectedId(idObject);
-				}
-			}
-		}
+    if (objB != NULL) {
+      int idObject = objB->GetDxScriptObjectID();
+      objA->AddIntersectedId(idObject);
+    }
+  }
 
-		totalCheck += countCheck;
-		space->ClearTarget();
-	}
+  if (objB != NULL) {
+    objB->Intersect(targetB, targetA);
+    objB->SetIntersected();
+    if (objA != NULL) {
+      int idObject = objA->GetDxScriptObjectID();
+      objB->AddIntersectedId(idObject);
+    }
+  }
+}
+}  // namespace
 
-	_ArrangePool();
+struct StgIntersectionCheckList::Scratch {
+  engine::ecs::Grid                            grid;
+  engine::simd::Circles                        batch;
+  engine::simd::Hits                           hits;
+  std::array<unsigned, engine::simd::capacity> indices;
+  engine::ecs::Box                             field{};
+  double                                       pitch{};
+};
 
+StgIntersectionCheckList::StgIntersectionCheckList(): scratch_(std::make_unique<Scratch>()) {}
+
+StgIntersectionCheckList::~StgIntersectionCheckList() = default;
+
+void StgIntersectionCheckList::Configure(double left, double top, double right, double bottom, double pitch) {
+  scratch_->field = {left, top, right, bottom};
+  scratch_->pitch = pitch;
+}
+
+void StgIntersectionCheckList::Run(Strategy strategy) {
+  auto* ctx     = woo::BatchContext::active;
+  auto* profile = woo::Profile::current;
+  auto& s       = *scratch_;
+  for (auto const& group: groups_) {
+    auto                  rows      = std::span(targets_).subspan(group.first, group.rows);
+    auto                  cols      = std::span(targets_).subspan(group.first + group.rows, group.cols);
+    // A direct scan costs R*C. The grid clears H heads, inserts up to four
+    // links per typical box, then scans four cells and ceil(C/64) mask words per row.
+    // Reject layouts larger than the scan. Cap actual links as well for long beams.
+    constexpr std::size_t neighbors = 2 * 2;
+    constexpr auto        bits      = sizeof(std::uint64_t) * CHAR_BIT;
+    auto const            pairs     = rows.size() * cols.size();
+    auto const estimated  = neighbors * cols.size() + rows.size() * (neighbors + (cols.size() + bits - 1) / bits);
+    // Keep head and link storage linear in input size, even on sparse huge fields.
+    // One box worth of head IDs per column and one typical footprint per input.
+    auto const headBudget = cols.size() * (sizeof(engine::ecs::Box) / sizeof(unsigned));
+    auto const linkBudget = neighbors * (cols.size() + rows.size());
+    bool const force      = strategy == Strategy::indexed;
+    bool       useGrid    = ctx
+                         && strategy != Strategy::direct
+                         && (force || (rows.size() > 1 && estimated < pairs))
+                         && s.grid.configure(s.pitch, s.field, force ? UINT_MAX : std::min(headBudget, pairs - estimated));
+    bool       indexed    = false;
+    for (auto& q: rows) {
+      auto send = [&](Target& t) {
+        if (group.reverse) deliver(t, q);
+        else deliver(q, t);
+      };
+      auto scalar = [&](std::size_t from) {
+        for (auto& t: cols.subspan(from)) {
+          if (profile) ++profile->candidates;
+          if (StgIntersectionManager::IsIntersected(q, t)) send(t);
+        }
+      };
+      if (!ctx || cols.size() == 1) {
+        scalar(0);
+        continue;
+      }
+      if (useGrid && !indexed) {
+        s.grid.reset();
+        for (auto& t: cols) {
+          if (!s.grid.append(envelope(t), force ? UINT_MAX : std::min(linkBudget, pairs))) {
+            useGrid = false;
+            break;
+          }
+        }
+        indexed = useGrid;
+      }
+      auto       candidates = indexed ? s.grid.query(envelope(q)) : std::span<engine::ecs::Id const>{};
+      auto const count      = indexed ? candidates.size() : cols.size();
+      if (profile) profile->candidates += count;
+      auto const  epoch = Shape::revision;
+      std::size_t used  = 0;
+      auto        hit   = [&](unsigned i) {
+        send(cols[i]);
+        // This includes geometries previously rejected by the grid.
+        if (Shape::revision == epoch) return true;
+        indexed = false;
+        scalar(i + 1);
+        return false;
+      };
+      auto flush = [&] {
+        if (!used) return true;
+        if (profile) ++profile->batches;
+        if (q->GetShape() == Shape::SHAPE_CIRCLE) {
+          auto& a = circle_of(q);
+          ctx->plan.circles(s.batch, {a.GetX(), a.GetY(), a.GetR()}, s.hits, used);
+        } else {
+          auto&                 a = line_of(q);
+          engine::simd::Segment segment({a.GetX1(), a.GetY1()}, {a.GetX2(), a.GetY2()}, a.GetWidth());
+          ctx->plan.chain(s.batch, std::span(&segment, 1), s.hits, used);
+        }
+        used = 0;
+        for (std::size_t i = 0; i < s.hits.count; ++i)
+          if (!hit(s.indices[s.hits.ids[i]])) return false;
+        return true;
+      };
+      for (std::size_t j = 0; j < count; ++j) {
+        auto const i = indexed ? candidates[j] : static_cast<unsigned>(j);
+        auto&      t = cols[i];
+        if (t->GetShape() != Shape::SHAPE_CIRCLE) {
+          if (!flush()) break;
+          if (StgIntersectionManager::IsIntersected(q, t) && !hit(i)) break;
+        } else {
+          auto& a         = circle_of(t);
+          s.indices[used] = i;
+          s.batch.x[used] = a.GetX();
+          s.batch.y[used] = a.GetY();
+          s.batch.r[used] = a.GetR();
+          if (++used == s.indices.size() && !flush()) break;
+        }
+      }
+      if (Shape::revision == epoch) flush();
+    }
+  }
+  Clear();
+}
+
+void StgIntersectionManager::Work() {
+  listEnemyTargetPoint_ = listEnemyTargetPointNext_;
+  listEnemyTargetPointNext_.clear();
+  for (auto& space: listSpace_) {
+    space->CreateIntersectionCheckList()->Run();
+    space->ClearTarget();
+  }
+  _ArrangePool();
 }
 void StgIntersectionManager::AddTarget(ref_count_ptr<StgIntersectionTarget>::unsync target)
 {
@@ -341,9 +476,14 @@ bool StgIntersectionSpace::Initialize(int level, int left, int top, int right, i
 
 	unitWidth_ = spaceWidth_ / (1 << level);
 	unitHeight_ = spaceHeight_ / (1 << level);
+  listCheck_->Configure(spaceLeft_,spaceTop_,spaceLeft_+spaceWidth_,spaceTop_+spaceHeight_);
 	unitLevel_ = level;
 
 	return true;
+}
+void StgIntersectionSpace::SetGrid(double left,double top,double right,double bottom,double pitch)
+{
+  listCheck_->Configure(left,top,right,bottom,pitch);
 }
 bool StgIntersectionSpace::RegistTarget(int type, ref_count_ptr<StgIntersectionTarget>::unsync& target)
 {
@@ -379,11 +519,7 @@ ref_count_ptr<StgIntersectionCheckList>::unsync StgIntersectionSpace::CreateInte
 {
 	ref_count_ptr<StgIntersectionCheckList>::unsync res = listCheck_;
 	res->Clear();
-	std::vector<std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>> listStack;
-	listStack.resize(listCell_[0].size());
-
-	_WriteIntersectionCheckList(0, res, listStack);
-
+	_WriteIntersectionCheckList(0, res, ancestors_);
 	return res;
 }
 void StgIntersectionSpace::_WriteIntersectionCheckList(int indexSpace, ref_count_ptr<StgIntersectionCheckList>::unsync& listCheck, std::vector<std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>>& listStack)
@@ -394,19 +530,9 @@ void StgIntersectionSpace::_WriteIntersectionCheckList(int indexSpace, ref_count
 	auto& b = listCell_[indexSpace][1];
 	auto& stackA = listStack[0];
 	auto& stackB = listStack[1];
-	if (!b.empty()) {
-		for (auto& local : a)
-			for (auto& other : b)
-				listCheck->Add(local, other);
-		for (auto& parent : stackA)
-			for (auto& local : b)
-				listCheck->Add(parent, local);
-	}
-	if (!a.empty()) {
-		for (auto& parent : stackB)
-			for (auto& local : a)
-				listCheck->Add(local, parent);
-	}
+	listCheck->Add(a,b);
+ listCheck->Add(stackA,b);
+ listCheck->Add(stackB,a,true);
 
 	int const firstChild = indexSpace * 4 + 1;
 	if (firstChild >= countCell_) return;
@@ -470,34 +596,39 @@ unsigned int StgIntersectionSpace::_GetPointElem(float pos_x, float pos_y)
 //StgIntersectionObject
 void StgIntersectionObject::ClearIntersectionRelativeTarget()
 {
-	for (int iTarget = 0; iTarget < listRelativeTarget_.size(); iTarget++) {
-		ref_count_weak_ptr<StgIntersectionTarget>::unsync target = listRelativeTarget_[iTarget];
+	auto* data=boxes_.Find();
+	if(!data)return;
+	for (int iTarget = 0; iTarget < data->targets.size(); iTarget++) {
+		ref_count_weak_ptr<StgIntersectionTarget>::unsync target = data->targets[iTarget];
 		target->SetObject(NULL);
 	}
-	listRelativeTarget_.clear();
+	data->targets.clear();
 }
 void StgIntersectionObject::AddIntersectionRelativeTarget(ref_count_ptr<StgIntersectionTarget>::unsync target)
 {
-	listRelativeTarget_.push_back(target);
+	auto* data=&boxes_.Get();
+	data->targets.push_back(target);
 	int shape = target->GetShape();
 	if (shape == StgIntersectionTarget::SHAPE_CIRCLE) {
 		StgIntersectionTarget_Circle* tTarget = (StgIntersectionTarget_Circle*)target.GetPointer();
-		listOrgCircle_.push_back(tTarget->GetCircle());
+		data->circles.push_back(tTarget->GetCircle());
 	} else if (shape == StgIntersectionTarget::SHAPE_LINE) {
 		StgIntersectionTarget_Line* tTarget = (StgIntersectionTarget_Line*)target.GetPointer();
-		listOrgLine_.push_back(tTarget->GetLine());
+		data->lines.push_back(tTarget->GetLine());
 	}
 }
 void StgIntersectionObject::UpdateIntersectionRelativeTarget(int posX, int posY, double angle)
 {
 	int iCircle = 0;
 	int iLine = 0;
-	for (int iTarget = 0; iTarget < listRelativeTarget_.size(); iTarget++) {
-		ref_count_ptr<StgIntersectionTarget>::unsync target = listRelativeTarget_[iTarget];
+	auto* data=boxes_.Find();
+	if(!data)return;
+	for (int iTarget = 0; iTarget < data->targets.size(); iTarget++) {
+		ref_count_ptr<StgIntersectionTarget>::unsync target = data->targets[iTarget];
 		int shape = target->GetShape();
 		if (shape == StgIntersectionTarget::SHAPE_CIRCLE) {
 			StgIntersectionTarget_Circle* tTarget = (StgIntersectionTarget_Circle*)target.GetPointer();
-			DxCircle org = listOrgCircle_[iCircle];
+			DxCircle org = data->circles[iCircle];
 			int px = org.GetX() + posX;
 			int py = org.GetY() + posY;
 
@@ -514,8 +645,10 @@ void StgIntersectionObject::UpdateIntersectionRelativeTarget(int posX, int posY,
 }
 void StgIntersectionObject::RegistIntersectionRelativeTarget(StgIntersectionManager* manager)
 {
-	for (int iTarget = 0; iTarget < listRelativeTarget_.size(); iTarget++) {
-		ref_count_ptr<StgIntersectionTarget>::unsync target = listRelativeTarget_[iTarget];
+	auto* data=boxes_.Find();
+	if(!data)return;
+	for (int iTarget = 0; iTarget < data->targets.size(); iTarget++) {
+		ref_count_ptr<StgIntersectionTarget>::unsync target = data->targets[iTarget];
 		manager->AddTarget(target);
 	}
 }

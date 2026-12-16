@@ -6,6 +6,7 @@
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL_main.h>
 #include "../../GcLib/gstd/EngineServices.hpp"
+#include "../../GcLib/gstd/BatchContext.hpp"
 import dnh.engine.platform;
 
 extern "C" {
@@ -17,8 +18,10 @@ namespace {
 struct Session {
 	Session(bool headless,engine::simd::Plan plan)
 		: core(headless ? engine::audio::audio_output_mode::silent_virtual_clock
-		                : engine::audio::audio_output_mode::auto_xaudio2,plan) {}
+		                : engine::audio::audio_output_mode::auto_xaudio2,plan),batch(plan,core.jobs) {}
 	engine::EngineContext core;
+	woo::BatchContext batch;
+	woo::Profile profile;
 	gstd::EngineServices services{core.log, core.jobs, core.audio, core.files};
 	engine::platform::Window window;
 	engine::platform::WindowMetrics metrics;
@@ -45,6 +48,7 @@ auto configure(DnhConfiguration& config) -> engine::platform::WindowConfig
 
 auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   gstd::DebugUtility::DumpMemoryLeaksOnExit();
+  bool profile = false;
   bool                               headless = false, warp = false, dump_layers = false;
   int warp_from{}, warp_scale{1}, stage_seed{};
   bool sample_only{},hold_shot{};
@@ -63,6 +67,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   for (int i = 1; i < argc; ++i) {
     std::string_view arg = argv[i];
     if (arg == "--headless") headless = true;
+    else if(arg=="--profile") profile=true;
     else if (arg.starts_with("--simd=")) {
       if (!plan.select(arg.substr(7))) {
         std::fprintf(stderr, "Unsupported SIMD tier: %s\n", argv[i]+7);
@@ -132,6 +137,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   if (!headless) (void)engine::jobs::apply_performance_qos();
   auto* session         = new Session(headless,plan);
   *state                = session;
+  if(profile) session->profile.start();
   auto*          config = DnhConfiguration::CreateInstance();
   for (auto const& [key, setting] : config->graphics) options.try_emplace(key, setting);
   BackendRequest request{options["backend"], strict, options["gpu_boost"] != "0"};
@@ -313,6 +319,7 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
 void SDLCALL SDL_AppQuit(void* state, SDL_AppResult) {
   std::unique_ptr<Session> session(static_cast<Session*>(state));
 	if (!session) return;
+	session->profile.report();
 	if (auto* app = session->app) {
 		if (app->headless && !app->frames)
 			std::puts("headless frames=0 scene=-1 package_objects=0 script_threads=0 state=startup_failed");

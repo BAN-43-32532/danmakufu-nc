@@ -1,4 +1,5 @@
 #include "DxScript.hpp"
+#include "../gstd/BatchContext.hpp"
 #include "DirectGraphics.hpp"
 #include "DirectInput.hpp"
 #include "DxUtility.hpp"
@@ -11,6 +12,34 @@ using namespace directx;
 /**********************************************************
 //DxScriptObjectBase
 **********************************************************/
+struct DxScriptObjectManager::Storage {
+  engine::ecs::SparseSet<DxScriptObjectBase::Values> values;
+  engine::ecs::StableOrder                           sort;
+  std::vector<unsigned>                              keys, counts;
+  std::vector<Entry>                                 input, output;
+};
+
+auto DxScriptObjectBase::ValuesFor(bool create) -> Values* {
+  if (!manager_ || idObject_ < 0 || detached_) {
+    if (!detached_ && create) detached_ = std::make_unique<Values>();
+    return detached_.get();
+  }
+  auto& values = manager_->storage_->values;
+  return create ? &values.get(idObject_) : values.find(idObject_);
+}
+
+bool DxScriptObjectBase::IsObjectValueExists(std::wstring key) {
+  auto* map = ValuesFor(false);
+  return map && map->contains(key);
+}
+
+gstd::value DxScriptObjectBase::GetObjectValue(std::wstring key) { return (*ValuesFor(true))[key]; }
+
+void DxScriptObjectBase::SetObjectValue(std::wstring key, gstd::value val) { (*ValuesFor(true))[key] = val; }
+
+void DxScriptObjectBase::DeleteObjectValue(std::wstring key) {
+  if (auto* v = ValuesFor(false)) v->erase(key);
+}
 DxScriptObjectBase::DxScriptObjectBase()
 {
 	bVisible_ = true;
@@ -25,7 +54,10 @@ DxScriptObjectBase::DxScriptObjectBase()
 DxScriptObjectBase::~DxScriptObjectBase()
 {
 	if (manager_ != NULL && idObject_ != DxScript::ID_INVALID)
+		{
+		manager_->storage_->values.erase(idObject_);
 		manager_->listUnusedIndex_.push_back(idObject_);
+	}
 }
 int DxScriptObjectBase::GetRenderPriorityI()
 {
@@ -891,7 +923,7 @@ bool DxBinaryFileObject::IsReadableSize(int size)
 /**********************************************************
 //DxScriptObjectManager
 **********************************************************/
-DxScriptObjectManager::DxScriptObjectManager()
+DxScriptObjectManager::DxScriptObjectManager():storage_(std::make_unique<Storage>())
 {
 	SetMaxObject(256 * 256); //orig: 256*256 - hard limit is 256*256*16 without crashing, and going higher causes undefined behavior
 	SetRenderBucketCapacity(101);
@@ -928,16 +960,21 @@ void DxScriptObjectManager::SetRenderBucketCapacity(int capacity)
 	objRender_.resize(capacity);
 	listShader_.resize(capacity);
 }
-void DxScriptObjectManager::_ArrangeActiveObjectList()
-{
-	std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync>::iterator itr;
-	for (itr = listActiveObject_.begin(); itr != listActiveObject_.end();) {
-		gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj = (*itr);
-		if (obj == NULL || obj->IsDeleted() || !obj->IsActive())
-			itr = listActiveObject_.erase(itr);
-		else
-			itr++;
-	}
+void DxScriptObjectManager::_ArrangeActiveObjectList() {
+  // Release entries in traversal order. Destruction returns the script ID to the FIFO.
+  std::size_t dst = 0;
+  for (std::size_t i = 0; i < listActiveObject_.size(); ++i) {
+    auto& obj = listActiveObject_[i];
+    if (obj == NULL || obj->IsDeleted() || !obj->IsActive()) obj = NULL;
+    else {
+      if (i != dst) {
+        listActiveObject_[dst] = obj;
+        obj                    = NULL;
+      }
+      ++dst;
+    }
+  }
+  listActiveObject_.resize(dst);
 }
 int DxScriptObjectManager::AddObject(gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate)
 {
@@ -1068,18 +1105,20 @@ void DxScriptObjectManager::AddRenderObject(gstd::ref_count_ptr<DxScriptObjectBa
 	int tPri = (int)(pri * (objRender_.size() - 1) + 0.5);
 	if (tPri > objRender_.size() - 1)
 		tPri = objRender_.size() - 1;
-	objRender_[tPri].push_back(obj);
+ storage_->keys.push_back(tPri);
+ storage_->input.push_back(obj);
+}
+void DxScriptObjectManager::WorkActive()
+{
+ for(std::size_t i=0;i<listActiveObject_.size();++i){
+  auto obj=listActiveObject_[i];
+  if(obj!=NULL&&!obj->IsDeleted())obj->Work();
+ }
 }
 void DxScriptObjectManager::WorkObject()
 {
-	_ArrangeActiveObjectList();
-	std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync>::iterator itr;
-	for (itr = listActiveObject_.begin(); itr != listActiveObject_.end(); itr++) {
-		gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj = (*itr);
-		if (obj == NULL || obj->IsDeleted())
-			continue;
-		obj->Work();
-	}
+ _ArrangeActiveObjectList();
+ WorkActive();
 
 	//音声再生
 	DirectSoundManager* soundManager = DirectSoundManager::GetBase();
@@ -1105,10 +1144,7 @@ void DxScriptObjectManager::RenderObject()
 			shader->Begin();
 		}
 
-		std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync>::iterator itr;
-		for (itr = objRender_[iPri].begin(); itr != objRender_[iPri].end(); itr++) {
-			(*itr)->Render();
-		}
+  for(auto& obj:objRender_[iPri])obj->Render();
 		objRender_[iPri].clear();
 
 		if (shader != NULL) {
@@ -1116,17 +1152,27 @@ void DxScriptObjectManager::RenderObject()
 		}
 	}
 }
-void DxScriptObjectManager::PrepareRenderObject()
-{
-	std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync>::iterator itr;
-	for (itr = listActiveObject_.begin(); itr != listActiveObject_.end(); itr++) {
-		gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj = (*itr);
-		if (obj == NULL || obj->IsDeleted())
-			continue;
-		if (!obj->IsVisible())
-			continue;
-		AddRenderObject(obj);
-	}
+void DxScriptObjectManager::PrepareRenderObject() {
+  auto& s = *storage_;
+  ClearRenderObject();
+  for (auto& obj: listActiveObject_) {
+    if (obj != NULL && !obj->IsDeleted()) AddRenderObject(obj);
+  }
+  auto ranks = s.sort.scatter(s.keys, static_cast<unsigned>(objRender_.size()));
+  s.output.resize(ranks.size());
+  s.counts.assign(objRender_.size(), 0);
+  for (std::size_t i = 0; i < ranks.size(); ++i) {
+    s.output[ranks[i]] = s.input[i];
+    ++s.counts[s.keys[i]];
+  }
+  std::size_t offset = 0;
+  for (std::size_t i = 0; i < s.counts.size(); ++i) {
+    objRender_[i].elements = std::span(s.output).subspan(offset, s.counts[i]);
+    offset                += s.counts[i];
+  }
+  if (auto* profile = woo::Profile::current) profile->sorted += offset;
+  s.keys.clear();
+  s.input.clear();
 }
 void DxScriptObjectManager::ClearRenderObject()
 {

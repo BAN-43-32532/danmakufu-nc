@@ -96,10 +96,10 @@ set_property(TARGET core_math PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
 add_library(dnh_engine STATIC)
 target_sources(dnh_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
-        engine/simd/simd.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
+        engine/ecs/ecs.cppm engine/simd/simd.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
         engine/platform/platform.cppm engine/math/math.cppm engine/mesh/mesh.cppm engine/image/image.cppm engine/graphics/graphics.cppm
         engine/text/text.cppm engine/shader/shader.cppm
-    PRIVATE engine/simd/dispatch.cpp engine/simd/reference.cpp engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
+    PRIVATE engine/ecs/ecs.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
         engine/shader/spirv.cpp engine/shader/cache.cpp engine/shader/validate.cpp)
@@ -133,7 +133,7 @@ target_link_libraries(dnh_engine PRIVATE core_math spdlog deflate zlib d3d12 d3d
 dnh_apply_engine_checks(dnh_engine)
 
 enable_testing()
-foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms simd)
+foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms simd ecs)
     set(target dnh_${name}_test)
     add_executable(${target} tests/${name}.cpp)
     target_link_libraries(${target} PRIVATE dnh_engine)
@@ -189,6 +189,8 @@ target_sources(dnh_resources_test PRIVATE tests/residency.cpp)
 target_link_libraries(dnh_resources_test PRIVATE woo_common)
 target_include_directories(dnh_replay_test SYSTEM PRIVATE ${common})
 target_link_libraries(dnh_replay_test PRIVATE woo_common)
+target_include_directories(dnh_ecs_test SYSTEM PRIVATE ${common} source/GcLib)
+target_link_libraries(dnh_ecs_test PRIVATE woo_common)
 # Keep expected<T, E> instantiations in one GCC LTO domain across module importers.
 set_property(TARGET woo_base woo_common dnh_engine dnh_asset_audit PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 

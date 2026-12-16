@@ -1,3 +1,4 @@
+#include "../../GcLib/gstd/FrameProfile.hpp"
 #include "StgStageController.hpp"
 #include "StgSystem.hpp"
 
@@ -362,16 +363,22 @@ void StgStageController::Work()
 			//オブジェクト動作処理
 			if (infoStage_->IsEnd())
 				return;
+			{
+			woo::Measure timer(woo::Profile::objects);
 			objectManagerMain_->WorkObject();
 
 			enemyManager_->Work();
 			shotManager_->Work();
 			itemManager_->Work();
+			}
 
 			//当たり判定処理
+			{
+			woo::Measure timer(woo::Profile::collisions);
 			enemyManager_->RegistIntersectionTarget();
 			shotManager_->RegistIntersectionTarget();
 			intersectionManager_->Work();
+			}
 
 			if (!infoStage_->IsReplay()) {
 				//リプレイ用情報更新

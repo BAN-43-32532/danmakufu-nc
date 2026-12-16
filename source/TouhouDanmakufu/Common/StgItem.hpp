@@ -147,6 +147,7 @@ private:
 //StgItemObject
 **********************************************************/
 class StgItemObject : public DxScriptRenderObject, public StgMoveObject, public StgIntersectionObject {
+ friend class StgStageScriptObjectManager;
 public:
 	enum {
 		ITEM_1UP = -256 * 256,
@@ -214,6 +215,7 @@ protected:
 	D3DCOLOR color_;
 
 	_int64 score_;
+	bool moved_{};
 	bool bMoveToPlayer_; //自機移動フラグ
 	bool bPermitMoveToPlayer_; //自機自動回収許可
 	bool bChangeItemScore_;
@@ -283,6 +285,7 @@ private:
 //StgMovePattern_Item
 **********************************************************/
 class StgMovePattern_Item : public StgMovePattern {
+ friend class StgStageScriptObjectManager;
 public:
 	enum {
 		MOVE_NONE,
