@@ -17,6 +17,39 @@ using bytecode = std::vector<std::byte>;
 
 enum class scalar_type : std::uint8_t { float_type, int_type, uint_type, bool_type };
 
+enum class ShaderStage : std::uint8_t { vertex, pixel };
+enum class DescriptorKind : std::uint8_t { uniform_buffer, sampled_image, sampler };
+enum class TranslationError : std::uint8_t { malformed_dxbc, unsupported, invalid_spirv };
+
+struct ShaderError {
+  TranslationError code{};
+  std::size_t      word_offset{};
+  std::uint32_t    opcode{};
+  std::string      message;
+};
+
+struct ResourceBinding {
+  DescriptorKind kind{};
+  std::uint32_t  slot{}, set{}, binding{}, bytes{};
+};
+
+struct ShaderInterface {
+  std::string   semantic;
+  std::uint32_t index{}, reg{}, mask{}, location{}, builtin{UINT32_MAX};
+  scalar_type   type{};
+  bool          input{};
+};
+
+struct SpirvModule {
+  ShaderStage                  stage{};
+  std::vector<std::uint32_t>   words, opcodes;
+  std::vector<ResourceBinding> bindings;
+  std::vector<ShaderInterface> interfaces;
+};
+
+[[nodiscard]] auto translate_dxbc(std::span<std::byte const> bytes) -> std::expected<SpirvModule, ShaderError>;
+[[nodiscard]] auto validate_spirv(std::span<std::uint32_t const> words) -> std::expected<void, ShaderError>;
+
 struct Constant {
   std::string   name;
   std::uint32_t offset{}, size{}, rows{}, columns{}, elements{};

@@ -90,11 +90,12 @@ auto replay_shots(fs::path const& log, std::string const& name, std::span<std::b
 }
 
 struct Audit {
-  fs::path                      traces;
-  unsigned                      experiments{};
-  std::map<std::string, size_t> counts;
-  std::ofstream                 translated;
-  size_t                        errors{};
+  fs::path                        traces;
+  unsigned                        experiments{};
+  std::map<std::string, size_t>   counts;
+  std::map<std::uint32_t, size_t> opcodes;
+  std::ofstream                   translated;
+  size_t                          errors{};
 
   void fail(fs::path const& name, std::string const& reason) {
     ++errors;
@@ -198,6 +199,30 @@ struct Audit {
       auto                        program = engine::shader::compile(text, &diag);
       translated << "// " << name << "\n" << diag.translated << '\n';
       if (!program) return fail(name, program.error());
+      auto modules = 0u;
+      for (auto const& technique: program->techniques)
+        for (auto const& pass: technique.passes) {
+          for (auto const* code: {&pass.vertex, &pass.pixel}) {
+            if (code->empty()) continue;
+            auto const module = engine::shader::translate_dxbc(*code);
+            if (!module) {
+              auto const& problem = module.error();
+              return fail(
+                name,
+                problem.message
+                  + " word="
+                  + std::to_string(problem.word_offset)
+                  + " opcode="
+                  + std::to_string(problem.opcode)
+              );
+            }
+            for (auto const op: module->opcodes) ++opcodes[op];
+            ++modules;
+          }
+        }
+      if (!modules) return fail(name, "no shader bytecode");
+      counts["spirv_modules"] += modules;
+      ++counts["spirv_files"];
       if (!diag.warnings.empty()) {
         ++counts["warnings"];
         std::cerr << name << " " << diag.warnings;
@@ -265,5 +290,8 @@ int main(int argc, char** argv) {
   }
   for (int i = first; i < argc; ++i) audit.scan(fs::absolute(argv[i]), files);
   if (!audit.traces.empty() && audit.experiments != 3) return 1;
+  std::cout << "DXBC opcodes=" << audit.opcodes.size();
+  for (auto const& [op, count]: audit.opcodes) std::cout << " " << op << "=" << count;
+  std::cout << '\n';
   return audit.errors ? 1 : 0;
 }

@@ -1,11 +1,16 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <SDL3/SDL_vulkan.h>
+#include <string>
 #include <string_view>
 #include <vector>
 #include <vulkan/vulkan_core.h>
 
+#include "../source/GcLib/directx/HLSL.hpp"
+#include "dxbc.hpp"
 import dnh.engine.platform;
 
 namespace {
@@ -27,7 +32,195 @@ struct Surface {
   }
 };
 
-auto check_queues(Surface const& surface, VkPhysicalDevice device) -> int {
+namespace fx  = engine::shader;
+using Modules = std::vector<fx::SpirvModule>;
+
+struct Device {
+  Surface const&              surface;
+  VkDevice                    handle{};
+  VkDescriptorSetLayout       descriptors{};
+  VkPipelineLayout            layout{};
+  VkRenderPass                render{};
+  std::vector<VkShaderModule> shaders;
+  unsigned                    pipelines{};
+
+  explicit Device(Surface const& owner): surface(owner) {}
+
+  ~Device() {
+    if (!handle) return;
+    for (auto shader: shaders)
+      surface.load<PFN_vkDestroyShaderModule>("vkDestroyShaderModule")(handle, shader, nullptr);
+    if (render) surface.load<PFN_vkDestroyRenderPass>("vkDestroyRenderPass")(handle, render, nullptr);
+    if (layout) surface.load<PFN_vkDestroyPipelineLayout>("vkDestroyPipelineLayout")(handle, layout, nullptr);
+    if (descriptors)
+      surface.load<PFN_vkDestroyDescriptorSetLayout>("vkDestroyDescriptorSetLayout")(handle, descriptors, nullptr);
+    surface.load<PFN_vkDestroyDevice>("vkDestroyDevice")(handle, nullptr);
+  }
+
+  auto initialize(VkPhysicalDevice gpu, std::uint32_t queue) -> bool {
+    auto const              priority = 1.f;
+    VkDeviceQueueCreateInfo q{};
+    q.sType            = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    q.queueFamilyIndex = queue;
+    q.queueCount       = 1;
+    q.pQueuePriorities = &priority;
+    VkDeviceCreateInfo info{};
+    info.sType                = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    info.queueCreateInfoCount = 1;
+    info.pQueueCreateInfos    = &q;
+    if (surface.load<PFN_vkCreateDevice>("vkCreateDevice")(gpu, &info, nullptr, &handle) != VK_SUCCESS) return false;
+    auto bindings = std::vector<VkDescriptorSetLayoutBinding>{};
+    for (unsigned slot = 0; slot < 23; ++slot) {
+      auto const type = slot < 2  ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                      : slot < 10 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+                                  : VK_DESCRIPTOR_TYPE_SAMPLER;
+      bindings.push_back({slot, type, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
+    }
+    VkDescriptorSetLayoutCreateInfo set{};
+    set.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    set.bindingCount = static_cast<unsigned>(bindings.size());
+    set.pBindings    = bindings.data();
+    if (
+      surface.load<PFN_vkCreateDescriptorSetLayout>("vkCreateDescriptorSetLayout")(handle, &set, nullptr, &descriptors)
+      != VK_SUCCESS
+    )
+      return false;
+    VkPipelineLayoutCreateInfo description{};
+    description.sType          = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    description.setLayoutCount = 1;
+    description.pSetLayouts    = &descriptors;
+    if (
+      surface.load<PFN_vkCreatePipelineLayout>("vkCreatePipelineLayout")(handle, &description, nullptr, &layout)
+      != VK_SUCCESS
+    )
+      return false;
+    VkAttachmentDescription color{};
+    color.format        = VK_FORMAT_R8G8B8A8_UNORM;
+    color.samples       = VK_SAMPLE_COUNT_1_BIT;
+    color.loadOp        = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.finalLayout   = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    VkAttachmentReference ref{0, color.finalLayout};
+    VkSubpassDescription  sub{};
+    sub.colorAttachmentCount = 1;
+    sub.pColorAttachments    = &ref;
+    VkRenderPassCreateInfo pass{};
+    pass.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    pass.attachmentCount = 1;
+    pass.pAttachments    = &color;
+    pass.subpassCount    = 1;
+    pass.pSubpasses      = &sub;
+    return surface.load<PFN_vkCreateRenderPass>("vkCreateRenderPass")(handle, &pass, nullptr, &render) == VK_SUCCESS;
+  }
+
+  auto compile(Modules const& modules, std::size_t vertex, std::size_t fragment) -> bool {
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    for (auto& stage: stages) {
+      stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+      stage.pName = "main";
+    }
+    stages[0].module = shaders[vertex];
+    stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[1].module = shaders[fragment];
+    stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
+    std::vector<VkVertexInputAttributeDescription> attributes;
+    VkVertexInputBindingDescription                binding{};
+    for (auto const& field: modules[vertex].interfaces) {
+      if (!field.input || field.builtin != UINT32_MAX) continue;
+      auto const format =
+        field.type == fx::scalar_type::uint_type ? VK_FORMAT_R32G32B32A32_UINT : VK_FORMAT_R32G32B32A32_SFLOAT;
+      attributes.push_back({field.location, 0, format, binding.stride});
+      binding.stride += 16;
+    }
+    VkPipelineVertexInputStateCreateInfo input{};
+    input.sType                           = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    input.vertexBindingDescriptionCount   = attributes.empty() ? 0u : 1u;
+    input.pVertexBindingDescriptions      = &binding;
+    input.vertexAttributeDescriptionCount = static_cast<unsigned>(attributes.size());
+    input.pVertexAttributeDescriptions    = attributes.data();
+    VkPipelineInputAssemblyStateCreateInfo assembly{};
+    assembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkViewport viewport{0, 480, 640, -480, 0, 1};
+    VkRect2D   scissor{
+      {  0,   0},
+      {640, 480}
+    };
+    VkPipelineViewportStateCreateInfo view{};
+    view.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    view.viewportCount = 1;
+    view.pViewports    = &viewport;
+    view.scissorCount  = 1;
+    view.pScissors     = &scissor;
+    VkPipelineRasterizationStateCreateInfo raster{};
+    raster.sType     = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    raster.lineWidth = 1.f;
+    VkPipelineMultisampleStateCreateInfo samples{};
+    samples.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineColorBlendAttachmentState attachment{};
+    attachment.colorWriteMask = 15;
+    VkPipelineColorBlendStateCreateInfo blend{};
+    blend.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    blend.attachmentCount = 1;
+    blend.pAttachments    = &attachment;
+    VkGraphicsPipelineCreateInfo pipeline{};
+    pipeline.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pipeline.stageCount          = 2;
+    pipeline.pStages             = stages;
+    pipeline.pVertexInputState   = &input;
+    pipeline.pInputAssemblyState = &assembly;
+    pipeline.pViewportState      = &view;
+    pipeline.pRasterizationState = &raster;
+    pipeline.pMultisampleState   = &samples;
+    pipeline.pColorBlendState    = &blend;
+    pipeline.layout              = layout;
+    pipeline.renderPass          = render;
+    VkPipeline result{};
+    auto const rc = surface.load<PFN_vkCreateGraphicsPipelines>("vkCreateGraphicsPipelines")(
+      handle, VK_NULL_HANDLE, 1, &pipeline, nullptr, &result
+    );
+    if (rc != VK_SUCCESS) {
+      std::fprintf(stderr, "graphics pipeline %zu/%zu failed: %d\n", vertex, fragment, rc);
+      return false;
+    }
+    surface.load<PFN_vkDestroyPipeline>("vkDestroyPipeline")(handle, result, nullptr);
+    ++pipelines;
+    return true;
+  }
+
+  auto check(Modules const& modules) -> bool {
+    auto const create = surface.load<PFN_vkCreateShaderModule>("vkCreateShaderModule");
+    if (!create) return false;
+    for (auto const& module: modules) {
+      VkShaderModuleCreateInfo info{};
+      info.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+      info.codeSize = module.words.size() * sizeof(std::uint32_t);
+      info.pCode    = module.words.data();
+      VkShaderModule shader{};
+      if (create(handle, &info, nullptr, &shader) != VK_SUCCESS) return false;
+      shaders.push_back(shader);
+    }
+    // Built-ins in fixtures::entries order, followed by the Woo skin VS and FX pixels.
+    if (
+      !compile(modules, 0, 3)
+      || !compile(modules, 1, 3)
+      || !compile(modules, 2, 3)
+      || !compile(modules, 5, 6)
+      || !compile(modules, 7, 4)
+    )
+      return false;
+    for (std::size_t n = 8; n < modules.size(); ++n)
+      if (!compile(modules, 0, n)) return false;
+    std::printf("vkCreateShaderModule=%zu vkCreateGraphicsPipelines=%u\n", shaders.size(), pipelines);
+    return true;
+  }
+};
+
+auto check_queues(Surface const& surface, VkPhysicalDevice device, Modules const& modules) -> int {
+  VkPhysicalDeviceProperties properties{};
+  surface.load<PFN_vkGetPhysicalDeviceProperties>("vkGetPhysicalDeviceProperties")(device, &properties);
+  if (properties.apiVersion < VK_API_VERSION_1_1) return unavailable;
   auto const families =
     surface.load<PFN_vkGetPhysicalDeviceQueueFamilyProperties>("vkGetPhysicalDeviceQueueFamilyProperties");
   auto const supports = surface.load<PFN_vkGetPhysicalDeviceSurfaceSupportKHR>("vkGetPhysicalDeviceSurfaceSupportKHR");
@@ -56,17 +249,29 @@ auto check_queues(Surface const& surface, VkPhysicalDevice device) -> int {
     std::uint32_t format_count{};
     if (formats(device, surface.handle, &format_count, nullptr) != VK_SUCCESS || !format_count) return 1;
     std::printf("Vulkan SDL surface graphics_present_queue=%u formats=%u swapchain_extension=1\n", i, format_count);
-    return 0;
+    std::printf(
+      "Vulkan %s API %u.%u driver=%u\n",
+      properties.deviceName,
+      VK_VERSION_MAJOR(properties.apiVersion),
+      VK_VERSION_MINOR(properties.apiVersion),
+      properties.driverVersion
+    );
+    Device logical(surface);
+    return logical.initialize(device, i) && logical.check(modules) ? 0 : 1;
   }
   return unavailable;
 }
 
-auto check_surface(SDL_Window* window) -> int {
+auto check_surface(SDL_Window* window, Modules const& modules) -> int {
   Surface surface;
   surface.lookup = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
   if (!surface.lookup) return 1;
-  auto const           create = surface.load<PFN_vkCreateInstance>("vkCreateInstance");
+  auto const        create = surface.load<PFN_vkCreateInstance>("vkCreateInstance");
+  VkApplicationInfo app{};
+  app.sType      = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+  app.apiVersion = VK_API_VERSION_1_1;
   VkInstanceCreateInfo info{};
+  info.pApplicationInfo        = &app;
   info.sType                   = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   info.ppEnabledExtensionNames = SDL_Vulkan_GetInstanceExtensions(&info.enabledExtensionCount);
   if (!create || !info.ppEnabledExtensionNames || !info.enabledExtensionCount) return 1;
@@ -86,15 +291,41 @@ auto check_surface(SDL_Window* window) -> int {
   auto devices = std::vector<VkPhysicalDevice>(count);
   if (enumerate(surface.instance, &count, devices.data()) != VK_SUCCESS) return 1;
   devices.resize(count);
+  auto result_code = unavailable;
   for (auto device: devices) {
-    auto const status = check_queues(surface, device);
-    if (status != unavailable) return status;
+    auto const status = check_queues(surface, device, modules);
+    if (status == 1) return 1;
+    if (!status) result_code = 0;
   }
-  return unavailable;
+  return result_code;
 }
 }  // namespace
 
-auto main() -> int {
+auto main(int argc, char** argv) -> int {
+  Modules modules;
+  for (auto const* entry: fixtures::entries) modules.push_back(fixtures::translate(fixtures::compile(entry)));
+  auto const skin = fx::compile(directx::HLSL_DEFAULT_SKINED_MESH);
+  if (!skin) return 1;
+  modules.push_back(fixtures::translate(skin->techniques.front().passes.front().vertex));
+  auto const add_effect = [&](std::string_view source) {
+    auto const program = fx::compile(source);
+    if (!program) {
+      std::fprintf(stderr, "%s\n", program.error().c_str());
+      return false;
+    }
+    for (auto const& technique: program->techniques)
+      for (auto const& pass: technique.passes) {
+        if (pass.pixel.empty() || !pass.vertex.empty()) return false;
+        modules.push_back(fixtures::translate(pass.pixel));
+      }
+    return true;
+  };
+  if (!add_effect(fixtures::effect)) return 1;
+  for (int n = 1; n < argc; ++n) {
+    std::ifstream     file(argv[n], std::ios::binary);
+    std::string const source(std::istreambuf_iterator<char>(file), {});
+    if (!file || !add_effect(source)) return 1;
+  }
   engine::platform::Window window;
   if (!window.open({"Vulkan surface test", 320, 240, false, SDL_WINDOW_VULKAN})) {
     std::fprintf(stderr, "SDL Vulkan window unavailable: %s\n", SDL_GetError());
@@ -107,7 +338,7 @@ auto main() -> int {
   if (!handle) return 1;
   constexpr auto required = SDL_WINDOW_HIDDEN | SDL_WINDOW_VULKAN;
   if ((SDL_GetWindowFlags(handle) & required) != required) return 1;
-  auto const result = check_surface(handle);
+  auto const result = check_surface(handle, modules);
   if (result == unavailable) std::puts("No Vulkan device with graphics and presentation support");
   if (result == 1) std::fputs("Vulkan surface check failed\n", stderr);
   return result;

@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../source/GcLib/directx/HLSL.hpp"
+#include "dxbc.hpp"
 #include "pixel.hpp"
 import dnh.engine.shader;
 import dnh.engine.math;
@@ -270,6 +271,152 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   while (r.drain_retired_step()) {}
 }
 
+auto translation() -> void {
+  using enum fx::DescriptorKind;
+  auto const binding =
+    [](fx::SpirvModule const& module, fx::DescriptorKind kind, unsigned slot, unsigned index, unsigned bytes = 0) {
+    require(std::ranges::any_of(module.bindings, [&](auto const& b) {
+      return b.kind == kind && b.slot == slot && !b.set && b.binding == index && b.bytes == bytes;
+    }));
+  };
+  for (auto const* name: fixtures::entries) {
+    auto const module = fixtures::translate(fixtures::compile(name));
+    require(fx::validate_spirv(module.words).has_value());
+    auto const entry  = std::string_view(name);
+    auto const vertex = entry.starts_with("vs");
+    require((module.stage == fx::ShaderStage::vertex) == vertex);
+    if (vertex)
+      require(std::ranges::any_of(module.interfaces, [](auto const& field) {
+        return !field.input && field.builtin == 0;
+      }));
+    if (entry == "vs_present" || entry == "vs_sprite")
+      require(std::ranges::any_of(module.interfaces, [](auto const& field) {
+        return field.input && field.builtin == 42;
+      }));
+    if (entry == "ps_main") {
+      binding(module, uniform_buffer, 0, 0, 176);
+      binding(module, sampled_image, 0, 2);
+      for (unsigned n = 8; n <= 12; ++n) binding(module, sampler, n, n + 10);
+      require(std::ranges::any_of(module.interfaces, [](auto const& field) {
+        return field.input && field.reg == 1 && field.mask == 4 && field.location == 2;
+      }));
+    }
+  }
+  auto const custom = fx::compile(fixtures::effect);
+  if (!custom) std::cerr << custom.error();
+  require(custom.has_value());
+  auto const& pass   = custom->techniques.front().passes.front();
+  auto const  shader = fixtures::translate(pass.pixel);
+  binding(shader, uniform_buffer, 0, 0, 192);
+  binding(shader, uniform_buffer, 1, 1, 80);
+  binding(shader, sampled_image, 0, 2);
+  binding(shader, sampled_image, 7, 9);
+  binding(shader, sampler, 0, 10);
+  binding(shader, sampler, 7, 17);
+  require(
+    pass.cbuffer_size == 80
+    && pass.constants.size() == 4
+    && pass.constants[0].offset == 0
+    && pass.constants[1].offset == 4
+    && pass.constants[2].offset == 8
+    && pass.constants[3].offset == 16
+    && pass.constants[3].row_major
+  );
+  require(std::ranges::any_of(shader.interfaces, [](auto const& field) { return field.input && field.builtin == 15; }));
+  require(std::ranges::any_of(shader.interfaces, [](auto const& field) { return !field.input && !field.location; }));
+  for (auto const op: {13u, 31u, 48u, 65u, 69u}) require(std::ranges::contains(shader.opcodes, op));
+  auto const maths = fixtures::translate(fixtures::compile("ps_math", R"(
+ Texture2D tex:register(t3);SamplerState s:register(s12);
+ float4 ps_math(float2 uv:TEXCOORD0):SV_Target{
+   float2 a=exp2(uv)+log2(abs(uv))+ceil(uv);
+   return tex.SampleBias(s,uv,a.y)+tex.SampleLevel(s,uv,a.x)+float4(a,uv);
+ })"));
+  for (auto const op: {25u, 47u, 66u, 72u, 74u}) require(std::ranges::contains(maths.opcodes, op));
+  auto const legacy = fixtures::translate(
+    fixtures::compile(
+      "ps_legacy",
+      R"(
+    Texture2D atlas; SamplerState filter_state;
+    float4 ps_legacy(float2 uv:TEXCOORD):SV_Target{return atlas.Sample(filter_state,uv);}
+  )",
+      "ps_4_0"
+    )
+  );
+  require(std::ranges::contains(legacy.opcodes, 69u));
+  auto broken = pass.pixel;
+  broken.pop_back();
+  require(!fx::translate_dxbc(broken));
+  broken          = pass.pixel;
+  auto const word = [&](std::size_t pos) {
+    std::uint32_t x{};
+    std::memcpy(&x, broken.data() + pos * 4, 4);
+    return x;
+  };
+  for (std::size_t n = 0; n < word(7); ++n) {
+    auto const start = word(8 + n) / 4;
+    if (word(start) != 0x58454853) continue;
+    auto const invalid_length = word(start + 4) & 0x80ffffffu;
+    std::memcpy(broken.data() + (start + 4) * 4, &invalid_length, 4);
+    auto const truncated = fx::translate_dxbc(broken);
+    require(!truncated && truncated.error().code == fx::TranslationError::malformed_dxbc);
+    broken             = pass.pixel;
+    auto const unknown = word(start + 4) | 2047u;
+    std::memcpy(broken.data() + (start + 4) * 4, &unknown, 4);
+  }
+  auto const bad = fx::translate_dxbc(broken);
+  require(
+    !bad
+    && bad.error().code == fx::TranslationError::unsupported
+    && bad.error().opcode == 2047
+    && !bad.error().message.empty()
+  );
+  auto const& words = shader.words;
+  auto const  find  = [&](unsigned op) {
+    for (std::size_t k = 5; k < words.size(); k += words[k] >> 16)
+      if ((words[k] & 65535) == op) return k;
+    std::exit(1);
+  };
+  auto const reject = [&](std::size_t pos, unsigned value) {
+    auto altered = words;
+    altered[pos] = value;
+    require(!fx::validate_spirv(altered));
+  };
+  unsigned strides{}, offsets{}, sets{}, slots{};
+  for (std::size_t k = 5; k < words.size(); k += words[k] >> 16) {
+    auto const op = words[k] & 65535;
+    if (op == 71 && words[k + 2] == 6) {
+      require(words[k + 3] == 16);
+      ++strides;
+    }
+    if (op == 72 && words[k + 3] == 35) {
+      require(words[k + 2] == 0 && words[k + 4] == 0);
+      ++offsets;
+    }
+    if (op == 71 && words[k + 2] == 34) {
+      require(words[k + 3] == 0);
+      ++sets;
+    }
+    if (op == 71 && words[k + 2] == 33) {
+      require(words[k + 3] < 23);
+      slots |= 1u << words[k + 3];
+    }
+  }
+  require(strides == 2 && offsets == 2 && sets == 6 && slots == (7u | (1u << 9) | (1u << 10) | (1u << 17)));
+  reject(0, 0);
+  reject(1, 0x10500);
+  reject(3, 2);
+  reject(5, 17);
+  reject(5, 0xffff0011);
+  reject(find(15) + 5, words[find(15) + 2]);
+  reject(find(22) + 1, words[find(20) + 1]);
+  reject(find(61) + 3, words[find(61) + 2]);
+  reject(find(249) + 1, 0);
+  reject(find(253), 0x10038);
+  reject(find(71), (words[find(71)] & 0xffff0000) | 17);
+  require(!fx::validate_spirv(std::span(words).first(words.size() - 1)));
+  std::cout << "SPIR-V builtins=7 typed FX, VPOS, discard, loop, sampler slots and invalid modules verified\n";
+}
+
 auto corpus(std::filesystem::path const& root) -> int {
   int total = 0, passed = 0;
   for (auto const& item: std::filesystem::recursive_directory_iterator(root)) {
@@ -299,6 +446,7 @@ auto main(int argc, char** argv) -> int {
         "technique t {pass{PixelShader=compile ps_3_0 absent();}}",
         "sampler x:register(s8);technique t{pass{PixelShader=compile ps_2_0 P();}}"})
     if (fx::compile(malformed)) return 1;
+  translation();
   auto skin = fx::compile(directx::HLSL_DEFAULT_SKINED_MESH);
   if (!skin) {
     std::cerr << skin.error();
@@ -306,6 +454,7 @@ auto main(int argc, char** argv) -> int {
   }
   auto const& vs = skin->techniques.at(0).passes.at(0);
   if (vs.vertex.empty() || vs.constants.empty()) return 1;
+  require(fixtures::translate(vs.vertex).stage == fx::ShaderStage::vertex);
   std::cout << "Shader skin VS bytes=" << vs.vertex.size() << " constants=" << vs.constants.size() << '\n';
   PixelComparison diff;
   warp<engine::graphics::D3d12Backend>(*skin, diff);
