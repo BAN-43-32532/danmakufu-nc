@@ -1,50 +1,14 @@
 #include "DnhReplay.hpp"
 #include "DnhGcLibImpl.hpp"
 #include <cmath>
-#include <span>
+#include "RecordStorage.hpp"
 
 namespace {
-// Each level has its own exact boundary. Never let a nested size consume a sibling.
-struct ReplayReader {
-	std::span<char> rest;
-
-	template<class T> bool take(T& out)
-	{
-		if (rest.size() < sizeof(T)) return false;
-		memcpy(&out, rest.data(), sizeof(T));
-		rest = rest.subspan(sizeof(T));
-		return true;
-	}
-	bool block(std::span<char>& out)
-	{
-		int size;
-		if (!take(size) || size < 0 || size > rest.size()) return false;
-		out = rest.first(size);
-		rest = rest.subspan(size);
-		return true;
-	}
-	bool unpack(RecordBuffer& rec)
-	{
-		int count;
-		if (!take(count) || count < 0 || count > rest.size() / 9) return false;
-		rec.Clear();
-		for (int i = 0; i < count; ++i) {
-			char type;
-			std::span<char> name, bytes;
-			if (!take(type) || !block(name) || !block(bytes)) return false;
-			std::string key(name.data(), name.size());
-			if (rec.IsExists(key) || (type == RecordEntry::TYPE_STRING_W && bytes.size() % sizeof(wchar_t))) return false;
-			rec.SetRecord(type, key, bytes.data(), static_cast<DWORD>(bytes.size()));
-		}
-		return rest.empty();
-	}
-};
-
 bool nested(RecordBuffer& parent, std::string const& key, RecordBuffer& child)
 {
 	if (parent.GetEntryType(key) != RecordEntry::TYPE_RECORD) return false;
 	auto& bytes = parent.GetEntry(key)->GetBufferRef();
-	return ReplayReader{{bytes.GetPointer(), static_cast<size_t>(bytes.GetSize())}}.unpack(child);
+	return record_storage::Reader{{bytes.GetPointer(), static_cast<size_t>(bytes.GetSize())}}.unpack(child);
 }
 
 bool strings(RecordBuffer& rec, std::initializer_list<char const*> keys)
@@ -73,38 +37,6 @@ bool readList(RecordBuffer& rec, char const* countKey, char const* dataKey, std:
 	return !count || rec.GetRecord(dataKey, out.data(), size);
 }
 
-bool loadReplay(std::wstring const& path, RecordBuffer& rec)
-{
-	File file(path);
-	LARGE_INTEGER size{};
-	if (!file.Open() || !GetFileSizeEx(file.GetHandle(), &size) || size.QuadPart < 10 || size.QuadPart > INT_MAX) return false;
-	char header[6];
-	if (file.Read(header, sizeof(header)) != sizeof(header) || memcmp(header, "REPLAY", 6)) return false;
-	std::vector<char> bytes(size.QuadPart - 6);
-	return file.Read(bytes.data(), static_cast<DWORD>(bytes.size())) == bytes.size() && ReplayReader{bytes}.unpack(rec);
-}
-
-bool saveReplay(std::wstring const& path, RecordBuffer& rec)
-{
-	ByteBuffer bytes;
-	char header[] = "REPLAY";
-	bytes.Write(header, 6);
-	rec.Write(bytes);
-	auto temp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." +
-		std::to_wstring(GetCurrentThreadId()) + L"." + std::to_wstring(GetTickCount64()) + L".tmp";
-	auto file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-	if (file == INVALID_HANDLE_VALUE) return false;
-	DWORD written = 0;
-	auto size = static_cast<DWORD>(bytes.GetSize());
-	bool complete = WriteFile(file, bytes.GetPointer(), size, &written, nullptr) && written == size && FlushFileBuffers(file);
-	// A snapshot can have conflicting name/name_size fields. Do not replace a
-	// valid recording unless the file can also be decoded as a whole.
-	if (CloseHandle(file) && complete && ReplayInformation::CreateFromFile(temp) != NULL
-		&& MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-		return true;
-	DeleteFileW(temp.c_str());
-	return false;
-}
 } // namespace
 
 /**********************************************************
@@ -200,7 +132,9 @@ bool ReplayInformation::SaveToFile(std::wstring scriptPath, int index)
 		rec.SetRecordAsRecordBuffer(key, recStage);
 	}
 
-	return saveReplay(path, rec);
+	return record_storage::save(path, "REPLAY", rec, [](auto const& temp) {
+		return ReplayInformation::CreateFromFile(temp) != NULL;
+	});
 }
 ref_count_ptr<ReplayInformation> ReplayInformation::CreateFromFile(std::wstring scriptPath, std::wstring fileName)
 {
@@ -215,7 +149,7 @@ ref_count_ptr<ReplayInformation> ReplayInformation::CreateFromFile(std::wstring 
 ref_count_ptr<ReplayInformation> ReplayInformation::CreateFromFile(std::wstring path)
 {
 	RecordBuffer rec;
-	if (!loadReplay(path, rec) || !field(rec, "version", 4, RecordEntry::TYPE_INTEGER)
+	if (!record_storage::load(path, "REPLAY", rec) || !field(rec, "version", 4, RecordEntry::TYPE_INTEGER)
 		|| !field(rec, "totalScore", sizeof(_int64)) || !field(rec, "date", sizeof(SYSTEMTIME))
 		|| !field(rec, "fpsAvarage", sizeof(double), RecordEntry::TYPE_DOUBLE)
 		|| !strings(rec, {"playerScriptID", "playerScriptFileName", "playerScriptReplayName", "comment", "userName"}))

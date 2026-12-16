@@ -83,7 +83,7 @@ function Test-WooBackend([string]$label, [string]$choice, [string]$expected) {
     if ($run.ExitCode -or $stdout -notmatch "warp backend=$expected " -or
         $stdout -notmatch 'debug_error_count=0 pending_retirements=0 device_removed=0' -or
         $stdout -notmatch 'frames=5 size=640x480' -or $stdout -notmatch 'targets=4 ') { throw $label }
-    if ($label -eq 'ini' -and $stderr -notmatch 'falling back to auto') { throw $label }
+    if ($label -eq 'corrupt' -and $stderr -notmatch 'falling back to auto') { throw $label }
     $log = [IO.File]::ReadAllText("$work/dnh_woo2.log", [Text.UTF8Encoding]::new($false, $true))
     if ($log -notmatch 'created target') { throw "WriteLog missing for $label" }
     # The engine emits bottom-up BGR24. Inner red must give way to outer green.
@@ -110,56 +110,117 @@ function Invoke-Config([string]$argument, [int]$exitCode = 0) {
     return ([IO.File]::ReadAllText("$work/config.out")).Trim()
 }
 
+# Independent reader for Woo v1. Keep raw records to compare the legacy layout byte for byte.
+function Read-Settings([string]$path) {
+    $bytes = [IO.File]::ReadAllBytes($path)
+    $reader = [IO.BinaryReader]::new([IO.MemoryStream]::new($bytes))
+    try {
+        if ([Text.Encoding]::ASCII.GetString($reader.ReadBytes(16)) -ne 'RecordBufferFile') { throw 'header' }
+        $count = $reader.ReadInt32()
+        $result = @{}
+        for ($i = 0; $i -lt $count; ++$i) {
+            $start = $reader.BaseStream.Position
+            $type = $reader.ReadSByte()
+            $key = [Text.Encoding]::ASCII.GetString($reader.ReadBytes($reader.ReadInt32()))
+            $len = $reader.ReadInt32()
+            $offset = $reader.BaseStream.Position
+            $data = $reader.ReadBytes($len)
+            if ($data.Length -ne $len -or $result.ContainsKey($key)) { throw "invalid field $key" }
+            $result[$key] = @{
+                type = $type
+                offset = $offset
+                raw = [byte[]]$bytes[$start..($offset + $len - 1)]
+                value = if ($type -eq 5) { [Text.Encoding]::ASCII.GetString($data) }
+                        elseif ($type -eq 1) { [int]$data[0] }
+                        elseif ($type -eq 2) { [BitConverter]::ToInt32($data,0) }
+            }
+        }
+        if ($reader.BaseStream.Position -ne $bytes.Length) { throw 'record length' }
+        return $result
+    } finally { $reader.Dispose() }
+}
+
 function Test-BackendSettings {
-    $ini = Join-Path $work 'dnh_woo2.ini'
+    $path = Join-Path $work 'config.dat'
     $available = ConvertFrom-StringData (Invoke-Config '--list-backends')
     if ($available.auto -ne '1' -or !$available.ContainsKey('d3d11') -or !$available.ContainsKey('d3d12') -or !$available.ContainsKey('vulkan')) {
         throw 'Incomplete backend list'
     }
-    if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Test-Path -LiteralPath $ini)) {
-        throw 'Missing INI should default to auto without creating a file'
-    }
-    if ((Invoke-Config '--get-display') -ne 'vsync=0 gpu=auto') { throw 'display defaults' }
+    if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Invoke-Config '--get-display') -ne 'vsync=0 gpu=auto' -or
+        (Test-Path $path)) { throw 'Read created a configuration or changed defaults' }
     Invoke-Config '--backend=auto' | Out-Null
-    if ((Get-Content -LiteralPath $ini -Raw) -notmatch '(?m)^\[graphics\]\r?\nbackend=auto\r?$') {
-        throw 'Missing INI was not created in the executable directory'
+    $first = Read-Settings $path
+    $legacy = 'bLogFile','bLogWindow','bMouseVisible','fpsType','mapKey','mapKey_size','modeScreen','padIndex','sizeWindow','version'
+    if ($first.version.value -ne 1 -or $first.mapKey_size.value -ne 196) { throw 'Woo layout' }
+    $old = [byte[]]([Text.Encoding]::ASCII.GetBytes('RecordBufferFile') + [BitConverter]::GetBytes([int]$legacy.Count))
+    foreach ($key in $legacy) { $old += $first[$key].raw }
+    [IO.File]::WriteAllBytes($path, $old)
+    $fields = Read-Settings $path
+    # Exercise non-default switches, keyboard, window size and per-key pad data.
+    foreach ($key in 'bLogWindow','bLogFile','sizeWindow') { $old[$fields[$key].offset] = 1 }
+    $old[$fields.mapKey.offset + 8] = 33
+    $old[$fields.mapKey.offset + 12] = 2
+    [IO.File]::WriteAllBytes($path, $old)
+    $fields = Read-Settings $path
+    if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Invoke-Config '--get-display') -ne 'vsync=0 gpu=auto') { throw 'legacy defaults' }
+    foreach ($offset in $fields.mapKey_size.offset,$fields.mapKey.offset,($fields.mapKey.offset + 4),16) {
+        foreach ($n in -1,2147483647,0) {
+            if ($n -eq 0 -and $offset -eq $fields.mapKey.offset + 4) { continue }
+            $bad = $old.Clone()
+            [BitConverter]::GetBytes([int]$n).CopyTo($bad,[int]$offset)
+            [IO.File]::WriteAllBytes($path, $bad)
+            $before = (Get-FileHash $path).Hash
+            Invoke-Config '--vsync=1' 1 | Out-Null
+            if ((Get-FileHash $path).Hash -ne $before) { throw 'Bad config overwritten' }
+        }
     }
-    Set-Content -LiteralPath $ini -Encoding ascii -Value 'backend=unknown_from_ini'
-    Test-WooBackend ini '' d3d12
-    Set-Content -LiteralPath $ini -Encoding ascii -Value @('backend=d3d11', 'cas=0', '[other]', 'backend=d3d12')
-    if ((Invoke-Config '--get-backend') -ne 'backend=d3d11') { throw 'Legacy backend ignored' }
-    Test-WooBackend flat '' d3d11
-
-    # A section overrides the legacy key. Unknown and unsupported choices must leave the file alone.
-    foreach ($name in @('auto', 'd3d11', 'd3d12', 'vulkan', 'unknown')) {
-        $before = (Get-FileHash -LiteralPath $ini).Hash
+    [IO.File]::WriteAllBytes($path,$old)
+    $lock = [IO.File]::Open($path,'Open','Read','Read')
+    try { Invoke-Config '--vsync=1' 1 | Out-Null } finally { $lock.Dispose() }
+    if ((Get-Item $path).Length -ne $old.Length -or (Get-ChildItem "$work/config.dat.*.tmp")) { throw 'atomic replace' }
+    Invoke-Config '--backend=auto' | Out-Null
+    $defaults = Read-Settings $path
+    if ($defaults.cas.value -ne 0 -or $defaults.fxaa.value -ne 0 -or $defaults.gpu_boost.value -ne 1 -or
+        $defaults.filter.value -ne 'sharp_bilinear') { throw 'filter defaults' }
+    $bad = [IO.File]::ReadAllBytes($path)
+    $bad[$defaults.backend.offset] = 120
+    [IO.File]::WriteAllBytes($path,$bad)
+    Test-WooBackend corrupt '' d3d12
+    foreach ($name in 'auto','d3d11','d3d12','vulkan','unknown') {
+        $before = (Get-FileHash $path).Hash
         if ($available[$name] -ne '1') {
             Invoke-Config "--backend=$name" 2 | Out-Null
-            if ((Get-FileHash -LiteralPath $ini).Hash -ne $before) { throw "Rejected $name changed the ini" }
+            if ((Get-FileHash $path).Hash -ne $before) { throw "Rejected $name changed config" }
             continue
         }
         Invoke-Config "--backend=$name" | Out-Null
-        $content = Get-Content -LiteralPath $ini -Raw
-        if ($content -notmatch "(?m)^\[graphics\]\r?\nbackend=$name\r?$" -or
-            $content -notmatch '(?m)^cas=0\r?$' -or $content -notmatch '(?m)^\[other\]\r?\nbackend=d3d12\r?$' -or
-            (Invoke-Config '--get-backend') -ne "backend=$name") { throw "INI round trip failed for $name" }
+        if ((Invoke-Config '--get-backend') -ne "backend=$name") { throw "backend $name" }
         $expected = if ($name -eq 'auto') { 'd3d12' } else { $name }
         Test-WooBackend "config-$name" '' $expected
     }
-    Add-Content -LiteralPath $ini -Encoding ascii -Value @('vsync=true','gpu=integrated')
-    if ((Invoke-Config '--get-display') -ne 'vsync=1 gpu=integrated') { throw 'display config' }
     foreach ($gpu in 'integrated','high_performance','auto') {
         Invoke-Config "--gpu=$gpu" | Out-Null
         foreach ($sync in 1,0) {
             Invoke-Config "--vsync=$sync" | Out-Null
-            Invoke-Config '--backend=auto' | Out-Null
             if ((Invoke-Config '--get-display') -ne "vsync=$sync gpu=$gpu") { throw 'display round trip' }
         }
     }
     Invoke-Config '--vsync=2' 2 | Out-Null
     Invoke-Config '--gpu=unknown' 2 | Out-Null
-    if (Test-Path -LiteralPath "$work/config.dat") { throw 'CLI created config.dat' }
-    Write-Output "config backends=$($available.Keys -join ',') round trips passed"
+    foreach ($arg in '--cas=1','--fxaa=1','--gpu_boost=0','--filter=integer_nearest','--backend=d3d12') {
+        Invoke-Config $arg | Out-Null
+    }
+    $result = Read-Settings $path
+    if ($result.cas.value -ne 1 -or $result.fxaa.value -ne 1 -or $result.gpu_boost.value -ne 0 -or
+        $result.filter.value -ne 'integer_nearest') { throw 'graphics options' }
+    foreach ($key in $legacy) {
+        if ([Convert]::ToHexString($fields[$key].raw) -ne [Convert]::ToHexString($result[$key].raw)) { throw "changed $key" }
+    }
+    $hash = (Get-FileHash $path).Hash
+    Test-WooBackend overrides '--backend=d3d11 --gpu=auto --vsync=0 --filter=sharp_bilinear --cas=0 --fxaa=0 --gpu_boost=1' d3d11
+    if ((Get-FileHash $path).Hash -ne $hash) { throw 'persistent CLI override' }
+    foreach ($arg in '--cas=0','--fxaa=0','--gpu_boost=1','--filter=sharp_bilinear') { Invoke-Config $arg | Out-Null }
+    Write-Output "config.dat legacy keys, damaged records, atomic write and graphics round trips passed"
 }
 
 function Test-HSoB([string]$backend) {

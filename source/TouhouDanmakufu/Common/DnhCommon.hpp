@@ -162,7 +162,8 @@ public:
 	DnhConfiguration();
 	virtual ~DnhConfiguration();
 	bool LoadConfigFile();
-	bool SaveConfigFile();
+	bool SaveConfigFile(bool graphicsOnly = false);
+	std::map<std::string, std::string> graphics;
 
 	int GetScreenMode() { return modeScreen_; }
 	void SetScreenMode(int mode) { modeScreen_ = mode; }
@@ -188,6 +189,8 @@ public:
 	int GetScreenHeight() { return screenHeight_; }
 
 private:
+	RecordBuffer persisted_;
+	bool invalidConfig_{};
 	int modeScreen_; //DirectGraphics::SCREENMODE_FULLSCREEN,SCREENMODE_WINDOW
 	int sizeWindow_;
 	int fpsType_;

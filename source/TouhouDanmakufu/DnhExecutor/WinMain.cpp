@@ -50,7 +50,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   bool sample_only{},hold_shot{};
   std::map<int,int> captures, stage_captures;
   std::wstring                       dump;
-  auto options = backend_settings::load();
+  backend_settings::Options options;
   bool strict = false;
   if (auto env = std::getenv("DNH_BACKEND")) {
     options["backend"] = env;
@@ -126,6 +126,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   auto* session         = new Session(headless);
   *state                = session;
   auto*          config = DnhConfiguration::CreateInstance();
+  for (auto const& [key, setting] : config->graphics) options.try_emplace(key, setting);
   BackendRequest request{options["backend"], strict, options["gpu_boost"] != "0"};
   if (request.name.empty()) request.name = "auto";
   auto wc = configure(*config);

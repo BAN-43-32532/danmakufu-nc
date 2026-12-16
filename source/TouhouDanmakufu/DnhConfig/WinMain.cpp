@@ -11,38 +11,36 @@ int WINAPI wWinMain(HINSTANCE hInstance,
 	int nCmdShow)
 {
 	std::wstring_view const arg(lpCmdLine);
-	if (arg == L"--get-display") {
-        auto options = backend_settings::load();
-        std::printf("vsync=%s gpu=%s\n", options["vsync"].c_str(), options["gpu"].c_str());
-        return 0;
-    }
-    if (arg.starts_with(L"--vsync=")) {
-        auto const value = arg.substr(8);
-        if (value != L"0" && value != L"1") return 2;
-        return backend_settings::save_option(L"vsync", std::wstring(value)) ? 0 : 1;
-    }
-    if (arg.starts_with(L"--gpu=")) {
-        auto const value = arg.substr(6);
-        if (value != L"auto" && value != L"high_performance" && value != L"integrated") return 2;
-        return backend_settings::save_option(L"gpu", std::wstring(value)) ? 0 : 1;
-    }
-    if (arg == L"--get-backend") {
-		auto const name = backend_settings::backend();
-		std::printf("backend=%ls\n", name.c_str());
-		return 0;
+	if (!arg.empty()) {
+		if (arg == L"--list-backends") {
+			for (auto const& choice : backend_settings::choices())
+				std::printf("%ls=%d\n", choice.name.c_str(), choice.available);
+			return 0;
+		}
+		DnhConfiguration config;
+		auto& options = config.graphics;
+		if (arg == L"--get-display") {
+			std::printf("vsync=%s gpu=%s\n", options.at("vsync").c_str(), options.at("gpu").c_str());
+			return 0;
+		}
+		if (arg == L"--get-backend") {
+			std::printf("backend=%s\n", options.at("backend").c_str());
+			return 0;
+		}
+		auto split = arg.find(L'=');
+		if (!arg.starts_with(L"--") || split == arg.npos || split < 3 || arg.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789_-=") != arg.npos) return 2;
+		std::string key(arg.begin() + 2, arg.begin() + split);
+		std::string setting(arg.begin() + split + 1, arg.end());
+		if (!backend_settings::valid(key, setting)) return 2;
+		if (key == "backend") {
+			bool available = false;
+			for (auto const& choice : backend_settings::choices())
+				if (choice.name == arg.substr(split + 1)) available = choice.available;
+			if (!available) return 2;
+		}
+		options.at(key) = setting;
+		return config.SaveConfigFile(true) ? 0 : 1;
 	}
-	if (arg == L"--list-backends") {
-		for (auto const& choice : backend_settings::choices())
-			std::printf("%ls=%d\n", choice.name.c_str(), choice.available);
-		return 0;
-	}
-	if (arg.starts_with(L"--backend=")) {
-		for (auto const& choice : backend_settings::choices())
-			if (choice.available && choice.name == arg.substr(10))
-				return backend_settings::save(choice.name) ? 0 : 1;
-		return 2;
-	}
-	if (!arg.empty()) return 2;
 	gstd::DebugUtility::DumpMemoryLeaksOnExit();
 	int result = 1;
 
