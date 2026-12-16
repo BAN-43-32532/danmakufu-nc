@@ -399,9 +399,19 @@ void resident() {
     check(!m.slot(polar) && m.slot(replacement) && m.size() == 517);
     for (auto i: {516u, 0u, 258u, 256u, 255u}) check(m.erase(h[i]));
     check(m.size() == 512 && m.slot(replacement));
+    Motion coast;
+    auto   u = coast.append(7, Kind::linear, {0., 0., 1., 0., 0., 0., 10., 1.});
+    auto   v = coast.append(8, Kind::linear, {5., 0., 1., 0., 0., 0., 10., 1.});
+    check(!coast.run(plan, {}, nullptr));
+    coast.field(*coast.slot(u), Field::accel) = 2.;
+    check(coast.select(u, 0) && coast.select(v, 1, {true, false}));
+    check(!coast.run_selected(plan, {}, nullptr));
+    check(coast.result(*coast.slot(u)).x == 4. && coast.result(*coast.slot(v)).x == 6.);
+    check(coast.erase(v) && !coast.run(plan, {}, nullptr));
+    check(coast.result(*coast.slot(u)).x == 9.);
     Motion seq;
-    auto a = seq.append(5, Kind::linear, {0., 0., 1., 0., 0., 0., 0., 0.});
-    auto b = seq.append(6, Kind::linear, {0., 0., 1., 0., 0., 0., 0., 0.});
+    auto   a = seq.append(5, Kind::linear, {0., 0., 1., 0., 0., 0., 0., 0.});
+    auto   b = seq.append(6, Kind::linear, {0., 0., 1., 0., 0., 0., 0., 0.});
     for (int frame = 0; frame < 2; ++frame) {
       check(seq.select(b, 2) && seq.select(a, 4) && seq.selected() == 2);
       check(!seq.run_selected(plan, {}, nullptr));
@@ -419,8 +429,8 @@ void lifetime() {
   StgMoveObject escaped(nullptr);
   escaped.SetPositionX(15.);
   escaped.SetSpeed(3.);
-  StgComponent<StgMovePlans> extra;
-  StgComponent<StgMovePlans> replacement;
+  StgComponent<StgMovePlans>                  extra;
+  StgComponent<StgMovePlans>                  replacement;
   gstd::ref_count_ptr<StgMovePattern>::unsync retained;
   {
     StgComponent<StgMovePlans>::Store table;
@@ -512,7 +522,79 @@ void queries(engine::jobs::JobSystem& jobs, bool bench) {
     std::puts("");
   }
 }
-// Isolate arithmetic from activity selection, cache hit rate and pool scheduling.
+
+// Isolate arithmetic from activity selection, rate summaries and pool scheduling.
+// Each column measures n active objects of ONE type. Unlike density's
+// historical XY reference, every tier includes acceleration, limits and clip.
+void semantic(Id n, unsigned samples) {
+  using namespace engine::simd;
+
+  struct Trial {
+    Plan                               plan;
+    std::vector<Linear>                xy;
+    std::vector<Polar>                 polar;
+    std::vector<Mask>                  a, b;
+    std::array<std::vector<double>, 2> times;
+  };
+
+  auto const         blocks = n / capacity;
+  std::vector<Trial> trials;
+  for (auto name: {"scalar", "sse2", "sse41", "avx2", "avx512"}) {
+    Trial t;
+    if (!t.plan.select(name)) continue;
+    t.xy.resize(blocks);
+    t.polar.resize(blocks);
+    t.a.resize(blocks);
+    t.b.resize(blocks);
+    std::mt19937 rng(737);
+    for (Id i = 0; i < n; ++i) {
+      auto const k = i / capacity, j = i % capacity;
+      auto&      l = t.xy[k];
+      auto&      p = t.polar[k];
+      l.x[j] = p.x[j] = double(rng() % 384);
+      l.y[j] = p.y[j] = double(rng() % 448);
+      l.vx[j] = p.speed[j] = .125;
+      l.vy[j]              = -.125;
+      l.ax[j] = p.accel[j] = i % 2 ? .125 : -.125;
+      l.ay[j]              = -l.ax[j];
+      l.limit_x[j] = p.limit[j] = i % 2 ? .25 : -.25;
+      l.limit_y[j]              = -l.limit_x[j];
+      p.degrees[j]              = double(rng()) * 0x1p-32 * 360.;
+      p.turn[j]                 = i % 3 ? -.125 : .125;
+    }
+    trials.push_back(std::move(t));
+  }
+  Bounds bounds{0., 0., 384., 448.};
+  for (unsigned frame = 0; frame < samples + 4; ++frame) {
+    for (std::size_t j = 0; j < trials.size(); ++j) {
+      auto&      t     = trials[(j + frame) % trials.size()];
+      auto const start = Clock::now();
+      for (std::size_t k = 0; k < blocks; ++k) t.plan.linear(t.xy[k], bounds, t.a[k]);
+      auto const split = Clock::now();
+      for (std::size_t k = 0; k < blocks; ++k) t.plan.polar(t.polar[k], bounds, t.b[k]);
+      auto const end = Clock::now();
+      if (frame >= 4) {
+        t.times[0].push_back(std::chrono::duration<double, std::micro>(split - start).count());
+        t.times[1].push_back(std::chrono::duration<double, std::micro>(end - split).count());
+      }
+    }
+    auto const& ref = trials.front();
+    for (auto const& t: trials) {
+      check(!std::memcmp(ref.xy.data(), t.xy.data(), blocks * sizeof(Linear)));
+      check(!std::memcmp(ref.polar.data(), t.polar.data(), blocks * sizeof(Polar)));
+      check(ref.a == t.a && ref.b == t.b);
+    }
+  }
+  for (auto& t: trials) {
+    std::printf("semantic_us %u %s", n, engine::simd::name(t.plan.level()).data());
+    for (auto& times: t.times) {
+      std::sort(times.begin(), times.end());
+      std::printf(" %.3f", times[samples / 2]);
+    }
+    std::puts("");
+  }
+}
+
 // One thread, the same mixed population as density(), plus continuous random angles.
 void kernels(Id n, bool shared) {
   using namespace engine::simd;
@@ -520,8 +602,7 @@ void kernels(Id n, bool shared) {
   struct Trial {
     Plan                               plan;
     std::vector<Linear>                xy;
-    std::vector<Polar>                 direct, cached;
-    WaveCache                          waves;
+    std::vector<Polar>                 direct, constant;
     Motion                             pool;
     std::vector<Handle>                order;
     std::array<std::vector<double>, 5> samples;
@@ -561,7 +642,7 @@ void kernels(Id n, bool shared) {
         i, i % 2 ? Kind::polar : Kind::linear, {x, y, .025, i % 2 ? angle : .01, 0., i % 2 ? .125 : 0., 2., 2.}
       ));
     }
-    test->cached = test->direct;
+    test->constant = test->direct;
     trials.push_back(std::move(test));
   }
   Bounds bounds{0., 0., 384., 448.};
@@ -570,11 +651,11 @@ void kernels(Id n, bool shared) {
       auto&      t = *trials[(frame + j) % trials.size()];
       Mask       mask{};
       auto const start = Clock::now();
-      for (auto& b: t.xy) t.plan.linear(b, bounds, mask);
+      for (auto& b: t.xy) t.plan.linear(b, bounds, mask, capacity, {nullptr, true});
       auto const line = Clock::now();
       for (auto& b: t.direct) t.plan.polar(b, bounds, mask);
       auto const polar = Clock::now();
-      for (auto& b: t.cached) t.plan.polar(b, bounds, mask, capacity, &t.waves);
+      for (auto& b: t.constant) t.plan.polar(b, bounds, mask, capacity, {nullptr, true});
       auto const cache = Clock::now();
       for (auto h: t.order) check(t.pool.select(h, h.id));
       auto const selected = Clock::now();
@@ -584,7 +665,7 @@ void kernels(Id n, bool shared) {
       if (frame >= 4)
         for (std::size_t i = 0; i < t.samples.size(); ++i)
           t.samples[i].push_back(std::chrono::duration<double, std::micro>(stamps[i + 1] - stamps[i]).count());
-      check(!std::memcmp(t.direct.data(), t.cached.data(), blocks * sizeof(Polar)));
+      check(!std::memcmp(t.direct.data(), t.constant.data(), blocks * sizeof(Polar)));
     }
     auto const& ref = *trials.front();
     for (auto& t: trials) {
@@ -611,11 +692,15 @@ void kernels(Id n, bool shared) {
 
 int main(int argc, char** argv) {
   if (argc > 1 && std::string_view(argv[1]) == "--kernels") {
-    std::puts("kernels_us count angles tier linear polar memoized select run_selected");
+    (void) engine::jobs::apply_performance_qos();
+    std::puts("kernels_us count angles tier coast polar constant_speed select run_selected");
     for (Id n: {4096u, 16384u})
       for (bool shared: {true, false}) kernels(n, shared);
+    std::puts("semantic_us count_per_kind tier linear polar");
+    for (Id n: {4096u, 16384u}) semantic(n, 201);
     return 0;
   }
+  semantic(512, 2);
   storage();
   resident();
   lifetime();

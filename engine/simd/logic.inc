@@ -21,6 +21,10 @@ struct Slice {
     }
   }
 
+  [[gnu::always_inline]] inline auto frozen(MotionMode mode) const -> Bits {
+    return mode.frozen ? ((*mode.frozen)[i / 64] >> (i % 64)) & live() : 0;
+  }
+
   [[gnu::always_inline]] inline auto live() const -> Bits { return (Bits{1} << count) - 1; }
 };
 
@@ -50,36 +54,29 @@ template<class Fn>
 }
 
 struct Logic {
-  [[gnu::always_inline]] static inline auto linear(Linear& b, Bounds const& r, Mask& m, std::size_t n) noexcept
-    -> void {
+  [[gnu::always_inline]] static inline auto coast(Linear& b, Bounds const& r, Mask& m, std::size_t n) noexcept -> void {
     batches(n, [&] [[gnu::always_inline]] (auto batch) {
-      D vx = speed(batch.read(b.vx), batch.read(b.ax), batch.read(b.limit_x));
-      D vy = speed(batch.read(b.vy), batch.read(b.ay), batch.read(b.limit_y));
-      D x = batch.read(b.x) + vx, y = batch.read(b.y) + vy;
-      batch.write(b.vx, vx);
-      batch.write(b.vy, vy);
+      auto const x = batch.read(b.x) + batch.read(b.vx);
+      auto const y = batch.read(b.y) + batch.read(b.vy);
       batch.write(b.x, x);
       batch.write(b.y, y);
       m[batch.i / 64] |= (clip(x, y, r) & batch.live()) << (batch.i % 64);
     });
   }
 
-  [[gnu::always_inline]] static inline auto angles(Polar& b, std::size_t n) noexcept -> void {
-    batches(n, [&] [[gnu::always_inline]] (auto batch) {
-      D v = speed(batch.read(b.speed), batch.read(b.accel), batch.read(b.limit));
-      D a = batch.read(b.degrees), t = batch.read(b.turn);
-      a = choose(t == 0., a, a + t);
-      batch.write(b.degrees, a);
-      batch.write(b.speed, v);
-      batch.write(b.radians, a * 0x1.921fb54442d18p1 / 180.);
-    });
-  }
-
   [[gnu::always_inline]] static inline auto
-  integrate(Polar& b, Waves const& w, Bounds const& r, Mask& m, std::size_t n) noexcept -> void {
+  linear(Linear& b, Bounds const& r, Mask& m, std::size_t n, MotionMode mode) noexcept -> void {
     batches(n, [&] [[gnu::always_inline]] (auto batch) {
-      D v = batch.read(b.speed);
-      D x = batch.read(b.x) + v * batch.read(w.cosine), y = batch.read(b.y) + v * batch.read(w.sine);
+      auto const frozen = batch.frozen(mode);
+      auto       vx = batch.read(b.vx), vy = batch.read(b.vy);
+      if (!mode.constant_speed) {
+        vx = preserve(frozen, vx, speed(vx, batch.read(b.ax), batch.read(b.limit_x)));
+        vy = preserve(frozen, vy, speed(vy, batch.read(b.ay), batch.read(b.limit_y)));
+        batch.write(b.vx, vx);
+        batch.write(b.vy, vy);
+      }
+      auto const x0 = batch.read(b.x), y0 = batch.read(b.y);
+      auto       x = preserve(frozen, x0, x0 + vx), y = preserve(frozen, y0, y0 + vy);
       batch.write(b.x, x);
       batch.write(b.y, y);
       m[batch.i / 64] |= (clip(x, y, r) & batch.live()) << (batch.i % 64);

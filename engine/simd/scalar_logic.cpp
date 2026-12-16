@@ -43,6 +43,18 @@ struct D {
 auto mask_of(unsigned m) -> std::uint64_t { return m ? 1u : 0u; }
 
 constexpr std::size_t width = 1;
+
+auto preserve(std::uint64_t bits, D old, D updated) -> D { return bits ? old : updated; }
+
+struct Result {
+  D sine, cosine;
+};
+
+auto evaluate(D radians, Result& result) -> std::uint64_t {
+  auto const pair = reference(radians.value);
+  result          = {pair.sine, pair.cosine};
+  return 0;
+}
 }  // namespace
 
 #include "logic.inc"

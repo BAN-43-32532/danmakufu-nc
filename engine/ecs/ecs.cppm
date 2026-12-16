@@ -123,12 +123,15 @@ struct MotionCost {
 };
 
 class Motion {
-  std::unique_ptr<simd::WaveCache> waves_;
-  MotionCost                       measured_{};
-  std::size_t                      measured_workers_{};
-  simd::tier                       measured_tier_{};
+  // Median of three is the smallest window that rejects one slow wake-up.
+  std::array<double, 3> dispatch_{};
+  std::size_t           sample_{}, until_probe_{};
+  MotionCost            measured_{};
+  std::size_t           measured_workers_{};
+  simd::tier            measured_tier_{};
 
   struct Selection {
+    bool                           rates_dirty{true}, constant_speed{}, constant_angle{};
     simd::Mask                     bits{}, outside{}, frozen{}, notify{};
     std::array<Id, simd::capacity> ranks{};
     Id                             count{}, held{};

@@ -212,13 +212,22 @@ void logic(Plan p, Plan scalar) {
     scalar.polar(c, r, ma, n);
     p.polar(d, r, mb, n);
     check(ma == mb && std::memcmp(&c, &d, sizeof(c)) == 0);
-    WaveCache cache;
-    auto cold = polar;
-    p.polar(cold, r, mb, n, &cache);
-    check(ma == mb && std::memcmp(&c, &cold, sizeof(c)) == 0);
-    d = polar;
-    p.polar(d, r, mb, n, &cache);
-    check(ma == mb && std::memcmp(&c, &d, sizeof(c)) == 0);
+    Mask hold{};
+    for (unsigned j = 0; j < n; j += 3) hold[j / 64] |= std::uint64_t{1} << (j % 64);
+    auto frozen = polar;
+    p.polar(frozen, r, mb, n, {&hold});
+    auto held = init;
+    p.linear(held, r, ma, n, {&hold});
+    for (unsigned j = 0; j < n; ++j) {
+      bool const  still  = j % 3 == 0;
+      auto const& expect = still ? polar : c;
+      auto const& xy     = still ? init : a;
+      check(!std::memcmp(&expect.x[j], &frozen.x[j], sizeof(double)));
+      check(!std::memcmp(&expect.y[j], &frozen.y[j], sizeof(double)));
+      check(!std::memcmp(&expect.degrees[j], &frozen.degrees[j], sizeof(double)));
+      check(!std::memcmp(&expect.speed[j], &frozen.speed[j], sizeof(double)));
+      check(!std::memcmp(&xy.x[j], &held.x[j], sizeof(double)) && !std::memcmp(&xy.vy[j], &held.vy[j], sizeof(double)));
+    }
     Hits h{}, g{};
     auto compare = [&] {
       check(

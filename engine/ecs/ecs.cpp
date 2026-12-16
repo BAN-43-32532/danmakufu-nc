@@ -27,6 +27,7 @@ auto Motion::Pool<T>::add(Handle h) -> T& {
     chunks.push_back(std::make_unique<T>());
     meta.emplace_back();
   }
+  meta[i].rates_dirty = true;
   return *chunks[i];
 }
 
@@ -48,15 +49,15 @@ auto Motion::append(Id id, Kind kind, Lane const& v) -> Handle {
     p.limit_x[j] = v.e;
     p.limit_y[j] = v.f;
   } else {
-    auto& p      = polar_.add(h);
-    p.x[j]       = v.x;
-    p.y[j]       = v.y;
-    p.speed[j]   = v.a;
-    p.degrees[j] = v.b;
-    p.accel[j]   = v.c;
-    p.turn[j]    = v.d;
-    p.limit[j]   = v.e;
-    p.radians[j] = 0.;
+    auto& p       = polar_.add(h);
+    p.x[j]        = v.x;
+    p.y[j]        = v.y;
+    p.speed[j]    = v.a;
+    p.degrees[j]  = v.b;
+    p.accel[j]    = v.c;
+    p.turn[j]     = v.d;
+    p.limit[j]    = v.e;
+    p.reserved[j] = 0.;
   }
   return h;
 }
@@ -64,6 +65,7 @@ auto Motion::append(Id id, Kind kind, Lane const& v) -> Handle {
 auto Motion::field(HandleSlot const& s, Field f) noexcept -> double& {
   auto const i = s.location / simd::capacity, j = s.location % simd::capacity;
   if (s.kind() == Kind::linear || s.kind() == Kind::delay) {
+    if (f == Field::accel || f == Field::turn) linear_.meta[i].rates_dirty = true;
     auto& p = *linear_.chunks[i];
     switch (f) {
     case Field::x      : return p.x[j];
@@ -76,6 +78,7 @@ auto Motion::field(HandleSlot const& s, Field f) noexcept -> double& {
     case Field::limit_y: return p.limit_y[j];
     }
   }
+  if (f == Field::accel || f == Field::turn) polar_.meta[i].rates_dirty = true;
   auto& p = *polar_.chunks[i];
   switch (f) {
   case Field::x      : return p.x[j];
@@ -85,7 +88,7 @@ auto Motion::field(HandleSlot const& s, Field f) noexcept -> double& {
   case Field::accel  : return p.accel[j];
   case Field::turn   : return p.turn[j];
   case Field::limit  : return p.limit[j];
-  case Field::limit_y: return p.radians[j];
+  case Field::limit_y: return p.reserved[j];
   }
   std::unreachable();
 }
@@ -104,6 +107,8 @@ auto Motion::erase(Handle h) noexcept -> bool {
     owners[s->location] = last;
     registry_.relocate(last, s->location);
   }
+  auto& meta = s->kind() == Kind::linear || s->kind() == Kind::delay ? linear_.meta : polar_.meta;
+  meta[(owners.size() - 1) / simd::capacity].rates_dirty = true;
   owners.pop_back();
   return registry_.erase(h);
 }
@@ -241,8 +246,25 @@ auto Motion::step(
     auto&      m = pool.meta[i];
     auto&      p = *pool.chunks[i];
     auto const n = std::min(simd::capacity, pool.owners.size() - i * simd::capacity);
-    if (!subset || (n == m.count && !m.held)) {
-      batch(p, m.outside, n);
+    if (!subset || n == m.count) {
+      // Writable rate access invalidates the summary. Recheck once after
+      // edits, never scan acceleration columns on an unchanged coast frame.
+      if (m.rates_dirty) {
+        auto zero = [n](auto const& col) {
+          return std::all_of(col.begin(), col.begin() + static_cast<std::ptrdiff_t>(n), [](double v) {
+            return v == 0.;
+          });
+        };
+        if constexpr (requires { p.ax; }) m.constant_speed = zero(p.ax) && zero(p.ay);
+        else {
+          m.constant_speed = zero(p.accel);
+          m.constant_angle = zero(p.turn);
+        }
+        m.rates_dirty = false;
+      }
+      batch(
+        p, m.outside, n, simd::MotionMode{subset && m.held ? &m.frozen : nullptr, m.constant_speed, m.constant_angle}
+      );
       return;
     }
     m.outside = {};
@@ -252,13 +274,9 @@ auto Motion::step(
         m.outside[j / mask_bits] |= std::uint64_t{1} << (j % mask_bits);
     });
   };
-  // The cache repays its gather cost only across multiple polar blocks.
-  // Concurrent jobs must never share mutable scratch.
-  if (polar_count > simd::capacity && !waves_) waves_ = std::make_unique<simd::WaveCache>();
-  auto*      waves = polar_count > simd::capacity ? waves_.get() : nullptr;
-  auto const step  = [&](std::size_t i) {
-    if (i < first) visit(linear_, i, [&](auto& b, auto& m, auto n) { plan.linear(b, bounds, m, n); });
-    else visit(polar_, i - first, [&](auto& b, auto& m, auto n) { plan.polar(b, bounds, m, n, waves); });
+  auto const step = [&](std::size_t i) {
+    if (i < first) visit(linear_, i, [&](auto& b, auto& m, auto n, auto mode) { plan.linear(b, bounds, m, n, mode); });
+    else visit(polar_, i - first, [&](auto& b, auto& m, auto n, auto mode) { plan.polar(b, bounds, m, n, mode); });
   };
   auto compute = [&] {
     auto const workers = jobs && count > 1 ? jobs->compute_workers() : 0;
@@ -267,9 +285,12 @@ auto Motion::step(
         measured_workers_ = workers;
         measured_tier_    = plan.level();
         measured_         = {};
+        sample_ = until_probe_ = 0;
       }
       auto const& cost = override_cost ? *override_cost : measured_;
-      if (!override_cost && ((first && cost.linear_ns == 0.) || (polar_count && cost.polar_ns == 0.))) {
+      if (
+        !override_cost && (!until_probe_ || (first && cost.linear_ns == 0.) || (polar_count && cost.polar_ns == 0.))
+      ) {
         // Calibrate lazily on real independent work. No speculative double-stepping.
         using Clock        = std::chrono::steady_clock;
         auto const elapsed = [](Clock::time_point begin) {
@@ -277,7 +298,14 @@ auto Motion::step(
         };
         auto start = Clock::now();
         jobs->parallel_for(workers + 1, 1, [](std::size_t) {});
-        measured_.dispatch_ns = elapsed(start);
+        auto const latency = elapsed(start);
+        if (!sample_) dispatch_.fill(latency);
+        dispatch_[sample_++ % dispatch_.size()] = latency;
+        auto sorted                             = dispatch_;
+        std::sort(sorted.begin(), sorted.end());
+        measured_.dispatch_ns = sorted[sorted.size() / 2];
+        // One fresh observation per nominal second of eligible work.
+        until_probe_          = sample_ < dispatch_.size() ? 0 : 60;
         start                 = Clock::now();
         for (std::size_t i = 0; i < first; ++i) step(i);
         if (linear_count) measured_.linear_ns = elapsed(start) / linear_count;
@@ -286,18 +314,9 @@ auto Motion::step(
         if (polar_count) measured_.polar_ns = elapsed(start) / polar_count;
         return false;
       }
+      if (!override_cost) --until_probe_;
       if (cost.profitable(workers, linear_count, polar_count)) {
-        waves            = nullptr;
-        using Clock      = std::chrono::steady_clock;
-        auto const start = Clock::now();
         jobs->parallel_for(count, 1, step);
-        if (!override_cost) {
-          // Empty fork calibration omits cache loss and wake-up contention.
-          // A slower full join sets a conservative floor until more work arrives.
-          auto const elapsed = std::chrono::duration<double, std::nano>(Clock::now() - start).count();
-          if (elapsed >= linear_count * cost.linear_ns + polar_count * cost.polar_ns)
-            measured_.dispatch_ns = std::max(measured_.dispatch_ns, elapsed);
-        }
         return true;
       }
     }

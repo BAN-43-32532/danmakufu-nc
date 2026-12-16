@@ -97,6 +97,9 @@ def audit(name: str) -> None:
     copy_targets = {int(addr, 16) for addr in re.findall(
         r"^\s+0x([0-9a-f]+)\s+memcpy\s*$", link_map, re.MULTILINE
     )}
+    polar_finish = {int(addr, 16) for addr in re.findall(
+        r"^\s+0x([0-9a-f]+)\s+engine::simd::detail::finish@dnh\.engine\.simd\(engine::simd::Polar@", link_map, re.MULTILINE
+    )}
     media_tails = {start for start, _, _, tier, kind in regions
                    if tier == "scalar" and kind == "media"}
     for (_, _, symbol, tier, kind), body in zip(regions, groups, strict=True):
@@ -104,6 +107,8 @@ def audit(name: str) -> None:
             if op == "call" and tier != "scalar":
                 target = args.split()[0]
                 allowed = copy_targets if kind == "logic" else media_tails
+                if kind == "logic" and "5polar" in symbol:
+                    allowed = allowed | polar_finish
                 require(target.startswith("0x") and int(target, 16) in allowed,
                         f"unexpected call at {addr:x} to {target}")
             if kind == "logic":

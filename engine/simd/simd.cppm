@@ -30,7 +30,7 @@ struct alignas(64) Linear {
 };
 
 struct alignas(64) Polar {
-  Column x, y, degrees, turn, speed, accel, limit, radians;
+  Column x, y, degrees, turn, speed, accel, limit, reserved;
 };
 
 static_assert(sizeof(Linear) == 16384 && sizeof(Polar) == 16384);
@@ -91,17 +91,11 @@ struct Visual {
   return logic;
 }
 
-// Four columns of direct-mapped entries cost 24 KiB, below a 32 KiB L1D.
-// Exact binary64 keys only. Each cache belongs to a single serial consumer.
-class WaveCache {
-  friend class Plan;
-
-  struct Entry {
-    std::uint64_t key{};
-    Pair          wave{0., 1.};  // key zero is +0
-  };
-
-  std::array<Entry, capacity * 4> entries_;
+// Only set the uniform flags when all active lanes have the corresponding zero rate.
+struct MotionMode {
+  Mask const* frozen{};
+  bool        constant_speed{};
+  bool        constant_angle{};
 };
 
 class Plan {
@@ -114,14 +108,9 @@ class Plan {
 
   [[nodiscard]] auto level() const noexcept -> tier { return level_; }
 
-  auto linear(Linear& block, Bounds const& bounds, Mask& outside, std::size_t count = capacity) const noexcept -> void;
-  auto polar(
-    Polar&        block,
-    Bounds const& bounds,
-    Mask&         outside,
-    std::size_t   count = capacity,
-    WaveCache*    cache = nullptr
-  ) const noexcept -> Statistics;
+  auto linear(Linear&, Bounds const&, Mask&, std::size_t count = capacity, MotionMode mode = {}) const noexcept -> void;
+  auto polar(Polar&, Bounds const&, Mask&, std::size_t count = capacity, MotionMode mode = {}) const noexcept
+    -> Statistics;
   auto sincos(Column const& angles, Waves& result, std::size_t count = capacity) const noexcept -> Statistics;
   auto circles(Circles const& input, Circle const& target, Hits& hits, std::size_t count = capacity) const noexcept
     -> void;
@@ -145,9 +134,9 @@ struct Implementation;
 
 template<tier Level>
 struct Kernel {
-  static auto linear(Linear&, Bounds const&, Mask&, std::size_t) noexcept -> void;
-  static auto angles(Polar&, std::size_t) noexcept -> void;
-  static auto integrate(Polar&, Waves const&, Bounds const&, Mask&, std::size_t) noexcept -> void;
+  static auto linear(Linear&, Bounds const&, Mask&, std::size_t, MotionMode) noexcept -> void;
+  static auto coast(Linear&, Bounds const&, Mask&, std::size_t) noexcept -> void;
+  static auto polar(Polar&, Bounds const&, Mask&, std::size_t, MotionMode) noexcept -> Statistics;
   static auto candidate(Column const&, Waves&, Mask&, std::size_t) noexcept -> void;
   static auto circles(Circles const&, Circle const&, Hits&, std::size_t) noexcept -> void;
   static auto chain(Circles const&, std::span<Segment const>, Hits&, std::size_t) noexcept -> void;
@@ -173,5 +162,6 @@ extern template struct MediaKernel<tier::sse2>;
 extern template struct MediaKernel<tier::sse41>;
 extern template struct MediaKernel<tier::avx2>;
 extern template struct MediaKernel<tier::avx512>;
+auto finish(Polar&, Bounds const&, Mask&, Mask const&) noexcept -> Statistics;
 auto finish(Column const&, Waves&, Mask const&, std::size_t) noexcept -> Statistics;
 }  // namespace engine::simd::detail

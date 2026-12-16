@@ -98,55 +98,38 @@ auto detail::finish(Column const& angles, Waves& result, Mask const& mask, std::
   return stats;
 }
 
-auto Plan::linear(Linear& b, Bounds const& r, Mask& m, std::size_t n) const noexcept -> void {
-  m = {};
-  dispatch(level_, [&](auto k) { k.linear(b, r, m, std::min(n, capacity)); });
-}
-
-auto Plan::polar(Polar& b, Bounds const& r, Mask& m, std::size_t n, WaveCache* cache) const noexcept -> Statistics {
-  n = std::min(n, capacity);
-  m = {};
-  Waves result;
-  dispatch(level_, [&](auto k) { k.angles(b, n); });
+auto detail::finish(Polar& b, Bounds const& r, Mask& outside, Mask const& pending) noexcept -> Statistics {
   Statistics stats{};
-  if (!cache) stats = sincos(b.radians, result, n);
-  else {
-    // Bursts can share headings even when position, speed and limits differ.
-    // Hash collisions are misses. Match all input bits, including -0 and NaN payloads.
-    auto lookup = [&](std::uint64_t bits) -> WaveCache::Entry& {
-      constexpr auto index_bits = static_cast<unsigned>(std::countr_zero(capacity * 4));
-      static_assert(std::has_single_bit(capacity * 4));
-      // Fibonacci hashing: use the high bits of the golden-ratio product.
-      return cache->entries_[(bits * 0x9e3779b97f4a7c15ULL) >> (64u - index_bits)];
-    };
-    Column                            misses;
-    std::array<std::size_t, capacity> lanes;
-    std::size_t                       count{};
-    for (std::size_t i = 0; i < n; ++i) {
-      auto const  key   = std::bit_cast<std::uint64_t>(b.radians[i]);
-      auto const& entry = lookup(key);
-      if (entry.key == key) {
-        result.sine[i]   = entry.wave.sine;
-        result.cosine[i] = entry.wave.cosine;
-      } else {
-        lanes[count]    = i;
-        misses[count++] = b.radians[i];
-      }
-    }
-    if (count) {
-      Waves fresh;
-      stats = sincos(misses, fresh, count);
-      for (std::size_t j = 0; j < count; ++j) {
-        auto const key = std::bit_cast<std::uint64_t>(misses[j]);
-        lookup(key)    = {
-          key, {fresh.sine[j], fresh.cosine[j]}
-        };
-        result.sine[lanes[j]]   = fresh.sine[j];
-        result.cosine[lanes[j]] = fresh.cosine[j];
-      }
+  for (std::size_t j = 0; j < pending.size(); ++j) {
+    auto bits = pending[j];
+    while (bits) {
+      auto const i    = j * 64 + static_cast<unsigned>(std::countr_zero(bits));
+      auto const wave = reference(b.degrees[i] * 0x1.921fb54442d18p1 / 180.);
+      auto const x = b.x[i] += b.speed[i] * wave.cosine;
+      auto const y = b.y[i] += b.speed[i] * wave.sine;
+      auto const bit         = std::uint64_t{1} << (i % 64);
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) outside[j] |= bit;
+      else outside[j] &= ~bit;
+      ++stats.fallback;
+      bits &= bits - 1;
     }
   }
-  dispatch(level_, [&](auto k) { k.integrate(b, result, r, m, n); });
+  return stats;
+}
+
+auto Plan::linear(Linear& b, Bounds const& r, Mask& m, std::size_t n, MotionMode mode) const noexcept -> void {
+  m = {};
+  n = std::min(n, capacity);
+  dispatch(level_, [&](auto k) {
+    if (mode.constant_speed && !mode.frozen) k.coast(b, r, m, n);
+    else k.linear(b, r, m, n, mode);
+  });
+}
+
+auto Plan::polar(Polar& b, Bounds const& r, Mask& m, std::size_t n, MotionMode mode) const noexcept -> Statistics {
+  m = {};
+  Statistics stats{};
+  dispatch(level_, [&](auto k) { stats = k.polar(b, r, m, std::min(n, capacity), mode); });
   return stats;
 }
 
