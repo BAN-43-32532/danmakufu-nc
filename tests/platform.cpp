@@ -90,12 +90,22 @@ auto timing() -> void {
   std::int64_t   last{};
   int            steps{};
   pacer.run_slack_maintenance(deadline, reserve, [&] {
+    // A thread may be preempted between the pacer's clock read and this callback.
+    // Once a step observes the reserve, the pacer must not dispatch another one.
+    check(last < deadline - reserve);
     last = pacer.now_ns();
     ++steps;
     return true;
   });
-  check(steps > 0 && last < deadline - reserve && last < deadline && pacer.now_ns() >= deadline);
+  check(steps > 0 && pacer.now_ns() >= deadline);
   std::printf("maintenance steps=%d remaining=%lld ns\n", steps, deadline - last);
+
+  auto const reserved_deadline = pacer.now_ns() + reserve;
+  pacer.run_slack_maintenance(reserved_deadline, reserve, [] {
+    check(false);
+    return true;
+  });
+  check(pacer.now_ns() >= reserved_deadline);
   pacer.run_slack_maintenance(deadline, 0, [] {
     check(false);
     return true;
