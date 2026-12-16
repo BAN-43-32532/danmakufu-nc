@@ -491,7 +491,6 @@ DxScriptMeshObject::DxScriptMeshObject()
 	bZTest_ = true;
 	bFogEnable_ = true;
 	time_ = 0;
-	anime_ = L"";
 	color_ = D3DCOLOR_ARGB(255, 255, 255, 255);
 	bCoordinate2D_ = false;
 }

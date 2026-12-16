@@ -919,40 +919,6 @@ D3d11Backend::~D3d11Backend()                                          = default
 D3d11Backend::D3d11Backend(D3d11Backend&&) noexcept                    = default;
 auto D3d11Backend::operator=(D3d11Backend&&) noexcept -> D3d11Backend& = default;
 
-auto D3d11Backend::probe(DeviceConfig const& config) -> bool {
-  Com<IDXGIFactory4> factory;
-  if (FAILED(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))) return false;
-  auto supported = [](IDXGIAdapter1* adapter) {
-    D3D_FEATURE_LEVEL level    = D3D_FEATURE_LEVEL_11_0;
-    constexpr auto    required = D3D_FEATURE_LEVEL_11_0;
-    return SUCCEEDED(D3D11CreateDevice(
-      reinterpret_cast<IDXGIAdapter*>(adapter),
-      adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_WARP,
-      nullptr,
-      0,
-      &required,
-      1,
-      D3D11_SDK_VERSION,
-      nullptr,
-      &level,
-      nullptr
-    ));
-  };
-  if (!config.prefer_warp) {
-    Com<IDXGIAdapter1> adapter;
-    for (unsigned i = 0; SUCCEEDED(IDXGIFactory4_EnumAdapters1(factory.get(), i, adapter.put())); ++i) {
-      DXGI_ADAPTER_DESC1 desc{};
-      if (
-        SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter.get(), &desc))
-        && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
-        && supported(adapter.get())
-      )
-        return true;
-    }
-  }
-  return supported(nullptr);
-}
-
 auto D3d11Backend::initialize(DeviceConfig const& config) -> status {
   if (config.native_window && (!config.width || !config.height)) return bad_argument;
   if (impl_ && impl_->initialized) return bad_argument;

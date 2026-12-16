@@ -17,8 +17,6 @@ public:
 	bool Initialize();
 	bool StartUp();
 
-	void ClearData();
-	bool Load();
 	bool Save();
 
 	void UpdateKeyAssign();
@@ -43,6 +41,7 @@ class DevicePanel : public WPanel {
 public:
 	DevicePanel();
 	~DevicePanel();
+	[[nodiscard]] auto save_backend() const -> bool;
 	bool Initialize(HWND hParent);
 
 	void ReadConfiguration();
@@ -51,6 +50,7 @@ public:
 protected:
 	virtual LRESULT _WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 	WComboBox comboWindowSize_;
+	std::vector<std::wstring> backends_;
 };
 
 /**********************************************************
@@ -81,10 +81,13 @@ protected:
 	ref_count_ptr<KeyListView> viewKey_;
 	KeyCodeList listKeyCode_;
 	virtual LRESULT _WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
+	void LocateParts() override;
 	void _UpdateText(int row);
 };
 
 class KeyPanel::KeyListView : public WListView {
+public:
+	int pressed = -1;
 protected:
 	virtual LRESULT _WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 };
@@ -110,6 +113,7 @@ public:
 
 protected:
 	ref_count_ptr<WListView> viewOption_;
+	void LocateParts() override;
 
 	virtual LRESULT _WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 };

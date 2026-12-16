@@ -1202,22 +1202,6 @@ D3d12Backend::~D3d12Backend()                                          = default
 D3d12Backend::D3d12Backend(D3d12Backend&&) noexcept                    = default;
 auto D3d12Backend::operator=(D3d12Backend&&) noexcept -> D3d12Backend& = default;
 
-auto D3d12Backend::probe(DeviceConfig const& config) -> bool {
-  Com<IDXGIFactory4> factory;
-  if (FAILED(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))) return false;
-  Com<IDXGIAdapter1> adapter;
-  auto const         supported = [&]() {
-    return SUCCEEDED(
-      D3D12CreateDevice(reinterpret_cast<IUnknown*>(adapter.get()), D3D_FEATURE_LEVEL_11_0, IID_ID3D12Device, nullptr)
-    );
-  };
-  if (!config.prefer_warp) {
-    for (unsigned i = 0; SUCCEEDED(IDXGIFactory4_EnumAdapters1(factory.get(), i, adapter.put())); ++i)
-      if (supported()) return true;
-  }
-  return SUCCEEDED(IDXGIFactory4_EnumWarpAdapter(factory.get(), IID_IDXGIAdapter1, adapter.address())) && supported();
-}
-
 auto D3d12Backend::initialize(DeviceConfig const& config) -> status {
   if (config.native_window && (!config.width || !config.height)) return bad_argument;
   if (impl_ && impl_->initialized) return bad_argument;

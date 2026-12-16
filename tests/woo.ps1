@@ -3,11 +3,21 @@ param([string]$HSoBRoot = "$PSScriptRoot/../playtest/hsob", [switch]$PackageOnly
 $ErrorActionPreference = 'Stop'
 $build = Join-Path (Split-Path $PSScriptRoot) build
 $work = (New-Item -ItemType Directory -Path (Join-Path $build ('woo-' + [guid]::NewGuid()))).FullName
-Copy-Item -LiteralPath (Join-Path $build 'bin/dnh_woo2.exe') -Destination $work
+foreach ($exe in 'dnh_woo2.exe', 'config.exe') {
+    $binary = Join-Path $build "bin/$exe"
+    Copy-Item -LiteralPath $binary -Destination $work
+    $hash = (Get-FileHash -LiteralPath $binary).Hash
+    foreach ($game in 'hsob', 'dlw') {
+        $dir = Join-Path (Split-Path $PSScriptRoot) "playtest/$game"
+        if ((Test-Path -LiteralPath $dir) -and (Get-FileHash -LiteralPath "$dir/$exe").Hash -ne $hash) {
+            throw "Release mismatch for $game/$exe"
+        }
+    }
+    Write-Output "$exe SHA256=$hash"
+}
 Set-Content -LiteralPath "$work/th_dnh.def" -Encoding ascii -Value @(
     'package.script.main = test.dnh', 'window.title = WARP', 'screen.width=640', 'screen.height=480'
 )
-Set-Content -LiteralPath "$work/dnh_woo2.ini" -Encoding ascii -Value 'backend=unknown_from_ini'
 foreach ($entry in @{outer='0,1,0,1'; inner='1,0,0,1'}.GetEnumerator()) {
     Set-Content -LiteralPath "$work/$($entry.Key).fx" -Encoding ascii -Value @"
 float4 shade(float2 uv:TEXCOORD0):COLOR0 {return float4($($entry.Value));}
@@ -91,6 +101,50 @@ function Test-WooBackend([string]$label, [string]$choice, [string]$expected) {
     Write-Output "outline=$outline shadow=$shadow"
 }
 
+function Invoke-Config([string]$argument, [int]$exitCode = 0) {
+    $run = Start-Process -FilePath "$work/config.exe" -ArgumentList $argument -WorkingDirectory $build -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$work/config.out" -RedirectStandardError "$work/config.err"
+    if ($run.ExitCode -ne $exitCode) { throw "config $argument exited $($run.ExitCode), expected $exitCode" }
+    return ([IO.File]::ReadAllText("$work/config.out")).Trim()
+}
+
+function Test-BackendSettings {
+    $ini = Join-Path $work 'dnh_woo2.ini'
+    $available = ConvertFrom-StringData (Invoke-Config '--list-backends')
+    if ($available.auto -ne '1' -or !$available.ContainsKey('d3d11') -or !$available.ContainsKey('d3d12')) {
+        throw 'Incomplete backend list'
+    }
+    if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Test-Path -LiteralPath $ini)) {
+        throw 'Missing INI should default to auto without creating a file'
+    }
+    Invoke-Config '--backend=auto' | Out-Null
+    if ((Get-Content -LiteralPath $ini -Raw) -notmatch '(?m)^\[graphics\]\r?\nbackend=auto\r?$') {
+        throw 'Missing INI was not created in the executable directory'
+    }
+    Set-Content -LiteralPath $ini -Encoding ascii -Value 'backend=unknown_from_ini'
+    Test-WooBackend ini '' d3d12
+    Set-Content -LiteralPath $ini -Encoding ascii -Value @('backend=d3d11', 'cas=0', '[other]', 'backend=d3d12')
+    if ((Invoke-Config '--get-backend') -ne 'backend=d3d11') { throw 'Legacy backend ignored' }
+    Test-WooBackend flat '' d3d11
+
+    # A section overrides the legacy key. Unknown and unsupported choices must leave the file alone.
+    foreach ($name in @('auto', 'd3d11', 'd3d12', 'vulkan', 'unknown')) {
+        $before = (Get-FileHash -LiteralPath $ini).Hash
+        if ($available[$name] -ne '1') {
+            Invoke-Config "--backend=$name" 2 | Out-Null
+            if ((Get-FileHash -LiteralPath $ini).Hash -ne $before) { throw "Rejected $name changed the ini" }
+            continue
+        }
+        Invoke-Config "--backend=$name" | Out-Null
+        $content = Get-Content -LiteralPath $ini -Raw
+        if ($content -notmatch "(?m)^\[graphics\]\r?\nbackend=$name\r?$" -or
+            $content -notmatch '(?m)^cas=0\r?$' -or $content -notmatch '(?m)^\[other\]\r?\nbackend=d3d12\r?$' -or
+            (Invoke-Config '--get-backend') -ne "backend=$name") { throw "INI round trip failed for $name" }
+        $expected = if ($name -eq 'auto') { 'd3d12' } else { $name }
+        Test-WooBackend "config-$name" '' $expected
+    }
+    if (Test-Path -LiteralPath "$work/config.dat") { throw 'CLI created config.dat' }
+    Write-Output "config backends=$($available.Keys -join ',') round trips passed"
+}
 
 function Test-HSoB([string]$backend) {
     # Keep game saves and logs isolated, even between backends.
@@ -127,7 +181,7 @@ function Test-HSoB([string]$backend) {
 $saved = $env:DNH_BACKEND
 try {
     $env:DNH_BACKEND = $null
-    Test-WooBackend ini '' d3d12
+    Test-BackendSettings
     $env:DNH_BACKEND = 'd3d11'
     Test-WooBackend environment '' d3d11
     Test-WooBackend cli '--backend=d3d12' d3d12

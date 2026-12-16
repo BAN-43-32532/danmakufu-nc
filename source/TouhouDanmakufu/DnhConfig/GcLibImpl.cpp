@@ -1,5 +1,6 @@
 #include "GcLibImpl.hpp"
 #include "MainWindow.hpp"
+#include <SDL3/SDL_events.h>
 
 /**********************************************************
 //EApplication
@@ -12,7 +13,6 @@ EApplication::~EApplication()
 }
 bool EApplication::_Initialize()
 {
-	ELogger* logger = ELogger::GetInstance();
 	Logger::WriteTop(L"アプリケーション初期化");
 
 	EFileManager* fileManager = EFileManager::CreateInstance();
@@ -36,12 +36,10 @@ bool EApplication::_Initialize()
 }
 bool EApplication::_Loop()
 {
-	ELogger* logger = ELogger::GetInstance();
-
 	MainWindow* mainWindow = MainWindow::GetInstance();
 	HWND hWndFocused = ::GetForegroundWindow();
 	HWND hWndMain = mainWindow->GetWindowHandle();
-	HWND hWndLogger = ELogger::GetInstance()->GetWindowHandle();
+	HWND hWndLogger = ConfigLogger::GetInstance()->GetWindowHandle();
 	if (hWndFocused != hWndMain && hWndFocused != hWndLogger) {
 		//非アクティブ時は動作しない
 		::Sleep(10);
@@ -49,6 +47,8 @@ bool EApplication::_Loop()
 	}
 
 	EDirectInput* input = EDirectInput::GetInstance();
+	SDL_Event event{};
+	while (SDL_PollEvent(&event)) input->OnEvent(event);
 	input->Update();
 	mainWindow->UpdateKeyAssign();
 

@@ -1,4 +1,5 @@
 #include "GcLibImpl.hpp"
+#include "../Common/BackendSettings.hpp"
 #include <filesystem>
 #include <fstream>
 #include <SDL3/SDL.h>
@@ -52,12 +53,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   bool                               headless = false, warp = false, dump_layers = false;
   int                                warp_from{};
   std::wstring                       dump;
-  std::map<std::string, std::string> options;
-  std::ifstream                      ini(std::filesystem::path(PathProperty::GetModuleDirectory()) / "dnh_woo2.ini");
-  for (std::string line; std::getline(ini, line);) {
-    auto split = line.find('=');
-    if (split != std::string::npos) options[line.substr(0, split)] = line.substr(split + 1);
-  }
+  auto options = backend_settings::load();
   bool strict = false;
   if (auto env = std::getenv("DNH_BACKEND")) {
     options["backend"] = env;

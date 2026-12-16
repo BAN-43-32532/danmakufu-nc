@@ -1,5 +1,10 @@
 #include"MainWindow.hpp"
 #include"GcLibImpl.hpp"
+#include "../Common/BackendSettings.hpp"
+
+namespace {
+constexpr int first_backend = 1200;
+}
 
 /**********************************************************
 //MainWindow
@@ -14,14 +19,14 @@ MainWindow::~MainWindow()
 }
 bool MainWindow::Initialize()
 {
-	hWnd_ = ::CreateDialog((HINSTANCE)GetWindowLong(NULL,GWL_HINSTANCE),
+	hWnd_ = ::CreateDialog(GetModuleHandleW(nullptr),
 							MAKEINTRESOURCE(IDD_DIALOG_MAIN),
 							NULL,(DLGPROC)_StaticWindowProcedure);
 
 //	::SetClassLong(hWnd_, GCL_HICON, 
 //		( LONG )(HICON)LoadImage(Application::GetApplicationHandle(), MAKEINTRESOURCE(IDI_ICON), IMAGE_ICON, 32, 32, 0));
 
-	Attach(hWnd_);
+	if (!Attach(hWnd_)) return false;
 	::ShowWindow(hWnd_, SW_HIDE);
 
 	//タブ
@@ -31,17 +36,17 @@ bool MainWindow::Initialize()
 
 	//DevicePanel
 	panelDevice_ = new DevicePanel();
-	panelDevice_->Initialize(hTab);
+	if (!panelDevice_->Initialize(hTab)) return false;
 	wndTab_->AddTab(L"Device", panelDevice_);
 
 	//KeyPanel
 	panelKey_ = new KeyPanel();
-	panelKey_->Initialize(hTab);
+	if (!panelKey_->Initialize(hTab)) return false;
 	wndTab_->AddTab(L"Key", panelKey_);
 
 	//OptionPanel
 	panelOption_ = new OptionPanel();
-	panelOption_->Initialize(hTab);
+	if (!panelOption_->Initialize(hTab)) return false;
 	wndTab_->AddTab(L"Option", panelOption_);
 
 	//初期化完了
@@ -51,8 +56,6 @@ bool MainWindow::Initialize()
 
 	wndTab_->LocateParts();
 	::ShowWindow(hWnd_, SW_SHOW);
-
-	MainWindow::GetInstance()->Load();
 
 	return true;
 }
@@ -85,13 +88,13 @@ LRESULT MainWindow::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lP
 					break;
 
 				case IDOK:
-					Save();
+					if (!Save()) break;
 					::DestroyWindow(hWnd_);
 					break;
 
 				case ID_BUTTON_EXECUTE:
 				{
-					Save();
+					if (!Save()) break;
 					_RunExecutor();
 					::DestroyWindow(hWnd_);
 					break;
@@ -105,7 +108,7 @@ LRESULT MainWindow::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lP
 			int nId = wParam & 0xffff;
 			if (nId == WindowLogger::MENU_ID_OPEN)
 			{
-				ELogger::GetInstance()->ShowLogWindow();
+				ConfigLogger::GetInstance()->ShowLogWindow();
 			}
 			break;
 		}
@@ -133,15 +136,12 @@ void MainWindow::_RunExecutor()
 	ZeroMemory(&si, sizeof(si));
 	si.cb = sizeof(STARTUPINFO);
 
-	std::wstring command = L"th_dnh.exe";
-	BOOL res = ::CreateProcess(
-		NULL,
-		(wchar_t*)command.c_str(),
-		NULL, NULL,
-		TRUE, 0,
-		NULL, NULL,
-		&si, &infoProcess
-	);
+	auto const directory = PathProperty::GetModuleDirectory();
+	auto path = directory + L"dnh_woo2.exe";
+	if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
+		path = directory + L"th_dnh.exe";
+	auto const res = CreateProcessW(path.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
+		nullptr, directory.c_str(), &si, &infoProcess);
 	if(res == 0)
 	{
 		std::wstring log = StringUtility::Format(L"実行失敗\r\n%s", ErrorUtility::GetLastErrorMessage().c_str());
@@ -153,30 +153,18 @@ void MainWindow::_RunExecutor()
 	::CloseHandle(infoProcess.hThread);
 }
 
-void MainWindow::ClearData()
-{
-
-}
-bool MainWindow::Load()
-{
-	RecordBuffer record;
-	std::string path;
-/*
-	bool res = record.ReadFromFile(path);
-	if(!res)
-	{
-		//::MessageBox(hWnd_, "読み込み失敗", "設定を開く", MB_OK);
-		return false;
-	}
-*/
-
-	return true;
-}
 bool MainWindow::Save()
 {
+	if (!panelDevice_->save_backend()) {
+		MessageBoxW(hWnd_, L"Cannot write dnh_woo2.ini", L"DNH Woo Config", MB_ICONERROR);
+		return false;
+	}
 	WriteConfiguration();
 	DnhConfiguration* config = DnhConfiguration::GetInstance();
-	config->SaveConfigFile();
+	if (!config->SaveConfigFile()) {
+		MessageBoxW(hWnd_, L"Cannot write config.dat", L"DNH Woo Config", MB_ICONERROR);
+		return false;
+	}
 
 	return true;
 }
@@ -211,21 +199,53 @@ DevicePanel::~DevicePanel()
 }
 bool DevicePanel::Initialize(HWND hParent)
 {
-	hWnd_ = ::CreateDialog((HINSTANCE)GetWindowLong(NULL,GWL_HINSTANCE),
+	hWnd_ = ::CreateDialog(GetModuleHandleW(nullptr),
 							MAKEINTRESOURCE(IDD_PANEL_DEVICE),
 							hParent,(DLGPROC)_StaticWindowProcedure);
-	Attach(hWnd_);
+	if (!Attach(hWnd_)) return false;
 
 	comboWindowSize_.Attach(::GetDlgItem(hWnd_, IDC_COMBO_WINDOWSIZE));
 	comboWindowSize_.AddString(L"640x480");
 	comboWindowSize_.AddString(L"800x600");
 	comboWindowSize_.AddString(L"960x720");
 	comboWindowSize_.AddString(L"1280x960");
-	SetWindowPos(comboWindowSize_.GetWindowHandle(), NULL, 0, 0, 
-		comboWindowSize_.GetClientWidth(), 200, SWP_NOMOVE);
+	comboWindowSize_.AddString(L"1600x1200");
+	comboWindowSize_.AddString(L"1920x1440");
 
+	auto const selected = backend_settings::backend();
+	int checked = first_backend;
+	for (auto const& choice : backend_settings::choices()) {
+		auto const index = static_cast<int>(backends_.size());
+		auto const id = first_backend + index;
+		auto label = choice.name;
+		CharUpperBuffW(label.data(), static_cast<DWORD>(label.size()));
+		if (!index) label = L"Auto";
+		RECT rect{12 + 60 * index, 109, 68 + 60 * index, 122};
+		MapDialogRect(hWnd_, &rect);
+		auto const style = WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | (index ? 0 : WS_GROUP | WS_TABSTOP);
+		auto button = CreateWindowExW(0, L"BUTTON", label.c_str(), style, rect.left, rect.top,
+			rect.right - rect.left, rect.bottom - rect.top, hWnd_,
+			reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+		if (!button) return false;
+		SendMessageW(button, WM_SETFONT, SendMessageW(hWnd_, WM_GETFONT, 0, 0), FALSE);
+		EnableWindow(button, choice.available);
+		if (choice.available && selected == choice.name) checked = id;
+		backends_.push_back(choice.name);
+	}
+	CheckRadioButton(hWnd_, first_backend, first_backend + static_cast<int>(backends_.size()) - 1, checked);
 	return true;
 }
+
+auto DevicePanel::save_backend() const -> bool {
+	int id = first_backend;
+	for (auto const& name : backends_) {
+		if (IsWindowEnabled(GetDlgItem(hWnd_, id)) && IsDlgButtonChecked(hWnd_, id) == BST_CHECKED)
+			return backend_settings::save(name);
+		++id;
+	}
+	return false;
+}
+
 LRESULT DevicePanel::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam)
 {
 	return WPanel::_WindowProcedure(hWnd, uMsg, wParam, lParam);
@@ -300,10 +320,10 @@ KeyPanel::~KeyPanel()
 }
 bool KeyPanel::Initialize(HWND hParent)
 {
-	hWnd_ = ::CreateDialog((HINSTANCE)GetWindowLong(NULL,GWL_HINSTANCE),
+	hWnd_ = ::CreateDialog(GetModuleHandleW(nullptr),
 							MAKEINTRESOURCE(IDD_PANEL_KEY),
 							hParent,(DLGPROC)_StaticWindowProcedure);
-	Attach(hWnd_);
+	if (!Attach(hWnd_)) return false;
 
 	comboPadIndex_.Attach(::GetDlgItem(hWnd_, IDC_COMBO_PADINDEX));
 
@@ -316,9 +336,9 @@ bool KeyPanel::Initialize(HWND hParent)
 
 	viewKey_ = new KeyListView();
 	viewKey_->Attach(hListKey);
-	viewKey_->AddColumn(220, COL_ACTION, L"Action(動作) [操作]"); //140
-	viewKey_->AddColumn(200, COL_KEY_ASSIGN, L"Keyboard(キーボード) [键盘按键]"); //100
-	viewKey_->AddColumn(200, COL_PAD_ASSIGN, L"Pad(パッド) [手柄按键]"); //100
+	viewKey_->AddColumn(0, COL_ACTION, L"Action(動作) [操作]");
+	viewKey_->AddColumn(0, COL_KEY_ASSIGN, L"Keyboard(キーボード) [键盘按键]");
+	viewKey_->AddColumn(0, COL_PAD_ASSIGN, L"Pad(パッド) [手柄按键]");
 
 	std::map<int, std::wstring> mapViewText;
 	mapViewText[EDirectInput::KEY_LEFT] = L"Left(左)";
@@ -339,12 +359,23 @@ bool KeyPanel::Initialize(HWND hParent)
 		viewKey_->SetText(iView, COL_ACTION, text);
 		_UpdateText(iView);
 	}
+	LocateParts();
 
 	return true;
 }
+void KeyPanel::LocateParts()
+{
+	if (viewKey_ == NULL) return;
+	auto const list = viewKey_->GetWindowHandle();
+	auto const width = viewKey_->GetClientWidth();
+	auto const action = width * 36 / 100;
+	auto const keyboard = width * 34 / 100;
+	ListView_SetColumnWidth(list, COL_ACTION, action);
+	ListView_SetColumnWidth(list, COL_KEY_ASSIGN, keyboard);
+	ListView_SetColumnWidth(list, COL_PAD_ASSIGN, width - action - keyboard);
+}
 bool KeyPanel::StartUp()
 {
-	int padDeviceTextWidth = comboPadIndex_.GetClientWidth();
 	EDirectInput* input = EDirectInput::GetInstance();
 	int padCount = input->GetPadDeviceCount();
 	for(int iPad = 0; iPad < padCount ; iPad++)
@@ -352,17 +383,12 @@ bool KeyPanel::StartUp()
 		auto name = input->GetPadDeviceInformation(iPad);
 		std::wstring strPad = StringUtility::Format(L"%d : %s", iPad+1, name.c_str());
 		comboPadIndex_.AddString(strPad);
-
-		int textCount = StringUtility::CountAsciiSizeCharacter(strPad);
-		//padDeviceTextWidth = max(padDeviceTextWidth, textCount * 10);
 	}
 	if(padCount == 0)
 	{
 		comboPadIndex_.AddString(L"(none)");
 		comboPadIndex_.SetWindowEnable(false);
 	}
-	SetWindowPos(comboPadIndex_.GetWindowHandle(), NULL, 0, 0, 
-		padDeviceTextWidth, 200, SWP_NOMOVE);
 
 	DnhConfiguration* config = DnhConfiguration::GetInstance();
 	int padIndex = config->GetPadIndex();
@@ -394,28 +420,13 @@ void KeyPanel::_UpdateText(int row)
 }
 void KeyPanel::UpdateKeyAssign()
 {
+	auto const key = std::exchange(viewKey_->pressed, -1);
 	int row = viewKey_->GetSelectedRow();
-	if(row < 0)return;
-
-	DnhConfiguration* config = DnhConfiguration::GetInstance();
-	ref_count_ptr<VirtualKey> vk = config->GetVirtualKey(row);
-	EDirectInput* input = EDirectInput::GetInstance();
-
-	bool bChange = false;
-	int pushKeyCode = -1;
-	std::vector<int>& listValidCode = listKeyCode_.GetValidCodeList();
-	for(int iCode = 0 ; iCode < listValidCode.size() ; iCode++)
-	{
-		int code = listValidCode[iCode];
-		int state = input->GetKeyState(code);
-		if(state != KEY_PUSH)continue;
-
-		pushKeyCode = code;
-		bChange = true;
-		break;
-	}
-	if(pushKeyCode >= 0)
-		vk->SetKeyCode(pushKeyCode);
+	if (row < 0) return;
+	auto* input = EDirectInput::GetInstance();
+	auto vk = DnhConfiguration::GetInstance()->GetVirtualKey(row);
+	bool bChange = listKeyCode_.IsValidCode(key);
+	if (bChange) vk->SetKeyCode(key);
 
 	int pushPadIndex = comboPadIndex_.GetSelectedIndex();
 	int pushPadButton = -1;
@@ -439,13 +450,6 @@ void KeyPanel::UpdateKeyAssign()
 		_UpdateText(row);
 
 		int nextRow = row + 1;
-		if(pushKeyCode >= 0 && false)
-		{
-			if(pushKeyCode == DIK_UP)
-				nextRow++;
-			if(pushKeyCode == DIK_DOWN)
-				nextRow--;
-		}
 		if(nextRow >= viewKey_->GetRowCount())
 			nextRow = 0;
 		viewKey_->SetSelectedRow(nextRow);
@@ -459,7 +463,7 @@ void KeyPanel::WriteConfiguration()
 {
 	DnhConfiguration* config = DnhConfiguration::GetInstance();
 	int padIndex = comboPadIndex_.GetSelectedIndex();
-	config->SetPadIndex(padIndex);
+	if (IsWindowEnabled(comboPadIndex_.GetWindowHandle())) config->SetPadIndex(padIndex);
 }
 
 //KeyPanel::KeyListView
@@ -467,7 +471,17 @@ LRESULT KeyPanel::KeyListView::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wPara
 {
 	switch (uMsg)
 	{
-		case WM_KEYDOWN://キー入力を無視
+		case WM_SYSKEYDOWN:
+			if (wParam == VK_F4) break;
+			[[fallthrough]];
+		case WM_KEYDOWN:
+			// Woo stores set-1 scan codes with the extended key bit in bit 7.
+			if (!(lParam & (1LL << 30))) {
+				pressed = static_cast<int>((lParam >> 16) & 0x7f);
+				if (lParam & (1LL << 24)) pressed |= 0x80;
+				if (wParam == VK_PAUSE) pressed = DIK_PAUSE;
+				if (wParam == VK_NUMLOCK) pressed = DIK_NUMLOCK;
+			}
 			return FALSE;
 	}
 	return _CallPreviousWindowProcedure(hWnd, uMsg, wParam, lParam);
@@ -485,10 +499,10 @@ OptionPanel::~OptionPanel()
 }
 bool OptionPanel::Initialize(HWND hParent)
 {
-	hWnd_ = ::CreateDialog((HINSTANCE)GetWindowLong(NULL,GWL_HINSTANCE),
+	hWnd_ = ::CreateDialog(GetModuleHandleW(nullptr),
 							MAKEINTRESOURCE(IDD_PANEL_OPTION),
 							hParent,(DLGPROC)_StaticWindowProcedure);
-	Attach(hWnd_);
+	if (!Attach(hWnd_)) return false;
 
 	HWND hListOption = ::GetDlgItem(hWnd_, IDC_LIST_OPTION);
 	DWORD dwStyle = ListView_GetExtendedListViewStyle(hListOption);
@@ -497,12 +511,18 @@ bool OptionPanel::Initialize(HWND hParent)
 
 	viewOption_ = new WListView();
 	viewOption_->Attach(hListOption);
-	viewOption_->AddColumn(480, 0, L"Option(オプション) [选项]"); //292
+	viewOption_->AddColumn(0, 0, L"Option(オプション) [选项]");
 	viewOption_->SetText(ROW_LOG_WINDOW, 0, L"Show LogWindow(ログウィンドウを表示する) [显示调试窗口]");
 	viewOption_->SetText(ROW_LOG_FILE, 0, L"Save LogFile(ログファイルを保存する) [保存调试日志]");
 	viewOption_->SetText(ROW_MOUSE_UNVISIBLE, 0, L"Hide Mouse Cursor(マウスカーソルを非表示にする) [隐藏鼠标图标]");
+	LocateParts();
 
 	return true;
+}
+void OptionPanel::LocateParts()
+{
+	if (viewOption_ != NULL)
+		ListView_SetColumnWidth(viewOption_->GetWindowHandle(), 0, viewOption_->GetClientWidth());
 }
 LRESULT OptionPanel::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam)
 {

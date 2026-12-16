@@ -696,6 +696,8 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
       if (!source || !pass.target.generation) return std::unexpected(error::invalid_handle);
       if (
         source == surface
+        || pass.clear.enabled
+        || pass.clear_depth.enabled
         || samples != 1
         || source->width != surface->width
         || source->height != surface->height

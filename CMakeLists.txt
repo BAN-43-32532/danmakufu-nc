@@ -20,8 +20,8 @@ set(dnh_optimization_flags
     "$<$<BOOL:${DNH_ENABLE_LTO}>:-flto>"
     "$<$<STREQUAL:${DNH_PGO_MODE},GENERATE>:-fprofile-generate=${CMAKE_BINARY_DIR}/pgo>"
     "$<$<STREQUAL:${DNH_PGO_MODE},USE>:-fprofile-use=${CMAKE_BINARY_DIR}/pgo>")
-add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-m64;-march=x86-64;-mno-fma;-ffp-contract=off;${dnh_optimization_flags}>")
-add_link_options(${dnh_optimization_flags})
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-ffunction-sections;-fdata-sections;-m64;-march=x86-64;-mno-fma;-ffp-contract=off;${dnh_optimization_flags}>")
+add_link_options(${dnh_optimization_flags} -Wl,--gc-sections "$<$<CONFIG:Release>:-s>")
 
 function(dnh_apply_engine_checks target)
     target_compile_options(${target} PRIVATE
@@ -47,13 +47,18 @@ target_include_directories(dr_mp3 PUBLIC third_party/dr_mp3)
 target_compile_definitions(dr_mp3 PUBLIC DR_MP3_NO_STDIO PRIVATE DR_MP3_IMPLEMENTATION DR_MP3_FLOAT_OUTPUT)
 
 # Keep Windows video and HID/XInput, without SDL's legacy DirectInput backend.
-foreach(feature IN ITEMS STATIC DISABLE_INSTALL VIDEO EVENTS JOYSTICK HAPTIC HIDAPI XINPUT)
+foreach(feature IN ITEMS STATIC DISABLE_INSTALL VIDEO EVENTS JOYSTICK HAPTIC HIDAPI XINPUT VULKAN)
     set(SDL_${feature} ON CACHE BOOL "" FORCE)
 endforeach()
-foreach(feature IN ITEMS SHARED TEST_LIBRARY TESTS EXAMPLES INSTALL AUDIO RENDER GPU CAMERA DIALOG DIRECTX)
+foreach(feature IN ITEMS SHARED TEST_LIBRARY TESTS EXAMPLES INSTALL AUDIO RENDER GPU CAMERA DIALOG DIRECTX
+        POWER SENSOR TRAY OPENGL OPENGLES DUMMYVIDEO OFFSCREEN VIRTUAL_JOYSTICK)
     set(SDL_${feature} OFF CACHE BOOL "" FORCE)
 endforeach()
 add_subdirectory(third_party/sdl3 EXCLUDE_FROM_ALL)
+# Window and input only. SDL's generic surface functions still compile with SDL_RENDER=OFF.
+target_compile_definitions(SDL3-static PRIVATE SDL_LEAN_AND_MEAN SDL_DISABLE_STB)
+# Discard unused C library internals across archive members, leaving engine modules at -O3.
+set_property(TARGET SDL3-static zlib ogg vorbis dr_mp3 PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 
 add_library(dnh_engine STATIC)
 target_sources(dnh_engine
@@ -63,7 +68,7 @@ target_sources(dnh_engine
         engine/text/text.cppm engine/shader/shader.cppm
     PRIVATE engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
-        engine/image/image.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/text/text.cpp engine/shader/shader.cpp)
+        engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/text/text.cpp engine/shader/shader.cpp)
 set_source_files_properties(engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/text/text.cpp engine/shader/shader.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
@@ -87,28 +92,55 @@ target_link_libraries(dnh_platform_test PRIVATE SDL3::SDL3-static)
 target_compile_definitions(dnh_platform_test PRIVATE _WIN32_WINNT=0x0A00)
 
 set(executor source/TouhouDanmakufu/DnhExecutor)
-file(GLOB woo_sources CONFIGURE_DEPENDS
-    source/GcLib/gstd/*.cpp source/GcLib/directx/*.cpp
-    source/TouhouDanmakufu/Common/*.cpp ${executor}/*.cpp)
-add_executable(dnh_woo2 WIN32 ${woo_sources} ${executor}/DnhExecuter.rc)
-set_property(SOURCE ${executor}/DnhExecuter.rc APPEND PROPERTY OBJECT_DEPENDS
+set(config source/TouhouDanmakufu/DnhConfig)
+set(common source/TouhouDanmakufu/Common)
+set(gstd source/GcLib/gstd)
+set(base_sources
+    ${gstd}/Application.cpp ${gstd}/File.cpp ${gstd}/GstdUtility.cpp
+    ${gstd}/Logger.cpp ${gstd}/Thread.cpp ${gstd}/Window.cpp
+    source/GcLib/directx/DirectInput.cpp ${common}/DnhConfiguration.cpp)
+add_library(woo_base STATIC ${base_sources})
+target_compile_definitions(woo_base PUBLIC WIN32 _WINDOWS UNICODE _UNICODE)
+target_link_libraries(woo_base PUBLIC zlib dnh_engine SDL3::SDL3-static
+    winmm comctl32 pdh gdi32 shlwapi psapi)
+
+file(GLOB woo_sources CONFIGURE_DEPENDS ${gstd}/*.cpp source/GcLib/directx/*.cpp ${common}/*.cpp)
+list(TRANSFORM base_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+list(REMOVE_ITEM woo_sources ${base_sources})
+add_library(woo_common STATIC ${woo_sources})
+target_link_libraries(woo_common PUBLIC woo_base)
+set_property(TARGET woo_common PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+
+file(GLOB executor_sources CONFIGURE_DEPENDS ${executor}/*.cpp)
+file(GLOB config_sources CONFIGURE_DEPENDS ${config}/*.cpp)
+add_executable(dnh_woo2 WIN32 ${executor_sources} ${executor}/DnhExecuter.rc)
+add_executable(dnh_config WIN32 ${config_sources} ${config}/DnhConfig.rc)
+set_target_properties(dnh_config PROPERTIES OUTPUT_NAME config)
+set_property(SOURCE ${executor}/DnhExecuter.rc ${config}/DnhConfig.rc APPEND PROPERTY OBJECT_DEPENDS
     "${PROJECT_SOURCE_DIR}/${executor}/dnh_woo2.manifest")
-target_include_directories(dnh_woo2 PRIVATE ${executor})
-target_compile_definitions(dnh_woo2 PRIVATE WIN32 _WINDOWS UNICODE _UNICODE)
+
 # Keep GCC's end files except the second RT_MANIFEST injected by WinLibs.
 execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -dumpspecs OUTPUT_VARIABLE gcc_specs)
 string(REGEX MATCH "\\*endfile:\n[^\n]+" end_files "${gcc_specs}")
 string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${end_files}")
 file(CONFIGURE OUTPUT woo.specs CONTENT "@end_files@\n\n" @ONLY)
-target_link_options(dnh_woo2 PRIVATE -specs=${CMAKE_CURRENT_BINARY_DIR}/woo.specs -municode -static-libgcc -static-libstdc++)
-target_link_libraries(dnh_woo2 PRIVATE
-    zlib dnh_engine SDL3::SDL3-static
-    winmm comctl32 pdh gdi32 shlwapi psapi)
+target_link_libraries(dnh_config PRIVATE woo_base)
+target_link_libraries(dnh_woo2 PRIVATE woo_common)
+foreach(legacy IN ITEMS woo_base woo_common dnh_config dnh_woo2)
+    target_compile_options(${legacy} PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-O2>")
+endforeach()
 
-foreach(game IN ITEMS hsob dlw)
-    set(playtest "${PROJECT_SOURCE_DIR}/playtest/${game}")
-    add_custom_command(TARGET dnh_woo2 POST_BUILD
-        COMMAND cmd /C if $<CONFIG:Release>==1 if exist "${playtest}/." "${CMAKE_COMMAND}" -E copy_if_different
-                "$<TARGET_FILE:dnh_woo2>" "${playtest}/dnh_woo2.exe"
-        VERBATIM)
+foreach(app IN ITEMS dnh_woo2 dnh_config)
+    target_include_directories(${app} PRIVATE ${executor})
+    target_link_options(${app} PRIVATE -specs=${CMAKE_CURRENT_BINARY_DIR}/woo.specs -municode -static-libgcc -static-libstdc++)
+    target_compile_options(${app} PRIVATE
+        "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<BOOL:${DNH_ENABLE_UBSAN}>>:-fsanitize=undefined;-fsanitize-undefined-trap-on-error;-fstack-protector-strong>")
+    target_link_options(${app} PRIVATE "$<$<CONFIG:Release>:-Wl,-Map=${app}.map>")
+    foreach(game IN ITEMS hsob dlw)
+        set(playtest "${PROJECT_SOURCE_DIR}/playtest/${game}")
+        add_custom_command(TARGET ${app} POST_BUILD
+            COMMAND cmd /C if $<CONFIG:Release>==1 if exist "${playtest}/." "${CMAKE_COMMAND}" -E copy_if_different
+                    "$<TARGET_FILE:${app}>" "${playtest}/$<TARGET_FILE_NAME:${app}>"
+            VERBATIM)
+    endforeach()
 endforeach()

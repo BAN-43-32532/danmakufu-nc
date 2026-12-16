@@ -706,6 +706,12 @@ auto warp(PixelComparison& comparison_log) -> void {
   auto const wrong   = r.create_render_target(16, 8);
   check(scratch && wrong);
   RenderPass copy{.target = *b, .copy_source = *a};
+  copy.clear.enabled = false;
+  check(!r.submit({{copy}}));
+  copy.clear_depth.enabled = false;
+  copy.clear.enabled       = true;
+  check(!r.submit({{copy}}));
+  copy.clear.enabled = false;
   check(r.submit({{copy}}).has_value());
   verify(*b, [&](unsigned x, unsigned y) { return board[(y / 4) * 4 + x / 4]; });
   copy.target = *wrong;
