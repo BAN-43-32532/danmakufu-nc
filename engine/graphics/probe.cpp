@@ -8,11 +8,17 @@ module;
 #include <dxgi1_6.h>
 
 #include "com.hpp"
+#include "vk_instance.hpp"
 
 module dnh.engine.graphics;
 
 namespace engine::graphics {
 using detail::Com;
+
+auto VulkanBackend::probe(DeviceConfig const&) -> bool {
+  vk::Instance runtime;
+  return runtime.start(nullptr, false);
+}
 
 namespace {
 [[nodiscard]] auto supports_hardware(IDXGIFactory4* factory, auto const& supported) -> bool {

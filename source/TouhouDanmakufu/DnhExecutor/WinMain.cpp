@@ -131,20 +131,29 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   BackendRequest request{options["backend"], strict, options["gpu_boost"] != "0"};
   if (request.name.empty()) request.name = "auto";
   auto wc = configure(*config);
-  // Both DXGI backends use the same window even after an initialization fallback.
-  static_assert(gfx::D3d12Backend::sdl_window_flags == gfx::D3d11Backend::sdl_window_flags);
-  wc.flags         = gfx::D3d12Backend::sdl_window_flags;
-  bool const known = request.name == "auto" || request.name == "d3d12" || request.name == "d3d11";
+  auto const flags = graphics_backends::window_flags(request.name);
+  wc.flags         = flags.value_or(0);
+  bool const known = flags.has_value();
   if (!known && strict) {
     std::fprintf(stderr, "Unknown backend: %s\n", request.name.c_str());
     return SDL_APP_FAILURE;
   }
-  if (!headless && !session->window.open(wc)) return SDL_APP_FAILURE;
+  bool window_fallback{};
+  if (!headless && !session->window.open(wc)) {
+    if (strict || !wc.flags) return SDL_APP_FAILURE;
+    wc.flags = 0;
+    if (!session->window.open(wc)) return SDL_APP_FAILURE;
+    window_fallback = true;
+  }
   auto* logger = ELogger::CreateInstance();
   logger->Initialize(headless || config->IsLogFile(), !headless && config->IsLogWindow());
   EPathProperty::CreateInstance();
   auto* app = session->app = EApplication::CreateInstance();
-  if (!known) {
+  if (window_fallback) {
+    std::fprintf(stderr, "Configured backend %s window unavailable, falling back to auto\n", request.name.c_str());
+    Logger::WriteTop(L"Configured backend window unavailable, falling back to auto");
+    request.name = "auto";
+  } else if (!known) {
     std::fprintf(stderr, "Unknown configured backend: %s, falling back to auto\n", request.name.c_str());
     Logger::WriteTop(L"Unknown configured backend, falling back to auto");
     request.name = "auto";

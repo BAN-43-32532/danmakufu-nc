@@ -9,6 +9,7 @@ module;
 #include <expected>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -469,6 +470,14 @@ struct BackendStatus {
 
 template<render_backend... backends>
 struct BackendList {
+  [[nodiscard]] static constexpr auto window_flags(std::string_view requested) noexcept
+    -> std::optional<std::uint64_t> {
+    if (requested.empty() || requested == "auto") return 0;
+    std::optional<std::uint64_t> flags;
+    static_cast<void>(((requested == backends::backend_name && (flags = backends::sdl_window_flags, true)) || ...));
+    return flags;
+  }
+
   static auto enumerate(DeviceConfig const& config) -> std::array<BackendStatus, sizeof...(backends)> {
     return {
       BackendStatus{backends::backend_name, backends::probe(config)}
@@ -577,6 +586,49 @@ class D3d11Backend {
 };
 
 static_assert(render_backend<D3d11Backend>);
+
+class VulkanBackend {
+ public:
+  static constexpr std::string_view backend_name     = "vulkan";
+  static constexpr std::uint64_t    sdl_window_flags = 0x10000000ULL;
+  static auto                       probe(DeviceConfig const& config) -> bool;
+  VulkanBackend();
+  ~VulkanBackend();
+  VulkanBackend(VulkanBackend&&) noexcept;
+  auto operator=(VulkanBackend&&) noexcept -> VulkanBackend&;
+  auto initialize(DeviceConfig const& config) -> status;
+  auto resize(std::uint32_t width, std::uint32_t height) -> status;
+  auto create_texture(
+    std::uint32_t              width,
+    std::uint32_t              height,
+    pixel_format               format,
+    std::span<std::byte const> rgba,
+    TextureDesc                desc = {}
+  ) -> result<TextureHandle>;
+  auto create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices) -> result<MeshHandle>;
+  auto create_shader(shader::Program const& program) -> result<ShaderHandle>;
+  auto destroy_shader(ShaderHandle handle) -> status;
+  auto destroy_mesh(MeshHandle mesh) -> status;
+  auto create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;
+  auto destroy_texture(TextureHandle texture) -> status;
+  auto create_render_target(std::uint32_t width, std::uint32_t height) -> result<RenderTargetHandle>;
+  auto render_target_texture(RenderTargetHandle target) const -> result<TextureHandle>;
+  auto destroy_render_target(RenderTargetHandle target) -> status;
+  auto submit(RenderFrame const& frame) -> status;
+  auto present() -> status;
+  auto wait_for_frame() -> status;
+  auto drain_retired_step() -> bool;
+  auto
+  readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
+    -> status;
+  auto telemetry() const -> FrameTelemetry;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+static_assert(render_backend<VulkanBackend>);
 
 template<render_backend backend_type>
 class Renderer {

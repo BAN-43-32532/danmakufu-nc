@@ -68,10 +68,15 @@ target_sources(dnh_engine
         engine/text/text.cppm engine/shader/shader.cppm
     PRIVATE engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
-        engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/text/text.cpp engine/shader/shader.cpp
+        engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
         engine/shader/spirv.cpp engine/shader/validate.cpp)
-set_source_files_properties(engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/text/text.cpp engine/shader/shader.cpp
+set_source_files_properties(engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
+set_source_files_properties(engine/graphics/probe.cpp engine/graphics/vulkan.cpp
+    PROPERTIES COMPILE_OPTIONS "-isystem${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/src/video/khronos")
+# Shader translation runs at load time. Keep the executor small without changing frame code.
+set_property(SOURCE engine/shader/spirv.cpp engine/shader/validate.cpp APPEND PROPERTY
+    COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 target_link_libraries(dnh_engine PRIVATE zlib d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi SDL3::SDL3-static

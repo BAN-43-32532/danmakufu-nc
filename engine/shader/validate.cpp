@@ -123,7 +123,7 @@ struct Verifier {
       if (a[1] == 11 || a[1] == 30) {
         if (a.size() != 3) return false;
         if (a[1] == 11) {
-          if (model == 0 && a[2] != 0 && a[2] != 42) return false;
+          if (model == 0 && a[2] > 1 && a[2] != 42) return false;
           if (model == 4 && a[2] != 15) return false;
           ids[a[0]].builtin = a[2];
         }
@@ -356,7 +356,7 @@ struct Verifier {
     for (auto const& def: ids) {
       auto const io = def.role == Role::address && (def.storage == input || def.storage == output);
       if (io != def.interface || io != def.decorated) return false;
-      if (def.builtin != UINT32_MAX && def.storage != (def.builtin == 0 ? output : input)) return false;
+      if (def.builtin != UINT32_MAX && def.storage != (def.builtin <= 1 ? output : input)) return false;
     }
     return true;
   }

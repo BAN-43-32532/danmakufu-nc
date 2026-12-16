@@ -73,7 +73,8 @@ auto rectangle(
   };
 }
 
-using backend_list = BackendList<D3d12Backend, D3d11Backend>;
+using backend_list = BackendList<D3d12Backend, D3d11Backend, VulkanBackend>;
+static_assert(backend_list::window_flags("vulkan") == 0x10000000ULL && !backend_list::window_flags("missing"));
 static_assert(render_backend<D3d11Backend> && valid_blends() && blend_count == 18);
 static_assert(sizeof(MeshHandle) == 8 && sizeof(Vertex3d) == 36 && sizeof(SpriteInstance) == 60);
 static_assert(D3d12Backend::sdl_window_flags == 0 && D3d11Backend::sdl_window_flags == 0);
@@ -82,7 +83,12 @@ auto selection() -> void {
   DeviceConfig config{.prefer_warp = true};
   auto         list = backend_list::enumerate(config);
   check(
-    list.size() == 2 && list[0].name == "d3d12" && list[1].name == "d3d11" && list[0].available && list[1].available
+    list.size() == 3
+    && list[2].name == "vulkan"
+    && list[0].name == "d3d12"
+    && list[1].name == "d3d11"
+    && list[0].available
+    && list[1].available
   );
   std::vector<std::string_view> hits;
   bool                          fail_first = false;
@@ -108,7 +114,21 @@ auto selection() -> void {
   check(
     backend_list::select_and_run("auto", config, action) && hits == std::vector<std::string_view>{"d3d12", "d3d11"}
   );
-  std::puts("WARP enumerate=2 explicit=d3d12,d3d11 unknown=unavailable auto=d3d12 failed_init=d3d11");
+  if (list[2].available) {
+    hits.clear();
+    auto last = [&]<class T>(std::type_identity<T>) -> status {
+      hits.push_back(T::backend_name);
+      if constexpr (std::same_as<T, VulkanBackend>) return {};
+      return std::unexpected(error::platform_unavailable);
+    };
+    check(
+      backend_list::select_and_run("auto", config, last)
+      && hits == std::vector<std::string_view>{"d3d12", "d3d11", "vulkan"}
+    );
+    hits.clear();
+    check(backend_list::select_and_run("vulkan", config, last) && hits == std::vector<std::string_view>{"vulkan"});
+  }
+  std::puts("enumerate=3 explicit and auto selection passed");
 }
 
 struct Readback {
@@ -164,13 +184,35 @@ auto reference(blend_mode mode, double src, double dst, double sa, double da, bo
 }
 
 auto blending(auto& r, PixelComparison& comparison_log) -> void {
+  constexpr char const* names[]{
+    "opaque",
+    "alpha",
+    "add_rgb",
+    "add_argb",
+    "multiply",
+    "subtract",
+    "shadow",
+    "inv_destrgb",
+    "premultiplied_alpha",
+    "screen",
+    "darken",
+    "lighten",
+    "subtract_rgb",
+    "source_minus_dest",
+    "dest_over",
+    "source_in",
+    "dest_in",
+    "exclusive_or"
+  };
+  static_assert(std::size(names) == blend_count);
   auto target = r.create_render_target(8, 8);
   check(target.has_value());
   constexpr rgba8 dst{135, 39, 202, 173};
   unsigned        worst{};
   for (unsigned i = 0; i < blend_count; ++i) {
-    auto const mode = static_cast<blend_mode>(i);
-    auto const src  = mode == blend_mode::premultiplied_alpha ? rgba8{26, 77, 51, 99} : rgba8{66, 198, 132, 99};
+    comparison_log.label = names[i];
+    auto const mode      = static_cast<blend_mode>(i);
+    auto const src       = mode == blend_mode::premultiplied_alpha ? rgba8{26, 77, 51, 99} : rgba8{66, 198, 132, 99};
     RenderPass pass{
       *target, {Color::from_rgba8(dst)}, {rectangle(0, 0, 8, 8, Color::from_rgba8(src).to_argb_u32(), {}, mode)}
     };
@@ -190,7 +232,8 @@ auto blending(auto& r, PixelComparison& comparison_log) -> void {
 }
 
 auto instancing(auto& r, PixelComparison& comparison_log) -> void {
-  auto target = r.create_render_target(64, 32);
+  comparison_log.label = "instancing";
+  auto target          = r.create_render_target(64, 32);
   check(target.has_value());
   DrawSprites2d draw;
   for (unsigned i = 0; i < 512; ++i) {
@@ -238,7 +281,8 @@ auto instancing(auto& r, PixelComparison& comparison_log) -> void {
 }
 
 auto batched_draws(auto& r, PixelComparison& comparison_log) -> void {
-  auto target = r.create_render_target({40, 32, true});
+  comparison_log.label = "batched_draws";
+  auto target          = r.create_render_target({40, 32, true});
   check(target.has_value());
   RenderPass pass{*target};
   pass.draws.resize(1280);
@@ -281,7 +325,8 @@ auto batched_draws(auto& r, PixelComparison& comparison_log) -> void {
 }
 
 auto equal_depth(auto& r, PixelComparison& comparison_log) -> void {
-  auto target = r.create_render_target({96, 112, true});
+  comparison_log.label = "equal_depth";
+  auto target          = r.create_render_target({96, 112, true});
   check(target.has_value());
   RenderPass pass{*target};
   pass.viewport        = {0, 0, 96, 112};
@@ -309,6 +354,7 @@ auto equal_depth(auto& r, PixelComparison& comparison_log) -> void {
 }
 
 auto geometry(auto& r, PixelComparison& comparison_log) -> void {
+  comparison_log.label = "MSAA geometry";
   check(!r.create_render_target({32, 32, true, 2}));
   auto target = r.create_render_target({32, 32, true, 4});
   check(target.has_value());
@@ -385,6 +431,7 @@ auto geometry(auto& r, PixelComparison& comparison_log) -> void {
 }
 
 auto lettering(auto& r, PixelComparison& comparison_log) -> void {
+  comparison_log.label = "lettering";
   text::GlyphAtlas  atlas;
   std::ifstream     file(std::string(std::getenv("WINDIR")) + "/Fonts/segoeui.ttf", std::ios::binary);
   std::vector<char> font{std::istreambuf_iterator<char>(file), {}};
@@ -505,6 +552,7 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
 }
 
 auto presentation(auto& r, PixelComparison& comparison_log) -> void {
+  comparison_log.label = "presentation";
   auto source = r.create_render_target(8, 8), out = r.create_render_target(80, 52);
   check(source && out);
   RenderPass pattern{*source};
@@ -541,12 +589,18 @@ auto presentation(auto& r, PixelComparison& comparison_log) -> void {
         if (a.at(x, y) != b.at(x, y)) ++count;
     return count;
   };
+  comparison_log.label = "integer nearest";
   display({present_filter::integer_nearest});
-  auto       base  = display({present_filter::compat_bilinear});
-  auto       sharp = display({present_filter::sharp_bilinear});
-  auto       cubic = display({present_filter::bicubic_lanczos});
-  auto       cas   = display({.enable_cas = true});
-  auto       fxaa  = display({.aa = present_aa::fxaa});
+  comparison_log.label = "compat bilinear";
+  auto base            = display({present_filter::compat_bilinear});
+  comparison_log.label = "sharp bilinear";
+  auto sharp           = display({present_filter::sharp_bilinear});
+  comparison_log.label = "bicubic lanczos";
+  auto cubic           = display({present_filter::bicubic_lanczos});
+  comparison_log.label = "CAS";
+  auto cas             = display({.enable_cas = true});
+  comparison_log.label = "FXAA";
+  auto       fxaa      = display({.aa = present_aa::fxaa});
   auto const ds = delta(base, sharp), dc = delta(base, cubic), dca = delta(sharp, cas), df = delta(sharp, fxaa);
   std::printf(
     "WARP present nearest=6x centered black_bars=exact sharp=%u cubic=%u CAS=%u FXAA=%u changed_pixels\n",
@@ -560,6 +614,7 @@ auto presentation(auto& r, PixelComparison& comparison_log) -> void {
 }
 
 auto legacy_paths(auto& r, PixelComparison& comparison_log) -> void {
+  comparison_log.label = "legacy_paths";
   check(r.resize(640, 480).has_value() && !r.resize(0, 1));
   auto rt = r.create_render_target({16, 16, true});
   check(rt.has_value());
@@ -593,12 +648,14 @@ auto legacy_paths(auto& r, PixelComparison& comparison_log) -> void {
   pass.clear                               = {
     {0, 0, 0, 0}
   };
-  quad              = rectangle(0, 0, 8, 8, 0x80ff0000, {}, blend_mode::alpha);
-  quad.legacy_blend = true;
-  quad.cull         = cull_mode::back;
-  pass.draws        = {quad};
-  image             = render(r, comparison_log, pass);
+  quad                 = rectangle(0, 0, 8, 8, 0x80ff0000, {}, blend_mode::alpha);
+  quad.legacy_blend    = true;
+  comparison_log.label = "back cull";
+  quad.cull            = cull_mode::back;
+  pass.draws           = {quad};
+  image                = render(r, comparison_log, pass);
   check(image.at(3, 4) == rgba8{} && image.at(4, 4) == rgba8{128, 0, 0, 64} && image.at(12, 11) == rgba8{});
+  comparison_log.label    = "wireframe";
   pass.draws[0].wireframe = true;
   image                   = render(r, comparison_log, pass);
   check(image.at(6, 6) == rgba8{});
@@ -606,6 +663,7 @@ auto legacy_paths(auto& r, PixelComparison& comparison_log) -> void {
   for (unsigned y = 4; y < 12; ++y)
     for (unsigned x = 4; x < 12; ++x) covered += image.at(x, y)[0] != 0;
   check(covered > 0 && covered < 64);
+  comparison_log.label    = "front cull + line + point";
   pass.draws[0].wireframe = false;
   pass.draws[0].cull      = cull_mode::front;
   Draw2d line;
@@ -622,12 +680,22 @@ auto legacy_paths(auto& r, PixelComparison& comparison_log) -> void {
   pass.draws.push_back(line);
   image = render(r, comparison_log, pass);
   check(image.at(7, 8)[1] == 255 && image.at(7, 5)[0] == 255 && image.at(6, 6) == rgba8{});
+  comparison_log.label = "sprite depth clamp";
+  pass.draws.clear();
+  auto& sprites     = pass.sprites.emplace_back();
+  sprites.instances = {
+    {.z = -12, .w = 4, .h = 8},
+    {.x = 4, .z = 12, .w = 4, .h = 8}
+  };
+  image = render(r, comparison_log, pass);
+  for (unsigned x = 4; x < 12; ++x) check(image.at(x, 6) == rgba8{255, 255, 255, 255});
   check(r.destroy_render_target(*rt) && !r.submit({{pass}}));
   std::puts("WARP partial depth+color clear, legacy alpha, viewport, cull, lines, points passed");
 }
 
 template<render_backend backend_type>
 auto warp(PixelComparison& comparison_log) -> void {
+  comparison_log.label = "targets";
   std::printf("backend=%s\n", backend_type::backend_name.data());
   Renderer<backend_type> r;
   auto const             init = r.initialize({.prefer_warp = true, .enable_debug_layer = true});
@@ -639,7 +707,7 @@ auto warp(PixelComparison& comparison_log) -> void {
     info.debug_layer_active,
     static_cast<unsigned>(info.last_hresult)
   );
-  check(init && info.is_warp && !info.adapter_name.empty());
+  check(init && (info.is_warp || std::same_as<backend_type, VulkanBackend>) && !info.adapter_name.empty());
   check(!r.initialize({}) && !r.create_render_target(0, 1));
   auto a = r.create_render_target(16, 16), b = r.create_render_target(16, 16);
   check(a && b);
@@ -711,8 +779,9 @@ auto warp(PixelComparison& comparison_log) -> void {
   auto view = r.render_target_texture(*a);
   check(view && !r.destroy_texture(*view));
   // Copy the entire color plane. Reject bad copies and unchanged RTV/SRV conflicts.
-  auto const scratch = r.render_target_texture(*b);
-  auto const wrong   = r.create_render_target(16, 8);
+  comparison_log.label = "copy_source";
+  auto const scratch   = r.render_target_texture(*b);
+  auto const wrong     = r.create_render_target(16, 8);
   check(scratch && wrong);
   RenderPass copy{.target = *b, .copy_source = *a};
   copy.clear.enabled = false;
@@ -745,7 +814,8 @@ auto warp(PixelComparison& comparison_log) -> void {
   check(program.has_value());
   auto const effect = r.create_shader(*program);
   check(effect.has_value());
-  auto mirror = rectangle(0, 0, 16, 16, 0xffffffff, *view);
+  comparison_log.label = "FX feedback";
+  auto mirror          = rectangle(0, 0, 16, 16, 0xffffffff, *view);
   for (auto& vertex: mirror.vertices) vertex.u = 1 - vertex.u;
   auto fx                 = mirror;
   fx.texture              = *texture;
@@ -1092,6 +1162,51 @@ auto scene_checks(image::Image const& frame, std::string_view label) -> bool {
   return ink > 10000;
 }
 
+// Compare the native resolution before any downsampling for cross-scale checks.
+auto compare_pixels(char const* first, char const* second) -> int {
+  auto const decode = [](char const* path) {
+    std::ifstream file(path, std::ios::binary);
+    byte_buffer   data(std::istreambuf_iterator<char>(file), {});
+    return image::decode(bytes(data));
+  };
+  auto const a = decode(first), b = decode(second);
+  if (!a || !b || a->width != b->width || a->height != b->height || !a->width || !a->height) return 1;
+  std::uint64_t sum{}, different{}, beyond{}, edge{}, border{};
+  int           peak{};
+  for (unsigned y = 0; y < a->height; ++y)
+    for (unsigned x = 0; x < a->width; ++x) {
+      auto const offset = (std::size_t{y} * a->width + x) * 4;
+      int        delta{};
+      auto const outer = x < 4 || y < 4 || x + 4 >= a->width || y + 4 >= a->height;
+      for (unsigned c = 0; c < 3; ++c) {
+        auto const d = std::abs(int(a->rgba[offset + c]) - int(b->rgba[offset + c]));
+        sum         += static_cast<unsigned>(d);
+        delta        = std::max(delta, d);
+        if (outer) {
+          edge += static_cast<unsigned>(d);
+          ++border;
+        }
+      }
+      peak       = std::max(peak, delta);
+      different += delta != 0;
+      beyond    += delta > 1;
+    }
+  auto const pixels = a->rgba.size() / 4;
+  auto const mae = double(sum) / (double(pixels) * 3), edge_mae = double(edge) / double(border);
+  std::printf(
+    "%s vs %s max_diff=%d LSB pixels=%llu/%zu beyond_one=%llu MAE=%.5f edge=%.5f\n",
+    first,
+    second,
+    peak,
+    static_cast<unsigned long long>(different),
+    pixels,
+    static_cast<unsigned long long>(beyond),
+    mae,
+    edge_mae
+  );
+  return mae < 3 && edge_mae < 3 ? 0 : 1;
+}
+
 auto compare_scene(char const* first, char const* second, std::string_view label, bool same_scale = false) -> int {
   auto const    a = scene_image(first, 1), b = scene_image(second, same_scale ? 1 : 2);
   std::uint64_t sum{}, edge{};
@@ -1112,6 +1227,7 @@ auto compare_scene(char const* first, char const* second, std::string_view label
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
+  if (argc == 4 && std::string_view(argv[1]) == "--compare-pixels") return compare_pixels(argv[2], argv[3]);
   if (argc == 5 && std::string_view(argv[1]) == "--compare-scene") return compare_scene(argv[2], argv[3], argv[4]);
   if (argc == 5 && std::string_view(argv[1]) == "--compare-backends")
     return compare_scene(argv[2], argv[3], argv[4], true);
@@ -1135,4 +1251,9 @@ auto main(int argc, char** argv) -> int {
   diff.comparing = true;
   warp<D3d11Backend>(diff);
   check(diff.exact());
+  if (VulkanBackend::probe({})) {
+    diff.start_vulkan();
+    warp<VulkanBackend>(diff);
+    check(diff.index == diff.frames.size() && diff.within_tolerance);
+  }
 }

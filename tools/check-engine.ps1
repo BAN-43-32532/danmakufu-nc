@@ -24,7 +24,7 @@ $clean = @('-E', 'env', '--unset=CPATH', '--unset=CPLUS_INCLUDE_PATH', '--unset=
 $flags = @(
     '-nostdlibinc', "-I$engine", '-D_UCRT', '-DDR_MP3_NO_STDIO', '-DOV_EXCLUDE_STATIC_CALLBACKS'
     "-isystem$root/third_party/ogg/include", "-isystem$root/third_party/vorbis/include", "-isystem$root/third_party/dr_mp3"
-    "-isystem$root/third_party/sdl3/include", "-isystem$root/third_party/zlib"
+    "-isystem$root/third_party/sdl3/include", "-isystem$root/third_party/sdl3/src/video/khronos", "-isystem$root/third_party/zlib"
     "-isystem$sysroot/include", "-isystem$winlibs/include"
     "-idirafter$gcc/include", "-idirafter$gcc/include-fixed"
 )
@@ -65,8 +65,8 @@ try {
     foreach ($file in $files) {
         Write-Host "Check $($file.Name)"
         $lang = @('-x', 'c++') + $cxx + $pcm
-        if ($file.Name -in 'com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','text.cpp','shader.cpp') { $lang += '-DWIDL_C_INLINE_WRAPPERS' }
-        if ($file.Name -in 'system.cpp','com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','text.cpp','shader.cpp') { $lang += '-DCINTERFACE', '-DCOBJMACROS' }
+        if ($file.Name -in 'com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','vulkan.cpp','text.cpp','shader.cpp') { $lang += '-DWIDL_C_INLINE_WRAPPERS' }
+        if ($file.Name -in 'system.cpp','com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','vulkan.cpp','text.cpp','shader.cpp') { $lang += '-DCINTERFACE', '-DCOBJMACROS' }
         if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
         & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `
             --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @gnu @lang @flags

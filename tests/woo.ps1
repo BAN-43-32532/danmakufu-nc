@@ -110,7 +110,7 @@ function Invoke-Config([string]$argument, [int]$exitCode = 0) {
 function Test-BackendSettings {
     $ini = Join-Path $work 'dnh_woo2.ini'
     $available = ConvertFrom-StringData (Invoke-Config '--list-backends')
-    if ($available.auto -ne '1' -or !$available.ContainsKey('d3d11') -or !$available.ContainsKey('d3d12')) {
+    if ($available.auto -ne '1' -or !$available.ContainsKey('d3d11') -or !$available.ContainsKey('d3d12') -or !$available.ContainsKey('vulkan')) {
         throw 'Incomplete backend list'
     }
     if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Test-Path -LiteralPath $ini)) {
@@ -147,6 +147,7 @@ function Test-BackendSettings {
 }
 
 function Test-HSoB([string]$backend) {
+    $device = if ($backend -eq 'vulkan') { 'is_warp=[01] debug_active=[01]' } else { 'is_warp=1 debug_active=1' }
     $scenes = @{
         337 = 'cursor'; 436 = 'rank'; 474 = 'rank'
         583 = 'flip'; 587 = 'flip'; 591 = 'flip'
@@ -161,14 +162,14 @@ function Test-HSoB([string]$backend) {
             # Menu memory changes the selected character and equipment. Start each copy without saves.
             $package = (New-Item -ItemType Directory -Path "$game/script/th_hsob" -Force).FullName
             Get-ChildItem -LiteralPath "$HSoBRoot/script/th_hsob" | Where-Object Name -ne 'data' | Copy-Item -Recurse -Destination $package
-            $arguments = "--headless --warp-render --backend=$backend --keys hsob-scenes.keys --live-stage --hold-shot --stage-frames 180 --frames 1800 --warp-scale $scale --dump-frame stage1.bmp $shots"
+            $arguments = "--headless --warp-render --backend=$backend --keys hsob-scenes.keys --live-stage --hold-shot --stage-seed 12345 --stage-frames 180 --frames 1800 --warp-scale $scale --dump-frame stage1.bmp $shots"
             if ($scale -eq 2) { $arguments += ' --sample-only' }
             $run = Start-Process -FilePath "$game/dnh_woo2.exe" -ArgumentList $arguments -WorkingDirectory $game -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$game/run.out" -RedirectStandardError "$game/run.err"
             $stdout = Get-Content -LiteralPath "$game/run.out" -Raw
             $stderr = Get-Content -LiteralPath "$game/run.err" -Raw
             Write-Output "HSoB $backend ${scale}x exit=$($run.ExitCode) $stderr$stdout"
             if ($run.ExitCode -or !$stdout -or $stdout -notmatch "warp backend=$backend " -or
-                $stdout -notmatch 'is_warp=1 debug_active=1 debug_error_count=0 pending_retirements=0 device_removed=0 recoveries=0 ' -or
+                $stdout -notmatch "$device debug_error_count=0 pending_retirements=0 device_removed=0 recoveries=0 " -or
                 $stdout -notmatch 'snapshots=[1-9]\d*\b' -or
                 $stdout -notmatch 'state=running replay=0 stage=1 stage_frames=180 ' -or
                 (Get-Item -LiteralPath "$game/stage1.bmp").Length -ne (54 + 921600 * $scale * $scale)) {
@@ -192,6 +193,14 @@ function Test-HSoB([string]$backend) {
     }
     & "$build/bin/dnh_graphics_test.exe" --compare-scene "$work/hsob-$backend-1/stage1.bmp" "$work/hsob-$backend-2/stage1.bmp" stage
     if ($LASTEXITCODE) { throw "$backend stage failed in $work" }
+    if ($backend -eq 'vulkan') {
+        foreach ($scale in 1,2) {
+            foreach ($name in @('stage1.bmp') + @($scenes.Keys | ForEach-Object { "stage1.bmp.f$_.bmp" })) {
+                & "$build/bin/dnh_graphics_test.exe" --compare-pixels "$work/hsob-d3d12-$scale/$name" "$work/hsob-vulkan-$scale/$name"
+                if ($LASTEXITCODE) { throw "Vulkan difference at $name in $work" }
+            }
+        }
+    }
     if ($backend -eq 'd3d11') {
         $names = @('stage1.bmp') + @($scenes.Keys | ForEach-Object { "stage1.bmp.f$_.bmp" })
         foreach ($scale in 1,2) {
@@ -209,6 +218,8 @@ $saved = $env:DNH_BACKEND
 try {
     $env:DNH_BACKEND = $null
     Test-BackendSettings
+    $hasVulkan = (ConvertFrom-StringData (Invoke-Config '--list-backends')).vulkan -eq '1'
+    if ($hasVulkan) { Test-WooBackend vk '--backend=vulkan' vulkan }
     $env:DNH_BACKEND = 'd3d11'
     Test-WooBackend environment '' d3d11
     Test-WooBackend cli '--backend=d3d12' d3d12
@@ -219,6 +230,7 @@ try {
         $env:DNH_BACKEND = $null
         Test-HSoB d3d12
         Test-HSoB d3d11
+        if ($hasVulkan) { Test-HSoB vulkan }
     }
 } finally {
     $env:DNH_BACKEND = $saved

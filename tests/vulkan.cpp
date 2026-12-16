@@ -12,6 +12,8 @@
 #include "../source/GcLib/directx/HLSL.hpp"
 #include "dxbc.hpp"
 import dnh.engine.platform;
+import dnh.engine.graphics;
+import dnh.engine.core.types;
 
 namespace {
 constexpr auto unavailable = 77;
@@ -340,6 +342,38 @@ auto main(int argc, char** argv) -> int {
   if ((SDL_GetWindowFlags(handle) & required) != required) return 1;
   auto const result = check_surface(handle, modules);
   if (result == unavailable) std::puts("No Vulkan device with graphics and presentation support");
+  if (result == 0) {
+    using namespace engine::graphics;
+    static_assert(VulkanBackend::sdl_window_flags == SDL_WINDOW_VULKAN);
+    for (bool tearing: {true, false}) {
+      Renderer<VulkanBackend> renderer;
+      if (!renderer.initialize(
+            {.native_window      = window.native_handle(),
+             .width              = 320,
+             .height             = 240,
+             .enable_debug_layer = true,
+             .allow_tearing      = tearing}
+          ))
+        return 1;
+      RenderFrame frame;
+      frame.passes.emplace_back().clear.color = {0.25f, 0.5f, 1, 1};
+      for (unsigned i = 0; i < 6; ++i) {
+        if (i == 3 && (!SDL_SetWindowSize(handle, 400, 300) || !renderer.resize(400, 300))) return 1;
+        if (!renderer.submit(frame) || !renderer.present()) return 1;
+      }
+      if (!renderer.wait_for_frame()) return 1;
+      auto const info = renderer.telemetry();
+      if (info.frames_presented != 6 || info.present_p99_ns <= 0 || info.device_removed || info.debug_error_count)
+        return 1;
+      std::printf(
+        "Vulkan HWND %s tearing=%d frames=6 p99=%lld ns\n",
+        info.adapter_name.c_str(),
+        tearing,
+        static_cast<long long>(info.present_p99_ns)
+      );
+      if (!SDL_SetWindowSize(handle, 320, 240)) return 1;
+    }
+  }
   if (result == 1) std::fputs("Vulkan surface check failed\n", stderr);
   return result;
 }

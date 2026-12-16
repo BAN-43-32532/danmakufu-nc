@@ -25,7 +25,7 @@ struct GpuEffect {
   gfx::ShaderHandle       handle{};
 };
 
-using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend>;
+using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
 
 struct BackendRequest {
   std::string name{"auto"};
@@ -34,10 +34,11 @@ struct BackendRequest {
 
 struct GraphicsSession {
  private:
-  enum class backend_kind : std::uint8_t { d3d12, d3d11 };
+  enum class backend_kind : std::uint8_t { d3d12, d3d11, vulkan };
   backend_kind                                      kind_{};
   std::unique_ptr<gfx::Renderer<gfx::D3d12Backend>> renderer12_;
   std::unique_ptr<gfx::Renderer<gfx::D3d11Backend>> renderer11_;
+  std::unique_ptr<gfx::Renderer<gfx::VulkanBackend>> vulkan_;
   std::vector<gfx::RenderFrame>                     batches_;
   std::vector<gfx::RenderPass>                      initial_clears_;
 
@@ -62,6 +63,7 @@ struct GraphicsSession {
     switch (kind_) {
     case backend_kind::d3d12: return fn(*renderer12_);
     case backend_kind::d3d11: return fn(*renderer11_);
+    case backend_kind::vulkan: return fn(*vulkan_);
     }
     std::unreachable();
   }
@@ -71,7 +73,7 @@ struct GraphicsSession {
 
   BackendRequest request;
 
-  auto active() const -> bool { return renderer12_ || renderer11_; }
+  auto active() const -> bool { return renderer12_ || renderer11_ || vulkan_; }
 
   auto drain_retired_step() -> bool {
     return active() && with_renderer([](auto& r) { return r.drain_retired_step(); });

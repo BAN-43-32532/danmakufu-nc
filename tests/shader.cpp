@@ -63,7 +63,10 @@ auto warp(fx::Program const& skin, PixelComparison& diff) -> void {
   require(program.has_value());
   std::cout << "backend=" << backend_type::backend_name << "\n";
   Renderer<backend_type> r;
-  require(r.initialize({.prefer_warp = true, .enable_debug_layer = true}).has_value() && r.telemetry().is_warp);
+  require(
+    r.initialize({.prefer_warp = true, .enable_debug_layer = true}).has_value()
+    && (r.telemetry().is_warp || std::same_as<backend_type, VulkanBackend>)
+  );
   auto handle  = r.create_shader(*program);
   auto rt      = r.create_render_target(8, 8);
   auto texture = [&](std::array<std::uint8_t, 4> rgba) {
@@ -109,6 +112,7 @@ auto warp(fx::Program const& skin, PixelComparison& diff) -> void {
     std::vector<std::uint8_t> pixels;
     unsigned                  w{}, h{};
     require(r.submit({{pass}}) && r.readback_rgba(*rt, w, h, pixels) && w == 8 && h == 8 && pixels.size() == 256);
+
     diff.record(pixels);
     for (std::size_t i = 0; i < pixels.size(); ++i) require(pixels[i] == expected[i % 4]);
   };
@@ -117,6 +121,7 @@ auto warp(fx::Program const& skin, PixelComparison& diff) -> void {
   draw.shader.textures[7] = *view;
   require(!r.submit({{pass}}));
   draw.shader = binding;
+  diff.label  = "FX resources";
   verify({48, 80, 0, 128});
   auto& sprites = pass.sprites.emplace_back();
   sprites.instances.push_back({.w = 8, .h = 8});
@@ -167,6 +172,7 @@ technique main {pass p {PixelShader=compile ps_3_0 check_pixel();}}
   std::vector<std::uint8_t> pixels;
   unsigned                  width{}, height{};
   require(r.submit({{scaled}}) && r.readback_rgba(*rt, width, height, pixels) && width == 8 && height == 8);
+  diff.label = "VPOS + depth clamp + alpha test";
   diff.record(pixels);
   for (unsigned y = 0; y < 8; ++y)
     for (unsigned x = 0; x < 8; ++x) {
@@ -176,6 +182,7 @@ technique main {pass p {PixelShader=compile ps_3_0 check_pixel();}}
         require(pixels[i] == 255 && pixels[i + 1] == y / 2 * 85 && pixels[i + 2] == 0 && pixels[i + 3] == x / 2 * 85);
     }
   require(r.destroy_shader(*test).has_value());
+  diff.label = "typed FX";
   auto typed = fx::compile(R"fx(
 int toggle;
 bool live;
@@ -208,6 +215,7 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   verify({0, 0, 255, 255});
   require(r.destroy_shader(*typed_handle).has_value());
   std::cout << "WARP typed FX int/bool/uint/int2[] pixels=2x64 exact, RTV feedback rejected\n";
+  diff.label   = "skin";
   auto skinned = r.create_shader(skin);
   require(skinned.has_value());
   auto const& vs     = skin.techniques.at(0).passes.at(0);
@@ -285,6 +293,10 @@ auto translation() -> void {
     auto const entry  = std::string_view(name);
     auto const vertex = entry.starts_with("vs");
     require((module.stage == fx::ShaderStage::vertex) == vertex);
+    bool point_size{};
+    for (std::size_t i = 5; i < module.words.size(); i += module.words[i] >> 16)
+      if ((module.words[i] & 65535u) == 71 && module.words[i + 2] == 11 && module.words[i + 3] == 1) point_size = true;
+    require(point_size == vertex);
     if (vertex)
       require(std::ranges::any_of(module.interfaces, [](auto const& field) {
         return !field.input && field.builtin == 0;
@@ -352,6 +364,31 @@ auto translation() -> void {
     std::memcpy(&x, broken.data() + pos * 4, 4);
     return x;
   };
+  // Keep the negated source token, substituting IMAD for MAD. HLSL optimizers
+  // can otherwise fold integer negation into another instruction.
+  broken = fixtures::compile("ps_mad", "float4 a,b,c; float4 ps_mad():SV_Target{return mad(-a,b,c);}");
+  bool replaced{};
+  for (std::size_t n = 0; n < word(7); ++n) {
+    auto const start = word(8 + n) / 4;
+    if (word(start) != 0x58454853) continue;
+    for (auto i = start + 4; i < start + 2 + word(start + 3); i += (word(i) >> 24) & 127u) {
+      require(((word(i) >> 24) & 127u) != 0);
+      if ((word(i) & 2047u) != 50u) continue;
+      auto const imad = (word(i) & ~2047u) | 35u;
+      std::memcpy(broken.data() + i * 4, &imad, 4);
+      replaced = true;
+    }
+  }
+  require(replaced);
+  auto const signed_mad = fixtures::translate(broken);
+  bool       negated{};
+  for (std::size_t i = 5; i < signed_mad.words.size(); i += signed_mad.words[i] >> 16) {
+    auto const opcode = signed_mad.words[i] & 65535u;
+    require(opcode != 127);    // OpFNegate
+    negated |= opcode == 126;  // OpSNegate
+  }
+  require(negated);
+  broken = pass.pixel;
   for (std::size_t n = 0; n < word(7); ++n) {
     auto const start = word(8 + n) / 4;
     if (word(start) != 0x58454853) continue;
@@ -461,5 +498,10 @@ auto main(int argc, char** argv) -> int {
   diff.comparing = true;
   warp<engine::graphics::D3d11Backend>(*skin, diff);
   require(diff.exact());
+  if (engine::graphics::VulkanBackend::probe({})) {
+    diff.start_vulkan();
+    warp<engine::graphics::VulkanBackend>(*skin, diff);
+    require(diff.index == diff.frames.size() && diff.maximum <= 1);
+  }
   return 0;
 }

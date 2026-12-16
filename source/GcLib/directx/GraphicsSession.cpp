@@ -57,6 +57,7 @@ auto GraphicsSession::start() -> void {
   current = {};
   renderer12_.reset();
   renderer11_.reset();
+  vulkan_.reset();
   auto attempt = [&]<class backend_type>(std::type_identity<backend_type>) -> engine::status {
     auto candidate = std::make_unique<gfx::Renderer<backend_type>>();
     auto ok        = candidate->initialize(device);
@@ -69,9 +70,12 @@ auto GraphicsSession::start() -> void {
     if constexpr (std::same_as<backend_type, gfx::D3d12Backend>) {
       kind_       = backend_kind::d3d12;
       renderer12_ = std::move(candidate);
-    } else {
+    } else if constexpr (std::same_as<backend_type, gfx::D3d11Backend>) {
       kind_       = backend_kind::d3d11;
       renderer11_ = std::move(candidate);
+    } else {
+      kind_   = backend_kind::vulkan;
+      vulkan_ = std::move(candidate);
     }
     return {};
   };
@@ -341,7 +345,7 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
     "device_removed=%d "
     "recoveries=%llu frames=%llu size=%ux%u nonblack=%u colored=%u mean_luma=%.2f draws=%llu meshes=%llu fx=%llu "
     "glyphs=%llu fonts=%llu targets=%llu passes=%llu snapshots=%llu\n",
-    kind_ == backend_kind::d3d12 ? "d3d12" : "d3d11",
+    kind_ == backend_kind::vulkan ? "vulkan" : kind_ == backend_kind::d3d12 ? "d3d12" : "d3d11",
     t.adapter_name.c_str(),
     t.is_warp,
     t.debug_layer_active,
@@ -368,7 +372,7 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
   return frames
       && nonblack
       && colored
-      && t.is_warp
+      && (t.is_warp || kind_ == backend_kind::vulkan)
       && !t.debug_error_count
       && !t.pending_retirements
       && !t.device_removed

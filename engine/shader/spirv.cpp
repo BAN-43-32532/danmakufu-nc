@@ -447,7 +447,10 @@ struct Translator: Builder {
     }
   }
 
+  Word point_size{}, one{};
+
   auto return_outputs() -> void {
+    if (point_size) put(body, store, {point_size, one});
     for (std::size_t n = 0; n < interfaces.size(); ++n) {
       auto const& field = result.interfaces[n];
       if (field.input) continue;
@@ -879,7 +882,7 @@ struct Translator: Builder {
     case imad_op:
     case umad_op: {
       auto const fp   = op == mad_op;
-      auto const type = fp ? floats : raw;
+      auto const type = fp ? floats : op == imad_op ? ints : raw;
       auto const a = source(type), b = source(type), c = source(type);
       write(dest, type, emit(type, fp ? fadd : iadd, {emit(type, fp ? fmul : imul, {a, b}), c}));
       return;
@@ -1073,6 +1076,12 @@ struct Translator: Builder {
     result.stage = code[0] >> 16u ? ShaderStage::vertex : ShaderStage::pixel;
     read_signature(incoming, true);
     read_signature(outgoing, false);
+    if (result.stage == ShaderStage::vertex) {
+      point_size = global(output, f);
+      put(annotations, decorate, {point_size, 11, 1});
+      one = id();
+      put(types, constant, {f, one, 0x3f800000});
+    }
     if (!error.message.empty()) return;
     for (std::size_t pos = 2; pos < code.size();) {
       offset          = static_cast<std::size_t>(code.data() - data.data()) + pos;
@@ -1106,6 +1115,7 @@ struct Translator: Builder {
       return;
     }
     put(body, function_end, {});
+    if (point_size) interfaces.push_back(point_size);
     finish(result, interfaces, query);
   }
 };
