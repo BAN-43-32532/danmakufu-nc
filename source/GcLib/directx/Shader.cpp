@@ -125,7 +125,7 @@ bool ShaderManager::_CreateFromFile(std::wstring path) {
 
   gstd::ref_count_ptr<ShaderData> data(new ShaderData());
 
-  auto program = engine::shader::compile(*source);
+  auto program = DirectGraphics::GetBase()->session.shader_cache.compile(*source);
   if (program) data->effect_->program = std::move(*program);
   bool res = bool(program);
   if (!res) {
@@ -155,7 +155,7 @@ bool ShaderManager::_CreateFromText(std::string& source) {
   DirectGraphics* graphics = DirectGraphics::GetBase();
 
   gstd::ref_count_ptr<ShaderData> data(new ShaderData());
-  auto                            program = engine::shader::compile(source);
+  auto                            program = graphics->session.shader_cache.compile(source);
   if (program) data->effect_->program = std::move(*program);
 
   std::string tStr = StringUtility::Slice(source, 128);

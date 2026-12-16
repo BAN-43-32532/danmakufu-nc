@@ -404,9 +404,10 @@ auto snapshot_feedback(RenderFrame& frame, auto&& texture_for, auto&& scratch_fo
 }
 
 struct DeviceConfig {
-  void*         native_window{};
-  std::uint32_t width{}, height{};
-  bool          prefer_warp{}, enable_debug_layer{}, enable_gbv{}, allow_tearing{true};
+  void*                native_window{};
+  std::uint32_t        width{}, height{};
+  bool                 prefer_warp{}, enable_debug_layer{}, enable_gbv{}, allow_tearing{true};
+  shader::Cache const* shader_cache{};
 };
 
 struct FrameTelemetry {

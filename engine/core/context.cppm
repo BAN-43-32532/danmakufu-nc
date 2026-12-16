@@ -1,11 +1,13 @@
 export module dnh.engine.core;
 export import dnh.engine.audio;
 export import dnh.engine.jobs;
+export import dnh.engine.vfs;
 export import dnh.engine.log;
 
 export namespace engine {
 struct EngineContext {
   log::FileLog       log;
+  vfs::FileSystem    files;
   jobs::JobSystem    jobs;
   audio::AudioSystem audio;
 

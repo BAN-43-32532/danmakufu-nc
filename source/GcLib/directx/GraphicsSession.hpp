@@ -84,6 +84,7 @@ struct GraphicsSession {
   }
 
   auto                                                   prepare_frame() -> void;
+  engine::shader::Cache shader_cache;
   gfx::DeviceConfig                                      device{};
   gfx::PresentConfig                                     present{};
   gfx::RenderTargetHandle                                canvas{}, output{}, current{};

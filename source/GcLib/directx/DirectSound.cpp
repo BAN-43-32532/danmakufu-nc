@@ -110,26 +110,13 @@ ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool
 				if (system.sample_rate(player->voice_->handle)) return player;
 	}
 	path = PathProperty::GetUnique(path);
-	auto reader = FileManager::GetBase()->GetFileReader(path);
-	if (reader == NULL || !reader->Open() || reader->GetFileSize() <= 64) {
+	auto source = EngineServices::OpenSource(*FileManager::GetBase(), path);
+	if (!source || source->size() <= 64) {
 		Logger::WriteTop(ErrorUtility::GetFileNotFoundErrorMessage(path));
 		return NULL;
 	}
-	auto const fileBytes = static_cast<uint64_t>(reader->GetFileSize());
-	engine::ByteSource source;
-	auto* managed = static_cast<ManagedFileReader*>(reader.GetPointer());
-	if (managed->IsCompressed()) {
-		std::vector<std::byte> bytes(fileBytes);
-		if (reader->Read(bytes.data(), static_cast<DWORD>(bytes.size())) != bytes.size()) return NULL;
-		source = engine::ByteSource::owned(std::move(bytes));
-	} else {
-		auto const offset = managed->BackingOffset();
-		if (offset < 0) return NULL;
-		auto const backing = managed->BackingPath();
-		reader->Close();
-		source = engine::ByteSource::file(backing.c_str(), {static_cast<uint64_t>(offset), fileBytes});
-	}
-	auto handle = system.create_voice(std::move(source));
+	auto const fileBytes = source->size();
+	auto handle = system.create_voice(std::move(*source));
 	if (!handle) {
 		Logger::WriteTop(L"Audio decode failed: " + path);
 		return NULL;

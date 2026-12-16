@@ -937,7 +937,8 @@ auto png(
   byte_buffer const& rows,
   byte_buffer const& palette = {},
   byte_buffer const& alpha   = {},
-  bool               padded  = false
+  bool               padded  = false,
+  bool               split   = true
 ) -> byte_buffer {
   byte_buffer data{137, 80, 78, 71, 13, 10, 26, 10};
   chunk(data, "IHDR", header);
@@ -958,8 +959,10 @@ auto png(
   encoded.insert(encoded.end(), rows.begin(), rows.end());
   append(encoded, adler32(1, rows.data(), n));
   if (padded) encoded.insert(encoded.end(), {0, 0, 0});
-  chunk(data, "IDAT", {encoded.begin(), encoded.begin() + 2});
-  chunk(data, "IDAT", {encoded.begin() + 2, encoded.end()});
+  if (split) {
+    chunk(data, "IDAT", {encoded.begin(), encoded.begin() + 2});
+    chunk(data, "IDAT", {encoded.begin() + 2, encoded.end()});
+  } else chunk(data, "IDAT", encoded);
   chunk(data, "IEND", {});
   return data;
 }
@@ -993,6 +996,16 @@ auto images() -> void {
   auto damaged    = data;
   damaged.insert(damaged.begin() + 33, profile.begin(), profile.end());
   expect(damaged, image_format::png, expected);
+  auto single = decode(bytes(png(header, raw, {}, {}, false, false)));
+  check(single && single->rgba == decode(bytes(data))->rgba);
+  expect(
+    png({0, 0, 0, 4, 0, 0, 0, 1, 2, 0, 0, 0, 0}, {0, 27}),
+    image_format::png,
+    {0, 0, 0, 255, 85, 85, 85, 255, 170, 170, 170, 255, 255, 255, 255, 255}
+  );
+  expect(
+    png({0, 0, 0, 2, 0, 0, 0, 1, 4, 0, 0, 0, 0}, {0, 0x1f}), image_format::png, {17, 17, 17, 255, 255, 255, 255, 255}
+  );
   auto padded = png(header, raw, {}, {}, true);
   padded.push_back(0);
   check(decode(bytes(padded))->rgba == expected);

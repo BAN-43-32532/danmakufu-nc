@@ -30,6 +30,13 @@ bool EApplication::_Initialize()
   EDirectGraphics*  graphics                  = EDirectGraphics::CreateInstance();
   graphics->session.request                   = backend_request;
   graphics->session.dpi                       = initial_dpi;
+  auto& cache = graphics->session.shader_cache;
+  if (auto const* directory = _wgetenv(L"DNH_SHADER_CACHE")) {
+    if (std::wstring_view(directory) != L"off") cache.directory = directory;
+  } else if (!headless) {
+    cache.directory = PathProperty::GetModuleDirectory() + L"dnh_shader_cache";
+  }
+  graphics->session.device.shader_cache = &cache;
   graphics->session.device.prefer_warp        = warp;
   graphics->session.device.enable_debug_layer = warp;
   graphics->session.present                   = present;

@@ -19,7 +19,7 @@ struct Session {
 		: core(headless ? engine::audio::audio_output_mode::silent_virtual_clock
 		                : engine::audio::audio_output_mode::auto_xaudio2) {}
 	engine::EngineContext core;
-	gstd::EngineServices services{core.log, core.jobs, core.audio};
+	gstd::EngineServices services{core.log, core.jobs, core.audio, core.files};
 	engine::platform::Window window;
 	engine::platform::WindowMetrics metrics;
 	EApplication* app{};

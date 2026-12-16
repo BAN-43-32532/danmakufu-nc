@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -317,8 +318,50 @@ auto translation() -> void {
   auto const custom = fx::compile(fixtures::effect);
   if (!custom) std::cerr << custom.error();
   require(custom.has_value());
-  auto const& pass   = custom->techniques.front().passes.front();
-  auto const  shader = fixtures::translate(pass.pixel);
+  auto const& pass = custom->techniques.front().passes.front();
+  {
+    namespace fs   = std::filesystem;
+    auto const dir = fs::current_path()
+                   / ("shader-check-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    require(fs::create_directory(dir));
+    fx::Cache  cache{dir.wstring()};
+    auto const reference = fixtures::translate(pass.pixel);
+    auto       compare   = [&](bool expected) {
+      bool       hit     = false;
+      auto const program = cache.compile(fixtures::effect, &hit);
+      require(hit == expected && program && *program == *custom);
+      auto const module = cache.translate_dxbc(pass.pixel, &hit);
+      require(hit == expected && module && *module == reference);
+    };
+    compare(false);
+    compare(true);
+    for (auto offset: {0, 8, 24, 48, -1}) {
+      int n = 0;
+      for (auto const& file: fs::directory_iterator(dir)) {
+        require(file.path().extension() == ".bin");
+        ++n;
+        if (offset < 0) fs::resize_file(file.path(), 7);
+        else {
+          std::fstream data(file.path(), std::ios::binary | std::ios::in | std::ios::out);
+          data.seekg(offset);
+          auto const byte = data.get();
+          require(byte >= 0);
+          data.seekp(offset);
+          data.put(static_cast<char>(byte ^ 1));
+          require(bool(data));
+        }
+      }
+      require(n == 2);
+      compare(false);
+      compare(true);
+    }
+    bool hit = true;
+    require(cache.compile(std::string(fixtures::effect) + "\n", &hit).has_value() && !hit);
+    cache.directory = (fs::directory_iterator(dir)->path() / "no-directory").wstring();
+    compare(false);
+    fs::remove_all(dir);
+  }
+  auto const shader = fixtures::translate(pass.pixel);
   binding(shader, uniform_buffer, 0, 0, 192);
   binding(shader, uniform_buffer, 1, 1, 80);
   binding(shader, sampled_image, 0, 2);

@@ -229,6 +229,7 @@ std::vector<ref_count_ptr<ScriptInformation>> ScriptInformation::CreateScriptInf
 				continue;
 
 			ref_count_ptr<gstd::ByteBuffer> buffer = ArchiveFile::CreateEntryBuffer(entry);
+			if (buffer == NULL) continue;
 			std::string source = "";
 			int size = buffer->GetSize();
 			source.resize(size);

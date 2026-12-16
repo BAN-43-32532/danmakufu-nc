@@ -31,6 +31,7 @@ struct ShaderError {
 struct ResourceBinding {
   DescriptorKind kind{};
   std::uint32_t  slot{}, set{}, binding{}, bytes{};
+  auto           operator==(ResourceBinding const&) const -> bool = default;
 };
 
 struct ShaderInterface {
@@ -38,6 +39,7 @@ struct ShaderInterface {
   std::uint32_t index{}, reg{}, mask{}, location{}, builtin{UINT32_MAX};
   scalar_type   type{};
   bool          input{};
+  auto          operator==(ShaderInterface const&) const -> bool = default;
 };
 
 struct SpirvModule {
@@ -45,6 +47,7 @@ struct SpirvModule {
   std::vector<std::uint32_t>   words, opcodes;
   std::vector<ResourceBinding> bindings;
   std::vector<ShaderInterface> interfaces;
+  auto                         operator==(SpirvModule const&) const -> bool = default;
 };
 
 [[nodiscard]] auto translate_dxbc(std::span<std::byte const> bytes) -> std::expected<SpirvModule, ShaderError>;
@@ -77,17 +80,21 @@ struct Constant {
     }
     std::memcpy(bytes.data() + offset + relative, &word, sizeof(word));
   }
+
+  auto operator==(Constant const&) const -> bool = default;
 };
 
 struct Texture {
   std::string   name;
   std::uint32_t slot{};
+  auto          operator==(Texture const&) const -> bool = default;
 };
 enum class address_mode : std::uint8_t { wrap, mirror, clamp };
 
 struct Sampler {
   address_mode u{address_mode::wrap}, v{address_mode::wrap};
   bool         min_linear{true}, mag_linear{true}, mip_linear{}, mip_enabled{};
+  auto         operator==(Sampler const&) const -> bool = default;
 };
 
 struct Pass {
@@ -96,16 +103,19 @@ struct Pass {
   std::uint32_t         cbuffer_size{};
   std::vector<Constant> constants;
   std::vector<Texture>  textures;
+  auto                  operator==(Pass const&) const -> bool = default;
 };
 
 struct Technique {
   std::string       name;
   std::vector<Pass> passes;
+  auto              operator==(Technique const&) const -> bool = default;
 };
 
 struct Program {
   std::array<Sampler, 8> samplers{};
   std::vector<Technique> techniques;
+  auto                   operator==(Program const&) const -> bool = default;
 };
 
 struct Diagnostics {
@@ -113,4 +123,12 @@ struct Diagnostics {
 };
 
 auto compile(std::string_view source, Diagnostics* diagnostics = nullptr) -> std::expected<Program, std::string>;
+
+// An empty directory disables disk access. No process-wide cache state.
+struct Cache {
+  std::wstring       directory;
+  [[nodiscard]] auto compile(std::string_view source, bool* hit = nullptr) const -> std::expected<Program, std::string>;
+  [[nodiscard]] auto translate_dxbc(std::span<std::byte const> bytes, bool* hit = nullptr) const
+    -> std::expected<SpirvModule, ShaderError>;
+};
 }  // namespace engine::shader

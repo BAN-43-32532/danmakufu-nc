@@ -532,56 +532,21 @@ ArchiveFile::~ArchiveFile()
 }
 bool ArchiveFile::Open()
 {
-	if (!file_->Open())
-		return false;
-	if (mapEntry_.size() != 0)
-		return true;
-
-	bool res = true;
-	try {
-		std::string header;
-		header.resize(HEADER_ARCHIVEFILE.size());
-		file_->Read(&header[0], header.size());
-		if (header != HEADER_ARCHIVEFILE)
-			throw gstd::wexception();
-
-		int countEntry = file_->ReadInteger();
-		bool bCompress = file_->ReadBoolean();
-		int sizeArchiveHeader = file_->ReadInteger();
-
-		ref_count_ptr<Reader> reader = NULL;
-		ByteBuffer* bufIn = new ByteBuffer;
-		if (!bCompress)
-			reader = file_;
-		else {
-			bufIn->SetSize(sizeArchiveHeader);
-			file_->Read(bufIn->GetPointer(), sizeArchiveHeader);
-			bufIn->Decompress();
-			reader = bufIn;
-		}
-
-		for (int iEntry = 0; iEntry < countEntry; iEntry++) {
-			ref_count_ptr<ArchiveFileEntry> entry = new ArchiveFileEntry();
-			int sizeEntry = reader->ReadInteger();
-			ByteBuffer buf;
-			// buf.Clear();
-			buf.SetSize(sizeEntry);
-			reader->Read(buf.GetPointer(), sizeEntry);
-			entry->_ReadEntryRecord(buf);
-			entry->_SetArchivePath(file_->GetPath());
-
-			// std::string key = entry->GetDirectory() + entry->GetName();
-			// mapEntry_[key] = entry;
-			std::wstring key = entry->GetName();
-			mapEntry_.insert(std::pair<std::wstring, ref_count_ptr<ArchiveFileEntry>>(key, entry));
-		}
-		reader = NULL;
-		res = true;
-	} catch (...) {
-		res = false;
-	}
-	file_->Close();
-	return res;
+ if (!mapEntry_.empty()) return true;
+ auto entries = engine::vfs::index_archive(file_->GetPath());
+ if (!entries) return false;
+ for (auto& source : *entries) {
+  ref_count_ptr<ArchiveFileEntry> entry = new ArchiveFileEntry();
+  entry->_SetArchivePath(source.path);
+  entry->SetDirectory(source.directory);
+  entry->SetName(source.name);
+  entry->SetCompressType(source.compressed ? ArchiveFileEntry::CT_COMPRESS : ArchiveFileEntry::CT_NON);
+  entry->_SetDataSize(static_cast<int>(source.size));
+  entry->_SetCompressedDataSize(static_cast<int>(source.packed));
+  entry->_SetOffset(static_cast<int>(source.offset));
+  mapEntry_.emplace(source.name, entry);
+ }
+ return true;
 }
 void ArchiveFile::Close()
 {
@@ -621,55 +586,23 @@ bool ArchiveFile::IsExists(std::wstring name)
 }
 ref_count_ptr<ByteBuffer> ArchiveFile::CreateEntryBuffer(ref_count_ptr<ArchiveFileEntry> entry)
 {
-	ref_count_ptr<ByteBuffer> res;
-	File file(entry->GetArchivePath());
-	if (file.Open()) {
-		if (entry->GetCompressType() == ArchiveFileEntry::CT_NON) {
-			file.Seek(entry->GetOffset());
-			res = new ByteBuffer();
-			int size = entry->GetDataSize();
-			res->SetSize(size);
-			file.Read(res->GetPointer(), size);
-		} else if (entry->GetCompressType() == ArchiveFileEntry::CT_COMPRESS) {
-			file.Seek(entry->GetOffset());
-
-			ByteBuffer bufComp;
-			bufComp.SetSize(entry->GetCompressedDataSize());
-			file.Read(bufComp.GetPointer(), bufComp.GetSize());
-			bufComp.Decompress(entry->GetDataSize());
-			res = new ByteBuffer(bufComp);
-		}
-	}
-	return res;
+ engine::vfs::Entry source{entry->GetArchivePath(), {}, {}, static_cast<uint64_t>(entry->GetOffset()),
+  static_cast<uint64_t>(entry->GetDataSize()), static_cast<uint64_t>(entry->GetCompressedDataSize()),
+  entry->GetCompressType() == ArchiveFileEntry::CT_COMPRESS};
+ ref_count_ptr<ByteBuffer> buffer = new ByteBuffer();
+ buffer->SetSize(entry->GetDataSize());
+ if (!source.read({reinterpret_cast<std::byte*>(buffer->GetPointer()), source.size})) return NULL;
+ return buffer;
 }
-/*
-ref_count_ptr<ByteBuffer> ArchiveFile::GetBuffer(std::string name)
-{
-	if (!IsExists(name))
-		return NULL;
-
-	if (!file_->Open())
-		return NULL;
-
-	ref_count_ptr<ByteBuffer> res = new ByteBuffer();
-	ref_count_ptr<ArchiveFileEntry> entry = mapEntry_[name];
-	int offset = entry->GetOffset();
-	int size = entry->GetDataSize();
-
-	res->SetSize(size);
-	file_->Seek(offset);
-	file_->Read(res->GetPointer(), size);
-
-	file_->Close();
-	return res;
-}
-*/
 
 /**********************************************************
 //FileManager
 **********************************************************/
 FileManager* FileManager::thisBase_ = NULL;
 struct FileManager::Loading {
+ engine::vfs::FileSystem standalone;
+ engine::vfs::FileSystem* files{&standalone};
+ std::wstring module = PathProperty::GetUnique(PathProperty::GetModuleDirectory());
 	// A queued event keeps just its registration alive. Reusing a listener address
 	// after removal cannot redirect old events to the new object.
 	struct Registration {
@@ -693,6 +626,7 @@ FileManager::~FileManager()
 void FileManager::BindJobs(EngineServices& services)
 {
 	loading_->jobs = &services.jobs;
+	loading_->files = &services.files;
 }
 
 bool FileManager::Initialize()
@@ -718,103 +652,45 @@ void FileManager::EndLoadThread()
 
 bool FileManager::AddArchiveFile(std::wstring path)
 {
-	if (mapArchiveFile_.find(path) != mapArchiveFile_.end())
-		return true;
-
-	ref_count_ptr<ArchiveFile> file = new ArchiveFile(path);
-	if (!file->Open())
-		return false;
-
-	std::set<std::wstring> listKeyIn = file->GetKeyList();
-	std::set<std::wstring> listKeyCurrent;
-	std::map<std::wstring, ref_count_ptr<ArchiveFile>>::iterator itrFile;
-	for (itrFile = mapArchiveFile_.begin(); itrFile != mapArchiveFile_.end(); itrFile++) {
-		ref_count_ptr<ArchiveFile> tFile = itrFile->second;
-		std::set<std::wstring> tList = tFile->GetKeyList();
-		std::set<std::wstring>::iterator itrList = tList.begin();
-		for (; itrList != tList.end(); itrList++) {
-			listKeyCurrent.insert(*itrList);
-		}
-	}
-
-	std::set<std::wstring>::iterator itrKey = listKeyIn.begin();
-	for (; itrKey != listKeyIn.end(); itrKey++) {
-		std::wstring key = *itrKey;
-		if (listKeyCurrent.find(key) == listKeyCurrent.end())
-			continue;
-
-		std::wstring log = StringUtility::Format(L"archive file entry already exists[%s]", key.c_str());
-		Logger::WriteTop(log);
-		throw wexception(log.c_str());
-	}
-
-	mapArchiveFile_[path] = file;
-	return true;
+ std::wstring conflict;
+ if (loading_->files->mount(path, &conflict)) return true;
+ if (conflict.empty()) return false;
+ auto log = StringUtility::Format(L"archive file entry already exists[%s]", conflict.c_str());
+ Logger::WriteTop(log);
+ throw wexception(log.c_str());
 }
 bool FileManager::RemoveArchiveFile(std::wstring path)
 {
-	mapArchiveFile_.erase(path);
-	return true;
+ loading_->files->unmount(path);
+ return true;
+}
+void FileManager::ClearArchives()
+{
+ loading_->files->clear();
+}
+engine::result<engine::ByteSource> EngineServices::OpenSource(FileManager& manager, std::wstring const& path)
+{
+ auto& loading = *manager.loading_;
+ return loading.files->open(PathProperty::GetUnique(path), loading.module);
 }
 ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path)
 {
-	std::wstring orgPath = path;
-	path = PathProperty::GetUnique(path);
-
-	ref_count_ptr<FileReader> res = NULL;
-	ref_count_ptr<File> fileRaw = new File(path);
-	if (fileRaw->IsExists()) {
-		res = new ManagedFileReader(fileRaw, NULL);
-	} else {
-		std::vector<ref_count_ptr<ArchiveFileEntry>> listEntry;
-
-		std::map<ArchiveFileEntry*, std::wstring> mapArchivePath;
-		std::wstring key = PathProperty::GetFileName(path);
-		std::map<std::wstring, ref_count_ptr<ArchiveFile>>::iterator itr;
-		for (itr = mapArchiveFile_.begin(); itr != mapArchiveFile_.end(); itr++) {
-			std::wstring pathArchive = itr->first;
-			ref_count_ptr<ArchiveFile> fileArchive = itr->second;
-			if (!fileArchive->IsExists(key))
-				continue;
-
-			ref_count_ptr<File> file = new File(pathArchive);
-			std::vector<ref_count_ptr<ArchiveFileEntry>> list = fileArchive->GetEntryList(key);
-			listEntry.insert(listEntry.end(), list.begin(), list.end());
-			for (int iEntry = 0; iEntry < list.size(); iEntry++) {
-				ref_count_ptr<ArchiveFileEntry> entry = list[iEntry];
-				auto* addr = entry.GetPointer();
-				mapArchivePath[addr] = pathArchive;
-			}
-		}
-
-		if (listEntry.size() == 1) {
-			ref_count_ptr<ArchiveFileEntry> entry = listEntry[0];
-			auto* addr = entry.GetPointer();
-			std::wstring pathArchive = mapArchivePath[addr];
-			ref_count_ptr<File> file = new File(pathArchive);
-			res = new ManagedFileReader(file, entry);
-		} else {
-			std::wstring module = PathProperty::GetModuleDirectory();
-			module = PathProperty::GetUnique(module);
-
-			std::wstring target = StringUtility::ReplaceAll(path, module, std::wstring{});
-			for (int iEntry = 0; iEntry < listEntry.size(); iEntry++) {
-				ref_count_ptr<ArchiveFileEntry> entry = listEntry[iEntry];
-				std::wstring dir = entry->GetDirectory();
-				if (target.find(dir) == std::wstring::npos)
-					continue;
-
-				auto* addr = entry.GetPointer();
-				std::wstring pathArchive = mapArchivePath[addr];
-				ref_count_ptr<File> file = new File(pathArchive);
-				res = new ManagedFileReader(file, entry);
-				break;
-			}
-		}
-	}
-	if (res != NULL)
-		res->_SetOriginalPath(orgPath);
-	return res;
+ auto const source = loading_->files->resolve(PathProperty::GetUnique(path), loading_->module);
+ if (!source) return NULL;
+ ref_count_ptr<ArchiveFileEntry> entry;
+ if (!source->name.empty()) {
+  entry = new ArchiveFileEntry();
+  entry->_SetArchivePath(source->path);
+  entry->SetDirectory(source->directory);
+  entry->SetName(source->name);
+  entry->SetCompressType(source->compressed ? ArchiveFileEntry::CT_COMPRESS : ArchiveFileEntry::CT_NON);
+  entry->_SetDataSize(static_cast<int>(source->size));
+  entry->_SetCompressedDataSize(static_cast<int>(source->packed));
+  entry->_SetOffset(static_cast<int>(source->offset));
+ }
+ ref_count_ptr<FileReader> reader = new ManagedFileReader(new File(source->path), entry);
+ reader->_SetOriginalPath(path);
+ return reader;
 }
 
 ref_count_ptr<ByteBuffer> FileManager::_GetByteBuffer(ref_count_ptr<ArchiveFileEntry> entry)

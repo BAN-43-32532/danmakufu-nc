@@ -112,7 +112,7 @@ EFpsController::EFpsController()
 **********************************************************/
 void EFileManager::ResetArchiveFile()
 {
-	mapArchiveFile_.clear();
+	ClearArchives();
 }
 
 /**********************************************************

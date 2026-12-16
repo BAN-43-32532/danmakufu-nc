@@ -1,0 +1,171 @@
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <expected>
+#include <immintrin.h>
+#include <numeric>
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_init.h>
+#include <source_location>
+#include <thread>
+#include <vector>
+import dnh.engine.platform;
+import dnh.engine.graphics;
+import dnh.engine.math;
+
+namespace {
+using namespace engine::platform;
+using namespace engine::graphics;
+constexpr int pulses = 20;
+using Device         = Renderer<D3d12Backend>;
+
+auto check(bool ok, std::source_location here = std::source_location::current()) -> void {
+  if (!ok) {
+    std::fprintf(stderr, "latency test failed at %u\n", here.line());
+    std::abort();
+  }
+}
+
+auto inject(std::int64_t origin, std::int64_t period, std::atomic<bool>& done, std::array<double, pulses>& duration)
+  -> void {
+  FrameClock clock;
+  for (int i = 0; i < pulses; ++i) {
+    auto const phase = (2 * i + 1) * period / (2 * pulses);
+    clock.sleep_until(origin + (2 + 3 * i) * period + phase);
+    SDL_Event e{};
+    e.key.scancode  = static_cast<SDL_Scancode>(SDL_SCANCODE_A + i);
+    e.type          = SDL_EVENT_KEY_DOWN;
+    e.key.down      = true;
+    auto const down = clock.now_ns();
+    e.key.timestamp = static_cast<Uint64>(down);
+    check(SDL_PushEvent(&e));
+    while (clock.now_ns() - down < 2'000'000) _mm_pause();
+    e.type          = SDL_EVENT_KEY_UP;
+    e.key.down      = false;
+    auto const up   = clock.now_ns();
+    e.key.timestamp = static_cast<Uint64>(up);
+    check(SDL_PushEvent(&e));
+    duration[static_cast<std::size_t>(i)] = static_cast<double>(up - down) / 1e6;
+  }
+  done = true;
+}
+
+auto measure(Device& renderer, RenderFrame& frame, bool delayed) -> void {
+  auto const retired_before = renderer.telemetry().retired_resources;
+  FramePacer pacer;
+  check(bool(pacer.configure({.tick_hz = 60, .frame_delay = delayed})));
+  InputState                       state;
+  GamepadHub                       hub;
+  std::atomic<bool>                done{};
+  std::array<double, pulses>       widths{};
+  std::array<std::int64_t, pulses> down{};
+  std::vector<double>              latencies;
+  std::vector<unsigned>            steps;
+  unsigned                         releases = 0;
+  auto const                       origin   = pacer.now_ns();
+  std::jthread                     producer(inject, origin, pacer.period_ns(), std::ref(done), std::ref(widths));
+  SDL_Event                        event{};
+  auto const                       consume = [&] {
+    if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP) return;
+    auto const i = event.key.scancode - SDL_SCANCODE_A;
+    if (i < 0 || i >= pulses) return;
+    if (event.type == SDL_EVENT_KEY_DOWN)
+      down[static_cast<std::size_t>(i)] = static_cast<std::int64_t>(event.key.timestamp);
+    state.consume(event, hub);
+  };
+  for (int tick = 0; tick < 180; ++tick) {
+    while (SDL_PollEvent(&event)) consume();
+    state.commit_frame();
+    pacer.begin_frame();
+    bool pushed = false;
+    for (int i = 0; i < pulses; ++i) {
+      auto const key = state.key(static_cast<std::size_t>(SDL_SCANCODE_A + i));
+      if (key == key_state::pull) ++releases;
+      if (key == key_state::push) pushed = true;
+    }
+    frame.passes.front().clear.color = pushed ? engine::math::Color{1, 0, 0, 1} : engine::math::Color{0, 0, 0, 1};
+    check(bool(renderer.submit(frame)) && bool(renderer.present()) && bool(renderer.wait_for_frame()));
+    auto const end = pacer.now_ns();
+    // Timestamp the completed offscreen PresentPass. Readback verifies the
+    // captured key actually changed GPU output, outside the measured interval.
+    if (pushed) {
+      for (std::size_t i = 0; i < down.size(); ++i)
+        if (state.key(SDL_SCANCODE_A + i) == key_state::push) {
+          check(down[i] > 0 && down[i] <= end);
+          latencies.push_back(static_cast<double>(end - down[i]) / 1e6);
+          down[i] = 0;
+        }
+      std::uint32_t             w{}, h{};
+      std::vector<std::uint8_t> pixels;
+      check(bool(renderer.readback_rgba(frame.presents.front().destination, w, h, pixels)));
+      check(w == 64 && h == 64 && pixels[0] == 255 && pixels[1] == 0 && pixels[2] == 0);
+    }
+    auto const deadline = pacer.end_frame();
+    unsigned   n        = 0;
+    // Match the executor's 1 ms event waits and 2 ms final reserve.
+    pacer.run_slack_maintenance(deadline, 2'000'000, [&] {
+      ++n;
+      if (renderer.drain_retired_step()) return true;
+      if (SDL_WaitEventTimeout(&event, 1)) consume();
+      return true;
+    });
+    steps.push_back(n);
+    if (done && releases == pulses) break;
+  }
+  producer.join();
+  auto const retired = static_cast<unsigned>(renderer.telemetry().retired_resources - retired_before);
+  check(latencies.size() == pulses && releases == pulses);
+  std::ranges::sort(latencies);
+  auto const mean  = std::accumulate(latencies.begin(), latencies.end(), 0.) / pulses;
+  auto const width = std::minmax_element(widths.begin(), widths.end());
+  std::printf(
+    "frame_delay=%d 60Hz GPU completion ms min=%.3f median=%.3f mean=%.3f p90=%.3f max=%.3f pulses=%zu/20 releases=%u "
+    "pulse_ms=%.3f..%.3f retired=%u slack_steps=",
+    delayed,
+    latencies.front(),
+    (latencies[9] + latencies[10]) * .5,
+    mean,
+    latencies[17],
+    latencies.back(),
+    latencies.size(),
+    releases,
+    *width.first,
+    *width.second,
+    retired
+  );
+  for (auto n: steps) std::printf("%u,", n);
+  std::puts("");
+}
+}  // namespace
+
+auto main() -> int {
+  check(SDL_Init(SDL_INIT_EVENTS));
+  Device       renderer;
+  DeviceConfig config{.width = 64, .height = 64};
+  if (!renderer.initialize(config)) {
+    config.prefer_warp = true;
+    check(bool(renderer.initialize(config)));
+  }
+  std::printf("offscreen D3D12 %s\n", renderer.telemetry().adapter_name.c_str());
+  auto const target = renderer.create_render_target(64, 64), out = renderer.create_render_target(64, 64);
+  check(target && out);
+  RenderFrame frame;
+  frame.passes.push_back({*target});
+  frame.presents.push_back({*target, *out, {}});
+  for (bool delayed: {false, true}) {
+    check(bool(renderer.submit(frame)) && bool(renderer.present()) && bool(renderer.wait_for_frame()));
+    for (int i = 0; i < 16; ++i) {
+      auto const scratch = renderer.create_render_target(8, 8);
+      check(scratch && renderer.destroy_render_target(*scratch));
+    }
+    measure(renderer, frame, delayed);
+  }
+  check(bool(renderer.destroy_render_target(*out)) && bool(renderer.destroy_render_target(*target)));
+  check(bool(renderer.wait_for_frame()));
+  while (renderer.drain_retired_step()) {}
+  check(!renderer.telemetry().pending_retirements);
+  SDL_Quit();
+}

@@ -2,6 +2,11 @@
 #include "DirectGraphics.hpp"
 #include "DxUtility.hpp"
 
+#include <bit>
+#include <expected>
+#include <span>
+import dnh.engine.mesh;
+
 using namespace gstd;
 using namespace directx;
 
@@ -18,312 +23,40 @@ MetasequoiaMeshData::~MetasequoiaMeshData()
 }
 bool MetasequoiaMeshData::CreateFromFileReader(gstd::ref_count_ptr<gstd::FileReader> reader)
 {
-	bool res = false;
 	path_ = reader->GetOriginalPath();
-	std::string text;
-	int size = reader->GetFileSize();
-	text.resize(size);
-	reader->Read(&text[0], size);
-
-	gstd::Scanner scanner(text);
-	try {
-		while (scanner.HasNext()) {
-			gstd::Token& tok = scanner.Next();
-			if (tok.GetElement() == L"Material") {
-				_ReadMaterial(scanner);
-			} else if (tok.GetElement() == L"Object") {
-				_ReadObject(scanner);
-			}
-		}
-
-		res = true;
-	} catch (gstd::wexception& e) {
-		Logger::WriteTop(StringUtility::Format(L"MetasequoiaMeshData読み込み失敗 %s %d", e.what(), scanner.GetCurrentLine()));
-		res = false;
-	}
-	return res;
-}
-void MetasequoiaMeshData::_ReadMaterial(gstd::Scanner& scanner)
-{
-	int countMaterial = scanner.Next().GetInteger();
-	material_.resize(countMaterial);
-	for (int iMat = 0; iMat < countMaterial; iMat++) {
-		material_[iMat] = new Material();
-	}
-	scanner.CheckType(scanner.Next(), Token::TK_OPENC);
-	scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
-
-	int posMat = 0;
-	Material* mat = material_[posMat].GetPointer();
-	D3DCOLORVALUE color;
-	ZeroMemory(&color, sizeof(D3DCOLORVALUE));
-	while (true) {
-		gstd::Token& tok = scanner.Next();
-		if (tok.GetType() == Token::TK_CLOSEC)
-			break;
-
-		if (tok.GetType() == Token::TK_NEWLINE) {
-			posMat++;
-			if (material_.size() <= posMat)
-				break;
-			mat = material_[posMat].GetPointer();
-			ZeroMemory(&color, sizeof(D3DCOLORVALUE));
-		} else if (tok.GetType() == Token::TK_STRING) {
-			mat->name_ = tok.GetString();
-		} else if (tok.GetElement() == L"col") {
-			scanner.CheckType(scanner.Next(), Token::TK_OPENP);
-			color.r = scanner.Next().GetReal();
-			color.g = scanner.Next().GetReal();
-			color.b = scanner.Next().GetReal();
-			color.a = scanner.Next().GetReal();
-			scanner.CheckType(scanner.Next(), Token::TK_CLOSEP);
-		} else if (tok.GetElement() == L"dif" || tok.GetElement() == L"amb" || tok.GetElement() == L"emi" || tok.GetElement() == L"spc") {
-			D3DCOLORVALUE* value = NULL;
-			if (tok.GetElement() == L"dif")
-				value = &mat->mat_.Diffuse;
-			else if (tok.GetElement() == L"amb")
-				value = &mat->mat_.Ambient;
-			else if (tok.GetElement() == L"emi")
-				value = &mat->mat_.Emissive;
-			else if (tok.GetElement() == L"spc")
-				value = &mat->mat_.Specular;
-
-			scanner.CheckType(scanner.Next(), Token::TK_OPENP);
-			float num = scanner.Next().GetReal();
-			if (value != NULL) {
-				value->a = color.a;
-				value->r = color.r * num;
-				value->g = color.g * num;
-				value->b = color.b * num;
-			}
-			scanner.CheckType(scanner.Next(), Token::TK_CLOSEP);
-		} else if (tok.GetElement() == L"power") {
-			scanner.CheckType(scanner.Next(), Token::TK_OPENP);
-			mat->mat_.Power = scanner.Next().GetReal();
-			scanner.CheckType(scanner.Next(), Token::TK_CLOSEP);
-		} else if (tok.GetElement() == L"tex") {
-			scanner.CheckType(scanner.Next(), Token::TK_OPENP);
-			tok = scanner.Next();
-
-			std::wstring wPathTexture = tok.GetString();
-			std::wstring path = PathProperty::GetFileDirectory(path_) + wPathTexture;
-			mat->texture_ = new Texture();
-			mat->texture_->CreateFromFile(path);
-			scanner.CheckType(scanner.Next(), Token::TK_CLOSEP);
-		}
-	}
-}
-void MetasequoiaMeshData::_ReadObject(gstd::Scanner& scanner)
-{
-	Object obj;
-	obj.name_ = scanner.Next().GetString();
-	scanner.CheckType(scanner.Next(), Token::TK_OPENC);
-	scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
-
-	std::map<int, std::list<MetasequoiaMeshData::Object::Face*>> mapFace;
-
-	while (true) {
-		gstd::Token& tok = scanner.Next();
-		if (tok.GetType() == Token::TK_CLOSEC)
-			break;
-
-		if (tok.GetElement() == L"visible") {
-			obj.bVisible_ = scanner.Next().GetInteger() == 15;
-		} else if (tok.GetElement() == L"vertex") {
-			int count = scanner.Next().GetInteger();
-			obj.vertices_.resize(count);
-			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
-			scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
-			for (int iVert = 0; iVert < count; iVert++) {
-				obj.vertices_[iVert].x = scanner.Next().GetReal();
-				obj.vertices_[iVert].y = scanner.Next().GetReal();
-				obj.vertices_[iVert].z = -scanner.Next().GetReal();
-				scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
-			}
-			scanner.CheckType(scanner.Next(), Token::TK_CLOSEC);
-			scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
-		} else if (tok.GetElement() == L"face") {
-			int countFace = scanner.Next().GetInteger();
-			obj.faces_.resize(countFace);
-			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
-			scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
-
-			for (int iFace = 0; iFace < countFace; iFace++) {
-				int countVert = scanner.Next().GetInteger();
-				obj.faces_[iFace].vertices_.resize(countVert);
-				MetasequoiaMeshData::Object::Face* face = &obj.faces_[iFace];
-				while (true) {
-					gstd::Token& tok = scanner.Next();
-					if (tok.GetType() == Token::TK_NEWLINE)
-						break;
-					if (tok.GetElement() == L"V") {
-						scanner.CheckType(scanner.Next(), Token::TK_OPENP);
-						for (int iVert = 0; iVert < countVert; iVert++)
-							face->vertices_[iVert].indexVertex_ = scanner.Next().GetInteger();
-						scanner.CheckType(scanner.Next(), Token::TK_CLOSEP);
-					} else if (tok.GetElement() == L"M") {
-						scanner.CheckType(scanner.Next(), Token::TK_OPENP);
-						face->indexMaterial_ = scanner.Next().GetInteger();
-						scanner.CheckType(scanner.Next(), Token::TK_CLOSEP);
-					} else if (tok.GetElement() == L"UV") {
-						scanner.CheckType(scanner.Next(), Token::TK_OPENP);
-						for (int iVert = 0; iVert < countVert; iVert++) {
-							face->vertices_[iVert].tcoord_.x = scanner.Next().GetReal();
-							face->vertices_[iVert].tcoord_.y = scanner.Next().GetReal();
-						}
-						scanner.CheckType(scanner.Next(), Token::TK_CLOSEP);
-					}
-				}
-
-				mapFace[face->indexMaterial_].push_back(face);
-			}
-
-			scanner.CheckType(scanner.Next(), Token::TK_CLOSEC);
-			scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
-		} else if (tok.GetType() == Token::TK_ID) {
-			while (scanner.GetToken().GetType() != Token::TK_OPENC && scanner.GetToken().GetType() != Token::TK_NEWLINE) {
-				scanner.Next();
-			}
-			if (scanner.GetToken().GetType() == Token::TK_OPENC) {
-				while (scanner.GetToken().GetType() != Token::TK_CLOSEC)
-					scanner.Next();
-			}
-		}
-	}
-
-	//不可視ならオブジェクトを作成しない
-	if (!obj.bVisible_)
-		return;
-
-	//マテリアルごとに仕分けてオブジェクトを作成
-	std::map<int, std::list<MetasequoiaMeshData::Object::Face*>>::iterator itrMap;
-	for (itrMap = mapFace.begin(); itrMap != mapFace.end(); itrMap++) {
-		int indexMaterial = itrMap->first;
-		std::list<MetasequoiaMeshData::Object::Face*>& listFace = itrMap->second;
-
-		MetasequoiaMeshData::RenderObject* render = new MetasequoiaMeshData::RenderObject();
-		obj_.push_back(render);
-		if (indexMaterial >= 0)
-			render->material_ = material_[indexMaterial];
-
-		int countVert = 0;
-		std::list<MetasequoiaMeshData::Object::Face*>::iterator itrFace;
-		for (itrFace = listFace.begin(); itrFace != listFace.end(); itrFace++) {
-			MetasequoiaMeshData::Object::Face* face = *itrFace;
-			countVert += face->vertices_.size() == 3 ? 3 : 6;
-		}
-
-		std::vector<ref_count_ptr<NormalData>> listNormalData;
-		listNormalData.resize(countVert);
-		render->SetVertexCount(countVert);
-		int posVert = 0;
-		for (itrFace = listFace.begin(); itrFace != listFace.end(); itrFace++) {
-			MetasequoiaMeshData::Object::Face* face = *itrFace;
-			if (face->vertices_.size() == 3) {
-				int indexVert[3] = {
-					face->vertices_[0].indexVertex_,
-					face->vertices_[1].indexVertex_,
-					face->vertices_[2].indexVertex_,
-				};
-				woo::Vec3 normal = DxMath::Normalize(
-					DxMath::CrossProduct(
-						obj.vertices_[indexVert[1]] - obj.vertices_[indexVert[0]],
-						obj.vertices_[indexVert[2]] - obj.vertices_[indexVert[0]]));
-
-				for (int iVert = 0; iVert < 3; iVert++) {
-					int mqoVertexIndex = indexVert[iVert];
-					int nxVertexIndex = posVert + iVert;
-					VERTEX_NX* vert = render->GetVertex(nxVertexIndex);
-					vert->position = obj.vertices_[mqoVertexIndex];
-					vert->texcoord = face->vertices_[iVert].tcoord_;
-					vert->normal = normal;
-					/*
-					ref_count_ptr<NormalData> norlamData = listNormalData[mqoVertexIndex];
-					if (norlamData == NULL) {
-						norlamData = new NormalData();
-						norlamData->normal_ = normal;
-						listNormalData[mqoVertexIndex] = norlamData;
-					} else {
-						woo::Vec3 tNormal = norlamData->normal_;
-						int norlamCountOld = norlamData->listIndex_.size();
-						int normalCountNew = norlamCountOld + 1;
-						norlamData->normal_.x = tNormal.x * norlamCountOld / normalCountNew + normal.x / normalCountNew;
-						norlamData->normal_.y = tNormal.y * norlamCountOld / normalCountNew + normal.y / normalCountNew;
-						norlamData->normal_.z = tNormal.z * norlamCountOld / normalCountNew + normal.z / normalCountNew;
-					}
-					norlamData->listIndex_.push_back(nxVertexIndex);
-					*/
-				}
-				posVert += 3;
-			} else if (face->vertices_.size() == 4) {
-				int indexVert[4] = {
-					face->vertices_[0].indexVertex_,
-					face->vertices_[1].indexVertex_,
-					face->vertices_[2].indexVertex_,
-					face->vertices_[3].indexVertex_,
-				};
-				woo::Vec3 normals[2] = {
-					DxMath::Normalize(
-						DxMath::CrossProduct(
-							obj.vertices_[indexVert[1]] - obj.vertices_[indexVert[0]],
-							obj.vertices_[indexVert[2]] - obj.vertices_[indexVert[0]])),
-					DxMath::Normalize(
-						DxMath::CrossProduct(
-							obj.vertices_[indexVert[3]] - obj.vertices_[indexVert[2]],
-							obj.vertices_[indexVert[0]] - obj.vertices_[indexVert[2]]))
-				};
-
-				for (int iVert = 0; iVert < 6; iVert++) {
-					int nxVertexIndex = posVert + iVert;
-					VERTEX_NX* vert = render->GetVertex(nxVertexIndex);
-
-					int indexFace = iVert;
-					if (iVert == 3)
-						indexFace = 2;
-					else if (iVert == 4)
-						indexFace = 3;
-					else if (iVert == 5)
-						indexFace = 0;
-
-					int mqoVertexIndex = indexVert[indexFace];
-					vert->position = obj.vertices_[mqoVertexIndex];
-					vert->texcoord = face->vertices_[indexFace].tcoord_;
-					vert->normal = iVert < 3 ? normals[0] : normals[1];
-					/*
-					ref_count_ptr<NormalData> norlamData = listNormalData[mqoVertexIndex];
-					if (norlamData == NULL) {
-						norlamData = new NormalData();
-						norlamData->normal_ = vert->normal;
-						listNormalData[mqoVertexIndex] = norlamData;
-					} else {
-						woo::Vec3 tNormal = norlamData->normal_;
-						int norlamCountOld = norlamData->listIndex_.size();
-						int normalCountNew = norlamCountOld + 1;
-						norlamData->normal_.x = tNormal.x * norlamCountOld / normalCountNew + vert->normal.x / normalCountNew;
-						norlamData->normal_.y = tNormal.y * norlamCountOld / normalCountNew + vert->normal.y / normalCountNew;
-						norlamData->normal_.z = tNormal.z * norlamCountOld / normalCountNew + vert->normal.z / normalCountNew;
-					}
-					norlamData->listIndex_.push_back(nxVertexIndex);
-					*/
-				}
-
-				posVert += 6;
-			}
-		}
-
-		int countNormalData = listNormalData.size();
-		for (int iData = 0; iData < countNormalData; iData++) {
-			ref_count_ptr<NormalData> normalData = listNormalData[iData];
-			if (normalData != NULL) {
-				int countVertexIndex = normalData->listIndex_.size();
-				for (int iVert = 0; iVert < countVertexIndex; iVert++) {
-					int nvVertexIndex = normalData->listIndex_[iVert];
-					VERTEX_NX* vert = render->GetVertex(nvVertexIndex);
-					vert->normal = normalData->normal_;
-				}
-			}
-		}
-	}
+ auto const size = reader->GetFileSize();
+ if (size <= 0) return false;
+ std::vector<std::byte> bytes(size);
+ if (reader->Read(bytes.data(), size) != bytes.size()) return false;
+ auto model = engine::mesh::parse_mqo(bytes);
+ if (!model) {
+  Logger::WriteTop(L"MetasequoiaMeshData読み込み失敗 " + path_);
+  return false;
+ }
+ material_.resize(model->materials.size());
+ for (size_t i = 0; i < material_.size(); ++i) {
+  auto& src = model->materials[i];
+  auto* mat = new Material();
+  material_[i] = mat;
+  mat->name_ = std::move(src.name);
+  mat->mat_ = std::bit_cast<::Material>(src.surface);
+  if (!src.texture.empty()) {
+   mat->texture_ = new Texture();
+   mat->texture_->CreateFromFile(PathProperty::GetFileDirectory(path_) + src.texture);
+  }
+ }
+ for (auto const& batch : model->batches) {
+  auto* render = new RenderObject();
+  obj_.push_back(render);
+  if (batch.material >= 0) render->material_ = material_[batch.material];
+  if (batch.vertices.size() > INT_MAX / sizeof(VERTEX_NX)) return false;
+  render->SetVertexCount(static_cast<int>(batch.vertices.size()));
+  static_assert(sizeof(VERTEX_NX) == sizeof(engine::mesh::Vertex));
+  static_assert(offsetof(VERTEX_NX, normal) == offsetof(engine::mesh::Vertex, normal));
+  static_assert(offsetof(VERTEX_NX, texcoord) == offsetof(engine::mesh::Vertex, uv));
+  std::memcpy(render->GetVertexPointer()->GetPointer(), batch.vertices.data(), batch.vertices.size() * sizeof(VERTEX_NX));
+ }
+ return true;
 }
 
 //MetasequoiaMeshData::RenderObject

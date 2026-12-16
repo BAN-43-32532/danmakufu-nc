@@ -437,6 +437,7 @@ constexpr auto blend_states = []() consteval {
 }  // namespace
 
 struct VulkanBackend::Impl: Device {
+  shader::Cache                                          disk_cache;
   bool                                                   initialized{}, tearing{}, rebuild{}, preparing_depth{};
   unsigned                                               width{}, height{};
   Size                                                   alignment{};
@@ -816,7 +817,7 @@ struct VulkanBackend::Impl: Device {
 
   [[nodiscard]] auto make_stage(Stage& stage, std::span<std::byte const> bytes) -> bool {
     if (bytes.empty()) return true;
-    auto result = shader::translate_dxbc(bytes);
+    auto result = disk_cache.translate_dxbc(bytes);
     if (!result) {
       std::fprintf(stderr, "DXBC to SPIR-V: %s (opcode %u)\n", result.error().message.c_str(), result.error().opcode);
       return false;
@@ -904,6 +905,7 @@ struct VulkanBackend::Impl: Device {
   }
 
   [[nodiscard]] auto setup(DeviceConfig const& config) -> bool {
+    if (config.shader_cache) disk_cache = *config.shader_cache;
     if (!connect(config)) return false;
     alignment             = std::max<Size>(16, properties.limits.minUniformBufferOffsetAlignment);
     auto pool             = info<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);

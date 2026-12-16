@@ -6,13 +6,13 @@ module;
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
+#include <libdeflate.h>
 #include <shlwapi.h>
 #include <span>
 #include <string_view>
 #include <vector>
 #include <wincodec.h>
 #include <windows.h>
-#include <zlib.h>
 
 #include "../graphics/com.hpp"
 module dnh.engine.image;
@@ -137,14 +137,29 @@ constexpr Pass passes[]{
 };
 
 auto unfilter(byte filter, std::span<byte> row, bytes_view previous, unsigned stride) -> bool {
+  auto const first = std::min<std::size_t>(stride, row.size());
   if (filter > 4) return false;
-  for (std::size_t i = 0; filter && i < row.size(); ++i) {
-    int const  a  = i < stride ? 0 : row[i - stride];
-    int const  b  = previous.empty() ? 0 : previous[i];
-    int const  c  = i < stride || previous.empty() ? 0 : previous[i - stride];
-    auto const pa = std::abs(b - c), pb = std::abs(a - c), pc = std::abs(a + b - 2 * c);
-    int const  paeth = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-    row[i] = static_cast<byte>(row[i] + (filter == 1 ? a : filter == 2 ? b : filter == 3 ? (a + b) / 2 : paeth));
+  if (!filter) return true;
+  if (previous.empty() && filter == 4) filter = 1;
+  if (filter == 1) {
+    for (auto i = first; i < row.size(); ++i) row[i] += row[i - stride];
+  } else if (filter == 2) {
+    if (!previous.empty())
+      for (std::size_t i = 0; i < row.size(); ++i) row[i] += previous[i];
+  } else if (filter == 3) {
+    if (previous.empty()) {
+      for (auto i = first; i < row.size(); ++i) row[i] += static_cast<byte>(row[i - stride] / 2);
+    } else {
+      for (std::size_t i = 0; i < first; ++i) row[i] += static_cast<byte>(previous[i] / 2);
+      for (auto i = first; i < row.size(); ++i) row[i] += static_cast<byte>((row[i - stride] + previous[i]) / 2);
+    }
+  } else {
+    for (std::size_t i = 0; i < first; ++i) row[i] += previous[i];
+    for (auto i = first; i < row.size(); ++i) {
+      int const  a = row[i - stride], b = previous[i], c = previous[i - stride];
+      auto const pa = std::abs(b - c), pb = std::abs(a - c), pc = std::abs(a + b - 2 * c);
+      row[i] = static_cast<byte>(row[i] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c));
+    }
   }
   return true;
 }
@@ -152,7 +167,8 @@ auto unfilter(byte filter, std::span<byte> row, bytes_view previous, unsigned st
 struct Png {
   unsigned          depth, type, channels;
   bytes_view        palette{}, alpha{};
-  std::vector<byte> compressed;
+  bytes_view        compressed{};
+  std::vector<byte> joined{};
 
   auto chunks(bytes_view data) -> bool {
     bool started = false, ended = false;
@@ -162,7 +178,7 @@ struct Png {
       if (n > 0x7fffffff || n > data.size() - pos - 12) return false;
       auto const tag = std::string_view(reinterpret_cast<char const*>(p + 4), 4);
       // Ignore damaged metadata only. Transparency and critical chunks still require a valid CRC.
-      if ((!(p[4] & 32u) || tag == "tRNS") && crc32_z(0, p + 4, n + 4ull) != be32(p + 8 + n)) return false;
+      if ((!(p[4] & 32u) || tag == "tRNS") && libdeflate_crc32(0, p + 4, n + 4ull) != be32(p + 8 + n)) return false;
       auto const payload = data.subspan(pos + 8, n);
       pos               += 12ull + n;
       if (started && tag != "IDAT") ended = true;
@@ -194,7 +210,15 @@ struct Png {
       } else if (tag == "IDAT") {
         if (ended || (type == 3 && palette.empty()) || compressed.size() + n > 0x7fffffff) return false;
         started = true;
-        compressed.insert(compressed.end(), payload.begin(), payload.end());
+        if (compressed.empty()) compressed = payload;
+        else if (!payload.empty()) {
+          if (joined.empty()) {
+            joined.reserve(data.size() - pos + compressed.size() + payload.size());
+            joined.insert(joined.end(), compressed.begin(), compressed.end());
+          }
+          joined.insert(joined.end(), payload.begin(), payload.end());
+          compressed = joined;
+        }
       } else if (tag == "IEND") return n == 0 && started;
       else if (!(p[4] & 32u)) return false;
     }
@@ -247,15 +271,12 @@ struct Png {
     // Even the longest DEFLATE matches cannot expand a byte by more than 1032 times.
     if (total > compressed.size() * 1032ull) return false;
     std::vector<byte> storage(total);
-    z_stream          stream{};
-    stream.next_in   = compressed.data();
-    stream.avail_in  = static_cast<uInt>(compressed.size());
-    stream.next_out  = storage.data();
-    stream.avail_out = static_cast<uInt>(total);
-    if (inflateInit(&stream) != Z_OK) return false;
-    auto const rc = inflate(&stream, Z_FINISH);
-    inflateEnd(&stream);
-    if (rc != Z_STREAM_END || stream.total_out != total) return false;
+    auto*             decoder = libdeflate_alloc_decompressor();
+    if (!decoder) return false;
+    auto const rc =
+      libdeflate_zlib_decompress(decoder, compressed.data(), compressed.size(), storage.data(), total, nullptr);
+    libdeflate_free_decompressor(decoder);
+    if (rc != LIBDEFLATE_SUCCESS) return false;
     image.rgba.resize(4ull * image.width * image.height);
     std::span<byte> raw(storage);
     for (auto pass: layout) {
@@ -264,11 +285,22 @@ struct Png {
       for (auto y = pass.y; y < image.height; y += pass.dy) {
         auto const row = raw.subspan(1, pitch(pass));
         if (!unfilter(raw.front(), row, previous, (bits + 7) / 8)) return false;
-        for (auto x = pass.x; x < image.width; x += pass.dx) {
-          pixel color{};
-          if (!unpack(row, (x - pass.x) / pass.dx, color)) return false;
-          put(image, x, y, color);
-        }
+        if (depth == 8 && pass.dx == 1 && type == 6) {
+          std::ranges::copy(row, image.rgba.data() + 4uz * y * image.width);
+        } else if (depth == 8 && pass.dx == 1 && type == 2 && alpha.empty()) {
+          auto* dst = image.rgba.data() + 4uz * y * image.width;
+          for (std::size_t i = 0; i < row.size(); i += 3) {
+            *dst++ = row[i];
+            *dst++ = row[i + 1];
+            *dst++ = row[i + 2];
+            *dst++ = 255;
+          }
+        } else
+          for (auto x = pass.x; x < image.width; x += pass.dx) {
+            pixel color{};
+            if (!unpack(row, (x - pass.x) / pass.dx, color)) return false;
+            put(image, x, y, color);
+          }
         previous = row;
         raw      = raw.subspan(1 + row.size());
       }

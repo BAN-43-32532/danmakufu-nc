@@ -2,17 +2,26 @@
 #include <cctype>
 #include <charconv>
 #include <chrono>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <libdeflate.h>
 #include <map>
 #include <span>
 #include <string>
 #include <thread>
 #include <vector>
+#include <windows.h>
+// Windows scalar types must precede bcrypt.
+#include <bcrypt.h>
+#include <zlib.h>
 
 #include "../source/GcLib/Compatibility.hpp"
 #include "../source/GcLib/gstd/File.hpp"
+
+import dnh.engine.mesh;
 import dnh.engine.core.types;
 import dnh.engine.image;
 import dnh.engine.audio;
@@ -90,6 +99,33 @@ auto replay_shots(fs::path const& log, std::string const& name, std::span<std::b
       && status.source_voices_destroyed == status.source_voices_created;
 }
 
+using Clock = std::chrono::steady_clock;
+
+auto elapsed(Clock::time_point begin) -> size_t {
+  return static_cast<size_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - begin).count());
+}
+
+auto digest(void const* data, size_t size) -> std::string {
+  BCRYPT_ALG_HANDLE  alg{};
+  unsigned char      hash[32]{};
+  BCRYPT_HASH_HANDLE h{};
+  if (
+    BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0)
+    || BCryptCreateHash(alg, &h, nullptr, 0, nullptr, 0, 0)
+    || BCryptHashData(h, (PUCHAR) data, static_cast<ULONG>(size), 0)
+    || BCryptFinishHash(h, hash, sizeof hash, 0)
+  )
+    std::abort();
+  BCryptDestroyHash(h);
+  BCryptCloseAlgorithmProvider(alg, 0);
+  std::string result;
+  for (auto b: hash) {
+    result += "0123456789abcdef"[b >> 4];
+    result += "0123456789abcdef"[b & 15];
+  }
+  return result;
+}
+
 struct Audit {
   fs::path                        traces;
   unsigned                        experiments{};
@@ -103,14 +139,62 @@ struct Audit {
     std::cerr << name << " " << reason << '\n';
   }
 
-  bool text_only{};
+  bool     text_only{};
+  fs::path cache_root;
+  unsigned shader_id{};
 
-  void inspect(fs::path const& name, gstd::FileReader& file, bool archived) {
+  void benchmark_entry(fs::path const& path, gstd::ArchiveFileEntry& entry) {
+    std::ifstream input(path, std::ios::binary);
+    input.seekg(entry.GetOffset());
+    std::vector<unsigned char> data(entry.GetCompressedDataSize()), a(entry.GetDataSize()), b(a.size());
+    if (!input.read(reinterpret_cast<char*>(data.data()), data.size())) return fail(path, "compressed input");
+    for (unsigned i = 0; i < 20; ++i) {
+      auto const run = [&](bool fast) {
+        auto const begin = Clock::now();
+        bool       ok    = false;
+        if (fast) {
+          auto* decoder = libdeflate_alloc_decompressor();
+          if (!decoder) return fail(path, "decoder");
+          ok = libdeflate_zlib_decompress(decoder, data.data(), data.size(), b.data(), b.size(), nullptr)
+            == LIBDEFLATE_SUCCESS;
+          libdeflate_free_decompressor(decoder);
+        } else {
+          z_stream stream{};
+          stream.next_in   = data.data();
+          stream.avail_in  = static_cast<uInt>(data.size());
+          stream.next_out  = a.data();
+          stream.avail_out = static_cast<uInt>(a.size());
+          if (inflateInit(&stream) != Z_OK) return fail(path, "zlib init");
+          ok = inflate(&stream, Z_NO_FLUSH) == Z_STREAM_END && stream.total_out == a.size();
+          inflateEnd(&stream);
+        }
+        auto const ns                               = elapsed(begin);
+        counts[fast ? "libdeflate_ns" : "zlib_ns"] += ns;
+        if (!ok) fail(path, "decompression");
+      };
+      run(i % 2 == 0);
+      run(i % 2 != 0);
+      if (a != b) fail(path, "decompression mismatch");
+    }
+  }
+
+  void inspect(fs::path const& name, gstd::ref_count_ptr<gstd::FileReader> reader, bool archived) {
+    auto& file = *reader;
     ++counts[archived ? "entries" : "loose"];
+    auto const read_begin = Clock::now();
     if (!file.Open() || file.GetFileSize() < 0) return fail(name, "open");
     std::vector<std::byte> bytes(file.GetFileSize());
     if (!bytes.empty() && file.Read(bytes.data(), DWORD(bytes.size())) != bytes.size()) return fail(name, "short read");
 
+    if (archived) {
+      auto const read_ns   = elapsed(read_begin);
+      counts["member_ns"] += read_ns;
+      if (file.IsCompressed()) {
+        ++counts["compressed"];
+        counts["compressed_ns"] += read_ns;
+      }
+      std::cout << "member_sha " << digest(bytes.data(), bytes.size()) << '\n';
+    }
     auto ext = name.extension().wstring();
     std::ranges::transform(ext, ext.begin(), [](wchar_t c) { return wchar_t(towlower(c)); });
     std::string_view text(reinterpret_cast<char const*>(bytes.data()), bytes.size());
@@ -169,8 +253,20 @@ struct Audit {
       || text.starts_with("\xff\xd8\xff")
       || text.starts_with("BM")
     ) {
-      auto image = engine::image::decode(bytes);
+      auto const begin    = Clock::now();
+      auto       image    = engine::image::decode(bytes);
+      auto const ns       = elapsed(begin);
+      counts["image_ns"] += ns;
+      if (text.starts_with("\x89PNG")) counts["png_ns"] += ns;
       if (!image) return fail(name, "image " + std::to_string(int(image.error())));
+      std::cout
+        << "image_sha "
+        << image->width
+        << " "
+        << image->height
+        << " "
+        << digest(image->rgba.data(), image->rgba.size())
+        << '\n';
       ++counts["image" + name.extension().string()];
     } else if (
       ext == L".ogg"
@@ -229,14 +325,41 @@ struct Audit {
         [info.codec == codec::ogg   ? "ogg"
          : info.codec == codec::mp3 ? (text.starts_with("RIFF") ? "tag85" : "mp3")
                                     : (bytes.size() < 1048576 ? "wav_small" : "wav_large")];
+    } else if (ext == L".mqo") {
+      ++counts["mqo"];
+      auto const begin   = Clock::now();
+      auto       model   = engine::mesh::parse_mqo(bytes);
+      counts["mesh_ns"] += elapsed(begin);
+      if (!model) return fail(name, "mqo");
+      std::vector<unsigned char> audit_vertices;
+      auto                       append = [&](void const* p, size_t n) {
+        auto a = static_cast<unsigned char const*>(p);
+        audit_vertices.insert(audit_vertices.end(), a, a + n);
+      };
+      for (auto const& m: model->materials)
+        if (!m.texture.empty()) append(m.texture.c_str(), 2 * (m.texture.size() + 1));
+      for (auto const& m: model->materials) {
+        append(m.name.c_str(), 2 * (m.name.size() + 1));
+        append(&m.surface, sizeof(m.surface));
+      }
+      int total = 0;
+      for (auto const& o: model->batches) {
+        int n  = static_cast<int>(o.vertices.size());
+        total += n;
+        append(&n, 4);
+        if (n) append(o.vertices.data(), sizeof(engine::mesh::Vertex) * n);
+      }
+      std::cout << "mesh_vertices " << total << '\n';
+      std::cout << "mesh_sha " << digest(audit_vertices.data(), audit_vertices.size()) << '\n';
     } else if (ext == L".fx" || ext == L".txt") {
       ++counts["fx_txt"];
       std::string lower(text);
       std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
       if (
         ext != L".fx"
-        && !lower.contains("technique ")
-        && !lower.contains("technique\t")
+        && !(
+          lower.contains("technique") && lower.contains("pass ") && lower.contains("compile ") && lower.contains("{")
+        )
         && !lower.contains("pixelshader")
         && !lower.contains("vertexshader")
       )
@@ -245,6 +368,19 @@ struct Audit {
       auto                        program = engine::shader::compile(text, &diag);
       translated << "// " << name << "\n" << diag.translated << '\n';
       if (!program) return fail(name, program.error());
+      engine::shader::Cache cache{(cache_root / std::to_string(shader_id++)).wstring()};
+      auto                  verify_cache = [&](auto const& reference, auto load) {
+        for (bool hot: {false, true}) {
+          bool       hit                      = false;
+          auto const begin                    = Clock::now();
+          auto       value                    = load(&hit);
+          auto const ns                       = elapsed(begin);
+          counts[hot ? "hot_ns" : "cold_ns"] += ns;
+          if (!value || hit != hot || *value != reference) return false;
+        }
+        return true;
+      };
+      if (!verify_cache(*program, [&](bool* hit) { return cache.compile(text, hit); })) return fail(name, "DXBC cache");
       auto modules = 0u;
       for (auto const& technique: program->techniques)
         for (auto const& pass: technique.passes) {
@@ -262,6 +398,8 @@ struct Audit {
                   + std::to_string(problem.opcode)
               );
             }
+            if (!verify_cache(*module, [&](bool* hit) { return cache.translate_dxbc(*code, hit); }))
+              return fail(name, "SPIR-V cache");
             for (auto const op: module->opcodes) ++opcodes[op];
             ++modules;
           }
@@ -291,7 +429,7 @@ struct Audit {
         fail(path, "missing");
         continue;
       }
-      inspect(path, *reader, false);
+      inspect(path, reader, false);
       if (_wcsicmp(path.extension().c_str(), L".dat") != 0) continue;
       ++counts["dat"];
       auto header = gstd::HEADER_ARCHIVEFILE;
@@ -310,7 +448,10 @@ struct Audit {
       auto entries = archive.GetEntryMap();
       std::cout << path << " entries=" << entries.size() << std::endl;
       for (auto& [key, entry]: entries) {
-        gstd::ManagedFileReader member(new gstd::File(path.wstring()), entry);
+        if (!text_only && entry->GetCompressType() == gstd::ArchiveFileEntry::CT_COMPRESS)
+          benchmark_entry(path, *entry);
+        gstd::ref_count_ptr<gstd::FileReader> member =
+          new gstd::ManagedFileReader(new gstd::File(path.wstring()), entry);
         inspect(path / entry->GetDirectory() / entry->GetName(), member, true);
       }
     }
@@ -327,6 +468,14 @@ int main(int argc, char** argv) {
   if (!files.Initialize()) return 2;
   Audit audit;
   audit.text_only = std::string_view(argv[2]) == "--text";
+  if (!audit.text_only) {
+    audit.cache_root = fs::absolute(argv[1]).parent_path()
+                     / ("shader-audit-"
+                        + std::to_string(GetCurrentProcessId())
+                        + "-"
+                        + std::to_string(Clock::now().time_since_epoch().count()));
+    if (!fs::create_directory(audit.cache_root)) return 2;
+  }
   audit.translated.open(argv[1], std::ios::binary);
   if (!audit.translated) return 2;
   int first = audit.text_only ? 3 : 2;
@@ -341,5 +490,6 @@ int main(int argc, char** argv) {
   std::cout << "DXBC opcodes=" << audit.opcodes.size();
   for (auto const& [op, count]: audit.opcodes) std::cout << " " << op << "=" << count;
   std::cout << '\n';
+  if (!audit.text_only) fs::remove_all(audit.cache_root);
   return audit.errors ? 1 : 0;
 }

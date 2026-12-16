@@ -84,16 +84,23 @@ target_compile_definitions(spdlog PRIVATE SPDLOG_NO_EXCEPTIONS)
 set_property(SOURCE engine/core/log.cpp APPEND PROPERTY COMPILE_DEFINITIONS SPDLOG_NO_EXCEPTIONS)
 set_property(TARGET spdlog PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 
+set(deflate_dir third_party/libdeflate/lib)
+add_library(deflate STATIC
+    ${deflate_dir}/utils.c ${deflate_dir}/adler32.c ${deflate_dir}/crc32.c
+    ${deflate_dir}/x86/cpu_features.c ${deflate_dir}/deflate_decompress.c ${deflate_dir}/zlib_decompress.c)
+target_include_directories(deflate SYSTEM PUBLIC third_party/libdeflate)
+set_property(TARGET deflate PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+
 add_library(dnh_engine STATIC)
 target_sources(dnh_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
-        engine/core/type.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
-        engine/platform/platform.cppm engine/math/math.cppm engine/image/image.cppm engine/graphics/graphics.cppm
+        engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
+        engine/platform/platform.cppm engine/math/math.cppm engine/mesh/mesh.cppm engine/image/image.cppm engine/graphics/graphics.cppm
         engine/text/text.cppm engine/shader/shader.cppm
-    PRIVATE engine/jobs/jobs.cpp engine/core/log.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
+    PRIVATE engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
-        engine/shader/spirv.cpp engine/shader/validate.cpp)
+        engine/shader/spirv.cpp engine/shader/cache.cpp engine/shader/validate.cpp)
 set_source_files_properties(engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/graphics/probe.cpp engine/graphics/vulkan.cpp
@@ -101,13 +108,13 @@ set_source_files_properties(engine/graphics/probe.cpp engine/graphics/vulkan.cpp
 set_source_files_properties(engine/jobs/jobs.cpp PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
-target_link_libraries(dnh_engine PRIVATE spdlog zlib d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi SDL3::SDL3-static
+target_link_libraries(dnh_engine PRIVATE spdlog deflate zlib d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi SDL3::SDL3-static
     # Resolve GCC TLS and unwind helpers before the implicit dynamic pthread import.
     -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnh_apply_engine_checks(dnh_engine)
 
 enable_testing()
-foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs)
+foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources)
     set(target dnh_${name}_test)
     add_executable(${target} tests/${name}.cpp)
     target_link_libraries(${target} PRIVATE dnh_engine)
@@ -121,6 +128,8 @@ target_link_libraries(dnh_vulkan_test PRIVATE SDL3::SDL3-static)
 target_include_directories(dnh_vulkan_test SYSTEM PRIVATE third_party/sdl3/src/video/khronos)
 target_compile_definitions(dnh_vulkan_test PRIVATE VK_NO_PROTOTYPES)
 set_tests_properties(vulkan PROPERTIES SKIP_RETURN_CODE 77)
+target_link_libraries(dnh_latency_test PRIVATE SDL3::SDL3-static)
+set_tests_properties(latency PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 target_link_libraries(dnh_platform_test PRIVATE SDL3::SDL3-static)
 target_compile_definitions(dnh_platform_test PRIVATE _WIN32_WINNT=0x0A00)
 
@@ -137,13 +146,15 @@ target_compile_definitions(woo_base PUBLIC WIN32 _WINDOWS UNICODE _UNICODE)
 target_link_libraries(woo_base PUBLIC zlib dnh_engine SDL3::SDL3-static
     winmm comctl32 gdi32 shlwapi psapi)
 
+target_include_directories(dnh_resources_test SYSTEM PRIVATE source/GcLib)
+target_link_libraries(dnh_resources_test PRIVATE woo_base)
 target_sources(dnh_jobs_test PRIVATE tests/loading.cpp)
 target_include_directories(dnh_jobs_test SYSTEM PRIVATE source/GcLib)
 target_link_libraries(dnh_jobs_test PRIVATE woo_base)
 set_tests_properties(jobs PROPERTIES TIMEOUT 60)
 
 add_executable(dnh_asset_audit EXCLUDE_FROM_ALL tests/assets.cpp)
-target_link_libraries(dnh_asset_audit PRIVATE woo_base)
+target_link_libraries(dnh_asset_audit PRIVATE woo_base bcrypt deflate)
 target_link_options(dnh_asset_audit PRIVATE -static-libgcc -static-libstdc++)
 
 file(GLOB woo_sources CONFIGURE_DEPENDS ${gstd}/*.cpp source/GcLib/directx/*.cpp ${common}/*.cpp)

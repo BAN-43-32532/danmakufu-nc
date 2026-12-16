@@ -25,7 +25,7 @@ struct Listener final: Files::LoadThreadListener {
 void check_file_loading() {
   engine::EngineContext context;
   auto&                 pool = context.jobs;
-  gstd::EngineServices  services{context.log, pool, context.audio};
+  gstd::EngineServices  services{context.log, pool, context.audio, context.files};
   if (!pool.start({1})) std::abort();
   Listener listener;
   auto post = [&](Files& files) { files.AddLoadThreadEvent(new Files::LoadThreadEvent(&listener, L"same", nullptr)); };

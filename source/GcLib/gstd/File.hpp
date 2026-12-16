@@ -217,6 +217,7 @@ class ArchiveFile;
 
 class ArchiveFileEntry {
 	friend FileArchiver;
+	friend FileManager;
 	friend ArchiveFile;
 
 public:
@@ -307,6 +308,7 @@ public:
 	class LoadThreadListener;
 	class LoadThreadEvent;
 	friend ManagedFileReader;
+	friend struct EngineServices;
 
 public:
 	static FileManager* GetBase() { return thisBase_; }
@@ -329,7 +331,7 @@ protected:
 	gstd::CriticalSection lock_;
 	struct Loading;
 	std::unique_ptr<Loading> loading_;
-	std::map<std::wstring, ref_count_ptr<ArchiveFile>> mapArchiveFile_;
+	void ClearArchives();
 	std::map<std::wstring, ref_count_ptr<ByteBuffer>> mapByteBuffer_;
 
 	ref_count_ptr<ByteBuffer> _GetByteBuffer(ref_count_ptr<ArchiveFileEntry> entry);
