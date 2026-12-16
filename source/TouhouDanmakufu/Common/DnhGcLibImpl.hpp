@@ -44,6 +44,7 @@ public:
 	void SetTimerEnable(bool b) { controller_->SetTimerEnable(b); }
 
 	void BeginFrame() { controller_->BeginFrame(); }
+	bool PresentDue(double hz, bool rendered) { return controller_->PresentDue(hz, rendered); }
 	void WaitForSample(std::function_ref<bool()> step) { controller_->WaitForSample(step); }
 	void EndFrame(long long present_ns = 0, bool sync = false) { controller_->EndFrame(present_ns, sync); }
 	void ResetPacing() { controller_->ResetPacing(); }

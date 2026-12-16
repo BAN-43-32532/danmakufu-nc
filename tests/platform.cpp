@@ -87,6 +87,52 @@ auto timing() -> void {
     check(lock.correction(target, {target + 1000, refresh, true}, target) == 0);
     check(lock.correction(target, {}, target) == 0);
   }
+  for (std::int64_t refresh: {33'366'700, 33'333'333, 20'000'000, 41'666'667}) {
+    FramePacer low;
+    check(bool(low.configure({})));
+    auto const       base     = tick * 100;
+    auto             target   = base;
+    auto const       half     = refresh == 33'366'700 || refresh == 33'333'333;
+    int              presents = 0, slots = 0;
+    woo::PresentSlot slot;
+    FramePacer       simulated;
+    check(bool(simulated.configure({.frame_delay = false})));
+    auto now = base;
+    check(simulated.correction(base, {base, refresh}, base) == 0);
+    check(low.correction(base, {base, refresh}, base) == 0);
+    for (int i = 1; i <= 3600; ++i) {
+      auto const edge   = base + (target - base) / refresh * refresh;
+      auto const adjust = low.correction(target + tick, {edge, refresh}, target);
+      check(std::abs(adjust) <= 250'000);
+      target += tick + adjust;
+      check(target - base == (half ? i * refresh / 2 : i * tick));
+      auto const show = low.present_due(1e9 / static_cast<double>(refresh), true);
+      if (half) check(show == (i % 2 == 0));
+      // Model a fully blocking Present(1) and feed actual elapsed time back into the pacer.
+      simulated.begin_at(now);
+      auto const ready = now + 1'000'000;
+      auto const last  = base + (ready - base) / refresh * refresh;
+      auto const end   = show ? last + refresh : ready;
+      if (show) {
+        if (slot.consume()) ++slots;
+        ++presents;
+        check(!slot.consume());
+        slot.submitted();
+      }
+      auto const deadline = simulated.finish_at(end, end - ready, {show ? end : last, refresh});
+      now                 = std::max(deadline, end);
+      check(simulated.last_work_ns() == 1'000'000 && std::abs(now - target) <= refresh);
+    }
+    check(std::abs(now - target) < 100'000);
+    if (slot.consume()) ++slots;
+    check(slots == presents && presents == (half ? 1800 : refresh == 20'000'000 ? 3000 : 1440));
+    std::printf(
+      "refresh=%lld ns ticks=3600 duration=%lld ns presents=%d slots=%d\n", refresh, target - base, presents, slots
+    );
+    low.reset_deadline();
+    check(!low.present_due(30, true) && !low.present_due(30, false) && low.present_due(30, true));
+    check(low.present_due(0, true) && low.present_due(60, true));
+  }
   FramePacer blocked;
   blocked.begin_at(100 * tick);
   blocked.finish_at(101 * tick, tick - 1'500'000, {});

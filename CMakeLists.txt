@@ -114,7 +114,7 @@ target_link_libraries(dnh_engine PRIVATE spdlog deflate zlib d3d12 d3d11 dxgi d3
 dnh_apply_engine_checks(dnh_engine)
 
 enable_testing()
-foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources)
+foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay)
     set(target dnh_${name}_test)
     add_executable(${target} tests/${name}.cpp)
     target_link_libraries(${target} PRIVATE dnh_engine)
@@ -164,6 +164,8 @@ add_library(woo_common STATIC ${woo_sources})
 target_link_libraries(woo_common PUBLIC woo_base)
 target_sources(dnh_resources_test PRIVATE tests/residency.cpp)
 target_link_libraries(dnh_resources_test PRIVATE woo_common)
+target_include_directories(dnh_replay_test SYSTEM PRIVATE ${common})
+target_link_libraries(dnh_replay_test PRIVATE woo_common)
 # Keep expected<T, E> instantiations in one GCC LTO domain across module importers.
 set_property(TARGET woo_base woo_common dnh_engine dnh_asset_audit PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 
@@ -182,6 +184,8 @@ string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${en
 file(CONFIGURE OUTPUT woo.specs CONTENT "@end_files@\n\n" @ONLY)
 target_link_libraries(dnh_config PRIVATE woo_base)
 target_link_libraries(dnh_woo2 PRIVATE woo_common)
+add_test(NAME replay_flow COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR}/tests/replay-flow.ps1"
+    -Exe "$<TARGET_FILE:dnh_woo2>")
 add_test(NAME script_unicode COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR}/tests/unicode.ps1"
     -Exe "$<TARGET_FILE:dnh_woo2>")
 

@@ -278,13 +278,13 @@ public:
 	void Copy(gstd::ref_count_ptr<ScriptCommonData> dataSrc);
 	std::vector<std::string> GetKeyList();
 
-	void ReadRecord(gstd::RecordBuffer& record);
+	bool ReadRecord(gstd::RecordBuffer& record, bool replay = false);
 	void WriteRecord(gstd::RecordBuffer& record);
 
 protected:
 	std::map<std::string, gstd::value> mapValue_;
 
-	gstd::value _ReadRecord(gstd::ByteBuffer& buffer);
+	gstd::value _ReadRecord(gstd::ByteBuffer& buffer, int depth);
 	void _WriteRecord(gstd::ByteBuffer& buffer, gstd::value& comValue);
 };
 

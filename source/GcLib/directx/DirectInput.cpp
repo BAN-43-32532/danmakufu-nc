@@ -194,8 +194,9 @@ KeyReplayManager::~KeyReplayManager()
 }
 void KeyReplayManager::AddTarget(int key)
 {
-	listTarget_.push_back(key);
-	mapLastKeyState_[key] = KEY_FREE;
+	// Scripts can declare a target before binding the virtual key.
+	if (mapLastKeyState_.try_emplace(key, KEY_FREE).second)
+		listTarget_.push_back(key);
 }
 void KeyReplayManager::Update()
 {
@@ -234,7 +235,7 @@ void KeyReplayManager::Update()
 
 			gstd::ref_count_ptr<VirtualKey> key = input_->GetVirtualKey(idKey);
 			int lastKeyState = mapLastKeyState_[idKey];
-			key->SetKeyState(lastKeyState);
+			if (key != NULL) key->SetKeyState(lastKeyState);
 		}
 	}
 	frame_++;
@@ -246,6 +247,7 @@ bool KeyReplayManager::IsTargetKeyCode(int key)
 	for (; itrTarget != listTarget_.end(); itrTarget++) {
 		int idKey = *itrTarget;
 		gstd::ref_count_ptr<VirtualKey> vKey = input_->GetVirtualKey(idKey);
+		if (vKey == NULL) continue;
 		int keyCode = vKey->GetKeyCode();
 		if (key == keyCode) {
 			res = true;
@@ -254,19 +256,37 @@ bool KeyReplayManager::IsTargetKeyCode(int key)
 	}
 	return res;
 }
-void KeyReplayManager::ReadRecord(gstd::RecordBuffer& record)
+bool KeyReplayManager::ValidateRecord(gstd::RecordBuffer& record)
 {
-	int countReplayData = record.GetRecordAsInteger("count");
-
-	ByteBuffer buffer;
-	buffer.SetSize(sizeof(ReplayData) * countReplayData);
-	record.GetRecord("data", buffer.GetPointer(), buffer.GetSize());
-
-	for (int iRec = 0; iRec < countReplayData; iRec++) {
+	static_assert(sizeof(ReplayData) == 12);
+	if (record.GetEntryType("count") != RecordEntry::TYPE_INTEGER || record.GetEntrySize("count") != sizeof(int)
+		|| record.GetEntryType("data") != RecordEntry::TYPE_UNKNOWN) return false;
+	int count = record.GetRecordAsInteger("count");
+	int bytes = record.GetEntrySize("data");
+	if (count < 0 || bytes % sizeof(ReplayData) || count != bytes / sizeof(ReplayData)) return false;
+	auto& buffer = record.GetEntry("data")->GetBufferRef();
+	int previous = 0;
+	for (int i = 0; i < count; ++i) {
 		ReplayData data;
-		buffer.Read(&data, sizeof(ReplayData));
+		memcpy(&data, buffer.GetPointer(i * sizeof(data)), sizeof(data));
+		if (data.frame_ < previous || data.state_ < KEY_FREE || data.state_ > KEY_HOLD) return false;
+		previous = data.frame_;
+	}
+	return true;
+}
+bool KeyReplayManager::ReadRecord(gstd::RecordBuffer& record)
+{
+	if (!ValidateRecord(record)) return false;
+	auto& buffer = record.GetEntry("data")->GetBufferRef();
+	listReplayData_.clear();
+	frame_ = 0;
+	for (auto& item : mapLastKeyState_) item.second = KEY_FREE;
+	for (int i = 0; i < buffer.GetSize(); i += sizeof(ReplayData)) {
+		ReplayData data;
+		memcpy(&data, buffer.GetPointer(i), sizeof(data));
 		listReplayData_.push_back(data);
 	}
+	return true;
 }
 void KeyReplayManager::WriteRecord(gstd::RecordBuffer& record)
 {

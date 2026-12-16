@@ -26,6 +26,7 @@ public:
 	virtual void SetTimerEnable(bool b) { bUseTimer_ = b; }
 
 	void BeginFrame();
+	bool PresentDue(double displayHz, bool rendered);
 	void WaitForSample(std::function_ref<bool()> step);
 	void EndFrame(long long present_ns, bool sync);
 	void ResetPacing();

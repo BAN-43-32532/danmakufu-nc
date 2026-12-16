@@ -35,7 +35,7 @@ auto checked(auto r) -> typename decltype(r)::value_type {
 
 auto GraphicsSession::start() -> void {
   release_scratch();
-  queued = false;
+  slot = {};
   initial_clears_.clear();
   pending_.clear();
   batches_.clear();

@@ -111,7 +111,9 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		infoStage_->GetMersenneTwister()->Initialize(randSeed);
 
 		//リプレイキー
-		keyReplayManager_->ReadRecord(*replayStageData->GetReplayKeyRecord());
+		if (replayStageData->GetReplayKeyRecord() == NULL ||
+			!keyReplayManager_->ReadRecord(*replayStageData->GetReplayKeyRecord()))
+			throw gstd::wexception(L"invalid replay key record");
 
 		//ステージ情報
 		infoStage_->SetScore(replayStageData->GetStartScore());
@@ -164,6 +166,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	//自機スクリプト
 	ref_count_ptr<StgPlayerObject>::unsync objPlayer = NULL;
 	ref_count_ptr<ScriptInformation> infoPlayer = infoStage_->GetPlayerScriptInformation();
+	if (infoPlayer == NULL) throw gstd::wexception(L"player not found");
 	std::wstring pathPlayerScript = infoPlayer->GetScriptPath();
 
 	if (pathPlayerScript.size() > 0) {

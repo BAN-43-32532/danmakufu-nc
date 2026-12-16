@@ -133,7 +133,9 @@ auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64
     return 0;
   auto const multiple = (period_ + refresh / 2) / refresh;
   auto const drift    = multiple * refresh - period_;
-  auto const on_grid  = multiple >= 1 && std::abs(drift) <= period_ / 100;
+  auto const divisor  = (refresh + period_ / 2) / period_;
+  auto const divided  = divisor >= 2 && std::abs(refresh - divisor * period_) <= divisor * period_ / 100;
+  auto const on_grid  = divided || (multiple >= 1 && std::abs(drift) <= period_ / 100);
   auto const phase    = [&](std::int64_t delta) {
     auto const remainder = delta % refresh;
     return remainder > refresh / 2 ? remainder - refresh : remainder < -refresh / 2 ? remainder + refresh : remainder;
@@ -144,9 +146,38 @@ auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64
                          || std::abs(phase(sample.time_ns - previous_.time_ns)) > refresh / 50);
   previous_           = sample;
   if (anchored_ && (!on_grid || sample.variable || unstable)) return 0;
-  anchored_        = true;
-  auto const limit = std::min<std::int64_t>(250'000, period_ / 50);
-  return std::clamp(phase(sample.time_ns - target), -limit, limit);
+  anchored_           = true;
+  auto const limit    = std::min<std::int64_t>(250'000, period_ / 50);
+  auto       error_ns = phase(sample.time_ns - target);
+  if (divided && !sample.variable) {
+    // Subdivide the whole refresh, retaining the fractional ns at odd periods.
+    auto const offset  = ((target - sample.time_ns) % refresh + refresh) % refresh;
+    auto const nearest = (offset * divisor + refresh / 2) / refresh;
+    error_ns           = nearest * refresh / divisor - offset;
+  }
+  return std::clamp(error_ns, -limit, limit);
+}
+
+auto FramePacer::present_due(double display_hz, bool rendered) noexcept -> bool {
+  auto const hz = config_.tick_hz * config_.pseudo_slow;
+  if (!(display_hz >= 10 && display_hz < hz * .98) || config_.fast_mode) {
+    credit_ = 0;
+    due_    = false;
+    return rendered;
+  }
+  auto const refresh  = std::llround(1e9 / display_hz);
+  auto const divisor  = (refresh + period_ / 2) / period_;
+  auto const divided  = divisor >= 2 && std::abs(refresh - divisor * period_) <= divisor * period_ / 100;
+  auto const interval = divided ? divisor * period_ : refresh;
+  // Keep at most one missed presentation when Woo skips drawing a tick.
+  credit_            += period_;
+  if (credit_ >= interval) {
+    credit_ %= interval;
+    due_     = true;
+  }
+  if (!rendered || !due_) return false;
+  due_ = false;
+  return true;
 }
 
 auto FramePacer::end_frame(std::int64_t present_ns, bool sync) -> std::int64_t {

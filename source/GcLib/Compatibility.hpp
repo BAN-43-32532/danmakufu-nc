@@ -1,6 +1,21 @@
 #pragma once
 
 namespace woo {
+// A successful swap queues exactly one wait. Offscreen submits never touch it.
+class PresentSlot {
+ public:
+  auto submitted() noexcept -> void { pending_ = true; }
+
+  [[nodiscard]] auto consume() noexcept -> bool {
+    auto const pending = pending_;
+    pending_           = false;
+    return pending;
+  }
+
+ private:
+  bool pending_{};
+};
+
 // KEY_FREE, KEY_PUSH, KEY_PULL, KEY_HOLD are stable script/replay values.
 constexpr auto next_key(bool down, int previous) noexcept -> int {
   if (down) return previous == 0 ? 1 : 3;

@@ -89,6 +89,7 @@ void ByteBuffer::SetSize(int size)
 }
 DWORD ByteBuffer::Write(LPVOID buf, DWORD size)
 {
+	if (!size) return 0;
 	if (offset_ + size > reserve_) {
 		int sizeNew = (offset_ + size) * 2;
 		_Resize(sizeNew);
@@ -102,6 +103,7 @@ DWORD ByteBuffer::Write(LPVOID buf, DWORD size)
 }
 DWORD ByteBuffer::Read(LPVOID buf, DWORD size)
 {
+	if (!size) return 0;
 	memcpy(buf, &data_[offset_], size);
 	offset_ += size;
 	return size;
@@ -181,7 +183,7 @@ bool File::CreateDirectory()
 		return true;
 
 	std::vector<std::wstring> str = StringUtility::Split(dir, L"\\/");
-	std::wstring tPath = L"";
+	std::wstring tPath;
 	for (int iDir = 0; iDir < str.size(); iDir++) {
 		tPath += str[iDir] + L"\\";
 		WIN32_FIND_DATA fData;
@@ -192,8 +194,9 @@ bool File::CreateDirectory()
 			attr.lpSecurityDescriptor = NULL;
 			attr.bInheritHandle = FALSE;
 			::CreateDirectory(tPath.c_str(), &attr);
+		} else {
+			::FindClose(hFile);
 		}
-		::FindClose(hFile);
 	}
 	return true;
 }
@@ -305,6 +308,7 @@ std::vector<std::wstring> File::GetFilePathList(std::wstring dir)
 	HANDLE hFind;
 	std::wstring findDir = dir + L"*.*";
 	hFind = FindFirstFile(findDir.c_str(), &data);
+	if (hFind == INVALID_HANDLE_VALUE) return res;
 	do {
 		std::wstring name = data.cFileName;
 		if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
@@ -336,6 +340,7 @@ std::vector<std::wstring> File::GetDirectoryPathList(std::wstring dir)
 	HANDLE hFind;
 	std::wstring findDir = dir + L"*.*";
 	hFind = FindFirstFile(findDir.c_str(), &data);
+	if (hFind == INVALID_HANDLE_VALUE) return res;
 	do {
 		std::wstring name = data.cFileName;
 		if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (name != L".." && name != L".")) {

@@ -234,6 +234,10 @@ SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) {
   auto* app     = session.app;
   if (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return SDL_APP_SUCCESS;
   if (app->headless) return SDL_APP_CONTINUE;
+  if (event->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
+    session.metrics = session.window.metrics();
+    EFpsController::GetInstance()->ResetPacing();
+  }
   if (
     event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED
     || event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED
@@ -276,7 +280,9 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
       SDL_Event     event{};
       // Consume a DXGI slot exactly once per Present, including after skipped ticks.
       auto& session = EDirectGraphics::GetInstance()->session;
-      session.wait_for_slot();
+      app->sync_display_hz = app->backend_request.vsync ? static_cast<Session*>(state)->metrics.rate.hz : 0;
+      // On slow displays defer the slot until we know a frame will reach the swap chain.
+      if (!app->sync_display_hz || app->sync_display_hz >= fps->GetFps() * .98) session.wait_for_slot();
       // Keep making bounded progress even on uncapped frames with no slack.
       for (int step = 0; step < 8 && session.drain_retired_step(); ++step) {}
       // Bound each wait to 1 ms. The pacer reserves the final 2 ms for timer alignment.

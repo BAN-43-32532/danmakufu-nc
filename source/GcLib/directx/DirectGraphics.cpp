@@ -128,7 +128,7 @@ void DirectGraphics::BeginScene(bool bClear) {
   camera_->UpdateDeviceWorldViewMatrix();
 }
 
-void DirectGraphics::EndScene(bool screenshot) {
+void DirectGraphics::EndScene(bool screenshot, bool present) {
   // Offscreen passes stay ordered in the current frame. A snapshot flushes its own readback.
   if (textureTarget_ != NULL) return;
 
@@ -147,12 +147,17 @@ void DirectGraphics::EndScene(bool screenshot) {
     );
     SaveBackSurfaceToFile(PathProperty::GetModuleDirectory() + name);
   }
-  session.frame.presents.push_back({session.canvas, session.output, session.present});
+  auto const slot = std::chrono::steady_clock::now();
+  if (present) {
+    session.wait_for_slot();
+    session.frame.presents.push_back({session.canvas, session.output, session.present});
+  }
+  auto const waited = std::chrono::steady_clock::now() - slot;
   session.flush();
   auto const begin = std::chrono::steady_clock::now();
-  auto const ok = !session.failed && session.present_frame();
-  session.present_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count();
-  session.queued = ok && session.device.native_window;
+  auto const ok = !session.failed && (!present || session.present_frame());
+  session.present_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin + waited).count();
+  if (present && ok && session.device.native_window) session.slot.submitted();
   if (!ok) _Restore();
   else {
     session.collect();

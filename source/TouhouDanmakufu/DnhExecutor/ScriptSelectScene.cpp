@@ -741,8 +741,10 @@ void PlayTypeSelectScene::Work()
 			{
 				//リプレイ
 				std::vector<int> listReplayIndex = replayInfoManager_->GetIndexList();
+				if (indexSelect < 1 || indexSelect > listReplayIndex.size()) return;
 				int replayIndex = listReplayIndex[indexSelect-1];
 				ref_count_ptr<ReplayInformation> replay = replayInfoManager_->GetInformation(replayIndex);
+				if (replay == NULL) return;
 
 				SceneManager* sceneManager = SystemController::GetInstance()->GetSceneManager();
 				sceneManager->TransStgScene(info_, replay);

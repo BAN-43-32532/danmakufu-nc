@@ -283,7 +283,7 @@ gstd::value StgControlScript::Func_AddReplayTargetVirtualKey(gstd::script_machin
 	infoSystem->AddReplayTargetKey(id);
 	if (stageController != NULL) {
 		ref_count_ptr<KeyReplayManager> keyReplayManager = stageController->GetKeyReplayManager();
-		keyReplayManager->AddTarget(id);
+		if (keyReplayManager != NULL) keyReplayManager->AddTarget(id);
 	}
 
 	return value();
@@ -1058,7 +1058,7 @@ gstd::value StgControlScript::Func_SaveReplay(gstd::script_machine* machine, int
 	std::wstring userName = argv[1].as_string();
 	replayInfoActive->SetUserName(userName);
 
-	replayInfoActive->SaveToFile(infoMain->GetScriptPath(), index);
-	bool res = true;
+	bool res = replayInfoActive->SaveToFile(infoMain->GetScriptPath(), index);
+	if (!res) ELogger::WriteTop(L"SaveReplay failed: " + infoMain->GetScriptPath() + L" slot " + std::to_wstring(index));
 	return value(machine->get_engine()->get_boolean_type(), res);
 }

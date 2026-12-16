@@ -59,8 +59,10 @@ void StgSystemController::Start(ref_count_ptr<ScriptInformation> infoPlayer, ref
 		packageController_->Initialize();
 	} else {
 		ref_count_ptr<ReplayInformation::StageData> replayStageData = NULL;
-		if (infoReplay != NULL)
+		if (infoReplay != NULL) {
 			replayStageData = infoReplay->GetStageData(0);
+			if (replayStageData == NULL) throw gstd::wexception(L"invalid replay stage index");
+		}
 		ref_count_ptr<StgStageInformation> infoStage = new StgStageInformation();
 		infoStage->SetMainScriptInformation(infoMain);
 		infoStage->SetPlayerScriptInformation(infoPlayer);
@@ -595,7 +597,10 @@ ref_count_ptr<ReplayInformation> StgSystemController::CreateReplayInformation()
 	ref_count_ptr<ReplayInformation> res = new ReplayInformation();
 
 	//メインスクリプト関連
+	if (stageController_ == NULL) throw gstd::wexception(L"no stage to record");
 	ref_count_ptr<StgStageInformation> infoLastStage = stageController_->GetStageInformation();
+	if (infoLastStage == NULL || infoLastStage->GetPlayerScriptInformation() == NULL || infoLastStage->GetReplayData() == NULL)
+		throw gstd::wexception(L"incomplete replay stage");
 	ref_count_ptr<ScriptInformation> infoMain = infoSystem_->GetMainScriptInformation();
 	std::wstring pathMainScript = infoMain->GetScriptPath();
 	std::wstring nameMainScript = PathProperty::GetFileName(pathMainScript);
@@ -618,7 +623,9 @@ ref_count_ptr<ReplayInformation> StgSystemController::CreateReplayInformation()
 		std::vector<ref_count_ptr<StgStageStartData>> listStageData = infoPackage->GetStageDataList();
 		for (int iStage = 0; iStage < listStageData.size(); iStage++) {
 			ref_count_ptr<StgStageStartData> stageData = listStageData[iStage];
+			if (stageData == NULL) throw gstd::wexception(L"missing replay stage");
 			ref_count_ptr<StgStageInformation> infoStage = stageData->GetStageInformation();
+			if (infoStage == NULL || infoStage->GetReplayData() == NULL) throw gstd::wexception(L"incomplete replay stage");
 			ref_count_ptr<ReplayInformation::StageData> replayStageData = infoStage->GetReplayData();
 			res->SetStageData(infoStage->GetStageIndex(), replayStageData);
 

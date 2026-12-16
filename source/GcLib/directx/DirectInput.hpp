@@ -280,7 +280,8 @@ public:
 	bool IsTargetKeyCode(int key);
 
 	void Update();
-	void ReadRecord(gstd::RecordBuffer& record);
+	bool ReadRecord(gstd::RecordBuffer& record);
+	static bool ValidateRecord(gstd::RecordBuffer& record);
 	void WriteRecord(gstd::RecordBuffer& record);
 
 protected:

@@ -184,11 +184,13 @@ bool EApplication::_Loop() {
   bool const capture_stage = warp && stage_captures.contains(stage_tick);
   bool const render = warp && (capture_frame || capture_stage ||
       (sample_only ? (stage_limit ? stage_tick == stage_limit : frames + 1 == frame_limit) : stage_tick >= warp_from));
-  if (render || (!headless && (screenshot || !fpsController->IsSkip()))) {
+  bool const draw = render || (!headless && (screenshot || !fpsController->IsSkip()));
+  bool const present = headless || fpsController->PresentDue(sync_display_hz, draw);
+  if (draw) {
     graphics->BeginScene();
     taskManager->CallRenderFunction();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(graphics->session, dump);
-    graphics->EndScene(screenshot);
+    graphics->EndScene(screenshot, present);
     auto save = [&](wchar_t const* suffix, int n) {
       return graphics->session.capture(graphics->session.output, dump + suffix + std::to_wstring(n) + L".bmp", nullptr);
     };

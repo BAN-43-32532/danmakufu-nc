@@ -25,9 +25,9 @@ private:
 
 	std::wstring comment_;
 	std::wstring userName_;
-	_int64 totalScore_;
-	double fpsAvarage_;
-	SYSTEMTIME date_;
+	_int64 totalScore_{};
+	double fpsAvarage_{};
+	SYSTEMTIME date_{};
 	ref_count_ptr<ScriptCommonData> userData_;
 	std::map<int, ref_count_ptr<StageData>> mapStageData_;
 
@@ -59,7 +59,7 @@ public:
 	gstd::value GetUserData(std::string key);
 	bool IsUserDataExists(std::string key);
 
-	ref_count_ptr<StageData> GetStageData(int stage) { return mapStageData_[stage]; }
+	ref_count_ptr<StageData> GetStageData(int stage) { auto it = mapStageData_.find(stage); return it == mapStageData_.end() ? NULL : it->second; }
 	void SetStageData(int stage, ref_count_ptr<StageData> data) { mapStageData_[stage] = data; }
 	std::vector<int> GetStageIndexList();
 
@@ -73,6 +73,8 @@ public:
 	StageData()
 	{
 		recordKey_ = new gstd::RecordBuffer();
+		recordKey_->SetRecordAsInteger("count", 0);
+		recordKey_->SetRecord("data", nullptr, 0);
 		scoreStart_ = 0;
 		scoreLast_ = 0;
 	}
@@ -98,6 +100,7 @@ public:
 	void SetRandSeed(int seed) { randSeed_ = seed; }
 	float GetFramePerSecond(int frame)
 	{
+		if (frame < 0) return 0;
 		int index = frame / 60;
 		int res = index < listFramePerSecond_.size() ? listFramePerSecond_[index] : 0;
 		return res;
@@ -125,7 +128,7 @@ public:
 	int GetPlayerRebirthFrame() { return playerRebirthFrame_; }
 	void SetPlayerRebirthFrame(int frame) { playerRebirthFrame_ = frame; }
 
-	void ReadRecord(gstd::RecordBuffer& record);
+	bool ReadRecord(gstd::RecordBuffer& record);
 	void WriteRecord(gstd::RecordBuffer& record);
 
 private:
@@ -136,10 +139,10 @@ private:
 
 	_int64 scoreStart_;
 	_int64 scoreLast_;
-	_int64 graze_;
-	_int64 point_;
-	int frameEnd_;
-	int randSeed_;
+	_int64 graze_{};
+	_int64 point_{};
+	int frameEnd_{};
+	int randSeed_{};
 	std::vector<float> listFramePerSecond_;
 	ref_count_ptr<gstd::RecordBuffer> recordKey_;
 	std::map<std::string, ref_count_ptr<gstd::RecordBuffer>> mapCommonData_;
@@ -149,10 +152,10 @@ private:
 	std::wstring playerScriptFileName_;
 	std::wstring playerScriptReplayName_;
 
-	double playerLife_;
-	double playerBombCount_;
-	double playerPower_;
-	int playerRebirthFrame_; //くらいボム有効フレーム
+	double playerLife_{};
+	double playerBombCount_{};
+	double playerPower_{};
+	int playerRebirthFrame_{}; //くらいボム有効フレーム
 };
 
 /**********************************************************

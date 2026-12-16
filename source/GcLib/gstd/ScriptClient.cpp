@@ -1236,67 +1236,68 @@ std::vector<std::string> ScriptCommonData::GetKeyList()
 	}
 	return res;
 }
-void ScriptCommonData::ReadRecord(gstd::RecordBuffer& record)
+bool ScriptCommonData::ReadRecord(gstd::RecordBuffer& record, bool replay)
 {
-	mapValue_.clear();
-
-	std::vector<std::string> listKey = record.GetKeyList();
-	for (int iKey = 0; iKey < listKey.size(); iKey++) {
-		std::string key = listKey[iKey];
-		std::string keyValSize = StringUtility::Format("%s_size", key.c_str());
-		if (!record.IsExists(keyValSize)) //サイズ自身がキー登録されている
+	decltype(mapValue_) values;
+	for (auto const& key : record.GetKeyList()) {
+		auto sizeKey = key + "_size";
+		if (!record.IsExists(sizeKey)) {
+			if (replay && (!key.ends_with("_size") || !record.IsExists(key.substr(0, key.size() - 5)))) return false;
 			continue;
-		int valSize = record.GetRecordAsInteger(keyValSize);
-
-		gstd::ByteBuffer buffer;
-		buffer.SetSize(valSize);
-		record.GetRecord(key, buffer.GetPointer(), valSize);
-		gstd::value comVal = _ReadRecord(buffer);
-		mapValue_[key] = comVal;
+		}
+		if (record.GetEntrySize(sizeKey) != sizeof(int) || record.GetEntryType(sizeKey) != RecordEntry::TYPE_INTEGER
+			|| record.GetEntryType(key) != RecordEntry::TYPE_UNKNOWN) return false;
+		int size = record.GetRecordAsInteger(sizeKey);
+		auto& buffer = record.GetEntry(key)->GetBufferRef();
+		if (size < 0 || size != buffer.GetSize()) return false;
+		buffer.Seek(0);
+		auto item = _ReadRecord(buffer, 0);
+		if (!item.has_data() || buffer.GetOffset() != size) return false;
+		values[key] = item;
 	}
+	mapValue_.swap(values);
+	return true;
 }
-gstd::value ScriptCommonData::_ReadRecord(gstd::ByteBuffer& buffer)
+gstd::value ScriptCommonData::_ReadRecord(gstd::ByteBuffer& buffer, int depth)
 {
-	script_type_manager* scriptTypeManager = ScriptClientBase::GetDefaultScriptTypeManager();
-	gstd::value res;
-	type_data::type_kind kind = (type_data::type_kind)buffer.ReadInteger();
-
-	if (kind == type_data::tk_real) {
-		long double data = buffer.ReadDouble();
-		res = gstd::value(scriptTypeManager->get_real_type(), data);
-	} else if (kind == type_data::tk_char) {
-		wchar_t data;
-		buffer.Read(&data, sizeof(wchar_t));
-		// A top-level character has its own length-delimited record.
-		if (data >= 0xd800 && data <= 0xdbff && buffer.GetSize() - buffer.GetOffset() == sizeof(wchar_t)) {
-			std::wstring units(1, data);
-			buffer.Read(&data, sizeof(wchar_t));
-			units += data;
-			std::wstring_view view(units);
-			res = gstd::value(scriptTypeManager->get_char_type(), engine::text::take_point(view));
-		} else {
-			res = gstd::value(scriptTypeManager->get_char_type(), data);
-		}
-	} else if (kind == type_data::tk_boolean) {
-		bool data = buffer.ReadBoolean();
-		res = gstd::value(scriptTypeManager->get_boolean_type(), data);
-	} else if (kind == type_data::tk_array) {
-		int arrayLength = buffer.ReadInteger();
-		value v;
-		std::wstring units;
-		for (int iArray = 0; iArray < arrayLength; iArray++) {
-			value arrayValue = _ReadRecord(buffer);
-			if (arrayValue.get_type() == scriptTypeManager->get_char_type()) {
-				units += static_cast<wchar_t>(arrayValue.as_char());
-				continue;
-			}
-			v.append(scriptTypeManager->get_array_type(arrayValue.get_type()),
-				arrayValue);
-		}
-		res = units.empty() ? v : value(scriptTypeManager->get_array_type(scriptTypeManager->get_char_type()), units);
+	auto remaining = [&] { return buffer.GetSize() - buffer.GetOffset(); };
+	if (depth > 128 || remaining() < sizeof(int)) return {};
+	auto* types = ScriptClientBase::GetDefaultScriptTypeManager();
+	int kind = buffer.ReadInteger();
+	if (kind == type_data::tk_real && remaining() >= sizeof(double))
+		return value(types->get_real_type(), static_cast<long double>(buffer.ReadDouble()));
+	if (kind == type_data::tk_boolean && remaining() >= 1) {
+		char bit = buffer.ReadCharacter();
+		if (bit == 0 || bit == 1) return value(types->get_boolean_type(), bit != 0);
 	}
-
-	return res;
+	if (kind == type_data::tk_char && remaining() >= sizeof(wchar_t)) {
+		wchar_t unit;
+		buffer.Read(&unit, sizeof(unit));
+		if (!depth && unit >= 0xd800 && unit <= 0xdbff && remaining() == sizeof(wchar_t)) {
+			wchar_t low;
+			buffer.Read(&low, sizeof(low));
+			if (low < 0xdc00 || low > 0xdfff) return {};
+			return value(types->get_char_type(), static_cast<char32_t>(0x10000 + (unit - 0xd800) * 1024 + low - 0xdc00));
+		}
+		return value(types->get_char_type(), unit);
+	}
+	if (kind != type_data::tk_array || remaining() < sizeof(int)) return {};
+	int count = buffer.ReadInteger();
+	if (count < 0 || count > remaining() / 5) return {};
+	value array;
+	std::wstring units;
+	for (int i = 0; i < count; ++i) {
+		auto item = _ReadRecord(buffer, depth + 1);
+		if (!item.has_data()) return {};
+		if (item.get_type() == types->get_char_type()) {
+			units += static_cast<wchar_t>(item.as_char());
+		} else {
+			array.append(types->get_array_type(item.get_type()), item);
+		}
+	}
+	// No element type is stored for empty arrays. Keep a real, zero-length value.
+	if (!units.empty() || !array.has_data()) return value(types->get_array_type(types->get_char_type()), units);
+	return array;
 }
 void ScriptCommonData::WriteRecord(gstd::RecordBuffer& record)
 {
@@ -1315,6 +1316,7 @@ void ScriptCommonData::WriteRecord(gstd::RecordBuffer& record)
 }
 void ScriptCommonData::_WriteRecord(gstd::ByteBuffer& buffer, gstd::value& comValue)
 {
+	if (!comValue.has_data()) throw gstd::wexception(L"empty CommonData value");
 	type_data::type_kind kind = comValue.get_type()->get_kind();
 	buffer.WriteInteger(kind);
 	if (kind == type_data::tk_real) {

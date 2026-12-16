@@ -2,6 +2,7 @@
 #include <utility>
 
 #include "DxConstant.hpp"
+#include "../Compatibility.hpp"
 import dnh.engine.core.types;
 import dnh.engine.image;
 import dnh.engine.shader;
@@ -107,9 +108,9 @@ struct GraphicsSession {
   }
 
   long long present_ns{};
-  bool queued{};
+  woo::PresentSlot slot;
   auto wait_for_slot() -> void {
-    if (!std::exchange(queued, false) || kind_ == backend_kind::vulkan) return;
+    if (!slot.consume() || kind_ == backend_kind::vulkan) return;
     if (!with_renderer([](auto& r) {return r.wait_for_frame();})) failed = true;
   }
 

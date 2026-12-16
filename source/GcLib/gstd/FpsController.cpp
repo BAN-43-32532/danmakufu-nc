@@ -28,6 +28,11 @@ void FpsController::BeginFrame()
 	pacer.begin_frame();
 }
 
+bool FpsController::PresentDue(double displayHz, bool rendered)
+{
+	return timing_->pacer.present_due(displayHz, rendered);
+}
+
 void FpsController::ResetPacing()
 {
 	timing_->deadline = 0;

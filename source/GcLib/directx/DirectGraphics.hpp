@@ -105,7 +105,7 @@ public:
   DirectGraphicsConfig& GetConfigData() { return config_; }
 
 	void BeginScene(bool bClear = true); //描画開始
-	void EndScene(bool screenshot = false); //描画終了
+	void EndScene(bool screenshot = false, bool present = true); //描画終了
 	void ClearRenderTarget();
 	void ClearRenderTarget(RECT rect);
 	void SetRenderTarget(gstd::ref_count_ptr<Texture> texture);
