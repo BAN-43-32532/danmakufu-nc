@@ -230,15 +230,16 @@ struct ComparisonSpace: StgIntersectionSpace {
 };
 
 struct Scene {
-  Motion                          moves;
-  int                             dispatches{};
-  StableOrder                     order;
-  ComparisonSpace                 space;
-  Targets                         shots, probes;
-  ref_count_ptr<Observer>::unsync observer = new Observer();
-  std::vector<Body>               state;
-  std::vector<Id>                 priorities, draw;
-  std::vector<std::list<Id>>      buckets{101};
+  Motion                           moves;
+  int                              dispatches{};
+  std::vector<Handle>              handles;
+  std::array<std::vector<Id>, 101> bins;
+  ComparisonSpace                  space;
+  Targets                          shots, probes;
+  ref_count_ptr<Observer>::unsync  observer = new Observer();
+  std::vector<Body>                state;
+  std::vector<Id>                  priorities, draw;
+  std::vector<std::list<Id>>       buckets{101};
 
   explicit Scene(Id n): state(n), priorities(n), draw(n) {
     check(space.Initialize(4, -100, -100, 740, 740));
@@ -246,6 +247,10 @@ struct Scene {
     for (Id i = 0; i < n; ++i) {
       state[i]      = {32. + double(rng() % 320), 32. + double(rng() % 384), .025, double(rng() % 360)};
       priorities[i] = static_cast<Id>(rng() % 101);
+      auto& b       = state[i];
+      handles.push_back(moves.append(
+        i, i % 2 ? Kind::polar : Kind::linear, {b.x, b.y, b.speed, i % 2 ? b.angle : .01, 0., i % 2 ? .125 : 0., 2., 2.}
+      ));
       shots.emplace_back(new Ball(int(i)));
     }
     for (int i = 0; i < 17; ++i) {
@@ -256,7 +261,7 @@ struct Scene {
     }
   }
 
-  auto step(engine::simd::Plan const& plan, engine::jobs::JobSystem& jobs, bool old) -> Time {
+  auto step(engine::simd::Plan const& plan, engine::jobs::JobSystem& jobs, bool old, bool ordered) -> Time {
     auto t0 = Clock::now();
     if (old) {
       for (Id i = 0; i < state.size(); ++i) {
@@ -272,32 +277,22 @@ struct Scene {
         }
       }
     } else {
-      for (Id i = 0; i < state.size(); ++i) {
-        auto& b = state[i];
-        moves.append(
-          i,
-          i % 2 ? Kind::polar : Kind::linear,
-          {b.x, b.y, b.speed, i % 2 ? b.angle : .01, 0., i % 2 ? .125 : 0., 2., 2.}
-        );
-      }
-      auto parallel = moves.run(plan, {0., 0., 384., 448.}, &jobs);
+      if (ordered)
+        for (auto h: handles) check(moves.select(h, h.id));
+      auto parallel =
+        ordered ? moves.run_selected(plan, {0., 0., 384., 448.}, &jobs) : moves.run(plan, {0., 0., 384., 448.}, &jobs);
       if (parallel) ++dispatches;
-      for (auto h: moves.order()) {
-        auto  r = moves.result(*moves.slot(h));
-        auto& b = state[h.id];
-        b.x     = r.x;
-        b.y     = r.y;
-        if (h.id % 2) b.angle = r.b;
-        check(!r.outside);
-      }
-      moves.clear();
+      check(moves.exceptions().empty());
     }
     auto t1 = Clock::now();
     observer->seen.clear();
     for (auto& q: probes) space.RegistTargetA(q);
     for (Id i = 0; i < shots.size(); ++i) {
-      auto& b = state[i];
-      static_cast<Ball*>(shots[i].GetPointer())->place(b.x, b.y, 3.);
+      if (old) static_cast<Ball*>(shots[i].GetPointer())->place(state[i].x, state[i].y, 3.);
+      else {
+        auto b = moves.result(*moves.slot(handles[i]));
+        static_cast<Ball*>(shots[i].GetPointer())->place(b.x, b.y, 3.);
+      }
       space.RegistTargetB(shots[i]);
     }
     if (old) space.original();
@@ -312,8 +307,12 @@ struct Scene {
         b.clear();
       }
     } else {
-      auto ranks = order.scatter(priorities, 101);
-      for (Id i = 0; i < ranks.size(); ++i) draw[ranks[i]] = i;
+      for (Id i = 0; i < priorities.size(); ++i) bins[priorities[i]].push_back(i);
+      auto it = draw.begin();
+      for (auto& bucket: bins) {
+        it = std::copy(bucket.begin(), bucket.end(), it);
+        bucket.clear();
+      }
     }
     auto t3 = Clock::now();
     auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
@@ -325,9 +324,10 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
   std::vector<std::unique_ptr<Scene>> scenes;
   std::vector<engine::simd::Plan>     plans;
   std::vector<std::string_view>       labels;
-  for (auto name: {"old", "scalar", "sse2", "avx2"}) {
+  for (auto name: {"old", "scalar", "sse2", "avx2", "ordered"}) {
     engine::simd::Plan plan;
-    if (!plan.select(std::string_view(name) == "old" ? "scalar" : name)) continue;
+    if (!plan.select(std::string_view(name) == "old" ? "scalar" : std::string_view(name) == "ordered" ? "avx2" : name))
+      continue;
     scenes.push_back(std::make_unique<Scene>(n));
     plans.push_back(plan);
     labels.push_back(name);
@@ -337,13 +337,17 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
     for (std::size_t k = 0; k < plans.size(); ++k) {
       auto              j = (k + static_cast<unsigned>(f)) % plans.size();
       woo::BatchContext ctx(plans[j], jobs);
-      auto              t = scenes[j]->step(plans[j], jobs, j == 0);
+      auto              t = scenes[j]->step(plans[j], jobs, j == 0, labels[j] == "ordered");
       if (f >= 4) stats[j].push_back(t);
     }
     for (std::size_t j = 1; j < plans.size(); ++j) {
       auto& a = *scenes[0];
       auto& b = *scenes[j];
-      check(!std::memcmp(a.state.data(), b.state.data(), n * sizeof(Body)));
+      for (Id k = 0; k < n; ++k) {
+        auto r = b.moves.result(*b.moves.slot(b.handles[k]));
+        Body actual{r.x, r.y, r.a, k % 2 ? r.b : b.state[k].angle};
+        check(!std::memcmp(&a.state[k], &actual, sizeof(Body)));
+      }
       check(a.observer->seen == b.observer->seen && !a.observer->seen.empty());
       check(a.draw == b.draw);
     }
@@ -363,7 +367,101 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
       s[(s.size() * 95 - 1) / 100].total
     );
     std::printf("parallel %u %s %d\n", n, labels[i].data(), scenes[i]->dispatches);
+    std::sort(s.begin(), s.end(), [](auto a, auto b) { return a.movement < b.movement; });
+    std::printf(
+      "motion %u %s %.6f %.6f\n", n, labels[i].data(), s[s.size() / 2].movement, s[(s.size() * 95 - 1) / 100].movement
+    );
   }
+}
+
+void resident() {
+  for (auto name: {"scalar", "sse2", "sse41", "avx2", "avx512"}) {
+    engine::simd::Plan plan;
+    if (!plan.select(name)) continue;
+    Motion              m;
+    std::vector<Handle> h;
+    for (Id i = 0; i < 517; ++i) h.push_back(m.append(i, Kind::linear, {double(i), 0., 1., 0., 1., 0., 10., 1.}));
+    check(m.erase(h[1]) && !m.erase(h[1]) && m.slot(h.back())->location == 1);
+    auto polar = m.append(1, Kind::polar, {0., 0., 2., 90., 0., 0., 10., 0.});
+    check(!m.slot(h[1]) && m.slot(polar));
+    check(m.select(h[0], 9) && !m.select(h[0], 10));
+    check(m.select(polar, 4) && m.select(h.back(), 3));
+    check(!m.run_selected(plan, {-1., -1., 1., 1.}, nullptr));
+    auto events = m.exceptions();
+    check(events.size() == 3 && events[0].handle.id == 516 && events[1].handle.id == 1 && events[2].handle.id == 0);
+    check(m.result(*m.slot(h[2])).x == 2. && m.result(*m.slot(h.back())).x == 518.);
+    check(!m.selected() && m.size() == 517);
+    check(m.select(h[0], 1, {true, true}) && m.select(h[2], 0, {false, false}));
+    check(!m.run_selected(plan, {-100., -100., 100., 100.}, nullptr));
+    check(m.exceptions().size() == 1 && m.exceptions().front().notified);
+    check(m.result(*m.slot(h[0])).x == 2. && m.result(*m.slot(h[2])).x == 4.);
+    auto replacement = m.append(1, Kind::linear, {1., 0., 0., 0., 0., 0., 0., 0.});
+    check(!m.slot(polar) && m.slot(replacement) && m.size() == 517);
+    for (auto i: {516u, 0u, 258u, 256u, 255u}) check(m.erase(h[i]));
+    check(m.size() == 512 && m.slot(replacement));
+    Motion seq;
+    auto a = seq.append(5, Kind::linear, {0., 0., 1., 0., 0., 0., 0., 0.});
+    auto b = seq.append(6, Kind::linear, {0., 0., 1., 0., 0., 0., 0., 0.});
+    for (int frame = 0; frame < 2; ++frame) {
+      check(seq.select(b, 2) && seq.select(a, 4) && seq.selected() == 2);
+      check(!seq.run_selected(plan, {}, nullptr));
+      check(seq.exceptions().size() == 2 && seq.exceptions()[0].handle == b);
+    }
+    check(seq.select(b, 2) && !seq.run_selected(plan, {}, nullptr));
+    check(seq.result(*seq.slot(b)).x == 3. && seq.result(*seq.slot(a)).x == 2.);
+    check(seq.select(b, 2) && seq.select(a, 4) && !seq.run_selected(plan, {}, nullptr));
+    check(seq.select(b, 2) && seq.select(a, 4, {true, true}) && !seq.run_selected(plan, {}, nullptr));
+    check(seq.result(*seq.slot(b)).x == 5. && seq.result(*seq.slot(a)).x == 3.);
+  }
+}
+
+void lifetime() {
+  StgMoveObject escaped(nullptr);
+  escaped.SetPositionX(15.);
+  escaped.SetSpeed(3.);
+  StgComponent<StgMovePlans> extra;
+  StgComponent<StgMovePlans> replacement;
+  gstd::ref_count_ptr<StgMovePattern>::unsync retained;
+  {
+    StgComponent<StgMovePlans>::Store table;
+    extra.Bind(table, 37);
+    extra.Get()[9] = escaped.GetPattern();
+    escaped.BindMotion(table, 3);
+    check(escaped.Bound());
+    escaped.SetDirectionAngle(0.);
+    auto angle = escaped.GetPattern();
+    angle->Move();
+    check(escaped.GetPositionX() == 18.);
+    auto* xy = new StgMovePattern_XY(&escaped);
+    xy->SetSpeedX(2.);
+    xy->SetSpeedY(1.);
+    escaped.SetPattern(xy);
+    xy->SetAccelerationX(1.);
+    xy->Move();
+    check(escaped.GetPositionX() == 21. && escaped.GetPositionY() == 1. && xy->GetSpeedX() == 3.);
+    check(angle->GetSpeed() == 3.);
+    {
+      StgMoveObject short_lived(nullptr);
+      short_lived.BindMotion(table, 6);
+      short_lived.SetSpeed(17.);
+      check(short_lived.GetSpeed() == 17.);
+      retained = short_lived.GetPattern();
+      short_lived.SetSpeed(19.);
+    }
+    check(retained->GetSpeed() == 19.);
+    StgMoveObject reused(nullptr);
+    reused.BindMotion(table, 6);
+    reused.SetSpeed(9.);
+    check(reused.GetSpeed() == 9.);
+    replacement.Bind(table, 6);
+    check(!reused.Bound() && reused.GetSpeed() == 9.);
+    reused.BindMotion(table, 7);
+    reused.BindMotion(table, 8);
+    check(reused.Bound() && reused.GetSpeed() == 9.);
+  }
+  check(!escaped.Bound() && escaped.GetPositionX() == 21. && extra.Get().contains(9));
+  escaped.GetPattern()->Move();
+  check(escaped.GetPositionX() == 25.);
 }
 
 void schedule(engine::jobs::JobSystem& jobs) {
@@ -375,7 +473,7 @@ void schedule(engine::jobs::JobSystem& jobs) {
   MotionCost free_dispatch{0., 1., 1.}, expensive{1.e12, 1., 1.};
   check(m.run(plan, {}, &jobs, &free_dispatch) == (workers >= 2));
   check(!m.run(plan, {}, &jobs, &expensive));
-  for (auto h: m.order()) check(m.result(*m.slot(h)).x == 2.);
+  for (Id id = 0; id < m.size(); ++id) check(m.result(*m.slot({id, 0})).x == 2.);
 }
 
 void queries(engine::jobs::JobSystem& jobs, bool bench) {
@@ -414,10 +512,113 @@ void queries(engine::jobs::JobSystem& jobs, bool bench) {
     std::puts("");
   }
 }
+// Isolate arithmetic from activity selection, cache hit rate and pool scheduling.
+// One thread, the same mixed population as density(), plus continuous random angles.
+void kernels(Id n, bool shared) {
+  using namespace engine::simd;
+
+  struct Trial {
+    Plan                               plan;
+    std::vector<Linear>                xy;
+    std::vector<Polar>                 direct, cached;
+    WaveCache                          waves;
+    Motion                             pool;
+    std::vector<Handle>                order;
+    std::array<std::vector<double>, 5> samples;
+  };
+
+  auto const                          blocks = n / (2 * capacity);
+  std::vector<std::unique_ptr<Trial>> trials;
+  for (auto name: {"scalar", "sse2", "avx2"}) {
+    auto test = std::make_unique<Trial>();
+    if (!test->plan.select(name)) continue;
+    test->xy.resize(blocks);
+    test->direct.resize(blocks);
+    std::mt19937 rng(737);
+    for (Id i = 0; i < n; ++i) {
+      auto const   x = 32. + double(rng() % 320), y = 32. + double(rng() % 384);
+      auto const   bits  = rng();
+      double const angle = shared ? double(bits % 360) : double(bits) * 0x1p-32 * 360.;
+      (void) rng();  // priority in density()
+      auto const k = i / 2 / capacity, j = i / 2 % capacity;
+      if (i % 2) {
+        auto& b      = test->direct[k];
+        b.x[j]       = x;
+        b.y[j]       = y;
+        b.speed[j]   = .025;
+        b.degrees[j] = angle;
+        b.turn[j]    = .125;
+        b.limit[j]   = 2.;
+      } else {
+        auto& b      = test->xy[k];
+        b.x[j]       = x;
+        b.y[j]       = y;
+        b.vx[j]      = .025;
+        b.vy[j]      = .01;
+        b.limit_x[j] = b.limit_y[j] = 2.;
+      }
+      test->order.push_back(test->pool.append(
+        i, i % 2 ? Kind::polar : Kind::linear, {x, y, .025, i % 2 ? angle : .01, 0., i % 2 ? .125 : 0., 2., 2.}
+      ));
+    }
+    test->cached = test->direct;
+    trials.push_back(std::move(test));
+  }
+  Bounds bounds{0., 0., 384., 448.};
+  for (unsigned frame = 0; frame < 205; ++frame) {
+    for (std::size_t j = 0; j < trials.size(); ++j) {
+      auto&      t = *trials[(frame + j) % trials.size()];
+      Mask       mask{};
+      auto const start = Clock::now();
+      for (auto& b: t.xy) t.plan.linear(b, bounds, mask);
+      auto const line = Clock::now();
+      for (auto& b: t.direct) t.plan.polar(b, bounds, mask);
+      auto const polar = Clock::now();
+      for (auto& b: t.cached) t.plan.polar(b, bounds, mask, capacity, &t.waves);
+      auto const cache = Clock::now();
+      for (auto h: t.order) check(t.pool.select(h, h.id));
+      auto const selected = Clock::now();
+      check(!t.pool.run_selected(t.plan, bounds, nullptr));
+      auto const end = Clock::now();
+      std::array stamps{start, line, polar, cache, selected, end};
+      if (frame >= 4)
+        for (std::size_t i = 0; i < t.samples.size(); ++i)
+          t.samples[i].push_back(std::chrono::duration<double, std::micro>(stamps[i + 1] - stamps[i]).count());
+      check(!std::memcmp(t.direct.data(), t.cached.data(), blocks * sizeof(Polar)));
+    }
+    auto const& ref = *trials.front();
+    for (auto& t: trials) {
+      check(!std::memcmp(ref.direct.data(), t->direct.data(), blocks * sizeof(Polar)));
+      check(!std::memcmp(ref.xy.data(), t->xy.data(), blocks * sizeof(Linear)));
+      for (auto h: t->order) {
+        auto const k = h.id / 2 / capacity, j = h.id / 2 % capacity;
+        auto const lane = t->pool.result(*t->pool.slot(h));
+        check(lane.x == (h.id % 2 ? ref.direct[k].x[j] : ref.xy[k].x[j]));
+        check(lane.y == (h.id % 2 ? ref.direct[k].y[j] : ref.xy[k].y[j]));
+      }
+    }
+  }
+  for (auto& t: trials) {
+    std::printf("kernels_us %u %s %s", n, shared ? "shared" : "continuous", engine::simd::name(t->plan.level()).data());
+    for (auto& series: t->samples) {
+      std::sort(series.begin(), series.end());
+      std::printf(" %.3f", series[series.size() / 2]);
+    }
+    std::puts("");
+  }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc > 1 && std::string_view(argv[1]) == "--kernels") {
+    std::puts("kernels_us count angles tier linear polar memoized select run_selected");
+    for (Id n: {4096u, 16384u})
+      for (bool shared: {true, false}) kernels(n, shared);
+    return 0;
+  }
   storage();
+  resident();
+  lifetime();
   engine::jobs::JobSystem jobs;
   check(bool(jobs.start()));
   {

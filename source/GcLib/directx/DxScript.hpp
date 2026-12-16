@@ -42,10 +42,11 @@ public:
 	void SetRenderPriority(double pri) { priRender_ = pri; }
 	void SetRenderPriorityI(int pri);
 
-	bool IsObjectValueExists(std::wstring key);
- gstd::value GetObjectValue(std::wstring key);
- void SetObjectValue(std::wstring key,gstd::value val);
- void DeleteObjectValue(std::wstring key);
+	bool IsObjectValueExists(std::wstring const& key);
+ gstd::value GetObjectValue(std::wstring const& key);
+ gstd::value GetObjectValue(std::wstring const& key, gstd::value const& fallback);
+ void SetObjectValue(std::wstring const& key, gstd::value const& val);
+ void DeleteObjectValue(std::wstring const& key);
 
 protected:
 	int idObject_;
@@ -58,7 +59,7 @@ protected:
 	bool bActive_;
 
 	using Values = std::map<std::wstring, gstd::value>;
- std::unique_ptr<Values> detached_;
+ std::unique_ptr<Values> values_;
  Values* ValuesFor(bool create);
 };
 
@@ -82,7 +83,7 @@ public:
 	virtual void SetColor(int r, int g, int b) = 0;
 	virtual void SetAlpha(int alpha) = 0;
 
-	woo::Vec3 GetPosition() { return position_; }
+	virtual woo::Vec3 GetPosition() { return position_; }
 	woo::Vec3 GetAngle() { return angle_; }
 	woo::Vec3 GetScale() { return scale_; }
 	void SetPosition(woo::Vec3 pos) { position_ = pos; }
@@ -558,13 +559,7 @@ public:
 	void SetMaxObject(int max);
 	int GetAliveObjectCount() { return obj_.size() - listUnusedIndex_.size(); }
 	using Entry=gstd::ref_count_ptr<DxScriptObjectBase>::unsync;
- struct Bucket {
-  std::span<Entry> elements;
-  auto begin(){return elements.begin();}
-  auto end(){return elements.end();}
-  void clear(){for(auto& object:elements)object=NULL;elements={};}
- };
- using Buckets=std::vector<Bucket>;
+	using Buckets = std::vector<std::vector<Entry>>;
  int GetRenderBucketCapacity() { return objRender_.size(); }
 	void SetRenderBucketCapacity(int capacity);
 	virtual int AddObject(gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
@@ -576,7 +571,7 @@ public:
 	virtual void DeleteObject(int id);
 	void ClearObject();
 	void DeleteObjectByScriptID(_int64 idScript);
-	void AddRenderObject(gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj); //要フレームごとに登録
+	void AddRenderObject(Entry& obj); //要フレームごとに登録
 	void WorkObject();
 	void RenderObject();
 
@@ -602,8 +597,7 @@ public:
 protected:
 	_int64 totalObjectCreateCount_;
 	std::list<int> listUnusedIndex_;
- struct Storage;
- std::unique_ptr<Storage> storage_;
+	std::vector<DxScriptObjectBase*> shells_; // includes deleted shells still retained by other callers
 	std::vector<gstd::ref_count_ptr<DxScriptObjectBase>::unsync> obj_; //オブジェクト
 	std::vector<Entry> listActiveObject_;
  virtual void WorkActive();
@@ -621,7 +615,9 @@ protected:
 
 	void _SetObjectID(DxScriptObjectBase* obj, int index)
 	{
-		obj->idObject_ = index;
+		if (shells_.size() <= static_cast<std::size_t>(index)) shells_.resize(index + 1);
+    shells_[index] = obj;
+    obj->idObject_ = index;
 		obj->manager_ = this;
 	}
 	void _ArrangeActiveObjectList();

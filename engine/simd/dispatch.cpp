@@ -103,18 +103,50 @@ auto Plan::linear(Linear& b, Bounds const& r, Mask& m, std::size_t n) const noex
   dispatch(level_, [&](auto k) { k.linear(b, r, m, std::min(n, capacity)); });
 }
 
-auto Plan::polar(Polar& b, Bounds const& r, Mask& m, std::size_t n) const noexcept -> Statistics {
+auto Plan::polar(Polar& b, Bounds const& r, Mask& m, std::size_t n, WaveCache* cache) const noexcept -> Statistics {
   n = std::min(n, capacity);
   m = {};
+  Waves result;
+  dispatch(level_, [&](auto k) { k.angles(b, n); });
   Statistics stats{};
-  dispatch(level_, [&](auto k) {
-    Waves result;
-    Mask  uncertain{};
-    k.angles(b, n);
-    k.candidate(b.radians, result, uncertain, n);
-    stats = detail::finish(b.radians, result, uncertain, n);
-    k.integrate(b, result, r, m, n);
-  });
+  if (!cache) stats = sincos(b.radians, result, n);
+  else {
+    // Bursts can share headings even when position, speed and limits differ.
+    // Hash collisions are misses. Match all input bits, including -0 and NaN payloads.
+    auto lookup = [&](std::uint64_t bits) -> WaveCache::Entry& {
+      constexpr auto index_bits = static_cast<unsigned>(std::countr_zero(capacity * 4));
+      static_assert(std::has_single_bit(capacity * 4));
+      // Fibonacci hashing: use the high bits of the golden-ratio product.
+      return cache->entries_[(bits * 0x9e3779b97f4a7c15ULL) >> (64u - index_bits)];
+    };
+    Column                            misses;
+    std::array<std::size_t, capacity> lanes;
+    std::size_t                       count{};
+    for (std::size_t i = 0; i < n; ++i) {
+      auto const  key   = std::bit_cast<std::uint64_t>(b.radians[i]);
+      auto const& entry = lookup(key);
+      if (entry.key == key) {
+        result.sine[i]   = entry.wave.sine;
+        result.cosine[i] = entry.wave.cosine;
+      } else {
+        lanes[count]    = i;
+        misses[count++] = b.radians[i];
+      }
+    }
+    if (count) {
+      Waves fresh;
+      stats = sincos(misses, fresh, count);
+      for (std::size_t j = 0; j < count; ++j) {
+        auto const key = std::bit_cast<std::uint64_t>(misses[j]);
+        lookup(key)    = {
+          key, {fresh.sine[j], fresh.cosine[j]}
+        };
+        result.sine[lanes[j]]   = fresh.sine[j];
+        result.cosine[lanes[j]] = fresh.cosine[j];
+      }
+    }
+  }
+  dispatch(level_, [&](auto k) { k.integrate(b, result, r, m, n); });
   return stats;
 }
 

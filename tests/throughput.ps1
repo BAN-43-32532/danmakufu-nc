@@ -1,12 +1,13 @@
 # Build 248a50a separately, preserve its EXE, then run after the new Release build.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Baseline, [string]$ProfileBaseline,
+param([Parameter(Mandatory)][string]$Baseline, [string]$ProfileBaseline, [string]$Previous, [string]$PreviousEcs,
       [ValidateSet('dlw','hsob','both')][string]$Game='both',[switch]$CheckOnly,[switch]$Hardware)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $out=(New-Item -ItemType Directory -Path "$root/build/throughput-$([guid]::NewGuid())").FullName
 Write-Output "output=$out"
 $bins=@{old=(Resolve-Path $Baseline).Path; new="$root/build/bin/dnh_woo2.exe"}
+if($Previous){$bins['a2']=(Resolve-Path $Previous).Path}
 if($ProfileBaseline){$bins['probe']=(Resolve-Path $ProfileBaseline).Path}
 $reference=@{}
 function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$tier,[bool]$profile){
@@ -64,15 +65,43 @@ if($Game -ne 'dlw'){
     $scenes+='hsob'
 }
 foreach($scene in $scenes){
-    if(!$CheckOnly){
+    if(!$CheckOnly -and ($scene -ne 'hsob' -or $Hardware)){
         foreach($round in 1..5){
-            $order=if($round%2){'old','new'}else{'new','old'}
+            # Rotate first place. Keep all samples, including cold starts and slow tails.
+            $order=if($Previous){
+                switch($round){
+                    1 {'old','a2','new'}
+                    2 {'a2','new','old'}
+                    3 {'new','old','a2'}
+                    4 {'old','new','a2'}
+                    5 {'a2','old','new'}
+                }
+            }elseif($round%2){'old','new'}else{'new','old'}
             foreach($version in $order){Measure-GameRun $scene $version $round avx2 $false}
         }
+    }
+    if($CheckOnly -or ($scene -eq 'hsob' -and !$Hardware)){
+        Measure-GameRun $scene old 0 avx2 $false
     }
     if($ProfileBaseline){Measure-GameRun $scene probe 0 avx2 $true}
     Measure-GameRun $scene new 0 avx2 $true
     if($scene -ne 'hsob'){
         foreach($tier in 'scalar','sse2'){Measure-GameRun $scene new 0 $tier $false}
+    }
+}
+
+if($PreviousEcs -and !$CheckOnly){
+    # The archived ECS test already runs the independent 248a50a scalar reference.
+    $bench=@{a2=(Resolve-Path $PreviousEcs).Path;new="$root/build/bin/dnh_ecs_test.exe"}
+    foreach($trial in 1..5){
+        $order=if($trial%2){'a2','new'}else{'new','a2'}
+        foreach($version in $order){
+            if(Get-Process -Name ninja,lto1,lto-wrapper,cc1plus -ErrorAction SilentlyContinue){throw 'Build in progress'}
+            $file="$out/density-$version-$trial.txt"
+            & $bench[$version] --bench > $file
+            if($LASTEXITCODE){throw "failed $file"}
+            Get-Content $file | Where-Object {$_ -match '^(density|motion|parallel) '} |
+                ForEach-Object { Write-Output "$version-$trial $_" }
+        }
     }
 }

@@ -17,20 +17,33 @@ class StgMovePattern;
 /**********************************************************
 //StgMoveObject
 **********************************************************/
-// A registered component uses its script ID. Unregistered objects keep private storage.
-// Owning the table until the last shell dies also covers delayed release after stage exit.
+// A scene owns the table. Only objects which escape it need detached storage.
 template<class T>
 class StgComponent {
-public:
- struct Store;
- StgComponent()=default;
- ~StgComponent();
- void Bind(std::shared_ptr<Store> store, unsigned id);
- T* Find() const;
- T& Get();
-private:
- std::shared_ptr<Store> table_;
- unsigned id_{};
+  friend class StgMoveObject;
+  friend class StgStageScriptObjectManager;
+
+ public:
+  struct Store {
+    struct Data;
+    std::unique_ptr<Data> data;
+    Store();
+    ~Store();
+  };
+
+  StgComponent()                                       = default;
+  StgComponent(StgComponent const&)                    = delete;
+  auto operator=(StgComponent const&) -> StgComponent& = delete;
+  ~StgComponent();
+  void Bind(Store& store, unsigned id);
+  void Detach();
+  T*   Find() const;
+  T&   Get();
+
+ private:
+  Store*             table_{};
+  unsigned           id_{};
+  std::unique_ptr<T> local_;
 };
 using StgMovePlans=std::map<int,ref_count_ptr<StgMovePattern>::unsync>;
 
@@ -42,10 +55,10 @@ public:
 	StgMoveObject(StgStageController* stageController);
 	virtual ~StgMoveObject();
 
-	double GetPositionX() { return posX_; }
-	void SetPositionX(double pos) { posX_ = pos; }
-	double GetPositionY() { return posY_; }
-	void SetPositionY(double pos) { posY_ = pos; }
+	double GetPositionX() { return Bound() ? FieldRef(Column::x,posX_) : posX_; }
+	void SetPositionX(double pos) { FieldRef(Column::x,posX_) = pos; }
+	double GetPositionY() { return Bound() ? FieldRef(Column::y,posY_) : posY_; }
+	void SetPositionY(double pos) { FieldRef(Column::y,posY_) = pos; }
 	double cssn(double s, double ang);
 
 	double GetSpeed();
@@ -57,10 +70,20 @@ public:
 	void SetSpeedY(double sppedY);
 
 	ref_count_ptr<StgMovePattern>::unsync GetPattern() { return pattern_; }
-	void SetPattern(ref_count_ptr<StgMovePattern>::unsync pattern) { pattern_ = pattern; }
+	void SetPattern(ref_count_ptr<StgMovePattern>::unsync pattern);
+  void BindMotion(StgComponent<StgMovePlans>::Store& store,unsigned id);
+  void RefreshMotion();
+  void DetachMotion(bool dying = false);
+  void ReleaseSlot();
+  bool Bound() const {return slot_.id!=~0u;}
+  enum class Column : unsigned char { x,y,speed,angle,accel,turn,limit,limit_y };
+  double& FieldRef(Column column,double& fallback);
+  struct Address {unsigned id=~0u, generation{};};
+  static_assert(sizeof(Address)==8);
 	void AddPattern(int frameDelay, ref_count_ptr<StgMovePattern>::unsync pattern);
 
 protected:
+	Address slot_;
 	double posX_;
 	double posY_;
 	ref_count_ptr<StgMovePattern>::unsync pattern_;
@@ -79,6 +102,7 @@ private:
 //StgMovePattern
 **********************************************************/
 class StgMovePattern {
+ friend class StgMoveObject;
  friend class StgStageScriptObjectManager;
 public:
 	enum {
@@ -104,8 +128,14 @@ public:
 	void SetShotDataID(int id) { idShotData_ = id; }
 
 protected:
-	int typeMove_;
-	StgMoveObject* target_;
+	using Column=StgMoveObject::Column;
+  // Old or queued patterns can outlive the mover. Never follow their raw target.
+  bool resident_{};
+  double& Parameter(Column column, double& fallback) {
+    return resident_ ? target_->FieldRef(column, fallback) : fallback;
+  }
+  int typeMove_;
+  StgMoveObject* target_;
 
 	int frameWork_; //アクティブになるフレーム。
 	int idShotData_; //弾画像ID(弾オブジェクト専用)
@@ -116,19 +146,20 @@ protected:
 };
 
 class StgMovePattern_Angle : public StgMovePattern {
+ friend class StgMoveObject;
  friend class StgStageScriptObjectManager;
 public:
 	StgMovePattern_Angle(StgMoveObject* target);
 	virtual void Move();
 
-	virtual double GetSpeed() { return speed_; }
-	virtual double GetDirectionAngle() { return angDirection_; }
+	virtual double GetSpeed() { return Parameter(Column::speed,speed_); }
+	virtual double GetDirectionAngle() { return Parameter(Column::angle,angDirection_); }
 
-	void SetSpeed(double speed) { speed_ = speed; }
-	void SetDirectionAngle(double angle) { angDirection_ = angle; }
-	void SetAcceleration(double accel) { acceleration_ = accel; }
-	void SetMaxSpeed(double max) { maxSpeed_ = max; }
-	void SetAngularVelocity(double av) { angularVelocity_ = av; }
+	void SetSpeed(double speed) { Parameter(Column::speed,speed_) = speed; }
+	void SetDirectionAngle(double angle) { Parameter(Column::angle,angDirection_) = angle; }
+	void SetAcceleration(double accel) { Parameter(Column::accel,acceleration_) = accel; }
+	void SetMaxSpeed(double max) { Parameter(Column::limit,maxSpeed_) = max; }
+	void SetAngularVelocity(double av) { Parameter(Column::turn,angularVelocity_) = av; }
 	void SetRelativeObjectID(int id) { idRalativeID_ = id; }
 
 protected:
@@ -143,6 +174,7 @@ protected:
 };
 
 class StgMovePattern_XY : public StgMovePattern {
+ friend class StgMoveObject;
  friend class StgStageScriptObjectManager;
 public:
 	StgMovePattern_XY(StgMoveObject* target);
@@ -151,14 +183,14 @@ public:
 	virtual double GetSpeed();
 	virtual double GetDirectionAngle();
 
-	double GetSpeedX() { return speedX_; }
-	double GetSpeedY() { return speedY_; }
-	void SetSpeedX(double value) { speedX_ = value; }
-	void SetSpeedY(double value) { speedY_ = value; }
-	void SetAccelerationX(double value) { accelerationX_ = value; }
-	void SetAccelerationY(double value) { accelerationY_ = value; }
-	void SetMaxSpeedX(double value) { maxSpeedX_ = value; }
-	void SetMaxSpeedY(double value) { maxSpeedY_ = value; }
+	double GetSpeedX() { return Parameter(Column::speed,speedX_); }
+	double GetSpeedY() { return Parameter(Column::angle,speedY_); }
+	void SetSpeedX(double value) { Parameter(Column::speed,speedX_) = value; }
+	void SetSpeedY(double value) { Parameter(Column::angle,speedY_) = value; }
+	void SetAccelerationX(double value) { Parameter(Column::accel,accelerationX_) = value; }
+	void SetAccelerationY(double value) { Parameter(Column::turn,accelerationY_) = value; }
+	void SetMaxSpeedX(double value) { Parameter(Column::limit,maxSpeedX_) = value; }
+	void SetMaxSpeedY(double value) { Parameter(Column::limit_y,maxSpeedY_) = value; }
 
 protected:
 	double speedX_;

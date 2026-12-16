@@ -1426,7 +1426,7 @@ public:
 	void parse_block(script_engine::block* block, std::vector<std::string> const* args, bool adding_result);
 
 private:
-	void register_function(function const& func);
+	void register_function(function const& func, bool external = false);
 	symbol* search(std::string const& name);
 	symbol* search_result();
 	void scan_current_scope(int level, std::vector<std::string> const* args, bool adding_result);
@@ -1447,7 +1447,7 @@ parser::parser(script_engine* e, scanner* s, int funcc, function const* funcv)
 		register_function(operations[i]);
 
 	for (int i = 0; i < funcc; ++i)
-		register_function(funcv[i]);
+		register_function(funcv[i], true);
 
 	try {
 		scan_current_scope(0, NULL, false);
@@ -1465,7 +1465,7 @@ parser::parser(script_engine* e, scanner* s, int funcc, function const* funcv)
 	}
 }
 
-void parser::register_function(function const& func)
+void parser::register_function(function const& func, bool external)
 {
 	symbol s;
 	s.level = 0;
@@ -1473,6 +1473,7 @@ void parser::register_function(function const& func)
 	s.sub->arguments = func.arguments;
 	s.sub->name = func.name;
 	s.sub->func = func.func;
+	s.sub->externalBinding = external;
 	s.variable = -1;
 	frame[0][func.name] = s;
 }
@@ -2524,7 +2525,7 @@ void script_machine::dispose_environment(environment* object)
 
 void script_machine::run()
 {
-	woo::Measure timer(woo::Profile::vm);
+	woo::Measure timer(woo::Profile::vm_bytecode);
 	if (bTerminate)
 		return;
 
@@ -2539,14 +2540,14 @@ void script_machine::run()
 		resuming = false;
 
 		while (!finished && !bTerminate) {
-			advance();
+			advance(timer.p != nullptr);
 		}
 	}
 }
 
 void script_machine::resume()
 {
-	woo::Measure timer(woo::Profile::vm);
+	woo::Measure timer(woo::Profile::vm_bytecode);
 	if (bTerminate)
 		return;
 
@@ -2556,13 +2557,13 @@ void script_machine::resume()
 	finished = false;
 	resuming = true;
 	while (!finished && !bTerminate) {
-		advance();
+		advance(timer.p != nullptr);
 	}
 }
 
 void script_machine::call(std::string event_name)
 {
-	woo::Measure timer(woo::Profile::vm);
+	woo::Measure timer(woo::Profile::vm_bytecode);
 	if (bTerminate)
 		return;
 
@@ -2582,7 +2583,7 @@ void script_machine::call(std::string event_name)
 		environment* epp = threads[0]->parent->parent;
 		call_start_parent_environment_list.push_back(epp);
 		while (!finished && !bTerminate) {
-			advance();
+			advance(timer.p != nullptr);
 		}
 		call_start_parent_environment_list.pop_back();
 		finished = false;
@@ -2603,7 +2604,7 @@ int script_machine::get_current_line()
 	return c->line;
 }
 
-void script_machine::advance()
+void script_machine::advance(bool profiling)
 {
 	assert(current_thread_index < threads.length);
 	environment* current = threads.at[current_thread_index];
@@ -2734,7 +2735,12 @@ void script_machine::advance()
 				//ネイティブ呼び出し
 				value* argv = &((*current_stack).at[current_stack->length - c->arguments]);
 				value ret;
-				ret = c->sub->func(this, c->arguments, argv);
+				if (profiling && c->sub->externalBinding) [[unlikely]] {
+          woo::Measure binding(woo::Profile::vm_binding);
+          ret = c->sub->func(this, c->arguments, argv);
+        } else {
+          ret = c->sub->func(this, c->arguments, argv);
+        }
 				if (stopped) {
 					--(current->ip);
 				} else {

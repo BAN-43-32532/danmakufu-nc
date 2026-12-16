@@ -175,14 +175,18 @@ public:
 
 	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget) = 0;
 
+  woo::Vec3 GetPosition() override {
+    if (!Bound()) return position_;
+    return {static_cast<float>(GetPositionX()),static_cast<float>(GetPositionY()),position_.z};
+  }
 	virtual void SetX(double x)
 	{
-		posX_ = x;
+		SetPositionX(x);
 		DxScriptRenderObject::SetX(x);
 	}
 	virtual void SetY(double y)
 	{
-		posY_ = y;
+		SetPositionY(y);
 		DxScriptRenderObject::SetY(y);
 	}
 	virtual void SetColor(int r, int g, int b);
@@ -192,7 +196,10 @@ public:
 	_int64 GetScore() { return score_; }
 	void SetScore(_int64 score) { score_ = score; }
 	bool IsMoveToPlayer() { return bMoveToPlayer_; }
-	void SetMoveToPlayer(bool b) { bMoveToPlayer_ = b; }
+	void SetMoveToPlayer(bool b) {
+    if (bMoveToPlayer_ && !b) RefreshMotion();
+    bMoveToPlayer_ = b;
+  }
 	bool IsPermitMoveToPlayer() { return bPermitMoveToPlayer_; }
 	void SetPermitMoveToPlayer(bool bPermit) { bPermitMoveToPlayer_ = bPermit; }
 	void SetChangeItemScore(bool b) { bChangeItemScore_ = b; }
@@ -215,7 +222,7 @@ protected:
 	D3DCOLOR color_;
 
 	_int64 score_;
-	bool moved_{};
+	bool countUserFrames_{}, specialWork_{};
 	bool bMoveToPlayer_; //自機移動フラグ
 	bool bPermitMoveToPlayer_; //自機自動回収許可
 	bool bChangeItemScore_;
@@ -263,6 +270,7 @@ private:
 };
 
 class StgItemObject_User : public StgItemObject {
+ friend class StgStageScriptObjectManager;
 public:
 	StgItemObject_User(StgStageController* stageController);
 	virtual void Work();
@@ -285,6 +293,7 @@ private:
 //StgMovePattern_Item
 **********************************************************/
 class StgMovePattern_Item : public StgMovePattern {
+ friend class StgMoveObject;
  friend class StgStageScriptObjectManager;
 public:
 	enum {
@@ -304,7 +313,7 @@ public:
 	void SetToPosition(POINT pos) { posTo_ = pos; }
 
 	int GetItemMoveType() { return typeMove_; }
-	void SetItemMoveType(int type) { typeMove_ = type; }
+	void SetItemMoveType(int type);
 
 protected:
 	int frame_;

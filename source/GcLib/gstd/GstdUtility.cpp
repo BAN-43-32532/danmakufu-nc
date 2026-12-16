@@ -714,7 +714,7 @@ Token& Scanner::GetToken()
 {
 	return token_;
 }
-Token& Scanner::Next()
+Token& Scanner::Next(bool materialize)
 {
 	if (!HasNext()) {
 		_RaiseError(L"Next:すでに終端です");
@@ -892,6 +892,12 @@ Token& Scanner::Next()
 	}
 	}
 
+	// The include pass only needs token boundaries until it sees a directive.
+	if (!materialize) {
+		std::wstring empty;
+		token_ = Token(type, empty, posStart, pointer_);
+		return token_;
+	}
 	if (type == Token::TK_STRING) {
 		std::wstring wstr;
 		if (typeEncoding_ == Encoding::UTF16LE) {

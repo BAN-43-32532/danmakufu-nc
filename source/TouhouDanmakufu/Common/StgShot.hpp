@@ -204,14 +204,18 @@ public:
 	virtual void ClearShotObject() { ClearIntersectionRelativeTarget(); }
 	virtual void RegistIntersectionTarget() = 0;
 
+  woo::Vec3 GetPosition() override {
+    if (!Bound()) return position_;
+    return {static_cast<float>(GetPositionX()),static_cast<float>(GetPositionY()),position_.z};
+  }
 	virtual void SetX(double x)
 	{
-		posX_ = x;
+		SetPositionX(x);
 		DxScriptRenderObject::SetX(x);
 	}
 	virtual void SetY(double y)
 	{
-		posY_ = y;
+		SetPositionY(y);
 		DxScriptRenderObject::SetY(y);
 	}
 	virtual void SetColor(int r, int g, int b);

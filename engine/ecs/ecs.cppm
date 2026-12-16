@@ -1,5 +1,6 @@
 module;
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -15,8 +16,13 @@ using Id = std::uint32_t;
 enum class Kind : std::uint8_t { vacant, linear, polar, delay, fade, item };
 
 struct Handle {
-  Id id, generation;
+  Id   id, generation;
+  auto operator==(Handle const&) const -> bool = default;
 };
+
+static_assert(sizeof(Handle) == 8);
+
+enum class Field : std::uint8_t { x, y, speed, angle, accel, turn, limit, limit_y };
 
 struct HandleSlot {
   Id generation : 24 {};
@@ -48,6 +54,10 @@ class Registry {
     s.tag      = static_cast<std::uint8_t>(kind);
     s.location = location;
     return {id, s.generation};
+  }
+
+  auto relocate(Handle h, Id location) noexcept -> void {
+    if (resolve(h)) slots_[h.id].location = location;
   }
 
   auto erase(Handle h) noexcept -> bool {
@@ -113,41 +123,107 @@ struct MotionCost {
 };
 
 class Motion {
-  MotionCost  measured_{};
-  std::size_t measured_workers_{};
-  simd::tier  measured_tier_{};
+  std::unique_ptr<simd::WaveCache> waves_;
+  MotionCost                       measured_{};
+  std::size_t                      measured_workers_{};
+  simd::tier                       measured_tier_{};
+
+  struct Selection {
+    simd::Mask                     bits{}, outside{}, frozen{}, notify{};
+    std::array<Id, simd::capacity> ranks{};
+    Id                             count{}, held{};
+  };
 
   template<class T>
   struct Pool {
     std::vector<std::unique_ptr<T>> chunks;
-    std::vector<simd::Mask>         clips;
-    Id                              used{};
-    auto                            append() -> T&;
+    std::vector<Selection>          meta;
+    std::vector<Handle>             owners;
+    std::vector<Id>                 active;
+    Id                              selected{};
 
     [[nodiscard]] auto size() const noexcept -> std::size_t {
-      return (std::size_t{used} + simd::capacity - 1) / simd::capacity;
+      return (owners.size() + simd::capacity - 1) / simd::capacity;
     }
+
+    auto add(Handle h) -> T&;
   };
 
-  Pool<simd::Linear>  linear_;
-  Pool<simd::Polar>   polar_;
-  Registry            registry_;
-  std::vector<Handle> order_;
+  struct Event {
+    Id     rank;
+    Handle handle;
+    bool   notified;
+  };
+
+  // Reuse a dense selection only after checking every handle, generation and
+  // rank. A barrier, flag or reorder materializes the verified prefix once.
+  struct Entry {
+    Handle handle;
+    Id     rank;
+  };
+
+  std::vector<Entry> order_;
+  Id                 matched_{};
+  bool               reusable_{};
+  bool               plain_{true};
+  std::vector<Event> events_;
+  Pool<simd::Linear> linear_;
+  Pool<simd::Polar>  polar_;
+  Registry           registry_;
+  auto               step(simd::Plan const&, simd::Bounds, jobs::JobSystem*, MotionCost const*, bool) -> bool;
 
  public:
   [[nodiscard]] auto contains(Id id) const noexcept -> bool { return registry_.find(id) != nullptr; }
 
-  auto append(Id id, Kind kind, Lane const& input) -> void;
-  [[nodiscard]] auto
-  run(simd::Plan const& plan, simd::Bounds bounds, jobs::JobSystem* jobs, MotionCost const* override_cost = nullptr)
-    -> bool;
-
-  [[nodiscard]] auto order() const noexcept -> std::span<Handle const> { return order_; }
+  auto append(Id id, Kind kind, Lane const& v) -> Handle;
+  auto erase(Handle h) noexcept -> bool;
 
   [[nodiscard]] auto slot(Handle h) const noexcept -> HandleSlot const* { return registry_.resolve(h); }
 
+  [[nodiscard]] auto field(HandleSlot const& s, Field f) noexcept -> double&;
   [[nodiscard]] auto result(HandleSlot const& s) const noexcept -> Result;
-  auto               clear() noexcept -> void;
+
+  [[nodiscard]] auto size() const noexcept -> std::size_t { return linear_.owners.size() + polar_.owners.size(); }
+
+  // Dense frames use all resident slots. Ordered hosts can select a subset up to a script barrier.
+  struct Flags {
+    bool hold, notify;
+  };
+
+ private:
+  auto mark(Handle h, Id rank, Flags flags) -> bool;
+  auto expand_prefix() -> void;
+  auto record(Handle h, Id rank, Flags flags) -> bool;
+
+ public:
+  auto select(Handle h, Id rank, Flags flags = {false, false}) -> bool {
+    if (reusable_ && matched_ < order_.size() && !flags.hold && !flags.notify) {
+      auto const& prev = order_[matched_];
+      if (prev.handle == h && prev.rank == rank) {
+        ++matched_;
+        return true;
+      }
+    }
+    return record(h, rank, flags);
+  }
+
+  [[nodiscard]] auto selected() const noexcept -> Id { return matched_ + linear_.selected + polar_.selected; }
+
+  [[nodiscard]] auto
+  run(simd::Plan const& plan, simd::Bounds bounds, jobs::JobSystem* jobs, MotionCost const* price = nullptr) -> bool {
+    return step(plan, bounds, jobs, price, false);
+  }
+
+  [[nodiscard]] auto
+  run_selected(simd::Plan const& plan, simd::Bounds bounds, jobs::JobSystem* jobs, MotionCost const* price = nullptr)
+    -> bool {
+    if (reusable_ && matched_ != order_.size()) expand_prefix();
+    return step(plan, bounds, jobs, price, true);
+  }
+
+  [[nodiscard]] auto exceptions() const noexcept -> std::span<Event const> { return events_; }
+
+  auto reset_selection() noexcept -> void;
 };
 
 class StableOrder {

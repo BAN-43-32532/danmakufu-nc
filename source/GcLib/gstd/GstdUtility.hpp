@@ -502,7 +502,7 @@ public:
 	int GetEncoding() { return typeEncoding_; }
 
 	Token& GetToken(); //現在のトークンを取得
-	Token& Next();
+	Token& Next(bool materialize = true);
 	bool HasNext();
 	void CheckType(Token& tok, Token::Type type);
 	void CheckIdentifer(Token& tok, std::wstring id);

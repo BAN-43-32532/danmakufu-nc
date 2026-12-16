@@ -567,7 +567,7 @@ StgItemObject::StgItemObject(StgStageController* stageController)
 }
 void StgItemObject::Work()
 {
-	if (!moved_) {
+	{
 		bool bDefaultMovePattern = ref_count_ptr<StgMovePattern_Item>::unsync::DownCast(GetPattern()) != NULL;
 		if (!bDefaultMovePattern && IsMoveToPlayer()) {
 			double speed = 8;
@@ -579,9 +579,8 @@ void StgItemObject::Work()
 		}
 		StgMoveObject::_Move();
 	}
-	moved_=false;
-	SetX(posX_);
-	SetY(posY_);
+	SetX(GetPositionX());
+	SetY(GetPositionY());
 
 	_DeleteInAutoClip();
 }
@@ -633,9 +632,9 @@ void StgItemObject::RenderOnItemManager(engine::math::Mat4 mat)
 		}
 
 		//上にはみ出している
-		double posY = posY_;
+		double posY = GetPositionY();
 		D3DCOLOR color = D3DCOLOR_ARGB(255, 255, 255, 255);
-		if (posY_ <= 0) {
+		if (GetPositionY() <= 0) {
 			D3DCOLOR colorOver = D3DCOLOR_ARGB(255, 255, 255, 255);
 			switch (typeItem_) {
 			case ITEM_1UP:
@@ -664,7 +663,7 @@ void StgItemObject::RenderOnItemManager(engine::math::Mat4 mat)
 
 		RECT_D rcSrcD = GetRectD(rcSrc);
 		renderer->SetColor(color);
-		renderer->SetPosition(posX_, posY, 0);
+		renderer->SetPosition(GetPositionX(), posY, 0);
 		renderer->SetScaleXYZ(scale, scale, scale);
 		renderer->SetSourceRect(rcSrcD);
 		renderer->SetDestinationCenter();
@@ -687,8 +686,8 @@ void StgItemObject::RenderOnItemManager(engine::math::Mat4 mat)
 		for (int iNum = listNum.size() - 1; iNum >= 0; iNum--) {
 			RECT_D rcSrc = { (double)(listNum[iNum] * 36), 0.,
 				(double)((listNum[iNum] + 1) * 36 - 1), 31. };
-			RECT_D rcDest = { (double)(posX_ + (listNum.size() - 1 - iNum) * fontSize / 2), (double)posY_,
-				(double)(posX_ + (listNum.size() - iNum) * fontSize / 2), (double)(posY_ + fontSize) };
+			RECT_D rcDest = { (double)(GetPositionX() + (listNum.size() - 1 - iNum) * fontSize / 2), (double)GetPositionY(),
+				(double)(GetPositionX() + (listNum.size() - iNum) * fontSize / 2), (double)(GetPositionY() + fontSize) };
 			renderer->SetSourceRect(rcSrc);
 			renderer->SetDestinationRect(rcDest);
 			renderer->AddVertex();
@@ -704,7 +703,7 @@ void StgItemObject::_DeleteInAutoClip()
 	rcClip.left = -64;
 	rcClip.right = graphics->GetScreenWidth() + 64;
 	rcClip.bottom = graphics->GetScreenHeight() + 64;
-	bool bDelete = (posX_ < rcClip.left || posX_ > rcClip.right || posY_ > rcClip.bottom);
+	bool bDelete = (GetPositionX() < rcClip.left || GetPositionX() > rcClip.right || GetPositionY() > rcClip.bottom);
 	if (!bDelete)
 		return;
 
@@ -715,8 +714,8 @@ void StgItemObject::_CreateScoreItem()
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 	StgItemManager* itemManager = stageController_->GetItemManager();
 	ref_count_ptr<StgItemObject_Score>::unsync obj = new StgItemObject_Score(stageController_);
-	obj->SetX(posX_);
-	obj->SetY(posY_);
+	obj->SetX(GetPositionX());
+	obj->SetY(GetPositionY());
 	obj->SetScore(score_);
 	objectManager->AddObject(obj);
 	itemManager->AddItem(obj);
@@ -873,6 +872,7 @@ void StgItemObject_Point::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 StgItemObject_Bonus::StgItemObject_Bonus(StgStageController* stageController)
 	: StgItemObject(stageController)
 {
+  specialWork_=true;
 	typeItem_ = ITEM_BONUS;
 	StgMovePattern_Item* move = (StgMovePattern_Item*)pattern_.GetPointer();
 	move->SetItemMoveType(StgMovePattern_Item::MOVE_TOPLAYER);
@@ -906,6 +906,7 @@ void StgItemObject_Bonus::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 StgItemObject_Score::StgItemObject_Score(StgStageController* stageController)
 	: StgItemObject(stageController)
 {
+  specialWork_=true;
 	typeItem_ = ITEM_SCORE;
 	StgMovePattern_Item* move = (StgMovePattern_Item*)pattern_.GetPointer();
 	move->SetItemMoveType(StgMovePattern_Item::MOVE_SCORE);
@@ -936,6 +937,7 @@ StgItemObject_User::StgItemObject_User(StgStageController* stageController)
 {
 	typeItem_ = ITEM_USER;
 	idImage_ = -1;
+	countUserFrames_ = true;
 	frameWork_ = 0;
 	StgMovePattern_Item* move = (StgMovePattern_Item*)pattern_.GetPointer();
 	move->SetItemMoveType(StgMovePattern_Item::MOVE_DOWN);
@@ -1014,7 +1016,7 @@ void StgItemObject_User::RenderOnItemManager(engine::math::Mat4 mat)
 		//上にはみ出している
 		bool bOutY = false;
 		rcSrc = itemData->GetRect(frameWork_);
-		if (position_.y + (rcSrc.bottom - rcSrc.top) / 2 <= 0) {
+		if (static_cast<float>(GetPositionY()) + (rcSrc.bottom - rcSrc.top) / 2 <= 0) {
 			bOutY = true;
 			rcSrc = itemData->GetOut();
 		}
@@ -1023,11 +1025,11 @@ void StgItemObject_User::RenderOnItemManager(engine::math::Mat4 mat)
 		if (!bOutY) {
 			matScale = engine::math::scale(scale_.x, scale_.y, scale_.z);
 			matRot = woo::rotation(woo::radians(angle_.y), woo::radians(angle_.x), woo::radians(angleZ));
-			matTrans = engine::math::translation(position_.x, position_.y, position_.z);
+			matTrans = engine::math::translation(static_cast<float>(GetPositionX()), static_cast<float>(GetPositionY()), position_.z);
 		} else {
 			matScale = engine::math::identity();
 			matRot = engine::math::identity();
-			matTrans = engine::math::translation(position_.x, (rcSrc.bottom - rcSrc.top) / 2, position_.z);
+			matTrans = engine::math::translation(static_cast<float>(GetPositionX()), (rcSrc.bottom - rcSrc.top) / 2, position_.z);
 		}
 
 		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
@@ -1100,47 +1102,55 @@ StgMovePattern_Item::StgMovePattern_Item(StgMoveObject* target)
 	angDirection_ = 270;
 	ZeroMemory(&posTo_, sizeof(POINT));
 }
+void StgMovePattern_Item::SetItemMoveType(int type) {
+  if (type==typeMove_) return;
+  typeMove_=type;
+  if (target_ && target_->GetPattern().GetPointer()==this) target_->RefreshMotion();
+}
+
 void StgMovePattern_Item::Move()
 {
+  auto& velocity = Parameter(Column::speed, speed_);
+  auto& directionDegrees = Parameter(Column::angle, angDirection_);
 	StgItemObject* itemObject = (StgItemObject*)target_;
 	StgStageController* stageController = itemObject->GetStageController();
 
 	double px = target_->GetPositionX();
 	double py = target_->GetPositionY();
 	if (typeMove_ == MOVE_TOPLAYER || itemObject->IsMoveToPlayer()) {
-		speed_ = 8;
+		velocity = 8;
 		ref_count_ptr<StgPlayerObject>::unsync objPlayer = stageController->GetPlayerObject();
 		double angle = atan2(objPlayer->GetY() - py, objPlayer->GetX() - px);
-		angDirection_ = Math::RadianToDegree(angle);
+		directionDegrees = Math::RadianToDegree(angle);
 	} else if (typeMove_ == MOVE_TOPOSITION_A) {
 		double tarX = px;
 		double tarY = py;
 
 		double toX = posTo_.x;
 		double toY = posTo_.y;
-		speed_ = std::sqrt(gstd::Math::Square(toX - tarX) + gstd::Math::Square(toY - tarY)) / 16;
+		velocity = std::sqrt(gstd::Math::Square(toX - tarX) + gstd::Math::Square(toY - tarY)) / 16;
 
 		double angle = atan2(toY - tarY, toX - tarX);
-		angDirection_ = Math::RadianToDegree(angle);
+		directionDegrees = Math::RadianToDegree(angle);
 		if (frame_ == 60) {
-			speed_ = 0;
-			angDirection_ = 90;
+			velocity = 0;
+			directionDegrees = 90;
 			typeMove_ = MOVE_DOWN;
 		}
 	} else if (typeMove_ == MOVE_DOWN) {
-		speed_ += 3.0f / 60.0f;
-		if (speed_ > 2.5f)
-			speed_ = 2.5f;
-		angDirection_ = 90;
+		velocity += 3.0f / 60.0f;
+		if (velocity > 2.5f)
+			velocity = 2.5f;
+		directionDegrees = 90;
 	} else if (typeMove_ == MOVE_SCORE) {
-		speed_ = 1;
-		angDirection_ = 270;
+		velocity = 1;
+		directionDegrees = 270;
 	}
 
 	if (typeMove_ != MOVE_NONE) {
-		auto const direction = engine::simd::sincos(Math::DegreeToRadian(angDirection_));
-		double sx = speed_ * direction.cosine;
-		double sy = speed_ * direction.sine;
+		auto const direction = engine::simd::sincos(Math::DegreeToRadian(directionDegrees));
+		double sx = velocity * direction.cosine;
+		double sy = velocity * direction.sine;
 		px = target_->GetPositionX() + sx;
 		py = target_->GetPositionY() + sy;
 		target_->SetPositionX(px);
@@ -1148,4 +1158,5 @@ void StgMovePattern_Item::Move()
 	}
 
 	frame_++;
+  if (typeMove_==MOVE_DOWN && !target_->Bound()) target_->RefreshMotion();
 }

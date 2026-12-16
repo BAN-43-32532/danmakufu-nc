@@ -91,6 +91,19 @@ struct Visual {
   return logic;
 }
 
+// Four columns of direct-mapped entries cost 24 KiB, below a 32 KiB L1D.
+// Exact binary64 keys only. Each cache belongs to a single serial consumer.
+class WaveCache {
+  friend class Plan;
+
+  struct Entry {
+    std::uint64_t key{};
+    Pair          wave{0., 1.};  // key zero is +0
+  };
+
+  std::array<Entry, capacity * 4> entries_;
+};
+
 class Plan {
   tier level_;
   tier media_{tier::scalar};
@@ -102,8 +115,13 @@ class Plan {
   [[nodiscard]] auto level() const noexcept -> tier { return level_; }
 
   auto linear(Linear& block, Bounds const& bounds, Mask& outside, std::size_t count = capacity) const noexcept -> void;
-  auto polar(Polar& block, Bounds const& bounds, Mask& outside, std::size_t count = capacity) const noexcept
-    -> Statistics;
+  auto polar(
+    Polar&        block,
+    Bounds const& bounds,
+    Mask&         outside,
+    std::size_t   count = capacity,
+    WaveCache*    cache = nullptr
+  ) const noexcept -> Statistics;
   auto sincos(Column const& angles, Waves& result, std::size_t count = capacity) const noexcept -> Statistics;
   auto circles(Circles const& input, Circle const& target, Hits& hits, std::size_t count = capacity) const noexcept
     -> void;

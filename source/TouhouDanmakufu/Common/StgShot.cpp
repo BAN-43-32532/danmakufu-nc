@@ -711,8 +711,8 @@ void StgShotObject::_Move()
 {
 	if (delay_ == 0)
 		StgMoveObject::_Move();
-	SetX(posX_);
-	SetY(posY_);
+	SetX(GetPositionX());
+	SetY(GetPositionY());
 
 	//弾画像置き換え処理
 	if (pattern_ != NULL) {
@@ -740,7 +740,7 @@ void StgShotObject::_DeleteInAutoClip()
 		return;
 	StgShotManager* shotManager = stageController_->GetShotManager();
 	RECT rect = shotManager->GetShotAutoDeleteClipRect();
-	if (posX_ < rect.left || posX_ > rect.right || posY_ < rect.top || posY_ > rect.bottom) {
+	if (GetPositionX() < rect.left || GetPositionX() > rect.right || GetPositionY() < rect.top || GetPositionY() > rect.bottom) {
 		ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 		objectManager->DeleteObject(idObject_);
 	}
@@ -1090,11 +1090,11 @@ void StgNormalShotObject::_AddIntersectionRelativeTarget()
 			auto const direction = engine::simd::sincos(woo::radians(angleZ));
 			double px = circle.GetX() * direction.cosine - (-circle.GetY()) * direction.sine;
 			double py = circle.GetX() * direction.sine + (-circle.GetY()) * direction.cosine;
-			circle.SetX(px + posX_);
-			circle.SetY(py + posY_);
+			circle.SetX(px + GetPositionX());
+			circle.SetY(py + GetPositionY());
 		} else {
-			circle.SetX(circle.GetX() + posX_);
-			circle.SetY(circle.GetY() + posY_);
+			circle.SetX(circle.GetX() + GetPositionX());
+			circle.SetY(circle.GetY() + GetPositionY());
 		}
 		cTarget->SetCircle(circle);
 
@@ -1156,11 +1156,11 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgNormalShotObject::G
 			auto const direction = engine::simd::sincos(woo::radians(angleZ));
 			double px = circle.GetX() * direction.cosine - (-circle.GetY()) * direction.sine;
 			double py = circle.GetX() * direction.sine + (-circle.GetY()) * direction.cosine;
-			circle.SetX(px + posX_);
-			circle.SetY(py + posY_);
+			circle.SetX(px + GetPositionX());
+			circle.SetY(py + GetPositionY());
 		} else {
-			circle.SetX(circle.GetX() + posX_);
-			circle.SetY(circle.GetY() + posY_);
+			circle.SetX(circle.GetX() + GetPositionX());
+			circle.SetY(circle.GetY() + GetPositionY());
 		}
 		cTarget->SetCircle(circle);
 
@@ -1230,7 +1230,7 @@ void StgNormalShotObject::RenderOnShotManager(engine::math::Mat4& matO)
 
 		matScale = engine::math::scale(expa, expa, 1.0f);
 		matRot = woo::rotation(woo::radians(angle_.y), woo::radians(angle_.x), woo::radians(angleZ));
-		matTrans = engine::math::translation(position_.x, position_.y, position_.z);
+		matTrans = engine::math::translation(static_cast<float>(GetPositionX()), static_cast<float>(GetPositionY()), position_.z);
 		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
 
 		rcSrc = shotData->GetDelayRect();
@@ -1244,7 +1244,7 @@ void StgNormalShotObject::RenderOnShotManager(engine::math::Mat4& matO)
 
 		matScale = engine::math::scale(scale_.x, scale_.y, scale_.z);
 		matRot = woo::rotation(woo::radians(angle_.y), woo::radians(angle_.x), woo::radians(angleZ));
-		matTrans = engine::math::translation(position_.x, position_.y, position_.z);
+		matTrans = engine::math::translation(static_cast<float>(GetPositionX()), static_cast<float>(GetPositionY()), position_.z);
 		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
 
 		rcSrc = shotData->GetRect(frameWork_);

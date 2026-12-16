@@ -77,49 +77,201 @@ ref_count_ptr<ManagedScript> StgStageScriptManager::GetShotScript()
 /**********************************************************
 //StgStageScriptObjectManager
 **********************************************************/
-// Script objects retain identity. Only independent, consecutive moves enter a batch.
+// Stage tables have a single main-thread owner. Escaping shells detach before
+// that owner disappears, including deleted objects still held by a script.
 template<class T>
-struct StgComponent<T>::Store {
-  engine::ecs::SparseSet<T> entries;
+struct StgComponent<T>::Store::Data {
+  engine::ecs::SparseSet<T>   entries;
+  std::vector<StgComponent*>  bound;
+  std::vector<StgMoveObject*> movers;
+  engine::ecs::Motion         motion;
 };
 
 template<class T>
-StgComponent<T>::~StgComponent() {
-  if (table_) table_->entries.erase(id_);
+StgComponent<T>::Store::Store(): data(std::make_unique<Data>()) {}
+
+template<class T>
+StgComponent<T>::Store::~Store() {
+  for (auto* m: data->movers)
+    if (m) m->DetachMotion();
+  for (auto* entry: data->bound)
+    if (entry) entry->Detach();
 }
 
 template<class T>
-void StgComponent<T>::Bind(std::shared_ptr<Store> store, unsigned id) {
-  if (table_ == store && id_ == id) return;
-  if (auto* value = Find()) {
-    store->entries.get(id) = std::move(*value);
-    table_->entries.erase(id_);
+StgComponent<T>::~StgComponent() {
+  if (!table_) return;
+  table_->data->bound[id_] = nullptr;
+  table_->data->entries.erase(id_);
+}
+
+template<class T>
+void StgComponent<T>::Detach() {
+  if (!table_) return;
+  auto& store      = *table_->data;
+  table_           = nullptr;
+  store.bound[id_] = nullptr;
+  if (auto* old = store.entries.find(id_)) {
+    local_ = std::make_unique<T>(std::move(*old));
+    store.entries.erase(id_);
   }
-  table_ = std::move(store);
-  id_    = id;
+}
+
+template<class T>
+void StgComponent<T>::Bind(Store& store, unsigned id) {
+  if (table_ == &store && id_ == id) return;
+  Detach();
+  auto& data = *store.data;
+  if (id >= data.bound.size()) data.bound.resize(std::size_t{id} + 1);
+  if (auto* prior = data.bound[id]) {
+    // A laser may reuse a shot ID without itself owning a motion slot.
+    if (id < data.movers.size() && data.movers[id]) data.movers[id]->DetachMotion();
+    prior->Detach();
+  }
+  data.bound[id] = this;
+  table_         = &store;
+  id_            = id;
+  if (local_) {
+    data.entries.get(id) = std::move(*local_);
+    local_.reset();
+  }
 }
 
 template<class T>
 T* StgComponent<T>::Find() const {
-  return table_ ? table_->entries.find(id_) : nullptr;
+  return table_ ? table_->data->entries.find(id_) : local_.get();
 }
 
 template<class T>
 T& StgComponent<T>::Get() {
-  if (!table_) table_ = std::make_shared<Store>();
-  return table_->entries.get(id_);
+  if (table_) return table_->data->entries.get(id_);
+  if (!local_) local_ = std::make_unique<T>();
+  return *local_;
 }
 template class StgComponent<StgMovePlans>;
 template class StgComponent<StgHitboxes>;
 template class StgComponent<StgShotObject::ReserveShotList>;
 
+void StgMoveObject::BindMotion(StgComponent<StgMovePlans>::Store& store, unsigned id) {
+  DetachMotion();
+  auto& movers = store.data->movers;
+  if (id >= movers.size()) movers.resize(std::size_t{id} + 1);
+  plans_.Bind(store, id);
+  movers[id] = this;
+  RefreshMotion();
+}
+
+double& StgMoveObject::FieldRef(Column column, double& fallback) {
+  if (Bound()) {
+    auto& pool = plans_.table_->data->motion;
+    if (auto* s = pool.slot({slot_.id, slot_.generation}))
+      return pool.field(*s, static_cast<engine::ecs::Field>(column));
+  }
+  return fallback;
+}
+
+void StgMoveObject::ReleaseSlot() {
+  if (!Bound()) return;
+  auto&               pool = plans_.table_->data->motion;
+  engine::ecs::Handle h{slot_.id, slot_.generation};
+  if (auto* s = pool.slot(h)) {
+    using engine::ecs::Field;
+    posX_   = pool.field(*s, Field::x);
+    posY_   = pool.field(*s, Field::y);
+    // A caller may keep the previous pattern alive across a replacement.
+    auto* p = pattern_.GetPointer();
+    if (p->typeMove_ == StgMovePattern::TYPE_XY) {
+      auto* a           = static_cast<StgMovePattern_XY*>(p);
+      a->speedX_        = pool.field(*s, Field::speed);
+      a->speedY_        = pool.field(*s, Field::angle);
+      a->accelerationX_ = pool.field(*s, Field::accel);
+      a->accelerationY_ = pool.field(*s, Field::turn);
+      a->maxSpeedX_     = pool.field(*s, Field::limit);
+      a->maxSpeedY_     = pool.field(*s, Field::limit_y);
+    } else if (p->typeMove_ == StgMovePattern::TYPE_ANGLE) {
+      auto* a             = static_cast<StgMovePattern_Angle*>(p);
+      a->speed_           = pool.field(*s, Field::speed);
+      a->angDirection_    = pool.field(*s, Field::angle);
+      a->acceleration_    = pool.field(*s, Field::accel);
+      a->angularVelocity_ = pool.field(*s, Field::turn);
+      a->maxSpeed_        = pool.field(*s, Field::limit);
+    } else {
+      auto* a          = static_cast<StgMovePattern_Item*>(p);
+      a->speed_        = pool.field(*s, Field::speed);
+      a->angDirection_ = pool.field(*s, Field::angle);
+    }
+    pool.erase(h);
+  }
+  pattern_->resident_ = false;
+  slot_ = {};
+}
+
+void StgMoveObject::DetachMotion(bool dying) {
+  if (!plans_.table_) return;
+  auto& movers = plans_.table_->data->movers;
+  if (plans_.id_ >= movers.size() || movers[plans_.id_] != this) return;
+  movers[plans_.id_] = nullptr;
+  if (dying) {
+    if (Bound()) {
+      if (pattern_.GetReferenceCount() > 1) ReleaseSlot();
+      else plans_.table_->data->motion.erase({slot_.id, slot_.generation});
+    }
+  } else {
+    ReleaseSlot();
+    plans_.Detach();
+  }
+}
+
+void StgMoveObject::SetPattern(ref_count_ptr<StgMovePattern>::unsync pattern) {
+  if (pattern_.GetPointer() == pattern.GetPointer()) return;
+  ReleaseSlot();
+  pattern_ = pattern;
+  RefreshMotion();
+}
+
+void StgMoveObject::RefreshMotion() {
+  using namespace engine::ecs;
+  ReleaseSlot();
+  auto* p = pattern_.GetPointer();
+  if (!plans_.table_ || !p || p->target_ != this) return;
+  auto& data = *plans_.table_->data;
+  auto  id   = plans_.id_;
+  if (id >= data.movers.size() || data.movers[id] != this) return;
+  Handle h{};
+  if (p->typeMove_ == StgMovePattern::TYPE_ANGLE) {
+    auto* a = static_cast<StgMovePattern_Angle*>(p);
+    h       = data.motion.append(
+      id,
+      Kind::polar,
+      {posX_, posY_, a->speed_, a->angDirection_, a->acceleration_, a->angularVelocity_, a->maxSpeed_, 0.}
+    );
+  } else if (p->typeMove_ == StgMovePattern::TYPE_XY) {
+    auto* a = static_cast<StgMovePattern_XY*>(p);
+    h       = data.motion.append(
+      id,
+      Kind::linear,
+      {posX_, posY_, a->speedX_, a->speedY_, a->accelerationX_, a->accelerationY_, a->maxSpeedX_, a->maxSpeedY_}
+    );
+  } else if (p->typeMove_ == StgMovePattern::TYPE_OTHER) {
+    auto* a = static_cast<StgMovePattern_Item*>(p);
+    if (a->typeMove_ != StgMovePattern_Item::MOVE_DOWN && a->typeMove_ != StgMovePattern_Item::MOVE_SCORE) return;
+    // Match the float increment and clamp in StgMovePattern_Item::Move.
+    bool down = a->typeMove_ == StgMovePattern_Item::MOVE_DOWN;
+    h         = data.motion.append(
+      id,
+      Kind::item,
+      {posX_, posY_, down ? a->speed_ : 1., down ? 90. : 270., down ? double(3.0f / 60.0f) : 0., 0., 2.5, 0.}
+    );
+  } else return;
+  slot_ = {h.id, h.generation};
+  p->resident_ = true;
+}
+
 struct StgStageScriptObjectManager::Batch {
-  std::shared_ptr<StgComponent<StgMovePlans>::Store> plans = std::make_shared<StgComponent<StgMovePlans>::Store>();
-  std::shared_ptr<StgComponent<StgHitboxes>::Store>  boxes = std::make_shared<StgComponent<StgHitboxes>::Store>();
-  std::shared_ptr<StgComponent<StgShotObject::ReserveShotList>::Store> reservations =
-    std::make_shared<StgComponent<StgShotObject::ReserveShotList>::Store>();
-  engine::ecs::Motion motion;
-  bool                active{};
+  StgComponent<StgMovePlans>::Store                   plans, items;
+  StgComponent<StgHitboxes>::Store                    boxes;
+  StgComponent<StgShotObject::ReserveShotList>::Store reservations;
+  bool                                                active{};
 };
 
 int StgStageScriptObjectManager::AddObject(Entry obj, bool active) {
@@ -131,14 +283,15 @@ int StgStageScriptObjectManager::AddObject(Entry obj, bool active) {
   case StgStageScript::OBJ_STRAIGHT_LASER:
   case StgStageScript::OBJ_CURVE_LASER   : {
     auto* shot = static_cast<StgShotObject*>(obj.GetPointer());
-    shot->plans_.Bind(batch_->plans, id);
+    if (obj->GetObjectType() == StgStageScript::OBJ_SHOT) shot->BindMotion(batch_->plans, id);
+    else shot->plans_.Bind(batch_->plans, id);
     shot->boxes_.Bind(batch_->boxes, id);
     shot->reservations_.Bind(batch_->reservations, id);
     break;
   }
   case StgStageScript::OBJ_ITEM: {
     auto* item = static_cast<StgItemObject*>(obj.GetPointer());
-    item->plans_.Bind(batch_->plans, id);
+    item->BindMotion(batch_->items, id);
     item->boxes_.Bind(batch_->boxes, id);
     break;
   }
@@ -154,140 +307,123 @@ void StgStageScriptObjectManager::WorkActive() {
     DxScriptObjectManager::WorkActive();
     return;
   }
+  auto& shots = batch_->plans.data->motion;
+  auto& items = batch_->items.data->motion;
 
   struct Guard {
-    Batch& b;
+    bool&   active;
+    Motion& shots;
+    Motion& items;
 
     ~Guard() {
-      b.motion.clear();
-      b.active = false;
+      shots.reset_selection();
+      items.reset_selection();
+      active = false;
     }
-  } guard{*batch_};
+  } guard{batch_->active, shots, items};
 
-  batch_->active = true;
-  auto& motion   = batch_->motion;
-  auto* profile  = woo::Profile::current;
-  auto  gather   = [&](DxScriptObjectBase* base) {
-    auto const id = static_cast<Id>(base->GetObjectID());
-    if (id >= obj_.size() || obj_[id].GetPointer() != base || motion.contains(id)) return false;
-    auto const tag = base->GetObjectType();
-    if (tag == StgStageScript::OBJ_ITEM) {
-      auto* item = static_cast<StgItemObject*>(base);
-      auto* p    = item->pattern_.GetPointer();
-      if (
-        !p
-        || p->target_ != item
-        || p->typeMove_ != StgMovePattern::TYPE_OTHER
-        || item->IsMoveToPlayer()
-        || item->PlanDue()
-      )
-        return false;
-      auto* m    = static_cast<StgMovePattern_Item*>(p);
-      bool  down = m->typeMove_ == StgMovePattern_Item::MOVE_DOWN;
-      if (!down && m->typeMove_ != StgMovePattern_Item::MOVE_SCORE) return false;
-      // StgMovePattern_Item::Move defines these angles, float acceleration and speed cap.
-      motion.append(
-        id,
-        Kind::item,
-        {item->posX_,
-         item->posY_,
-         down ? m->speed_ : 1.,
-         down ? 90. : 270.,
-         down ? double(3.0f / 60.0f) : 0.,
-         0.,
-         2.5,
-         0.}
-      );
-      return true;
+  batch_->active  = true;
+  auto*   profile = woo::Profile::current;
+  Motion* pending = nullptr;
+  auto    flush   = [&] {
+    if (!pending) return;
+    auto                 n = pending->selected();
+    auto                 r = manager->GetShotAutoDeleteClipRect();
+    engine::simd::Bounds bounds{double(r.left), double(r.top), double(r.right), double(r.bottom)};
+    if (pending == &items) {
+      auto* graphics = DirectGraphics::GetBase();
+      // Items use Woo's own 64-pixel clip margin and can enter from above.
+      bounds         = {
+        -64.,
+        -std::numeric_limits<double>::infinity(),
+        graphics->GetScreenWidth() + 64.,
+        graphics->GetScreenHeight() + 64.
+      };
     }
-    if (tag != StgStageScript::OBJ_SHOT) return false;
-    auto* shot = static_cast<StgNormalShotObject*>(base);
-    auto* p    = shot->pattern_.GetPointer();
-    if (
-      shot->reservations_.Find()
-      || shot->PlanDue()
-      || (p && (p->target_ != shot || p->idShotData_ != StgMovePattern::NO_CHANGE))
-    )
-      return false;
-    double x = shot->posX_, y = shot->posY_;
-    if (shot->delay_ != 0) {
-      motion.append(id, Kind::delay, {x, y, 0., 0., 0., 0., 0., 0.});
-    } else if (p && p->typeMove_ == StgMovePattern::TYPE_ANGLE) {
-      auto* a = static_cast<StgMovePattern_Angle*>(p);
-      if (!a->frameWork_ && a->idRalativeID_ != DxScript::ID_INVALID) return false;
-      motion.append(
-        id,
-        shot->frameFadeDelete_ >= 0 ? Kind::fade : Kind::polar,
-        {x, y, a->speed_, a->angDirection_, a->acceleration_, a->angularVelocity_, a->maxSpeed_, 0.}
-      );
-    } else if (p && p->typeMove_ == StgMovePattern::TYPE_XY) {
-      auto* a = static_cast<StgMovePattern_XY*>(p);
-      motion.append(
-        id,
-        Kind::linear,
-        {x, y, a->speedX_, a->speedY_, a->accelerationX_, a->accelerationY_, a->maxSpeedX_, a->maxSpeedY_}
-      );
-    } else return false;
-    return true;
-  };
-  auto flush = [&] {
-    if (motion.order().empty()) return;
-    RECT r = manager->GetShotAutoDeleteClipRect();
-    bool parallel =
-      motion.run(ctx->plan, {double(r.left), double(r.top), double(r.right), double(r.bottom)}, ctx->jobs);
+    auto parallel = pending->run_selected(ctx->plan, bounds, ctx->jobs);
     if (profile) {
-      profile->moved    += motion.order().size();
+      profile->moved    += n;
       profile->parallel += parallel;
     }
-    for (auto h: motion.order()) {
-      auto* base = obj_[h.id].GetPointer();
-      auto* slot = motion.slot(h);
-      if (!base || !slot || base->IsDeleted()) continue;
-      auto result = motion.result(*slot);
-      if (slot->kind() == Kind::item) {
-        auto* item       = static_cast<StgItemObject*>(base);
-        auto* p          = static_cast<StgMovePattern_Item*>(item->pattern_.GetPointer());
-        p->speed_        = result.a;
-        p->angDirection_ = result.b;
-        ++p->frame_;
-        ++item->framePattern_;
-        item->posX_  = result.x;
-        item->posY_  = result.y;
-        item->moved_ = true;
-        item->Work();
-        continue;
+    for (auto const& ev: pending->exceptions()) {
+      auto* base = obj_[ev.handle.id].GetPointer();
+      if (!base || !pending->slot(ev.handle) || base->IsDeleted()) continue;
+      if (pending == &items) static_cast<StgItemObject*>(base)->_DeleteInAutoClip();
+      else {
+        auto* shot = static_cast<StgNormalShotObject*>(base);
+        shot->_DeleteInAutoClip();
+        shot->_DeleteInLife();
+        shot->_DeleteInFadeDelete();
+        if (ev.notified) shot->_DeleteInAutoDeleteFrame();
       }
-      auto* shot = static_cast<StgNormalShotObject*>(base);
-      if (slot->kind() != Kind::delay) {
-        auto* p = shot->pattern_.GetPointer();
-        if (slot->kind() == Kind::linear) {
-          auto* a    = static_cast<StgMovePattern_XY*>(p);
-          a->speedX_ = result.a;
-          a->speedY_ = result.b;
-        } else {
-          auto* a          = static_cast<StgMovePattern_Angle*>(p);
-          a->speed_        = result.a;
-          a->angDirection_ = result.b;
-        }
-        ++p->frameWork_;
-        ++shot->framePattern_;
-        shot->posX_ = result.x;
-        shot->posY_ = result.y;
-      }
-      if (shot->frameGrazeInvalid_ > 0 && shot->frameGrazeInvalid_ != INT_MAX) --shot->frameGrazeInvalid_;
-      shot->SetX(shot->posX_);
-      shot->SetY(shot->posY_);
-      shot->FinishMove(result.outside);
     }
-    motion.clear();
+    pending = nullptr;
   };
   for (std::size_t i = 0; i < listActiveObject_.size(); ++i) {
     auto* obj = listActiveObject_[i].GetPointer();
     if (!obj || obj->IsDeleted()) continue;
-    if (!manager->EventsEnabled() && gather(obj)) continue;
+    auto const type = obj->GetObjectType();
+    bool const item = type == StgStageScript::OBJ_ITEM;
+    auto*      pool = item ? &items : &shots;
+    if (pending && pending != pool) flush();
+    if (!manager->EventsEnabled() && (item || type == StgStageScript::OBJ_SHOT)) {
+      auto* moving = item ? static_cast<StgMoveObject*>(static_cast<StgItemObject*>(obj))
+                          : static_cast<StgMoveObject*>(static_cast<StgNormalShotObject*>(obj));
+      auto* p      = moving->pattern_.GetPointer();
+      auto  h      = moving->slot_;
+      if (moving->Bound() && !moving->PlanDue() && p && p->target_ == moving) {
+        auto select = [&] { return pool->select({h.id, h.generation}, static_cast<Id>(i)); };
+        if (item) {
+          auto* o = static_cast<StgItemObject*>(obj);
+          if (
+            p->typeMove_ == StgMovePattern::TYPE_OTHER
+            && !o->IsMoveToPlayer()
+            && !o->specialWork_
+            && static_cast<StgMovePattern_Item*>(p)->typeMove_ == StgMovePattern_Item::MOVE_DOWN
+            && select()
+          ) {
+            ++static_cast<StgMovePattern_Item*>(p)->frame_;
+            ++moving->framePattern_;
+            if (o->countUserFrames_) ++static_cast<StgItemObject_User*>(o)->frameWork_;
+            pending = pool;
+            continue;
+          }
+        } else {
+          auto*      shot     = static_cast<StgNormalShotObject*>(obj);
+          bool const relative = p->typeMove_ == StgMovePattern::TYPE_ANGLE
+                             && !p->frameWork_
+                             && static_cast<StgMovePattern_Angle*>(p)->idRalativeID_ != DxScript::ID_INVALID;
+          // Tick counters during the existing active traversal. Hold delayed
+          // lanes in place. Only terminal transitions and clips need Phase B.
+          bool const delayed  = shot->delay_ > 0;
+          bool const terminal =
+            shot->life_ <= 0 || shot->frameFadeDelete_ == 1 || (shot->delay_ <= 1 && shot->frameAutoDelete_ <= 0);
+          if (
+            !relative
+            && shot->delay_ >= 0
+            && (delayed || !shot->reservations_.Find())
+            && p->idShotData_ == StgMovePattern::NO_CHANGE
+            && pool->select({h.id, h.generation}, static_cast<Id>(i), {delayed, terminal})
+          ) {
+            if (delayed) --shot->delay_;
+            else {
+              ++p->frameWork_;
+              ++moving->framePattern_;
+            }
+            ++shot->frameWork_;
+            if (shot->frameGrazeInvalid_ > 0 && shot->frameGrazeInvalid_ != INT_MAX) --shot->frameGrazeInvalid_;
+            shot->angle_.z += shot->angularVelocity_;
+            if (shot->frameFadeDelete_ >= 0) --shot->frameFadeDelete_;
+            if (!shot->delay_ && !terminal) --shot->frameAutoDelete_;
+            pending = pool;
+            continue;
+          }
+        }
+      }
+    }
     flush();
-    if (profile) ++profile->deferred;
     auto keep = listActiveObject_[i];
+    if (profile) ++profile->deferred;
     if (!keep->IsDeleted()) keep->Work();
   }
   flush();

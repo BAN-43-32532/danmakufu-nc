@@ -71,4 +71,17 @@ Test-Package 'test\.dnh[^\r\n]*line\(行\)=6\b' $true
 [IO.File]::WriteAllText("$work/nested.txt", $checks.Replace('== 4','== 5'), $encodings[2])
 [IO.File]::WriteAllText("$work/test.dnh", $main, $encodings[0])
 Test-Package 'nested\.txt[^\r\n]*line\(行\)=3\b' $true
-Write-Output "36 encoding pairs, Unicode operations, save/load, nested include and parent diagnostics passed"
+# Revisit only the line containing the directive. The scanner must keep skipped
+# comments, strings, nested includes and duplicate paths out of the token stream.
+$part = @'
+/*
+#include "./absent.txt"
+*/
+#include "./nested.txt"
+#include "./nested.txt"
+function CheckPart() { CheckNested(); }
+'@
+[IO.File]::WriteAllText("$work/part.txt", $part, $encodings[1])
+[IO.File]::WriteAllText("$work/nested.txt", 'function CheckNested() { WriteLog("#include in string"); }', $encodings[2])
+Test-Package '(?s)#include in string.*本文ｶ'
+Write-Output "36 encoding pairs, Unicode operations, save/load, nested and duplicate includes and parent diagnostics passed"

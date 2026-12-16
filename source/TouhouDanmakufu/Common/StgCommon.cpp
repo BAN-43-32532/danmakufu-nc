@@ -14,6 +14,7 @@ StgMoveObject::StgMoveObject(StgStageController* stageController)
 }
 StgMoveObject::~StgMoveObject()
 {
+  DetachMotion(true);
 }
 void StgMoveObject::_Move()
 {
@@ -37,7 +38,7 @@ void StgMoveObject::_AttachReservedPattern(ref_count_ptr<StgMovePattern>::unsync
 {
 	//速度継続など
 	if (pattern_ == NULL)
-		pattern_ = new StgMovePattern_Angle(this);
+		SetPattern(new StgMovePattern_Angle(this));
 
 	int newMoveType = pattern->GetType();
 	if (newMoveType == StgMovePattern::TYPE_ANGLE) {
@@ -63,7 +64,7 @@ void StgMoveObject::_AttachReservedPattern(ref_count_ptr<StgMovePattern>::unsync
 	}
 
 	//置き換え
-	pattern_ = pattern;
+	SetPattern(pattern);
 }
 double StgMoveObject::GetSpeed()
 {
@@ -75,7 +76,7 @@ double StgMoveObject::GetSpeed()
 void StgMoveObject::SetSpeed(double speed)
 {
 	if (pattern_ == NULL || pattern_->GetType() != StgMovePattern::TYPE_ANGLE) {
-		pattern_ = new StgMovePattern_Angle(this);
+		SetPattern(new StgMovePattern_Angle(this));
 	}
 	StgMovePattern_Angle* pattern = (StgMovePattern_Angle*)pattern_.GetPointer();
 	pattern->SetSpeed(speed);
@@ -90,7 +91,7 @@ double StgMoveObject::GetDirectionAngle()
 void StgMoveObject::SetDirectionAngle(double angle)
 {
 	if (pattern_ == NULL || pattern_->GetType() != StgMovePattern::TYPE_ANGLE) {
-		pattern_ = new StgMovePattern_Angle(this);
+		SetPattern(new StgMovePattern_Angle(this));
 	}
 	StgMovePattern_Angle* pattern = (StgMovePattern_Angle*)pattern_.GetPointer();
 	pattern->SetDirectionAngle(angle);
@@ -153,25 +154,30 @@ StgMovePattern_Angle::StgMovePattern_Angle(StgMoveObject* target)
 }
 void StgMovePattern_Angle::Move()
 {
+  auto& local_speed = Parameter(Column::speed, speed_);
+  auto& local_angDirection = Parameter(Column::angle, angDirection_);
+  auto& local_acceleration = Parameter(Column::accel, acceleration_);
+  auto& local_angularVelocity = Parameter(Column::turn, angularVelocity_);
+  auto& local_maxSpeed = Parameter(Column::limit, maxSpeed_);
 	if (frameWork_ == 0)
 		_Activate();
-	double angle = angDirection_;
+	double angle = local_angDirection;
 
-	if (acceleration_ != 0) {
-		speed_ += acceleration_;
-		if (acceleration_ > 0)
-			speed_ = min(speed_, maxSpeed_);
-		if (acceleration_ < 0)
-			speed_ = max(speed_, maxSpeed_);
+	if (local_acceleration != 0) {
+		local_speed += local_acceleration;
+		if (local_acceleration > 0)
+			local_speed = min(local_speed, local_maxSpeed);
+		if (local_acceleration < 0)
+			local_speed = max(local_speed, local_maxSpeed);
 	}
-	if (angularVelocity_ != 0) {
-		angDirection_ += angularVelocity_;
+	if (local_angularVelocity != 0) {
+		local_angDirection += local_angularVelocity;
 	}
 
-	double ang = Math::DegreeToRadian(angDirection_);
+	double ang = Math::DegreeToRadian(local_angDirection);
 	auto const [s, c] = engine::simd::sincos(ang);
-	double sx = speed_ * c;
-	double sy = speed_ * s;
+	double sx = local_speed * c;
+	double sy = local_speed * s;
 	double px = target_->GetPositionX() + sx;
 	double py = target_->GetPositionY() + sy;
 
@@ -196,6 +202,7 @@ double StgMovePattern::cssn(double s, double ang)
 
 void StgMovePattern_Angle::_Activate()
 {
+  auto& local_angDirection = Parameter(Column::angle, angDirection_);
 	if (idRalativeID_ != DxScript::ID_INVALID) {
 		ref_count_ptr<StgMoveObject>::unsync obj = _GetMoveObject(idRalativeID_);
 		if (obj != NULL) {
@@ -204,7 +211,7 @@ void StgMovePattern_Angle::_Activate()
 			double tx = obj->GetPositionX();
 			double ty = obj->GetPositionY();
 			double angle = Math::RadianToDegree(atan2(ty - py, tx - px));
-			angDirection_ += angle;
+			local_angDirection += angle;
 		}
 	}
 }
@@ -223,26 +230,32 @@ StgMovePattern_XY::StgMovePattern_XY(StgMoveObject* target)
 }
 void StgMovePattern_XY::Move()
 {
+  auto& local_speedX = Parameter(Column::speed, speedX_);
+  auto& local_speedY = Parameter(Column::angle, speedY_);
+  auto& local_accelerationX = Parameter(Column::accel, accelerationX_);
+  auto& local_accelerationY = Parameter(Column::turn, accelerationY_);
+  auto& local_maxSpeedX = Parameter(Column::limit, maxSpeedX_);
+  auto& local_maxSpeedY = Parameter(Column::limit_y, maxSpeedY_);
 	if (frameWork_ == 0)
 		_Activate();
 
-	if (accelerationX_ != 0) {
-		speedX_ += accelerationX_;
-		if (accelerationX_ > 0)
-			speedX_ = min(speedX_, maxSpeedX_);
-		if (accelerationX_ < 0)
-			speedX_ = max(speedX_, maxSpeedX_);
+	if (local_accelerationX != 0) {
+		local_speedX += local_accelerationX;
+		if (local_accelerationX > 0)
+			local_speedX = min(local_speedX, local_maxSpeedX);
+		if (local_accelerationX < 0)
+			local_speedX = max(local_speedX, local_maxSpeedX);
 	}
-	if (accelerationY_ != 0) {
-		speedY_ += accelerationY_;
-		if (accelerationY_ > 0)
-			speedY_ = min(speedY_, maxSpeedY_);
-		if (accelerationY_ < 0)
-			speedY_ = max(speedY_, maxSpeedY_);
+	if (local_accelerationY != 0) {
+		local_speedY += local_accelerationY;
+		if (local_accelerationY > 0)
+			local_speedY = min(local_speedY, local_maxSpeedY);
+		if (local_accelerationY < 0)
+			local_speedY = max(local_speedY, local_maxSpeedY);
 	}
 
-	double px = target_->GetPositionX() + speedX_;
-	double py = target_->GetPositionY() + speedY_;
+	double px = target_->GetPositionX() + local_speedX;
+	double py = target_->GetPositionY() + local_speedY;
 
 	target_->SetPositionX(px);
 	target_->SetPositionY(py);
@@ -251,12 +264,16 @@ void StgMovePattern_XY::Move()
 }
 double StgMovePattern_XY::GetSpeed()
 {
-	double res = std::sqrt(speedX_ * speedX_ + speedY_ * speedY_);
+  auto& local_speedX = Parameter(Column::speed, speedX_);
+  auto& local_speedY = Parameter(Column::angle, speedY_);
+	double res = std::sqrt(local_speedX * local_speedX + local_speedY * local_speedY);
 	return res;
 }
 double StgMovePattern_XY::GetDirectionAngle()
 {
-	double res = Math::RadianToDegree(atan2(speedY_, speedX_));
+  auto& local_speedX = Parameter(Column::speed, speedX_);
+  auto& local_speedY = Parameter(Column::angle, speedY_);
+	double res = Math::RadianToDegree(atan2(local_speedY, local_speedX));
 	return res;
 }
 

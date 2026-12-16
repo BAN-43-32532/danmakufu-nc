@@ -213,7 +213,13 @@ std::wstring ScriptClientBase::_GetErrorLineSource(int line)
 std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 {
 	std::wstring pathSource = engine_->GetPath();
-	std::vector<char> res = source;
+	// The scanner already owns a normalized copy including its UTF-16 terminator.
+	struct IncludeScanner final : Scanner {
+		using Scanner::Scanner;
+		auto& bytes() { return buffer_; }
+	} scanner(source);
+	auto& res = scanner.bytes();
+	int restart = scanner.GetCurrentPointer();
 	FileManager* fileManager = FileManager::GetBase();
 	std::set<std::wstring> setReadPath;
 
@@ -228,12 +234,16 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 	while (true) {
 		if (bEnd)
 			break;
-		Scanner scanner(res);
+		// Restart at a scanned newline, never inside a comment or quoted string.
+		// A replacement can change tokenization earlier on the same line.
+		scanner.SetCurrentPointer(restart);
 
 
 		bEnd = true;
 		while (scanner.HasNext()) {
-			Token& tok = scanner.Next();
+			Token& tok = scanner.Next(false);
+			if (tok.GetType() == Token::TK_NEWLINE)
+				restart = scanner.GetCurrentPointer();
 			if (tok.GetType() == Token::TK_EOF) { //Eofの識別子が来たらファイルの調査終了
 				break;
 			} else if (tok.GetType() == Token::TK_SHARP) {
@@ -249,7 +259,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 					int posBeforeNewLine = scanner.GetCurrentPointer();
 					if (scanner.Next().GetType() != Token::TK_NEWLINE) {
 						int line = scanner.GetCurrentLine();
-						source = res;
+						source.assign(res.begin(), res.end() - sizeof(wchar_t));
 						engine_->SetSource(source);
 
 						std::wstring error;
@@ -288,7 +298,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 				reader = fileManager->GetFileReader(wPath);
 				if (reader == NULL || !reader->Open()) {
 					int line = scanner.GetCurrentLine();
-					source = res;
+					source.assign(res.begin(), res.end() - sizeof(wchar_t));
 					engine_->SetSource(source);
 
 					std::wstring error;
@@ -305,7 +315,8 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 				try {
 					placement = Encoding::ScriptBuffer(placement);
 				} catch (gstd::wexception const&) {
-					engine_->SetSource(res);
+					source.assign(res.begin(), res.end() - sizeof(wchar_t));
+					engine_->SetSource(source);
 					_RaiseError(line, L"Invalid text encoding: " + wPath);
 				}
 				mapLine->AddEntry(wPath, line, StringUtility::CountCharacter(placement, '\n') + 1);
@@ -317,9 +328,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 		}
 	}
 
-	res.resize(res.size() + 2);
-
-	return res;
+	return std::move(res);
 }
 bool ScriptClientBase::_CreateEngine()
 {
@@ -329,7 +338,9 @@ bool ScriptClientBase::_CreateEngine()
 
 	std::vector<char>& source = engine_->GetSource();
 
-	ref_count_ptr<script_engine> engine = new script_engine(&typeManagerDefault_, source, func_.size(), &func_[0]);
+	// Only this registry counts as external bindings. The parser's built-in
+  // operations (value arithmetic, comparisons etc.) stay in bytecode time.
+  ref_count_ptr<script_engine> engine = new script_engine(&typeManagerDefault_, source, func_.size(), func_.data());
 	engine_->SetEngine(engine);
 	return true;
 }

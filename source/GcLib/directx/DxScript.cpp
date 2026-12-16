@@ -12,32 +12,29 @@ using namespace directx;
 /**********************************************************
 //DxScriptObjectBase
 **********************************************************/
-struct DxScriptObjectManager::Storage {
-  engine::ecs::SparseSet<DxScriptObjectBase::Values> values;
-  engine::ecs::StableOrder                           sort;
-  std::vector<unsigned>                              keys, counts;
-  std::vector<Entry>                                 input, output;
-};
-
 auto DxScriptObjectBase::ValuesFor(bool create) -> Values* {
-  if (!manager_ || idObject_ < 0 || detached_) {
-    if (!detached_ && create) detached_ = std::make_unique<Values>();
-    return detached_.get();
-  }
-  auto& values = manager_->storage_->values;
-  return create ? &values.get(idObject_) : values.find(idObject_);
+  if (!values_ && create) values_ = std::make_unique<Values>();
+  return values_.get();
 }
 
-bool DxScriptObjectBase::IsObjectValueExists(std::wstring key) {
+bool DxScriptObjectBase::IsObjectValueExists(std::wstring const& key) {
   auto* map = ValuesFor(false);
   return map && map->contains(key);
 }
 
-gstd::value DxScriptObjectBase::GetObjectValue(std::wstring key) { return (*ValuesFor(true))[key]; }
+gstd::value DxScriptObjectBase::GetObjectValue(std::wstring const& key) { return (*ValuesFor(true))[key]; }
 
-void DxScriptObjectBase::SetObjectValue(std::wstring key, gstd::value val) { (*ValuesFor(true))[key] = val; }
+gstd::value DxScriptObjectBase::GetObjectValue(std::wstring const& key, gstd::value const& fallback) {
+  if (values_) {
+    auto it = values_->find(key);
+    if (it != values_->end()) return it->second;
+  }
+  return fallback;
+}
 
-void DxScriptObjectBase::DeleteObjectValue(std::wstring key) {
+void DxScriptObjectBase::SetObjectValue(std::wstring const& key, gstd::value const& val) { (*ValuesFor(true))[key] = val; }
+
+void DxScriptObjectBase::DeleteObjectValue(std::wstring const& key) {
   if (auto* v = ValuesFor(false)) v->erase(key);
 }
 DxScriptObjectBase::DxScriptObjectBase()
@@ -53,11 +50,11 @@ DxScriptObjectBase::DxScriptObjectBase()
 }
 DxScriptObjectBase::~DxScriptObjectBase()
 {
-	if (manager_ != NULL && idObject_ != DxScript::ID_INVALID)
-		{
-		manager_->storage_->values.erase(idObject_);
-		manager_->listUnusedIndex_.push_back(idObject_);
-	}
+  if (manager_ && idObject_ >= 0 && static_cast<std::size_t>(idObject_) < manager_->shells_.size()
+      && manager_->shells_[idObject_] == this) {
+    manager_->shells_[idObject_] = nullptr;
+    manager_->listUnusedIndex_.push_back(idObject_);
+  }
 }
 int DxScriptObjectBase::GetRenderPriorityI()
 {
@@ -923,7 +920,7 @@ bool DxBinaryFileObject::IsReadableSize(int size)
 /**********************************************************
 //DxScriptObjectManager
 **********************************************************/
-DxScriptObjectManager::DxScriptObjectManager():storage_(std::make_unique<Storage>())
+DxScriptObjectManager::DxScriptObjectManager()
 {
 	SetMaxObject(256 * 256); //orig: 256*256 - hard limit is 256*256*16 without crashing, and going higher causes undefined behavior
 	SetRenderBucketCapacity(101);
@@ -936,6 +933,7 @@ DxScriptObjectManager::DxScriptObjectManager():storage_(std::make_unique<Storage
 }
 DxScriptObjectManager::~DxScriptObjectManager()
 {
+  for (auto* obj : shells_) if (obj) obj->manager_ = nullptr;
 }
 void DxScriptObjectManager::SetMaxObject(int max)
 {
@@ -996,8 +994,7 @@ int DxScriptObjectManager::AddObject(gstd::ref_count_ptr<DxScriptObjectBase>::un
 			obj->bActive_ = true;
 			listActiveObject_.push_back(obj);
 		}
-		obj->idObject_ = res;
-		obj->manager_ = this;
+		_SetObjectID(obj.GetPointer(), res);
 
 		totalObjectCreateCount_++;
 	}
@@ -1006,8 +1003,7 @@ int DxScriptObjectManager::AddObject(gstd::ref_count_ptr<DxScriptObjectBase>::un
 void DxScriptObjectManager::AddObject(int id, gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate)
 {
 	obj_[id] = obj;
-	obj->idObject_ = id;
-	obj->manager_ = this;
+	_SetObjectID(obj.GetPointer(), id);
 	if (bActivate) {
 		obj->bActive_ = true;
 		listActiveObject_.push_back(obj);
@@ -1064,6 +1060,8 @@ void DxScriptObjectManager::DeleteObject(int id)
 }
 void DxScriptObjectManager::ClearObject()
 {
+  for (auto* obj : shells_) if (obj) obj->manager_ = nullptr;
+  shells_.clear();
 	int size = obj_.size();
 	obj_.clear();
 	obj_.resize(size);
@@ -1094,7 +1092,7 @@ void DxScriptObjectManager::DeleteObjectByScriptID(_int64 idScript)
 		DeleteObject(obj_[iObj]->GetObjectID());
 	}
 }
-void DxScriptObjectManager::AddRenderObject(gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj)
+void DxScriptObjectManager::AddRenderObject(Entry& obj)
 {
 	if (!obj->IsVisible())
 		return;
@@ -1105,8 +1103,7 @@ void DxScriptObjectManager::AddRenderObject(gstd::ref_count_ptr<DxScriptObjectBa
 	int tPri = (int)(pri * (objRender_.size() - 1) + 0.5);
 	if (tPri > objRender_.size() - 1)
 		tPri = objRender_.size() - 1;
- storage_->keys.push_back(tPri);
- storage_->input.push_back(obj);
+	objRender_[tPri].push_back(obj);
 }
 void DxScriptObjectManager::WorkActive()
 {
@@ -1153,26 +1150,12 @@ void DxScriptObjectManager::RenderObject()
 	}
 }
 void DxScriptObjectManager::PrepareRenderObject() {
-  auto& s = *storage_;
   ClearRenderObject();
-  for (auto& obj: listActiveObject_) {
+  for (auto& obj : listActiveObject_) {
     if (obj != NULL && !obj->IsDeleted()) AddRenderObject(obj);
   }
-  auto ranks = s.sort.scatter(s.keys, static_cast<unsigned>(objRender_.size()));
-  s.output.resize(ranks.size());
-  s.counts.assign(objRender_.size(), 0);
-  for (std::size_t i = 0; i < ranks.size(); ++i) {
-    s.output[ranks[i]] = s.input[i];
-    ++s.counts[s.keys[i]];
-  }
-  std::size_t offset = 0;
-  for (std::size_t i = 0; i < s.counts.size(); ++i) {
-    objRender_[i].elements = std::span(s.output).subspan(offset, s.counts[i]);
-    offset                += s.counts[i];
-  }
-  if (auto* profile = woo::Profile::current) profile->sorted += offset;
-  s.keys.clear();
-  s.input.clear();
+  if (auto* profile = woo::Profile::current)
+    for (auto const& bucket : objRender_) profile->sorted += bucket.size();
 }
 void DxScriptObjectManager::ClearRenderObject()
 {
@@ -2589,11 +2572,7 @@ gstd::value DxScript::Func_Obj_GetValueD(gstd::script_machine* machine, int argc
 	if (obj == NULL)
 		return def;
 
-	gstd::value res = def;
-	bool bExists = obj->IsObjectValueExists(key);
-	if (bExists)
-		res = obj->GetObjectValue(key);
-	return res;
+	return obj->GetObjectValue(key, def);
 }
 gstd::value DxScript::Func_Obj_SetValue(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
@@ -2832,7 +2811,7 @@ value DxScript::Func_ObjRender_GetX(script_machine* machine, int argc, value con
 	int id = (int)argv[0].as_real();
 	DxScriptRenderObject* obj = dynamic_cast<DxScriptRenderObject*>(script->GetObjectPointer(id));
 	if (obj != NULL)
-		res = obj->position_.x;
+		res = obj->GetPosition().x;
 	return value(machine->get_engine()->get_real_type(), res);
 }
 value DxScript::Func_ObjRender_GetY(script_machine* machine, int argc, value const* argv)
@@ -2842,7 +2821,7 @@ value DxScript::Func_ObjRender_GetY(script_machine* machine, int argc, value con
 	int id = (int)argv[0].as_real();
 	DxScriptRenderObject* obj = dynamic_cast<DxScriptRenderObject*>(script->GetObjectPointer(id));
 	if (obj != NULL)
-		res = obj->position_.y;
+		res = obj->GetPosition().y;
 	return value(machine->get_engine()->get_real_type(), res);
 }
 value DxScript::Func_ObjRender_GetZ(script_machine* machine, int argc, value const* argv)

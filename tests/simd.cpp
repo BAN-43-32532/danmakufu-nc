@@ -212,6 +212,13 @@ void logic(Plan p, Plan scalar) {
     scalar.polar(c, r, ma, n);
     p.polar(d, r, mb, n);
     check(ma == mb && std::memcmp(&c, &d, sizeof(c)) == 0);
+    WaveCache cache;
+    auto cold = polar;
+    p.polar(cold, r, mb, n, &cache);
+    check(ma == mb && std::memcmp(&c, &cold, sizeof(c)) == 0);
+    d = polar;
+    p.polar(d, r, mb, n, &cache);
+    check(ma == mb && std::memcmp(&c, &d, sizeof(c)) == 0);
     Hits h{}, g{};
     auto compare = [&] {
       check(

@@ -226,7 +226,8 @@ function Test-BackendSettings {
 function Test-HSoB([string]$backend) {
     $scales = if ($HSoB1xOnly) { 1 } else { 1,2 }
     $device = if ($backend -eq 'vulkan') { 'is_warp=[01] debug_active=[01]' } else { 'is_warp=1 debug_active=1' }
-    $gpuArg = ''
+    # The copied config may request hardware. Pin the reference adapter policy.
+    $gpuArg = '--gpu=auto'
     if ($Integrated) {
         $device = 'is_warp=0 debug_active=[01]'
         $gpuArg = '--gpu=integrated'

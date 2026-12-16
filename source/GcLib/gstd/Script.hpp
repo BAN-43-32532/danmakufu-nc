@@ -599,6 +599,7 @@ private:
 		int arguments;
 		std::string name;
 		callback func;
+		bool externalBinding{};
 		codes_t codes;
 		block_kind kind;
 
@@ -745,7 +746,7 @@ private:
 			current_thread_index = threads.size() - 1;
 	}
 
-	void advance();
+	void advance(bool profiling);
 };
 
 template <int num>
