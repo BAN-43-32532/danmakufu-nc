@@ -314,20 +314,65 @@ enum class alpha_compare : std::uint8_t {
   always
 };
 
+// Pages never move while a recorded batch borrows its vertex ranges.
+class ScratchArena {
+  struct Page {
+    std::unique_ptr<std::byte[]> data;
+    std::size_t                  bytes{}, used{};
+  };
+
+  std::vector<Page> pages_;
+  std::size_t       page_{};
+
+ public:
+  auto reset() noexcept -> void {
+    for (auto& page: pages_) page.used = 0;
+    page_ = 0;
+  }
+
+  [[nodiscard]] auto pages() const noexcept -> std::size_t { return pages_.size(); }
+
+  template<class T>
+  requires(
+    std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T> && alignof(T) <= alignof(std::max_align_t)
+  )
+  [[nodiscard]] auto allocate(std::size_t n) -> std::span<T> {
+    if (!n || n > std::numeric_limits<std::size_t>::max() / sizeof(T)) return {};
+    auto const bytes = n * sizeof(T);
+    for (;; ++page_) {
+      if (page_ == pages_.size()) {
+        auto const size = std::max<std::size_t>(bytes, 65536);
+        pages_.push_back({std::make_unique_for_overwrite<std::byte[]>(size), size});
+      }
+      auto&      page  = pages_[page_];
+      auto const start = (page.used + alignof(T) - 1) & ~(alignof(T) - 1);
+      if (start > page.bytes || bytes > page.bytes - start) continue;
+      page.used = start + bytes;
+      return {reinterpret_cast<T*>(page.data.get() + start), n};
+    }
+  }
+};
+
 struct Draw2d {
-  std::vector<Vertex2d>   vertices;
-  TextureHandle           texture{};
-  blend_mode              blend{};
-  ShaderBinding           shader{};
-  sampler_mode            sampler{};
-  topology                primitive{};
-  cull_mode               cull{};
-  bool                    depth_test{}, depth_write{}, projected{}, glyph{}, legacy_blend{}, wireframe{};
-  float                   alpha_threshold{-1};
-  std::vector<SkinVertex> skin{};
-  Camera3d                camera{};
-  FogParams               fog{};
-  alpha_compare           comparison{alpha_compare::greater};
+  std::vector<Vertex2d>     vertices;
+  TextureHandle             texture{};
+  blend_mode                blend{};
+  ShaderBinding             shader{};
+  sampler_mode              sampler{};
+  topology                  primitive{};
+  cull_mode                 cull{};
+  bool                      depth_test{}, depth_write{}, projected{}, glyph{}, legacy_blend{}, wireframe{};
+  float                     alpha_threshold{-1};
+  std::vector<SkinVertex>   skin{};
+  Camera3d                  camera{};
+  FogParams                 fog{};
+  alpha_compare             comparison{alpha_compare::greater};
+  // Optional frame-local alternative to owned vertices, valid through submit.
+  std::span<Vertex2d const> scratch{};
+
+  auto stream() const noexcept -> std::span<Vertex2d const> {
+    return scratch.empty() ? std::span<Vertex2d const>{vertices} : scratch;
+  }
 };
 
 // A default target selects the current back buffer in windowed mode.
@@ -403,15 +448,49 @@ auto snapshot_feedback(RenderFrame& frame, auto&& texture_for, auto&& scratch_fo
   return copies;
 }
 
+enum class gpu_preference : std::uint8_t { automatic, high_performance, integrated };
+
+struct MemoryBudget {
+  std::uint64_t local{}, used{}, shared{}, shared_used{};
+  bool          uma{};
+
+  [[nodiscard]] auto soft_limit() const noexcept -> std::uint64_t {
+    constexpr std::uint64_t mib = 1'048'576;
+    auto const              cap = (uma ? 64u : 256u) * mib;
+    if (!local) return 32 * mib;
+    if (used >= local - local / 8 || (shared && shared_used >= shared - shared / 8)) return 0;
+    return std::min(cap, (local - used) / (uma ? 8u : 4u));
+  }
+};
+
+[[nodiscard]] auto memory_budget(std::uint64_t luid, bool uma) noexcept -> MemoryBudget;
+
+struct SceneEpoch {
+  std::uint64_t current{1}, serial{};
+
+  struct Stamp {
+    std::uint64_t epoch{}, use{};
+  };
+
+  auto advance() noexcept -> void { ++current; }
+
+  auto touch(Stamp& s) noexcept -> void { s = {current, ++serial}; }
+
+  [[nodiscard]] auto expired(Stamp const& s) const noexcept -> bool { return s.epoch != current; }
+};
+
 struct DeviceConfig {
   void*                native_window{};
   std::uint32_t        width{}, height{};
   bool                 prefer_warp{}, enable_debug_layer{}, enable_gbv{}, allow_tearing{true};
   shader::Cache const* shader_cache{};
+  gpu_preference       gpu{};
 };
 
 struct FrameTelemetry {
   std::string   adapter_name;
+  std::uint64_t luid{};
+  bool          uma{};
   bool          is_warp{};
   std::uint64_t frames_presented{};
   std::int64_t  present_p99_ns{};
@@ -830,7 +909,7 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
         return std::unexpected(error::invalid_argument);
       auto const group = draw.primitive == topology::triangles ? 3u : draw.primitive == topology::lines ? 2u : 1u;
       if (draw.skin.empty()) {
-        if (draw.vertices.size() % group || !append(draw.vertices)) return std::unexpected(error::invalid_argument);
+        if (draw.stream().size() % group || !append(draw.stream())) return std::unexpected(error::invalid_argument);
       } else if (draw.skin.size() % group || !draw.shader.shader.generation || !append(draw.skin))
         return std::unexpected(error::invalid_argument);
       if (auto ok = validate_binding(draw.shader, draw.texture); !ok) return std::unexpected(ok.error());

@@ -93,7 +93,7 @@ struct Instance {
     return make(instance, &ci, nullptr, &messenger) == VK_SUCCESS;
   }
 
-  [[nodiscard]] auto start(HWND window, bool debug) -> bool {
+  [[nodiscard]] auto start(HWND window, bool debug, bool integrated = false) -> bool {
     library = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!library) return false;
     auto const entry = reinterpret_cast<PFN_vkVoidFunction>(GetProcAddress(library, "vkGetInstanceProcAddr"));
@@ -137,10 +137,10 @@ struct Instance {
       info.hinstance = GetModuleHandleW(nullptr);
       if (make(instance, &info, nullptr, &surface) != VK_SUCCESS) return false;
     }
-    return select_device();
+    return select_device(integrated);
   }
 
-  [[nodiscard]] auto select_device() -> bool {
+  [[nodiscard]] auto select_device(bool integrated) -> bool {
     PFN_vkEnumeratePhysicalDevices               devices{};
     PFN_vkGetPhysicalDeviceProperties            describe{};
     PFN_vkGetPhysicalDeviceQueueFamilyProperties queues{};
@@ -163,9 +163,10 @@ struct Instance {
       VkPhysicalDeviceProperties props{};
       describe(gpu, &props);
       if (props.apiVersion < VK_API_VERSION_1_1) continue;
-      auto const score = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU   ? 3
-                       : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2
-                                                                                    : 1;
+      auto const score = integrated && props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 4
+                       : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU                 ? 3
+                       : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU               ? 2
+                                                                                                  : 1;
       if (score <= best || extensions(gpu, nullptr, &count, nullptr) != VK_SUCCESS) continue;
       std::vector<VkExtensionProperties> available(count);
       if (

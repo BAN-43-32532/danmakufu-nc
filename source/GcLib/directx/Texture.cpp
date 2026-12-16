@@ -39,7 +39,7 @@ auto read_texture(FileReader& reader, bool dimensions) -> std::vector<std::byte>
 }
 } // namespace
 
-auto TextureData::load_image(std::wstring const& path, std::span<std::byte const> bytes) -> void {
+auto TextureData::load_image(std::wstring const& path, std::vector<std::byte> bytes) -> void {
   if (!DirectGraphics::GetBase()->rendering()) {
     auto info = engine::image::probe(bytes);
     if (!info) throw gstd::wexception(L"Invalid image header");
@@ -51,6 +51,8 @@ auto TextureData::load_image(std::wstring const& path, std::span<std::byte const
   engine::image::apply_color_key(*decoded, path.find(L".bmp") != std::wstring::npos);
   infoImage_    = {decoded->width, decoded->height};
   image->pixels = std::move(*decoded);
+  image->keyed = path.find(L".bmp") != std::wstring::npos;
+  image->encoded = std::move(bytes);
 }
 
 /**********************************************************
@@ -250,7 +252,7 @@ void TextureManager::_ReleaseTextureData(std::wstring name)
 	}
 }
 
-// The session owns GPU handles. CPU images survive a device rebuild.
+// The session owns GPU handles. Immutable encoded sources survive a device rebuild.
 void TextureManager::ReleaseDxResource() {
   Lock lock(lock_);
   for (auto& [name, data]: mapTextureData_) {

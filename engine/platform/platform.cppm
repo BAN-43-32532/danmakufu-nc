@@ -13,6 +13,11 @@ export module dnh.engine.platform;
 export import dnh.engine.core.types;
 
 export namespace engine::platform {
+struct VBlankSample {
+  std::int64_t time_ns{}, refresh_ns{};
+  bool         variable{};
+};
+
 class FrameClock {
  public:
   FrameClock();
@@ -20,11 +25,14 @@ class FrameClock {
   FrameClock(FrameClock const&)                    = delete;
   auto operator=(FrameClock const&) -> FrameClock& = delete;
   auto now_ns() const -> std::int64_t;
+  auto vblank() -> VBlankSample;
   auto sleep_until(std::int64_t deadline_ns) const -> void;
 
  private:
   std::int64_t frequency_{};
   void*        timer_{};
+  void*        dwm_{};
+  bool         queried_{};
   bool         high_resolution_{};
 };
 
@@ -52,10 +60,17 @@ class FramePacer {
 
   auto dynamic_delay_ns() const -> std::int64_t;
 
-  auto reset_deadline() -> void { origin_ = 0; }
+  auto reset_deadline() -> void {
+    origin_   = 0;
+    anchored_ = false;
+    previous_ = {};
+  }
 
-  auto begin_frame() -> void;
-  auto end_frame() -> std::int64_t;
+  auto               begin_frame() -> void;
+  auto               end_frame(std::int64_t present_ns = 0, bool sync = false) -> std::int64_t;
+  auto               finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample) -> std::int64_t;
+  auto               begin_at(std::int64_t now) -> void;
+  [[nodiscard]] auto correction(std::int64_t target, VBlankSample sample, std::int64_t now) -> std::int64_t;
 
   auto last_work_ns() const -> std::int64_t { return work_; }
 
@@ -73,6 +88,8 @@ class FramePacer {
 
  private:
   FrameClock                    clock_;
+  VBlankSample                  previous_{};
+  bool                          anchored_{};
   Pacing                        config_;
   std::int64_t                  period_{16'666'667};
   std::int64_t                  origin_{};

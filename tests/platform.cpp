@@ -66,6 +66,35 @@ auto timing() -> void {
   auto const previous_delay = cadence.dynamic_delay_ns();
   auto const second         = cadence.end_frame();
   check(second - first == cadence.period_ns() + cadence.dynamic_delay_ns() - previous_delay);
+  constexpr std::int64_t tick = 16'666'667;
+  for (std::int64_t refresh: {16'683'350, 8'333'333, 6'944'444, 5'555'556, 4'166'667}) {
+    FramePacer lock;
+    check(bool(lock.configure({})));
+    auto const k      = (tick + refresh / 2) / refresh;
+    auto const base   = 100 * tick;
+    auto       target = base;
+    // Non-integral displays may align once. Count the next 3600 intervals.
+    if (refresh == 6'944'444) check(lock.correction(base, {base, refresh}, base) == 0);
+    for (int i = 0; i < 3600; ++i) {
+      auto const edge       = base + (target - base) / refresh * refresh;
+      auto const correction = lock.correction(target + tick, {edge, refresh}, target);
+      check(std::abs(correction) <= 250'000);
+      target += tick + correction;
+    }
+    auto const expected = refresh == 6'944'444 ? tick : k * refresh;
+    check(target == base + 3600 * expected);
+    check(lock.correction(target, {1, refresh}, target) == 0);
+    check(lock.correction(target, {target + 1000, refresh, true}, target) == 0);
+    check(lock.correction(target, {}, target) == 0);
+  }
+  FramePacer blocked;
+  blocked.begin_at(100 * tick);
+  blocked.finish_at(101 * tick, tick - 1'500'000, {});
+  check(blocked.work_p99_ns() == 1'500'000 && blocked.dynamic_delay_ns() == tick - 2'000'000);
+  for (auto config: {Pacing{.fast_mode = true}, Pacing{.pseudo_slow = .5}, Pacing{.uncapped = true}}) {
+    check(bool(blocked.configure(config)));
+    check(blocked.correction(101 * tick, {100 * tick - 50'000, tick}, 100 * tick) == 0);
+  }
   FramePacer pacer;
   check(pacer.period_ns() == 16'666'667);
   check(!pacer.configure({.tick_hz = 0}));

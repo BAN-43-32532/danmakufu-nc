@@ -14,6 +14,10 @@ class Texture;
 
 struct GpuImage {
   engine::image::Image     pixels;
+  std::vector<std::byte> encoded;
+  bool keyed{};
+  gfx::SceneEpoch::Stamp stamp;
+  std::uint64_t cost{};
   bool                     target{}, glyph{};
   engine::text::glyph_page page;
   gfx::TextureHandle       handle{}, mip{};
@@ -30,6 +34,8 @@ using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend,
 struct BackendRequest {
   std::string name{"auto"};
   bool        strict{}, gpu_boost{true};
+  bool vsync{}, offscreen{};
+  gfx::gpu_preference gpu{};
 };
 
 struct GraphicsSession {
@@ -48,6 +54,15 @@ struct GraphicsSession {
   };
 
   std::vector<PendingImage> pending_;
+  gfx::ScratchArena arena_;
+  gfx::SceneEpoch epoch_;
+  gfx::MemoryBudget budget_;
+  std::uint64_t resident_{}, hits_{}, uploaded_{}, retired_{};
+  std::size_t scan_{}, oldest_{}, effect_scan_{};
+  bool refresh_budget_{}, sweeping_{};
+  int scene_{-1};
+  auto evict(std::size_t index) -> void;
+  auto maintain() -> bool;
 
   struct Snapshot {
     unsigned                width, height;
@@ -75,8 +90,27 @@ struct GraphicsSession {
 
   auto active() const -> bool { return renderer12_ || renderer11_ || vulkan_; }
 
+  // Optional application cap, always subordinate to the current DXGI budget.
+  std::uint64_t cache_limit = UINT64_MAX;
+
+  auto scene(int next) noexcept -> void {
+    if (scene_ != next) {
+      scene_ = next;
+      epoch_.advance();
+    }
+  }
+
   auto drain_retired_step() -> bool {
-    return active() && with_renderer([](auto& r) { return r.drain_retired_step(); });
+    if (!active()) return false;
+    if (with_renderer([](auto& r) { return r.drain_retired_step(); })) return true;
+    return maintain();
+  }
+
+  long long present_ns{};
+  bool queued{};
+  auto wait_for_slot() -> void {
+    if (!std::exchange(queued, false) || kind_ == backend_kind::vulkan) return;
+    if (!with_renderer([](auto& r) {return r.wait_for_frame();})) failed = true;
   }
 
   auto present_frame() -> engine::status {

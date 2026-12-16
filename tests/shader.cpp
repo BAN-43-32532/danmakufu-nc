@@ -35,7 +35,7 @@ auto require(bool value, std::source_location loc = std::source_location::curren
 }
 
 template<engine::graphics::render_backend backend_type>
-auto warp(fx::Program const& skin, PixelComparison& diff) -> void {
+auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> void {
   using namespace engine::graphics;
   static_assert(render_backend<D3d12Backend> && sizeof(ShaderHandle) == 8);
   auto program = fx::compile(R"fx(
@@ -65,9 +65,13 @@ auto warp(fx::Program const& skin, PixelComparison& diff) -> void {
   std::cout << "backend=" << backend_type::backend_name << "\n";
   Renderer<backend_type> r;
   require(
-    r.initialize({.prefer_warp = true, .enable_debug_layer = true}).has_value()
-    && (r.telemetry().is_warp || std::same_as<backend_type, VulkanBackend>)
+    r.initialize({.prefer_warp        = !integrated,
+                  .enable_debug_layer = true,
+                  .gpu                = integrated ? gpu_preference::integrated : gpu_preference::automatic})
+      .has_value()
+    && (integrated ? !r.telemetry().is_warp : r.telemetry().is_warp || std::same_as<backend_type, VulkanBackend>)
   );
+  std::cout << "adapter=" << r.telemetry().adapter_name << "\n";
   auto handle  = r.create_shader(*program);
   auto rt      = r.create_render_target(8, 8);
   auto texture = [&](std::array<std::uint8_t, 4> rgba) {
@@ -215,7 +219,7 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   set_float("live", fx::scalar_type::bool_type, 0.f);
   verify({0, 0, 255, 255});
   require(r.destroy_shader(*typed_handle).has_value());
-  std::cout << "WARP typed FX int/bool/uint/int2[] pixels=2x64 exact, RTV feedback rejected\n";
+  std::cout << "typed FX int/bool/uint/int2[] pixels=2x64 exact, RTV feedback rejected\n";
   diff.label   = "skin";
   auto skinned = r.create_shader(skin);
   require(skinned.has_value());
@@ -258,12 +262,12 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   verify({255, 0, 0, 255});
   require(r.destroy_texture(*stripe).has_value());
   require(r.destroy_shader(*skinned).has_value());
-  std::cout << "WARP skin pixels=64 exact, FX defaults verified\n";
+  std::cout << "skin pixels=64 exact, FX defaults verified\n";
   require(r.destroy_texture(*red) && r.destroy_texture(*green) && r.destroy_render_target(*rt) && r.wait_for_frame());
   while (r.drain_retired_step()) {}
   auto const stats = r.telemetry();
   std::cout
-    << "WARP FX pixels=4x64 exact b1=32 t0+t7 debug_layer="
+    << "FX pixels=4x64 exact b1=32 t0+t7 debug_layer="
     << stats.debug_layer_active
     << " debug_error_count="
     << stats.debug_error_count
@@ -515,7 +519,8 @@ auto corpus(std::filesystem::path const& root) -> int {
 
 auto main(int argc, char** argv) -> int {
   if (argc == 3 && std::string_view(argv[1]) == "--corpus") return corpus(argv[2]);
-  if (argc != 1) return 1;
+  bool const integrated = argc == 2 && std::string_view(argv[1]) == "--gpu=integrated";
+  if (!integrated && argc != 1) return 1;
   for (auto malformed:
        {"",
         "/*",
@@ -537,13 +542,13 @@ auto main(int argc, char** argv) -> int {
   require(fixtures::translate(vs.vertex).stage == fx::ShaderStage::vertex);
   std::cout << "Shader skin VS bytes=" << vs.vertex.size() << " constants=" << vs.constants.size() << '\n';
   PixelComparison diff;
-  warp<engine::graphics::D3d12Backend>(*skin, diff);
+  warp<engine::graphics::D3d12Backend>(*skin, diff, integrated);
   diff.comparing = true;
-  warp<engine::graphics::D3d11Backend>(*skin, diff);
+  warp<engine::graphics::D3d11Backend>(*skin, diff, integrated);
   require(diff.exact());
   if (engine::graphics::VulkanBackend::probe({})) {
     diff.start_vulkan();
-    warp<engine::graphics::VulkanBackend>(*skin, diff);
+    warp<engine::graphics::VulkanBackend>(*skin, diff, integrated);
     require(diff.index == diff.frames.size() && diff.maximum <= 1);
   }
   return 0;

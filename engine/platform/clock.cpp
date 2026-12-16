@@ -2,6 +2,7 @@ module;
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <dwmapi.h>
 #include <expected>
 #include <immintrin.h>
 #include <SDL3/SDL_init.h>
@@ -23,6 +24,7 @@ FrameClock::FrameClock() {
 
 FrameClock::~FrameClock() {
   if (timer_) CloseHandle(timer_);
+  if (dwm_) FreeLibrary(static_cast<HMODULE>(dwm_));
 }
 
 auto FrameClock::now_ns() const -> std::int64_t {
@@ -30,6 +32,26 @@ auto FrameClock::now_ns() const -> std::int64_t {
   QueryPerformanceCounter(&counter);
   constexpr std::int64_t second = 1'000'000'000;
   return counter.QuadPart / frequency_ * second + counter.QuadPart % frequency_ * second / frequency_;
+}
+
+auto FrameClock::vblank() -> VBlankSample {
+  if (!queried_) {
+    dwm_     = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    queried_ = true;
+  }
+  if (!dwm_) return {};
+  auto const      proc  = GetProcAddress(static_cast<HMODULE>(dwm_), "DwmGetCompositionTimingInfo");
+  auto const      query = reinterpret_cast<decltype(&DwmGetCompositionTimingInfo)>(reinterpret_cast<void (*)()>(proc));
+  DWM_TIMING_INFO info{};
+  info.cbSize = sizeof(info);
+  if (!query || FAILED(query(nullptr, &info))) return {};
+  auto const convert = [&](std::int64_t ticks) {
+    constexpr std::int64_t second = 1'000'000'000;
+    return ticks / frequency_ * second + ticks % frequency_ * second / frequency_;
+  };
+  return {
+    convert(static_cast<std::int64_t>(info.qpcVBlank)), convert(static_cast<std::int64_t>(info.qpcRefreshPeriod))
+  };
 }
 
 auto FrameClock::sleep_until(std::int64_t deadline_ns) const -> void {
@@ -62,7 +84,7 @@ auto FramePacer::configure(Pacing config) -> status {
     || config.frame_delay != config_.frame_delay
     || config.fast_mode != config_.fast_mode
   ) {
-    origin_ = 0;
+    reset_deadline();
     samples_.fill(0);
     count_ = cursor_ = 0;
     p99_             = 0;
@@ -88,21 +110,61 @@ auto FramePacer::dynamic_delay_ns() const -> std::int64_t {
   return std::max<std::int64_t>(0, period_ - p99_ - config_.safety_margin_ns);
 }
 
-auto FramePacer::begin_frame() -> void {
-  start_ = now_ns();
+auto FramePacer::begin_frame() -> void { begin_at(now_ns()); }
+
+auto FramePacer::begin_at(std::int64_t now) -> void {
+  start_ = now;
   // Discard time spent suspended, but keep bounded render debt for skip frames.
   if (!origin_ || start_ - origin_ > 21 * period_) origin_ = start_ - dynamic_delay_ns();
 }
 
-auto FramePacer::end_frame() -> std::int64_t {
+auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64_t now) -> std::int64_t {
+  auto const refresh = sample.refresh_ns;
+  if (
+    config_.uncapped
+    || config_.fast_mode
+    || config_.pseudo_slow != 1
+    || refresh < 500'000
+    || refresh > 100'000'000
+    || sample.time_ns <= 0
+    || sample.time_ns > now + refresh
+    || now - sample.time_ns > 3 * refresh
+  )
+    return 0;
+  auto const multiple = (period_ + refresh / 2) / refresh;
+  auto const drift    = multiple * refresh - period_;
+  auto const on_grid  = multiple >= 1 && std::abs(drift) <= period_ / 100;
+  auto const phase    = [&](std::int64_t delta) {
+    auto const remainder = delta % refresh;
+    return remainder > refresh / 2 ? remainder - refresh : remainder < -refresh / 2 ? remainder + refresh : remainder;
+  };
+  // A changing cadence cannot redefine the script clock. Align only once.
+  auto const unstable = previous_.refresh_ns
+                     && (std::abs(previous_.refresh_ns - refresh) > refresh / 100
+                         || std::abs(phase(sample.time_ns - previous_.time_ns)) > refresh / 50);
+  previous_           = sample;
+  if (anchored_ && (!on_grid || sample.variable || unstable)) return 0;
+  anchored_        = true;
+  auto const limit = std::min<std::int64_t>(250'000, period_ / 50);
+  return std::clamp(phase(sample.time_ns - target), -limit, limit);
+}
+
+auto FramePacer::end_frame(std::int64_t present_ns, bool sync) -> std::int64_t {
   auto const end   = now_ns();
-  work_            = end - start_;
-  auto const first = count_ == 0;
+  auto const align = sync && !config_.uncapped && !config_.fast_mode && config_.pseudo_slow == 1;
+  return finish_at(end, present_ns, align ? clock_.vblank() : VBlankSample{});
+}
+
+auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample) -> std::int64_t {
+  auto const elapsed = std::max<std::int64_t>(0, end - start_);
+  work_              = elapsed - std::clamp<std::int64_t>(present_ns, 0, elapsed);
+  auto const first   = count_ == 0;
   record_work(work_);
   if (config_.uncapped) return end;
   // Apply the delay as a phase offset, never as an extra wait on every tick.
   if (first) origin_ -= dynamic_delay_ns();
   origin_ += period_;
+  origin_ += correction(origin_ + period_, sample, end);
   origin_  = std::max(origin_, end - 20 * period_);
   return origin_ + dynamic_delay_ns();
 }

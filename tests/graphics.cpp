@@ -22,6 +22,7 @@ import dnh.engine.core.types;
 import dnh.engine.math;
 import dnh.engine.image;
 import dnh.engine.graphics;
+import dnh.engine.platform;
 import dnh.engine.shader;
 import dnh.engine.text;
 
@@ -228,7 +229,7 @@ auto blending(auto& r, PixelComparison& comparison_log) -> void {
         }
   }
   check(r.destroy_render_target(*target).has_value());
-  std::printf("WARP blend=18/18 channels=4608 max_error=%u LSB\n", worst);
+  std::printf("blend=18/18 channels=4608 max_error=%u LSB\n", worst);
 }
 
 auto instancing(auto& r, PixelComparison& comparison_log) -> void {
@@ -277,7 +278,7 @@ auto instancing(auto& r, PixelComparison& comparison_log) -> void {
     check(pixels.at(10, 7) == source && pixels.at(7, 10) == rgba8{});
   }
   check(r.destroy_texture(*texture) && r.destroy_render_target(*target));
-  std::puts("WARP sprites=512 draws=1 pixels=2048 rotation and alpha scopes passed");
+  std::puts("sprites=512 draws=1 pixels=2048 rotation and alpha scopes passed");
 }
 
 auto batched_draws(auto& r, PixelComparison& comparison_log) -> void {
@@ -321,7 +322,7 @@ auto batched_draws(auto& r, PixelComparison& comparison_log) -> void {
   for (unsigned y = 0; y < 3; ++y)
     for (unsigned x = 0; x < 8; ++x) check(image.at(x, y)[0] == ((accepts[x] & (1u << y)) ? 255 : 0));
   check(r.destroy_render_target(*target).has_value());
-  std::puts("WARP single pass draws=1280 camera+fog pixels=1280 alpha comparisons=24/24 self-sampling rejected");
+  std::puts("single pass draws=1280 camera+fog pixels=1280 alpha comparisons=24/24 self-sampling rejected");
 }
 
 auto equal_depth(auto& r, PixelComparison& comparison_log) -> void {
@@ -350,7 +351,7 @@ auto equal_depth(auto& r, PixelComparison& comparison_log) -> void {
   pass.clear.color       = Color::from_argb_u32(0xff000000);
   check(render(r, comparison_log, pass).at(48, 56)[2] == 0);
   check(r.destroy_render_target(*target).has_value());
-  std::puts("WARP near=0 clipped layers=32 exact far-depth ties=10752 nearer depth preserved");
+  std::puts("near=0 clipped layers=32 exact far-depth ties=10752 nearer depth preserved");
 }
 
 auto geometry(auto& r, PixelComparison& comparison_log) -> void {
@@ -420,7 +421,7 @@ auto geometry(auto& r, PixelComparison& comparison_log) -> void {
   check(r.destroy_mesh(*mesh) && !r.destroy_mesh(*mesh) && !r.submit({{pass}}));
   check(r.destroy_texture(*texture) && r.destroy_render_target(*target) && r.destroy_render_target(*single));
   std::printf(
-    "WARP mesh uploads=1 draws=7 depth=near fog=%u,%u,%u mip=%u base=%u MSAA4x partial=%u resolve=readback+sample\n",
+    "mesh uploads=1 draws=7 depth=near fog=%u,%u,%u mip=%u base=%u MSAA4x partial=%u resolve=readback+sample\n",
     fog[0],
     fog[1],
     fog[2],
@@ -545,7 +546,7 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   check(ink > 1500 && ink < 20000 && gray > 100 && gradient > 100);
   check(r.destroy_texture(*texture) && r.destroy_render_target(*target));
   std::printf(
-    "WARP DirectWrite glyphs=12 quads=36 scale=1x/2x height=%d/%d gutter=2 ink=%u partial=%u gradient=%u cache=hit\n",
+    "DirectWrite glyphs=12 quads=36 scale=1x/2x height=%d/%d gutter=2 ink=%u partial=%u gradient=%u cache=hit\n",
     h1,
     h2,
     ink,
@@ -606,7 +607,7 @@ auto presentation(auto& r, PixelComparison& comparison_log) -> void {
   auto       fxaa      = display({.aa = present_aa::fxaa});
   auto const ds = delta(base, sharp), dc = delta(base, cubic), dca = delta(sharp, cas), df = delta(sharp, fxaa);
   std::printf(
-    "WARP present nearest=6x centered black_bars=exact sharp=%u cubic=%u CAS=%u FXAA=%u changed_pixels\n",
+    "present nearest=6x centered black_bars=exact sharp=%u cubic=%u CAS=%u FXAA=%u changed_pixels\n",
     ds,
     dc,
     dca,
@@ -693,24 +694,32 @@ auto legacy_paths(auto& r, PixelComparison& comparison_log) -> void {
   image = render(r, comparison_log, pass);
   for (unsigned x = 4; x < 12; ++x) check(image.at(x, 6) == rgba8{255, 255, 255, 255});
   check(r.destroy_render_target(*rt) && !r.submit({{pass}}));
-  std::puts("WARP partial depth+color clear, legacy alpha, viewport, cull, lines, points passed");
+  std::puts("partial depth+color clear, legacy alpha, viewport, cull, lines, points passed");
 }
 
 template<render_backend backend_type>
-auto warp(PixelComparison& comparison_log) -> void {
+auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   comparison_log.label = "targets";
   std::printf("backend=%s\n", backend_type::backend_name.data());
   Renderer<backend_type> r;
-  auto const             init = r.initialize({.prefer_warp = true, .enable_debug_layer = true});
-  auto                   info = r.telemetry();
+  auto const             init = r.initialize(
+    {.prefer_warp        = !integrated,
+     .enable_debug_layer = true,
+     .gpu                = integrated ? gpu_preference::integrated : gpu_preference::automatic}
+  );
+  auto info = r.telemetry();
   std::printf(
-    "WARP adapter=%s is_warp=%d debug_layer=%d hr=0x%08x\n",
+    "adapter=%s is_warp=%d debug_layer=%d hr=0x%08x\n",
     info.adapter_name.c_str(),
     info.is_warp,
     info.debug_layer_active,
     static_cast<unsigned>(info.last_hresult)
   );
-  check(init && (info.is_warp || std::same_as<backend_type, VulkanBackend>) && !info.adapter_name.empty());
+  check(
+    init
+    && (integrated ? !info.is_warp : info.is_warp || std::same_as<backend_type, VulkanBackend>)
+    && !info.adapter_name.empty()
+  );
   check(!r.initialize({}) && !r.create_render_target(0, 1));
   auto a = r.create_render_target(16, 16), b = r.create_render_target(16, 16);
   check(a && b);
@@ -872,7 +881,7 @@ auto warp(PixelComparison& comparison_log) -> void {
       return mode == blend_mode::add_rgb ? rgba8{255, 0, 255, 255} : rgba8{128, 0, 255, 255};
     });
   }
-  std::puts("WARP pixels=6x256 clear rectangle checkerboard rt_alpha add_rgb add_argb exact");
+  std::puts("pixels=6x256 clear rectangle checkerboard rt_alpha add_rgb add_argb exact");
   check(r.destroy_texture(*texture) && r.destroy_render_target(*a) && r.destroy_render_target(*b));
   check(!r.destroy_texture(*texture) && !r.render_target_texture(*a) && !r.submit({{pass}}));
   check(r.wait_for_frame() && r.telemetry().pending_retirements == 5);
@@ -900,7 +909,7 @@ auto warp(PixelComparison& comparison_log) -> void {
   while (r.drain_retired_step()) {}
   info = r.telemetry();
   std::printf(
-    "WARP frames=%llu retired_resources=%llu pending_retirements=%llu debug_error_count=%llu removed=%d hr=0x%08x\n",
+    "frames=%llu retired_resources=%llu pending_retirements=%llu debug_error_count=%llu removed=%d hr=0x%08x\n",
     info.frames_presented,
     info.retired_resources,
     info.pending_retirements,
@@ -1242,12 +1251,71 @@ auto compare_scene(char const* first, char const* second, std::string_view label
 }
 }  // namespace
 
+template<class Backend>
+auto check_present() -> void {
+  for (bool sync: {false, true}) {
+    engine::platform::Window window;
+    check(window.open({"hidden present", 320, 240, false, Backend::sdl_window_flags}).has_value());
+    Renderer<Backend> gpu;
+    check(
+      bool(gpu.initialize(
+        {.native_window = window.native_handle(),
+         .width         = 320,
+         .height        = 240,
+         .allow_tearing = !sync,
+         .gpu           = gpu_preference::integrated}
+      ))
+    );
+    RenderFrame frame;
+    frame.passes.emplace_back().clear.color = {.25f, .5f, 1, 1};
+    for (int n = 0; n < 6; ++n) { check(bool(gpu.submit(frame)) && bool(gpu.present()) && bool(gpu.wait_for_frame())); }
+    auto const stats = gpu.telemetry();
+    check(stats.frames_presented == 6 && !stats.device_removed && !stats.debug_error_count);
+    engine::platform::FrameClock clock;
+    auto const                   sample = clock.vblank();
+    std::printf(
+      "hidden %s %s vsync=%d frames=6 refresh_ns=%lld\n",
+      Backend::backend_name.data(),
+      stats.adapter_name.c_str(),
+      sync,
+      static_cast<long long>(sample.refresh_ns)
+    );
+  }
+}
+
 auto main(int argc, char** argv) -> int {
   if (argc == 4 && std::string_view(argv[1]) == "--compare-pixels") return compare_pixels(argv[2], argv[3]);
   if (argc == 5 && std::string_view(argv[1]) == "--compare-scene") return compare_scene(argv[2], argv[3], argv[4]);
   if (argc == 5 && std::string_view(argv[1]) == "--compare-backends")
     return compare_scene(argv[2], argv[3], argv[4], true);
-  if (argc != 1) return 2;
+  bool const integrated = argc == 2 && std::string_view(argv[1]) == "--gpu=integrated";
+  if (!integrated && argc != 1) return 2;
+  ScratchArena arena;
+  auto*        first = arena.allocate<Vertex2d>(8).data();
+  for (int i = 0; i < 1000; ++i) {
+    arena.reset();
+    check(arena.allocate<Vertex2d>(8).data() == first);
+    check(arena.allocate<Vertex2d>(5000).size() == 5000 && arena.pages() == 2);
+    check(arena.allocate<Vertex2d>(0).empty());
+  }
+  SceneEpoch                          epoch;
+  std::array<SceneEpoch::Stamp, 1024> stamps{};
+  for (auto& s: stamps) epoch.touch(s);
+  epoch.advance();
+  epoch.touch(stamps.front());
+  check(!epoch.expired(stamps.front()) && epoch.expired(stamps.back()));
+  check(stamps.front().use > stamps.back().use);
+  MemoryBudget budget{1024ull << 20, 256ull << 20};
+  auto const   discrete = budget.soft_limit();
+  budget.uma            = true;
+  check(budget.soft_limit() < discrete);
+  budget.used = budget.local;
+  check(!budget.soft_limit() && MemoryBudget{}.soft_limit() > 0);
+  if (integrated) {
+    check_present<D3d12Backend>();
+    check_present<D3d11Backend>();
+    check_present<VulkanBackend>();
+  }
   selection();
   image::Image key{
     3, 1, {0, 0, 0, 255, 1, 0, 0, 255, 0, 4, 8, 255}
@@ -1263,13 +1331,13 @@ auto main(int argc, char** argv) -> int {
   std::puts("Woo BMP roundtrip, key, RT size and pixel center checks passed");
   images();
   PixelComparison diff;
-  warp<D3d12Backend>(diff);
+  warp<D3d12Backend>(diff, integrated);
   diff.comparing = true;
-  warp<D3d11Backend>(diff);
+  warp<D3d11Backend>(diff, integrated);
   check(diff.exact());
   if (VulkanBackend::probe({})) {
     diff.start_vulkan();
-    warp<VulkanBackend>(diff);
+    warp<VulkanBackend>(diff, integrated);
     check(diff.index == diff.frames.size() && diff.within_tolerance);
   }
 }

@@ -1,5 +1,5 @@
 # Use -PackageOnly on checkouts without HSoB playtest assets.
-param([string]$HSoBRoot = "$PSScriptRoot/../playtest/hsob", [switch]$PackageOnly, [switch]$HSoB1xOnly)
+param([string]$HSoBRoot = "$PSScriptRoot/../playtest/hsob", [switch]$PackageOnly, [switch]$HSoB1xOnly, [switch]$Integrated)
 $ErrorActionPreference = 'Stop'
 if ($PackageOnly -and $HSoB1xOnly) { throw 'Choose either -PackageOnly or -HSoB1xOnly.' }
 $build = Join-Path (Split-Path $PSScriptRoot) build
@@ -119,6 +119,7 @@ function Test-BackendSettings {
     if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Test-Path -LiteralPath $ini)) {
         throw 'Missing INI should default to auto without creating a file'
     }
+    if ((Invoke-Config '--get-display') -ne 'vsync=0 gpu=auto') { throw 'display defaults' }
     Invoke-Config '--backend=auto' | Out-Null
     if ((Get-Content -LiteralPath $ini -Raw) -notmatch '(?m)^\[graphics\]\r?\nbackend=auto\r?$') {
         throw 'Missing INI was not created in the executable directory'
@@ -145,6 +146,18 @@ function Test-BackendSettings {
         $expected = if ($name -eq 'auto') { 'd3d12' } else { $name }
         Test-WooBackend "config-$name" '' $expected
     }
+    Add-Content -LiteralPath $ini -Encoding ascii -Value @('vsync=true','gpu=integrated')
+    if ((Invoke-Config '--get-display') -ne 'vsync=1 gpu=integrated') { throw 'display config' }
+    foreach ($gpu in 'integrated','high_performance','auto') {
+        Invoke-Config "--gpu=$gpu" | Out-Null
+        foreach ($sync in 1,0) {
+            Invoke-Config "--vsync=$sync" | Out-Null
+            Invoke-Config '--backend=auto' | Out-Null
+            if ((Invoke-Config '--get-display') -ne "vsync=$sync gpu=$gpu") { throw 'display round trip' }
+        }
+    }
+    Invoke-Config '--vsync=2' 2 | Out-Null
+    Invoke-Config '--gpu=unknown' 2 | Out-Null
     if (Test-Path -LiteralPath "$work/config.dat") { throw 'CLI created config.dat' }
     Write-Output "config backends=$($available.Keys -join ',') round trips passed"
 }
@@ -152,6 +165,11 @@ function Test-BackendSettings {
 function Test-HSoB([string]$backend) {
     $scales = if ($HSoB1xOnly) { 1 } else { 1,2 }
     $device = if ($backend -eq 'vulkan') { 'is_warp=[01] debug_active=[01]' } else { 'is_warp=1 debug_active=1' }
+    $gpuArg = ''
+    if ($Integrated) {
+        $device = 'is_warp=0 debug_active=[01]'
+        $gpuArg = '--gpu=integrated'
+    }
     $scenes = @{
         337 = 'cursor'; 436 = 'rank'; 474 = 'rank'
         583 = 'flip'; 587 = 'flip'; 591 = 'flip'
@@ -166,7 +184,7 @@ function Test-HSoB([string]$backend) {
             # Menu memory changes the selected character and equipment. Start each copy without saves.
             $package = (New-Item -ItemType Directory -Path "$game/script/th_hsob" -Force).FullName
             Get-ChildItem -LiteralPath "$HSoBRoot/script/th_hsob" | Where-Object Name -ne 'data' | Copy-Item -Recurse -Destination $package
-            $arguments = "--headless --warp-render --backend=$backend --keys hsob-scenes.keys --live-stage --hold-shot --stage-seed 12345 --stage-frames 180 --frames 1800 --warp-scale $scale --dump-frame stage1.bmp $shots"
+            $arguments = "--headless --warp-render --backend=$backend $gpuArg --keys hsob-scenes.keys --live-stage --hold-shot --stage-seed 12345 --stage-frames 180 --frames 1800 --warp-scale $scale --dump-frame stage1.bmp $shots"
             if ($scale -eq 2) { $arguments += ' --sample-only' }
             $run = Start-Process -FilePath "$game/dnh_woo2.exe" -ArgumentList $arguments -WorkingDirectory $game -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$game/run.out" -RedirectStandardError "$game/run.err"
             $stdout = Get-Content -LiteralPath "$game/run.out" -Raw
@@ -178,6 +196,9 @@ function Test-HSoB([string]$backend) {
                 $stdout -notmatch 'state=running replay=0 stage=1 stage_frames=180 ' -or
                 (Get-Item -LiteralPath "$game/stage1.bmp").Length -ne (54 + 921600 * $scale * $scale)) {
                 throw "HSoB $backend failed in $game"
+            }
+            if ($stdout -notmatch 'rgba_baseline=[1-9]\d* rgba_retained=0 ' -or $stdout -notmatch 'epoch=(?:[2-9]|[1-9]\d+) retired=[1-9]\d*') {
+                throw "Residency accounting failed in $game"
             }
             $log = Get-Content -LiteralPath "$game/dnh_woo2.log" -Raw
             if (!$log -or $log -notmatch '(?s)/title/title00a\.png.*?/title/rank_select00\.png.*?/title/plPic\d+\.png.*?/world/stg1img/stgmqo01\.mqo') {
@@ -211,11 +232,18 @@ function Test-HSoB([string]$backend) {
         $names = @('stage1.bmp') + @($scenes.Keys | ForEach-Object { "stage1.bmp.f$_.bmp" })
         foreach ($scale in $scales) {
             foreach ($name in $names) {
+                # Hardware anisotropic sampling in the 3D scene is driver-dependent.
+                # Preserve byte equality for WARP and every 2D capture.
+                if ($Integrated -and $name -eq 'stage1.bmp') {
+                    & "$build/bin/dnh_graphics_test.exe" --compare-pixels "$work/hsob-d3d12-$scale/$name" "$work/hsob-d3d11-$scale/$name"
+                    if ($LASTEXITCODE) { throw "Integrated stage difference in $work" }
+                    continue
+                }
                 $a = (Get-FileHash -LiteralPath "$work/hsob-d3d12-$scale/$name" -Algorithm SHA256).Hash
                 $b = (Get-FileHash -LiteralPath "$work/hsob-d3d11-$scale/$name" -Algorithm SHA256).Hash
                 if ($a -ne $b) { throw "HSoB backend mismatch at ${scale}x $name in $work" }
             }
-            Write-Output "HSoB ${scale}x identical backend captures=$($names.Count)"
+            Write-Output "HSoB ${scale}x identical D3D captures=$($names.Count - [int]$Integrated.IsPresent)"
         }
     }
 }

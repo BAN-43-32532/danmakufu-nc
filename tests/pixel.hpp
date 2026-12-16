@@ -58,7 +58,7 @@ struct PixelComparison {
   }
 
   auto exact() const -> bool {
-    std::printf("WARP d3d12 vs d3d11 readbacks=%zu channels=%zu max_diff=%d LSB\n", index, channels, maximum);
+    std::printf("d3d12 vs d3d11 readbacks=%zu channels=%zu max_diff=%d LSB\n", index, channels, maximum);
     return channels && index == frames.size() && maximum == 0;
   }
 };

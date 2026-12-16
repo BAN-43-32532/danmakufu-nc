@@ -3,6 +3,12 @@
 #include "../../GcLib/directx/GraphicsSession.hpp"
 
 namespace backend_settings {
+inline auto known_gpu(std::string_view value) -> bool {
+  return value == "auto" || value == "high_performance" || value == "integrated";
+}
+
+inline auto enabled(std::string_view value) -> bool { return value == "1" || value == "true"; }
+
 struct Choice {
   std::wstring name;
   bool         available;
@@ -40,7 +46,7 @@ struct Choice {
       if (split == entry.npos || entry.starts_with(';') || entry.starts_with('#')) continue;
       auto key = entry.substr(0, split);
       key = key.substr(0, key.find_last_not_of(" \t") + 1);
-      if (!flat && key == "backend") continue;
+      if (!flat && (key == "backend" || key == "gpu" || key == "vsync")) continue;
       auto value = entry.substr(split + 1);
       value = value.substr(0, value.find_last_not_of(" \t\r") + 1);
       if (!value.empty()) value.remove_prefix(value.find_first_not_of(" \t"));
@@ -54,12 +60,22 @@ struct Choice {
   auto& name = options["backend"];
   if (size) name.assign(section.begin(), section.begin() + size);
   if (name.empty()) name = "auto";
+  for (auto key : {L"gpu", L"vsync"}) {
+    auto const n = GetPrivateProfileStringW(L"graphics", key, L"", section.data(), static_cast<DWORD>(section.size()), path().c_str());
+    if (n) options[key[0] == L'g' ? "gpu" : "vsync"].assign(section.begin(), section.begin() + n);
+  }
+  if (!known_gpu(options["gpu"])) options["gpu"] = "auto";
+  options["vsync"] = enabled(options["vsync"]) ? "1" : "0";
   return options;
 }
 
 [[nodiscard]] inline auto backend() -> std::wstring {
   auto const name = load().at("backend");
   return {name.begin(), name.end()};
+}
+
+[[nodiscard]] inline auto save_option(wchar_t const* key, std::wstring const& value) -> bool {
+  return WritePrivateProfileStringW(L"graphics", key, value.c_str(), path().c_str()) != FALSE;
 }
 
 [[nodiscard]] inline auto save(std::wstring const& name) -> bool {

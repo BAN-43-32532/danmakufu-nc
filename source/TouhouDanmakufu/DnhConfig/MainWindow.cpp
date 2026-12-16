@@ -202,7 +202,12 @@ bool DevicePanel::Initialize(HWND hParent)
 	comboWindowSize_.AddString(L"1600x1200");
 	comboWindowSize_.AddString(L"1920x1440");
 
-	auto const selected = backend_settings::backend();
+	auto options = backend_settings::load();
+    CheckDlgButton(hWnd_, IDC_VSYNC, options["vsync"] == "1" ? BST_CHECKED : BST_UNCHECKED);
+    for (auto label : {L"Auto", L"High performance", L"Integrated"})
+        SendDlgItemMessageW(hWnd_, IDC_GPU, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+    SendDlgItemMessageW(hWnd_, IDC_GPU, CB_SETCURSEL, options["gpu"] == "integrated" ? 2 : options["gpu"] == "high_performance" ? 1 : 0, 0);
+    auto const selected = backend_settings::backend();
 	int checked = first_backend;
 	for (auto const& choice : backend_settings::choices()) {
 		auto const index = static_cast<int>(backends_.size());
@@ -230,7 +235,12 @@ auto DevicePanel::save_backend() const -> bool {
 	int id = first_backend;
 	for (auto const& name : backends_) {
 		if (IsWindowEnabled(GetDlgItem(hWnd_, id)) && IsDlgButtonChecked(hWnd_, id) == BST_CHECKED)
-			return backend_settings::save(name);
+			{
+                auto const gpu = SendDlgItemMessageW(hWnd_, IDC_GPU, CB_GETCURSEL, 0, 0);
+                return backend_settings::save(name)
+                    && backend_settings::save_option(L"vsync", IsDlgButtonChecked(hWnd_, IDC_VSYNC) == BST_CHECKED ? L"1" : L"0")
+                    && backend_settings::save_option(L"gpu", gpu == 2 ? L"integrated" : gpu == 1 ? L"high_performance" : L"auto");
+            }
 		++id;
 	}
 	return false;

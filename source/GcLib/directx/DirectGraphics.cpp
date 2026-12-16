@@ -1,4 +1,5 @@
 #include "DirectGraphics.hpp"
+#include <chrono>
 
 #include "Texture.hpp"
 
@@ -57,7 +58,7 @@ bool DirectGraphics::Initialize(HWND hWnd, DirectGraphicsConfig& config) {
   if (hWnd) GetClientRect(hWnd, &r);
   session.device.width  = r.right;
   session.device.height = r.bottom;
-  if (hWnd || session.device.prefer_warp) session.start();
+  if (hWnd || session.request.offscreen || session.device.prefer_warp) session.start();
   thisBase_ = this;
   camera2D_->Reset();
   if (rendering()) _InitializeDeviceState();
@@ -148,7 +149,11 @@ void DirectGraphics::EndScene(bool screenshot) {
   }
   session.frame.presents.push_back({session.canvas, session.output, session.present});
   session.flush();
-  if (session.failed || !session.present_frame()) _Restore();
+  auto const begin = std::chrono::steady_clock::now();
+  auto const ok = !session.failed && session.present_frame();
+  session.present_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count();
+  session.queued = ok && session.device.native_window;
+  if (!ok) _Restore();
   else {
     session.collect();
     // Headless replay has no pacing callback. Only retire already completed work.

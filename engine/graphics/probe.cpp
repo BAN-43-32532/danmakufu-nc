@@ -2,6 +2,7 @@ module;
 #include <initguid.h>
 
 // The standalone probe must provide its own DXGI and D3D interface identifiers.
+#include <bit>
 #include <cstdint>
 #include <d3d11.h>
 #include <d3d12.h>
@@ -14,6 +15,30 @@ module dnh.engine.graphics;
 
 namespace engine::graphics {
 using detail::Com;
+
+auto memory_budget(std::uint64_t luid, bool uma) noexcept -> MemoryBudget {
+  MemoryBudget       result{.uma = uma};
+  Com<IDXGIFactory4> factory;
+  Com<IDXGIAdapter3> adapter;
+  if (
+    !luid
+    || FAILED(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))
+    || FAILED(
+      IDXGIFactory4_EnumAdapterByLuid(factory.get(), std::bit_cast<LUID>(luid), IID_IDXGIAdapter3, adapter.address())
+    )
+  )
+    return result;
+  DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+  if (SUCCEEDED(IDXGIAdapter3_QueryVideoMemoryInfo(adapter.get(), 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
+    result.local = info.Budget;
+    result.used  = info.CurrentUsage;
+  }
+  if (SUCCEEDED(IDXGIAdapter3_QueryVideoMemoryInfo(adapter.get(), 0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &info))) {
+    result.shared      = info.Budget;
+    result.shared_used = info.CurrentUsage;
+  }
+  return result;
+}
 
 auto VulkanBackend::probe(DeviceConfig const&) -> bool {
   vk::Instance runtime;

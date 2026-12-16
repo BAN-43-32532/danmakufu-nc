@@ -83,6 +83,8 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       dump = std::filesystem::path(reinterpret_cast<char8_t const*>(argv[i])).wstring();
     } else if (arg.starts_with("--") && arg.contains('=')) {
       if (arg.starts_with("--backend=")) strict = true;
+      if (arg.starts_with("--vsync=") && arg != "--vsync=0" && arg != "--vsync=1") return SDL_APP_FAILURE;
+      if (arg.starts_with("--gpu=") && !backend_settings::known_gpu(arg.substr(6))) return SDL_APP_FAILURE;
       auto split                                     = arg.find('=');
       options[std::string(arg.substr(2, split - 2))] = arg.substr(split + 1);
     } else if (arg == "--frames" || arg == "--stage-frames" || arg == "--warp-from") {
@@ -127,6 +129,10 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   BackendRequest request{options["backend"], strict, options["gpu_boost"] != "0"};
   if (request.name.empty()) request.name = "auto";
   auto wc = configure(*config);
+  request.offscreen = warp;
+  request.vsync = backend_settings::enabled(options["vsync"]);
+  if (options["gpu"] == "integrated") request.gpu = gfx::gpu_preference::integrated;
+  if (options["gpu"] == "high_performance") request.gpu = gfx::gpu_preference::high_performance;
   auto const flags = graphics_backends::window_flags(request.name);
   wc.flags         = flags.value_or(0);
   bool const known = flags.has_value();
@@ -268,6 +274,11 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
       }
       SDL_AppResult result = SDL_APP_CONTINUE;
       SDL_Event     event{};
+      // Consume a DXGI slot exactly once per Present, including after skipped ticks.
+      auto& session = EDirectGraphics::GetInstance()->session;
+      session.wait_for_slot();
+      // Keep making bounded progress even on uncapped frames with no slack.
+      for (int step = 0; step < 8 && session.drain_retired_step(); ++step) {}
       // Bound each wait to 1 ms. The pacer reserves the final 2 ms for timer alignment.
       fps->WaitForSample([&] {
         auto* graphics = EDirectGraphics::GetInstance();

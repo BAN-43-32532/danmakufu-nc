@@ -33,7 +33,7 @@ public:
 protected:
 	int type_;
 	TextureManager* manager_;
-  auto                      load_image(std::wstring const& path, std::span<std::byte const> bytes) -> void;
+  auto                      load_image(std::wstring const& path, std::vector<std::byte> bytes) -> void;
   std::shared_ptr<GpuImage> image = std::make_shared<GpuImage>();
   ImageSize                 infoImage_;
   std::wstring name_;

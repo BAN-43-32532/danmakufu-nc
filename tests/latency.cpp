@@ -53,10 +53,17 @@ auto inject(std::int64_t origin, std::int64_t period, std::atomic<bool>& done, s
   done = true;
 }
 
-auto measure(Device& renderer, RenderFrame& frame, bool delayed) -> void {
+struct Sample {
+  double median, mean;
+};
+
+auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> Sample {
   auto const retired_before = renderer.telemetry().retired_resources;
   FramePacer pacer;
-  check(bool(pacer.configure({.tick_hz = 60, .frame_delay = delayed})));
+  check(
+    bool(pacer.configure({.tick_hz = 60, .frame_delay = delayed, .safety_margin_ns = fixed ? 1'500'000 : 500'000}))
+  );
+  if (fixed) pacer.record_work(1'000'000);
   InputState                       state;
   GamepadHub                       hub;
   std::atomic<bool>                done{};
@@ -67,8 +74,11 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed) -> void {
   unsigned                         releases = 0;
   auto const                       origin   = pacer.now_ns();
   std::jthread                     producer(inject, origin, pacer.period_ns(), std::ref(done), std::ref(widths));
-  SDL_Event                        event{};
-  auto const                       consume = [&] {
+  auto const                       period = pacer.period_ns();
+  FrameClock                       clock;
+  if (fixed) clock.sleep_until(origin + pacer.dynamic_delay_ns());
+  SDL_Event  event{};
+  auto const consume = [&] {
     if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP) return;
     auto const i = event.key.scancode - SDL_SCANCODE_A;
     if (i < 0 || i >= pulses) return;
@@ -88,7 +98,10 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed) -> void {
     }
     frame.passes.front().clear.color = pushed ? engine::math::Color{1, 0, 0, 1} : engine::math::Color{0, 0, 0, 1};
     check(bool(renderer.submit(frame)) && bool(renderer.present()) && bool(renderer.wait_for_frame()));
-    auto const end = pacer.now_ns();
+    auto const completed = pacer.now_ns();
+    // Quantize measured GPU completion to the next display edge, including missed deadlines.
+    auto const end       = fixed ? origin + ((completed - origin) / period + 1) * period : completed;
+    auto const deadline  = fixed ? pacer.finish_at(completed, 0, {end - period, period}) : pacer.end_frame();
     // Timestamp the completed offscreen PresentPass. Readback verifies the
     // captured key actually changed GPU output, outside the measured interval.
     if (pushed) {
@@ -103,8 +116,8 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed) -> void {
       check(bool(renderer.readback_rgba(frame.presents.front().destination, w, h, pixels)));
       check(w == 64 && h == 64 && pixels[0] == 255 && pixels[1] == 0 && pixels[2] == 0);
     }
-    auto const deadline = pacer.end_frame();
-    unsigned   n        = 0;
+
+    unsigned n = 0;
     // Match the executor's 1 ms event waits and 2 ms final reserve.
     pacer.run_slack_maintenance(deadline, 2'000'000, [&] {
       ++n;
@@ -122,9 +135,10 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed) -> void {
   auto const mean  = std::accumulate(latencies.begin(), latencies.end(), 0.) / pulses;
   auto const width = std::minmax_element(widths.begin(), widths.end());
   std::printf(
-    "frame_delay=%d 60Hz GPU completion ms min=%.3f median=%.3f mean=%.3f p90=%.3f max=%.3f pulses=%zu/20 releases=%u "
+    "frame_delay=%d 60Hz %s ms min=%.3f median=%.3f mean=%.3f p90=%.3f max=%.3f pulses=%zu/20 releases=%u "
     "pulse_ms=%.3f..%.3f retired=%u slack_steps=",
     delayed,
+    fixed ? "VBlank model" : "GPU completion",
     latencies.front(),
     (latencies[9] + latencies[10]) * .5,
     mean,
@@ -138,6 +152,7 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed) -> void {
   );
   for (auto n: steps) std::printf("%u,", n);
   std::puts("");
+  return {(latencies[9] + latencies[10]) * .5, mean};
 }
 }  // namespace
 
@@ -155,13 +170,23 @@ auto main() -> int {
   RenderFrame frame;
   frame.passes.push_back({*target});
   frame.presents.push_back({*target, *out, {}});
-  for (bool delayed: {false, true}) {
-    check(bool(renderer.submit(frame)) && bool(renderer.present()) && bool(renderer.wait_for_frame()));
-    for (int i = 0; i < 16; ++i) {
-      auto const scratch = renderer.create_render_target(8, 8);
-      check(scratch && renderer.destroy_render_target(*scratch));
+  for (bool fixed: {false, true}) {
+    Sample early{};
+    for (bool delayed: {false, true}) {
+      check(bool(renderer.submit(frame)) && bool(renderer.present()) && bool(renderer.wait_for_frame()));
+      for (int i = 0; i < 16; ++i) {
+        auto const scratch = renderer.create_render_target(8, 8);
+        check(scratch && renderer.destroy_render_target(*scratch));
+      }
+      auto const sample = measure(renderer, frame, delayed, fixed);
+      if (!delayed) early = sample;
+      else if (fixed) {
+        std::printf(
+          "VBlank model improvement median=%.3f mean=%.3f ms\n", early.median - sample.median, early.mean - sample.mean
+        );
+        check(sample.median < early.median && sample.mean < early.mean);
+      }
     }
-    measure(renderer, frame, delayed);
   }
   check(bool(renderer.destroy_render_target(*out)) && bool(renderer.destroy_render_target(*target)));
   check(bool(renderer.wait_for_frame()));

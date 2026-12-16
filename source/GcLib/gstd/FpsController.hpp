@@ -27,7 +27,7 @@ public:
 
 	void BeginFrame();
 	void WaitForSample(std::function_ref<bool()> step);
-	void EndFrame();
+	void EndFrame(long long present_ns, bool sync);
 	void ResetPacing();
 	virtual bool IsSkip() { return false; }
 	virtual void SetCriticalFrame() { bCriticalFrame_ = true; }

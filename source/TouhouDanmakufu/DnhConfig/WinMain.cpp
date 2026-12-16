@@ -11,7 +11,22 @@ int WINAPI wWinMain(HINSTANCE hInstance,
 	int nCmdShow)
 {
 	std::wstring_view const arg(lpCmdLine);
-	if (arg == L"--get-backend") {
+	if (arg == L"--get-display") {
+        auto options = backend_settings::load();
+        std::printf("vsync=%s gpu=%s\n", options["vsync"].c_str(), options["gpu"].c_str());
+        return 0;
+    }
+    if (arg.starts_with(L"--vsync=")) {
+        auto const value = arg.substr(8);
+        if (value != L"0" && value != L"1") return 2;
+        return backend_settings::save_option(L"vsync", std::wstring(value)) ? 0 : 1;
+    }
+    if (arg.starts_with(L"--gpu=")) {
+        auto const value = arg.substr(6);
+        if (value != L"auto" && value != L"high_performance" && value != L"integrated") return 2;
+        return backend_settings::save_option(L"gpu", std::wstring(value)) ? 0 : 1;
+    }
+    if (arg == L"--get-backend") {
 		auto const name = backend_settings::backend();
 		std::printf("backend=%ls\n", name.c_str());
 		return 0;

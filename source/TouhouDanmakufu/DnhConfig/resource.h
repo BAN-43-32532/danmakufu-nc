@@ -20,6 +20,8 @@
 #define IDC_RADIO_FPS_3                 1008
 #define IDC_RADIO_AUTO                  1009
 #define IDC_RADIO_FPS_AUTO              1009
+#define IDC_VSYNC 1120
+#define IDC_GPU 1121
 #define ID_MENUITEM_MAIN_EXIT           40001
 
 // Next default values for new objects

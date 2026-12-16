@@ -45,7 +45,7 @@ public:
 
 	void BeginFrame() { controller_->BeginFrame(); }
 	void WaitForSample(std::function_ref<bool()> step) { controller_->WaitForSample(step); }
-	void EndFrame() { controller_->EndFrame(); }
+	void EndFrame(long long present_ns = 0, bool sync = false) { controller_->EndFrame(present_ns, sync); }
 	void ResetPacing() { controller_->ResetPacing(); }
 	bool IsSkip() { return controller_->IsSkip(); }
 	void SetCriticalFrame() { controller_->SetCriticalFrame(); }

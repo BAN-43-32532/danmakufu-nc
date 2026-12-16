@@ -40,10 +40,10 @@ void FpsController::WaitForSample(std::function_ref<bool()> step)
 	timing_->pacer.run_slack_maintenance(timing_->deadline, 2'000'000, step);
 }
 
-void FpsController::EndFrame()
+void FpsController::EndFrame(long long present_ns, bool sync)
 {
 	auto& timer = *timing_;
-	timer.deadline = timer.pacer.end_frame();
+	timer.deadline = timer.pacer.end_frame(present_ns, sync);
 	++timer.work;
 	if (!IsSkip()) ++timer.render;
 	AdvanceSkip();

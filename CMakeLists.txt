@@ -162,6 +162,8 @@ list(TRANSFORM base_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 list(REMOVE_ITEM woo_sources ${base_sources})
 add_library(woo_common STATIC ${woo_sources})
 target_link_libraries(woo_common PUBLIC woo_base)
+target_sources(dnh_resources_test PRIVATE tests/residency.cpp)
+target_link_libraries(dnh_resources_test PRIVATE woo_common)
 # Keep expected<T, E> instantiations in one GCC LTO domain across module importers.
 set_property(TARGET woo_base woo_common dnh_engine dnh_asset_audit PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 

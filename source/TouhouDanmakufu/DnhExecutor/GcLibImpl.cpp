@@ -37,7 +37,9 @@ bool EApplication::_Initialize()
     cache.directory = PathProperty::GetModuleDirectory() + L"dnh_shader_cache";
   }
   graphics->session.device.shader_cache = &cache;
-  graphics->session.device.prefer_warp        = warp;
+  graphics->session.device.prefer_warp = warp && backend_request.gpu == gfx::gpu_preference::automatic;
+  graphics->session.device.gpu = backend_request.gpu;
+  graphics->session.device.allow_tearing = !backend_request.vsync;
   graphics->session.device.enable_debug_layer = warp;
   graphics->session.present                   = present;
   if (!graphics->Initialize(main_window)) return false;
@@ -99,14 +101,14 @@ static auto dump_projected_layers(GraphicsSession& session, std::wstring const& 
       if (session.frame.passes.empty()) session.frame.passes.push_back(pass);
       auto&       p    = session.frame.passes.back();
       auto const& draw = p.draws.emplace_back(std::move(item));
-      if (p.target != session.canvas || !draw.projected || index >= 64 || draw.vertices.empty()) continue;
-      auto const& v      = draw.vertices.front();
+      if (p.target != session.canvas || !draw.projected || index >= 64 || draw.stream().empty()) continue;
+      auto const& v      = draw.stream().front();
       auto const& matrix = draw.camera.projection;
       std::printf(
         "layer=%u texture=%u vertices=%zu color=%08x fog=%d near=%g far=%g depth=%d write=%d\n",
         index,
         draw.texture.index,
-        draw.vertices.size(),
+        draw.stream().size(),
         v.color,
         draw.fog.enabled,
         draw.fog.start,
@@ -114,8 +116,8 @@ static auto dump_projected_layers(GraphicsSession& session, std::wstring const& 
         draw.depth_test,
         draw.depth_write
       );
-      if (draw.vertices.size() == 6)
-        for (auto const& point: draw.vertices) {
+      if (draw.stream().size() == 6)
+        for (auto const& point: draw.stream()) {
           auto pos  = woo::Vec4{point.x, point.y, point.z, 1};
           auto clip = woo::m::mul(pos, matrix);
           if (clip.w == 0) continue;
@@ -164,6 +166,12 @@ bool EApplication::_Loop() {
 
   taskManager->CallWorkFunction();
 
+  if (graphics->session.active()) {
+    auto task = taskManager->GetTask(typeid(PStgSystemController));
+    auto* system = dynamic_cast<StgSystemController*>(task.GetPointer());
+    auto info = system ? system->GetSystemInformation() : ref_count_ptr<StgSystemInformation>();
+    graphics->session.scene(info != NULL ? info->GetScene() : -1);
+  }
   int stage_tick = sampled_frame + 1;
   if (warp && (sample_only || !stage_captures.empty())) {
     auto task = taskManager->GetTask(typeid(PStgSystemController));
@@ -190,7 +198,7 @@ bool EApplication::_Loop() {
     }
     screenshot = false;
   }
-  if (!headless) fpsController->EndFrame();
+  if (!headless) fpsController->EndFrame(std::exchange(graphics->session.present_ns, 0), backend_request.vsync);
 
   EDirectSoundManager::GetInstance()->Update();
   if (headless) {

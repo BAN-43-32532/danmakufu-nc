@@ -431,6 +431,8 @@ struct D3d12Backend::Impl {
       }
       auto const length = WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, nullptr, 0, nullptr, nullptr);
       if (length > 0) {
+        stats.luid = std::bit_cast<std::uint64_t>(desc.AdapterLuid);
+        stats.uma  = desc.DedicatedVideoMemory <= 512ull * 1024 * 1024;
         stats.adapter_name.resize(static_cast<std::size_t>(length));
         WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, stats.adapter_name.data(), length, nullptr, nullptr);
         stats.adapter_name.pop_back();
@@ -443,12 +445,16 @@ struct D3d12Backend::Impl {
       Com<IDXGIFactory6> preferred;
       IDXGIFactory4_QueryInterface(factory.get(), IID_IDXGIFactory6, preferred.address());
       for (unsigned i = 0;; ++i) {
-        auto const hr =
-          preferred.get()
-            ? IDXGIFactory6_EnumAdapterByGpuPreference(
-                preferred.get(), i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_IDXGIAdapter1, adapter.address()
-              )
-            : IDXGIFactory4_EnumAdapters1(factory.get(), i, adapter.put());
+        auto const hr = preferred.get()
+                        ? IDXGIFactory6_EnumAdapterByGpuPreference(
+                            preferred.get(),
+                            i,
+                            config.gpu == gpu_preference::integrated ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
+                                                                     : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                            IID_IDXGIAdapter1,
+                            adapter.address()
+                          )
+                        : IDXGIFactory4_EnumAdapters1(factory.get(), i, adapter.put());
         if (FAILED(hr) || create(adapter.get(), false)) break;
       }
     }
@@ -715,8 +721,8 @@ struct D3d12Backend::Impl {
     desc.SwapEffect       = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     desc.Flags            = swap_flags();
     Com<IDXGISwapChain1> chain;
-    if (
-      !check(IDXGIFactory4_CreateSwapChainForHwnd(
+    auto const           create_chain = [&] {
+      return IDXGIFactory4_CreateSwapChainForHwnd(
         factory.get(),
         reinterpret_cast<IUnknown*>(graphics.queue.get()),
         static_cast<HWND>(config.native_window),
@@ -724,7 +730,17 @@ struct D3d12Backend::Impl {
         nullptr,
         nullptr,
         chain.put()
-      ))
+      );
+    };
+    auto hr = create_chain();
+    // Some remote/window drivers advertise tearing but reject it for this HWND.
+    if (FAILED(hr) && tearing) {
+      tearing    = false;
+      desc.Flags = swap_flags();
+      hr         = create_chain();
+    }
+    if (
+      !check(hr)
       || !check(IDXGISwapChain1_QueryInterface(chain.get(), IID_IDXGISwapChain3, swap.address()))
       || !check(IDXGISwapChain3_SetMaximumFrameLatency(swap.get(), 1))
     )
@@ -1101,14 +1117,14 @@ struct D3d12Backend::Impl {
         values.control[3] = static_cast<unsigned>(draw.comparison) << 1u;
       }
       bind(cursor, draw_key(draw, samples), draw.texture, values, draw.shader);
-      if (draw.skin.empty()) upload(cursor, draw.vertices);
+      if (draw.skin.empty()) upload(cursor, draw.stream());
       else upload(cursor, draw.skin);
       auto const type = draw.primitive == topology::triangles ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
                       : draw.primitive == topology::points    ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
                                                               : D3D_PRIMITIVE_TOPOLOGY_LINELIST;
       ID3D12GraphicsCommandList_IASetPrimitiveTopology(list, type);
       ID3D12GraphicsCommandList_DrawInstanced(
-        list, static_cast<unsigned>(draw.skin.empty() ? draw.vertices.size() : draw.skin.size()), 1, 0, 0
+        list, static_cast<unsigned>(draw.skin.empty() ? draw.stream().size() : draw.skin.size()), 1, 0, 0
       );
       if (far_plane) ID3D12GraphicsCommandList_RSSetViewports(list, 1, &vp);
     }

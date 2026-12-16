@@ -35,6 +35,7 @@ auto checked(auto r) -> typename decltype(r)::value_type {
 
 auto GraphicsSession::start() -> void {
   release_scratch();
+  queued = false;
   initial_clears_.clear();
   pending_.clear();
   batches_.clear();
@@ -45,6 +46,7 @@ auto GraphicsSession::start() -> void {
   stale_maps.clear();
   old_pages.clear();
   for (auto& i: images) {
+    i->cost = 0;
     i->handle = {};
     i->mip    = {};
     i->rt     = {};
@@ -52,6 +54,9 @@ auto GraphicsSession::start() -> void {
   for (auto& e: effects) e->handle = {};
   effects.clear();
   images.clear();
+  arena_.reset();
+  resident_ = scan_ = oldest_ = effect_scan_ = 0;
+  sweeping_ = refresh_budget_ = false;
   canvas  = {};
   output  = {};
   current = {};
@@ -94,6 +99,8 @@ auto GraphicsSession::start() -> void {
     auto stats = with_renderer([](auto& r) { return r.telemetry(); });
     if (!stats.is_warp && stats.adapter_name.contains("NVIDIA")) probe_nvapi();
   }
+  auto const info = with_renderer([](auto& gpu) { return gpu.telemetry(); });
+  budget_ = gfx::memory_budget(info.luid, info.uma);
   resize(device.width, device.height);
 }
 
@@ -157,9 +164,33 @@ auto GraphicsSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) 
     return glyph_map;
   }
   auto& h = mip && !image->target ? image->mip : image->handle;
+  epoch_.touch(image->stamp);
   if (h.generation) return h;
   auto& p = image->pixels;
-  if (!image->target && p.rgba.empty()) return {};
+  if (!image->target && !image->handle.generation && !image->mip.generation) {
+    // Compare source bytes, not paths: scripts may replace a file between loads.
+    for (auto& old : images) {
+      if (old.use_count() != 1 || old->target || epoch_.expired(old->stamp) ||
+          old->keyed != image->keyed || old->encoded != image->encoded) continue;
+      image->handle = old->handle;
+      image->mip = old->mip;
+      image->cost = old->cost;
+      old = image;
+      ++hits_;
+      if (h.generation) {
+        std::vector<std::uint8_t>().swap(p.rgba);
+        return h;
+      }
+      break;
+    }
+  }
+  if (!image->target && p.rgba.empty()) {
+    // A later mip request or device restore must reproduce the first upload.
+    auto decoded = engine::image::decode(image->encoded);
+    if (!decoded) throw gstd::wexception(L"Texture restore failed");
+    engine::image::apply_color_key(*decoded, image->keyed);
+    p = std::move(*decoded);
+  }
   if (!image->mip.generation && !image->handle.generation) images.push_back(image);
   if (image->target) {
     image->rt = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target({p.width, p.height, true}); }));
@@ -168,12 +199,19 @@ auto GraphicsSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) 
     auto& clear       = initial_clears_.emplace_back();
     clear.target      = image->rt;
     clear.clear.color = {0, 0, 0, 0};
-  } else
+  } else {
     h = checked(with_renderer([&](auto& gpu) {
       return gpu.create_texture(
         p.width, p.height, gfx::pixel_format::rgba8_unorm, std::as_bytes(std::span(p.rgba)), {mip}
       );
     }));
+    auto const bytes = p.rgba.size();
+    auto const cost = bytes + (mip ? bytes / 3 : 0);
+    resident_ += cost;
+    image->cost += cost;
+    uploaded_ += bytes;
+    std::vector<std::uint8_t>().swap(p.rgba);
+  }
   return h;
 }
 
@@ -187,22 +225,71 @@ auto GraphicsSession::resolve(std::shared_ptr<GpuEffect> const& effect) -> gfx::
 }
 
 auto GraphicsSession::collect() -> void {
-  for (auto h: stale_maps) release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_texture(h); }));
-  stale_maps.clear();
+  arena_.reset();
   old_pages.clear();
-  std::erase_if(images, [&](auto const& i) {
-    if (i.use_count() != 1) return false;
-    if (i->rt.generation) release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(i->rt); }));
-    else if (i->handle.generation)
-      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_texture(i->handle); }));
-    if (i->mip.generation) release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_texture(i->mip); }));
+  // If a frame had no slack, continue the previous sweep instead of
+  // restarting at the back of the vector and starving older entries.
+  if (!sweeping_) {
+    sweeping_ = true;
+    scan_ = images.size();
+    oldest_ = SIZE_MAX;
+    effect_scan_ = effects.size();
+  }
+  if (frames % 120 == 119) refresh_budget_ = true;
+}
+
+auto GraphicsSession::evict(std::size_t index) -> void {
+  auto& i = images[index];
+  if (i->rt.generation) release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(i->rt); }));
+  else if (i->handle.generation)
+    release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_texture(i->handle); }));
+  if (i->mip.generation) release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_texture(i->mip); }));
+  resident_ -= i->cost;
+  ++retired_;
+  if (oldest_ == images.size() - 1) oldest_ = index;
+  if (index + 1 != images.size()) i = std::move(images.back());
+  images.pop_back();
+}
+
+// All references in the submitted frame have been consumed. Bound each step
+// to one candidate. Never evict a handle still held by a script.
+auto GraphicsSession::maintain() -> bool {
+  if (!stale_maps.empty()) {
+    release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_texture(stale_maps.back()); }));
+    stale_maps.pop_back();
     return true;
-  });
-  std::erase_if(effects, [&](auto const& e) {
-    if (e.use_count() != 1) return false;
-    release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_shader(e->handle); }));
+  }
+  if (refresh_budget_) {
+    auto const info = with_renderer([](auto& gpu) { return gpu.telemetry(); });
+    budget_ = gfx::memory_budget(info.luid, info.uma);
+    refresh_budget_ = false;
     return true;
-  });
+  }
+  if (effect_scan_) {
+    auto& e = effects[--effect_scan_];
+    if (e.use_count() == 1) {
+      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_shader(e->handle); }));
+      if (effect_scan_ + 1 != effects.size()) e = std::move(effects.back());
+      effects.pop_back();
+    }
+    return true;
+  }
+  if (scan_) {
+    auto const& i = images[--scan_];
+    if (i.use_count() == 1) {
+      if (i->target || epoch_.expired(i->stamp)) evict(scan_);
+      else if (oldest_ >= images.size() || i->stamp.use < images[oldest_]->stamp.use) oldest_ = scan_;
+    }
+    return true;
+  }
+  if (resident_ > std::min(cache_limit, budget_.soft_limit()) && oldest_ < images.size()) {
+    if (images[oldest_].use_count() == 1) evict(oldest_);
+    oldest_ = SIZE_MAX;
+    scan_ = images.size();
+    return true;
+  }
+  sweeping_ = false;
+  return false;
 }
 
 auto GraphicsSession::area(RECT r) const -> gfx::Region {
@@ -336,9 +423,20 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
     sum      += 54 * r + 183 * g + 19 * b;
   }
   release_scratch();
+  epoch_.advance();
+  sweeping_ = false;
   collect();
+  while (maintain()) {}
   if (!with_renderer([&](auto& gpu) { return gpu.wait_for_frame(); })) return false;
   while (drain_retired_step()) {}
+  std::size_t cpu = 0, encoded = 0, baseline = 0;
+  for (auto const& image : images) {
+    cpu += image->pixels.rgba.capacity();
+    encoded += image->encoded.capacity();
+    if (!image->target) baseline += std::size_t(image->pixels.width) * image->pixels.height * 4;
+  }
+  std::printf("memory local=%llu used=%llu nonlocal=%llu shared_used=%llu uma=%d soft=%llu rgba_baseline=%zu rgba_retained=%zu encoded=%zu uploads_bytes=%llu hits=%llu epoch=%llu retired=%llu arena_pages=%zu\n",
+    budget_.local, budget_.used, budget_.shared, budget_.shared_used, budget_.uma, budget_.soft_limit(), baseline, cpu, encoded, uploaded_, hits_, epoch_.current, retired_, arena_.pages());
   auto t = with_renderer([&](auto& gpu) { return gpu.telemetry(); });
   std::printf(
     "warp backend=%s adapter=%s is_warp=%d debug_active=%d debug_error_count=%llu pending_retirements=%llu "
@@ -372,7 +470,7 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
   return frames
       && nonblack
       && colored
-      && (t.is_warp || kind_ == backend_kind::vulkan)
+      && (!device.prefer_warp || t.is_warp || kind_ == backend_kind::vulkan)
       && !t.debug_error_count
       && !t.pending_retirements
       && !t.device_removed
@@ -433,6 +531,10 @@ auto GraphicsSession::draw(
     draw.wireframe = fill == D3DFILL_WIREFRAME;
     if (fill == D3DFILL_POINT) draw.primitive = gfx::topology::points;
   }
+  auto const size = std::size_t(count) * (type == D3DPT_POINTLIST ? 1 : type <= D3DPT_LINESTRIP ? 2 : 3);
+  auto vertices_out = arena_.allocate<gfx::Vertex2d>(format == 3 ? 0 : size);
+  draw.scratch = vertices_out;
+  std::size_t next = 0;
   auto emit      = [&](int i) {
     if (!indices.empty()) i = static_cast<unsigned short>(indices[i]);
     if (format == 3) {
@@ -442,19 +544,17 @@ auto GraphicsSession::draw(
     if (format == 0) {
       // Transformed positions already include the camera clip origin. The hardware viewport adds it back once.
       auto& v = static_cast<VERTEX_TLX const*>(vertices)[i];
-      draw.vertices.push_back(
-        {gfx::pixel_edge(v.position.x, viewport.X),
+      vertices_out[next++] = {gfx::pixel_edge(v.position.x, viewport.X),
          gfx::pixel_edge(v.position.y, viewport.Y),
          v.position.z,
          v.texcoord.x,
          v.texcoord.y,
-         v.diffuse_color}
-      );
+         v.diffuse_color};
       return;
     }
     if (format == 1) {
       auto& v = static_cast<VERTEX_LX const*>(vertices)[i];
-      draw.vertices.push_back({v.position.x, v.position.y, v.position.z, v.texcoord.x, v.texcoord.y, v.diffuse_color});
+      vertices_out[next++] = {v.position.x, v.position.y, v.position.z, v.texcoord.x, v.texcoord.y, v.diffuse_color};
       return;
     }
     auto& v = static_cast<VERTEX_NX const*>(vertices)[i];
@@ -467,9 +567,7 @@ auto GraphicsSession::draw(
     };
     auto color =
       woo::m::Color{channel(d.r, a.r, e.r), channel(d.g, a.g, e.g), channel(d.b, a.b, e.b), lighting ? d.a : 1.f};
-    draw.vertices.push_back(
-      {v.position.x, v.position.y, v.position.z, v.texcoord.x, v.texcoord.y, color.to_argb_u32()}
-    );
+    vertices_out[next++] = {v.position.x, v.position.y, v.position.z, v.texcoord.x, v.texcoord.y, color.to_argb_u32()};
   };
   for (int i = 0; i < count; ++i) switch (type) {
     case D3DPT_TRIANGLELIST:
