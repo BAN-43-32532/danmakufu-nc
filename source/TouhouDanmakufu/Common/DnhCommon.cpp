@@ -266,6 +266,10 @@ std::vector<ref_count_ptr<ScriptInformation>> ScriptInformation::CreateScriptInf
 
 	return res;
 }
+void ScriptInformation::SortPlayerList(std::vector<ref_count_ptr<ScriptInformation>>& players)
+{
+	std::sort(players.begin(), players.end(), PlayerListSort());
+}
 std::vector<ref_count_ptr<ScriptInformation>> ScriptInformation::FindPlayerScriptInformationList(std::wstring dir)
 {
 	std::vector<ref_count_ptr<ScriptInformation>> res;

@@ -826,11 +826,7 @@ ref_count_ptr<DxTextLine> DxTextRenderer::_GetTextInfoSub(std::wstring text, DxT
 		wchar_t* pNextChar = pText + charCount;
 		if (pNextChar < eText) {
 			//次の文字
-			std::wstring strNext = L"";
-			strNext.resize(1);
-			memcpy(&strNext[0], pNextChar, strNext.size() * sizeof(wchar_t));
-
-			bool bFirstForbid = strFirstForbid.find(strNext) != std::wstring::npos;
+			bool bFirstForbid = strFirstForbid.find(*pNextChar) != std::wstring::npos;
 			if (bFirstForbid)
 				sizeNext = _GetTextSize(hDC, pNextChar);
 		}

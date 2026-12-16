@@ -27,7 +27,7 @@ void StgControlScriptInformation::LoadFreePlayerList()
 	listFreePlayer_ = ScriptInformation::FindPlayerScriptInformationList(dir);
 
 	//ソート
-	std::sort(listFreePlayer_.begin(), listFreePlayer_.end(), ScriptInformation::PlayerListSort());
+	ScriptInformation::SortPlayerList(listFreePlayer_);
 }
 void StgControlScriptInformation::LoadReplayInformation(std::wstring pathMainScript)
 {

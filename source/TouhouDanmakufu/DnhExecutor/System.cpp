@@ -366,7 +366,7 @@ void SystemInformation::UpdateFreePlayerScriptInformationList()
 	_SearchFreePlayerScript(dir);
 
 	//ソート
-	std::sort(listFreePlayer_.begin(), listFreePlayer_.end(), ScriptInformation::PlayerListSort());
+	ScriptInformation::SortPlayerList(listFreePlayer_);
 }
 
 /**********************************************************

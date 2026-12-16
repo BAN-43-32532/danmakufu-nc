@@ -183,31 +183,27 @@ void StgIntersectionManager::AddEnemyTargetToPlayer(ref_count_ptr<StgIntersectio
 
 bool StgIntersectionManager::IsIntersected(ref_count_ptr<StgIntersectionTarget>::unsync& target1, ref_count_ptr<StgIntersectionTarget>::unsync& target2)
 {
-	bool res = false;
-	int shape1 = target1->GetShape();
-	int shape2 = target2->GetShape();
-	if (shape1 == StgIntersectionTarget::SHAPE_CIRCLE && shape2 == StgIntersectionTarget::SHAPE_CIRCLE) {
-		ref_count_ptr<StgIntersectionTarget_Circle>::unsync c1 = ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(target1);
-		ref_count_ptr<StgIntersectionTarget_Circle>::unsync c2 = ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(target2);
-		res = DxMath::IsIntersected(c1->GetCircle(), c2->GetCircle());
-	} else if ((shape1 == StgIntersectionTarget::SHAPE_CIRCLE && shape2 == StgIntersectionTarget::SHAPE_LINE) || (shape1 == StgIntersectionTarget::SHAPE_LINE && shape2 == StgIntersectionTarget::SHAPE_CIRCLE)) {
-		ref_count_ptr<StgIntersectionTarget_Circle>::unsync c = NULL;
-		ref_count_ptr<StgIntersectionTarget_Line>::unsync l = NULL;
-		if (shape1 == StgIntersectionTarget::SHAPE_CIRCLE && shape2 == StgIntersectionTarget::SHAPE_LINE) {
-			c = ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(target1);
-			l = ref_count_ptr<StgIntersectionTarget_Line>::unsync::DownCast(target2);
-		} else {
-			c = ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(target2);
-			l = ref_count_ptr<StgIntersectionTarget_Line>::unsync::DownCast(target1);
-		}
-
-		res = IsIntersected(c->GetCircle(), l->GetLine());
-	} else if (shape1 == StgIntersectionTarget::SHAPE_LINE && shape2 == StgIntersectionTarget::SHAPE_LINE) {
-		ref_count_ptr<StgIntersectionTarget_Line>::unsync l1 = ref_count_ptr<StgIntersectionTarget_Line>::unsync::DownCast(target1);
-		ref_count_ptr<StgIntersectionTarget_Line>::unsync l2 = ref_count_ptr<StgIntersectionTarget_Line>::unsync::DownCast(target2);
-		res = IsIntersected(l1->GetLine(), l2->GetLine());
+	// The shape constructors set the tag. Both owners stay alive for the entire check.
+	auto* const a = target1.GetPointer();
+	auto* const b = target2.GetPointer();
+	auto const circle = [](StgIntersectionTarget* target) -> DxCircle& {
+		return static_cast<StgIntersectionTarget_Circle*>(target)->GetCircle();
+	};
+	auto const line = [](StgIntersectionTarget* target) -> DxWidthLine& {
+		return static_cast<StgIntersectionTarget_Line*>(target)->GetLine();
+	};
+	if (a->GetShape() == StgIntersectionTarget::SHAPE_CIRCLE) {
+		if (b->GetShape() == StgIntersectionTarget::SHAPE_CIRCLE)
+			return DxMath::IsIntersected(circle(a), circle(b));
+		if (b->GetShape() == StgIntersectionTarget::SHAPE_LINE)
+			return IsIntersected(circle(a), line(b));
+	} else if (a->GetShape() == StgIntersectionTarget::SHAPE_LINE) {
+		if (b->GetShape() == StgIntersectionTarget::SHAPE_CIRCLE)
+			return IsIntersected(circle(b), line(a));
+		if (b->GetShape() == StgIntersectionTarget::SHAPE_LINE)
+			return IsIntersected(line(a), line(b));
 	}
-	return res;
+	return false;
 }
 bool StgIntersectionManager::IsIntersected(DxCircle& circle, DxWidthLine& line)
 {
@@ -399,77 +395,37 @@ ref_count_ptr<StgIntersectionCheckList>::unsync StgIntersectionSpace::CreateInte
 }
 void StgIntersectionSpace::_WriteIntersectionCheckList(int indexSpace, ref_count_ptr<StgIntersectionCheckList>::unsync& listCheck, std::vector<std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>>& listStack)
 {
-	std::vector<std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>>& listCell = listCell_[indexSpace];
-	int typeCount = listCell.size();
-	for (int iType1 = 0; iType1 < typeCount; iType1++) {
-		std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>& list1 = listCell[iType1];
-		int iType2 = 0;
-		for (iType2 = iType1 + 1; iType2 < typeCount; iType2++) {
-			std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>& list2 = listCell[iType2];
-
-			// ① 空間内のオブジェクト同士の衝突リスト作成
-			std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>::iterator itr1 = list1.begin();
-			for (; itr1 != list1.end(); itr1++) {
-				std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>::iterator itr2 = list2.begin();
-				for (; itr2 != list2.end(); itr2++) {
-					ref_count_ptr<StgIntersectionTarget>::unsync target1 = (*itr1);
-					ref_count_ptr<StgIntersectionTarget>::unsync target2 = (*itr2);
-					listCheck->Add(target1, target2);
-				}
-			}
-		}
-
-		std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>& stack = listStack[iType1];
-		for (iType2 = 0; iType2 < typeCount; iType2++) {
-			if (iType1 == iType2)
-				continue;
-			std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>& list2 = listCell[iType2];
-
-			// ② 衝突スタックとの衝突リスト作成
-			std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>::iterator itrStack = stack.begin();
-			for (; itrStack != stack.end(); itrStack++) {
-				std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>::iterator itr2 = list2.begin();
-				for (; itr2 != list2.end(); itr2++) {
-					ref_count_ptr<StgIntersectionTarget>::unsync target2 = (*itr2);
-					ref_count_ptr<StgIntersectionTarget>::unsync targetStack = (*itrStack);
-					if (iType1 < iType2)
-						listCheck->Add(targetStack, target2);
-					else
-						listCheck->Add(target2, targetStack);
-				}
-			}
-		}
+	// Initialize creates two lists per cell. Preserve Woo's pair and callback order:
+	// local pairs, ancestor A with local B, then ancestor B with local A.
+	auto& a = listCell_[indexSpace][0];
+	auto& b = listCell_[indexSpace][1];
+	auto& stackA = listStack[0];
+	auto& stackB = listStack[1];
+	if (!b.empty()) {
+		for (auto& local : a)
+			for (auto& other : b)
+				listCheck->Add(local, other);
+		for (auto& parent : stackA)
+			for (auto& local : b)
+				listCheck->Add(parent, local);
+	}
+	if (!a.empty()) {
+		for (auto& parent : stackB)
+			for (auto& local : a)
+				listCheck->Add(local, parent);
 	}
 
-	//空間内のオブジェクトをスタックに追加
-	int iType = 0;
-	for (iType = 0; iType < typeCount; iType++) {
-		std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>& list = listCell[iType];
-		std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>& stack = listStack[iType];
-		std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>::iterator itr = list.begin();
-		for (; itr != list.end(); itr++) {
-			ref_count_ptr<StgIntersectionTarget>::unsync target = (*itr);
-			stack.push_back(target);
-		}
-	}
+	int const firstChild = indexSpace * 4 + 1;
+	if (firstChild >= countCell_) return;
 
-	// ③ 子空間に移動
-	for (int iChild = 0; iChild < 4; iChild++) {
-		int indexChild = indexSpace * 4 + 1 + iChild;
-		if (indexChild < countCell_) {
-			_WriteIntersectionCheckList(indexChild, listCheck, listStack);
-		}
-	}
-
-	//スタックから解除
-	for (iType = 0; iType < typeCount; iType++) {
-		std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>& list = listCell[iType];
-		std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>& stack = listStack[iType];
-		int count = list.size();
-		for (int iCount = 0; iCount < count; iCount++) {
-			stack.pop_back();
-		}
-	}
+	auto const sizeA = stackA.size();
+	auto const sizeB = stackB.size();
+	for (auto const& target : a) stackA.push_back(target);
+	for (auto const& target : b) stackB.push_back(target);
+	for (int child = firstChild; child < firstChild + 4; ++child)
+		_WriteIntersectionCheckList(child, listCheck, listStack);
+	stackA.resize(sizeA);
+	stackB.resize(sizeB);
 }
 unsigned int StgIntersectionSpace::_GetMortonNumber(float left, float top, float right, float bottom)
 {

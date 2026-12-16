@@ -60,6 +60,7 @@ public:
 
 	static std::vector<ref_count_ptr<ScriptInformation>> CreateScriptInformationList(std::wstring path, bool bNeedHeader = true);
 	static std::vector<ref_count_ptr<ScriptInformation>> FindPlayerScriptInformationList(std::wstring dir);
+	static void SortPlayerList(std::vector<ref_count_ptr<ScriptInformation>>& players);
 	static bool IsExcludeExtention(std::wstring ext);
 
 private:
