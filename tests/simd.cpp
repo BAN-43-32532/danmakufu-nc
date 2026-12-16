@@ -1,0 +1,342 @@
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <numbers>
+#include <quadmath.h>
+#include <random>
+#include <source_location>
+#include <span>
+#include <string_view>
+#include <vector>
+import dnh.engine.simd;
+import dnh.engine.jobs;
+
+namespace {
+using namespace engine::simd;
+static_assert(media_tier(tier::avx2, {.sse2 = true, .sse41 = true, .avx2 = true}) == tier::sse41);
+static_assert(media_tier(tier::avx512, {.sse2 = true, .avx2 = true, .avx512 = true}) == tier::sse2);
+static_assert(media_tier(tier::avx2, {.avx2 = true, .fma = true}) == tier::avx2);
+using Clock = std::chrono::steady_clock;
+using Word  = std::uint64_t;
+
+void check(bool ok, std::source_location loc = std::source_location::current()) {
+  if (!ok) {
+    std::fprintf(stderr, "failed at %u\n", loc.line());
+    std::exit(1);
+  }
+}
+
+auto bits(double x) { return std::bit_cast<Word>(x); }
+
+auto same(Pair a, Pair b) { return bits(a.sine) == bits(b.sine) && bits(a.cosine) == bits(b.cosine); }
+
+auto plans() {
+  std::vector<Plan> result;
+  Plan              p;
+  check(!p.select("unknown") && p.level() != tier::avx512);
+  for (auto label: {"scalar", "sse2", "sse41", "avx2", "avx512"}) {
+    if (p.select(label)) {
+      check(name(p.level()) == label);
+      result.push_back(p);
+    } else std::printf("unsupported %s\n", label);
+  }
+  return result;
+}
+
+auto golden(double x) -> Pair {
+  if (!std::isfinite(x)) {
+    auto nan = std::bit_cast<double>(std::isnan(x) ? bits(x) | 0x8000000000000ull : 0x7ff8000000000000ull);
+    return {nan, nan};
+  }
+  return {static_cast<double>(sinq(x)), static_cast<double>(cosq(x))};
+}
+
+auto accuracy(std::vector<Plan> const& paths, bool full, char const* fixture) -> void {
+  std::mt19937_64     rng(31);
+  std::vector<double> input;
+  constexpr auto      inf = std::numeric_limits<double>::infinity();
+  for (double a: {0., -0., std::numbers::pi / 2, std::numbers::pi, 2 * std::numbers::pi, 0x1p-27, 0x1p24}) {
+    for (double direction: {inf, -inf}) {
+      double x = a;
+      for (int i = 0; i <= 4; ++i) {
+        input.push_back(x);
+        input.push_back(-x);
+        x = std::nextafter(x, direction);
+      }
+    }
+  }
+  for (auto x:
+       {inf,
+        -inf,
+        std::numeric_limits<double>::max(),
+        std::numeric_limits<double>::min(),
+        std::bit_cast<double>(0xfff800000000abcdull),
+        std::bit_cast<double>(0x7ff0000000001234ull)})
+    input.push_back(x);
+  for (int i = 0; i < 128; ++i) input.push_back(std::bit_cast<double>(rng()));
+  auto const hard_start = input.size();
+  auto       file       = std::fopen(fixture, "r");
+  check(file != nullptr);
+  char line[256]{};
+  while (std::fgets(line, sizeof(line), file)) {
+    char*      tail = nullptr;
+    auto const x    = std::strtod(line, &tail);
+    if (tail != line && std::isfinite(x)) input.push_back(x);
+  }
+  std::fclose(file);
+  check(input.size() > hard_start + 100);
+  auto const special = input.size();
+  unsigned   steps   = full ? 262144 : 16384;
+  for (unsigned i = 0; i < steps; ++i) {
+    input.push_back((2. * std::numbers::pi * i) / steps);
+    double u = double(rng() >> 11) * 0x1p-53;
+    input.push_back((u - .5) * 20.);
+    input.push_back((i & 1 ? -1 : 1) * (1000. + u * 9999000.));
+  }
+  std::vector<Pair> expected;
+  unsigned          legacy = 0, squares = 0, roots = 0;
+  for (auto x: input) {
+    auto g = reference(x);
+    expected.push_back(g);
+    if (std::isfinite(x)) {
+      legacy  += !same(g, {std::sin(x), std::cos(x)});
+      squares += bits(std::pow(x, 2)) != bits(x * x);
+      roots   += bits(std::pow(std::abs(x), .5)) != bits(std::sqrt(std::abs(x)));
+    }
+    if (std::isfinite(x) && (expected.size() <= hard_start || expected.size() > special)) {
+      auto r = golden(x);
+      if (!same(r, g)) std::fprintf(stderr, "ref x=%a s=%a/%a c=%a/%a\n", x, r.sine, g.sine, r.cosine, g.cosine);
+      check(same(r, g));
+    }
+  }
+  std::printf("oracle %zu legacy=%u pow2=%u pow_half=%u\n", input.size(), legacy, squares, roots);
+  for (auto plan: paths) {
+    Column a{};
+    Waves  w{};
+    // Tail lanes must not write past n, including when the final mask crosses a word.
+    std::copy_n(input.data(), capacity, a.data());
+    for (std::size_t n = 0; n <= capacity; ++n) {
+      w.sine.fill(7.);
+      w.cosine.fill(9.);
+      plan.sincos(a, w, n);
+      for (std::size_t j = 0; j < capacity; ++j)
+        check(same({w.sine[j], w.cosine[j]}, j < n ? expected[j] : Pair{7., 9.}));
+    }
+    auto test = [&](std::size_t first, std::size_t last) {
+      std::size_t fallback = 0;
+      while (first < last) {
+        auto n = std::min(last - first, capacity);
+        std::copy_n(input.data() + first, n, a.data());
+        fallback += plan.sincos(a, w, n).fallback;
+        for (std::size_t j = 0; j < n; ++j) {
+          auto g = expected[first + j];
+          Pair got{w.sine[j], w.cosine[j]};
+          if (!same(got, g))
+            std::fprintf(stderr, "x=%a s=%a/%a c=%a/%a\n", a[j], got.sine, g.sine, got.cosine, g.cosine);
+          check(same(got, g));
+        }
+        first += n;
+      }
+      return fallback;
+    };
+    auto special_fallback = test(0, hard_start), hard = test(hard_start, special), normal = test(special, input.size());
+    std::printf(
+      "trig %s special=%zu/%zu hard=%zu/%zu fallback=%zu/%zu\n",
+      name(plan.level()).data(),
+      special_fallback,
+      hard_start,
+      hard,
+      special - hard_start,
+      normal,
+      input.size() - special
+    );
+    check(normal * 200 < input.size() - special);
+  }
+}
+
+void logic(Plan p, Plan scalar) {
+  Linear          init{};
+  Polar           polar{};
+  Circles         circles{};
+  std::mt19937_64 rng(11);
+  for (unsigned i = 0; i < capacity; ++i) {
+    init.x[i] = polar.x[i] = circles.x[i] = double(rng() % 420) - 10;
+    init.y[i] = polar.y[i] = circles.y[i] = double(rng() % 480) - 10;
+    init.vx[i] = polar.speed[i] = double(i % 8);
+    init.vy[i]                  = -init.vx[i];
+    init.ax[i] = polar.accel[i] = i % 3 == 0 ? 0. : i % 2 ? .6 : -.6;
+    init.ay[i]                  = -init.ax[i];
+    init.limit_x[i] = polar.limit[i] = 4.;
+    init.limit_y[i]                  = -4.;
+    polar.degrees[i]                 = double(i) * 3.7;
+    polar.turn[i]                    = i % 2 ? .2 : 0.;
+    circles.r[i]                     = double(i % 7);
+  }
+  init.vx[0] = -0.;
+  init.x[0]  = 0.;
+  init.y[0]  = 448;
+  init.x[1]  = std::nextafter(384., 400.);
+  init.vx[1] = init.ax[1] = 0.;
+  init.vy[3]              = std::bit_cast<double>(0x7ff8000000000456ull);
+  polar.degrees[3]        = std::numeric_limits<double>::infinity();
+  polar.degrees[5]        = std::bit_cast<double>(0x7ff8000000000123ull);
+  circles.x[4]            = 1e300;
+  circles.r[4]            = 1e300;
+  circles.x[5]            = init.vy[3];
+  circles.y[6]            = 1e-300;
+  for (unsigned i = 0; i < 3; ++i) {
+    circles.x[i] = 5;
+    circles.y[i] = i == 0 ? 7. : std::nextafter(7., i == 1 ? 0. : 8.);
+    circles.r[i] = 4;
+  }
+  Bounds     r{0, 0, 384, 448};
+  std::array lines{
+    Segment{    {0, 0},    {10, 0}, 3},
+    Segment{   {10, 0},   {20, 20}, 1},
+    Segment{{100, 100}, {100, 100}, 5}
+  };
+  for (auto n: {0u, 1u, 2u, 3u, 4u, 5u, 7u, 8u, 9u, 15u, 16u, 17u, 63u, 64u, 65u, 255u, 256u}) {
+    auto a = init, b = init;
+    auto c = polar, d = polar;
+    Mask ma{}, mb{};
+    scalar.linear(a, r, ma, n);
+    p.linear(b, r, mb, n);
+    check(ma == mb && std::memcmp(&a, &b, sizeof(a)) == 0);
+    scalar.polar(c, r, ma, n);
+    p.polar(d, r, mb, n);
+    check(ma == mb && std::memcmp(&c, &d, sizeof(c)) == 0);
+    Hits h{}, g{};
+    auto compare = [&] {
+      check(
+        g.count == h.count
+        && std::equal(g.ids.begin(), g.ids.begin() + static_cast<std::ptrdiff_t>(g.count), h.ids.begin())
+      );
+    };
+    scalar.circles(circles, {5, 0, 3}, g, n);
+    p.circles(circles, {5, 0, 3}, h, n);
+    compare();
+    if (n == 3) check(h.count == 2 && h.ids[0] == 0 && h.ids[1] == 1);
+    for (unsigned k = 1; k <= 3; ++k) {
+      auto seg = std::span(lines).first(k);
+      scalar.chain(circles, seg, g, n);
+      p.chain(circles, seg, h, n);
+      compare();
+      if (n == 3 && k == 1) check(h.count == 1 && h.ids[0] == 1);
+    }
+  }
+}
+
+struct Errors {
+  double   absolute{}, relative{};
+  unsigned ulp{};
+
+  void add(float value, double ref) {
+    check(std::isfinite(value) && std::isfinite(ref));
+    auto diff    = std::abs(double(value) - ref);
+    absolute     = std::max(absolute, diff);
+    relative     = std::max(relative, diff / std::max(std::abs(ref), 1e-4));
+    auto ordered = [](float x) {
+      auto b = std::bit_cast<unsigned>(x);
+      return b >> 31 ? 0x80000000u - (b & 0x7fffffffu) : 0x80000000u + b;
+    };
+    auto a = ordered(value), b = ordered(static_cast<float>(ref));
+    ulp = std::max(ulp, std::max(a, b) - std::min(a, b));
+  }
+};
+
+void media(Plan p) {
+  Errors       audio, visual;
+  std::mt19937 rng(13);
+  for (unsigned n = 1; n <= 259; ++n) {
+    std::vector<float>  x(n), y(n), z(n), u(n), v(n), w(n), gain(n), out(n);
+    std::vector<double> expected(n);
+    auto                unit = [&] { return float(rng() % 65536) / 65536.F; };
+    for (unsigned i = 0; i < n; ++i) {
+      x[i]    = unit();
+      y[i]    = unit();
+      z[i]    = unit();
+      gain[i] = float(i) / float(n);
+    }
+    p.gain(gain);
+    for (unsigned i = 0; i < n; ++i) audio.add(gain[i], std::pow(double(float(i) / float(n)), 1.66));
+    for (int j = 0; j < 8; ++j) {
+      for (unsigned i = 0; i < n; ++i) x[i] = (unit() - .5F) * .125F;
+      check(p.mix({x, gain, out}));
+      for (unsigned i = 0; i < n; ++i) expected[i] += double(x[i]) * gain[i];
+    }
+    for (unsigned i = 0; i < n; ++i) audio.add(out[i], expected[i]);
+    Visual points{
+      x, y, z, u, v, w, {1, .23F, .57F, .125F, .71F, 1, .5F, .25F, .5F, .25F, 1, .5F}
+    };
+    check(p.transform(points));
+    for (unsigned i = 0; i < n; ++i) {
+      double a = x[i], b = y[i], c = z[i];
+      visual.add(u[i], a + double(.23F) * b + double(.57F) * c + .125);
+      visual.add(v[i], double(.71F) * a + b + .5 * c + .25);
+      visual.add(w[i], .5 * a + .25 * b + c + .5);
+    }
+    check(p.interpolate(x, y, .375F, u));
+    for (unsigned i = 0; i < n; ++i) visual.add(u[i], double(x[i]) * .625 + double(y[i]) * .375);
+  }
+  for (auto const& e: {&audio, &visual}) {
+    std::printf(
+      "fp32 %s %s abs=%.9g relative=%.9g ulp=%u\n",
+      name(p.level()).data(),
+      e == &audio ? "audio" : "visual",
+      e->absolute,
+      e->relative,
+      e->ulp
+    );
+    check(e->absolute < 1e-6 && e->relative < .001);
+  }
+}
+
+auto throughput(std::vector<Plan> const& paths) -> void {
+  std::mt19937_64     rng(11);
+  std::vector<Column> inputs(32);
+  for (auto& a: inputs)
+    for (auto& x: a) x = double(rng() >> 11) * 0x1p-53 * 6.28;
+  std::vector<Waves> outputs(inputs.size());
+  auto               measure = [&](char const* label, auto fn) {
+    std::vector<double> times;
+    Word                checksum{};
+    for (unsigned r = 0; r < 102; ++r) {
+      auto start = Clock::now();
+      for (std::size_t i = 0; i < inputs.size(); ++i) fn(inputs[i], outputs[i]);
+      auto stop = Clock::now();
+      if (r) times.push_back(std::chrono::duration<double, std::nano>(stop - start).count() / 8192.);
+      for (auto const& w: outputs)
+        for (unsigned i = 0; i < capacity; ++i) checksum = checksum * 31 + bits(w.sine[i]) + bits(w.cosine[i]);
+    }
+    std::sort(times.begin(), times.end());
+    std::printf("speed %s ns=%.3f p99=%.3f checksum=%llu\n", label, times[50], times[99], checksum);
+  };
+  measure("ucrt", [](Column const& a, Waves& w) {
+    for (unsigned j = 0; j < capacity; ++j) {
+      w.sine[j]   = std::sin(a[j]);
+      w.cosine[j] = std::cos(a[j]);
+    }
+  });
+  for (auto p: paths) measure(name(p.level()).data(), [&](Column const& a, Waves& w) { p.sincos(a, w); });
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  bool full  = argc >= 2 && std::string_view(argv[1]) == "--bench";
+  auto paths = plans();
+  check(!paths.empty());
+  accuracy(paths, full, argc > 2 ? argv[2] : "cases.wc");
+  for (auto p: paths) {
+    logic(p, paths.front());
+    media(p);
+  }
+  if (full) throughput(paths);
+  std::puts("verified");
+}

@@ -91,16 +91,35 @@ add_library(deflate STATIC
 target_include_directories(deflate SYSTEM PUBLIC third_party/libdeflate)
 set_property(TARGET deflate PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 
+add_library(core_math STATIC third_party/core-math/sincos.c)
+set_property(TARGET core_math PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 add_library(dnh_engine STATIC)
 target_sources(dnh_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
-        engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
+        engine/simd/simd.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
         engine/platform/platform.cppm engine/math/math.cppm engine/mesh/mesh.cppm engine/image/image.cppm engine/graphics/graphics.cppm
         engine/text/text.cppm engine/shader/shader.cppm
-    PRIVATE engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
+    PRIVATE engine/simd/dispatch.cpp engine/simd/reference.cpp engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
         engine/shader/spirv.cpp engine/shader/cache.cpp engine/shader/validate.cpp)
+target_include_directories(dnh_engine SYSTEM PRIVATE third_party/xsimd/include)
+set(isa_scalar -fno-tree-vectorize)
+set(isa_sse2 -msse2)
+set(isa_sse41 -msse4.1)
+set(isa_avx2 -mavx2)
+set(isa_avx512 -mavx512f)
+set(logic_avx2 -mno-fma)
+set(media_avx2 -mfma)
+set(media_avx512 -mfma)
+foreach(isa IN ITEMS scalar sse2 sse41 avx2 avx512)
+    foreach(kind IN ITEMS logic media)
+        set(unit engine/simd/${isa}_${kind}.cpp)
+        target_sources(dnh_engine PRIVATE ${unit})
+        set_source_files_properties(${unit} PROPERTIES
+            COMPILE_OPTIONS "-fno-lto;-ffp-contract=off;${isa_${isa}};${${kind}_${isa}}")
+    endforeach()
+endforeach()
 set_source_files_properties(engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/graphics/probe.cpp engine/graphics/vulkan.cpp
@@ -108,13 +127,13 @@ set_source_files_properties(engine/graphics/probe.cpp engine/graphics/vulkan.cpp
 set_source_files_properties(engine/jobs/jobs.cpp PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnh_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
-target_link_libraries(dnh_engine PRIVATE spdlog deflate zlib d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi SDL3::SDL3-static
+target_link_libraries(dnh_engine PRIVATE core_math spdlog deflate zlib d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi SDL3::SDL3-static
     # Resolve GCC TLS and unwind helpers before the implicit dynamic pthread import.
     -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnh_apply_engine_checks(dnh_engine)
 
 enable_testing()
-foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms)
+foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms simd)
     set(target dnh_${name}_test)
     add_executable(${target} tests/${name}.cpp)
     target_link_libraries(${target} PRIVATE dnh_engine)
@@ -123,6 +142,9 @@ foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs lat
     dnh_apply_engine_checks(${target})
     add_test(NAME ${name} COMMAND ${target})
 endforeach()
+target_link_libraries(dnh_simd_test PRIVATE quadmath)
+configure_file(third_party/core-math/cases.wc cases.wc COPYONLY)
+target_link_options(dnh_simd_test PRIVATE -Wl,-Map=dnh_simd_test.map)
 target_compile_options(dnh_algorithms_test PRIVATE -fno-tree-vectorize)
 target_link_libraries(dnh_graphics_test PRIVATE zlib)
 target_link_libraries(dnh_vulkan_test PRIVATE SDL3::SDL3-static)

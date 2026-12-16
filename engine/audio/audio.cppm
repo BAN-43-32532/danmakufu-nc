@@ -7,6 +7,7 @@ module;
 
 export module dnh.engine.audio;
 export import dnh.engine.core.types;
+export import dnh.engine.simd;
 
 export namespace engine::audio {
 enum class codec : std::uint8_t { wav, ogg, mp3 };
@@ -96,7 +97,7 @@ auto woo_gain(double rate) -> double;
 
 class AudioSystem {
  public:
-  explicit AudioSystem(audio_output_mode mode = audio_output_mode::silent_virtual_clock);
+  explicit AudioSystem(audio_output_mode mode = audio_output_mode::silent_virtual_clock, simd::Plan plan = {});
   AudioSystem(AudioSystem&&) noexcept;
   auto operator=(AudioSystem&&) noexcept -> AudioSystem&;
   ~AudioSystem();

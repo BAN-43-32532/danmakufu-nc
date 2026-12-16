@@ -2,6 +2,7 @@
 #include "StgIntersection.hpp"
 #include "StgItem.hpp"
 #include "StgSystem.hpp"
+import dnh.engine.simd;
 
 /**********************************************************
 //StgShotManager
@@ -153,7 +154,7 @@ void StgShotManager::DeleteInCircle(int typeDelete, int typeTo, int typeOnwer, i
 		double sx = obj->GetPositionX();
 		double sy = obj->GetPositionY();
 
-		double tr = pow(pow(cx - sx, 2) + pow(cy - sy, 2), 0.5);
+		double tr = std::sqrt(gstd::Math::Square(cx - sx) + gstd::Math::Square(cy - sy));
 		if (tr <= radius) {
 			if (typeTo == TO_TYPE_IMMEDIATE)
 				obj->DeleteImmediate();
@@ -182,7 +183,7 @@ std::vector<int> StgShotManager::GetShotIdInCircle(int typeOnwer, int cx, int cy
 		double sx = obj->GetPositionX();
 		double sy = obj->GetPositionY();
 
-		double tr = pow(pow(cx - sx, 2) + pow(cy - sy, 2), 0.5);
+		double tr = std::sqrt(gstd::Math::Square(cx - sx) + gstd::Math::Square(cy - sy));
 		if (tr <= radius) {
 			int id = obj->GetObjectID();
 			res.push_back(id);
@@ -848,8 +849,9 @@ void StgShotObject::_AddReservedShot(ref_count_ptr<StgShotObject>::unsync obj, S
 	double sAngle = obj->GetDirectionAngle();
 	double angle = ownAngle + dAngle;
 
-	double tx = ox + sx + dRadius * cos(Math::DegreeToRadian(angle));
-	double ty = oy + sy + dRadius * sin(Math::DegreeToRadian(angle));
+	auto const direction = engine::simd::sincos(Math::DegreeToRadian(angle));
+	double tx = ox + sx + dRadius * direction.cosine;
+	double ty = oy + sy + dRadius * direction.sine;
 	obj->SetX(tx);
 	obj->SetY(ty);
 
@@ -1083,8 +1085,9 @@ void StgNormalShotObject::_AddIntersectionRelativeTarget()
 			else
 				angleZ = angle_.z;
 
-			double px = circle.GetX() * cos(woo::radians(angleZ)) - (-circle.GetY()) * sin(woo::radians(angleZ));
-			double py = circle.GetX() * sin(woo::radians(angleZ)) + (-circle.GetY()) * cos(woo::radians(angleZ));
+			auto const direction = engine::simd::sincos(woo::radians(angleZ));
+			double px = circle.GetX() * direction.cosine - (-circle.GetY()) * direction.sine;
+			double py = circle.GetX() * direction.sine + (-circle.GetY()) * direction.cosine;
 			circle.SetX(px + posX_);
 			circle.SetY(py + posY_);
 		} else {
@@ -1148,8 +1151,9 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgNormalShotObject::G
 			else
 				angleZ = angle_.z;
 
-			double px = circle.GetX() * cos(woo::radians(angleZ)) - (-circle.GetY()) * sin(woo::radians(angleZ));
-			double py = circle.GetX() * sin(woo::radians(angleZ)) + (-circle.GetY()) * cos(woo::radians(angleZ));
+			auto const direction = engine::simd::sincos(woo::radians(angleZ));
+			double px = circle.GetX() * direction.cosine - (-circle.GetY()) * direction.sine;
+			double py = circle.GetX() * direction.sine + (-circle.GetY()) * direction.cosine;
 			circle.SetX(px + posX_);
 			circle.SetY(py + posY_);
 		} else {
@@ -1521,12 +1525,13 @@ void StgLooseLaserObject::_Move()
 
 	if (delay_ > 0)
 		return;
-	double radius = pow(pow(posXE_ - posX_, 2) + pow(posYE_ - posY_, 2), 0.5);
+	double radius = std::sqrt(gstd::Math::Square(posXE_ - posX_) + gstd::Math::Square(posYE_ - posY_));
 	if (radius > length_) {
 		double speed = GetSpeed();
 		double ang = GetDirectionAngle();
-		posXE_ += speed * cos(Math::DegreeToRadian(ang));
-		posYE_ += speed * sin(Math::DegreeToRadian(ang));
+		auto const direction = engine::simd::sincos(Math::DegreeToRadian(ang));
+		posXE_ += speed * direction.cosine;
+		posYE_ += speed * direction.sine;
 	}
 }
 void StgLooseLaserObject::_DeleteInAutoClip()
@@ -1568,13 +1573,14 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgLooseLaserObject::G
 
 	//当たり判定
 	double ang = GetDirectionAngle();
-	int length = pow(pow(posXE_ - posX_, 2) + pow(posYE_ - posY_, 2), 0.5);
+	int length = std::sqrt(gstd::Math::Square(posXE_ - posX_) + gstd::Math::Square(posYE_ - posY_));
 	int invalidLengthS = min(length, invalidLengthStart_);
-	int posXS = posX_ - invalidLengthS * cos(Math::DegreeToRadian(ang));
-	int posYS = posY_ - invalidLengthS * sin(Math::DegreeToRadian(ang));
+	auto const direction = engine::simd::sincos(Math::DegreeToRadian(ang));
+	int posXS = posX_ - invalidLengthS * direction.cosine;
+	int posYS = posY_ - invalidLengthS * direction.sine;
 	int invalidLengthE = min(length, invalidLengthEnd_);
-	int posXE = posXE_ + invalidLengthE * cos(Math::DegreeToRadian(ang));
-	int posYE = posYE_ + invalidLengthE * sin(Math::DegreeToRadian(ang));
+	int posXE = posXE_ + invalidLengthE * direction.cosine;
+	int posYE = posYE_ + invalidLengthE * direction.sine;
 
 	StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
 	DxWidthLine line(posXS, posYS, posXE, posYE, widthIntersection_);
@@ -1660,7 +1666,7 @@ void StgLooseLaserObject::RenderOnShotManager(engine::math::Mat4& matO)
 		matTrans = engine::math::translation(position_.x, position_.y, position_.z);
 		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
 
-		double radius = pow(pow(posXE_ - posX_, 2) + pow(posYE_ - posY_, 2), 0.5);
+		double radius = std::sqrt(gstd::Math::Square(posXE_ - posX_) + gstd::Math::Square(posYE_ - posY_));
 		rcSrc = shotData->GetRect(frameWork_);
 		color = color_;
 		double alpha = shotData->GetAlpha() / 255.0;
@@ -1710,10 +1716,11 @@ void StgLooseLaserObject::_ConvertToItemAndSendEvent()
 	int ey = GetPositionY();
 	double angle = GetDirectionAngle();
 
-	int length = pow(pow(posXE_ - posX_, 2) + pow(posYE_ - posY_, 2), 0.5);
+	int length = std::sqrt(gstd::Math::Square(posXE_ - posX_) + gstd::Math::Square(posYE_ - posY_));
 	for (double itemPos = 0; itemPos < length; itemPos += itemDistance_) {
-		double posX = ex - itemPos * cos(Math::DegreeToRadian(angle));
-		double posY = ey - itemPos * sin(Math::DegreeToRadian(angle));
+		auto const direction = engine::simd::sincos(Math::DegreeToRadian(angle));
+		double posX = ex - itemPos * direction.cosine;
+		double posY = ey - itemPos * direction.sine;
 		if (scriptItem != NULL) {
 			std::vector<long double> listPos;
 			listPos.push_back(posX);
@@ -1786,8 +1793,9 @@ void StgStraightLaserObject::_DeleteInAutoClip()
 		return;
 	StgShotManager* shotManager = stageController_->GetShotManager();
 	RECT rect = shotManager->GetShotAutoDeleteClipRect();
-	int posXE = posX_ + (int)(length_ * cos(Math::DegreeToRadian(angLaser_)));
-	int posYE = posY_ + (int)(length_ * sin(Math::DegreeToRadian(angLaser_)));
+	auto const direction = engine::simd::sincos(Math::DegreeToRadian(angLaser_));
+	int posXE = posX_ + (int)(length_ * direction.cosine);
+	int posYE = posY_ + (int)(length_ * direction.sine);
 
 	if ((posX_ < rect.left && posXE < rect.left) || (posX_ > rect.right && posXE > rect.right) || (posY_ < rect.top && posYE < rect.top) || (posY_ > rect.bottom && posYE > rect.bottom)) {
 		ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
@@ -1826,11 +1834,12 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgStraightLaserObject
 		return res;
 
 	//当たり判定
-	int posXS = posX_ + invalidLengthStart_ * cos(Math::DegreeToRadian(angLaser_));
-	int posYS = posY_ + invalidLengthStart_ * sin(Math::DegreeToRadian(angLaser_));
+	auto const direction = engine::simd::sincos(Math::DegreeToRadian(angLaser_));
+	int posXS = posX_ + invalidLengthStart_ * direction.cosine;
+	int posYS = posY_ + invalidLengthStart_ * direction.sine;
 	int length = max((length_ - invalidLengthEnd_), 0);
-	int posXE = posX_ + (int)(length * cos(Math::DegreeToRadian(angLaser_)));
-	int posYE = posY_ + (int)(length * sin(Math::DegreeToRadian(angLaser_)));
+	int posXE = posX_ + (int)(length * direction.cosine);
+	int posYE = posY_ + (int)(length * direction.sine);
 
 	StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
 	DxWidthLine line(posXS, posYS, posXE, posYE, widthIntersection_);
@@ -1866,8 +1875,9 @@ void StgStraightLaserObject::_AddReservedShot(ref_count_ptr<StgShotObject>::unsy
 	double sAngle = angLaser_;
 	double angle = sAngle + dAngle;
 
-	double tx = ox + sx + dRadius * cos(Math::DegreeToRadian(angle));
-	double ty = oy + sy + dRadius * sin(Math::DegreeToRadian(angle));
+	auto const direction = engine::simd::sincos(Math::DegreeToRadian(angle));
+	double tx = ox + sx + dRadius * direction.cosine;
+	double ty = oy + sy + dRadius * direction.sine;
 	obj->SetPositionX(tx);
 	obj->SetPositionY(ty);
 	obj->SetDirectionAngle(angle + objAngle);
@@ -2015,8 +2025,9 @@ void StgStraightLaserObject::_ConvertToItemAndSendEvent()
 	double angle = angLaser_;
 
 	for (double itemPos = 0; itemPos < length_; itemPos += itemDistance_) {
-		double posX = ex + itemPos * cos(Math::DegreeToRadian(angle));
-		double posY = ey + itemPos * sin(Math::DegreeToRadian(angle));
+		auto const direction = engine::simd::sincos(Math::DegreeToRadian(angle));
+		double posX = ex + itemPos * direction.cosine;
+		double posY = ey + itemPos * direction.sine;
 
 		if (scriptItem != NULL) {
 			std::vector<long double> listPos;
@@ -2157,14 +2168,16 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgCurveLaserObject::G
 		if (iPos == 0) {
 			double ang = atan2(posYE - posYS, posXE - posXS);
 			int length = min(0, invalidLengthStart_);
-			posXS = posXS + length * cos(ang);
-			posYS = posYS + length * sin(ang);
+			auto const direction = engine::simd::sincos(ang);
+			posXS = posXS + length * direction.cosine;
+			posYS = posYS + length * direction.sine;
 		}
 		if (iPos == countPos - 2) {
 			double ang = atan2(posYE - posYS, posXE - posXS);
 			int length = max(invalidLengthEnd_, 0);
-			posXE = posXE - length * cos(ang);
-			posYE = posYE - length * sin(ang);
+			auto const directionEnd = engine::simd::sincos(ang);
+			posXE = posXE - length * directionEnd.cosine;
+			posYE = posYE - length * directionEnd.sine;
 		}
 */
 		DxWidthLine line(posXS, posYS, posXE, posYE, widthIntersection_);
@@ -2239,8 +2252,7 @@ void StgCurveLaserObject::RenderOnShotManager(engine::math::Mat4& mat)
 			expa = 3.5;
 
 		double ang = GetDirectionAngle() + woo::radians(270); //woo::radians(GetDirectionAngle() + 270)
-		double c = cos(ang);
-		double s = sin(ang);
+		auto const [s, c] = engine::simd::sincos(ang);
 
 		color = shotData->GetDelayColor();
 

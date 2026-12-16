@@ -14,12 +14,15 @@
 #include <map>
 #include <memory>
 #include <new>
+#include <numbers>
 #include <random>
 #include <source_location>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 import dnh.engine.jobs;
+import dnh.engine.simd;
 
 namespace {
 using Id      = std::uint32_t;
@@ -319,11 +322,15 @@ struct Sweep {
 };
 
 template<class Index>
-void spatial(char const* label, int w, int h, int kind, unsigned n, int rounds) {
-  Scene             scene(w, h, n, kind);
-  Index             index(scene);
-  std::vector<Word> mask((n + 63) / 64);
-  Output            reference, out;
+void
+spatial(char const* label, int w, int h, int kind, unsigned n, int rounds, engine::simd::Plan const* plan = nullptr) {
+  Scene                 scene(w, h, n, kind);
+  Index                 index(scene);
+  std::vector<Word>     mask((n + 63) / 64);
+  Output                reference, out;
+  engine::simd::Circles batch;
+  engine::simd::Hits    hits;
+  std::array<Id, 256>   ids{};
   out.reserve(n * scene.queries.size());
   Samples builds, queries, totals;
   size_t  count = 0;
@@ -339,14 +346,34 @@ void spatial(char const* label, int w, int h, int kind, unsigned n, int rounds) 
       index.query(box, [&](Id i) {
         if (overlap(scene.bodies[i].box, box)) mask[i / 64] |= Word{1} << (i % 64);
       });
+      std::size_t fill  = 0;
+      auto        flush = [&] {
+        if (!fill) return;
+        auto target = scene.queries[q];
+        plan->circles(batch, {target.p.x, target.p.y, target.r}, hits, fill);
+        for (std::size_t k = 0; k < hits.count; ++k) out.push_back((Word(q) << 32) | ids[hits.ids[k]]);
+        fill = 0;
+      };
       for (Id j = 0; j < mask.size(); ++j) {
         auto bits = mask[j];
         mask[j]   = 0;
         while (bits) {
-          test_pair(scene, q, j * 64 + static_cast<Id>(std::countr_zero(bits)), out);
+          auto        id = j * 64 + static_cast<Id>(std::countr_zero(bits));
+          auto const& a  = scene.bodies[id];
+          if (!plan || a.laser) {
+            flush();
+            test_pair(scene, q, id, out);
+          } else if (!scene.mixed || ((q >= 1 && q <= 8) == (id % 4 == 1))) {
+            ids[fill]       = id;
+            batch.x[fill]   = a.c.p.x;
+            batch.y[fill]   = a.c.p.y;
+            batch.r[fill++] = a.c.r;
+            if (fill == ids.size()) flush();
+          }
           bits &= bits - 1;
         }
       }
+      flush();
     }
     auto end = Clock::now();
     check(out == reference);
@@ -690,16 +717,20 @@ struct alignas(64) Slice {
   Id                           ids[lanes]{};
 };
 
-void step(Chunk& c, Slice& result) {
-  result.outside.fill(0);
-  for (unsigned i = 0; i < lanes; ++i) {
-    c.angle[i] += c.turn[i];
-    c.speed[i] += c.accel[i];
-    c.vx[i]     = c.speed[i] * std::cos(c.angle[i]);
-    c.vy[i]     = c.speed[i] * std::sin(c.angle[i]);
-    c.x[i]     += c.vx[i];
-    c.y[i]     += c.vy[i];
-    if (c.x[i] < 0 || c.y[i] < 0 || c.x[i] > 384 || c.y[i] > 448) result.outside[i / 64] |= Word{1} << (i % 64);
+template<class Block>
+void step(Block& c, Slice& result, engine::simd::Plan const* plan) {
+  if constexpr (std::is_same_v<Block, engine::simd::Polar>) plan->polar(c, {0, 0, 384, 448}, result.outside);
+  else {
+    result.outside.fill(0);
+    for (unsigned i = 0; i < lanes; ++i) {
+      c.angle[i] += c.turn[i];
+      c.speed[i] += c.accel[i];
+      c.vx[i]     = c.speed[i] * std::cos(c.angle[i]);
+      c.vy[i]     = c.speed[i] * std::sin(c.angle[i]);
+      c.x[i]     += c.vx[i];
+      c.y[i]     += c.vy[i];
+      if (c.x[i] < 0 || c.y[i] < 0 || c.x[i] > 384 || c.y[i] > 448) result.outside[i / 64] |= Word{1} << (i % 64);
+    }
   }
   result.count = 0;
   for (Id j = 0; j < result.outside.size(); ++j) {
@@ -711,8 +742,9 @@ void step(Chunk& c, Slice& result) {
   }
 }
 
+template<class Block>
 struct State {
-  std::vector<Chunk> chunks;
+  std::vector<Block> chunks;
   std::vector<Slice> slices;
   std::vector<Id>    commands;
 
@@ -728,22 +760,29 @@ struct State {
   }
 };
 
-void motion(engine::jobs::JobSystem& jobs, unsigned n, int rounds) {
-  Random rng;
-  State  serial(n), pool(n);
-  auto   init = serial.chunks;
+template<class Block>
+void motion(engine::jobs::JobSystem& jobs, unsigned n, int rounds, engine::simd::Plan const* plan) {
+  Random       rng;
+  State<Block> serial(n), pool(n);
+  auto         init = serial.chunks;
   for (auto& c: init)
     for (unsigned i = 0; i < lanes; ++i) {
       c.x[i]     = 384 * rng.unit();
       c.y[i]     = 448 * rng.unit();
-      c.angle[i] = 6.283185307179586 * rng.unit();
+      auto angle = 6.283185307179586 * rng.unit();
+      if constexpr (std::is_same_v<Block, Chunk>) c.angle[i] = angle;
+      else c.degrees[i] = angle * 180. / std::numbers::pi;
       c.turn[i]  = .1 * rng.unit() - .05;
       c.speed[i] = 1 + 4 * rng.unit();
       c.accel[i] = .01 * rng.unit();
+      if constexpr (std::is_same_v<Block, engine::simd::Polar>) {
+        c.turn[i] *= 180. / std::numbers::pi;
+        c.limit[i] = 100.;
+      }
     }
-  auto run = [&](State& state, bool parallel) {
+  auto run = [&](State<Block>& state, bool parallel) {
     auto begin   = Clock::now();
-    auto process = [&](std::size_t i) { step(state.chunks[i], state.slices[i]); };
+    auto process = [&](std::size_t i) { step(state.chunks[i], state.slices[i], plan); };
     if (parallel) jobs.parallel_for(state.chunks.size(), 1, process);
     else
       for (std::size_t i = 0; i < state.chunks.size(); ++i) process(i);
@@ -765,7 +804,7 @@ void motion(engine::jobs::JobSystem& jobs, unsigned n, int rounds) {
       b = run(pool, true);
       a = run(serial, false);
     }
-    check(std::memcmp(serial.chunks.data(), pool.chunks.data(), sizeof(Chunk) * init.size()) == 0);
+    check(std::memcmp(serial.chunks.data(), pool.chunks.data(), sizeof(Block) * init.size()) == 0);
     check(serial.commands == pool.commands);
     std::size_t k = 0;
     for (unsigned j = 0; j < init.size(); ++j) {
@@ -805,25 +844,34 @@ void motion(engine::jobs::JobSystem& jobs, unsigned n, int rounds) {
 [[gnu::noipa]] void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 int main(int argc, char** argv) {
-  bool bench = argc == 2 && std::string_view(argv[1]) == "--bench";
-  check(argc == 1 || bench);
-  int  rounds = bench ? 101 : 2;
-  auto policy = engine::jobs::apply_performance_qos();
+  bool bench      = argc == 2 && std::string_view(argv[1]) == "--bench";
+  bool refine     = argc == 3 && std::string_view(argv[2]) == "--refine";
+  bool vector_run = (argc == 2 || refine) && std::string_view(argv[1]).starts_with("--simd=");
+  check(argc == 1 || bench || vector_run);
+  engine::simd::Plan plan;
+  if (vector_run) check(plan.select(std::string_view(argv[1]).substr(7)));
+  auto selected = vector_run ? &plan : nullptr;
+  bench        |= vector_run;
+  int  rounds   = bench ? 101 : 2;
+  auto policy   = engine::jobs::apply_performance_qos();
   for (int w: {384, 640}) {
+    if (refine) break;
     int h = w == 384 ? 448 : 480;
     for (int kind = 0; kind < 4; ++kind)
       for (unsigned n: {512u, 2048u, 4096u, 8192u, 16384u}) {
-        spatial<Grid>("grid", w, h, kind, n, rounds);
-        spatial<Quad>("quad", w, h, kind, n, rounds);
-        spatial<Sweep>("sap", w, h, kind, n, rounds);
+        spatial<Grid>("grid", w, h, kind, n, rounds, selected);
+        spatial<Quad>("quad", w, h, kind, n, rounds, selected);
+        if (!vector_run) spatial<Sweep>("sap", w, h, kind, n, rounds, selected);
       }
   }
-  narrow(rounds);
-  for (unsigned n: {1000u, 4000u, 16000u}) {
-    sorting(n, rounds);
-    churn(n, rounds);
+  if (!vector_run) {
+    narrow(rounds);
+    for (unsigned n: {1000u, 4000u, 16000u}) {
+      sorting(n, rounds);
+      churn(n, rounds);
+    }
+    hot(rounds);
   }
-  hot(rounds);
   engine::jobs::JobSystem jobs;
   check(bool(jobs.start()));
   auto t = jobs.telemetry();
@@ -839,7 +887,16 @@ int main(int argc, char** argv) {
     policy.pcore_bias_applied
   );
   for (int trial = 0; trial < (bench ? 3 : 1); ++trial) {
-    for (unsigned n = 512; n <= 32768; n += n < 4096 ? 256 : n) motion(jobs, n, bench ? 501 : 2);
+    if (refine) {
+      // Fill the gaps between the original 4K, 8K and 16K samples.
+      for (unsigned n = 4352; n < 16384; n += 256)
+        if (n != 8192) motion<engine::simd::Polar>(jobs, n, 501, selected);
+      continue;
+    }
+    for (unsigned n = 512; n <= 32768; n += n < 4096 ? 256 : n) {
+      if (vector_run) motion<engine::simd::Polar>(jobs, n, 501, selected);
+      else motion<Chunk>(jobs, n, bench ? 501 : 2, nullptr);
+    }
   }
   jobs.stop();
   std::puts("verified");

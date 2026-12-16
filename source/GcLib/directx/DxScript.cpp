@@ -2381,7 +2381,7 @@ gstd::value DxScript::Func_GetObjectDistance(gstd::script_machine* machine, int 
 	int ty = obj1->GetPosition().y - obj2->GetPosition().y;
 	int tz = obj1->GetPosition().z - obj2->GetPosition().z;
 
-	long double res = pow(pow(tx, 2) + pow(ty, 2) + pow(tz, 2), 0.5);
+	long double res = std::sqrt(gstd::Math::Square(tx) + gstd::Math::Square(ty) + gstd::Math::Square(tz));
 	return value(machine->get_engine()->get_real_type(), res);
 }
 gstd::value DxScript::Func_GetObject2dPosition(gstd::script_machine* machine, int argc, gstd::value const* argv)

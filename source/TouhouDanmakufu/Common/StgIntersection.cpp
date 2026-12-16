@@ -203,8 +203,8 @@ bool StgIntersectionManager::IsIntersected(DxCircle& circle, DxWidthLine& line)
 	//先端もしくは終端が円内にあるかを調べる
 	{
 		double radius = circle.GetR();
-		double dist1 = pow(pow(circle.GetX() - line.GetX1(), 2) + pow(circle.GetY() - line.GetY1(), 2), 0.5);
-		double dist2 = pow(pow(circle.GetX() - line.GetX2(), 2) + pow(circle.GetY() - line.GetY2(), 2), 0.5);
+		double dist1 = std::sqrt(gstd::Math::Square(circle.GetX() - line.GetX1()) + gstd::Math::Square(circle.GetY() - line.GetY1()));
+		double dist2 = std::sqrt(gstd::Math::Square(circle.GetX() - line.GetX2()) + gstd::Math::Square(circle.GetY() - line.GetY2()));
 		if (radius >= dist1 || radius >= dist2)
 			return true;
 	}
@@ -229,8 +229,8 @@ bool StgIntersectionManager::IsIntersected(DxCircle& circle, DxWidthLine& line)
 
 	if (false) { //tr1:レーザーの長さ、tr2:レーザーの先から判定先までの長さ
 		double radius = circle.GetR(); //pow(pow(line.GetX2()-line.GetX1(),2) + pow(line.GetY2()-line.GetY1(),2), 0.5);
-		double dist1 = pow(pow(circle.GetX() - line.GetX1(), 2) + pow(circle.GetY() - line.GetY1(), 2), 0.5);
-		double dist2 = pow(pow(circle.GetX() - line.GetX2(), 2) + pow(circle.GetY() - line.GetY2(), 2), 0.5);
+		double dist1 = std::sqrt(gstd::Math::Square(circle.GetX() - line.GetX1()) + gstd::Math::Square(circle.GetY() - line.GetY1()));
+		double dist2 = std::sqrt(gstd::Math::Square(circle.GetX() - line.GetX2()) + gstd::Math::Square(circle.GetY() - line.GetY2()));
 		//tr1 -= 18;//端を判定しないための補正
 		//if(tr1 < 18)tr1 = 18;
 		if (radius < dist1 && radius < dist2)
@@ -241,7 +241,7 @@ bool StgIntersectionManager::IsIntersected(DxCircle& circle, DxWidthLine& line)
 	double ly = line.GetY2() - line.GetY1();
 	double px = circle.GetX() - line.GetX1();
 	double py = circle.GetY() - line.GetY1();
-	double u = pow(pow(lx, 2) + pow(ly, 2), 0.5); //直線の距離
+	double u = std::sqrt(gstd::Math::Square(lx) + gstd::Math::Square(ly)); //直線の距離
 	if (u <= 0)
 		return false;
 
@@ -252,7 +252,7 @@ bool StgIntersectionManager::IsIntersected(DxCircle& circle, DxWidthLine& line)
 	double qy = d * uy;
 	double rx = px - qx; //点から直線までの最短距離ベクトルx
 	double ry = py - qy; //点から直線までの最短距離ベクトルz
-	double e = pow(pow(rx, 2) + pow(ry, 2), 0.5); //直線のと点の距離
+	double e = std::sqrt(gstd::Math::Square(rx) + gstd::Math::Square(ry)); //直線のと点の距離
 	double r = line.GetWidth() + circle.GetR();
 	bool res = e < r;
 	return res;

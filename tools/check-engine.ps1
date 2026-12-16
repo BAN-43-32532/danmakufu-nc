@@ -24,7 +24,7 @@ $gnu = @('--target=x86_64-w64-windows-gnu', "--sysroot=$sysroot")
 $clean = @('-E', 'env', '--unset=CPATH', '--unset=CPLUS_INCLUDE_PATH', '--unset=C_INCLUDE_PATH', '--unset=INCLUDE')
 $flags = @(
     '-nostdlibinc', "-I$engine", '-D_UCRT', '-DDR_MP3_NO_STDIO', '-DOV_EXCLUDE_STATIC_CALLBACKS'
-    "-isystem$root/third_party/ogg/include", "-isystem$root/third_party/vorbis/include", "-isystem$root/third_party/dr_mp3"
+    "-isystem$root/third_party/xsimd/include", "-isystem$root/third_party/ogg/include", "-isystem$root/third_party/vorbis/include", "-isystem$root/third_party/dr_mp3"
     "-isystem$root/third_party/sdl3/include", "-isystem$root/third_party/sdl3/src/video/khronos", "-isystem$root/third_party/zlib", "-isystem$root/third_party/libdeflate"
     "-isystem$sysroot/include", "-isystem$winlibs/include"
     "-idirafter$gcc/include", "-idirafter$gcc/include-fixed"
@@ -82,6 +82,18 @@ try {
             $lang = @('-x', 'c++') + $cxx + $pcm
             if ($file.Name -in 'com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','vulkan.cpp','text.cpp','shader.cpp') { $lang += '-DWIDL_C_INLINE_WRAPPERS' }
             if ($file.Name -in 'system.cpp','com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','vulkan.cpp','text.cpp','shader.cpp') { $lang += '-DCINTERFACE', '-DCOBJMACROS' }
+            if ($file.Directory.Name -eq 'simd') {
+                $lang += '-ffp-contract=off'
+                $lang += switch -Wildcard ($file.Name) {
+                    'avx512_logic.cpp' { '-mno-fma'; '-mavx512f' }
+                    'avx512_media.cpp' { '-mavx512f'; '-mfma' }
+                    'avx2_logic.cpp' { '-mavx2'; '-mno-fma' }
+                    'avx2_media.cpp' { '-mavx2'; '-mfma' }
+                    'sse41_*.cpp' { '-msse4.1' }
+                    'sse2_*.cpp' { '-msse2' }
+                    default { '-mno-fma' }
+                }
+            }
             if ($file.Name -eq 'jobs.cpp') { $lang += '-D_WIN32_WINNT=0x0A00' }
             if ($file.Name -eq 'log.cpp') {
                 $lang += "-isystem$root/third_party/spdlog/include", '-DSPDLOG_COMPILED_LIB', '-DSPDLOG_USE_STD_FORMAT', '-DSPDLOG_DISABLE_DEFAULT_LOGGER', '-DSPDLOG_NO_EXCEPTIONS'

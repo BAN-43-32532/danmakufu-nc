@@ -255,10 +255,11 @@ struct AudioSystem::Impl {
   bool                    pending{};
   OutputStatus            output{};
   std::uint64_t           revision{};
+  simd::Plan const        plan;
   bool const              offline;
   std::jthread            worker;  // Joined before slots or mutex are destroyed.
 
-  explicit Impl(audio_output_mode mode): offline(mode == audio_output_mode::offline_pcm) {
+  Impl(audio_output_mode mode, simd::Plan selected): plan(selected), offline(mode == audio_output_mode::offline_pcm) {
     if (offline) output.mode = mode;
     if (mode == audio_output_mode::auto_xaudio2) {
       output.ready = false;
@@ -288,11 +289,12 @@ struct AudioSystem::Impl {
     pending = false;
   }
 
-  auto snapshot(Slot const& slot) const -> VoiceSnapshot {
+  auto snapshot(Slot const& slot, bool raw_rate = false) const -> VoiceSnapshot {
     auto state            = slot.state;
     state.position        = slot.playback.seconds;
     state.division_volume = divisions[std::to_underlying(state.division)];
-    state.gain            = woo_gain(state.volume * state.division_volume / 10000.0);
+    auto const rate       = state.volume * state.division_volume / 10000.0;
+    state.gain            = raw_rate ? rate : woo_gain(rate);
     return state;
   }
 
@@ -312,6 +314,7 @@ struct AudioSystem::Impl {
 
     std::map<std::uint32_t, Pair>         voices;
     std::vector<Playback>                 work;
+    std::vector<float>                    gains;
     std::vector<std::shared_ptr<Decoder>> retired;
     auto                                  last = std::chrono::steady_clock::now();
     while (!stop.stop_requested()) {
@@ -337,10 +340,15 @@ struct AudioSystem::Impl {
           }
           work.push_back({
             {i, slot.generation},
-            slot.revision, slot.decoder, snapshot(slot)
+            slot.revision, slot.decoder, snapshot(slot, true)
           });
         }
       }
+      // Batch Woo's gain curve after releasing the control lock. XAudio2 owns PCM mixing.
+      gains.resize(work.size());
+      for (std::size_t i = 0; i < work.size(); ++i) gains[i] = static_cast<float>(work[i].state.gain);
+      plan.gain(gains);
+      for (std::size_t i = 0; i < work.size(); ++i) work[i].state.gain = gains[i];
       std::uint64_t destroyed{};
       std::erase_if(voices, [&](auto const& node) {
         auto const& channel = *node.second.active;
@@ -460,7 +468,7 @@ struct AudioSystem::Impl {
   }
 };
 
-AudioSystem::AudioSystem(audio_output_mode mode): impl_(std::make_unique<Impl>(mode)) {}
+AudioSystem::AudioSystem(audio_output_mode mode, simd::Plan plan): impl_(std::make_unique<Impl>(mode, plan)) {}
 
 AudioSystem::AudioSystem(AudioSystem&&) noexcept                    = default;
 auto AudioSystem::operator=(AudioSystem&&) noexcept -> AudioSystem& = default;

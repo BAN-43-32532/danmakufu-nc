@@ -1,5 +1,6 @@
 #include "StgCommon.hpp"
 #include "StgSystem.hpp"
+import dnh.engine.simd;
 
 /**********************************************************
 //StgMoveObject
@@ -51,8 +52,7 @@ void StgMoveObject::_AttachReservedPattern(ref_count_ptr<StgMovePattern>::unsync
 		double speed = pattern_->GetSpeed();
 		double angle = pattern_->GetDirectionAngle();
 		double ang = Math::DegreeToRadian(angle);
-		double s = sin(ang);
-		double c = cos(ang);
+		auto const [s, c] = engine::simd::sincos(ang);
 		double speedX = speed * c;
 		double speedY = speed * s;
 
@@ -169,8 +169,7 @@ void StgMovePattern_Angle::Move()
 	}
 
 	double ang = Math::DegreeToRadian(angDirection_);
-	double s = sin(ang);
-	double c = cos(ang);
+	auto const [s, c] = engine::simd::sincos(ang);
 	double sx = speed_ * c;
 	double sy = speed_ * s;
 	double px = target_->GetPositionX() + sx;
@@ -252,7 +251,7 @@ void StgMovePattern_XY::Move()
 }
 double StgMovePattern_XY::GetSpeed()
 {
-	double res = pow(speedX_ * speedX_ + speedY_ * speedY_, 0.5);
+	double res = std::sqrt(speedX_ * speedX_ + speedY_ * speedY_);
 	return res;
 }
 double StgMovePattern_XY::GetDirectionAngle()
@@ -276,8 +275,7 @@ void StgMovePattern_Line::Move()
 {
 	if (typeLine_ == TYPE_SPEED || typeLine_ == TYPE_FRAME) {
 		double ang = Math::DegreeToRadian(angDirection_);
-		double s = sin(ang);
-		double c = cos(ang);
+		auto const [s, c] = engine::simd::sincos(ang);
 		double sx = speed_ * c;
 		double sy = speed_ * s;
 		double px = target_->GetPositionX() + sx;
@@ -293,7 +291,7 @@ void StgMovePattern_Line::Move()
 	} else if (typeLine_ == TYPE_WEIGHT) {
 		double nx = target_->GetPositionX();
 		double ny = target_->GetPositionY();
-		double dist = pow(pow(toX_ - nx, 2) + pow(toY_ - ny, 2), 0.5);
+		double dist = std::sqrt(gstd::Math::Square(toX_ - nx) + gstd::Math::Square(toY_ - ny));
 		if (dist < 1) {
 			typeLine_ = TYPE_NONE;
 			speed_ = 0;
@@ -302,8 +300,7 @@ void StgMovePattern_Line::Move()
 			if (speed_ > maxSpeed_)
 				speed_ = maxSpeed_;
 			double ang = Math::DegreeToRadian(angDirection_);
-			double s = sin(ang);
-			double c = cos(ang);
+			auto const [s, c] = engine::simd::sincos(ang);
 			double sx = speed_ * c;
 			double sy = speed_ * s;
 			double px = target_->GetPositionX() + sx;
@@ -320,7 +317,7 @@ void StgMovePattern_Line::SetAtSpeed(double tx, double ty, double speed)
 	toY_ = ty;
 	double nx = target_->GetPositionX();
 	double ny = target_->GetPositionY();
-	double dist = pow(pow(tx - nx, 2) + pow(ty - ny, 2), 0.5);
+	double dist = std::sqrt(gstd::Math::Square(tx - nx) + gstd::Math::Square(ty - ny));
 	speed_ = speed;
 	angDirection_ = Math::RadianToDegree(atan2(ty - ny, tx - nx));
 	frameStop_ = dist / speed;
@@ -332,7 +329,7 @@ void StgMovePattern_Line::SetAtFrame(double tx, double ty, double frame)
 	toY_ = ty;
 	double nx = target_->GetPositionX();
 	double ny = target_->GetPositionY();
-	double dist = pow(pow(tx - nx, 2) + pow(ty - ny, 2), 0.5);
+	double dist = std::sqrt(gstd::Math::Square(tx - nx) + gstd::Math::Square(ty - ny));
 	speed_ = dist / frame;
 	angDirection_ = Math::RadianToDegree(atan2(ty - ny, tx - nx));
 	frameStop_ = frame;
@@ -346,7 +343,7 @@ void StgMovePattern_Line::SetAtWait(double tx, double ty, double weight, double 
 	maxSpeed_ = maxSpeed;
 	double nx = target_->GetPositionX();
 	double ny = target_->GetPositionY();
-	double dist = pow(pow(tx - nx, 2) + pow(ty - ny, 2), 0.5);
+	double dist = std::sqrt(gstd::Math::Square(tx - nx) + gstd::Math::Square(ty - ny));
 	speed_ = maxSpeed_;
 	angDirection_ = Math::RadianToDegree(atan2(ty - ny, tx - nx));
 }

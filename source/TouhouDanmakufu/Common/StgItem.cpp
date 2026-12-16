@@ -2,6 +2,7 @@
 #include "StgPlayer.hpp"
 #include "StgStageScript.hpp"
 #include "StgSystem.hpp"
+import dnh.engine.simd;
 
 /**********************************************************
 //StgItemManager
@@ -49,7 +50,7 @@ void StgItemManager::Work()
 			double ix = obj->GetPositionX();
 			double iy = obj->GetPositionY();
 			if (objPlayer->GetState() == StgPlayerObject::STATE_NORMAL) {
-				double radius = pow(pow(px - ix, 2) + pow(py - iy, 2), 0.5);
+				double radius = std::sqrt(gstd::Math::Square(px - ix) + gstd::Math::Square(py - iy));
 				if (radius <= pr) {
 					obj->Intersect(NULL, NULL);
 				}
@@ -78,7 +79,7 @@ void StgItemManager::Work()
 						std::list<DxCircle>::iterator itr = listCircleToPlayer_.begin();
 						for (; itr != listCircleToPlayer_.end(); itr++) {
 							DxCircle circle = *itr;
-							double cr = pow(pow(ix - circle.GetX(), 2) + pow(iy - circle.GetY(), 2), 0.5);
+							double cr = std::sqrt(gstd::Math::Square(ix - circle.GetX()) + gstd::Math::Square(iy - circle.GetY()));
 							if (cr <= circle.GetR()) {
 								bMoveToPlayer = true;
 								break;
@@ -1114,7 +1115,7 @@ void StgMovePattern_Item::Move()
 
 		double toX = posTo_.x;
 		double toY = posTo_.y;
-		speed_ = pow(pow(toX - tarX, 2) + pow(toY - tarY, 2), 0.5) / 16;
+		speed_ = std::sqrt(gstd::Math::Square(toX - tarX) + gstd::Math::Square(toY - tarY)) / 16;
 
 		double angle = atan2(toY - tarY, toX - tarX);
 		angDirection_ = Math::RadianToDegree(angle);
@@ -1134,8 +1135,9 @@ void StgMovePattern_Item::Move()
 	}
 
 	if (typeMove_ != MOVE_NONE) {
-		double sx = speed_ * cos(Math::DegreeToRadian(angDirection_));
-		double sy = speed_ * sin(Math::DegreeToRadian(angDirection_));
+		auto const direction = engine::simd::sincos(Math::DegreeToRadian(angDirection_));
+		double sx = speed_ * direction.cosine;
+		double sy = speed_ * direction.sine;
 		px = target_->GetPositionX() + sx;
 		py = target_->GetPositionY() + sy;
 		target_->SetPositionX(px);

@@ -15,9 +15,9 @@ __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 1;
 
 namespace {
 struct Session {
-	explicit Session(bool headless)
+	Session(bool headless,engine::simd::Plan plan)
 		: core(headless ? engine::audio::audio_output_mode::silent_virtual_clock
-		                : engine::audio::audio_output_mode::auto_xaudio2) {}
+		                : engine::audio::audio_output_mode::auto_xaudio2,plan) {}
 	engine::EngineContext core;
 	gstd::EngineServices services{core.log, core.jobs, core.audio, core.files};
 	engine::platform::Window window;
@@ -50,6 +50,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   bool sample_only{},hold_shot{};
   std::map<int,int> captures, stage_captures;
   std::wstring                       dump;
+  engine::simd::Plan plan;
   backend_settings::Options options;
   bool strict = false;
   if (auto env = std::getenv("DNH_BACKEND")) {
@@ -62,6 +63,12 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   for (int i = 1; i < argc; ++i) {
     std::string_view arg = argv[i];
     if (arg == "--headless") headless = true;
+    else if (arg.starts_with("--simd=")) {
+      if (!plan.select(arg.substr(7))) {
+        std::fprintf(stderr, "Unsupported SIMD tier: %s\n", argv[i]+7);
+        return SDL_APP_FAILURE;
+      }
+    }
     else if (arg == "--live-stage") live_stage = true;
     else if (arg == "--warp-render") warp = true;
     else if (arg == "--sample-only") sample_only = true;
@@ -123,7 +130,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   if ((sample_only || !captures.empty() || !stage_captures.empty()) && (!warp || dump.empty())) return SDL_APP_FAILURE;
   if (((hold_shot || stage_seed) && !live_stage) || (warp_scale != 1 && !warp) || (!stage_captures.empty() && !stage_limit)) return SDL_APP_FAILURE;
   if (!headless) (void)engine::jobs::apply_performance_qos();
-  auto* session         = new Session(headless);
+  auto* session         = new Session(headless,plan);
   *state                = session;
   auto*          config = DnhConfiguration::CreateInstance();
   for (auto const& [key, setting] : config->graphics) options.try_emplace(key, setting);

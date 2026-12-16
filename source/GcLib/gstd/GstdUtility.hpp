@@ -124,6 +124,7 @@ public:
 const double PAI = 3.14159265358979323846;
 class Math {
 public:
+	static constexpr double Square(double x) noexcept { return x * x; }
 	inline static double DegreeToRadian(double angle) { return angle * PAI / 180; }
 	inline static double RadianToDegree(double angle) { return angle * 180 / PAI; }
 

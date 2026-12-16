@@ -1,5 +1,5 @@
 # Use -PackageOnly on checkouts without HSoB playtest assets.
-param([string]$HSoBRoot = "$PSScriptRoot/../playtest/hsob", [switch]$PackageOnly, [switch]$HSoB1xOnly, [switch]$Integrated)
+param([string]$HSoBRoot = "$PSScriptRoot/../playtest/hsob", [switch]$PackageOnly, [switch]$HSoB1xOnly, [switch]$Integrated, [ValidateSet('auto','scalar','sse2','sse41','avx2','avx512')][string]$Simd = 'auto')
 $ErrorActionPreference = 'Stop'
 if ($PackageOnly -and $HSoB1xOnly) { throw 'Choose either -PackageOnly or -HSoB1xOnly.' }
 $build = Join-Path (Split-Path $PSScriptRoot) build
@@ -71,7 +71,7 @@ let item;
 '@
 
 function Test-WooBackend([string]$label, [string]$choice, [string]$expected) {
-    $arguments = "--headless --warp-render --frames 5 --dump-frame $label.bmp $choice"
+    $arguments = "--headless --simd=$Simd --warp-render --frames 5 --dump-frame $label.bmp $choice"
     $run = Start-Process -FilePath "$work/dnh_woo2.exe" -ArgumentList $arguments -WorkingDirectory $work -NoNewWindow -Wait -PassThru -RedirectStandardOutput "$work/$label.out" -RedirectStandardError "$work/$label.err"
     $stdout = Get-Content -LiteralPath "$work/$label.out" -Raw
     $stderr = Get-Content -LiteralPath "$work/$label.err" -Raw
@@ -245,7 +245,7 @@ function Test-HSoB([string]$backend) {
             # Menu memory changes the selected character and equipment. Start each copy without saves.
             $package = (New-Item -ItemType Directory -Path "$game/script/th_hsob" -Force).FullName
             Get-ChildItem -LiteralPath "$HSoBRoot/script/th_hsob" | Where-Object Name -ne 'data' | Copy-Item -Recurse -Destination $package
-            $arguments = "--headless --warp-render --backend=$backend $gpuArg --keys hsob-scenes.keys --live-stage --hold-shot --stage-seed 12345 --stage-frames 180 --frames 1800 --warp-scale $scale --dump-frame stage1.bmp $shots"
+            $arguments = "--headless --simd=$Simd --warp-render --backend=$backend $gpuArg --keys hsob-scenes.keys --live-stage --hold-shot --stage-seed 12345 --stage-frames 180 --frames 1800 --warp-scale $scale --dump-frame stage1.bmp $shots"
             if ($scale -eq 2) { $arguments += ' --sample-only' }
             $run = Start-Process -FilePath "$game/dnh_woo2.exe" -ArgumentList $arguments -WorkingDirectory $game -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$game/run.out" -RedirectStandardError "$game/run.err"
             $stdout = Get-Content -LiteralPath "$game/run.out" -Raw
