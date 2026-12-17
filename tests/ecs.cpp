@@ -15,7 +15,7 @@
 #include <random>
 #include <source_location>
 #include <span>
-#include <StgIntersection.hpp>
+#include <StgSystem.hpp>
 #include <string_view>
 #include <vector>
 
@@ -469,6 +469,42 @@ void directions() {
   }
 }
 
+void retained_contact() {
+  gstd::ref_count_ptr<ShotContact>::unsync retained;
+  {
+    StgStageScriptObjectManager world(nullptr);
+    world.SetMaxObject(1);
+    const int id = world.insert_shot(0, false, .5);
+    const auto ticket = world.Ticket(id);
+    world.Hit(id, true);
+    retained = *world.Extras().contacts.find(id);
+    ShotView old(world, id);
+    old.SetX(12.5);
+    old.SetY(31.);
+    old.SetDamage(7.);
+    old.SetSpellFactor(true);
+    old.SetEraseShot(true);
+    check(retained->IsValidGraze() && retained->GetPositionX() == 12.5);
+    world.DeleteObject(id);
+    world.CompactBodies();
+    check(world.insert_shot(0, false, .5) == id && !world.Same(id, ticket));
+    ShotView current(world, id);
+    current.SetX(-1.);
+    current.SetY(-2.);
+    current.SetDamage(9.);
+    current.SetSpellFactor(false);
+    current.SetEraseShot(false);
+    retained->Intersect({}, {});
+    check(!retained->IsValidGraze() && retained->GetDamage() == 7.);
+    check(retained->GetPositionX() == 12.5 && retained->GetPositionY() == 31.);
+    check(retained->IsSpellFactor() && retained->IsEraseShot());
+    check(current.GetDamage() == 9.);
+    world.Hit(id, true);
+    retained = *world.Extras().contacts.find(id);
+  }
+  check(!retained->IsValidGraze() && retained->GetDamage() == 9.);
+}
+
 void lifetime() {
   StgMoveObject escaped(nullptr);
   escaped.SetPositionX(15.);
@@ -794,6 +830,7 @@ int main(int argc, char** argv) {
   resident();
   directions();
   lifetime();
+  retained_contact();
   engine::jobs::JobSystem jobs;
   check(bool(jobs.start()));
   {

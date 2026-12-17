@@ -4,11 +4,12 @@ import dnh.engine.math;
 import dnh.engine.simd;
 
 /**********************************************************
-//StgMoveObject
+//MotionState
 **********************************************************/
-StgMoveObject::~StgMoveObject(){DetachMotion(true);}
+MotionState::~MotionState(){DetachMotion(true);}
+StgMoveObject::~StgMoveObject()=default;
 
-void StgMoveObject::_AttachReservedPattern(StgMovePattern pattern){
+void MotionState::_AttachReservedPattern(StgMovePattern pattern){
     if(!pattern_)AnglePattern();
     if(pattern.typeMove_==StgMovePattern::TYPE_ANGLE){
         if(pattern.speed_==double(StgMovePattern::NO_CHANGE))pattern.speed_=GetSpeed();

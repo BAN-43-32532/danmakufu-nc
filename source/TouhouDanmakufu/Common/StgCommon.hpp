@@ -14,12 +14,12 @@ class StgStageInformation;
 class StgMovePattern;
 
 /**********************************************************
-//StgMoveObject
+//MotionState
 **********************************************************/
 // A scene owns the table. Only objects which escape it need detached storage.
 template<class T>
 class StgComponent {
-  friend class StgMoveObject;
+  friend class MotionState;
   friend class StgStageScriptObjectManager;
 
  public:
@@ -45,16 +45,16 @@ class StgComponent {
   std::unique_ptr<T> local_;
 };
 struct MotionDomain;
-class StgMoveObject;
+class MotionState;
 class StgMovePattern {
-    friend class StgMoveObject;
+    friend class MotionState;
     friend class StgStageScriptObjectManager;
 public:
     enum { TYPE_OTHER, TYPE_ANGLE, TYPE_XY, TYPE_LINE, NO_CHANGE=-256*256*256 };
     enum { MOVE_NONE,MOVE_TOPOSITION_A,MOVE_DOWN,MOVE_TOPLAYER,MOVE_SCORE };
     enum class Column:unsigned char {x,y,speed,angle,accel,turn,limit,limit_y};
     StgMovePattern()=default;
-    StgMovePattern(StgMoveObject* target,int kind):typeMove_(kind),target_(target){
+    StgMovePattern(MotionState* target,int kind):typeMove_(kind),target_(target){
         if(kind==TYPE_XY)maxSpeed_=maxSpeedY_=INT_MAX;
         if(kind==TYPE_OTHER){speed_=3;angDirection_=270;}
     }
@@ -86,7 +86,7 @@ private:
     enum { TYPE_SPEED,TYPE_FRAME,TYPE_WEIGHT,TYPE_NONE };
     int typeMove_{},frameWork_{},idShotData_{NO_CHANGE},idRalativeID_{DxScript::ID_INVALID};
     int typeLine_{TYPE_NONE},frameStop_{},itemMode_{MOVE_DOWN},frame_{};
-    StgMoveObject* target_{};
+    MotionState* target_{};
     bool resident_{};
     // XY reuses the speed/angle and acceleration/turn pair as X/Y.
     double speed_{},angDirection_{},acceleration_{},angularVelocity_{},maxSpeed_{},maxSpeedY_{};
@@ -99,14 +99,16 @@ private:
     void _Activate();
 };
 
-class StgMoveObject {
+class MotionState {
     friend class StgStageScriptObjectManager;
     friend class StgMovePattern;
 public:
-    explicit StgMoveObject(StgStageController* stageController):stageController_(stageController){}
-    StgMoveObject(const StgMoveObject&)=delete;
-    StgMoveObject& operator=(const StgMoveObject&)=delete;
-    virtual ~StgMoveObject();
+    explicit MotionState(StgStageController* stageController):stageController_(stageController){}
+    MotionState(const MotionState&)=delete;
+    MotionState& operator=(const MotionState&)=delete;
+    ~MotionState();
+    MotionState(MotionState&& other) noexcept;
+    MotionState& operator=(MotionState&& other) noexcept;
     using Column=StgMovePattern::Column;
     double GetPositionX(){return Bound()?FieldRef(Column::x,posX_):posX_;}
     double GetPositionY(){return Bound()?FieldRef(Column::y,posY_):posY_;}
@@ -131,7 +133,7 @@ public:
     struct Address{unsigned id=~0u,generation{};};
     static_assert(sizeof(Address)==8);
     void AddPattern(int frameDelay,StgMovePattern pattern);
-    virtual void _Move();
+    void _Move();
 protected:
     Address slot_;
     double posX_{},posY_{};
@@ -147,10 +149,18 @@ private:
     StgStageController* stageController_;
 };
 
+// Only the still-polymorphic player, enemy and laser paths need virtual movement.
+class StgMoveObject : public MotionState {
+public:
+    using MotionState::MotionState;
+    virtual ~StgMoveObject();
+    virtual void _Move(){MotionState::_Move();}
+};
+static_assert(!std::is_polymorphic_v<MotionState>);
 struct MotionDomain {
     engine::world::MovePatternStore<StgMovePattern> plans;
     engine::ecs::Motion motion;
-    std::vector<StgMoveObject*> movers;
+    std::vector<MotionState*> movers;
     ~MotionDomain(){for(auto* mover:movers)if(mover)mover->DetachMotion();}
 };
 

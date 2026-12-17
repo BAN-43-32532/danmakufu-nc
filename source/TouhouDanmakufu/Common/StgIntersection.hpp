@@ -5,6 +5,7 @@
 
 class StgIntersectionSpace;
 class StgIntersectionCheckList;
+class StgStageScriptObjectManager;
 class StgIntersectionTarget;
 class StgIntersectionObject;
 class StgIntersectionTargetPoint;
@@ -208,8 +209,11 @@ public:
 	int GetTargetType() { return typeTarget_; }
 	void SetTargetType(int type) { typeTarget_ = type; }
 	int GetShape() { return shape_; }
-	ref_count_weak_ptr<StgIntersectionObject>::unsync GetObject() { return obj_; }
-	void SetObject(ref_count_weak_ptr<StgIntersectionObject>::unsync obj) { obj_ = obj; }
+	ref_count_weak_ptr<StgIntersectionObject>::unsync GetObject();
+    StgStageScriptObjectManager* world{};
+    int normal{-1};
+    engine::world::Handle generation{};
+	void SetObject(ref_count_weak_ptr<StgIntersectionObject>::unsync obj) { world=nullptr;obj_ = obj; }
 
 	int GetMortonNumber() { return mortonNo_; }
 	void SetMortonNumber(int no) { mortonNo_ = no; }

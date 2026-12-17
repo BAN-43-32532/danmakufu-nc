@@ -5,6 +5,34 @@ export namespace engine::world {
 // Script ids are scoped to one manager. The generation is internal.
 using Id = std::uint32_t;
 
+// The clock advances only on ticks eligible to spawn children. Insertion
+// after equal deadlines preserves the order of sibling registrations.
+class ShotReservations {
+ public:
+  struct Child {
+    unsigned frame;
+    Id       id;
+    double   radius, angle;
+  };
+
+  std::vector<Child> entries;
+
+  void add(Child child) {
+    child.frame += clock_;
+    auto at      = std::ranges::upper_bound(entries, child.frame, {}, &Child::frame);
+    entries.insert(at, child);
+  }
+
+  void step(auto&& emit) {
+    auto due = std::ranges::equal_range(entries, clock_++, {}, &Child::frame);
+    for (auto const& child: due) emit(child);
+    entries.erase(due.begin(), due.end());
+  }
+
+ private:
+  unsigned clock_{};
+};
+
 struct Handle {
   Id generation{};
 };
@@ -48,7 +76,7 @@ class Ring {
   }
 };
 
-enum class Kind : std::uint8_t { vacant, legacy, sprite, item };
+enum class Kind : std::uint8_t { vacant, legacy, sprite, item, shot };
 
 struct Slot {
   Id                  tag{};
@@ -541,31 +569,59 @@ class MovePatternStore {
 };
 
 template<class Vec, class Shader>
-class ItemColumns {
-  CompactingSoA rows_;
-
-  void columns(auto&& apply) {
-    apply(type, score, flags, color, age, image, fade, owner, priority, blend, angle, scale, z, shader, motion_handle);
-  }
-
- public:
+struct DrawColumns {
   struct State {
     bool visible{true}, active{}, user{}, attract{}, permit{true}, show_score{true};
     bool z_write{}, z_test{}, fog{};
     int  cull{};
   };
 
-  std::vector<int>          type, age, image, fade, blend;
-  std::vector<std::int64_t> score, owner;
+  std::vector<int>          age, image, fade, blend;
+  std::vector<std::int64_t> owner;
   std::vector<State>        flags;
-  std::vector<Id>           color, motion_handle;
+  std::vector<Id>           color;
   std::vector<double>       priority;
   std::vector<Vec>          angle, scale;
   std::vector<float>        z;
   std::vector<Shader>       shader;
+};
+
+template<class Vec, class Shader, bool projectile>
+class BodyColumns: public DrawColumns<Vec, Shader> {
+  CompactingSoA rows_;
+
+  void columns(auto&& apply) {
+    apply(
+      this->age,
+      this->image,
+      this->fade,
+      this->blend,
+      this->owner,
+      this->flags,
+      this->color,
+      this->priority,
+      this->angle,
+      this->scale,
+      this->z,
+      this->shader
+    );
+    if constexpr (projectile) apply(delay, graze, interval, expiry, side, source_blend, damage, life, spin, rules);
+    else apply(type, score);
+  }
+
+ public:
+  struct Rule {
+    bool clip{true}, erase{}, spell{}, custom{}, collision{true}, convert{true}, hit{};
+  };
+
+  std::vector<int>          type;
+  std::vector<std::int64_t> score;
+  std::vector<int>          delay, graze, interval, expiry, side, source_blend;
+  std::vector<double>       damage, life, spin;
+  std::vector<Rule>         rules;
 
   struct Initial {
-    Id           id, motion;
+    Id           id;
     std::int64_t script;
     int          kind, mode;
     double       layer;
@@ -575,31 +631,61 @@ class ItemColumns {
   auto append(Initial init) -> Id {
     auto i = rows_.append(init.id);
     columns([](auto&... col) { (col.emplace_back(), ...); });
-    motion_handle[i] = init.motion;
-    type[i]          = init.kind;
-    owner[i]         = init.script;
-    image[i]         = -1;
-    flags[i].user    = init.user;
-    priority[i]      = init.layer;
-    color[i]         = ~Id{};
-    blend[i]         = init.mode;
-    angle[i]         = Vec{0, 0, 0};
-    scale[i]         = Vec{1, 1, 1};
+    this->owner[i]      = init.script;
+    this->flags[i].user = init.user;
+    this->priority[i]   = init.layer;
+    this->color[i]      = ~Id{};
+    this->blend[i]      = init.mode;
+    this->angle[i]      = Vec{0, 0, 0};
+    this->scale[i]      = Vec{1, 1, 1};
+    if constexpr (projectile) {
+      side[i]         = init.kind;
+      source_blend[i] = init.mode;
+      this->fade[i]   = -1;
+      damage[i]       = 1.;
+      life[i]         = 5.;  // Woo LIFE_SPELL_UNREGIST
+      interval[i] = expiry[i] = std::numeric_limits<int>::max();
+    } else {
+      type[i]        = init.kind;
+      this->image[i] = -1;
+    }
     return i;
+  }
+
+  auto terminal(Id i) const -> bool
+  requires projectile {
+    return life[i] <= 0 || this->fade[i] == 1 || (delay[i] <= 1 && expiry[i] <= 0);
+  }
+
+  void advance(Id i)
+  requires projectile {
+    if (graze[i] > 0 && graze[i] != std::numeric_limits<int>::max()) --graze[i];
+    if (delay[i] > 0) --delay[i];
+    else delay[i] = 0;
+    ++this->age[i];
+    this->angle[i].z = static_cast<float>(this->angle[i].z + spin[i]);
+    if (this->fade[i] >= 0) --this->fade[i];
   }
 
   void erase(Id i) {
     rows_.erase(i);
-    shader[i] = Shader{};
+    this->shader[i] = Shader{};
   }
 
-  void compact(SlotTable& table) {
+  void compact(SlotTable& table, auto& motion) {
     if (rows_.compact([&](Id src, Id dst) {
       columns([&](auto&... col) { ((col[dst] = std::move(col[src])), ...); });
-    }, [&](Id id, Id dst) { table.relocate(id, dst); }))
+      motion[dst] = std::move(motion[src]);
+    }, [&](Id id, Id dst) { table.relocate(id, dst); })) {
       columns([&](auto&... col) { (col.resize(rows_.count()), ...); });
+      motion.erase(motion.begin() + static_cast<std::ptrdiff_t>(rows_.count()), motion.end());
+    }
   }
 };
+template<class Vec, class Shader>
+using ItemColumns = BodyColumns<Vec, Shader, false>;
+template<class Vec, class Shader>
+using ShotColumns = BodyColumns<Vec, Shader, true>;
 
 struct Key {
   std::string name;

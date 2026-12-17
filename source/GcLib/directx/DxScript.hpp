@@ -627,18 +627,28 @@ public:
     bool Exists(unsigned id) const {return world_.kind(id)!=engine::world::Kind::vacant;}
     Columns sprites_;
     engine::world::ItemColumns<woo::Vec3,gstd::ref_count_ptr<Shader>> items_;
-    int item_code{};
+    engine::world::ShotColumns<woo::Vec3,gstd::ref_count_ptr<Shader>> shots_;
+    int item_code{},shot_code{};
+    bool Shot(unsigned id) const {return world_.kind(id)==engine::world::Kind::shot;}
+    bool Body(unsigned id) const {return Item(id)||Shot(id);}
+    auto& DrawData(unsigned id){
+        using Data=engine::world::DrawColumns<woo::Vec3,gstd::ref_count_ptr<Shader>>;
+        return Shot(id)?static_cast<Data&>(shots_):static_cast<Data&>(items_);
+    }
+    virtual void CompactBodies(){}
+    virtual void ReleaseShot(unsigned id){std::terminate();}
+    virtual void TickShot(int id){std::terminate();}
     bool Item(unsigned id) const {return world_.kind(id)==engine::world::Kind::item;}
     unsigned Index(unsigned id) const {return world_.row(id);}
     unsigned& Props(unsigned id){return props_[id];}
-    virtual double ItemAxis(unsigned row,bool y,std::optional<double> set={}){std::terminate();}
+    virtual double BodyAxis(int id,bool y,std::optional<double> set={}){std::terminate();}
     virtual void ReleaseItem(unsigned row){std::terminate();}
     virtual void TickItem(int id){std::terminate();}
-    void ItemColor(unsigned row,int r,int g,int b){
-        D3DCOLOR v=items_.color[row];
-        items_.color[row]=ColorAccess::SetColorB(ColorAccess::SetColorG(ColorAccess::SetColorR(v,r),g),b);
+    void BodyColor(unsigned id,int r,int g,int b){auto row=Index(id);
+        D3DCOLOR v=DrawData(id).color[row];
+        DrawData(id).color[row]=ColorAccess::SetColorB(ColorAccess::SetColorG(ColorAccess::SetColorR(v,r),g),b);
     }
-    void ItemAlpha(unsigned row,int a){D3DCOLOR v=items_.color[row];items_.color[row]=ColorAccess::SetColorA(v,a);}
+    void BodyAlpha(unsigned id,int a){auto row=Index(id);D3DCOLOR v=DrawData(id).color[row];DrawData(id).color[row]=ColorAccess::SetColorA(v,a);}
     auto* RenderAt(int id){auto* obj=GetObjectPointer(id);return obj?obj->RenderPart():nullptr;}
     engine::world::ObjPropStore<gstd::value> properties_;
     std::vector<unsigned> props_;
@@ -648,19 +658,21 @@ public:
     void DrawSprite(DirectGraphics* graphics,int id);
     bool Position(int id,woo::Vec3& pos){
         if(Sprite(id)){pos=sprites_.position[world_.row(id)];return true;}
-        if(Item(id)){auto i=Index(id); pos=woo::Vec3(ItemAxis(i,false),ItemAxis(i,true),items_.z[i]);return true;}
+        if(Body(id)){auto i=Index(id); pos=woo::Vec3(BodyAxis(id,false),BodyAxis(id,true),DrawData(id).z[i]);return true;}
         auto* obj=GetObjectPointer(id);
         if(!obj||!obj->RenderPart())return false;
         pos=obj->RenderPart()->GetPosition();return true;
     }
-    bool Renderable(int id){return Sprite(id)||Item(id)||RenderAt(id);}
+    bool Renderable(int id){return Sprite(id)||Body(id)||RenderAt(id);}
     auto ShaderAt(int id){
+        if(Body(id))return DrawData(id).shader[Index(id)];
         if(Sprite(id))return sprites_.shader[world_.row(id)];
         auto* obj=GetObjectPointer(id);
         return obj&&obj->RenderPart()?obj->RenderPart()->GetShader():gstd::ref_count_ptr<Shader>{};
     }
     void SetObjectShader(int id,gstd::ref_count_ptr<Shader> shader){
-        if(Sprite(id))sprites_.shader[world_.row(id)]=shader;
+        if(Body(id))DrawData(id).shader[Index(id)]=shader;
+        else if(Sprite(id))sprites_.shader[world_.row(id)]=shader;
         else if(auto* obj=GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->SetShader(shader);
     }
     void Primitive(int id,auto&& apply){
@@ -904,15 +916,6 @@ public:
 	static gstd::value Func_ObjRender_SetColorHSV(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjRender_SetAlpha(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjRender_SetBlendType(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjRender_GetX(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjRender_GetY(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjRender_GetZ(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjRender_GetAngleX(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjRender_GetAngleY(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjRender_GetAngleZ(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjRender_GetScaleX(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjRender_GetScaleY(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjRender_GetScaleZ(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjRender_SetZWrite(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjRender_SetZTest(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjRender_SetFogEnable(gstd::script_machine* machine, int argc, gstd::value const* argv);

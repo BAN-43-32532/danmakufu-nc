@@ -4,6 +4,8 @@
 #include "StgCommon.hpp"
 #include "StgControlScript.hpp"
 
+class StgIntersectionObject;
+struct ShotExtras;
 class StgStageScriptObjectManager;
 class StgStageScript;
 
@@ -50,10 +52,20 @@ public:
  using DxScriptObjectManager::AddObject;
  int AddObject(Entry obj,bool active=true) override;
  void WorkActive() override;
- StgMoveObject* Movement(int id);
+ MotionState* Movement(int id);
  int AddItem(int type, _int64 owner);
+ int AddNormal(_int64 owner,bool active=true);
+ int insert_shot(_int64 owner,bool active,double priority);
+ auto Stage() const{return stageController_;}
+ void ReleaseShot(unsigned id) override;
+ void TickShot(int id) override;
+ ShotExtras& Extras();
+ auto Hit(int id,bool create)->gstd::ref_count_weak_ptr<StgIntersectionObject>::unsync;
+ auto Ticket(unsigned id)const{return world_.current(id);}
+ bool Same(unsigned id,engine::world::Handle ticket)const{return Shot(id)&&world_.valid(id,ticket);}
  void ReleaseItem(unsigned row) override;
- double ItemAxis(unsigned row,bool y,std::optional<double> set={}) override;
+ void CompactBodies() override;
+ double BodyAxis(int id,bool y,std::optional<double> set={}) override;
  void TickItem(int id) override;
  auto RetainItem(int id){return world_.retain(id);}
  void DropItem(int id,engine::world::Handle h){world_.drop(id,h);}
@@ -291,17 +303,6 @@ public:
 	static gstd::value Func_ObjMove_SetDestAtSpeed(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjMove_SetDestAtFrame(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjMove_SetDestAtWeight(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjMove_AddPatternA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjMove_AddPatternA2(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjMove_AddPatternA3(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjMove_AddPatternA4(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjMove_AddPatternB1(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjMove_AddPatternB2(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjMove_AddPatternB3(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjMove_GetX(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjMove_GetY(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjMove_GetSpeed(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjMove_GetAngle(gstd::script_machine* machine, int argc, gstd::value const* argv);
 
 	//STG共通関数：敵オブジェクト操作
 	static gstd::value Func_ObjEnemy_Create(gstd::script_machine* machine, int argc, gstd::value const* argv);
@@ -326,30 +327,13 @@ public:
 	//STG共通関数：弾オブジェクト操作
 	static gstd::value Func_ObjShot_Create(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjShot_Regist(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_SetAutoDelete(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_SetDeleteFrame(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_FadeDelete(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_SetDelay(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjShot_SetSpellResist(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_SetGraphic(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_SetSourceBlendType(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_SetDamage(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_SetPenetration(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_SetEraseShot(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_SetSpellFactor(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_ToItem(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjShot_AddShotA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjShot_AddShotA2(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjShot_SetIntersectionCircleA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjShot_SetIntersectionCircleA2(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjShot_SetIntersectionLine(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_SetIntersectionEnable(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_SetItemChange(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_GetDelay(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_GetDamage(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_GetPenetration(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjShot_IsSpellResist(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_ObjShot_GetImageID(gstd::script_machine* machine, int argc, gstd::value const* argv);
 
 	static gstd::value Func_ObjLaser_SetLength(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_ObjLaser_SetRenderWidth(gstd::script_machine* machine, int argc, gstd::value const* argv);

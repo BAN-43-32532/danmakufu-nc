@@ -65,9 +65,9 @@ void deliver(Target targetA, Target targetB) {
   if (objA != NULL) {
     if(woo::Order::current) woo::Order::mark(woo::Order::hit,objA->GetDxScriptObjectID(),objB!=NULL?objB->GetDxScriptObjectID():-1);
     objA->Intersect(targetA, targetB);
-    objA->SetIntersected();
+    if(objA!=NULL)objA->SetIntersected();
 
-    if (objB != NULL) {
+    if (objA!=NULL && objB != NULL) {
       int idObject = objB->GetDxScriptObjectID();
       objA->AddIntersectedId(idObject);
     }
@@ -76,8 +76,8 @@ void deliver(Target targetA, Target targetB) {
   if (objB != NULL) {
     if(woo::Order::current) woo::Order::mark(woo::Order::hit,objB->GetDxScriptObjectID(),objA!=NULL?objA->GetDxScriptObjectID():-1);
     objB->Intersect(targetB, targetA);
-    objB->SetIntersected();
-    if (objA != NULL) {
+    if(objB!=NULL)objB->SetIntersected();
+    if (objB!=NULL && objA != NULL) {
       int idObject = objA->GetDxScriptObjectID();
       objB->AddIntersectedId(idObject);
     }
@@ -233,9 +233,11 @@ void StgIntersectionManager::AddTarget(ref_count_ptr<StgIntersectionTarget>::uns
 		//弾消し能力付加なら
 		bool bEraseShot = false;
 		if (type == StgIntersectionTarget::TYPE_PLAYER_SHOT) {
-			StgShotObject* shot = (StgShotObject*)target->GetObject().GetPointer();
-			if (shot != NULL)
-				bEraseShot = shot->IsEraseShot();
+			if(target->world){
+                if(target->world->Same(target->normal,target->generation))
+                    bEraseShot=target->world->shots_.rules[target->world->Index(target->normal)].erase;
+            }else if(auto* shot = static_cast<StgShotObject*>(target->GetObject().GetPointer()))
+			bEraseShot = shot->IsEraseShot();
 		} else if (type == StgIntersectionTarget::TYPE_PLAYER_SPELL) {
 			StgPlayerSpellObject* spell = (StgPlayerSpellObject*)target->GetObject().GetPointer();
 			if (spell != NULL)
@@ -669,6 +671,11 @@ int StgIntersectionObject::GetDxScriptObjectID()
 /**********************************************************
 //StgIntersectionTarget
 **********************************************************/
+ref_count_weak_ptr<StgIntersectionObject>::unsync StgIntersectionTarget::GetObject(){
+    if(!world)return obj_;
+    if(!world->Same(normal,generation))return {};
+    return world->Hit(normal,true);
+}
 void StgIntersectionTarget::ClearObjectIntersectedIdList()
 {
 	if (obj_ != NULL) {

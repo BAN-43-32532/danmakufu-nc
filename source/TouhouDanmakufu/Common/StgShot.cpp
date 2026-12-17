@@ -15,29 +15,35 @@ StgShotManager::StgShotManager(StgStageController* stageController)
 	listPlayerShotData_ = new StgShotDataList();
 	listEnemyShotData_ = new StgShotDataList();
 }
-StgShotManager::~StgShotManager()
-{
-	std::list<ref_count_ptr<StgShotObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end(); itr++) {
-		ref_count_ptr<StgShotObject>::unsync obj = (*itr);
-		if (obj != NULL) {
-			obj->ClearShotObject();
-		}
-	}
+StgShotManager::~StgShotManager(){
+    for(auto& entry:listObj_)if(entry.laser!=NULL)entry.laser->ClearShotObject();
 }
-void StgShotManager::Work()
-{
-	std::list<ref_count_ptr<StgShotObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end();) {
-		ref_count_ptr<StgShotObject>::unsync obj = (*itr);
-		if (obj->IsDeleted()) {
-			obj->ClearShotObject();
-			itr = listObj_.erase(itr);
-		} else if (!obj->IsActive()) {
-			itr = listObj_.erase(itr);
-		} else
-			itr++;
-	}
+void StgShotManager::AddShot(ref_count_ptr<LaserBase>::unsync obj){
+    listObj_.push_back({obj->GetObjectID(),{},obj});
+}
+void StgShotManager::AddShot(ShotView obj){
+    if(obj.laser){
+        AddShot(ref_count_ptr<LaserBase>::unsync::DownCast(obj.objects->GetObject(obj.idObject_)));
+        return;
+    }
+    listObj_.push_back({obj.idObject_,obj.objects->RetainItem(obj.idObject_),{}});
+}
+void StgShotManager::Work(){
+    auto& world=*stageController_->GetMainObjectManager();
+    std::size_t dst=0;
+    for(std::size_t i=0;i<listObj_.size();++i){
+        auto& e=listObj_[i];
+        if(e.laser!=NULL){
+            if(e.laser->IsDeleted()){e.laser->ClearShotObject(); e.laser=nullptr;continue;}
+            if(!e.laser->IsActive()){e.laser=nullptr;continue;}
+        }else if(!world.Same(e.id,e.ticket)||!world.shots_.flags[world.Index(e.id)].active){
+            world.DropItem(e.id,e.ticket);
+            continue;
+        }
+        if(dst!=i)listObj_[dst]=e;
+        ++dst;
+    }
+    listObj_.resize(dst);
 }
 void StgShotManager::Render(int targetPriority)
 {
@@ -58,9 +64,11 @@ void StgShotManager::Render(int targetPriority)
 	DxCamera2D* camera = graphics->GetCamera2D().GetPointer();
 	engine::math::Mat4 matCamera = woo::matrix(camera->GetMatrix());
 
-	std::list<ref_count_ptr<StgShotObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end(); itr++) {
-		ref_count_ptr<StgShotObject>::unsync obj = (*itr);
+	auto& world=*stageController_->GetMainObjectManager();
+    for(std::size_t i=0;i<listObj_.size();++i){
+        auto& entry=listObj_[i];
+        if(entry.laser!=NULL?entry.laser->IsDeleted():!world.Same(entry.id,entry.ticket))continue;
+        ShotView obj(world,entry.id);
 		if (obj->IsDeleted())
 			continue;
 		if (!obj->IsActive())
@@ -105,11 +113,14 @@ void StgShotManager::Render(int targetPriority)
 }
 void StgShotManager::RegistIntersectionTarget()
 {
-	std::list<ref_count_ptr<StgShotObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end(); itr++) {
-		ref_count_ptr<StgShotObject>::unsync obj = (*itr);
+	auto& world=*stageController_->GetMainObjectManager();
+    for(std::size_t i=0;i<listObj_.size();++i){
+        auto& entry=listObj_[i];
+        if(entry.laser!=NULL?entry.laser->IsDeleted():!world.Same(entry.id,entry.ticket))continue;
+        ShotView obj(world,entry.id);
 		if (!obj->IsDeleted() && obj->IsActive()) {
-			obj->ClearIntersectedIdList();
+			if(obj.laser)obj.laser->ClearIntersectedIdList();
+            else if(auto hit=world.Hit(entry.id,false);hit!=NULL)hit->ClearIntersectedIdList();
 			obj->RegistIntersectionTarget();
 		}
 	}
@@ -140,16 +151,18 @@ void StgShotManager::DeleteInCircle(int typeDelete, int typeTo, int typeOnwer, i
 {
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 
-	std::list<ref_count_ptr<StgShotObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end(); itr++) {
-		ref_count_ptr<StgShotObject>::unsync obj = (*itr);
+	auto& world=*stageController_->GetMainObjectManager();
+    for(std::size_t i=0;i<listObj_.size();++i){
+        auto& entry=listObj_[i];
+        if(entry.laser!=NULL?entry.laser->IsDeleted():!world.Same(entry.id,entry.ticket))continue;
+        ShotView obj(world,entry.id);
 		if (obj->IsDeleted())
 			continue;
 
-		if (typeOnwer != StgShotObject::OWNER_NULL && obj->GetOwnerType() != typeOnwer)
+		if (typeOnwer != LaserBase::OWNER_NULL && obj->GetOwnerType() != typeOnwer)
 			continue;
 
-		if (typeDelete == DEL_TYPE_SHOT && obj->GetLife() == static_cast<double>(StgShotObject::LIFE_SPELL_REGIST))
+		if (typeDelete == DEL_TYPE_SHOT && obj->GetLife() == static_cast<double>(LaserBase::LIFE_SPELL_REGIST))
 			continue;
 
 		double sx = obj->GetPositionX();
@@ -172,13 +185,15 @@ std::vector<int> StgShotManager::GetShotIdInCircle(int typeOnwer, int cx, int cy
 	std::vector<int> res;
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 
-	std::list<ref_count_ptr<StgShotObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end(); itr++) {
-		ref_count_ptr<StgShotObject>::unsync obj = (*itr);
+	auto& world=*stageController_->GetMainObjectManager();
+    for(std::size_t i=0;i<listObj_.size();++i){
+        auto& entry=listObj_[i];
+        if(entry.laser!=NULL?entry.laser->IsDeleted():!world.Same(entry.id,entry.ticket))continue;
+        ShotView obj(world,entry.id);
 		if (obj->IsDeleted())
 			continue;
 
-		if (typeOnwer != StgShotObject::OWNER_NULL && obj->GetOwnerType() != typeOnwer)
+		if (typeOnwer != LaserBase::OWNER_NULL && obj->GetOwnerType() != typeOnwer)
 			continue;
 
 		double sx = obj->GetPositionX();
@@ -195,13 +210,15 @@ std::vector<int> StgShotManager::GetShotIdInCircle(int typeOnwer, int cx, int cy
 int StgShotManager::GetShotCount(int typeOnwer)
 {
 	int res = 0;
-	std::list<ref_count_ptr<StgShotObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end(); itr++) {
-		ref_count_ptr<StgShotObject>::unsync obj = (*itr);
+	auto& world=*stageController_->GetMainObjectManager();
+    for(std::size_t i=0;i<listObj_.size();++i){
+        auto& entry=listObj_[i];
+        if(entry.laser!=NULL?entry.laser->IsDeleted():!world.Same(entry.id,entry.ticket))continue;
+        ShotView obj(world,entry.id);
 		if (obj->IsDeleted())
 			continue;
 
-		if (typeOnwer != StgShotObject::OWNER_NULL && obj->GetOwnerType() != typeOnwer)
+		if (typeOnwer != LaserBase::OWNER_NULL && obj->GetOwnerType() != typeOnwer)
 			continue;
 
 		res++;
@@ -214,9 +231,11 @@ std::vector<bool> StgShotManager::GetValidRenderPriorityList()
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 	res.resize(objectManager->GetRenderBucketCapacity());
 
-	std::list<ref_count_ptr<StgShotObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end(); itr++) {
-		ref_count_ptr<StgShotObject>::unsync obj = (*itr);
+	auto& world=*stageController_->GetMainObjectManager();
+    for(std::size_t i=0;i<listObj_.size();++i){
+        auto& entry=listObj_[i];
+        if(entry.laser!=NULL?entry.laser->IsDeleted():!world.Same(entry.id,entry.ticket))continue;
+        ShotView obj(world,entry.id);
 		if (obj->IsDeleted())
 			continue;
 
@@ -673,9 +692,9 @@ void StgShotRenderer::AddSquareVertex(VERTEX_TLX* listVertex)
 }
 
 /**********************************************************
-//StgShotObject
+//LaserBase
 **********************************************************/
-StgShotObject::StgShotObject(StgStageController* stageController)
+LaserBase::LaserBase(StgStageController* stageController)
 	: StgMoveObject(stageController)
 {
 	move_part_=this;
@@ -709,14 +728,14 @@ StgShotObject::StgShotObject(StgStageController* stageController)
 	double priShotD = (double)priShotI / (stageController_->GetMainObjectManager()->GetRenderBucketCapacity() - 1);
 	SetRenderPriority(priShotD);
 }
-StgShotObject::~StgShotObject()
+LaserBase::~LaserBase()
 {
 	if (auto* pending=reservations_.Find())pending->Clear(stageController_);
 }
-void StgShotObject::Work()
+void LaserBase::Work()
 {
 }
-void StgShotObject::_Move()
+void LaserBase::_Move()
 {
 	if (delay_ == 0)
 		StgMoveObject::_Move();
@@ -731,7 +750,7 @@ void StgShotObject::_Move()
 		}
 	}
 }
-void StgShotObject::_DeleteInLife()
+void LaserBase::_DeleteInLife()
 {
 	if (IsDeleted())
 		return;
@@ -741,7 +760,7 @@ void StgShotObject::_DeleteInLife()
 		objectManager->DeleteObject(idObject_);
 	}
 }
-void StgShotObject::_DeleteInAutoClip()
+void LaserBase::_DeleteInAutoClip()
 {
 	if (IsDeleted())
 		return;
@@ -754,7 +773,7 @@ void StgShotObject::_DeleteInAutoClip()
 		objectManager->DeleteObject(idObject_);
 	}
 }
-void StgShotObject::_DeleteInFadeDelete()
+void LaserBase::_DeleteInFadeDelete()
 {
 	if (IsDeleted())
 		return;
@@ -764,7 +783,7 @@ void StgShotObject::_DeleteInFadeDelete()
 		objectManager->DeleteObject(idObject_);
 	}
 }
-void StgShotObject::_DeleteInAutoDeleteFrame()
+void LaserBase::_DeleteInAutoDeleteFrame()
 {
 	if (IsDeleted())
 		return;
@@ -779,7 +798,7 @@ void StgShotObject::_DeleteInAutoDeleteFrame()
 	}
 	frameAutoDelete_ = max(0, frameAutoDelete_ - 1);
 }
-void StgShotObject::_SendDeleteEvent(int bit)
+void LaserBase::_SendDeleteEvent(int bit)
 {
 	if (typeOwner_ != OWNER_ENEMY)
 		return;
@@ -815,7 +834,7 @@ void StgShotObject::_SendDeleteEvent(int bit)
 	gstd::value const listScriptValue[]{scriptShot->CreateRealValue(idObject_),scriptShot->CreateRealArrayValue(listPos)};
 	scriptShot->RequestEvent(typeEvent, listScriptValue);
 }
-void StgShotObject::_AddReservedShotWork()
+void LaserBase::_AddReservedShotWork()
 {
 	if (IsDeleted())
 		return;
@@ -829,16 +848,16 @@ void StgShotObject::_AddReservedShotWork()
 	std::list<ReserveShotListData>* list = listData->GetDataList();
 	std::list<ReserveShotListData>::iterator itr = list->begin();
 	for (; itr != list->end(); itr++) {
-		StgShotObject::ReserveShotListData& data = (*itr);
+		LaserBase::ReserveShotListData& data = (*itr);
 		int idShot = data.GetShotID();
-		ref_count_ptr<StgShotObject>::unsync obj = ref_count_ptr<StgShotObject>::unsync::DownCast(objectManager->GetObject(idShot));
-		if (obj == NULL || obj->IsDeleted())
+		ShotView obj(*objectManager,idShot);
+		if (!obj.valid() || obj->IsDeleted())
 			continue;
 		_AddReservedShot(obj, &data);
 	}
 }
 
-void StgShotObject::_AddReservedShot(ref_count_ptr<StgShotObject>::unsync obj, StgShotObject::ReserveShotListData* data)
+void LaserBase::_AddReservedShot(ShotView obj, LaserBase::ReserveShotListData* data)
 {
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 
@@ -865,10 +884,10 @@ void StgShotObject::_AddReservedShot(ref_count_ptr<StgShotObject>::unsync obj, S
 	objectManager->ActivateObject(obj->GetObjectID(), true);
 }
 
-void StgShotObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
+void LaserBase::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
 {
 }
-StgShotData* StgShotObject::_GetShotData()
+StgShotData* LaserBase::_GetShotData()
 {
 	StgShotData* res = NULL;
 	StgShotManager* shotManager = stageController_->GetShotManager();
@@ -880,11 +899,11 @@ StgShotData* StgShotObject::_GetShotData()
 
 	return res;
 }
-ref_count_ptr<StgShotObject>::unsync StgShotObject::GetOwnObject()
+ref_count_ptr<LaserBase>::unsync LaserBase::GetOwnObject()
 {
-	return ref_count_ptr<StgShotObject>::unsync::DownCast(stageController_->GetMainRenderObject(idObject_));
+	return ref_count_ptr<LaserBase>::unsync::DownCast(stageController_->GetMainRenderObject(idObject_));
 }
-void StgShotObject::_SetVertexPosition(VERTEX_TLX& vertex, float x, float y, float z, float w)
+void LaserBase::_SetVertexPosition(VERTEX_TLX& vertex, float x, float y, float z, float w)
 {
 	float bias = -0.5f;
 	vertex.position.x = x + bias;
@@ -892,7 +911,7 @@ void StgShotObject::_SetVertexPosition(VERTEX_TLX& vertex, float x, float y, flo
 	vertex.position.z = z;
 	vertex.position.w = w;
 }
-void StgShotObject::_SetVertexUV(VERTEX_TLX& vertex, float u, float v)
+void LaserBase::_SetVertexUV(VERTEX_TLX& vertex, float u, float v)
 {
 	StgShotData* shotData = _GetShotData();
 	if (shotData == NULL)
@@ -904,29 +923,29 @@ void StgShotObject::_SetVertexUV(VERTEX_TLX& vertex, float u, float v)
 	vertex.texcoord.x = u / width;
 	vertex.texcoord.y = v / height;
 }
-void StgShotObject::_SetVertexColorARGB(VERTEX_TLX& vertex, D3DCOLOR color)
+void LaserBase::_SetVertexColorARGB(VERTEX_TLX& vertex, D3DCOLOR color)
 {
 	vertex.diffuse_color = color;
 }
-void StgShotObject::SetAlpha(int alpha)
+void LaserBase::SetAlpha(int alpha)
 {
 	color_ = ColorAccess::SetColorA(color_, alpha);
 }
-void StgShotObject::SetColor(int r, int g, int b)
+void LaserBase::SetColor(int r, int g, int b)
 {
 	color_ = ColorAccess::SetColorR(color_, r);
 	color_ = ColorAccess::SetColorG(color_, g);
 	color_ = ColorAccess::SetColorB(color_, b);
 }
 
-void StgShotObject::AddShot(int frame, int idShot, int radius, int angle)
+void LaserBase::AddShot(int frame, int idShot, int radius, int angle)
 {
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 	objectManager->ActivateObject(idShot, false);
 
 	reservations_.Get().AddData(frame, idShot, radius, angle);
 }
-void StgShotObject::ConvertToItem()
+void LaserBase::ConvertToItem()
 {
 	if (IsDeleted())
 		return;
@@ -939,7 +958,7 @@ void StgShotObject::ConvertToItem()
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 	objectManager->DeleteObject(idObject_);
 }
-void StgShotObject::DeleteImmediate()
+void LaserBase::DeleteImmediate()
 {
 	if (IsDeleted())
 		return;
@@ -950,8 +969,8 @@ void StgShotObject::DeleteImmediate()
 	objectManager->DeleteObject(idObject_);
 }
 
-//StgShotObject::ReserveShotList
-ref_count_ptr<StgShotObject::ReserveShotList::ListElement>::unsync StgShotObject::ReserveShotList::GetNextFrameData()
+//LaserBase::ReserveShotList
+ref_count_ptr<LaserBase::ReserveShotList::ListElement>::unsync LaserBase::ReserveShotList::GetNextFrameData()
 {
 	ref_count_ptr<ListElement>::unsync res = NULL;
 	if (mapData_.find(frame_) != mapData_.end()) {
@@ -962,7 +981,7 @@ ref_count_ptr<StgShotObject::ReserveShotList::ListElement>::unsync StgShotObject
 	frame_++;
 	return res;
 }
-void StgShotObject::ReserveShotList::AddData(int frame, int idShot, int radius, int angle)
+void LaserBase::ReserveShotList::AddData(int frame, int idShot, int radius, int angle)
 {
 	ref_count_ptr<ListElement>::unsync list;
 	if (mapData_.find(frame) == mapData_.end()) {
@@ -978,7 +997,7 @@ void StgShotObject::ReserveShotList::AddData(int frame, int idShot, int radius, 
 	data.angle_ = angle;
 	list->Add(data);
 }
-void StgShotObject::ReserveShotList::Clear(StgStageController* stageController)
+void LaserBase::ReserveShotList::Clear(StgStageController* stageController)
 {
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController->GetMainObjectManager();
 	if (objectManager == NULL)
@@ -991,9 +1010,9 @@ void StgShotObject::ReserveShotList::Clear(StgStageController* stageController)
 		std::list<ReserveShotListData>* list = listElement->GetDataList();
 		std::list<ReserveShotListData>::iterator itr = list->begin();
 		for (; itr != list->end(); itr++) {
-			StgShotObject::ReserveShotListData& data = (*itr);
+			LaserBase::ReserveShotListData& data = (*itr);
 			int idShot = data.GetShotID();
-			ref_count_ptr<StgShotObject>::unsync objShot = ref_count_ptr<StgShotObject>::unsync::DownCast(objectManager->GetObject(idShot));
+			ref_count_ptr<LaserBase>::unsync objShot = ref_count_ptr<LaserBase>::unsync::DownCast(objectManager->GetObject(idShot));
 			if (objShot != NULL)
 				objShot->ClearShotObject();
 			objectManager->DeleteObject(idShot);
@@ -1002,56 +1021,207 @@ void StgShotObject::ReserveShotList::Clear(StgStageController* stageController)
 }
 
 /**********************************************************
-//StgNormalShotObject
+//Normal shot columns
 **********************************************************/
-StgNormalShotObject::StgNormalShotObject(StgStageController* stageController)
-	: StgShotObject(stageController)
-{
-	typeObject_ = StgStageScript::OBJ_SHOT;
-	angularVelocity_ = 0;
+ShotView::ShotView(StgStageScriptObjectManager& manager,int id)
+  :objects(&manager),stageController_(manager.Stage()),idObject_(id),
+   row(manager.Shot(id)?manager.Index(id):~0u),data(manager.shots_){
+    if(row==~0u)laser=dynamic_cast<LaserBase*>(manager.GetObjectPointer(id));
 }
-StgNormalShotObject::~StgNormalShotObject()
-{
+bool ShotView::valid()const{return row!=~0u||laser;}
+bool ShotView::IsDeleted()const{return laser?laser->IsDeleted():!objects->Shot(idObject_)||objects->Index(idObject_)!=row;}
+bool ShotView::IsActive()const{return laser?laser->IsActive():data.flags[row].active;}
+MotionState* ShotView::motion(){return objects->Movement(idObject_);}
+int ShotView::GetRenderPriorityI(){
+    return laser?laser->GetRenderPriorityI():int(data.priority[row]*(objects->GetRenderBucketCapacity()-1)+.5);
 }
-void StgNormalShotObject::Work()
-{
-	if (frameGrazeInvalid_ > 0 && frameGrazeInvalid_ != INT_MAX) --frameGrazeInvalid_;
-	_Move();
-	FinishMove(true);
+void ShotView::RegisterTarget(StgIntersectionTarget* target){
+    if(laser){
+        ref_count_weak_ptr<LaserBase>::unsync peer=laser->GetOwnObject();
+        target->SetObject(peer);
+    }else{
+        target->SetObject(NULL);
+        target->world=objects;
+        target->normal=idObject_;
+        target->generation=objects->Ticket(idObject_);
+    }
 }
-void StgNormalShotObject::FinishMove(bool checkClip)
+// Materialize a weak callback endpoint only on a delivered contact. Player
+// retains this endpoint for graze notification until the next script tick.
+struct ColumnHit final:ShotContact {
+    StgStageScriptObjectManager* world;
+    int id;
+    engine::world::Handle ticket;
+    double x{},y{},damage{};
+    bool spell{},erase{};
+    ColumnHit(StgStageScriptObjectManager& owner,int key):world(&owner),id(key),ticket(owner.Ticket(key)){}
+    bool live() const {return world && world->Same(id,ticket);}
+    // Snapshot while the row and resident motion slot are still valid.
+    void retire() override {
+        if(live()){
+            x=GetPositionX();
+            y=GetPositionY();
+            damage=GetDamage();
+            spell=IsSpellFactor();
+            erase=IsEraseShot();
+        }
+        world=nullptr;
+    }
+    int GetObjectID() override{return id;}
+    bool IsValidGraze() override{return live()&&world->shots_.graze[world->Index(id)]<=0;}
+    double GetPositionX() override{return live()?world->Movement(id)->GetPositionX():x;}
+    double GetPositionY() override{return live()?world->Movement(id)->GetPositionY():y;}
+    double GetDamage() override{return live()?world->shots_.damage[world->Index(id)]:damage;}
+    bool IsSpellFactor() override{return live()?world->shots_.rules[world->Index(id)].spell:spell;}
+    bool IsEraseShot() override{return live()?world->shots_.rules[world->Index(id)].erase:erase;}
+    void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync own,ref_count_ptr<StgIntersectionTarget>::unsync other) override {
+        if(live())ShotView(*world,id).Intersect(own,other);
+    }
+};
+auto StgStageScriptObjectManager::Hit(int id,bool create)->ref_count_weak_ptr<StgIntersectionObject>::unsync{
+    if(!Shot(id))return {};
+    auto& hits=Extras().contacts;
+    auto* contact=hits.find(id);
+    if(!contact){
+        if(!create)return {};
+        contact=&hits.get(id);
+        *contact=new ColumnHit(*this,id);
+    }
+    ref_count_weak_ptr<ShotContact>::unsync weak=*contact;
+    return weak;
+}
+void ShotView::AddShot(int frame,int id,int radius,int angle){
+    if(laser){laser->AddShot(frame,id,radius,angle);return;}
+    objects->ActivateObject(id,false);
+    auto& queue=objects->Extras().pending.get(idObject_);
+    queue.add({unsigned(frame),unsigned(id),double(radius),double(angle)});
+}
+void ShotView::_AddReservedShotWork(){
+    auto* q=objects->Extras().pending.find(idObject_);
+    if(!q)return;
+    q->step([&](auto const& entry){
+        ShotView child(*objects,entry.id);
+        if(!child.valid()||child.IsDeleted())return;
+        auto angle=GetDirectionAngle()+entry.angle;
+        auto direction=engine::simd::sincos(Math::DegreeToRadian(angle));
+        auto x=GetPositionX()+child.GetPositionX()+entry.radius*direction.cosine;
+        auto y=GetPositionY()+child.GetPositionY()+entry.radius*direction.sine;
+        child.SetX(x);
+        child.SetY(y);
+        stageController_->GetShotManager()->AddShot(child);
+        child.Activate();
+        objects->ActivateObject(entry.id,true);
+    });
+}
+void ShotView::check_end(bool clock){
+    if(data.rules[row].clip){
+        auto bounds=stageController_->GetShotManager()->GetShotAutoDeleteClipRect();
+        auto x=GetPositionX(),y=GetPositionY();
+        if(x<bounds.left||x>bounds.right||y<bounds.top||y>bounds.bottom){objects->DeleteObject(idObject_);return;}
+    }
+    if(data.life[row]<=0){DeleteImmediate();return;}
+    if(data.fade[row]==0){
+        _SendDeleteEvent(StgShotManager::BIT_EV_DELETE_FADE);
+        objects->DeleteObject(idObject_);
+        return;
+    }
+    if(clock&&!data.delay[row]){
+        if(data.expiry[row]<=0)DeleteImmediate();
+        else --data.expiry[row];
+    }
+}
+void ShotView::Work(){
+    auto* move=motion();
+    if(!data.delay[row])move->_Move();
+    if(auto* p=move->GetPattern();p&&p->GetShotDataID()!=StgMovePattern::NO_CHANGE)SetShotDataID(p->GetShotDataID());
+    if(!data.delay[row])_AddReservedShotWork();
+    data.advance(row);
+    check_end(true);
+}
+void ShotView::_SendDeleteEvent(int bit)
 {
-	if (delay_ == 0) {
-		_AddReservedShotWork();
+	if (data.side[row] != LaserBase::OWNER_ENEMY)
+		return;
+
+	StgStageScriptManager* stageScriptManager = stageController_->GetScriptManagerP();
+	ref_count_ptr<ManagedScript> scriptShot = stageScriptManager->GetShotScript();
+	if (scriptShot == NULL)
+		return;
+
+	StgShotManager* shotManager = stageController_->GetShotManager();
+	bool bSendEnable = shotManager->IsDeleteEventEnable(bit);
+	if (!bSendEnable)
+		return;
+
+	int posX = GetPositionX();
+	int posY = GetPositionY();
+
+	double const listPos[]{double(posX),double(posY)};
+
+	int typeEvent = 0;
+	switch (bit) {
+	case StgShotManager::BIT_EV_DELETE_IMMEDIATE:
+		typeEvent = StgStageShotScript::EV_DELETE_SHOT_IMMEDIATE;
+		break;
+	case StgShotManager::BIT_EV_DELETE_TO_ITEM:
+		typeEvent = StgStageShotScript::EV_DELETE_SHOT_TO_ITEM;
+		break;
+	case StgShotManager::BIT_EV_DELETE_FADE:
+		typeEvent = StgStageShotScript::EV_DELETE_SHOT_FADE;
+		break;
 	}
 
-	delay_ = max(delay_ - 1, 0);
-	frameWork_++;
+	gstd::value const listScriptValue[]{scriptShot->CreateRealValue(idObject_),scriptShot->CreateRealArrayValue(listPos)};
+	scriptShot->RequestEvent(typeEvent, listScriptValue);
+}
+StgShotData* ShotView::_GetShotData()
+{
+	StgShotData* res = NULL;
+	StgShotManager* shotManager = stageController_->GetShotManager();
+	StgShotDataList* dataList = (data.side[row] == LaserBase::OWNER_PLAYER) ? shotManager->GetPlayerShotDataList() : shotManager->GetEnemyShotDataList();
 
-	angle_.z += angularVelocity_;
-
-	if (frameFadeDelete_ >= 0) {
-		frameFadeDelete_--;
+	if (dataList != NULL) {
+		res = dataList->GetData(data.image[row]).GetPointer();
 	}
 
-	if (checkClip) _DeleteInAutoClip();
-	_DeleteInLife();
-	_DeleteInFadeDelete();
-	_DeleteInAutoDeleteFrame();
+	return res;
 }
-
-void StgNormalShotObject::_AddIntersectionRelativeTarget()
-{
-	if (delay_ > 0)
-		return;
-	if (frameFadeDelete_ >= 0)
-		return;
-	ClearIntersected();
+void ShotView::ConvertToItem(){
+    if(laser){laser->ConvertToItem();return;}
 	if (IsDeleted())
 		return;
-	if (bUserIntersectionMode_)
+
+	if (data.rules[row].convert) {
+		_ConvertToItemAndSendEvent();
+		_SendDeleteEvent(StgShotManager::BIT_EV_DELETE_TO_ITEM);
+	}
+
+	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
+	objectManager->DeleteObject(idObject_);
+}
+void ShotView::DeleteImmediate(){
+    if(laser){laser->DeleteImmediate();return;}
+	if (IsDeleted())
+		return;
+
+	_SendDeleteEvent(StgShotManager::BIT_EV_DELETE_IMMEDIATE);
+
+	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
+	objectManager->DeleteObject(idObject_);
+}
+
+void ShotView::_AddIntersectionRelativeTarget()
+{
+	if (data.delay[row] > 0)
+		return;
+	if (data.fade[row] >= 0)
+		return;
+	if(auto hit=objects->Hit(idObject_,false);hit!=NULL)hit->ClearIntersected();
+	if (IsDeleted())
+		return;
+	if (data.rules[row].custom)
 		return; //ユーザ定義あたり判定モード
-	if (!bIntersectionEnable_)
+	if (!data.rules[row].collision)
 		return;
 
 	StgShotData* shotData = _GetShotData();
@@ -1060,37 +1230,33 @@ void StgNormalShotObject::_AddIntersectionRelativeTarget()
 
 	StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
 	std::vector<DxCircle>* listCircle = shotData->GetIntersectionCircleList();
-	if (GetIntersectionRelativeTargetCount() != listCircle->size()) {
-		ClearIntersectionRelativeTarget();
-
-		ref_count_ptr<StgShotObject>::unsync obj = GetOwnObject();
-		if (obj == NULL)
-			return;
-		ref_count_weak_ptr<StgShotObject>::unsync wObj = obj;
-
-		for (int iTarget = 0; iTarget < listCircle->size(); iTarget++) {
+	auto& boxes=objects->Extras().boxes.get(idObject_);
+    if(boxes.size()!=listCircle->size()){
+        for(auto& box:boxes)box->SetObject(NULL);
+        boxes.clear();
+        for (int iTarget = 0; iTarget < listCircle->size(); iTarget++) {
 			ref_count_ptr<StgIntersectionTarget_Circle>::unsync target = ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE));
-			if (typeOwner_ == OWNER_PLAYER)
+			if (data.side[row] == LaserBase::OWNER_PLAYER)
 				target->SetTargetType(StgIntersectionTarget::TYPE_PLAYER_SHOT);
 			else
 				target->SetTargetType(StgIntersectionTarget::TYPE_ENEMY_SHOT);
-			target->SetObject(wObj);
-			AddIntersectionRelativeTarget(target);
+			RegisterTarget(target.GetPointer());
+			boxes.push_back(target);
 		}
 	}
 
 	bool bInvalid = true;
 	for (int iCircle = 0; iCircle < listCircle->size(); iCircle++) {
-		ref_count_ptr<StgIntersectionTarget>::unsync target = GetIntersectionRelativeTarget(iCircle);
+		ref_count_ptr<StgIntersectionTarget>::unsync target = boxes[iCircle];
 		StgIntersectionTarget_Circle* cTarget = (StgIntersectionTarget_Circle*)target.GetPointer();
 
 		DxCircle circle = listCircle->at(iCircle);
 		if (circle.GetX() != 0 || circle.GetY() != 0) {
 			double angleZ = 0;
 			if (!shotData->IsFixedAngle())
-				angleZ = GetDirectionAngle() + 90 + angle_.z;
+				angleZ = GetDirectionAngle() + 90 + data.angle[row].z;
 			else
-				angleZ = angle_.z;
+				angleZ = data.angle[row].z;
 
 			auto const direction = engine::simd::sincos(woo::radians(angleZ));
 			double px = circle.GetX() * direction.cosine - (-circle.GetY()) * direction.sine;
@@ -1108,7 +1274,7 @@ void StgNormalShotObject::_AddIntersectionRelativeTarget()
 			bInvalid = false;
 	}
 
-	if (typeOwner_ == OWNER_PLAYER) {
+	if (data.side[row] == LaserBase::OWNER_PLAYER) {
 		//自弾の場合は登録
 		bInvalid = false;
 	} else {
@@ -1122,21 +1288,21 @@ void StgNormalShotObject::_AddIntersectionRelativeTarget()
 	}
 
 	if (!bInvalid)
-		RegistIntersectionRelativeTarget(intersectionManager);
+		for(auto& target:boxes)intersectionManager->AddTarget(target);
 }
-std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgNormalShotObject::GetIntersectionTargetList()
+std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> ShotView::GetIntersectionTargetList()
 {
 	std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> res;
 
-	if (delay_ > 0)
-		return res;
-	if (frameFadeDelete_ >= 0)
+	if(laser)return laser->GetIntersectionTargetList();
+    if (data.delay[row] > 0) return res;
+	if (data.fade[row] >= 0)
 		return res;
 	if (IsDeleted())
 		return res;
-	if (bUserIntersectionMode_)
+	if (data.rules[row].custom)
 		return res; //ユーザ定義あたり判定モード
-	if (!bIntersectionEnable_)
+	if (!data.rules[row].collision)
 		return res;
 
 	StgShotData* shotData = _GetShotData();
@@ -1154,9 +1320,9 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgNormalShotObject::G
 		if (circle.GetX() != 0 || circle.GetY() != 0) {
 			double angleZ = 0;
 			if (!shotData->IsFixedAngle())
-				angleZ = GetDirectionAngle() + 90 + angle_.z;
+				angleZ = GetDirectionAngle() + 90 + data.angle[row].z;
 			else
-				angleZ = angle_.z;
+				angleZ = data.angle[row].z;
 
 			auto const direction = engine::simd::sincos(woo::radians(angleZ));
 			double px = circle.GetX() * direction.cosine - (-circle.GetY()) * direction.sine;
@@ -1175,9 +1341,10 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgNormalShotObject::G
 	return res;
 }
 
-void StgNormalShotObject::RenderOnShotManager(engine::math::Mat4& matO)
+void ShotView::RenderOnShotManager(engine::math::Mat4& matO)
 {
-	if (!IsVisible())
+	if(laser){laser->RenderOnShotManager(matO);return;}
+    if (!data.flags[row].visible)
 		return;
 	engine::math::Mat4 mat = matO;
 
@@ -1188,14 +1355,14 @@ void StgNormalShotObject::RenderOnShotManager(engine::math::Mat4& matO)
 	StgShotRenderer* renderer = NULL;
 
 	int shotBlendType = DirectGraphics::MODE_BLEND_ALPHA;
-	if (delay_ > 0) {
+	if (data.delay[row] > 0) {
     // 遅延時間
     shotBlendType = stageController_->GetShotManager()->delay_blend;
     if (shotBlendType != DirectGraphics::MODE_BLEND_NONE) {
       renderer = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
     } else {
       shotBlendType         = DirectGraphics::MODE_BLEND_ALPHA;
-      int objDelayBlendType = GetSourceBlendType();
+      int objDelayBlendType = data.source_blend[row];
       if (objDelayBlendType == DirectGraphics::MODE_BLEND_NONE) {
         shotBlendType = shotData->GetDelayRenderType();
         renderer      = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
@@ -1204,7 +1371,7 @@ void StgNormalShotObject::RenderOnShotManager(engine::math::Mat4& matO)
       }
     }
   } else {
-    int objBlendType = GetBlendType();
+    int objBlendType = data.blend[row];
     if (objBlendType == DirectGraphics::MODE_BLEND_NONE) {
 			renderer = shotData->GetRenderer();
 			shotBlendType = shotData->GetRenderType();
@@ -1221,21 +1388,21 @@ void StgNormalShotObject::RenderOnShotManager(engine::math::Mat4& matO)
 	engine::math::Mat4 matTrans;
 	RECT rcSrc;
 	D3DCOLOR color;
-	if (delay_ > 0) {
+	if (data.delay[row] > 0) {
 		//遅延時間
-		double expa = 0.5f + (double)delay_ / 30.0f * 2;
+		double expa = 0.5f + (double)data.delay[row] / 30.0f * 2;
 		if (expa > 2)
 			expa = 2;
 
 		double angleZ = 0;
 		if (!shotData->IsFixedAngle())
-			angleZ = GetDirectionAngle() + 90 + angle_.z;
+			angleZ = GetDirectionAngle() + 90 + data.angle[row].z;
 		else
-			angleZ = angle_.z;
+			angleZ = data.angle[row].z;
 
 		matScale = engine::math::scale(expa, expa, 1.0f);
-		matRot = woo::rotation(woo::radians(angle_.y), woo::radians(angle_.x), woo::radians(angleZ));
-		matTrans = engine::math::translation(static_cast<float>(GetPositionX()), static_cast<float>(GetPositionY()), position_.z);
+		matRot = woo::rotation(woo::radians(data.angle[row].y), woo::radians(data.angle[row].x), woo::radians(angleZ));
+		matTrans = engine::math::translation(static_cast<float>(GetPositionX()), static_cast<float>(GetPositionY()), data.z[row]);
 		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
 
 		rcSrc = shotData->GetDelayRect();
@@ -1243,20 +1410,20 @@ void StgNormalShotObject::RenderOnShotManager(engine::math::Mat4& matO)
 	} else {
 		double angleZ = 0;
 		if (!shotData->IsFixedAngle())
-			angleZ = GetDirectionAngle() + 90 + angle_.z;
+			angleZ = GetDirectionAngle() + 90 + data.angle[row].z;
 		else
-			angleZ = angle_.z;
+			angleZ = data.angle[row].z;
 
-		matScale = engine::math::scale(scale_.x, scale_.y, scale_.z);
-		matRot = woo::rotation(woo::radians(angle_.y), woo::radians(angle_.x), woo::radians(angleZ));
-		matTrans = engine::math::translation(static_cast<float>(GetPositionX()), static_cast<float>(GetPositionY()), position_.z);
+		matScale = engine::math::scale(data.scale[row].x, data.scale[row].y, data.scale[row].z);
+		matRot = woo::rotation(woo::radians(data.angle[row].y), woo::radians(data.angle[row].x), woo::radians(angleZ));
+		matTrans = engine::math::translation(static_cast<float>(GetPositionX()), static_cast<float>(GetPositionY()), data.z[row]);
 		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
 
-		rcSrc = shotData->GetRect(frameWork_);
-		color = color_;
+		rcSrc = shotData->GetRect(data.age[row]);
+		color = data.color[row];
 		double alpha = shotData->GetAlpha() / 255.0;
-		if (frameFadeDelete_ >= 0)
-			alpha = (double)frameFadeDelete_ / (double)FRAME_FADEDELETE;
+		if (data.fade[row] >= 0)
+			alpha = (double)data.fade[row] / (double)LaserBase::FRAME_FADEDELETE;
 
 		bool bValidAlpha = StgShotData::IsAlphaBlendValidType(shotBlendType);
 		if (bValidAlpha) {
@@ -1279,16 +1446,17 @@ void StgNormalShotObject::RenderOnShotManager(engine::math::Mat4& matO)
 
 	//if(bIntersected_)color = D3DCOLOR_ARGB(255, 255, 0, 0);//接触テスト
 
-	VERTEX_TLX verts[4];
+	auto texture=shotData->GetTexture();
+    VERTEX_TLX verts[4];
 	int srcX[] = { rcSrc.left, rcSrc.right, rcSrc.left, rcSrc.right };
 	int srcY[] = { rcSrc.top, rcSrc.top, rcSrc.bottom, rcSrc.bottom };
 	int destX[] = { rcDest.left, rcDest.right, rcDest.left, rcDest.right };
 	int destY[] = { rcDest.top, rcDest.top, rcDest.bottom, rcDest.bottom };
 	for (int iVert = 0; iVert < 4; iVert++) {
-		_SetVertexUV(verts[iVert], srcX[iVert], srcY[iVert]);
-		_SetVertexPosition(verts[iVert], destX[iVert], destY[iVert]);
-		_SetVertexColorARGB(verts[iVert], color);
-		verts[iVert].position = woo::transform(verts[iVert].position, mat);
+		verts[iVert].texcoord={float(srcX[iVert])/texture->GetWidth(),float(srcY[iVert])/texture->GetHeight()};
+        verts[iVert].position={destX[iVert]-.5f,destY[iVert]-.5f,1.f,1.f};
+        verts[iVert].diffuse_color=color;
+        verts[iVert].position = woo::transform(verts[iVert].position, mat);
 	}
 
 	renderer->AddVertex(verts[0]);
@@ -1299,26 +1467,27 @@ void StgNormalShotObject::RenderOnShotManager(engine::math::Mat4& matO)
 	renderer->AddVertex(verts[3]);
 }
 
-void StgNormalShotObject::ClearShotObject()
+void ShotView::ClearShotObject()
 {
-	ClearIntersectionRelativeTarget();
+	if(laser)laser->ClearShotObject();
+    else objects->Extras().boxes.erase(idObject_);
 }
-void StgNormalShotObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
+void ShotView::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
 {
 	double damage = 0;
 	int otherType = otherTarget->GetTargetType();
 	switch (otherType) {
 	case StgIntersectionTarget::TYPE_PLAYER: {
 		//自機
-		if (IsValidGraze()) frameGrazeInvalid_ = graze_interval;
+		if (data.graze[row]<=0) data.graze[row] = data.interval[row];
 		break;
 	}
 	case StgIntersectionTarget::TYPE_PLAYER_SHOT: {
 		//自機弾
-		StgShotObject* shot = (StgShotObject*)otherTarget->GetObject().GetPointer();
+		ShotContact* shot = (ShotContact*)otherTarget->GetObject().GetPointer();
 		if (shot != NULL) {
 			bool bEraseShot = shot->IsEraseShot();
-			if (bEraseShot && life_ != static_cast<double>(LIFE_SPELL_REGIST))
+			if (bEraseShot && data.life[row] != static_cast<double>(LaserBase::LIFE_SPELL_REGIST))
 				ConvertToItem();
 		}
 		break;
@@ -1328,7 +1497,7 @@ void StgNormalShotObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 		StgPlayerSpellObject* spell = (StgPlayerSpellObject*)otherTarget->GetObject().GetPointer();
 		if (spell != NULL) {
 			bool bEraseShot = spell->IsEraseShot();
-			if (bEraseShot && life_ != static_cast<double>(LIFE_SPELL_REGIST))
+			if (bEraseShot && data.life[row] != static_cast<double>(LaserBase::LIFE_SPELL_REGIST))
 				ConvertToItem();
 		}
 		break;
@@ -1340,10 +1509,10 @@ void StgNormalShotObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 	}
 	}
 
-	if (life_ != static_cast<double>(LIFE_SPELL_REGIST))
-		life_ = max(life_ - damage, 0);
+	if (!IsDeleted() && data.life[row] != static_cast<double>(LaserBase::LIFE_SPELL_REGIST))
+		data.life[row] = max(data.life[row] - damage, 0);
 }
-void StgNormalShotObject::_ConvertToItemAndSendEvent()
+void ShotView::_ConvertToItemAndSendEvent()
 {
 	StgItemManager* itemManager = stageController_->GetItemManager();
 	StgStageScriptManager* stageScriptManager = stageController_->GetScriptManagerP();
@@ -1362,22 +1531,23 @@ void StgNormalShotObject::_ConvertToItemAndSendEvent()
 		itemManager->Bonus(posX,posY);
 	}
 }
-void StgNormalShotObject::RegistIntersectionTarget()
+void ShotView::RegistIntersectionTarget()
 {
-	if (!bUserIntersectionMode_)
-		_AddIntersectionRelativeTarget();
+	if(laser)laser->RegistIntersectionTarget();
+    else if (!data.rules[row].custom) _AddIntersectionRelativeTarget();
 }
-void StgNormalShotObject::SetShotDataID(int id)
+void ShotView::SetShotDataID(int id)
 {
-	StgShotData* oldData = _GetShotData();
-	StgShotObject::SetShotDataID(id);
+	if(laser){laser->SetShotDataID(id);return;}
+    StgShotData* oldData = _GetShotData();
+	data.image[row]=id;
 
 	//角速度更新
 	StgShotData* shotData = _GetShotData();
 	if (shotData != NULL && oldData != shotData) {
-		if (angularVelocity_ != 0) {
-			angularVelocity_ = 0;
-			angle_.z = 0;
+		if (data.spin[row] != 0) {
+			data.spin[row] = 0;
+			data.angle[row].z = 0;
 		}
 
 		double avMin = shotData->GetAngularVelocityMin();
@@ -1385,16 +1555,17 @@ void StgNormalShotObject::SetShotDataID(int id)
 		if (avMin != 0 || avMax != 0) {
 			ref_count_ptr<StgStageInformation> stageInfo = stageController_->GetStageInformation();
 			ref_count_ptr<MersenneTwister> rand = stageInfo->GetMersenneTwister();
-			angularVelocity_ = rand->GetReal(avMin, avMax);
+			data.spin[row] = rand->GetReal(avMin, avMax);
 		}
 	}
 }
+
 
 /**********************************************************
 //StgLaserObject(レーザー基本部)
 **********************************************************/
 StgLaserObject::StgLaserObject(StgStageController* stageController)
-	: StgShotObject(stageController)
+	: LaserBase(stageController)
 {
 	life_ = LIFE_SPELL_REGIST;
 	length_ = 0;
@@ -1450,7 +1621,7 @@ void StgLaserObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownT
 	}
 	case StgIntersectionTarget::TYPE_PLAYER_SHOT: {
 		//自機弾弾
-		StgShotObject* shot = (StgShotObject*)otherTarget->GetObject().GetPointer();
+		ShotContact* shot = (ShotContact*)otherTarget->GetObject().GetPointer();
 		if (shot != NULL) {
 			bool bEraseShot = shot->IsEraseShot();
 			if (bEraseShot && life_ != static_cast<double>(LIFE_SPELL_REGIST)) {
@@ -1561,7 +1732,7 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgLooseLaserObject::G
 	if (shotData == NULL)
 		return res;
 
-	ref_count_ptr<StgShotObject>::unsync obj = GetOwnObject();
+	ref_count_ptr<LaserBase>::unsync obj = GetOwnObject();
 	if (obj == NULL)
 		return res;
 
@@ -1579,7 +1750,7 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgLooseLaserObject::G
 	StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
 	DxWidthLine line(posXS, posYS, posXE, posYE, widthIntersection_);
 
-	ref_count_weak_ptr<StgShotObject>::unsync wObj = obj;
+	ref_count_weak_ptr<LaserBase>::unsync wObj = obj;
 	ref_count_ptr<StgIntersectionTarget_Line>::unsync target = ref_count_ptr<StgIntersectionTarget_Line>::unsync::DownCast(intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_LINE));
 	if (typeOwner_ == OWNER_PLAYER)
 		target->SetTargetType(StgIntersectionTarget::TYPE_PLAYER_SHOT);
@@ -1826,11 +1997,11 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgStraightLaserObject
 
 	StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
 	DxWidthLine line(posXS, posYS, posXE, posYE, widthIntersection_);
-	ref_count_ptr<StgShotObject>::unsync obj = GetOwnObject();
+	ref_count_ptr<LaserBase>::unsync obj = GetOwnObject();
 	if (obj == NULL)
 		return res;
 
-	ref_count_weak_ptr<StgShotObject>::unsync wObj = obj;
+	ref_count_weak_ptr<LaserBase>::unsync wObj = obj;
 	ref_count_ptr<StgIntersectionTarget_Line>::unsync target = ref_count_ptr<StgIntersectionTarget_Line>::unsync::DownCast(intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_LINE));
 	if (typeOwner_ == OWNER_PLAYER)
 		target->SetTargetType(StgIntersectionTarget::TYPE_PLAYER_SHOT);
@@ -1842,7 +2013,7 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgStraightLaserObject
 	res.push_back(target);
 	return res;
 }
-void StgStraightLaserObject::_AddReservedShot(ref_count_ptr<StgShotObject>::unsync obj, StgShotObject::ReserveShotListData* data)
+void StgStraightLaserObject::_AddReservedShot(ShotView obj, LaserBase::ReserveShotListData* data)
 {
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 
@@ -1861,9 +2032,9 @@ void StgStraightLaserObject::_AddReservedShot(ref_count_ptr<StgShotObject>::unsy
 	auto const direction = engine::simd::sincos(Math::DegreeToRadian(angle));
 	double tx = ox + sx + dRadius * direction.cosine;
 	double ty = oy + sy + dRadius * direction.sine;
-	obj->SetPositionX(tx);
-	obj->SetPositionY(ty);
-	obj->SetDirectionAngle(angle + objAngle);
+	obj.motion()->SetPositionX(tx);
+	obj.motion()->SetPositionY(ty);
+	obj.motion()->SetDirectionAngle(angle + objAngle);
 
 	StgShotManager* shotManager = stageController_->GetShotManager();
 	shotManager->AddShot(obj);
@@ -2117,10 +2288,10 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgCurveLaserObject::G
 	if (shotData == NULL)
 		return res;
 
-	ref_count_ptr<StgShotObject>::unsync obj = GetOwnObject();
+	ref_count_ptr<LaserBase>::unsync obj = GetOwnObject();
 	if (obj == NULL)
 		return res;
-	ref_count_weak_ptr<StgShotObject>::unsync wObj = obj;
+	ref_count_weak_ptr<LaserBase>::unsync wObj = obj;
 
 	//当たり判定
 	std::vector<Position> listPos;
@@ -2166,7 +2337,7 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgCurveLaserObject::G
 	return res;
 }
 
-double StgShotObject::cssn(double s, double ang)
+double LaserBase::cssn(double s, double ang)
 {
 	const double PAI = 3.14159265358979323846;
 	const double TWOPAI = PAI * 2;
