@@ -24,6 +24,8 @@
 #pragma warning(disable : 4018) //signed と unsigned の数値を比較
 #pragma warning(disable : 4244) //double' から 'float' に変換
 #include <list>
+#include <deque>
+#include <span>
 #include <map>
 #include <string>
 #include <vector>
@@ -32,6 +34,7 @@
 //#define __SCRIPT_H__NO_CHECK_DUPLICATED
 
 //-------- 汎用
+import dnh.engine.script;
 namespace gstd {
 class parser;
 
@@ -65,11 +68,11 @@ public:
 
 	void expand();
 
-	void push_back(T const& value)
+	void push_back(T value)
 	{
 		if (length == capacity)
 			expand();
-		at[length] = value;
+		at[length] = std::move(value);
 		++length;
 	}
 
@@ -118,7 +121,7 @@ public:
 
 	T* begin()
 	{
-		return &at[0];
+		return at;
 	}
 
 	void erase(T* pos);
@@ -186,7 +189,7 @@ template <typename T>
 void lightweight_vector<T>::insert(T* pos, T const& value)
 {
 	if (length == capacity) {
-		unsigned pos_index = pos - at;
+		unsigned pos_index = at ? static_cast<unsigned>(pos - at) : 0;
 		expand();
 		pos = at + pos_index;
 	}
@@ -239,141 +242,118 @@ private:
 	type_data& operator=(type_data const& source);
 };
 
+// Primitive descriptors have stable identity across all script type managers.
+inline type_data real_descriptor(type_data::tk_real);
+inline type_data char_descriptor(type_data::tk_char);
+inline type_data bool_descriptor(type_data::tk_boolean);
+
 class value {
-public:
-	value()
-		: data(NULL) {}
+  using Kind = ::engine::script::Kind;
+  using Cell = ::engine::script::Value;
+  Cell cell_;
 
-	value(type_data* t, long double v)
-	{
-		data = new body();
-		data->ref_count = 1;
-		data->type = t;
-		data->real_value = v;
-	}
+  explicit value(Cell data): cell_(std::move(data)) {}
 
-	value(type_data* t, wchar_t v) : value(t, static_cast<char32_t>(v)) {}
+ public:
+  value() = default;
 
-	value(type_data* t, char32_t v)
-	{
-		data = new body();
-		data->ref_count = 1;
-		data->type = t;
-		data->char_value = v;
-	}
+  value(type_data*, double x): cell_(x) {}
 
-	value(type_data* t, bool v)
-	{
-		data = new body();
-		data->ref_count = 1;
-		data->type = t;
-		data->boolean_value = v;
-	}
+  value(type_data*, bool x): cell_(x) {}
 
-	value(type_data* t, std::wstring v);
+  value(type_data*, char32_t x): cell_(x) {}
 
-	value(value const& source)
-	{
-		data = source.data;
-		if (data != NULL)
-			++(data->ref_count);
-	}
+  value(type_data*, wchar_t x): cell_(static_cast<char32_t>(x)) {}
 
-	~value()
-	{
-		release();
-	}
+  value(type_data* t, std::wstring const& v);
 
-	value& operator=(value const& source)
-	{
-		if (source.data != NULL) {
-			++(source.data->ref_count);
-		}
-		release();
-		data = source.data;
-		return *this;
-	}
+  bool has_data() const { return cell_.kind() != Kind::empty; }
 
-	bool has_data() const
-	{
-		return data != NULL;
-	}
+  bool owns_array() const { return cell_.is_array(); }
 
-	void set(type_data* t, long double v)
-	{
-		unique();
-		data->type = t;
-		data->real_value = v;
-	}
+  bool numeric() const { return cell_.is_real(); }
 
-	void set(type_data* t, bool v)
-	{
-		unique();
-		data->type = t;
-		data->boolean_value = v;
-	}
+  double number() const { return cell_.real(); }
 
-	void append(type_data* t, value const& x);
-	void concatenate(value const& x);
+  void set(type_data*, double x) { cell_ = Cell(x); }
 
-	long double as_real() const;
-	char32_t as_char() const;
-	bool as_boolean() const;
-	std::wstring as_string() const;
-	unsigned length_as_array() const;
-	value const& index_as_array(unsigned i) const;
-	value& index_as_array(unsigned i);
-	type_data* get_type() const;
+  void set(type_data*, bool x) { cell_ = Cell(x); }
 
-	void unique() const
-	{
-		if (data == NULL) {
-			data = new body();
-			data->ref_count = 1;
-			data->type = NULL;
-		} else if (data->ref_count > 1) {
-			--(data->ref_count);
-			data = new body(*data);
-			data->ref_count = 1;
-		}
-	}
+  void append(type_data* t, value const& x) { cell_.append(t, x.cell_); }
 
-	void overwrite(value const& source); //危険！外から呼ぶな
+  void concatenate(value const& x) { cell_.concat(x.cell_); }
 
-private:
-	inline void release()
-	{
-		if (data != NULL) {
-			--(data->ref_count);
-			if (data->ref_count == 0) {
-				delete data;
-			}
-		}
-	}
-	struct body {
-		int ref_count;
-		type_data* type;
-		lightweight_vector<value> array_value;
+  double as_real() const {
+    if (numeric()) return number();
+    return cell_.is_array() ? array_number() : static_cast<double>(cell_.scalar());
+  }
 
-		union {
-			long double real_value;
-			char32_t char_value;
-			bool boolean_value;
-		};
-	};
+  double   array_number() const;
+  char32_t as_char() const;
 
-	mutable body* data;
+  bool as_boolean() const {
+    if (numeric()) return number() != 0.;
+    return cell_.is_array() ? cell_.size() != 0 : cell_.scalar() != 0;
+  }
+
+  std::wstring as_string() const;
+
+  unsigned length_as_array() const { return static_cast<unsigned>(cell_.size()); }
+
+  value index_as_array(unsigned i) const { return value(cell_.at(i)); }
+
+  void write_index(unsigned i, value const& x) { cell_.replace(i, x.cell_); }
+
+  type_data* get_type() const {
+    if (numeric()) return &real_descriptor;
+    switch (cell_.kind()) {
+    case Kind::character: return &char_descriptor;
+    case Kind::boolean  : return &bool_descriptor;
+    case Kind::array    : return static_cast<type_data*>(cell_.descriptor());
+    default             : return nullptr;
+    }
+  }
+
+  auto points() const { return cell_.points(); }
+
+  bool numbers() const { return cell_.is_array() && cell_.element_kind() == Kind::real; }
+
+  bool shares(value const& other) const { return cell_.shares(other.cell_); }
+
+  void unique() { cell_.detach(); }
 };
+
+static_assert(sizeof(value) == 8);
 
 class script_engine;
 class script_machine;
 
 typedef value (*callback)(script_machine* machine, int argc, value const* argv);
 
+enum class NumericBinding : unsigned char { none, min, max, log, log10, sin, cos, tan, asin, acos, atan, atan2 };
+
+double evaluate(NumericBinding id, double x, double y);
+
+struct LiteralBinding {
+  callback fn;
+  int      number;
+};
+
 struct function {
-	char const* name;
-	callback func;
-	unsigned arguments;
+  char const* name{};
+  callback    func{};
+  unsigned    arguments{};
+  NumericBinding numeric{};
+  bool        literal{};
+  int         number{};
+
+  constexpr function() = default;
+
+  constexpr function(char const* key, callback fn, unsigned count, NumericBinding id = {}):
+    name(key), func(fn), arguments(count), numeric(id) {}
+
+  constexpr function(char const* key, LiteralBinding binding, unsigned count):
+    name(key), func(binding.fn), arguments(count), literal(true), number(binding.number) {}
 };
 
 class script_type_manager {
@@ -416,7 +396,7 @@ private:
 class script_engine {
 public:
 	script_engine(script_type_manager* a_type_manager, std::string const& source, int funcc, function const* funcv);
-	script_engine(script_type_manager* a_type_manager, std::vector<char> const& source, int funcc, function const* funcv);
+	script_engine(script_type_manager* a_type_manager, std::vector<char> const& source, int funcc, function const* funcv, ::engine::script::Cache cache={});
 	virtual ~script_engine();
 
 	void* data; //クライアント用空間
@@ -484,40 +464,9 @@ private:
 	script_type_manager* type_manager;
 
 	//中間コード
-	enum command_kind {
-		pc_assign,
-		pc_assign_writable,
-		pc_break_loop,
-		pc_break_routine,
-		pc_call,
-		pc_call_and_push_result,
-		pc_case_begin,
-		pc_case_end,
-		pc_case_if,
-		pc_case_if_not,
-		pc_case_next,
-		pc_compare_e,
-		pc_compare_g,
-		pc_compare_ge,
-		pc_compare_l,
-		pc_compare_le,
-		pc_compare_ne,
-		pc_dup,
-		pc_dup2,
-		pc_loop_ascent,
-		pc_loop_back,
-		pc_loop_count,
-		pc_loop_descent,
-		pc_loop_if,
-		pc_pop,
-		pc_push_value,
-		pc_push_variable,
-		pc_push_variable_writable,
-		pc_swap,
-		pc_yield
-	};
-
-	struct block;
+	using command_kind=::engine::script::Op;
+ using enum ::engine::script::Op;
+ struct block;
 
 	struct code {
 		command_kind command;
@@ -600,7 +549,13 @@ private:
 		std::string name;
 		callback func;
 		bool externalBinding{};
+		NumericBinding numeric{};
+ bool literal{};
+ int number{};
 		codes_t codes;
+ unsigned id{};
+ bool fast{};
+ std::span<::engine::script::Instruction const> body;
 		block_kind kind;
 
 		block(int the_level, block_kind the_kind)
@@ -614,7 +569,12 @@ private:
 		}
 	};
 
-	std::list<block> blocks; //中身のポインタを使うのでアドレスが変わらないようにlist
+	::engine::script::Program program;
+ std::vector<block*> targets;
+ std::vector<value> constants;
+ void lower();
+ void link(bool cached);
+ std::list<block> blocks; //中身のポインタを使うのでアドレスが変わらないようにlist
 	block* main_block;
 	std::map<std::string, block*> events;
 
@@ -708,25 +668,18 @@ private:
 
 	bool bTerminate;
 
-	typedef lightweight_vector<value> variables_t;
-	typedef lightweight_vector<value> stack_t;
-
-	struct environment {
-		environment *pred, *succ; //双方向リンクリスト
-		environment* parent;
-		int ref_count;
-		script_engine::block* sub;
-		unsigned ip;
-		variables_t variables;
-		stack_t stack;
-		bool has_result;
-	};
-
-	std::list<environment*> call_start_parent_environment_list;
-	environment* first_using_environment;
-	environment* last_using_environment;
-	environment* first_garbage_environment;
-	environment* last_garbage_environment;
+ using variables_t=::engine::script::Slots<value>;
+ using stack_t=variables_t;
+ using environment=::engine::script::FlatTask<value,script_engine::block>;
+ ::engine::script::FramePool<environment> arena;
+public:
+ using RetiredFrames=::engine::script::FramePool<environment>::Retired;
+ // Only the window thread owns a post-present budget. Loading and
+ // headless machines tear down synchronously on their owning threads.
+ static inline thread_local RetiredFrames* retirement{};
+private:
+ std::vector<environment*> call_start_parent_environment_list;
+ environment* first_using_environment{};
 	environment* new_environment(environment* parent, script_engine::block* b);
 	void dispose_environment(environment* object);
 
@@ -752,10 +705,11 @@ private:
 template <int num>
 class constant {
 public:
-	static value func(script_machine* machine, int argc, value const* argv)
+	static value invoke(script_machine* machine, int argc, value const* argv)
 	{
-		return value(machine->get_engine()->get_real_type(), (long double)num);
+		return value(machine->get_engine()->get_real_type(), (double)num);
 	}
+ static constexpr LiteralBinding func{invoke,num};
 };
 
 } // namespace gstd

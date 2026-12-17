@@ -1,8 +1,10 @@
+#include "FrameProfile.hpp"
 #include "ScriptClient.hpp"
 #include "File.hpp"
 #include "Logger.hpp"
 
 #include <string_view>
+import dnh.engine.math;
 import dnh.engine.unicode;
 using namespace gstd;
 
@@ -65,17 +67,17 @@ function const commonFunction[] = {
 	{ "SetScriptResult", ScriptClientBase::Func_SetScriptResult, 1 },
 
 	//共通関数：数学系
-	{ "min", ScriptClientBase::Func_Min, 2 },
-	{ "max", ScriptClientBase::Func_Max, 2 },
-	{ "log", ScriptClientBase::Func_Log, 1 },
-	{ "log10", ScriptClientBase::Func_Log10, 1 },
-	{ "cos", ScriptClientBase::Func_Cos, 1 },
-	{ "sin", ScriptClientBase::Func_Sin, 1 },
-	{ "tan", ScriptClientBase::Func_Tan, 1 },
-	{ "acos", ScriptClientBase::Func_Acos, 1 },
-	{ "asin", ScriptClientBase::Func_Asin, 1 },
-	{ "atan", ScriptClientBase::Func_Atan, 1 },
-	{ "atan2", ScriptClientBase::Func_Atan2, 2 },
+	{ "min", ScriptClientBase::Func_Min, 2, NumericBinding::min },
+	{ "max", ScriptClientBase::Func_Max, 2, NumericBinding::max },
+	{ "log", ScriptClientBase::Func_Log, 1, NumericBinding::log },
+	{ "log10", ScriptClientBase::Func_Log10, 1, NumericBinding::log10 },
+	{ "cos", ScriptClientBase::Func_Cos, 1, NumericBinding::cos },
+	{ "sin", ScriptClientBase::Func_Sin, 1, NumericBinding::sin },
+	{ "tan", ScriptClientBase::Func_Tan, 1, NumericBinding::tan },
+	{ "acos", ScriptClientBase::Func_Acos, 1, NumericBinding::acos },
+	{ "asin", ScriptClientBase::Func_Asin, 1, NumericBinding::asin },
+	{ "atan", ScriptClientBase::Func_Atan, 1, NumericBinding::atan },
+	{ "atan2", ScriptClientBase::Func_Atan2, 2, NumericBinding::atan2 },
 	{ "rand", ScriptClientBase::Func_Rand, 2 },
 
 	//共通関数：文字列操作
@@ -210,25 +212,78 @@ std::wstring ScriptClientBase::_GetErrorLineSource(int line)
 	return result;
 }
 
+namespace {
+auto hash_include(std::uint64_t seed, std::wstring const& path, std::vector<char> const& raw) {
+  auto const h = engine::script::fingerprint(std::as_bytes(std::span(path)), seed);
+  return engine::script::fingerprint(std::as_bytes(std::span(raw)), h ^ raw.size());
+}
+
+// Resolve each dependency again through Woo's read-only VFS. Only publish
+// the saved expansion after every input matches, including nested includes.
+bool verify_expansion(engine::script::Expansion const& saved, std::uint64_t seed, int root_lines) {
+  std::vector<char> bytes;
+  auto lines = static_cast<std::uint64_t>(root_lines);
+  for (auto const& dep: saved.inputs) {
+    if (dep.line > lines || lines + dep.count > INT_MAX) return false;
+    lines += dep.count - 1;
+    auto reader = FileManager::GetBase()->GetFileReader(dep.path);
+    if (reader == NULL || !reader->Open() || dep.size > INT_MAX || reader->GetFileSize() != int(dep.size)) return false;
+    bytes.resize(dep.size);
+    if (dep.size && reader->Read(bytes.data(), dep.size) != dep.size) return false;
+    seed = hash_include(seed, dep.path, bytes);
+  }
+  return seed == saved.digest;
+}
+} // namespace
+
 std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 {
+	woo::Measure timer(woo::Profile::preprocess);
 	std::wstring pathSource = engine_->GetPath();
+ dependency_hash_=::engine::script::fingerprint(std::as_bytes(std::span(pathSource)),dependency_hash_);
+  ::engine::script::Cache expansion_cache;
+  ::engine::script::Expansion expansion;
+  ref_count_ptr<ScriptFileLineMap> mapLine = new ScriptFileLineMap();
+  engine_->SetScriptFileLineMap(mapLine);
+  int const root_lines = StringUtility::CountCharacter(source, '\n') + 1;
+  mapLine->AddEntry(pathSource, 1, root_lines);
+  if (enable_disk_cache && !pathSource.empty()) {
+    woo::Measure lookup(woo::Profile::cache);
+    expansion_cache.directory = PathProperty::GetModuleDirectory() + L"dnh_script_cache";
+    expansion_cache.key = dependency_hash_;
+    if (expansion_cache.read(expansion) && verify_expansion(expansion, dependency_hash_, root_lines)) {
+      for (auto const& dep: expansion.inputs) mapLine->AddEntry(dep.path, int(dep.line), int(dep.count));
+      dependency_hash_ = expansion.digest;
+      return std::move(expansion.source);
+    }
+    expansion = {};
+  }
 	// The scanner already owns a normalized copy including its UTF-16 terminator.
 	struct IncludeScanner final : Scanner {
 		using Scanner::Scanner;
 		auto& bytes() { return buffer_; }
+  // Only a sharp token can introduce a directive. Skip ordinary UTF-16
+  // text in place and reuse Scanner's rules for quoted strings and comments.
+  bool seek_directive(int& restart) {
+   while(pointer_+1<buffer_.size()){
+    wchar_t ch;
+    memcpy(&ch,buffer_.data()+pointer_,sizeof ch);
+    if(!ch)return false;
+    if(ch==L'#')return true;
+    if(ch==L'"' || ch==L'/'){
+     Next(false);
+     continue;
+    }
+    pointer_+=2;
+    if(ch==L'\n' || ch==L'\r')restart=pointer_;
+   }
+   return false;
+  }
 	} scanner(source);
 	auto& res = scanner.bytes();
 	int restart = scanner.GetCurrentPointer();
 	FileManager* fileManager = FileManager::GetBase();
 	std::set<std::wstring> setReadPath;
-
-	gstd::ref_count_ptr<ScriptFileLineMap> mapLine = new ScriptFileLineMap();
-	engine_->SetScriptFileLineMap(mapLine);
-
-	mapLine->AddEntry(pathSource,
-		1,
-		StringUtility::CountCharacter(source, '\n') + 1);
 
 	bool bEnd = false;
 	while (true) {
@@ -240,7 +295,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 
 
 		bEnd = true;
-		while (scanner.HasNext()) {
+		while (scanner.seek_directive(restart)) {
 			Token& tok = scanner.Next(false);
 			if (tok.GetType() == Token::TK_NEWLINE)
 				restart = scanner.GetCurrentPointer();
@@ -313,13 +368,18 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 				placement.resize(length);
 				if (length && reader->Read(placement.data(), length) != DWORD(length)) _RaiseError(line, wPath);
 				try {
-					placement = Encoding::ScriptBuffer(placement);
+					dependency_hash_ = hash_include(dependency_hash_, wPath, placement);
+ placement = Encoding::ScriptBuffer(placement);
 				} catch (gstd::wexception const&) {
 					source.assign(res.begin(), res.end() - sizeof(wchar_t));
 					engine_->SetSource(source);
 					_RaiseError(line, L"Invalid text encoding: " + wPath);
 				}
-				mapLine->AddEntry(wPath, line, StringUtility::CountCharacter(placement, '\n') + 1);
+				int const count = StringUtility::CountCharacter(placement, '\n') + 1;
+        mapLine->AddEntry(wPath, line, count);
+        if (!expansion_cache.directory.empty()) {
+          expansion.inputs.push_back({wPath, unsigned(line), unsigned(count), unsigned(length)});
+        }
 				auto at = res.erase(res.begin() + posInclude, res.begin() + posAfterInclude);
 				res.insert(at, placement.begin() + 2, placement.end());
 				setReadPath.insert(wPath);
@@ -328,10 +388,18 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 		}
 	}
 
-	return std::move(res);
+  if (!expansion_cache.directory.empty() && !expansion.inputs.empty()) {
+    woo::Measure store(woo::Profile::cache);
+    expansion.digest = dependency_hash_;
+    expansion.source = std::move(res);
+    expansion_cache.write(expansion);
+    return std::move(expansion.source);
+  }
+  return std::move(res);
 }
 bool ScriptClientBase::_CreateEngine()
 {
+	woo::Measure timer(woo::Profile::compile);
 	if (machine_ != NULL)
 		delete machine_;
 	machine_ = NULL;
@@ -340,14 +408,21 @@ bool ScriptClientBase::_CreateEngine()
 
 	// Only this registry counts as external bindings. The parser's built-in
   // operations (value arithmetic, comparisons etc.) stay in bytecode time.
-  ref_count_ptr<script_engine> engine = new script_engine(&typeManagerDefault_, source, func_.size(), func_.data());
+  ::engine::script::Cache cache;
+ if(enable_disk_cache && !engine_->GetPath().empty()){
+  cache.directory=PathProperty::GetModuleDirectory()+L"dnh_script_cache";
+  cache.key=::engine::script::fingerprint(std::as_bytes(std::span(source)),dependency_hash_);
+ }
+ ref_count_ptr<script_engine> engine = new script_engine(&typeManagerDefault_, source, func_.size(), func_.data(),std::move(cache));
 	engine_->SetEngine(engine);
 	return true;
 }
 bool ScriptClientBase::SetSourceFromFile(std::wstring path)
 {
+	woo::Measure timer(woo::Profile::preprocess);
 	path = PathProperty::GetUnique(path);
 	if (cache_ != NULL && cache_->IsExists(path)) {
+		woo::Measure lookup(woo::Profile::cache);
 		engine_ = cache_->GetCache(path);
 		return true;
 	}
@@ -376,7 +451,9 @@ void ScriptClientBase::SetSource(std::string source)
 }
 void ScriptClientBase::SetSource(std::vector<char>& source)
 {
-	auto normalized = Encoding::ScriptBuffer(source);
+	woo::Measure timer(woo::Profile::preprocess);
+	dependency_hash_=::engine::script::fingerprint(std::as_bytes(std::span(source)))^source.size();
+ auto normalized = Encoding::ScriptBuffer(source);
 	engine_->SetSource(normalized);
 	gstd::ref_count_ptr<ScriptFileLineMap> mapLine = engine_->GetScriptFileLineMap();
 	mapLine->AddEntry(engine_->GetPath(), 1, StringUtility::CountCharacter(normalized, '\n') + 1);
@@ -458,10 +535,10 @@ void ScriptClientBase::SetArgumentValue(value v, int index)
 	}
 	listValueArg_[index] = v;
 }
-value ScriptClientBase::CreateRealValue(long double r)
+value ScriptClientBase::CreateRealValue(double r)
 {
 	script_type_manager* typeManager = GetEngine()->GetEngine().GetPointer()->get_type_manager();
-	value res(typeManager->get_real_type(), (long double)r);
+	value res(typeManager->get_real_type(), (double)r);
 	return res;
 }
 value ScriptClientBase::CreateBooleanValue(bool b)
@@ -483,7 +560,7 @@ value ScriptClientBase::CreateStringValue(std::wstring s)
 	value res(typeManager->get_string_type(), s);
 	return res;
 }
-value ScriptClientBase::CreateRealArrayValue(const std::vector<long double>& list)
+value ScriptClientBase::CreateRealArrayValue(const std::vector<double>& list)
 {
 	script_type_manager* typeManager = GetEngine()->GetEngine().GetPointer()->get_type_manager();
 	value res(typeManager->get_string_type(), std::wstring());
@@ -605,7 +682,7 @@ value ScriptClientBase::Func_GetScriptArgumentCount(script_machine* machine, int
 {
 	ScriptClientBase* script = (ScriptClientBase*)machine->data;
 	int res = script->listValueArg_.size();
-	return value(machine->get_engine()->get_real_type(), (long double)res);
+	return value(machine->get_engine()->get_real_type(), (double)res);
 }
 value ScriptClientBase::Func_SetScriptResult(script_machine* machine, int argc, value const* argv)
 {
@@ -615,55 +692,67 @@ value ScriptClientBase::Func_SetScriptResult(script_machine* machine, int argc, 
 }
 
 //組み込み関数：数学系
-value ScriptClientBase::Func_Min(script_machine* machine, int argc, value const* argv)
-{
-	long double v1 = argv[0].as_real();
-	long double v2 = argv[1].as_real();
-	long double res = v1 <= v2 ? v1 : v2;
-	return value(machine->get_engine()->get_real_type(), res);
+double gstd::evaluate(NumericBinding id, double x, double y) {
+  switch (id) {
+  case NumericBinding::min: return x <= y ? x : y;
+  case NumericBinding::max: return x >= y ? x : y;
+  case NumericBinding::log: return ::engine::math::log(x);
+  case NumericBinding::log10: return ::engine::math::log10(x);
+  case NumericBinding::sin: return ::engine::math::sin(Math::DegreeToRadian(x));
+  case NumericBinding::cos: return ::engine::math::cos(Math::DegreeToRadian(x));
+  case NumericBinding::tan: return ::engine::math::tan(Math::DegreeToRadian(x));
+  case NumericBinding::asin: return Math::RadianToDegree(::engine::math::asin(x));
+  case NumericBinding::acos: return Math::RadianToDegree(::engine::math::acos(x));
+  case NumericBinding::atan: return Math::RadianToDegree(::engine::math::atan(x));
+  case NumericBinding::atan2: return Math::RadianToDegree(::engine::math::atan2(x, y));
+  case NumericBinding::none: break;
+  }
+  std::abort();
 }
-value ScriptClientBase::Func_Max(script_machine* machine, int argc, value const* argv)
-{
-	long double v1 = argv[0].as_real();
-	long double v2 = argv[1].as_real();
-	long double res = v1 >= v2 ? v1 : v2;
-	return value(machine->get_engine()->get_real_type(), res);
+
+value ScriptClientBase::Func_Min(script_machine* machine, int, value const* argv) {
+  auto x = evaluate(NumericBinding::min, argv[0].as_real(), argv[1].as_real());
+  return value(machine->get_engine()->get_real_type(), x);
 }
-value ScriptClientBase::Func_Log(script_machine* machine, int argc, value const* argv)
-{
-	return value(machine->get_engine()->get_real_type(), (long double)log(argv[0].as_real()));
+value ScriptClientBase::Func_Max(script_machine* machine, int, value const* argv) {
+  auto x = evaluate(NumericBinding::max, argv[0].as_real(), argv[1].as_real());
+  return value(machine->get_engine()->get_real_type(), x);
 }
-value ScriptClientBase::Func_Log10(script_machine* machine, int argc, value const* argv)
-{
-	return value(machine->get_engine()->get_real_type(), (long double)log10(argv[0].as_real()));
+value ScriptClientBase::Func_Log(script_machine* machine, int, value const* argv) {
+  auto x = evaluate(NumericBinding::log, argv[0].as_real(), 0.);
+  return value(machine->get_engine()->get_real_type(), x);
 }
-value ScriptClientBase::Func_Cos(script_machine* machine, int argc, value const* argv)
-{
-	return value(machine->get_engine()->get_real_type(), (long double)cos(Math::DegreeToRadian(argv[0].as_real())));
+value ScriptClientBase::Func_Log10(script_machine* machine, int, value const* argv) {
+  auto x = evaluate(NumericBinding::log10, argv[0].as_real(), 0.);
+  return value(machine->get_engine()->get_real_type(), x);
 }
-value ScriptClientBase::Func_Sin(script_machine* machine, int argc, value const* argv)
-{
-	return value(machine->get_engine()->get_real_type(), (long double)sin(Math::DegreeToRadian(argv[0].as_real())));
+value ScriptClientBase::Func_Sin(script_machine* machine, int, value const* argv) {
+  auto x = evaluate(NumericBinding::sin, argv[0].as_real(), 0.);
+  return value(machine->get_engine()->get_real_type(), x);
 }
-value ScriptClientBase::Func_Tan(script_machine* machine, int argc, value const* argv)
-{
-	return value(machine->get_engine()->get_real_type(), (long double)tan(Math::DegreeToRadian(argv[0].as_real())));
+value ScriptClientBase::Func_Cos(script_machine* machine, int, value const* argv) {
+  auto x = evaluate(NumericBinding::cos, argv[0].as_real(), 0.);
+  return value(machine->get_engine()->get_real_type(), x);
 }
-value ScriptClientBase::Func_Acos(script_machine* machine, int argc, value const* argv)
-{
-	return value(machine->get_engine()->get_real_type(), (long double)Math::RadianToDegree(acos(argv[0].as_real())));
+value ScriptClientBase::Func_Tan(script_machine* machine, int, value const* argv) {
+  auto x = evaluate(NumericBinding::tan, argv[0].as_real(), 0.);
+  return value(machine->get_engine()->get_real_type(), x);
 }
-value ScriptClientBase::Func_Asin(script_machine* machine, int argc, value const* argv)
-{
-	return value(machine->get_engine()->get_real_type(), (long double)Math::RadianToDegree(asin(argv[0].as_real())));
+value ScriptClientBase::Func_Asin(script_machine* machine, int, value const* argv) {
+  auto x = evaluate(NumericBinding::asin, argv[0].as_real(), 0.);
+  return value(machine->get_engine()->get_real_type(), x);
 }
-value ScriptClientBase::Func_Atan(script_machine* machine, int argc, value const* argv)
-{
-	return value(machine->get_engine()->get_real_type(), (long double)Math::RadianToDegree(atan(argv[0].as_real())));
+value ScriptClientBase::Func_Acos(script_machine* machine, int, value const* argv) {
+  auto x = evaluate(NumericBinding::acos, argv[0].as_real(), 0.);
+  return value(machine->get_engine()->get_real_type(), x);
 }
-value ScriptClientBase::Func_Atan2(script_machine* machine, int argc, value const* argv)
-{
-	return value(machine->get_engine()->get_real_type(), (long double)Math::RadianToDegree(atan2(argv[0].as_real(), argv[1].as_real())));
+value ScriptClientBase::Func_Atan(script_machine* machine, int, value const* argv) {
+  auto x = evaluate(NumericBinding::atan, argv[0].as_real(), 0.);
+  return value(machine->get_engine()->get_real_type(), x);
+}
+value ScriptClientBase::Func_Atan2(script_machine* machine, int, value const* argv) {
+  auto x = evaluate(NumericBinding::atan2, argv[0].as_real(), argv[1].as_real());
+  return value(machine->get_engine()->get_real_type(), x);
 }
 value ScriptClientBase::Func_Rand(script_machine* machine, int argc, value const* argv)
 {
@@ -672,7 +761,7 @@ value ScriptClientBase::Func_Rand(script_machine* machine, int argc, value const
 
 	double min = argv[0].as_real();
 	double max = argv[1].as_real();
-	long double res = script->mt_->GetReal(min, max);
+	double res = script->mt_->GetReal(min, max);
 	return value(machine->get_engine()->get_real_type(), res);
 }
 
@@ -802,13 +891,13 @@ value ScriptClientBase::Func_AtoI(script_machine* machine, int argc, value const
 {
 	std::wstring str = argv[0].as_string();
 	int num = StringUtility::ToInteger(str);
-	return value(machine->get_engine()->get_real_type(), (long double)num);
+	return value(machine->get_engine()->get_real_type(), (double)num);
 }
 value ScriptClientBase::Func_AtoR(script_machine* machine, int argc, value const* argv)
 {
 	std::wstring str = argv[0].as_string();
 	double num = StringUtility::ToDouble(str);
-	return value(machine->get_engine()->get_real_type(), (long double)num);
+	return value(machine->get_engine()->get_real_type(), (double)num);
 }
 value ScriptClientBase::Func_TrimString(script_machine* machine, int argc, value const* argv)
 {
@@ -919,9 +1008,9 @@ value ScriptClientBase::Func_SetCommonData(script_machine* machine, int argc, va
 {
 	ScriptClientBase* script = (ScriptClientBase*)machine->data;
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
-	std::string area = commonDataManager->GetDefaultAreaName();
+	auto const& area = commonDataManager->GetDefaultAreaName();
 
-	std::string key = to_mbcs(argv[0].as_string());
+	auto const& key = commonDataManager->Intern(argv[0]);
 	value val = argv[1];
 	if (!commonDataManager->IsExists(area))
 		return value();
@@ -933,22 +1022,17 @@ value ScriptClientBase::Func_GetCommonData(script_machine* machine, int argc, va
 {
 	ScriptClientBase* script = (ScriptClientBase*)machine->data;
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
-	std::string area = commonDataManager->GetDefaultAreaName();
+	auto const& area = commonDataManager->GetDefaultAreaName();
 
-	std::string key = to_mbcs(argv[0].as_string());
-	value dv = argv[1];
-	if (!commonDataManager->IsExists(area))
-		return dv;
-	gstd::ref_count_ptr<ScriptCommonData> data = commonDataManager->GetData(area);
-	if (!data->IsExists(key))
-		return dv;
-	return data->GetValue(key);
+	auto const& key = commonDataManager->Intern(argv[0]);
+	auto data=commonDataManager->GetData(area);
+ return data==NULL?argv[1]:data->GetValue(key,argv[1]);
 }
 value ScriptClientBase::Func_ClearCommonData(script_machine* machine, int argc, value const* argv)
 {
 	ScriptClientBase* script = (ScriptClientBase*)machine->data;
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
-	std::string area = commonDataManager->GetDefaultAreaName();
+	auto const& area = commonDataManager->GetDefaultAreaName();
 
 	if (!commonDataManager->IsExists(area))
 		return value();
@@ -960,9 +1044,9 @@ value ScriptClientBase::Func_DeleteCommonData(script_machine* machine, int argc,
 {
 	ScriptClientBase* script = (ScriptClientBase*)machine->data;
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
-	std::string area = commonDataManager->GetDefaultAreaName();
+	auto const& area = commonDataManager->GetDefaultAreaName();
 
-	std::string key = to_mbcs(argv[0].as_string());
+	auto const& key = commonDataManager->Intern(argv[0]);
 	if (!commonDataManager->IsExists(area))
 		return value();
 	gstd::ref_count_ptr<ScriptCommonData> data = commonDataManager->GetData(area);
@@ -974,8 +1058,8 @@ value ScriptClientBase::Func_SetAreaCommonData(script_machine* machine, int argc
 	ScriptClientBase* script = (ScriptClientBase*)machine->data;
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
 
-	std::string area = to_mbcs(argv[0].as_string());
-	std::string key = to_mbcs(argv[1].as_string());
+	auto const& area = commonDataManager->Intern(argv[0]);
+	auto const& key = commonDataManager->Intern(argv[1]);
 	value val = argv[2];
 
 	if (!commonDataManager->IsExists(area))
@@ -989,15 +1073,10 @@ value ScriptClientBase::Func_GetAreaCommonData(script_machine* machine, int argc
 	ScriptClientBase* script = (ScriptClientBase*)machine->data;
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
 
-	std::string area = to_mbcs(argv[0].as_string());
-	std::string key = to_mbcs(argv[1].as_string());
-	value dv = argv[2];
-	if (!commonDataManager->IsExists(area))
-		return dv;
-	gstd::ref_count_ptr<ScriptCommonData> data = commonDataManager->GetData(area);
-	if (!data->IsExists(key))
-		return dv;
-	return data->GetValue(key);
+	auto const& area = commonDataManager->Intern(argv[0]);
+	auto const& key = commonDataManager->Intern(argv[1]);
+	auto data=commonDataManager->GetData(area);
+ return data==NULL?argv[2]:data->GetValue(key,argv[2]);
 }
 value ScriptClientBase::Func_ClearAreaCommonData(script_machine* machine, int argc, value const* argv)
 {
@@ -1156,6 +1235,7 @@ ScriptCommonDataManager::~ScriptCommonDataManager()
 void ScriptCommonDataManager::Clear()
 {
 	mapData_.clear();
+ names_.clear();
 }
 bool ScriptCommonDataManager::IsExists(std::string name)
 {
@@ -1174,11 +1254,24 @@ void ScriptCommonDataManager::CopyArea(std::string nameDest, std::string nameSrc
 	dataDest->Copy(dataSrc);
 	mapData_[nameDest] = dataDest;
 }
-gstd::ref_count_ptr<ScriptCommonData> ScriptCommonDataManager::GetData(std::string name)
+std::string const& ScriptCommonDataManager::Intern(value const& key)
 {
-	if (!IsExists(name))
-		return NULL;
-	return mapData_[name];
+ auto const text=key.points();
+ if(!text.empty()){
+  if(auto it=names_.find(text);it!=names_.end())return it->second;
+  return names_.emplace(std::u32string(text),to_mbcs(key.as_string())).first->second;
+ }
+ // Conversions of non-strings have the original formatting semantics.
+ auto raw=key.as_string();
+ std::u32string points;
+ for(wchar_t unit:raw)points.push_back(unit);
+ return names_.try_emplace(std::move(points),to_mbcs(raw)).first->second;
+}
+gstd::ref_count_ptr<ScriptCommonData> ScriptCommonDataManager::GetData(std::string const& name)
+{
+ auto it=mapData_.find(name);
+ if(it==mapData_.end())return NULL;
+ return it->second;
 }
 void ScriptCommonDataManager::SetData(std::string name, gstd::ref_count_ptr<ScriptCommonData> commonData)
 {
@@ -1211,11 +1304,10 @@ bool ScriptCommonData::IsExists(std::string name)
 {
 	return mapValue_.find(name) != mapValue_.end();
 }
-gstd::value ScriptCommonData::GetValue(std::string name)
+gstd::value ScriptCommonData::GetValue(std::string const& name, value const& fallback)
 {
-	if (!IsExists(name))
-		return value();
-	return mapValue_[name];
+ auto const found=mapValue_.find(name);
+ return found==mapValue_.end()?fallback:found->second;
 }
 void ScriptCommonData::SetValue(std::string name, gstd::value v)
 {
@@ -1276,7 +1368,7 @@ gstd::value ScriptCommonData::_ReadRecord(gstd::ByteBuffer& buffer, int depth)
 	auto* types = ScriptClientBase::GetDefaultScriptTypeManager();
 	int kind = buffer.ReadInteger();
 	if (kind == type_data::tk_real && remaining() >= sizeof(double))
-		return value(types->get_real_type(), static_cast<long double>(buffer.ReadDouble()));
+		return value(types->get_real_type(), static_cast<double>(buffer.ReadDouble()));
 	if (kind == type_data::tk_boolean && remaining() >= 1) {
 		char bit = buffer.ReadCharacter();
 		if (bit == 0 || bit == 1) return value(types->get_boolean_type(), bit != 0);
@@ -1352,7 +1444,7 @@ void ScriptCommonData::_WriteRecord(gstd::ByteBuffer& buffer, gstd::value& comVa
 		buffer.WriteInteger(arrayLength);
 
 		for (int iArray = 0; iArray < arrayLength; iArray++) {
-			value& arrayValue = comValue.index_as_array(iArray);
+			value arrayValue = comValue.index_as_array(iArray);
 			_WriteRecord(buffer, arrayValue);
 		}
 	}

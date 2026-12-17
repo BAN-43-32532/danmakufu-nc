@@ -78,7 +78,8 @@ public:
 	enum {
 		ID_SCRIPT_FREE = -1,
 	};
-	static script_type_manager* GetDefaultScriptTypeManager() { return &typeManagerDefault_; }
+	static inline bool enable_disk_cache{};
+ static script_type_manager* GetDefaultScriptTypeManager() { return &typeManagerDefault_; }
 
 public:
 	ScriptClientBase();
@@ -105,11 +106,11 @@ public:
 	void SetArgumentValue(value v, int index = 0);
 	value GetResultValue() { return valueRes_; }
 
-	value CreateRealValue(long double r);
+	value CreateRealValue(double r);
 	value CreateBooleanValue(bool b);
 	value CreateStringValue(std::string s);
 	value CreateStringValue(std::wstring s);
-	value CreateRealArrayValue(const std::vector<long double>& list);
+	value CreateRealArrayValue(const std::vector<double>& list);
 	value CreateStringArrayValue(std::vector<std::string>& list);
 	value CreateStringArrayValue(std::vector<std::wstring>& list);
 	value CreateValueArrayValue(std::vector<value>& list);
@@ -186,7 +187,8 @@ public:
 protected:
 	bool bError_;
 	gstd::ref_count_ptr<ScriptEngineCache> cache_;
-	gstd::ref_count_ptr<ScriptEngineData> engine_;
+	std::uint64_t dependency_hash_{};
+ gstd::ref_count_ptr<ScriptEngineData> engine_;
 	script_machine* machine_;
 
 	std::vector<function> func_;
@@ -246,12 +248,13 @@ public:
 	virtual ~ScriptCommonDataManager();
 	void Clear();
 
-	std::string GetDefaultAreaName() { return nameAreaDefailt_; }
+	std::string const& Intern(value const& key);
+ std::string const& GetDefaultAreaName() { return nameAreaDefailt_; }
 	void SetDefaultAreaName(std::string name) { nameAreaDefailt_ = name; }
 	bool IsExists(std::string name);
 	void CreateArea(std::string name);
 	void CopyArea(std::string nameDest, std::string nameSrc);
-	gstd::ref_count_ptr<ScriptCommonData> GetData(std::string name);
+	gstd::ref_count_ptr<ScriptCommonData> GetData(std::string const& name);
 	void SetData(std::string name, gstd::ref_count_ptr<ScriptCommonData> commonData);
 	std::vector<std::string> GetKeyList();
 
@@ -259,7 +262,8 @@ public:
 
 protected:
 	gstd::CriticalSection lock_;
-	std::string nameAreaDefailt_;
+	std::map<std::u32string,std::string,std::less<>> names_;
+ std::string nameAreaDefailt_;
 	std::map<std::string, gstd::ref_count_ptr<ScriptCommonData>> mapData_;
 };
 
@@ -272,7 +276,7 @@ public:
 	virtual ~ScriptCommonData();
 	void Clear();
 	bool IsExists(std::string name);
-	gstd::value GetValue(std::string name);
+	gstd::value GetValue(std::string const& name, gstd::value const& fallback = {});
 	void SetValue(std::string name, gstd::value v);
 	void DeleteValue(std::string name);
 	void Copy(gstd::ref_count_ptr<ScriptCommonData> dataSrc);

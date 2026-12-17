@@ -130,7 +130,7 @@ public:
 
 	static void InitializeFPU();
 
-	static double Round(double val) { return floorl(val + 0.5); }
+	static double Round(double val) { return floor(val + 0.5); }
 };
 
 //================================================================
@@ -522,7 +522,8 @@ protected:
 	int pointer_; //今の位置
 	Token token_; //現在のトークン
 	bool bPermitSignNumber_;
-	std::list<Token> listDebugToken_;
+	struct TokenPosition {Token::Type type; int start,end;};
+ std::vector<TokenPosition> listDebugToken_;
 
 	wchar_t _CurrentChar();
 	wchar_t _NextChar(); //ポインタを進めて次の文字を調べる

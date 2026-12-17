@@ -85,3 +85,23 @@ function CheckPart() { CheckNested(); }
 [IO.File]::WriteAllText("$work/nested.txt", 'function CheckNested() { WriteLog("#include in string"); }', $encodings[2])
 Test-Package '(?s)#include in string.*本文ｶ'
 Write-Output "36 encoding pairs, Unicode operations, save/load, nested and duplicate includes and parent diagnostics passed"
+
+# A dependency-only change must invalidate the entry even when the file
+# size and timestamp do not change. The line map must survive a cache hit.
+function Test-CacheRun([string]$Text, [bool]$Hit, [switch]$Bypass) {
+    $arguments='--headless --frames 3 --profile'
+    if ($Bypass) { $arguments+=' --no-script-cache' }
+    $run=Start-Process -FilePath "$work/dnh_woo2.exe" -WorkingDirectory $work -ArgumentList $arguments -NoNewWindow -PassThru -Wait -RedirectStandardOutput "$work/out" -RedirectStandardError "$work/err"
+    $profile=Get-Content "$work/err" -Raw
+    $log=Get-Content "$work/dnh_woo2.log" -Encoding utf8 -Raw
+    if ($run.ExitCode -or $profile -notmatch 'cache_hits=(\d+) programs=(\d+)' -or $Matches[2] -eq '0' -or
+        (($Matches[1] -eq $Matches[2]) -ne $Hit) -or !$log.Contains($Text)) { throw "$work $profile $Text" }
+}
+Test-CacheRun '#include in string' $true
+$stamp=(Get-Item "$work/nested.txt").LastWriteTimeUtc
+[IO.File]::WriteAllText("$work/nested.txt",'function CheckNested() { WriteLog("revision in string"); }',$encodings[2])
+[IO.File]::SetLastWriteTimeUtc("$work/nested.txt",$stamp)
+Test-CacheRun 'revision in string' $false
+Test-CacheRun 'revision in string' $true
+Test-CacheRun 'revision in string' $false -Bypass
+Test-CacheRun 'revision in string' $true

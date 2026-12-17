@@ -614,7 +614,7 @@ wchar_t Scanner::_CurrentChar()
 	wchar_t res = L'\0';
 	if (typeEncoding_ == Encoding::UTF16LE) {
 		if (pointer_ + 1 < buffer_.size())
-			res = (wchar_t&)buffer_[pointer_];
+			memcpy(&res,buffer_.data()+pointer_,sizeof res);
 	} else {
 		if (pointer_ < buffer_.size()) {
 			char ch = buffer_[pointer_];
@@ -635,10 +635,11 @@ wchar_t Scanner::_NextChar()
 		Logger::WriteTop(target);
 
 		int index = 1;
-		std::list<Token>::iterator itr;
-		for (itr = listDebugToken_.begin(); itr != listDebugToken_.end(); itr++) {
-			Token token = *itr;
-			std::wstring log = StringUtility::Format(L"  %2d token -> type=%2d, element=%s, start=%d, end=%d",
+		for(auto const& tokenPos:listDebugToken_){
+   auto element=GetString(tokenPos.start,tokenPos.end);
+   if(tokenPos.type==Token::TK_STRING)element=StringUtility::ReplaceAll(element,L"\\\"",L"\"");
+   Token token(tokenPos.type,element,tokenPos.start,tokenPos.end);
+   std::wstring log = StringUtility::Format(L"  %2d token -> type=%2d, element=%s, start=%d, end=%d",
 				index, token.GetType(), token.GetElement().c_str(), token.GetStartPointer(), token.GetEndPointer());
 			Logger::WriteTop(log);
 			index++;
@@ -852,20 +853,20 @@ Token& Scanner::Next(bool materialize)
 			type = Token::TK_MINUS;
 		}
 
-		if (!bPermitSignNumber_ || !iswdigit(ch))
+		if (!bPermitSignNumber_ || !(ch>=L'0' && ch<=L'9'))
 			break; //次が数字でないなら抜ける
 	}
 
 	default: {
-		if (iswdigit(ch)) {
+		if ((ch>=L'0' && ch<=L'9')) {
 			//整数か実数
-			while (iswdigit(ch))
+			while ((ch>=L'0' && ch<=L'9'))
 				ch = _NextChar(); //数字だけの間ポインタを進める
 			type = Token::TK_INT;
 			if (ch == L'.') {
 				//実数か整数かを調べる。小数点があったら実数
 				ch = _NextChar();
-				while (iswdigit(ch))
+				while ((ch>=L'0' && ch<=L'9'))
 					ch = _NextChar(); //数字だけの間ポインタを進める
 				type = Token::TK_REAL;
 			}
@@ -873,14 +874,14 @@ Token& Scanner::Next(bool materialize)
 			if (ch == L'E' || ch == L'e') {
 				//1E-5みたいなケース
 				ch = _NextChar();
-				while (iswdigit(ch) || ch == L'-')
+				while ((ch>=L'0' && ch<=L'9') || ch == L'-')
 					ch = _NextChar(); //数字だけの間ポインタを進める
 				type = Token::TK_REAL;
 			}
 
-		} else if (iswalpha(ch) || ch == L'_' || ch >= 0x80) {
+		} else if (((ch>=L'A' && ch<=L'Z') || (ch>=L'a' && ch<=L'z') || (ch>=128 && iswalpha(ch))) || ch == L'_' || ch >= 0x80) {
 			//たぶん識別子
-			while (iswalpha(ch) || iswdigit(ch) || ch == L'_' || ch >= 0x80)
+			while (((ch>=L'A' && ch<=L'Z') || (ch>=L'a' && ch<=L'z') || (ch>=128 && iswalpha(ch))) || (ch>=L'0' && ch<=L'9') || ch == L'_' || ch >= 0x80)
 				ch = _NextChar(); //たぶん識別子な間ポインタを進める
 			type = Token::TK_ID;
 		} else {
@@ -892,44 +893,22 @@ Token& Scanner::Next(bool materialize)
 	}
 	}
 
-	// The include pass only needs token boundaries until it sees a directive.
-	if (!materialize) {
-		std::wstring empty;
-		token_ = Token(type, empty, posStart, pointer_);
-		return token_;
-	}
-	if (type == Token::TK_STRING) {
-		std::wstring wstr;
-		if (typeEncoding_ == Encoding::UTF16LE) {
-			wchar_t* pPosStart = (wchar_t*)&buffer_[posStart];
-			wchar_t* pPosEnd = (wchar_t*)&buffer_[pointer_];
-			wstr = std::wstring(pPosStart, pPosEnd);
-			wstr = StringUtility::ReplaceAll(wstr, L"\\\"", L"\"");
-		} else {
-			char* pPosStart = &buffer_[posStart];
-			char* pPosEnd = &buffer_[pointer_];
-			std::string str = std::string(pPosStart, pPosEnd);
-			str = StringUtility::ReplaceAll(str, "\\\"", "\"");
-			wstr = StringUtility::ConvertMultiToWide(str);
-		}
+ token_.type_=type;
+ token_.posStart_=posStart;
+ token_.posEnd_=pointer_;
+ auto& text=token_.element_;
+ if(!materialize) {
+  text.clear();
+  return token_;
+ }
+ // The scanner normalizes all input to UTF-16LE. Reuse the token's
+ // capacity rather than allocating and copying a string for every identifier.
+ auto const bytes=static_cast<size_t>(pointer_-posStart);
+ text.resize(bytes/sizeof(wchar_t));
+ if(bytes)memcpy(text.data(),buffer_.data()+posStart,bytes);
+ if(type==Token::TK_STRING)text=StringUtility::ReplaceAll(text,L"\\\"",L"\"");
 
-		token_ = Token(type, wstr, posStart, pointer_);
-	} else {
-		std::wstring wstr;
-		if (typeEncoding_ == Encoding::UTF16LE) {
-			wchar_t* pPosStart = (wchar_t*)&buffer_[posStart];
-			wchar_t* pPosEnd = (wchar_t*)&buffer_[pointer_];
-			wstr = std::wstring(pPosStart, pPosEnd);
-		} else {
-			char* pPosStart = &buffer_[posStart];
-			char* pPosEnd = &buffer_[pointer_];
-			std::string str = std::string(pPosStart, pPosEnd);
-			wstr = StringUtility::ConvertMultiToWide(str);
-		}
-		token_ = Token(type, wstr, posStart, pointer_);
-	}
-
-	listDebugToken_.push_back(token_);
+	listDebugToken_.push_back({type,posStart,pointer_});
 
 	return token_;
 }

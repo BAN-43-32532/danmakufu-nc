@@ -2,6 +2,7 @@
 #include "StgPlayer.hpp"
 #include "StgStageScript.hpp"
 #include "StgSystem.hpp"
+import dnh.engine.math;
 import dnh.engine.simd;
 
 /**********************************************************
@@ -513,16 +514,14 @@ StgItemRenderer* StgItemData::GetRenderer(int type)
 StgItemRenderer::StgItemRenderer()
 {
 	countRenderVertex_ = 0;
-	SetVertexCount(256 * 256);
 }
 int StgItemRenderer::GetVertexCount()
 {
-	int res = countRenderVertex_;
-	res = min(countRenderVertex_, vertex_.GetSize() / strideVertexStreamZero_);
-	return res;
+	return countRenderVertex_;
 }
 void StgItemRenderer::Render()
 {
+	if (!countRenderVertex_) return;
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	graphics->session.draw(typePrimitive_,_GetPrimitiveCount(),vertex_.GetPointer(),vertexIndices_,texture_[0].GetPointer(),0);
 
@@ -531,6 +530,15 @@ void StgItemRenderer::Render()
 }
 void StgItemRenderer::AddVertex(VERTEX_TLX& vertex)
 {
+  // Woo caps this stream at 256 * 256 vertices. Start with one quad
+  // and double on demand. ByteBuffer preserves previously appended vertices.
+  // A texture/blend pair never submitted needs no backing pages.
+  constexpr int limit = 256 * 256;
+  if (countRenderVertex_ >= limit) return;
+  if (countRenderVertex_ * strideVertexStreamZero_ == vertex_.GetSize()) {
+    auto const capacity = countRenderVertex_ ? (std::min)(limit, 2 * countRenderVertex_) : 6;
+    vertex_.SetSize(capacity * strideVertexStreamZero_);
+  }
 	SetVertex(countRenderVertex_, vertex);
 	countRenderVertex_++;
 }
@@ -572,7 +580,7 @@ void StgItemObject::Work()
 		if (!bDefaultMovePattern && IsMoveToPlayer()) {
 			double speed = 8;
 			ref_count_ptr<StgPlayerObject>::unsync objPlayer = stageController_->GetPlayerObject();
-			double angle = atan2(objPlayer->GetY() - GetPositionY(), objPlayer->GetX() - GetPositionX());
+			double angle = ::engine::math::atan2(objPlayer->GetY() - GetPositionY(), objPlayer->GetX() - GetPositionX());
 			double angDirection = Math::RadianToDegree(angle);
 			SetSpeed(speed);
 			SetDirectionAngle(angDirection);
@@ -720,7 +728,7 @@ void StgItemObject::_CreateScoreItem()
 	objectManager->AddObject(obj);
 	itemManager->AddItem(obj);
 }
-void StgItemObject::_NotifyEventToPlayerScript(std::vector<long double>& listValue)
+void StgItemObject::_NotifyEventToPlayerScript(std::vector<double>& listValue)
 {
 	//自機スクリプトへ通知
 	ref_count_ptr<StgPlayerObject>::unsync player = stageController_->GetPlayerObject();
@@ -732,7 +740,7 @@ void StgItemObject::_NotifyEventToPlayerScript(std::vector<long double>& listVal
 
 	scriptPlayer->RequestEvent(StgStageItemScript::EV_GET_ITEM, listScriptValue);
 }
-void StgItemObject::_NotifyEventToItemScript(std::vector<long double>& listValue)
+void StgItemObject::_NotifyEventToItemScript(std::vector<double>& listValue)
 {
 	//アイテムスクリプトへ通知
 	StgStageScriptManager* stageScriptManager = stageController_->GetScriptManagerP();
@@ -789,7 +797,7 @@ StgItemObject_1UP::StgItemObject_1UP(StgStageController* stageController)
 }
 void StgItemObject_1UP::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
 {
-	std::vector<long double> listValue;
+	std::vector<double> listValue;
 	listValue.push_back(typeItem_);
 	listValue.push_back(idObject_);
 	_NotifyEventToPlayerScript(listValue);
@@ -809,7 +817,7 @@ StgItemObject_Bomb::StgItemObject_Bomb(StgStageController* stageController)
 }
 void StgItemObject_Bomb::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
 {
-	std::vector<long double> listValue;
+	std::vector<double> listValue;
 	listValue.push_back(typeItem_);
 	listValue.push_back(idObject_);
 	_NotifyEventToPlayerScript(listValue);
@@ -834,7 +842,7 @@ void StgItemObject_Power::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 		_CreateScoreItem();
 	stageController_->GetStageInformation()->AddScore(score_);
 
-	std::vector<long double> listValue;
+	std::vector<double> listValue;
 	listValue.push_back(typeItem_);
 	listValue.push_back(idObject_);
 	_NotifyEventToPlayerScript(listValue);
@@ -858,7 +866,7 @@ void StgItemObject_Point::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 		_CreateScoreItem();
 	stageController_->GetStageInformation()->AddScore(score_);
 
-	std::vector<long double> listValue;
+	std::vector<double> listValue;
 	listValue.push_back(typeItem_);
 	listValue.push_back(idObject_);
 	_NotifyEventToPlayerScript(listValue);
@@ -1081,7 +1089,7 @@ void StgItemObject_User::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync 
 		_CreateScoreItem();
 	stageController_->GetStageInformation()->AddScore(score_);
 
-	std::vector<long double> listValue;
+	std::vector<double> listValue;
 	listValue.push_back(typeItem_);
 	listValue.push_back(idObject_);
 	_NotifyEventToItemScript(listValue);
@@ -1120,7 +1128,7 @@ void StgMovePattern_Item::Move()
 	if (typeMove_ == MOVE_TOPLAYER || itemObject->IsMoveToPlayer()) {
 		velocity = 8;
 		ref_count_ptr<StgPlayerObject>::unsync objPlayer = stageController->GetPlayerObject();
-		double angle = atan2(objPlayer->GetY() - py, objPlayer->GetX() - px);
+		double angle = ::engine::math::atan2(objPlayer->GetY() - py, objPlayer->GetX() - px);
 		directionDegrees = Math::RadianToDegree(angle);
 	} else if (typeMove_ == MOVE_TOPOSITION_A) {
 		double tarX = px;
@@ -1130,7 +1138,7 @@ void StgMovePattern_Item::Move()
 		double toY = posTo_.y;
 		velocity = std::sqrt(gstd::Math::Square(toX - tarX) + gstd::Math::Square(toY - tarY)) / 16;
 
-		double angle = atan2(toY - tarY, toX - tarX);
+		double angle = ::engine::math::atan2(toY - tarY, toX - tarX);
 		directionDegrees = Math::RadianToDegree(angle);
 		if (frame_ == 60) {
 			velocity = 0;

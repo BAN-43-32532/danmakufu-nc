@@ -119,6 +119,10 @@ struct GlyphAtlas::Impl {
       IDWriteFactory5_UnregisterFontFileLoader(custom.get(), reinterpret_cast<IDWriteFontFileLoader*>(loader.get()));
   }
 
+  // Installing a font validates its file immediately. A burst of installs
+  // needs only one merge with the system collection, at the first lookup.
+  bool collection_pending{};
+
   auto install(std::span<std::byte const> bytes) -> status {
     if (bytes.empty() || bytes.size() > UINT32_MAX || !side) return invalid;
     if (!loader.get()) {
@@ -138,9 +142,6 @@ struct GlyphAtlas::Impl {
     }
     Com<IDWriteFontFile>        file;
     Com<IDWriteFontSetBuilder1> builder;
-    Com<IDWriteFontSet>         system, combined;
-    Com<IDWriteFontCollection>  replacement;
-    Com<IDWriteFontCollection1> updated;
     if (
       FAILED(IDWriteInMemoryFontFileLoader_CreateInMemoryFontFileReference(
         loader.get(),
@@ -154,7 +155,25 @@ struct GlyphAtlas::Impl {
       || FAILED(IDWriteFontSetBuilder1_AddFontFile(builder.get(), file.get()))
     )
       return invalid;
-    for (auto& installed: files)
+    files.push_back(std::move(file));
+    collection_pending = true;
+    fonts.clear();
+    reset();
+    return {};
+  }
+
+  auto refresh() -> status {
+    if (!collection_pending) return {};
+    Com<IDWriteFontSetBuilder1> builder;
+    Com<IDWriteFontSet>         system, combined;
+    Com<IDWriteFontCollection>  replacement;
+    Com<IDWriteFontCollection1> updated;
+    if (
+      FAILED(IDWriteFactory5_CreateFontSetBuilder(custom.get(), builder.put()))
+      || FAILED(IDWriteFontSetBuilder1_AddFontFile(builder.get(), files.back().get()))
+    )
+      return unavailable;
+    for (auto& installed: std::span(files).first(files.size() - 1))
       if (FAILED(IDWriteFontSetBuilder1_AddFontFile(builder.get(), installed.get()))) return unavailable;
     if (
       FAILED(IDWriteFactory5_GetSystemFontSet(custom.get(), system.put()))
@@ -164,10 +183,8 @@ struct GlyphAtlas::Impl {
       || FAILED(IDWriteFontCollection1_QueryInterface(updated.get(), IID_IDWriteFontCollection, replacement.address()))
     )
       return unavailable;
-    files.push_back(std::move(file));
-    collection = std::move(replacement);
-    fonts.clear();
-    reset();
+    collection         = std::move(replacement);
+    collection_pending = false;
     return {};
   }
 
@@ -305,6 +322,7 @@ struct GlyphAtlas::Impl {
       || style.align > alignment::trailing
     )
       return invalid;
+    if (!refresh()) return unavailable;
     std::vector<std::wstring> names{
       widen(style.family), L"Yu Gothic UI", L"Segoe UI", L"Meiryo", L"Microsoft YaHei", L"MS Gothic"
     };
@@ -451,7 +469,8 @@ auto GlyphAtlas::install_font(std::span<std::byte const> bytes) -> status { retu
 auto GlyphAtlas::has_family(std::string_view family) const -> bool {
   UINT32 index{};
   BOOL   exists{};
-  return impl_->collection.get()
+  return impl_->refresh()
+      && impl_->collection.get()
       && SUCCEEDED(
            IDWriteFontCollection_FindFamilyName(impl_->collection.get(), widen(family).c_str(), &index, &exists)
       )

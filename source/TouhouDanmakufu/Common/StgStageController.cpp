@@ -292,7 +292,7 @@ void StgStageController::_SetupReplayTargetCommonDataArea(_int64 idScript)
 	std::set<std::string> listArea;
 	int arrayLength = res.length_as_array();
 	for (int iArray = 0; iArray < arrayLength; iArray++) {
-		value& arrayValue = res.index_as_array(iArray);
+		value arrayValue = res.index_as_array(iArray);
 		std::string area = to_mbcs(arrayValue.as_string());
 		listArea.insert(area);
 	}

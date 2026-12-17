@@ -1,5 +1,6 @@
 #include "StgCommon.hpp"
 #include "StgSystem.hpp"
+import dnh.engine.math;
 import dnh.engine.simd;
 
 /**********************************************************
@@ -210,7 +211,7 @@ void StgMovePattern_Angle::_Activate()
 			double py = target_->GetPositionY();
 			double tx = obj->GetPositionX();
 			double ty = obj->GetPositionY();
-			double angle = Math::RadianToDegree(atan2(ty - py, tx - px));
+			double angle = Math::RadianToDegree(::engine::math::atan2(ty - py, tx - px));
 			local_angDirection += angle;
 		}
 	}
@@ -273,7 +274,7 @@ double StgMovePattern_XY::GetDirectionAngle()
 {
   auto& local_speedX = Parameter(Column::speed, speedX_);
   auto& local_speedY = Parameter(Column::angle, speedY_);
-	double res = Math::RadianToDegree(atan2(local_speedY, local_speedX));
+	double res = Math::RadianToDegree(::engine::math::atan2(local_speedY, local_speedX));
 	return res;
 }
 
@@ -336,7 +337,7 @@ void StgMovePattern_Line::SetAtSpeed(double tx, double ty, double speed)
 	double ny = target_->GetPositionY();
 	double dist = std::sqrt(gstd::Math::Square(tx - nx) + gstd::Math::Square(ty - ny));
 	speed_ = speed;
-	angDirection_ = Math::RadianToDegree(atan2(ty - ny, tx - nx));
+	angDirection_ = Math::RadianToDegree(::engine::math::atan2(ty - ny, tx - nx));
 	frameStop_ = dist / speed;
 }
 void StgMovePattern_Line::SetAtFrame(double tx, double ty, double frame)
@@ -348,7 +349,7 @@ void StgMovePattern_Line::SetAtFrame(double tx, double ty, double frame)
 	double ny = target_->GetPositionY();
 	double dist = std::sqrt(gstd::Math::Square(tx - nx) + gstd::Math::Square(ty - ny));
 	speed_ = dist / frame;
-	angDirection_ = Math::RadianToDegree(atan2(ty - ny, tx - nx));
+	angDirection_ = Math::RadianToDegree(::engine::math::atan2(ty - ny, tx - nx));
 	frameStop_ = frame;
 }
 void StgMovePattern_Line::SetAtWait(double tx, double ty, double weight, double maxSpeed)
@@ -362,5 +363,5 @@ void StgMovePattern_Line::SetAtWait(double tx, double ty, double weight, double 
 	double ny = target_->GetPositionY();
 	double dist = std::sqrt(gstd::Math::Square(tx - nx) + gstd::Math::Square(ty - ny));
 	speed_ = maxSpeed_;
-	angDirection_ = Math::RadianToDegree(atan2(ty - ny, tx - nx));
+	angDirection_ = Math::RadianToDegree(::engine::math::atan2(ty - ny, tx - nx));
 }

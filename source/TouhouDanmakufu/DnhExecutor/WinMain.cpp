@@ -22,6 +22,7 @@ struct Session {
 	engine::EngineContext core;
 	woo::BatchContext batch;
 	woo::Profile profile;
+ gstd::script_machine::RetiredFrames retired;
 	gstd::EngineServices services{core.log, core.jobs, core.audio, core.files};
 	engine::platform::Window window;
 	engine::platform::WindowMetrics metrics;
@@ -49,6 +50,7 @@ auto configure(DnhConfiguration& config) -> engine::platform::WindowConfig
 auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   gstd::DebugUtility::DumpMemoryLeaksOnExit();
   bool profile = false;
+  gstd::ScriptClientBase::enable_disk_cache=true;
   bool                               headless = false, warp = false, dump_layers = false;
   int warp_from{}, warp_scale{1}, stage_seed{};
   bool sample_only{},hold_shot{};
@@ -67,6 +69,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   for (int i = 1; i < argc; ++i) {
     std::string_view arg = argv[i];
     if (arg == "--headless") headless = true;
+    else if(arg=="--no-script-cache") gstd::ScriptClientBase::enable_disk_cache=false;
     else if(arg=="--profile") profile=true;
     else if (arg.starts_with("--simd=")) {
       if (!plan.select(arg.substr(7))) {
@@ -138,6 +141,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   auto* session         = new Session(headless,plan);
   *state                = session;
   if(profile) session->profile.start();
+  if(!headless)gstd::script_machine::retirement=&session->retired;
   auto*          config = DnhConfiguration::CreateInstance();
   for (auto const& [key, setting] : config->graphics) options.try_emplace(key, setting);
   BackendRequest request{options["backend"], strict, options["gpu_boost"] != "0"};
@@ -299,10 +303,13 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
       if (!app->sync_display_hz || app->sync_display_hz >= fps->GetFps() * .98) session.wait_for_slot();
       // Keep making bounded progress even on uncapped frames with no slack.
       for (int step = 0; step < 8 && session.drain_retired_step(); ++step) {}
+      auto& frames=static_cast<Session*>(state)->retired;
+      frames.drain_one();
       // Bound each wait to 1 ms. The pacer reserves the final 2 ms for timer alignment.
       fps->WaitForSample([&] {
         auto* graphics = EDirectGraphics::GetInstance();
         if (graphics && graphics->session.drain_retired_step()) return true;
+        if(frames.drain_one())return true;
         if (SDL_WaitEventTimeout(&event, 1)) result = SDL_AppEvent(state, &event);
         return result == SDL_APP_CONTINUE;
       });
@@ -326,6 +333,7 @@ void SDLCALL SDL_AppQuit(void* state, SDL_AppResult) {
 		guarded([&] { app->Finish(); return SDL_APP_SUCCESS; });
 	}
 	EApplication::DeleteInstance();
+ gstd::script_machine::retirement=nullptr;
 	EPathProperty::DeleteInstance();
 	ELogger::DeleteInstance();
 	DnhConfiguration::DeleteInstance();

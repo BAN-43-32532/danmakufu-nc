@@ -9,6 +9,20 @@ module;
 export module dnh.engine.math;
 
 export namespace engine::math {
+static_assert(
+  std::numeric_limits<double>::is_iec559 && sizeof(double) == 8 && std::numeric_limits<double>::digits == 53
+);
+[[nodiscard]] auto tan(double x) noexcept -> double;
+[[nodiscard]] auto atan(double x) noexcept -> double;
+[[nodiscard]] auto asin(double x) noexcept -> double;
+[[nodiscard]] auto acos(double x) noexcept -> double;
+[[nodiscard]] auto atan2(double x, double y) noexcept -> double;
+[[nodiscard]] auto log(double x) noexcept -> double;
+[[nodiscard]] auto log10(double x) noexcept -> double;
+[[nodiscard]] auto pow(double x, double y) noexcept -> double;
+[[nodiscard]] auto sin(double x) noexcept -> double;
+[[nodiscard]] auto cos(double x) noexcept -> double;
+
 constexpr auto to_radians(double deg) noexcept -> double { return deg * (std::numbers::pi / 180.0); }
 
 constexpr auto to_degrees(double rad) noexcept -> double { return rad * (180.0 / std::numbers::pi); }

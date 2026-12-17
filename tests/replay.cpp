@@ -159,7 +159,7 @@ void roundtrip(fs::path const& root) {
   area->SetValue("empty", value(stringType, std::wstring{}));
   area->SetValue("flag", value(types->get_boolean_type(), true));
   stage->SetCommonData("level", area);
-  source.SetUserData("total", value(types->get_real_type(), 123.5L));
+  source.SetUserData("total", value(types->get_real_type(), 123.5));
   source.SetUserName(L"canonical");
   source.SetComment(L"text");
   source.SetStageData(9, new Stage());
@@ -169,7 +169,7 @@ void roundtrip(fs::path const& root) {
   auto out = r->GetStageData(4);
   check(out->GetRandSeed() == -17 && out->GetEndFrame() == 3 && out->GetFramePerSecond(0) == 59);
   check(out->GetStartScore() == 12345678901LL && out->GetLastScore() == 12345678902LL && out->GetGraze() == 112);
-  check(out->GetPlayerLife() == 3.5 && r->GetUserData("total").as_real() == 123.5L);
+  check(out->GetPlayerLife() == 3.5 && r->GetUserData("total").as_real() == 123.5);
   auto snapshot = out->GetCommonData("level");
   check(snapshot->GetValue("note").as_string() == L"保存\U0001f31f" && snapshot->GetValue("flag").as_boolean());
   check(snapshot->GetValue("empty").length_as_array() == 0);

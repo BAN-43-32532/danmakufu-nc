@@ -1133,7 +1133,7 @@ std::string RecordBuffer::GetRecordAsStringA(std::string key)
 std::wstring RecordBuffer::GetRecordAsStringW(std::string key)
 {
 	if (!IsExists(key))
-		return L"";
+		return {};
 
 	std::wstring res;
 	ref_count_ptr<RecordEntry> entry = mapEntry_[key];

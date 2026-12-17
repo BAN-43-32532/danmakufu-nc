@@ -2,6 +2,7 @@
 #include "StgIntersection.hpp"
 #include "StgItem.hpp"
 #include "StgSystem.hpp"
+import dnh.engine.math;
 import dnh.engine.simd;
 
 /**********************************************************
@@ -631,16 +632,14 @@ bool StgShotData::IsAlphaBlendValidType(int blendType)
 StgShotRenderer::StgShotRenderer()
 {
 	countRenderVertex_ = 0;
-	SetVertexCount(256 * 256);
 }
 int StgShotRenderer::GetVertexCount()
 {
-	int res = countRenderVertex_;
-	res = min(countRenderVertex_, vertex_.GetSize() / strideVertexStreamZero_);
-	return res;
+	return countRenderVertex_;
 }
 void StgShotRenderer::Render()
 {
+	if (!countRenderVertex_) return;
 	DirectGraphics* graphics = DirectGraphics::GetBase();
   graphics->session.draw(
     typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture_[0].GetPointer(), 0
@@ -651,6 +650,15 @@ void StgShotRenderer::Render()
 }
 void StgShotRenderer::AddVertex(VERTEX_TLX& vertex)
 {
+  // Woo caps this stream at 256 * 256 vertices. Start with one quad
+  // and double on demand. ByteBuffer preserves previously appended vertices.
+  // A texture/blend pair never submitted needs no backing pages.
+  constexpr int limit = 256 * 256;
+  if (countRenderVertex_ >= limit) return;
+  if (countRenderVertex_ * strideVertexStreamZero_ == vertex_.GetSize()) {
+    auto const capacity = countRenderVertex_ ? (std::min)(limit, 2 * countRenderVertex_) : 6;
+    vertex_.SetSize(capacity * strideVertexStreamZero_);
+  }
 	SetVertex(countRenderVertex_, vertex);
 	countRenderVertex_++;
 }
@@ -788,7 +796,7 @@ void StgShotObject::_SendDeleteEvent(int bit)
 	int posX = GetPositionX();
 	int posY = GetPositionY();
 
-	std::vector<long double> listPos;
+	std::vector<double> listPos;
 	listPos.push_back(posX);
 	listPos.push_back(posY);
 
@@ -1347,7 +1355,7 @@ void StgNormalShotObject::_ConvertToItemAndSendEvent()
 	int posX = GetPositionX();
 	int posY = GetPositionY();
 	if (scriptItem != NULL) {
-		std::vector<long double> listPos;
+		std::vector<double> listPos;
 		listPos.push_back(posX);
 		listPos.push_back(posY);
 
@@ -1724,7 +1732,7 @@ void StgLooseLaserObject::_ConvertToItemAndSendEvent()
 		double posX = ex - itemPos * direction.cosine;
 		double posY = ey - itemPos * direction.sine;
 		if (scriptItem != NULL) {
-			std::vector<long double> listPos;
+			std::vector<double> listPos;
 			listPos.push_back(posX);
 			listPos.push_back(posY);
 
@@ -2032,7 +2040,7 @@ void StgStraightLaserObject::_ConvertToItemAndSendEvent()
 		double posY = ey + itemPos * direction.sine;
 
 		if (scriptItem != NULL) {
-			std::vector<long double> listPos;
+			std::vector<double> listPos;
 			listPos.push_back(posX);
 			listPos.push_back(posY);
 
@@ -2168,14 +2176,14 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> StgCurveLaserObject::G
 		double posYE = listPos[iPos + 1].y;
 /*
 		if (iPos == 0) {
-			double ang = atan2(posYE - posYS, posXE - posXS);
+			double ang = ::engine::math::atan2(posYE - posYS, posXE - posXS);
 			int length = min(0, invalidLengthStart_);
 			auto const direction = engine::simd::sincos(ang);
 			posXS = posXS + length * direction.cosine;
 			posYS = posYS + length * direction.sine;
 		}
 		if (iPos == countPos - 2) {
-			double ang = atan2(posYE - posYS, posXE - posXS);
+			double ang = ::engine::math::atan2(posYE - posYS, posXE - posXS);
 			int length = max(invalidLengthEnd_, 0);
 			auto const directionEnd = engine::simd::sincos(ang);
 			posXE = posXE - length * directionEnd.cosine;
@@ -2410,7 +2418,7 @@ void StgCurveLaserObject::_ConvertToItemAndSendEvent()
 		double posY = pos.y;
 
 		if (scriptItem != NULL) {
-			std::vector<long double> listPos;
+			std::vector<double> listPos;
 			listPos.push_back(posX);
 			listPos.push_back(posY);
 

@@ -1,0 +1,303 @@
+module;
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+#include <windows.h>
+module dnh.engine.script;
+
+namespace engine::script {
+auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept -> std::uint64_t {
+  // MurmurHash64A (Austin Appleby, public domain). The Win64 cache
+  // format is little endian. memcpy accepts unaligned packed fields.
+  constexpr auto multiplier = 0xc6a4a7935bd1e995ULL;
+  auto           h          = seed ^ (bytes.size() * multiplier);
+  while (bytes.size() >= sizeof h) {
+    std::uint64_t word;
+    std::memcpy(&word, bytes.data(), sizeof word);
+    word *= multiplier;
+    word ^= word >> 47u;
+    h     = (h ^ (word * multiplier)) * multiplier;
+    bytes = bytes.subspan(sizeof word);
+  }
+  if (!bytes.empty()) {
+    std::uint64_t tail{};
+    std::memcpy(&tail, bytes.data(), bytes.size());
+    h = (h ^ tail) * multiplier;
+  }
+  h = (h ^ (h >> 47u)) * multiplier;
+  return h ^ (h >> 47u);
+}
+
+namespace {
+constexpr std::uint64_t magic    = 0x3152495449524353ULL;
+constexpr std::uint64_t revision = 12;
+
+struct Header {
+  std::uint64_t signature, version, key, length, checksum;
+};
+
+using Bytes = std::vector<std::byte>;
+
+auto filename(Cache const& c, wchar_t const* suffix) -> std::wstring {
+  return c.directory + L"/" + std::to_wstring(c.key) + suffix;
+}
+
+struct Writer {
+  Bytes data;
+
+  void scalar(auto const& value) {
+    auto const bytes = std::as_bytes(std::span(&value, 1));
+    data.insert(data.end(), bytes.begin(), bytes.end());
+  }
+
+  void sequence(auto const& seq) {
+    scalar(static_cast<std::uint32_t>(seq.size()));
+    auto const bytes = std::as_bytes(std::span(seq));
+    data.insert(data.end(), bytes.begin(), bytes.end());
+  }
+};
+
+struct Reader {
+  std::span<std::byte const> rest;
+  bool                       valid{true};
+
+  void scalar(auto& x) {
+    if (rest.size() < sizeof x) {
+      valid = false;
+      return;
+    }
+    std::memcpy(&x, rest.data(), sizeof x);
+    rest = rest.subspan(sizeof x);
+  }
+
+  void sequence(auto& seq) {
+    std::uint32_t n{};
+    scalar(n);
+    if (n > rest.size() / sizeof(seq[0])) {
+      valid = false;
+      return;
+    }
+    seq.resize(n);
+    auto const bytes = n * sizeof(seq[0]);
+    if (bytes) std::memcpy(seq.data(), rest.data(), bytes);
+    rest = rest.subspan(bytes);
+  }
+};
+
+auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
+  Reader d{bytes};
+  d.scalar(p.inferred);
+  d.scalar(p.expressions);
+  d.scalar(p.folded);
+  d.scalar(p.invariants);
+  d.sequence(p.code);
+  std::uint32_t count{};
+  d.scalar(count);
+  if (!d.valid || !count || count > d.rest.size() / 23) return false;
+  p.blocks.resize(count);
+  std::size_t pc{};
+  for (auto& r: p.blocks) {
+    d.scalar(r.begin);
+    d.scalar(r.length);
+    d.scalar(r.level);
+    d.scalar(r.arguments);
+    d.scalar(r.kind);
+    d.scalar(r.primitive);
+    std::uint8_t flags{};
+    d.scalar(flags);
+    r.escapes   = (static_cast<unsigned>(flags) & 1u) != 0;
+    r.may_yield = (static_cast<unsigned>(flags) & 2u) != 0;
+    r.effect    = (static_cast<unsigned>(flags) & 4u) != 0;
+    r.event     = (static_cast<unsigned>(flags) & 8u) != 0;
+    d.sequence(r.name);
+    if (
+      !d.valid
+      || r.begin != pc
+      || r.length > p.code.size() - pc
+      || r.kind > Routine::binding
+      || r.primitive > Primitive::predecessor
+    )
+      return false;
+    pc += r.length;
+  }
+  if (pc != p.code.size()) return false;
+  d.scalar(count);
+  if (!d.valid || count > d.rest.size() / 13) return false;
+  p.literals.resize(count);
+  for (auto& x: p.literals) {
+    d.scalar(x.kind);
+    d.scalar(x.number);
+    d.sequence(x.text);
+    if (!d.valid || x.kind >= Kind::empty) return false;
+  }
+  for (auto const& r: p.blocks) {
+    for (auto const& op: std::span(p.code).subspan(r.begin, r.length)) {
+      if (
+        op.command > Op::pc_skip || op.primitive > Primitive::predecessor || op.inferred > Kind::empty || op.numeric > 1
+      )
+        return false;
+      switch (op.command) {
+      case Op::pc_call:
+      case Op::pc_call_and_push_result:
+        if (op.operand >= p.blocks.size()) return false;
+        break;
+      case Op::pc_push_value:
+        if (op.operand >= p.literals.size()) return false;
+        break;
+      case Op::pc_case_if    :
+      case Op::pc_case_if_not:
+      case Op::pc_case_next  :
+      case Op::pc_loop_back  :
+      case Op::pc_loop_count :
+      case Op::pc_loop_if    :
+      case Op::pc_loop_ascent:
+      case Op::pc_loop_descent:
+        if (op.operand > r.length) return false;
+        break;
+      default: break;
+      }
+    }
+  }
+  return d.valid && d.rest.empty();
+}
+
+struct Input {
+  std::unique_ptr<std::byte[]> storage;
+  std::span<std::byte const>   payload;
+};
+
+auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool {
+  if (cache.directory.empty()) return false;
+  auto const file = CreateFileW(
+    filename(cache, suffix).c_str(),
+    GENERIC_READ,
+    FILE_SHARE_READ | FILE_SHARE_DELETE,
+    nullptr,
+    OPEN_EXISTING,
+    FILE_ATTRIBUTE_NORMAL,
+    nullptr
+  );
+  if (file == INVALID_HANDLE_VALUE) return false;
+  Header        h{};
+  LARGE_INTEGER size{};
+  DWORD         n{};
+  // Bound the optional cache by the 32-bit source reader and actual file size.
+  bool          ok = GetFileSizeEx(file, &size)
+                  && ReadFile(file, &h, sizeof h, &n, nullptr)
+                  && n == sizeof h
+                  && h.signature == magic
+                  && h.version == revision
+                  && h.key == cache.key
+                  && h.length <= INT32_MAX
+                  && h.length + sizeof h == static_cast<std::uint64_t>(size.QuadPart);
+
+  if (ok) {
+    input.storage = std::make_unique_for_overwrite<std::byte[]>(h.length);
+    ok            = ReadFile(file, input.storage.get(), static_cast<DWORD>(h.length), &n, nullptr) && n == h.length;
+    if (ok) input.payload = {input.storage.get(), h.length};
+  }
+  CloseHandle(file);
+  return ok && fingerprint(input.payload) == h.checksum;
+}
+
+void write_file(Cache const& cache, wchar_t const* suffix, Bytes const& bytes) {
+  if (bytes.size() > INT32_MAX) return;
+  CreateDirectoryW(cache.directory.c_str(), nullptr);
+  auto const path = filename(cache, suffix);
+  auto const temp =
+    path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
+  auto const file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return;
+  Header const h{magic, revision, cache.key, bytes.size(), fingerprint(bytes)};
+  DWORD        n{};
+  bool const   ok = WriteFile(file, &h, sizeof h, &n, nullptr)
+                 && n == sizeof h
+                 && WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &n, nullptr)
+                 && n == bytes.size();
+  if (!CloseHandle(file) || !ok || !MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
+    DeleteFileW(temp.c_str());
+}
+}  // namespace
+
+auto Cache::read(Expansion& expansion) const -> bool {
+  Input bytes;
+  if (!read_file(*this, L".src", bytes)) return false;
+  Reader    d{bytes.payload};
+  Expansion copy;
+  d.scalar(copy.digest);
+  std::uint32_t count{};
+  d.scalar(count);
+  // Each record holds three 32-bit fields and a length-prefixed path.
+  if (!d.valid || count > d.rest.size() / 16) return false;
+  copy.inputs.resize(count);
+  for (auto& item: copy.inputs) {
+    d.scalar(item.line);
+    d.scalar(item.count);
+    d.scalar(item.size);
+    d.sequence(item.path);
+    if (!d.valid || item.path.empty() || item.path.contains(L'\0') || !item.line || !item.count) return false;
+  }
+  d.sequence(copy.source);
+  if (!d.valid || !d.rest.empty() || copy.source.size() < 2 || copy.source.size() % 2) return false;
+  expansion = std::move(copy);
+  return true;
+}
+
+void Cache::write(Expansion const& expansion) const {
+  if (directory.empty()) return;
+  Writer e;
+  e.scalar(expansion.digest);
+  e.scalar(static_cast<std::uint32_t>(expansion.inputs.size()));
+  for (auto const& item: expansion.inputs) {
+    e.scalar(item.line);
+    e.scalar(item.count);
+    e.scalar(item.size);
+    e.sequence(item.path);
+  }
+  e.sequence(expansion.source);
+  write_file(*this, L".src", e.data);
+}
+
+auto Cache::read(Program& program) const -> bool {
+  Input bytes;
+  if (!read_file(*this, L".ir", bytes)) return false;
+  Program copy;
+  if (!decode(bytes.payload, copy)) return false;
+  program = std::move(copy);
+  return true;
+}
+
+void Cache::write(Program const& p) const {
+  if (directory.empty()) return;
+  Writer e;
+  e.scalar(p.inferred);
+  e.scalar(p.expressions);
+  e.scalar(p.folded);
+  e.scalar(p.invariants);
+  e.sequence(p.code);
+  e.scalar(static_cast<std::uint32_t>(p.blocks.size()));
+  for (auto const& r: p.blocks) {
+    e.scalar(r.begin);
+    e.scalar(r.length);
+    e.scalar(r.level);
+    e.scalar(r.arguments);
+    e.scalar(r.kind);
+    e.scalar(r.primitive);
+    e.scalar(static_cast<std::uint8_t>(r.escapes + 2 * r.may_yield + 4 * r.effect + 8 * r.event));
+    e.sequence(r.name);
+  }
+  e.scalar(static_cast<std::uint32_t>(p.literals.size()));
+  for (auto const& x: p.literals) {
+    e.scalar(x.kind);
+    e.scalar(x.number);
+    e.sequence(x.text);
+  }
+  write_file(*this, L".ir", e.data);
+}
+}  // namespace engine::script
