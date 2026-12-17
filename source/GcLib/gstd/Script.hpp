@@ -587,9 +587,22 @@ private:
 	::engine::script::Program program;
  ::engine::script::Native native;
 public:
- static inline ::engine::script::Options options{};
+ // One compatibility installation, borrowed by the loader until it joins.
+ class Installation {
+   friend class script_engine;
+   static inline ::engine::script::Runtime* active{};
+   ::engine::script::Runtime* previous;
+ public:
+   explicit Installation(::engine::script::Runtime& runtime):previous(std::exchange(active,&runtime)){}
+   Installation(Installation const&)=delete;
+   ~Installation(){ active=previous; }
+ };
+ static std::wstring_view directory(){
+   return Installation::active ? std::wstring_view(Installation::active->directory) : std::wstring_view{};
+ }
+ ::engine::script::Jit jit{};
  bool need_source{};
- static void prime_cache(std::wstring const& directory);
+ static void prime_cache();
  auto native_stats() const { return native.stats(); }
 private:
  std::vector<block*> targets;

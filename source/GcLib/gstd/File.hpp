@@ -332,14 +332,6 @@ public:
 protected:
 	gstd::CriticalSection lock_;
 	struct Loading;
-    struct Stamp {
-      std::uint64_t index, change, write, hash;
-      unsigned volume, length;
-      std::vector<char> normalized;
-      std::wstring backing;
-      bool archived{};
-    };
-    std::map<std::wstring,Stamp> includeStamps_;
 	std::unique_ptr<Loading> loading_;
 	void ClearArchives();
 	std::map<std::wstring, ref_count_ptr<ByteBuffer>> mapByteBuffer_;
@@ -402,6 +394,7 @@ public:
 	virtual bool IsArchived();
 	virtual bool IsCompressed();
 
+  std::uint64_t generation{};
   HANDLE BackingFile() { return file_->GetHandle(); }
   std::wstring const& BackingPath() { return file_->GetPath(); }
   int BackingOffset() { return type_ == TYPE_ARCHIVED ? entry_->GetOffset() : 0; }

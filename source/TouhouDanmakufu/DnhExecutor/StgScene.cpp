@@ -20,8 +20,8 @@ void EStgSystemController::DoRetry()
 **********************************************************/
 void PStgSystemController::DoEnd()
 {
-	if (auto window = EApplication::GetInstance()->main_window) ShowWindow(window, SW_HIDE);
-	EApplication::GetInstance()->End();
+	if (auto window = static_cast<EApplication*>(Application::GetBase())->main_window) ShowWindow(window, SW_HIDE);
+	static_cast<EApplication*>(Application::GetBase())->End();
 }
 void PStgSystemController::DoRetry()
 {

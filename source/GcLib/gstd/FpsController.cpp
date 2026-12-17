@@ -1,13 +1,23 @@
 #include "FpsController.hpp"
+#include "EngineServices.hpp"
 #include "../Compatibility.hpp"
 import dnh.engine.platform;
 
 using namespace gstd;
 
 struct FpsController::Timing {
-	engine::platform::FramePacer pacer;
+	std::unique_ptr<engine::platform::FramePacer> local;
+  engine::platform::FramePacer* clock{};
+  auto pacer() -> engine::platform::FramePacer& {
+    if(!clock) {
+      local=std::make_unique<engine::platform::FramePacer>();
+      clock=local.get();
+      epoch=clock->now_ns();
+    }
+    return *clock;
+  }
 	std::int64_t deadline{};
-	std::int64_t epoch = pacer.now_ns();
+	std::int64_t epoch{};
 	unsigned work{}, render{};
 	float workFps = 60, renderFps = 60;
 };
@@ -16,9 +26,14 @@ FpsController::FpsController()
 	: fps_(60), bUseTimer_(true), bCriticalFrame_(true), bFastMode_(false), timing_(std::make_unique<Timing>()) {}
 FpsController::~FpsController() = default;
 
+void FpsController::BindClock(EngineServices& services) {
+  timing_->clock=services.clock;
+  timing_->epoch=timing_->pacer().now_ns();
+}
+
 void FpsController::BeginFrame()
 {
-	auto& pacer = timing_->pacer;
+	auto& pacer = timing_->pacer();
 	engine::platform::Pacing config;
 	config.tick_hz = max(1, fps_);
 	config.pseudo_slow = max(1, GetControlObjectFps()) / config.tick_hz;
@@ -30,31 +45,31 @@ void FpsController::BeginFrame()
 
 bool FpsController::PresentDue(double displayHz, bool rendered)
 {
-	return timing_->pacer.present_due(displayHz, rendered);
+	return timing_->pacer().present_due(displayHz, rendered);
 }
 
 void FpsController::ResetPacing()
 {
 	timing_->deadline = 0;
-	timing_->pacer.reset_deadline();
+	timing_->pacer().reset_deadline();
 }
 
 void FpsController::WaitForSample(std::function_ref<bool()> step)
 {
 	if (!woo::wait_for_sample(autoSkipCount_)) return;
-	timing_->pacer.run_slack_maintenance(timing_->deadline, 2'000'000, step);
+	timing_->pacer().run_slack_maintenance(timing_->deadline, 2'000'000, step);
 }
 
 void FpsController::EndFrame(long long present_ns, bool sync)
 {
 	auto& timer = *timing_;
-	timer.deadline = timer.pacer.end_frame(present_ns, sync);
+	timer.deadline = timer.pacer().end_frame(present_ns, sync);
 	++timer.work;
 	if (!IsSkip()) ++timer.render;
 	AdvanceSkip();
 	bCriticalFrame_ = false;
 
-	auto now = timer.pacer.now_ns();
+	auto now = timer.pacer().now_ns();
 	if (now - timer.epoch >= 1'000'000'000) {
 		double seconds = (now - timer.epoch) / 1e9;
 		timer.workFps = static_cast<float>(timer.work / seconds);
@@ -82,7 +97,7 @@ void AutoSkipFpsController::AdvanceSkip()
 {
 	if (bCriticalFrame_) autoSkipCount_ = 0;
 	else if (autoSkipCount_ > 0) --autoSkipCount_;
-	else autoSkipCount_ = static_cast<int>(min(20, timing_->pacer.last_work_ns() / timing_->pacer.period_ns()));
+	else autoSkipCount_ = static_cast<int>(min(20, timing_->pacer().last_work_ns() / timing_->pacer().period_ns()));
 }
 
 void FpsController::AddFpsControlObject(ref_count_weak_ptr<FpsControlObject> obj)

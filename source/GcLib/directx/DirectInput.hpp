@@ -5,6 +5,7 @@
 #include <memory>
 
 union SDL_Event;
+namespace gstd {struct EngineServices;}
 
 // Stable key IDs in scripts, replay data and config.dat.
 enum : int {
@@ -187,6 +188,7 @@ public:
 
 public:
 	DirectInput();
+  void BindInput(gstd::EngineServices& services);
 	virtual ~DirectInput();
 	static DirectInput* GetBase() { return thisBase_; }
 

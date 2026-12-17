@@ -606,6 +606,8 @@ ref_count_ptr<ByteBuffer> ArchiveFile::CreateEntryBuffer(ref_count_ptr<ArchiveFi
 FileManager* FileManager::thisBase_ = NULL;
 struct FileManager::Loading {
  engine::vfs::FileSystem standalone;
+ engine::content::Catalog privateCatalog;
+ engine::content::Catalog* catalog{&privateCatalog};
  engine::vfs::FileSystem* files{&standalone};
  std::wstring module = PathProperty::GetUnique(PathProperty::GetModuleDirectory());
 	// A queued event keeps just its registration alive. Reusing a listener address
@@ -628,10 +630,15 @@ FileManager::~FileManager()
 	if (thisBase_ == this) thisBase_ = nullptr;
 }
 
+auto EngineServices::dependencies(FileManager& manager) -> engine::content::Catalog& {
+  return *manager.loading_->catalog;
+}
+
 void FileManager::BindJobs(EngineServices& services)
 {
 	loading_->jobs = &services.jobs;
 	loading_->files = &services.files;
+  if(services.catalog) loading_->catalog=services.catalog;
 }
 
 bool FileManager::Initialize()
@@ -657,9 +664,10 @@ void FileManager::EndLoadThread()
 
 bool FileManager::AddArchiveFile(std::wstring path)
 {
- {Lock lock(lock_);includeStamps_.clear();}
  std::wstring conflict;
- if (loading_->files->mount(path, &conflict)) return true;
+ bool mounted{};
+ loading_->catalog->change([&]{mounted=loading_->files->mount(path, &conflict).has_value();});
+ if(mounted)return true;
  if (conflict.empty()) return false;
  auto log = StringUtility::Format(L"archive file entry already exists[%s]", conflict.c_str());
  Logger::WriteTop(log);
@@ -667,14 +675,12 @@ bool FileManager::AddArchiveFile(std::wstring path)
 }
 bool FileManager::RemoveArchiveFile(std::wstring path)
 {
- {Lock lock(lock_);includeStamps_.clear();}
- loading_->files->unmount(path);
+ loading_->catalog->change([&]{loading_->files->unmount(path);});
  return true;
 }
 void FileManager::ClearArchives()
 {
- {Lock lock(lock_);includeStamps_.clear();}
- loading_->files->clear();
+ loading_->catalog->change([&]{loading_->files->clear();});
 }
 engine::result<engine::ByteSource> EngineServices::OpenSource(FileManager& manager, std::wstring const& path)
 {
@@ -683,7 +689,8 @@ engine::result<engine::ByteSource> EngineServices::OpenSource(FileManager& manag
 }
 ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path)
 {
- auto const source = loading_->files->resolve(PathProperty::GetUnique(path), loading_->module);
+ std::uint64_t ticket{};
+ auto const source = loading_->catalog->resolve(*loading_->files,PathProperty::GetUnique(path), loading_->module,ticket);
  if (!source) return NULL;
  ref_count_ptr<ArchiveFileEntry> entry;
  if (!source->name.empty()) {
@@ -696,7 +703,9 @@ ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path)
   entry->_SetCompressedDataSize(static_cast<int>(source->packed));
   entry->_SetOffset(static_cast<int>(source->offset));
  }
- ref_count_ptr<FileReader> reader = new ManagedFileReader(new File(source->path), entry);
+ auto* managed=new ManagedFileReader(new File(source->path), entry);
+ managed->generation=ticket;
+ ref_count_ptr<FileReader> reader=managed;
  reader->_SetOriginalPath(path);
  return reader;
 }

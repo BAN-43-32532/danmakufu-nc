@@ -1,3 +1,4 @@
+#include "../../GcLib/gstd/Order.hpp"
 #include "../../GcLib/gstd/FrameProfile.hpp"
 #include "GcLibImpl.hpp"
 #include "StgScene.hpp"
@@ -14,31 +15,50 @@ EApplication::EApplication()
 EApplication::~EApplication()
 {
 }
+using engine::session::Step;
+Step release_step(engine::session::EngineCore& owner){
+  auto step=owner.pop();
+#ifdef DNH_SESSION_TEST
+  extern void session_release(unsigned);
+  session_release(static_cast<unsigned>(step));
+#endif
+  return step;
+}
+bool claim(engine::session::EngineCore& owner, Step step) {
+  if(!owner.acquired(step))return false;
+#ifdef DNH_SESSION_TEST
+  extern bool session_checkpoint(unsigned);
+  return session_checkpoint(static_cast<unsigned>(step));
+#else
+  return true;
+#endif
+}
+
 bool EApplication::_Initialize()
 {
 	Logger::WriteTop(L"アプリケーション初期化");
 
 	EFileManager* fileManager = EFileManager::CreateInstance();
+  if(!claim(*owner,Step::files))return false;
 	if (context) {
 		if (!context->jobs.start()) return false;
 		fileManager->BindJobs(*context);
-    if(gstd::ScriptClientBase::enable_disk_cache)
-      gstd::script_engine::prime_cache(PathProperty::GetModuleDirectory()+L"dnh_script_cache");
+    if(!owner->config.scripts.empty()) gstd::script_engine::prime_cache();
 	}
 	if (!fileManager->Initialize()) return false;
 
 	EFpsController* fpsController = EFpsController::CreateInstance();
+  if(!claim(*owner,Step::timing))return false;
+  fpsController->BindClock(*context);
 
 	DnhConfiguration* config = DnhConfiguration::GetInstance();
   EDirectGraphics*  graphics                  = EDirectGraphics::CreateInstance();
+  if(!claim(*owner,Step::graphics))return false;
+  graphics->session.bind(owner->output);
   graphics->session.request                   = backend_request;
   graphics->session.dpi                       = initial_dpi;
   auto& cache = graphics->session.shader_cache;
-  if (auto const* directory = _wgetenv(L"DNH_SHADER_CACHE")) {
-    if (std::wstring_view(directory) != L"off") cache.directory = directory;
-  } else if (!headless) {
-    cache.directory = PathProperty::GetModuleDirectory() + L"dnh_shader_cache";
-  }
+  cache.directory = owner->config.shaders;
   graphics->session.device.shader_cache = &cache;
   graphics->session.device.prefer_warp = warp && backend_request.gpu == gfx::gpu_preference::automatic;
   graphics->session.device.gpu = backend_request.gpu;
@@ -60,27 +80,36 @@ bool EApplication::_Initialize()
 	}
 
 	ETextureManager* textureManager = ETextureManager::CreateInstance();
+  if(!claim(*owner,Step::textures))return false;
 	textureManager->Initialize();
 
 	EShaderManager* shaderManager = EShaderManager::CreateInstance();
+  if(!claim(*owner,Step::shaders))return false;
 	{ woo::Part init(woo::Profile::shader); shaderManager->Initialize(); }
 
 	EMeshManager* meshManager = EMeshManager::CreateInstance();
+  if(!claim(*owner,Step::meshes))return false;
 	meshManager->Initialize();
 
 	EDxTextRenderer* textRenderer = EDxTextRenderer::CreateInstance();
+  if(!claim(*owner,Step::text))return false;
 	textRenderer->Initialize();
 
 	EDirectSoundManager* soundManager = EDirectSoundManager::CreateInstance();
+  if(!claim(*owner,Step::sound))return false;
 	{ woo::Part init(woo::Profile::audio); if (!soundManager->Initialize(hWndMain, headless, context)) return false; }
 
 	EDirectInput* input = EDirectInput::CreateInstance();
+  if(!claim(*owner,Step::input))return false;
+  input->BindInput(*context);
 	if (!input->Initialize(hWndMain)) return false;
 
 	ETaskManager* taskManager = ETaskManager::CreateInstance();
+  if(!claim(*owner,Step::tasks))return false;
 	taskManager->Initialize();
 
 	SystemController* systemController = SystemController::CreateInstance();
+  if(!claim(*owner,Step::system))return false;
 	systemController->Reset();
 
 	Logger::WriteTop(L"アプリケーション初期化完了");
@@ -177,7 +206,16 @@ bool EApplication::_Loop() {
     systemController->Reset();
   }
 
+  if(woo::Order::current){
+    woo::Order::current->flush();
+    woo::Order::mark(woo::Order::frame);
+    for(int key=EDirectInput::KEY_LEFT;key<=EDirectInput::KEY_USER2;++key)
+      woo::Order::mark(woo::Order::input,key,input->GetVirtualKeyState(key));
+  }
+  using engine::session::Phase;
+  if(!owner->advance(Phase::work))return false;
   taskManager->CallWorkFunction();
+  if(!owner->advance(Phase::draw))return false;
 
   if (graphics->session.active()) {
     auto task = taskManager->GetTask(typeid(PStgSystemController));
@@ -217,7 +255,10 @@ bool EApplication::_Loop() {
   }
   if (!headless) fpsController->EndFrame(std::exchange(graphics->session.present_ns, 0), backend_request.vsync);
 
+  if(!owner->advance(Phase::audio))return false;
+  woo::Order::mark(woo::Order::tick);
   EDirectSoundManager::GetInstance()->Update();
+  if(!owner->advance(Phase::idle))return false;
   if (headless || sampling) {
     ++frames;
     if (!stage_limit && frames < frame_limit && IsRun()) return true;
@@ -228,6 +269,7 @@ bool EApplication::_Loop() {
     auto* stage        = stg ? stg->GetStageController() : nullptr;
     auto  data         = stage ? stage->GetStageInformation() : ref_count_ptr<StgStageInformation>();
     bool  replay       = data != NULL && data->IsReplay();
+    if(woo::Order::current && info!=NULL) woo::Order::mark(woo::Order::scene,info->GetScene(),data!=NULL?data->GetCurrentFrame():0);
     bool const tracking = live_stage ? data != NULL && !replay : replay;
     int   stage_frames = tracking ? data->GetCurrentFrame() : 0;
     // Package scripts may start temporary stages before activating a replay.
@@ -329,19 +371,24 @@ bool EApplication::_Finalize()
 {
 	Logger::WriteTop(L"アプリケーション終了処理開始");
 	if (auto* files = FileManager::GetBase()) files->EndLoadThread();
-	SystemController::DeleteInstance();
-	ETaskManager::DeleteInstance();
-	EDirectInput::DeleteInstance();
-	EDirectSoundManager::DeleteInstance();
-	EDxTextRenderer::DeleteInstance();
-	EMeshManager::DeleteInstance();
-	EShaderManager::DeleteInstance();
-	ETextureManager::DeleteInstance();
-	EDirectGraphics::DeleteInstance();
-	EFpsController::DeleteInstance();
-	EFileManager::DeleteInstance();
-
-
+  owner->quiesce();
+  while(owner->step()>Step::application) {
+    switch(release_step(*owner)) {
+    case Step::system: SystemController::DeleteInstance(); break;
+    case Step::tasks: ETaskManager::DeleteInstance(); break;
+    case Step::input: EDirectInput::DeleteInstance(); break;
+    case Step::sound: EDirectSoundManager::DeleteInstance(); break;
+    case Step::text: EDxTextRenderer::DeleteInstance(); break;
+    case Step::meshes: EMeshManager::DeleteInstance(); break;
+    case Step::shaders: EShaderManager::DeleteInstance(); break;
+    case Step::textures: ETextureManager::DeleteInstance(); break;
+    case Step::graphics: EDirectGraphics::DeleteInstance(); owner->output.reset(); break;
+    case Step::timing: EFpsController::DeleteInstance(); break;
+    case Step::files: EFileManager::DeleteInstance(); break;
+    default: std::terminate();
+    }
+  }
+  ErrorDialog::SetParentWindowHandle(nullptr);
 	Logger::WriteTop(L"アプリケーション終了処理完了");
 	return true;
 }

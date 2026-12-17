@@ -8,6 +8,7 @@
 
 namespace gstd {
 
+struct EngineServices;
 class FpsControlObject;
 /**********************************************************
 //FpsController
@@ -25,6 +26,7 @@ public:
 	virtual int GetFps() { return fps_; }
 	virtual void SetTimerEnable(bool b) { bUseTimer_ = b; }
 
+	void BindClock(EngineServices& services);
 	void BeginFrame();
 	bool PresentDue(double displayHz, bool rendered);
 	void WaitForSample(std::function_ref<bool()> step);

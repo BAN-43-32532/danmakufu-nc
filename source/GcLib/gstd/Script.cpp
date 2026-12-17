@@ -1,3 +1,4 @@
+#include "Order.hpp"
 #include <algorithm>
 #include "FrameProfile.hpp"
 #include <memory>
@@ -2580,7 +2581,9 @@ static auto resolve_symbols(::engine::script::Options mode) {
 
     return mode;
 }
-void script_engine::prime_cache(std::wstring const& directory){
+void script_engine::prime_cache(){
+  auto& options=Installation::active->options;
+  auto const& directory=Installation::active->directory;
   options=resolve_symbols(options);
   if(!options.queue)return;
   woo::Measure measure(woo::Profile::cache);
@@ -2606,7 +2609,9 @@ script_engine::script_engine(
 ):
   type_manager(types) {
   main_block = nullptr;
-    auto mode=options.bridge?options:resolve_symbols(options);
+  auto mode=Installation::active ? Installation::active->options : ::engine::script::Options{};
+  if(!mode.bridge)mode=resolve_symbols(std::move(mode));
+  jit=mode.mode;
   bool cached = false,prefetched=false;
   if (!cache.directory.empty()) {
     woo::Measure timer(woo::Profile::cache);
@@ -2655,7 +2660,7 @@ script_engine::script_engine(
           (op.command==pc_call && op.arg==1 && target->body.size()==6))program.leaves.push_back(i);
       }
     }
-    if(options.mode!=::engine::script::Jit::off){
+    if(jit!=::engine::script::Jit::off){
       ::engine::script::CacheTimer annotate(cache.times,9);
       using enum ::engine::script::Op;
       if(auto* stats=woo::Profile::current;stats && stats->detail){
@@ -2689,7 +2694,7 @@ script_engine::script_engine(
       }
     }
     if(!prefetched || (!native.pending()&&!native.stats().loaded))native.prepare(program,cache,mode);
-    bool const upgrade=!program.indexed && options.mode!=::engine::script::Jit::off;
+    bool const upgrade=!program.indexed && jit!=::engine::script::Jit::off;
     if(upgrade)native.index(program);
     if((!cached||upgrade) && !cache.directory.empty()){
       woo::Measure timer(woo::Profile::cache);
@@ -2697,7 +2702,7 @@ script_engine::script_engine(
       ::engine::script::CacheTimer store(prof&&prof->detail?&prof->cache_times:nullptr,14);
       cache.write(program);
     }
-    if(options.mode!=::engine::script::Jit::off){
+    if(jit!=::engine::script::Jit::off){
       if(!native.stats().loaded && program.indexed){
         for(auto pc:program.heads)program.code[pc].numeric|=::engine::script::expression_head;
       }else native.mark(program.code);
@@ -2841,6 +2846,7 @@ void script_machine::advance(bool profiling) {
     assert(current_thread_index < threads.length);
     environment* current = threads.at[current_thread_index];
 
+    woo::Order::mark(woo::Order::task,current_thread_index,current->ip);
     auto const body = current->sub->body;
     if (current->ip >= body.size()) {
       environment* removing = current;
@@ -3480,7 +3486,7 @@ slow:
           value*   i     = &stack->at[stack->length - 1];
           assert(i->get_type()->get_kind() == type_data::tk_real);
           double r = i->as_real();
-          if(!c->arg&&r>0.&&r<=static_cast<double>(UINT_MAX)&&engine->options.mode!=::engine::script::Jit::off){
+          if(!c->arg&&r>0.&&r<=static_cast<double>(UINT_MAX)&&engine->jit!=::engine::script::Jit::off){
             using namespace ::engine::script;
             unsigned const index = ip - 1;
             auto const trips = static_cast<unsigned>(std::ceil(r));

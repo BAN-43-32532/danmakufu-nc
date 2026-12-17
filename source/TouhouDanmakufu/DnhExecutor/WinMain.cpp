@@ -1,3 +1,4 @@
+#include "../../GcLib/gstd/Order.hpp"
 #include <csetjmp>
 #include <fstream>
 #include "GcLibImpl.hpp"
@@ -18,19 +19,27 @@ __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 1;
 bool precompile(std::string_view input, bool both);
 
 namespace {
+using engine::session::Step;
 struct Session {
-	Session(bool headless,engine::simd::Plan plan, bool mute)
-		: core(headless ? engine::audio::audio_output_mode::silent_virtual_clock
-		                : engine::audio::audio_output_mode::auto_xaudio2,plan,mute),batch(plan,core.jobs) {}
-	woo::Profile profile;
-	engine::EngineContext core;
- engine::script::ReadAhead read_ahead;
-	woo::BatchContext batch;
- gstd::script_machine::RetiredFrames retired;
-	gstd::EngineServices services{core.log, core.jobs, core.audio, core.files};
-	engine::platform::Window window;
-	engine::platform::WindowMetrics metrics;
-	EApplication* app{};
+  woo::Order order;
+  woo::Profile profile;
+  engine::session::EngineCore core;
+  gstd::script_engine::Installation install{core.runtime};
+  woo::BatchContext batch{core.config.plan,core.context.jobs};
+  gstd::script_machine::RetiredFrames retired;
+  gstd::EngineServices services{core.context.log,core.context.jobs,core.context.audio,core.context.files,
+                                &core.content,&core.pacer,&core.input,&core.pads};
+  std::unique_ptr<EApplication> app;
+
+  Session(engine::session::Config snapshot,bool profiling)
+    :core(std::move(snapshot),{},profiling ? &profile.native_compiled : nullptr) {
+    if(profiling) {
+      if(std::getenv("DNH_PROFILE_NO_READAHEAD"))core.runtime.options.queue=nullptr;
+      profile.start();
+    }
+    if(!core.config.headless)gstd::script_machine::retirement=&retired;
+  }
+  ~Session(){gstd::script_machine::retirement=nullptr;}
 };
 
 auto configure(DnhConfiguration& config) -> engine::platform::WindowConfig
@@ -56,13 +65,13 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   bool profile = false, sampling = false;
   int pulse=0;
   auto jit = engine::script::Jit::async;
-  gstd::ScriptClientBase::enable_disk_cache=true;
+  bool disk_cache=true;
   if(argc>1 && std::string_view(argv[1])=="--precompile"){
     auto const target=argc==4 ? std::string_view(argv[3]) : std::string_view{};
     if(argc!=3 && !(argc==4 && (target=="--simd=avx2" || target=="--simd=auto")))return SDL_APP_FAILURE;
     EPathProperty::CreateInstance();
+    struct ReleasePaths { ~ReleasePaths(){ EPathProperty::DeleteInstance(); } } paths;
     auto const ok=precompile(argv[2],target=="--simd=avx2" || (target=="--simd=auto" && engine::simd::capabilities().avx2));
-    EPathProperty::DeleteInstance();
     return ok?SDL_APP_SUCCESS:SDL_APP_FAILURE;
   }
   bool                               headless = false, warp = false, dump_layers = false;
@@ -84,7 +93,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   for (int i = 1; i < argc; ++i) {
     std::string_view arg = argv[i];
     if (arg == "--headless") headless = true;
-    else if(arg=="--no-script-cache") gstd::ScriptClientBase::enable_disk_cache=false;
+    else if(arg=="--no-script-cache") disk_cache=false;
     else if(arg=="--jit=off") jit=engine::script::Jit::off;
     else if(arg=="--jit=sync") jit=engine::script::Jit::sync;
     else if(arg=="--jit=async") jit=engine::script::Jit::async;
@@ -164,13 +173,10 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   if (!headless) (void)engine::jobs::apply_performance_qos();
   auto*          config = DnhConfiguration::CreateInstance();
   for (auto const& [key, setting] : config->graphics) options.try_emplace(key, setting);
-  // Decide before the audio worker is created, including the very first sound.
-  auto* session = new Session(headless,plan,sampling || backend_settings::enabled(options["mute"]));
-  *state                = session;
-  gstd::script_engine::options={jit,plan.level()>=engine::simd::tier::avx2 ? engine::script::Isa::avx2 : engine::script::Isa::sse2,&session->core.jobs,profile ? &session->profile.native_compiled : nullptr};
-  if(!profile||!std::getenv("DNH_PROFILE_NO_READAHEAD"))gstd::script_engine::options.queue=&session->read_ahead;
-  if(profile) session->profile.start();
-  if(!headless)gstd::script_machine::retirement=&session->retired;
+  struct ReleaseConfig {
+    bool transferred{};
+    ~ReleaseConfig(){ if(!transferred)DnhConfiguration::DeleteInstance(); }
+  } release_config;
   BackendRequest request{options["backend"], strict, options["gpu_boost"] != "0"};
   if (request.name.empty()) request.name = "auto";
   auto wc = configure(*config);
@@ -185,29 +191,50 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     std::fprintf(stderr, "Unknown backend: %s\n", request.name.c_str());
     return SDL_APP_FAILURE;
   }
-  bool window_fallback{};
-  if (!headless && !session->window.open(wc)) {
-    if (strict || !wc.flags) return SDL_APP_FAILURE;
-    wc.flags = 0;
-    if (!session->window.open(wc)) return SDL_APP_FAILURE;
-    window_fallback = true;
-  }
+  engine::session::Config snapshot{headless,sampling || backend_settings::enabled(options["mute"]),plan,jit};
+  snapshot.window=wc;
+  auto root=PathProperty::GetModuleDirectory();
+  if(disk_cache)snapshot.scripts=root+L"dnh_script_cache";
+  if(auto const* dir=_wgetenv(L"DNH_SHADER_CACHE")){
+    if(std::wstring_view(dir)!=L"off")snapshot.shaders=dir;
+  }else if(!headless)snapshot.shaders=root+L"dnh_shader_cache";
+  snapshot.backend=std::move(request);
+  auto filter=options["filter"];
+  if (filter == "integer_nearest") snapshot.present.filter = gfx::present_filter::integer_nearest;
+  else if (filter == "compat_bilinear") snapshot.present.filter = gfx::present_filter::compat_bilinear;
+  else if (filter == "bicubic_lanczos") snapshot.present.filter = gfx::present_filter::bicubic_lanczos;
+  snapshot.present.enable_cas = options["cas"] == "1";
+  if (options["fxaa"] == "1") snapshot.present.aa = gfx::present_aa::fxaa;
+  auto* session=new Session(std::move(snapshot),profile);
+  *state=session;
+  release_config.transferred=true;
+  auto& core=session->core;
+  auto opened=core.open_window(strict);
+  if(!opened)return SDL_APP_FAILURE;
+  bool const window_fallback=*opened;
+  if(!claim(core,Step::window))return SDL_APP_FAILURE;
   auto* logger = ELogger::CreateInstance();
+  if(!claim(core,Step::logger))return SDL_APP_FAILURE;
   logger->BindLog(session->services);
   logger->Initialize(headless || sampling || config->IsLogFile(), !headless && config->IsLogWindow());
   EPathProperty::CreateInstance();
-  auto* app = session->app = EApplication::CreateInstance();
+  if(!claim(core,Step::paths))return SDL_APP_FAILURE;
+  session->app=std::make_unique<EApplication>();
+  auto* app=session->app.get();
+  app->owner=&core;
+  if(!claim(core,Step::application))return SDL_APP_FAILURE;
+  auto effective=core.config.backend;
   if (window_fallback) {
-    std::fprintf(stderr, "Configured backend %s window unavailable, falling back to auto\n", request.name.c_str());
+    std::fprintf(stderr, "Configured backend %s window unavailable, falling back to auto\n", effective.name.c_str());
     Logger::WriteTop(L"Configured backend window unavailable, falling back to auto");
-    request.name = "auto";
+    effective.name = "auto";
   } else if (!known) {
-    std::fprintf(stderr, "Unknown configured backend: %s, falling back to auto\n", request.name.c_str());
+    std::fprintf(stderr, "Unknown configured backend: %s, falling back to auto\n", effective.name.c_str());
     Logger::WriteTop(L"Unknown configured backend, falling back to auto");
-    request.name = "auto";
+    effective.name = "auto";
   }
   app->context = &session->services;
-  app->backend_request     = std::move(request);
+  app->backend_request     = std::move(effective);
   app->headless            = headless;
   app->sampling=sampling;
   app->pulse=pulse;
@@ -221,23 +248,18 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   app->captures            = std::move(captures);
   app->stage_captures      = std::move(stage_captures);
   app->dump_layers         = dump_layers;
-  auto filter              = options["filter"];
-  if (filter == "integer_nearest") app->present.filter = gfx::present_filter::integer_nearest;
-  else if (filter == "compat_bilinear") app->present.filter = gfx::present_filter::compat_bilinear;
-  else if (filter == "bicubic_lanczos") app->present.filter = gfx::present_filter::bicubic_lanczos;
-  app->present.enable_cas = options["cas"] == "1";
-  if (options["fxaa"] == "1") app->present.aa = gfx::present_aa::fxaa;
+  app->present = core.config.present;
   app->live_stage = live_stage;
   app->checkpoints=std::move(checkpoints);
   app->stage_limit = stage_limit;
   app->frame_limit = limit ? limit : stage_limit ? 3000 : 300;
   app->keys        = std::move(keys);
   app->started     = timeGetTime();
-  auto window      = static_cast<HWND>(session->window.native_handle());
+  auto window      = static_cast<HWND>(session->core.window.native_handle());
   if (window) {
     if (!config->IsMouseVisible()) SDL_HideCursor();
-    session->metrics = session->window.metrics();
-    auto const& info = session->metrics;
+    session->core.metrics = session->core.window.metrics();
+    auto const& info = session->core.metrics;
     Logger::WriteTop(
       StringUtility::Format(
         L"SDL window=%dx%d pixels=%dx%d logical=%dx%d refresh=%.3f Hz ratio=%.3f",
@@ -252,9 +274,9 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       )
     );
   }
-  if (window) app->initial_dpi = session->metrics.display_scale;
+  if (window) app->initial_dpi = session->core.metrics.display_scale;
   if (!app->Start(window)) return SDL_APP_FAILURE;
-  if (window && !session->window.show()) return SDL_APP_FAILURE;
+  if (window && !session->core.window.show()) return SDL_APP_FAILURE;
   return SDL_APP_CONTINUE;
 }
 
@@ -279,11 +301,11 @@ SDL_AppResult SDLCALL SDL_AppInit(void** state, int argc, char** argv) {
 
 SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) {
   auto& session = *static_cast<Session*>(state);
-  auto* app     = session.app;
+  auto* app     = session.app.get();
   if (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return SDL_APP_SUCCESS;
   if (app->headless) return SDL_APP_CONTINUE;
   if (event->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
-    session.metrics = session.window.metrics();
+    session.core.metrics = session.core.window.metrics();
     EFpsController::GetInstance()->ResetPacing();
   }
   if (
@@ -291,8 +313,8 @@ SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) {
     || event->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED
     || event->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED
   ) {
-    session.window.refresh_metrics(*event, session.metrics);
-    auto& m = session.metrics;
+    session.core.window.refresh_metrics(*event, session.core.metrics);
+    auto& m = session.core.metrics;
     EDirectGraphics::GetInstance()->resize(m.pixel_width, m.pixel_height, m.display_scale);
     EFpsController::GetInstance()->ResetPacing();
   }
@@ -304,14 +326,14 @@ SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) {
     if (key == SDL_SCANCODE_F12) return SDL_APP_SUCCESS;
     if (key == SDL_SCANCODE_PRINTSCREEN) app->screenshot = true;
     if ((key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER) && (event->key.mod & SDL_KMOD_ALT)) {
-      if (!session.window.toggle_fullscreen()) SDL_Log("Fullscreen change failed: %s", SDL_GetError());
+      if (!session.core.window.toggle_fullscreen()) SDL_Log("Fullscreen change failed: %s", SDL_GetError());
     }
   }
   return SDL_APP_CONTINUE;
 }
 
 SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
-  auto* app = static_cast<Session*>(state)->app;
+  auto* app = static_cast<Session*>(state)->app.get();
   return guarded([&] {
     if (!app->headless) {
       auto* fps     = EFpsController::GetInstance();
@@ -328,7 +350,7 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
       SDL_Event     event{};
       // Consume a DXGI slot exactly once per Present, including after skipped ticks.
       auto& session = EDirectGraphics::GetInstance()->session;
-      app->sync_display_hz = app->backend_request.vsync ? static_cast<Session*>(state)->metrics.rate.hz : 0;
+      app->sync_display_hz = app->backend_request.vsync ? static_cast<Session*>(state)->core.metrics.rate.hz : 0;
       // On slow displays defer the slot until we know a frame will reach the swap chain.
       if (!app->sync_display_hz || app->sync_display_hz >= fps->GetFps() * .98) session.wait_for_slot();
       // Keep making bounded progress even on uncapped frames with no slack.
@@ -357,15 +379,21 @@ void SDLCALL SDL_AppQuit(void* state, SDL_AppResult) {
   std::unique_ptr<Session> session(static_cast<Session*>(state));
 	if (!session) return;
 	session->profile.report();
-	if (auto* app = session->app) {
+	if (auto* app = session->app.get()) {
 		if (app->headless && !app->frames)
 			std::puts("headless frames=0 scene=-1 package_objects=0 script_threads=0 state=startup_failed");
 		guarded([&] { app->Finish(); return SDL_APP_SUCCESS; });
 	}
-	EApplication::DeleteInstance();
- gstd::script_machine::retirement=nullptr;
- gstd::script_engine::options={};
-	EPathProperty::DeleteInstance();
-	ELogger::DeleteInstance();
-	DnhConfiguration::DeleteInstance();
+  auto& core=session->core;
+  core.quiesce();
+  while(core.step()!=Step::empty){
+    switch(release_step(core)){
+    case Step::application: session->app.reset(); break;
+    case Step::paths: EPathProperty::DeleteInstance(); break;
+    case Step::logger: ELogger::DeleteInstance(); break;
+    case Step::window: break; // RAII, after all consumers and before context.log
+    default: std::terminate();
+    }
+  }
+  DnhConfiguration::DeleteInstance();
 }

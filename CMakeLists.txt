@@ -114,6 +114,7 @@ set_property(SOURCE engine/script/native.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
 target_link_libraries(dnh_engine PRIVATE bcrypt)
 target_sources(dnh_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
+        engine/session/session.cppm engine/session/content.cppm engine/session/presentation.cppm
         engine/script/native.cppm engine/script/script.cppm engine/ecs/ecs.cppm engine/simd/simd.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
         engine/platform/platform.cppm engine/math/math.cppm engine/mesh/mesh.cppm engine/image/image.cppm engine/graphics/graphics.cppm
         engine/text/text.cppm engine/shader/shader.cppm
@@ -151,6 +152,8 @@ target_link_libraries(dnh_engine PRIVATE core_math spdlog deflate zlib d3d12 d3d
 dnh_apply_engine_checks(dnh_engine)
 
 enable_testing()
+add_test(NAME legacy_boundary COMMAND python "${PROJECT_SOURCE_DIR}/tools/check-legacy.py"
+    --db "${CMAKE_CURRENT_BINARY_DIR}/compile_commands.json")
 foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms simd ecs script jit)
     set(target dnh_${name}_test)
     add_executable(${target} tests/${name}.cpp)
@@ -234,6 +237,15 @@ string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${en
 file(CONFIGURE OUTPUT woo.specs CONTENT "@end_files@\n\n" @ONLY)
 target_link_libraries(dnh_config PRIVATE woo_base)
 target_link_libraries(dnh_woo2 PRIVATE woo_common)
+
+# Use the same SDL callbacks in-process, without SDL's generated main.
+add_executable(dnh_session_test tests/session.cpp ${executor_sources})
+target_include_directories(dnh_session_test PRIVATE ${executor})
+target_compile_definitions(dnh_session_test PRIVATE DNH_SESSION_TEST SDL_MAIN_NOIMPL)
+target_link_libraries(dnh_session_test PRIVATE woo_common)
+target_link_options(dnh_session_test PRIVATE -static-libgcc -static-libstdc++)
+add_test(NAME session COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR}/tests/session.ps1"
+    -Exe "$<TARGET_FILE:dnh_session_test>")
 add_test(NAME offline_compilation COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR}/tests/precompile.ps1"
     -Exe "$<TARGET_FILE:dnh_woo2>")
 add_test(NAME replay_flow COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR}/tests/replay-flow.ps1"
@@ -242,7 +254,7 @@ add_test(NAME script_unicode COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR
     -Exe "$<TARGET_FILE:dnh_woo2>")
 
 # Importers of instrumented GCC module templates must use the same sanitizer settings.
-foreach(target IN ITEMS woo_base woo_common dnh_asset_audit)
+foreach(target IN ITEMS woo_base woo_common dnh_asset_audit dnh_session_test)
     target_compile_options(${target} PRIVATE
         "$<$<BOOL:${DNH_ENABLE_UBSAN}>:-fsanitize=undefined;-fsanitize-undefined-trap-on-error;-fstack-protector-strong>")
 endforeach()

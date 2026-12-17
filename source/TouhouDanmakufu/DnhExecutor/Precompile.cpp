@@ -16,6 +16,8 @@ namespace fs = std::filesystem;
 using namespace engine::script;
 
 struct Compiler {
+  Runtime runtime{{},PathProperty::GetModuleDirectory()+L"dnh_script_cache"};
+  gstd::script_engine::Installation install{runtime};
   gstd::FileManager files;
   engine::shader::Cache cache{PathProperty::GetModuleDirectory()+L"dnh_shader_cache"};
   std::set<fs::path> paths;
@@ -123,8 +125,8 @@ struct Compiler {
     auto const type=info!=NULL?info->GetType():ScriptInformation::TYPE_UNKNOWN;
     for(auto target:{Isa::sse2,Isa::avx2}){
       if(target==Isa::avx2&&!both)break;
-      gstd::script_engine::options.mode=Jit::offline;
-      gstd::script_engine::options.target=target;
+      runtime.options.mode=Jit::offline;
+      runtime.options.target=target;
       if(type==ScriptInformation::TYPE_PACKAGE) compile<StgPackageScript>(name);
       else if(type==ScriptInformation::TYPE_PLAYER) compile<StgStagePlayerScript>(name);
       else if(type!=ScriptInformation::TYPE_UNKNOWN) {

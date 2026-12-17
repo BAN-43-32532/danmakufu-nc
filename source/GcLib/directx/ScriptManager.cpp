@@ -1,3 +1,4 @@
+#include "../gstd/Order.hpp"
 #include "ScriptManager.hpp"
 
 using namespace gstd;
@@ -333,6 +334,7 @@ void ManagedScript::SetScriptManager(ScriptManager* manager)
 }
 gstd::value ManagedScript::RequestEvent(int type, const std::vector<gstd::value>& listValue)
 {
+  woo::Order::mark(woo::Order::event,type,listValue.size());
 	gstd::value res;
 	std::string event = "Event";
 

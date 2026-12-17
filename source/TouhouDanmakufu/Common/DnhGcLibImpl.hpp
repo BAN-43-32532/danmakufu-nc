@@ -43,6 +43,7 @@ public:
 	int GetFps() { return controller_->GetFps(); }
 	void SetTimerEnable(bool b) { controller_->SetTimerEnable(b); }
 
+	void BindClock(gstd::EngineServices& services) { controller_->BindClock(services); }
 	void BeginFrame() { controller_->BeginFrame(); }
 	bool PresentDue(double hz, bool rendered) { return controller_->PresentDue(hz, rendered); }
 	void WaitForSample(std::function_ref<bool()> step) { controller_->WaitForSample(step); }

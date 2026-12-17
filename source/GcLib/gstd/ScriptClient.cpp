@@ -1,9 +1,11 @@
 #include "FrameProfile.hpp"
+#include "Order.hpp"
 #include "ScriptClient.hpp"
 #include "File.hpp"
 #include "Logger.hpp"
 
 #include <string_view>
+#include "EngineServices.hpp"
 import dnh.engine.math;
 import dnh.engine.unicode;
 using namespace gstd;
@@ -138,7 +140,7 @@ ScriptClientBase::ScriptClientBase()
 
 	commonDataManager_ = new ScriptCommonDataManager();
 	mt_ = new MersenneTwister();
-	mt_->Initialize(timeGetTime());
+	mt_->Initialize(woo::Order::clock_seed(timeGetTime()));
 	_AddFunction(commonFunction, sizeof(commonFunction) / sizeof(function));
 }
 ScriptClientBase::~ScriptClientBase()
@@ -226,13 +228,10 @@ std::wstring ScriptClientBase::_GetErrorLineSource(int line)
 // Bound to the VFS instance, never persisted. Use the opened file identity
 // and NTFS change time as well as last write time. Archive or weak metadata
 // always takes the full read path, including after a remount.
-// FileManager owns a session snapshot. Never persist timestamp-only trust
+// The session catalog owns dependency stamps. Never persist timestamp-only trust
 // across restarts. A mount change drops all entries, loose files win.
 bool FileManager::CachedInclude(std::wstring const& path,unsigned length,std::uint64_t& hash) {
-  Lock lock(lock_);
-  auto it=includeStamps_.find(path);
-  if(it==includeStamps_.end())return false;
-  auto const& old=it->second;
+  return EngineServices::dependencies(*this).lookup(path,[&](auto const& old){
   WIN32_FILE_ATTRIBUTE_DATA info{};
   if(old.archived && GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
   if(old.length!=length||!GetFileAttributesExW(old.backing.c_str(),GetFileExInfoStandard,&info))return false;
@@ -240,6 +239,7 @@ bool FileManager::CachedInclude(std::wstring const& path,unsigned length,std::ui
      ((std::uint64_t(info.ftLastWriteTime.dwHighDateTime)<<32)|info.ftLastWriteTime.dwLowDateTime)!=old.write)return false;
   hash=old.hash;
   return true;
+  });
 }
 
 bool FileManager::IncludeDigest(FileReader& reader, std::wstring const& path, unsigned length, std::uint64_t& hash,std::vector<char>* normalized) {
@@ -257,21 +257,20 @@ bool FileManager::IncludeDigest(FileReader& reader, std::wstring const& path, un
     GetFileInformationByHandleEx(handle,FileBasicInfo,&basic,sizeof basic) && basic.ChangeTime.QuadPart &&
     (info.nFileIndexHigh||info.nFileIndexLow);
   if(extra!=INVALID_HANDLE_VALUE)CloseHandle(extra);
-  Stamp stamp{(std::uint64_t(info.nFileIndexHigh)<<32)|info.nFileIndexLow,
+  engine::content::Fingerprint stamp{(std::uint64_t(info.nFileIndexHigh)<<32)|info.nFileIndexLow,
     std::uint64_t(basic.ChangeTime.QuadPart),std::uint64_t(basic.LastWriteTime.QuadPart),0,info.dwVolumeSerialNumber,length};
   if(valid){
     stamp.backing=managed->BackingPath();
     stamp.archived=archive;
-    Lock lock(lock_);
-    if(auto i=includeStamps_.find(path);i!=includeStamps_.end()){
-      auto const& old=i->second;
+    if(EngineServices::dependencies(*this).lookup(path,[&](auto const& old){
       if(old.index==stamp.index && old.change==stamp.change && old.write==stamp.write &&
           old.volume==stamp.volume && old.length==length && (!normalized||!old.normalized.empty())){
         hash=old.hash;
         if(normalized)*normalized=old.normalized;
         return true;
       }
-    }
+      return false;
+    }))return true;
   }
   std::vector<char> bytes(length);
   if(length && reader.Read(bytes.data(),length)!=length) return false;
@@ -280,8 +279,7 @@ bool FileManager::IncludeDigest(FileReader& reader, std::wstring const& path, un
   if(valid){
     stamp.hash=hash;
     if(normalized)stamp.normalized=*normalized;
-    Lock lock(lock_);
-    includeStamps_[path]=std::move(stamp);
+    EngineServices::dependencies(*this).publish(managed->generation,path,std::move(stamp));
   }
   return true;
 }
@@ -320,7 +318,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
   // directory enumerator. Keep the script-visible spelling and the VFS
   // lookup intact. Only the cache key uses the actual on-disk component.
   auto keyPath = pathSource;
-  if (enable_disk_cache && !keyPath.empty() && keyPath.find_first_of(L"*?") == keyPath.npos) {
+  if (!script_engine::directory().empty() && !keyPath.empty() && keyPath.find_first_of(L"*?") == keyPath.npos) {
     WIN32_FIND_DATAW info{};
     auto const file = FindFirstFileW(keyPath.c_str(), &info);
     if (file != INVALID_HANDLE_VALUE) {
@@ -338,9 +336,9 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
   engine_->SetScriptFileLineMap(mapLine);
   int const root_lines = StringUtility::CountCharacter(source, '\n') + 1;
   mapLine->AddEntry(pathSource, 1, root_lines);
-  if (enable_disk_cache && !pathSource.empty()) {
+  if (!script_engine::directory().empty() && !pathSource.empty()) {
     woo::Measure lookup(woo::Profile::cache);
-    expansion_cache.directory = PathProperty::GetModuleDirectory() + L"dnh_script_cache";
+    expansion_cache.directory = script_engine::directory();
     expansion_cache.manifest=true;
     expansion_cache.key = dependency_hash_;
     if (!expand_text_ && expansion_cache.read(expansion) && verify_expansion(expansion, dependency_hash_, root_lines)) {
@@ -504,8 +502,8 @@ bool ScriptClientBase::_CreateEngine()
   // operations (value arithmetic, comparisons etc.) stay in bytecode time.
   ::engine::script::Cache cache;
   if(auto* p=woo::Profile::current;p&&p->detail) cache.times=&p->cache_times;
- if(enable_disk_cache && !engine_->GetPath().empty()){
-  cache.directory=PathProperty::GetModuleDirectory()+L"dnh_script_cache";
+ if(!script_engine::directory().empty() && !engine_->GetPath().empty()){
+  cache.directory=script_engine::directory();
   cache.key=dependency_hash_;
   cache.manifest=manifest_hit_;
  }

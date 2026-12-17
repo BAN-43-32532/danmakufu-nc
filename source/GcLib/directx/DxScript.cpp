@@ -1,3 +1,4 @@
+#include "../gstd/Order.hpp"
 #include "DxScript.hpp"
 #include "../gstd/BatchContext.hpp"
 #include "DirectGraphics.hpp"
@@ -1060,6 +1061,7 @@ void DxScriptObjectManager::DeleteObject(int id)
 	if (obj_[id] == NULL)
 		return;
 
+	woo::Order::mark(woo::Order::erase,id);
 	obj_[id]->bDeleted_ = true;
 	obj_[id] = NULL;
 	//listUnusedIndex_.push_back(id);
@@ -1115,7 +1117,10 @@ void DxScriptObjectManager::WorkActive()
 {
  for(std::size_t i=0;i<listActiveObject_.size();++i){
   auto obj=listActiveObject_[i];
-  if(obj!=NULL&&!obj->IsDeleted())obj->Work();
+  if(obj!=NULL&&!obj->IsDeleted()){
+    if(woo::Order::current)woo::Order::mark(woo::Order::work,obj->GetObjectID(),obj->GetObjectType());
+    obj->Work();
+  }
  }
 }
 void DxScriptObjectManager::WorkObject()

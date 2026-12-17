@@ -1,3 +1,4 @@
+#include "../gstd/Order.hpp"
 #include "DirectSound.hpp"
 #include "../Compatibility.hpp"
 #include <algorithm>
@@ -196,6 +197,7 @@ bool SoundPlayer::Play(PlayStyle& style)
 		if (info != NULL) woo::apply_sound_info(p, info->GetLoopStartTime(), info->GetLoopEndTime());
 	}
 	auto& audio = s->system;
+	woo::Order::mark(woo::Order::sound,p.retrigger_if_playing);
 	if (!s->trace) return audio.play(voice_->handle, p).has_value();
 	// The headless game advances on one thread. Count starts, including accepted restarts.
 	auto before = audio.output_status().voices_played;

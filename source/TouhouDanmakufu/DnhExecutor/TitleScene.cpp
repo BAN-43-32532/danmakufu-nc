@@ -65,7 +65,7 @@ void TitleScene::Work()
 			sceneManager->TransScriptSelectScene_Directory();
 			break;
 		case ITEM_QUIT:
-			EApplication::GetInstance()->End();
+			static_cast<EApplication*>(Application::GetBase())->End();
 			break;
 		}
 		return;

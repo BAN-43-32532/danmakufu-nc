@@ -1,3 +1,4 @@
+#include "../gstd/Order.hpp"
 #include "../gstd/FrameProfile.hpp"
 #include <bit>
 #include <cstdio>
@@ -61,9 +62,7 @@ auto GraphicsSession::start() -> void {
   canvas  = {};
   output  = {};
   current = {};
-  renderer12_.reset();
-  renderer11_.reset();
-  vulkan_.reset();
+  device_owner_->reset();
   auto const profile=woo::Profile::current!=nullptr;
   auto begin=profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   auto record=[&](char const* phase){
@@ -83,16 +82,7 @@ auto GraphicsSession::start() -> void {
       gstd::Logger::WriteTop(gstd::StringUtility::ConvertMultiToWide(message));
       return ok;
     }
-    if constexpr (std::same_as<backend_type, gfx::D3d12Backend>) {
-      kind_       = backend_kind::d3d12;
-      renderer12_ = std::move(candidate);
-    } else if constexpr (std::same_as<backend_type, gfx::D3d11Backend>) {
-      kind_       = backend_kind::d3d11;
-      renderer11_ = std::move(candidate);
-    } else {
-      kind_   = backend_kind::vulkan;
-      vulkan_ = std::move(candidate);
-    }
+    device_owner_->install(std::move(candidate));
     return {};
   };
   // Initialization already tests the actual adapter and falls back on failure.
@@ -115,7 +105,7 @@ auto GraphicsSession::start() -> void {
   }
   auto const info = with_renderer([](auto& gpu) { return gpu.telemetry(); });
   if (woo::Profile::current) std::fprintf(stderr, "adapter=%s warp=%d window=%d\n",info.adapter_name.c_str(), int(info.is_warp),int(device.native_window!=nullptr));
-  if (profile && kind_==backend_kind::d3d11)
+  if (profile && device_owner_->backend()==backend_kind::d3d11)
     std::fprintf(stderr,"d3d11 factory=%.4f create=%.4f builtin=%.4f states=%.4f\n",
       info.factory_ms,info.device_ms,info.builtin_ms,info.states_ms);
   budget_ = gfx::memory_budget(info.luid, info.uma);
@@ -383,6 +373,7 @@ auto GraphicsSession::prepare_frame() -> void {
   };
   for (auto& batch: batches_) {
     snapshot_feedback(batch);
+    woo::Order::mark(woo::Order::submit,batch.passes.size());
     if (!with_renderer([&](auto& gpu) { return gpu.submit(batch); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
@@ -398,6 +389,7 @@ auto GraphicsSession::prepare_frame() -> void {
 auto GraphicsSession::flush() -> void {
   prepare_frame();
   if (!frame.passes.empty() || !frame.presents.empty()) {
+    woo::Order::mark(woo::Order::submit,frame.passes.size());
     if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
@@ -467,7 +459,7 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
     "device_removed=%d "
     "recoveries=%llu frames=%llu size=%ux%u nonblack=%u colored=%u mean_luma=%.2f draws=%llu meshes=%llu fx=%llu "
     "glyphs=%llu fonts=%llu targets=%llu passes=%llu snapshots=%llu\n",
-    kind_ == backend_kind::vulkan ? "vulkan" : kind_ == backend_kind::d3d12 ? "d3d12" : "d3d11",
+    device_owner_->backend() == backend_kind::vulkan ? "vulkan" : device_owner_->backend() == backend_kind::d3d12 ? "d3d12" : "d3d11",
     t.adapter_name.c_str(),
     t.is_warp,
     t.debug_layer_active,
@@ -494,7 +486,7 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
   return frames
       && nonblack
       && colored
-      && (!device.prefer_warp || t.is_warp || kind_ == backend_kind::vulkan)
+      && (!device.prefer_warp || t.is_warp || device_owner_->backend() == backend_kind::vulkan)
       && !t.debug_error_count
       && !t.pending_retirements
       && !t.device_removed
@@ -518,6 +510,7 @@ auto GraphicsSession::draw(
     frame        = {};
     queued_draws = 0;
   }
+  woo::Order::mark(woo::Order::draw,type,count);
   ++queued_draws;
   auto& p    = pass(false);
   auto& draw = p.draws.emplace_back();

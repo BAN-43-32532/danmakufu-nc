@@ -52,7 +52,7 @@ void SystemController::ClearTaskWithoutSystem()
 }
 void SystemController::ShowErrorDialog(std::wstring msg)
 {
-	if (EApplication::GetInstance()->headless) throw gstd::wexception(msg.c_str());
+	if (static_cast<EApplication*>(Application::GetBase())->headless) throw gstd::wexception(msg.c_str());
 	HWND hParent = EDirectGraphics::GetInstance()->GetAttachedWindowHandle();
 	ErrorDialog dialog(hParent);
 	dialog.ShowModal(msg);
@@ -240,7 +240,7 @@ void SceneManager::TransPackageScene(ref_count_ptr<ScriptInformation> infoMain, 
 			task = new EStgSystemController();
 		else
 			task = new PStgSystemController();
-		task->liveStageSeed = EApplication::GetInstance()->stage_seed;
+		task->liveStageSeed = static_cast<EApplication*>(Application::GetBase())->stage_seed;
 
 		//STGタスク初期化
 		ETaskManager* taskManager = ETaskManager::GetInstance();
@@ -266,7 +266,7 @@ void SceneManager::TransPackageScene(ref_count_ptr<ScriptInformation> infoMain, 
 		if (!bOnlyPackage) {
 			system->GetSceneManager()->TransScriptSelectScene_Last();
 		} else {
-			EApplication::GetInstance()->End();
+			static_cast<EApplication*>(Application::GetBase())->End();
 		}
 	}
 }
@@ -309,7 +309,7 @@ void TransitionManager::_AddTask(ref_count_ptr<TransitionEffect> effect)
 }
 void TransitionManager::DoFadeOut()
 {
-	if (EApplication::GetInstance()->headless) return;
+	if (static_cast<EApplication*>(Application::GetBase())->headless) return;
 	TextureManager* textureManager = ETextureManager::GetInstance();
 	ref_count_ptr<Texture> texture = textureManager->GetTexture(TextureManager::TARGET_TRANSITION);
 	_CreateCurrentSceneTexture();

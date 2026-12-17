@@ -1,6 +1,25 @@
+#include "Order.hpp"
 #include "MersenneTwister.hpp"
 #include <random>
 using namespace gstd;
+namespace {
+struct Observed {
+  using result_type=std::mt19937::result_type;
+  std::mt19937& source;
+  static constexpr auto min(){return std::mt19937::min();}
+  static constexpr auto max(){return std::mt19937::max();}
+  result_type operator()(){
+    auto value=source();
+    woo::Order::mark(woo::Order::random,value);
+    return value;
+  }
+};
+auto sample(auto& dist, std::mt19937& source){
+  if(!woo::Order::current)return dist(source);
+  Observed observed{source};
+  return dist(observed);
+}
+}
 
 /**********************************************************
 //MersenneTwister
@@ -32,7 +51,7 @@ MersenneTwister::MersenneTwister(unsigned long s)
 unsigned long MersenneTwister::_GenrandInt32()
 {
 	std::uniform_int_distribution<long> new_param(0, maxInt);
-	return new_param(actualTwister);
+	return sample(new_param,actualTwister);
 }
 void MersenneTwister::Initialize(unsigned long s)
 {
@@ -47,37 +66,37 @@ int MersenneTwister::SeedRNG()
 {
 	long result;
 	std::uniform_int_distribution<int> new_param(0, maxInt);
-	result = new_param(actualTwister);
+	result = sample(new_param,actualTwister);
 	Initialize(result);
 	return result;
 }
 long MersenneTwister::GetInt()
 {
 	std::uniform_int_distribution<int> new_param(0, maxInt);
-	return new_param(actualTwister);
+	return sample(new_param,actualTwister);
 }
 long MersenneTwister::GetInt(long min, long max)
 {
 	std::uniform_int_distribution<int> new_param(min, max);
-	return new_param(actualTwister);
+	return sample(new_param,actualTwister);
 }
 _int64 MersenneTwister::GetInt64()
 {
 	std::uniform_int_distribution<_int64> new_param(0, maxInt64);
-	return new_param(actualTwister);
+	return sample(new_param,actualTwister);
 }
 _int64 MersenneTwister::GetInt64(_int64 min, _int64 max)
 {
 	std::uniform_int_distribution<_int64> new_param(min, max);
-	return new_param(actualTwister);
+	return sample(new_param,actualTwister);
 }
 double MersenneTwister::GetReal()
 {
 	std::uniform_real_distribution<double> new_param(0, maxReal);
-	return new_param(actualTwister);
+	return sample(new_param,actualTwister);
 }
 double MersenneTwister::GetReal(double min, double max)
 {
 	std::uniform_real_distribution<double> new_param(min, max);
-	return new_param(actualTwister);
+	return sample(new_param,actualTwister);
 }

@@ -7,15 +7,18 @@
 /**********************************************************
 //EApplication
 **********************************************************/
-class EApplication : public Singleton<EApplication>, public Application {
-	friend Singleton<EApplication>;
+import dnh.engine.session;
 
-private:
+engine::session::Step release_step(engine::session::EngineCore& owner);
+bool claim(engine::session::EngineCore& owner, engine::session::Step step);
+class EApplication : public Application {
+public:
+  engine::session::EngineCore* owner{};
 	EApplication();
 
 public:
 	bool Start(HWND window) { main_window = window; return Initialize() && _Initialize(); }
-	bool Iterate() { return IsRun() && _Loop() && IsRun(); }
+	bool Iterate() { return IsRun() && owner->begin_frame() && _Loop() && IsRun(); }
 	void Finish() { End(); _Finalize(); }
 	gstd::EngineServices* context{};
 	HWND main_window{};

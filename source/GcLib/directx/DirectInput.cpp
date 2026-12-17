@@ -1,4 +1,5 @@
 #include "DirectInput.hpp"
+#include "../gstd/EngineServices.hpp"
 #include "../Compatibility.hpp"
 #include <array>
 #include <SDL3/SDL_events.h>
@@ -9,11 +10,13 @@ using namespace directx;
 namespace platform = engine::platform;
 
 struct DirectInput::Impl {
-	platform::InputState state;
+	struct Local { platform::InputState state; platform::GamepadHub pads; };
+  std::unique_ptr<Local> local;
+  platform::InputState* state{};
+  platform::GamepadHub* pads{};
 	std::array<int, MAX_KEY> keys{};
 	std::array<int, MAX_MOUSE_BUTTON> mouse{};
 	std::array<std::array<int, MAX_PAD_BUTTON + 4>, MAX_JOYPAD> pads_state{};
-	platform::GamepadHub pads;
 	HWND window{};
 };
 
@@ -24,35 +27,45 @@ DirectInput::~DirectInput()
 	if (thisBase_ == this) thisBase_ = nullptr;
 }
 
+void DirectInput::BindInput(EngineServices& services) {
+  impl_->state=services.input;
+  impl_->pads=services.pads;
+}
+
 bool DirectInput::Initialize(HWND hWnd)
 {
 	if (thisBase_) return false;
 	impl_->window = hWnd;
-	if (hWnd && !impl_->pads.initialize()) Logger::WriteTop(L"SDL gamepad initialization failed");
+  if(!impl_->state || !impl_->pads){
+    impl_->local=std::make_unique<Impl::Local>();
+    impl_->state=&impl_->local->state;
+    impl_->pads=&impl_->local->pads;
+  }
+	if (hWnd && !impl_->pads->initialize()) Logger::WriteTop(L"SDL gamepad initialization failed");
 	thisBase_ = this;
 	return true;
 }
 
 void DirectInput::OnEvent(const SDL_Event& event)
 {
-	impl_->state.consume(event, impl_->pads);
+	impl_->state->consume(event, *impl_->pads);
 }
 
 void DirectInput::Update()
 {
-	impl_->pads.poll(impl_->state);
-	impl_->state.commit_frame();
+	impl_->pads->poll(*impl_->state);
+	impl_->state->commit_frame();
 	static_assert(KEY_FREE == 0 && KEY_PUSH == 1 && KEY_PULL == 2 && KEY_HOLD == 3);
 	auto update = [](int& previous, platform::key_state value) {
 		previous = woo::next_key(value == platform::key_state::push || value == platform::key_state::hold, previous);
 	};
 	for (int key = 0; key < 255; ++key)
-		update(impl_->keys[key], impl_->state.key(platform::dik_to_scancode(static_cast<std::uint8_t>(key))));
+		update(impl_->keys[key], impl_->state->key(platform::dik_to_scancode(static_cast<std::uint8_t>(key))));
 	for (int i = 0; i < 3; ++i)
-		update(impl_->mouse[i], impl_->state.mouse_button(i));
+		update(impl_->mouse[i], impl_->state->mouse_button(i));
 	for (int pad = 0; pad < MAX_JOYPAD; ++pad)
 		for (int i = 0; i < MAX_PAD_BUTTON + 4; ++i)
-			update(impl_->pads_state[pad][i], impl_->state.pad_button(pad, i));
+			update(impl_->pads_state[pad][i], impl_->state->pad_button(pad, i));
 }
 
 int DirectInput::GetKeyState(int key)
@@ -65,9 +78,9 @@ int DirectInput::GetPadState(int slot, int button) {
 	return slot >= 0 && slot < MAX_JOYPAD && button >= 0 && button < MAX_PAD_BUTTON + 4 ?
 		impl_->pads_state[slot][button] : KEY_FREE;
 }
-int DirectInput::GetMouseMoveX() { return static_cast<int>(impl_->state.mouse_motion().x); }
-int DirectInput::GetMouseMoveY() { return static_cast<int>(impl_->state.mouse_motion().y); }
-int DirectInput::GetMouseMoveZ() { return static_cast<int>(impl_->state.mouse_motion().wheel); }
+int DirectInput::GetMouseMoveX() { return static_cast<int>(impl_->state->mouse_motion().x); }
+int DirectInput::GetMouseMoveY() { return static_cast<int>(impl_->state->mouse_motion().y); }
+int DirectInput::GetMouseMoveZ() { return static_cast<int>(impl_->state->mouse_motion().wheel); }
 
 POINT DirectInput::GetMousePosition()
 {
@@ -77,20 +90,20 @@ POINT DirectInput::GetMousePosition()
 }
 
 void DirectInput::ResetInputState() { ResetMouseState(); ResetKeyState(); ResetPadState(); }
-void DirectInput::ResetMouseState() { impl_->state.reset_mouse(); impl_->mouse = {}; }
-void DirectInput::ResetKeyState() { impl_->state.reset_keyboard(); impl_->keys = {}; }
+void DirectInput::ResetMouseState() { impl_->state->reset_mouse(); impl_->mouse = {}; }
+void DirectInput::ResetKeyState() { impl_->state->reset_keyboard(); impl_->keys = {}; }
 void DirectInput::ResetPadState()
 {
-	impl_->state.reset_pads();
+	impl_->state->reset_pads();
 	// Woo resets only the device-count prefix of each published pad state.
-	auto const count = impl_->pads.count();
+	auto const count = impl_->pads->count();
 	for (size_t pad = 0; pad < count; ++pad)
 		for (size_t key = 0; key < count; ++key) impl_->pads_state[pad][key] = KEY_FREE;
 }
-int DirectInput::GetPadDeviceCount() { return static_cast<int>(impl_->pads.count()); }
+int DirectInput::GetPadDeviceCount() { return static_cast<int>(impl_->pads->count()); }
 std::wstring DirectInput::GetPadDeviceInformation(int index)
 {
-	auto name = impl_->pads.name(index);
+	auto name = impl_->pads->name(index);
 	if (name.empty()) return {};
 	int length = static_cast<int>(name.size());
 	int size = MultiByteToWideChar(CP_UTF8, 0, name.data(), length, nullptr, 0);

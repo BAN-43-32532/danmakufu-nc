@@ -1,3 +1,4 @@
+#include "../../GcLib/gstd/Order.hpp"
 #include "StgStageScript.hpp"
 #include "WooMath.hpp"
 #include "StgItem.hpp"
@@ -364,12 +365,14 @@ void StgStageScriptObjectManager::WorkActive() {
     auto* obj = listActiveObject_[i].GetPointer();
     if (!obj || obj->IsDeleted()) continue;
     auto const type = obj->GetObjectType();
+    if(woo::Order::current)woo::Order::mark(woo::Order::work,obj->GetObjectID(),type);
     bool const item = type == StgStageScript::OBJ_ITEM;
     auto*      pool = item ? &items : &shots;
     if (pending && pending != pool) flush();
     if (!manager->EventsEnabled() && (item || type == StgStageScript::OBJ_SHOT)) {
       auto* moving = item ? static_cast<StgMoveObject*>(static_cast<StgItemObject*>(obj))
                           : static_cast<StgMoveObject*>(static_cast<StgNormalShotObject*>(obj));
+      if(woo::Order::current)woo::Order::xy(moving->GetPositionX(),moving->GetPositionY());
       auto* p      = moving->pattern_.GetPointer();
       auto  h      = moving->slot_;
       if (moving->Bound() && !moving->PlanDue() && p && p->target_ == moving) {

@@ -1,3 +1,4 @@
+#include "../../GcLib/gstd/Order.hpp"
 #include <climits>
 #include <limits>
 #include "StgIntersection.hpp"
@@ -62,6 +63,7 @@ void deliver(Target targetA, Target targetB) {
   ref_count_weak_ptr<StgIntersectionObject>::unsync objA = targetA->GetObject();
   ref_count_weak_ptr<StgIntersectionObject>::unsync objB = targetB->GetObject();
   if (objA != NULL) {
+    if(woo::Order::current) woo::Order::mark(woo::Order::hit,objA->GetDxScriptObjectID(),objB!=NULL?objB->GetDxScriptObjectID():-1);
     objA->Intersect(targetA, targetB);
     objA->SetIntersected();
 
@@ -72,6 +74,7 @@ void deliver(Target targetA, Target targetB) {
   }
 
   if (objB != NULL) {
+    if(woo::Order::current) woo::Order::mark(woo::Order::hit,objB->GetDxScriptObjectID(),objA!=NULL?objA->GetDxScriptObjectID():-1);
     objB->Intersect(targetB, targetA);
     objB->SetIntersected();
     if (objA != NULL) {

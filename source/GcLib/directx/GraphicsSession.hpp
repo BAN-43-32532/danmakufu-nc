@@ -7,6 +7,7 @@ import dnh.engine.core.types;
 import dnh.engine.image;
 import dnh.engine.shader;
 import dnh.engine.graphics;
+import dnh.engine.presentation;
 import dnh.engine.text;
 
 namespace directx {
@@ -32,20 +33,13 @@ struct GpuEffect {
 
 using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
 
-struct BackendRequest {
-  std::string name{"auto"};
-  bool        strict{}, gpu_boost{true};
-  bool vsync{}, offscreen{};
-  gfx::gpu_preference gpu{};
-};
+using BackendRequest = engine::presentation::BackendRequest;
 
 struct GraphicsSession {
  private:
-  enum class backend_kind : std::uint8_t { d3d12, d3d11, vulkan };
-  backend_kind                                      kind_{};
-  std::unique_ptr<gfx::Renderer<gfx::D3d12Backend>> renderer12_;
-  std::unique_ptr<gfx::Renderer<gfx::D3d11Backend>> renderer11_;
-  std::unique_ptr<gfx::Renderer<gfx::VulkanBackend>> vulkan_;
+  using backend_kind = engine::presentation::Backend;
+  engine::presentation::Output local_;
+  engine::presentation::Output* device_owner_ = &local_;
   std::vector<gfx::RenderFrame>                     batches_;
   std::vector<gfx::RenderPass>                      initial_clears_;
 
@@ -76,20 +70,16 @@ struct GraphicsSession {
   auto                  release_scratch() noexcept -> void;
 
   auto with_renderer(auto&& fn) -> decltype(auto) {
-    switch (kind_) {
-    case backend_kind::d3d12: return fn(*renderer12_);
-    case backend_kind::d3d11: return fn(*renderer11_);
-    case backend_kind::vulkan: return fn(*vulkan_);
-    }
-    std::unreachable();
+    return device_owner_->visit(std::forward<decltype(fn)>(fn));
   }
 
  public:
+  void bind(engine::presentation::Output& owner) { device_owner_=&owner; }
   ~GraphicsSession() { release_scratch(); }
 
   BackendRequest request;
 
-  auto active() const -> bool { return renderer12_ || renderer11_ || vulkan_; }
+  auto active() const -> bool { return device_owner_->active(); }
 
   // Optional application cap, always subordinate to the current DXGI budget.
   std::uint64_t cache_limit = UINT64_MAX;
@@ -110,12 +100,12 @@ struct GraphicsSession {
   long long present_ns{};
   woo::PresentSlot slot;
   auto wait_for_slot() -> void {
-    if (!slot.consume() || kind_ == backend_kind::vulkan) return;
+    if (!slot.consume() || device_owner_->backend() == backend_kind::vulkan) return;
     if (!with_renderer([](auto& r) {return r.wait_for_frame();})) failed = true;
   }
 
   auto present_frame() -> engine::status {
-    return with_renderer([](auto& r) { return r.present(); });
+    return device_owner_->present();
   }
 
   auto                                                   prepare_frame() -> void;

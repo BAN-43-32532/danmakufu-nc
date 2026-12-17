@@ -264,7 +264,9 @@ void syntax() {
 void scheduler() {
   gstd::script_type_manager types;
   for(auto mode:{Jit::off,Jit::sync,Jit::async}){
-    gstd::script_engine::options={mode};
+    engine::script::Runtime runtime;
+    runtime.options.mode=mode;
+    gstd::script_engine::Installation installation(runtime);
     gstd::script_engine code(&types,
       "let log=0; let seen=0; function Pause(n){loop(n){yield;}} "
       "task A(){loop(2.5){log=log+1;yield;}seen=log;} "
@@ -291,7 +293,7 @@ void scheduler() {
     ready.call("MainLoop"); ready.call("Two");
     check(!ready.get_error());
   }
-  gstd::script_engine::options={};
+
 }
 
 void reentrant() {

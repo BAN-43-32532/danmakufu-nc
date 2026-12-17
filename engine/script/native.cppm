@@ -153,7 +153,20 @@ class ReadAhead {
  public:
   ~ReadAhead();
   auto take(Cache const&, Options const&, Program&, Native&, std::array<double, 16>*) -> bool;
+
+  // Discard unpublished results. Workers only retain their private Item.
+  void invalidate() {
+    std::lock_guard guard(mutex_);
+    inflight_.clear();
+    cursor_ = 0;
+  }
+
   void missed();
   void prime(Cache const&, Options const&);
+};
+
+struct Runtime {
+  Options      options;
+  std::wstring directory;
 };
 }  // namespace engine::script

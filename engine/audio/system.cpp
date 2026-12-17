@@ -267,7 +267,9 @@ struct AudioSystem::Impl {
     }
   }
 
-  ~Impl() {
+  ~Impl() { quiesce(); }
+
+  void quiesce() {
     if (worker.joinable()) {
       worker.request_stop();
       {
@@ -510,6 +512,8 @@ auto AudioSystem::destroy_voice(VoiceHandle handle) -> status {
   impl_->signal();
   return {};
 }
+
+void AudioSystem::quiesce() { impl_->quiesce(); }
 
 auto AudioSystem::clear() -> void {
   std::vector<std::shared_ptr<Decoder>> retired;

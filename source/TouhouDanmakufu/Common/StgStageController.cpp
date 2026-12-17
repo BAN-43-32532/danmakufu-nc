@@ -1,3 +1,4 @@
+#include "../../GcLib/gstd/Order.hpp"
 #include "../../GcLib/gstd/FrameProfile.hpp"
 #include "StgStageController.hpp"
 #include "StgSystem.hpp"
@@ -332,6 +333,10 @@ void StgStageController::Work()
 	}
 
 	bool bCurrentPause = infoStage_->IsPause();
+  if(woo::Order::current){
+    woo::Order::mark(woo::Order::stage,infoStage_->GetStageIndex(),infoStage_->GetCurrentFrame());
+    woo::Order::mark(woo::Order::pause,bCurrentPause);
+  }
 	if (bPackageMode && bCurrentPause) {
 		//パッケージモードで停止中の場合は、パッケージスクリプトで処理する
 		return;
@@ -348,6 +353,8 @@ void StgStageController::Work()
 		if (!bCurrentPause) {
 			//リプレイキー更新
 			keyReplayManager_->Update();
+      if(woo::Order::current)for(int key=EDirectInput::KEY_LEFT;key<=EDirectInput::KEY_USER2;++key)
+        woo::Order::mark(woo::Order::replay,key,input->GetVirtualKeyState(key));
 
 			//スクリプト処理で、自機、敵、弾の動作が行われる。
 			scriptManager_->Work(StgStageScript::TYPE_SYSTEM);
@@ -464,7 +471,7 @@ StgStageInformation::StgStageInformation()
 	SetRect(&rcShotAutoDeleteClip_, -64, -64, 64, 64);
 
 	rand_ = new MersenneTwister();
-	rand_->Initialize(timeGetTime());
+	rand_->Initialize(woo::Order::clock_seed(timeGetTime()));
 	score_ = 0;
 	graze_ = 0;
 	point_ = 0;

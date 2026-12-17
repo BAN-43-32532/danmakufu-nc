@@ -1,0 +1,85 @@
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#define SDL_MAIN_HANDLED
+#define SDL_MAIN_USE_CALLBACKS 1
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#undef main
+import dnh.engine.session;
+
+namespace {
+unsigned fault{}, depth{};
+
+void check(bool ok) {
+  if (!ok) {
+    std::fprintf(stderr, "lifecycle failure at fault=%u depth=%u\n", fault, depth);
+    std::abort();
+  }
+}
+
+void start(unsigned failure) {
+  fault = failure;
+  void* state{};
+  char  name[] = "session.exe", headless[] = "--headless", limit[] = "--frames", count[] = "4";
+  char* args[]{name, headless, limit, count, nullptr};
+  auto  result = SDL_AppInit(&state, 4, args);
+  check(state && depth == (fault ? fault : static_cast<unsigned>(engine::session::Step::system)));
+  if (fault) check(result == SDL_APP_FAILURE);
+  else {
+    for (int i = 0; i != 4; ++i) {
+      check(result == SDL_APP_CONTINUE);
+      result = SDL_AppIterate(state);
+    }
+    check(result == SDL_APP_SUCCESS);
+  }
+  SDL_AppQuit(state, result);
+  check(depth == 0);
+}
+}  // namespace
+
+bool session_checkpoint(unsigned step) {
+  check(++depth == step);
+  return step != fault;
+}
+
+void session_release(unsigned step) { check(depth && depth-- == step); }
+
+int main(int argc, char**) {
+  if (argc == 2) {
+    std::set_terminate([] { std::_Exit(42); });
+    engine::presentation::Output empty;
+    empty.visit([](auto&) { std::_Exit(43); });
+    return 44;
+  }
+  SDL_SetMainReady();
+  using namespace engine;
+  session::Config cfg{};
+  cfg.headless = true;
+  session::EngineCore core(cfg, {});
+  check(!core.output.present());
+  auto&         catalog = core.content;
+  std::uint64_t ticket{};
+  check(catalog.resolve(core.context.files, L"session.dnh", {}, ticket).has_value());
+  check(catalog.publish(ticket, L"path", {}));
+  catalog.change([] {});
+  check(!catalog.lookup(L"path", [](auto const&) { return true; }));
+  check(!catalog.publish(ticket, L"path", {}));
+  check(!core.begin_frame());
+  using session::Phase;
+  using session::Step;
+  for (unsigned i = 1; i <= static_cast<unsigned>(Step::system); ++i) check(core.acquired(static_cast<Step>(i)));
+  check(core.begin_frame() && !core.begin_frame());
+  check(!core.advance(Phase::audio) && core.advance(Phase::work));
+  check(!core.advance(Phase::work) && core.advance(Phase::draw));
+  check(core.advance(Phase::audio) && core.advance(Phase::idle) && core.frame() == 1);
+  check(core.context.jobs.start({1}).has_value());
+  bool drained{};
+  check(core.context.jobs.post_loading([&] { drained = true; }));
+  core.quiesce();
+  check(drained && !catalog.resolve(core.context.files, L"session.dnh", {}, ticket));
+  for (unsigned i = 1; i <= static_cast<unsigned>(session::Step::system); ++i) start(i);
+  start(0);
+  start(0);
+  std::puts("reverse unwind, stale reads and two fresh SDL sessions passed");
+}

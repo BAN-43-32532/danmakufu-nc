@@ -79,7 +79,7 @@ public:
 	enum {
 		ID_SCRIPT_FREE = -1,
 	};
-	static inline bool enable_disk_cache{};
+
  static script_type_manager* GetDefaultScriptTypeManager() { return &typeManagerDefault_; }
 
 public:
