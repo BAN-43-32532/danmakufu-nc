@@ -26,6 +26,22 @@ void check(bool ok, std::source_location where = std::source_location::current()
 }
 
 void pages() {
+  TaskQueue<unsigned> queue;
+  std::vector<unsigned*> ordered;
+  std::array<unsigned,1024> tasks{};
+  for (unsigned i=0; i<tasks.size(); ++i) {
+    unsigned pos=(i*i+13)%(i+1);
+    queue.insert(pos,&tasks[i]);
+    ordered.insert(ordered.begin()+pos,&tasks[i]);
+    for (unsigned j=0;j<=i;++j) check(queue[j]==ordered[j]);
+  }
+  while(!ordered.empty()){
+    auto pos=ordered.size()/3;
+    queue.erase(pos);
+    ordered.erase(ordered.begin()+pos);
+    check(queue.size()==ordered.size());
+    for(unsigned j=0;j<ordered.size();++j)check(queue[j]==ordered[j]);
+  }
   using Frame = FlatTask<Value, int>;
   FramePool<Frame>          pool;
   FramePool<Frame>::Retired retired;
@@ -53,6 +69,13 @@ void cells() {
   alias.append(&descriptor,Value(1.));
   check(!empty.size()&&empty.descriptor()==&descriptor&&alias.at(0).real()==1.);
   std::array<double,3> data{-0.,1.,2.};
+  Value scratch;
+  auto escaped = scratch.pair(&descriptor, 1., 2.);
+  auto nested = scratch.pair(&descriptor, 3., 4.);
+  check(escaped.at(0).real()==1. && nested.at(1).real()==4.);
+  nested.replace(0,Value(6.));
+  check(scratch.at(0).real()==3. && nested.at(0).real()==6.);
+  check(scratch.pair(&descriptor,-0.,7.).at(1).real()==7.);
   auto packed=Value::numbers(&descriptor,data);
   check(packed.size()==3&&std::signbit(packed.at(0).real()));
   auto v = Value::sequence(nullptr);

@@ -180,6 +180,8 @@ bool EApplication::_Loop() {
   std::int64_t start{}, before[woo::Profile::count];
   if(probe){
     probe->enter(woo::Profile::other);
+    if(probe->pulse_only && pulse && sampled_frame+1==pulse)
+      probe->op_detail=probe->detail=true;
     start=probe->last;
     std::copy_n(probe->ticks,woo::Profile::count,before);
   }
@@ -240,8 +242,12 @@ bool EApplication::_Loop() {
   if (draw) {
     woo::Measure timer(woo::Profile::rendering);
     woo::Part submit(woo::Profile::submit);
+    auto& meter=graphics->session.times;
+    auto const startDraw=graphics->session.drill?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
+    meter={};
     graphics->BeginScene();
     taskManager->CallRenderFunction();
+    if(graphics->session.drill)meter.build=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startDraw).count();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(graphics->session, dump);
     graphics->EndScene(screenshot, present);
     auto save = [&](wchar_t const* suffix, int n) {
@@ -299,6 +305,12 @@ bool EApplication::_Loop() {
         dt(woo::Profile::binding_frame)+dt(woo::Profile::binding_startup),dt(woo::Profile::objects),
         dt(woo::Profile::collisions),dt(woo::Profile::rendering),dt(woo::Profile::other),int(present && draw),
         static_cast<unsigned long long>(created),static_cast<unsigned long long>(played));
+      if(graphics->session.drill&&draw){
+        auto const& m=graphics->session.times;
+        std::fprintf(stderr,"render_detail %d build=%.5f resolve=%.5f validate=%.5f fence=%.5f prepare=%.5f record=%.5f execute=%.5f slot=%.5f present=%.5f cleanup=%.5f draws=%llu submits=%llu bytes=%llu growth=%llu\n",
+          stage_frames,m.build,m.resolve,m.validate,m.fence,m.prepare,m.record,m.execute,m.slot,m.present,m.cleanup,m.draws,m.submits,m.bytes,m.growth);
+      }
+      if(probe->pulse_only && probe->op_detail) probe->report_pulse();
       last_sample=end;
     }
     bool const more=stage_limit && !failed && !ended && stage_frames < stage_limit && frames-stage_frames<frame_limit;

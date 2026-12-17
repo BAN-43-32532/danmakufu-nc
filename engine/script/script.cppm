@@ -45,21 +45,73 @@ class Slots {
   auto operator[](unsigned i) noexcept -> Cell& { return at[i]; }
 };
 
+// Nested notifications repeatedly insert at the same logical position.
+// Keep the unused capacity at that cursor so a burst moves each displaced
+// task once. No task frame moves, and logical indices survive reallocation.
+template<class T>
+class TaskQueue {
+  std::vector<T*> rows_;
+  std::size_t     gap_{}, length_{};
+
+  void seek(std::size_t at) {
+    auto spare = rows_.size() - length_;
+    if (gap_ > at) std::move_backward(rows_.begin() + at, rows_.begin() + gap_, rows_.begin() + gap_ + spare);
+    else if (gap_ < at) std::move(rows_.begin() + gap_ + spare, rows_.begin() + at + spare, rows_.begin() + gap_);
+    gap_ = at;
+  }
+
+ public:
+  auto size() const noexcept -> std::size_t { return length_; }
+
+  auto operator[](std::size_t i) noexcept -> T*& { return rows_[i < gap_ ? i : i + rows_.size() - length_]; }
+
+  void clear() noexcept { gap_ = length_ = 0; }
+
+  void insert(std::size_t index, T* task) {
+    if (rows_.size() == length_) {
+      rows_.resize(length_ ? length_ * 2 : 1);
+      gap_ = length_;
+    }
+    seek(index);
+    rows_[gap_++] = task;
+    ++length_;
+  }
+
+  void erase(std::size_t index) {
+    if (length_ == rows_.size()) gap_ = index;
+    else seek(index);
+    --length_;
+  }
+};
+
 // A child keeps its lexical parent alive, including across suspension. Never
 // relocate a live frame: upvalues and reentrant native calls borrow its slots.
 template<class Cell, class Block>
 struct FlatTask {
-  FlatTask *             parent{}, *next{};
-  Block*                 sub{};
-  int                    ref_count{};
-  unsigned               ip{};
-  bool                   has_result{};
-  Slots<Cell>            variables, stack;
-  std::vector<FlatTask*> display;
+  FlatTask *       parent{}, *next{};
+  Block*           sub{};
+  int              ref_count{};
+  unsigned         ip{};
+  bool             has_result{};
+  Slots<Cell>      variables, stack;
+  Slots<FlatTask*> display;
+
+  void inherit(FlatTask* caller) {
+    parent         = caller;
+    display.length = 0;
+    if (!caller) return;
+    auto const level = caller->sub->level;
+    auto const n     = caller->display.length;
+    while (display.capacity <= level || display.capacity < n) display.expand();
+    std::copy_n(caller->display.at, n, display.at);
+    if (n < level) std::fill(display.at + n, display.at + level, nullptr);
+    display.at[level] = caller;
+    display.length    = std::max<unsigned>(n, level + 1);
+  }
 
   auto owner(unsigned level) noexcept -> FlatTask* {
     if (level == sub->level) return this;
-    return level < display.size() ? display[level] : nullptr;
+    return level < display.length ? display[level] : nullptr;
   }
 };
 
@@ -220,9 +272,12 @@ class Value {
   [[nodiscard]] static auto numbers(void* descriptor, std::span<double const> data) -> Value;
   [[nodiscard]] static auto string(void* descriptor, std::wstring_view text) -> Value;
   [[nodiscard]] auto        descriptor() const noexcept -> void*;
+  auto                      pair(void* descriptor, double x, double y) -> Value;
   [[nodiscard]] auto        size() const noexcept -> std::size_t;
   [[nodiscard]] auto        element_kind() const noexcept -> Kind;
   [[nodiscard]] auto        at(std::size_t index) const noexcept -> Value;
+  [[nodiscard]] auto        name_hint() const noexcept -> std::uint32_t;
+  void                      remember_name(std::uint32_t id) const noexcept;
   [[nodiscard]] auto        points() const noexcept -> std::u32string_view;
   void                      detach();
   void                      append(void* descriptor, Value const& x);

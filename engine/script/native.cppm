@@ -166,7 +166,8 @@ class ReadAhead {
 };
 
 struct Runtime {
-  Options      options;
-  std::wstring directory;
+  Options                   options;
+  std::wstring              directory;
+  std::atomic<std::int64_t> script_id{};
 };
 }  // namespace engine::script

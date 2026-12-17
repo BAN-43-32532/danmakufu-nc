@@ -23,7 +23,8 @@ class Catalog {
   void invalidate() {
     ++generation_;
     stamps_.clear();
-    queue.invalidate();
+    // Prefetched programs contain no VFS handles. Take() requires a freshly
+    // validated dependency key before any image can become visible.
   }
 
  public:
@@ -60,6 +61,7 @@ class Catalog {
   void close() {
     std::lock_guard guard(mutex_);
     if (!closed_) invalidate();
+    queue.invalidate();
     closed_ = true;
   }
 };

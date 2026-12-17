@@ -256,14 +256,8 @@ void StgMoveObject::RefreshMotion() {
     );
   } else if (p->typeMove_ == StgMovePattern::TYPE_OTHER) {
     auto* a = static_cast<StgMovePattern_Item*>(p);
-    if (a->typeMove_ != StgMovePattern_Item::MOVE_DOWN && a->typeMove_ != StgMovePattern_Item::MOVE_SCORE) return;
-    // Match the float increment and clamp in StgMovePattern_Item::Move.
-    bool down = a->typeMove_ == StgMovePattern_Item::MOVE_DOWN;
-    h         = data.motion.append(
-      id,
-      Kind::item,
-      {posX_, posY_, down ? a->speed_ : 1., down ? 90. : 270., down ? double(3.0f / 60.0f) : 0., 0., 2.5, 0.}
-    );
+    if(a->typeMove_==StgMovePattern_Item::MOVE_NONE)return;
+    h=data.motion.append(id,Kind::item,{posX_,posY_,a->speed_,a->angDirection_,0.,0.,0.,0.});
   } else return;
   slot_ = {h.id, h.generation};
   p->resident_ = true;
@@ -348,7 +342,7 @@ void StgStageScriptObjectManager::WorkActive() {
       profile->parallel += parallel;
     }
     for (auto const& ev: pending->exceptions()) {
-      auto* base = obj_[ev.handle.id].GetPointer();
+      auto* base = GetObjectPointer(ev.handle.id);
       if (!base || !pending->slot(ev.handle) || base->IsDeleted()) continue;
       if (pending == &items) static_cast<StgItemObject*>(base)->_DeleteInAutoClip();
       else {
@@ -361,36 +355,51 @@ void StgStageScriptObjectManager::WorkActive() {
     }
     pending = nullptr;
   };
-  for (std::size_t i = 0; i < listActiveObject_.size(); ++i) {
-    auto* obj = listActiveObject_[i].GetPointer();
+  bool const trace=woo::Order::active()!=nullptr;
+  if(profile)profile->passive+=world_.size()-world_.count(false);
+  auto walk=[&]<bool observe>(){
+  for (std::size_t row=0;row<world_.count(observe);++row){
+    auto i=world_.work(row,observe);
+    // The original empty sprite tick still committed the preceding motion batch.
+    // Keep that barrier even when ordinary execution skips passive activations.
+    if constexpr(observe){
+        if(Sprite(world_.ordered(i))){
+            woo::Order::mark(woo::Order::work,world_.ordered(i),DxScript::OBJ_SPRITE_2D);
+            flush();
+            continue;
+        }
+    } else if(pending&&row&&world_.work(row-1,false)+1!=i)flush();
+    auto* obj = GetObjectPointer(world_.ordered(i));
     if (!obj || obj->IsDeleted()) continue;
     auto const type = obj->GetObjectType();
-    if(woo::Order::current)woo::Order::mark(woo::Order::work,obj->GetObjectID(),type);
+    if constexpr(observe)woo::Order::mark(woo::Order::work,obj->GetObjectID(),type);
     bool const item = type == StgStageScript::OBJ_ITEM;
     auto*      pool = item ? &items : &shots;
     if (pending && pending != pool) flush();
     if (!manager->EventsEnabled() && (item || type == StgStageScript::OBJ_SHOT)) {
       auto* moving = item ? static_cast<StgMoveObject*>(static_cast<StgItemObject*>(obj))
                           : static_cast<StgMoveObject*>(static_cast<StgNormalShotObject*>(obj));
-      if(woo::Order::current)woo::Order::xy(moving->GetPositionX(),moving->GetPositionY());
+      if constexpr(observe)woo::Order::xy(moving->GetPositionX(),moving->GetPositionY());
       auto* p      = moving->pattern_.GetPointer();
       auto  h      = moving->slot_;
       if (moving->Bound() && !moving->PlanDue() && p && p->target_ == moving) {
         auto select = [&] { return pool->select({h.id, h.generation}, static_cast<Id>(i)); };
         if (item) {
           auto* o = static_cast<StgItemObject*>(obj);
-          if (
-            p->typeMove_ == StgMovePattern::TYPE_OTHER
-            && !o->IsMoveToPlayer()
-            && !o->specialWork_
-            && static_cast<StgMovePattern_Item*>(p)->typeMove_ == StgMovePattern_Item::MOVE_DOWN
-            && select()
-          ) {
-            ++static_cast<StgMovePattern_Item*>(p)->frame_;
-            ++moving->framePattern_;
-            if (o->countUserFrames_) ++static_cast<StgItemObject_User*>(o)->frameWork_;
-            pending = pool;
-            continue;
+          if(p->typeMove_==StgMovePattern::TYPE_OTHER && !o->specialWork_){
+            auto* pattern=static_cast<StgMovePattern_Item*>(p);
+            auto* score=o->scoreWork_ ? static_cast<StgItemObject_Score*>(o):nullptr;
+            // Terminal deletion and bonus pickups can create new objects. Leave
+            // them as ordered barriers, even if another item shares this chunk.
+            if((!score||score->frameDelete_<=30) && select()){
+              pattern->Move(false);
+              ++pattern->frame_;
+              ++moving->framePattern_;
+              if(score)score->Fade();
+              if(o->countUserFrames_)++static_cast<StgItemObject_User*>(o)->frameWork_;
+              pending=pool;
+              continue;
+            }
           }
         } else {
           auto*      shot     = static_cast<StgNormalShotObject*>(obj);
@@ -426,10 +435,17 @@ void StgStageScriptObjectManager::WorkActive() {
       }
     }
     flush();
-    auto keep = listActiveObject_[i];
-    if (profile) ++profile->deferred;
+    auto keep = ActiveAt(i);
+    if (profile) {
+      ++profile->deferred;
+      if(unsigned(type)<profile->slowTypes.size())++profile->slowTypes[type];
+      if(item||type==StgStageScript::OBJ_SHOT)++profile->motionFallback;
+    }
     if (!keep->IsDeleted()) keep->Work();
   }
+  };
+  if(trace)walk.operator()<true>();
+  else walk.operator()<false>();
   flush();
 }
 StgStageScriptObjectManager::StgStageScriptObjectManager(StgStageController* stageController)
@@ -447,125 +463,6 @@ StgStageScriptObjectManager::~StgStageScriptObjectManager()
 		if (obj != NULL)
 			obj->Clear();
 	}
-}
-void StgStageScriptObjectManager::RenderObject()
-{
-/*
-	if (invalidPriMin_ < 0 && invalidPriMax_ < 0) {
-		RenderObject(0, objRender_.size());
-	} else {
-		RenderObject(0, invalidPriMin_);
-		RenderObject(invalidPriMax_ + 1, objRender_.size());
-	}
-*/
-}
-
-void StgStageScriptObjectManager::RenderObject(int priMin, int priMax)
-{
-	/*
-	std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync >::iterator itr;
-	for (itr = listActiveObject_.begin(); itr != listActiveObject_.end(); itr++) {
-		gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj = (*itr);
-		if (obj == NULL || obj->IsDeleted())
-			continue;
-		if (!obj->IsVisible())
-			continue;
-		AddRenderObject(obj);
-	}
-
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	gstd::ref_count_ptr<DxCamera> camera3D = graphics->GetCamera();
-	gstd::ref_count_ptr<DxCamera2D> camera2D = graphics->GetCamera2D();
-
-	ref_count_ptr<StgStageInformation> stageInfo = stageController_->GetStageInformation();
-	RECT rcStgFrame = stageInfo->GetStgFrameRect();
-	int stgWidth = rcStgFrame.right - rcStgFrame.left;
-	int stgHeight = rcStgFrame.bottom - rcStgFrame.top;
-	POINT stgCenter = { rcStgFrame.left + stgWidth / 2, rcStgFrame.top + stgHeight / 2 };
-	int priMinStgFrame = stageInfo->GetStgFrameMinPriority();
-	int priMaxStgFrame = stageInfo->GetStgFrameMaxPriority();
-	int priShot = stageInfo->GetShotObjectPriority();
-	int priItem = stageInfo->GetItemObjectPriority();
-	int priCamera = stageInfo->GetCameraFocusPermitPriority();
-
-	double focusRatio = camera2D->GetRatio();
-	auto orgFocusPos = woo::focus(camera2D->GetFocusPosition());
-	auto focusPos = orgFocusPos;
-	focusPos.x -= stgWidth / 2;
-	focusPos.y -= stgHeight / 2;
-
-	//フォグ設定
-	graphics->SetVertexFog(bFogEnable_, fogColor_, fogStart_, fogEnd_);
-
-	//描画開始前リセット
-	camera2D->SetEnable(false);
-	camera2D->Reset();
-	graphics->ResetViewPort();
-
-	bool bClearZBufferFor2DCoordinate = false;
-	bool bRunMinStgFrame = false;
-	bool bRunMaxStgFrame = false;
-	for (int iPri = priMin; iPri <= priMax; iPri++) {
-		if (iPri >= objRender_.size())
-			break;
-
-		if (iPri >= priMinStgFrame && !bRunMinStgFrame) {
-			//STGフレーム開始
-			graphics->ClearRenderTarget(rcStgFrame);
-			camera2D->SetEnable(true);
-			camera2D->SetRatio(focusRatio);
-			camera2D->SetClip(rcStgFrame);
-			camera2D->SetFocus(stgCenter.x + focusPos.x, stgCenter.y + focusPos.y);
-			camera3D->SetProjectionMatrix(rcStgFrame.right - rcStgFrame.left, rcStgFrame.bottom - rcStgFrame.top, 10, 2000);
-			camera3D->UpdateDeviceProjectionMatrix();
-
-			graphics->SetViewPort(rcStgFrame.left, rcStgFrame.top, stgWidth, stgHeight);
-
-			bRunMinStgFrame = true;
-			bClearZBufferFor2DCoordinate = false;
-		}
-		if (iPri == priShot) {
-			//弾描画
-			stageController_->GetShotManager()->Render();
-		}
-		if (iPri == priItem) {
-			//アイテム描画
-			stageController_->GetItemManager()->Render();
-		}
-
-		std::list<gstd::ref_count_ptr<DxScriptObjectBase>::unsync>::iterator itr;
-		for (itr = objRender_[iPri].begin(); itr != objRender_[iPri].end(); itr++) {
-			if (!bClearZBufferFor2DCoordinate) {
-				DxScriptMeshObject* objMesh = dynamic_cast<DxScriptMeshObject*>((*itr).GetPointer());
-				if (objMesh != NULL) {
-					gstd::ref_count_ptr<DxMesh>& mesh = objMesh->GetMesh();
-					if (mesh != NULL && mesh->IsCoordinate2D()) {
-						graphics->clear_depth();
-						bClearZBufferFor2DCoordinate = true;
-					}
-				}
-			}
-			(*itr)->Render();
-		}
-		objRender_[iPri].clear();
-
-		if (iPri == priCamera) {
-			camera2D->SetFocus(stgCenter.x, stgCenter.y);
-			camera2D->SetRatio(1);
-		}
-		if (iPri >= priMaxStgFrame && !bRunMaxStgFrame) {
-			//STGフレーム終了
-			camera2D->SetEnable(false);
-			camera2D->Reset();
-			graphics->ResetViewPort();
-
-			bRunMaxStgFrame = true;
-			bClearZBufferFor2DCoordinate = false;
-		}
-	}
-	camera2D->SetFocus(orgFocusPos.x, orgFocusPos.y);
-	camera2D->SetRatio(focusRatio);
-*/
 }
 int StgStageScriptObjectManager::CreatePlayerObject()
 {
@@ -1401,11 +1298,11 @@ gstd::value StgStageScript::Func_GetAngleToPlayer(gstd::script_machine* machine,
 	double py = objPlayer->GetPositionY();
 
 	int id = (int)argv[0].as_real();
-	ref_count_ptr<DxScriptRenderObject>::unsync objMove = ref_count_ptr<DxScriptRenderObject>::unsync::DownCast(script->GetObject(id));
-	if (objMove == NULL)
+	woo::Vec3 pos;
+	if(!script->Objects().Position(id,pos))
 		return value(machine->get_engine()->get_real_type(), (double)-1);
-	double tx = objMove->GetPosition().x;
-	double ty = objMove->GetPosition().y;
+	double tx = pos.x;
+	double ty = pos.y;
 
 	double angle = ::engine::math::atan2(py - ty, px - tx) * 180 / PAI;
 	return value(machine->get_engine()->get_real_type(), (double)angle);
@@ -1885,12 +1782,12 @@ gstd::value StgStageScript::Func_CreateShotOA1(gstd::script_machine* machine, in
 	StgStageController* stageController = script->stageController_;
 
 	int tId = (int)argv[0].as_real();
-	DxScriptRenderObject* tObj = dynamic_cast<DxScriptRenderObject*>(script->GetObjectPointer(tId));
-	if (tObj == NULL)
+	woo::Vec3 target;
+	if (!script->Objects().Position(tId,target))
 		return value(machine->get_engine()->get_real_type(), (double)ID_INVALID);
 
-	double posX = tObj->GetPosition().x;
-	double posY = tObj->GetPosition().y;
+	double posX = target.x;
+	double posY = target.y;
 
 	ref_count_ptr<StgNormalShotObject>::unsync obj = new StgNormalShotObject(stageController);
 	obj->SetObjectManager(script->objManager_.GetPointer());
@@ -1992,12 +1889,12 @@ gstd::value StgStageScript::Func_CreateShotOB1(gstd::script_machine* machine, in
 	StgStageController* stageController = script->stageController_;
 
 	int tId = (int)argv[0].as_real();
-	DxScriptRenderObject* tObj = dynamic_cast<DxScriptRenderObject*>(script->GetObjectPointer(tId));
-	if (tObj == NULL)
+	woo::Vec3 target;
+	if (!script->Objects().Position(tId,target))
 		return value(machine->get_engine()->get_real_type(), (double)ID_INVALID);
 
-	double posX = tObj->GetPosition().x;
-	double posY = tObj->GetPosition().y;
+	double posX = target.x;
+	double posY = target.y;
 
 	ref_count_ptr<StgNormalShotObject>::unsync obj = new StgNormalShotObject(stageController);
 	obj->SetObjectManager(script->objManager_.GetPointer());
@@ -4683,7 +4580,26 @@ double gstd::object_leaf(NumericBinding binding,void* owner,double const* args) 
     auto player=static_cast<StgStageScript*>(owner)->PlayerForLeaf();
     return player==NULL?0.:(binding==player_x?player->GetX():player->GetY());
   }
-  auto* base=script->GetObjectPointer(static_cast<int>(args[0]));
+  auto id=static_cast<int>(args[0]);
+  auto& manager=script->Objects();
+  if(manager.Sprite(id)){
+    auto view=manager.Row(id);
+    auto& cols=view.cols;
+    auto i=view.row;
+    switch(binding){
+      case render_x_set:cols.position[i].x=args[1];break;
+      case render_y_set:cols.position[i].y=args[1];break;
+      case render_z:return cols.position[i].z;
+      case alpha:view.SetAlpha(int(args[1]));break;
+      case scale:cols.scale[i]=woo::Vec3(args[1],args[2],args[3]);break;
+      case position:cols.position[i]=woo::Vec3(args[1],args[2],args[3]);break;
+      case priority:cols.priority[i]=std::clamp(double(int(args[1]+.5))/(manager.GetRenderBucketCapacity()-1),0.,1.);break;
+      case vertex:view.SetVertexPosition(int(args[1]),args[2],args[3],args[4]);break;
+      default:break;
+    }
+    return 0.;
+  }
+  auto* base=manager.GetObjectPointer(id);
   if(binding==deleted)return base==nullptr;
   if(!base)return 0.;
   auto* render=base->RenderPart();

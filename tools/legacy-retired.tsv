@@ -1,0 +1,4 @@
+dead	source/GcLib/directx/EventScript.cpp	Inactive EventScript implementation, not on the ScriptManager notification path
+dead	source/GcLib/directx/EventScript.hpp	Inactive EventScript API
+active	source/TouhouDanmakufu/Common/DnhScript.cpp	Folded key registration into StgControlScript, bindings retained
+active	source/TouhouDanmakufu/Common/DnhScript.hpp	Removed intermediate script base, registration retained

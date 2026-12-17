@@ -5,7 +5,7 @@
 //StgPlayerObject
 **********************************************************/
 StgPlayerObject::StgPlayerObject(StgStageController* stageController)
-	: StgMoveObject(stageController)
+	: DxScriptPrimitiveObject2D(Shape::sprite), StgMoveObject(stageController)
 {
 	move_part_=this;
 	stageController_ = stageController;

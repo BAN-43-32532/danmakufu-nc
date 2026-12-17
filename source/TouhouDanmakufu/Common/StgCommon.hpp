@@ -4,7 +4,6 @@
 #include "DnhCommon.hpp"
 #include "DnhGcLibImpl.hpp"
 #include "DnhReplay.hpp"
-#include "DnhScript.hpp"
 
 class StgSystemController;
 class StgSystemInformation;

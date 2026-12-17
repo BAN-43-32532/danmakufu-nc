@@ -318,6 +318,7 @@ auto GraphicsSession::pass(bool clearing) -> gfx::RenderPass& {
       return last;
   }
   auto& p               = frame.passes.emplace_back();
+
   p.clear.enabled       = false;
   p.clear_depth.enabled = false;
   p.target              = current;
@@ -352,10 +353,16 @@ auto GraphicsSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::Render
 }
 
 auto GraphicsSession::prepare_frame() -> void {
+  auto before=drill?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
   for (auto const& item: pending_) {
     auto& batch  = item.batch == batches_.size() ? frame : batches_[item.batch];
     auto& draw   = batch.passes[item.pass].draws[item.draw];
     draw.texture = resolve(item.image, draw.projected);
+  }
+  if(drill){
+    times.resolve+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-before).count();
+    for(auto& batch:batches_)batch.timings=&times;
+    frame.timings=&times;
   }
   pending_.clear();
   // Only change pass indices after all pending draws have been resolved.
@@ -381,6 +388,7 @@ auto GraphicsSession::prepare_frame() -> void {
       break;
     }
     passes += batch.passes.size();
+    recycle(batch);
   }
   batches_.clear();
   snapshot_feedback(frame);
@@ -396,6 +404,10 @@ auto GraphicsSession::flush() -> void {
         throw gstd::wexception(L"Graphics frame submission failed");
     }
     passes      += frame.passes.size();
+    recycle(frame);
+    spare_.clear();
+    spare_.swap(returned_);
+    std::ranges::reverse(spare_);
     queued_draws = 0;
     frame        = {};
   }
@@ -500,7 +512,8 @@ auto GraphicsSession::draw(
   void const*            vertices,
   std::span<short const> indices,
   Texture*               texture,
-  int                    format
+  int                    format,
+  bool                   sprite
 ) -> void {
   if (!active() || count <= 0) return;
   auto image = texture ? texture->asset() : nullptr;
@@ -513,6 +526,47 @@ auto GraphicsSession::draw(
   woo::Order::mark(woo::Order::draw,type,count);
   ++queued_draws;
   auto& p    = pass(false);
+  if (!p.draws.capacity() && !spare_.empty()) {
+    p.draws.swap(spare_.back());
+    spare_.pop_back();
+  }
+  // Only adjacent, unshaded, non-feedback quads can share a draw.
+  // Pending image identity stays stable until prepare_frame resolves the handle.
+  bool previous=std::exchange(adjacent_sprite,false);
+  auto sampler=filter==DirectGraphics::MODE_TEXTURE_FILTER_LINEAR?gfx::sampler_mode::linear_wrap:gfx::sampler_mode::point_wrap;
+  if(sprite&&type==D3DPT_TRIANGLESTRIP&&count==2&&!depth&&cull==D3DCULL_NONE&&fill!=D3DFILL_POINT&&fill!=D3DFILL_WIREFRAME
+      &&!binding.shader.generation&&(!image||(!image->glyph&&!image->target))){
+    auto v=static_cast<VERTEX_TLX const*>(vertices);
+    if(v[0].diffuse_color==v[1].diffuse_color&&v[0].diffuse_color==v[2].diffuse_color&&v[0].diffuse_color==v[3].diffuse_color
+        &&v[0].texcoord.x==v[2].texcoord.x&&v[0].texcoord.y==v[1].texcoord.y
+        &&v[3].texcoord.x==v[1].texcoord.x&&v[3].texcoord.y==v[2].texcoord.y){
+      auto same_image=[&]{
+        if(pending_.empty())return !image;
+        auto& last=pending_.back();
+        if(last.batch!=batches_.size()||last.pass+1!=frame.passes.size()||last.draw+1!=p.draws.size())return !image;
+        return last.image==image;
+      };
+      auto mode=static_cast<gfx::blend_mode>(blend);
+      if(!previous||p.draws.empty()||p.draws.back().instances.empty()||!same_image()||
+          p.draws.back().blend!=mode||p.draws.back().sampler!=sampler||
+          p.draws.back().alpha_threshold!=threshold||p.draws.back().comparison!=comparison){
+        auto& run=p.draws.emplace_back();
+        run.blend=mode;
+        run.legacy_blend=true;
+        run.sampler=sampler;
+        run.alpha_threshold=threshold;
+        run.comparison=comparison;
+        if(image)pending_.push_back({batches_.size(),frame.passes.size()-1,p.draws.size()-1,image});
+        ++draws;
+      }
+      auto x=[&](int i){return gfx::pixel_edge(v[i].position.x,viewport.X);};
+      auto y=[&](int i){return gfx::pixel_edge(v[i].position.y,viewport.Y);};
+      p.draws.back().instances.push_back({x(0),y(0),x(1),y(1),x(2),y(2),x(3),y(3),
+        v[0].texcoord.x,v[0].texcoord.y,v[3].texcoord.x,v[3].texcoord.y,v[0].diffuse_color,gfx::sprite_mode::transformed_quad});
+      adjacent_sprite=true;
+      return;
+    }
+  }
   auto& draw = p.draws.emplace_back();
   if (image) pending_.push_back({batches_.size(), frame.passes.size() - 1, p.draws.size() - 1, image});
   draw.shader          = binding;

@@ -797,9 +797,7 @@ void StgShotObject::_SendDeleteEvent(int bit)
 	int posX = GetPositionX();
 	int posY = GetPositionY();
 
-	std::vector<double> listPos;
-	listPos.push_back(posX);
-	listPos.push_back(posY);
+	double const listPos[]{double(posX),double(posY)};
 
 	int typeEvent = 0;
 	switch (bit) {
@@ -814,9 +812,7 @@ void StgShotObject::_SendDeleteEvent(int bit)
 		break;
 	}
 
-	std::vector<gstd::value> listScriptValue;
-	listScriptValue.push_back(scriptShot->CreateRealValue(idObject_));
-	listScriptValue.push_back(scriptShot->CreateRealArrayValue(listPos));
+	gstd::value const listScriptValue[]{scriptShot->CreateRealValue(idObject_),scriptShot->CreateRealArrayValue(listPos)};
 	scriptShot->RequestEvent(typeEvent, listScriptValue);
 }
 void StgShotObject::_AddReservedShotWork()
@@ -1356,13 +1352,9 @@ void StgNormalShotObject::_ConvertToItemAndSendEvent()
 	int posX = GetPositionX();
 	int posY = GetPositionY();
 	if (scriptItem != NULL) {
-		std::vector<double> listPos;
-		listPos.push_back(posX);
-		listPos.push_back(posY);
+		double const listPos[]{double(posX),double(posY)};
 
-		std::vector<gstd::value> listScriptValue;
-		listScriptValue.push_back(scriptItem->CreateRealValue(idObject_));
-		listScriptValue.push_back(scriptItem->CreateRealArrayValue(listPos));
+		gstd::value const listScriptValue[]{scriptItem->CreateRealValue(idObject_),scriptItem->CreateRealArrayValue(listPos)};
 		scriptItem->RequestEvent(StgStageScript::EV_DELETE_SHOT_TO_ITEM, listScriptValue);
 	}
 
@@ -1733,13 +1725,9 @@ void StgLooseLaserObject::_ConvertToItemAndSendEvent()
 		double posX = ex - itemPos * direction.cosine;
 		double posY = ey - itemPos * direction.sine;
 		if (scriptItem != NULL) {
-			std::vector<double> listPos;
-			listPos.push_back(posX);
-			listPos.push_back(posY);
+			double const listPos[]{double(posX),double(posY)};
 
-			std::vector<gstd::value> listScriptValue;
-			listScriptValue.push_back(scriptItem->CreateRealValue(idObject_));
-			listScriptValue.push_back(scriptItem->CreateRealArrayValue(listPos));
+			gstd::value const listScriptValue[]{scriptItem->CreateRealValue(idObject_),scriptItem->CreateRealArrayValue(listPos)};
 			scriptItem->RequestEvent(StgStageScript::EV_DELETE_SHOT_TO_ITEM, listScriptValue);
 		}
 
@@ -2041,13 +2029,9 @@ void StgStraightLaserObject::_ConvertToItemAndSendEvent()
 		double posY = ey + itemPos * direction.sine;
 
 		if (scriptItem != NULL) {
-			std::vector<double> listPos;
-			listPos.push_back(posX);
-			listPos.push_back(posY);
+			double const listPos[]{double(posX),double(posY)};
 
-			std::vector<gstd::value> listScriptValue;
-			listScriptValue.push_back(scriptItem->CreateRealValue(idObject_));
-			listScriptValue.push_back(scriptItem->CreateRealArrayValue(listPos));
+			gstd::value const listScriptValue[]{scriptItem->CreateRealValue(idObject_),scriptItem->CreateRealArrayValue(listPos)};
 			scriptItem->RequestEvent(StgStageScript::EV_DELETE_SHOT_TO_ITEM, listScriptValue);
 		}
 
@@ -2419,13 +2403,9 @@ void StgCurveLaserObject::_ConvertToItemAndSendEvent()
 		double posY = pos.y;
 
 		if (scriptItem != NULL) {
-			std::vector<double> listPos;
-			listPos.push_back(posX);
-			listPos.push_back(posY);
+			double const listPos[]{double(posX),double(posY)};
 
-			std::vector<gstd::value> listScriptValue;
-			listScriptValue.push_back(scriptItem->CreateRealValue(idObject_));
-			listScriptValue.push_back(scriptItem->CreateRealArrayValue(listPos));
+			gstd::value const listScriptValue[]{scriptItem->CreateRealValue(idObject_),scriptItem->CreateRealArrayValue(listPos)};
 			scriptItem->RequestEvent(StgStageScript::EV_DELETE_SHOT_TO_ITEM, listScriptValue);
 		}
 

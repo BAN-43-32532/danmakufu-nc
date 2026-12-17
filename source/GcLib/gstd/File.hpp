@@ -156,8 +156,13 @@ protected:
 	int size_;
 	int offset_;
 	char* data_;
-
-	int _GetReservedSize();
+    char empty_{};
+    char* local_=&empty_;
+    int capacity_{};
+public:
+    void Attach(char* buffer,int bytes){Clear();local_=data_=buffer;capacity_=bytes;}
+protected:
+    int _GetReservedSize();
 	void _Resize(int size);
 };
 

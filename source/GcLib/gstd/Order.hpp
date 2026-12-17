@@ -1,5 +1,6 @@
 #pragma once
 #include <bit>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -13,10 +14,16 @@ struct Order {
   enum Kind { boot, frame, scene, stage, pause, input, replay, random, task, event, work, position,
               erase, hit, draw, submit, sound, tick, quit, count };
   static inline thread_local Order* current{};
+  // Avoid the MinGW TLS helper on every disabled mark, also on loader threads.
+  static inline std::atomic<unsigned> observers{};
+  static Order* active() noexcept {
+    if(observers.load(std::memory_order_relaxed)) [[unlikely]] return current;
+    return nullptr;
+  }
   std::FILE* file{};
   std::uint64_t counts[count]{}, sequence{}, hash{};
   static void mark(Kind kind, std::uint64_t a=0, std::uint64_t b=0) noexcept {
-    if(auto* self=current){
+    if(auto* self=active()){
       ++self->counts[kind];
       for(auto value:{std::uint64_t(kind),a,b}) self->hash=(self->hash ^ value)*1099511628211ULL;
     }
@@ -42,6 +49,7 @@ struct Order {
       if(!file) return;
       std::fputs("row order boot frame scene stage pause input replay rng task event work xy erase hit draw submit sound tick quit\n",file);
       current=this;
+      observers.fetch_add(1,std::memory_order_relaxed);
       mark(boot);
     }
   }
@@ -49,6 +57,7 @@ struct Order {
     if(!file)return;
     mark(quit);
     flush();
+    observers.fetch_sub(1,std::memory_order_relaxed);
     current=nullptr;
     std::fclose(file);
   }

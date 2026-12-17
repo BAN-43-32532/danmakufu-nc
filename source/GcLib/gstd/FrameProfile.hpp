@@ -43,7 +43,8 @@ struct Profile {
     return q.QuadPart;
   }
 
-  std::uint64_t                       moved{}, deferred{}, parallel{}, candidates{}, batches{}, sorted{};
+  std::array<std::uint64_t,256> slowTypes{};
+  std::uint64_t                       moved{}, deferred{}, passive{}, motionFallback{}, parallel{}, candidates{}, batches{}, sorted{};
   static inline thread_local Profile* current{};
 
   unsigned startup_depth{}, native_hits{}, native_turns{}, native_loaded{}, native_traces{};
@@ -130,6 +131,7 @@ struct Profile {
     current = this;
   }
 
+  bool const pulse_only=std::getenv("DNH_PULSE_DRILL")!=nullptr;
   bool op_detail=std::getenv("DNH_PROFILE_OPS")!=nullptr;
   static constexpr unsigned kinds=32;
   std::uint64_t visits[kinds]{},native_steps[kinds]{};
@@ -150,6 +152,13 @@ struct Profile {
       ++p->visits[op];p->elapsed[op]+=dt;p->accounted+=dt;
     }
   };
+  void report_pulse(){
+    std::fprintf(stderr,"pulse detail\n");
+    for(unsigned i=0;i<kinds;++i)if(visits[i])
+      std::fprintf(stderr,"op %u count=%llu native=%llu vm_ms=%.4f\n",i,visits[i],native_steps[i],static_cast<double>(elapsed[i])*tick_ms);
+    report_detail();
+    op_detail=detail=false;
+  }
   void report() {
     if (current != this) return;
     enter(other);
@@ -169,11 +178,12 @@ struct Profile {
     if(op_detail)for(unsigned i=0;i<kinds;++i)if(visits[i])
       std::fprintf(stderr,"op %u count=%llu native=%llu vm_ms=%.4f\n",i,visits[i],native_steps[i],static_cast<double>(elapsed[i])*tick_ms);
     if(detail)report_detail();
+    for(unsigned i=0;i<slowTypes.size();++i)if(slowTypes[i])std::fprintf(stderr,"deferred type=%u count=%llu\n",i,slowTypes[i]);
     std::fprintf(
       stderr,
       "profile vm_bytecode=%.6f vm_binding=%.6f vm_startup_binding=%.6f vm_runtime_binding=%.6f "
       "script_preprocess=%.6f script_compile=%.6f script_cache=%.6f objects=%.6f collision=%.6f render=%.6f other=%.6f "
-      "moved=%llu deferred=%llu parallel=%llu "
+      "moved=%llu deferred=%llu passive=%llu fallback=%llu parallel=%llu "
       "candidates=%llu batches=%llu sorted=%llu\n",
       ms[vm_bytecode],
       ms[binding_startup] + ms[binding_frame],
@@ -188,6 +198,8 @@ struct Profile {
       ms[other],
       moved,
       deferred,
+      passive,
+      motionFallback,
       parallel,
       candidates,
       batches,

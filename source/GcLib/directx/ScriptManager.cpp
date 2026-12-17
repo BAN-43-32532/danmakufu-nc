@@ -7,7 +7,6 @@ using namespace directx;
 /**********************************************************
 //ScriptManager
 **********************************************************/
-_int64 ScriptManager::idScript_ = 0;
 ScriptManager::ScriptManager()
 {
 	mainThreadID_ = GetCurrentThreadId();
@@ -243,38 +242,21 @@ void ScriptManager::CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::Lo
 		script->bLoad_ = true;
 	}
 }
-void ScriptManager::RequestEventAll(int type, const std::vector<gstd::value>& listValue)
+void ScriptManager::RequestEventAll(int type, std::span<gstd::value const> listValue)
 {
-	{
-		std::list<ref_count_ptr<ManagedScript>>::iterator itrScript = listScriptRun_.begin();
-		for (; itrScript != listScriptRun_.end(); itrScript++) {
-			ref_count_ptr<ManagedScript> script = (*itrScript);
-			if (script->IsEndScript())
-				continue;
-
-			script->RequestEvent(type, listValue);
-		}
-	}
-
-	if (listRelativeManager_.size() > 0) {
-		std::list<gstd::ref_count_weak_ptr<ScriptManager>>::iterator itrManager = listRelativeManager_.begin();
-		for (; itrManager != listRelativeManager_.end();) {
-			gstd::ref_count_weak_ptr<ScriptManager> manager = (*itrManager);
-			if (manager != NULL) {
-				std::list<ref_count_ptr<ManagedScript>>::iterator itrScript = manager->listScriptRun_.begin();
-				for (; itrScript != manager->listScriptRun_.end(); itrScript++) {
-					ref_count_ptr<ManagedScript> script = (*itrScript);
-					if (script->IsEndScript())
-						continue;
-
-					script->RequestEvent(type, listValue);
-				}
-				itrManager++;
-			} else {
-				itrManager = listRelativeManager_.erase(itrManager);
-			}
-		}
-	}
+    auto send=[&](auto& listeners){
+        for(auto& owner:listeners){
+            if(owner->IsEndScript())continue;
+            auto keep=owner;
+            keep->RequestEvent(type,listValue);
+        }
+    };
+    send(listScriptRun_);
+    for(auto it=listRelativeManager_.begin();it!=listRelativeManager_.end();){
+        auto manager=*it;
+        if(manager!=NULL){send(manager->listScriptRun_);++it;}
+        else it=listRelativeManager_.erase(it);
+    }
 }
 gstd::value ScriptManager::GetScriptResult(_int64 idScript)
 {
@@ -332,36 +314,15 @@ void ManagedScript::SetScriptManager(ScriptManager* manager)
 	mainThreadID_ = scriptManager_->GetMainThreadID();
 	idScript_ = scriptManager_->IssueScriptID();
 }
-gstd::value ManagedScript::RequestEvent(int type, const std::vector<gstd::value>& listValue)
+gstd::value ManagedScript::RequestEvent(int type, std::span<gstd::value const> listValue)
 {
-  woo::Order::mark(woo::Order::event,type,listValue.size());
-	gstd::value res;
-	std::string event = "Event";
+    woo::Order::mark(woo::Order::event,type,listValue.size());
+    if(bError_ || !machine_->listens())return {};
+    return event_.send(type,listValue,valueRes_,[&]{
+        machine_->notify();
+        if(machine_->get_error()){bError_=true;_RaiseErrorFromMachine();}
+    });
 
-	if (!IsEventExists(event)) {
-		// std::string log = StringUtility::Format("@Eventがありません。(%s)", GetPath().c_str());
-		// throw std::exception(log.c_str());
-		return res;
-	}
-
-	//値を退避(Run中に書き換わる可能性があるため)
-	int tEventType = typeEvent_;
-	auto tListValue = listValueEvent_;
-	gstd::value tValue = valueRes_;
-
-	typeEvent_ = type;
-	listValueEvent_ = listValue;
-	valueRes_ = gstd::value();
-
-	Run(event);
-	res = GetResultValue();
-
-	//値を戻す
-	typeEvent_ = tEventType;
-	listValueEvent_ = std::move(tListValue);
-	valueRes_ = tValue;
-
-	return res;
 }
 
 //STG制御共通関数：スクリプト操作
@@ -427,16 +388,16 @@ gstd::value ManagedScript::Func_GetOwnScriptID(gstd::script_machine* machine, in
 gstd::value ManagedScript::Func_GetEventType(script_machine* machine, int argc, value const* argv)
 {
 	ManagedScript* script = (ManagedScript*)machine->data;
-	int res = script->typeEvent_;
+	int res = script->event_.type;
 	return value(machine->get_engine()->get_real_type(), (double)res);
 }
 gstd::value ManagedScript::Func_GetEventArgument(script_machine* machine, int argc, value const* argv)
 {
 	ManagedScript* script = (ManagedScript*)machine->data;
 	int index = (int)argv[0].as_real();
-	if (index < 0 || index >= script->listValueEvent_.size())
+	if (index < 0 || index >= script->event_.args.size())
 		throw gstd::wexception(L"スクリプト引数のインデックスが不正です");
-	return script->listValueEvent_[index];
+	return script->event_.args[index];
 }
 gstd::value ManagedScript::Func_SetScriptArgument(script_machine* machine, int argc, value const* argv)
 {
@@ -482,10 +443,9 @@ gstd::value ManagedScript::Func_NotifyEvent(script_machine* machine, int argc, v
 		return value();
 
 	int type = (int)argv[1].as_real();
-	std::vector<gstd::value> listArg;
-	listArg.push_back(argv[2]);
-	gstd::value res = target->RequestEvent(type, listArg);
-	return res;
+    // A nested call can grow the VM stack. Keep an owning copy on this stack.
+    auto arg=argv[2];
+    return target->RequestEvent(type,{&arg,1});
 }
 gstd::value ManagedScript::Func_NotifyEventAll(script_machine* machine, int argc, value const* argv)
 {
@@ -495,8 +455,7 @@ gstd::value ManagedScript::Func_NotifyEventAll(script_machine* machine, int argc
 	ScriptManager* scriptManager = script->scriptManager_;
 
 	int type = (int)argv[0].as_real();
-	std::vector<gstd::value> listArg;
-	listArg.push_back(argv[1]);
-	scriptManager->RequestEventAll(type, listArg);
+	auto arg=argv[1];
+    scriptManager->RequestEventAll(type,{&arg,1});
 	return value();
 }

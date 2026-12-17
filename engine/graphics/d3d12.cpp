@@ -144,9 +144,15 @@ struct Queue {
 
   auto current() -> Slice& { return ring[serial % ring_size]; }
 
-  auto begin(ID3D12Device* device, std::size_t bytes) -> HRESULT {
-    auto& slot = current();
-    auto  hr   = wait(slot.fence_value);
+  auto begin(ID3D12Device* device, std::size_t bytes, SubmissionTimes* times = nullptr) -> HRESULT {
+    auto& slot  = current();
+    auto  start = times ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    auto  hr    = wait(slot.fence_value);
+    if (times) {
+      times->fence  += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+      times->growth += bytes > slot.bytes;
+      times->bytes  += bytes;
+    }
     if (FAILED(hr)) return hr;
     hr = slot.reserve(device, bytes);
     if (FAILED(hr)) return hr;
@@ -915,9 +921,14 @@ struct D3d12Backend::Impl {
   }
 
   struct Cursor {
-    std::size_t    offset;
-    unsigned       descriptor;
-    Surface const* active{};
+    std::size_t          offset;
+    unsigned             descriptor;
+    Surface const*       active{};
+    ID3D12RootSignature* signature{};
+    ID3D12PipelineState* pipeline{};
+    TextureHandle        texture{};
+    PipelineKey          key{};
+    Constants            constants{};
   };
 
   auto bind(
@@ -931,7 +942,16 @@ struct D3d12Backend::Impl {
     auto*      list       = slot.commands.get();
     auto*      effect     = binding.shader.generation ? &effects[binding.shader.index] : nullptr;
     auto const descriptor = cursor.descriptor;
-    ID3D12GraphicsCommandList_SetGraphicsRootSignature(list, effect ? effect->root.get() : root.get());
+    // This cursor belongs to one command list. Even on a descriptor hit the
+    // texture can have changed usage in the preceding render pass.
+    auto*      signature  = effect ? effect->root.get() : root.get();
+    bool const changed    = signature != cursor.signature;
+    if (changed) {
+      ID3D12GraphicsCommandList_SetGraphicsRootSignature(list, signature);
+      cursor.signature = signature;
+    }
+    auto const first  = sampled_texture(binding, texture, 0);
+    bool const update = changed || effect || cursor.texture != first;
     for (unsigned i = 0; i < (effect ? shader_slots : 1u); ++i) {
       auto const t = sampled_texture(binding, texture, i);
       assert(!t.generation || &surfaces[t.index] != cursor.active);
@@ -939,6 +959,7 @@ struct D3d12Backend::Impl {
         surfaces[t.index].transition(
           list, effect ? D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
         );
+      if (!update) continue;
       ID3D12Device_CopyDescriptorsSimple(
         device.get(),
         1,
@@ -959,10 +980,25 @@ struct D3d12Backend::Impl {
         cursor.offset += binding.cbuffer_bytes.size();
       }
     }
-    ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(list, 1, visible.gpu(descriptor));
-    ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(list, 0, scene_words, &values, 0);
-    auto& cache = effect ? effect->pipelines : pipelines;
-    ID3D12GraphicsCommandList_SetPipelineState(list, cache.at(key).get());
+    if (update) {
+      ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(list, 1, visible.gpu(descriptor));
+      cursor.texture = first;
+    }
+    if (
+      changed
+      || std::bit_cast<std::array<unsigned, scene_words>>(values)
+           != std::bit_cast<std::array<unsigned, scene_words>>(cursor.constants)
+    ) {
+      ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(list, 0, scene_words, &values, 0);
+      cursor.constants = values;
+    }
+    if (changed || effect || cursor.key != key) {
+      auto& cache = effect ? effect->pipelines : pipelines;
+      auto* next  = cache.at(key).get();
+      if (cursor.pipeline != next) ID3D12GraphicsCommandList_SetPipelineState(list, next);
+      cursor.pipeline = next;
+      cursor.key      = key;
+    }
   }
 
   auto upload(Cursor& cursor, auto const& items) -> void {
@@ -1113,6 +1149,14 @@ struct D3d12Backend::Impl {
         values.control[3] = static_cast<unsigned>(draw.comparison) << 1u;
       }
       bind(cursor, draw_key(draw, samples), draw.texture, values, draw.shader);
+      if (!draw.instances.empty()) {
+        ID3D12GraphicsCommandList_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        upload(cursor, draw.instances);
+        ID3D12GraphicsCommandList_DrawInstanced(list, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
+        ++stats.sprite_draws;
+        stats.sprite_instances += draw.instances.size();
+        continue;
+      }
       if (draw.skin.empty()) upload(cursor, draw.stream());
       else upload(cursor, draw.skin);
       auto const type = draw.primitive == topology::triangles ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
@@ -1130,12 +1174,13 @@ struct D3d12Backend::Impl {
       Constants values{projection};
       values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
       values.control     = {
-        0,
-        static_cast<unsigned>(draw.sampler),
-        draw.scope == alpha_scope::premultiplied,
-        draw.blend == blend_mode::premultiplied_alpha
+        0, static_cast<unsigned>(draw.sampler), sprite_alpha(draw), draw.blend == blend_mode::premultiplied_alpha
       };
-      bind(cursor, {stream_kind::sprites, draw.blend, samples}, draw.texture, values, draw.shader);
+      if (draw.alpha_threshold >= 0) {
+        values.options[2]  = draw.alpha_threshold;
+        values.control[3] |= static_cast<unsigned>(draw.comparison) << 1u;
+      }
+      bind(cursor, sprite_key(draw, samples), draw.texture, values, draw.shader);
       upload(cursor, draw.instances);
       ID3D12GraphicsCommandList_DrawInstanced(list, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
       ++stats.sprite_draws;
@@ -1411,12 +1456,29 @@ auto D3d12Backend::drain_retired_step() -> bool {
 auto D3d12Backend::submit(RenderFrame const& frame) -> status {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
   auto& d     = *impl_;
-  auto  bytes = validate_frame(d, frame);
+  auto* times = frame.timings;
+  auto  start = times ? clock_type::now() : clock_type::time_point{};
+  auto  split = [&](double& dest) {
+    auto now = clock_type::now();
+    dest    += std::chrono::duration<double, std::milli>(now - start).count();
+    start    = now;
+  };
+  auto bytes = validate_frame(d, frame);
+  if (times) {
+    split(times->validate);
+    ++times->submits;
+    for (auto const& pass: frame.passes) times->draws += pass.draws.size();
+  }
   if (!bytes) return std::unexpected(bytes.error());
   auto& q = d.graphics;
   if (d.copy.serial && !d.check(ID3D12CommandQueue_Wait(q.queue.get(), d.copy.fence.get(), d.copy.serial)))
     return unavailable;
-  if (!d.check(q.begin(d.device.get(), *bytes))) return unavailable;
+  auto fence = times ? times->fence : 0.;
+  if (!d.check(q.begin(d.device.get(), *bytes, times))) return unavailable;
+  if (times) {
+    split(times->prepare);
+    times->prepare -= times->fence - fence;
+  }
   auto* list = q.current().commands.get();
   auto* heap = d.visible.heap.get();
   ID3D12GraphicsCommandList_SetDescriptorHeaps(list, 1, &heap);
@@ -1425,7 +1487,9 @@ auto D3d12Backend::submit(RenderFrame const& frame) -> status {
   Impl::Cursor cursor{0, static_cast<unsigned>(q.serial % ring_size) * capacity * shader_slots};
   for (auto const& pass: frame.passes) d.record(pass, cursor);
   for (auto const& pass: frame.presents) d.record(pass, cursor);
+  if (times) split(times->record);
   if (!d.check(q.execute())) return unavailable;
+  if (times) split(times->execute);
   return {};
 }
 

@@ -214,15 +214,15 @@ public:
 protected:
 	void _DeleteInAutoClip();
 	void _CreateScoreItem();
-	void _NotifyEventToPlayerScript(std::vector<double>& listValue);
-	void _NotifyEventToItemScript(std::vector<double>& listValue);
+	void _NotifyEventToPlayerScript(std::span<gstd::value const> args);
+	void _NotifyEventToItemScript(std::span<gstd::value const> args);
 
 	StgStageController* stageController_;
 	int typeItem_;
 	D3DCOLOR color_;
 
 	_int64 score_;
-	bool countUserFrames_{}, specialWork_{};
+	bool countUserFrames_{}, specialWork_{},scoreWork_{};
 	bool bMoveToPlayer_; //自機移動フラグ
 	bool bPermitMoveToPlayer_; //自機自動回収許可
 	bool bChangeItemScore_;
@@ -266,6 +266,14 @@ public:
 	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
 
 private:
+    friend class StgStageScriptObjectManager;
+    bool Fade(){
+        int alpha=255-frameDelete_*8;
+        color_=D3DCOLOR_ARGB(alpha,alpha,alpha,alpha);
+        if(frameDelete_>30)return true;
+        ++frameDelete_;
+        return false;
+    }
 	int frameDelete_;
 };
 
@@ -306,7 +314,7 @@ public:
 
 public:
 	StgMovePattern_Item(StgMoveObject* target);
-	virtual void Move();
+    void Move() override {Move(true);}
 	int GetType() { return TYPE_OTHER; }
 	virtual double GetSpeed() { return 0; }
 	virtual double GetDirectionAngle() { return 0; }
@@ -314,6 +322,7 @@ public:
 
 	int GetItemMoveType() { return typeMove_; }
 	void SetItemMoveType(int type);
+    void Move(bool integrate);
 
 protected:
 	int frame_;

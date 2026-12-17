@@ -114,7 +114,7 @@ set_property(SOURCE engine/script/native.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
 target_link_libraries(dnh_engine PRIVATE bcrypt)
 target_sources(dnh_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
-        engine/session/session.cppm engine/session/content.cppm engine/session/presentation.cppm
+        engine/world/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/presentation.cppm
         engine/script/native.cppm engine/script/script.cppm engine/ecs/ecs.cppm engine/simd/simd.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
         engine/platform/platform.cppm engine/math/math.cppm engine/mesh/mesh.cppm engine/image/image.cppm engine/graphics/graphics.cppm
         engine/text/text.cppm engine/shader/shader.cppm
@@ -154,7 +154,7 @@ dnh_apply_engine_checks(dnh_engine)
 enable_testing()
 add_test(NAME legacy_boundary COMMAND python "${PROJECT_SOURCE_DIR}/tools/check-legacy.py"
     --db "${CMAKE_CURRENT_BINARY_DIR}/compile_commands.json")
-foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms simd ecs script jit)
+foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms simd ecs script jit world)
     set(target dnh_${name}_test)
     add_executable(${target} tests/${name}.cpp)
     target_link_libraries(${target} PRIVATE dnh_engine)

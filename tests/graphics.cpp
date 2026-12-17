@@ -236,6 +236,33 @@ auto instancing(auto& r, PixelComparison& comparison_log) -> void {
   comparison_log.label = "instancing";
   auto target          = r.create_render_target(64, 32);
   check(target.has_value());
+  for (auto mode: {blend_mode::alpha, blend_mode::add_argb, blend_mode::subtract}) {
+    constexpr auto tint = 0x69c65732u;
+    RenderPass     plain{*target, {Color::from_argb_u32(0x7f8294a6u)}, {rectangle(0, 0, 64, 32, tint, {}, mode)}};
+    plain.draws.front().legacy_blend = true;
+    auto expected                    = render(r, comparison_log, plain);
+    plain.draws.clear();
+    auto& inst        = plain.sprites.emplace_back();
+    inst.legacy_blend = true;
+    inst.blend        = mode;
+    inst.instances    = {
+      {.w = 32, .h = 32, .color = tint},
+      {.x = 32, .w = 32, .h = 32, .color = tint}
+    };
+    auto actual = render(r, comparison_log, plain);
+    for (unsigned y = 0; y < 32; ++y)
+      for (unsigned x = 0; x < 64; ++x) check(expected.at(x, y) == actual.at(x, y));
+    plain.sprites.clear();
+    auto& run           = plain.draws.emplace_back();
+    run.legacy_blend    = true;
+    run.blend           = mode;
+    run.alpha_threshold = 0;
+    for (float x: {0.f, 32.f})
+      run.instances.push_back({x, 0, x + 32, 0, x, 32, x + 32, 32, 0, 0, 1, 1, tint, sprite_mode::transformed_quad});
+    auto ordered = render(r, comparison_log, plain);
+    for (unsigned y = 0; y < 32; ++y)
+      for (unsigned x = 0; x < 64; ++x) check(expected.at(x, y) == ordered.at(x, y));
+  }
   DrawSprites2d draw;
   for (unsigned i = 0; i < 512; ++i) {
     SpriteInstance item;
@@ -607,11 +634,7 @@ auto presentation(auto& r, PixelComparison& comparison_log) -> void {
   auto       fxaa      = display({.aa = present_aa::fxaa});
   auto const ds = delta(base, sharp), dc = delta(base, cubic), dca = delta(sharp, cas), df = delta(sharp, fxaa);
   std::printf(
-    "present nearest=6x centered black_bars=exact sharp=%u cubic=%u CAS=%u FXAA=%u changed_pixels\n",
-    ds,
-    dc,
-    dca,
-    df
+    "present nearest=6x centered black_bars=exact sharp=%u cubic=%u CAS=%u FXAA=%u changed_pixels\n", ds, dc, dca, df
   );
   check(ds > 100 && dc > 100 && dca > 100 && df > 100);
   check(r.destroy_render_target(*source) && r.destroy_render_target(*out));
@@ -1311,12 +1334,12 @@ auto main(int argc, char** argv) -> int {
   check(budget.soft_limit() < discrete);
   budget.used = budget.local - budget.local / 8;
   check(!budget.soft_limit());
-  budget.used = 0;
-  budget.shared = budget.local;
+  budget.used        = 0;
+  budget.shared      = budget.local;
   budget.shared_used = budget.shared - budget.shared / 8;
   check(!budget.soft_limit());
   budget.shared_used = 0;
-  budget.used = budget.local;
+  budget.used        = budget.local;
   check(!budget.soft_limit() && MemoryBudget{}.soft_limit() > 0);
   if (integrated) {
     check_present<D3d12Backend>();

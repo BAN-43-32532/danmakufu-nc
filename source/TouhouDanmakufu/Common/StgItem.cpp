@@ -729,19 +729,14 @@ void StgItemObject::_CreateScoreItem()
 	objectManager->AddObject(obj);
 	itemManager->AddItem(obj);
 }
-void StgItemObject::_NotifyEventToPlayerScript(std::vector<double>& listValue)
+void StgItemObject::_NotifyEventToPlayerScript(std::span<gstd::value const> args)
 {
 	//自機スクリプトへ通知
 	ref_count_ptr<StgPlayerObject>::unsync player = stageController_->GetPlayerObject();
 	StgStagePlayerScript* scriptPlayer = player->GetPlayerScript();
-	std::vector<gstd::value> listScriptValue;
-	for (int iVal = 0; iVal < listValue.size(); iVal++) {
-		listScriptValue.push_back(scriptPlayer->CreateRealValue(listValue[iVal]));
-	}
-
-	scriptPlayer->RequestEvent(StgStageItemScript::EV_GET_ITEM, listScriptValue);
+	scriptPlayer->RequestEvent(StgStageItemScript::EV_GET_ITEM, args);
 }
-void StgItemObject::_NotifyEventToItemScript(std::vector<double>& listValue)
+void StgItemObject::_NotifyEventToItemScript(std::span<gstd::value const> args)
 {
 	//アイテムスクリプトへ通知
 	StgStageScriptManager* stageScriptManager = stageController_->GetScriptManagerP();
@@ -749,11 +744,7 @@ void StgItemObject::_NotifyEventToItemScript(std::vector<double>& listValue)
 	if (idItemScript != StgControlScriptManager::ID_INVALID) {
 		ref_count_ptr<ManagedScript> scriptItem = stageScriptManager->GetScript(idItemScript);
 		if (scriptItem != NULL) {
-			std::vector<gstd::value> listScriptValue;
-			for (int iVal = 0; iVal < listValue.size(); iVal++) {
-				listScriptValue.push_back(scriptItem->CreateRealValue(listValue[iVal]));
-			}
-			scriptItem->RequestEvent(StgStageItemScript::EV_GET_ITEM, listScriptValue);
+			scriptItem->RequestEvent(StgStageItemScript::EV_GET_ITEM, args);
 		}
 	}
 }
@@ -798,11 +789,9 @@ StgItemObject_1UP::StgItemObject_1UP(StgStageController* stageController)
 }
 void StgItemObject_1UP::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
 {
-	std::vector<double> listValue;
-	listValue.push_back(typeItem_);
-	listValue.push_back(idObject_);
-	_NotifyEventToPlayerScript(listValue);
-	_NotifyEventToItemScript(listValue);
+	gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(typeItem_)),gstd::value(&gstd::real_descriptor,double(idObject_))};
+	_NotifyEventToPlayerScript(args);
+	_NotifyEventToItemScript(args);
 
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 	objectManager->DeleteObject(GetObjectID());
@@ -818,11 +807,9 @@ StgItemObject_Bomb::StgItemObject_Bomb(StgStageController* stageController)
 }
 void StgItemObject_Bomb::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
 {
-	std::vector<double> listValue;
-	listValue.push_back(typeItem_);
-	listValue.push_back(idObject_);
-	_NotifyEventToPlayerScript(listValue);
-	_NotifyEventToItemScript(listValue);
+	gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(typeItem_)),gstd::value(&gstd::real_descriptor,double(idObject_))};
+	_NotifyEventToPlayerScript(args);
+	_NotifyEventToItemScript(args);
 
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 	objectManager->DeleteObject(GetObjectID());
@@ -843,11 +830,9 @@ void StgItemObject_Power::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 		_CreateScoreItem();
 	stageController_->GetStageInformation()->AddScore(score_);
 
-	std::vector<double> listValue;
-	listValue.push_back(typeItem_);
-	listValue.push_back(idObject_);
-	_NotifyEventToPlayerScript(listValue);
-	_NotifyEventToItemScript(listValue);
+	gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(typeItem_)),gstd::value(&gstd::real_descriptor,double(idObject_))};
+	_NotifyEventToPlayerScript(args);
+	_NotifyEventToItemScript(args);
 
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 	objectManager->DeleteObject(GetObjectID());
@@ -867,11 +852,9 @@ void StgItemObject_Point::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 		_CreateScoreItem();
 	stageController_->GetStageInformation()->AddScore(score_);
 
-	std::vector<double> listValue;
-	listValue.push_back(typeItem_);
-	listValue.push_back(idObject_);
-	_NotifyEventToPlayerScript(listValue);
-	_NotifyEventToItemScript(listValue);
+	gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(typeItem_)),gstd::value(&gstd::real_descriptor,double(idObject_))};
+	_NotifyEventToPlayerScript(args);
+	_NotifyEventToItemScript(args);
 
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 	objectManager->DeleteObject(GetObjectID());
@@ -915,7 +898,7 @@ void StgItemObject_Bonus::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync
 StgItemObject_Score::StgItemObject_Score(StgStageController* stageController)
 	: StgItemObject(stageController)
 {
-  specialWork_=true;
+  scoreWork_=true;
 	typeItem_ = ITEM_SCORE;
 	StgMovePattern_Item* move = (StgMovePattern_Item*)pattern_.GetPointer();
 	move->SetItemMoveType(StgMovePattern_Item::MOVE_SCORE);
@@ -927,14 +910,10 @@ StgItemObject_Score::StgItemObject_Score(StgStageController* stageController)
 void StgItemObject_Score::Work()
 {
 	StgItemObject::Work();
-	int alpha = 255 - frameDelete_ * 8;
-	color_ = D3DCOLOR_ARGB(alpha, alpha, alpha, alpha);
-
-	if (frameDelete_ > 30) {
+	if (Fade()) {
 		stageController_->GetMainObjectManager()->DeleteObject(GetObjectID());
 		return;
 	}
-	frameDelete_++;
 }
 void StgItemObject_Score::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
 {
@@ -1090,10 +1069,8 @@ void StgItemObject_User::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync 
 		_CreateScoreItem();
 	stageController_->GetStageInformation()->AddScore(score_);
 
-	std::vector<double> listValue;
-	listValue.push_back(typeItem_);
-	listValue.push_back(idObject_);
-	_NotifyEventToItemScript(listValue);
+	gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(typeItem_)),gstd::value(&gstd::real_descriptor,double(idObject_))};
+	_NotifyEventToItemScript(args);
 
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 	objectManager->DeleteObject(GetObjectID());
@@ -1117,7 +1094,7 @@ void StgMovePattern_Item::SetItemMoveType(int type) {
   if (target_ && target_->GetPattern().GetPointer()==this) target_->RefreshMotion();
 }
 
-void StgMovePattern_Item::Move()
+void StgMovePattern_Item::Move(bool integrate)
 {
   auto& velocity = Parameter(Column::speed, speed_);
   auto& directionDegrees = Parameter(Column::angle, angDirection_);
@@ -1156,12 +1133,13 @@ void StgMovePattern_Item::Move()
 		directionDegrees = 270;
 	}
 
+    if(!integrate)return;
 	if (typeMove_ != MOVE_NONE) {
 		auto const direction = engine::simd::sincos(Math::DegreeToRadian(directionDegrees));
 		double sx = velocity * direction.cosine;
 		double sy = velocity * direction.sine;
-		px = target_->GetPositionX() + sx;
-		py = target_->GetPositionY() + sy;
+		auto px = target_->GetPositionX() + sx;
+		auto py = target_->GetPositionY() + sy;
 		target_->SetPositionX(px);
 		target_->SetPositionY(py);
 	}

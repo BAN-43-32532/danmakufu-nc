@@ -36,7 +36,7 @@ private:
 	int frameRebirth_; //くらいボム有効フレーム
 };
 
-class StgPlayerObject : public DxScriptSpriteObject2D, public StgMoveObject, public StgIntersectionObject {
+class StgPlayerObject : public DxScriptPrimitiveObject2D, public StgMoveObject, public StgIntersectionObject {
 public:
 	enum {
 		STATE_NORMAL,

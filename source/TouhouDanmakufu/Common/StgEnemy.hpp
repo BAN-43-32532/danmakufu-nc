@@ -32,7 +32,7 @@ private:
 /**********************************************************
 //StgEnemyObject
 **********************************************************/
-class StgEnemyObject : public DxScriptSpriteObject2D, public StgMoveObject, public StgIntersectionObject {
+class StgEnemyObject : public DxScriptPrimitiveObject2D, public StgMoveObject, public StgIntersectionObject {
 public:
 	StgEnemyObject(StgStageController* stageController);
 	virtual ~StgEnemyObject();

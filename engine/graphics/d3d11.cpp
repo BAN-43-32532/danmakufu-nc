@@ -683,7 +683,8 @@ struct D3d11Backend::Impl {
     };
     for (auto const& pass: frame.passes) {
       for (auto const& draw: pass.draws) {
-        if (draw.skin.empty()) append(draw.stream());
+        if (!draw.instances.empty()) append(draw.instances);
+        else if (draw.skin.empty()) append(draw.stream());
         else append(draw.skin);
       }
       for (auto const& draw: pass.sprites) append(draw.instances);
@@ -849,6 +850,14 @@ struct D3d11Backend::Impl {
         values.control[3] = static_cast<unsigned>(draw.comparison) << 1u;
       }
       bind(draw_key(draw, samples), draw.texture, values, draw.shader);
+      if (!draw.instances.empty()) {
+        ID3D11DeviceContext_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        stream(cursor, draw.instances);
+        ID3D11DeviceContext_DrawInstanced(list, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
+        ++stats.sprite_draws;
+        stats.sprite_instances += draw.instances.size();
+        continue;
+      }
       if (draw.skin.empty()) stream(cursor, draw.stream());
       else stream(cursor, draw.skin);
       auto const type = draw.primitive == topology::triangles ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
@@ -865,12 +874,13 @@ struct D3d11Backend::Impl {
       Constants values{projection};
       values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
       values.control     = {
-        0,
-        static_cast<unsigned>(draw.sampler),
-        draw.scope == alpha_scope::premultiplied,
-        draw.blend == blend_mode::premultiplied_alpha
+        0, static_cast<unsigned>(draw.sampler), sprite_alpha(draw), draw.blend == blend_mode::premultiplied_alpha
       };
-      bind({stream_kind::sprites, draw.blend, samples}, draw.texture, values, draw.shader);
+      if (draw.alpha_threshold >= 0) {
+        values.options[2]  = draw.alpha_threshold;
+        values.control[3] |= static_cast<unsigned>(draw.comparison) << 1u;
+      }
+      bind(sprite_key(draw, samples), draw.texture, values, draw.shader);
       stream(cursor, draw.instances);
       ID3D11DeviceContext_DrawInstanced(list, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
       ++stats.sprite_draws;

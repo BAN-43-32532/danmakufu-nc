@@ -1,13 +1,13 @@
 #ifndef __DIRECTX_DXSCRIPT__
 #define __DIRECTX_DXSCRIPT__
 
-#include <deque>
 #include <span>
 #include "DirectSound.hpp"
 #include "DxConstant.hpp"
 #include "DxText.hpp"
 #include "RenderObject.hpp"
 #include "Texture.hpp"
+import dnh.engine.world;
 
 class StgMoveObject;
 namespace directx {
@@ -26,6 +26,7 @@ class DxScriptObjectBase {
 
 public:
 	DxScriptObjectBase();
+    bool requiresTick_ = true;
 	virtual ~DxScriptObjectBase();
 	void SetObjectManager(DxScriptObjectManager* manager) { manager_ = manager; }
 	virtual void Initialize() {}
@@ -41,19 +42,12 @@ public:
 	_int64 GetScriptID() { return idScript_; }
 	bool IsDeleted() { return bDeleted_; }
 	bool IsActive() { return bActive_; }
-	void SetActive(bool bActive) { bActive_ = bActive; }
 	bool IsVisible() { return bVisible_; }
 
 	double GetRenderPriority() { return priRender_; }
 	int GetRenderPriorityI();
 	void SetRenderPriority(double pri) { priRender_ = pri; }
 	void SetRenderPriorityI(int pri);
-
-	bool IsObjectValueExists(std::wstring const& key);
- gstd::value GetObjectValue(std::wstring const& key);
- gstd::value GetObjectValue(std::wstring const& key, gstd::value const& fallback);
- void SetObjectValue(std::wstring const& key, gstd::value const& val);
- void DeleteObjectValue(std::wstring const& key);
 
 protected:
 	int idObject_;
@@ -67,9 +61,6 @@ protected:
  StgMoveObject* move_part_{};
 	bool bActive_;
 
-	using Values = std::map<std::wstring, gstd::value>;
- std::unique_ptr<Values> values_;
- Values* ValuesFor(bool create);
 };
 
 /**********************************************************
@@ -168,18 +159,30 @@ public:
 	virtual void SetShader(gstd::ref_count_ptr<Shader> shader);
 
 protected:
-	gstd::ref_count_ptr<RenderObject> objRender_;
+	RenderObject* objRender_{};
+    std::unique_ptr<RenderObject> model_;
 };
 
 /**********************************************************
 //DxScriptPrimitiveObject2D
 **********************************************************/
 class DxScriptPrimitiveObject2D : public DxScriptPrimitiveObject {
+    bool actor_{};
+    union Storage {
+        RenderObjectTLX primitive;
+        Sprite2D sprite;
+        SpriteList2D list;
+        Storage(){}
+        ~Storage(){}
+    } storage_;
 public:
-	DxScriptPrimitiveObject2D();
+	enum class Shape { primitive, sprite, list };
+    Sprite2D* ActorSprite(){return actor_?&storage_.sprite:nullptr;}
+    explicit DxScriptPrimitiveObject2D(Shape shape=Shape::primitive);
+    ~DxScriptPrimitiveObject2D() override {std::destroy_at(objRender_);}
 	virtual void Render();
 	virtual void SetRenderState();
-	RenderObjectTLX* GetObjectPointer() { return (RenderObjectTLX*)objRender_.GetPointer(); }
+	RenderObjectTLX* GetObjectPointer() { return (RenderObjectTLX*)objRender_; }
 	virtual bool IsValidVertexIndex(int index);
 	virtual void SetColor(int r, int g, int b);
 	virtual void SetAlpha(int alpha);
@@ -192,16 +195,6 @@ public:
 };
 
 /**********************************************************
-//DxScriptSpriteObject2D
-**********************************************************/
-class DxScriptSpriteObject2D : public DxScriptPrimitiveObject2D {
-public:
-	DxScriptSpriteObject2D();
-	void Copy(DxScriptSpriteObject2D* src);
-	Sprite2D* GetSpritePointer() { return (Sprite2D*)objRender_.GetPointer(); }
-};
-
-/**********************************************************
 //DxScriptSpriteListObject2D
 **********************************************************/
 class DxScriptSpriteListObject2D : public DxScriptPrimitiveObject2D {
@@ -211,7 +204,7 @@ public:
 	virtual void SetAlpha(int alpha);
 	void AddVertex();
 	void CloseVertex();
-	SpriteList2D* GetSpritePointer() { return (SpriteList2D*)objRender_.GetPointer(); }
+	SpriteList2D* GetSpritePointer() { return (SpriteList2D*)objRender_; }
 };
 
 /**********************************************************
@@ -224,7 +217,7 @@ public:
 	DxScriptPrimitiveObject3D();
 	virtual void Render();
 	virtual void SetRenderState();
-	RenderObjectLX* GetObjectPointer() { return (RenderObjectLX*)objRender_.GetPointer(); }
+	RenderObjectLX* GetObjectPointer() { return (RenderObjectLX*)objRender_; }
 	virtual bool IsValidVertexIndex(int index);
 	virtual void SetColor(int r, int g, int b);
 	virtual void SetAlpha(int alpha);
@@ -240,7 +233,7 @@ public:
 class DxScriptSpriteObject3D : public DxScriptPrimitiveObject3D {
 public:
 	DxScriptSpriteObject3D();
-	Sprite3D* GetSpritePointer() { return (Sprite3D*)objRender_.GetPointer(); }
+	Sprite3D* GetSpritePointer() { return (Sprite3D*)objRender_; }
 };
 
 /**********************************************************
@@ -252,7 +245,7 @@ public:
 	virtual void Work();
 	virtual void Render();
 	virtual void SetRenderState();
-	TrajectoryObject3D* GetObjectPointer() { return (TrajectoryObject3D*)objRender_.GetPointer(); }
+	TrajectoryObject3D* GetObjectPointer() { return (TrajectoryObject3D*)objRender_; }
 
 	virtual bool IsValidVertexIndex(int index) { return false; }
 	virtual void SetColor(int r, int g, int b);
@@ -565,29 +558,118 @@ public:
 public:
 	DxScriptObjectManager();
 	virtual ~DxScriptObjectManager();
-	int GetMaxObject() { return obj_.size(); }
+
+    int GetMaxObject() { return limit_; }
 	void SetMaxObject(int max);
-	int GetAliveObjectCount() { return obj_.size() - listUnusedIndex_.size(); }
+	int GetAliveObjectCount() { return world_.capacity() - world_.unused(); }
 	using Entry=gstd::ref_count_ptr<DxScriptObjectBase>::unsync;
-	using Buckets = std::vector<std::vector<Entry>>;
+	using Buckets = std::vector<std::vector<unsigned>>;
+    using Columns = engine::world::SpriteColumns<woo::Vec3,VERTEX_TLX,gstd::ref_count_ptr<Texture>,gstd::ref_count_ptr<Shader>>;
+    // Ephemeral row address, never stored across object creation, callbacks or compaction.
+    struct SpriteRow {
+        Columns& cols;
+        unsigned row;
+        static VERTEX_TLX White(){return {{0,0,0,0},0xffffffffu,{0,0}};}
+        auto vertices() const {return cols.vertices(row);}
+        int GetVertexCount() const {return cols.vertex_count[row];}
+        void SetVertexCount(int n) {
+            if(n<0)return;
+            cols.vertex_count[row]=n;
+            cols.extra[row].resize(n>4?n:0);
+            std::ranges::fill(vertices(),White());
+        }
+        void SetPrimitiveType(int t){cols.primitive[row]=t;}
+        auto GetTexture() const {return cols.texture[row];}
+        void SetTexture(gstd::ref_count_ptr<Texture> const& t){cols.texture[row]=t;}
+        void SetVertexPosition(int i,float x,float y,float z=1) {
+            if(unsigned(i)<vertices().size())vertices()[i].position={x-.5f,y-.5f,z,1};
+        }
+        void SetVertexUV(int i,float u,float v){
+            if(unsigned(i)<vertices().size())vertices()[i].texcoord={u,v};
+        }
+        woo::Vec3 GetVertexPosition(int i) const {
+            if(unsigned(i)>=vertices().size())return {0,0,0};
+            auto p=vertices()[i].position;return {p.x+.5f,p.y+.5f,0};
+        }
+        void SetVertexColor(int i,int r,int g,int b){
+            if(unsigned(i)>=vertices().size())return;
+            auto& v=vertices()[i].diffuse_color;
+            v=ColorAccess::SetColorB(ColorAccess::SetColorG(ColorAccess::SetColorR(v,r),g),b);
+        }
+        void SetVertexAlpha(int i,int a){
+            if(unsigned(i)>=vertices().size())return;
+            auto& v=vertices()[i].diffuse_color;
+            v=ColorAccess::SetColorA(v,a);
+        }
+        void SetAlpha(int a){for(int i=0;i<GetVertexCount();++i)SetVertexAlpha(i,a);}
+        void SetColor(int r,int g,int b){for(int i=0;i<GetVertexCount();++i)SetVertexColor(i,r,g,b);}
+        void SetSourceRect(RECT_D const& rect){
+            auto* image=cols.texture[row].GetPointer();
+            if(!image)return;
+            float w=image->GetWidth(),h=image->GetHeight();
+            for(int i=0;i<4;++i)SetVertexUV(i,float(i&1?rect.right:rect.left)/w,float(i&2?rect.bottom:rect.top)/h);
+        }
+        void SetDestinationRect(RECT_D const& rect){
+            for(int i=0;i<4;++i)SetVertexPosition(i,i&1?rect.right:rect.left,i&2?rect.bottom:rect.top);
+        }
+        void SetDestinationCenter(){
+            auto* image=cols.texture[row].GetPointer();
+            if(!image||GetVertexCount()<4)return;
+            auto a=vertices()[0].texcoord,b=vertices()[3].texcoord;
+            int w=image->GetWidth(),h=image->GetHeight();
+            double x=int(b.x*w-a.x*w)/2., y=int(b.y*h-a.y*h)/2.;
+            SetDestinationRect({-x,-y,x,y});
+        }
+    };
+    bool Sprite(unsigned id) const {return world_.kind(id)==engine::world::Kind::sprite;}
+    SpriteRow Row(unsigned id){return {sprites_,world_.row(id)};}
+    bool Exists(unsigned id) const {return world_.kind(id)!=engine::world::Kind::vacant;}
+    Columns sprites_;
+    engine::world::ObjPropStore<gstd::value> properties_;
+    std::vector<unsigned> props_;
+    int AddSprite(_int64 owner);
+    void EnsureSpace();
+    void DrawBucket(DirectGraphics* graphics,int index,bool* cleared=nullptr);
+    void DrawSprite(DirectGraphics* graphics,int id);
+    bool Position(int id,woo::Vec3& pos){
+        if(Sprite(id)){pos=sprites_.position[world_.row(id)];return true;}
+        auto* obj=GetObjectPointer(id);
+        if(!obj||!obj->RenderPart())return false;
+        pos=obj->RenderPart()->GetPosition();return true;
+    }
+    bool Renderable(int id){auto* obj=GetObjectPointer(id);return Sprite(id)||(obj&&obj->RenderPart());}
+    auto ShaderAt(int id){
+        if(Sprite(id))return sprites_.shader[world_.row(id)];
+        auto* obj=GetObjectPointer(id);
+        return obj&&obj->RenderPart()?obj->RenderPart()->GetShader():gstd::ref_count_ptr<Shader>{};
+    }
+    void SetObjectShader(int id,gstd::ref_count_ptr<Shader> shader){
+        if(Sprite(id))sprites_.shader[world_.row(id)]=shader;
+        else if(auto* obj=GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->SetShader(shader);
+    }
+    void Primitive(int id,auto&& apply){
+        if(Sprite(id)){auto sprite=Row(id); apply(&sprite);}
+        else if(auto* obj=GetObjectPointer(id);obj&&obj->PrimPart())apply(obj->PrimPart());
+    }
+
  int GetRenderBucketCapacity() { return objRender_.size(); }
 	void SetRenderBucketCapacity(int capacity);
 	virtual int AddObject(gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
 	void AddObject(int id, gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
 	void ActivateObject(int id, bool bActivate);
-	gstd::ref_count_ptr<DxScriptObjectBase>::unsync GetObject(int id) { return obj_[id]; }
+	gstd::ref_count_ptr<DxScriptObjectBase>::unsync GetObject(int id) { return world_.kind(id)==engine::world::Kind::legacy?legacy_[id]:Entry{}; }
 	std::vector<int> GetValidObjectIdentifier();
 	DxScriptObjectBase* GetObjectPointer(int id);
 	virtual void DeleteObject(int id);
 	void ClearObject();
 	void DeleteObjectByScriptID(_int64 idScript);
-	void AddRenderObject(Entry& obj); //要フレームごとに登録
+	 //要フレームごとに登録
 	void WorkObject();
 	void RenderObject();
 
 	void PrepareRenderObject();
 	void ClearRenderObject();
-	Buckets* GetRenderObjectListPointer() { return &objRender_; }
+
 
 	void SetShader(gstd::ref_count_ptr<Shader> shader, double min, double max);
 	void ResetShader();
@@ -606,11 +688,14 @@ public:
 
 protected:
 	_int64 totalObjectCreateCount_;
-	// FIFO semantics, with blocks of contiguous IDs instead of a heap node per ID.
- std::deque<int> listUnusedIndex_;
-	std::vector<DxScriptObjectBase*> shells_; // includes deleted shells still retained by other callers
-	std::vector<gstd::ref_count_ptr<DxScriptObjectBase>::unsync> obj_; //オブジェクト
-	std::vector<Entry> listActiveObject_;
+    int limit_{};
+    engine::world::SlotTable world_;
+    std::vector<Entry> legacy_;
+    Entry ActiveAt(std::size_t i) {
+      return GetObject(world_.ordered(i));
+    }
+    void Grow(std::size_t n){world_.grow(n);legacy_.resize(n);props_.resize(n);}
+    std::vector<DxScriptObjectBase*> shells_; // includes retained tombstones
  virtual void WorkActive();
 
 	std::map<std::wstring, gstd::ref_count_ptr<SoundInfo>> mapReservedSound_;
@@ -627,11 +712,11 @@ protected:
 	void _SetObjectID(DxScriptObjectBase* obj, int index)
 	{
 		if (shells_.size() <= static_cast<std::size_t>(index)) shells_.resize(index + 1);
+    if(auto* previous=shells_[index];previous && previous!=obj) previous->manager_=nullptr;
     shells_[index] = obj;
     obj->idObject_ = index;
 		obj->manager_ = this;
 	}
-	void _ArrangeActiveObjectList();
 };
 
 /**********************************************************
@@ -669,7 +754,8 @@ public:
 
 	void SetObjectManager(gstd::ref_count_ptr<DxScriptObjectManager> manager) { objManager_ = manager; }
 	gstd::ref_count_ptr<DxScriptObjectManager> GetObjectManager() { return objManager_; }
-	void SetMaxObject(int max) { objManager_->SetMaxObject(max); }
+	DxScriptObjectManager& Objects(){return *objManager_.GetPointer();}
+    void SetMaxObject(int max) { objManager_->SetMaxObject(max); }
 	void SetRenderBucketCapacity(int capacity) { objManager_->SetRenderBucketCapacity(capacity); }
 	virtual int AddObject(gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
 	virtual void ActivateObject(int id, bool bActivate) { objManager_->ActivateObject(id, bActivate); }

@@ -1372,6 +1372,13 @@ struct VulkanBackend::Impl: Device {
         values.control[3] = static_cast<unsigned>(draw.comparison) << 1u;
       }
       bind(draw_key(draw, samples), draw.texture, values, draw.shader);
+      if (!draw.instances.empty()) {
+        stream(draw.instances, true);
+        cmd_draw(cmd, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
+        ++stats.sprite_draws;
+        stats.sprite_instances += draw.instances.size();
+        continue;
+      }
       if (draw.skin.empty()) stream(draw.stream(), !draw.projected);
       else stream(draw.skin);
       cmd_draw(cmd, static_cast<unsigned>(draw.skin.empty() ? draw.stream().size() : draw.skin.size()), 1, 0, 0);
@@ -1382,12 +1389,13 @@ struct VulkanBackend::Impl: Device {
       Constants values{projection};
       values.pixel_scale = logical_pixel_scale(pass, vp.width, -vp.height);
       values.control     = {
-        0,
-        static_cast<unsigned>(draw.sampler),
-        draw.scope == alpha_scope::premultiplied,
-        draw.blend == blend_mode::premultiplied_alpha
+        0, static_cast<unsigned>(draw.sampler), sprite_alpha(draw), draw.blend == blend_mode::premultiplied_alpha
       };
-      bind({stream_kind::sprites, draw.blend, samples}, draw.texture, values, draw.shader);
+      if (draw.alpha_threshold >= 0) {
+        values.options[2]  = draw.alpha_threshold;
+        values.control[3] |= static_cast<unsigned>(draw.comparison) << 1u;
+      }
+      bind(sprite_key(draw, samples), draw.texture, values, draw.shader);
       stream(draw.instances, true);
       cmd_draw(cmd, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
       ++stats.sprite_draws;

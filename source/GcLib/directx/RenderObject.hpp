@@ -371,7 +371,7 @@ protected:
 	int strideVertexStreamZero_; //1頂点のサイズ
 	gstd::ByteBuffer vertex_; //頂点
 	std::vector<short> vertexIndices_;
-	std::vector<gstd::ref_count_ptr<Texture>> texture_; //テクスチャ
+	std::array<gstd::ref_count_ptr<Texture>,1> texture_{}; //テクスチャ
 	woo::Vec3 posWeightCenter_; //重心
 
 	//シェーダ用
@@ -387,12 +387,6 @@ protected:
 
 
 	int _GetPrimitiveCount();
-	void _SetTextureStageCount(int count)
-	{
-		texture_.resize(count);
-		for (int i = 0; i < count; i++)
-			texture_[i] = NULL;
-	}
 	virtual woo::Mat4 _CreateWorldTransformMaxtrix(); //position_,angle_,scale_から作成
 	void _SetCoordinate2dDeviceMatrix();
 };
@@ -402,6 +396,43 @@ protected:
 //座標3D変換済み、ライティング済み、テクスチャ有り
 //2D自由変形スプライト用
 **********************************************************/
+// Shared CPU transform for transformed/lit vertices. Multiplication order is visible at pixel boundaries.
+inline bool tlx_matrix(woo::Mat4& mat,woo::Vec3 position_,woo::Vec3 angle_,woo::Vec3 scale_,woo::Mat4 const* camera){
+	bool bPos = position_.x != 0.0f || position_.y != 0.0f || position_.z != 0.0f;
+	bool bAngle = angle_.x != 0.0f || angle_.y != 0.0f || angle_.z != 0.0f;
+	bool bScale = scale_.x != 1.0f || scale_.y != 1.0f || scale_.z != 1.0f;
+	bool bCamera = camera!=nullptr;
+	if (bPos || bAngle || bScale || bCamera) {
+		//座標変換有りなら、座標3D変換済みなため自前で変換をかける
+
+		woo::identity(&mat);
+		if (bScale) {
+			woo::Mat4 matScale;
+			woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
+			mat = mat * matScale;
+		}
+		if (bAngle) {
+      woo::Mat4 matRot;
+      woo::rotate(
+        &matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z)
+      );
+      mat = mat * matRot;
+		}
+		if (bPos) {
+			woo::Mat4 matTrans;
+			woo::translation(&matTrans, position_.x, position_.y, position_.z);
+			mat = mat * matTrans;
+		}
+
+		if (bCamera) {
+			woo::Mat4 matCamera = *camera;
+			mat = mat * matCamera;
+		}
+        return true;
+    }
+    return false;
+}
+
 class RenderObjectTLX : public RenderObject {
 public:
 	RenderObjectTLX();
@@ -427,7 +458,9 @@ public:
 
 protected:
 	bool bPermitCamera_;
-	gstd::ByteBuffer vertCopy_;
+    // A quad and its transformed copy stay in the owning primitive.
+    VERTEX_TLX quad_[4], transformed_[4];
+    gstd::ByteBuffer vertCopy_;
 
 
 };

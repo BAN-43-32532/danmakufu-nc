@@ -15,7 +15,6 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
 		DnhConfiguration* config = DnhConfiguration::CreateInstance();
 		ELogger* logger = ELogger::CreateInstance();
 		logger->Initialize(config->IsLogFile(), config->IsLogWindow());
-		EPathProperty::CreateInstance();
 		MainWindow* wndMain = MainWindow::CreateInstance();
 		wndMain->Initialize();
 
@@ -34,7 +33,6 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
 
 	EApplication::DeleteInstance();
 	MainWindow::DeleteInstance();
-	EPathProperty::DeleteInstance();
 	ELogger::DeleteInstance();
 	DnhConfiguration::DeleteInstance();
 

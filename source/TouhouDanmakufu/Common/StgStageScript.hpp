@@ -46,8 +46,7 @@ class StgStageScriptObjectManager : public DxScriptObjectManager {
 public:
 	StgStageScriptObjectManager(StgStageController* stageController);
 	~StgStageScriptObjectManager();
-	virtual void RenderObject();
-	virtual void RenderObject(int priMin, int priMax);
+	void RenderObject() {} // Stage rendering is submitted by the controller.
  using DxScriptObjectManager::AddObject;
  int AddObject(Entry obj,bool active=true) override;
  void WorkActive() override;

@@ -153,10 +153,13 @@ void DirectGraphics::EndScene(bool screenshot, bool present) {
     session.frame.presents.push_back({session.canvas, session.output, session.present});
   }
   auto const waited = std::chrono::steady_clock::now() - slot;
+  if(session.drill)session.times.slot+=std::chrono::duration<double,std::milli>(waited).count();
   session.flush();
   auto const begin = std::chrono::steady_clock::now();
   auto const ok = !session.failed && (!present || session.present_frame());
   session.present_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin + waited).count();
+  auto cleanup=session.drill?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
+  if(session.drill) session.times.present=std::chrono::duration<double,std::milli>(cleanup-begin).count();
   if (present && ok && session.device.native_window) session.slot.submitted();
   if (!ok) _Restore();
   else {
@@ -166,6 +169,7 @@ void DirectGraphics::EndScene(bool screenshot, bool present) {
       while (session.drain_retired_step()) {}
     ++session.frames;
   }
+  if(session.drill)session.times.cleanup=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-cleanup).count();
 }
 
 void DirectGraphics::ClearRenderTarget() {

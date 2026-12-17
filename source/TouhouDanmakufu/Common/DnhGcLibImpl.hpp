@@ -6,7 +6,7 @@
 /**********************************************************
 //EPathProperty
 **********************************************************/
-class EPathProperty : public Singleton<EPathProperty>, public PathProperty {
+class EPathProperty : public PathProperty {
 public:
 	static std::wstring GetSystemResourceDirectory();
 	static std::wstring GetSystemImageDirectory();

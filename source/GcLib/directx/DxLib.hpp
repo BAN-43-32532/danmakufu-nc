@@ -17,7 +17,6 @@
 // #include"DxWindow.hpp"
 #include "DxScript.hpp"
 #include "ScriptManager.hpp"
-// #include"EventScript.hpp"
 
 #include "DirectInput.hpp"
 #include "DirectSound.hpp"

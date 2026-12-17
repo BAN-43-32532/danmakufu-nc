@@ -39,6 +39,14 @@ float2 corner(uint id){
 Vertex vs_sprite(uint id:SV_VertexID,float3 pos:POSITION,float2 size:TEXCOORD0,float3 anchor:TEXCOORD1,
  float4 rect:TEXCOORD2,float4 color:COLOR0,uint mode:TEXCOORD3,float4 bottom:COLOR1){
  float2 t=corner(id);
+ // Four transformed corners in strip order. Select exact CPU results (including
+ // UV endpoints), so rotation, camera and the half-pixel bias are rounded once.
+ if(mode==4){
+   float2 a=t.x!=0?float2(pos.z,size.x):pos.xy;
+   float2 b=t.x!=0?anchor.yz:float2(size.y,anchor.x);
+   float2 uv=float2(t.x!=0?rect.z:rect.x,t.y!=0?rect.w:rect.y);
+   return vs_main(float3(t.y!=0?b:a,0),uv,color);
+ }
  float2 d=t*size-anchor.xy;
  float s,c;
  sincos(anchor.z,s,c);

@@ -251,8 +251,6 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 {
 	ref_count_ptr<StgStageScriptObjectManager> objectManagerStage = NULL;
 	ref_count_ptr<DxScriptObjectManager> objectManagerPackage = NULL;
-	DxScriptObjectManager::Buckets* pRenderListStage = NULL;
-	DxScriptObjectManager::Buckets* pRenderListPackage = NULL;
 
 	int scene = infoSystem_->GetScene();
 	bool bPause = false;
@@ -269,13 +267,11 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 	if (bValidStage) {
 		objectManagerStage = stageController_->GetMainObjectManager();
 		objectManagerStage->PrepareRenderObject();
-		pRenderListStage = objectManagerStage->GetRenderObjectListPointer();
 	}
 
 	if (infoSystem_->IsPackageMode()) {
 		objectManagerPackage = packageController_->GetMainObjectManager();
 		objectManagerPackage->PrepareRenderObject();
-		pRenderListPackage = objectManagerPackage->GetRenderObjectListPointer();
 	}
 
 	//--------------------------------
@@ -410,22 +406,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 				stageController_->GetItemManager()->Render(iPri);
 			}
 
-			if (pRenderListStage != NULL && iPri < (*pRenderListStage).size()) {
-				for (auto itr = (*pRenderListStage)[iPri].begin(); itr != (*pRenderListStage)[iPri].end(); itr++) {
-					if (!bClearZBufferFor2DCoordinate) {
-						DxScriptMeshObject* objMesh = dynamic_cast<DxScriptMeshObject*>((*itr).GetPointer());
-						if (objMesh != NULL) {
-							gstd::ref_count_ptr<DxMesh> mesh = objMesh->GetMesh();
-							if (mesh != NULL && mesh->IsCoordinate2D()) {
-								graphics->clear_depth();
-								bClearZBufferFor2DCoordinate = true;
-							}
-						}
-					}
-					(*itr)->Render();
-				}
-				(*pRenderListStage)[iPri].clear();
-			}
+			if(objectManagerStage!=NULL)objectManagerStage->DrawBucket(graphics,iPri,&bClearZBufferFor2DCoordinate);
 
 			if (shader != NULL) {
 				shader->End();
@@ -440,22 +421,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 				shader->Begin();
 			}
 
-			if (pRenderListPackage != NULL && iPri < (*pRenderListPackage).size()) {
-				for (auto itr = (*pRenderListPackage)[iPri].begin(); itr != (*pRenderListPackage)[iPri].end(); itr++) {
-					if (!bClearZBufferFor2DCoordinate) {
-						DxScriptMeshObject* objMesh = dynamic_cast<DxScriptMeshObject*>((*itr).GetPointer());
-						if (objMesh != NULL) {
-							gstd::ref_count_ptr<DxMesh> mesh = objMesh->GetMesh();
-							if (mesh != NULL && mesh->IsCoordinate2D()) {
-								graphics->clear_depth();
-								bClearZBufferFor2DCoordinate = true;
-							}
-						}
-					}
-					(*itr)->Render();
-				}
-				(*pRenderListPackage)[iPri].clear();
-			}
+			if(objectManagerPackage!=NULL)objectManagerPackage->DrawBucket(graphics,iPri,&bClearZBufferFor2DCoordinate);
 			if (shader != NULL) {
 				shader->End();
 			}

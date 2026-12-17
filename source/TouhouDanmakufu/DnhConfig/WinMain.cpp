@@ -62,7 +62,6 @@ int WINAPI wWinMain(HINSTANCE hInstance,
 		ConfigLogger* logger = ConfigLogger::CreateInstance();
 		logger->Initialize(DnhConfiguration::GetInstance()->IsLogFile());
 		Logger::SetTop(logger);
-		EPathProperty::CreateInstance();
 		MainWindow* wndMain = MainWindow::CreateInstance();
 		if (!wndMain->Initialize()) throw gstd::wexception(L"Config dialog creation failed");
 
@@ -80,7 +79,6 @@ int WINAPI wWinMain(HINSTANCE hInstance,
 
 	EApplication::DeleteInstance();
 	MainWindow::DeleteInstance();
-	EPathProperty::DeleteInstance();
 	ConfigLogger::DeleteInstance();
 	DnhConfiguration::DeleteInstance();
 

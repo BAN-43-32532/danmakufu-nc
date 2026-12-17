@@ -4,6 +4,7 @@ from pathlib import Path
 import argparse
 import json
 import re
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD = ('source/GcLib/', 'source/TouhouDanmakufu/')
@@ -70,16 +71,59 @@ def scan(db):
     return inventory
 
 
+def inventory(text):
+    counts = Counter()
+    for row in text.splitlines():
+        kind, file, key, n = row.split('\t')
+        counts[kind, file, key] = int(n)
+    return counts
+
+
+def progress(base, current):
+    def at(path):
+        return subprocess.check_output(
+            ['git', 'show', f'{base}:{path}'], cwd=ROOT).decode('utf-8-sig', errors='replace')
+
+    before = inventory(at(INVENTORY.relative_to(ROOT).as_posix()))
+    retired = {}
+    for line in INVENTORY.with_name('legacy-retired.tsv').read_text(encoding='utf-8').splitlines():
+        kind, path, reason = line.split('\t')
+        if kind not in ('active', 'dead') or not reason.strip() or path in retired:
+            raise SystemExit(f'Invalid retirement record for {path}')
+        retired[path] = (kind, reason)
+    for prefix in OLD:
+        def stats(items):
+            result = Counter()
+            for (kind, path, _), n in items.items():
+                if path.startswith(prefix):
+                    result[kind] += n
+            return result
+        old, new = stats(before), stats(current)
+        print(prefix, 'before', dict(old), 'net reduction', dict(old-new))
+        deleted = Counter()
+        for kind, path, _ in before-current:
+            if kind != 'file' or not path.startswith(prefix):
+                continue
+            if path not in retired:
+                raise SystemExit(f'Classify retirement first: {path}')
+            category, reason = retired[path]
+            loc = sum(bool(row.strip()) for row in at(path).splitlines())
+            deleted[category] += loc
+            print(category, loc, path, reason)
+        print('retired file LOC', dict(deleted), 'retained-file net LOC (mixed edits, no rewrite credit)',
+              old['loc']-new['loc']-sum(deleted.values()))
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--db',type=Path,default=ROOT/'build/compile_commands.json')
     parser.add_argument('--record',action='store_true')
+    parser.add_argument('--progress', metavar='BASE', help='Break down retired files against a Git revision')
     args=parser.parse_args()
     current=scan(args.db)
-    previous=Counter()
-    for row in INVENTORY.read_text(encoding='utf-8').splitlines():
-        kind,file,key,n=row.split('\t')
-        previous[kind,file,key]=int(n)
+    previous=inventory(INVENTORY.read_text(encoding='utf-8'))
+    if args.progress:
+        progress(args.progress, current)
     for prefix in [*OLD,'tests/','tools/','source/FileArchiver/']:
         counts=Counter()
         for (kind,file,key),n in current.items():
@@ -99,6 +143,8 @@ def main():
                 print(label,key,n)
         raise SystemExit(1)
     if args.record:
+        if any(key[0]=='file' for key in removed) and not args.progress:
+            raise SystemExit('Use --progress BASE to classify removed files')
         INVENTORY.write_text(''.join(f'{kind}\t{file}\t{key}\t{n}\n' for (kind,file,key),n
                                      in sorted(current.items()) if n),encoding='utf-8')
 

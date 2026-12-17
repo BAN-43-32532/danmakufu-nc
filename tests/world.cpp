@@ -1,0 +1,170 @@
+import std;
+import dnh.engine.world;
+
+namespace {
+void require(bool ok) {
+  if (!ok) std::abort();
+}
+}  // namespace
+
+int main() {
+  using namespace engine::world;
+  CompactingSoA rows;
+  for (Id i = 0; i < 100; ++i) require(rows.append(i) == i);
+  std::array<Id, 100> relocated{};
+  for (Id i = 0; i < 10; ++i) rows.erase(i);
+  auto pack = [&] {
+    return rows.compact([](Id from, Id to) { require(from > to); }, [&](Id i, Id row) { relocated[i] = row; });
+  };
+  require(!pack() && rows.deleted() == 10);
+  rows.erase(64);
+  rows.erase(64);
+  require(!rows.alive(64) && pack() && rows.count() == 89 && relocated[65] == 54);
+  Id n{};
+  rows.each([&](Id i, Id row) { require(row == n++ && i == row + (row < 54 ? 10U : 11U)); });
+  require(n == 89 && rows.append(100) == 89);
+  CompactingSoA large;
+  for (Id i = 0; i < 22000; ++i) large.append(i);
+  for (Id i = 0; i < 2000; ++i) large.erase(i);
+  auto sweep = [&] { return large.compact([](Id, Id) {}, [](Id, Id) {}); };
+  require(!sweep());
+  large.erase(2000);
+  require(sweep() && large.count() == 19999);
+
+  ObjPropStore<std::shared_ptr<int>> props;
+  Id                                 handle{};
+  auto                               k = props.intern(U"🌟");
+  require(!props.locate(handle, k, false) && !handle);
+  for (char32_t i = 1; i <= 65536; ++i)
+    if (i < 0xd800 || i >= 0xe000) props.intern({&i, 1});
+  for (char32_t i = 0x10001; i < 0x11000; ++i) props.intern({&i, 1});
+  auto high = props.intern(U"new");
+  require(high > 65535 && props.intern(U"🌟") == k);
+  for (Id i = 1; i <= 12; ++i) *props.locate(handle, i, true) = std::make_shared<int>(i);
+  auto value                        = std::make_shared<int>(7);
+  *props.locate(handle, high, true) = value;
+  auto peak = props.block_count();
+  for (Id turn = 0; turn < 128; ++turn) {
+    for (Id i = 5; i <= 8; ++i) props.erase({handle, i});
+    require(**props.locate(handle, 12, false) == 12);
+    Id other{};
+    props.locate(other, k, true);
+    require(props.block_count() == peak);
+    props.release(other);
+    for (Id i = 5; i <= 8; ++i) props.locate(handle, i, true);
+    require(props.block_count() == peak);
+  }
+  props.erase({handle, 3});
+  require(!props.locate(handle, 3, false) && **props.locate(handle, 12, false) == 12);
+  props.release(handle);
+  require(value.use_count() == 1 && !handle);
+  props.locate(handle, k, true);
+  require(!props.locate(handle, high, false));
+  SlotTable first, second_world;
+  first.grow(4);
+  second_world.grow(4);
+
+  struct Point {
+    float x, y, z;
+  };
+
+  SpriteColumns<Point, int, std::shared_ptr<int>, int> sprites;
+  auto                                                 add = [&] {
+    auto entity = first.insert(Kind::sprite);
+    first.relocate(entity, sprites.append({entity, 1, 1, 1, 42}));
+    first.activate(entity, false);
+    return entity;
+  };
+  auto dead   = add();
+  auto other  = second_world.insert();
+  auto middle = first.insert();
+  first.activate(middle, true);
+  auto live                         = add();
+  sprites.priority[first.row(live)] = .125;
+  auto image                        = std::make_shared<int>(9);
+  sprites.texture[first.row(dead)]  = image;
+  sprites.erase(first.row(dead));
+  require(!first.erase(dead) && first.kind(dead) == Kind::vacant && image.use_count() == 1);
+  require(first.unused() == 1 && other == dead && second_world.kind(other) == Kind::legacy);
+  first.compact([&](Id slot) { first.recycle(slot); });
+  sprites.compact(first);
+  require(first.ordered(0) == middle && first.ordered(1) == live && first.row(live) == 0);
+  require(sprites.priority.front() == .125 && sprites.vertices(0)[3] == 42);
+  require(first.insert() == 3 && first.insert() == dead);
+  SlotTable w;
+  w.grow(128);
+  for (int i = 0; i < 128; ++i) {
+    auto h = w.insert();
+    require(h == unsigned(i));
+    w.activate(h, i % 2 == 0);
+  }
+  auto old = w.current(64);
+  for (Id i: {0U, 63U, 64U, 127U}) w.erase(i);
+  require(!w.valid(64, old) && w.unused() == 0);
+  w.compact([](Id) {});
+  require(w.size() == 124 && w.count(false) == 62);
+  for (std::size_t i = 1; i < w.size(); ++i) require(w.ordered(i) > w.ordered(i - 1));
+  for (Id i: {0U, 63U, 64U, 127U}) w.recycle(i);
+  require(w.assign(63));
+  require(w.insert() == 0);
+  auto reused = w.insert();
+  auto h      = w.current(reused);
+  require(reused == 64 && !w.valid(64, old) && w.valid(64, h));
+  w.suspend(1);
+  w.compact([](Id) {});
+  require(w.ordered(0) == 2);
+  w.clear();
+  require(!w.valid(64, h) && w.unused() == 128);
+  auto retained = w.insert();
+  w.activate(retained, true);
+  w.erase(retained);
+  w.grow(256);
+  w.recycle(retained);
+  require(w.unused() == 256);
+  require(w.insert() == retained);
+  w.activate(retained, false);
+  w.compact([](Id) {});
+  require(w.size() == 1 && w.count(false) == 0 && w.ordered(0) == retained);
+  Names      names;
+  Slots<int> slots;
+  auto       key           = names.intern(U"a", 0, [] { return "a"; });
+  *slots.locate(key, true) = 4;
+  require(*slots.find("a") == 4);
+  slots.erase("a");
+  require(!slots.locate(key, false));
+  slots["a"] = 7;
+  require(*slots.locate(key, false) == 7);
+
+  struct Token {
+    unsigned id{};
+
+    auto shares(Token const& other) const -> bool { return id == other.id; }
+  };
+
+  CallSites<Token> sites;
+  unsigned         slow{};
+  auto             access = [&](unsigned id) -> Key const& {
+    return sites.at(800)[0].resolve(Token{id}, names.identity(), [&]() -> Key const& {
+      ++slow;
+      return names.intern(id == 1 ? U"a" : U"b", 0, [&] { return id == 1 ? "a" : "b"; });
+    });
+  };
+  require(access(1).name == "a" && access(1).name == "a" && slow == 1);
+  require(access(2).name == "b" && slow == 2);
+  names.clear();
+  require(access(2).slot == 0 && slow == 3);
+  auto second = names.intern(U"b", 0, [] { return "b"; });
+  require(!slots.locate(second, false));
+  Events<int> events;
+  int         result = 3;
+  std::array  args{11};
+  auto        out = events.send(1, args, result, [&] {
+    result = 8;
+    require(events.send(2, {}, result, [&] {
+      require(events.type == 2 && events.args.empty());
+      result = 9;
+    }) == 9);
+    require(events.type == 1 && events.args[0] == 11 && result == 8);
+  });
+  require(out == 8 && result == 3 && events.args.empty());
+}

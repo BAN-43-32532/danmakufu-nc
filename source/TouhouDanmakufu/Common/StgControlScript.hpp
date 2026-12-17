@@ -8,9 +8,6 @@ class StgControlScript;
 //StgControlScriptManager
 **********************************************************/
 class StgControlScriptManager : public ScriptManager {
-public:
-	StgControlScriptManager();
-	virtual ~StgControlScriptManager();
 };
 
 /**********************************************************
@@ -34,7 +31,7 @@ private:
 /**********************************************************
 //StgControlScript
 **********************************************************/
-class StgControlScript : public DnhScript {
+class StgControlScript : public ManagedScript {
 	friend StgControlScriptManager;
 
 public:

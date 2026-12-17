@@ -60,7 +60,7 @@ ref_count_ptr<StgEnemyBossSceneObject>::unsync StgEnemyManager::GetBossSceneObje
 //StgEnemyObject
 **********************************************************/
 StgEnemyObject::StgEnemyObject(StgStageController* stageController)
-	: StgMoveObject(stageController)
+	: DxScriptPrimitiveObject2D(Shape::sprite), StgMoveObject(stageController)
 {
 	move_part_=this;
 	stageController_ = stageController;

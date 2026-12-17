@@ -4,9 +4,11 @@ import dnh.engine.unicode;
 
 namespace engine::script {
 struct ArrayStorage {
-  void*       descriptor{};
-  std::size_t references{1};
-  Kind        mode{Kind::empty};
+  void*                      descriptor{};
+  std::size_t                references{1};
+  Kind                       mode{Kind::empty};
+  // Advisory only. A value may be shared by multiple script worlds.
+  std::atomic<std::uint32_t> hint{std::numeric_limits<std::uint32_t>::max()};
 
   union {
     std::vector<double> numbers;
@@ -99,6 +101,27 @@ auto Value::numbers(void* descriptor, std::span<double const> data) -> Value {
   return result;
 }
 
+// Each machine retains its last coordinate packet. A nested or escaped
+// argument keeps the old allocation alive and forces a fresh packet.
+auto Value::pair(void* type, double x, double y) -> Value {
+  if (
+    !is_array()
+    || inline_empty()
+    || storage()->references != 1
+    || descriptor() != type
+    || element_kind() != Kind::real
+    || size() != 2
+  ) {
+    std::array data{x, y};
+    *this = numbers(type, data);
+  } else {
+    auto& v = storage()->numbers;
+    v[0]    = x;
+    v[1]    = y;
+  }
+  return *this;
+}
+
 auto Value::string(void* descriptor, std::wstring_view text) -> Value {
   auto result = sequence(descriptor);
   if (text.empty()) return result;
@@ -132,6 +155,15 @@ auto Value::points() const noexcept -> std::u32string_view {
   if (!is_array() || inline_empty() || storage()->mode != Kind::character) return {};
   auto const& v = storage()->points;
   return {v.data(), v.size()};
+}
+
+auto Value::name_hint() const noexcept -> std::uint32_t {
+  return is_array() && !inline_empty() ? storage()->hint.load(std::memory_order_relaxed)
+                                       : std::numeric_limits<std::uint32_t>::max();
+}
+
+void Value::remember_name(std::uint32_t id) const noexcept {
+  if (is_array() && !inline_empty()) storage()->hint.store(id, std::memory_order_relaxed);
 }
 
 void Value::detach() {

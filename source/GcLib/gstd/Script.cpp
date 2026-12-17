@@ -2735,6 +2735,7 @@ script_machine::script_machine(script_engine* the_engine)
 {
 	assert(!the_engine->get_error());
 	engine = the_engine;
+    if(auto it=engine->events.find("Event");it!=engine->events.end())listener_=it->second;
 
 	error = false;
 	bTerminate = false;
@@ -2747,15 +2748,7 @@ script_machine::~script_machine() {
 script_machine::environment* script_machine::new_environment(environment* parent, script_engine::block* b) {
   auto* result = arena.acquire();
   if (!parent) first_using_environment = result;
-  result->parent = parent;
-  // Copy the nearest activation of each lexical level. Calls may recurse
-  // or jump out to a sibling, so the dynamic chain need not be monotone.
-  if (parent) {
-    result->display = parent->display;
-    auto const level = parent->sub->level;
-    if (result->display.size()<=level) result->display.resize(level+1);
-    result->display[level]=parent;
-  } else result->display.clear();
+  result->inherit(parent);
   result->ref_count  = 1;
   result->sub        = b;
   result->ip         = 0;
@@ -2778,7 +2771,7 @@ void script_machine::run() {
     woo::StartupScope startup;
     error_line = -1;
     threads.clear();
-    threads.push_back(new_environment(NULL, engine->main_block));
+    threads.insert(0,new_environment(NULL, engine->main_block));
     current_thread_index = 0;
     finished             = false;
     stopped              = false;
@@ -2800,20 +2793,21 @@ void script_machine::resume() {
   while (!finished && !bTerminate) { advance(timer.p != nullptr); }
 }
 
-void script_machine::call(std::string event_name) {
+void script_machine::call(std::string event_name, script_engine::block* event) {
   woo::StartupScope startup(woo::Profile::current && (event_name == "Initialize" || event_name == "Loading"));
-  woo::Measure      timer(woo::Profile::vm_bytecode);
-  if (bTerminate) return;
-
-  assert(!error);
-  assert(!stopped);
-  if (auto event_it = engine->events.find(event_name); event_it != engine->events.end()) {
-    run();  // 念のため
-
+  if (!event) {
+    auto it = engine->events.find(event_name);
+    if (it == engine->events.end()) return;
+    event = it->second;
+  }
+  woo::Measure timer(woo::Profile::vm_bytecode);
+  if (bTerminate || !event) return;
+  assert(!error && !stopped);
+  if (!first_using_environment) run();
+  {
     int threadIndex      = current_thread_index;
     current_thread_index = 0;
 
-    script_engine::block* event = event_it->second;
     if (!event->fast) ++threads[0]->ref_count;
     threads[0] = new_environment(threads[0], event);
 
@@ -2829,24 +2823,25 @@ void script_machine::call(std::string event_name) {
 
 bool script_machine::has_event(std::string event_name) {
   assert(!error);
-  return engine->events.find(event_name) != engine->events.end();
+  return event_name=="Event" ? listener_!=nullptr : engine->events.contains(event_name);
 }
 
 int script_machine::get_current_line() {
-  environment* current = threads.at[current_thread_index];
+  environment* current = threads[current_thread_index];
   if (current->ip >= current->sub->body.size()) return error_line;
   auto const* c = &current->sub->body[current->ip];
   return c->line;
 }
 
 void script_machine::advance(bool profiling) {
+  auto step = [&]<bool observe>() {
   using enum ::engine::script::Op;
   auto* profile = profiling ? woo::Profile::current : nullptr;
   do {
-    assert(current_thread_index < threads.length);
-    environment* current = threads.at[current_thread_index];
+    assert(current_thread_index < threads.size());
+    environment* current = threads[current_thread_index];
 
-    woo::Order::mark(woo::Order::task,current_thread_index,current->ip);
+    if constexpr(observe)woo::Order::mark(woo::Order::task,current_thread_index,current->ip);
     auto const body = current->sub->body;
     if (current->ip >= body.size()) {
       environment* removing = current;
@@ -2870,7 +2865,7 @@ void script_machine::advance(bool profiling) {
           assert(current != NULL && removing->variables.length > 0);
           current->stack.push_back(removing->variables.at[0]);
         } else if (removing->sub->kind == script_engine::bk_microthread) {
-          threads.erase(threads.begin() + current_thread_index);
+          threads.erase(current_thread_index);
           yield();
         }
 
@@ -2895,7 +2890,7 @@ void script_machine::advance(bool profiling) {
         // order. Stop at the main event, a different PC, an exhausted
         // counter or a type change. Never scan beyond a runnable task.
         while (current_thread_index > 1) {
-          auto* next = threads.at[current_thread_index-1];
+          auto* next = threads[current_thread_index-1];
           if (next->sub != current->sub || next->ip != index || !next->stack.length) break;
           auto& n = next->stack.back();
           if (!n.numeric() || !(n.number()>0.)) break;
@@ -3362,14 +3357,14 @@ slow:
             }
             // A callback can replace threads[0] without setting stopped/finished.
             if (target->externalBinding && !direct &&
-                (stopped || bTerminate || current_thread_index >= threads.length ||
-                 threads.at[current_thread_index] != current || current->ip != ip)) goto switch_frame;
+                (stopped || bTerminate || current_thread_index >= threads.size() ||
+                 threads[current_thread_index] != current || current->ip != ip)) goto switch_frame;
           } else if (target->kind == script_engine::bk_microthread) {
             // マイクロスレッド起動
             if (!target->fast) ++current->ref_count;
             environment* e = new_environment(current, target);
             ++current_thread_index;
-            threads.insert(threads.begin() + current_thread_index, e);
+            threads.insert(current_thread_index, e);
             transfer(e, current_stack, c->arg);
             goto switch_frame;
           } else {
@@ -3522,7 +3517,7 @@ slow:
                   run=1;
                   if(trace->shared){
                     while(run<current_thread_index){
-                      auto* next=threads.at[current_thread_index-run];
+                      auto* next=threads[current_thread_index-run];
                       if(next->sub!=current->sub||next->ip!=index||!next->stack.length)break;
                       auto& count=next->stack.back();
                       if(!count.numeric()||!(count.number()>0.))break;
@@ -3677,4 +3672,7 @@ next_instruction:;
     }
 switch_frame:;
   } while (!finished && !bTerminate);
+  };
+  if (woo::Order::active()) [[unlikely]] step.template operator()<true>();
+  else step.template operator()<false>();
 }

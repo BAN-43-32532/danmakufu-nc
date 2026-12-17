@@ -41,6 +41,13 @@ struct GraphicsSession {
   engine::presentation::Output local_;
   engine::presentation::Output* device_owner_ = &local_;
   std::vector<gfx::RenderFrame>                     batches_;
+  std::vector<std::vector<gfx::Draw2d>> spare_, returned_;
+  void recycle(gfx::RenderFrame& batch) {
+    for(auto& pass:batch.passes) if(pass.draws.capacity()){
+      pass.draws.clear();
+      returned_.push_back(std::move(pass.draws));
+    }
+  }
   std::vector<gfx::RenderPass>                      initial_clears_;
 
   struct PendingImage {
@@ -97,6 +104,8 @@ struct GraphicsSession {
     return maintain();
   }
 
+  gfx::SubmissionTimes times{};
+  bool drill=std::getenv("DNH_RENDER_DRILL")!=nullptr;
   long long present_ns{};
   woo::PresentSlot slot;
   auto wait_for_slot() -> void {
@@ -146,7 +155,9 @@ struct GraphicsSession {
   auto area(RECT rect) const -> gfx::Region;
   auto flush() -> void;
   auto collect() -> void;
-  auto draw(int type, int count, void const* vertices, std::span<short const> indices, Texture* texture, int format)
+  bool adjacent_sprite{};
+  void break_sprites(){adjacent_sprite=false;}
+  auto draw(int type, int count, void const* vertices, std::span<short const> indices, Texture* texture, int format,bool sprite=false)
     -> void;
   auto capture(gfx::RenderTargetHandle target, std::wstring const& path, RECT const* rect, bool report = false) -> bool;
 };

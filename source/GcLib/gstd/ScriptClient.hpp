@@ -8,6 +8,7 @@
 #include "MersenneTwister.hpp"
 #include "Script.hpp"
 #include "Thread.hpp"
+import dnh.engine.world;
 
 namespace gstd {
 
@@ -111,7 +112,7 @@ public:
 	value CreateBooleanValue(bool b);
 	value CreateStringValue(std::string s);
 	value CreateStringValue(std::wstring s);
-	value CreateRealArrayValue(const std::vector<double>& list);
+	value CreateRealArrayValue(std::span<double const> list);
 	value CreateStringArrayValue(std::vector<std::string>& list);
 	value CreateStringArrayValue(std::vector<std::wstring>& list);
 	value CreateValueArrayValue(std::vector<value>& list);
@@ -244,11 +245,7 @@ protected:
 //ScriptCommonDataManager
 **********************************************************/
 class ScriptCommonData;
-struct InternedKey {
-  std::string name;
-  std::size_t slot;
-};
-
+using InternedKey = engine::world::Key;
 class ScriptCommonDataManager {
 public:
 	ScriptCommonDataManager();
@@ -256,10 +253,20 @@ public:
 	void Clear();
 
 	InternedKey const& Key(value const& key);
+    auto& Cached(engine::world::Site<value>& site, value const& key){
+        return site.resolve(key,names_.identity(),[&]() -> auto& {return Key(key);});
+    }
     std::string const& Intern(value const& key) {return Key(key).name;}
-    ScriptCommonData* Borrow(std::string const& area);
+    ScriptCommonData* Borrow(InternedKey const& area) {
+        auto* ref=areas_.locate(area,false);
+        return ref?ref->GetPointer():nullptr;
+    }
+    ScriptCommonData* Default(){
+        if(!default_)default_=areas_.find(nameAreaDefailt_);
+        return default_?default_->GetPointer():nullptr;
+    }
  std::string const& GetDefaultAreaName() { return nameAreaDefailt_; }
-	void SetDefaultAreaName(std::string name) { nameAreaDefailt_ = name; }
+	void SetDefaultAreaName(std::string name) { default_=nullptr; nameAreaDefailt_ = name; }
 	bool IsExists(std::string name);
 	void CreateArea(std::string name);
 	void CopyArea(std::string nameDest, std::string nameSrc);
@@ -271,9 +278,10 @@ public:
 
 protected:
 	gstd::CriticalSection lock_;
-	std::map<std::u32string,InternedKey,std::less<>> names_;
+	engine::world::Names names_;
+    gstd::ref_count_ptr<ScriptCommonData>* default_{};
  std::string nameAreaDefailt_;
-	std::map<std::string, gstd::ref_count_ptr<ScriptCommonData>> mapData_;
+	engine::world::Slots<gstd::ref_count_ptr<ScriptCommonData>> areas_;
 };
 
 /**********************************************************
@@ -281,13 +289,13 @@ protected:
 **********************************************************/
 class ScriptCommonData {
 public:
-	ScriptCommonData();
+	ScriptCommonData()=default;
     ScriptCommonData(ScriptCommonData const&)=delete;
     ScriptCommonData& operator=(ScriptCommonData const&)=delete;
-    value* Locate(InternedKey const& key, bool create);
-    virtual ~ScriptCommonData();
-	void Clear();
-	bool IsExists(std::string name);
+    value* Locate(InternedKey const& key,bool create){return fields_.locate(key,create);}
+    virtual ~ScriptCommonData()=default;
+	void Clear(){fields_.clear();}
+	bool IsExists(std::string name){return fields_.find(name)!=nullptr;}
 	gstd::value GetValue(std::string const& name, gstd::value const& fallback = {});
 	void SetValue(std::string name, gstd::value v);
 	void DeleteValue(std::string name);
@@ -298,10 +306,7 @@ public:
 	void WriteRecord(gstd::RecordBuffer& record);
 
 protected:
-	std::map<std::string, gstd::value> mapValue_;
-    // Stable std::map nodes keep the original enumeration/save order.
-    std::vector<decltype(mapValue_)::value_type*> slots_;
-
+    engine::world::Slots<value> fields_;
 	gstd::value _ReadRecord(gstd::ByteBuffer& buffer, int depth);
 	void _WriteRecord(gstd::ByteBuffer& buffer, gstd::value& comValue);
 };

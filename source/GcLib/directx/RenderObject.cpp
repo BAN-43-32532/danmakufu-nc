@@ -375,7 +375,8 @@ void RenderObject::EndShader()
 **********************************************************/
 RenderObjectTLX::RenderObjectTLX()
 {
-	_SetTextureStageCount(1);
+    vertex_.Attach(reinterpret_cast<char*>(quad_),sizeof quad_);
+    vertCopy_.Attach(reinterpret_cast<char*>(transformed_),sizeof transformed_);
 	strideVertexStreamZero_ = sizeof(VERTEX_TLX);
 	bPermitCamera_ = true;
 }
@@ -393,37 +394,10 @@ void RenderObjectTLX::Render()
 
 
 	//座標変換
-	bool bPos = position_.x != 0.0f || position_.y != 0.0f || position_.z != 0.0f;
-	bool bAngle = angle_.x != 0.0f || angle_.y != 0.0f || angle_.z != 0.0f;
-	bool bScale = scale_.x != 1.0f || scale_.y != 1.0f || scale_.z != 1.0f;
-	bool bCamera = camera->IsEnable() && bPermitCamera_;
-	if (bPos || bAngle || bScale || bCamera) {
-		//座標変換有りなら、座標3D変換済みなため自前で変換をかける
-		woo::Mat4 mat;
-		woo::identity(&mat);
-		if (bScale) {
-			woo::Mat4 matScale;
-			woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
-			mat = mat * matScale;
-		}
-		if (bAngle) {
-      woo::Mat4 matRot;
-      woo::rotate(
-        &matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z)
-      );
-      mat = mat * matRot;
-		}
-		if (bPos) {
-			woo::Mat4 matTrans;
-			woo::translation(&matTrans, position_.x, position_.y, position_.z);
-			mat = mat * matTrans;
-		}
-
-		if (bCamera) {
-			woo::Mat4 matCamera = camera->GetMatrix();
-			mat = mat * matCamera;
-		}
-
+    woo::Mat4 mat,view;
+    auto permit=camera->IsEnable()&&bPermitCamera_;
+    if(permit)view=camera->GetMatrix();
+    if(tlx_matrix(mat,position_,angle_,scale_,permit?&view:nullptr)){
 		//頂点情報のコピーをとる
 		vertCopy_.Copy(vertex_);
 
@@ -532,7 +506,6 @@ void RenderObjectTLX::SetAlpha(int alpha)
 **********************************************************/
 RenderObjectLX::RenderObjectLX()
 {
-	_SetTextureStageCount(1);
 	strideVertexStreamZero_ = sizeof(VERTEX_LX);
 }
 RenderObjectLX::~RenderObjectLX()
@@ -639,7 +612,6 @@ void RenderObjectLX::SetAlpha(int alpha)
 **********************************************************/
 RenderObjectNX::RenderObjectNX()
 {
-	_SetTextureStageCount(1);
 	strideVertexStreamZero_ = sizeof(VERTEX_NX);
 }
 RenderObjectNX::~RenderObjectNX()
@@ -719,7 +691,6 @@ void RenderObjectNX::SetVertexNormal(int index, float x, float y, float z)
 **********************************************************/
 RenderObjectBNX::RenderObjectBNX()
 {
-	_SetTextureStageCount(1);
 	color_ = D3DCOLOR_ARGB(255, 255, 255, 255);
 
 

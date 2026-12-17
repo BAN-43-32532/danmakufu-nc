@@ -43,6 +43,7 @@
 //#define __SCRIPT_H__NO_CHECK_DUPLICATED
 
 //-------- 汎用
+import dnh.engine.world;
 import dnh.engine.script;
 import dnh.engine.native;
 namespace gstd {
@@ -266,7 +267,8 @@ class value {
 
  public:
   value() = default;
-  static value numbers(type_data* type, std::vector<double> const& data) {
+  value pair(type_data* type,double x,double y){return value(cell_.pair(type,x,y));}
+  static value numbers(type_data* type, std::span<double const> data) {
     return value(Cell::numbers(type,data));
   }
 
@@ -328,6 +330,8 @@ class value {
   }
 
   auto points() const { return cell_.points(); }
+  auto hint() const { return cell_.name_hint(); }
+  void remember(std::uint32_t slot) const {cell_.remember_name(slot);}
 
   bool numbers() const { return cell_.is_array() && cell_.element_kind() == Kind::real; }
 
@@ -597,6 +601,9 @@ public:
    Installation(Installation const&)=delete;
    ~Installation(){ active=previous; }
  };
+ static auto* script_sequence() noexcept {
+   return Installation::active ? &Installation::active->script_id : nullptr;
+ }
  static std::wstring_view directory(){
    return Installation::active ? std::wstring_view(Installation::active->directory) : std::wstring_view{};
  }
@@ -632,7 +639,15 @@ public:
 	void* data; //クライアント用空間
 
 	void run();
-	void call(std::string event_name);
+	void call(std::string event_name, script_engine::block* event = nullptr);
+    bool listens() const noexcept {return listener_!=nullptr;}
+    void notify(){if(listener_)call({},listener_);}
+    value coordinates_;
+    auto& data_sites(){
+        auto* frame=threads[current_thread_index];
+        auto pc=frame->sub->body.data()+frame->ip-engine->program.code.data();
+        return sites_.at(pc);
+    }
 	void resume();
 
 	void stop()
@@ -697,6 +712,8 @@ private:
 	script_machine& operator=(script_machine const& source);
 
 	script_engine* engine;
+    script_engine::block* listener_{};
+    ::engine::world::CallSites<value> sites_;
 
 	bool error;
 	std::wstring error_message;
@@ -719,7 +736,7 @@ private:
 	environment* new_environment(environment* parent, script_engine::block* b);
 	void dispose_environment(environment* object);
 
-	typedef lightweight_vector<environment*> threads_t;
+	using threads_t = ::engine::script::TaskQueue<environment>;
 
 	threads_t threads;
 	unsigned current_thread_index;
@@ -735,7 +752,7 @@ private:
 			current_thread_index = threads.size() - 1;
 	}
 
-	void advance(bool profiling);
+    void advance(bool profiling);
 };
 
 template <int num>

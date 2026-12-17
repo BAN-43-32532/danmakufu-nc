@@ -128,7 +128,7 @@ consteval auto valid_blends() -> bool {
 static_assert(blend_count == 18 && valid_blends());
 enum class alpha_scope : std::uint8_t { straight, premultiplied };
 enum class sampler_mode : std::uint8_t { point_clamp, linear_clamp, anisotropic_wrap, point_wrap, linear_wrap };
-enum class sprite_mode : std::uint8_t { solid, texture, glyph, gradient_glyph };
+enum class sprite_mode : std::uint8_t { solid, texture, glyph, gradient_glyph, transformed_quad };
 enum class cull_mode : std::uint8_t { none, front, back };
 
 struct ShaderHandle {
@@ -185,6 +185,17 @@ static_assert(
   && offsetof(SpriteInstance, bottom_color) == 56
 );
 
+enum class alpha_compare : std::uint8_t {
+  never = 1,
+  less,
+  equal,
+  less_equal,
+  greater,
+  not_equal,
+  greater_equal,
+  always
+};
+
 struct DrawSprites2d {
   std::vector<SpriteInstance> instances;
   TextureHandle               texture{};
@@ -193,6 +204,9 @@ struct DrawSprites2d {
   // Describes the texture data. Vertex tint is always straight.
   alpha_scope                 scope{};
   ShaderBinding               shader{};
+  bool                        legacy_blend{};
+  float                       alpha_threshold{-1};
+  alpha_compare               comparison{alpha_compare::greater};
 };
 
 struct TextureDesc {
@@ -288,16 +302,6 @@ constexpr auto target_extent(unsigned logical) -> unsigned {
 constexpr auto pixel_edge(float stored, int origin = 0) -> float { return stored + 0.5F - static_cast<float>(origin); }
 
 inline constexpr unsigned submission_capacity = 4096;
-enum class alpha_compare : std::uint8_t {
-  never = 1,
-  less,
-  equal,
-  less_equal,
-  greater,
-  not_equal,
-  greater_equal,
-  always
-};
 
 // Pages never move while a recorded batch borrows its vertex ranges.
 class ScratchArena {
@@ -339,21 +343,23 @@ class ScratchArena {
 };
 
 struct Draw2d {
-  std::vector<Vertex2d>     vertices;
-  TextureHandle             texture{};
-  blend_mode                blend{};
-  ShaderBinding             shader{};
-  sampler_mode              sampler{};
-  topology                  primitive{};
-  cull_mode                 cull{};
-  bool                      depth_test{}, depth_write{}, projected{}, glyph{}, legacy_blend{}, wireframe{};
-  float                     alpha_threshold{-1};
-  std::vector<SkinVertex>   skin{};
-  Camera3d                  camera{};
-  FogParams                 fog{};
-  alpha_compare             comparison{alpha_compare::greater};
+  std::vector<Vertex2d>       vertices;
+  TextureHandle               texture{};
+  blend_mode                  blend{};
+  ShaderBinding               shader{};
+  sampler_mode                sampler{};
+  topology                    primitive{};
+  cull_mode                   cull{};
+  bool                        depth_test{}, depth_write{}, projected{}, glyph{}, legacy_blend{}, wireframe{};
+  float                       alpha_threshold{-1};
+  std::vector<SkinVertex>     skin{};
+  Camera3d                    camera{};
+  FogParams                   fog{};
+  alpha_compare               comparison{alpha_compare::greater};
   // Optional frame-local alternative to owned vertices, valid through submit.
-  std::span<Vertex2d const> scratch{};
+  std::span<Vertex2d const>   scratch{};
+  // In-order runs (interleaved with arbitrary triangles). Empty for ordinary draws.
+  std::vector<SpriteInstance> instances{};
 
   auto stream() const noexcept -> std::span<Vertex2d const> {
     return scratch.empty() ? std::span<Vertex2d const>{vertices} : scratch;
@@ -376,9 +382,15 @@ struct RenderPass {
   RenderTargetHandle         copy_source{};
 };
 
+struct SubmissionTimes {
+  double        validate{}, fence{}, prepare{}, record{}, execute{}, resolve{}, build{}, slot{}, present{}, cleanup{};
+  std::uint64_t bytes{}, growth{}, draws{}, submits{};
+};
+
 struct RenderFrame {
   std::vector<RenderPass>  passes{};
   std::vector<PresentPass> presents{};
+  SubmissionTimes*         timings{};
 };
 
 // Run after resolving texture handles. A draw reads the color produced by all preceding draws,
@@ -800,13 +812,28 @@ struct PipelineKey {
   auto operator<=>(PipelineKey const&) const = default;
 };
 
+inline auto sprite_key(DrawSprites2d const& draw, unsigned samples) -> PipelineKey {
+  PipelineKey key{stream_kind::sprites, draw.blend, samples};
+  key.legacy = draw.legacy_blend;
+  return key;
+}
+
+inline auto sprite_alpha(DrawSprites2d const& draw) -> unsigned {
+  if (
+    draw.legacy_blend
+    && (draw.blend == blend_mode::opaque || draw.blend == blend_mode::add_rgb || draw.blend == blend_mode::multiply || draw.blend == blend_mode::shadow)
+  )
+    return 2;
+  return draw.scope == alpha_scope::premultiplied;
+}
+
 inline auto mesh_key(DrawMesh3d const& draw, unsigned samples) -> PipelineKey {
   return {stream_kind::mesh, draw.blend, samples, draw.depth_test, draw.depth_write, draw.cull};
 }
 
 inline auto draw_key(Draw2d const& draw, unsigned samples) -> PipelineKey {
   return {
-    stream_kind::triangles,
+    draw.instances.empty() ? stream_kind::triangles : stream_kind::sprites,
     draw.blend,
     samples,
     draw.depth_test,
@@ -913,7 +940,19 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
       )
         return std::unexpected(error::invalid_argument);
       auto const group = draw.primitive == topology::triangles ? 3u : draw.primitive == topology::lines ? 2u : 1u;
-      if (draw.skin.empty()) {
+      if (!draw.instances.empty()) {
+        if (
+          !draw.stream().empty()
+          || !draw.skin.empty()
+          || draw.projected
+          || draw.depth_test
+          || draw.depth_write
+          || draw.shader.shader.generation
+          || draw.primitive != topology::triangles
+          || !append(draw.instances)
+        )
+          return std::unexpected(error::invalid_argument);
+      } else if (draw.skin.empty()) {
         if (draw.stream().size() % group || !append(draw.stream())) return std::unexpected(error::invalid_argument);
       } else if (draw.skin.size() % group || !draw.shader.shader.generation || !append(draw.skin))
         return std::unexpected(error::invalid_argument);
@@ -923,7 +962,12 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
     for (auto const& draw: pass.sprites) {
       if (!valid_texture(draw.texture)) return std::unexpected(error::invalid_handle);
       if (
-        !append(draw.instances) || draw.sampler > sampler_mode::linear_wrap || draw.scope > alpha_scope::premultiplied
+        draw.comparison < alpha_compare::never
+        || draw.comparison > alpha_compare::always
+        || !std::isfinite(draw.alpha_threshold)
+        || !append(draw.instances)
+        || draw.sampler > sampler_mode::linear_wrap
+        || draw.scope > alpha_scope::premultiplied
       )
         return std::unexpected(error::invalid_argument);
       for (auto const& item: draw.instances)
@@ -933,8 +977,7 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
         )
           return std::unexpected(error::invalid_argument);
       if (auto ok = validate_binding(draw.shader, draw.texture); !ok) return std::unexpected(ok.error());
-      if (!backend.prepare({stream_kind::sprites, draw.blend, samples}, draw.shader))
-        return std::unexpected(error::platform_unavailable);
+      if (!backend.prepare(sprite_key(draw, samples), draw.shader)) return std::unexpected(error::platform_unavailable);
     }
   }
   for (auto const& pass: frame.presents) {

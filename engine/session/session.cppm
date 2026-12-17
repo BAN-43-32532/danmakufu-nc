@@ -4,6 +4,7 @@ export import dnh.engine.core;
 export import dnh.engine.content;
 export import dnh.engine.platform;
 export import dnh.engine.presentation;
+export import dnh.engine.world;
 
 export namespace engine::session {
 static_assert(
@@ -24,7 +25,6 @@ enum class Step : std::uint8_t {
   empty,
   window,
   logger,
-  paths,
   application,
   files,
   timing,

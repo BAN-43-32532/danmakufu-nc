@@ -33,8 +33,7 @@ public:
 	{
 		{
 			gstd::Lock lock(lock_);
-			idScript_++;
-			return idScript_;
+			return sequence_?++*sequence_:++localId_;
 		}
 	}
 
@@ -54,14 +53,15 @@ public:
 	virtual void CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::LoadThreadEvent> event);
 
 	virtual gstd::ref_count_ptr<ManagedScript> Create(int type) = 0;
-	virtual void RequestEventAll(int type, const std::vector<gstd::value>& listValue = std::vector<gstd::value>());
+	virtual void RequestEventAll(int type, std::span<gstd::value const> listValue = {});
 	gstd::value GetScriptResult(_int64 idScript);
 	void AddRelativeScriptManager(gstd::ref_count_weak_ptr<ScriptManager> manager) { listRelativeManager_.push_back(manager); }
 	static void AddRelativeScriptManagerMutual(gstd::ref_count_weak_ptr<ScriptManager> manager1, gstd::ref_count_weak_ptr<ScriptManager> manager2);
 
 protected:
 	gstd::CriticalSection lock_;
-	static _int64 idScript_;
+	std::atomic<std::int64_t>* sequence_ = gstd::script_engine::script_sequence();
+    _int64 localId_{};
 	bool bHasCloseScriptWork_;
 
 	std::wstring error_;
@@ -104,7 +104,7 @@ public:
 	bool IsAutoDeleteObject() { return bAutoDeleteObject_; }
 	void SetAutoDeleteObject(bool bEneble) { bAutoDeleteObject_ = bEneble; }
 
-	gstd::value RequestEvent(int type, const std::vector<gstd::value>& listValue = std::vector<gstd::value>());
+	gstd::value RequestEvent(int type, std::span<gstd::value const> listValue = {});
 
 	//制御共通関数：共通データ
 	static gstd::value Func_SaveCommonDataAreaA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
@@ -134,8 +134,7 @@ protected:
 	bool bEndScript_;
 	bool bAutoDeleteObject_;
 
-	int typeEvent_;
-	std::vector<gstd::value> listValueEvent_;
+	engine::world::Events<gstd::value> event_;
 };
 
 } // namespace directx

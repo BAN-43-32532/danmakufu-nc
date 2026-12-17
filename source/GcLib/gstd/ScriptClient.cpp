@@ -645,9 +645,7 @@ void ScriptClientBase::SetArgumentValue(value v, int index)
 }
 value ScriptClientBase::CreateRealValue(double r)
 {
-	script_type_manager* typeManager = GetEngine()->GetEngine().GetPointer()->get_type_manager();
-	value res(typeManager->get_real_type(), (double)r);
-	return res;
+    return value(&gstd::real_descriptor,r);
 }
 value ScriptClientBase::CreateBooleanValue(bool b)
 {
@@ -668,11 +666,12 @@ value ScriptClientBase::CreateStringValue(std::wstring s)
 	value res(typeManager->get_string_type(), s);
 	return res;
 }
-value ScriptClientBase::CreateRealArrayValue(const std::vector<double>& list)
+value ScriptClientBase::CreateRealArrayValue(std::span<double const> list)
 {
-	script_type_manager* typeManager = GetEngine()->GetEngine().GetPointer()->get_type_manager();
+	script_type_manager* typeManager = machine_->get_engine()->get_type_manager();
     // The historical empty result carries the empty-string descriptor.
     auto* type=list.empty()?typeManager->get_string_type():typeManager->get_array_type(typeManager->get_real_type());
+    if(list.size()==2)return machine_->coordinates_.pair(type,list[0],list[1]);
     return value::numbers(type,list);
 }
 value ScriptClientBase::CreateStringArrayValue(std::vector<std::string>& list)
@@ -1113,10 +1112,8 @@ value ScriptClientBase::Func_SetCommonData(script_machine* machine, int argc, va
 {
 	ScriptClientBase* script = (ScriptClientBase*)machine->data;
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
-	auto const& area = commonDataManager->GetDefaultAreaName();
-
-	auto const& key=commonDataManager->Key(argv[0]);
-    auto* data=commonDataManager->Borrow(area);
+	auto const& key=commonDataManager->Cached(machine->data_sites()[0],argv[0]);
+    auto* data=commonDataManager->Default();
     auto* slot=data ? data->Locate(key,true) : nullptr;
     if(slot)*slot=argv[1];
     return value();
@@ -1125,10 +1122,8 @@ value ScriptClientBase::Func_GetCommonData(script_machine* machine, int argc, va
 {
 	ScriptClientBase* script = (ScriptClientBase*)machine->data;
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
-	auto const& area = commonDataManager->GetDefaultAreaName();
-
-	auto const& key=commonDataManager->Key(argv[0]);
-    auto* data=commonDataManager->Borrow(area);
+	auto const& key=commonDataManager->Cached(machine->data_sites()[0],argv[0]);
+    auto* data=commonDataManager->Default();
     auto* slot=data ? data->Locate(key,false) : nullptr;
     return slot ? *slot : argv[1];
 }
@@ -1162,8 +1157,9 @@ value ScriptClientBase::Func_SetAreaCommonData(script_machine* machine, int argc
 	ScriptClientBase* script = (ScriptClientBase*)machine->data;
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
 
-	auto const& area = commonDataManager->Intern(argv[0]);
-	auto const& key=commonDataManager->Key(argv[1]);
+	auto& sites=machine->data_sites();
+    auto const& area=commonDataManager->Cached(sites[0],argv[0]);
+    auto const& key=commonDataManager->Cached(sites[1],argv[1]);
     auto* data=commonDataManager->Borrow(area);
     auto* slot=data ? data->Locate(key,true) : nullptr;
     if(slot)*slot=argv[2];
@@ -1174,8 +1170,9 @@ value ScriptClientBase::Func_GetAreaCommonData(script_machine* machine, int argc
 	ScriptClientBase* script = (ScriptClientBase*)machine->data;
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
 
-	auto const& area = commonDataManager->Intern(argv[0]);
-	auto const& key=commonDataManager->Key(argv[1]);
+	auto& sites=machine->data_sites();
+    auto const& area=commonDataManager->Cached(sites[0],argv[0]);
+    auto const& key=commonDataManager->Cached(sites[1],argv[1]);
     auto* data=commonDataManager->Borrow(area);
     auto* slot=data ? data->Locate(key,false) : nullptr;
     return slot ? *slot : argv[2];
@@ -1336,25 +1333,26 @@ ScriptCommonDataManager::~ScriptCommonDataManager()
 }
 void ScriptCommonDataManager::Clear()
 {
-	mapData_.clear();
+	default_=nullptr;
+    areas_.clear();
  names_.clear();
 }
 bool ScriptCommonDataManager::IsExists(std::string name)
 {
-	return mapData_.find(name) != mapData_.end();
+	return areas_.find(name)!=nullptr;
 }
 void ScriptCommonDataManager::CreateArea(std::string name)
 {
 	if (IsExists(name))
 		return;
-	mapData_[name] = new ScriptCommonData();
+	areas_[name] = new ScriptCommonData();
 }
 void ScriptCommonDataManager::CopyArea(std::string nameDest, std::string nameSrc)
 {
-	gstd::ref_count_ptr<ScriptCommonData> dataSrc = mapData_[nameSrc];
+	gstd::ref_count_ptr<ScriptCommonData> dataSrc = areas_[nameSrc];
 	gstd::ref_count_ptr<ScriptCommonData> dataDest = new ScriptCommonData();
 	dataDest->Copy(dataSrc);
-	mapData_[nameDest] = dataDest;
+	areas_[nameDest] = dataDest;
 }
 InternedKey const& ScriptCommonDataManager::Key(value const& key) {
   auto text=key.points();
@@ -1365,105 +1363,37 @@ InternedKey const& ScriptCommonDataManager::Key(value const& key) {
     while(!rest.empty())converted.push_back(engine::text::take_point(rest));
     text=converted;
   }
-  if(auto found=names_.find(text);found!=names_.end())return found->second;
-  return names_.emplace(std::u32string(text),InternedKey{to_mbcs(key.as_string()),names_.size()}).first->second;
-}
-ScriptCommonData* ScriptCommonDataManager::Borrow(std::string const& area) {
-  auto it=mapData_.find(area);
-  return it==mapData_.end()?nullptr:it->second.GetPointer();
-}
-value* ScriptCommonData::Locate(InternedKey const& key,bool create) {
-  if(key.slot<slots_.size()){
-    auto* node=slots_[key.slot];
-    if(node && node->first==key.name)return &node->second;
-  }
-  auto it=mapValue_.find(key.name);
-  if(it==mapValue_.end()){
-    if(!create)return nullptr;
-    it=mapValue_.try_emplace(key.name).first;
-  }
-  if(slots_.size()<=key.slot)slots_.resize(key.slot+1);
-  slots_[key.slot]=&*it;
-  return &it->second;
+  auto hint=key.hint();
+  auto const& cached=names_.intern(text,hint,[&]{return to_mbcs(key.as_string());});
+  if(hint!=cached.slot)key.remember(static_cast<std::uint32_t>(cached.slot));
+  return cached;
 }
 gstd::ref_count_ptr<ScriptCommonData> ScriptCommonDataManager::GetData(std::string const& name)
 {
- auto it=mapData_.find(name);
- if(it==mapData_.end())return NULL;
- return it->second;
+ auto* ref=areas_.find(name);
+ return ref?*ref:gstd::ref_count_ptr<ScriptCommonData>{};
 }
 void ScriptCommonDataManager::SetData(std::string name, gstd::ref_count_ptr<ScriptCommonData> commonData)
 {
-	mapData_[name] = commonData;
+	areas_[name] = commonData;
 }
-std::vector<std::string> ScriptCommonDataManager::GetKeyList()
-{
-	std::vector<std::string> res;
-	std::map<std::string, gstd::ref_count_ptr<ScriptCommonData>>::iterator itrValue;
-	for (itrValue = mapData_.begin(); itrValue != mapData_.end(); itrValue++) {
-		std::string key = itrValue->first;
-		res.push_back(key);
-	}
-	return res;
+std::vector<std::string> ScriptCommonDataManager::GetKeyList(){return areas_.keys();}
+
+value ScriptCommonData::GetValue(std::string const& name,value const& fallback){
+    auto* item=fields_.find(name);
+    return item?*item:fallback;
 }
-/**********************************************************
-//ScriptCommonData
-**********************************************************/
-ScriptCommonData::ScriptCommonData()
-{
+void ScriptCommonData::SetValue(std::string name,value v){fields_[name]=std::move(v);}
+void ScriptCommonData::DeleteValue(std::string name){fields_.erase(name);}
+void ScriptCommonData::Copy(gstd::ref_count_ptr<ScriptCommonData> src){
+    auto copy=src->fields_.rows();
+    for(auto& pair:copy)pair.second.unique();
+    fields_.replace(std::move(copy));
 }
-ScriptCommonData::~ScriptCommonData()
-{
-}
-void ScriptCommonData::Clear()
-{
-	slots_.clear();
-	mapValue_.clear();
-}
-bool ScriptCommonData::IsExists(std::string name)
-{
-	return mapValue_.find(name) != mapValue_.end();
-}
-gstd::value ScriptCommonData::GetValue(std::string const& name, value const& fallback)
-{
- auto const found=mapValue_.find(name);
- return found==mapValue_.end()?fallback:found->second;
-}
-void ScriptCommonData::SetValue(std::string name, gstd::value v)
-{
-	mapValue_[name] = v;
-}
-void ScriptCommonData::DeleteValue(std::string name)
-{
-	slots_.clear();
-	mapValue_.erase(name);
-}
-void ScriptCommonData::Copy(gstd::ref_count_ptr<ScriptCommonData> dataSrc)
-{
-	slots_.clear();
-	mapValue_.clear();
-	std::vector<std::string> listSrcKey = dataSrc->GetKeyList();
-	for (int iKey = 0; iKey < listSrcKey.size(); iKey++) {
-		std::string key = listSrcKey[iKey];
-		gstd::value vSrc = dataSrc->GetValue(key);
-		gstd::value vDest = vSrc;
-		vDest.unique();
-		mapValue_[key] = vDest;
-	}
-}
-std::vector<std::string> ScriptCommonData::GetKeyList()
-{
-	std::vector<std::string> res;
-	std::map<std::string, gstd::value>::iterator itrValue;
-	for (itrValue = mapValue_.begin(); itrValue != mapValue_.end(); itrValue++) {
-		std::string key = itrValue->first;
-		res.push_back(key);
-	}
-	return res;
-}
+std::vector<std::string> ScriptCommonData::GetKeyList(){return fields_.keys();}
 bool ScriptCommonData::ReadRecord(gstd::RecordBuffer& record, bool replay)
 {
-	decltype(mapValue_) values;
+	engine::world::Slots<value>::Map values;
 	for (auto const& key : record.GetKeyList()) {
 		auto sizeKey = key + "_size";
 		if (!record.IsExists(sizeKey)) {
@@ -1480,8 +1410,7 @@ bool ScriptCommonData::ReadRecord(gstd::RecordBuffer& record, bool replay)
 		if (!item.has_data() || buffer.GetOffset() != size) return false;
 		values[key] = item;
 	}
-	slots_.clear();
-	mapValue_.swap(values);
+	fields_.replace(std::move(values));
 	return true;
 }
 gstd::value ScriptCommonData::_ReadRecord(gstd::ByteBuffer& buffer, int depth)
@@ -1527,11 +1456,8 @@ gstd::value ScriptCommonData::_ReadRecord(gstd::ByteBuffer& buffer, int depth)
 }
 void ScriptCommonData::WriteRecord(gstd::RecordBuffer& record)
 {
-	std::map<std::string, gstd::value>::iterator itrValue;
-	for (itrValue = mapValue_.begin(); itrValue != mapValue_.end(); itrValue++) {
-		std::string key = itrValue->first;
-		gstd::value comVal = itrValue->second;
-
+    for(auto const& [key,item]:fields_.rows()){
+        gstd::value comVal=item;
 		gstd::ByteBuffer buffer;
 		_WriteRecord(buffer, comVal);
 		std::string keyValSize = StringUtility::Format("%s_size", key.c_str());

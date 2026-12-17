@@ -69,8 +69,6 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   if(argc>1 && std::string_view(argv[1])=="--precompile"){
     auto const target=argc==4 ? std::string_view(argv[3]) : std::string_view{};
     if(argc!=3 && !(argc==4 && (target=="--simd=avx2" || target=="--simd=auto")))return SDL_APP_FAILURE;
-    EPathProperty::CreateInstance();
-    struct ReleasePaths { ~ReleasePaths(){ EPathProperty::DeleteInstance(); } } paths;
     auto const ok=precompile(argv[2],target=="--simd=avx2" || (target=="--simd=auto" && engine::simd::capabilities().avx2));
     return ok?SDL_APP_SUCCESS:SDL_APP_FAILURE;
   }
@@ -217,8 +215,6 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   if(!claim(core,Step::logger))return SDL_APP_FAILURE;
   logger->BindLog(session->services);
   logger->Initialize(headless || sampling || config->IsLogFile(), !headless && config->IsLogWindow());
-  EPathProperty::CreateInstance();
-  if(!claim(core,Step::paths))return SDL_APP_FAILURE;
   session->app=std::make_unique<EApplication>();
   auto* app=session->app.get();
   app->owner=&core;
@@ -389,7 +385,6 @@ void SDLCALL SDL_AppQuit(void* state, SDL_AppResult) {
   while(core.step()!=Step::empty){
     switch(release_step(core)){
     case Step::application: session->app.reset(); break;
-    case Step::paths: EPathProperty::DeleteInstance(); break;
     case Step::logger: ELogger::DeleteInstance(); break;
     case Step::window: break; // RAII, after all consumers and before context.log
     default: std::terminate();

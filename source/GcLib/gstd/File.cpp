@@ -12,68 +12,36 @@ using namespace gstd;
 /**********************************************************
 //ByteBuffer
 **********************************************************/
-ByteBuffer::ByteBuffer()
-{
-	data_ = NULL;
-	Clear();
-}
-ByteBuffer::ByteBuffer(ByteBuffer& buffer)
-{
-	data_ = NULL;
-	Clear();
-	Copy(buffer);
-}
-ByteBuffer::~ByteBuffer()
-{
-	Clear();
-	if (data_ != NULL)
-		delete[] data_;
-}
-int ByteBuffer::_GetReservedSize()
-{
-	return reserve_;
-}
+ByteBuffer::ByteBuffer():reserve_(0),size_(0),offset_(0),data_(&empty_) {}
+ByteBuffer::ByteBuffer(ByteBuffer& src):ByteBuffer(){Copy(src);}
+ByteBuffer::~ByteBuffer(){if(data_!=local_)delete[] data_;}
+int ByteBuffer::_GetReservedSize(){return reserve_;}
 void ByteBuffer::_Resize(int size)
 {
-	char* oldData = data_;
-	int oldSize = size_;
-
-	data_ = new char[size];
-	ZeroMemory(data_, size);
-
-	//元のデータをコピー
-	int sizeCopy = min(size, oldSize);
-	if (oldData != NULL) {
-		memcpy(data_, oldData, sizeCopy);
-		//古いデータを削除
-		delete[] oldData;
-	}
-	reserve_ = size;
-	size_ = size;
+    if(size<0)throw std::bad_array_new_length();
+    char* next=size<=capacity_?local_:new char[size];
+    int copied=min(size,size_);
+    if(next!=data_){
+        if(copied)memcpy(next,data_,copied);
+        if(data_!=local_)delete[] data_;
+        data_=next;
+    }
+    if(size>copied)ZeroMemory(next+copied,size-copied);
+    reserve_=size_=size;
 }
 void ByteBuffer::Copy(ByteBuffer& src)
 {
-	if (data_ != NULL && src.reserve_ != reserve_) {
-		delete[] data_;
-		data_ = new char[src.reserve_];
-		ZeroMemory(data_, src.reserve_);
-	}
-
-	offset_ = src.offset_;
-	reserve_ = src.reserve_;
-	size_ = src.size_;
-
-	memcpy(data_, src.data_, reserve_);
+    if(this==&src)return;
+    if(reserve_!=src.reserve_)_Resize(src.reserve_);
+    offset_=src.offset_;
+    size_=src.size_;
+    if(reserve_)memcpy(data_,src.data_,reserve_);
 }
 void ByteBuffer::Clear()
 {
-	if (data_ != NULL)
-		delete[] data_;
-
-	data_ = new char[0];
-	offset_ = 0;
-	reserve_ = 0;
-	size_ = 0;
+    if(data_!=local_)delete[] data_;
+    data_=local_;
+    offset_=reserve_=size_=0;
 }
 void ByteBuffer::Seek(int pos)
 {
@@ -132,7 +100,7 @@ int ByteBuffer::Decompress()
 	inflateInit(&infstream);
 	inflate(&infstream, Z_NO_FLUSH);
 	inflateEnd(&infstream);
-	delete[] data_;
+	if(data_!=local_)delete[] data_;
 	data_ = dest;
 	return infstream.total_out;
 }
@@ -152,7 +120,7 @@ int ByteBuffer::Decompress(int size)
 	inflateInit(&infstream);
 	inflate(&infstream, Z_NO_FLUSH);
 	inflateEnd(&infstream);
-	delete[] data_;
+	if(data_!=local_)delete[] data_;
 	data_ = dest;
 	size_ = size;
 	reserve_ = size;
