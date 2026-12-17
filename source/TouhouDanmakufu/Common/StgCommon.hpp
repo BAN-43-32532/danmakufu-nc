@@ -149,7 +149,7 @@ private:
     StgStageController* stageController_;
 };
 
-// Only the still-polymorphic player, enemy and laser paths need virtual movement.
+// Only the still-polymorphic player and enemy paths need virtual movement.
 class StgMoveObject : public MotionState {
 public:
     using MotionState::MotionState;

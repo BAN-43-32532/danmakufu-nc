@@ -1031,7 +1031,7 @@ void DxScriptObjectManager::WorkActive()
   auto i=world_.work(row,trace);
   if(trace&&Sprite(world_.ordered(i)))woo::Order::mark(woo::Order::work,world_.ordered(i),DxScript::OBJ_SPRITE_2D);
   if(auto id=world_.ordered(i);Shot(id)){
-    if(trace)woo::Order::mark(woo::Order::work,id,shot_code);
+    if(trace)woo::Order::mark(woo::Order::work,id,shot_type(id));
     TickShot(id);
     continue;
   }
@@ -2588,7 +2588,7 @@ value DxScript::Func_Obj_IsValueExists(script_machine* vm,int,value const* args)
 value DxScript::Func_Obj_GetType(script_machine* machine, int argc, value const* argv)
 {
     auto [manager,id]=object_arg(machine,argv);
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?OBJ_SPRITE_2D:manager.Shot(id)?manager.shot_code:manager.Body(id)?manager.item_code:manager.Exists(id)?manager.GetObjectPointer(id)->GetObjectType():OBJ_INVALID));
+    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?OBJ_SPRITE_2D:manager.Shot(id)?manager.shot_type(id):manager.Body(id)?manager.item_code:manager.Exists(id)?manager.GetObjectPointer(id)->GetObjectType():OBJ_INVALID));
 }
 
 //Dx関数：オブジェクト操作(RenderObject)

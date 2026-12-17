@@ -236,8 +236,7 @@ void StgIntersectionManager::AddTarget(ref_count_ptr<StgIntersectionTarget>::uns
 			if(target->world){
                 if(target->world->Same(target->normal,target->generation))
                     bEraseShot=target->world->shots_.rules[target->world->Index(target->normal)].erase;
-            }else if(auto* shot = static_cast<StgShotObject*>(target->GetObject().GetPointer()))
-			bEraseShot = shot->IsEraseShot();
+            }
 		} else if (type == StgIntersectionTarget::TYPE_PLAYER_SPELL) {
 			StgPlayerSpellObject* spell = (StgPlayerSpellObject*)target->GetObject().GetPointer();
 			if (spell != NULL)

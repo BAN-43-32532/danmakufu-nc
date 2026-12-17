@@ -243,6 +243,42 @@ int main() {
   shots.advance(1);
   require(shots.delay[1]==0 && shots.fade[1]==0 && shots.graze[1]==0 && shots.angle[1].z==1.);
   require(arena.insert(Kind::shot)==1 && !arena.valid(1,previous_ticket));
+  CurveHistory path;
+  path.push({1.,0.},-1);
+  require(path.size()==0);
+  path.push({1.,0.},0);
+  require(path.size()==0);
+  for(int i=0;i<13;++i)path.push({double(i),double(-i)},3);
+  require(path.size()==3 && path[0].x==12. && path[2].y==-10.);
+  path.push({13.,0.},1);
+  require(path.size()==3 && path[2].x==11.);
+  for(int i=14;i<19;++i)path.push({double(i),0.},6);
+  require(path.size()==6 && path[0].x==18. && path[5].x==13.);
+  SlotTable beam_ids;
+  beam_ids.grow(4);
+  ShotColumns<Rotation,std::shared_ptr<int>> beams;
+  std::vector<int> movements;
+  for(auto kind:{Beam::normal,Beam::loose,Beam::straight,Beam::curve}){
+    auto id=beam_ids.insert(Kind::shot);
+    beam_ids.relocate(id,beams.append({id,0,1,-1,.5,false},kind));
+    movements.push_back(int(id));
+    require(beams.form(beam_ids.row(id))==kind);
+  }
+  auto& extra=beams.lasers;
+  extra.set_length(1,100);
+  extra.set_length(1,80);
+  extra.set_width(1,16);
+  require(extra.trim_start[1]==10 && extra.trim_end[1]==10 && extra.hit_width[1]==4);
+  extra.tip[2]=.25;
+  for(auto id:{0u,1u}){
+    beams.erase(beam_ids.row(id));
+    require(beam_ids.erase(id));
+    beam_ids.recycle(id);
+  }
+  beams.compact(beam_ids,movements);
+  require(movements.size()==2 && movements[0]==2 && beam_ids.row(3)==1);
+  require(beams.form(0)==Beam::straight && beams.form(1)==Beam::curve);
+  require(extra.length[beams.laser_row[0]]==80 && extra.tip[beams.laser_row[1]]==.25);
   Events<int> events;
   int         result = 3;
   std::array  args{11};

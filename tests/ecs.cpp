@@ -469,12 +469,47 @@ void directions() {
   }
 }
 
-void retained_contact() {
+void laser_motion(engine::world::Beam form) {
+  using enum engine::world::Beam;
+  StgStageScriptObjectManager world(nullptr);
+  world.SetMaxObject(1);
+  ShotView beam(world,world.insert_shot(0,false,.5,form));
+  beam.SetAutoDelete(false);
+  beam.SetX(4.);
+  beam.SetY(7.);
+  beam.SetDelay(2);
+  beam.motion()->SetSpeed(1.);
+  beam.motion()->SetDirectionAngle(0.);
+  auto& columns=beam.data.lasers;
+  columns.set_length(beam.slot(),2);
+  beam.Work();
+  check(beam.GetPositionX()==(form==curve?5.:4.));
+  beam.Work();
+  beam.Work();
+  check(beam.GetPositionX()==(form==curve?7.:5.) && beam.GetPositionY()==7.);
+  if(form==curve)check(beam.history().size()==2 && beam.history()[1].x==6.);
+  if(form==straight){
+    check(columns.growth[beam.slot()]==.05+.1+.1);
+    beam.SetAutoDeleteFrame(0);
+    beam.Work();
+    check(beam.data.fade[beam.row]==ShotView::FRAME_FADEDELETE);
+  }
+  if(form==loose){
+    check(columns.tail_x[beam.slot()]==4.);
+    beam.Work();
+    beam.Work();
+    check(columns.tail_x[beam.slot()]==5.);
+    world.BodyAxis(beam.idObject_,false,100.);
+    check(columns.tail_x[beam.slot()]==100.);
+  }
+}
+
+void retained_contact(engine::world::Beam form) {
   gstd::ref_count_ptr<ShotContact>::unsync retained;
   {
     StgStageScriptObjectManager world(nullptr);
     world.SetMaxObject(1);
-    const int id = world.insert_shot(0, false, .5);
+    const int id = world.insert_shot(0, false, .5, form);
     const auto ticket = world.Ticket(id);
     world.Hit(id, true);
     retained = *world.Extras().contacts.find(id);
@@ -487,7 +522,7 @@ void retained_contact() {
     check(retained->IsValidGraze() && retained->GetPositionX() == 12.5);
     world.DeleteObject(id);
     world.CompactBodies();
-    check(world.insert_shot(0, false, .5) == id && !world.Same(id, ticket));
+    check(world.insert_shot(0, false, .5, form) == id && !world.Same(id, ticket));
     ShotView current(world, id);
     current.SetX(-1.);
     current.SetY(-2.);
@@ -830,7 +865,9 @@ int main(int argc, char** argv) {
   resident();
   directions();
   lifetime();
-  retained_contact();
+  using enum engine::world::Beam;
+  for(auto form:{normal, loose, straight, curve}) retained_contact(form);
+  for(auto form:{loose, straight, curve}) laser_motion(form);
   engine::jobs::JobSystem jobs;
   check(bool(jobs.start()));
   {

@@ -586,6 +586,94 @@ struct DrawColumns {
   std::vector<Shader>       shader;
 };
 
+enum class Beam : std::uint8_t { normal, loose, straight, curve };
+
+// Newest point first. Woo removes at most one old node per movement tick,
+// including the tick after a script shortens a live curve.
+class CurveHistory {
+ public:
+  struct Point {
+    double x, y;
+  };
+
+ private:
+  std::vector<Point> points_;
+  std::size_t        head_{}, count_{};
+
+ public:
+  auto size() const noexcept -> std::size_t { return count_; }
+
+  auto operator[](std::size_t i) const noexcept -> Point const& { return points_[(head_ + i) % points_.size()]; }
+
+  void push(Point point, int length) {
+    auto next = count_ + static_cast<std::size_t>(count_ < static_cast<std::size_t>(std::max(length, 0)));
+    if (!next) return;
+    if (next > points_.size()) {
+      std::vector<Point> larger(std::max(next, points_.size() * 2));
+      for (std::size_t i = 0; i < count_; ++i) larger[i] = (*this)[i];
+      points_.swap(larger);
+      head_ = 0;
+    }
+    head_          = head_ ? head_ - 1 : points_.size() - 1;
+    points_[head_] = point;
+    count_         = next;
+  }
+};
+
+// Only lasers occupy these columns. Physical compaction of either table
+// is independent; the shared shot row carries the current laser row.
+class LaserColumns {
+  CompactingSoA rows_;
+
+  void columns(auto&& visit) {
+    visit(
+      kind, length, width, hit_width, trim_start, trim_end, tail_x, tail_y, direction, growth, source, tip, item_spacing
+    );
+  }
+
+ public:
+  static constexpr Id       absent = ~Id{};
+  std::vector<Beam>         kind;
+  std::vector<int>          length, width, hit_width, trim_start, trim_end;
+  std::vector<double>       tail_x, tail_y, direction, growth, tip, item_spacing;
+  std::vector<std::uint8_t> source;
+
+  auto append(Id id, Beam form) -> Id {
+    auto i = rows_.append(id);
+    columns([](auto&... col) { (col.emplace_back(), ...); });
+    kind[i]      = form;
+    // Woo constructor defaults. A negative dimension inherits the first size.
+    hit_width[i] = trim_start[i] = trim_end[i] = -1;
+    direction[i]                               = 270.;
+    growth[i]                                  = .05;
+    source[i]                                  = 1;
+    tip[i]                                     = 1.;
+    item_spacing[i]                            = 24.;
+    return i;
+  }
+
+  void set_length(Id i, int pixels) {
+    length[i] = pixels;
+    if (trim_start[i] < 0) trim_start[i] = static_cast<int>(pixels * .1);
+    if (trim_end[i] < 0) trim_end[i] = static_cast<int>(pixels * .1);
+  }
+
+  void set_width(Id i, int pixels) {
+    width[i] = pixels;
+    if (hit_width[i] < 0) hit_width[i] = pixels / 4;
+  }
+
+  void erase(Id i) { rows_.erase(i); }
+
+  void compact(SlotTable const& table, std::vector<Id>& index) {
+    if (rows_.compact([&](Id src, Id dst) {
+      columns([&](auto&... col) { ((col[dst] = col[src]), ...); });
+    }, [&](Id id, Id dst) { index[table.row(id)] = dst; })) {
+      columns([&](auto&... col) { (col.resize(rows_.count()), ...); });
+    }
+  }
+};
+
 template<class Vec, class Shader, bool projectile>
 class BodyColumns: public DrawColumns<Vec, Shader> {
   CompactingSoA rows_;
@@ -605,7 +693,8 @@ class BodyColumns: public DrawColumns<Vec, Shader> {
       this->z,
       this->shader
     );
-    if constexpr (projectile) apply(delay, graze, interval, expiry, side, source_blend, damage, life, spin, rules);
+    if constexpr (projectile)
+      apply(laser_row, delay, graze, interval, expiry, side, source_blend, damage, life, spin, rules);
     else apply(type, score);
   }
 
@@ -619,6 +708,17 @@ class BodyColumns: public DrawColumns<Vec, Shader> {
   std::vector<int>          delay, graze, interval, expiry, side, source_blend;
   std::vector<double>       damage, life, spin;
   std::vector<Rule>         rules;
+  std::vector<Id>           laser_row;
+
+  struct Empty {};
+
+  [[no_unique_address]] std::conditional_t<projectile, LaserColumns, Empty> lasers;
+
+  auto form(Id i) const noexcept -> Beam
+  requires projectile {
+    auto const slot = laser_row[i];
+    return slot == LaserColumns::absent ? Beam::normal : lasers.kind[slot];
+  }
 
   struct Initial {
     Id           id;
@@ -628,7 +728,7 @@ class BodyColumns: public DrawColumns<Vec, Shader> {
     bool         user;
   };
 
-  auto append(Initial init) -> Id {
+  auto append(Initial init, Beam beam = Beam::normal) -> Id {
     auto i = rows_.append(init.id);
     columns([](auto&... col) { (col.emplace_back(), ...); });
     this->owner[i]      = init.script;
@@ -639,12 +739,14 @@ class BodyColumns: public DrawColumns<Vec, Shader> {
     this->angle[i]      = Vec{0, 0, 0};
     this->scale[i]      = Vec{1, 1, 1};
     if constexpr (projectile) {
+      laser_row[i]    = beam == Beam::normal ? LaserColumns::absent : lasers.append(init.id, beam);
       side[i]         = init.kind;
       source_blend[i] = init.mode;
       this->fade[i]   = -1;
       damage[i]       = 1.;
-      life[i]         = 5.;  // Woo LIFE_SPELL_UNREGIST
-      interval[i] = expiry[i] = std::numeric_limits<int>::max();
+      life[i]         = beam == Beam::normal ? 5. : 256. * 256. * 256.;  // Woo spell resistance sentinels
+      expiry[i]       = std::numeric_limits<int>::max();
+      interval[i]     = beam == Beam::normal ? expiry[i] : 20;  // Woo laser graze cooldown
     } else {
       type[i]        = init.kind;
       this->image[i] = -1;
@@ -668,6 +770,8 @@ class BodyColumns: public DrawColumns<Vec, Shader> {
   }
 
   void erase(Id i) {
+    if constexpr (projectile)
+      if (laser_row[i] != LaserColumns::absent) lasers.erase(laser_row[i]);
     rows_.erase(i);
     this->shader[i] = Shader{};
   }
@@ -680,6 +784,7 @@ class BodyColumns: public DrawColumns<Vec, Shader> {
       columns([&](auto&... col) { (col.resize(rows_.count()), ...); });
       motion.erase(motion.begin() + static_cast<std::ptrdiff_t>(rows_.count()), motion.end());
     }
+    if constexpr (projectile) lasers.compact(table, laser_row);
   }
 };
 template<class Vec, class Shader>

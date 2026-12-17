@@ -629,6 +629,7 @@ public:
     engine::world::ItemColumns<woo::Vec3,gstd::ref_count_ptr<Shader>> items_;
     engine::world::ShotColumns<woo::Vec3,gstd::ref_count_ptr<Shader>> shots_;
     int item_code{},shot_code{};
+    int shot_type(int id)const{return shot_code+int(shots_.form(Index(id)));}
     bool Shot(unsigned id) const {return world_.kind(id)==engine::world::Kind::shot;}
     bool Body(unsigned id) const {return Item(id)||Shot(id);}
     auto& DrawData(unsigned id){
@@ -645,8 +646,7 @@ public:
     virtual void ReleaseItem(unsigned row){std::terminate();}
     virtual void TickItem(int id){std::terminate();}
     void BodyColor(unsigned id,int r,int g,int b){auto row=Index(id);
-        D3DCOLOR v=DrawData(id).color[row];
-        DrawData(id).color[row]=ColorAccess::SetColorB(ColorAccess::SetColorG(ColorAccess::SetColorR(v,r),g),b);
+        D3DCOLOR v=DrawData(id).color[row]; DrawData(id).color[row]=ColorAccess::SetColorB(ColorAccess::SetColorG(ColorAccess::SetColorR(v,r),g),b);
     }
     void BodyAlpha(unsigned id,int a){auto row=Index(id);D3DCOLOR v=DrawData(id).color[row];DrawData(id).color[row]=ColorAccess::SetColorA(v,a);}
     auto* RenderAt(int id){auto* obj=GetObjectPointer(id);return obj?obj->RenderPart():nullptr;}

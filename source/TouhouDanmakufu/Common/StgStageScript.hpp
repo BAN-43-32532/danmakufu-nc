@@ -54,8 +54,8 @@ public:
  void WorkActive() override;
  MotionState* Movement(int id);
  int AddItem(int type, _int64 owner);
- int AddNormal(_int64 owner,bool active=true);
- int insert_shot(_int64 owner,bool active,double priority);
+ int AddNormal(_int64 owner,bool active=true,engine::world::Beam form=engine::world::Beam::normal);
+ int insert_shot(_int64 owner,bool active,double priority,engine::world::Beam form=engine::world::Beam::normal);
  auto Stage() const{return stageController_;}
  void ReleaseShot(unsigned id) override;
  void TickShot(int id) override;

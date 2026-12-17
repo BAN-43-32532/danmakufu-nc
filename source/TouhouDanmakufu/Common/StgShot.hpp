@@ -8,11 +8,11 @@
 class StgShotDataList;
 class StgShotData;
 class StgShotRenderer;
-class LaserBase;
 class StgStageScriptObjectManager;
 struct ShotView;
 struct ShotContact;
 struct ShotExtras {
+    engine::ecs::SparseSet<engine::world::CurveHistory> curves;
     using Schedule=engine::world::ShotReservations;
     engine::ecs::SparseSet<Schedule> pending;
     engine::ecs::SparseSet<std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>> boxes;
@@ -52,12 +52,11 @@ public:
 
 public:
 	StgShotManager(StgStageController* stageController);
-	virtual ~StgShotManager();
+	~StgShotManager()=default;
 	void Work();
 	void Render(int targetPriority);
 	void RegistIntersectionTarget();
 
-	void AddShot(ref_count_ptr<LaserBase>::unsync obj);
     void AddShot(ShotView obj);
 
 	StgShotDataList* GetPlayerShotDataList() { return listPlayerShotData_.GetPointer(); }
@@ -83,7 +82,7 @@ protected:
 	StgStageController* stageController_;
 	ref_count_ptr<StgShotDataList>::unsync listPlayerShotData_;
 	ref_count_ptr<StgShotDataList>::unsync listEnemyShotData_;
-	struct Registration {int id;engine::world::Handle ticket;ref_count_ptr<LaserBase>::unsync laser;};
+	struct Registration {int id;engine::world::Handle ticket;};
     std::vector<Registration> listObj_;
 
 	std::bitset<BIT_EV_DELETE_COUNT> listDeleteEventEnable_;
@@ -193,191 +192,30 @@ private:
 	int countRenderVertex_;
 };
 
-/**********************************************************
-//LaserBase
-**********************************************************/
-class LaserBase : public DxScriptRenderObject, public StgMoveObject, public ShotContact {
- friend class StgStageScriptObjectManager;
-public:
-	enum {
-		OWNER_PLAYER = 0,
-		OWNER_ENEMY,
-		OWNER_NULL,
-
-		FRAME_FADEDELETE = 30,
-		FRAME_FADEDELETE_LASER = 30,
-
-		LIFE_SPELL_UNREGIST = 5,
-		LIFE_SPELL_REGIST = 256 * 256 * 256,
-	};
-	class ReserveShotList;
-	class ReserveShotListData;
-
-public:
-	LaserBase(StgStageController* stageController);
-    int GetObjectID() override{return idObject_;}
-    double GetPositionX() override{return MotionState::GetPositionX();}
-    double GetPositionY() override{return MotionState::GetPositionY();}
-	virtual ~LaserBase();
-
-	virtual void Work();
-	virtual void Render() {} //一括で描画するためオブジェクト管理での描画はしない
-	virtual void Activate() {}
-	virtual void RenderOnShotManager(engine::math::Mat4& mat) {}
-	double cssn(double s, double ang);
-	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
-	virtual void ClearShotObject() { ClearIntersectionRelativeTarget(); }
-	virtual void RegistIntersectionTarget() = 0;
-
-  woo::Vec3 GetPosition() override {
-    if (!Bound()) return position_;
-    return {static_cast<float>(GetPositionX()),static_cast<float>(GetPositionY()),position_.z};
-  }
-	virtual void SetX(double x)
-	{
-		SetPositionX(x);
-		DxScriptRenderObject::SetX(x);
-	}
-	virtual void SetY(double y)
-	{
-		SetPositionY(y);
-		DxScriptRenderObject::SetY(y);
-	}
-	virtual void SetColor(int r, int g, int b);
-	virtual void SetAlpha(int alpha);
-	virtual void SetRenderState() {}
-
-	ref_count_ptr<LaserBase>::unsync GetOwnObject();
-	int GetShotDataID() { return idShotData_; }
-	virtual void SetShotDataID(int id) { idShotData_ = id; }
-	int GetOwnerType() { return typeOwner_; }
-	void SetOwnerType(int type) { typeOwner_ = type; }
-
-	bool IsValidGraze() { return frameGrazeInvalid_ <= 0; }
-	int GetDelay() { return delay_; }
-	void SetDelay(int delay) { delay_ = delay; }
-	int GetSourceBlendType() { return typeSourceBrend_; }
-	void SetSourceBlendType(int type) { typeSourceBrend_ = type; }
-	double GetLife() { return life_; }
-	void SetLife(double life) { life_ = life; }
-	double GetDamage() { return damage_; }
-	void SetDamage(double damage) { damage_ = damage; }
-	virtual void SetFadeDelete()
-	{
-		if (frameFadeDelete_ < 0)
-			frameFadeDelete_ = FRAME_FADEDELETE;
-	}
-	bool IsAutoDelete() { return bAutoDelete_; }
-	void SetAutoDelete(bool b) { bAutoDelete_ = b; }
-	void SetAutoDeleteFrame(int frame) { frameAutoDelete_ = frame; }
-	bool IsEraseShot() { return bEraseShot_; }
-	void SetEraseShot(bool bErase) { bEraseShot_ = bErase; }
-	bool IsSpellFactor() { return bSpellFactor_; }
-	void SetSpellFactor(bool bSpell) { bSpellFactor_ = bSpell; }
-	void SetUserIntersectionMode(bool b) { bUserIntersectionMode_ = b; }
-	void SetIntersectionEnable(bool b) { bIntersectionEnable_ = b; }
-	void SetItemChangeEnable(bool b) { bChangeItemEnable_ = b; }
-
-	virtual void DeleteImmediate();
-	virtual void ConvertToItem();
-	void AddShot(int frame, int idShot, int radius, int angle);
-
-protected:
-	StgStageController* stageController_;
-
-	int frameWork_;
-	int idShotData_;
-	int typeOwner_;
-
-	D3DCOLOR color_;
-	int delay_; //遅延時間
-	int typeSourceBrend_; //遅延時間ブレンド種別
-	int frameGrazeInvalid_; //かすり無効フレーム
-	int frameFadeDelete_;
-	double damage_;
-	double life_; //貫通力
-	bool bAutoDelete_;
-	bool bEraseShot_; //弾削除機能
-	bool bSpellFactor_; //スペル付加
-	int frameAutoDelete_; //自動削除フレーム
-	StgComponent<ReserveShotList> reservations_;
-
-	bool bUserIntersectionMode_; //ユーザ定義あたり判定モード
-	bool bIntersectionEnable_;
-	bool bChangeItemEnable_;
-
-	StgShotData* _GetShotData();
-	void _SetVertexPosition(VERTEX_TLX& vertex, float x, float y, float z = 1.0f, float w = 1.0f);
-	void _SetVertexUV(VERTEX_TLX& vertex, float u, float v);
-	void _SetVertexColorARGB(VERTEX_TLX& vertex, D3DCOLOR color);
-	virtual void _DeleteInLife();
-	virtual void _DeleteInAutoClip();
-	virtual void _DeleteInFadeDelete();
-	virtual void _DeleteInAutoDeleteFrame();
-	virtual void _Move();
-	void _AddReservedShotWork();
-	virtual void _AddReservedShot(ShotView obj, ReserveShotListData* data);
-	virtual void _ConvertToItemAndSendEvent() {}
-	virtual void _SendDeleteEvent(int bit);
-};
-
-class LaserBase::ReserveShotListData {
-	friend ReserveShotList;
-
-public:
-	ReserveShotListData()
-	{
-		idShot_ = DxScript::ID_INVALID;
-		radius_ = 0;
-		angle_ = 0;
-	}
-	virtual ~ReserveShotListData() {}
-	int GetShotID() { return idShot_; }
-	double GetRadius() { return radius_; }
-	double GetAngle() { return angle_; }
-
-private:
-	int idShot_; //対象ID
-	double radius_; //出現位置距離
-	double angle_; //出現位置角度
-};
-
-class LaserBase::ReserveShotList {
-public:
-	class ListElement {
-		std::list<ReserveShotListData> list_;
-
-	public:
-		ListElement() {}
-		virtual ~ListElement() {}
-		void Add(ReserveShotListData& data) { list_.push_back(data); }
-		std::list<ReserveShotListData>* GetDataList() { return &list_; }
-	};
-
-public:
-	ReserveShotList() { frame_ = 0; }
-	virtual ~ReserveShotList() {}
-	ref_count_ptr<ListElement>::unsync GetNextFrameData();
-	void AddData(int frame, int idShot, int radius, int angle);
-	void Clear(StgStageController* stageController);
-
-private:
-	int frame_;
-	std::map<int, ref_count_ptr<ListElement>::unsync> mapData_;
-};
-
-/**********************************************************
-*/
-// Non-owning access for the duration of one operation. No address into a
-// resizable column is kept across a script callback.
 struct ShotView {
+    using Beam=engine::world::Beam;
+    enum { OWNER_PLAYER=0, OWNER_ENEMY, OWNER_NULL, FRAME_FADEDELETE=30,
+           LIFE_SPELL_UNREGIST=5, LIFE_SPELL_REGIST=256*256*256 };
+    auto form() const {return valid()?data.form(row):Beam::normal;}
+    auto slot() const {return data.laser_row[row];}
+    engine::world::CurveHistory& history();
+    void move_beam();
+    bool outside();
+    void beam_targets(std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>& out);
+    void convert_beam();
+    void draw_loose(engine::math::Mat4& mat);
+    void draw_straight(engine::math::Mat4& mat);
+    void draw_curve(engine::math::Mat4& mat);
+    static void _SetVertexPosition(VERTEX_TLX&,float,float,float z=1.f,float w=1.f);
+    void _SetVertexUV(VERTEX_TLX&,float,float);
+    static void _SetVertexColorARGB(VERTEX_TLX&,D3DCOLOR);
+
     using Columns=engine::world::ShotColumns<woo::Vec3,gstd::ref_count_ptr<Shader>>;
     StgStageScriptObjectManager* objects;
     StgStageController* stageController_;
     int idObject_;
     unsigned row;
     Columns& data;
-    LaserBase* laser{};
     ShotView(StgStageScriptObjectManager& manager,int id);
     auto operator->(){return this;}
     bool valid() const;
@@ -389,11 +227,9 @@ struct ShotView {
     double GetPositionX(){return motion()->GetPositionX();}
     double GetPositionY(){return motion()->GetPositionY();}
     double GetDirectionAngle(){return motion()->GetDirectionAngle();}
-    void SetX(double x){if(laser)laser->SetX(x);else motion()->SetPositionX(x);}
-    void SetY(double y){if(laser)laser->SetY(y);else motion()->SetPositionY(y);}
-    void Activate(){if(laser)laser->Activate();}
+    void SetX(double x){motion()->SetPositionX(x);if(form()==Beam::loose)data.lasers.tail_x[slot()]=x;}
+    void SetY(double y){motion()->SetPositionY(y);if(form()==Beam::loose)data.lasers.tail_y[slot()]=y;}
     void RegisterTarget(StgIntersectionTarget* target);
-    void ClearShotObject();
     void RegistIntersectionTarget();
     void RenderOnShotManager(engine::math::Mat4& mat);
     void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
@@ -401,8 +237,7 @@ struct ShotView {
     void SetShotDataID(int id);
     void AddShot(int frame,int id,int radius,int angle);
     void SetFadeDelete(){
-        if(laser)laser->SetFadeDelete();
-        else if(data.fade[row]<0)data.fade[row]=LaserBase::FRAME_FADEDELETE;
+        if(data.fade[row]<0)data.fade[row]=ShotView::FRAME_FADEDELETE;
     }
     void ConvertToItem();
     void DeleteImmediate();
@@ -413,148 +248,27 @@ struct ShotView {
     StgShotData* _GetShotData();
     void _AddIntersectionRelativeTarget();
     void _AddReservedShotWork();
-    int GetOwnerType() const{return laser?laser->GetOwnerType():data.side[row];}
-    void SetOwnerType(int v){if(laser)laser->SetOwnerType(v);else data.side[row]=v;}
-    int GetDelay() const{return laser?laser->GetDelay():data.delay[row];}
-    void SetDelay(int v){if(laser)laser->SetDelay(v);else data.delay[row]=v;}
-    int GetSourceBlendType() const{return laser?laser->GetSourceBlendType():data.source_blend[row];}
-    void SetSourceBlendType(int v){if(laser)laser->SetSourceBlendType(v);else data.source_blend[row]=v;}
-    double GetLife() const{return laser?laser->GetLife():data.life[row];}
-    void SetLife(double v){if(laser)laser->SetLife(v);else data.life[row]=v;}
-    double GetDamage() const{return laser?laser->GetDamage():data.damage[row];}
-    void SetDamage(double v){if(laser)laser->SetDamage(v);else data.damage[row]=v;}
-    int GetShotDataID() const{return laser?laser->GetShotDataID():data.image[row];}
-    bool IsEraseShot() const{return laser?laser->IsEraseShot():data.rules[row].erase;}
-    void SetEraseShot(bool v){if(laser)laser->SetEraseShot(v);else data.rules[row].erase=v;}
-    bool IsSpellFactor() const{return laser?laser->IsSpellFactor():data.rules[row].spell;}
-    void SetSpellFactor(bool v){if(laser)laser->SetSpellFactor(v);else data.rules[row].spell=v;}
-    bool IsAutoDelete() const{return laser?laser->IsAutoDelete():data.rules[row].clip;}
-    void SetAutoDelete(bool v){if(laser)laser->SetAutoDelete(v);else data.rules[row].clip=v;}
-    void SetUserIntersectionMode(bool v){if(laser)laser->SetUserIntersectionMode(v);else data.rules[row].custom=v;}
-    void SetIntersectionEnable(bool v){if(laser)laser->SetIntersectionEnable(v);else data.rules[row].collision=v;}
-    void SetItemChangeEnable(bool v){if(laser)laser->SetItemChangeEnable(v);else data.rules[row].convert=v;}
-    void SetAutoDeleteFrame(int n){if(laser)laser->SetAutoDeleteFrame(n);else data.expiry[row]=n;}
-};
-/*
-**********************************************************/
-class StgLaserObject : public LaserBase {
-public:
-	StgLaserObject(StgStageController* stageController);
-	virtual void ClearShotObject();
-	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
-
-	int GetLength() { return length_; }
-	void SetLength(int length);
-	int GetRenderWidth() { return widthRender_; }
-	void SetRenderWidth(int width);
-	int GetIntersectionWidth() { return widthIntersection_; }
-	void SetIntersectionWidth(int width) { widthIntersection_ = width; }
-	void SetInvalidLength(int start, int end)
-	{
-		invalidLengthStart_ = start;
-		invalidLengthEnd_ = end;
-	}
-	void SetGrazeInvalidFrame(int frame) { frameGrazeInvalidStart_ = frame; }
-	void SetItemDistance(double dist) { itemDistance_ = dist; }
-
-protected:
-	void _AddIntersectionRelativeTarget();
-	int length_;
-	int widthRender_;
-	int widthIntersection_;
-	int invalidLengthStart_;
-	int invalidLengthEnd_;
-	int frameGrazeInvalidStart_;
-	double itemDistance_;
-};
-
-/**********************************************************
-//StgLooseLaserObject(射出型レーザー)
-**********************************************************/
-class StgLooseLaserObject : public StgLaserObject {
-public:
-	StgLooseLaserObject(StgStageController* stageController);
-	virtual void Work();
-	virtual void RenderOnShotManager(engine::math::Mat4& mat);
-
-	virtual void RegistIntersectionTarget();
-	virtual std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> GetIntersectionTargetList();
-	virtual void SetX(double x)
-	{
-		LaserBase::SetX(x);
-		posXE_ = x;
-	}
-	virtual void SetY(double y)
-	{
-		LaserBase::SetY(y);
-		posYE_ = y;
-	}
-
-protected:
-	virtual void _DeleteInAutoClip();
-	virtual void _Move();
-	virtual void _ConvertToItemAndSendEvent();
-
-	double posXE_; //後方x
-	double posYE_; //後方y
-};
-
-/**********************************************************
-//StgStraightLaserObject(設置型レーザー)
-**********************************************************/
-class StgStraightLaserObject : public StgLaserObject {
-public:
-	StgStraightLaserObject(StgStageController* stageController);
-	virtual void Work();
-	virtual void RenderOnShotManager(engine::math::Mat4& mat);
-	virtual void RegistIntersectionTarget();
-	virtual std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> GetIntersectionTargetList();
-
-	double GetLaserAngle() { return angLaser_; }
-	void SetLaserAngle(double angle) { angLaser_ = angle; }
-	void SetFadeDelete()
-	{
-		if (frameFadeDelete_ < 0)
-			frameFadeDelete_ = FRAME_FADEDELETE_LASER;
-	}
-	void SetSourceEnable(bool bEnable) { bUseSouce_ = bEnable; }
-
-protected:
-	virtual void _DeleteInAutoClip();
-	virtual void _DeleteInAutoDeleteFrame();
-	virtual void _AddReservedShot(ShotView obj, ReserveShotListData* data);
-	virtual void _ConvertToItemAndSendEvent();
-
-	double angLaser_;
-	bool bUseSouce_;
-	double scaleX_;
-};
-
-/**********************************************************
-//StgCurveLaserObject(曲がる型レーザー)
-**********************************************************/
-class StgCurveLaserObject : public StgLaserObject {
-protected:
-	struct Position {
-		double x;
-		double y;
-	};
-
-public:
-	StgCurveLaserObject(StgStageController* stageController);
-	virtual void Work();
-	virtual void RenderOnShotManager(engine::math::Mat4& mat);
-	virtual void RegistIntersectionTarget();
-	virtual std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> GetIntersectionTargetList();
-	void SetTipDecrement(double dec) { tipDecrement_ = dec; }
-
-protected:
-	std::list<Position> listPosition_;
-	double tipDecrement_;
-
-	virtual void _DeleteInAutoClip();
-	virtual void _Move();
-	virtual void _ConvertToItemAndSendEvent();
+    int GetOwnerType() const{return data.side[row];}
+    void SetOwnerType(int v){data.side[row]=v;}
+    int GetDelay() const{return data.delay[row];}
+    void SetDelay(int v){data.delay[row]=v;}
+    int GetSourceBlendType() const{return data.source_blend[row];}
+    void SetSourceBlendType(int v){data.source_blend[row]=v;}
+    double GetLife() const{return data.life[row];}
+    void SetLife(double v){data.life[row]=v;}
+    double GetDamage() const{return data.damage[row];}
+    void SetDamage(double v){data.damage[row]=v;}
+    int GetShotDataID() const{return data.image[row];}
+    bool IsEraseShot() const{return data.rules[row].erase;}
+    void SetEraseShot(bool v){data.rules[row].erase=v;}
+    bool IsSpellFactor() const{return data.rules[row].spell;}
+    void SetSpellFactor(bool v){data.rules[row].spell=v;}
+    bool IsAutoDelete() const{return data.rules[row].clip;}
+    void SetAutoDelete(bool v){data.rules[row].clip=v;}
+    void SetUserIntersectionMode(bool v){data.rules[row].custom=v;}
+    void SetIntersectionEnable(bool v){data.rules[row].collision=v;}
+    void SetItemChangeEnable(bool v){data.rules[row].convert=v;}
+    void SetAutoDeleteFrame(int n){data.expiry[row]=n;}
 };
 
 #endif

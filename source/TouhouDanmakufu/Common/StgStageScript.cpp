@@ -145,7 +145,6 @@ T& StgComponent<T>::Get() {
   return *local_;
 }
 template class StgComponent<StgHitboxes>;
-template class StgComponent<LaserBase::ReserveShotList>;
 
 MotionState::MotionState(MotionState&& other) noexcept:MotionState(nullptr){*this=std::move(other);}
 MotionState& MotionState::operator=(MotionState&& other) noexcept {
@@ -260,25 +259,26 @@ struct StgStageScriptObjectManager::Batch {
     ShotExtras extras;
     MotionDomain plans,items;
     std::vector<MotionState> item_motion,shot_motion;
-    StgComponent<StgHitboxes>::Store boxes;
-    StgComponent<LaserBase::ReserveShotList>::Store reservations;
     bool active{};
 };
 
 auto StgStageScriptObjectManager::Extras()->ShotExtras& {return batch_->extras;}
-int StgStageScriptObjectManager::AddNormal(_int64 owner,bool active){
+static_assert(StgStageScript::OBJ_LOOSE_LASER==StgStageScript::OBJ_SHOT+int(ShotView::Beam::loose));
+static_assert(StgStageScript::OBJ_STRAIGHT_LASER==StgStageScript::OBJ_SHOT+int(ShotView::Beam::straight));
+static_assert(StgStageScript::OBJ_CURVE_LASER==StgStageScript::OBJ_SHOT+int(ShotView::Beam::curve));
+int StgStageScriptObjectManager::AddNormal(_int64 owner,bool active,ShotView::Beam form){
     auto pri=double(stageController_->GetStageInformation()->GetShotObjectPriority())/(GetRenderBucketCapacity()-1);
-    return insert_shot(owner,active,pri);
+    return insert_shot(owner,active,pri,form);
 }
-int StgStageScriptObjectManager::insert_shot(_int64 owner,bool active,double pri){
+int StgStageScriptObjectManager::insert_shot(_int64 owner,bool active,double pri,ShotView::Beam form){
     EnsureSpace();
     auto id=world_.insert(engine::world::Kind::shot);
     if(id<shells_.size() && shells_[id]){shells_[id]->SetObjectManager(nullptr);shells_[id]=nullptr;}
     legacy_[id]=nullptr;
-    auto i=shots_.append({id,owner,LaserBase::OWNER_ENEMY,DirectGraphics::MODE_BLEND_NONE,pri,false});
+    auto i=shots_.append({id,owner,ShotView::OWNER_ENEMY,DirectGraphics::MODE_BLEND_NONE,pri,false},form);
     world_.relocate(id,i);
     ++totalObjectCreateCount_;
-    batch_->shot_motion.emplace_back(stageController_).BindMotion(batch_->plans,id,true);
+    batch_->shot_motion.emplace_back(stageController_).BindMotion(batch_->plans,id,form==ShotView::Beam::normal);
     if(active)ActivateObject(id,true);
     return int(id);
 }
@@ -290,6 +290,7 @@ void StgStageScriptObjectManager::ReleaseShot(unsigned id){
     shots_.erase(i);
     extras.contacts.erase(id);
     extras.boxes.erase(id);
+    extras.curves.erase(id);
     if(auto* children=extras.pending.find(id)){
         auto remaining=std::move(*children);
         extras.pending.erase(id);
@@ -306,7 +307,13 @@ MotionState* StgStageScriptObjectManager::Movement(int id){
 }
 double StgStageScriptObjectManager::BodyAxis(int id,bool y,std::optional<double> set){
     auto& mover=*Movement(id);
-    if(set){if(y)mover.SetPositionY(*set);else mover.SetPositionX(*set);}
+    if(set){
+        if(y)mover.SetPositionY(*set);else mover.SetPositionX(*set);
+        if(Shot(id) && shots_.form(Index(id))==ShotView::Beam::loose){
+            auto i=shots_.laser_row[Index(id)];
+            (y?shots_.lasers.tail_y:shots_.lasers.tail_x)[i]=*set;
+        }
+    }
     return y?mover.GetPositionY():mover.GetPositionX();
 }
 void StgStageScriptObjectManager::CompactBodies(){
@@ -350,16 +357,6 @@ int StgStageScriptObjectManager::AddObject(Entry obj, bool active) {
   int id = DxScriptObjectManager::AddObject(obj, active);
   if (id < 0) return id;
   if(auto* move=obj->MovePart())move->BindMotion(batch_->plans,id,false);
-  switch (obj->GetObjectType()) {
-  case StgStageScript::OBJ_LOOSE_LASER   :
-  case StgStageScript::OBJ_STRAIGHT_LASER:
-  case StgStageScript::OBJ_CURVE_LASER   : {
-    auto* shot = static_cast<LaserBase*>(obj.GetPointer());
-    shot->boxes_.Bind(batch_->boxes, id);
-    shot->reservations_.Bind(batch_->reservations, id);
-    break;
-  }
-  }
   return id;
 }
 
@@ -437,7 +434,7 @@ void StgStageScriptObjectManager::WorkActive() {
     bool shot=Shot(id);
     auto* obj=item||shot?nullptr:GetObjectPointer(id);
     if(!item && !shot && (!obj||obj->IsDeleted()))continue;
-    int type=item?item_code:shot?shot_code:obj->GetObjectType();
+    int type=item?item_code:shot?shot_type(id):obj->GetObjectType();
     if constexpr(observe)woo::Order::mark(woo::Order::work,id,type);
     auto* pool=item?&items:&shots;
     if (pending && pending != pool) flush();
@@ -1771,7 +1768,7 @@ gstd::value StgStageScript::Func_DeleteShotAll(gstd::script_machine* machine, in
 		break;
 	}
 
-	stageController->GetShotManager()->DeleteInCircle(typeDel, typeTo, LaserBase::OWNER_ENEMY, 0, 0, 256 * 256);
+	stageController->GetShotManager()->DeleteInCircle(typeDel, typeTo, ShotView::OWNER_ENEMY, 0, 0, 256 * 256);
 
 	return value();
 }
@@ -1810,7 +1807,7 @@ gstd::value StgStageScript::Func_DeleteShotInCircle(gstd::script_machine* machin
 		break;
 	}
 
-	stageController->GetShotManager()->DeleteInCircle(typeDel, typeTo, LaserBase::OWNER_ENEMY, posX, posY, radius);
+	stageController->GetShotManager()->DeleteInCircle(typeDel, typeTo, ShotView::OWNER_ENEMY, posX, posY, radius);
 
 	return value();
 }
@@ -1828,7 +1825,7 @@ double StgStageScript::CreateNormalShot(StgStageScript* script,double const* arg
 		double angle = args[3];
 		int idShot = (int)args[4];
 		int delay = (int)args[5];
-		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? LaserBase::OWNER_PLAYER : LaserBase::OWNER_ENEMY;
+		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
 		obj->SetX(posX);
 		obj->SetY(posY);
@@ -1864,7 +1861,7 @@ gstd::value StgStageScript::Func_CreateShotA2(gstd::script_machine* machine, int
 		double maxSpeed = argv[5].as_real();
 		int idShot = (int)argv[6].as_real();
 		int delay = (int)argv[7].as_real();
-		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? LaserBase::OWNER_PLAYER : LaserBase::OWNER_ENEMY;
+		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
 		obj->SetX(posX);
 		obj->SetY(posY);
@@ -1904,7 +1901,7 @@ gstd::value StgStageScript::Func_CreateShotOA1(gstd::script_machine* machine, in
 		double angle = argv[2].as_real();
 		int idShot = (int)argv[3].as_real();
 		int delay = (int)argv[4].as_real();
-		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? LaserBase::OWNER_PLAYER : LaserBase::OWNER_ENEMY;
+		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
 		obj->SetX(posX);
 		obj->SetY(posY);
@@ -1933,7 +1930,7 @@ gstd::value StgStageScript::Func_CreateShotB1(gstd::script_machine* machine, int
 		double speedY = argv[3].as_real();
 		int idShot = (int)argv[4].as_real();
 		int delay = (int)argv[5].as_real();
-		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? LaserBase::OWNER_PLAYER : LaserBase::OWNER_ENEMY;
+		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
 		obj->SetX(posX);
 		obj->SetY(posY);
@@ -1969,7 +1966,7 @@ gstd::value StgStageScript::Func_CreateShotB2(gstd::script_machine* machine, int
 		double maxSpeedY = argv[7].as_real();
 		int idShot = (int)argv[8].as_real();
 		int delay = (int)argv[9].as_real();
-		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? LaserBase::OWNER_PLAYER : LaserBase::OWNER_ENEMY;
+		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
 		obj->SetX(posX);
 		obj->SetY(posY);
@@ -2011,7 +2008,7 @@ gstd::value StgStageScript::Func_CreateShotOB1(gstd::script_machine* machine, in
 		double speedY = argv[2].as_real();
 		int idShot = (int)argv[3].as_real();
 		int delay = (int)argv[4].as_real();
-		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? LaserBase::OWNER_PLAYER : LaserBase::OWNER_ENEMY;
+		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
 		obj->SetX(posX);
 		obj->SetY(posY);
@@ -2033,9 +2030,9 @@ gstd::value StgStageScript::Func_CreateLooseLaserA1(gstd::script_machine* machin
 	StgStageScript* script = (StgStageScript*)machine->data;
 	StgStageController* stageController = script->stageController_;
 
-	ref_count_ptr<StgLooseLaserObject>::unsync obj = new StgLooseLaserObject(stageController);
-	obj->SetObjectManager(script->objManager_.GetPointer());
-	int id = script->AddObject(obj);
+    auto& world=stage_objects(machine);
+    int id=world.AddNormal(script->GetScriptID(),true,ShotView::Beam::loose);
+    ShotView obj(world,id);
 	if (id != ID_INVALID) {
 		stageController->GetShotManager()->AddShot(obj);
 		double posX = argv[0].as_real();
@@ -2046,14 +2043,14 @@ gstd::value StgStageScript::Func_CreateLooseLaserA1(gstd::script_machine* machin
 		int width = argv[5].as_real();
 		int idShot = (int)argv[6].as_real();
 		int delay = (int)argv[7].as_real();
-		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? LaserBase::OWNER_PLAYER : LaserBase::OWNER_ENEMY;
+		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
 		obj->SetX(posX);
 		obj->SetY(posY);
-		obj->SetSpeed(speed);
-		obj->SetDirectionAngle(angle);
-		obj->SetLength(length);
-		obj->SetRenderWidth(width);
+		obj.motion()->SetSpeed(speed);
+		obj.motion()->SetDirectionAngle(angle);
+		obj.data.lasers.set_length(obj.slot(),length);
+		obj.data.lasers.set_width(obj.slot(),width);
 		obj->SetShotDataID(idShot);
 		obj->SetDelay(delay);
 		obj->SetOwnerType(typeOwner);
@@ -2067,9 +2064,9 @@ gstd::value StgStageScript::Func_CreateStraightLaserA1(gstd::script_machine* mac
 	StgStageScript* script = (StgStageScript*)machine->data;
 	StgStageController* stageController = script->stageController_;
 
-	ref_count_ptr<StgStraightLaserObject>::unsync obj = new StgStraightLaserObject(stageController);
-	obj->SetObjectManager(script->objManager_.GetPointer());
-	int id = script->AddObject(obj);
+    auto& world=stage_objects(machine);
+    int id=world.AddNormal(script->GetScriptID(),true,ShotView::Beam::straight);
+    ShotView obj(world,id);
 	if (id != ID_INVALID) {
 		stageController->GetShotManager()->AddShot(obj);
 		double posX = argv[0].as_real();
@@ -2080,13 +2077,13 @@ gstd::value StgStageScript::Func_CreateStraightLaserA1(gstd::script_machine* mac
 		int deleteFrame = (int)argv[5].as_real();
 		int idShot = (int)argv[6].as_real();
 		int delay = (int)argv[7].as_real();
-		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? LaserBase::OWNER_PLAYER : LaserBase::OWNER_ENEMY;
+		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
 		obj->SetX(posX);
 		obj->SetY(posY);
-		obj->SetLaserAngle(angle);
-		obj->SetLength(length);
-		obj->SetRenderWidth(width);
+		obj.data.lasers.direction[obj.slot()]=angle;
+		obj.data.lasers.set_length(obj.slot(),length);
+		obj.data.lasers.set_width(obj.slot(),width);
 		obj->SetAutoDeleteFrame(deleteFrame);
 		obj->SetShotDataID(idShot);
 		obj->SetDelay(delay);
@@ -2099,9 +2096,9 @@ gstd::value StgStageScript::Func_CreateCurveLaserA1(gstd::script_machine* machin
 	StgStageScript* script = (StgStageScript*)machine->data;
 	StgStageController* stageController = script->stageController_;
 
-	ref_count_ptr<StgCurveLaserObject>::unsync obj = new StgCurveLaserObject(stageController);
-	obj->SetObjectManager(script->objManager_.GetPointer());
-	int id = script->AddObject(obj);
+    auto& world=stage_objects(machine);
+    int id=world.AddNormal(script->GetScriptID(),true,ShotView::Beam::curve);
+    ShotView obj(world,id);
 	if (id != ID_INVALID) {
 		stageController->GetShotManager()->AddShot(obj);
 		double posX = argv[0].as_real();
@@ -2112,14 +2109,14 @@ gstd::value StgStageScript::Func_CreateCurveLaserA1(gstd::script_machine* machin
 		int width = argv[5].as_real();
 		int idShot = (int)argv[6].as_real();
 		int delay = (int)argv[7].as_real();
-		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? LaserBase::OWNER_PLAYER : LaserBase::OWNER_ENEMY;
+		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
 		obj->SetX(posX);
 		obj->SetY(posY);
-		obj->SetSpeed(speed);
-		obj->SetDirectionAngle(angle);
-		obj->SetLength(length);
-		obj->SetRenderWidth(width);
+		obj.motion()->SetSpeed(speed);
+		obj.motion()->SetDirectionAngle(angle);
+		obj.data.lasers.set_length(obj.slot(),length);
+		obj.data.lasers.set_width(obj.slot(),width);
 		obj->SetShotDataID(idShot);
 		obj->SetDelay(delay);
 		obj->SetOwnerType(typeOwner);
@@ -2183,7 +2180,7 @@ gstd::value StgStageScript::Func_GetShotIdInCircleA1(gstd::script_machine* machi
 	int px = (int)argv[0].as_real();
 	int py = (int)argv[1].as_real();
 	int radius = (int)argv[2].as_real();
-	int typeOwner = script->GetScriptType() == TYPE_PLAYER ? LaserBase::OWNER_ENEMY : LaserBase::OWNER_PLAYER;
+	int typeOwner = script->GetScriptType() == TYPE_PLAYER ? ShotView::OWNER_ENEMY : ShotView::OWNER_PLAYER;
 
 	std::vector<int> listID = shotManager->GetShotIdInCircle(typeOwner, px, py, radius);
 	std::vector<double> listRes;
@@ -2204,16 +2201,16 @@ gstd::value StgStageScript::Func_GetShotIdInCircleA2(gstd::script_machine* machi
 	int radius = (int)argv[2].as_real();
 	int target = (int)argv[3].as_real();
 
-	int typeOwner = LaserBase::OWNER_NULL;
+	int typeOwner = ShotView::OWNER_NULL;
 	switch (target) {
 	case TARGET_ALL:
-		typeOwner = LaserBase::OWNER_NULL;
+		typeOwner = ShotView::OWNER_NULL;
 		break;
 	case TARGET_PLAYER:
-		typeOwner = LaserBase::OWNER_PLAYER;
+		typeOwner = ShotView::OWNER_PLAYER;
 		break;
 	case TARGET_ENEMY:
-		typeOwner = LaserBase::OWNER_ENEMY;
+		typeOwner = ShotView::OWNER_ENEMY;
 		break;
 	}
 
@@ -2238,7 +2235,7 @@ auto StgStageScript::set_graze_interval(gstd::script_machine* machine, int, gstd
 	auto* script = static_cast<StgStageScript*>(machine->data);
 	auto& world=script->Objects();
     int id=int(argv[0].as_real());
-    if(world.Shot(id))world.shots_.interval[world.Index(id)]=std::max(1,int(argv[1].as_real()));
+    if(world.Shot(id)&&world.shots_.form(world.Index(id))==ShotView::Beam::normal)world.shots_.interval[world.Index(id)]=std::max(1,int(argv[1].as_real()));
     return {};
 }
 gstd::value StgStageScript::Func_GetShotCount(gstd::script_machine* machine, int argc, gstd::value const* argv)
@@ -2248,16 +2245,16 @@ gstd::value StgStageScript::Func_GetShotCount(gstd::script_machine* machine, int
 	StgShotManager* shotManager = stageController->GetShotManager();
 
 	int target = (int)argv[0].as_real();
-	int typeOwner = LaserBase::OWNER_NULL;
+	int typeOwner = ShotView::OWNER_NULL;
 	switch (target) {
 	case TARGET_ALL:
-		typeOwner = LaserBase::OWNER_NULL;
+		typeOwner = ShotView::OWNER_NULL;
 		break;
 	case TARGET_PLAYER:
-		typeOwner = LaserBase::OWNER_PLAYER;
+		typeOwner = ShotView::OWNER_PLAYER;
 		break;
 	case TARGET_ENEMY:
-		typeOwner = LaserBase::OWNER_ENEMY;
+		typeOwner = ShotView::OWNER_ENEMY;
 		break;
 	}
 
@@ -2604,6 +2601,11 @@ gstd::value StgStageScript::Func_ObjMove_SetX(gstd::script_machine* machine, int
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
+    if(script->Objects().Shot(id)){
+        ShotView view(stage_objects(machine),id);
+        view.SetX(argv[1].as_real());
+        return {};
+    }
 	auto* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
@@ -2622,6 +2624,11 @@ gstd::value StgStageScript::Func_ObjMove_SetY(gstd::script_machine* machine, int
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
+    if(script->Objects().Shot(id)){
+        ShotView view(stage_objects(machine),id);
+        view.SetY(argv[1].as_real());
+        return {};
+    }
 	auto* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
@@ -2640,6 +2647,11 @@ gstd::value StgStageScript::Func_ObjMove_SetPosition(gstd::script_machine* machi
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
+    if(script->Objects().Shot(id)){
+        ShotView view(stage_objects(machine),id);
+        view.SetX(argv[1].as_real());view.SetY(argv[2].as_real());
+        return {};
+    }
 	auto* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
@@ -3221,28 +3233,12 @@ gstd::value StgStageScript::Func_ObjShot_Create(gstd::script_machine* machine, i
 	StgStageController* stageController = script->stageController_;
 
 	int type = (int)argv[0].as_real();
-	ref_count_ptr<LaserBase>::unsync obj;
-	if (type == OBJ_SHOT) {
-		auto& world=static_cast<StgStageScriptObjectManager&>(script->Objects());
-        int key=world.AddNormal(script->GetScriptID(),false);
-        ShotView(world,key).SetOwnerType(script->GetScriptType()==TYPE_PLAYER?LaserBase::OWNER_PLAYER:LaserBase::OWNER_ENEMY);
-        return value(machine->get_engine()->get_real_type(),double(key));
-	} else if (type == OBJ_LOOSE_LASER) {
-		obj = new StgLooseLaserObject(stageController);
-	} else if (type == OBJ_STRAIGHT_LASER) {
-		obj = new StgStraightLaserObject(stageController);
-	} else if (type == OBJ_CURVE_LASER) {
-		obj = new StgCurveLaserObject(stageController);
-	}
-
-	int id = ID_INVALID;
-	if (obj != NULL) {
-		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? LaserBase::OWNER_PLAYER : LaserBase::OWNER_ENEMY;
-		obj->SetOwnerType(typeOwner);
-
-		obj->SetObjectManager(script->objManager_.GetPointer());
-		id = script->AddObject(obj, false);
-	}
+    int id=ID_INVALID;
+    if(type>=OBJ_SHOT && type<=OBJ_CURVE_LASER){
+        auto& world=stage_objects(machine);
+        id=world.AddNormal(script->GetScriptID(),false,static_cast<ShotView::Beam>(type-OBJ_SHOT));
+        ShotView(world,id).SetOwnerType(script->GetScriptType()==TYPE_PLAYER?ShotView::OWNER_PLAYER:ShotView::OWNER_ENEMY);
+    }
 	return value(machine->get_engine()->get_real_type(), (double)id);
 }
 gstd::value StgStageScript::Func_ObjShot_Regist(gstd::script_machine* machine, int argc, gstd::value const* argv)
@@ -3262,7 +3258,6 @@ gstd::value StgStageScript::Func_ObjShot_Regist(gstd::script_machine* machine, i
 
 		StgShotManager* shotManager = stageController->GetShotManager();
 		shotManager->AddShot(objShot);
-		objShot->Activate();
 
 		script->ActivateObject(objShot->GetObjectID(), true);
 	}
@@ -3282,10 +3277,10 @@ gstd::value StgStageScript::Func_ObjShot_SetSpellResist(gstd::script_machine* ma
 	bool bRegist = argv[1].as_boolean();
 	double life = obj->GetLife();
 	if (bRegist) {
-		life = LaserBase::LIFE_SPELL_REGIST;
+		life = ShotView::LIFE_SPELL_REGIST;
 	} else {
-		if (life >= static_cast<double>(LaserBase::LIFE_SPELL_UNREGIST))
-			life = LaserBase::LIFE_SPELL_UNREGIST;
+		if (life >= static_cast<double>(ShotView::LIFE_SPELL_UNREGIST))
+			life = ShotView::LIFE_SPELL_UNREGIST;
 	}
 	obj->SetLife(life);
 
@@ -3331,7 +3326,7 @@ gstd::value StgStageScript::Func_ObjShot_SetIntersectionCircleA1(gstd::script_ma
 		return value();
 
 	obj->SetUserIntersectionMode(true);
-	int typeTarget = obj->GetOwnerType() == LaserBase::OWNER_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT : StgIntersectionTarget::TYPE_ENEMY_SHOT;
+	int typeTarget = obj->GetOwnerType() == ShotView::OWNER_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT : StgIntersectionTarget::TYPE_ENEMY_SHOT;
 
 	StgIntersectionManager* intersectionManager = stageController->GetIntersectionManager();
 	int px = (int)obj->GetPositionX();
@@ -3362,7 +3357,7 @@ gstd::value StgStageScript::Func_ObjShot_SetIntersectionCircleA2(gstd::script_ma
 		return value();
 
 	obj->SetUserIntersectionMode(true);
-	int typeTarget = obj->GetOwnerType() == LaserBase::OWNER_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT : StgIntersectionTarget::TYPE_ENEMY_SHOT;
+	int typeTarget = obj->GetOwnerType() == ShotView::OWNER_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT : StgIntersectionTarget::TYPE_ENEMY_SHOT;
 
 	StgIntersectionManager* intersectionManager = stageController->GetIntersectionManager();
 	int px = (int)argv[1].as_real();
@@ -3394,7 +3389,7 @@ gstd::value StgStageScript::Func_ObjShot_SetIntersectionLine(gstd::script_machin
 		return value();
 
 	obj->SetUserIntersectionMode(true);
-	int typeTarget = obj->GetOwnerType() == LaserBase::OWNER_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT : StgIntersectionTarget::TYPE_ENEMY_SHOT;
+	int typeTarget = obj->GetOwnerType() == ShotView::OWNER_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT : StgIntersectionTarget::TYPE_ENEMY_SHOT;
 
 	StgIntersectionManager* intersectionManager = stageController->GetIntersectionManager();
 	int px1 = (int)argv[1].as_real();
@@ -3425,7 +3420,7 @@ gstd::value StgStageScript::Func_ObjShot_IsSpellResist(gstd::script_machine* mac
 	if (!obj.valid())
 		return value();
 
-	bool res = obj->GetLife() == static_cast<double>(LaserBase::LIFE_SPELL_REGIST);
+	bool res = obj->GetLife() == static_cast<double>(ShotView::LIFE_SPELL_REGIST);
 	return value(machine->get_engine()->get_boolean_type(), res);
 }
 
@@ -3434,12 +3429,12 @@ gstd::value StgStageScript::Func_ObjLaser_SetLength(gstd::script_machine* machin
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgLaserObject* obj = dynamic_cast<StgLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()==ShotView::Beam::normal)
 		return value();
 
 	int length = (int)argv[1].as_real();
-	obj->SetLength(length);
+	obj.data.lasers.set_length(obj.slot(),length);
 
 	return value();
 }
@@ -3447,12 +3442,12 @@ gstd::value StgStageScript::Func_ObjLaser_SetRenderWidth(gstd::script_machine* m
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgLaserObject* obj = dynamic_cast<StgLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()==ShotView::Beam::normal)
 		return value();
 
 	int width = (int)argv[1].as_real();
-	obj->SetRenderWidth(width);
+	obj.data.lasers.set_width(obj.slot(),width);
 
 	return value();
 }
@@ -3460,12 +3455,12 @@ gstd::value StgStageScript::Func_ObjLaser_SetIntersectionWidth(gstd::script_mach
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgLaserObject* obj = dynamic_cast<StgLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()==ShotView::Beam::normal)
 		return value();
 
 	int width = (int)argv[1].as_real() / 2;
-	obj->SetIntersectionWidth(width);
+	obj.data.lasers.hit_width[obj.slot()]=width;
 
 	return value();
 }
@@ -3473,13 +3468,13 @@ gstd::value StgStageScript::Func_ObjLaser_SetInvalidLength(gstd::script_machine*
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgLaserObject* obj = dynamic_cast<StgLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()==ShotView::Beam::normal)
 		return value();
 
 	int start = (int)argv[1].as_real();
 	int end = (int)argv[2].as_real();
-	obj->SetInvalidLength(start, end);
+	obj.data.lasers.trim_start[obj.slot()]=start;obj.data.lasers.trim_end[obj.slot()]=end;
 
 	return value();
 }
@@ -3487,12 +3482,12 @@ gstd::value StgStageScript::Func_ObjLaser_SetGrazeInvalidFrame(gstd::script_mach
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgLaserObject* obj = dynamic_cast<StgLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()==ShotView::Beam::normal)
 		return value();
 
 	int frame = (int)argv[1].as_real();
-	obj->SetGrazeInvalidFrame(frame);
+	obj.data.interval[obj.row]=frame>0?frame:INT_MAX;
 
 	return value();
 }
@@ -3500,12 +3495,12 @@ gstd::value StgStageScript::Func_ObjLaser_SetItemDistance(gstd::script_machine* 
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgLaserObject* obj = dynamic_cast<StgLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()==ShotView::Beam::normal)
 		return value();
 
 	double dist = argv[1].as_real();
-	obj->SetItemDistance(dist);
+	obj.data.lasers.item_spacing[obj.slot()]=dist;
 
 	return value();
 }
@@ -3513,45 +3508,45 @@ gstd::value StgStageScript::Func_ObjLaser_GetLength(gstd::script_machine* machin
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgLaserObject* obj = dynamic_cast<StgLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()==ShotView::Beam::normal)
 		return script->CreateRealValue(0);
 
-	int length = obj->GetLength();
+	int length = obj.data.lasers.length[obj.slot()];
 	return value(machine->get_engine()->get_real_type(), (double)length);
 }
 gstd::value StgStageScript::Func_ObjLaser_GetRenderWidth(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgLaserObject* obj = dynamic_cast<StgLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()==ShotView::Beam::normal)
 		return script->CreateRealValue(0);
 
-	int width = obj->GetRenderWidth();
+	int width = obj.data.lasers.width[obj.slot()];
 	return value(machine->get_engine()->get_real_type(), (double)width);
 }
 gstd::value StgStageScript::Func_ObjLaser_GetIntersectionWidth(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgLaserObject* obj = dynamic_cast<StgLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()==ShotView::Beam::normal)
 		return script->CreateRealValue(0);
 
-	int width = obj->GetIntersectionWidth();
+	int width = obj.data.lasers.hit_width[obj.slot()];
 	return value(machine->get_engine()->get_real_type(), (double)width);
 }
 gstd::value StgStageScript::Func_ObjStLaser_SetAngle(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgStraightLaserObject* obj = dynamic_cast<StgStraightLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()!=ShotView::Beam::straight)
 		return value();
 
 	double angle = argv[1].as_real();
-	obj->SetLaserAngle(angle);
+	obj.data.lasers.direction[obj.slot()]=angle;
 
 	return value();
 }
@@ -3559,23 +3554,23 @@ gstd::value StgStageScript::Func_ObjStLaser_GetAngle(gstd::script_machine* machi
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgStraightLaserObject* obj = dynamic_cast<StgStraightLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()!=ShotView::Beam::straight)
 		return script->CreateRealValue(0);
 
-	double angle = obj->GetLaserAngle();
+	double angle = obj.data.lasers.direction[obj.slot()];
 	return value(machine->get_engine()->get_real_type(), (double)angle);
 }
 gstd::value StgStageScript::Func_ObjStLaser_SetSource(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgStraightLaserObject* obj = dynamic_cast<StgStraightLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()!=ShotView::Beam::straight)
 		return value();
 
 	bool bEnable = argv[1].as_boolean();
-	obj->SetSourceEnable(bEnable);
+	obj.data.lasers.source[obj.slot()]=bEnable;
 
 	return value();
 }
@@ -3583,14 +3578,14 @@ gstd::value StgStageScript::Func_ObjCrLaser_SetTipDecrement(gstd::script_machine
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgCurveLaserObject* obj = dynamic_cast<StgCurveLaserObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
+    ShotView obj(stage_objects(machine),id);
+    if (obj.form()!=ShotView::Beam::curve)
 		return value();
 
 	double dec = argv[1].as_real();
 	dec = min(dec, 1);
 	dec = max(dec, 0);
-	obj->SetTipDecrement(dec);
+	obj.data.lasers.tip[obj.slot()]=dec;
 
 	return value();
 }
@@ -3891,7 +3886,7 @@ gstd::value StgStagePlayerScript::Func_CreatePlayerShotA1(gstd::script_machine* 
 		double life = (double)argv[5].as_real();
 		int idShot = (int)argv[6].as_real();
 
-		obj->SetOwnerType(LaserBase::OWNER_PLAYER);
+		obj->SetOwnerType(ShotView::OWNER_PLAYER);
 		obj->SetX(posX);
 		obj->SetY(posY);
 		obj.motion()->SetSpeed(speed);
@@ -4129,12 +4124,12 @@ double gstd::object_leaf(NumericBinding binding,void* owner,double const* args) 
     case get_angle:return move->GetDirectionAngle();
     case set_speed:move->SetSpeed(args[1]);break;
     case set_angle:move->SetDirectionAngle(args[1]);break;
-    case set_x:case render_x_set:move->SetPositionX(args[1]);break;
-    case set_y:case render_y_set:move->SetPositionY(args[1]);break;
+    case set_x:case render_x_set:manager.BodyAxis(id,false,args[1]);break;
+    case set_y:case render_y_set:manager.BodyAxis(id,true,args[1]);break;
     case render_z:return items.z[i];
     case alpha:manager.BodyAlpha(id,int(args[1]));break;
     case scale:items.scale[i]=woo::Vec3(args[1],args[2],args[3]);break;
-    case position:move->SetPositionX(args[1]);move->SetPositionY(args[2]);items.z[i]=args[3];break;
+    case position:manager.BodyAxis(id,false,args[1]);manager.BodyAxis(id,true,args[2]);items.z[i]=args[3];break;
     case priority:items.priority[i]=std::clamp(double(int(args[1]+.5))/(manager.GetRenderBucketCapacity()-1),0.,1.);break;
     default:break;
     }
