@@ -643,6 +643,7 @@ public:
 **********************************************************/
 class SpriteList2D : public RenderObjectTLX {
 public:
+    bool item_quads{};
 	SpriteList2D();
 	virtual int GetVertexCount();
 	virtual void Render();

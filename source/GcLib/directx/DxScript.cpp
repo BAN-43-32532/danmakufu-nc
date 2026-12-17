@@ -941,8 +941,9 @@ void DxScriptObjectManager::AddObject(int id,Entry obj,bool active)
 {
     if(!world_.capacity())Grow(limit_);
     if(unsigned(id)>=world_.capacity())return;
-    if(Sprite(id))sprites_.erase(world_.row(id));
-    properties_.release(props_[id]);
+    properties_.release(Props(id));
+    if(Sprite(id))sprites_.erase(Index(id));
+    if(Item(id))ReleaseItem(Index(id));
     if(world_.assign(id))++totalObjectCreateCount_;
     legacy_[id]=obj;
     _SetObjectID(obj.GetPointer(),id);
@@ -950,6 +951,11 @@ void DxScriptObjectManager::AddObject(int id,Entry obj,bool active)
 }
 void DxScriptObjectManager::ActivateObject(int id,bool active)
 {
+    if(Item(id)){
+        auto& state=items_.flags[Index(id)];
+        if(std::exchange(state.active,active)!=active){if(active)world_.activate(id,true);else world_.suspend(id);}
+        return;
+    }
     if(Sprite(id)){
         auto& on=sprites_.active[world_.row(id)];
         if(bool(on)!=active){
@@ -978,9 +984,9 @@ void DxScriptObjectManager::DeleteObject(int id)
 {
     if(!Exists(id))return;
     woo::Order::mark(woo::Order::erase,id);
-    properties_.release(props_[id]);
-    if(Sprite(id)){
-        sprites_.erase(world_.row(id));
+    properties_.release(Props(id));
+    if(Sprite(id)||Item(id)){
+        if(Item(id))ReleaseItem(Index(id));else sprites_.erase(Index(id));
         if(world_.erase(id))world_.recycle(id);
     }else if(auto* obj=GetObjectPointer(id)){
         obj->bDeleted_=true;
@@ -992,6 +998,8 @@ void DxScriptObjectManager::ClearObject()
     for(auto* obj:shells_)if(obj)obj->manager_=nullptr;
     shells_.clear();
     legacy_.clear();
+    for(unsigned id=0;id<world_.capacity();++id)if(Item(id))ReleaseItem(Index(id));
+    items_={};
     sprites_=Columns{};
     properties_={};
     props_.assign(world_.capacity(),0);
@@ -1012,7 +1020,7 @@ void DxScriptObjectManager::DeleteObjectByScriptID(_int64 idScript)
 		return;
 
     for(int i=0;i<world_.capacity();++i)
-        if(Exists(i)&&(Sprite(i)?sprites_.owner[world_.row(i)]:GetObjectPointer(i)->GetScriptID())==idScript)DeleteObject(i);
+        if(Exists(i)&&(Sprite(i)?sprites_.owner[Index(i)]:Item(i)?items_.owner[Index(i)]:GetObjectPointer(i)->GetScriptID())==idScript)DeleteObject(i);
 }
 void DxScriptObjectManager::WorkActive()
 {
@@ -1020,6 +1028,11 @@ void DxScriptObjectManager::WorkActive()
  for(std::size_t row=0;row<world_.count(trace);++row){
   auto i=world_.work(row,trace);
   if(trace&&Sprite(world_.ordered(i)))woo::Order::mark(woo::Order::work,world_.ordered(i),DxScript::OBJ_SPRITE_2D);
+  if(auto id=world_.ordered(i);Item(id)){
+    if(trace)woo::Order::mark(woo::Order::work,id,item_code);
+    TickItem(id);
+    continue;
+  }
   auto obj=ActiveAt(i);
   if(obj!=NULL&&!obj->IsDeleted()){
     if(trace)woo::Order::mark(woo::Order::work,obj->GetObjectID(),obj->GetObjectType());
@@ -1034,6 +1047,7 @@ void DxScriptObjectManager::WorkObject()
    else world_.recycle(id);
  });
  sprites_.compact(world_);
+ items_.compact(world_);
  WorkActive();
 
 	//音声再生
@@ -1074,8 +1088,8 @@ void DxScriptObjectManager::PrepareRenderObject() {
     if(!Exists(id))continue;
     auto sprite=Sprite(id);
     auto row=world_.row(id);
-    if(!(sprite?sprites_.visible[row]:legacy_[id]->IsVisible()))continue;
-    auto pri=sprite?sprites_.priority[row]:legacy_[id]->GetRenderPriority();
+    if(!(sprite?sprites_.visible[row]:Item(id)?items_.flags[row].visible:legacy_[id]->IsVisible()))continue;
+    auto pri=sprite?sprites_.priority[row]:Item(id)?items_.priority[row]:legacy_[id]->GetRenderPriority();
     if(!(pri>=0&&pri<=1))throw gstd::wexception(StringUtility::Format(L"Render priority out of range [0,1]: %.9g",pri).c_str());
     objRender_[int(pri*(GetRenderBucketCapacity()-1)+.5)].push_back(id);
   }
@@ -1132,6 +1146,7 @@ void DxScriptObjectManager::DrawBucket(DirectGraphics* graphics,int index,bool* 
     graphics->session.break_sprites();
     for(auto id:objRender_[index]){
         if(Sprite(id)){DrawSprite(graphics,id);continue;}
+        if(Item(id)){graphics->session.break_sprites();continue;}
         auto* obj=GetObjectPointer(id);
         if(!obj)continue;
         graphics->session.break_sprites();
@@ -2447,357 +2462,314 @@ value DxScript::Func_Obj_Delete(script_machine* machine, int argc, value const* 
 	script->DeleteObject(id);
 	return value();
 }
+namespace {
+struct ObjectArg {
+    DxScriptObjectManager& manager;
+    int id;
+};
+ObjectArg object_arg(script_machine* vm,value const* args){
+    return {static_cast<DxScript*>(vm->data)->Objects(),int(args[0].as_real())};
+}
+}
 value DxScript::Func_Obj_IsDeleted(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     return value(machine->get_engine()->get_boolean_type(),bool(!manager.Exists(id)));
 }
 value DxScript::Func_Obj_SetVisible(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.visible[manager.Row(id).row]=argv[1].as_boolean();
+    else if(manager.Item(id))manager.items_.flags[manager.Index(id)].visible=argv[1].as_boolean();
     else if(auto* obj=manager.GetObjectPointer(id))obj->bVisible_=argv[1].as_boolean();
     return value();
 }
 value DxScript::Func_Obj_IsVisible(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    return value(machine->get_engine()->get_boolean_type(),bool(manager.Sprite(id)?manager.sprites_.visible[manager.Row(id).row]:manager.Exists(id)&&manager.GetObjectPointer(id)->IsVisible()));
+    auto [manager,id]=object_arg(machine,argv);
+    return value(machine->get_engine()->get_boolean_type(),bool(manager.Sprite(id)?manager.sprites_.visible[manager.Row(id).row]:manager.Item(id)?manager.items_.flags[manager.Index(id)].visible:manager.Exists(id)&&manager.GetObjectPointer(id)->IsVisible()));
 }
 value DxScript::Func_Obj_SetRenderPriority(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     auto pri=std::clamp(argv[1].as_real(),0.,1.);
     if(manager.Sprite(id))manager.sprites_.priority[manager.Row(id).row]=pri;
+    else if(manager.Item(id))manager.items_.priority[manager.Index(id)]=pri;
     else if(auto* obj=manager.GetObjectPointer(id))obj->SetRenderPriority(pri);
     return value();
 }
 value DxScript::Func_Obj_SetRenderPriorityI(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     auto pri=std::clamp(double(int(argv[1].as_real()+.5))/(manager.GetRenderBucketCapacity()-1),0.,1.);
     if(manager.Sprite(id))manager.sprites_.priority[manager.Row(id).row]=pri;
+    else if(manager.Item(id))manager.items_.priority[manager.Index(id)]=pri;
     else if(auto* obj=manager.GetObjectPointer(id))obj->SetRenderPriority(pri);
     return value();
 }
 gstd::value DxScript::Func_Obj_GetRenderPriority(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    auto pri=manager.Sprite(id)?manager.sprites_.priority[manager.Row(id).row]:manager.Exists(id)?manager.GetObjectPointer(id)->GetRenderPriority():0.;
+    auto [manager,id]=object_arg(machine,argv);
+    auto pri=manager.Sprite(id)?manager.sprites_.priority[manager.Row(id).row]:manager.Item(id)?manager.items_.priority[manager.Index(id)]:manager.Exists(id)?manager.GetObjectPointer(id)->GetRenderPriority():0.;
     return value(machine->get_engine()->get_real_type(),double(pri));
 }
 gstd::value DxScript::Func_Obj_GetRenderPriorityI(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    auto pri=manager.Sprite(id)?manager.sprites_.priority[manager.Row(id).row]:manager.Exists(id)?manager.GetObjectPointer(id)->GetRenderPriority():0.;
+    auto [manager,id]=object_arg(machine,argv);
+    auto pri=manager.Sprite(id)?manager.sprites_.priority[manager.Row(id).row]:manager.Item(id)?manager.items_.priority[manager.Index(id)]:manager.Exists(id)?manager.GetObjectPointer(id)->GetRenderPriority():0.;
     return value(machine->get_engine()->get_real_type(),double(int(pri*(manager.GetRenderBucketCapacity()-1)+.5)));
 }
 
-static auto property_key(DxScriptObjectManager& manager,value const& name) {
-    auto view=name.points();
-    if(!view.empty())return manager.properties_.intern(view);
-    return manager.properties_.intern(engine::text::to_utf32(name.as_string()).value_or(U""));
-}
-gstd::value DxScript::Func_Obj_GetValue(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    if(!manager.Exists(id))return value();
+static auto property_key(script_machine& machine,DxScriptObjectManager& manager,value const& name) {
     auto& store=manager.properties_;
-    auto& handle=manager.props_[id];
-    auto key=property_key(manager,argv[1]);
-    return *store.locate(handle,key,true);
+    return machine.data_sites()[0].property(name,store.epoch,[&] {
+        auto view=name.points();
+        if(!view.empty())return store.intern(view);
+        return store.intern(engine::text::to_utf32(name.as_string()).value_or(U""));
+    });
 }
-gstd::value DxScript::Func_Obj_GetValueD(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    if(!manager.Exists(id))return argv[2];
-    auto& store=manager.properties_;
-    auto& handle=manager.props_[id];
-    auto key=property_key(manager,argv[1]);
-    auto* found=store.locate(handle,key,false);
-    return found?*found:argv[2];
+namespace {
+enum class PropertyOp {read, fallback, write, erase, exists};
+value property(script_machine* vm,value const* args,PropertyOp op) {
+    auto& objects=static_cast<DxScript*>(vm->data)->Objects();
+    auto id=int(args[0].as_real());
+    if(!objects.Exists(id))return op==PropertyOp::fallback?args[2]:value{};
+    auto& head=objects.Props(id);
+    auto& store=objects.properties_;
+    auto key=property_key(*vm,objects,args[1]);
+    if(op==PropertyOp::erase){store.erase({head,key});return {};}
+    auto* found=store.locate(head,key,op==PropertyOp::write||op==PropertyOp::read);
+    if(op==PropertyOp::exists)return value(vm->get_engine()->get_boolean_type(),bool(found));
+    if(op==PropertyOp::write){*found=args[2];return {};}
+    return found?*found:args[2];
 }
-gstd::value DxScript::Func_Obj_SetValue(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    if(!manager.Exists(id))return value();
-    auto& store=manager.properties_;
-    auto& handle=manager.props_[id];
-    auto key=property_key(manager,argv[1]);
-    *store.locate(handle,key,true)=argv[2];
-    return value();
 }
-gstd::value DxScript::Func_Obj_DeleteValue(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    if(!manager.Exists(id))return value();
-    auto& store=manager.properties_;
-    auto& handle=manager.props_[id];
-    auto key=property_key(manager,argv[1]);
-    store.erase({handle,key});
-    return value();
-}
-gstd::value DxScript::Func_Obj_IsValueExists(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    if(!manager.Exists(id))return value();
-    auto& store=manager.properties_;
-    auto& handle=manager.props_[id];
-    auto key=property_key(manager,argv[1]);
-    return value(machine->get_engine()->get_boolean_type(),bool(store.locate(handle,key,false)!=nullptr));
-}
+value DxScript::Func_Obj_GetValue(script_machine* vm,int,value const* args){return property(vm,args,PropertyOp::read);}
+value DxScript::Func_Obj_GetValueD(script_machine* vm,int,value const* args){return property(vm,args,PropertyOp::fallback);}
+value DxScript::Func_Obj_SetValue(script_machine* vm,int,value const* args){return property(vm,args,PropertyOp::write);}
+value DxScript::Func_Obj_DeleteValue(script_machine* vm,int,value const* args){return property(vm,args,PropertyOp::erase);}
+value DxScript::Func_Obj_IsValueExists(script_machine* vm,int,value const* args){return property(vm,args,PropertyOp::exists);}
 value DxScript::Func_Obj_GetType(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?OBJ_SPRITE_2D:manager.Exists(id)?manager.GetObjectPointer(id)->GetObjectType():OBJ_INVALID));
+    auto [manager,id]=object_arg(machine,argv);
+    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?OBJ_SPRITE_2D:manager.Item(id)?manager.item_code:manager.Exists(id)?manager.GetObjectPointer(id)->GetObjectType():OBJ_INVALID));
 }
 
 //Dx関数：オブジェクト操作(RenderObject)
 value DxScript::Func_ObjRender_SetX(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.position[manager.Row(id).row].x=argv[1].as_real();
-    else if(auto* base=manager.GetObjectPointer(id))if(auto* obj=base->RenderPart()){obj->SetX(argv[1].as_real());}
+    else if(manager.Item(id))manager.ItemAxis(manager.Index(id),false,argv[1].as_real());
+    else if(auto* obj=manager.RenderAt(id)){obj->SetX(argv[1].as_real());}
     return value();
 }
 value DxScript::Func_ObjRender_SetY(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.position[manager.Row(id).row].y=argv[1].as_real();
-    else if(auto* base=manager.GetObjectPointer(id))if(auto* obj=base->RenderPart()){obj->SetY(argv[1].as_real());}
+    else if(manager.Item(id))manager.ItemAxis(manager.Index(id),true,argv[1].as_real());
+    else if(auto* obj=manager.RenderAt(id)){obj->SetY(argv[1].as_real());}
     return value();
 }
 value DxScript::Func_ObjRender_SetZ(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.position[manager.Row(id).row].z=argv[1].as_real();
-    else if(auto* base=manager.GetObjectPointer(id))if(auto* obj=base->RenderPart()){obj->SetZ(argv[1].as_real());}
+    else if(manager.Item(id))manager.items_.z[manager.Index(id)]=argv[1].as_real();
+    else if(auto* obj=manager.RenderAt(id)){obj->SetZ(argv[1].as_real());}
     return value();
 }
 value DxScript::Func_ObjRender_SetPosition(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.position[manager.Row(id).row]=woo::Vec3(argv[1].as_real(),argv[2].as_real(),argv[3].as_real());
-    else if(auto* base=manager.GetObjectPointer(id))if(auto* obj=base->RenderPart()){obj->SetX(argv[1].as_real());obj->SetY(argv[2].as_real());obj->SetZ(argv[3].as_real());}
+    else if(manager.Item(id)){auto i=manager.Index(id);manager.ItemAxis(i,false,argv[1].as_real());manager.ItemAxis(i,true,argv[2].as_real());manager.items_.z[i]=argv[3].as_real();}
+    else if(auto* obj=manager.RenderAt(id)){obj->SetX(argv[1].as_real());obj->SetY(argv[2].as_real());obj->SetZ(argv[3].as_real());}
     return value();
 }
 value DxScript::Func_ObjRender_SetAngleX(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.angle[manager.Row(id).row].x=argv[1].as_real();
-    else if(auto* base=manager.GetObjectPointer(id))if(auto* obj=base->RenderPart()){obj->SetAngleX(argv[1].as_real());}
+    else if(manager.Item(id))manager.items_.angle[manager.Index(id)].x=argv[1].as_real();
+    else if(auto* obj=manager.RenderAt(id)){obj->SetAngleX(argv[1].as_real());}
     return value();
 }
 value DxScript::Func_ObjRender_SetAngleY(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.angle[manager.Row(id).row].y=argv[1].as_real();
-    else if(auto* base=manager.GetObjectPointer(id))if(auto* obj=base->RenderPart()){obj->SetAngleY(argv[1].as_real());}
+    else if(manager.Item(id))manager.items_.angle[manager.Index(id)].y=argv[1].as_real();
+    else if(auto* obj=manager.RenderAt(id)){obj->SetAngleY(argv[1].as_real());}
     return value();
 }
 value DxScript::Func_ObjRender_SetAngleZ(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.angle[manager.Row(id).row].z=argv[1].as_real();
-    else if(auto* base=manager.GetObjectPointer(id))if(auto* obj=base->RenderPart()){obj->SetAngleZ(argv[1].as_real());}
+    else if(manager.Item(id))manager.items_.angle[manager.Index(id)].z=argv[1].as_real();
+    else if(auto* obj=manager.RenderAt(id)){obj->SetAngleZ(argv[1].as_real());}
     return value();
 }
 value DxScript::Func_ObjRender_SetAngleXYZ(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.angle[manager.Row(id).row]=woo::Vec3(argv[1].as_real(),argv[2].as_real(),argv[3].as_real());
-    else if(auto* base=manager.GetObjectPointer(id))if(auto* obj=base->RenderPart()){obj->SetAngleX(argv[1].as_real());obj->SetAngleY(argv[2].as_real());obj->SetAngleZ(argv[3].as_real());}
+    else if(manager.Item(id))manager.items_.angle[manager.Index(id)]=woo::Vec3(argv[1].as_real(),argv[2].as_real(),argv[3].as_real());
+    else if(auto* obj=manager.RenderAt(id)){obj->SetAngleX(argv[1].as_real());obj->SetAngleY(argv[2].as_real());obj->SetAngleZ(argv[3].as_real());}
     return value();
 }
 value DxScript::Func_ObjRender_SetScaleX(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.scale[manager.Row(id).row].x=argv[1].as_real();
-    else if(auto* base=manager.GetObjectPointer(id))if(auto* obj=base->RenderPart()){obj->SetScaleX(argv[1].as_real());}
+    else if(manager.Item(id))manager.items_.scale[manager.Index(id)].x=argv[1].as_real();
+    else if(auto* obj=manager.RenderAt(id)){obj->SetScaleX(argv[1].as_real());}
     return value();
 }
 value DxScript::Func_ObjRender_SetScaleY(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.scale[manager.Row(id).row].y=argv[1].as_real();
-    else if(auto* base=manager.GetObjectPointer(id))if(auto* obj=base->RenderPart()){obj->SetScaleY(argv[1].as_real());}
+    else if(manager.Item(id))manager.items_.scale[manager.Index(id)].y=argv[1].as_real();
+    else if(auto* obj=manager.RenderAt(id)){obj->SetScaleY(argv[1].as_real());}
     return value();
 }
 value DxScript::Func_ObjRender_SetScaleZ(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.scale[manager.Row(id).row].z=argv[1].as_real();
-    else if(auto* base=manager.GetObjectPointer(id))if(auto* obj=base->RenderPart()){obj->SetScaleZ(argv[1].as_real());}
+    else if(manager.Item(id))manager.items_.scale[manager.Index(id)].z=argv[1].as_real();
+    else if(auto* obj=manager.RenderAt(id)){obj->SetScaleZ(argv[1].as_real());}
     return value();
 }
 value DxScript::Func_ObjRender_SetScaleXYZ(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.scale[manager.Row(id).row]=woo::Vec3(argv[1].as_real(),argv[2].as_real(),argv[3].as_real());
-    else if(auto* base=manager.GetObjectPointer(id))if(auto* obj=base->RenderPart()){obj->SetScaleX(argv[1].as_real());obj->SetScaleY(argv[2].as_real());obj->SetScaleZ(argv[3].as_real());}
+    else if(manager.Item(id))manager.items_.scale[manager.Index(id)]=woo::Vec3(argv[1].as_real(),argv[2].as_real(),argv[3].as_real());
+    else if(auto* obj=manager.RenderAt(id)){obj->SetScaleX(argv[1].as_real());obj->SetScaleY(argv[2].as_real());obj->SetScaleZ(argv[3].as_real());}
     return value();
 }
 value DxScript::Func_ObjRender_SetColor(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.Row(id).SetColor(int(argv[1].as_real()),int(argv[2].as_real()),int(argv[3].as_real()));
+    else if(manager.Item(id))manager.ItemColor(manager.Index(id),int(argv[1].as_real()),int(argv[2].as_real()),int(argv[3].as_real()));
     else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->SetColor(int(argv[1].as_real()),int(argv[2].as_real()),int(argv[3].as_real()));
     return value();
 }
 value DxScript::Func_ObjRender_SetColorHSV(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     D3DCOLOR color=0xffffffffu;
     ColorAccess::SetColorHSV(color,int(argv[1].as_real()),int(argv[2].as_real()),int(argv[3].as_real()));
     if(manager.Sprite(id))manager.Row(id).SetColor(ColorAccess::GetColorR(color),ColorAccess::GetColorG(color),ColorAccess::GetColorB(color));
+    else if(manager.Item(id))manager.ItemColor(manager.Index(id),ColorAccess::GetColorR(color),ColorAccess::GetColorG(color),ColorAccess::GetColorB(color));
     else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->SetColor(ColorAccess::GetColorR(color),ColorAccess::GetColorG(color),ColorAccess::GetColorB(color));
     return value();
 }
 value DxScript::Func_ObjRender_SetAlpha(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.Row(id).SetAlpha(int(argv[1].as_real()));
+    else if(manager.Item(id))manager.ItemAlpha(manager.Index(id),int(argv[1].as_real()));
     else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->SetAlpha(int(argv[1].as_real()));
     return value();
 }
 value DxScript::Func_ObjRender_SetBlendType(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.blend[manager.Row(id).row]=int(argv[1].as_real());
+    else if(manager.Item(id))manager.items_.blend[manager.Index(id)]=int(argv[1].as_real());
     else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->typeBlend_=int(argv[1].as_real());
     return value();
 }
 value DxScript::Func_ObjRender_GetX(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    auto* base=manager.Sprite(id)?nullptr:manager.GetObjectPointer(id);
-    auto* obj=base?base->RenderPart():nullptr;
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.position[manager.Row(id).row].x:obj?obj->GetPosition().x:0.));
+    auto [manager,id]=object_arg(machine,argv);
+    auto* obj=manager.Sprite(id)||manager.Item(id)?nullptr:manager.RenderAt(id);
+    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.position[manager.Row(id).row].x:manager.Item(id)?float(manager.ItemAxis(manager.Index(id),false)):obj?obj->GetPosition().x:0.));
 }
 value DxScript::Func_ObjRender_GetY(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    auto* base=manager.Sprite(id)?nullptr:manager.GetObjectPointer(id);
-    auto* obj=base?base->RenderPart():nullptr;
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.position[manager.Row(id).row].y:obj?obj->GetPosition().y:0.));
+    auto [manager,id]=object_arg(machine,argv);
+    auto* obj=manager.Sprite(id)||manager.Item(id)?nullptr:manager.RenderAt(id);
+    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.position[manager.Row(id).row].y:manager.Item(id)?float(manager.ItemAxis(manager.Index(id),true)):obj?obj->GetPosition().y:0.));
 }
 value DxScript::Func_ObjRender_GetZ(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    auto* base=manager.Sprite(id)?nullptr:manager.GetObjectPointer(id);
-    auto* obj=base?base->RenderPart():nullptr;
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.position[manager.Row(id).row].z:obj?obj->position_.z:0.));
+    auto [manager,id]=object_arg(machine,argv);
+    auto* obj=manager.Sprite(id)||manager.Item(id)?nullptr:manager.RenderAt(id);
+    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.position[manager.Row(id).row].z:manager.Item(id)?manager.items_.z[manager.Index(id)]:obj?obj->position_.z:0.));
 }
 gstd::value DxScript::Func_ObjRender_GetAngleX(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    auto* base=manager.Sprite(id)?nullptr:manager.GetObjectPointer(id);
-    auto* obj=base?base->RenderPart():nullptr;
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.angle[manager.Row(id).row].x:obj?obj->angle_.x:0.));
+    auto [manager,id]=object_arg(machine,argv);
+    auto* obj=manager.Sprite(id)||manager.Item(id)?nullptr:manager.RenderAt(id);
+    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.angle[manager.Row(id).row].x:manager.Item(id)?manager.items_.angle[manager.Index(id)].x:obj?obj->angle_.x:0.));
 }
 gstd::value DxScript::Func_ObjRender_GetAngleY(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    auto* base=manager.Sprite(id)?nullptr:manager.GetObjectPointer(id);
-    auto* obj=base?base->RenderPart():nullptr;
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.angle[manager.Row(id).row].y:obj?obj->angle_.y:0.));
+    auto [manager,id]=object_arg(machine,argv);
+    auto* obj=manager.Sprite(id)||manager.Item(id)?nullptr:manager.RenderAt(id);
+    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.angle[manager.Row(id).row].y:manager.Item(id)?manager.items_.angle[manager.Index(id)].y:obj?obj->angle_.y:0.));
 }
 gstd::value DxScript::Func_ObjRender_GetAngleZ(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    auto* base=manager.Sprite(id)?nullptr:manager.GetObjectPointer(id);
-    auto* obj=base?base->RenderPart():nullptr;
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.angle[manager.Row(id).row].z:obj?obj->angle_.z:0.));
+    auto [manager,id]=object_arg(machine,argv);
+    auto* obj=manager.Sprite(id)||manager.Item(id)?nullptr:manager.RenderAt(id);
+    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.angle[manager.Row(id).row].z:manager.Item(id)?manager.items_.angle[manager.Index(id)].z:obj?obj->angle_.z:0.));
 }
 gstd::value DxScript::Func_ObjRender_GetScaleX(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    auto* base=manager.Sprite(id)?nullptr:manager.GetObjectPointer(id);
-    auto* obj=base?base->RenderPart():nullptr;
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.scale[manager.Row(id).row].x:obj?obj->scale_.x:0.));
+    auto [manager,id]=object_arg(machine,argv);
+    auto* obj=manager.Sprite(id)||manager.Item(id)?nullptr:manager.RenderAt(id);
+    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.scale[manager.Row(id).row].x:manager.Item(id)?manager.items_.scale[manager.Index(id)].x:obj?obj->scale_.x:0.));
 }
 gstd::value DxScript::Func_ObjRender_GetScaleY(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    auto* base=manager.Sprite(id)?nullptr:manager.GetObjectPointer(id);
-    auto* obj=base?base->RenderPart():nullptr;
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.scale[manager.Row(id).row].y:obj?obj->scale_.y:0.));
+    auto [manager,id]=object_arg(machine,argv);
+    auto* obj=manager.Sprite(id)||manager.Item(id)?nullptr:manager.RenderAt(id);
+    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.scale[manager.Row(id).row].y:manager.Item(id)?manager.items_.scale[manager.Index(id)].y:obj?obj->scale_.y:0.));
 }
 gstd::value DxScript::Func_ObjRender_GetScaleZ(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
-    auto* base=manager.Sprite(id)?nullptr:manager.GetObjectPointer(id);
-    auto* obj=base?base->RenderPart():nullptr;
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.scale[manager.Row(id).row].z:obj?obj->scale_.z:0.));
+    auto [manager,id]=object_arg(machine,argv);
+    auto* obj=manager.Sprite(id)||manager.Item(id)?nullptr:manager.RenderAt(id);
+    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.scale[manager.Row(id).row].z:manager.Item(id)?manager.items_.scale[manager.Index(id)].z:obj?obj->scale_.z:0.));
 }
 
 value DxScript::Func_ObjRender_SetZWrite(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.flags[manager.Row(id).row].z_write=argv[1].as_boolean();
+    else if(manager.Item(id))manager.items_.flags[manager.Index(id)].z_write=argv[1].as_boolean();
     else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->bZWrite_=argv[1].as_boolean();
     return value();
 }
 value DxScript::Func_ObjRender_SetZTest(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.flags[manager.Row(id).row].z_test=argv[1].as_boolean();
+    else if(manager.Item(id))manager.items_.flags[manager.Index(id)].z_test=argv[1].as_boolean();
     else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->bZTest_=argv[1].as_boolean();
     return value();
 }
 value DxScript::Func_ObjRender_SetFogEnable(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.flags[manager.Row(id).row].fog=argv[1].as_boolean();
+    else if(manager.Item(id))manager.items_.flags[manager.Index(id)].fog=argv[1].as_boolean();
     else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->bFogEnable_=argv[1].as_boolean();
     return value();
 }
 value DxScript::Func_ObjRender_SetCullingMode(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.sprites_.flags[manager.Row(id).row].cull=int(argv[1].as_boolean());
+    else if(manager.Item(id))manager.items_.flags[manager.Index(id)].cull=int(argv[1].as_boolean());
     else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->modeCulling_=int(argv[1].as_boolean());
     return value();
 }
@@ -2835,10 +2807,9 @@ value DxScript::Func_ObjRender_SetPermitCamera(gstd::script_machine* machine, in
 
 gstd::value DxScript::Func_ObjRender_GetBlendType(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     auto* obj=manager.Sprite(id)?nullptr:manager.GetObjectPointer(id);
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.blend[manager.Row(id).row]:obj&&obj->RenderPart()?obj->RenderPart()->GetBlendType():0));
+    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.blend[manager.Row(id).row]:manager.Item(id)?manager.items_.blend[manager.Index(id)]:obj&&obj->RenderPart()?obj->RenderPart()->GetBlendType():0));
 }
 
 //Dx関数：オブジェクト操作(ShaderObject)
@@ -3116,15 +3087,13 @@ value DxScript::Func_ObjPrimitive_Create(script_machine* machine, int argc, valu
 }
 value DxScript::Func_ObjPrimitive_SetPrimitiveType(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     manager.Primitive(id,[&](auto* obj){obj->SetPrimitiveType(D3DPRIMITIVETYPE(int(argv[1].as_real())));});
     return value();
 }
 value DxScript::Func_ObjPrimitive_SetVertexCount(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     manager.Primitive(id,[&](auto* obj){obj->SetVertexCount(int(argv[1].as_real()));});
     return value();
 }
@@ -3162,30 +3131,26 @@ value DxScript::Func_ObjPrimitive_SetTexture(script_machine* machine, int argc, 
 }
 value DxScript::Func_ObjPrimitive_GetVertexCount(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     int count{};
     manager.Primitive(id,[&](auto* obj){count=obj->GetVertexCount();});
     return value(machine->get_engine()->get_real_type(),double(count));
 }
 value DxScript::Func_ObjPrimitive_SetVertexPosition(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     manager.Primitive(id,[&](auto* obj){obj->SetVertexPosition(int(argv[1].as_real()),argv[2].as_real(),argv[3].as_real(),argv[4].as_real());});
     return value();
 }
 value DxScript::Func_ObjPrimitive_SetVertexUV(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     manager.Primitive(id,[&](auto* obj){obj->SetVertexUV(int(argv[1].as_real()),argv[2].as_real(),argv[3].as_real());});
     return value();
 }
 gstd::value DxScript::Func_ObjPrimitive_SetVertexUVT(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     manager.Primitive(id,[&](auto* obj){
         auto t=obj->GetTexture();
         if(t!=NULL)obj->SetVertexUV(int(argv[1].as_real()),argv[2].as_real()/t->GetWidth(),argv[3].as_real()/t->GetHeight());
@@ -3194,22 +3159,19 @@ gstd::value DxScript::Func_ObjPrimitive_SetVertexUVT(gstd::script_machine* machi
 }
 value DxScript::Func_ObjPrimitive_SetVertexColor(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     manager.Primitive(id,[&](auto* obj){obj->SetVertexColor(int(argv[1].as_real()),int(argv[2].as_real()),int(argv[3].as_real()),int(argv[4].as_real()));});
     return value();
 }
 value DxScript::Func_ObjPrimitive_SetVertexAlpha(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     manager.Primitive(id,[&](auto* obj){obj->SetVertexAlpha(int(argv[1].as_real()),int(argv[2].as_real()));});
     return value();
 }
 value DxScript::Func_ObjPrimitive_GetVertexPosition(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     woo::Vec3 pos{0,0,0};
     manager.Primitive(id,[&](auto* obj){pos=obj->GetVertexPosition(int(argv[1].as_real()));});
     std::vector<double> result{pos.x,pos.y,pos.z};
@@ -3219,8 +3181,7 @@ value DxScript::Func_ObjPrimitive_GetVertexPosition(script_machine* machine, int
 //Dx関数：オブジェクト操作(Sprite2D)
 value DxScript::Func_ObjSprite2D_SetSourceRect(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     RECT_D rect{argv[1].as_real(),argv[2].as_real(),argv[3].as_real(),argv[4].as_real()};
     if(manager.Sprite(id))manager.Row(id).SetSourceRect(rect);
     else if(auto* obj=dynamic_cast<DxScriptPrimitiveObject2D*>(manager.GetObjectPointer(id));obj&&obj->ActorSprite())obj->ActorSprite()->SetSourceRect(rect);
@@ -3228,8 +3189,7 @@ value DxScript::Func_ObjSprite2D_SetSourceRect(script_machine* machine, int argc
 }
 value DxScript::Func_ObjSprite2D_SetDestRect(script_machine* machine, int argc, value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     RECT_D rect{argv[1].as_real(),argv[2].as_real(),argv[3].as_real(),argv[4].as_real()};
     if(manager.Sprite(id))manager.Row(id).SetDestinationRect(rect);
     else if(auto* obj=dynamic_cast<DxScriptPrimitiveObject2D*>(manager.GetObjectPointer(id));obj&&obj->ActorSprite())obj->ActorSprite()->SetDestinationRect(rect);
@@ -3237,8 +3197,7 @@ value DxScript::Func_ObjSprite2D_SetDestRect(script_machine* machine, int argc, 
 }
 value DxScript::Func_ObjSprite2D_SetDestCenter(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
-    auto& manager=*static_cast<DxScript*>(machine->data)->objManager_.GetPointer();
-    int id=int(argv[0].as_real());
+    auto [manager,id]=object_arg(machine,argv);
     if(manager.Sprite(id))manager.Row(id).SetDestinationCenter();
     else if(auto* obj=dynamic_cast<DxScriptPrimitiveObject2D*>(manager.GetObjectPointer(id));obj&&obj->ActorSprite())obj->ActorSprite()->SetDestinationCenter();
     return value();

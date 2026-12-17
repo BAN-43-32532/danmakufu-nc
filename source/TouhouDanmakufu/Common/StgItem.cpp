@@ -11,6 +11,7 @@ import dnh.engine.simd;
 StgItemManager::StgItemManager(StgStageController* stageController)
 {
 	stageController_ = stageController;
+    objects_=stageController->GetMainObjectManager().GetPointer();
 	listItemData_ = new StgItemDataList();
 
 	std::wstring dir = EPathProperty::GetSystemImageDirectory();
@@ -22,6 +23,7 @@ StgItemManager::StgItemManager(StgStageController* stageController)
 	listSpriteItem_->SetTexture(textureItem);
 
 	listSpriteDigit_ = new SpriteList2D();
+    listSpriteItem_->item_quads=listSpriteDigit_->item_quads=true;
 	std::wstring pathDigit = dir + L"System_Stg_Digit.png";
 	ref_count_ptr<Texture> textureDigit = new Texture();
 	textureDigit->CreateFromFile(pathDigit);
@@ -33,79 +35,64 @@ StgItemManager::StgItemManager(StgStageController* stageController)
 StgItemManager::~StgItemManager()
 {
 }
-void StgItemManager::Work()
-{
-	ref_count_ptr<StgPlayerObject>::unsync objPlayer = stageController_->GetPlayerObject();
-	double px = objPlayer->GetX();
-	double py = objPlayer->GetY();
-	double pr = objPlayer->GetItemIntersectionRadius();
-	int pAutoItemCollectY = objPlayer->GetAutoItemCollectY();
-
-	std::list<ref_count_ptr<StgItemObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end();) {
-		ref_count_ptr<StgItemObject>::unsync obj = (*itr);
-		if (obj->IsDeleted()) {
-			// obj->Clear();
-			itr = listObj_.erase(itr);
-		} else {
-			double ix = obj->GetPositionX();
-			double iy = obj->GetPositionY();
-			if (objPlayer->GetState() == StgPlayerObject::STATE_NORMAL) {
-				double radius = std::sqrt(gstd::Math::Square(px - ix) + gstd::Math::Square(py - iy));
-				if (radius <= pr) {
-					obj->Intersect(NULL, NULL);
-				}
-
-				if (bCancelToPlayer_) {
-					//自動回収キャンセル
-					obj->SetMoveToPlayer(false);
-				} else if (obj->IsPermitMoveToPlayer()) {
-					bool bMoveToPlayer = false;
-					if (pAutoItemCollectY >= 0) {
-						//上部自動回収
-						int typeMove = obj->GetMoveType();
-						if (!obj->IsMoveToPlayer() && py <= pAutoItemCollectY)
-							bMoveToPlayer = true;
-					}
-
-					if (listItemTypeToPlayer_.size() > 0) {
-						//自機にアイテムを集める
-						int typeItem = obj->GetItemType();
-						bool bFind = listItemTypeToPlayer_.find(typeItem) != listItemTypeToPlayer_.end();
-						if (bFind)
-							bMoveToPlayer = true;
-					}
-
-					if (listCircleToPlayer_.size() > 0) {
-						std::list<DxCircle>::iterator itr = listCircleToPlayer_.begin();
-						for (; itr != listCircleToPlayer_.end(); itr++) {
-							DxCircle circle = *itr;
-							double cr = std::sqrt(gstd::Math::Square(ix - circle.GetX()) + gstd::Math::Square(iy - circle.GetY()));
-							if (cr <= circle.GetR()) {
-								bMoveToPlayer = true;
-								break;
-							}
-						}
-					}
-
-					if (bAllItemToPlayer_)
-						bMoveToPlayer = true;
-
-					if (bMoveToPlayer)
-						obj->SetMoveToPlayer(true);
-				}
-
-			} else {
-				obj->SetMoveToPlayer(false);
-			}
-
-			itr++;
-		}
-	}
-	listItemTypeToPlayer_.clear();
-	listCircleToPlayer_.clear();
-	bAllItemToPlayer_ = false;
-	bCancelToPlayer_ = false;
+int StgItemManager::CreateItem(int type,_int64 owner,bool active){
+    if((type<ITEM_1UP||type>ITEM_BONUS)&&type!=ITEM_USER)return DxScript::ID_INVALID;
+    int id=Objects().AddItem(type,owner);
+    if(active)AddItem(id);
+    return id;
+}
+void StgItemManager::AddItem(int id){
+    auto& objects=Objects();
+    if(!objects.Item(id))return;
+    listObj_.push_back({id,objects.RetainItem(id)});
+    objects.ActivateObject(id,true);
+}
+void StgItemManager::Bonus(double x,double y){
+    auto* move=Objects().Movement(CreateItem(ITEM_BONUS));
+    move->SetPositionX(x);
+    move->SetPositionY(y);
+}
+void StgItemManager::Work(){
+    auto player=stageController_->GetPlayerObject();
+    double px=player->GetX(),py=player->GetY(),radius=player->GetItemIntersectionRadius();
+    int line=player->GetAutoItemCollectY();
+    auto& objects=Objects();
+    auto& items=objects.items_;
+    // A callback may append new registrations. Copy the ticket, not an iterator.
+    std::size_t dst=0;
+    for(std::size_t src=0;src<listObj_.size();++src){
+        auto entry=listObj_[src];
+        auto id=entry.id;
+        if(!objects.CurrentItem(id,entry.ticket)){
+            objects.DropItem(id,entry.ticket);
+            continue;
+        }
+        listObj_[dst++]=entry;
+        auto* mover=objects.Movement(id);
+        auto x=mover->GetPositionX(),y=mover->GetPositionY();
+        bool normal=player->GetState()==StgPlayerObject::STATE_NORMAL;
+        if(normal && std::sqrt(gstd::Math::Square(px-x)+gstd::Math::Square(py-y))<=radius){
+            Collect(id);
+            if(!objects.CurrentItem(id,entry.ticket))continue;
+        }
+        auto row=objects.Index(id);
+        auto& flags=items.flags[row];
+        if(!normal||bCancelToPlayer_){
+            if(flags.attract)mover->RefreshMotion();
+            flags.attract=false;
+        }else if(flags.permit){
+            if(bAllItemToPlayer_||(line>=0&&py<=line)||listItemTypeToPlayer_.contains(items.type[row]))
+                flags.attract=true;
+            for(auto& circle:listCircleToPlayer_){
+                auto d=std::sqrt(gstd::Math::Square(x-circle.GetX())+gstd::Math::Square(y-circle.GetY()));
+                if(d<=circle.GetR()){flags.attract=true;break;}
+            }
+        }
+    }
+    listObj_.resize(dst);
+    listItemTypeToPlayer_.clear();
+    listCircleToPlayer_.clear();
+    bAllItemToPlayer_=bCancelToPlayer_=false;
 }
 void StgItemManager::Render(int targetPriority)
 {
@@ -125,17 +112,13 @@ void StgItemManager::Render(int targetPriority)
 	DxCamera2D* camera = graphics->GetCamera2D().GetPointer();
 	engine::math::Mat4 matCamera = woo::matrix(camera->GetMatrix());
 
-	std::list<ref_count_ptr<StgItemObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end(); itr++) {
-		ref_count_ptr<StgItemObject>::unsync obj = (*itr);
-		if (obj->IsDeleted())
-			continue;
-		if (obj->GetRenderPriorityI() != targetPriority)
-			continue;
-
-		obj->RenderOnItemManager(matCamera);
-	}
-
+    auto& objects=Objects();
+    for(auto [id,ticket]:listObj_){
+        if(!objects.CurrentItem(id,ticket))continue;
+        auto row=objects.Index(id);
+        int priority=int(objects.items_.priority[row]*(objects.GetRenderBucketCapacity()-1)+.5);
+        if(priority==targetPriority)Draw(id,matCamera);
+    }
 	int countBlendType = StgItemDataList::RENDER_TYPE_COUNT;
 	int blendMode[] = { DirectGraphics::MODE_BLEND_ADD_ARGB, DirectGraphics::MODE_BLEND_ADD_RGB, DirectGraphics::MODE_BLEND_ALPHA };
 	int typeRender[] = { StgShotDataList::RENDER_ADD_ARGB, StgShotDataList::RENDER_ADD_RGB, StgShotDataList::RENDER_ALPHA };
@@ -165,49 +148,17 @@ std::vector<bool> StgItemManager::GetValidRenderPriorityList()
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
 	res.resize(objectManager->GetRenderBucketCapacity());
 
-	std::list<ref_count_ptr<StgItemObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end(); itr++) {
-		ref_count_ptr<StgItemObject>::unsync obj = (*itr);
-		if (obj->IsDeleted())
-			continue;
-
-		int pri = obj->GetRenderPriorityI();
-		res[pri] = true;
-	}
-
+    for(auto [id,ticket]:listObj_){
+        if(!objectManager->CurrentItem(id,ticket))continue;
+        int priority=int(objectManager->items_.priority[objectManager->Index(id)]*(res.size()-1)+.5);
+        if(unsigned(priority)<res.size())res[priority]=true;
+    }
 	return res;
 }
 
 bool StgItemManager::LoadItemData(std::wstring path, bool bReload)
 {
 	return listItemData_->AddItemDataList(path, bReload);
-}
-ref_count_ptr<StgItemObject>::unsync StgItemManager::CreateItem(int type)
-{
-	ref_count_ptr<StgItemObject>::unsync res;
-	switch (type) {
-	case StgItemObject::ITEM_1UP:
-	case StgItemObject::ITEM_1UP_S:
-		res = new StgItemObject_1UP(stageController_);
-		break;
-	case StgItemObject::ITEM_SPELL:
-	case StgItemObject::ITEM_SPELL_S:
-		res = new StgItemObject_Bomb(stageController_);
-		break;
-	case StgItemObject::ITEM_POWER:
-	case StgItemObject::ITEM_POWER_S:
-		res = new StgItemObject_Power(stageController_);
-		break;
-	case StgItemObject::ITEM_POINT:
-	case StgItemObject::ITEM_POINT_S:
-		res = new StgItemObject_Point(stageController_);
-		break;
-	case StgItemObject::ITEM_USER:
-		res = new StgItemObject_User(stageController_);
-		break;
-	}
-	res->SetItemType(type);
-	return res;
 }
 void StgItemManager::CollectItemsAll()
 {
@@ -523,7 +474,7 @@ void StgItemRenderer::Render()
 {
 	if (!countRenderVertex_) return;
 	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->session.draw(typePrimitive_,_GetPrimitiveCount(),vertex_.GetPointer(),vertexIndices_,texture_[0].GetPointer(),0);
+	graphics->session.draw(typePrimitive_,_GetPrimitiveCount(),vertex_.GetPointer(),vertexIndices_,texture_[0].GetPointer(),0,true);
 
 	//描画対象をクリアする
 	countRenderVertex_ = 0;
@@ -552,51 +503,108 @@ void StgItemRenderer::AddSquareVertex(VERTEX_TLX* listVertex)
 	AddVertex(listVertex[3]);
 }
 
-/**********************************************************
-//StgItemObject
-**********************************************************/
-StgItemObject::StgItemObject(StgStageController* stageController)
-	: StgMoveObject(stageController)
-{
-	move_part_=this;
-	stageController_ = stageController;
-	typeObject_ = StgStageScript::OBJ_ITEM;
-
-	pattern_ = new StgMovePattern_Item(this);
-	color_ = D3DCOLOR_ARGB(255, 255, 255, 255);
-	score_ = 0;
-
-	bMoveToPlayer_ = false;
-	bPermitMoveToPlayer_ = true;
-	bChangeItemScore_ = true;
-
-	int priItemI = stageController_->GetStageInformation()->GetItemObjectPriority();
-	double priItemD = (double)priItemI / (stageController_->GetMainObjectManager()->GetRenderBucketCapacity() - 1);
-	SetRenderPriority(priItemD);
+void StgItemManager::Clip(int id){
+    auto& objects=Objects();
+    auto* move=objects.Movement(id);
+    auto* graphics=DirectGraphics::GetBase();
+    if(move->GetPositionX() < -64 || move->GetPositionX()>graphics->GetScreenWidth()+64 ||
+       move->GetPositionY()>graphics->GetScreenHeight()+64)objects.DeleteObject(id);
 }
-void StgItemObject::Work()
+bool StgItemManager::Fade(int id){
+    auto& objects=Objects();
+    auto row=objects.Index(id);
+    auto& ticks=objects.items_.fade[row];
+    int alpha=255-ticks*8;
+    objects.items_.color[row]=D3DCOLOR_ARGB(alpha,alpha,alpha,alpha);
+    return ticks++>30;
+}
+void StgItemManager::Tick(int id){
+    auto& objects=Objects();
+    auto& items=objects.items_;
+    auto row=objects.Index(id);
+    auto* mover=objects.Movement(id);
+    if(mover->GetPattern()->GetType()!=StgMovePattern::TYPE_OTHER && items.flags[row].attract){
+        auto player=stageController_->GetPlayerObject();
+        auto angle=::engine::math::atan2(player->GetY()-mover->GetPositionY(),player->GetX()-mover->GetPositionX());
+        mover->SetSpeed(8);
+        mover->SetDirectionAngle(Math::RadianToDegree(angle));
+    }
+    mover->_Move();
+    if(items.flags[row].user)++items.age[row];
+    else if(items.type[row]==ITEM_BONUS && stageController_->GetPlayerObject()->GetState()!=StgPlayerObject::STATE_NORMAL){
+        Collect(id);
+        return;
+    }else if(items.type[row]==ITEM_SCORE && Fade(id)){
+        objects.DeleteObject(id);
+        return;
+    }
+    Clip(id);
+}
+void StgItemManager::SetImage(int id,int image){
+    auto& objects=Objects();
+    auto row=objects.Index(id);
+    if(!objects.items_.flags[row].user)return;
+    objects.items_.image[row]=image;
+    auto data=listItemData_->GetData(image);
+    if(data!=NULL)objects.items_.type[row]=data->GetItemType();
+}
+void StgItemManager::Collect(int id){
+    auto& objects=Objects();
+    auto& items=objects.items_;
+    auto row=objects.Index(id);
+    auto flags=items.flags[row];
+    auto type=items.type[row];
+    if(!flags.user && type==ITEM_SCORE)return;
+    auto bonus=!flags.user && type==ITEM_BONUS;
+    if(flags.user || (type>=ITEM_POWER && type<=ITEM_POINT_S) || bonus){
+        auto score=items.score[row];
+        if(flags.show_score||bonus){
+            auto* source=objects.Movement(id);
+            auto x=source->GetPositionX(),y=source->GetPositionY();
+            auto popup=CreateItem(ITEM_SCORE);
+            auto* motion=objects.Movement(popup);
+            motion->SetPositionX(x);
+            motion->SetPositionY(y);
+            items.score[objects.Index(popup)]=score;
+        }
+        stageController_->GetStageInformation()->AddScore(score);
+    }
+    if(!bonus){
+        gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(type)),gstd::value(&gstd::real_descriptor,double(id))};
+        if(!flags.user)_NotifyEventToPlayerScript(args);
+        _NotifyEventToItemScript(args);
+    }
+    objects.DeleteObject(id);
+}
+void StgItemManager::_NotifyEventToPlayerScript(std::span<gstd::value const> args)
 {
-	{
-		bool bDefaultMovePattern = ref_count_ptr<StgMovePattern_Item>::unsync::DownCast(GetPattern()) != NULL;
-		if (!bDefaultMovePattern && IsMoveToPlayer()) {
-			double speed = 8;
-			ref_count_ptr<StgPlayerObject>::unsync objPlayer = stageController_->GetPlayerObject();
-			double angle = ::engine::math::atan2(objPlayer->GetY() - GetPositionY(), objPlayer->GetX() - GetPositionX());
-			double angDirection = Math::RadianToDegree(angle);
-			SetSpeed(speed);
-			SetDirectionAngle(angDirection);
+	//自機スクリプトへ通知
+	ref_count_ptr<StgPlayerObject>::unsync player = stageController_->GetPlayerObject();
+	StgStagePlayerScript* scriptPlayer = player->GetPlayerScript();
+	scriptPlayer->RequestEvent(StgStageItemScript::EV_GET_ITEM, args);
+}
+void StgItemManager::_NotifyEventToItemScript(std::span<gstd::value const> args)
+{
+	//アイテムスクリプトへ通知
+	StgStageScriptManager* stageScriptManager = stageController_->GetScriptManagerP();
+	_int64 idItemScript = stageScriptManager->GetItemScriptID();
+	if (idItemScript != StgControlScriptManager::ID_INVALID) {
+		ref_count_ptr<ManagedScript> scriptItem = stageScriptManager->GetScript(idItemScript);
+		if (scriptItem != NULL) {
+			scriptItem->RequestEvent(StgStageItemScript::EV_GET_ITEM, args);
 		}
-		StgMoveObject::_Move();
 	}
-	SetX(GetPositionX());
-	SetY(GetPositionY());
-
-	_DeleteInAutoClip();
 }
-void StgItemObject::RenderOnItemManager(engine::math::Mat4 mat)
-{
-	StgItemManager* itemManager = stageController_->GetItemManager();
-	SpriteList2D* renderer = typeItem_ == ITEM_SCORE ? itemManager->GetDigitRenderer() : itemManager->GetItemRenderer();
+void StgItemManager::Draw(int id,engine::math::Mat4 mat){
+    auto& objects=Objects();
+    auto& items=objects.items_;
+    auto row=objects.Index(id);
+    if(items.flags[row].user){DrawUser(id,mat);return;}
+    auto typeItem_=items.type[row];
+    auto* motion=objects.Movement(id);
+    auto score_=items.score[row];
+    auto color_=items.color[row];
+	SpriteList2D* renderer = typeItem_ == ITEM_SCORE ? GetDigitRenderer() : GetItemRenderer();
 
 	if (typeItem_ != ITEM_SCORE) {
 		double scale = 1.0;
@@ -641,9 +649,9 @@ void StgItemObject::RenderOnItemManager(engine::math::Mat4 mat)
 		}
 
 		//上にはみ出している
-		double posY = GetPositionY();
+		double posY = motion->GetPositionY();
 		D3DCOLOR color = D3DCOLOR_ARGB(255, 255, 255, 255);
-		if (GetPositionY() <= 0) {
+		if (motion->GetPositionY() <= 0) {
 			D3DCOLOR colorOver = D3DCOLOR_ARGB(255, 255, 255, 255);
 			switch (typeItem_) {
 			case ITEM_1UP:
@@ -672,7 +680,7 @@ void StgItemObject::RenderOnItemManager(engine::math::Mat4 mat)
 
 		RECT_D rcSrcD = GetRectD(rcSrc);
 		renderer->SetColor(color);
-		renderer->SetPosition(GetPositionX(), posY, 0);
+		renderer->SetPosition(motion->GetPositionX(), posY, 0);
 		renderer->SetScaleXYZ(scale, scale, scale);
 		renderer->SetSourceRect(rcSrcD);
 		renderer->SetDestinationCenter();
@@ -695,302 +703,27 @@ void StgItemObject::RenderOnItemManager(engine::math::Mat4 mat)
 		for (int iNum = listNum.size() - 1; iNum >= 0; iNum--) {
 			RECT_D rcSrc = { (double)(listNum[iNum] * 36), 0.,
 				(double)((listNum[iNum] + 1) * 36 - 1), 31. };
-			RECT_D rcDest = { (double)(GetPositionX() + (listNum.size() - 1 - iNum) * fontSize / 2), (double)GetPositionY(),
-				(double)(GetPositionX() + (listNum.size() - iNum) * fontSize / 2), (double)(GetPositionY() + fontSize) };
+			RECT_D rcDest = { (double)(motion->GetPositionX() + (listNum.size() - 1 - iNum) * fontSize / 2), (double)motion->GetPositionY(),
+				(double)(motion->GetPositionX() + (listNum.size() - iNum) * fontSize / 2), (double)(motion->GetPositionY() + fontSize) };
 			renderer->SetSourceRect(rcSrc);
 			renderer->SetDestinationRect(rcDest);
 			renderer->AddVertex();
 		}
 	}
 }
-void StgItemObject::_DeleteInAutoClip()
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-
-	RECT rcClip;
-	ZeroMemory(&rcClip, sizeof(RECT));
-	rcClip.left = -64;
-	rcClip.right = graphics->GetScreenWidth() + 64;
-	rcClip.bottom = graphics->GetScreenHeight() + 64;
-	bool bDelete = (GetPositionX() < rcClip.left || GetPositionX() > rcClip.right || GetPositionY() > rcClip.bottom);
-	if (!bDelete)
-		return;
-
-	stageController_->GetMainObjectManager()->DeleteObject(GetObjectID());
-}
-void StgItemObject::_CreateScoreItem()
-{
-	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-	StgItemManager* itemManager = stageController_->GetItemManager();
-	ref_count_ptr<StgItemObject_Score>::unsync obj = new StgItemObject_Score(stageController_);
-	obj->SetX(GetPositionX());
-	obj->SetY(GetPositionY());
-	obj->SetScore(score_);
-	objectManager->AddObject(obj);
-	itemManager->AddItem(obj);
-}
-void StgItemObject::_NotifyEventToPlayerScript(std::span<gstd::value const> args)
-{
-	//自機スクリプトへ通知
-	ref_count_ptr<StgPlayerObject>::unsync player = stageController_->GetPlayerObject();
-	StgStagePlayerScript* scriptPlayer = player->GetPlayerScript();
-	scriptPlayer->RequestEvent(StgStageItemScript::EV_GET_ITEM, args);
-}
-void StgItemObject::_NotifyEventToItemScript(std::span<gstd::value const> args)
-{
-	//アイテムスクリプトへ通知
-	StgStageScriptManager* stageScriptManager = stageController_->GetScriptManagerP();
-	_int64 idItemScript = stageScriptManager->GetItemScriptID();
-	if (idItemScript != StgControlScriptManager::ID_INVALID) {
-		ref_count_ptr<ManagedScript> scriptItem = stageScriptManager->GetScript(idItemScript);
-		if (scriptItem != NULL) {
-			scriptItem->RequestEvent(StgStageItemScript::EV_GET_ITEM, args);
-		}
-	}
-}
-void StgItemObject::SetAlpha(int alpha)
-{
-	color_ = ColorAccess::SetColorA(color_, alpha);
-}
-void StgItemObject::SetColor(int r, int g, int b)
-{
-	color_ = ColorAccess::SetColorR(color_, r);
-	color_ = ColorAccess::SetColorG(color_, g);
-	color_ = ColorAccess::SetColorB(color_, b);
-}
-void StgItemObject::SetToPosition(POINT pos)
-{
-	StgMovePattern_Item* move = (StgMovePattern_Item*)pattern_.GetPointer();
-	move->SetToPosition(pos);
-}
-int StgItemObject::GetMoveType()
-{
-	int res = StgMovePattern_Item::MOVE_NONE;
-
-	StgMovePattern_Item* move = dynamic_cast<StgMovePattern_Item*>(pattern_.GetPointer());
-	if (move != NULL)
-		res = move->GetItemMoveType();
-	return res;
-}
-void StgItemObject::SetMoveType(int type)
-{
-	StgMovePattern_Item* move = dynamic_cast<StgMovePattern_Item*>(pattern_.GetPointer());
-	if (move != NULL)
-		move->SetItemMoveType(type);
-}
-
-//StgItemObject_1UP
-StgItemObject_1UP::StgItemObject_1UP(StgStageController* stageController)
-	: StgItemObject(stageController)
-{
-	typeItem_ = ITEM_1UP;
-	StgMovePattern_Item* move = (StgMovePattern_Item*)pattern_.GetPointer();
-	move->SetItemMoveType(StgMovePattern_Item::MOVE_TOPOSITION_A);
-}
-void StgItemObject_1UP::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
-{
-	gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(typeItem_)),gstd::value(&gstd::real_descriptor,double(idObject_))};
-	_NotifyEventToPlayerScript(args);
-	_NotifyEventToItemScript(args);
-
-	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-	objectManager->DeleteObject(GetObjectID());
-}
-
-//StgItemObject_Bomb
-StgItemObject_Bomb::StgItemObject_Bomb(StgStageController* stageController)
-	: StgItemObject(stageController)
-{
-	typeItem_ = ITEM_SPELL;
-	StgMovePattern_Item* move = (StgMovePattern_Item*)pattern_.GetPointer();
-	move->SetItemMoveType(StgMovePattern_Item::MOVE_TOPOSITION_A);
-}
-void StgItemObject_Bomb::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
-{
-	gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(typeItem_)),gstd::value(&gstd::real_descriptor,double(idObject_))};
-	_NotifyEventToPlayerScript(args);
-	_NotifyEventToItemScript(args);
-
-	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-	objectManager->DeleteObject(GetObjectID());
-}
-
-//StgItemObject_Power
-StgItemObject_Power::StgItemObject_Power(StgStageController* stageController)
-	: StgItemObject(stageController)
-{
-	typeItem_ = ITEM_POWER;
-	StgMovePattern_Item* move = (StgMovePattern_Item*)pattern_.GetPointer();
-	move->SetItemMoveType(StgMovePattern_Item::MOVE_TOPOSITION_A);
-	score_ = 10;
-}
-void StgItemObject_Power::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
-{
-	if (bChangeItemScore_)
-		_CreateScoreItem();
-	stageController_->GetStageInformation()->AddScore(score_);
-
-	gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(typeItem_)),gstd::value(&gstd::real_descriptor,double(idObject_))};
-	_NotifyEventToPlayerScript(args);
-	_NotifyEventToItemScript(args);
-
-	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-	objectManager->DeleteObject(GetObjectID());
-}
-
-//StgItemObject_Point
-StgItemObject_Point::StgItemObject_Point(StgStageController* stageController)
-	: StgItemObject(stageController)
-{
-	typeItem_ = ITEM_POINT;
-	StgMovePattern_Item* move = (StgMovePattern_Item*)pattern_.GetPointer();
-	move->SetItemMoveType(StgMovePattern_Item::MOVE_TOPOSITION_A);
-}
-void StgItemObject_Point::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
-{
-	if (bChangeItemScore_)
-		_CreateScoreItem();
-	stageController_->GetStageInformation()->AddScore(score_);
-
-	gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(typeItem_)),gstd::value(&gstd::real_descriptor,double(idObject_))};
-	_NotifyEventToPlayerScript(args);
-	_NotifyEventToItemScript(args);
-
-	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-	objectManager->DeleteObject(GetObjectID());
-}
-
-//StgItemObject_Bonus
-StgItemObject_Bonus::StgItemObject_Bonus(StgStageController* stageController)
-	: StgItemObject(stageController)
-{
-  specialWork_=true;
-	typeItem_ = ITEM_BONUS;
-	StgMovePattern_Item* move = (StgMovePattern_Item*)pattern_.GetPointer();
-	move->SetItemMoveType(StgMovePattern_Item::MOVE_TOPLAYER);
-
-	int graze = stageController->GetStageInformation()->GetGraze();
-	score_ = (int)(graze / 40) * 10 + 300;
-}
-void StgItemObject_Bonus::Work()
-{
-	StgItemObject::Work();
-
-	ref_count_ptr<StgPlayerObject>::unsync objPlayer = stageController_->GetPlayerObject();
-	if (objPlayer->GetState() != StgPlayerObject::STATE_NORMAL) {
-		_CreateScoreItem();
-		stageController_->GetStageInformation()->AddScore(score_);
-
-		ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-		objectManager->DeleteObject(GetObjectID());
-	}
-}
-void StgItemObject_Bonus::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
-{
-	_CreateScoreItem();
-	stageController_->GetStageInformation()->AddScore(score_);
-
-	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-	objectManager->DeleteObject(GetObjectID());
-}
-
-//StgItemObject_Score
-StgItemObject_Score::StgItemObject_Score(StgStageController* stageController)
-	: StgItemObject(stageController)
-{
-  scoreWork_=true;
-	typeItem_ = ITEM_SCORE;
-	StgMovePattern_Item* move = (StgMovePattern_Item*)pattern_.GetPointer();
-	move->SetItemMoveType(StgMovePattern_Item::MOVE_SCORE);
-
-	bPermitMoveToPlayer_ = false;
-
-	frameDelete_ = 0;
-}
-void StgItemObject_Score::Work()
-{
-	StgItemObject::Work();
-	if (Fade()) {
-		stageController_->GetMainObjectManager()->DeleteObject(GetObjectID());
-		return;
-	}
-}
-void StgItemObject_Score::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
-{
-}
-
-//StgItemObject_User
-StgItemObject_User::StgItemObject_User(StgStageController* stageController)
-	: StgItemObject(stageController)
-{
-	typeItem_ = ITEM_USER;
-	idImage_ = -1;
-	countUserFrames_ = true;
-	frameWork_ = 0;
-	StgMovePattern_Item* move = (StgMovePattern_Item*)pattern_.GetPointer();
-	move->SetItemMoveType(StgMovePattern_Item::MOVE_DOWN);
-
-	bChangeItemScore_ = true;
-}
-void StgItemObject_User::SetImageID(int id)
-{
-	idImage_ = id;
-	StgItemData* data = _GetItemData();
-	if (data != NULL) {
-		typeItem_ = data->GetItemType();
-	}
-}
-StgItemData* StgItemObject_User::_GetItemData()
-{
-	StgItemData* res = NULL;
-	StgItemManager* itemManager = stageController_->GetItemManager();
-	StgItemDataList* dataList = itemManager->GetItemDataList();
-
-	if (dataList != NULL) {
-		res = dataList->GetData(idImage_).GetPointer();
-	}
-
-	return res;
-}
-void StgItemObject_User::_SetVertexPosition(VERTEX_TLX& vertex, float x, float y, float z, float w)
-{
-	float bias = -0.5f;
-	vertex.position.x = x + bias;
-	vertex.position.y = y + bias;
-	vertex.position.z = z;
-	vertex.position.w = w;
-}
-void StgItemObject_User::_SetVertexUV(VERTEX_TLX& vertex, float u, float v)
-{
-	StgItemData* itemData = _GetItemData();
-	if (itemData == NULL)
-		return;
-
-	ref_count_ptr<Texture> texture = itemData->GetTexture();
-	int width = texture->GetWidth();
-	int height = texture->GetHeight();
-	vertex.texcoord.x = u / width;
-	vertex.texcoord.y = v / height;
-}
-void StgItemObject_User::_SetVertexColorARGB(VERTEX_TLX& vertex, D3DCOLOR color)
-{
-	vertex.diffuse_color = color;
-}
-void StgItemObject_User::Work()
-{
-	StgItemObject::Work();
-	frameWork_++;
-}
-void StgItemObject_User::RenderOnItemManager(engine::math::Mat4 mat)
-{
-	if (!IsVisible())
-		return;
-
-	StgItemData* itemData = _GetItemData();
-	if (itemData == NULL)
-		return;
-
-	int objBlendType = GetBlendType();
+void StgItemManager::DrawUser(int id,engine::math::Mat4 mat){
+    auto& objects=Objects();
+    auto& items=objects.items_;
+    auto row=objects.Index(id);
+    if(!items.flags[row].visible)return;
+    auto* motion=objects.Movement(id);
+    auto itemData=listItemData_->GetData(items.image[row]);
+    if(itemData==NULL)return;
+    auto objBlendType=items.blend[row];
+    auto const& angle_=items.angle[row];
+    auto const& scale_=items.scale[row];
+    auto color_=items.color[row];
+    auto frameWork_=items.age[row];
 	StgItemRenderer* renderer = itemData->GetRenderer();
 	if (renderer == NULL)
 		return;
@@ -1004,7 +737,7 @@ void StgItemObject_User::RenderOnItemManager(engine::math::Mat4 mat)
 		//上にはみ出している
 		bool bOutY = false;
 		rcSrc = itemData->GetRect(frameWork_);
-		if (static_cast<float>(GetPositionY()) + (rcSrc.bottom - rcSrc.top) / 2 <= 0) {
+		if (static_cast<float>(motion->GetPositionY()) + (rcSrc.bottom - rcSrc.top) / 2 <= 0) {
 			bOutY = true;
 			rcSrc = itemData->GetOut();
 		}
@@ -1013,11 +746,11 @@ void StgItemObject_User::RenderOnItemManager(engine::math::Mat4 mat)
 		if (!bOutY) {
 			matScale = engine::math::scale(scale_.x, scale_.y, scale_.z);
 			matRot = woo::rotation(woo::radians(angle_.y), woo::radians(angle_.x), woo::radians(angleZ));
-			matTrans = engine::math::translation(static_cast<float>(GetPositionX()), static_cast<float>(GetPositionY()), position_.z);
+			matTrans = engine::math::translation(static_cast<float>(motion->GetPositionX()), static_cast<float>(motion->GetPositionY()), items.z[row]);
 		} else {
 			matScale = engine::math::identity();
 			matRot = engine::math::identity();
-			matTrans = engine::math::translation(static_cast<float>(GetPositionX()), (rcSrc.bottom - rcSrc.top) / 2, position_.z);
+			matTrans = engine::math::translation(static_cast<float>(motion->GetPositionX()), (rcSrc.bottom - rcSrc.top) / 2, items.z[row]);
 		}
 
 		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
@@ -1049,66 +782,36 @@ void StgItemObject_User::RenderOnItemManager(engine::math::Mat4 mat)
 	int srcY[] = { rcSrc.top, rcSrc.top, rcSrc.bottom, rcSrc.bottom };
 	int destX[] = { rcDest.left, rcDest.right, rcDest.left, rcDest.right };
 	int destY[] = { rcDest.top, rcDest.top, rcDest.bottom, rcDest.bottom };
-	for (int iVert = 0; iVert < 4; iVert++) {
-		_SetVertexUV(verts[iVert], srcX[iVert], srcY[iVert]);
-		_SetVertexPosition(verts[iVert], destX[iVert], destY[iVert]);
-		_SetVertexColorARGB(verts[iVert], color);
-		verts[iVert].position = woo::transform(verts[iVert].position, mat);
-	}
-
-	renderer->AddVertex(verts[0]);
-	renderer->AddVertex(verts[2]);
-	renderer->AddVertex(verts[1]);
-	renderer->AddVertex(verts[1]);
-	renderer->AddVertex(verts[2]);
-	renderer->AddVertex(verts[3]);
-}
-void StgItemObject_User::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
-{
-	if (bChangeItemScore_)
-		_CreateScoreItem();
-	stageController_->GetStageInformation()->AddScore(score_);
-
-	gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(typeItem_)),gstd::value(&gstd::real_descriptor,double(idObject_))};
-	_NotifyEventToItemScript(args);
-
-	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-	objectManager->DeleteObject(GetObjectID());
+    auto texture=itemData->GetTexture();
+    for(int i=0;i<4;++i){
+        auto& v=verts[i];
+        v.texcoord.x=float(srcX[i])/texture->GetWidth();
+        v.texcoord.y=float(srcY[i])/texture->GetHeight();
+        v.position=woo::transform(woo::Vec4(destX[i]-.5f,destY[i]-.5f,1.f,1.f),mat);
+        v.diffuse_color=color;
+    }
+    renderer->AddSquareVertex(verts);
 }
 
-/**********************************************************
-//StgMovePattern_Item
-**********************************************************/
-StgMovePattern_Item::StgMovePattern_Item(StgMoveObject* target)
-	: StgMovePattern(target)
-{
-	frame_ = 0;
-	typeMove_ = MOVE_DOWN;
-	speed_ = 3;
-	angDirection_ = 270;
-	ZeroMemory(&posTo_, sizeof(POINT));
+void StgMovePattern::SetItemMoveType(int type){
+    if(type==itemMode_)return;
+    itemMode_=type;
+    if(target_ && target_->GetPattern()==this)target_->RefreshMotion();
 }
-void StgMovePattern_Item::SetItemMoveType(int type) {
-  if (type==typeMove_) return;
-  typeMove_=type;
-  if (target_ && target_->GetPattern().GetPointer()==this) target_->RefreshMotion();
-}
-
-void StgMovePattern_Item::Move(bool integrate)
-{
-  auto& velocity = Parameter(Column::speed, speed_);
-  auto& directionDegrees = Parameter(Column::angle, angDirection_);
-	StgItemObject* itemObject = (StgItemObject*)target_;
-	StgStageController* stageController = itemObject->GetStageController();
-
+void StgMovePattern::MoveItem(bool integrate){
+    auto& velocity=Parameter(Column::speed,speed_);
+    auto& directionDegrees=Parameter(Column::angle,angDirection_);
+    auto* stageController=target_->stageController_;
+    auto& objects=stageController->GetItemManager()->Objects();
+    bool attract=objects.items_.flags[objects.Index(target_->motionId_)].attract;
 	double px = target_->GetPositionX();
 	double py = target_->GetPositionY();
-	if (typeMove_ == MOVE_TOPLAYER || itemObject->IsMoveToPlayer()) {
+	if (itemMode_ == MOVE_TOPLAYER || attract) {
 		velocity = 8;
 		ref_count_ptr<StgPlayerObject>::unsync objPlayer = stageController->GetPlayerObject();
 		double angle = ::engine::math::atan2(objPlayer->GetY() - py, objPlayer->GetX() - px);
 		directionDegrees = Math::RadianToDegree(angle);
-	} else if (typeMove_ == MOVE_TOPOSITION_A) {
+	} else if (itemMode_ == MOVE_TOPOSITION_A) {
 		double tarX = px;
 		double tarY = py;
 
@@ -1121,20 +824,20 @@ void StgMovePattern_Item::Move(bool integrate)
 		if (frame_ == 60) {
 			velocity = 0;
 			directionDegrees = 90;
-			typeMove_ = MOVE_DOWN;
+			itemMode_ = MOVE_DOWN;
 		}
-	} else if (typeMove_ == MOVE_DOWN) {
+	} else if (itemMode_ == MOVE_DOWN) {
 		velocity += 3.0f / 60.0f;
 		if (velocity > 2.5f)
 			velocity = 2.5f;
 		directionDegrees = 90;
-	} else if (typeMove_ == MOVE_SCORE) {
+	} else if (itemMode_ == MOVE_SCORE) {
 		velocity = 1;
 		directionDegrees = 270;
 	}
 
     if(!integrate)return;
-	if (typeMove_ != MOVE_NONE) {
+	if (itemMode_ != MOVE_NONE) {
 		auto const direction = engine::simd::sincos(Math::DegreeToRadian(directionDegrees));
 		double sx = velocity * direction.cosine;
 		double sy = velocity * direction.sine;
@@ -1145,5 +848,5 @@ void StgMovePattern_Item::Move(bool integrate)
 	}
 
 	frame_++;
-  if (typeMove_==MOVE_DOWN && !target_->Bound()) target_->RefreshMotion();
+  if (itemMode_==MOVE_DOWN && !target_->Bound()) target_->RefreshMotion();
 }

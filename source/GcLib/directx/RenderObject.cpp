@@ -1196,7 +1196,7 @@ void SpriteList2D::Render()
 		int oldSamplerState = 0;
 
 		BeginShader();
-    device->draw(typePrimitive_, _GetPrimitiveCount(), vertCopy_.GetPointer(), vertexIndices_, texture.GetPointer(), 0);
+    device->draw(typePrimitive_, _GetPrimitiveCount(), vertCopy_.GetPointer(), vertexIndices_, texture.GetPointer(), 0, item_quads);
     EndShader();
 
 		//頂点情報を元に戻す
@@ -1204,7 +1204,7 @@ void SpriteList2D::Render()
 	} else {
 		//座標変換無しならそのまま描画
 		BeginShader();
-    device->draw(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture.GetPointer(), 0);
+    device->draw(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture.GetPointer(), 0, item_quads);
     EndShader();
 	}
 }

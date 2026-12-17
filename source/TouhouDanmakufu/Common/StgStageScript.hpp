@@ -50,6 +50,14 @@ public:
  using DxScriptObjectManager::AddObject;
  int AddObject(Entry obj,bool active=true) override;
  void WorkActive() override;
+ StgMoveObject* Movement(int id);
+ int AddItem(int type, _int64 owner);
+ void ReleaseItem(unsigned row) override;
+ double ItemAxis(unsigned row,bool y,std::optional<double> set={}) override;
+ void TickItem(int id) override;
+ auto RetainItem(int id){return world_.retain(id);}
+ void DropItem(int id,engine::world::Handle h){world_.drop(id,h);}
+ bool CurrentItem(int id,engine::world::Handle h){return Item(id)&&world_.valid(id,h);}
  struct Batch;
  std::unique_ptr<Batch> batch_;
 

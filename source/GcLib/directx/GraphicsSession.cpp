@@ -534,12 +534,25 @@ auto GraphicsSession::draw(
   // Pending image identity stays stable until prepare_frame resolves the handle.
   bool previous=std::exchange(adjacent_sprite,false);
   auto sampler=filter==DirectGraphics::MODE_TEXTURE_FILTER_LINEAR?gfx::sampler_mode::linear_wrap:gfx::sampler_mode::point_wrap;
-  if(sprite&&type==D3DPT_TRIANGLESTRIP&&count==2&&!depth&&cull==D3DCULL_NONE&&fill!=D3DFILL_POINT&&fill!=D3DFILL_WIREFRAME
+  bool strip=type==D3DPT_TRIANGLESTRIP&&count==2;
+  bool list=type==D3DPT_TRIANGLELIST&&count%2==0;
+  if(sprite&&(strip||list)&&indices.empty()&&!depth&&cull==D3DCULL_NONE&&fill!=D3DFILL_POINT&&fill!=D3DFILL_WIREFRAME
       &&!binding.shader.generation&&(!image||(!image->glyph&&!image->target))){
-    auto v=static_cast<VERTEX_TLX const*>(vertices);
-    if(v[0].diffuse_color==v[1].diffuse_color&&v[0].diffuse_color==v[2].diffuse_color&&v[0].diffuse_color==v[3].diffuse_color
-        &&v[0].texcoord.x==v[2].texcoord.x&&v[0].texcoord.y==v[1].texcoord.y
-        &&v[3].texcoord.x==v[1].texcoord.x&&v[3].texcoord.y==v[2].texcoord.y){
+    auto src=static_cast<VERTEX_TLX const*>(vertices);
+    // Item streams are emitted as 0,2,1,1,2,3. Preserve the logical list draw
+    // and reject a truncated or non-rectangular batch before publishing it.
+    auto corners=[&](int i){
+      auto* v=src+i*3;
+      return std::array{v[0],v[list?2:1],v[list?1:2],v[list?5:3]};
+    };
+    bool valid=true;
+    for(int i=0;i<count;i+=2){
+      auto v=corners(i);
+      if(v[0].diffuse_color!=v[1].diffuse_color||v[0].diffuse_color!=v[2].diffuse_color||v[0].diffuse_color!=v[3].diffuse_color
+        ||v[0].texcoord.x!=v[2].texcoord.x||v[0].texcoord.y!=v[1].texcoord.y
+        ||v[3].texcoord.x!=v[1].texcoord.x||v[3].texcoord.y!=v[2].texcoord.y){valid=false;break;}
+    }
+    if(valid){
       auto same_image=[&]{
         if(pending_.empty())return !image;
         auto& last=pending_.back();
@@ -559,10 +572,15 @@ auto GraphicsSession::draw(
         if(image)pending_.push_back({batches_.size(),frame.passes.size()-1,p.draws.size()-1,image});
         ++draws;
       }
-      auto x=[&](int i){return gfx::pixel_edge(v[i].position.x,viewport.X);};
-      auto y=[&](int i){return gfx::pixel_edge(v[i].position.y,viewport.Y);};
-      p.draws.back().instances.push_back({x(0),y(0),x(1),y(1),x(2),y(2),x(3),y(3),
-        v[0].texcoord.x,v[0].texcoord.y,v[3].texcoord.x,v[3].texcoord.y,v[0].diffuse_color,gfx::sprite_mode::transformed_quad});
+      auto& instances=p.draws.back().instances;
+      if(list&&instances.empty())instances.reserve(count/2);
+      for(int j=0;j<count;j+=2){
+        auto v=corners(j);
+        auto x=[&](int i){return gfx::pixel_edge(v[i].position.x,viewport.X);};
+        auto y=[&](int i){return gfx::pixel_edge(v[i].position.y,viewport.Y);};
+        instances.push_back({x(0),y(0),x(1),y(1),x(2),y(2),x(3),y(3),
+          v[0].texcoord.x,v[0].texcoord.y,v[3].texcoord.x,v[3].texcoord.y,v[0].diffuse_color,gfx::sprite_mode::transformed_quad});
+      }
       adjacent_sprite=true;
       return;
     }

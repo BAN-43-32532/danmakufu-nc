@@ -1359,16 +1359,7 @@ void StgNormalShotObject::_ConvertToItemAndSendEvent()
 	}
 
 	if (itemManager->IsDefaultBonusItemEnable()) {
-		ref_count_ptr<StgItemObject>::unsync obj = new StgItemObject_Bonus(stageController_);
-		ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-		int id = objectManager->AddObject(obj);
-		if (id != DxScript::ID_INVALID) {
-			//弾の座標にアイテムを作成する
-			StgItemManager* itemManager = stageController_->GetItemManager();
-			itemManager->AddItem(obj);
-			obj->SetPositionX(posX);
-			obj->SetPositionY(posY);
-		}
+		itemManager->Bonus(posX,posY);
 	}
 }
 void StgNormalShotObject::RegistIntersectionTarget()
@@ -1732,14 +1723,7 @@ void StgLooseLaserObject::_ConvertToItemAndSendEvent()
 		}
 
 		if (itemManager->IsDefaultBonusItemEnable() && delay_ == 0) {
-			ref_count_ptr<StgItemObject>::unsync obj = new StgItemObject_Bonus(stageController_);
-			int id = stageController_->GetMainObjectManager()->AddObject(obj);
-			if (id != DxScript::ID_INVALID) {
-				//弾の座標にアイテムを作成する
-				itemManager->AddItem(obj);
-				obj->SetPositionX(posX);
-				obj->SetPositionY(posY);
-			}
+			itemManager->Bonus(posX,posY);
 		}
 	}
 }
@@ -2036,14 +2020,7 @@ void StgStraightLaserObject::_ConvertToItemAndSendEvent()
 		}
 
 		if (itemManager->IsDefaultBonusItemEnable() && delay_ == 0) {
-			ref_count_ptr<StgItemObject>::unsync obj = new StgItemObject_Bonus(stageController_);
-			int id = stageController_->GetMainObjectManager()->AddObject(obj);
-			if (id != DxScript::ID_INVALID) {
-				//弾の座標にアイテムを作成する
-				itemManager->AddItem(obj);
-				obj->SetPositionX(posX);
-				obj->SetPositionY(posY);
-			}
+			itemManager->Bonus(posX,posY);
 		}
 	}
 }
@@ -2410,14 +2387,7 @@ void StgCurveLaserObject::_ConvertToItemAndSendEvent()
 		}
 
 		if (itemManager->IsDefaultBonusItemEnable() && delay_ == 0) {
-			ref_count_ptr<StgItemObject>::unsync obj = new StgItemObject_Bonus(stageController_);
-			int id = stageController_->GetMainObjectManager()->AddObject(obj);
-			if (id != DxScript::ID_INVALID) {
-				//弾の座標にアイテムを作成する
-				itemManager->AddItem(obj);
-				obj->SetPositionX(posX);
-				obj->SetPositionY(posY);
-			}
+			itemManager->Bonus(posX,posY);
 		}
 	}
 }

@@ -2,6 +2,7 @@
 #define __DIRECTX_DXSCRIPT__
 
 #include <span>
+#include <optional>
 #include "DirectSound.hpp"
 #include "DxConstant.hpp"
 #include "DxText.hpp"
@@ -625,6 +626,20 @@ public:
     SpriteRow Row(unsigned id){return {sprites_,world_.row(id)};}
     bool Exists(unsigned id) const {return world_.kind(id)!=engine::world::Kind::vacant;}
     Columns sprites_;
+    engine::world::ItemColumns<woo::Vec3,gstd::ref_count_ptr<Shader>> items_;
+    int item_code{};
+    bool Item(unsigned id) const {return world_.kind(id)==engine::world::Kind::item;}
+    unsigned Index(unsigned id) const {return world_.row(id);}
+    unsigned& Props(unsigned id){return props_[id];}
+    virtual double ItemAxis(unsigned row,bool y,std::optional<double> set={}){std::terminate();}
+    virtual void ReleaseItem(unsigned row){std::terminate();}
+    virtual void TickItem(int id){std::terminate();}
+    void ItemColor(unsigned row,int r,int g,int b){
+        D3DCOLOR v=items_.color[row];
+        items_.color[row]=ColorAccess::SetColorB(ColorAccess::SetColorG(ColorAccess::SetColorR(v,r),g),b);
+    }
+    void ItemAlpha(unsigned row,int a){D3DCOLOR v=items_.color[row];items_.color[row]=ColorAccess::SetColorA(v,a);}
+    auto* RenderAt(int id){auto* obj=GetObjectPointer(id);return obj?obj->RenderPart():nullptr;}
     engine::world::ObjPropStore<gstd::value> properties_;
     std::vector<unsigned> props_;
     int AddSprite(_int64 owner);
@@ -633,11 +648,12 @@ public:
     void DrawSprite(DirectGraphics* graphics,int id);
     bool Position(int id,woo::Vec3& pos){
         if(Sprite(id)){pos=sprites_.position[world_.row(id)];return true;}
+        if(Item(id)){auto i=Index(id); pos=woo::Vec3(ItemAxis(i,false),ItemAxis(i,true),items_.z[i]);return true;}
         auto* obj=GetObjectPointer(id);
         if(!obj||!obj->RenderPart())return false;
         pos=obj->RenderPart()->GetPosition();return true;
     }
-    bool Renderable(int id){auto* obj=GetObjectPointer(id);return Sprite(id)||(obj&&obj->RenderPart());}
+    bool Renderable(int id){return Sprite(id)||Item(id)||RenderAt(id);}
     auto ShaderAt(int id){
         if(Sprite(id))return sprites_.shader[world_.row(id)];
         auto* obj=GetObjectPointer(id);

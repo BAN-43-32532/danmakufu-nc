@@ -100,6 +100,12 @@ def progress(base, current):
             return result
         old, new = stats(before), stats(current)
         print(prefix, 'before', dict(old), 'net reduction', dict(old-new))
+        removed_symbols = Counter()
+        for (kind, path, name), count in (before-current).items():
+            if kind == 'symbol' and path.startswith(prefix) and ('file',path,'-') in current:
+                removed_symbols[name.split('::')[0]] += count
+        if removed_symbols:
+            print('retained-file symbol removals by owner (includes moves and inlining)',dict(sorted(removed_symbols.items())))
         deleted = Counter()
         for kind, path, _ in before-current:
             if kind != 'file' or not path.startswith(prefix):

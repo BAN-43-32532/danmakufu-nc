@@ -155,6 +155,53 @@ int main() {
   require(access(2).slot == 0 && slow == 3);
   auto second = names.intern(U"b", 0, [] { return "b"; });
   require(!slots.locate(second, false));
+  ObjPropStore<Token> keys, other_keys;
+  unsigned misses{};
+  auto lookup = [&](auto& store, unsigned identity) {
+    return sites.at(19)[1].property(Token{identity}, store.epoch, [&] {
+      ++misses;
+      return store.intern(identity == 1 ? U"first" : U"second");
+    });
+  };
+  require(lookup(keys, 1)==1 && lookup(keys, 1)==1 && misses==1);
+  require(lookup(keys, 2)==2 && lookup(other_keys, 2)==1 && misses==3);
+  other_keys = {};
+  require(lookup(other_keys, 2)==1 && misses==4);
+
+  MovePatternStore<int> schedule;
+  for (int cycle=0;cycle<64;++cycle) {
+    schedule.schedule(12,90,1);
+    schedule.schedule(12,20,2);
+    schedule.schedule(12,40,3);
+    schedule.schedule(12,40,4);
+    schedule.schedule(15,30,5);
+    schedule.schedule(12,20,6);
+    require(schedule.size()==2 && schedule.blocks()==2 && !schedule.take(12,19));
+    require(schedule.take(12,20)==6 && schedule.take(12,40)==4 && schedule.take(12,90)==1);
+    require(!schedule.pending(12) && schedule.due(15,30));
+    schedule.schedule(15,60,7);
+    schedule.erase(15);
+    require(!schedule.size() && !schedule.take(15,30));
+  }
+  ItemColumns<std::array<float,3>,std::shared_ptr<int>> items;
+  SlotTable ids;
+  ids.grow(2);
+  auto a=ids.insert(Kind::item), b=ids.insert(Kind::item);
+  ids.relocate(a,items.append({a,41,2,0,1,.2,true}));
+  ids.relocate(b,items.append({b,42,2,1,1,.7,false}));
+  items.score[1]=123456;
+  items.flags[1].attract=true;
+  ids.activate(a,true);
+  auto pin=ids.retain(a);
+  items.erase(0);
+  require(!ids.erase(a) && !ids.valid(a,pin));
+  ids.compact([&](Id id){ids.recycle(id);});
+  require(ids.unused()==0);
+  ids.drop(a,pin);
+  require(ids.unused()==1);
+  items.compact(ids);
+  require(ids.row(b)==0 && items.motion_handle[0]==42);
+  require(items.score[0]==123456 && items.flags[0].attract && items.priority[0]==.7);
   Events<int> events;
   int         result = 3;
   std::array  args{11};

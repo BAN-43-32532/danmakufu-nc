@@ -85,8 +85,6 @@ template<class T>
 struct StgComponent<T>::Store::Data {
   engine::ecs::SparseSet<T>   entries;
   std::vector<StgComponent*>  bound;
-  std::vector<StgMoveObject*> movers;
-  engine::ecs::Motion         motion;
 };
 
 template<class T>
@@ -94,8 +92,6 @@ StgComponent<T>::Store::Store(): data(std::make_unique<Data>()) {}
 
 template<class T>
 StgComponent<T>::Store::~Store() {
-  for (auto* m: data->movers)
-    if (m) m->DetachMotion();
   for (auto* entry: data->bound)
     if (entry) entry->Detach();
 }
@@ -126,8 +122,6 @@ void StgComponent<T>::Bind(Store& store, unsigned id) {
   auto& data = *store.data;
   if (id >= data.bound.size()) data.bound.resize(std::size_t{id} + 1);
   if (auto* prior = data.bound[id]) {
-    // A laser may reuse a shot ID without itself owning a motion slot.
-    if (id < data.movers.size() && data.movers[id]) data.movers[id]->DetachMotion();
     prior->Detach();
   }
   data.bound[id] = this;
@@ -150,22 +144,41 @@ T& StgComponent<T>::Get() {
   if (!local_) local_ = std::make_unique<T>();
   return *local_;
 }
-template class StgComponent<StgMovePlans>;
 template class StgComponent<StgHitboxes>;
 template class StgComponent<StgShotObject::ReserveShotList>;
 
-void StgMoveObject::BindMotion(StgComponent<StgMovePlans>::Store& store, unsigned id) {
-  DetachMotion();
-  auto& movers = store.data->movers;
-  if (id >= movers.size()) movers.resize(std::size_t{id} + 1);
-  plans_.Bind(store, id);
-  movers[id] = this;
-  RefreshMotion();
+void StgMoveObject::BindMotion(MotionDomain& store,unsigned id,bool integrate){
+    DetachMotion();
+    if(id>=store.movers.size())store.movers.resize(std::size_t{id}+1);
+    if(auto* prior=store.movers[id])prior->DetachMotion();
+    store.movers[id]=this;
+    motionId_=id;
+    domain_=&store;
+    residentAllowed_=integrate;
+    RefreshMotion();
+}
+bool StgMoveObject::PlanDue() const{
+    return pending_ && domain_->plans.due(motionId_,framePattern_);
+}
+void StgMoveObject::AddPattern(int delay,StgMovePattern pattern){
+    if(!delay){_AttachReservedPattern(pattern);return;}
+    domain_->plans.schedule(motionId_,static_cast<int>(unsigned(framePattern_)+unsigned(delay)),pattern);
+    pending_=true;
+}
+void StgMoveObject::_Move(){
+    if(!pattern_)return;
+    if(PlanDue()){
+        auto next=domain_->plans.take(motionId_,framePattern_);
+        pending_=domain_->plans.pending(motionId_);
+        _AttachReservedPattern(*next);
+    }
+    pattern_->Move();
+    ++framePattern_;
 }
 
 double& StgMoveObject::FieldRef(Column column, double& fallback) {
   if (Bound()) {
-    auto& pool = plans_.table_->data->motion;
+    auto& pool = domain_->motion;
     if (auto* s = pool.slot({slot_.id, slot_.generation}))
       return pool.field(*s, static_cast<engine::ecs::Field>(column));
   }
@@ -174,121 +187,130 @@ double& StgMoveObject::FieldRef(Column column, double& fallback) {
 
 void StgMoveObject::ReleaseSlot() {
   if (!Bound()) return;
-  auto&               pool = plans_.table_->data->motion;
+  auto&               pool = domain_->motion;
   engine::ecs::Handle h{slot_.id, slot_.generation};
   if (auto* s = pool.slot(h)) {
     using engine::ecs::Field;
     posX_   = pool.field(*s, Field::x);
     posY_   = pool.field(*s, Field::y);
-    // A caller may keep the previous pattern alive across a replacement.
-    auto* p = pattern_.GetPointer();
-    if (p->typeMove_ == StgMovePattern::TYPE_XY) {
-      auto* a           = static_cast<StgMovePattern_XY*>(p);
-      a->speedX_        = pool.field(*s, Field::speed);
-      a->speedY_        = pool.field(*s, Field::angle);
-      a->accelerationX_ = pool.field(*s, Field::accel);
-      a->accelerationY_ = pool.field(*s, Field::turn);
-      a->maxSpeedX_     = pool.field(*s, Field::limit);
-      a->maxSpeedY_     = pool.field(*s, Field::limit_y);
-    } else if (p->typeMove_ == StgMovePattern::TYPE_ANGLE) {
-      auto* a             = static_cast<StgMovePattern_Angle*>(p);
-      a->speed_           = pool.field(*s, Field::speed);
-      a->angDirection_    = pool.field(*s, Field::angle);
-      a->acceleration_    = pool.field(*s, Field::accel);
-      a->angularVelocity_ = pool.field(*s, Field::turn);
-      a->maxSpeed_        = pool.field(*s, Field::limit);
-    } else {
-      auto* a          = static_cast<StgMovePattern_Item*>(p);
-      a->speed_        = pool.field(*s, Field::speed);
-      a->angDirection_ = pool.field(*s, Field::angle);
-    }
+    // Preserve exact lane values when changing the resident mode.
+    auto* p = pattern_;
+    p->speed_=pool.field(*s,Field::speed);
+    p->angDirection_=pool.field(*s,Field::angle);
+    p->acceleration_=pool.field(*s,Field::accel);
+    p->angularVelocity_=pool.field(*s,Field::turn);
+    p->maxSpeed_=pool.field(*s,Field::limit);
+    p->maxSpeedY_=pool.field(*s,Field::limit_y);
     pool.erase(h);
   }
   pattern_->resident_ = false;
   slot_ = {};
 }
 
-void StgMoveObject::DetachMotion(bool dying) {
-  if (!plans_.table_) return;
-  auto& movers = plans_.table_->data->movers;
-  if (plans_.id_ >= movers.size() || movers[plans_.id_] != this) return;
-  movers[plans_.id_] = nullptr;
-  if (dying) {
-    if (Bound()) {
-      if (pattern_.GetReferenceCount() > 1) ReleaseSlot();
-      else plans_.table_->data->motion.erase({slot_.id, slot_.generation});
-    }
-  } else {
+void StgMoveObject::DetachMotion(bool dying){
+    if(!domain_)return;
+    if(pending_)domain_->plans.erase(motionId_);
+    pending_=false;
+    domain_->movers[motionId_]=nullptr;
+    if(dying && Bound())domain_->motion.erase({slot_.id,slot_.generation});
+    else ReleaseSlot();
+    domain_=nullptr;
+}
+void StgMoveObject::SetPattern(StgMovePattern pattern){
     ReleaseSlot();
-    plans_.Detach();
-  }
+    current_=pattern;
+    current_.target_=this;
+    current_.resident_=false;
+    pattern_=&current_;
+    RefreshMotion();
 }
-
-void StgMoveObject::SetPattern(ref_count_ptr<StgMovePattern>::unsync pattern) {
-  if (pattern_.GetPointer() == pattern.GetPointer()) return;
-  ReleaseSlot();
-  pattern_ = pattern;
-  RefreshMotion();
-}
-
-void StgMoveObject::RefreshMotion() {
-  using namespace engine::ecs;
-  ReleaseSlot();
-  auto* p = pattern_.GetPointer();
-  if (!plans_.table_ || !p || p->target_ != this) return;
-  auto& data = *plans_.table_->data;
-  auto  id   = plans_.id_;
-  if (id >= data.movers.size() || data.movers[id] != this) return;
-  Handle h{};
-  if (p->typeMove_ == StgMovePattern::TYPE_ANGLE) {
-    auto* a = static_cast<StgMovePattern_Angle*>(p);
-    h       = data.motion.append(
-      id,
-      Kind::polar,
-      {posX_, posY_, a->speed_, a->angDirection_, a->acceleration_, a->angularVelocity_, a->maxSpeed_, 0.}
-    );
-  } else if (p->typeMove_ == StgMovePattern::TYPE_XY) {
-    auto* a = static_cast<StgMovePattern_XY*>(p);
-    h       = data.motion.append(
-      id,
-      Kind::linear,
-      {posX_, posY_, a->speedX_, a->speedY_, a->accelerationX_, a->accelerationY_, a->maxSpeedX_, a->maxSpeedY_}
-    );
-  } else if (p->typeMove_ == StgMovePattern::TYPE_OTHER) {
-    auto* a = static_cast<StgMovePattern_Item*>(p);
-    if(a->typeMove_==StgMovePattern_Item::MOVE_NONE)return;
-    h=data.motion.append(id,Kind::item,{posX_,posY_,a->speed_,a->angDirection_,0.,0.,0.,0.});
-  } else return;
-  slot_ = {h.id, h.generation};
-  p->resident_ = true;
+void StgMoveObject::RefreshMotion(){
+    using namespace engine::ecs;
+    ReleaseSlot();
+    auto* p=pattern_;
+    if(!domain_||!residentAllowed_||!p||p->typeMove_==StgMovePattern::TYPE_LINE)return;
+    auto kind=p->typeMove_==StgMovePattern::TYPE_XY?Kind::linear:Kind::polar;
+    if(p->typeMove_==StgMovePattern::TYPE_OTHER){
+        if(p->itemMode_==StgMovePattern::MOVE_NONE)return;
+        kind=Kind::item;
+    }
+    auto h=domain_->motion.append(motionId_,kind,{posX_,posY_,p->speed_,p->angDirection_,p->acceleration_,p->angularVelocity_,p->maxSpeed_,p->maxSpeedY_});
+    slot_={h.id,h.generation};
+    p->resident_=true;
 }
 
 struct StgStageScriptObjectManager::Batch {
-  StgComponent<StgMovePlans>::Store                   plans, items;
-  StgComponent<StgHitboxes>::Store                    boxes;
-  StgComponent<StgShotObject::ReserveShotList>::Store reservations;
-  bool                                                active{};
+    MotionDomain plans,items;
+    // Stable component addresses even when collection spawns a score popup.
+    std::deque<std::optional<StgMoveObject>> motion;
+    std::vector<unsigned> free;
+    StgComponent<StgHitboxes>::Store boxes;
+    StgComponent<StgShotObject::ReserveShotList>::Store reservations;
+    bool active{};
 };
+
+StgMoveObject* StgStageScriptObjectManager::Movement(int id){
+    if(Item(id))return &*batch_->motion[items_.motion_handle[Index(id)]];
+    auto* base=GetObjectPointer(id);
+    return base?base->MovePart():nullptr;
+}
+double StgStageScriptObjectManager::ItemAxis(unsigned row,bool y,std::optional<double> set){
+    auto& mover=*batch_->motion[items_.motion_handle[row]];
+    if(set){if(y)mover.SetPositionY(*set);else mover.SetPositionX(*set);}
+    return y?mover.GetPositionY():mover.GetPositionX();
+}
+int StgStageScriptObjectManager::AddItem(int type,_int64 owner){
+    EnsureSpace();
+    auto id=world_.insert(engine::world::Kind::item);
+    if(id<shells_.size() && shells_[id]){shells_[id]->SetObjectManager(nullptr);shells_[id]=nullptr;}
+    legacy_[id]=NULL;
+    auto& bank=batch_->motion;
+    auto& free=batch_->free;
+    unsigned handle;
+    if(free.empty()){handle=bank.size();bank.emplace_back();}
+    else{handle=free.back();free.pop_back();}
+    auto& mover=bank[handle].emplace(stageController_);
+    double pri=double(stageController_->GetStageInformation()->GetItemObjectPriority())/(GetRenderBucketCapacity()-1);
+    auto i=items_.append({id,handle,owner,type,DirectGraphics::MODE_BLEND_ALPHA,pri,type==StgItemManager::ITEM_USER});
+    world_.relocate(id,i);
+    ++totalObjectCreateCount_;
+    mover.BindMotion(batch_->items,id,true);
+    StgMovePattern pattern(&mover,StgMovePattern::TYPE_OTHER);
+    if(type==StgItemManager::ITEM_BONUS){
+        pattern.SetItemMoveType(StgMovePattern::MOVE_TOPLAYER);
+        items_.score[i]=stageController_->GetStageInformation()->GetGraze()/40*10+300;
+    }else if(type==StgItemManager::ITEM_SCORE){
+        pattern.SetItemMoveType(StgMovePattern::MOVE_SCORE);
+        items_.flags[i].permit=false;
+    }else if(type!=StgItemManager::ITEM_USER){
+        pattern.SetItemMoveType(StgMovePattern::MOVE_TOPOSITION_A);
+        if(type==StgItemManager::ITEM_POWER||type==StgItemManager::ITEM_POWER_S)items_.score[i]=10;
+    }
+    mover.SetPattern(pattern);
+    return int(id);
+}
+void StgStageScriptObjectManager::ReleaseItem(unsigned row){
+    auto handle=items_.motion_handle[row];
+    batch_->motion[handle].reset();
+    batch_->free.push_back(handle);
+    items_.erase(row);
+}
+void StgStageScriptObjectManager::TickItem(int id){
+    stageController_->GetItemManager()->Tick(id);
+}
 
 int StgStageScriptObjectManager::AddObject(Entry obj, bool active) {
   int id = DxScriptObjectManager::AddObject(obj, active);
   if (id < 0) return id;
+  if(auto* move=obj->MovePart())move->BindMotion(batch_->plans,id,obj->GetObjectType()==StgStageScript::OBJ_SHOT);
   switch (obj->GetObjectType()) {
   case StgStageScript::OBJ_SHOT          :
   case StgStageScript::OBJ_LOOSE_LASER   :
   case StgStageScript::OBJ_STRAIGHT_LASER:
   case StgStageScript::OBJ_CURVE_LASER   : {
     auto* shot = static_cast<StgShotObject*>(obj.GetPointer());
-    if (obj->GetObjectType() == StgStageScript::OBJ_SHOT) shot->BindMotion(batch_->plans, id);
-    else shot->plans_.Bind(batch_->plans, id);
     shot->boxes_.Bind(batch_->boxes, id);
     shot->reservations_.Bind(batch_->reservations, id);
-    break;
-  }
-  case StgStageScript::OBJ_ITEM: {
-    auto* item = static_cast<StgItemObject*>(obj.GetPointer());
-    item->BindMotion(batch_->items, id);
-    item->boxes_.Bind(batch_->boxes, id);
     break;
   }
   }
@@ -303,8 +325,8 @@ void StgStageScriptObjectManager::WorkActive() {
     DxScriptObjectManager::WorkActive();
     return;
   }
-  auto& shots = batch_->plans.data->motion;
-  auto& items = batch_->items.data->motion;
+  auto& shots = batch_->plans.motion;
+  auto& items = batch_->items.motion;
 
   struct Guard {
     bool&   active;
@@ -342,10 +364,13 @@ void StgStageScriptObjectManager::WorkActive() {
       profile->parallel += parallel;
     }
     for (auto const& ev: pending->exceptions()) {
+      if(pending==&items){
+        if(Item(ev.handle.id)&&pending->slot(ev.handle))stageController_->GetItemManager()->Clip(ev.handle.id);
+        continue;
+      }
       auto* base = GetObjectPointer(ev.handle.id);
       if (!base || !pending->slot(ev.handle) || base->IsDeleted()) continue;
-      if (pending == &items) static_cast<StgItemObject*>(base)->_DeleteInAutoClip();
-      else {
+      {
         auto* shot = static_cast<StgNormalShotObject*>(base);
         shot->_DeleteInAutoClip();
         shot->_DeleteInLife();
@@ -369,43 +394,41 @@ void StgStageScriptObjectManager::WorkActive() {
             continue;
         }
     } else if(pending&&row&&world_.work(row-1,false)+1!=i)flush();
-    auto* obj = GetObjectPointer(world_.ordered(i));
-    if (!obj || obj->IsDeleted()) continue;
-    auto const type = obj->GetObjectType();
-    if constexpr(observe)woo::Order::mark(woo::Order::work,obj->GetObjectID(),type);
-    bool const item = type == StgStageScript::OBJ_ITEM;
-    auto*      pool = item ? &items : &shots;
+    auto id=world_.ordered(i);
+    bool item=Item(id);
+    auto* obj=item?nullptr:GetObjectPointer(id);
+    if(!item && (!obj||obj->IsDeleted()))continue;
+    int type=item?item_code:obj->GetObjectType();
+    if constexpr(observe)woo::Order::mark(woo::Order::work,id,type);
+    auto* pool=item?&items:&shots;
     if (pending && pending != pool) flush();
     if (!manager->EventsEnabled() && (item || type == StgStageScript::OBJ_SHOT)) {
-      auto* moving = item ? static_cast<StgMoveObject*>(static_cast<StgItemObject*>(obj))
-                          : static_cast<StgMoveObject*>(static_cast<StgNormalShotObject*>(obj));
+      auto* moving=item?Movement(id):obj->MovePart();
       if constexpr(observe)woo::Order::xy(moving->GetPositionX(),moving->GetPositionY());
-      auto* p      = moving->pattern_.GetPointer();
+      auto* p      = moving->pattern_;
       auto  h      = moving->slot_;
       if (moving->Bound() && !moving->PlanDue() && p && p->target_ == moving) {
         auto select = [&] { return pool->select({h.id, h.generation}, static_cast<Id>(i)); };
         if (item) {
-          auto* o = static_cast<StgItemObject*>(obj);
-          if(p->typeMove_==StgMovePattern::TYPE_OTHER && !o->specialWork_){
-            auto* pattern=static_cast<StgMovePattern_Item*>(p);
-            auto* score=o->scoreWork_ ? static_cast<StgItemObject_Score*>(o):nullptr;
-            // Terminal deletion and bonus pickups can create new objects. Leave
-            // them as ordered barriers, even if another item shares this chunk.
-            if((!score||score->frameDelete_<=30) && select()){
-              pattern->Move(false);
-              ++pattern->frame_;
-              ++moving->framePattern_;
-              if(score)score->Fade();
-              if(o->countUserFrames_)++static_cast<StgItemObject_User*>(o)->frameWork_;
-              pending=pool;
-              continue;
-            }
+          auto r=Index(id);
+          auto& flags=items_.flags[r];
+          auto kind=items_.type[r];
+          bool score=!flags.user && kind==StgItemManager::ITEM_SCORE;
+          if(p->typeMove_==StgMovePattern::TYPE_OTHER && (flags.user||kind!=StgItemManager::ITEM_BONUS)
+              && (!score||items_.fade[r]<=30) && select()){
+            p->MoveItem(false);
+            ++p->frame_;
+            ++moving->framePattern_;
+            if(score)stageController_->GetItemManager()->Fade(id);
+            if(flags.user)++items_.age[r];
+            pending=pool;
+            continue;
           }
         } else {
           auto*      shot     = static_cast<StgNormalShotObject*>(obj);
           bool const relative = p->typeMove_ == StgMovePattern::TYPE_ANGLE
                              && !p->frameWork_
-                             && static_cast<StgMovePattern_Angle*>(p)->idRalativeID_ != DxScript::ID_INVALID;
+                             && p->idRalativeID_ != DxScript::ID_INVALID;
           // Tick counters during the existing active traversal. Hold delayed
           // lanes in place. Only terminal transitions and clips need Phase B.
           bool const delayed  = shot->delay_ > 0;
@@ -441,7 +464,7 @@ void StgStageScriptObjectManager::WorkActive() {
       if(unsigned(type)<profile->slowTypes.size())++profile->slowTypes[type];
       if(item||type==StgStageScript::OBJ_SHOT)++profile->motionFallback;
     }
-    if (!keep->IsDeleted()) keep->Work();
+    if(item)TickItem(id);else if(keep!=NULL&&!keep->IsDeleted())keep->Work();
   }
   };
   if(trace)walk.operator()<true>();
@@ -451,6 +474,7 @@ void StgStageScriptObjectManager::WorkActive() {
 StgStageScriptObjectManager::StgStageScriptObjectManager(StgStageController* stageController)
 {
 	batch_=std::make_unique<Batch>();
+    item_code=StgStageScript::OBJ_ITEM;
 	stageController_ = stageController;
 	SetMaxObject(256 * 256);
 
@@ -705,18 +729,18 @@ function const stgFunction[] = {
 	{ "STATE_DOWN", constant<StgPlayerObject::STATE_DOWN>::func, 0 },
 	{ "STATE_END", constant<StgPlayerObject::STATE_END>::func, 0 },
 
-	{ "ITEM_1UP", constant<StgItemObject::ITEM_1UP>::func, 0 },
-	{ "ITEM_1UP_S", constant<StgItemObject::ITEM_1UP_S>::func, 0 },
-	{ "ITEM_SPELL", constant<StgItemObject::ITEM_SPELL>::func, 0 },
-	{ "ITEM_SPELL_S", constant<StgItemObject::ITEM_SPELL_S>::func, 0 },
-	{ "ITEM_POWER", constant<StgItemObject::ITEM_POWER>::func, 0 },
-	{ "ITEM_POWER_S", constant<StgItemObject::ITEM_POWER_S>::func, 0 },
-	{ "ITEM_POINT", constant<StgItemObject::ITEM_POINT>::func, 0 },
-	{ "ITEM_POINT_S", constant<StgItemObject::ITEM_POINT_S>::func, 0 },
-	{ "ITEM_USER", constant<StgItemObject::ITEM_USER>::func, 0 },
+	{ "ITEM_1UP", constant<StgItemManager::ITEM_1UP>::func, 0 },
+	{ "ITEM_1UP_S", constant<StgItemManager::ITEM_1UP_S>::func, 0 },
+	{ "ITEM_SPELL", constant<StgItemManager::ITEM_SPELL>::func, 0 },
+	{ "ITEM_SPELL_S", constant<StgItemManager::ITEM_SPELL_S>::func, 0 },
+	{ "ITEM_POWER", constant<StgItemManager::ITEM_POWER>::func, 0 },
+	{ "ITEM_POWER_S", constant<StgItemManager::ITEM_POWER_S>::func, 0 },
+	{ "ITEM_POINT", constant<StgItemManager::ITEM_POINT>::func, 0 },
+	{ "ITEM_POINT_S", constant<StgItemManager::ITEM_POINT_S>::func, 0 },
+	{ "ITEM_USER", constant<StgItemManager::ITEM_USER>::func, 0 },
 
-	{ "ITEM_MOVE_DOWN", constant<StgMovePattern_Item::MOVE_DOWN>::func, 0 },
-	{ "ITEM_MOVE_TOPLAYER", constant<StgMovePattern_Item::MOVE_TOPLAYER>::func, 0 },
+	{ "ITEM_MOVE_DOWN", constant<StgMovePattern::MOVE_DOWN>::func, 0 },
+	{ "ITEM_MOVE_TOPLAYER", constant<StgMovePattern::MOVE_TOPLAYER>::func, 0 },
 
 	{ "OBJ_PLAYER", constant<StgStageScript::OBJ_PLAYER>::func, 0 },
 	{ "OBJ_SPELL_MANAGE", constant<StgStageScript::OBJ_SPELL_MANAGE>::func, 0 },
@@ -1769,7 +1793,7 @@ gstd::value StgStageScript::Func_CreateShotA2(gstd::script_machine* machine, int
 		obj->SetOwnerType(typeOwner);
 
 		StgMoveObject* objMove = (StgMoveObject*)obj.GetPointer();
-		StgMovePattern_Angle* pattern = (StgMovePattern_Angle*)objMove->GetPattern().GetPointer();
+		auto* pattern=objMove->GetPattern();
 		pattern->SetAcceleration(accele);
 		pattern->SetMaxSpeed(maxSpeed);
 	}
@@ -1835,9 +1859,9 @@ gstd::value StgStageScript::Func_CreateShotB1(gstd::script_machine* machine, int
 		obj->SetDelay(delay);
 		obj->SetOwnerType(typeOwner);
 
-		ref_count_ptr<StgMovePattern_XY>::unsync pattern = new StgMovePattern_XY(obj.GetPointer());
-		pattern->SetSpeedX(speedX);
-		pattern->SetSpeedY(speedY);
+		StgMovePattern pattern(obj.GetPointer(),StgMovePattern::TYPE_XY);
+		pattern.SetSpeedX(speedX);
+		pattern.SetSpeedY(speedY);
 		obj->SetPattern(pattern);
 	}
 
@@ -1871,13 +1895,13 @@ gstd::value StgStageScript::Func_CreateShotB2(gstd::script_machine* machine, int
 		obj->SetDelay(delay);
 		obj->SetOwnerType(typeOwner);
 
-		ref_count_ptr<StgMovePattern_XY>::unsync pattern = new StgMovePattern_XY(obj.GetPointer());
-		pattern->SetSpeedX(speedX);
-		pattern->SetSpeedY(speedY);
-		pattern->SetAccelerationX(accelX);
-		pattern->SetAccelerationY(accelY);
-		pattern->SetMaxSpeedX(maxSpeedX);
-		pattern->SetMaxSpeedY(maxSpeedY);
+		StgMovePattern pattern(obj.GetPointer(),StgMovePattern::TYPE_XY);
+		pattern.SetSpeedX(speedX);
+		pattern.SetSpeedY(speedY);
+		pattern.SetAccelerationX(accelX);
+		pattern.SetAccelerationY(accelY);
+		pattern.SetMaxSpeedX(maxSpeedX);
+		pattern.SetMaxSpeedY(maxSpeedY);
 		obj->SetPattern(pattern);
 	}
 
@@ -1913,9 +1937,9 @@ gstd::value StgStageScript::Func_CreateShotOB1(gstd::script_machine* machine, in
 		obj->SetDelay(delay);
 		obj->SetOwnerType(typeOwner);
 
-		ref_count_ptr<StgMovePattern_XY>::unsync pattern = new StgMovePattern_XY(obj.GetPointer());
-		pattern->SetSpeedX(speedX);
-		pattern->SetSpeedY(speedY);
+		StgMovePattern pattern(obj.GetPointer(),StgMovePattern::TYPE_XY);
+		pattern.SetSpeedX(speedX);
+		pattern.SetSpeedY(speedY);
 		obj->SetPattern(pattern);
 	}
 
@@ -2275,121 +2299,51 @@ gstd::value StgStageScript::Func_StartShotScript(gstd::script_machine* machine, 
 }
 
 //STG共通関数：アイテム
-gstd::value StgStageScript::Func_CreateItemA1(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	StgStageScript* script = (StgStageScript*)machine->data;
-	StgStageController* stageController = script->stageController_;
-	StgItemManager* itemManager = stageController->GetItemManager();
-
-	int type = (int)argv[0].as_real();
-	ref_count_ptr<StgItemObject>::unsync obj = itemManager->CreateItem(type);
-	int id = script->AddObject(obj);
-	if (id != ID_INVALID) {
-		itemManager->AddItem(obj);
-		int posX = (int)argv[1].as_real();
-		int posY = (int)argv[2].as_real();
-		int score = (int)argv[3].as_real();
-		POINT to = { posX, posY - 128 };
-		obj->SetPositionX(posX);
-		obj->SetPositionY(posY);
-		obj->SetScore(score);
-		obj->SetToPosition(to);
-	}
-	return value(machine->get_engine()->get_real_type(), (double)id);
+namespace {
+value create_item(script_machine* machine,value const* args,StgStageController* stage,bool custom,bool destination){
+    auto* script=static_cast<StgStageScript*>(machine->data);
+    auto* items=stage->GetItemManager();
+    int kind=custom?StgItemManager::ITEM_USER:int(args[0].as_real());
+    auto id=items->CreateItem(kind,script->GetScriptID());
+    if(id!=DxScript::ID_INVALID){
+        auto objects=stage->GetMainObjectManager();
+        auto* mover=objects->Movement(id);
+        int x=int(args[1].as_real()),y=int(args[2].as_real());
+        POINT to=destination?POINT{int(args[3].as_real()),int(args[4].as_real())}:POINT{x,y-128};
+        mover->SetPositionX(x);
+        mover->SetPositionY(y);
+        objects->items_.score[objects->Index(id)]=int(args[destination?5:3].as_real());
+        mover->GetPattern()->SetToPosition(to);
+        if(custom){
+            items->SetImage(id,int(args[0].as_real()));
+            mover->GetPattern()->SetItemMoveType(StgMovePattern::MOVE_TOPOSITION_A);
+        }
+    }
+    return value(machine->get_engine()->get_real_type(),double(id));
 }
-gstd::value StgStageScript::Func_CreateItemA2(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	StgStageScript* script = (StgStageScript*)machine->data;
-	StgStageController* stageController = script->stageController_;
-	StgItemManager* itemManager = stageController->GetItemManager();
-
-	int type = (int)argv[0].as_real();
-	ref_count_ptr<StgItemObject>::unsync obj = itemManager->CreateItem(type);
-	int id = script->AddObject(obj);
-	if (id != ID_INVALID) {
-		itemManager->AddItem(obj);
-		int posX = (int)argv[1].as_real();
-		int posY = (int)argv[2].as_real();
-		int score = (int)argv[5].as_real();
-		POINT to = { (int)argv[3].as_real(), (int)argv[4].as_real() };
-		obj->SetPositionX(posX);
-		obj->SetPositionY(posY);
-		obj->SetScore(score);
-		obj->SetToPosition(to);
-	}
-	return value(machine->get_engine()->get_real_type(), (double)id);
 }
-gstd::value StgStageScript::Func_CreateItemU1(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	StgStageScript* script = (StgStageScript*)machine->data;
-	StgStageController* stageController = script->stageController_;
-	StgItemManager* itemManager = stageController->GetItemManager();
-
-	int type = StgItemObject::ITEM_USER;
-	ref_count_ptr<StgItemObject_User>::unsync obj = ref_count_ptr<StgItemObject_User>::unsync::DownCast(itemManager->CreateItem(type));
-	int id = script->AddObject(obj);
-	if (id != ID_INVALID) {
-		itemManager->AddItem(obj);
-		int itemID = (int)argv[0].as_real();
-		int posX = (int)argv[1].as_real();
-		int posY = (int)argv[2].as_real();
-		int score = (int)argv[3].as_real();
-		POINT to = { posX, posY - 128 };
-
-		obj->SetPositionX(posX);
-		obj->SetPositionY(posY);
-		obj->SetScore(score);
-		obj->SetToPosition(to);
-		obj->SetImageID(itemID);
-		obj->SetMoveType(StgMovePattern_Item::MOVE_TOPOSITION_A);
-	}
-	return value(machine->get_engine()->get_real_type(), (double)id);
+value StgStageScript::Func_CreateItemA1(script_machine* vm,int,value const* args){
+    return create_item(vm,args,static_cast<StgStageScript*>(vm->data)->stageController_,false,false);
 }
-gstd::value StgStageScript::Func_CreateItemU2(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	StgStageScript* script = (StgStageScript*)machine->data;
-	StgStageController* stageController = script->stageController_;
-	StgItemManager* itemManager = stageController->GetItemManager();
-
-	int type = StgItemObject::ITEM_USER;
-	ref_count_ptr<StgItemObject_User>::unsync obj = ref_count_ptr<StgItemObject_User>::unsync::DownCast(itemManager->CreateItem(type));
-	int id = script->AddObject(obj);
-	if (id != ID_INVALID) {
-		itemManager->AddItem(obj);
-		int itemID = (int)argv[0].as_real();
-		int posX = (int)argv[1].as_real();
-		int posY = (int)argv[2].as_real();
-		int score = (int)argv[5].as_real();
-		POINT to = { (int)argv[3].as_real(), (int)argv[4].as_real() };
-		obj->SetPositionX(posX);
-		obj->SetPositionY(posY);
-		obj->SetScore(score);
-		obj->SetToPosition(to);
-		obj->SetImageID(itemID);
-		obj->SetMoveType(StgMovePattern_Item::MOVE_TOPOSITION_A);
-	}
-	return value(machine->get_engine()->get_real_type(), (double)id);
+value StgStageScript::Func_CreateItemA2(script_machine* vm,int,value const* args){
+    return create_item(vm,args,static_cast<StgStageScript*>(vm->data)->stageController_,false,true);
 }
-gstd::value StgStageScript::Func_CreateItemScore(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	StgStageScript* script = (StgStageScript*)machine->data;
-	StgStageController* stageController = script->stageController_;
-	StgItemManager* itemManager = stageController->GetItemManager();
-
-	double score = argv[0].as_real();
-	int posX = (int)argv[1].as_real();
-	int posY = (int)argv[2].as_real();
-
-	ref_count_ptr<StgItemObject_Score>::unsync obj = new StgItemObject_Score(stageController);
-	int id = script->AddObject(obj);
-	if (id != ID_INVALID) {
-		itemManager->AddItem(obj);
-		obj->SetX(posX);
-		obj->SetY(posY);
-		obj->SetScore(score);
-	}
-
-	return value(machine->get_engine()->get_real_type(), (double)id);
+value StgStageScript::Func_CreateItemU1(script_machine* vm,int,value const* args){
+    return create_item(vm,args,static_cast<StgStageScript*>(vm->data)->stageController_,true,false);
+}
+value StgStageScript::Func_CreateItemU2(script_machine* vm,int,value const* args){
+    return create_item(vm,args,static_cast<StgStageScript*>(vm->data)->stageController_,true,true);
+}
+value StgStageScript::Func_CreateItemScore(script_machine* vm,int,value const* args){
+    auto* script=static_cast<StgStageScript*>(vm->data);
+    auto* stage=script->stageController_;
+    auto objects=stage->GetMainObjectManager();
+    int id=stage->GetItemManager()->CreateItem(StgItemManager::ITEM_SCORE,script->GetScriptID());
+    auto* move=objects->Movement(id);
+    move->SetPositionX(int(args[1].as_real()));
+    move->SetPositionY(int(args[2].as_real()));
+    objects->items_.score[objects->Index(id)]=static_cast<_int64>(args[0].as_real());
+    return value(vm->get_engine()->get_real_type(),double(id));
 }
 gstd::value StgStageScript::Func_CollectAllItems(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
@@ -2567,7 +2521,7 @@ gstd::value StgStageScript::Func_ObjMove_SetX(gstd::script_machine* machine, int
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2585,7 +2539,7 @@ gstd::value StgStageScript::Func_ObjMove_SetY(gstd::script_machine* machine, int
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2603,7 +2557,7 @@ gstd::value StgStageScript::Func_ObjMove_SetPosition(gstd::script_machine* machi
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2624,7 +2578,7 @@ gstd::value StgStageScript::Func_ObjMove_SetSpeed(gstd::script_machine* machine,
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2636,7 +2590,7 @@ gstd::value StgStageScript::Func_ObjMove_SetAngle(gstd::script_machine* machine,
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2648,14 +2602,10 @@ gstd::value StgStageScript::Func_ObjMove_SetAcceleration(gstd::script_machine* m
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
-	ref_count_ptr<StgMovePattern_Angle>::unsync pattern = ref_count_ptr<StgMovePattern_Angle>::unsync::DownCast(obj->GetPattern());
-	if (pattern == NULL) {
-		pattern = new StgMovePattern_Angle(obj);
-		obj->SetPattern(pattern);
-	}
+	auto* pattern=obj->AnglePattern();
 
 	double param = argv[1].as_real();
 	pattern->SetAcceleration(param);
@@ -2665,14 +2615,10 @@ gstd::value StgStageScript::Func_ObjMove_SetAngularVelocity(gstd::script_machine
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
-	ref_count_ptr<StgMovePattern_Angle>::unsync pattern = ref_count_ptr<StgMovePattern_Angle>::unsync::DownCast(obj->GetPattern());
-	if (pattern == NULL) {
-		pattern = new StgMovePattern_Angle(obj);
-		obj->SetPattern(pattern);
-	}
+	auto* pattern=obj->AnglePattern();
 
 	double param = argv[1].as_real();
 	pattern->SetAngularVelocity(param);
@@ -2682,14 +2628,10 @@ gstd::value StgStageScript::Func_ObjMove_SetMaxSpeed(gstd::script_machine* machi
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
-	ref_count_ptr<StgMovePattern_Angle>::unsync pattern = ref_count_ptr<StgMovePattern_Angle>::unsync::DownCast(obj->GetPattern());
-	if (pattern == NULL) {
-		pattern = new StgMovePattern_Angle(obj);
-		obj->SetPattern(pattern);
-	}
+	auto* pattern=obj->AnglePattern();
 
 	double param = argv[1].as_real();
 	pattern->SetMaxSpeed(param);
@@ -2700,7 +2642,7 @@ gstd::value StgStageScript::Func_ObjMove_SetDestAtSpeed(gstd::script_machine* ma
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2708,8 +2650,8 @@ gstd::value StgStageScript::Func_ObjMove_SetDestAtSpeed(gstd::script_machine* ma
 	double ty = argv[2].as_real();
 	double speed = argv[3].as_real();
 
-	ref_count_ptr<StgMovePattern_Line>::unsync pattern = new StgMovePattern_Line(obj);
-	pattern->SetAtSpeed(tx, ty, speed);
+	StgMovePattern pattern(obj,StgMovePattern::TYPE_LINE);
+	pattern.SetAtSpeed(tx, ty, speed);
 	obj->SetPattern(pattern);
 
 	return value();
@@ -2718,7 +2660,7 @@ gstd::value StgStageScript::Func_ObjMove_SetDestAtFrame(gstd::script_machine* ma
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2726,8 +2668,8 @@ gstd::value StgStageScript::Func_ObjMove_SetDestAtFrame(gstd::script_machine* ma
 	double ty = argv[2].as_real();
 	int frame = (int)argv[3].as_real();
 
-	ref_count_ptr<StgMovePattern_Line>::unsync pattern = new StgMovePattern_Line(obj);
-	pattern->SetAtFrame(tx, ty, frame);
+	StgMovePattern pattern(obj,StgMovePattern::TYPE_LINE);
+	pattern.SetAtFrame(tx, ty, frame);
 	obj->SetPattern(pattern);
 
 	return value();
@@ -2736,7 +2678,7 @@ gstd::value StgStageScript::Func_ObjMove_SetDestAtWeight(gstd::script_machine* m
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2745,8 +2687,8 @@ gstd::value StgStageScript::Func_ObjMove_SetDestAtWeight(gstd::script_machine* m
 	double weight = argv[3].as_real();
 	double maxSpeed = argv[4].as_real();
 
-	ref_count_ptr<StgMovePattern_Line>::unsync pattern = new StgMovePattern_Line(obj);
-	pattern->SetAtWait(tx, ty, weight, maxSpeed);
+	StgMovePattern pattern(obj,StgMovePattern::TYPE_LINE);
+	pattern.SetAtWait(tx, ty, weight, maxSpeed);
 	obj->SetPattern(pattern);
 
 	return value();
@@ -2755,7 +2697,7 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternA1(gstd::script_machine* mach
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2763,9 +2705,9 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternA1(gstd::script_machine* mach
 	double speed = argv[2].as_real();
 	double angle = argv[3].as_real();
 
-	ref_count_ptr<StgMovePattern_Angle>::unsync pattern = new StgMovePattern_Angle(obj);
-	pattern->SetSpeed(speed);
-	pattern->SetDirectionAngle(angle);
+	StgMovePattern pattern(obj,StgMovePattern::TYPE_ANGLE);
+	pattern.SetSpeed(speed);
+	pattern.SetDirectionAngle(angle);
 	obj->AddPattern(frame, pattern);
 
 	return value();
@@ -2774,7 +2716,7 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternA2(gstd::script_machine* mach
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2785,12 +2727,12 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternA2(gstd::script_machine* mach
 	double angV = argv[5].as_real();
 	double maxSpeed = argv[6].as_real();
 
-	ref_count_ptr<StgMovePattern_Angle>::unsync pattern = new StgMovePattern_Angle(obj);
-	pattern->SetSpeed(speed);
-	pattern->SetDirectionAngle(angle);
-	pattern->SetAcceleration(accele);
-	pattern->SetAngularVelocity(angV);
-	pattern->SetMaxSpeed(maxSpeed);
+	StgMovePattern pattern(obj,StgMovePattern::TYPE_ANGLE);
+	pattern.SetSpeed(speed);
+	pattern.SetDirectionAngle(angle);
+	pattern.SetAcceleration(accele);
+	pattern.SetAngularVelocity(angV);
+	pattern.SetMaxSpeed(maxSpeed);
 	obj->AddPattern(frame, pattern);
 
 	return value();
@@ -2799,7 +2741,7 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternA3(gstd::script_machine* mach
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2811,13 +2753,13 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternA3(gstd::script_machine* mach
 	double maxSpeed = argv[6].as_real();
 	int idShot = (int)argv[7].as_real();
 
-	ref_count_ptr<StgMovePattern_Angle>::unsync pattern = new StgMovePattern_Angle(obj);
-	pattern->SetSpeed(speed);
-	pattern->SetDirectionAngle(angle);
-	pattern->SetAcceleration(accele);
-	pattern->SetAngularVelocity(angV);
-	pattern->SetMaxSpeed(maxSpeed);
-	pattern->SetShotDataID(idShot);
+	StgMovePattern pattern(obj,StgMovePattern::TYPE_ANGLE);
+	pattern.SetSpeed(speed);
+	pattern.SetDirectionAngle(angle);
+	pattern.SetAcceleration(accele);
+	pattern.SetAngularVelocity(angV);
+	pattern.SetMaxSpeed(maxSpeed);
+	pattern.SetShotDataID(idShot);
 	obj->AddPattern(frame, pattern);
 
 	return value();
@@ -2826,7 +2768,7 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternA4(gstd::script_machine* mach
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2839,14 +2781,14 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternA4(gstd::script_machine* mach
 	int idRelative = (int)argv[7].as_real();
 	int idShot = (int)argv[8].as_real();
 
-	ref_count_ptr<StgMovePattern_Angle>::unsync pattern = new StgMovePattern_Angle(obj);
-	pattern->SetSpeed(speed);
-	pattern->SetDirectionAngle(angle);
-	pattern->SetAcceleration(accele);
-	pattern->SetAngularVelocity(angV);
-	pattern->SetMaxSpeed(maxSpeed);
-	pattern->SetShotDataID(idShot);
-	pattern->SetRelativeObjectID(idRelative);
+	StgMovePattern pattern(obj,StgMovePattern::TYPE_ANGLE);
+	pattern.SetSpeed(speed);
+	pattern.SetDirectionAngle(angle);
+	pattern.SetAcceleration(accele);
+	pattern.SetAngularVelocity(angV);
+	pattern.SetMaxSpeed(maxSpeed);
+	pattern.SetShotDataID(idShot);
+	pattern.SetRelativeObjectID(idRelative);
 	obj->AddPattern(frame, pattern);
 
 	return value();
@@ -2855,7 +2797,7 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternB1(gstd::script_machine* mach
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2863,9 +2805,9 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternB1(gstd::script_machine* mach
 	double speedX = argv[2].as_real();
 	double speedY = argv[3].as_real();
 
-	ref_count_ptr<StgMovePattern_XY>::unsync pattern = new StgMovePattern_XY(obj);
-	pattern->SetSpeedX(speedX);
-	pattern->SetSpeedY(speedY);
+	StgMovePattern pattern(obj,StgMovePattern::TYPE_XY);
+	pattern.SetSpeedX(speedX);
+	pattern.SetSpeedY(speedY);
 	obj->AddPattern(frame, pattern);
 
 	return value();
@@ -2874,7 +2816,7 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternB2(gstd::script_machine* mach
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2886,13 +2828,13 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternB2(gstd::script_machine* mach
 	double maxSpeedX = argv[6].as_real();
 	double maxSpeedY = argv[7].as_real();
 
-	ref_count_ptr<StgMovePattern_XY>::unsync pattern = new StgMovePattern_XY(obj);
-	pattern->SetSpeedX(speedX);
-	pattern->SetSpeedY(speedY);
-	pattern->SetAccelerationX(accelX);
-	pattern->SetAccelerationY(accelY);
-	pattern->SetMaxSpeedX(maxSpeedX);
-	pattern->SetMaxSpeedY(maxSpeedY);
+	StgMovePattern pattern(obj,StgMovePattern::TYPE_XY);
+	pattern.SetSpeedX(speedX);
+	pattern.SetSpeedY(speedY);
+	pattern.SetAccelerationX(accelX);
+	pattern.SetAccelerationY(accelY);
+	pattern.SetMaxSpeedX(maxSpeedX);
+	pattern.SetMaxSpeedY(maxSpeedY);
 	obj->AddPattern(frame, pattern);
 
 	return value();
@@ -2901,7 +2843,7 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternB3(gstd::script_machine* mach
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value();
 
@@ -2914,14 +2856,14 @@ gstd::value StgStageScript::Func_ObjMove_AddPatternB3(gstd::script_machine* mach
 	double maxSpeedY = argv[7].as_real();
 	int idShot = (int)argv[8].as_real();
 
-	ref_count_ptr<StgMovePattern_XY>::unsync pattern = new StgMovePattern_XY(obj);
-	pattern->SetSpeedX(speedX);
-	pattern->SetSpeedY(speedY);
-	pattern->SetAccelerationX(accelX);
-	pattern->SetAccelerationY(accelY);
-	pattern->SetMaxSpeedX(maxSpeedX);
-	pattern->SetMaxSpeedY(maxSpeedY);
-	pattern->SetShotDataID(idShot);
+	StgMovePattern pattern(obj,StgMovePattern::TYPE_XY);
+	pattern.SetSpeedX(speedX);
+	pattern.SetSpeedY(speedY);
+	pattern.SetAccelerationX(accelX);
+	pattern.SetAccelerationY(accelY);
+	pattern.SetMaxSpeedX(maxSpeedX);
+	pattern.SetMaxSpeedY(maxSpeedY);
+	pattern.SetShotDataID(idShot);
 	obj->AddPattern(frame, pattern);
 
 	return value();
@@ -2930,7 +2872,7 @@ gstd::value StgStageScript::Func_ObjMove_GetX(gstd::script_machine* machine, int
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return script->CreateRealValue(0);
 
@@ -2941,7 +2883,7 @@ gstd::value StgStageScript::Func_ObjMove_GetY(gstd::script_machine* machine, int
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return script->CreateRealValue(0);
 
@@ -2952,7 +2894,7 @@ gstd::value StgStageScript::Func_ObjMove_GetSpeed(gstd::script_machine* machine,
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value(machine->get_engine()->get_real_type(), (double)0);
 
@@ -2963,7 +2905,7 @@ gstd::value StgStageScript::Func_ObjMove_GetAngle(gstd::script_machine* machine,
 {
 	StgStageScript* script = (StgStageScript*)machine->data;
 	int id = (int)argv[0].as_real();
-	StgMoveObject* obj = dynamic_cast<StgMoveObject*>(script->GetObjectPointer(id));
+	StgMoveObject* obj = static_cast<StgStageScriptObjectManager&>(script->Objects()).Movement(id);
 	if (obj == NULL)
 		return value(machine->get_engine()->get_real_type(), (double)0);
 
@@ -4004,118 +3946,50 @@ gstd::value StgStageScript::Func_ObjCrLaser_SetTipDecrement(gstd::script_machine
 }
 
 //STG共通関数：アイテムオブジェクト操作
-gstd::value StgStageScript::Func_ObjItem_Create(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	StgStageScript* script = (StgStageScript*)machine->data;
-	script->CheckRunInMainThread();
-	StgStageController* stageController = script->stageController_;
-
-	int type = (int)argv[0].as_real();
-	ref_count_ptr<StgItemObject>::unsync obj;
-	if (type == StgItemObject::ITEM_USER) {
-		obj = new StgItemObject_User(stageController);
-	}
-
-	int id = ID_INVALID;
-	if (obj != NULL) {
-		obj->SetObjectManager(script->objManager_.GetPointer());
-		id = script->AddObject(obj, false);
-	}
-	return value(machine->get_engine()->get_real_type(), (double)id);
+value StgStageScript::Func_ObjItem_Create(script_machine* vm,int,value const* args){
+    auto* script=static_cast<StgStageScript*>(vm->data);
+    auto type=int(args[0].as_real());
+    int id=type==StgItemManager::ITEM_USER?script->stageController_->GetItemManager()->CreateItem(type,script->GetScriptID(),false):ID_INVALID;
+    return value(vm->get_engine()->get_real_type(),double(id));
 }
-gstd::value StgStageScript::Func_ObjItem_Regist(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	StgStageScript* script = (StgStageScript*)machine->data;
-	StgStageController* stageController = script->stageController_;
-
-	int id = (int)argv[0].as_real();
-
-	ref_count_ptr<StgItemObject>::unsync objItem = ref_count_ptr<StgItemObject>::unsync::DownCast(stageController->GetMainRenderObject(id));
-	if (objItem != NULL) {
-		StgItemManager* itemManager = stageController->GetItemManager();
-		itemManager->AddItem(objItem);
-		objItem->Activate();
-
-		script->ActivateObject(objItem->GetObjectID(), true);
-	}
-
-	return value();
+value StgStageScript::Func_ObjItem_Regist(script_machine* vm,int,value const* args){
+    static_cast<StgStageScript*>(vm->data)->stageController_->GetItemManager()->AddItem(int(args[0].as_real()));
+    return {};
 }
-gstd::value StgStageScript::Func_ObjItem_SetItemID(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	StgStageScript* script = (StgStageScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	StgItemObject_User* obj = dynamic_cast<StgItemObject_User*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	int grf = (int)argv[1].as_real();
-	obj->SetImageID(grf);
-
-	return value();
+value StgStageScript::Func_ObjItem_SetItemID(script_machine* vm,int,value const* args){
+    auto* script=static_cast<StgStageScript*>(vm->data);
+    int id=int(args[0].as_real());
+    if(script->Objects().Item(id))script->stageController_->GetItemManager()->SetImage(id,int(args[1].as_real()));
+    return {};
 }
-gstd::value StgStageScript::Func_ObjItem_SetRenderScoreEnable(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	StgStageScript* script = (StgStageScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	StgItemObject* obj = dynamic_cast<StgItemObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	bool bEnable = (bool)argv[1].as_boolean();
-	obj->SetChangeItemScore(bEnable);
-
-	return value();
+value StgStageScript::Func_ObjItem_SetRenderScoreEnable(script_machine* vm,int,value const* args){
+    auto& manager=static_cast<StgStageScript*>(vm->data)->Objects();
+    int id=int(args[0].as_real());
+    if(manager.Item(id))manager.items_.flags[manager.Index(id)].show_score=args[1].as_boolean();
+    return {};
 }
-gstd::value StgStageScript::Func_ObjItem_SetAutoCollectEnable(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	StgStageScript* script = (StgStageScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	StgItemObject* obj = dynamic_cast<StgItemObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	bool bEnable = (bool)argv[1].as_boolean();
-	obj->SetPermitMoveToPlayer(bEnable);
-
-	return value();
+value StgStageScript::Func_ObjItem_SetAutoCollectEnable(script_machine* vm,int,value const* args){
+    auto& manager=static_cast<StgStageScript*>(vm->data)->Objects();
+    int id=int(args[0].as_real());
+    if(manager.Item(id))manager.items_.flags[manager.Index(id)].permit=args[1].as_boolean();
+    return {};
 }
-gstd::value StgStageScript::Func_ObjItem_SetDefinedMovePatternA1(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	StgStageScript* script = (StgStageScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	StgItemObject* obj = dynamic_cast<StgItemObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	int type = (int)argv[1].as_real();
-	ref_count_ptr<StgMovePattern_Item>::unsync move = new StgMovePattern_Item(obj);
-	move->SetItemMoveType(type);
-	obj->SetPattern(move);
-
-	return value();
+value StgStageScript::Func_ObjItem_SetDefinedMovePatternA1(script_machine* vm,int,value const* args){
+    auto& manager=static_cast<StgStageScriptObjectManager&>(static_cast<StgStageScript*>(vm->data)->Objects());
+    int id=int(args[0].as_real());
+    if(manager.Item(id)){
+        auto* mover=manager.Movement(id);
+        StgMovePattern move(mover,StgMovePattern::TYPE_OTHER);
+        move.SetItemMoveType(int(args[1].as_real()));
+        mover->SetPattern(move);
+    }
+    return {};
 }
-gstd::value StgStageScript::Func_ObjItem_GetInfo(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	int type = (int)argv[1].as_real();
-
-	StgItemObject* obj = dynamic_cast<StgItemObject*>(script->GetObjectPointer(id));
-	if (obj == NULL) {
-		switch (type) {
-		case INFO_ITEM_SCORE:
-			return value(machine->get_engine()->get_real_type(), (double)0);
-		}
-		return value();
-	}
-
-	switch (type) {
-	case INFO_ITEM_SCORE:
-		return value(machine->get_engine()->get_real_type(), (double)obj->GetScore());
-	}
-
-	return value();
+value StgStageScript::Func_ObjItem_GetInfo(script_machine* vm,int,value const* args){
+    auto& manager=static_cast<StgStageScript*>(vm->data)->Objects();
+    int id=int(args[0].as_real());
+    if(int(args[1].as_real())!=INFO_ITEM_SCORE)return {};
+    return value(vm->get_engine()->get_real_type(),manager.Item(id)?double(manager.items_.score[manager.Index(id)]):0.);
 }
 
 //STG共通関数：自機オブジェクト操作
@@ -4596,6 +4470,28 @@ double gstd::object_leaf(NumericBinding binding,void* owner,double const* args) 
       case priority:cols.priority[i]=std::clamp(double(int(args[1]+.5))/(manager.GetRenderBucketCapacity()-1),0.,1.);break;
       case vertex:view.SetVertexPosition(int(args[1]),args[2],args[3],args[4]);break;
       default:break;
+    }
+    return 0.;
+  }
+  if(manager.Item(id)){
+    auto& items=manager.items_;
+    auto i=manager.Index(id);
+    auto* move=static_cast<StgStageScriptObjectManager&>(manager).Movement(id);
+    switch(binding){
+    case get_x:return move->GetPositionX();
+    case get_y:return move->GetPositionY();
+    case get_speed:return move->GetSpeed();
+    case get_angle:return move->GetDirectionAngle();
+    case set_speed:move->SetSpeed(args[1]);break;
+    case set_angle:move->SetDirectionAngle(args[1]);break;
+    case set_x:case render_x_set:move->SetPositionX(args[1]);break;
+    case set_y:case render_y_set:move->SetPositionY(args[1]);break;
+    case render_z:return items.z[i];
+    case alpha:manager.ItemAlpha(i,int(args[1]));break;
+    case scale:items.scale[i]=woo::Vec3(args[1],args[2],args[3]);break;
+    case position:move->SetPositionX(args[1]);move->SetPositionY(args[2]);items.z[i]=args[3];break;
+    case priority:items.priority[i]=std::clamp(double(int(args[1]+.5))/(manager.GetRenderBucketCapacity()-1),0.,1.);break;
+    default:break;
     }
     return 0.;
   }

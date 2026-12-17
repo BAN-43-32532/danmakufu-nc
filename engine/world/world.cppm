@@ -48,7 +48,7 @@ class Ring {
   }
 };
 
-enum class Kind : std::uint8_t { vacant, legacy, sprite };
+enum class Kind : std::uint8_t { vacant, legacy, sprite, item };
 
 struct Slot {
   Id                  tag{};
@@ -161,6 +161,18 @@ class SlotTable {
     ++pins_[id];
   }
 
+  // Item collection keeps its registration until the next item pass.
+  auto retain(Id id) -> Handle {
+    ++pins_[id];
+    return current(id);
+  }
+
+  void drop(Id id, Handle ticket) {
+    if (id >= capacity() || current(id).generation != ticket.generation || !pins_[id]) return;
+    --pins_[id];
+    if (!pins_[id]) recycle(id);
+  }
+
   void suspend(Id id) {
     suspended_[id] = 1;
     dirty_         = true;
@@ -251,7 +263,10 @@ class CompactingSoA {
   }
 };
 
-using KeyId = std::uint32_t;
+struct Epoch {};
+
+using Identity = std::shared_ptr<Epoch const>;
+using KeyId    = std::uint32_t;
 
 template<class Value>
 class ObjPropStore {
@@ -282,6 +297,8 @@ class ObjPropStore {
   }
 
  public:
+  Identity epoch = Identity{new Epoch};
+
   auto intern(std::u32string_view key) -> KeyId {
     auto it = names_.lower_bound(key);
     if (it != names_.end() && it->first == key) return it->second;
@@ -434,9 +451,155 @@ class SpriteColumns {
   }
 };
 
-struct Epoch {};
+// The dense list stores only owners with pending work. The first deadline is
+// inline. Additional deadlines are linked by index so vector growth is safe.
+template<class Pattern>
+class MovePatternStore {
+  struct Entry {
+    int     frame{};
+    Pattern pattern{};
+    Id      next{};
+  };
 
-using Identity = std::shared_ptr<Epoch const>;
+  struct Owner {
+    Id    id;
+    Entry first;
+  };
+
+  std::vector<Id>    index_;
+  std::vector<Owner> active_;
+  std::vector<Entry> overflow_{1};
+  Id                 free_{};
+
+  auto pop(Id slot) -> Entry {
+    auto entry           = std::exchange(overflow_[slot], Entry{});
+    overflow_[slot].next = std::exchange(free_, slot);
+    return entry;
+  }
+
+  void remove(Id id) {
+    auto i = index_[id] - 1;
+    if (i + 1 != active_.size()) {
+      active_[i]            = std::move(active_.back());
+      index_[active_[i].id] = i + 1;
+    }
+    index_[id] = 0;
+    active_.pop_back();
+  }
+
+ public:
+  auto size() const noexcept -> std::size_t { return active_.size(); }
+
+  auto blocks() const noexcept -> std::size_t { return overflow_.size() - 1; }
+
+  auto pending(Id id) const noexcept -> bool { return id < index_.size() && index_[id]; }
+
+  auto due(Id id, int frame) const noexcept -> bool {
+    return pending(id) && active_[index_[id] - 1].first.frame == frame;
+  }
+
+  void schedule(Id id, int frame, Pattern pattern) {
+    if (!pending(id)) {
+      if (id >= index_.size()) index_.resize(std::size_t{id} + 1);
+      active_.push_back({
+        id, {frame, std::move(pattern), 0}
+      });
+      index_[id] = static_cast<Id>(active_.size());
+      return;
+    }
+    auto* slot = &active_[index_[id] - 1].first;
+    while (slot->frame < frame && slot->next) slot = &overflow_[slot->next];
+    if (slot->frame == frame) {
+      slot->pattern = std::move(pattern);
+      return;
+    }
+    Id    node = free_ ? free_ : static_cast<Id>(overflow_.size());
+    Entry entry{frame, std::move(pattern), 0};
+    if (frame < slot->frame) std::swap(*slot, entry);
+    slot->next = node;
+    if (free_) {
+      free_           = overflow_[node].next;
+      overflow_[node] = std::move(entry);
+    } else overflow_.push_back(std::move(entry));
+  }
+
+  auto take(Id id, int frame) -> std::optional<Pattern> {
+    if (!due(id, frame)) return {};
+    auto& first  = active_[index_[id] - 1].first;
+    auto  result = std::move(first.pattern);
+    if (first.next) first = pop(first.next);
+    else remove(id);
+    return result;
+  }
+
+  void erase(Id id) {
+    if (!pending(id)) return;
+    auto next = active_[index_[id] - 1].first.next;
+    while (next) next = pop(next).next;
+    remove(id);
+  }
+};
+
+template<class Vec, class Shader>
+class ItemColumns {
+  CompactingSoA rows_;
+
+  void columns(auto&& apply) {
+    apply(type, score, flags, color, age, image, fade, owner, priority, blend, angle, scale, z, shader, motion_handle);
+  }
+
+ public:
+  struct State {
+    bool visible{true}, active{}, user{}, attract{}, permit{true}, show_score{true};
+    bool z_write{}, z_test{}, fog{};
+    int  cull{};
+  };
+
+  std::vector<int>          type, age, image, fade, blend;
+  std::vector<std::int64_t> score, owner;
+  std::vector<State>        flags;
+  std::vector<Id>           color, motion_handle;
+  std::vector<double>       priority;
+  std::vector<Vec>          angle, scale;
+  std::vector<float>        z;
+  std::vector<Shader>       shader;
+
+  struct Initial {
+    Id           id, motion;
+    std::int64_t script;
+    int          kind, mode;
+    double       layer;
+    bool         user;
+  };
+
+  auto append(Initial init) -> Id {
+    auto i = rows_.append(init.id);
+    columns([](auto&... col) { (col.emplace_back(), ...); });
+    motion_handle[i] = init.motion;
+    type[i]          = init.kind;
+    owner[i]         = init.script;
+    image[i]         = -1;
+    flags[i].user    = init.user;
+    priority[i]      = init.layer;
+    color[i]         = ~Id{};
+    blend[i]         = init.mode;
+    angle[i]         = Vec{0, 0, 0};
+    scale[i]         = Vec{1, 1, 1};
+    return i;
+  }
+
+  void erase(Id i) {
+    rows_.erase(i);
+    shader[i] = Shader{};
+  }
+
+  void compact(SlotTable& table) {
+    if (rows_.compact([&](Id src, Id dst) {
+      columns([&](auto&... col) { ((col[dst] = std::move(col[src])), ...); });
+    }, [&](Id id, Id dst) { table.relocate(id, dst); }))
+      columns([&](auto&... col) { (col.resize(rows_.count()), ...); });
+  }
+};
 
 struct Key {
   std::string name;
@@ -449,13 +612,24 @@ class Site {
   Value      held_{};
   Identity   generation_;
   Key const* resolved_{};
+  KeyId      property_{};
 
  public:
+  auto property(Value const& input, Identity const& generation, auto&& slow) -> KeyId {
+    if (property_ && generation_ == generation && held_.shares(input)) return property_;
+    property_   = slow();
+    held_       = input;
+    generation_ = generation;
+    resolved_   = nullptr;
+    return property_;
+  }
+
   auto resolve(Value const& input, Identity const& generation, auto&& slow) -> Key const& {
     if (resolved_ && generation_ == generation && held_.shares(input)) return *resolved_;
     auto const& key = slow();
     held_           = input;
     generation_     = generation;
+    property_       = 0;
     resolved_       = &key;
     return key;
   }

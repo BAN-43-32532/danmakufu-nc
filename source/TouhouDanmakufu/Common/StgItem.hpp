@@ -6,7 +6,7 @@
 #include "WooMath.hpp"
 
 class StgItemDataList;
-class StgItemObject;
+class StgStageScriptObjectManager;
 class StgItemData;
 class StgItemRenderer;
 /**********************************************************
@@ -14,12 +14,35 @@ class StgItemRenderer;
 **********************************************************/
 class StgItemManager {
 public:
+	enum {
+		ITEM_1UP = -256 * 256,
+		ITEM_1UP_S,
+		ITEM_SPELL,
+		ITEM_SPELL_S,
+		ITEM_POWER,
+		ITEM_POWER_S,
+		ITEM_POINT,
+		ITEM_POINT_S,
+
+		ITEM_SCORE,
+		ITEM_BONUS,
+
+		ITEM_USER = 0,
+	};
+
 	StgItemManager(StgStageController* stageController);
 	virtual ~StgItemManager();
 	void Work();
 	void Render(int targetPriority);
 
-	void AddItem(ref_count_ptr<StgItemObject>::unsync obj) { listObj_.push_back(obj); }
+    int CreateItem(int type,_int64 owner=-1,bool active=true);
+    void AddItem(int id);
+    void Bonus(double x,double y);
+    StgStageScriptObjectManager& Objects(){return *objects_;}
+    void Tick(int id);
+    bool Fade(int id);
+    void Clip(int id);
+    void SetImage(int id,int image);
 	int GetItemCount() { return listObj_.size(); }
 
 	SpriteList2D* GetItemRenderer() { return listSpriteItem_.GetPointer(); }
@@ -29,7 +52,7 @@ public:
 	StgItemDataList* GetItemDataList() { return listItemData_.GetPointer(); }
 	bool LoadItemData(std::wstring path, bool bReload = false);
 
-	ref_count_ptr<StgItemObject>::unsync CreateItem(int type);
+
 
 	void CollectItemsAll();
 	void CollectItemsByType(int type);
@@ -45,11 +68,18 @@ private:
 	ref_count_ptr<SpriteList2D>::unsync listSpriteDigit_;
 	ref_count_ptr<StgItemDataList>::unsync listItemData_;
 
-	std::list<ref_count_ptr<StgItemObject>::unsync> listObj_;
+    struct Registration {int id;engine::world::Handle ticket;};
+    std::vector<Registration> listObj_;
+    StgStageScriptObjectManager* objects_{};
+    void Collect(int id);
+    void Draw(int id, engine::math::Mat4 mat);
+    void DrawUser(int id,engine::math::Mat4 mat);
+    void _NotifyEventToPlayerScript(std::span<gstd::value const> args);
+    void _NotifyEventToItemScript(std::span<gstd::value const> args);
 	std::set<int> listItemTypeToPlayer_;
 	std::list<DxCircle> listCircleToPlayer_;
 	bool bAllItemToPlayer_;
-	bool bCancelToPlayer_;
+	bool bCancelToPlayer_{};
 	bool bDefaultBonusItemEnable_;
 };
 
@@ -142,195 +172,4 @@ public:
 private:
 	int countRenderVertex_;
 };
-
-/**********************************************************
-//StgItemObject
-**********************************************************/
-class StgItemObject : public DxScriptRenderObject, public StgMoveObject, public StgIntersectionObject {
- friend class StgStageScriptObjectManager;
-public:
-	enum {
-		ITEM_1UP = -256 * 256,
-		ITEM_1UP_S,
-		ITEM_SPELL,
-		ITEM_SPELL_S,
-		ITEM_POWER,
-		ITEM_POWER_S,
-		ITEM_POINT,
-		ITEM_POINT_S,
-
-		ITEM_SCORE,
-		ITEM_BONUS,
-
-		ITEM_USER = 0,
-	};
-
-public:
-	StgItemObject(StgStageController* stageController);
-	virtual void Work();
-	virtual void Render() {} //一括で描画するためオブジェクト管理での描画はしない
-	virtual void RenderOnItemManager(engine::math::Mat4 mat);
-	virtual void SetRenderState() {}
-	virtual void Activate() {}
-
-	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget) = 0;
-
-  woo::Vec3 GetPosition() override {
-    if (!Bound()) return position_;
-    return {static_cast<float>(GetPositionX()),static_cast<float>(GetPositionY()),position_.z};
-  }
-	virtual void SetX(double x)
-	{
-		SetPositionX(x);
-		DxScriptRenderObject::SetX(x);
-	}
-	virtual void SetY(double y)
-	{
-		SetPositionY(y);
-		DxScriptRenderObject::SetY(y);
-	}
-	virtual void SetColor(int r, int g, int b);
-	virtual void SetAlpha(int alpha);
-	void SetToPosition(POINT pos);
-
-	_int64 GetScore() { return score_; }
-	void SetScore(_int64 score) { score_ = score; }
-	bool IsMoveToPlayer() { return bMoveToPlayer_; }
-	void SetMoveToPlayer(bool b) {
-    if (bMoveToPlayer_ && !b) RefreshMotion();
-    bMoveToPlayer_ = b;
-  }
-	bool IsPermitMoveToPlayer() { return bPermitMoveToPlayer_; }
-	void SetPermitMoveToPlayer(bool bPermit) { bPermitMoveToPlayer_ = bPermit; }
-	void SetChangeItemScore(bool b) { bChangeItemScore_ = b; }
-
-	int GetMoveType();
-	void SetMoveType(int type);
-
-	int GetItemType() { return typeItem_; }
-	void SetItemType(int type) { typeItem_ = type; }
-	StgStageController* GetStageController() { return stageController_; }
-
-protected:
-	void _DeleteInAutoClip();
-	void _CreateScoreItem();
-	void _NotifyEventToPlayerScript(std::span<gstd::value const> args);
-	void _NotifyEventToItemScript(std::span<gstd::value const> args);
-
-	StgStageController* stageController_;
-	int typeItem_;
-	D3DCOLOR color_;
-
-	_int64 score_;
-	bool countUserFrames_{}, specialWork_{},scoreWork_{};
-	bool bMoveToPlayer_; //自機移動フラグ
-	bool bPermitMoveToPlayer_; //自機自動回収許可
-	bool bChangeItemScore_;
-};
-
-class StgItemObject_1UP : public StgItemObject {
-public:
-	StgItemObject_1UP(StgStageController* stageController);
-	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
-};
-
-class StgItemObject_Bomb : public StgItemObject {
-public:
-	StgItemObject_Bomb(StgStageController* stageController);
-	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
-};
-
-class StgItemObject_Power : public StgItemObject {
-public:
-	StgItemObject_Power(StgStageController* stageController);
-	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
-};
-
-class StgItemObject_Point : public StgItemObject {
-public:
-	StgItemObject_Point(StgStageController* stageController);
-	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
-};
-
-class StgItemObject_Bonus : public StgItemObject {
-public:
-	StgItemObject_Bonus(StgStageController* stageController);
-	virtual void Work();
-	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
-};
-
-class StgItemObject_Score : public StgItemObject {
-public:
-	StgItemObject_Score(StgStageController* stageController);
-	virtual void Work();
-	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
-
-private:
-    friend class StgStageScriptObjectManager;
-    bool Fade(){
-        int alpha=255-frameDelete_*8;
-        color_=D3DCOLOR_ARGB(alpha,alpha,alpha,alpha);
-        if(frameDelete_>30)return true;
-        ++frameDelete_;
-        return false;
-    }
-	int frameDelete_;
-};
-
-class StgItemObject_User : public StgItemObject {
- friend class StgStageScriptObjectManager;
-public:
-	StgItemObject_User(StgStageController* stageController);
-	virtual void Work();
-	virtual void RenderOnItemManager(engine::math::Mat4 mat);
-	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
-
-	void SetImageID(int id);
-
-private:
-	StgItemData* _GetItemData();
-	void _SetVertexPosition(VERTEX_TLX& vertex, float x, float y, float z = 1.0f, float w = 1.0f);
-	void _SetVertexUV(VERTEX_TLX& vertex, float u, float v);
-	void _SetVertexColorARGB(VERTEX_TLX& vertex, D3DCOLOR color);
-
-	int frameWork_;
-	int idImage_;
-};
-
-/**********************************************************
-//StgMovePattern_Item
-**********************************************************/
-class StgMovePattern_Item : public StgMovePattern {
- friend class StgMoveObject;
- friend class StgStageScriptObjectManager;
-public:
-	enum {
-		MOVE_NONE,
-		MOVE_TOPOSITION_A, //指定ポイントへの移動(60フレーム)
-		MOVE_DOWN, //下降
-		MOVE_TOPLAYER, //自機へ移動
-		MOVE_SCORE, //得点(上昇)
-	};
-
-public:
-	StgMovePattern_Item(StgMoveObject* target);
-    void Move() override {Move(true);}
-	int GetType() { return TYPE_OTHER; }
-	virtual double GetSpeed() { return 0; }
-	virtual double GetDirectionAngle() { return 0; }
-	void SetToPosition(POINT pos) { posTo_ = pos; }
-
-	int GetItemMoveType() { return typeMove_; }
-	void SetItemMoveType(int type);
-    void Move(bool integrate);
-
-protected:
-	int frame_;
-	int typeMove_;
-	double speed_;
-	double angDirection_;
-
-	POINT posTo_;
-};
-
 #endif
