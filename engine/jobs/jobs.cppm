@@ -1,17 +1,5 @@
-module;
-#include <algorithm>
-#include <atomic>
-#include <condition_variable>
-#include <coroutine>
-#include <cstddef>
-#include <cstdint>
-#include <cstdlib>
-#include <expected>
-#include <memory>
-#include <mutex>
-#include <optional>
-#include <utility>
 export module dnh.engine.jobs;
+import std;
 export import dnh.engine.core.types;
 
 export namespace engine::jobs {
@@ -269,6 +257,11 @@ class JobSystem {
   template<class F>
   [[nodiscard]] auto post_loading(F&& fn) -> bool {
     return post(Lane::loading, detail::dispatch(std::forward<F>(fn)));
+  }
+
+  template<class F>
+  [[nodiscard]] auto post_compute(F&& fn) -> bool {
+    return post(Lane::compute, detail::dispatch(std::forward<F>(fn)));
   }
 
   template<class F>

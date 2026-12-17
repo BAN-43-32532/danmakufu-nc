@@ -1,16 +1,7 @@
 module;
-#include <array>
-#include <bit>
-#include <cmath>
-#include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <expected>
-#include <span>
-#include <string>
-#include <string_view>
-#include <vector>
 export module dnh.engine.shader;
+import std;
 
 export namespace engine::shader {
 using bytecode = std::vector<std::byte>;

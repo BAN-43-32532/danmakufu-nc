@@ -1,17 +1,10 @@
 module;
-#include <array>
-#include <cmath>
-#include <cstdint>
-#include <expected>
-#include <limits>
-#include <memory>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_init.h>
-#include <string_view>
-#include <utility>
 
 module dnh.engine.platform;
+import std;
 
 namespace engine::platform {
 auto InputState::on_key_down(std::size_t scan) -> void {

@@ -1,10 +1,5 @@
-module;
-#include <cstddef>
-#include <cstdint>
-#include <span>
-#include <string>
-#include <string_view>
 export module dnh.engine.unicode;
+import std;
 import dnh.engine.core.types;
 
 export namespace engine::text {

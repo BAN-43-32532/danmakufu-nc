@@ -1,24 +1,12 @@
 module;
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <condition_variable>
-#include <cstdint>
 #include <cstdio>
-#include <expected>
-#include <map>
+#include <cstdlib>
 #include <memory>
-#include <mutex>
-#include <thread>
-#include <type_traits>
-#include <utility>
-#include <vector>
 #include <windows.h>
 #include <xaudio2.h>
 
 module dnh.engine.audio;
+import std;
 
 namespace engine::audio {
 auto woo_gain(double rate) -> double {
@@ -50,7 +38,7 @@ struct Endpoint {
   bool                    registered{};
   HRESULT                 com{CoInitializeEx(nullptr, COINIT_MULTITHREADED)};
 
-  auto open() -> HRESULT {
+  auto open(bool mute) -> HRESULT {
     if (FAILED(com)) return com;
     module = LoadLibraryW(L"xaudio2_9.dll");
     if (!module) return HRESULT_FROM_WIN32(GetLastError());
@@ -62,7 +50,17 @@ struct Endpoint {
     hr = IXAudio2_RegisterForCallbacks(device, &events.callback);
     if (FAILED(hr)) return hr;
     registered = true;
-    return IXAudio2_CreateMasteringVoice(device, &master, 2, 0, 0, nullptr, nullptr, AudioCategory_GameEffects);
+    hr         = IXAudio2_CreateMasteringVoice(device, &master, 2, 0, 0, nullptr, nullptr, AudioCategory_GameEffects);
+    if (FAILED(hr) || !mute) return hr;
+    // The hidden desktop shares the endpoint. Silence this graph before any
+    // source voice exists and fail closed if the driver cannot confirm it.
+    hr = IXAudio2MasteringVoice_SetVolume(master, 0.0f, XAUDIO2_COMMIT_NOW);
+    if (FAILED(hr)) return hr;
+    float gain = 1;
+    IXAudio2MasteringVoice_GetVolume(master, &gain);
+    if (gain != 0) return E_FAIL;
+    std::fputs("xaudio2 master=muted verified\n", stderr);
+    return S_OK;
   }
 
   ~Endpoint() {
@@ -256,10 +254,12 @@ struct AudioSystem::Impl {
   OutputStatus            output{};
   std::uint64_t           revision{};
   simd::Plan const        plan;
+  bool const              muted;
   bool const              offline;
   std::jthread            worker;  // Joined before slots or mutex are destroyed.
 
-  Impl(audio_output_mode mode, simd::Plan selected): plan(selected), offline(mode == audio_output_mode::offline_pcm) {
+  Impl(audio_output_mode mode, simd::Plan selected, bool mute):
+    plan(selected), muted(mute), offline(mode == audio_output_mode::offline_pcm) {
     if (offline) output.mode = mode;
     if (mode == audio_output_mode::auto_xaudio2) {
       output.ready = false;
@@ -300,7 +300,7 @@ struct AudioSystem::Impl {
 
   auto mix(std::stop_token const& stop) -> HRESULT {
     Endpoint endpoint;
-    auto     hr = endpoint.open();
+    auto     hr = endpoint.open(muted);
     if (FAILED(hr)) return hr;
     {
       std::lock_guard guard(mutex);
@@ -468,7 +468,8 @@ struct AudioSystem::Impl {
   }
 };
 
-AudioSystem::AudioSystem(audio_output_mode mode, simd::Plan plan): impl_(std::make_unique<Impl>(mode, plan)) {}
+AudioSystem::AudioSystem(audio_output_mode mode, simd::Plan plan, bool mute):
+  impl_(std::make_unique<Impl>(mode, plan, mute)) {}
 
 AudioSystem::AudioSystem(AudioSystem&&) noexcept                    = default;
 auto AudioSystem::operator=(AudioSystem&&) noexcept -> AudioSystem& = default;

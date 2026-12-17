@@ -23,6 +23,15 @@
 #pragma warning(disable : 4786) //STL Warning抑止
 #pragma warning(disable : 4018) //signed と unsigned の数値を比較
 #pragma warning(disable : 4244) //double' から 'float' に変換
+#include <utility>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <coroutine>
+#include <condition_variable>
+#include <mutex>
+#include <optional>
+#include <expected>
 #include <list>
 #include <deque>
 #include <span>
@@ -35,6 +44,7 @@
 
 //-------- 汎用
 import dnh.engine.script;
+import dnh.engine.native;
 namespace gstd {
 class parser;
 
@@ -256,6 +266,9 @@ class value {
 
  public:
   value() = default;
+  static value numbers(type_data* type, std::vector<double> const& data) {
+    return value(Cell::numbers(type,data));
+  }
 
   value(type_data*, double x): cell_(x) {}
 
@@ -330,7 +343,9 @@ class script_machine;
 
 typedef value (*callback)(script_machine* machine, int argc, value const* argv);
 
-enum class NumericBinding : unsigned char { none, min, max, log, log10, sin, cos, tan, asin, acos, atan, atan2 };
+using ::engine::script::NumericBinding;
+
+double object_leaf(NumericBinding,void*,double const*);
 
 double evaluate(NumericBinding id, double x, double y);
 
@@ -570,18 +585,26 @@ private:
 	};
 
 	::engine::script::Program program;
+ ::engine::script::Native native;
+public:
+ static inline ::engine::script::Options options{};
+ bool need_source{};
+ static void prime_cache(std::wstring const& directory);
+ auto native_stats() const { return native.stats(); }
+private:
  std::vector<block*> targets;
  std::vector<value> constants;
  void lower();
  void link(bool cached);
- std::list<block> blocks; //中身のポインタを使うのでアドレスが変わらないようにlist
+ std::vector<block> restored; // IR supplies the exact capacity before any pointers escape.
+ std::deque<block> blocks; // Appending a block preserves earlier addresses.
 	block* main_block;
 	std::map<std::string, block*> events;
 
 	block* new_block(int level, block_kind kind)
 	{
-		block x(level, kind);
-		return &*blocks.insert(blocks.end(), x);
+		if (restored.capacity()) return &restored.emplace_back(level,kind);
+		return &blocks.emplace_back(level,kind);
 	}
 
 	friend class parser;

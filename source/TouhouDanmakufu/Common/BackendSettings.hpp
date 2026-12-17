@@ -24,11 +24,11 @@ using Options = std::map<std::string, std::string>;
 
 inline auto defaults() -> Options {
   return {{"backend","auto"}, {"gpu","auto"}, {"filter","sharp_bilinear"},
-          {"vsync","0"}, {"cas","0"}, {"fxaa","0"}, {"gpu_boost","1"}};
+          {"mute","0"}, {"vsync","0"}, {"cas","0"}, {"fxaa","0"}, {"gpu_boost","1"}};
 }
 
 inline auto is_flag(std::string_view key) -> bool {
-  return key == "vsync" || key == "cas" || key == "fxaa" || key == "gpu_boost";
+  return key == "mute" || key == "vsync" || key == "cas" || key == "fxaa" || key == "gpu_boost";
 }
 
 inline auto valid(std::string_view key, std::string_view value) -> bool {

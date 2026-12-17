@@ -1,14 +1,5 @@
-module;
-#include <cstddef>
-#include <cstdint>
-#include <expected>
-#include <map>
-#include <mutex>
-#include <span>
-#include <string>
-#include <string_view>
-#include <vector>
 export module dnh.engine.vfs;
+import std;
 export import dnh.engine.core.types;
 
 export namespace engine::vfs {

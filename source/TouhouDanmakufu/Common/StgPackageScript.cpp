@@ -72,7 +72,7 @@ const function stgPackageFunction[] = {
 
 };
 StgPackageScript::StgPackageScript(StgPackageController* packageController)
-	: StgControlScript(packageController->GetSystemController())
+	: StgControlScript(packageController ? packageController->GetSystemController() : nullptr)
 {
 	_AddFunction(stgPackageFunction, sizeof(stgPackageFunction) / sizeof(function));
 

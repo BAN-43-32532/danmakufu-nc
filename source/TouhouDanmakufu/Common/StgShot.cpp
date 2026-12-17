@@ -678,6 +678,7 @@ void StgShotRenderer::AddSquareVertex(VERTEX_TLX* listVertex)
 StgShotObject::StgShotObject(StgStageController* stageController)
 	: StgMoveObject(stageController)
 {
+	move_part_=this;
 	stageController_ = stageController;
 
 	frameWork_ = 0;

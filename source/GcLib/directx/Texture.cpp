@@ -332,22 +332,21 @@ bool TextureManager::_CreateRenderTarget(std::wstring name)
 }
 gstd::ref_count_ptr<Texture> TextureManager::CreateFromFile(std::wstring path)
 {
-	path = PathProperty::GetUnique(path);
-	gstd::ref_count_ptr<Texture> res;
-	{
-		Lock lock(lock_);
-		bool bExist = mapTexture_.find(path) != mapTexture_.end();
-		if (bExist) {
-			res = mapTexture_[path];
-		} else {
-			bool bSuccess = _CreateFromFile(path);
-			if (bSuccess) {
-				res = new Texture();
-				res->data_ = mapTextureData_[path];
-			}
-		}
-	}
-	return res;
+  return FromCanonical(PathProperty::GetUnique(std::move(path)));
+}
+gstd::ref_count_ptr<Texture> TextureManager::FromCanonical(std::wstring const& path)
+{
+  Lock lock(lock_);
+  if (auto i=mapTexture_.find(path);i!=mapTexture_.end())return i->second;
+  auto data=mapTextureData_.find(path);
+  if(data==mapTextureData_.end()){
+    if(!_CreateFromFile(path))return NULL;
+    data=mapTextureData_.find(path);
+    if(data==mapTextureData_.end())return NULL;
+  }
+  ref_count_ptr<Texture> result=new Texture();
+  result->data_=data->second;
+  return result;
 }
 
 gstd::ref_count_ptr<Texture> TextureManager::CreateRenderTarget(std::wstring name)

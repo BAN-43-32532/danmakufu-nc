@@ -1,9 +1,5 @@
-module;
-#include <cstddef>
-#include <cstdint>
-#include <span>
-#include <vector>
 export module dnh.engine.image;
+import std;
 import dnh.engine.core.types;
 
 export namespace engine::image {

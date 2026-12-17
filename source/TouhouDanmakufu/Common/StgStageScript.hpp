@@ -66,6 +66,7 @@ private:
 /**********************************************************
 //StgStageScript
 **********************************************************/
+class StgPlayerObject;
 class StgStageScript : public StgControlScript {
 	friend StgStageScriptManager;
 
@@ -228,7 +229,9 @@ public:
 	//STG共通関数：弾
 	static gstd::value Func_DeleteShotAll(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_DeleteShotInCircle(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_CreateShotA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
+	gstd::ref_count_ptr<StgPlayerObject>::unsync PlayerForLeaf();
+    static double CreateNormalShot(StgStageScript*,double const*);
+ static gstd::value Func_CreateShotA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_CreateShotA2(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_CreateShotOA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
 	static gstd::value Func_CreateShotB1(gstd::script_machine* machine, int argc, gstd::value const* argv);

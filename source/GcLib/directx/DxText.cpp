@@ -735,11 +735,14 @@ void DxTextRenderObject::Render()
 			int countVertex = sprite->GetVertexCount();
 			for (int iVert = 0; iVert < countVertex; iVert++) {
 				VERTEX_TLX* vert = sprite->GetVertex(iVert);
-				vert->position.x -= center.x;
-				vert->position.y -= center.y;
-				woo::coord((woo::Vec3*)&vert->position, (woo::Vec3*)&vert->position, &mat);
-				vert->position.x += center.x + pos.x + bias.x;
-				vert->position.y += center.y + pos.y + bias.y;
+                // VERTEX_TLX carries a Vec4. Accessing it through a Vec3*
+                // violates strict aliasing and loses scale/rotation under LTO.
+                auto& point = vert->position;
+                woo::Vec3 local{point.x - center.x, point.y - center.y, point.z};
+                woo::coord(&local, &local, &mat);
+                point.x = local.x + (center.x + pos.x + bias.x);
+                point.y = local.y + (center.y + pos.y + bias.y);
+                point.z = local.z;
 			}
 		} else {
 			RECT_D tRect = sprite->GetDestinationRect();

@@ -1,3 +1,4 @@
+#include "../gstd/FrameProfile.hpp"
 #include <bit>
 #include <cstdio>
 #include <filesystem>
@@ -63,9 +64,19 @@ auto GraphicsSession::start() -> void {
   renderer12_.reset();
   renderer11_.reset();
   vulkan_.reset();
+  auto const profile=woo::Profile::current!=nullptr;
+  auto begin=profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  auto record=[&](char const* phase){
+    if(!profile)return;
+    auto end=std::chrono::steady_clock::now();
+    std::fprintf(stderr,"graphics %s=%.4f\n",phase,std::chrono::duration<double,std::milli>(end-begin).count());
+    begin=end;
+  };
   auto attempt = [&]<class backend_type>(std::type_identity<backend_type>) -> engine::status {
     auto candidate = std::make_unique<gfx::Renderer<backend_type>>();
+    record("probe");
     auto ok        = candidate->initialize(device);
+    record("initialize");
     if (!ok) {
       auto message = std::string("Backend initialization failed: ") + backend_type::backend_name.data();
       std::fprintf(stderr, "%s (hr=0x%08x)\n", message.c_str(), unsigned(candidate->telemetry().last_hresult));
@@ -84,12 +95,15 @@ auto GraphicsSession::start() -> void {
     }
     return {};
   };
-  auto result = graphics_backends::select_and_run(request.name, device, attempt);
+  // Initialization already tests the actual adapter and falls back on failure.
+  // An independent capability probe can create a second device on a different GPU.
+  bool const direct = !profile || std::getenv("DNH_PROFILE_PROBE")==nullptr;
+  auto result = graphics_backends::select_and_run(request.name, device, attempt, direct);
   if (!result && !request.strict && request.name != "auto" && !request.name.empty()) {
     std::fprintf(stderr, "Configured backend %s unavailable, falling back to auto\n", request.name.c_str());
     gstd::Logger::WriteTop(L"Configured backend unavailable, falling back to auto");
     request.name = "auto";
-    result       = graphics_backends::select_and_run(request.name, device, attempt);
+    result       = graphics_backends::select_and_run(request.name, device, attempt,direct);
   }
   if (!result) {
     std::fprintf(stderr, "Unavailable backend: %s\n", request.name.c_str());
@@ -100,8 +114,14 @@ auto GraphicsSession::start() -> void {
     if (!stats.is_warp && stats.adapter_name.contains("NVIDIA")) probe_nvapi();
   }
   auto const info = with_renderer([](auto& gpu) { return gpu.telemetry(); });
+  if (woo::Profile::current) std::fprintf(stderr, "adapter=%s warp=%d window=%d\n",info.adapter_name.c_str(), int(info.is_warp),int(device.native_window!=nullptr));
+  if (profile && kind_==backend_kind::d3d11)
+    std::fprintf(stderr,"d3d11 factory=%.4f create=%.4f builtin=%.4f states=%.4f\n",
+      info.factory_ms,info.device_ms,info.builtin_ms,info.states_ms);
   budget_ = gfx::memory_budget(info.luid, info.uma);
+  record("budget");
   resize(device.width, device.height);
+  record("targets");
 }
 
 auto GraphicsSession::resize(unsigned w, unsigned h) -> void {
@@ -396,7 +416,10 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
   auto&                w    = image.width;
   auto&                h    = image.height;
   auto&                data = image.rgba;
-  if (!with_renderer([&](auto& gpu) { return gpu.readback_rgba(handle, w, h, data); })) return false;
+  {
+    woo::Part readback(woo::Profile::readback);
+    if (!with_renderer([&](auto& gpu) { return gpu.readback_rgba(handle, w, h, data); })) return false;
+  }
   if (rect) {
     RECT bounds{0, 0, LONG(w), LONG(h)}, r{};
     if (!IntersectRect(&r, &bounds, rect)) return false;
@@ -408,6 +431,7 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
     data.resize(w * h * 4);
   }
   if (!path.empty()) {
+    woo::Part bmp(woo::Profile::write_bmp);
     auto encoded = engine::image::encode_bmp(image);
     if (!encoded) return false;
     std::ofstream out(std::filesystem::path(path), std::ios::binary);

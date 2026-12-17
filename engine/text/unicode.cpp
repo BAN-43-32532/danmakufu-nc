@@ -1,14 +1,8 @@
 module;
-#include <cstddef>
-#include <cstdint>
-#include <expected>
-#include <limits>
-#include <span>
-#include <string>
-#include <string_view>
-#include <utility>
+#include <cstdlib>
 #include <windows.h>
 module dnh.engine.unicode;
+import std;
 
 namespace engine::text {
 namespace {

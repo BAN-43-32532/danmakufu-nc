@@ -70,6 +70,7 @@ LRESULT MainWindow::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lP
 	{
 		case WM_CLOSE:
 		{
+            if (panelDevice_ != NULL && panelDevice_->busy()) return 0;
 			::DestroyWindow(hWnd);
 			break;
 		}
@@ -80,7 +81,8 @@ LRESULT MainWindow::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lP
 		}
 		case WM_COMMAND:
 		{
-			switch(wParam & 0xffff)
+			if (panelDevice_ != NULL && panelDevice_->busy()) return 0;
+            switch(wParam & 0xffff)
 			{
 				case ID_MENUITEM_MAIN_EXIT:
 				case IDCANCEL:
@@ -200,6 +202,7 @@ bool DevicePanel::Initialize(HWND hParent)
 	comboWindowSize_.AddString(L"1920x1440");
 
 	auto& options = DnhConfiguration::GetInstance()->graphics;
+    CheckDlgButton(hWnd_, IDC_MUTE, options["mute"] == "1" ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hWnd_, IDC_VSYNC, options["vsync"] == "1" ? BST_CHECKED : BST_UNCHECKED);
     for (auto label : {L"Auto", L"High performance", L"Integrated"})
         SendDlgItemMessageW(hWnd_, IDC_GPU, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
@@ -236,6 +239,7 @@ auto DevicePanel::save_backend() const -> bool {
                 auto const gpu = SendDlgItemMessageW(hWnd_, IDC_GPU, CB_GETCURSEL, 0, 0);
                 auto& options = DnhConfiguration::GetInstance()->graphics;
                 options["backend"].assign(name.begin(), name.end());
+                options["mute"] = IsDlgButtonChecked(hWnd_, IDC_MUTE) == BST_CHECKED ? "1" : "0";
                 options["vsync"] = IsDlgButtonChecked(hWnd_, IDC_VSYNC) == BST_CHECKED ? "1" : "0";
                 options["gpu"] = gpu == 2 ? "integrated" : gpu == 1 ? "high_performance" : "auto";
                 return true;
@@ -247,6 +251,38 @@ auto DevicePanel::save_backend() const -> bool {
 
 LRESULT DevicePanel::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam)
 {
+    constexpr UINT_PTR cache_timer=IDC_CACHE_STATUS;
+    auto enable=[&](BOOL on) {
+        for(int id : {IDC_PRECOMPILE, IDC_CLEAR_CACHE}) EnableWindow(GetDlgItem(hWnd,id),on);
+    };
+    if(uMsg==WM_COMMAND && (LOWORD(wParam)==IDC_PRECOMPILE || LOWORD(wParam)==IDC_CLEAR_CACHE)) {
+        if(cache_.busy()) return 0;
+        bool compile=LOWORD(wParam)==IDC_PRECOMPILE;
+        try {
+            // Human-visible status polling only. Compilation and disk I/O run off the GUI thread.
+            if (!SetTimer(hWnd,cache_timer,100,nullptr)) {
+                SetDlgItemTextW(hWnd,IDC_CACHE_STATUS,L"无法创建状态计时器。");
+                return 0;
+            }
+            cache_.start(compile);
+            enable(FALSE);
+            SetDlgItemTextW(hWnd,IDC_CACHE_STATUS,compile?L"正在预编译当前作品…":L"正在清除缓存…");
+        } catch (...) {
+            KillTimer(hWnd,cache_timer);
+            SetDlgItemTextW(hWnd,IDC_CACHE_STATUS,L"无法启动缓存任务。");
+        }
+        return 0;
+    }
+    if(uMsg==WM_TIMER && wParam==cache_timer) {
+        CacheResult result;
+        try {
+            if(!cache_.poll(result)) return 0;
+        } catch (...) { result.status=L"缓存任务失败。"; }
+        KillTimer(hWnd,cache_timer);
+        enable(TRUE);
+        SetDlgItemTextW(hWnd,IDC_CACHE_STATUS,result.status.c_str());
+        return 0;
+    }
 	return WPanel::_WindowProcedure(hWnd, uMsg, wParam, lParam);
 }
 void DevicePanel::ReadConfiguration()

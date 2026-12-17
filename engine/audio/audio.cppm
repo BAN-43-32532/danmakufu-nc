@@ -1,11 +1,5 @@
-module;
-#include <cstddef>
-#include <cstdint>
-#include <memory>
-#include <span>
-#include <vector>
-
 export module dnh.engine.audio;
+import std;
 export import dnh.engine.core.types;
 export import dnh.engine.simd;
 
@@ -97,7 +91,11 @@ auto woo_gain(double rate) -> double;
 
 class AudioSystem {
  public:
-  explicit AudioSystem(audio_output_mode mode = audio_output_mode::silent_virtual_clock, simd::Plan plan = {});
+  explicit AudioSystem(
+    audio_output_mode mode = audio_output_mode::silent_virtual_clock,
+    simd::Plan        plan = {},
+    bool              mute = false
+  );
   AudioSystem(AudioSystem&&) noexcept;
   auto operator=(AudioSystem&&) noexcept -> AudioSystem&;
   ~AudioSystem();

@@ -1842,7 +1842,7 @@ int EventScriptObjectManager::AddObject(gstd::ref_count_ptr<DxScriptObjectBase>:
 {
 	int res = DxScript::ID_INVALID;
 	if (listUnusedIndex_.size() != 0) {
-		std::list<int>::iterator itr = listUnusedIndex_.begin();
+		auto itr = listUnusedIndex_.begin();
 		for (; itr != listUnusedIndex_.end(); itr++) {
 			int index = (*itr);
 			if (index >= INDEX_FREE_START) {

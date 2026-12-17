@@ -1,12 +1,5 @@
-module;
-#include <algorithm>
-#include <array>
-#include <bit>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <span>
 module dnh.engine.simd;
+import std;
 
 extern "C" void cr_sincos(double, double*, double*);
 

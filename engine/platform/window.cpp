@@ -1,14 +1,11 @@
 module;
-#include <algorithm>
-#include <cmath>
-#include <expected>
-#include <memory>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_video.h>
 
 module dnh.engine.platform;
+import std;
 
 namespace engine::platform {
 struct Window::Impl {

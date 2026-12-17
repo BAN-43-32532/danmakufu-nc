@@ -65,8 +65,10 @@ int DxScriptObjectBase::GetRenderPriorityI()
 /**********************************************************
 //DxScriptRenderObject
 **********************************************************/
+DxScriptRenderObject* DxScriptObjectBase::RenderPart(){return render_part_?static_cast<DxScriptRenderObject*>(this):nullptr;}
 DxScriptRenderObject::DxScriptRenderObject()
 {
+ render_part_=true;
 	bZWrite_ = false;
 	bZTest_ = false;
 	bFogEnable_ = false;
@@ -88,8 +90,12 @@ DxScriptShaderObject::DxScriptShaderObject()
 /**********************************************************
 //DxScriptPrimitiveObject
 **********************************************************/
+DxScriptPrimitiveObject* DxScriptObjectBase::PrimPart() noexcept {
+    return primitive_part_ ? static_cast<DxScriptPrimitiveObject*>(this) : nullptr;
+}
 DxScriptPrimitiveObject::DxScriptPrimitiveObject()
 {
+    primitive_part_=true;
 	idRelative_ = -1;
 }
 void DxScriptPrimitiveObject::SetPrimitiveType(D3DPRIMITIVETYPE type)
@@ -1009,7 +1015,7 @@ void DxScriptObjectManager::AddObject(int id, gstd::ref_count_ptr<DxScriptObject
 		listActiveObject_.push_back(obj);
 	}
 
-	std::list<int>::iterator itr = listUnusedIndex_.begin();
+	auto itr = listUnusedIndex_.begin();
 	for (; itr != listUnusedIndex_.end(); itr++) {
 		if ((*itr) == id) {
 			listUnusedIndex_.erase(itr);
@@ -1295,11 +1301,11 @@ function const dxFunction[] = {
 
 	//Dx関数：オブジェクト操作(共通)
 	{ "Obj_Delete", DxScript::Func_Obj_Delete, 1 },
-	{ "Obj_IsDeleted", DxScript::Func_Obj_IsDeleted, 1 },
+	{ "Obj_IsDeleted", DxScript::Func_Obj_IsDeleted, 1, gstd::NumericBinding::deleted },
 	{ "Obj_SetVisible", DxScript::Func_Obj_SetVisible, 2 },
 	{ "Obj_IsVisible", DxScript::Func_Obj_IsVisible, 1 },
 	{ "Obj_SetRenderPriority", DxScript::Func_Obj_SetRenderPriority, 2 },
-	{ "Obj_SetRenderPriorityI", DxScript::Func_Obj_SetRenderPriorityI, 2 },
+	{ "Obj_SetRenderPriorityI", DxScript::Func_Obj_SetRenderPriorityI, 2, gstd::NumericBinding::priority },
 	{ "Obj_GetRenderPriority", DxScript::Func_Obj_GetRenderPriority, 1 },
 	{ "Obj_GetRenderPriorityI", DxScript::Func_Obj_GetRenderPriorityI, 1 },
 	{ "Obj_GetValue", DxScript::Func_Obj_GetValue, 2 },
@@ -1310,10 +1316,10 @@ function const dxFunction[] = {
 	{ "Obj_GetType", DxScript::Func_Obj_GetType, 1 },
 
 	//Dx関数：オブジェクト操作(RenderObject)
-	{ "ObjRender_SetX", DxScript::Func_ObjRender_SetX, 2 },
-	{ "ObjRender_SetY", DxScript::Func_ObjRender_SetY, 2 },
+	{ "ObjRender_SetX", DxScript::Func_ObjRender_SetX, 2, gstd::NumericBinding::render_x_set },
+	{ "ObjRender_SetY", DxScript::Func_ObjRender_SetY, 2, gstd::NumericBinding::render_y_set },
 	{ "ObjRender_SetZ", DxScript::Func_ObjRender_SetZ, 2 },
-	{ "ObjRender_SetPosition", DxScript::Func_ObjRender_SetPosition, 4 },
+	{ "ObjRender_SetPosition", DxScript::Func_ObjRender_SetPosition, 4, gstd::NumericBinding::position },
 	{ "ObjRender_SetAngleX", DxScript::Func_ObjRender_SetAngleX, 2 },
 	{ "ObjRender_SetAngleY", DxScript::Func_ObjRender_SetAngleY, 2 },
 	{ "ObjRender_SetAngleZ", DxScript::Func_ObjRender_SetAngleZ, 2 },
@@ -1321,14 +1327,14 @@ function const dxFunction[] = {
 	{ "ObjRender_SetScaleX", DxScript::Func_ObjRender_SetScaleX, 2 },
 	{ "ObjRender_SetScaleY", DxScript::Func_ObjRender_SetScaleY, 2 },
 	{ "ObjRender_SetScaleZ", DxScript::Func_ObjRender_SetScaleZ, 2 },
-	{ "ObjRender_SetScaleXYZ", DxScript::Func_ObjRender_SetScaleXYZ, 4 },
+	{ "ObjRender_SetScaleXYZ", DxScript::Func_ObjRender_SetScaleXYZ, 4, gstd::NumericBinding::scale },
 	{ "ObjRender_SetColor", DxScript::Func_ObjRender_SetColor, 4 },
 	{ "ObjRender_SetColorHSV", DxScript::Func_ObjRender_SetColorHSV, 4 },
-	{ "ObjRender_SetAlpha", DxScript::Func_ObjRender_SetAlpha, 2 },
+	{ "ObjRender_SetAlpha", DxScript::Func_ObjRender_SetAlpha, 2, gstd::NumericBinding::alpha },
 	{ "ObjRender_SetBlendType", DxScript::Func_ObjRender_SetBlendType, 2 },
 	{ "ObjRender_GetX", DxScript::Func_ObjRender_GetX, 1 },
 	{ "ObjRender_GetY", DxScript::Func_ObjRender_GetY, 1 },
-	{ "ObjRender_GetZ", DxScript::Func_ObjRender_GetZ, 1 },
+	{ "ObjRender_GetZ", DxScript::Func_ObjRender_GetZ, 1, gstd::NumericBinding::render_z },
 	{ "ObjRender_GetAngleX", DxScript::Func_ObjRender_GetAngleX, 1 },
 	{ "ObjRender_GetAngleY", DxScript::Func_ObjRender_GetAngleY, 1 },
 	{ "ObjRender_GetAngleZ", DxScript::Func_ObjRender_GetAngleZ, 1 },
@@ -1362,7 +1368,7 @@ function const dxFunction[] = {
 	{ "ObjPrim_SetVertexCount", DxScript::Func_ObjPrimitive_SetVertexCount, 2 },
 	{ "ObjPrim_SetTexture", DxScript::Func_ObjPrimitive_SetTexture, 2 },
 	{ "ObjPrim_GetVertexCount", DxScript::Func_ObjPrimitive_GetVertexCount, 1 },
-	{ "ObjPrim_SetVertexPosition", DxScript::Func_ObjPrimitive_SetVertexPosition, 5 },
+	{ "ObjPrim_SetVertexPosition", DxScript::Func_ObjPrimitive_SetVertexPosition, 5, gstd::NumericBinding::vertex },
 	{ "ObjPrim_SetVertexUV", DxScript::Func_ObjPrimitive_SetVertexUV, 4 },
 	{ "ObjPrim_SetVertexUVT", DxScript::Func_ObjPrimitive_SetVertexUVT, 4 },
 	{ "ObjPrim_SetVertexColor", DxScript::Func_ObjPrimitive_SetVertexColor, 5 },
@@ -3287,19 +3293,29 @@ value DxScript::Func_ObjPrimitive_SetTexture(script_machine* machine, int argc, 
 	if (obj == NULL)
 		return value();
 
-	std::wstring path = argv[1].as_string();
-	auto found=script->mapTexture_.find(path);
- if(found==script->mapTexture_.end()){
-  path=PathProperty::GetUnique(path);
-  found=script->mapTexture_.find(path);
- }
- if(found!=script->mapTexture_.end()){
-  obj->SetTexture(found->second);
-	} else {
-		ref_count_ptr<Texture> texture = new Texture();
-		texture->CreateFromFile(path);
-		obj->SetTexture(texture);
-	}
+    // Memoize only the name conversion. A script may unload or replace
+    // the resource between two calls with the very same argument.
+    auto const text=argv[1].points();
+    auto raw=argv[1].as_string();
+    if(auto it=script->mapTexture_.find(raw);it!=script->mapTexture_.end()){
+        obj->SetTexture(it->second);
+        return value();
+    }
+    auto& paths=script->texturePaths_;
+    auto entry=paths.find(text);
+    if(text.empty() || entry==paths.end()){
+        auto path=PathProperty::GetUnique(std::move(raw));
+        // Limit retained conversions to the working set of loaded textures.
+        if(paths.size()>script->mapTexture_.size())paths.clear();
+        entry=paths.insert_or_assign(std::u32string(text),std::move(path)).first;
+    }
+    auto const& path=entry->second;
+    if(auto it=script->mapTexture_.find(path);it!=script->mapTexture_.end())obj->SetTexture(it->second);
+    else {
+        auto texture=TextureManager::GetBase()->FromCanonical(path);
+        if(texture==NULL)texture=new Texture();
+        obj->SetTexture(texture);
+    }
 	return value();
 }
 value DxScript::Func_ObjPrimitive_GetVertexCount(script_machine* machine, int argc, value const* argv)
@@ -4513,7 +4529,7 @@ gstd::value DxScript::Func_ObjFileB_ReadFloat(gstd::script_machine* machine, int
 	if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) {
 		int bv = buffer->ReadInteger();
 		ByteOrder::Reverse(&bv, sizeof(bv));
-		res = (float&)bv;
+		res = std::bit_cast<float>(bv);
 	} else
 		res = buffer->ReadFloat();
 	return value(machine->get_engine()->get_real_type(), res);
@@ -4533,7 +4549,7 @@ gstd::value DxScript::Func_ObjFileB_ReadDouble(gstd::script_machine* machine, in
 	if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) {
 		_int64 bv = buffer->ReadInteger64();
 		ByteOrder::Reverse(&bv, sizeof(bv));
-		res = (double&)bv;
+		res = std::bit_cast<double>(bv);
 	} else
 		res = buffer->ReadDouble();
 	return value(machine->get_engine()->get_real_type(), res);

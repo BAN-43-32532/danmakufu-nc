@@ -1,6 +1,7 @@
 #ifndef __GSTD_UTILITIY__
 #define __GSTD_UTILITIY__
 
+#include <algorithm>
 #include "GstdConstant.hpp"
 #include "SmartPointer.hpp"
 
@@ -282,8 +283,8 @@ public:
 	}
 	static std::wstring ReplaceYenToSlash(std::wstring path)
 	{
-		std::wstring res = StringUtility::ReplaceAll(path, L"\\", L"/");
-		return res;
+        std::replace(path.begin(), path.end(), L'\\', L'/');
+        return path;
 	}
 	static std::wstring Canonicalize(std::wstring srcPath)
 	{
@@ -294,10 +295,8 @@ public:
 	}
 	static std::wstring GetUnique(std::wstring srcPath)
 	{
-		std::wstring res = StringUtility::ReplaceAll(srcPath, L"/", L"\\");
-		res = Canonicalize(res);
-		res = ReplaceYenToSlash(res);
-		return res;
+        std::replace(srcPath.begin(), srcPath.end(), L'/', L'\\');
+        return ReplaceYenToSlash(Canonicalize(std::move(srcPath)));
 	}
 };
 

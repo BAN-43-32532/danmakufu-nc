@@ -1,9 +1,5 @@
-module;
-#include <cstdint>
-#include <memory>
-#include <string>
-#include <string_view>
 export module dnh.engine.log;
+import std;
 import dnh.engine.core.types;
 
 export namespace engine::log {

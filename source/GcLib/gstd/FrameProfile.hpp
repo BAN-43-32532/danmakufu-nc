@@ -1,10 +1,14 @@
 #pragma once
 #include <chrono>
+#include <atomic>
 #include <windows.h>
 #include <cstdint>
 #include <cstdio>
 #include <string>
 #include <map>
+#include <algorithm>
+#include <vector>
+#include <array>
 #include <cstdlib>
 
 namespace woo {
@@ -42,16 +46,77 @@ struct Profile {
   std::uint64_t                       moved{}, deferred{}, parallel{}, candidates{}, batches{}, sorted{};
   static inline thread_local Profile* current{};
 
-  unsigned                      startup_depth{};
+  unsigned startup_depth{}, native_hits{}, native_turns{}, native_loaded{}, native_traces{};
+  std::atomic<unsigned> native_compiled{};
   std::uint64_t                 typed{}, expressions{}, folded{}, cache_hits{}, programs{};
   bool                          detail = std::getenv("DNH_PROFILE_BINDINGS") != nullptr;
-  std::map<std::string, double> bindings;
+  struct Stat { double ms{}; unsigned long long calls{}; };
+  std::map<std::string,Stat> bindings[2];
+  std::array<std::string,128> leaf_names;
+  std::array<double,16> cache_times{},workers{};
+  enum Component { device, shader, audio, submit, readback, write_bmp, component_count };
+  double parts[component_count]{};
+  Component part=component_count;
+  std::int64_t part_started{};
 
-  void charge(std::string const& name) { bindings[name] += static_cast<double>(sample() - last) * tick_ms; }
+  struct BindingSample { Phase phase; std::int64_t elapsed{}; };
+  std::vector<BindingSample> nesting;
+  void charge(std::string const& name) {
+    enter(active);
+    auto const row=nesting.back();
+    nesting.pop_back();
+    auto& item=bindings[row.phase==binding_frame][name];
+    item.ms+=double(row.elapsed)*tick_ms;
+    ++item.calls;
+  }
+  void begin_binding() {
+    auto phase=startup_depth ? binding_startup : binding_frame;
+    enter(phase);
+    if(detail) nesting.push_back({phase});
+  }
+  void switch_part(Component next) {
+    auto now=sample();
+    if(part!=component_count) parts[part]+=(now-part_started)*tick_ms;
+    part_started=now;
+    part=next;
+  }
+  void report_detail() const {
+    for (int group : {0,1}) {
+      auto const& rows=bindings[group];
+      unsigned long long n=0;
+      double all=0;
+      std::vector<decltype(rows.begin())> order;
+      for(auto it=rows.begin();it!=rows.end();++it){
+        n+=it->second.calls;
+        all+=it->second.ms;
+        order.push_back(it);
+      }
+      std::sort(order.begin(),order.end(),[](auto a,auto b){ return a->second.ms>b->second.ms; });
+      unsigned rank=0;
+      for(auto it:order) {
+        auto const& [name,x]=*it;
+        std::fprintf(stderr,"binding_%s rank=%u ms=%.5f calls=%llu time_pct=%.3f calls_pct=%.3f %s\n",
+          group?"runtime":"startup",++rank,x.ms,x.calls,all?100*x.ms/all:0.,100.*x.calls/n,name.c_str());
+      }
+    }
+    std::fprintf(stderr,"cache_workers hits=%.0f file=%.4f hash=%.4f auth=%.4f decode=%.4f native=%.4f install=%.4f unwind=%.4f sites=%.4f\n",
+      workers[15],workers[0],workers[1],workers[2],workers[3],workers[4],workers[5]-workers[6],workers[6],workers[11]);
+    auto const& t=cache_times;
+    double total=ticks[cache]*tick_ms;
+    double accounted=0;
+    for(auto n:t)accounted+=n;
+    // install encloses RtlAddFunctionTable. The outer QPC charge covers
+    // open misses, dispatch and temporary storage destruction as well.
+    std::fprintf(stderr,"cache_detail file=%.4f hash=%.4f auth=%.4f decode=%.4f native=%.4f install=%.4f unwind=%.4f includes=%.4f link=%.4f annotate=%.4f lower=%.4f sites=%.4f registry=%.4f lines=%.4f store=%.4f lookup=%.4f scope=%.4f\n",
+      t[0],t[1],t[2],t[3],t[4],t[5]-t[6],t[6],t[7],t[8],t[9],t[10],t[11],t[12],t[13],t[14],t[15],total-accounted+t[6]);
+    std::fprintf(stderr,"component device=%.4f shader=%.4f audio=%.4f submit=%.4f readback=%.4f bmp=%.4f\n",
+      parts[device],parts[shader],parts[audio],parts[submit],parts[readback],parts[write_bmp]);
+  }
 
   void enter(Phase phase) {
     auto now       = sample();
     ticks[active] += now - last;
+    if(detail && !nesting.empty() && nesting.back().phase==active) nesting.back().elapsed+=now-last;
     last           = now;
     active         = phase;
   }
@@ -65,6 +130,26 @@ struct Profile {
     current = this;
   }
 
+  bool op_detail=std::getenv("DNH_PROFILE_OPS")!=nullptr;
+  static constexpr unsigned kinds=32;
+  std::uint64_t visits[kinds]{},native_steps[kinds]{};
+  std::int64_t elapsed[kinds]{},accounted{};
+  // Only the diagnostic run pays for per-dispatch timestamps. Nested VM
+  // calls already charged to their own opcode must not be charged twice.
+  auto vm_clock() const -> std::int64_t {
+    return ticks[vm_bytecode]+(active==vm_bytecode ? sample()-last : 0)-accounted;
+  }
+  struct Dispatch {
+    Profile* p;
+    unsigned op;
+    std::int64_t begin;
+    Dispatch(Profile* stats,unsigned code): p(stats && stats->op_detail ? stats : nullptr), op(code),begin(p?p->vm_clock():0){}
+    ~Dispatch(){
+      if(!p)return;
+      auto const dt=p->vm_clock()-begin;
+      ++p->visits[op];p->elapsed[op]+=dt;p->accounted+=dt;
+    }
+  };
   void report() {
     if (current != this) return;
     enter(other);
@@ -80,7 +165,10 @@ struct Profile {
       cache_hits,
       programs
     );
-    for (auto const& [name, time]: bindings) std::fprintf(stderr, "binding %f %s\n", time, name.c_str());
+    std::fprintf(stderr,"native entries=%u turns=%u loaded=%u compiled=%u traces=%u\n",native_hits,native_turns,native_loaded,native_compiled.load(),native_traces);
+    if(op_detail)for(unsigned i=0;i<kinds;++i)if(visits[i])
+      std::fprintf(stderr,"op %u count=%llu native=%llu vm_ms=%.4f\n",i,visits[i],native_steps[i],static_cast<double>(elapsed[i])*tick_ms);
+    if(detail)report_detail();
     std::fprintf(
       stderr,
       "profile vm_bytecode=%.6f vm_binding=%.6f vm_startup_binding=%.6f vm_runtime_binding=%.6f "
@@ -120,6 +208,16 @@ struct StartupScope {
   ~StartupScope() {
     if (p) --p->startup_depth;
   }
+};
+
+struct Part {
+  Profile* p=Profile::current;
+  Profile::Component prev{};
+  explicit Part(Profile::Component component){
+    if(p && p->detail){prev=p->part;p->switch_part(component);}
+    else p=nullptr;
+  }
+  ~Part(){if(p)p->switch_part(prev);}
 };
 
 struct Measure {

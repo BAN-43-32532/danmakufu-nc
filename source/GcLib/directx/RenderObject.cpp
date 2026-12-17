@@ -9,6 +9,28 @@
 using namespace gstd;
 using namespace directx;
 
+namespace {
+// ByteBuffer owns new char[] storage. Each concrete stream only contains
+// one implicit-lifetime vertex type. Validate the index before multiplying.
+template<class V>
+auto vertex_slot(ByteBuffer& buffer, int index, int stride) -> V* {
+    static_assert(std::is_trivially_copyable_v<V> && alignof(V) <= alignof(std::max_align_t));
+    if (stride != sizeof(V) || index < 0 || index >= buffer.GetSize() / stride) return nullptr;
+    return static_cast<V*>(static_cast<void*>(buffer.GetPointer(index * stride)));
+}
+
+void transform_vertices(ByteBuffer& buffer, int count, woo::Mat4& matrix) {
+    for (int i = 0; i < count; ++i) {
+        auto& v = vertex_slot<VERTEX_TLX>(buffer, i, sizeof(VERTEX_TLX))->position;
+        woo::Vec3 xyz{v.x, v.y, v.z};
+        woo::coord(&xyz, &xyz, &matrix);
+        v.x = xyz.x;
+        v.y = xyz.y;
+        v.z = xyz.z;
+    }
+}
+} // namespace
+
 /**********************************************************
 //RenderBlock
 **********************************************************/
@@ -304,7 +326,7 @@ void RenderObject::_SetCoordinate2dDeviceMatrix()
 	woo::Mat4 persMat;
 	D3DVECTOR viewFrom = woo::Vec3(0, 0, -100);
 	const woo::Vec3 origin(0, 0, 0), up(0, 1, 0);
-	woo::look_at(&viewMat, (woo::Vec3*)&viewFrom, &origin, &up);
+	woo::look_at(&viewMat, &viewFrom, &origin, &up);
 	woo::perspective(&persMat, woo::degrees_to_radians(180),
 		(float)viewPort.Width / (float)viewPort.Height, 1, 2000);
 
@@ -406,12 +428,7 @@ void RenderObjectTLX::Render()
 		vertCopy_.Copy(vertex_);
 
 		//各頂点と行列の積を計算する
-		int countVertex = GetVertexCount();
-		for (int iVert = 0; iVert < countVertex; iVert++) {
-			int pos = iVert * strideVertexStreamZero_;
-			VERTEX_TLX* vert = (VERTEX_TLX*)vertCopy_.GetPointer(pos);
-			woo::coord((woo::Vec3*)&vert->position, (woo::Vec3*)&vert->position, &mat);
-		}
+		transform_vertices(vertCopy_, GetVertexCount(), mat);
 
 		//描画
 		BeginShader();
@@ -436,17 +453,11 @@ void RenderObjectTLX::SetVertexCount(int count)
 }
 VERTEX_TLX* RenderObjectTLX::GetVertex(int index)
 {
-	int pos = index * strideVertexStreamZero_;
-	if (pos >= vertex_.GetSize())
-		return NULL;
-	return (VERTEX_TLX*)vertex_.GetPointer(pos);
+	return vertex_slot<VERTEX_TLX>(vertex_, index, strideVertexStreamZero_);
 }
 void RenderObjectTLX::SetVertex(int index, VERTEX_TLX& vertex)
 {
-	int pos = index * strideVertexStreamZero_;
-	if (pos >= vertex_.GetSize())
-		return;
-	memcpy(vertex_.GetPointer(pos), &vertex, strideVertexStreamZero_);
+	if (auto* dest = GetVertex(index)) *dest = vertex;
 }
 void RenderObjectTLX::SetVertexPosition(int index, float x, float y, float z, float w)
 {
@@ -505,13 +516,13 @@ void RenderObjectTLX::SetColorRGB(D3DCOLOR color)
 	int r = ColorAccess::GetColorR(color);
 	int g = ColorAccess::GetColorG(color);
 	int b = ColorAccess::GetColorB(color);
-	for (int iVert = 0; iVert < vertex_.GetSize(); iVert++) {
+	for (int iVert = 0; iVert < vertex_.GetSize() / strideVertexStreamZero_; iVert++) {
 		SetVertexColorRGB(iVert, r, g, b);
 	}
 }
 void RenderObjectTLX::SetAlpha(int alpha)
 {
-	for (int iVert = 0; iVert < vertex_.GetSize(); iVert++) {
+	for (int iVert = 0; iVert < vertex_.GetSize() / strideVertexStreamZero_; iVert++) {
 		SetVertexAlpha(iVert, alpha);
 	}
 }
@@ -551,17 +562,11 @@ void RenderObjectLX::SetVertexCount(int count)
 }
 VERTEX_LX* RenderObjectLX::GetVertex(int index)
 {
-	int pos = index * strideVertexStreamZero_;
-	if (pos >= vertex_.GetSize())
-		return NULL;
-	return (VERTEX_LX*)vertex_.GetPointer(pos);
+	return vertex_slot<VERTEX_LX>(vertex_, index, strideVertexStreamZero_);
 }
 void RenderObjectLX::SetVertex(int index, VERTEX_LX& vertex)
 {
-	int pos = index * strideVertexStreamZero_;
-	if (pos >= vertex_.GetSize())
-		return;
-	memcpy(vertex_.GetPointer(pos), &vertex, strideVertexStreamZero_);
+	if (auto* dest = GetVertex(index)) *dest = vertex;
 }
 void RenderObjectLX::SetVertexPosition(int index, float x, float y, float z)
 {
@@ -619,13 +624,13 @@ void RenderObjectLX::SetColorRGB(D3DCOLOR color)
 	int r = ColorAccess::GetColorR(color);
 	int g = ColorAccess::GetColorG(color);
 	int b = ColorAccess::GetColorB(color);
-	for (int iVert = 0; iVert < vertex_.GetSize(); iVert++) {
+	for (int iVert = 0; iVert < vertex_.GetSize() / strideVertexStreamZero_; iVert++) {
 		SetVertexColorRGB(iVert, r, g, b);
 	}
 }
 void RenderObjectLX::SetAlpha(int alpha)
 {
-	for (int iVert = 0; iVert < vertex_.GetSize(); iVert++) {
+	for (int iVert = 0; iVert < vertex_.GetSize() / strideVertexStreamZero_; iVert++) {
 		SetVertexAlpha(iVert, alpha);
 	}
 }
@@ -674,17 +679,11 @@ void RenderObjectNX::Render()
 }
 VERTEX_NX* RenderObjectNX::GetVertex(int index)
 {
-	int pos = index * strideVertexStreamZero_;
-	if (pos >= vertex_.GetSize())
-		return NULL;
-	return (VERTEX_NX*)vertex_.GetPointer(pos);
+	return vertex_slot<VERTEX_NX>(vertex_, index, strideVertexStreamZero_);
 }
 void RenderObjectNX::SetVertex(int index, VERTEX_NX& vertex)
 {
-	int pos = index * strideVertexStreamZero_;
-	if (pos >= vertex_.GetSize())
-		return;
-	memcpy(vertex_.GetPointer(pos), &vertex, strideVertexStreamZero_);
+	if (auto* dest = GetVertex(index)) *dest = vertex;
 }
 void RenderObjectNX::SetVertexPosition(int index, float x, float y, float z)
 {
@@ -797,8 +796,10 @@ void RenderObjectBNX::Render()
 			woo::Vec4 white(1.0f, 1.0f, 1.0f, 1.0f);
 			shader->SetVector("lightDirection", white);
 			shader->SetVector("lightDiffuse", white);
-			shader->SetVector("materialDiffuse", (woo::Vec4&)diffuse);
-			shader->SetVector("materialAmbient", (woo::Vec4&)ambient);
+			woo::Vec4 diffuseVector{diffuse.r, diffuse.g, diffuse.b, diffuse.a};
+			shader->SetVector("materialDiffuse", diffuseVector);
+			woo::Vec4 ambientVector{ambient.r, ambient.g, ambient.b, ambient.a};
+			shader->SetVector("materialAmbient", ambientVector);
 
 			//フォグ
       shader->SetFloat("fogNear", device->fog.start);
@@ -889,17 +890,11 @@ void RenderObjectB2NX::CalculateWeightCenter()
 }
 VERTEX_B2NX* RenderObjectB2NX::GetVertex(int index)
 {
-	int pos = index * strideVertexStreamZero_;
-	if (pos >= vertex_.GetSize())
-		return NULL;
-	return (VERTEX_B2NX*)vertex_.GetPointer(pos);
+	return vertex_slot<VERTEX_B2NX>(vertex_, index, strideVertexStreamZero_);
 }
 void RenderObjectB2NX::SetVertex(int index, VERTEX_B2NX& vertex)
 {
-	int pos = index * strideVertexStreamZero_;
-	if (pos >= vertex_.GetSize())
-		return;
-	memcpy(vertex_.GetPointer(pos), &vertex, strideVertexStreamZero_);
+	if (auto* dest = GetVertex(index)) *dest = vertex;
 }
 void RenderObjectB2NX::SetVertexPosition(int index, float x, float y, float z)
 {
@@ -1015,17 +1010,11 @@ void RenderObjectB4NX::CalculateWeightCenter()
 }
 VERTEX_B4NX* RenderObjectB4NX::GetVertex(int index)
 {
-	int pos = index * strideVertexStreamZero_;
-	if (pos >= vertex_.GetSize())
-		return NULL;
-	return (VERTEX_B4NX*)vertex_.GetPointer(pos);
+	return vertex_slot<VERTEX_B4NX>(vertex_, index, strideVertexStreamZero_);
 }
 void RenderObjectB4NX::SetVertex(int index, VERTEX_B4NX& vertex)
 {
-	int pos = index * strideVertexStreamZero_;
-	if (pos >= vertex_.GetSize())
-		return;
-	memcpy(vertex_.GetPointer(pos), &vertex, strideVertexStreamZero_);
+	if (auto* dest = GetVertex(index)) *dest = vertex;
 }
 void RenderObjectB4NX::SetVertexPosition(int index, float x, float y, float z)
 {
@@ -1230,12 +1219,7 @@ void SpriteList2D::Render()
 		vertCopy_.Copy(vertex_);
 
 		//各頂点と行列の積を計算する
-		int countVertex = GetVertexCount();
-		for (int iVert = 0; iVert < countVertex; iVert++) {
-			int pos = iVert * strideVertexStreamZero_;
-			VERTEX_TLX* vert = (VERTEX_TLX*)vertCopy_.GetPointer(pos);
-			woo::coord((woo::Vec3*)&vert->position, (woo::Vec3*)&vert->position, &mat);
-		}
+		transform_vertices(vertCopy_, GetVertexCount(), mat);
 
 		//描画
 		int oldSamplerState = 0;
@@ -1562,8 +1546,8 @@ void TrajectoryObject3D::AddPoint(woo::Mat4 mat)
 	data.alpha = 255;
 	data.pos1 = dataInit_.pos1;
 	data.pos2 = dataInit_.pos2;
-	woo::coord((woo::Vec3*)&data.pos1, (woo::Vec3*)&data.pos1, &mat);
-	woo::coord((woo::Vec3*)&data.pos2, (woo::Vec3*)&data.pos2, &mat);
+	woo::coord(&data.pos1, &data.pos1, &mat);
+	woo::coord(&data.pos2, &data.pos2, &mat);
 
 	if (listData_.size() <= 1) {
 		listData_.push_back(data);

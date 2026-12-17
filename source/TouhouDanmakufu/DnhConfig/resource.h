@@ -22,6 +22,10 @@
 #define IDC_RADIO_FPS_AUTO              1009
 #define IDC_VSYNC 1120
 #define IDC_GPU 1121
+#define IDC_PRECOMPILE 1122
+#define IDC_CLEAR_CACHE 1123
+#define IDC_CACHE_STATUS 1124
+#define IDC_MUTE 1125
 #define ID_MENUITEM_MAIN_EXIT           40001
 
 // Next default values for new objects

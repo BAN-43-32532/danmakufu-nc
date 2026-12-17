@@ -1,12 +1,5 @@
-module;
-#include <array>
-#include <cmath>
-#include <concepts>
-#include <cstdint>
-#include <limits>
-#include <numbers>
-
 export module dnh.engine.math;
+import std;
 
 export namespace engine::math {
 static_assert(

@@ -1,19 +1,11 @@
 module;
-#include <atomic>
-#include <chrono>
-#include <cstdint>
-#include <cstdio>
-#include <expected>
-#include <memory>
-#include <mutex>
+#include <cstdlib>
 #include <spdlog/async_logger.h>
 #include <spdlog/details/thread_pool.h>
 #include <spdlog/sinks/callback_sink.h>
-#include <string>
-#include <string_view>
-#include <utility>
 #include <windows.h>
 module dnh.engine.log;
+import std;
 import dnh.engine.unicode;
 
 namespace engine::log {

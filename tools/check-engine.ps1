@@ -1,4 +1,5 @@
 #Requires -Version 7.2
+param([switch]$ChangedOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $engine = Join-Path $root 'engine'
@@ -27,41 +28,77 @@ $flags = @(
     "-isystem$root/third_party/xsimd/include", "-isystem$root/third_party/ogg/include", "-isystem$root/third_party/vorbis/include", "-isystem$root/third_party/dr_mp3"
     "-isystem$root/third_party/sdl3/include", "-isystem$root/third_party/sdl3/src/video/khronos", "-isystem$root/third_party/zlib", "-isystem$root/third_party/libdeflate"
     "-isystem$sysroot/include", "-isystem$winlibs/include"
-    "-idirafter$gcc/include", "-idirafter$gcc/include-fixed"
 )
 $cxx = @(
     '-std=c++26', '-nostdinc++', '-Wno-pragma-once-outside-header'
     "-isystem$cpp", "-isystem$cpp/$triple", "-isystem$cpp/backward"
 )
 
-foreach ($file in $files) {
-    & "$llvm\clang-format.exe" --dry-run --Werror $file.FullName
-    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+function Get-Key([string]$content) {
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($content)))
 }
-
-# Clang and GCC use different BMI formats. Build a fresh Clang graph in dependency order.
-$bmi = [IO.Directory]::CreateDirectory((Join-Path $root ('build/bmi-' + [guid]::NewGuid()))).FullName
+$ver=(& "$llvm\clang++.exe" --version) -join ' '
+$config=Get-Key "$ver $gnu $cxx $flags $((Get-FileHash $PSCommandPath).Hash) $((Get-FileHash "$cpp/bits/std.cc").Hash)"
+$bmi=[IO.Directory]::CreateDirectory("$root/build/llvm-bmi").FullName
+$lock=[IO.File]::Open("$bmi/lock",'OpenOrCreate','ReadWrite','None')
 try {
+    $ready=@{}
+    $hash=@{}
+    foreach ($file in $files) { $hash[$file.FullName]=(Get-FileHash -LiteralPath $file.FullName).Hash }
+    $headers=Get-Key ((Get-ChildItem $engine -Recurse -File -Include *.hpp,*.h,*.inc,*.in,*.inl |
+        Sort-Object FullName | ForEach-Object { $_.FullName + (Get-FileHash $_.FullName).Hash }) -join ';')
+    $previous=@{}
+    if(Test-Path "$bmi/passed.json"){$previous=Get-Content "$bmi/passed.json" -Raw|ConvertFrom-Json -AsHashtable}
+    function Test-Pcm([string]$module,[string]$key) {
+        $ready[$module]=$key
+        (Test-Path "$bmi/$module.pcm") -and (Test-Path "$bmi/$module.key") -and
+            ((Get-Content "$bmi/$module.key" -Raw).Trim() -eq $key)
+    }
     $modules = @{}
     foreach ($file in $files) {
         $text = Get-Content -LiteralPath $file.FullName -Raw
         if ($text -match '(?m)^export module ([\w.]+);') { $modules.Add($Matches[1], $file) }
     }
     $pcm = "-fprebuilt-module-path=$bmi"
+    # The standard library is the root of the project module graph.
+    foreach ($name in 'std','std.compat') {
+        if ($name -eq 'std.compat' -and !(Select-String -Path $files.FullName -Pattern '^import std\.compat;')) { continue }
+        if (Test-Pcm $name (Get-Key "$config $name $((Get-FileHash "$cpp/bits/$name.cc").Hash)")) { continue }
+        Write-Host "Precompile $name"
+        & "$winlibs/bin/cmake.exe" @clean "$llvm\clang++.exe" @gnu @cxx @flags $pcm -Wno-reserved-module-identifier -x c++-module --precompile "$cpp/bits/$name.cc" -o "$bmi/$name.pcm"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $ready[$name] | Set-Content "$bmi/$name.key"
+    }
     while ($modules.Count) {
         $before = $modules.Count
         foreach ($name in @($modules.Keys)) {
             $file = $modules[$name]
             $imports = Select-String -LiteralPath $file.FullName -Pattern '^(?:export )?import ([\w.]+);'
             if ($imports | Where-Object { $modules.ContainsKey($_.Matches[0].Groups[1].Value) }) { continue }
-            Write-Host "Precompile $name"
-            & "$winlibs/bin/cmake.exe" @clean "$llvm\clang++.exe" @gnu @cxx @flags $pcm -x c++-module --precompile $file.FullName -o "$bmi/$name.pcm"
-            if ($LASTEXITCODE) { throw "BMI failed: $name" }
+            $deps=($imports|ForEach-Object { $ready[$_.Matches[0].Groups[1].Value] }) -join ','
+            if (!(Test-Pcm $name (Get-Key "$config $headers $deps $($hash[$file.FullName])"))) {
+                Write-Host "Precompile $name"
+                & "$winlibs/bin/cmake.exe" @clean "$llvm\clang++.exe" @gnu @cxx @flags $pcm -x c++-module --precompile $file.FullName -o "$bmi/$name.pcm"
+                if ($LASTEXITCODE) { throw "BMI failed: $name" }
+                $ready[$name] | Set-Content "$bmi/$name.key"
+            }
             $modules.Remove($name)
         }
         if ($before -eq $modules.Count) { throw 'Circular module dependency' }
     }
 
+    $passed=@{}
+    $files=@(foreach($file in $files) {
+        $deps=(Select-String -LiteralPath $file.FullName -Pattern '^(?:export )?(?:import|module) ([\w.]+);' |
+            ForEach-Object { $ready[$_.Matches[0].Groups[1].Value] }) -join ','
+        $id=$file.FullName
+        $passed[$id]=Get-Key "$config $headers $deps $($hash[$id])"
+        if(!$ChangedOnly -or $previous[$id] -ne $passed[$id]) { $file }
+    })
+    foreach($file in $files) {
+        & "$llvm\clang-format.exe" --dry-run --Werror $file.FullName
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    }
     # The PCM graph is immutable here. Keep LLVM's per-process working sets bounded.
     $throttle = [Math]::Clamp([Environment]::ProcessorCount, 1, 6)
     Write-Host "clang-tidy parallelism=$throttle"
@@ -94,7 +131,8 @@ try {
                     default { '-mno-fma' }
                 }
             }
-            if ($file.Name -eq 'jobs.cpp') { $lang += '-D_WIN32_WINNT=0x0A00' }
+            if ($file.Name -eq 'native.cpp') { $lang += "-I$root/build" }
+            if ($file.Name -in 'jobs.cpp','native.cpp') { $lang += '-D_WIN32_WINNT=0x0A00' }
             if ($file.Name -eq 'log.cpp') {
                 $lang += "-isystem$root/third_party/spdlog/include", '-DSPDLOG_COMPILED_LIB', '-DSPDLOG_USE_STD_FORMAT', '-DSPDLOG_DISABLE_DEFAULT_LOGGER', '-DSPDLOG_NO_EXCEPTIONS'
             }
@@ -110,7 +148,8 @@ try {
         }
     } -ThrottleLimit $throttle)
     if ($failed.Count) { throw "clang-tidy failed: $($failed -join ', ')" }
+    $passed|ConvertTo-Json|Set-Content "$bmi/passed.json"
+    Write-Host "Passed $($files.Count) files"
 } finally {
-    Get-ChildItem -LiteralPath $bmi -File | Remove-Item
-    Remove-Item -LiteralPath $bmi
+    $lock.Dispose()
 }

@@ -34,6 +34,7 @@ public:
 
 	void SetPath(std::wstring path) { path_ = path; }
 	std::wstring GetPath() { return path_; }
+  bool manifest{}; std::uint64_t root_digest{};
 	void SetSource(std::vector<char>& source);
 	std::vector<char>& GetSource() { return source_; }
 	int GetEncoding() { return encoding_; }
@@ -188,6 +189,7 @@ protected:
 	bool bError_;
 	gstd::ref_count_ptr<ScriptEngineCache> cache_;
 	std::uint64_t dependency_hash_{};
+  bool manifest_hit_{},expand_text_{};
  gstd::ref_count_ptr<ScriptEngineData> engine_;
 	script_machine* machine_;
 
@@ -242,13 +244,20 @@ protected:
 //ScriptCommonDataManager
 **********************************************************/
 class ScriptCommonData;
+struct InternedKey {
+  std::string name;
+  std::size_t slot;
+};
+
 class ScriptCommonDataManager {
 public:
 	ScriptCommonDataManager();
 	virtual ~ScriptCommonDataManager();
 	void Clear();
 
-	std::string const& Intern(value const& key);
+	InternedKey const& Key(value const& key);
+    std::string const& Intern(value const& key) {return Key(key).name;}
+    ScriptCommonData* Borrow(std::string const& area);
  std::string const& GetDefaultAreaName() { return nameAreaDefailt_; }
 	void SetDefaultAreaName(std::string name) { nameAreaDefailt_ = name; }
 	bool IsExists(std::string name);
@@ -262,7 +271,7 @@ public:
 
 protected:
 	gstd::CriticalSection lock_;
-	std::map<std::u32string,std::string,std::less<>> names_;
+	std::map<std::u32string,InternedKey,std::less<>> names_;
  std::string nameAreaDefailt_;
 	std::map<std::string, gstd::ref_count_ptr<ScriptCommonData>> mapData_;
 };
@@ -273,7 +282,10 @@ protected:
 class ScriptCommonData {
 public:
 	ScriptCommonData();
-	virtual ~ScriptCommonData();
+    ScriptCommonData(ScriptCommonData const&)=delete;
+    ScriptCommonData& operator=(ScriptCommonData const&)=delete;
+    value* Locate(InternedKey const& key, bool create);
+    virtual ~ScriptCommonData();
 	void Clear();
 	bool IsExists(std::string name);
 	gstd::value GetValue(std::string const& name, gstd::value const& fallback = {});
@@ -287,6 +299,8 @@ public:
 
 protected:
 	std::map<std::string, gstd::value> mapValue_;
+    // Stable std::map nodes keep the original enumeration/save order.
+    std::vector<decltype(mapValue_)::value_type*> slots_;
 
 	gstd::value _ReadRecord(gstd::ByteBuffer& buffer, int depth);
 	void _WriteRecord(gstd::ByteBuffer& buffer, gstd::value& comValue);

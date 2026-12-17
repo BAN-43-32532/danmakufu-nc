@@ -1,5 +1,5 @@
 #Requires -Version 7.2
-param([Parameter(Mandatory)][string]$Baseline,[string]$Candidate="$PSScriptRoot/../build/bin/dnh_woo2.exe",[int]$Rounds=5)
+param([Parameter(Mandatory)][string]$Baseline,[string]$Candidate="$PSScriptRoot/../build/bin/dnh_woo2.exe",[int]$Rounds=5,[ValidateSet('async','sync','off')][string]$Jit='async')
 $ErrorActionPreference='Stop'
 $root=(New-Item -ItemType Directory "$PSScriptRoot/../build/script-bench-$([guid]::NewGuid())").FullName
 $programs=[ordered]@{
@@ -19,7 +19,8 @@ foreach($name in $programs.Keys){
    if(Get-Process ninja,lto1,cc1plus -ErrorAction SilentlyContinue){throw 'Concurrent build'}
    Copy-Item $paths[$version] "$dir/dnh_woo2.exe" -Force
    $stem="$dir/$version-$round"
-   $run=Start-Process -FilePath "$dir/dnh_woo2.exe" -WorkingDirectory $dir -WindowStyle Hidden -ArgumentList "--headless --frames $frames --profile" -PassThru -Wait -RedirectStandardOutput "$stem.out" -RedirectStandardError "$stem.err"
+   $extra=if($version -eq 'new'){" --jit=$Jit"}else{''}
+   $run=Start-Process -FilePath "$dir/dnh_woo2.exe" -WorkingDirectory $dir -WindowStyle Hidden -ArgumentList "--headless --frames $frames --profile$extra" -PassThru -Wait -RedirectStandardOutput "$stem.out" -RedirectStandardError "$stem.err"
    $line=Get-Content "$stem.err" -Raw
    if($run.ExitCode -or $line -notmatch 'vm_bytecode=([0-9.]+)'){throw "$stem exit=$($run.ExitCode) $line"}
    "$name $version $round $($Matches[1])"

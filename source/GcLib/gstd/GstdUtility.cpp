@@ -501,17 +501,20 @@ int StringUtility::GetByteSize(std::wstring& str)
 //ErrorUtility
 std::wstring ErrorUtility::GetLastErrorMessage(DWORD error)
 {
-	LPVOID lpMsgBuf;
-	::FormatMessage(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-		NULL,
-		error,
-		MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), // 既定の言語
-		(LPTSTR)&lpMsgBuf,
-		0,
-		NULL);
-	std::wstring res = (wchar_t*)lpMsgBuf;
-	::LocalFree(lpMsgBuf);
-	return res;
+    std::wstring message(256, L'\0');
+    // FormatMessageW limits the output buffer to 64 KiB.
+    while (message.size() <= 65536 / sizeof(wchar_t)) {
+        auto n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+            nullptr, error, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+            message.data(), static_cast<DWORD>(message.size()), nullptr);
+        if (n) {
+            message.resize(n);
+            return message;
+        }
+        if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) break;
+        message.resize(message.size() * 2);
+    }
+    return std::to_wstring(error);
 }
 std::wstring ErrorUtility::GetLastErrorMessage()
 {

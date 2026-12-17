@@ -1,9 +1,10 @@
 # Use -PackageOnly on checkouts without HSoB playtest assets.
-param([string]$HSoBRoot = "$PSScriptRoot/../playtest/hsob", [switch]$PackageOnly, [switch]$HSoB1xOnly, [switch]$Integrated, [ValidateSet('auto','scalar','sse2','sse41','avx2','avx512')][string]$Simd = 'auto')
+param([string]$HSoBRoot = "$PSScriptRoot/../playtest/hsob", [switch]$PackageOnly, [switch]$HSoB1xOnly, [switch]$Integrated, [ValidateSet('auto','scalar','sse2','sse41','avx2','avx512')][string]$Simd = 'auto', [ValidateSet('off','sync','async')][string]$Jit='async',[switch]$Precompile,[switch]$CaptureSet,[switch]$Matrix)
 $ErrorActionPreference = 'Stop'
 if ($PackageOnly -and $HSoB1xOnly) { throw 'Choose either -PackageOnly or -HSoB1xOnly.' }
 $build = Join-Path (Split-Path $PSScriptRoot) build
-$work = (New-Item -ItemType Directory -Path (Join-Path $build ('woo-' + [guid]::NewGuid()))).FullName
+$prefix=if($CaptureSet){'captures-'}else{'woo-'}
+$work = (New-Item -ItemType Directory -Path (Join-Path $build ($prefix + [guid]::NewGuid()))).FullName
 foreach ($exe in 'dnh_woo2.exe', 'config.exe') {
     $binary = Join-Path $build "bin/$exe"
     Copy-Item -LiteralPath $binary -Destination $work
@@ -71,7 +72,7 @@ let item;
 '@
 
 function Test-WooBackend([string]$label, [string]$choice, [string]$expected) {
-    $arguments = "--headless --simd=$Simd --warp-render --frames 5 --dump-frame $label.bmp $choice"
+    $arguments = "--headless --jit=$Jit --simd=$Simd --warp-render --frames 5 --dump-frame $label.bmp $choice"
     $run = Start-Process -FilePath "$work/dnh_woo2.exe" -ArgumentList $arguments -WorkingDirectory $work -NoNewWindow -Wait -PassThru -RedirectStandardOutput "$work/$label.out" -RedirectStandardError "$work/$label.err"
     $stdout = Get-Content -LiteralPath "$work/$label.out" -Raw
     $stderr = Get-Content -LiteralPath "$work/$label.err" -Raw
@@ -180,6 +181,12 @@ function Test-BackendSettings {
     if ((Get-Item $path).Length -ne $old.Length -or (Get-ChildItem "$work/config.dat.*.tmp")) { throw 'atomic replace' }
     Invoke-Config '--backend=auto' | Out-Null
     $defaults = Read-Settings $path
+    if ($defaults.mute.value -ne 0 -or (Invoke-Config '--get-mute') -ne 'mute=0') { throw 'mute default' }
+    Invoke-Config '--mute=2' 2 | Out-Null
+    foreach ($flag in 1,0) {
+        Invoke-Config "--mute=$flag" | Out-Null
+        if ((Invoke-Config '--get-mute') -ne "mute=$flag" -or (Read-Settings $path).mute.value -ne $flag) { throw 'mute round trip' }
+    }
     if ($defaults.cas.value -ne 0 -or $defaults.fxaa.value -ne 0 -or $defaults.gpu_boost.value -ne 1 -or
         $defaults.filter.value -ne 'sharp_bilinear') { throw 'filter defaults' }
     $bad = [IO.File]::ReadAllBytes($path)
@@ -223,7 +230,84 @@ function Test-BackendSettings {
     Write-Output "config.dat legacy keys, damaged records, atomic write and graphics round trips passed"
 }
 
-function Test-HSoB([string]$backend) {
+function Test-TextTransform {
+    # Use relative ink bounds, independent of the installed font version.
+    Set-Content -LiteralPath "$work/test.dnh" -Encoding utf8 -Value @'
+#TouhouDanmakufu[Package]
+#Title["Glyph transform"]
+@Initialize {
+  ascent(i in 0..3) {
+    let t=ObjText_Create();
+    Obj_SetRenderPriorityI(t,30);
+    ObjText_SetFontType(t,"Segoe UI");
+    ObjText_SetFontSize(t,48);
+    ObjText_SetText(t,"MMMMMM");
+    ObjRender_SetColor(t,128,240,255);
+    ObjText_SetAutoTransCenter(t,false);
+    ObjText_SetTransCenter(t,0,0);
+    ObjRender_SetPosition(t,40,40+i*120,0);
+    if(i>0){ObjRender_SetScaleXYZ(t,0.5,0.5,1);}
+    if(i==2){ObjRender_SetScaleX(t,0.25);}
+  }
+}
+@MainLoop{yield;}
+'@
+    foreach ($mode in 'off','async') {
+        $tag="glyph-$mode"
+        $flags="--headless --jit=$mode --warp-render --backend=d3d11 --frames 5 --dump-frame $tag.bmp"
+        $run=Start-Process "$work/dnh_woo2.exe" -WorkingDirectory $work -ArgumentList $flags -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput "$work/$tag.out" -RedirectStandardError "$work/$tag.err"
+        if($run.ExitCode){throw "$tag failed"}
+    }
+    if((Get-FileHash "$work/glyph-off.bmp").Hash -ne (Get-FileHash "$work/glyph-async.bmp").Hash){throw 'JIT text transform mismatch'}
+    $bmp=[IO.File]::ReadAllBytes("$work/glyph-async.bmp")
+    $bounds=foreach($row in 0..2){
+        $left=640; $right=-1; $top=120; $bottom=-1
+        for($y=0;$y -lt 120;++$y){
+            $start=54+(479-$row*120-$y)*640*3
+            for($x=0;$x -lt 640;++$x){
+                if($bmp[$start+3*$x] -lt 32){continue}
+                $left=[Math]::Min($left,$x); $right=[Math]::Max($right,$x)
+                $top=[Math]::Min($top,$y); $bottom=[Math]::Max($bottom,$y)
+            }
+        }
+        if($right -lt $left){throw "Empty glyph strip $row"}
+        @{w=$right-$left+1;h=$bottom-$top+1}
+    }
+    # Permit two edge pixels on each end for coverage and bilinear filtering.
+    foreach($row in 1,2){
+        if([Math]::Abs($bounds[$row].w-$bounds[0].w/(2*$row)) -gt 4 -or
+           [Math]::Abs($bounds[$row].h-$bounds[0].h/2) -gt 4){throw "Unscaled text in strip $row"}
+    }
+    "text scale verified " + (($bounds|ForEach-Object {"$($_.w)x$($_.h)"}) -join ', ')
+}
+
+function Copy-MatrixGame([string]$game) {
+        if (!(Test-Path "$game/script")) {
+        Copy-Item -LiteralPath "$base/dnh_woo2.exe", "$HSoBRoot/th_dnh.def", "$HSoBRoot/config.dat", "$PSScriptRoot/../tools/hsob-scenes.keys" -Destination $game
+            # Menu memory changes the selected character and equipment. Start each copy without saves.
+            $package = (New-Item -ItemType Directory -Path "$game/script/th_hsob" -Force).FullName
+            Get-ChildItem -LiteralPath "$HSoBRoot/script/th_hsob" | Where-Object Name -ne 'data' | Copy-Item -Recurse -Destination $package
+        }
+}
+
+function Start-Capture([string]$game, [string]$arguments) {
+    # Wait for just the headless child. Drain both pipes concurrently.
+    $start=[Diagnostics.ProcessStartInfo]::new("$game/dnh_woo2.exe",$arguments)
+    $start.WorkingDirectory=$game
+    $start.UseShellExecute=$false
+    $start.CreateNoWindow=$true
+    $start.WindowStyle='Hidden'
+    $start.RedirectStandardOutput=$start.RedirectStandardError=$true
+    $start.StandardOutputEncoding=$start.StandardErrorEncoding=[Text.Encoding]::UTF8
+    $process=[Diagnostics.Process]::Start($start)
+    [pscustomobject]@{
+        Process=$process
+        Output=$process.StandardOutput.ReadToEndAsync()
+        Errors=$process.StandardError.ReadToEndAsync()
+    }
+}
+
+function Test-HSoB([string]$backend,[switch]$LaunchReference) {
     $scales = if ($HSoB1xOnly) { 1 } else { 1,2 }
     $device = if ($backend -eq 'vulkan') { 'is_warp=[01] debug_active=[01]' } else { 'is_warp=1 debug_active=1' }
     # The copied config may request hardware. Pin the reference adapter policy.
@@ -240,17 +324,59 @@ function Test-HSoB([string]$backend) {
     }
     $shots = ($scenes.Keys | ForEach-Object { "--capture-frame $_" }) -join ' '
     foreach ($scale in $scales) {
-        $game = (New-Item -ItemType Directory -Path "$work/hsob-$backend-$scale").FullName
-        Copy-Item -LiteralPath "$work/dnh_woo2.exe", "$HSoBRoot/th_dnh.def", "$HSoBRoot/config.dat", "$PSScriptRoot/../tools/hsob-scenes.keys" -Destination $game
+        if (!$LaunchReference) {
+            $result = (New-Item -ItemType Directory -Path "$work/hsob-$backend-$scale").FullName
+        }
+        $game = if ($Matrix -and $backend -eq 'd3d12') { $softwareRoot } else { $shared }
+        if ($Matrix -and $backend -eq 'vulkan') { $device='is_warp=0 debug_active=[01]' }
+        Copy-MatrixGame $game
+            if($Precompile -and !$script:manifest){
+                if($Matrix){
+                    $prepare=$script:offline
+                    $prepare.WaitForExit()
+                } else {
+                    $prepare=Start-Process -FilePath "$game/dnh_woo2.exe" -ArgumentList '--precompile . --simd=avx2' -WorkingDirectory $game -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$game/prepare.out" -RedirectStandardError "$game/prepare.err"
+                }
+                if($prepare.ExitCode){throw (Get-Content "$game/prepare.err" -Raw)}
+                $cacheDir=Join-Path $game 'dnh_script_cache'
+                $script:manifest=@(Get-ChildItem -LiteralPath $cacheDir -File | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" })
+            }
+        $cacheDir=Join-Path $game 'dnh_script_cache'
+        if ($LaunchReference) {
+            $Simd='avx2'
+            $Jit='async'
+        }
         try {
-            # Menu memory changes the selected character and equipment. Start each copy without saves.
-            $package = (New-Item -ItemType Directory -Path "$game/script/th_hsob" -Force).FullName
-            Get-ChildItem -LiteralPath "$HSoBRoot/script/th_hsob" | Where-Object Name -ne 'data' | Copy-Item -Recurse -Destination $package
-            $arguments = "--headless --simd=$Simd --warp-render --backend=$backend $gpuArg --keys hsob-scenes.keys --live-stage --hold-shot --stage-seed 12345 --stage-frames 180 --frames 1800 --warp-scale $scale --dump-frame stage1.bmp $shots"
+            $arguments = "--headless --profile --jit=$Jit --simd=$Simd --warp-render --backend=$backend $gpuArg --keys hsob-scenes.keys --live-stage --hold-shot --stage-seed 12345 --stage-frames 180 --frames 1800 --warp-scale $scale --dump-frame stage1.bmp $shots"
             if ($scale -eq 2) { $arguments += ' --sample-only' }
-            $run = Start-Process -FilePath "$game/dnh_woo2.exe" -ArgumentList $arguments -WorkingDirectory $game -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$game/run.out" -RedirectStandardError "$game/run.err"
+            if ($LaunchReference) {
+                $script:software=Start-Capture $game $arguments
+                return
+            }
+            if ($Matrix -and $backend -eq 'd3d12') {
+                $active=$script:software
+                $script:software=$null
+            } else {
+                $active=Start-Capture $game $arguments
+            }
+            $process=$active.Process
+            try {
+                $outText=$active.Output
+                $errText=$active.Errors
+                $process.WaitForExit()
+                [IO.File]::WriteAllText("$game/run.out",$outText.GetAwaiter().GetResult())
+                [IO.File]::WriteAllText("$game/run.err",$errText.GetAwaiter().GetResult())
+                $run=[pscustomobject]@{ExitCode=$process.ExitCode}
+            } finally {
+                $process.Dispose()
+            }
             $stdout = Get-Content -LiteralPath "$game/run.out" -Raw
             $stderr = Get-Content -LiteralPath "$game/run.err" -Raw
+            if ($Precompile -and $Jit -ne 'off') {
+                if ($stderr -notmatch 'native entries=[1-9]\d* turns=\d+ loaded=[1-9]\d* compiled=0 ') { throw "Unexpected native warmup $stderr" }
+            $seen=@(Get-ChildItem -LiteralPath $cacheDir -File | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" })
+            if (!$manifest.Count -or (Compare-Object $manifest $seen)) { throw "Cache changed on initial launch in $cacheDir" }
+            }
             Write-Output "HSoB $backend ${scale}x exit=$($run.ExitCode) $stderr$stdout"
             if ($run.ExitCode -or !$stdout -or $stdout -notmatch "warp backend=$backend " -or
                 $stdout -notmatch "$device debug_error_count=0 pending_retirements=0 device_removed=0 recoveries=0 " -or
@@ -266,10 +392,24 @@ function Test-HSoB([string]$backend) {
             if (!$log -or $log -notmatch '(?s)/title/title00a\.png.*?/title/rank_select00\.png.*?/title/plPic\d+\.png.*?/world/stg1img/stgmqo01\.mqo') {
                 throw "Missing title, difficulty, player or stage 1 checkpoint in $game"
             }
+            if($Matrix){
+                $line=@(($stdout -split '\r?\n') -match '^headless frames=')
+                if($line.Count -ne 1){throw 'Expected one state line'}
+                $state=$line[0] -replace ' elapsed_ms=\d+',''
+                if(!$script:referenceState){$script:referenceState=$state}
+                if($state -cne $script:referenceState){throw "State mismatch at $work/$backend"}
+            }
         } finally {
-            $copy = Join-Path $game 'script'
-            if ((Test-Path -LiteralPath $copy) -and (Resolve-Path -LiteralPath $copy).Path -eq [IO.Path]::Combine($game,'script')) {
-                Remove-Item -LiteralPath $copy -Recurse -Force
+            if (!$LaunchReference) {
+            # Keep the same canonical dependency paths and verified cache.
+            # Move all writes and profile captures out between processes.
+            foreach ($item in Get-ChildItem -LiteralPath $game -File) {
+                if ($item.Extension -in '.bmp','.out','.err','.log') {
+                    Move-Item -LiteralPath $item.FullName -Destination $result
+                }
+            }
+            $save = Join-Path $game 'script/th_hsob/data'
+            if (Test-Path -LiteralPath $save) { Move-Item -LiteralPath $save -Destination $result }
             }
         }
     }
@@ -282,7 +422,7 @@ function Test-HSoB([string]$backend) {
         & "$build/bin/dnh_graphics_test.exe" --compare-scene "$work/hsob-$backend-1/stage1.bmp" "$work/hsob-$backend-2/stage1.bmp" stage
         if ($LASTEXITCODE) { throw "$backend stage failed in $work" }
     }
-    if ($backend -eq 'vulkan') {
+    if ($backend -eq 'vulkan' -and (!$Matrix -or $softwareReference)) {
         foreach ($scale in $scales) {
             foreach ($name in @('stage1.bmp') + @($scenes.Keys | ForEach-Object { "stage1.bmp.f$_.bmp" })) {
                 & "$build/bin/dnh_graphics_test.exe" --compare-pixels "$work/hsob-d3d12-$scale/$name" "$work/hsob-vulkan-$scale/$name"
@@ -323,13 +463,99 @@ try {
         Test-WooBackend invalid '--backend=unknown' ''
         $env:DNH_BACKEND = 'unknown_env'
         Test-WooBackend invalid_env '' ''
+        $env:DNH_BACKEND = $null
+        Test-TextTransform
+        python "$PSScriptRoot/geometry.py" $work
+        if($LASTEXITCODE){throw "geometry failed in $work"}
     }
     if (!$PackageOnly) {
         $env:DNH_BACKEND = $null
-        Test-HSoB d3d12
-        Test-HSoB d3d11
-        if ($hasVulkan) { Test-HSoB vulkan }
+        $base=$work
+        $shared=(New-Item -ItemType Directory "$base/fixture").FullName
+        $modes=@($Jit)
+        $tiers=@($Simd)
+        if($Matrix){
+            if(!$HSoB1xOnly -or !$hasVulkan){throw 'Matrix requires 1x and all backends'}
+            if($Integrated){throw 'Matrix uses WARP and the baseline hardware Vulkan adapter'}
+            # Correctness only. Prepare one independent directory during the
+            # other modes. No writable assets or cache files are shared.
+            $game=(New-Item -ItemType Directory "$base/offline").FullName
+            Copy-MatrixGame $game
+            $script:offline=Start-Process -FilePath "$game/dnh_woo2.exe" -ArgumentList '--precompile . --simd=avx2' -WorkingDirectory $game -WindowStyle Hidden -PassThru -RedirectStandardOutput "$game/prepare.out" -RedirectStandardError "$game/prepare.err"
+            # Overlap the longest software run with the hardware-only cases.
+            # It owns a separate game tree and is joined at the cross-backend check.
+            $softwareRoot=(New-Item -ItemType Directory "$base/software").FullName
+            $Precompile=$false
+            Test-HSoB d3d12 -LaunchReference
+            $script:referenceState=$null
+            $gold=(Get-Content "$PSScriptRoot/binary64.json" -Raw | ConvertFrom-Json -AsHashtable).hsob
+            $tiers='scalar','sse2','avx2'
+            $modes='off','sync','async','prepared'
+        }
+        foreach($mode in $modes){
+            if($Matrix){
+                $Precompile=$mode -eq 'prepared'
+                $Jit=if($Precompile){'async'}else{$mode}
+                if($Precompile){
+                    $shared=Join-Path $base 'offline'
+                }
+            }
+            foreach($tier in $tiers){
+                $Simd=$tier
+                if($Matrix){$work=(New-Item -ItemType Directory "$base/$mode-$tier").FullName}
+                $softwareReference=$Matrix -and $mode -eq 'async' -and $tier -eq 'avx2'
+                if(!$Matrix -or $softwareReference){
+                    Test-HSoB d3d12
+                    Test-HSoB d3d11
+                }
+                if ($hasVulkan) { Test-HSoB vulkan }
+                if($Matrix){
+                    $backends=if($softwareReference){'d3d12','d3d11','vulkan'}else{'vulkan'}
+                    $verified=foreach($api in $backends){
+                        $folder=Join-Path $work "hsob-$api-1"
+                        $shots=@(Get-ChildItem -LiteralPath $folder -File -Filter 'stage1*.bmp')
+                        if($shots.Count -ne $gold[$api].Count){throw "Incomplete captures at $folder"}
+                        foreach($file in $shots){
+                            $hash=(Get-FileHash -LiteralPath $file.FullName).Hash
+                            if($hash -cne $gold[$api][$file.Name].ToUpperInvariant()){throw "Mismatch $($file.FullName)"}
+                            [pscustomobject]@{backend=$api;name=$file.Name;hash=$hash;path=$file.FullName}
+                        }
+                    }
+                    $verified|Select-Object backend,name,hash|Export-Csv -LiteralPath "$work/images.csv"
+                    # All hashes and state are verified before discarding successful captures.
+                    foreach($image in $verified){
+                        $expected=[IO.Path]::Combine($work,"hsob-$($image.backend)-1",$image.name)
+                        if([IO.Path]::GetFullPath($image.path) -cne $expected){throw 'Unexpected capture path'}
+                        Remove-Item -LiteralPath $image.path
+                    }
+                    "binary64 verified $mode $tier images=$($verified.Count) state identical"
+                }
+            }
+        }
     }
 } finally {
+    if ($Matrix -and $script:software) {
+        $script:software.Process.WaitForExit()
+        $script:software.Process.Dispose()
+    }
+    if ($Matrix -and $script:offline) {
+        $script:offline.WaitForExit()
+        $script:offline.Dispose()
+    }
     $env:DNH_BACKEND = $saved
+}
+
+if ($Matrix -and $HSoB1xOnly) {
+    # Reached only after every backend, capture, restart and state assertion.
+    foreach ($name in 'fixture','offline','software') {
+        $target=Get-Item -LiteralPath (Join-Path $base $name)
+        if ($target.Parent.FullName -cne $base -or $target.Parent.Parent.FullName -cne (Get-Item $build).FullName -or
+            $target.Parent.Name -notmatch '^(woo|captures)-[0-9a-f-]{36}$' -or
+            ($target.Parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            ($target.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-ChildItem -LiteralPath $target.FullName -Recurse -Force -Attributes ReparsePoint)) {
+            throw "Unexpected fixture path $target"
+        }
+        Remove-Item -LiteralPath $target.FullName -Recurse -Force
+    }
 }

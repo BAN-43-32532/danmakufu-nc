@@ -98,7 +98,8 @@ public:
 	void RestoreDxResource();
 
 	gstd::ref_count_ptr<TextureData> GetTextureData(std::wstring name);
-	gstd::ref_count_ptr<Texture> CreateFromFile(std::wstring path); //テクスチャを読み込みます。TextureDataは保持しますが、Textureは保持しません。
+	gstd::ref_count_ptr<Texture> FromCanonical(std::wstring const& path);
+    gstd::ref_count_ptr<Texture> CreateFromFile(std::wstring path); //テクスチャを読み込みます。TextureDataは保持しますが、Textureは保持しません。
 	gstd::ref_count_ptr<Texture> CreateRenderTarget(std::wstring name);
 	gstd::ref_count_ptr<Texture> GetTexture(std::wstring name); //作成済みのテクスチャを取得します
 	gstd::ref_count_ptr<Texture> CreateFromFileInLoadThread(std::wstring path, bool bLoadImageInfo = false);

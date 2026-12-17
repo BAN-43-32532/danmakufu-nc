@@ -1,14 +1,7 @@
 module;
-#include <algorithm>
-#include <array>
-#include <bit>
-#include <cmath>
 #include <cpuid.h>
-#include <cstddef>
-#include <cstdint>
-#include <span>
-#include <string_view>
 module dnh.engine.simd;
+import std;
 
 namespace engine::simd {
 // Segment constants are prepared once. The inner loop only handles packed circle data.

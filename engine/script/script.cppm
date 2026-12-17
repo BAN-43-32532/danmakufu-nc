@@ -1,16 +1,5 @@
-module;
-#include <bit>
-#include <cstddef>
-#include <cstdint>
-#include <expected>
-#include <limits>
-#include <memory>
-#include <span>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 export module dnh.engine.script;
+import std;
 
 export namespace engine::script {
 static_assert(
@@ -60,12 +49,18 @@ class Slots {
 // relocate a live frame: upvalues and reentrant native calls borrow its slots.
 template<class Cell, class Block>
 struct FlatTask {
-  FlatTask *  parent{}, *next{};
-  Block*      sub{};
-  int         ref_count{};
-  unsigned    ip{};
-  bool        has_result{};
-  Slots<Cell> variables, stack;
+  FlatTask *             parent{}, *next{};
+  Block*                 sub{};
+  int                    ref_count{};
+  unsigned               ip{};
+  bool                   has_result{};
+  Slots<Cell>            variables, stack;
+  std::vector<FlatTask*> display;
+
+  auto owner(unsigned level) noexcept -> FlatTask* {
+    if (level == sub->level) return this;
+    return level < display.size() ? display[level] : nullptr;
+  }
 };
 
 template<class Frame>
@@ -117,6 +112,42 @@ class FramePool {
   }
 };
 
+enum class NumericBinding : unsigned char {
+  none,
+  min,
+  max,
+  log,
+  log10,
+  sin,
+  cos,
+  tan,
+  asin,
+  acos,
+  atan,
+  power,
+  atan2,
+  get_x,
+  get_y,
+  get_speed,
+  get_angle,
+  set_x,
+  set_y,
+  set_speed,
+  set_angle,
+  shot_a1,
+  deleted,
+  render_z,
+  alpha,
+  scale,
+  position,
+  priority,
+  vertex,
+  render_x_set,
+  render_y_set,
+  player_x,
+  player_y
+};
+
 enum class Kind : std::uint8_t { real, boolean, character, array, empty };
 struct ArrayStorage;
 
@@ -134,6 +165,10 @@ class Value {
     return std::bit_cast<ArrayStorage*>(static_cast<std::uintptr_t>(bits_ & payload));
   }
 
+  // The low bit is reserved by ArrayStorage alignment. A descriptor that
+  // fits in the remaining payload needs no allocation until the first write.
+  [[nodiscard]] auto inline_empty() const noexcept -> bool { return (bits_ & 1u) != 0; }
+
   void retain() const noexcept;
   void release() const noexcept;
   explicit Value(ArrayStorage* data) noexcept;
@@ -150,13 +185,13 @@ class Value {
   explicit Value(char32_t x) noexcept: bits_(character | x) {}
 
   Value(Value const& x) noexcept: bits_(x.bits_) {
-    if (is_array()) retain();
+    if (is_array() && !inline_empty()) retain();
   }
 
   Value(Value&& x) noexcept: bits_(std::exchange(x.bits_, empty)) {}
 
   ~Value() {
-    if (is_array()) release();
+    if (is_array() && !inline_empty()) release();
   }
 
   auto operator=(Value x) noexcept -> Value& {
@@ -182,6 +217,7 @@ class Value {
   [[nodiscard]] auto scalar() const noexcept -> std::uint32_t { return static_cast<std::uint32_t>(bits_); }
 
   [[nodiscard]] static auto sequence(void* descriptor) -> Value;
+  [[nodiscard]] static auto numbers(void* descriptor, std::span<double const> data) -> Value;
   [[nodiscard]] static auto string(void* descriptor, std::wstring_view text) -> Value;
   [[nodiscard]] auto        descriptor() const noexcept -> void*;
   [[nodiscard]] auto        size() const noexcept -> std::size_t;
@@ -273,6 +309,9 @@ struct Program {
   std::vector<Instruction> code;
   std::vector<Region>      blocks;
   std::vector<Literal>     literals;
+  // Portable IR side indices. No process addresses or native code.
+  std::vector<unsigned>    leaves, heads, counters;
+  bool                     indexed{};
   std::uint64_t            inferred{}, expressions{}, folded{}, invariants{};
 };
 
@@ -296,12 +335,34 @@ struct Expansion {
   std::uint64_t        digest{};
 };
 
+// Borrowed only during synchronous loading. No profiling accesses on worker threads.
+struct CacheTimer {
+  using Clock = std::chrono::steady_clock;
+  double*           output;
+  Clock::time_point start{};
+
+  CacheTimer(std::array<double, 16>* counters, unsigned index): output(counters ? &(*counters)[index] : nullptr) {
+    if (output) start = Clock::now();
+  }
+
+  ~CacheTimer() {
+    if (output) *output += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+  }
+};
+
 struct Cache {
-  std::wstring       directory;
-  std::uint64_t      key{};
-  [[nodiscard]] auto read(Program& program) const -> bool;
-  void               write(Program const& program) const;
-  [[nodiscard]] auto read(Expansion& expansion) const -> bool;
-  void               write(Expansion const& expansion) const;
+  std::wstring            directory;
+  std::uint64_t           key{};
+  std::array<double, 16>* times{};
+  bool                    manifest{};
+  std::size_t             max_bytes{2147483647u};
+  auto                    forecast() const -> std::vector<std::uint64_t>;
+  void                    remember(std::span<std::uint64_t const> keys) const;
+  [[nodiscard]] auto      read(Program& program) const -> bool;
+  void                    write(Program const& program) const;
+  [[nodiscard]] auto      read(Expansion& expansion) const -> bool;
+  void                    write(Expansion const& expansion) const;
+  [[nodiscard]] auto      read_native(bool wide) const -> std::vector<std::byte>;
+  void                    write_native(bool wide, std::span<std::byte const> data) const;
 };
 }  // namespace engine::script

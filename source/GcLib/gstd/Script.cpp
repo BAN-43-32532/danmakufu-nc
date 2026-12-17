@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "FrameProfile.hpp"
 #include <memory>
 #include <cstring>
@@ -799,6 +800,11 @@ value compare(script_machine* machine, int argc, value const* argv)
 		} break;
 
 		case type_data::tk_array: {
+            auto const left = argv[0].points(), right = argv[1].points();
+            if (!left.empty() && !right.empty()) {
+              r = left == right ? 0 : left < right ? -1 : 1;
+              break;
+            }
 			for (unsigned i = 0; i < argv[0].length_as_array(); ++i) {
 				if (i >= argv[1].length_as_array()) {
 					r = +1; //"123" > "12"
@@ -1211,7 +1217,7 @@ function const operations[] = {
 	{ "divide", divide, 2 },
 	{ "remainder", remainder, 2 },
 	{ "modc", modc, 2 },
-	{ "power", power, 2 },
+	{ "power", power, 2, NumericBinding::power },
 	{ "index_", index, 2 },
 	{ "index!", index_writable, 2 },
 	{ "slice", slice, 3 },
@@ -1320,7 +1326,7 @@ void parser::register_function(function const& func, bool external, bool cached)
 	s.level = 0;
 	s.sub = engine->new_block(0, script_engine::bk_function);
 	s.sub->arguments = func.arguments;
-	s.sub->name = func.name;
+	if (!cached || (woo::Profile::current && woo::Profile::current->detail)) s.sub->name = func.name;
 	s.sub->func = func.func;
 	s.sub->externalBinding = external;
  s.sub->numeric = func.numeric;
@@ -2429,6 +2435,11 @@ static void specialize(std::span<::engine::script::Instruction> body, ::engine::
   }
 }
 
+// Values 0 and 1 belong to the portable type lattice. Higher numbers
+// are process-local call-site annotations added only after IR serialization.
+static constexpr unsigned inline_wait = 2, first_leaf = 3;
+static constexpr unsigned logical_not = ::engine::script::expression_head - 1;
+static_assert(first_leaf + static_cast<unsigned>(NumericBinding::vertex) < logical_not);
 static double numeric_binary(::engine::script::Primitive op, double x, double y) {
   using enum ::engine::script::Primitive;
   switch (op) {
@@ -2439,26 +2450,75 @@ static double numeric_binary(::engine::script::Primitive op, double x, double y)
   }
 }
 
+namespace {
+struct RegionCall {
+  void* owner;
+  woo::Profile* profile;
+  int* line;
+  std::exception_ptr failure;
+};
+
+template<NumericBinding id>
+double direct_leaf(::engine::script::Batch* packet, unsigned, double const* args, int line) noexcept {
+  auto& site=*static_cast<RegionCall*>(packet->context);
+  if constexpr(id<=NumericBinding::atan2){
+    constexpr bool binary=id==NumericBinding::min||id==NumericBinding::max||id==NumericBinding::atan2||id==NumericBinding::power;
+    return evaluate(id,args[0],binary?args[1]:0.);
+  } else {
+    try {return object_leaf(id,site.owner,args);}
+    catch (...) {
+      *site.line=line;
+      site.failure=std::current_exception();
+      packet->failed=true;
+      return 0.;
+    }
+  }
+}
+
+double region_leaf(::engine::script::Batch* packet, unsigned ordinal, double const* args, int line) noexcept {
+  auto& site=*static_cast<RegionCall*>(packet->context);
+  auto const id=static_cast<NumericBinding>(ordinal);
+  auto* profile=site.profile;
+  *site.line=line;
+  if(profile)profile->begin_binding();
+  double result{};
+  try {
+    bool const binary=id==NumericBinding::min||id==NumericBinding::max||id==NumericBinding::atan2||id==NumericBinding::power;
+    result=id<=NumericBinding::atan2 ? evaluate(id,args[0],binary?args[1]:0.) : object_leaf(id,site.owner,args);
+  } catch (...) {
+    site.failure=std::current_exception();
+    packet->failed=true;
+  }
+  if(profile){
+    if(profile->detail)profile->charge(profile->leaf_names[ordinal]);
+    profile->enter(woo::Profile::vm_bytecode);
+  }
+  return result;
+}
+}
+
 void script_engine::link(bool cached) {
   using namespace ::engine::script;
   if (cached) {
-    auto known = blocks.size();
+    auto known = restored.size();
     for (std::size_t i = known; i < program.blocks.size(); ++i) {
       auto const& r = program.blocks[i];
       auto*       b = new_block(r.level, static_cast<block_kind>(r.kind));
       b->arguments  = r.arguments;
-      b->name       = r.name;
-      if (r.event) events[b->name] = b;
+      if (r.event) events[r.name] = b;
     }
   }
-  for (auto& b: blocks) {
+  targets.reserve(program.blocks.size());
+  auto bind = [&](auto& b) {
     b.id = static_cast<unsigned>(targets.size());
     targets.push_back(&b);
     auto const& r = program.blocks[b.id];
-    specialize(std::span(program.code).subspan(r.begin, r.length), program);
+    if(!cached) specialize(std::span(program.code).subspan(r.begin, r.length), program);
     b.body = std::span(program.code).subspan(r.begin, r.length);
     b.fast = r.kind != Routine::task && !r.may_yield && !r.escapes;
-  }
+  };
+  if (cached) std::ranges::for_each(restored,bind);
+  else std::ranges::for_each(blocks,bind);
   constants.reserve(program.literals.size());
   for (auto const& l: program.literals) {
     switch (l.kind) {
@@ -2478,6 +2538,57 @@ void script_engine::link(bool cached) {
   }
 }
 
+static auto resolve_symbols(::engine::script::Options mode) {
+
+    mode.bridge=reinterpret_cast<std::uintptr_t>(&region_leaf);
+    // The measured bridge preserves the same per-binding QPC accounting as
+    // interpreted calls. Ungauged runs resolve individual native symbols.
+    if (!woo::Profile::current) {
+      mode.bind_min=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::min>);
+      mode.bind_max=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::max>);
+      mode.bind_log=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::log>);
+      mode.bind_log10=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::log10>);
+      mode.bind_sin=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::sin>);
+      mode.bind_cos=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::cos>);
+      mode.bind_tan=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::tan>);
+      mode.bind_asin=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::asin>);
+      mode.bind_acos=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::acos>);
+      mode.bind_atan=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::atan>);
+      mode.bind_power=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::power>);
+      mode.bind_atan2=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::atan2>);
+      mode.bind_get_x=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::get_x>);
+      mode.bind_get_y=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::get_y>);
+      mode.bind_get_speed=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::get_speed>);
+      mode.bind_get_angle=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::get_angle>);
+      mode.bind_set_x=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::set_x>);
+      mode.bind_set_y=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::set_y>);
+      mode.bind_set_speed=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::set_speed>);
+      mode.bind_set_angle=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::set_angle>);
+      mode.bind_shot_a1=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::shot_a1>);
+      mode.bind_deleted=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::deleted>);
+      mode.bind_render_z=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::render_z>);
+      mode.bind_alpha=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::alpha>);
+      mode.bind_scale=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::scale>);
+      mode.bind_position=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::position>);
+      mode.bind_priority=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::priority>);
+      mode.bind_vertex=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::vertex>);
+      mode.bind_render_x_set=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::render_x_set>);
+      mode.bind_render_y_set=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::render_y_set>);
+      mode.bind_player_x=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::player_x>);
+      mode.bind_player_y=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::player_y>);
+    }
+
+    return mode;
+}
+void script_engine::prime_cache(std::wstring const& directory){
+  options=resolve_symbols(options);
+  if(!options.queue)return;
+  woo::Measure measure(woo::Profile::cache);
+  auto* p=woo::Profile::current;
+  ::engine::script::CacheTimer prime(p&&p->detail?&p->cache_times:nullptr,15);
+  options.queue->prime({directory,0},options);
+}
+
 script_engine::script_engine(
   script_type_manager* types,
   std::string const&   source,
@@ -2494,19 +2605,38 @@ script_engine::script_engine(
   ::engine::script::Cache  cache
 ):
   type_manager(types) {
-  main_block  = new_block(0, bk_normal);
-  bool cached = false;
+  main_block = nullptr;
+    auto mode=options.bridge?options:resolve_symbols(options);
+  bool cached = false,prefetched=false;
   if (!cache.directory.empty()) {
     woo::Measure timer(woo::Profile::cache);
+    {
+    ::engine::script::CacheTimer registry(cache.times,12);
     for (int i = 0; i < count; ++i) {
       auto const& f = functions[i];
       cache.key     = ::engine::script::fingerprint(std::as_bytes(std::span(std::string_view(f.name))), cache.key);
       cache.key     = ::engine::script::fingerprint(std::as_bytes(std::span(&f.arguments, 1)), cache.key);
+      cache.key     = ::engine::script::fingerprint(std::as_bytes(std::span(&f.numeric, 1)), cache.key);
       cache.key     = ::engine::script::fingerprint(std::as_bytes(std::span(&f.literal, 1)), cache.key);
       if (f.literal) cache.key = ::engine::script::fingerprint(std::as_bytes(std::span(&f.number, 1)), cache.key);
     }
-    cached = cache.read(program);
+    }
+    if(mode.queue){
+      auto* profile=woo::Profile::current;
+      ::engine::script::CacheTimer schedule(cache.times,15);
+      prefetched=mode.queue->take(cache,mode,program,native,profile&&profile->detail?&profile->workers:nullptr);
+    }
+    cached = prefetched || cache.read(program);
+    if(!cached && mode.queue)mode.queue->missed();
   }
+  if(cached && program.blocks.size()<1+std::size(operations)+count){
+    cached=prefetched=false;
+    program={};
+    native=::engine::script::Native{};
+  }
+  if(!cached && cache.manifest){need_source=true;return;}
+  if(cached)restored.reserve(program.blocks.size());
+  main_block = new_block(0, bk_normal);
   scanner lex(source.data(), source.data() + source.size());
   parser  p(this, &lex, count, functions, cached);
   error = p.error;
@@ -2515,19 +2645,81 @@ script_engine::script_engine(
     error_line    = p.error_line;
     return;
   }
+  auto prepare_native=[&]{
+    if(!cached){
+      for(unsigned i=0;i<program.code.size();++i){
+        auto const& op=program.code[i];
+        if(op.command!=pc_call && op.command!=pc_call_and_push_result)continue;
+        auto const* target=targets[op.operand];
+        if(target->numeric!=NumericBinding::none||target->func==not_||
+          (op.command==pc_call && op.arg==1 && target->body.size()==6))program.leaves.push_back(i);
+      }
+    }
+    if(options.mode!=::engine::script::Jit::off){
+      ::engine::script::CacheTimer annotate(cache.times,9);
+      using enum ::engine::script::Op;
+      if(auto* stats=woo::Profile::current;stats && stats->detail){
+        for(auto* target:targets)if(target->numeric!=NumericBinding::none)
+          stats->leaf_names[static_cast<unsigned>(target->numeric)]=target->name;
+      }
+      for(auto pc:program.leaves){auto& op=program.code[pc];
+        if(op.command!=pc_call&&op.command!=pc_call_and_push_result)continue;
+        auto const* target=targets[op.operand];
+        if (target->func == not_ && op.command == pc_call_and_push_result && op.arg == 1) {
+          op.numeric = logical_not;
+          continue;
+        }
+        if(target->numeric!=NumericBinding::none&&op.arg==target->arguments&&op.arg<=6){
+          op.numeric=static_cast<unsigned char>(first_leaf+static_cast<unsigned>(target->numeric));
+          auto const id=target->numeric;
+          using K=::engine::script::Kind;
+          op.inferred=id==NumericBinding::deleted ? K::boolean :
+            (id<=NumericBinding::get_angle || id==NumericBinding::render_z || id==NumericBinding::shot_a1 || id==NumericBinding::player_x || id==NumericBinding::player_y) ? K::real : K::empty;
+          continue;
+        }
+        // A private first parameter used only as a loop counter cannot
+        // escape. Its caller's argument slot is an equivalent continuation.
+        auto const b=target->body;
+        if(op.command==pc_call&&op.arg==1&&target->kind!=bk_microthread&&b.size()==6&&
+           b[0].command==pc_assign&&b[0].operand==target->level&&target->level&&
+           b[1].command==pc_push_variable&&b[1].operand==b[0].operand&&b[1].arg==b[0].arg&&
+           b[2].command==pc_loop_count&&b[2].operand==5&&b[3].command==pc_yield&&
+           b[4].command==pc_loop_back&&b[4].operand==2&&b[5].command==pc_pop)
+          op.numeric=inline_wait;
+      }
+    }
+    if(!prefetched || (!native.pending()&&!native.stats().loaded))native.prepare(program,cache,mode);
+    bool const upgrade=!program.indexed && options.mode!=::engine::script::Jit::off;
+    if(upgrade)native.index(program);
+    if((!cached||upgrade) && !cache.directory.empty()){
+      woo::Measure timer(woo::Profile::cache);
+      auto* prof=woo::Profile::current;
+      ::engine::script::CacheTimer store(prof&&prof->detail?&prof->cache_times:nullptr,14);
+      cache.write(program);
+    }
+    if(options.mode!=::engine::script::Jit::off){
+      if(!native.stats().loaded && program.indexed){
+        for(auto pc:program.heads)program.code[pc].numeric|=::engine::script::expression_head;
+      }else native.mark(program.code);
+    }
+    if(auto* stats=woo::Profile::current){
+      auto const info=native.stats();
+      stats->native_traces+=info.traces;
+      stats->native_loaded+=info.loaded;
+    }
+  };
   if (cached) {
     woo::Measure timer(woo::Profile::cache);
-    link(true);
+    { ::engine::script::CacheTimer linking(cache.times,8); link(true); }
+    prepare_native();
     return;
   }
   events = std::move(p.events);
   lower();
   if (error) return;
   link(false);
-  if (!cache.directory.empty()) {
-    woo::Measure timer(woo::Profile::cache);
-    cache.write(program);
-  }
+  cache.times=nullptr;
+  prepare_native();
 }
 
 script_engine::~script_engine() { blocks.clear(); }
@@ -2550,7 +2742,15 @@ script_machine::~script_machine() {
 script_machine::environment* script_machine::new_environment(environment* parent, script_engine::block* b) {
   auto* result = arena.acquire();
   if (!parent) first_using_environment = result;
-  result->parent     = parent;
+  result->parent = parent;
+  // Copy the nearest activation of each lexical level. Calls may recurse
+  // or jump out to a sibling, so the dynamic chain need not be monotone.
+  if (parent) {
+    result->display = parent->display;
+    auto const level = parent->sub->level;
+    if (result->display.size()<=level) result->display.resize(level+1);
+    result->display[level]=parent;
+  } else result->display.clear();
   result->ref_count  = 1;
   result->sub        = b;
   result->ip         = 0;
@@ -2635,6 +2835,7 @@ int script_machine::get_current_line() {
 }
 
 void script_machine::advance(bool profiling) {
+  using enum ::engine::script::Op;
   auto* profile = profiling ? woo::Profile::current : nullptr;
   do {
     assert(current_thread_index < threads.length);
@@ -2682,11 +2883,87 @@ void script_machine::advance(bool profiling) {
         }
       }
     } else {
+      auto suspend_counter = [&](unsigned index) {
+        current->ip = index;
+        // Consume each adjacent ready continuation once, in scheduler
+        // order. Stop at the main event, a different PC, an exhausted
+        // counter or a type change. Never scan beyond a runnable task.
+        while (current_thread_index > 1) {
+          auto* next = threads.at[current_thread_index-1];
+          if (next->sub != current->sub || next->ip != index || !next->stack.length) break;
+          auto& n = next->stack.back();
+          if (!n.numeric() || !(n.number()>0.)) break;
+          n.set(&real_descriptor,n.number()-1.);
+          --current_thread_index;
+        }
+        yield();
+      };
       // Keep the PC local until a call, suspension or block boundary.
       auto ip = current->ip;
       do {
         auto const* c = &body[ip];
-        error_line    = c->line;  // ぉ
+        woo::Profile::Dispatch dispatch(profile,static_cast<unsigned>(c->command));
+        if(c->numeric & ::engine::script::expression_head) {
+          auto const& locals=current->variables;
+          auto const& globals=first_using_environment->variables;
+          ::engine::script::Batch packet{locals.at,globals.at,locals.length,globals.length};
+          if (auto* outer = current->parent) {
+            packet.outer = outer->variables.at;
+            packet.outer_count = outer->variables.length;
+            packet.outer_level = outer->sub->level;
+          }
+          unsigned const site=static_cast<unsigned>(c-engine->program.code.data());
+          RegionCall callsite{data,profile,&error_line,{}};
+          packet.context=&callsite;
+          if(engine->native.pending())engine->native.activate(engine->program,site,false);
+          auto span=engine->native.evaluate(site, packet,engine->constants.data());
+          if(packet.missing_level) {
+            if(auto* frame=current->owner(packet.missing_level)){
+              packet.outer_level=packet.missing_level;
+              packet.outer=frame->variables.at;
+              packet.outer_count=frame->variables.length;
+              span=engine->native.evaluate(site,packet,engine->constants.data());
+            }
+          }
+          if(profile && profile->op_detail && (span.resume!=~0u||span.consumed))++profile->native_steps[dispatch.op];
+          if(packet.failed)std::rethrow_exception(callsite.failure);
+          if(span.resume!=~0u){
+            ip=span.resume;
+            if(profile){++profile->native_hits;++profile->native_turns;}
+            continue;
+          }
+          if(span.consumed){
+            ip+=span.consumed;
+            if(profile){++profile->native_hits;++profile->native_turns;}
+            if (ip < body.size() && body[ip].arg == span.produced && body[ip].numeric >= first_leaf &&
+                body[ip].numeric < logical_not && (body[ip].command == pc_call || body[ip].command == pc_call_and_push_result)) {
+              // A complete group of numeric arguments can stay unboxed up
+              // to a non-reentrant binding, including cross-include calls.
+              auto const& call = body[ip++];
+              auto const id = static_cast<NumericBinding>(call.numeric - first_leaf);
+              error_line = call.line;
+              if (profile) profile->begin_binding();
+              auto const out = id <= NumericBinding::atan2 ?
+                evaluate(id,packet.results[0],span.produced == 2 ? packet.results[1] : 0.) :
+                object_leaf(id,data,packet.results.data());
+              if (profile) {
+                if (profile->detail) profile->charge(engine->targets[call.operand]->name);
+                profile->enter(woo::Profile::vm_bytecode);
+              }
+              if (call.command == pc_call_and_push_result) {
+                if (id == NumericBinding::deleted) current->stack.push_back(value(&bool_descriptor,out!=0.));
+                else if (id <= NumericBinding::get_angle || id == NumericBinding::render_z || id == NumericBinding::shot_a1 || id == NumericBinding::player_x || id == NumericBinding::player_y)
+                  current->stack.push_back(value(&real_descriptor,out));
+                else current->stack.push_back(value{});
+              }
+            } else {
+              auto& stack = current->stack;
+              while (stack.capacity - stack.length < span.produced) stack.expand();
+              for (unsigned n=0;n<span.produced;++n) stack.at[stack.length++].set(&real_descriptor,packet.results[n]);
+            }
+            continue;
+          }
+        }
         ++(ip);
 
         // Transfer a run of plain arguments in source order. Stop at any
@@ -2695,15 +2972,14 @@ void script_machine::advance(bool profiling) {
         while (c->command == script_engine::pc_push_variable || c->command == script_engine::pc_push_value) {
           auto load = [&](auto const& op) -> value* {
             if (op.command == script_engine::pc_push_value) return &engine->constants[op.operand];
-            auto* owner = op.operand ? current : first_using_environment;
-            while (owner && owner->sub->level != op.operand) owner = owner->parent;
+            auto* owner = op.operand ? current->owner(op.operand) : first_using_environment;
             if (!owner || op.arg >= owner->variables.length) return nullptr;
             auto* slot = &owner->variables.at[op.arg];
             return slot->has_data() ? slot : nullptr;
           };
           auto* lhs = load(*c);
           if (!lhs) break;
-          if (c->numeric && lhs->numeric()) {
+          if ((c->numeric & 1u) && lhs->numeric()) {
             auto* rhs = load(c[1]);
             if (rhs && rhs->numeric()) {
               auto const x = lhs->number(), y = rhs->number();
@@ -2740,18 +3016,61 @@ void script_machine::advance(bool profiling) {
               goto next_instruction;
             }
           }
+          // One-input native leaves consume the variable without a VM
+          // push/pop pair. Lookup and fault reporting still use the call PC.
+          if (ip < body.size() && body[ip].numeric >= first_leaf &&
+              body[ip].numeric < logical_not &&
+              body[ip].arg == 1 && lhs->numeric() && body[ip].command == pc_call_and_push_result) {
+            auto const id = static_cast<NumericBinding>(body[ip].numeric - first_leaf);
+            double const input = lhs->number();
+            error_line = body[ip].line;
+            if (profile) profile->begin_binding();
+            auto const out = id <= NumericBinding::atan2 ? evaluate(id,input,0.) : object_leaf(id,data,&input);
+            if (profile) {
+              if (profile->detail) profile->charge(engine->targets[body[ip].operand]->name);
+              profile->enter(woo::Profile::vm_bytecode);
+            }
+            ++ip;
+            if (id == NumericBinding::deleted) {
+              bool test = out != 0.;
+              if (ip < body.size() && body[ip].numeric == logical_not) {
+                ++ip;
+                test = !test;
+              }
+              if (ip < body.size() && (body[ip].command == pc_loop_if || body[ip].command == pc_case_if_not ||
+                                       body[ip].command == pc_case_if))
+                ip = test == (body[ip].command == pc_case_if) ? body[ip].operand : ip + 1;
+              else current->stack.push_back(value(&bool_descriptor,test));
+            }
+            else current->stack.push_back(value(&real_descriptor,out));
+            goto next_instruction;
+          }
+          // Compact character arrays have the same unsigned code point
+          // order as Woo's recursive compare. A mismatch in the type or
+          // representation still takes the checked interpreter path.
+          if ((c->numeric & 1u) && c[2].primitive == ::engine::script::Primitive::compare &&
+              ip + 3 < body.size() && (c[3].command == pc_compare_e || c[3].command == pc_compare_ne) &&
+              (c[4].command == pc_case_if_not || c[4].command == pc_case_if)) {
+            auto const* rhs = load(c[1]);
+            if (rhs && !lhs->points().empty() && !rhs->points().empty() && lhs->get_type() == rhs->get_type()) {
+              bool const equal = lhs->points() == rhs->points();
+              bool const test = equal == (c[3].command == pc_compare_e);
+              ip = test == (c[4].command == pc_case_if) ? c[4].operand : ip + 4;
+              goto next_instruction;
+            }
+          }
           if (c->primitive != ::engine::script::Primitive::none) break;
           current->stack.push_back(*lhs);
           if (ip == body.size()) goto next_instruction;
+          if(body[ip].numeric & ::engine::script::expression_head)goto next_instruction;
           c = &body[ip++];
-          error_line = c->line;
         }
 slow_operand:
         switch (c->command) {
         case script_engine::pc_assign: {
           stack_t* stack = &current->stack;
           assert(stack->length > 0);
-          for (environment* i = c->operand ? current : first_using_environment; i != NULL; i = i->parent) {
+          for (environment* i = c->operand ? current->owner(c->operand) : first_using_environment; i; i = nullptr) {
             if (i->sub->level == c->operand) {
               variables_t* vars = &i->variables;
               if (vars->length <= c->arg) {
@@ -2777,6 +3096,7 @@ slow_operand:
                 std::wstring error;
                 error += L"A variable was changing it's value type.\r\n";
                 error += L"(代入によって型が変えられようとしました)";
+                error_line = c->line;
                 raise_error(error);
               }
               *dest = std::move(*src);
@@ -2787,12 +3107,14 @@ slow_operand:
         } break;
 
         case script_engine::pc_check_index: {
+          error_line = c->line;
           auto& stack = current->stack;
           // Keep the checked base and subscript alive across calls or a yielding RHS.
           index_writable(this, 2, stack.at + stack.length - 2);
           break;
         }
         case script_engine::pc_assign_writable: {
+          error_line = c->line;
           auto& stack = current->stack;
           auto  next  = std::move(stack.back());
           stack.pop_back();
@@ -2852,10 +3174,57 @@ slow_operand:
 
         case script_engine::pc_call                :
         case script_engine::pc_call_and_push_result: {
+          error_line = c->line;
           stack_t* current_stack = &current->stack;
           assert(current_stack->length >= c->arg);
           using enum ::engine::script::Primitive;
 
+          if (c->numeric == logical_not) {
+            auto& top = current_stack->back();
+            top.set(&bool_descriptor,!top.as_boolean());
+            break;
+          }
+          if (c->numeric >= first_leaf && c->numeric < logical_not) {
+            auto const id = static_cast<NumericBinding>(c->numeric-first_leaf);
+            if (!c->arg && current_stack->length==current_stack->capacity) current_stack->expand();
+            auto* args = current_stack->at + current_stack->length - c->arg;
+            double cells[6];
+            unsigned n = 0;
+            while (n < c->arg && args[n].numeric()) {
+              cells[n] = args[n].number();
+              ++n;
+            }
+            if (n == c->arg) {
+              if (profile) profile->begin_binding();
+              auto const out = id <= NumericBinding::atan2 ? evaluate(id,cells[0],n == 2 ? cells[1] : 0.)
+                                                           : object_leaf(id,data,cells);
+              if (profile) {
+                if (profile->detail) profile->charge(engine->targets[c->operand]->name);
+                profile->enter(woo::Profile::vm_bytecode);
+              }
+              current_stack->length -= n;
+              if (c->command == pc_call_and_push_result) {
+                if (id == NumericBinding::deleted) args->set(&bool_descriptor,out != 0.);
+                else if (id <= NumericBinding::get_angle || id == NumericBinding::render_z || id == NumericBinding::shot_a1 || id == NumericBinding::player_x || id == NumericBinding::player_y)
+                  args->set(&real_descriptor,out);
+                else *args = value{};
+                ++current_stack->length;
+              }
+              break;
+            }
+          }
+          if(c->numeric==inline_wait&&current_stack->back().numeric()){
+            auto& counter=current_stack->back();
+            auto const n=counter.number();
+            if(n>0.){
+              counter.set(&real_descriptor,n-1.);
+              error_line=engine->targets[c->operand]->body[3].line;
+              suspend_counter(ip-1);
+              goto switch_frame;
+            }
+            current_stack->pop_back();
+            break;
+          }
           if (c->primitive != none && c->command == script_engine::pc_call_and_push_result) {
             auto* a = current_stack->at + current_stack->length - c->arg;
             if (c->primitive == length && a->has_data() && a->get_type()->get_kind() == type_data::tk_array) {
@@ -2931,22 +3300,41 @@ plain_result:
 slow:
           current->ip  = ip;
           auto* target = engine->targets[c->operand];
+          auto transfer = [](environment* frame, stack_t* stack, unsigned count) {
+            if (!count) return;
+            auto const callee = frame->sub->body;
+            auto* args = stack->at + stack->length - count;
+            unsigned k = 0;
+            // Only consecutive parameter slots of the new lexical frame
+            // are private. Keep the source order, including duplicate names.
+            while (k < count && k < callee.size() && callee[k].command == pc_assign &&
+                   callee[k].operand == frame->sub->level && callee[k].arg == frame->variables.length &&
+                   frame->variables.length < frame->variables.capacity) {
+              frame->variables.at[frame->variables.length++] = std::move(args[k]);
+              ++k;
+            }
+            frame->ip = k;
+            for (unsigned i = count; i > k; --i) frame->stack.push_back(std::move(args[i-1]));
+            stack->length -= count;
+          };
           if (target->func != NULL) {
             // ネイティブ呼び出し
             value* argv = c->arg ? current_stack->at + current_stack->length - c->arg : nullptr;
             bool const timed = profiling && target->externalBinding;
             auto const previous = timed ? profile->active : woo::Profile::vm_bytecode;
             if (timed) [[unlikely]]
-              profile->enter(profile->startup_depth ? woo::Profile::binding_startup : woo::Profile::binding_frame);
+              profile->begin_binding();
             // Only explicitly registered leaf bindings may bypass the VM ABI.
             // These cannot yield, resize the operand stack or reenter a script.
-            bool const direct = target->numeric != NumericBinding::none && (c->arg == 1 || c->arg == 2)
-                             && argv[0].numeric() && (c->arg == 1 || argv[1].numeric());
+            auto const id=target->numeric;
+            bool direct=false;
             value ret;
-            if (direct) {
-              double result = evaluate(target->numeric, argv[0].number(), c->arg == 2 ? argv[1].number() : 0.);
-              ret.set(&real_descriptor, result);
-            } else ret = target->func(this, c->arg, argv);
+            if(id!=NumericBinding::none && id<=NumericBinding::atan2 && (c->arg==1||c->arg==2) &&
+               argv[0].numeric() && (c->arg==1||argv[1].numeric())){
+              direct=true;
+              ret.set(&real_descriptor,evaluate(id,argv[0].number(),c->arg==2?argv[1].number():0.));
+            }
+            if(!direct)ret=target->func(this,c->arg,argv);
             if (timed) [[unlikely]] {
               if (profile->detail) profile->charge(target->name);
               profile->enter(previous);
@@ -2976,11 +3364,7 @@ slow:
             environment* e = new_environment(current, target);
             ++current_thread_index;
             threads.insert(threads.begin() + current_thread_index, e);
-            // 引数の積み替え
-            for (unsigned i = 0; i < c->arg; ++i) {
-              e->stack.push_back(std::move(current_stack->at[current_stack->length - 1]));
-              current_stack->pop_back();
-            }
+            transfer(e, current_stack, c->arg);
             goto switch_frame;
           } else {
             // スクリプト間の呼び出し
@@ -2988,11 +3372,7 @@ slow:
             environment* e                = new_environment(current, target);
             e->has_result                 = c->command == script_engine::pc_call_and_push_result;
             threads[current_thread_index] = e;
-            // 引数の積み替え
-            for (unsigned i = 0; i < c->arg; ++i) {
-              e->stack.push_back(std::move(current_stack->at[current_stack->length - 1]));
-              current_stack->pop_back();
-            }
+            transfer(e, current_stack, c->arg);
             goto switch_frame;
           }
         } break;
@@ -3036,12 +3416,40 @@ slow:
 
         case script_engine::pc_dup: {
           stack_t* stack = &current->stack;
+          // && and || keep the original value on the taken edge and
+          // discard it on the other. No duplicate or CoW traffic needed.
+          if (ip + 1 < body.size() && (c[1].command == pc_case_if_not || c[1].command == pc_case_if) &&
+              c[2].command == pc_pop) {
+            if (stack->back().as_boolean() == (c[1].command == pc_case_if)) ip = c[1].operand;
+            else { stack->pop_back(); ip += 2; }
+            break;
+          }
+          // Literal case labels cannot change the selector or yield.
+          if (ip + 7 < body.size() && c[1].command == pc_push_value && c[2].primitive == ::engine::script::Primitive::compare &&
+              c[2].command == pc_call_and_push_result && c[3].command == pc_compare_e &&
+              c[4].command == pc_dup && c[5].command == pc_case_if && c[6].command == pc_pop &&
+              c[7].command == pc_push_value && c[8].command == pc_case_if_not &&
+              c[5].operand == ip + 7 && engine->constants[c[7].operand].get_type() == &bool_descriptor &&
+              !engine->constants[c[7].operand].as_boolean() && stack->back().numeric() && engine->constants[c[1].operand].numeric()) {
+            ip = stack->back().number() == engine->constants[c[1].operand].number() ? ip + 8 : c[8].operand;
+            break;
+          }
           assert(stack->length > 0);
           stack->push_back(stack->at[stack->length - 1]);
         } break;
 
         case script_engine::pc_dup2: {
           stack_t* stack = &current->stack;
+          if (ip + 1 < body.size() && c[1].command == pc_call_and_push_result &&
+              c[1].primitive == ::engine::script::Primitive::compare &&
+              (c[2].command == pc_loop_ascent || c[2].command == pc_loop_descent) &&
+              stack->at[stack->length-2].numeric() && stack->back().numeric()) {
+            double const a = stack->at[stack->length-2].number(), b = stack->back().number();
+            // Woo orders unordered operands after equal/less.
+            bool const exit = c[2].command == pc_loop_ascent ? a <= b : !(a < b);
+            ip = exit ? c[2].operand : ip + 2;
+            break;
+          }
           int      len   = stack->length;
           assert(len >= 2);
           stack->push_back(stack->at[len - 2]);
@@ -3051,6 +3459,7 @@ slow:
         case script_engine::pc_loop_back: ip = c->operand; break;
 
         case script_engine::pc_loop_ascent: {
+          error_line = c->line;
           stack_t* stack = &current->stack;
           value*   i     = &stack->at[stack->length - 1];
           if (i->as_real() <= 0) { ip = c->operand; }
@@ -3058,6 +3467,7 @@ slow:
         } break;
 
         case script_engine::pc_loop_descent: {
+          error_line = c->line;
           stack_t* stack = &current->stack;
           value*   i     = &stack->at[stack->length - 1];
           if (i->as_real() >= 0) { ip = c->operand; }
@@ -3065,24 +3475,93 @@ slow:
         } break;
 
         case script_engine::pc_loop_count: {
+          error_line = c->line;
           stack_t* stack = &current->stack;
           value*   i     = &stack->at[stack->length - 1];
           assert(i->get_type()->get_kind() == type_data::tk_real);
           double r = i->as_real();
+          if(!c->arg&&r>0.&&r<=static_cast<double>(UINT_MAX)&&engine->options.mode!=::engine::script::Jit::off){
+            using namespace ::engine::script;
+            unsigned const index = ip - 1;
+            auto const trips = static_cast<unsigned>(std::ceil(r));
+            auto const pc=engine->program.blocks[current->sub->id].begin + index;
+            if(engine->native.pending())engine->native.activate(engine->program,pc,true);
+            if(auto const* trace=engine->native.lookup({pc,trips})){
+              std::array<value*,Trace::registers> sources;
+              std::array<double,Trace::registers> cells;
+              unsigned k=0;
+              for(;k<trace->size;++k){
+                auto const& input=trace->inputs[k];
+                auto* owner=input.level?current:first_using_environment;
+                owner=current->owner(input.level);
+                if(!owner||input.slot>=owner->variables.length)break;
+                auto* v=&owner->variables.at[input.slot];
+                sources[k]=v;
+                if(input.index==Operand::scalar){
+                  if(!v->numeric())break;
+                  cells[k]=v->number();
+                }else{
+                  if(!v->numbers()||input.index>=v->length_as_array())break;
+                  cells[k]=v->index_as_array(input.index).number();
+                }
+              }
+              if(k==trace->size){
+                // No side effects before all guards pass. Only identical
+                // ready continuations operating entirely on globals may
+                // share a register file, in descending scheduler order.
+                unsigned run=trips;
+                if(trace->suspend){
+                  i->set(&real_descriptor,r-1.);
+                  current->ip=index;
+                  run=1;
+                  if(trace->shared){
+                    while(run<current_thread_index){
+                      auto* next=threads.at[current_thread_index-run];
+                      if(next->sub!=current->sub||next->ip!=index||!next->stack.length)break;
+                      auto& count=next->stack.back();
+                      if(!count.numeric()||!(count.number()>0.))break;
+                      count.set(&real_descriptor,count.number()-1.);
+                      ++run;
+                    }
+                  }
+                }
+                engine->native.execute(*trace,cells,run);
+                for(unsigned j=0;j<trace->size;++j){
+                  auto const& dest=trace->inputs[j];
+                  if(!dest.written)continue;
+                  if(dest.index==Operand::scalar)sources[j]->set(&real_descriptor,cells[j]);
+                  else sources[j]->write_index(dest.index,value(&real_descriptor,cells[j]));
+                }
+                if(profile){++profile->native_hits;profile->native_turns+=run;}
+                if(trace->suspend){
+                  error_line=body[c->operand-2].line;
+                  current_thread_index-=run-1;
+                  yield();
+                  goto switch_frame;
+                }
+                ip=c->operand;
+                break;
+              }
+            }
+          }
           if (r > 0) {
             i->set(engine->get_real_type(), r - 1);
             // The double counter preserves fractional counts and values
             // above 2^53. Consume exactly one scheduler turn per yield.
             if (c->arg) {
               error_line  = c[1].line;
-              current->ip = c[1].operand;
-              yield();
+              if (c[1].operand == ip-1) suspend_counter(ip-1);
+              else {
+                current->ip = c[1].operand;
+                yield();
+              }
               goto switch_frame;
             }
           } else ip = c->operand;
         } break;
 
         case script_engine::pc_loop_if: {
+          error_line = c->line;
           stack_t*   stack     = &current->stack;
           bool const condition = stack->at[stack->length - 1].as_boolean();
           current->stack.pop_back();
@@ -3110,13 +3589,14 @@ slow:
 
         case script_engine::pc_push_variable:
         case script_engine::pc_push_variable_writable:
-          for (environment* i = c->operand ? current : first_using_environment; i != NULL; i = i->parent) {
+          for (environment* i = c->operand ? current->owner(c->operand) : first_using_environment; i; i = nullptr) {
             if (i->sub->level == c->operand) {
               variables_t* vars = &i->variables;
               if (vars->length <= c->arg || !((*vars).at[c->arg].has_data())) {
                 std::wstring error;
                 error += L"you are using a variable that has not been set yet.\r\n";
                 error += L"(一回も代入していない変数を使おうとしました)";
+                error_line = c->line;
                 raise_error(error);
               } else {
                 value* var = &(*vars).at[c->arg];

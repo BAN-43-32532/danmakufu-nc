@@ -161,6 +161,7 @@ StgControlScript::StgControlScript(StgSystemController* systemController)
 	bEndScript_ = false;
 	bAutoDeleteObject_ = false;
 
+	if (!systemController) return; // Offline compilation only builds the binding registry.
 	SetScriptEngineCache(systemController->GetScriptEngineCache());
 	commonDataManager_ = systemController->GetCommonDataManager();
 }

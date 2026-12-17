@@ -1,3 +1,4 @@
+#include <source_location>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -9,7 +10,6 @@
 // Import the module after the libstdc++ ownership definitions.
 #include <gstd/Script.hpp>
 #include <quadmath.h>
-#include <source_location>
 import dnh.engine.script;
 import dnh.engine.math;
 
@@ -47,6 +47,14 @@ void pages() {
 }
 
 void cells() {
+  unsigned descriptor=0;
+  auto empty=Value::sequence(&descriptor);
+  auto alias=empty;
+  alias.append(&descriptor,Value(1.));
+  check(!empty.size()&&empty.descriptor()==&descriptor&&alias.at(0).real()==1.);
+  std::array<double,3> data{-0.,1.,2.};
+  auto packed=Value::numbers(&descriptor,data);
+  check(packed.size()==3&&std::signbit(packed.at(0).real()));
   auto v = Value::sequence(nullptr);
   check(v.element_kind() == Kind::empty);
   v.append(nullptr, Value(-0.));
@@ -181,6 +189,32 @@ void analysis() {
   check(!analyze(graph));
 }
 
+void flow_graphs() {
+  using enum Op;
+  Program branches;
+  branches.literals={{Kind::real,-0.,{}},{Kind::boolean,1.,{}},{Kind::real,0.,{}}};
+  branches.blocks={{.length=10,.name="join"}};
+  branches.code={{.command=pc_case_begin},{.command=pc_push_value,.operand=1},{.command=pc_case_if_not},
+    {.command=pc_push_value},{.command=pc_assign},{.command=pc_case_next},{.command=pc_push_value,.operand=2},
+    {.command=pc_assign},{.command=pc_case_end},{.command=pc_push_variable}};
+  auto conflict=branches;
+  conflict.code[6].operand=1;
+  check(analyze(branches).has_value()&&branches.code.back().inferred==Kind::real);
+  check(branches.literals.size()==3&&std::signbit(branches.literals[1].number)&&!std::signbit(branches.literals[2].number));
+  check(analyze(conflict).has_value()&&conflict.code.back().inferred==Kind::empty);
+  Program loop;
+  loop.blocks={{.length=10,.name="main"},{.begin=10,.length=5,.level=1,.arguments=1,.kind=Routine::loop,.name="body"},
+    {.begin=15,.arguments=2,.kind=Routine::builtin,.name="compare"}};
+  loop.literals={{Kind::real,5.,{}},{Kind::real,0.,{}}};
+  loop.code={{.command=pc_push_value},{.command=pc_assign},{.command=pc_push_value},{.command=pc_push_value,.operand=1},
+    {.command=pc_dup2},{.command=pc_call_and_push_result,.operand=2,.arg=2},{.command=pc_loop_ascent},
+    {.command=pc_dup},{.command=pc_call,.operand=1,.arg=1},{.command=pc_loop_back,.operand=4},
+    {.command=pc_assign,.operand=1},{.command=pc_push_variable,.operand=1},{.command=pc_pop},
+    {.command=pc_push_variable},{.command=pc_pop}};
+  check(analyze(loop).has_value());
+  check(loop.code[11].inferred==Kind::real&&loop.code[13].inferred==Kind::real);
+}
+
 void syntax() {
   gstd::script_type_manager types;
   auto compile = [&](std::string source) { return std::make_unique<gstd::script_engine>(&types, source, 0, nullptr); };
@@ -225,6 +259,39 @@ void syntax() {
   gstd::script_machine loop(loops.get());
   loop.run();
   check(!loop.get_error());
+}
+
+void scheduler() {
+  gstd::script_type_manager types;
+  for(auto mode:{Jit::off,Jit::sync,Jit::async}){
+    gstd::script_engine::options={mode};
+    gstd::script_engine code(&types,
+      "let log=0; let seen=0; function Pause(n){loop(n){yield;}} "
+      "task A(){loop(2.5){log=log+1;yield;}seen=log;} "
+      "task B(){Pause(1.5);log=log*10;yield;} "
+      "@Initialize{A();B();A();} @MainLoop{yield;} "
+      "@First{assert(log==2,\"first\");} @Second{assert(log==4,\"second\");} "
+      "@Third{assert(log==51,\"third\");} @End{assert(seen==51,\"resume\");}",0,nullptr);
+    check(!code.get_error());
+    gstd::script_machine vm(&code);
+    vm.run();vm.call("Initialize");vm.call("First");
+    for(auto event:{"Second","Third","End"}){vm.call("MainLoop");vm.call(event);}
+    check(!vm.get_error());
+
+    gstd::script_engine waits(&types,
+      "let value=0; function Pause(n){ loop(n){ yield; } } "
+      "task Wait(n){Pause(n); value=value*10+n;} "
+      "@Initialize{Wait(2); Wait(1); Wait(2);} @MainLoop{yield;} "
+      "@One{assert(value==1, \"ready task skipped\");} "
+      "@Two{assert(value==122, \"combined too many turns\");}",0,nullptr);
+    check(!waits.get_error());
+    gstd::script_machine ready(&waits);
+    ready.run(); ready.call("Initialize");
+    ready.call("MainLoop"); ready.call("One");
+    ready.call("MainLoop"); ready.call("Two");
+    check(!ready.get_error());
+  }
+  gstd::script_engine::options={};
 }
 
 void reentrant() {
@@ -298,8 +365,10 @@ int main() {
   pages();
   cells();
   analysis();
+  flow_graphs();
   math();
   syntax();
   reentrant();
+  scheduler();
   std::puts("script passed");
 }

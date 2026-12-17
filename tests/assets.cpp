@@ -54,7 +54,7 @@ auto replay_shots(fs::path const& log, std::string const& name, std::span<std::b
     frames.push_back(frame);
   }
   if (frames.size() != expected) return false;
-  AudioSystem audio(audio_output_mode::auto_xaudio2);
+  AudioSystem audio(audio_output_mode::auto_xaudio2, {}, true);
   auto const  h = audio.create_voice(engine::ByteSource::memory(bytes));
   if (!h || !audio.set_volume(*h, 0)) return false;
   auto const info = audio.voice_snapshot(*h)->stream;

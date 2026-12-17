@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 4.3)
 set(CMAKE_BUILD_TYPE_INIT Release)
-project(dnh_woo2 LANGUAGES C CXX RC)
-
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_CXX_SCAN_FOR_MODULES ON)
+include(third_party/cmake-import-std/import_std.cmake)
+project(dnh_woo2 LANGUAGES C CXX RC)
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
@@ -97,12 +97,27 @@ foreach(fn IN ITEMS tan atan asin acos atan2 log log10 pow)
 endforeach()
 set_property(TARGET core_math PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 add_library(dnh_engine STATIC)
+# Bind native cache records to the compiler, IR, host ABI and code generator.
+set(native_signature "${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNH_ENABLE_UBSAN}")
+foreach(unit IN ITEMS engine/script/native.cpp engine/script/native.cppm engine/script/script.cppm
+        engine/script/analyze.cpp engine/script/value.cpp engine/script/cache.cpp
+        source/GcLib/gstd/Script.cpp source/GcLib/gstd/Script.hpp source/GcLib/gstd/ScriptClient.cpp)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${unit}")
+    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${unit}" unit_hash)
+    string(APPEND native_signature "${unit_hash}")
+endforeach()
+string(SHA256 native_signature "${native_signature}")
+string(SUBSTRING "${native_signature}" 0 16 native_signature)
+configure_file(engine/script/native_build.in "${CMAKE_CURRENT_BINARY_DIR}/native_build.inc" @ONLY)
+set_property(SOURCE engine/script/native.cpp APPEND PROPERTY COMPILE_DEFINITIONS _WIN32_WINNT=0x0A00)
+set_property(SOURCE engine/script/native.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(dnh_engine PRIVATE bcrypt)
 target_sources(dnh_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
-        engine/script/script.cppm engine/ecs/ecs.cppm engine/simd/simd.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
+        engine/script/native.cppm engine/script/script.cppm engine/ecs/ecs.cppm engine/simd/simd.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
         engine/platform/platform.cppm engine/math/math.cppm engine/mesh/mesh.cppm engine/image/image.cppm engine/graphics/graphics.cppm
         engine/text/text.cppm engine/shader/shader.cppm
-    PRIVATE engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/math/elementary.cpp engine/ecs/ecs.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
+    PRIVATE engine/script/native.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/math/elementary.cpp engine/ecs/ecs.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
         engine/shader/spirv.cpp engine/shader/cache.cpp engine/shader/validate.cpp)
@@ -136,7 +151,7 @@ target_link_libraries(dnh_engine PRIVATE core_math spdlog deflate zlib d3d12 d3d
 dnh_apply_engine_checks(dnh_engine)
 
 enable_testing()
-foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms simd ecs script)
+foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms simd ecs script jit)
     set(target dnh_${name}_test)
     add_executable(${target} tests/${name}.cpp)
     target_link_libraries(${target} PRIVATE dnh_engine)
@@ -168,6 +183,9 @@ set(base_sources
     ${gstd}/Logger.cpp ${gstd}/Thread.cpp ${gstd}/Window.cpp
     source/GcLib/directx/DirectInput.cpp ${common}/DnhConfiguration.cpp)
 add_library(woo_base STATIC ${base_sources})
+target_compile_options(woo_base PUBLIC
+    $<$<COMPILE_LANGUAGE:CXX>:-Wstrict-aliasing=2>
+    "$<$<COMPILE_LANGUAGE:CXX>:-include;${CMAKE_CURRENT_SOURCE_DIR}/${gstd}/ModulePrelude.hpp>")
 target_compile_definitions(woo_base PUBLIC WIN32 _WINDOWS UNICODE _UNICODE)
 target_link_libraries(woo_base PUBLIC zlib dnh_engine SDL3::SDL3-static
     winmm comctl32 gdi32 shlwapi psapi)
@@ -199,6 +217,8 @@ target_link_libraries(dnh_script_test PRIVATE woo_common quadmath)
 # Keep expected<T, E> instantiations in one GCC LTO domain across module importers.
 set_property(TARGET woo_base woo_common dnh_engine dnh_asset_audit PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 
+# Compile the offline shader cache importer in the same LTO domain as Shader.cpp.
+set_source_files_properties(${executor}/Precompile.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-flto=auto>")
 file(GLOB executor_sources CONFIGURE_DEPENDS ${executor}/*.cpp)
 file(GLOB config_sources CONFIGURE_DEPENDS ${config}/*.cpp)
 add_executable(dnh_woo2 WIN32 ${executor_sources} ${executor}/DnhExecuter.rc)
@@ -214,6 +234,8 @@ string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${en
 file(CONFIGURE OUTPUT woo.specs CONTENT "@end_files@\n\n" @ONLY)
 target_link_libraries(dnh_config PRIVATE woo_base)
 target_link_libraries(dnh_woo2 PRIVATE woo_common)
+add_test(NAME offline_compilation COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR}/tests/precompile.ps1"
+    -Exe "$<TARGET_FILE:dnh_woo2>")
 add_test(NAME replay_flow COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR}/tests/replay-flow.ps1"
     -Exe "$<TARGET_FILE:dnh_woo2>")
 add_test(NAME script_unicode COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR}/tests/unicode.ps1"

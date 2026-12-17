@@ -1,19 +1,10 @@
 module;
-#include <algorithm>
-#include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <expected>
+#include <cstdlib>
 #include <libdeflate.h>
-#include <memory>
-#include <mutex>
-#include <span>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 #include <windows.h>
 module dnh.engine.vfs;
+import std;
 
 namespace engine::vfs {
 namespace {

@@ -1,4 +1,5 @@
 export module dnh.engine.core;
+import std;
 export import dnh.engine.audio;
 export import dnh.engine.jobs;
 export import dnh.engine.vfs;
@@ -13,9 +14,10 @@ struct EngineContext {
 
   explicit EngineContext(
     audio::audio_output_mode mode = audio::audio_output_mode::silent_virtual_clock,
-    simd::Plan               plan = {}
+    simd::Plan               plan = {},
+    bool                     mute = false
   ):
-    audio(mode, plan) {}
+    audio(mode, plan, mute) {}
 
   // Drain while callbacks can still use audio. Members then unwind in reverse order.
   ~EngineContext() { jobs.stop(); }

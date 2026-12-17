@@ -1,4 +1,5 @@
 module dnh.engine.math;
+import std;
 import dnh.engine.simd;
 
 namespace engine::math {

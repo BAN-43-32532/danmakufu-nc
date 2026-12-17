@@ -12,14 +12,26 @@ int WINAPI wWinMain(HINSTANCE hInstance,
 {
 	std::wstring_view const arg(lpCmdLine);
 	if (!arg.empty()) {
-		if (arg == L"--list-backends") {
+		if (arg == L"--precompile-cache" || arg == L"--clear-cache") {
+            CacheJob job;
+            CacheResult result;
+            job.start(arg==L"--precompile-cache");
+            while(!job.poll(result)) Sleep(10);
+            std::printf("cache ok=%u\n",static_cast<unsigned>(result.success));
+            return result.success?0:1;
+        }
+        if (arg == L"--list-backends") {
 			for (auto const& choice : backend_settings::choices())
 				std::printf("%ls=%d\n", choice.name.c_str(), choice.available);
 			return 0;
 		}
 		DnhConfiguration config;
 		auto& options = config.graphics;
-		if (arg == L"--get-display") {
+		if (arg == L"--get-mute") {
+            std::printf("mute=%s\n", options.at("mute").c_str());
+            return 0;
+        }
+        if (arg == L"--get-display") {
 			std::printf("vsync=%s gpu=%s\n", options.at("vsync").c_str(), options.at("gpu").c_str());
 			return 0;
 		}

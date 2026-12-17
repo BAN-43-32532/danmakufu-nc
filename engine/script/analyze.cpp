@@ -1,13 +1,5 @@
-module;
-#include <algorithm>
-#include <cmath>
-#include <cstdint>
-#include <expected>
-#include <span>
-#include <string>
-#include <string_view>
-#include <vector>
 module dnh.engine.script;
+import std;
 import dnh.engine.unicode;
 
 namespace engine::script {
@@ -30,6 +22,104 @@ auto fold(Primitive op, double a, double b) noexcept -> double {
   case compare: return a == b ? 0. : a < b ? -1. : 1.;
   default     : return -a;
   }
+}
+
+// Only unconditional result contracts. A lookup with a caller-supplied
+// default (e.g. GetCommonData) is deliberately absent.
+auto binding_result(std::string_view name) -> Kind {
+  for (auto key:
+       {"Obj_IsDeleted",
+        "ObjCol_IsIntersected",
+        "IsKeyPush",
+        "IsKeyHold",
+        "IsKeyPull",
+        "IsReplay",
+        "IsPermitPlayerSpell",
+        "IsPermitPlayerShot",
+        "IsPlayerLastSpell"})
+    if (name == key) return Kind::boolean;
+  for (auto key:
+       {"sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "atan2",
+        "log",
+        "log10",
+        "pow",
+        "sqrt",
+        "rand",
+        "rand_int",
+        "trunc",
+        "round",
+        "floor",
+        "ceil",
+        "abs",
+        "min",
+        "max",
+        "atoi",
+        "atof",
+        "GetPlayerX",
+        "GetPlayerY",
+        "GetPlayerState",
+        "GetPlayerLife",
+        "GetPlayerSpell",
+        "GetPlayerPower",
+        "GetVirtualKeyState",
+        "GetKeyState",
+        "GetScore",
+        "GetGraze",
+        "GetPoint",
+        "GetCurrentScriptID",
+        "GetStgFrameWidth",
+        "GetStgFrameHeight",
+        "GetScreenWidth",
+        "GetScreenHeight",
+        "ObjMove_GetX",
+        "ObjMove_GetY",
+        "ObjMove_GetSpeed",
+        "ObjMove_GetAngle",
+        "ObjRender_GetX",
+        "ObjRender_GetY",
+        "ObjRender_GetZ",
+        "ObjRender_GetAngleX",
+        "ObjRender_GetAngleY",
+        "ObjRender_GetAngleZ",
+        "ObjRender_GetScaleX",
+        "ObjRender_GetScaleY",
+        "ObjRender_GetScaleZ",
+        "GetEnemyBossSceneObjectID",
+        "GetPlayerObjectID",
+        "Get2DCameraAngleZ",
+        "Get2DCameraRatioX",
+        "Get2DCameraRatioY",
+        "ObjRender_GetAlpha",
+        "ObjPrim_GetVertexCount",
+        "CreateShotA1",
+        "CreateShotA2",
+        "CreateShotB1",
+        "CreateShotB2",
+        "ObjShot_Create",
+        "ObjPrim_Create",
+        "ObjText_Create",
+        "ObjEnemy_Create",
+        "ObjItem_Create",
+        "Obj_GetRenderPriorityI"})
+    if (name == key) return Kind::real;
+  for (auto key:
+       {"GetPlayerID",
+        "itoa",
+        "ToString",
+        "SplitString",
+        "GetIntersectionRegistedEnemyID",
+        "GetEnemyIntersectionPosition",
+        "ObjPrim_GetVertexPosition",
+        "ObjCol_GetListOfIntersectedEnemyID",
+        "GetCurrentScriptDirectory"})
+    if (name == key) return Kind::array;
+  return Kind::empty;
 }
 
 auto primitive(std::string_view name) noexcept -> Primitive {
@@ -88,7 +178,7 @@ auto link(std::span<Instruction> code) -> std::expected<void, Diagnostic> {
 
 // A leaf brace scope with no private slots, break targets or nested script calls
 // shares the caller's operand stack. Its lexical operands retain their levels.
-auto inline_scopes(Program& p) -> void {
+auto inline_scopes(Program& p) -> bool {
   std::vector<Instruction> result;
   result.reserve(p.code.size());
   auto const                 original = p.blocks;
@@ -122,6 +212,13 @@ auto inline_scopes(Program& p) -> void {
     if (op.arg || op.command != pc_call) leaf[op.operand] = 0;
     else expanded[op.operand] = 1;
   }
+  bool changed = false;
+  for (std::size_t i = 0; i < leaf.size(); ++i)
+    if (leaf[i] && expanded[i]) {
+      changed = true;
+      break;
+    }
+  if (!changed) return false;
   std::vector<std::uint32_t> offsets;
   std::size_t                block_id{};
   for (auto& r: p.blocks) {
@@ -148,6 +245,7 @@ auto inline_scopes(Program& p) -> void {
     r.length = static_cast<std::uint32_t>(result.size()) - r.begin;
   }
   p.code.swap(result);
+  return true;
 }
 
 // Branches have been linked. Remove markers and folded operations once,
@@ -274,10 +372,30 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
     for (std::size_t i = 0; i < row.size() && i < locals.size(); ++i)
       if (row[i]) locals[i] = {};
   };
-  auto straight = true;
+  // Conditional successors intersect the set of definitely typed slots.
+  // No constants cross joins. A back edge cannot change the kind of a
+  // previously initialized local (checked assignment in the VM).
+  std::map<std::size_t, std::vector<Fact>> incoming;
+  auto                                     meet = [](auto& lhs, auto const& rhs) {
+    if (lhs.size() > rhs.size()) lhs.resize(rhs.size());
+    for (std::size_t j = 0; j < lhs.size(); ++j) {
+      if (lhs[j].kind != rhs[j].kind) lhs[j] = {};
+      lhs[j].constant = false;
+    }
+  };
+  bool reachable = true;
+  auto straight  = true;
   for (std::size_t i = 0; i < code.size(); ++i) {
     auto& c = code[i];
-    Fact  result;
+    if (auto it = incoming.find(i); it != incoming.end()) {
+      if (reachable) meet(locals, it->second);
+      else locals = std::move(it->second);
+      incoming.erase(it);
+      reachable = true;
+      stack.clear();
+      straight = false;
+    }
+    Fact result;
     switch (c.command) {
     case pc_push_value   : result = {p.literals[c.operand].kind, c.operand, true}; break;
     case pc_push_variable:
@@ -322,6 +440,8 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
       }
       if (c.command == pc_call) continue;
       c.primitive = subroutine.primitive;
+      if (subroutine.kind == Routine::binding) result.kind = binding_result(subroutine.name);
+      if (c.primitive == successor || c.primitive == predecessor) result.kind = b.kind;
       if (c.primitive == index && a.constant && a.kind == Kind::array && b.constant && b.kind == Kind::real) {
         auto const n = p.literals[b.literal].number;
         if (n < 0 || n != std::trunc(n) || n >= static_cast<double>(text::code_point_count(p.literals[a.literal].text)))
@@ -381,11 +501,29 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
     case pc_swap:
       if (stack.size() >= 2) std::swap(stack.back(), stack[stack.size() - 2]);
       continue;
-    default:
-      // A join or back edge discards facts that may only hold on one path.
+    case pc_skip        :
+    case pc_case_begin  :
+    case pc_case_end    : continue;
+    case pc_case_if     :
+    case pc_case_if_not :
+    case pc_loop_if     :
+    case pc_case_next   :
+    case pc_loop_count  :
+    case pc_loop_ascent :
+    case pc_loop_descent:
+    case pc_loop_back:
+      if (reachable && c.operand > i) {
+        auto [it, added] = incoming.try_emplace(c.operand, locals);
+        if (!added) meet(it->second, locals);
+      }
+      if (c.command == pc_case_next || c.command == pc_loop_back) reachable = false;
       straight = false;
       stack.clear();
-      locals.clear();
+      continue;
+    default:
+      straight = false;
+      stack.clear();
+      invalidate();
       continue;
     }
     c.inferred = result.kind;
@@ -394,6 +532,261 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
     stack.push_back(result);
   }
   return {};
+}
+
+// A bit for each possible runtime kind. Zero is the bottom element (no
+// predecessor yet). An unknown input admits every kind. This lets an
+// initialized loop counter survive a back edge, including descent over char.
+using Types             = unsigned;
+constexpr Types unknown = (1u << static_cast<unsigned>(Kind::empty)) - 1;
+
+auto domain(Kind k) -> Types { return k == Kind::empty ? unknown : 1u << static_cast<unsigned>(k); }
+
+auto kind_of(Types s) -> Kind { return std::has_single_bit(s) ? static_cast<Kind>(std::countr_zero(s)) : Kind::empty; }
+
+struct FlowState {
+  std::vector<Types> locals, stack;
+
+  auto merge(FlowState const& src) -> bool {
+    bool changed = false;
+    auto join    = [&](auto& dst, auto const& input) {
+      if (dst.size() < input.size()) dst.resize(input.size(), unknown);
+      for (std::size_t i = 0; i < dst.size(); ++i) {
+        auto old = dst[i];
+        dst[i]  |= i < input.size() ? input[i] : unknown;
+        changed |= old != dst[i];
+      }
+    };
+    join(locals, src.locals);
+    join(stack, src.stack);
+    return changed;
+  }
+};
+
+struct Summary {
+  unsigned           parent{~0u};
+  std::vector<Types> args, stores;
+  Types              result{};
+  bool               called{};
+};
+
+auto contract(Region const& b) -> Types {
+  auto const& n = b.name;
+  if (b.kind == Routine::binding) return domain(binding_result(n));
+  if (n == "append" || n == "concatenate" || n == "slice" || n == "erase") return domain(Kind::array);
+  if (n == "not") return domain(Kind::boolean);
+  if (n == "index_" || n == "index!" || n == "assert") return unknown;
+  if (
+    b.primitive == mul
+    || b.primitive == Primitive::div
+    || b.primitive == negate
+    || b.primitive == length
+    || b.primitive == compare
+    || n == "round"
+    || n == "trunc"
+    || n == "truncate"
+    || n == "ceil"
+    || n == "floor"
+    || n == "absolute"
+    || n == "power"
+    || n == "remainder"
+    || n == "modc"
+    || n == "pi"
+  )
+    return domain(Kind::real);
+  return unknown;
+}
+
+// A block worklist converges on branch and loop joins. Across routines
+// summaries only gain bits. Escaping stores kill local proofs on reentry.
+// Keep runtime guards on speculative sites, including uninitialized captures.
+void refine(Program& p, Captures const& writes) {
+  std::vector<Summary> summary(p.blocks.size());
+  for (unsigned id = 0; id < p.blocks.size(); ++id) {
+    auto const& b    = p.blocks[id];
+    auto&       info = summary[id];
+    if (b.kind == Routine::builtin || b.kind == Routine::binding) {
+      info.result = contract(b);
+      continue;
+    }
+    info.args.resize(b.arguments);
+    if (b.level == 1) info.parent = 0;
+    for (auto const& c: std::span(p.code).subspan(b.begin, b.length)) {
+      if (c.command != pc_call && c.command != pc_call_and_push_result) continue;
+      auto& to  = summary[c.operand];
+      to.called = true;
+      if (p.blocks[c.operand].level == b.level + 1) {
+        if (to.parent == ~0u) to.parent = id;
+        else if (to.parent != id) to.parent = ~1u;
+      }
+    }
+  }
+  auto written = [&](unsigned level, unsigned slot) {
+    return level < writes.size() && slot < writes[level].size() && writes[level][slot];
+  };
+  std::vector<Types> inferred(p.code.size());
+  bool               changed   = true;
+  auto               add_types = [&](Types& dst, Types bits) {
+    if (bits & ~dst) {
+      dst    |= bits;
+      changed = true;
+    }
+  };
+  while (changed) {
+    changed = false;
+    for (unsigned id = 0; id < p.blocks.size(); ++id) {
+      auto const& b = p.blocks[id];
+      if (!b.length) continue;
+      auto& info = summary[id];
+      auto  code = std::span(p.code).subspan(b.begin, b.length);
+      auto  edge = [](Op op) {
+        return (op >= pc_case_if && op <= pc_case_next) || (op >= pc_loop_ascent && op <= pc_loop_if);
+      };
+      std::vector<unsigned> ids(b.length + 1, ~0u), todo;
+      ids[0] = 0;
+      for (auto const& c: code)
+        if (edge(c.command)) ids[c.operand] = 0;
+      unsigned n = 0;
+      for (auto& x: ids)
+        if (!x) x = n++;
+      std::vector<FlowState>     inputs(n);
+      std::vector<unsigned char> seen(n), pending(n);
+      auto                       send = [&](unsigned pc, FlowState const& input) {
+        if (pc == b.length) return;
+        auto k = ids[pc];
+        if (!seen[k]) {
+          inputs[k] = input;
+          seen[k]   = 1;
+        } else if (!inputs[k].merge(input)) return;
+        if (!pending[k]) {
+          pending[k] = 1;
+          todo.push_back(pc);
+        }
+      };
+      FlowState entry;
+      for (auto it = info.args.rbegin(); it != info.args.rend(); ++it)
+        entry.stack.push_back(info.called && !b.event ? *it : unknown);
+      send(0, entry);
+      while (!todo.empty()) {
+        auto first = todo.back();
+        todo.pop_back();
+        pending[ids[first]] = 0;
+        auto  state         = inputs[ids[first]];
+        auto& stack         = state.stack;
+        auto& locals        = state.locals;
+        auto  pop           = [&]() {
+          if (stack.empty()) return unknown;
+          auto r = stack.back();
+          stack.pop_back();
+          return r;
+        };
+        auto invalidate = [&]() {
+          for (unsigned j = 0; j < locals.size(); ++j)
+            if (written(b.level, j)) locals[j] = unknown;
+        };
+        for (unsigned i = first; i < b.length; ++i) {
+          if (i != first && ids[i] != ~0u) {
+            send(i, state);
+            break;
+          }
+          auto const& c      = code[i];
+          Types       result = unknown;
+          if (edge(c.command)) {
+            if (c.command != pc_loop_back && c.command != pc_case_next && c.command != pc_loop_count) pop();
+            send(c.operand, state);
+            if (c.command == pc_loop_back || c.command == pc_case_next) break;
+            continue;
+          }
+          switch (c.command) {
+          case pc_assign: {
+            auto v = pop();
+            if (c.operand == b.level) {
+              if (locals.size() <= c.arg) locals.resize(c.arg + 1, unknown);
+              locals[c.arg] = v;
+              if (info.stores.size() <= c.arg) info.stores.resize(c.arg + 1);
+              add_types(info.stores[c.arg], v);
+              if (!c.arg && b.kind == Routine::function) add_types(info.result, v);
+            }
+            continue;
+          }
+          case pc_assign_writable:
+            pop();
+            pop();
+            pop();
+            continue;
+          case pc_push_variable         :
+          case pc_push_variable_writable: {
+            if (c.operand == b.level) {
+              if (c.arg < locals.size()) result = locals[c.arg];
+            } else if (!written(c.operand, c.arg)) {
+              auto owner = c.operand ? id : 0u;
+              while (owner < summary.size() && p.blocks[owner].level > c.operand) owner = summary[owner].parent;
+              if (owner < summary.size() && p.blocks[owner].level == c.operand && c.arg < summary[owner].stores.size())
+                result = summary[owner].stores[c.arg];
+            }
+            break;
+          }
+          case pc_push_value          : result = domain(p.literals[c.operand].kind); break;
+          case pc_call                :
+          case pc_call_and_push_result: {
+            auto&       target = summary[c.operand];
+            auto const& callee = p.blocks[c.operand];
+            result             = target.result;
+            if (callee.kind != Routine::builtin) invalidate();
+            for (unsigned j = c.arg; j > 0; --j) {
+              auto v = pop();
+              if (j <= target.args.size()) add_types(target.args[j - 1], v);
+              if (j == 1 && callee.kind == Routine::builtin) {
+                if (c.primitive == successor || c.primitive == predecessor) result = v;
+                if (c.primitive == add || c.primitive == sub)
+                  result = !v ? 0 : (v & domain(Kind::array)) ? unknown : domain(Kind::real);
+              }
+            }
+            if (c.command == pc_call) continue;
+            break;
+          }
+          case pc_compare_e :
+          case pc_compare_ne:
+          case pc_compare_l :
+          case pc_compare_le:
+          case pc_compare_g :
+          case pc_compare_ge:
+            pop();
+            result = domain(Kind::boolean);
+            break;
+          case pc_dup:
+            if (!stack.empty()) stack.push_back(stack.back());
+            continue;
+          case pc_dup2:
+            if (stack.size() >= 2) {
+              auto x = stack.size() - 2;
+              stack.push_back(stack[x]);
+              stack.push_back(stack[x + 1]);
+            }
+            continue;
+          case pc_swap:
+            if (stack.size() >= 2) std::swap(stack.back(), stack[stack.size() - 2]);
+            continue;
+          case pc_pop          : pop(); continue;
+          case pc_yield        : invalidate(); continue;
+          case pc_break_loop   :
+          case pc_break_routine: i = b.length; continue;
+          default              : continue;
+          }
+          inferred[b.begin + i] |= result;
+          stack.push_back(result);
+        }
+      }
+    }
+  }
+  for (unsigned i = 0; i < p.code.size(); ++i) {
+    auto& c = p.code[i];
+    auto  k = kind_of(inferred[i]);
+    if (c.inferred == Kind::empty && k != Kind::empty) {
+      c.inferred = k;
+      ++p.inferred;
+    }
+  }
 }
 }  // namespace
 
@@ -407,11 +800,28 @@ auto analyze(Program& program) -> std::expected<void, Diagnostic> {
     if (r.kind == Routine::task) r.escapes = true;
   }
   auto const writes = captures(program);
-  inline_scopes(program);
+  // Each pass removes at least one anonymous scope call. A newly
+  // exposed leaf must independently pass the same escape/slot checks.
+  while (inline_scopes(program)) {}
   for (auto& r: program.blocks)
     if (auto result = infer(program, r, writes); !result) return result;
   compact(program);
-  bool changed = true;
+  refine(program, writes);
+  std::unordered_map<std::uint64_t, unsigned> numbers;
+  std::unordered_map<std::wstring, unsigned>  strings;
+  std::vector<Literal>                        unique;
+  for (auto& op: program.code) {
+    if (op.command != pc_push_value) continue;
+    auto const& lit  = program.literals[op.operand];
+    auto const  next = static_cast<unsigned>(unique.size());
+    if (lit.kind == Kind::real)
+      op.operand = numbers.try_emplace(std::bit_cast<std::uint64_t>(lit.number), next).first->second;
+    else if (lit.kind == Kind::array) op.operand = strings.try_emplace(lit.text, next).first->second;
+    else op.operand = next;
+    if (op.operand == next) unique.push_back(lit);
+  }
+  program.literals = std::move(unique);
+  bool changed     = true;
   while (changed) {
     changed = false;
     for (auto& r: program.blocks) {

@@ -62,6 +62,7 @@ ref_count_ptr<StgEnemyBossSceneObject>::unsync StgEnemyManager::GetBossSceneObje
 StgEnemyObject::StgEnemyObject(StgStageController* stageController)
 	: StgMoveObject(stageController)
 {
+	move_part_=this;
 	stageController_ = stageController;
 	typeObject_ = StgStageScript::OBJ_ENEMY;
 

@@ -1,18 +1,5 @@
-module;
-#include <algorithm>
-#include <array>
-#include <charconv>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <expected>
-#include <map>
-#include <span>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 module dnh.engine.mesh;
+import std;
 import dnh.engine.unicode;
 
 namespace engine::mesh {

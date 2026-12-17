@@ -1,36 +1,22 @@
 module;
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <initguid.h>
 
 // Instantiate the SDK interface identifiers in this translation unit only.
-#include <algorithm>
-#include <array>
-#include <bit>
 #include <cassert>
-#include <chrono>
-#include <cmath>
-#include <concepts>
-#include <cstddef>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
 #include <d3dcompiler.h>
-#include <deque>
 #include <dxgi1_6.h>
-#include <expected>
-#include <map>
-#include <memory>
-#include <span>
-#include <string>
-#include <utility>
-#include <vector>
 #include <windows.h>
 
 #include "builtin.hpp"
 #include "com.hpp"
 
 module dnh.engine.graphics;
+import std;
 import dnh.engine.math;
 import dnh.engine.shader;
 import dnh.engine.core.types;

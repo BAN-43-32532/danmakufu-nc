@@ -1,21 +1,12 @@
 module;
-#include <algorithm>
-#include <bit>
 #include <cerrno>
 #include <climits>
-#include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <cstring>
 #include <dr_mp3.h>
-#include <expected>
-#include <memory>
-#include <span>
-#include <utility>
-#include <vector>
 #include <vorbis/vorbisfile.h>
 
 module dnh.engine.audio;
+import std;
 
 namespace engine::audio {
 // Callbacks see only the payload, including for an MP3 inside a RIFF data chunk.

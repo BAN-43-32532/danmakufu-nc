@@ -1,12 +1,5 @@
-module;
-#include <cstddef>
-#include <cstdint>
-#include <memory>
-#include <span>
-#include <string>
-#include <string_view>
-#include <vector>
 export module dnh.engine.text;
+import std;
 import dnh.engine.core.types;
 import dnh.engine.math;
 import dnh.engine.graphics;

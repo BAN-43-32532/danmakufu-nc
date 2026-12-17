@@ -1,23 +1,15 @@
 module;
+#include <cstdint>
+#include <cstdlib>
 #include <initguid.h>
+#include <memory>
 
 // The DirectWrite declarations use the C interface.
-#include <algorithm>
-#include <cmath>
-#include <cstdint>
 #include <dwrite_3.h>
-#include <expected>
-#include <limits>
-#include <map>
-#include <memory>
-#include <span>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 #include <windows.h>
 
 module dnh.engine.text;
+import std;
 import dnh.engine.unicode;
 import dnh.engine.core.types;
 import dnh.engine.graphics;

@@ -3,6 +3,7 @@
 
 #include "Common.hpp"
 #include "Constant.hpp"
+#include "CacheAction.hpp"
 
 class DevicePanel;
 class KeyPanel;
@@ -41,6 +42,8 @@ class DevicePanel : public WPanel {
 public:
 	DevicePanel();
 	~DevicePanel();
+	bool busy() const { return cache_.busy(); }
+	CacheJob cache_;
 	[[nodiscard]] auto save_backend() const -> bool;
 	bool Initialize(HWND hParent);
 

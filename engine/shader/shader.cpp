@@ -1,25 +1,14 @@
 module;
+#include <cstdlib>
 #include <initguid.h>
 
 // Use the SDK's C wrappers for reflection and blob ownership.
-#include <algorithm>
-#include <array>
-#include <cctype>
-#include <cstddef>
-#include <cstdint>
-#include <cstring>
 #include <d3d12shader.h>
 #include <d3dcompiler.h>
-#include <expected>
-#include <map>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 #include <windows.h>
 
 module dnh.engine.shader;
+import std;
 
 namespace engine::shader {
 namespace {

@@ -7,6 +7,7 @@
 StgPlayerObject::StgPlayerObject(StgStageController* stageController)
 	: StgMoveObject(stageController)
 {
+	move_part_=this;
 	stageController_ = stageController;
 	typeObject_ = StgStageScript::OBJ_PLAYER;
 

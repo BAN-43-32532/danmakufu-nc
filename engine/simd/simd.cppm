@@ -1,10 +1,5 @@
-module;
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <span>
-#include <string_view>
 export module dnh.engine.simd;
+import std;
 
 export namespace engine::simd {
 enum class tier : std::uint8_t { scalar, sse2, sse41, avx2, avx512 };

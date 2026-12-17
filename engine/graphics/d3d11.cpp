@@ -1,36 +1,21 @@
 module;
+#include <cstdio>
+#include <cstdlib>
 #include <initguid.h>
 
 // Instantiate the SDK interface identifiers in this translation unit only.
-#include <algorithm>
-#include <array>
-#include <bit>
 #include <cassert>
-#include <chrono>
-#include <cmath>
-#include <concepts>
-#include <cstddef>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
 #include <d3d11_1.h>
 #include <d3d11sdklayers.h>
 #include <d3dcompiler.h>
-#include <deque>
 #include <dxgi1_6.h>
-#include <expected>
-#include <map>
-#include <memory>
-#include <span>
-#include <string>
-#include <utility>
-#include <vector>
 #include <windows.h>
 
 #include "builtin.hpp"
 #include "com.hpp"
 
 module dnh.engine.graphics;
+import std;
 import dnh.engine.math;
 import dnh.engine.shader;
 import dnh.engine.core.types;
@@ -237,14 +222,22 @@ struct D3d11Backend::Impl {
     return false;
   }
 
+  using Timeline = std::chrono::steady_clock;
+
+  static auto duration(Timeline::time_point start) -> double {
+    return std::chrono::duration<double, std::milli>(Timeline::now() - start).count();
+  }
+
   auto select(DeviceConfig const& config) -> bool {
+    auto start = Timeline::now();
     if (
       (!config.enable_debug_layer
        || FAILED(CreateDXGIFactory2(DXGI_CREATE_FACTORY_DEBUG, IID_IDXGIFactory4, factory.address())))
       && !check(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))
     )
       return false;
-    auto create = [&](IDXGIAdapter1* adapter) {
+    stats.factory_ms = duration(start);
+    auto create      = [&](IDXGIAdapter1* adapter) {
       DXGI_ADAPTER_DESC1 desc{};
       if (adapter && (FAILED(IDXGIAdapter1_GetDesc1(adapter, &desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)))
         return false;
@@ -392,9 +385,12 @@ struct D3d11Backend::Impl {
   }
 
   auto setup(DeviceConfig const& config) -> bool {
+    auto start = Timeline::now();
+    if (!select(config)) return false;
+    stats.device_ms = duration(start) - stats.factory_ms;
+    start           = Timeline::now();
     if (
-      !select(config)
-      || !buffer(scene, sizeof(Constants), D3D11_BIND_CONSTANT_BUFFER)
+      !buffer(scene, sizeof(Constants), D3D11_BIND_CONSTANT_BUFFER)
       || !check(compile("ps_skin", "ps_5_0", skin_code))
       || !check(compile("ps_main", "ps_5_0", pixel_code))
       || !check(compile("ps_present", "ps_5_0", present_code))
@@ -403,6 +399,8 @@ struct D3d11Backend::Impl {
     static constexpr char const* entries[]{"vs_main", "vs_sprite", "vs_mesh", "vs_present"};
     for (unsigned i = 0; i < vertex_code.size(); ++i)
       if (!check(compile(entries[i], "vs_5_0", vertex_code[i]))) return false;
+    stats.builtin_ms = duration(start);
+    start            = Timeline::now();
     for (unsigned i = 0; i < blend_count; ++i)
       if (!prepare({stream_kind::triangles, static_cast<blend_mode>(i)})) return false;
 
@@ -419,6 +417,7 @@ struct D3d11Backend::Impl {
       auto* state = samplers[i].get();
       ID3D11DeviceContext_PSSetSamplers(context.get(), shader_slots + i, 1, &state);
     }
+    stats.states_ms = duration(start);
     return !config.native_window || window(config);
   }
 

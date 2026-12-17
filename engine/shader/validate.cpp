@@ -1,19 +1,9 @@
 module;
-#include <algorithm>
-#include <bit>
-#include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <expected>
-#include <initializer_list>
-#include <span>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 #include "spirv.hpp"
 module dnh.engine.shader;
+import std;
 
 namespace engine::shader {
 namespace {

@@ -1,17 +1,8 @@
 module;
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <cstring>
-#include <expected>
-#include <span>
-#include <string>
-#include <string_view>
-#include <type_traits>
-#include <utility>
-#include <vector>
+#include <cstdlib>
 #include <windows.h>
 module dnh.engine.shader;
+import std;
 
 namespace engine::shader {
 namespace {

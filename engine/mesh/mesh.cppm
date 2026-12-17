@@ -1,11 +1,5 @@
-module;
-#include <cstddef>
-#include <cstdint>
-#include <expected>
-#include <span>
-#include <string>
-#include <vector>
 export module dnh.engine.mesh;
+import std;
 export import dnh.engine.core.types;
 export import dnh.engine.math;
 

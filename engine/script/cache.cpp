@@ -1,15 +1,10 @@
 module;
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <memory>
-#include <span>
-#include <string>
-#include <utility>
-#include <vector>
+#include <cstdlib>
 #include <windows.h>
 module dnh.engine.script;
+import std;
 
 namespace engine::script {
 auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept -> std::uint64_t {
@@ -36,7 +31,7 @@ auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept 
 
 namespace {
 constexpr std::uint64_t magic    = 0x3152495449524353ULL;
-constexpr std::uint64_t revision = 12;
+constexpr std::uint64_t revision = 17;
 
 struct Header {
   std::uint64_t signature, version, key, length, checksum;
@@ -97,6 +92,25 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
   d.scalar(p.folded);
   d.scalar(p.invariants);
   d.sequence(p.code);
+  d.sequence(p.leaves);
+  d.sequence(p.heads);
+  d.sequence(p.counters);
+  std::uint8_t indexed{};
+  d.scalar(indexed);
+  p.indexed    = indexed != 0;
+  auto invalid = [&](unsigned pc) { return pc >= p.code.size(); };
+  if (
+    !d.valid
+    || indexed > 1
+    || std::ranges::any_of(p.heads, invalid)
+    || std::ranges::any_of(p.counters, invalid)
+    || std::ranges::any_of(p.leaves, invalid)
+  )
+    return false;
+  for (auto pc: p.heads)
+    if (p.code[pc].command != Op::pc_push_variable && p.code[pc].command != Op::pc_push_value) return false;
+  for (auto pc: p.leaves)
+    if (p.code[pc].command != Op::pc_call && p.code[pc].command != Op::pc_call_and_push_result) return false;
   std::uint32_t count{};
   d.scalar(count);
   if (!d.valid || !count || count > d.rest.size() / 23) return false;
@@ -157,6 +171,7 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
       case Op::pc_loop_count :
       case Op::pc_loop_if    :
       case Op::pc_loop_ascent:
+      case Op::pc_yield      :
       case Op::pc_loop_descent:
         if (op.operand > r.length) return false;
         break;
@@ -174,6 +189,7 @@ struct Input {
 
 auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool {
   if (cache.directory.empty()) return false;
+  CacheTimer io(cache.times, 0);
   auto const file = CreateFileW(
     filename(cache, suffix).c_str(),
     GENERIC_READ,
@@ -194,7 +210,7 @@ auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool 
                   && h.signature == magic
                   && h.version == revision
                   && h.key == cache.key
-                  && h.length <= INT32_MAX
+                  && h.length <= std::min<std::size_t>(INT32_MAX, cache.max_bytes)
                   && h.length + sizeof h == static_cast<std::uint64_t>(size.QuadPart);
 
   if (ok) {
@@ -203,10 +219,16 @@ auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool 
     if (ok) input.payload = {input.storage.get(), h.length};
   }
   CloseHandle(file);
-  return ok && fingerprint(input.payload) == h.checksum;
+  if (!ok) return false;
+  if (io.output) {
+    *io.output += std::chrono::duration<double, std::milli>(CacheTimer::Clock::now() - io.start).count();
+    io.output   = nullptr;
+  }
+  CacheTimer hashing(cache.times, 1);
+  return fingerprint(input.payload) == h.checksum;
 }
 
-void write_file(Cache const& cache, wchar_t const* suffix, Bytes const& bytes) {
+void write_file(Cache const& cache, wchar_t const* suffix, std::span<std::byte const> bytes) {
   if (bytes.size() > INT32_MAX) return;
   CreateDirectoryW(cache.directory.c_str(), nullptr);
   auto const path = filename(cache, suffix);
@@ -228,8 +250,9 @@ void write_file(Cache const& cache, wchar_t const* suffix, Bytes const& bytes) {
 auto Cache::read(Expansion& expansion) const -> bool {
   Input bytes;
   if (!read_file(*this, L".src", bytes)) return false;
-  Reader    d{bytes.payload};
-  Expansion copy;
+  CacheTimer decoding(times, 3);
+  Reader     d{bytes.payload};
+  Expansion  copy;
   d.scalar(copy.digest);
   std::uint32_t count{};
   d.scalar(count);
@@ -244,7 +267,7 @@ auto Cache::read(Expansion& expansion) const -> bool {
     if (!d.valid || item.path.empty() || item.path.contains(L'\0') || !item.line || !item.count) return false;
   }
   d.sequence(copy.source);
-  if (!d.valid || !d.rest.empty() || copy.source.size() < 2 || copy.source.size() % 2) return false;
+  if (!d.valid || !d.rest.empty() || (!manifest && copy.source.size() < 2) || copy.source.size() % 2) return false;
   expansion = std::move(copy);
   return true;
 }
@@ -267,7 +290,8 @@ void Cache::write(Expansion const& expansion) const {
 auto Cache::read(Program& program) const -> bool {
   Input bytes;
   if (!read_file(*this, L".ir", bytes)) return false;
-  Program copy;
+  CacheTimer decoding(times, 3);
+  Program    copy;
   if (!decode(bytes.payload, copy)) return false;
   program = std::move(copy);
   return true;
@@ -281,6 +305,14 @@ void Cache::write(Program const& p) const {
   e.scalar(p.folded);
   e.scalar(p.invariants);
   e.sequence(p.code);
+  for (auto pc: p.leaves) {
+    auto const offset = e.data.size() - (p.code.size() - pc) * sizeof(Instruction) + offsetof(Instruction, numeric);
+    e.data[offset]    = std::byte{};
+  }
+  e.sequence(p.leaves);
+  e.sequence(p.heads);
+  e.sequence(p.counters);
+  e.scalar(static_cast<std::uint8_t>(p.indexed));
   e.scalar(static_cast<std::uint32_t>(p.blocks.size()));
   for (auto const& r: p.blocks) {
     e.scalar(r.begin);
@@ -299,5 +331,25 @@ void Cache::write(Program const& p) const {
     e.sequence(x.text);
   }
   write_file(*this, L".ir", e.data);
+}
+
+auto Cache::forecast() const -> std::vector<std::uint64_t> {
+  Input data;
+  if (!read_file(*this, L".seq", data) || data.payload.size() % sizeof(std::uint64_t)) return {};
+  std::vector<std::uint64_t> keys(data.payload.size() / sizeof(std::uint64_t));
+  if (!keys.empty()) std::memcpy(keys.data(), data.payload.data(), data.payload.size());
+  return keys;
+}
+
+void Cache::remember(std::span<std::uint64_t const> keys) const { write_file(*this, L".seq", std::as_bytes(keys)); }
+
+auto Cache::read_native(bool wide) const -> std::vector<std::byte> {
+  Input bytes;
+  if (directory.empty() || !read_file(*this, wide ? L".avx2" : L".sse2", bytes)) return {};
+  return {bytes.payload.begin(), bytes.payload.end()};
+}
+
+void Cache::write_native(bool wide, std::span<std::byte const> data) const {
+  if (!directory.empty()) write_file(*this, wide ? L".avx2" : L".sse2", data);
 }
 }  // namespace engine::script

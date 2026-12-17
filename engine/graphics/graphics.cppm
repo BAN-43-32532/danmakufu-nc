@@ -1,22 +1,7 @@
 module;
-#include <algorithm>
-#include <array>
-#include <bit>
-#include <cmath>
-#include <concepts>
 #include <cstddef>
-#include <cstdint>
-#include <expected>
-#include <limits>
-#include <memory>
-#include <optional>
-#include <span>
-#include <string>
-#include <string_view>
-#include <type_traits>
-#include <utility>
-#include <vector>
 export module dnh.engine.graphics;
+import std;
 import dnh.engine.core.types;
 import dnh.engine.math;
 import dnh.engine.shader;
@@ -499,6 +484,7 @@ struct DeviceConfig {
 
 struct FrameTelemetry {
   std::string   adapter_name;
+  double        factory_ms{}, device_ms{}, builtin_ms{}, states_ms{};
   std::uint64_t luid{};
   bool          uma{};
   bool          is_warp{};
@@ -575,11 +561,20 @@ struct BackendList {
     };
   }
 
-  static auto select_and_run(std::string_view requested, DeviceConfig const& config, auto&& action) -> status {
+  static auto select_and_run(
+    std::string_view    requested,
+    DeviceConfig const& config,
+    auto&&              action,
+    bool                initialize_directly = false
+  ) -> status {
     bool const automatic = requested.empty() || requested == "auto";
     status     outcome   = std::unexpected(error::platform_unavailable);
     auto const attempt   = [&]<class backend_type>(std::type_identity<backend_type> tag) {
-      if ((!automatic && requested != backend_type::backend_name) || !backend_type::probe(config)) return false;
+      if (
+        (!automatic && requested != backend_type::backend_name)
+        || (!initialize_directly && !backend_type::probe(config))
+      )
+        return false;
       if constexpr (std::same_as<decltype(action(tag)), void>) {
         action(tag);
         outcome = {};

@@ -1,15 +1,8 @@
 module;
-#include <array>
-#include <bitset>
-#include <cstddef>
-#include <cstdint>
-#include <expected>
-#include <memory>
-#include <SDL3/SDL_events.h>
-#include <string>
-#include <string_view>
+#include "event_fwd.hpp"
 
 export module dnh.engine.platform;
+import std;
 export import dnh.engine.core.types;
 
 export namespace engine::platform {

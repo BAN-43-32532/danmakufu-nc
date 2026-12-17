@@ -22,6 +22,8 @@ bool EApplication::_Initialize()
 	if (context) {
 		if (!context->jobs.start()) return false;
 		fileManager->BindJobs(*context);
+    if(gstd::ScriptClientBase::enable_disk_cache)
+      gstd::script_engine::prime_cache(PathProperty::GetModuleDirectory()+L"dnh_script_cache");
 	}
 	if (!fileManager->Initialize()) return false;
 
@@ -43,7 +45,7 @@ bool EApplication::_Initialize()
   graphics->session.device.allow_tearing = !backend_request.vsync;
   graphics->session.device.enable_debug_layer = warp;
   graphics->session.present                   = present;
-  if (!graphics->Initialize(main_window)) return false;
+  { woo::Part init(woo::Profile::device); if (!graphics->Initialize(main_window)) return false; }
   if (warp_scale > 1) {
     auto& session = graphics->session;
     session.resize(session.width * warp_scale, session.height * warp_scale);
@@ -61,7 +63,7 @@ bool EApplication::_Initialize()
 	textureManager->Initialize();
 
 	EShaderManager* shaderManager = EShaderManager::CreateInstance();
-	shaderManager->Initialize();
+	{ woo::Part init(woo::Profile::shader); shaderManager->Initialize(); }
 
 	EMeshManager* meshManager = EMeshManager::CreateInstance();
 	meshManager->Initialize();
@@ -70,7 +72,7 @@ bool EApplication::_Initialize()
 	textRenderer->Initialize();
 
 	EDirectSoundManager* soundManager = EDirectSoundManager::CreateInstance();
-	if (!soundManager->Initialize(hWndMain, headless, context)) return false;
+	{ woo::Part init(woo::Profile::audio); if (!soundManager->Initialize(hWndMain, headless, context)) return false; }
 
 	EDirectInput* input = EDirectInput::CreateInstance();
 	if (!input->Initialize(hWndMain)) return false;
@@ -145,11 +147,21 @@ bool EApplication::_Loop() {
   EDirectGraphics* graphics      = EDirectGraphics::GetInstance();
 
   EDirectInput* input = EDirectInput::GetInstance();
+  auto* probe=sampling ? woo::Profile::current : nullptr;
+  std::int64_t start{}, before[woo::Profile::count];
+  if(probe){
+    probe->enter(woo::Profile::other);
+    start=probe->last;
+    std::copy_n(probe->ticks,woo::Profile::count,before);
+  }
   if (!headless) {
-    input->Update();
+    if (!sampling) input->Update();
     fpsController->BeginFrame();
-  } else {
+  }
+  if (headless || sampling) {
     input->ClearKeyState();
+    if(pulse && sampled_frame+1==pulse) input->GetVirtualKey(EDirectInput::KEY_USER1)->SetKeyState(KEY_PUSH);
+    if(pulse && sampled_frame==pulse) input->GetVirtualKey(EDirectInput::KEY_USER1)->SetKeyState(KEY_PULL);
     if (hold_shot && sampled_frame)
       input->GetVirtualKey(EDirectInput::KEY_SHOT)->SetKeyState(sampled_frame == 1 ? KEY_PUSH : KEY_HOLD);
     if (auto it = keys.find(frames); it != keys.end()) input->GetVirtualKey(it->second)->SetKeyState(KEY_PULL);
@@ -189,6 +201,7 @@ bool EApplication::_Loop() {
   bool const present = headless || fpsController->PresentDue(sync_display_hz, draw);
   if (draw) {
     woo::Measure timer(woo::Profile::rendering);
+    woo::Part submit(woo::Profile::submit);
     graphics->BeginScene();
     taskManager->CallRenderFunction();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(graphics->session, dump);
@@ -205,7 +218,7 @@ bool EApplication::_Loop() {
   if (!headless) fpsController->EndFrame(std::exchange(graphics->session.present_ns, 0), backend_request.vsync);
 
   EDirectSoundManager::GetInstance()->Update();
-  if (headless) {
+  if (headless || sampling) {
     ++frames;
     if (!stage_limit && frames < frame_limit && IsRun()) return true;
     auto  task         = taskManager->GetTask(typeid(PStgSystemController));
@@ -228,9 +241,32 @@ bool EApplication::_Loop() {
     }
     bool ended  = !IsRun() || (tracking && data->IsEnd());
     bool failed = info == NULL || info->IsError();
-    if (stage_limit && !failed && !ended && stage_frames < stage_limit && frames - stage_frames < frame_limit)
-      return true;
-    exit_code = failed || (stage_limit && (!tracking || !stage_frames || (!ended && stage_frames < stage_limit)));
+    if (failed && info != NULL) {
+      auto problem=info->GetErrorMessage();
+      Logger::WriteTop(problem);
+      std::fprintf(stderr,"script failure: %ls\n",problem.c_str());
+    }
+    if(probe && tracking && !failed){
+      probe->enter(woo::Profile::other);
+      auto end=probe->last;
+      auto dt=[&](int i){return (probe->ticks[i]-before[i])*probe->tick_ms;};
+      auto [created,played]=EDirectSoundManager::GetInstance()->voice_counts();
+      std::fprintf(stderr,"frame %d shots=%d work=%.5f interval=%.5f vm=%.5f bindings=%.5f objects=%.5f collision=%.5f render=%.5f other=%.5f present=%d created=%llu played=%llu\n",
+        stage_frames,stage->GetShotManager()->GetShotCountAll(),(end-start)*probe->tick_ms,
+        last_sample?(end-last_sample)*probe->tick_ms:0.,dt(woo::Profile::vm_bytecode),
+        dt(woo::Profile::binding_frame)+dt(woo::Profile::binding_startup),dt(woo::Profile::objects),
+        dt(woo::Profile::collisions),dt(woo::Profile::rendering),dt(woo::Profile::other),int(present && draw),
+        static_cast<unsigned long long>(created),static_cast<unsigned long long>(played));
+      last_sample=end;
+    }
+    bool const more=stage_limit && !failed && !ended && stage_frames < stage_limit && frames-stage_frames<frame_limit;
+    if(more){
+      if(!headless || warp || checkpoints.empty())return true;
+      auto where=std::find(checkpoints.begin(),checkpoints.end(),stage_frames);
+      if(where==checkpoints.end())return true;
+      checkpoints.erase(where);
+    }
+    exit_code = !more && (failed || (stage_limit && (!tracking || !stage_frames || (!ended && stage_frames < stage_limit))));
     if (warp && !graphics->session.capture(graphics->session.output, dump, nullptr, true)) exit_code = 1;
     double life = 0;
     if (stage && !failed) {
@@ -239,9 +275,10 @@ bool EApplication::_Loop() {
     }
     auto [created, played] = EDirectSoundManager::GetInstance()->voice_counts();
     auto summary           = StringUtility::Format(
-      L"headless frames=%d scene=%d package_objects=%d script_threads=%d state=%ls replay=%d stage=%d "
+      headless ? L"headless frames=%d scene=%d package_objects=%d script_threads=%d state=%ls replay=%d stage=%d "
       L"stage_frames=%d score=%lld graze=%lld life=%g max_shots=%d audio_voices_created=%llu "
-      L"audio_voices_played=%llu elapsed_ms=%lu",
+      L"audio_voices_played=%llu elapsed_ms=%lu"
+      : L"window frames=%d scene=%d package_objects=%d script_threads=%d state=%ls replay=%d stage=%d stage_frames=%d score=%lld graze=%lld life=%g max_shots=%d audio_voices_created=%llu audio_voices_played=%llu elapsed_ms=%lu",
       frames,
       info != NULL ? info->GetScene() : -1,
       package ? package->GetMainObjectManager()->GetAliveObjectCount() : 0,
@@ -274,7 +311,7 @@ bool EApplication::_Loop() {
     Logger::WriteTop(summary);
     printf("%ls\n", summary.c_str());
     fflush(stdout);
-    return false;
+    return more;
   }
 
 	//高速動作

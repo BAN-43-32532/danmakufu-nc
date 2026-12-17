@@ -657,6 +657,7 @@ void FileManager::EndLoadThread()
 
 bool FileManager::AddArchiveFile(std::wstring path)
 {
+ {Lock lock(lock_);includeStamps_.clear();}
  std::wstring conflict;
  if (loading_->files->mount(path, &conflict)) return true;
  if (conflict.empty()) return false;
@@ -666,11 +667,13 @@ bool FileManager::AddArchiveFile(std::wstring path)
 }
 bool FileManager::RemoveArchiveFile(std::wstring path)
 {
+ {Lock lock(lock_);includeStamps_.clear();}
  loading_->files->unmount(path);
  return true;
 }
 void FileManager::ClearArchives()
 {
+ {Lock lock(lock_);includeStamps_.clear();}
  loading_->files->clear();
 }
 engine::result<engine::ByteSource> EngineServices::OpenSource(FileManager& manager, std::wstring const& path)

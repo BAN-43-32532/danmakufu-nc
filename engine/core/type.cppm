@@ -1,15 +1,9 @@
 module;
-#include <algorithm>
-#include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <expected>
-#include <memory>
-#include <span>
-#include <utility>
-#include <vector>
+#include <stdio.h>
 
 export module dnh.engine.core.types;
+import std;
 
 export namespace engine {
 struct VoiceHandle {

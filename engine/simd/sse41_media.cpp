@@ -1,13 +1,7 @@
 module;
-#include <algorithm>
-#include <array>
-#include <bit>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <span>
 #include <xsimd/xsimd.hpp>
 module dnh.engine.simd;
+import std;
 
 namespace engine::simd::detail {
 namespace {

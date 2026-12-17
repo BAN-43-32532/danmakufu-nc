@@ -1,19 +1,8 @@
 module;
-#include <algorithm>
-#include <atomic>
-#include <condition_variable>
-#include <coroutine>
-#include <cstddef>
-#include <cstdint>
-#include <deque>
-#include <expected>
-#include <memory>
-#include <mutex>
-#include <set>
-#include <utility>
-#include <vector>
+#include <cstdlib>
 #include <windows.h>
 module dnh.engine.jobs;
+import std;
 
 namespace engine::jobs {
 namespace {

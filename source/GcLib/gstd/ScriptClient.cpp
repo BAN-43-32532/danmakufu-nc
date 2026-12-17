@@ -196,6 +196,17 @@ void ScriptClientBase::_RaiseErrorFromMachine()
 std::wstring ScriptClientBase::_GetErrorLineSource(int line)
 {
 	if (line <= 0) return {};
+  if(engine_->manifest){
+    engine_->manifest=false;
+    dependency_hash_=engine_->root_digest;
+    expand_text_=true;
+    auto const saved=engine_->GetScriptFileLineMap();
+    try {
+      auto full=_Include(engine_->GetSource());
+      engine_->SetSource(full);
+    } catch(...) { engine_->SetScriptFileLineMap(saved);return {}; }
+    engine_->SetScriptFileLineMap(saved);
+  }
 	auto const& source = engine_->GetSource();
 	if (source.size() < 2) return {};
 	std::wstring text((source.size() - 2) / 2, L'\0');
@@ -212,25 +223,90 @@ std::wstring ScriptClientBase::_GetErrorLineSource(int line)
 	return result;
 }
 
+// Bound to the VFS instance, never persisted. Use the opened file identity
+// and NTFS change time as well as last write time. Archive or weak metadata
+// always takes the full read path, including after a remount.
+// FileManager owns a session snapshot. Never persist timestamp-only trust
+// across restarts. A mount change drops all entries, loose files win.
+bool FileManager::CachedInclude(std::wstring const& path,unsigned length,std::uint64_t& hash) {
+  Lock lock(lock_);
+  auto it=includeStamps_.find(path);
+  if(it==includeStamps_.end())return false;
+  auto const& old=it->second;
+  WIN32_FILE_ATTRIBUTE_DATA info{};
+  if(old.archived && GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
+  if(old.length!=length||!GetFileAttributesExW(old.backing.c_str(),GetFileExInfoStandard,&info))return false;
+  if((!old.archived && (info.nFileSizeHigh || info.nFileSizeLow!=length))||
+     ((std::uint64_t(info.ftLastWriteTime.dwHighDateTime)<<32)|info.ftLastWriteTime.dwLowDateTime)!=old.write)return false;
+  hash=old.hash;
+  return true;
+}
+
+bool FileManager::IncludeDigest(FileReader& reader, std::wstring const& path, unsigned length, std::uint64_t& hash,std::vector<char>* normalized) {
+  auto* managed=dynamic_cast<ManagedFileReader*>(&reader);
+  auto const archive=managed && managed->IsArchived();
+  auto handle=managed?managed->BackingFile():INVALID_HANDLE_VALUE;
+  HANDLE extra=INVALID_HANDLE_VALUE;
+  if(archive && (!handle||handle==INVALID_HANDLE_VALUE)){
+    extra=CreateFileW(managed->BackingPath().c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+    handle=extra;
+  }
+  FILE_BASIC_INFO basic{};
+  BY_HANDLE_FILE_INFORMATION info{};
+  bool const valid=handle && handle!=INVALID_HANDLE_VALUE && GetFileInformationByHandle(handle,&info) &&
+    GetFileInformationByHandleEx(handle,FileBasicInfo,&basic,sizeof basic) && basic.ChangeTime.QuadPart &&
+    (info.nFileIndexHigh||info.nFileIndexLow);
+  if(extra!=INVALID_HANDLE_VALUE)CloseHandle(extra);
+  Stamp stamp{(std::uint64_t(info.nFileIndexHigh)<<32)|info.nFileIndexLow,
+    std::uint64_t(basic.ChangeTime.QuadPart),std::uint64_t(basic.LastWriteTime.QuadPart),0,info.dwVolumeSerialNumber,length};
+  if(valid){
+    stamp.backing=managed->BackingPath();
+    stamp.archived=archive;
+    Lock lock(lock_);
+    if(auto i=includeStamps_.find(path);i!=includeStamps_.end()){
+      auto const& old=i->second;
+      if(old.index==stamp.index && old.change==stamp.change && old.write==stamp.write &&
+          old.volume==stamp.volume && old.length==length && (!normalized||!old.normalized.empty())){
+        hash=old.hash;
+        if(normalized)*normalized=old.normalized;
+        return true;
+      }
+    }
+  }
+  std::vector<char> bytes(length);
+  if(length && reader.Read(bytes.data(),length)!=length) return false;
+  hash=engine::script::fingerprint(std::as_bytes(std::span(bytes)));
+  if(normalized) *normalized=Encoding::ScriptBuffer(bytes);
+  if(valid){
+    stamp.hash=hash;
+    if(normalized)stamp.normalized=*normalized;
+    Lock lock(lock_);
+    includeStamps_[path]=std::move(stamp);
+  }
+  return true;
+}
 namespace {
-auto hash_include(std::uint64_t seed, std::wstring const& path, std::vector<char> const& raw) {
-  auto const h = engine::script::fingerprint(std::as_bytes(std::span(path)), seed);
-  return engine::script::fingerprint(std::as_bytes(std::span(raw)), h ^ raw.size());
+auto hash_include(std::uint64_t seed, std::wstring const& path, std::uint64_t hash, std::size_t size) {
+  auto const h=engine::script::fingerprint(std::as_bytes(std::span(path)),seed);
+  return engine::script::fingerprint(std::as_bytes(std::span(&hash,1)),h^size);
 }
 
 // Resolve each dependency again through Woo's read-only VFS. Only publish
 // the saved expansion after every input matches, including nested includes.
 bool verify_expansion(engine::script::Expansion const& saved, std::uint64_t seed, int root_lines) {
-  std::vector<char> bytes;
+  auto* stats=woo::Profile::current;
+  engine::script::CacheTimer dependencies(stats&&stats->detail ? &stats->cache_times:nullptr,7);
   auto lines = static_cast<std::uint64_t>(root_lines);
   for (auto const& dep: saved.inputs) {
     if (dep.line > lines || lines + dep.count > INT_MAX) return false;
     lines += dep.count - 1;
+    std::uint64_t hash;
+    if(!FileManager::GetBase()->CachedInclude(dep.path,dep.size,hash)){
     auto reader = FileManager::GetBase()->GetFileReader(dep.path);
     if (reader == NULL || !reader->Open() || dep.size > INT_MAX || reader->GetFileSize() != int(dep.size)) return false;
-    bytes.resize(dep.size);
-    if (dep.size && reader->Read(bytes.data(), dep.size) != dep.size) return false;
-    seed = hash_include(seed, dep.path, bytes);
+    if(!FileManager::GetBase()->IncludeDigest(*reader.GetPointer(),dep.path,dep.size,hash))return false;
+    }
+    seed=hash_include(seed,dep.path,hash,dep.size);
   }
   return seed == saved.digest;
 }
@@ -240,8 +316,23 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 {
 	woo::Measure timer(woo::Profile::preprocess);
 	std::wstring pathSource = engine_->GetPath();
- dependency_hash_=::engine::script::fingerprint(std::as_bytes(std::span(pathSource)),dependency_hash_);
+  // A header can spell the final disk component differently from the
+  // directory enumerator. Keep the script-visible spelling and the VFS
+  // lookup intact. Only the cache key uses the actual on-disk component.
+  auto keyPath = pathSource;
+  if (enable_disk_cache && !keyPath.empty() && keyPath.find_first_of(L"*?") == keyPath.npos) {
+    WIN32_FIND_DATAW info{};
+    auto const file = FindFirstFileW(keyPath.c_str(), &info);
+    if (file != INVALID_HANDLE_VALUE) {
+      FindClose(file);
+      auto const start=keyPath.find_last_of(L"/\\")+1;
+      if (_wcsicmp(keyPath.c_str()+start,info.cFileName)==0)
+        keyPath.replace(start,keyPath.npos,info.cFileName);
+    }
+  }
+  dependency_hash_=::engine::script::fingerprint(std::as_bytes(std::span(keyPath)),dependency_hash_);
   ::engine::script::Cache expansion_cache;
+  if(auto* p=woo::Profile::current;p&&p->detail) expansion_cache.times=&p->cache_times;
   ::engine::script::Expansion expansion;
   ref_count_ptr<ScriptFileLineMap> mapLine = new ScriptFileLineMap();
   engine_->SetScriptFileLineMap(mapLine);
@@ -250,11 +341,14 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
   if (enable_disk_cache && !pathSource.empty()) {
     woo::Measure lookup(woo::Profile::cache);
     expansion_cache.directory = PathProperty::GetModuleDirectory() + L"dnh_script_cache";
+    expansion_cache.manifest=true;
     expansion_cache.key = dependency_hash_;
-    if (expansion_cache.read(expansion) && verify_expansion(expansion, dependency_hash_, root_lines)) {
+    if (!expand_text_ && expansion_cache.read(expansion) && verify_expansion(expansion, dependency_hash_, root_lines)) {
+      ::engine::script::CacheTimer lines(expansion_cache.times,13);
       for (auto const& dep: expansion.inputs) mapLine->AddEntry(dep.path, int(dep.line), int(dep.count));
       dependency_hash_ = expansion.digest;
-      return std::move(expansion.source);
+      manifest_hit_=true;
+      return {};
     }
     expansion = {};
   }
@@ -365,11 +459,10 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 				auto const length = reader->GetFileSize();
 				auto const line = scanner.GetCurrentLine();
 				if (length < 0) _RaiseError(line, wPath);
-				placement.resize(length);
-				if (length && reader->Read(placement.data(), length) != DWORD(length)) _RaiseError(line, wPath);
 				try {
-					dependency_hash_ = hash_include(dependency_hash_, wPath, placement);
- placement = Encoding::ScriptBuffer(placement);
+          std::uint64_t digest{};
+          if(!fileManager->IncludeDigest(*reader.GetPointer(),wPath,length,digest,&placement))_RaiseError(line,wPath);
+          dependency_hash_=hash_include(dependency_hash_,wPath,digest,length);
 				} catch (gstd::wexception const&) {
 					source.assign(res.begin(), res.end() - sizeof(wchar_t));
 					engine_->SetSource(source);
@@ -391,9 +484,10 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
   if (!expansion_cache.directory.empty() && !expansion.inputs.empty()) {
     woo::Measure store(woo::Profile::cache);
     expansion.digest = dependency_hash_;
-    expansion.source = std::move(res);
+
+    ::engine::script::CacheTimer storing(expansion_cache.times,14);
     expansion_cache.write(expansion);
-    return std::move(expansion.source);
+    return std::move(res);
   }
   return std::move(res);
 }
@@ -409,12 +503,15 @@ bool ScriptClientBase::_CreateEngine()
 	// Only this registry counts as external bindings. The parser's built-in
   // operations (value arithmetic, comparisons etc.) stay in bytecode time.
   ::engine::script::Cache cache;
+  if(auto* p=woo::Profile::current;p&&p->detail) cache.times=&p->cache_times;
  if(enable_disk_cache && !engine_->GetPath().empty()){
   cache.directory=PathProperty::GetModuleDirectory()+L"dnh_script_cache";
-  cache.key=::engine::script::fingerprint(std::as_bytes(std::span(source)),dependency_hash_);
+  cache.key=dependency_hash_;
+  cache.manifest=manifest_hit_;
  }
  ref_count_ptr<script_engine> engine = new script_engine(&typeManagerDefault_, source, func_.size(), func_.data(),std::move(cache));
-	engine_->SetEngine(engine);
+	if(engine->need_source)return false;
+    engine_->SetEngine(engine);
 	return true;
 }
 bool ScriptClientBase::SetSourceFromFile(std::wstring path)
@@ -423,7 +520,9 @@ bool ScriptClientBase::SetSourceFromFile(std::wstring path)
 	path = PathProperty::GetUnique(path);
 	if (cache_ != NULL && cache_->IsExists(path)) {
 		woo::Measure lookup(woo::Profile::cache);
-		engine_ = cache_->GetCache(path);
+		auto* stats=woo::Profile::current;
+    ::engine::script::CacheTimer memory(stats&&stats->detail?&stats->cache_times:nullptr,15);
+    engine_ = cache_->GetCache(path);
 		return true;
 	}
 
@@ -461,11 +560,22 @@ void ScriptClientBase::SetSource(std::vector<char>& source)
 void ScriptClientBase::Compile()
 {
 	if (engine_->GetEngine() == NULL) {
-		std::vector<char> source = _Include(engine_->GetSource());
-		engine_->SetSource(source);
-
-		_CreateEngine();
-		if (engine_->GetEngine()->get_error()) {
+    auto const root=dependency_hash_;
+    manifest_hit_=expand_text_=false;
+    auto source = _Include(engine_->GetSource());
+    engine_->root_digest=root;
+    if(!manifest_hit_) engine_->SetSource(source);
+    if(!_CreateEngine()){
+      // Missing or corrupt IR: reconstruct from the verified root and VFS.
+      dependency_hash_=root;
+      manifest_hit_=false;
+      expand_text_=true;
+      source=_Include(engine_->GetSource());
+      engine_->SetSource(source);
+      _CreateEngine();
+    }
+		engine_->manifest=manifest_hit_;
+    if (engine_->GetEngine()->get_error()) {
 			bError_ = true;
 			_RaiseErrorFromEngine();
 		}
@@ -563,13 +673,9 @@ value ScriptClientBase::CreateStringValue(std::wstring s)
 value ScriptClientBase::CreateRealArrayValue(const std::vector<double>& list)
 {
 	script_type_manager* typeManager = GetEngine()->GetEngine().GetPointer()->get_type_manager();
-	value res(typeManager->get_string_type(), std::wstring());
-	for (int iData = 0; iData < list.size(); iData++) {
-		value data = CreateRealValue(list[iData]);
-		res.append(typeManager->get_array_type(typeManager->get_real_type()), data);
-	}
-
-	return res;
+    // The historical empty result carries the empty-string descriptor.
+    auto* type=list.empty()?typeManager->get_string_type():typeManager->get_array_type(typeManager->get_real_type());
+    return value::numbers(type,list);
 }
 value ScriptClientBase::CreateStringArrayValue(std::vector<std::string>& list)
 {
@@ -696,6 +802,7 @@ double gstd::evaluate(NumericBinding id, double x, double y) {
   switch (id) {
   case NumericBinding::min: return x <= y ? x : y;
   case NumericBinding::max: return x >= y ? x : y;
+  case NumericBinding::power: return ::engine::math::pow(x,y);
   case NumericBinding::log: return ::engine::math::log(x);
   case NumericBinding::log10: return ::engine::math::log10(x);
   case NumericBinding::sin: return ::engine::math::sin(Math::DegreeToRadian(x));
@@ -1010,13 +1117,11 @@ value ScriptClientBase::Func_SetCommonData(script_machine* machine, int argc, va
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
 	auto const& area = commonDataManager->GetDefaultAreaName();
 
-	auto const& key = commonDataManager->Intern(argv[0]);
-	value val = argv[1];
-	if (!commonDataManager->IsExists(area))
-		return value();
-	gstd::ref_count_ptr<ScriptCommonData> data = commonDataManager->GetData(area);
-	data->SetValue(key, val);
-	return value();
+	auto const& key=commonDataManager->Key(argv[0]);
+    auto* data=commonDataManager->Borrow(area);
+    auto* slot=data ? data->Locate(key,true) : nullptr;
+    if(slot)*slot=argv[1];
+    return value();
 }
 value ScriptClientBase::Func_GetCommonData(script_machine* machine, int argc, value const* argv)
 {
@@ -1024,9 +1129,10 @@ value ScriptClientBase::Func_GetCommonData(script_machine* machine, int argc, va
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
 	auto const& area = commonDataManager->GetDefaultAreaName();
 
-	auto const& key = commonDataManager->Intern(argv[0]);
-	auto data=commonDataManager->GetData(area);
- return data==NULL?argv[1]:data->GetValue(key,argv[1]);
+	auto const& key=commonDataManager->Key(argv[0]);
+    auto* data=commonDataManager->Borrow(area);
+    auto* slot=data ? data->Locate(key,false) : nullptr;
+    return slot ? *slot : argv[1];
 }
 value ScriptClientBase::Func_ClearCommonData(script_machine* machine, int argc, value const* argv)
 {
@@ -1059,14 +1165,11 @@ value ScriptClientBase::Func_SetAreaCommonData(script_machine* machine, int argc
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
 
 	auto const& area = commonDataManager->Intern(argv[0]);
-	auto const& key = commonDataManager->Intern(argv[1]);
-	value val = argv[2];
-
-	if (!commonDataManager->IsExists(area))
-		return value();
-	gstd::ref_count_ptr<ScriptCommonData> data = commonDataManager->GetData(area);
-	data->SetValue(key, val);
-	return value();
+	auto const& key=commonDataManager->Key(argv[1]);
+    auto* data=commonDataManager->Borrow(area);
+    auto* slot=data ? data->Locate(key,true) : nullptr;
+    if(slot)*slot=argv[2];
+    return value();
 }
 value ScriptClientBase::Func_GetAreaCommonData(script_machine* machine, int argc, value const* argv)
 {
@@ -1074,9 +1177,10 @@ value ScriptClientBase::Func_GetAreaCommonData(script_machine* machine, int argc
 	ScriptCommonDataManager* commonDataManager = script->GetCommonDataManager();
 
 	auto const& area = commonDataManager->Intern(argv[0]);
-	auto const& key = commonDataManager->Intern(argv[1]);
-	auto data=commonDataManager->GetData(area);
- return data==NULL?argv[2]:data->GetValue(key,argv[2]);
+	auto const& key=commonDataManager->Key(argv[1]);
+    auto* data=commonDataManager->Borrow(area);
+    auto* slot=data ? data->Locate(key,false) : nullptr;
+    return slot ? *slot : argv[2];
 }
 value ScriptClientBase::Func_ClearAreaCommonData(script_machine* machine, int argc, value const* argv)
 {
@@ -1254,18 +1358,35 @@ void ScriptCommonDataManager::CopyArea(std::string nameDest, std::string nameSrc
 	dataDest->Copy(dataSrc);
 	mapData_[nameDest] = dataDest;
 }
-std::string const& ScriptCommonDataManager::Intern(value const& key)
-{
- auto const text=key.points();
- if(!text.empty()){
-  if(auto it=names_.find(text);it!=names_.end())return it->second;
-  return names_.emplace(std::u32string(text),to_mbcs(key.as_string())).first->second;
- }
- // Conversions of non-strings have the original formatting semantics.
- auto raw=key.as_string();
- std::u32string points;
- for(wchar_t unit:raw)points.push_back(unit);
- return names_.try_emplace(std::move(points),to_mbcs(raw)).first->second;
+InternedKey const& ScriptCommonDataManager::Key(value const& key) {
+  auto text=key.points();
+  std::u32string converted;
+  if(text.empty()){
+    auto source=key.as_string();
+    std::wstring_view rest=source;
+    while(!rest.empty())converted.push_back(engine::text::take_point(rest));
+    text=converted;
+  }
+  if(auto found=names_.find(text);found!=names_.end())return found->second;
+  return names_.emplace(std::u32string(text),InternedKey{to_mbcs(key.as_string()),names_.size()}).first->second;
+}
+ScriptCommonData* ScriptCommonDataManager::Borrow(std::string const& area) {
+  auto it=mapData_.find(area);
+  return it==mapData_.end()?nullptr:it->second.GetPointer();
+}
+value* ScriptCommonData::Locate(InternedKey const& key,bool create) {
+  if(key.slot<slots_.size()){
+    auto* node=slots_[key.slot];
+    if(node && node->first==key.name)return &node->second;
+  }
+  auto it=mapValue_.find(key.name);
+  if(it==mapValue_.end()){
+    if(!create)return nullptr;
+    it=mapValue_.try_emplace(key.name).first;
+  }
+  if(slots_.size()<=key.slot)slots_.resize(key.slot+1);
+  slots_[key.slot]=&*it;
+  return &it->second;
 }
 gstd::ref_count_ptr<ScriptCommonData> ScriptCommonDataManager::GetData(std::string const& name)
 {
@@ -1298,6 +1419,7 @@ ScriptCommonData::~ScriptCommonData()
 }
 void ScriptCommonData::Clear()
 {
+	slots_.clear();
 	mapValue_.clear();
 }
 bool ScriptCommonData::IsExists(std::string name)
@@ -1315,10 +1437,12 @@ void ScriptCommonData::SetValue(std::string name, gstd::value v)
 }
 void ScriptCommonData::DeleteValue(std::string name)
 {
+	slots_.clear();
 	mapValue_.erase(name);
 }
 void ScriptCommonData::Copy(gstd::ref_count_ptr<ScriptCommonData> dataSrc)
 {
+	slots_.clear();
 	mapValue_.clear();
 	std::vector<std::string> listSrcKey = dataSrc->GetKeyList();
 	for (int iKey = 0; iKey < listSrcKey.size(); iKey++) {
@@ -1358,6 +1482,7 @@ bool ScriptCommonData::ReadRecord(gstd::RecordBuffer& record, bool replay)
 		if (!item.has_data() || buffer.GetOffset() != size) return false;
 		values[key] = item;
 	}
+	slots_.clear();
 	mapValue_.swap(values);
 	return true;
 }

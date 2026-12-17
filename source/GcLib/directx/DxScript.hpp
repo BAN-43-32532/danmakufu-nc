@@ -1,6 +1,7 @@
 #ifndef __DIRECTX_DXSCRIPT__
 #define __DIRECTX_DXSCRIPT__
 
+#include <deque>
 #include <span>
 #include "DirectSound.hpp"
 #include "DxConstant.hpp"
@@ -8,11 +9,14 @@
 #include "RenderObject.hpp"
 #include "Texture.hpp"
 
+class StgMoveObject;
 namespace directx {
+class DxScriptPrimitiveObject;
 
 class DxScript;
 class DxScriptObjectManager;
 class DxScriptObjectBase;
+class DxScriptRenderObject;
 /**********************************************************
 //DxScriptObjectBase
 **********************************************************/
@@ -30,7 +34,10 @@ public:
 	virtual void SetRenderState() = 0;
 
 	int GetObjectID() { return idObject_; }
-	int GetObjectType() { return typeObject_; }
+	DxScriptRenderObject* RenderPart();
+    StgMoveObject* MovePart() const noexcept { return move_part_; }
+    DxScriptPrimitiveObject* PrimPart() noexcept;
+ int GetObjectType() { return typeObject_; }
 	_int64 GetScriptID() { return idScript_; }
 	bool IsDeleted() { return bDeleted_; }
 	bool IsActive() { return bActive_; }
@@ -56,6 +63,8 @@ protected:
 	double priRender_;
 	bool bVisible_;
 	bool bDeleted_;
+ bool render_part_{}, primitive_part_{};
+ StgMoveObject* move_part_{};
 	bool bActive_;
 
 	using Values = std::map<std::wstring, gstd::value>;
@@ -71,6 +80,7 @@ class DxScriptRenderObject : public DxScriptObjectBase {
 
 public:
 	DxScriptRenderObject();
+ double RawZ() const {return position_.z;}
 	virtual void SetX(double x) { position_.x = x; }
 	virtual void SetY(double y) { position_.y = y; }
 	virtual void SetZ(double z) { position_.z = z; }
@@ -596,7 +606,8 @@ public:
 
 protected:
 	_int64 totalObjectCreateCount_;
-	std::list<int> listUnusedIndex_;
+	// FIFO semantics, with blocks of contiguous IDs instead of a heap node per ID.
+ std::deque<int> listUnusedIndex_;
 	std::vector<DxScriptObjectBase*> shells_; // includes deleted shells still retained by other callers
 	std::vector<gstd::ref_count_ptr<DxScriptObjectBase>::unsync> obj_; //オブジェクト
 	std::vector<Entry> listActiveObject_;
@@ -942,6 +953,7 @@ protected:
 
 	//リソース
 	std::map<std::wstring, gstd::ref_count_ptr<Texture>> mapTexture_;
+    std::map<std::u32string,std::wstring,std::less<>> texturePaths_;
 	std::map<std::wstring, gstd::ref_count_ptr<SoundPlayer>> mapSoundPlayer_;
 	std::map<std::wstring, gstd::ref_count_ptr<DxMesh>> mapMesh_;
 

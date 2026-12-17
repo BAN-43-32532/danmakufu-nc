@@ -1,31 +1,15 @@
 module;
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <bit>
-#include <chrono>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <d3dcompiler.h>
-#include <deque>
-#include <expected>
-#include <limits>
-#include <map>
-#include <memory>
-#include <span>
-#include <string>
-#include <type_traits>
-#include <utility>
-#include <vector>
 
 #include "builtin.hpp"
 #include "com.hpp"
 #include "vk_instance.hpp"
 
 module dnh.engine.graphics;
+import std;
 
 namespace engine::graphics {
 using namespace detail;

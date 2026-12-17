@@ -310,7 +310,7 @@ auto controls(byte_buffer const& wav) -> void {
 
 auto stress(byte_buffer const& bytes) -> void {
   using namespace std::chrono_literals;
-  AudioSystem audio(audio_output_mode::auto_xaudio2);
+  AudioSystem audio(audio_output_mode::auto_xaudio2, {}, true);
   check(audio.set_division_volume(division::se, 0).has_value());
   auto const valid = [](auto result) { check(result || result.error() == error::invalid_handle); };
   for (unsigned round = 0; round < 32; ++round) {
@@ -363,7 +363,7 @@ auto stress(byte_buffer const& bytes) -> void {
 
 auto hardware(byte_buffer const& bytes) -> void {
   using namespace std::chrono_literals;
-  AudioSystem a(audio_output_mode::auto_xaudio2);
+  AudioSystem a(audio_output_mode::auto_xaudio2, {}, true);
   auto        h = a.create_voice(ByteSource::memory(bytes));
   check(h && a.set_volume(*h, 0) && a.set_pan(*h, -25) && a.play(*h, {.loop_enable = true}));
   for (int i = 0; i < 500 && a.voice_snapshot(*h)->position == 0; ++i) std::this_thread::sleep_for(10ms);

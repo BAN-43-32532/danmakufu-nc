@@ -351,7 +351,7 @@ woo::Mat4 DxCamera::GetMatrixLookAtLH()
 			Math::DegreeToRadian(yaw_), Math::DegreeToRadian(pitch_), Math::DegreeToRadian(roll_));
 		woo::Mat4 matRot;
 		woo::rotation_matrix(&matRot, &qRot);
-		woo::coord((woo::Vec3*)&vCameraUp, (woo::Vec3*)&vCameraUp, &matRot);
+		woo::coord(&vCameraUp, &vCameraUp, &matRot);
 	}
 
 	woo::Vec3 posTo = pos_;
@@ -371,7 +371,7 @@ woo::Mat4 DxCamera::GetMatrixLookAtLH()
 
 		woo::Mat4 mat;
 		mat = matTrans1 * matRot * matTrans2;
-		woo::coord((woo::Vec3*)&posTo, (woo::Vec3*)&posTo, &mat);
+		woo::coord(&posTo, &posTo, &mat);
 	}
 
 	woo::look_at(&res, &posCamera, &posTo, &vCameraUp);

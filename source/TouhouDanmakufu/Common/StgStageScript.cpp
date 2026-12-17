@@ -609,8 +609,8 @@ function const stgFunction[] = {
 	{ "SetPlayerAutoItemCollectLine", StgStageScript::Func_SetPlayerAutoItemCollectLine, 1 },
 	{ "SetForbidPlayerShot", StgStageScript::Func_SetForbidPlayerShot, 1 },
 	{ "SetForbidPlayerSpell", StgStageScript::Func_SetForbidPlayerSpell, 1 },
-	{ "GetPlayerX", StgStageScript::Func_GetPlayerX, 0 },
-	{ "GetPlayerY", StgStageScript::Func_GetPlayerY, 0 },
+	{ "GetPlayerX", StgStageScript::Func_GetPlayerX, 0, gstd::NumericBinding::player_x },
+	{ "GetPlayerY", StgStageScript::Func_GetPlayerY, 0, gstd::NumericBinding::player_y },
 	{ "GetPlayerState", StgStageScript::Func_GetPlayerState, 0 },
 	{ "GetPlayerSpeed", StgStageScript::Func_GetPlayerSpeed, 0 },
 	{ "GetPlayerClip", StgStageScript::Func_GetPlayerClip, 0 },
@@ -642,7 +642,7 @@ function const stgFunction[] = {
 	//STG共通関数：弾
 	{ "DeleteShotAll", StgStageScript::Func_DeleteShotAll, 2 },
 	{ "DeleteShotInCircle", StgStageScript::Func_DeleteShotInCircle, 5 },
-	{ "CreateShotA1", StgStageScript::Func_CreateShotA1, 6 },
+	{ "CreateShotA1", StgStageScript::Func_CreateShotA1, 6, gstd::NumericBinding::shot_a1 },
 	{ "CreateShotA2", StgStageScript::Func_CreateShotA2, 8 },
 	{ "CreateShotOA1", StgStageScript::Func_CreateShotOA1, 5 },
 	{ "CreateShotB1", StgStageScript::Func_CreateShotB1, 6 },
@@ -686,11 +686,11 @@ function const stgFunction[] = {
 	{ "IsIntersected_Obj_Obj", StgStageScript::Func_IsIntersected_Obj_Obj, 2 },
 
 	//STG共通関数：移動オブジェクト操作
-	{ "ObjMove_SetX", StgStageScript::Func_ObjMove_SetX, 2 },
-	{ "ObjMove_SetY", StgStageScript::Func_ObjMove_SetY, 2 },
+	{ "ObjMove_SetX", StgStageScript::Func_ObjMove_SetX, 2, gstd::NumericBinding::set_x },
+	{ "ObjMove_SetY", StgStageScript::Func_ObjMove_SetY, 2, gstd::NumericBinding::set_y },
 	{ "ObjMove_SetPosition", StgStageScript::Func_ObjMove_SetPosition, 3 },
-	{ "ObjMove_SetSpeed", StgStageScript::Func_ObjMove_SetSpeed, 2 },
-	{ "ObjMove_SetAngle", StgStageScript::Func_ObjMove_SetAngle, 2 },
+	{ "ObjMove_SetSpeed", StgStageScript::Func_ObjMove_SetSpeed, 2, gstd::NumericBinding::set_speed },
+	{ "ObjMove_SetAngle", StgStageScript::Func_ObjMove_SetAngle, 2, gstd::NumericBinding::set_angle },
 	{ "ObjMove_SetAcceleration", StgStageScript::Func_ObjMove_SetAcceleration, 2 },
 	{ "ObjMove_SetMaxSpeed", StgStageScript::Func_ObjMove_SetMaxSpeed, 2 },
 	{ "ObjMove_SetAngularVelocity", StgStageScript::Func_ObjMove_SetAngularVelocity, 2 },
@@ -704,10 +704,10 @@ function const stgFunction[] = {
 	{ "ObjMove_AddPatternB1", StgStageScript::Func_ObjMove_AddPatternB1, 4 },
 	{ "ObjMove_AddPatternB2", StgStageScript::Func_ObjMove_AddPatternB2, 8 },
 	{ "ObjMove_AddPatternB3", StgStageScript::Func_ObjMove_AddPatternB3, 9 },
-	{ "ObjMove_GetX", StgStageScript::Func_ObjMove_GetX, 1 },
-	{ "ObjMove_GetY", StgStageScript::Func_ObjMove_GetY, 1 },
-	{ "ObjMove_GetSpeed", StgStageScript::Func_ObjMove_GetSpeed, 1 },
-	{ "ObjMove_GetAngle", StgStageScript::Func_ObjMove_GetAngle, 1 },
+	{ "ObjMove_GetX", StgStageScript::Func_ObjMove_GetX, 1, gstd::NumericBinding::get_x },
+	{ "ObjMove_GetY", StgStageScript::Func_ObjMove_GetY, 1, gstd::NumericBinding::get_y },
+	{ "ObjMove_GetSpeed", StgStageScript::Func_ObjMove_GetSpeed, 1, gstd::NumericBinding::get_speed },
+	{ "ObjMove_GetAngle", StgStageScript::Func_ObjMove_GetAngle, 1, gstd::NumericBinding::get_angle },
 
 	//STG共通関数：敵オブジェクト操作
 	{ "ObjEnemy_Create", StgStageScript::Func_ObjEnemy_Create, 1 },
@@ -888,12 +888,13 @@ function const stgFunction[] = {
 	{ "NO_CHANGE", constant<StgMovePattern::NO_CHANGE>::func, 0 },
 };
 StgStageScript::StgStageScript(StgStageController* stageController)
-	: StgControlScript(stageController->GetSystemController())
+	: StgControlScript(stageController ? stageController->GetSystemController() : nullptr)
 {
 	stageController_ = stageController;
 
 	typeScript_ = TYPE_STAGE;
 	_AddFunction(stgFunction, sizeof(stgFunction) / sizeof(function));
+	if (!stageController) return;
 
 	ref_count_ptr<StgStageInformation> info = stageController_->GetStageInformation();
 	mt_ = info->GetMersenneTwister();
@@ -1511,6 +1512,7 @@ gstd::value StgStageScript::Func_GetIntersectionRegistedEnemyID(gstd::script_mac
 
 	std::vector<double> listLD;
 	std::vector<StgIntersectionTargetPoint>* listPoint = interSectionManager->GetAllEnemyTargetPoint();
+	listLD.reserve(listPoint->size());
 	for (int iPoint = 0; iPoint < listPoint->size(); iPoint++) {
 		StgIntersectionTargetPoint& target = listPoint->at(iPoint);
 		int id = target.GetObjectID();
@@ -1547,6 +1549,7 @@ gstd::value StgStageScript::Func_GetEnemyIntersectionPosition(gstd::script_machi
 	struct SortDistance {
 		static std::vector<POINT> Sort(int posX, int posY, std::vector<_int64>& listDist, std::vector<POINT>& listRes)
 		{
+			if(listDist.size()<2)return listRes;
 			std::sort(listDist.begin(), listDist.end());
 			std::vector<POINT> listResCopy = listRes;
 			std::vector<_int64> listDistCopy = listDist;
@@ -1574,8 +1577,13 @@ gstd::value StgStageScript::Func_GetEnemyIntersectionPosition(gstd::script_machi
 	std::vector<StgIntersectionTargetPoint>* listPoint = intersectionManager->GetAllEnemyTargetPoint();
 	std::vector<POINT> listRes;
 	std::vector<_int64> listDist;
-	int iPoint = 0;
-	for (iPoint = 0; iPoint < listPoint->size() && countRes > 0; iPoint++) {
+	if(countRes>0){
+      auto const cap=std::min<std::size_t>(listPoint->size(),countRes);
+      listRes.reserve(cap+1);
+      listDist.reserve(cap+1);
+    }
+    int iPoint = 0;
+    for (iPoint = 0; iPoint < listPoint->size() && countRes > 0; iPoint++) {
 		StgIntersectionTargetPoint& target = listPoint->at(iPoint);
 		POINT pos = target.GetPoint();
 		if (listRes.size() < countRes) {
@@ -1603,8 +1611,9 @@ gstd::value StgStageScript::Func_GetEnemyIntersectionPosition(gstd::script_machi
 	}
 
 	std::vector<gstd::value> listV;
-	listRes = SortDistance::Sort(posX, posY, listDist, listRes);
-	for (iPoint = 0; iPoint < listRes.size(); iPoint++) {
+	if(listRes.size()>1)listRes = SortDistance::Sort(posX, posY, listDist, listRes);
+    listV.reserve(listRes.size());
+    for (iPoint = 0; iPoint < listRes.size(); iPoint++) {
 		POINT& pos = listRes[iPoint];
 		std::vector<double> listLD;
 		listLD.push_back(pos.x);
@@ -1799,22 +1808,20 @@ gstd::value StgStageScript::Func_DeleteShotInCircle(gstd::script_machine* machin
 
 	return value();
 }
-gstd::value StgStageScript::Func_CreateShotA1(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	StgStageScript* script = (StgStageScript*)machine->data;
-	StgStageController* stageController = script->stageController_;
+double StgStageScript::CreateNormalShot(StgStageScript* script,double const* args){
+  StgStageController* stageController = script->stageController_;
 
 	ref_count_ptr<StgNormalShotObject>::unsync obj = new StgNormalShotObject(stageController);
 	obj->SetObjectManager(script->objManager_.GetPointer());
 	int id = script->AddObject(obj);
 	if (id != ID_INVALID) {
 		stageController->GetShotManager()->AddShot(obj);
-		double posX = argv[0].as_real();
-		double posY = argv[1].as_real();
-		double speed = argv[2].as_real();
-		double angle = argv[3].as_real();
-		int idShot = (int)argv[4].as_real();
-		int delay = (int)argv[5].as_real();
+		double posX = args[0];
+		double posY = args[1];
+		double speed = args[2];
+		double angle = args[3];
+		int idShot = (int)args[4];
+		int delay = (int)args[5];
 		int typeOwner = script->GetScriptType() == TYPE_PLAYER ? StgShotObject::OWNER_PLAYER : StgShotObject::OWNER_ENEMY;
 
 		obj->SetX(posX);
@@ -1826,7 +1833,12 @@ gstd::value StgStageScript::Func_CreateShotA1(gstd::script_machine* machine, int
 		obj->SetOwnerType(typeOwner);
 	}
 
-	return value(machine->get_engine()->get_real_type(), (double)id);
+	return id;
+}
+gstd::value StgStageScript::Func_CreateShotA1(gstd::script_machine* machine,int argc,gstd::value const* argv){
+  double args[6];
+  for(int i=0;i<6;++i)args[i]=argv[i].as_real();
+  return value(machine->get_engine()->get_real_type(), CreateNormalShot(static_cast<StgStageScript*>(machine->data),args));
 }
 gstd::value StgStageScript::Func_CreateShotA2(gstd::script_machine* machine, int argc, gstd::value const* argv)
 {
@@ -4653,4 +4665,57 @@ gstd::value StgStagePlayerScript::Func_ObjSpell_SetIntersectionLine(gstd::script
 	intersectionManager->AddTarget(target);
 
 	return value();
+}
+
+// Only explicit registry entries reach these leaves. Never specialize a user
+// function just because its script-visible name resembles an engine call.
+gstd::ref_count_ptr<StgPlayerObject>::unsync StgStageScript::PlayerForLeaf(){
+  return stageController_->GetPlayerObject();
+}
+double gstd::object_leaf(NumericBinding binding,void* owner,double const* args) {
+  using enum NumericBinding;
+  auto* script=static_cast<DxScript*>(owner);
+  if(binding==shot_a1)return StgStageScript::CreateNormalShot(static_cast<StgStageScript*>(owner),args);
+  if(binding==player_x||binding==player_y){
+    auto player=static_cast<StgStageScript*>(owner)->PlayerForLeaf();
+    return player==NULL?0.:(binding==player_x?player->GetX():player->GetY());
+  }
+  auto* base=script->GetObjectPointer(static_cast<int>(args[0]));
+  if(binding==deleted)return base==nullptr;
+  if(!base)return 0.;
+  auto* render=base->RenderPart();
+  switch(binding){
+    case render_x_set:if(render)render->SetX(args[1]);break;
+    case render_y_set:if(render)render->SetY(args[1]);break;
+    case render_z:return render?render->RawZ():0.;
+    case alpha:if(render)render->SetAlpha(static_cast<int>(args[1]));break;
+    case scale:if(render){render->SetScaleX(args[1]);render->SetScaleY(args[2]);render->SetScaleZ(args[3]);}break;
+    case position:if(render){render->SetX(args[1]);render->SetY(args[2]);render->SetZ(args[3]);}break;
+    case priority:{
+      int const pos=static_cast<int>(args[1]+.5);
+      double const level=static_cast<double>(pos)/(script->GetObjectManager()->GetRenderBucketCapacity()-1);
+      base->SetRenderPriority(std::clamp(level,0.,1.));
+      break;
+    }
+    case vertex:
+      if(auto* obj=base->PrimPart())
+        obj->SetVertexPosition(static_cast<int>(args[1]),args[2],args[3],args[4]);
+      break;
+    default:{
+      auto* move=base->MovePart();
+      if(!move)return 0.;
+      switch(binding){
+        case get_x:return move->GetPositionX();
+        case get_y:return move->GetPositionY();
+        case get_speed:return move->GetSpeed();
+        case get_angle:return move->GetDirectionAngle();
+        case set_speed:move->SetSpeed(args[1]);break;
+        case set_angle:move->SetDirectionAngle(args[1]);break;
+        case set_x:move->SetPositionX(args[1]);if(render)render->SetX(args[1]);break;
+        case set_y:move->SetPositionY(args[1]);if(render)render->SetY(args[1]);break;
+        default:break;
+      }
+    }
+  }
+  return 0.;
 }

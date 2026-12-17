@@ -1,20 +1,5 @@
-module;
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <bit>
-#include <chrono>
-#include <cmath>
-#include <coroutine>
-#include <cstddef>
-#include <cstdint>
-#include <limits>
-#include <memory>
-#include <numbers>
-#include <span>
-#include <utility>
-#include <vector>
 module dnh.engine.ecs;
+import std;
 
 namespace engine::ecs {
 constexpr unsigned mask_bits = std::numeric_limits<std::uint64_t>::digits;

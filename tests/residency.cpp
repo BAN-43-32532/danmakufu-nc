@@ -1,7 +1,7 @@
+#include <source_location>
 #include <cstdio>
 #include <cstdlib>
 #include <directx/GraphicsSession.hpp>
-#include <source_location>
 import dnh.engine.graphics;
 import dnh.engine.image;
 import dnh.engine.platform;
