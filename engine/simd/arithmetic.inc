@@ -60,7 +60,6 @@ struct D {
 [[gnu::always_inline]] inline auto mask_of(Native::batch_bool_type const& m) -> std::uint64_t { return m.mask(); }
 
 [[gnu::always_inline]] inline auto preserve(std::uint64_t bits, D old, D updated) -> D {
-  if (!bits) return updated;
   return choose(Native::batch_bool_type::from_mask(bits), old, updated);
 }
 

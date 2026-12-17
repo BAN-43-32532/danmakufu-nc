@@ -122,13 +122,55 @@ struct MotionCost {
   [[nodiscard]] auto profitable(std::size_t workers, Id linear, Id polar) const noexcept -> bool;
 };
 
+// A rolling median rejects a single interrupted observation. One sample is a
+// real frame, never a synthetic fork or a replay of the same simulation.
+class MotionFeedback {
+  struct Window {
+    std::array<double, 3> data{};
+    std::size_t           count{};
+    auto                  push(double value) noexcept -> void;
+    [[nodiscard]] auto    median() const noexcept -> double;
+
+    [[nodiscard]] auto ready() const noexcept -> bool { return count >= data.size(); }
+  };
+
+  Window   linear_, polar_, ratio_, excess_;
+  Id       anchor_linear_{}, anchor_polar_{};
+  double   overhead_{};
+  unsigned wait_{}, refresh_{};
+  bool     active_{};
+
+ public:
+  struct Load {
+    std::size_t workers;
+    Id          linear, polar;
+  };
+
+  struct Sample {
+    Id     linear, polar;
+    double linear_ns, polar_ns;
+  };
+
+  auto               serial(Sample sample) noexcept -> void;
+  [[nodiscard]] auto probe(Load load) noexcept -> bool;
+  auto               parallel(Load load, double elapsed_ns) noexcept -> void;
+};
+
 class Motion {
-  // Median of three is the smallest window that rejects one slow wake-up.
-  std::array<double, 3> dispatch_{};
-  std::size_t           sample_{}, until_probe_{};
-  MotionCost            measured_{};
-  std::size_t           measured_workers_{};
-  simd::tier            measured_tier_{};
+  // Identical angle/turn bit patterns evolve in lockstep until an edit,
+  // freeze, partial frame or structural change invalidates the grouping.
+  struct Direction {
+    double     degrees, turn;
+    simd::Pair wave;
+  };
+
+  std::vector<Direction> directions_;
+  std::vector<Id>        members_;
+  unsigned               stable_{};
+  auto                   share(simd::Plan const&, bool subset) -> bool;
+  MotionFeedback         feedback_;
+  std::size_t            measured_workers_{};
+  simd::tier             measured_tier_{};
 
   struct Selection {
     bool                           rates_dirty{true}, constant_speed{}, constant_angle{};

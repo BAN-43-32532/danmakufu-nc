@@ -21,10 +21,6 @@ struct Slice {
     }
   }
 
-  [[gnu::always_inline]] inline auto frozen(MotionMode mode) const -> Bits {
-    return mode.frozen ? ((*mode.frozen)[i / 64] >> (i % 64)) & live() : 0;
-  }
-
   [[gnu::always_inline]] inline auto live() const -> Bits { return (Bits{1} << count) - 1; }
 };
 
@@ -53,6 +49,35 @@ template<class Fn>
   }
 }
 
+// Select one compiled loop per block. The linear kernel has no angle column.
+template<bool PolarMotion, class Fn>
+[[gnu::always_inline]] inline auto select_mode(MotionMode mode, Fn fn) -> void {
+  auto select_angle = [&]<bool Constant, bool Frozen> [[gnu::always_inline]] () {
+    if constexpr (PolarMotion) {
+      if (mode.constant_angle) return fn.template operator()<Constant, true, Frozen>();
+    }
+    fn.template operator()<Constant, false, Frozen>();
+  };
+  if (mode.frozen) {
+    if (mode.constant_speed) return select_angle.template operator()<true, true>();
+    return select_angle.template operator()<false, true>();
+  }
+  if (mode.constant_speed) return select_angle.template operator()<true, false>();
+  select_angle.template operator()<false, false>();
+}
+
+template<bool Frozen>
+[[gnu::always_inline]] inline auto held(Mask const* bits, std::size_t i) -> Bits {
+  if constexpr (Frozen) return ((*bits)[i / 64] >> (i % 64)) & ((Bits{1} << width) - 1);
+  return 0;
+}
+
+template<bool Frozen>
+[[gnu::always_inline]] inline auto commit(Bits bits, D old, D updated) -> D {
+  if constexpr (Frozen) return preserve(bits, old, updated);
+  return updated;
+}
+
 struct Logic {
   [[gnu::always_inline]] static inline auto coast(Linear& b, Bounds const& r, Mask& m, std::size_t n) noexcept -> void {
     batches(n, [&] [[gnu::always_inline]] (auto batch) {
@@ -66,20 +91,22 @@ struct Logic {
 
   [[gnu::always_inline]] static inline auto
   linear(Linear& b, Bounds const& r, Mask& m, std::size_t n, MotionMode mode) noexcept -> void {
-    batches(n, [&] [[gnu::always_inline]] (auto batch) {
-      auto const frozen = batch.frozen(mode);
-      auto       vx = batch.read(b.vx), vy = batch.read(b.vy);
-      if (!mode.constant_speed) {
-        vx = preserve(frozen, vx, speed(vx, batch.read(b.ax), batch.read(b.limit_x)));
-        vy = preserve(frozen, vy, speed(vy, batch.read(b.ay), batch.read(b.limit_y)));
-        batch.write(b.vx, vx);
-        batch.write(b.vy, vy);
-      }
-      auto const x0 = batch.read(b.x), y0 = batch.read(b.y);
-      auto       x = preserve(frozen, x0, x0 + vx), y = preserve(frozen, y0, y0 + vy);
-      batch.write(b.x, x);
-      batch.write(b.y, y);
-      m[batch.i / 64] |= (clip(x, y, r) & batch.live()) << (batch.i % 64);
+    select_mode<false>(mode, [&]<bool Constant, bool, bool Frozen> [[gnu::always_inline]] () {
+      batches(n, [&] [[gnu::always_inline]] (auto batch) {
+        auto const frozen = held<Frozen>(mode.frozen, batch.i);
+        auto       vx = batch.read(b.vx), vy = batch.read(b.vy);
+        if constexpr (!Constant) {
+          vx = commit<Frozen>(frozen, vx, speed(vx, batch.read(b.ax), batch.read(b.limit_x)));
+          vy = commit<Frozen>(frozen, vy, speed(vy, batch.read(b.ay), batch.read(b.limit_y)));
+          batch.write(b.vx, vx);
+          batch.write(b.vy, vy);
+        }
+        auto const x0 = batch.read(b.x), y0 = batch.read(b.y);
+        auto const x = commit<Frozen>(frozen, x0, x0 + vx), y = commit<Frozen>(frozen, y0, y0 + vy);
+        batch.write(b.x, x);
+        batch.write(b.y, y);
+        m[batch.i / 64] |= (clip(x, y, r) & batch.live()) << (batch.i % 64);
+      });
     });
   }
 

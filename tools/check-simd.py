@@ -36,6 +36,25 @@ def inspect_kernel(key: str, tier: str, kind: str, rows: list[Row]) -> None:
     if tier != "scalar":
         expected = {"avx2": 256, "avx512": 512}.get(tier, 128)
         require(width == expected, key + " unexpected vector width")
+        if kind == "logic" and key.endswith(("/linear", "/polar")):
+            # Each mode must have a straight-line packed body, with only
+            # the loop latch branching. Exclude tail copies and cold exits.
+            loops = 0
+            addresses = {pc: i for i, (pc, _, _) in enumerate(rows)}
+            for stop, (pc, op, args) in enumerate(rows):
+                if not op.startswith("j") or op == "jmp" or not args.startswith("0x"):
+                    continue
+                target = int(args.split()[0], 16)
+                if target >= pc or target not in addresses:
+                    continue
+                body = rows[addresses[target]:stop]
+                if any(name.startswith(("j", "call")) for _, name, _ in body):
+                    continue
+                if any(PACKED.match(name) for _, name, _ in body):
+                    loops += 1
+            expected_loops = 8 if key.endswith("/polar") else 4
+            require(loops == expected_loops, f"{key} straight-line packed loops={loops}/{expected_loops}")
+            print(f"{key} straight-line packed loops={loops}")
         if kind == "logic":
             require(packed > 0 and scalar == 0, key + " scalar arithmetic")
         elif expected > 128:

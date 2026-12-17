@@ -18,7 +18,8 @@ struct DD {
 [[gnu::always_inline]] inline auto nearest(D x) -> D { return (x + 0x1.8p52) - 0x1.8p52; }
 
 struct Result {
-  D sine, cosine;
+  D                       sine, cosine;
+  Native::batch_bool_type valid{};
 };
 
 [[gnu::always_inline]] inline auto evaluate(D input, Result& result) -> std::uint64_t {
@@ -59,12 +60,67 @@ struct Result {
   auto const tiny = (x < 0x1p-27) & (x > -0x1p-27);
   result.sine     = choose(tiny, x, s);
   result.cosine   = choose(tiny, D(1.), c);
-  return (~mask_of(valid & (tiny | safe))) & ((std::uint64_t{1} << width) - 1);
+  result.valid    = valid & (tiny | safe);
+  return (~mask_of(result.valid)) & ((std::uint64_t{1} << width) - 1);
 }
 }  // namespace
 
 namespace {
 struct Trig {
+  struct Masks {
+    Mask& outside;
+    Mask& uncertain;
+  };
+
+  template<bool Constant, bool Fixed, bool Frozen, bool Tail>
+  [[gnu::always_inline]] static inline auto
+  advance(Polar& b, Bounds const& r, Masks masks, Mask const* hold, Slice<Tail> batch) noexcept -> void {
+    auto [m, pending] = masks;
+    auto const i = batch.i, frozen = held<Frozen>(hold, i);
+    auto       a = batch.read(b.degrees);
+    if constexpr (!Fixed) {
+      auto const turn = batch.read(b.turn);
+      a               = commit<Frozen>(frozen, a, choose(turn == 0., a, a + turn));
+      batch.write(b.degrees, a);
+    }
+    Result     wave{0., 0.};
+    auto const uncertain = evaluate(a * 0x1.921fb54442d18p1 / 180., wave);
+    pending[i / 64]     |= (uncertain & batch.live() & ~frozen) << (i % 64);
+    auto v               = batch.read(b.speed);
+    if constexpr (!Constant) {
+      v = commit<Frozen>(frozen, v, speed(v, batch.read(b.accel), batch.read(b.limit)));
+      batch.write(b.speed, v);
+    }
+    auto const x0 = batch.read(b.x), y0 = batch.read(b.y);
+    // Keep the Ziv predicate in vector registers until both stores.
+    auto       accepted = wave.valid;
+    if constexpr (Frozen) accepted = accepted & ~Native::batch_bool_type::from_mask(frozen);
+    auto const x = choose(accepted, x0 + v * wave.cosine, x0);
+    auto const y = choose(accepted, y0 + v * wave.sine, y0);
+    batch.write(b.x, x);
+    batch.write(b.y, y);
+    m[i / 64] |= (clip(x, y, r) & batch.live()) << (i % 64);
+  }
+
+  [[gnu::always_inline]] static inline auto
+  polar(Polar& b, Bounds const& r, Mask& m, std::size_t n, MotionMode mode) noexcept -> Statistics {
+    Mask       pending{};
+    auto const end = n - n % width;
+    select_mode<true>(mode, [&]<bool Constant, bool Fixed, bool Frozen> [[gnu::always_inline]] () {
+      for (std::size_t i = 0; i < end; i += width)
+        advance<Constant, Fixed, Frozen>(b, r, {m, pending}, mode.frozen, Slice<false>{i, width});
+    });
+    // One common partial vector. The uniform-rate flags imply actual zero
+    // columns, so executing the general formula preserves signed zeros.
+    if (end < n) {
+      Mask const empty{};
+      advance<false, false, true>(b, r, {m, pending}, mode.frozen ? mode.frozen : &empty, Slice<true>{end, n - end});
+    }
+    if ((pending[0] | pending[1] | pending[2] | pending[3]) != 0) [[unlikely]]
+      return detail::finish(b, r, m, pending);
+    return {};
+  }
+
   [[gnu::always_inline]] static inline auto
   candidate(Column const& a, Waves& w, Mask& uncertain, std::size_t n) noexcept -> void {
     std::size_t i = 0;

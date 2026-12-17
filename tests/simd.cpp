@@ -214,6 +214,27 @@ void logic(Plan p, Plan scalar) {
     check(ma == mb && std::memcmp(&c, &d, sizeof(c)) == 0);
     Mask hold{};
     for (unsigned j = 0; j < n; j += 3) hold[j / 64] |= std::uint64_t{1} << (j % 64);
+    for (bool constant: {false, true})
+      for (bool fixed: {false, true})
+        for (bool masked: {false, true}) {
+          auto l = init;
+          auto v = polar;
+          if (constant) {
+            l.ax.fill(-0.);
+            l.ay.fill(0.);
+            v.accel.fill(-0.);
+          }
+          if (fixed) v.turn.fill(-0.);
+          auto const* mask = masked ? &hold : nullptr;
+          auto        l0   = l;
+          auto        v0   = v;
+          scalar.linear(l0, r, ma, n, {mask});
+          p.linear(l, r, mb, n, {mask, constant});
+          check(ma == mb && !std::memcmp(&l0, &l, sizeof(l)));
+          scalar.polar(v0, r, ma, n, {mask});
+          p.polar(v, r, mb, n, {mask, constant, fixed});
+          check(ma == mb && !std::memcmp(&v0, &v, sizeof(v)));
+        }
     auto frozen = polar;
     p.polar(frozen, r, mb, n, {&hold});
     auto held = init;

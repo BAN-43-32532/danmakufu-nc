@@ -425,6 +425,50 @@ void resident() {
   }
 }
 
+void directions() {
+  // Compare a stable dense layout against independent per-slot evolution.
+  for (auto name: {"scalar", "sse2", "sse41", "avx2", "avx512"}) {
+    engine::simd::Plan plan;
+    if (!plan.select(name)) continue;
+    Motion              pool;
+    std::vector<Handle> h;
+    std::vector<Lane>   ref;
+    for (Id i = 0; i < 2 * engine::simd::capacity + 1; ++i) {
+      Lane v{0., 0., double(i % 9), i % 3 ? -0. : 10., 0., i % 2 ? 0. : .125, 12., 0.};
+      ref.push_back(v);
+      h.push_back(pool.append(i, Kind::polar, v));
+    }
+    auto equal = [](double a, double b) { return !std::memcmp(&a, &b, sizeof(a)); };
+    for (unsigned frame = 0; frame < 36; ++frame) {
+      if (frame == 6) pool.field(*pool.slot(h[1]), Field::angle) = ref[1].b = 20.;
+      if (frame == 12) pool.field(*pool.slot(h[2]), Field::turn) = ref[2].d = -1.;
+      if (frame == 24) check(pool.erase(h[3]));
+      if (frame == 30) pool.field(*pool.slot(h[4]), Field::accel) = ref[4].c = .25;
+      for (auto key: h) {
+        if (!pool.slot(key) || (frame == 19 && key.id == 5)) continue;
+        bool const frozen = frame == 18 && key.id == 6;
+        check(pool.select(key, key.id, {frozen, false}));
+        if (frozen) continue;
+        auto& v = ref[key.id];
+        v.a    += v.c;
+        if (v.d != 0.) v.b += v.d;
+        auto w = engine::simd::reference(v.b * std::numbers::pi / 180.);
+        v.x   += v.a * w.cosine;
+        v.y   += v.a * w.sine;
+      }
+      check(!pool.run_selected(plan, {-12., -12., 12., 12.}, nullptr));
+      for (auto key: h) {
+        auto const* s = pool.slot(key);
+        if (!s) continue;
+        auto const& v = ref[key.id];
+        auto        a = pool.result(*s);
+        check(equal(a.x, v.x) && equal(a.y, v.y) && equal(a.a, v.a) && equal(a.b, v.b));
+        if (frame != 19 || key.id != 5) check(a.outside == (std::abs(v.x) > 12. || std::abs(v.y) > 12.));
+      }
+    }
+  }
+}
+
 void lifetime() {
   StgMoveObject escaped(nullptr);
   escaped.SetPositionX(15.);
@@ -474,7 +518,44 @@ void lifetime() {
   check(escaped.GetPositionX() == 25.);
 }
 
+void feedback() {
+  MotionFeedback f;
+  constexpr Id   n = 16 * engine::simd::capacity;
+  for (unsigned i = 0; i < 3; ++i) {
+    check(!f.probe({4, n, 0}));
+    f.serial({n, 0, 1000., 0.});
+  }
+  check(!f.probe({1, n, 0}));
+  for (double t: {400., 5000., 420.}) {
+    check(f.probe({4, n, 0}));
+    f.parallel({4, n, 0}, t);
+  }
+  check(f.probe({4, n, 0}));
+  f.parallel({4, n, 0}, 1200.);
+  check(!f.probe({4, n, 0}));
+  for (int i = 0; i < 3; ++i) {
+    f.serial({n, 0, 3000., 0.});
+    check(!f.probe({4, n, 0}));
+  }
+  for (int i = 0; i < 3; ++i) f.serial({n, 0, 1000., 0.});
+  check(f.probe({4, 2 * n, 0}));
+  for (double t: {2200., 2500., 2150.}) {
+    f.parallel({4, 2 * n, 0}, t);
+    if (t != 2150.) check(f.probe({4, 2 * n, 0}));
+  }
+  check(!f.probe({4, 2 * n, 0}));
+  unsigned probes = 0;
+  for (unsigned i = 0; i < 180; ++i) {
+    if (f.probe({4, 2 * n, 0})) {
+      f.parallel({4, 2 * n, 0}, 600.);
+      ++probes;
+    } else f.serial({2 * n, 0, 2000., 0.});
+  }
+  check(probes > 3);
+}
+
 void schedule(engine::jobs::JobSystem& jobs) {
+  feedback();
   Motion             m;
   engine::simd::Plan plan;
   auto const         workers = jobs.compute_workers();
@@ -610,7 +691,7 @@ void kernels(Id n, bool shared) {
 
   auto const                          blocks = n / (2 * capacity);
   std::vector<std::unique_ptr<Trial>> trials;
-  for (auto name: {"scalar", "sse2", "avx2"}) {
+  for (auto name: {"scalar", "sse2", "sse41", "avx2"}) {
     auto test = std::make_unique<Trial>();
     if (!test->plan.select(name)) continue;
     test->xy.resize(blocks);
@@ -703,6 +784,7 @@ int main(int argc, char** argv) {
   semantic(512, 2);
   storage();
   resident();
+  directions();
   lifetime();
   engine::jobs::JobSystem jobs;
   check(bool(jobs.start()));

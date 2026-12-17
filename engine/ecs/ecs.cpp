@@ -49,6 +49,7 @@ auto Motion::append(Id id, Kind kind, Lane const& v) -> Handle {
     p.limit_x[j] = v.e;
     p.limit_y[j] = v.f;
   } else {
+    stable_       = 0;
     auto& p       = polar_.add(h);
     p.x[j]        = v.x;
     p.y[j]        = v.y;
@@ -78,6 +79,7 @@ auto Motion::field(HandleSlot const& s, Field f) noexcept -> double& {
     case Field::limit_y: return p.limit_y[j];
     }
   }
+  if (f == Field::angle || f == Field::turn || f == Field::accel) stable_ = 0;
   if (f == Field::accel || f == Field::turn) polar_.meta[i].rates_dirty = true;
   auto& p = *polar_.chunks[i];
   switch (f) {
@@ -98,7 +100,8 @@ auto Motion::erase(Handle h) noexcept -> bool {
   if (!s) return false;
   reusable_    = false;
   auto& owners = (s->kind() == Kind::linear || s->kind() == Kind::delay) ? linear_.owners : polar_.owners;
-  auto  last   = owners.back();
+  if (&owners == &polar_.owners) stable_ = 0;
+  auto last = owners.back();
   if (last.id != h.id) {
     auto const& src = *slot(last);
     for (auto f:
@@ -227,6 +230,147 @@ auto MotionCost::profitable(std::size_t workers, Id linear, Id polar) const noex
   return dispatch_ns >= 0 && (work - longest) * helpers / (helpers + 1.) > dispatch_ns;
 }
 
+auto MotionFeedback::Window::push(double value) noexcept -> void { data[count++ % data.size()] = value; }
+
+auto MotionFeedback::Window::median() const noexcept -> double {
+  auto sorted = data;
+  std::sort(sorted.begin(), sorted.end());
+  return sorted[sorted.size() / 2];
+}
+
+auto MotionFeedback::serial(Sample sample) noexcept -> void {
+  auto const [linear, polar, linear_ns, polar_ns] = sample;
+  if (linear && linear_ns > 0.) linear_.push(linear_ns / linear);
+  if (polar && polar_ns > 0.) polar_.push(polar_ns / polar);
+}
+
+// One nominal second between serial refreshes or one-frame retrials.
+// A factor-of-two load change starts a new regime without waiting for a timer.
+namespace { constexpr unsigned observation_period = 60; }  // namespace
+
+auto MotionFeedback::probe(Load load) noexcept -> bool {
+  auto const [workers, linear, polar] = load;
+  if (workers < 2 || (linear && !linear_.ready()) || (polar && !polar_.ready())) return false;
+  MotionCost cost{overhead_, linear_.median(), polar_.median()};
+  auto const work = linear * cost.linear_ns + polar * cost.polar_ns;
+  if (!(work > 0.)) return false;
+  // Price both populations with the SAME observations: migration between
+  // core classes must not look like a structural load change during cooldown.
+  auto const previous = anchor_linear_ * cost.linear_ns + anchor_polar_ * cost.polar_ns;
+  if (previous == 0. || work >= 2. * previous || work * 2. <= previous) {
+    anchor_linear_ = linear;
+    anchor_polar_  = polar;
+    ratio_ = excess_ = {};
+    active_          = false;
+    wait_ = refresh_ = 0;
+    overhead_        = 0.;
+  }
+  if (active_) {
+    if (++refresh_ >= observation_period) {
+      refresh_ = 0;
+      return false;
+    }
+    if (cost.profitable(workers, linear, polar)) return true;
+    active_ = false;
+    wait_   = observation_period;
+  }
+  if (wait_) {
+    --wait_;
+    return false;
+  }
+  return true;
+}
+
+auto MotionFeedback::parallel(Load load, double elapsed_ns) noexcept -> void {
+  auto const [workers, linear, polar] = load;
+  auto const l = linear_.median(), p = polar_.median();
+  auto const work = linear * l + polar * p;
+  if (!(work > 0.)) return;
+  auto const longest = std::max(
+    double(std::min<std::size_t>(simd::capacity, linear)) * l, double(std::min<std::size_t>(simd::capacity, polar)) * p
+  );
+  // Charge everything above the greedy compute bound to dispatch, including
+  // cache movement, contention and wake-up latency. Normalize for changing load.
+  auto const ideal = longest + (work - longest) / (double(workers) + 1.);
+  ratio_.push(elapsed_ns / work);
+  excess_.push(std::max(0., elapsed_ns - ideal));
+  if (!ratio_.ready()) return;
+  overhead_           = excess_.median();
+  auto const relative = ratio_.median();
+  // Reserve one extra compute wave on entry. Once active, exit at
+  // break-even. The measured overhead includes slow wakeups and migration.
+  active_             = relative < 1. && (active_ || relative * work + ideal < work);
+  if (!active_) wait_ = observation_period;
+}
+
+auto Motion::share(simd::Plan const& plan, bool subset) -> bool {
+  auto const n = polar_.owners.size();
+  if (n < simd::capacity) return false;
+  if (subset && (polar_.selected != n || std::any_of(polar_.active.begin(), polar_.active.end(), [&](Id i) {
+    return polar_.meta[i].held != 0;
+  }))) {
+    stable_ = 0;
+    return false;
+  }
+  // Wait for a full serial calibration window before paying to group
+  // directions. One attempt per stable layout, no lookup on rejected frames.
+  constexpr unsigned window = 3;
+  if (stable_ < window) {
+    ++stable_;
+    return false;
+  }
+  if (stable_ == window) {
+    ++stable_;
+    directions_.clear();
+    // Require table + dense ids to fit in the traffic budget of two
+    // skipped double columns. Open addressing at <= half load.
+    auto const      budget = n * (2 * sizeof(double) - sizeof(Id)) / sizeof(Direction);
+    std::vector<Id> table(std::bit_ceil(2 * budget));
+    members_.resize(n);
+    auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
+    for (std::size_t i = 0; i < n; ++i) {
+      auto const& p = *polar_.chunks[i / simd::capacity];
+      auto const  j = i % simd::capacity;
+      if (p.accel[j] != 0.) {
+        directions_.clear();
+        return false;
+      }
+      auto const a = bits(p.degrees[j]), t = bits(p.turn[j]);
+      // Fibonacci hashing mixes exponent and mantissa. Resolve collisions
+      // by comparing both complete keys, including signed zeros.
+      auto       k =
+        ((a ^ std::rotl(t, 32)) * 0x9e3779b97f4a7c15ULL) >> static_cast<unsigned>(std::countl_zero(table.size() - 1));
+      while (table[k]) {
+        auto const& v = directions_[table[k] - 1];
+        if (bits(v.degrees) == a && bits(v.turn) == t) break;
+        k = (k + 1) & (table.size() - 1);
+      }
+      if (!table[k]) {
+        if (directions_.size() == budget) {
+          directions_.clear();
+          return false;
+        }
+        directions_.push_back({p.degrees[j], p.turn[j], {}});
+        table[k] = static_cast<Id>(directions_.size());
+      }
+      members_[i] = table[k] - 1;
+    }
+  }
+  for (std::size_t i = 0; i < directions_.size(); i += simd::capacity) {
+    alignas(64) simd::Column radians;
+    simd::Waves              waves;
+    auto const               count = std::min(simd::capacity, directions_.size() - i);
+    for (std::size_t j = 0; j < count; ++j) {
+      auto& d = directions_[i + j];
+      if (d.turn != 0.) d.degrees += d.turn;
+      radians[j] = d.degrees * std::numbers::pi / 180.;
+    }
+    plan.sincos(radians, waves, count);
+    for (std::size_t j = 0; j < count; ++j) directions_[i + j].wave = {waves.sine[j], waves.cosine[j]};
+  }
+  return !directions_.empty();
+}
+
 auto Motion::step(
   simd::Plan const& plan,
   simd::Bounds      bounds,
@@ -241,11 +385,34 @@ auto Motion::step(
   auto const count        = first + (subset ? polar_.active.size() : polar_.size());
   auto const linear_count = subset ? linear_.selected : static_cast<Id>(linear_.owners.size());
   auto const polar_count  = subset ? polar_.selected : static_cast<Id>(polar_.owners.size());
-  auto const visit        = [&](auto& pool, std::size_t k, auto batch) {
+  // Direction evaluation is a common serial prefix, independent of how
+  // many workers apply the resulting velocities. Recalibrate on transition.
+  bool const was_shared   = !directions_.empty();
+  bool const shared       = share(plan, subset);
+  if (!shared) directions_.clear();
+  if (was_shared != shared) feedback_ = {};
+  auto const visit = [&](auto& pool, std::size_t k, auto batch) {
     auto const i = subset ? pool.active[k] : k;
     auto&      m = pool.meta[i];
     auto&      p = *pool.chunks[i];
     auto const n = std::min(simd::capacity, pool.owners.size() - i * simd::capacity);
+    if constexpr (requires { p.degrees; }) {
+      if (shared) {
+        m.outside = {};
+        for (std::size_t j = 0; j < n; ++j) {
+          auto const& d = directions_[members_[i * simd::capacity + j]];
+          p.degrees[j]  = d.degrees;
+          auto const x = p.x[j] += p.speed[j] * d.wave.cosine;
+          auto const y = p.y[j]    += p.speed[j] * d.wave.sine;
+          auto const outside        = unsigned(x < bounds.left)
+                                    | unsigned(x > bounds.right)
+                                    | unsigned(y < bounds.top)
+                                    | unsigned(y > bounds.bottom);
+          m.outside[j / mask_bits] |= std::uint64_t{outside} << (j % mask_bits);
+        }
+        return;
+      }
+    }
     if (!subset || n == m.count) {
       // Writable rate access invalidates the summary. Recheck once after
       // edits, never scan acceleration columns on an unchanged coast frame.
@@ -284,40 +451,28 @@ auto Motion::step(
       if (workers != measured_workers_ || measured_tier_ != plan.level()) {
         measured_workers_ = workers;
         measured_tier_    = plan.level();
-        measured_         = {};
-        sample_ = until_probe_ = 0;
+        feedback_         = {};
       }
-      auto const& cost = override_cost ? *override_cost : measured_;
-      if (
-        !override_cost && (!until_probe_ || (first && cost.linear_ns == 0.) || (polar_count && cost.polar_ns == 0.))
-      ) {
-        // Calibrate lazily on real independent work. No speculative double-stepping.
-        using Clock        = std::chrono::steady_clock;
-        auto const elapsed = [](Clock::time_point begin) {
-          return std::chrono::duration<double, std::nano>(Clock::now() - begin).count();
-        };
-        auto start = Clock::now();
-        jobs->parallel_for(workers + 1, 1, [](std::size_t) {});
-        auto const latency = elapsed(start);
-        if (!sample_) dispatch_.fill(latency);
-        dispatch_[sample_++ % dispatch_.size()] = latency;
-        auto sorted                             = dispatch_;
-        std::sort(sorted.begin(), sorted.end());
-        measured_.dispatch_ns = sorted[sorted.size() / 2];
-        // One fresh observation per nominal second of eligible work.
-        until_probe_          = sample_ < dispatch_.size() ? 0 : 60;
-        start                 = Clock::now();
+      if (override_cost) {
+        if (override_cost->profitable(workers, linear_count, polar_count)) {
+          jobs->parallel_for(count, 1, step);
+          return true;
+        }
+      } else {
+        using Clock         = std::chrono::steady_clock;
+        auto const elapsed  = [](auto a, auto b) { return std::chrono::duration<double, std::nano>(b - a).count(); };
+        auto const use_pool = feedback_.probe({workers, linear_count, polar_count});
+        auto const start    = Clock::now();
+        if (use_pool) {
+          jobs->parallel_for(count, 1, step);
+          feedback_.parallel({workers, linear_count, polar_count}, elapsed(start, Clock::now()));
+          return true;
+        }
         for (std::size_t i = 0; i < first; ++i) step(i);
-        if (linear_count) measured_.linear_ns = elapsed(start) / linear_count;
-        start = Clock::now();
+        auto const mid = Clock::now();
         for (std::size_t i = first; i < count; ++i) step(i);
-        if (polar_count) measured_.polar_ns = elapsed(start) / polar_count;
+        feedback_.serial({linear_count, polar_count, elapsed(start, mid), elapsed(mid, Clock::now())});
         return false;
-      }
-      if (!override_cost) --until_probe_;
-      if (cost.profitable(workers, linear_count, polar_count)) {
-        jobs->parallel_for(count, 1, step);
-        return true;
       }
     }
     for (std::size_t i = 0; i < count; ++i) step(i);
