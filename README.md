@@ -8,16 +8,16 @@ Danmakufu: New Classic is a 64-bit Windows runtime for Touhou Danmakufu ph3 and 
 
 ## Run a game
 
-1. Download `dnc.exe` and `dnc_config.exe` from the [latest release](https://github.com/BAN-43-32532/danmakufu-nc/releases/latest).
+1. Download `dnc_vX.Y.Z.zip` from [lenen.vip/dnc](https://lenen.vip/dnc) or the [latest GitHub release](https://github.com/BAN-43-32532/danmakufu-nc/releases/latest) and extract `dnc.exe` and `dnc_config.exe`.
 2. Put both files in the game folder alongside its scripts, assets and any existing `th_dnh.def`. Keep the original executable and back up your saves before switching runtimes.
 3. Open `dnc_config.exe` to choose the graphics backend, scaling, controls, script encoding and interface language. Select **Start Game** or run `dnc.exe` directly.
 
 ## Build on Windows
 
-Use WinLibs GCC 16.2 (x86-64, UCRT, C++26 reflection and modules), CMake 4.3 or newer, Ninja, Git and Python 3. Put the WinLibs `bin` directory first on PATH. The first configure step downloads the matching CMake module-support metadata. Third-party source dependencies are included.
+Use WinLibs GCC 16.2 (x86-64, UCRT, C++26 reflection and modules), CMake 4.3 or newer, Ninja, Git and Python 3. Put the WinLibs `bin` directory first on PATH. The first configure step downloads the matching CMake module-support metadata. Upstream third-party libraries are tracked as Git submodules under `third_party/` (with local CMake glue, wrappers, and header overlays kept outside the submodules under `third_party/wrappers/` and `third_party/overlays/`; `third_party/core-math/` remains vendored because of local `-mno-fma` rounding changes).
 
 ```powershell
-git clone https://github.com/BAN-43-32532/danmakufu-nc.git
+git clone --recurse-submodules https://github.com/BAN-43-32532/danmakufu-nc.git
 cd danmakufu-nc
 cmake --preset release
 cmake --build --preset release --target dnc dnc_config

@@ -45,20 +45,27 @@ function(dnc_apply_engine_checks target)
         "$<$<BOOL:${DNH_ENABLE_UBSAN}>:-fsanitize=undefined;-fsanitize-undefined-trap-on-error;-fstack-protector-strong>")
 endfunction()
 
-file(GLOB zlib_sources CONFIGURE_DEPENDS third_party/zlib/*.c)
-add_library(zlib STATIC ${zlib_sources})
+add_library(zlib STATIC
+    third_party/zlib/adler32.c third_party/zlib/crc32.c third_party/zlib/inffast.c
+    third_party/zlib/inflate.c third_party/zlib/inftrees.c third_party/zlib/zutil.c)
 target_include_directories(zlib PUBLIC third_party/zlib)
 
 add_library(ogg STATIC third_party/ogg/src/bitwise.c third_party/ogg/src/framing.c)
 target_include_directories(ogg PUBLIC third_party/ogg/include)
 
-file(GLOB vorbis_sources CONFIGURE_DEPENDS third_party/vorbis/lib/*.c)
-add_library(vorbis STATIC ${vorbis_sources})
+add_library(vorbis STATIC
+    third_party/vorbis/lib/analysis.c third_party/vorbis/lib/bitrate.c third_party/vorbis/lib/block.c
+    third_party/vorbis/lib/codebook.c third_party/vorbis/lib/envelope.c third_party/vorbis/lib/floor0.c
+    third_party/vorbis/lib/floor1.c third_party/vorbis/lib/info.c third_party/vorbis/lib/lookup.c
+    third_party/vorbis/lib/lpc.c third_party/vorbis/lib/lsp.c third_party/vorbis/lib/mapping0.c
+    third_party/vorbis/lib/mdct.c third_party/vorbis/lib/psy.c third_party/vorbis/lib/registry.c
+    third_party/vorbis/lib/res0.c third_party/vorbis/lib/sharedbook.c third_party/vorbis/lib/smallft.c
+    third_party/vorbis/lib/synthesis.c third_party/vorbis/lib/vorbisfile.c third_party/vorbis/lib/window.c)
 target_include_directories(vorbis PUBLIC third_party/vorbis/include PRIVATE third_party/vorbis/lib)
 target_link_libraries(vorbis PUBLIC ogg)
 
-add_library(dr_mp3 STATIC third_party/dr_mp3/dr_mp3.c)
-target_include_directories(dr_mp3 PUBLIC third_party/dr_mp3)
+add_library(dr_mp3 STATIC third_party/wrappers/dr_mp3.c)
+target_include_directories(dr_mp3 PUBLIC third_party/dr_libs)
 target_compile_definitions(dr_mp3 PUBLIC DR_MP3_NO_STDIO PRIVATE DR_MP3_IMPLEMENTATION DR_MP3_FLOAT_OUTPUT)
 
 # Keep Windows video and HID/XInput, without SDL's legacy DirectInput backend.
@@ -84,6 +91,7 @@ foreach(fn IN ITEMS tan atan asin acos atan2 log log10 pow)
     target_sources(core_math PRIVATE third_party/core-math/${fn}/${fn}.c)
 endforeach()
 add_library(spdlog STATIC third_party/spdlog/src/spdlog.cpp third_party/spdlog/src/async.cpp)
+target_include_directories(spdlog SYSTEM BEFORE PUBLIC third_party/overlays/spdlog/include)
 target_include_directories(spdlog SYSTEM PUBLIC third_party/spdlog/include)
 target_compile_definitions(spdlog PUBLIC SPDLOG_COMPILED_LIB SPDLOG_USE_STD_FORMAT SPDLOG_DISABLE_DEFAULT_LOGGER)
 target_compile_definitions(spdlog PRIVATE SPDLOG_NO_EXCEPTIONS)
