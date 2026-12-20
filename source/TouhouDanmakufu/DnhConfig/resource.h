@@ -53,16 +53,15 @@
 #define IDC_PAD_LABEL                     1149
 #define IDC_CACHE_LABEL                   1150
 #define IDC_GPU_LABEL                     1151
+#define IDC_DOWNLOAD_LINKS                1152
 #define IDC_BACKEND_AUTO                1200
 #define ID_MENUITEM_MAIN_EXIT           40001
 
-// Next default values for new objects
-// 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        107
-#define _APS_NEXT_COMMAND_VALUE         40002
-#define _APS_NEXT_CONTROL_VALUE         1152
-#define _APS_NEXT_SYMED_VALUE           101
+#define _APS_NEXT_RESOURCE_VALUE 107
+#define _APS_NEXT_COMMAND_VALUE 40002
+#define _APS_NEXT_CONTROL_VALUE 1153
+#define _APS_NEXT_SYMED_VALUE 101
 #endif
 #endif

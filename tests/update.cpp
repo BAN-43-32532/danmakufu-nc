@@ -79,9 +79,15 @@ void network(std::string base, std::string key) {
   sig[0] ^= 1;
   check(!verify(body, sig, key) && !verify(body, sig.substr(1), key));
   auto parsed = parse(body, source);
-  check(parsed && parsed->notes[1] == "新版本" && parsed->config.url == base + "/ok/dnc_config.exe");
+  check(parsed && parsed->has_target() && parsed->notes[1] == "新版本" && parsed->config.url == base + "/ok/dnc_config.exe");
+  auto manual = parse(R"({"version":"0.2.0","archive":"dnc_v0.2.0.zip","platforms":["windows"],"notes_zh":"新版本"})", source);
+  check(manual && !manual->has_target() && manual->tag == "0.2.0" && manual->notes[1] == "新版本");
+  auto extra = parse("{\"unknown\":0," + body.substr(1), source);
+  check(extra && extra->has_target() && extra->tag == parsed->tag);
   for (auto bad : {body+"x", body+std::string(65536, ' '), body.substr(1), std::string("{}"),
-                   "{\"version\":\"1.0.0\"," + body.substr(1), "{\"unknown\":0," + body.substr(1)})
+                   "{\"version\":\"1.0.0\"," + body.substr(1),
+                   std::string(R"({"version":"0.2.0","dnc_file":"dnc.exe"})"),
+                   std::string(R"({"version":"0.2.0","bad":invalid})")})
     check(!parse(bad, source));
   for (auto path : {"../file.exe", "https://elsewhere.invalid/dnc.exe", "/absolute", "a\\\\b"}) {
     auto copy = body;
@@ -170,6 +176,9 @@ void network(std::string base, std::string key) {
 
 void dialogs() {
   auto thread = GetCurrentThreadId();
+  Manifest manual_release;
+  manual_release.tag = "0.2.0";
+  manual_release.notes = {"Notes", "说明", "説明"};
   for (int language = 0; language < 3; ++language) {
     std::jthread drive([thread]{
       for (int i = 0; i < 100; ++i) {
@@ -190,13 +199,31 @@ void dialogs() {
       }
       check(false);
     });
-    Manifest m;
-    m.tag = "0.2.0";
-    m.notes = {"Notes","说明","説明"};
-    auto choice = prompt(nullptr,m,language);
+    Manifest m = manual_release;
+    m.game.url = "https://example.invalid/dnc.exe";
+    m.config.url = "https://example.invalid/dnc_config.exe";
+    auto choice = prompt(nullptr, m, language);
     check(!choice.automatic && !choice.keep && choice.action == Choice::skip);
   }
-  std::puts("TaskDialog: three languages and two independent checkboxes passed");
+  for (int language = 0; language < 3; ++language) {
+    std::jthread drive([thread]{
+      for (int i = 0; i < 100; ++i) {
+        Sleep(50);
+        HWND found{};
+        EnumThreadWindows(thread, [](HWND h, LPARAM p) -> BOOL {
+          if (!IsWindowVisible(h)) return TRUE;
+          *reinterpret_cast<HWND*>(p) = h;
+          return FALSE;
+        }, reinterpret_cast<LPARAM>(&found));
+        if (!found) continue;
+        SendMessageW(found, TDM_CLICK_BUTTON, IDOK, 0);
+        return;
+      }
+      check(false);
+    });
+    prompt_manual(nullptr, manual_release, language);
+  }
+  std::puts("TaskDialog: three languages, checkboxes, and manual-download dialog passed");
 }
 }
 int main(int argc, char** argv) {

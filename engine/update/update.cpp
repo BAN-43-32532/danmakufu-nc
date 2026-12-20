@@ -1,9 +1,12 @@
 module;
+// clang-format off
 #include <cstdlib>
 #include <windows.h>
 #include <bcrypt.h>
-#include <winhttp.h>
 #include <commctrl.h>
+#include <shellapi.h>
+#include <winhttp.h>
+// clang-format on
 module dnc.engine.update;
 import std;
 import dnc.engine.unicode;
@@ -11,21 +14,31 @@ import dnc.engine.unicode;
 namespace engine::update {
 namespace {
 constexpr std::string_view defaults =
-    "https://lenen.vip/dnc/manifest.json;"
-    "https://github.com/BAN-43-32532/danmakufu-nc/releases/latest/download/manifest.json";
-constexpr std::string_view pinned = DNC_UPDATE_PUBLIC_KEY;
-constexpr std::size_t max_manifest = 65536;
-constexpr std::string_view digits = "0123456789abcdef";
-using Digest = std::array<UCHAR, 32>;
+  "https://lenen.vip/dnc/manifest.json;"
+  "https://github.com/BAN-43-32532/danmakufu-nc/releases/latest/download/manifest.json";
+constexpr std::wstring_view download_site_lenen  = L"https://lenen.vip/dnc";
+constexpr std::wstring_view download_site_github = L"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest";
+constexpr std::string_view  pinned               = DNC_UPDATE_PUBLIC_KEY;
+constexpr std::size_t       max_manifest         = 65536;
+constexpr std::string_view  digits               = "0123456789abcdef";
+using Digest                                     = std::array<UCHAR, 32>;
 
 struct Hash {
   BCRYPT_HASH_HANDLE handle{};
+
   Hash() { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &handle, nullptr, 0, nullptr, 0, 0); }
-  ~Hash() { if (handle) BCryptDestroyHash(handle); }
-  bool add(std::string_view data) {
-    return handle && BCryptHashData(handle, reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())),
-                                    static_cast<ULONG>(data.size()), 0) == 0;
+
+  ~Hash() {
+    if (handle) BCryptDestroyHash(handle);
   }
+
+  bool add(std::string_view data) {
+    return handle
+        && BCryptHashData(
+             handle, reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())), static_cast<ULONG>(data.size()), 0
+           ) == 0;
+  }
+
   bool finish(Digest& bytes) { return handle && BCryptFinishHash(handle, bytes.data(), 32, 0) == 0; }
 };
 
@@ -33,43 +46,57 @@ bool hex64(std::string_view s) { return s.size() == 64 && s.find_first_not_of(di
 
 struct Url {
   std::string_view origin, host, path;
-  INTERNET_PORT port{};
-  bool secure{};
+  INTERNET_PORT    port{};
+  bool             secure{};
 };
+
 auto url(std::string_view input) -> std::optional<Url> {
   if (input.size() > 2048) return {};
   auto rest = input;
-  bool tls = rest.starts_with("https://");
+  bool tls  = rest.starts_with("https://");
   if (!tls && !rest.starts_with("http://127.0.0.1:")) return {};
   rest.remove_prefix(tls ? 8 : 7);
   auto slash = rest.find('/');
   if (slash == rest.npos || !slash) return {};
   auto authority = rest.substr(0, slash);
-  auto colon = authority.find(':');
-  auto host = authority.substr(0, colon);
-  if (host.empty() || host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != host.npos) return {};
+  auto colon     = authority.find(':');
+  auto host      = authority.substr(0, colon);
+  if (
+    host.empty()
+    || host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != host.npos
+  )
+    return {};
   unsigned port = tls ? 443u : 80u;
   if (colon != authority.npos) {
-    auto p = authority.substr(colon+1);
-    auto [end, ec] = std::from_chars(p.data(), p.data()+p.size(), port);
-    if (ec != std::errc{} || end != p.data()+p.size() || !port || port > 65535) return {};
+    auto p         = authority.substr(colon + 1);
+    auto [end, ec] = std::from_chars(p.data(), p.data() + p.size(), port);
+    if (ec != std::errc{} || end != p.data() + p.size() || !port || port > 65535) return {};
   }
   auto path = rest.substr(slash);
-  if (path.contains("..") || path.contains("//") ||
-      path.find_first_not_of("/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_~") != path.npos) return {};
-  return Url{input.substr(0, input.size()-path.size()), host, path, static_cast<INTERNET_PORT>(port), tls};
+  if (
+    path.contains("..")
+    || path.contains("//")
+    || path.find_first_not_of("/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_~") != path.npos
+  )
+    return {};
+  return Url{input.substr(0, input.size() - path.size()), host, path, static_cast<INTERNET_PORT>(port), tls};
 }
 
-// Flat UTF-8 JSON. Require literal Unicode, no duplicate or unknown members.
+// UTF-8 JSON. Require literal Unicode, no duplicate members; unknown future fields are skipped strictly.
 struct Reader {
   std::string_view in;
-  void space() { while (!in.empty() && std::string_view(" \r\n\t").contains(in.front())) in.remove_prefix(1); }
+
+  void space() {
+    while (!in.empty() && std::string_view(" \r\n\t").contains(in.front())) in.remove_prefix(1);
+  }
+
   bool take(char ch) {
     space();
     if (!in.starts_with(ch)) return false;
     in.remove_prefix(1);
     return true;
   }
+
   bool string(std::string& out) {
     if (!take('"')) return false;
     while (!in.empty()) {
@@ -88,25 +115,117 @@ struct Reader {
     }
     return false;
   }
+
+  bool skip_string() {
+    if (!take('"')) return false;
+    while (!in.empty()) {
+      char c = in.front();
+      in.remove_prefix(1);
+      if (c == '"') return true;
+      if (static_cast<unsigned char>(c) < 32) return false;
+      if (c == '\\') {
+        if (in.empty()) return false;
+        char e = in.front();
+        in.remove_prefix(1);
+        if (e == 'u') {
+          if (in.size() < 4) return false;
+          for (unsigned i = 0; i < 4; ++i) {
+            char h = in[i];
+            if (!((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F'))) return false;
+          }
+          in.remove_prefix(4);
+        } else if (!std::string_view("\"\\/bfnrt").contains(e)) return false;
+      }
+    }
+    return false;
+  }
+
+  bool skip_number() {
+    space();
+    if (in.starts_with('-')) in.remove_prefix(1);
+    if (in.empty()) return false;
+    if (in.front() == '0') in.remove_prefix(1);
+    else if (in.front() >= '1' && in.front() <= '9') {
+      while (!in.empty() && in.front() >= '0' && in.front() <= '9') in.remove_prefix(1);
+    } else return false;
+    if (in.starts_with('.')) {
+      in.remove_prefix(1);
+      if (in.empty() || in.front() < '0' || in.front() > '9') return false;
+      while (!in.empty() && in.front() >= '0' && in.front() <= '9') in.remove_prefix(1);
+    }
+    if (in.starts_with('e') || in.starts_with('E')) {
+      in.remove_prefix(1);
+      if (in.starts_with('+') || in.starts_with('-')) in.remove_prefix(1);
+      if (in.empty() || in.front() < '0' || in.front() > '9') return false;
+      while (!in.empty() && in.front() >= '0' && in.front() <= '9') in.remove_prefix(1);
+    }
+    return true;
+  }
+
+  bool skip_value(unsigned depth = 0) {
+    if (depth > 16) return false;
+    space();
+    if (in.empty()) return false;
+    switch (in.front()) {
+    case '"': return skip_string();
+    case '{': {
+      in.remove_prefix(1);
+      if (take('}')) return true;
+      do {
+        if (!skip_string() || !take(':') || !skip_value(depth + 1)) return false;
+      } while (take(','));
+      return take('}');
+    }
+    case '[': {
+      in.remove_prefix(1);
+      if (take(']')) return true;
+      do {
+        if (!skip_value(depth + 1)) return false;
+      } while (take(','));
+      return take(']');
+    }
+    case 't':
+      if (!in.starts_with("true")) return false;
+      in.remove_prefix(4);
+      return true;
+    case 'f':
+      if (!in.starts_with("false")) return false;
+      in.remove_prefix(5);
+      return true;
+    case 'n':
+      if (!in.starts_with("null")) return false;
+      in.remove_prefix(4);
+      return true;
+    default: return skip_number();
+    }
+  }
+
   bool size(std::uint64_t& value) {
     space();
     if (in.empty() || in.front() == '0') return false;
-    auto [end, ec] = std::from_chars(in.data(), in.data()+in.size(), value);
+    auto [end, ec] = std::from_chars(in.data(), in.data() + in.size(), value);
     if (ec != std::errc{} || value > 512 * 1024 * 1024) return false;
     in.remove_prefix(static_cast<std::size_t>(end - in.data()));
     return true;
   }
 };
-} // namespace
+}  // namespace
 
 auto current_version() noexcept -> std::string_view { return DNC_ENGINE_VERSION; }
 
 bool enabled(std::span<char*> arguments, bool automatic) noexcept {
   if (!automatic) return false;
   if (auto env = std::getenv("DNC_NO_UPDATE"); env && std::string_view(env) == "1") return false;
-  for (std::string_view arg : arguments)
-    if (arg == "--headless" || arg == "--precompile" || arg == "--warp-render" ||
-        arg == "--frame-samples" || arg == "--no-update" || arg == "--profile") return false;
+  for (std::string_view arg: arguments)
+    if (
+      arg == "--headless"
+      || arg == "--precompile"
+      || arg == "--warp-render"
+      || arg == "--frame-samples"
+      || arg == "--no-update"
+      || arg == "--profile"
+    )
+      return false;
   return true;
 }
 
@@ -115,57 +234,100 @@ auto parse(std::string_view json, std::string_view endpoint) -> std::optional<Ma
   if (!base || !endpoint.ends_with("/manifest.json") || json.size() > max_manifest || !text::from_utf8(json)) return {};
   Reader r{json};
   if (!r.take('{')) return {};
-  Manifest m;
+  Manifest              m;
   std::set<std::string> keys;
+  bool                  any_asset_field = false;
   do {
     std::string k;
     if (!r.string(k) || !keys.insert(k).second || !r.take(':')) return {};
     if (k == "dnc_size" || k == "config_size") {
+      any_asset_field = true;
       if (!r.size(k == "dnc_size" ? m.game.size : m.config.size)) return {};
       continue;
     }
-    std::string v;
-    if (!r.string(v) || v.size() > 2048) return {};
-    if (k == "version") m.tag = v;
-    else if (k == "dnc_file") m.game.url = v;
-    else if (k == "config_file") m.config.url = v;
-    else if (k == "dnc_sha256") m.game.sha256 = v;
-    else if (k == "config_sha256") m.config.sha256 = v;
-    else if (k == "notes_en") m.notes[0] = v;
-    else if (k == "notes_zh") m.notes[1] = v;
-    else if (k == "notes_ja") m.notes[2] = v;
-    else return {};
+    if (
+      k == "version"
+      || k == "dnc_file"
+      || k == "config_file"
+      || k == "dnc_sha256"
+      || k == "config_sha256"
+      || k == "notes_en"
+      || k == "notes_zh"
+      || k == "notes_ja"
+    ) {
+      std::string v;
+      if (!r.string(v) || v.size() > 2048) return {};
+      if (k == "version") m.tag = v;
+      else if (k == "dnc_file") {
+        any_asset_field = true;
+        m.game.url      = v;
+      } else if (k == "config_file") {
+        any_asset_field = true;
+        m.config.url    = v;
+      } else if (k == "dnc_sha256") {
+        any_asset_field = true;
+        m.game.sha256   = v;
+      } else if (k == "config_sha256") {
+        any_asset_field = true;
+        m.config.sha256 = v;
+      } else if (k == "notes_en") m.notes[0] = v;
+      else if (k == "notes_zh") m.notes[1] = v;
+      else if (k == "notes_ja") m.notes[2] = v;
+      continue;
+    }
+    if (!r.skip_value()) return {};
   } while (r.take(','));
   if (!r.take('}') || !version(m.tag)) return {};
   r.space();
   if (!r.in.empty()) return {};
-  for (auto asset : {&m.game, &m.config}) {
-    auto& file = asset->url;
-    if (!asset->size || !hex64(asset->sha256) || file.empty() || file.starts_with('/')) return {};
-    if (!file.contains(':')) file = std::string(endpoint.substr(0, endpoint.rfind('/')+1)) + file;
-    auto target = url(file);
-    if (!target || target->origin != base->origin) return {};
+  if (any_asset_field) {
+    for (auto asset: {&m.game, &m.config}) {
+      auto& file = asset->url;
+      if (!asset->size || !hex64(asset->sha256) || file.empty() || file.starts_with('/')) return {};
+      if (!file.contains(':')) file = std::string(endpoint.substr(0, endpoint.rfind('/') + 1)) + file;
+      auto target = url(file);
+      if (!target || target->origin != base->origin) return {};
+    }
+    if (m.game.url == m.config.url) return {};
   }
-  if (m.game.url == m.config.url) return {};
   return m;
 }
 
 bool verify(std::string_view bytes, std::string_view signature, std::string_view public_key) {
   if (bytes.size() > max_manifest || signature.size() != 64 || public_key.size() != 128) return false;
-  struct Blob { BCRYPT_ECCKEY_BLOB header; UCHAR xy[64]; } blob{{BCRYPT_ECDSA_PUBLIC_P256_MAGIC, 32}, {}};
+
+  struct Blob {
+    BCRYPT_ECCKEY_BLOB header;
+    UCHAR              xy[64];
+  } blob{
+    {BCRYPT_ECDSA_PUBLIC_P256_MAGIC, 32},
+    {}
+  };
+
   for (unsigned i = 0; i < 64; ++i) {
-    auto hi = digits.find(public_key[2*i]), lo = digits.find(public_key[2*i+1]);
+    auto hi = digits.find(public_key[2 * i]), lo = digits.find(public_key[2 * i + 1]);
     if (hi == digits.npos || lo == digits.npos) return false;
     blob.xy[i] = static_cast<UCHAR>(hi * 16 + lo);
   }
-  Hash hash;
+  Hash   hash;
   Digest digest{};
   if (!hash.add(bytes) || !hash.finish(digest)) return false;
   BCRYPT_KEY_HANDLE key{};
-  if (BCryptImportKeyPair(BCRYPT_ECDSA_P256_ALG_HANDLE, nullptr, BCRYPT_ECCPUBLIC_BLOB, &key,
-                          reinterpret_cast<PUCHAR>(&blob), sizeof(blob), 0)) return false;
-  auto status = BCryptVerifySignature(key, nullptr, digest.data(), 32,
-      reinterpret_cast<PUCHAR>(const_cast<char*>(signature.data())), 64, 0);
+  if (
+    BCryptImportKeyPair(
+      BCRYPT_ECDSA_P256_ALG_HANDLE,
+      nullptr,
+      BCRYPT_ECCPUBLIC_BLOB,
+      &key,
+      reinterpret_cast<PUCHAR>(&blob),
+      sizeof(blob),
+      0
+    )
+  )
+    return false;
+  auto status = BCryptVerifySignature(
+    key, nullptr, digest.data(), 32, reinterpret_cast<PUCHAR>(const_cast<char*>(signature.data())), 64, 0
+  );
   BCryptDestroyKey(key);
   return status == 0;
 }
@@ -173,9 +335,12 @@ bool verify(std::string_view bytes, std::string_view signature, std::string_view
 namespace {
 struct Http {
   HMODULE dll = LoadLibraryExW(L"winhttp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-  template<class T> T function(std::string_view name) const {
+
+  template<class T>
+  T function(std::string_view name) const {
     return dll ? std::bit_cast<T>(GetProcAddress(dll, name.data())) : nullptr;
   }
+
 #define DNC_HTTP(name) decltype(&WinHttp##name) name = function<decltype(&WinHttp##name)>("WinHttp" #name)
   DNC_HTTP(Open);
   DNC_HTTP(Connect);
@@ -189,43 +354,58 @@ struct Http {
   DNC_HTTP(ReadData);
   DNC_HTTP(CloseHandle);
 #undef DNC_HTTP
+
   bool ready() const {
-    return Open && Connect && OpenRequest && SetTimeouts && SetOption && SetStatusCallback &&
-           SendRequest && ReceiveResponse && QueryHeaders && ReadData && CloseHandle;
+    return Open
+        && Connect
+        && OpenRequest
+        && SetTimeouts
+        && SetOption
+        && SetStatusCallback
+        && SendRequest
+        && ReceiveResponse
+        && QueryHeaders
+        && ReadData
+        && CloseHandle;
   }
 };
 
 struct Connection {
   Http const& api;
-  HINTERNET handle;
-  ~Connection() { if (handle) api.CloseHandle(handle); }
+  HINTERNET   handle;
+
+  ~Connection() {
+    if (handle) api.CloseHandle(handle);
+  }
 };
 
 struct Completion {
-  std::mutex mutex;
+  std::mutex              mutex;
   std::condition_variable changed;
-  DWORD event{}, length{};
-  bool closed{};
+  DWORD                   event{}, length{};
+  bool                    closed{};
 
   static void CALLBACK notify(HINTERNET, DWORD_PTR opaque, DWORD status, void*, DWORD size) noexcept {
     if (!opaque) return;
-    auto& self = *reinterpret_cast<Completion*>(opaque);
+    auto&           self = *reinterpret_cast<Completion*>(opaque);
     std::lock_guard guard(self.mutex);
     if (status == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) self.closed = true;
     else {
-      self.event = status;
+      self.event  = status;
       self.length = size;
     }
     self.changed.notify_one();
   }
+
   bool wait(DWORD expected, std::stop_token stop, int ms) {
     std::stop_callback interrupt(stop, [&] {
       std::lock_guard guard(mutex);
       changed.notify_one();
     });
-    std::unique_lock guard(mutex);
-    return changed.wait_for(guard, std::chrono::milliseconds(ms), [&]{ return event != 0 || stop.stop_requested(); })
-        && std::exchange(event, 0) == expected && !stop.stop_requested();
+    std::unique_lock   guard(mutex);
+    return changed.wait_for(guard, std::chrono::milliseconds(ms), [&] { return event != 0 || stop.stop_requested(); })
+        && std::exchange(event, 0) == expected
+        && !stop.stop_requested();
   }
 };
 
@@ -256,50 +436,74 @@ bool request(std::string_view address, std::uint64_t limit, std::stop_token stop
   if (!api.ready()) return false;
   auto shared = session(parsed->secure);
   if (!shared) return false;
-  int timeout = binary ? 15000 : 3000;
+  int  timeout = binary ? 15000 : 3000;
   auto host = text::from_utf8(parsed->host), path = text::from_utf8(parsed->path);
   if (!host || !path) return false;
   Connection connection{api, api.Connect(shared, host->c_str(), parsed->port, 0)};
   if (!connection.handle) return false;
   std::array<char, 32768> buffer;
-  Completion state;
-  auto const req = api.OpenRequest(connection.handle, L"GET", path->c_str(), nullptr, nullptr, nullptr,
-                                   parsed->secure ? WINHTTP_FLAG_SECURE : 0);
+  Completion              state;
+  auto const              req = api.OpenRequest(
+    connection.handle, L"GET", path->c_str(), nullptr, nullptr, nullptr, parsed->secure ? WINHTTP_FLAG_SECURE : 0
+  );
   if (!req) return false;
+
   struct Pending {
-    HINTERNET handle;
+    HINTERNET   handle;
     Completion& state;
-    bool registered{};
+    bool        registered{};
+
     ~Pending() {
       api.CloseHandle(handle);
       // Async callbacks can outlive CloseHandle. Keep the buffer and context alive
       // through the final HANDLE_CLOSING notification, including on cancellation.
       if (registered) {
         std::unique_lock guard(state.mutex);
-        state.changed.wait(guard, [&]{ return state.closed; });
+        state.changed.wait(guard, [&] { return state.closed; });
       }
     }
   } pending{req, state};
-  DWORD redirect = parsed->secure ? WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-  DWORD_PTR ctx = reinterpret_cast<DWORD_PTR>(&state);
-  DWORD disable = WINHTTP_DISABLE_COOKIES;
-  if (!api.SetTimeouts(req, 2000, 2000, 3000, timeout) ||
-      !api.SetOption(req, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable)) ||
-      !api.SetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect)) ||
-      !api.SetOption(req, WINHTTP_OPTION_CONTEXT_VALUE, &ctx, sizeof(ctx))) return false;
-  if (api.SetStatusCallback(req, Completion::notify, WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS |
-      WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING, 0) == WINHTTP_INVALID_STATUS_CALLBACK) return false;
+
+  DWORD redirect =
+    parsed->secure ? WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+  DWORD_PTR ctx     = reinterpret_cast<DWORD_PTR>(&state);
+  DWORD     disable = WINHTTP_DISABLE_COOKIES;
+  if (
+    !api.SetTimeouts(req, 2000, 2000, 3000, timeout)
+    || !api.SetOption(req, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable))
+    || !api.SetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect))
+    || !api.SetOption(req, WINHTTP_OPTION_CONTEXT_VALUE, &ctx, sizeof(ctx))
+  )
+    return false;
+  if (
+    api.SetStatusCallback(
+      req, Completion::notify, WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING, 0
+    )
+    == WINHTTP_INVALID_STATUS_CALLBACK
+  )
+    return false;
   pending.registered = true;
-  if (stop.stop_requested() || !api.SendRequest(req, nullptr, 0, nullptr, 0, 0, ctx) ||
-      !state.wait(WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE, stop, 5000) ||
-      !api.ReceiveResponse(req, nullptr) || !state.wait(WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE, stop, timeout)) return false;
+  if (
+    stop.stop_requested()
+    || !api.SendRequest(req, nullptr, 0, nullptr, 0, 0, ctx)
+    || !state.wait(WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE, stop, 5000)
+    || !api.ReceiveResponse(req, nullptr)
+    || !state.wait(WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE, stop, timeout)
+  )
+    return false;
   DWORD code{}, size = sizeof(code);
-  if (!api.QueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &code, &size, nullptr)
-      || code != 200) return false;
+  if (
+    !api.QueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &code, &size, nullptr)
+    || code != 200
+  )
+    return false;
   auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(binary ? 900 : 4);
   while (!stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
-    if (!api.ReadData(req, buffer.data(), static_cast<DWORD>(buffer.size()), nullptr)
-        || !state.wait(WINHTTP_CALLBACK_STATUS_READ_COMPLETE, stop, timeout)) return false;
+    if (
+      !api.ReadData(req, buffer.data(), static_cast<DWORD>(buffer.size()), nullptr)
+      || !state.wait(WINHTTP_CALLBACK_STATUS_READ_COMPLETE, stop, timeout)
+    )
+      return false;
     auto n = state.length;
     if (!n) return !binary || !limit;
     if (n > limit || !consume(std::string_view(buffer.data(), n))) return false;
@@ -310,22 +514,27 @@ bool request(std::string_view address, std::uint64_t limit, std::stop_token stop
 
 auto fetch_manifest(std::string_view endpoint, std::string_view key, std::stop_token stop) -> std::optional<Manifest> {
   if (!endpoint.ends_with("/manifest.json")) return {};
-  auto signature_url = std::string(endpoint.substr(0, endpoint.size()-4)) + "sig";
+  auto        signature_url = std::string(endpoint.substr(0, endpoint.size() - 4)) + "sig";
   std::string body, signature;
-  if (!request(endpoint, max_manifest, stop, false, [&](auto data){ body.append(data); return true; }) ||
-      !request(signature_url, 64, stop, false, [&](auto data){ signature.append(data); return true; }) ||
-      !verify(body, signature, key)) return {};
+  if (!request(endpoint, max_manifest, stop, false, [&](auto data) {
+    body.append(data);
+    return true;
+  }) || !request(signature_url, 64, stop, false, [&](auto data) {
+    signature.append(data);
+    return true;
+  }) || !verify(body, signature, key))
+    return {};
   return parse(body, endpoint);
 }
-} // namespace
+}  // namespace
 
 auto probe(std::string_view endpoints, std::string_view key, std::stop_token stop) -> std::optional<Manifest> {
   if (key.size() != 128 || key.find_first_not_of(digits) != key.npos || stop.stop_requested()) return {};
   std::optional<Manifest> result;
-  std::mutex lock;
-  std::stop_source cancel;
-  std::stop_callback on_stop(stop, [&]{ cancel.request_stop(); });
-  auto race = [&](std::string_view endpoint, std::string_view alternate) {
+  std::mutex              lock;
+  std::stop_source        cancel;
+  std::stop_callback      on_stop(stop, [&] { cancel.request_stop(); });
+  auto                    race = [&](std::string_view endpoint, std::string_view alternate) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     auto candidate = fetch_manifest(endpoint, key, cancel.get_token());
     if (!candidate) return;
@@ -333,21 +542,21 @@ auto probe(std::string_view endpoints, std::string_view key, std::stop_token sto
     if (result || stop.stop_requested()) return;
     cancel.request_stop();
     // The alternate supplies bytes only. Never change the approved version, size or digest.
-    if (alternate.ends_with("/manifest.json") && url(alternate) && alternate != endpoint) {
-      auto base = endpoint.substr(0, endpoint.rfind('/')+1);
-      auto mirror = alternate.substr(0, alternate.rfind('/')+1);
-      for (auto asset : {&candidate->game, &candidate->config}) {
+    if (candidate->has_target() && alternate.ends_with("/manifest.json") && url(alternate) && alternate != endpoint) {
+      auto base   = endpoint.substr(0, endpoint.rfind('/') + 1);
+      auto mirror = alternate.substr(0, alternate.rfind('/') + 1);
+      for (auto asset: {&candidate->game, &candidate->config}) {
         auto path = std::string_view(asset->url);
-        path.remove_prefix(path.starts_with(base) ? base.size() : path.rfind('/')+1);
+        path.remove_prefix(path.starts_with(base) ? base.size() : path.rfind('/') + 1);
         asset->mirror = std::string(mirror) + std::string(path);
       }
     }
     result = std::move(candidate);
   };
-  auto split = endpoints.find(';');
+  auto         split = endpoints.find(';');
   std::jthread other;
-  auto first = endpoints.substr(0,split);
-  auto second = split == endpoints.npos ? std::string_view{} : endpoints.substr(split+1);
+  auto         first  = endpoints.substr(0, split);
+  auto         second = split == endpoints.npos ? std::string_view{} : endpoints.substr(split + 1);
   if (!second.empty()) other = std::jthread(race, second, first);
   race(first, second);
   if (other.joinable()) other.join();
@@ -357,27 +566,34 @@ auto probe(std::string_view endpoints, std::string_view key, std::stop_token sto
 namespace {
 struct File {
   HANDLE handle;
-  ~File() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
+
+  ~File() {
+    if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
+  }
 };
 
 bool transfer(Path const& dest, Asset const& asset, std::stop_token stop, Progress* progress) {
   if (stop.stop_requested()) return false;
   File file{CreateFileW(dest.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
   if (file.handle == INVALID_HANDLE_VALUE) return false;
-  auto start = progress ? progress->bytes.load() : 0;
+  auto start   = progress ? progress->bytes.load() : 0;
   auto attempt = [&](std::string_view address) {
-    Hash hash;
+    Hash   hash;
     Digest digest{};
-    auto write = [&](std::string_view data) {
+    auto   write = [&](std::string_view data) {
       DWORD n{};
-      if (!hash.add(data) || !WriteFile(file.handle, data.data(), static_cast<DWORD>(data.size()), &n, nullptr)
-          || n != data.size()) return false;
+      if (
+        !hash.add(data)
+        || !WriteFile(file.handle, data.data(), static_cast<DWORD>(data.size()), &n, nullptr)
+        || n != data.size()
+      )
+        return false;
       if (progress) progress->bytes.fetch_add(n, std::memory_order_relaxed);
       return true;
     };
     if (!request(address, asset.size, stop, true, write) || !hash.finish(digest)) return false;
     std::string hex;
-    for (auto byte : digest) {
+    for (auto byte: digest) {
       hex += digits[byte >> 4];
       hex += digits[byte & 15];
     }
@@ -393,17 +609,21 @@ bool transfer(Path const& dest, Asset const& asset, std::stop_token stop, Progre
 bool absent(Path const& file) {
   return GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND;
 }
-constexpr auto game_name = L"dnc.exe";
+
+constexpr auto game_name   = L"dnc.exe";
 constexpr auto config_name = L"dnc_config.exe";
 
 struct Stage {
   Path folder;
+
   explicit Stage(Path const& root) {
     std::uint64_t nonce{};
-    if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&nonce), sizeof(nonce), BCRYPT_USE_SYSTEM_PREFERRED_RNG)) return;
+    if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&nonce), sizeof(nonce), BCRYPT_USE_SYSTEM_PREFERRED_RNG))
+      return;
     auto candidate = root / std::format(L"dnc_update_{:016x}", nonce);
     if (CreateDirectoryW(candidate.c_str(), nullptr)) folder = std::move(candidate);
   }
+
   ~Stage() {
     if (folder.empty()) return;
     DeleteFileW((folder / game_name).c_str());
@@ -411,25 +631,28 @@ struct Stage {
     RemoveDirectoryW(folder.c_str());
   }
 };
-} // namespace
+}  // namespace
 
 void cleanup(Path const& root) {
-  for (auto name : {L"dnc.exe.old", L"dnc_config.exe.old"}) DeleteFileW((root / name).c_str());
+  for (auto name: {L"dnc.exe.old", L"dnc_config.exe.old"}) DeleteFileW((root / name).c_str());
 }
 
 bool repair(Path const& root, Manifest const& release, std::stop_token stop) {
   auto target = root / config_name;
-  if (release.tag != current_version() || !absent(target)) return false;
+  if (!release.has_target() || release.tag != current_version() || !absent(target)) return false;
   Stage stage(root);
-  auto file = stage.folder / config_name;
-  return !stage.folder.empty() && transfer(file, release.config, stop, nullptr) && !stop.stop_requested()
+  auto  file = stage.folder / config_name;
+  return !stage.folder.empty()
+      && transfer(file, release.config, stop, nullptr)
+      && !stop.stop_requested()
       && MoveFileExW(file.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH);
 }
 
 bool download(Path const& folder, Manifest const& release, Progress& progress) {
+  if (!release.has_target()) return false;
   auto token = progress.cancel.get_token();
-  return transfer(folder / game_name, release.game, token, &progress) &&
-         transfer(folder / config_name, release.config, token, &progress);
+  return transfer(folder / game_name, release.game, token, &progress)
+      && transfer(folder / config_name, release.config, token, &progress);
 }
 
 namespace {
@@ -437,14 +660,13 @@ struct Replacement {
   Path live, saved, incoming;
   bool existed{};
 
-  Replacement(Path const& root, Path const& stage, std::wstring_view name, bool keep)
-      : live(root / name), saved(live), incoming(stage / name) {
+  Replacement(Path const& root, Path const& stage, std::wstring_view name, bool keep):
+    live(root / name), saved(live), incoming(stage / name) {
     if (!keep) saved += L".old";
     else {
       auto base = live.stem().native() + L" v" + text::from_utf8(current_version()).value_or(L"");
-      saved = root / (base + L".exe");
-      for (int i = 2; i <= 100 && !absent(saved); ++i)
-        saved = root / (base + std::format(L" ({}).exe", i));
+      saved     = root / (base + L".exe");
+      for (int i = 2; i <= 100 && !absent(saved); ++i) saved = root / (base + std::format(L" ({}).exe", i));
     }
   }
 
@@ -473,7 +695,7 @@ struct Replacement {
       OutputDebugStringW(L"DNC: rollback failed, retain the backup.\n");
   }
 };
-} // namespace
+}  // namespace
 
 bool install(Path const& root, Path const& folder, bool keep, std::function<bool()> const& launch) {
   Replacement game(root, folder, game_name, keep), config(root, folder, config_name, keep);
@@ -496,36 +718,103 @@ constexpr Label automatic{L"Check for updates on startup", L"启动时检查更�
 constexpr Label preserve{L"Keep previous version", L"保留旧版", L"旧バージョンを残す"};
 constexpr Label downloading{L"Downloading update", L"正在下载更新", L"更新をダウンロード中"};
 constexpr Label cancel_label{L"Cancel", L"取消", L"キャンセル"};
-constexpr Label failed{L"Update failed. Please retry later.", L"更新失败，请稍后重试。", L"更新に失敗しました。後でもう一度お試しください。"};
+constexpr Label failed{
+  L"Update failed. Please retry later.",
+  L"更新失败，请稍后重试。",
+  L"更新に失敗しました。後でもう一度お試しください。"
+};
 constexpr Label save_error{L"Could not save update preferences.", L"无法保存更新设置。", L"更新設定を保存できません。"};
-constexpr int fetch_id = 101, skip_id = 102, later_id = 103, keep_id = 104;
+constexpr Label manual_heading{L"Manual download required", L"请手动下载新版本", L"手動ダウンロードが必要です"};
+constexpr Label manual_body{
+  L"This release does not include a matching automatic download target for this installation.\n\n"
+  L"Please download the latest release manually from either website:\n"
+  L"<a href=\"https://lenen.vip/dnc\">https://lenen.vip/dnc</a>\n"
+  L"<a "
+  L"href=\"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\">https://github.com/BAN-43-32532/danmakufu-nc/"
+  L"releases/latest</a>",
+  L"该版本没有与当前安装匹配的自动下载目标。\n\n"
+  L"请前往以下任一网站手动下载最新版本：\n"
+  L"<a href=\"https://lenen.vip/dnc\">https://lenen.vip/dnc</a>\n"
+  L"<a "
+  L"href=\"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\">https://github.com/BAN-43-32532/danmakufu-nc/"
+  L"releases/latest</a>",
+  L"このリリースには現在の環境に一致する自動ダウンロード対象がありません。\n\n"
+  L"以下のいずれかのサイトから最新版を手動でダウンロードしてください：\n"
+  L"<a href=\"https://lenen.vip/dnc\">https://lenen.vip/dnc</a>\n"
+  L"<a "
+  L"href=\"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\">https://github.com/BAN-43-32532/danmakufu-nc/"
+  L"releases/latest</a>"
+};
+constexpr Label manual_plain{
+  L"This release does not include a matching automatic download target for this installation.\n\n"
+  L"Please download the latest release manually from either website:\n"
+  L"https://lenen.vip/dnc\n"
+  L"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest",
+  L"该版本没有与当前安装匹配的自动下载目标。\n\n"
+  L"请前往以下任一网站手动下载最新版本：\n"
+  L"https://lenen.vip/dnc\n"
+  L"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest",
+  L"このリリースには現在の環境に一致する自動ダウンロード対象がありません。\n\n"
+  L"以下のいずれかのサイトから最新版を手動でダウンロードしてください：\n"
+  L"https://lenen.vip/dnc\n"
+  L"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest"
+};
+constexpr Label close_label{L"Close", L"关闭", L"閉じる"};
+constexpr int   fetch_id = 101, skip_id = 102, later_id = 103, keep_id = 104;
 
 auto task_dialog() {
   static auto library = LoadLibraryExW(L"comctl32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-  static auto show = library ? std::bit_cast<decltype(&TaskDialogIndirect)>(GetProcAddress(library, "TaskDialogIndirect")) : nullptr;
+  static auto show =
+    library ? std::bit_cast<decltype(&TaskDialogIndirect)>(GetProcAddress(library, "TaskDialogIndirect")) : nullptr;
   return show;
 }
 
+bool allowed_download_url(std::wstring_view target) noexcept {
+  return target == download_site_lenen || target == download_site_github;
+}
+
+HRESULT CALLBACK manual_callback(HWND dialog, UINT event, WPARAM, LPARAM lparam, LONG_PTR) {
+  if (event == TDN_HYPERLINK_CLICKED && lparam) {
+    std::wstring_view href(reinterpret_cast<LPCWSTR>(lparam));
+    if (allowed_download_url(href)) ShellExecuteW(dialog, L"open", href.data(), nullptr, nullptr, SW_SHOWNORMAL);
+  }
+  return S_OK;
+}
+
 struct Question {
-  int language;
+  int  language;
+  bool show_keep{true};
   HWND keep{};
   bool checked{true};
 };
 
 HRESULT CALLBACK question_callback(HWND dialog, UINT event, WPARAM, LPARAM, LONG_PTR opaque) {
   auto& question = *reinterpret_cast<Question*>(opaque);
-  if (event == TDN_CREATED) {
+  if (event == TDN_CREATED && question.show_keep) {
     // Some ComCtl32 versions draw verification via DirectUI without a child HWND.
     // Use a dedicated footer row so both options stay independently accessible.
     RECT client{};
     GetClientRect(dialog, &client);
     auto const dpi = static_cast<int>(GetDpiForWindow(dialog));
-    int const x = MulDiv(14, dpi, 96), h = MulDiv(22, dpi, 96);
-    question.keep = CreateWindowExW(0, L"Button", preserve[question.language],
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, x, client.bottom-h-MulDiv(7,dpi,96),
-        client.right-2*x, h, dialog, reinterpret_cast<HMENU>(INT_PTR(keep_id)), GetModuleHandleW(nullptr), nullptr);
+    int const  x = MulDiv(14, dpi, 96), h = MulDiv(22, dpi, 96);
+    question.keep = CreateWindowExW(
+      0,
+      L"Button",
+      preserve[question.language],
+      WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+      x,
+      client.bottom - h - MulDiv(7, dpi, 96),
+      client.right - 2 * x,
+      h,
+      dialog,
+      reinterpret_cast<HMENU>(INT_PTR(keep_id)),
+      GetModuleHandleW(nullptr),
+      nullptr
+    );
     auto font = SendMessageW(dialog, WM_GETFONT, 0, 0);
-    SendMessageW(question.keep, WM_SETFONT, font ? font : reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+    SendMessageW(
+      question.keep, WM_SETFONT, font ? font : reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE
+    );
     SetWindowPos(question.keep, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
     SendMessageW(question.keep, BM_SETCHECK, BST_CHECKED, 0);
   } else if (event == TDN_BUTTON_CLICKED && question.keep) {
@@ -533,36 +822,74 @@ HRESULT CALLBACK question_callback(HWND dialog, UINT event, WPARAM, LPARAM, LONG
   }
   return S_OK;
 }
-} // namespace
+}  // namespace
 
 auto prompt(void* owner, Manifest const& release, int language) -> Choice {
+  language  = std::clamp(language, 0, 2);
   auto show = task_dialog();
   if (!show) return {};
   auto versions = text::from_utf8(std::format("Danmakufu: New Classic  {} → {}", current_version(), release.tag));
-  auto notes = text::from_utf8(release.notes[language].empty() ? release.notes[0] : release.notes[language]);
+  auto notes    = text::from_utf8(release.notes[language].empty() ? release.notes[0] : release.notes[language]);
   if (!versions || !notes) return {};
-  TASKDIALOG_BUTTON buttons[]{{fetch_id, accept[language]}, {skip_id, ignore[language]}, {later_id, later[language]}};
-  Question question{language};
+  TASKDIALOG_BUTTON buttons[]{
+    {fetch_id, accept[language]},
+    { skip_id, ignore[language]},
+    {later_id,  later[language]}
+  };
+  Question         question{language, release.has_target()};
   TASKDIALOGCONFIG dialog{};
-  dialog.cbSize = sizeof(dialog);
-  dialog.hwndParent = static_cast<HWND>(owner);
-  dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_VERIFICATION_FLAG_CHECKED;
-  dialog.cxWidth = 330;
-  dialog.pszWindowTitle = titles[language];
-  dialog.pszMainInstruction = versions->c_str();
-  dialog.pszContent = notes->c_str();
+  dialog.cbSize              = sizeof(dialog);
+  dialog.hwndParent          = static_cast<HWND>(owner);
+  dialog.dwFlags             = TDF_ALLOW_DIALOG_CANCELLATION | TDF_VERIFICATION_FLAG_CHECKED;
+  dialog.cxWidth             = 330;
+  dialog.pszWindowTitle      = titles[language];
+  dialog.pszMainInstruction  = versions->c_str();
+  dialog.pszContent          = notes->c_str();
   dialog.pszVerificationText = automatic[language];
-  dialog.pszFooter = L"\u00a0\n\u00a0";
-  dialog.cButtons = 3;
-  dialog.pButtons = buttons;
+  if (question.show_keep) dialog.pszFooter = L"\u00a0\n\u00a0";
+  dialog.cButtons       = 3;
+  dialog.pButtons       = buttons;
   dialog.nDefaultButton = later_id;
-  dialog.pfCallback = question_callback;
+  dialog.pfCallback     = question_callback;
   dialog.lpCallbackData = reinterpret_cast<LONG_PTR>(&question);
-  int selected{};
+  int  selected{};
   BOOL check = TRUE;
   if (FAILED(show(&dialog, &selected, nullptr, &check))) return {};
-  return {selected == fetch_id ? Choice::fetch : selected == skip_id ? Choice::skip : Choice::later,
-          check != FALSE, question.checked};
+  return {
+    selected == fetch_id  ? Choice::fetch
+    : selected == skip_id ? Choice::skip
+                          : Choice::later,
+    check != FALSE,
+    question.checked
+  };
+}
+
+void prompt_manual(void* owner, Manifest const& release, int language) {
+  language             = std::clamp(language, 0, 2);
+  auto         hwnd    = static_cast<HWND>(owner);
+  auto         show    = task_dialog();
+  auto         heading = text::from_utf8(std::format("Danmakufu: New Classic {}", release.tag));
+  std::wstring instruction =
+    heading ? std::format(L"{} — {}", manual_heading[language], *heading) : std::wstring(manual_heading[language]);
+  if (!show) {
+    MessageBoxW(hwnd, manual_plain[language], titles[language], MB_OK | MB_ICONINFORMATION);
+    return;
+  }
+  TASKDIALOG_BUTTON button{IDOK, close_label[language]};
+  TASKDIALOGCONFIG  dialog{};
+  dialog.cbSize             = sizeof(dialog);
+  dialog.hwndParent         = hwnd;
+  dialog.dwFlags            = TDF_ALLOW_DIALOG_CANCELLATION | TDF_ENABLE_HYPERLINKS;
+  dialog.cxWidth            = 340;
+  dialog.pszWindowTitle     = titles[language];
+  dialog.pszMainInstruction = instruction.c_str();
+  dialog.pszContent         = manual_body[language];
+  dialog.cButtons           = 1;
+  dialog.pButtons           = &button;
+  dialog.nDefaultButton     = IDOK;
+  dialog.pfCallback         = manual_callback;
+  if (FAILED(show(&dialog, nullptr, nullptr, nullptr)))
+    MessageBoxW(hwnd, manual_plain[language], titles[language], MB_OK | MB_ICONINFORMATION);
 }
 
 bool apply_choice(Options& options, std::string_view remote, Choice choice, Save const& save) {
@@ -574,12 +901,12 @@ bool apply_choice(Options& options, std::string_view remote, Choice choice, Save
 
 namespace {
 struct Transfer {
-  Path const& folder;
-  Manifest const& release;
-  Progress progress{};
+  Path const&       folder;
+  Manifest const&   release;
+  Progress          progress{};
   std::atomic<bool> done{};
-  bool verified{}, cancelled{}, finishing{};
-  std::jthread worker{};
+  bool              verified{}, cancelled{}, finishing{};
+  std::jthread      worker{};
 };
 
 HRESULT CALLBACK progress_callback(HWND window, UINT event, WPARAM button, LPARAM, LONG_PTR opaque) {
@@ -590,10 +917,10 @@ HRESULT CALLBACK progress_callback(HWND window, UINT event, WPARAM button, LPARA
       t.done.store(true);
     });
   } else if (event == TDN_TIMER) {
-    auto total = t.release.game.size + t.release.config.size;
-    auto bytes = t.progress.bytes.load();
+    auto total   = t.release.game.size + t.release.config.size;
+    auto bytes   = t.progress.bytes.load();
     auto percent = bytes * 100 / total;
-    auto line = std::format(L"{} / {} B   ({}%)", bytes, total, percent);
+    auto line    = std::format(L"{} / {} B   ({}%)", bytes, total, percent);
     SendMessageW(window, TDM_SET_ELEMENT_TEXT, TDE_CONTENT, reinterpret_cast<LPARAM>(line.c_str()));
     SendMessageW(window, TDM_SET_PROGRESS_BAR_POS, percent, 0);
     if (t.done.load()) {
@@ -611,9 +938,11 @@ bool restart(Path const& root) {
   STARTUPINFOW start{};
   start.cb = sizeof(start);
   PROCESS_INFORMATION process{};
-  std::wstring command = GetCommandLineW();
-  if (!CreateProcessW((root / game_name).c_str(), command.data(), nullptr, nullptr, FALSE, 0,
-                      nullptr, nullptr, &start, &process)) return false;
+  std::wstring        command = GetCommandLineW();
+  if (!CreateProcessW(
+        (root / game_name).c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &start, &process
+      ))
+    return false;
   CloseHandle(process.hThread);
   CloseHandle(process.hProcess);
   return true;
@@ -625,47 +954,50 @@ bool run_update(HWND owner, Path const& root, Manifest const& release, int langu
     MessageBoxW(owner, failed[language], titles[language], MB_OK | MB_ICONERROR);
     return false;
   }
-  Transfer t{stage.folder, release};
+  Transfer          t{stage.folder, release};
   TASKDIALOG_BUTTON button{IDCANCEL, cancel_label[language]};
-  TASKDIALOGCONFIG d{};
-  d.cbSize = sizeof(d);
-  d.hwndParent = owner;
-  d.pszWindowTitle = titles[language];
+  TASKDIALOGCONFIG  d{};
+  d.cbSize             = sizeof(d);
+  d.hwndParent         = owner;
+  d.pszWindowTitle     = titles[language];
   d.pszMainInstruction = downloading[language];
-  d.pszContent = L"0%";
-  d.dwFlags = TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER | TDF_ALLOW_DIALOG_CANCELLATION;
-  d.cButtons = 1;
-  d.pButtons = &button;
-  d.pfCallback = progress_callback;
-  d.lpCallbackData = reinterpret_cast<LONG_PTR>(&t);
-  auto show = task_dialog();
+  d.pszContent         = L"0%";
+  d.dwFlags            = TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER | TDF_ALLOW_DIALOG_CANCELLATION;
+  d.cButtons           = 1;
+  d.pButtons           = &button;
+  d.pfCallback         = progress_callback;
+  d.lpCallbackData     = reinterpret_cast<LONG_PTR>(&t);
+  auto show            = task_dialog();
   if (!show || FAILED(show(&d, nullptr, nullptr, nullptr))) t.cancelled = true;
   t.progress.cancel.request_stop();
   if (t.worker.joinable()) t.worker.join();
   if (t.cancelled) return false;
-  if (t.verified && install(root, stage.folder, keep, [&]{ return restart(root); })) return true;
+  if (t.verified && install(root, stage.folder, keep, [&] { return restart(root); })) return true;
   MessageBoxW(owner, failed[language], titles[language], MB_OK | MB_ICONERROR);
   return false;
 }
-} // namespace
+}  // namespace
 
 struct Check::State {
-  Path root;
-  Options& options;
-  Save save;
+  Path                    root;
+  Options&                options;
+  Save                    save;
   std::optional<Manifest> found;
-  std::atomic<bool> ready{};
-  std::jthread worker;
+  std::atomic<bool>       ready{};
+  std::jthread            worker;
 
-  State(Path directory, Options& settings, Save persist)
-    : root(std::move(directory)), options(settings), save(std::move(persist)) {}
+  State(Path directory, Options& settings, Save persist):
+    root(std::move(directory)), options(settings), save(std::move(persist)) {}
 
   void run(std::stop_token stop) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     cleanup(root);
-    if (pinned.empty()) { ready.store(true); return; }
+    if (pinned.empty()) {
+      ready.store(true);
+      return;
+    }
     auto override_url = std::getenv("DNC_UPDATE_ENDPOINTS");
-    auto release = probe(override_url ? std::string_view(override_url) : defaults, pinned, stop);
+    auto release      = probe(override_url ? std::string_view(override_url) : defaults, pinned, stop);
     if (stop.stop_requested()) return;
     if (!release) OutputDebugStringW(L"DNC: no verified update manifest available.\n");
     else if (release->tag == current_version()) repair(root, *release, stop);
@@ -674,19 +1006,19 @@ struct Check::State {
   }
 };
 
-Check::Check() = default;
+Check::Check()  = default;
 Check::~Check() = default;
 
 void Check::begin(std::span<char*> arguments, Options& options, Save save) {
   if (!enabled(arguments, options.at("auto_update") == "1")) return;
   std::wstring path(32768, L'\0');
-  auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+  auto         length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
   if (!length || length >= path.size()) return;
   path.resize(length);
   auto exe = Path(path);
   if (exe.filename() != game_name) return;
-  state_ = std::make_unique<State>(exe.parent_path(), options, std::move(save));
-  state_->worker = std::jthread([state = state_.get()](std::stop_token stop){ state->run(stop); });
+  state_         = std::make_unique<State>(exe.parent_path(), options, std::move(save));
+  state_->worker = std::jthread([state = state_.get()](std::stop_token stop) { state->run(stop); });
 }
 
 bool Check::poll(void* parent, bool initial) {
@@ -694,12 +1026,17 @@ bool Check::poll(void* parent, bool initial) {
   state_->ready.store(false);
   auto& s = *state_;
   if (!initial || !s.found || s.options.at("ignored_update_version") == s.found->tag) return false;
-  auto& lang = s.options.at("ui_language");
-  int language = lang == "zh-CN" ? 1 : lang == "ja" ? 2 : 0;
-  auto owner = static_cast<HWND>(parent);
-  auto choice = prompt(parent, *s.found, language);
+  auto& lang     = s.options.at("ui_language");
+  int   language = lang == "zh-CN" ? 1 : lang == "ja" ? 2 : 0;
+  auto  owner    = static_cast<HWND>(parent);
+  auto  choice   = prompt(parent, *s.found, language);
   if (!apply_choice(s.options, s.found->tag, choice, s.save))
     MessageBoxW(owner, save_error[language], titles[language], MB_OK | MB_ICONWARNING);
-  return choice.action == Choice::fetch && run_update(owner, s.root, *s.found, language, choice.keep);
+  if (choice.action != Choice::fetch) return false;
+  if (!s.found->has_target()) {
+    prompt_manual(parent, *s.found, language);
+    return false;
+  }
+  return run_update(owner, s.root, *s.found, language, choice.keep);
 }
-} // namespace engine::update
+}  // namespace engine::update

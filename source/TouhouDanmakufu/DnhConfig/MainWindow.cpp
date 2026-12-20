@@ -201,7 +201,7 @@ LRESULT MainWindow::_WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM
 		if (!IsWindowEnabled(GetDlgItem(key, IDC_COMBO_PADINDEX))) local.combo(key, IDC_COMBO_PADINDEX, {&ui::no_pad, 1});
 		local.list(GetDlgItem(key, IDC_LIST_KEY), ui::columns, ui::actions);
 		local.list(GetDlgItem(opt, IDC_LIST_OPTION), {&ui::tabs[3], 1}, ui::options);
-		local.captions(opt, ui::maintenance, {IDC_CODEPAGE_LABEL, IDC_CACHE_LABEL, IDC_PRECOMPILE, IDC_CLEAR_CACHE});
+		local.captions(opt, ui::maintenance, {IDC_CODEPAGE_LABEL, IDC_CACHE_LABEL, IDC_PRECOMPILE, IDC_CLEAR_CACHE, IDC_DOWNLOAD_LINKS});
 		local.combo(opt, IDC_CODEPAGE, ui::pages);
 		panelOption_->display(language);
 		if (::IsWindowVisible(hWnd))
@@ -465,6 +465,9 @@ LRESULT OptionPanel::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM l
         display(language_);
         return 0;
     }
+	auto* nm = uMsg == WM_NOTIFY ? reinterpret_cast<NMHDR*>(lParam) : nullptr;
+	if (nm && nm->idFrom == IDC_DOWNLOAD_LINKS && (nm->code == NM_CLICK || nm->code == NM_RETURN))
+		return ui::open_download_link(hWnd, lParam) ? 0 : 1;
 	return WPanel::_WindowProcedure(hWnd, uMsg, wParam, lParam);
 }
 

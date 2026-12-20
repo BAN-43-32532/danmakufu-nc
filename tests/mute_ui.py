@@ -114,6 +114,8 @@ def translate(controls, before, after):
         assert message(page, 0x147) == (0, 2, 1)[after]
         texts = [caption(controls[i]) for i in (1125, 3, 1139, 1122)]
         assert caption(dialog).endswith(labels[language][0]) and texts == list(labels[language][1:]), texts
+        links = caption(controls[1152])
+        assert "https://lenen.vip/dnc" in links and "https://github.com/BAN-43-32532/danmakufu-nc/releases/latest" in links, links
     message(controls[1000], 0x1330, 0)
     print("language and encoding", before, "->", after, "update checkbox label verified")
 
@@ -150,7 +152,7 @@ def exercise(exe, initial, save, close_inactive=False, languages=None, updates=N
             raise ct.WinError(ct.get_last_error())
         for _ in range(200):
             enumerate_desktop(handle, window, 0)
-            required = {"mute", 3, 1004, 1005, 1122, 1136, 1137, 1139}
+            required = {"mute", 3, 1004, 1005, 1122, 1136, 1137, 1139, 1152}
             if required <= controls.keys() and visible(controls["dialog"]) and message(controls[1137], 0x146) == 3:
                 break
             time.sleep(0.05)

@@ -78,7 +78,7 @@ int WINAPI wWinMain(HINSTANCE hInstance,
 	int result = 1;
 
 	INITCOMMONCONTROLSEX icc{sizeof(INITCOMMONCONTROLSEX),
-		ICC_STANDARD_CLASSES | ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES};
+		ICC_STANDARD_CLASSES | ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES | ICC_LINK_CLASS};
 	if (!InitCommonControlsEx(&icc)) return 1;
 	DnhConfiguration::CreateInstance();
 	ConfigLogger* logger = ConfigLogger::CreateInstance();
@@ -86,11 +86,7 @@ int WINAPI wWinMain(HINSTANCE hInstance,
 	Logger::SetTop(logger);
 	MainWindow* wndMain = MainWindow::CreateInstance();
 	if (!wndMain->Initialize()) Logger::WriteTop(L"Config dialog creation failed");
-	else {
-
-		EApplication* app = EApplication::CreateInstance();
-		if (app->Initialize() && app->Run()) result = 0;
-	}
+	else if (EApplication* app = EApplication::CreateInstance(); app->Initialize() && app->Run()) result = 0;
 	EApplication::DeleteInstance();
 	MainWindow::DeleteInstance();
 	ConfigLogger::DeleteInstance();

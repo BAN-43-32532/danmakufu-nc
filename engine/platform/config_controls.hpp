@@ -1,6 +1,17 @@
 #pragma once
+#include <shellapi.h>
 
 namespace engine::config_text {
+inline bool open_download_link(HWND owner, LPARAM lparam) {
+  auto* link = reinterpret_cast<PNMLINK>(lparam);
+  if (!link) return false;
+  std::wstring_view url(link->item.szUrl);
+  if (url != L"https://lenen.vip/dnc" && url != L"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest")
+    return false;
+  ShellExecuteW(owner, L"open", url.data(), nullptr, nullptr, SW_SHOWNORMAL);
+  return true;
+}
+
 // Keep the native field and popup sizes. Move only the closed field's origin.
 inline void center_choice(HWND box, HWND row) {
   RECT field{}, target{};
@@ -19,7 +30,7 @@ struct Localizer {
     constexpr Text file{L"&File", L"文件(&F)", L"ファイル(&F)"};
     constexpr Text exit{L"E&xit\tAlt+F4", L"退出(&X)\tAlt+F4", L"終了(&X)\tAlt+F4"};
     SetWindowTextW(window, title[language].data());
-    auto bar = GetMenu(window);
+    auto bar   = GetMenu(window);
     auto popup = GetSubMenu(bar, 0);
     ModifyMenuW(bar, 0, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(popup), file[language].data());
     ModifyMenuW(popup, exit_id, MF_BYCOMMAND | MF_STRING, exit_id, exit[language].data());
@@ -29,7 +40,7 @@ struct Localizer {
   void tab_titles(HWND tab) const {
     for (int i = 0; i < std::ssize(tabs); ++i) {
       TCITEMW item{};
-      item.mask = TCIF_TEXT;
+      item.mask    = TCIF_TEXT;
       item.pszText = const_cast<LPWSTR>(tabs[i][language].data());
       SendMessageW(tab, TCM_SETITEMW, i, reinterpret_cast<LPARAM>(&item));
     }
@@ -41,10 +52,10 @@ struct Localizer {
   }
 
   void combo(HWND panel, int id, std::span<Text const> labels) const {
-    auto box = GetDlgItem(panel, id);
+    auto box   = GetDlgItem(panel, id);
     auto index = SendMessageW(box, CB_GETCURSEL, 0, 0);
     SendMessageW(box, CB_RESETCONTENT, 0, 0);
-    for (auto const& label : labels)
+    for (auto const& label: labels)
       SendMessageW(box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label[language].data()));
     SendMessageW(box, CB_SETCURSEL, index == CB_ERR ? 0 : index, 0);
   }
@@ -52,7 +63,7 @@ struct Localizer {
   void list(HWND view, std::span<Text const> headers, std::span<Text const> rows) const {
     for (int i = 0; i < std::ssize(headers); ++i) {
       LVCOLUMNW column{};
-      column.mask = LVCF_TEXT;
+      column.mask    = LVCF_TEXT;
       column.pszText = const_cast<LPWSTR>(headers[i][language].data());
       SendMessageW(view, LVM_SETCOLUMNW, i, reinterpret_cast<LPARAM>(&column));
     }
