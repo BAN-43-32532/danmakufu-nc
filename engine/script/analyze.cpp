@@ -159,15 +159,15 @@ auto incoming_jumps(std::span<Instruction const> body) -> std::vector<unsigned> 
   std::vector<unsigned> counts(body.size() + 1);
   for (auto const& op: body) {
     switch (op.command) {
-    case pc_loop_count:
-    case pc_loop_if:
-    case pc_loop_ascent:
+    case pc_loop_count  :
+    case pc_loop_if     :
+    case pc_loop_ascent :
     case pc_loop_descent:
-    case pc_loop_back:
-    case pc_case_next:
-    case pc_case_if:
-    case pc_case_if_not: ++counts[op.operand]; break;
-    default: break;
+    case pc_loop_back   :
+    case pc_case_next   :
+    case pc_case_if     :
+    case pc_case_if_not : ++counts[op.operand]; break;
+    default             : break;
     }
   }
   return counts;
@@ -184,14 +184,20 @@ void fold_constant_arrays(Program& p) {
       auto const& seed = p.literals[body[i].operand];
       if (seed.kind != Kind::array || seed.form != Form::string || !seed.text.empty()) continue;
       std::vector<double> elements;
-      Kind kind = Kind::empty;
-      auto end = i + 1;
+      Kind                kind = Kind::empty;
+      auto                end  = i + 1;
       while (end + 1 < body.size() && !jumps[end] && !jumps[end + 1]) {
         auto const& push = body[end];
         auto const& call = body[end + 1];
-        if (push.command != pc_push_value || call.command != pc_call_and_push_result || call.arg != 2
-            || call.operand >= p.blocks.size() || p.blocks[call.operand].primitive != array_append
-            || p.blocks[call.operand].arguments != 2) break;
+        if (
+          push.command != pc_push_value
+          || call.command != pc_call_and_push_result
+          || call.arg != 2
+          || call.operand >= p.blocks.size()
+          || p.blocks[call.operand].primitive != array_append
+          || p.blocks[call.operand].arguments != 2
+        )
+          break;
         auto const& item = p.literals[push.operand];
         if (item.form != Form::scalar || item.kind >= Kind::array) break;
         if (elements.empty()) kind = item.kind;
@@ -217,10 +223,12 @@ void propagate_globals(Program& p) {
   auto const& root = p.blocks.front();
   if (root.level || !root.local_slots || !root.length) return;
   constexpr unsigned unknown_literal = ~0u;
+
   struct Slot {
     unsigned writes{}, literal{unknown_literal};
-    bool writable{};
+    bool     writable{};
   };
+
   std::vector<Slot> slots(root.local_slots);
   for (auto const& op: p.code) {
     if (op.operand || op.arg >= slots.size()) continue;
@@ -235,8 +243,8 @@ void propagate_globals(Program& p) {
     op = {.command = pc_push_value, .inferred = Kind::real, .line = op.line, .operand = literal};
     ++p.folded;
   };
-  auto body = std::span(p.code).subspan(root.begin, root.length);
-  auto const jumps = incoming_jumps(body);
+  auto                  body  = std::span(p.code).subspan(root.begin, root.length);
+  auto const            jumps = incoming_jumps(body);
   std::vector<unsigned> stack;
   for (unsigned pc = 0; pc < body.size() && !jumps[pc]; ++pc) {
     auto& op = body[pc];
@@ -255,14 +263,21 @@ void propagate_globals(Program& p) {
       stack.pop_back();
     } else if (op.command == pc_call || op.command == pc_call_and_push_result) {
       auto const& target = p.blocks[op.operand];
-      if (target.kind != Routine::builtin && !(target.kind == Routine::binding && target.leaf && !target.effects.barrier())) break;
+      if (
+        target.kind != Routine::builtin
+        && !(target.kind == Routine::binding && target.leaf && !target.effects.barrier())
+      )
+        break;
       if (stack.size() < op.arg) break;
-      auto const base = stack.size() - op.arg;
-      auto result = unknown_literal;
-      if (target.kind == Routine::builtin && op.command == pc_call_and_push_result &&
-          ((op.primitive == negate && op.arg == 1) ||
-           (op.primitive >= add && op.primitive <= Primitive::div && op.arg == 2)) &&
-          stack[base] != unknown_literal && stack.back() != unknown_literal) {
+      auto const base   = stack.size() - op.arg;
+      auto       result = unknown_literal;
+      if (
+        target.kind == Routine::builtin
+        && op.command == pc_call_and_push_result
+        && ((op.primitive == negate && op.arg == 1) || (op.primitive >= add && op.primitive <= Primitive::div && op.arg == 2))
+        && stack[base] != unknown_literal
+        && stack.back() != unknown_literal
+      ) {
         double const x = fold(op.primitive, p.literals[stack[base]].number, p.literals[stack.back()].number);
         if (std::isfinite(x)) {
           result = static_cast<unsigned>(p.literals.size());
@@ -283,18 +298,19 @@ void build_switches(Program& p) {
   for (auto const& r: p.blocks) {
     auto body = std::span(p.code).subspan(r.begin, r.length);
     if (body.size() < 4 * 7) continue;
-    auto const jumps = incoming_jumps(body);
+    auto const        jumps = incoming_jumps(body);
     std::vector<bool> visited(body.size());
     for (unsigned head = 0; head < body.size(); ++head) {
       if (body[head].command != pc_dup || visited[head]) continue;
       std::map<double, unsigned> arms;
-      unsigned labels{}, pc = head;
+      unsigned                   labels{}, pc = head;
       while (pc < body.size() && body[pc].command == pc_dup && (pc == head || jumps[pc] == 1)) {
-        auto cursor = pc;
-        unsigned test{};
+        auto                cursor = pc;
+        unsigned            test{};
         std::vector<double> keys;
-        while (cursor + 7 < body.size() && body[cursor].command == pc_dup && body[cursor + 1].command == pc_push_value) {
-          visited[cursor] = true;
+        while (
+          cursor + 7 < body.size() && body[cursor].command == pc_dup && body[cursor + 1].command == pc_push_value) {
+          visited[cursor]     = true;
           auto const& literal = p.literals[body[cursor + 1].operand];
           if (literal.kind != Kind::real || !std::isfinite(literal.number)) break;
           auto key = literal.number;
@@ -303,23 +319,37 @@ void build_switches(Program& p) {
             key = -key;
             ++cmp;
           }
-          if (body[cmp].command != pc_call_and_push_result || body[cmp].primitive != compare || body[cmp].arg != 2
-              || body[cmp + 1].command != pc_compare_e || body[cmp + 2].command != pc_dup
-              || body[cmp + 3].command != pc_case_if || body[cmp + 4].command != pc_pop) break;
+          if (
+            body[cmp].command != pc_call_and_push_result
+            || body[cmp].primitive != compare
+            || body[cmp].arg != 2
+            || body[cmp + 1].command != pc_compare_e
+            || body[cmp + 2].command != pc_dup
+            || body[cmp + 3].command != pc_case_if
+            || body[cmp + 4].command != pc_pop
+          )
+            break;
           if (keys.empty()) test = body[cmp + 3].operand;
           if (body[cmp + 3].operand != test) break;
           keys.push_back(key);
           cursor = cmp + 5;
         }
-        if (keys.empty() || cursor + 2 >= body.size() || test != cursor + 1 || jumps[test] != keys.size()
-            || body[cursor].command != pc_push_value || body[test].command != pc_case_if_not
-            || body[test + 1].command != pc_pop) break;
+        if (
+          keys.empty()
+          || cursor + 2 >= body.size()
+          || test != cursor + 1
+          || jumps[test] != keys.size()
+          || body[cursor].command != pc_push_value
+          || body[test].command != pc_case_if_not
+          || body[test + 1].command != pc_pop
+        )
+          break;
         auto const& fallback = p.literals[body[cursor].operand];
         if (fallback.kind != Kind::boolean || fallback.number != 0. || body[test].operand <= test + 1) break;
         if (std::any_of(jumps.begin() + pc + 1, jumps.begin() + test, [](auto count) { return count != 0; })) break;
         for (auto key: keys) arms.try_emplace(key, test + 1);
         labels += static_cast<unsigned>(keys.size());
-        pc = body[test].operand;
+        pc      = body[test].operand;
       }
       if (labels < 4) continue;
       SwitchTable sw{r.begin + head, pc};
@@ -329,13 +359,13 @@ void build_switches(Program& p) {
       for (auto [key, target]: arms) {
         p.switch_arms.push_back({key, target});
         using Limits = std::numeric_limits<std::int32_t>;
-        integers &= key >= Limits::min() && key <= Limits::max() && std::trunc(key) == key;
+        integers    &= key >= Limits::min() && key <= Limits::max() && std::trunc(key) == key;
       }
       if (integers) {
-        auto const low = static_cast<std::int32_t>(arms.begin()->first);
+        auto const low   = static_cast<std::int32_t>(arms.begin()->first);
         auto const width = static_cast<std::int64_t>(arms.rbegin()->first) - low + 1;
         if (width <= std::min<std::int64_t>(256, arms.size() * 2)) {
-          sw.dense_base = low;
+          sw.dense_base  = low;
           sw.dense_begin = static_cast<unsigned>(p.switch_dense.size());
           sw.dense_count = static_cast<unsigned>(width);
           p.switch_dense.resize(p.switch_dense.size() + sw.dense_count, ~0u);
@@ -541,9 +571,9 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
       if (subroutine.kind == Routine::binding) result.kind = binding_result(subroutine);
       if (c.primitive == successor || c.primitive == predecessor) result.kind = b.kind;
       if (c.primitive == index && a.constant && a.kind == Kind::array && b.constant && b.kind == Kind::real) {
-        auto const n = p.literals[b.literal].number;
-        auto const& lit = p.literals[a.literal];
-        auto const size = lit.form == Literal::Form::string ? text::code_point_count(lit.text) : lit.numbers.size();
+        auto const  n    = p.literals[b.literal].number;
+        auto const& lit  = p.literals[a.literal];
+        auto const  size = lit.form == Literal::Form::string ? text::code_point_count(lit.text) : lit.numbers.size();
         if (n < 0 || n != std::trunc(n) || n >= static_cast<double>(size))
           return std::unexpected(Diagnostic{c.line, "Array index out of bounds."});
       }
@@ -573,8 +603,9 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
     case pc_yield:
       if (r.kind == Routine::binding || r.kind == Routine::builtin)
         return std::unexpected(Diagnostic{c.line, "Native routine cannot suspend as script bytecode"});
-      r.may_yield = true;
-      straight    = false;
+      r.may_yield        = true;
+      r.effects.suspends = true;
+      straight           = false;
       invalidate();
       continue;
     case pc_compare_e :
@@ -897,9 +928,10 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
     // suspend its caller. Unknown callbacks are never synchronous leaves.
     if (r.kind == Routine::binding) {
       r.may_reenter = !r.leaf || r.effects.reenters;
-      if (r.may_reenter) r.effects = {Domain::all, Domain::all, true, true, true};
-      r.effect = r.effects.observable();
-      r.escapes     = false;
+      if (!r.leaf) r.effects = Effects::unknown();
+      r.may_yield = r.effects.suspends;
+      r.effect    = r.effects.observable();
+      r.escapes   = false;
     }
   }
   auto const writes = captures(program);
@@ -911,8 +943,10 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
     if (auto result = link(body); !result) return result;
     r.local_slots = r.kind == Routine::function ? 1 : 0;
     for (auto const& op: body) {
-      if (op.operand == r.level && (op.command == pc_assign || op.command == pc_push_variable
-                                   || op.command == pc_push_variable_writable))
+      if (
+        op.operand == r.level
+        && (op.command == pc_assign || op.command == pc_push_variable || op.command == pc_push_variable_writable)
+      )
         r.local_slots = static_cast<std::uint16_t>(std::max<unsigned>(r.local_slots, std::min(op.arg, 65534u) + 1));
     }
   }
@@ -925,12 +959,15 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
   std::unordered_map<std::uint64_t, unsigned> numbers;
   std::unordered_map<std::wstring, unsigned>  strings;
   // Array identity includes the element kind and all binary64 bits, including signed zero.
-  auto hash = [](Literal const* l) { return fingerprint(std::as_bytes(std::span(l->numbers)), static_cast<unsigned>(l->form)); };
+  auto                                        hash = [](Literal const* l) {
+    return fingerprint(std::as_bytes(std::span(l->numbers)), static_cast<unsigned>(l->form));
+  };
   auto equal = [](Literal const* a, Literal const* b) {
-    return a->form == b->form && std::ranges::equal(std::as_bytes(std::span(a->numbers)), std::as_bytes(std::span(b->numbers)));
+    return a->form == b->form
+        && std::ranges::equal(std::as_bytes(std::span(a->numbers)), std::as_bytes(std::span(b->numbers)));
   };
   std::unordered_map<Literal const*, unsigned, decltype(hash), decltype(equal)> arrays;
-  std::vector<Literal> unique;
+  std::vector<Literal>                                                          unique;
   for (auto& op: program.code) {
     if (op.command != pc_push_value) continue;
     auto const& lit  = program.literals[op.operand];
@@ -944,14 +981,16 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
   }
   program.literals = std::move(unique);
   build_switches(program);
-  bool changed     = true;
+  bool changed = true;
   while (changed) {
     changed = false;
     for (auto& r: program.blocks) {
       for (auto const& c: std::span(program.code).subspan(r.begin, r.length)) {
         if (c.command != Op::pc_call && c.command != Op::pc_call_and_push_result) continue;
-        auto const& target = program.blocks[c.operand];
-        if (r.effects.merge(target.effects)) changed = true;
+        auto const& target    = program.blocks[c.operand];
+        auto        inherited = target.effects;
+        if (target.kind == Routine::task) inherited.suspends = false;
+        if (r.effects.merge(inherited)) changed = true;
         if (target.may_reenter && !r.may_reenter) {
           r.may_reenter = true;
           changed       = true;
@@ -959,8 +998,9 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
         // A spawned task yields to its caller and keeps its own continuation.
         // Its first turn can still reenter the caller through a binding.
         if (target.kind != Routine::task && target.may_yield && !r.may_yield) {
-          r.may_yield = true;
-          changed     = true;
+          r.may_yield        = true;
+          r.effects.suspends = true;
+          changed            = true;
         }
         if ((target.escapes || (target.kind == Routine::task && !target.synchronous())) && !r.escapes) {
           r.escapes = true;

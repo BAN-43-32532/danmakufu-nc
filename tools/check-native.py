@@ -22,7 +22,7 @@ for root in map(Path, sys.argv[1:]):
                     magic, version, key, length, checksum, abi, wide, size, fixes, pool, loops, expr, source, build = struct.unpack_from('<14Q', data)
                     assert length == len(data) - 40 and wide < 4 and wide & 1 == (isa == 'avx2')
                     start = 112 + 8 * (fixes + pool) + 4 * (loops + expr)
-                    assert abi == 0x444e48000000000c and source == key and build
+                    assert abi == 0x444e48000000000d and source == key and build
                     assert start + size < len(data) and size > 0
                     stream.write(data[start:start + size])
             proc = subprocess.Popen(['objdump', '-D', '-b', 'binary', '-m', 'i386:x86-64',

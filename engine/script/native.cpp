@@ -165,7 +165,7 @@ enum class SlotRepr : std::uint8_t { f64, raw64, bool_flag };
 
 struct FlowOp: Instruction {
   SlotRepr repr{SlotRepr::f64};
-  bool     owned{}, generic{}, direct{}, box{};
+  bool     owned{}, generic{}, direct{}, box{}, guard_slot{};
 
   FlowOp(Instruction op): Instruction(op) { numeric &= expression_head - 1; }
 };
@@ -443,7 +443,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
           if (depth < i.arg) break;
           if (i.operand >= p.blocks.size()) break;
           auto const& callee = p.blocks[i.operand];
-          if (callee.may_reenter || callee.effects.reenters) break;
+          if (callee.may_reenter || callee.effects.reenters || callee.may_yield || callee.effects.suspends) break;
           line.effects.merge(callee.effects);
           unsigned const start   = depth - i.arg;
           bool const     numeric = i.numeric >= leaf_first && i.numeric < not_code;
@@ -452,7 +452,8 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
               break;
             if (op != pc_call && i.inferred != Kind::real && i.inferred != Kind::boolean) break;
             if (i.inferred == Kind::boolean) i.repr = bool_flag;
-            effect = true;
+            i.guard_slot = !effect && callee.effects.objects() && !callee.effects.barrier();
+            effect       = true;
           } else if (i.primitive == Primitive::index && i.arg == 2 && op != pc_call) {
             // A failing index must never replay a preceding effectful call.
             if (effect || !runtime.array_index || ops[stack[start]].repr != raw64 || !number(stack.back())) break;
@@ -574,7 +575,7 @@ struct Image {
   }
 
   std::span<std::byte const>     existing;
-  static constexpr std::uint64_t abi = 0x444e48000000000cULL;
+  static constexpr std::uint64_t abi = 0x444e48000000000dULL;
   // Data on disk is entirely fixed-width. Never persist a C++ pointer, bool,
   // padding byte, callable or the compiler's temporary instruction vectors.
   using LoopRecord                   = std::array<unsigned, 3 + 4 * Trace::registers>;
@@ -1292,7 +1293,10 @@ void Image::flow(Flow const& plan) {
           save_args();
           depth -= i.arg;
           emit({0x4c, 0x89, 0xd1, 0xba});
-          word(by_target ? i.operand | (i.arg << 24) | (unsigned(op == pc_call) << 31) : i.numeric - leaf_first);
+          word(
+            by_target ? i.operand | (i.arg << 24) | (unsigned(op == pc_call) << 31)
+                      : binding_tag(i.numeric - leaf_first, line.pc, i.guard_slot)
+          );
           emit({0x4c, 0x8d, 0x84, 0x24});
           word(shadow + depth * 8);
           emit({0x41, 0xb9});

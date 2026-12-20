@@ -2369,8 +2369,6 @@ bool DxScript::Func_ObjShader_SetShaderF(int id, std::wstring path) {
 bool DxScript::Func_ObjShader_SetShaderO(int id1, int id2) {
   if (!objManager_->Renderable(id1)) return false;
 
-  if (!objManager_->Renderable(id2)) return false;
-
   ref_count_ptr<Shader> shader = objManager_->ShaderAt(id2);
   if (shader == NULL) return false;
   objManager_->SetObjectShader(id1, shader);
@@ -2383,8 +2381,6 @@ void DxScript::Func_ObjShader_ResetShader(int id) {
 }
 
 void DxScript::Func_ObjShader_SetTechnique(int id, std::wstring technique) {
-  if (!objManager_->Renderable(id)) return;
-
   ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
   if (shader == NULL) return;
 
@@ -2393,8 +2389,6 @@ void DxScript::Func_ObjShader_SetTechnique(int id, std::wstring technique) {
 }
 
 void DxScript::Func_ObjShader_SetMatrix(int id, std::wstring parameter, gstd::value const& matrix_arg) {
-  if (!objManager_->Renderable(id)) return;
-
   ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
   if (shader == NULL) return;
 
@@ -2418,8 +2412,6 @@ void DxScript::Func_ObjShader_SetMatrix(int id, std::wstring parameter, gstd::va
 }
 
 void DxScript::Func_ObjShader_SetMatrixArray(int id, std::wstring parameter, gstd::value const& matrices) {
-  if (!objManager_->Renderable(id)) return;
-
   ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
   if (shader == NULL) return;
 
@@ -2452,8 +2444,6 @@ void DxScript::Func_ObjShader_SetMatrixArray(int id, std::wstring parameter, gst
 }
 
 void DxScript::Func_ObjShader_SetVector(int id, std::wstring parameter, double x, double y, double z, double w) {
-  if (!objManager_->Renderable(id)) return;
-
   ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
   if (shader == NULL) return;
 
@@ -2467,8 +2457,6 @@ void DxScript::Func_ObjShader_SetVector(int id, std::wstring parameter, double x
 }
 
 void DxScript::Func_ObjShader_SetFloat(int id, std::wstring parameter, float vValue) {
-  if (!objManager_->Renderable(id)) return;
-
   ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
   if (shader == NULL) return;
 
@@ -2477,8 +2465,6 @@ void DxScript::Func_ObjShader_SetFloat(int id, std::wstring parameter, float vVa
 }
 
 void DxScript::Func_ObjShader_SetFloatArray(int id, std::wstring parameter, gstd::value const& values) {
-  if (!objManager_->Renderable(id)) return;
-
   ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
   if (shader == NULL) return;
 
@@ -2498,16 +2484,14 @@ void DxScript::Func_ObjShader_SetFloatArray(int id, std::wstring parameter, gstd
 }
 
 void DxScript::Func_ObjShader_SetTexture(int id, std::wstring parameter, std::wstring path) {
-  if (!objManager_->Renderable(id)) return;
-
   ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
   if (shader == NULL) return;
 
   std::string name = StringUtility::ConvertWideToMulti(parameter);
   path             = PathProperty::GetUnique(path);
 
-  if (mapTexture_.find(path) != mapTexture_.end()) {
-    shader->SetTexture(name, mapTexture_[path]);
+  if (auto it = mapTexture_.find(path); it != mapTexture_.end()) {
+    shader->SetTexture(name, it->second);
   } else {
     ref_count_ptr<Texture> texture = new Texture();
     texture->CreateFromFile(path);

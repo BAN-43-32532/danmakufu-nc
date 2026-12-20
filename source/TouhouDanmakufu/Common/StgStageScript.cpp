@@ -2902,17 +2902,17 @@ void StgStagePlayerScript::Func_ObjSpell_SetIntersectionLine(int id, int px1, in
 gstd::ref_count_ptr<StgPlayerObject>::unsync StgStageScript::PlayerForLeaf(){
   return stageController_->GetPlayerObject();
 }
-double gstd::object_leaf(NumericBinding binding,void* owner,double const* args) {
+double gstd::object_leaf(NumericBinding binding,void* owner,double const* args,engine::world::SlotLookup& lookup,unsigned tag) {
   using enum NumericBinding;
   auto* script=static_cast<DxScript*>(owner);
-  if(binding==shot_a1)return StgStageScript::CreateNormalShot(static_cast<StgStageScript*>(owner),args);
+  if(binding==shot_a1){lookup.reset();return StgStageScript::CreateNormalShot(static_cast<StgStageScript*>(owner),args);}
   if(binding==player_x||binding==player_y){
     auto player=static_cast<StgStageScript*>(owner)->PlayerForLeaf();
     return player==NULL?0.:(binding==player_x?player->GetX():player->GetY());
   }
   auto id=static_cast<int>(args[0]);
-  auto& manager=script->Objects();
-  auto const slot=manager.Resolve(id);
+  auto& manager=script->Objects(); auto const slot=manager.Resolve(id,&lookup,(tag>>8)!=0);
+  if(lookup.rejected())return 0.;
   if(binding==deleted)return slot.kind()==engine::world::Kind::vacant;
   if(slot.kind()==engine::world::Kind::sprite){
     auto view=manager.Row(slot);

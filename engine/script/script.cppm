@@ -52,10 +52,10 @@ class Slots {
 
   void expand(unsigned need = 0) {
     auto const size = std::max(need, capacity * 2);
-    auto* next = spill_->take(size);
+    auto*      next = spill_->take(size);
     for (unsigned i = 0; i < length; ++i) next[i] = std::move(at[i]);
-    capacity  = size;
-    at        = next;
+    capacity = size;
+    at       = next;
   }
 
   void push_back(Cell x) {
@@ -91,17 +91,18 @@ class TaskQueue {
 
  public:
   auto size() const noexcept -> std::size_t { return length_; }
+
   auto capacity() const noexcept -> std::size_t { return rows_.size(); }
 
-  auto operator[](std::size_t i) noexcept -> T*& {
-    return rows_[i < gap_ ? i : i + rows_.size() - length_];
-  }
+  auto operator[](std::size_t i) noexcept -> T*& { return rows_[i < gap_ ? i : i + rows_.size() - length_]; }
 
   void clear() noexcept { gap_ = length_ = 0; }
 
   void insert(std::size_t index, T* task) {
     if (rows_.size() == length_) {
-      rows_.resize(length_ ? length_ * 2 : 1);
+      // Reserve the first child positions together with the root. A short
+      // first turn needs neither a second queue allocation nor a frame copy.
+      rows_.resize(length_ ? length_ * 2 : 8);
       gap_ = length_;
     }
     seek(index);
@@ -160,7 +161,7 @@ struct FlatTask {
     display.length = 0;
     if (!caller) return;
     if (callee_level == 1) {
-      display.at[0] = root;
+      display.at[0]  = root;
       display.length = 1;
       return;
     }
@@ -373,8 +374,8 @@ class Value {
   // Publish recursively on the sole owning thread before handing a value
   // across a synchronized boundary. All later mutations detach.
   void                      publish() const noexcept;
-  [[nodiscard]] auto published() const noexcept -> bool;
-  [[nodiscard]] auto writable() const noexcept -> bool;
+  [[nodiscard]] auto        published() const noexcept -> bool;
+  [[nodiscard]] auto        writable() const noexcept -> bool;
   void                      detach();
   void                      append(void* descriptor, Value const& x);
   void                      concat(Value const& x);
@@ -447,44 +448,83 @@ static_assert(sizeof(Instruction) == 16);
 // slot. There is no observable frame or callback between argument and store.
 [[nodiscard]] constexpr auto scalar_update(std::span<Instruction const> body, unsigned level) noexcept -> bool {
   using enum Op;
-  return body.size() == 5 && body[0].command == pc_assign && body[0].operand == level && !body[0].arg
-      && body[1].command == pc_push_variable && body[1].operand < level
-      && body[1].primitive >= Primitive::add && body[1].primitive <= Primitive::div
-      && body[2].command == pc_push_variable && body[2].operand == level && !body[2].arg
-      && body[3].command == pc_call_and_push_result && body[3].arg == 2 && body[3].primitive == body[1].primitive
-      && body[4].command == pc_assign && body[4].operand == body[1].operand && body[4].arg == body[1].arg;
+  return body.size() == 5
+      && body[0].command == pc_assign
+      && body[0].operand == level
+      && !body[0].arg
+      && body[1].command == pc_push_variable
+      && body[1].operand < level
+      && body[1].primitive >= Primitive::add
+      && body[1].primitive <= Primitive::div
+      && body[2].command == pc_push_variable
+      && body[2].operand == level
+      && !body[2].arg
+      && body[3].command == pc_call_and_push_result
+      && body[3].arg == 2
+      && body[3].primitive == body[1].primitive
+      && body[4].command == pc_assign
+      && body[4].operand == body[1].operand
+      && body[4].arg == body[1].arg;
 }
 enum class Routine : std::uint8_t { normal, loop, sub, function, task, builtin, binding };
 
 using DirectNumericFn = double (*)(void*, double const*);
 
 enum class Domain : std::uint16_t {
-  none, motion = 1, color = 2, blend = 4, texture = 8, geometry = 16, shader = 32,
-  properties = 64, state = 128, identity = 256, all = 511
+  none,
+  motion     = 1,
+  color      = 2,
+  blend      = 4,
+  texture    = 8,
+  geometry   = 16,
+  shader     = 32,
+  properties = 64,
+  state      = 128,
+  identity   = 256,
+  all        = 511
 };
 
 struct Effects {
   Domain reads{}, writes{};
-  bool allocates{}, structural{}, reenters{};
+  bool   allocates{}, structural{}, reenters{}, suspends{};
 
-  [[nodiscard]] constexpr auto barrier() const noexcept -> bool { return structural || reenters; }
+  [[nodiscard]] static constexpr auto unknown() noexcept -> Effects {
+    return {Domain::all, Domain::all, true, true, true, true};
+  }
+
+  [[nodiscard]] constexpr auto barrier() const noexcept -> bool { return structural || reenters || suspends; }
+
   [[nodiscard]] constexpr auto observable() const noexcept -> bool {
     return barrier() || allocates || writes != Domain::none;
   }
+
   [[nodiscard]] constexpr auto objects() const noexcept -> bool {
     return (std::to_underlying(reads) | std::to_underlying(writes)) & ~std::to_underlying(Domain::state);
   }
+
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint32_t {
-    return std::uint32_t(reads) | (std::uint32_t(writes) << 9) | (unsigned(allocates) << 18)
-         | (unsigned(structural) << 19) | (unsigned(reenters) << 20);
+    return std::uint32_t(reads)
+         | (std::uint32_t(writes) << 9)
+         | (unsigned(allocates) << 18)
+         | (unsigned(structural) << 19)
+         | (unsigned(reenters) << 20)
+         | (unsigned(suspends) << 21);
   }
+
   static constexpr auto decode(std::uint32_t bits) noexcept -> Effects {
-    return {Domain(bits & 511), Domain((bits >> 9) & 511), bool(bits & (1u<<18)),
-            bool(bits & (1u<<19)), bool(bits & (1u<<20))};
+    return {
+      Domain(bits & 511),
+      Domain((bits >> 9) & 511),
+      bool(bits & (1u << 18)),
+      bool(bits & (1u << 19)),
+      bool(bits & (1u << 20)),
+      bool(bits & (1u << 21))
+    };
   }
+
   constexpr auto merge(Effects other) noexcept -> bool {
     auto const before = bits();
-    *this = decode(before | other.bits());
+    *this             = decode(before | other.bits());
     return before != bits();
   }
 };
@@ -513,11 +553,13 @@ struct Literal {
   std::vector<double> numbers;
 
   Literal() = default;
+
   // Existing portable IR producers supply just kind, number and text.
-  Literal(Kind k, double v, std::wstring s)
-    : kind(k), form(k == Kind::array ? Form::string : Form::scalar), number(v), text(std::move(s)) {}
-  Literal(Kind k, Form f, double v, std::wstring s, std::vector<double> elements)
-    : kind(k), form(f), number(v), text(std::move(s)), numbers(std::move(elements)) {}
+  Literal(Kind k, double v, std::wstring s):
+    kind(k), form(k == Kind::array ? Form::string : Form::scalar), number(v), text(std::move(s)) {}
+
+  Literal(Kind k, Form f, double v, std::wstring s, std::vector<double> elements):
+    kind(k), form(f), number(v), text(std::move(s)), numbers(std::move(elements)) {}
 };
 
 struct SwitchArm {
@@ -532,16 +574,16 @@ struct SwitchTable {
 };
 
 struct Program {
-  std::vector<Instruction> code;
-  std::vector<Region>      blocks;
-  std::vector<Literal>     literals;
-  std::vector<SwitchTable> switches;
-  std::vector<SwitchArm>   switch_arms;
+  std::vector<Instruction>   code;
+  std::vector<Region>        blocks;
+  std::vector<Literal>       literals;
+  std::vector<SwitchTable>   switches;
+  std::vector<SwitchArm>     switch_arms;
   std::vector<std::uint32_t> switch_dense;
   // Portable IR side indices. No process addresses or native code.
-  std::vector<unsigned>    leaves, heads, counters;
-  bool                     indexed{};
-  std::uint64_t            inferred{}, expressions{}, folded{}, invariants{};
+  std::vector<unsigned>      leaves, heads, counters;
+  bool                       indexed{};
+  std::uint64_t              inferred{}, expressions{}, folded{}, invariants{};
 };
 
 struct Diagnostic {

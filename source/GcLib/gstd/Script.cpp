@@ -2511,10 +2511,10 @@ struct RegionCall {
   int* line;
   script_machine* machine;
   script_engine::block* const* targets;
+  ::engine::world::SlotLookup lookup{};
   auto const& leaf_name(unsigned id) const {
     auto const& engine = *machine->get_engine();
     if (id < engine.leaf_names.size()) return engine.leaf_names[id];
-    // Detailed profiling can start after an uncached engine was linked.
     for (auto* target: engine.targets)
       if (unsigned(target->numeric) == id) return target->name;
     static const std::string unknown = "<unknown numeric binding>";
@@ -2525,14 +2525,14 @@ struct RegionCall {
 
 namespace {
 template<NumericBinding id>
-double direct_leaf(::engine::script::Batch* packet, unsigned, double const* args, int line) noexcept {
+double direct_leaf(::engine::script::Batch* packet, unsigned tag, double const* args, int line) noexcept {
   auto& site=*static_cast<RegionCall*>(packet->context);
   if constexpr(id<=NumericBinding::atan2){
     constexpr bool binary=id==NumericBinding::min||id==NumericBinding::max||id==NumericBinding::atan2||id==NumericBinding::power;
     return evaluate(id,args[0],binary?args[1]:0.);
   } else {
-    *site.line = line;
-    auto result = object_leaf(id, site.owner, args);
+    *site.line = line; auto result = object_leaf(id, site.owner, args, site.lookup, tag);
+    if (site.lookup.rejected()) { packet->reject_slot(tag); site.lookup.reset(); return 0.; }
     packet->failed = site.machine->get_error() || site.machine->get_stopped();
     return result;
   }
@@ -2540,18 +2540,18 @@ double direct_leaf(::engine::script::Batch* packet, unsigned, double const* args
 
 double region_leaf(::engine::script::Batch* packet, unsigned ordinal, double const* args, int line) noexcept {
   auto& site=*static_cast<RegionCall*>(packet->context);
-  auto const id=static_cast<NumericBinding>(ordinal);
+  auto const id=static_cast<NumericBinding>(ordinal & 255u);
   auto* profile=site.profile;
   *site.line=line;
   if(profile)profile->begin_binding();
-  double result{};
   bool const binary=id==NumericBinding::min||id==NumericBinding::max||id==NumericBinding::atan2||id==NumericBinding::power;
-  result=id<=NumericBinding::atan2 ? evaluate(id,args[0],binary?args[1]:0.) : object_leaf(id,site.owner,args);
+  auto const result=id<=NumericBinding::atan2 ? evaluate(id,args[0],binary?args[1]:0.) : object_leaf(id,site.owner,args,site.lookup,ordinal);
   packet->failed = site.machine->get_error() || site.machine->get_stopped();
   if(profile){
-    if(profile->detail)profile->charge(site.leaf_name(ordinal));
+    if(profile->detail && !site.lookup.rejected())profile->charge(site.leaf_name(ordinal & 255u));
     profile->enter(woo::Profile::vm_bytecode);
   }
+  if(site.lookup.rejected()){packet->reject_slot(ordinal);site.lookup.reset();}
   return result;
 }
 }
@@ -2583,7 +2583,6 @@ struct NativeCalls {
   };
 
   // Both Win64 bridges use the same call PC, profiling boundary and failure protocol.
-  // Arguments are prepared by the caller so only the binding itself is billed.
   template<class Result, class Invoke>
   [[gnu::always_inline]] static inline auto invoke(Batch* batch, std::uint32_t meta, std::uint32_t pc, Invoke call) noexcept -> Result {
     auto& site = *static_cast<RegionCall*>(batch->context);
@@ -2595,6 +2594,7 @@ struct NativeCalls {
     vm.native_pc_ = pc + 1;
     Result result{};
     if (profile) [[unlikely]] profile->begin_binding();
+    if (target->effects.barrier()) site.lookup.reset();
     result = call(site, *target);
     if (profile) [[unlikely]] {
       if (profile->detail) profile->charge(target->name);
@@ -2724,9 +2724,9 @@ void script_engine::link(bool cached) {
     if(!cached) specialize(std::span(program.code).subspan(r.begin, r.length), program);
     b.body = std::span(program.code).subspan(r.begin, r.length);
     b.local_slots = r.local_slots;
-    // A synchronous task can still be captured by a suspended child.
     b.borrowed = !r.may_yield && !r.escapes;
     b.fast = r.kind == Routine::task ? r.synchronous() : b.borrowed;
+    b.scalar_task = b.fast && r.kind == Routine::task && ::engine::script::scalar_update(b.body,b.level);
   };
   if (cached) std::ranges::for_each(restored,bind);
   else std::ranges::for_each(blocks,bind);
@@ -3045,7 +3045,7 @@ void script_machine::advance(bool profiling) {
   do {
     assert(current_thread_index < threads.size());
     environment* current = threads[current_thread_index];
-
+    callsite.lookup.reset();
     auto const body = current->sub->body;
     if constexpr (observe) {
       // The order trace records logical PCs, including each original push/append pair.
@@ -3180,7 +3180,7 @@ void script_machine::advance(bool profiling) {
               if (profile) profile->begin_binding();
               auto const out = id <= NumericBinding::atan2 ?
                 evaluate(id,packet.results[0],span.produced == 2 ? packet.results[1] : 0.) :
-                object_leaf(id,data,packet.results.data());
+                object_leaf(id,data,packet.results.data(),callsite.lookup);
               if (profile) {
                 if (profile->detail) profile->charge(engine->targets[call.operand]->name);
                 profile->enter(woo::Profile::vm_bytecode);
@@ -3260,7 +3260,7 @@ void script_machine::advance(bool profiling) {
             double const input = lhs->number();
             error_line = body[ip].line;
             if (profile) profile->begin_binding();
-            auto const out = id <= NumericBinding::atan2 ? evaluate(id,input,0.) : object_leaf(id,data,&input);
+            auto const out = id <= NumericBinding::atan2 ? evaluate(id,input,0.) : object_leaf(id,data,&input,callsite.lookup);
             if (profile) {
               if (profile->detail) profile->charge(engine->targets[body[ip].operand]->name);
               profile->enter(woo::Profile::vm_bytecode);
@@ -3433,7 +3433,7 @@ slow_operand:
             if (n == c->arg) {
               if (profile) profile->begin_binding();
               auto const out = id <= NumericBinding::atan2 ? evaluate(id,cells[0],n == 2 ? cells[1] : 0.)
-                                                           : object_leaf(id,data,cells);
+                                                           : object_leaf(id,data,cells,callsite.lookup);
               if (profile) {
                 if (profile->detail) profile->charge(engine->targets[c->operand]->name);
                 profile->enter(woo::Profile::vm_bytecode);
@@ -3543,7 +3543,7 @@ slow:
           current->ip  = ip;
           auto* target = engine->targets[c->operand];
           if (target->func != NULL) {
-            // ネイティブ呼び出し
+            if (target->effects.barrier()) callsite.lookup.reset();
             value* argv = c->arg ? current_stack->at + current_stack->length - c->arg : nullptr;
             bool const timed = profiling && target->externalBinding;
             auto const previous = timed ? profile->active : woo::Profile::vm_bytecode;
@@ -3593,9 +3593,8 @@ slow:
                  threads[current_thread_index] != current || current->ip != ip)) goto switch_frame;
           } else {
             if constexpr (!observe) {
-              if (target->fast && target->kind == script_engine::bk_microthread && c->command == pc_call &&
-                  c->arg == 1 && ::engine::script::scalar_update(target->body, target->level)) {
-                auto const& op = target->body[1];
+              if (target->scalar_task && c->command == pc_call && c->arg == 1) {
+                  auto const& op = target->body[1];
                 auto* outer = op.operand ? current->owner(op.operand) : first_using_environment;
                 if (outer && op.arg < outer->variables.length && current_stack->back().numeric()) {
                   auto& dst = outer->variables.at[op.arg];

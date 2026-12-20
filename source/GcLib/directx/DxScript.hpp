@@ -632,7 +632,7 @@ public:
         }
     };
     using Slot = engine::world::Slot;
-    Slot Resolve(unsigned id) { return world_.resolve(id); }
+    Slot Resolve(unsigned id, engine::world::SlotLookup* lookup=nullptr, bool guard=false) { return lookup?lookup->resolve(world_,id,guard):world_.resolve(id); }
     auto* Legacy(unsigned id, Slot slot) { return slot.kind()==engine::world::Kind::legacy ? legacy_[id].GetPointer() : nullptr; }
     SpriteRow Row(Slot slot) { return {sprites_,slot.row}; }
     bool Sprite(unsigned id) const {return world_.kind(id)==engine::world::Kind::sprite;}
@@ -681,7 +681,8 @@ public:
         if(s.body())return DrawData(s).shader[s.row];
         if(s.kind()==engine::world::Kind::sprite)return sprites_.shader[s.row];
         auto* obj=Legacy(id,s);
-        return obj&&obj->RenderPart()?obj->RenderPart()->GetShader():gstd::ref_count_ptr<Shader>{};
+        auto* render=obj?obj->RenderPart():nullptr;
+        return render?render->GetShader():gstd::ref_count_ptr<Shader>{};
     }
     void SetObjectShader(int id,gstd::ref_count_ptr<Shader> shader){
         auto s=Resolve(id);

@@ -17,18 +17,18 @@ struct SigningKey {
 class ReadAhead;
 
 struct Batch;
-using NumericLeafFn = double (*)(Batch*, unsigned, double const*, int) noexcept;
-using DirectLeafFn = double (*)(Batch*, std::uint32_t, double const*, std::uint32_t) noexcept;
+using NumericLeafFn = double        (*)(Batch*, unsigned, double const*, int) noexcept;
+using DirectLeafFn  = double         (*)(Batch*, std::uint32_t, double const*, std::uint32_t) noexcept;
 using GenericLeafFn = std::uint64_t (*)(Batch*, std::uint32_t, void const*, std::uint32_t) noexcept;
-using ValueAssignFn = bool (*)(Batch*, void*, std::uint64_t, std::uint32_t) noexcept;
-using ArrayIndexFn  = bool (*)(std::uint64_t, double, std::uint64_t*) noexcept;
+using ValueAssignFn = bool          (*)(Batch*, void*, std::uint64_t, std::uint32_t) noexcept;
+using ArrayIndexFn  = bool           (*)(std::uint64_t, double, std::uint64_t*) noexcept;
 using ValueToBoolFn = std::uint32_t (*)(std::uint64_t, std::uint32_t) noexcept;
 
 struct NativeRuntimeSymbols {
-  static constexpr unsigned generic_id = static_cast<unsigned>(NumericBinding::player_y) + 1;
-  static constexpr unsigned assign_id = generic_id + 1, index_id = generic_id + 2, bool_id = generic_id + 3;
-  static constexpr unsigned direct_id = bool_id + 1, update_id = direct_id + 1;
-  bool (*array_update)(Batch*, void*, unsigned) noexcept{};
+  static constexpr unsigned             generic_id = static_cast<unsigned>(NumericBinding::player_y) + 1;
+  static constexpr unsigned             assign_id = generic_id + 1, index_id = generic_id + 2, bool_id = generic_id + 3;
+  static constexpr unsigned             direct_id = bool_id + 1, update_id = direct_id + 1;
+  bool                                  (*array_update)(Batch*, void*, unsigned) noexcept {};
   DirectLeafFn                          direct_leaf{};
   NumericLeafFn                         numeric_bridge{};
   std::array<NumericLeafFn, generic_id> numeric_direct{};
@@ -54,13 +54,13 @@ struct Options {
       return reinterpret_cast<std::uintptr_t>(fn ? fn : symbols.numeric_bridge);
     }
     switch (ordinal) {
-    case NativeRuntimeSymbols::update_id: return reinterpret_cast<std::uintptr_t>(symbols.array_update);
-    case NativeRuntimeSymbols::direct_id: return reinterpret_cast<std::uintptr_t>(symbols.direct_leaf);
+    case NativeRuntimeSymbols::update_id : return reinterpret_cast<std::uintptr_t>(symbols.array_update);
+    case NativeRuntimeSymbols::direct_id : return reinterpret_cast<std::uintptr_t>(symbols.direct_leaf);
     case NativeRuntimeSymbols::generic_id: return reinterpret_cast<std::uintptr_t>(symbols.generic_leaf);
-    case NativeRuntimeSymbols::assign_id: return reinterpret_cast<std::uintptr_t>(symbols.value_assign);
-    case NativeRuntimeSymbols::index_id: return reinterpret_cast<std::uintptr_t>(symbols.array_index);
-    case NativeRuntimeSymbols::bool_id: return reinterpret_cast<std::uintptr_t>(symbols.value_to_bool);
-    default: return 0;
+    case NativeRuntimeSymbols::assign_id : return reinterpret_cast<std::uintptr_t>(symbols.value_assign);
+    case NativeRuntimeSymbols::index_id  : return reinterpret_cast<std::uintptr_t>(symbols.array_index);
+    case NativeRuntimeSymbols::bool_id   : return reinterpret_cast<std::uintptr_t>(symbols.value_to_bool);
+    default                              : return 0;
     }
   }
 };
@@ -85,6 +85,12 @@ struct Site {
   unsigned pc{}, trips{};
 };
 
+// The low byte identifies a numeric binding. A nonzero upper field encodes
+// a restartable statement PC plus one, only before the first observable call.
+[[nodiscard]] constexpr auto binding_tag(unsigned ordinal, unsigned pc, bool restartable) noexcept -> unsigned {
+  return ordinal | (restartable && pc < 0xffffffu ? ((pc + 1) << 8) : 0u);
+}
+
 struct Batch {
   void const*           locals{};
   void const*           globals{};
@@ -98,6 +104,12 @@ struct Batch {
   bool                  failed{};
   unsigned              missing_level{}, local_capacity{};
   std::uint32_t         active_pc{};
+  unsigned              restart{};
+
+  auto reject_slot(unsigned tag) noexcept -> void {
+    restart = tag >> 8;
+    failed  = true;
+  }
 };
 
 struct Output {
@@ -119,8 +131,11 @@ struct SiteMeta {
   Output         expr_result{};
 
   [[nodiscard]] auto accepts(Batch& batch) const noexcept -> bool {
-    if (batch.global_count < globals ||
-        (batch.local_count < locals && (flow_start == ~0u || batch.local_capacity < locals))) return false;
+    if (
+      batch.global_count < globals
+      || (batch.local_count < locals && (flow_start == ~0u || batch.local_capacity < locals))
+    )
+      return false;
     if (capture && capture != batch.outer_level) {
       batch.missing_level = capture;
       return false;
@@ -139,6 +154,10 @@ struct SiteMeta {
         batch.local_count = n;
         break;
       }
+    }
+    if (batch.restart) {
+      result       = std::exchange(batch.restart, 0u) - 1;
+      batch.failed = false;
     }
     return result == flow_start ? Output{} : Output{0, 0, result};
   }
@@ -170,7 +189,7 @@ class Native {
   [[nodiscard]] auto evaluate(unsigned pc, Batch& batch, void const* constants, Program const* program = nullptr)
     -> Output;
   [[nodiscard]] auto snapshot() const noexcept -> NativeView;
-  void index(Program&) const;
+  void               index(Program&) const;
 
   void mark(Program&) const noexcept;
   void execute(Trace const& trace, std::span<double, Trace::registers> cells, unsigned trips) const noexcept;

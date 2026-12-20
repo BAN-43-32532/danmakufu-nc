@@ -131,12 +131,16 @@ struct Slot {
   auto kind() const noexcept -> Kind { return static_cast<Kind>(tag >> 24U); }
 
   Id row{};
+
   [[nodiscard]] auto body() const noexcept -> bool { return kind() == Kind::shot || kind() == Kind::item; }
 };
 
 static_assert(sizeof(Slot) == 8);
 
 class SlotTable {
+  friend class SlotLookup;
+  std::uint64_t revision_{};
+
   struct Activation {
     Id id;
     Id generation : 24;
@@ -157,10 +161,11 @@ class SlotTable {
     // Zero denotes the unissued generation. Never compare just an id across a callback.
     constexpr auto mask = Slot::mask;
     serial_             = serial_ % mask + 1;
-    slots_[id]          = Slot{serial_ | (static_cast<Id>(kind) << 24U), row};
-    pins_[id]           = 0;
-    queued_[id]         = 0;
-    activity_[id]       = Activity::absent;
+    ++revision_;
+    slots_[id]    = Slot{serial_ | (static_cast<Id>(kind) << 24U), row};
+    pins_[id]     = 0;
+    queued_[id]   = 0;
+    activity_[id] = Activity::absent;
     return id;
   }
 
@@ -175,9 +180,7 @@ class SlotTable {
 
   auto work(std::size_t i, bool observe) const noexcept -> Id { return observe ? static_cast<Id>(i) : work_[i]; }
 
-  [[nodiscard]] auto resolve(Id id) const noexcept -> Slot {
-    return id < slots_.size() ? slots_[id] : Slot{};
-  }
+  [[nodiscard]] auto resolve(Id id) const noexcept -> Slot { return id < slots_.size() ? slots_[id] : Slot{}; }
 
   auto current(Id id) const noexcept -> Handle { return {slots_[id].generation()}; }
 
@@ -185,7 +188,10 @@ class SlotTable {
 
   auto row(Id id) const noexcept -> Id { return slots_[id].row; }
 
-  void relocate(Id id, Id row) noexcept { slots_[id].row = row; }
+  void relocate(Id id, Id row) noexcept {
+    ++revision_;
+    slots_[id].row = row;
+  }
 
   auto valid(Id id, Handle h) const noexcept -> bool {
     return kind(id) != Kind::vacant && slots_[id].generation() == h.generation;
@@ -216,6 +222,7 @@ class SlotTable {
 
   void clear() {
     auto n = capacity();
+    ++revision_;
     slots_.clear();
     active_.clear();
     work_.clear();
@@ -263,6 +270,7 @@ class SlotTable {
   }
 
   auto erase(Id id) -> bool {
+    ++revision_;
     slots_[id].tag &= Slot::mask;
     dirty_          = true;
     return pins_[id] == 0;
@@ -284,6 +292,44 @@ class SlotTable {
       active_[dst++] = a;
     }
     active_.resize(dst);
+  }
+};
+
+// One lookup belongs to one uninterrupted activation, never to the process.
+// No column pointers survive reallocation. A table revision is local to its
+// owner and changes only when a slot can acquire a different row or tag.
+class SlotLookup {
+  SlotTable const* owner_{};
+  std::uint64_t    revision_{};
+  Id               id_{};
+  Slot             slot_{};
+  bool             rejected_{};
+
+ public:
+  auto reset() noexcept -> void {
+    owner_    = nullptr;
+    rejected_ = false;
+  }
+
+  [[nodiscard]] auto hit(SlotTable const& table, Id id) const noexcept -> bool {
+    return owner_ == &table && id == id_ && revision_ == table.revision_;
+  }
+
+  [[nodiscard]] auto rejected() const noexcept -> bool { return rejected_; }
+
+  [[nodiscard]] auto resolve(SlotTable const& table, Id id, bool guard = false) noexcept -> Slot {
+    if (hit(table, id)) return slot_;
+    auto const current = table.resolve(id);
+    if (guard && owner_ == &table && id == id_ && (slot_.tag != current.tag || slot_.row != current.row)) {
+      owner_    = nullptr;
+      rejected_ = true;
+      return {};
+    }
+    owner_       = &table;
+    id_          = id;
+    revision_    = table.revision_;
+    rejected_    = false;
+    return slot_ = current;
   }
 };
 
@@ -754,12 +800,13 @@ class LaserColumns {
 // in place. Only explicit row compaction moves live objects.
 template<class T>
 class PagedRows {
-  static constexpr auto width = std::bit_floor(std::max<std::size_t>(1, 16384 / sizeof(T)));
+  static constexpr auto       width = std::bit_floor(std::max<std::size_t>(1, 16384 / sizeof(T)));
   std::vector<std::vector<T>> pages_;
-  std::size_t size_{};
+  std::size_t                 size_{};
 
  public:
   auto size() const noexcept -> std::size_t { return size_; }
+
   auto operator[](std::size_t i) -> T& { return pages_[i / width][i % width]; }
 
   auto emplace_back(auto&&... args) -> T& {
@@ -946,10 +993,10 @@ class Site {
 
 template<class Value>
 struct FieldSlotCache {
-  Value area_held{}, key_held{};
-  std::uint64_t epoch{};
-  Value* slot{};
-  void const* owner_gate{};
+  Value                       area_held{}, key_held{};
+  std::uint64_t               epoch{};
+  Value*                      slot{};
+  void const*                 owner_gate{};
   // Retain the gate's identity across manager destruction and address reuse.
   std::shared_ptr<void const> gate_pin;
 
@@ -963,9 +1010,10 @@ template<class Value>
 class CallSites {
   struct Entry {
     std::array<Site<Value>, 2> keys;
-    FieldSlotCache<Value> field;
+    FieldSlotCache<Value>      field;
   };
-  static constexpr auto entries = std::max<std::size_t>(1, 4096 / sizeof(Entry));
+
+  static constexpr auto                 entries = std::max<std::size_t>(1, 4096 / sizeof(Entry));
   std::vector<std::unique_ptr<Entry[]>> pages_;
 
   auto entry(std::size_t pc) -> Entry& {
@@ -977,6 +1025,7 @@ class CallSites {
 
  public:
   auto at(std::size_t pc) -> std::array<Site<Value>, 2>& { return entry(pc).keys; }
+
   auto field_at(std::size_t pc) -> FieldSlotCache<Value>& { return entry(pc).field; }
 };
 
@@ -1011,11 +1060,11 @@ class Slots {
   using Map = std::map<std::string, T>;
 
  private:
-  Identity                               owner_;
-  Map                                    rows_;
-  std::vector<T*> slots_;
-  static constexpr auto unknown = std::numeric_limits<std::size_t>::max();
-  std::size_t missing_ = unknown;
+  Identity              owner_;
+  Map                   rows_;
+  std::vector<T*>       slots_;
+  static constexpr auto unknown  = std::numeric_limits<std::size_t>::max();
+  std::size_t           missing_ = unknown;
 
  public:
   Slots()                                = default;
@@ -1031,7 +1080,7 @@ class Slots {
     if (owner_ != key.identity) {
       slots_.clear();
       missing_ = unknown;
-      owner_ = key.identity;
+      owner_   = key.identity;
     }
     if (key.slot < slots_.size() && slots_[key.slot] && owner_) return slots_[key.slot];
     if (!create && owner_ && missing_ == key.slot) return nullptr;
@@ -1041,7 +1090,7 @@ class Slots {
         missing_ = key.slot;
         return nullptr;
       }
-      it = rows_.try_emplace(key.name).first;
+      it       = rows_.try_emplace(key.name).first;
       missing_ = unknown;
     }
     if (slots_.size() <= key.slot) slots_.resize(key.slot + 1);
@@ -1103,7 +1152,7 @@ struct Events {
       }
     } guard{*this, type, result, std::move(result)};
 
-    type = code;
+    type              = code;
     // Woo restores the event number and result, but retains the last argument list.
     // Reuse live elements on repeated notifications, including a subspan of args.
     auto const common = std::min(args.size(), values.size());

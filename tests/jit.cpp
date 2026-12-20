@@ -2,6 +2,7 @@
 #include <cstdlib>
 import std;
 import dnc.engine.jobs;
+import dnc.engine.world;
 import dnc.engine.script;
 import dnc.engine.native;
 import dnc.engine.simd;
@@ -203,7 +204,7 @@ void mixed_flow(Isa target) {
     check(disk.size() > 8);
     std::array<std::byte, 8> header{};
     std::copy_n(disk.begin(), 8, header.begin());
-    check(std::bit_cast<std::uint64_t>(header) == 0x444e48000000000cULL);
+    check(std::bit_cast<std::uint64_t>(header) == 0x444e48000000000dULL);
     auto view = n.snapshot();
     auto const* m = view.find(0);
     check(m && m->flow_start == 0 && m->locals == 2 && !view.find(13));
@@ -303,7 +304,51 @@ void direct_flow(Isa target) {
     check(cow.evaluate(0, b, pool.data()).resume == 13 && calls == 2 && locals[1].at(2).real() == 5.);
 }
 
+// Simulate a stale generation between two statements in a real native region.
+void slot_side_exit(Isa target) {
+  using enum Op;
+  struct Context {
+    engine::world::SlotTable table;
+    engine::world::SlotLookup lookup;
+    unsigned writes{};
+  } site;
+  site.table.grow(1);
+  auto const id = site.table.insert(engine::world::Kind::sprite, 7);
+  site.table.activate(id, true);
+  auto const bridge = +[](Batch* b, unsigned tag, double const* args, int) noexcept -> double {
+    auto& state = *static_cast<Context*>(b->context);
+    auto const key = static_cast<engine::world::Id>(args[0]);
+    auto const slot = state.lookup.resolve(state.table, key, (tag >> 8) != 0);
+    if (state.lookup.rejected()) {
+      b->reject_slot(tag);
+      return 0.;
+    }
+    ++state.writes;
+    state.table.erase(key);
+    return double(slot.row);
+  };
+  Program p;
+  p.literals = {{Kind::real, double(id), {}}};
+  for (unsigned i = 0; i < 4; ++i) {
+    p.code.push_back({.command = pc_push_value});
+    p.code.push_back({.command = pc_call_and_push_result, .inferred = Kind::real,
+                      .numeric = leaf_first + unsigned(NumericBinding::get_x), .operand = 1, .arg = 1});
+    p.code.push_back({.command = pc_assign, .operand = 1});
+  }
+  p.blocks = {{.length = 12, .level = 1, .name = "caller"},
+              {.begin = 12, .arguments = 1, .kind = Routine::binding, .leaf = true,
+               .name = "get", .effects = {Domain::identity}}};
+  Native n;
+  n.prepare(p, {}, {Jit::offline, target, nullptr, nullptr, {.numeric_bridge = bridge}});
+  Value local(0.), key{double(id)};
+  Batch batch{&local, nullptr, 1, 0, {}, nullptr, 0, 0, nullptr, &site};
+  check(n.evaluate(0, batch, &key).resume == 3);
+  check(!batch.failed && !batch.restart && site.writes == 1 && local.real() == 7.);
+  check(site.lookup.rejected() && site.lookup.resolve(site.table, id).kind() == engine::world::Kind::vacant);
+}
+
 void tier(Isa target) {
+  slot_side_exit(target);
   direct_flow(target);
   mixed_flow(target);
   flow(target);

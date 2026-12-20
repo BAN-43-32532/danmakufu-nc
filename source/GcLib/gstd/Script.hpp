@@ -338,7 +338,7 @@ typedef value (*callback)(script_machine* machine, int argc, value const* argv);
 
 using ::engine::script::NumericBinding;
 
-double object_leaf(NumericBinding,void*,double const*);
+double object_leaf(NumericBinding,void*,double const*,::engine::world::SlotLookup&,unsigned tag=0);
 
 double evaluate(NumericBinding id, double x, double y);
 
@@ -355,7 +355,7 @@ struct function {
   unsigned    arguments{};
   NumericBinding numeric{};
   bool        literal{}, leaf{};
-	::engine::script::Effects effects{::engine::script::Domain::all, ::engine::script::Domain::all, true, true, true};
+	::engine::script::Effects effects{::engine::script::Effects::unknown()};
   int         number{};
 
   ::engine::script::Kind return_kind{::engine::script::Kind::empty};
@@ -578,7 +578,7 @@ private:
 		codes_t codes;
  unsigned id{};
  std::uint16_t local_slots{};
- bool fast{}, borrowed{};
+ bool fast{}, borrowed{}, scalar_task{};
  std::span<::engine::script::Instruction const> body;
 		block_kind kind;
 

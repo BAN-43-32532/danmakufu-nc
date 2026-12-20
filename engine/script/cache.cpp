@@ -31,7 +31,7 @@ auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept 
 
 namespace {
 constexpr std::uint64_t magic    = 0x3152495449524353ULL;
-constexpr std::uint64_t revision = 23;
+constexpr std::uint64_t revision = 24;
 
 struct Header {
   std::uint64_t signature, version, key, length, checksum;
@@ -144,7 +144,7 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
     d.scalar(flags);
     std::uint32_t effects{};
     d.scalar(effects);
-    if (effects >> 21) return false;
+    if (effects >> 22) return false;
     r.effects     = Effects::decode(effects);
     r.escapes     = (static_cast<unsigned>(flags) & 1u) != 0;
     r.may_yield   = (static_cast<unsigned>(flags) & 2u) != 0;

@@ -119,15 +119,22 @@ int main() {
     SlotTable table;
     table.grow(1);
     auto const id = table.insert(Kind::sprite, 7);
-    auto const first = table.resolve(id);
+    SlotLookup cursor;
+    auto const first = cursor.resolve(table, id);
+    require(cursor.hit(table, id) && cursor.resolve(table, id, true).row == 7);
+    cursor.reset();
+    require(!cursor.hit(table, id) && cursor.resolve(table, id).row == 7);
     require(first.row == 7 && first.kind() == Kind::sprite);
     table.relocate(id, 2);
+    require(!cursor.hit(table, id) && cursor.resolve(table, id, true).kind() == Kind::vacant);
+    require(cursor.rejected() && cursor.resolve(table, id).row == 2 && !cursor.rejected());
     require(table.resolve(id).row == 2 && table.resolve(id).generation() == first.generation());
     table.activate(id, true);
     require(!table.erase(id) && table.resolve(id).kind() == Kind::vacant);
     table.compact([&](Id slot) { table.recycle(slot); });
     require(table.resolve(id).kind() == Kind::vacant && table.insert(Kind::shot, 3) == id);
-    auto const second = table.resolve(id);
+    require(cursor.resolve(table, id, true).kind() == Kind::vacant && cursor.rejected());
+    auto const second = cursor.resolve(table, id);
     require(second.generation()!=first.generation() && second.kind()==Kind::shot && second.row==3);
     require(!table.valid(id,{first.generation()}) && table.resolve(~Id{}).kind()==Kind::vacant);
   }

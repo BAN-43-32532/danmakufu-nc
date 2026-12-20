@@ -93,6 +93,9 @@ void reflected_bindings() {
     gstd::script_engine::Installation install(runtime);
     gstd::script_type_manager types;
     auto bindings = table;
+    // Test-only callbacks are outside the production API registry.
+    for (auto& fn : bindings)
+      if (fn.direct) fn.effects = {Domain::state, Domain::state};
     // Numeric calls must not enter the boxed callbacks.
     for (auto& fn: bindings)
       if (fn.direct) fn.func = [](gstd::script_machine*, int, gstd::value const*) -> gstd::value {
@@ -130,11 +133,11 @@ void first_turn() {
   TaskQueue<Frame> queue;
   auto* main = arena.acquire();
   queue.insert(0, main);
+  auto const reserved = queue.capacity();
+  auto const pages = arena.pages();
   auto* child = arena.acquire();
   queue.insert(1, child);
   auto* address = child->variables.at;
-  auto const reserved = queue.capacity();
-  auto const pages = arena.pages();
   queue.erase(1);
   arena.recycle(child);
   for (unsigned i = 0; i < 4096; ++i) {
@@ -390,6 +393,10 @@ void analysis() {
                 {.begin=3,.kind=Routine::binding,.leaf=true,.name="read"}};
   spawn.code={{.command=pc_call,.operand=2},{.command=pc_call,.operand=1},{.command=pc_yield}};
   check(analyze(spawn).has_value() && spawn.blocks[0].escapes && spawn.blocks[0].synchronous() && !spawn.blocks[1].synchronous());
+  check(!spawn.blocks[0].effects.suspends && spawn.blocks[1].effects.suspends);
+  constexpr auto unknown = api_effects("ObjMove_GetFutureField",true,{});
+  static_assert(unknown.reenters && unknown.suspends && unknown.structural);
+  static_assert(Effects::decode(unknown.bits()).bits() == Effects::unknown().bits());
   auto indirect = spawn;
   indirect.blocks[1].kind=Routine::sub;
   check(analyze(indirect).has_value() && indirect.blocks[0].may_yield);
@@ -590,7 +597,7 @@ void portable_literals_and_switches() {
     std::uint64_t version{};
     stream.seekg(sizeof version);
     stream.read(reinterpret_cast<char*>(&version), sizeof version);
-    check(stream && version == 23);
+    check(stream && version == 24);
   }
   Program p;
   check(cache.read(p));
@@ -778,6 +785,8 @@ void native_bindings() {
       return {};
     }, 1, Leaf{}},
   };
+  bindings[3].effects = {Domain::state, Domain::state};
+  bindings[4].effects = {Domain::state, Domain::state};
   std::vector<std::size_t> expected;
   for (auto mode: {Jit::off, Jit::offline}) {
     script_type_manager types;
@@ -906,6 +915,7 @@ void guarded_paths() {
             return value{};
         }, 2, Leaf{}}
     };
+  for (auto& callback : callbacks) callback.effects = {Domain::state, Domain::state};
     auto const path = std::filesystem::current_path() /
         std::format("guard_{}", std::chrono::steady_clock::now().time_since_epoch().count());
     check(std::filesystem::create_directory(path));
@@ -959,6 +969,7 @@ void scheduler() {
       check(vm->get_thread_count()==static_cast<int>(argv[1].number()));
       return gstd::value{};
     },2,gstd::Leaf{}};
+    state.effects = {Domain::state, Domain::state};
     gstd::script_engine spawned(&types,
       "task Parent(){let captured=[4,5];task Child(){Record(2,2);yield;Record(captured[0],2);}"
       "Record(1,1);Child();Record(3,2);} @Initialize{Parent();} @MainLoop{yield;}",1,&state);
