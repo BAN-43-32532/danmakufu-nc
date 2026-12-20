@@ -1,5 +1,7 @@
 module;
-#include <cpuid.h>
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#  include <cpuid.h>
+#endif
 module dnc.engine.simd;
 import std;
 
@@ -18,6 +20,7 @@ Segment::Segment(Point start, Point end, double thickness) noexcept:
   unit_y(length == 0 ? 0 : dy / length) {}
 
 auto capabilities() noexcept -> Capabilities {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
   unsigned a{}, b{}, c{}, d{};
   if (!__get_cpuid(1, &a, &b, &c, &d)) return {};
   Capabilities       caps{bool(d & bit_SSE2), bool(c & bit_SSE4_1)};
@@ -32,6 +35,9 @@ auto capabilities() noexcept -> Capabilities {
   caps.avx2   = bool(b & bit_AVX2);
   caps.avx512 = caps.avx2 && (lo & 0xe6u) == 0xe6 && bool(b & bit_AVX512F);
   return caps;
+#else
+  return {};
+#endif
 }
 
 auto name(tier value) noexcept -> std::string_view {

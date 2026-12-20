@@ -2,7 +2,6 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <windows.h>
 module dnc.engine.script;
 import std;
 
@@ -118,7 +117,12 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
   )
     return false;
   for (auto pc: p.heads)
-    if (p.code[pc].command != Op::pc_push_variable && p.code[pc].command != Op::pc_push_variable_writable && p.code[pc].command != Op::pc_push_value) return false;
+    if (
+      p.code[pc].command != Op::pc_push_variable
+      && p.code[pc].command != Op::pc_push_variable_writable
+      && p.code[pc].command != Op::pc_push_value
+    )
+      return false;
   for (auto pc: p.leaves)
     if (p.code[pc].command != Op::pc_call && p.code[pc].command != Op::pc_call_and_push_result) return false;
   std::uint32_t count{};
@@ -140,7 +144,7 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
     std::uint32_t effects{};
     d.scalar(effects);
     if (effects >> 21) return false;
-    r.effects = Effects::decode(effects);
+    r.effects     = Effects::decode(effects);
     r.escapes     = (static_cast<unsigned>(flags) & 1u) != 0;
     r.may_yield   = (static_cast<unsigned>(flags) & 2u) != 0;
     r.effect      = (static_cast<unsigned>(flags) & 4u) != 0;
@@ -151,7 +155,8 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
       !d.valid
       || r.begin != pc
       || r.length > p.code.size() - pc
-      || r.kind > Routine::binding || r.return_kind > Kind::empty
+      || r.kind > Routine::binding
+      || r.return_kind > Kind::empty
       || r.primitive > Primitive::array_append
     )
       return false;
@@ -168,10 +173,15 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
     d.scalar(x.number);
     d.sequence(x.text);
     d.sequence(x.numbers);
-    if (!d.valid || x.kind >= Kind::empty || x.form > Form::char_array
-        || (x.kind == Kind::array) != (x.form != Form::scalar)
-        || (x.form != Form::string && !x.text.empty())
-        || (x.form <= Form::string) != x.numbers.empty()) return false;
+    if (
+      !d.valid
+      || x.kind >= Kind::empty
+      || x.form > Form::char_array
+      || (x.kind == Kind::array) != (x.form != Form::scalar)
+      || (x.form != Form::string && !x.text.empty())
+      || (x.form <= Form::string) != x.numbers.empty()
+    )
+      return false;
     auto valid_char = [](double n) { return n >= 0 && n <= 0x10ffff && n == std::trunc(n); };
     if (x.kind == Kind::character && !valid_char(x.number)) return false;
     if (x.form == Form::char_array && !std::ranges::all_of(x.numbers, valid_char)) return false;
@@ -194,7 +204,7 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
       case Op::pc_call_and_push_result:
         if (op.operand >= p.blocks.size()) return false;
         break;
-      case Op::pc_assign:
+      case Op::pc_assign       :
       case Op::pc_push_variable:
       case Op::pc_push_variable_writable:
         if (op.operand == r.level) locals = std::max(locals, std::min(op.arg, 65534u) + 1);
@@ -204,25 +214,43 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
         ++tables;
         if (op.arg > p.switches.size() || op.arg != tables) return false;
         auto const& sw = p.switches[op.arg - 1];
-        if (sw.site_pc != static_cast<std::size_t>(&op - p.code.data()) || sw.default_pc >= r.length
-            || !sw.arms_count || sw.arms_begin != arms || sw.arms_count > p.switch_arms.size() - arms
-            || sw.dense_count > 256 || sw.dense_count > p.switch_dense.size() - dense
-            || sw.dense_begin != (sw.dense_count ? dense : 0)) return false;
-        auto const slice = std::span(p.switch_arms).subspan(arms, sw.arms_count);
-        auto const slots = std::span(p.switch_dense).subspan(dense, sw.dense_count);
-        double previous = -std::numeric_limits<double>::infinity();
+        if (
+          sw.site_pc != static_cast<std::size_t>(&op - p.code.data())
+          || sw.default_pc >= r.length
+          || !sw.arms_count
+          || sw.arms_begin != arms
+          || sw.arms_count > p.switch_arms.size() - arms
+          || sw.dense_count > 256
+          || sw.dense_count > p.switch_dense.size() - dense
+          || sw.dense_begin != (sw.dense_count ? dense : 0)
+        )
+          return false;
+        auto const slice    = std::span(p.switch_arms).subspan(arms, sw.arms_count);
+        auto const slots    = std::span(p.switch_dense).subspan(dense, sw.dense_count);
+        double     previous = -std::numeric_limits<double>::infinity();
         for (auto [key, target]: slice) {
-          if (!std::isfinite(key) || key <= previous || target >= r.length
-              || p.code[r.begin + target].command != Op::pc_pop) return false;
+          if (
+            !std::isfinite(key)
+            || key <= previous
+            || target >= r.length
+            || p.code[r.begin + target].command != Op::pc_pop
+          )
+            return false;
           previous = key;
           if (!slots.empty()) {
             auto const offset = key - sw.dense_base;
-            if (key != std::trunc(key) || key > INT32_MAX || offset < 0 || offset >= sw.dense_count
-                || slots[static_cast<unsigned>(offset)] != target) return false;
+            if (
+              key != std::trunc(key)
+              || key > static_cast<double>(std::numeric_limits<std::int32_t>::max())
+              || offset < 0
+              || offset >= sw.dense_count
+              || slots[static_cast<unsigned>(offset)] != target
+            )
+              return false;
           }
         }
         if (!slots.empty() && std::ranges::count(slots, ~0u) + slice.size() != slots.size()) return false;
-        arms += sw.arms_count;
+        arms  += sw.arms_count;
         dense += sw.dense_count;
         break;
       }
@@ -245,8 +273,11 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
     }
     if (locals != r.local_slots) return false;
   }
-  return d.valid && d.rest.empty() && tables == p.switches.size()
-      && arms == p.switch_arms.size() && dense == p.switch_dense.size();
+  return d.valid
+      && d.rest.empty()
+      && tables == p.switches.size()
+      && arms == p.switch_arms.size()
+      && dense == p.switch_dense.size();
 }
 
 struct Input {
@@ -256,36 +287,31 @@ struct Input {
 
 auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool {
   if (cache.directory.empty()) return false;
-  CacheTimer io(cache.times, 0);
-  auto const file = CreateFileW(
-    filename(cache, suffix).c_str(),
-    GENERIC_READ,
-    FILE_SHARE_READ | FILE_SHARE_DELETE,
-    nullptr,
-    OPEN_EXISTING,
-    FILE_ATTRIBUTE_NORMAL,
-    nullptr
-  );
-  if (file == INVALID_HANDLE_VALUE) return false;
-  Header        h{};
-  LARGE_INTEGER size{};
-  DWORD         n{};
+  CacheTimer                  io(cache.times, 0);
+  std::filesystem::path const path(filename(cache, suffix));
+  std::error_code             ec;
+  auto const                  size = std::filesystem::file_size(path, ec);
+  if (ec || size < sizeof(Header)) return false;
+  std::ifstream file(path, std::ios::binary);
+  if (!file) return false;
+  Header         h{};
   // Bound the optional cache by the 32-bit source reader and actual file size.
-  bool          ok = GetFileSizeEx(file, &size)
-                  && ReadFile(file, &h, sizeof h, &n, nullptr)
-                  && n == sizeof h
-                  && h.signature == magic
-                  && h.version == revision
-                  && h.key == cache.key
-                  && h.length <= std::min<std::size_t>(INT32_MAX, cache.max_bytes)
-                  && h.length + sizeof h == static_cast<std::uint64_t>(size.QuadPart);
-
+  constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
+  bool           ok      = static_cast<bool>(file.read(reinterpret_cast<char*>(&h), sizeof h))
+                        && h.signature == magic
+                        && h.version == revision
+                        && h.key == cache.key
+                        && h.length <= std::min(max_i32, cache.max_bytes)
+                        && h.length + sizeof h == size;
   if (ok) {
     input.storage = std::make_unique_for_overwrite<std::byte[]>(h.length);
-    ok            = ReadFile(file, input.storage.get(), static_cast<DWORD>(h.length), &n, nullptr) && n == h.length;
+    ok            = h.length == 0
+                 || static_cast<bool>(
+                      file.read(reinterpret_cast<char*>(input.storage.get()), static_cast<std::streamsize>(h.length))
+      );
     if (ok) input.payload = {input.storage.get(), h.length};
   }
-  CloseHandle(file);
+  file.close();
   if (!ok) return false;
   if (io.output) {
     *io.output += std::chrono::duration<double, std::milli>(CacheTimer::Clock::now() - io.start).count();
@@ -296,21 +322,33 @@ auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool 
 }
 
 void write_file(Cache const& cache, wchar_t const* suffix, std::span<std::byte const> bytes) {
-  if (bytes.size() > INT32_MAX) return;
-  CreateDirectoryW(cache.directory.c_str(), nullptr);
-  auto const path = filename(cache, suffix);
-  auto const temp =
-    path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
-  auto const file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (file == INVALID_HANDLE_VALUE) return;
-  Header const h{magic, revision, cache.key, bytes.size(), fingerprint(bytes)};
-  DWORD        n{};
-  bool const   ok = WriteFile(file, &h, sizeof h, &n, nullptr)
-                 && n == sizeof h
-                 && WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &n, nullptr)
-                 && n == bytes.size();
-  if (!CloseHandle(file) || !ok || !MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
-    DeleteFileW(temp.c_str());
+  constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
+  if (bytes.size() > max_i32) return;
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(cache.directory), ec);
+  if (ec) return;
+  std::filesystem::path const       path(filename(cache, suffix));
+  static std::atomic<std::uint64_t> sequence{};
+  auto const                        tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
+  auto const                        seq = sequence.fetch_add(1, std::memory_order_relaxed);
+  std::filesystem::path const temp(path.native() + L"." + std::to_wstring(tid) + L"." + std::to_wstring(seq) + L".tmp");
+  Header const                h{magic, revision, cache.key, bytes.size(), fingerprint(bytes)};
+  bool                        ok{};
+  {
+    std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+    ok = static_cast<bool>(file.write(reinterpret_cast<char const*>(&h), sizeof h))
+      && (bytes.empty()
+          || static_cast<bool>(
+            file.write(reinterpret_cast<char const*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))
+          ))
+      && static_cast<bool>(file.flush());
+  }
+  if (!ok) {
+    std::filesystem::remove(temp, ec);
+    return;
+  }
+  std::filesystem::rename(temp, path, ec);
+  if (ec) std::filesystem::remove(temp, ec);
 }
 }  // namespace
 

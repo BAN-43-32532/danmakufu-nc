@@ -1066,7 +1066,7 @@ struct VulkanBackend::Impl: Device {
     vb.inputRate = sprite ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX;
     auto vertex = info<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
     for (auto const& field: vs.fields) {
-      if (!field.input || field.builtin != UINT32_MAX) continue;
+      if (!field.input || field.builtin != std::numeric_limits<std::uint32_t>::max()) continue;
       if (
         vertex.vertexAttributeDescriptionCount >= attributes.size()
         || !attribute(field, k, attributes[vertex.vertexAttributeDescriptionCount])
@@ -1557,7 +1557,7 @@ struct VulkanBackend::Impl: Device {
     }
     if (!ci.imageFormat) return false;
     ci.imageExtent = caps.currentExtent;
-    if (ci.imageExtent.width == UINT32_MAX) {
+    if (ci.imageExtent.width == std::numeric_limits<std::uint32_t>::max()) {
       ci.imageExtent.width  = std::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width);
       ci.imageExtent.height = std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);
     }
@@ -1751,8 +1751,8 @@ auto VulkanBackend::create_mesh(std::span<Vertex3d const> vertices, std::span<un
     vertices.empty()
     || indices.empty()
     || indices.size() % 3
-    || vertices.size_bytes() > UINT_MAX
-    || indices.size_bytes() > UINT_MAX
+    || vertices.size_bytes() > std::numeric_limits<unsigned int>::max()
+    || indices.size_bytes() > std::numeric_limits<unsigned int>::max()
     || std::ranges::any_of(indices, [&](auto i) { return i >= vertices.size(); })
   )
     return bad_argument;
@@ -1839,7 +1839,7 @@ auto VulkanBackend::submit(RenderFrame const& frame) -> status {
   auto draws = frame.presents.size();
   for (auto const& pass: frame.passes) draws += pass.draws.size() + pass.sprites.size() + pass.meshes.size();
   if (
-    *bytes + draws * (sizeof(Constants) + 2 * d.alignment) > UINT_MAX
+    *bytes + draws * (sizeof(Constants) + 2 * d.alignment) > std::numeric_limits<unsigned int>::max()
     || !d.begin(*bytes + draws * (sizeof(Constants) + 2 * d.alignment))
   )
     return unavailable;

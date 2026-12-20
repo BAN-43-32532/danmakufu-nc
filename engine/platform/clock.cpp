@@ -1,10 +1,14 @@
 module;
 #include <cstdlib>
-#include <dwmapi.h>
-#include <immintrin.h>
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#  include <immintrin.h>
+#endif
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_video.h>
-#include <windows.h>
+#ifdef _WIN32
+#  include <dwmapi.h>
+#  include <windows.h>
+#endif
 
 module dnc.engine.platform;
 import std;
@@ -18,9 +22,20 @@ constexpr std::int64_t timer_wait_slack_ms     = 20;
 constexpr std::int64_t vblank_clamp_ns         = 250'000;
 constexpr std::int64_t min_refresh_ns          = 500'000;
 constexpr std::int64_t max_refresh_ns          = 100'000'000;
+
+inline auto cpu_relax() noexcept -> void {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+  _mm_pause();
+#elif defined(__aarch64__) || defined(_M_ARM64)
+  asm volatile("yield" ::: "memory");
+#else
+  std::this_thread::yield();
+#endif
+}
 }  // namespace
 
 FrameClock::FrameClock() {
+#ifdef _WIN32
   LARGE_INTEGER frequency{};
   QueryPerformanceFrequency(&frequency);
   frequency_ = frequency.QuadPart;
@@ -28,21 +43,33 @@ FrameClock::FrameClock() {
     CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE);
   high_resolution_ = timer_ != nullptr;
   if (!timer_) timer_ = CreateWaitableTimerW(nullptr, false, nullptr);
+#else
+  frequency_       = 1'000'000'000;
+  high_resolution_ = true;
+#endif
 }
 
 FrameClock::~FrameClock() {
+#ifdef _WIN32
   if (timer_) CloseHandle(timer_);
   if (dwm_) FreeLibrary(static_cast<HMODULE>(dwm_));
+#endif
 }
 
 auto FrameClock::now_ns() const -> std::int64_t {
+#ifdef _WIN32
   LARGE_INTEGER counter{};
   QueryPerformanceCounter(&counter);
   constexpr std::int64_t second = 1'000'000'000;
   return counter.QuadPart / frequency_ * second + counter.QuadPart % frequency_ * second / frequency_;
+#else
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+    .count();
+#endif
 }
 
 auto FrameClock::vblank() -> VBlankSample {
+#ifdef _WIN32
   if (!queried_) {
     dwm_ = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (dwm_)
@@ -62,6 +89,9 @@ auto FrameClock::vblank() -> VBlankSample {
   return {
     convert(static_cast<std::int64_t>(info.qpcVBlank)), convert(static_cast<std::int64_t>(info.qpcRefreshPeriod))
   };
+#else
+  return {};
+#endif
 }
 
 auto FrameClock::sleep_until(std::int64_t deadline_ns) const -> void {
@@ -70,19 +100,23 @@ auto FrameClock::sleep_until(std::int64_t deadline_ns) const -> void {
   auto const remaining   = deadline_ns - now_ns();
   auto const bulk        = remaining - spin_margin;
   if (bulk >= 100) {
+#ifdef _WIN32
     LARGE_INTEGER due{};
     due.QuadPart = -(bulk / 100);
     if (timer_ && SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, false)) {
       auto const timeout_ms = high_resolution_ ? INFINITE : static_cast<DWORD>(bulk / 1'000'000 + timer_wait_slack_ms);
       WaitForSingleObject(timer_, timeout_ms);
     } else if (bulk >= 1'000'000) {
-      Sleep(static_cast<DWORD>(bulk / 1'000'000));
+      std::this_thread::sleep_for(std::chrono::nanoseconds(bulk));
     }
+#else
+    std::this_thread::sleep_for(std::chrono::nanoseconds(bulk));
+#endif
   }
   if (!high_resolution_) {
-    while (deadline_ns - now_ns() > low_res_yield_margin_ns) SwitchToThread();
+    while (deadline_ns - now_ns() > low_res_yield_margin_ns) std::this_thread::yield();
   }
-  while (now_ns() < deadline_ns) _mm_pause();
+  while (now_ns() < deadline_ns) cpu_relax();
 }
 
 auto FramePacer::configure(Pacing config) -> status {

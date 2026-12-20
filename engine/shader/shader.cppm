@@ -27,7 +27,7 @@ struct ResourceBinding {
 
 struct ShaderInterface {
   std::string   semantic;
-  std::uint32_t index{}, reg{}, mask{}, location{}, builtin{UINT32_MAX};
+  std::uint32_t index{}, reg{}, mask{}, location{}, builtin{std::numeric_limits<std::uint32_t>::max()};
   scalar_type   type{};
   bool          input{};
   auto          operator==(ShaderInterface const&) const -> bool = default;
@@ -59,13 +59,14 @@ struct Constant {
     case scalar_type::int_type:
       if (!std::isnan(value))
         word = static_cast<std::uint32_t>(
-          value >= 2147483648.f    ? INT32_MAX
-          : value <= -2147483648.f ? INT32_MIN
+          value >= 2147483648.f    ? std::numeric_limits<std::int32_t>::max()
+          : value <= -2147483648.f ? std::numeric_limits<std::int32_t>::min()
                                    : static_cast<std::int32_t>(value)
         );
       break;
     case scalar_type::uint_type:
-      if (value > 0) word = value >= 4294967296.f ? UINT32_MAX : static_cast<std::uint32_t>(value);
+      if (value > 0)
+        word = value >= 4294967296.f ? std::numeric_limits<std::uint32_t>::max() : static_cast<std::uint32_t>(value);
       break;
     case scalar_type::bool_type: word = value != 0.f ? 1u : 0u; break;
     }

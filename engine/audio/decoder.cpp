@@ -210,7 +210,7 @@ struct OggDecoder {
   auto read(Input&, std::span<float> out, std::size_t frames) -> std::size_t {
     float**     planar{};
     ogg_int64_t position  = ov_pcm_tell(&state);
-    auto const  requested = static_cast<int>(std::min<std::size_t>(frames, INT_MAX));
+    auto const  requested = static_cast<int>(std::min<std::size_t>(frames, std::numeric_limits<int>::max()));
     // Same retry budget as dnh-woo/platform/audio_vorbis_retry.hpp.
     long        n{};
     bool        saw_hole{};

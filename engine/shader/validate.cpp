@@ -17,7 +17,7 @@ struct Definition {
   Role role{};
   Word type{}, storage{}, block{};
   bool interface{}, decorated{};
-  Word builtin = UINT32_MAX;
+  Word builtin = std::numeric_limits<Word>::max();
 };
 
 // The generated subset has one function. Cross-block register state is
@@ -366,7 +366,8 @@ struct Verifier {
     for (auto const& def: ids) {
       auto const io = def.role == Role::address && (def.storage == input || def.storage == output);
       if (io != def.interface || io != def.decorated) return false;
-      if (def.builtin != UINT32_MAX && def.storage != (def.builtin <= 1 ? output : input)) return false;
+      if (def.builtin != std::numeric_limits<Word>::max() && def.storage != (def.builtin <= 1 ? output : input))
+        return false;
     }
     return true;
   }

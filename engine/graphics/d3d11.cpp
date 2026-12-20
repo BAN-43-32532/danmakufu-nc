@@ -9,8 +9,8 @@ module;
 #include <d3d11sdklayers.h>
 #include <d3dcompiler.h>
 #include <dxgi1_6.h>
-#include <windows.h>
 #include <unknwn.h>
+#include <windows.h>
 
 #include "builtin.hpp"
 
@@ -19,6 +19,7 @@ import std;
 import dnc.engine.math;
 import dnc.engine.shader;
 import dnc.engine.core.types;
+import dnc.engine.unicode;
 
 #include "com.hpp"
 
@@ -314,17 +315,12 @@ struct D3d11Backend::Impl {
       // Node zero owns this device. Only on unsupported drivers infer shared memory
       // from the absence of a non-local segment. Unknown budgets use the smaller cache.
       D3D11_FEATURE_DATA_D3D11_OPTIONS2 options{};
-      stats.uma         = SUCCEEDED(ID3D11Device_CheckFeatureSupport(
-                            device.get(), D3D11_FEATURE_D3D11_OPTIONS2, &options, sizeof(options)
-                          ))
-                          ? options.UnifiedMemoryArchitecture != 0
-                          : memory_budget(stats.luid, false).shared == 0;
-      auto const length = WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, nullptr, 0, nullptr, nullptr);
-      if (length > 0) {
-        stats.adapter_name.resize(static_cast<std::size_t>(length));
-        WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, stats.adapter_name.data(), length, nullptr, nullptr);
-        stats.adapter_name.pop_back();
-      }
+      stats.uma          = SUCCEEDED(ID3D11Device_CheckFeatureSupport(
+                             device.get(), D3D11_FEATURE_D3D11_OPTIONS2, &options, sizeof(options)
+                           ))
+                           ? options.UnifiedMemoryArchitecture != 0
+                           : memory_budget(stats.luid, false).shared == 0;
+      stats.adapter_name = text::to_utf8(desc.Description).value_or(std::string{});
 
       return true;
     };
@@ -659,7 +655,7 @@ struct D3d11Backend::Impl {
       auto const hr =
         ID3D11DeviceContext_GetData(context.get(), reinterpret_cast<ID3D11Asynchronous*>(fence.get()), nullptr, 0, 0);
       if (hr != S_FALSE) return check(hr);
-      Sleep(1);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
   }
 

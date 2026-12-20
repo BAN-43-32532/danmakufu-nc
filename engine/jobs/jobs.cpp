@@ -1,18 +1,21 @@
 module;
 #include <cstdlib>
-#include <windows.h>
+#ifdef _WIN32
+#  include <windows.h>
+#endif
 module dnc.engine.jobs;
 import std;
 
 namespace engine::jobs {
 namespace {
 struct Topology {
-  std::uint32_t      logical{}, performance{}, classes{};
-  std::vector<ULONG> preferred;
+  std::uint32_t              logical{}, performance{}, classes{};
+  std::vector<std::uint32_t> preferred;
 };
 
 [[nodiscard]] auto topology() -> Topology {
-  Topology   result;
+  Topology result;
+#ifdef _WIN32
   DWORD_PTR  procMask{}, sysMask{};
   bool const hasAffinity = GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask) != 0 && procMask != 0;
   std::vector<USHORT> groups;
@@ -55,7 +58,7 @@ struct Topology {
       classes.insert(cpu.EfficiencyClass);
       if (cpu.EfficiencyClass == *classes.rbegin()) {
         cores.insert(static_cast<DWORD>(cpu.Group) * 256u + cpu.CoreIndex);
-        result.preferred.push_back(cpu.Id);
+        result.preferred.push_back(static_cast<std::uint32_t>(cpu.Id));
       }
     }
     if (result.logical) {
@@ -67,23 +70,36 @@ struct Topology {
   if (!result.logical) {
     auto const active =
       hasAffinity ? static_cast<DWORD>(std::popcount(procMask)) : GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
-    result.logical     = std::max(1UL, active);
+    result.logical     = std::max(1u, static_cast<std::uint32_t>(active));
     result.performance = result.logical;
     result.classes     = 1;
   }
+#else
+  result.logical     = std::max(1u, std::thread::hardware_concurrency());
+  result.performance = result.logical;
+  result.classes     = 1;
+#endif
   return result;
 }
 
 [[nodiscard]] auto apply(Topology const& cpu) noexcept -> ThreadPolicy {
+#ifdef _WIN32
   THREAD_POWER_THROTTLING_STATE policy{
     THREAD_POWER_THROTTLING_CURRENT_VERSION, THREAD_POWER_THROTTLING_EXECUTION_SPEED, 0
   };
   auto const current = GetCurrentThread();
+  static_assert(sizeof(ULONG) == sizeof(std::uint32_t));
   return {
     SetThreadInformation(current, ThreadPowerThrottling, &policy, sizeof(policy)) != 0,
     !cpu.preferred.empty()
-      && SetThreadSelectedCpuSets(current, cpu.preferred.data(), static_cast<ULONG>(cpu.preferred.size())) != 0
+      && SetThreadSelectedCpuSets(
+           current, reinterpret_cast<ULONG const*>(cpu.preferred.data()), static_cast<ULONG>(cpu.preferred.size())
+         ) != 0
   };
+#else
+  (void) cpu;
+  return {false, false};
+#endif
 }
 
 thread_local void const* tls_owner{};
@@ -93,13 +109,6 @@ thread_local bool        tls_loading{};
 auto apply_performance_qos() -> ThreadPolicy { return apply(topology()); }
 
 struct JobSystem::State {
-  struct Worker {
-    State* owner{};
-    Lane   lane{};
-    HANDLE handle{};
-    DWORD  id{};
-  };
-
   struct Ring {
     std::vector<detail::Resume> buf;
     std::size_t                 head{}, len{};
@@ -134,7 +143,7 @@ struct JobSystem::State {
 
   std::mutex                 lifecycle, stats_mutex;
   std::condition_variable    initialized;
-  std::vector<Worker>        workers;
+  std::vector<std::thread>   workers;
   Queue                      loading, compute;
   std::atomic<std::uint64_t> pending{}, active_jobs{}, loading_completed{}, compute_completed{};
   std::atomic<std::uint32_t> helper_count{};
@@ -150,12 +159,6 @@ struct JobSystem::State {
     loading.ready.notify_all();
     { std::lock_guard const lock(compute.mutex); }
     compute.ready.notify_all();
-  }
-
-  static auto WINAPI entry(void* arg) noexcept -> DWORD {
-    auto const& w = *static_cast<Worker*>(arg);
-    w.owner->consume(w.lane);
-    return 0;
   }
 
   auto consume(Lane lane) -> void {
@@ -203,11 +206,8 @@ struct JobSystem::State {
   // No queue lock is held across callbacks or joins. A running job can
   // still enqueue its next continuation while the owner drains the pool.
   auto join() noexcept -> void {
-    for (auto const& w: workers) {
-      if (!w.handle) continue;
-      WaitForSingleObject(w.handle, INFINITE);
-      CloseHandle(w.handle);
-    }
+    for (auto& w: workers)
+      if (w.joinable()) w.join();
     std::lock_guard const lock(stats_mutex);
     workers.clear();
     stats.compute_workers = 0;
@@ -247,18 +247,11 @@ auto JobSystem::start(JobConfig config) -> status {
   }
   s.accepting.store(true, std::memory_order_release);
   s.helper_count.store(count, std::memory_order_release);
-  s.workers.resize(static_cast<std::size_t>(count) + 1);
-  for (auto& w: s.workers) {
-    w.owner  = &s;
-    w.lane   = &w == s.workers.data() ? Lane::loading : Lane::compute;
-    w.handle = CreateThread(nullptr, 0, &State::entry, &w, 0, &w.id);
-    if (!w.handle) {
-      s.accepting.store(false, std::memory_order_release);
-      s.helper_count.store(0, std::memory_order_release);
-      s.wake_all();
-      s.join();
-      return std::unexpected(error::platform_unavailable);
-    }
+  std::size_t const total = static_cast<std::size_t>(count) + 1;
+  s.workers.reserve(total);
+  for (std::size_t i = 0; i < total; ++i) {
+    Lane const lane = i == 0 ? Lane::loading : Lane::compute;
+    s.workers.emplace_back([&s, lane] { s.consume(lane); });
   }
   std::unique_lock lock(s.stats_mutex);
   s.initialized.wait(lock, [&] { return s.started == s.workers.size(); });

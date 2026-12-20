@@ -54,16 +54,7 @@ class Com {
   object_type* ptr_{};
 };
 
-auto widen(std::string_view value) -> std::wstring {
-  if (value.empty() || value.size() > INT_MAX) return {};
-
-  auto const n =
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0);
-  if (!n) return {};
-  std::wstring result(static_cast<std::size_t>(n), L'\0');
-  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), result.data(), n);
-  return result;
-}
+auto widen(std::string_view value) -> std::wstring { return from_utf8(value).value_or(std::wstring{}); }
 
 struct FontKey {
   std::wstring name;
@@ -115,7 +106,7 @@ struct GlyphAtlas::Impl {
   bool collection_pending{};
 
   auto install(std::span<std::byte const> bytes) -> status {
-    if (bytes.empty() || bytes.size() > UINT32_MAX || !side) return invalid;
+    if (bytes.empty() || bytes.size() > std::numeric_limits<std::uint32_t>::max() || !side) return invalid;
     if (!loader.get()) {
       if (
         FAILED(IDWriteFactory2_QueryInterface(factory.get(), IID_IDWriteFactory5, custom.address()))

@@ -1,7 +1,8 @@
 module;
 #include <cstdlib>
-#include <d3dcompiler.h>
-#include <windows.h>
+#ifdef _WIN32
+#  include <d3dcompiler.h>
+#endif
 
 #include "spirv.hpp"
 module dnc.engine.shader;
@@ -59,8 +60,13 @@ auto murmur64(Bytes data, std::uint64_t seed) noexcept -> std::uint64_t {
 }
 
 constexpr auto compiler_fingerprint(std::uint64_t kind) noexcept -> std::uint64_t {
+#ifdef D3D_COMPILER_VERSION
+  constexpr std::uint64_t d3d_compiler_version = D3D_COMPILER_VERSION;
+#else
+  constexpr std::uint64_t d3d_compiler_version = 0;
+#endif
   constexpr std::uint64_t compiler_tag =
-    (std::uint64_t{D3D_COMPILER_VERSION} << 32u) ^ (std::uint64_t{spv::magic} << 16u) ^ spv::version;
+    (d3d_compiler_version << 32u) ^ (std::uint64_t{spv::magic} << 16u) ^ spv::version;
   constexpr std::uint64_t schema_tag = (std::uint64_t{sizeof(Constant)} << 40u)
                                      ^ (std::uint64_t{sizeof(Sampler)} << 32u)
                                      ^ (std::uint64_t{sizeof(ResourceBinding)} << 16u)
@@ -246,27 +252,12 @@ auto validate_cached(SpirvModule const& m) -> bool {
 
 auto ensure_directory(std::wstring_view dir) -> bool {
   if (dir.empty()) return false;
-  while (dir.size() > 1 && (dir.back() == L'\\' || dir.back() == L'/')) {
-    if (dir.size() == 3 && dir[1] == L':') break;
-    dir.remove_suffix(1);
-  }
-  if (dir.size() == 2 && dir[1] == L':') {
-    std::wstring root(dir);
-    root.push_back(L'\\');
-    auto const attrs = GetFileAttributesW(root.c_str());
-    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
-  }
-  std::wstring path(dir);
-  auto const   attrs = GetFileAttributesW(path.c_str());
-  if (attrs != INVALID_FILE_ATTRIBUTES) return (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
-  if (auto const slash = dir.find_last_of(L"\\/"); slash != std::wstring_view::npos && slash > 0) {
-    auto parent = dir.substr(0, slash);
-    if (parent.size() == 2 && parent[1] == L':') parent = dir.substr(0, slash + 1);
-    if (parent != L"\\\\" && parent != L"//" && !ensure_directory(parent)) return false;
-  }
-  if (CreateDirectoryW(path.c_str(), nullptr)) return true;
-  auto const a = GetLastError() == ERROR_ALREADY_EXISTS ? GetFileAttributesW(path.c_str()) : INVALID_FILE_ATTRIBUTES;
-  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+  std::filesystem::path const path(dir);
+  std::error_code             ec;
+  if (std::filesystem::is_directory(path, ec)) return true;
+  ec.clear();
+  std::filesystem::create_directories(path, ec);
+  return !ec && std::filesystem::is_directory(path, ec);
 }
 
 template<class Value>
@@ -302,37 +293,32 @@ struct Record {
   }
 
   auto load(auto& value) const -> bool {
-    auto const file = CreateFileW(
-      path.c_str(),
-      GENERIC_READ,
-      FILE_SHARE_READ | FILE_SHARE_DELETE,
-      nullptr,
-      OPEN_EXISTING,
-      FILE_ATTRIBUTE_NORMAL,
-      nullptr
-    );
-    if (file == INVALID_HANDLE_VALUE) return false;
-    Header        h{};
-    LARGE_INTEGER size{};
-    DWORD         n{};
-    bool          ok = GetFileSizeEx(file, &size)
-                    && ReadFile(file, &h, sizeof h, &n, nullptr)
-                    && n == sizeof h
-                    && h.signature == magic
-                    && h.revision == version
-                    && h.target == target
-                    && h.key == key
-                    && h.fingerprint == fingerprint
-                    && h.input_length == input_length
-                    && h.input_check == input_check
-                    && h.length <= limit
-                    && h.length + sizeof h == static_cast<std::uint64_t>(size.QuadPart);
-    bytecode      data;
+    std::filesystem::path const file_path(path);
+    std::error_code             ec;
+    auto const                  size = std::filesystem::file_size(file_path, ec);
+    if (ec || size < sizeof(Header)) return false;
+    std::ifstream file(file_path, std::ios::binary);
+    if (!file) return false;
+    Header   h{};
+    bool     ok = static_cast<bool>(file.read(reinterpret_cast<char*>(&h), sizeof h))
+               && h.signature == magic
+               && h.revision == version
+               && h.target == target
+               && h.key == key
+               && h.fingerprint == fingerprint
+               && h.input_length == input_length
+               && h.input_check == input_check
+               && h.length <= limit
+               && h.length + sizeof h == size;
+    bytecode data;
     if (ok) {
       data.resize(h.length);
-      ok = ReadFile(file, data.data(), static_cast<DWORD>(data.size()), &n, nullptr) && n == data.size();
+      ok = data.empty()
+        || static_cast<bool>(
+             file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()))
+        );
     }
-    CloseHandle(file);
+    file.close();
     if (!ok) return false;
     auto const check = payload_hashes(h, data);
     if (check.first != h.checksum || check.second != h.checksum2) return false;
@@ -346,18 +332,27 @@ struct Record {
     auto const check = payload_hashes(h, data);
     h.checksum       = check.first;
     h.checksum2      = check.second;
-    auto const temp =
-      path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
-    auto const file =
-      CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return;
-    DWORD      n{};
-    bool const ok = WriteFile(file, &h, sizeof h, &n, nullptr)
-                 && n == sizeof h
-                 && WriteFile(file, data.data(), static_cast<DWORD>(data.size()), &n, nullptr)
-                 && n == data.size();
-    if (!CloseHandle(file) || !ok || !MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
-      DeleteFileW(temp.c_str());
+    static std::atomic<std::uint64_t> sequence{};
+    auto const                        tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
+    auto const                        seq = sequence.fetch_add(1, std::memory_order_relaxed);
+    std::filesystem::path const       dest(path);
+    std::filesystem::path const       temp(path + L"." + std::to_wstring(tid) + L"." + std::to_wstring(seq) + L".tmp");
+    bool                              ok{};
+    {
+      std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+      ok = static_cast<bool>(file.write(reinterpret_cast<char const*>(&h), sizeof h))
+        && static_cast<bool>(
+             file.write(reinterpret_cast<char const*>(data.data()), static_cast<std::streamsize>(data.size()))
+        )
+        && static_cast<bool>(file.flush());
+    }
+    std::error_code ec;
+    if (!ok) {
+      std::filesystem::remove(temp, ec);
+      return;
+    }
+    std::filesystem::rename(temp, dest, ec);
+    if (ec) std::filesystem::remove(temp, ec);
   }
 };
 

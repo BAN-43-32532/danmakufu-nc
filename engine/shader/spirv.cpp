@@ -416,7 +416,7 @@ struct Translator: Builder {
           return;
         }
       auto const var     = global(incoming ? input : output, interface_type(field));
-      auto const builtin = field.builtin != UINT32_MAX;
+      auto const builtin = field.builtin != std::numeric_limits<std::uint32_t>::max();
       put(annotations, decorate, {var, builtin ? 11u : 30u, builtin ? field.builtin : field.location});
       if (!builtin && vertex != incoming && item[3] != 3) put(annotations, decorate, {var, 14});
       interfaces.push_back(var);
@@ -631,7 +631,8 @@ struct Translator: Builder {
       auto const& field = result.interfaces[n];
       if (field.input != incoming || field.reg != a.slot || !(mask & field.mask)) continue;
       mask &= ~field.mask;
-      if (!incoming || result.stage != ShaderStage::pixel || field.builtin != UINT32_MAX) continue;
+      if (!incoming || result.stage != ShaderStage::pixel || field.builtin != std::numeric_limits<std::uint32_t>::max())
+        continue;
       auto const mode = (token >> 11u) & 15u;
       if (mode == 1 && field.type == scalar_type::float_type) put(annotations, decorate, {interfaces[n], 14});
       if (mode == 4 || mode == 5) put(annotations, decorate, {interfaces[n], 13});
@@ -981,7 +982,7 @@ struct Translator: Builder {
     auto const type = [&](Kind k) { return k == fp ? floats : k == si ? ints : k == mask ? flags : raw; };
     for (auto const& rule: rules) {
       if (rule.code != op) continue;
-      bool const coarse = op == deriv_rtx_coarse_op || op == deriv_rty_coarse_op;
+      bool const coarse   = op == deriv_rtx_coarse_op || op == deriv_rty_coarse_op;
       derivative_control |= coarse;
       if ((coarse || op == deriv_rtx_op || op == deriv_rty_op) && result.stage != ShaderStage::pixel) {
         fail("vertex derivatives");
@@ -997,7 +998,8 @@ struct Translator: Builder {
                          ? (rule.unary ? emit(dst, ext_inst, {glsl, rule.extension, a})
                                        : emit(dst, ext_inst, {glsl, rule.extension, a, b}))
                          : (rule.unary ? emit(dst, rule.operation, {a}) : emit(dst, rule.operation, {a, b}));
-      if (rule.out == mask) write(dest, raw, emit(raw, select, {value, literal(UINT32_MAX), zero}));
+      if (rule.out == mask)
+        write(dest, raw, emit(raw, select, {value, literal(std::numeric_limits<std::uint32_t>::max()), zero}));
       else write(dest, dst, value);
       return;
     }

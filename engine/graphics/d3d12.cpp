@@ -10,8 +10,8 @@ module;
 #include <d3d12sdklayers.h>
 #include <d3dcompiler.h>
 #include <dxgi1_6.h>
-#include <windows.h>
 #include <unknwn.h>
+#include <windows.h>
 
 #include "builtin.hpp"
 
@@ -20,6 +20,7 @@ import std;
 import dnc.engine.math;
 import dnc.engine.shader;
 import dnc.engine.core.types;
+import dnc.engine.unicode;
 
 #include "com.hpp"
 
@@ -456,13 +457,8 @@ struct D3d12Backend::Impl {
       )
         stats.uma = legacy.UMA != 0;
       else stats.uma = memory_budget(stats.luid, false).shared == 0;
-      auto const length = WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, nullptr, 0, nullptr, nullptr);
-      if (length > 0) {
-        stats.adapter_name.resize(static_cast<std::size_t>(length));
-        WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, stats.adapter_name.data(), length, nullptr, nullptr);
-        stats.adapter_name.pop_back();
-      }
-      stats.is_warp = warp;
+      stats.adapter_name = text::to_utf8(desc.Description).value_or(std::string{});
+      stats.is_warp      = warp;
       return true;
     };
     Com<IDXGIAdapter1> adapter;

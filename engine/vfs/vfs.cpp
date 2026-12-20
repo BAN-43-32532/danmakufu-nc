@@ -124,10 +124,10 @@ auto index_archive(std::wstring const& path) -> result<std::vector<Entry>> {
       || type > 1
       || entry.offset > file.size()
       || length > file.size() - entry.offset
-      || entry.size > INT32_MAX
-      || entry.packed > INT32_MAX
-      || entry.offset > INT32_MAX
-      || length > INT32_MAX
+      || entry.size > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())
+      || entry.packed > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())
+      || entry.offset > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())
+      || length > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())
       || (entry.compressed && entry.size > length * 1032)
     )
       return invalid;
@@ -164,7 +164,8 @@ auto Entry::open() const -> result<ByteSource> {
     if (!source.valid() || source.size() != size) return std::unexpected(error::read_failed);
     return source;
   }
-  if (size > INT32_MAX || packed > INT32_MAX || size > packed * 1032) return invalid;
+  constexpr auto max_i32 = static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max());
+  if (size > max_i32 || packed > max_i32 || size > packed * 1032) return invalid;
   std::vector<std::byte> output(size);
   if (auto const s = read(output); !s) return std::unexpected(s.error());
   return ByteSource::owned(std::move(output));
@@ -179,7 +180,7 @@ auto mount_key(std::wstring const& path) -> std::wstring {
   if (used && used < size) key.resize(used);
   else key = path;
   std::ranges::replace(key, L'/', L'\\');
-  if (!key.empty() && key.size() <= static_cast<std::size_t>(INT_MAX)) {
+  if (!key.empty() && key.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
     auto const srcLen = static_cast<int>(key.size());
     auto const dstLen =
       LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, key.data(), srcLen, nullptr, 0, nullptr, nullptr, 0);
@@ -205,7 +206,7 @@ auto FileSystem::is_mounted(std::wstring_view path) -> bool {
 
 auto FileSystem::mount(std::wstring const& path, std::wstring* conflict) -> result<bool> {
   if (is_mounted(path)) return false;
-  auto const key = mount_key(path);
+  auto const key      = mount_key(path);
   auto const remember = [&] {
     if (mounted_paths_.size() < 256) mounted_paths_.insert(path);
   };
@@ -258,12 +259,12 @@ auto FileSystem::unmount(std::wstring const& path) -> bool {
 }
 
 auto FileSystem::resolve(std::wstring const& path, std::wstring_view module) -> result<Entry> {
-  WIN32_FILE_ATTRIBUTE_DATA info{};
-  if (
-    GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info)
-    && !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-  )
-    return Entry{path, {}, {}, 0, (std::uint64_t{info.nFileSizeHigh} << 32u) | info.nFileSizeLow};
+  std::error_code                        ec;
+  std::filesystem::directory_entry const fs_entry(std::filesystem::path(path), ec);
+  if (!ec && fs_entry.exists(ec) && !ec && !fs_entry.is_directory(ec) && !ec) {
+    auto const size = fs_entry.file_size(ec);
+    if (!ec) return Entry{path, {}, {}, 0, size};
+  }
   // Woo gives loose files priority. Archive basenames are case-sensitive;
   // only a non-unique basename needs a directory match, in record order.
   std::lock_guard const lock(mutex_);
@@ -356,21 +357,16 @@ auto canonicalize_path(std::wstring_view path) -> std::wstring {
 }
 
 auto write_file_atomic(std::wstring_view path, std::span<std::byte const> bytes, bool durable) -> bool {
-  if (path.empty() || bytes.size() > static_cast<std::size_t>(INT32_MAX)) return false;
-  std::wstring const target(path);
-  std::wstring       temp;
-  HANDLE             hTemp = INVALID_HANDLE_VALUE;
+  if (path.empty() || bytes.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) return false;
+  std::wstring const                target(path);
+  static std::atomic<std::uint64_t> sequence{};
+  auto const                        tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
+  auto const   tick = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+  std::wstring temp;
+  HANDLE       hTemp = INVALID_HANDLE_VALUE;
   for (int attempt = 0; attempt < 4; ++attempt) {
-    temp  = target
-          + L"."
-          + std::to_wstring(GetCurrentProcessId())
-          + L"."
-          + std::to_wstring(GetCurrentThreadId())
-          + L"."
-          + std::to_wstring(GetTickCount64())
-          + L"."
-          + std::to_wstring(attempt)
-          + L".tmp";
+    auto const seq = sequence.fetch_add(1, std::memory_order_relaxed);
+    temp  = target + L"." + std::to_wstring(tid) + L"." + std::to_wstring(tick) + L"." + std::to_wstring(seq) + L".tmp";
     hTemp = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hTemp != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_EXISTS) break;
   }
@@ -380,36 +376,28 @@ auto write_file_atomic(std::wstring_view path, std::span<std::byte const> bytes,
   bool        ok = (total == 0 || (WriteFile(hTemp, bytes.data(), total, &written, nullptr) != 0 && written == total))
                 && (!durable || FlushFileBuffers(hTemp) != 0);
   if (CloseHandle(hTemp) == 0) ok = false;
-  if (ok && MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | (durable ? MOVEFILE_WRITE_THROUGH : 0)) != 0)
+  if (
+    ok
+    && MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | (durable ? MOVEFILE_WRITE_THROUGH : 0))
+         != 0
+  )
     return true;
-  DeleteFileW(temp.c_str());
+  std::error_code ec;
+  std::filesystem::remove(std::filesystem::path(temp), ec);
   return false;
 }
 
 auto read_file_bytes(std::wstring_view path, std::size_t min_size) -> result<std::vector<std::byte>> {
   if (path.empty()) return std::unexpected(error::invalid_argument);
-  std::wstring const target(path);
-  HANDLE const       file =
-    CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (file == INVALID_HANDLE_VALUE) return std::unexpected(error::read_failed);
-
-  struct Guard {
-    HANDLE h;
-
-    ~Guard() { CloseHandle(h); }
-  } close{file};
-
-  LARGE_INTEGER size{};
-  if (
-    !GetFileSizeEx(file, &size)
-    || size.QuadPart < 0
-    || size.QuadPart > INT32_MAX
-    || static_cast<std::size_t>(size.QuadPart) < min_size
-  )
-    return std::unexpected(error::read_failed);
-  std::vector<std::byte> out(static_cast<std::size_t>(size.QuadPart));
-  DWORD                  total = static_cast<DWORD>(out.size()), read = 0;
-  if (total && (!ReadFile(file, out.data(), total, &read, nullptr) || read != total))
+  std::filesystem::path const target(path);
+  std::error_code             ec;
+  auto const                  size    = std::filesystem::file_size(target, ec);
+  constexpr auto              max_i32 = static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max());
+  if (ec || size > max_i32 || size < min_size) return std::unexpected(error::read_failed);
+  std::ifstream file(target, std::ios::binary);
+  if (!file) return std::unexpected(error::read_failed);
+  std::vector<std::byte> out(static_cast<std::size_t>(size));
+  if (!out.empty() && !file.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size())))
     return std::unexpected(error::read_failed);
   return out;
 }
@@ -417,17 +405,17 @@ auto read_file_bytes(std::wstring_view path, std::size_t min_size) -> result<std
 auto inflate_zlib(std::span<std::byte const> src, std::optional<std::size_t> exact_output)
   -> result<std::vector<std::byte>> {
   if (src.empty()) return invalid;
-  std::byte   dummy{};
-  std::size_t actual{};
+  std::byte      dummy{};
+  std::size_t    actual{};
+  constexpr auto max_bytes = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
   if (exact_output) {
-    if (*exact_output > static_cast<std::size_t>(INT32_MAX)) return std::unexpected(error::invalid_argument);
+    if (*exact_output > max_bytes) return std::unexpected(error::invalid_argument);
     std::vector<std::byte> out(*exact_output);
     auto const             target = *exact_output ? std::span(out) : std::span(&dummy, 0);
     if (unpack(src, target, &actual) != LIBDEFLATE_SUCCESS) return invalid;
     out.resize(actual);
     return out;
   }
-  constexpr auto         max_bytes = static_cast<std::size_t>(INT32_MAX);
   std::size_t            cap = src.size() > max_bytes / 4u ? max_bytes : std::max<std::size_t>(src.size() * 4u, 64u);
   std::vector<std::byte> out;
   for (;;) {
@@ -444,42 +432,11 @@ auto inflate_zlib(std::span<std::byte const> src, std::optional<std::size_t> exa
 
 auto create_directories(std::wstring_view path) -> bool {
   if (path.empty()) return false;
-  std::wstring normalized(path);
-  for (auto& ch: normalized)
-    if (ch == L'/') ch = L'\\';
-
-  auto directory_exists = [](std::wstring_view value) -> bool {
-    std::wstring const name(value);
-    DWORD const        attributes = GetFileAttributesW(name.c_str());
-    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-  };
-
-  std::size_t start{};
-  if (normalized.starts_with(L"\\\\")) {
-    auto const server_end = normalized.find(L'\\', 2);
-    if (server_end == normalized.npos || server_end == 2) return false;
-    auto const share_end = normalized.find(L'\\', server_end + 1);
-    auto const root_end  = share_end == normalized.npos ? normalized.size() : share_end;
-    if (root_end == server_end + 1 || !directory_exists(std::wstring_view(normalized).substr(0, root_end)))
-      return false;
-    start = share_end == normalized.npos ? normalized.size() : share_end + 1;
-  } else if (normalized.size() >= 3 && normalized[1] == L':' && normalized[2] == L'\\') {
-    if (!directory_exists(std::wstring_view(normalized).substr(0, 3))) return false;
-    start = 3;
-  } else if (normalized[0] == L'\\') {
-    if (!directory_exists(std::wstring_view(normalized).substr(0, 1))) return false;
-    start = 1;
-  }
-
-  std::size_t component_start = start;
-  for (std::size_t end = start; end <= normalized.size(); ++end) {
-    if (end != normalized.size() && normalized[end] != L'\\') continue;
-    if (end > component_start) {
-      std::wstring const prefix = normalized.substr(0, end);
-      if (!CreateDirectoryW(prefix.c_str(), nullptr) && !directory_exists(prefix)) return false;
-    }
-    component_start = end + 1;
-  }
-  return true;
+  std::filesystem::path const target(path);
+  std::error_code             ec;
+  if (std::filesystem::is_directory(target, ec)) return true;
+  ec.clear();
+  std::filesystem::create_directories(target, ec);
+  return !ec && std::filesystem::is_directory(target, ec);
 }
 }  // namespace engine::vfs

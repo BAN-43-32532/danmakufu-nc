@@ -1,12 +1,16 @@
 module;
+// clang-format off
 #include <cstdlib>
+#ifdef __SSE2__
 #include <emmintrin.h>
+#endif
 #include <libdeflate.h>
-#include <shlwapi.h>
-#include <wincodec.h>
 #include <windows.h>
 #include <objbase.h>
+#include <shlwapi.h>
 #include <unknwn.h>
+#include <wincodec.h>
+// clang-format on
 
 module dnc.engine.image;
 import std;
@@ -33,7 +37,7 @@ auto be32(byte const* p) -> unsigned { return (be16(p) << 16u) | be16(p + 2); }
 // Restrict WIC to the system JPEG decoder. Other Woo formats stay on their native paths.
 [[nodiscard]] auto jpeg(bytes_view data, Image* output) -> result<ImageInfo> {
   using graphics::detail::Com;
-  if (data.size() > UINT_MAX) return invalid;
+  if (data.size() > std::numeric_limits<unsigned int>::max()) return invalid;
 
   struct Apartment {
     HRESULT status{CoInitializeEx(nullptr, COINIT_MULTITHREADED)};
@@ -81,7 +85,7 @@ auto be32(byte const* p) -> unsigned { return (be16(p) << 16u) | be16(p + 2); }
 }
 
 auto header(bytes_view data) -> result<ImageInfo> {
-  auto const*    p = data.data();
+  auto const* p = data.data();
   if (data.size() >= 4 && std::memcmp(p, "DDS ", 4) == 0) {
     if (data.size() < 128 || le32(p + 4) != 124 || le32(p + 76) != 32) return invalid;
     if (!(le32(p + 80) & 4u) || std::memcmp(p + 84, "DXT5", 4) || le32(p + 112) || le32(p + 24) > 1)
@@ -136,11 +140,10 @@ auto bc3(bytes_view blocks, Image& image) -> void {
   image.rgba.resize(4uz * image.width * image.height);
   for (unsigned y = 0; y < image.height; y += 4) {
     for (unsigned x = 0; x < image.width; x += 4, blocks = blocks.subspan(16)) {
-      auto const* p = blocks.data();
+      auto const*         p = blocks.data();
       std::array<byte, 8> alpha{p[0], p[1], 0, 0, 0, 0, 0, 255};
-      auto const steps = p[0] > p[1] ? 7u : 5u;
-      for (unsigned i = 1; i < steps; ++i)
-        alpha[i + 1] = byte(((steps - i) * p[0] + i * p[1]) / steps);
+      auto const          steps = p[0] > p[1] ? 7u : 5u;
+      for (unsigned i = 1; i < steps; ++i) alpha[i + 1] = byte(((steps - i) * p[0] + i * p[1]) / steps);
       // BC3 always uses four colors, including when endpoint 0 <= endpoint 1.
       std::array<pixel, 4> colors{rgb565(le16(p + 8)), rgb565(le16(p + 10)), {}, {}};
       for (unsigned i = 0; i < 3; ++i) {
@@ -153,7 +156,7 @@ auto bc3(bytes_view blocks, Image& image) -> void {
         auto const u = x + i % 4, v = y + i / 4;
         if (u >= image.width || v >= image.height) continue;
         auto color = colors[(c >> (2 * i)) & 3u];
-        color[3] = alpha[(a >> (3 * i)) & 7u];
+        color[3]   = alpha[(a >> (3 * i)) & 7u];
         put(image, u, v, color);
       }
     }
@@ -175,6 +178,12 @@ constexpr Pass passes[]{
   {0, 0, 1, 1}
 };
 
+auto paeth(int a, int b, int c) -> int {
+  auto const pa = std::abs(b - c), pb = std::abs(a - c), pc = std::abs(a + b - 2 * c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+
+#ifdef __SSE2__
 template<unsigned Count = 4>
 auto load_pixel(byte const* src) -> __m128i {
   int bits{};
@@ -203,11 +212,6 @@ auto unfilter_up_sse2(byte* dst, byte const* src, byte const* prev, std::size_t 
   for (; i < n; ++i) dst[i] = static_cast<byte>(src[i] + prev[i]);
 }
 
-auto paeth(int a, int b, int c) -> int {
-  auto const pa = std::abs(b - c), pb = std::abs(a - c), pc = std::abs(a + b - 2 * c);
-  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-}
-
 template<unsigned Stride>
 auto unfilter_sub_sse2(byte* dst, byte const* src, std::size_t n) -> void {
   if (dst != src) std::copy_n(src, Stride, dst);
@@ -222,8 +226,8 @@ auto unfilter_sub_sse2(byte* dst, byte const* src, std::size_t n) -> void {
 
 template<unsigned Stride>
 auto unfilter_avg_sse2(byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
-  auto const zero = _mm_setzero_si128();
-  auto       a16  = zero;
+  auto const  zero = _mm_setzero_si128();
+  auto        a16  = zero;
   std::size_t i{};
   for (; i + 4 <= n; i += Stride) {
     auto const b16  = prev ? _mm_unpacklo_epi8(load_pixel(prev + i), zero) : zero;
@@ -242,18 +246,16 @@ template<unsigned Stride>
 auto unfilter_paeth_sse2(byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
   if (!prev) return unfilter_sub_sse2<Stride>(dst, src, n);
   for (unsigned k = 0; k < Stride; ++k) dst[k] = static_cast<byte>(src[k] + prev[k]);
-  auto const zero = _mm_setzero_si128();
-  auto const distance = [](__m128i x, __m128i y) {
-    return _mm_max_epi16(_mm_sub_epi16(x, y), _mm_sub_epi16(y, x));
-  };
-  auto a16 = _mm_unpacklo_epi8(load_pixel<Stride>(dst), zero);
-  auto c16 = _mm_unpacklo_epi8(load_pixel<Stride>(prev), zero);
-  std::size_t i = Stride;
+  auto const  zero     = _mm_setzero_si128();
+  auto const  distance = [](__m128i x, __m128i y) { return _mm_max_epi16(_mm_sub_epi16(x, y), _mm_sub_epi16(y, x)); };
+  auto        a16      = _mm_unpacklo_epi8(load_pixel<Stride>(dst), zero);
+  auto        c16      = _mm_unpacklo_epi8(load_pixel<Stride>(prev), zero);
+  std::size_t i        = Stride;
   for (; i + 4 <= n; i += Stride) {
-    auto const b16 = _mm_unpacklo_epi8(load_pixel(prev + i), zero);
-    auto const pa  = distance(b16, c16);
-    auto const pb  = distance(a16, c16);
-    auto const pc  = distance(_mm_add_epi16(a16, b16), _mm_add_epi16(c16, c16));
+    auto const b16    = _mm_unpacklo_epi8(load_pixel(prev + i), zero);
+    auto const pa     = distance(b16, c16);
+    auto const pb     = distance(a16, c16);
+    auto const pc     = distance(_mm_add_epi16(a16, b16), _mm_add_epi16(c16, c16));
     // Use strict comparisons so equal distances prefer left, then up, then upper left.
     auto const skip_a = _mm_or_si128(_mm_cmpgt_epi16(pa, pb), _mm_cmpgt_epi16(pa, pc));
     auto const skip_b = _mm_cmpgt_epi16(pb, pc);
@@ -273,24 +275,36 @@ auto unfilter_color(byte filter, byte* dst, byte const* src, byte const* prev, s
   if (filter == 3) return unfilter_avg_sse2<Stride>(dst, src, prev, n);
   unfilter_paeth_sse2<Stride>(dst, src, prev, n);
 }
+#endif
 
 auto unfilter(byte filter, byte* dst, bytes_view row, byte const* prev, unsigned stride) -> bool {
   auto const* src = row.data();
   auto const  n   = row.size();
   if (filter > 4) return false;
+#ifdef __SSE2__
   if (filter == 0 || filter == 2) {
     unfilter_up_sse2(dst, src, filter == 2 ? prev : nullptr, n);
   } else if (stride == 4) {
     unfilter_color<4>(filter, dst, src, prev, n);
   } else if (stride == 3) {
     unfilter_color<3>(filter, dst, src, prev, n);
+  } else
+#endif
+    if (filter == 0) {
+    if (dst != src) std::copy_n(src, n, dst);
+  } else if (filter == 2) {
+    if (!prev) {
+      if (dst != src) std::copy_n(src, n, dst);
+    } else {
+      for (std::size_t i = 0; i < n; ++i) dst[i] = static_cast<byte>(src[i] + prev[i]);
+    }
   } else {
     for (std::size_t i = 0; i < n; ++i) {
-      int const a = i >= stride ? dst[i - stride] : 0;
-      int const b = prev ? prev[i] : 0;
-      int const c = prev && i >= stride ? prev[i - stride] : 0;
+      int const a    = i >= stride ? dst[i - stride] : 0;
+      int const b    = prev ? prev[i] : 0;
+      int const c    = prev && i >= stride ? prev[i - stride] : 0;
       int const pred = filter == 1 ? a : filter == 3 ? (a + b) >> 1 : paeth(a, b, c);
-      dst[i] = static_cast<byte>(src[i] + pred);
+      dst[i]         = static_cast<byte>(src[i] + pred);
     }
   }
   return true;
@@ -423,10 +437,13 @@ struct Png {
     // Even the longest DEFLATE matches cannot expand a byte by more than 1032 times.
     if (total > compressed.size() * 1032ull) return false;
     thread_local Scratch scratch;
+
     struct Trim {
       Scratch& buffer;
+
       ~Trim() { buffer.trim(); }
     } trim{scratch};
+
     std::span<byte> raw{scratch.acquire(total), total};
 
     struct DeflateDeleter {
@@ -445,11 +462,11 @@ struct Png {
     for (auto pass: layout) {
       if (pass.x >= image.width) continue;
       // A full-width RGBA pass can use the preceding output row of this pass directly.
-      bool const direct = depth == 8 && pass.dx == 1 && type == 6;
+      bool const  direct = depth == 8 && pass.dx == 1 && type == 6;
       byte const* previous{};
       for (auto y = pass.y; y < image.height; y += pass.dy) {
-        auto const row = raw.subspan(1, pitch(pass));
-        auto* output = direct ? image.rgba.data() + 4uz * y * image.width : row.data();
+        auto const row    = raw.subspan(1, pitch(pass));
+        auto*      output = direct ? image.rgba.data() + 4uz * y * image.width : row.data();
         if (!unfilter(raw.front(), output, row, previous, (bits + 7) / 8)) return false;
         previous = output;
         raw      = raw.subspan(1 + row.size());
@@ -582,11 +599,11 @@ auto decode(std::span<std::byte const> bytes) -> result<Image> {
   image.height                        = h;
   bool ok{};
   switch (format) {
-  case image_format::png : ok = Png{data[24], data[25], channels, {}, {}, {}}.decode(data, image); break;
-  case image_format::bmp : ok = bmp(data, image, channels); break;
-  case image_format::tga : ok = tga(data, image, channels); break;
+  case image_format::png    : ok = Png{data[24], data[25], channels, {}, {}, {}}.decode(data, image); break;
+  case image_format::bmp    : ok = bmp(data, image, channels); break;
+  case image_format::tga    : ok = tga(data, image, channels); break;
   case image_format::dds_bc3: bc3(data.subspan(128), image); return image;
-  case image_format::jpeg: std::unreachable();
+  case image_format::jpeg   : std::unreachable();
   }
   if (!ok) return invalid;
   return image;
