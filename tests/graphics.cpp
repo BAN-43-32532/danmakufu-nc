@@ -5,7 +5,7 @@
 #include <zlib.h>
 
 import std;
-#include "pixel.hpp"
+import dnc.tests.pixel;
 import dnc.engine.core.types;
 import dnc.engine.math;
 import dnc.engine.image;

@@ -1,15 +1,18 @@
-#pragma once
+module;
+#include <cstdlib>
+#include <d3dcompiler.h>
 
+export module dnc.tests.dxbc;
+import std;
 import dnc.engine.builtin;
-
 import dnc.engine.shader;
 
-namespace fixtures {
-inline constexpr char const*
+export namespace fixtures {
+inline constexpr std::string_view
   entries[]{"vs_main", "vs_sprite", "vs_mesh", "ps_main", "ps_skin", "vs_present", "ps_present"};
 
 inline auto
-compile(char const* entry, std::string_view source = engine::graphics::builtin::source, char const* profile = nullptr)
+compile(std::string_view entry, std::string_view source = engine::graphics::builtin::source, std::string_view profile = {})
   -> engine::shader::bytecode {
   ID3DBlob * code{}, *errors{};
   auto const hr = D3DCompile(
@@ -18,15 +21,15 @@ compile(char const* entry, std::string_view source = engine::graphics::builtin::
     nullptr,
     nullptr,
     nullptr,
-    entry,
-    profile ? profile : (entry[0] == 'v' ? "vs_5_0" : "ps_5_0"),
+    std::string(entry).c_str(),
+    profile.empty() ? (entry.starts_with("v") ? "vs_5_0" : "ps_5_0") : std::string(profile).c_str(),
     D3DCOMPILE_ENABLE_STRICTNESS,
     0,
     &code,
     &errors
   );
   if (errors) {
-    std::fputs(static_cast<char const*>(errors->GetBufferPointer()), stderr);
+    std::print("{}", std::string_view(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize()));
     errors->Release();
   }
   if (FAILED(hr)) std::exit(1);
@@ -57,7 +60,7 @@ inline auto translate(engine::shader::bytecode const& code) -> engine::shader::S
   auto module = engine::shader::translate_dxbc(code);
   if (!module) {
     auto const& e = module.error();
-    std::fprintf(stderr, "Translation failed at %zu opcode=%u: %s\n", e.word_offset, e.opcode, e.message.c_str());
+    std::println("Translation failed at {} opcode={}: {}", e.word_offset, e.opcode, e.message);
     std::exit(1);
   }
   return std::move(*module);

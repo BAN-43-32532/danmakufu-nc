@@ -1,6 +1,7 @@
-#pragma once
+export module dnc.tests.pixel;
+import std;
 
-struct PixelComparison {
+export struct PixelComparison {
   std::vector<std::vector<std::uint8_t>> frames;
   std::size_t                            index{}, channels{};
   int                                    maximum{};
@@ -36,23 +37,15 @@ struct PixelComparison {
       if (label == "lettering") within_tolerance &= peak <= 2 && beyond * 1000 <= image.size() / 4;
       else if (label == "FXAA") within_tolerance &= peak <= 16 && beyond * 50 <= image.size() / 4;
       else within_tolerance &= peak <= 1;
-      std::printf(
-        "vulkan vs d3d12 %zu %s max_diff=%d LSB pixels=%zu/%zu beyond_one=%zu\n",
-        index,
-        label.data(),
-        peak,
-        different,
-        image.size() / 4,
-        beyond
-      );
-      std::fflush(stdout);
+      std::println("vulkan vs d3d12 {} {} max_diff={} LSB pixels={}/{} beyond_one={}",
+                   index, label, peak, different, image.size() / 4, beyond);
     }
     maximum   = std::max(maximum, peak);
     channels += image.size();
   }
 
   auto exact() const -> bool {
-    std::printf("d3d12 vs d3d11 readbacks=%zu channels=%zu max_diff=%d LSB\n", index, channels, maximum);
+    std::println("d3d12 vs d3d11 readbacks={} channels={} max_diff={} LSB", index, channels, maximum);
     return channels && index == frames.size() && maximum == 0;
   }
 };

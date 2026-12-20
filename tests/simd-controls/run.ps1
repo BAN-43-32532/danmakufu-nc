@@ -11,10 +11,16 @@ $manifest = g++ '-print-file-name=libstdc++.modules.json'
 $std = (Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).modules | Where-Object { $_.'logical-name' -eq 'std' }
 $source = Join-Path (Split-Path $manifest) $std.'source-path'
 $map = "$out/std.map"
-[IO.File]::WriteAllText($map, "std $out/std.gcm"+[char]10)
+[IO.File]::WriteAllText($map, "std $out/std.gcm`ndnc.tests.control $out/control.gcm`ndnc.vendor.xsimd_avx2_logic $out/xsimd.gcm`n")
 $flags += "-fmodule-mapper=$map"
 g++ @flags -x c++ -c $source -o "$out/std.o"
 if ($LASTEXITCODE) { throw 'std module' }
+g++ @flags -x c++ -c "$PSScriptRoot/control.cppm" -o "$out/control.o"
+if ($LASTEXITCODE) { throw 'control module' }
+$wrapper = Get-Content -Raw -LiteralPath "$root/third_party/wrappers/xsimd_logic.cppm.in"
+[IO.File]::WriteAllText("$out/avx2.cppm", $wrapper.Replace('@isa@','avx2').Replace('@arch@','xsimd::avx2'))
+g++ @flags -mavx2 "-isystem$root/third_party/xsimd/include" -x c++ -c "$out/avx2.cppm" -o "$out/vendor.o"
+if ($LASTEXITCODE) { throw 'xsimd module' }
 g++ @flags -c "$PSScriptRoot/main.cpp" -o "$out/main.o"
 if ($LASTEXITCODE) { throw 'driver' }
 $hash = $null
@@ -23,7 +29,9 @@ foreach ($name in 'auto','intrinsics','xsimd') {
     g++ @flags -mavx2 "-isystem$root/third_party/xsimd/include" -c "$PSScriptRoot/$name.cpp" -o "$out/$name.o"
     if ($LASTEXITCODE) { throw $name }
     $ms = $watch.ElapsedMilliseconds
-    g++ -s '-Wl,--gc-sections' "$out/main.o" "$out/$name.o" "$out/std.o" -o "$out/$name.exe"
+    $objects = @("$out/control.o")
+    if ($name -eq 'xsimd') { $objects += "$out/vendor.o" }
+    g++ @objects -s '-Wl,--gc-sections' "$out/main.o" "$out/$name.o" "$out/std.o" -o "$out/$name.exe"
     if ($LASTEXITCODE) { throw $name }
     Write-Output "$name compile_ms=$ms exe=$((Get-Item "$out/$name.exe").Length)"
 }

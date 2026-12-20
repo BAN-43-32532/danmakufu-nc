@@ -1,8 +1,7 @@
-#include <xsimd/xsimd.hpp>
-
+module dnc.tests.control;
 import std;
-#include "control.hpp"
-using V = xsimd::batch<double, xsimd::avx2>;
+import dnc.vendor.xsimd_avx2_logic;
+using V = engine::lanes::Native;
 
 void move_batch(Block& b) {
   for (std::size_t i = 0; i < n; i += 4) {

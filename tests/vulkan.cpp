@@ -2,11 +2,11 @@
 #include <cstdio>
 #include <SDL3/SDL_vulkan.h>
 #include <vulkan/vulkan_core.h>
-#include <d3dcompiler.h>
 
 import std;
 #include "../source/GcLib/directx/HLSL.hpp"
-#include "dxbc.hpp"
+import dnc.tests.dxbc;
+import dnc.engine.shader;
 import dnc.engine.platform;
 import dnc.engine.graphics;
 import dnc.engine.core.types;
@@ -365,7 +365,7 @@ auto transformed_quad_without_depth_clamp() -> bool {
 
 auto main(int argc, char** argv) -> int {
   Modules modules;
-  for (auto const* entry: fixtures::entries) modules.push_back(fixtures::translate(fixtures::compile(entry)));
+  for (auto const entry: fixtures::entries) modules.push_back(fixtures::translate(fixtures::compile(entry)));
   for (auto const& module : modules)
     if (!fx::validate_spirv(module.words)) return 1;
   auto const& sprite = modules.at(3);

@@ -1,5 +1,5 @@
+module dnc.tests.control;
 import std;
-#include "control.hpp"
 
 void move_batch(Block& b) {
   for (std::size_t i = 0; i < n; ++i) {

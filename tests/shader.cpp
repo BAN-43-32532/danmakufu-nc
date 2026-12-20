@@ -3,12 +3,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
-#include <d3dcompiler.h>
 
 import std;
 #include "../source/GcLib/directx/HLSL.hpp"
-#include "dxbc.hpp"
-#include "pixel.hpp"
+import dnc.tests.dxbc;
+import dnc.tests.pixel;
 import dnc.engine.shader;
 import dnc.engine.math;
 import dnc.engine.graphics;
@@ -282,7 +281,7 @@ auto translation() -> void {
       return b.kind == kind && b.slot == slot && !b.set && b.binding == index && b.bytes == bytes;
     }));
   };
-  for (auto const* name: fixtures::entries) {
+  for (auto const name: fixtures::entries) {
     auto const module = fixtures::translate(fixtures::compile(name));
     require(fx::validate_spirv(module.words).has_value());
     auto const entry  = std::string_view(name);

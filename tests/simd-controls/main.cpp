@@ -2,7 +2,7 @@
 #include <cstdio>
 
 import std;
-#include "control.hpp"
+import dnc.tests.control;
 
 int main() {
   if (!__builtin_cpu_supports("avx2")) return 77;
