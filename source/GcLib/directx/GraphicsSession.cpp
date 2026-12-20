@@ -1,11 +1,8 @@
+#include <cstdio>
+#include "RenderObject.hpp"
+import std;
 #include "../gstd/Order.hpp"
 #include "../gstd/FrameProfile.hpp"
-#include <bit>
-#include <cstdio>
-#include <filesystem>
-#include <fstream>
-
-#include "RenderObject.hpp"
 #include "Texture.hpp"
 using namespace directx;
 
@@ -26,16 +23,16 @@ auto probe_nvapi() -> void {
 }
 
 auto release_resource(engine::status status) -> void {
-  if (!status) throw gstd::wexception(L"Invalid GPU resource retirement");
+  if (!status) gstd::RuntimeFailure::report(L"Invalid GPU resource retirement");
 }
 
 auto checked(auto r) -> typename decltype(r)::value_type {
-  if (!r) throw gstd::wexception(L"GPU resource allocation failed");
+  if (!r) { gstd::RuntimeFailure::report(L"GPU resource allocation failed"); return {}; }
   return *r;
 }
 }  // namespace
 
-auto GraphicsSession::start() -> void {
+auto GraphicsSession::start() -> bool {
   release_scratch();
   slot = {};
   initial_clears_.clear();
@@ -57,13 +54,14 @@ auto GraphicsSession::start() -> void {
   effects.clear();
   images.clear();
   arena_.reset();
+  instances_.clear();
   resident_ = scan_ = oldest_ = effect_scan_ = 0;
   sweeping_ = refresh_budget_ = false;
   canvas  = {};
   output  = {};
   current = {};
   device_owner_->reset();
-  auto const profile=woo::Profile::current!=nullptr;
+  auto const profile=woo::Profile::get()!=nullptr;
   auto begin=profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   auto record=[&](char const* phase){
     if(!profile)return;
@@ -97,21 +95,24 @@ auto GraphicsSession::start() -> void {
   }
   if (!result) {
     std::fprintf(stderr, "Unavailable backend: %s\n", request.name.c_str());
-    throw gstd::wexception(L"Unavailable graphics backend: " + gstd::StringUtility::ConvertMultiToWide(request.name));
+    gstd::RuntimeFailure::report(L"Unavailable graphics backend: " + gstd::StringUtility::ConvertMultiToWide(request.name));
+    return false;
   }
   if (device.native_window && !device.prefer_warp && request.gpu_boost) {
     auto stats = with_renderer([](auto& r) { return r.telemetry(); });
     if (!stats.is_warp && stats.adapter_name.contains("NVIDIA")) probe_nvapi();
   }
   auto const info = with_renderer([](auto& gpu) { return gpu.telemetry(); });
-  if (woo::Profile::current) std::fprintf(stderr, "adapter=%s warp=%d window=%d\n",info.adapter_name.c_str(), int(info.is_warp),int(device.native_window!=nullptr));
+  if (woo::Profile::get()) std::fprintf(stderr, "adapter=%s warp=%d window=%d\n",info.adapter_name.c_str(), int(info.is_warp),int(device.native_window!=nullptr));
   if (profile && device_owner_->backend()==backend_kind::d3d11)
     std::fprintf(stderr,"d3d11 factory=%.4f create=%.4f builtin=%.4f states=%.4f\n",
       info.factory_ms,info.device_ms,info.builtin_ms,info.states_ms);
   budget_ = gfx::memory_budget(info.luid, info.uma);
   record("budget");
+  failed = false;
   resize(device.width, device.height);
   record("targets");
+  return !failed && canvas.generation;
 }
 
 auto GraphicsSession::resize(unsigned w, unsigned h) -> void {
@@ -135,8 +136,7 @@ auto GraphicsSession::resize(unsigned w, unsigned h) -> void {
   device.width  = w;
   device.height = h;
   scale         = std::min(float(w) / width, float(h) / height);
-  if (present.filter == gfx::present_filter::compat_bilinear || present.filter == gfx::present_filter::integer_nearest)
-    scale = 1;
+  if (gfx::uses_logical_canvas(present.filter)) scale = 1;
   canvas = checked(with_renderer([&](auto& gpu) {
     return gpu.create_render_target(
       {unsigned(std::lround(width * scale)), unsigned(std::lround(height * scale)), true}
@@ -158,7 +158,6 @@ auto GraphicsSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) 
             atlas.side(), atlas.side(), gfx::pixel_format::r8_unorm, std::as_bytes(std::span(*image->page))
           );
         }));
-        stale_maps.push_back(handle);
       }
       return handle;
     }
@@ -195,16 +194,18 @@ auto GraphicsSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) 
     }
   }
   if (!image->target && p.rgba.empty()) {
+    if (image->encoded.empty()) return {};
     // A later mip request or device restore must reproduce the first upload.
     auto decoded = engine::image::decode(image->encoded);
-    if (!decoded) throw gstd::wexception(L"Texture restore failed");
+    if (!decoded) { gstd::RuntimeFailure::report(L"Texture restore failed"); return {}; }
     engine::image::apply_color_key(*decoded, image->keyed);
     p = std::move(*decoded);
   }
   if (!image->mip.generation && !image->handle.generation) images.push_back(image);
   if (image->target) {
     image->rt = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target({p.width, p.height, true}); }));
-    h         = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(image->rt); }));
+    if (!image->rt.generation) return {};
+    h = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(image->rt); }));
     // Linear filtering can reach outside the logical viewport into the power-of-two padding.
     auto& clear       = initial_clears_.emplace_back();
     clear.target      = image->rt;
@@ -236,7 +237,13 @@ auto GraphicsSession::resolve(std::shared_ptr<GpuEffect> const& effect) -> gfx::
 
 auto GraphicsSession::collect() -> void {
   arena_.reset();
-  old_pages.clear();
+  instances_.clear();
+  for (auto it = old_pages.begin(); it != old_pages.end();) {
+    if (it->first.use_count() <= 1) {
+      stale_maps.push_back(it->second);
+      it = old_pages.erase(it);
+    } else ++it;
+  }
   // If a frame had no slack, continue the previous sweep instead of
   // restarting at the back of the vector and starving older entries.
   if (!sweeping_) {
@@ -341,7 +348,7 @@ auto GraphicsSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::Render
     h = unsigned(std::lround(height * scale));
   } else if (target != output) {
     auto const it = std::ranges::find_if(images, [&](auto const& image) { return image->rt == target; });
-    if (it == images.end()) throw gstd::wexception(L"Unknown snapshot target");
+    if (it == images.end()) { gstd::RuntimeFailure::report(L"Unknown snapshot target"); return {}; }
     w = (*it)->pixels.width;
     h = (*it)->pixels.height;
   }
@@ -372,6 +379,8 @@ auto GraphicsSession::prepare_frame() -> void {
     initial_clears_.clear();
   }
   auto const snapshot_feedback = [&](gfx::RenderFrame& batch) {
+    for(auto& pass:batch.passes)for(auto& run:pass.draws)if(run.instance_count)
+      run.instances=std::span(instances_).subspan(run.instance_offset,run.instance_count);
     snapshots_ += gfx::snapshot_feedback(
       batch,
       [&](auto target) { return checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(target); })); },
@@ -384,7 +393,7 @@ auto GraphicsSession::prepare_frame() -> void {
     if (!with_renderer([&](auto& gpu) { return gpu.submit(batch); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
-        throw gstd::wexception(L"Graphics batch submission failed");
+        gstd::RuntimeFailure::report(L"Graphics batch submission failed");
       break;
     }
     passes += batch.passes.size();
@@ -401,7 +410,7 @@ auto GraphicsSession::flush() -> void {
     if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
-        throw gstd::wexception(L"Graphics frame submission failed");
+        gstd::RuntimeFailure::report(L"Graphics frame submission failed");
     }
     passes      += frame.passes.size();
     recycle(frame);
@@ -515,25 +524,29 @@ auto GraphicsSession::draw(
   int                    format,
   bool                   sprite
 ) -> void {
+  draw_data(type, count, vertices, indices, texture ? texture->SharedData().get() : nullptr, format, sprite);
+}
+
+auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::span<short const> indices,
+                                TextureData const* texture, int format, bool sprite) -> void {
   if (!active() || count <= 0) return;
   auto image = texture ? texture->asset() : nullptr;
-  // Split only the recorded data here. Submission happens at frame or capture boundaries.
-  if (queued_draws >= gfx::submission_capacity - 1) {
-    batches_.push_back(std::move(frame));
-    frame        = {};
-    queued_draws = 0;
-  }
   woo::Order::mark(woo::Order::draw,type,count);
-  ++queued_draws;
-  auto& p    = pass(false);
-  if (!p.draws.capacity() && !spare_.empty()) {
-    p.draws.swap(spare_.back());
-    spare_.pop_back();
-  }
+  auto append_draw=[&]() -> gfx::Draw2d& {
+    if(queued_draws>=gfx::submission_capacity-1){
+      batches_.push_back(std::move(frame));
+      frame={};
+      queued_draws=0;
+    }
+    auto& rows=pass(false).draws;
+    if(!rows.capacity()&&!spare_.empty()){rows.swap(spare_.back());spare_.pop_back();}
+    ++queued_draws;
+    return rows.emplace_back();
+  };
   // Only adjacent, unshaded, non-feedback quads can share a draw.
   // Pending image identity stays stable until prepare_frame resolves the handle.
   bool previous=std::exchange(adjacent_sprite,false);
-  auto sampler=filter==DirectGraphics::MODE_TEXTURE_FILTER_LINEAR?gfx::sampler_mode::linear_wrap:gfx::sampler_mode::point_wrap;
+  auto sampler = gfx::resolve_sprite_sampler(sprite_filter, filter == DirectGraphics::MODE_TEXTURE_FILTER_LINEAR);
   bool strip=type==D3DPT_TRIANGLESTRIP&&count==2;
   bool list=type==D3DPT_TRIANGLELIST&&count%2==0;
   if(sprite&&(strip||list)&&indices.empty()&&!depth&&cull==D3DCULL_NONE&&fill!=D3DFILL_POINT&&fill!=D3DFILL_WIREFRAME
@@ -548,45 +561,53 @@ auto GraphicsSession::draw(
     bool valid=true;
     for(int i=0;i<count;i+=2){
       auto v=corners(i);
+      auto const* q=src+i*3;
+      if(list&&(std::memcmp(q+1,q+4,sizeof(*q))||std::memcmp(q+2,q+3,sizeof(*q)))){valid=false;break;}
       if(v[0].diffuse_color!=v[1].diffuse_color||v[0].diffuse_color!=v[2].diffuse_color||v[0].diffuse_color!=v[3].diffuse_color
         ||v[0].texcoord.x!=v[2].texcoord.x||v[0].texcoord.y!=v[1].texcoord.y
         ||v[3].texcoord.x!=v[1].texcoord.x||v[3].texcoord.y!=v[2].texcoord.y){valid=false;break;}
     }
     if(valid){
-      auto same_image=[&]{
+      auto [vx,vy,vw,vh]=viewport;
+      auto rect=area({vx,vy,vx+vw,vy+vh});
+      auto mode=static_cast<gfx::blend_mode>(blend);
+      auto can_merge=[&]{
+        if(!previous||frame.passes.empty())return false;
+        auto const& p=frame.passes.back();
+        if(p.target!=current||p.viewport!=rect||p.logical_width!=float(vw)||p.logical_height!=float(vh)||p.draws.empty())return false;
+        auto const& back=p.draws.back();
+        if(!back.instance_count||back.blend!=mode||back.sampler!=sampler||
+            back.alpha_threshold!=threshold||back.comparison!=comparison)return false;
         if(pending_.empty())return !image;
-        auto& last=pending_.back();
+        auto const& last=pending_.back();
         if(last.batch!=batches_.size()||last.pass+1!=frame.passes.size()||last.draw+1!=p.draws.size())return !image;
         return last.image==image;
       };
-      auto mode=static_cast<gfx::blend_mode>(blend);
-      if(!previous||p.draws.empty()||p.draws.back().instances.empty()||!same_image()||
-          p.draws.back().blend!=mode||p.draws.back().sampler!=sampler||
-          p.draws.back().alpha_threshold!=threshold||p.draws.back().comparison!=comparison){
-        auto& run=p.draws.emplace_back();
+      if(!can_merge()){
+        auto& run=append_draw();
+        run.instance_offset=instances_.size();
         run.blend=mode;
         run.legacy_blend=true;
         run.sampler=sampler;
         run.alpha_threshold=threshold;
         run.comparison=comparison;
-        if(image)pending_.push_back({batches_.size(),frame.passes.size()-1,p.draws.size()-1,image});
+        if(image)pending_.push_back({batches_.size(),frame.passes.size()-1,frame.passes.back().draws.size()-1,image});
         ++draws;
       }
-      auto& instances=p.draws.back().instances;
-      if(list&&instances.empty())instances.reserve(count/2);
+      frame.passes.back().draws.back().instance_count+=count/2;
       for(int j=0;j<count;j+=2){
         auto v=corners(j);
         auto x=[&](int i){return gfx::pixel_edge(v[i].position.x,viewport.X);};
         auto y=[&](int i){return gfx::pixel_edge(v[i].position.y,viewport.Y);};
-        instances.push_back({x(0),y(0),x(1),y(1),x(2),y(2),x(3),y(3),
+        instances_.push_back({x(0),y(0),x(1),y(1),x(2),y(2),x(3),y(3),
           v[0].texcoord.x,v[0].texcoord.y,v[3].texcoord.x,v[3].texcoord.y,v[0].diffuse_color,gfx::sprite_mode::transformed_quad});
       }
       adjacent_sprite=true;
       return;
     }
   }
-  auto& draw = p.draws.emplace_back();
-  if (image) pending_.push_back({batches_.size(), frame.passes.size() - 1, p.draws.size() - 1, image});
+  auto& draw = append_draw();
+  if (image) pending_.push_back({batches_.size(), frame.passes.size() - 1, frame.passes.back().draws.size() - 1, image});
   draw.shader          = binding;
   draw.glyph           = image && image->glyph;
   draw.legacy_blend    = true;
@@ -600,12 +621,11 @@ auto GraphicsSession::draw(
                                              : gfx::cull_mode::none;
   draw.projected       = format != 0;
   // Legacy samplers wrap scrolling UVs. Glyph atlas pages always clamp.
-  draw.sampler         = format                                               ? gfx::sampler_mode::anisotropic_wrap
-                       : draw.glyph                                           ? gfx::sampler_mode::linear_clamp
-                       : filter == DirectGraphics::MODE_TEXTURE_FILTER_LINEAR ? gfx::sampler_mode::linear_wrap
-                                                                              : gfx::sampler_mode::point_wrap;
+  draw.sampler = format ? gfx::sampler_mode::anisotropic_wrap
+               : draw.glyph ? gfx::sampler_mode::linear_clamp
+               : gfx::resolve_sprite_sampler(sprite_filter, filter == DirectGraphics::MODE_TEXTURE_FILTER_LINEAR);
   if (draw.projected) {
-    draw.fog               = fog;
+    draw.fog               = fog.enabled && std::isfinite(fog.start) && std::isfinite(fog.end) && fog.end > fog.start ? fog : gfx::FogParams{};
     draw.camera.view       = world * view;
     draw.camera.projection = draw.camera.view * projection;
   }
@@ -621,8 +641,15 @@ auto GraphicsSession::draw(
     if (fill == D3DFILL_POINT) draw.primitive = gfx::topology::points;
   }
   auto const size = std::size_t(count) * (type == D3DPT_POINTLIST ? 1 : type <= D3DPT_LINESTRIP ? 2 : 3);
+  if (format == 3) draw.skin.reserve(size);
   auto vertices_out = arena_.allocate<gfx::Vertex2d>(format == 3 ? 0 : size);
   draw.scratch = vertices_out;
+  auto const light_dir  = format == 2 && lighting ? woo::m::normalize(light.direction) : woo::Vec3{};
+  auto       normal_mat = world;
+  if (format == 2 && lighting) {
+    woo::Mat4 inv{};
+    if (woo::inverse(&inv, nullptr, &world)) normal_mat = woo::m::transpose(inv);
+  }
   std::size_t next = 0;
   auto emit      = [&](int i) {
     if (!indices.empty()) i = static_cast<unsigned short>(indices[i]);
@@ -647,9 +674,11 @@ auto GraphicsSession::draw(
       return;
     }
     auto& v = static_cast<VERTEX_NX const*>(vertices)[i];
-    auto  n = woo::m::mul(woo::Vec4{v.normal.x, v.normal.y, v.normal.z, 0}, world);
-    float lambert =
-      std::max(0.f, -woo::m::dot(woo::m::normalize(woo::Vec3{n.x, n.y, n.z}), woo::m::normalize(light.direction)));
+    float lambert{};
+    if (lighting) {
+      auto n = woo::m::mul(woo::Vec4{v.normal.x, v.normal.y, v.normal.z, 0}, normal_mat);
+      lambert = std::max(0.f, -woo::m::dot(woo::m::normalize(woo::Vec3{n.x, n.y, n.z}), light_dir));
+    }
     auto d = material.Diffuse, a = material.Ambient, e = material.Emissive;
     auto channel = [&](float diffuse, float ambient, float emission) {
       return lighting ? emission + diffuse * lambert * .5f + ambient * (.5f + 192.f / 255) : 1.f;

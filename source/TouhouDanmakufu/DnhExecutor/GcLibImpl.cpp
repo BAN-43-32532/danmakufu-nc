@@ -1,10 +1,12 @@
+#include "GcLibImpl.hpp"
+import std;
 #include "../../GcLib/gstd/Order.hpp"
 #include "../../GcLib/gstd/FrameProfile.hpp"
-#include "GcLibImpl.hpp"
 #include "StgScene.hpp"
 #include "System.hpp"
 #include "../Common/StgPackageController.hpp"
 #include "../../GcLib/gstd/EngineServices.hpp"
+import dnc.engine.unicode;
 
 /**********************************************************
 //EApplication
@@ -64,6 +66,7 @@ bool EApplication::_Initialize()
   graphics->session.device.gpu = backend_request.gpu;
   graphics->session.device.allow_tearing = !backend_request.vsync;
   graphics->session.device.enable_debug_layer = warp;
+  graphics->session.sprite_filter = sprite_filter;
   graphics->session.present                   = present;
   { woo::Part init(woo::Profile::device); if (!graphics->Initialize(main_window)) return false; }
   if (warp_scale > 1) {
@@ -81,19 +84,19 @@ bool EApplication::_Initialize()
 
 	ETextureManager* textureManager = ETextureManager::CreateInstance();
   if(!claim(*owner,Step::textures))return false;
-	textureManager->Initialize();
+	if (!textureManager->Initialize()) return false;
 
 	EShaderManager* shaderManager = EShaderManager::CreateInstance();
   if(!claim(*owner,Step::shaders))return false;
-	{ woo::Part init(woo::Profile::shader); shaderManager->Initialize(); }
+	{ woo::Part init(woo::Profile::shader); if (!shaderManager->Initialize()) return false; }
 
 	EMeshManager* meshManager = EMeshManager::CreateInstance();
   if(!claim(*owner,Step::meshes))return false;
-	meshManager->Initialize();
+	if (!meshManager->Initialize()) return false;
 
 	EDxTextRenderer* textRenderer = EDxTextRenderer::CreateInstance();
   if(!claim(*owner,Step::text))return false;
-	textRenderer->Initialize();
+	if (!textRenderer->Initialize()) return false;
 
 	EDirectSoundManager* soundManager = EDirectSoundManager::CreateInstance();
   if(!claim(*owner,Step::sound))return false;
@@ -106,7 +109,7 @@ bool EApplication::_Initialize()
 
 	ETaskManager* taskManager = ETaskManager::CreateInstance();
   if(!claim(*owner,Step::tasks))return false;
-	taskManager->Initialize();
+	if (!taskManager->Initialize()) return false;
 
 	SystemController* systemController = SystemController::CreateInstance();
   if(!claim(*owner,Step::system))return false;
@@ -165,7 +168,7 @@ static auto dump_projected_layers(GraphicsSession& session, std::wstring const& 
           );
         }
       if (!session.capture(session.canvas, path + L".layer-" + std::to_wstring(index++) + L".bmp", nullptr))
-        throw gstd::wexception(L"Layer readback failed");
+        return gstd::RuntimeFailure::report(L"Layer readback failed");
     }
   }
 }
@@ -176,7 +179,7 @@ bool EApplication::_Loop() {
   EDirectGraphics* graphics      = EDirectGraphics::GetInstance();
 
   EDirectInput* input = EDirectInput::GetInstance();
-  auto* probe=sampling ? woo::Profile::current : nullptr;
+  auto* probe=sampling ? woo::Profile::get() : nullptr;
   std::int64_t start{}, before[woo::Profile::count];
   if(probe){
     probe->enter(woo::Profile::other);
@@ -208,8 +211,8 @@ bool EApplication::_Loop() {
     systemController->Reset();
   }
 
-  if(woo::Order::current){
-    woo::Order::current->flush();
+  if(woo::Order::active()){
+    woo::Order::active()->flush();
     woo::Order::mark(woo::Order::frame);
     for(int key=EDirectInput::KEY_LEFT;key<=EDirectInput::KEY_USER2;++key)
       woo::Order::mark(woo::Order::input,key,input->GetVirtualKeyState(key));
@@ -223,6 +226,7 @@ bool EApplication::_Loop() {
     auto task = taskManager->GetTask(typeid(PStgSystemController));
     auto* system = dynamic_cast<StgSystemController*>(task.GetPointer());
     auto info = system ? system->GetSystemInformation() : ref_count_ptr<StgSystemInformation>();
+    if (info != NULL && info->GetScene() == StgSystemInformation::SCENE_STG) initial_screen = false;
     graphics->session.scene(info != NULL ? info->GetScene() : -1);
   }
   int stage_tick = sampled_frame + 1;
@@ -259,7 +263,7 @@ bool EApplication::_Loop() {
     }
     screenshot = false;
   }
-  if (!headless) fpsController->EndFrame(std::exchange(graphics->session.present_ns, 0), backend_request.vsync);
+  if (!headless) fpsController->EndFrame(std::exchange(graphics->session.present_ns, 0), backend_request.vsync, present);
 
   if(!owner->advance(Phase::audio))return false;
   woo::Order::mark(woo::Order::tick);
@@ -275,7 +279,7 @@ bool EApplication::_Loop() {
     auto* stage        = stg ? stg->GetStageController() : nullptr;
     auto  data         = stage ? stage->GetStageInformation() : ref_count_ptr<StgStageInformation>();
     bool  replay       = data != NULL && data->IsReplay();
-    if(woo::Order::current && info!=NULL) woo::Order::mark(woo::Order::scene,info->GetScene(),data!=NULL?data->GetCurrentFrame():0);
+    if(woo::Order::active() && info!=NULL) woo::Order::mark(woo::Order::scene,info->GetScene(),data!=NULL?data->GetCurrentFrame():0);
     bool const tracking = live_stage ? data != NULL && !replay : replay;
     int   stage_frames = tracking ? data->GetCurrentFrame() : 0;
     // Package scripts may start temporary stages before activating a replay.
@@ -292,7 +296,7 @@ bool EApplication::_Loop() {
     if (failed && info != NULL) {
       auto problem=info->GetErrorMessage();
       Logger::WriteTop(problem);
-      std::fprintf(stderr,"script failure: %ls\n",problem.c_str());
+      std::fprintf(stderr, "script failure: %s\n", engine::text::to_utf8(problem).value_or("Script failure").c_str());
     }
     if(probe && tracking && !failed){
       probe->enter(woo::Profile::other);
@@ -305,6 +309,9 @@ bool EApplication::_Loop() {
         dt(woo::Profile::binding_frame)+dt(woo::Profile::binding_startup),dt(woo::Profile::objects),
         dt(woo::Profile::collisions),dt(woo::Profile::rendering),dt(woo::Profile::other),int(present && draw),
         static_cast<unsigned long long>(created),static_cast<unsigned long long>(played));
+      if(last_sample)std::fprintf(stderr,"pacing %d slot=%.5f wait=%.5f drain=%.5f residual=%.5f\n",stage_frames,
+          probe->slot_ticks*probe->tick_ms,probe->wait_ticks*probe->tick_ms,probe->drain_ticks*probe->tick_ms,
+          (start-last_sample-probe->slot_ticks-probe->wait_ticks-probe->drain_ticks)*probe->tick_ms);
       if(graphics->session.drill&&draw){
         auto const& m=graphics->session.times;
         std::fprintf(stderr,"render_detail %d build=%.5f resolve=%.5f validate=%.5f fence=%.5f prepare=%.5f record=%.5f execute=%.5f slot=%.5f present=%.5f cleanup=%.5f draws=%llu submits=%llu bytes=%llu growth=%llu\n",

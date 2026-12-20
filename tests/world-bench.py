@@ -50,7 +50,7 @@ def prepare(folder, game):
 
 
 def execute(scene, version, folder, iteration, profile, log):
-    exe = folder/'dnh_woo2.exe'
+    exe = folder/'dnc.exe'
     base = bins[version]
     if profile and version=='91503f2':
         base = build/'phase-5b1/b1/qpc-reference/build/bin'
@@ -67,7 +67,7 @@ def execute(scene, version, folder, iteration, profile, log):
             args += ['--capture-frame',str(f)]
     if profile:
         args.append('--profile')
-    cache = folder/'dnh_script_cache'
+    cache = folder/'dnc_script_cache'
     private = folder/('cache-'+version)
     if private.exists():
         private.rename(cache)
@@ -110,7 +110,7 @@ def main():
     parser.add_argument('--scene', choices=['dlw-stage4', 'dlw-replay1', 'hsob-scenes'])
     options = parser.parse_args()
     pilot = options.pilot
-    if not (bins['prior']/'dnh_woo2.exe').exists():
+    if not (bins['prior']/'dnc.exe').exists():
         del bins['prior']
     out=build/'6br'/('pilot' if pilot else 'comparison')
     out.mkdir(parents=True,exist_ok=True)

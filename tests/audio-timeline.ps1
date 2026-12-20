@@ -1,10 +1,10 @@
-# Run after a Release build. -Hardware also needs the dnh_asset_audit target and an XAudio2 endpoint.
+# Run after a Release build. -Hardware also needs the dnc_asset_audit target and an XAudio2 endpoint.
 param([switch]$Hardware)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $build = Join-Path $root 'build'
 $work = (New-Item -ItemType Directory -Path (Join-Path $build ('audio-' + [guid]::NewGuid()))).FullName
-$exe = Join-Path $build 'bin/dnh_woo2.exe'
+$exe = Join-Path $build 'bin/dnc.exe'
 $previous = $env:DNH_AUDIO_TRACE
 function Test-GameAudio([string]$name, [string]$keys, [string]$options, [string]$state, [int]$played, [int]$shots) {
     $game = if ($name -eq 'hsob') { 'hsob' } else { 'dlw' }
@@ -12,7 +12,7 @@ function Test-GameAudio([string]$name, [string]$keys, [string]$options, [string]
     $sound = if ($game -eq 'hsob') { 'se_plst00.ogg' } else { 'se_plst00.wav' }
     $log = Join-Path $work "$name.log"
     Copy-Item -LiteralPath "$root/tools/$keys.keys" -Destination "$dir/input.keys" -Force
-    $run = Start-Process -FilePath "$dir/dnh_woo2.exe" -WorkingDirectory $dir -WindowStyle Hidden -Wait -PassThru -ArgumentList "--headless --keys input.keys $options" -RedirectStandardOutput $log -RedirectStandardError "$work/$name.err"
+    $run = Start-Process -FilePath "$dir/dnc.exe" -WorkingDirectory $dir -WindowStyle Hidden -Wait -PassThru -ArgumentList "--headless --keys input.keys $options" -RedirectStandardOutput $log -RedirectStandardError "$work/$name.err"
     $lines = Get-Content -LiteralPath $log
     $summary = $lines | Where-Object { $_.StartsWith('headless frames=') }
     if ($run.ExitCode -or !$summary -or ($summary -replace ' elapsed_ms=\d+', '') -ne $state) {
@@ -47,7 +47,7 @@ try {
     Test-GameAudio dlw dlw-replay1 '--stage-frames 2000' 'headless frames=2882 scene=2 package_objects=17 script_threads=127 state=running replay=1 stage=4 stage_frames=2000 score=339040 graze=276 life=3 max_shots=973 audio_voices_created=282 audio_voices_played=1244 replay_file=DLW_replay1.dat seed=1318066699 input_hash=624f383f32ec0d87 paused=0' 1244 663
     Test-GameAudio stage4 dlw-stage4 '--stage-frames 2000' 'headless frames=2882 scene=2 package_objects=17 script_threads=379 state=running replay=1 stage=19 stage_frames=2000 score=1673451550 graze=10086 life=8 max_shots=465 audio_voices_created=282 audio_voices_played=1656 replay_file=DLW_replay1.dat seed=188340420 input_hash=a8431d322a568063 paused=0' 1656 514
     if ($Hardware) {
-        & "$build/bin/dnh_asset_audit.exe" "$work/translated.hlsl" --shot-traces $work "$root/playtest/hsob" "$root/playtest/dlw" *> "$work/audit.log"
+        & "$build/bin/dnc_asset_audit.exe" "$work/translated.hlsl" --shot-traces $work "$root/playtest/hsob" "$root/playtest/dlw" *> "$work/audit.log"
         if ($LASTEXITCODE) { throw "Audio hardware or asset failure in $work/audit.log" }
         Get-Content "$work/audit.log" | Where-Object { $_ -match '^XAudio2 |cumulative_errors=' }
     }

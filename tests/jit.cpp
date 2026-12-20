@@ -1,26 +1,10 @@
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <bit>
-#include <chrono>
-#include <condition_variable>
-#include <coroutine>
 #include <cstdio>
 #include <cstdlib>
-#include <expected>
-#include <filesystem>
-#include <memory>
-#include <mutex>
-#include <optional>
-#include <source_location>
-#include <span>
-#include <thread>
-#include <utility>
-#include <vector>
-import dnh.engine.jobs;
-import dnh.engine.script;
-import dnh.engine.native;
-import dnh.engine.simd;
+import std;
+import dnc.engine.jobs;
+import dnc.engine.script;
+import dnc.engine.native;
+import dnc.engine.simd;
 
 namespace {
 using namespace engine::script;
@@ -84,7 +68,7 @@ void expression(Isa target) {
   Value  real(.25), constant(.5);
   Native n;
   n.prepare(p, {}, {Jit::offline, target});
-  n.mark(p.code);
+  n.mark(p);
   check((p.code.front().numeric & expression_head) != 0 && n.executable());
   Batch batch{nullptr, &real, 0, 1, {}};
   auto  result = n.evaluate(0, batch, &constant);
@@ -110,7 +94,7 @@ void expression(Isa target) {
   check(!n.stats().traces);
 }
 
-auto test_leaf(Batch* b, unsigned ordinal, double const* args, int line) -> double {
+auto test_leaf(Batch* b, unsigned ordinal, double const* args, int line) noexcept -> double {
   check(ordinal == 1 && line == 31);
   ++*static_cast<unsigned*>(b->context);
   return args[0] + args[1];
@@ -147,7 +131,7 @@ void flow(Isa target) {
     {.length = 32, .level = 2, .name = "branch"}
   };
   Native n;
-  n.prepare(p, {}, {Jit::offline, target, nullptr, nullptr, reinterpret_cast<std::uintptr_t>(&test_leaf)});
+  n.prepare(p, {}, {Jit::offline, target, nullptr, nullptr, {.numeric_bridge = test_leaf}});
   unsigned   calls{};
   Value      local(0.), global(0.), outer(false);
   std::array pool{Value(1.), Value(3.)};
@@ -160,7 +144,168 @@ void flow(Isa target) {
   check(local.real() == 10. && calls == 3 && global.real() == -5.);
 }
 
+void mixed_flow(Isa target) {
+  using namespace std::string_literals;
+  using enum Op;
+  Program p;
+  p.literals = {{Kind::array, 0., L"abc"s}, {Kind::boolean, 1., {}}, {Kind::real, 3., {}}};
+  p.code = {
+    {.command = pc_push_value},
+    {.command = pc_push_variable, .operand = 1},
+    {.command = pc_push_value, .operand = 1},
+    {.command = pc_push_value, .operand = 2},
+    {.command = pc_push_value, .operand = 2},
+    {.command = pc_call_and_push_result, .primitive = Primitive::mul, .arg = 2},
+    {.command = pc_call, .operand = 1, .arg = 4},
+    {.command = pc_push_variable, .operand = 1},
+    {.command = pc_push_value, .operand = 2},
+    {.command = pc_call_and_push_result, .primitive = Primitive::index, .arg = 2},
+    {.command = pc_push_value, .operand = 2},
+    {.command = pc_call_and_push_result, .primitive = Primitive::add, .arg = 2},
+    {.command = pc_assign, .operand = 1, .arg = 1}
+  };
+  p.blocks = {{.length = 13, .level = 1, .name = "body"},
+              {.arguments = 4, .kind = Routine::binding, .leaf = true, .name = "Mixed"}};
+  Options mode{Jit::offline, target};
+  mode.symbols.generic_leaf = [](Batch* b, unsigned meta, void const* args, unsigned pc) noexcept -> std::uint64_t {
+    check(pc == 6 && meta == 0x84000001u);
+    auto const* bits = static_cast<std::uint64_t const*>(args);
+    auto name = Value::from_raw(bits[0]);
+    auto array = Value::from_raw(bits[1]);
+    check(name.points() == U"abc" && array.size() >= 1);
+    name.into_raw();
+    array.into_raw();
+    check(Value::from_raw(bits[2]).kind() == Kind::boolean && Value::from_raw(bits[3]).real() == 9.);
+    ++*static_cast<unsigned*>(b->context);
+    return 0;
+  };
+  mode.symbols.value_assign = [](Batch*, void*, std::uint64_t, unsigned) noexcept { return false; };
+  mode.symbols.array_index = [](std::uint64_t bits, double n, std::uint64_t* out) noexcept {
+    auto a = Value::from_raw(bits);
+    check(n == 3.);
+    bool ok = a.size() > 3;
+    if (ok) *out = a.at(3).into_raw();
+    a.into_raw();
+    return ok;
+  };
+  auto const path = std::filesystem::current_path() / "jit_mixed_test";
+  Cache cache{path.wstring(), 812};
+  bool wide = target == Isa::avx2;
+  auto file = path / (wide ? "812.avx2" : "812.sse2");
+  std::filesystem::remove(file);
+  std::array pool{Value::string(nullptr, L"abc"), Value(true), Value(3.)};
+  for (bool warm: {false, true}) {
+    Native n;
+    check(!n.snapshot().find(0));
+    n.prepare(p, cache, mode);
+    check(warm ? n.stats().loaded == 1 : n.stats().compiled == 1);
+    auto disk = cache.read_native(wide);
+    check(disk.size() > 8);
+    std::array<std::byte, 8> header{};
+    std::copy_n(disk.begin(), 8, header.begin());
+    check(std::bit_cast<std::uint64_t>(header) == 0x444e48000000000cULL);
+    auto view = n.snapshot();
+    auto const* m = view.find(0);
+    check(m && m->flow_start == 0 && m->locals == 2 && !view.find(13));
+    std::array locals{Value::numbers(nullptr, std::array{1., 2., 3., 4.}), Value{}};
+    unsigned calls{};
+    Batch b{locals.data(), nullptr, 1, 0, {}};
+    b.local_capacity = 2;
+    b.context = &calls;
+    b.constants = pool.data();
+    check(m->accepts(b));
+    auto entry = reinterpret_cast<NativeEntry>(m->entry);
+    check(m->finish(b, entry(b.locals, nullptr, &b, b.constants)).resume == 13);
+    check(calls == 1 && b.local_count == 2 && locals[1].real() == 7.);
+    locals[0] = Value::numbers(nullptr, std::array{1.});
+    check(n.evaluate(0, b, pool.data()).resume == 7 && calls == 2 && locals[1].real() == 7.);
+  }
+  auto disk = cache.read_native(wide);
+  disk.back() ^= std::byte{1};
+  cache.write_native(wide, disk);
+  Native rejected;
+  rejected.prepare(p, cache, mode);
+  check(rejected.stats().rejected == 1 && rejected.stats().compiled == 1);
+  std::filesystem::remove(file);
+  std::filesystem::remove(path);
+}
+
+void direct_flow(Isa target) {
+  using enum Op;
+  Program p;
+  p.literals = {{Kind::real, 2., {}}, {Kind::real, 4., {}}};
+  p.blocks = {{.length = 6, .level = 1, .name = "body"},
+              {.arguments = 2, .kind = Routine::binding, .leaf = true, .name = "Sum",
+               .return_kind = Kind::real, .direct_numeric = true},
+              {.arguments = 1, .kind = Routine::binding, .leaf = true, .name = "Consume", .direct_numeric = true}};
+  p.code = {{.command = pc_push_value},
+            {.command = pc_push_value, .operand = 1},
+            {.command = pc_call_and_push_result, .inferred = Kind::real, .operand = 1, .arg = 2},
+            {.command = pc_assign, .operand = 1},
+            {.command = pc_push_variable, .operand = 1},
+            {.command = pc_call, .operand = 2, .arg = 1}};
+  Options options{Jit::offline, target};
+  options.symbols.direct_leaf = [](Batch* batch, unsigned meta, double const* args, unsigned pc) noexcept {
+    auto& calls = *static_cast<unsigned*>(batch->context);
+    if (++calls == 1) {
+      check(pc == 2 && meta == 0x02000001u && args[0] == 2. && args[1] == 4.);
+      return args[0] + args[1];
+    }
+    check(pc == 5 && meta == 0x81000002u && args[0] == 6.);
+    return 0.;
+  };
+  Native n;
+  n.prepare(p, {}, options);
+  std::array pool{Value(2.), Value(4.)};
+  Value local;
+  unsigned calls{};
+  Batch b{&local, nullptr, 1, 0, {}};
+  b.context = &calls;
+  check(n.evaluate(0, b, pool.data()).resume == 6 && calls == 2 && local.real() == 6.);
+
+    // A shared array must leave the preceding external write committed.
+    options.symbols.direct_leaf = [](Batch* batch, unsigned, double const*, unsigned pc) noexcept {
+        check(pc == 2);
+        ++*static_cast<unsigned*>(batch->context);
+        return 7.;
+    };
+    p.code.resize(4);
+    p.code.insert(p.code.end(), {
+        {.command = pc_push_variable_writable, .primitive = Primitive::add, .operand = 1, .arg = 1},
+        {.command = pc_push_value}, {.command = pc_check_index},
+        {.command = pc_push_variable, .operand = 1, .arg = 1}, {.command = pc_push_value},
+        {.command = pc_call_and_push_result, .primitive = Primitive::index, .arg = 2},
+        {.command = pc_push_value},
+        {.command = pc_call_and_push_result, .primitive = Primitive::add, .arg = 2},
+        {.command = pc_assign_writable, .operand = 1, .arg = 1}
+    });
+    p.blocks[0].length = static_cast<unsigned>(p.code.size());
+    options.symbols.array_update = [](Batch*, void* slot, unsigned pc) noexcept {
+        auto& array = *static_cast<Value*>(slot);
+        check(pc == 4);
+        if (!array.writable()) return false;
+        array.replace(2, Value(5.));
+        return true;
+    };
+    Native cow;
+    cow.prepare(p, {}, options);
+    unsigned descriptor{};
+    std::array data{1., 2., 3.};
+    std::array locals{Value(), Value::numbers(&descriptor, data)};
+    b.locals = locals.data();
+    b.local_count = 2;
+    calls = 0;
+    {
+        auto shared = locals[1];
+        check(cow.evaluate(0, b, pool.data()).resume == 4 && calls == 1);
+        check(locals[0].real() == 7. && shared.at(2).real() == 3.);
+    }
+    check(cow.evaluate(0, b, pool.data()).resume == 13 && calls == 2 && locals[1].at(2).real() == 5.);
+}
+
 void tier(Isa target) {
+  direct_flow(target);
+  mixed_flow(target);
   flow(target);
   expression(target);
   auto const  p    = arithmetic();
@@ -190,9 +335,21 @@ void tier(Isa target) {
   run(resumed, 1);
   check(resumed.stats().loaded == 1 && resumed.stats().compiled == 0);
   run(resumed, 4096);
-  check(resumed.stats().compiled == 1);
+  // Repeated hot execution must reuse the published image without a second build.
+  check(resumed.stats().compiled == 0 && resumed.stats().loaded == 1);
+  auto indexed=p;
+  n.index(indexed);
+  Native shared;
+  shared.prepare(indexed, {}, {Jit::sync,target});
+  shared.mark(indexed);
+  check(shared.stats().traces==0 && !indexed.counters.empty());
+  auto enter=[&]{for(int i=0;i<32;++i)(void)shared.lookup({indexed.counters[0],4096},&indexed);};
+  std::thread child(enter);
+  enter();
+  child.join();
+  check(shared.stats().compiled==1 && shared.stats().traces==n.stats().traces);
   run(n, 4096);
-  check(n.stats().compiled == 2);
+  check(n.stats().compiled == 1 && n.stats().loaded == 0);
   Native warm;
   warm.prepare(p, cache, {Jit::sync, target});
   run(warm, 1);
@@ -223,5 +380,5 @@ void tier(Isa target) {
 int main() {
   tier(Isa::sse2);
   if (engine::simd::capabilities().avx2) tier(Isa::avx2);
-  std::puts("native tiers, binary64, RX, cache verification, async publication passed");
+  std::puts("native single tier, binary64, RX, cache verification, async publication passed");
 }

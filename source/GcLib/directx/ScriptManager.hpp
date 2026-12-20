@@ -1,7 +1,6 @@
 #ifndef __DIRECTX_SCRIPTMANAGER__
 #define __DIRECTX_SCRIPTMANAGER__
 
-#include <atomic>
 #include "DxScript.hpp"
 
 namespace directx {
@@ -66,7 +65,7 @@ protected:
 
 	std::wstring error_;
 	std::map<_int64, gstd::ref_count_ptr<ManagedScript>> mapScriptLoad_;
-	std::list<gstd::ref_count_ptr<ManagedScript>> listScriptRun_;
+	std::list<gstd::ref_count_ptr<ManagedScript>> listScriptRun_, ready_, startingScripts_;
 	std::map<_int64, gstd::value> mapClosedScriptResult_;
 	std::list<gstd::ref_count_weak_ptr<ScriptManager>> listRelativeManager_;
 
@@ -99,40 +98,40 @@ public:
 
 	int GetScriptType() { return typeScript_; }
 	bool IsLoad() { return bLoad_; }
-	bool IsEndScript() { return bEndScript_; }
-	void SetEndScript() { bEndScript_ = true; }
-	bool IsAutoDeleteObject() { return bAutoDeleteObject_; }
-	void SetAutoDeleteObject(bool bEneble) { bAutoDeleteObject_ = bEneble; }
+	bool IsEndScript() { return bEndScript_.load(std::memory_order_acquire); }
+	void SetEndScript() { bEndScript_.store(true, std::memory_order_release); }
+	bool IsAutoDeleteObject() { return bAutoDeleteObject_.load(std::memory_order_acquire); }
+	void SetAutoDeleteObject(bool bEneble) { bAutoDeleteObject_.store(bEneble, std::memory_order_release); }
+	void RequestObjectDelete() { pendingObjectDelete_.store(true, std::memory_order_release); }
+	bool TakeObjectDelete() { return pendingObjectDelete_.exchange(false, std::memory_order_acq_rel); }
 
 	gstd::value RequestEvent(int type, std::span<gstd::value const> listValue = {});
 
-	//制御共通関数：共通データ
-	static gstd::value Func_SaveCommonDataAreaA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_LoadCommonDataAreaA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
-
-	//制御共通関数：スクリプト操作
-	static gstd::value Func_LoadScript(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_LoadScriptInThread(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_StartScript(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_CloseScript(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_IsCloseScript(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetOwnScriptID(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetEventType(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetEventArgument(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SetScriptArgument(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetScriptResult(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SetAutoDeleteObject(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_NotifyEvent(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_NotifyEventAll(gstd::script_machine* machine, int argc, gstd::value const* argv);
+  using ScriptFn = ::engine::script::ScriptFn;
+  [[=ScriptFn{"LoadScript"}]] double Func_LoadScript(std::wstring path);
+  [[=ScriptFn{"LoadScriptInThread"}]] double Func_LoadScriptInThread(std::wstring path);
+  [[=ScriptFn{"StartScript"}]] void Func_StartScript(std::int64_t idScript);
+  [[=ScriptFn{"CloseScript"}]] void Func_CloseScript(std::int64_t idScript);
+  [[=ScriptFn{"IsCloseScript", true}]] bool Func_IsCloseScript(std::int64_t idScript);
+  [[=ScriptFn{"GetOwnScriptID", true}]] double Func_GetOwnScriptID();
+  [[=ScriptFn{"GetEventType", true}]] double Func_GetEventType();
+  [[=ScriptFn{"GetEventArgument", true}]] gstd::value Func_GetEventArgument(int index);
+  [[=ScriptFn{"SetScriptArgument"}]] void Func_SetScriptArgument(std::int64_t idScript, double index, gstd::value const& argument);
+  [[=ScriptFn{"GetScriptResult"}]] gstd::value Func_GetScriptResult(std::int64_t idScript);
+  [[=ScriptFn{"SetAutoDeleteObject", true}]] void Func_SetAutoDeleteObject(bool bAutoDelete);
+  [[=ScriptFn{"NotifyEvent"}]] gstd::value Func_NotifyEvent(std::int64_t idScript, int type, gstd::value const& argument);
+  [[=ScriptFn{"NotifyEventAll"}]] void Func_NotifyEventAll(int type, gstd::value const& argument);
 
 protected:
 	ScriptManager* scriptManager_;
 
 	int typeScript_;
 	gstd::ref_count_ptr<ManagedScriptParameter> scriptParam_;
-	std::atomic<bool> bLoad_{};
-	bool bEndScript_;
-	bool bAutoDeleteObject_;
+	std::atomic<bool> bLoad_{}, starting_{};
+    std::wstring queuedPath_;
+    DWORD loader_{};
+    void Publish(){bLoad_.store(true,std::memory_order_release);bLoad_.notify_all();}
+	std::atomic<bool> bEndScript_{}, pendingObjectDelete_{}, bAutoDeleteObject_{};
 
 	engine::world::Events<gstd::value> event_;
 };

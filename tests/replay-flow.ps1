@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference='Stop'
 $work = (New-Item -ItemType Directory -Path (Join-Path (Split-Path (Split-Path $Exe)) ('replay-flow-' + [guid]::NewGuid()))).FullName
-Copy-Item -LiteralPath $Exe -Destination "$work/dnh_woo2.exe"
+Copy-Item -LiteralPath $Exe -Destination "$work/dnc.exe"
 Set-Content "$work/th_dnh.def" -Encoding ascii -Value 'package.script.main = flow.dnh'
 Set-Content "$work/player.txt" -Encoding ascii -Value @'
 #TouhouDanmakufu[Player]
@@ -60,16 +60,16 @@ task Run() {
   WriteLog("flow complete");
 }
 '@
-$run = Start-Process -FilePath "$work/dnh_woo2.exe" -WorkingDirectory $work -ArgumentList '--headless --frames 100' `
+$run = Start-Process -FilePath "$work/dnc.exe" -WorkingDirectory $work -ArgumentList '--headless --frames 100' `
     -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput "$work/out.txt" -RedirectStandardError "$work/err.txt"
-$log = Get-Content "$work/dnh_woo2.log" -Raw
+$log = Get-Content "$work/dnc.log" -Raw
 $out = Get-Content "$work/out.txt" -Raw
 if ($run.ExitCode -or $out -notmatch 'replay=1 stage=2 stage_frames=8 ' -or
     $out -notmatch 'replay_file=flow_replay01.dat' -or $log -match '(pause|resume|save|mode) failed' -or
     $log -notmatch 'flow complete' -or ([regex]::Matches($log,'phase completed')).Count -ne 4 -or
     !(Test-Path "$work/replay/flow_replay01.dat")) {
     Get-Content "$work/err.txt"
-    Select-String "before=|phase completed|failed|error|line|headless" "$work/dnh_woo2.log"
+    Select-String "before=|phase completed|failed|error|line|headless" "$work/dnc.log"
     throw "Replay flow failed in $work"
 }
 Write-Output $out

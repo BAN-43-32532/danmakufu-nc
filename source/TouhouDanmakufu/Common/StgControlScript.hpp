@@ -79,76 +79,62 @@ public:
 public:
 	StgControlScript(StgSystemController* systemController);
 
-	//STG制御共通関数：共通データ
-	static gstd::value Func_SaveCommonDataAreaA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_LoadCommonDataAreaA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SaveCommonDataAreaA2(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_LoadCommonDataAreaA2(gstd::script_machine* machine, int argc, gstd::value const* argv);
-
-	//STG制御共通関数：キー系
-	static gstd::value Func_AddVirtualKey(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_AddReplayTargetVirtualKey(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SetSkipModeKey(gstd::script_machine* machine, int argc, gstd::value const* argv);
-
-	//STG制御共通関数：システム関連
-	static gstd::value Func_GetScore(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_AddScore(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetGraze(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_AddGraze(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetPoint(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_AddPoint(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_IsReplay(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_AddArchiveFile(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetCurrentFps(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetStageTime(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetStageTimeF(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetPackageTime(gstd::script_machine* machine, int argc, gstd::value const* argv);
-
-	static gstd::value Func_GetStgFrameLeft(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetStgFrameTop(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetStgFrameWidth(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetStgFrameHeight(gstd::script_machine* machine, int argc, gstd::value const* argv);
-
-	static gstd::value Func_GetMainPackageScriptPath(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetScriptPathList(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetScriptInfoA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
-
-	//STG制御共通関数：描画関連
-	static gstd::value Func_ClearInvalidRenderPriority(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SetInvalidRenderPriorityA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetReservedRenderTargetName(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_RenderToTextureA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_RenderToTextureB1(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SaveSnapShotA1(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SaveSnapShotA2(gstd::script_machine* machine, int argc, gstd::value const* argv);
-
-	//STG制御共通関数：自機関連
-	static gstd::value Func_GetPlayerID(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetPlayerReplayName(gstd::script_machine* machine, int argc, gstd::value const* argv);
-
-	//STG制御共通関数：ユーザスクリプト
-	static gstd::value Func_SetPauseScriptPath(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SetEndSceneScriptPath(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SetReplaySaveSceneScriptPath(gstd::script_machine* machine, int argc, gstd::value const* argv);
-
-	//STG制御共通関数：自機スクリプト
-	static gstd::value Func_GetLoadFreePlayerScriptList(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetFreePlayerScriptCount(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetFreePlayerScriptInfo(gstd::script_machine* machine, int argc, gstd::value const* argv);
-
-	//STG制御共通関数：リプレイ関連
-	static gstd::value Func_LoadReplayList(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetValidReplayIndices(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_IsValidReplayIndex(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetReplayInfo(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SetReplayInfo(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetReplayUserData(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SetReplayUserData(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_IsReplayUserDataExists(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SaveReplay(gstd::script_machine* machine, int argc, gstd::value const* argv);
+  using ScriptFn = ::engine::script::ScriptFn;
+  [[=ScriptFn{"SaveCommonDataAreaA1"}]] bool Func_SaveCommonDataAreaA1(std::wstring area);
+  [[=ScriptFn{"LoadCommonDataAreaA1"}]] bool Func_LoadCommonDataAreaA1(std::wstring area);
+  [[=ScriptFn{"SaveCommonDataAreaA2"}]] bool Func_SaveCommonDataAreaA2(std::wstring area_name, std::wstring pathSave);
+  [[=ScriptFn{"LoadCommonDataAreaA2"}]] bool Func_LoadCommonDataAreaA2(std::wstring area_name, std::wstring pathSave);
+  [[=ScriptFn{"AddVirtualKey"}]] void Func_AddVirtualKey(int id, int key, int padButton);
+  [[=ScriptFn{"AddReplayTargetVirtualKey"}]] void Func_AddReplayTargetVirtualKey(int id);
+  [[=ScriptFn{"SetSkipModeKey"}]] void Func_SetSkipModeKey(int id);
+  [[=ScriptFn{"GetScore", true}]] double Func_GetScore();
+  [[=ScriptFn{"AddScore", true}]] void Func_AddScore(double inc);
+  [[=ScriptFn{"GetGraze", true}]] double Func_GetGraze();
+  [[=ScriptFn{"AddGraze", true}]] void Func_AddGraze(double inc);
+  [[=ScriptFn{"GetPoint", true}]] double Func_GetPoint();
+  [[=ScriptFn{"AddPoint", true}]] void Func_AddPoint(double inc);
+  [[=ScriptFn{"IsReplay", true}]] bool Func_IsReplay();
+  [[=ScriptFn{"AddArchiveFile"}]] bool Func_AddArchiveFile(gstd::value const& path);
+  [[=ScriptFn{"GetCurrentFps", true}]] double Func_GetCurrentFps();
+  [[=ScriptFn{"GetStageTime", true}]] double Func_GetStageTime();
+  [[=ScriptFn{"GetStageTimeF", true}]] double Func_GetStageTimeF();
+  [[=ScriptFn{"GetPackageTime", true}]] double Func_GetPackageTime();
+  [[=ScriptFn{"GetStgFrameLeft", true}]] double Func_GetStgFrameLeft();
+  [[=ScriptFn{"GetStgFrameTop", true}]] double Func_GetStgFrameTop();
+  [[=ScriptFn{"GetStgFrameWidth", true}]] double Func_GetStgFrameWidth();
+  [[=ScriptFn{"GetStgFrameHeight", true}]] double Func_GetStgFrameHeight();
+  [[=ScriptFn{"GetMainPackageScriptPath", true}]] std::wstring Func_GetMainPackageScriptPath();
+  [[=ScriptFn{"GetScriptPathList"}]] std::vector<std::wstring> Func_GetScriptPathList(std::wstring dir, int typeScript);
+  [[=ScriptFn{"GetScriptInfoA1"}]] gstd::value Func_GetScriptInfoA1(std::wstring path, int type);
+  [[=ScriptFn{"ClearInvalidRenderPriority"}]] void Func_ClearInvalidRenderPriority();
+  [[=ScriptFn{"SetInvalidRenderPriorityA1"}]] void Func_SetInvalidRenderPriorityA1(int priMin, int priMax);
+  [[=ScriptFn{"GetReservedRenderTargetName"}]] std::wstring Func_GetReservedRenderTargetName(int index);
+  [[=ScriptFn{"RenderToTextureA1"}]] void Func_RenderToTextureA1(std::wstring name, int priMin, int priMax, bool bClear);
+  [[=ScriptFn{"RenderToTextureB1"}]] void Func_RenderToTextureB1(std::wstring name, int id, bool bClear);
+  [[=ScriptFn{"SaveSnapShotA1"}]] void Func_SaveSnapShotA1(std::wstring path);
+  [[=ScriptFn{"SaveSnapShotA2"}]] void Func_SaveSnapShotA2(std::wstring path, int rcLeft, int rcTop, int rcRight, int rcBottom);
+  [[=ScriptFn{"GetPlayerID", true}]] std::wstring Func_GetPlayerID();
+  [[=ScriptFn{"GetPlayerReplayName", true}]] std::wstring Func_GetPlayerReplayName();
+  [[=ScriptFn{"SetPauseScriptPath"}]] void Func_SetPauseScriptPath(std::wstring path);
+  [[=ScriptFn{"SetEndSceneScriptPath"}]] void Func_SetEndSceneScriptPath(std::wstring path);
+  [[=ScriptFn{"SetReplaySaveSceneScriptPath"}]] void Func_SetReplaySaveSceneScriptPath(std::wstring path);
+  [[=ScriptFn{"GetLoadFreePlayerScriptList"}]] double Func_GetLoadFreePlayerScriptList();
+  [[=ScriptFn{"GetFreePlayerScriptCount", true}]] double Func_GetFreePlayerScriptCount();
+  [[=ScriptFn{"GetFreePlayerScriptInfo"}]] gstd::value Func_GetFreePlayerScriptInfo(int index, int type);
+  [[=ScriptFn{"LoadReplayList"}]] void Func_LoadReplayList();
+  [[=ScriptFn{"GetValidReplayIndices"}]] std::vector<double> Func_GetValidReplayIndices();
+  [[=ScriptFn{"IsValidReplayIndex", true}]] bool Func_IsValidReplayIndex(int index);
+  [[=ScriptFn{"GetReplayInfo"}]] gstd::value Func_GetReplayInfo(int index, int type);
+  [[=ScriptFn{"SetReplayInfo"}]] void Func_SetReplayInfo(int type, gstd::value const& data);
+  [[=ScriptFn{"GetReplayUserData"}]] gstd::value Func_GetReplayUserData(int index, std::wstring field);
+  [[=ScriptFn{"SetReplayUserData"}]] void Func_SetReplayUserData(std::wstring key_arg, gstd::value const& data);
+  [[=ScriptFn{"IsReplayUserDataExists"}]] bool Func_IsReplayUserDataExists(int index, std::wstring field);
+  [[=ScriptFn{"SaveReplay"}]] bool Func_SaveReplay(int index, std::wstring userName);
 
 protected:
-	StgSystemController* systemController_;
+  gstd::value archive_key_;
+  std::uint64_t archive_epoch_{~std::uint64_t{}};
+  StgSystemController* systemController_;
 
 	//スクリプト情報のキャッシュ
 	std::map<std::wstring, ref_count_ptr<ScriptInformation>> mapScriptInfo_;

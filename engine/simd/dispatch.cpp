@@ -1,6 +1,6 @@
 module;
 #include <cpuid.h>
-module dnh.engine.simd;
+module dnc.engine.simd;
 import std;
 
 namespace engine::simd {

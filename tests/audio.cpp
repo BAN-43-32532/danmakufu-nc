@@ -1,23 +1,11 @@
-#include <algorithm>
-#include <barrier>
-#include <chrono>
-#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <expected>
-#include <filesystem>
-#include <fstream>
-#include <memory>
-#include <numbers>
-#include <source_location>
-#include <span>
-#include <thread>
-#include <utility>
-#include <vector>
 
+import std;
 #include "../source/GcLib/Compatibility.hpp"
-import dnh.engine.core;
+import dnc.engine.core;
 
 namespace {
 using namespace engine;
@@ -176,6 +164,7 @@ auto clock_test(byte_buffer const& bytes) -> void {
   check(a.set_pan(h, -120) && a.voice_snapshot(h)->pan == -100 && a.set_volume(h, 150) && a.volume(h) == 100);
   check(a.set_volume(h, 50) && a.set_division(h, division::bgm) && a.set_division_volume(division::bgm, 50));
   check(std::abs(a.voice_snapshot(h)->gain - std::pow(0.25, 1.66)) < 1e-10);
+  check(std::abs(a.voice_snapshot(h, false)->gain - 0.25) < 1e-12);
   check(a.set_division(h, division::voice) && a.voice_snapshot(h)->division_volume == 100);
   check(a.set_fade(h, 20) && a.fade_rate(h) == 20 && a.advance(0.5) && a.volume(h) == 60);
   check(a.set_volume(h, 20) && a.set_fade_delete(h, 20) && a.fade_rate(h) == 20);
@@ -308,47 +297,67 @@ auto controls(byte_buffer const& wav) -> void {
   );
 }
 
-auto stress(byte_buffer const& bytes) -> void {
+auto playback_progressed(AudioSystem& audio, VoiceHandle h, double start = 0) -> bool {
   using namespace std::chrono_literals;
+  auto const deadline = std::chrono::steady_clock::now() + 5s;
+  while (auto state = audio.voice_snapshot(h)) {
+    if (state->position > start) return true;
+    check(std::chrono::steady_clock::now() < deadline);
+    std::this_thread::sleep_for(1ms);
+  }
+  return false;
+}
+
+auto stress(byte_buffer const& bytes) -> void {
   AudioSystem audio(audio_output_mode::auto_xaudio2, {}, true);
   check(audio.set_division_volume(division::se, 0).has_value());
   auto const valid = [](auto result) { check(result || result.error() == error::invalid_handle); };
   for (unsigned round = 0; round < 32; ++round) {
+    auto drained = audio.output_status().source_starts;
     auto const h = audio.create_voice(ByteSource::memory(bytes)).value();
     check(audio.set_volume(h, 0) && audio.play(h, {.loop_enable = true}));
     std::barrier sync(3);
+    auto const race_at = 32u + round * 2;
     std::jthread transport([&] {
       sync.arrive_and_wait();
-      for (int n = 0; n < 96; ++n) {
+      for (unsigned n = 0; n < 96; ++n) {
+        if (n == race_at) sync.arrive_and_wait();
         valid(audio.play(h, {.retrigger_if_playing = true}));
         valid(audio.seek(h, 0.125));
+        // Only device starts consume another source while Stop is pending.
+        // Leave room for an in-flight start, the current pair and the replacement.
+        if (audio.output_status().source_starts - drained >= 3) {
+          if (playback_progressed(audio, h, 0.125)) drained = audio.output_status().source_starts;
+          else check(!audio.voice_snapshot(h));
+        }
         valid(audio.stop(h));
       }
     });
     std::jthread level([&] {
       sync.arrive_and_wait();
-      for (int n = 0; n < 96; ++n) {
+      for (unsigned n = 0; n < 96; ++n) {
+        if (n == race_at) sync.arrive_and_wait();
         valid(audio.set_volume(h, n));
-        valid(audio.set_pan(h, 50 - n));
+        valid(audio.set_pan(h, 50.0 - n));
         valid(audio.set_fade(h, -1));
         valid(audio.voice_snapshot(h));
       }
     });
     sync.arrive_and_wait();
-    for (unsigned n = 0; n < round; ++n) std::this_thread::yield();
+    // Guarantee a live burst even when the destroyer wins every initial time slice.
+    sync.arrive_and_wait();
     check(audio.destroy_voice(h).has_value());
     auto const next = audio.create_voice(ByteSource::memory(bytes)).value();
     check(next.index == h.index && next.generation != h.generation);
     transport.join();
     level.join();
-    check(
-      !audio.is_playing(next) && audio.volume(next) == 100 && audio.fade_rate(next) == 0 && audio.destroy_voice(next)
-    );
+    check(!audio.is_playing(next) && audio.volume(next) == 100 && audio.fade_rate(next) == 0);
+    // Keep the destroy race inside each round. Allow asynchronous flushes to drain between rounds.
+    check(audio.play(next, {.loop_enable = true}).has_value());
+    check(playback_progressed(audio, next));
+    check(audio.destroy_voice(next).has_value());
   }
-  for (int i = 0;
-       i < 500 && audio.output_status().source_voices_created != audio.output_status().source_voices_destroyed;
-       ++i)
-    std::this_thread::sleep_for(2ms);
+  audio.quiesce();
   auto const s = audio.output_status();
   std::printf(
     "stress rounds=32 sources=%llu released=%llu HRESULT=0x%08X\n",
@@ -357,7 +366,8 @@ auto stress(byte_buffer const& bytes) -> void {
     unsigned(s.hresult)
   );
   check(
-    s.source_voices_created == s.source_voices_destroyed && (s.mode != audio_output_mode::auto_xaudio2 || !s.hresult)
+    s.source_voices_created == s.source_voices_destroyed
+    && (s.mode != audio_output_mode::auto_xaudio2 || (!s.hresult && s.source_voices_created <= 8))
   );
 }
 
@@ -366,7 +376,7 @@ auto hardware(byte_buffer const& bytes) -> void {
   AudioSystem a(audio_output_mode::auto_xaudio2, {}, true);
   auto        h = a.create_voice(ByteSource::memory(bytes));
   check(h && a.set_volume(*h, 0) && a.set_pan(*h, -25) && a.play(*h, {.loop_enable = true}));
-  for (int i = 0; i < 500 && a.voice_snapshot(*h)->position == 0; ++i) std::this_thread::sleep_for(10ms);
+  check(playback_progressed(a, *h));
   auto status = a.output_status();
   std::printf(
     "output=%s HRESULT=0x%08X submitted=%llu played=%llu\n",
@@ -389,6 +399,7 @@ auto hardware(byte_buffer const& bytes) -> void {
       check(a.play(*h, p).has_value());
       auto const frames = i < 40 ? i / 10 + 1 : 6;
       std::this_thread::sleep_for(std::chrono::duration<double>(frames / 60.0));
+      check(playback_progressed(a, *h));
     }
     auto const current = a.output_status();
     std::printf(
@@ -404,24 +415,227 @@ auto hardware(byte_buffer const& bytes) -> void {
       && !current.hresult
     );
   }
-  check(a.stop(*h) && !a.is_playing(*h) && a.play(*h) && a.seek(*h, 0.125));
-  std::this_thread::sleep_for(30ms);
+  check(a.stop(*h) && !a.is_playing(*h) && a.play(*h));
+  check(playback_progressed(a, *h));
+  check(a.seek(*h, 0.125).has_value());
+  check(playback_progressed(a, *h, 0.125));
   auto const stream = a.voice_snapshot(*h)->stream;
   auto const tail   = stream.duration() - 250.25 / stream.sample_rate;
   check(a.set_auto_delete(*h) && a.seek(*h, tail));
   for (int i = 0; i < 200 && a.is_playing(*h); ++i) std::this_thread::sleep_for(10ms);
   check(!a.voice_snapshot(*h));
-  if (status.mode == audio_output_mode::auto_xaudio2) {
-    for (int i = 0; i < 200 && a.output_status().source_voices_created != a.output_status().source_voices_destroyed;
-         ++i)
-      std::this_thread::sleep_for(2ms);
-    auto const done = a.output_status();
-    check(done.source_voices_created == done.source_voices_destroyed && !done.hresult);
-    std::printf("released %llu/%llu voices\n", done.source_voices_destroyed, done.source_voices_created);
-  }
   auto const active = a.create_voice(ByteSource::memory(bytes));
   check(active && a.set_volume(*active, 0) && a.play(*active, {.loop_enable = true}));
-  std::this_thread::sleep_for(30ms);  // Shut down while a voice is still queued.
+  check(playback_progressed(a, *active));  // Shut down while a voice is still queued.
+  a.quiesce();
+  if (status.mode == audio_output_mode::auto_xaudio2) {
+    auto const done = a.output_status();
+    std::printf("shutdown created=%llu released=%llu HRESULT=0x%08X\n",
+                done.source_voices_created, done.source_voices_destroyed, unsigned(done.hresult));
+    check(
+      done.source_voices_created == 2 && done.source_voices_created == done.source_voices_destroyed && !done.hresult
+    );
+  }
+}
+
+auto patch_ogg_crc(std::span<std::byte> page) -> void {
+  for (std::size_t i = 22; i < 26; ++i) page[i] = std::byte{0};
+  std::uint32_t crc{};
+  for (auto const b: page) {
+    crc ^= static_cast<std::uint32_t>(std::to_integer<unsigned char>(b)) << 24U;
+    for (int bit = 0; bit < 8; ++bit)
+      crc = (crc & 0x80000000U) ? ((crc << 1U) ^ 0x04c11db7U) : (crc << 1U);
+  }
+  for (std::size_t i = 0; i < 4; ++i) page[22 + i] = static_cast<std::byte>((crc >> (i * 8)) & 0xFFU);
+}
+
+auto ogg_page_size(std::span<std::byte const> rest) -> std::size_t {
+  check(rest.size() >= 27);
+  auto const segments = std::to_integer<std::size_t>(rest[26]);
+  check(rest.size() >= 27 + segments);
+  std::size_t body{};
+  for (std::size_t i = 0; i < segments; ++i) body += std::to_integer<std::size_t>(rest[27 + i]);
+  check(rest.size() >= 27 + segments + body);
+  return 27 + segments + body;
+}
+
+auto invalid_rate_isolation(byte_buffer const& valid_wav) -> void {
+  using namespace std::chrono_literals;
+  byte_buffer pcm_low(1000, std::byte{0});
+  for (std::size_t i = 1; i < pcm_low.size(); i += 2) pcm_low[i] = std::byte{0x20};
+  auto const wav_500 = wave(1, 16, pcm_low, 500);
+  check(Decoder::open(ByteSource::memory(wav_500)).has_value());
+  check(!Decoder::open(ByteSource::memory(wave(1, 16, pcm_low, 384001))));
+
+  AudioSystem sys(audio_output_mode::auto_xaudio2, {}, true);
+  auto const  bad  = sys.create_voice(ByteSource::memory(wav_500));
+  auto const  good = sys.create_voice(ByteSource::memory(valid_wav));
+  check(bad && good && sys.set_volume(*bad, 0) && sys.set_volume(*good, 0));
+  for (int i = 0; i < 500 && !sys.output_status().ready; ++i) std::this_thread::sleep_for(2ms);
+  auto const initial = sys.output_status();
+  check(initial.ready);
+  check(sys.play(*bad) && sys.play(*good, {.loop_enable = true}));
+  for (int i = 0; i < 500 && sys.voice_snapshot(*good)->position == 0; ++i) std::this_thread::sleep_for(10ms);
+  if (initial.mode == audio_output_mode::auto_xaudio2) {
+    for (int i = 0; i < 200 && sys.is_playing(*bad); ++i) std::this_thread::sleep_for(5ms);
+    auto const after = sys.output_status();
+    check(after.mode == audio_output_mode::auto_xaudio2 && after.ready);
+    check(!sys.is_playing(*bad) && sys.is_playing(*good));
+    check(after.frames_played > 0 && sys.voice_snapshot(*good)->position > 0);
+    check(sys.set_auto_delete(*bad) && sys.play(*bad));
+    for (int i = 0; i < 200 && sys.voice_snapshot(*bad); ++i) std::this_thread::sleep_for(5ms);
+    check(!sys.voice_snapshot(*bad) && sys.output_mode() == audio_output_mode::auto_xaudio2 && sys.is_playing(*good));
+  } else {
+    check(sys.voice_snapshot(*good)->position > 0);
+  }
+  sys.quiesce();
+  auto const done = sys.output_status();
+  check(done.source_voices_created == done.source_voices_destroyed);
+}
+
+auto crafted_ogg_static_buffer_cap(byte_buffer const& ogg) -> void {
+  auto const  page0_len = ogg_page_size(ogg);
+  auto const  seg0      = std::to_integer<std::size_t>(ogg[26]);
+  auto const  body0     = 27 + seg0;
+  check(body0 + 30 <= page0_len && ogg[body0] == std::byte{1} && ogg[body0 + 1] == std::byte{'v'});
+
+  std::size_t offset{}, last_offset{};
+  while (offset < ogg.size()) {
+    last_offset = offset;
+    offset     += ogg_page_size(std::span(ogg).subspan(offset));
+  }
+  auto const last_len = ogg_page_size(std::span(ogg).subspan(last_offset));
+
+  // Reject out-of-range sample rate (> 384000) cleanly.
+  {
+    auto          buf = ogg;
+    std::uint32_t rate{500000U};
+    for (std::size_t i = 0; i < 4; ++i) buf[body0 + 12 + i] = static_cast<std::byte>((rate >> (i * 8)) & 0xFFU);
+    patch_ogg_crc(std::span(buf).first(page0_len));
+    auto const d = Decoder::open(ByteSource::memory(buf));
+    check(!d && d.error() == error::invalid_stream);
+  }
+
+  // Reject out-of-range channels (> 64) cleanly.
+  {
+    auto buf       = ogg;
+    buf[body0 + 11] = std::byte{65};
+    patch_ogg_crc(std::span(buf).first(page0_len));
+    auto const d = Decoder::open(ByteSource::memory(buf));
+    check(!d);
+  }
+
+  // Valid header whose decoded size exceeds 16 MiB falls back to streaming without OOM.
+  {
+    auto          buf = ogg;
+    std::uint32_t rate{384000U};
+    for (std::size_t i = 0; i < 4; ++i) buf[body0 + 12 + i] = static_cast<std::byte>((rate >> (i * 8)) & 0xFFU);
+    patch_ogg_crc(std::span(buf).first(page0_len));
+    std::uint64_t frames{3000000ULL};
+    for (std::size_t i = 0; i < 8; ++i)
+      buf[last_offset + 6 + i] = static_cast<std::byte>((frames >> (i * 8)) & 0xFFU);
+    patch_ogg_crc(std::span(buf).subspan(last_offset, last_len));
+    auto d = Decoder::open(ByteSource::memory(buf));
+    check(d && d->info().sample_rate == 384000 && d->info().frames == 3000000);
+    check(!d->info().uses_static_buffer(buf.size()));
+    std::vector<float> pcm(128 * d->info().channels);
+    check(d->read(pcm) == 128);
+  }
+
+  check(!StreamInfo{codec::ogg, 384000, 64, 768000}.uses_static_buffer(1024));
+  check(!StreamInfo{codec::ogg, 384000, 64, std::numeric_limits<std::uint64_t>::max()}.uses_static_buffer(1024));
+  check(StreamInfo{codec::ogg, 48000, 2, 1ULL << 21}.decoded_bytes_within(max_static_buffer_bytes));
+  check(!StreamInfo{codec::ogg, 48000, 2, (1ULL << 21) + 1}.decoded_bytes_within(max_static_buffer_bytes));
+}
+
+auto subsample_loop_and_resume(byte_buffer const& wav) -> void {
+  EngineContext context;
+  auto&         a = context.audio;
+  auto const    h = a.create_voice(ByteSource::memory(wav)).value();
+  check(!a.play(h, {.loop_enable = true, .loop_start = 0.0, .loop_end = 0.00001}));
+  check(!a.play(h, {.loop_enable = true, .loop_start = 0.50001, .loop_end = 0.50004}));
+  check(!a.play(h, {.loop_enable = true, .loop_start = 0.99999, .loop_end = 0.0}));
+  check(!a.is_playing(h) && a.output_status().voices_played == 0);
+
+  check(a.play(h) && a.advance(0.8) && a.stop(h));
+  check(a.play(h, {.loop_enable = true, .loop_start = 0.25, .loop_end = 0.75, .resume_from_pause = true}).has_value());
+  check(a.is_playing(h));
+  auto const pos = a.voice_snapshot(h)->position;
+  check(pos >= 0.25 && pos < 0.75 && std::abs(pos - 0.30) < 1e-12);
+  check(a.stop(h) && a.seek(h, 0.75));
+  check(a.play(h, {.loop_enable = true, .loop_start = 0.25, .loop_end = 0.75, .resume_from_pause = true}).has_value());
+  check(a.is_playing(h) && a.voice_snapshot(h)->position == 0.25);
+
+  AudioSystem offline(audio_output_mode::offline_pcm);
+  auto const  oh = offline.create_voice(ByteSource::memory(wav)).value();
+  check(!offline.play(oh, {.loop_enable = true, .loop_start = 0.50001, .loop_end = 0.50004}));
+  check(offline.play(oh, {.loop_enable = true, .loop_start = 0.0, .loop_end = 1.0 / 8000.0}).has_value());
+  std::vector<float> out(16);
+  check(offline.render_offline(oh, out) == 16);
+  for (float s: out) check(s == out[0]);
+}
+
+auto midi_rejection() -> void {
+  byte_buffer midi{
+    std::byte{'M'}, std::byte{'T'}, std::byte{'h'}, std::byte{'d'},
+    std::byte{0},   std::byte{0},   std::byte{0},   std::byte{6},
+    std::byte{0},   std::byte{0},   std::byte{0},   std::byte{1},
+    std::byte{0x01}, std::byte{0xe0},
+    std::byte{'M'}, std::byte{'T'}, std::byte{'r'}, std::byte{'k'},
+    std::byte{0},   std::byte{0},   std::byte{0},   std::byte{8},
+    std::byte{0xFF}, std::byte{0xFB}, std::byte{0x90}, std::byte{0x00},
+    std::byte{0x00}, std::byte{0x2F}, std::byte{0x00}
+  };
+  midi.resize(128, std::byte{0});
+  auto const d = Decoder::open(ByteSource::memory(midi));
+  check(!d && d.error() == error::unsupported_format);
+}
+
+auto odd_sized_final_wav_chunk() -> void {
+  byte_buffer bytes;
+  auto const  put = [&](unsigned v, unsigned n = 4) {
+    for (unsigned i = 0; i < n; ++i) bytes.push_back(static_cast<std::byte>(v >> (i * 8)));
+  };
+  put(0x46464952);
+  put(39U);
+  put(0x45564157);
+  put(0x20746d66);
+  put(16U);
+  put(1U, 2);
+  put(1U, 2);
+  put(8000U);
+  put(8000U);
+  put(1U, 2);
+  put(8U, 2);
+  put(0x61746164);
+  put(3U);
+  bytes.push_back(std::byte{0});
+  bytes.push_back(std::byte{128});
+  bytes.push_back(std::byte{192});
+  check(bytes.size() == 47);
+
+  auto d = Decoder::open(ByteSource::memory(bytes));
+  check(d && d->info().frames == 3 && d->info().channels == 1);
+  std::vector<float> out(3);
+  check(d->read(out) == 3 && out[0] == -1.0F && out[1] == 0.0F && out[2] == 0.5F);
+
+  auto truncated = bytes;
+  truncated.pop_back();
+  check(!Decoder::open(ByteSource::memory(truncated)));
+
+  byte_buffer with_tail = wave(1, 8, {std::byte{0}, std::byte{128}, std::byte{192}, std::byte{128}});
+  auto const  append_tag = [&](unsigned tag, unsigned sz) {
+    for (unsigned i = 0; i < 4; ++i) with_tail.push_back(static_cast<std::byte>(tag >> (i * 8)));
+    for (unsigned i = 0; i < 4; ++i) with_tail.push_back(static_cast<std::byte>(sz >> (i * 8)));
+  };
+  append_tag(0x5453494CU, 3U);
+  with_tail.push_back(std::byte{'a'});
+  with_tail.push_back(std::byte{'b'});
+  with_tail.push_back(std::byte{'c'});
+  auto const riff_size = static_cast<unsigned>(with_tail.size() - 8);
+  for (unsigned i = 0; i < 4; ++i) with_tail[4 + i] = static_cast<std::byte>(riff_size >> (i * 8));
+  auto d2 = Decoder::open(ByteSource::memory(with_tail));
+  check(d2 && d2->info().frames == 4);
 }
 }  // namespace
 
@@ -501,5 +715,10 @@ auto main() -> int {
   hardware(short_ogg);
   hardware(short_wav);
   stress(ogg);
+  invalid_rate_isolation(short_wav);
+  crafted_ogg_static_buffer_cap(short_ogg);
+  subsample_loop_and_resume(wav);
+  midi_rejection();
+  odd_sized_final_wav_chunk();
   std::puts("PASS: clock, short reads, PCM8/16/24/32, float/extensible, Vorbis, VBR MP3, RIFF 85, seek and loop");
 }

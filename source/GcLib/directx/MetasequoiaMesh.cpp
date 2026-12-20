@@ -1,11 +1,9 @@
 #include "MetasequoiaMesh.hpp"
+import std;
 #include "DirectGraphics.hpp"
 #include "DxUtility.hpp"
 
-#include <bit>
-#include <expected>
-#include <span>
-import dnh.engine.mesh;
+import dnc.engine.mesh;
 
 using namespace gstd;
 using namespace directx;
@@ -88,7 +86,7 @@ bool MetasequoiaMesh::CreateFromFileReader(gstd::ref_count_ptr<gstd::FileReader>
 		data_ = _GetFromManager(name);
 		if (data_ == NULL) {
 			if (!reader->Open())
-				throw gstd::wexception(L"ファイルが開けません");
+				return false;
 			data_ = new MetasequoiaMeshData();
 			data_->SetName(name);
 			MetasequoiaMeshData* data = (MetasequoiaMeshData*)data_.GetPointer();

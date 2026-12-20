@@ -1,6 +1,6 @@
-export module dnh.engine.jobs;
+export module dnc.engine.jobs;
 import std;
-export import dnh.engine.core.types;
+export import dnc.engine.core.types;
 
 export namespace engine::jobs {
 namespace detail {
@@ -22,18 +22,21 @@ struct Completion {
 
 template<class T>
 struct Result {
-  std::optional<T> value;
+  std::optional<T>   value;
 
-  auto return_value(T result) -> void { value.emplace(std::move(result)); }
+  auto return_value(T result) noexcept(std::is_nothrow_move_constructible_v<T>) -> void { value.emplace(std::move(result)); }
 
-  auto take() -> T { return std::move(*value); }
+  auto take() noexcept(std::is_nothrow_move_constructible_v<T>) -> T {
+    return std::move(*value);
+  }
 };
 
 template<>
 struct Result<void> {
-  auto return_void() const noexcept -> void {}
 
-  auto take() const noexcept -> void {}
+  constexpr auto return_void() const noexcept -> void {}
+
+  constexpr auto take() const noexcept -> void {}
 };
 
 // GCC can emit ordinary calls for symmetric transfer under instrumentation.
@@ -52,10 +55,16 @@ struct Driver {
 };
 
 struct Resume {
-  std::coroutine_handle<> handle;
+  std::coroutine_handle<> handle{};
   Driver**                active{};
+  void                    (*fn)(void*){};
+  void*                   ctx{};
 
   auto run() const -> void {
+    if (fn) {
+      fn(ctx);
+      return;
+    }
     Driver driver;
     if (active) *active = &driver;
     driver.next = handle;
@@ -64,7 +73,7 @@ struct Resume {
 };
 
 struct Final {
-  [[nodiscard]] auto await_ready() const noexcept -> bool { return false; }
+  [[nodiscard]] constexpr auto await_ready() const noexcept -> bool { return false; }
 
   template<class Promise>
   [[nodiscard]] auto await_suspend(std::coroutine_handle<Promise> h) const noexcept -> std::coroutine_handle<> {
@@ -75,7 +84,7 @@ struct Final {
     return next;
   }
 
-  auto await_resume() const noexcept -> void {}
+  constexpr auto await_resume() const noexcept -> void {}
 };
 
 // One-shot jobs own their captures through the end of resume(). A failed
@@ -86,11 +95,11 @@ struct Dispatch {
       return Dispatch{std::coroutine_handle<promise_type>::from_promise(*this)};
     }
 
-    auto initial_suspend() const noexcept -> std::suspend_always { return {}; }
+    constexpr auto initial_suspend() const noexcept -> std::suspend_always { return {}; }
 
-    auto final_suspend() const noexcept -> std::suspend_never { return {}; }
+    constexpr auto final_suspend() const noexcept -> std::suspend_never { return {}; }
 
-    auto return_void() const noexcept -> void {}
+    constexpr auto return_void() const noexcept -> void {}
 
     [[noreturn]] auto unhandled_exception() const noexcept -> void { std::abort(); }
   };
@@ -124,9 +133,9 @@ class [[nodiscard]] AsyncTask {
 
     auto get_return_object() noexcept -> AsyncTask { return AsyncTask{Handle::from_promise(*this)}; }
 
-    auto initial_suspend() const noexcept -> std::suspend_always { return {}; }
+    constexpr auto initial_suspend() const noexcept -> std::suspend_always { return {}; }
 
-    auto final_suspend() const noexcept -> detail::Final { return {}; }
+    constexpr auto final_suspend() const noexcept -> detail::Final { return {}; }
 
     [[noreturn]] auto unhandled_exception() const noexcept -> void { std::abort(); }
   };
@@ -151,7 +160,7 @@ class [[nodiscard]] AsyncTask {
   }
 
   // Awaiting a temporary extends its lifetime until the await expression completes.
-  [[nodiscard]] auto await_ready() const noexcept -> bool { return false; }
+  [[nodiscard]] constexpr auto await_ready() const noexcept -> bool { return false; }
 
   template<class Parent>
   [[nodiscard]] auto await_suspend(std::coroutine_handle<Parent> parent) noexcept -> std::coroutine_handle<> {
@@ -164,7 +173,7 @@ class [[nodiscard]] AsyncTask {
     return handle_;
   }
 
-  auto await_resume() -> T { return handle_.promise().take(); }
+  auto await_resume() noexcept(noexcept(handle_.promise().take())) -> T { return handle_.promise().take(); }
 
   auto sync_wait() && -> T {
     detail::Completion completion;
@@ -208,6 +217,7 @@ class JobSystem {
   struct State;
   std::unique_ptr<State> state_;
   [[nodiscard]] auto     enqueue(Lane lane, detail::Resume h) -> bool;
+  [[nodiscard]] auto     enqueue_compute(void (*fn)(void*), void* ctx, std::size_t count) -> std::size_t;
   [[nodiscard]] auto     helpers() const noexcept -> std::size_t;
 
   [[nodiscard]] auto post(Lane lane, detail::Dispatch job) -> bool {
@@ -238,21 +248,30 @@ class JobSystem {
   struct Switch {
     JobSystem& jobs;
     Lane       lane;
+    bool       ok_{};
 
-    [[nodiscard]] auto await_ready() const noexcept -> bool { return false; }
+    [[nodiscard]] constexpr auto await_ready() const noexcept -> bool { return false; }
 
     template<class Promise>
-    [[nodiscard]] auto await_suspend(std::coroutine_handle<Promise> h) const -> bool {
-      if constexpr (requires { h.promise().active; }) return jobs.enqueue(lane, {h, h.promise().active});
-      else return jobs.enqueue(lane, {h});
+    [[nodiscard]] auto await_suspend(std::coroutine_handle<Promise> h) noexcept -> bool {
+      detail::Resume resume{h};
+      if constexpr (requires { h.promise().active; }) resume.active = h.promise().active;
+      // A worker can resume and destroy this awaiter before enqueue returns.
+      ok_ = true;
+      bool const queued = jobs.enqueue(lane, resume);
+      if (!queued) ok_ = false;
+      return queued;
     }
 
-    auto await_resume() const noexcept -> void {}
+    [[nodiscard]] constexpr auto await_resume() const noexcept -> status {
+      if (!ok_) return std::unexpected(error::platform_unavailable);
+      return {};
+    }
   };
 
-  [[nodiscard]] auto on_compute() noexcept -> Switch { return {*this, Lane::compute}; }
+  [[nodiscard]] constexpr auto on_compute() noexcept -> Switch { return {*this, Lane::compute}; }
 
-  [[nodiscard]] auto on_loading() noexcept -> Switch { return {*this, Lane::loading}; }
+  [[nodiscard]] constexpr auto on_loading() noexcept -> Switch { return {*this, Lane::loading}; }
 
   template<class F>
   [[nodiscard]] auto post_loading(F&& fn) -> bool {
@@ -274,27 +293,43 @@ class JobSystem {
       for (std::size_t i = 0; i < count; ++i) fn(i);
       return;
     }
-    // One ticket per range, at most one coroutine per helper, never one per index.
-    std::atomic<std::size_t> next{};
-    auto const               run = [&] {
-      for (;;) {
-        auto const ticket = next.fetch_add(1, std::memory_order_relaxed);
-        if (ticket >= chunks) break;
-        auto const first = ticket * grain;
-        auto const end   = first + std::min(grain, count - first);
-        for (auto i = first; i < end; ++i) fn(i);
+
+    struct Batch {
+      std::atomic<std::size_t> next{};
+      std::size_t              limit{};
+      std::size_t              step{};
+      std::size_t              total{};
+      F&                       body;
+      detail::Completion       done{};
+
+      auto run() -> void {
+        for (;;) {
+          auto const ticket = next.fetch_add(1, std::memory_order_relaxed);
+          if (ticket >= limit) break;
+          auto const first = ticket * step;
+          auto const end   = first + std::min(step, total - first);
+          for (auto i = first; i < end; ++i) body(i);
+        }
+      }
+
+      static auto entry(void* p) -> void {
+        auto& self = *static_cast<Batch*>(p);
+        self.run();
+        self.done.finish();
       }
     };
-    detail::Completion done;
-    done.remaining = n;
-    for (std::size_t i = 0; i < n; ++i)
-      if (!post(Lane::compute, detail::dispatch([&] {
-        run();
-        done.finish();
-      })))
-        done.finish();
-    run();
-    done.wait();
+
+    // One ticket per range, stack-resident batch context, zero heap allocations.
+    Batch batch{{}, chunks, grain, count, fn, {}};
+    batch.done.remaining = n;
+    auto const queued    = enqueue_compute(&Batch::entry, &batch, n);
+    if (!queued) {
+      for (std::size_t i = 0; i < count; ++i) fn(i);
+      return;
+    }
+    for (std::size_t i = queued; i < n; ++i) batch.done.finish();
+    batch.run();
+    batch.done.wait();
   }
 };
 }  // namespace engine::jobs

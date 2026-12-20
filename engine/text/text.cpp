@@ -2,18 +2,17 @@ module;
 #include <cstdint>
 #include <cstdlib>
 #include <initguid.h>
-#include <memory>
 
 // The DirectWrite declarations use the C interface.
 #include <dwrite_3.h>
 #include <windows.h>
 
-module dnh.engine.text;
+module dnc.engine.text;
 import std;
-import dnh.engine.unicode;
-import dnh.engine.core.types;
-import dnh.engine.graphics;
-import dnh.engine.math;
+import dnc.engine.unicode;
+import dnc.engine.core.types;
+import dnc.engine.graphics;
+import dnc.engine.math;
 
 namespace engine::text {
 namespace {
@@ -80,7 +79,7 @@ struct Face {
 struct GlyphKey {
   unsigned face;
   UINT16   glyph;
-  float    size;
+  unsigned size_q16;
   unsigned radius;
   auto     operator<=>(GlyphKey const&) const = default;
 };
@@ -185,14 +184,14 @@ struct GlyphAtlas::Impl {
   unsigned                                   side{}, x{}, y{}, row_height{};
   bool                                       dirty{};
   std::uint64_t                              epoch{1};
-  std::shared_ptr<std::vector<std::uint8_t>> data = std::make_shared<std::vector<std::uint8_t>>();
+  std::shared_ptr<std::vector<std::uint8_t>> data = std::make_unique<std::vector<std::uint8_t>>();
 
   auto reset() -> void {
     x = y = row_height = 0;
     cache.clear();
     // Quads that have not yet been submitted must retain the previous page.
     if (data.use_count() == 1) std::ranges::fill(*data, 0);
-    else data = std::make_shared<std::vector<std::uint8_t>>(std::size_t{side} * side);
+    else data = std::make_unique<std::vector<std::uint8_t>>(std::size_t{side} * side);
     dirty = true;
     ++epoch;
   }
@@ -236,8 +235,10 @@ struct GlyphAtlas::Impl {
   }
 
   auto raster(Face const& face, GlyphKey const& key) -> result<Glyph> {
+    if (key.radius > 64) return invalid;
     if (auto it = cache.find(key); it != cache.end()) return it->second;
-    DWRITE_GLYPH_RUN             run{face.font.get(), key.size, 1, &key.glyph, nullptr, nullptr, false, 0};
+    auto const                   em_px = static_cast<float>(key.size_q16) / 16.f;
+    DWRITE_GLYPH_RUN             run{face.font.get(), em_px, 1, &key.glyph, nullptr, nullptr, false, 0};
     Com<IDWriteGlyphRunAnalysis> analysis;
     if (
       FAILED(IDWriteFactory2_CreateGlyphRunAnalysis(
@@ -280,18 +281,27 @@ struct GlyphAtlas::Impl {
       x + gutter, y + gutter, w, h, rect.left - static_cast<int>(radius), rect.top - static_cast<int>(radius)
     };
     // Dilate the coverage mask with a circular kernel for the stroke.
-    for (unsigned j = 0; j < height; ++j)
-      for (unsigned i = 0; i < width; ++i) {
-        auto const alpha = coverage[j * width + i];
-        if (!alpha) continue;
-        for (unsigned dy = 0; dy <= 2 * radius; ++dy) {
-          auto const v = static_cast<int>(dy) - static_cast<int>(radius);
-          auto const span =
-            static_cast<unsigned>(std::sqrt(static_cast<double>(radius * radius - static_cast<unsigned>(v * v))));
-          auto const start = (glyph.y + j + dy) * side + glyph.x + i + radius - span;
-          for (unsigned k = 0; k <= span * 2; ++k) (*data)[start + k] = std::max((*data)[start + k], alpha);
-        }
+    if (!radius) {
+      for (unsigned j = 0; j < height; ++j)
+        std::copy_n(&coverage[std::size_t{j} * width], width, &(*data)[(glyph.y + j) * side + glyph.x]);
+    } else {
+      std::array<unsigned, 129> spans{};
+      for (unsigned dy = 0; dy <= 2 * radius; ++dy) {
+        auto const v = static_cast<int>(dy) - static_cast<int>(radius);
+        spans[dy] =
+          static_cast<unsigned>(std::sqrt(static_cast<double>(radius * radius - static_cast<unsigned>(v * v))));
       }
+      for (unsigned j = 0; j < height; ++j)
+        for (unsigned i = 0; i < width; ++i) {
+          auto const alpha = coverage[std::size_t{j} * width + i];
+          if (!alpha) continue;
+          for (unsigned dy = 0; dy <= 2 * radius; ++dy) {
+            auto const span  = spans[dy];
+            auto const start = (glyph.y + j + dy) * side + glyph.x + i + radius - span;
+            for (unsigned k = 0; k <= span * 2; ++k) (*data)[start + k] = std::max((*data)[start + k], alpha);
+          }
+        }
+    }
     x         += w + 2 * gutter;
     row_height = std::max(row_height, h + 2 * gutter);
     dirty      = true;
@@ -315,6 +325,7 @@ struct GlyphAtlas::Impl {
     )
       return invalid;
     if (!refresh()) return unavailable;
+    auto const                size_q16 = static_cast<unsigned>(std::lround(em * 16.f));
     std::vector<std::wstring> names{
       widen(style.family), L"Yu Gothic UI", L"Segoe UI", L"Meiryo", L"Microsoft YaHei", L"MS Gothic"
     };
@@ -411,7 +422,7 @@ struct GlyphAtlas::Impl {
         item.color        = color.to_argb_u32();
         return item;
       };
-      auto base = raster(*ch.face, {ch.face->id, ch.glyph, em, 0});
+      auto base = raster(*ch.face, {ch.face->id, ch.glyph, size_q16, 0});
       if (!base) return std::unexpected(base.error());
       if (!base->width) continue;
       body_pages.push_back(data);
@@ -423,7 +434,7 @@ struct GlyphAtlas::Impl {
         result.pages.push_back(data);
       }
       if (radius) {
-        auto outline = raster(*ch.face, {ch.face->id, ch.glyph, em, radius});
+        auto outline = raster(*ch.face, {ch.face->id, ch.glyph, size_q16, radius});
         if (!outline) return std::unexpected(outline.error());
         strokes.push_back(quad(*outline, style.outline_color));
         stroke_pages.push_back(data);

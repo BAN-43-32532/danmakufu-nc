@@ -1,4 +1,4 @@
-module dnh.engine.simd;
+module dnc.engine.simd;
 import std;
 
 extern "C" void cr_sincos(double, double*, double*);

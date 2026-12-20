@@ -1,15 +1,16 @@
 # Use -PackageOnly on checkouts without HSoB playtest assets.
 param([string]$HSoBRoot = "$PSScriptRoot/../playtest/hsob", [switch]$PackageOnly, [switch]$HSoB1xOnly, [switch]$Integrated, [ValidateSet('auto','scalar','sse2','sse41','avx2','avx512')][string]$Simd = 'auto', [ValidateSet('off','sync','async')][string]$Jit='async',[switch]$Precompile,[switch]$CaptureSet,[switch]$Matrix)
 $ErrorActionPreference = 'Stop'
+$env:DNC_NO_UPDATE = '1'
 if ($PackageOnly -and $HSoB1xOnly) { throw 'Choose either -PackageOnly or -HSoB1xOnly.' }
 $build = Join-Path (Split-Path $PSScriptRoot) build
 $prefix=if($CaptureSet){'captures-'}else{'woo-'}
 $work = (New-Item -ItemType Directory -Path (Join-Path $build ($prefix + [guid]::NewGuid()))).FullName
-foreach ($exe in 'dnh_woo2.exe', 'config.exe') {
+foreach ($exe in 'dnc.exe', 'dnc_config.exe') {
     $binary = Join-Path $build "bin/$exe"
     Copy-Item -LiteralPath $binary -Destination $work
     $hash = (Get-FileHash -LiteralPath $binary).Hash
-    foreach ($game in 'hsob', 'dlw') {
+    foreach ($game in 'hsob', 'dlw', 'thrss') {
         $dir = Join-Path (Split-Path $PSScriptRoot) "playtest/$game"
         if ((Test-Path -LiteralPath $dir) -and (Get-FileHash -LiteralPath "$dir/$exe").Hash -ne $hash) {
             throw "Release mismatch for $game/$exe"
@@ -73,7 +74,7 @@ let item;
 
 function Test-WooBackend([string]$label, [string]$choice, [string]$expected) {
     $arguments = "--headless --jit=$Jit --simd=$Simd --warp-render --frames 5 --dump-frame $label.bmp $choice"
-    $run = Start-Process -FilePath "$work/dnh_woo2.exe" -ArgumentList $arguments -WorkingDirectory $work -NoNewWindow -Wait -PassThru -RedirectStandardOutput "$work/$label.out" -RedirectStandardError "$work/$label.err"
+    $run = Start-Process -FilePath "$work/dnc.exe" -ArgumentList $arguments -WorkingDirectory $work -NoNewWindow -Wait -PassThru -RedirectStandardOutput "$work/$label.out" -RedirectStandardError "$work/$label.err"
     $stdout = Get-Content -LiteralPath "$work/$label.out" -Raw
     $stderr = Get-Content -LiteralPath "$work/$label.err" -Raw
     Write-Output "$label exit=$($run.ExitCode) $stderr$stdout"
@@ -85,7 +86,7 @@ function Test-WooBackend([string]$label, [string]$choice, [string]$expected) {
         $stdout -notmatch 'debug_error_count=0 pending_retirements=0 device_removed=0' -or
         $stdout -notmatch 'frames=5 size=640x480' -or $stdout -notmatch 'targets=4 ') { throw $label }
     if ($label -eq 'corrupt' -and $stderr -notmatch 'falling back to auto') { throw $label }
-    $log = [IO.File]::ReadAllText("$work/dnh_woo2.log", [Text.UTF8Encoding]::new($false, $true))
+    $log = [IO.File]::ReadAllText("$work/dnc.log", [Text.UTF8Encoding]::new($false, $true))
     if ($log -notmatch 'created target') { throw "WriteLog missing for $label" }
     # The engine emits bottom-up BGR24. Inner red must give way to outer green.
     $bmp = [IO.File]::ReadAllBytes("$work/$label.bmp")
@@ -106,7 +107,7 @@ function Test-WooBackend([string]$label, [string]$choice, [string]$expected) {
 }
 
 function Invoke-Config([string]$argument, [int]$exitCode = 0) {
-    $run = Start-Process -FilePath "$work/config.exe" -ArgumentList $argument -WorkingDirectory $build -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$work/config.out" -RedirectStandardError "$work/config.err"
+    $run = Start-Process -FilePath "$work/dnc_config.exe" -ArgumentList $argument -WorkingDirectory $build -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$work/config.out" -RedirectStandardError "$work/config.err"
     if ($run.ExitCode -ne $exitCode) { throw "config $argument exited $($run.ExitCode), expected $exitCode" }
     return ([IO.File]::ReadAllText("$work/config.out")).Trim()
 }
@@ -142,44 +143,111 @@ function Read-Settings([string]$path) {
 }
 
 function Test-BackendSettings {
-    $path = Join-Path $work 'config.dat'
+    $native = Join-Path $work 'config.dat'
+    $path = Join-Path $work 'dnc_config.dat'
     $available = ConvertFrom-StringData (Invoke-Config '--list-backends')
     if ($available.auto -ne '1' -or !$available.ContainsKey('d3d11') -or !$available.ContainsKey('d3d12') -or !$available.ContainsKey('vulkan')) {
         throw 'Incomplete backend list'
     }
     if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Invoke-Config '--get-display') -ne 'vsync=0 gpu=auto' -or
-        (Test-Path $path)) { throw 'Read created a configuration or changed defaults' }
-    Invoke-Config '--backend=auto' | Out-Null
+        (Invoke-Config '--get-graphics') -ne 'sprite_filter=linear filter=sharp_bilinear cas=0 cas_sharpness=50 fxaa=0 fxaa_strength=100 gpu_boost=1' -or
+        (Test-Path $path) -or (Test-Path $native)) { throw 'Read created a configuration or changed defaults' }
+    Copy-Item -LiteralPath "$build/bin/dnc_replay_test.exe" -Destination $work
+    $fixture = Start-Process -FilePath "$work/dnc_replay_test.exe" -ArgumentList '--config-fixture' -WorkingDirectory $work -WindowStyle Hidden -Wait -PassThru
+    if ($fixture.ExitCode) { throw 'Failed to save full configuration' }
     $first = Read-Settings $path
     $legacy = 'bLogFile','bLogWindow','bMouseVisible','fpsType','mapKey','mapKey_size','modeScreen','padIndex','sizeWindow','version'
     if ($first.version.value -ne 1 -or $first.mapKey_size.value -ne 196) { throw 'Woo layout' }
-    $old = [byte[]]([Text.Encoding]::ASCII.GetBytes('RecordBufferFile') + [BitConverter]::GetBytes([int]$legacy.Count))
-    foreach ($key in $legacy) { $old += $first[$key].raw }
-    [IO.File]::WriteAllBytes($path, $old)
-    $fields = Read-Settings $path
+    $fields = Read-Settings $native
+    if ($fields.Count -ne 10 -or (Compare-Object $legacy @($fields.Keys)) -or $first.Count -ne 25 -or
+        $first.auto_update.value -ne 1 -or $first.ignored_update_version.value -ne '' -or
+        $first.ui_language.value -cne 'en' -or $first.script_codepage.value -cne 'auto' -or
+        $first.sprite_filter.value -ne 'linear' -or $first.ContainsKey('preset')) {
+        throw 'Native configuration must contain exactly the ten original keys'
+    }
+    $nativeHash = (Get-FileHash $native).Hash
+    Invoke-Config '--auto_update=0 --ignored_update_version=1.2.3' | Out-Null
+    $changed = Read-Settings $path
+    if ($changed.auto_update.value -ne 0 -or $changed.ignored_update_version.value -cne '1.2.3' -or
+        (Get-FileHash $native).Hash -ne $nativeHash) { throw 'Update options isolation' }
+    foreach ($bad in '--auto_update=2','--ignored_update_version=1.2','--ignored_update_version=01.2.3') {
+        Invoke-Config $bad 2 | Out-Null
+    }
+    Invoke-Config '--auto_update=1 --ignored_update_version=' | Out-Null
+    foreach ($lang in 'ja','zh-CN','en') {
+        foreach ($page in 'cp932','cp936','auto') {
+            Invoke-Config "--ui_language=$lang --script_codepage=$page" | Out-Null
+            if ((Invoke-Config '--get-options') -cne "ui_language=$lang script_codepage=$page") { throw 'Options round trip' }
+        }
+    }
+    $raw = [IO.File]::ReadAllBytes($path)
+    $saved = Read-Settings $path
+    $raw[$saved.ui_language.offset] = [byte][char]'x'
+    [IO.File]::WriteAllBytes($path, $raw)
+    if ((Invoke-Config '--get-options') -cne 'ui_language=en script_codepage=auto' -or
+        (Get-Item "$work/config.err").Length) { throw 'Invalid UI language did not silently fall back to English' }
+    foreach ($bad in '--ui_language=de','--ui_language=zh-cn','--script_codepage=gbk','--script_codepage=') {
+        Invoke-Config $bad 2 | Out-Null
+    }
+    if ((Get-FileHash $native).Hash -ne $nativeHash) { throw 'Language or codepage changed config.dat' }
+    $old = [IO.File]::ReadAllBytes($native)
+    Remove-Item -LiteralPath $path
     # Exercise non-default switches, keyboard, window size and per-key pad data.
     foreach ($key in 'bLogWindow','bLogFile','sizeWindow') { $old[$fields[$key].offset] = 1 }
     $old[$fields.mapKey.offset + 8] = 33
     $old[$fields.mapKey.offset + 12] = 2
-    [IO.File]::WriteAllBytes($path, $old)
-    $fields = Read-Settings $path
+    [IO.File]::WriteAllBytes($native, $old)
+    $fields = Read-Settings $native
     if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Invoke-Config '--get-display') -ne 'vsync=0 gpu=auto') { throw 'legacy defaults' }
     foreach ($offset in $fields.mapKey_size.offset,$fields.mapKey.offset,($fields.mapKey.offset + 4),16) {
         foreach ($n in -1,2147483647,0) {
             if ($n -eq 0 -and $offset -eq $fields.mapKey.offset + 4) { continue }
             $bad = $old.Clone()
             [BitConverter]::GetBytes([int]$n).CopyTo($bad,[int]$offset)
-            [IO.File]::WriteAllBytes($path, $bad)
-            $before = (Get-FileHash $path).Hash
+            [IO.File]::WriteAllBytes($native, $bad)
+            $before = (Get-FileHash $native).Hash
             Invoke-Config '--vsync=1' 1 | Out-Null
-            if ((Get-FileHash $path).Hash -ne $before) { throw 'Bad config overwritten' }
+            if ((Test-Path $path) -or (Get-FileHash $native).Hash -ne $before) { throw 'Bad config overwritten' }
         }
     }
-    [IO.File]::WriteAllBytes($path,$old)
+    [IO.File]::WriteAllBytes($native,$old)
+    if (Test-Path $path) { throw 'Migration happened during a read' }
+    $nativeHash = (Get-FileHash $native).Hash
+    $nativeTime = (Get-Item $native).LastWriteTimeUtc
+    $lock = [IO.File]::Open($native,'Open','Read','Read')
+    try { Invoke-Config '--backend=auto' | Out-Null } finally { $lock.Dispose() }
+    $before = (Get-FileHash $path).Hash
     $lock = [IO.File]::Open($path,'Open','Read','Read')
     try { Invoke-Config '--vsync=1' 1 | Out-Null } finally { $lock.Dispose() }
-    if ((Get-Item $path).Length -ne $old.Length -or (Get-ChildItem "$work/config.dat.*.tmp")) { throw 'atomic replace' }
-    Invoke-Config '--backend=auto' | Out-Null
+    if ((Get-FileHash $path).Hash -ne $before -or (Get-ChildItem "$work/*.dat.*.tmp")) { throw 'atomic replace' }
+    foreach ($key in 'cas_sharpness','fxaa_strength') {
+        foreach ($value in '','-1','+1','101','1.5','a','99999999999999999999','" 1"','"1 "') {
+            Invoke-Config "--$key=$value" 2 | Out-Null
+            $badRun = Start-Process -FilePath "$work/dnc.exe" -ArgumentList "--headless --frames 1 --$key=$value" -WorkingDirectory $work -WindowStyle Hidden -Wait -PassThru
+            if ($badRun.ExitCode -ne 1) { throw "executor accepted $key=$value" }
+        }
+    }
+    foreach ($arg in '--sprite_filter=bad','--sprite_filter=','--filter=bad','--filter=EASU') {
+        Invoke-Config $arg 2 | Out-Null
+        $badRun = Start-Process -FilePath "$work/dnc.exe" -ArgumentList "--headless --frames 1 $arg" -WorkingDirectory $work -WindowStyle Hidden -Wait -PassThru
+        if ($badRun.ExitCode -ne 1) { throw "executor accepted $arg" }
+    }
+    if ((Get-FileHash $path).Hash -ne $before) { throw 'invalid graphics value changed settings' }
+    foreach ($percent in 0,1,50,99,100) {
+        $other = 100 - $percent
+        Invoke-Config "--cas_sharpness=$percent --fxaa_strength=$other" | Out-Null
+        if ((Invoke-Config '--get-graphics') -ne "sprite_filter=linear filter=sharp_bilinear cas=0 cas_sharpness=$percent fxaa=0 fxaa_strength=$other gpu_boost=1") {
+            throw "graphics round trip at $percent"
+        }
+    }
+    Invoke-Config '--cas_sharpness=50 --fxaa_strength=100' | Out-Null
+    foreach ($mode in 'sharp','point','linear') {
+        Invoke-Config "--sprite_filter=$mode --filter=easu" | Out-Null
+        if ((Invoke-Config '--get-graphics') -ne "sprite_filter=$mode filter=easu cas=0 cas_sharpness=50 fxaa=0 fxaa_strength=100 gpu_boost=1") {
+            throw "sprite sampling round trip for $mode"
+        }
+    }
+    Invoke-Config '--filter=sharp_bilinear' | Out-Null
     $defaults = Read-Settings $path
     if ($defaults.mute.value -ne 0 -or (Invoke-Config '--get-mute') -ne 'mute=0') { throw 'mute default' }
     Invoke-Config '--mute=2' 2 | Out-Null
@@ -224,10 +292,13 @@ function Test-BackendSettings {
         if ([Convert]::ToHexString($fields[$key].raw) -ne [Convert]::ToHexString($result[$key].raw)) { throw "changed $key" }
     }
     $hash = (Get-FileHash $path).Hash
-    Test-WooBackend overrides '--backend=d3d11 --gpu=auto --vsync=0 --filter=sharp_bilinear --cas=0 --fxaa=0 --gpu_boost=1' d3d11
+    Test-WooBackend overrides '--backend=d3d11 --gpu=auto --vsync=0 --sprite_filter=sharp --filter=easu --cas=0 --fxaa=0 --cas_sharpness=0 --fxaa_strength=100 --gpu_boost=1' d3d11
     if ((Get-FileHash $path).Hash -ne $hash) { throw 'persistent CLI override' }
     foreach ($arg in '--cas=0','--fxaa=0','--gpu_boost=1','--filter=sharp_bilinear') { Invoke-Config $arg | Out-Null }
-    Write-Output "config.dat legacy keys, damaged records, atomic write and graphics round trips passed"
+    if ((Get-FileHash $native).Hash -ne $nativeHash -or (Get-Item $native).LastWriteTimeUtc -ne $nativeTime) {
+        throw 'Graphics-only save modified config.dat'
+    }
+    Write-Output "dnc_config.dat isolation, 10 native keys, damaged records, atomic write and graphics round trips passed"
 }
 
 function Test-TextTransform {
@@ -255,7 +326,7 @@ function Test-TextTransform {
     foreach ($mode in 'off','async') {
         $tag="glyph-$mode"
         $flags="--headless --jit=$mode --warp-render --backend=d3d11 --frames 5 --dump-frame $tag.bmp"
-        $run=Start-Process "$work/dnh_woo2.exe" -WorkingDirectory $work -ArgumentList $flags -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput "$work/$tag.out" -RedirectStandardError "$work/$tag.err"
+        $run=Start-Process "$work/dnc.exe" -WorkingDirectory $work -ArgumentList $flags -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput "$work/$tag.out" -RedirectStandardError "$work/$tag.err"
         if($run.ExitCode){throw "$tag failed"}
     }
     if((Get-FileHash "$work/glyph-off.bmp").Hash -ne (Get-FileHash "$work/glyph-async.bmp").Hash){throw 'JIT text transform mismatch'}
@@ -283,16 +354,16 @@ function Test-TextTransform {
 
 function Copy-MatrixGame([string]$game) {
         if (!(Test-Path "$game/script")) {
-        Copy-Item -LiteralPath "$base/dnh_woo2.exe", "$HSoBRoot/th_dnh.def", "$HSoBRoot/config.dat", "$PSScriptRoot/../tools/hsob-scenes.keys" -Destination $game
-            # Menu memory changes the selected character and equipment. Start each copy without saves.
+        Copy-Item -LiteralPath "$base/dnc.exe", "$HSoBRoot/th_dnh.def", "$HSoBRoot/config.dat", "$PSScriptRoot/../tools/hsob-scenes.keys" -Destination $game
+            # Saves change the selection and a local replay enables the replay menu entry.
             $package = (New-Item -ItemType Directory -Path "$game/script/th_hsob" -Force).FullName
-            Get-ChildItem -LiteralPath "$HSoBRoot/script/th_hsob" | Where-Object Name -ne 'data' | Copy-Item -Recurse -Destination $package
+            Get-ChildItem -LiteralPath "$HSoBRoot/script/th_hsob" | Where-Object Name -NotIn 'data','replay' | Copy-Item -Recurse -Destination $package
         }
 }
 
 function Start-Capture([string]$game, [string]$arguments) {
     # Wait for just the headless child. Drain both pipes concurrently.
-    $start=[Diagnostics.ProcessStartInfo]::new("$game/dnh_woo2.exe",$arguments)
+    $start=[Diagnostics.ProcessStartInfo]::new("$game/dnc.exe",$arguments)
     $start.WorkingDirectory=$game
     $start.UseShellExecute=$false
     $start.CreateNoWindow=$true
@@ -335,13 +406,13 @@ function Test-HSoB([string]$backend,[switch]$LaunchReference) {
                     $prepare=$script:offline
                     $prepare.WaitForExit()
                 } else {
-                    $prepare=Start-Process -FilePath "$game/dnh_woo2.exe" -ArgumentList '--precompile . --simd=avx2' -WorkingDirectory $game -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$game/prepare.out" -RedirectStandardError "$game/prepare.err"
+                    $prepare=Start-Process -FilePath "$game/dnc.exe" -ArgumentList '--precompile . --simd=avx2' -WorkingDirectory $game -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$game/prepare.out" -RedirectStandardError "$game/prepare.err"
                 }
                 if($prepare.ExitCode){throw (Get-Content "$game/prepare.err" -Raw)}
-                $cacheDir=Join-Path $game 'dnh_script_cache'
+                $cacheDir=Join-Path $game 'dnc_script_cache'
                 $script:manifest=@(Get-ChildItem -LiteralPath $cacheDir -File | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" })
             }
-        $cacheDir=Join-Path $game 'dnh_script_cache'
+        $cacheDir=Join-Path $game 'dnc_script_cache'
         if ($LaunchReference) {
             $Simd='avx2'
             $Jit='async'
@@ -388,7 +459,7 @@ function Test-HSoB([string]$backend,[switch]$LaunchReference) {
             if ($stdout -notmatch 'rgba_baseline=[1-9]\d* rgba_retained=0 ' -or $stdout -notmatch 'epoch=(?:[2-9]|[1-9]\d+) retired=[1-9]\d*') {
                 throw "Residency accounting failed in $game"
             }
-            $log = Get-Content -LiteralPath "$game/dnh_woo2.log" -Raw
+            $log = Get-Content -LiteralPath "$game/dnc.log" -Raw
             if (!$log -or $log -notmatch '(?s)/title/title00a\.png.*?/title/rank_select00\.png.*?/title/plPic\d+\.png.*?/world/stg1img/stgmqo01\.mqo') {
                 throw "Missing title, difficulty, player or stage 1 checkpoint in $game"
             }
@@ -416,16 +487,16 @@ function Test-HSoB([string]$backend,[switch]$LaunchReference) {
     if (!$HSoB1xOnly) {
         foreach ($n in $scenes.Keys | Sort-Object) {
             $name = "stage1.bmp.f$n.bmp"
-            & "$build/bin/dnh_graphics_test.exe" --compare-scene "$work/hsob-$backend-1/$name" "$work/hsob-$backend-2/$name" $scenes[$n]
+            & "$build/bin/dnc_graphics_test.exe" --compare-scene "$work/hsob-$backend-1/$name" "$work/hsob-$backend-2/$name" $scenes[$n]
             if ($LASTEXITCODE) { throw "$backend scene $n failed in $work" }
         }
-        & "$build/bin/dnh_graphics_test.exe" --compare-scene "$work/hsob-$backend-1/stage1.bmp" "$work/hsob-$backend-2/stage1.bmp" stage
+        & "$build/bin/dnc_graphics_test.exe" --compare-scene "$work/hsob-$backend-1/stage1.bmp" "$work/hsob-$backend-2/stage1.bmp" stage
         if ($LASTEXITCODE) { throw "$backend stage failed in $work" }
     }
     if ($backend -eq 'vulkan' -and (!$Matrix -or $softwareReference)) {
         foreach ($scale in $scales) {
             foreach ($name in @('stage1.bmp') + @($scenes.Keys | ForEach-Object { "stage1.bmp.f$_.bmp" })) {
-                & "$build/bin/dnh_graphics_test.exe" --compare-pixels "$work/hsob-d3d12-$scale/$name" "$work/hsob-vulkan-$scale/$name"
+                & "$build/bin/dnc_graphics_test.exe" --compare-pixels "$work/hsob-d3d12-$scale/$name" "$work/hsob-vulkan-$scale/$name"
                 if ($LASTEXITCODE) { throw "Vulkan difference at $name in $work" }
             }
         }
@@ -437,7 +508,7 @@ function Test-HSoB([string]$backend,[switch]$LaunchReference) {
                 # Hardware anisotropic sampling in the 3D scene is driver-dependent.
                 # Preserve byte equality for WARP and every 2D capture.
                 if ($Integrated -and $name -eq 'stage1.bmp') {
-                    & "$build/bin/dnh_graphics_test.exe" --compare-pixels "$work/hsob-d3d12-$scale/$name" "$work/hsob-d3d11-$scale/$name"
+                    & "$build/bin/dnc_graphics_test.exe" --compare-pixels "$work/hsob-d3d12-$scale/$name" "$work/hsob-d3d11-$scale/$name"
                     if ($LASTEXITCODE) { throw "Integrated stage difference in $work" }
                     continue
                 }
@@ -481,7 +552,7 @@ try {
             # other modes. No writable assets or cache files are shared.
             $game=(New-Item -ItemType Directory "$base/offline").FullName
             Copy-MatrixGame $game
-            $script:offline=Start-Process -FilePath "$game/dnh_woo2.exe" -ArgumentList '--precompile . --simd=avx2' -WorkingDirectory $game -WindowStyle Hidden -PassThru -RedirectStandardOutput "$game/prepare.out" -RedirectStandardError "$game/prepare.err"
+            $script:offline=Start-Process -FilePath "$game/dnc.exe" -ArgumentList '--precompile . --simd=avx2' -WorkingDirectory $game -WindowStyle Hidden -PassThru -RedirectStandardOutput "$game/prepare.out" -RedirectStandardError "$game/prepare.err"
             # Overlap the longest software run with the hardware-only cases.
             # It owns a separate game tree and is joined at the cross-backend check.
             $softwareRoot=(New-Item -ItemType Directory "$base/software").FullName

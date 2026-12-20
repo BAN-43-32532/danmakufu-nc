@@ -1,13 +1,44 @@
+#include <cassert>
+#include <climits>
+#include <cstring>
 #include "File.hpp"
+import std;
 #include "GstdUtility.hpp"
 #include "Logger.hpp"
-#include <cassert>
-#include <expected>
-#include <mutex>
-#include <zlib.h>
 #include "EngineServices.hpp"
 
 using namespace gstd;
+
+namespace {
+bool read_exact(Reader& reader, void* dst, DWORD size)
+{
+	return size == 0 || (dst != nullptr && reader.Read(dst, size) == size);
+}
+std::size_t reader_remaining(Reader& reader)
+{
+	if (auto* bb = dynamic_cast<ByteBuffer*>(&reader))
+		return bb->GetOffset() <= bb->GetSize() ? static_cast<std::size_t>(bb->GetSize() - bb->GetOffset()) : 0;
+	if (auto* f = dynamic_cast<File*>(&reader)) {
+		int const sz = f->GetSize();
+		LONG const pos = f->GetFilePointer();
+		return (sz >= 0 && pos >= 0 && pos <= sz) ? static_cast<std::size_t>(sz - pos) : 0;
+	}
+	return static_cast<std::size_t>(INT_MAX);
+}
+int apply_decompressed(ByteBuffer& buf, engine::result<std::vector<std::byte>> const& out)
+{
+	if (!out)
+		return 0;
+	int outSize = static_cast<int>(out->size());
+	buf.Clear();
+	if (outSize > 0) {
+		buf.SetSize(outSize);
+		memcpy(buf.GetPointer(0), out->data(), static_cast<std::size_t>(outSize));
+	}
+	buf.Seek(0);
+	return outSize;
+}
+}
 
 /**********************************************************
 //ByteBuffer
@@ -16,9 +47,9 @@ ByteBuffer::ByteBuffer():reserve_(0),size_(0),offset_(0),data_(&empty_) {}
 ByteBuffer::ByteBuffer(ByteBuffer& src):ByteBuffer(){Copy(src);}
 ByteBuffer::~ByteBuffer(){if(data_!=local_)delete[] data_;}
 int ByteBuffer::_GetReservedSize(){return reserve_;}
-void ByteBuffer::_Resize(int size)
+bool ByteBuffer::_Resize(int size)
 {
-    if(size<0)throw std::bad_array_new_length();
+    if (size < 0) return false;
     char* next=size<=capacity_?local_:new char[size];
     int copied=min(size,size_);
     if(next!=data_){
@@ -27,7 +58,8 @@ void ByteBuffer::_Resize(int size)
         data_=next;
     }
     if(size>copied)ZeroMemory(next+copied,size-copied);
-    reserve_=size_=size;
+    reserve_ = size_ = size;
+    return true;
 }
 void ByteBuffer::Copy(ByteBuffer& src)
 {
@@ -51,80 +83,62 @@ void ByteBuffer::Seek(int pos)
 	else if (offset_ > size_)
 		offset_ = size_;
 }
-void ByteBuffer::SetSize(int size)
+bool ByteBuffer::SetSize(int size)
 {
-	_Resize(size);
+	return _Resize(size);
 }
 DWORD ByteBuffer::Write(LPVOID buf, DWORD size)
 {
-	if (!size) return 0;
-	if (offset_ + size > reserve_) {
-		int sizeNew = (offset_ + size) * 2;
+	if (!size || !buf || offset_ < 0)
+		return 0;
+	std::uint64_t end = static_cast<std::uint64_t>(offset_) + size;
+	if (end > static_cast<std::uint64_t>(INT_MAX))
+		return 0;
+	if (end > static_cast<std::uint64_t>(reserve_)) {
+		int prev = size_;
+		int sizeNew = end > static_cast<std::uint64_t>(INT_MAX / 2) ? INT_MAX : static_cast<int>(end * 2);
 		_Resize(sizeNew);
-		size_ = 0; //あとで再計算
+		size_ = prev;
 	}
-
 	memcpy(&data_[offset_], buf, size);
-	offset_ += size;
+	offset_ += static_cast<int>(size);
 	size_ = max(size_, offset_);
 	return size;
 }
 DWORD ByteBuffer::Read(LPVOID buf, DWORD size)
 {
-	if (!size) return 0;
-	memcpy(buf, &data_[offset_], size);
-	offset_ += size;
-	return size;
+	if (!size || !buf || offset_ < 0 || offset_ >= size_)
+		return 0;
+	DWORD count = min(size, static_cast<DWORD>(size_ - offset_));
+	memcpy(buf, &data_[offset_], count);
+	offset_ += static_cast<int>(count);
+	return count;
 }
 char* ByteBuffer::GetPointer(int offset)
 {
-	if (offset > size_) {
-		throw gstd::wexception(L"ByteBuffer:インデックスエラー");
-	}
+	if (offset < 0 || offset > size_)
+		return nullptr;
 	return &data_[offset];
 }
 int ByteBuffer::Decompress()
 {
-	int size = size_ * 1000;
-	char* dest = new char[size];
-
-	z_stream infstream;
-	infstream.zalloc = Z_NULL;
-	infstream.zfree = Z_NULL;
-	infstream.opaque = Z_NULL;
-	infstream.avail_in = (uInt)size_;
-	infstream.next_in = (Bytef*)data_;
-	infstream.avail_out = (uInt)size;
-	infstream.next_out = (Bytef*)dest;
-
-	inflateInit(&infstream);
-	inflate(&infstream, Z_NO_FLUSH);
-	inflateEnd(&infstream);
-	if(data_!=local_)delete[] data_;
-	data_ = dest;
-	return infstream.total_out;
+	if (size_ <= 0)
+		return 0;
+	return apply_decompressed(
+		*this, engine::vfs::inflate_zlib(std::as_bytes(std::span(data_, static_cast<std::size_t>(size_))))
+	);
 }
 int ByteBuffer::Decompress(int size)
 {
-	char* dest = new char[size];
-
-	z_stream infstream;
-	infstream.zalloc = Z_NULL;
-	infstream.zfree = Z_NULL;
-	infstream.opaque = Z_NULL;
-	infstream.avail_in = (uInt)size_;
-	infstream.next_in = (Bytef*)data_;
-	infstream.avail_out = (uInt)size;
-	infstream.next_out = (Bytef*)dest;
-
-	inflateInit(&infstream);
-	inflate(&infstream, Z_NO_FLUSH);
-	inflateEnd(&infstream);
-	if(data_!=local_)delete[] data_;
-	data_ = dest;
-	size_ = size;
-	reserve_ = size;
-	return infstream.total_out;
+	if (size < 0 || size_ <= 0)
+		return 0;
+	return apply_decompressed(
+		*this,
+		engine::vfs::inflate_zlib(
+			std::as_bytes(std::span(data_, static_cast<std::size_t>(size_))),
+			static_cast<std::size_t>(size)
+		)
+	);
 }
 
 /**********************************************************
@@ -147,26 +161,9 @@ File::~File()
 bool File::CreateDirectory()
 {
 	std::wstring dir = PathProperty::GetFileDirectory(path_);
-	if (File::IsExists(dir))
+	if (dir.empty())
 		return true;
-
-	std::vector<std::wstring> str = StringUtility::Split(dir, L"\\/");
-	std::wstring tPath;
-	for (int iDir = 0; iDir < str.size(); iDir++) {
-		tPath += str[iDir] + L"\\";
-		WIN32_FIND_DATA fData;
-		HANDLE hFile = ::FindFirstFile(tPath.c_str(), &fData);
-		if (hFile == INVALID_HANDLE_VALUE) {
-			SECURITY_ATTRIBUTES attr;
-			attr.nLength = sizeof(SECURITY_ATTRIBUTES);
-			attr.lpSecurityDescriptor = NULL;
-			attr.bInheritHandle = FALSE;
-			::CreateDirectory(tPath.c_str(), &attr);
-		} else {
-			::FindClose(hFile);
-		}
-	}
-	return true;
+	return engine::vfs::create_directories(dir);
 }
 void File::Delete()
 {
@@ -199,13 +196,17 @@ bool File::IsDirectory()
 }
 int File::GetSize()
 {
-	if (hFile_ != NULL)
-		return ::GetFileSize(hFile_, NULL);
+	if (hFile_ != NULL) {
+		LARGE_INTEGER size{};
+		if (!::GetFileSizeEx(hFile_, &size)) return 0;
+		return size.QuadPart > INT_MAX ? INT_MAX : static_cast<int>(size.QuadPart);
+	}
 
 	int res = 0;
 	WIN32_FIND_DATA fData;
 	HANDLE hFile = ::FindFirstFile(path_.c_str(), &fData);
-	res = hFile != INVALID_HANDLE_VALUE ? ::GetFileSize(hFile, NULL) : 0;
+	if(hFile==INVALID_HANDLE_VALUE)return 0;
+	res=fData.nFileSizeHigh||fData.nFileSizeLow>INT_MAX?INT_MAX:int(fData.nFileSizeLow);
 	::FindClose(hFile);
 	return res;
 }
@@ -251,14 +252,16 @@ void File::Close()
 
 DWORD File::Read(LPVOID buf, DWORD size)
 {
+	if (hFile_ == NULL || !buf || !size) return 0;
 	DWORD res = 0;
-	::ReadFile(hFile_, buf, size, &res, NULL);
+	if (!::ReadFile(hFile_, buf, size, &res, NULL)) return 0;
 	return res;
 }
 DWORD File::Write(LPVOID buf, DWORD size)
 {
+	if (hFile_ == NULL || !buf || !size) return 0;
 	DWORD res = 0;
-	::WriteFile(hFile_, buf, size, &res, NULL);
+	if (!::WriteFile(hFile_, buf, size, &res, NULL)) return 0;
 	return res;
 }
 bool File::IsEqualsPath(std::wstring path1, std::wstring path2)
@@ -370,10 +373,14 @@ void ArchiveFileEntry::_WriteEntryRecord(ByteBuffer& buf)
 }
 void ArchiveFileEntry::_ReadEntryRecord(ByteBuffer& buf)
 {
-	dir_.resize(buf.ReadInteger());
-	buf.Read(&dir_[0], StringUtility::GetByteSize(dir_));
-	name_.resize(buf.ReadInteger());
-	buf.Read(&name_[0], StringUtility::GetByteSize(name_));
+	int dirLen = buf.ReadInteger();
+	if (dirLen < 0 || dirLen > (16 << 20)) return;
+	dir_.resize(static_cast<std::size_t>(dirLen));
+	buf.Read(dir_.data(), static_cast<DWORD>(StringUtility::GetByteSize(dir_)));
+	int nameLen = buf.ReadInteger();
+	if (nameLen < 0 || nameLen > (16 << 20)) return;
+	name_.resize(static_cast<std::size_t>(nameLen));
+	buf.Read(name_.data(), static_cast<DWORD>(StringUtility::GetByteSize(name_)));
 	buf.Read(&typeCompress_, sizeof(CompressType));
 	sizeData_ = buf.ReadInteger();
 	sizeCompressed_ = buf.ReadInteger();
@@ -393,7 +400,7 @@ bool FileArchiver::CreateArchiveFile(std::wstring path)
 	bool res = true;
 	File fileArchive(path);
 	if (!fileArchive.Create())
-		throw gstd::wexception(StringUtility::Format(L"ファイル作成失敗[%s]", path.c_str()).c_str());
+		return false;
 
 	fileArchive.Write((char*)&HEADER_ARCHIVEFILE[0], HEADER_ARCHIVEFILE.size());
 	fileArchive.WriteInteger(listEntry_.size());
@@ -426,7 +433,7 @@ bool FileArchiver::CreateArchiveFile(std::wstring path)
 		std::wstring path = entry->GetName();
 		File file(path);
 		if (!file.Open())
-			throw gstd::wexception(StringUtility::Format(L"ファイルオープン失敗[%s]", path.c_str()).c_str());
+			return false;
 
 		entry->_SetDataSize(file.GetSize());
 		entry->_SetOffset(fileArchive.GetFilePointer());
@@ -559,6 +566,7 @@ bool ArchiveFile::IsExists(std::wstring name)
 }
 ref_count_ptr<ByteBuffer> ArchiveFile::CreateEntryBuffer(ref_count_ptr<ArchiveFileEntry> entry)
 {
+ if (entry == NULL || entry->GetOffset() < 0 || entry->GetDataSize() < 0 || entry->GetCompressedDataSize() < 0) return NULL;
  engine::vfs::Entry source{entry->GetArchivePath(), {}, {}, static_cast<uint64_t>(entry->GetOffset()),
   static_cast<uint64_t>(entry->GetDataSize()), static_cast<uint64_t>(entry->GetCompressedDataSize()),
   entry->GetCompressType() == ArchiveFileEntry::CT_COMPRESS};
@@ -574,9 +582,9 @@ ref_count_ptr<ByteBuffer> ArchiveFile::CreateEntryBuffer(ref_count_ptr<ArchiveFi
 FileManager* FileManager::thisBase_ = NULL;
 struct FileManager::Loading {
  engine::vfs::FileSystem standalone;
+ engine::vfs::FileSystem* files{&standalone};
  engine::content::Catalog privateCatalog;
  engine::content::Catalog* catalog{&privateCatalog};
- engine::vfs::FileSystem* files{&standalone};
  std::wstring module = PathProperty::GetUnique(PathProperty::GetModuleDirectory());
 	// A queued event keeps just its registration alive. Reusing a listener address
 	// after removal cannot redirect old events to the new object.
@@ -590,6 +598,12 @@ struct FileManager::Loading {
 	engine::jobs::JobSystem* jobs{};
 	bool closed{};
 };
+
+namespace gstd {
+bool archive_mounted(FileManager const& manager, std::wstring_view path) {
+  return manager.loading_->files->is_mounted(path);
+}
+}
 
 FileManager::FileManager() : loading_(std::make_unique<Loading>()) {}
 FileManager::~FileManager()
@@ -606,6 +620,7 @@ void FileManager::BindJobs(EngineServices& services)
 {
 	loading_->jobs = &services.jobs;
 	loading_->files = &services.files;
+  mount_epoch_.fetch_add(1, std::memory_order_release);
   if(services.catalog) loading_->catalog=services.catalog;
 }
 
@@ -630,25 +645,45 @@ void FileManager::EndLoadThread()
 	if (state.fallback) jobs->stop();
 }
 
-bool FileManager::AddArchiveFile(std::wstring path)
+bool FileManager::AddArchiveFile(std::wstring path, std::uint64_t* confirmed)
 {
- std::wstring conflict;
- bool mounted{};
- loading_->catalog->change([&]{mounted=loading_->files->mount(path, &conflict).has_value();});
- if(mounted)return true;
- if (conflict.empty()) return false;
- auto log = StringUtility::Format(L"archive file entry already exists[%s]", conflict.c_str());
- Logger::WriteTop(log);
- throw wexception(log.c_str());
+  auto const epoch = MountEpoch();
+  if (IsArchiveMounted(path)) {
+    if (confirmed) *confirmed = epoch;
+    return true;
+  }
+  std::wstring conflict;
+  bool mounted{};
+  loading_->catalog->change([&] {
+    auto change = loading_->files->mount(path, &conflict);
+    mounted = change.has_value();
+    if (change.value_or(false)) mount_epoch_.fetch_add(1, std::memory_order_release);
+    // Capture the version while the catalog still excludes removal.
+    if (mounted && confirmed) *confirmed = MountEpoch();
+    return change.value_or(false);
+  });
+  if (mounted) return true;
+  if (conflict.empty()) return false;
+  auto log = StringUtility::Format(L"archive file entry already exists[%s]", conflict.c_str());
+  Logger::WriteTop(log);
+  return false;
 }
 bool FileManager::RemoveArchiveFile(std::wstring path)
 {
- loading_->catalog->change([&]{loading_->files->unmount(path);});
- return true;
+  loading_->catalog->change([&] {
+    auto removed = loading_->files->unmount(path);
+    mount_epoch_.fetch_add(1, std::memory_order_release);
+    return removed;
+  });
+  return true;
 }
 void FileManager::ClearArchives()
 {
- loading_->catalog->change([&]{loading_->files->clear();});
+  loading_->catalog->change([&] {
+    auto changed = loading_->files->clear();
+    mount_epoch_.fetch_add(1, std::memory_order_release);
+    return changed;
+  });
 }
 engine::result<engine::ByteSource> EngineServices::OpenSource(FileManager& manager, std::wstring const& path)
 {
@@ -661,7 +696,7 @@ ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path)
  auto const source = loading_->catalog->resolve(*loading_->files,PathProperty::GetUnique(path), loading_->module,ticket);
  if (!source) return NULL;
  ref_count_ptr<ArchiveFileEntry> entry;
- if (!source->name.empty()) {
+ if (!source->name.empty() || !source->directory.empty() || source->offset > 0 || source->compressed) {
   entry = new ArchiveFileEntry();
   entry->_SetArchivePath(source->path);
   entry->SetDirectory(source->directory);
@@ -681,19 +716,15 @@ ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path)
 ref_count_ptr<ByteBuffer> FileManager::_GetByteBuffer(ref_count_ptr<ArchiveFileEntry> entry)
 {
 	ref_count_ptr<ByteBuffer> res = NULL;
-	try {
-		Lock lock(lock_);
-		std::wstring key = entry->GetDirectory() + entry->GetName();
-		if (mapByteBuffer_.find(key) != mapByteBuffer_.end()) {
-			res = mapByteBuffer_[key];
-		} else {
-			res = ArchiveFile::CreateEntryBuffer(entry);
-			if (res != NULL)
-				mapByteBuffer_[key] = res;
-		}
-	} catch (...) {
+	Lock lock(lock_);
+	std::wstring key = entry->GetDirectory() + entry->GetName();
+	if (mapByteBuffer_.find(key) != mapByteBuffer_.end()) {
+		res = mapByteBuffer_[key];
+	} else {
+		res = ArchiveFile::CreateEntryBuffer(entry);
+		if (res != NULL)
+			mapByteBuffer_[key] = res;
 	}
-
 	return res;
 }
 void FileManager::_ReleaseByteBuffer(ref_count_ptr<ArchiveFileEntry> entry)
@@ -709,24 +740,24 @@ void FileManager::_ReleaseByteBuffer(ref_count_ptr<ArchiveFileEntry> entry)
 		}
 	}
 }
-void FileManager::AddLoadThreadEvent(ref_count_ptr<LoadThreadEvent> event)
+bool FileManager::AddLoadThreadEvent(ref_count_ptr<LoadThreadEvent> event)
 {
 	auto& state = *loading_;
 	std::lock_guard lock(state.gate);
-	if (state.closed && (!state.jobs || !state.jobs->is_loading_thread())) return;
+	if (state.closed && (!state.jobs || !state.jobs->is_loading_thread())) return false;
 	auto it = state.listeners.find(event->GetListener());
-	if (it == state.listeners.end()) return;
+	if (it == state.listeners.end()) return false;
 	if (!state.jobs) {
 		// Standalone tools that only read files never launch a pool.
 		auto jobs = std::make_unique<engine::jobs::JobSystem>();
-		if (!jobs->start({1})) throw wexception(L"Cannot start file loader");
+		if (!jobs->start({1})) return false;
 		state.fallback = std::move(jobs);
 		state.jobs = state.fallback.get();
 	}
-	if (!state.jobs->post_loading([registration = it->second, event] {
+	return static_cast<bool>(state.jobs->post_loading([registration = it->second, event] {
 		std::lock_guard guard(registration->callback);
 		if (registration->listener) registration->listener->CallFromLoadThread(event);
-	})) throw wexception(L"File loader unavailable");
+	}));
 }
 
 void FileManager::AddLoadThreadListener(LoadThreadListener* listener)
@@ -734,7 +765,7 @@ void FileManager::AddLoadThreadListener(LoadThreadListener* listener)
 	auto& state = *loading_;
 	std::lock_guard lock(state.gate);
 	if (state.closed || !listener || state.listeners.contains(listener)) return;
-	auto registration = std::make_shared<Loading::Registration>();
+	std::shared_ptr<Loading::Registration> registration = std::make_unique<Loading::Registration>();
 	registration->listener = listener;
 	state.listeners.emplace(listener, std::move(registration));
 }
@@ -798,9 +829,10 @@ bool ManagedFileReader::Open()
 	if (type_ == TYPE_NORMAL) {
 		res = file_->Open();
 	} else if (type_ == TYPE_ARCHIVED) {
-		res = file_->Open();
-		if (res) {
-			file_->Seek(entry_->GetOffset());
+		res = entry_ != NULL && file_->Open();
+		if (res && !file_->Seek(entry_->GetOffset())) {
+			file_->Close();
+			res = false;
 		}
 	} else if (type_ == TYPE_ARCHIVED_COMPRESSED) {
 		buffer_ = FileManager::GetBase()->_GetByteBuffer(entry_);
@@ -830,36 +862,40 @@ int ManagedFileReader::GetFileSize()
 }
 DWORD ManagedFileReader::Read(LPVOID buf, DWORD size)
 {
+	if (!buf || !size || offset_ < 0)
+		return 0;
 	DWORD res = 0;
+	auto clamp_read = [&](int total) -> DWORD {
+		if (offset_ >= total)
+			return 0;
+		return static_cast<DWORD>(min<std::uint64_t>(size, static_cast<std::uint64_t>(total - offset_)));
+	};
 	if (type_ == TYPE_NORMAL) {
 		res = file_->Read(buf, size);
-	} else if (type_ == TYPE_ARCHIVED) {
-		int read = size;
-		if (entry_->GetDataSize() < offset_ + size) {
-			read = entry_->GetDataSize() - offset_;
+	} else if (type_ == TYPE_ARCHIVED && entry_ != NULL) {
+		if (DWORD toRead = clamp_read(entry_->GetDataSize()))
+			res = file_->Read(buf, toRead);
+	} else if (type_ == TYPE_ARCHIVED_COMPRESSED && buffer_ != NULL) {
+		if (DWORD toRead = clamp_read(buffer_->GetSize())) {
+			memcpy(buf, buffer_->GetPointer(offset_), toRead);
+			res = toRead;
 		}
-		res = file_->Read(buf, read);
-	} else if (type_ == TYPE_ARCHIVED_COMPRESSED) {
-		int read = size;
-		if (buffer_->GetSize() < offset_ + size) {
-			read = buffer_->GetSize() - offset_;
-		}
-		memcpy(buf, &buffer_->GetPointer()[offset_], read);
-		res = read;
 	}
-	offset_ += res;
+	std::uint64_t next = static_cast<std::uint64_t>(offset_) + res;
+	offset_ = next > static_cast<std::uint64_t>(INT_MAX) ? INT_MAX : static_cast<int>(next);
 	return res;
 }
 BOOL ManagedFileReader::SetFilePointerBegin()
 {
 	BOOL res = FALSE;
-	offset_ = 0;
 	if (type_ == TYPE_NORMAL) {
 		res = file_->SetFilePointerBegin();
 	} else if (type_ == TYPE_ARCHIVED) {
-		res = file_->Seek(entry_->GetOffset());
+		if (entry_ != NULL) res = file_->Seek(entry_->GetOffset());
 	} else if (type_ == TYPE_ARCHIVED_COMPRESSED) {
+		if (buffer_ != NULL) res = TRUE;
 	}
+	if (res == TRUE) offset_ = 0;
 	return res;
 }
 BOOL ManagedFileReader::SetFilePointerEnd()
@@ -867,10 +903,15 @@ BOOL ManagedFileReader::SetFilePointerEnd()
 	BOOL res = FALSE;
 	if (type_ == TYPE_NORMAL) {
 		res = file_->SetFilePointerEnd();
-		offset_ = file_->GetSize();
+		if (res == TRUE) offset_ = file_->GetSize();
 	} else if (type_ == TYPE_ARCHIVED) {
-		res = file_->Seek(entry_->GetOffset() + entry_->GetDataSize());
-		offset_ = entry_->GetDataSize();
+		if (entry_ != NULL) {
+			std::int64_t target = static_cast<std::int64_t>(entry_->GetOffset()) + entry_->GetDataSize();
+			if (target >= 0 && target <= LONG_MAX) {
+				res = file_->Seek(static_cast<LONG>(target));
+				if (res == TRUE) offset_ = entry_->GetDataSize();
+			}
+		}
 	} else if (type_ == TYPE_ARCHIVED_COMPRESSED) {
 		if (buffer_ != NULL) {
 			offset_ = buffer_->GetSize();
@@ -881,18 +922,19 @@ BOOL ManagedFileReader::SetFilePointerEnd()
 }
 BOOL ManagedFileReader::Seek(LONG offset)
 {
+	if (offset < 0) return FALSE;
 	BOOL res = FALSE;
 	if (type_ == TYPE_NORMAL) {
-		res = file_->Seek(offset);
+		if (file_->GetHandle() != NULL && offset <= file_->GetSize()) res = file_->Seek(offset);
 	} else if (type_ == TYPE_ARCHIVED) {
-		res = file_->Seek(entry_->GetOffset() + offset);
-	} else if (type_ == TYPE_ARCHIVED_COMPRESSED) {
-		if (buffer_ != NULL) {
-			res = TRUE;
+		if (entry_ != NULL && offset <= entry_->GetDataSize()) {
+			std::int64_t target = static_cast<std::int64_t>(entry_->GetOffset()) + offset;
+			if (target <= LONG_MAX) res = file_->Seek(static_cast<LONG>(target));
 		}
+	} else if (type_ == TYPE_ARCHIVED_COMPRESSED) {
+		if (buffer_ != NULL && offset <= buffer_->GetSize()) res = TRUE;
 	}
-	if (res == TRUE)
-		offset_ = offset;
+	if (res == TRUE) offset_ = offset;
 	return res;
 }
 LONG ManagedFileReader::GetFilePointer()
@@ -901,7 +943,7 @@ LONG ManagedFileReader::GetFilePointer()
 	if (type_ == TYPE_NORMAL) {
 		res = file_->GetFilePointer();
 	} else if (type_ == TYPE_ARCHIVED) {
-		res = file_->GetFilePointer() - entry_->GetOffset();
+		res = (entry_ != NULL && file_->GetHandle() != NULL) ? (file_->GetFilePointer() - entry_->GetOffset()) : -1;
 	} else if (type_ == TYPE_ARCHIVED_COMPRESSED) {
 		if (buffer_ != NULL) {
 			res = offset_;
@@ -941,21 +983,37 @@ int RecordEntry::_GetEntryRecordSize()
 void RecordEntry::_WriteEntryRecord(Writer& writer)
 {
 	writer.WriteCharacter(type_);
-	writer.WriteInteger(key_.size());
-	writer.Write(&key_[0], key_.size());
+	writer.WriteInteger(static_cast<int>(key_.size()));
+	if (!key_.empty()) writer.Write(key_.data(), static_cast<DWORD>(key_.size()));
 
 	writer.WriteInteger(buffer_.GetSize());
-	writer.Write(buffer_.GetPointer(), buffer_.GetSize());
+	if (buffer_.GetSize() > 0) writer.Write(buffer_.GetPointer(), static_cast<DWORD>(buffer_.GetSize()));
 }
-void RecordEntry::_ReadEntryRecord(Reader& reader)
+bool RecordEntry::_ReadEntryRecord(Reader& reader)
 {
-	type_ = reader.ReadCharacter();
-	key_.resize(reader.ReadInteger());
-	reader.Read(&key_[0], key_.size());
+	int keySize = 0;
+	if (!read_exact(reader, &type_, sizeof(type_)) || !read_exact(reader, &keySize, sizeof(keySize)))
+		return false;
+	std::size_t rem = reader_remaining(reader);
+	if (keySize < 0 || static_cast<std::size_t>(keySize) > rem || keySize > (64 << 20))
+		return false;
+	key_.resize(static_cast<std::size_t>(keySize));
+	if (!read_exact(reader, key_.data(), static_cast<DWORD>(keySize)))
+		return false;
 
+	int valSize = 0;
+	if (!read_exact(reader, &valSize, sizeof(valSize)))
+		return false;
+	rem = reader_remaining(reader);
+	if (valSize < 0 || static_cast<std::size_t>(valSize) > rem || valSize > (256 << 20))
+		return false;
+	if (type_ == TYPE_STRING_W && (valSize % static_cast<int>(sizeof(wchar_t))) != 0)
+		return false;
 	buffer_.Clear();
-	buffer_.SetSize(reader.ReadInteger());
-	reader.Read(buffer_.GetPointer(), buffer_.GetSize());
+	buffer_.SetSize(valSize);
+	if (!read_exact(reader, buffer_.GetPointer(), static_cast<DWORD>(valSize)))
+		return false;
+    return true;
 }
 
 /**********************************************************
@@ -1002,68 +1060,71 @@ void RecordBuffer::Write(Writer& writer)
 		entry->_WriteEntryRecord(writer);
 	}
 }
-void RecordBuffer::Read(Reader& reader)
+bool RecordBuffer::Read(Reader& reader)
 {
 	this->Clear();
-	int countEntry = reader.ReadInteger();
+	int countEntry = 0;
+	if (!read_exact(reader, &countEntry, sizeof(countEntry)))
+		return false;
+	std::size_t const rem = reader_remaining(reader);
+	if (countEntry < 0 || static_cast<std::size_t>(countEntry) > rem / 9)
+		return false;
 	for (int iEntry = 0; iEntry < countEntry; iEntry++) {
 		ref_count_ptr<RecordEntry> entry = new RecordEntry();
-		entry->_ReadEntryRecord(reader);
+		if (!entry->_ReadEntryRecord(reader)) { Clear(); return false; }
 
 		std::string key = entry->GetKey();
+		if (mapEntry_.contains(key))
+			{ Clear(); return false; }
 		mapEntry_[key] = entry;
 	}
+    return true;
 }
-bool RecordBuffer::WriteToFile(std::wstring path, std::string header)
+bool RecordBuffer::WriteToFile(std::wstring path, std::string header, bool durable)
 {
-	File file(path);
-	if (!file.Create())
-		return false;
-
-	file.Write((char*)&header[0], header.size());
-	Write(file);
-	file.Close();
-
-	return true;
+	ByteBuffer bytes;
+	if (!header.empty())
+		bytes.Write(header.data(), static_cast<DWORD>(header.size()));
+	Write(bytes);
+	return engine::vfs::write_file_atomic(
+		path, std::as_bytes(std::span(bytes.GetPointer(), static_cast<std::size_t>(bytes.GetSize()))), durable
+	);
 }
 bool RecordBuffer::ReadFromFile(std::wstring path, std::string header)
 {
-	File file(path);
-	if (!file.Open())
+	this->Clear();
+	auto raw = engine::vfs::read_file_bytes(path, header.size() + sizeof(int));
+	if (!raw)
 		return false;
-
-	std::string fHead;
-	fHead.resize(header.size());
-	file.Read(&fHead[0], fHead.size());
-	if (fHead != header)
+	ByteBuffer buf;
+	buf.SetSize(static_cast<int>(raw->size()));
+	if (!raw->empty())
+		memcpy(buf.GetPointer(0), raw->data(), raw->size());
+	std::string fHead(header.size(), '\0');
+	if (buf.Read(fHead.data(), static_cast<DWORD>(fHead.size())) != fHead.size() || fHead != header)
 		return false;
-
-	Read(file);
-	file.Close();
-
+	if (!Read(buf) || buf.GetOffset() != buf.GetSize()) { Clear(); return false; }
 	return true;
 }
 int RecordBuffer::GetEntryType(std::string key)
 {
-	if (!IsExists(key))
-		return RecordEntry::TYPE_NOENTRY;
-	return mapEntry_[key]->GetType();
+	return IsExists(key) ? mapEntry_[key]->GetType() : RecordEntry::TYPE_NOENTRY;
 }
 int RecordBuffer::GetEntrySize(std::string key)
 {
-	if (!IsExists(key))
-		return 0;
-	ByteBuffer& buffer = mapEntry_[key]->GetBufferRef();
-	return buffer.GetSize();
+	return IsExists(key) ? mapEntry_[key]->GetBufferRef().GetSize() : 0;
 }
 bool RecordBuffer::GetRecord(std::string key, LPVOID buf, DWORD size)
 {
 	if (!IsExists(key))
 		return false;
+	if (!size)
+		return true;
+	if (!buf)
+		return false;
 	ByteBuffer& buffer = mapEntry_[key]->GetBufferRef();
 	buffer.Seek(0);
-	buffer.Read(buf, size);
-	return true;
+	return buffer.Read(buf, size) == size;
 }
 bool RecordBuffer::GetRecordAsBoolean(std::string key)
 {
@@ -1093,19 +1154,17 @@ std::string RecordBuffer::GetRecordAsStringA(std::string key)
 {
 	if (!IsExists(key))
 		return "";
-
 	std::string res;
 	ref_count_ptr<RecordEntry> entry = mapEntry_[key];
 	int type = entry->GetType();
 	ByteBuffer& buffer = entry->GetBufferRef();
 	buffer.Seek(0);
 	if (type == RecordEntry::TYPE_STRING_A) {
-		res.resize(buffer.GetSize());
-		buffer.Read(&res[0], buffer.GetSize());
+		res.resize(static_cast<std::size_t>(buffer.GetSize()));
+		buffer.Read(res.data(), static_cast<DWORD>(res.size()));
 	} else if (type == RecordEntry::TYPE_STRING_W) {
-		std::wstring wstr;
-		wstr.resize(buffer.GetSize() / sizeof(wchar_t));
-		buffer.Read(&wstr[0], buffer.GetSize());
+		std::wstring wstr(static_cast<std::size_t>(buffer.GetSize()) / sizeof(wchar_t), L'\0');
+		buffer.Read(wstr.data(), static_cast<DWORD>(wstr.size() * sizeof(wchar_t)));
 		res = StringUtility::ConvertWideToMulti(wstr);
 	}
 	return res;
@@ -1114,21 +1173,18 @@ std::wstring RecordBuffer::GetRecordAsStringW(std::string key)
 {
 	if (!IsExists(key))
 		return {};
-
 	std::wstring res;
 	ref_count_ptr<RecordEntry> entry = mapEntry_[key];
 	int type = entry->GetType();
 	ByteBuffer& buffer = entry->GetBufferRef();
 	buffer.Seek(0);
 	if (type == RecordEntry::TYPE_STRING_A) {
-		std::string str;
-		str.resize(buffer.GetSize());
-		buffer.Read(&str[0], buffer.GetSize());
-
+		std::string str(static_cast<std::size_t>(buffer.GetSize()), '\0');
+		buffer.Read(str.data(), static_cast<DWORD>(str.size()));
 		res = StringUtility::ConvertMultiToWide(str);
 	} else if (type == RecordEntry::TYPE_STRING_W) {
-		res.resize(buffer.GetSize() / sizeof(wchar_t));
-		buffer.Read(&res[0], buffer.GetSize());
+		res.resize(static_cast<std::size_t>(buffer.GetSize()) / sizeof(wchar_t));
+		buffer.Read(res.data(), static_cast<DWORD>(res.size() * sizeof(wchar_t)));
 	}
 	return res;
 }
@@ -1138,16 +1194,17 @@ bool RecordBuffer::GetRecordAsRecordBuffer(std::string key, RecordBuffer& record
 		return false;
 	ByteBuffer& buffer = mapEntry_[key]->GetBufferRef();
 	buffer.Seek(0);
-	record.Read(buffer);
+	if (!record.Read(buffer) || buffer.GetOffset() != buffer.GetSize()) { record.Clear(); return false; }
 	return true;
 }
 void RecordBuffer::SetRecord(int type, std::string key, LPVOID buf, DWORD size)
 {
+	if (!buf && size) return;
 	ref_count_ptr<RecordEntry> entry = new RecordEntry();
 	entry->SetType((char)type);
 	entry->SetKey(key);
 	ByteBuffer& buffer = entry->GetBufferRef();
-	buffer.SetSize(size);
+	buffer.SetSize(static_cast<int>(size));
 	buffer.Write(buf, size);
 	mapEntry_[key] = entry;
 }
@@ -1192,67 +1249,62 @@ bool PropertyFile::Load(std::wstring path)
 		}
 
 		int size = reader->GetFileSize();
+		if (size < 0) return false;
 		text.resize(size);
-		reader->Read(&text[0], size);
+		if (size && reader->Read(text.data(), size) != DWORD(size)) return false;
 	} else {
 		File file(path);
 		if (!file.Open())
 			return false;
 
 		int size = file.GetSize();
+		if (size < 0) return false;
 		text.resize(size);
-		file.Read(&text[0], size);
+		if (size && file.Read(text.data(), size) != DWORD(size)) return false;
 	}
 
 	bool res = false;
 	int line = 1;
-	try {
-		gstd::Scanner scanner(text);
-		while (scanner.HasNext()) {
-			line = scanner.GetCurrentLine();
-			gstd::Token& tok = scanner.Next();
-			if (tok.GetType() != Token::TK_ID)
-				continue;
-			std::wstring key = tok.GetElement();
-			while (true) {
-				tok = scanner.Next();
-				if (tok.GetType() == Token::TK_EQUAL)
-					break;
-				key += tok.GetElement();
-			}
-
-			std::wstring value;
-			try {
-				int posS = scanner.GetCurrentPointer();
-				int posE = posS;
-				while (true) {
-					bool bEndLine = false;
-					if (!scanner.HasNext()) {
-						bEndLine = true;
-					} else {
-						tok = scanner.Next();
-						bEndLine = tok.GetType() == Token::TK_NEWLINE;
-					}
-
-					if (bEndLine) {
-						posE = scanner.GetCurrentPointer();
-						value = scanner.GetString(posS, posE);
-						value = StringUtility::Trim(value);
-						break;
-					}
-				}
-			} catch (...) {
-			}
-
-			mapEntry_[key] = value;
+	gstd::Scanner scanner(text);
+	while (scanner.HasNext()) {
+		line = scanner.GetCurrentLine();
+		gstd::Token& tok = scanner.Next();
+		if (tok.GetType() != Token::TK_ID)
+			continue;
+		std::wstring key = tok.GetElement();
+		while (true) {
+			tok = scanner.Next();
+			if (scanner.HasError() || tok.GetType() == Token::TK_EQUAL)
+				break;
+			key += tok.GetElement();
 		}
 
-		res = true;
-	} catch (gstd::wexception& e) {
-		mapEntry_.clear();
-		Logger::WriteTop(
-			ErrorUtility::GetParseErrorMessage(path, line, e.what()));
-		res = false;
+		std::wstring value;
+		int posS = scanner.GetCurrentPointer();
+		int posE = posS;
+		while (true) {
+			bool bEndLine = false;
+			if (!scanner.HasNext()) {
+				bEndLine = true;
+			} else {
+				tok = scanner.Next();
+				bEndLine = tok.GetType() == Token::TK_NEWLINE;
+			}
+
+			if (bEndLine) {
+				posE = scanner.GetCurrentPointer();
+				value = scanner.GetString(posS, posE);
+				value = StringUtility::Trim(value);
+				break;
+			}
+		}
+		mapEntry_[key] = value;
+	}
+
+	res = !scanner.HasError();
+	if (!res) {
+	    mapEntry_.clear();
+	    Logger::WriteTop(ErrorUtility::GetParseErrorMessage(path, line, scanner.GetErrorMessage()));
 	}
 	return res;
 }

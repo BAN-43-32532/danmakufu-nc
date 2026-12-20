@@ -11,15 +11,17 @@ module;
 #include <d3dcompiler.h>
 #include <dxgi1_6.h>
 #include <windows.h>
+#include <unknwn.h>
 
 #include "builtin.hpp"
-#include "com.hpp"
 
-module dnh.engine.graphics;
+module dnc.engine.graphics;
 import std;
-import dnh.engine.math;
-import dnh.engine.shader;
-import dnh.engine.core.types;
+import dnc.engine.math;
+import dnc.engine.shader;
+import dnc.engine.core.types;
+
+#include "com.hpp"
 
 namespace engine::graphics {
 using namespace detail;
@@ -79,8 +81,9 @@ struct Slice {
   std::uint64_t                  fence_value{};
 
   auto reserve(ID3D12Device* device, std::size_t required) -> HRESULT {
-    if (required <= bytes) return S_OK;
-    auto const          size = std::max<std::size_t>(tile, required);
+    auto const padded = (required + 256 + 255) & ~std::size_t{255};
+    if (padded <= bytes) return S_OK;
+    auto const          size = std::max<std::size_t>(tile, padded);
     Com<ID3D12Resource> next;
     auto                hr = buffer(device, size, D3D12_HEAP_TYPE_UPLOAD, next);
     if (FAILED(hr)) return hr;
@@ -161,14 +164,28 @@ struct Queue {
     return ID3D12GraphicsCommandList_Reset(slot.commands.get(), slot.allocator.get(), nullptr);
   }
 
-  auto execute() -> HRESULT {
+  auto execute(ID3D12Device* device = nullptr) -> HRESULT {
     auto&      slot = current();
     auto const hr   = ID3D12GraphicsCommandList_Close(slot.commands.get());
     if (FAILED(hr)) return hr;
     auto* list = reinterpret_cast<ID3D12CommandList*>(slot.commands.get());
     ID3D12CommandQueue_ExecuteCommandLists(queue.get(), 1, &list);
     auto const result = ID3D12CommandQueue_Signal(queue.get(), fence.get(), serial + 1);
-    if (SUCCEEDED(result)) slot.fence_value = ++serial;
+    if (SUCCEEDED(result)) {
+      slot.fence_value = ++serial;
+      return result;
+    }
+    Com<ID3D12Fence> drain;
+    if (
+      device
+      && SUCCEEDED(ID3D12Device_CreateFence(device, 0, D3D12_FENCE_FLAG_NONE, IID_ID3D12Fence, drain.address()))
+      && SUCCEEDED(ID3D12CommandQueue_Signal(queue.get(), drain.get(), 1))
+      && SUCCEEDED(ID3D12Fence_SetEventOnCompletion(drain.get(), 1, event))
+    ) {
+      WaitForSingleObject(event, INFINITE);
+    } else {
+      static_cast<void>(wait(serial));
+    }
     return result;
   }
 };
@@ -177,6 +194,7 @@ struct Page {
   std::uint64_t              alignment{};
   Com<ID3D12Heap>            heap;
   bool                       target{};
+  std::size_t                live_tiles{};
   std::vector<unsigned char> used;
 
   auto find(std::size_t count) const -> std::size_t {
@@ -350,9 +368,10 @@ struct D3d12Backend::Impl {
   Com<ID3D12Device>                               device;
   Com<ID3D12InfoQueue>                            info;
   Queue                                           graphics, copy;
+  std::uint64_t                                   last_waited_copy_serial{};
   Com<IDXGISwapChain3>                            swap;
   HANDLE                                          latency{};
-  bool                                            tearing{};
+  bool                                            vsync_off{}, tearing{};
   std::array<Surface, back_count>                 buffers;
   Descriptors                                     srv, rtv, visible, dsv;
   std::vector<Effect>                             effects;
@@ -386,7 +405,11 @@ struct D3d12Backend::Impl {
     return false;
   }
 
-  auto idle() -> bool { return check(graphics.wait(graphics.serial)) && check(copy.wait(copy.serial)); }
+  auto idle() -> bool {
+    if (!check(graphics.wait(graphics.serial)) || !check(copy.wait(copy.serial))) return false;
+    last_waited_copy_serial = copy.serial;
+    return true;
+  }
 
   auto select(DeviceConfig const& config) -> bool {
     if (config.enable_debug_layer) {
@@ -451,8 +474,9 @@ struct D3d12Backend::Impl {
                         ? IDXGIFactory6_EnumAdapterByGpuPreference(
                             preferred.get(),
                             i,
-                            config.gpu == gpu_preference::integrated ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
-                                                                     : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                            config.gpu == gpu_preference::integrated         ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
+                            : config.gpu == gpu_preference::high_performance ? DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE
+                                                                             : DXGI_GPU_PREFERENCE_UNSPECIFIED,
                             IID_IDXGIAdapter1,
                             adapter.address()
                           )
@@ -707,12 +731,13 @@ struct D3d12Backend::Impl {
   auto window(DeviceConfig const& config) -> bool {
     Com<IDXGIFactory5> features;
     BOOL               supported{};
-    tearing = config.allow_tearing
-           && SUCCEEDED(IDXGIFactory4_QueryInterface(factory.get(), IID_IDXGIFactory5, features.address()))
-           && SUCCEEDED(IDXGIFactory5_CheckFeatureSupport(
+    vsync_off = config.allow_tearing;
+    tearing   = vsync_off
+             && SUCCEEDED(IDXGIFactory4_QueryInterface(factory.get(), IID_IDXGIFactory5, features.address()))
+             && SUCCEEDED(IDXGIFactory5_CheckFeatureSupport(
              features.get(), DXGI_FEATURE_PRESENT_ALLOW_TEARING, &supported, sizeof(supported)
            ))
-           && supported;
+             && supported;
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width            = config.width;
     desc.Height           = config.height;
@@ -800,11 +825,12 @@ struct D3d12Backend::Impl {
     }
     auto const alloc = ID3D12Device_GetResourceAllocationInfo(device.get(), 0, 1, &desc);
     if (alloc.SizeInBytes == UINT64_MAX || !alloc.Alignment) return check(E_INVALIDARG);
-    auto const alignment = s.samples > 1 ? std::uint64_t{D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT} : tile;
+    auto const fallback  = s.samples > 1 ? std::uint64_t{D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT} : tile;
+    auto const alignment = std::max(fallback, alloc.Alignment);
     s.tiles              = (alloc.SizeInBytes + alignment - 1) / alignment;
     for (s.page = 0; s.page < pages.size(); ++s.page) {
       auto const& page = pages[s.page];
-      if (page.target != s.target || page.alignment != alignment) continue;
+      if (!page.heap.get() || page.target != s.target || page.alignment != alignment) continue;
       s.offset = page.find(s.tiles);
       if (s.offset < page.used.size()) break;
     }
@@ -820,8 +846,14 @@ struct D3d12Backend::Impl {
         s.target ? D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES : D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES
       };
       if (!check(ID3D12Device_CreateHeap(device.get(), &heap, IID_ID3D12Heap, page.heap.address()))) return false;
-      s.offset = 0;
-      pages.push_back(std::move(page));
+      s.offset        = 0;
+      auto empty_slot = std::ranges::find_if(pages, [](auto const& p) { return !p.heap.get(); });
+      if (empty_slot != pages.end()) {
+        s.page      = static_cast<std::size_t>(empty_slot - pages.begin());
+        *empty_slot = std::move(page);
+      } else {
+        pages.push_back(std::move(page));
+      }
     }
     auto& page = pages[s.page];
     if (!check(ID3D12Device_CreatePlacedResource(
@@ -836,13 +868,24 @@ struct D3d12Backend::Impl {
         )))
       return false;
     std::fill_n(page.used.data() + s.offset, s.tiles, 1);
+    page.live_tiles += s.tiles;
     return true;
   }
 
   auto free_range(Surface& s) -> void {
     if (!s.resource.get()) return;
     s.resource.reset();
-    std::fill_n(pages[s.page].used.data() + s.offset, s.tiles, 0);
+    auto& page = pages[s.page];
+    std::fill_n(page.used.data() + s.offset, s.tiles, 0);
+    page.live_tiles -= s.tiles;
+    if (page.live_tiles == 0) {
+      auto const spares = std::ranges::count_if(pages, [](auto const& p) { return p.heap.get() && p.live_tiles == 0; });
+      if (spares > 1) {
+        page.heap.reset();
+        page.used.clear();
+        page.alignment = 0;
+      }
+    }
   }
 
   auto release(unsigned index) -> void {
@@ -921,15 +964,23 @@ struct D3d12Backend::Impl {
   }
 
   struct Cursor {
-    std::size_t          offset;
-    unsigned             descriptor;
-    Surface const*       active{};
-    ID3D12RootSignature* signature{};
-    ID3D12PipelineState* pipeline{};
-    TextureHandle        texture{};
-    PipelineKey          key{};
-    Constants            constants{};
+    std::size_t              offset;
+    unsigned                 descriptor;
+    Surface const*           active{};
+    ID3D12RootSignature*     signature{};
+    ID3D12PipelineState*     pipeline{};
+    Effect const*            effect{};
+    TextureHandle            texture{};
+    PipelineKey              key{};
+    Constants                constants{};
+    D3D12_PRIMITIVE_TOPOLOGY topology{D3D_PRIMITIVE_TOPOLOGY_UNDEFINED};
   };
+
+  auto set_topology(Cursor& cursor, ID3D12GraphicsCommandList* list, D3D12_PRIMITIVE_TOPOLOGY next) -> void {
+    if (cursor.topology == next) return;
+    ID3D12GraphicsCommandList_IASetPrimitiveTopology(list, next);
+    cursor.topology = next;
+  }
 
   auto bind(
     Cursor&              cursor,
@@ -977,7 +1028,7 @@ struct D3d12Backend::Impl {
         ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(
           list, 2, ID3D12Resource_GetGPUVirtualAddress(slot.upload.get()) + cursor.offset
         );
-        cursor.offset += binding.cbuffer_bytes.size();
+        cursor.offset += (binding.cbuffer_bytes.size() + 255) & ~std::size_t{255};
       }
     }
     if (update) {
@@ -992,12 +1043,13 @@ struct D3d12Backend::Impl {
       ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(list, 0, scene_words, &values, 0);
       cursor.constants = values;
     }
-    if (changed || effect || cursor.key != key) {
+    if (changed || cursor.effect != effect || cursor.key != key) {
       auto& cache = effect ? effect->pipelines : pipelines;
       auto* next  = cache.at(key).get();
       if (cursor.pipeline != next) ID3D12GraphicsCommandList_SetPipelineState(list, next);
       cursor.pipeline = next;
       cursor.key      = key;
+      cursor.effect   = effect;
     }
   }
 
@@ -1054,11 +1106,16 @@ struct D3d12Backend::Impl {
     cursor.active            = &target;
     auto const       samples = target.output().samples;
     auto const&      r       = pass.clear_rect;
-    D3D12_RECT const region{r.left, r.top, r.right, r.bottom};
-    auto const*      area = r.right > r.left && r.bottom > r.top ? &region : nullptr;
-    auto const       view = begin_target(pass.target, pass.clear, area);
-    auto const&      rect = pass.viewport;
-    D3D12_VIEWPORT   vp{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
+    bool const       partial = r.right > r.left && r.bottom > r.top;
+    auto const       clamped = clamp_region(r, {target.width, target.height});
+    D3D12_RECT const region{clamped.left, clamped.top, clamped.right, clamped.bottom};
+    bool const       empty_clear = partial && (clamped.right <= clamped.left || clamped.bottom <= clamped.top);
+    auto const*      area        = partial && !empty_clear ? &region : nullptr;
+    auto             clear       = pass.clear;
+    if (empty_clear) clear.enabled = false;
+    auto const     view = begin_target(pass.target, clear, area);
+    auto const&    rect = pass.viewport;
+    D3D12_VIEWPORT vp{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
     if (rect.right > rect.left && rect.bottom > rect.top) {
       vp = {
         static_cast<float>(rect.left),
@@ -1068,7 +1125,8 @@ struct D3d12Backend::Impl {
         0,
         1
       };
-      D3D12_RECT const clip{rect.left, rect.top, rect.right, rect.bottom};
+      auto const       c = clamp_region(rect, {target.width, target.height});
+      D3D12_RECT const clip{c.left, c.top, c.right, c.bottom};
       ID3D12GraphicsCommandList_RSSetViewports(list, 1, &vp);
       ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &clip);
     }
@@ -1076,7 +1134,7 @@ struct D3d12Backend::Impl {
     auto const depth = dsv.cpu(pass.target.index);
     if (target.depth) {
       target.depth->transition(list, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-      if (pass.clear_depth.enabled)
+      if (pass.clear_depth.enabled && !empty_clear)
         ID3D12GraphicsCommandList_ClearDepthStencilView(
           list, depth, D3D12_CLEAR_FLAG_DEPTH, pass.clear_depth.depth, 0, area ? 1u : 0u, area
         );
@@ -1102,6 +1160,7 @@ struct D3d12Backend::Impl {
         values.options = {pass.fog.start, 1 / (pass.fog.end - pass.fog.start), 0, 0};
       }
       bind(cursor, mesh_key(draw, samples), draw.texture, values);
+      set_topology(cursor, list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
       ID3D12GraphicsCommandList_IASetVertexBuffers(list, 0, 1, &mesh.vertices);
       ID3D12GraphicsCommandList_IASetIndexBuffer(list, &mesh.indices);
       ID3D12GraphicsCommandList_DrawIndexedInstanced(list, mesh.indices.SizeInBytes / 4, 1, 0, 0, 0);
@@ -1138,19 +1197,19 @@ struct D3d12Backend::Impl {
             && (draw.blend == blend_mode::opaque || draw.blend == blend_mode::add_rgb || draw.blend == blend_mode::multiply || draw.blend == blend_mode::shadow)
           ? 2u
           : 0u,
-        0
+        draw.blend == blend_mode::premultiplied_alpha ? 1u : 0u
       };
       if (draw.projected && draw.fog.enabled && draw.fog.end != draw.fog.start) {
         values.fog     = draw.fog.color;
         values.options = {draw.fog.start, 1 / (draw.fog.end - draw.fog.start), 0, 1};
       }
       if (draw.alpha_threshold >= 0) {
-        values.options[2] = draw.alpha_threshold;
-        values.control[3] = static_cast<unsigned>(draw.comparison) << 1u;
+        values.options[2]  = draw.alpha_threshold;
+        values.control[3] |= static_cast<unsigned>(draw.comparison) << 1u;
       }
       bind(cursor, draw_key(draw, samples), draw.texture, values, draw.shader);
       if (!draw.instances.empty()) {
-        ID3D12GraphicsCommandList_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        set_topology(cursor, list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         upload(cursor, draw.instances);
         ID3D12GraphicsCommandList_DrawInstanced(list, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
         ++stats.sprite_draws;
@@ -1162,13 +1221,12 @@ struct D3d12Backend::Impl {
       auto const type = draw.primitive == topology::triangles ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
                       : draw.primitive == topology::points    ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
                                                               : D3D_PRIMITIVE_TOPOLOGY_LINELIST;
-      ID3D12GraphicsCommandList_IASetPrimitiveTopology(list, type);
+      set_topology(cursor, list, type);
       ID3D12GraphicsCommandList_DrawInstanced(
         list, static_cast<unsigned>(draw.skin.empty() ? draw.stream().size() : draw.skin.size()), 1, 0, 0
       );
       if (far_plane) ID3D12GraphicsCommandList_RSSetViewports(list, 1, &vp);
     }
-    ID3D12GraphicsCommandList_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     attach_depth(false);
     for (auto const& draw: pass.sprites) {
       Constants values{projection};
@@ -1181,6 +1239,7 @@ struct D3d12Backend::Impl {
         values.control[3] |= static_cast<unsigned>(draw.comparison) << 1u;
       }
       bind(cursor, sprite_key(draw, samples), draw.texture, values, draw.shader);
+      set_topology(cursor, list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
       upload(cursor, draw.instances);
       ID3D12GraphicsCommandList_DrawInstanced(list, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
       ++stats.sprite_draws;
@@ -1212,13 +1271,16 @@ struct D3d12Backend::Impl {
     values.control = {
       static_cast<unsigned>(pass.config.filter), pass.config.aa == present_aa::fxaa, pass.config.enable_cas, 0
     };
-    values.options = {scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), 0};
+    values.options = {
+      scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), std::clamp(pass.config.fxaa_strength, 0.f, 1.f)
+    };
     bind(
       cursor,
       {stream_kind::present, blend_mode::opaque, target.output().samples},
       {pass.source.index, pass.source.generation},
       values
     );
+    set_topology(cursor, list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D12GraphicsCommandList_DrawInstanced(list, 6, 1, 0, 0);
     end_target(pass.destination);
   }
@@ -1307,7 +1369,7 @@ auto D3d12Backend::create_texture(
     dst.SubresourceIndex = level;
     ID3D12GraphicsCommandList_CopyTextureRegion(slot.commands.get(), &dst, 0, 0, 0, &src, nullptr);
   }
-  if (!d.check(d.copy.execute())) {
+  if (!d.check(d.copy.execute(d.device.get()))) {
     d.release(handle->index);
     return unavailable;
   }
@@ -1370,7 +1432,7 @@ auto D3d12Backend::create_mesh(std::span<Vertex3d const> vertices, std::span<std
   std::memcpy(slot.mapped, vertices.data(), vertices.size_bytes());
   std::memcpy(slot.mapped + vertices.size_bytes(), indices.data(), indices.size_bytes());
   ID3D12GraphicsCommandList_CopyBufferRegion(slot.commands.get(), resource.get(), 0, slot.upload.get(), 0, total);
-  if (!d.check(d.copy.execute())) return unavailable;
+  if (!d.check(d.copy.execute(d.device.get()))) return unavailable;
   auto const address = ID3D12Resource_GetGPUVirtualAddress(resource.get());
   mesh.vertices      = {address, static_cast<unsigned>(vertices.size_bytes()), sizeof(Vertex3d)};
   mesh.indices  = {address + vertices.size_bytes(), static_cast<unsigned>(indices.size_bytes()), DXGI_FORMAT_R32_UINT};
@@ -1471,8 +1533,10 @@ auto D3d12Backend::submit(RenderFrame const& frame) -> status {
   }
   if (!bytes) return std::unexpected(bytes.error());
   auto& q = d.graphics;
-  if (d.copy.serial && !d.check(ID3D12CommandQueue_Wait(q.queue.get(), d.copy.fence.get(), d.copy.serial)))
-    return unavailable;
+  if (d.copy.serial != d.last_waited_copy_serial) {
+    if (!d.check(ID3D12CommandQueue_Wait(q.queue.get(), d.copy.fence.get(), d.copy.serial))) return unavailable;
+    d.last_waited_copy_serial = d.copy.serial;
+  }
   auto fence = times ? times->fence : 0.;
   if (!d.check(q.begin(d.device.get(), *bytes, times))) return unavailable;
   if (times) {
@@ -1482,13 +1546,11 @@ auto D3d12Backend::submit(RenderFrame const& frame) -> status {
   auto* list = q.current().commands.get();
   auto* heap = d.visible.heap.get();
   ID3D12GraphicsCommandList_SetDescriptorHeaps(list, 1, &heap);
-  ID3D12GraphicsCommandList_SetGraphicsRootSignature(list, d.root.get());
-  ID3D12GraphicsCommandList_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   Impl::Cursor cursor{0, static_cast<unsigned>(q.serial % ring_size) * capacity * shader_slots};
   for (auto const& pass: frame.passes) d.record(pass, cursor);
   for (auto const& pass: frame.presents) d.record(pass, cursor);
   if (times) split(times->record);
-  if (!d.check(q.execute())) return unavailable;
+  if (!d.check(q.execute(d.device.get()))) return unavailable;
   if (times) split(times->execute);
   return {};
 }
@@ -1506,7 +1568,9 @@ auto D3d12Backend::present() -> status {
   auto& d = *impl_;
   if (
     d.swap.get()
-    && !d.check(IDXGISwapChain3_Present(d.swap.get(), d.tearing ? 0 : 1, d.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0))
+    && !d.check(IDXGISwapChain3_Present(
+      d.swap.get(), d.vsync_off ? 0 : 1, (d.vsync_off && d.tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0
+    ))
   )
     return unavailable;
   auto const now   = clock_type::now();
@@ -1552,7 +1616,7 @@ auto D3d12Backend::readback_rgba(
   auto       dst = footprint(s->width, s->height, color_format, pitch);
   dst.pResource  = readback.get();
   ID3D12GraphicsCommandList_CopyTextureRegion(list, &dst, 0, 0, 0, &src, nullptr);
-  if (!d.check(q.execute()) || !d.check(q.wait(q.serial))) return unavailable;
+  if (!d.check(q.execute(d.device.get())) || !d.check(q.wait(q.serial))) return unavailable;
   out.resize(row * s->height);
   void* data{};
   if (!d.check(ID3D12Resource_Map(readback.get(), 0, nullptr, &data))) return unavailable;

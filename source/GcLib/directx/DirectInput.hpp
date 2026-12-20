@@ -2,7 +2,6 @@
 #define __DIRECTX_DIRECTINPUT__
 
 #include "DxConstant.hpp"
-#include <memory>
 
 union SDL_Event;
 namespace gstd {struct EngineServices;}

@@ -1,9 +1,9 @@
-export module dnh.engine.core;
+export module dnc.engine.core;
 import std;
-export import dnh.engine.audio;
-export import dnh.engine.jobs;
-export import dnh.engine.vfs;
-export import dnh.engine.log;
+export import dnc.engine.audio;
+export import dnc.engine.jobs;
+export import dnc.engine.vfs;
+export import dnc.engine.log;
 
 export namespace engine {
 struct EngineContext {

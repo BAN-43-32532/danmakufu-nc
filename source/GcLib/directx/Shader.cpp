@@ -1,10 +1,9 @@
 #include "Shader.hpp"
+import std;
 #include "HLSL.hpp"
 
-#include <expected>
-#include <span>
-import dnh.engine.unicode;
-import dnh.engine.core.types;
+import dnc.engine.unicode;
+import dnc.engine.core.types;
 using namespace gstd;
 using namespace directx;
 
@@ -32,16 +31,13 @@ ShaderManager::ShaderManager()
 }
 ShaderManager::~ShaderManager()
 {
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-
-
 	Clear();
+	if (thisBase_ == this) thisBase_ = nullptr;
 }
 
 bool ShaderManager::Initialize() {
   if (thisBase_ != NULL) return false;
 
-  bool res                 = true;
   thisBase_                = this;
   DirectGraphics* graphics = DirectGraphics::GetBase();
 
@@ -49,31 +45,9 @@ bool ShaderManager::Initialize() {
 
   ref_count_ptr<Shader> shaderSkinedMesh = new Shader();
   std::string           sourceSkinedMesh = HLSL_DEFAULT_SKINED_MESH;
-  if (!shaderSkinedMesh->CreateFromText(sourceSkinedMesh)) throw gstd::wexception(GetLastError().c_str());
+  if (!shaderSkinedMesh->CreateFromText(sourceSkinedMesh)) { gstd::RuntimeFailure::report(GetLastError()); return false; }
   AddShader(NAME_DEFAULT_SKINNED_MESH, shaderSkinedMesh);
-
-  // shaderSkinedMesh->Begin();
-  // shaderSkinedMesh->End();
-
-  /*
-	ref_count_ptr<Shader> shaderTest = new Shader();
-	std::string pathDir = PathProperty::GetModuleDirectory() + "shader\\";
-	shaderTest->CreateFromFile(pathDir + "Sharder_SkinnedMesh.txt");
-	AddShader(NAME_DEFAULT_SKINNED_MESH, shaderTest);
-	*/
-	/*
-	File file(pathDir + "test.txt");
-	if (file.Open()) {
-		std::string str;
-		int size = file.GetSize();
-		str.resize(size);
-		file.Read(&str[0], size);
-
-		ref_count_ptr<Shader> shaderTestFile = new Shader();
-		shaderTestFile->CreateFromText(str);
-	}
-	*/
-	return res;
+	return true;
 }
 void ShaderManager::Clear()
 {
@@ -81,6 +55,7 @@ void ShaderManager::Clear()
 		Lock lock(lock_);
 		mapShader_.clear();
 		mapShaderData_.clear();
+		programs_.clear();
 	}
 }
 void ShaderManager::_ReleaseShaderData(std::wstring name)
@@ -99,9 +74,20 @@ void ShaderManager::_ReleaseShaderData(std::wstring name)
 
 bool ShaderManager::_CreateFromFile(std::wstring path) {
   lastError_.clear();
-  if (IsDataExists(path)) { return true; }
+  path = PathProperty::GetUnique(std::move(path));
+  if (IsDataExists(path)) return true;
 
-  path                             = PathProperty::GetUnique(path);
+  // CreateFromFile holds lock_ through lookup, compilation and publication.
+  auto install = [&](engine::shader::Program const& program) {
+    ref_count_ptr<ShaderData> data(new ShaderData());
+    data->effect_->program = program;
+    data->manager_ = this;
+    data->name_ = path;
+    mapShaderData_[path] = data;
+    return true;
+  };
+  if (auto it = programs_.find(path); it != programs_.end()) return install(it->second);
+
   ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
   if (reader == NULL || !reader->Open()) {
     std::wstring log = StringUtility::Format(L"Shader読み込み失敗(Shader Load Failed)：\r\n%s", path.c_str());
@@ -115,7 +101,7 @@ bool ShaderManager::_CreateFromFile(std::wstring path) {
   buf.SetSize(size);
   reader->Read(buf.GetPointer(), size);
 
-  auto decoded = engine::text::decode_text({reinterpret_cast<std::byte const*>(buf.GetPointer()), static_cast<size_t>(size)});
+  auto decoded = engine::text::decode_text({reinterpret_cast<std::byte const*>(buf.GetPointer()), static_cast<size_t>(size)}, engine::text::script_codepage());
   if (!decoded) {
     Logger::WriteTop(L"Invalid shader encoding: " + path);
     return false;
@@ -123,27 +109,20 @@ bool ShaderManager::_CreateFromFile(std::wstring path) {
   auto source = engine::text::to_utf8(decoded->text);
   if (!source) return false;
 
-  gstd::ref_count_ptr<ShaderData> data(new ShaderData());
-
   auto program = DirectGraphics::GetBase()->session.shader_cache.compile(*source);
-  if (program) data->effect_->program = std::move(*program);
-  bool res = bool(program);
-  if (!res) {
+  if (!program) {
     auto         err = StringUtility::ConvertMultiToWide(program.error().c_str());
     std::wstring log =
       StringUtility::Format(L"Shader読み込み失敗(Shader Load Failed)：\r\n%s\r\n[%s]", path.c_str(), err.c_str());
     Logger::WriteTop(log);
     lastError_ = log;
-  } else {
-    std::wstring log = StringUtility::Format(L"Shader読み込み(Shader Load Success)：\r\n%s", path.c_str());
-    Logger::WriteTop(log);
-
-    mapShaderData_[path] = data;
-    data->manager_       = this;
-    data->name_          = path;
+    return false;
   }
 
-  return res;
+  if (programs_.size() >= 128) programs_.erase(programs_.begin());
+  auto const it = programs_.emplace(path, std::move(*program)).first;
+  Logger::WriteTop(StringUtility::Format(L"Shader読み込み(Shader Load Success)：\r\n%s", path.c_str()));
+  return install(it->second);
 }
 
 bool ShaderManager::_CreateFromText(std::string& source) {
@@ -198,13 +177,13 @@ void ShaderManager::_BeginShader(Shader* shader, int pass)
 			lastShader->_End();
 		}
 
-		shader->_Begin();
-		shader->_BeginPass(pass);
+		if (shader->_Begin() > 0) shader->_BeginPass(pass);
 	} else if (shader == NULL && lastShader != NULL) {
 		lastShader->_EndPass();
 		lastShader->_End();
 	}
 	listExecuteShader_.push_back(shader);
+	listExecutePass_.push_back(pass);
 }
 void ShaderManager::_EndShader(Shader* shader)
 {
@@ -212,14 +191,17 @@ void ShaderManager::_EndShader(Shader* shader)
 	if (listExecuteShader_.size() > 0) {
 		preShader = *listExecuteShader_.rbegin();
 		listExecuteShader_.pop_back();
+		listExecutePass_.pop_back();
 	}
 
 	if (shader != preShader)
-		throw gstd::wexception(L"EndShader異常");
+		return gstd::RuntimeFailure::report(L"EndShader異常");
 
 	preShader = NULL;
+	int prePass = 0;
 	if (listExecuteShader_.size() > 0) {
 		preShader = *listExecuteShader_.rbegin();
+		prePass = *listExecutePass_.rbegin();
 	}
 
 	//同じShaderなら何もしない
@@ -228,9 +210,8 @@ void ShaderManager::_EndShader(Shader* shader)
 	shader->_EndPass();
 	shader->_End();
 
-	if (preShader != NULL) {
-		preShader->_Begin();
-		preShader->_BeginPass();
+	if (preShader != NULL && preShader->_Begin() > 0) {
+		preShader->_BeginPass(prePass);
 	}
 }
 
@@ -336,7 +317,7 @@ gstd::ref_count_ptr<Shader> ShaderManager::GetDefaultSkinnedMeshShader()
 void ShaderManager::CheckExecutingShaderZero()
 {
 	if (listExecuteShader_.size() > 0)
-		throw gstd::wexception(L"CheckExecutingShaderZero");
+		gstd::RuntimeFailure::report(L"CheckExecutingShaderZero");
 }
 std::wstring ShaderManager::GetLastError()
 {
@@ -375,8 +356,9 @@ woo::Mat4 ShaderParameter::GetMatrix()
 void ShaderParameter::SetMatrixArray(std::vector<woo::Mat4>& listMatrix)
 {
 	type_ = TYPE_MATRIX_ARRAY;
+	value_->SetSize(static_cast<int>(listMatrix.size() * sizeof(woo::Mat4)));
 	value_->Seek(0);
-	for (int iMatrix = 0; iMatrix < listMatrix.size(); iMatrix++) {
+	for (size_t iMatrix = 0; iMatrix < listMatrix.size(); iMatrix++) {
 		int size = sizeof(woo::Mat4);
 		woo::Mat4& matrix = listMatrix[iMatrix];
 		value_->Write(&matrix.m, size);
@@ -424,7 +406,8 @@ float ShaderParameter::GetFloat() {
 
 void ShaderParameter::SetFloatArray(std::vector<float>& values) {
   type_    = TYPE_FLOAT_ARRAY;
-  int size = sizeof(float) * values.size();
+  int size = static_cast<int>(sizeof(float) * values.size());
+  value_->SetSize(size);
   value_->Seek(0);
   if (size) value_->Write(values.data(), size);
 }
@@ -538,17 +521,28 @@ bool Shader::CreateFromText(std::string& source)
 }
 
 int Shader::_Begin() {
-  if (data_ == NULL) return 0;
+  if (data_ == NULL) {
+    selected = UINT_MAX;
+    return 0;
+  }
   auto& list = data_->effect_->program.techniques;
-  for (unsigned i = 0; i < list.size(); ++i)
+  for (unsigned i = 0; i < list.size(); ++i) {
     if (technique_.empty() || technique_ == list[i].name) {
       selected = i;
       return list[i].passes.size();
     }
+  }
+  selected = UINT_MAX;
   return 0;
 }
 
-void Shader::_End() { DirectGraphics::GetBase()->session.binding = {}; }
+void Shader::_End() {
+  auto& b     = DirectGraphics::GetBase()->session.binding;
+  b.shader    = {};
+  b.technique = b.pass = 0;
+  b.cbuffer_bytes.clear();
+  b.textures = {};
+}
 
 void Shader::_BeginPass(int pass) {
   if (data_ == NULL) return;
@@ -556,16 +550,18 @@ void Shader::_BeginPass(int pass) {
   auto& effect  = data_->effect_;
   auto& list    = effect->program.techniques;
   if (selected >= list.size() || unsigned(pass) >= list[selected].passes.size()) return;
-  auto& code = list[selected].passes[pass];
-  auto& b    = session.binding;
-  b          = {session.resolve(effect), selected, unsigned(pass), code.defaults, {}};
+  auto& code  = list[selected].passes[pass];
+  auto& b     = session.binding;
+  b.shader    = session.resolve(effect);
+  b.technique = selected;
+  b.pass      = unsigned(pass);
+  b.textures  = {};
+  b.cbuffer_bytes.assign(code.defaults.begin(), code.defaults.end());
   b.cbuffer_bytes.resize(code.cbuffer_size);
   for (auto const& t: code.textures) {
     auto param = _GetParameter(t.name, false);
-    if (param != NULL && param->GetType() == ShaderParameter::TYPE_TEXTURE) {
-      auto texture = param->GetTexture();
-      if (texture != NULL) b.textures.at(t.slot) = session.resolve(texture->asset());
-    }
+    if (param != NULL && param->GetType() == ShaderParameter::TYPE_TEXTURE && param->GetTexture() != NULL)
+      b.textures.at(t.slot) = session.resolve(param->GetTexture()->asset());
   }
   for (auto const& c: code.constants) {
     auto param = _GetParameter(c.name, false);
@@ -577,13 +573,21 @@ void Shader::_BeginPass(int pass) {
           put(c.row_major ? (i * c.rows + r) * 16 + k * 4 : (i * c.columns + k) * 16 + r * 4, m.m[r][k]);
     };
     switch (param->GetType()) {
-    case ShaderParameter::TYPE_MATRIX      : matrix(param->GetMatrix(), 0); break;
+    case ShaderParameter::TYPE_MATRIX:
+      matrix(param->GetMatrix(), 0);
+      break;
     case ShaderParameter::TYPE_MATRIX_ARRAY: {
-      unsigned i = 0;
-      for (auto& m: param->GetMatrixArray()) matrix(m, i++);
+      int count = param->value_->GetSize() / int(sizeof(woo::Mat4));
+      for (int i = 0; i < count; ++i) {
+        woo::Mat4 m;
+        std::memcpy(&m, param->value_->GetPointer(i * int(sizeof(woo::Mat4))), sizeof(m));
+        matrix(m, unsigned(i));
+      }
       break;
     }
-    case ShaderParameter::TYPE_FLOAT : put(0, param->GetFloat()); break;
+    case ShaderParameter::TYPE_FLOAT:
+      put(0, param->GetFloat());
+      break;
     case ShaderParameter::TYPE_VECTOR: {
       auto v = param->GetVector();
       put(0, v.x);
@@ -593,11 +597,11 @@ void Shader::_BeginPass(int pass) {
       break;
     }
     case ShaderParameter::TYPE_FLOAT_ARRAY: {
-      unsigned   i       = 0;
       auto const columns = std::max(1u, c.columns);
-      for (float v: param->GetFloatArray()) {
-        put(c.elements ? (i / columns) * 16 + (i % columns) * 4 : i * 4, v);
-        ++i;
+      for (int i = 0, count = param->value_->GetSize() / int(sizeof(float)); i < count; ++i) {
+        float v{};
+        std::memcpy(&v, param->value_->GetPointer(i * int(sizeof(float))), sizeof(v));
+        put(c.elements ? (unsigned(i) / columns) * 16 + (unsigned(i) % columns) * 4 : unsigned(i) * 4, v);
       }
       break;
     }
@@ -605,7 +609,7 @@ void Shader::_BeginPass(int pass) {
   }
 }
 
-void Shader::_EndPass() { DirectGraphics::GetBase()->session.binding = {}; }
+void Shader::_EndPass() { _End(); }
 
 gstd::ref_count_ptr<ShaderParameter> Shader::_GetParameter(std::string name, bool bCreate) {
   bool bFind = mapParam_.find(name) != mapParam_.end();

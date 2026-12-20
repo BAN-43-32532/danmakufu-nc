@@ -1,8 +1,7 @@
 #pragma once
-#include <unknwn.h>
-#include <utility>
 
 namespace engine::graphics::detail {
+namespace {
 template<class object_type>
 class Com {
  public:
@@ -39,4 +38,5 @@ class Com {
  private:
   object_type* ptr_{};
 };
+}  // namespace
 }  // namespace engine::graphics::detail

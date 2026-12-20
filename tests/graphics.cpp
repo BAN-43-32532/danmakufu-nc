@@ -1,30 +1,19 @@
-#include <algorithm>
-#include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <expected>
-#include <fstream>
-#include <iterator>
-#include <memory>
-#include <source_location>
-#include <span>
-#include <string>
-#include <string_view>
-#include <type_traits>
-#include <vector>
 #include <zlib.h>
 
+import std;
 #include "pixel.hpp"
-import dnh.engine.core.types;
-import dnh.engine.math;
-import dnh.engine.image;
-import dnh.engine.graphics;
-import dnh.engine.platform;
-import dnh.engine.shader;
-import dnh.engine.text;
+import dnc.engine.core.types;
+import dnc.engine.math;
+import dnc.engine.image;
+import dnc.engine.graphics;
+import dnc.engine.presentation;
+import dnc.engine.platform;
+import dnc.engine.shader;
+import dnc.engine.text;
 
 namespace {
 using namespace engine;
@@ -79,6 +68,68 @@ static_assert(backend_list::window_flags("vulkan") == 0x10000000ULL && !backend_
 static_assert(render_backend<D3d11Backend> && valid_blends() && blend_count == 18);
 static_assert(sizeof(MeshHandle) == 8 && sizeof(Vertex3d) == 36 && sizeof(SpriteInstance) == 60);
 static_assert(D3d12Backend::sdl_window_flags == 0 && D3d11Backend::sdl_window_flags == 0);
+
+auto visual_presets() -> void {
+  using namespace engine::presentation;
+  using enum VisualPreset;
+  static_assert(uses_logical_canvas(present_filter::easu) && uses_logical_canvas(present_filter::compat_bilinear)
+             && uses_logical_canvas(present_filter::integer_nearest) && !uses_logical_canvas(present_filter::sharp_bilinear)
+             && !uses_logical_canvas(present_filter::bicubic_lanczos));
+  static_assert(resolve_sprite_sampler(sprite_filter::linear, true) == sampler_mode::linear_wrap
+             && resolve_sprite_sampler(sprite_filter::linear, false) == sampler_mode::point_wrap
+             && resolve_sprite_sampler(sprite_filter::sharp, false) == sampler_mode::sharp_wrap
+             && resolve_sprite_sampler(sprite_filter::point, true) == sampler_mode::point_wrap);
+  auto options = default_options();
+  check(match_visual_preset(options) == balanced && options.size() == 15);
+  check(options.at("auto_update") == "1" && options.at("ignored_update_version").empty());
+  options["auto_update"] = "0";
+  options["ignored_update_version"] = "1.2.3";
+  check(options.at("ui_language") == "en" && options.at("script_codepage") == "auto");
+  options["ui_language"] = "ja";
+  options["script_codepage"] = "cp936";
+  options["backend"] = "d3d11";
+  options["gpu"] = "integrated";
+  options["gpu_boost"] = "0";
+  options["mute"] = options["vsync"] = "1";
+  auto const initial = options;
+  struct Expected {
+    VisualPreset preset;
+    sprite_filter sprite;
+    present_filter scaling;
+    bool fxaa, cas;
+    int aa_strength, sharpness;
+  };
+  constexpr Expected cases[]{
+    {crisp, sprite_filter::sharp, present_filter::sharp_bilinear, false, true, 100, 45},
+    {hd_smooth, sprite_filter::linear, present_filter::easu, true, true, 30, 50},
+    {pixel_art, sprite_filter::point, present_filter::integer_nearest, false, false, 100, 50},
+    {classic, sprite_filter::linear, present_filter::compat_bilinear, false, false, 100, 50},
+    {balanced, sprite_filter::linear, present_filter::sharp_bilinear, false, false, 100, 50}
+  };
+  for (auto const& expected : cases) {
+    apply_visual_preset(options, expected.preset);
+    auto const cfg = make_present_config(options);
+    check(match_visual_preset(options) == expected.preset && make_sprite_filter(options) == expected.sprite);
+    check(cfg.filter == expected.scaling && (cfg.aa == present_aa::fxaa) == expected.fxaa
+          && cfg.enable_cas == expected.cas && cfg.fxaa_strength == static_cast<float>(expected.aa_strength) / 100.f
+          && cfg.cas_sharpness == static_cast<float>(expected.sharpness) / 100.f);
+    check(options.at("auto_update") == "0" && options.at("ignored_update_version") == "1.2.3");
+    check(options.at("ui_language") == "ja" && options.at("script_codepage") == "cp936");
+    check(options.size() == initial.size() && !options.contains("preset"));
+    for (auto key : {"backend", "gpu", "vsync", "gpu_boost", "mute"}) check(options.at(key) == initial.at(key));
+    auto changed = options;
+    changed["fxaa_strength"] = "7";
+    check(match_visual_preset(changed) == (expected.fxaa ? custom : expected.preset));
+    changed = options;
+    changed["cas_sharpness"] = "7";
+    check(match_visual_preset(changed) == (expected.cas ? custom : expected.preset));
+  }
+  options["filter"] = "bicubic_lanczos";
+  check(match_visual_preset(options) == custom);
+  auto const saved = options;
+  apply_visual_preset(options, custom);
+  check(saved == options);
+}
 
 auto selection() -> void {
   DeviceConfig config{.prefer_warp = true};
@@ -212,16 +263,18 @@ auto blending(auto& r, PixelComparison& comparison_log) -> void {
   unsigned        worst{};
   for (unsigned i = 0; i < blend_count; ++i) {
     comparison_log.label = names[i];
-    auto const mode      = static_cast<blend_mode>(i);
-    auto const src       = mode == blend_mode::premultiplied_alpha ? rgba8{26, 77, 51, 99} : rgba8{66, 198, 132, 99};
-    RenderPass pass{
+    auto const      mode = static_cast<blend_mode>(i);
+    constexpr rgba8 src{66, 198, 132, 99};
+    RenderPass      pass{
       *target, {Color::from_rgba8(dst)}, {rectangle(0, 0, 8, 8, Color::from_rgba8(src).to_argb_u32(), {}, mode)}
     };
     auto out = render(r, comparison_log, pass);
     for (unsigned y = 0; y < 8; ++y)
       for (unsigned x = 0; x < 8; ++x)
         for (unsigned c = 0; c < 4; ++c) {
-          auto const expected = reference(mode, src[c] / 255., dst[c] / 255., src[3] / 255., dst[3] / 255., c == 3);
+          auto const channel =
+            mode == blend_mode::premultiplied_alpha && c < 3 ? (src[c] / 255.) * (src[3] / 255.) : src[c] / 255.;
+          auto const expected = reference(mode, channel, dst[c] / 255., src[3] / 255., dst[3] / 255., c == 3);
           auto const error    = std::abs(std::lround(std::clamp(expected, 0., 1.) * 255) - out.at(x, y)[c]);
           if (error > 1) std::fprintf(stderr, "blend %u channel %u delta=%ld\n", i, c, error);
           check(error <= 1);
@@ -257,8 +310,10 @@ auto instancing(auto& r, PixelComparison& comparison_log) -> void {
     run.legacy_blend    = true;
     run.blend           = mode;
     run.alpha_threshold = 0;
+    std::vector<SpriteInstance> sequence;
     for (float x: {0.f, 32.f})
-      run.instances.push_back({x, 0, x + 32, 0, x, 32, x + 32, 32, 0, 0, 1, 1, tint, sprite_mode::transformed_quad});
+      sequence.push_back({x, 0, x + 32, 0, x, 32, x + 32, 32, 0, 0, 1, 1, tint, sprite_mode::transformed_quad});
+    run.instances = sequence;
     auto ordered = render(r, comparison_log, plain);
     for (unsigned y = 0; y < 32; ++y)
       for (unsigned x = 0; x < 64; ++x) check(expected.at(x, y) == ordered.at(x, y));
@@ -582,6 +637,41 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   );
 }
 
+auto sprite_sampling(auto& r, PixelComparison& log) -> void {
+  log.label = "sprite sampling";
+  constexpr rgba8 dark{16, 32, 48, 255}, light{240, 224, 208, 255};
+  constexpr std::array checker{dark, light, light, dark};
+  auto texture = r.create_texture(2, 2, pixel_format::rgba8_unorm, std::as_bytes(std::span(checker)));
+  check(texture.has_value());
+  for (unsigned side : {16u, 2u, 1u}) {
+    auto target = r.create_render_target(side, side);
+    check(target.has_value());
+    RenderPass pass{*target};
+    auto& draw = pass.draws.emplace_back(rectangle(0, 0, float(side), float(side), 0xffffffff, *texture));
+    // A quarter-pixel shift places one sample inside the transition, away from a nearest tie.
+    if (side == 16) for (auto& v : draw.vertices) v.u += 0.25f / static_cast<float>(side);
+    auto sample = [&](sampler_mode mode) {
+      draw.sampler = mode;
+      return render(r, log, pass);
+    };
+    draw.sampler = static_cast<sampler_mode>(6);
+    check(!r.submit({{pass}}));
+    auto const sharp = sample(sampler_mode::sharp_wrap), smooth = sample(sampler_mode::linear_wrap);
+    if (side == 16) {
+      auto const point = sample(sampler_mode::point_wrap);
+      check(sharp.at(4, 4) == dark && sharp.at(12, 4) == light && sharp.at(6, 4) == dark);
+      check(smooth.at(6, 4)[0] > dark[0] && point.at(7, 4) == dark);
+      check(std::abs(int(sharp.at(7, 4)[0]) - 72) <= 1);
+    } else {
+      check(sharp.pixels == smooth.pixels);
+      if (side == 2) check(sharp.at(0, 0) == dark && sharp.at(1, 0) == light);
+      else check(sharp.at(0, 0) == rgba8{128, 128, 128, 255});
+    }
+    check(r.destroy_render_target(*target).has_value());
+  }
+  check(r.destroy_texture(*texture).has_value());
+}
+
 auto presentation(auto& r, PixelComparison& comparison_log) -> void {
   comparison_log.label = "presentation";
   auto source = r.create_render_target(8, 8), out = r.create_render_target(80, 52);
@@ -597,7 +687,7 @@ auto presentation(auto& r, PixelComparison& comparison_log) -> void {
     }
   check(r.submit({{pattern}}).has_value());
   auto raw     = read(r, comparison_log, *source);
-  auto display = [&](PresentConfig config) {
+  auto display = [&](PresentConfig config, bool opaque = true) {
     RenderFrame frame;
     frame.presents.push_back({*source, *out, config});
     check(r.submit(frame).has_value());
@@ -609,7 +699,7 @@ auto presentation(auto& r, PixelComparison& comparison_log) -> void {
           if (x >= 16 && x < 64 && y >= 2 && y < 50) check(p == raw.at((x - 16) / 6, (y - 2) / 6));
           else check(p == rgba8{0, 0, 0, 255});
         } else if (x < 14 || x >= 66) check(p == rgba8{0, 0, 0, 255});
-        else check(p[3] == 255 && (p[0] || p[1] || p[2]));
+        else check((!opaque || p[3] == 255) && (p[0] || p[1] || p[2]));
       }
     return image;
   };
@@ -620,6 +710,9 @@ auto presentation(auto& r, PixelComparison& comparison_log) -> void {
         if (a.at(x, y) != b.at(x, y)) ++count;
     return count;
   };
+  RenderFrame invalid_filter;
+  invalid_filter.presents.push_back({*source, *out, {static_cast<present_filter>(5)}});
+  check(!r.submit(invalid_filter));
   comparison_log.label = "integer nearest";
   display({present_filter::integer_nearest});
   comparison_log.label = "compat bilinear";
@@ -632,11 +725,62 @@ auto presentation(auto& r, PixelComparison& comparison_log) -> void {
   auto cas             = display({.enable_cas = true});
   comparison_log.label = "FXAA";
   auto       fxaa      = display({.aa = present_aa::fxaa});
+  for (auto bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+    RenderFrame invalid;
+    invalid.presents.push_back({*source, *out, {.fxaa_strength = bad}});
+    check(!r.submit(invalid));
+  }
+  for (int i = 0; i <= 100; ++i)
+    check(engine::presentation::parse_percent(std::to_string(i)) == i);
+  for (auto bad : {"", "101", "1.0", "-1", "+1", " 1", "1 ", "42x", "９", "9999999999999"})
+    check(!engine::presentation::parse_percent(bad));
+  auto options = engine::presentation::default_options();
+  check(options.at("cas_sharpness") == "50" && options.at("fxaa_strength") == "100");
+  options["cas_sharpness"] = "37";
+  options["fxaa_strength"] = "50";
+  options["fxaa"] = "1";
+  auto const mixed = engine::presentation::make_present_config(options);
+  check(mixed.fxaa_strength == 0.5f && mixed.cas_sharpness == 0.37f);
+  comparison_log.label = "FXAA zero";
+  check(!delta(sharp, display({.aa = present_aa::fxaa, .fxaa_strength = 0.f})));
+  comparison_log.label = "FXAA";
+  check(!delta(fxaa, display({.aa = present_aa::fxaa, .fxaa_strength = 1.f})));
+  auto const half = display(mixed);
+  check(delta(sharp, half) && delta(fxaa, half));
+  for (unsigned y = 0; y < 52; ++y)
+    for (unsigned x = 0; x < 80; ++x)
+      for (unsigned channel = 0; channel < 3; ++channel)
+        check(std::abs(2 * half.at(x, y)[channel] - sharp.at(x, y)[channel] - fxaa.at(x, y)[channel]) <= 2);
   auto const ds = delta(base, sharp), dc = delta(base, cubic), dca = delta(sharp, cas), df = delta(sharp, fxaa);
   std::printf(
     "present nearest=6x centered black_bars=exact sharp=%u cubic=%u CAS=%u FXAA=%u changed_pixels\n", ds, dc, dca, df
   );
   check(ds > 100 && dc > 100 && dca > 100 && df > 100);
+
+  comparison_log.label = "EASU";
+  for (unsigned y = 0; y < 8; ++y)
+    for (unsigned x = 0; x < 8; ++x)
+      for (auto& v : pattern.draws[y * 8 + x].vertices)
+        v.color = 2 * x > y + 3 ? 0xc0e8d028u : 0x401828c0u;
+  auto const diagonal = render(r, comparison_log, pattern);
+  auto const linear = display({present_filter::compat_bilinear}, false);
+  auto const edge = display({present_filter::easu}, false);
+  auto const changed = delta(linear, edge);
+  check(changed > 100);
+  for (int y = 0; y < 52; ++y)
+    for (int x = 0; x < 52; ++x) {
+      check(edge.at(x + 14, y)[3] == linear.at(x + 14, y)[3]);
+      auto const base_index = [](int n) { return int(std::floor((static_cast<float>(n) + 0.5f) * 8 / 52 - 0.5f)); };
+      auto const texel = [&](int dx, int dy) {
+        return diagonal.at(std::clamp(base_index(x) + dx, 0, 7), std::clamp(base_index(y) + dy, 0, 7));
+      };
+      for (int c = 0; c < 3; ++c) {
+        auto const [lo, hi] = std::minmax({texel(0, 0)[c], texel(1, 0)[c], texel(0, 1)[c], texel(1, 1)[c]});
+        int const value = edge.at(x + 14, y)[c];
+        check(lo <= value && value <= hi);
+      }
+    }
+  std::printf("sharp_wrap checker 8x/1x/0.5x passed, EASU diagonal changed=%u local bounds exact\n", changed);
   check(r.destroy_render_target(*source) && r.destroy_render_target(*out));
 }
 
@@ -718,6 +862,220 @@ auto legacy_paths(auto& r, PixelComparison& comparison_log) -> void {
   for (unsigned x = 4; x < 12; ++x) check(image.at(x, 6) == rgba8{255, 255, 255, 255});
   check(r.destroy_render_target(*rt) && !r.submit({{pass}}));
   std::puts("partial depth+color clear, legacy alpha, viewport, cull, lines, points passed");
+}
+
+auto regression_checks(auto& r, PixelComparison& comparison_log) -> void {
+  // 1. Root CBV tail alignment (>= 256 B margin past tile=65536).
+  comparison_log.label = "cbv tail alignment";
+  auto cbv_program     = shader::compile(R"fx(
+    float4 tint = float4(0.25, 0.5, 0.75, 1.0);
+    float4 shade():COLOR0 { return tint; }
+    technique main { pass p0 { PixelShader = compile ps_3_0 shade(); } }
+  )fx");
+  check(cbv_program.has_value());
+  auto cbv_shader = r.create_shader(*cbv_program);
+  auto rt         = r.create_render_target({16, 16, true});
+  check(cbv_shader && rt);
+  {
+    RenderPass cbv_pass{*rt};
+    Draw2d     filler;
+    filler.vertices.assign(2742, Vertex2d{0, 0, 0, 0, 0, 0xffff0000});
+    Draw2d tri;
+    tri.vertices = {
+      {0,  0,  0, 0, 0, 0xffffffff},
+      {32, 0,  0, 1, 0, 0xffffffff},
+      {0,  32, 0, 0, 1, 0xffffffff}
+    };
+    tri.shader.shader        = *cbv_shader;
+    tri.shader.cbuffer_bytes = cbv_program->techniques.front().passes.front().defaults;
+    cbv_pass.draws           = {std::move(filler), std::move(tri)};
+    auto out                 = render(r, comparison_log, cbv_pass);
+    auto p                   = out.at(4, 4);
+    check(std::abs(int(p[0]) - 64) <= 1 && std::abs(int(p[1]) - 128) <= 1 && std::abs(int(p[2]) - 191) <= 1);
+  }
+
+  // 2. Draw2d premultiplied_alpha bit 0 preserved alongside alpha_threshold.
+  comparison_log.label = "draw2d premultiplied alpha";
+  {
+    RenderPass pma{*rt, {{0, 0, 0, 1}}};
+    auto       pass_quad   = rectangle(0, 0, 8, 16, 0x80ff8040u, {}, blend_mode::premultiplied_alpha);
+    pass_quad.alpha_threshold = 0.2f;
+    pass_quad.comparison      = alpha_compare::greater;
+    auto drop_quad            = rectangle(8, 0, 16, 16, 0x20ff8040u, {}, blend_mode::premultiplied_alpha);
+    drop_quad.alpha_threshold = 0.2f;
+    drop_quad.comparison      = alpha_compare::greater;
+    pma.draws                 = {std::move(pass_quad), std::move(drop_quad)};
+    auto out                  = render(r, comparison_log, pma);
+    auto p                    = out.at(4, 8);
+    check(std::abs(int(p[0]) - 128) <= 1 && std::abs(int(p[1]) - 64) <= 1 && std::abs(int(p[2]) - 32) <= 1 && p[3] == 255);
+    check(out.at(12, 8) == rgba8{0, 0, 0, 255});
+  }
+
+  // 3. snapshot_feedback for pass.sprites and pass.meshes + validate_frame checks.
+  comparison_log.label = "sprites+meshes feedback";
+  auto scratch_rt      = r.create_render_target(16, 16);
+  check(scratch_rt.has_value());
+  auto rt_tex      = r.render_target_texture(*rt);
+  auto scratch_tex = r.render_target_texture(*scratch_rt);
+  check(rt_tex && scratch_tex);
+  {
+    RenderPass sp_pass{
+      *rt, {Color::from_rgba8({20, 40, 60, 255})}
+    };
+    DrawSprites2d s0;
+    s0.instances = {
+      {.w = 8, .h = 16, .color = 0xffff0000}
+    };
+    DrawSprites2d s1;
+    s1.texture   = *rt_tex;
+    s1.instances = {
+      {.x = 8, .w = 8, .h = 16, .mode = sprite_mode::texture}
+    };
+    sp_pass.sprites = {std::move(s0), std::move(s1)};
+    check(!r.submit({{sp_pass}}));
+    RenderFrame sp_frame{{std::move(sp_pass)}};
+    auto const  copies = snapshot_feedback(
+      sp_frame,
+      [&](auto target_handle) { return r.render_target_texture(target_handle).value(); },
+      [&](auto) { return *scratch_rt; }
+    );
+    check(
+      copies == 1
+      && sp_frame.passes.size() == 3
+      && sp_frame.passes[2].sprites.size() == 1
+      && sp_frame.passes[2].sprites.front().texture == *scratch_tex
+      && !sp_frame.passes[2].clear.enabled
+    );
+    check(r.submit(sp_frame).has_value());
+    auto out = read(r, comparison_log, *rt);
+    check(out.at(10, 8) == rgba8{255, 0, 0, 255} && out.at(14, 8) == rgba8{20, 40, 60, 255});
+  }
+  {
+    std::array<Vertex3d, 3> const verts{
+      {{-1, 1, 0.5f, 0, 0, -1, 0, 0, 0xffffffff},
+       {3, 1, 0.5f, 0, 0, -1, 2, 0, 0xffffffff},
+       {-1, -3, 0.5f, 0, 0, -1, 0, 2, 0xffffffff}}
+    };
+    constexpr std::array<std::uint32_t, 3> idx{0, 1, 2};
+    auto mesh = r.create_mesh(verts, idx);
+    check(mesh.has_value());
+    RenderPass mesh_pass{
+      *rt, {Color::from_rgba8({0, 255, 0, 255})}
+    };
+    mesh_pass.meshes.push_back(
+      {.mesh = *mesh, .texture = *rt_tex, .sampler = sampler_mode::point_clamp, .depth_test = false, .depth_write = false}
+    );
+    mesh_pass.draws.push_back(rectangle(8, 8, 16, 16, 0xff0000ff));
+    RenderFrame mesh_frame{{std::move(mesh_pass)}};
+    auto const  copies = snapshot_feedback(
+      mesh_frame,
+      [&](auto target_handle) { return r.render_target_texture(target_handle).value(); },
+      [&](auto) { return *scratch_rt; }
+    );
+    check(
+      copies == 1
+      && mesh_frame.passes.size() == 3
+      && mesh_frame.passes[2].meshes.size() == 1
+      && mesh_frame.passes[2].meshes.front().texture == *scratch_tex
+      && mesh_frame.passes[2].draws.size() == 1
+    );
+    check(r.submit(mesh_frame).has_value());
+    auto out = read(r, comparison_log, *rt);
+    check(out.at(4, 4) == rgba8{0, 255, 0, 255} && out.at(12, 12) == rgba8{0, 0, 255, 255});
+    check(r.destroy_mesh(*mesh).has_value());
+  }
+  {
+    Draw2d                        bad_mode;
+    std::array<SpriteInstance, 1> bad_inst{
+      {{.w = 4, .h = 4, .mode = static_cast<sprite_mode>(9)}}
+    };
+    bad_mode.instances = bad_inst;
+    auto s             = r.submit({{{*rt, {}, {bad_mode}}}});
+    check(!s && s.error() == error::invalid_argument);
+
+    auto bad_fog    = rectangle(0, 0, 4, 4, 0xffffffff);
+    bad_fog.fog     = {true, 5.f, 5.f, {}};
+    s               = r.submit({{{*rt, {}, {bad_fog}}}});
+    check(!s && s.error() == error::invalid_argument);
+    bad_fog.fog     = {true, 0.f, std::numeric_limits<float>::infinity(), {}};
+    s               = r.submit({{{*rt, {}, {bad_fog}}}});
+    check(!s && s.error() == error::invalid_argument);
+
+    auto bad_blend  = rectangle(0, 0, 4, 4, 0xffffffff, {}, static_cast<blend_mode>(99));
+    s               = r.submit({{{*rt, {}, {bad_blend}}}});
+    check(!s && s.error() == error::invalid_argument);
+  }
+
+  // 4. clear_rect and viewport clamping to [0, width] x [0, height].
+  comparison_log.label = "clear_rect+viewport clamp";
+  {
+    check(r.submit({{{*rt, {{0, 0, 0, 1}}}}}).has_value());
+    RenderPass partial_clear{
+      *rt, {Color::from_rgba8({255, 0, 0, 255})}
+    };
+    partial_clear.clear_rect = {-4, -4, 8, 8};
+    check(r.submit({{partial_clear}}).has_value());
+    partial_clear.clear.color = Color::from_rgba8({0, 0, 255, 255});
+    partial_clear.clear_rect  = {20, 20, 30, 30};
+    check(r.submit({{partial_clear}}).has_value());
+
+    RenderPass clamped_vp{*rt};
+    clamped_vp.clear.enabled  = false;
+    clamped_vp.viewport       = {-4, -4, 12, 12};
+    clamped_vp.logical_width  = 16;
+    clamped_vp.logical_height = 16;
+    clamped_vp.draws          = {rectangle(0, 0, 16, 16, 0xff00ff00)};
+    check(r.submit({{clamped_vp}}).has_value());
+    clamped_vp.viewport = {20, 20, 30, 30};
+    clamped_vp.draws    = {rectangle(0, 0, 16, 16, 0xff0000ff)};
+    auto out            = render(r, comparison_log, clamped_vp);
+    check(out.at(4, 4) == rgba8{0, 255, 0, 255} && out.at(14, 14) == rgba8{0, 0, 0, 255});
+  }
+
+  check(r.destroy_render_target(*scratch_rt) && r.destroy_render_target(*rt) && r.destroy_shader(*cbv_shader));
+  check(r.wait_for_frame().has_value());
+  while (r.drain_retired_step()) {}
+  check(r.telemetry().debug_error_count == 0);
+  std::puts("CBV tail>=256B, Draw2d PMA bit0, sprite/mesh feedback, clear_rect/viewport clamp passed");
+}
+
+auto d3d11_query_failure_destruction() -> void {
+  D3d11Backend d3d11;
+  check(d3d11.initialize({.prefer_warp = true, .enable_debug_layer = true}).has_value());
+  std::array<std::byte, 16> const px{};
+  auto tex = d3d11.create_texture(2, 2, pixel_format::rgba8_unorm, px);
+  auto rt  = d3d11.create_render_target(4, 4);
+  std::array<Vertex3d, 3> const verts{
+    {{0, 0, 0, 0, 0, -1, 0, 0, 0xffffffff},
+     {1, 0, 0, 0, 0, -1, 1, 0, 0xffffffff},
+     {0, 1, 0, 0, 0, -1, 0, 1, 0xffffffff}}
+  };
+  constexpr std::array<std::uint32_t, 3> idx{0, 1, 2};
+  auto mesh    = d3d11.create_mesh(verts, idx);
+  auto program = shader::compile(R"fx(
+    float4 tint = float4(1, 0, 0, 1);
+    float4 shade():COLOR0 { return tint; }
+    technique main { pass p0 { PixelShader = compile ps_3_0 shade(); } }
+  )fx");
+  check(tex && rt && mesh && program);
+  auto fx = d3d11.create_shader(*program);
+  check(fx.has_value());
+  simulate_d3d11_query_failure_for_test(d3d11);
+  check(
+    d3d11.destroy_texture(*tex).has_value()
+    && d3d11.destroy_render_target(*rt).has_value()
+    && d3d11.destroy_mesh(*mesh).has_value()
+    && d3d11.destroy_shader(*fx).has_value()
+  );
+  auto const stats = d3d11.telemetry();
+  check(stats.pending_retirements == 0 && stats.retired_resources == 4);
+  check(
+    d3d11.destroy_texture(*tex).error() == error::invalid_handle
+    && d3d11.destroy_render_target(*rt).error() == error::invalid_handle
+    && d3d11.destroy_mesh(*mesh).error() == error::invalid_handle
+    && d3d11.destroy_shader(*fx).error() == error::invalid_handle
+  );
+  std::puts("D3D11 destroy_* under query failure released immediately passed");
 }
 
 template<render_backend backend_type>
@@ -927,6 +1285,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   equal_depth(r, comparison_log);
   batched_draws(r, comparison_log);
   lettering(r, comparison_log);
+  sprite_sampling(r, comparison_log);
   presentation(r, comparison_log);
   check(r.wait_for_frame().has_value());
   while (r.drain_retired_step()) {}
@@ -942,12 +1301,13 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   );
   check(
     info.pending_retirements == 0
-    && info.retired_resources == 32
+    && info.retired_resources == 36  // Includes the checker and its three sampling targets.
     && !info.device_removed
     && info.debug_error_count == 0
     && info.frames_presented == 4
     && info.present_p99_ns > 0
   );
+  regression_checks(r, comparison_log);
 }
 
 auto bytes(byte_buffer const& data) -> std::span<std::byte const> { return std::as_bytes(std::span(data)); }
@@ -1346,6 +1706,7 @@ auto main(int argc, char** argv) -> int {
     check_present<D3d11Backend>();
     check_present<VulkanBackend>();
   }
+  visual_presets();
   selection();
   image::Image key{
     3, 1, {0, 0, 0, 255, 1, 0, 0, 255, 0, 4, 8, 255}
@@ -1360,6 +1721,7 @@ auto main(int argc, char** argv) -> int {
   check(key.rgba[3] == 0 && key.rgba[7] == 255 && key.rgba[11] == 255);
   std::puts("Woo BMP roundtrip, key, RT size and pixel center checks passed");
   images();
+  d3d11_query_failure_destruction();
   PixelComparison diff;
   warp<D3d12Backend>(diff, integrated);
   diff.comparing = true;

@@ -19,7 +19,7 @@ public:
 	void AddEnemy(ref_count_ptr<StgEnemyObject>::unsync obj) { listObj_.push_back(obj); }
 	int GetEnemyCount() { return listObj_.size(); }
 
-	void SetBossSceneObject(ref_count_ptr<StgEnemyBossSceneObject>::unsync obj);
+	bool SetBossSceneObject(ref_count_ptr<StgEnemyBossSceneObject>::unsync obj);
 	ref_count_ptr<StgEnemyBossSceneObject>::unsync GetBossSceneObject();
 	std::list<ref_count_ptr<StgEnemyObject>::unsync>& GetEnemyList() { return listObj_; }
 

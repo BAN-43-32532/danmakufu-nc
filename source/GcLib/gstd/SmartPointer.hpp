@@ -7,34 +7,6 @@
 //http://marupeke296.com/CPP_SmartPointer.html
 
 namespace gstd {
-
-//================================================================
-//スマートポインタ排他
-	/*
-	class ref_count_ptr_lock
-	{
-			CRITICAL_SECTION cs_;
-		public:
-			ref_count_ptr_lock()
-			{
-				::InitializeCriticalSection(&cs_);
-			}
-			~ref_count_ptr_lock()
-			{
-				::DeleteCriticalSection(&cs_);
-			}
-			inline void Enter()
-			{
-				::EnterCriticalSection(&cs_);
-			}
-			inline void Leave()
-			{
-				::LeaveCriticalSection(&cs_);
-			}
-	};
-	static ref_count_ptr_lock REF_COUNT_PTR_LOCK;//排他オブジェクト
-	*/
-
 //================================================================
 //スマートポインタ情報
 template <class T>
@@ -72,15 +44,14 @@ public:
 	{
 		SetPointer(NULL);
 	}
-	// デフォルトコンストラクタ
-	//explicit 必要?
-	ref_count_ptr(T* src, long add = 0)
-	{
-		SetPointer(src, add);
-	}
-
-	// コピーコンストラクタ
-	ref_count_ptr(const ref_count_ptr<T, SYNC>& src)
+    ref_count_ptr(T* src,long add=0) { SetPointer(src,add); }
+    ref_count_ptr(ref_count_ptr&& src) noexcept : info_(src.info_) {src.info_={};}
+    ref_count_ptr& operator=(ref_count_ptr&& src) noexcept {
+        ref_count_ptr previous(static_cast<ref_count_ptr&&>(src));
+        auto old=info_;info_=previous.info_;previous.info_=old;
+        return *this;
+    }
+    ref_count_ptr(const ref_count_ptr<T, SYNC>& src)
 	{
 		// 相手のポインタをコピー
 		info_ = src.info_;
@@ -89,18 +60,13 @@ public:
 		_AddRef();
 	}
 
-	// コピーコンストラクタ（暗黙的アップキャスト付き）
-	template <class T2>
-	ref_count_ptr(const ref_count_ptr<T2, SYNC>& src)
-	{
-		// 相手のポインタをコピー
-		info_.countRef_ = src._GetReferenceCountPointer();
-		info_.countWeak_ = src._GetWeakCountPointer();
-		info_.pPtr_ = src.GetPointer();
-
-		// 自分自身の参照カウンタを増加
-		_AddRef();
-	}
+    template<class T2>
+    ref_count_ptr(const ref_count_ptr<T2, SYNC>& src) {
+        info_.countRef_=src._GetReferenceCountPointer();
+        info_.countWeak_=src._GetWeakCountPointer();
+        info_.pPtr_=src.GetPointer();
+        _AddRef();
+    }
 
 	// デストラクタ
 	~ref_count_ptr()
@@ -117,56 +83,22 @@ public:
 		return (*this);
 	}
 
-	// =代入演算子
-	ref_count_ptr<T, SYNC>& operator=(const ref_count_ptr<T, SYNC>& src)
-	{
-		// 自分自身への代入は不正で意味が無いので
-		// 行わない。
-		if (src.info_.pPtr_ == info_.pPtr_)
-			return (*this);
-
-		// 自分は他人になってしまうので
-		// 参照カウンタを1つ減少
-		_Release();
-
-		// 相手のポインタをコピー
-		info_ = src.info_;
-
-		// 新しい自分自身の参照カウンタを増加
-		_AddRef();
-
-		return (*this);
-	}
-
-	// =代入演算子（明示的アップキャスト付き）
-	template <class T2>
-	ref_count_ptr& operator=(const ref_count_ptr<T2, SYNC>& src)
-	{
-		// 自分自身への代入は不正で意味が無いので
-		// 行わない。
-		if (src.GetPointer() == info_.pPtr_)
-			return (*this);
-
-		// 自分は他人になってしまうので
-		// 参照カウンタを1つ減少
-		_Release();
-
-		// 相手のポインタをコピー
-		info_.countRef_ = src._GetReferenceCountPointer();
-		info_.countWeak_ = src._GetWeakCountPointer();
-		info_.pPtr_ = src.GetPointer();
-
-		// 新しい自分自身の参照カウンタを増加
-		_AddRef();
-
-		return (*this);
-	}
+    // Retain the source before releasing a potentially owning destination.
+    ref_count_ptr& operator=(ref_count_ptr const& src) {
+        if(src.info_.pPtr_!=info_.pPtr_)*this=ref_count_ptr(src);
+        return *this;
+    }
+    template<class T2>
+    ref_count_ptr& operator=(ref_count_ptr<T2,SYNC> const& src) {
+        if(src.GetPointer()!=info_.pPtr_)*this=ref_count_ptr(src);
+        return *this;
+    }
 
 	// *間接演算子
 	T& operator*() { return *info_.pPtr_; }
 
 	// ->メンバ選択演算子
-	T* operator->() { return info_.pPtr_; }
+	T* operator->() const { return info_.pPtr_; }
 
 	// []配列参照演算子
 	T& operator[](int n) { return info_.pPtr_[n]; }
@@ -434,7 +366,7 @@ public:
 	T& operator*() { return *info_.pPtr_; }
 
 	// ->メンバ選択演算子
-	T* operator->() { return info_.pPtr_; }
+	T* operator->() const { return info_.pPtr_; }
 
 	// []配列参照演算子
 	T& operator[](int n) { return info_.pPtr_[n]; }

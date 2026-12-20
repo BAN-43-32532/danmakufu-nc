@@ -3,8 +3,6 @@
 
 #include "GstdConstant.hpp"
 #include "SmartPointer.hpp"
-#include <memory>
-#include <functional>
 
 namespace gstd {
 
@@ -30,7 +28,7 @@ public:
 	void BeginFrame();
 	bool PresentDue(double displayHz, bool rendered);
 	void WaitForSample(std::function_ref<bool()> step);
-	void EndFrame(long long present_ns, bool sync);
+	void EndFrame(long long present_ns, bool sync, bool presented = true);
 	void ResetPacing();
 	virtual bool IsSkip() { return false; }
 	virtual void SetCriticalFrame() { bCriticalFrame_ = true; }
@@ -63,8 +61,8 @@ class StaticFpsController : public FpsController {
 public:
 	bool IsSkip() override;
 	void SetCriticalFrame() override { bCriticalFrame_ = true; countSkip_ = 0; }
-	float GetCurrentRenderFps() override { return GetCurrentWorkFps() / (rateSkip_ + 1); }
-	void SetSkipRate(int value) { rateSkip_ = value; countSkip_ = 0; }
+	float GetCurrentRenderFps() override { return FpsController::GetCurrentRenderFps(); }
+	void SetSkipRate(int value) { rateSkip_ = value < 0 ? 0 : value; countSkip_ = 0; }
 
 private:
 	void AdvanceSkip() override;

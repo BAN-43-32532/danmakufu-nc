@@ -1,4 +1,5 @@
 #include "ElfreinaMesh.hpp"
+import std;
 #include "DirectGraphics.hpp"
 #include "DxUtility.hpp"
 
@@ -17,94 +18,36 @@ ElfreinaMeshData::~ElfreinaMeshData()
 }
 bool ElfreinaMeshData::CreateFromFileReader(gstd::ref_count_ptr<gstd::FileReader> reader)
 {
-	bool res = false;
 	path_ = reader->GetOriginalPath();
 	int size = reader->GetFileSize();
-	std::vector<char> textUtf8;
-	textUtf8.resize(size + 1);
-	reader->Read(&textUtf8[0], size);
-	textUtf8[size] = '\0';
+	if (size <= 0) return false;
+	std::vector<char> textUtf8(static_cast<size_t>(size) + 1);
+	if (reader->Read(textUtf8.data(), size) != DWORD(size)) return false;
 
 	//文字コード変換
 	std::wstring text = StringUtility::ConvertUtf8ToWide(textUtf8);
 
 	gstd::Scanner scanner(text);
-	try {
-		while (scanner.HasNext()) {
-			gstd::Token& tok = scanner.Next();
-			if (tok.GetElement() == L"MeshContainer") {
-				scanner.CheckType(scanner.Next(), Token::TK_OPENC);
-				_ReadMeshContainer(scanner);
-			} else if (tok.GetElement() == L"HierarchyList") {
-				scanner.CheckType(scanner.Next(), Token::TK_OPENC);
-				_ReadHierarchyList(scanner);
-			} else if (tok.GetElement() == L"AnimationList") {
-				scanner.CheckType(scanner.Next(), Token::TK_OPENC);
-				_ReadAnimationList(scanner);
-			}
-		}
-
-		//頂点バッファ作成
-		for (int iMesh = 0; iMesh < mesh_.size(); iMesh++) {
-			mesh_[iMesh]->InitializeVertexBuffer();
-		}
-
-		res = true;
-	} catch (gstd::wexception& e) {
-		Logger::WriteTop(StringUtility::Format(L"ElfreinaMeshData読み込み失敗 %s %d", e.what(), scanner.GetCurrentLine()));
-		res = false;
-	}
-
-	if (false) {
-		Logger::WriteTop(StringUtility::Format(L"ElfreinaMeshData読み込み成功[%s]", reader->GetOriginalPath().c_str()));
-		for (int iMesh = 0; iMesh < mesh_.size(); iMesh++) {
-			std::wstring name = mesh_[iMesh]->name_;
-			std::wstring log = L" Mesh ";
-			log += StringUtility::Format(L"name[%s] ", name.c_str());
-			log += StringUtility::Format(L"vert[%d] ", mesh_[iMesh]->GetVertexCount());
-			Logger::WriteTop(log);
-
-			if (iMesh == 6) {
-				int countVert = mesh_[iMesh]->GetVertexCount();
-				int iVert = 0;
-				for (iVert = 0; iVert < countVert; iVert++) {
-					VERTEX_B4NX* vert = mesh_[iMesh]->GetVertex(iVert);
-					//VERTEX_B2NX* vert = mesh_[iMesh]->GetVertex(iVert);
-					log = L"  vert ";
-					log += StringUtility::Format(L"pos[%f,%f,%f] ", vert->position.x, vert->position.y, vert->position.z);
-					log += StringUtility::Format(L"blend1[%d,%f] ", BitAccess::GetByte(vert->blendIndex, 0), vert->blendRate);
-					log += StringUtility::Format(L"blend2[%d] ", BitAccess::GetByte(vert->blendIndex, 4));
-					Logger::WriteTop(log);
-				}
-
-				int iFace = 0;
-				std::vector<short>& indexVert = mesh_[iMesh]->vertexIndices_;
-				int countFace = mesh_[iMesh]->vertexIndices_.size() / 3;
-				for (iFace = 0; iFace < countFace; iFace++) {
-					log = L"  vert ";
-					log += StringUtility::Format(L"index[%d,%d,%d] ",
-						indexVert[iFace * 3], indexVert[iFace * 3 + 1], indexVert[iFace * 3 + 2]);
-					Logger::WriteTop(log);
-				}
-			}
-		}
-		for (int iBone = 0; iBone < bone_.size(); iBone++) {
-			std::wstring log = L" Bone ";
-			std::wstring name = bone_[iBone]->name_;
-			log += StringUtility::Format(L"name[%s] ", name.c_str());
-			Logger::WriteTop(log);
-		}
-
-		std::map<std::wstring, gstd::ref_count_ptr<AnimationData>>::iterator itr;
-		for (itr = anime_.begin(); itr != anime_.end(); itr++) {
-			std::wstring name = itr->first;
-			std::wstring log = L" Anime ";
-			log += StringUtility::Format(L"name[%s] ", name.c_str());
-			Logger::WriteTop(log);
+	while (scanner.HasNext()) {
+		gstd::Token& tok = scanner.Next();
+		if (tok.GetElement() == L"MeshContainer") {
+			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
+			_ReadMeshContainer(scanner);
+		} else if (tok.GetElement() == L"HierarchyList") {
+			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
+			_ReadHierarchyList(scanner);
+		} else if (tok.GetElement() == L"AnimationList") {
+			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
+			_ReadAnimationList(scanner);
 		}
 	}
 
-	return res;
+		if (scanner.HasError()) {
+		    Logger::WriteTop(StringUtility::Format(L"ElfreinaMeshData読み込み失敗 %s %d", scanner.GetErrorMessage().c_str(), scanner.GetCurrentLine()));
+		    return false;
+		}
+		for (auto& mesh : mesh_) mesh->InitializeVertexBuffer();
+		return true;
 }
 void ElfreinaMeshData::_ReadMeshContainer(gstd::Scanner& scanner)
 {
@@ -119,6 +62,7 @@ void ElfreinaMeshData::_ReadMeshContainer(gstd::Scanner& scanner)
 			scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
 			tok = scanner.Next();
 			int countBone = tok.GetInteger();
+			if (countBone < 0) return scanner.Fail(L"Invalid mesh count or index");
 			bone_.resize(countBone);
 			for (int iBone = 0; iBone < countBone; iBone++) {
 				bone_[iBone] = new Bone();
@@ -127,25 +71,27 @@ void ElfreinaMeshData::_ReadMeshContainer(gstd::Scanner& scanner)
 			scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
 			tok = scanner.Next();
 			int countObj = tok.GetInteger();
+			if (countObj < 0) return scanner.Fail(L"Invalid mesh count or index");
 			mesh_.resize(countObj);
 			for (int iObj = 0; iObj < countObj; iObj++) {
 				mesh_[iObj] = new Mesh();
 			}
 		} else if (tok.GetElement() == L"VertexFormat") {
 			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
-			while (true) {
+			while (!scanner.HasError()) {
 				if (scanner.Next().GetType() == Token::TK_CLOSEC)
 					break;
 			}
 		} else if (tok.GetElement() == L"BoneNames") {
 			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
 			int iBone = 0;
-			while (true) {
+			while (!scanner.HasError()) {
 				tok = scanner.Next();
 				if (tok.GetType() == Token::TK_CLOSEC)
 					break;
 				if (tok.GetType() != Token::TK_STRING)
 					continue;
+				if (iBone >= bone_.size()) return scanner.Fail(L"Invalid mesh count or index");
 				bone_[iBone]->name_ = tok.GetString();
 				iBone++;
 			}
@@ -153,14 +99,14 @@ void ElfreinaMeshData::_ReadMeshContainer(gstd::Scanner& scanner)
 			int iCount = 0;
 			int iBone = -1;
 			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
-			while (true) {
+			while (!scanner.HasError()) {
 				tok = scanner.Next();
 				if (tok.GetType() == Token::TK_CLOSEC)
 					break;
 
 				if (tok.GetType() == Token::TK_NEWLINE) {
 					if (iCount != 0 && iBone != -1 && iCount != 16)
-						throw gstd::wexception(L"ElfreinaMeshData:OffsetMatricesの数が不正です");
+						return scanner.Fail(L"ElfreinaMeshData:OffsetMatricesの数が不正です");
 					iCount = 0;
 					iBone++;
 				}
@@ -168,13 +114,14 @@ void ElfreinaMeshData::_ReadMeshContainer(gstd::Scanner& scanner)
 				if (tok.GetType() != Token::TK_INT && tok.GetType() != Token::TK_REAL)
 					continue;
 
+				if (iBone < 0 || iBone >= bone_.size() || iCount >= 16) return scanner.Fail(L"Invalid mesh count or index");
 				bone_[iBone]->matOffset_.m[iCount / 4][iCount % 4] = tok.GetReal();
 				iCount++;
 			}
 		} else if (tok.GetElement() == L"Materials") {
 			int posMat = 0;
 			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
-			while (true) {
+			while (!scanner.HasError()) {
 				tok = scanner.Next();
 				if (tok.GetType() == Token::TK_CLOSEC)
 					break;
@@ -182,18 +129,21 @@ void ElfreinaMeshData::_ReadMeshContainer(gstd::Scanner& scanner)
 					scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
 					tok = scanner.Next();
 					int countMaterial = tok.GetInteger();
+					if (countMaterial < 0) return scanner.Fail(L"Invalid mesh count or index");
 					material_.resize(countMaterial);
 					for (int iMat = 0; iMat < countMaterial; iMat++) {
 						material_[iMat] = new Material();
 					}
 				} else if (tok.GetElement() == L"Material") {
 					scanner.CheckType(scanner.Next(), Token::TK_OPENC);
+					if (posMat >= material_.size()) return scanner.Fail(L"Invalid mesh count or index");
 					_ReadMaterials(scanner, *material_[posMat].GetPointer());
 					posMat++;
 				}
 			}
 		} else if (tok.GetElement() == L"Mesh") {
 			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
+			if (countReadMesh >= mesh_.size()) return scanner.Fail(L"Invalid mesh count or index");
 			_ReadMesh(scanner, *mesh_[countReadMesh].GetPointer());
 			countReadMesh++;
 		}
@@ -201,7 +151,7 @@ void ElfreinaMeshData::_ReadMeshContainer(gstd::Scanner& scanner)
 }
 void ElfreinaMeshData::_ReadMaterials(gstd::Scanner& scanner, Material& material)
 {
-	while (true) {
+	while (!scanner.HasError()) {
 		gstd::Token& tok = scanner.Next();
 		if (tok.GetType() == Token::TK_CLOSEC)
 			break;
@@ -245,7 +195,7 @@ void ElfreinaMeshData::_ReadMaterials(gstd::Scanner& scanner, Material& material
 void ElfreinaMeshData::_ReadMesh(gstd::Scanner& scanner, Mesh& mesh)
 {
 	std::vector<std::vector<Mesh::BoneWeightData>> vectWeight;
-	while (true) {
+	while (!scanner.HasError()) {
 		gstd::Token& tok = scanner.Next();
 		if (tok.GetType() == Token::TK_CLOSEC)
 			break;
@@ -258,12 +208,14 @@ void ElfreinaMeshData::_ReadMesh(gstd::Scanner& scanner, Mesh& mesh)
 			scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
 			tok = scanner.Next();
 			int countVertex = tok.GetInteger();
+			if (countVertex < 0 || countVertex > INT_MAX / sizeof(VERTEX_B4NX)) return scanner.Fail(L"Invalid mesh count or index");
 			mesh.SetVertexCount(countVertex);
 			vectWeight.resize(countVertex);
 		} else if (tok.GetElement() == L"FaceCount") {
 			scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
 			tok = scanner.Next();
 			int countFace = tok.GetInteger();
+			if (countFace < 0 || countFace > INT_MAX / 3) return scanner.Fail(L"Invalid mesh count or index");
 			mesh.vertexIndices_.resize(countFace * 3);
 		} else if (tok.GetElement() == L"Positions" || tok.GetElement() == L"Normals") {
 			bool bPosition = tok.GetElement() == L"Positions";
@@ -288,7 +240,7 @@ void ElfreinaMeshData::_ReadMesh(gstd::Scanner& scanner, Mesh& mesh)
 		} else if (tok.GetElement() == L"BlendList") {
 			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
 			scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
-			while (true) {
+			while (!scanner.HasError()) {
 				gstd::Token& tok = scanner.Next();
 				if (tok.GetType() == Token::TK_CLOSEC)
 					break;
@@ -308,10 +260,11 @@ void ElfreinaMeshData::_ReadMesh(gstd::Scanner& scanner, Mesh& mesh)
 					scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
 					scanner.CheckIdentifer(scanner.Next(), L"VertexBlend");
 					scanner.CheckType(scanner.Next(), Token::TK_OPENC);
+					if (indexBone < 0 || indexBone >= bone_.size()) return scanner.Fail(L"Invalid mesh count or index");
 					Bone* bone = bone_[indexBone].GetPointer();
 					bone->name_ = name;
 
-					while (true) {
+					while (!scanner.HasError()) {
 						tok = scanner.Next();
 						if (tok.GetType() == Token::TK_CLOSEC)
 							break;
@@ -325,6 +278,7 @@ void ElfreinaMeshData::_ReadMesh(gstd::Scanner& scanner, Mesh& mesh)
 						Mesh::BoneWeightData data;
 						data.index = indexBone;
 						data.weight = weight;
+						if (index < 0 || index >= vectWeight.size()) return scanner.Fail(L"Invalid mesh count or index");
 						vectWeight[index].push_back(data);
 					}
 					scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
@@ -353,7 +307,7 @@ void ElfreinaMeshData::_ReadMesh(gstd::Scanner& scanner, Mesh& mesh)
 			for (int iFace = 0; iFace < countFace; iFace++) {
 				int face = scanner.Next().GetInteger();
 				if (face != 3)
-					throw gstd::wexception(L"3頂点で形成されていない面があります");
+					return scanner.Fail(L"3頂点で形成されていない面があります");
 				scanner.CheckType(scanner.Next(), Token::TK_COMMA);
 				mesh.vertexIndices_[iFace * 3] = scanner.Next().GetInteger();
 				scanner.CheckType(scanner.Next(), Token::TK_COLON);
@@ -373,71 +327,23 @@ void ElfreinaMeshData::_ReadMesh(gstd::Scanner& scanner, Mesh& mesh)
 				if (attr == -1)
 					attr = index;
 				if (attr != index)
-					throw gstd::wexception(L"1オブジェクトに複数マテリアルは非対応");
+					return scanner.Fail(L"1オブジェクトに複数マテリアルは非対応");
 				scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
 			}
+			if (attr < 0 || attr >= material_.size()) return scanner.Fail(L"Invalid mesh material");
 			mesh.material_ = material_[attr];
 			scanner.CheckType(scanner.Next(), Token::TK_CLOSEC);
 		}
 	}
 
-	//ボーンウェイトデータ整理
-	int boneCount = bone_.size();
-	std::vector<double> totalWeight;
-	totalWeight.resize(boneCount);
-	ZeroMemory(&totalWeight[0], sizeof(double) * bone_.size());
+	if (scanner.HasError()) return;
+	std::vector<double> totalWeight(bone_.size());
 	for (int iVert = 0; iVert < vectWeight.size(); iVert++) {
 		std::vector<Mesh::BoneWeightData>& datas = vectWeight[iVert];
-		if (false) {
-			//BLEND2
-			Mesh::BoneWeightData* data1 = NULL;
-			Mesh::BoneWeightData* data2 = NULL;
-			for (int iDatas = 0; iDatas < datas.size(); iDatas++) {
-				Mesh::BoneWeightData* data = &datas[iDatas];
-				totalWeight[data->index] += data->weight;
-				if (data1 == NULL)
-					data1 = data;
-				else if (data2 == NULL) {
-					data2 = data;
-					if (data1->weight < data2->weight) {
-						Mesh::BoneWeightData* temp = data1;
-						data1 = data2;
-						data2 = temp;
-					}
-				} else {
-					if (data1->weight < data->weight) {
-						data2 = data1;
-						data1 = data;
-					} else if (data2->weight < data->weight) {
-						data2 = data;
-					}
-				}
-			}
-
-			//頂点データに設定
-			if (data1 != NULL && data2 != NULL) {
-				float sub = 1.0f - data1->weight - data2->weight;
-				data1->weight += sub / 2.0f;
-				data2->weight += sub / 2.0f;
-				if (data1->weight > 1.0f)
-					data1->weight = 1.0f;
-				if (data2->weight > 1.0f)
-					data2->weight = 1.0f;
-			}
-
-			if (data1 != NULL)
-				mesh.SetVertexBlend(iVert, 0, data1->index, data1->weight);
-			if (data2 != NULL)
-				mesh.SetVertexBlend(iVert, 1, data2->index, data2->weight);
-		} else {
-			int dataCount = datas.size();
-			for (int iDatas = 0; iDatas < dataCount; iDatas++) {
-				Mesh::BoneWeightData* data = &datas[iDatas];
-				if (data == NULL)
-					continue;
-				totalWeight[data->index] += data->weight;
-				mesh.SetVertexBlend(iVert, iDatas, data->index, data->weight);
-			}
+		for (int i = 0; i < datas.size(); ++i) {
+		    auto const& data = datas[i];
+		    totalWeight[data.index] += data.weight;
+		    mesh.SetVertexBlend(iVert, i, data.index, data.weight);
 		}
 	}
 
@@ -459,7 +365,7 @@ void ElfreinaMeshData::_ReadHierarchyList(gstd::Scanner& scanner)
 		mapBoneNameIndex_[name] = iBone;
 	}
 
-	while (true) {
+	while (!scanner.HasError()) {
 		gstd::Token& tok = scanner.Next();
 		if (tok.GetType() == Token::TK_CLOSEC)
 			break;
@@ -474,18 +380,20 @@ int ElfreinaMeshData::_ReadNode(gstd::Scanner& scanner, int parent)
 {
 	int indexBone = -1;
 	Bone* bone = NULL;
-	while (true) {
+	while (!scanner.HasError()) {
 		gstd::Token& tok = scanner.Next();
 		if (tok.GetType() == Token::TK_CLOSEC)
 			break;
 		if (tok.GetElement() == L"NodeName") {
 			scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
 			std::wstring name = scanner.Next().GetString();
+			if (!mapBoneNameIndex_.contains(name)) { scanner.Fail(L"Unknown bone"); return -1; }
 			indexBone = mapBoneNameIndex_[name];
 			bone = bone_[indexBone].GetPointer();
 			bone->indexParent_ = parent;
 		} else if (tok.GetElement() == L"InitPostureMatrix") {
 			scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
+			if (!bone) { scanner.Fail(L"Missing bone name"); return -1; }
 			for (int iCount = 0; iCount < 16; iCount++) {
 				bone->matInitPosture_.m[iCount / 4][iCount % 4] = scanner.Next().GetReal();
 				if (iCount <= 14)
@@ -497,6 +405,7 @@ int ElfreinaMeshData::_ReadNode(gstd::Scanner& scanner, int parent)
 			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
 			scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
 			int indexChild = _ReadNode(scanner, indexBone);
+			if (!bone || indexChild < 0) { scanner.Fail(L"Invalid bone hierarchy"); return -1; }
 			bone->indexChild_.push_back(indexChild);
 		}
 	}
@@ -505,7 +414,7 @@ int ElfreinaMeshData::_ReadNode(gstd::Scanner& scanner, int parent)
 
 void ElfreinaMeshData::_ReadAnimationList(gstd::Scanner& scanner)
 {
-	while (true) {
+	while (!scanner.HasError()) {
 		gstd::Token& tok = scanner.Next();
 		if (tok.GetType() == Token::TK_CLOSEC)
 			break;
@@ -527,7 +436,7 @@ gstd::ref_count_ptr<ElfreinaMeshData::AnimationData> ElfreinaMeshData::_ReadAnim
 	gstd::ref_count_ptr<AnimationData> anime = new AnimationData();
 	anime->animeBone_.resize(bone_.size());
 	AnimationData* pAnime = anime.GetPointer();
-	while (true) {
+	while (!scanner.HasError()) {
 		gstd::Token& tok = scanner.Next();
 		if (tok.GetType() == Token::TK_CLOSEC)
 			break;
@@ -557,7 +466,7 @@ gstd::ref_count_ptr<ElfreinaMeshData::AnimationData> ElfreinaMeshData::_ReadAnim
 			int count = 1;
 			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
 			scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
-			while (true) {
+			while (!scanner.HasError()) {
 				tok = scanner.Next();
 				if (tok.GetType() == Token::TK_OPENC)
 					count++;
@@ -572,14 +481,14 @@ gstd::ref_count_ptr<ElfreinaMeshData::AnimationData> ElfreinaMeshData::_ReadAnim
 }
 void ElfreinaMeshData::_ReadBoneAnimation(gstd::Scanner& scanner, AnimationData& anime)
 {
-	while (true) {
+	while (!scanner.HasError()) {
 		gstd::Token& tok = scanner.Next();
 		if (tok.GetType() == Token::TK_CLOSEC)
 			break;
 		if (tok.GetElement() == L"TimeKeys") {
 			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
 			scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
-			while (scanner.Next().GetType() != Token::TK_CLOSEC) {
+			while (!scanner.HasError() && scanner.Next().GetType() != Token::TK_CLOSEC) {
 			}
 		} else if (tok.GetElement() == L"AnimationPart") {
 			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
@@ -592,18 +501,19 @@ void ElfreinaMeshData::_ReadBoneAnimationPart(gstd::Scanner& scanner, AnimationD
 {
 	int indexBone = -1;
 	BoneAnimationPart* part = new BoneAnimationPart();
-	while (true) {
+	while (!scanner.HasError()) {
 		gstd::Token& tok = scanner.Next();
 		if (tok.GetType() == Token::TK_CLOSEC)
 			break;
 		if (tok.GetElement() == L"NodeName") {
 			scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
 			std::wstring name = scanner.Next().GetString();
+			if (!mapBoneNameIndex_.contains(name)) return scanner.Fail(L"Unknown animation bone");
 			indexBone = mapBoneNameIndex_[name];
 		} else if (tok.GetElement() == L"TimeKeys") {
 			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
 			scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
-			while (true) {
+			while (!scanner.HasError()) {
 				gstd::Token& tok = scanner.Next();
 				if (tok.GetType() == Token::TK_CLOSEC)
 					break;
@@ -617,7 +527,7 @@ void ElfreinaMeshData::_ReadBoneAnimationPart(gstd::Scanner& scanner, AnimationD
 			bool bRotate = tok.GetElement() == L"RotateKeys";
 			scanner.CheckType(scanner.Next(), Token::TK_OPENC);
 			scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
-			while (true) {
+			while (!scanner.HasError()) {
 				gstd::Token& tok = scanner.Next();
 				if (tok.GetType() == Token::TK_CLOSEC)
 					break;
@@ -667,24 +577,6 @@ void ElfreinaMeshData::Mesh::Render()
 	materialBNX_ = material->mat_;
 	device->material=materialBNX_;
 	RenderObjectB4NX::Render();
-	//RenderObjectB2NX::Render();
-	/*
-	{
-		RenderObjectLX obj;
-		int count = GetVertexCount();
-		obj.SetVertexCount(count);
-		for (int iVert = 0; iVert < count; iVert++) {
-			VERTEX_B2NX* b2 = GetVertex(iVert);
-			obj.SetVertexPosition(iVert, b2->position.x, b2->position.y, b2->position.z);
-			obj.SetVertexUV(iVert, b2->texcoord.x, b2->texcoord.y);
-			obj.SetVertexAlpha(iVert, 255);
-			obj.SetVertexColorARGB(iVert, 255, 255, 255, 255);
-		}
-		obj.SetVertexIndicies(vertexIndices_);
-		obj.SetTexture(mat->texture_);
-		obj.Render();
-	}
-	*/
 }
 gstd::ref_count_ptr<RenderBlock> ElfreinaMeshData::Mesh::CreateRenderBlock()
 {
@@ -854,7 +746,7 @@ bool ElfreinaMesh::CreateFromFileReader(gstd::ref_count_ptr<gstd::FileReader> re
 		data_ = _GetFromManager(name);
 		if (data_ == NULL) {
 			if (!reader->Open())
-				throw gstd::wexception(L"ファイルが開けません");
+				return false;
 			data_ = new ElfreinaMeshData();
 			data_->SetName(name);
 			ElfreinaMeshData* data = (ElfreinaMeshData*)data_.GetPointer();

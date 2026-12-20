@@ -1,6 +1,6 @@
-module dnh.engine.script;
+module dnc.engine.script;
 import std;
-import dnh.engine.unicode;
+import dnc.engine.unicode;
 
 namespace engine::script {
 namespace {
@@ -24,103 +24,7 @@ auto fold(Primitive op, double a, double b) noexcept -> double {
   }
 }
 
-// Only unconditional result contracts. A lookup with a caller-supplied
-// default (e.g. GetCommonData) is deliberately absent.
-auto binding_result(std::string_view name) -> Kind {
-  for (auto key:
-       {"Obj_IsDeleted",
-        "ObjCol_IsIntersected",
-        "IsKeyPush",
-        "IsKeyHold",
-        "IsKeyPull",
-        "IsReplay",
-        "IsPermitPlayerSpell",
-        "IsPermitPlayerShot",
-        "IsPlayerLastSpell"})
-    if (name == key) return Kind::boolean;
-  for (auto key:
-       {"sin",
-        "cos",
-        "tan",
-        "asin",
-        "acos",
-        "atan",
-        "atan2",
-        "log",
-        "log10",
-        "pow",
-        "sqrt",
-        "rand",
-        "rand_int",
-        "trunc",
-        "round",
-        "floor",
-        "ceil",
-        "abs",
-        "min",
-        "max",
-        "atoi",
-        "atof",
-        "GetPlayerX",
-        "GetPlayerY",
-        "GetPlayerState",
-        "GetPlayerLife",
-        "GetPlayerSpell",
-        "GetPlayerPower",
-        "GetVirtualKeyState",
-        "GetKeyState",
-        "GetScore",
-        "GetGraze",
-        "GetPoint",
-        "GetCurrentScriptID",
-        "GetStgFrameWidth",
-        "GetStgFrameHeight",
-        "GetScreenWidth",
-        "GetScreenHeight",
-        "ObjMove_GetX",
-        "ObjMove_GetY",
-        "ObjMove_GetSpeed",
-        "ObjMove_GetAngle",
-        "ObjRender_GetX",
-        "ObjRender_GetY",
-        "ObjRender_GetZ",
-        "ObjRender_GetAngleX",
-        "ObjRender_GetAngleY",
-        "ObjRender_GetAngleZ",
-        "ObjRender_GetScaleX",
-        "ObjRender_GetScaleY",
-        "ObjRender_GetScaleZ",
-        "GetEnemyBossSceneObjectID",
-        "GetPlayerObjectID",
-        "Get2DCameraAngleZ",
-        "Get2DCameraRatioX",
-        "Get2DCameraRatioY",
-        "ObjRender_GetAlpha",
-        "ObjPrim_GetVertexCount",
-        "CreateShotA1",
-        "CreateShotA2",
-        "CreateShotB1",
-        "CreateShotB2",
-        "ObjShot_Create",
-        "ObjPrim_Create",
-        "ObjText_Create",
-        "ObjEnemy_Create",
-        "ObjItem_Create",
-        "Obj_GetRenderPriorityI"})
-    if (name == key) return Kind::real;
-  for (auto key:
-       {"GetPlayerID",
-        "itoa",
-        "ToString",
-        "SplitString",
-        "GetIntersectionRegistedEnemyID",
-        "GetEnemyIntersectionPosition",
-        "ObjPrim_GetVertexPosition",
-        "ObjCol_GetListOfIntersectedEnemyID",
-        "GetCurrentScriptDirectory"})
-    if (name == key) return Kind::array;
-  return Kind::empty;
-}
+auto binding_result(Region const& r) -> Kind { return r.return_kind; }
 
 auto primitive(std::string_view name) noexcept -> Primitive {
   if (name == "add") return add;
@@ -130,6 +34,7 @@ auto primitive(std::string_view name) noexcept -> Primitive {
   if (name == "negative") return negate;
   if (name == "compare") return compare;
   if (name == "length") return length;
+  if (name == "append") return array_append;
   if (name == "index_") return index;
   if (name == "successor") return successor;
   if (name == "predecessor") return predecessor;
@@ -248,6 +153,201 @@ auto inline_scopes(Program& p) -> bool {
   return true;
 }
 
+// Branch offsets are local to each block. Count incoming jumps independently
+// of the ordinary fallthrough edge so no fold can hide a second entry point.
+auto incoming_jumps(std::span<Instruction const> body) -> std::vector<unsigned> {
+  std::vector<unsigned> counts(body.size() + 1);
+  for (auto const& op: body) {
+    switch (op.command) {
+    case pc_loop_count:
+    case pc_loop_if:
+    case pc_loop_ascent:
+    case pc_loop_descent:
+    case pc_loop_back:
+    case pc_case_next:
+    case pc_case_if:
+    case pc_case_if_not: ++counts[op.operand]; break;
+    default: break;
+    }
+  }
+  return counts;
+}
+
+void fold_constant_arrays(Program& p) {
+  using Form = Literal::Form;
+  for (auto const& r: p.blocks) {
+    auto body = std::span(p.code).subspan(r.begin, r.length);
+    if (body.size() < 3) continue;
+    auto const jumps = incoming_jumps(body);
+    for (unsigned i = 0; i + 2 < body.size(); ++i) {
+      if (body[i].command != pc_push_value) continue;
+      auto const& seed = p.literals[body[i].operand];
+      if (seed.kind != Kind::array || seed.form != Form::string || !seed.text.empty()) continue;
+      std::vector<double> elements;
+      Kind kind = Kind::empty;
+      auto end = i + 1;
+      while (end + 1 < body.size() && !jumps[end] && !jumps[end + 1]) {
+        auto const& push = body[end];
+        auto const& call = body[end + 1];
+        if (push.command != pc_push_value || call.command != pc_call_and_push_result || call.arg != 2
+            || call.operand >= p.blocks.size() || p.blocks[call.operand].primitive != array_append
+            || p.blocks[call.operand].arguments != 2) break;
+        auto const& item = p.literals[push.operand];
+        if (item.form != Form::scalar || item.kind >= Kind::array) break;
+        if (elements.empty()) kind = item.kind;
+        if (item.kind != kind) break;
+        elements.push_back(item.number);
+        end += 2;
+      }
+      if (elements.empty()) continue;
+      auto form = kind == Kind::real ? Form::real_array : kind == Kind::boolean ? Form::bool_array : Form::char_array;
+      body[i].operand = static_cast<unsigned>(p.literals.size());
+      p.literals.emplace_back(Kind::array, form, 0., std::wstring{}, std::move(elements));
+      for (auto j = i + 1; j < end; ++j) body[j].command = pc_skip;
+      ++p.folded;
+      i = end - 1;
+    }
+  }
+}
+
+// Resolve globals only while initialization is guaranteed to precede every script entry.
+// Preserve the original stores and instruction offsets, including chained arithmetic.
+void propagate_globals(Program& p) {
+  if (p.blocks.empty()) return;
+  auto const& root = p.blocks.front();
+  if (root.level || !root.local_slots || !root.length) return;
+  constexpr unsigned unknown_literal = ~0u;
+  struct Slot {
+    unsigned writes{}, literal{unknown_literal};
+    bool writable{};
+  };
+  std::vector<Slot> slots(root.local_slots);
+  for (auto const& op: p.code) {
+    if (op.operand || op.arg >= slots.size()) continue;
+    auto& slot = slots[op.arg];
+    if (op.command == pc_assign) ++slot.writes;
+    if (op.command == pc_assign_writable || op.command == pc_push_variable_writable) slot.writable = true;
+  }
+  auto replace = [&](Instruction& op) {
+    if (op.command != pc_push_variable || op.operand || op.arg >= slots.size()) return;
+    auto const literal = slots[op.arg].literal;
+    if (literal == unknown_literal) return;
+    op = {.command = pc_push_value, .inferred = Kind::real, .line = op.line, .operand = literal};
+    ++p.folded;
+  };
+  auto body = std::span(p.code).subspan(root.begin, root.length);
+  auto const jumps = incoming_jumps(body);
+  std::vector<unsigned> stack;
+  for (unsigned pc = 0; pc < body.size() && !jumps[pc]; ++pc) {
+    auto& op = body[pc];
+    replace(op);
+    if (op.command == pc_push_value) {
+      auto const& l = p.literals[op.operand];
+      stack.push_back(l.kind == Kind::real && std::isfinite(l.number) ? op.operand : unknown_literal);
+    } else if (op.command == pc_push_variable || op.command == pc_push_variable_writable) {
+      stack.push_back(unknown_literal);
+    } else if (op.command == pc_assign || op.command == pc_pop) {
+      if (stack.empty()) break;
+      if (op.command == pc_assign && !op.operand && op.arg < slots.size()) {
+        auto& slot = slots[op.arg];
+        if (slot.writes == 1 && !slot.writable) slot.literal = stack.back();
+      }
+      stack.pop_back();
+    } else if (op.command == pc_call || op.command == pc_call_and_push_result) {
+      auto const& target = p.blocks[op.operand];
+      if (target.kind != Routine::builtin && !(target.kind == Routine::binding && target.leaf && !target.effects.barrier())) break;
+      if (stack.size() < op.arg) break;
+      auto const base = stack.size() - op.arg;
+      auto result = unknown_literal;
+      if (target.kind == Routine::builtin && op.command == pc_call_and_push_result &&
+          ((op.primitive == negate && op.arg == 1) ||
+           (op.primitive >= add && op.primitive <= Primitive::div && op.arg == 2)) &&
+          stack[base] != unknown_literal && stack.back() != unknown_literal) {
+        double const x = fold(op.primitive, p.literals[stack[base]].number, p.literals[stack.back()].number);
+        if (std::isfinite(x)) {
+          result = static_cast<unsigned>(p.literals.size());
+          p.literals.push_back({Kind::real, x, {}});
+        }
+      }
+      stack.resize(base);
+      if (op.command == pc_call_and_push_result) stack.push_back(result);
+    } else break;
+  }
+  for (auto const& r: std::span(p.blocks).subspan(1))
+    for (auto& op: std::span(p.code).subspan(r.begin, r.length)) replace(op);
+}
+
+// Each label jumps over the remaining labels and the final false literal.
+// Both outcomes leave the selector on the stack for the original pc_pop.
+void build_switches(Program& p) {
+  for (auto const& r: p.blocks) {
+    auto body = std::span(p.code).subspan(r.begin, r.length);
+    if (body.size() < 4 * 7) continue;
+    auto const jumps = incoming_jumps(body);
+    std::vector<bool> visited(body.size());
+    for (unsigned head = 0; head < body.size(); ++head) {
+      if (body[head].command != pc_dup || visited[head]) continue;
+      std::map<double, unsigned> arms;
+      unsigned labels{}, pc = head;
+      while (pc < body.size() && body[pc].command == pc_dup && (pc == head || jumps[pc] == 1)) {
+        auto cursor = pc;
+        unsigned test{};
+        std::vector<double> keys;
+        while (cursor + 7 < body.size() && body[cursor].command == pc_dup && body[cursor + 1].command == pc_push_value) {
+          visited[cursor] = true;
+          auto const& literal = p.literals[body[cursor + 1].operand];
+          if (literal.kind != Kind::real || !std::isfinite(literal.number)) break;
+          auto key = literal.number;
+          auto cmp = cursor + 2;
+          if (body[cmp].command == pc_call_and_push_result && body[cmp].primitive == negate && body[cmp].arg == 1) {
+            key = -key;
+            ++cmp;
+          }
+          if (body[cmp].command != pc_call_and_push_result || body[cmp].primitive != compare || body[cmp].arg != 2
+              || body[cmp + 1].command != pc_compare_e || body[cmp + 2].command != pc_dup
+              || body[cmp + 3].command != pc_case_if || body[cmp + 4].command != pc_pop) break;
+          if (keys.empty()) test = body[cmp + 3].operand;
+          if (body[cmp + 3].operand != test) break;
+          keys.push_back(key);
+          cursor = cmp + 5;
+        }
+        if (keys.empty() || cursor + 2 >= body.size() || test != cursor + 1 || jumps[test] != keys.size()
+            || body[cursor].command != pc_push_value || body[test].command != pc_case_if_not
+            || body[test + 1].command != pc_pop) break;
+        auto const& fallback = p.literals[body[cursor].operand];
+        if (fallback.kind != Kind::boolean || fallback.number != 0. || body[test].operand <= test + 1) break;
+        if (std::any_of(jumps.begin() + pc + 1, jumps.begin() + test, [](auto count) { return count != 0; })) break;
+        for (auto key: keys) arms.try_emplace(key, test + 1);
+        labels += static_cast<unsigned>(keys.size());
+        pc = body[test].operand;
+      }
+      if (labels < 4) continue;
+      SwitchTable sw{r.begin + head, pc};
+      sw.arms_begin = static_cast<unsigned>(p.switch_arms.size());
+      sw.arms_count = static_cast<unsigned>(arms.size());
+      bool integers = true;
+      for (auto [key, target]: arms) {
+        p.switch_arms.push_back({key, target});
+        using Limits = std::numeric_limits<std::int32_t>;
+        integers &= key >= Limits::min() && key <= Limits::max() && std::trunc(key) == key;
+      }
+      if (integers) {
+        auto const low = static_cast<std::int32_t>(arms.begin()->first);
+        auto const width = static_cast<std::int64_t>(arms.rbegin()->first) - low + 1;
+        if (width <= std::min<std::int64_t>(256, arms.size() * 2)) {
+          sw.dense_base = low;
+          sw.dense_begin = static_cast<unsigned>(p.switch_dense.size());
+          sw.dense_count = static_cast<unsigned>(width);
+          p.switch_dense.resize(p.switch_dense.size() + sw.dense_count, ~0u);
+          for (auto [key, target]: arms) p.switch_dense[sw.dense_begin + static_cast<unsigned>(key - low)] = target;
+        }
+      }
+      p.switches.push_back(sw);
+      body[head].arg = static_cast<unsigned>(p.switches.size());
+    }
+  }
+}
+
 // Branches have been linked. Remove markers and folded operations once,
 // mapping both branch destinations and the one-past-end position.
 void compact(Program& p) {
@@ -349,7 +449,6 @@ auto captures(Program const& p) -> Captures {
 
 auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void, Diagnostic> {
   auto code = std::span(p.code).subspan(r.begin, r.length);
-  if (auto result = link(code); !result) return result;
   if (std::ranges::none_of(code, [](Instruction const& op) {
     return op.command == pc_case_begin
         || op.command == pc_loop_ascent
@@ -400,7 +499,7 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
     case pc_push_value   : result = {p.literals[c.operand].kind, c.operand, true}; break;
     case pc_push_variable:
     case pc_push_variable_writable:
-      if (c.operand != r.level) r.escapes = true;
+      if (c.operand != r.level) break;
       else if (c.arg < locals.size()) result.kind = locals[c.arg].kind;
       else if (straight && r.level > 0 && r.kind != Routine::loop)
         return std::unexpected(Diagnostic{c.line, "Variable has not been set yet"});
@@ -408,8 +507,7 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
     case pc_assign: {
       auto const rhs = pop();
       if (c.operand != r.level) {
-        r.escapes = true;
-        r.effect  = true;
+        r.effect = true;
       } else {
         if (c.arg >= locals.size()) locals.resize(c.arg + 1);
         locals[c.arg] = rhs;
@@ -440,11 +538,13 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
       }
       if (c.command == pc_call) continue;
       c.primitive = subroutine.primitive;
-      if (subroutine.kind == Routine::binding) result.kind = binding_result(subroutine.name);
+      if (subroutine.kind == Routine::binding) result.kind = binding_result(subroutine);
       if (c.primitive == successor || c.primitive == predecessor) result.kind = b.kind;
       if (c.primitive == index && a.constant && a.kind == Kind::array && b.constant && b.kind == Kind::real) {
         auto const n = p.literals[b.literal].number;
-        if (n < 0 || n != std::trunc(n) || n >= static_cast<double>(text::code_point_count(p.literals[a.literal].text)))
+        auto const& lit = p.literals[a.literal];
+        auto const size = lit.form == Literal::Form::string ? text::code_point_count(lit.text) : lit.numbers.size();
+        if (n < 0 || n != std::trunc(n) || n >= static_cast<double>(size))
           return std::unexpected(Diagnostic{c.line, "Array index out of bounds."});
       }
       auto const arithmetic = c.primitive >= add && c.primitive <= negate;
@@ -572,7 +672,7 @@ struct Summary {
 
 auto contract(Region const& b) -> Types {
   auto const& n = b.name;
-  if (b.kind == Routine::binding) return domain(binding_result(n));
+  if (b.kind == Routine::binding) return domain(binding_result(b));
   if (n == "append" || n == "concatenate" || n == "slice" || n == "erase") return domain(Kind::array);
   if (n == "not") return domain(Kind::boolean);
   if (n == "index_" || n == "index!" || n == "assert") return unknown;
@@ -790,37 +890,60 @@ void refine(Program& p, Captures const& writes) {
 }
 }  // namespace
 
-auto analyze(Program& program) -> std::expected<void, Diagnostic> {
+auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnostic> {
   for (auto& r: program.blocks) {
     if (r.kind == Routine::builtin) r.primitive = primitive(r.name);
+    // A native callback may reenter the scheduler through an event or
+    // suspend its caller. Unknown callbacks are never synchronous leaves.
     if (r.kind == Routine::binding) {
-      r.effect  = true;
-      r.escapes = true;
+      r.may_reenter = !r.leaf || r.effects.reenters;
+      if (r.may_reenter) r.effects = {Domain::all, Domain::all, true, true, true};
+      r.effect = r.effects.observable();
+      r.escapes     = false;
     }
-    if (r.kind == Routine::task) r.escapes = true;
   }
   auto const writes = captures(program);
   // Each pass removes at least one anonymous scope call. A newly
   // exposed leaf must independently pass the same escape/slot checks.
   while (inline_scopes(program)) {}
+  for (auto& r: program.blocks) {
+    auto body = std::span(program.code).subspan(r.begin, r.length);
+    if (auto result = link(body); !result) return result;
+    r.local_slots = r.kind == Routine::function ? 1 : 0;
+    for (auto const& op: body) {
+      if (op.operand == r.level && (op.command == pc_assign || op.command == pc_push_variable
+                                   || op.command == pc_push_variable_writable))
+        r.local_slots = static_cast<std::uint16_t>(std::max<unsigned>(r.local_slots, std::min(op.arg, 65534u) + 1));
+    }
+  }
+  fold_constant_arrays(program);
   for (auto& r: program.blocks)
     if (auto result = infer(program, r, writes); !result) return result;
   compact(program);
-  refine(program, writes);
+  propagate_globals(program);
+  if (diagnostics) refine(program, writes);
   std::unordered_map<std::uint64_t, unsigned> numbers;
   std::unordered_map<std::wstring, unsigned>  strings;
-  std::vector<Literal>                        unique;
+  // Array identity includes the element kind and all binary64 bits, including signed zero.
+  auto hash = [](Literal const* l) { return fingerprint(std::as_bytes(std::span(l->numbers)), static_cast<unsigned>(l->form)); };
+  auto equal = [](Literal const* a, Literal const* b) {
+    return a->form == b->form && std::ranges::equal(std::as_bytes(std::span(a->numbers)), std::as_bytes(std::span(b->numbers)));
+  };
+  std::unordered_map<Literal const*, unsigned, decltype(hash), decltype(equal)> arrays;
+  std::vector<Literal> unique;
   for (auto& op: program.code) {
     if (op.command != pc_push_value) continue;
     auto const& lit  = program.literals[op.operand];
     auto const  next = static_cast<unsigned>(unique.size());
     if (lit.kind == Kind::real)
       op.operand = numbers.try_emplace(std::bit_cast<std::uint64_t>(lit.number), next).first->second;
-    else if (lit.kind == Kind::array) op.operand = strings.try_emplace(lit.text, next).first->second;
+    else if (lit.form == Literal::Form::string) op.operand = strings.try_emplace(lit.text, next).first->second;
+    else if (lit.kind == Kind::array) op.operand = arrays.try_emplace(&lit, next).first->second;
     else op.operand = next;
     if (op.operand == next) unique.push_back(lit);
   }
   program.literals = std::move(unique);
+  build_switches(program);
   bool changed     = true;
   while (changed) {
     changed = false;
@@ -828,11 +951,18 @@ auto analyze(Program& program) -> std::expected<void, Diagnostic> {
       for (auto const& c: std::span(program.code).subspan(r.begin, r.length)) {
         if (c.command != Op::pc_call && c.command != Op::pc_call_and_push_result) continue;
         auto const& target = program.blocks[c.operand];
-        if (target.may_yield && !r.may_yield) {
+        if (r.effects.merge(target.effects)) changed = true;
+        if (target.may_reenter && !r.may_reenter) {
+          r.may_reenter = true;
+          changed       = true;
+        }
+        // A spawned task yields to its caller and keeps its own continuation.
+        // Its first turn can still reenter the caller through a binding.
+        if (target.kind != Routine::task && target.may_yield && !r.may_yield) {
           r.may_yield = true;
           changed     = true;
         }
-        if (target.escapes && !r.escapes) {
+        if ((target.escapes || (target.kind == Routine::task && !target.synchronous())) && !r.escapes) {
           r.escapes = true;
           changed   = true;
         }

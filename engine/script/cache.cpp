@@ -3,7 +3,7 @@ module;
 #include <cstdint>
 #include <cstdlib>
 #include <windows.h>
-module dnh.engine.script;
+module dnc.engine.script;
 import std;
 
 namespace engine::script {
@@ -31,7 +31,7 @@ auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept 
 
 namespace {
 constexpr std::uint64_t magic    = 0x3152495449524353ULL;
-constexpr std::uint64_t revision = 17;
+constexpr std::uint64_t revision = 23;
 
 struct Header {
   std::uint64_t signature, version, key, length, checksum;
@@ -95,6 +95,16 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
   d.sequence(p.leaves);
   d.sequence(p.heads);
   d.sequence(p.counters);
+  d.sequence(p.switches);
+  d.sequence(p.switch_dense);
+  std::uint32_t arm_count{};
+  d.scalar(arm_count);
+  if (!d.valid || arm_count > d.rest.size() / 12) return false;
+  p.switch_arms.resize(arm_count);
+  for (auto& arm: p.switch_arms) {
+    d.scalar(arm.key);
+    d.scalar(arm.target);
+  }
   std::uint8_t indexed{};
   d.scalar(indexed);
   p.indexed    = indexed != 0;
@@ -108,12 +118,12 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
   )
     return false;
   for (auto pc: p.heads)
-    if (p.code[pc].command != Op::pc_push_variable && p.code[pc].command != Op::pc_push_value) return false;
+    if (p.code[pc].command != Op::pc_push_variable && p.code[pc].command != Op::pc_push_variable_writable && p.code[pc].command != Op::pc_push_value) return false;
   for (auto pc: p.leaves)
     if (p.code[pc].command != Op::pc_call && p.code[pc].command != Op::pc_call_and_push_result) return false;
   std::uint32_t count{};
   d.scalar(count);
-  if (!d.valid || !count || count > d.rest.size() / 23) return false;
+  if (!d.valid || !count || count > d.rest.size() / 26) return false;
   p.blocks.resize(count);
   std::size_t pc{};
   for (auto& r: p.blocks) {
@@ -121,39 +131,62 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
     d.scalar(r.length);
     d.scalar(r.level);
     d.scalar(r.arguments);
+    d.scalar(r.local_slots);
     d.scalar(r.kind);
+    d.scalar(r.return_kind);
     d.scalar(r.primitive);
     std::uint8_t flags{};
     d.scalar(flags);
-    r.escapes   = (static_cast<unsigned>(flags) & 1u) != 0;
-    r.may_yield = (static_cast<unsigned>(flags) & 2u) != 0;
-    r.effect    = (static_cast<unsigned>(flags) & 4u) != 0;
-    r.event     = (static_cast<unsigned>(flags) & 8u) != 0;
+    std::uint32_t effects{};
+    d.scalar(effects);
+    if (effects >> 21) return false;
+    r.effects = Effects::decode(effects);
+    r.escapes     = (static_cast<unsigned>(flags) & 1u) != 0;
+    r.may_yield   = (static_cast<unsigned>(flags) & 2u) != 0;
+    r.effect      = (static_cast<unsigned>(flags) & 4u) != 0;
+    r.may_reenter = (static_cast<unsigned>(flags) & 16u) != 0;
+    r.event       = (static_cast<unsigned>(flags) & 8u) != 0;
     d.sequence(r.name);
     if (
       !d.valid
       || r.begin != pc
       || r.length > p.code.size() - pc
-      || r.kind > Routine::binding
-      || r.primitive > Primitive::predecessor
+      || r.kind > Routine::binding || r.return_kind > Kind::empty
+      || r.primitive > Primitive::array_append
     )
       return false;
     pc += r.length;
   }
   if (pc != p.code.size()) return false;
   d.scalar(count);
-  if (!d.valid || count > d.rest.size() / 13) return false;
+  if (!d.valid || count > d.rest.size() / 18) return false;
   p.literals.resize(count);
   for (auto& x: p.literals) {
+    using Form = Literal::Form;
     d.scalar(x.kind);
+    d.scalar(x.form);
     d.scalar(x.number);
     d.sequence(x.text);
-    if (!d.valid || x.kind >= Kind::empty) return false;
+    d.sequence(x.numbers);
+    if (!d.valid || x.kind >= Kind::empty || x.form > Form::char_array
+        || (x.kind == Kind::array) != (x.form != Form::scalar)
+        || (x.form != Form::string && !x.text.empty())
+        || (x.form <= Form::string) != x.numbers.empty()) return false;
+    auto valid_char = [](double n) { return n >= 0 && n <= 0x10ffff && n == std::trunc(n); };
+    if (x.kind == Kind::character && !valid_char(x.number)) return false;
+    if (x.form == Form::char_array && !std::ranges::all_of(x.numbers, valid_char)) return false;
+    if (x.form == Form::bool_array && !std::ranges::all_of(x.numbers, [](double n) { return n == 0 || n == 1; }))
+      return false;
   }
+  std::size_t tables{}, arms{}, dense{};
   for (auto const& r: p.blocks) {
+    unsigned locals = r.kind == Routine::function ? 1 : 0;
     for (auto const& op: std::span(p.code).subspan(r.begin, r.length)) {
       if (
-        op.command > Op::pc_skip || op.primitive > Primitive::predecessor || op.inferred > Kind::empty || op.numeric > 1
+        op.command > Op::pc_skip
+        || op.primitive > Primitive::array_append
+        || op.inferred > Kind::empty
+        || op.numeric > 1
       )
         return false;
       switch (op.command) {
@@ -161,6 +194,38 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
       case Op::pc_call_and_push_result:
         if (op.operand >= p.blocks.size()) return false;
         break;
+      case Op::pc_assign:
+      case Op::pc_push_variable:
+      case Op::pc_push_variable_writable:
+        if (op.operand == r.level) locals = std::max(locals, std::min(op.arg, 65534u) + 1);
+        break;
+      case Op::pc_dup: {
+        if (!op.arg) break;
+        ++tables;
+        if (op.arg > p.switches.size() || op.arg != tables) return false;
+        auto const& sw = p.switches[op.arg - 1];
+        if (sw.site_pc != static_cast<std::size_t>(&op - p.code.data()) || sw.default_pc >= r.length
+            || !sw.arms_count || sw.arms_begin != arms || sw.arms_count > p.switch_arms.size() - arms
+            || sw.dense_count > 256 || sw.dense_count > p.switch_dense.size() - dense
+            || sw.dense_begin != (sw.dense_count ? dense : 0)) return false;
+        auto const slice = std::span(p.switch_arms).subspan(arms, sw.arms_count);
+        auto const slots = std::span(p.switch_dense).subspan(dense, sw.dense_count);
+        double previous = -std::numeric_limits<double>::infinity();
+        for (auto [key, target]: slice) {
+          if (!std::isfinite(key) || key <= previous || target >= r.length
+              || p.code[r.begin + target].command != Op::pc_pop) return false;
+          previous = key;
+          if (!slots.empty()) {
+            auto const offset = key - sw.dense_base;
+            if (key != std::trunc(key) || key > INT32_MAX || offset < 0 || offset >= sw.dense_count
+                || slots[static_cast<unsigned>(offset)] != target) return false;
+          }
+        }
+        if (!slots.empty() && std::ranges::count(slots, ~0u) + slice.size() != slots.size()) return false;
+        arms += sw.arms_count;
+        dense += sw.dense_count;
+        break;
+      }
       case Op::pc_push_value:
         if (op.operand >= p.literals.size()) return false;
         break;
@@ -178,8 +243,10 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
       default: break;
       }
     }
+    if (locals != r.local_slots) return false;
   }
-  return d.valid && d.rest.empty();
+  return d.valid && d.rest.empty() && tables == p.switches.size()
+      && arms == p.switch_arms.size() && dense == p.switch_dense.size();
 }
 
 struct Input {
@@ -312,6 +379,13 @@ void Cache::write(Program const& p) const {
   e.sequence(p.leaves);
   e.sequence(p.heads);
   e.sequence(p.counters);
+  e.sequence(p.switches);
+  e.sequence(p.switch_dense);
+  e.scalar(static_cast<std::uint32_t>(p.switch_arms.size()));
+  for (auto const& arm: p.switch_arms) {
+    e.scalar(arm.key);
+    e.scalar(arm.target);
+  }
   e.scalar(static_cast<std::uint8_t>(p.indexed));
   e.scalar(static_cast<std::uint32_t>(p.blocks.size()));
   for (auto const& r: p.blocks) {
@@ -319,16 +393,21 @@ void Cache::write(Program const& p) const {
     e.scalar(r.length);
     e.scalar(r.level);
     e.scalar(r.arguments);
+    e.scalar(r.local_slots);
     e.scalar(r.kind);
+    e.scalar(r.return_kind);
     e.scalar(r.primitive);
-    e.scalar(static_cast<std::uint8_t>(r.escapes + 2 * r.may_yield + 4 * r.effect + 8 * r.event));
+    e.scalar(static_cast<std::uint8_t>(r.escapes + 2 * r.may_yield + 4 * r.effect + 8 * r.event + 16 * r.may_reenter));
+    e.scalar(r.effects.bits());
     e.sequence(r.name);
   }
   e.scalar(static_cast<std::uint32_t>(p.literals.size()));
   for (auto const& x: p.literals) {
     e.scalar(x.kind);
+    e.scalar(x.form);
     e.scalar(x.number);
     e.sequence(x.text);
+    e.sequence(x.numbers);
   }
   write_file(*this, L".ir", e.data);
 }

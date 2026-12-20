@@ -1,28 +1,18 @@
-#include <algorithm>
-#include <array>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <expected>
-#include <filesystem>
-#include <fstream>
-#include <iostream>
-#include <iterator>
-#include <source_location>
-#include <span>
-#include <string>
-#include <string_view>
-#include <vector>
+#include <cstdio>
+#include <d3dcompiler.h>
 
+import std;
 #include "../source/GcLib/directx/HLSL.hpp"
 #include "dxbc.hpp"
 #include "pixel.hpp"
-import dnh.engine.shader;
-import dnh.engine.math;
-import dnh.engine.graphics;
-import dnh.engine.core.types;
+import dnc.engine.shader;
+import dnc.engine.math;
+import dnc.engine.graphics;
+import dnc.engine.core.types;
 
 namespace {
 namespace fx = engine::shader;
@@ -361,9 +351,86 @@ auto translation() -> void {
     }
     bool hit = true;
     require(cache.compile(std::string(fixtures::effect) + "\n", &hit).has_value() && !hit);
+    auto const nested = dir / "nested/a/b";
+    cache.directory   = nested.wstring();
+    compare(false);
+    compare(true);
+    require(fs::is_directory(nested));
+    auto bad_prog = *custom;
+    bad_prog.samplers[0].u = static_cast<fx::address_mode>(9);
+    require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));
+    bad_prog = *custom;
+    bad_prog.techniques[0].passes[0].constants[0].type = static_cast<fx::scalar_type>(9);
+    require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));
+    bad_prog = *custom;
+    bad_prog.techniques[0].passes[0].textures[0].slot = 8;
+    require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));
+    bad_prog = *custom;
+    bad_prog.techniques[0].passes[0].cbuffer_size = 12;
+    bad_prog.techniques[0].passes[0].defaults.resize(12);
+    require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));
+    bad_prog = *custom;
+    bad_prog.techniques[0].passes[0].cbuffer_size = 65552;
+    bad_prog.techniques[0].passes[0].defaults.resize(65552);
+    require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));
+    bad_prog = *custom;
+    bad_prog.techniques[0].passes[0].defaults.pop_back();
+    require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));
+    auto bad_spv = reference;
+    bad_spv.stage = static_cast<fx::ShaderStage>(9);
+    require(!fx::detail::decode_spirv(fx::detail::encode_spirv(bad_spv)));
+    bad_spv = reference;
+    bad_spv.bindings[0].kind = static_cast<fx::DescriptorKind>(9);
+    require(!fx::detail::decode_spirv(fx::detail::encode_spirv(bad_spv)));
+    bad_spv = reference;
+    bad_spv.bindings.push_back({fx::DescriptorKind::sampled_image, 8, 0, 2, 0});
+    require(!fx::detail::decode_spirv(fx::detail::encode_spirv(bad_spv)));
+    bad_spv = reference;
+    bad_spv.words[0] = 0;
+    require(!fx::detail::decode_spirv(fx::detail::encode_spirv(bad_spv)));
     cache.directory = (fs::directory_iterator(dir)->path() / "no-directory").wstring();
     compare(false);
     fs::remove_all(dir);
+  }
+  {
+    fx::Diagnostics diag;
+    auto const      ext = fx::compile(
+      R"fx(
+      float4 tint : COLOR0 = float4(0.25, 0.5, 0.75, 1.0);
+      float gain : register(c2) = 2.0;
+      texture tex0;
+      uniform sampler2D smp = sampler_state { Texture = <tex0>; };
+      float tex2D_helper(float x) { return x; }
+      static inline float4 sample_grad(float2 uv);
+      static inline float4 sample_grad(float2 uv) {
+        return tex2D(smp, uv, float2(0, 0), float2(0, 0)) * tint * tex2D_helper(gain);
+      }
+      float4 ps_fx_ext(float2 uv : TEXCOORD0) : COLOR0 { return sample_grad(uv); }
+      technique main { pass p0 { PixelShader = compile PS_3_0 ps_fx_ext(); } }
+      )fx",
+      &diag
+    );
+    if (!ext) std::cerr << ext.error();
+    require(ext.has_value());
+    auto const& ext_pass = ext->techniques.front().passes.front();
+    require(ext_pass.textures.size() == 1 && ext_pass.textures[0].name == "tex0" && ext_pass.textures[0].slot == 0);
+    auto const body_pos = diag.translated.find("float4 sample_grad");
+    require(body_pos != std::string::npos);
+    auto const body = std::string_view(diag.translated).substr(body_pos);
+    require(body.contains(".SampleGrad") && !body.contains(".Sample("));
+    require(diag.translated.contains("tex2D_helper"));
+    auto const check_default = [&](std::string_view name, std::span<float const> expected) {
+      auto const it = std::ranges::find(ext_pass.constants, name, &fx::Constant::name);
+      require(it != ext_pass.constants.end() && it->size == expected.size_bytes());
+      for (std::size_t k = 0; k < expected.size(); ++k) {
+        float val{};
+        std::memcpy(&val, ext_pass.defaults.data() + it->offset + k * sizeof(float), sizeof(float));
+        require(val == expected[k]);
+      }
+    };
+    check_default("tint", std::array{0.25f, 0.5f, 0.75f, 1.0f});
+    check_default("gain", std::array{2.0f});
+    require(!fixtures::translate(ext_pass.pixel).words.empty());
   }
   auto const shader = fixtures::translate(pass.pixel);
   binding(shader, uniform_buffer, 0, 0, 192);
@@ -411,30 +478,47 @@ auto translation() -> void {
     std::memcpy(&x, broken.data() + pos * 4, 4);
     return x;
   };
-  // Keep the negated source token, substituting IMAD for MAD. HLSL optimizers
-  // can otherwise fold integer negation into another instruction.
-  broken = fixtures::compile("ps_mad", "float4 a,b,c; float4 ps_mad():SV_Target{return mad(-a,b,c);}");
-  bool replaced{};
-  for (std::size_t n = 0; n < word(7); ++n) {
-    auto const start = word(8 + n) / 4;
-    if (word(start) != 0x58454853) continue;
-    for (auto i = start + 4; i < start + 2 + word(start + 3); i += (word(i) >> 24) & 127u) {
-      require(((word(i) >> 24) & 127u) != 0);
-      if ((word(i) & 2047u) != 50u) continue;
-      auto const imad = (word(i) & ~2047u) | 35u;
-      std::memcpy(broken.data() + i * 4, &imad, 4);
-      replaced = true;
+  // Keep the negated source token, substituting IMAD/IEQ/AND for float ops.
+  // HLSL optimizers can otherwise fold integer negation into another instruction.
+  auto const rewrite_op = [&](fx::bytecode& blob, std::uint32_t from_op, std::uint32_t to_op) {
+    auto const rword = [&](std::size_t pos) {
+      std::uint32_t x{};
+      std::memcpy(&x, blob.data() + pos * 4, 4);
+      return x;
+    };
+    bool hit = false;
+    for (std::size_t n = 0; n < rword(7); ++n) {
+      auto const start = rword(8 + n) / 4;
+      if (rword(start) != 0x58454853) continue;
+      for (auto i = start + 4; i < start + 2 + rword(start + 3); i += (rword(i) >> 24) & 127u) {
+        require(((rword(i) >> 24) & 127u) != 0);
+        if ((rword(i) & 2047u) != from_op) continue;
+        auto const next_op = (rword(i) & ~2047u) | to_op;
+        std::memcpy(blob.data() + i * 4, &next_op, 4);
+        hit = true;
+      }
     }
-  }
-  require(replaced);
-  auto const signed_mad = fixtures::translate(broken);
-  bool       negated{};
-  for (std::size_t i = 5; i < signed_mad.words.size(); i += signed_mad.words[i] >> 16) {
-    auto const opcode = signed_mad.words[i] & 65535u;
-    require(opcode != 127);    // OpFNegate
-    negated |= opcode == 126;  // OpSNegate
-  }
-  require(negated);
+    return hit;
+  };
+  auto const verify_int_negate = [&](fx::bytecode const& blob) {
+    auto const translated = fixtures::translate(blob);
+    bool       negated{};
+    for (std::size_t i = 5; i < translated.words.size(); i += translated.words[i] >> 16) {
+      auto const opcode = translated.words[i] & 65535u;
+      require(opcode != 127);    // OpFNegate
+      negated |= opcode == 126;  // OpSNegate
+    }
+    require(negated);
+  };
+  broken = fixtures::compile("ps_mad", "float4 a,b,c; float4 ps_mad():SV_Target{return mad(-a,b,c);}");
+  require(rewrite_op(broken, 50u, 35u));
+  verify_int_negate(broken);
+  broken = fixtures::compile("ps_eq", "float4 a,b; float4 ps_eq():SV_Target{return (-a == b);}");
+  require(rewrite_op(broken, 24u, 32u));
+  verify_int_negate(broken);
+  broken = fixtures::compile("ps_sub", "float4 a,b; float4 ps_sub():SV_Target{return b - a;}");
+  require(rewrite_op(broken, 0u, 1u));
+  verify_int_negate(broken);
   broken = pass.pixel;
   for (std::size_t n = 0; n < word(7); ++n) {
     auto const start = word(8 + n) / 4;

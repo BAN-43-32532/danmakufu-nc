@@ -1,8 +1,8 @@
-export module dnh.engine.text;
+export module dnc.engine.text;
 import std;
-import dnh.engine.core.types;
-import dnh.engine.math;
-import dnh.engine.graphics;
+import dnc.engine.core.types;
+import dnc.engine.math;
+import dnc.engine.graphics;
 
 export namespace engine::text {
 enum class alignment : std::uint8_t { leading, center, trailing };

@@ -1,25 +1,151 @@
+#include <cstdlib>
+#include <gstd/ScriptClient.hpp>
 import std;
-import dnh.engine.world;
+import dnc.engine.world;
 
 namespace {
 void require(bool ok) {
   if (!ok) std::abort();
 }
+
+void common_data() {
+  using Manager = gstd::ScriptCommonDataManager;
+  using Field = engine::world::FieldSlotCache<gstd::value>;
+  struct Client final : gstd::ScriptClientBase {
+    Field* read{};
+    double result{};
+    Client() {
+      require(!GetCommonDataManager()->ExclusiveMainThread());
+      commonDataManager_ = new Manager(GetCurrentThreadId());
+      _AddFunction("ProbeRead", [](gstd::script_machine* vm, int n, gstd::value const* args) {
+        auto& self = *static_cast<Client*>(vm->data);
+        self.read = &vm->data_field_site();
+        self.result = Func_GetAreaCommonData(vm, n, args).as_real();
+        return gstd::value{};
+      }, 3);
+    }
+  } script;
+  script.SetSource(std::string(R"(
+    @Read { ProbeRead("a", "k", -1); }
+    @Write { SetAreaCommonData("a", "k", 7); }
+    @Default { SetCommonData("k", 13); SetScriptResult(GetCommonData("k", -1)); }
+  )"));
+  script.Compile();
+  auto& manager = *script.GetCommonDataManager();
+  require(manager.ExclusiveMainThread());
+  manager.CreateArea("a");
+  auto area = manager.GetData("a");
+  auto read = [&](double expected) { require(script.Run("Read") && script.result == expected); };
+  auto invalid = [&] { require(script.read->slot && script.read->epoch != manager.StructureEpoch()); };
+  auto epoch = manager.StructureEpoch();
+  read(-1);
+  require(!script.read->slot);
+  require(script.Run("Write"));
+  read(7);
+  auto* slot = script.read->slot;
+  require(slot && script.read->matches(&script.read->area_held, script.read->key_held, epoch, &manager.GetLock()));
+  require(!script.read->matches(&script.read->area_held, script.read->key_held, epoch, nullptr));
+  area->SetValue("k", script.CreateRealValue(8));
+  area->SetValue("other", script.CreateRealValue(9));
+  read(8);
+  require(manager.StructureEpoch() == epoch && script.read->slot == slot);
+  area->DeleteValue("k");
+  invalid();
+  read(-1);
+  require(!script.read->slot);
+  require(script.Run("Write"));
+  read(7);
+  gstd::RecordBuffer record;
+  area->WriteRecord(record);
+  area->Clear();
+  invalid();
+  read(-1);
+  area->SetValue("k", script.CreateRealValue(3));
+  read(3);
+  require(area->ReadRecord(record));
+  invalid();
+  read(7);
+  manager.CopyArea("a", "");
+  invalid();
+  read(-1);
+  require(script.Run("Write"));
+  read(7);
+  manager.SetData("a", area);
+  invalid();
+  read(7);
+  manager.SetDefaultAreaName("a");
+  invalid();
+  require(script.Run("Default") && script.GetResultValue().as_real() == 13);
+  read(13);
+  {
+    Manager::SharedAccessScope shared(manager);
+    require(!manager.ExclusiveMainThread());
+    {
+      Manager::SharedAccessScope nested(manager);
+      require(!manager.ExclusiveMainThread());
+    }
+    std::jthread worker([&] {
+      require(!manager.ExclusiveMainThread());
+      for (int i = 0; i < 1000; ++i) area->SetValue("k", gstd::value(nullptr, 13.));
+    });
+    for (int i = 0; i < 100; ++i) read(13);
+  }
+  require(manager.ExclusiveMainThread());
+  gstd::ref_count_ptr<gstd::ScriptCommonData> imported = new gstd::ScriptCommonData();
+  imported->Copy(area);
+  manager.SetData("a", imported);
+  invalid();
+  read(13);
+  require(!script.read->slot);
+  imported->DeleteValue("k");
+  read(-1);
+  manager.SetData("a", area);
+  read(13);
+  area->Copy(imported);
+  invalid();
+  read(-1);
+  require(script.Run("Write"));
+  read(7);
+  manager.Clear();
+  invalid();
+  read(-1);
+}
 }  // namespace
 
 int main() {
+  common_data();
   using namespace engine::world;
+  {
+    SlotTable table;
+    table.grow(1);
+    auto const id = table.insert(Kind::sprite, 7);
+    auto const first = table.resolve(id);
+    require(first.row == 7 && first.kind() == Kind::sprite);
+    table.relocate(id, 2);
+    require(table.resolve(id).row == 2 && table.resolve(id).generation() == first.generation());
+    table.activate(id, true);
+    require(!table.erase(id) && table.resolve(id).kind() == Kind::vacant);
+    table.compact([&](Id slot) { table.recycle(slot); });
+    require(table.resolve(id).kind() == Kind::vacant && table.insert(Kind::shot, 3) == id);
+    auto const second = table.resolve(id);
+    require(second.generation()!=first.generation() && second.kind()==Kind::shot && second.row==3);
+    require(!table.valid(id,{first.generation()}) && table.resolve(~Id{}).kind()==Kind::vacant);
+  }
   CompactingSoA rows;
   for (Id i = 0; i < 100; ++i) require(rows.append(i) == i);
   std::array<Id, 100> relocated{};
+  SlotTable tickets;
+  tickets.grow(100);
+  for (Id id = 0; id < 100; ++id) require(tickets.insert(Kind::item, id) == id);
   for (Id i = 0; i < 10; ++i) rows.erase(i);
   auto pack = [&] {
-    return rows.compact([](Id from, Id to) { require(from > to); }, [&](Id i, Id row) { relocated[i] = row; });
+    return rows.compact([](Id from, Id to) { require(from > to); }, [&](Id i, Id row) { relocated[i] = row; tickets.relocate(i, row); });
   };
   require(!pack() && rows.deleted() == 10);
   rows.erase(64);
   rows.erase(64);
   require(!rows.alive(64) && pack() && rows.count() == 89 && relocated[65] == 54);
+  require(tickets.resolve(65).row == 54);
   Id n{};
   rows.each([&](Id i, Id row) { require(row == n++ && i == row + (row < 54 ? 10U : 11U)); });
   require(n == 89 && rows.append(100) == 89);
@@ -40,8 +166,8 @@ int main() {
   for (char32_t i = 0x10001; i < 0x11000; ++i) props.intern({&i, 1});
   auto high = props.intern(U"new");
   require(high > 65535 && props.intern(U"🌟") == k);
-  for (Id i = 1; i <= 12; ++i) *props.locate(handle, i, true) = std::make_shared<int>(i);
-  auto value                        = std::make_shared<int>(7);
+  for (Id i = 1; i <= 12; ++i) *props.locate(handle, i, true) = std::make_unique<int>(i);
+  std::shared_ptr<int> value = std::make_unique<int>(7);
   *props.locate(handle, high, true) = value;
   auto peak = props.block_count();
   for (Id turn = 0; turn < 128; ++turn) {
@@ -56,10 +182,14 @@ int main() {
   }
   props.erase({handle, 3});
   require(!props.locate(handle, 3, false) && **props.locate(handle, 12, false) == 12);
+  for (Id i : {1U,2U,4U}) props.erase({handle, i});
+  require(handle && **props.locate(handle,12,false)==12);
   props.release(handle);
   require(value.use_count() == 1 && !handle);
   props.locate(handle, k, true);
   require(!props.locate(handle, high, false));
+  props.erase({handle,k});
+  require(!handle);
   SlotTable first, second_world;
   first.grow(4);
   second_world.grow(4);
@@ -81,7 +211,7 @@ int main() {
   first.activate(middle, true);
   auto live                         = add();
   sprites.priority[first.row(live)] = .125;
-  auto image                        = std::make_shared<int>(9);
+  std::shared_ptr<int> image = std::make_unique<int>(9);
   sprites.texture[first.row(dead)]  = image;
   sprites.erase(first.row(dead));
   require(!first.erase(dead) && first.kind(dead) == Kind::vacant && image.use_count() == 1);
@@ -110,6 +240,12 @@ int main() {
   auto reused = w.insert();
   auto h      = w.current(reused);
   require(reused == 64 && !w.valid(64, old) && w.valid(64, h));
+  for (int frame = 0; frame < 3; ++frame) {
+    w.suspend(2);
+    w.activate(2, true);
+    w.compact([](Id) {});
+    require(w.size() == 124 && w.count(false) == 62 && w.ordered(1) == 2);
+  }
   w.suspend(1);
   w.compact([](Id) {});
   require(w.ordered(0) == 2);
@@ -130,6 +266,16 @@ int main() {
   auto       key           = names.intern(U"a", 0, [] { return "a"; });
   *slots.locate(key, true) = 4;
   require(*slots.find("a") == 4);
+  auto alias = names.intern(U"alias", 1, [] { return "a"; });
+  auto other_key = names.intern(U"other", 2, [] { return "other"; });
+  require(*slots.locate(alias, false) == 4);
+  *slots.locate(other_key, true) = 12;
+  slots.erase("a");
+  require(!slots.locate(alias, false) && *slots.locate(other_key, false) == 12);
+  require(!slots.locate(key, false));
+  require(!slots.locate(key, false));
+  *slots.locate(alias, true) = 6;
+  require(*slots.locate(key, false) == 6);
   slots.erase("a");
   require(!slots.locate(key, false));
   slots["a"] = 7;
@@ -199,9 +345,18 @@ int main() {
   require(ids.unused()==0);
   ids.drop(a,pin);
   require(ids.unused()==1);
-  std::vector<int> motion{41,42};
+  PagedRows<int> motion;
+  auto* first_motion = &motion.emplace_back(41);
+  motion.emplace_back(42);
+  for (int i = 0; i < 10000; ++i) motion.emplace_back(i);
+  require(&motion[0] == first_motion && motion[10001] == 9999);
+  while (motion.size() > 2) motion.pop_back();
   items.compact(ids,motion);
-  require(ids.row(b)==0 && motion[0]==42);
+  require(ids.row(b)==0 && motion.size()==1 && motion[0]==42);
+  for (int i = 0; i < 10000; ++i) motion.emplace_back(i);
+  require(motion[10000] == 9999);
+  motion.clear();
+  require(motion.size() == 0 && motion.emplace_back(13) == 13);
   require(items.score[0]==123456 && items.flags[0].attract && items.priority[0]==.7);
   struct Rotation {float x,y,z;};
   ShotColumns<Rotation,std::shared_ptr<int>> shots;
@@ -214,9 +369,20 @@ int main() {
   reservations.step(emit);
   reservations.add({1,4,0,0});
   reservations.step(emit);
-  require(spawned==std::vector<Id>{3});
+  require(spawned==std::vector<Id>{3,4});
   reservations.step(emit);
-  require(spawned==std::vector<Id>{3,7,1,4} && reservations.entries.empty());
+  require(spawned==std::vector<Id>{3,4,7,1} && reservations.empty());
+  reservations.advance_empty();
+  reservations.add({4,5,0,0,{21}});
+  reservations.add({1,6,0,0,{22}});
+  reservations.step(emit);
+  require(spawned.back()==5 && reservations.clock()==5 && reservations.empty());
+  reservations.remaining([&](auto const& child){require(child.id==6 && child.ticket.generation==22);});
+  auto beam=std::make_unique<BeamConversion>(BeamConversion{0,0,72,24,1,0,true});
+  int events_sent=0,rewards=0;
+  auto snapshot=*beam;
+  snapshot.run([&](double x,double){require(x==24*events_sent++);beam.reset();},[&](double x,double){require(x==24*rewards++);});
+  require(events_sent==3 && rewards==3);
   SlotTable arena;
   arena.grow(4);
   std::vector<int> lanes;
@@ -288,7 +454,7 @@ int main() {
       require(events.type == 2 && events.args.empty());
       result = 9;
     }) == 9);
-    require(events.type == 1 && events.args[0] == 11 && result == 8);
+    require(events.type == 1 && events.args.empty() && result == 8);
   });
   require(out == 8 && result == 3 && events.args.empty());
 }

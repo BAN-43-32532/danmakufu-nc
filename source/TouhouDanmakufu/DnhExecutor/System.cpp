@@ -1,4 +1,5 @@
 #include "System.hpp"
+import std;
 #include "ScriptSelectScene.hpp"
 #include "StgScene.hpp"
 #include "TitleScene.hpp"
@@ -35,10 +36,10 @@ void SystemController::Reset()
 		infoSystem_->UpdateFreePlayerScriptInformationList();
 		sceneManager_->TransTitleScene();
 	} else {
-		ref_count_ptr<ScriptInformation> info = ScriptInformation::CreateScriptInformation(pathPackageScript, false);
-		if (info == NULL)
-			ShowErrorDialog(ErrorUtility::GetFileNotFoundErrorMessage(pathPackageScript));
-		sceneManager_->TransPackageScene(info, true);
+		std::wstring error;
+        auto info = ScriptInformation::CreateScriptInformation(pathPackageScript, false, &error);
+        if (info == NULL) return ShowErrorDialog(error.empty() ? ErrorUtility::GetFileNotFoundErrorMessage(pathPackageScript) : error);
+        sceneManager_->TransPackageScene(info, true);
 	}
 }
 void SystemController::ClearTaskWithoutSystem()
@@ -52,7 +53,8 @@ void SystemController::ClearTaskWithoutSystem()
 }
 void SystemController::ShowErrorDialog(std::wstring msg)
 {
-	if (static_cast<EApplication*>(Application::GetBase())->headless) throw gstd::wexception(msg.c_str());
+	if (static_cast<EApplication*>(Application::GetBase())->headless)
+	    return gstd::RuntimeFailure::report(std::move(msg));
 	HWND hParent = EDirectGraphics::GetInstance()->GetAttachedWindowHandle();
 	ErrorDialog dialog(hParent);
 	dialog.ShowModal(msg);
@@ -153,122 +155,112 @@ void SceneManager::TransStgScene(ref_count_ptr<ScriptInformation> infoMain, ref_
 	EDirectInput* input = EDirectInput::GetInstance();
 	input->ClearKeyState();
 
-	try {
-		//STGシーン初期化
-		ref_count_ptr<StgSystemInformation> infoStgSystem = new StgSystemInformation();
-		infoStgSystem->SetMainScriptInformation(infoMain);
-		ref_count_ptr<StgSystemController> task = new EStgSystemController();
+	//STGシーン初期化
+	ref_count_ptr<StgSystemInformation> infoStgSystem = new StgSystemInformation();
+	infoStgSystem->SetMainScriptInformation(infoMain);
+	ref_count_ptr<StgSystemController> task = new EStgSystemController();
 
-		//STGタスク初期化
-		ETaskManager* taskManager = ETaskManager::GetInstance();
-		task->Initialize(infoStgSystem);
-		task->Start(infoPlayer, infoReplay);
-
-		//タスククリア
-		TransitionManager* transitionManager = SystemController::GetInstance()->GetTransitionManager();
-		transitionManager->DoFadeOut();
-		SystemController::GetInstance()->ClearTaskWithoutSystem();
-
-		//STGタスク登録
-		taskManager->AddTask(task);
-		taskManager->AddWorkFunction(TTaskFunction<StgSystemController>::Create(task, &StgSystemController::Work),
-			StgSystemController::TASK_PRI_WORK);
-		taskManager->AddRenderFunction(TTaskFunction<StgSystemController>::Create(task, &StgSystemController::Render),
-			StgSystemController::TASK_PRI_RENDER);
-	} catch (gstd::wexception& e) {
-		Logger::WriteTop(e.what());
-
-		SystemController* system = SystemController::GetInstance();
-		system->ShowErrorDialog(e.what());
-		system->GetSceneManager()->TransScriptSelectScene_Last();
+	//STGタスク初期化
+	ETaskManager* taskManager = ETaskManager::GetInstance();
+	task->Initialize(infoStgSystem);
+	task->Start(infoPlayer, infoReplay);
+	if (infoStgSystem->IsError()) {
+	    auto error = infoStgSystem->GetErrorMessage();
+	    Logger::WriteTop(error);
+	    SystemController::GetInstance()->ShowErrorDialog(error);
+	    if (!ErrorDialog::headless) TransScriptSelectScene_Last();
+	    return;
 	}
+
+	//タスククリア
+	TransitionManager* transitionManager = SystemController::GetInstance()->GetTransitionManager();
+	transitionManager->DoFadeOut();
+	SystemController::GetInstance()->ClearTaskWithoutSystem();
+
+	//STGタスク登録
+	taskManager->AddTask(task);
+	taskManager->AddWorkFunction(TTaskFunction<StgSystemController>::Create(task, &StgSystemController::Work),
+		StgSystemController::TASK_PRI_WORK);
+	taskManager->AddRenderFunction(TTaskFunction<StgSystemController>::Create(task, &StgSystemController::Render),
+		StgSystemController::TASK_PRI_RENDER);
 }
 
 void SceneManager::TransStgScene(ref_count_ptr<ScriptInformation> infoMain, ref_count_ptr<ReplayInformation> infoReplay)
 {
-	try {
-		std::wstring replayPlayerID = infoReplay->GetPlayerScriptID();
-		std::wstring replayPlayerScriptFileName = infoReplay->GetPlayerScriptFileName();
+	std::wstring replayPlayerID = infoReplay->GetPlayerScriptID();
+	std::wstring replayPlayerScriptFileName = infoReplay->GetPlayerScriptFileName();
 
-		//自機を検索
-		ref_count_ptr<ScriptInformation> infoPlayer;
-		std::vector<ref_count_ptr<ScriptInformation>> listPlayer;
-		std::vector<std::wstring> listPlayerPath = infoMain->GetPlayerList();
-		if (listPlayerPath.size() == 0) {
-			listPlayer = SystemController::GetInstance()->GetSystemInformation()->GetFreePlayerScriptInformationList();
-		} else {
-			listPlayer = infoMain->CreatePlayerScriptInformationList();
-		}
-
-		for (int iPlayer = 0; iPlayer < listPlayer.size(); iPlayer++) {
-			ref_count_ptr<ScriptInformation> tInfo = listPlayer[iPlayer];
-			if (tInfo->GetID() != replayPlayerID)
-				continue;
-			std::wstring tPlayerScriptFileName = PathProperty::GetFileName(tInfo->GetScriptPath());
-			if (tPlayerScriptFileName != replayPlayerScriptFileName)
-				continue;
-
-			infoPlayer = tInfo;
-			break;
-		}
-
-		if (infoPlayer == NULL) {
-			std::wstring log = StringUtility::Format(L"自機スクリプトが見つかりません:[%s]", replayPlayerScriptFileName.c_str());
-			throw gstd::wexception(log.c_str());
-		}
-
-		TransStgScene(infoMain, infoPlayer, infoReplay);
-	} catch (gstd::wexception& e) {
-		Logger::WriteTop(e.what());
-
-		SystemController* system = SystemController::GetInstance();
-		system->ShowErrorDialog(e.what());
-		system->GetSceneManager()->TransScriptSelectScene_Last();
+	//自機を検索
+	ref_count_ptr<ScriptInformation> infoPlayer;
+	std::vector<ref_count_ptr<ScriptInformation>> listPlayer;
+	std::vector<std::wstring> listPlayerPath = infoMain->GetPlayerList();
+	if (listPlayerPath.size() == 0) {
+		listPlayer = SystemController::GetInstance()->GetSystemInformation()->GetFreePlayerScriptInformationList();
+	} else {
+		listPlayer = infoMain->CreatePlayerScriptInformationList();
 	}
+
+	for (int iPlayer = 0; iPlayer < listPlayer.size(); iPlayer++) {
+		ref_count_ptr<ScriptInformation> tInfo = listPlayer[iPlayer];
+		if (tInfo->GetID() != replayPlayerID)
+			continue;
+		std::wstring tPlayerScriptFileName = PathProperty::GetFileName(tInfo->GetScriptPath());
+		if (tPlayerScriptFileName != replayPlayerScriptFileName)
+			continue;
+
+		infoPlayer = tInfo;
+		break;
+	}
+
+	if (infoPlayer == NULL) {
+		std::wstring log = StringUtility::Format(L"自機スクリプトが見つかりません:[%s]", replayPlayerScriptFileName.c_str());
+		Logger::WriteTop(log);
+		SystemController::GetInstance()->ShowErrorDialog(log);
+		if (!ErrorDialog::headless) TransScriptSelectScene_Last();
+		return;
+	}
+
+	TransStgScene(infoMain, infoPlayer, infoReplay);
 }
 void SceneManager::TransPackageScene(ref_count_ptr<ScriptInformation> infoMain, bool bOnlyPackage)
 {
 	EDirectInput* input = EDirectInput::GetInstance();
 	input->ClearKeyState();
 
-	try {
-		//STGシーン初期化
-		ref_count_ptr<StgSystemInformation> infoStgSystem = new StgSystemInformation();
-		infoStgSystem->SetMainScriptInformation(infoMain);
-		ref_count_ptr<StgSystemController> task = NULL;
-		if (!bOnlyPackage)
-			task = new EStgSystemController();
-		else
-			task = new PStgSystemController();
-		task->liveStageSeed = static_cast<EApplication*>(Application::GetBase())->stage_seed;
+	//STGシーン初期化
+	ref_count_ptr<StgSystemInformation> infoStgSystem = new StgSystemInformation();
+	infoStgSystem->SetMainScriptInformation(infoMain);
+	ref_count_ptr<StgSystemController> task = NULL;
+	if (!bOnlyPackage)
+		task = new EStgSystemController();
+	else
+		task = new PStgSystemController();
+	task->liveStageSeed = static_cast<EApplication*>(Application::GetBase())->stage_seed;
 
-		//STGタスク初期化
-		ETaskManager* taskManager = ETaskManager::GetInstance();
-		task->Initialize(infoStgSystem);
-		task->Start(NULL, NULL);
-
-		//タスククリア
-		TransitionManager* transitionManager = SystemController::GetInstance()->GetTransitionManager();
-		transitionManager->DoFadeOut();
-		SystemController::GetInstance()->ClearTaskWithoutSystem();
-
-		//STGタスク登録
-		taskManager->AddTask(task);
-		taskManager->AddWorkFunction(TTaskFunction<StgSystemController>::Create(task, &StgSystemController::Work),
-			StgSystemController::TASK_PRI_WORK);
-		taskManager->AddRenderFunction(TTaskFunction<StgSystemController>::Create(task, &StgSystemController::Render),
-			StgSystemController::TASK_PRI_RENDER);
-	} catch (gstd::wexception& e) {
-		Logger::WriteTop(e.what());
-
-		SystemController* system = SystemController::GetInstance();
-		system->ShowErrorDialog(e.what());
-		if (!bOnlyPackage) {
-			system->GetSceneManager()->TransScriptSelectScene_Last();
-		} else {
-			static_cast<EApplication*>(Application::GetBase())->End();
-		}
+	//STGタスク初期化
+	ETaskManager* taskManager = ETaskManager::GetInstance();
+	task->Initialize(infoStgSystem);
+	task->Start(NULL, NULL);
+	if (infoStgSystem->IsError()) {
+	    auto error = infoStgSystem->GetErrorMessage();
+	    Logger::WriteTop(error);
+	    SystemController::GetInstance()->ShowErrorDialog(error);
+	    if (bOnlyPackage) Application::GetBase()->End();
+	    else if (!ErrorDialog::headless) TransScriptSelectScene_Last();
+	    return;
 	}
+
+	//タスククリア
+	TransitionManager* transitionManager = SystemController::GetInstance()->GetTransitionManager();
+	transitionManager->DoFadeOut();
+	SystemController::GetInstance()->ClearTaskWithoutSystem();
+
+	//STGタスク登録
+	taskManager->AddTask(task);
+	taskManager->AddWorkFunction(TTaskFunction<StgSystemController>::Create(task, &StgSystemController::Work),
+		StgSystemController::TASK_PRI_WORK);
+	taskManager->AddRenderFunction(TTaskFunction<StgSystemController>::Create(task, &StgSystemController::Render),
+		StgSystemController::TASK_PRI_RENDER);
 }
 
 /**********************************************************

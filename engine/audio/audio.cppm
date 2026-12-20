@@ -1,10 +1,14 @@
-export module dnh.engine.audio;
+export module dnc.engine.audio;
 import std;
-export import dnh.engine.core.types;
-export import dnh.engine.simd;
+export import dnc.engine.core.types;
+export import dnc.engine.simd;
 
 export namespace engine::audio {
 enum class codec : std::uint8_t { wav, ogg, mp3 };
+
+inline constexpr std::uint32_t max_decoder_sample_rate = 384000;
+inline constexpr std::uint32_t max_decoder_channels    = 64;
+inline constexpr std::uint64_t max_static_buffer_bytes = 16ULL << 20u;
 
 struct StreamInfo {
   audio::codec  codec{};
@@ -12,9 +16,17 @@ struct StreamInfo {
   std::uint32_t channels{};
   std::uint64_t frames{};
 
+  [[nodiscard]] constexpr auto decoded_bytes_within(std::uint64_t limit) const noexcept -> bool {
+    if (sample_rate == 0 || sample_rate > max_decoder_sample_rate) return false;
+    if (channels == 0 || channels > max_decoder_channels) return false;
+    auto const frame_bytes = static_cast<std::uint64_t>(channels) * sizeof(float);
+    return frames <= limit / frame_bytes;
+  }
+
   [[nodiscard]] constexpr auto uses_static_buffer(std::uint64_t file_bytes) const noexcept -> bool {
+    if (!decoded_bytes_within(max_static_buffer_bytes)) return false;
     if (codec == audio::codec::wav) return file_bytes < (1u << 20u);
-    return sample_rate && frames <= 2ULL * sample_rate;
+    return frames <= 2ULL * sample_rate;
   }
 
   auto duration() const -> double { return sample_rate ? static_cast<double>(frames) / sample_rate : 0.0; }
@@ -121,7 +133,7 @@ class AudioSystem {
   auto               set_auto_delete(VoiceHandle handle, bool enabled = true) -> status;
   auto               fade_rate(VoiceHandle handle) const -> result<double>;
   auto               sample_rate(VoiceHandle handle) const -> result<std::uint32_t>;
-  auto               voice_snapshot(VoiceHandle handle) const -> result<VoiceSnapshot>;
+  auto               voice_snapshot(VoiceHandle handle, bool compute_gain = true) const -> result<VoiceSnapshot>;
   auto               advance(double dt_sec) -> status;
   // Single-voice, interleaved float PCM before gain and pan, at the source sample rate.
   [[nodiscard]] auto render_offline(VoiceHandle handle, std::span<float> samples) -> result<std::size_t>;

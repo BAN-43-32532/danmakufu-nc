@@ -1,0 +1,76 @@
+export module dnc.engine.update;
+import std;
+
+export namespace engine::update {
+using Version = std::array<std::string_view, 3>;
+
+[[nodiscard]] constexpr auto version(std::string_view text) noexcept -> std::optional<Version> {
+  if (text.size() > 32) return {};
+  Version parts{};
+  std::size_t pos{};
+  for (auto& part : parts) {
+    if (&part != &parts.front() && (pos == text.size() || text[pos++] != '.')) return {};
+    auto first = pos;
+    while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') ++pos;
+    if (pos == first || (pos-first > 1 && text[first] == '0')) return {};
+    part = text.substr(first, pos-first);
+  }
+  if (pos != text.size()) return {};
+  return parts;
+}
+
+[[nodiscard]] constexpr bool newer(std::string_view candidate, std::string_view current) noexcept {
+  auto a = version(candidate), b = version(current);
+  if (!a || !b) return false;
+  for (unsigned i = 0; i < 3; ++i) {
+    auto x = (*a)[i], y = (*b)[i];
+    if (x.size() != y.size()) return x.size() > y.size();
+    if (x != y) return x > y;
+  }
+  return false;
+}
+
+struct Asset {
+  std::string url, sha256, mirror;
+  std::uint64_t size{};
+};
+struct Manifest {
+  std::string tag;
+  Asset game, config;
+  std::array<std::string, 3> notes;
+};
+struct Progress {
+  std::atomic<std::uint64_t> bytes{};
+  std::stop_source cancel;
+};
+using Path = std::filesystem::path;
+using Options = std::map<std::string, std::string>;
+using Save = std::function<bool()>;
+
+auto current_version() noexcept -> std::string_view;
+bool enabled(std::span<char*> arguments, bool automatic) noexcept;
+auto parse(std::string_view json, std::string_view endpoint) -> std::optional<Manifest>;
+bool verify(std::string_view bytes, std::string_view signature, std::string_view public_key);
+auto probe(std::string_view endpoints, std::string_view public_key, std::stop_token stop = {}) -> std::optional<Manifest>;
+void cleanup(Path const& root);
+bool repair(Path const& root, Manifest const& release, std::stop_token stop = {});
+bool download(Path const& folder, Manifest const& release, Progress& progress);
+bool install(Path const& root, Path const& folder, bool keep, std::function<bool()> const& launch);
+
+struct Choice {
+  enum Action { later, skip, fetch } action{};
+  bool automatic{true}, keep{true};
+};
+auto prompt(void* owner, Manifest const& release, int language) -> Choice;
+bool apply_choice(Options& options, std::string_view remote, Choice choice, Save const& save);
+
+class Check {
+  struct State;
+  std::unique_ptr<State> state_;
+public:
+  Check();
+  ~Check();
+  void begin(std::span<char*> arguments, Options& options, Save save);
+  bool poll(void* owner, bool initial);
+};
+}

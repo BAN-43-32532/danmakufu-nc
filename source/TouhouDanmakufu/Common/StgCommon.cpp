@@ -1,7 +1,8 @@
 #include "StgCommon.hpp"
+import std;
 #include "StgSystem.hpp"
-import dnh.engine.math;
-import dnh.engine.simd;
+import dnc.engine.math;
+import dnc.engine.simd;
 
 /**********************************************************
 //MotionState
@@ -109,21 +110,19 @@ void StgMovePattern::MoveXY()
 }
 double StgMovePattern::GetSpeed()
 {
-  auto& local_speedX = Parameter(Column::speed, speed_);
-  auto& local_speedY = Parameter(Column::angle, angDirection_);
   if(typeMove_==TYPE_OTHER)return 0.;
-  if(typeMove_!=TYPE_XY)return local_speedX;
-	double res = std::sqrt(local_speedX * local_speedX + local_speedY * local_speedY);
-	return res;
+  auto x=resident_?target_->FieldRef(Column::speed,speed_,false):speed_;
+  if(typeMove_!=TYPE_XY)return x;
+  auto y=resident_?target_->FieldRef(Column::angle,angDirection_,false):angDirection_;
+  return std::sqrt(x*x+y*y);
 }
 double StgMovePattern::GetDirectionAngle()
 {
-  auto& local_speedX = Parameter(Column::speed, speed_);
-  auto& local_speedY = Parameter(Column::angle, angDirection_);
   if(typeMove_==TYPE_OTHER)return 0.;
-  if(typeMove_!=TYPE_XY)return local_speedY;
-	double res = Math::RadianToDegree(::engine::math::atan2(local_speedY, local_speedX));
-	return res;
+  auto y=resident_?target_->FieldRef(Column::angle,angDirection_,false):angDirection_;
+  if(typeMove_!=TYPE_XY)return y;
+  auto x=resident_?target_->FieldRef(Column::speed,speed_,false):speed_;
+  return Math::RadianToDegree(::engine::math::atan2(y,x));
 }
 
 void StgMovePattern::MoveLine()

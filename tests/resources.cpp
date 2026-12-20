@@ -1,22 +1,15 @@
-#include <algorithm>
-#include <array>
+#include <zlib.h>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <expected>
-#include <filesystem>
-#include <fstream>
 #include <gstd/File.hpp>
-#include <source_location>
-#include <span>
-#include <string>
-#include <vector>
-#include <zlib.h>
 // Import the engine graph after the Woo headers.
 #include <gstd/EngineServices.hpp>
-import dnh.engine.mesh;
-import dnh.engine.vfs;
+import std;
+import dnc.engine.image;
+import dnc.engine.mesh;
+import dnc.engine.vfs;
 
 namespace {
 namespace fs = std::filesystem;
@@ -54,8 +47,10 @@ auto block(std::string const& s) -> std::string {
 }
 
 auto archive(bool compressed) -> std::string {
-  auto const text = [](std::wstring const& w) {
-    return word(static_cast<unsigned>(w.size())) + std::string(reinterpret_cast<char const*>(w.data()), 2 * w.size());
+  auto const text = [](std::wstring_view w) {
+    auto encoded = word(static_cast<unsigned>(w.size()));
+    for (auto byte : std::as_bytes(std::span{w})) encoded.push_back(static_cast<char>(byte));
+    return encoded;
   };
   auto const a      = text(L"dir/") + text(L"A.txt");
   auto const b      = text(L"alt/") + text(L"A.txt");
@@ -92,9 +87,18 @@ auto archives(fs::path const& root) -> void {
   EngineContext        core;
   auto&                vfs = core.files;
   gstd::EngineServices services{core.log, core.jobs, core.audio, core.files};
-  gstd::FileManager    files;
+  struct Manager : gstd::FileManager {
+    using FileManager::ClearArchives;
+  } files;
   files.BindJobs(services);
   check(files.Initialize());
+  auto const target = (root / "atomic.dat").wstring();
+  std::string first = "durable", second_write = "replaced";
+  check(engine::vfs::write_file_atomic(target, bytes(first)));
+  verify(vfs.open(target), first);
+  check(engine::vfs::write_file_atomic(target, bytes(second_write), false));
+  verify(vfs.open(target), second_write);
+  check(!engine::vfs::write_file_atomic(L"", bytes(first), false));
   auto const raw = root / "dir/A.txt", packed = root / "alt/A.txt";
   fs::create_directories(raw.parent_path());
   for (bool compressed: {false, true}) {
@@ -102,7 +106,14 @@ auto archives(fs::path const& root) -> void {
     auto       data = archive(compressed);
     put(pack, data);
     put(second, data);
-    check(files.AddArchiveFile(pack.wstring()) && files.AddArchiveFile(pack.wstring()));
+    auto const path = pack.wstring();
+    auto const alias = (root / "." / "pack.dat").wstring();
+    auto const initial = files.MountEpoch();
+    std::uint64_t version{};
+    check(!files.IsArchiveMounted(path) && files.AddArchiveFile(path, &version));
+    check(version > initial && files.MountEpoch() == version && files.IsArchiveMounted(path));
+    check(files.AddArchiveFile(path) && files.AddArchiveFile(alias));
+    check(files.MountEpoch() == version && files.IsArchiveMounted(alias));
     check(!vfs.mount(second.wstring()));
     check(!vfs.open((root / "alt/a.txt").wstring()));
     auto const entry = vfs.resolve(raw.wstring());
@@ -119,9 +130,15 @@ auto archives(fs::path const& root) -> void {
     check(files.RemoveArchiveFile(pack.wstring()));
     verify(std::move(held), "raw");
     check(!vfs.open(raw.wstring()));
+    check(files.MountEpoch() > version && !files.IsArchiveMounted(path) && !files.IsArchiveMounted(alias));
+    check(files.AddArchiveFile(alias, &version) && files.IsArchiveMounted(alias));
+    verify(vfs.open(raw.wstring()), "raw");
+    files.ClearArchives();
+    check(files.MountEpoch() > version && !files.IsArchiveMounted(alias) && !vfs.open(raw.wstring()));
     data.back() ^= 1;
     put(pack, data);
-    check(bool(vfs.mount(pack.wstring())) && !vfs.open(packed.wstring()));
+    check(vfs.mount(pack.wstring()).value_or(false) && !vfs.open(packed.wstring()));
+    check(!vfs.mount((pack.parent_path()/L"."/pack.filename()).wstring()).value_or(true));
     vfs.clear();
     put(pack, data.substr(0, 26));
     check(!vfs.mount(pack.wstring()));
@@ -199,6 +216,243 @@ Object "hidden" {
   auto bad = src;
   bad.replace(bad.find("0 1 2)"), 5, "0 1 9");
   check(!mesh::parse_mqo(bytes(bad)) && !mesh::parse_mqo({}));
+
+  std::string const skipped_blocks = R"(Metasequoia Document
+BackImage {}
+Attr "quoted { brace"
+Material 1 {
+ "m" col(1 1 1 1)
+}
+Object "single_line_blocks" {
+ visible 15
+ empty {}
+ note "quoted } and {"
+ extra {
+  inline_sub { 1 2 }
+  label "ignore } brace"
+ }
+ vertex 3 {
+  0 0 0
+  1 0 0
+  0 1 0
+ }
+ face 1 {
+  3 V(0 1 2) M(0)
+ }
+}
+)";
+  auto const        skipped_model = mesh::parse_mqo(bytes(skipped_blocks));
+  check(skipped_model && skipped_model->batches.size() == 1 && skipped_model->batches[0].vertices.size() == 3);
+}
+
+using PngBytes = std::vector<std::uint8_t>;
+
+auto png_stream(unsigned width, unsigned height, unsigned stride, PngBytes const& rows) -> PngBytes {
+  auto const append32 = [](PngBytes& out, std::uint32_t x) {
+    for (int shift: {24, 16, 8, 0}) out.push_back(static_cast<std::uint8_t>(x >> shift));
+  };
+  PngBytes png{137, 80, 78, 71, 13, 10, 26, 10};
+  auto const chunk = [&](std::string_view tag, PngBytes const& payload) {
+    append32(png, static_cast<std::uint32_t>(payload.size()));
+    auto const start = png.size();
+    png.insert(png.end(), tag.begin(), tag.end());
+    png.insert(png.end(), payload.begin(), payload.end());
+    append32(png, crc32_z(0, png.data() + start, png.size() - start));
+  };
+  constexpr std::uint8_t types[]{0, 4, 2, 6};
+  PngBytes header;
+  append32(header, width);
+  append32(header, height);
+  header.insert(header.end(), {8, types[stride - 1], 0, 0, 0});
+  chunk("IHDR", header);
+
+  // The linked zlib is inflate-only. Emit stored DEFLATE blocks with zlib checksums.
+  PngBytes encoded{0x78, 1};
+  for (std::size_t pos = 0; pos < rows.size();) {
+    auto const n = std::min(65535uz, rows.size() - pos);
+    encoded.push_back(pos + n == rows.size());
+    for (auto len: {n, ~n}) {
+      encoded.push_back(static_cast<std::uint8_t>(len));
+      encoded.push_back(static_cast<std::uint8_t>(len >> 8));
+    }
+    encoded.insert(encoded.end(), rows.data() + pos, rows.data() + pos + n);
+    pos += n;
+  }
+  append32(encoded, adler32_z(1, rows.data(), rows.size()));
+  chunk("IDAT", encoded);
+  chunk("IEND", {});
+  return png;
+}
+
+auto check_png(unsigned width, unsigned height, unsigned stride, int filter) -> void {
+  constexpr std::uint8_t edges[]{0, 1, 127, 128, 254, 255};
+  auto const pitch = width * stride;
+  PngBytes pixels(pitch * height);
+  std::uint32_t seed = 0x81462573;
+  for (std::size_t i = 0; i < pixels.size(); ++i) {
+    seed = seed * 1664525u + 1013904223u;
+    pixels[i] = i % 13 < 6 ? edges[i % 13] : static_cast<std::uint8_t>(seed >> 24);
+  }
+
+  // Forward-filter the original samples using the scalar PNG predictor.
+  PngBytes rows, expected;
+  rows.reserve((pitch + 1uz) * height);
+  expected.reserve(4uz * width * height);
+  for (unsigned y = 0; y < height; ++y) {
+    int const mode = filter < 0 ? static_cast<int>(y % 5) : filter;
+    rows.push_back(static_cast<std::uint8_t>(mode));
+    auto const* row = pixels.data() + y * pitch;
+    auto const* up  = y ? row - pitch : nullptr;
+    for (unsigned i = 0; i < pitch; ++i) {
+      int const a = i >= stride ? row[i - stride] : 0;
+      int const b = up ? up[i] : 0;
+      int const c = up && i >= stride ? up[i - stride] : 0;
+      int pred{};
+      if (mode == 1) pred = a;
+      if (mode == 2) pred = b;
+      if (mode == 3) pred = (a + b) >> 1;
+      if (mode == 4) {
+        int const p = a + b - c;
+        int const da = std::abs(p - a), db = std::abs(p - b), dc = std::abs(p - c);
+        pred = da <= db && da <= dc ? a : db <= dc ? b : c;
+      }
+      rows.push_back(static_cast<std::uint8_t>(row[i] - pred));
+    }
+    for (unsigned i = 0; i < pitch; i += stride) {
+      expected.push_back(row[i]);
+      expected.push_back(stride < 3 ? row[i] : row[i + 1]);
+      expected.push_back(stride < 3 ? row[i] : row[i + 2]);
+      expected.push_back(stride % 2 ? 255 : row[i + stride - 1]);
+    }
+  }
+
+  auto const png     = png_stream(width, height, stride, rows);
+  auto const start   = std::chrono::steady_clock::now();
+  auto const decoded = image::decode(bytes(png));
+  auto const elapsed = std::chrono::steady_clock::now() - start;
+  if (!decoded || decoded->width != width || decoded->height != height || decoded->rgba != expected) {
+    std::fprintf(stderr, "PNG %ux%u stride=%u filter=%d failed\n", width, height, stride, filter);
+    check(false);
+  }
+  if (filter < 0)
+    std::printf("PNG %ux%u mixed RGBA8 decode %.4f ms\n", width, height,
+                std::chrono::duration<double, std::milli>(elapsed).count());
+}
+
+auto png_filters() -> void {
+  for (int filter = 0; filter <= 4; ++filter)
+    for (unsigned stride = 1; stride <= 4; ++stride)
+      for (unsigned width: {1u, 2u, 3u, 4u, 5u, 15u, 16u, 17u, 63u, 64u, 65u})
+        check_png(width, 17, stride, filter);
+  check_png(1024, 1024, 4, -1);
+}
+
+auto dds_bc3() -> void {
+  std::vector<std::uint8_t> data(128 + 32);
+  auto set = [&](unsigned offset, std::uint32_t value) { std::memcpy(data.data() + offset, &value, 4); };
+  std::memcpy(data.data(), "DDS ", 4);
+  set(4, 124);
+  set(8, 0x81007);
+  set(12, 4);
+  set(16, 5);
+  set(20, 32);
+  set(76, 32);
+  set(80, 4);
+  std::memcpy(data.data() + 84, "DXT5", 4);
+  set(108, 0x1000);
+  // Blue to red, indices 0..3. Six interpolated alpha levels, including the last texel.
+  data[128] = 255;
+  data[130] = 2;
+  data[135] = 0xe0;
+  set(136, 0xf800001f);
+  set(140, 0xe4);
+  // Cropped right block with the other alpha palette (indices 6 and 7).
+  data[145] = 100;
+  data[146] = 6;
+  data[147] = 0x70;
+  set(152, 0x07e0);
+  auto info = image::probe(bytes(data));
+  check(info && info->format == image::image_format::dds_bc3 && info->width == 5 && info->height == 4);
+  auto decoded = image::decode(bytes(data));
+  check(decoded && decoded->rgba.size() == 80);
+  auto const& rgba = decoded->rgba;
+  check(std::ranges::equal(std::span(rgba).first(20), std::array{
+    0, 0, 255, 218, 255, 0, 0, 255, 85, 0, 170, 255, 170, 0, 85, 255, 0, 255, 0, 0}));
+  check(rgba[39] == 255 && rgba[75] == 36);
+  set(112, 0x200);
+  check(!image::probe(bytes(data)));
+  set(112, 0);
+  data[87] = '1';
+  check(!image::decode(bytes(data)));
+  data[87] = '5';
+  set(12, 0xffffffff);
+  check(!image::decode(bytes(data)));
+  set(12, 4);
+  for (auto n : {159uz, 127uz, 4uz})
+    check(!image::decode(bytes(data).first(n)));
+}
+
+auto images() -> void {
+  dds_bc3();
+  auto make_bmp32 = [](std::array<std::uint8_t, 4> p0, std::array<std::uint8_t, 4> p1) {
+    std::vector<std::byte> bmp(62);
+    auto                   put32 = [&](std::size_t off, std::uint32_t v) {
+      for (std::size_t i = 0; i < 4; ++i) bmp[off + i] = static_cast<std::byte>((v >> (8u * i)) & 0xffu);
+    };
+    auto put16 = [&](std::size_t off, std::uint16_t v) {
+      bmp[off]     = static_cast<std::byte>(v & 0xffu);
+      bmp[off + 1] = static_cast<std::byte>(v >> 8u);
+    };
+    bmp[0] = std::byte{'B'};
+    bmp[1] = std::byte{'M'};
+    put32(2, 62);
+    put32(10, 54);
+    put32(14, 40);
+    put32(18, 2);
+    put32(22, 1);
+    put16(26, 1);
+    put16(28, 32);
+    put32(30, 0);
+    for (std::size_t i = 0; i < 4; ++i) {
+      bmp[54 + i] = static_cast<std::byte>(p0[i]);
+      bmp[58 + i] = static_cast<std::byte>(p1[i]);
+    }
+    return bmp;
+  };
+  auto const bmp_opaque = image::decode(make_bmp32({10, 20, 30, 0}, {40, 50, 60, 0}));
+  check(
+    bmp_opaque
+    && bmp_opaque->rgba == std::vector<std::uint8_t>{30, 20, 10, 255, 60, 50, 40, 255}
+  );
+  auto const bmp_alpha = image::decode(make_bmp32({10, 20, 30, 0}, {40, 50, 60, 128}));
+  check(
+    bmp_alpha
+    && bmp_alpha->rgba == std::vector<std::uint8_t>{30, 20, 10, 0, 60, 50, 40, 128}
+  );
+
+  auto make_tga32 = [](std::uint8_t flags, std::array<std::uint8_t, 4> p0, std::array<std::uint8_t, 4> p1) {
+    std::vector<std::byte> tga(26);
+    tga[2]  = std::byte{2};
+    tga[12] = std::byte{2};
+    tga[14] = std::byte{1};
+    tga[16] = std::byte{32};
+    tga[17] = static_cast<std::byte>(flags);
+    for (std::size_t i = 0; i < 4; ++i) {
+      tga[18 + i] = static_cast<std::byte>(p0[i]);
+      tga[22 + i] = static_cast<std::byte>(p1[i]);
+    }
+    return tga;
+  };
+  auto const tga_opaque = image::decode(make_tga32(32, {10, 20, 30, 0}, {40, 50, 60, 0}));
+  check(
+    tga_opaque
+    && tga_opaque->rgba == std::vector<std::uint8_t>{30, 20, 10, 255, 60, 50, 40, 255}
+  );
+  auto const tga_alpha = image::decode(make_tga32(32, {10, 20, 30, 0}, {40, 50, 60, 64}));
+  check(
+    tga_alpha
+    && tga_alpha->rgba == std::vector<std::uint8_t>{30, 20, 10, 0, 60, 50, 40, 64}
+  );
 }
 }  // namespace
 
@@ -208,8 +462,17 @@ auto main() -> int {
   check_residency();
   auto const root = fs::current_path() / ("resources-" + std::to_string(GetCurrentProcessId()));
   check(fs::create_directory(root));
+  auto const nested = root / "created" / "nested";
+  check(vfs::create_directories(nested.wstring()));
+  check(vfs::create_directories(nested.wstring()));
+  check(fs::is_directory(nested));
+  auto const file = root / "not-a-directory";
+  put(file, "file");
+  check(!vfs::create_directories(file.wstring()));
   archives(root);
   models();
+  images();
+  png_filters();
   fs::remove_all(root);
-  std::puts("VFS slices, compressed table, Woo writer and MQO compatibility passed");
+  std::puts("VFS slices, compressed table, Woo writer, image decoders and MQO compatibility passed");
 }

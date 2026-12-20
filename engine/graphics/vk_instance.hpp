@@ -1,16 +1,9 @@
 #pragma once
-#include <algorithm>
-#include <atomic>
-#include <cstdint>
-#include <cstdio>
-#include <string_view>
-#include <vector>
-#include <windows.h>
-#define VK_NO_PROTOTYPES
-#include <vulkan/vulkan_core.h>
-#include <vulkan/vulkan_win32.h>
 
 namespace engine::graphics::vk {
+namespace {
+enum class Preference : std::uint8_t { automatic, high_performance, integrated };
+
 struct Instance {
   HMODULE                    library{};
   VkInstance                 instance{};
@@ -93,7 +86,7 @@ struct Instance {
     return make(instance, &ci, nullptr, &messenger) == VK_SUCCESS;
   }
 
-  [[nodiscard]] auto start(HWND window, bool debug, bool integrated = false) -> bool {
+  [[nodiscard]] auto start(HWND window, bool debug, Preference preference = Preference::automatic) -> bool {
     library = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!library) return false;
     auto const entry = reinterpret_cast<PFN_vkVoidFunction>(GetProcAddress(library, "vkGetInstanceProcAddr"));
@@ -111,7 +104,7 @@ struct Instance {
       return false;
     VkApplicationInfo app{};
     app.sType            = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app.pApplicationName = "dnh_woo2";
+    app.pApplicationName = "danmakufu-nc";
     app.apiVersion       = VK_API_VERSION_1_1;
     static constexpr char const* extensions[]{
       VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_EXTENSION_NAME
@@ -137,10 +130,10 @@ struct Instance {
       info.hinstance = GetModuleHandleW(nullptr);
       if (make(instance, &info, nullptr, &surface) != VK_SUCCESS) return false;
     }
-    return select_device(integrated);
+    return select_device(preference);
   }
 
-  [[nodiscard]] auto select_device(bool integrated) -> bool {
+  [[nodiscard]] auto select_device(Preference preference) -> bool {
     PFN_vkEnumeratePhysicalDevices               devices{};
     PFN_vkGetPhysicalDeviceProperties            describe{};
     PFN_vkGetPhysicalDeviceQueueFamilyProperties queues{};
@@ -163,19 +156,31 @@ struct Instance {
       VkPhysicalDeviceProperties props{};
       describe(gpu, &props);
       if (props.apiVersion < VK_API_VERSION_1_1) continue;
-      auto const score = integrated && props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 4
-                       : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU                 ? 3
-                       : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU               ? 2
-                                                                                                  : 1;
-      if (score <= best || extensions(gpu, nullptr, &count, nullptr) != VK_SUCCESS) continue;
-      std::vector<VkExtensionProperties> available(count);
-      if (
-        extensions(gpu, nullptr, &count, available.data()) != VK_SUCCESS
-        || !std::ranges::any_of(available, [](auto const& ext) {
-        return std::string_view{ext.extensionName} == VK_KHR_SWAPCHAIN_EXTENSION_NAME;
-      })
-      )
-        continue;
+      auto const score = preference == Preference::integrated
+                         ? (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 4
+                            : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3
+                                                                                       : 1)
+                       : preference == Preference::high_performance
+                         ? (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? 4
+                            : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 3
+                                                                                         : 1)
+                         : (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+                                || props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+                                || props.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU
+                              ? 2
+                              : 1);
+      if (score <= best) continue;
+      if (surface) {
+        if (extensions(gpu, nullptr, &count, nullptr) != VK_SUCCESS) continue;
+        std::vector<VkExtensionProperties> available(count);
+        if (
+          extensions(gpu, nullptr, &count, available.data()) != VK_SUCCESS
+          || !std::ranges::any_of(available, [](auto const& ext) {
+          return std::string_view{ext.extensionName} == VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+        })
+        )
+          continue;
+      }
       queues(gpu, &count, nullptr);
       std::vector<VkQueueFamilyProperties> families(count);
       queues(gpu, &count, families.data());
@@ -193,4 +198,5 @@ struct Instance {
     return physical != nullptr;
   }
 };
+}  // namespace
 }  // namespace engine::graphics::vk

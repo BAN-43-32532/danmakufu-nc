@@ -1,7 +1,6 @@
 #ifndef __DIRECTX_HLSL__
 #define __DIRECTX_HLSL__
 
-#include <string>
 
 namespace directx {
 

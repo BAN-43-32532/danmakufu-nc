@@ -2,15 +2,14 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <memory>
 #include <windows.h>
 // CNG declarations require the Windows base types.
 #include <bcrypt.h>
 
-module dnh.engine.native;
+module dnc.engine.native;
 import std;
-import dnh.engine.jobs;
-import dnh.engine.script;
+import dnc.engine.jobs;
+import dnc.engine.script;
 
 namespace engine::script {
 SigningKey::~SigningKey() { SecureZeroMemory(bytes.data(), bytes.size()); }
@@ -160,13 +159,25 @@ struct Step {
 // An exit map is a statement boundary with the operand stack at its entry
 // depth. All live VM slots reside at their original addresses. Guards are
 // checked before any side effect in that statement. Earlier commits stay live.
+// Slots refer to their producer until consumed. Numeric uses strengthen a
+// variable's entry guard or the scalar check on a successful index read.
+enum class SlotRepr : std::uint8_t { f64, raw64, bool_flag };
+
+struct FlowOp : Instruction {
+  SlotRepr repr{SlotRepr::f64};
+  bool owned{}, generic{}, direct{}, box{};
+
+  FlowOp(Instruction op): Instruction(op) { numeric &= expression_head - 1; }
+};
+
 struct Statement {
-  unsigned                 pc{}, next{};
-  std::vector<Instruction> code;
+  unsigned            pc{}, next{};
+  std::vector<FlowOp> code;
+  Effects effects{};
 };
 
 struct Flow {
-  unsigned               level{}, depth{}, start{~0u};
+  unsigned               level{}, depth{}, start{~0u}, begin{};
   std::vector<Statement> lines;
 
   auto frame() const noexcept -> unsigned { return 40u + ((depth + 1u) & ~1u) * 8u; }
@@ -292,140 +303,204 @@ auto expressions(Program const& p) -> std::vector<Expression> {
 }
 
 constexpr auto bridge_symbol = std::numeric_limits<unsigned>::max();
-constexpr auto first_symbol  = bridge_symbol - static_cast<unsigned>(NumericBinding::player_y);
+constexpr auto first_symbol  = bridge_symbol - NativeRuntimeSymbols::update_id;
 
-auto regions(Program const& p, std::vector<Expression>& result) -> void {
-  constexpr auto max_depth = (4096u - 64u) / 8u;  // stay inside the Win64 stack guard page
-  using enum Op;
+auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSymbols const& runtime) -> void {
+  auto const     expressions_end = result.size();
+  constexpr auto max_depth       = (4096u - 64u) / 8u;
+  using enum SlotRepr;
+  std::vector<unsigned> stack;
   for (auto const& b: p.blocks) {
-    auto       body = std::span(p.code).subspan(b.begin, b.length);
-    unsigned   pc   = 0;
+    auto body = std::span(p.code).subspan(b.begin, b.length);
     Expression block;
-    auto       flush = [&] {
-      if (!block.flow.lines.empty()) {
-        auto const& first = block.flow.lines.front();
-        // Single simple operations already have a fused interpreter path.
-        // A call plus dependent arithmetic spans multiple dispatches.
-        if (block.flow.lines.size() > 1 || first.code.size() > Trace::registers) result.push_back(std::move(block));
-      }
+    auto flush = [&] {
+      auto const& lines = block.flow.lines;
+      if (!lines.empty() && (lines.size() > 1 || lines.front().code.size() > Trace::registers))
+        result.push_back(std::move(block));
       block = {};
     };
+    unsigned pc = 0;
     while (pc < body.size()) {
-      auto const start = pc;
-      auto       first = body[pc].command;
-      if (
-        !block.flow.lines.empty()
-        && (first == pc_case_next || first == pc_loop_back || first == pc_case_begin || first == pc_case_end || first == pc_skip)
-      ) {
+      auto const first = body[pc].command;
+      if (!block.flow.lines.empty() && (first == pc_case_next || first == pc_loop_back ||
+          first == pc_case_begin || first == pc_case_end || first == pc_skip)) {
         block.flow.lines.push_back({pc, pc + 1, {body[pc]}});
         ++pc;
         continue;
       }
-      if (first != pc_push_value && first != pc_push_variable) {
+      if (first != pc_push_value && first != pc_push_variable && first != pc_push_variable_writable &&
+          !((first == pc_call || first == pc_call_and_push_result) && !body[pc].arg)) {
         flush();
         ++pc;
         continue;
       }
-      auto     locals = block.locals, globals = block.globals, extent = block.extent, capture = block.capture;
-      unsigned depth = 0, high = 0;
-      bool     complete = false, condition = false;
-      unsigned shortcut = ~0u;
-      // A failed parse resumes after this operand. A later operand may
-      // begin a self-contained statement above an existing VM stack prefix.
+      Statement line{pc, pc, {}};
+      auto& ops = line.code;
+      auto locals = block.locals, globals = block.globals, extent = block.extent, capture = block.capture;
+      unsigned high{};
+      bool complete{}, effect{};
+      stack.clear();
+      auto number = [&](unsigned producer) {
+        auto& src = ops[producer];
+        if (src.repr == f64) return true;
+        if (src.command != pc_push_variable && src.primitive != Primitive::index) return false;
+        src.repr = f64;
+        return true;
+      };
+      auto consume = [&](FlowOp& op) {
+        auto& src = ops[stack.back()];
+        op.repr = src.repr;
+        op.owned = src.owned;
+        src.box = true;
+        stack.pop_back();
+      };
       for (; pc < body.size() && !complete; ++pc) {
-        auto const& i  = body[pc];
-        auto const  op = i.command;
-        if (condition) {
-          if (op == pc_call_and_push_result && i.numeric == not_code && i.arg == 1) continue;
-          // Woo lowers short circuiting to dup/test/pop. Follow the
-          // taken edge only when the final consumer also pops the boolean.
-          if (op == pc_dup && pc + 2 < body.size() && body[pc + 2].command == pc_pop) {
-            auto const& test = body[pc + 1];
-            if ((test.command != pc_case_if && test.command != pc_case_if_not) || test.operand >= body.size()) break;
-            auto const& sink = body[test.operand];
-            if (sink.command != pc_case_if && sink.command != pc_case_if_not && sink.command != pc_loop_if) break;
-            shortcut = ((sink.command == pc_case_if) == (test.command == pc_case_if)) ? sink.operand : test.operand + 1;
-            pc      += 2;
-            complete = true;
-            continue;
-          }
-          if (op != pc_case_if && op != pc_case_if_not && op != pc_loop_if) break;
+        auto const pos = static_cast<unsigned>(ops.size());
+        auto& i = ops.emplace_back(body[pc]);
+        auto const op = i.command;
+        auto const depth = static_cast<unsigned>(stack.size());
+        bool const branch = op == pc_case_if || op == pc_case_if_not || op == pc_loop_if;
+        bool const negate_bool = op == pc_call_and_push_result && i.numeric == not_code && i.arg == 1;
+        if (depth && ops[stack.back()].owned && op != pc_assign && !branch && !negate_bool && op != pc_pop) break;
+        if (depth && ops[stack.back()].repr == bool_flag && !branch && !negate_bool && op != pc_assign &&
+            op != pc_pop && op != pc_dup) break;
+        if (branch || negate_bool || op == pc_pop) {
+          if (depth != 1) break;
+          consume(i);
+          if (i.repr != bool_flag && !runtime.value_to_bool) break;
+          if (negate_bool) {
+            i.owned = false;
+            i.repr = bool_flag;
+            stack.push_back(pos);
+          } else complete = true;
+        } else if (op == pc_dup && depth == 1 && ops[stack.back()].repr == bool_flag &&
+                   pc + 2 < body.size() && body[pc + 2].command == pc_pop) {
+          auto const& test = body[pc + 1];
+          if ((test.command != pc_case_if && test.command != pc_case_if_not) || test.operand >= body.size()) break;
+          auto const& sink = body[test.operand];
+          if (sink.command != pc_case_if && sink.command != pc_case_if_not && sink.command != pc_loop_if) break;
+          i = FlowOp(test);
+          i.repr = bool_flag;
+          i.operand = ((sink.command == pc_case_if) == (test.command == pc_case_if)) ? sink.operand : test.operand + 1;
+          pc += 2;
+          complete = true;
+        } else if (op == pc_push_variable_writable) {
+          // The bytecode specializer has checked the complete nine-op shape.
+          // The helper validates both subscripts and ownership before storing.
+          if (depth || i.primitive == Primitive::none || !runtime.array_update || body.size() - pc < 9 ||
+              (i.operand && i.operand != b.level) || i.arg > INT32_MAX / 8) break;
+          auto& count = i.operand ? locals : globals;
+          count = std::max(count, i.arg + 1);
+          pc += 8;
           complete = true;
         } else if (op == pc_push_variable || op == pc_push_value || op == pc_assign) {
           if (op == pc_push_value) {
-            if (p.literals[i.operand].kind != Kind::real || i.operand > INT32_MAX / 8) break;
+            if (i.operand > INT32_MAX / 8) break;
+            if (p.literals[i.operand].kind != Kind::real) i.repr = raw64;
           } else {
             if (i.arg > INT32_MAX / 8) break;
             bool const parent = i.operand && i.operand != b.level;
             if (parent && capture && capture != i.operand) break;
             if (parent) capture = i.operand;
             auto& count = parent ? extent : i.operand ? locals : globals;
-            count       = std::max(count, i.arg + 1);
+            count = std::max(count, i.arg + 1);
+            if (op == pc_push_variable && (runtime.value_assign || runtime.generic_leaf || runtime.array_index))
+              i.repr = raw64;
           }
           if (op == pc_assign) {
-            if (depth != 1) break;
+            if (depth != 1 || b.begin + pc > INT32_MAX) break;
+            consume(i);
+            if (i.repr != f64 && !runtime.value_assign) break;
             complete = true;
-          } else if (++depth > max_depth) break;
+          } else stack.push_back(pos);
         } else if (op == pc_call_and_push_result || op == pc_call) {
-          if (depth < i.arg || (!i.arg && (i.numeric < leaf_first || depth >= max_depth))) break;
-          if (i.numeric >= leaf_first && i.numeric < not_code) {
-            if (i.arg > 6) break;
-            if (op == pc_call) {
-              if (depth != i.arg) break;
-              complete = true;
-            } else {
-              if (i.inferred == Kind::boolean) {
-                if (depth != i.arg) break;
-                condition = true;
-              } else if (i.inferred != Kind::real) break;
-              depth = depth - i.arg + 1;
+          if (depth < i.arg) break;
+          if (i.operand >= p.blocks.size()) break;
+        auto const& callee = p.blocks[i.operand];
+        if (callee.may_reenter || callee.effects.reenters) break;
+        line.effects.merge(callee.effects);
+        unsigned const start = depth - i.arg;
+          bool const numeric = i.numeric >= leaf_first && i.numeric < not_code;
+          if (numeric) {
+            if (i.arg > 6 || !runtime.numeric_bridge ||
+                !std::ranges::all_of(std::span(stack).subspan(start), number)) break;
+            if (op != pc_call && i.inferred != Kind::real && i.inferred != Kind::boolean) break;
+            if (i.inferred == Kind::boolean) i.repr = bool_flag;
+            effect = true;
+          } else if (i.primitive == Primitive::index && i.arg == 2 && op != pc_call) {
+            // A failing index must never replay a preceding effectful call.
+            if (effect || !runtime.array_index || ops[stack[start]].repr != raw64 || !number(stack.back())) break;
+            i.repr = raw64;
+          } else if (runtime.direct_leaf && i.operand <= 0xffffffu && i.operand < p.blocks.size() &&
+                     p.blocks[i.operand].kind == Routine::binding && p.blocks[i.operand].direct_numeric &&
+                     i.arg <= 9 && i.arg == p.blocks[i.operand].arguments &&
+                     (op == pc_call || i.inferred == Kind::real || i.inferred == Kind::boolean)) {
+            if (!std::ranges::all_of(std::span(stack).subspan(start), number)) break;
+            i.direct = effect = true;
+            if (i.inferred == Kind::boolean) i.repr = bool_flag;
+          } else if (i.operand < p.blocks.size() && p.blocks[i.operand].kind == Routine::binding &&
+                     p.blocks[i.operand].leaf && runtime.generic_leaf) {
+            if (i.arg > 8 || i.operand > 0xffffffu || i.arg != p.blocks[i.operand].arguments) break;
+            for (unsigned k = start; k < depth; ++k) ops[stack[k]].box = true;
+            i.generic = effect = true;
+            if (op != pc_call) {
+              if (i.inferred == Kind::boolean) i.repr = bool_flag;
+              else if (i.inferred != Kind::real) {
+                if (start) break;
+                i.repr = raw64;
+                i.owned = true;
+              }
             }
           } else {
-            if (op != pc_call_and_push_result) break;
-            if (
-              i.primitive == compare
-              && i.arg == 2
-              && depth == 2
-              && pc + 1 < body.size()
-              && body[pc + 1].command >= pc_compare_e
-              && body[pc + 1].command <= pc_compare_ne
-            ) {
-              condition = true;
-              ++pc;
-            } else if (i.primitive >= add && i.primitive <= Primitive::div && i.arg == 2) --depth;
-            else if (i.arg != 1 || (i.primitive != negate && i.primitive != successor && i.primitive != predecessor))
+            if (op == pc_call) break;
+            if (i.primitive == compare && depth == 2 && i.arg == 2 && pc + 1 < body.size() &&
+                body[pc + 1].command >= pc_compare_e && body[pc + 1].command <= pc_compare_ne) {
+              if (!number(stack[0]) || !number(stack[1])) break;
+              ops.emplace_back(body[++pc]).repr = bool_flag;
+              stack.assign(1, pos + 1);
+              continue;
+            }
+            if (!((i.primitive >= add && i.primitive <= Primitive::div && i.arg == 2) ||
+                  ((i.primitive == negate || i.primitive == successor || i.primitive == predecessor) && i.arg == 1)))
               break;
+            if (!std::ranges::all_of(std::span(stack).subspan(start), number)) break;
           }
+          stack.resize(start);
+          if (op == pc_call) {
+            if (start) break;
+            complete = true;
+          } else stack.push_back(pos);
         } else break;
-        high = std::max(high, depth);
+        if (stack.size() > max_depth) break;
+        high = std::max(high, static_cast<unsigned>(stack.size()));
       }
       if (!complete) {
         flush();
-        pc = std::max(pc, start + 1);
+        pc = std::max(pc, line.pc + 1);
         continue;
       }
       if (block.flow.lines.empty()) {
-        block.pc         = b.begin + start;
+        block.pc = b.begin + line.pc;
         block.flow.level = b.level;
-        block.flow.start = start;
+        block.flow.begin = b.begin;
+        block.flow.start = line.pc;
       }
-      block.locals     = locals;
-      block.globals    = globals;
-      block.extent     = extent;
-      block.capture    = capture;
+      block.locals = locals;
+      block.globals = globals;
+      block.extent = extent;
+      block.capture = capture;
       block.flow.depth = std::max(block.flow.depth, high);
-      block.flow.lines.push_back({
-        start, pc, {body.begin() + start, body.begin() + pc}
-      });
-      if (shortcut != ~0u) {
-        auto& ops           = block.flow.lines.back().code;
-        ops[ops.size() - 3] = ops[ops.size() - 2];
-        ops.resize(ops.size() - 2);
-        ops.back().operand = shortcut;
-      }
+      line.next = pc;
+      block.flow.lines.push_back(std::move(line));
     }
     flush();
   }
+  // Region entries win at identical PCs. Remove shadowed expressions
+  // before code generation, serialization and index construction.
+  std::vector<bool> occupied(p.code.size());
+  for (auto i = expressions_end; i < result.size(); ++i) occupied[result[i].pc] = true;
+  auto end = result.begin() + static_cast<std::ptrdiff_t>(expressions_end);
+  result.erase(std::remove_if(result.begin(), end, [&](auto const& e) { return occupied[e.pc]; }), end);
 }
 
 using Bytes = std::vector<std::byte>;
@@ -457,7 +532,7 @@ struct Image {
   }
 
   std::span<std::byte const>     existing;
-  static constexpr std::uint64_t abi = 0x444e480000000008ULL;
+  static constexpr std::uint64_t abi = 0x444e48000000000cULL;
   // Data on disk is entirely fixed-width. Never persist a C++ pointer, bool,
   // padding byte, callable or the compiler's temporary instruction vectors.
   using LoopRecord                   = std::array<unsigned, 3 + 4 * Trace::registers>;
@@ -473,27 +548,32 @@ struct Image {
     auto const   n = GetEnvironmentVariableW(L"LOCALAPPDATA", path.data(), static_cast<DWORD>(path.size()));
     if (!n || n >= path.size()) return false;
     path.resize(n);
-    path += L"\\dnh-woo2";
+    auto const legacy = path + L"\\dnh-woo2";
+    path += L"\\danmakufu-nc";
     if (!CreateDirectoryW(path.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
     if (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return false;
-    path           += L"\\native-v1.key";
-    auto const file = CreateFileW(
-      path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr
-    );
+    path += L"\\native-v1.key";
     DWORD bytes{};
-    if (file != INVALID_HANDLE_VALUE) {
-      LARGE_INTEGER size{};
-      bool const    ok = GetFileSizeEx(file, &size)
-                      && size.QuadPart == sizeof key
-                      && ReadFile(file, key.data(), sizeof key, &bytes, nullptr)
-                      && bytes == sizeof key;
+    auto read_key = [&](std::wstring const& name) -> DWORD {
+      auto file = CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+      if (file == INVALID_HANDLE_VALUE) return GetLastError();
+      BY_HANDLE_FILE_INFORMATION info{};
+      bool const ok = GetFileInformationByHandle(file, &info)
+                   && !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
+                   && !info.nFileSizeHigh && info.nFileSizeLow == sizeof key
+                   && ReadFile(file, key.data(), sizeof key, &bytes, nullptr) && bytes == sizeof key;
       CloseHandle(file);
-      return ok;
-    }
-    if (
-      GetLastError() != ERROR_FILE_NOT_FOUND
-      || BCryptGenRandom(nullptr, key.data(), sizeof key, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0
-    )
+      return ok ? ERROR_SUCCESS : ERROR_INVALID_DATA;
+    };
+    auto const current = read_key(path);
+    if (current != ERROR_FILE_NOT_FOUND) return current == ERROR_SUCCESS;
+    // Never rename or update the previous installation's key.
+    auto const attributes = GetFileAttributesW(legacy.c_str());
+    bool const migrate = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)
+                      && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+                      && read_key(legacy + L"\\native-v1.key") == ERROR_SUCCESS;
+    if (!migrate && BCryptGenRandom(nullptr, key.data(), sizeof key, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
       return false;
     // Exclusive creation protects concurrent compilers. A race loser runs
     // without publishing this image and retries on the next script.
@@ -944,30 +1024,64 @@ void Image::flow(Flow const& plan) {
   };
   constexpr auto invalid   = ~std::uint64_t{};
   auto           forwarded = invalid;
+  using enum SlotRepr;
+  using Symbols = NativeRuntimeSymbols;
+  auto call = [&](unsigned id, bool check) {
+    emit({0xff, 0x15});
+    fixups.push_back({pos(), bridge_symbol - id});
+    word(0);
+    constants_loaded = false;
+    loaded = ~0u;
+    forwarded = invalid;
+    emit({0x4c, 0x8b, 0x94, 0x24});
+    word(frame - 8);
+    if (check) {
+      emit({0x41, 0x80, 0x7a, offsetof(Batch, failed), 0, 0x0f, 0x85});
+      exits.push_back(pos());
+      word(0);
+    }
+  };
+  auto normalize = [&] {
+    // Preserve every binary64 bit except a collision with a boxed tag.
+    emit({0x66, 0x48, 0x0f, 0x7e, 0xc2, 0x48, 0x89, 0xd0, 0x48, 0xc1, 0xe8,
+          48, 0x3d, 0xfc, 0xff, 0, 0, 0x72, 10, 0x48, 0xba});
+    word(0);
+    word(0x7ff80000);
+    emit({0x66, 0x48, 0x0f, 0x6e, 0xc2});
+  };
   for (auto const& line: plan.lines) {
     labels.push_back({pos(), line.pc});
     if (std::ranges::binary_search(joins, line.pc)) {
       constants_loaded = false;
-      loaded           = ~0u;
-      forwarded        = invalid;
+      loaded = ~0u;
+      forwarded = invalid;
       guarded.clear();
     }
-    bool mapped  = false;
-    bool can_nan = false;
+    bool mapped = false;
     for (auto const& i: line.code) {
-      if (i.command == pc_call_and_push_result) can_nan = true;
       if (i.command != pc_push_variable && i.command != pc_assign) continue;
+      if (i.command == pc_assign && i.repr != f64) continue;
       if (std::ranges::find(guarded, slot_key(i)) != guarded.end()) continue;
-      guarded.push_back(slot_key(i));
       if (!mapped) {
         emit({0xb8});
         word(line.pc);
         mapped = true;
       }
       load_base(base(i));
-      emit({0x66, 0x41, 0x81, 0xbb});
-      word(i.arg * 8 + 6);
-      emit({0xfc, 0xff, 0x0f, 0x83});
+      if (i.repr == raw64) {
+        // Only the exact empty sentinel fails a borrowed read.
+        emit({0x48, 0xba});
+        word(0);
+        word(0xfffc0000);
+        emit({0x49, 0x39, 0x93});
+        word(i.arg * 8);
+        emit({0x0f, 0x84});
+      } else {
+        guarded.push_back(slot_key(i));
+        emit({0x66, 0x41, 0x81, 0xbb});
+        word(i.arg * 8 + 6);
+        emit({i.command == pc_assign ? 0xfdu : 0xfcu, 0xff, 0x0f, 0x83});
+      }
       exits.push_back(pos());
       word(0);
     }
@@ -984,9 +1098,37 @@ void Image::flow(Flow const& plan) {
         emit({0x66, 0x0f, 0x28, 0xc0u + dst * 8 + src});
       }
     };
+    auto save_args = [&] {
+      if (!depth) return;
+      for (unsigned k = 0; k < std::min(depth - 1, kept); ++k) stack(true, {k + 2, k});
+      stack(true, {0, depth - 1});
+    };
+    auto restore_prefix = [&] {
+      for (unsigned k = 0; k < std::min(depth, kept); ++k) stack(false, {k + 2, k});
+    };
+    auto truth = [&](FlowOp const& src) {
+      if (src.repr == bool_flag) return;
+      emit({0x66, 0x48, 0x0f, 0x7e, 0xc1, 0xba});  // rcx = bits
+      word(src.owned);
+      call(Symbols::bool_id, false);
+    };
     for (auto const& i: line.code) {
       auto const op = i.command;
-      if (op == pc_push_variable || op == pc_push_value) {
+      auto const pc = plan.begin + line.pc + static_cast<unsigned>(&i - line.code.data());
+      if (op == pc_push_variable_writable) {
+        load_base(base(i));
+        emit({0x4c, 0x89, 0xd1, 0x49, 0x8d, 0x93});
+        word(i.arg * 8);
+        emit({0x41, 0xb8});
+        word(pc);
+        call(Symbols::update_id, false);
+        emit({0x84, 0xc0, 0xb8});
+        word(line.pc);
+        emit({0x0f, 0x84});
+        exits.push_back(pos());
+        word(0);
+        std::erase(guarded, slot_key(i));
+      } else if (op == pc_push_variable || op == pc_push_value) {
         if (depth) prefix(true, 0, depth - 1);
         if (op == pc_push_variable && forwarded == slot_key(i)) emit({0x66, 0x0f, 0x28, 0xc5});
         else {
@@ -999,37 +1141,66 @@ void Image::flow(Flow const& plan) {
         }
         ++depth;
       } else if (op == pc_assign) {
-        if (can_nan) {
-          // Every arithmetic result, including sqrt(-x), may collide
-          // with a NaN-box tag. A guarded plain copy cannot do so.
-          emit({0x66, 0x48, 0x0f, 0x7e, 0xc2, 0x48, 0x89, 0xd0, 0x48, 0xc1, 0xe8,
-                48,   0x3d, 0xfc, 0xff, 0,    0,    0x72, 10,   0x48, 0xba});
-          word(0);
-          word(0x7ff80000);
+        if (i.repr != f64) {
+          if (i.repr == bool_flag) {
+            if (invert) emit({0x34, 1});
+            emit({0x44, 0x0f, 0xb6, 0xc0, 0x48, 0xba});
+            word(0);
+            word(0xfffd0000);
+            emit({0x49, 0x09, 0xd0});
+          } else emit({0x66, 0x49, 0x0f, 0x7e, 0xc0});  // r8 = rhs
           load_base(base(i));
-          emit({0x49, 0x89, 0x93});
+          unsigned done = 0;
+          if (i.repr == raw64 && !i.owned) {
+            // Compare the high 16 bits with the empty and boolean tags.
+            // R8 retains the original bits for either the store or the helper.
+            emit({0x4c, 0x89, 0xc0, 0x48, 0xc1, 0xe8, 48, 0x3d, 0xfc, 0xff, 0, 0, 0x0f, 0x83});
+            auto const boxed = pos();
+            word(0);
+            emit({0x66, 0x41, 0x81, 0xbb});
+            word(i.arg * 8 + 6);
+            emit({0xfd, 0xff, 0x0f, 0x83});
+            auto const typed = pos();
+            word(0);
+            emit({0x4d, 0x89, 0x83});  // mov [r11 + slot], r8
+            word(i.arg * 8);
+            emit({0xe9});
+            done = pos();
+            word(0);
+            patch(boxed, pos());
+            patch(typed, pos());
+          }
+          emit({0x4c, 0x89, 0xd1, 0x49, 0x8d, 0x93});
           word(i.arg * 8);
-        } else {
-          load_base(base(i));
-          emit({0xf2, 0x41, 0x0f, 0x11, 0x83});
-          word(i.arg * 8);
+          emit({0x41, 0xb9});
+          word(pc | (unsigned(i.owned) << 31));
+          call(Symbols::assign_id, true);
+          if (done) patch(done, pos());
+          // The slow path may have committed a non-numeric value.
+          std::erase(guarded, slot_key(i));
+          continue;
         }
+        load_base(base(i));
+        emit({0xf2, 0x41, 0x0f, 0x11, 0x83});
+        word(i.arg * 8);
         forwarded  = invalid;
         // Only materialize the forwarding register if the successor reads it.
         auto index = static_cast<std::size_t>(&line - plan.lines.data());
         if (index + 1 < plan.lines.size() && std::ranges::any_of(plan.lines[index + 1].code, [&](auto const& read) {
           return read.command == pc_push_variable && slot_key(read) == slot_key(i);
         })) {
-          if (can_nan) emit({0x66, 0x48, 0x0f, 0x6e, 0xea});
-          else emit({0x66, 0x0f, 0x28, 0xe8});
+          emit({0x66, 0x0f, 0x28, 0xe8});
           forwarded = slot_key(i);
         }
       } else if (op == pc_case_next || op == pc_loop_back) {
         emit({0xe9});
         jump(i.operand);
       } else if (op == pc_case_if || op == pc_case_if_not || op == pc_loop_if) {
+        truth(i);
         emit({0x84, 0xc0, 0x0f, ((op == pc_case_if) != invert) ? 0x85u : 0x84u});
         jump(i.operand);
+      } else if (op == pc_pop) {
+        if (i.owned) truth(i);
       } else if (op >= pc_compare_e && op <= pc_compare_ne) {
         // Compare rhs with lhs. Unordered sorts after equal and less in Woo.
         if (op == pc_compare_e || op == pc_compare_ne) {
@@ -1044,37 +1215,51 @@ void Image::flow(Flow const& plan) {
         }
       } else if (op == pc_call_and_push_result || op == pc_call) {
         if (i.numeric == not_code) {
+          truth(*(&i - 1));
           invert = !invert;
           continue;
         }
-        if (i.numeric >= leaf_first) {
-          if (depth) {
-            for (unsigned k = 0; k < std::min(depth - 1, kept); ++k) stack(true, {k + 2, k});
-            stack(true, {0, depth - 1});
+        if (i.primitive == Primitive::index) {
+          save_args();
+          depth -= 2;
+          emit({0x48, 0x8b, 0x8c, 0x24});
+          word(shadow + depth * 8);
+          emit({0x66, 0x0f, 0x28, 0xc8, 0x4c, 0x8d, 0x84, 0x24});  // xmm1 = index, r8 = out
+          word(shadow + depth * 8);
+          call(Symbols::index_id, false);
+          emit({0x84, 0xc0, 0xb8});
+          word(line.pc);
+          emit({0x0f, 0x84});
+          exits.push_back(pos());
+          word(0);
+          if (i.repr == f64) {
+            emit({0x66, 0x81, 0xbc, 0x24});
+            word(shadow + depth * 8 + 6);
+            emit({0xfc, 0xff, 0x0f, 0x83});
+            exits.push_back(pos());
+            word(0);
           }
+          restore_prefix();
+          stack(false, {0, depth});
+          ++depth;
+        } else if (i.generic || i.direct || i.numeric >= leaf_first) {
+          bool const by_target = i.generic || i.direct;
+          save_args();
           depth -= i.arg;
           emit({0x4c, 0x89, 0xd1, 0xba});
-          word(i.numeric - leaf_first);
+          word(by_target ? i.operand | (i.arg << 24) | (unsigned(op == pc_call) << 31) : i.numeric - leaf_first);
           emit({0x4c, 0x8d, 0x84, 0x24});
           word(shadow + depth * 8);
           emit({0x41, 0xb9});
-          word(static_cast<unsigned>(i.line));
-          emit({0xff, 0x15});
-          constants_loaded = false;
-          loaded           = ~0u;
-          forwarded        = invalid;
-          guarded.clear();
-          fixups.push_back({pos(), bridge_symbol - (i.numeric - leaf_first)});
-          word(0);
-          emit({0x4c, 0x8b, 0x94, 0x24});
-          word(frame - 8);
-          emit({0x41, 0x80, 0x7a, offsetof(Batch, failed), 0, 0x0f, 0x85});
-          exits.push_back(pos());
-          word(0);
-          for (unsigned k = 0; k < std::min(depth, kept); ++k) stack(false, {k + 2, k});
-          if (i.inferred == Kind::boolean) {
-            emit({0xf2, 0x0f, 0x2c, 0xc0});  // cvttsd2si eax,xmm0
-          }
+          word(by_target ? pc : static_cast<unsigned>(i.line));
+          if (line.effects.barrier()) guarded.clear();
+        call(i.direct ? Symbols::direct_id : i.generic ? Symbols::generic_id : i.numeric - leaf_first, true);
+          if (op == pc_call) continue;
+          restore_prefix();
+          if (i.generic) {
+            if (i.repr == bool_flag) emit({0x83, 0xe0, 1});
+            else emit({0x66, 0x48, 0x0f, 0x6e, 0xc0});
+          } else if (i.repr == bool_flag) emit({0xf2, 0x0f, 0x2c, 0xc0});
           ++depth;
         } else if (i.primitive == negate) {
           emit({0x66, 0x48, 0x0f, 0x7e, 0xc0, 0x48, 0x0f, 0xba, 0xf8, 63, 0x66, 0x48, 0x0f, 0x6e, 0xc0});
@@ -1096,6 +1281,7 @@ void Image::flow(Flow const& plan) {
             emit({0xf2, 0x0f, code, 0xc1});
           }
         }
+        if (i.box && i.repr == f64 && !i.generic && i.primitive != Primitive::index) normalize();
       }
     }
   }
@@ -1118,6 +1304,7 @@ struct Page {
   std::byte*                    address{};
   std::vector<Trace>            entries;
   std::vector<unsigned>         offsets;
+  std::vector<SiteMeta>         meta;
   std::vector<RUNTIME_FUNCTION> unwind;
   bool                          registered{};
   Page()                               = default;
@@ -1192,62 +1379,77 @@ struct Page {
     }
     entries = image.entries;
     offsets = image.offsets;
+    meta.reserve(plans.size());
+    for (auto const& e: plans) {
+      auto const entry = reinterpret_cast<std::uintptr_t>(address + offsets[meta.size()]);
+      meta.push_back({entry, e.locals, e.globals, e.capture, e.extent, e.flow.start, e.result});
+    }
     return true;
   }
 };
 }  // namespace
 
-// Publication is one-way. Both the baseline and optimized page remain alive
-// across a handoff, even when a worker finishes between lookup and execution.
+// A single immutable native image is published once per script.
 struct Native::State {
   Cache                    cache;
   Options                  options;
   std::vector<Loop>        loops;
   std::vector<unsigned>    sites;
   std::vector<Expression>  expr;
-  Page                     base, optimized;
+  Page                     optimized;
   std::atomic<Page const*> active{};
   std::atomic<unsigned>    compiled{}, loaded{}, rejected{};
   std::atomic<bool>        requested{};
-  std::atomic<unsigned>    visits{};
+  std::atomic<bool>        seen{};
 
-  struct Cost {
-    unsigned iterations, live;
-  };
+  std::atomic<bool> deferred{};
+  std::mutex        lowering;
 
-  auto acquire(std::shared_ptr<State> const& lifetime, Cost cost) -> Page const* {
-    auto& s    = *this;
-    auto* page = s.active.load(std::memory_order_acquire);
-    if (page != &s.optimized && !s.requested.load(std::memory_order_relaxed)) {
-      // Wait for a repeated back edge before spending a page. Tier two
-      // amortizes the extra pass when the avoided cell traffic reaches a page.
-      auto const seen = s.visits.fetch_add(std::min(cost.iterations, 4096u)) + std::min(cost.iterations, 4096u);
-      if (seen < 2) return page;
-      if (!s.requested.exchange(true)) {
-        page = s.active.load(std::memory_order_acquire);
-        if (page == &s.optimized) return page;
-        auto const promote = seen >= 4096u / (2u * sizeof(double) * std::max(cost.live, 1u));
-        auto       work    = [hold = lifetime, promote] {
-          auto& owner = *hold;
-          (void) owner.build(promote);
-          if (!promote && owner.active.load()) owner.requested.store(false, std::memory_order_release);
-        };
-        if (!page || promote) {
-          if (s.options.mode != Jit::async || !s.options.jobs || !s.options.jobs->post_compute(work)) work();
-        } else s.requested.store(false, std::memory_order_release);
-        page = s.active.load(std::memory_order_acquire);
-      }
-    }
-    return page;
+  void lower(Program const& p) {
+    loops = collect(p);
+    expr  = expressions(p);
+    if (options.symbols.numeric_bridge || options.symbols.generic_leaf || options.symbols.direct_leaf) regions(p, expr, options.symbols);
   }
 
-  auto build(bool optimize, Program const* source = nullptr) -> bool {
+  void index_sites(Program const& p) {
+    if (expr.empty()) return;
+    sites.resize(p.code.size());
+    unsigned i = 0;
+    for (auto const& e: expr) sites[e.pc] = ++i;
+  }
+
+  // All VMs see the same premarked instructions. The first actual site
+  // builds private metadata once and never writes to shared bytecode.
+  auto activate(Program const* p, unsigned pc, bool loop) -> bool {
+    if (!deferred.load(std::memory_order_acquire)) return true;
+    if (!p || (loop && !std::ranges::binary_search(p->counters, pc))) return false;
+    std::lock_guard guard(lowering);
+    if (deferred.load(std::memory_order_relaxed)) {
+      lower(*p);
+      index_sites(*p);
+      deferred.store(false, std::memory_order_release);
+    }
+    return true;
+  }
+
+  auto acquire(std::shared_ptr<State> const& lifetime, unsigned trips) -> Page const* {
+    if (auto* page = active.load(std::memory_order_acquire)) return page;
+    if (requested.load(std::memory_order_relaxed)) return nullptr;
+    if (trips == 1 && !seen.exchange(true, std::memory_order_relaxed)) return nullptr;
+    if (!requested.exchange(true)) {
+      auto work = [hold = lifetime] { (void) hold->build(); };
+      if (options.mode != Jit::async || !options.jobs || !options.jobs->post_compute(work)) work();
+    }
+    return active.load(std::memory_order_acquire);
+  }
+
+  auto build(Program const* source = nullptr) -> bool {
     bool const read_only = source != nullptr;
     Image      image;
-    image.signing  = options.signing.get();
-    image.wide     = options.target == Isa::avx2;
-    image.baseline = !optimize;
-    Bytes disk;
+    image.signing           = options.signing.get();
+    image.wide              = options.target == Isa::avx2;
+    constexpr bool optimize = true;
+    Bytes          disk;
     if (read_only) {
       image.times = cache.times;
       disk        = cache.read_native(image.wide);
@@ -1256,10 +1458,9 @@ struct Native::State {
         ++rejected;
         return false;
       }
-      if (image.baseline && options.mode == Jit::offline) return false;
-      optimize = !image.baseline;
+      if (image.baseline) return false;
     }
-    auto& dest = optimize ? optimized : base;
+    auto& dest = optimized;
     if (!read_only) {
       for (auto const& loop: loops) image.compile(loop, optimize);
       for (auto const& e: expr) image.expression(e, optimize);
@@ -1269,57 +1470,49 @@ struct Native::State {
       CacheTimer install(image.times, 5);
       if (!dest.install(image, code, expr, options)) return false;
     }
+    active.store(&dest, std::memory_order_release);
     if (read_only) ++loaded;
     else {
       ++compiled;
       if (options.builds) options.builds->fetch_add(1, std::memory_order_relaxed);
-      // Short-lived scripts can finish before promotion. Persist the
-      // baseline too, so a restart at the same heat needs no compilation.
-      // Promotion replaces it atomically. Offline always writes Tier 2.
       if (!cache.directory.empty()) {
         auto encoded = image.serialize(cache.key, loops, expr);
         if (!encoded.empty()) cache.write_native(image.wide, encoded);
       }
     }
-    active.store(&dest, std::memory_order_release);
     return true;
   }
 };
 
 void Native::prepare(Program const& p, Cache const& cache, Options const& options) {
-  deferred_ = false;
   state_.reset();
   if (options.mode == Jit::off) return;
-  state_        = std::make_shared<State>();
+  state_        = std::make_unique<State>();
   auto& state   = *state_;
   state.options = options;
   state.cache   = cache;
   bool loaded   = false;
   if (!cache.directory.empty()) {
-    loaded = state.build(true, &p);
+    loaded = state.build(&p);
     if (!loaded && options.target == Isa::avx2 && options.mode != Jit::offline) {
       state.options.target = Isa::sse2;
-      loaded               = state.build(true, &p);
+      loaded               = state.build(&p);
       if (!loaded) state.options.target = options.target;
     }
   }
   state.cache.times = nullptr;
-  // A baseline page can be promoted. Only that path and genuine misses
-  // need symbolic lowering. Tier two restores the entry maps directly.
-  bool const ready  = loaded && state.active.load() == &state.optimized;
-  if (!loaded && p.indexed && options.mode != Jit::offline) {
-    deferred_ = true;
-    return;
-  }
+  bool const ready  = loaded;
   if (options.speculative && !ready) {
     state_.reset();
     return;
   }
+  if (!ready && p.indexed && options.mode != Jit::offline) {
+    state.deferred.store(true, std::memory_order_relaxed);
+    return;
+  }
   if (!ready) {
     CacheTimer lowering(cache.times, 10);
-    state.loops = collect(p);
-    state.expr  = expressions(p);
-    if (options.bridge) regions(p, state.expr);
+    state.lower(p);
   }
   if (state.expr.empty() && state.loops.empty()) {
     state_.reset();
@@ -1327,14 +1520,12 @@ void Native::prepare(Program const& p, Cache const& cache, Options const& option
   }
   if (!state.expr.empty()) {
     CacheTimer sites(cache.times, 11);
-    state.sites.resize(p.code.size());
-    unsigned i = 0;
-    for (auto const& e: state.expr) state.sites[e.pc] = ++i;
+    state.index_sites(p);
   }
   state.requested = ready;
   if (!loaded && options.mode == Jit::offline) {
     state.requested = true;
-    (void) state.build(true);
+    (void) state.build();
   }
 }
 
@@ -1412,7 +1603,7 @@ auto ReadAhead::take(Cache const& cache, Options const& mode, Program& p, Native
       if (std::ranges::contains(seen_, key) || inflight_.contains(key)) continue;
       Cache source{directory_, key};
       source.max_bytes = budget;
-      auto item        = std::make_shared<Item>();
+      std::shared_ptr<Item> item = std::make_unique<Item>();
       if (!mode.jobs->post_compute([source, item, options = mode]() mutable {
         source.times        = &item->times;
         options.queue       = nullptr;
@@ -1444,72 +1635,66 @@ auto ReadAhead::take(Cache const& cache, Options const& mode, Program& p, Native
 auto Native::stats() const noexcept -> Counters {
   if (!state_) return {};
   auto const& s = *state_;
-  return {s.compiled.load(), s.loaded.load(), s.rejected.load(), static_cast<unsigned>(s.loops.size() + s.expr.size())};
+  auto const  traces =
+    s.deferred.load(std::memory_order_acquire) ? 0u : static_cast<unsigned>(s.loops.size() + s.expr.size());
+  return {s.compiled.load(), s.loaded.load(), s.rejected.load(), traces};
 }
 
-auto Native::lookup(Site request) -> Trace const* {
+auto Native::lookup(Site request, Program const* program) -> Trace const* {
   auto const [pc, trips] = request;
-  if (!state_ || !trips) return nullptr;
+  if (!state_ || !trips || !state_->activate(program, pc, true)) return nullptr;
   auto&      s     = *state_;
   auto const where = std::ranges::lower_bound(s.loops, pc, {}, &Loop::pc);
   if (where == s.loops.end() || where->pc != pc) return nullptr;
-  auto* page = s.acquire(state_, {trips, where->trace.size});
+  auto* page = s.acquire(state_, trips);
   if (!page) return nullptr;
   return &page->entries[static_cast<std::size_t>(where - s.loops.begin())];
 }
 
-auto Native::evaluate(unsigned pc, Batch& batch, void const* constants) -> Output {
-  if (!state_) return {};
+auto Native::evaluate(unsigned pc, Batch& batch, void const* constants, Program const* program) -> Output {
+  if (!state_ || !state_->activate(program, pc, false)) return {};
   auto& s = *state_;
   if (pc >= s.sites.size() || !s.sites[pc]) return {};
-  auto const  id = s.sites[pc] - 1;
-  auto const& e  = s.expr[id];
-  if (batch.local_count < e.locals || batch.global_count < e.globals) return {};
-  if (e.capture && e.capture != batch.outer_level) {
-    batch.missing_level = e.capture;
-    return {};
-  }
-  if (e.capture && (batch.outer_count < e.extent || !batch.outer)) return {};
-  auto const* page = s.acquire(state_, {1, e.result.produced});
+  auto const id = s.sites[pc] - 1;
+  auto const* page = s.acquire(state_, 1);
   if (!page) return {};
-  using Code                  = unsigned (*)(void const*, void const*, Batch*, void const*);
-  auto const            entry = reinterpret_cast<Code>(page->address + page->offsets[id]);
-  batch.constants             = constants;
-  auto const value            = entry(batch.locals, batch.globals, &batch, constants);
-  if (e.flow.start != ~0u) {
-    if (value == e.flow.start) return {};
-    return {0, 0, value};
-  }
-  return value ? e.result : Output{};
+  auto const& m = page->meta[id];
+  if (!m.accepts(batch)) return {};
+  batch.constants = constants;
+  auto entry = reinterpret_cast<NativeEntry>(m.entry);
+  return m.finish(batch, entry(batch.locals, batch.globals, &batch, constants));
+}
+
+auto Native::snapshot() const noexcept -> NativeView {
+  if (!state_) return {};
+  auto const* page = state_->active.load(std::memory_order_acquire);
+  if (!page) return {};
+  return {state_->sites.data(), page->meta.data(), state_->sites.size()};
 }
 
 void Native::index(Program& p) const {
   p.indexed = true;
   if (!state_) return;
-  for (auto const& site: state_->expr) p.heads.push_back(site.pc);
+  // Revision 21 reserves heads for push instructions. Zero-argument
+  // entries are represented by the existing call-site index instead.
+  for (auto const& site: state_->expr) {
+    auto const command = p.code[site.pc].command;
+    if (command == pc_push_variable || command == pc_push_variable_writable || command == pc_push_value) p.heads.push_back(site.pc);
+  }
   for (auto const& loop: state_->loops) p.counters.push_back(loop.pc);
 }
 
-void Native::activate(Program& p, unsigned pc, bool loop) {
-  if (!state_ || !deferred_) return;
-  if (loop && !std::ranges::binary_search(p.counters, pc)) return;
-  auto& state = *state_;
-  deferred_   = false;
-  for (auto i: p.heads) p.code[i].numeric &= expression_head - 1;
-  state.loops = collect(p);
-  state.expr  = expressions(p);
-  if (state.options.bridge) regions(p, state.expr);
-  if (!state.expr.empty()) {
-    state.sites.resize(p.code.size());
-    unsigned id = 0;
-    for (auto const& e: state.expr) state.sites[e.pc] = ++id;
+auto Native::mark(Program& p) const noexcept -> void {
+  if (!state_) return;
+  if (state_->deferred.load(std::memory_order_relaxed)) {
+    for (auto pc: p.heads) p.code[pc].numeric |= expression_head;
+    for (auto pc: p.leaves) {
+      auto& op = p.code[pc];
+      if (!op.arg && p.blocks[op.operand].leaf) op.numeric |= expression_head;
+    }
+  } else {
+    for (auto const& e: state_->expr) p.code[e.pc].numeric |= expression_head;
   }
-  mark(p.code);
-}
-
-auto Native::mark(std::span<Instruction> code) const noexcept -> void {
-  if (state_)
-    for (auto const& e: state_->expr) code[e.pc].numeric |= expression_head;
 }
 
 void Native::execute(Trace const& trace, std::span<double, Trace::registers> cells, unsigned trips) const noexcept {
@@ -1522,10 +1707,7 @@ void Native::execute(Trace const& trace, std::span<double, Trace::registers> cel
     auto const offset = reinterpret_cast<std::uintptr_t>(&trace) - begin;
     return offset % sizeof(Trace) == 0 && offset / sizeof(Trace) < page.entries.size();
   };
-  if (!belongs(*active)) {
-    if (active != &s.optimized || !belongs(s.base)) return;
-    active = &s.base;
-  }
+  if (!belongs(*active)) return;
   using Leaf              = void (*)(double*, unsigned);
   auto const        entry = reinterpret_cast<Leaf>(active->address + trace.offset);
   entry(cells.data(), trips);

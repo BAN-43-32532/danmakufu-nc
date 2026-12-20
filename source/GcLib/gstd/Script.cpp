@@ -1,22 +1,17 @@
-#include "Order.hpp"
-#include <algorithm>
-#include "FrameProfile.hpp"
-#include <memory>
 #include <cstring>
-#include "Script.hpp"
-#include "GstdUtility.hpp"
-
 #include <cassert>
 #include <cctype>
 #include <clocale>
-#include <cmath>
 #include <cstdio>
-#include <vector>
-#include <unordered_map>
+#include "GstdUtility.hpp"
+import std;
+#include "Order.hpp"
+#include "FrameProfile.hpp"
+#include "Script.hpp"
+
 #include <windows.h>
-#include <string_view>
-import dnh.engine.math;
-import dnh.engine.unicode;
+import dnc.engine.math;
+import dnc.engine.unicode;
 
 using namespace gstd;
 
@@ -101,16 +96,6 @@ std::wstring value::as_string() const {
   }
 }
 
-/* parser_error */
-
-class parser_error : public gstd::wexception {
-public:
-	parser_error(std::wstring const& the_message)
-		: gstd::wexception(the_message)
-	{
-	}
-};
-
 /* lexical analyzer */
 
 enum token_kind {
@@ -186,6 +171,11 @@ class scanner {
  friend class gstd::parser;
 public:
 	token_kind next;
+	std::wstring error_message;
+	void fail(std::wstring_view message) {
+	    if (error_message.empty()) error_message = message;
+	    next = tk_end;
+	}
 	std::string word;
 	double real_value;
 	char32_t char_value{};
@@ -221,7 +211,6 @@ public:
 	void advance();
   void nested_token();
 
-	void AddLog(wchar_t* data);
 
 private:
 	int encoding;
@@ -270,7 +259,7 @@ void scanner::skip()
 				ch1 = next_char();
 				ch2 = index_from_current_char(1);
 				while (ch1 != L'*' || ch2 != L'/') {
-     if (!ch1) throw parser_error(L"Unterminated comment");
+     if (!ch1) return fail(L"Unterminated comment");
 					if (ch1 == L'\n')
 						++line;
 					ch1 = next_char();
@@ -286,14 +275,6 @@ void scanner::skip()
 			ch1 = next_char();
 		ch2 = index_from_current_char(1);
 	}
-}
-
-void scanner::AddLog(wchar_t* data)
-{
-	wchar_t* pStart = (wchar_t*)current;
-	wchar_t* pEnd = (wchar_t*)(current + min(16, endPoint - current));
-	std::wstring wstr = std::wstring(pStart, pEnd);
-	// Logger::WriteTop(StringUtility::Format(L"%s current=%d, endPoint=%d, val=%d, ch=%s", data, pStart, endPoint, (wchar_t)*current, wstr.c_str()));
 }
 
 void scanner::nested_token() {
@@ -315,6 +296,7 @@ void scanner::nested_token() {
 void scanner::advance()
 {
 	skip();
+	if (!error_message.empty()) return;
 
 	wchar_t ch = current_char();
 	if (ch == L'\0' || current >= endPoint) {
@@ -481,7 +463,7 @@ void scanner::advance()
 			std::wstring error;
 			error += L"It's script does not allow to alone period\r\n";
 			error += L"(単独のピリオドはこのスクリプトでは使いません)";
-			throw parser_error(error);
+			return fail(error);
 		}
 		break;
 
@@ -494,7 +476,7 @@ void scanner::advance()
 		if (encoding == Encoding::UTF16LE) {
 			std::wstring s;
 			while (true) {
-				if (!ch) throw parser_error(L"Unterminated string literal");
+				if (!ch) return fail(L"Unterminated string literal");
 				if (ch == q && pre != L'\\')
 					break;
 
@@ -513,7 +495,7 @@ void scanner::advance()
 		} else {
 			std::string s;
 			while (true) {
-				if (!ch) throw parser_error(L"Unterminated string literal");
+				if (!ch) return fail(L"Unterminated string literal");
 				if (ch == q && pre != L'\\')
 					break;
 
@@ -540,7 +522,7 @@ void scanner::advance()
 			std::wstring_view rest(string_value);
 			char_value = engine::text::take_point(rest);
 			if (!rest.empty() || !engine::text::scalar(char_value))
-				throw parser_error(L"文字型の値の長さは1だけです");
+				return fail(L"文字型の値の長さは1だけです");
 		}
 	} break;
 	case L'\\': {
@@ -572,7 +554,7 @@ void scanner::advance()
 			std::wstring error;
 			error += L"There is a strange character.\r\n";
 			error += L"特殊文字が変です(「\"...\"」を忘れていませんか)";
-			throw parser_error(error);
+			return fail(error);
 		}
 		}
 	} break;
@@ -1000,7 +982,7 @@ value slice(script_machine* machine, int argc, value const* argv)
 
 	double index_1 = argv[1].as_real();
 
-	if (index_1 != static_cast<int>(index_1)) {
+	if (!std::isfinite(index_1) || index_1 != std::trunc(index_1)) {
 		std::wstring error;
 		error += L"Array slicing does not allow to period.\r\n";
 		error += L"(開始位置に小数点以下があります)";
@@ -1010,7 +992,7 @@ value slice(script_machine* machine, int argc, value const* argv)
 
 	double index_2 = argv[2].as_real();
 
-	if (index_2 != static_cast<int>(index_2)) {
+	if (!std::isfinite(index_2) || index_2 != std::trunc(index_2)) {
 		std::wstring error;
 		error += L"Array slicing does not allow to period.\r\n";
 		error += L"(終端位置に小数点以下があります)";
@@ -1027,8 +1009,8 @@ value slice(script_machine* machine, int argc, value const* argv)
 	}
 
 	value result(argv[0].get_type(), std::wstring());
-
-	for (int i = index_1; i < index_2; ++i) {
+	unsigned const end = static_cast<unsigned>(index_2);
+	for (unsigned i = static_cast<unsigned>(index_1); i < end; ++i) {
 		result.append(result.get_type(), argv[0].index_as_array(i));
 	}
 
@@ -1048,9 +1030,9 @@ value erase(script_machine* machine, int argc, value const* argv)
 	}
 
 	double index_1 = argv[1].as_real();
-	double length = argv[0].length_as_array();
+	unsigned const length = argv[0].length_as_array();
 
-	if (index_1 != static_cast<int>(index_1)) {
+	if (!std::isfinite(index_1) || index_1 != std::trunc(index_1)) {
 		std::wstring error;
 		error += L"Array erasing does not allow to period.\r\n";
 		error += L"(削除位置に小数点以下があります)";
@@ -1058,7 +1040,7 @@ value erase(script_machine* machine, int argc, value const* argv)
 		return value();
 	}
 
-	if (index_1 < 0 || index_1 >= argv[0].length_as_array()) {
+	if (index_1 < 0 || index_1 >= length) {
 		std::wstring error;
 		error += L"Array index out of bounds.\r\n";
 		error += L"(配列のサイズを超えています)";
@@ -1067,11 +1049,11 @@ value erase(script_machine* machine, int argc, value const* argv)
 	}
 
 	value result(argv[0].get_type(), std::wstring());
-
-	for (int i = 0; i < index_1; ++i) {
+	unsigned const pos = static_cast<unsigned>(index_1);
+	for (unsigned i = 0; i < pos; ++i) {
 		result.append(result.get_type(), argv[0].index_as_array(i));
 	}
-	for (int i = index_1 + 1; i < length; ++i) {
+	for (unsigned i = pos + 1; i < length; ++i) {
 		result.append(result.get_type(), argv[0].index_as_array(i));
 	}
 	return result;
@@ -1084,22 +1066,14 @@ value append(script_machine* machine, int argc, value const* argv)
 {
 	assert(argc == 2);
 
-	if (argv[0].get_type()->get_kind() != type_data::tk_array) {
-		std::wstring error;
-		error += L"This variables does not allow to array append operation.\r\n";
-		error += L"(配列以外にappendを使いました)";
-		machine->raise_error(error);
-		return value();
-	}
-
-	if (argv[0].length_as_array() > 0 && argv[0].get_type()->get_element() != argv[1].get_type()) {
-		std::wstring error;
-		error += L"variable type mismatch\r\n";
-		error += L"(型が一致しません)";
-		machine->raise_error(error);
-		return value();
-	}
-
+    if (!argv[0].owns_array()) {
+        machine->raise_error(L"This variables does not allow to array append operation.\r\n(配列以外にappendを使いました)");
+        return {};
+    }
+    if (argv[0].length_as_array() && argv[0].get_type()->get_element() != argv[1].get_type()) {
+        machine->raise_error(L"variable type mismatch\r\n(型が一致しません)");
+        return {};
+    }
 	value result = argv[0];
 	result.append(machine->get_engine()->get_array_type(argv[1].get_type()), argv[1]);
 	return result;
@@ -1206,18 +1180,18 @@ function const operations[] = {
 	{ "negative", negative, 1 },
 	{ "predecessor", predecessor, 1 },
 	{ "successor", successor, 1 },
-	{ "round", round, 1 },
-	{ "trunc", truncate, 1 },
+	{ "round", round, 1, Leaf{} },
+	{ "trunc", truncate, 1, Leaf{} },
 	{ "truncate", truncate, 1 },
-	{ "ceil", ceil, 1 },
-	{ "floor", floor, 1 },
-	{ "absolute", absolute, 1 },
+	{ "ceil", ceil, 1, Leaf{} },
+	{ "floor", floor, 1, Leaf{} },
+	{ "absolute", absolute, 1, Leaf{} },
 	{ "add", add, 2 },
 	{ "subtract", subtract, 2 },
 	{ "multiply", multiply, 2 },
 	{ "divide", divide, 2 },
 	{ "remainder", remainder, 2 },
-	{ "modc", modc, 2 },
+	{ "modc", modc, 2, Leaf{} },
 	{ "power", power, 2, NumericBinding::power },
 	{ "index_", index, 2 },
 	{ "index!", index_writable, 2 },
@@ -1255,8 +1229,20 @@ public:
 	script_engine* engine;
 	bool error;
 	std::wstring error_message;
-	int error_line;
-	std::map<std::string, script_engine::block*> events;
+	int error_line{};
+	void fail(std::wstring_view message, int line) {
+	    if (error) return;
+	    error = true;
+	    error_line = line;
+	    error_message = message;
+	    lex->next = tk_end;
+	}
+	bool advance() { lex->advance(); return !failed(*lex); }
+	bool failed(scanner const& cursor) {
+	    if (!cursor.error_message.empty()) fail(cursor.error_message, cursor.line);
+	    return error;
+	}
+	std::map<std::string, script_engine::block*, std::less<>> events;
 
 	parser(script_engine* e, scanner* s, int funcc, function const* funcv, bool cached);
 
@@ -1304,20 +1290,17 @@ parser::parser(script_engine* e, scanner* s, int funcc, function const* funcv, b
 		register_function(funcv[i], true, cached);
  if(cached)return;
 
-	try {
-		lex->advance();
-  scan_current_scope(0, NULL, false);
-		parse_statements(engine->main_block);
-		if (lex->next != tk_end) {
-			std::wstring error;
-			error += L"Unable to be interpreted (Don't forget \";\"s).\r\n";
-			error += L"(解釈できないものがあります(「;」を忘れていませんか))";
-			throw parser_error(error);
-		}
-	} catch (parser_error& e) {
-		error = true;
-		error_message = e.what();
-		error_line = lex->line;
+	if (!advance()) return;
+
+	scan_current_scope(0, NULL, false);
+	if (error) return;
+	parse_statements(engine->main_block);
+	if (error) return;
+	if (lex->next != tk_end) {
+		std::wstring error;
+		error += L"Unable to be interpreted (Don't forget \";\"s).\r\n";
+		error += L"(解釈できないものがあります(「;」を忘れていませんか))";
+		fail(error, lex->line);
 	}
 }
 
@@ -1327,14 +1310,18 @@ void parser::register_function(function const& func, bool external, bool cached)
 	s.level = 0;
 	s.sub = engine->new_block(0, script_engine::bk_function);
 	s.sub->arguments = func.arguments;
-	if (!cached || (woo::Profile::current && woo::Profile::current->detail)) s.sub->name = func.name;
+	if (!cached || woo::Profile::detail_enabled.load(std::memory_order_relaxed)) s.sub->name = func.name;
 	s.sub->func = func.func;
 	s.sub->externalBinding = external;
  s.sub->numeric = func.numeric;
+ s.sub->leaf = func.leaf;
+ if (external) s.sub->effects = func.effects;
+ s.sub->return_kind = func.return_kind;
+ s.sub->direct = func.direct;
  s.sub->literal=func.literal;
  s.sub->number=func.number;
 	s.variable = -1;
-	if (!cached) frame[0][func.name] = s;
+	if (!cached) frame[0][s.sub->name] = s;
 }
 
 parser::symbol* parser::search(std::string const& name)
@@ -1361,131 +1348,127 @@ void parser::scan_current_scope(int level, std::vector<std::string> const* args,
 	//先読みして識別子を登録する
 	scanner lex2(*lex);
  std::vector<char const*> openings;
-	try {
 		scope* current_frame = &frame[frame.size() - 1];
 		int cur = 0;
-		int var = 0;
+	int var = 0;
 
-		if (adding_result) {
+	if (adding_result) {
+		symbol s;
+		s.level = level;
+		s.sub = NULL;
+		s.variable = var;
+		++var;
+		(*current_frame)["result"] = s;
+	}
+
+	if (args != NULL) {
+		for (unsigned i = 0; i < args->size(); ++i) {
 			symbol s;
 			s.level = level;
 			s.sub = NULL;
 			s.variable = var;
 			++var;
-			(*current_frame)["result"] = s;
+			(*current_frame)[(*args)[i]] = s;
 		}
+	}
 
-		if (args != NULL) {
-			for (unsigned i = 0; i < args->size(); ++i) {
+	while (cur >= 0 && lex2.next != tk_end && lex2.next != tk_invalid) {
+  // The parent needs only the boundaries of nested scopes. Their
+  // declarations are scanned when the parser actually enters them.
+  if (cur && lex2.next != tk_open_cur && lex2.next != tk_close_cur) {
+    lex2.nested_token(); if (failed(lex2)) return;
+    continue;
+  }
+		switch (lex2.next) {
+		case tk_open_cur:
+if(auto end=closing_braces.find(lex2.current);end!=closing_braces.end()){
+ lex2.current=end->second.position;
+ lex2.line=end->second.line;
+ lex2.advance(); if (failed(lex2)) return;
+ break;
+}
+openings.push_back(lex2.current);
+++cur;
+    lex2.nested_token(); if (failed(lex2)) return;
+			break;
+		case tk_close_cur:
+if(!openings.empty()){
+ closing_braces.emplace(openings.back(), Cursor{lex2.current,lex2.line});
+ openings.pop_back();
+}
+--cur;
+    if (cur > 0) lex2.nested_token();
+    else lex2.advance();
+    if (failed(lex2)) return;
+			break;
+		case tk_at:
+		case tk_SUB:
+		case tk_FUNCTION:
+		case tk_TASK: {
+			token_kind type = lex2.next;
+			lex2.advance(); if (failed(lex2)) return;
+			if (cur == 0) {
+				if ((*current_frame).find(lex2.word) != (*current_frame).end()) {
+					std::wstring error;
+					error += L"Functions and variables of the same name are declared in the same scope.\r\n";
+					error += L"(同じスコープで同名のルーチンが複数宣言されています)";
+					return fail(error, lex2.line);
+				}
+				script_engine::block_kind kind = (type == tk_SUB || type == tk_at) ? script_engine::bk_sub : (type == tk_FUNCTION) ? script_engine::bk_function : script_engine::bk_microthread;
+
+				symbol s;
+				s.level = level;
+				s.sub = engine->new_block(level + 1, kind);
+				s.sub->name = lex2.word;
+				s.sub->func = NULL;
+				s.variable = -1;
+				(*current_frame)[lex2.word] = s;
+				lex2.advance(); if (failed(lex2)) return;
+				if (kind != script_engine::bk_sub && lex2.next == tk_open_par) {
+					lex2.advance(); if (failed(lex2)) return;
+					while (lex2.next == tk_word || lex2.next == tk_LET || lex2.next == tk_REAL) {
+						++(s.sub->arguments);
+						if (lex2.next == tk_LET || lex2.next == tk_REAL)
+							{ lex2.advance(); if (failed(lex2)) return; }
+						if (lex2.next == tk_word)
+							{ lex2.advance(); if (failed(lex2)) return; }
+						if (lex2.next != tk_comma)
+							break;
+						lex2.advance(); if (failed(lex2)) return;
+					}
+				}
+			}
+		} break;
+		case tk_REAL:
+		case tk_LET:
+			lex2.advance(); if (failed(lex2)) return;
+			if (cur == 0) {
+#ifdef __SCRIPT_H__NO_CHECK_DUPLICATED
+				if (lex2.word == "result") {
+#endif
+					if ((*current_frame).find(lex2.word) != (*current_frame).end()) {
+						std::wstring error;
+						error += L"Variables of the same name are declared in the same scope.\r\n";
+						error += L"(同じスコープで同名の変数が複数宣言されています)";
+						return fail(error, lex2.line);
+					}
+#ifdef __SCRIPT_H__NO_CHECK_DUPLICATED
+				}
+#endif
 				symbol s;
 				s.level = level;
 				s.sub = NULL;
 				s.variable = var;
 				++var;
-				(*current_frame)[(*args)[i]] = s;
+				(*current_frame)[lex2.word] = s;
+
+				lex2.advance(); if (failed(lex2)) return;
 			}
+			break;
+		default:
+			lex2.advance(); if (failed(lex2)) return;
+			break;
 		}
-
-		while (cur >= 0 && lex2.next != tk_end && lex2.next != tk_invalid) {
-      // The parent needs only the boundaries of nested scopes. Their
-      // declarations are scanned when the parser actually enters them.
-      if (cur && lex2.next != tk_open_cur && lex2.next != tk_close_cur) {
-        lex2.nested_token();
-        continue;
-      }
-			switch (lex2.next) {
-			case tk_open_cur:
-    if(auto end=closing_braces.find(lex2.current);end!=closing_braces.end()){
-     lex2.current=end->second.position;
-     lex2.line=end->second.line;
-     lex2.advance();
-     break;
-    }
-    openings.push_back(lex2.current);
-    ++cur;
-        lex2.nested_token();
-				break;
-			case tk_close_cur:
-    if(!openings.empty()){
-     closing_braces.emplace(openings.back(), Cursor{lex2.current,lex2.line});
-     openings.pop_back();
-    }
-    --cur;
-        if (cur > 0) lex2.nested_token();
-        else lex2.advance();
-				break;
-			case tk_at:
-			case tk_SUB:
-			case tk_FUNCTION:
-			case tk_TASK: {
-				token_kind type = lex2.next;
-				lex2.advance();
-				if (cur == 0) {
-					if ((*current_frame).find(lex2.word) != (*current_frame).end()) {
-						std::wstring error;
-						error += L"Functions and variables of the same name are declared in the same scope.\r\n";
-						error += L"(同じスコープで同名のルーチンが複数宣言されています)";
-						throw parser_error(error);
-					}
-					script_engine::block_kind kind = (type == tk_SUB || type == tk_at) ? script_engine::bk_sub : (type == tk_FUNCTION) ? script_engine::bk_function : script_engine::bk_microthread;
-
-					symbol s;
-					s.level = level;
-					s.sub = engine->new_block(level + 1, kind);
-					s.sub->name = lex2.word;
-					s.sub->func = NULL;
-					s.variable = -1;
-					(*current_frame)[lex2.word] = s;
-					lex2.advance();
-					if (kind != script_engine::bk_sub && lex2.next == tk_open_par) {
-						lex2.advance();
-						while (lex2.next == tk_word || lex2.next == tk_LET || lex2.next == tk_REAL) {
-							++(s.sub->arguments);
-							if (lex2.next == tk_LET || lex2.next == tk_REAL)
-								lex2.advance();
-							if (lex2.next == tk_word)
-								lex2.advance();
-							if (lex2.next != tk_comma)
-								break;
-							lex2.advance();
-						}
-					}
-				}
-			} break;
-			case tk_REAL:
-			case tk_LET:
-				lex2.advance();
-				if (cur == 0) {
-#ifdef __SCRIPT_H__NO_CHECK_DUPLICATED
-					if (lex2.word == "result") {
-#endif
-						if ((*current_frame).find(lex2.word) != (*current_frame).end()) {
-							std::wstring error;
-							error += L"Variables of the same name are declared in the same scope.\r\n";
-							error += L"(同じスコープで同名の変数が複数宣言されています)";
-							throw parser_error(error);
-						}
-#ifdef __SCRIPT_H__NO_CHECK_DUPLICATED
-					}
-#endif
-					symbol s;
-					s.level = level;
-					s.sub = NULL;
-					s.variable = var;
-					++var;
-					(*current_frame)[lex2.word] = s;
-
-					lex2.advance();
-				}
-				break;
-			default:
-				lex2.advance();
-				break;
-			}
-		}
-	} catch (...) {
-		lex->line = lex2.line;
-		throw;
 	}
 }
 
@@ -1497,7 +1480,7 @@ void parser::write_operation(script_engine::block* block, char const* name, int 
 		std::wstring error;
 		error += L"Overwriting function does not allow to different argument count.\r\n";
 		error += L"(演算子に対応する関数が上書き定義されましたが引数の数が違います)";
-		throw parser_error(error);
+		return fail(error, lex->line);
 	}
 
 	block->codes.push_back(script_engine::code(lex->line, script_engine::pc_call_and_push_result, s->sub, clauses));
@@ -1509,36 +1492,37 @@ void parser::parse_parentheses(script_engine::block* block)
 		std::wstring error;
 		error += L"\"(\" is nessasary.\r\n";
 		error += L"(\"(\"が必要です)";
-		throw parser_error(error);
+		return fail(error, lex->line);
 	}
-	lex->advance();
+	if (!advance()) return;
 
 	parse_expression(block);
+	if (error) return;
 
 	if (lex->next != tk_close_par) {
 		std::wstring error;
 		error += L"\")\" is nessasary.\r\n";
 		error += L"(\")\"が必要です)";
-		throw parser_error(error);
+		return fail(error, lex->line);
 	}
-	lex->advance();
+	if (!advance()) return;
 }
 
 void parser::parse_clause(script_engine::block* block)
 {
 	if (lex->next == tk_real) {
 		block->codes.push_back(code(lex->line, script_engine::pc_push_value, value(engine->get_real_type(), lex->real_value)));
-		lex->advance();
+		if (!advance()) return;
 	} else if (lex->next == tk_char) {
 		block->codes.push_back(code(lex->line, script_engine::pc_push_value, value(engine->get_char_type(), lex->char_value)));
-		lex->advance();
+		if (!advance()) return;
 	} else if (lex->next == tk_string) {
 		std::wstring str = lex->string_value;
-		lex->advance();
+		if (!advance()) return;
 		while (lex->next == tk_string || lex->next == tk_char) {
 			if (lex->next == tk_string) str += lex->string_value;
 			else engine::text::append_point(str, lex->char_value);
-			lex->advance();
+			if (!advance()) return;
 		}
 		block->codes.push_back(code(lex->line, script_engine::pc_push_value, value(engine->get_string_type(), str)));
 	} else if (lex->next == tk_word) {
@@ -1546,29 +1530,30 @@ void parser::parse_clause(script_engine::block* block)
 		if (s == NULL) {
 			std::wstring error;
 			error += StringUtility::FormatToWide("%s is not defined.\r\n", lex->word.c_str());
-			error += StringUtility::FormatToWide("(%sは未定義の識別子です)", lex->word.c_str());
-			throw parser_error(error);
+			error += L"(" + gstd::to_wide(lex->word) + L"は未定義の識別子です)";
+			return fail(error, lex->line);
 		}
 
-		lex->advance();
+		if (!advance()) return;
 
 		if (s->sub != NULL) {
 			if (s->sub->kind != script_engine::bk_function) {
 				std::wstring error;
 				error += L"sub and task cannot call in the statement.\r\n";
 				error += L"(subやtaskは式中で呼べません)";
-				throw parser_error(error);
+				return fail(error, lex->line);
 			}
 
 			int argc = parse_arguments(block);
+			if (error) return;
 
 			if (argc != s->sub->arguments) {
 				std::wstring error;
 				error += StringUtility::FormatToWide(
 					"%s incorrect number of parameters. Check to make sure you have the correct number of parameters.\r\n",
 					s->sub->name.c_str());
-				error += StringUtility::FormatToWide("(%sの引数の数が違います)", s->sub->name.c_str());
-				throw parser_error(error);
+				error += L"(" + gstd::to_wide(s->sub->name) + L"の引数の数が違います)";
+				return fail(error, lex->line);
 			}
 
 			block->codes.push_back(code(lex->line, script_engine::pc_call_and_push_result, s->sub, argc));
@@ -1577,70 +1562,82 @@ void parser::parse_clause(script_engine::block* block)
 			block->codes.push_back(code(lex->line, script_engine::pc_push_variable, s->level, s->variable));
 		}
 	} else if (lex->next == tk_open_bra) {
-		lex->advance();
+		if (!advance()) return;
 		block->codes.push_back(code(lex->line, script_engine::pc_push_value, value(engine->get_string_type(), std::wstring())));
 		while (lex->next != tk_close_bra) {
 			parse_expression(block);
+			if (error) return;
 			write_operation(block, "append", 2);
+			if (error) return;
 			if (lex->next != tk_comma)
 				break;
-			lex->advance();
+			if (!advance()) return;
 		}
 		if (lex->next != tk_close_bra) {
 			std::wstring error;
 			error += L"\"]\" is nessasary.\r\n";
 			error += L"(\"]\"が必要です)";
-			throw parser_error(error);
+			return fail(error, lex->line);
 		}
-		lex->advance();
+		if (!advance()) return;
 	} else if (lex->next == tk_open_abs) {
-		lex->advance();
+		if (!advance()) return;
 		parse_expression(block);
+		if (error) return;
 		write_operation(block, "absolute", 1);
+		if (error) return;
 		if (lex->next != tk_close_abs) {
 			std::wstring error;
 			error += L"\"|\" is nessasary.\r\n";
 			error += L"(\"|)\"が必要です)";
-			throw parser_error(error);
+			return fail(error, lex->line);
 		}
-		lex->advance();
+		if (!advance()) return;
 	} else if (lex->next == tk_open_par) {
 		parse_parentheses(block);
+		if (error) return;
 	} else {
 		std::wstring error;
 		error += L"Invalid expression.\r\n";
 		error += L"(項として無効な式があります)";
-		throw parser_error(error);
+		return fail(error, lex->line);
 	}
 }
 
 void parser::parse_suffix(script_engine::block* block)
 {
 	parse_clause(block);
+	if (error) return;
 	if (lex->next == tk_caret) {
-		lex->advance();
+		if (!advance()) return;
 		parse_suffix(block); //再帰
+		if (error) return;
 		write_operation(block, "power", 2);
+		if (error) return;
 	} else {
 		while (lex->next == tk_open_bra) {
-			lex->advance();
+			if (!advance()) return;
 			parse_expression(block);
+			if (error) return;
 
 			if (lex->next == tk_range) {
-				lex->advance();
+				if (!advance()) return;
 				parse_expression(block);
+				if (error) return;
 				write_operation(block, "slice", 3);
+				if (error) return;
 			} else {
 				write_operation(block, "index_", 2);
+				if (error) return;
 			}
 
 			if (lex->next != tk_close_bra) {
 				std::wstring error;
 				error += L"\"]\" is nessasary.\r\n";
 				error += L"(\"]\"が必要です)";
-				throw parser_error(error);
+				return fail(error, lex->line);
 			}
-			lex->advance();
+			if (!advance()) return;
 		}
 	}
 }
@@ -1648,52 +1645,65 @@ void parser::parse_suffix(script_engine::block* block)
 void parser::parse_prefix(script_engine::block* block)
 {
 	if (lex->next == tk_plus) {
-		lex->advance();
+		if (!advance()) return;
 		parse_prefix(block); //再帰
+		if (error) return;
 	} else if (lex->next == tk_minus) {
-		lex->advance();
+		if (!advance()) return;
 		parse_prefix(block); //再帰
+		if (error) return;
 		write_operation(block, "negative", 1);
+		if (error) return;
 	} else if (lex->next == tk_exclamation) {
-		lex->advance();
+		if (!advance()) return;
 		parse_prefix(block); //再帰
+		if (error) return;
 		write_operation(block, "not", 1);
+		if (error) return;
 	} else {
 		parse_suffix(block);
+		if (error) return;
 	}
 }
 
 void parser::parse_product(script_engine::block* block)
 {
 	parse_prefix(block);
+	if (error) return;
 	while (lex->next == tk_asterisk || lex->next == tk_slash || lex->next == tk_percent) {
 		char const* name = (lex->next == tk_asterisk) ? "multiply" : (lex->next == tk_slash) ? "divide" : "remainder";
-		lex->advance();
+		if (!advance()) return;
 		parse_prefix(block);
+		if (error) return;
 		write_operation(block, name, 2);
+		if (error) return;
 	}
 }
 
 void parser::parse_sum(script_engine::block* block)
 {
 	parse_product(block);
+	if (error) return;
 	while (lex->next == tk_tilde || lex->next == tk_plus || lex->next == tk_minus) {
 		char const* name = (lex->next == tk_tilde) ? "concatenate" : (lex->next == tk_plus) ? "add" : "subtract";
-		lex->advance();
+		if (!advance()) return;
 		parse_product(block);
+		if (error) return;
 		write_operation(block, name, 2);
+		if (error) return;
 	}
 }
 
 void parser::parse_comparison(script_engine::block* block)
 {
 	parse_sum(block);
+	if (error) return;
 	switch (lex->next) {
 	case tk_assign: {
 		std::wstring error;
 		error += L"Do you not mistake it for \"==\"?\r\n";
 		error += L"(\"==\"と間違えてませんか？)";
-		throw parser_error(error);
+		return fail(error, lex->line);
 	}
 
 	case tk_e:
@@ -1703,9 +1713,11 @@ void parser::parse_comparison(script_engine::block* block)
 	case tk_le:
 	case tk_ne:
 		token_kind op = lex->next;
-		lex->advance();
+		if (!advance()) return;
 		parse_sum(block);
+		if (error) return;
 		write_operation(block, "compare", 2);
+		if (error) return;
 		switch (op) {
 		case tk_e:
 			block->codes.push_back(code(lex->line, script_engine::pc_compare_e));
@@ -1733,9 +1745,10 @@ void parser::parse_comparison(script_engine::block* block)
 void parser::parse_logic(script_engine::block* block)
 {
 	parse_comparison(block);
+	if (error) return;
 	while (lex->next == tk_and_then || lex->next == tk_or_else) {
 		script_engine::command_kind cmd = (lex->next == tk_and_then) ? script_engine::pc_case_if_not : script_engine::pc_case_if;
-		lex->advance();
+		if (!advance()) return;
 
 		block->codes.push_back(code(lex->line, script_engine::pc_dup));
 		block->codes.push_back(code(lex->line, script_engine::pc_case_begin));
@@ -1743,6 +1756,7 @@ void parser::parse_logic(script_engine::block* block)
 		block->codes.push_back(code(lex->line, script_engine::pc_pop));
 
 		parse_comparison(block);
+		if (error) return;
 
 		block->codes.push_back(code(lex->line, script_engine::pc_case_end));
 	}
@@ -1751,27 +1765,29 @@ void parser::parse_logic(script_engine::block* block)
 void parser::parse_expression(script_engine::block* block)
 {
 	parse_logic(block);
+	if (error) return;
 }
 
 int parser::parse_arguments(script_engine::block* block)
 {
 	int result = 0;
 	if (lex->next == tk_open_par) {
-		lex->advance();
+		if (!advance()) return 0;
 		while (lex->next != tk_close_par) {
 			++result;
 			parse_expression(block);
+			if (error) return 0;
 			if (lex->next != tk_comma)
 				break;
-			lex->advance();
+			if (!advance()) return 0;
 		}
 		if (lex->next != tk_close_par) {
 			std::wstring error;
 			error += L"\")\" is nessasary.\r\n";
 			error += L"(\")\"が必要です)";
-			throw parser_error(error);
+			fail(error, lex->line); return 0;
 		}
-		lex->advance();
+		if (!advance()) return 0;
 	}
 	return result;
 }
@@ -1786,37 +1802,40 @@ void parser::parse_statements(script_engine::block* block)
 			if (s == NULL) {
 				std::wstring error;
 				error += StringUtility::FormatToWide("%s is not defined.\r\n", lex->word.c_str());
-				error += StringUtility::FormatToWide("(%sは未定義の識別子です)", lex->word.c_str());
-				throw parser_error(error);
+				error += L"(" + gstd::to_wide(lex->word) + L"は未定義の識別子です)";
+				return fail(error, lex->line);
 			}
-			lex->advance();
+			if (!advance()) return;
 			switch (lex->next) {
 			case tk_assign:
-				lex->advance();
+				if (!advance()) return;
 				parse_expression(block);
+				if (error) return;
 				block->codes.push_back(code(lex->line, script_engine::pc_assign, s->level, s->variable));
 				break;
 
 			case tk_open_bra:
 				block->codes.push_back(code(lex->line, script_engine::pc_push_variable_writable, s->level, s->variable));
-				lex->advance();
+				if (!advance()) return;
 				parse_expression(block);
+				if (error) return;
 				if (lex->next != tk_close_bra) {
 					std::wstring error;
 					error += L"\"]\" is nessasary.\r\n";
 					error += L"(\"]\"が必要です)";
-					throw parser_error(error);
+					return fail(error, lex->line);
 				}
-				lex->advance();
+				if (!advance()) return;
 				block->codes.push_back(code(lex->line, script_engine::pc_check_index));
 				if (lex->next != tk_assign) {
 					std::wstring error;
 					error += L"\"=\" is nessasary.\r\n";
 					error += L"(\"=\"が必要です)";
-					throw parser_error(error);
+					return fail(error, lex->line);
 				}
-				lex->advance();
+				if (!advance()) return;
 				parse_expression(block);
+				if (error) return;
 				block->codes.push_back(code(lex->line, script_engine::pc_assign_writable, s->level, s->variable));
 				break;
 
@@ -1828,31 +1847,21 @@ void parser::parse_statements(script_engine::block* block)
 			case tk_power_assign: {
 				char const* f;
 				switch (lex->next) {
-				case tk_add_assign:
-					f = "add";
-					break;
-				case tk_subtract_assign:
-					f = "subtract";
-					break;
-				case tk_multiply_assign:
-					f = "multiply";
-					break;
-				case tk_divide_assign:
-					f = "divide";
-					break;
-				case tk_remainder_assign:
-					f = "remainder";
-					break;
-				case tk_power_assign:
-					f = "power";
-					break;
+				case tk_add_assign: f = "add"; break;
+				case tk_subtract_assign: f = "subtract"; break;
+				case tk_multiply_assign: f = "multiply"; break;
+				case tk_divide_assign: f = "divide"; break;
+				case tk_remainder_assign: f = "remainder"; break;
+				case tk_power_assign: f = "power"; break;
 				}
-				lex->advance();
+				if (!advance()) return;
 
 				block->codes.push_back(code(lex->line, script_engine::pc_push_variable, s->level, s->variable));
 
 				parse_expression(block);
+				if (error) return;
 				write_operation(block, f, 2);
+				if (error) return;
 
 				block->codes.push_back(code(lex->line, script_engine::pc_assign, s->level, s->variable));
 			} break;
@@ -1860,10 +1869,11 @@ void parser::parse_statements(script_engine::block* block)
 			case tk_inc:
 			case tk_dec: {
 				char const* f = (lex->next == tk_inc) ? "successor" : "predecessor";
-				lex->advance();
+				if (!advance()) return;
 
 				block->codes.push_back(code(lex->line, script_engine::pc_push_variable, s->level, s->variable));
 				write_operation(block, f, 1);
+				if (error) return;
 				block->codes.push_back(code(lex->line, script_engine::pc_assign, s->level, s->variable));
 			} break;
 			default:
@@ -1872,139 +1882,151 @@ void parser::parse_statements(script_engine::block* block)
 					std::wstring error;
 					error += L"You cannot call a variable as if it were a function or a subroutine.\r\n";
 					error += L"(変数は関数やsubのようには呼べません)";
-					throw parser_error(error);
+					return fail(error, lex->line);
 				}
 
 				int argc = parse_arguments(block);
+				if (error) return;
 
 				if (argc != s->sub->arguments) {
 					std::wstring error;
 					error += StringUtility::FormatToWide(
 						"%s incorrect number of parameters. Check to make sure you have the correct number of parameters.\r\n",
 						s->sub->name.c_str());
-					error += StringUtility::FormatToWide("(%sの引数の数が違います)", s->sub->name.c_str());
-					throw parser_error(error);
+					error += L"(" + gstd::to_wide(s->sub->name) + L"の引数の数が違います)";
+					return fail(error, lex->line);
 				}
 
 				block->codes.push_back(code(lex->line, script_engine::pc_call, s->sub, argc));
 			}
 		} else if (lex->next == tk_LET || lex->next == tk_REAL) {
-			lex->advance();
+			if (!advance()) return;
 
 			if (lex->next != tk_word) {
 				std::wstring error;
 				error += L"Symbol name is nessasary.\r\n";
 				error += L"(識別子が必要です)";
-				throw parser_error(error);
+				return fail(error, lex->line);
 			}
 
 			symbol* s = search(lex->word);
 
-			lex->advance();
+			if (!advance()) return;
 			if (lex->next == tk_assign) {
-				lex->advance();
+				if (!advance()) return;
 				parse_expression(block);
+				if (error) return;
 				block->codes.push_back(code(lex->line, script_engine::pc_assign, s->level, s->variable));
 			}
 		} else if (lex->next == tk_LOCAL) {
-			lex->advance();
+			if (!advance()) return;
 			parse_inline_block(block, script_engine::bk_normal);
+			if (error) return;
 			need_semicolon = false;
 		} else if (lex->next == tk_LOOP) {
-			lex->advance();
+			if (!advance()) return;
 			if (lex->next == tk_open_par) {
 				parse_parentheses(block);
+				if (error) return;
 				int ip = block->codes.length;
 				block->codes.push_back(code(lex->line, script_engine::pc_loop_count));
 				parse_inline_block(block, script_engine::bk_loop);
+				if (error) return;
 				block->codes.push_back(code(lex->line, script_engine::pc_loop_back, ip));
 				block->codes.push_back(code(lex->line, script_engine::pc_pop));
 			} else {
 				int ip = block->codes.length;
 				parse_inline_block(block, script_engine::bk_loop);
+				if (error) return;
 				block->codes.push_back(code(lex->line, script_engine::pc_loop_back, ip));
 			}
 			need_semicolon = false;
 		} else if (lex->next == tk_TIMES) {
-			lex->advance();
+			if (!advance()) return;
 			parse_parentheses(block);
+			if (error) return;
 			int ip = block->codes.length;
 			if (lex->next == tk_LOOP) {
-				lex->advance();
+				if (!advance()) return;
 			}
 			block->codes.push_back(code(lex->line, script_engine::pc_loop_count));
 			parse_inline_block(block, script_engine::bk_loop);
+			if (error) return;
 			block->codes.push_back(code(lex->line, script_engine::pc_loop_back, ip));
 			block->codes.push_back(code(lex->line, script_engine::pc_pop));
 			need_semicolon = false;
 		} else if (lex->next == tk_WHILE) {
-			lex->advance();
+			if (!advance()) return;
 			int ip = block->codes.length;
 			parse_parentheses(block);
+			if (error) return;
 			if (lex->next == tk_LOOP) {
-				lex->advance();
+				if (!advance()) return;
 			}
 			block->codes.push_back(code(lex->line, script_engine::pc_loop_if));
 			parse_inline_block(block, script_engine::bk_loop);
+			if (error) return;
 			block->codes.push_back(code(lex->line, script_engine::pc_loop_back, ip));
 			need_semicolon = false;
 		} else if (lex->next == tk_ASCENT || lex->next == tk_DESCENT) {
 			bool back = lex->next == tk_DESCENT;
-			lex->advance();
+			if (!advance()) return;
 
 			if (lex->next != tk_open_par) {
 				std::wstring error;
 				error += L"\"(\" is nessasary.\r\n";
 				error += L"(\"(\"が必要です)";
-				throw parser_error(error);
+				return fail(error, lex->line);
 			}
-			lex->advance();
+			if (!advance()) return;
 
 			if (lex->next == tk_LET || lex->next == tk_REAL) {
-				lex->advance();
+				if (!advance()) return;
 			}
 
 			if (lex->next != tk_word) {
 				std::wstring error;
 				error += L"The symbol name is nessasary.\r\n";
 				error += L"(識別子が必要です)";
-				throw parser_error(error);
+				return fail(error, lex->line);
 			}
 
 			std::string s = lex->word;
 
-			lex->advance();
+			if (!advance()) return;
 
 			if (lex->next != tk_IN) {
 				std::wstring error;
 				error += L"\"in\" is nessasary.\r\n";
 				error += L"(inが必要です)";
-				throw parser_error(error);
+				return fail(error, lex->line);
 			}
-			lex->advance();
+			if (!advance()) return;
 
 			parse_expression(block);
+			if (error) return;
 
 			if (lex->next != tk_range) {
 				std::wstring error;
 				error += L"\"..\" is nessasary.\r\n";
 				error += L"(\"..\"が必要です)";
-				throw parser_error(error);
+				return fail(error, lex->line);
 			}
-			lex->advance();
+			if (!advance()) return;
 
 			parse_expression(block);
+			if (error) return;
 
 			if (lex->next != tk_close_par) {
 				std::wstring error;
 				error += L"\")\" is nessasary.\r\n";
 				error += L"(\")\"が必要です)";
-				throw parser_error(error);
+				return fail(error, lex->line);
 			}
-			lex->advance();
+			if (!advance()) return;
 
 			if (lex->next == tk_LOOP) {
-				lex->advance();
+				if (!advance()) return;
 			}
 
 			if (!back) {
@@ -2015,22 +2037,26 @@ void parser::parse_statements(script_engine::block* block)
 
 			block->codes.push_back(code(lex->line, script_engine::pc_dup2));
 			write_operation(block, "compare", 2);
+			if (error) return;
 
 			block->codes.push_back(code(lex->line, back ? script_engine::pc_loop_descent : script_engine::pc_loop_ascent));
 
 			if (back) {
 				write_operation(block, "predecessor", 1);
+				if (error) return;
 			}
 
 			script_engine::block* b = engine->new_block(block->level + 1, script_engine::bk_loop);
 			std::vector<std::string> counter;
 			counter.push_back(s);
 			parse_block(b, &counter, false);
+			if (error) return;
 			block->codes.push_back(code(lex->line, script_engine::pc_dup));
 			block->codes.push_back(code(lex->line, script_engine::pc_call, b, 1));
 
 			if (!back) {
 				write_operation(block, "successor", 1);
+				if (error) return;
 			}
 
 			block->codes.push_back(code(lex->line, script_engine::pc_loop_back, ip));
@@ -2039,22 +2065,27 @@ void parser::parse_statements(script_engine::block* block)
 
 			need_semicolon = false;
 		} else if (lex->next == tk_IF) {
-			lex->advance();
+			if (!advance()) return;
 			block->codes.push_back(code(lex->line, script_engine::pc_case_begin));
 
 			parse_parentheses(block);
+			if (error) return;
 			block->codes.push_back(code(lex->line, script_engine::pc_case_if_not));
 			parse_inline_block(block, script_engine::bk_normal);
+			if (error) return;
 			while (lex->next == tk_ELSE) {
-				lex->advance();
+				if (!advance()) return;
 				block->codes.push_back(code(lex->line, script_engine::pc_case_next));
 				if (lex->next == tk_IF) {
-					lex->advance();
+					if (!advance()) return;
 					parse_parentheses(block);
+					if (error) return;
 					block->codes.push_back(code(lex->line, script_engine::pc_case_if_not));
 					parse_inline_block(block, script_engine::bk_normal);
+					if (error) return;
 				} else {
 					parse_inline_block(block, script_engine::bk_normal);
+					if (error) return;
 					break;
 				}
 			}
@@ -2062,25 +2093,28 @@ void parser::parse_statements(script_engine::block* block)
 			block->codes.push_back(code(lex->line, script_engine::pc_case_end));
 			need_semicolon = false;
 		} else if (lex->next == tk_ALTERNATIVE) {
-			lex->advance();
+			if (!advance()) return;
 			parse_parentheses(block);
+			if (error) return;
 			block->codes.push_back(code(lex->line, script_engine::pc_case_begin));
 			while (lex->next == tk_CASE) {
-				lex->advance();
+				if (!advance()) return;
 
 				if (lex->next != tk_open_par) {
 					std::wstring error;
 					error += L"\"(\" is nessasary.\r\n";
 					error += L"(\"(\"が必要です)";
-					throw parser_error(error);
+					return fail(error, lex->line);
 				}
 				block->codes.push_back(code(lex->line, script_engine::pc_case_begin));
 				do {
-					lex->advance();
+					if (!advance()) return;
 
 					block->codes.push_back(code(lex->line, script_engine::pc_dup));
 					parse_expression(block);
+					if (error) return;
 					write_operation(block, "compare", 2);
+					if (error) return;
 					block->codes.push_back(code(lex->line, script_engine::pc_compare_e));
 					block->codes.push_back(code(lex->line, script_engine::pc_dup));
 					block->codes.push_back(code(lex->line, script_engine::pc_case_if));
@@ -2093,29 +2127,31 @@ void parser::parse_statements(script_engine::block* block)
 					std::wstring error;
 					error += L"\")\" is nessasary.\r\n";
 					error += L"(\")\"が必要です)";
-					throw parser_error(error);
+					return fail(error, lex->line);
 				}
-				lex->advance();
+				if (!advance()) return;
 
 				block->codes.push_back(code(lex->line, script_engine::pc_case_if_not));
 				block->codes.push_back(code(lex->line, script_engine::pc_pop));
 				parse_inline_block(block, script_engine::bk_normal);
+				if (error) return;
 				block->codes.push_back(code(lex->line, script_engine::pc_case_next));
 			}
 			if (lex->next == tk_OTHERS) {
-				lex->advance();
+				if (!advance()) return;
 				block->codes.push_back(code(lex->line, script_engine::pc_pop));
 				parse_inline_block(block, script_engine::bk_normal);
+				if (error) return;
 			} else {
 				block->codes.push_back(code(lex->line, script_engine::pc_pop));
 			}
 			block->codes.push_back(code(lex->line, script_engine::pc_case_end));
 			need_semicolon = false;
 		} else if (lex->next == tk_BREAK) {
-			lex->advance();
+			if (!advance()) return;
 			block->codes.push_back(code(lex->line, script_engine::pc_break_loop));
 		} else if (lex->next == tk_RETURN) {
-			lex->advance();
+			if (!advance()) return;
 			switch (lex->next) {
 			case tk_end:
 			case tk_invalid:
@@ -2124,29 +2160,30 @@ void parser::parse_statements(script_engine::block* block)
 				break;
 			default:
 				parse_expression(block);
+				if (error) return;
 				symbol* s = search_result();
 				if (s == NULL) {
 					std::wstring error;
 					error += L"\"return\" can call in function only.\r\n";
 					error += L"(ここはfunctionの中ではありません)";
-					throw parser_error(error);
+					return fail(error, lex->line);
 				}
 
 				block->codes.push_back(code(lex->line, script_engine::pc_assign, s->level, s->variable));
 			}
 			block->codes.push_back(code(lex->line, script_engine::pc_break_routine));
 		} else if (lex->next == tk_YIELD) {
-			lex->advance();
+			if (!advance()) return;
 			block->codes.push_back(code(lex->line, script_engine::pc_yield));
 		} else if (lex->next == tk_at || lex->next == tk_SUB || lex->next == tk_FUNCTION || lex->next == tk_TASK) {
 			bool is_event = lex->next == tk_at;
 
-			lex->advance();
+			if (!advance()) return;
 			if (lex->next != tk_word) {
 				std::wstring error;
 				error += L"Symbol name is nessasary.\r\n";
 				error += L"(識別子が必要です)";
-				throw parser_error(error);
+				return fail(error, lex->line);
 			}
 
 			symbol* s = search(lex->word);
@@ -2156,55 +2193,56 @@ void parser::parse_statements(script_engine::block* block)
 					std::wstring error;
 					error += L"\"@\" cannot use in inner function and task.\r\n";
 					error += L"(イベントを深い階層に記述することはできません)";
-					throw parser_error(error);
+					return fail(error, lex->line);
 				}
 				events[s->sub->name] = s->sub;
 			}
 
-			lex->advance();
+			if (!advance()) return;
 
 			std::vector<std::string> args;
 			if (s->sub->kind != script_engine::bk_sub) {
 				if (lex->next == tk_open_par) {
-					lex->advance();
+					if (!advance()) return;
 					while (lex->next == tk_word || lex->next == tk_LET || lex->next == tk_REAL) {
 						if (lex->next == tk_LET || lex->next == tk_REAL) {
-							lex->advance();
+							if (!advance()) return;
 							if (lex->next != tk_word) {
 								std::wstring error;
 								error += L"Function parameter is nessasary.\r\n";
 								error += L"(仮引数が必要です)";
-								throw parser_error(error);
+								return fail(error, lex->line);
 							}
 						}
 						args.push_back(lex->word);
-						lex->advance();
+						if (!advance()) return;
 						if (lex->next != tk_comma)
 							break;
-						lex->advance();
+						if (!advance()) return;
 					}
 					if (lex->next != tk_close_par) {
 						std::wstring error;
 						error += L"\")\" is nessasary.\r\n";
 						error += L"(\")\"が必要です)";
-						throw parser_error(error);
+						return fail(error, lex->line);
 					}
-					lex->advance();
+					if (!advance()) return;
 				}
 			} else {
 				//互換性のため空の括弧だけ許す
 				if (lex->next == tk_open_par) {
-					lex->advance();
+					if (!advance()) return;
 					if (lex->next != tk_close_par) {
 						std::wstring error;
 						error += L"\")\" is nessasary.\r\n";
 						error += L"(\")\"が必要…というか\"(\"要らんです)";
-						throw parser_error(error);
+						return fail(error, lex->line);
 					}
-					lex->advance();
+					if (!advance()) return;
 				}
 			}
 			parse_block(s->sub, &args, s->sub->kind == script_engine::bk_function);
+			if (error) return;
 			need_semicolon = false;
 		}
 
@@ -2213,7 +2251,7 @@ void parser::parse_statements(script_engine::block* block)
 			break;
 
 		if (lex->next == tk_semicolon)
-			lex->advance();
+			{ if (!advance()) return; }
 	}
 }
 
@@ -2221,6 +2259,7 @@ void parser::parse_inline_block(script_engine::block* block, script_engine::bloc
 {
 	script_engine::block* b = engine->new_block(block->level + 1, kind);
 	parse_block(b, NULL, false);
+	if (error) return;
 	block->codes.push_back(code(lex->line, script_engine::pc_call, b, 0));
 }
 
@@ -2230,13 +2269,14 @@ void parser::parse_block(script_engine::block* block, std::vector<std::string> c
 		std::wstring error;
 		error += L"\"{\" is nessasary.\r\n";
 		error += L"(\"{\"が必要です)";
-		throw parser_error(error);
+		return fail(error, lex->line);
 	}
-	lex->advance();
+	if (!advance()) return;
 
 	frame.emplace_back(block->kind);
 
 	scan_current_scope(block->level, args, adding_result);
+	if (error) return;
 
 	if (args != NULL) {
 		for (unsigned i = 0; i < args->size(); ++i) {
@@ -2245,6 +2285,7 @@ void parser::parse_block(script_engine::block* block, std::vector<std::string> c
 		}
 	}
 	parse_statements(block);
+	if (error) return;
 
 	frame.pop_back();
 
@@ -2252,9 +2293,9 @@ void parser::parse_block(script_engine::block* block, std::vector<std::string> c
 		std::wstring error;
 		error += L"\"}\" is nessasary.\r\n";
 		error += L"(\"}\"が必要です)";
-		throw parser_error(error);
+		return fail(error, lex->line);
 	}
-	lex->advance();
+	if (!advance()) return;
 }
 
 /* script_type_manager */
@@ -2264,17 +2305,23 @@ script_type_manager::script_type_manager()
 	real_type = &real_descriptor;
  char_type = &char_descriptor;
  boolean_type = &bool_descriptor;
- string_type = &*types.insert(types.end(), type_data(type_data::tk_array, char_type));
+ auto array=[&](type_data* element){return &types.emplace_back(type_data::tk_array,element);};
+ string_type=array(char_type);
+ reals_=array(real_type);
+ booleans_=array(boolean_type);
+ strings_=array(string_type);
 }
 
 type_data* script_type_manager::get_array_type(type_data* element)
 {
-	for (std::list<type_data>::iterator i = types.begin(); i != types.end(); ++i) {
-		if (i->get_kind() == type_data::tk_array && i->get_element() == element) {
-			return &*i;
-		}
-	}
-	return &*types.insert(types.end(), type_data(type_data::tk_array, element));
+    if(element==real_type)return reals_;
+    if(element==char_type)return string_type;
+    if(element==boolean_type)return booleans_;
+    if(element==string_type)return strings_;
+    std::lock_guard guard(types_lock_);
+    auto [slot,added]=arrays_.try_emplace(element);
+    if(added)slot->second=&types.emplace_back(type_data::tk_array,element);
+    return slot->second;
 }
 
 /* script_engine */
@@ -2299,6 +2346,10 @@ void script_engine::lower() {
     r.arguments = b.arguments;
     r.name      = b.name;
     r.kind      = b.func ? (b.externalBinding ? Routine::binding : Routine::builtin) : static_cast<Routine>(b.kind);
+    r.leaf      = b.leaf;
+    r.effects = b.effects;
+    r.return_kind = b.return_kind;
+    r.direct_numeric = b.direct != nullptr;
     r.event     = events.contains(b.name) && events.at(b.name) == &b;
     program.blocks.push_back(std::move(r));
     for (unsigned i = 0; i < b.codes.length; ++i) {
@@ -2334,6 +2385,7 @@ void script_engine::lower() {
       case pc_loop_back : x.operand = c.ip; break;
       case pc_push_value: {
         Literal v;
+        v.form = Literal::Form::scalar;
         switch (c.data.get_type()->get_kind()) {
         case type_data::tk_real:
           v.kind   = Kind::real;
@@ -2349,6 +2401,7 @@ void script_engine::lower() {
           break;
         case type_data::tk_array:
           v.kind = Kind::array;
+          v.form = Literal::Form::string;
           v.text = c.data.as_string();
           break;
         }
@@ -2451,14 +2504,26 @@ static double numeric_binary(::engine::script::Primitive op, double x, double y)
   }
 }
 
-namespace {
+namespace gstd {
 struct RegionCall {
   void* owner;
   woo::Profile* profile;
   int* line;
-  std::exception_ptr failure;
+  script_machine* machine;
+  script_engine::block* const* targets;
+  auto const& leaf_name(unsigned id) const {
+    auto const& engine = *machine->get_engine();
+    if (id < engine.leaf_names.size()) return engine.leaf_names[id];
+    // Detailed profiling can start after an uncached engine was linked.
+    for (auto* target: engine.targets)
+      if (unsigned(target->numeric) == id) return target->name;
+    static const std::string unknown = "<unknown numeric binding>";
+    return unknown;
+  }
 };
+}  // namespace gstd
 
+namespace {
 template<NumericBinding id>
 double direct_leaf(::engine::script::Batch* packet, unsigned, double const* args, int line) noexcept {
   auto& site=*static_cast<RegionCall*>(packet->context);
@@ -2466,13 +2531,10 @@ double direct_leaf(::engine::script::Batch* packet, unsigned, double const* args
     constexpr bool binary=id==NumericBinding::min||id==NumericBinding::max||id==NumericBinding::atan2||id==NumericBinding::power;
     return evaluate(id,args[0],binary?args[1]:0.);
   } else {
-    try {return object_leaf(id,site.owner,args);}
-    catch (...) {
-      *site.line=line;
-      site.failure=std::current_exception();
-      packet->failed=true;
-      return 0.;
-    }
+    *site.line = line;
+    auto result = object_leaf(id, site.owner, args);
+    packet->failed = site.machine->get_error() || site.machine->get_stopped();
+    return result;
   }
 }
 
@@ -2483,20 +2545,159 @@ double region_leaf(::engine::script::Batch* packet, unsigned ordinal, double con
   *site.line=line;
   if(profile)profile->begin_binding();
   double result{};
-  try {
-    bool const binary=id==NumericBinding::min||id==NumericBinding::max||id==NumericBinding::atan2||id==NumericBinding::power;
-    result=id<=NumericBinding::atan2 ? evaluate(id,args[0],binary?args[1]:0.) : object_leaf(id,site.owner,args);
-  } catch (...) {
-    site.failure=std::current_exception();
-    packet->failed=true;
-  }
+  bool const binary=id==NumericBinding::min||id==NumericBinding::max||id==NumericBinding::atan2||id==NumericBinding::power;
+  result=id<=NumericBinding::atan2 ? evaluate(id,args[0],binary?args[1]:0.) : object_leaf(id,site.owner,args);
+  packet->failed = site.machine->get_error() || site.machine->get_stopped();
   if(profile){
-    if(profile->detail)profile->charge(profile->leaf_names[ordinal]);
+    if(profile->detail)profile->charge(site.leaf_name(ordinal));
     profile->enter(woo::Profile::vm_bytecode);
   }
   return result;
 }
 }
+
+namespace gstd {
+struct NativeCalls {
+  using Batch = ::engine::script::Batch;
+  using Cell = ::engine::script::Value;
+
+  // Start real C++ object lifetimes for the callback. The source VM slots
+  // and constant pool retain ownership throughout the non-reentrant call.
+  struct Arguments {
+    alignas(value) std::byte raw_slots[8 * sizeof(value)];
+    value* slots;
+    unsigned size;
+
+    Arguments(void const* raw, unsigned count) noexcept
+        : slots(count ? std::start_lifetime_as_array<value>(raw_slots, count) : nullptr), size(count) {
+      auto const* words = static_cast<std::uint64_t const*>(raw);
+      for (unsigned i = 0; i < size; ++i)
+        std::construct_at(slots + i, value(Cell::from_raw(words[i])));
+    }
+    ~Arguments() {
+      for (unsigned i = 0; i < size; ++i) {
+        slots[i].cell_.into_raw();
+        std::destroy_at(slots + i);
+      }
+    }
+  };
+
+  // Both Win64 bridges use the same call PC, profiling boundary and failure protocol.
+  // Arguments are prepared by the caller so only the binding itself is billed.
+  template<class Result, class Invoke>
+  [[gnu::always_inline]] static inline auto invoke(Batch* batch, std::uint32_t meta, std::uint32_t pc, Invoke call) noexcept -> Result {
+    auto& site = *static_cast<RegionCall*>(batch->context);
+    auto& vm = *site.machine;
+    auto* target = site.targets[meta & 0xffffffu];
+    auto* profile = site.profile;
+    batch->active_pc = pc;
+    vm.error_line = vm.engine->program.code[pc].line;
+    vm.native_pc_ = pc + 1;
+    Result result{};
+    if (profile) [[unlikely]] profile->begin_binding();
+    result = call(site, *target);
+    if (profile) [[unlikely]] {
+      if (profile->detail) profile->charge(target->name);
+      profile->enter(woo::Profile::vm_bytecode);
+    }
+    vm.native_pc_ = ~0u;
+    if (!vm.get_stopped()) vm.resuming = false;
+    batch->failed = vm.get_error() || vm.get_stopped();
+    return result;
+  }
+
+  // Keep the argument buffer out of advance's frame, including under LTO.
+  [[gnu::noinline]] static bool unbox(::engine::script::DirectNumericFn fn, void* owner,
+                                     value const* argv, unsigned count, double& result) {
+    double args[BindingAdapter::max_direct_args];
+    for (unsigned i = 0; i < count; ++i) {
+      if (!argv[i].numeric()) return false;
+      args[i] = argv[i].number();
+    }
+    result = fn(owner, args);
+    return true;
+  }
+
+  static double direct_leaf(Batch* batch, std::uint32_t meta, double const* args, std::uint32_t pc) noexcept {
+    return invoke<double>(batch, meta, pc, [args](RegionCall& site, auto& target) {
+      return target.direct(site.owner, args);
+    });
+  }
+
+  static std::uint64_t leaf(Batch* batch, std::uint32_t meta, void const* raw, std::uint32_t pc) noexcept {
+    auto const argc = (meta >> 24) & 127u;
+    Arguments args(raw, argc);
+    auto result = invoke<value>(batch, meta, pc, [&](RegionCall& site, auto& target) {
+      return target.func(site.machine, static_cast<int>(argc), args.slots);
+    });
+    if (batch->failed || (meta >> 31)) return 0;
+    return result.cell_.into_raw();
+  }
+
+  static bool assign(Batch* batch, void* slot, std::uint64_t bits, std::uint32_t flags) noexcept {
+    auto& site = *static_cast<RegionCall*>(batch->context);
+    auto& vm = *site.machine;
+    auto& dst = *static_cast<value*>(slot);
+    auto const pc = flags & 0x7fffffffu;
+    batch->active_pc = pc;
+    value src(Cell::from_raw(bits));
+    if (!(flags >> 31)) {
+      // Retain once for the destination before releasing a possibly aliased slot.
+      auto retained = src;
+      src.cell_.into_raw();
+      src = std::move(retained);
+    }
+    if (dst.has_data() && dst.get_type() != src.get_type() &&
+        !(dst.owns_array() && src.owns_array() && (dst.length_as_array() || src.length_as_array()))) {
+      vm.error_line = vm.engine->program.code[pc].line;
+      vm.raise_error(L"A variable was changing it's value type.\r\n(代入によって型が変えられようとしました)");
+      batch->failed = true;
+      return false;
+    }
+    dst = std::move(src);
+    return true;
+  }
+
+  static bool update(value& var, auto c, auto const& constants) noexcept {
+    if (!var.numbers()) return false;
+    auto const& dst = constants[c[1].operand];
+    auto const& src = constants[c[4].operand];
+    auto const& rhs = constants[c[6].operand];
+    if (!dst.numeric() || !src.numeric() || !rhs.numeric()) return false;
+    auto const a = dst.number(), b = src.number();
+    auto const n = var.length_as_array();
+    if (!(a >= 0 && a < n && b >= 0 && b < n && static_cast<unsigned>(a) == a && static_cast<unsigned>(b) == b)) return false;
+    auto const x = var.index_as_array(static_cast<unsigned>(b)).number();
+    var.write_index(static_cast<unsigned>(a), value(&real_descriptor, numeric_binary(c->primitive, x, rhs.number())));
+    return true;
+  }
+  static bool update_array(Batch* batch, void* slot, unsigned pc) noexcept {
+    auto* engine = static_cast<RegionCall*>(batch->context)->machine->get_engine();
+    auto& var = *static_cast<value*>(slot);
+    return var.cell_.writable() && update(var,engine->program.code.data()+pc,engine->constants);
+  }
+
+  static bool index(std::uint64_t bits, double n, std::uint64_t* out) noexcept {
+    auto base = Cell::from_raw(bits);
+    bool ok = base.is_array() && n >= 0 && n < static_cast<double>(base.size()) && n == std::trunc(n);
+    if (ok) {
+      auto item = base.at(static_cast<unsigned>(n));
+      ok = item.is_real() || item.kind() == ::engine::script::Kind::boolean ||
+           item.kind() == ::engine::script::Kind::character;
+      if (ok) *out = item.into_raw();
+    }
+    base.into_raw();
+    return ok;
+  }
+
+  static std::uint32_t boolean(std::uint64_t bits, std::uint32_t owned) noexcept {
+    value v(Cell::from_raw(bits));
+    auto const result = v.as_boolean();
+    if (!owned) v.cell_.into_raw();
+    return result;
+  }
+};
+}  // namespace gstd
 
 void script_engine::link(bool cached) {
   using namespace ::engine::script;
@@ -2513,10 +2714,19 @@ void script_engine::link(bool cached) {
   auto bind = [&](auto& b) {
     b.id = static_cast<unsigned>(targets.size());
     targets.push_back(&b);
-    auto const& r = program.blocks[b.id];
+    auto& r = program.blocks[b.id];
+    if (cached && r.kind == Routine::binding) {
+      r.leaf = b.leaf;
+      r.effects = b.effects;
+      r.return_kind = b.return_kind;
+      r.direct_numeric = b.direct != nullptr;
+    }
     if(!cached) specialize(std::span(program.code).subspan(r.begin, r.length), program);
     b.body = std::span(program.code).subspan(r.begin, r.length);
-    b.fast = r.kind != Routine::task && !r.may_yield && !r.escapes;
+    b.local_slots = r.local_slots;
+    // A synchronous task can still be captured by a suspended child.
+    b.borrowed = !r.may_yield && !r.escapes;
+    b.fast = r.kind == Routine::task ? r.synchronous() : b.borrowed;
   };
   if (cached) std::ranges::for_each(restored,bind);
   else std::ranges::for_each(blocks,bind);
@@ -2526,11 +2736,24 @@ void script_engine::link(bool cached) {
     case Kind::real     : constants.emplace_back(get_real_type(), l.number); break;
     case Kind::character: constants.emplace_back(get_char_type(), static_cast<char32_t>(l.number)); break;
     case Kind::boolean  : constants.emplace_back(get_boolean_type(), l.number != 0); break;
-    case Kind::array    : constants.emplace_back(get_string_type(), l.text); break;
+    case Kind::array: {
+      using enum Literal::Form;
+      if (l.form == string) constants.emplace_back(get_string_type(), l.text);
+      else if (l.form == real_array) constants.push_back(value::numbers(get_array_type(get_real_type()), l.numbers));
+      else {
+        auto* element = l.form == bool_array ? get_boolean_type() : get_char_type();
+        auto* array = get_array_type(element);
+        value items;
+        for (double x: l.numbers)
+          items.append(array, l.form == bool_array ? value(element, x != 0.) : value(element, static_cast<char32_t>(x)));
+        constants.push_back(std::move(items));
+      }
+      break;
+    }
     default             : break;
     }
   }
-  if (auto* stats = woo::Profile::current) {
+  if (auto* stats = woo::Profile::get()) {
     stats->typed       += program.inferred;
     stats->expressions += program.expressions;
     stats->folded      += program.folded;
@@ -2541,45 +2764,21 @@ void script_engine::link(bool cached) {
 
 static auto resolve_symbols(::engine::script::Options mode) {
 
-    mode.bridge=reinterpret_cast<std::uintptr_t>(&region_leaf);
-    // The measured bridge preserves the same per-binding QPC accounting as
-    // interpreted calls. Ungauged runs resolve individual native symbols.
-    if (!woo::Profile::current) {
-      mode.bind_min=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::min>);
-      mode.bind_max=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::max>);
-      mode.bind_log=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::log>);
-      mode.bind_log10=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::log10>);
-      mode.bind_sin=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::sin>);
-      mode.bind_cos=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::cos>);
-      mode.bind_tan=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::tan>);
-      mode.bind_asin=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::asin>);
-      mode.bind_acos=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::acos>);
-      mode.bind_atan=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::atan>);
-      mode.bind_power=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::power>);
-      mode.bind_atan2=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::atan2>);
-      mode.bind_get_x=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::get_x>);
-      mode.bind_get_y=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::get_y>);
-      mode.bind_get_speed=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::get_speed>);
-      mode.bind_get_angle=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::get_angle>);
-      mode.bind_set_x=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::set_x>);
-      mode.bind_set_y=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::set_y>);
-      mode.bind_set_speed=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::set_speed>);
-      mode.bind_set_angle=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::set_angle>);
-      mode.bind_shot_a1=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::shot_a1>);
-      mode.bind_deleted=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::deleted>);
-      mode.bind_render_z=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::render_z>);
-      mode.bind_alpha=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::alpha>);
-      mode.bind_scale=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::scale>);
-      mode.bind_position=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::position>);
-      mode.bind_priority=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::priority>);
-      mode.bind_vertex=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::vertex>);
-      mode.bind_render_x_set=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::render_x_set>);
-      mode.bind_render_y_set=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::render_y_set>);
-      mode.bind_player_x=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::player_x>);
-      mode.bind_player_y=reinterpret_cast<std::uintptr_t>(&direct_leaf<NumericBinding::player_y>);
-    }
-
-    return mode;
+  auto& symbols = mode.symbols;
+  symbols.numeric_bridge = region_leaf;
+  symbols.generic_leaf = NativeCalls::leaf;
+  symbols.direct_leaf = NativeCalls::direct_leaf;
+  symbols.value_assign = NativeCalls::assign;
+  symbols.array_index = NativeCalls::index;
+  symbols.array_update = NativeCalls::update_array;
+  symbols.value_to_bool = NativeCalls::boolean;
+  // Profiled runs retain per-binding QPC accounting through the bridge.
+  if (!woo::Profile::get() && !woo::Profile::detail_enabled.load(std::memory_order_relaxed)) {
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+      ((symbols.numeric_direct[I + 1] = direct_leaf<static_cast<NumericBinding>(I + 1)>), ...);
+    }(std::make_index_sequence<static_cast<unsigned>(NumericBinding::player_y)>{});
+  }
+  return mode;
 }
 void script_engine::prime_cache(){
   auto& options=Installation::active->options;
@@ -2587,7 +2786,7 @@ void script_engine::prime_cache(){
   options=resolve_symbols(options);
   if(!options.queue)return;
   woo::Measure measure(woo::Profile::cache);
-  auto* p=woo::Profile::current;
+  auto* p=woo::Profile::get();
   ::engine::script::CacheTimer prime(p&&p->detail?&p->cache_times:nullptr,15);
   options.queue->prime({directory,0},options);
 }
@@ -2610,7 +2809,7 @@ script_engine::script_engine(
   type_manager(types) {
   main_block = nullptr;
   auto mode=Installation::active ? Installation::active->options : ::engine::script::Options{};
-  if(!mode.bridge)mode=resolve_symbols(std::move(mode));
+  if(!mode.symbols.numeric_bridge)mode=resolve_symbols(std::move(mode));
   jit=mode.mode;
   bool cached = false,prefetched=false;
   if (!cache.directory.empty()) {
@@ -2620,14 +2819,14 @@ script_engine::script_engine(
     for (int i = 0; i < count; ++i) {
       auto const& f = functions[i];
       cache.key     = ::engine::script::fingerprint(std::as_bytes(std::span(std::string_view(f.name))), cache.key);
-      cache.key     = ::engine::script::fingerprint(std::as_bytes(std::span(&f.arguments, 1)), cache.key);
-      cache.key     = ::engine::script::fingerprint(std::as_bytes(std::span(&f.numeric, 1)), cache.key);
-      cache.key     = ::engine::script::fingerprint(std::as_bytes(std::span(&f.literal, 1)), cache.key);
-      if (f.literal) cache.key = ::engine::script::fingerprint(std::as_bytes(std::span(&f.number, 1)), cache.key);
+      std::array<std::uint32_t,7> abi{f.arguments,unsigned(f.numeric),f.literal,f.leaf,
+          f.effects.bits(),unsigned(f.return_kind),f.direct != nullptr};
+        cache.key = ::engine::script::fingerprint(std::as_bytes(std::span(abi)),cache.key);
+        if (f.literal) cache.key = ::engine::script::fingerprint(std::as_bytes(std::span(&f.number, 1)), cache.key);
     }
     }
     if(mode.queue){
-      auto* profile=woo::Profile::current;
+      auto* profile=woo::Profile::get();
       ::engine::script::CacheTimer schedule(cache.times,15);
       prefetched=mode.queue->take(cache,mode,program,native,profile&&profile->detail?&profile->workers:nullptr);
     }
@@ -2651,21 +2850,23 @@ script_engine::script_engine(
     return;
   }
   auto prepare_native=[&]{
+    for(auto const& v:constants)v.publish();
     if(!cached){
       for(unsigned i=0;i<program.code.size();++i){
         auto const& op=program.code[i];
         if(op.command!=pc_call && op.command!=pc_call_and_push_result)continue;
         auto const* target=targets[op.operand];
-        if(target->numeric!=NumericBinding::none||target->func==not_||
+        if(target->numeric!=NumericBinding::none||target->func==not_||(!op.arg && target->leaf)||
           (op.command==pc_call && op.arg==1 && target->body.size()==6))program.leaves.push_back(i);
       }
     }
-    if(jit!=::engine::script::Jit::off){
+    {
       ::engine::script::CacheTimer annotate(cache.times,9);
       using enum ::engine::script::Op;
-      if(auto* stats=woo::Profile::current;stats && stats->detail){
+      if (woo::Profile::detail_enabled.load(std::memory_order_relaxed)) {
+        leaf_names.resize(::engine::script::NativeRuntimeSymbols::generic_id);
         for(auto* target:targets)if(target->numeric!=NumericBinding::none)
-          stats->leaf_names[static_cast<unsigned>(target->numeric)]=target->name;
+          leaf_names[static_cast<unsigned>(target->numeric)]=target->name;
       }
       for(auto pc:program.leaves){auto& op=program.code[pc];
         if(op.command!=pc_call&&op.command!=pc_call_and_push_result)continue;
@@ -2674,7 +2875,7 @@ script_engine::script_engine(
           op.numeric = logical_not;
           continue;
         }
-        if(target->numeric!=NumericBinding::none&&op.arg==target->arguments&&op.arg<=6){
+        if(target->numeric!=NumericBinding::none&&!target->effects.reenters&&op.arg==target->arguments&&op.arg<=6){
           op.numeric=static_cast<unsigned char>(first_leaf+static_cast<unsigned>(target->numeric));
           auto const id=target->numeric;
           using K=::engine::script::Kind;
@@ -2693,21 +2894,17 @@ script_engine::script_engine(
           op.numeric=inline_wait;
       }
     }
-    if(!prefetched || (!native.pending()&&!native.stats().loaded))native.prepare(program,cache,mode);
+    if(!prefetched || !native.stats().loaded)native.prepare(program,cache,mode);
     bool const upgrade=!program.indexed && jit!=::engine::script::Jit::off;
     if(upgrade)native.index(program);
     if((!cached||upgrade) && !cache.directory.empty()){
       woo::Measure timer(woo::Profile::cache);
-      auto* prof=woo::Profile::current;
+      auto* prof=woo::Profile::get();
       ::engine::script::CacheTimer store(prof&&prof->detail?&prof->cache_times:nullptr,14);
       cache.write(program);
     }
-    if(jit!=::engine::script::Jit::off){
-      if(!native.stats().loaded && program.indexed){
-        for(auto pc:program.heads)program.code[pc].numeric|=::engine::script::expression_head;
-      }else native.mark(program.code);
-    }
-    if(auto* stats=woo::Profile::current){
+    if(jit!=::engine::script::Jit::off) native.mark(program);
+    if(auto* stats=woo::Profile::get()){
       auto const info=native.stats();
       stats->native_traces+=info.traces;
       stats->native_loaded+=info.loaded;
@@ -2748,17 +2945,13 @@ script_machine::~script_machine() {
 script_machine::environment* script_machine::new_environment(environment* parent, script_engine::block* b) {
   auto* result = arena.acquire();
   if (!parent) first_using_environment = result;
-  result->inherit(parent);
+  result->inherit(parent, b->level, first_using_environment);
+  if (!woo::Order::active()) result->reserve_locals(b->local_slots);
   result->ref_count  = 1;
   result->sub        = b;
   result->ip         = 0;
   result->has_result = false;
   return result;
-}
-
-void script_machine::dispose_environment(environment* object) {
-  assert(object->ref_count == 0);
-  arena.recycle(object);
 }
 
 void script_machine::run() {
@@ -2793,8 +2986,8 @@ void script_machine::resume() {
   while (!finished && !bTerminate) { advance(timer.p != nullptr); }
 }
 
-void script_machine::call(std::string event_name, script_engine::block* event) {
-  woo::StartupScope startup(woo::Profile::current && (event_name == "Initialize" || event_name == "Loading"));
+void script_machine::call(std::string_view event_name, script_engine::block* event) {
+  woo::StartupScope startup(!event_name.empty() && woo::Profile::get() && (event_name == "Initialize" || event_name == "Loading"));
   if (!event) {
     auto it = engine->events.find(event_name);
     if (it == engine->events.end()) return;
@@ -2804,11 +2997,12 @@ void script_machine::call(std::string event_name, script_engine::block* event) {
   if (bTerminate || !event) return;
   assert(!error && !stopped);
   if (!first_using_environment) run();
+  if(error || bTerminate) return;
   {
     int threadIndex      = current_thread_index;
     current_thread_index = 0;
 
-    if (!event->fast) ++threads[0]->ref_count;
+    if (!event->borrowed) ++threads[0]->ref_count;
     threads[0] = new_environment(threads[0], event);
 
     finished         = false;
@@ -2828,57 +3022,75 @@ bool script_machine::has_event(std::string event_name) {
 
 int script_machine::get_current_line() {
   environment* current = threads[current_thread_index];
+  if (native_pc_ != ~0u) {
+    auto const end = current->sub->body.data() + current->sub->body.size();
+    auto const* next = engine->program.code.data() + native_pc_;
+    return next == end ? error_line : next->line;
+  }
   if (current->ip >= current->sub->body.size()) return error_line;
   auto const* c = &current->sub->body[current->ip];
   return c->line;
 }
 
 void script_machine::advance(bool profiling) {
+  auto native_view = engine->native.snapshot();
   auto step = [&]<bool observe>() {
+  // Elided scheduler positions exist only until the caller returns. A queued
+  // child resumes later with its physical index, even if it captured the caller.
+  unsigned elided{};
+  bool entering_function{};
   using enum ::engine::script::Op;
-  auto* profile = profiling ? woo::Profile::current : nullptr;
+  auto* profile = profiling ? woo::Profile::get() : nullptr;
+  RegionCall callsite{data, profile, &error_line, this, engine->targets.data()};
   do {
     assert(current_thread_index < threads.size());
     environment* current = threads[current_thread_index];
 
-    if constexpr(observe)woo::Order::mark(woo::Order::task,current_thread_index,current->ip);
     auto const body = current->sub->body;
+    if constexpr (observe) {
+      // The order trace records logical PCs, including each original push/append pair.
+      unsigned pc = entering_function ? 0 : current->ip;
+      if (pc) {
+        for (auto const& op: body.first(pc))
+          if (op.command == pc_push_value)
+            pc += static_cast<unsigned>(2 * engine->program.literals[op.operand].numbers.size());
+      }
+      woo::Order::mark(woo::Order::task, current_thread_index + elided, pc);
+      entering_function = false;
+    }
     if (current->ip >= body.size()) {
       environment* removing = current;
       current               = current->parent;
 
-      bool bFinish = false;
-      if (current == NULL) bFinish = true;
-      else {
-        if (call_start_parent_environment_list.size() > 1) {
-          environment* env = *call_start_parent_environment_list.rbegin();
-          if (current == env) bFinish = true;
-        }
-      }
+      bool const bFinish = !current || (call_start_parent_environment_list.size() > 1 &&
+          current == call_start_parent_environment_list.back());
 
-      if (bFinish) {
+        if (bFinish) {
         finished = true;
       } else {
         threads[current_thread_index] = current;
 
+        if constexpr(observe) if(removing->sub->kind==script_engine::bk_microthread && removing->sub->fast) --elided;
         if (removing->has_result) {
           assert(current != NULL && removing->variables.length > 0);
           current->stack.push_back(removing->variables.at[0]);
-        } else if (removing->sub->kind == script_engine::bk_microthread) {
+        } else if (removing->sub->kind == script_engine::bk_microthread && !removing->sub->fast) {
           threads.erase(current_thread_index);
           yield();
         }
 
         assert(removing->stack.length == 0);
 
-        for (;;) {
+        if (removing->sub->borrowed && removing->ref_count == 1) {
+          arena.recycle(removing);
+        } else for (;;) {
           --(removing->ref_count);
           if (removing->ref_count > 0) break;
           environment* next     = removing->parent;
           // A nonescaping synchronous call borrows its caller. Captured
           // parents retain their original lifetime across task suspension.
-          bool const   borrowed = removing->sub->fast;
-          dispose_environment(removing);
+          bool const   borrowed = removing->sub->borrowed;
+          arena.recycle(removing);
           if (borrowed) break;
           removing = next;
         }
@@ -2905,29 +3117,51 @@ void script_machine::advance(bool profiling) {
         auto const* c = &body[ip];
         woo::Profile::Dispatch dispatch(profile,static_cast<unsigned>(c->command));
         if(c->numeric & ::engine::script::expression_head) {
-          auto const& locals=current->variables;
+          auto& locals=current->variables;
           auto const& globals=first_using_environment->variables;
-          ::engine::script::Batch packet{locals.at,globals.at,locals.length,globals.length};
+          // Only expression entries write the result registers.
+          ::engine::script::Batch packet;
+          packet.locals = locals.at;
+          packet.globals = globals.at;
+          packet.local_count = locals.length;
+          packet.global_count = globals.length;
           if (auto* outer = current->parent) {
             packet.outer = outer->variables.at;
             packet.outer_count = outer->variables.length;
             packet.outer_level = outer->sub->level;
           }
           unsigned const site=static_cast<unsigned>(c-engine->program.code.data());
-          RegionCall callsite{data,profile,&error_line,{}};
           packet.context=&callsite;
-          if(engine->native.pending())engine->native.activate(engine->program,site,false);
-          auto span=engine->native.evaluate(site, packet,engine->constants.data());
+          packet.local_capacity=locals.capacity;
+          auto invoke = [&]() -> ::engine::script::Output {
+            auto* pool = engine->constants.data();
+            if (!native_view.site_index) {
+              auto result = engine->native.evaluate(site, packet, pool, &engine->program);
+              if (result.consumed || result.resume != ~0u) native_view = engine->native.snapshot();
+              return result;
+            }
+            auto const* m = native_view.find(site);
+            if (!m || !m->accepts(packet)) return {};
+            packet.constants = pool;
+            auto entry = reinterpret_cast<::engine::script::NativeEntry>(m->entry);
+            return m->finish(packet, entry(packet.locals, packet.globals, &packet, pool));
+          };
+          auto span = invoke();
           if(packet.missing_level) {
             if(auto* frame=current->owner(packet.missing_level)){
               packet.outer_level=packet.missing_level;
               packet.outer=frame->variables.at;
               packet.outer_count=frame->variables.length;
-              span=engine->native.evaluate(site,packet,engine->constants.data());
+              span = invoke();
             }
           }
           if(profile && profile->op_detail && (span.resume!=~0u||span.consumed))++profile->native_steps[dispatch.op];
-          if(packet.failed)std::rethrow_exception(callsite.failure);
+          if(packet.local_count>locals.length)locals.length=packet.local_count;
+          if (packet.failed) {
+            auto const begin = static_cast<unsigned>(body.data() - engine->program.code.data());
+            current->ip = packet.active_pc - begin + unsigned(!stopped);
+            goto switch_frame;
+          }
           if(span.resume!=~0u){
             ip=span.resume;
             if(profile){++profile->native_hits;++profile->native_turns;}
@@ -3180,13 +3414,14 @@ slow_operand:
           assert(current_stack->length >= c->arg);
           using enum ::engine::script::Primitive;
 
-          if (c->numeric == logical_not) {
+          auto const numeric = c->numeric & (::engine::script::expression_head - 1);
+          if (numeric == logical_not) {
             auto& top = current_stack->back();
             top.set(&bool_descriptor,!top.as_boolean());
             break;
           }
-          if (c->numeric >= first_leaf && c->numeric < logical_not) {
-            auto const id = static_cast<NumericBinding>(c->numeric-first_leaf);
+          if (numeric >= first_leaf && numeric < logical_not) {
+            auto const id = static_cast<NumericBinding>(numeric-first_leaf);
             if (!c->arg && current_stack->length==current_stack->capacity) current_stack->expand();
             auto* args = current_stack->at + current_stack->length - c->arg;
             double cells[6];
@@ -3214,7 +3449,7 @@ slow_operand:
               break;
             }
           }
-          if(c->numeric==inline_wait&&current_stack->back().numeric()){
+          if(numeric==inline_wait&&current_stack->back().numeric()){
             auto& counter=current_stack->back();
             auto const n=counter.number();
             if(n>0.){
@@ -3255,7 +3490,13 @@ slow_operand:
               --current_stack->length;
               break;
             }
-            if (c->numeric || (a->numeric() && (c->arg == 1 || a[1].numeric()))) {
+            if (c->primitive == array_append && c->arg == 2 && a->owns_array() && a[1].has_data()
+                && (!a->length_as_array() || a->get_type()->get_element()==a[1].get_type())) {
+              a->append(engine->get_array_type(a[1].get_type()),a[1]);
+              current_stack->pop_back();
+              break;
+            }
+            if (numeric || (a->numeric() && (c->arg == 1 || a[1].numeric()))) {
               auto const x = a[0].number(), y = c->arg == 2 ? a[1].number() : 0.;
               double     out;
               switch (c->primitive) {
@@ -3301,23 +3542,6 @@ plain_result:
 slow:
           current->ip  = ip;
           auto* target = engine->targets[c->operand];
-          auto transfer = [](environment* frame, stack_t* stack, unsigned count) {
-            if (!count) return;
-            auto const callee = frame->sub->body;
-            auto* args = stack->at + stack->length - count;
-            unsigned k = 0;
-            // Only consecutive parameter slots of the new lexical frame
-            // are private. Keep the source order, including duplicate names.
-            while (k < count && k < callee.size() && callee[k].command == pc_assign &&
-                   callee[k].operand == frame->sub->level && callee[k].arg == frame->variables.length &&
-                   frame->variables.length < frame->variables.capacity) {
-              frame->variables.at[frame->variables.length++] = std::move(args[k]);
-              ++k;
-            }
-            frame->ip = k;
-            for (unsigned i = count; i > k; --i) frame->stack.push_back(std::move(args[i-1]));
-            stack->length -= count;
-          };
           if (target->func != NULL) {
             // ネイティブ呼び出し
             value* argv = c->arg ? current_stack->at + current_stack->length - c->arg : nullptr;
@@ -3334,6 +3558,14 @@ slow:
                argv[0].numeric() && (c->arg==1||argv[1].numeric())){
               direct=true;
               ret.set(&real_descriptor,evaluate(id,argv[0].number(),c->arg==2?argv[1].number():0.));
+            } else if (target->direct && c->arg <= BindingAdapter::max_direct_args && c->arg == unsigned(target->arguments)) {
+              double result;
+              direct = NativeCalls::unbox(target->direct, data, argv, c->arg, result);
+              if (direct && c->command == script_engine::pc_call_and_push_result && !error) {
+                using K = ::engine::script::Kind;
+                if (target->return_kind == K::real) ret.set(&real_descriptor, result);
+                if (target->return_kind == K::boolean) ret.set(&bool_descriptor, result != 0.);
+              }
             }
             if(!direct)ret=target->func(this,c->arg,argv);
             if (timed) [[unlikely]] {
@@ -3359,21 +3591,33 @@ slow:
             if (target->externalBinding && !direct &&
                 (stopped || bTerminate || current_thread_index >= threads.size() ||
                  threads[current_thread_index] != current || current->ip != ip)) goto switch_frame;
-          } else if (target->kind == script_engine::bk_microthread) {
-            // マイクロスレッド起動
-            if (!target->fast) ++current->ref_count;
-            environment* e = new_environment(current, target);
-            ++current_thread_index;
-            threads.insert(current_thread_index, e);
-            transfer(e, current_stack, c->arg);
-            goto switch_frame;
           } else {
-            // スクリプト間の呼び出し
-            if (!target->fast) ++current->ref_count;
-            environment* e                = new_environment(current, target);
-            e->has_result                 = c->command == script_engine::pc_call_and_push_result;
-            threads[current_thread_index] = e;
-            transfer(e, current_stack, c->arg);
+            if constexpr (!observe) {
+              if (target->fast && target->kind == script_engine::bk_microthread && c->command == pc_call &&
+                  c->arg == 1 && ::engine::script::scalar_update(target->body, target->level)) {
+                auto const& op = target->body[1];
+                auto* outer = op.operand ? current->owner(op.operand) : first_using_environment;
+                if (outer && op.arg < outer->variables.length && current_stack->back().numeric()) {
+                  auto& dst = outer->variables.at[op.arg];
+                  if (dst.numeric()) {
+                    dst.set(&real_descriptor, numeric_binary(op.primitive, dst.number(), current_stack->back().number()));
+                    --current_stack->length;
+                    break;
+                  }
+                }
+              }
+            }
+            if (!target->borrowed) ++current->ref_count;
+            auto* e = new_environment(current,target);
+            if(target->kind==script_engine::bk_microthread && !target->fast)
+              threads.insert(++current_thread_index,e);
+            else {
+              if constexpr(observe) if(target->kind==script_engine::bk_microthread) ++elided;
+              e->has_result=c->command==pc_call_and_push_result;
+              threads[current_thread_index]=e;
+            }
+            e->take(*current_stack,c->arg,pc_assign,target->kind==script_engine::bk_function && c->arg<target->body.size());
+            if constexpr(observe) entering_function=target->kind==script_engine::bk_function;
             goto switch_frame;
           }
         } break;
@@ -3417,6 +3661,25 @@ slow:
 
         case script_engine::pc_dup: {
           stack_t* stack = &current->stack;
+          if (c->arg && stack->back().numeric()) {
+            auto const sel = stack->back().number();
+            auto const& sw = engine->program.switches[c->arg - 1];
+            ip = sw.default_pc;
+            if (std::isnan(sel)) break;
+            if (sw.dense_count) {
+              if (sel >= sw.dense_base && sel < double(sw.dense_base) + sw.dense_count && sel == std::trunc(sel)) {
+                auto const idx = static_cast<unsigned>(sel - sw.dense_base);
+                auto const target = engine->program.switch_dense[sw.dense_begin + idx];
+                if (target != ~0u) ip = target;
+              }
+            } else {
+              auto const first = engine->program.switch_arms.begin() + sw.arms_begin;
+              auto const end = first + sw.arms_count;
+              auto it = std::lower_bound(first, end, sel, [](auto const& arm, double key) { return arm.key < key; });
+              if (it != end && it->key == sel) ip = it->target;
+            }
+            break;
+          }
           // && and || keep the original value on the taken edge and
           // discard it on the other. No duplicate or CoW traffic needed.
           if (ip + 1 < body.size() && (c[1].command == pc_case_if_not || c[1].command == pc_case_if) &&
@@ -3486,8 +3749,7 @@ slow:
             unsigned const index = ip - 1;
             auto const trips = static_cast<unsigned>(std::ceil(r));
             auto const pc=engine->program.blocks[current->sub->id].begin + index;
-            if(engine->native.pending())engine->native.activate(engine->program,pc,true);
-            if(auto const* trace=engine->native.lookup({pc,trips})){
+            if(auto const* trace=engine->native.lookup({pc,trips},&engine->program)){
               std::array<value*,Trace::registers> sources;
               std::array<double,Trace::registers> cells;
               unsigned k=0;
@@ -3619,30 +3881,9 @@ slow:
                       ip += 3;
                       break;
                     }
-                  } else if (c->command == script_engine::pc_push_variable_writable && var->numbers()) {
-                    auto const& dst = engine->constants[c[1].operand];
-                    auto const& src = engine->constants[c[4].operand];
-                    auto const& rhs = engine->constants[c[6].operand];
-                    if (dst.numeric() && src.numeric() && rhs.numeric()) {
-                      auto const a = dst.number(), b = src.number();
-                      auto const n = var->length_as_array();
-                      if (
-                        a >= 0
-                        && a < n
-                        && b >= 0
-                        && b < n
-                        && static_cast<unsigned>(a) == a
-                        && static_cast<unsigned>(b) == b
-                      ) {
-                        auto const x = var->index_as_array(static_cast<unsigned>(b)).number();
-                        var->write_index(
-                          static_cast<unsigned>(a),
-                          value(&real_descriptor, numeric_binary(c->primitive, x, rhs.number()))
-                        );
-                        ip += 8;
-                        break;
-                      }
-                    }
+                  } else if (c->command == script_engine::pc_push_variable_writable && NativeCalls::update(*var,c,engine->constants)) {
+                    ip += 8;
+                    break;
                   }
                 }
                 if (c->command == script_engine::pc_push_variable_writable) var->unique();

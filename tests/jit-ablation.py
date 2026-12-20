@@ -18,7 +18,7 @@ def state(raw: bytes) -> bytes:
 def measure(out: Path, scene: str, expected: bytes, mode: str, trial: int, profile: bool) -> float:
     game = out / "dlw"
     args = [
-        str(game / "dnh_woo2.exe"),
+        str(game / "dnc.exe"),
         "--headless",
         "--simd=avx2",
         "--keys",
@@ -55,10 +55,10 @@ def main() -> None:
     game = (out / "dlw").resolve(strict=True)
     if out.parent != (ROOT / "build").resolve() or not out.name.startswith("throughput-") or game.parent != out:
         parser.error("Expected an isolated throughput fixture")
-    exe = game / "dnh_woo2.exe"
+    exe = game / "dnc.exe"
     if exe.resolve().parent != game:
         parser.error("Executable must be inside the fixture")
-    shutil.copy2(ROOT / "build/bin/dnh_woo2.exe", exe)
+    shutil.copy2(ROOT / "build/bin/dnc.exe", exe)
     for scene in ("dlw-replay1", "dlw-stage4"):
         expected = state((out / f"{scene}-new-0-avx2.out").read_bytes())
         values: dict[tuple[str, bool], list[float]] = {}

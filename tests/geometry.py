@@ -61,7 +61,7 @@ assert folder.is_relative_to(Path(__file__).resolve().parents[1]/'build')
 """,encoding='utf-8-sig')
 for backend in ('d3d11','d3d12','vulkan'):
     path=folder/f'geometry-{backend}.bmp'
-    result=subprocess.run([str(folder/'dnh_woo2.exe'),'--headless','--warp-render','--backend='+backend,
+    result=subprocess.run([str(folder/'dnc.exe'),'--headless','--warp-render','--backend='+backend,
                            '--frames','5','--dump-frame',path.name],cwd=folder,capture_output=True)
     if result.returncode:
         raise RuntimeError(result.stderr.decode(errors='replace'))

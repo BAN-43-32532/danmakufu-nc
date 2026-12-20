@@ -1,4 +1,4 @@
-"""Check dnh_asset_audit --text output with independent codecs, including archived assets."""
+"""Check dnc_asset_audit --text output with independent codecs, including archived assets."""
 
 import argparse
 from collections import Counter

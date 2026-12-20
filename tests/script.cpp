@@ -1,17 +1,13 @@
-#include <source_location>
-#include <bit>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
-#include <fstream>
-#include <limits>
-#include <memory>
-// Import the module after the libstdc++ ownership definitions.
-#include <gstd/Script.hpp>
 #include <quadmath.h>
-import dnh.engine.script;
-import dnh.engine.math;
+#include <directx/DxScript.hpp>
+#include <gstd/FrameProfile.hpp>
+import std;
+import dnc.engine.script;
+import dnc.engine.jobs;
+import dnc.engine.script.bind;
+import dnc.engine.math;
 
 extern "C" double dnh_round_product_sum(double, double, double);
 
@@ -23,6 +19,134 @@ void check(bool ok, std::source_location where = std::source_location::current()
     std::fprintf(stderr, "script test line %u\n", where.line());
     std::exit(1);
   }
+}
+
+enum class ProbeConstant { first = 41, null_value [[=ScriptConst{"NULL"}]] = 0 };
+
+struct ProbeHost {
+  int base{10};
+  [[=ScriptFn{"Add", true}]] auto add(int a, double b) const -> double { return base + a + b; }
+  [[=ScriptFn{"", true}]] static auto test(ProbeHost& host, unsigned n) -> bool { return n == unsigned(host.base); }
+  [[=ScriptFn{}]] static auto text(gstd::script_machine&, std::wstring s) -> std::wstring { return s; }
+  [[=ScriptFn{"Set", true}]] auto set(bool x) -> void { base = x ? 1 : 0; }
+  [[=ScriptFn{"Digits", true}]] static double digits(int a, int b, int c, int d, int e, int f, int g, int h, int i) {
+    return a*100000000 + b*10000000 + c*1000000 + d*100000 + e*10000 + f*1000 + g*100 + h*10 + i;
+  }
+};
+
+void reflected_bindings() {
+  constexpr auto constants = collect_constants<ProbeConstant, gstd::function,
+    [](std::string_view name, auto n) { return gstd::function{name, gstd::constant<n.value>::func, 0}; }>();
+  static_assert(constants.size() == 2 && constants[0].name == "first" && constants[0].number == 41);
+  static_assert(constants[1].name == "NULL" && constants[1].number == 0);
+  constexpr auto table = collect_bindings<ProbeHost, gstd::BindingAdapter>();
+  static_assert(table.size() == 5 && table[0].name == "Add" && table[0].arguments == 2);
+  static_assert(table[0].return_kind == Kind::real && table[1].return_kind == Kind::boolean);
+  static_assert(table[1].name == "test" && table[1].arguments == 1);
+  static_assert(table[2].return_kind == Kind::array && table[2].arguments == 1 && !table[2].direct);
+  static_assert(table[3].return_kind == Kind::empty);
+  using Digits = gstd::BindingAdapter::Thunk<ProbeHost, &ProbeHost::digits, double,
+                                             int, int, int, int, int, int, int, int, int>;
+  static_assert(table[4].arguments == 9 && table[4].direct == Digits::direct);
+  constexpr auto common = collect_bindings<gstd::ScriptClientBase, gstd::BindingAdapter>();
+  unsigned math = 0;
+  for (auto const& fn: common) {
+    if (fn.numeric != NumericBinding::none) {
+      ++math;
+      check(fn.leaf && !fn.direct && fn.return_kind == Kind::real);
+    }
+    if (fn.name == "GetCurrentScriptDirectory") check(fn.return_kind == Kind::array);
+    if (fn.name == "rand") check(fn.direct && fn.arguments == 2 && fn.return_kind == Kind::real);
+    if (fn.name == "GetCommonData" || fn.name == "GetAreaCommonData") check(fn.return_kind == Kind::empty);
+    if (fn.name == "ator") check(fn.return_kind == Kind::real);
+  }
+  check(common.size() == 48 && math == 11);
+  constexpr auto dx = collect_bindings<directx::DxScript, gstd::BindingAdapter>();
+  static_assert(dx.size() == 222);
+  unsigned numeric = 0, direct = 0;
+  for (auto const& fn: dx) {
+    if (fn.numeric != NumericBinding::none) {
+      ++numeric;
+      check(fn.leaf && !fn.direct);
+    }
+    if (fn.direct) {
+      ++direct;
+      check(fn.leaf && fn.arguments <= 6);
+    }
+    if (fn.name == "ObjPrim_SetVertexUVT" || fn.name == "ObjPrim_SetVertexColor" ||
+        fn.name == "ObjPrim_SetVertexAlpha" || fn.name == "ObjPrim_Create" || fn.name == "GetObjectDistance")
+      check(fn.direct);
+    if (fn.name == "Obj_GetValue" || fn.name == "Obj_GetValueD")
+      check(fn.leaf && !fn.direct && fn.return_kind == Kind::empty);
+    if (fn.name == "ObjPrim_SetTexture") check(fn.leaf && !fn.direct);
+    if (fn.name == "ObjShader_SetShaderF") check(!fn.leaf && !fn.direct);
+  }
+  check(numeric == 9 && direct == 58);
+  ProbeHost host;
+  double args[]{10.75, 1.5};
+  check(table[0].direct(&host, args) == 21.5 && table[1].direct(&host, args) == 1.);
+  check(table[3].direct(&host, args) == 0. && host.base == 1);
+
+  for (auto mode: {Jit::off, Jit::offline}) {
+    Runtime runtime;
+    runtime.options.mode = mode;
+    gstd::script_engine::Installation install(runtime);
+    gstd::script_type_manager types;
+    auto bindings = table;
+    // Numeric calls must not enter the boxed callbacks.
+    for (auto& fn: bindings)
+      if (fn.direct) fn.func = [](gstd::script_machine*, int, gstd::value const*) -> gstd::value {
+        std::abort();
+      };
+    gstd::script_engine code(&types, R"(
+      @Event {
+        let result = Digits(1, 2, 3, 4, 5, 6, 7, 8, 9);
+        let a = Add(10.75, 1.5);
+        let b = test(10);
+        Set(0);
+        assert(result == 123456789 && a == 21.5 && b && Add(1, 2) == 3, "direct");
+      }
+    )", int(bindings.size()), bindings.data());
+    check(!code.get_error());
+    host.base = 10;
+    woo::Profile profile;
+    profile.detail = true;
+    profile.start();
+    gstd::script_machine vm(&code);
+    vm.data = &host;
+    vm.run();
+    vm.notify();
+    check(!vm.get_error() && host.base == 0);
+    check(profile.bindings[1]["Add"].calls == 2 && profile.bindings[1]["Set"].calls == 1);
+    check(profile.bindings[1]["test"].calls == 1 && profile.nesting.empty());
+    check((profile.native_hits != 0) == (mode != Jit::off));
+    profile.report();
+  }
+}
+
+void first_turn() {
+  using Frame = FlatTask<Value, int>;
+  FramePool<Frame> arena;
+  TaskQueue<Frame> queue;
+  auto* main = arena.acquire();
+  queue.insert(0, main);
+  auto* child = arena.acquire();
+  queue.insert(1, child);
+  auto* address = child->variables.at;
+  auto const reserved = queue.capacity();
+  auto const pages = arena.pages();
+  queue.erase(1);
+  arena.recycle(child);
+  for (unsigned i = 0; i < 4096; ++i) {
+    auto* task = arena.acquire();
+    task->variables.push_back(Value(double(i)));
+    queue.insert(1, task);
+    check(queue[0] == main && queue[1] == child && queue.size() == 2);
+    check(task->variables.at == address);
+    queue.erase(1);
+    arena.recycle(task);
+  }
+  check(pages == 1 && arena.pages() == pages && queue.capacity() == reserved);
 }
 
 void pages() {
@@ -53,6 +177,19 @@ void pages() {
     for (unsigned n = 0; n < 24; ++n) child->stack.push_back(Value(true));
     check(child->parent->variables[0].real() == 42.);
   }
+  std::vector<Frame*> burst;
+  for(unsigned cycle=0;cycle<2;++cycle){
+    auto before=pool.pages();
+    for(unsigned i=0;i<4096;++i){
+      auto* f=pool.acquire();
+      check(f->variables.length==0 && f->stack.length==0);
+      for(unsigned n=0;n<32;++n)f->variables.push_back(Value(double(n)));
+      burst.push_back(f);
+    }
+    if(cycle)check(pool.pages()==before);
+    for(auto* f:burst)pool.recycle(f);
+    burst.clear();
+  }
   pool.recycle(root);
   auto* next = pool.acquire();
   check(next == root && next->variables.length == 0);
@@ -76,7 +213,42 @@ void cells() {
   nested.replace(0,Value(6.));
   check(scratch.at(0).real()==3. && nested.at(0).real()==6.);
   check(scratch.pair(&descriptor,-0.,7.).at(1).real()==7.);
+  {
+    auto key = Value::sequence(&descriptor);
+    key.append(&descriptor,Value(U'a'));
+    key.remember_name(17);
+    key.replace(0,Value(U'b'));
+    check(!key.name_hint() && key.points()==U"b");
+    key.remember_name(18);
+    key.append(&descriptor,Value(U'c'));
+    check(!key.name_hint() && key.points()==U"bc");
+    key.remember_name(19);
+    key.concat(key);
+    check(!key.name_hint() && key.points()==U"bcbc");
+  }
   auto packed=Value::numbers(&descriptor,data);
+  check(packed.writable() && !packed.published());
+  {
+    auto local = packed;
+    check(!packed.writable() && !local.published());
+    local.replace(1, Value(9.));
+    check(local.writable() && packed.writable() && packed.at(1).real()==1.);
+    auto tree = Value::sequence(&descriptor);
+    tree.append(&descriptor, local);
+    tree.publish();
+    check(tree.published() && local.published() && !tree.writable() && !local.writable());
+    auto copy = [tree] {
+      for (unsigned i=0; i<2000; ++i) {
+        auto take = tree.at(0);
+        check(take.published() && take.at(1).real()==9.);
+        take.replace(1, Value(double(i)));
+        check(take.writable() && !take.published() && take.at(1).real()==double(i));
+      }
+    };
+    std::jthread consumer(copy);
+    copy();
+    check(local.at(1).real()==9.);
+  }
   check(packed.size()==3&&std::signbit(packed.at(0).real()));
   auto v = Value::sequence(nullptr);
   check(v.element_kind() == Kind::empty);
@@ -205,7 +377,47 @@ void analysis() {
     {.command = pc_yield},
     {.command = pc_assign}
   };
-  check(analyze(graph).has_value() && graph.blocks[0].escapes && graph.blocks[0].may_yield && graph.blocks[0].effect);
+  Program leaves;
+  leaves.blocks={{.length=1,.kind=Routine::task,.name="parent"},{.begin=1,.kind=Routine::task,.name="child"}};
+  leaves.code={{.command=pc_call,.operand=1}};
+  check(analyze(leaves).has_value() && !leaves.blocks[0].escapes && leaves.blocks[0].synchronous() && leaves.blocks[1].synchronous());
+  leaves.blocks[1].kind=Routine::binding;
+  check(analyze(leaves).has_value() && !leaves.blocks[0].synchronous());
+  check(analyze(graph).has_value() && graph.blocks[0].escapes && !graph.blocks[0].may_yield && graph.blocks[0].effect);
+  check(graph.blocks[1].may_yield);
+  Program spawn;
+  spawn.blocks={{.length=2,.kind=Routine::task,.name="parent"},{.begin=2,.length=1,.kind=Routine::task,.name="child"},
+                {.begin=3,.kind=Routine::binding,.leaf=true,.name="read"}};
+  spawn.code={{.command=pc_call,.operand=2},{.command=pc_call,.operand=1},{.command=pc_yield}};
+  check(analyze(spawn).has_value() && spawn.blocks[0].escapes && spawn.blocks[0].synchronous() && !spawn.blocks[1].synchronous());
+  auto indirect = spawn;
+  indirect.blocks[1].kind=Routine::sub;
+  check(analyze(indirect).has_value() && indirect.blocks[0].may_yield);
+  spawn.blocks[1].length=2;
+  spawn.blocks[2].begin=4;
+  spawn.blocks.push_back({.begin=4,.kind=Routine::binding,.name="notify"});
+  spawn.code.push_back({.command=pc_call,.operand=3});
+  check(analyze(spawn).has_value() && spawn.blocks[0].may_reenter && !spawn.blocks[0].synchronous());
+  static_assert(api_effects("NotifyEventAll",true,{}).reenters);
+  static_assert(api_effects("Obj_Delete", true, {}).barrier());
+  static_assert(api_effects("GetScore", true, {}).reads == Domain::state);
+  static_assert(api_effects("ObjRender_GetBlendType", true, {}).reads == Domain::blend);
+  static_assert(!api_effects("Obj_GetValueD", true, {}).observable());
+  static_assert(api_effects("ObjPrim_SetVertexCount", true, {}).allocates);
+  static_assert(!api_effects("ObjPrim_SetVertexPosition", true, {}).barrier());
+  static_assert(api_effects("ObjMove_GetX",true,{}).reads == Domain::motion);
+  static_assert(api_effects("ObjPrim_SetTexture",true,{}).writes == Domain::texture);
+  static_assert(!api_effects("sin",true,NumericBinding::sin).observable());
+  Program events;
+  events.blocks = {{.length=1,.kind=Routine::task,.name="caller"},
+                   {.begin=1,.length=1,.kind=Routine::sub,.name="nested"},
+                   {.begin=2,.length=1,.kind=Routine::task,.name="worker"},
+                   {.begin=3,.kind=Routine::binding,.leaf=true,.name="NotifyEvent",
+                    .effects=api_effects("NotifyEvent",true,{})}};
+  events.code = {{.command=pc_call,.operand=1},{.command=pc_call,.operand=2},{.command=pc_call,.operand=3}};
+  check(analyze(events).has_value());
+  for (auto const& region : events.blocks)
+    check(region.effects.barrier() && region.may_reenter && !region.synchronous());
   graph.code[0].arg = 1;
   check(!analyze(graph));
   graph.code[0] = {.command = pc_case_next};
@@ -222,9 +434,9 @@ void flow_graphs() {
     {.command=pc_assign},{.command=pc_case_end},{.command=pc_push_variable}};
   auto conflict=branches;
   conflict.code[6].operand=1;
-  check(analyze(branches).has_value()&&branches.code.back().inferred==Kind::real);
+  check(analyze(branches,true).has_value()&&branches.code.back().inferred==Kind::real);
   check(branches.literals.size()==3&&std::signbit(branches.literals[1].number)&&!std::signbit(branches.literals[2].number));
-  check(analyze(conflict).has_value()&&conflict.code.back().inferred==Kind::empty);
+  check(analyze(conflict,true).has_value()&&conflict.code.back().inferred==Kind::empty);
   Program loop;
   loop.blocks={{.length=10,.name="main"},{.begin=10,.length=5,.level=1,.arguments=1,.kind=Routine::loop,.name="body"},
     {.begin=15,.arguments=2,.kind=Routine::builtin,.name="compare"}};
@@ -234,13 +446,245 @@ void flow_graphs() {
     {.command=pc_dup},{.command=pc_call,.operand=1,.arg=1},{.command=pc_loop_back,.operand=4},
     {.command=pc_assign,.operand=1},{.command=pc_push_variable,.operand=1},{.command=pc_pop},
     {.command=pc_push_variable},{.command=pc_pop}};
-  check(analyze(loop).has_value());
+  check(analyze(loop,true).has_value());
   check(loop.code[11].inferred==Kind::real&&loop.code[13].inferred==Kind::real);
+}
+
+void global_constants() {
+  using enum Op;
+  auto dir = std::filesystem::current_path() / "script_global_test";
+  Cache cache{dir.wstring(), 91};
+  gstd::script_type_manager types;
+  std::string const source = R"(
+    let ev_a = 1000 + 1;
+    let ev_b = ev_a + 1;
+    let changed = 10;
+    let conditional;
+    if (true) { conditional = 11; }
+    @Event {
+      let x = 1002;
+      let result = 0;
+      alternative(x)
+        case(ev_a) { result = 1; }
+        case(ev_b) { result = 2; }
+        case(1003) { result = 3; }
+        case(1004) { result = 4; }
+      changed = changed + 1;
+      assert(result == 2 && changed == conditional, "propagation");
+    }
+  )";
+  std::vector<char> bytes(source.begin(), source.end());
+  for (bool warm: {false, true}) {
+    cache.manifest = warm;
+    gstd::script_engine code(&types, bytes, 0, nullptr, cache);
+    check(!code.need_source && !code.get_error());
+    gstd::script_machine vm(&code);
+    vm.run();
+    vm.notify();
+    check(!vm.get_error());
+  }
+  Program p;
+  check(cache.read(p) && p.switches.size() == 1);
+  auto const& sw = p.switches.front();
+  check(sw.dense_base == 1001 && sw.dense_count == 4);
+  unsigned global_reads{};
+  for (auto const& r: p.blocks) {
+    for (auto const& op: std::span(p.code).subspan(r.begin, r.length)) {
+      if (op.command != pc_push_variable || op.operand != 0) continue;
+      check(r.level > 0 && (op.arg == 2 || op.arg == 3));
+      ++global_reads;
+    }
+  }
+  check(global_reads == 3);
+  std::filesystem::remove(dir / "91.ir");
+  std::filesystem::remove(dir);
+}
+
+void portable_literals_and_switches() {
+  using Form = Literal::Form;
+  Program zeros;
+  zeros.literals = {{Kind::array, 0., {}}, {Kind::real, -0., {}}, {Kind::real, 0., {}}};
+  zeros.blocks = {{.length = 6, .name = "zeros"}, {.begin = 6, .arguments = 2, .kind = Routine::builtin, .name = "append"}};
+  for (unsigned id: {1u, 2u}) {
+    zeros.code.push_back({.command = Op::pc_push_value});
+    zeros.code.push_back({.command = Op::pc_push_value, .operand = id});
+    zeros.code.push_back({.command = Op::pc_call_and_push_result, .operand = 1, .arg = 2});
+  }
+  check(analyze(zeros).has_value() && zeros.code.size() == 2 && zeros.folded == 2);
+  check(zeros.literals.size() == 2 && std::signbit(zeros.literals[0].numbers[0])
+        && !std::signbit(zeros.literals[1].numbers[0]));
+
+  auto dir = std::filesystem::current_path() / "script_ir_test";
+  Cache cache{dir.wstring(), 21};
+  gstd::script_type_manager types;
+  std::string const source = R"(
+    let calls = 0;
+    let dynamicHits = 0;
+    function Label() { dynamicHits = dynamicHits + 1; return 9; }
+    function Dense(x) {
+      let y = 0;
+      alternative(x)
+        case(-1, 0) { y = 1; }
+        case(1) { y = 2; }
+        case(1, 3) { y = 3; }
+        case(4) { y = 4; }
+        case(Label()) { y = 5; }
+        others { y = 6; }
+      return y;
+    }
+    function Sparse(x) {
+      let y = 0;
+      alternative(x)
+        case(0.25) { y = 1; }
+        case(30) { y = 2; }
+        case(5000) { y = 3; }
+        case(3000000000) { y = 4; }
+        others { y = 5; }
+      return y;
+    }
+    function Wide(a,b,c,d,e,f,g,h,i,j) {
+      let t = a + b + c + d + e + f + g + h + i + j;
+      return t + calls;
+    }
+    @Event {
+      let a = [1,2];
+      assert(a[0] == 1, "literal changed");
+      a[0] = 99;
+      a = append(a, 3);
+      assert(a[0] == 99 && length(a) == 3 && [1,2][1] == 2, "copy");
+      assert([1,3][1] == 3 && [true,false][0] && ['a','b'][1] == 'b', "forms");
+      assert(Wide(1,2,3,4,5,6,7,8,9,10) == 55 + calls, "wide");
+      calls = calls + 1;
+    }
+    @Verify {
+      assert(calls == 3, "notify");
+      assert(Dense(1) == 2 && Dense(3) == 3 && Dense(-1) == 1 && Dense(4) == 4, "first match");
+      assert(dynamicHits == 0, "unexpected dynamic case");
+      assert(Dense(2) == 6 && Dense(2.25) == 6 && Dense(9) == 5 && dynamicHits == 3, "fallback");
+      assert(Sparse(0.25) == 1 && Sparse(5000) == 3 && Sparse(3000000000) == 4, "sparse");
+      assert(Sparse(0/0) == 5 && Sparse(17) == 5, "default");
+    }
+    @Mismatch { Dense("1"); }
+  )";
+  std::vector<char> bytes(source.begin(), source.end());
+  for (bool cached: {false, true}) {
+    cache.manifest = cached;
+    gstd::script_engine code(&types, bytes, 0, nullptr, cache);
+    if (code.get_error()) std::fwprintf(stderr, L"%ls\n", code.get_error_message().c_str());
+    check(!code.need_source && !code.get_error());
+    gstd::script_machine vm(&code);
+    vm.run();
+    for (int i = 0; i < 3; ++i) {
+      vm.notify();
+      check(!vm.get_error() && vm.get_thread_count() == 1);
+    }
+    vm.call("Verify");
+    if (vm.get_error()) std::fwprintf(stderr, L"%ls\n", vm.get_error_message().c_str());
+    check(!vm.get_error());
+    vm.call("Mismatch");
+    check(vm.get_error() && vm.get_error_message().find(L"different types") != std::wstring::npos);
+  }
+  auto const file = dir / "21.ir";
+  {
+    std::ifstream stream(file, std::ios::binary);
+    std::uint64_t version{};
+    stream.seekg(sizeof version);
+    stream.read(reinterpret_cast<char*>(&version), sizeof version);
+    check(stream && version == 23);
+  }
+  Program p;
+  check(cache.read(p));
+  unsigned reals{}, booleans{}, chars{};
+  for (auto const& lit: p.literals) {
+    if (lit.form == Form::real_array) {
+      ++reals;
+      check(lit.numbers.size() == 2 && lit.numbers[0] == 1 && (lit.numbers[1] == 2 || lit.numbers[1] == 3));
+    }
+    booleans += lit.form == Form::bool_array;
+    chars += lit.form == Form::char_array;
+  }
+  check(reals == 2 && booleans == 1 && chars == 1);
+  bool wide{};
+  for (auto const& r: p.blocks)
+    if (r.name == "Wide") wide = r.local_slots >= 12;
+  check(wide && p.switches.size() == 2);
+  for (unsigned i = 0; i < p.switches.size(); ++i) {
+    auto const& sw = p.switches[i];
+    check(p.code[sw.site_pc].command == Op::pc_dup && p.code[sw.site_pc].arg == i + 1);
+    if (sw.dense_count)
+      check(sw.dense_base == -1 && sw.dense_count == 6 && sw.arms_count == 5 && p.switch_dense[sw.dense_begin + 3] == ~0u);
+    else check(sw.arms_count == 4 && p.switch_arms[sw.arms_begin].key == 0.25);
+  }
+  check(p.switch_dense.size() == 6 && p.switch_arms.size() == 9);
+  auto reject = [&](auto mutate) {
+    auto bad = p;
+    mutate(bad);
+    cache.write(bad);
+    Program out;
+    check(!cache.read(out));
+  };
+  reject([](Program& bad) { bad.blocks.front().return_kind = static_cast<Kind>(255); });
+  reject([](Program& bad) { bad.blocks.front().local_slots ^= 1; });
+  reject([](Program& bad) { bad.switches.front().default_pc = ~0u; });
+  reject([](Program& bad) { bad.switch_arms.front().target = ~0u; });
+  reject([](Program& bad) { bad.switch_dense.front() = ~0u; });
+  reject([](Program& bad) { bad.code[bad.switches.front().site_pc].arg = ~0u; });
+  reject([](Program& bad) { bad.literals.front().form = static_cast<Form>(255); });
+  reject([](Program& bad) { bad.literals.emplace_back(Kind::real, Form::scalar, 1., std::wstring{}, std::vector<double>{1.}); });
+  std::filesystem::remove(file);
+  std::filesystem::remove(dir);
+
+  gstd::script_engine invalid(&types, "let bad = [1,2][5];", 0, nullptr);
+  check(invalid.get_error() && invalid.get_error_message() == L"Array index out of bounds.");
+}
+
+void local_frames() {
+  struct Block {
+    unsigned level{};
+    std::vector<Instruction> body;
+  } main, nested{3, {}}, routine{1, {}};
+  using Frame = FlatTask<Value, Block>;
+  FramePool<Frame> pool;
+  auto* root = pool.acquire();
+  root->sub = &main;
+  auto* caller = pool.acquire();
+  caller->sub = &nested;
+  auto* frame = pool.acquire();
+  frame->sub = &routine;
+  frame->inherit(caller, 1, root);
+  check(frame->parent == caller && frame->display.length == 1 && frame->owner(0) == root);
+  for (unsigned i = 1; i <= 12; ++i) {
+    routine.body.push_back({.command = Op::pc_assign, .operand = 1, .arg = i});
+    caller->stack.push_back(Value(double(i)));
+  }
+  frame->reserve_locals(13);
+  frame->take(caller->stack, 12, Op::pc_assign, true);
+  check(frame->ip == 12 && frame->variables.length == 13 && frame->variables[12].real() == 12);
+  check(!frame->stack.length && !caller->stack.length);
 }
 
 void syntax() {
   gstd::script_type_manager types;
   auto compile = [&](std::string source) { return std::make_unique<gstd::script_engine>(&types, source, 0, nullptr); };
+  auto direct=compile(
+    "let trace=0; task Inner(){trace=trace*10+2;} task Outer(){trace=1;Inner();trace=trace*10+3;}"
+    "@Initialize{Outer();assert(trace==123,\"nested synchronous tasks\");}");
+  check(!direct->get_error());
+  gstd::script_machine fast(direct.get());
+  fast.run();fast.call("Initialize");
+  check(!fast.get_error() && fast.get_thread_count()==1);
+  for(unsigned n=2;n<=8;++n){
+    auto list=std::string("[1,2,3,4,5,6,7,8").substr(0,2*n)+"]";
+    auto suspended=compile(
+      "let saved=[];let ok=0;task Child(a){saved=a;a[0]=9;yield;ok=a[0]+saved[0]+length(a);}"
+      "task Parent(){Child("+list+");} @Initialize{Parent();} @MainLoop{yield;}"
+      "@Check{assert(ok=="+std::to_string(10+n)+",\"packet escape\");}");
+    check(!suspended->get_error());
+    gstd::script_machine task(suspended.get());
+    task.run();task.call("Initialize");
+    check(task.get_thread_count()==2);
+    task.call("MainLoop");task.call("Check");check(!task.get_error());
+  }
   auto script  = compile(
     "let x=0; task Step(){x=1; yield; x=2;} @Verify {assert(x==2,\"resumed\");} @Initialize { Step(); } @MainLoop "
     "{assert(x==1,\"task\");yield;}"
@@ -284,12 +728,267 @@ void syntax() {
   check(!loop.get_error());
 }
 
+void native_bindings() {
+  using namespace gstd;
+  struct Client : directx::DxScript {
+    std::vector<std::size_t> pcs;
+    std::array<void*, 3> sites{};
+    std::array<void*, 3> fields{};
+    int id = Objects().AddSprite(0);
+    value held;
+    unsigned calls{};
+    void record(script_machine& vm, unsigned i) {
+      auto* site = &vm.data_sites();
+      auto* field = &vm.data_field_site();
+      if (sites[i]) check(sites[i] == site && fields[i] == field);
+      sites[i] = site;
+      fields[i] = field;
+      pcs.push_back(vm.data_pc());
+    }
+  };
+  function bindings[]{
+    {"SetAreaCommonData", [](script_machine* vm, int n, value const* a) {
+      static_cast<Client*>(vm->data)->record(*vm, 0);
+      auto result = Client::Func_SetAreaCommonData(vm, n, a);
+      check(vm->data_field_site().slot);
+      return result;
+    }, 3, Leaf{}},
+    {"GetAreaCommonData", [](script_machine* vm, int n, value const* a) {
+      static_cast<Client*>(vm->data)->record(*vm, 1);
+      auto result = Client::Func_GetAreaCommonData(vm, n, a);
+      check(vm->data_field_site().slot);
+      return result;
+    }, 3, Leaf{}},
+    {"Obj_SetValue", [](script_machine* vm, int n, value const* a) {
+      auto& client = *static_cast<Client*>(vm->data);
+      client.record(*vm, 2);
+      check(a[0].number() == client.id && a[1].points() == U"key" && a[2].as_boolean());
+      check(n == 3);
+      client.Func_Obj_SetValue(*vm, int(a[0].number()), a[1], a[2]);
+      return value{};
+    }, 3, Leaf{}},
+    {"Packet", [](script_machine* vm, int, value const*) {
+      auto& client = *static_cast<Client*>(vm->data);
+      ++client.calls;
+      return client.held;
+    }, 0, Leaf{}},
+    {"Fail", [](script_machine* vm, int, value const* a) -> value {
+      check(a[0].points() == U"abc");
+      vm->raise_error(L"failed binding");
+      return {};
+    }, 1, Leaf{}},
+  };
+  std::vector<std::size_t> expected;
+  for (auto mode: {Jit::off, Jit::offline}) {
+    script_type_manager types;
+    Runtime runtime;
+    runtime.options.mode = mode;
+    script_engine::Installation install(runtime);
+    woo::Profile profile;
+    profile.detail = true;
+    profile.start();
+    Client client;
+    client.GetCommonDataManager()->CreateArea("area");
+    auto* type = types.get_array_type(types.get_real_type());
+    client.held = value::numbers(type, std::array{5., 6.});
+    auto address = [&] {
+      std::uint64_t bits{};
+      std::memcpy(&bits, &client.held, sizeof bits);
+      return bits;
+    };
+    auto const before = address();
+    std::string source = "let id=" + std::to_string(client.id) + R"(;
+      @Event {
+        let i=1;
+        SetAreaCommonData("area","key",[4,7]);
+        let a=GetAreaCommonData("area","key",[]);
+        Obj_SetValue(id,"key",true);
+        let n=[1,2,3][i]+a[i];
+        let s="abc"[i];
+        let b=[true,false][i];
+        let packet=Packet();
+        Packet();
+        if(Packet()){n=n+1;}
+        assert(n==10 && s=='b' && !b && packet[0]==5,"native values");
+      }
+    )";
+    auto make = [&](std::string const& text) {
+      auto code = std::make_unique<script_engine>(&types, text, int(std::size(bindings)), bindings);
+      if (code->get_error()) std::fwprintf(stderr, L"%ls\n", code->get_error_message().c_str());
+      check(!code->get_error());
+      if (mode != Jit::off) check(code->native_stats().compiled == 1);
+      return code;
+    };
+    {
+      auto code = make(source);
+      script_machine vm(code.get());
+      vm.data = &client;
+      vm.run();
+      for (int i = 0; i < 3; ++i) vm.notify();
+      if (vm.get_error()) std::fwprintf(stderr, L"%ls\n", vm.get_error_message().c_str());
+      check(!vm.get_error() && client.calls == 9 && client.pcs.size() == 9);
+      check(client.sites[0] != client.sites[1] && client.sites[1] != client.sites[2]);
+      check((profile.native_hits != 0) == (mode != Jit::off));
+      check(profile.bindings[1]["Packet"].calls == 9 && profile.nesting.empty());
+      if (mode == Jit::off) expected = client.pcs;
+      else check(expected == client.pcs);
+    }
+    auto failure = [&](std::string const& text, std::wstring_view message) {
+      auto code = make("@Event {" + text + "}");
+      script_machine vm(code.get());
+      vm.data = &client;
+      vm.run();
+      vm.notify();
+      if (!vm.get_error() || vm.get_error_line() != 3 || !vm.get_error_message().starts_with(message))
+        std::fwprintf(stderr, L"error line %d %ls\n", vm.get_error_line(), vm.get_error_message().c_str());
+      check(vm.get_error() && vm.get_error_line() == 3 && vm.get_error_message().starts_with(message));
+    };
+    failure("let i=4;\nlet a=[1,2];\nlet n=a[i];", L"Array index out of bounds");
+    failure("let i=0;\nlet a=1;\nlet n=a[i];", L"This variables");
+    failure("let i=0.5;\nlet a=[1,2];\nlet n=a[i];", L"Array index access");
+    failure("let n=1;\nlet a=2;\nn=Packet();", L"A variable was changing");
+    failure("let n=1;\nlet a=2;\nFail(\"abc\");", L"failed binding");
+    check(profile.nesting.empty());
+    // pair() reuses the allocation only if every returned owner was released.
+    client.held.pair(type, 7., 8.);
+    check(address() == before);
+    profile.report();
+    if (mode == Jit::off) continue;
+
+    // Force deferred lowering from IR without a native image. The only
+    // possible region entry is a zero-argument generic call.
+    auto directory = std::filesystem::current_path() / "script_leaf_test";
+    Cache cache{directory.wstring(), 347};
+    std::string const body = "@Event {Packet();Packet();}";
+    std::vector<char> bytes(body.begin(), body.end());
+    runtime.options.mode = Jit::sync;
+    for (bool cached: {false, true}) {
+      cache.manifest = cached;
+      script_engine restored(&types, bytes, int(std::size(bindings)), bindings, cache);
+      check(!restored.need_source && !restored.get_error());
+      if (!cached) continue;
+      script_machine machine(&restored);
+      machine.data = &client;
+      auto count = client.calls;
+      machine.run();
+      machine.notify();
+      machine.notify();
+      check(!machine.get_error() && client.calls == count + 4 && restored.native_stats().compiled == 1);
+    }
+    for (auto const& entry: std::filesystem::directory_iterator(directory))
+      if (entry.path().extension() == ".ir" || entry.path().extension() == ".sse2") std::filesystem::remove(entry);
+    std::filesystem::remove(directory);
+  }
+}
+
+void guarded_paths() {
+    using namespace gstd;
+    std::string_view text = R"(
+        let a=[1,2];
+        @Event {
+            let snapshot=a;
+            Commit();
+            a[0]=a[0]+1;
+            a[0]=a[0]+1;
+            assert(a[0]==snapshot[0]+2,"CoW side exit");
+            Observe(snapshot[0],a[0]);
+        }
+    )";
+    using Log = std::vector<std::uint64_t>;
+    function callbacks[] = {
+        {"Commit", [](script_machine* vm, int, value const*) {
+            static_cast<Log*>(vm->data)->push_back(0);
+            return value{};
+        }, 0, Leaf{}},
+        {"Observe", [](script_machine* vm, int, value const* args) {
+            auto& log = *static_cast<Log*>(vm->data);
+            for (int i : {0, 1}) log.push_back(std::bit_cast<std::uint64_t>(args[i].number()));
+            return value{};
+        }, 2, Leaf{}}
+    };
+    auto const path = std::filesystem::current_path() /
+        std::format("guard_{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    check(std::filesystem::create_directory(path));
+    Log reference;
+    unsigned pass{};
+    for (auto mode : {Jit::off, Jit::sync, Jit::async, Jit::sync}) {
+        engine::jobs::JobSystem jobs;
+        Runtime runtime;
+        runtime.options.mode = mode;
+        if (mode == Jit::async) {
+            check(jobs.start().has_value());
+            runtime.options.jobs = &jobs;
+        }
+        script_engine::Installation install(runtime);
+        script_type_manager types;
+        Cache cache{};
+        if (pass >= 2) cache = Cache{path.wstring(), 1287};
+        cache.manifest = pass == 3;
+        std::vector<char> source(text.begin(), text.end());
+        script_engine code(&types, source, 2, callbacks, cache);
+        check(!code.need_source && !code.get_error());
+        Log log;
+        script_machine machine(&code);
+        machine.data = &log;
+        machine.run();
+        for (unsigned i = 0; i < 32; ++i) {
+            machine.notify();
+            if (i == 7 && mode == Jit::async) jobs.stop();
+        }
+        check(!machine.get_error() && log.size() == 96 && log.back() == std::bit_cast<std::uint64_t>(65.));
+        if (!pass) reference = log;
+        else check(reference == log);
+        auto const stats = code.native_stats();
+        check(stats.compiled == unsigned(pass == 1 || pass == 2) && stats.loaded == unsigned(pass == 3));
+        ++pass;
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+    check(!ec);
+}
+
 void scheduler() {
   gstd::script_type_manager types;
   for(auto mode:{Jit::off,Jit::sync,Jit::async}){
     engine::script::Runtime runtime;
     runtime.options.mode=mode;
     gstd::script_engine::Installation installation(runtime);
+    gstd::function state{"Record", [](gstd::script_machine* vm,int,gstd::value const* argv){
+      auto& log=*static_cast<int*>(vm->data);
+      log=10*log+static_cast<int>(argv[0].number());
+      check(vm->get_thread_count()==static_cast<int>(argv[1].number()));
+      return gstd::value{};
+    },2,gstd::Leaf{}};
+    gstd::script_engine spawned(&types,
+      "task Parent(){let captured=[4,5];task Child(){Record(2,2);yield;Record(captured[0],2);}"
+      "Record(1,1);Child();Record(3,2);} @Initialize{Parent();} @MainLoop{yield;}",1,&state);
+    check(!spawned.get_error());
+    int log=0;
+    gstd::script_machine child(&spawned);
+    child.data=&log;
+    child.run();child.call("Initialize");
+    check(!child.get_error() && log==123);
+    child.call("MainLoop");
+    check(!child.get_error() && log==1234 && child.get_thread_count()==1);
+
+        gstd::script_engine updates(&types,
+            "let x=7; task Sum(n){x+=n;} task Scale(n){x*=n;} task Drop(n){x-=n;} task Divide(n){x/=n;}"
+            "@Initialize{Sum(2); Scale(3); Drop(1); Divide(4); assert(x==6.5,\"outer\");"
+            "let y=11; task Inner(n){y=y-n;} Inner(3); assert(y==8,\"capture\");}",0,nullptr);
+        check(!updates.get_error());
+        gstd::script_machine calc(&updates);
+        calc.run(); calc.call("Initialize");
+        check(!calc.get_error() && calc.get_thread_count()==1);
+
+        gstd::script_engine alias(&types,
+            "let a=[1,2]; let b=a; @Initialize{Record(5,1);a[0]=a[0]+1;a[0]=a[0]+1;"
+            "assert(b[0]==1 && a[0]==3,\"alias\");}",1,&state);
+        check(!alias.get_error());
+        log=0;
+        gstd::script_machine mutation(&alias);
+        mutation.data=&log;
+        mutation.run();mutation.call("Initialize");
+        check(!mutation.get_error() && log==5);
     gstd::script_engine code(&types,
       "let log=0; let seen=0; function Pause(n){loop(n){yield;}} "
       "task A(){loop(2.5){log=log+1;yield;}seen=log;} "
@@ -317,6 +1016,21 @@ void scheduler() {
     check(!ready.get_error());
   }
 
+}
+
+void failed_start(){
+  gstd::script_type_manager types;
+  int entries{};
+  gstd::function entry{"Enter", [](gstd::script_machine* vm,int,gstd::value const*){
+    ++*static_cast<int*>(vm->data);return gstd::value{};
+  },0};
+  gstd::script_engine code(&types,"assert(false,\"startup failure\"); @Event {Enter();}",1,&entry);
+  check(!code.get_error());
+  gstd::script_machine vm(&code);
+  vm.data=&entries;
+  check(!vm.get_stopped());
+  vm.notify();
+  check(vm.get_error()&&entries==0);
 }
 
 void reentrant() {
@@ -384,16 +1098,117 @@ void math() {
     same(m::pow(x, -.75), powq(x, -.75));
   }
 }
+void script_directories() {
+  namespace fs = std::filesystem;
+  gstd::FileManager files;
+  check(files.Initialize());
+  auto const root = fs::path(gstd::PathProperty::GetModuleDirectory()) / "script_directory_test";
+  auto const main = root / "main.txt", included = root / "sub" / "child.txt";
+  fs::create_directories(included.parent_path());
+  std::ofstream(included) << "@Child { SetScriptResult(GetCurrentScriptDirectory()); }\n";
+  std::ofstream(main) << "@First { SetScriptResult(GetCurrentScriptDirectory()); }\n"
+                         "#include \"./sub/child.txt\"\n"
+                         "@Last { SetScriptResult(GetCurrentScriptDirectory()); }\n";
+  gstd::ScriptClientBase client;
+  check(client.SetSourceFromFile(main.wstring()));
+  check(client.Compile());
+  auto directory = [&](std::string event, fs::path const& file) {
+    check(client.Run(event));
+    auto result = client.GetResultValue();
+    check(result.as_string() == gstd::PathProperty::GetFileDirectory(gstd::PathProperty::GetUnique(file.wstring())));
+    return result;
+  };
+  auto first = directory("First", main);
+  check(first.shares(directory("First", main)));
+  auto child = directory("Child", included);
+  check(!child.shares(first) && child.shares(directory("Child", included)));
+  directory("Last", main);
+  directory("Child", included);
+  directory("First", main);
+  gstd::ScriptClientBase bad;
+  bad.SetPath(main.wstring());
+  check(bad.SetSource(std::string("@First {\n  MissingName();\n  AlsoMissing();\n}")));
+  check(!bad.Compile() && bad.IsError());
+  auto const diagnostic = bad.GetErrorMessage();
+  check(diagnostic.contains(L"main.txt") && diagnostic.contains(L"line(行)=2"));
+  check(diagnostic.contains(L"MissingName();") && !diagnostic.contains(L"AlsoMissing"));
+  check(!bad.Run() && bad.GetErrorMessage() == diagnostic);
+  check(bad.SetSource(std::string("@First {\n  let value = \"unfinished")));
+  check(!bad.Compile() && bad.GetErrorMessage().contains(L"line(行)=2"));
+  check(bad.SetSource(std::string("@First {\n  let a = (1 + );\n}")));
+  check(!bad.Compile() && bad.GetErrorMessage().contains(L"line(行)=2"));
+  check(bad.SetSource(std::string("@First {\n  RaiseError(\"explicit failure\");\n}")));
+  check(bad.Compile() && !bad.Run("First") && bad.IsError());
+  check(bad.GetErrorMessage().contains(L"explicit failure") && bad.GetErrorMessage().contains(L"line(行)=2"));
+  std::vector<char> invalid{char(0xff), char(0xfe), 'a'};
+  check(!bad.SetSource(invalid) && !bad.Compile() && bad.GetErrorMessage().contains(L"Invalid text encoding"));
+  check(fs::remove(included) && fs::remove(main) && fs::remove(included.parent_path()) && fs::remove(root));
+}
+
+void shader_file_cache() {
+  struct Manager : directx::ShaderManager {
+    auto programs() const -> auto const& { return programs_; }
+  };
+  struct Effect : directx::Shader {
+    int passes() { return _Begin(); }
+  };
+  gstd::FileManager files;
+  check(files.Initialize());
+  directx::DirectGraphics graphics;
+  check(graphics.Initialize(nullptr));
+  Manager manager;
+  check(manager.Initialize());
+  auto const dir = std::filesystem::path("script_shader_test");
+  check(std::filesystem::create_directory(dir));
+  auto const path = dir / "cached.fx";
+  auto const key = path.generic_wstring();
+  std::ofstream(path) << R"(
+    float4 shade() : COLOR0 { return float4(1,0,0,1); }
+    technique red { pass p0 { PixelShader = compile ps_2_0 shade(); } }
+  )";
+  {
+    Effect first;
+    check(first.CreateFromFile(key));
+    check(first.SetTechnique("red") && first.passes() == 1);
+    check(manager.IsDataExists(key) && manager.programs().size() == 1);
+  }
+  check(!manager.IsDataExists(key));
+  auto const original = manager.programs().at(key);
+  check(std::filesystem::remove(path));
+  {
+    // No source remains to re-read. Exercise normalization and CPU-only reuse.
+    Effect second;
+    check(second.CreateFromFile(L"script_shader_test\\unused\\..\\cached.fx"));
+    check(second.SetTechnique("red") && second.passes() == 1);
+    check(manager.IsDataExists(key) && manager.programs().size() == 1);
+    check(manager.programs().at(key) == original);
+  }
+  check(!manager.IsDataExists(key));
+  manager.Clear();
+  check(manager.programs().empty());
+  check(manager.CreateFromFile(key) == nullptr);
+  check(std::filesystem::remove(dir));
+}
 }  // namespace
 
 int main() {
+  reflected_bindings();
+  first_turn();
   pages();
   cells();
   analysis();
   flow_graphs();
   math();
+  local_frames();
+  global_constants();
+  portable_literals_and_switches();
   syntax();
+  failed_start();
   reentrant();
+  native_bindings();
+  guarded_paths();
   scheduler();
+  script_directories();
+  shader_file_cache();
   std::puts("script passed");
 }

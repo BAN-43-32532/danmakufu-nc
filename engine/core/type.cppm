@@ -2,7 +2,7 @@ module;
 #include <cstdint>
 #include <stdio.h>
 
-export module dnh.engine.core.types;
+export module dnc.engine.core.types;
 import std;
 
 export namespace engine {
@@ -41,10 +41,11 @@ class ByteSource {
       view_   = std::exchange(other.view_, {});
       bytes_  = std::move(other.bytes_);
       file_   = std::move(other.file_);
-      start_  = other.start_;
+      start_  = std::exchange(other.start_, 0);
       length_ = std::exchange(other.length_, 0);
       cursor_ = std::exchange(other.cursor_, 0);
-      limit_  = other.limit_;
+      limit_  = std::exchange(other.limit_, SIZE_MAX);
+      valid_  = std::exchange(other.valid_, false);
     }
     return *this;
   }
@@ -53,6 +54,7 @@ class ByteSource {
     ByteSource result;
     result.view_   = bytes;
     result.length_ = bytes.size();
+    result.valid_  = true;
     return result;
   }
 
@@ -60,6 +62,7 @@ class ByteSource {
     ByteSource result;
     result.length_ = bytes.size();
     result.bytes_  = std::move(bytes);
+    result.valid_  = true;
     return result;
   }
 
@@ -68,6 +71,7 @@ class ByteSource {
   };
 
   [[nodiscard]] static auto file(wchar_t const* path, Slice slice) noexcept -> ByteSource {
+    if (!path) return {};
     ByteSource result;
     result.file_.reset(_wfopen(path, L"rb"));
     if (!result.file_ || _fseeki64(result.file_.get(), 0, SEEK_END) != 0) return {};
@@ -80,14 +84,19 @@ class ByteSource {
       return {};
     result.start_  = slice.offset;
     result.length_ = slice.length;
+    result.valid_  = true;
     if (!result.seek(0)) return {};
     return result;
   }
 
+  [[nodiscard]] auto valid() const noexcept -> bool { return valid_; }
+
+  [[nodiscard]] explicit operator bool() const noexcept { return valid_; }
+
   auto set_read_limit(std::size_t bytes) noexcept -> void { limit_ = bytes; }
 
   [[nodiscard]] auto seek(std::uint64_t offset) noexcept -> bool {
-    if (!length_ || offset > length_) return false;
+    if (!valid_ || offset > length_) return false;
     if (file_ && _fseeki64(file_.get(), static_cast<std::int64_t>(start_ + offset), SEEK_SET) != 0) return false;
     cursor_ = offset;
     return true;
@@ -98,6 +107,7 @@ class ByteSource {
   [[nodiscard]] auto tell() const noexcept -> std::uint64_t { return cursor_; }
 
   [[nodiscard]] auto read(std::span<std::byte> out) noexcept -> std::size_t {
+    if (!valid_) return 0;
     auto const  count = std::min(out.size(), length_ - cursor_);
     std::size_t done{};
     while (done < count) {
@@ -127,5 +137,6 @@ class ByteSource {
   std::unique_ptr<std::FILE, Close> file_;
   std::uint64_t                     start_{}, length_{}, cursor_{};
   std::size_t                       limit_{SIZE_MAX};
+  bool                              valid_{};
 };
 }  // namespace engine

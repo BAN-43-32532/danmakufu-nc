@@ -2,7 +2,6 @@
 #define __GSTD_MERSENNETWISTER__
 
 #include"GstdConstant.hpp"
-#include<random>
 namespace gstd {
 
 /**********************************************************

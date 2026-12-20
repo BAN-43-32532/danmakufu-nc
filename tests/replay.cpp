@@ -1,9 +1,9 @@
-#include <source_location>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <DnhReplay.hpp>
-#include <filesystem>
 
+import std;
 namespace {
 namespace fs = std::filesystem;
 using Stage  = ReplayInformation::StageData;
@@ -23,11 +23,15 @@ auto bytes(fs::path const& path) -> std::string {
   return result;
 }
 
-void reject(fs::path const& path, std::string_view raw) {
+void write_bytes(fs::path const& path, std::string_view raw) {
   gstd::File file(path.wstring());
   check(file.Create());
   if (!raw.empty()) check(file.Write(const_cast<char*>(raw.data()), static_cast<DWORD>(raw.size())) == raw.size());
   file.Close();
+}
+
+void reject(fs::path const& path, std::string_view raw) {
+  write_bytes(path, raw);
   check(ReplayInformation::CreateFromFile(path.wstring()) == NULL);
 }
 
@@ -65,6 +69,131 @@ void malformed(fs::path const& valid, fs::path const& bad) {
   damage(after("stageIndexList") + 8, 4);
   damage(after("frameEnd") + 4, -1);
   damage(after("note") + 4, 99);
+}
+
+void nonfinite_floats(fs::path const& valid, fs::path const& bad) {
+  auto data = bytes(valid);
+  for (char const* key: {"fpsAvarage", "playerLife", "playerBombCount", "playerPower"}) {
+    auto pos = data.find(key);
+    check(pos != std::string::npos);
+    size_t offset = pos + std::strlen(key) + 4;
+    for (double val:
+         {std::numeric_limits<double>::quiet_NaN(),
+          std::numeric_limits<double>::infinity(),
+          -std::numeric_limits<double>::infinity()}) {
+      auto copy = data;
+      check(offset + sizeof(val) <= copy.size());
+      memcpy(copy.data() + offset, &val, sizeof(val));
+      reject(bad, copy);
+    }
+  }
+}
+
+void replay_name_truncation() {
+  auto info1 = ScriptInformation::CreateScriptInformation(
+    L"test.dnh", L"", "#TouhouDanmakufu[Single]\n#ID[\"1234567\xf0\x9f\x8c\x9f" "9\"]\n", true);
+  check(info1 != NULL && info1->GetID() == L"1234567\U0001f31f9");
+  check(info1->GetReplayName() == L"1234567\U0001f31f");
+  auto info2 = ScriptInformation::CreateScriptInformation(
+    L"test.dnh", L"", "#TouhouDanmakufu[Single]\n#ID[\"12345678\xf0\x9f\x8c\x9f\"]\n", true);
+  check(info2 != NULL && info2->GetReplayName() == L"12345678");
+}
+
+void config_recovery() {
+  auto const dir = fs::path(PathProperty::GetModuleDirectory());
+  auto const cfgPath = dir / "dnc_config.dat", native = dir / "config.dat";
+  struct Guard {
+    fs::path path, backup;
+    explicit Guard(fs::path p) : path(p), backup(p.native() + L".test_backup") {
+      check(!fs::exists(backup));
+      if (fs::exists(path)) fs::rename(path, backup);
+    }
+    ~Guard() {
+      fs::remove(path);
+      if (fs::exists(backup)) fs::rename(backup, path);
+    }
+  } main_guard(cfgPath), native_guard(native);
+
+  DnhConfiguration cfg;
+  check(!cfg.LoadConfigFile() && !fs::exists(cfgPath) && !fs::exists(native));
+  cfg.SetWindowSize(2);
+  cfg.graphics["sprite_filter"] = "point";
+  cfg.graphics["cas_sharpness"] = "32";
+  cfg.graphics["fxaa_strength"] = "78";
+  cfg.graphics["filter"] = "integer_nearest";
+  check(cfg.SaveConfigFile(false));
+  auto const graphics = cfg.graphics;
+  RecordBuffer legacy;
+  check(legacy.ReadFromFile(native.wstring()) && legacy.GetEntryCount() == 10);
+  for (auto name : {"version", "modeScreen", "sizeWindow", "fpsType", "padIndex", "mapKey_size",
+                    "mapKey", "bLogWindow", "bLogFile", "bMouseVisible"}) check(legacy.IsExists(name));
+  RecordBuffer full;
+  check(full.ReadFromFile(cfgPath.wstring()) && full.GetEntryCount() == 10 + std::ssize(graphics));
+  check(full.GetEntryCount() == 25 && full.IsExists("sprite_filter") && !full.IsExists("preset"));
+  for (auto const& [name, setting] : graphics) check(full.IsExists(name));
+  check(fs::last_write_time(cfgPath) >= fs::last_write_time(native));
+
+  fs::remove(native);
+  fs::rename(cfgPath, native);
+  auto const prior = bytes(native);
+  DnhConfiguration migrated;
+  check(migrated.LoadConfigFile() && migrated.GetWindowSize() == 2 && migrated.graphics == graphics);
+  check(!fs::exists(cfgPath) && migrated.SaveConfigFile(true) && bytes(native) == prior);
+  auto newer = [&] { fs::last_write_time(native, fs::last_write_time(cfgPath) + std::chrono::seconds(5)); };
+  legacy.SetRecordAsInteger("sizeWindow", 4);
+  legacy.SetRecordAsInteger("fpsType", 1);
+  legacy.SetRecordAsInteger("modeScreen", DirectGraphics::SCREENMODE_FULLSCREEN);
+  legacy.SetRecordAsInteger("padIndex", 2);
+  legacy.SetRecordAsBoolean("bLogWindow", true);
+  legacy.SetRecordAsBoolean("bLogFile", true);
+  legacy.SetRecordAsBoolean("bMouseVisible", false);
+  legacy.SetRecordAsStringA("cas_sharpness", "99");
+  auto& keys = legacy.GetEntry("mapKey")->GetBufferRef();
+  keys.Seek(2 * sizeof(int));
+  keys.WriteInteger(33);
+  check(legacy.WriteToFile(native.wstring()));
+  fs::last_write_time(native, fs::last_write_time(cfgPath));
+  check(migrated.LoadConfigFile() && migrated.GetWindowSize() == 2);
+  newer();
+  check(migrated.LoadConfigFile() && migrated.GetWindowSize() == 4 && migrated.GetFpsType() == 1);
+  check(migrated.GetScreenMode() == DirectGraphics::SCREENMODE_FULLSCREEN && migrated.GetPadIndex() == 2);
+  check(migrated.IsLogWindow() && migrated.IsLogFile() && !migrated.IsMouseVisible());
+  check(migrated.GetVirtualKey(0)->GetKeyCode() == 33 && migrated.graphics == graphics);
+  check(migrated.SaveConfigFile(true));
+  write_bytes(native, "broken legacy");
+  newer();
+  check(migrated.LoadConfigFile() && migrated.GetWindowSize() == 4 && migrated.graphics == graphics);
+  check(migrated.SaveConfigFile(false));
+  write_bytes(cfgPath, "corrupt-config");
+  DnhConfiguration damaged;
+  check(!damaged.LoadConfigFile() && !damaged.SaveConfigFile(true) && bytes(cfgPath) == "corrupt-config");
+  check(damaged.SaveConfigFile(false) && damaged.LoadConfigFile() && damaged.SaveConfigFile(true));
+  // A failed first replacement must leave the primary untouched. A failed
+  // second replacement must report failure even if the native file was saved.
+  damaged.SetWindowSize(3);
+  for (auto const& target : {native, cfgPath}) {
+    auto const before = bytes(cfgPath);
+    auto lock = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    check(lock != INVALID_HANDLE_VALUE && !damaged.SaveConfigFile(false));
+    check(CloseHandle(lock) && bytes(cfgPath) == before);
+    check(legacy.ReadFromFile(native.wstring()) && legacy.GetEntryCount() == 10);
+    check(legacy.GetRecordAsInteger("sizeWindow") == (target == native ? 0 : 3));
+  }
+  check(damaged.SaveConfigFile(false));
+  for (auto [key, badVal]:
+       {std::pair{"version", 2},
+        std::pair{"modeScreen", 99},
+        std::pair{"sizeWindow", 6},
+        std::pair{"fpsType", 4},
+        std::pair{"padIndex", 4}}) {
+    RecordBuffer rec;
+    check(rec.ReadFromFile(cfgPath.wstring()));
+    rec.SetRecordAsInteger(key, badVal);
+    check(rec.WriteToFile(cfgPath.wstring()));
+    DnhConfiguration probe;
+    check(!probe.LoadConfigFile());
+    check(probe.SaveConfigFile(false));
+  }
 }
 
 void keys(RecordBuffer& rec) {
@@ -175,6 +304,9 @@ void roundtrip(fs::path const& root) {
   check(snapshot->GetValue("empty").length_as_array() == 0);
   check(r->SaveToFile(script, 2) && bytes(dir / "Game_replay02.dat") == bytes(path));
   malformed(path, root / "broken.dat");
+  nonfinite_floats(path, root / "broken.dat");
+  replay_name_truncation();
+  config_recovery();
   auto original = bytes(path);
   auto lock     = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
   check(lock != INVALID_HANDLE_VALUE);
@@ -207,7 +339,12 @@ void roundtrip(fs::path const& root) {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--config-fixture") {
+    auto const dir = fs::path(PathProperty::GetModuleDirectory());
+    check(!fs::exists(dir / "config.dat") && !fs::exists(dir / "dnc_config.dat"));
+    return DnhConfiguration{}.SaveConfigFile(false) ? 0 : 1;
+  }
   auto root = fs::current_path()
             / ("replay-test-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
   check(fs::create_directory(root));

@@ -1,9 +1,10 @@
 #include "StgShot.hpp"
+import std;
 #include "StgIntersection.hpp"
 #include "StgItem.hpp"
 #include "StgSystem.hpp"
-import dnh.engine.math;
-import dnh.engine.simd;
+import dnc.engine.math;
+import dnc.engine.simd;
 
 /**********************************************************
 //StgShotManager
@@ -16,6 +17,7 @@ StgShotManager::StgShotManager(StgStageController* stageController)
 	listEnemyShotData_ = new StgShotDataList();
 }
 void StgShotManager::AddShot(ShotView obj){
+    if(std::exchange(obj.data.rules[obj.row].registered,true))return;
     listObj_.push_back({obj.idObject_,obj.objects->RetainItem(obj.idObject_)});
 }
 void StgShotManager::Work(){
@@ -24,6 +26,7 @@ void StgShotManager::Work(){
     for(std::size_t i=0;i<listObj_.size();++i){
         auto& e=listObj_[i];
         if(!world.Same(e.id,e.ticket)||!world.shots_.flags[world.Index(e.id)].active){
+            if(world.Same(e.id,e.ticket))world.shots_.rules[world.Index(e.id)].registered=false;
             world.DropItem(e.id,e.ticket);
             continue;
         }
@@ -31,6 +34,7 @@ void StgShotManager::Work(){
         ++dst;
     }
     listObj_.resize(dst);
+    world.SweepShots(world.Extras().retired);
 }
 void StgShotManager::Render(int targetPriority)
 {
@@ -107,6 +111,7 @@ void StgShotManager::RegistIntersectionTarget()
         ShotView obj(world,entry.id);
 		if (!obj->IsDeleted() && obj->IsActive()) {
 			if(auto hit=world.Hit(entry.id,false);hit!=NULL)hit->ClearIntersectedIdList();
+            else if(auto* record=world.Extras().records.find(entry.id))record->ClearIntersectedIdList();
 			obj->RegistIntersectionTarget();
 		}
 	}
@@ -213,9 +218,7 @@ int StgShotManager::GetShotCount(int typeOnwer)
 }
 std::vector<bool> StgShotManager::GetValidRenderPriorityList()
 {
-	std::vector<bool> res;
-	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-	res.resize(objectManager->GetRenderBucketCapacity());
+	std::vector<bool> res(stageController_->GetMainObjectManager()->GetRenderBucketCapacity());
 
 	auto& world=*stageController_->GetMainObjectManager();
     for(std::size_t i=0;i<listObj_.size();++i){
@@ -225,8 +228,8 @@ std::vector<bool> StgShotManager::GetValidRenderPriorityList()
 		if (obj->IsDeleted())
 			continue;
 
-		int pri = obj->GetRenderPriorityI();
-		res[pri] = true;
+        int pri=obj->GetRenderPriorityI();
+        if(unsigned(pri)<res.size())res[pri]=true;
 	}
 
 	return res;
@@ -275,104 +278,98 @@ bool StgShotDataList::AddShotDataList(std::wstring path, bool bReload)
 		return true;
 
 	ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
-	if (reader == NULL)
-		throw gstd::wexception(ErrorUtility::GetFileNotFoundErrorMessage(path).c_str());
-	if (!reader->Open())
-		throw gstd::wexception(ErrorUtility::GetFileNotFoundErrorMessage(path).c_str());
+	if (reader == NULL || !reader->Open()) {
+	    gstd::RuntimeFailure::report(ErrorUtility::GetFileNotFoundErrorMessage(path));
+	    return false;
+	}
 	std::string source = reader->ReadAllString();
 
-	bool res = false;
 	Scanner scanner(source);
-	try {
-		std::vector<ref_count_ptr<StgShotData>::unsync> listData;
-		std::wstring pathImage = L"";
-		RECT rcDelay = { -1, -1, -1, -1 };
-		while (scanner.HasNext()) {
-			Token& tok = scanner.Next();
-			if (tok.GetType() == Token::TK_EOF) //Eofの識別子が来たらファイルの調査終了
-				break;
-			else if (tok.GetType() == Token::TK_ID) {
-				std::wstring element = tok.GetElement();
-				if (element == L"ShotData") {
-					_ScanShot(listData, scanner);
-				} else if (element == L"shot_image") {
-					scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-					pathImage = scanner.Next().GetString();
-				} else if (element == L"delay_color") {
-					std::vector<std::wstring> list = _GetArgumentList(scanner);
-					defaultDelayColor_ = D3DCOLOR_ARGB(255,
-						StringUtility::ToInteger(list[0]),
-						StringUtility::ToInteger(list[1]),
-						StringUtility::ToInteger(list[2]));
-				} else if (element == L"delay_rect") {
-					std::vector<std::wstring> list = _GetArgumentList(scanner);
-					RECT rect;
-					rect.left = StringUtility::ToInteger(list[0]);
-					rect.top = StringUtility::ToInteger(list[1]);
-					rect.right = StringUtility::ToInteger(list[2]);
-					rect.bottom = StringUtility::ToInteger(list[3]);
-					rcDelay = rect;
-				}
-				if (scanner.HasNext())
-					tok = scanner.Next();
+	auto fail = [&](std::wstring const& message) {
+	    Logger::WriteTop(StringUtility::Format(L"弾データ読み込み失敗:%d行目(%s)", scanner.GetCurrentLine(), message.c_str()));
+	    return false;
+	};
+	std::vector<ref_count_ptr<StgShotData>::unsync> listData;
+	std::wstring pathImage = L"";
+	RECT rcDelay = { -1, -1, -1, -1 };
+	while (scanner.HasNext()) {
+		Token& tok = scanner.Next();
+		if (tok.GetType() == Token::TK_EOF) //Eofの識別子が来たらファイルの調査終了
+			break;
+		else if (tok.GetType() == Token::TK_ID) {
+			std::wstring element = tok.GetElement();
+			if (element == L"ShotData") {
+				_ScanShot(listData, scanner);
+			} else if (element == L"shot_image") {
+				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
+				pathImage = scanner.Next().GetString();
+			} else if (element == L"delay_color") {
+				std::vector<std::wstring> list = _GetArgumentList(scanner);
+				if (list.size() < 3) { scanner.Fail(L"Invalid argument count"); break; }
+				defaultDelayColor_ = D3DCOLOR_ARGB(255,
+					StringUtility::ToInteger(list[0]),
+					StringUtility::ToInteger(list[1]),
+					StringUtility::ToInteger(list[2]));
+			} else if (element == L"delay_rect") {
+				std::vector<std::wstring> list = _GetArgumentList(scanner);
+				if (list.size() < 4) { scanner.Fail(L"Invalid argument count"); break; }
+				RECT rect;
+				rect.left = StringUtility::ToInteger(list[0]);
+				rect.top = StringUtility::ToInteger(list[1]);
+				rect.right = StringUtility::ToInteger(list[2]);
+				rect.bottom = StringUtility::ToInteger(list[3]);
+				rcDelay = rect;
 			}
+			if (scanner.HasNext())
+				tok = scanner.Next();
 		}
-
-		//テクスチャ読み込み
-		if (pathImage.size() == 0)
-			throw gstd::wexception(L"画像ファイルが設定されていません。");
-		std::wstring dir = PathProperty::GetFileDirectory(path);
-		pathImage = StringUtility::Replace(pathImage, L"./", dir);
-
-		ref_count_ptr<Texture> texture = new Texture();
-		bool bTexture = texture->CreateFromFile(pathImage);
-		if (!bTexture)
-			throw gstd::wexception(L"画像ファイルが見つかりませんでした。");
-
-		int textureIndex = -1;
-		for (int iTexture = 0; iTexture < listTexture_.size(); iTexture++) {
-			ref_count_ptr<Texture> tSearch = listTexture_[iTexture];
-			if (tSearch->GetName() == texture->GetName()) {
-				textureIndex = iTexture;
-				break;
-			}
-		}
-		if (textureIndex < 0) {
-			textureIndex = listTexture_.size();
-			listTexture_.push_back(texture);
-			for (int iRender = 0; iRender < listRenderer_.size(); iRender++) {
-				ref_count_ptr<StgShotRenderer>::unsync render = new StgShotRenderer();
-				render->SetTexture(texture);
-				listRenderer_[iRender].push_back(render);
-			}
-		}
-
-		if (listData_.size() < listData.size())
-			listData_.resize(listData.size());
-		for (int iData = 0; iData < listData.size(); iData++) {
-			ref_count_ptr<StgShotData>::unsync data = listData[iData];
-			if (data == NULL)
-				continue;
-			data->indexTexture_ = textureIndex;
-			if (data->rcDelay_.left < 0)
-				data->rcDelay_ = rcDelay;
-			listData_[iData] = data;
-		}
-
-		listReadPath_.insert(path);
-		Logger::WriteTop(StringUtility::Format(L"弾データを読み込みました:%s", path.c_str()));
-		res = true;
-	} catch (gstd::wexception& e) {
-		std::wstring log = StringUtility::Format(L"弾データ読み込み失敗:%d行目(%s)", scanner.GetCurrentLine(), e.what());
-		Logger::WriteTop(log);
-		res = NULL;
-	} catch (...) {
-		std::wstring log = StringUtility::Format(L"弾データ読み込み失敗:%d行目", scanner.GetCurrentLine());
-		Logger::WriteTop(log);
-		res = NULL;
 	}
 
-	return res;
+	//テクスチャ読み込み
+	if (scanner.HasError()) return fail(scanner.GetErrorMessage());
+	if (pathImage.empty())
+		return fail(L"画像ファイルが設定されていません。");
+	std::wstring dir = PathProperty::GetFileDirectory(path);
+	pathImage = StringUtility::Replace(pathImage, L"./", dir);
+
+	ref_count_ptr<Texture> texture = new Texture();
+	bool bTexture = texture->CreateFromFile(pathImage);
+	if (!bTexture)
+		return fail(L"画像ファイルが見つかりませんでした。");
+
+	int textureIndex = -1;
+	for (int iTexture = 0; iTexture < listTexture_.size(); iTexture++) {
+		ref_count_ptr<Texture> tSearch = listTexture_[iTexture];
+		if (tSearch->GetName() == texture->GetName()) {
+			textureIndex = iTexture;
+			break;
+		}
+	}
+	if (textureIndex < 0) {
+		textureIndex = listTexture_.size();
+		listTexture_.push_back(texture);
+		for (int iRender = 0; iRender < listRenderer_.size(); iRender++) {
+			ref_count_ptr<StgShotRenderer>::unsync render = new StgShotRenderer();
+			render->SetTexture(texture);
+			listRenderer_[iRender].push_back(render);
+		}
+	}
+
+	if (listData_.size() < listData.size())
+		listData_.resize(listData.size());
+	for (int iData = 0; iData < listData.size(); iData++) {
+		ref_count_ptr<StgShotData>::unsync data = listData[iData];
+		if (data == NULL)
+			continue;
+		data->indexTexture_ = textureIndex;
+		if (data->rcDelay_.left < 0)
+			data->rcDelay_ = rcDelay;
+		listData_[iData] = data;
+	}
+
+	listReadPath_.insert(path);
+	Logger::WriteTop(StringUtility::Format(L"弾データを読み込みました:%s", path.c_str()));
+		return true;
 }
 void StgShotDataList::_ScanShot(std::vector<ref_count_ptr<StgShotData>::unsync>& listData, Scanner& scanner)
 {
@@ -385,7 +382,7 @@ void StgShotDataList::_ScanShot(std::vector<ref_count_ptr<StgShotData>::unsync>&
 	data->colorDelay_ = defaultDelayColor_;
 	int id = -1;
 
-	while (true) {
+	while (!scanner.HasError()) {
 		tok = scanner.Next();
 		if (tok.GetType() == Token::TK_CLOSEC) {
 			break;
@@ -397,6 +394,7 @@ void StgShotDataList::_ScanShot(std::vector<ref_count_ptr<StgShotData>::unsync>&
 				id = scanner.Next().GetInteger();
 			} else if (element == L"rect") {
 				std::vector<std::wstring> list = _GetArgumentList(scanner);
+				if (list.size() < 4) { scanner.Fail(L"Invalid argument count"); break; }
 				RECT rect;
 				rect.left = StringUtility::ToInteger(list[0]);
 				rect.top = StringUtility::ToInteger(list[1]);
@@ -405,12 +403,14 @@ void StgShotDataList::_ScanShot(std::vector<ref_count_ptr<StgShotData>::unsync>&
 				data->rcSrc_ = rect;
 			} else if (element == L"delay_color") {
 				std::vector<std::wstring> list = _GetArgumentList(scanner);
+				if (list.size() < 3) { scanner.Fail(L"Invalid argument count"); break; }
 				data->colorDelay_ = D3DCOLOR_ARGB(255,
 					StringUtility::ToInteger(list[0]),
 					StringUtility::ToInteger(list[1]),
 					StringUtility::ToInteger(list[2]));
 			} else if (element == L"delay_rect") {
 				std::vector<std::wstring> list = _GetArgumentList(scanner);
+				if (list.size() < 4) { scanner.Fail(L"Invalid argument count"); break; }
 				RECT rect;
 				rect.left = StringUtility::ToInteger(list[0]);
 				rect.top = StringUtility::ToInteger(list[1]);
@@ -500,7 +500,7 @@ void StgShotDataList::_ScanAnimation(ref_count_ptr<StgShotData>::unsync shotData
 		tok = scanner.Next();
 	scanner.CheckType(tok, Token::TK_OPENC);
 
-	while (true) {
+	while (!scanner.HasError()) {
 		tok = scanner.Next();
 		if (tok.GetType() == Token::TK_CLOSEC)
 			break;
@@ -537,7 +537,7 @@ std::vector<std::wstring> StgShotDataList::_GetArgumentList(Scanner& scanner)
 	Token& tok = scanner.Next();
 
 	if (tok.GetType() == Token::TK_OPENP) {
-		while (true) {
+		while (!scanner.HasError()) {
 			tok = scanner.Next();
 			int type = tok.GetType();
 			if (type == Token::TK_CLOSEP)
@@ -591,10 +591,9 @@ RECT StgShotData::GetRect(int frame)
 
 	return res;
 }
-ref_count_ptr<Texture> StgShotData::GetTexture()
+ref_count_ptr<Texture> const& StgShotData::GetTexture()
 {
-	ref_count_ptr<Texture> res = listShotData_->GetTexture(indexTexture_);
-	return res;
+	return listShotData_->GetTexture(indexTexture_);
 }
 StgShotRenderer* StgShotData::GetRenderer()
 {
@@ -691,7 +690,7 @@ void ShotView::_SetVertexUV(VERTEX_TLX& vertex, float u, float v)
 	if (shotData == NULL)
 		return;
 
-	ref_count_ptr<Texture> texture = shotData->GetTexture();
+	auto const& texture = shotData->GetTexture();
 	int width = texture->GetWidth();
 	int height = texture->GetHeight();
 	vertex.texcoord.x = u / width;
@@ -714,7 +713,7 @@ int ShotView::GetRenderPriorityI(){
     return int(data.priority[row]*(objects->GetRenderBucketCapacity()-1)+.5);
 }
 void ShotView::RegisterTarget(StgIntersectionTarget* target){
-    target->SetObject(NULL);
+    target->SetObject({});
     target->world=objects;
     target->normal=idObject_;
     target->generation=objects->Ticket(idObject_);
@@ -759,19 +758,25 @@ auto StgStageScriptObjectManager::Hit(int id,bool create)->ref_count_weak_ptr<St
         if(!create)return {};
         contact=&hits.get(id);
         *contact=new ColumnHit(*this,id);
+        if(auto* record=Extras().records.find(id)){
+            static_cast<IntersectionState&>(**contact)=std::move(*record);
+            Extras().records.erase(id);
+        }
     }
     ref_count_weak_ptr<ShotContact>::unsync weak=*contact;
     return weak;
 }
 void ShotView::AddShot(int frame,int id,int radius,int angle){
+    if(!objects->Shot(id))return;
     objects->ActivateObject(id,false);
     auto& queue=objects->Extras().pending.get(idObject_);
-    queue.add({unsigned(frame),unsigned(id),double(radius),double(angle)});
+    queue.add({unsigned(frame),unsigned(id),double(radius),double(angle),objects->Ticket(id)});
 }
 void ShotView::_AddReservedShotWork(){
     auto* q=objects->Extras().pending.find(idObject_);
     if(!q)return;
     q->step([&](auto const& entry){
+        if(!objects->Same(entry.id,entry.ticket))return;
         ShotView child(*objects,entry.id);
         if(!child.valid()||child.IsDeleted())return;
         bool straight=form()==Beam::straight;
@@ -813,71 +818,38 @@ void ShotView::Work(){
     if(form()!=Beam::normal){move_beam();return;}
     auto* move=motion();
     if(!data.delay[row])move->_Move();
-    if(auto* p=move->GetPattern();p&&p->GetShotDataID()!=StgMovePattern::NO_CHANGE)SetShotDataID(p->GetShotDataID());
+    if(auto* p=move->GetPattern();p&&p->GetShotDataID()!=StgMovePattern::NO_CHANGE && p->GetShotDataID()!=data.image[row])SetShotDataID(p->GetShotDataID());
     if(!data.delay[row])_AddReservedShotWork();
     data.advance(row);
     check_end(true);
 }
-void ShotView::_SendDeleteEvent(int bit)
-{
-	if (data.side[row] != ShotView::OWNER_ENEMY)
-		return;
-
-	StgStageScriptManager* stageScriptManager = stageController_->GetScriptManagerP();
-	ref_count_ptr<ManagedScript> scriptShot = stageScriptManager->GetShotScript();
-	if (scriptShot == NULL)
-		return;
-
-	StgShotManager* shotManager = stageController_->GetShotManager();
-	bool bSendEnable = shotManager->IsDeleteEventEnable(bit);
-	if (!bSendEnable)
-		return;
-
-	int posX = GetPositionX();
-	int posY = GetPositionY();
-
-	double const listPos[]{double(posX),double(posY)};
-
-	int typeEvent = 0;
-	switch (bit) {
-	case StgShotManager::BIT_EV_DELETE_IMMEDIATE:
-		typeEvent = StgStageShotScript::EV_DELETE_SHOT_IMMEDIATE;
-		break;
-	case StgShotManager::BIT_EV_DELETE_TO_ITEM:
-		typeEvent = StgStageShotScript::EV_DELETE_SHOT_TO_ITEM;
-		break;
-	case StgShotManager::BIT_EV_DELETE_FADE:
-		typeEvent = StgStageShotScript::EV_DELETE_SHOT_FADE;
-		break;
-	}
-
+void ShotView::_SendDeleteEvent(int bit,std::optional<POINT> snapshot){
+    if(!snapshot && data.side[row]!=OWNER_ENEMY)return;
+    auto scriptShot=stageController_->GetScriptManagerP()->GetShotScript();
+    if(scriptShot==NULL || !stageController_->GetShotManager()->IsDeleteEventEnable(bit))return;
+    POINT point=snapshot?*snapshot:POINT{LONG(GetPositionX()),LONG(GetPositionY())};
+    double const listPos[]{double(point.x),double(point.y)};
+    int typeEvent=bit==StgShotManager::BIT_EV_DELETE_IMMEDIATE?StgStageShotScript::EV_DELETE_SHOT_IMMEDIATE:
+        bit==StgShotManager::BIT_EV_DELETE_TO_ITEM?StgStageShotScript::EV_DELETE_SHOT_TO_ITEM:StgStageShotScript::EV_DELETE_SHOT_FADE;
 	gstd::value const listScriptValue[]{scriptShot->CreateRealValue(idObject_),scriptShot->CreateRealArrayValue(listPos)};
 	scriptShot->RequestEvent(typeEvent, listScriptValue);
 }
 StgShotData* ShotView::_GetShotData()
 {
-	StgShotData* res = NULL;
-	StgShotManager* shotManager = stageController_->GetShotManager();
-	StgShotDataList* dataList = (data.side[row] == ShotView::OWNER_PLAYER) ? shotManager->GetPlayerShotDataList() : shotManager->GetEnemyShotDataList();
-
-	if (dataList != NULL) {
-		res = dataList->GetData(data.image[row]).GetPointer();
-	}
-
-	return res;
+    auto* manager=stageController_->GetShotManager();
+    auto* list=data.side[row]==OWNER_PLAYER?manager->GetPlayerShotDataList():manager->GetEnemyShotDataList();
+    return list?list->GetData(data.image[row]).GetPointer():nullptr;
 }
 void ShotView::ConvertToItem(){
-	if (IsDeleted())
-		return;
-
-	if (data.rules[row].convert) {
-		if(form()==Beam::normal)_ConvertToItemAndSendEvent();else convert_beam();
-        if(IsDeleted())return;
-		_SendDeleteEvent(StgShotManager::BIT_EV_DELETE_TO_ITEM);
-	}
-
-	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-	objectManager->DeleteObject(idObject_);
+    if(IsDeleted())return;
+    auto ticket=objects->Ticket(idObject_);
+    if(data.rules[row].convert){
+        bool enemy=data.side[row]==OWNER_ENEMY;
+        int x=GetPositionX(),y=GetPositionY();
+        if(form()==Beam::normal)_ConvertToItemAndSendEvent();else convert_beam();
+        if(enemy)_SendDeleteEvent(StgShotManager::BIT_EV_DELETE_TO_ITEM,POINT{x,y});
+    }
+    if(objects->Same(idObject_,ticket))objects->DeleteObject(idObject_);
 }
 void ShotView::DeleteImmediate(){
 	if (IsDeleted())
@@ -896,6 +868,7 @@ void ShotView::_AddIntersectionRelativeTarget()
 	if (data.fade[row] >= 0)
 		return;
 	if(auto hit=objects->Hit(idObject_,false);hit!=NULL)hit->ClearIntersected();
+    else if(auto* record=objects->Extras().records.find(idObject_))record->ClearIntersected();
 	if (IsDeleted())
 		return;
 	if (data.rules[row].custom)
@@ -911,7 +884,7 @@ void ShotView::_AddIntersectionRelativeTarget()
 	std::vector<DxCircle>* listCircle = shotData->GetIntersectionCircleList();
 	auto& boxes=objects->Extras().boxes.get(idObject_);
     if(boxes.size()!=listCircle->size()){
-        for(auto& box:boxes)box->SetObject(NULL);
+        for(auto& box:boxes)box->SetObject({});
         boxes.clear();
         for (int iTarget = 0; iTarget < listCircle->size(); iTarget++) {
 			ref_count_ptr<StgIntersectionTarget_Circle>::unsync target = ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE));
@@ -1131,7 +1104,7 @@ void ShotView::RenderOnShotManager(engine::math::Mat4& matO)
 
 	//if(bIntersected_)color = D3DCOLOR_ARGB(255, 255, 0, 0);//接触テスト
 
-	auto texture=shotData->GetTexture();
+	auto const& texture=shotData->GetTexture();
     VERTEX_TLX verts[4];
 	int srcX[] = { rcSrc.left, rcSrc.right, rcSrc.left, rcSrc.right };
 	int srcY[] = { rcSrc.top, rcSrc.top, rcSrc.bottom, rcSrc.bottom };
@@ -1217,6 +1190,7 @@ void ShotView::RegistIntersectionTarget()
     if(form()==Beam::normal){_AddIntersectionRelativeTarget();return;}
     if(data.delay[row]>0 || data.fade[row]>=0)return;
     if(auto hit=objects->Hit(idObject_,false);hit!=NULL)hit->ClearIntersected();
+    else if(auto* record=objects->Extras().records.find(idObject_))record->ClearIntersected();
     auto* manager=stageController_->GetIntersectionManager();
     for(auto& target:GetIntersectionTargetList())manager->AddTarget(target);
 }
@@ -1264,7 +1238,7 @@ void ShotView::move_beam(){
         history().push({GetPositionX(),GetPositionY()},beams.length[i]);
     }else if(form()==Beam::straight){
         auto* p=moving->GetPattern();
-        if(p&&p->GetShotDataID()!=StgMovePattern::NO_CHANGE)SetShotDataID(p->GetShotDataID());
+        if(p&&p->GetShotDataID()!=StgMovePattern::NO_CHANGE && p->GetShotDataID()!=data.image[row])SetShotDataID(p->GetShotDataID());
     }else if(data.delay[row]<=0){
         auto& x=beams.tail_x[i];
         auto& y=beams.tail_y[i];
@@ -1341,19 +1315,18 @@ void ShotView::beam_targets(std::vector<ref_count_ptr<StgIntersectionTarget>::un
 void ShotView::convert_beam(){
     auto* items=stageController_->GetItemManager();
     auto script=stageController_->GetScriptManagerP()->GetItemScript();
+    bool ready=!data.delay[row];
     auto emit=[&](double x,double y){
-        if(script!=NULL){
-            double const pos[]{x,y};
-            gstd::value const args[]{script->CreateRealValue(idObject_),script->CreateRealArrayValue(pos)};
-            script->RequestEvent(StgStageScript::EV_DELETE_SHOT_TO_ITEM,args);
-        }
-        if(!IsDeleted() && items->IsDefaultBonusItemEnable() && !data.delay[row])items->Bonus(x,y);
+        if(script==NULL)return;
+        double const pos[]{x,y};
+        gstd::value const args[]{script->CreateRealValue(idObject_),script->CreateRealArrayValue(pos)};
+        script->RequestEvent(StgStageScript::EV_DELETE_SHOT_TO_ITEM,args);
     };
-    // Event handlers can grow the sparse pool. Reacquire by id after each event.
+    auto reward=[&](double x,double y){if(items->IsDefaultBonusItemEnable())items->Bonus(x,y);};
     if(form()==Beam::curve){
-        for(std::size_t n=0;!IsDeleted() && n<history().size();++n){
-            auto p=history()[n];
-            emit(p.x,p.y);
+        auto points=history();
+        for(std::size_t n=0;n<points.size();++n){
+            auto p=points[n];emit(p.x,p.y);if(ready)reward(p.x,p.y);
         }
         return;
     }
@@ -1361,16 +1334,10 @@ void ShotView::convert_beam(){
     auto i=slot();
     auto x=GetPositionX(),y=GetPositionY();
     bool loose=form()==Beam::loose;
-    int distance=loose?int(std::sqrt(Math::Square(beams.tail_x[i]-x)+Math::Square(beams.tail_y[i]-y))):0;
+    double distance=loose?int(std::sqrt(Math::Square(beams.tail_x[i]-x)+Math::Square(beams.tail_y[i]-y))):beams.length[i];
     auto d=engine::simd::sincos(Math::DegreeToRadian(loose?GetDirectionAngle():beams.direction[i]));
-    for(double t=0;t<(loose?distance:beams.length[i]);){
-        if(loose)emit(int(x)-t*d.cosine,int(y)-t*d.sine);
-        else emit(int(x)+t*d.cosine,int(y)+t*d.sine);
-        if(IsDeleted())return;
-        double next=t+beams.item_spacing[i];
-        if(!(next>t))return;
-        t=next;
-    }
+    engine::world::BeamConversion{int(x),int(y),distance,double(beams.item_spacing[i]),
+        loose?-d.cosine:d.cosine,loose?-d.sine:d.sine,ready}.run(emit,reward);
 }
 
 void ShotView::draw_loose(engine::math::Mat4& matO)

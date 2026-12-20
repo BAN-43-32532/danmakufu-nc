@@ -1,4 +1,5 @@
 #include "StgEnemy.hpp"
+import std;
 #include "StgSystem.hpp"
 
 /**********************************************************
@@ -41,12 +42,13 @@ void StgEnemyManager::RegistIntersectionTarget()
 		}
 	}
 }
-void StgEnemyManager::SetBossSceneObject(ref_count_ptr<StgEnemyBossSceneObject>::unsync obj)
+bool StgEnemyManager::SetBossSceneObject(ref_count_ptr<StgEnemyBossSceneObject>::unsync obj)
 {
 	if (objBossScene_ != NULL && !objBossScene_->IsDeleted())
-		throw gstd::wexception(L"すでにEnemyBossSceneオブジェクトが存在します");
+		return false;
 
 	objBossScene_ = obj;
+	return true;
 }
 ref_count_ptr<StgEnemyBossSceneObject>::unsync StgEnemyManager::GetBossSceneObject()
 {
@@ -103,15 +105,21 @@ void StgEnemyObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownT
 {
 	double damage = 0;
 	if (otherTarget->GetTargetType() == StgIntersectionTarget::TYPE_PLAYER_SHOT) {
-		StgShotObject* shot = (StgShotObject*)otherTarget->GetObject().GetPointer();
-		if (shot != NULL) {
-			damage = shot->GetDamage();
-			if (shot->IsSpellFactor())
-				damage = damage * rateDamageSpell_ / 100;
-			else
-				damage = damage * rateDamageShot_ / 100;
-			intersectedPlayerShotCount_++;
-		}
+        auto* w=otherTarget->world;
+        int id=otherTarget->normal;
+        bool spell;
+        if(w){
+            if(!w->Same(id,otherTarget->generation)||!w->Shot(id))return;
+            auto row=w->Index(id);
+            damage=w->shots_.damage[row];
+            spell=w->shots_.rules[row].spell;
+        }else{
+            auto* shot=dynamic_cast<ShotContact*>(otherTarget->GetObject().GetPointer());
+            if(!shot)return;
+            damage=shot->GetDamage();spell=shot->IsSpellFactor();
+        }
+        damage=damage*(spell?rateDamageSpell_:rateDamageShot_)/100;
+        ++intersectedPlayerShotCount_;
 	} else if (otherTarget->GetTargetType() == StgIntersectionTarget::TYPE_PLAYER_SPELL) {
 		StgPlayerSpellObject* spell = (StgPlayerSpellObject*)otherTarget->GetObject().GetPointer();
 		if (spell != NULL) {
@@ -305,7 +313,7 @@ void StgEnemyBossSceneObject::Activate()
 			_int64 idScript = data->GetScriptID();
 			ref_count_ptr<ManagedScript> script = scriptManager->GetScript(idScript);
 			if (script == NULL)
-				throw gstd::wexception(StringUtility::Format(L"読み込まれていないスクリプト：%s", data->GetPath().c_str()).c_str());
+				return scriptManager->SetError(StringUtility::Format(L"読み込まれていないスクリプト：%s", data->GetPath().c_str()));
 			if (!script->IsLoad()) {
 				int count = 0;
 				while (!script->IsLoad()) {
@@ -336,7 +344,7 @@ void StgEnemyBossSceneObject::Activate()
 			}
 
 			if (listLife.size() == 0)
-				throw gstd::wexception(StringUtility::Format(L"敵ライフを適切に返していません。(%s)", data->GetPath().c_str()).c_str());
+				return scriptManager->SetError(StringUtility::Format(L"敵ライフを適切に返していません。(%s)", data->GetPath().c_str()));
 			data->SetLifeList(listLife);
 
 			//タイマー読み込み
@@ -508,8 +516,7 @@ StgEnemyBossSceneData::StgEnemyBossSceneData()
 int StgEnemyBossSceneData::GetEnemyBossIdInCreate()
 {
 	if (countCreate_ >= listEnemyObject_.size()) {
-		std::wstring log = StringUtility::Format(L"EnemyBossオブジェクトはこれ以上作成できません:%d", countCreate_);
-		throw gstd::wexception(log.c_str());
+		return -1;
 	}
 
 	ref_count_ptr<StgEnemyBossObject>::unsync obj = listEnemyObject_[countCreate_];

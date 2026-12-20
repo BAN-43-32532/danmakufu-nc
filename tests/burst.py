@@ -43,13 +43,13 @@ def prepare(folder):
 
 
 def run(folder, exe, label, n, pulse=0):
-    game = folder/'dnh_woo2.exe'
+    game = folder/'dnc.exe'
     shutil.copyfile(exe, game)
     output = folder/(label+'.txt')
     data = folder/'script/th_hsob/data'
     if data.exists():
         data.rename(folder/(label+'.previous-data'))
-    log = folder/'dnh_woo2.log'
+    log = folder/'dnc.log'
     if log.exists():
         log.rename(folder/(label+'.previous-log'))
     args = [str(game),'--frame-samples','--keys','route.keys','--live-stage',

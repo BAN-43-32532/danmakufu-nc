@@ -1,11 +1,8 @@
-#include "../gstd/Order.hpp"
-#include "DirectSound.hpp"
-#include "../Compatibility.hpp"
-#include <algorithm>
-#include <expected>
 #include <cstdio>
-#include <span>
-#include <utility>
+#include "DirectSound.hpp"
+import std;
+#include "../gstd/Order.hpp"
+#include "../Compatibility.hpp"
 #include "../gstd/EngineServices.hpp"
 
 using namespace gstd;
@@ -45,7 +42,7 @@ bool DirectSoundManager::Initialize(HWND, bool silent, EngineServices* services)
 {
 	if (thisBase_) return false;
 	thisBase_ = this;
-	session_ = std::make_shared<AudioSession>(silent, services ? &services->audio : nullptr);
+	session_ = std::make_unique<AudioSession>(silent, services ? &services->audio : nullptr);
 	for (int i = 0; i < 3; ++i) CreateSoundDivision(i);
 	return true;
 }
@@ -91,6 +88,11 @@ void DirectSoundManager::Update()
 			auto& players = it->second;
 			for (auto next = players.begin(); next != players.end();) {
 				auto player = next++;
+				if ((*player)->deleted_.load()) {
+					(*player)->Stop();
+					retired.splice(retired.end(), players, player);
+					continue;
+				}
 				auto handle = (*player)->voice_->handle;
 				auto state = handle.index < activity.size() ? activity[handle.index] : audio::VoiceActivity{};
 				if (!woo::keep_player(state.generation == handle.generation, state.auto_delete, state.playing))
@@ -104,13 +106,13 @@ void DirectSoundManager::Update()
 ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool createAlways)
 {
 	auto& system = session_->system;
+	path = PathProperty::GetUnique(path);
 	if (!createAlways) {
 		Lock guard(lock_);
 		if (auto it = mapPlayer_.find(path); it != mapPlayer_.end())
 			for (auto& player : it->second)
-				if (system.sample_rate(player->voice_->handle)) return player;
+				if (player->reusable_ && !player->deleted_.load() && system.sample_rate(player->voice_->handle)) return player;
 	}
-	path = PathProperty::GetUnique(path);
 	auto source = EngineServices::OpenSource(*FileManager::GetBase(), path);
 	if (!source || source->size() <= 64) {
 		Logger::WriteTop(ErrorUtility::GetFileNotFoundErrorMessage(path));
@@ -188,8 +190,12 @@ bool SoundPlayer::Play(PlayStyle& style)
 	if (!s) return false;
 	audio::PlayParams p{style.GetStartTime(), style.IsLoopEnable(), style.GetLoopStartTime(),
 		style.GetLoopEndTime()};
-	auto snapshot = s->system.voice_snapshot(voice_->handle);
-	if (!snapshot) return false;
+	auto snapshot = s->system.voice_snapshot(voice_->handle, false);
+	if (!snapshot) {
+		if (!play_error_logged_.exchange(true))
+			Logger::WriteTop(L"Audio play failed (invalid_handle): " + path_);
+		return false;
+	}
 	p.resume_from_pause = style.IsRestart();
 	p.retrigger_if_playing = woo::retrigger(fileBytes_, snapshot->stream);
 	if (auto manager = DirectSoundManager::GetBase(); manager && !p.retrigger_if_playing) {
@@ -198,11 +204,13 @@ bool SoundPlayer::Play(PlayStyle& style)
 	}
 	auto& audio = s->system;
 	woo::Order::mark(woo::Order::sound,p.retrigger_if_playing);
-	if (!s->trace) return audio.play(voice_->handle, p).has_value();
-	// The headless game advances on one thread. Count starts, including accepted restarts.
-	auto before = audio.output_status().voices_played;
+	auto before = s->trace ? audio.output_status().voices_played : 0;
 	auto result = audio.play(voice_->handle, p);
-	std::printf("audio_event frame=%llu active=%d local=%d started=%llu file=%ls\n",
+	if (result)
+		play_error_logged_.store(false, std::memory_order_relaxed);
+	else if (!play_error_logged_.exchange(true))
+		Logger::WriteTop(StringUtility::Format(L"Audio play failed (error=%d): %s", int(result.error()), path_.c_str()));
+	if (s->trace) std::printf("audio_event frame=%llu active=%d local=%d started=%llu file=%ls\n",
 		s->frame, snapshot->playing, p.retrigger_if_playing, audio.output_status().voices_played - before,
 		PathProperty::GetFileName(path_).c_str());
 	return result.has_value();
@@ -211,7 +219,7 @@ WAVEFORMATEX SoundPlayer::GetWaveFormat()
 {
 	WAVEFORMATEX format{};
 	if (auto s = voice_->owner.lock()) {
-		auto snapshot = s->system.voice_snapshot(voice_->handle);
+		auto snapshot = s->system.voice_snapshot(voice_->handle, false);
 		if (snapshot) {
 			format.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
 			format.nSamplesPerSec = snapshot->stream.sample_rate;
@@ -265,10 +273,7 @@ void SoundPlayer::SetAutoDelete(bool enabled)
 {
 	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->system.set_auto_delete(voice_->handle, enabled);
 }
-void SoundPlayer::Delete()
-{
-	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->system.destroy_voice(voice_->handle);
-}
+void SoundPlayer::Delete() { deleted_.store(true); }
 double SoundPlayer::GetVolumeRate()
 {
 	auto s = voice_->owner.lock();
@@ -291,75 +296,72 @@ bool DirectSoundManager::AddSoundInfoFromFile(std::wstring path)
 	}
 
 	int sizeFile = reader->GetFileSize();
-	std::vector<char> text;
-	text.resize(sizeFile + 1);
-	reader->Read(&text[0], sizeFile);
-	text[sizeFile] = '\0';
+	if (sizeFile < 0) return false;
+	std::vector<char> text(static_cast<size_t>(sizeFile) + 1);
+	if (reader->Read(text.data(), sizeFile) != DWORD(sizeFile)) return false;
 
 	Scanner scanner(text);
-	try {
-		while (scanner.HasNext()) {
-			Token& tok = scanner.Next();
-			if (tok.GetType() == Token::TK_EOF) //Eofの識別子が来たらファイルの調査終了
-			{
-				break;
-			} else if (tok.GetType() == Token::TK_ID) {
-				std::wstring element = tok.GetElement();
-				if (element == L"SoundInfo") {
+	while (scanner.HasNext()) {
+		Token& tok = scanner.Next();
+		if (tok.GetType() == Token::TK_EOF)
+			break;
+
+		if (tok.GetType() == Token::TK_ID) {
+			std::wstring element = tok.GetElement();
+			if (element == L"SoundInfo") {
+				tok = scanner.Next();
+				if (tok.GetType() == Token::TK_NEWLINE)
 					tok = scanner.Next();
-					if (tok.GetType() == Token::TK_NEWLINE)
+				scanner.CheckType(tok, Token::TK_OPENC);
+
+				ref_count_ptr<SoundInfo> info = new SoundInfo();
+				while (scanner.HasNext()) {
+					tok = scanner.Next();
+					if (tok.GetType() == Token::TK_CLOSEC)
+						break;
+					if (tok.GetType() != Token::TK_ID)
+						continue;
+
+					element = tok.GetElement();
+					if (element == L"name") {
+						scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
 						tok = scanner.Next();
-					scanner.CheckType(tok, Token::TK_OPENC);
-
-
-					ref_count_ptr<SoundInfo> info = new SoundInfo();
-					while (scanner.HasNext()) {
+						info->name_ = tok.GetString();
+					}
+					if (element == L"title") {
+						scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
 						tok = scanner.Next();
-						if (tok.GetType() == Token::TK_CLOSEC)
-							break;
-						if (tok.GetType() != Token::TK_ID)
-							continue;
-
-						element = tok.GetElement();
-						if (element == L"name") {
-							scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-							tok = scanner.Next();
-							info->name_ = tok.GetString();
-						}
-						if (element == L"title") {
-							scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-							tok = scanner.Next();
-							info->title_ = tok.GetString();
-						}
-						if (element == L"loop_start_time") {
-							scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-							tok = scanner.Next();
-							info->timeLoopStart_ = tok.GetReal();
-						}
-						if (element == L"loop_end_time") {
-							scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-							tok = scanner.Next();
-							info->timeLoopEnd_ = tok.GetReal();
-						}
+						info->title_ = tok.GetString();
 					}
-
-					if (!info->name_.empty()) {
-						Lock lock(lock_);
-						const auto name = PathProperty::GetFileName(info->name_);
-						mapInfo_[name] = info;
-						std::wstring log = StringUtility::Format(L"音声情報設定:path[%s] title[%s] start[%.3f] end[%.3f]",
-							name.c_str(), info->GetTitle().c_str(), info->GetLoopStartTime(), info->GetLoopEndTime());
-						Logger::WriteTop(log);
+					if (element == L"loop_start_time") {
+						scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
+						tok = scanner.Next();
+						info->timeLoopStart_ = tok.GetReal();
 					}
+					if (element == L"loop_end_time") {
+						scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
+						tok = scanner.Next();
+						info->timeLoopEnd_ = tok.GetReal();
+					}
+				}
+
+				if (!scanner.HasError() && !info->name_.empty()) {
+					Lock lock(lock_);
+					const auto name = PathProperty::GetFileName(info->name_);
+					mapInfo_[name] = info;
+					std::wstring log = StringUtility::Format(L"音声情報設定:path[%s] title[%s] start[%.3f] end[%.3f]",
+						name.c_str(), info->GetTitle().c_str(), info->GetLoopStartTime(), info->GetLoopEndTime());
+					Logger::WriteTop(log);
 				}
 			}
 		}
+	}
 
-		res = true;
-	} catch (gstd::wexception& e) {
+		res = !scanner.HasError();
+		if (!res) {
 		int line = scanner.GetCurrentLine();
 		std::wstring log = StringUtility::Format(L"音声情報読み込み失敗:path[%s] line[%d] msg[%s]",
-			path.c_str(), line, e.what());
+			path.c_str(), line, scanner.GetErrorMessage().c_str());
 		Logger::WriteTop(log);
 	}
 

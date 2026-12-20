@@ -1,14 +1,18 @@
 module;
 #include <cstdlib>
+#include <emmintrin.h>
 #include <libdeflate.h>
 #include <shlwapi.h>
 #include <wincodec.h>
 #include <windows.h>
+#include <objbase.h>
+#include <unknwn.h>
+
+module dnc.engine.image;
+import std;
+import dnc.engine.core.types;
 
 #include "../graphics/com.hpp"
-module dnh.engine.image;
-import std;
-import dnh.engine.core.types;
 
 namespace engine::image {
 namespace {
@@ -78,6 +82,16 @@ auto be32(byte const* p) -> unsigned { return (be16(p) << 16u) | be16(p + 2); }
 
 auto header(bytes_view data) -> result<ImageInfo> {
   auto const*    p = data.data();
+  if (data.size() >= 4 && std::memcmp(p, "DDS ", 4) == 0) {
+    if (data.size() < 128 || le32(p + 4) != 124 || le32(p + 76) != 32) return invalid;
+    if (!(le32(p + 80) & 4u) || std::memcmp(p + 84, "DXT5", 4) || le32(p + 112) || le32(p + 24) > 1)
+      return std::unexpected(error::unsupported_format);
+    auto const w = le32(p + 16), h = le32(p + 12);
+    // Only the top 2D surface is consumed. Some writers store a row pitch in dwLinearSize.
+    auto const blocks = ((w + 3uz) / 4) * ((h + 3uz) / 4);
+    if (blocks > (data.size() - 128) / 16) return invalid;
+    return ImageInfo{image_format::dds_bc3, w, h, 4};
+  }
   constexpr byte signature[]{137, 80, 78, 71, 13, 10, 26, 10};
   if (std::ranges::starts_with(data, signature)) {
     if (data.size() < 33 || be32(p + 8) != 13 || be32(p + 12) != 0x49484452 || p[26] || p[27] || p[28] > 1)
@@ -113,6 +127,39 @@ auto put(Image& image, unsigned x, unsigned y, pixel const& color) -> void {
   std::ranges::copy(color, image.rgba.data() + 4uz * (y * image.width + x));
 }
 
+auto rgb565(unsigned word) -> pixel {
+  auto const r = word >> 11, g = (word >> 5) & 63u, b = word & 31u;
+  return {byte((r << 3) | (r >> 2)), byte((g << 2) | (g >> 4)), byte((b << 3) | (b >> 2)), 255};
+}
+
+auto bc3(bytes_view blocks, Image& image) -> void {
+  image.rgba.resize(4uz * image.width * image.height);
+  for (unsigned y = 0; y < image.height; y += 4) {
+    for (unsigned x = 0; x < image.width; x += 4, blocks = blocks.subspan(16)) {
+      auto const* p = blocks.data();
+      std::array<byte, 8> alpha{p[0], p[1], 0, 0, 0, 0, 0, 255};
+      auto const steps = p[0] > p[1] ? 7u : 5u;
+      for (unsigned i = 1; i < steps; ++i)
+        alpha[i + 1] = byte(((steps - i) * p[0] + i * p[1]) / steps);
+      // BC3 always uses four colors, including when endpoint 0 <= endpoint 1.
+      std::array<pixel, 4> colors{rgb565(le16(p + 8)), rgb565(le16(p + 10)), {}, {}};
+      for (unsigned i = 0; i < 3; ++i) {
+        colors[2][i] = byte((2 * colors[0][i] + colors[1][i]) / 3);
+        colors[3][i] = byte((colors[0][i] + 2 * colors[1][i]) / 3);
+      }
+      auto const a = std::uint64_t{le32(p + 2)} | (std::uint64_t{le16(p + 6)} << 32);
+      auto const c = le32(p + 12);
+      for (unsigned i = 0; i < 16; ++i) {
+        auto const u = x + i % 4, v = y + i / 4;
+        if (u >= image.width || v >= image.height) continue;
+        auto color = colors[(c >> (2 * i)) & 3u];
+        color[3] = alpha[(a >> (3 * i)) & 7u];
+        put(image, u, v, color);
+      }
+    }
+  }
+}
+
 struct Pass {
   unsigned x, y, dx, dy;
 };
@@ -128,33 +175,146 @@ constexpr Pass passes[]{
   {0, 0, 1, 1}
 };
 
-auto unfilter(byte filter, std::span<byte> row, bytes_view previous, unsigned stride) -> bool {
-  auto const first = std::min<std::size_t>(stride, row.size());
+template<unsigned Count = 4>
+auto load_pixel(byte const* src) -> __m128i {
+  int bits{};
+  std::memcpy(&bits, src, Count);
+  return _mm_cvtsi32_si128(bits);
+}
+
+template<unsigned Stride>
+auto store_pixel(byte* dst, __m128i x) -> void {
+  // A four-byte RGB store would overwrite the next residual for in-place rows.
+  int const bits = _mm_cvtsi128_si32(x);
+  std::memcpy(dst, &bits, Stride);
+}
+
+auto unfilter_up_sse2(byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
+  if (!prev) {
+    if (dst != src) std::copy_n(src, n, dst);
+    return;
+  }
+  std::size_t i{};
+  for (; i + 16 <= n; i += 16) {
+    auto const x = _mm_loadu_si128(reinterpret_cast<__m128i_u const*>(src + i));
+    auto const b = _mm_loadu_si128(reinterpret_cast<__m128i_u const*>(prev + i));
+    _mm_storeu_si128(reinterpret_cast<__m128i_u*>(dst + i), _mm_add_epi8(x, b));
+  }
+  for (; i < n; ++i) dst[i] = static_cast<byte>(src[i] + prev[i]);
+}
+
+auto paeth(int a, int b, int c) -> int {
+  auto const pa = std::abs(b - c), pb = std::abs(a - c), pc = std::abs(a + b - 2 * c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+
+template<unsigned Stride>
+auto unfilter_sub_sse2(byte* dst, byte const* src, std::size_t n) -> void {
+  if (dst != src) std::copy_n(src, Stride, dst);
+  auto        a = load_pixel<Stride>(dst);
+  std::size_t i = Stride;
+  for (; i + 4 <= n; i += Stride) {
+    a = _mm_add_epi8(a, load_pixel(src + i));
+    store_pixel<Stride>(dst + i, a);
+  }
+  for (; i < n; ++i) dst[i] = static_cast<byte>(src[i] + dst[i - Stride]);
+}
+
+template<unsigned Stride>
+auto unfilter_avg_sse2(byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
+  auto const zero = _mm_setzero_si128();
+  auto       a16  = zero;
+  std::size_t i{};
+  for (; i + 4 <= n; i += Stride) {
+    auto const b16  = prev ? _mm_unpacklo_epi8(load_pixel(prev + i), zero) : zero;
+    auto const mean = _mm_srli_epi16(_mm_add_epi16(a16, b16), 1);
+    auto const out  = _mm_add_epi8(load_pixel(src + i), _mm_packus_epi16(mean, zero));
+    store_pixel<Stride>(dst + i, out);
+    a16 = _mm_unpacklo_epi8(out, zero);
+  }
+  for (; i < n; ++i) {
+    int const a = i >= Stride ? dst[i - Stride] : 0, b = prev ? prev[i] : 0;
+    dst[i] = static_cast<byte>(src[i] + ((a + b) >> 1));
+  }
+}
+
+template<unsigned Stride>
+auto unfilter_paeth_sse2(byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
+  if (!prev) return unfilter_sub_sse2<Stride>(dst, src, n);
+  for (unsigned k = 0; k < Stride; ++k) dst[k] = static_cast<byte>(src[k] + prev[k]);
+  auto const zero = _mm_setzero_si128();
+  auto const distance = [](__m128i x, __m128i y) {
+    return _mm_max_epi16(_mm_sub_epi16(x, y), _mm_sub_epi16(y, x));
+  };
+  auto a16 = _mm_unpacklo_epi8(load_pixel<Stride>(dst), zero);
+  auto c16 = _mm_unpacklo_epi8(load_pixel<Stride>(prev), zero);
+  std::size_t i = Stride;
+  for (; i + 4 <= n; i += Stride) {
+    auto const b16 = _mm_unpacklo_epi8(load_pixel(prev + i), zero);
+    auto const pa  = distance(b16, c16);
+    auto const pb  = distance(a16, c16);
+    auto const pc  = distance(_mm_add_epi16(a16, b16), _mm_add_epi16(c16, c16));
+    // Use strict comparisons so equal distances prefer left, then up, then upper left.
+    auto const skip_a = _mm_or_si128(_mm_cmpgt_epi16(pa, pb), _mm_cmpgt_epi16(pa, pc));
+    auto const skip_b = _mm_cmpgt_epi16(pb, pc);
+    auto const bc     = _mm_or_si128(_mm_andnot_si128(skip_b, b16), _mm_and_si128(skip_b, c16));
+    auto const pred   = _mm_or_si128(_mm_andnot_si128(skip_a, a16), _mm_and_si128(skip_a, bc));
+    auto const out    = _mm_add_epi8(load_pixel(src + i), _mm_packus_epi16(pred, zero));
+    store_pixel<Stride>(dst + i, out);
+    a16 = _mm_unpacklo_epi8(out, zero);
+    c16 = b16;
+  }
+  for (; i < n; ++i) dst[i] = static_cast<byte>(src[i] + paeth(dst[i - Stride], prev[i], prev[i - Stride]));
+}
+
+template<unsigned Stride>
+auto unfilter_color(byte filter, byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
+  if (filter == 1) return unfilter_sub_sse2<Stride>(dst, src, n);
+  if (filter == 3) return unfilter_avg_sse2<Stride>(dst, src, prev, n);
+  unfilter_paeth_sse2<Stride>(dst, src, prev, n);
+}
+
+auto unfilter(byte filter, byte* dst, bytes_view row, byte const* prev, unsigned stride) -> bool {
+  auto const* src = row.data();
+  auto const  n   = row.size();
   if (filter > 4) return false;
-  if (!filter) return true;
-  if (previous.empty() && filter == 4) filter = 1;
-  if (filter == 1) {
-    for (auto i = first; i < row.size(); ++i) row[i] += row[i - stride];
-  } else if (filter == 2) {
-    if (!previous.empty())
-      for (std::size_t i = 0; i < row.size(); ++i) row[i] += previous[i];
-  } else if (filter == 3) {
-    if (previous.empty()) {
-      for (auto i = first; i < row.size(); ++i) row[i] += static_cast<byte>(row[i - stride] / 2);
-    } else {
-      for (std::size_t i = 0; i < first; ++i) row[i] += static_cast<byte>(previous[i] / 2);
-      for (auto i = first; i < row.size(); ++i) row[i] += static_cast<byte>((row[i - stride] + previous[i]) / 2);
-    }
+  if (filter == 0 || filter == 2) {
+    unfilter_up_sse2(dst, src, filter == 2 ? prev : nullptr, n);
+  } else if (stride == 4) {
+    unfilter_color<4>(filter, dst, src, prev, n);
+  } else if (stride == 3) {
+    unfilter_color<3>(filter, dst, src, prev, n);
   } else {
-    for (std::size_t i = 0; i < first; ++i) row[i] += previous[i];
-    for (auto i = first; i < row.size(); ++i) {
-      int const  a = row[i - stride], b = previous[i], c = previous[i - stride];
-      auto const pa = std::abs(b - c), pb = std::abs(a - c), pc = std::abs(a + b - 2 * c);
-      row[i] = static_cast<byte>(row[i] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c));
+    for (std::size_t i = 0; i < n; ++i) {
+      int const a = i >= stride ? dst[i - stride] : 0;
+      int const b = prev ? prev[i] : 0;
+      int const c = prev && i >= stride ? prev[i - stride] : 0;
+      int const pred = filter == 1 ? a : filter == 3 ? (a + b) >> 1 : paeth(a, b, c);
+      dst[i] = static_cast<byte>(src[i] + pred);
     }
   }
   return true;
 }
+
+struct Scratch {
+  std::unique_ptr<byte[]> data;
+  std::size_t             capacity{};
+
+  auto acquire(std::size_t need) -> byte* {
+    if (need > capacity) {
+      data     = std::make_unique_for_overwrite<byte[]>(need);
+      capacity = need;
+    }
+    return data.get();
+  }
+
+  void trim() noexcept {
+    if (capacity > 32uz * 1024 * 1024) {
+      data.reset();
+      capacity = 0;
+    }
+  }
+};
 
 struct Png {
   unsigned          depth, type, channels;
@@ -262,24 +422,39 @@ struct Png {
         total += (pitch(pass) + 1ull) * ((image.height + pass.dy - 1 - pass.y) / pass.dy);
     // Even the longest DEFLATE matches cannot expand a byte by more than 1032 times.
     if (total > compressed.size() * 1032ull) return false;
-    std::vector<byte> storage(total);
-    auto*             decoder = libdeflate_alloc_decompressor();
-    if (!decoder) return false;
+    thread_local Scratch scratch;
+    struct Trim {
+      Scratch& buffer;
+      ~Trim() { buffer.trim(); }
+    } trim{scratch};
+    std::span<byte> raw{scratch.acquire(total), total};
+
+    struct DeflateDeleter {
+      auto operator()(libdeflate_decompressor* d) const noexcept -> void { libdeflate_free_decompressor(d); }
+    };
+
+    thread_local std::unique_ptr<libdeflate_decompressor, DeflateDeleter> decoder{libdeflate_alloc_decompressor()};
+    if (!decoder) {
+      decoder.reset(libdeflate_alloc_decompressor());
+      if (!decoder) return false;
+    }
     auto const rc =
-      libdeflate_zlib_decompress(decoder, compressed.data(), compressed.size(), storage.data(), total, nullptr);
-    libdeflate_free_decompressor(decoder);
+      libdeflate_zlib_decompress(decoder.get(), compressed.data(), compressed.size(), raw.data(), total, nullptr);
     if (rc != LIBDEFLATE_SUCCESS) return false;
     image.rgba.resize(4ull * image.width * image.height);
-    std::span<byte> raw(storage);
     for (auto pass: layout) {
       if (pass.x >= image.width) continue;
-      bytes_view previous;
+      // A full-width RGBA pass can use the preceding output row of this pass directly.
+      bool const direct = depth == 8 && pass.dx == 1 && type == 6;
+      byte const* previous{};
       for (auto y = pass.y; y < image.height; y += pass.dy) {
         auto const row = raw.subspan(1, pitch(pass));
-        if (!unfilter(raw.front(), row, previous, (bits + 7) / 8)) return false;
-        if (depth == 8 && pass.dx == 1 && type == 6) {
-          std::ranges::copy(row, image.rgba.data() + 4uz * y * image.width);
-        } else if (depth == 8 && pass.dx == 1 && type == 2 && alpha.empty()) {
+        auto* output = direct ? image.rgba.data() + 4uz * y * image.width : row.data();
+        if (!unfilter(raw.front(), output, row, previous, (bits + 7) / 8)) return false;
+        previous = output;
+        raw      = raw.subspan(1 + row.size());
+        if (direct) continue;
+        if (depth == 8 && pass.dx == 1 && type == 2 && alpha.empty()) {
           auto* dst = image.rgba.data() + 4uz * y * image.width;
           for (std::size_t i = 0; i < row.size(); i += 3) {
             *dst++ = row[i];
@@ -293,8 +468,6 @@ struct Png {
             if (!unpack(row, (x - pass.x) / pass.dx, color)) return false;
             put(image, x, y, color);
           }
-        previous = row;
-        raw      = raw.subspan(1 + row.size());
       }
     }
     return raw.empty();
@@ -335,6 +508,7 @@ auto bmp(bytes_view data, Image& image, unsigned stride) -> bool {
       used |= mask;
     }
   }
+  bool any_alpha = false;
   image.rgba.resize(4ull * image.width * image.height);
   for (unsigned y = 0; y < image.height; ++y) {
     auto const* row = p + offset + std::size_t{pitch} * y;
@@ -348,9 +522,12 @@ auto bmp(bytes_view data, Image& image, unsigned stride) -> bool {
           auto const range = mask >> shift;
           color[i]         = static_cast<byte>((((word & mask) >> shift) * 255ull + range / 2) / range);
         }
+      if (color[3]) any_alpha = true;
       put(image, x, le32(p + 22) >> 31u ? y : image.height - y - 1, color);
     }
   }
+  if (stride == 4 && le32(p + 30) == 0 && !any_alpha)
+    for (std::size_t i = 3; i < image.rgba.size(); i += 4) image.rgba[i] = 255;
   return true;
 }
 
@@ -360,6 +537,7 @@ auto tga(bytes_view data, Image& image, unsigned stride) -> bool {
   std::size_t pos     = 18u + data[0];
   auto const  minimum = data[2] == 10 ? ((count + 127) / 128) * (stride + 1) : count * stride;
   if (pos + minimum > data.size()) return false;
+  bool any_alpha = false;
   image.rgba.resize(4ull * count);
   for (unsigned i = 0; i < count;) {
     if (pos >= data.size()) return false;
@@ -371,12 +549,15 @@ auto tga(bytes_view data, Image& image, unsigned stride) -> bool {
       if (!j || !(packet & 128u)) {
         if (data.size() - pos < stride) return false;
         color = {data[pos + 2], data[pos + 1], data[pos], stride == 4 ? data[pos + 3] : byte{255}};
-        pos  += stride;
+        if (color[3]) any_alpha = true;
+        pos += stride;
       }
       auto const x = i % image.width, y = i / image.width;
       put(image, flags & 16u ? image.width - x - 1 : x, flags & 32u ? y : image.height - y - 1, color);
     }
   }
+  if (stride == 4 && !(flags & 15u) && !any_alpha)
+    for (std::size_t i = 3; i < image.rgba.size(); i += 4) image.rgba[i] = 255;
   return true;
 }
 }  // namespace
@@ -388,17 +569,24 @@ auto probe(std::span<std::byte const> bytes) -> result<ImageInfo> {
 }
 
 auto decode(std::span<std::byte const> bytes) -> result<Image> {
+  bytes_view data{reinterpret_cast<byte const*>(bytes.data()), bytes.size()};
+  Image      image{};
+  if (data.size() >= 3 && data[0] == 255 && data[1] == 216 && data[2] == 255) {
+    if (auto ok = jpeg(data, &image); !ok) return std::unexpected(ok.error());
+    return image;
+  }
   auto info = probe(bytes);
   if (!info) return std::unexpected(info.error());
   auto const [format, w, h, channels] = *info;
-  bytes_view data{reinterpret_cast<byte const*>(bytes.data()), bytes.size()};
-  Image      image{w, h, {}};
-  bool       ok{};
+  image.width                         = w;
+  image.height                        = h;
+  bool ok{};
   switch (format) {
   case image_format::png : ok = Png{data[24], data[25], channels, {}, {}, {}}.decode(data, image); break;
-  case image_format::jpeg: ok = jpeg(data, &image).has_value(); break;
   case image_format::bmp : ok = bmp(data, image, channels); break;
   case image_format::tga : ok = tga(data, image, channels); break;
+  case image_format::dds_bc3: bc3(data.subspan(128), image); return image;
+  case image_format::jpeg: std::unreachable();
   }
   if (!ok) return invalid;
   return image;

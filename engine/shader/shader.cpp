@@ -7,7 +7,7 @@ module;
 #include <d3dcompiler.h>
 #include <windows.h>
 
-module dnh.engine.shader;
+module dnc.engine.shader;
 import std;
 
 namespace engine::shader {
@@ -187,9 +187,9 @@ struct Compiler {
         auto const name   = lower(tokens[i]);
         bool const vertex = name == "vertexshader";
         if (!vertex && name != "pixelshader") return std::unexpected("Unsupported pass state: " + name);
-        if (tokens[i + 1] != "=" || tokens[i + 2] != "compile" || tokens[i + 5] != "(" || i + 5 >= stop)
+        if (i + 5 >= stop || tokens[i + 1] != "=" || lower(tokens[i + 2]) != "compile" || tokens[i + 5] != "(")
           return std::unexpected("Invalid compile statement");
-        auto const profile = tokens[i + 3];
+        auto const profile = lower(tokens[i + 3]);
         if (vertex ? (profile != "vs_2_0" && profile != "vs_3_0") : (profile != "ps_2_0" && profile != "ps_3_0"))
           return std::unexpected("Unsupported shader profile");
         auto& entry = vertex ? stage.vs : stage.ps;
@@ -213,7 +213,7 @@ struct Compiler {
     for (auto i = start + 2; i < end; ++i) {
       auto const key = lower(tokens[i]);
       if (key == "register") {
-        auto const reg = tokens[i + 2];
+        auto const reg = lower(tokens[i + 2]);
         if (
           tokens[i + 1] != "("
           || tokens[i + 3] != ")"
@@ -310,27 +310,65 @@ struct Compiler {
         i = end + 1;
         continue;
       }
-      if (tokens[i + 2] == "(") {
-        auto const close = tokens.close(i + 2);
+      auto fn_type = i;
+      while (fn_type < tokens.data.size() && (lower(tokens[fn_type]) == "static" || lower(tokens[fn_type]) == "inline"))
+        ++fn_type;
+      if (
+        fn_type + 2 < tokens.data.size()
+        && !tokens[fn_type].empty()
+        && identifier(tokens[fn_type][0])
+        && !tokens[fn_type + 1].empty()
+        && identifier(tokens[fn_type + 1][0])
+        && tokens[fn_type + 2] == "("
+      ) {
+        auto const close = tokens.close(fn_type + 2);
         auto const brace = close + (tokens[close + 1] == ":" ? 3 : 1);
+        if (tokens[brace] == ";") {
+          body.push_back({start, brace + 1});
+          i = brace + 1;
+          continue;
+        }
         if (tokens[brace] != "{") return std::unexpected("Missing function body");
         auto const end = tokens.close(brace) + 1;
-        functions.emplace(std::string(tokens[i + 1]), Range{start, end});
+        functions.emplace(std::string(tokens[fn_type + 1]), Range{fn_type, end});
         body.push_back({start, end});
         i = end;
         continue;
       }
       while (i < tokens.data.size() && tokens[i] != ";") i = tokens.close(i) + 1;
       if (i == tokens.data.size() || i <= start + 1) return std::unexpected("Malformed global declaration");
-      if (kind == "sampler" || kind == "sampler2d") {
-        if (auto ok = sampler(start, i); !ok) return ok;
-      } else if (kind == "texture" || kind == "texture2d") textures.emplace_back(tokens[start + 1]);
-      else if (kind == "static" || kind == "const")
-        globals += (kind == "const" ? "static " : "") + tokens.join(start, i + 1) + "\n";
+      auto decl_start = start;
+      auto decl_kind  = kind;
+      if (decl_kind == "uniform") {
+        ++decl_start;
+        if (decl_start + 1 >= i) return std::unexpected("Malformed global declaration");
+        decl_kind = lower(tokens[decl_start]);
+      }
+      if (decl_kind == "sampler" || decl_kind == "sampler2d") {
+        if (auto ok = sampler(decl_start, i); !ok) return ok;
+      } else if (decl_kind == "texture" || decl_kind == "texture2d") textures.emplace_back(tokens[decl_start + 1]);
+      else if (decl_kind == "static" || decl_kind == "const")
+        globals += (decl_kind == "const" ? "static " : "") + tokens.join(decl_start, i + 1) + "\n";
       else {
-        auto last = start;
-        while (last < i && tokens[last] != ":") ++last;
-        constants += tokens.join(start + (kind == "uniform" ? 1 : 0), last) + ";\n";
+        bool seen_assign = false;
+        int  depth       = 0;
+        for (auto k = decl_start; k < i; ++k) {
+          auto const tok = tokens[k];
+          if (tok == "(" || tok == "[" || tok == "{") ++depth;
+          else if (tok == ")" || tok == "]" || tok == "}") --depth;
+          else if (!depth) {
+            if (tok == "=") seen_assign = true;
+            else if (tok == ",") seen_assign = false;
+            else if (!seen_assign && tok == ":") {
+              if (k + 2 < i && lower(tokens[k + 1]) == "register" && tokens[k + 2] == "(") k = tokens.close(k + 2);
+              else if (k + 1 < i) ++k;
+              continue;
+            }
+          }
+          constants += tok;
+          constants += ' ';
+        }
+        constants += ";\n";
       }
       ++i;
     }
@@ -428,9 +466,20 @@ bool dnh_passes(float alpha) {
       if (structures.contains(type)) {
         auto const var = std::string(tokens[arg.begin + 1]);
         wrapper       += std::string(type) + " " + var + ";\n";
-        fields(type, [&](index i) {
-          wrapper += var + "." + std::string(tokens[i - 2]) + "=" + input(tokens[i]) + ";\n";
+        bool bad_input = false;
+        fields(type, [&](index j) {
+          if (j < 2) {
+            bad_input = true;
+            return;
+          }
+          auto const mapped = input(tokens[j]);
+          if (mapped.empty()) {
+            bad_input = true;
+            return;
+          }
+          wrapper.append(var).append(".").append(tokens[j - 2]).append("=").append(mapped).append(";\n");
         });
+        if (bad_input) return std::unexpected("Unsupported pixel input");
         args += var;
       } else {
         if (arg.begin + 4 != arg.end || tokens[arg.begin + 2] != ":") return std::unexpected("Missing pixel semantic");
@@ -471,11 +520,14 @@ bool dnh_passes(float alpha) {
       append(output, "float4 dnh_tex2Dproj", n, "(float4 uv){return ", tex, ".Sample", sample, "/uv.w);}\n");
     }
     for (auto range: body) {
+      if (vertex && range.begin < first && first < range.end)
+        for (auto k = range.begin; k < first; ++k) words[k].clear();
       for (auto i = range.begin; i < range.end; ++i) {
         auto const op = tokens[i];
         // Legacy effect accumulators (SoftBlur2 etc.) read the local before the first assignment.
         if (
           tokens[range.begin] != "struct"
+          && i + 2 < range.end
           && tokens[i + 2] == ";"
           && !tokens[i + 1].empty()
           && identifier(tokens[i + 1].front())
@@ -484,13 +536,17 @@ bool dnh_passes(float alpha) {
           if (base == "float" || base == "half" || base == "int" || base == "uint" || base == "bool")
             words[i + 1] += "=0";
         }
-        if (op.starts_with("tex2D") && tokens[i + 1] == "(" && tokens[i + 3] == ",") {
+        bool const is_tex2d = op == "tex2D";
+        bool const is_tex_call =
+          is_tex2d || op == "tex2Dgrad" || op == "tex2Dlod" || op == "tex2Dbias" || op == "tex2Dproj";
+        if (is_tex_call && tokens[i + 1] == "(" && tokens[i + 3] == ",") {
           auto const it = std::ranges::find(samplers, tokens[i + 2], &Resource::name);
           if (it == samplers.end()) return std::unexpected("Undeclared sampler");
           auto const n = std::to_string(it->slot);
-          if (op == "tex2D" || op == "tex2Dgrad") {
-            words[i]     = "dnh_texture" + n + (op == "tex2D" ? ".Sample" : ".SampleGrad");
-            words[i + 2] = "dnh_sampler" + n;
+          if (is_tex2d || op == "tex2Dgrad") {
+            auto const grad = op == "tex2Dgrad" || arguments(i + 1).size() == 4;
+            words[i]        = "dnh_texture" + n + (grad ? ".SampleGrad" : ".Sample");
+            words[i + 2]    = "dnh_sampler" + n;
           } else {
             words[i] = "dnh_" + std::string(op) + n;
             words[i + 2].clear();

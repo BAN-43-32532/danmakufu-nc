@@ -1,4 +1,5 @@
 #include "Task.hpp"
+import std;
 
 using namespace gstd;
 
@@ -69,10 +70,11 @@ void TaskManager::_ArrangeTask()
 
 	//タスク情報パネル更新
 }
-void TaskManager::_CheckInvalidFunctionDivision(int divFunc)
+bool TaskManager::_CheckInvalidFunctionDivision(int divFunc)
 {
-	if (mapFunc_.find(divFunc) == mapFunc_.end())
-		throw gstd::wexception(L"存在しない機能区分");
+	if (mapFunc_.contains(divFunc)) return false;
+	std::fputs("Invalid task division\n", stderr);
+	return true;
 }
 void TaskManager::Clear()
 {
@@ -198,15 +200,17 @@ void TaskManager::RemoveTaskWithoutTypeInfo(std::set<const std::type_info*> list
 }
 void TaskManager::InitializeFunctionDivision(int divFunc, int maxPri)
 {
-	if (mapFunc_.find(divFunc) != mapFunc_.end())
-		throw gstd::wexception(L"すでに存在している機能区分を初期化しようとしました。");
-	std::vector<std::list<ref_count_ptr<TaskFunction>>> vectPri;
+	if (maxPri < 0 || mapFunc_.contains(divFunc)) {
+        std::fputs("Invalid or duplicate task division\n", stderr);
+        return;
+    }
+    std::vector<std::list<ref_count_ptr<TaskFunction>>> vectPri;
 	vectPri.resize(maxPri);
 	mapFunc_[divFunc] = vectPri;
 }
 void TaskManager::CallFunction(int divFunc)
 {
-	_CheckInvalidFunctionDivision(divFunc);
+    if (_CheckInvalidFunctionDivision(divFunc)) return;
 
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>& vectPri = mapFunc_[divFunc];
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>::iterator itrPri;
@@ -227,8 +231,7 @@ void TaskManager::CallFunction(int divFunc)
 }
 void TaskManager::AddFunction(int divFunc, ref_count_ptr<TaskFunction> func, int pri, int idFunc)
 {
-	if (mapFunc_.find(divFunc) == mapFunc_.end())
-		throw gstd::wexception(L"存在しない機能区分");
+	if (_CheckInvalidFunctionDivision(divFunc) || pri < 0 || pri >= mapFunc_[divFunc].size()) return;
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>& vectPri = mapFunc_[divFunc];
 	func->id_ = idFunc;
 	vectPri[pri].push_back(func);
@@ -256,7 +259,7 @@ void TaskManager::RemoveFunction(TaskBase* task)
 }
 void TaskManager::RemoveFunction(TaskBase* task, int divFunc, int idFunc)
 {
-	_CheckInvalidFunctionDivision(divFunc);
+    if (_CheckInvalidFunctionDivision(divFunc)) return;
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>& vectPri = mapFunc_[divFunc];
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>::iterator itrPri;
 	for (itrPri = vectPri.begin(); itrPri != vectPri.end(); itrPri++) {
@@ -312,7 +315,7 @@ void TaskManager::SetFunctionEnable(bool bEnable)
 }
 void TaskManager::SetFunctionEnable(bool bEnable, int divFunc)
 {
-	_CheckInvalidFunctionDivision(divFunc);
+    if (_CheckInvalidFunctionDivision(divFunc)) return;
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>& vectPri = mapFunc_[divFunc];
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>::iterator itrPri;
 	for (itrPri = vectPri.begin(); itrPri != vectPri.end(); itrPri++) {
@@ -341,7 +344,7 @@ void TaskManager::SetFunctionEnable(bool bEnable, int idTask, int divFunc, int i
 }
 void TaskManager::SetFunctionEnable(bool bEnable, TaskBase* task, int divFunc)
 {
-	_CheckInvalidFunctionDivision(divFunc);
+    if (_CheckInvalidFunctionDivision(divFunc)) return;
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>& vectPri = mapFunc_[divFunc];
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>::iterator itrPri;
 	for (itrPri = vectPri.begin(); itrPri != vectPri.end(); itrPri++) {
@@ -360,7 +363,7 @@ void TaskManager::SetFunctionEnable(bool bEnable, TaskBase* task, int divFunc)
 }
 void TaskManager::SetFunctionEnable(bool bEnable, TaskBase* task, int divFunc, int idFunc)
 {
-	_CheckInvalidFunctionDivision(divFunc);
+    if (_CheckInvalidFunctionDivision(divFunc)) return;
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>& vectPri = mapFunc_[divFunc];
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>::iterator itrPri;
 	for (itrPri = vectPri.begin(); itrPri != vectPri.end(); itrPri++) {
@@ -381,7 +384,7 @@ void TaskManager::SetFunctionEnable(bool bEnable, TaskBase* task, int divFunc, i
 }
 void TaskManager::SetFunctionEnable(bool bEnable, const std::type_info& info, int divFunc)
 {
-	_CheckInvalidFunctionDivision(divFunc);
+    if (_CheckInvalidFunctionDivision(divFunc)) return;
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>& vectPri = mapFunc_[divFunc];
 	std::vector<std::list<ref_count_ptr<TaskFunction>>>::iterator itrPri;
 	for (itrPri = vectPri.begin(); itrPri != vectPri.end(); itrPri++) {

@@ -1,26 +1,14 @@
-#include <algorithm>
-#include <array>
-#include <bit>
-#include <chrono>
-#include <cmath>
-#include <coroutine>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <expected>
-#include <list>
-#include <memory>
-#include <numbers>
-#include <random>
-#include <source_location>
-#include <span>
 #include <StgSystem.hpp>
-#include <string_view>
-#include <vector>
 
 // Import the batch module after all Woo headers.
 #include <gstd/BatchContext.hpp>
+import std;
+import dnc.engine.session;
+import dnc.engine.image;
 
 namespace {
 using namespace engine::ecs;
@@ -511,6 +499,19 @@ void retained_contact(engine::world::Beam form) {
     world.SetMaxObject(1);
     const int id = world.insert_shot(0, false, .5, form);
     const auto ticket = world.Ticket(id);
+    struct Pool : StgIntersectionManager {
+      Pool():StgIntersectionManager(640,480){}
+      using StgIntersectionManager::_ArrangePool;
+    } pool;
+    auto target=pool.GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE);
+    auto* previous=target.GetPointer();
+    target->world=&world;
+    target->normal=id;
+    target->generation=ticket;
+    target=NULL;
+    pool._ArrangePool();
+    target=pool.GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE);
+    check(previous==target.GetPointer() && !target->world && target->normal==-1 && target->GetObject()==NULL && !world.Extras().contacts.find(id));
     world.Hit(id, true);
     retained = *world.Extras().contacts.find(id);
     ShotView old(world, id);
@@ -529,6 +530,13 @@ void retained_contact(engine::world::Beam form) {
     current.SetDamage(9.);
     current.SetSpellFactor(false);
     current.SetEraseShot(false);
+    gstd::ScriptClientBase client;
+    client.SetSource(std::string("let a=0;"));
+    client.Compile();
+    auto payload=ShotContact::GrazePayload(client,std::array{retained});
+    check(payload[0].as_real()==1 && payload[1].length_as_array()==1 && payload[2].length_as_array()==1);
+    auto xy=payload[2].index_as_array(0);
+    check(payload[1].index_as_array(0).as_real()==id && xy.index_as_array(0).as_real()==12.5 && xy.index_as_array(1).as_real()==31.);
     retained->Intersect({}, {});
     check(!retained->IsValidGraze() && retained->GetDamage() == 7.);
     check(retained->GetPositionX() == 12.5 && retained->GetPositionY() == 31.);
@@ -538,6 +546,224 @@ void retained_contact(engine::world::Beam form) {
     retained = *world.Extras().contacts.find(id);
   }
   check(!retained->IsValidGraze() && retained->GetDamage() == 9.);
+}
+
+void stage_bindings() {
+  using namespace engine::script;
+  struct Stage : StgStageScript {
+    Stage() : StgStageScript(nullptr) {}
+    auto const& entries() const { return func_; }
+  } stage;
+  constexpr auto managed = collect_bindings<directx::ManagedScript, gstd::BindingAdapter>();
+  constexpr auto control = collect_bindings<StgControlScript, gstd::BindingAdapter>();
+  constexpr auto package = collect_bindings<StgPackageScript, gstd::BindingAdapter>();
+  constexpr auto shots = collect_bindings<StgStageShotScript, gstd::BindingAdapter>();
+  constexpr auto player = collect_bindings<StgStagePlayerScript, gstd::BindingAdapter>();
+  static_assert(managed.size() == 13 && control.size() == 50 && package.size() == 12);
+  static_assert(shots.size() == 1 && player.size() == 12);
+  check(managed[6].direct && !managed[7].direct && managed[7].return_kind == engine::script::Kind::empty);
+  check(!managed[0].leaf && !managed[11].leaf && !managed[12].leaf);
+  auto const& entries = stage.entries();
+  auto const first = entries.size() - 267;
+  check(entries[first].name == "SaveCommonDataAreaToReplayFile");
+  check(entries[first + 185].name == "SCREEN_WIDTH" && entries[first + 185].number == 640);
+  unsigned numeric = 0, patterns = 0;
+  for (auto const& fn : std::span(entries).subspan(first, 185)) {
+    if (fn.numeric != NumericBinding::none) {
+      ++numeric;
+      check(fn.leaf && !fn.direct);
+    }
+    if (fn.name.starts_with("ObjMove_AddPattern")) {
+      ++patterns;
+      check(fn.leaf && fn.direct);
+    }
+    if (fn.name == "ObjEnemyBossScene_GetInfo" || fn.name == "ObjCol_IsIntersected")
+      check(fn.leaf && !fn.direct && fn.return_kind == engine::script::Kind::empty);
+    if (fn.name == "ObjEnemy_SetIntersectionCircleToShot" || fn.name == "ObjShot_SetIntersectionCircleA1" ||
+        fn.name == "ObjMove_SetPosition" || fn.name == "IsPermitPlayerShot") check(fn.direct);
+  }
+  check(numeric == 11 && patterns == 7);
+  gstd::FileManager files;
+  check(files.Initialize());
+  auto const path = std::filesystem::absolute("stage_bindings.dat");
+  std::ofstream(path, std::ios::binary) << "ArchiveFile" << std::string(9, '\0');
+  stage.SetSource(std::string("let a = 0;"));
+  stage.Compile();
+  auto key = stage.CreateStringValue(path.wstring());
+  check(stage.Func_AddArchiveFile(key));
+  auto version = files.MountEpoch();
+  check(stage.Func_AddArchiveFile(key) && files.MountEpoch() == version);
+  check(files.RemoveArchiveFile(path.wstring()) && !files.IsArchiveMounted(path.wstring()));
+  check(stage.Func_AddArchiveFile(key) && files.IsArchiveMounted(path.wstring()));
+  check(files.RemoveArchiveFile(path.wstring()) && std::filesystem::remove(path));
+  check(!stage.Func_AddArchiveFile(key));
+  gstd::ref_count_ptr<StgStageScriptObjectManager> world = new StgStageScriptObjectManager(nullptr);
+  world->SetMaxObject(4);
+  stage.SetObjectManager(world);
+  auto id = world->insert_shot(0, true, .5);
+  stage.Func_ObjMove_SetPosition(id, 1.25, -4.5);
+  check(stage.Func_ObjMove_GetX(id) == 1.25 && stage.Func_ObjMove_GetY(id) == -4.5);
+  stage.Func_ObjShot_SetDamage(id, 2.75);
+  check(ShotView(*world.GetPointer(), id).GetDamage() == 2.75);
+}
+
+void reservation_lifetime(){
+  StgStageScriptObjectManager world(nullptr);
+  world.SetMaxObject(3);
+  auto parent=world.insert_shot(0,true,.5);
+  auto child=world.insert_shot(0,false,.5);
+  auto pin=world.RetainItem(parent);
+  ShotView(world,parent).AddShot(5,child,0,0);
+  world.DeleteObject(parent);
+  check(world.Shot(child));
+  world.DropItem(parent,pin);
+  world.CompactBodies();
+  check(world.Shot(child)); // active-list pin still owns the parent
+  world.ClearObject();
+  parent=world.insert_shot(0,false,.5);
+  child=world.insert_shot(0,false,.5);
+  pin=world.RetainItem(parent);
+  ShotView(world,parent).AddShot(0,child,0,0);
+  world.DeleteObject(parent);
+  check(world.Shot(child));
+  world.DropItem(parent,pin);
+  world.CompactBodies();
+  check(!world.Shot(child));
+  world.ClearObject();
+  parent=world.insert_shot(0,false,.5);
+  child=world.insert_shot(0,false,.5);
+  ShotView p(world,parent);
+  p.AddShot(0,child,0,0);
+  world.DeleteObject(child);
+  auto skip=world.insert_shot(0,false,.5);
+  world.DeleteObject(skip);
+  check(world.insert_shot(0,false,.5)==child);
+  p.SetAutoDelete(false);
+  p.Work();
+  check(!ShotView(world,child).IsActive());
+  p.AddShot(2,child,0,0);
+  world.DeleteObject(child);
+  skip=world.insert_shot(0,false,.5);world.DeleteObject(skip);
+  check(world.insert_shot(0,false,.5)==child);
+  world.DeleteObject(parent);
+  check(world.Shot(child));
+}
+
+struct LoadTest final:directx::ManagedScript{
+  LoadTest(){typeScript_=0;}
+  void enable_main_thread() { commonDataManager_ = new gstd::ScriptCommonDataManager(GetCurrentThreadId()); }
+  void extra(){_AddFunction("TestRand",Func_Rand,2);}
+  auto* vm(){return machine_;}
+  bool starting() const{return starting_.load(std::memory_order_acquire);}
+};
+struct LoadManager final:directx::ScriptManager{
+  gstd::ref_count_ptr<directx::ManagedScript> Create(int) override{
+    auto* child=new LoadTest;
+    child->SetScriptManager(this);
+    return child;
+  }
+};
+void loading_contract(){
+  namespace fs=std::filesystem;
+  auto root=fs::path(gstd::PathProperty::GetModuleDirectory())/("load-contract-"+std::to_string(GetCurrentProcessId()));
+  check(fs::create_directory(root));
+  gstd::FileManager files;
+  check(files.Initialize());
+  LoadManager manager;
+  auto a=root/"a.dnh",b=root/"b.dnh",inc=root/"inc.txt";
+  std::ofstream(b)<<"@Initialize {SetScriptResult(42);}\n";
+  std::ofstream(a)<<"@Loading {SetCommonData(\"bg\",1);let id=LoadScriptInThread(\""<<b.generic_string()<<"\" );StartScript(id);SetScriptResult(GetScriptResult(id));}\n";
+  auto first=manager.Create(0);
+  check(!first->RequestEvent(1).has_data());
+  static_cast<LoadTest*>(first.GetPointer())->enable_main_thread();
+  auto* common = first->GetCommonDataManager();
+  check(common->ExclusiveMainThread());
+  {
+    // The queued script cannot complete its SetCommonData while we hold this lock.
+    gstd::Lock guard(common->GetLock());
+    manager.LoadScriptInThread(a.wstring(), first);
+    check(!common->ExclusiveMainThread());
+  }
+  files.WaitForThreadLoadComplete();
+  check(common->ExclusiveMainThread());
+  check(common->GetData("")->GetValue("bg").as_real() == 1);
+  if(manager.IsError())std::fwprintf(stderr,L"%ls\n",manager.LoadError().c_str());
+  check(!manager.IsError()&&first->IsLoad()&&first->GetResultValue().as_real()==42);
+  std::ofstream(b)<<"@Initialize {RaiseError(\"init failure\");}\n";
+  auto failing=manager.Create(0);
+  auto bad_id=manager.LoadScript(b.wstring(),failing);
+  std::thread init([&]{ manager.StartScript(bad_id); });
+  init.join();
+  check(failing->IsError() && failing->GetErrorMessage().contains(L"init failure"));
+  check(manager.IsError() && !static_cast<LoadTest*>(failing.GetPointer())->starting());
+  for(int bad:{-1,INT_MAX}){
+    check(!first->SetArgumentValue({}, bad));
+  }
+  auto data=common->GetData(common->GetDefaultAreaName());
+  double pair[]{1.,2.};
+  auto values=first->CreateRealArrayValue(pair);
+  data->SetValue("key",values);
+  pair[1]=9.;
+  auto next=first->CreateRealArrayValue(pair);
+  check(next.index_as_array(1).as_real()==9.&&values.index_as_array(1).as_real()==2.);
+  auto* types=gstd::ScriptClientBase::GetDefaultScriptTypeManager();
+  check(types->get_array_type(types->get_char_type())==types->get_string_type());
+  for(auto* element:{types->get_real_type(),types->get_boolean_type(),types->get_string_type()}){
+    auto* cached=types->get_array_type(element);
+    check(cached&&types->get_array_type(element)==cached&&types->get_array_type(cached)!=cached);
+  }
+  std::thread reader([&]{for(int i=0;i<1000;++i){
+    auto value=data->GetValue("key");
+    check(value.index_as_array(1).as_real()==2.);
+    value.unique();
+  }});
+  for(int i=0;i<1000;++i)data->SetValue("key",values);
+  reader.join();
+  auto worker=manager.Create(0);
+  worker->SetSource(std::string("@Loading {SetScriptResult(rand(0,1));}"));
+  worker->Compile();
+  std::thread denied([&]{ check(!worker->Run("Loading") && worker->IsError()); });
+  denied.join();
+  check(!worker->GetResultValue().has_data()&&static_cast<LoadTest*>(worker.GetPointer())->vm()->get_error());
+  auto write=[&](fs::path const& p,char16_t digit){
+    std::u16string content=u"\ufefflet x=";
+    content+=digit;content+=u";\n";
+    std::ofstream(p,std::ios::binary).write(reinterpret_cast<char const*>(content.data()),content.size()*2);
+  };
+  write(inc,u'1');
+  auto stamp=fs::last_write_time(inc);
+  std::ofstream(a)<<"#include \"./inc.txt\"\n@Initialize {SetScriptResult(x);}\n";
+  gstd::ref_count_ptr<gstd::ScriptEngineCache> cache=new gstd::ScriptEngineCache;
+  auto compile=[&](bool extra,double expected,bool hit=false){
+    LoadTest script;
+    if(extra)script.extra();
+    script.SetScriptEngineCache(cache);
+    script.SetSourceFromFile(a.wstring());
+    check((script.GetEngine()->GetEngine()!=NULL)==hit);
+    script.Compile();script.Run("Initialize");
+    check(script.GetResultValue().as_real()==expected);
+    return script.GetEngine();
+  };
+  auto old=compile(false,1.);
+  check(compile(false,1.,true)==old);
+  check(compile(true,1.)!=old);
+  auto temp=root/"replacement";
+  write(temp,u'2');fs::last_write_time(temp,stamp);
+  auto length=unsigned(fs::file_size(inc));
+  auto key=gstd::PathProperty::GetUnique(inc.wstring());
+  std::uint64_t digest{};
+  check(files.CachedInclude(key,length,digest));
+  check(MoveFileExW(temp.c_str(),inc.c_str(),MOVEFILE_REPLACE_EXISTING));
+  check(!files.CachedInclude(key,length,digest));
+  auto changed=compile(true,2.);
+  check(compile(true,2.,true)==changed);
+  auto original_time=fs::last_write_time(a);
+  std::ofstream(temp)<<"#include \"./inc.txt\"\n@Initialize {SetScriptResult(3);}\n";
+  fs::last_write_time(temp,original_time);
+  check(fs::file_size(temp)==fs::file_size(a));
+  check(MoveFileExW(temp.c_str(),a.c_str(),MOVEFILE_REPLACE_EXISTING));
+  compile(true,3.);
+  fs::remove_all(root);
 }
 
 void lifetime() {
@@ -848,6 +1074,231 @@ void kernels(Id n, bool shared) {
     std::puts("");
   }
 }
+struct TextureProbe final : directx::TextureManager {
+  std::atomic<bool> canceled{};
+
+  void CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::LoadThreadEvent> event) override {
+    TextureManager::CallFromLoadThread(event);
+    auto source = gstd::ref_count_ptr<directx::Texture>::DownCast(event->GetSource());
+    canceled = source->IsLoad() && !source->asset();
+  }
+};
+
+void check_texture_bindings(TextureProbe& textures, gstd::FileManager& files) {
+  struct Script final : directx::DxScript {
+    auto vm() { return machine_; }
+    auto paths() const { return texturePaths_.size(); }
+  } script;
+  script.SetSource(std::string("let a=0;"));
+  script.Compile();
+  auto& objects = script.Objects();
+  auto first = objects.AddSprite(1);
+  auto second = objects.AddSprite(1);
+  auto bind = [&](int id, gstd::value const& key) {
+    std::array args{script.CreateRealValue(id), key};
+    Script::Func_ObjPrimitive_SetTexture(script.vm(), 2, args.data());
+    return objects.Row(id).GetTexture();
+  };
+
+  auto path = std::filesystem::temp_directory_path() / ("texture_" + std::to_string(GetCurrentProcessId()) + ".bmp");
+  auto bytes = engine::image::encode_bmp({4, 2, std::vector<std::uint8_t>(32, 255)});
+  check(bool(bytes));
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<char const*>(bytes->data()), bytes->size());
+  auto name = path.generic_wstring();
+  auto key = script.CreateStringValue(name);
+  std::weak_ptr<directx::TextureData> weak = bind(first, key);
+  check(bind(second, key) == weak.lock() && script.paths() == 1);
+  check(bind(first, script.CreateStringValue(name)) == weak.lock() && script.paths() == 1);
+  check(bind(first, key) == weak.lock());
+  check(weak.lock()->GetWidth() == 4 && weak.lock()->GetHeight() == 2);
+  check(Script::Func_LoadTexture(script.vm(), 1, &key).as_boolean());
+  auto target = textures.CreateRenderTarget(L"override");
+  textures.Add(name, target);
+  check(bind(first, key) == weak.lock());
+  Script::Func_RemoveTexture(script.vm(), 1, &key);
+  check(bind(first, key) == target->SharedData());
+  textures.Release(name);
+  check(bind(first, key) == weak.lock());
+  auto version = textures.Version();
+  objects.DeleteObject(first);
+  check(textures.Version() == version && textures.IsDataExists(name));
+  objects.DeleteObject(second);
+  check(weak.expired() && textures.Version() > version && !textures.IsDataExists(name));
+
+  auto id = objects.AddSprite(1);
+  check(bind(id, key)->GetWidth() == 4);
+  objects.Row(id).SetTextureData({});
+  for (int i = 0; i < 260; ++i) {
+    auto alias = L"alias_" + std::to_wstring(i);
+    textures.Add(alias, target);
+    check(bind(id, script.CreateStringValue(alias)) == target->SharedData() && script.paths() <= 256);
+    textures.Release(alias);
+  }
+
+  // Hold the registry gate until the caller's wrapper has gone away.
+  {
+    gstd::Lock guard(textures.GetLock());
+    auto pending = textures.CreateFromFileInLoadThread(name, true);
+    check(pending->GetWidth() == 4 && !pending->IsLoad());
+  }
+  files.WaitForThreadLoadComplete();
+  check(textures.canceled && !textures.IsDataExists(name));
+  {
+    gstd::Lock guard(textures.GetLock());
+    auto pending = textures.CreateFromFileInLoadThread(name);
+    objects.Row(id).SetTexture(pending);
+  }
+  files.WaitForThreadLoadComplete();
+  auto data = objects.Row(id).GetTexture();
+  check(!textures.canceled && data->loaded() && data->asset() && data->GetHeight() == 2);
+  objects.DeleteObject(id);
+  data.reset();
+  auto wrapper = textures.CreateFromFileInLoadThread(name);
+  files.WaitForThreadLoadComplete();
+  check(wrapper->IsLoad() && wrapper->asset() && wrapper->GetWidth() == 4);
+  std::filesystem::remove(path);
+}
+
+void check_async_and_render_object() {
+  directx::Sprite2D sprite;
+  sprite.SetTexture(static_cast<directx::Texture*>(nullptr), 1);
+  sprite.SetTexture(static_cast<directx::Texture*>(nullptr), -1);
+  sprite.SetTexture(gstd::ref_count_ptr<directx::Texture>{}, 1);
+  sprite.SetTexture(gstd::ref_count_ptr<directx::Texture>{}, -1);
+
+  gstd::FileManager files;
+  check(files.Initialize());
+  directx::DirectGraphics       graphics;
+  directx::DirectGraphicsConfig config;
+  config.SetScreenWidth(64);
+  config.SetScreenHeight(64);
+  graphics.session.device.prefer_warp = true;
+  check(graphics.Initialize(nullptr, config));
+  std::shared_ptr<directx::TextureData> survivor;
+  {
+    TextureProbe textures;
+    check(textures.Initialize());
+    check_texture_bindings(textures, files);
+    auto old = textures.CreateRenderTarget(L"reuse");
+    auto image = old->asset();
+    check(graphics.session.resolve(image).generation);
+    textures.ReleaseDxResource();
+    check(!image->handle.generation && !image->rt.generation);
+    textures.RestoreDxResource();
+    check(image->handle.generation && image->rt.generation);
+    textures.Clear();
+    check(!textures.IsDataExists(L"reuse"));
+    survivor = textures.CreateRenderTarget(L"reuse")->SharedData();
+    old = nullptr;
+    check(survivor == textures.GetTextureData(L"reuse"));
+  }
+  check(survivor->GetWidth() == 128 && survivor->asset());
+  survivor.reset();
+  directx::TextureManager textures;
+  check(textures.Initialize());
+  auto missing = textures.CreateFromFileInLoadThread(L"__missing_async_texture__.png", false);
+  check(missing != NULL);
+  files.WaitForThreadLoadComplete();
+  check(missing->IsLoad() && !missing->asset());
+  auto missing_info = textures.CreateFromFileInLoadThread(L"__missing_async_info__.png", true);
+  check(missing_info != NULL && missing_info->IsLoad() && !missing_info->asset());
+  std::array<directx::VERTEX_TLX, 4> quad{};
+  graphics.session.draw(D3DPT_TRIANGLESTRIP, 2, quad.data(), {}, missing.GetPointer(), 0, true);
+  graphics.session.draw(D3DPT_TRIANGLESTRIP, 2, quad.data(), {}, missing_info.GetPointer(), 0, true);
+  graphics.session.flush();
+  graphics.session.collect();
+  while (graphics.session.drain_retired_step()) {}
+}
+
+void session_test_script_and_fps() {
+  engine::session::Config cfg{};
+  cfg.headless = true;
+  engine::session::EngineCore core(cfg, {});
+  check(core.context.jobs.start({1}).has_value());
+  gstd::script_engine::Installation install{core.runtime};
+  gstd::FileManager files;
+  check(files.Initialize());
+  struct Gate {
+    std::atomic<bool> entered{}, release{};
+    bool              main_ran{}, final_ran{};
+  };
+  struct ProbeScript final : directx::ManagedScript {
+    Gate& gate;
+    ProbeScript(Gate& g, int type) : gate(g) {
+      typeScript_ = type;
+      _AddFunction("ProbeEnter", [](gstd::script_machine* m, int, gstd::value const*) {
+        auto& target = static_cast<ProbeScript*>(m->data)->gate;
+        target.entered.store(true, std::memory_order_release);
+        target.entered.notify_all();
+        target.release.wait(false, std::memory_order_acquire);
+        return gstd::value{};
+      }, 0);
+      _AddFunction("ProbeMain", [](gstd::script_machine* m, int, gstd::value const*) {
+        static_cast<ProbeScript*>(m->data)->gate.main_ran = true;
+        return gstd::value{};
+      }, 0);
+      _AddFunction("ProbeFinal", [](gstd::script_machine* m, int, gstd::value const*) {
+        static_cast<ProbeScript*>(m->data)->gate.final_ran = true;
+        return gstd::value{};
+      }, 0);
+    }
+  };
+  struct ProbeMgr final : directx::ScriptManager {
+    gstd::ref_count_ptr<directx::ManagedScript> Create(int) override { return {}; }
+  } mgr;
+  auto path = std::filesystem::temp_directory_path() / (L"dnh_bg_close_" + std::to_wstring(GetCurrentProcessId()) + L".dnh");
+  struct Cleanup {
+    std::filesystem::path p;
+    ~Cleanup() { std::error_code ec; std::filesystem::remove(p, ec); }
+  } rm{path};
+  auto run_case = [&](char const* src, int type, auto&& on_pause, double expected) {
+    HANDLE h = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(h != INVALID_HANDLE_VALUE);
+    DWORD written = 0;
+    std::string_view sv(src);
+    check(::WriteFile(h, sv.data(), static_cast<DWORD>(sv.size()), &written, nullptr) != 0 && written == sv.size());
+    ::CloseHandle(h);
+    Gate gate;
+    gstd::ref_count_ptr<ProbeScript> script = new ProbeScript(gate, type);
+    script->SetScriptManager(&mgr);
+    auto id = mgr.LoadScript(path.wstring(), script);
+    std::jthread worker([&] { mgr.StartScript(id); });
+    gate.entered.wait(false, std::memory_order_acquire);
+    check(on_pause(id, script));
+    mgr.Work();
+    gate.release.store(true, std::memory_order_release);
+    gate.release.notify_all();
+    worker.join();
+    check(mgr.IsCloseScript(id) && mgr.GetScriptResult(id).as_real() == expected);
+    mgr.Work();
+    check(!gate.main_ran && gate.final_ran && mgr.GetScript(id) == NULL
+          && mgr.IsCloseScript(id) && mgr.GetScriptResult(id).as_real() == expected);
+  };
+  run_case(
+    "@Initialize{SetScriptResult(42);CloseScript(GetOwnScriptID());ProbeEnter();}"
+    "@MainLoop{ProbeMain();SetScriptResult(99);yield;}@Finalize{ProbeFinal();}",
+    7,
+    [&](auto id, auto const& script) {
+      return mgr.GetScript(id) == script && mgr.IsCloseScript(id) && mgr.GetScriptResult(id).as_real() == 42.0;
+    },
+    42.0
+  );
+  run_case(
+    "@Initialize{SetScriptResult(77);ProbeEnter();}@MainLoop{ProbeMain();yield;}@Finalize{ProbeFinal();}",
+    9,
+    [&](auto id, auto const&) {
+      mgr.CloseScriptOnType(9);
+      return mgr.IsCloseScript(id) && mgr.GetScriptResult(id).as_real() == 77.0;
+    },
+    77.0
+  );
+  gstd::StaticFpsController fps;
+  fps.SetSkipRate(-1);
+  fps.SetFps(0);
+  fps.BeginFrame();
+  check(!fps.IsSkip());
+  fps.EndFrame(0, false, false);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -864,6 +1315,9 @@ int main(int argc, char** argv) {
   storage();
   resident();
   directions();
+  stage_bindings();
+  reservation_lifetime();
+  loading_contract();
   lifetime();
   using enum engine::world::Beam;
   for(auto form:{normal, loose, straight, curve}) retained_contact(form);
@@ -878,4 +1332,6 @@ int main(int argc, char** argv) {
   schedule(jobs);
   queries(jobs, argc > 1);
   for (Id n: {4096u, 16384u}) density(n, jobs, argc > 1 && std::string_view(argv[1]) == "--bench" ? 201 : 2);
+  check_async_and_render_object();
+  session_test_script_and_fps();
 }

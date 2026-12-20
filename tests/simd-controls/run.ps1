@@ -1,8 +1,20 @@
 # Standalone AVX2 comparison. Compile the common driver once at the baseline ISA.
+param([string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot)
-$out = (New-Item -ItemType Directory -Force "$root/build/simd-controls").FullName
-$flags = @('-std=c++26','-O3','-mno-fma','-ffp-contract=off','-fno-lto','-ffunction-sections','-fdata-sections')
+if (!$OutputDirectory) { $OutputDirectory = "$root/build/simd-controls" }
+$out = (New-Item -ItemType Directory -Force $OutputDirectory).FullName
+$flags = @('-std=c++26','-freflection','-fno-exceptions','-fmodules','-O3','-mno-fma','-ffp-contract=off','-fno-lto','-ffunction-sections','-fdata-sections')
+
+# Build the baseline standard library module once for all three implementations.
+$manifest = g++ '-print-file-name=libstdc++.modules.json'
+$std = (Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).modules | Where-Object { $_.'logical-name' -eq 'std' }
+$source = Join-Path (Split-Path $manifest) $std.'source-path'
+$map = "$out/std.map"
+[IO.File]::WriteAllText($map, "std $out/std.gcm"+[char]10)
+$flags += "-fmodule-mapper=$map"
+g++ @flags -x c++ -c $source -o "$out/std.o"
+if ($LASTEXITCODE) { throw 'std module' }
 g++ @flags -c "$PSScriptRoot/main.cpp" -o "$out/main.o"
 if ($LASTEXITCODE) { throw 'driver' }
 $hash = $null
@@ -11,7 +23,7 @@ foreach ($name in 'auto','intrinsics','xsimd') {
     g++ @flags -mavx2 "-isystem$root/third_party/xsimd/include" -c "$PSScriptRoot/$name.cpp" -o "$out/$name.o"
     if ($LASTEXITCODE) { throw $name }
     $ms = $watch.ElapsedMilliseconds
-    g++ -s '-Wl,--gc-sections' "$out/main.o" "$out/$name.o" -o "$out/$name.exe"
+    g++ -s '-Wl,--gc-sections' "$out/main.o" "$out/$name.o" "$out/std.o" -o "$out/$name.exe"
     if ($LASTEXITCODE) { throw $name }
     Write-Output "$name compile_ms=$ms exe=$((Get-Item "$out/$name.exe").Length)"
 }

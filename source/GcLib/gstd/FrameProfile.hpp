@@ -1,15 +1,5 @@
 #pragma once
-#include <chrono>
-#include <atomic>
 #include <windows.h>
-#include <cstdint>
-#include <cstdio>
-#include <string>
-#include <map>
-#include <algorithm>
-#include <vector>
-#include <array>
-#include <cstdlib>
 
 namespace woo {
 // Main-thread inclusive scopes with nested time charged only to the innermost phase.
@@ -33,7 +23,8 @@ struct Profile {
   // every binding transition. A comparison run can use the old clock.
   bool         legacy = std::getenv("DNH_PROFILE_STEADY") != nullptr;
   std::int64_t last{}, ticks[count]{};
-  double       tick_ms{};
+  double tick_ms{};
+  std::int64_t slot_ticks{}, wait_ticks{}, drain_ticks{};
   Phase        active = other;
 
   std::int64_t sample() const {
@@ -46,6 +37,11 @@ struct Profile {
   std::array<std::uint64_t,256> slowTypes{};
   std::uint64_t                       moved{}, deferred{}, passive{}, motionFallback{}, parallel{}, candidates{}, batches{}, sorted{};
   static inline thread_local Profile* current{};
+  static inline std::atomic<unsigned> observers{};
+  static Profile* get() noexcept {
+    if(observers.load(std::memory_order_relaxed)) [[unlikely]] return current;
+    return nullptr;
+  }
 
   unsigned startup_depth{}, native_hits{}, native_turns{}, native_loaded{}, native_traces{};
   std::atomic<unsigned> native_compiled{};
@@ -53,7 +49,7 @@ struct Profile {
   bool                          detail = std::getenv("DNH_PROFILE_BINDINGS") != nullptr;
   struct Stat { double ms{}; unsigned long long calls{}; };
   std::map<std::string,Stat> bindings[2];
-  std::array<std::string,128> leaf_names;
+  static inline std::atomic<bool> detail_enabled{};
   std::array<double,16> cache_times{},workers{};
   enum Component { device, shader, audio, submit, readback, write_bmp, component_count };
   double parts[component_count]{};
@@ -128,6 +124,8 @@ struct Profile {
     tick_ms =
       legacy ? 1000. * Clock::period::num / Clock::period::den : 1000. / static_cast<double>(frequency.QuadPart);
     last    = sample();
+    if(!current) observers.fetch_add(1,std::memory_order_relaxed);
+    detail_enabled.store(detail, std::memory_order_relaxed);
     current = this;
   }
 
@@ -162,7 +160,9 @@ struct Profile {
   void report() {
     if (current != this) return;
     enter(other);
+    detail_enabled.store(false, std::memory_order_relaxed);
     current = nullptr;
+    observers.fetch_sub(1,std::memory_order_relaxed);
     double ms[count]{};
     for (unsigned i = 0; i < count; ++i) ms[i] = static_cast<double>(ticks[i]) * tick_ms;
     std::fprintf(
@@ -213,7 +213,7 @@ struct Profile {
 struct StartupScope {
   Profile* p;
 
-  explicit StartupScope(bool enable = true): p(enable ? Profile::current : nullptr) {
+  explicit StartupScope(bool enable = true): p(enable ? Profile::get() : nullptr) {
     if (p) ++p->startup_depth;
   }
 
@@ -223,7 +223,7 @@ struct StartupScope {
 };
 
 struct Part {
-  Profile* p=Profile::current;
+  Profile* p=Profile::get();
   Profile::Component prev{};
   explicit Part(Profile::Component component){
     if(p && p->detail){prev=p->part;p->switch_part(component);}
@@ -233,7 +233,7 @@ struct Part {
 };
 
 struct Measure {
-  Profile*       p    = Profile::current;
+  Profile*       p    = Profile::get();
   Profile::Phase prev = Profile::other;
 
   explicit Measure(Profile::Phase phase) {

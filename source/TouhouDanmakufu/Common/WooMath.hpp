@@ -1,6 +1,6 @@
 #pragma once
 
-import dnh.engine.math;
+import dnc.engine.math;
 
 namespace woo {
 // Preserve Woo's single-precision conversion factor even for double angles.

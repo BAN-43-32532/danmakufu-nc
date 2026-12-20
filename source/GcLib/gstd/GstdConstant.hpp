@@ -15,11 +15,6 @@
 //標準関数対応表
 //http://www1.kokusaika.jp/advisory/org/ja/win32_unicode.html
 
-//Win2000以降
-#ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0500
-#endif
-
 //lib
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "comctl32.lib")
@@ -43,32 +38,11 @@
 #define STRICT 1
 #endif
 
-//std
+#include <cstdio>
 #include <cstdlib>
 #include <cwchar>
 #include <cstdint>
-#include <type_traits>
-using _int64 = std::int64_t;
-
-// Preserve Win32 comparisons and conversions for mixed arithmetic types.
-template <typename T>
-concept WooArithmetic = std::is_arithmetic_v<T>;
-
-constexpr auto min(WooArithmetic auto a, WooArithmetic auto b) { return a < b ? a : b; }
-constexpr auto max(WooArithmetic auto a, WooArithmetic auto b) { return a > b ? a : b; }
-
-#include <algorithm>
-#include <bitset>
-#include <cmath>
-#include <cstdlib>
-#include <exception>
-#include <stdexcept>
-#include <list>
-#include <map>
-#include <memory>
-#include <set>
-#include <string>
-#include <vector>
+#include <math.h>
 
 //Windows
 #include <windows.h>
@@ -82,6 +56,17 @@ constexpr auto max(WooArithmetic auto a, WooArithmetic auto b) { return a > b ? 
 
 #include <mlang.h>
 #include <psapi.h>
+
+// Parse the MinGW CRT and SDK declarations before the standard library BMI.
+import std;
+using _int64 = std::int64_t;
+
+// Preserve Win32 comparisons and conversions for mixed arithmetic types.
+template <typename T>
+concept WooArithmetic = std::is_arithmetic_v<T>;
+
+constexpr auto min(WooArithmetic auto a, WooArithmetic auto b) { return a < b ? a : b; }
+constexpr auto max(WooArithmetic auto a, WooArithmetic auto b) { return a > b ? a : b; }
 
 #ifdef _DEBUG
 #include <crtdbg.h>

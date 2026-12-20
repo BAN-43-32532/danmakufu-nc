@@ -1,11 +1,16 @@
-module dnh.engine.script;
+module dnc.engine.script;
 import std;
-import dnh.engine.unicode;
+import dnc.engine.unicode;
 
 namespace engine::script {
 struct ArrayStorage {
-  void*                      descriptor{};
-  std::size_t                references{1};
+  void*       descriptor{};
+  std::size_t references{1};
+  // Only immutable arrays crossing a VM/thread boundary need atomic ownership.
+  bool        shared{};
+
+  auto unique() noexcept -> bool { return !shared && references == 1; }
+
   Kind                       mode{Kind::empty};
   // Advisory only. A value may be shared by multiple script worlds.
   std::atomic<std::uint32_t> hint{std::numeric_limits<std::uint32_t>::max()};
@@ -107,7 +112,7 @@ auto Value::pair(void* type, double x, double y) -> Value {
   if (
     !is_array()
     || inline_empty()
-    || storage()->references != 1
+    || !storage()->unique()
     || descriptor() != type
     || element_kind() != Kind::real
     || size() != 2
@@ -138,11 +143,33 @@ auto Value::descriptor() const noexcept -> void* {
   return inline_empty() ? std::bit_cast<void*>((bits_ & payload) >> 1U) : storage()->descriptor;
 }
 
-void Value::retain() const noexcept { ++storage()->references; }
+auto Value::published() const noexcept -> bool {
+  return is_array() && !inline_empty() && storage()->shared;
+}
+
+auto Value::writable() const noexcept -> bool {
+  return is_array() && !inline_empty() && storage()->unique();
+}
+
+void Value::publish() const noexcept {
+  if (!is_array() || inline_empty()) return;
+  auto* p = storage();
+  if (p->shared) return;
+  if (p->mode == Kind::array)
+    for (auto const& child: p->values) child.publish();
+  p->shared = true;
+}
+
+void Value::retain() const noexcept {
+  auto* p = storage();
+  if (p->shared) std::atomic_ref(p->references).fetch_add(1, std::memory_order_relaxed);
+  else ++p->references;
+}
 
 void Value::release() const noexcept {
   auto* p = storage();
-  if (--p->references == 0) delete p;
+  if (p->shared ? std::atomic_ref(p->references).fetch_sub(1, std::memory_order_acq_rel) == 1 : --p->references == 0)
+    delete p;
 }
 
 auto Value::size() const noexcept -> std::size_t { return inline_empty() ? 0 : storage()->size(); }
@@ -172,7 +199,7 @@ void Value::detach() {
     *this = Value(new ArrayStorage(descriptor()));
     return;
   }
-  if (storage()->references == 1) return;
+  if (storage()->unique()) return;
   auto* p       = new ArrayStorage(*storage());
   p->references = 1;
   *this         = Value(p);
@@ -181,6 +208,7 @@ void Value::detach() {
 void Value::append(void* descriptor, Value const& x) {
   if (!is_array()) *this = sequence(descriptor);
   detach();
+  storage()->hint.store(0, std::memory_order_relaxed);
   storage()->descriptor = descriptor;
   storage()->push(x);
 }
@@ -195,6 +223,7 @@ void Value::concat(Value const& other) {
   }
 
   detach();
+  storage()->hint.store(0, std::memory_order_relaxed);
   auto*       dst = storage();
   auto const* src = other.storage();
   if (dst->mode == Kind::character && src->mode == Kind::character) {
@@ -211,6 +240,7 @@ void Value::concat(Value const& other) {
 
 void Value::replace(std::size_t index, Value const& x) {
   detach();
+  storage()->hint.store(0, std::memory_order_relaxed);
   auto* p = storage();
   p->prepare(x.kind());
   if (p->mode == Kind::real) p->numbers[index] = x.real();

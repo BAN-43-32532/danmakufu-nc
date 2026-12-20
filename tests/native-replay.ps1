@@ -20,7 +20,7 @@ if ($run) {
     $replay=New-Item -ItemType Directory "$game/replay"
     Copy-Item -LiteralPath "$root/playtest/dlw/replay/DLW_replay1.dat" -Destination $replay.FullName
     Copy-Item -LiteralPath $Replay2 -Destination "$game/replay/DLW_replay2.dat"
-    Copy-Item -LiteralPath "$root/build/bin/dnh_woo2.exe","$root/tools/dlw-stage4.keys" -Destination $game.FullName
+    Copy-Item -LiteralPath "$root/build/bin/dnc.exe","$root/tools/dlw-stage4.keys" -Destination $game.FullName
     Copy-Item -LiteralPath "$root/tools/dlw-replay1.keys" -Destination "$game/first.keys"
     # Select the second slot before entering the same stage selection menu.
     (Get-Content "$game/dlw-stage4.keys") -replace '^730 SHOT$',"680 DOWN`n730 SHOT" |
@@ -71,7 +71,7 @@ if ($run) {
             $flags="--headless --profile --simd=$($last.tier) --keys $($last.key) --stage-frames $($last.limit) --jit=$mode"
             if($kind -in 'sync','off'){$flags+=' --no-script-cache'}
             foreach($checkpoint in ($cases | Select-Object -SkipLast 1)){$flags+=" --checkpoint $($checkpoint.limit)"}
-            $proc=Start-Process "$game/dnh_woo2.exe" -WorkingDirectory $game.FullName -WindowStyle Hidden -Wait -PassThru -ArgumentList $flags -RedirectStandardOutput "$game/$kind.out" -RedirectStandardError "$game/$kind.err"
+            $proc=Start-Process "$game/dnc.exe" -WorkingDirectory $game.FullName -WindowStyle Hidden -Wait -PassThru -ArgumentList $flags -RedirectStandardOutput "$game/$kind.out" -RedirectStandardError "$game/$kind.err"
             $lines=@(Get-Content "$game/$kind.out" | Where-Object {$_ -match '^headless frames='})
             if($proc.ExitCode -ne $last.expected -or $lines.Count -ne $cases.Count){throw "Unexpected exit or checkpoints $game/$kind"}
             for($i=0;$i -lt $cases.Count;++$i){
@@ -81,9 +81,9 @@ if ($run) {
         }
     } -ThrottleLimit $parallelism
     # Keep the original disassembly entry point. Only gather after all readers exit.
-    $dir=New-Item -ItemType Directory "$game/dnh_script_cache"
+    $dir=New-Item -ItemType Directory "$game/dnc_script_cache"
     foreach($w in Get-ChildItem -LiteralPath $Results -Directory -Filter 'worker-*'){
-        Move-Item -LiteralPath "$($w.FullName)/dnh_script_cache" -Destination (Join-Path $dir.FullName $w.Name)
+        Move-Item -LiteralPath "$($w.FullName)/dnc_script_cache" -Destination (Join-Path $dir.FullName $w.Name)
     }
 }
 foreach ($mode in 'off','sync','async','warm') {
@@ -113,14 +113,14 @@ foreach ($mode in 'off','sync','async','warm') {
 
 if ($run) {
     foreach ($isa in 'avx2','sse2') {
-        if (!(Get-ChildItem -LiteralPath "$game/dnh_script_cache" -Recurse -File -Filter "*.$isa")) {
+        if (!(Get-ChildItem -LiteralPath "$game/dnc_script_cache" -Recurse -File -Filter "*.$isa")) {
             throw "Missing native cache slice for $isa"
         }
     }
 }
 
 if ($run) {
-    python "$root/tools/check-native.py" "$game/dnh_script_cache"
+    python "$root/tools/check-native.py" "$game/dnc_script_cache"
     if ($LASTEXITCODE) { throw 'Native disassembly failed' }
     $parent=(Get-Item -LiteralPath "$root/build").FullName
     $target=Get-Item -LiteralPath $Results

@@ -1,6 +1,6 @@
 #include "DnhReplay.hpp"
+import std;
 #include "DnhGcLibImpl.hpp"
-#include <cmath>
 #include "RecordStorage.hpp"
 
 namespace {
@@ -110,11 +110,7 @@ bool ReplayInformation::SaveToFile(std::wstring scriptPath, int index)
 	rec.SetRecord("date", date_);
 
 	RecordBuffer recUserData;
-	try {
-		userData_->WriteRecord(recUserData);
-	} catch (gstd::wexception const&) {
-		return false;
-	}
+	if (!userData_->WriteRecord(recUserData)) return false;
 	rec.SetRecordAsRecordBuffer("userData", recUserData);
 
 	std::vector<int> listStage = GetStageIndexList();
@@ -156,7 +152,8 @@ ref_count_ptr<ReplayInformation> ReplayInformation::CreateFromFile(std::wstring 
 		return NULL;
 
 	int version = rec.GetRecordAsInteger("version");
-	if (version != 1)
+	double fpsAvarage = rec.GetRecordAsDouble("fpsAvarage");
+	if (version != 1 || !std::isfinite(fpsAvarage))
 		return NULL;
 
 	ref_count_ptr<ReplayInformation> res = new ReplayInformation();
@@ -168,7 +165,7 @@ ref_count_ptr<ReplayInformation> ReplayInformation::CreateFromFile(std::wstring 
 	res->comment_ = rec.GetRecordAsStringW("comment");
 	res->userName_ = rec.GetRecordAsStringW("userName");
 	rec.GetRecord("totalScore", res->totalScore_);
-	res->fpsAvarage_ = rec.GetRecordAsDouble("fpsAvarage");
+	res->fpsAvarage_ = fpsAvarage;
 	rec.GetRecord("date", res->date_);
 
 	res->userData_->Clear();
@@ -278,6 +275,8 @@ bool ReplayInformation::StageData::ReadRecord(gstd::RecordBuffer& record)
 	playerLife_ = record.GetRecordAsDouble("playerLife");
 	playerBombCount_ = record.GetRecordAsDouble("playerBombCount");
 	playerPower_ = record.GetRecordAsDouble("playerPower");
+	if (!std::isfinite(playerLife_) || !std::isfinite(playerBombCount_) || !std::isfinite(playerPower_))
+		return false;
 	playerRebirthFrame_ = record.GetRecordAsInteger("playerRebirthFrame");
 	return true;
 }
@@ -335,6 +334,7 @@ void ReplayInformationManager::UpdateInformationList(std::wstring pathScript)
 	std::wstring fileNameHead = scriptName + L"_replay";
 	std::wstring dir = EPathProperty::GetReplaySaveDirectory(pathScript);
 	std::vector<std::wstring> listPath = File::GetFilePathList(dir);
+	std::sort(listPath.begin(), listPath.end());
 
 	// Prefer the spelling emitted by SaveReplay over a one-digit alias.
 	std::vector<std::wstring> users;

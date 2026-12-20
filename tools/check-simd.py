@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 REGION = re.compile(
-    r"^ .text\$(\S+)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+) lib/libdnh_engine.a"
+    r"^ .text\$(\S+)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+) lib/libdnc_engine.a"
     r"\((scalar|sse2|sse41|avx2|avx512)_(logic|media).cpp.obj\)",
     re.MULTILINE,
 )
@@ -117,7 +117,7 @@ def audit(name: str) -> None:
         r"^\s+0x([0-9a-f]+)\s+memcpy\s*$", link_map, re.MULTILINE
     )}
     polar_finish = {int(addr, 16) for addr in re.findall(
-        r"^\s+0x([0-9a-f]+)\s+engine::simd::detail::finish@dnh\.engine\.simd\(engine::simd::Polar@", link_map, re.MULTILINE
+        r"^\s+0x([0-9a-f]+)\s+engine::simd::detail::finish@dnc\.engine\.simd\(engine::simd::Polar@", link_map, re.MULTILINE
     )}
     media_tails = {start for start, _, _, tier, kind in regions
                    if tier == "scalar" and kind == "media"}
@@ -140,11 +140,11 @@ def audit(name: str) -> None:
         if kernel and body:
             kernels[tier] += 1
             inspect_kernel(f"{name}/{tier}/{kernel[1]}", tier, kind, body)
-    if name == "dnh_simd_test":
+    if name == "dnc_simd_test":
         require(len(kernels) == 5 and min(kernels.values()) >= 10, "missing kernels")
     print(f"{name} baseline OK {dict(kernels)}")
 
 
 if __name__ == "__main__":
-    audit("dnh_simd_test")
-    audit("dnh_woo2")
+    audit("dnc_simd_test")
+    audit("dnc")

@@ -1,32 +1,22 @@
-#include <algorithm>
 #include <cctype>
-#include <charconv>
-#include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <iostream>
 #include <libdeflate.h>
-#include <map>
-#include <span>
-#include <string>
-#include <thread>
-#include <vector>
 #include <windows.h>
 // Windows scalar types must precede bcrypt.
 #include <bcrypt.h>
 #include <zlib.h>
 
-#include "../source/GcLib/Compatibility.hpp"
 #include "../source/GcLib/gstd/File.hpp"
+import std;
+#include "../source/GcLib/Compatibility.hpp"
 
-import dnh.engine.mesh;
-import dnh.engine.core.types;
-import dnh.engine.image;
-import dnh.engine.audio;
-import dnh.engine.shader;
-import dnh.engine.unicode;
+import dnc.engine.mesh;
+import dnc.engine.core.types;
+import dnc.engine.image;
+import dnc.engine.audio;
+import dnc.engine.shader;
+import dnc.engine.unicode;
 
 namespace fs = std::filesystem;
 

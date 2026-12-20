@@ -4,7 +4,7 @@
 #include "DnhCommon.hpp"
 #include "DnhGcLibImpl.hpp"
 #include "DnhReplay.hpp"
-import dnh.engine.ecs;
+import dnc.engine.ecs;
 
 class StgSystemController;
 class StgSystemInformation;
@@ -110,8 +110,8 @@ public:
     MotionState(MotionState&& other) noexcept;
     MotionState& operator=(MotionState&& other) noexcept;
     using Column=StgMovePattern::Column;
-    double GetPositionX(){return Bound()?FieldRef(Column::x,posX_):posX_;}
-    double GetPositionY(){return Bound()?FieldRef(Column::y,posY_):posY_;}
+    double GetPositionX(){return Bound()?FieldRef(Column::x,posX_,false):posX_;}
+    double GetPositionY(){return Bound()?FieldRef(Column::y,posY_,false):posY_;}
     void SetPositionX(double x){FieldRef(Column::x,posX_)=x;}
     void SetPositionY(double y){FieldRef(Column::y,posY_)=y;}
     double GetSpeed(){return pattern_?pattern_->GetSpeed():0.;}
@@ -129,7 +129,7 @@ public:
     void DetachMotion(bool dying=false);
     void ReleaseSlot();
     bool Bound() const{return slot_.id!=~0u;}
-    double& FieldRef(Column column,double& fallback);
+    double& FieldRef(Column column,double& fallback,bool write=true);
     struct Address{unsigned id=~0u,generation{};};
     static_assert(sizeof(Address)==8);
     void AddPattern(int frameDelay,StgMovePattern pattern);

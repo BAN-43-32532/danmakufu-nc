@@ -1,9 +1,10 @@
 #include "StgItem.hpp"
+import std;
 #include "StgPlayer.hpp"
 #include "StgStageScript.hpp"
 #include "StgSystem.hpp"
-import dnh.engine.math;
-import dnh.engine.simd;
+import dnc.engine.math;
+import dnc.engine.simd;
 
 /**********************************************************
 //StgItemManager
@@ -74,6 +75,7 @@ void StgItemManager::Work(){
         if(normal && std::sqrt(gstd::Math::Square(px-x)+gstd::Math::Square(py-y))<=radius){
             Collect(id);
             if(!objects.CurrentItem(id,entry.ticket))continue;
+            mover=objects.Movement(id);
         }
         auto row=objects.Index(id);
         auto& flags=items.flags[row];
@@ -193,90 +195,82 @@ bool StgItemDataList::AddItemDataList(std::wstring path, bool bReload)
 		return true;
 
 	ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
-	if (reader == NULL)
-		throw gstd::wexception(ErrorUtility::GetFileNotFoundErrorMessage(path).c_str());
-	if (!reader->Open())
-		throw gstd::wexception(ErrorUtility::GetFileNotFoundErrorMessage(path).c_str());
+	if (reader == NULL || !reader->Open()) {
+	    gstd::RuntimeFailure::report(ErrorUtility::GetFileNotFoundErrorMessage(path));
+	    return false;
+	}
 	std::string source = reader->ReadAllString();
 
-	bool res = false;
 	Scanner scanner(source);
-	try {
-		std::vector<ref_count_ptr<StgItemData>::unsync> listData;
-		std::wstring pathImage = L"";
-		RECT rcDelay = { -1, -1, -1, -1 };
-		while (scanner.HasNext()) {
-			Token& tok = scanner.Next();
-			if (tok.GetType() == Token::TK_EOF) //Eofの識別子が来たらファイルの調査終了
-			{
-				break;
-			} else if (tok.GetType() == Token::TK_ID) {
-				std::wstring element = tok.GetElement();
-				if (element == L"ItemData") {
-					_ScanItem(listData, scanner);
-				} else if (element == L"item_image") {
-					scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-					pathImage = scanner.Next().GetString();
-				}
-
-				if (scanner.HasNext())
-					tok = scanner.Next();
+	auto fail = [&](std::wstring const& message) {
+	    Logger::WriteTop(StringUtility::Format(L"アイテムデータ読み込み失敗:%d行目(%s)", scanner.GetCurrentLine(), message.c_str()));
+	    return false;
+	};
+	std::vector<ref_count_ptr<StgItemData>::unsync> listData;
+	std::wstring pathImage = L"";
+	RECT rcDelay = { -1, -1, -1, -1 };
+	while (scanner.HasNext()) {
+		Token& tok = scanner.Next();
+		if (tok.GetType() == Token::TK_EOF) //Eofの識別子が来たらファイルの調査終了
+		{
+			break;
+		} else if (tok.GetType() == Token::TK_ID) {
+			std::wstring element = tok.GetElement();
+			if (element == L"ItemData") {
+				_ScanItem(listData, scanner);
+			} else if (element == L"item_image") {
+				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
+				pathImage = scanner.Next().GetString();
 			}
+
+			if (scanner.HasNext())
+				tok = scanner.Next();
 		}
-
-		//テクスチャ読み込み
-		if (pathImage.size() == 0)
-			throw gstd::wexception(L"画像ファイルが設定されていません。");
-		std::wstring dir = PathProperty::GetFileDirectory(path);
-		pathImage = StringUtility::Replace(pathImage, L"./", dir);
-
-		ref_count_ptr<Texture> texture = new Texture();
-		bool bTexture = texture->CreateFromFile(pathImage);
-		if (!bTexture)
-			throw gstd::wexception(L"画像ファイルが見つかりませんでした。");
-
-		int textureIndex = -1;
-		for (int iTexture = 0; iTexture < listTexture_.size(); iTexture++) {
-			ref_count_ptr<Texture> tSearch = listTexture_[iTexture];
-			if (tSearch->GetName() == texture->GetName()) {
-				textureIndex = iTexture;
-				break;
-			}
-		}
-		if (textureIndex < 0) {
-			textureIndex = listTexture_.size();
-			listTexture_.push_back(texture);
-			for (int iRender = 0; iRender < listRenderer_.size(); iRender++) {
-				ref_count_ptr<StgItemRenderer>::unsync render = new StgItemRenderer();
-				render->SetTexture(texture);
-				listRenderer_[iRender].push_back(render);
-			}
-		}
-
-		if (listData_.size() < listData.size())
-			listData_.resize(listData.size());
-		for (int iData = 0; iData < listData.size(); iData++) {
-			ref_count_ptr<StgItemData>::unsync data = listData[iData];
-			if (data == NULL)
-				continue;
-			data->indexTexture_ = textureIndex;
-			listData_[iData] = data;
-		}
-
-		listReadPath_.insert(path);
-		Logger::WriteTop(StringUtility::Format(L"アイテムデータを読み込みました:%s", path.c_str()));
-		res = true;
-	} catch (gstd::wexception& e) {
-		std::wstring log = StringUtility::Format(L"アイテムデータ読み込み失敗:%d行目(%s)", scanner.GetCurrentLine(), e.what());
-		Logger::WriteTop(log);
-		res = NULL;
-	} catch (...) {
-		std::wstring log = StringUtility::Format(L"アイテムデータ読み込み失敗:%d行目", scanner.GetCurrentLine());
-		Logger::WriteTop(log);
-		res = NULL;
 	}
 
-	return res;
+	//テクスチャ読み込み
+	if (scanner.HasError()) return fail(scanner.GetErrorMessage());
+	if (pathImage.empty())
+		return fail(L"画像ファイルが設定されていません。");
+	std::wstring dir = PathProperty::GetFileDirectory(path);
+	pathImage = StringUtility::Replace(pathImage, L"./", dir);
+
+	ref_count_ptr<Texture> texture = new Texture();
+	bool bTexture = texture->CreateFromFile(pathImage);
+	if (!bTexture)
+		return fail(L"画像ファイルが見つかりませんでした。");
+
+	int textureIndex = -1;
+	for (int iTexture = 0; iTexture < listTexture_.size(); iTexture++) {
+		ref_count_ptr<Texture> tSearch = listTexture_[iTexture];
+		if (tSearch->GetName() == texture->GetName()) {
+			textureIndex = iTexture;
+			break;
+		}
+	}
+	if (textureIndex < 0) {
+		textureIndex = listTexture_.size();
+		listTexture_.push_back(texture);
+		for (int iRender = 0; iRender < listRenderer_.size(); iRender++) {
+			ref_count_ptr<StgItemRenderer>::unsync render = new StgItemRenderer();
+			render->SetTexture(texture);
+			listRenderer_[iRender].push_back(render);
+		}
+	}
+
+	if (listData_.size() < listData.size())
+		listData_.resize(listData.size());
+	for (int iData = 0; iData < listData.size(); iData++) {
+		ref_count_ptr<StgItemData>::unsync data = listData[iData];
+		if (data == NULL)
+			continue;
+		data->indexTexture_ = textureIndex;
+		listData_[iData] = data;
+	}
+
+	listReadPath_.insert(path);
+	Logger::WriteTop(StringUtility::Format(L"アイテムデータを読み込みました:%s", path.c_str()));
+		return true;
 }
 void StgItemDataList::_ScanItem(std::vector<ref_count_ptr<StgItemData>::unsync>& listData, Scanner& scanner)
 {
@@ -289,7 +283,7 @@ void StgItemDataList::_ScanItem(std::vector<ref_count_ptr<StgItemData>::unsync>&
 	int id = -1;
 	int typeItem = -1;
 
-	while (true) {
+	while (!scanner.HasError()) {
 		tok = scanner.Next();
 		if (tok.GetType() == Token::TK_CLOSEC) {
 			break;
@@ -304,6 +298,7 @@ void StgItemDataList::_ScanItem(std::vector<ref_count_ptr<StgItemData>::unsync>&
 				typeItem = scanner.Next().GetInteger();
 			} else if (element == L"rect") {
 				std::vector<std::wstring> list = _GetArgumentList(scanner);
+				if (list.size() < 4) { scanner.Fail(L"Invalid argument count"); break; }
 				RECT rect;
 				rect.left = StringUtility::ToInteger(list[0]);
 				rect.top = StringUtility::ToInteger(list[1]);
@@ -312,6 +307,7 @@ void StgItemDataList::_ScanItem(std::vector<ref_count_ptr<StgItemData>::unsync>&
 				data->rcSrc_ = rect;
 			} else if (element == L"out") {
 				std::vector<std::wstring> list = _GetArgumentList(scanner);
+				if (list.size() < 4) { scanner.Fail(L"Invalid argument count"); break; }
 				RECT rect;
 				rect.left = StringUtility::ToInteger(list[0]);
 				rect.top = StringUtility::ToInteger(list[1]);
@@ -352,7 +348,7 @@ void StgItemDataList::_ScanAnimation(ref_count_ptr<StgItemData>::unsync itemData
 		tok = scanner.Next();
 	scanner.CheckType(tok, Token::TK_OPENC);
 
-	while (true) {
+	while (!scanner.HasError()) {
 		tok = scanner.Next();
 		if (tok.GetType() == Token::TK_CLOSEC) {
 			break;
@@ -389,7 +385,7 @@ std::vector<std::wstring> StgItemDataList::_GetArgumentList(Scanner& scanner)
 	Token& tok = scanner.Next();
 
 	if (tok.GetType() == Token::TK_OPENP) {
-		while (true) {
+		while (!scanner.HasError()) {
 			tok = scanner.Next();
 			int type = tok.GetType();
 			if (type == Token::TK_CLOSEP)
@@ -438,10 +434,9 @@ RECT StgItemData::GetRect(int frame)
 
 	return res;
 }
-ref_count_ptr<Texture> StgItemData::GetTexture()
+ref_count_ptr<Texture> const& StgItemData::GetTexture()
 {
-	ref_count_ptr<Texture> res = listItemData_->GetTexture(indexTexture_);
-	return res;
+	return listItemData_->GetTexture(indexTexture_);
 }
 StgItemRenderer* StgItemData::GetRenderer()
 {
@@ -782,7 +777,7 @@ void StgItemManager::DrawUser(int id,engine::math::Mat4 mat){
 	int srcY[] = { rcSrc.top, rcSrc.top, rcSrc.bottom, rcSrc.bottom };
 	int destX[] = { rcDest.left, rcDest.right, rcDest.left, rcDest.right };
 	int destY[] = { rcDest.top, rcDest.top, rcDest.bottom, rcDest.bottom };
-    auto texture=itemData->GetTexture();
+    auto const& texture=itemData->GetTexture();
     for(int i=0;i<4;++i){
         auto& v=verts[i];
         v.texcoord.x=float(srcX[i])/texture->GetWidth();

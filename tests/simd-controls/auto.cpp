@@ -1,3 +1,4 @@
+import std;
 #include "control.hpp"
 
 void move_batch(Block& b) {

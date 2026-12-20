@@ -2,3 +2,4 @@ dead	source/GcLib/directx/EventScript.cpp	Inactive EventScript implementation, n
 dead	source/GcLib/directx/EventScript.hpp	Inactive EventScript API
 active	source/TouhouDanmakufu/Common/DnhScript.cpp	Folded key registration into StgControlScript, bindings retained
 active	source/TouhouDanmakufu/Common/DnhScript.hpp	Removed intermediate script base, registration retained
+active	source/GcLib/gstd/ModulePrelude.hpp	Replaced forced standard library preincludes with explicit import std in consumers

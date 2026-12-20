@@ -55,8 +55,8 @@ public:
 	std::vector<ref_count_ptr<ScriptInformation>> CreatePlayerScriptInformationList();
 
 public:
-	static ref_count_ptr<ScriptInformation> CreateScriptInformation(std::wstring pathScript, bool bNeedHeader = true);
-	static ref_count_ptr<ScriptInformation> CreateScriptInformation(std::wstring pathScript, std::wstring pathArchive, std::string source, bool bNeedHeader = true);
+	static ref_count_ptr<ScriptInformation> CreateScriptInformation(std::wstring pathScript, bool bNeedHeader = true, std::wstring* error = nullptr);
+	static ref_count_ptr<ScriptInformation> CreateScriptInformation(std::wstring pathScript, std::wstring pathArchive, std::string source, bool bNeedHeader = true, std::wstring* error = nullptr);
 
 	static std::vector<ref_count_ptr<ScriptInformation>> CreateScriptInformationList(std::wstring path, bool bNeedHeader = true);
 	static std::vector<ref_count_ptr<ScriptInformation>> FindPlayerScriptInformationList(std::wstring dir);
@@ -116,25 +116,15 @@ struct ScriptInformation::PlayerListSort {
 /**********************************************************
 //ErrorDialog
 **********************************************************/
-class ErrorDialog : public ModalDialog {
+class ErrorDialog {
+	static inline HWND parent_{};
+	HWND owner_;
 public:
-	ErrorDialog(HWND hParent);
+	static inline bool headless{};
+	explicit ErrorDialog(HWND owner) : owner_(owner) {}
+	static void SetParentWindowHandle(HWND parent) { parent_ = parent; }
+	static void ShowErrorDialog(std::wstring msg) { ErrorDialog(parent_).ShowModal(std::move(msg)); }
 	bool ShowModal(std::wstring msg);
-
-	static void SetParentWindowHandle(HWND hWndParent) { hWndParentStatic_ = hWndParent; }
-	static void ShowErrorDialog(std::wstring msg)
-	{
-		ErrorDialog dialog(hWndParentStatic_);
-		dialog.ShowModal(msg);
-	}
-
-protected:
-	static HWND hWndParentStatic_;
-
-	WEditBox edit_;
-	WButton button_;
-
-	virtual LRESULT _WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 };
 
 /**********************************************************
@@ -159,6 +149,7 @@ public:
 	};
 
 public:
+	inline static std::string_view codepageOverride;
 	DnhConfiguration();
 	virtual ~DnhConfiguration();
 	bool LoadConfigFile();

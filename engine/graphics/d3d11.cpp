@@ -10,15 +10,17 @@ module;
 #include <d3dcompiler.h>
 #include <dxgi1_6.h>
 #include <windows.h>
+#include <unknwn.h>
 
 #include "builtin.hpp"
-#include "com.hpp"
 
-module dnh.engine.graphics;
+module dnc.engine.graphics;
 import std;
-import dnh.engine.math;
-import dnh.engine.shader;
-import dnh.engine.core.types;
+import dnc.engine.math;
+import dnc.engine.shader;
+import dnc.engine.core.types;
+
+#include "com.hpp"
 
 namespace engine::graphics {
 using namespace detail;
@@ -119,20 +121,52 @@ struct Mesh {
 };
 
 struct Pipeline {
-  Com<ID3D11VertexShader>      vs;
-  Com<ID3D11PixelShader>       ps;
-  Com<ID3D11InputLayout>       layout;
-  Com<ID3D11RasterizerState>   raster;
-  Com<ID3D11DepthStencilState> depth;
-  Com<ID3D11BlendState>        blend;
+  ID3D11VertexShader*      vs{};
+  ID3D11PixelShader*       ps{};
+  ID3D11InputLayout*       layout{};
+  ID3D11RasterizerState*   raster{};
+  ID3D11DepthStencilState* depth{};
+  ID3D11BlendState*        blend{};
+};
+
+struct StageShaders {
+  Com<ID3D11VertexShader>               vs;
+  Com<ID3D11PixelShader>                ps;
+  std::array<Com<ID3D11InputLayout>, 4> layouts;
 };
 
 struct Effect {
   unsigned                                          generation{1};
   bool                                              retiring{};
   shader::Program                                   program;
+  std::vector<std::vector<StageShaders>>            stages;
   std::map<PipelineKey, Pipeline>                   pipelines;
   std::array<Com<ID3D11SamplerState>, shader_slots> samplers;
+};
+
+struct BlendKey {
+  blend_mode blend{};
+  bool       legacy{};
+  auto       operator<=>(BlendKey const&) const = default;
+};
+
+struct RasterKey {
+  cull_mode cull{};
+  bool      wireframe{};
+  bool      depth_clip{};
+  bool      multisample{};
+  auto      operator<=>(RasterKey const&) const = default;
+};
+
+struct DepthKey {
+  bool test{};
+  bool write{};
+  auto operator<=>(DepthKey const&) const = default;
+};
+
+struct ParameterBuffer {
+  Com<ID3D11Buffer> buffer;
+  unsigned          refs{};
 };
 enum class resource_kind : std::uint8_t { surface, mesh, effect };
 
@@ -175,7 +209,7 @@ auto make_device(IDXGIAdapter1* adapter, bool debug, ID3D11Device** device, ID3D
 }  // namespace
 
 struct D3d11Backend::Impl {
-  bool                                                initialized{}, tearing{};
+  bool                                                initialized{}, vsync_off{}, tearing{}, fail_queries_for_test{};
   FrameTelemetry                                      stats;
   Com<IDXGIFactory4>                                  factory;
   Com<ID3D11Device>                                   device;
@@ -192,12 +226,24 @@ struct D3d11Backend::Impl {
   std::map<PipelineKey, Pipeline>                     pipelines;
   std::array<Com<ID3DBlob>, 4>                        vertex_code;
   Com<ID3DBlob>                                       pixel_code, present_code, skin_code;
+  std::array<Com<ID3D11VertexShader>, 4>              builtin_vs;
+  std::array<Com<ID3D11PixelShader>, 3>               builtin_ps;
+  std::array<Com<ID3D11InputLayout>, 4>               builtin_layouts;
+  std::map<BlendKey, Com<ID3D11BlendState>>           blend_states;
+  std::map<RasterKey, Com<ID3D11RasterizerState>>     raster_states;
+  std::map<DepthKey, Com<ID3D11DepthStencilState>>    depth_states;
   Com<ID3D11Buffer>                                   vertices, scene;
   unsigned                                            vertex_capacity{};
-  std::map<unsigned, Com<ID3D11Buffer>>               parameters;
+  std::map<unsigned, ParameterBuffer>                 parameters;
   std::array<Com<ID3D11SamplerState>, 5>              samplers;
   std::array<ID3D11ShaderResourceView*, shader_slots> views{};
   std::array<ID3D11SamplerState*, shader_slots>       states{};
+  bool                                                has_pipeline{}, has_scene_constants{}, has_sampler_shader{};
+  PipelineKey                                         cached_key{};
+  ShaderHandle                                        cached_shader{}, cached_sampler_shader{};
+  Pipeline                                            cached_pipeline{};
+  Constants                                           cached_constants{};
+  ID3D11Buffer*                                       cached_cb1{};
   std::array<float, 4>                                clear_color{};
   clock_type::time_point                              previous{};
   std::array<std::int64_t, 120>                       intervals{}, sorted_intervals{};
@@ -291,8 +337,9 @@ struct D3d11Backend::Impl {
                         ? IDXGIFactory6_EnumAdapterByGpuPreference(
                             preferred.get(),
                             i,
-                            config.gpu == gpu_preference::integrated ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
-                                                                     : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                            config.gpu == gpu_preference::integrated         ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
+                            : config.gpu == gpu_preference::high_performance ? DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE
+                                                                             : DXGI_GPU_PREFERENCE_UNSPECIFIED,
                             IID_IDXGIAdapter1,
                             adapter.address()
                           )
@@ -331,12 +378,13 @@ struct D3d11Backend::Impl {
   auto window(DeviceConfig const& config) -> bool {
     Com<IDXGIFactory5> features;
     BOOL               supported{};
-    tearing = config.allow_tearing
-           && SUCCEEDED(IDXGIFactory4_QueryInterface(factory.get(), IID_IDXGIFactory5, features.address()))
-           && SUCCEEDED(IDXGIFactory5_CheckFeatureSupport(
+    vsync_off = config.allow_tearing;
+    tearing   = vsync_off
+             && SUCCEEDED(IDXGIFactory4_QueryInterface(factory.get(), IID_IDXGIFactory5, features.address()))
+             && SUCCEEDED(IDXGIFactory5_CheckFeatureSupport(
              features.get(), DXGI_FEATURE_PRESENT_ALLOW_TEARING, &supported, sizeof(supported)
            ))
-           && supported;
+             && supported;
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width            = config.width;
     desc.Height           = config.height;
@@ -464,90 +512,127 @@ struct D3d11Backend::Impl {
       {    "TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 56, vertex, 0}
     };
 
-    auto* code  = vertex_code[static_cast<unsigned>(key.kind)].get();
+    auto*      code     = vertex_code[static_cast<unsigned>(key.kind)].get();
+    auto const ps_index = key.skin ? 2u : key.kind == stream_kind::present ? 1u : 0u;
     auto* pixel = key.skin ? skin_code.get() : key.kind == stream_kind::present ? present_code.get() : pixel_code.get();
     void const* vs      = ID3D10Blob_GetBufferPointer(code);
     void const* ps      = ID3D10Blob_GetBufferPointer(pixel);
     auto        vs_size = ID3D10Blob_GetBufferSize(code), ps_size = ID3D10Blob_GetBufferSize(pixel);
+    bool        custom_vs = false, custom_ps = false;
     if (effect) {
       auto const& pass = effect->program.techniques[key.technique].passes[key.pass];
       if (!pass.vertex.empty()) {
-        vs      = pass.vertex.data();
-        vs_size = pass.vertex.size();
+        vs        = pass.vertex.data();
+        vs_size   = pass.vertex.size();
+        custom_vs = true;
       }
       if (!pass.pixel.empty()) {
-        ps      = pass.pixel.data();
-        ps_size = pass.pixel.size();
+        ps        = pass.pixel.data();
+        ps_size   = pass.pixel.size();
+        custom_ps = true;
       }
     }
     Pipeline item;
     auto*    dev = device.get();
-    if (
-      !check(ID3D11Device_CreateVertexShader(dev, vs, vs_size, nullptr, item.vs.put()))
-      || !check(ID3D11Device_CreatePixelShader(dev, ps, ps_size, nullptr, item.ps.put()))
-    )
+    auto&    vs_slot =
+      custom_vs ? effect->stages[key.technique][key.pass].vs : builtin_vs[static_cast<unsigned>(key.kind)];
+    if (!vs_slot.get() && !check(ID3D11Device_CreateVertexShader(dev, vs, vs_size, nullptr, vs_slot.put())))
       return false;
-    std::span<D3D11_INPUT_ELEMENT_DESC const> elements = layout;
-    if (key.skin) elements = skin_layout;
-    else if (key.kind == stream_kind::sprites) elements = sprites;
-    else if (key.kind == stream_kind::mesh) elements = mesh;
-    else if (key.kind == stream_kind::present) elements = {};
-    if (
-      !elements.empty()
-      && !check(ID3D11Device_CreateInputLayout(
-        dev, elements.data(), static_cast<unsigned>(elements.size()), vs, vs_size, item.layout.put()
-      ))
-    )
+    auto& ps_slot = custom_ps ? effect->stages[key.technique][key.pass].ps : builtin_ps[ps_index];
+    if (!ps_slot.get() && !check(ID3D11Device_CreatePixelShader(dev, ps, ps_size, nullptr, ps_slot.put())))
       return false;
-    constexpr auto   off = blends[0];
-    D3D11_BLEND_DESC desc{
-      false, false, {off, off, off, off, off, off, off, off}
-    };
-    desc.RenderTarget[0] = blends[static_cast<unsigned>(key.blend)];
-    if (
+    item.vs = vs_slot.get();
+    item.ps = ps_slot.get();
+
+    std::span<D3D11_INPUT_ELEMENT_DESC const> elements    = layout;
+    unsigned                                  layout_kind = 0;
+    if (key.skin) {
+      elements    = skin_layout;
+      layout_kind = 3;
+    } else if (key.kind == stream_kind::sprites) {
+      elements    = sprites;
+      layout_kind = 1;
+    } else if (key.kind == stream_kind::mesh) {
+      elements    = mesh;
+      layout_kind = 2;
+    } else if (key.kind == stream_kind::present) {
+      elements    = {};
+      layout_kind = 4;
+    }
+    if (!elements.empty()) {
+      auto& layout_slot =
+        custom_vs ? effect->stages[key.technique][key.pass].layouts[layout_kind] : builtin_layouts[layout_kind];
+      if (
+        !layout_slot.get()
+        && !check(ID3D11Device_CreateInputLayout(
+          dev, elements.data(), static_cast<unsigned>(elements.size()), vs, vs_size, layout_slot.put()
+        ))
+      )
+        return false;
+      item.layout = layout_slot.get();
+    }
+
+    bool const effective_legacy =
       key.legacy
-      && (key.blend == blend_mode::alpha || key.blend == blend_mode::add_argb || key.blend == blend_mode::subtract)
-    )
-      desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_SRC_ALPHA;
-    auto const            cull = key.cull == cull_mode::front ? D3D11_CULL_FRONT
-                               : key.cull == cull_mode::back  ? D3D11_CULL_BACK
-                                                              : D3D11_CULL_NONE;
-    D3D11_RASTERIZER_DESC rs{
-      key.wireframe ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID,
-      cull,
-      false,
-      0,
-      0,
-      0,
-      key.depth_clip(),
-      true,
-      key.samples > 1,
-      false
-    };
-    constexpr D3D11_DEPTH_STENCILOP_DESC face{
-      D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_COMPARISON_ALWAYS
-    };
-    D3D11_DEPTH_STENCIL_DESC ds{
-      key.test || key.write,
-      key.write ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO,
-      key.test ? D3D11_COMPARISON_LESS_EQUAL : D3D11_COMPARISON_ALWAYS,
-      false,
-      0,
-      0,
-      face,
-      face
-    };
-    if (
-      !check(ID3D11Device_CreateBlendState(dev, &desc, item.blend.put()))
-      || !check(ID3D11Device_CreateRasterizerState(dev, &rs, item.raster.put()))
-      || !check(ID3D11Device_CreateDepthStencilState(dev, &ds, item.depth.put()))
-    )
-      return false;
-    cache.emplace(key, std::move(item));
+      && (key.blend == blend_mode::alpha || key.blend == blend_mode::add_argb || key.blend == blend_mode::subtract);
+    auto& blend_slot = blend_states[{key.blend, effective_legacy}];
+    if (!blend_slot.get()) {
+      constexpr auto   off = blends[0];
+      D3D11_BLEND_DESC desc{
+        false, false, {off, off, off, off, off, off, off, off}
+      };
+      desc.RenderTarget[0] = blends[static_cast<unsigned>(key.blend)];
+      if (effective_legacy) desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_SRC_ALPHA;
+      if (!check(ID3D11Device_CreateBlendState(dev, &desc, blend_slot.put()))) return false;
+    }
+    item.blend = blend_slot.get();
+
+    auto& raster_slot = raster_states[{key.cull, key.wireframe, key.depth_clip(), key.samples > 1}];
+    if (!raster_slot.get()) {
+      auto const            cull = key.cull == cull_mode::front ? D3D11_CULL_FRONT
+                                 : key.cull == cull_mode::back  ? D3D11_CULL_BACK
+                                                                : D3D11_CULL_NONE;
+      D3D11_RASTERIZER_DESC rs{
+        key.wireframe ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID,
+        cull,
+        false,
+        0,
+        0,
+        0,
+        key.depth_clip(),
+        true,
+        key.samples > 1,
+        false
+      };
+      if (!check(ID3D11Device_CreateRasterizerState(dev, &rs, raster_slot.put()))) return false;
+    }
+    item.raster = raster_slot.get();
+
+    auto& depth_slot = depth_states[{key.test, key.write}];
+    if (!depth_slot.get()) {
+      constexpr D3D11_DEPTH_STENCILOP_DESC face{
+        D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_COMPARISON_ALWAYS
+      };
+      D3D11_DEPTH_STENCIL_DESC ds{
+        key.test || key.write,
+        key.write ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO,
+        key.test ? D3D11_COMPARISON_LESS_EQUAL : D3D11_COMPARISON_ALWAYS,
+        false,
+        0,
+        0,
+        face,
+        face
+      };
+      if (!check(ID3D11Device_CreateDepthStencilState(dev, &ds, depth_slot.put()))) return false;
+    }
+    item.depth = depth_slot.get();
+
+    cache.emplace(key, item);
     return true;
   }
 
   auto mark(Com<ID3D11Query>& fence) -> bool {
+    if (fail_queries_for_test) return false;
     D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
     if (!check(ID3D11Device_CreateQuery(device.get(), &desc, fence.put()))) return false;
     ID3D11DeviceContext_End(context.get(), reinterpret_cast<ID3D11Asynchronous*>(fence.get()));
@@ -578,9 +663,45 @@ struct D3d11Backend::Impl {
     }
   }
 
+  auto release_parameters(Effect const& effect) -> void {
+    for (auto const& tech: effect.program.techniques)
+      for (auto const& pass: tech.passes) {
+        if (!pass.cbuffer_size) continue;
+        auto it = parameters.find(pass.cbuffer_size);
+        if (it != parameters.end() && --it->second.refs == 0) {
+          if (cached_cb1 == it->second.buffer.get()) cached_cb1 = nullptr;
+          parameters.erase(it);
+        }
+      }
+  }
+
+  auto release_resource(resource_kind kind, unsigned index) -> void {
+    switch (kind) {
+    case resource_kind::surface: recycle(surfaces[index]); break;
+    case resource_kind::mesh   : recycle(meshes[index]); break;
+    case resource_kind::effect:
+      if (has_pipeline && cached_shader.index == index) {
+        has_pipeline    = false;
+        cached_pipeline = {};
+        cached_shader   = {};
+      }
+      if (has_sampler_shader && cached_sampler_shader.index == index) {
+        has_sampler_shader    = false;
+        cached_sampler_shader = {};
+      }
+      release_parameters(effects[index]);
+      recycle(effects[index]);
+      break;
+    }
+  }
+
   auto enqueue(resource_kind kind, unsigned index, bool& retiring) -> status {
     Retirement entry{kind, index, {}};
-    if (!mark(entry.fence)) return unavailable;
+    if (stats.device_removed || !mark(entry.fence)) {
+      release_resource(kind, index);
+      ++stats.retired_resources;
+      return {};
+    }
     retired.push_back(std::move(entry));
     retiring = true;
     return {};
@@ -630,31 +751,63 @@ struct D3d11Backend::Impl {
     auto* effect  = binding.shader.generation ? &effects[binding.shader.index] : nullptr;
     key.technique = binding.technique;
     key.pass      = binding.pass;
-    auto& state   = (effect ? effect->pipelines : pipelines).at(key);
-    ID3D11DeviceContext_IASetInputLayout(list, state.layout.get());
-    ID3D11DeviceContext_VSSetShader(list, state.vs.get(), nullptr, 0);
-    ID3D11DeviceContext_PSSetShader(list, state.ps.get(), nullptr, 0);
-    ID3D11DeviceContext_OMSetBlendState(list, state.blend.get(), nullptr, UINT_MAX);
-    ID3D11DeviceContext_RSSetState(list, state.raster.get());
-    ID3D11DeviceContext_OMSetDepthStencilState(list, state.depth.get(), 0);
-    for (unsigned i = 0; i < shader_slots; ++i) {
-      auto const t = sampled_texture(binding, texture, i);
-      views[i]     = t.generation ? surfaces[t.index].srv.get() : nullptr;
-      if (effect) states[i] = effect->samplers[i].get();
+    if (!has_pipeline || cached_key != key || cached_shader != binding.shader) {
+      auto const& state = (effect ? effect->pipelines : pipelines).at(key);
+      if (!has_pipeline || state.layout != cached_pipeline.layout)
+        ID3D11DeviceContext_IASetInputLayout(list, state.layout);
+      if (!has_pipeline || state.vs != cached_pipeline.vs) ID3D11DeviceContext_VSSetShader(list, state.vs, nullptr, 0);
+      if (!has_pipeline || state.ps != cached_pipeline.ps) ID3D11DeviceContext_PSSetShader(list, state.ps, nullptr, 0);
+      if (!has_pipeline || state.blend != cached_pipeline.blend)
+        ID3D11DeviceContext_OMSetBlendState(list, state.blend, nullptr, UINT_MAX);
+      if (!has_pipeline || state.raster != cached_pipeline.raster) ID3D11DeviceContext_RSSetState(list, state.raster);
+      if (!has_pipeline || state.depth != cached_pipeline.depth)
+        ID3D11DeviceContext_OMSetDepthStencilState(list, state.depth, 0);
+      cached_pipeline = state;
+      cached_key      = key;
+      cached_shader   = binding.shader;
+      has_pipeline    = true;
     }
-    set_resources();
-    if (effect) {
+    std::array<ID3D11ShaderResourceView*, shader_slots> next_views{};
+    for (unsigned i = 0; i < (effect ? shader_slots : 1u); ++i) {
+      auto const t  = sampled_texture(binding, texture, i);
+      next_views[i] = t.generation ? surfaces[t.index].srv.get() : nullptr;
+    }
+    if (next_views != views) {
+      views = next_views;
+      set_resources();
+    }
+    if (effect && (!has_sampler_shader || cached_sampler_shader != binding.shader)) {
+      for (unsigned i = 0; i < shader_slots; ++i) states[i] = effect->samplers[i].get();
       ID3D11DeviceContext_VSSetSamplers(list, 0, shader_slots, states.data());
       ID3D11DeviceContext_PSSetSamplers(list, 0, shader_slots, states.data());
+      cached_sampler_shader = binding.shader;
+      has_sampler_shader    = true;
     }
-    auto update = [&](unsigned slot, ID3D11Buffer* cb, void const* data) {
-      ID3D11DeviceContext_UpdateSubresource(list, reinterpret_cast<ID3D11Resource*>(cb), 0, nullptr, data, 0, 0);
-      ID3D11DeviceContext_VSSetConstantBuffers(list, slot, 1, &cb);
-      ID3D11DeviceContext_PSSetConstantBuffers(list, slot, 1, &cb);
-    };
-    update(0, scene.get(), &values);
-    if (!binding.cbuffer_bytes.empty())
-      update(1, parameters.at(static_cast<unsigned>(binding.cbuffer_bytes.size())).get(), binding.cbuffer_bytes.data());
+    if (
+      !has_scene_constants
+      || std::bit_cast<std::array<unsigned, scene_words>>(values)
+           != std::bit_cast<std::array<unsigned, scene_words>>(cached_constants)
+    ) {
+      auto* cb = scene.get();
+      ID3D11DeviceContext_UpdateSubresource(list, reinterpret_cast<ID3D11Resource*>(cb), 0, nullptr, &values, 0, 0);
+      if (!has_scene_constants) {
+        ID3D11DeviceContext_VSSetConstantBuffers(list, 0, 1, &cb);
+        ID3D11DeviceContext_PSSetConstantBuffers(list, 0, 1, &cb);
+      }
+      cached_constants    = values;
+      has_scene_constants = true;
+    }
+    if (!binding.cbuffer_bytes.empty()) {
+      auto* cb = parameters.at(static_cast<unsigned>(binding.cbuffer_bytes.size())).buffer.get();
+      ID3D11DeviceContext_UpdateSubresource(
+        list, reinterpret_cast<ID3D11Resource*>(cb), 0, nullptr, binding.cbuffer_bytes.data(), 0, 0
+      );
+      if (cached_cb1 != cb) {
+        ID3D11DeviceContext_VSSetConstantBuffers(list, 1, 1, &cb);
+        ID3D11DeviceContext_PSSetConstantBuffers(list, 1, 1, &cb);
+        cached_cb1 = cb;
+      }
+    }
   }
 
   // Pack dynamic geometry once per submission. Static meshes stay in immutable buffers.
@@ -723,8 +876,10 @@ struct D3d11Backend::Impl {
 
   auto end_target(RenderTargetHandle handle) -> void {
     auto& target = *destination(handle);
-    views.fill(nullptr);
-    set_resources();
+    if (std::ranges::any_of(views, [](auto* p) { return p != nullptr; })) {
+      views.fill(nullptr);
+      set_resources();
+    }
     ID3D11DeviceContext_OMSetRenderTargets(context.get(), 0, nullptr, nullptr);
     if (target.samples > 1)
       ID3D11DeviceContext_ResolveSubresource(
@@ -751,10 +906,15 @@ struct D3d11Backend::Impl {
     }
     auto const       samples = target.samples;
     auto const&      r       = pass.clear_rect;
-    D3D11_RECT const region{r.left, r.top, r.right, r.bottom};
-    auto const*      area = r.right > r.left && r.bottom > r.top ? &region : nullptr;
-    begin_target(pass.target, pass.clear, area);
-    if (target.depth.get() && pass.clear_depth.enabled) {
+    bool const       partial = r.right > r.left && r.bottom > r.top;
+    auto const       clamped = clamp_region(r, {target.width, target.height});
+    D3D11_RECT const region{clamped.left, clamped.top, clamped.right, clamped.bottom};
+    bool const       empty_clear = partial && (clamped.right <= clamped.left || clamped.bottom <= clamped.top);
+    auto const*      area        = partial && !empty_clear ? &region : nullptr;
+    auto             clear       = pass.clear;
+    if (empty_clear) clear.enabled = false;
+    begin_target(pass.target, clear, area);
+    if (target.depth.get() && pass.clear_depth.enabled && !empty_clear) {
       if (!area)
         ID3D11DeviceContext_ClearDepthStencilView(
           list, target.depth.get(), D3D11_CLEAR_DEPTH, pass.clear_depth.depth, 0
@@ -763,6 +923,8 @@ struct D3d11Backend::Impl {
         // Clear just the selected depth rectangle without touching color or stencil.
         bind({stream_kind::present, blend_mode::opaque, samples, false, true}, {}, {});
         ID3D11DeviceContext_PSSetShader(list, nullptr, nullptr, 0);
+        cached_pipeline.ps = nullptr;
+        has_pipeline       = false;
         ID3D11DeviceContext_OMSetRenderTargets(list, 0, nullptr, target.depth.get());
         D3D11_VIEWPORT const plane{
           0, 0, float(target.width), float(target.height), pass.clear_depth.depth, pass.clear_depth.depth
@@ -784,7 +946,8 @@ struct D3d11Backend::Impl {
         0,
         1
       };
-      D3D11_RECT const clip{rect.left, rect.top, rect.right, rect.bottom};
+      auto const       c = clamp_region(rect, {target.width, target.height});
+      D3D11_RECT const clip{c.left, c.top, c.right, c.bottom};
       ID3D11DeviceContext_RSSetViewports(list, 1, &vp);
       ID3D11DeviceContext_RSSetScissorRects(list, 1, &clip);
     }
@@ -839,15 +1002,15 @@ struct D3d11Backend::Impl {
             && (draw.blend == blend_mode::opaque || draw.blend == blend_mode::add_rgb || draw.blend == blend_mode::multiply || draw.blend == blend_mode::shadow)
           ? 2u
           : 0u,
-        0
+        draw.blend == blend_mode::premultiplied_alpha ? 1u : 0u
       };
       if (draw.projected && draw.fog.enabled && draw.fog.end != draw.fog.start) {
         values.fog     = draw.fog.color;
         values.options = {draw.fog.start, 1 / (draw.fog.end - draw.fog.start), 0, 1};
       }
       if (draw.alpha_threshold >= 0) {
-        values.options[2] = draw.alpha_threshold;
-        values.control[3] = static_cast<unsigned>(draw.comparison) << 1u;
+        values.options[2]  = draw.alpha_threshold;
+        values.control[3] |= static_cast<unsigned>(draw.comparison) << 1u;
       }
       bind(draw_key(draw, samples), draw.texture, values, draw.shader);
       if (!draw.instances.empty()) {
@@ -912,7 +1075,9 @@ struct D3d11Backend::Impl {
     values.control = {
       static_cast<unsigned>(pass.config.filter), pass.config.aa == present_aa::fxaa, pass.config.enable_cas, 0
     };
-    values.options = {scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), 0};
+    values.options = {
+      scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), std::clamp(pass.config.fxaa_strength, 0.f, 1.f)
+    };
     bind(
       {stream_kind::present, blend_mode::opaque, target.output().samples},
       {pass.source.index, pass.source.generation},
@@ -1014,11 +1179,20 @@ auto D3d11Backend::create_shader(shader::Program const& program) -> result<Shade
   auto&  d = *impl_;
   Effect item;
   item.program = program;
+  item.stages.resize(program.techniques.size());
+  for (std::size_t t = 0; t < program.techniques.size(); ++t)
+    item.stages[t].resize(program.techniques[t].passes.size());
+  auto const cleanup_unused_parameters = [&] {
+    std::erase_if(d.parameters, [](auto const& entry) { return entry.second.refs == 0; });
+  };
   for (auto const& tech: program.techniques)
     for (auto const& pass: tech.passes) {
       if (pass.cbuffer_size) {
         auto& cb = d.parameters[pass.cbuffer_size];
-        if (!cb.get() && !d.buffer(cb, pass.cbuffer_size, D3D11_BIND_CONSTANT_BUFFER)) return unavailable;
+        if (!cb.buffer.get() && !d.buffer(cb.buffer, pass.cbuffer_size, D3D11_BIND_CONSTANT_BUFFER)) {
+          cleanup_unused_parameters();
+          return unavailable;
+        }
       }
     }
   auto address = [](shader::address_mode mode) {
@@ -1038,8 +1212,14 @@ auto D3d11Backend::create_shader(shader::Program const& program) -> result<Shade
     desc.ComparisonFunc = D3D11_COMPARISON_ALWAYS;
     desc.MaxAnisotropy  = 1;
     desc.MaxLOD         = state.mip_enabled ? D3D11_FLOAT32_MAX : 0;
-    if (!d.check(ID3D11Device_CreateSamplerState(d.device.get(), &desc, item.samplers[i].put()))) return unavailable;
+    if (!d.check(ID3D11Device_CreateSamplerState(d.device.get(), &desc, item.samplers[i].put()))) {
+      cleanup_unused_parameters();
+      return unavailable;
+    }
   }
+  for (auto const& tech: program.techniques)
+    for (auto const& pass: tech.passes)
+      if (pass.cbuffer_size) ++d.parameters[pass.cbuffer_size].refs;
   unsigned index{};
   while (index < d.effects.size() && !d.effects[index].program.techniques.empty()) ++index;
   if (index == d.effects.size()) d.effects.emplace_back();
@@ -1157,11 +1337,7 @@ auto D3d11Backend::drain_retired_step() -> bool {
   if (!impl_ || !impl_->ready()) return false;
 
   auto const& entry = impl_->retired.front();
-  switch (entry.kind) {
-  case resource_kind::surface: recycle(impl_->surfaces[entry.index]); break;
-  case resource_kind::mesh   : recycle(impl_->meshes[entry.index]); break;
-  case resource_kind::effect : recycle(impl_->effects[entry.index]); break;
-  }
+  impl_->release_resource(entry.kind, entry.index);
   impl_->retired.pop_front();
   ++impl_->stats.retired_resources;
   return impl_->ready();
@@ -1203,7 +1379,9 @@ auto D3d11Backend::present() -> status {
   auto& d = *impl_;
   if (
     d.swap.get()
-    && !d.check(IDXGISwapChain3_Present(d.swap.get(), d.tearing ? 0 : 1, d.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0))
+    && !d.check(IDXGISwapChain3_Present(
+      d.swap.get(), d.vsync_off ? 0 : 1, (d.vsync_off && d.tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0
+    ))
   )
     return unavailable;
   auto const now   = clock_type::now();
@@ -1263,5 +1441,9 @@ auto D3d11Backend::telemetry() const -> FrameTelemetry {
   stats.pending_retirements = impl_->retired.size();
   if (auto* info = impl_->info.get()) stats.debug_error_count = ID3D11InfoQueue_GetNumStoredMessages(info);
   return stats;
+}
+
+auto simulate_d3d11_query_failure_for_test(D3d11Backend& backend) noexcept -> void {
+  if (backend.impl_) backend.impl_->fail_queries_for_test = true;
 }
 }  // namespace engine::graphics

@@ -15,8 +15,10 @@ if (!$files.Count) {
     exit 0
 }
 
-$llvm = 'C:\Program Files\LLVM\bin'
-$winlibs = 'C:/Project/tools/mingw64-x86_64'
+$llvmCmd = Get-Command clang++.exe -ErrorAction SilentlyContinue
+$llvm = if ($env:DNC_LLVM_BIN) { $env:DNC_LLVM_BIN } elseif ($llvmCmd) { Split-Path $llvmCmd.Source } elseif (Test-Path 'C:\Program Files\LLVM\bin\clang++.exe') { 'C:\Program Files\LLVM\bin' } else { throw 'clang++.exe not found on PATH or DNC_LLVM_BIN' }
+$gxxCmd = Get-Command g++.exe -ErrorAction SilentlyContinue
+$winlibs = if ($env:DNC_WINLIBS_BIN) { Split-Path $env:DNC_WINLIBS_BIN } elseif ($gxxCmd) { Split-Path (Split-Path $gxxCmd.Source) } else { throw 'g++.exe not found on PATH or DNC_WINLIBS_BIN' }
 $triple = 'x86_64-w64-mingw32'
 $sysroot = "$winlibs/$triple"
 $cpp = "$winlibs/include/c++/16.2.0"
@@ -133,9 +135,6 @@ try {
             }
             if ($file.Name -eq 'native.cpp') { $lang += "-I$root/build" }
             if ($file.Name -in 'jobs.cpp','native.cpp') { $lang += '-D_WIN32_WINNT=0x0A00' }
-            if ($file.Name -eq 'log.cpp') {
-                $lang += "-isystem$root/third_party/spdlog/include", '-DSPDLOG_COMPILED_LIB', '-DSPDLOG_USE_STD_FORMAT', '-DSPDLOG_DISABLE_DEFAULT_LOGGER', '-DSPDLOG_NO_EXCEPTIONS'
-            }
             if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
             $diagnostics = & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `
                 --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @gnu @lang @flags 2>&1

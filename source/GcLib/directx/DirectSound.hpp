@@ -1,7 +1,6 @@
 #ifndef __DIRECTX_DIRECTSOUND__
 #define __DIRECTX_DIRECTSOUND__
 #include "DxConstant.hpp"
-#include <memory>
 namespace gstd {struct EngineServices;}
 
 namespace directx {
@@ -53,6 +52,7 @@ private:
 
 class SoundPlayer {
 	friend DirectSoundManager;
+	friend class DxSoundObject;
 public:
 	class PlayStyle;
 	enum { FADE_DEFAULT = 20 };
@@ -80,6 +80,10 @@ private:
 	std::unique_ptr<SoundVoice> voice_;
 	std::wstring path_;
 	uint64_t fileBytes_{};
+	std::atomic_bool deleted_{false};
+	std::atomic_bool play_error_logged_{false};
+	std::atomic_int owners_{};
+	std::atomic_bool reusable_{true};
 };
 
 class SoundPlayer::PlayStyle {
@@ -108,11 +112,7 @@ class SoundInfo {
 	friend DirectSoundManager;
 
 public:
-	SoundInfo()
-	{
-		timeLoopStart_ = 0;
-		timeLoopEnd_ = 0;
-	}
+	SoundInfo() = default;
 	virtual ~SoundInfo(){};
 	std::wstring GetName() { return name_; }
 	std::wstring GetTitle() { return title_; }
@@ -122,8 +122,8 @@ public:
 private:
 	std::wstring name_;
 	std::wstring title_;
-	double timeLoopStart_;
-	double timeLoopEnd_;
+	double timeLoopStart_{};
+	double timeLoopEnd_{};
 };
 
 

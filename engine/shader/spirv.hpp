@@ -80,6 +80,8 @@ enum Op : std::uint8_t {
   bit_not            = 200,
   ddx                = 207,
   ddy                = 208,
+  ddx_coarse         = 213,
+  ddy_coarse         = 214,
   loop_merge         = 246,
   selection_merge    = 247,
   label              = 248,

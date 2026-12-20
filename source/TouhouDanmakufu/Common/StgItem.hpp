@@ -100,7 +100,7 @@ public:
 	virtual ~StgItemDataList();
 
 	int GetTextureCount() { return listTexture_.size(); }
-	ref_count_ptr<Texture> GetTexture(int index) { return listTexture_[index]; }
+	ref_count_ptr<Texture> const& GetTexture(int index) { return listTexture_[index]; }
 	ref_count_ptr<StgItemRenderer>::unsync GetRenderer(int index, int typeRender) { return listRenderer_[typeRender][index]; }
 	std::vector<ref_count_ptr<StgItemRenderer>::unsync>* GetRendererList(int typeRender) { return &listRenderer_[typeRender]; }
 
@@ -140,7 +140,7 @@ public:
 	RECT GetOut() { return rcOut_; }
 	int GetAlpha() { return alpha_; }
 
-	ref_count_ptr<Texture> GetTexture();
+	ref_count_ptr<Texture> const& GetTexture();
 	StgItemRenderer* GetRenderer();
 	StgItemRenderer* GetRenderer(int type);
 

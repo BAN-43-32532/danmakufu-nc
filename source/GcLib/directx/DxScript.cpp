@@ -1,5 +1,6 @@
-#include "../gstd/Order.hpp"
 #include "DxScript.hpp"
+import std;
+#include "../gstd/Order.hpp"
 #include "../gstd/BatchContext.hpp"
 #include "DirectGraphics.hpp"
 #include "DirectInput.hpp"
@@ -7,7 +8,7 @@
 #include "ElfreinaMesh.hpp"
 #include "MetasequoiaMesh.hpp"
 
-import dnh.engine.unicode;
+import dnc.engine.unicode;
 using namespace gstd;
 using namespace directx;
 
@@ -656,9 +657,6 @@ void DxScriptTextObject::SetShader(gstd::ref_count_ptr<Shader> shader)
 	bChange_ = true;
 }
 
-/**********************************************************
-//DxSoundObject
-**********************************************************/
 DxSoundObject::DxSoundObject()
 {
 	requiresTick_=false;
@@ -666,23 +664,22 @@ DxSoundObject::DxSoundObject()
 }
 DxSoundObject::~DxSoundObject()
 {
-	if (player_ == NULL)
-		return;
-	player_->Delete();
+	// Woo retires the cache entry at destruction. Existing owners keep playing.
+	if (player_ != NULL) player_->reusable_ = false;
+	ReleaseOwner();
 }
 bool DxSoundObject::Load(std::wstring path)
 {
 	DirectSoundManager* manager = DirectSoundManager::GetBase();
+	if (player_ != NULL && !released_) --player_->owners_;
+	released_ = false;
 	player_ = manager->GetPlayer(path);
-	if (player_ == NULL)
-		return false;
-
-	return true;
+	if (player_ != NULL) ++player_->owners_;
+	return player_ != NULL;
 }
 void DxSoundObject::Play()
 {
-	if (player_ != NULL)
-		player_->Play(style_);
+	if (player_ != NULL) player_->Play(style_);
 }
 
 /**********************************************************
@@ -752,63 +749,17 @@ bool DxTextFileObject::OpenR(std::wstring path)
 	if (size == 0)
 		return true;
 
-	std::string text;
-	text.resize(size + 1);
-	file_->Read(&text[0], size);
-	text[size] = '\0';
-
-	class TextScanner {
-	private:
-		std::string* text_;
-		int pos_;
-
-	public:
-		TextScanner(std::string* text)
-		{
-			text_ = text;
-			pos_ = 0;
-		}
-		int GetPosition() { return pos_; }
-		char GetCurrentCharactor() { return (*text_)[pos_]; }
-		void Advance()
-		{
-			pos_++;
-			if (pos_ >= text_->size())
-				throw gstd::wexception();
-		}
-	};
-	TextScanner scan(&text);
-
-	try {
-		int pointer = 0;
-		int posStart = 0;
-		while (true) {
-			if (scan.GetPosition() >= size)
-				break;
-			if (IsDBCSLeadByte(scan.GetCurrentCharactor())) {
-				while (IsDBCSLeadByte(scan.GetCurrentCharactor()))
-					scan.Advance();
-			} else {
-				char ch = scan.GetCurrentCharactor();
-				if (ch == '\r' || ch == '\n') {
-					int posEnd = scan.GetPosition();
-					if (ch == '\r')
-						scan.Advance();
-					scan.Advance();
-
-					std::string str = text.substr(posStart, posEnd - posStart);
-					listLine_.push_back(str);
-					posStart = scan.GetPosition();
-				} else {
-					scan.Advance();
-				}
-			}
-		};
-		std::string str = text.substr(posStart, size - posStart);
-		listLine_.push_back(str);
-	} catch (...) {
-		return false;
-	}
+    if (size < 0) return false;
+    std::string text(size, '\0');
+    if (file_->Read(text.data(), size) != DWORD(size)) return false;
+    std::size_t begin = 0;
+    while (true) {
+        auto end = text.find_first_of("\r\n", begin);
+        listLine_.push_back(text.substr(begin, end - begin));
+        if (end == text.npos) break;
+        begin = end + 1;
+        if (text[end] == '\r' && begin < text.size() && text[begin] == '\n') ++begin;
+    }
 	return true;
 }
 bool DxTextFileObject::OpenW(std::wstring path)
@@ -990,6 +941,7 @@ void DxScriptObjectManager::DeleteObject(int id)
         if(world_.erase(id))world_.recycle(id);
     }else if(auto* obj=GetObjectPointer(id)){
         obj->bDeleted_=true;
+        if (obj->GetObjectType() == DxScript::OBJ_SOUND) static_cast<DxSoundObject*>(obj)->ReleaseOwner();
         if(world_.erase(id))legacy_[id]=NULL;
     }
 }
@@ -999,7 +951,7 @@ void DxScriptObjectManager::ClearObject()
     shells_.clear();
     for(unsigned id=0;id<world_.capacity();++id)if(Shot(id))ReleaseShot(id);else if(Item(id))ReleaseItem(Index(id));
     legacy_.clear();
-    CompactBodies();
+    CompactBodies(true);
     shots_={};
     items_={};
     sprites_=Columns{};
@@ -1029,6 +981,8 @@ void DxScriptObjectManager::WorkActive()
  bool const trace=woo::Order::active()!=nullptr;
  for(std::size_t row=0;row<world_.count(trace);++row){
   auto i=world_.work(row,trace);
+  if(trace)if(auto id=world_.ordered(i);Body(id))
+    woo::Order::active()->body(id,world_.current(id).generation,BodyAxis(id,false),BodyAxis(id,true));
   if(trace&&Sprite(world_.ordered(i)))woo::Order::mark(woo::Order::work,world_.ordered(i),DxScript::OBJ_SPRITE_2D);
   if(auto id=world_.ordered(i);Shot(id)){
     if(trace)woo::Order::mark(woo::Order::work,id,shot_type(id));
@@ -1097,10 +1051,10 @@ void DxScriptObjectManager::PrepareRenderObject() {
     auto row=world_.row(id);
     if(!(sprite?sprites_.visible[row]:Body(id)?DrawData(id).flags[row].visible:legacy_[id]->IsVisible()))continue;
     auto pri=sprite?sprites_.priority[row]:Body(id)?DrawData(id).priority[row]:legacy_[id]->GetRenderPriority();
-    if(!(pri>=0&&pri<=1))throw gstd::wexception(StringUtility::Format(L"Render priority out of range [0,1]: %.9g",pri).c_str());
-    objRender_[int(pri*(GetRenderBucketCapacity()-1)+.5)].push_back(id);
+    if (!(pri >= 0 && pri <= 1)) return gstd::RuntimeFailure::report(StringUtility::Format(L"Render priority out of range [0,1]: %.9g", pri));
+    if(!Body(id))objRender_[int(pri*(GetRenderBucketCapacity()-1)+.5)].push_back(id);
   }
-  if (auto* profile = woo::Profile::current)
+  if (auto* profile = woo::Profile::get())
     for (auto const& bucket : objRender_) profile->sorted += bucket.size();
 }
 void DxScriptObjectManager::DrawSprite(DirectGraphics* graphics,int id){
@@ -1144,7 +1098,7 @@ void DxScriptObjectManager::DrawSprite(DirectGraphics* graphics,int id){
     }
     auto* shader=sprites_.shader[row].GetPointer();
     if(shader)shader->Begin();
-    graphics->session.draw(type,count,src.data(),{},sprites_.texture[row].GetPointer(),0,!shader);
+    graphics->session.draw_data(type, count, src.data(), {}, sprites_.texture[row].get(), 0, !shader);
     if(shader)shader->End();
     if(fog)graphics->SetFogEnable(true);
 }
@@ -1216,493 +1170,195 @@ void DxScriptObjectManager::SetFogParam(bool bEnable, D3DCOLOR fogColor, float s
 /**********************************************************
 //DxScript
 **********************************************************/
-enum class Transform { position, angle, scale };
-template<Transform part,auto axis>
-static value render_component(script_machine* vm,int,value const* args){
-    auto& manager=static_cast<DxScript*>(vm->data)->Objects();
-    const int id=int(args[0].as_real());
-    float result=0;
-    if(manager.Sprite(id)){
-        const auto row=manager.Row(id).row;
-        auto& columns=manager.sprites_;
-        if constexpr(part==Transform::position)result=columns.position[row].*axis;
-        if constexpr(part==Transform::angle)result=columns.angle[row].*axis;
-        if constexpr(part==Transform::scale)result=columns.scale[row].*axis;
-    }else if(manager.Body(id)){
-        const auto row=manager.Index(id);
-        auto& columns=manager.DrawData(id);
-        if constexpr(part==Transform::position){
-            if constexpr(axis==&woo::Vec3::z)result=columns.z[row];
-            else result=float(manager.BodyAxis(id,axis==&woo::Vec3::y));
-        }
-        if constexpr(part==Transform::angle)result=columns.angle[row].*axis;
-        if constexpr(part==Transform::scale)result=columns.scale[row].*axis;
-    }else if(auto* obj=manager.RenderAt(id)){
-        if constexpr(part==Transform::position)result=obj->GetPosition().*axis;
-        if constexpr(part==Transform::angle)result=obj->GetAngle().*axis;
-        if constexpr(part==Transform::scale)result=obj->GetScale().*axis;
-    }
-    return value(vm->get_engine()->get_real_type(),double(result));
-}
-
-function const dxFunction[] = {
-	//Dx関数：システム系系
-	{ "InstallFont", DxScript::Func_InstallFont, 1 },
-
-	//Dx関数：音声系
-	{ "LoadSound", DxScript::Func_LoadSound, 1 },
-	{ "RemoveSound", DxScript::Func_RemoveSound, 1 },
-	{ "PlayBGM", DxScript::Func_PlayBGM, 3 },
-	{ "PlaySE", DxScript::Func_PlaySE, 1 },
-	{ "StopSound", DxScript::Func_StopSound, 1 },
-
-	//Dx関数：キー系
-	{ "GetKeyState", DxScript::Func_GetKeyState, 1 },
-	{ "GetMouseX", DxScript::Func_GetMouseX, 0 },
-	{ "GetMouseY", DxScript::Func_GetMouseY, 0 },
-	{ "GetMouseMoveZ", DxScript::Func_GetMouseMoveZ, 0 },
-	{ "GetMouseState", DxScript::Func_GetMouseState, 1 },
-	{ "GetVirtualKeyState", DxScript::Func_GetVirtualKeyState, 1 },
-	{ "SetVirtualKeyState", DxScript::Func_SetVirtualKeyState, 2 },
-
-	//Dx関数：描画系
-	{ "GetScreenWidth", DxScript::Func_GetScreenWidth, 0 },
-	{ "GetScreenHeight", DxScript::Func_GetScreenHeight, 0 },
-	{ "LoadTexture", DxScript::Func_LoadTexture, 1 },
-	{ "LoadTextureInLoadThread", DxScript::Func_LoadTextureInLoadThread, 1 },
-	{ "RemoveTexture", DxScript::Func_RemoveTexture, 1 },
-	{ "GetTextureWidth", DxScript::Func_GetTextureWidth, 1 },
-	{ "GetTextureHeight", DxScript::Func_GetTextureHeight, 1 },
-	{ "SetFogEnable", DxScript::Func_SetFogEnable, 1 },
-	{ "SetFogParam", DxScript::Func_SetFogParam, 5 },
-	{ "CreateRenderTarget", DxScript::Func_CreateRenderTarget, 1 },
-	{ "SetRenderTarget", DxScript::Func_SetRenderTarget, 1 },
-	{ "GetTransitionRenderTargetName", DxScript::Func_GetTransitionRenderTargetName, 0 },
-	{ "SaveRenderedTextureA1", DxScript::Func_SaveRenderedTextureA1, 2 },
-	{ "SaveRenderedTextureA2", DxScript::Func_SaveRenderedTextureA2, 6 },
-	{ "IsPixelShaderSupported", DxScript::Func_IsPixelShaderSupported, 2 },
-	{ "SetShader", DxScript::Func_SetShader, 3 },
-	{ "SetShaderI", DxScript::Func_SetShaderI, 3 },
-	{ "ResetShader", DxScript::Func_ResetShader, 2 },
-	{ "ResetShaderI", DxScript::Func_ResetShaderI, 2 },
-
-	//Dx関数：カメラ3D
-	{ "SetCameraFocusX", DxScript::Func_SetCameraFocusX, 1 },
-	{ "SetCameraFocusY", DxScript::Func_SetCameraFocusY, 1 },
-	{ "SetCameraFocusZ", DxScript::Func_SetCameraFocusZ, 1 },
-	{ "SetCameraFocusXYZ", DxScript::Func_SetCameraFocusXYZ, 3 },
-	{ "SetCameraRadius", DxScript::Func_SetCameraRadius, 1 },
-	{ "SetCameraAzimuthAngle", DxScript::Func_SetCameraAzimuthAngle, 1 },
-	{ "SetCameraElevationAngle", DxScript::Func_SetCameraElevationAngle, 1 },
-	{ "SetCameraYaw", DxScript::Func_SetCameraYaw, 1 },
-	{ "SetCameraPitch", DxScript::Func_SetCameraPitch, 1 },
-	{ "SetCameraRoll", DxScript::Func_SetCameraRoll, 1 },
-	{ "GetCameraX", DxScript::Func_GetCameraX, 0 },
-	{ "GetCameraY", DxScript::Func_GetCameraY, 0 },
-	{ "GetCameraZ", DxScript::Func_GetCameraZ, 0 },
-	{ "GetCameraFocusX", DxScript::Func_GetCameraFocusX, 0 },
-	{ "GetCameraFocusY", DxScript::Func_GetCameraFocusY, 0 },
-	{ "GetCameraFocusZ", DxScript::Func_GetCameraFocusZ, 0 },
-	{ "GetCameraRadius", DxScript::Func_GetCameraRadius, 0 },
-	{ "GetCameraAzimuthAngle", DxScript::Func_GetCameraAzimuthAngle, 0 },
-	{ "GetCameraElevationAngle", DxScript::Func_GetCameraElevationAngle, 0 },
-	{ "GetCameraYaw", DxScript::Func_GetCameraYaw, 0 },
-	{ "GetCameraPitch", DxScript::Func_GetCameraPitch, 0 },
-	{ "GetCameraRoll", DxScript::Func_GetCameraRoll, 0 },
-	{ "SetCameraPerspectiveClip", DxScript::Func_SetCameraPerspectiveClip, 2 },
-
-	//Dx関数：カメラ2D
-	{ "Set2DCameraFocusX", DxScript::Func_Set2DCameraFocusX, 1 },
-	{ "Set2DCameraFocusY", DxScript::Func_Set2DCameraFocusY, 1 },
-	{ "Set2DCameraAngleZ", DxScript::Func_Set2DCameraAngleZ, 1 },
-	{ "Set2DCameraRatio", DxScript::Func_Set2DCameraRatio, 1 },
-	{ "Set2DCameraRatioX", DxScript::Func_Set2DCameraRatioX, 1 },
-	{ "Set2DCameraRatioY", DxScript::Func_Set2DCameraRatioY, 1 },
-	{ "Reset2DCamera", DxScript::Func_Reset2DCamera, 0 },
-	{ "Get2DCameraX", DxScript::Func_Get2DCameraX, 0 },
-	{ "Get2DCameraY", DxScript::Func_Get2DCameraY, 0 },
-	{ "Get2DCameraAngleZ", DxScript::Func_Get2DCameraAngleZ, 0 },
-	{ "Get2DCameraRatio", DxScript::Func_Get2DCameraRatio, 0 },
-	{ "Get2DCameraRatioX", DxScript::Func_Get2DCameraRatioX, 0 },
-	{ "Get2DCameraRatioY", DxScript::Func_Get2DCameraRatioY, 0 },
-
-	//Dx関数：その他
-	{ "GetObjectDistance", DxScript::Func_GetObjectDistance, 2 },
-	{ "GetObject2dPosition", DxScript::Func_GetObject2dPosition, 1 },
-	{ "Get2dPosition", DxScript::Func_Get2dPosition, 3 },
-
-	//Dx関数：オブジェクト操作(共通)
-	{ "Obj_Delete", DxScript::Func_Obj_Delete, 1 },
-	{ "Obj_IsDeleted", DxScript::Func_Obj_IsDeleted, 1, gstd::NumericBinding::deleted },
-	{ "Obj_SetVisible", DxScript::Func_Obj_SetVisible, 2 },
-	{ "Obj_IsVisible", DxScript::Func_Obj_IsVisible, 1 },
-	{ "Obj_SetRenderPriority", DxScript::Func_Obj_SetRenderPriority, 2 },
-	{ "Obj_SetRenderPriorityI", DxScript::Func_Obj_SetRenderPriorityI, 2, gstd::NumericBinding::priority },
-	{ "Obj_GetRenderPriority", DxScript::Func_Obj_GetRenderPriority, 1 },
-	{ "Obj_GetRenderPriorityI", DxScript::Func_Obj_GetRenderPriorityI, 1 },
-	{ "Obj_GetValue", DxScript::Func_Obj_GetValue, 2 },
-	{ "Obj_GetValueD", DxScript::Func_Obj_GetValueD, 3 },
-	{ "Obj_SetValue", DxScript::Func_Obj_SetValue, 3 },
-	{ "Obj_DeleteValue", DxScript::Func_Obj_DeleteValue, 2 },
-	{ "Obj_IsValueExists", DxScript::Func_Obj_IsValueExists, 2 },
-	{ "Obj_GetType", DxScript::Func_Obj_GetType, 1 },
-
-	//Dx関数：オブジェクト操作(RenderObject)
-	{ "ObjRender_SetX", DxScript::Func_ObjRender_SetX, 2, gstd::NumericBinding::render_x_set },
-	{ "ObjRender_SetY", DxScript::Func_ObjRender_SetY, 2, gstd::NumericBinding::render_y_set },
-	{ "ObjRender_SetZ", DxScript::Func_ObjRender_SetZ, 2 },
-	{ "ObjRender_SetPosition", DxScript::Func_ObjRender_SetPosition, 4, gstd::NumericBinding::position },
-	{ "ObjRender_SetAngleX", DxScript::Func_ObjRender_SetAngleX, 2 },
-	{ "ObjRender_SetAngleY", DxScript::Func_ObjRender_SetAngleY, 2 },
-	{ "ObjRender_SetAngleZ", DxScript::Func_ObjRender_SetAngleZ, 2 },
-	{ "ObjRender_SetAngleXYZ", DxScript::Func_ObjRender_SetAngleXYZ, 4 },
-	{ "ObjRender_SetScaleX", DxScript::Func_ObjRender_SetScaleX, 2 },
-	{ "ObjRender_SetScaleY", DxScript::Func_ObjRender_SetScaleY, 2 },
-	{ "ObjRender_SetScaleZ", DxScript::Func_ObjRender_SetScaleZ, 2 },
-	{ "ObjRender_SetScaleXYZ", DxScript::Func_ObjRender_SetScaleXYZ, 4, gstd::NumericBinding::scale },
-	{ "ObjRender_SetColor", DxScript::Func_ObjRender_SetColor, 4 },
-	{ "ObjRender_SetColorHSV", DxScript::Func_ObjRender_SetColorHSV, 4 },
-	{ "ObjRender_SetAlpha", DxScript::Func_ObjRender_SetAlpha, 2, gstd::NumericBinding::alpha },
-	{ "ObjRender_SetBlendType", DxScript::Func_ObjRender_SetBlendType, 2 },
-	{ "ObjRender_GetX", render_component<Transform::position,&woo::Vec3::x>, 1 },
-	{ "ObjRender_GetY", render_component<Transform::position,&woo::Vec3::y>, 1 },
-	{ "ObjRender_GetZ", render_component<Transform::position,&woo::Vec3::z>, 1, gstd::NumericBinding::render_z },
-	{ "ObjRender_GetAngleX", render_component<Transform::angle,&woo::Vec3::x>, 1 },
-	{ "ObjRender_GetAngleY", render_component<Transform::angle,&woo::Vec3::y>, 1 },
-	{ "ObjRender_GetAngleZ", render_component<Transform::angle,&woo::Vec3::z>, 1 },
-	{ "ObjRender_GetScaleX", render_component<Transform::scale,&woo::Vec3::x>, 1 },
-	{ "ObjRender_GetScaleY", render_component<Transform::scale,&woo::Vec3::y>, 1 },
-	{ "ObjRender_GetScaleZ", render_component<Transform::scale,&woo::Vec3::z>, 1 },
-	{ "ObjRender_SetZWrite", DxScript::Func_ObjRender_SetZWrite, 2 },
-	{ "ObjRender_SetZTest", DxScript::Func_ObjRender_SetZTest, 2 },
-	{ "ObjRender_SetFogEnable", DxScript::Func_ObjRender_SetFogEnable, 2 },
-	{ "ObjRender_SetCullingMode", DxScript::Func_ObjRender_SetCullingMode, 2 },
-	{ "ObjRender_SetRalativeObject", DxScript::Func_ObjRender_SetRalativeObject, 3 },
-	{ "ObjRender_SetPermitCamera", DxScript::Func_ObjRender_SetPermitCamera, 2 },
-	{ "ObjRender_GetBlendType", DxScript::Func_ObjRender_GetBlendType, 1 },
-
-	//Dx関数：オブジェクト操作(ShaderObject)
-	{ "ObjShader_Create", DxScript::Func_ObjShader_Create, 0 },
-	{ "ObjShader_SetShaderF", DxScript::Func_ObjShader_SetShaderF, 2 },
-	{ "ObjShader_SetShaderO", DxScript::Func_ObjShader_SetShaderO, 2 },
-	{ "ObjShader_ResetShader", DxScript::Func_ObjShader_ResetShader, 1 },
-	{ "ObjShader_SetTechnique", DxScript::Func_ObjShader_SetTechnique, 2 },
-	{ "ObjShader_SetMatrix", DxScript::Func_ObjShader_SetMatrix, 3 },
-	{ "ObjShader_SetMatrixArray", DxScript::Func_ObjShader_SetMatrixArray, 3 },
-	{ "ObjShader_SetVector", DxScript::Func_ObjShader_SetVector, 6 },
-	{ "ObjShader_SetFloat", DxScript::Func_ObjShader_SetFloat, 3 },
-	{ "ObjShader_SetFloatArray", DxScript::Func_ObjShader_SetFloatArray, 3 },
-	{ "ObjShader_SetTexture", DxScript::Func_ObjShader_SetTexture, 3 },
-
-	//Dx関数：オブジェクト操作(PrimitiveObject)
-	{ "ObjPrim_Create", DxScript::Func_ObjPrimitive_Create, 1 },
-	{ "ObjPrim_SetPrimitiveType", DxScript::Func_ObjPrimitive_SetPrimitiveType, 2 },
-	{ "ObjPrim_SetVertexCount", DxScript::Func_ObjPrimitive_SetVertexCount, 2 },
-	{ "ObjPrim_SetTexture", DxScript::Func_ObjPrimitive_SetTexture, 2 },
-	{ "ObjPrim_GetVertexCount", DxScript::Func_ObjPrimitive_GetVertexCount, 1 },
-	{ "ObjPrim_SetVertexPosition", DxScript::Func_ObjPrimitive_SetVertexPosition, 5, gstd::NumericBinding::vertex },
-	{ "ObjPrim_SetVertexUV", DxScript::Func_ObjPrimitive_SetVertexUV, 4 },
-	{ "ObjPrim_SetVertexUVT", DxScript::Func_ObjPrimitive_SetVertexUVT, 4 },
-	{ "ObjPrim_SetVertexColor", DxScript::Func_ObjPrimitive_SetVertexColor, 5 },
-	{ "ObjPrim_SetVertexAlpha", DxScript::Func_ObjPrimitive_SetVertexAlpha, 3 },
-	{ "ObjPrim_GetVertexPosition", DxScript::Func_ObjPrimitive_GetVertexPosition, 2 },
-
-	//Dx関数：オブジェクト操作(Sprite2D)
-	{ "ObjSprite2D_SetSourceRect", DxScript::Func_ObjSprite2D_SetSourceRect, 5 },
-	{ "ObjSprite2D_SetDestRect", DxScript::Func_ObjSprite2D_SetDestRect, 5 },
-	{ "ObjSprite2D_SetDestCenter", DxScript::Func_ObjSprite2D_SetDestCenter, 1 },
-
-	//Dx関数：オブジェクト操作(SpriteList2D)
-	{ "ObjSpriteList2D_SetSourceRect", DxScript::Func_ObjSpriteList2D_SetSourceRect, 5 },
-	{ "ObjSpriteList2D_SetDestRect", DxScript::Func_ObjSpriteList2D_SetDestRect, 5 },
-	{ "ObjSpriteList2D_SetDestCenter", DxScript::Func_ObjSpriteList2D_SetDestCenter, 1 },
-	{ "ObjSpriteList2D_AddVertex", DxScript::Func_ObjSpriteList2D_AddVertex, 1 },
-	{ "ObjSpriteList2D_CloseVertex", DxScript::Func_ObjSpriteList2D_CloseVertex, 1 },
-	{ "ObjSpriteList2D_ClearVertexCount", DxScript::Func_ObjSpriteList2D_ClearVertexCount, 1 },
-
-	//Dx関数：オブジェクト操作(Sprite3D)
-	{ "ObjSprite3D_SetSourceRect", DxScript::Func_ObjSprite3D_SetSourceRect, 5 },
-	{ "ObjSprite3D_SetDestRect", DxScript::Func_ObjSprite3D_SetDestRect, 5 },
-	{ "ObjSprite3D_SetSourceDestRect", DxScript::Func_ObjSprite3D_SetSourceDestRect, 5 },
-	{ "ObjSprite3D_SetBillboard", DxScript::Func_ObjSprite3D_SetBillboard, 2 },
-
-	//Dx関数：オブジェクト操作(TrajectoryObject3D)
-	{ "ObjTrajectory3D_SetInitialPoint", DxScript::Func_ObjTrajectory3D_SetInitialPoint, 7 },
-	{ "ObjTrajectory3D_SetAlphaVariation", DxScript::Func_ObjTrajectory3D_SetAlphaVariation, 2 },
-	{ "ObjTrajectory3D_SetComplementCount", DxScript::Func_ObjTrajectory3D_SetComplementCount, 2 },
-
-	//Dx関数：オブジェクト操作(DxMesh)
-	{ "ObjMesh_Create", DxScript::Func_ObjMesh_Create, 0 },
-	{ "ObjMesh_Load", DxScript::Func_ObjMesh_Load, 2 },
-	{ "ObjMesh_SetColor", DxScript::Func_ObjMesh_SetColor, 4 },
-	{ "ObjMesh_SetAlpha", DxScript::Func_ObjMesh_SetAlpha, 2 },
-	{ "ObjMesh_SetAnimation", DxScript::Func_ObjMesh_SetAnimation, 3 },
-	{ "ObjMesh_SetCoordinate2D", DxScript::Func_ObjMesh_SetCoordinate2D, 2 },
-	{ "ObjMesh_GetPath", DxScript::Func_ObjMesh_GetPath, 1 },
-
-	//Dx関数：テキスト操作(DxText)
-	{ "ObjText_Create", DxScript::Func_ObjText_Create, 0 },
-	{ "ObjText_SetText", DxScript::Func_ObjText_SetText, 2 },
-	{ "ObjText_SetFontType", DxScript::Func_ObjText_SetFontType, 2 },
-	{ "ObjText_SetFontSize", DxScript::Func_ObjText_SetFontSize, 2 },
-	{ "ObjText_SetFontBold", DxScript::Func_ObjText_SetFontBold, 2 },
-	{ "ObjText_SetFontColorTop", DxScript::Func_ObjText_SetFontColorTop, 4 },
-	{ "ObjText_SetFontColorBottom", DxScript::Func_ObjText_SetFontColorBottom, 4 },
-	{ "ObjText_SetFontBorderWidth", DxScript::Func_ObjText_SetFontBorderWidth, 2 },
-	{ "ObjText_SetFontBorderType", DxScript::Func_ObjText_SetFontBorderType, 2 },
-	{ "ObjText_SetFontBorderColor", DxScript::Func_ObjText_SetFontBorderColor, 4 },
-	{ "ObjText_SetMaxWidth", DxScript::Func_ObjText_SetMaxWidth, 2 },
-	{ "ObjText_SetMaxHeight", DxScript::Func_ObjText_SetMaxHeight, 2 },
-	{ "ObjText_SetLinePitch", DxScript::Func_ObjText_SetLinePitch, 2 },
-	{ "ObjText_SetSidePitch", DxScript::Func_ObjText_SetSidePitch, 2 },
-	{ "ObjText_SetVertexColor", DxScript::Func_ObjText_SetVertexColor, 5 },
-	{ "ObjText_SetTransCenter", DxScript::Func_ObjText_SetTransCenter, 3 },
-	{ "ObjText_SetAutoTransCenter", DxScript::Func_ObjText_SetAutoTransCenter, 2 },
-	{ "ObjText_SetHorizontalAlignment", DxScript::Func_ObjText_SetHorizontalAlignment, 2 },
-	{ "ObjText_SetSyntacticAnalysis", DxScript::Func_ObjText_SetSyntacticAnalysis, 2 },
-	{ "ObjText_GetTextLength", DxScript::Func_ObjText_GetTextLength, 1 },
-	{ "ObjText_GetTextLengthCU", DxScript::Func_ObjText_GetTextLengthCU, 1 },
-	{ "ObjText_GetTextLengthCUL", DxScript::Func_ObjText_GetTextLengthCUL, 1 },
-	{ "ObjText_GetTotalWidth", DxScript::Func_ObjText_GetTotalWidth, 1 },
-	{ "ObjText_GetTotalHeight", DxScript::Func_ObjText_GetTotalHeight, 1 },
-
-	//Dx関数：音声操作(DxSoundObject)
-	{ "ObjSound_Create", DxScript::Func_ObjSound_Create, 0 },
-	{ "ObjSound_Load", DxScript::Func_ObjSound_Load, 2 },
-	{ "ObjSound_Play", DxScript::Func_ObjSound_Play, 1 },
-	{ "ObjSound_Stop", DxScript::Func_ObjSound_Stop, 1 },
-	{ "ObjSound_SetVolumeRate", DxScript::Func_ObjSound_SetVolumeRate, 2 },
-	{ "ObjSound_SetPanRate", DxScript::Func_ObjSound_SetPanRate, 2 },
-	{ "ObjSound_SetFade", DxScript::Func_ObjSound_SetFade, 2 },
-	{ "ObjSound_SetLoopEnable", DxScript::Func_ObjSound_SetLoopEnable, 2 },
-	{ "ObjSound_SetLoopTime", DxScript::Func_ObjSound_SetLoopTime, 3 },
-	{ "ObjSound_SetLoopSampleCount", DxScript::Func_ObjSound_SetLoopSampleCount, 3 },
-	{ "ObjSound_SetRestartEnable", DxScript::Func_ObjSound_SetRestartEnable, 2 },
-	{ "ObjSound_SetSoundDivision", DxScript::Func_ObjSound_SetSoundDivision, 2 },
-	{ "ObjSound_IsPlaying", DxScript::Func_ObjSound_IsPlaying, 1 },
-	{ "ObjSound_GetVolumeRate", DxScript::Func_ObjSound_GetVolumeRate, 1 },
-
-	//Dx関数：ファイル操作(DxFileObject)
-	{ "ObjFile_Create", DxScript::Func_ObjFile_Create, 1 },
-	{ "ObjFile_Open", DxScript::Func_ObjFile_Open, 2 },
-	{ "ObjFile_OpenNW", DxScript::Func_ObjFile_OpenNW, 2 },
-	{ "ObjFile_Store", DxScript::Func_ObjFile_Store, 1 },
-	{ "ObjFile_GetSize", DxScript::Func_ObjFile_GetSize, 1 },
-
-	//Dx関数：ファイル操作(DxTextFileObject)
-	{ "ObjFileT_GetLineCount", DxScript::Func_ObjFileT_GetLineCount, 1 },
-	{ "ObjFileT_GetLineText", DxScript::Func_ObjFileT_GetLineText, 2 },
-	{ "ObjFileT_SplitLineText", DxScript::Func_ObjFileT_SplitLineText, 3 },
-	{ "ObjFileT_AddLine", DxScript::Func_ObjFileT_AddLine, 2 },
-	{ "ObjFileT_ClearLine", DxScript::Func_ObjFileT_ClearLine, 1 },
-
-	////Dx関数：ファイル操作(DxBinalyFileObject)
-	{ "ObjFileB_SetByteOrder", DxScript::Func_ObjFileB_SetByteOrder, 2 },
-	{ "ObjFileB_SetCharacterCode", DxScript::Func_ObjFileB_SetCharacterCode, 2 },
-	{ "ObjFileB_GetPointer", DxScript::Func_ObjFileB_GetPointer, 1 },
-	{ "ObjFileB_Seek", DxScript::Func_ObjFileB_Seek, 2 },
-	{ "ObjFileB_ReadBoolean", DxScript::Func_ObjFileB_ReadBoolean, 1 },
-	{ "ObjFileB_ReadByte", DxScript::Func_ObjFileB_ReadByte, 1 },
-	{ "ObjFileB_ReadShort", DxScript::Func_ObjFileB_ReadShort, 1 },
-	{ "ObjFileB_ReadInteger", DxScript::Func_ObjFileB_ReadInteger, 1 },
-	{ "ObjFileB_ReadLong", DxScript::Func_ObjFileB_ReadLong, 1 },
-	{ "ObjFileB_ReadFloat", DxScript::Func_ObjFileB_ReadFloat, 1 },
-	{ "ObjFileB_ReadDouble", DxScript::Func_ObjFileB_ReadDouble, 1 },
-	{ "ObjFileB_ReadString", DxScript::Func_ObjFileB_ReadString, 2 },
-
-	//定数
-	{ "ID_INVALID", constant<DxScript::ID_INVALID>::func, 0 },
-	{ "OBJ_PRIMITIVE_2D", constant<DxScript::OBJ_PRIMITIVE_2D>::func, 0 },
-	{ "OBJ_SPRITE_2D", constant<DxScript::OBJ_SPRITE_2D>::func, 0 },
-	{ "OBJ_SPRITE_LIST_2D", constant<DxScript::OBJ_SPRITE_LIST_2D>::func, 0 },
-	{ "OBJ_PRIMITIVE_3D", constant<DxScript::OBJ_PRIMITIVE_3D>::func, 0 },
-	{ "OBJ_SPRITE_3D", constant<DxScript::OBJ_SPRITE_3D>::func, 0 },
-	{ "OBJ_TRAJECTORY_3D", constant<DxScript::OBJ_TRAJECTORY_3D>::func, 0 },
-	{ "OBJ_SHADER", constant<DxScript::OBJ_SHADER>::func, 0 },
-	{ "OBJ_MESH", constant<DxScript::OBJ_MESH>::func, 0 },
-	{ "OBJ_TEXT", constant<DxScript::OBJ_TEXT>::func, 0 },
-	{ "OBJ_SOUND", constant<DxScript::OBJ_SOUND>::func, 0 },
-	{ "OBJ_FILE_TEXT", constant<DxScript::OBJ_FILE_TEXT>::func, 0 },
-	{ "OBJ_FILE_BINARY", constant<DxScript::OBJ_FILE_BINARY>::func, 0 },
-
-	{ "BLEND_NONE", constant<DirectGraphics::MODE_BLEND_NONE>::func, 0 },
-	{ "BLEND_ALPHA", constant<DirectGraphics::MODE_BLEND_ALPHA>::func, 0 },
-	{ "BLEND_ADD_RGB", constant<DirectGraphics::MODE_BLEND_ADD_RGB>::func, 0 },
-	{ "BLEND_ADD_ARGB", constant<DirectGraphics::MODE_BLEND_ADD_ARGB>::func, 0 },
-	{ "BLEND_MULTIPLY", constant<DirectGraphics::MODE_BLEND_MULTIPLY>::func, 0 },
-	{ "BLEND_SUBTRACT", constant<DirectGraphics::MODE_BLEND_SUBTRACT>::func, 0 },
-	{ "BLEND_SHADOW", constant<DirectGraphics::MODE_BLEND_SHADOW>::func, 0 },
-	{ "BLEND_INV_DESTRGB", constant<DirectGraphics::MODE_BLEND_INV_DESTRGB>::func, 0 },
-	{ "CULL_NONE", constant<D3DCULL_NONE>::func, 0 },
-	{ "CULL_CW", constant<D3DCULL_CW>::func, 0 },
-	{ "CULL_CCW", constant<D3DCULL_CCW>::func, 0 },
-
-	{ "PRIMITIVE_POINT_LIST", constant<D3DPT_POINTLIST>::func, 0 },
-	{ "PRIMITIVE_LINELIST", constant<D3DPT_LINELIST>::func, 0 },
-	{ "PRIMITIVE_LINESTRIP", constant<D3DPT_LINESTRIP>::func, 0 },
-	{ "PRIMITIVE_TRIANGLELIST", constant<D3DPT_TRIANGLELIST>::func, 0 },
-	{ "PRIMITIVE_TRIANGLESTRIP", constant<D3DPT_TRIANGLESTRIP>::func, 0 },
-	{ "PRIMITIVE_TRIANGLEFAN", constant<D3DPT_TRIANGLEFAN>::func, 0 },
-
-	{ "BORDER_NONE", constant<DxFont::BORDER_NONE>::func, 0 },
-	{ "BORDER_FULL", constant<DxFont::BORDER_FULL>::func, 0 },
-	{ "BORDER_SHADOW", constant<DxFont::BORDER_SHADOW>::func, 0 },
-
-	{ "SOUND_BGM", constant<SoundDivision::DIVISION_BGM>::func, 0 },
-	{ "SOUND_SE", constant<SoundDivision::DIVISION_SE>::func, 0 },
-	{ "SOUND_VOICE", constant<SoundDivision::DIVISION_VOICE>::func, 0 },
-
-	{ "ALIGNMENT_LEFT", constant<DxText::ALIGNMENT_LEFT>::func, 0 },
-	{ "ALIGNMENT_RIGHT", constant<DxText::ALIGNMENT_RIGHT>::func, 0 },
-	{ "ALIGNMENT_CENTER", constant<DxText::ALIGNMENT_CENTER>::func, 0 },
-
-	{ "CODE_ACP", constant<DxScript::CODE_ACP>::func, 0 },
-	{ "CODE_UTF8", constant<DxScript::CODE_UTF8>::func, 0 },
-	{ "CODE_UTF16LE", constant<DxScript::CODE_UTF16LE>::func, 0 },
-	{ "CODE_UTF16BE", constant<DxScript::CODE_UTF16BE>::func, 0 },
-
-	{ "ENDIAN_LITTLE", constant<ByteOrder::ENDIAN_LITTLE>::func, 0 },
-	{ "ENDIAN_BIG", constant<ByteOrder::ENDIAN_BIG>::func, 0 },
-
-	//DirectInput
-	{ "KEY_FREE", constant<KEY_FREE>::func, 0 },
-	{ "KEY_PUSH", constant<KEY_PUSH>::func, 0 },
-	{ "KEY_PULL", constant<KEY_PULL>::func, 0 },
-	{ "KEY_HOLD", constant<KEY_HOLD>::func, 0 },
-
-	{ "MOUSE_LEFT", constant<DI_MOUSE_LEFT>::func, 0 },
-	{ "MOUSE_RIGHT", constant<DI_MOUSE_RIGHT>::func, 0 },
-	{ "MOUSE_MIDDLE", constant<DI_MOUSE_MIDDLE>::func, 0 },
-
-	{ "KEY_ESCAPE", constant<DIK_ESCAPE>::func, 0 },
-	{ "KEY_1", constant<DIK_1>::func, 0 },
-	{ "KEY_2", constant<DIK_2>::func, 0 },
-	{ "KEY_3", constant<DIK_3>::func, 0 },
-	{ "KEY_4", constant<DIK_4>::func, 0 },
-	{ "KEY_5", constant<DIK_5>::func, 0 },
-	{ "KEY_6", constant<DIK_6>::func, 0 },
-	{ "KEY_7", constant<DIK_7>::func, 0 },
-	{ "KEY_8", constant<DIK_8>::func, 0 },
-	{ "KEY_9", constant<DIK_9>::func, 0 },
-	{ "KEY_0", constant<DIK_0>::func, 0 },
-	{ "KEY_MINUS", constant<DIK_MINUS>::func, 0 },
-	{ "KEY_EQUALS", constant<DIK_EQUALS>::func, 0 },
-	{ "KEY_BACK", constant<DIK_BACK>::func, 0 },
-	{ "KEY_TAB", constant<DIK_TAB>::func, 0 },
-	{ "KEY_Q", constant<DIK_Q>::func, 0 },
-	{ "KEY_W", constant<DIK_W>::func, 0 },
-	{ "KEY_E", constant<DIK_E>::func, 0 },
-	{ "KEY_R", constant<DIK_R>::func, 0 },
-	{ "KEY_T", constant<DIK_T>::func, 0 },
-	{ "KEY_Y", constant<DIK_Y>::func, 0 },
-	{ "KEY_U", constant<DIK_U>::func, 0 },
-	{ "KEY_I", constant<DIK_I>::func, 0 },
-	{ "KEY_O", constant<DIK_O>::func, 0 },
-	{ "KEY_P", constant<DIK_P>::func, 0 },
-	{ "KEY_LBRACKET", constant<DIK_LBRACKET>::func, 0 },
-	{ "KEY_RBRACKET", constant<DIK_RBRACKET>::func, 0 },
-	{ "KEY_RETURN", constant<DIK_RETURN>::func, 0 },
-	{ "KEY_LCONTROL", constant<DIK_LCONTROL>::func, 0 },
-	{ "KEY_A", constant<DIK_A>::func, 0 },
-	{ "KEY_S", constant<DIK_S>::func, 0 },
-	{ "KEY_D", constant<DIK_D>::func, 0 },
-	{ "KEY_F", constant<DIK_F>::func, 0 },
-	{ "KEY_G", constant<DIK_G>::func, 0 },
-	{ "KEY_H", constant<DIK_H>::func, 0 },
-	{ "KEY_J", constant<DIK_J>::func, 0 },
-	{ "KEY_K", constant<DIK_K>::func, 0 },
-	{ "KEY_L", constant<DIK_L>::func, 0 },
-	{ "KEY_SEMICOLON", constant<DIK_SEMICOLON>::func, 0 },
-	{ "KEY_APOSTROPHE", constant<DIK_APOSTROPHE>::func, 0 },
-	{ "KEY_GRAVE", constant<DIK_GRAVE>::func, 0 },
-	{ "KEY_LSHIFT", constant<DIK_LSHIFT>::func, 0 },
-	{ "KEY_BACKSLASH", constant<DIK_BACKSLASH>::func, 0 },
-	{ "KEY_Z", constant<DIK_Z>::func, 0 },
-	{ "KEY_X", constant<DIK_X>::func, 0 },
-	{ "KEY_C", constant<DIK_C>::func, 0 },
-	{ "KEY_V", constant<DIK_V>::func, 0 },
-	{ "KEY_B", constant<DIK_B>::func, 0 },
-	{ "KEY_N", constant<DIK_N>::func, 0 },
-	{ "KEY_M", constant<DIK_M>::func, 0 },
-	{ "KEY_COMMA", constant<DIK_COMMA>::func, 0 },
-	{ "KEY_PERIOD", constant<DIK_PERIOD>::func, 0 },
-	{ "KEY_SLASH", constant<DIK_SLASH>::func, 0 },
-	{ "KEY_RSHIFT", constant<DIK_RSHIFT>::func, 0 },
-	{ "KEY_MULTIPLY", constant<DIK_MULTIPLY>::func, 0 },
-	{ "KEY_LMENU", constant<DIK_LMENU>::func, 0 },
-	{ "KEY_SPACE", constant<DIK_SPACE>::func, 0 },
-	{ "KEY_CAPITAL", constant<DIK_CAPITAL>::func, 0 },
-	{ "KEY_F1", constant<DIK_F1>::func, 0 },
-	{ "KEY_F2", constant<DIK_F2>::func, 0 },
-	{ "KEY_F3", constant<DIK_F3>::func, 0 },
-	{ "KEY_F4", constant<DIK_F4>::func, 0 },
-	{ "KEY_F5", constant<DIK_F5>::func, 0 },
-	{ "KEY_F6", constant<DIK_F6>::func, 0 },
-	{ "KEY_F7", constant<DIK_F7>::func, 0 },
-	{ "KEY_F8", constant<DIK_F8>::func, 0 },
-	{ "KEY_F9", constant<DIK_F9>::func, 0 },
-	{ "KEY_F10", constant<DIK_F10>::func, 0 },
-	{ "KEY_NUMLOCK", constant<DIK_NUMLOCK>::func, 0 },
-	{ "KEY_SCROLL", constant<DIK_SCROLL>::func, 0 },
-	{ "KEY_NUMPAD7", constant<DIK_NUMPAD7>::func, 0 },
-	{ "KEY_NUMPAD8", constant<DIK_NUMPAD8>::func, 0 },
-	{ "KEY_NUMPAD9", constant<DIK_NUMPAD9>::func, 0 },
-	{ "KEY_SUBTRACT", constant<DIK_SUBTRACT>::func, 0 },
-	{ "KEY_NUMPAD4", constant<DIK_NUMPAD4>::func, 0 },
-	{ "KEY_NUMPAD5", constant<DIK_NUMPAD5>::func, 0 },
-	{ "KEY_NUMPAD6", constant<DIK_NUMPAD6>::func, 0 },
-	{ "KEY_ADD", constant<DIK_ADD>::func, 0 },
-	{ "KEY_NUMPAD1", constant<DIK_NUMPAD1>::func, 0 },
-	{ "KEY_NUMPAD2", constant<DIK_NUMPAD2>::func, 0 },
-	{ "KEY_NUMPAD3", constant<DIK_NUMPAD3>::func, 0 },
-	{ "KEY_NUMPAD0", constant<DIK_NUMPAD0>::func, 0 },
-	{ "KEY_DECIMAL", constant<DIK_DECIMAL>::func, 0 },
-	{ "KEY_F11", constant<DIK_F11>::func, 0 },
-	{ "KEY_F12", constant<DIK_F12>::func, 0 },
-	{ "KEY_F13", constant<DIK_F13>::func, 0 },
-	{ "KEY_F14", constant<DIK_F14>::func, 0 },
-	{ "KEY_F15", constant<DIK_F15>::func, 0 },
-	{ "KEY_KANA", constant<DIK_KANA>::func, 0 },
-	{ "KEY_CONVERT", constant<DIK_CONVERT>::func, 0 },
-	{ "KEY_NOCONVERT", constant<DIK_NOCONVERT>::func, 0 },
-	{ "KEY_YEN", constant<DIK_YEN>::func, 0 },
-	{ "KEY_NUMPADEQUALS", constant<DIK_NUMPADEQUALS>::func, 0 },
-	{ "KEY_CIRCUMFLEX", constant<DIK_CIRCUMFLEX>::func, 0 },
-	{ "KEY_AT", constant<DIK_AT>::func, 0 },
-	{ "KEY_COLON", constant<DIK_COLON>::func, 0 },
-	{ "KEY_UNDERLINE", constant<DIK_UNDERLINE>::func, 0 },
-	{ "KEY_KANJI", constant<DIK_KANJI>::func, 0 },
-	{ "KEY_STOP", constant<DIK_STOP>::func, 0 },
-	{ "KEY_AX", constant<DIK_AX>::func, 0 },
-	{ "KEY_UNLABELED", constant<DIK_UNLABELED>::func, 0 },
-	{ "KEY_NUMPADENTER", constant<DIK_NUMPADENTER>::func, 0 },
-	{ "KEY_RCONTROL", constant<DIK_RCONTROL>::func, 0 },
-	{ "KEY_NUMPADCOMMA", constant<DIK_NUMPADCOMMA>::func, 0 },
-	{ "KEY_DIVIDE", constant<DIK_DIVIDE>::func, 0 },
-	{ "KEY_SYSRQ", constant<DIK_SYSRQ>::func, 0 },
-	{ "KEY_RMENU", constant<DIK_RMENU>::func, 0 },
-	{ "KEY_PAUSE", constant<DIK_PAUSE>::func, 0 },
-	{ "KEY_HOME", constant<DIK_HOME>::func, 0 },
-	{ "KEY_UP", constant<DIK_UP>::func, 0 },
-	{ "KEY_PRIOR", constant<DIK_PRIOR>::func, 0 },
-	{ "KEY_LEFT", constant<DIK_LEFT>::func, 0 },
-	{ "KEY_RIGHT", constant<DIK_RIGHT>::func, 0 },
-	{ "KEY_END", constant<DIK_END>::func, 0 },
-	{ "KEY_DOWN", constant<DIK_DOWN>::func, 0 },
-	{ "KEY_NEXT", constant<DIK_NEXT>::func, 0 },
-	{ "KEY_INSERT", constant<DIK_INSERT>::func, 0 },
-	{ "KEY_DELETE", constant<DIK_DELETE>::func, 0 },
-	{ "KEY_LWIN", constant<DIK_LWIN>::func, 0 },
-	{ "KEY_RWIN", constant<DIK_RWIN>::func, 0 },
-	{ "KEY_APPS", constant<DIK_APPS>::func, 0 },
-	{ "KEY_POWER", constant<DIK_POWER>::func, 0 },
-	{ "KEY_SLEEP", constant<DIK_SLEEP>::func, 0 },
-
+namespace {
+enum class DxConst : int {
+  ID_INVALID = DxScript::ID_INVALID,
+  OBJ_PRIMITIVE_2D = DxScript::OBJ_PRIMITIVE_2D,
+  OBJ_SPRITE_2D = DxScript::OBJ_SPRITE_2D,
+  OBJ_SPRITE_LIST_2D = DxScript::OBJ_SPRITE_LIST_2D,
+  OBJ_PRIMITIVE_3D = DxScript::OBJ_PRIMITIVE_3D,
+  OBJ_SPRITE_3D = DxScript::OBJ_SPRITE_3D,
+  OBJ_TRAJECTORY_3D = DxScript::OBJ_TRAJECTORY_3D,
+  OBJ_SHADER = DxScript::OBJ_SHADER,
+  OBJ_MESH = DxScript::OBJ_MESH,
+  OBJ_TEXT = DxScript::OBJ_TEXT,
+  OBJ_SOUND = DxScript::OBJ_SOUND,
+  OBJ_FILE_TEXT = DxScript::OBJ_FILE_TEXT,
+  OBJ_FILE_BINARY = DxScript::OBJ_FILE_BINARY,
+  BLEND_NONE = DirectGraphics::MODE_BLEND_NONE,
+  BLEND_ALPHA = DirectGraphics::MODE_BLEND_ALPHA,
+  BLEND_ADD_RGB = DirectGraphics::MODE_BLEND_ADD_RGB,
+  BLEND_ADD_ARGB = DirectGraphics::MODE_BLEND_ADD_ARGB,
+  BLEND_MULTIPLY = DirectGraphics::MODE_BLEND_MULTIPLY,
+  BLEND_SUBTRACT = DirectGraphics::MODE_BLEND_SUBTRACT,
+  BLEND_SHADOW = DirectGraphics::MODE_BLEND_SHADOW,
+  BLEND_INV_DESTRGB = DirectGraphics::MODE_BLEND_INV_DESTRGB,
+  CULL_NONE = D3DCULL_NONE,
+  CULL_CW = D3DCULL_CW,
+  CULL_CCW = D3DCULL_CCW,
+  PRIMITIVE_POINT_LIST = D3DPT_POINTLIST,
+  PRIMITIVE_LINELIST = D3DPT_LINELIST,
+  PRIMITIVE_LINESTRIP = D3DPT_LINESTRIP,
+  PRIMITIVE_TRIANGLELIST = D3DPT_TRIANGLELIST,
+  PRIMITIVE_TRIANGLESTRIP = D3DPT_TRIANGLESTRIP,
+  PRIMITIVE_TRIANGLEFAN = D3DPT_TRIANGLEFAN,
+  BORDER_NONE = DxFont::BORDER_NONE,
+  BORDER_FULL = DxFont::BORDER_FULL,
+  BORDER_SHADOW = DxFont::BORDER_SHADOW,
+  SOUND_BGM = SoundDivision::DIVISION_BGM,
+  SOUND_SE = SoundDivision::DIVISION_SE,
+  SOUND_VOICE = SoundDivision::DIVISION_VOICE,
+  ALIGNMENT_LEFT = DxText::ALIGNMENT_LEFT,
+  ALIGNMENT_RIGHT = DxText::ALIGNMENT_RIGHT,
+  ALIGNMENT_CENTER = DxText::ALIGNMENT_CENTER,
+  CODE_ACP = DxScript::CODE_ACP,
+  CODE_UTF8 = DxScript::CODE_UTF8,
+  CODE_UTF16LE = DxScript::CODE_UTF16LE,
+  CODE_UTF16BE = DxScript::CODE_UTF16BE,
+  ENDIAN_LITTLE = ByteOrder::ENDIAN_LITTLE,
+  ENDIAN_BIG = ByteOrder::ENDIAN_BIG,
+  KEY_FREE = KEY_FREE,
+  KEY_PUSH = KEY_PUSH,
+  KEY_PULL = KEY_PULL,
+  KEY_HOLD = KEY_HOLD,
+  MOUSE_LEFT = DI_MOUSE_LEFT,
+  MOUSE_RIGHT = DI_MOUSE_RIGHT,
+  MOUSE_MIDDLE = DI_MOUSE_MIDDLE,
+  KEY_ESCAPE = DIK_ESCAPE,
+  KEY_1 = DIK_1,
+  KEY_2 = DIK_2,
+  KEY_3 = DIK_3,
+  KEY_4 = DIK_4,
+  KEY_5 = DIK_5,
+  KEY_6 = DIK_6,
+  KEY_7 = DIK_7,
+  KEY_8 = DIK_8,
+  KEY_9 = DIK_9,
+  KEY_0 = DIK_0,
+  KEY_MINUS = DIK_MINUS,
+  KEY_EQUALS = DIK_EQUALS,
+  KEY_BACK = DIK_BACK,
+  KEY_TAB = DIK_TAB,
+  KEY_Q = DIK_Q,
+  KEY_W = DIK_W,
+  KEY_E = DIK_E,
+  KEY_R = DIK_R,
+  KEY_T = DIK_T,
+  KEY_Y = DIK_Y,
+  KEY_U = DIK_U,
+  KEY_I = DIK_I,
+  KEY_O = DIK_O,
+  KEY_P = DIK_P,
+  KEY_LBRACKET = DIK_LBRACKET,
+  KEY_RBRACKET = DIK_RBRACKET,
+  KEY_RETURN = DIK_RETURN,
+  KEY_LCONTROL = DIK_LCONTROL,
+  KEY_A = DIK_A,
+  KEY_S = DIK_S,
+  KEY_D = DIK_D,
+  KEY_F = DIK_F,
+  KEY_G = DIK_G,
+  KEY_H = DIK_H,
+  KEY_J = DIK_J,
+  KEY_K = DIK_K,
+  KEY_L = DIK_L,
+  KEY_SEMICOLON = DIK_SEMICOLON,
+  KEY_APOSTROPHE = DIK_APOSTROPHE,
+  KEY_GRAVE = DIK_GRAVE,
+  KEY_LSHIFT = DIK_LSHIFT,
+  KEY_BACKSLASH = DIK_BACKSLASH,
+  KEY_Z = DIK_Z,
+  KEY_X = DIK_X,
+  KEY_C = DIK_C,
+  KEY_V = DIK_V,
+  KEY_B = DIK_B,
+  KEY_N = DIK_N,
+  KEY_M = DIK_M,
+  KEY_COMMA = DIK_COMMA,
+  KEY_PERIOD = DIK_PERIOD,
+  KEY_SLASH = DIK_SLASH,
+  KEY_RSHIFT = DIK_RSHIFT,
+  KEY_MULTIPLY = DIK_MULTIPLY,
+  KEY_LMENU = DIK_LMENU,
+  KEY_SPACE = DIK_SPACE,
+  KEY_CAPITAL = DIK_CAPITAL,
+  KEY_F1 = DIK_F1,
+  KEY_F2 = DIK_F2,
+  KEY_F3 = DIK_F3,
+  KEY_F4 = DIK_F4,
+  KEY_F5 = DIK_F5,
+  KEY_F6 = DIK_F6,
+  KEY_F7 = DIK_F7,
+  KEY_F8 = DIK_F8,
+  KEY_F9 = DIK_F9,
+  KEY_F10 = DIK_F10,
+  KEY_NUMLOCK = DIK_NUMLOCK,
+  KEY_SCROLL = DIK_SCROLL,
+  KEY_NUMPAD7 = DIK_NUMPAD7,
+  KEY_NUMPAD8 = DIK_NUMPAD8,
+  KEY_NUMPAD9 = DIK_NUMPAD9,
+  KEY_SUBTRACT = DIK_SUBTRACT,
+  KEY_NUMPAD4 = DIK_NUMPAD4,
+  KEY_NUMPAD5 = DIK_NUMPAD5,
+  KEY_NUMPAD6 = DIK_NUMPAD6,
+  KEY_ADD = DIK_ADD,
+  KEY_NUMPAD1 = DIK_NUMPAD1,
+  KEY_NUMPAD2 = DIK_NUMPAD2,
+  KEY_NUMPAD3 = DIK_NUMPAD3,
+  KEY_NUMPAD0 = DIK_NUMPAD0,
+  KEY_DECIMAL = DIK_DECIMAL,
+  KEY_F11 = DIK_F11,
+  KEY_F12 = DIK_F12,
+  KEY_F13 = DIK_F13,
+  KEY_F14 = DIK_F14,
+  KEY_F15 = DIK_F15,
+  KEY_KANA = DIK_KANA,
+  KEY_CONVERT = DIK_CONVERT,
+  KEY_NOCONVERT = DIK_NOCONVERT,
+  KEY_YEN = DIK_YEN,
+  KEY_NUMPADEQUALS = DIK_NUMPADEQUALS,
+  KEY_CIRCUMFLEX = DIK_CIRCUMFLEX,
+  KEY_AT = DIK_AT,
+  KEY_COLON = DIK_COLON,
+  KEY_UNDERLINE = DIK_UNDERLINE,
+  KEY_KANJI = DIK_KANJI,
+  KEY_STOP = DIK_STOP,
+  KEY_AX = DIK_AX,
+  KEY_UNLABELED = DIK_UNLABELED,
+  KEY_NUMPADENTER = DIK_NUMPADENTER,
+  KEY_RCONTROL = DIK_RCONTROL,
+  KEY_NUMPADCOMMA = DIK_NUMPADCOMMA,
+  KEY_DIVIDE = DIK_DIVIDE,
+  KEY_SYSRQ = DIK_SYSRQ,
+  KEY_RMENU = DIK_RMENU,
+  KEY_PAUSE = DIK_PAUSE,
+  KEY_HOME = DIK_HOME,
+  KEY_UP = DIK_UP,
+  KEY_PRIOR = DIK_PRIOR,
+  KEY_LEFT = DIK_LEFT,
+  KEY_RIGHT = DIK_RIGHT,
+  KEY_END = DIK_END,
+  KEY_DOWN = DIK_DOWN,
+  KEY_NEXT = DIK_NEXT,
+  KEY_INSERT = DIK_INSERT,
+  KEY_DELETE = DIK_DELETE,
+  KEY_LWIN = DIK_LWIN,
+  KEY_RWIN = DIK_RWIN,
+  KEY_APPS = DIK_APPS,
+  KEY_POWER = DIK_POWER,
+  KEY_SLEEP = DIK_SLEEP,
 };
+constexpr auto dxFunctions = ::engine::script::collect_bindings<DxScript, BindingAdapter>();
+constexpr auto dxConstants = ::engine::script::collect_constants<DxConst, function,
+  [](std::string_view name, auto n) { return function{name, constant<n.value>::func, 0}; }>();
+static_assert(dxFunctions.size() == 222);
+static_assert(dxConstants.size() == 175);
+}  // namespace
 
 DxScript::DxScript()
 {
-	_AddFunction(dxFunction, sizeof(dxFunction) / sizeof(function));
+	_AddFunction<dxFunctions>();
+	_AddFunction<dxConstants>();
 	objManager_ = new DxScriptObjectManager();
 }
 DxScript::~DxScript()
@@ -1712,6 +1368,10 @@ DxScript::~DxScript()
 void DxScript::_ClearResource()
 {
 	mapTexture_.clear();
+	++mapTextureVersion_;
+    last_texture_path_ = nullptr;
+    last_texture_key_ = {};
+    texturePaths_.clear();
 	mapMesh_.clear();
 
 	std::map<std::wstring, gstd::ref_count_ptr<SoundPlayer>>::iterator itrSound;
@@ -1736,2604 +1396,2040 @@ gstd::ref_count_ptr<Texture> DxScript::_GetTexture(std::wstring name)
 }
 
 //Dx関数：システム系系
-gstd::value DxScript::Func_InstallFont(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-	std::wstring path = argv[0].as_string();
-	path = PathProperty::GetUnique(path);
-	DxTextRenderer* renderer = DxTextRenderer::GetBase();
-	bool res = false;
-	try {
-		res = renderer->AddFontFromFile(path);
-	} catch (gstd::wexception e) {
-		Logger::WriteTop(e.what());
-	}
-	return value(machine->get_engine()->get_boolean_type(), res);
-}
-
-//Dx関数：音声系
-value DxScript::Func_LoadSound(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-	std::wstring path = argv[0].as_string();
-	path = PathProperty::GetUnique(path);
-	if (script->mapSoundPlayer_.find(path) != script->mapSoundPlayer_.end())
-		return value(machine->get_engine()->get_boolean_type(), true);
-
-	ref_count_ptr<SoundPlayer> player = manager->GetPlayer(path, true);
-	if (player != NULL) {
-		script->mapSoundPlayer_[path] = player;
-	}
-	return value(machine->get_engine()->get_boolean_type(), player != NULL);
-}
-value DxScript::Func_RemoveSound(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-	std::wstring path = argv[0].as_string();
-	path = PathProperty::GetUnique(path);
-	if (script->mapSoundPlayer_.find(path) == script->mapSoundPlayer_.end())
-		return value();
-
-	ref_count_ptr<SoundPlayer> player = script->mapSoundPlayer_[path];
-	player->Delete();
-	script->mapSoundPlayer_.erase(path);
-	return value();
-}
-value DxScript::Func_PlayBGM(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-	std::wstring path = argv[0].as_string();
-	path = PathProperty::GetUnique(path);
-	if (script->mapSoundPlayer_.find(path) == script->mapSoundPlayer_.end())
-		return value();
-
-	double loopStart = argv[1].as_real();
-	double loopEnd = argv[2].as_real();
-
-	ref_count_ptr<SoundPlayer> player = script->mapSoundPlayer_[path];
-	player->SetSoundDivision(SoundDivision::DIVISION_BGM);
-
-	SoundPlayer::PlayStyle style;
-	style.SetLoopEnable(true);
-	style.SetLoopStartTime(loopStart);
-	style.SetLoopEndTime(loopEnd);
-	//player->Play(style);
-	script->GetObjectManager()->ReserveSound(player, style);
-	return value();
-}
-gstd::value DxScript::Func_PlaySE(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-	std::wstring path = argv[0].as_string();
-	path = PathProperty::GetUnique(path);
-	if (script->mapSoundPlayer_.find(path) == script->mapSoundPlayer_.end())
-		return value();
-
-	ref_count_ptr<SoundPlayer> player = script->mapSoundPlayer_[path];
-	player->SetSoundDivision(SoundDivision::DIVISION_SE);
-
-	SoundPlayer::PlayStyle style;
-	style.SetLoopEnable(false);
-	//player->Play(style);
-	script->GetObjectManager()->ReserveSound(player, style);
-	return value();
-}
-
-value DxScript::Func_StopSound(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-	std::wstring path = argv[0].as_string();
-	path = PathProperty::GetUnique(path);
-	if (script->mapSoundPlayer_.find(path) == script->mapSoundPlayer_.end())
-		return value();
-
-	ref_count_ptr<SoundPlayer> player = script->mapSoundPlayer_[path];
-	player->Stop();
-	script->GetObjectManager()->DeleteReservedSound(player);
-	return value();
-}
-
-//Dx関数：キー系
-gstd::value DxScript::Func_GetKeyState(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectInput* input = DirectInput::GetBase();
-	int key = (int)argv[0].as_real();
-	double res = input->GetKeyState(key);
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_GetMouseX(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetMousePosition().x;
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_GetMouseY(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetMousePosition().y;
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_GetMouseMoveZ(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectInput* input = DirectInput::GetBase();
-	double res = input->GetMouseMoveZ();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_GetMouseState(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectInput* input = DirectInput::GetBase();
-	double res = input->GetMouseState(argv[0].as_real());
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_GetVirtualKeyState(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	double res = KEY_FREE;
-	VirtualKeyManager* input = dynamic_cast<VirtualKeyManager*>(DirectInput::GetBase());
-	if (input != NULL) {
-		int id = (int)(argv[0].as_real());
-		res = input->GetVirtualKeyState(id);
-	}
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_SetVirtualKeyState(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	VirtualKeyManager* input = dynamic_cast<VirtualKeyManager*>(DirectInput::GetBase());
-	if (input != NULL) {
-		int id = (int)(argv[0].as_real());
-		int state = (int)(argv[1].as_real());
-		ref_count_ptr<VirtualKey> vkey = input->GetVirtualKey(id);
-		if (vkey != NULL) {
-			vkey->SetKeyState(state);
-		}
-	}
-	return value();
-}
-//Dx関数：描画系
-gstd::value DxScript::Func_GetScreenWidth(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	int res = graphics->GetScreenWidth();
-	return value(machine->get_engine()->get_real_type(), (double)res);
-}
-gstd::value DxScript::Func_GetScreenHeight(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	int res = graphics->GetScreenHeight();
-	return value(machine->get_engine()->get_real_type(), (double)res);
-}
-value DxScript::Func_LoadTexture(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	bool res = true;
-	std::wstring path = argv[0].as_string();
-	path = PathProperty::GetUnique(path);
-
-	if (script->mapTexture_.find(path) == script->mapTexture_.end()) {
-		ref_count_ptr<Texture> texture = new Texture();
-		res = texture->CreateFromFile(path);
-		if (res) {
-			Lock lock(script->criticalSection_);
-			script->mapTexture_[path] = texture;
-		}
-	}
-	return value(machine->get_engine()->get_boolean_type(), res);
-}
-value DxScript::Func_LoadTextureInLoadThread(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	bool res = true;
-	std::wstring path = argv[0].as_string();
-	path = PathProperty::GetUnique(path);
-
-	if (script->mapTexture_.find(path) == script->mapTexture_.end()) {
-		ref_count_ptr<Texture> texture = new Texture();
-		bool res = texture->CreateFromFileInLoadThread(path);
-		if (res) {
-			Lock lock(script->criticalSection_);
-			script->mapTexture_[path] = texture;
-		}
-	}
-	return value(machine->get_engine()->get_boolean_type(), res);
-}
-value DxScript::Func_RemoveTexture(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	std::wstring path = argv[0].as_string();
-	path = PathProperty::GetUnique(path);
-	{
-		Lock lock(script->criticalSection_);
-		script->mapTexture_.erase(path);
-	}
-	return value();
-}
-value DxScript::Func_GetTextureWidth(script_machine* machine, int argc, value const* argv)
-{
-	double res = 0;
-	DxScript* script = (DxScript*)machine->data;
-	std::wstring path = argv[0].as_string();
-	path = PathProperty::GetUnique(path);
-	TextureManager* textureManager = TextureManager::GetBase();
-
-	gstd::ref_count_ptr<TextureData> textureData = textureManager->GetTextureData(path);
-	if (textureData != NULL) {
-		ImageSize imageInfo = textureData->GetImageInfo();
-		res = imageInfo.Width;
-	}
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_GetTextureHeight(script_machine* machine, int argc, value const* argv)
-{
-	double res = 0;
-	DxScript* script = (DxScript*)machine->data;
-	std::wstring path = argv[0].as_string();
-	path = PathProperty::GetUnique(path);
-	TextureManager* textureManager = TextureManager::GetBase();
-
-	gstd::ref_count_ptr<TextureData> textureData = textureManager->GetTextureData(path);
-	if (textureData != NULL) {
-		ImageSize imageInfo = textureData->GetImageInfo();
-		res = imageInfo.Height;
-	}
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_SetFogEnable(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	bool bEnable = argv[0].as_boolean();
-	script->GetObjectManager()->SetFogParam(bEnable, 0, 0, 0);
-	return value();
-}
-gstd::value DxScript::Func_SetFogParam(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	double start = argv[0].as_real();
-	double end = argv[1].as_real();
-	int r = (int)argv[2].as_real();
-	int g = (int)argv[3].as_real();
-	int b = (int)argv[4].as_real();
-	D3DCOLOR color = D3DCOLOR_ARGB(255, r, g, b);
-	script->GetObjectManager()->SetFogParam(true, color, start, end);
-	return value();
-}
-gstd::value DxScript::Func_CreateRenderTarget(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	bool res = true;
-	std::wstring name = argv[0].as_string();
-
-	if (script->mapTexture_.find(name) == script->mapTexture_.end()) {
-		ref_count_ptr<Texture> texture = new Texture();
-		res = texture->CreateRenderTarget(name);
-		if (res) {
-			Lock lock(script->criticalSection_);
-			script->mapTexture_[name] = texture;
-		}
-	}
-	return value(machine->get_engine()->get_boolean_type(), res);
-}
-gstd::value DxScript::Func_SetRenderTarget(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	TextureManager* textureManager = TextureManager::GetBase();
-
-	std::wstring name = argv[0].as_string();
-	ref_count_ptr<Texture> texture = script->_GetTexture(name);
-	if (texture == NULL)
-		texture = textureManager->GetTexture(name);
-	if (texture == NULL)
-		return value();
-
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	ref_count_ptr<Texture> current = graphics->GetRenderTarget();
-	if (!graphics->rendering()) return value();
-	graphics->SetRenderTarget(texture);
-	graphics->ClearRenderTarget();
-	graphics->SetRenderTarget(current);
-	return value();
-}
-gstd::value DxScript::Func_GetTransitionRenderTargetName(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	std::wstring res = TextureManager::TARGET_TRANSITION;
-	return value(machine->get_engine()->get_string_type(), res);
-}
-gstd::value DxScript::Func_SaveRenderedTextureA1(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	std::wstring nameTexture = argv[0].as_string();
-	std::wstring path = argv[1].as_string();
-	path = PathProperty::GetUnique(path);
-
-	TextureManager* textureManager = TextureManager::GetBase();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-
-	ref_count_ptr<Texture> texture = script->_GetTexture(nameTexture);
-	if (texture == NULL)
-		texture = textureManager->GetTexture(nameTexture);
-
-	if (texture != NULL) {
-		//フォルダ生成
-		std::wstring dir = PathProperty::GetFileDirectory(path);
-		File fDir(dir);
-		fDir.CreateDirectory();
-
-		//保存
-		RECT rect = { 0, 0, graphics->GetScreenWidth(), graphics->GetScreenHeight() };
-	DirectGraphics::GetBase()->save_surface(texture.GetPointer(),path,&rect);
-	}
-	return value();
-}
-gstd::value DxScript::Func_SaveRenderedTextureA2(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-
-	std::wstring nameTexture = argv[0].as_string();
-	std::wstring path = argv[1].as_string();
-	path = PathProperty::GetUnique(path);
-
-	int rcLeft = (int)argv[2].as_real();
-	int rcTop = (int)argv[3].as_real();
-	int rcRight = (int)argv[4].as_real();
-	int rcBottom = (int)argv[5].as_real();
-
-	TextureManager* textureManager = TextureManager::GetBase();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-
-	ref_count_ptr<Texture> texture = script->_GetTexture(nameTexture);
-	if (texture == NULL)
-		texture = textureManager->GetTexture(nameTexture);
-	if (texture != NULL) {
-		//フォルダ生成
-		std::wstring dir = PathProperty::GetFileDirectory(path);
-		File fDir(dir);
-		fDir.CreateDirectory();
-
-		//保存
-		RECT rect = { rcLeft, rcTop, rcRight, rcBottom };
-	DirectGraphics::GetBase()->save_surface(texture.GetPointer(),path,&rect);
-	}
-	return value();
-}
-gstd::value DxScript::Func_IsPixelShaderSupported(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	ref_count_ptr<Shader> shader = NULL;
-
-	int major = (int)(argv[0].as_real() + 0.5);
-	int minor = (int)(argv[1].as_real() + 0.5);
-
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	bool res = graphics->IsPixelShaderSupported(major, minor);
-	return value(machine->get_engine()->get_boolean_type(), res);
-}
-
-gstd::value DxScript::Func_SetShader(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	if (!script->objManager_->Renderable(id))
-		return value();
-
-	ref_count_ptr<Shader> shader = script->objManager_->ShaderAt(id);
-
-	double min = (double)argv[1].as_real();
-	double max = (double)argv[2].as_real();
-	gstd::ref_count_ptr<DxScriptObjectManager> objectManager = script->GetObjectManager();
-	objectManager->SetShader(shader, min, max);
-	return value();
-}
-gstd::value DxScript::Func_SetShaderI(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	if (!script->objManager_->Renderable(id))
-		return value();
-
-	ref_count_ptr<Shader> shader = script->objManager_->ShaderAt(id);
-
-	int size = script->GetObjectManager()->GetRenderBucketCapacity();
-	int min = (int)(argv[1].as_real() + 0.5);
-	int max = (int)(argv[2].as_real() + 0.5);
-
-	double priMin = (double)min / (double)(size - 1);
-	double priMax = (double)max / (double)(size - 1);
-
-	gstd::ref_count_ptr<DxScriptObjectManager> objectManager = script->GetObjectManager();
-	objectManager->SetShader(shader, priMin, priMax);
-	return value();
-}
-gstd::value DxScript::Func_ResetShader(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	ref_count_ptr<Shader> shader = NULL;
-
-	double min = (double)argv[0].as_real();
-	double max = (double)argv[1].as_real();
-
-	gstd::ref_count_ptr<DxScriptObjectManager> objectManager = script->GetObjectManager();
-	objectManager->SetShader(shader, min, max);
-	return value();
-}
-gstd::value DxScript::Func_ResetShaderI(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	ref_count_ptr<Shader> shader = NULL;
-
-	int size = script->GetObjectManager()->GetRenderBucketCapacity();
-	int min = (int)(argv[0].as_real() + 0.5);
-	int max = (int)(argv[1].as_real() + 0.5);
-
-	double priMin = (double)min / (double)(size - 1);
-	double priMax = (double)max / (double)(size - 1);
-
-	gstd::ref_count_ptr<DxScriptObjectManager> objectManager = script->GetObjectManager();
-	objectManager->SetShader(shader, priMin, priMax);
-	return value();
-}
-
-//Dx関数：カメラ3D
-value DxScript::Func_SetCameraFocusX(script_machine* machine, int argc, value const* argv)
-{
-	float x = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera()->SetFocusX(x);
-	return value();
-}
-value DxScript::Func_SetCameraFocusY(script_machine* machine, int argc, value const* argv)
-{
-	float y = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera()->SetFocusY(y);
-	return value();
-}
-value DxScript::Func_SetCameraFocusZ(script_machine* machine, int argc, value const* argv)
-{
-	float z = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera()->SetFocusZ(z);
-	return value();
-}
-value DxScript::Func_SetCameraFocusXYZ(script_machine* machine, int argc, value const* argv)
-{
-	float x = argv[0].as_real();
-	float y = argv[1].as_real();
-	float z = argv[2].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera()->SetFocusX(x);
-	graphics->GetCamera()->SetFocusY(y);
-	graphics->GetCamera()->SetFocusZ(z);
-	return value();
-}
-value DxScript::Func_SetCameraRadius(script_machine* machine, int argc, value const* argv)
-{
-	float r = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera()->SetRadius(r);
-	return value();
-}
-value DxScript::Func_SetCameraAzimuthAngle(script_machine* machine, int argc, value const* argv)
-{
-	float angle = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera()->SetAzimuthAngle(angle);
-	return value();
-}
-value DxScript::Func_SetCameraElevationAngle(script_machine* machine, int argc, value const* argv)
-{
-	float angle = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera()->SetElevationAngle(angle);
-	return value();
-}
-value DxScript::Func_SetCameraYaw(script_machine* machine, int argc, value const* argv)
-{
-	float angle = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera()->SetYaw(angle);
-	return value();
-}
-value DxScript::Func_SetCameraPitch(script_machine* machine, int argc, value const* argv)
-{
-	float angle = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera()->SetPitch(angle);
-	return value();
-}
-value DxScript::Func_SetCameraRoll(script_machine* machine, int argc, value const* argv)
-{
-	float angle = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera()->SetRoll(angle);
-	return value();
-}
-value DxScript::Func_GetCameraX(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera()->GetCameraPosition().x;
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_GetCameraY(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera()->GetCameraPosition().y;
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_GetCameraZ(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera()->GetCameraPosition().z;
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_GetCameraFocusX(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera()->GetFocusPosition().x;
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_GetCameraFocusY(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera()->GetFocusPosition().y;
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_GetCameraFocusZ(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera()->GetFocusPosition().z;
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_GetCameraRadius(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera()->GetRadius();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_GetCameraAzimuthAngle(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera()->GetAzimuthAngle();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_GetCameraElevationAngle(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera()->GetElevationAngle();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_GetCameraYaw(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera()->GetYaw();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_GetCameraPitch(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera()->GetPitch();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_GetCameraRoll(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera()->GetRoll();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-value DxScript::Func_SetCameraPerspectiveClip(script_machine* machine, int argc, value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double clipNear = argv[0].as_real();
-	double clipFar = argv[1].as_real();
-	int width = graphics->GetScreenWidth();
-	int height = graphics->GetScreenHeight();
-
-	graphics->GetCamera()->SetProjectionMatrix(width, height, clipNear, clipFar);
-	return value();
-}
-
-//Dx関数：カメラ2D
-gstd::value DxScript::Func_Set2DCameraFocusX(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	float x = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera2D()->SetFocusX(x);
-	return gstd::value();
-}
-gstd::value DxScript::Func_Set2DCameraFocusY(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	float y = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera2D()->SetFocusY(y);
-	return gstd::value();
-}
-gstd::value DxScript::Func_Set2DCameraAngleZ(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	float angle = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera2D()->SetAngleZ(angle);
-	return gstd::value();
-}
-gstd::value DxScript::Func_Set2DCameraRatio(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	float ratio = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera2D()->SetRatio(ratio);
-	return gstd::value();
-}
-gstd::value DxScript::Func_Set2DCameraRatioX(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	float ratio = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera2D()->SetRatioX(ratio);
-	return gstd::value();
-}
-gstd::value DxScript::Func_Set2DCameraRatioY(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	float ratio = argv[0].as_real();
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera2D()->SetRatioY(ratio);
-	return gstd::value();
-}
-gstd::value DxScript::Func_Reset2DCamera(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->GetCamera2D()->Reset();
-	return gstd::value();
-}
-gstd::value DxScript::Func_Get2DCameraX(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera2D()->GetFocusX();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_Get2DCameraY(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera2D()->GetFocusY();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_Get2DCameraAngleZ(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera2D()->GetAngleZ();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_Get2DCameraRatio(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera2D()->GetRatio();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_Get2DCameraRatioX(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera2D()->GetRatioX();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_Get2DCameraRatioY(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	double res = graphics->GetCamera2D()->GetRatioY();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-
-//Dx関数：その他
-gstd::value DxScript::Func_GetObjectDistance(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id1 = (int)argv[0].as_real();
-	int id2 = (int)argv[1].as_real();
-
-	woo::Vec3 p1;
-	if (!script->objManager_->Position(id1,p1))
-		return value(machine->get_engine()->get_real_type(), (double)-1);
-
-	woo::Vec3 p2;
-	if (!script->objManager_->Position(id2,p2))
-		return value(machine->get_engine()->get_real_type(), (double)-1);
-
-	int tx = p1.x - p2.x;
-	int ty = p1.y - p2.y;
-	int tz = p1.z - p2.z;
-
-	double res = std::sqrt(gstd::Math::Square(tx) + gstd::Math::Square(ty) + gstd::Math::Square(tz));
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_GetObject2dPosition(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-
-	woo::Vec3 pos{};
-	if(!script->objManager_->Position(id,pos))script->RaiseError(L"error invalid object");
-
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	gstd::ref_count_ptr<DxCamera> camera = graphics->GetCamera();
-
-
-	woo::Vec2 point = camera->TransformCoordinateTo2D(pos);
-	std::vector<double> listRes;
-	listRes.push_back(point.x);
-	listRes.push_back(point.y);
-
-	gstd::value res = script->CreateRealArrayValue(listRes);
-	return res;
-}
-gstd::value DxScript::Func_Get2dPosition(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	double px = argv[0].as_real();
-	double py = argv[1].as_real();
-	double pz = argv[2].as_real();
-
-	woo::Vec3 pos(px, py, pz);
-
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	gstd::ref_count_ptr<DxCamera> camera = graphics->GetCamera();
-	woo::Vec2 point = camera->TransformCoordinateTo2D(pos);
-	std::vector<double> listRes;
-	listRes.push_back(point.x);
-	listRes.push_back(point.y);
-
-	gstd::value res = script->CreateRealArrayValue(listRes);
-	return res;
-}
-
-//Dx関数：オブジェクト操作(共通)
-value DxScript::Func_Obj_Delete(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	script->CheckRunInMainThread();
-	int id = (int)argv[0].as_real();
-	script->DeleteObject(id);
-	return value();
+bool DxScript::Func_InstallFont(std::wstring path) {
+  DirectSoundManager* manager = DirectSoundManager::GetBase();
+
+  path                     = PathProperty::GetUnique(path);
+  DxTextRenderer* renderer = DxTextRenderer::GetBase();
+  return renderer->AddFontFromFile(path);
+}
+
+// Dx関数：音声系
+bool DxScript::Func_LoadSound(std::wstring path) {
+  DirectSoundManager* manager = DirectSoundManager::GetBase();
+
+  path = PathProperty::GetUnique(path);
+  if (mapSoundPlayer_.find(path) != mapSoundPlayer_.end()) return true;
+
+  ref_count_ptr<SoundPlayer> player = manager->GetPlayer(path, true);
+  if (player != NULL) { mapSoundPlayer_[path] = player; }
+  return player != NULL;
+}
+
+void DxScript::Func_RemoveSound(std::wstring path) {
+  DirectSoundManager* manager = DirectSoundManager::GetBase();
+
+  path = PathProperty::GetUnique(path);
+  if (mapSoundPlayer_.find(path) == mapSoundPlayer_.end()) return;
+
+  ref_count_ptr<SoundPlayer> player = mapSoundPlayer_[path];
+  player->Delete();
+  mapSoundPlayer_.erase(path);
+}
+
+void DxScript::Func_PlayBGM(std::wstring path, double loopStart, double loopEnd) {
+  DirectSoundManager* manager = DirectSoundManager::GetBase();
+
+  path = PathProperty::GetUnique(path);
+  if (mapSoundPlayer_.find(path) == mapSoundPlayer_.end()) return;
+
+  ref_count_ptr<SoundPlayer> player = mapSoundPlayer_[path];
+  player->SetSoundDivision(SoundDivision::DIVISION_BGM);
+
+  SoundPlayer::PlayStyle style;
+  style.SetLoopEnable(true);
+  style.SetLoopStartTime(loopStart);
+  style.SetLoopEndTime(loopEnd);
+  // player->Play(style);
+  GetObjectManager()->ReserveSound(player, style);
+}
+
+void DxScript::Func_PlaySE(std::wstring path) {
+  DirectSoundManager* manager = DirectSoundManager::GetBase();
+
+  path = PathProperty::GetUnique(path);
+  if (mapSoundPlayer_.find(path) == mapSoundPlayer_.end()) return;
+
+  ref_count_ptr<SoundPlayer> player = mapSoundPlayer_[path];
+  player->SetSoundDivision(SoundDivision::DIVISION_SE);
+
+  SoundPlayer::PlayStyle style;
+  style.SetLoopEnable(false);
+  // player->Play(style);
+  GetObjectManager()->ReserveSound(player, style);
+}
+
+void DxScript::Func_StopSound(std::wstring path) {
+  DirectSoundManager* manager = DirectSoundManager::GetBase();
+
+  path = PathProperty::GetUnique(path);
+  if (mapSoundPlayer_.find(path) == mapSoundPlayer_.end()) return;
+
+  ref_count_ptr<SoundPlayer> player = mapSoundPlayer_[path];
+  player->Stop();
+  GetObjectManager()->DeleteReservedSound(player);
+}
+
+// Dx関数：キー系
+double DxScript::Func_GetKeyState(int key) {
+  DirectInput* input = DirectInput::GetBase();
+  double       res   = input->GetKeyState(key);
+  return res;
+}
+
+double DxScript::Func_GetMouseX() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetMousePosition().x;
+  return res;
+}
+
+double DxScript::Func_GetMouseY() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetMousePosition().y;
+  return res;
+}
+
+double DxScript::Func_GetMouseMoveZ() {
+  DirectInput* input = DirectInput::GetBase();
+  double       res   = input->GetMouseMoveZ();
+  return res;
+}
+
+double DxScript::Func_GetMouseState(double button) {
+  DirectInput* input = DirectInput::GetBase();
+  double       res   = input->GetMouseState(button);
+  return res;
+}
+
+double DxScript::Func_GetVirtualKeyState(double key) {
+  double             res   = KEY_FREE;
+  VirtualKeyManager* input = dynamic_cast<VirtualKeyManager*>(DirectInput::GetBase());
+  if (input != NULL) {
+    int id = (int) (key);
+    res    = input->GetVirtualKeyState(id);
+  }
+  return res;
+}
+
+void DxScript::Func_SetVirtualKeyState(double key, double input_state) {
+  VirtualKeyManager* input = dynamic_cast<VirtualKeyManager*>(DirectInput::GetBase());
+  if (input != NULL) {
+    int                       id    = (int) (key);
+    int                       state = (int) (input_state);
+    ref_count_ptr<VirtualKey> vkey  = input->GetVirtualKey(id);
+    if (vkey != NULL) { vkey->SetKeyState(state); }
+  }
+}
+
+// Dx関数：描画系
+int DxScript::Func_GetScreenWidth() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  int             res      = graphics->GetScreenWidth();
+  return res;
+}
+
+int DxScript::Func_GetScreenHeight() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  int             res      = graphics->GetScreenHeight();
+  return res;
+}
+
+bool DxScript::Func_LoadTexture(std::wstring path) {
+  bool res = true;
+  path     = PathProperty::GetUnique(path);
+
+  if (mapTexture_.find(path) == mapTexture_.end()) {
+    ref_count_ptr<Texture> texture = new Texture();
+    res                            = texture->CreateFromFile(path);
+    if (res) {
+      Lock lock(criticalSection_);
+      mapTexture_[path] = texture;
+      ++mapTextureVersion_;
+    }
+  }
+  return res;
+}
+
+bool DxScript::Func_LoadTextureInLoadThread(std::wstring path) {
+  bool res = true;
+  path     = PathProperty::GetUnique(path);
+
+  if (mapTexture_.find(path) == mapTexture_.end()) {
+    ref_count_ptr<Texture> texture = new Texture();
+    bool                   res     = texture->CreateFromFileInLoadThread(path);
+    if (res) {
+      Lock lock(criticalSection_);
+      mapTexture_[path] = texture;
+      ++mapTextureVersion_;
+    }
+  }
+  return res;
+}
+
+void DxScript::Func_RemoveTexture(std::wstring path) {
+  path = PathProperty::GetUnique(path);
+  {
+    Lock lock(criticalSection_);
+    if (mapTexture_.erase(path)) ++mapTextureVersion_;
+  }
+}
+
+double DxScript::Func_GetTextureWidth(std::wstring path) {
+  double res = 0;
+
+  path                           = PathProperty::GetUnique(path);
+  TextureManager* textureManager = TextureManager::GetBase();
+
+  auto textureData = textureManager->GetTextureData(path);
+  if (textureData != NULL) {
+    ImageSize imageInfo = textureData->GetImageInfo();
+    res                 = imageInfo.Width;
+  }
+  return res;
+}
+
+double DxScript::Func_GetTextureHeight(std::wstring path) {
+  double res = 0;
+
+  path                           = PathProperty::GetUnique(path);
+  TextureManager* textureManager = TextureManager::GetBase();
+
+  auto textureData = textureManager->GetTextureData(path);
+  if (textureData != NULL) {
+    ImageSize imageInfo = textureData->GetImageInfo();
+    res                 = imageInfo.Height;
+  }
+  return res;
+}
+
+void DxScript::Func_SetFogEnable(bool bEnable) { GetObjectManager()->SetFogParam(bEnable, 0, 0, 0); }
+
+void DxScript::Func_SetFogParam(double start, double end, int r, int g, int b) {
+  D3DCOLOR color = D3DCOLOR_ARGB(255, r, g, b);
+  GetObjectManager()->SetFogParam(true, color, start, end);
+}
+
+bool DxScript::Func_CreateRenderTarget(std::wstring name) {
+  bool res = true;
+
+  if (mapTexture_.find(name) == mapTexture_.end()) {
+    ref_count_ptr<Texture> texture = new Texture();
+    res                            = texture->CreateRenderTarget(name);
+    if (res) {
+      Lock lock(criticalSection_);
+      mapTexture_[name] = texture;
+      ++mapTextureVersion_;
+    }
+  }
+  return res;
+}
+
+void DxScript::Func_SetRenderTarget(std::wstring name) {
+  TextureManager* textureManager = TextureManager::GetBase();
+
+  ref_count_ptr<Texture> texture = _GetTexture(name);
+  if (texture == NULL) texture = textureManager->GetTexture(name);
+  if (texture == NULL) return;
+
+  DirectGraphics*        graphics = DirectGraphics::GetBase();
+  ref_count_ptr<Texture> current  = graphics->GetRenderTarget();
+  if (!graphics->rendering()) return;
+  graphics->SetRenderTarget(texture);
+  graphics->ClearRenderTarget();
+  graphics->SetRenderTarget(current);
+}
+
+std::wstring DxScript::Func_GetTransitionRenderTargetName() {
+  std::wstring res = TextureManager::TARGET_TRANSITION;
+  return res;
+}
+
+void DxScript::Func_SaveRenderedTextureA1(std::wstring nameTexture, std::wstring path) {
+  path = PathProperty::GetUnique(path);
+
+  TextureManager* textureManager = TextureManager::GetBase();
+  DirectGraphics* graphics       = DirectGraphics::GetBase();
+
+  ref_count_ptr<Texture> texture = _GetTexture(nameTexture);
+  if (texture == NULL) texture = textureManager->GetTexture(nameTexture);
+
+  if (texture != NULL) {
+    // フォルダ生成
+    std::wstring dir = PathProperty::GetFileDirectory(path);
+    File         fDir(dir);
+    fDir.CreateDirectory();
+
+    // 保存
+    RECT rect = {0, 0, graphics->GetScreenWidth(), graphics->GetScreenHeight()};
+    DirectGraphics::GetBase()->save_surface(texture.GetPointer(), path, &rect);
+  }
+}
+
+void DxScript::Func_SaveRenderedTextureA2(
+  std::wstring nameTexture,
+  std::wstring path,
+  int          rcLeft,
+  int          rcTop,
+  int          rcRight,
+  int          rcBottom
+) {
+  path = PathProperty::GetUnique(path);
+
+  TextureManager* textureManager = TextureManager::GetBase();
+  DirectGraphics* graphics       = DirectGraphics::GetBase();
+
+  ref_count_ptr<Texture> texture = _GetTexture(nameTexture);
+  if (texture == NULL) texture = textureManager->GetTexture(nameTexture);
+  if (texture != NULL) {
+    // フォルダ生成
+    std::wstring dir = PathProperty::GetFileDirectory(path);
+    File         fDir(dir);
+    fDir.CreateDirectory();
+
+    // 保存
+    RECT rect = {rcLeft, rcTop, rcRight, rcBottom};
+    DirectGraphics::GetBase()->save_surface(texture.GetPointer(), path, &rect);
+  }
+}
+
+bool DxScript::Func_IsPixelShaderSupported(double major_version, double minor_version) {
+  ref_count_ptr<Shader> shader = NULL;
+
+  int major = (int) (major_version + 0.5);
+  int minor = (int) (minor_version + 0.5);
+
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  bool            res      = graphics->IsPixelShaderSupported(major, minor);
+  return res;
+}
+
+void DxScript::Func_SetShader(int id, double min, double max) {
+  if (!objManager_->Renderable(id)) return;
+
+  ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
+
+  gstd::ref_count_ptr<DxScriptObjectManager> objectManager = GetObjectManager();
+  objectManager->SetShader(shader, min, max);
+}
+
+void DxScript::Func_SetShaderI(int id, double first, double last) {
+  if (!objManager_->Renderable(id)) return;
+
+  ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
+
+  int size = GetObjectManager()->GetRenderBucketCapacity();
+  int min  = (int) (first + 0.5);
+  int max  = (int) (last + 0.5);
+
+  double priMin = (double) min / (double) (size - 1);
+  double priMax = (double) max / (double) (size - 1);
+
+  gstd::ref_count_ptr<DxScriptObjectManager> objectManager = GetObjectManager();
+  objectManager->SetShader(shader, priMin, priMax);
+}
+
+void DxScript::Func_ResetShader(double min, double max) {
+  ref_count_ptr<Shader> shader = NULL;
+
+  gstd::ref_count_ptr<DxScriptObjectManager> objectManager = GetObjectManager();
+  objectManager->SetShader(shader, min, max);
+}
+
+void DxScript::Func_ResetShaderI(double first, double last) {
+  ref_count_ptr<Shader> shader = NULL;
+
+  int size = GetObjectManager()->GetRenderBucketCapacity();
+  int min  = (int) (first + 0.5);
+  int max  = (int) (last + 0.5);
+
+  double priMin = (double) min / (double) (size - 1);
+  double priMax = (double) max / (double) (size - 1);
+
+  gstd::ref_count_ptr<DxScriptObjectManager> objectManager = GetObjectManager();
+  objectManager->SetShader(shader, priMin, priMax);
+}
+
+// Dx関数：カメラ3D
+void DxScript::Func_SetCameraFocusX(double setting) {
+  float           x        = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera()->SetFocusX(x);
+}
+
+void DxScript::Func_SetCameraFocusY(double setting) {
+  float           y        = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera()->SetFocusY(y);
+}
+
+void DxScript::Func_SetCameraFocusZ(double setting) {
+  float           z        = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera()->SetFocusZ(z);
+}
+
+void DxScript::Func_SetCameraFocusXYZ(float x, float y, float z) {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera()->SetFocusX(x);
+  graphics->GetCamera()->SetFocusY(y);
+  graphics->GetCamera()->SetFocusZ(z);
 }
+
+void DxScript::Func_SetCameraRadius(double setting) {
+  float           r        = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera()->SetRadius(r);
+}
+
+void DxScript::Func_SetCameraAzimuthAngle(double setting) {
+  float           angle    = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera()->SetAzimuthAngle(angle);
+}
+
+void DxScript::Func_SetCameraElevationAngle(double setting) {
+  float           angle    = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera()->SetElevationAngle(angle);
+}
+
+void DxScript::Func_SetCameraYaw(double setting) {
+  float           angle    = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera()->SetYaw(angle);
+}
+
+void DxScript::Func_SetCameraPitch(double setting) {
+  float           angle    = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera()->SetPitch(angle);
+}
+
+void DxScript::Func_SetCameraRoll(double setting) {
+  float           angle    = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera()->SetRoll(angle);
+}
+
+double DxScript::Func_GetCameraX() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera()->GetCameraPosition().x;
+  return res;
+}
+
+double DxScript::Func_GetCameraY() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera()->GetCameraPosition().y;
+  return res;
+}
+
+double DxScript::Func_GetCameraZ() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera()->GetCameraPosition().z;
+  return res;
+}
+
+double DxScript::Func_GetCameraFocusX() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera()->GetFocusPosition().x;
+  return res;
+}
+
+double DxScript::Func_GetCameraFocusY() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera()->GetFocusPosition().y;
+  return res;
+}
+
+double DxScript::Func_GetCameraFocusZ() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera()->GetFocusPosition().z;
+  return res;
+}
+
+double DxScript::Func_GetCameraRadius() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera()->GetRadius();
+  return res;
+}
+
+double DxScript::Func_GetCameraAzimuthAngle() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera()->GetAzimuthAngle();
+  return res;
+}
+
+double DxScript::Func_GetCameraElevationAngle() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera()->GetElevationAngle();
+  return res;
+}
+
+double DxScript::Func_GetCameraYaw() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera()->GetYaw();
+  return res;
+}
+
+double DxScript::Func_GetCameraPitch() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera()->GetPitch();
+  return res;
+}
+
+double DxScript::Func_GetCameraRoll() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera()->GetRoll();
+  return res;
+}
+
+void DxScript::Func_SetCameraPerspectiveClip(double clipNear, double clipFar) {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  int             width    = graphics->GetScreenWidth();
+  int             height   = graphics->GetScreenHeight();
+
+  graphics->GetCamera()->SetProjectionMatrix(width, height, clipNear, clipFar);
+}
+
+// Dx関数：カメラ2D
+void DxScript::Func_Set2DCameraFocusX(double setting) {
+  float           x        = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera2D()->SetFocusX(x);
+}
+
+void DxScript::Func_Set2DCameraFocusY(double setting) {
+  float           y        = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera2D()->SetFocusY(y);
+}
+
+void DxScript::Func_Set2DCameraAngleZ(double setting) {
+  float           angle    = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera2D()->SetAngleZ(angle);
+}
+
+void DxScript::Func_Set2DCameraRatio(double setting) {
+  float           ratio    = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera2D()->SetRatio(ratio);
+}
+
+void DxScript::Func_Set2DCameraRatioX(double setting) {
+  float           ratio    = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera2D()->SetRatioX(ratio);
+}
+
+void DxScript::Func_Set2DCameraRatioY(double setting) {
+  float           ratio    = setting;
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera2D()->SetRatioY(ratio);
+}
+
+void DxScript::Func_Reset2DCamera() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  graphics->GetCamera2D()->Reset();
+}
+
+double DxScript::Func_Get2DCameraX() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera2D()->GetFocusX();
+  return res;
+}
+
+double DxScript::Func_Get2DCameraY() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera2D()->GetFocusY();
+  return res;
+}
+
+double DxScript::Func_Get2DCameraAngleZ() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera2D()->GetAngleZ();
+  return res;
+}
+
+double DxScript::Func_Get2DCameraRatio() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera2D()->GetRatio();
+  return res;
+}
+
+double DxScript::Func_Get2DCameraRatioX() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera2D()->GetRatioX();
+  return res;
+}
+
+double DxScript::Func_Get2DCameraRatioY() {
+  DirectGraphics* graphics = DirectGraphics::GetBase();
+  double          res      = graphics->GetCamera2D()->GetRatioY();
+  return res;
+}
+
+// Dx関数：その他
+double DxScript::Func_GetObjectDistance(int id1, int id2) {
+  woo::Vec3 p1;
+  if (!objManager_->Position(id1, p1)) return (double) -1;
+
+  woo::Vec3 p2;
+  if (!objManager_->Position(id2, p2)) return (double) -1;
+
+  int tx = p1.x - p2.x;
+  int ty = p1.y - p2.y;
+  int tz = p1.z - p2.z;
+
+  double res = std::sqrt(gstd::Math::Square(tx) + gstd::Math::Square(ty) + gstd::Math::Square(tz));
+  return res;
+}
+
+std::vector<double> DxScript::Func_GetObject2dPosition(int id) {
+  woo::Vec3 pos{};
+  if (!objManager_->Position(id, pos)) { RaiseError(L"error invalid object"); return {}; }
+
+  DirectGraphics*               graphics = DirectGraphics::GetBase();
+  gstd::ref_count_ptr<DxCamera> camera   = graphics->GetCamera();
+
+  woo::Vec2           point = camera->TransformCoordinateTo2D(pos);
+  std::vector<double> listRes;
+  listRes.push_back(point.x);
+  listRes.push_back(point.y);
+
+  return listRes;
+}
+
+std::vector<double> DxScript::Func_Get2dPosition(double px, double py, double pz) {
+  woo::Vec3 pos(px, py, pz);
+
+  DirectGraphics*               graphics = DirectGraphics::GetBase();
+  gstd::ref_count_ptr<DxCamera> camera   = graphics->GetCamera();
+  woo::Vec2                     point    = camera->TransformCoordinateTo2D(pos);
+  std::vector<double>           listRes;
+  listRes.push_back(point.x);
+  listRes.push_back(point.y);
+
+  return listRes;
+}
+
+// Dx関数：オブジェクト操作(共通)
+void DxScript::Func_Obj_Delete(int id) {
+  if (!CheckRunInMainThread()) return;
+  DeleteObject(id);
+}
+
+bool DxScript::Func_Obj_IsDeleted(int id) {
+  auto& manager = Objects();
+  return bool(!manager.Exists(id));
+}
+
+void DxScript::Func_Obj_SetVisible(int id, bool visible) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.visible[manager.Index(id)] = visible;
+  else if (manager.Body(id)) manager.DrawData(id).flags[manager.Index(id)].visible = visible;
+  else if (auto* obj = manager.GetObjectPointer(id)) obj->bVisible_ = visible;
+}
+
+bool DxScript::Func_Obj_IsVisible(int id) {
+  auto& manager = Objects();
+  return bool(
+    manager.Sprite(id) ? manager.sprites_.visible[manager.Index(id)]
+    : manager.Body(id) ? manager.DrawData(id).flags[manager.Index(id)].visible
+                       : manager.Exists(id) && manager.GetObjectPointer(id)->IsVisible()
+  );
+}
+
+void DxScript::Func_Obj_SetRenderPriority(int id, double priority) {
+  auto& manager = Objects();
+  auto  pri     = std::clamp(priority, 0., 1.);
+  if (manager.Sprite(id)) manager.sprites_.priority[manager.Index(id)] = pri;
+  else if (manager.Body(id)) manager.DrawData(id).priority[manager.Index(id)] = pri;
+  else if (auto* obj = manager.GetObjectPointer(id)) obj->SetRenderPriority(pri);
+}
+
+void DxScript::Func_Obj_SetRenderPriorityI(int id, double priority) {
+  auto& manager = Objects();
+  auto  pri     = std::clamp(double(int(priority + .5)) / (manager.GetRenderBucketCapacity() - 1), 0., 1.);
+  if (manager.Sprite(id)) manager.sprites_.priority[manager.Index(id)] = pri;
+  else if (manager.Body(id)) manager.DrawData(id).priority[manager.Index(id)] = pri;
+  else if (auto* obj = manager.GetObjectPointer(id)) obj->SetRenderPriority(pri);
+}
+
+double DxScript::Func_Obj_GetRenderPriority(int id) {
+  auto& manager = Objects();
+  auto  pri     = manager.Sprite(id) ? manager.sprites_.priority[manager.Index(id)]
+                : manager.Body(id)   ? manager.DrawData(id).priority[manager.Index(id)]
+                : manager.Exists(id) ? manager.GetObjectPointer(id)->GetRenderPriority()
+                                     : 0.;
+  return double(pri);
+}
+
+double DxScript::Func_Obj_GetRenderPriorityI(int id) {
+  auto& manager = Objects();
+  auto  pri     = manager.Sprite(id) ? manager.sprites_.priority[manager.Index(id)]
+                : manager.Body(id)   ? manager.DrawData(id).priority[manager.Index(id)]
+                : manager.Exists(id) ? manager.GetObjectPointer(id)->GetRenderPriority()
+                                     : 0.;
+  return double(int(pri * (manager.GetRenderBucketCapacity() - 1) + .5));
+}
+
+static auto property_key(script_machine& machine, DxScriptObjectManager& manager, value const& name) {
+  auto& store = manager.properties_;
+  return machine.data_sites()[0].property(name, store.epoch, [&] {
+    auto view = name.points();
+    if (!view.empty()) return store.intern(view);
+    return store.intern(engine::text::to_utf32(name.as_string()).value_or(U""));
+  });
+}
+
 namespace {
-struct ObjectArg {
-    DxScriptObjectManager& manager;
-    int id;
-};
-ObjectArg object_arg(script_machine* vm,value const* args){
-    return {static_cast<DxScript*>(vm->data)->Objects(),int(args[0].as_real())};
+enum class PropertyOp { read, fallback, write, erase, exists };
+
+value property(
+  script_machine&        vm,
+  DxScriptObjectManager& objects,
+  int                    id,
+  value const&           name,
+  PropertyOp             op,
+  value const*           data = nullptr
+) {
+  if (!objects.Exists(id)) return op == PropertyOp::fallback ? *data : value{};
+  auto& head  = objects.Props(id);
+  auto& store = objects.properties_;
+  auto  key   = property_key(vm, objects, name);
+  if (op == PropertyOp::erase) {
+    store.erase({head, key});
+    return {};
+  }
+  auto* found = store.locate(head, key, op == PropertyOp::write);
+  if (op == PropertyOp::exists) return value(vm.get_engine()->get_boolean_type(), bool(found));
+  if (op == PropertyOp::write) {
+    *found = *data;
+    return {};
+  }
+  return found ? *found : op == PropertyOp::fallback ? *data : value{};
 }
-}
-value DxScript::Func_Obj_IsDeleted(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    return value(machine->get_engine()->get_boolean_type(),bool(!manager.Exists(id)));
-}
-value DxScript::Func_Obj_SetVisible(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.visible[manager.Row(id).row]=argv[1].as_boolean();
-    else if(manager.Body(id))manager.DrawData(id).flags[manager.Index(id)].visible=argv[1].as_boolean();
-    else if(auto* obj=manager.GetObjectPointer(id))obj->bVisible_=argv[1].as_boolean();
-    return value();
-}
-value DxScript::Func_Obj_IsVisible(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    return value(machine->get_engine()->get_boolean_type(),bool(manager.Sprite(id)?manager.sprites_.visible[manager.Row(id).row]:manager.Body(id)?manager.DrawData(id).flags[manager.Index(id)].visible:manager.Exists(id)&&manager.GetObjectPointer(id)->IsVisible()));
-}
-value DxScript::Func_Obj_SetRenderPriority(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    auto pri=std::clamp(argv[1].as_real(),0.,1.);
-    if(manager.Sprite(id))manager.sprites_.priority[manager.Row(id).row]=pri;
-    else if(manager.Body(id))manager.DrawData(id).priority[manager.Index(id)]=pri;
-    else if(auto* obj=manager.GetObjectPointer(id))obj->SetRenderPriority(pri);
-    return value();
-}
-value DxScript::Func_Obj_SetRenderPriorityI(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    auto pri=std::clamp(double(int(argv[1].as_real()+.5))/(manager.GetRenderBucketCapacity()-1),0.,1.);
-    if(manager.Sprite(id))manager.sprites_.priority[manager.Row(id).row]=pri;
-    else if(manager.Body(id))manager.DrawData(id).priority[manager.Index(id)]=pri;
-    else if(auto* obj=manager.GetObjectPointer(id))obj->SetRenderPriority(pri);
-    return value();
-}
-gstd::value DxScript::Func_Obj_GetRenderPriority(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    auto pri=manager.Sprite(id)?manager.sprites_.priority[manager.Row(id).row]:manager.Body(id)?manager.DrawData(id).priority[manager.Index(id)]:manager.Exists(id)?manager.GetObjectPointer(id)->GetRenderPriority():0.;
-    return value(machine->get_engine()->get_real_type(),double(pri));
-}
-gstd::value DxScript::Func_Obj_GetRenderPriorityI(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    auto pri=manager.Sprite(id)?manager.sprites_.priority[manager.Row(id).row]:manager.Body(id)?manager.DrawData(id).priority[manager.Index(id)]:manager.Exists(id)?manager.GetObjectPointer(id)->GetRenderPriority():0.;
-    return value(machine->get_engine()->get_real_type(),double(int(pri*(manager.GetRenderBucketCapacity()-1)+.5)));
+}  // namespace
+
+gstd::value DxScript::Func_Obj_GetValue(gstd::script_machine& vm, int id, gstd::value const& key) {
+  return property(vm, Objects(), id, key, PropertyOp::read);
 }
 
-static auto property_key(script_machine& machine,DxScriptObjectManager& manager,value const& name) {
-    auto& store=manager.properties_;
-    return machine.data_sites()[0].property(name,store.epoch,[&] {
-        auto view=name.points();
-        if(!view.empty())return store.intern(view);
-        return store.intern(engine::text::to_utf32(name.as_string()).value_or(U""));
-    });
+gstd::value
+DxScript::Func_Obj_GetValueD(gstd::script_machine& vm, int id, gstd::value const& key, gstd::value const& data) {
+  return property(vm, Objects(), id, key, PropertyOp::fallback, &data);
 }
+
+void DxScript::Func_Obj_SetValue(gstd::script_machine& vm, int id, gstd::value const& key, gstd::value const& data) {
+  property(vm, Objects(), id, key, PropertyOp::write, &data);
+}
+
+void DxScript::Func_Obj_DeleteValue(gstd::script_machine& vm, int id, gstd::value const& key) {
+  property(vm, Objects(), id, key, PropertyOp::erase);
+}
+
+gstd::value DxScript::Func_Obj_IsValueExists(gstd::script_machine& vm, int id, gstd::value const& key) {
+  return property(vm, Objects(), id, key, PropertyOp::exists);
+}
+
+double DxScript::Func_Obj_GetType(int id) {
+  auto& manager = Objects();
+  return double(
+    manager.Sprite(id)   ? OBJ_SPRITE_2D
+    : manager.Shot(id)   ? manager.shot_type(id)
+    : manager.Body(id)   ? manager.item_code
+    : manager.Exists(id) ? manager.GetObjectPointer(id)->GetObjectType()
+                         : OBJ_INVALID
+  );
+}
+
+// Dx関数：オブジェクト操作(RenderObject)
+void DxScript::Func_ObjRender_SetX(int id, double setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.position[manager.Index(id)].x = setting;
+  else if (manager.Body(id)) manager.BodyAxis(id, false, setting);
+  else if (auto* obj = manager.RenderAt(id)) { obj->SetX(setting); }
+}
+
+void DxScript::Func_ObjRender_SetY(int id, double setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.position[manager.Index(id)].y = setting;
+  else if (manager.Body(id)) manager.BodyAxis(id, true, setting);
+  else if (auto* obj = manager.RenderAt(id)) { obj->SetY(setting); }
+}
+
+void DxScript::Func_ObjRender_SetZ(int id, double setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.position[manager.Index(id)].z = setting;
+  else if (manager.Body(id)) manager.DrawData(id).z[manager.Index(id)] = setting;
+  else if (auto* obj = manager.RenderAt(id)) { obj->SetZ(setting); }
+}
+
+void DxScript::Func_ObjRender_SetPosition(int id, double x, double y, double z) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.position[manager.Index(id)] = woo::Vec3(x, y, z);
+  else if (manager.Body(id)) {
+    auto i = manager.Index(id);
+    manager.BodyAxis(id, false, x);
+    manager.BodyAxis(id, true, y);
+    manager.DrawData(id).z[i] = z;
+  } else if (auto* obj = manager.RenderAt(id)) {
+    obj->SetX(x);
+    obj->SetY(y);
+    obj->SetZ(z);
+  }
+}
+
+void DxScript::Func_ObjRender_SetAngleX(int id, double setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.angle[manager.Index(id)].x = setting;
+  else if (manager.Body(id)) manager.DrawData(id).angle[manager.Index(id)].x = setting;
+  else if (auto* obj = manager.RenderAt(id)) { obj->SetAngleX(setting); }
+}
+
+void DxScript::Func_ObjRender_SetAngleY(int id, double setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.angle[manager.Index(id)].y = setting;
+  else if (manager.Body(id)) manager.DrawData(id).angle[manager.Index(id)].y = setting;
+  else if (auto* obj = manager.RenderAt(id)) { obj->SetAngleY(setting); }
+}
+
+void DxScript::Func_ObjRender_SetAngleZ(int id, double setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.angle[manager.Index(id)].z = setting;
+  else if (manager.Body(id)) manager.DrawData(id).angle[manager.Index(id)].z = setting;
+  else if (auto* obj = manager.RenderAt(id)) { obj->SetAngleZ(setting); }
+}
+
+void DxScript::Func_ObjRender_SetAngleXYZ(int id, double x, double y, double z) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.angle[manager.Index(id)] = woo::Vec3(x, y, z);
+  else if (manager.Body(id)) manager.DrawData(id).angle[manager.Index(id)] = woo::Vec3(x, y, z);
+  else if (auto* obj = manager.RenderAt(id)) {
+    obj->SetAngleX(x);
+    obj->SetAngleY(y);
+    obj->SetAngleZ(z);
+  }
+}
+
+void DxScript::Func_ObjRender_SetScaleX(int id, double setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.scale[manager.Index(id)].x = setting;
+  else if (manager.Body(id)) manager.DrawData(id).scale[manager.Index(id)].x = setting;
+  else if (auto* obj = manager.RenderAt(id)) { obj->SetScaleX(setting); }
+}
+
+void DxScript::Func_ObjRender_SetScaleY(int id, double setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.scale[manager.Index(id)].y = setting;
+  else if (manager.Body(id)) manager.DrawData(id).scale[manager.Index(id)].y = setting;
+  else if (auto* obj = manager.RenderAt(id)) { obj->SetScaleY(setting); }
+}
+
+void DxScript::Func_ObjRender_SetScaleZ(int id, double setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.scale[manager.Index(id)].z = setting;
+  else if (manager.Body(id)) manager.DrawData(id).scale[manager.Index(id)].z = setting;
+  else if (auto* obj = manager.RenderAt(id)) { obj->SetScaleZ(setting); }
+}
+
+void DxScript::Func_ObjRender_SetScaleXYZ(int id, double x, double y, double z) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.scale[manager.Index(id)] = woo::Vec3(x, y, z);
+  else if (manager.Body(id)) manager.DrawData(id).scale[manager.Index(id)] = woo::Vec3(x, y, z);
+  else if (auto* obj = manager.RenderAt(id)) {
+    obj->SetScaleX(x);
+    obj->SetScaleY(y);
+    obj->SetScaleZ(z);
+  }
+}
+
+void DxScript::Func_ObjRender_SetColor(int id, int red, int green, int blue) {
+  auto& manager = Objects();
+  auto const slot = manager.Resolve(id);
+  if (slot.kind() == engine::world::Kind::sprite) manager.Row(slot).SetColor(red, green, blue);
+  else if (slot.body()) {
+    D3DCOLOR v = manager.BodyColor(slot);
+    manager.BodyColor(slot) = ColorAccess::SetColorB(ColorAccess::SetColorG(ColorAccess::SetColorR(v,red),green),blue);
+  } else if (auto* render = manager.RenderAt(id)) render->SetColor(red, green, blue);
+}
+
+void DxScript::Func_ObjRender_SetColorHSV(int id, int hue, int saturation, int brightness) {
+  D3DCOLOR color = 0xffffffffu;
+  ColorAccess::SetColorHSV(color, hue, saturation, brightness);
+  Func_ObjRender_SetColor(id,ColorAccess::GetColorR(color),ColorAccess::GetColorG(color),ColorAccess::GetColorB(color));
+}
+
+void DxScript::Func_ObjRender_SetAlpha(int id, int alpha) {
+  auto& manager = Objects();
+  auto const slot = manager.Resolve(id);
+  if (slot.kind() == engine::world::Kind::sprite) manager.Row(slot).SetAlpha(alpha);
+  else if (slot.body()) manager.BodyAlpha(slot, alpha);
+  else if (auto* render = manager.RenderAt(id)) render->SetAlpha(alpha);
+}
+
+void DxScript::Func_ObjRender_SetBlendType(int id, int blend) {
+  auto& manager = Objects();
+  auto const slot = manager.Resolve(id);
+  if (slot.kind() == engine::world::Kind::sprite) manager.sprites_.blend[slot.row] = blend;
+  else if (slot.body()) manager.DrawData(slot).blend[slot.row] = blend;
+  else if (auto* render = manager.RenderAt(id)) render->typeBlend_ = blend;
+}
+
+void DxScript::Func_ObjRender_SetZWrite(int id, bool setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.flags[manager.Index(id)].z_write = setting;
+  else if (manager.Body(id)) manager.DrawData(id).flags[manager.Index(id)].z_write = setting;
+  else if (auto* render = manager.RenderAt(id)) render->bZWrite_ = setting;
+}
+
+void DxScript::Func_ObjRender_SetZTest(int id, bool setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.flags[manager.Index(id)].z_test = setting;
+  else if (manager.Body(id)) manager.DrawData(id).flags[manager.Index(id)].z_test = setting;
+  else if (auto* render = manager.RenderAt(id)) render->bZTest_ = setting;
+}
+
+void DxScript::Func_ObjRender_SetFogEnable(int id, bool setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.flags[manager.Index(id)].fog = setting;
+  else if (manager.Body(id)) manager.DrawData(id).flags[manager.Index(id)].fog = setting;
+  else if (auto* render = manager.RenderAt(id)) render->bFogEnable_ = setting;
+}
+
+void DxScript::Func_ObjRender_SetCullingMode(int id, bool setting) {
+  auto& manager = Objects();
+  if (manager.Sprite(id)) manager.sprites_.flags[manager.Index(id)].cull = int(setting);
+  else if (manager.Body(id)) manager.DrawData(id).flags[manager.Index(id)].cull = int(setting);
+  else if (auto* render = manager.RenderAt(id)) render->modeCulling_ = int(setting);
+}
+
+void DxScript::Func_ObjRender_SetRalativeObject(int id, int idRelative, std::wstring nameBone) {
+  DxScriptRenderObject* obj = dynamic_cast<DxScriptRenderObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->SetRelativeObject(idRelative, nameBone);
+  DxScriptObjectBase* objRelative = dynamic_cast<DxScriptObjectBase*>(GetObjectPointer(idRelative));
+  if (objRelative == NULL) return;
+}
+
+void DxScript::Func_ObjRender_SetPermitCamera(int id, bool bEnable) {
+  DxScriptPrimitiveObject2D* obj2D   = dynamic_cast<DxScriptPrimitiveObject2D*>(GetObjectPointer(id));
+  DxScriptTextObject*        objText = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (objManager_->Sprite(id)) objManager_->sprites_.camera[objManager_->Row(id).row] = bEnable;
+  else if (obj2D != NULL) obj2D->SetPermitCamera(bEnable);
+  else if (objText != NULL) objText->SetPermitCamera(bEnable);
+}
+
+double DxScript::Func_ObjRender_GetBlendType(int id) {
+  auto& manager = Objects();
+  auto* obj     = manager.Sprite(id) ? nullptr : manager.GetObjectPointer(id);
+  return double(
+    manager.Sprite(id)         ? manager.sprites_.blend[manager.Index(id)]
+    : manager.Body(id)         ? manager.DrawData(id).blend[manager.Index(id)]
+    : obj && obj->RenderPart() ? obj->RenderPart()->GetBlendType()
+                               : 0
+  );
+}
+
+// Dx関数：オブジェクト操作(ShaderObject)
+int DxScript::Func_ObjShader_Create() {
+  if (!CheckRunInMainThread()) return ID_INVALID;
+  ref_count_ptr<DxScriptShaderObject>::unsync obj = new DxScriptShaderObject();
+  obj->requiresTick_                              = false;
+
+  int id = ID_INVALID;
+  if (obj != NULL) {
+    obj->Initialize();
+    obj->manager_ = objManager_.GetPointer();
+    id            = AddObject(obj);
+  }
+  return id;
+}
+
+bool DxScript::Func_ObjShader_SetShaderF(int id, std::wstring path) {
+  if (!objManager_->Renderable(id)) return false;
+
+  bool res = false;
+  path     = PathProperty::GetUnique(path);
+  {
+    ref_count_ptr<Shader> shader = new Shader();
+    res                          = shader->CreateFromFile(path);
+    objManager_->SetObjectShader(id, shader);
+
+    if (!res) {
+      std::wstring error = ShaderManager::GetBase()->GetLastError();
+      { RaiseError(error); return {}; }
+    }
+  }
+  return res;
+}
+
+bool DxScript::Func_ObjShader_SetShaderO(int id1, int id2) {
+  if (!objManager_->Renderable(id1)) return false;
+
+  if (!objManager_->Renderable(id2)) return false;
+
+  ref_count_ptr<Shader> shader = objManager_->ShaderAt(id2);
+  if (shader == NULL) return false;
+  objManager_->SetObjectShader(id1, shader);
+  return true;
+}
+
+void DxScript::Func_ObjShader_ResetShader(int id) {
+  if (!objManager_->Renderable(id)) return;
+  objManager_->SetObjectShader(id, NULL);
+}
+
+void DxScript::Func_ObjShader_SetTechnique(int id, std::wstring technique) {
+  if (!objManager_->Renderable(id)) return;
+
+  ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
+  if (shader == NULL) return;
+
+  std::string aPath = StringUtility::ConvertWideToMulti(technique);
+  shader->SetTechnique(aPath);
+}
+
+void DxScript::Func_ObjShader_SetMatrix(int id, std::wstring parameter, gstd::value const& matrix_arg) {
+  if (!objManager_->Renderable(id)) return;
+
+  ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
+  if (shader == NULL) return;
+
+  std::string          name    = StringUtility::ConvertWideToMulti(parameter);
+  auto const&          sMatrix = matrix_arg;
+  type_data::type_kind kind    = sMatrix.get_type()->get_kind();
+  if (kind != type_data::tk_array) return;
+  int arrayLength = sMatrix.length_as_array();
+  if (arrayLength != 16) return;
+
+  woo::Mat4 matrix;
+  for (int iRow = 0; iRow < 4; iRow++) {
+    for (int iCol = 0; iCol < 4; iCol++) {
+      int   index          = iRow * 4 + iCol;
+      value arrayValue     = sMatrix.index_as_array(index);
+      float fValue         = (float) arrayValue.as_real();
+      matrix.m[iRow][iCol] = fValue;
+    }
+  }
+  shader->SetMatrix(name, matrix);
+}
+
+void DxScript::Func_ObjShader_SetMatrixArray(int id, std::wstring parameter, gstd::value const& matrices) {
+  if (!objManager_->Renderable(id)) return;
+
+  ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
+  if (shader == NULL) return;
+
+  std::string          name  = StringUtility::ConvertWideToMulti(parameter);
+  auto const&          array = matrices;
+  type_data::type_kind kind  = array.get_type()->get_kind();
+  if (kind != type_data::tk_array) return;
+
+  int                    dataLength = array.length_as_array();
+  std::vector<woo::Mat4> listMatrix;
+  for (int iArray = 0; iArray < dataLength; iArray++) {
+    value                sMatrix = array.index_as_array(iArray);
+    type_data::type_kind kind    = sMatrix.get_type()->get_kind();
+    if (kind != type_data::tk_array) return;
+    int arrayLength = sMatrix.length_as_array();
+    if (arrayLength != 16) return;
+
+    woo::Mat4 matrix;
+    for (int iRow = 0; iRow < 4; iRow++) {
+      for (int iCol = 0; iCol < 4; iCol++) {
+        int   index          = iRow * 4 + iCol;
+        value arrayValue     = sMatrix.index_as_array(index);
+        float fValue         = (float) arrayValue.as_real();
+        matrix.m[iRow][iCol] = fValue;
+      }
+    }
+    listMatrix.push_back(matrix);
+  }
+  shader->SetMatrixArray(name, listMatrix);
+}
+
+void DxScript::Func_ObjShader_SetVector(int id, std::wstring parameter, double x, double y, double z, double w) {
+  if (!objManager_->Renderable(id)) return;
+
+  ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
+  if (shader == NULL) return;
+
+  std::string name = StringUtility::ConvertWideToMulti(parameter);
+  woo::Vec4   vect4;
+  vect4.x = (float) x;
+  vect4.y = (float) y;
+  vect4.z = (float) z;
+  vect4.w = (float) w;
+  shader->SetVector(name, vect4);
+}
+
+void DxScript::Func_ObjShader_SetFloat(int id, std::wstring parameter, float vValue) {
+  if (!objManager_->Renderable(id)) return;
+
+  ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
+  if (shader == NULL) return;
+
+  std::string name = StringUtility::ConvertWideToMulti(parameter);
+  shader->SetFloat(name, vValue);
+}
+
+void DxScript::Func_ObjShader_SetFloatArray(int id, std::wstring parameter, gstd::value const& values) {
+  if (!objManager_->Renderable(id)) return;
+
+  ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
+  if (shader == NULL) return;
+
+  std::string          name  = StringUtility::ConvertWideToMulti(parameter);
+  auto const&          array = values;
+  type_data::type_kind kind  = array.get_type()->get_kind();
+  if (kind != type_data::tk_array) return;
+
+  int                dataLength = array.length_as_array();
+  std::vector<float> listFloat;
+  for (int iArray = 0; iArray < dataLength; iArray++) {
+    value aValue = array.index_as_array(iArray);
+    float fValue = (float) aValue.as_real();
+    listFloat.push_back(fValue);
+  }
+  shader->SetFloatArray(name, listFloat);
+}
+
+void DxScript::Func_ObjShader_SetTexture(int id, std::wstring parameter, std::wstring path) {
+  if (!objManager_->Renderable(id)) return;
+
+  ref_count_ptr<Shader> shader = objManager_->ShaderAt(id);
+  if (shader == NULL) return;
+
+  std::string name = StringUtility::ConvertWideToMulti(parameter);
+  path             = PathProperty::GetUnique(path);
+
+  if (mapTexture_.find(path) != mapTexture_.end()) {
+    shader->SetTexture(name, mapTexture_[path]);
+  } else {
+    ref_count_ptr<Texture> texture = new Texture();
+    texture->CreateFromFile(path);
+    shader->SetTexture(name, texture);
+  }
+}
+
+// Dx関数：オブジェクト操作(PrimitiveObject)
+int DxScript::Func_ObjPrimitive_Create(int type) {
+  if (!CheckRunInMainThread()) return ID_INVALID;
+  ref_count_ptr<DxScriptPrimitiveObject>::unsync obj;
+  auto                                           create = [&]<class Object>() { obj = new Object(); };
+  if (type == OBJ_PRIMITIVE_2D) {
+    create.operator()<DxScriptPrimitiveObject2D>();
+  } else if (type == OBJ_SPRITE_2D) {
+    return objManager_->AddSprite(idScript_);
+  } else if (type == OBJ_SPRITE_LIST_2D) {
+    create.operator()<DxScriptSpriteListObject2D>();
+  } else if (type == OBJ_PRIMITIVE_3D) {
+    obj = new DxScriptPrimitiveObject3D();
+  } else if (type == OBJ_SPRITE_3D) {
+    obj = new DxScriptSpriteObject3D();
+  } else if (type == OBJ_TRAJECTORY_3D) {
+    obj = new DxScriptTrajectoryObject3D();
+  }
+
+  int id = ID_INVALID;
+  if (obj != NULL) {
+    // Only the trajectory subclass implements Work. Spell primitives are
+    // constructed elsewhere and retain their lifecycle callback.
+    obj->requiresTick_ = type == OBJ_TRAJECTORY_3D;
+    obj->Initialize();
+    obj->manager_ = objManager_.GetPointer();
+    id            = AddObject(obj);
+  }
+  return id;
+}
+
+void DxScript::Func_ObjPrimitive_SetPrimitiveType(int id, int primitive) {
+  auto& manager = Objects();
+  manager.Primitive(id, [&](auto* obj) { obj->SetPrimitiveType(D3DPRIMITIVETYPE(primitive)); });
+}
+
+void DxScript::Func_ObjPrimitive_SetVertexCount(int id, int count) {
+  auto& manager = Objects();
+  manager.Primitive(id, [&](auto* obj) { obj->SetVertexCount(count); });
+}
+
+void DxScript::Func_ObjPrimitive_SetTexture(int id, gstd::value const& path) {
+  auto& manager = *objManager_.GetPointer();
+  auto const slot = manager.Resolve(id);
+  bool const sprite = slot.kind() == engine::world::Kind::sprite;
+  auto* base = manager.Legacy(id,slot);
+  auto* prim    = base ? base->PrimPart() : nullptr;
+  if (!sprite && !prim) return;
+  auto assign = [&](std::shared_ptr<TextureData> data) {
+    if (sprite) manager.Row(slot).SetTextureData(std::move(data));
+    else prim->SetTexture(new Texture(std::move(data)));
+  };
+  auto&      mgr     = *TextureManager::GetBase();
+  auto const version = mgr.Version();
+  auto       cached  = [&](TexturePathEntry const& entry) -> bool {
+    if (entry.script_version != mapTextureVersion_ || entry.manager_version != version) return false;
+    auto data = entry.cached.lock();
+    if (!data) return false;
+    assign(std::move(data));
+    return true;
+  };
+  auto*& last = last_texture_path_;
+  if (last && (last_texture_key_.shares(path) || last_texture_key_.points() == path.points()) && cached(*last)) return;
+
+  auto& paths = texturePaths_;
+  auto  text  = path.points();
+  auto  it    = paths.find(text);
+  // Non-string values also have an empty points() view. Reconvert them each time.
+  if (text.empty() || it == paths.end()) {
+    if (paths.size() >= kMaxTexturePathCache) {
+      last = nullptr;
+      paths.clear();
+    }
+    it = paths.insert_or_assign(std::u32string(text), TexturePathEntry{path.as_string()}).first;
+  }
+  auto& entry       = it->second;
+  last              = text.empty() ? nullptr : &entry;
+  last_texture_key_ = last ? path : value{};
+  if (cached(entry)) return;
+
+  auto& textures = mapTexture_;
+  auto  found    = textures.find(entry.raw);
+  if (found == textures.end()) {
+    if (entry.canonical.empty()) entry.canonical = PathProperty::GetUnique(entry.raw);
+    found = textures.find(entry.canonical);
+  }
+  auto data             = found != textures.end() ? found->second->SharedData() : mgr.AcquireCanonical(entry.canonical);
+  entry.cached          = data;
+  entry.script_version  = mapTextureVersion_;
+  // A concurrent registry change during resolution must force another lookup.
+  entry.manager_version = version;
+  if (sprite && !data) data = TextureData::missing();
+  assign(std::move(data));
+}
+
+int DxScript::Func_ObjPrimitive_GetVertexCount(int id) {
+  auto& manager = Objects();
+  int   count{};
+  manager.Primitive(id, [&](auto* obj) { count = obj->GetVertexCount(); });
+  return count;
+}
+
+void DxScript::Func_ObjPrimitive_SetVertexPosition(int id, int index, double x, double y, double z) {
+  auto& manager = Objects();
+  manager.Primitive(id, [&](auto* obj) { obj->SetVertexPosition(index, x, y, z); });
+}
+
+void DxScript::Func_ObjPrimitive_SetVertexUV(int id, int index, double u, double v) {
+  auto& manager = Objects();
+  manager.Primitive(id, [&](auto* obj) { obj->SetVertexUV(index, u, v); });
+}
+
+void DxScript::Func_ObjPrimitive_SetVertexUVT(int id, int index, double u, double v) {
+  auto& manager = Objects();
+  manager.Primitive(id, [&](auto* obj) {
+    auto t = obj->GetTexture();
+    if (t != NULL) obj->SetVertexUV(index, u / t->GetWidth(), v / t->GetHeight());
+  });
+}
+
+void DxScript::Func_ObjPrimitive_SetVertexColor(int id, int index, int red, int green, int blue) {
+  auto& manager = Objects();
+  manager.Primitive(id, [&](auto* obj) { obj->SetVertexColor(index, red, green, blue); });
+}
+
+void DxScript::Func_ObjPrimitive_SetVertexAlpha(int id, int index, int alpha) {
+  auto& manager = Objects();
+  manager.Primitive(id, [&](auto* obj) { obj->SetVertexAlpha(index, alpha); });
+}
+
+std::vector<double> DxScript::Func_ObjPrimitive_GetVertexPosition(int id, int index) {
+  auto&     manager = Objects();
+  woo::Vec3 pos{0, 0, 0};
+  manager.Primitive(id, [&](auto* obj) { pos = obj->GetVertexPosition(index); });
+  std::vector<double> result{pos.x, pos.y, pos.z};
+  return result;
+}
+
+// Dx関数：オブジェクト操作(Sprite2D)
 namespace {
-enum class PropertyOp {read, fallback, write, erase, exists};
-value property(script_machine* vm,value const* args,PropertyOp op) {
-    auto& objects=static_cast<DxScript*>(vm->data)->Objects();
-    auto id=int(args[0].as_real());
-    if(!objects.Exists(id))return op==PropertyOp::fallback?args[2]:value{};
-    auto& head=objects.Props(id);
-    auto& store=objects.properties_;
-    auto key=property_key(*vm,objects,args[1]);
-    if(op==PropertyOp::erase){store.erase({head,key});return {};}
-    auto* found=store.locate(head,key,op==PropertyOp::write||op==PropertyOp::read);
-    if(op==PropertyOp::exists)return value(vm->get_engine()->get_boolean_type(),bool(found));
-    if(op==PropertyOp::write){*found=args[2];return {};}
-    return found?*found:args[2];
+void edit_sprite(DxScriptObjectManager& manager, int id, auto apply) {
+  auto const slot = manager.Resolve(id);
+  if (slot.kind() == engine::world::Kind::sprite) {
+    auto sprite = manager.Row(slot);
+    apply(sprite);
+  } else if (auto* obj = dynamic_cast<DxScriptPrimitiveObject2D*>(manager.Legacy(id,slot)); obj && obj->ActorSprite())
+    apply(*obj->ActorSprite());
 }
 }
-value DxScript::Func_Obj_GetValue(script_machine* vm,int,value const* args){return property(vm,args,PropertyOp::read);}
-value DxScript::Func_Obj_GetValueD(script_machine* vm,int,value const* args){return property(vm,args,PropertyOp::fallback);}
-value DxScript::Func_Obj_SetValue(script_machine* vm,int,value const* args){return property(vm,args,PropertyOp::write);}
-value DxScript::Func_Obj_DeleteValue(script_machine* vm,int,value const* args){return property(vm,args,PropertyOp::erase);}
-value DxScript::Func_Obj_IsValueExists(script_machine* vm,int,value const* args){return property(vm,args,PropertyOp::exists);}
-value DxScript::Func_Obj_GetType(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?OBJ_SPRITE_2D:manager.Shot(id)?manager.shot_type(id):manager.Body(id)?manager.item_code:manager.Exists(id)?manager.GetObjectPointer(id)->GetObjectType():OBJ_INVALID));
+void DxScript::Func_ObjSprite2D_SetSourceRect(int id, double left, double top, double right, double bottom) {
+  edit_sprite(Objects(), id, [&](auto& sprite) { RECT_D rect{left, top, right, bottom}; sprite.SetSourceRect(rect); });
+}
+void DxScript::Func_ObjSprite2D_SetDestRect(int id, double left, double top, double right, double bottom) {
+  edit_sprite(Objects(), id, [&](auto& sprite) { RECT_D rect{left, top, right, bottom}; sprite.SetDestinationRect(rect); });
+}
+void DxScript::Func_ObjSprite2D_SetDestCenter(int id) {
+  edit_sprite(Objects(), id, [](auto& sprite) { sprite.SetDestinationCenter(); });
 }
 
-//Dx関数：オブジェクト操作(RenderObject)
-value DxScript::Func_ObjRender_SetX(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.position[manager.Row(id).row].x=argv[1].as_real();
-    else if(manager.Body(id))manager.BodyAxis(id,false,argv[1].as_real());
-    else if(auto* obj=manager.RenderAt(id)){obj->SetX(argv[1].as_real());}
-    return value();
-}
-value DxScript::Func_ObjRender_SetY(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.position[manager.Row(id).row].y=argv[1].as_real();
-    else if(manager.Body(id))manager.BodyAxis(id,true,argv[1].as_real());
-    else if(auto* obj=manager.RenderAt(id)){obj->SetY(argv[1].as_real());}
-    return value();
-}
-value DxScript::Func_ObjRender_SetZ(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.position[manager.Row(id).row].z=argv[1].as_real();
-    else if(manager.Body(id))manager.DrawData(id).z[manager.Index(id)]=argv[1].as_real();
-    else if(auto* obj=manager.RenderAt(id)){obj->SetZ(argv[1].as_real());}
-    return value();
-}
-value DxScript::Func_ObjRender_SetPosition(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.position[manager.Row(id).row]=woo::Vec3(argv[1].as_real(),argv[2].as_real(),argv[3].as_real());
-    else if(manager.Body(id)){auto i=manager.Index(id);manager.BodyAxis(id,false,argv[1].as_real());manager.BodyAxis(id,true,argv[2].as_real());manager.DrawData(id).z[i]=argv[3].as_real();}
-    else if(auto* obj=manager.RenderAt(id)){obj->SetX(argv[1].as_real());obj->SetY(argv[2].as_real());obj->SetZ(argv[3].as_real());}
-    return value();
-}
-value DxScript::Func_ObjRender_SetAngleX(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.angle[manager.Row(id).row].x=argv[1].as_real();
-    else if(manager.Body(id))manager.DrawData(id).angle[manager.Index(id)].x=argv[1].as_real();
-    else if(auto* obj=manager.RenderAt(id)){obj->SetAngleX(argv[1].as_real());}
-    return value();
-}
-value DxScript::Func_ObjRender_SetAngleY(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.angle[manager.Row(id).row].y=argv[1].as_real();
-    else if(manager.Body(id))manager.DrawData(id).angle[manager.Index(id)].y=argv[1].as_real();
-    else if(auto* obj=manager.RenderAt(id)){obj->SetAngleY(argv[1].as_real());}
-    return value();
-}
-value DxScript::Func_ObjRender_SetAngleZ(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.angle[manager.Row(id).row].z=argv[1].as_real();
-    else if(manager.Body(id))manager.DrawData(id).angle[manager.Index(id)].z=argv[1].as_real();
-    else if(auto* obj=manager.RenderAt(id)){obj->SetAngleZ(argv[1].as_real());}
-    return value();
-}
-value DxScript::Func_ObjRender_SetAngleXYZ(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.angle[manager.Row(id).row]=woo::Vec3(argv[1].as_real(),argv[2].as_real(),argv[3].as_real());
-    else if(manager.Body(id))manager.DrawData(id).angle[manager.Index(id)]=woo::Vec3(argv[1].as_real(),argv[2].as_real(),argv[3].as_real());
-    else if(auto* obj=manager.RenderAt(id)){obj->SetAngleX(argv[1].as_real());obj->SetAngleY(argv[2].as_real());obj->SetAngleZ(argv[3].as_real());}
-    return value();
-}
-value DxScript::Func_ObjRender_SetScaleX(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.scale[manager.Row(id).row].x=argv[1].as_real();
-    else if(manager.Body(id))manager.DrawData(id).scale[manager.Index(id)].x=argv[1].as_real();
-    else if(auto* obj=manager.RenderAt(id)){obj->SetScaleX(argv[1].as_real());}
-    return value();
-}
-value DxScript::Func_ObjRender_SetScaleY(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.scale[manager.Row(id).row].y=argv[1].as_real();
-    else if(manager.Body(id))manager.DrawData(id).scale[manager.Index(id)].y=argv[1].as_real();
-    else if(auto* obj=manager.RenderAt(id)){obj->SetScaleY(argv[1].as_real());}
-    return value();
-}
-value DxScript::Func_ObjRender_SetScaleZ(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.scale[manager.Row(id).row].z=argv[1].as_real();
-    else if(manager.Body(id))manager.DrawData(id).scale[manager.Index(id)].z=argv[1].as_real();
-    else if(auto* obj=manager.RenderAt(id)){obj->SetScaleZ(argv[1].as_real());}
-    return value();
-}
-value DxScript::Func_ObjRender_SetScaleXYZ(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.scale[manager.Row(id).row]=woo::Vec3(argv[1].as_real(),argv[2].as_real(),argv[3].as_real());
-    else if(manager.Body(id))manager.DrawData(id).scale[manager.Index(id)]=woo::Vec3(argv[1].as_real(),argv[2].as_real(),argv[3].as_real());
-    else if(auto* obj=manager.RenderAt(id)){obj->SetScaleX(argv[1].as_real());obj->SetScaleY(argv[2].as_real());obj->SetScaleZ(argv[3].as_real());}
-    return value();
-}
-value DxScript::Func_ObjRender_SetColor(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.Row(id).SetColor(int(argv[1].as_real()),int(argv[2].as_real()),int(argv[3].as_real()));
-    else if(manager.Body(id))manager.BodyColor(id,int(argv[1].as_real()),int(argv[2].as_real()),int(argv[3].as_real()));
-    else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->SetColor(int(argv[1].as_real()),int(argv[2].as_real()),int(argv[3].as_real()));
-    return value();
-}
-value DxScript::Func_ObjRender_SetColorHSV(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    D3DCOLOR color=0xffffffffu;
-    ColorAccess::SetColorHSV(color,int(argv[1].as_real()),int(argv[2].as_real()),int(argv[3].as_real()));
-    if(manager.Sprite(id))manager.Row(id).SetColor(ColorAccess::GetColorR(color),ColorAccess::GetColorG(color),ColorAccess::GetColorB(color));
-    else if(manager.Body(id))manager.BodyColor(id,ColorAccess::GetColorR(color),ColorAccess::GetColorG(color),ColorAccess::GetColorB(color));
-    else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->SetColor(ColorAccess::GetColorR(color),ColorAccess::GetColorG(color),ColorAccess::GetColorB(color));
-    return value();
-}
-value DxScript::Func_ObjRender_SetAlpha(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.Row(id).SetAlpha(int(argv[1].as_real()));
-    else if(manager.Body(id))manager.BodyAlpha(id,int(argv[1].as_real()));
-    else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->SetAlpha(int(argv[1].as_real()));
-    return value();
-}
-value DxScript::Func_ObjRender_SetBlendType(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.blend[manager.Row(id).row]=int(argv[1].as_real());
-    else if(manager.Body(id))manager.DrawData(id).blend[manager.Index(id)]=int(argv[1].as_real());
-    else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->typeBlend_=int(argv[1].as_real());
-    return value();
+// Dx関数：オブジェクト操作(SpriteList2D)
+void DxScript::Func_ObjSpriteList2D_SetSourceRect(int id, double left, double top, double right, double bottom) {
+  DxScriptSpriteListObject2D* obj = dynamic_cast<DxScriptSpriteListObject2D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  RECT_D rcDest = {(double) left, (double) top, (double) right, (double) bottom};
+  obj->GetSpritePointer()->SetSourceRect(rcDest);
 }
 
-value DxScript::Func_ObjRender_SetZWrite(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.flags[manager.Row(id).row].z_write=argv[1].as_boolean();
-    else if(manager.Body(id))manager.DrawData(id).flags[manager.Index(id)].z_write=argv[1].as_boolean();
-    else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->bZWrite_=argv[1].as_boolean();
-    return value();
-}
-value DxScript::Func_ObjRender_SetZTest(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.flags[manager.Row(id).row].z_test=argv[1].as_boolean();
-    else if(manager.Body(id))manager.DrawData(id).flags[manager.Index(id)].z_test=argv[1].as_boolean();
-    else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->bZTest_=argv[1].as_boolean();
-    return value();
-}
-value DxScript::Func_ObjRender_SetFogEnable(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.flags[manager.Row(id).row].fog=argv[1].as_boolean();
-    else if(manager.Body(id))manager.DrawData(id).flags[manager.Index(id)].fog=argv[1].as_boolean();
-    else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->bFogEnable_=argv[1].as_boolean();
-    return value();
-}
-value DxScript::Func_ObjRender_SetCullingMode(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.sprites_.flags[manager.Row(id).row].cull=int(argv[1].as_boolean());
-    else if(manager.Body(id))manager.DrawData(id).flags[manager.Index(id)].cull=int(argv[1].as_boolean());
-    else if(auto* obj=manager.GetObjectPointer(id);obj&&obj->RenderPart())obj->RenderPart()->modeCulling_=int(argv[1].as_boolean());
-    return value();
-}
-value DxScript::Func_ObjRender_SetRalativeObject(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptRenderObject* obj = dynamic_cast<DxScriptRenderObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
+void DxScript::Func_ObjSpriteList2D_SetDestRect(int id, double left, double top, double right, double bottom) {
+  DxScriptSpriteListObject2D* obj = dynamic_cast<DxScriptSpriteListObject2D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
 
-	int idRelative = (int)argv[1].as_real();
-	std::wstring nameBone = argv[2].as_string();
-	obj->SetRelativeObject(idRelative, nameBone);
-	DxScriptObjectBase* objRelative = dynamic_cast<DxScriptObjectBase*>(script->GetObjectPointer(idRelative));
-	if (objRelative == NULL)
-		return value();
-	return value();
-}
-value DxScript::Func_ObjRender_SetPermitCamera(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	bool bEnable = argv[1].as_boolean();
-
-	DxScriptPrimitiveObject2D* obj2D = dynamic_cast<DxScriptPrimitiveObject2D*>(script->GetObjectPointer(id));
-	DxScriptTextObject* objText = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if(script->objManager_->Sprite(id))script->objManager_->sprites_.camera[script->objManager_->Row(id).row]=bEnable;
-	else if (obj2D != NULL)
-		obj2D->SetPermitCamera(bEnable);
-	else if (objText != NULL)
-		objText->SetPermitCamera(bEnable);
-	return value();
+  RECT_D rcDest = {(double) left, (double) top, (double) right, (double) bottom};
+  obj->GetSpritePointer()->SetDestinationRect(rcDest);
 }
 
-gstd::value DxScript::Func_ObjRender_GetBlendType(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    auto* obj=manager.Sprite(id)?nullptr:manager.GetObjectPointer(id);
-    return value(machine->get_engine()->get_real_type(),double(manager.Sprite(id)?manager.sprites_.blend[manager.Row(id).row]:manager.Body(id)?manager.DrawData(id).blend[manager.Index(id)]:obj&&obj->RenderPart()?obj->RenderPart()->GetBlendType():0));
+void DxScript::Func_ObjSpriteList2D_SetDestCenter(int id) {
+  DxScriptSpriteListObject2D* obj = dynamic_cast<DxScriptSpriteListObject2D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->GetSpritePointer()->SetDestinationCenter();
 }
 
-//Dx関数：オブジェクト操作(ShaderObject)
-gstd::value DxScript::Func_ObjShader_Create(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	script->CheckRunInMainThread();
-	ref_count_ptr<DxScriptShaderObject>::unsync obj = new DxScriptShaderObject();
-    obj->requiresTick_=false;
+void DxScript::Func_ObjSpriteList2D_AddVertex(int id) {
+  DxScriptSpriteListObject2D* obj = dynamic_cast<DxScriptSpriteListObject2D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
 
-	int id = ID_INVALID;
-	if (obj != NULL) {
-		obj->Initialize();
-		obj->manager_ = script->objManager_.GetPointer();
-		id = script->AddObject(obj);
-	}
-	return value(machine->get_engine()->get_real_type(), (double)id);
-}
-gstd::value DxScript::Func_ObjShader_SetShaderF(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	if (!script->objManager_->Renderable(id))
-		return value(machine->get_engine()->get_boolean_type(), false);
-
-	bool res = false;
-	std::wstring path = argv[1].as_string();
-	path = PathProperty::GetUnique(path);
-	if (false) {
-
-	} else {
-		ref_count_ptr<Shader> shader = new Shader();
-		res = shader->CreateFromFile(path);
-		script->objManager_->SetObjectShader(id,shader);
-
-		if (!res) {
-			std::wstring error = ShaderManager::GetBase()->GetLastError();
-			script->RaiseError(error);
-		}
-	}
-	return value(machine->get_engine()->get_boolean_type(), res);
-}
-gstd::value DxScript::Func_ObjShader_SetShaderO(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id1 = (int)argv[0].as_real();
-	if (!script->objManager_->Renderable(id1))
-		return value(machine->get_engine()->get_boolean_type(), false);
-
-	int id2 = (int)argv[1].as_real();
-	if (!script->objManager_->Renderable(id2))
-		return value(machine->get_engine()->get_boolean_type(), false);
-
-	ref_count_ptr<Shader> shader = script->objManager_->ShaderAt(id2);
-	if (shader == NULL)
-		return value(machine->get_engine()->get_boolean_type(), false);
-	script->objManager_->SetObjectShader(id1,shader);
-	return value(machine->get_engine()->get_boolean_type(), true);
-}
-gstd::value DxScript::Func_ObjShader_ResetShader(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	if (!script->objManager_->Renderable(id))
-		return value();
-	script->objManager_->SetObjectShader(id,NULL);
-	return value();
-}
-gstd::value DxScript::Func_ObjShader_SetTechnique(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	if (!script->objManager_->Renderable(id))
-		return value();
-
-	ref_count_ptr<Shader> shader = script->objManager_->ShaderAt(id);
-	if (shader == NULL)
-		return value();
-
-	std::string aPath = StringUtility::ConvertWideToMulti(argv[1].as_string());
-	shader->SetTechnique(aPath);
-	return value();
-}
-gstd::value DxScript::Func_ObjShader_SetMatrix(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	if (!script->objManager_->Renderable(id))
-		return value();
-
-	ref_count_ptr<Shader> shader = script->objManager_->ShaderAt(id);
-	if (shader == NULL)
-		return value();
-
-	std::string name = StringUtility::ConvertWideToMulti(argv[1].as_string());
-	gstd::value sMatrix = argv[2];
-	type_data::type_kind kind = sMatrix.get_type()->get_kind();
-	if (kind != type_data::tk_array)
-		return value();
-	int arrayLength = sMatrix.length_as_array();
-	if (arrayLength != 16)
-		return value();
-
-	woo::Mat4 matrix;
-	for (int iRow = 0; iRow < 4; iRow++) {
-		for (int iCol = 0; iCol < 4; iCol++) {
-			int index = iRow * 4 + iCol;
-			value arrayValue = sMatrix.index_as_array(index);
-			float fValue = (float)arrayValue.as_real();
-			matrix.m[iRow][iCol] = fValue;
-		}
-	}
-	shader->SetMatrix(name, matrix);
-	return value();
-}
-gstd::value DxScript::Func_ObjShader_SetMatrixArray(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	if (!script->objManager_->Renderable(id))
-		return value();
-
-	ref_count_ptr<Shader> shader = script->objManager_->ShaderAt(id);
-	if (shader == NULL)
-		return value();
-
-	std::string name = StringUtility::ConvertWideToMulti(argv[1].as_string());
-	gstd::value array = argv[2];
-	type_data::type_kind kind = array.get_type()->get_kind();
-	if (kind != type_data::tk_array)
-		return value();
-
-	int dataLength = array.length_as_array();
-	std::vector<woo::Mat4> listMatrix;
-	for (int iArray = 0; iArray < dataLength; iArray++) {
-		value sMatrix = array.index_as_array(iArray);
-		type_data::type_kind kind = sMatrix.get_type()->get_kind();
-		if (kind != type_data::tk_array)
-			return value();
-		int arrayLength = sMatrix.length_as_array();
-		if (arrayLength != 16)
-			return value();
-
-		woo::Mat4 matrix;
-		for (int iRow = 0; iRow < 4; iRow++) {
-			for (int iCol = 0; iCol < 4; iCol++) {
-				int index = iRow * 4 + iCol;
-				value arrayValue = sMatrix.index_as_array(index);
-				float fValue = (float)arrayValue.as_real();
-				matrix.m[iRow][iCol] = fValue;
-			}
-		}
-		listMatrix.push_back(matrix);
-	}
-	shader->SetMatrixArray(name, listMatrix);
-	return value();
-}
-gstd::value DxScript::Func_ObjShader_SetVector(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	if (!script->objManager_->Renderable(id))
-		return value();
-
-	ref_count_ptr<Shader> shader = script->objManager_->ShaderAt(id);
-	if (shader == NULL)
-		return value();
-
-	std::string name = StringUtility::ConvertWideToMulti(argv[1].as_string());
-	woo::Vec4 vect4;
-	vect4.x = (float)argv[2].as_real();
-	vect4.y = (float)argv[3].as_real();
-	vect4.z = (float)argv[4].as_real();
-	vect4.w = (float)argv[5].as_real();
-	shader->SetVector(name, vect4);
-	return value();
-}
-gstd::value DxScript::Func_ObjShader_SetFloat(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	if (!script->objManager_->Renderable(id))
-		return value();
-
-	ref_count_ptr<Shader> shader = script->objManager_->ShaderAt(id);
-	if (shader == NULL)
-		return value();
-
-	std::string name = StringUtility::ConvertWideToMulti(argv[1].as_string());
-	float vValue = (float)argv[2].as_real();
-	shader->SetFloat(name, vValue);
-	return value();
-}
-gstd::value DxScript::Func_ObjShader_SetFloatArray(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	if (!script->objManager_->Renderable(id))
-		return value();
-
-	ref_count_ptr<Shader> shader = script->objManager_->ShaderAt(id);
-	if (shader == NULL)
-		return value();
-
-	std::string name = StringUtility::ConvertWideToMulti(argv[1].as_string());
-	gstd::value array = argv[2];
-	type_data::type_kind kind = array.get_type()->get_kind();
-	if (kind != type_data::tk_array)
-		return value();
-
-	int dataLength = array.length_as_array();
-	std::vector<float> listFloat;
-	for (int iArray = 0; iArray < dataLength; iArray++) {
-		value aValue = array.index_as_array(iArray);
-		float fValue = (float)aValue.as_real();
-		listFloat.push_back(fValue);
-	}
-	shader->SetFloatArray(name, listFloat);
-	return value();
-}
-gstd::value DxScript::Func_ObjShader_SetTexture(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	if (!script->objManager_->Renderable(id))
-		return value();
-
-	ref_count_ptr<Shader> shader = script->objManager_->ShaderAt(id);
-	if (shader == NULL)
-		return value();
-
-	std::string name = StringUtility::ConvertWideToMulti(argv[1].as_string());
-	std::wstring path = argv[2].as_string();
-	path = PathProperty::GetUnique(path);
-
-	if (script->mapTexture_.find(path) != script->mapTexture_.end()) {
-		shader->SetTexture(name, script->mapTexture_[path]);
-	} else {
-		ref_count_ptr<Texture> texture = new Texture();
-		texture->CreateFromFile(path);
-		shader->SetTexture(name, texture);
-	}
-	return value();
+  obj->AddVertex();
 }
 
-//Dx関数：オブジェクト操作(PrimitiveObject)
-value DxScript::Func_ObjPrimitive_Create(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	script->CheckRunInMainThread();
-	int type = (int)argv[0].as_real();
-	ref_count_ptr<DxScriptPrimitiveObject>::unsync obj;
-	auto create = [&]<class Object>() {obj = new Object();};
-    if(type==OBJ_PRIMITIVE_2D){create.operator()<DxScriptPrimitiveObject2D>();
-    } else if(type==OBJ_SPRITE_2D){return value(machine->get_engine()->get_real_type(),double(script->objManager_->AddSprite(script->idScript_)));
-    } else if(type==OBJ_SPRITE_LIST_2D){create.operator()<DxScriptSpriteListObject2D>();
-    } else if (type == OBJ_PRIMITIVE_3D) {
-		obj = new DxScriptPrimitiveObject3D();
-	} else if (type == OBJ_SPRITE_3D) {
-		obj = new DxScriptSpriteObject3D();
-	} else if (type == OBJ_TRAJECTORY_3D) {
-		obj = new DxScriptTrajectoryObject3D();
-	}
+void DxScript::Func_ObjSpriteList2D_CloseVertex(int id) {
+  DxScriptSpriteListObject2D* obj = dynamic_cast<DxScriptSpriteListObject2D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
 
-	int id = ID_INVALID;
-	if (obj != NULL) {
-		// Only the trajectory subclass implements Work. Spell primitives are
-        // constructed elsewhere and retain their lifecycle callback.
-        obj->requiresTick_ = type==OBJ_TRAJECTORY_3D;
-        obj->Initialize();
-		obj->manager_ = script->objManager_.GetPointer();
-		id = script->AddObject(obj);
-	}
-	return value(machine->get_engine()->get_real_type(), (double)id);
+  obj->CloseVertex();
 }
-value DxScript::Func_ObjPrimitive_SetPrimitiveType(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    manager.Primitive(id,[&](auto* obj){obj->SetPrimitiveType(D3DPRIMITIVETYPE(int(argv[1].as_real())));});
-    return value();
+
+void DxScript::Func_ObjSpriteList2D_ClearVertexCount(int id) {
+  DxScriptSpriteListObject2D* obj = dynamic_cast<DxScriptSpriteListObject2D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->GetSpritePointer()->ClearVertexCount();
 }
-value DxScript::Func_ObjPrimitive_SetVertexCount(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    manager.Primitive(id,[&](auto* obj){obj->SetVertexCount(int(argv[1].as_real()));});
-    return value();
+
+// Dx関数：オブジェクト操作(Sprite3D)
+void DxScript::Func_ObjSprite3D_SetSourceRect(int id, double left, double top, double right, double bottom) {
+  DxScriptSpriteObject3D* obj = dynamic_cast<DxScriptSpriteObject3D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  RECT_D rcSrc = {(double) left, (double) top, (double) right, (double) bottom};
+  obj->GetSpritePointer()->SetSourceRect(rcSrc);
 }
-value DxScript::Func_ObjPrimitive_SetTexture(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	auto& manager=*script->objManager_.GetPointer();
-    if(!manager.Sprite(id)&&!(manager.GetObjectPointer(id)&&manager.GetObjectPointer(id)->PrimPart()))return value();
-    auto assign=[&](auto const& texture){manager.Primitive(id,[&](auto* obj){obj->SetTexture(texture);});};
-    // Memoize only the name conversion. A script may unload or replace
-    // the resource between two calls with the very same argument.
-    auto const text=argv[1].points();
-    auto raw=argv[1].as_string();
-    if(auto it=script->mapTexture_.find(raw);it!=script->mapTexture_.end()){
-        assign(it->second);
-        return value();
+
+void DxScript::Func_ObjSprite3D_SetDestRect(int id, double left, double top, double right, double bottom) {
+  DxScriptSpriteObject3D* obj = dynamic_cast<DxScriptSpriteObject3D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  RECT_D rcDest = {(double) left, (double) top, (double) right, (double) bottom};
+  obj->GetSpritePointer()->SetDestinationRect(rcDest);
+}
+
+void DxScript::Func_ObjSprite3D_SetSourceDestRect(int id, double left, double top, double right, double bottom) {
+  DxScriptSpriteObject3D* obj = dynamic_cast<DxScriptSpriteObject3D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  RECT_D rcSrc = {(double) left, (double) top, (double) right, (double) bottom};
+  obj->GetSpritePointer()->SetSourceDestRect(rcSrc);
+}
+
+void DxScript::Func_ObjSprite3D_SetBillboard(int id, bool bEnable) {
+  DxScriptSpriteObject3D* obj = dynamic_cast<DxScriptSpriteObject3D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->GetSpritePointer()->SetBillboardEnable(bEnable);
+}
+
+// Dx関数：オブジェクト操作(TrajectoryObject3D)
+void DxScript::Func_ObjTrajectory3D_SetInitialPoint(
+  int    id,
+  double x1,
+  double y1,
+  double z1,
+  double x2,
+  double y2,
+  double z2
+) {
+  DxScriptTrajectoryObject3D* obj = dynamic_cast<DxScriptTrajectoryObject3D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  woo::Vec3 pos1(x1, y1, z1);
+  woo::Vec3 pos2(x2, y2, z2);
+  obj->GetObjectPointer()->SetInitialLine(pos1, pos2);
+}
+
+void DxScript::Func_ObjTrajectory3D_SetAlphaVariation(int id, double variation) {
+  DxScriptTrajectoryObject3D* obj = dynamic_cast<DxScriptTrajectoryObject3D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->GetObjectPointer()->SetAlphaVariation(variation);
+}
+
+void DxScript::Func_ObjTrajectory3D_SetComplementCount(int id, double count) {
+  DxScriptTrajectoryObject3D* obj = dynamic_cast<DxScriptTrajectoryObject3D*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->GetObjectPointer()->SetComplementCount((int) count);
+}
+
+// Dx関数：オブジェクト操作(DxMesh)
+int DxScript::Func_ObjMesh_Create() {
+  ref_count_ptr<DxScriptMeshObject>::unsync obj = new DxScriptMeshObject();
+  obj->requiresTick_                            = false;
+  int id                                        = ID_INVALID;
+  if (obj != NULL) id = AddObject(obj);
+  return id;
+}
+
+gstd::value DxScript::Func_ObjMesh_Load(gstd::script_machine& vm, int id, std::wstring path) {
+  DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(GetObjectPointer(id));
+  if (obj == NULL) return value();
+
+  ref_count_ptr<DxMesh> mesh;
+  path             = PathProperty::GetUnique(path);
+  std::wstring ext = PathProperty::GetFileExtension(path);
+
+  bool res = false;
+  if (ext == L".mqo") {
+    mesh = new MetasequoiaMesh();
+    res  = mesh->CreateFromFile(path);
+  } else if (ext == L".elem") {
+    mesh = new ElfreinaMesh();
+    res  = mesh->CreateFromFile(path);
+  }
+  if (res) {
+    obj->mesh_ = mesh;
+    // AddMeshResource(path, mesh);
+  }
+  return value(vm.get_engine()->get_boolean_type(), res);
+}
+
+void DxScript::Func_ObjMesh_SetColor(int id, double red, double green, double blue) {
+  DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetColor((int) red, (int) green, (int) blue);
+}
+
+void DxScript::Func_ObjMesh_SetAlpha(int id, double alpha) {
+  DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetAlpha((int) alpha);
+}
+
+void DxScript::Func_ObjMesh_SetAnimation(int id, std::wstring anime, double frame) {
+  DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->anime_ = anime;
+  obj->time_  = (int) frame;
+
+  //	woo::Mat4 mat = obj->mesh_->GetAnimationMatrix(anime, obj->time_, "悠久前部");
+  //	woo::Vec3 pos;
+  //	woo::coord(&pos, &woo::Vec3(0,0,0), &mat);
+}
+
+void DxScript::Func_ObjMesh_SetCoordinate2D(int id, bool bEnable) {
+  DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->bCoordinate2D_ = bEnable;
+}
+
+std::wstring DxScript::Func_ObjMesh_GetPath(int id) {
+  std::wstring res;
+
+  DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(GetObjectPointer(id));
+  if (obj == NULL) return res;
+  DxMesh* mesh = obj->mesh_.GetPointer();
+  if (mesh == NULL) return res;
+  res = mesh->GetPath();
+  return res;
+}
+
+// Dx関数：オブジェクト操作(DxText)
+int DxScript::Func_ObjText_Create() {
+  ref_count_ptr<DxScriptTextObject>::unsync obj = new DxScriptTextObject();
+  obj->requiresTick_                            = false;
+  int id                                        = ID_INVALID;
+  if (obj != NULL) id = AddObject(obj);
+  return id;
+}
+
+void DxScript::Func_ObjText_SetText(int id, std::wstring wstr) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetText(wstr);
+}
+
+void DxScript::Func_ObjText_SetFontType(int id, std::wstring wstr) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetFontType(wstr);
+}
+
+void DxScript::Func_ObjText_SetFontSize(int id, int size) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetFontSize(size);
+}
+
+void DxScript::Func_ObjText_SetFontBold(int id, bool bBold) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetFontBold(bBold);
+}
+
+void DxScript::Func_ObjText_SetFontColorTop(int id, int r, int g, int b) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetFontColorTop(r, g, b);
+}
+
+void DxScript::Func_ObjText_SetFontColorBottom(int id, int r, int g, int b) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetFontColorBottom(r, g, b);
+}
+
+void DxScript::Func_ObjText_SetFontBorderWidth(int id, int width) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetFontBorderWidth(width);
+}
+
+void DxScript::Func_ObjText_SetFontBorderType(int id, int type) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetFontBorderType(type);
+}
+
+void DxScript::Func_ObjText_SetFontBorderColor(int id, int r, int g, int b) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetFontBorderColor(r, g, b);
+}
+
+void DxScript::Func_ObjText_SetMaxWidth(int id, int width) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetMaxWidth(width);
+}
+
+void DxScript::Func_ObjText_SetMaxHeight(int id, int height) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetMaxHeight(height);
+}
+
+void DxScript::Func_ObjText_SetLinePitch(int id, int pitch) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetLinePitch(pitch);
+}
+
+void DxScript::Func_ObjText_SetSidePitch(int id, int pitch) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetSidePitch(pitch);
+}
+
+void DxScript::Func_ObjText_SetVertexColor(int id, int a, int r, int g, int b) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  obj->SetVertexColor(D3DCOLOR_ARGB(a, r, g, b));
+}
+
+void DxScript::Func_ObjText_SetTransCenter(int id, double centerX, double centerY) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->center_ = woo::Vec2(centerX, centerY);
+}
+
+void DxScript::Func_ObjText_SetAutoTransCenter(int id, bool bAutoCenter) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->bAutoCenter_ = bAutoCenter;
+}
+
+void DxScript::Func_ObjText_SetHorizontalAlignment(int id, int align) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->SetHorizontalAlignment(align);
+}
+
+void DxScript::Func_ObjText_SetSyntacticAnalysis(int id, bool bEnable) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->SetSyntacticAnalysis(bEnable);
+}
+
+gstd::value DxScript::Func_ObjText_GetTextLength(gstd::script_machine& vm, int id) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return value();
+  std::wstring text = obj->GetText();
+  int          res  = StringUtility::CountAsciiSizeCharacter(text);
+  return value(vm.get_engine()->get_real_type(), (double) res);
+}
+
+gstd::value DxScript::Func_ObjText_GetTextLengthCU(gstd::script_machine& vm, int id) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return value();
+  std::vector<int> listCount = obj->GetTextCountCU();
+  int              res       = 0;
+  for (int iLine = 0; iLine < listCount.size(); iLine++) {
+    int count = listCount[iLine];
+    res      += count;
+  }
+  return value(vm.get_engine()->get_real_type(), (double) res);
+}
+
+gstd::value DxScript::Func_ObjText_GetTextLengthCUL(int id) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return value();
+  std::vector<int>    listCount = obj->GetTextCountCU();
+  std::vector<double> listCountD;
+  for (int iLine = 0; iLine < listCount.size(); iLine++) {
+    int count = listCount[iLine];
+    listCountD.push_back(count);
+  }
+
+  gstd::value res = CreateRealArrayValue(listCountD);
+  return res;
+}
+
+gstd::value DxScript::Func_ObjText_GetTotalWidth(gstd::script_machine& vm, int id) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return value();
+
+  int res = obj->GetTotalWidth();
+  return value(vm.get_engine()->get_real_type(), (double) res);
+}
+
+gstd::value DxScript::Func_ObjText_GetTotalHeight(gstd::script_machine& vm, int id) {
+  DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(GetObjectPointer(id));
+  if (obj == NULL) return value();
+
+  int res = obj->GetTotalHeight();
+  return value(vm.get_engine()->get_real_type(), (double) res);
+}
+
+// Dx関数：音声操作(DxSoundObject)
+int DxScript::Func_ObjSound_Create() {
+  DirectSoundManager* manager = DirectSoundManager::GetBase();
+
+  ref_count_ptr<DxSoundObject>::unsync obj = new DxSoundObject();
+  int                                  id  = AddObject(obj);
+  return id;
+}
+
+gstd::value DxScript::Func_ObjSound_Load(gstd::script_machine& vm, int id, std::wstring path) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return value();
+
+  bool bLoad = obj->Load(path);
+
+  return value(vm.get_engine()->get_boolean_type(), bLoad);
+}
+
+void DxScript::Func_ObjSound_Play(int id) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  if (player == NULL) return;
+
+  // obj->Play();
+  GetObjectManager()->ReserveSound(player, obj->GetStyle());
+}
+
+void DxScript::Func_ObjSound_Stop(int id) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  if (player == NULL) return;
+
+  player->Stop();
+  GetObjectManager()->DeleteReservedSound(player);
+}
+
+void DxScript::Func_ObjSound_SetVolumeRate(int id, double rate) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  if (player == NULL) return;
+
+  player->SetVolumeRate(rate);
+}
+
+void DxScript::Func_ObjSound_SetPanRate(int id, double rate) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  if (player == NULL) return;
+
+  player->SetPanRate(rate);
+}
+
+void DxScript::Func_ObjSound_SetFade(int id, double fade) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  if (player == NULL) return;
+
+  player->SetFade(fade);
+}
+
+void DxScript::Func_ObjSound_SetLoopEnable(int id, bool bLoop) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  if (player == NULL) return;
+
+  SoundPlayer::PlayStyle& style = obj->GetStyle();
+  style.SetLoopEnable(bLoop);
+}
+
+void DxScript::Func_ObjSound_SetLoopTime(int id, double startTime, double endTime) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  if (player == NULL) return;
+
+  SoundPlayer::PlayStyle& style = obj->GetStyle();
+  style.SetLoopStartTime(startTime);
+  style.SetLoopEndTime(endTime);
+}
+
+void DxScript::Func_ObjSound_SetLoopSampleCount(int id, double startSample, double endSample) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  if (player == NULL) return;
+
+  WAVEFORMATEX fmt       = obj->GetPlayer()->GetWaveFormat();
+  double       startTime = startSample / (double) fmt.nSamplesPerSec;
+  double       endTime   = endSample / (double) fmt.nSamplesPerSec;
+  ;
+  SoundPlayer::PlayStyle& style = obj->GetStyle();
+  style.SetLoopStartTime(startTime);
+  style.SetLoopEndTime(endTime);
+}
+
+void DxScript::Func_ObjSound_SetRestartEnable(int id, bool bRestart) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  if (player == NULL) return;
+
+  SoundPlayer::PlayStyle& style = obj->GetStyle();
+  style.SetRestart(bRestart);
+}
+
+void DxScript::Func_ObjSound_SetSoundDivision(int id, int div) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  if (player == NULL) return;
+
+  player->SetSoundDivision(div);
+}
+
+gstd::value DxScript::Func_ObjSound_IsPlaying(gstd::script_machine& vm, int id) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return value();
+  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  if (player == NULL) return value(vm.get_engine()->get_boolean_type(), false);
+
+  bool bPlay = player->IsPlaying();
+
+  return value(vm.get_engine()->get_boolean_type(), bPlay);
+}
+
+gstd::value DxScript::Func_ObjSound_GetVolumeRate(gstd::script_machine& vm, int id) {
+  DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
+  if (obj == NULL) return value();
+  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  if (player == NULL) return value(vm.get_engine()->get_real_type(), (double) 0);
+
+  double rate = player->GetVolumeRate();
+
+  return value(vm.get_engine()->get_real_type(), (double) rate);
+}
+
+// Dx関数：ファイル操作(DxFileObject)
+int DxScript::Func_ObjFile_Create(int type) {
+  ref_count_ptr<DxFileObject>::unsync obj;
+  if (type == OBJ_FILE_TEXT) {
+    obj = new DxTextFileObject();
+  } else if (type == OBJ_FILE_BINARY) {
+    obj = new DxBinaryFileObject();
+  }
+
+  int id = ID_INVALID;
+  if (obj != NULL) {
+    obj->Initialize();
+    obj->manager_ = objManager_.GetPointer();
+    id            = AddObject(obj);
+  }
+  return id;
+}
+
+bool DxScript::Func_ObjFile_Open(int id, std::wstring path) {
+  DxFileObject* obj = dynamic_cast<DxFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return false;
+
+  path     = PathProperty::GetUnique(path);
+  bool res = obj->OpenR(path);
+  return res;
+}
+
+bool DxScript::Func_ObjFile_OpenNW(int id, std::wstring path) {
+  DxFileObject* obj = dynamic_cast<DxFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return false;
+
+  path     = PathProperty::GetUnique(path);
+  bool res = obj->OpenW(path);
+  return res;
+}
+
+gstd::value DxScript::Func_ObjFile_Store(gstd::script_machine& vm, int id) {
+  DxFileObject* obj = dynamic_cast<DxFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return value(vm.get_engine()->get_boolean_type(), false);
+
+  bool res = obj->Store();
+  return value(vm.get_engine()->get_real_type(), (double) res);
+}
+
+double DxScript::Func_ObjFile_GetSize(int id) {
+  DxFileObject* obj = dynamic_cast<DxFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return (double) 0;
+
+  gstd::ref_count_ptr<File> file = obj->GetFile();
+  int                       res  = file != NULL ? file->GetSize() : 0;
+  return (double) res;
+}
+
+// Dx関数：ファイル操作(DxTextFileObject)
+double DxScript::Func_ObjFileT_GetLineCount(int id) {
+  DxTextFileObject* obj = dynamic_cast<DxTextFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return (double) 0;
+
+  int res = obj->GetLineCount();
+  return (double) res;
+}
+
+std::wstring DxScript::Func_ObjFileT_GetLineText(int id, int pos) {
+  DxTextFileObject* obj = dynamic_cast<DxTextFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return std::wstring();
+
+  std::string  line = obj->GetLine(pos);
+  std::wstring res  = to_wide(line);
+  return res;
+}
+
+gstd::value DxScript::Func_ObjFileT_SplitLineText(gstd::script_machine& vm, int id, int pos, std::wstring delimiter) {
+  DxTextFileObject* obj = dynamic_cast<DxTextFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return value(vm.get_engine()->get_string_type(), std::wstring());
+
+  std::string              delim = to_mbcs(delimiter);
+  std::string              line  = obj->GetLine(pos);
+  std::vector<std::string> list  = StringUtility::Split(line, delim);
+
+  gstd::value res = CreateStringArrayValue(list);
+  return res;
+}
+
+void DxScript::Func_ObjFileT_AddLine(int id, std::wstring line) {
+  DxTextFileObject* obj = dynamic_cast<DxTextFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  std::string str = to_mbcs(line);
+  obj->AddLine(str);
+}
+
+void DxScript::Func_ObjFileT_ClearLine(int id) {
+  DxTextFileObject* obj = dynamic_cast<DxTextFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->ClearLine();
+}
+
+// Dx関数：ファイル操作(DxBinalyFileObject)
+void DxScript::Func_ObjFileB_SetByteOrder(int id, int order) {
+  DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  obj->SetByteOrder(order);
+}
+
+void DxScript::Func_ObjFileB_SetCharacterCode(int id, double encoding) {
+  DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  unsigned int code = (unsigned int) encoding;
+  obj->SetCodePage(code);
+}
+
+double DxScript::Func_ObjFileB_GetPointer(int id) {
+  DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return (double) -1;
+
+  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
+  double                                res    = buffer->GetOffset();
+  return res;
+}
+
+void DxScript::Func_ObjFileB_Seek(int id, int pos) {
+  DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return;
+
+  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
+  buffer->Seek(pos);
+}
+
+gstd::value DxScript::Func_ObjFileB_ReadBoolean(gstd::script_machine& vm, int id) {
+  DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return value(vm.get_engine()->get_real_type(), (double) -1);
+  if (!obj->IsReadableSize(1)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
+
+  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
+  bool                                  res    = buffer->ReadBoolean();
+  return value(vm.get_engine()->get_boolean_type(), res);
+}
+
+double DxScript::Func_ObjFileB_ReadByte(int id) {
+  DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return (double) -1;
+  if (!obj->IsReadableSize(1)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
+
+  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
+  double                                res    = buffer->ReadCharacter();
+  return res;
+}
+
+double DxScript::Func_ObjFileB_ReadShort(int id) {
+  DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return (double) 0;
+  if (!obj->IsReadableSize(2)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
+
+  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
+  short                                 bv     = buffer->ReadShort();
+  if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) ByteOrder::Reverse(&bv, sizeof(bv));
+
+  double res = bv;
+  return res;
+}
+
+double DxScript::Func_ObjFileB_ReadInteger(int id) {
+  DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return (double) -1;
+  if (!obj->IsReadableSize(4)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
+
+  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
+  int                                   bv     = buffer->ReadInteger();
+  if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) ByteOrder::Reverse(&bv, sizeof(bv));
+
+  double res = bv;
+  return res;
+}
+
+double DxScript::Func_ObjFileB_ReadLong(int id) {
+  DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return (double) -1;
+  if (!obj->IsReadableSize(8)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
+
+  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
+  _int64                                bv     = buffer->ReadInteger64();
+  if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) ByteOrder::Reverse(&bv, sizeof(bv));
+  double res = bv;
+  return res;
+}
+
+double DxScript::Func_ObjFileB_ReadFloat(int id) {
+  DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return (double) -1;
+  if (!obj->IsReadableSize(4)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
+
+  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
+  double                                res    = 0;
+  if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) {
+    int bv = buffer->ReadInteger();
+    ByteOrder::Reverse(&bv, sizeof(bv));
+    res = std::bit_cast<float>(bv);
+  } else res = buffer->ReadFloat();
+  return res;
+}
+
+double DxScript::Func_ObjFileB_ReadDouble(int id) {
+  DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return (double) -1;
+  if (!obj->IsReadableSize(8)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
+
+  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
+  double                                res    = 0;
+  if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) {
+    _int64 bv = buffer->ReadInteger64();
+    ByteOrder::Reverse(&bv, sizeof(bv));
+    res = std::bit_cast<double>(bv);
+  } else res = buffer->ReadDouble();
+  return res;
+}
+
+std::wstring DxScript::Func_ObjFileB_ReadString(int id, int readSize) {
+  DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
+  if (obj == NULL) return std::wstring();
+
+  if (!obj->IsReadableSize(readSize)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
+
+  ref_count_ptr<gstd::ByteBuffer> data = new gstd::ByteBuffer();
+  data->SetSize(readSize);
+
+  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
+  buffer->Read(data->GetPointer(), readSize);
+
+  std::wstring res;
+  int          code = obj->GetCodePage();
+  if (code == CODE_ACP || code == CODE_UTF8) {
+    std::string str;
+    str.resize(readSize);
+    memcpy(&str[0], data->GetPointer(), readSize);
+
+    if (code == CODE_UTF8) {
+      std::wstring wstr = StringUtility::ConvertMultiToWide(str, code);
+      str               = StringUtility::ConvertWideToMulti(wstr, CP_ACP);
     }
-    auto& paths=script->texturePaths_;
-    auto entry=paths.find(text);
-    if(text.empty() || entry==paths.end()){
-        auto path=PathProperty::GetUnique(std::move(raw));
-        // Limit retained conversions to the working set of loaded textures.
-        if(paths.size()>script->mapTexture_.size())paths.clear();
-        entry=paths.insert_or_assign(std::u32string(text),std::move(path)).first;
+    res = to_wide(str);
+  } else if (code == CODE_UTF16LE || code == CODE_UTF16BE) {
+    int strSize = readSize / 2 * 2;
+    int wsize   = strSize / 2;
+    if (code == CODE_UTF16BE) {
+      char* pt = data->GetPointer();
+      for (int iChar = 0; iChar < wsize; iChar++) {
+        int  pos    = iChar * 2;
+        char temp   = pt[pos];
+        pt[pos]     = pt[pos + 1];
+        pt[pos + 1] = temp;
+      }
     }
-    auto const& path=entry->second;
-    if(auto it=script->mapTexture_.find(path);it!=script->mapTexture_.end())assign(it->second);
-    else {
-        auto texture=TextureManager::GetBase()->FromCanonical(path);
-        if(texture==NULL)texture=new Texture();
-        assign(texture);
-    }
-	return value();
-}
-value DxScript::Func_ObjPrimitive_GetVertexCount(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    int count{};
-    manager.Primitive(id,[&](auto* obj){count=obj->GetVertexCount();});
-    return value(machine->get_engine()->get_real_type(),double(count));
-}
-value DxScript::Func_ObjPrimitive_SetVertexPosition(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    manager.Primitive(id,[&](auto* obj){obj->SetVertexPosition(int(argv[1].as_real()),argv[2].as_real(),argv[3].as_real(),argv[4].as_real());});
-    return value();
-}
-value DxScript::Func_ObjPrimitive_SetVertexUV(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    manager.Primitive(id,[&](auto* obj){obj->SetVertexUV(int(argv[1].as_real()),argv[2].as_real(),argv[3].as_real());});
-    return value();
-}
-gstd::value DxScript::Func_ObjPrimitive_SetVertexUVT(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    manager.Primitive(id,[&](auto* obj){
-        auto t=obj->GetTexture();
-        if(t!=NULL)obj->SetVertexUV(int(argv[1].as_real()),argv[2].as_real()/t->GetWidth(),argv[3].as_real()/t->GetHeight());
-    });
-    return value();
-}
-value DxScript::Func_ObjPrimitive_SetVertexColor(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    manager.Primitive(id,[&](auto* obj){obj->SetVertexColor(int(argv[1].as_real()),int(argv[2].as_real()),int(argv[3].as_real()),int(argv[4].as_real()));});
-    return value();
-}
-value DxScript::Func_ObjPrimitive_SetVertexAlpha(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    manager.Primitive(id,[&](auto* obj){obj->SetVertexAlpha(int(argv[1].as_real()),int(argv[2].as_real()));});
-    return value();
-}
-value DxScript::Func_ObjPrimitive_GetVertexPosition(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    woo::Vec3 pos{0,0,0};
-    manager.Primitive(id,[&](auto* obj){pos=obj->GetVertexPosition(int(argv[1].as_real()));});
-    std::vector<double> result{pos.x,pos.y,pos.z};
-    return static_cast<DxScript*>(machine->data)->CreateRealArrayValue(result);
-}
-
-//Dx関数：オブジェクト操作(Sprite2D)
-value DxScript::Func_ObjSprite2D_SetSourceRect(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    RECT_D rect{argv[1].as_real(),argv[2].as_real(),argv[3].as_real(),argv[4].as_real()};
-    if(manager.Sprite(id))manager.Row(id).SetSourceRect(rect);
-    else if(auto* obj=dynamic_cast<DxScriptPrimitiveObject2D*>(manager.GetObjectPointer(id));obj&&obj->ActorSprite())obj->ActorSprite()->SetSourceRect(rect);
-    return value();
-}
-value DxScript::Func_ObjSprite2D_SetDestRect(script_machine* machine, int argc, value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    RECT_D rect{argv[1].as_real(),argv[2].as_real(),argv[3].as_real(),argv[4].as_real()};
-    if(manager.Sprite(id))manager.Row(id).SetDestinationRect(rect);
-    else if(auto* obj=dynamic_cast<DxScriptPrimitiveObject2D*>(manager.GetObjectPointer(id));obj&&obj->ActorSprite())obj->ActorSprite()->SetDestinationRect(rect);
-    return value();
-}
-value DxScript::Func_ObjSprite2D_SetDestCenter(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-    auto [manager,id]=object_arg(machine,argv);
-    if(manager.Sprite(id))manager.Row(id).SetDestinationCenter();
-    else if(auto* obj=dynamic_cast<DxScriptPrimitiveObject2D*>(manager.GetObjectPointer(id));obj&&obj->ActorSprite())obj->ActorSprite()->SetDestinationCenter();
-    return value();
-}
-
-//Dx関数：オブジェクト操作(SpriteList2D)
-gstd::value DxScript::Func_ObjSpriteList2D_SetSourceRect(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptSpriteListObject2D* obj = dynamic_cast<DxScriptSpriteListObject2D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	RECT_D rcDest = {
-		(double)argv[1].as_real(),
-		(double)argv[2].as_real(),
-		(double)argv[3].as_real(),
-		(double)argv[4].as_real()
-	};
-	obj->GetSpritePointer()->SetSourceRect(rcDest);
-	return value();
-}
-gstd::value DxScript::Func_ObjSpriteList2D_SetDestRect(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptSpriteListObject2D* obj = dynamic_cast<DxScriptSpriteListObject2D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	RECT_D rcDest = {
-		(double)argv[1].as_real(),
-		(double)argv[2].as_real(),
-		(double)argv[3].as_real(),
-		(double)argv[4].as_real()
-	};
-	obj->GetSpritePointer()->SetDestinationRect(rcDest);
-	return value();
-}
-gstd::value DxScript::Func_ObjSpriteList2D_SetDestCenter(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptSpriteListObject2D* obj = dynamic_cast<DxScriptSpriteListObject2D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	obj->GetSpritePointer()->SetDestinationCenter();
-	return value();
-}
-gstd::value DxScript::Func_ObjSpriteList2D_AddVertex(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptSpriteListObject2D* obj = dynamic_cast<DxScriptSpriteListObject2D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	obj->AddVertex();
-	return value();
-}
-gstd::value DxScript::Func_ObjSpriteList2D_CloseVertex(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptSpriteListObject2D* obj = dynamic_cast<DxScriptSpriteListObject2D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	obj->CloseVertex();
-	return value();
-}
-gstd::value DxScript::Func_ObjSpriteList2D_ClearVertexCount(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptSpriteListObject2D* obj = dynamic_cast<DxScriptSpriteListObject2D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	obj->GetSpritePointer()->ClearVertexCount();
-	return value();
-}
-
-//Dx関数：オブジェクト操作(Sprite3D)
-value DxScript::Func_ObjSprite3D_SetSourceRect(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptSpriteObject3D* obj = dynamic_cast<DxScriptSpriteObject3D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	RECT_D rcSrc = {
-		(double)argv[1].as_real(),
-		(double)argv[2].as_real(),
-		(double)argv[3].as_real(),
-		(double)argv[4].as_real()
-	};
-	obj->GetSpritePointer()->SetSourceRect(rcSrc);
-	return value();
-}
-value DxScript::Func_ObjSprite3D_SetDestRect(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptSpriteObject3D* obj = dynamic_cast<DxScriptSpriteObject3D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	RECT_D rcDest = {
-		(double)argv[1].as_real(),
-		(double)argv[2].as_real(),
-		(double)argv[3].as_real(),
-		(double)argv[4].as_real()
-	};
-	obj->GetSpritePointer()->SetDestinationRect(rcDest);
-	return value();
-}
-value DxScript::Func_ObjSprite3D_SetSourceDestRect(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptSpriteObject3D* obj = dynamic_cast<DxScriptSpriteObject3D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	RECT_D rcSrc = {
-		(double)argv[1].as_real(),
-		(double)argv[2].as_real(),
-		(double)argv[3].as_real(),
-		(double)argv[4].as_real()
-	};
-	obj->GetSpritePointer()->SetSourceDestRect(rcSrc);
-	return value();
-}
-value DxScript::Func_ObjSprite3D_SetBillboard(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptSpriteObject3D* obj = dynamic_cast<DxScriptSpriteObject3D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	bool bEnable = argv[1].as_boolean();
-	obj->GetSpritePointer()->SetBillboardEnable(bEnable);
-	return value();
-}
-//Dx関数：オブジェクト操作(TrajectoryObject3D)
-value DxScript::Func_ObjTrajectory3D_SetInitialPoint(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTrajectoryObject3D* obj = dynamic_cast<DxScriptTrajectoryObject3D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	woo::Vec3 pos1(argv[1].as_real(), argv[2].as_real(), argv[3].as_real());
-	woo::Vec3 pos2(argv[4].as_real(), argv[5].as_real(), argv[6].as_real());
-	obj->GetObjectPointer()->SetInitialLine(pos1, pos2);
-	return value();
-}
-value DxScript::Func_ObjTrajectory3D_SetAlphaVariation(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTrajectoryObject3D* obj = dynamic_cast<DxScriptTrajectoryObject3D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	obj->GetObjectPointer()->SetAlphaVariation(argv[1].as_real());
-	return value();
-}
-value DxScript::Func_ObjTrajectory3D_SetComplementCount(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTrajectoryObject3D* obj = dynamic_cast<DxScriptTrajectoryObject3D*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	obj->GetObjectPointer()->SetComplementCount((int)argv[1].as_real());
-	return value();
-}
-
-//Dx関数：オブジェクト操作(DxMesh)
-value DxScript::Func_ObjMesh_Create(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	ref_count_ptr<DxScriptMeshObject>::unsync obj = new DxScriptMeshObject();
-    obj->requiresTick_=false;
-	int id = ID_INVALID;
-	if (obj != NULL)
-		id = script->AddObject(obj);
-	return value(machine->get_engine()->get_real_type(), (double)id);
-}
-value DxScript::Func_ObjMesh_Load(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	ref_count_ptr<DxMesh> mesh;
-	std::wstring path = argv[1].as_string();
-	path = PathProperty::GetUnique(path);
-	std::wstring ext = PathProperty::GetFileExtension(path);
-
-	bool res = false;
-	if (ext == L".mqo") {
-		mesh = new MetasequoiaMesh();
-		res = mesh->CreateFromFile(path);
-	} else if (ext == L".elem") {
-		mesh = new ElfreinaMesh();
-		res = mesh->CreateFromFile(path);
-	}
-	if (res) {
-		obj->mesh_ = mesh;
-		//script->AddMeshResource(path, mesh);
-	}
-	return value(machine->get_engine()->get_boolean_type(), res);
-}
-value DxScript::Func_ObjMesh_SetColor(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	obj->SetColor((int)argv[1].as_real(), (int)argv[2].as_real(), (int)argv[3].as_real());
-	return value();
-}
-value DxScript::Func_ObjMesh_SetAlpha(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	obj->SetAlpha((int)argv[1].as_real());
-	return value();
-}
-value DxScript::Func_ObjMesh_SetAnimation(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	std::wstring anime = argv[1].as_string();
-	obj->anime_ = anime;
-	obj->time_ = (int)argv[2].as_real();
-
-	//	woo::Mat4 mat = obj->mesh_->GetAnimationMatrix(anime, obj->time_, "悠久前部");
-	//	woo::Vec3 pos;
-	//	woo::coord(&pos, &woo::Vec3(0,0,0), &mat);
-	return value();
-}
-gstd::value DxScript::Func_ObjMesh_SetCoordinate2D(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	bool bEnable = argv[1].as_boolean();
-	obj->bCoordinate2D_ = bEnable;
-	return value();
-}
-value DxScript::Func_ObjMesh_GetPath(script_machine* machine, int argc, value const* argv)
-{
-	std::wstring res;
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_string_type(), res);
-	DxMesh* mesh = obj->mesh_.GetPointer();
-	if (mesh == NULL)
-		return value(machine->get_engine()->get_string_type(), res);
-	res = mesh->GetPath();
-	return value(machine->get_engine()->get_string_type(), res);
-}
-
-//Dx関数：オブジェクト操作(DxText)
-value DxScript::Func_ObjText_Create(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	ref_count_ptr<DxScriptTextObject>::unsync obj = new DxScriptTextObject();
-    obj->requiresTick_=false;
-	int id = ID_INVALID;
-	if (obj != NULL)
-		id = script->AddObject(obj);
-	return value(machine->get_engine()->get_real_type(), (double)id);
-}
-value DxScript::Func_ObjText_SetText(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	std::wstring wstr = argv[1].as_string();
-	obj->SetText(wstr);
-	return value();
-}
-value DxScript::Func_ObjText_SetFontType(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	std::wstring wstr = argv[1].as_string();
-	obj->SetFontType(wstr);
-	return value();
-}
-value DxScript::Func_ObjText_SetFontSize(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	int size = (int)argv[1].as_real();
-	obj->SetFontSize(size);
-	return value();
-}
-value DxScript::Func_ObjText_SetFontBold(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	bool bBold = argv[1].as_boolean();
-	obj->SetFontBold(bBold);
-	return value();
-}
-value DxScript::Func_ObjText_SetFontColorTop(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	int r = (int)argv[1].as_real();
-	int g = (int)argv[2].as_real();
-	int b = (int)argv[3].as_real();
-	obj->SetFontColorTop(r, g, b);
-	return value();
-}
-value DxScript::Func_ObjText_SetFontColorBottom(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	int r = (int)argv[1].as_real();
-	int g = (int)argv[2].as_real();
-	int b = (int)argv[3].as_real();
-	obj->SetFontColorBottom(r, g, b);
-	return value();
-}
-value DxScript::Func_ObjText_SetFontBorderWidth(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	int width = (int)argv[1].as_real();
-	obj->SetFontBorderWidth(width);
-	return value();
-}
-value DxScript::Func_ObjText_SetFontBorderType(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	int type = (int)argv[1].as_real();
-	obj->SetFontBorderType(type);
-	return value();
-}
-value DxScript::Func_ObjText_SetFontBorderColor(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	int r = (int)argv[1].as_real();
-	int g = (int)argv[2].as_real();
-	int b = (int)argv[3].as_real();
-	obj->SetFontBorderColor(r, g, b);
-	return value();
-}
-value DxScript::Func_ObjText_SetMaxWidth(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	int width = (int)argv[1].as_real();
-	obj->SetMaxWidth(width);
-	return value();
-}
-value DxScript::Func_ObjText_SetMaxHeight(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	int height = (int)argv[1].as_real();
-	obj->SetMaxHeight(height);
-	return value();
-}
-value DxScript::Func_ObjText_SetLinePitch(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	int pitch = (int)argv[1].as_real();
-	obj->SetLinePitch(pitch);
-	return value();
-}
-value DxScript::Func_ObjText_SetSidePitch(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	int pitch = (int)argv[1].as_real();
-	obj->SetSidePitch(pitch);
-	return value();
-}
-value DxScript::Func_ObjText_SetVertexColor(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	int a = (int)argv[1].as_real();
-	int r = (int)argv[2].as_real();
-	int g = (int)argv[3].as_real();
-	int b = (int)argv[4].as_real();
-	obj->SetVertexColor(D3DCOLOR_ARGB(a, r, g, b));
-	return value();
-}
-gstd::value DxScript::Func_ObjText_SetTransCenter(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	double centerX = argv[1].as_real();
-	double centerY = argv[2].as_real();
-
-	obj->center_ = woo::Vec2(centerX, centerY);
-	return value();
-}
-gstd::value DxScript::Func_ObjText_SetAutoTransCenter(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	bool bAutoCenter = argv[1].as_boolean();
-
-	obj->bAutoCenter_ = bAutoCenter;
-	return value();
-}
-gstd::value DxScript::Func_ObjText_SetHorizontalAlignment(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	int align = (int)argv[1].as_real();
-
-	obj->SetHorizontalAlignment(align);
-	return value();
-}
-gstd::value DxScript::Func_ObjText_SetSyntacticAnalysis(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	bool bEnable = argv[1].as_boolean();
-
-	obj->SetSyntacticAnalysis(bEnable);
-	return value();
-}
-value DxScript::Func_ObjText_GetTextLength(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	std::wstring text = obj->GetText();
-	int res = StringUtility::CountAsciiSizeCharacter(text);
-	return value(machine->get_engine()->get_real_type(), (double)res);
-}
-value DxScript::Func_ObjText_GetTextLengthCU(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	std::vector<int> listCount = obj->GetTextCountCU();
-	int res = 0;
-	for (int iLine = 0; iLine < listCount.size(); iLine++) {
-		int count = listCount[iLine];
-		res += count;
-	}
-	return value(machine->get_engine()->get_real_type(), (double)res);
-}
-value DxScript::Func_ObjText_GetTextLengthCUL(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	std::vector<int> listCount = obj->GetTextCountCU();
-	std::vector<double> listCountD;
-	for (int iLine = 0; iLine < listCount.size(); iLine++) {
-		int count = listCount[iLine];
-		listCountD.push_back(count);
-	}
-
-	gstd::value res = script->CreateRealArrayValue(listCountD);
-	return res;
-}
-value DxScript::Func_ObjText_GetTotalWidth(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	int res = obj->GetTotalWidth();
-	return value(machine->get_engine()->get_real_type(), (double)res);
-}
-value DxScript::Func_ObjText_GetTotalHeight(script_machine* machine, int argc, value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxScriptTextObject* obj = dynamic_cast<DxScriptTextObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	int res = obj->GetTotalHeight();
-	return value(machine->get_engine()->get_real_type(), (double)res);
-}
-
-//Dx関数：音声操作(DxSoundObject)
-gstd::value DxScript::Func_ObjSound_Create(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-	ref_count_ptr<DxSoundObject>::unsync obj = new DxSoundObject();
-	int id = script->AddObject(obj);
-	return value(machine->get_engine()->get_real_type(), (double)id);
-}
-gstd::value DxScript::Func_ObjSound_Load(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	;
-
-	std::wstring path = argv[1].as_string();
-	path = PathProperty::GetUnique(path);
-	bool bLoad = obj->Load(path);
-
-	return value(machine->get_engine()->get_boolean_type(), bLoad);
-}
-gstd::value DxScript::Func_ObjSound_Play(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
-	if (player == NULL)
-		return value();
-
-	//obj->Play();
-	script->GetObjectManager()->ReserveSound(player, obj->GetStyle());
-	return value();
-}
-gstd::value DxScript::Func_ObjSound_Stop(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
-	if (player == NULL)
-		return value();
-
-	player->Stop();
-	script->GetObjectManager()->DeleteReservedSound(player);
-	return value();
-}
-gstd::value DxScript::Func_ObjSound_SetVolumeRate(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
-	if (player == NULL)
-		return value();
-
-	double rate = argv[1].as_real();
-	player->SetVolumeRate(rate);
-	return value();
-}
-gstd::value DxScript::Func_ObjSound_SetPanRate(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
-	if (player == NULL)
-		return value();
-
-	double rate = argv[1].as_real();
-	player->SetPanRate(rate);
-	return value();
-}
-gstd::value DxScript::Func_ObjSound_SetFade(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
-	if (player == NULL)
-		return value();
-
-	double fade = argv[1].as_real();
-	player->SetFade(fade);
-	return value();
-}
-gstd::value DxScript::Func_ObjSound_SetLoopEnable(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
-	if (player == NULL)
-		return value();
-
-	bool bLoop = (bool)argv[1].as_boolean();
-	SoundPlayer::PlayStyle& style = obj->GetStyle();
-	style.SetLoopEnable(bLoop);
-	return value();
-}
-gstd::value DxScript::Func_ObjSound_SetLoopTime(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
-	if (player == NULL)
-		return value();
-
-	double startTime = argv[1].as_real();
-	double endTime = argv[2].as_real();
-	SoundPlayer::PlayStyle& style = obj->GetStyle();
-	style.SetLoopStartTime(startTime);
-	style.SetLoopEndTime(endTime);
-
-	return value();
-}
-gstd::value DxScript::Func_ObjSound_SetLoopSampleCount(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
-	if (player == NULL)
-		return value();
-
-	double startSample = argv[1].as_real();
-	double endSample = argv[2].as_real();
-
-	WAVEFORMATEX fmt = obj->GetPlayer()->GetWaveFormat();
-	double startTime = startSample / (double)fmt.nSamplesPerSec;
-	double endTime = endSample / (double)fmt.nSamplesPerSec;
-	;
-	SoundPlayer::PlayStyle& style = obj->GetStyle();
-	style.SetLoopStartTime(startTime);
-	style.SetLoopEndTime(endTime);
-
-	return value();
-}
-gstd::value DxScript::Func_ObjSound_SetRestartEnable(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
-	if (player == NULL)
-		return value();
-
-	bool bRestart = (bool)argv[1].as_boolean();
-	SoundPlayer::PlayStyle& style = obj->GetStyle();
-	style.SetRestart(bRestart);
-
-	return value();
-}
-gstd::value DxScript::Func_ObjSound_SetSoundDivision(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
-	if (player == NULL)
-		return value();
-
-	int div = (int)argv[1].as_real();
-	player->SetSoundDivision(div);
-
-	return value();
-}
-gstd::value DxScript::Func_ObjSound_IsPlaying(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
-	if (player == NULL)
-		return value(machine->get_engine()->get_boolean_type(), false);
-
-	bool bPlay = player->IsPlaying();
-
-	return value(machine->get_engine()->get_boolean_type(), bPlay);
-}
-gstd::value DxScript::Func_ObjSound_GetVolumeRate(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxSoundObject* obj = dynamic_cast<DxSoundObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-	ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
-	if (player == NULL)
-		return value(machine->get_engine()->get_real_type(), (double)0);
-
-	double rate = player->GetVolumeRate();
-
-	return value(machine->get_engine()->get_real_type(), (double)rate);
-}
-
-//Dx関数：ファイル操作(DxFileObject)
-gstd::value DxScript::Func_ObjFile_Create(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	//	script->CheckRunInMainThread();
-	int type = (int)argv[0].as_real();
-	ref_count_ptr<DxFileObject>::unsync obj;
-	if (type == OBJ_FILE_TEXT) {
-		obj = new DxTextFileObject();
-	} else if (type == OBJ_FILE_BINARY) {
-		obj = new DxBinaryFileObject();
-	}
-
-	int id = ID_INVALID;
-	if (obj != NULL) {
-		obj->Initialize();
-		obj->manager_ = script->objManager_.GetPointer();
-		id = script->AddObject(obj);
-	}
-	return value(machine->get_engine()->get_real_type(), (double)id);
-}
-gstd::value DxScript::Func_ObjFile_Open(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxFileObject* obj = dynamic_cast<DxFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_boolean_type(), false);
-
-	std::wstring path = argv[1].as_string();
-	path = PathProperty::GetUnique(path);
-	bool res = obj->OpenR(path);
-	return value(machine->get_engine()->get_boolean_type(), res);
-}
-gstd::value DxScript::Func_ObjFile_OpenNW(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxFileObject* obj = dynamic_cast<DxFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_boolean_type(), false);
-
-	std::wstring path = argv[1].as_string();
-	path = PathProperty::GetUnique(path);
-	bool res = obj->OpenW(path);
-	return value(machine->get_engine()->get_boolean_type(), res);
-}
-gstd::value DxScript::Func_ObjFile_Store(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxFileObject* obj = dynamic_cast<DxFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_boolean_type(), false);
-
-	bool res = obj->Store();
-	return value(machine->get_engine()->get_real_type(), (double)res);
-}
-gstd::value DxScript::Func_ObjFile_GetSize(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxFileObject* obj = dynamic_cast<DxFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_real_type(), (double)0);
-
-	gstd::ref_count_ptr<File> file = obj->GetFile();
-	int res = file != NULL ? file->GetSize() : 0;
-	return value(machine->get_engine()->get_real_type(), (double)res);
-}
-
-//Dx関数：ファイル操作(DxTextFileObject)
-gstd::value DxScript::Func_ObjFileT_GetLineCount(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxTextFileObject* obj = dynamic_cast<DxTextFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_real_type(), (double)0);
-
-	int res = obj->GetLineCount();
-	return value(machine->get_engine()->get_real_type(), (double)res);
-}
-gstd::value DxScript::Func_ObjFileT_GetLineText(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxTextFileObject* obj = dynamic_cast<DxTextFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_string_type(), std::wstring());
-
-	int pos = (int)argv[1].as_real();
-	std::string line = obj->GetLine(pos);
-	std::wstring res = to_wide(line);
-	return value(machine->get_engine()->get_string_type(), res);
-}
-gstd::value DxScript::Func_ObjFileT_SplitLineText(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxTextFileObject* obj = dynamic_cast<DxTextFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_string_type(), std::wstring());
-
-	int pos = (int)argv[1].as_real();
-	std::string delim = to_mbcs(argv[2].as_string());
-	std::string line = obj->GetLine(pos);
-	std::vector<std::string> list = StringUtility::Split(line, delim);
-
-	gstd::value res = script->CreateStringArrayValue(list);
-	return res;
-}
-gstd::value DxScript::Func_ObjFileT_AddLine(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxTextFileObject* obj = dynamic_cast<DxTextFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	std::string str = to_mbcs(argv[1].as_string());
-	obj->AddLine(str);
-	return value();
-}
-gstd::value DxScript::Func_ObjFileT_ClearLine(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxTextFileObject* obj = dynamic_cast<DxTextFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value();
-
-	obj->ClearLine();
-	return value();
-}
-
-//Dx関数：ファイル操作(DxBinalyFileObject)
-gstd::value DxScript::Func_ObjFileB_SetByteOrder(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return gstd::value();
-
-	int order = (int)argv[1].as_real();
-	obj->SetByteOrder(order);
-	return gstd::value();
-}
-gstd::value DxScript::Func_ObjFileB_SetCharacterCode(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return gstd::value();
-
-	unsigned int code = (unsigned int)argv[1].as_real();
-	obj->SetCodePage(code);
-	return gstd::value();
-}
-gstd::value DxScript::Func_ObjFileB_GetPointer(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_real_type(), (double)-1);
-
-	gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-	double res = buffer->GetOffset();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_ObjFileB_Seek(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return gstd::value();
-
-	int pos = (int)argv[1].as_real();
-	gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-	buffer->Seek(pos);
-	return gstd::value();
-}
-gstd::value DxScript::Func_ObjFileB_ReadBoolean(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_real_type(), (double)-1);
-	if (!obj->IsReadableSize(1))
-		script->RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE));
-
-	gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-	bool res = buffer->ReadBoolean();
-	return value(machine->get_engine()->get_boolean_type(), res);
-}
-gstd::value DxScript::Func_ObjFileB_ReadByte(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_real_type(), (double)-1);
-	if (!obj->IsReadableSize(1))
-		script->RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE));
-
-	gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-	double res = buffer->ReadCharacter();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_ObjFileB_ReadShort(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_real_type(), (double)0);
-	if (!obj->IsReadableSize(2))
-		script->RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE));
-
-	gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-	short bv = buffer->ReadShort();
-	if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG)
-		ByteOrder::Reverse(&bv, sizeof(bv));
-
-	double res = bv;
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_ObjFileB_ReadInteger(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_real_type(), (double)-1);
-	if (!obj->IsReadableSize(4))
-		script->RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE));
-
-	gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-	int bv = buffer->ReadInteger();
-	if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG)
-		ByteOrder::Reverse(&bv, sizeof(bv));
-
-	double res = bv;
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_ObjFileB_ReadLong(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_real_type(), (double)-1);
-	if (!obj->IsReadableSize(8))
-		script->RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE));
-
-	gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-	_int64 bv = buffer->ReadInteger64();
-	if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG)
-		ByteOrder::Reverse(&bv, sizeof(bv));
-	double res = bv;
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_ObjFileB_ReadFloat(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_real_type(), (double)-1);
-	if (!obj->IsReadableSize(4))
-		script->RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE));
-
-	gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-	double res = 0;
-	if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) {
-		int bv = buffer->ReadInteger();
-		ByteOrder::Reverse(&bv, sizeof(bv));
-		res = std::bit_cast<float>(bv);
-	} else
-		res = buffer->ReadFloat();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_ObjFileB_ReadDouble(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_real_type(), (double)-1);
-	if (!obj->IsReadableSize(8))
-		script->RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE));
-
-	gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-	double res = 0;
-	if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) {
-		_int64 bv = buffer->ReadInteger64();
-		ByteOrder::Reverse(&bv, sizeof(bv));
-		res = std::bit_cast<double>(bv);
-	} else
-		res = buffer->ReadDouble();
-	return value(machine->get_engine()->get_real_type(), res);
-}
-gstd::value DxScript::Func_ObjFileB_ReadString(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	DxScript* script = (DxScript*)machine->data;
-	int id = (int)argv[0].as_real();
-	DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(script->GetObjectPointer(id));
-	if (obj == NULL)
-		return value(machine->get_engine()->get_string_type(), std::wstring());
-
-	int readSize = (int)argv[1].as_real();
-	if (!obj->IsReadableSize(readSize))
-		script->RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE));
-
-	ref_count_ptr<gstd::ByteBuffer> data = new gstd::ByteBuffer();
-	data->SetSize(readSize);
-
-	gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-	buffer->Read(data->GetPointer(), readSize);
-
-	std::wstring res;
-	int code = obj->GetCodePage();
-	if (code == CODE_ACP || code == CODE_UTF8) {
-		std::string str;
-		str.resize(readSize);
-		memcpy(&str[0], data->GetPointer(), readSize);
-
-		if (code == CODE_UTF8) {
-			std::wstring wstr = StringUtility::ConvertMultiToWide(str, code);
-			str = StringUtility::ConvertWideToMulti(wstr, CP_ACP);
-		}
-		res = to_wide(str);
-	} else if (code == CODE_UTF16LE || code == CODE_UTF16BE) {
-		int strSize = readSize / 2 * 2;
-		int wsize = strSize / 2;
-		if (code == CODE_UTF16BE) {
-			char* pt = data->GetPointer();
-			for (int iChar = 0; iChar < wsize; iChar++) {
-				int pos = iChar * 2;
-				char temp = pt[pos];
-				pt[pos] = pt[pos + 1];
-				pt[pos + 1] = temp;
-			}
-		}
-		res.resize(wsize);
-		memcpy(&res[0], data->GetPointer(), readSize);
-
-		std::string str = StringUtility::ConvertWideToMulti(res);
-		res = to_wide(str);
-	}
-	return value(machine->get_engine()->get_string_type(), res);
+    res.resize(wsize);
+    memcpy(&res[0], data->GetPointer(), readSize);
+
+    std::string str = StringUtility::ConvertWideToMulti(res);
+    res             = to_wide(str);
+  }
+  return res;
 }

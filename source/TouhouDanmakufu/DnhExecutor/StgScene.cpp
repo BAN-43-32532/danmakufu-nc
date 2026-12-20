@@ -1,4 +1,5 @@
 #include "StgScene.hpp"
+import std;
 #include "System.hpp"
 
 /**********************************************************

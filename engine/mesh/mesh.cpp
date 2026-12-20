@@ -1,6 +1,6 @@
-module dnh.engine.mesh;
+module dnc.engine.mesh;
 import std;
-import dnh.engine.unicode;
+import dnc.engine.unicode;
 
 namespace engine::mesh {
 namespace {
@@ -168,13 +168,26 @@ face(Tokens line, std::vector<math::Vec3> const& points, std::map<std::int32_t, 
   return true;
 }
 
-auto skip_block(Tokens& input) -> bool {
-  std::size_t depth = 1;
+auto skip_block(Tokens& input, View first_line) -> bool {
+  std::size_t depth = 0;
+  auto        scan  = [&](View line) {
+    bool quoted = false;
+    for (char c: line) {
+      if (c == '"') quoted = !quoted;
+      else if (!quoted) {
+        if (c == '{') ++depth;
+        else if (c == '}') {
+          if (!depth) return false;
+          --depth;
+        }
+      }
+    }
+    return true;
+  };
+  if (!scan(first_line)) return false;
   while (depth) {
     auto const line = input.next();
-    if (line.empty()) return false;
-    if (line.starts_with('}')) --depth;
-    else if (line.contains('{')) ++depth;
+    if (line.empty() || !scan(line)) return false;
   }
   return true;
 }
@@ -203,7 +216,7 @@ auto object(Tokens& input, Model& model) -> bool {
         } else if (!face(row, points, groups, model.materials.size())) return false;
       }
       if (!input.next().starts_with('}')) return false;
-    } else if (line.rest.contains('{') && !skip_block(input)) return false;
+    } else if (!skip_block(input, line.rest)) return false;
   }
   if (visible)
     for (auto& item: groups) {
@@ -245,7 +258,7 @@ auto parse_mqo(std::span<std::byte const> bytes) -> result<Model> {
     } else if (key == "Object") {
       if (!line.rest.contains('{') || !object(input, model)) return invalid;
       found = true;
-    } else if (line.rest.contains('{') && !skip_block(input)) return invalid;
+    } else if (!skip_block(input, line.rest)) return invalid;
   }
   if (!found) return invalid;
   return model;

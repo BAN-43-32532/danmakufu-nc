@@ -1,4 +1,5 @@
 #include "DnhGcLibImpl.hpp"
+import std;
 #include "DnhCommon.hpp"
 
 /**********************************************************
@@ -127,6 +128,8 @@ bool ETaskManager::Initialize()
 /**********************************************************
 //ETextureManager
 **********************************************************/
+ETextureManager::~ETextureManager() = default;
+
 bool ETextureManager::Initialize()
 {
 	bool res = TextureManager::Initialize();
@@ -138,9 +141,7 @@ bool ETextureManager::Initialize()
 		Add(name, texture);
 	}
 
-	if (!res) {
-		throw gstd::wexception(L"ETextureManager初期化失敗");
-	}
+	if (!res) gstd::RuntimeFailure::report(L"ETextureManager初期化失敗");
 	return res;
 }
 std::wstring ETextureManager::GetReservedRenderTargetName(int index)

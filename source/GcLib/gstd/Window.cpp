@@ -1,4 +1,5 @@
 #include "Window.hpp"
+import std;
 
 using namespace gstd;
 

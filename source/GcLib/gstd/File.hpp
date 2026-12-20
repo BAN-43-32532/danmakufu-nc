@@ -4,7 +4,6 @@
 #include "GstdConstant.hpp"
 #include "GstdUtility.hpp"
 #include "Thread.hpp"
-#include <memory>
 
 namespace gstd {
 struct EngineServices;
@@ -92,9 +91,10 @@ public:
 
 	std::string ReadString(int size)
 	{
-		std::string res = "";
-		res.resize(size);
-		Read(&res[0], size);
+		if (size <= 0) return "";
+		std::string res(static_cast<std::size_t>(size), '\0');
+		DWORD got = Read(res.data(), static_cast<DWORD>(size));
+		res.resize(got);
 		return res;
 	}
 };
@@ -140,7 +140,7 @@ public:
 	void Clear();
 
 	void Seek(int pos);
-	void SetSize(int size);
+	bool SetSize(int size);
 	int GetSize() { return size_; }
 	int GetOffset() { return offset_; }
 	int Decompress();
@@ -163,7 +163,7 @@ public:
     void Attach(char* buffer,int bytes){Clear();local_=data_=buffer;capacity_=bytes;}
 protected:
     int _GetReservedSize();
-	void _Resize(int size);
+	bool _Resize(int size);
 };
 
 /**********************************************************
@@ -200,10 +200,10 @@ public:
 	virtual DWORD Write(LPVOID buf, DWORD size);
 	virtual DWORD Read(LPVOID buf, DWORD size);
 
-	BOOL SetFilePointerBegin() { return (::SetFilePointer(hFile_, 0, NULL, FILE_BEGIN) != 0xFFFFFFFF); }
-	BOOL SetFilePointerEnd() { return (::SetFilePointer(hFile_, 0, NULL, FILE_END) != 0xFFFFFFFF); }
-	BOOL Seek(LONG offset, DWORD seek = FILE_BEGIN) { return (::SetFilePointer(hFile_, offset, NULL, seek) != 0xFFFFFFFF); }
-	LONG GetFilePointer() { return ::SetFilePointer(hFile_, 0, NULL, FILE_CURRENT); }
+	BOOL SetFilePointerBegin() { return hFile_ != NULL && (::SetFilePointer(hFile_, 0, NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER); }
+	BOOL SetFilePointerEnd() { return hFile_ != NULL && (::SetFilePointer(hFile_, 0, NULL, FILE_END) != INVALID_SET_FILE_POINTER); }
+	BOOL Seek(LONG offset, DWORD seek = FILE_BEGIN) { return hFile_ != NULL && (::SetFilePointer(hFile_, offset, NULL, seek) != INVALID_SET_FILE_POINTER); }
+	LONG GetFilePointer() { return hFile_ != NULL ? static_cast<LONG>(::SetFilePointer(hFile_, 0, NULL, FILE_CURRENT)) : -1; }
 
 	static bool IsEqualsPath(std::wstring path1, std::wstring path2);
 	static std::vector<std::wstring> GetFilePathList(std::wstring dir);
@@ -323,13 +323,16 @@ public:
 	void BindJobs(EngineServices& services);
 	bool IsThreadLoadComplete();
 	void EndLoadThread();
-	bool AddArchiveFile(std::wstring path);
+	[[nodiscard]] auto MountEpoch() const noexcept -> std::uint64_t { return mount_epoch_.load(std::memory_order_acquire); }
+  [[nodiscard]] bool IsArchiveMounted(std::wstring_view path) const { return archive_mounted(*this, path); }
+  bool AddArchiveFile(std::wstring path, std::uint64_t* confirmed = nullptr);
 	bool RemoveArchiveFile(std::wstring path);
 	ref_count_ptr<FileReader> GetFileReader(std::wstring path);
 
-	bool IncludeDigest(FileReader& reader, std::wstring const& path, unsigned length, std::uint64_t& hash,std::vector<char>* normalized=nullptr);
-    bool CachedInclude(std::wstring const& path,unsigned length,std::uint64_t& hash);
-    void AddLoadThreadEvent(ref_count_ptr<LoadThreadEvent> event);
+    struct IncludeBatch;
+    bool IncludeDigest(FileReader& reader,std::wstring const& path,unsigned length,std::uint64_t& hash,std::vector<char>* normalized=nullptr,IncludeBatch* batch=nullptr);
+    bool CachedInclude(std::wstring const& path,unsigned length,std::uint64_t& hash,IncludeBatch* batch=nullptr);
+    bool AddLoadThreadEvent(ref_count_ptr<LoadThreadEvent> event);
 	void AddLoadThreadListener(FileManager::LoadThreadListener* listener);
 	void RemoveLoadThreadListener(FileManager::LoadThreadListener* listener);
 	void WaitForThreadLoadComplete();
@@ -338,6 +341,8 @@ protected:
 	gstd::CriticalSection lock_;
 	struct Loading;
 	std::unique_ptr<Loading> loading_;
+  friend bool archive_mounted(FileManager const&, std::wstring_view);
+  std::atomic<std::uint64_t> mount_epoch_{};
 	void ClearArchives();
 	std::map<std::wstring, ref_count_ptr<ByteBuffer>> mapByteBuffer_;
 
@@ -467,7 +472,7 @@ private:
 
 	int _GetEntryRecordSize();
 	void _WriteEntryRecord(Writer& writer);
-	void _ReadEntryRecord(Reader& reader);
+	bool _ReadEntryRecord(Reader& reader);
 };
 
 /**********************************************************
@@ -484,8 +489,8 @@ public:
 	ref_count_ptr<RecordEntry> GetEntry(std::string key);
 
 	void Write(Writer& writer);
-	void Read(Reader& reader);
-	bool WriteToFile(std::wstring path, std::string header = HEADER_RECORDFILE);
+	bool Read(Reader& reader);
+	bool WriteToFile(std::wstring path, std::string header = HEADER_RECORDFILE, bool durable = true);
 	bool ReadFromFile(std::wstring path, std::string header = HEADER_RECORDFILE);
 
 	//エントリ
@@ -536,8 +541,8 @@ public:
 	void SetRecordAsInteger(std::string key, int data) { SetRecord(RecordEntry::TYPE_INTEGER, key, data); }
 	void SetRecordAsFloat(std::string key, float data) { SetRecord(RecordEntry::TYPE_FLOAT, key, data); }
 	void SetRecordAsDouble(std::string key, double data) { SetRecord(RecordEntry::TYPE_DOUBLE, key, data); }
-	void SetRecordAsStringA(std::string key, std::string data) { SetRecord(RecordEntry::TYPE_STRING_A, key, &data[0], data.size()); }
-	void SetRecordAsStringW(std::string key, std::wstring data) { SetRecord(RecordEntry::TYPE_STRING_W, key, &data[0], data.size() * sizeof(wchar_t)); }
+	void SetRecordAsStringA(std::string key, std::string data) { SetRecord(RecordEntry::TYPE_STRING_A, key, data.data(), static_cast<DWORD>(data.size())); }
+	void SetRecordAsStringW(std::string key, std::wstring data) { SetRecord(RecordEntry::TYPE_STRING_W, key, data.data(), static_cast<DWORD>(data.size() * sizeof(wchar_t))); }
 	void SetRecordAsRecordBuffer(std::string key, RecordBuffer& record);
 
 	//エントリ設定(数値キー)

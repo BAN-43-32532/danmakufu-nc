@@ -4,7 +4,7 @@ module;
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_video.h>
 
-module dnh.engine.platform;
+module dnc.engine.platform;
 import std;
 
 namespace engine::platform {
@@ -35,11 +35,13 @@ auto Window::open(WindowConfig const& config) -> status {
   }
   SDL_Rect bounds{};
   double   scale = 1;
-  if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &bounds)) {
-    scale = std::min(
+  if (auto const primary = SDL_GetPrimaryDisplay(); primary && SDL_GetDisplayUsableBounds(primary, &bounds)) {
+    auto const dpi_scale = std::max(1.F, SDL_GetDisplayContentScale(primary));
+    auto const margin    = static_cast<int>(std::lround(48.0 * static_cast<double>(dpi_scale)));
+    scale                = std::min(
       {1.0,
        static_cast<double>(bounds.w) / config.width,
-       static_cast<double>(std::max(1, bounds.h - 48)) / config.height}
+       static_cast<double>(std::max(1, bounds.h - margin)) / config.height}
     );
   }
   auto const width  = std::max(1, static_cast<int>(std::round(config.width * scale)));
@@ -72,6 +74,8 @@ auto Window::native_handle() const -> void* {
   auto const props = SDL_GetWindowProperties(impl_->window);
   return props ? SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr) : nullptr;
 }
+
+auto Window::display_id() const -> std::uint32_t { return impl_ ? SDL_GetDisplayForWindow(impl_->window) : 0; }
 
 auto Window::metrics() const -> WindowMetrics {
   WindowMetrics info{};

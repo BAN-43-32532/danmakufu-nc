@@ -10,6 +10,7 @@ import tempfile
 
 GOLD = json.loads(Path(__file__).with_suffix('.json').read_text())
 
+IDENTITIES = json.loads(Path(__file__).with_name("order-identities.json").read_text())
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -19,7 +20,9 @@ def run(out, name, game, flags):
         inputs = ROOT/'playtest'/game
         for file in ['th_dnh.def','config.dat']:
             shutil.copyfile(inputs/file, base/file)
-        shutil.copytree(inputs/'script', base/'script', ignore=shutil.ignore_patterns('data') if game=='hsob' else None)
+        # Local saves and replays change which HSoB menu entries can be selected.
+        ignore = shutil.ignore_patterns('data', 'replay') if game == 'hsob' else None
+        shutil.copytree(inputs/'script', base/'script', ignore=ignore)
         if game=='dlw':
             for folder in ['data','resource','languages']:
                 shutil.copytree(inputs/folder,base/folder)
@@ -27,11 +30,11 @@ def run(out, name, game, flags):
             (base/'replay').mkdir()
             shutil.copyfile(inputs/'replay/DLW_replay1.dat',base/'replay/DLW_replay1.dat')
         shutil.copyfile(ROOT/'tools'/f'{name}.keys',base/'route.keys')
-        exe=base/'dnh_woo2.exe'
+        exe=base/'dnc.exe'
         shutil.copyfile(Path(sys.argv[1]),exe)
         trace=out/(name+'.trace')
         args=[exe,'--headless','--mute=1','--keys','route.keys','--simd=avx2',*flags.split()]
-        result=subprocess.run(args,cwd=base,env=dict(os.environ,DNH_ORDER_TRACE=str(trace),DNH_ORDER_SEED="12345"),
+        result=subprocess.run(args,cwd=base,env=dict(os.environ,DNC_NO_UPDATE="1",DNH_ORDER_TRACE=str(trace),DNH_ORDER_IDENTITIES=str(trace.with_suffix(".ids")),DNH_ORDER_SEED="12345"),
                               capture_output=True,timeout=150)
         (out/(name+'.log')).write_bytes(result.stdout+result.stderr)
         result.check_returncode()
@@ -48,6 +51,15 @@ def compare(trace):
             diff=next((i for i,(a,b) in enumerate(zip(old,lines)) if a!=b),min(len(old),len(lines)))
             print('first difference',diff,old[diff:diff+1],lines[diff:diff+1])
             return False
+    ids=trace.with_suffix('.ids')
+    assert len(ids.read_bytes().splitlines())==len(lines)-1
+    if hashlib.sha256(ids.read_bytes()).hexdigest() != IDENTITIES[name]:
+        raise SystemExit(f"Identity digest mismatch: {name}")
+    if reference:=os.environ.get("DNH_ORDER_COMPARE"):
+        previous=(Path(reference)/ids.name).read_bytes().splitlines()
+        current=ids.read_bytes().splitlines()
+        assert previous==current, (name, next((i for i,(x,y) in enumerate(zip(previous,current)) if x!=y),len(current)))
+        return True
     return hashlib.sha256(trace.read_bytes()).hexdigest()==GOLD[name]
 
 
@@ -61,13 +73,16 @@ if __name__=='__main__':
                       '--warp-scale 1 --dump-frame stage1.bmp'))
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as temp:
         # replay-flow creates a child fixture one level above the binary.
-        exe=Path(temp)/'bin/dnh_woo2.exe'
+        exe=Path(temp)/'bin/dnc.exe'
         exe.parent.mkdir()
         shutil.copyfile(Path(sys.argv[1]),exe)
         trace=folder/'flow.trace'
         subprocess.run(['pwsh','-NoProfile','-File',ROOT/'tests/replay-flow.ps1','-Exe',exe],
-                       env=dict(os.environ,DNH_ORDER_TRACE=str(trace),DNH_ORDER_SEED='12345'),check=True)
+                       env=dict(os.environ,DNC_NO_UPDATE="1",DNH_ORDER_TRACE=str(trace),DNH_ORDER_IDENTITIES=str(trace.with_suffix(".ids")),DNH_ORDER_SEED='12345'),check=True)
         passed.append(compare(trace))
     if not all(passed):
         raise SystemExit('Ordered frame digest mismatch')
-    print('All four order traces agree with pre-transfer baseline')
+    if os.environ.get("DNH_ORDER_COMPARE"):
+        print("All four identity traces agree across execution paths")
+    else:
+        print("All four historical traces and identity digests match")

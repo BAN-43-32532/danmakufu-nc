@@ -1,6 +1,6 @@
-#include "Order.hpp"
 #include "MersenneTwister.hpp"
-#include <random>
+import std;
+#include "Order.hpp"
 using namespace gstd;
 namespace {
 struct Observed {
@@ -15,7 +15,7 @@ struct Observed {
   }
 };
 auto sample(auto& dist, std::mt19937& source){
-  if(!woo::Order::current)return dist(source);
+  if(!woo::Order::active())return dist(source);
   Observed observed{source};
   return dist(observed);
 }

@@ -1,4 +1,5 @@
 #include "DxWindow.hpp"
+import std;
 #include "DirectGraphics.hpp"
 #include "DirectInput.hpp"
 
@@ -282,7 +283,7 @@ void DxWindowManager::SetWindowEnableWithoutArgumentWindow(bool bEnable, DxWindo
 		}
 
 		if (bError) {
-			throw gstd::wexception(StringUtility::Format(L"DxWindowロックが不正です:id[%d] idLock[%d]", id, idLock).c_str());
+			return gstd::RuntimeFailure::report(StringUtility::Format(L"DxWindowロックが不正です:id[%d] idLock[%d]", id, idLock));
 		}
 	} else {
 		std::list<int>::iterator itr;

@@ -1,18 +1,18 @@
 #pragma once
-#include <utility>
 
 #include "DxConstant.hpp"
 #include "../Compatibility.hpp"
-import dnh.engine.core.types;
-import dnh.engine.image;
-import dnh.engine.shader;
-import dnh.engine.graphics;
-import dnh.engine.presentation;
-import dnh.engine.text;
+import dnc.engine.core.types;
+import dnc.engine.image;
+import dnc.engine.shader;
+import dnc.engine.graphics;
+import dnc.engine.presentation;
+import dnc.engine.text;
 
 namespace directx {
 namespace gfx = engine::graphics;
 class Texture;
+class TextureData;
 
 struct GpuImage {
   engine::image::Image     pixels;
@@ -56,6 +56,7 @@ struct GraphicsSession {
   };
 
   std::vector<PendingImage> pending_;
+  std::vector<gfx::SpriteInstance> instances_;
   gfx::ScratchArena arena_;
   gfx::SceneEpoch epoch_;
   gfx::MemoryBudget budget_;
@@ -121,6 +122,7 @@ struct GraphicsSession {
   engine::shader::Cache shader_cache;
   gfx::DeviceConfig                                      device{};
   gfx::PresentConfig                                     present{};
+  gfx::sprite_filter sprite_filter{gfx::sprite_filter::linear};
   gfx::RenderTargetHandle                                canvas{}, output{}, current{};
   gfx::RenderFrame                                       frame;
   std::vector<std::shared_ptr<GpuImage>>                 images;
@@ -147,7 +149,7 @@ struct GraphicsSession {
   std::vector<gfx::TextureHandle> stale_maps;
   unsigned long long              draws{}, meshes{}, shaders{}, letters{}, targets{}, fonts{}, frames{}, recoveries{};
   bool                            failed{};
-  auto                            start() -> void;
+  auto                            start() -> bool;
   auto                            resize(unsigned w, unsigned h) -> void;
   auto resolve(std::shared_ptr<GpuImage> const& image, bool mip = false) -> gfx::TextureHandle;
   auto resolve(std::shared_ptr<GpuEffect> const& effect) -> gfx::ShaderHandle;
@@ -159,6 +161,8 @@ struct GraphicsSession {
   void break_sprites(){adjacent_sprite=false;}
   auto draw(int type, int count, void const* vertices, std::span<short const> indices, Texture* texture, int format,bool sprite=false)
     -> void;
+  auto draw_data(int type, int count, void const* vertices, std::span<short const> indices,
+                 TextureData const* texture, int format, bool sprite) -> void;
   auto capture(gfx::RenderTargetHandle target, std::wstring const& path, RECT const* rect, bool report = false) -> bool;
 };
 }  // namespace directx

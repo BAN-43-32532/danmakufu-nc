@@ -5,7 +5,7 @@ module;
 #include <dr_mp3.h>
 #include <vorbis/vorbisfile.h>
 
-module dnh.engine.audio;
+module dnc.engine.audio;
 import std;
 
 namespace engine::audio {
@@ -119,6 +119,7 @@ struct Mp3Decoder {
     ready = drmp3_init(&state, read_bytes, reposition, position, nullptr, &input, nullptr) != 0;
     if (!ready) return {};
     total = drmp3_get_pcm_frame_count(&state);
+    if (!total || total == DRMP3_UINT64_MAX) return {};
     return {codec::mp3, state.sampleRate, state.channels, total};
   }
 
@@ -126,12 +127,18 @@ struct Mp3Decoder {
     // Index on the first long seek only. dr_mp3 restores the bit reservoir and synthesis history.
     if (frame >= state.sampleRate && points.empty()) {
       auto count = static_cast<drmp3_uint32>(std::min<std::uint64_t>(total / state.sampleRate, 4096));
-      points.resize(count);
-      if (
-        !drmp3_calculate_seek_points(&state, &count, points.data())
-        || !drmp3_bind_seek_table(&state, count, points.data())
-      )
-        return false;
+      if (count > 0) {
+        points.resize(count);
+        if (!drmp3_calculate_seek_points(&state, &count, points.data()) || count == 0) {
+          points.clear();
+          return false;
+        }
+        points.resize(count);
+        if (!drmp3_bind_seek_table(&state, count, points.data())) {
+          points.clear();
+          return false;
+        }
+      }
     }
     if (!drmp3_seek_to_pcm_frame(&state, frame)) return false;
     return frame == 0 || state.currentPCMFrame == frame + state.delayInPCMFrames;
@@ -145,6 +152,7 @@ struct Mp3Decoder {
 struct OggDecoder {
   OggVorbis_File state{};
   bool           ready{};
+  bool           hole_resync{};
 
   ~OggDecoder() {
     if (ready) ov_clear(&state);
@@ -171,7 +179,15 @@ struct OggDecoder {
     if (!ready) return {};
     auto const* info   = ov_info(&state, 0);
     auto const  frames = ov_pcm_total(&state, -1);
-    if (!info || info->channels <= 0 || info->rate <= 0 || frames <= 0) return {};
+    if (
+      !info
+      || info->channels <= 0
+      || info->channels > static_cast<int>(max_decoder_channels)
+      || info->rate <= 0
+      || info->rate > static_cast<long>(max_decoder_sample_rate)
+      || frames <= 0
+    )
+      return {};
     for (int i = 1; i < ov_streams(&state); ++i) {
       auto const* next = ov_info(&state, i);
       if (!next || next->channels != info->channels || next->rate != info->rate) return {};
@@ -186,20 +202,34 @@ struct OggDecoder {
 
   auto seek(Input&, std::uint64_t frame) -> bool {
     auto const target = static_cast<ogg_int64_t>(frame);
-    return ov_pcm_seek(&state, target) == 0 && ov_pcm_tell(&state) == target;
+    if (ov_pcm_seek(&state, target) != 0 || ov_pcm_tell(&state) != target) return false;
+    hole_resync = false;
+    return true;
   }
 
   auto read(Input&, std::span<float> out, std::size_t frames) -> std::size_t {
-    float**    planar{};
-    auto const position  = ov_pcm_tell(&state);
-    auto const requested = static_cast<int>(std::min<std::size_t>(frames, INT_MAX));
+    float**     planar{};
+    ogg_int64_t position  = ov_pcm_tell(&state);
+    auto const  requested = static_cast<int>(std::min<std::size_t>(frames, INT_MAX));
     // Same retry budget as dnh-woo/platform/audio_vorbis_retry.hpp.
-    long       n{};
+    long        n{};
+    bool        saw_hole{};
     for (int attempt = 0; attempt < 4; ++attempt) {
-      n = ov_read_float(&state, &planar, requested, nullptr);
+      position = ov_pcm_tell(&state);
+      n        = ov_read_float(&state, &planar, requested, nullptr);
       if (n != OV_HOLE) break;
+      saw_hole    = true;
+      hole_resync = true;
     }
-    if (n <= 0 || ov_pcm_tell(&state) != position + n) return 0;
+    auto const after = ov_pcm_tell(&state);
+    if (n <= 0 || after < 0) return 0;
+    if (saw_hole || hole_resync) {
+      // After OV_HOLE, vorbisfile may resync pcm_offset forward to the next page's granulepos.
+      if (after < position + n) return 0;
+      if (after > position + n) hole_resync = false;
+    } else if (after != position + n) {
+      return 0;
+    }
     auto const channels = out.size() / frames;
     for (std::size_t c = 0; c < channels; ++c)
       for (long i = 0; i < n; ++i) out[static_cast<std::size_t>(i) * channels + c] = planar[c][i];
@@ -234,7 +264,8 @@ struct Decoder::Impl {
       if (!input.fetch(tag) || !input.fetch(size)) return std::unexpected(error::invalid_stream);
       auto const start  = input.tell();
       auto const padded = static_cast<std::uint64_t>(size) + (size & 1U);
-      if (padded > input.length - start) return std::unexpected(error::invalid_stream);
+      if (size > input.length - start) return std::unexpected(error::invalid_stream);
+      auto const skip = std::min<std::uint64_t>(padded, input.length - start);
       if (tag == 0x20746d66) {  // fmt
         if (size < sizeof(wav) || !input.fetch(wav)) return std::unexpected(error::invalid_stream);
         if (wav.format == 0xfffe) {
@@ -261,7 +292,7 @@ struct Decoder::Impl {
         payload = start;
         bytes   = size;
       }
-      if (!input.seek(start + padded)) return std::unexpected(error::seek_failed);
+      if (!input.seek(start + skip)) return std::unexpected(error::seek_failed);
     }
     if (!bytes || !wav.format) return std::unexpected(error::invalid_stream);
     if (!input.seek(payload)) return std::unexpected(error::seek_failed);
@@ -273,7 +304,14 @@ struct Decoder::Impl {
     }
     bool const pcm = wav.format == 1 && (wav.bits == 8 || wav.bits == 16 || wav.bits == 24 || wav.bits == 32);
     if (!pcm && !(wav.format == 3 && wav.bits == 32)) return std::unexpected(error::unsupported_format);
-    if (!wav.channels || !wav.rate || wav.alignment != wav.channels * (wav.bits / 8) || bytes % wav.alignment)
+    if (
+      !wav.channels
+      || wav.channels > max_decoder_channels
+      || !wav.rate
+      || wav.rate > max_decoder_sample_rate
+      || wav.alignment != wav.channels * (wav.bits / 8)
+      || bytes % wav.alignment
+    )
       return std::unexpected(error::invalid_stream);
     info = {codec::wav, wav.rate, wav.channels, bytes / wav.alignment};
     return {};
@@ -282,7 +320,8 @@ struct Decoder::Impl {
   auto open() -> status {
     std::uint32_t tag{};
     if (!input.seek(0) || !input.fetch(tag)) return std::unexpected(error::invalid_stream);
-    if (tag == 0x46464952) return wave();  // RIFF
+    if (tag == 0x46464952) return wave();                                      // RIFF
+    if (tag == 0x6468544d) return std::unexpected(error::unsupported_format);  // MThd
     if (!input.seek(0)) return std::unexpected(error::seek_failed);
     if (tag == 0x5367674f) {  // OggS
       // This vorbisfile ABI has a signed 32-bit tell callback on Windows.
@@ -305,9 +344,20 @@ auto Decoder::open(ByteSource source, bool cache_static) -> result<Decoder> {
   if (decoder.impl_->input.failed) return std::unexpected(error::read_failed);
   if (!result) return std::unexpected(result.error());
   auto const info = decoder.info();
-  if (!info.frames || !info.sample_rate || !info.channels) return std::unexpected(error::invalid_stream);
-  if (cache_static && info.uses_static_buffer(decoder.impl_->input.source.size())) {
-    std::vector<float> samples(info.frames * info.channels);
+  if (
+    !info.frames
+    || info.sample_rate == 0
+    || info.sample_rate > max_decoder_sample_rate
+    || info.channels == 0
+    || info.channels > max_decoder_channels
+  )
+    return std::unexpected(error::invalid_stream);
+  if (
+    cache_static
+    && info.uses_static_buffer(decoder.impl_->input.source.size())
+    && info.decoded_bytes_within(max_static_buffer_bytes)
+  ) {
+    std::vector<float> samples(static_cast<std::size_t>(info.frames * info.channels));
     if (decoder.read(samples) != info.frames) return std::unexpected(error::read_failed);
     decoder.impl_->resident = std::move(samples);
     decoder.impl_->cursor   = 0;

@@ -1,4 +1,5 @@
 #include "GcLibImpl.hpp"
+import std;
 #include "MainWindow.hpp"
 #include <SDL3/SDL_events.h>
 

@@ -46,8 +46,6 @@ public:
 
 private:
 	CRITICAL_SECTION cs_;
-	volatile DWORD idThread_;
-	volatile int countLock_;
 };
 
 //================================================================

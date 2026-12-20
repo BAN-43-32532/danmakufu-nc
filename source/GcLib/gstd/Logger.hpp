@@ -1,7 +1,6 @@
 #ifndef __GSTD_LOGGER__
 #define __GSTD_LOGGER__
 
-#include <memory>
 #include "File.hpp"
 #include "GstdConstant.hpp"
 #include "GstdUtility.hpp"

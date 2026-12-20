@@ -1,5 +1,5 @@
 #include "DirectGraphics.hpp"
-#include <chrono>
+import std;
 
 #include "Texture.hpp"
 
@@ -58,7 +58,7 @@ bool DirectGraphics::Initialize(HWND hWnd, DirectGraphicsConfig& config) {
   if (hWnd) GetClientRect(hWnd, &r);
   session.device.width  = r.right;
   session.device.height = r.bottom;
-  if (hWnd || session.request.offscreen || session.device.prefer_warp) session.start();
+  if ((hWnd || session.request.offscreen || session.device.prefer_warp) && !session.start()) return false;
   thisBase_ = this;
   camera2D_->Reset();
   if (rendering()) _InitializeDeviceState();
@@ -78,8 +78,7 @@ void DirectGraphics::_Restore() {
   textureTarget_ = NULL;
   _ReleaseDxResource();
   ++session.recoveries;
-  session.start();
-  session.failed = false;
+  if (!session.start()) return;
   _RestoreDxResource();
 }
 
@@ -201,7 +200,7 @@ auto DirectGraphics::clear_depth() -> void {
 void DirectGraphics::SetRenderTarget(ref_count_ptr<Texture> texture) {
   if (texture != NULL) {
     auto image = texture->asset();
-    if (!image || !image->target) throw gstd::wexception(L"Invalid render target");
+    if (!image || !image->target) return gstd::RuntimeFailure::report(L"Invalid render target");
     session.resolve(image);
     session.current = image->rt;
     ++session.targets;
@@ -407,19 +406,6 @@ void DxCamera::SetProjectionMatrix(float width, float height, float posNear, flo
 		clipFar_ = 1;
 	clipNear_ = posNear;
 	clipFar_ = posFar;
-
-	/*
-	ref_count_ptr<DxCamera2D> camera2D = graph->GetCamera2D();
-	woo::Vec2 pos = camera2D->GetLeftTopPosition();
-	double ratio = camera2D->GetRatio();
-	woo::Mat4 matScale;
-	woo::scale(&matScale, ratio, ratio, 1.0);
-	woo::Mat4 matTrans;
-	woo::translation(&matTrans, pos.x / width, pos.y / height, 0);
-
-	persMat = persMat * matScale;
-	persMat = persMat * matTrans;
-	*/
 }
 void DxCamera::UpdateDeviceProjectionMatrix()
 {

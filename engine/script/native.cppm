@@ -1,7 +1,7 @@
-export module dnh.engine.native;
+export module dnc.engine.native;
 import std;
-import dnh.engine.script;
-import dnh.engine.jobs;
+import dnc.engine.script;
+import dnc.engine.jobs;
 
 export namespace engine::script {
 enum class Jit : std::uint8_t { off, sync, async, offline };
@@ -16,60 +16,51 @@ struct SigningKey {
 
 class ReadAhead;
 
+struct Batch;
+using NumericLeafFn = double (*)(Batch*, unsigned, double const*, int) noexcept;
+using DirectLeafFn = double (*)(Batch*, std::uint32_t, double const*, std::uint32_t) noexcept;
+using GenericLeafFn = std::uint64_t (*)(Batch*, std::uint32_t, void const*, std::uint32_t) noexcept;
+using ValueAssignFn = bool (*)(Batch*, void*, std::uint64_t, std::uint32_t) noexcept;
+using ArrayIndexFn  = bool (*)(std::uint64_t, double, std::uint64_t*) noexcept;
+using ValueToBoolFn = std::uint32_t (*)(std::uint64_t, std::uint32_t) noexcept;
+
+struct NativeRuntimeSymbols {
+  static constexpr unsigned generic_id = static_cast<unsigned>(NumericBinding::player_y) + 1;
+  static constexpr unsigned assign_id = generic_id + 1, index_id = generic_id + 2, bool_id = generic_id + 3;
+  static constexpr unsigned direct_id = bool_id + 1, update_id = direct_id + 1;
+  bool (*array_update)(Batch*, void*, unsigned) noexcept{};
+  DirectLeafFn                          direct_leaf{};
+  NumericLeafFn                         numeric_bridge{};
+  std::array<NumericLeafFn, generic_id> numeric_direct{};
+  GenericLeafFn                         generic_leaf{};
+  ValueAssignFn                         value_assign{};
+  ArrayIndexFn                          array_index{};
+  ValueToBoolFn                         value_to_bool{};
+};
+
 struct Options {
-  Jit                    mode{};
-  Isa                    target{};
-  jobs::JobSystem*       jobs{};
-  std::atomic<unsigned>* builds{};
-  std::uintptr_t         bridge{};
-  // Link-time symbols, never used for runtime dispatch.
-  std::uintptr_t bind_min{}, bind_max{}, bind_log{}, bind_log10{}, bind_sin{}, bind_cos{}, bind_tan{}, bind_asin{},
-    bind_acos{}, bind_atan{}, bind_power{}, bind_atan2{}, bind_get_x{}, bind_get_y{}, bind_get_speed{},
-    bind_get_angle{}, bind_set_x{}, bind_set_y{}, bind_set_speed{}, bind_set_angle{}, bind_shot_a1{}, bind_deleted{},
-    bind_render_z{}, bind_alpha{}, bind_scale{}, bind_position{}, bind_priority{}, bind_vertex{}, bind_render_x_set{},
-    bind_render_y_set{}, bind_player_x{}, bind_player_y{};
-
-  // Options is owned by the executor session and copied into background jobs.
-  std::shared_ptr<SigningKey> signing = std::make_shared<SigningKey>();
-
-  ReadAhead* queue{};
-  bool       speculative{};
+  Jit                         mode{};
+  Isa                         target{};
+  jobs::JobSystem*            jobs{};
+  std::atomic<unsigned>*      builds{};
+  NativeRuntimeSymbols        symbols{};
+  std::shared_ptr<SigningKey> signing = std::make_unique<SigningKey>();
+  ReadAhead*                  queue{};
+  bool                        speculative{};
 
   auto symbol(unsigned ordinal) const noexcept -> std::uintptr_t {
-    switch (static_cast<NumericBinding>(ordinal)) {
-    case NumericBinding::min         : return bind_min ? bind_min : bridge;
-    case NumericBinding::max         : return bind_max ? bind_max : bridge;
-    case NumericBinding::log         : return bind_log ? bind_log : bridge;
-    case NumericBinding::log10       : return bind_log10 ? bind_log10 : bridge;
-    case NumericBinding::sin         : return bind_sin ? bind_sin : bridge;
-    case NumericBinding::cos         : return bind_cos ? bind_cos : bridge;
-    case NumericBinding::tan         : return bind_tan ? bind_tan : bridge;
-    case NumericBinding::asin        : return bind_asin ? bind_asin : bridge;
-    case NumericBinding::acos        : return bind_acos ? bind_acos : bridge;
-    case NumericBinding::atan        : return bind_atan ? bind_atan : bridge;
-    case NumericBinding::power       : return bind_power ? bind_power : bridge;
-    case NumericBinding::atan2       : return bind_atan2 ? bind_atan2 : bridge;
-    case NumericBinding::get_x       : return bind_get_x ? bind_get_x : bridge;
-    case NumericBinding::get_y       : return bind_get_y ? bind_get_y : bridge;
-    case NumericBinding::get_speed   : return bind_get_speed ? bind_get_speed : bridge;
-    case NumericBinding::get_angle   : return bind_get_angle ? bind_get_angle : bridge;
-    case NumericBinding::set_x       : return bind_set_x ? bind_set_x : bridge;
-    case NumericBinding::set_y       : return bind_set_y ? bind_set_y : bridge;
-    case NumericBinding::set_speed   : return bind_set_speed ? bind_set_speed : bridge;
-    case NumericBinding::set_angle   : return bind_set_angle ? bind_set_angle : bridge;
-    case NumericBinding::shot_a1     : return bind_shot_a1 ? bind_shot_a1 : bridge;
-    case NumericBinding::deleted     : return bind_deleted ? bind_deleted : bridge;
-    case NumericBinding::render_z    : return bind_render_z ? bind_render_z : bridge;
-    case NumericBinding::alpha       : return bind_alpha ? bind_alpha : bridge;
-    case NumericBinding::scale       : return bind_scale ? bind_scale : bridge;
-    case NumericBinding::position    : return bind_position ? bind_position : bridge;
-    case NumericBinding::priority    : return bind_priority ? bind_priority : bridge;
-    case NumericBinding::vertex      : return bind_vertex ? bind_vertex : bridge;
-    case NumericBinding::render_x_set: return bind_render_x_set ? bind_render_x_set : bridge;
-    case NumericBinding::render_y_set: return bind_render_y_set ? bind_render_y_set : bridge;
-    case NumericBinding::player_x    : return bind_player_x ? bind_player_x : bridge;
-    case NumericBinding::player_y    : return bind_player_y ? bind_player_y : bridge;
-    default                          : return bridge;
+    if (ordinal < symbols.numeric_direct.size()) {
+      auto fn = symbols.numeric_direct[ordinal];
+      return reinterpret_cast<std::uintptr_t>(fn ? fn : symbols.numeric_bridge);
+    }
+    switch (ordinal) {
+    case NativeRuntimeSymbols::update_id: return reinterpret_cast<std::uintptr_t>(symbols.array_update);
+    case NativeRuntimeSymbols::direct_id: return reinterpret_cast<std::uintptr_t>(symbols.direct_leaf);
+    case NativeRuntimeSymbols::generic_id: return reinterpret_cast<std::uintptr_t>(symbols.generic_leaf);
+    case NativeRuntimeSymbols::assign_id: return reinterpret_cast<std::uintptr_t>(symbols.value_assign);
+    case NativeRuntimeSymbols::index_id: return reinterpret_cast<std::uintptr_t>(symbols.array_index);
+    case NativeRuntimeSymbols::bool_id: return reinterpret_cast<std::uintptr_t>(symbols.value_to_bool);
+    default: return 0;
     }
   }
 };
@@ -105,7 +96,8 @@ struct Batch {
   void const*           constants{};
   void*                 context{};
   bool                  failed{};
-  unsigned              missing_level{};
+  unsigned              missing_level{}, local_capacity{};
+  std::uint32_t         active_pc{};
 };
 
 struct Output {
@@ -118,24 +110,69 @@ struct Counters {
   unsigned compiled{}, loaded{}, rejected{}, traces{};
 };
 
+using NativeEntry = unsigned (*)(void const*, void const*, Batch*, void const*);
+
+struct SiteMeta {
+  std::uintptr_t entry{};
+  std::uint32_t  locals{}, globals{}, capture{}, extent{};
+  std::uint32_t  flow_start{~0u};
+  Output         expr_result{};
+
+  [[nodiscard]] auto accepts(Batch& batch) const noexcept -> bool {
+    if (batch.global_count < globals ||
+        (batch.local_count < locals && (flow_start == ~0u || batch.local_capacity < locals))) return false;
+    if (capture && capture != batch.outer_level) {
+      batch.missing_level = capture;
+      return false;
+    }
+    return !capture || (batch.outer && batch.outer_count >= extent);
+  }
+
+  [[nodiscard]] auto finish(Batch& batch, unsigned result) const noexcept -> Output {
+    if (flow_start == ~0u) return result ? expr_result : Output{};
+    // Only publish cells actually assigned before a branch, side exit or failure.
+    auto const* bytes = static_cast<std::byte const*>(batch.locals);
+    for (auto n = locals; n > batch.local_count; --n) {
+      std::uint64_t bits;
+      std::memcpy(&bits, bytes + (n - 1) * sizeof(bits), sizeof(bits));
+      if (bits != 0xfffc000000000000ULL) {
+        batch.local_count = n;
+        break;
+      }
+    }
+    return result == flow_start ? Output{} : Output{0, 0, result};
+  }
+};
+
+// Borrowed for the lifetime of the owning script's immutable Native state.
+struct NativeView {
+  std::uint32_t const* site_index{};
+  SiteMeta const*      meta{};
+  std::size_t          code_size{};
+
+  [[nodiscard]] auto find(std::uint32_t pc) const noexcept -> SiteMeta const* {
+    if (pc >= code_size) return nullptr;
+    auto const id = site_index[pc];
+    return id ? &meta[id - 1] : nullptr;
+  }
+};
+
 class Native {
   struct State;
   // Detached compute work owns the immutable lowering plan until publication.
   // The final worker or script owner releases the code pages.
   std::shared_ptr<State> state_;
-  bool                   deferred_{};
 
  public:
   void               prepare(Program const&, Cache const&, Options const&);
   [[nodiscard]] auto stats() const noexcept -> Counters;
-  [[nodiscard]] auto lookup(Site where) -> Trace const*;
-  [[nodiscard]] auto evaluate(unsigned pc, Batch& batch, void const* constants) -> Output;
-  void               index(Program&) const;
+  [[nodiscard]] auto lookup(Site where, Program const* program = nullptr) -> Trace const*;
+  [[nodiscard]] auto evaluate(unsigned pc, Batch& batch, void const* constants, Program const* program = nullptr)
+    -> Output;
+  [[nodiscard]] auto snapshot() const noexcept -> NativeView;
+  void index(Program&) const;
 
-  bool pending() const noexcept { return deferred_; }
-
-  void activate(Program&, unsigned pc, bool loop);
-  void mark(std::span<Instruction>) const noexcept;
+  void mark(Program&) const noexcept;
   void execute(Trace const& trace, std::span<double, Trace::registers> cells, unsigned trips) const noexcept;
   [[nodiscard]] auto executable() const noexcept -> bool;
 };

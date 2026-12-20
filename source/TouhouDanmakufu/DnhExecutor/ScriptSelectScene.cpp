@@ -1,4 +1,5 @@
 #include"ScriptSelectScene.hpp"
+import std;
 #include"System.hpp"
 
 /**********************************************************

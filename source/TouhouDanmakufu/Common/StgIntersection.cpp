@@ -1,7 +1,7 @@
-#include "../../GcLib/gstd/Order.hpp"
 #include <climits>
-#include <limits>
 #include "StgIntersection.hpp"
+import std;
+#include "../../GcLib/gstd/Order.hpp"
 #include "StgEnemy.hpp"
 #include "StgPlayer.hpp"
 #include "StgShot.hpp"
@@ -10,13 +10,13 @@
 /**********************************************************
 //StgIntersectionManager
 **********************************************************/
-StgIntersectionManager::StgIntersectionManager()
+StgIntersectionManager::StgIntersectionManager(int screenWidth,int screenHeight)
 {
 	DirectGraphics* graphics = DirectGraphics::GetBase();
-	int screenWidth = graphics->GetScreenWidth();
+	if(!screenWidth)screenWidth=graphics->GetScreenWidth();
 	// Legacy Morton cells use a square based on width. Changing them changes
   // callback order. The independent grid covers the full logical viewport.
-  int screenHeight = graphics->GetScreenHeight();
+  if(!screenHeight)screenHeight=graphics->GetScreenHeight();
   constexpr int margin = 100; // Woo intersection registration margin
 
 	_CreatePool(2);
@@ -58,12 +58,41 @@ auto envelope(Target& t) -> engine::ecs::Box {
   };
 }
 
+auto identity(Target const& t)->std::uint64_t{
+    if(t->world)return (std::uint64_t(t->generation.generation)<<32)|unsigned(t->normal);
+    auto obj=t->GetObject();
+    if(auto* shell=dynamic_cast<DxScriptObjectBase*>(obj.GetPointer()))
+        return (std::uint64_t(shell->trace_generation)<<32)|unsigned(shell->GetObjectID());
+    return ~std::uint64_t{};
+}
 void deliver(Target targetA, Target targetB) {
+  auto* tap=woo::Order::active();
+  auto a=tap?identity(targetA):0,b=tap?identity(targetB):0;
+
   // Grazeの関係で、先に自機の当たり判定をする必要がある。
+  auto* world=targetA->world;
+  auto id=targetA->normal;
+  if(world && targetA->GetTargetType()==StgIntersectionTarget::TYPE_PLAYER_SHOT &&
+     targetB->GetTargetType()==StgIntersectionTarget::TYPE_ENEMY &&
+     world->Same(id,targetA->generation) && world->Shot(id) && !world->Extras().contacts.find(id)){
+    auto enemy=targetB->GetObject();
+    int other=enemy!=NULL?enemy->GetDxScriptObjectID():-1;
+    if(tap){tap->observe(woo::Order::hit,a,b);woo::Order::mark(woo::Order::hit,-1,other);}
+    ShotView(*world,id).Intersect(targetA,targetB);
+    auto& state=world->Extras().records.get(id);
+    state.SetIntersected();
+    if(enemy!=NULL){
+      state.AddIntersectedId(other);
+      if(tap){tap->observe(woo::Order::hit,b,a);woo::Order::mark(woo::Order::hit,other,-1);}
+      enemy->Intersect(targetB,targetA);
+      if(enemy!=NULL){enemy->SetIntersected();if(world->Same(id,targetA->generation))enemy->AddIntersectedId(-1);}
+    }
+    return;
+  }
   ref_count_weak_ptr<StgIntersectionObject>::unsync objA = targetA->GetObject();
   ref_count_weak_ptr<StgIntersectionObject>::unsync objB = targetB->GetObject();
   if (objA != NULL) {
-    if(woo::Order::current) woo::Order::mark(woo::Order::hit,objA->GetDxScriptObjectID(),objB!=NULL?objB->GetDxScriptObjectID():-1);
+    if(tap){tap->observe(woo::Order::hit,a,b);woo::Order::mark(woo::Order::hit,objA->GetDxScriptObjectID(),objB!=NULL?objB->GetDxScriptObjectID():-1);}
     objA->Intersect(targetA, targetB);
     if(objA!=NULL)objA->SetIntersected();
 
@@ -74,7 +103,7 @@ void deliver(Target targetA, Target targetB) {
   }
 
   if (objB != NULL) {
-    if(woo::Order::current) woo::Order::mark(woo::Order::hit,objB->GetDxScriptObjectID(),objA!=NULL?objA->GetDxScriptObjectID():-1);
+    if(tap){tap->observe(woo::Order::hit,b,a);woo::Order::mark(woo::Order::hit,objB->GetDxScriptObjectID(),objA!=NULL?objA->GetDxScriptObjectID():-1);}
     objB->Intersect(targetB, targetA);
     if(objB!=NULL)objB->SetIntersected();
     if (objB!=NULL && objA != NULL) {
@@ -105,7 +134,7 @@ void StgIntersectionCheckList::Configure(double left, double top, double right, 
 
 void StgIntersectionCheckList::Run(Strategy strategy) {
   auto* ctx     = woo::BatchContext::active;
-  auto* profile = woo::Profile::current;
+  auto* profile = woo::Profile::get();
   auto& s       = *scratch_;
   for (auto const& group: groups_) {
     auto                  rows      = std::span(targets_).subspan(group.first, group.rows);
@@ -402,9 +431,7 @@ bool StgIntersectionManager::IsIntersected(DxWidthLine& line1, DxWidthLine& line
 }
 void StgIntersectionManager::_ResetPoolObject(gstd::ref_count_ptr<StgIntersectionTarget>::unsync& obj)
 {
-	//	ELogger::WriteTop(StringUtility::Format("_ResetPoolObject:start:%s)", obj->GetInfoAsString().c_str()));
-	obj->obj_ = NULL;
-	//	ELogger::WriteTop("_ResetPoolObject:end");
+	obj->SetObject({});
 }
 gstd::ref_count_ptr<StgIntersectionTarget>::unsync StgIntersectionManager::_CreatePoolObject(int type)
 {
@@ -604,7 +631,7 @@ void StgIntersectionObject::ClearIntersectionRelativeTarget()
 	if(!data)return;
 	for (int iTarget = 0; iTarget < data->targets.size(); iTarget++) {
 		ref_count_weak_ptr<StgIntersectionTarget>::unsync target = data->targets[iTarget];
-		target->SetObject(NULL);
+		target->SetObject({});
 	}
 	data->targets.clear();
 }

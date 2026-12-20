@@ -1,4 +1,4 @@
-export module dnh.engine.simd;
+export module dnc.engine.simd;
 import std;
 
 export namespace engine::simd {

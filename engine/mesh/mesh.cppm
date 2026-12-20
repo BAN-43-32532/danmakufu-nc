@@ -1,7 +1,7 @@
-export module dnh.engine.mesh;
+export module dnc.engine.mesh;
 import std;
-export import dnh.engine.core.types;
-export import dnh.engine.math;
+export import dnc.engine.core.types;
+export import dnc.engine.math;
 
 export namespace engine::mesh {
 struct Color {

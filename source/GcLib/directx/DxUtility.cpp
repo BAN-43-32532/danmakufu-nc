@@ -1,4 +1,5 @@
 #include "DxUtility.hpp"
+import std;
 
 using namespace gstd;
 using namespace directx;

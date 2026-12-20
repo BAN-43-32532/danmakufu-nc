@@ -18,7 +18,7 @@ ENTRY = re.compile(r'\b(\w+)::(CreateInstance|GetInstance|GetBase|DeleteInstance
 def scan(db):
     inventory = Counter()
     cmake = (ROOT/'CMakeLists.txt').read_text(encoding='utf-8')
-    for section in re.findall(r'target_(?:link_libraries|sources|include_directories)\s*\(\s*dnh_engine\b[^)]*\)',cmake,re.S):
+    for section in re.findall(r'target_(?:link_libraries|sources|include_directories)\s*\(\s*dnc_engine\b[^)]*\)',cmake,re.S):
         if re.search(r'woo_(?:common|base)|(?:GcLib|TouhouDanmakufu)/|\$\{(?:common|executor|gstd|config)\}',section):
             raise SystemExit(f'Forbidden engine build edge: {section}')
     known = set()
@@ -63,7 +63,7 @@ def scan(db):
             rel=p.relative_to(ROOT).as_posix()
             if rel.startswith(OLD):
                 units.add(rel)
-            if 'dnh_engine.dir/' in item.get('output','').replace('\\','/') and rel.startswith(OLD):
+            if 'dnc_engine.dir/' in item.get('output','').replace('\\','/') and rel.startswith(OLD):
                 raise SystemExit(f'Legacy source compiled into engine: {rel}')
     if not units and known:
         raise SystemExit('No legacy translation units in compile database')

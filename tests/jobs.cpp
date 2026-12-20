@@ -1,15 +1,8 @@
-#include <atomic>
-#include <barrier>
-#include <coroutine>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <expected>
-#include <memory>
-#include <source_location>
-#include <thread>
-#include <vector>
-import dnh.engine.jobs;
+import std;
+import dnc.engine.jobs;
 
 namespace {
 using namespace engine::jobs;
@@ -28,15 +21,15 @@ auto chain(int n) -> AsyncTask<int> {
 }
 
 auto hop(JobSystem& pool) -> AsyncTask<void> {
-  co_await pool.on_loading();
+  check((co_await pool.on_loading()).has_value());
   check(pool.is_loading_thread() && !pool.is_loading_idle());
   auto const id = std::this_thread::get_id();
-  co_await pool.on_compute();
+  check((co_await pool.on_compute()).has_value());
   check(!pool.is_loading_thread() && id != std::this_thread::get_id());
   int n{};
   pool.parallel_for(19, 2, [&](std::size_t) { ++n; });
   check(n == 19);
-  co_await pool.on_loading();
+  check((co_await pool.on_loading()).has_value());
   check(id == std::this_thread::get_id());
 }
 
@@ -49,8 +42,8 @@ auto nested(JobSystem& pool) -> AsyncTask<engine::result<int>> {
 
 auto migrated_chain(JobSystem& pool, int n) -> AsyncTask<int> {
   if (n == 0) {
-    co_await pool.on_compute();
-    co_await pool.on_loading();
+    check((co_await pool.on_compute()).has_value());
+    check((co_await pool.on_loading()).has_value());
     co_return 0;
   }
   auto const depth = co_await migrated_chain(pool, n - 1);
@@ -105,6 +98,76 @@ void ranges(JobSystem& jobs) {
     gate.arrive_and_wait();
   });
   check(foreign == 1);
+}
+
+auto switch_compute(JobSystem& pool) -> AsyncTask<engine::status> { co_return co_await pool.on_compute(); }
+
+auto switch_loading(JobSystem& pool) -> AsyncTask<engine::status> { co_return co_await pool.on_loading(); }
+
+void worker_safety() {
+  JobSystem jobs;
+  check(jobs.start({2}).has_value());
+  std::atomic<bool> load_done{};
+  check(jobs.post_loading([&] {
+    check(jobs.is_loading_thread());
+    check(jobs.compute_workers() == 0);
+    auto const self = std::this_thread::get_id();
+    int        sum{};
+    jobs.parallel_for(64, 4, [&](std::size_t i) {
+      check(std::this_thread::get_id() == self);
+      sum += static_cast<int>(i);
+    });
+    check(sum == 64 * 63 / 2);
+    // Calling wait_loading_idle from the loading worker must not self-deadlock.
+    jobs.wait_loading_idle();
+    load_done.store(true, std::memory_order_release);
+    load_done.notify_one();
+  }));
+  load_done.wait(false, std::memory_order_acquire);
+
+  std::atomic<bool> entered{}, release{}, compute_done{};
+  check(jobs.post_loading([&] {
+    entered.store(true, std::memory_order_release);
+    entered.notify_one();
+    release.wait(false, std::memory_order_acquire);
+  }));
+  entered.wait(false, std::memory_order_acquire);
+
+  check(jobs.post_compute([&] {
+    check(!jobs.is_loading_thread());
+    check(jobs.compute_workers() == 0);
+    auto const self = std::this_thread::get_id();
+    int        sum{};
+    jobs.parallel_for(64, 4, [&](std::size_t i) {
+      check(std::this_thread::get_id() == self);
+      sum += static_cast<int>(i);
+    });
+    check(sum == 64 * 63 / 2);
+    // Compute worker can wait for loading idle once loading is released.
+    release.store(true, std::memory_order_release);
+    release.notify_one();
+    jobs.wait_loading_idle();
+    check(jobs.is_loading_idle());
+    compute_done.store(true, std::memory_order_release);
+    compute_done.notify_one();
+  }));
+  compute_done.wait(false, std::memory_order_acquire);
+
+  {
+    JobSystem local;
+    check(local.start({2}).has_value());
+    std::atomic<bool> stopped{};
+    check(local.post_compute([&] {
+      local.stop();
+      check(local.compute_workers() == 0);
+      stopped.store(true, std::memory_order_release);
+      stopped.notify_one();
+    }));
+    stopped.wait(false, std::memory_order_acquire);
+    local.stop();
+    check(sync_wait(switch_compute(local)) == std::unexpected(engine::error::platform_unavailable));
+    check(sync_wait(switch_loading(local)) == std::unexpected(engine::error::platform_unavailable));
+  }
 }
 }  // namespace
 
@@ -161,6 +224,8 @@ int main() {
   }
   check(drained == 42);
   std::puts("FIFO, parallel ranges, channel hops, shutdown passed");
+  worker_safety();
+  std::puts("worker safety and stopped Switch passed");
   check(sync_wait(chain(50000)) == 50000);
   std::puts("symmetric transfer depth=50000 passed");
 }

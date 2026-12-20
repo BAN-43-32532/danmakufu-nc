@@ -10,11 +10,12 @@ $encodings = @(
     [Text.UnicodeEncoding]::new($false, $false, $true)
 )
 $work = (New-Item -ItemType Directory -Path ("unicode-" + [guid]::NewGuid())).FullName
-Copy-Item -LiteralPath $Exe -Destination "$work/dnh_woo2.exe"
+Copy-Item -LiteralPath $Exe -Destination "$work/dnc.exe"
 
-function Test-Package([string]$Expected, [bool]$Failure = $false) {
-    $process = Start-Process -FilePath "$work/dnh_woo2.exe" -WorkingDirectory $work -ArgumentList '--headless --frames 3' -NoNewWindow -PassThru -Wait -RedirectStandardOutput "$work/out" -RedirectStandardError "$work/err"
-    $bytes = [IO.File]::ReadAllBytes("$work/dnh_woo2.log")
+function Test-Package([string]$Expected, [bool]$Failure = $false, [string]$Page = '') {
+    Remove-Item -LiteralPath "$work/dnc.log" -ErrorAction SilentlyContinue
+    $process = Start-Process -FilePath "$work/dnc.exe" -WorkingDirectory $work -ArgumentList "--headless --frames 3 $Page" -NoNewWindow -PassThru -Wait -RedirectStandardOutput "$work/out" -RedirectStandardError "$work/err"
+    $bytes = [IO.File]::ReadAllBytes("$work/dnc.log")
     $log = [Text.UTF8Encoding]::new($false,$true).GetString($bytes)
     if (($process.ExitCode -ne 0) -ne $Failure -or $log -notmatch $Expected) {
         throw "$work exit=$($process.ExitCode) expected=$Expected $log"
@@ -91,9 +92,9 @@ Write-Output "36 encoding pairs, Unicode operations, save/load, nested and dupli
 function Test-CacheRun([string]$Text, [bool]$Hit, [switch]$Bypass) {
     $arguments='--headless --frames 3 --profile'
     if ($Bypass) { $arguments+=' --no-script-cache' }
-    $run=Start-Process -FilePath "$work/dnh_woo2.exe" -WorkingDirectory $work -ArgumentList $arguments -NoNewWindow -PassThru -Wait -RedirectStandardOutput "$work/out" -RedirectStandardError "$work/err"
+    $run=Start-Process -FilePath "$work/dnc.exe" -WorkingDirectory $work -ArgumentList $arguments -NoNewWindow -PassThru -Wait -RedirectStandardOutput "$work/out" -RedirectStandardError "$work/err"
     $profile=Get-Content "$work/err" -Raw
-    $log=Get-Content "$work/dnh_woo2.log" -Encoding utf8 -Raw
+    $log=Get-Content "$work/dnc.log" -Encoding utf8 -Raw
     if ($run.ExitCode -or $profile -notmatch 'cache_hits=(\d+) programs=(\d+)' -or $Matches[2] -eq '0' -or
         (($Matches[1] -eq $Matches[2]) -ne $Hit) -or !$log.Contains($Text)) { throw "$work $profile $Text" }
 }
@@ -105,3 +106,51 @@ Test-CacheRun 'revision in string' $false
 Test-CacheRun 'revision in string' $true
 Test-CacheRun 'revision in string' $false -Bypass
 Test-CacheRun 'revision in string' $true
+
+# Verify UTF-8 stderr separately from the file logger.
+[IO.File]::WriteAllText("$work/test.dnh", "#TouhouDanmakufu[Package]`n@MainLoop {`n    RaiseError(`"停止🌟`");`n}", $encodings[4])
+Test-Package '停止🌟' $true
+$diagnostic = [IO.File]::ReadAllText("$work/err", $encodings[1])
+if (!$diagnostic.Contains('停止🌟') -or !$diagnostic.Contains('line(行)=3') -or !$diagnostic.Contains('RaiseError(')) {
+    throw "Runtime diagnostic lost its message, line or source text. $diagnostic"
+}
+[IO.File]::WriteAllBytes("$work/test.dnh", [byte[]](255,254,97))
+Test-Package 'Invalid text encoding' $true
+[IO.File]::WriteAllText("$work/test.dnh", "#TouhouDanmakufu[Package]`n@Initialize {`n    WriteLog(`"unfinished`n}", $encodings[4])
+Test-Package 'test\.dnh.*line\[3\]' $true
+
+# GBK-only definition path, source and include. Test an ambiguous include again with a warm cache.
+$gbk = [Text.Encoding]::GetEncoding(936)
+[IO.File]::WriteAllText("$work/th_dnh.def", "package.script.main=国.dnh", $gbk)
+[IO.File]::WriteAllText("$work/国.dnh", "#TouhouDanmakufu[Package]`n#include `"./part.txt`"`n@Initialize { CheckPart(); WriteLog(`"国`"); }`n@MainLoop {}", $gbk)
+[IO.File]::WriteAllText("$work/part.txt", 'function CheckPart() { WriteLog("中"); }', $gbk)
+Test-Package '(?s)中.*国' $false '--codepage=cp936'
+[IO.File]::WriteAllText("$work/th_dnh.def", "package.script.main=test.dnh", $gbk)
+[IO.File]::WriteAllText("$work/test.dnh", "#TouhouDanmakufu[Package]`n#include `"./part.txt`"`n@Initialize { CheckPart(); }`n@MainLoop {}", $gbk)
+Test-Package 'ﾖﾐ' $false '--codepage=auto'
+Test-Package '中' $false '--codepage=cp936'
+Test-Package 'ﾖﾐ' $false '--codepage=cp932'
+Copy-Item (Join-Path (Split-Path $Exe) 'dnc_config.exe') -Destination $work
+$p = Start-Process "$work/dnc_config.exe" -WorkingDirectory $work -ArgumentList '--script_codepage=cp936' -NoNewWindow -PassThru -Wait
+if ($p.ExitCode -or (Test-Path "$work/config.dat")) { throw 'Codepage persistence' }
+Test-Package '中'
+Test-Package 'ﾖﾐ' $false '--codepage=auto'
+Test-Package '中'
+$p = Start-Process "$work/dnc.exe" -WorkingDirectory $work -ArgumentList '--headless --frames 1 --codepage=bad' -NoNewWindow -PassThru -Wait
+if ($p.ExitCode -ne 1) { throw 'Accepted invalid codepage' }
+
+foreach ($case in @(@('--precompile 国.dnh',0), @('--precompile 国.dnh --codepage=cp932',1), @('--codepage=auto --precompile 国.dnh',0))) {
+    $p = Start-Process "$work/dnc.exe" -WorkingDirectory $work -ArgumentList $case[0] -NoNewWindow -PassThru -Wait -RedirectStandardOutput "$work/out" -RedirectStandardError "$work/err"
+    if ($p.ExitCode -ne $case[1] -or (Get-Content "$work/out" -Raw) -notmatch "failures=$($case[1])\s*$") {
+        throw "GBK precompile $case $(Get-Content "$work/err" -Raw)"
+    }
+}
+$effect = "// 国`nfloat4 ps(float2 uv:TEXCOORD0):COLOR0{return float4(uv,0,1);}`ntechnique Render { pass P0 { PixelShader=compile ps_3_0 ps(); } }"
+[IO.File]::WriteAllText("$work/gbk.fx", $effect, $gbk)
+foreach ($page in 'auto','cp936','cp932') {
+    $p = Start-Process "$work/dnc.exe" -WorkingDirectory $work -ArgumentList "--precompile gbk.fx --codepage=$page" -NoNewWindow -PassThru -Wait -RedirectStandardOutput "$work/out" -RedirectStandardError "$work/err"
+    if ($page -eq 'cp932') {
+        if ($p.ExitCode -ne 1 -or (Get-Content "$work/err" -Raw) -notmatch 'invalid text encoding') { throw 'CP932 accepted GBK shader' }
+    } elseif ($p.ExitCode -or (Get-Content "$work/out" -Raw) -notmatch 'shaders=1') { throw 'GBK shader compile failed' }
+}
+'CP936 definition path, package, include, warm cache, CLI precedence and offline script and shader compile passed'

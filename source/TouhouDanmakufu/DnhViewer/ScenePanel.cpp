@@ -73,18 +73,6 @@ void ScenePanel::LocateParts()
 	int gHeight = 480;
 
 	if (!bFixedArea_) {
-/*
-		if (gWidth > gHeight * 4 / 3) { //横幅が広い
-			gWidth = gHeight * 4 / 3;
-			gHeight = gWidth * 3 / 4;
-			gHeight = gHeight > wHeight ? wHeight : gHeight;
-			gWidth = gHeight * 4 / 3;
-		} else { //縦幅が広い
-			gHeight = gWidth * 3 / 4;
-			gHeight = gHeight > wHeight ? wHeight : gHeight;
-			gWidth = gHeight * 4 / 3;
-		}
-*/
 		DnhConfiguration* config = DnhConfiguration::CreateInstance();
 		int screenWidth = config->GetScreenWidth();
 		int screenHeight = config->GetScreenHeight();
@@ -247,23 +235,6 @@ LRESULT ScenePanel::ScriptPathPanel::_WindowProcedure(HWND hWnd, UINT uMsg, WPAR
 	case WM_COMMAND: {
 		int id = wParam & 0xffff; // LOWORD(wParam);
 		if (id == buttonPath_.GetWindowId()) {
-/*
-				std::string path;
-				path.resize(MAX_PATH*4);
-				OPENFILENAME ofn;
-				ZeroMemory(&ofn, sizeof(OPENFILENAME));
-				ofn.lStructSize = sizeof(OPENFILENAME);
-				ofn.hwndOwner = hWnd_;
-				ofn.nMaxFile = path.size();
-				ofn.lpstrFile = &path[0];
-				ofn.Flags = OFN_EXPLORER | OFN_HIDEREADONLY;
-				ofn.nFilterIndex = 1;
-				ofn.lpstrDefExt = ".txt";
-				ofn.lpstrFilter = "全てのファイル (*.*)\0*.*\0";
-				ofn.lpstrTitle = "スクリプトを開く";
-				if (GetOpenFileName(&ofn))
-					editPath_.SetText(path);
-*/
 			std::wstring path = editPath_.GetText();
 			dialogSelect_->ShowModal(path);
 

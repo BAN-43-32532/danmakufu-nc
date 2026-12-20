@@ -1,4 +1,5 @@
 #include "RenderObject.hpp"
+import std;
 
 #include "DirectGraphics.hpp"
 #include "Shader.hpp"
@@ -335,23 +336,21 @@ void RenderObject::_SetCoordinate2dDeviceMatrix()
 }
 void RenderObject::SetTexture(Texture* texture, int stage)
 {
+	if (stage < 0 || static_cast<std::size_t>(stage) >= texture_.size())
+		return;
 	if (texture == NULL)
 		texture_[stage] = NULL;
-	else {
-		if (stage >= texture_.size())
-			return;
+	else
 		texture_[stage] = new Texture(texture);
-	}
 }
 void RenderObject::SetTexture(ref_count_ptr<Texture> texture, int stage)
 {
+	if (stage < 0 || static_cast<std::size_t>(stage) >= texture_.size())
+		return;
 	if (texture == NULL)
 		texture_[stage] = NULL;
-	else {
-		if (stage >= texture_.size())
-			return;
+	else
 		texture_[stage] = texture;
-	}
 }
 void RenderObject::BeginShader()
 {
@@ -399,10 +398,13 @@ void RenderObjectTLX::Render()
     if(permit)view=camera->GetMatrix();
     if(tlx_matrix(mat,position_,angle_,scale_,permit?&view:nullptr)){
 		//頂点情報のコピーをとる
-		vertCopy_.Copy(vertex_);
+		int const count = GetVertexCount();
+		int const bytes = count * strideVertexStreamZero_;
+		if (vertCopy_.GetSize() < bytes) vertCopy_.SetSize(bytes);
+		if (bytes > 0) std::memcpy(vertCopy_.GetPointer(), vertex_.GetPointer(), bytes);
 
 		//各頂点と行列の積を計算する
-		transform_vertices(vertCopy_, GetVertexCount(), mat);
+		transform_vertices(vertCopy_, count, mat);
 
 		//描画
 		BeginShader();
@@ -1187,10 +1189,13 @@ void SpriteList2D::Render()
 		}
 
 		//頂点情報のコピーをとる
-		vertCopy_.Copy(vertex_);
+		int const count = GetVertexCount();
+		int const bytes = count * strideVertexStreamZero_;
+		if (vertCopy_.GetSize() < bytes) vertCopy_.SetSize(bytes);
+		if (bytes > 0) std::memcpy(vertCopy_.GetPointer(), vertex_.GetPointer(), bytes);
 
 		//各頂点と行列の積を計算する
-		transform_vertices(vertCopy_, GetVertexCount(), mat);
+		transform_vertices(vertCopy_, count, mat);
 
 		//描画
 		int oldSamplerState = 0;
@@ -1607,16 +1612,10 @@ void DxMesh::Release()
 }
 bool DxMesh::CreateFromFile(std::wstring path)
 {
-	try {
-		path = PathProperty::GetUnique(path);
-		ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
-		if (reader == NULL)
-			throw gstd::wexception(L"ファイルが見つかりません");
-		return CreateFromFileReader(reader);
-	} catch (gstd::wexception& e) {
-		std::wstring str = StringUtility::Format(L"DxMesh：メッシュ読み込み失敗[%s]\n\t%s", path.c_str(), e.what());
-		Logger::WriteTop(str);
-	}
+	path = PathProperty::GetUnique(path);
+	ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
+	if (reader != NULL && CreateFromFileReader(reader)) return true;
+	Logger::WriteTop(L"DxMesh：メッシュ読み込み失敗[" + path + L"]");
 	return false;
 }
 bool DxMesh::CreateFromFileInLoadThread(std::wstring path, int type)
@@ -1760,7 +1759,11 @@ gstd::ref_count_ptr<DxMesh> DxMeshManager::CreateFromFileInLoadThread(std::wstri
 
 				ref_count_ptr<FileManager::LoadObject> source = res;
 				ref_count_ptr<FileManager::LoadThreadEvent> event = new FileManager::LoadThreadEvent(this, path, res);
-				FileManager::GetBase()->AddLoadThreadEvent(event);
+				if (!FileManager::GetBase()->AddLoadThreadEvent(event)) {
+				    mapMeshData_.erase(path);
+				    Logger::WriteTop(L"Mesh loader unavailable: " + path);
+				    return {};
+				}
 			}
 
 			res->data_ = mapMeshData_[path];

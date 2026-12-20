@@ -1,10 +1,4 @@
 #pragma once
-#include <algorithm>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <string_view>
-#include <vector>
 
 struct PixelComparison {
   std::vector<std::vector<std::uint8_t>> frames;

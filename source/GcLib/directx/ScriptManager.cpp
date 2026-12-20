@@ -1,5 +1,6 @@
-#include "../gstd/Order.hpp"
 #include "ScriptManager.hpp"
+import std;
+#include "../gstd/Order.hpp"
 
 using namespace gstd;
 using namespace directx;
@@ -25,6 +26,7 @@ void ScriptManager::Work()
 }
 void ScriptManager::Work(int targetType)
 {
+    {Lock guard(lock_);listScriptRun_.splice(listScriptRun_.end(),ready_);}
 	bHasCloseScriptWork_ = false;
 	std::list<ref_count_ptr<ManagedScript>>::iterator itr = listScriptRun_.begin();
 	for (; itr != listScriptRun_.end();) {
@@ -36,13 +38,13 @@ void ScriptManager::Work(int targetType)
 		}
 
 		if (script->IsEndScript()) {
-			if (script->IsEventExists("Finalize"))
-				script->Run("Finalize");
-			itr = listScriptRun_.erase(itr);
+			if (script->TakeObjectDelete() && script->GetObjectManager() != NULL)
+				script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
+			if (script->IsEventExists("Finalize") && !script->Run("Finalize")) return SetError(script->GetErrorMessage());
+			{Lock guard(lock_);itr = listScriptRun_.erase(itr);}
 			bHasCloseScriptWork_ |= true;
 		} else {
-			if (script->IsEventExists("MainLoop"))
-				script->Run("MainLoop");
+			if (script->IsEventExists("MainLoop") && !script->Run("MainLoop")) return SetError(script->GetErrorMessage());
 			itr++;
 
 			bHasCloseScriptWork_ |= script->IsEndScript();
@@ -55,93 +57,99 @@ void ScriptManager::Render()
 }
 ref_count_ptr<ManagedScript> ScriptManager::GetScript(_int64 id)
 {
-	ref_count_ptr<ManagedScript> res = NULL;
-	{
-		Lock lock(lock_);
-		if (mapScriptLoad_.find(id) != mapScriptLoad_.end()) {
-			res = mapScriptLoad_[id];
-		} else {
-			std::list<ref_count_ptr<ManagedScript>>::iterator itr = listScriptRun_.begin();
-			for (; itr != listScriptRun_.end(); itr++) {
-				if ((*itr)->GetScriptID() == id) {
-					res = (*itr);
-					break;
-				}
-			}
-		}
-	}
-	return res;
+    Lock guard(lock_);
+    if(auto it=mapScriptLoad_.find(id);it!=mapScriptLoad_.end())return it->second;
+    for(auto const& starting:startingScripts_)if(starting->GetScriptID()==id)return starting;
+    for(auto const& ready:ready_)if(ready->GetScriptID()==id)return ready;
+    for(auto const& active:listScriptRun_)if(active->GetScriptID()==id)return active;
+    return {};
 }
-void ScriptManager::StartScript(_int64 id)
-{
-	ref_count_ptr<ManagedScript> script = NULL;
-	{
-		Lock lock(lock_);
-		if (mapScriptLoad_.find(id) == mapScriptLoad_.end())
-			return;
-
-		script = mapScriptLoad_[id];
-	}
-
-	if (!script->IsLoad()) {
-		int count = 0;
-		while (!script->IsLoad()) {
-			if (count % 1000 == 999)
-				Logger::WriteTop(StringUtility::Format(L"読み込み完了待機(ScriptManager)：%s", script->GetPath().c_str()));
-			Sleep(1);
-			count++;
-		}
-	}
-
-	{
-		Lock lock(lock_);
-		mapScriptLoad_.erase(id);
-		listScriptRun_.push_back(script);
-	}
-
-	if (script != NULL && !IsError()) {
-		if (script->IsEventExists("Initialize"))
-			script->Run("Initialize");
-	}
+void ScriptManager::StartScript(_int64 id){
+    ref_count_ptr<ManagedScript> script;
+    std::wstring claim;
+    bool worker=GetCurrentThreadId()!=DWORD(mainThreadID_);
+    {
+        Lock guard(lock_);
+        auto it=mapScriptLoad_.find(id);
+        if(it==mapScriptLoad_.end())return;
+        script=it->second;
+        if(worker&&!script->IsLoad()){
+            if (script->loader_ == GetCurrentThreadId()) return SetError(L"Circular script load");
+            claim.swap(script->queuedPath_);
+        }
+    }
+    // The FIFO has one consumer. Claim its queued child, leaving a no-op for the original event.
+    if(!claim.empty())_LoadScript(std::move(claim),script);
+    script->bLoad_.wait(false,std::memory_order_acquire);
+    {
+        Lock guard(lock_);
+        if(!mapScriptLoad_.erase(id))return;
+        script->starting_.store(worker,std::memory_order_release);
+        if(worker) startingScripts_.push_back(script);
+        else listScriptRun_.push_back(script);
+    }
+    auto initialize = [&] {
+        if (!IsError() && script->IsEventExists("Initialize") && !script->Run("Initialize")) SetError(script->GetErrorMessage());
+    };
+    if(!worker)return initialize();
+    struct Starting {
+        ScriptManager& manager;
+        ref_count_ptr<ManagedScript>& script;
+        bool push_ready{};
+        ~Starting(){
+            Lock guard(manager.lock_);
+            manager.startingScripts_.remove(script);
+            script->starting_.store(false,std::memory_order_release);
+            if(push_ready) manager.ready_.push_back(script);
+        }
+    };
+    Starting reset{*this, script};
+    initialize();
+    reset.push_ready = !script->IsError() && !IsError();
+}
+namespace {
+void close_target(ref_count_ptr<ManagedScript> const& script, _int64 id, int mainThreadID,
+    std::map<_int64, gstd::value>& results, std::vector<ref_count_ptr<ManagedScript>>& cleanup) {
+    script->SetEndScript();
+    results[id] = script->GetResultValue();
+    if (results.size() > ScriptManager::MAX_CLOSED_SCRIPT_RESULT) results.erase(results.begin());
+    if (script->IsAutoDeleteObject() && script->GetObjectManager() != NULL) {
+        if (mainThreadID == -1 || DWORD(mainThreadID) == GetCurrentThreadId()) cleanup.push_back(script);
+        else script->RequestObjectDelete();
+    }
+}
 }
 void ScriptManager::CloseScript(_int64 id)
 {
-	std::list<ref_count_ptr<ManagedScript>>::iterator itr = listScriptRun_.begin();
-	for (; itr != listScriptRun_.end(); itr++) {
-		ref_count_ptr<ManagedScript> script = (*itr);
-		if (script->GetScriptID() == id) {
-			script->SetEndScript();
-			mapClosedScriptResult_[id] = script->GetResultValue();
-			if (mapClosedScriptResult_.size() > MAX_CLOSED_SCRIPT_RESULT) {
-				_int64 targetID = mapClosedScriptResult_.begin()->first;
-				mapClosedScriptResult_.erase(targetID);
-			}
-
-			if (script->IsAutoDeleteObject())
-				script->GetObjectManager()->DeleteObjectByScriptID(id);
-
-			break;
-		}
-	}
+    std::vector<ref_count_ptr<ManagedScript>> cleanup;
+    {
+        Lock guard(lock_);
+        auto scan = [&](auto& list) {
+            for (auto const& script : list) {
+                if (script->GetScriptID() == id) {
+                    close_target(script, id, mainThreadID_, mapClosedScriptResult_, cleanup);
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (!scan(listScriptRun_) && !scan(ready_)) scan(startingScripts_);
+    }
+    for (auto const& script : cleanup) script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
 }
 void ScriptManager::CloseScriptOnType(int type)
 {
-	std::list<ref_count_ptr<ManagedScript>>::iterator itr = listScriptRun_.begin();
-	for (; itr != listScriptRun_.end(); itr++) {
-		ref_count_ptr<ManagedScript> script = (*itr);
-		if (script->GetScriptType() == type) {
-			script->SetEndScript();
-			_int64 id = script->GetScriptID();
-			mapClosedScriptResult_[id] = script->GetResultValue();
-			if (mapClosedScriptResult_.size() > MAX_CLOSED_SCRIPT_RESULT) {
-				_int64 targetID = mapClosedScriptResult_.begin()->first;
-				mapClosedScriptResult_.erase(targetID);
-			}
-
-			if (script->IsAutoDeleteObject())
-				script->GetObjectManager()->DeleteObjectByScriptID(id);
-		}
-	}
+    std::vector<ref_count_ptr<ManagedScript>> cleanup;
+    {
+        Lock guard(lock_);
+        for (auto* list : {&listScriptRun_, &ready_, &startingScripts_}) {
+            for (auto const& script : *list) {
+                if (script->GetScriptType() == type)
+                    close_target(script, script->GetScriptID(), mainThreadID_, mapClosedScriptResult_, cleanup);
+            }
+        }
+    }
+    for (auto const& script : cleanup) script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
 }
 bool ScriptManager::IsCloseScript(_int64 id)
 {
@@ -173,32 +181,23 @@ void ScriptManager::TerminateScriptAll(std::wstring message)
 }
 _int64 ScriptManager::_LoadScript(std::wstring path, ref_count_ptr<ManagedScript> script)
 {
-	_int64 res = 0;
-
-	res = script->GetScriptID();
-
-	script->SetSourceFromFile(path);
-	script->Compile();
-	if (script->IsEventExists("Loading"))
-		script->Run("Loading");
-
-	{
-		Lock lock(lock_);
-		mapScriptLoad_[res] = script;
-		script->bLoad_ = true;
-	}
-
-	return res;
+    auto id=script->GetScriptID();
+    {Lock guard(lock_);script->loader_=GetCurrentThreadId();}
+    bool ok = script->SetSourceFromFile(path) && script->Compile()
+        && (!script->IsEventExists("Loading") || script->Run("Loading"));
+    if (!ok) {
+        Logger::WriteTop(script->GetErrorMessage());
+        SetError(script->GetErrorMessage());
+    }
+    Lock guard(lock_);
+    if (ok) mapScriptLoad_[id] = script;
+    else mapScriptLoad_.erase(id);
+    script->Publish();
+    if (!ok) return -1;
+    return id;
 }
-_int64 ScriptManager::LoadScript(std::wstring path, ref_count_ptr<ManagedScript> script)
-{
-	_int64 res = 0;
-	{
-		Lock lock(lock_);
-		res = _LoadScript(path, script);
-		mapScriptLoad_[res] = script;
-	}
-	return res;
+_int64 ScriptManager::LoadScript(std::wstring path,ref_count_ptr<ManagedScript> script){
+    return _LoadScript(std::move(path),script);
 }
 _int64 ScriptManager::LoadScript(std::wstring path, int type)
 {
@@ -208,17 +207,24 @@ _int64 ScriptManager::LoadScript(std::wstring path, int type)
 }
 _int64 ScriptManager::LoadScriptInThread(std::wstring path, ref_count_ptr<ManagedScript> script)
 {
-	_int64 res = 0;
-	{
-		Lock lock(lock_);
-
-		res = script->GetScriptID();
-		mapScriptLoad_[res] = script;
-
-		ref_count_ptr<FileManager::LoadThreadEvent> event = new FileManager::LoadThreadEvent(this, path, script);
-		FileManager::GetBase()->AddLoadThreadEvent(event);
-	}
-	return res;
+    if (path.empty()) { SetError(L"Empty script path"); return -1; }
+    auto id=script->GetScriptID();
+    {Lock guard(lock_);script->queuedPath_=path;mapScriptLoad_[id]=script;}
+    // The queue retains the event through the callback, including nested
+    // Loading/Initialize calls. Dropping an unclaimed event also releases it.
+    struct ScriptLoad final : FileManager::LoadThreadEvent {
+        ScriptCommonDataManager::SharedAccessScope access;
+        ScriptLoad(ScriptManager* manager, std::wstring const& path, ref_count_ptr<ManagedScript> const& source)
+            : LoadThreadEvent(manager, path, source), access(*source->GetCommonDataManager()) {}
+    };
+    if (!FileManager::GetBase()->AddLoadThreadEvent(new ScriptLoad(this, path, script))) {
+        SetError(L"File loader unavailable");
+        Lock guard(lock_);
+        mapScriptLoad_.erase(id);
+        script->Publish();
+        return -1;
+    }
+    return id;
 }
 _int64 ScriptManager::LoadScriptInThread(std::wstring path, int type)
 {
@@ -228,19 +234,12 @@ _int64 ScriptManager::LoadScriptInThread(std::wstring path, int type)
 }
 void ScriptManager::CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::LoadThreadEvent> event)
 {
-	std::wstring path = event->GetPath();
-
-	ref_count_ptr<ManagedScript> script = ref_count_ptr<ManagedScript>::DownCast(event->GetSource());
-	if (script == NULL || script->IsLoad())
-		return;
-
-	try {
-		_LoadScript(path, script);
-	} catch (gstd::wexception& e) {
-		Logger::WriteTop(e.what());
-		SetError(e.what());
-		script->bLoad_ = true;
-	}
+    auto script=ref_count_ptr<ManagedScript>::DownCast(event->GetSource());
+    if(script==NULL)return;
+    std::wstring path;
+    {Lock guard(lock_);path.swap(script->queuedPath_);}
+    if(path.empty()){if(!script->IsLoad()){SetError(L"Empty script path");script->Publish();}return;}
+    _LoadScript(std::move(path), script);
 }
 void ScriptManager::RequestEventAll(int type, std::span<gstd::value const> listValue)
 {
@@ -248,7 +247,8 @@ void ScriptManager::RequestEventAll(int type, std::span<gstd::value const> listV
         for(auto& owner:listeners){
             if(owner->IsEndScript())continue;
             auto keep=owner;
-            keep->RequestEvent(type,listValue);
+            keep->RequestEvent(type, listValue);
+            if (keep->IsError()) return;
         }
     };
     send(listScriptRun_);
@@ -260,16 +260,19 @@ void ScriptManager::RequestEventAll(int type, std::span<gstd::value const> listV
 }
 gstd::value ScriptManager::GetScriptResult(_int64 idScript)
 {
-	gstd::value res;
+	Lock guard(lock_);
 	ref_count_ptr<ManagedScript> script = GetScript(idScript);
 	if (script != NULL) {
-		res = script->GetResultValue();
-	} else {
-		if (mapClosedScriptResult_.find(idScript) != mapClosedScriptResult_.end()) {
-			res = mapClosedScriptResult_[idScript];
+		if (!script->IsLoad() || script->starting_.load(std::memory_order_acquire)) {
+			if (auto it = mapClosedScriptResult_.find(idScript); it != mapClosedScriptResult_.end())
+				return it->second;
+			return {};
 		}
+		return script->GetResultValue();
 	}
-	return res;
+	if (auto it = mapClosedScriptResult_.find(idScript); it != mapClosedScriptResult_.end())
+		return it->second;
+	return {};
 }
 void ScriptManager::AddRelativeScriptManagerMutual(gstd::ref_count_weak_ptr<ScriptManager> manager1, gstd::ref_count_weak_ptr<ScriptManager> manager2)
 {
@@ -280,33 +283,16 @@ void ScriptManager::AddRelativeScriptManagerMutual(gstd::ref_count_weak_ptr<Scri
 /**********************************************************
 //ManagedScript
 **********************************************************/
-const function commonFunction[] = {
-	//関数：
-
-	//制御共通関数：スクリプト操作
-	{ "LoadScript", ManagedScript::Func_LoadScript, 1 },
-	{ "LoadScriptInThread", ManagedScript::Func_LoadScriptInThread, 1 },
-	{ "StartScript", ManagedScript::Func_StartScript, 1 },
-	{ "CloseScript", ManagedScript::Func_CloseScript, 1 },
-	{ "IsCloseScript", ManagedScript::Func_IsCloseScript, 1 },
-	{ "GetOwnScriptID", ManagedScript::Func_GetOwnScriptID, 0 },
-	{ "GetEventType", ManagedScript::Func_GetEventType, 0 },
-	{ "GetEventArgument", ManagedScript::Func_GetEventArgument, 1 },
-	{ "SetScriptArgument", ManagedScript::Func_SetScriptArgument, 3 },
-	{ "GetScriptResult", ManagedScript::Func_GetScriptResult, 1 },
-	{ "SetAutoDeleteObject", ManagedScript::Func_SetAutoDeleteObject, 1 },
-	{ "NotifyEvent", ManagedScript::Func_NotifyEvent, 3 },
-	{ "NotifyEventAll", ManagedScript::Func_NotifyEventAll, 2 },
-
-};
+namespace {
+constexpr auto commonFunctions = ::engine::script::collect_bindings<ManagedScript, gstd::BindingAdapter>();
+static_assert(commonFunctions.size() == 13);
+}  // namespace
 ManagedScript::ManagedScript()
 {
 	scriptManager_ = NULL;
-	_AddFunction(commonFunction, sizeof(commonFunction) / sizeof(function));
+  _AddFunction<commonFunctions>();
 
 	bLoad_ = false;
-	bEndScript_ = false;
-	bAutoDeleteObject_ = false;
 }
 void ManagedScript::SetScriptManager(ScriptManager* manager)
 {
@@ -316,146 +302,112 @@ void ManagedScript::SetScriptManager(ScriptManager* manager)
 }
 gstd::value ManagedScript::RequestEvent(int type, std::span<gstd::value const> listValue)
 {
+    if(!IsLoad() || starting_.load(std::memory_order_acquire) || !machine_ || (mainThreadID_!=-1 && DWORD(mainThreadID_)!=GetCurrentThreadId()))return {};
     woo::Order::mark(woo::Order::event,type,listValue.size());
     if(bError_ || !machine_->listens())return {};
     return event_.send(type,listValue,valueRes_,[&]{
         machine_->notify();
-        if(machine_->get_error()){bError_=true;_RaiseErrorFromMachine();}
+        if (machine_->get_error()) { _RaiseErrorFromMachine(); scriptManager_->SetError(GetErrorMessage()); }
     });
 
 }
 
 //STG制御共通関数：スクリプト操作
-gstd::value ManagedScript::Func_LoadScript(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
-	ScriptManager* scriptManager = script->scriptManager_;
+double ManagedScript::Func_LoadScript(std::wstring path) {
+  ScriptManager* scriptManager = scriptManager_;
 
-	std::wstring path = argv[0].as_string();
-	int type = script->GetScriptType();
-	ref_count_ptr<ManagedScript> target = scriptManager->Create(type);
-	target->scriptParam_ = script->scriptParam_;
+  int                          type   = GetScriptType();
+  ref_count_ptr<ManagedScript> target = scriptManager->Create(type);
+  target->scriptParam_                = scriptParam_;
 
-	_int64 res = scriptManager->LoadScript(path, target);
-	return value(machine->get_engine()->get_real_type(), (double)res);
-}
-gstd::value ManagedScript::Func_LoadScriptInThread(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
-	ScriptManager* scriptManager = script->scriptManager_;
-
-	std::wstring path = argv[0].as_string();
-	int type = script->GetScriptType();
-	ref_count_ptr<ManagedScript> target = scriptManager->Create(type);
-	target->scriptParam_ = script->scriptParam_;
-	_int64 res = scriptManager->LoadScriptInThread(path, target);
-	return value(machine->get_engine()->get_real_type(), (double)res);
-}
-gstd::value ManagedScript::Func_StartScript(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
-	ScriptManager* scriptManager = script->scriptManager_;
-
-	_int64 idScript = (_int64)argv[0].as_real();
-	scriptManager->StartScript(idScript);
-	return value();
-}
-gstd::value ManagedScript::Func_CloseScript(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
-	ScriptManager* scriptManager = script->scriptManager_;
-
-	_int64 idScript = (_int64)argv[0].as_real();
-	scriptManager->CloseScript(idScript);
-	return value();
-}
-gstd::value ManagedScript::Func_IsCloseScript(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
-	ScriptManager* scriptManager = script->scriptManager_;
-
-	_int64 idScript = (_int64)argv[0].as_real();
-	bool res = scriptManager->IsCloseScript(idScript);
-	return value(machine->get_engine()->get_boolean_type(), res);
+  _int64 res = scriptManager->LoadScript(path, target);
+  if (res < 0) RaiseError(scriptManager->LoadError());
+  return res;
 }
 
-gstd::value ManagedScript::Func_GetOwnScriptID(gstd::script_machine* machine, int argc, gstd::value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
-	_int64 res = script->GetScriptID();
-	return value(machine->get_engine()->get_real_type(), (double)res);
+double ManagedScript::Func_LoadScriptInThread(std::wstring path) {
+  ScriptManager* scriptManager = scriptManager_;
+
+  int                          type   = GetScriptType();
+  ref_count_ptr<ManagedScript> target = scriptManager->Create(type);
+  target->scriptParam_                = scriptParam_;
+  _int64 res                          = scriptManager->LoadScriptInThread(path, target);
+  if (res < 0) RaiseError(scriptManager->LoadError());
+  return res;
 }
-gstd::value ManagedScript::Func_GetEventType(script_machine* machine, int argc, value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
-	int res = script->event_.type;
-	return value(machine->get_engine()->get_real_type(), (double)res);
+
+void ManagedScript::Func_StartScript(std::int64_t idScript) {
+  ScriptManager* scriptManager = scriptManager_;
+
+  scriptManager->StartScript(idScript);
+  if (scriptManager->IsError()) RaiseError(scriptManager->LoadError());
 }
-gstd::value ManagedScript::Func_GetEventArgument(script_machine* machine, int argc, value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
-	int index = (int)argv[0].as_real();
-	if (index < 0 || index >= script->event_.args.size())
-		throw gstd::wexception(L"スクリプト引数のインデックスが不正です");
-	return script->event_.args[index];
+
+void ManagedScript::Func_CloseScript(std::int64_t idScript) {
+  ScriptManager* scriptManager = scriptManager_;
+
+  scriptManager->CloseScript(idScript);
 }
-gstd::value ManagedScript::Func_SetScriptArgument(script_machine* machine, int argc, value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
-	ScriptManager* scriptManager = script->scriptManager_;
 
-	_int64 idScript = (_int64)argv[0].as_real();
-	ref_count_ptr<ManagedScript> target = scriptManager->GetScript(idScript);
-	if (target == NULL)
-		return value();
+bool ManagedScript::Func_IsCloseScript(std::int64_t idScript) {
+  ScriptManager* scriptManager = scriptManager_;
 
-	int index = (int)argv[1].as_real();
-	target->SetArgumentValue(argv[2], index);
-	return value();
+  bool res = scriptManager->IsCloseScript(idScript);
+  return res;
 }
-gstd::value ManagedScript::Func_GetScriptResult(script_machine* machine, int argc, value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
-	ScriptManager* scriptManager = script->scriptManager_;
 
-	_int64 idScript = (_int64)argv[0].as_real();
-	gstd::value res = scriptManager->GetScriptResult(idScript);
-	return res;
+double ManagedScript::Func_GetOwnScriptID() {
+  _int64 res = GetScriptID();
+  return res;
 }
-gstd::value ManagedScript::Func_SetAutoDeleteObject(script_machine* machine, int argc, value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
 
-	bool bAutoDelete = argv[0].as_boolean();
-	script->SetAutoDeleteObject(bAutoDelete);
-	return value();
+double ManagedScript::Func_GetEventType() {
+  int res = event_.type;
+  return res;
 }
-gstd::value ManagedScript::Func_NotifyEvent(script_machine* machine, int argc, value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
-	script->CheckRunInMainThread();
-	ScriptManager* scriptManager = script->scriptManager_;
 
-	_int64 idScript = (_int64)argv[0].as_real();
-	ref_count_ptr<ManagedScript> target = scriptManager->GetScript(idScript);
-
-	if (target == NULL)
-		return value();
-
-	int type = (int)argv[1].as_real();
-    // A nested call can grow the VM stack. Keep an owning copy on this stack.
-    auto arg=argv[2];
-    return target->RequestEvent(type,{&arg,1});
+gstd::value ManagedScript::Func_GetEventArgument(int index) {
+  if (index < 0 || index >= event_.args.size()) { RaiseError(L"スクリプト引数のインデックスが不正です"); return {}; }
+  return event_.args[index];
 }
-gstd::value ManagedScript::Func_NotifyEventAll(script_machine* machine, int argc, value const* argv)
-{
-	ManagedScript* script = (ManagedScript*)machine->data;
-	script->CheckRunInMainThread();
 
-	ScriptManager* scriptManager = script->scriptManager_;
+void ManagedScript::Func_SetScriptArgument(std::int64_t idScript, double index, gstd::value const& argument) {
+  ScriptManager* scriptManager = scriptManager_;
 
-	int type = (int)argv[0].as_real();
-	auto arg=argv[1];
-    scriptManager->RequestEventAll(type,{&arg,1});
-	return value();
+  ref_count_ptr<ManagedScript> target = scriptManager->GetScript(idScript);
+  if (target == NULL) return;
+
+  if (!(index >= 0 && index < INT_MAX)) return RaiseError(L"Invalid script argument index.");
+  target->SetArgumentValue(argument, int(index));
+}
+
+gstd::value ManagedScript::Func_GetScriptResult(std::int64_t idScript) {
+  ScriptManager* scriptManager = scriptManager_;
+
+  gstd::value res = scriptManager->GetScriptResult(idScript);
+  return res;
+}
+
+void ManagedScript::Func_SetAutoDeleteObject(bool bAutoDelete) { SetAutoDeleteObject(bAutoDelete); }
+
+gstd::value ManagedScript::Func_NotifyEvent(std::int64_t idScript, int type, gstd::value const& argument) {
+  if (!CheckRunInMainThread()) return {};
+  ScriptManager* scriptManager = scriptManager_;
+
+  ref_count_ptr<ManagedScript> target = scriptManager->GetScript(idScript);
+
+  if (target == NULL) return value();
+
+  // A nested call can grow the VM stack. Keep an owning copy on this stack.
+  auto arg = argument;
+  return target->RequestEvent(type, {&arg, 1});
+}
+
+void ManagedScript::Func_NotifyEventAll(int type, gstd::value const& argument) {
+  if (!CheckRunInMainThread()) return;
+
+  ScriptManager* scriptManager = scriptManager_;
+
+  auto arg = argument;
+  scriptManager->RequestEventAll(type, {&arg, 1});
 }

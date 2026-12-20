@@ -1,22 +1,14 @@
-#include <algorithm>
-#include <array>
-#include <bit>
-#include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <limits>
-#include <numbers>
 #include <quadmath.h>
-#include <random>
-#include <source_location>
-#include <span>
-#include <string_view>
-#include <vector>
-import dnh.engine.simd;
-import dnh.engine.jobs;
+import std;
+import dnc.engine.simd;
+import dnc.engine.jobs;
+import dnc.engine.math;
+
+extern "C" double cr_pow(double, double);
 
 namespace {
 using namespace engine::simd;
@@ -34,6 +26,28 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 }
 
 auto bits(double x) { return std::bit_cast<Word>(x); }
+
+void power_bits() {
+  using Limits = std::numeric_limits<double>;
+  unsigned mismatches = 0;
+  auto compare = [&](double x) {
+    for (double y: {0., -0., 1., -1., 2., 0.5}) {
+      auto actual = bits(engine::math::pow(x, y));
+      auto expected = bits(cr_pow(x, y));
+      if (actual != expected && ++mismatches <= 12)
+        std::fprintf(stderr, "pow(%a, %a) got %016llx expected %016llx\n", x, y,
+                     static_cast<unsigned long long>(actual), static_cast<unsigned long long>(expected));
+    }
+  };
+  for (double x: {0., Limits::infinity(), Limits::quiet_NaN(), Limits::denorm_min(),
+                  std::nextafter(Limits::min(), 0.), Limits::min(), Limits::max(), 1., 2., 0.5, std::numbers::pi}) {
+    compare(x);
+    compare(-x);
+  }
+  std::mt19937_64 rng(0xb4b1);
+  for (unsigned i = 0; i < 4096; ++i) compare(std::bit_cast<double>(rng()));
+  check(!mismatches);
+}
 
 auto same(Pair a, Pair b) { return bits(a.sine) == bits(b.sine) && bits(a.cosine) == bits(b.cosine); }
 
@@ -366,6 +380,7 @@ auto throughput(std::vector<Plan> const& paths) -> void {
 }  // namespace
 
 int main(int argc, char** argv) {
+  power_bits();
   bool full  = argc >= 2 && std::string_view(argv[1]) == "--bench";
   auto paths = plans();
   check(!paths.empty());

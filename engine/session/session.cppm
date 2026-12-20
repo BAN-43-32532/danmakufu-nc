@@ -1,10 +1,11 @@
-export module dnh.engine.session;
+export module dnc.engine.session;
 import std;
-export import dnh.engine.core;
-export import dnh.engine.content;
-export import dnh.engine.platform;
-export import dnh.engine.presentation;
-export import dnh.engine.world;
+export import dnc.engine.core;
+export import dnc.engine.content;
+export import dnc.engine.native;
+export import dnc.engine.platform;
+export import dnc.engine.presentation;
+export import dnc.engine.world;
 
 export namespace engine::session {
 static_assert(
@@ -19,6 +20,7 @@ struct Config {
   platform::WindowConfig       window;
   presentation::BackendRequest backend;
   graphics::PresentConfig      present{};
+  graphics::sprite_filter sprite_filter{graphics::sprite_filter::linear};
 };
 
 enum class Step : std::uint8_t {
@@ -59,6 +61,7 @@ class EngineCore {
   platform::GamepadHub    pads;
   presentation::Output    output;
   content::Catalog        content;
+  script::ReadAhead       prefetch;
   script::Runtime         runtime;
 
   explicit EngineCore(Config snapshot, script::Options initial, std::atomic<unsigned>* compiled = nullptr):
@@ -74,7 +77,7 @@ class EngineCore {
     options.target = config.plan.level() >= simd::tier::avx2 ? script::Isa::avx2 : script::Isa::sse2;
     options.jobs   = &context.jobs;
     options.builds = compiled;
-    if (!config.scripts.empty()) options.queue = &content.queue;
+    if (!config.scripts.empty()) options.queue = &prefetch;
   }
 
   ~EngineCore() { quiesce(); }
@@ -126,6 +129,7 @@ class EngineCore {
     stopped_ = true;
     context.jobs.stop();
     content.close();
+    prefetch.invalidate();
     context.audio.quiesce();
   }
 };

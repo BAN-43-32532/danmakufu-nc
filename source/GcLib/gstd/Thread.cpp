@@ -1,4 +1,5 @@
 #include "Thread.hpp"
+import std;
 #include "GstdUtility.hpp"
 
 using namespace gstd;
@@ -23,14 +24,10 @@ Thread::~Thread()
 }
 unsigned int __stdcall Thread::_StaticRun(LPVOID data)
 {
-	try {
 		Thread* thread = reinterpret_cast<Thread*>(data);
 		thread->status_ = RUN;
 		thread->_Run();
 		thread->status_ = STOP;
-	} catch (...) {
-		//エラーは無視
-	}
 	return 0;
 }
 void Thread::Start()
@@ -73,39 +70,15 @@ DWORD Thread::Join(int mills)
 //CriticalSection
 CriticalSection::CriticalSection()
 {
-	idThread_ = 0;
-	countLock_ = 0;
 	::InitializeCriticalSection(&cs_);
 }
 CriticalSection::~CriticalSection()
 {
 	::DeleteCriticalSection(&cs_);
 }
-void CriticalSection::Enter()
-{
-	if (::GetCurrentThreadId() == idThread_) { //カレントスレッド
-		countLock_ = countLock_ + 1;
-		return;
-	}
-
-	::EnterCriticalSection(&cs_);
-	countLock_ = 1;
-	idThread_ = ::GetCurrentThreadId();
-}
-void CriticalSection::Leave()
-{
-	if (::GetCurrentThreadId() == idThread_) {
-		countLock_ = countLock_ - 1;
-		if (countLock_ != 0)
-			return;
-		if (countLock_ < 0)
-			throw std::runtime_error("CriticalSection：Lockしていません");
-	} else {
-		throw std::runtime_error("CriticalSection：LockしていないのにUnlockしようとしました");
-	}
-	idThread_ = 0;
-	::LeaveCriticalSection(&cs_);
-}
+// CRITICAL_SECTION is recursive. An unlocked volatile owner test is a data race.
+void CriticalSection::Enter(){::EnterCriticalSection(&cs_);}
+void CriticalSection::Leave(){::LeaveCriticalSection(&cs_);}
 
 //================================================================
 //ThreadSignal

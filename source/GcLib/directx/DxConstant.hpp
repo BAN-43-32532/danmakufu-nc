@@ -1,20 +1,9 @@
 #pragma once
-#include <algorithm>
-#include <array>
-#include <bit>
-#include <cmath>
-#include <cstdint>
-#include <cstring>
-#include <expected>
-#include <format>
-#include <memory>
-#include <span>
-#include <vector>
 
 #include "../gstd/GstdLib.hpp"
 
 #include <mmreg.h>
-import dnh.engine.math;
+import dnc.engine.math;
 
 using D3DCOLOR         = DWORD;
 using D3DVECTOR        = engine::math::Vec3;

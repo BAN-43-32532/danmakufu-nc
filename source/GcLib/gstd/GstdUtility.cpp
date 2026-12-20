@@ -1,9 +1,11 @@
+#include <climits>
+#include <cstring>
 #include "GstdUtility.hpp"
+import std;
 #include "Logger.hpp"
-#include <expected>
-#include <span>
-import dnh.engine.core.types;
-import dnh.engine.unicode;
+import dnc.engine.core.types;
+import dnc.engine.unicode;
+import dnc.engine.vfs;
 using namespace gstd;
 
 //================================================================
@@ -26,8 +28,8 @@ int Encoding::Detect(const void* data, int dataSize)
 }
 std::vector<char> Encoding::ScriptBuffer(std::vector<char> const& bytes)
 {
-	auto decoded = engine::text::decode_text(std::as_bytes(std::span(bytes)));
-	if (!decoded) throw wexception(L"Invalid text encoding");
+	auto decoded = engine::text::decode_text(std::as_bytes(std::span(bytes)), engine::text::script_codepage());
+	if (!decoded) return {}; // Valid buffers always include the two-byte BOM.
 	auto const& text = decoded->text;
 	std::vector<char> out(2 + text.size() * sizeof(wchar_t));
 	memcpy(out.data(), BOM_UTF16LE, 2);
@@ -65,45 +67,12 @@ int Encoding::GetBomSize(const void* data, int dataSize)
 //StringUtility
 std::string StringUtility::ConvertWideToMulti(std::wstring const& wstr, int codeMulti)
 {
-	if (wstr == L"")
-		return "";
-
-	//マルチバイト変換後のサイズを調べます
-	//WideCharToMultiByteの第6引数に0を渡すと変換後のサイズが返ります
-	int sizeMulti = ::WideCharToMultiByte(codeMulti, 0, wstr.c_str(), -1, NULL, 0, NULL, NULL);
-	if (sizeMulti == 0)
-		return ""; //失敗(とりあえず空文字とします)
-
-	//最後の\0が含まれるため
-	sizeMulti = sizeMulti - 1;
-
-	//マルチバイトに変換します
-	std::string str;
-	str.resize(sizeMulti);
-	::WideCharToMultiByte(codeMulti, 0, wstr.c_str(), -1, &str[0],
-		sizeMulti, NULL, NULL);
-	return str;
+	return engine::text::to_codepage(wstr, static_cast<unsigned>(codeMulti));
 }
 
 std::wstring StringUtility::ConvertMultiToWide(std::string const& str, int codeMulti)
 {
-	if (str.empty())
-		return {};
-
-	//UNICODE変換後のサイズを調べます
-	//MultiByteToWideCharの第6引数に0を渡すと変換後のサイズが返ります
-	int sizeWide = ::MultiByteToWideChar(codeMulti, 0, str.c_str(), -1, NULL, 0);
-	if (sizeWide == 0)
-		return {}; //失敗(とりあえず空文字とします)
-
-	//最後の\0が含まれるため
-	sizeWide = sizeWide - 1;
-
-	//UNICODEに変換します
-	std::wstring wstr;
-	wstr.resize(sizeWide);
-	::MultiByteToWideChar(codeMulti, 0, str.c_str(), -1, &wstr[0], sizeWide);
-	return wstr;
+	return engine::text::from_codepage(str, static_cast<unsigned>(codeMulti));
 }
 
 std::string StringUtility::ConvertUtf8ToMulti(std::vector<char>& text)
@@ -115,9 +84,9 @@ std::string StringUtility::ConvertUtf8ToMulti(std::vector<char>& text)
 }
 std::wstring StringUtility::ConvertUtf8ToWide(std::vector<char>& text)
 {
-	// Woo compared consecutive address bytes with EF BB BF, so it always
-	// decoded from byte zero. Keep that behavior without narrowing pointers.
-	return ConvertMultiToWide(text.data(), CP_UTF8);
+	if (text.empty()) return {};
+	std::size_t const len = ::strnlen(text.data(), text.size());
+	return ConvertMultiToWide(std::string(text.data(), len), CP_UTF8);
 }
 
 //----------------------------------------------------------------
@@ -145,21 +114,6 @@ void StringUtility::Split(std::string str, std::string delim, std::vector<std::s
 		res.push_back(s);
 	}
 	delete[] wsource;
-
-	/*
-	char* source = new char[str.size()+1];
-	memcpy(source, str.c_str(), str.size());
-	source[str.size()]='\0';
-
-	char* pStr = NULL;
-	char* cDelim = const_cast<char*>(delim.c_str());
-	while ( (pStr = strtok(pStr==NULL ? source : NULL, cDelim)) != NULL )
-	{
-		//切り出した文字列を追加
-		res.push_back(std::string(pStr));
-	}
-	delete[] source;
-	*/
 }
 
 std::string StringUtility::Format(const char* str, ...)
@@ -187,49 +141,33 @@ std::string StringUtility::Format(const char* str, ...)
 	return res;
 }
 
-int StringUtility::CountCharacter(std::string& str, char c)
+static int count_sjis_char(std::string_view str, char c)
 {
 	int count = 0;
-	char* pbuf = &str[0];
-	char* ebuf = &str[str.size() - 1];
-	while (pbuf <= ebuf) {
-		if (*pbuf == c)
+	for (std::size_t i = 0; i < str.size();) {
+		if (str[i] == c)
 			count++;
-
-		if (IsDBCSLeadByteEx(Encoding::CP_SHIFT_JIS, *pbuf))
-			pbuf += 2;
-		else
-			pbuf++;
+		i += IsDBCSLeadByteEx(Encoding::CP_SHIFT_JIS, static_cast<BYTE>(str[i])) ? 2 : 1;
 	}
 	return count;
 }
+int StringUtility::CountCharacter(std::string& str, char c)
+{
+	return count_sjis_char(str, c);
+}
 int StringUtility::CountCharacter(std::vector<char>& str, char c)
 {
-	if (str.size() == 0)
+	if (str.empty())
 		return 0;
-
-	int encoding = Encoding::SHIFT_JIS;
-	if (Encoding::IsUtf16Le(&str[0], str.size()))
-		encoding = Encoding::UTF16LE;
-
+	if (!Encoding::IsUtf16Le(str.data(), static_cast<int>(str.size())))
+		return count_sjis_char({str.data(), str.size()}, c);
 	int count = 0;
-	char* pbuf = &str[0];
-	char* ebuf = &str[str.size() - 1];
-	while (pbuf <= ebuf) {
-		if (encoding == Encoding::UTF16LE) {
-			wchar_t ch{};
-			memcpy(&ch, pbuf, sizeof(ch));
-			if (ch == (wchar_t)c)
-				count++;
-			pbuf += 2;
-		} else {
-			if (*pbuf == c)
-				count++;
-			if (IsDBCSLeadByteEx(Encoding::CP_SHIFT_JIS, *pbuf))
-				pbuf += 2;
-			else
-				pbuf++;
-		}
+	wchar_t const target = static_cast<wchar_t>(static_cast<unsigned char>(c));
+	for (std::size_t i = 0; i + sizeof(wchar_t) <= str.size(); i += sizeof(wchar_t)) {
+		wchar_t ch{};
+		memcpy(&ch, &str[i], sizeof(ch));
+		if (ch == target)
+			count++;
 	}
 	return count;
 }
@@ -290,33 +228,9 @@ std::string StringUtility::Slice(std::string const& s, int length)
 }
 std::string StringUtility::Trim(const std::string& str)
 {
-	if (str.size() == 0)
+	if (str.empty())
 		return str;
-
-	std::wstring wstr = StringUtility::ConvertMultiToWide(str);
-	int left = 0;
-	for (; left < wstr.size(); left++) {
-		wchar_t wch = wstr[left];
-		if (wch != 0x20 && wch != 0x09)
-			break;
-	}
-
-	int right = wstr.size() - 1;
-	for (; right >= 0; right--) {
-		wchar_t wch = wstr[right];
-		if (wch != 0x20 && wch != 0x09 && wch != 0x0 && wch != '\r' && wch != '\n') {
-			right++;
-			break;
-		}
-	}
-
-	std::wstring wres = wstr;
-	if (left <= right) {
-		wres = wstr.substr(left, right - left);
-	}
-
-	std::string res = StringUtility::ConvertWideToMulti(wres);
-	return res;
+	return StringUtility::ConvertWideToMulti(StringUtility::Trim(StringUtility::ConvertMultiToWide(str)));
 }
 //----------------------------------------------------------------
 std::vector<std::wstring> StringUtility::Split(std::wstring str, std::wstring delim)
@@ -391,11 +305,8 @@ std::wstring StringUtility::FormatToWide(const char* str, ...)
 int StringUtility::CountCharacter(std::wstring& str, wchar_t c)
 {
 	int count = 0;
-	wchar_t* pbuf = &str[0];
-	wchar_t* ebuf = &str[str.size() - 1];
-	while (pbuf <= ebuf) {
-		if (*pbuf == c)
-			count++;
+	for (wchar_t wch : str) {
+		if (wch == c) count++;
 	}
 	return count;
 }
@@ -416,26 +327,9 @@ std::wstring StringUtility::Replace(std::wstring& source, std::wstring pattern, 
 }
 std::wstring StringUtility::ReplaceAll(const std::wstring& source, std::wstring pattern, std::wstring placement, int replaceCount, int start, int end)
 {
-	std::wstring result;
-	if (end == 0)
-		end = source.size();
-	std::wstring::size_type pos_before = 0;
-	std::wstring::size_type pos = start;
-	std::wstring::size_type len = pattern.size();
-
-	int count = 0;
-	while ((pos = source.find(pattern, pos)) != std::wstring::npos) {
-		result.append(source, pos_before, pos - pos_before);
-		result.append(placement);
-		pos += len;
-		pos_before = pos;
-
-		count++;
-		if (count >= replaceCount)
-			break;
-	}
-	result.append(source, pos_before, source.size() - pos_before);
-	return result;
+	std::size_t const limit = replaceCount > 0 ? static_cast<std::size_t>(replaceCount) : 1;
+	std::size_t const begin = start >= 0 ? static_cast<std::size_t>(start) : std::wstring_view::npos;
+	return engine::text::replace_all({source, pattern, placement, limit, begin});
 }
 std::wstring StringUtility::Slice(std::wstring const& s, int length)
 {
@@ -444,30 +338,7 @@ std::wstring StringUtility::Slice(std::wstring const& s, int length)
 }
 std::wstring StringUtility::Trim(const std::wstring& str)
 {
-	if (str.size() == 0)
-		return str;
-
-	int left = 0;
-	for (; left < str.size(); left++) {
-		wchar_t wch = str[left];
-		if (wch != 0x20 && wch != 0x09)
-			break;
-	}
-
-	int right = str.size() - 1;
-	for (; right >= 0; right--) {
-		wchar_t wch = str[right];
-		if (wch != 0x20 && wch != 0x09 && wch != 0x0 && wch != '\r' && wch != '\n') {
-			right++;
-			break;
-		}
-	}
-
-	std::wstring res = str;
-	if (left <= right) {
-		res = str.substr(left, right - left);
-	}
-	return res;
+	return engine::text::trim_legacy_wide(str);
 }
 int StringUtility::CountAsciiSizeCharacter(std::wstring& str)
 {
@@ -501,20 +372,7 @@ int StringUtility::GetByteSize(std::wstring& str)
 //ErrorUtility
 std::wstring ErrorUtility::GetLastErrorMessage(DWORD error)
 {
-    std::wstring message(256, L'\0');
-    // FormatMessageW limits the output buffer to 64 KiB.
-    while (message.size() <= 65536 / sizeof(wchar_t)) {
-        auto n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-            nullptr, error, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-            message.data(), static_cast<DWORD>(message.size()), nullptr);
-        if (n) {
-            message.resize(n);
-            return message;
-        }
-        if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) break;
-        message.resize(message.size() * 2);
-    }
-    return std::to_wstring(error);
+	return engine::text::win32_error_message(error);
 }
 std::wstring ErrorUtility::GetLastErrorMessage()
 {
@@ -590,7 +448,7 @@ Scanner::Scanner(std::string str)
 Scanner::Scanner(std::wstring wstr)
 {
 	std::vector<char> buf;
-	int textSize = wstr.size() * sizeof(wchar_t);
+	auto const textSize = wstr.size() * sizeof(wchar_t);
 	buf.resize(textSize + 4);
 	memcpy(&buf[0], &Encoding::BOM_UTF16LE[0], 2);
 	memcpy(&buf[2], wstr.c_str(), textSize + 2);
@@ -603,7 +461,9 @@ Scanner::Scanner(std::vector<char>& buf)
 void Scanner::init_buffer(std::vector<char>& buf)
 {
 	bPermitSignNumber_ = true;
+	token_.error_ = std::make_unique<std::wstring>();
 	buffer_ = Encoding::ScriptBuffer(buf);
+	if (buffer_.empty()) { buffer_.resize(2); _RaiseError(L"Invalid text encoding"); }
 	typeEncoding_ = Encoding::UTF16LE;
 	textStartPointer_ = 2;
 	buffer_.resize(buffer_.size() + 2);
@@ -649,6 +509,7 @@ wchar_t Scanner::_NextChar()
 		}
 
 		_RaiseError(L"_NextChar:すでに文字列終端です");
+		return 0;
 	}
 
 	if (typeEncoding_ == Encoding::UTF16LE) {
@@ -682,6 +543,7 @@ void Scanner::_SkipComment()
 			} else if (ch == L'*') { // "/*"-"*/"
 				while (true) {
 					ch = _NextChar();
+					if (HasError()) return;
 					if (ch == L'*') {
 						ch = _NextChar();
 						if (ch == L'/')
@@ -711,7 +573,7 @@ void Scanner::_SkipSpace()
 }
 void Scanner::_RaiseError(std::wstring str)
 {
-	throw gstd::wexception(str);
+	token_.fail(str);
 }
 
 Token& Scanner::GetToken()
@@ -722,9 +584,12 @@ Token& Scanner::Next(bool materialize)
 {
 	if (!HasNext()) {
 		_RaiseError(L"Next:すでに終端です");
+		token_.type_ = Token::TK_EOF;
+		return token_;
 	}
 
-	_SkipComment(); //コメントをとばします
+	_SkipComment();
+	if (HasError()) { token_.type_ = Token::TK_EOF; return token_; }
 
 	wchar_t ch = _CurrentChar();
 
@@ -818,9 +683,9 @@ Token& Scanner::Next(bool materialize)
 
 	case L'"': {
 		ch = _NextChar(); //1つ進めて
-		//while( ch != '"' )ch = _NextChar();//次のダブルクオーテーションまで進める
+
 		wchar_t pre = ch;
-		while (true) {
+		while (ch) {
 			if (ch == L'"' && pre != L'\\')
 				break;
 			pre = ch;
@@ -831,7 +696,10 @@ Token& Scanner::Next(bool materialize)
 		else {
 			std::wstring error = GetString(posStart, pointer_);
 			std::wstring log = StringUtility::Format(L"Next:すでに文字列終端です(String字句解析) -> %s", error.c_str());
+			pointer_ = posStart;
 			_RaiseError(log);
+			token_.type_ = Token::TK_EOF;
+			return token_;
 		}
 		type = Token::TK_STRING;
 		break;
@@ -917,11 +785,7 @@ Token& Scanner::Next(bool materialize)
 }
 bool Scanner::HasNext()
 {
-	// bool res = true;
-	// res &= pointer_ < buffer_.size();
-	// res &= _CurrentChar() != L'\0';
-	// res &= token_.GetType() != Token::TK_EOF;
-	return pointer_ < buffer_.size() && _CurrentChar() != L'\0' && token_.GetType() != Token::TK_EOF;
+	return !HasError() && pointer_ < buffer_.size() && _CurrentChar() != 0 && token_.GetType() != Token::TK_EOF;
 }
 void Scanner::CheckType(Token& tok, Token::Type type)
 {
@@ -981,6 +845,7 @@ void Scanner::SetPointerBegin()
 }
 std::wstring Scanner::GetString(int start, int end)
 {
+	if (start < 0 || end < start || end > buffer_.size()) { _RaiseError(L"Invalid text range"); return {}; }
 	std::wstring res;
 	if (typeEncoding_ == Encoding::UTF16LE) {
 		wchar_t* pPosStart = (wchar_t*)&buffer_[start];
@@ -1008,28 +873,31 @@ bool Scanner::CompareMemory(int start, int end, const char* data)
 std::wstring& Token::GetIdentifier()
 {
 	if (type_ != TK_ID) {
-		throw gstd::wexception(L"Token::GetIdentifier:データのタイプが違います");
+		fail(L"Token::GetIdentifier:データのタイプが違います");
 	}
 	return element_;
 }
 std::wstring Token::GetString()
 {
-	if (type_ != TK_STRING) {
-		throw gstd::wexception(L"Token::GetString:データのタイプが違います");
+	if (type_ != TK_STRING || element_.size() < 2) {
+		fail(L"Token::GetString:データのタイプが違います");
+		return {};
 	}
 	return element_.substr(1, element_.size() - 2);
 }
 int Token::GetInteger()
 {
 	if (type_ != TK_INT) {
-		throw gstd::wexception(L"Token::GetInterger:データのタイプが違います");
+		fail(L"Token::GetInterger:データのタイプが違います");
+		return {};
 	}
 	return StringUtility::ToInteger(element_);
 }
 double Token::GetReal()
 {
 	if (type_ != TK_REAL && type_ != TK_INT) {
-		throw gstd::wexception(L"Token::GetReal:データのタイプが違います");
+		fail(L"Token::GetReal:データのタイプが違います");
+		return {};
 	}
 	return StringUtility::ToDouble(element_);
 }
@@ -1077,12 +945,12 @@ TextParser::~TextParser()
 }
 void TextParser::_RaiseError(std::wstring message)
 {
-	throw gstd::wexception(message);
+	if (!HasError()) error_ = std::move(message);
 }
 TextParser::Result TextParser::_ParseComparison(int pos)
 {
 	Result res = _ParseSum(pos);
-	while (scan_->HasNext()) {
+	while (!HasError() && scan_->HasNext()) {
 		scan_->SetCurrentPointer(res.pos_);
 
 		Token& tok = scan_->Next();
@@ -1138,7 +1006,7 @@ TextParser::Result TextParser::_ParseComparison(int pos)
 TextParser::Result TextParser::_ParseSum(int pos)
 {
 	Result res = _ParseProduct(pos);
-	while (scan_->HasNext()) {
+	while (!HasError() && scan_->HasNext()) {
 		scan_->SetCurrentPointer(res.pos_);
 
 		Token& tok = scan_->Next();
@@ -1166,7 +1034,7 @@ TextParser::Result TextParser::_ParseSum(int pos)
 TextParser::Result TextParser::_ParseProduct(int pos)
 {
 	Result res = _ParseTerm(pos);
-	while (scan_->HasNext()) {
+	while (!HasError() && scan_->HasNext()) {
 		scan_->SetCurrentPointer(res.pos_);
 		Token& tok = scan_->Next();
 		int type = tok.GetType();
@@ -1260,6 +1128,7 @@ TextParser::Result TextParser::_ParseIdentifer(int pos)
 
 void TextParser::SetSource(std::string source)
 {
+	error_.clear();
 	std::vector<char> buf;
 	buf.resize(source.size() + 1);
 	memcpy(&buf[0], source.c_str(), source.size() + 1);
@@ -1269,7 +1138,7 @@ void TextParser::SetSource(std::string source)
 TextParser::Result TextParser::GetResult()
 {
 	if (scan_ == NULL)
-		_RaiseError(L"テキストが設定されていません");
+		{ _RaiseError(L"テキストが設定されていません"); return {}; }
 	scan_->SetPointerBegin();
 	Result res = _ParseComparison(scan_->GetCurrentPointer());
 	if (scan_->HasNext())
@@ -1279,7 +1148,7 @@ TextParser::Result TextParser::GetResult()
 double TextParser::GetReal()
 {
 	if (scan_ == NULL)
-		_RaiseError(L"テキストが設定されていません");
+		{ _RaiseError(L"テキストが設定されていません"); return {}; }
 	scan_->SetPointerBegin();
 	Result res = _ParseSum(scan_->GetCurrentPointer());
 	if (scan_->HasNext())
@@ -1337,4 +1206,20 @@ void Font::CreateFontIndirect(const LOGFONT& fontInfo)
 		this->Clear();
 	hFont_ = ::CreateFontIndirect(&fontInfo);
 	info_ = fontInfo;
+}
+
+namespace gstd::path_detail {
+Parts split_path(std::wstring_view path) noexcept
+{
+	auto p = engine::vfs::split_path(path);
+	return {p.drive, p.dir, p.name, p.ext};
+}
+std::wstring module_path()
+{
+	return engine::vfs::module_path();
+}
+std::wstring canonicalize_path(std::wstring_view path)
+{
+	return engine::vfs::canonicalize_path(path);
+}
 }

@@ -3,7 +3,7 @@ module;
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_init.h>
 
-module dnh.engine.platform;
+module dnc.engine.platform;
 import std;
 
 namespace engine::platform {
@@ -25,6 +25,8 @@ auto InputState::on_mouse_motion(MouseMotion delta) -> void {
 auto InputState::on_pad_button(std::size_t slot, std::size_t button, bool down) -> void {
   if (slot < pads_.size()) pads_[slot].set(button, down);
 }
+
+auto InputState::clear_key(std::size_t scan) -> void { keys_.clear(scan); }
 
 auto InputState::inject_virtual(std::size_t id, bool down) -> void { injected_.set(id, down); }
 
@@ -82,8 +84,59 @@ auto InputState::pad_button(std::size_t slot, std::size_t button) const -> key_s
 
 auto InputState::virtual_key(std::size_t id) const -> key_state { return injected_.get(id); }
 
+namespace {
+constexpr int gamepad_dead_zone = 16'384;
+
+auto clear_pad_slot(std::size_t slot, InputState& input) -> void {
+  for (std::size_t b = 0; b < 36; ++b) input.on_pad_button(slot, b, false);
+}
+}  // namespace
+
+auto GamepadHub::Slot::publish(std::size_t slot, InputState& input) const -> void {
+  auto const combined = stick | dpad;
+  for (std::size_t dir = 0; dir < 4; ++dir) input.on_pad_button(slot, dir, combined[dir]);
+}
+
+auto GamepadHub::Slot::apply(std::size_t slot, SDL_Event const& event, InputState& input) -> void {
+  if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
+    reset();
+    clear_pad_slot(slot, input);
+    return;
+  }
+  if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+    auto const& motion = event.gaxis;
+    if (motion.axis != SDL_GAMEPAD_AXIS_LEFTX && motion.axis != SDL_GAMEPAD_AXIS_LEFTY) return;
+    auto const base = motion.axis == SDL_GAMEPAD_AXIS_LEFTX ? 0UZ : 2UZ;
+    stick.set(base, motion.value < -gamepad_dead_zone);
+    stick.set(base + 1, motion.value > gamepad_dead_zone);
+    publish(slot, input);
+    return;
+  }
+  if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP) return;
+  auto const button = event.gbutton.button;
+  input.on_pad_button(slot, 4UZ + button, event.gbutton.down);
+  if (button >= SDL_GAMEPAD_BUTTON_DPAD_UP && button <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
+    constexpr std::array<std::size_t, 4> directions{2, 3, 0, 1};
+    dpad.set(directions[button - SDL_GAMEPAD_BUTTON_DPAD_UP], event.gbutton.down);
+    publish(slot, input);
+  }
+}
+
+auto GamepadHub::Slot::poll_dirs(std::size_t slot, PollDirections state, InputState& input) -> void {
+  stick.set(0, state.x < -gamepad_dead_zone);
+  stick.set(1, state.x > gamepad_dead_zone);
+  stick.set(2, state.y < -gamepad_dead_zone);
+  stick.set(3, state.y > gamepad_dead_zone);
+  dpad.set(0, state.left);
+  dpad.set(1, state.right);
+  dpad.set(2, state.up);
+  dpad.set(3, state.down);
+  publish(slot, input);
+}
+
 struct GamepadHub::Impl {
   std::array<SDL_Gamepad*, 4> devices{};
+  std::array<Slot, 4>         slots{};
   bool                        active{};
 
   ~Impl() {
@@ -92,47 +145,48 @@ struct GamepadHub::Impl {
     if (active) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
   }
 
-  auto refresh() -> void {
-    for (auto& pad: devices) {
-      if (pad && !SDL_GamepadConnected(pad)) SDL_CloseGamepad(std::exchange(pad, nullptr));
+  auto refresh(InputState* input = nullptr, SDL_JoystickID removed_id = 0) -> void {
+    for (std::size_t i = 0; i < devices.size(); ++i) {
+      auto& pad = devices[i];
+      if (pad && ((removed_id && SDL_GetGamepadID(pad) == removed_id) || !SDL_GamepadConnected(pad))) {
+        SDL_CloseGamepad(std::exchange(pad, nullptr));
+        slots[i].reset();
+        if (input) clear_pad_slot(i, *input);
+      }
     }
     int   count{};
     auto* ids = SDL_GetGamepads(&count);
     for (int i = 0; i < count; ++i) {
       if (SDL_GetGamepadFromID(ids[i])) continue;
-      for (auto& pad: devices) {
-        if (pad) continue;
-        pad = SDL_OpenGamepad(ids[i]);
+      for (std::size_t slot = 0; slot < devices.size(); ++slot) {
+        if (devices[slot]) continue;
+        devices[slot] = SDL_OpenGamepad(ids[i]);
+        if (devices[slot]) {
+          slots[slot].reset();
+          if (input) clear_pad_slot(slot, *input);
+        }
         break;
       }
     }
     SDL_free(ids);
   }
 
-  static constexpr int dead_zone = 16'384;
-
   auto consume(SDL_Event const& event, InputState& input) -> void {
-    if (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED) refresh();
-    if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
-      auto const& motion = event.gaxis;
-      if (motion.axis != SDL_GAMEPAD_AXIS_LEFTX && motion.axis != SDL_GAMEPAD_AXIS_LEFTY) return;
-      for (std::size_t i = 0; i < devices.size(); ++i) {
-        if (!devices[i] || SDL_GetGamepadID(devices[i]) != motion.which) continue;
-        auto const base = motion.axis == SDL_GAMEPAD_AXIS_LEFTX ? 0U : 2U;
-        input.on_pad_button(i, base, motion.value < -dead_zone);
-        input.on_pad_button(i, base + 1, motion.value > dead_zone);
-      }
+    if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
+      refresh(&input);
       return;
     }
-    if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP) return;
+    if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
+      refresh(&input, event.gdevice.which);
+      return;
+    }
+    SDL_JoystickID which{};
+    if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) which = event.gaxis.which;
+    else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || event.type == SDL_EVENT_GAMEPAD_BUTTON_UP)
+      which = event.gbutton.which;
+    else return;
     for (std::size_t i = 0; i < devices.size(); ++i) {
-      if (!devices[i] || SDL_GetGamepadID(devices[i]) != event.gbutton.which) continue;
-      auto const button = event.gbutton.button;
-      input.on_pad_button(i, 4U + button, event.gbutton.down);
-      if (button >= SDL_GAMEPAD_BUTTON_DPAD_UP && button <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
-        constexpr std::array<unsigned, 4> directions{2, 3, 0, 1};
-        input.on_pad_button(i, directions[button - SDL_GAMEPAD_BUTTON_DPAD_UP], event.gbutton.down);
-      }
+      if (devices[i] && SDL_GetGamepadID(devices[i]) == which) slots[i].apply(i, event, input);
     }
   }
 };
@@ -206,10 +260,16 @@ auto GamepadHub::poll(InputState& input) -> void {
     auto const x    = pad ? SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX) : 0;
     auto const y    = pad ? SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY) : 0;
 
-    input.on_pad_button(i, 0, x < -Impl::dead_zone || down(SDL_GAMEPAD_BUTTON_DPAD_LEFT));
-    input.on_pad_button(i, 1, x > Impl::dead_zone || down(SDL_GAMEPAD_BUTTON_DPAD_RIGHT));
-    input.on_pad_button(i, 2, y < -Impl::dead_zone || down(SDL_GAMEPAD_BUTTON_DPAD_UP));
-    input.on_pad_button(i, 3, y > Impl::dead_zone || down(SDL_GAMEPAD_BUTTON_DPAD_DOWN));
+    impl_->slots[i].poll_dirs(
+      i,
+      {x,
+       y,
+       down(SDL_GAMEPAD_BUTTON_DPAD_LEFT),
+       down(SDL_GAMEPAD_BUTTON_DPAD_RIGHT),
+       down(SDL_GAMEPAD_BUTTON_DPAD_UP),
+       down(SDL_GAMEPAD_BUTTON_DPAD_DOWN)},
+      input
+    );
     for (unsigned b = 0; b < 32; ++b) {
       input.on_pad_button(i, b + 4, b < SDL_GAMEPAD_BUTTON_COUNT && down(static_cast<SDL_GamepadButton>(b)));
     }

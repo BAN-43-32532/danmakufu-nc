@@ -6,11 +6,9 @@
 #include "CacheAction.hpp"
 
 class DevicePanel;
+class GraphicsPanel;
 class KeyPanel;
 class OptionPanel;
-/**********************************************************
-//MainWindow
-**********************************************************/
 class MainWindow : public WindowBase, public gstd::Singleton<MainWindow> {
 public:
 	MainWindow();
@@ -22,43 +20,30 @@ public:
 
 	void UpdateKeyAssign();
 
+
 	void ReadConfiguration();
 	void WriteConfiguration();
 
 protected:
+	int language{};
 	void _RunExecutor();
 	virtual LRESULT _WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
 	ref_count_ptr<WTabControll> wndTab_;
 	ref_count_ptr<DevicePanel> panelDevice_;
+	ref_count_ptr<GraphicsPanel> panelGraphics_;
 	ref_count_ptr<KeyPanel> panelKey_;
 	ref_count_ptr<OptionPanel> panelOption_;
 };
 
-/**********************************************************
-//DevicePanel
-**********************************************************/
 class DevicePanel : public WPanel {
-public:
-	DevicePanel();
-	~DevicePanel();
-	bool busy() const { return cache_.busy(); }
-	CacheJob cache_;
-	[[nodiscard]] auto save_backend() const -> bool;
-	bool Initialize(HWND hParent);
-
-	void ReadConfiguration();
-	void WriteConfiguration();
-
-protected:
-	virtual LRESULT _WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 	WComboBox comboWindowSize_;
-	std::vector<std::wstring> backends_;
+public:
+	bool Initialize(HWND parent);
+	void ReadConfiguration(DnhConfiguration& config);
+	void WriteConfiguration(DnhConfiguration& config);
 };
 
-/**********************************************************
-//KeyPanel
-**********************************************************/
 class KeyPanel : public WPanel {
 	class KeyListView;
 
@@ -70,22 +55,19 @@ protected:
 	};
 
 public:
-	KeyPanel();
-	~KeyPanel();
 	bool Initialize(HWND hParent);
 	bool StartUp();
 	void UpdateKeyAssign();
 
-	void ReadConfiguration();
-	void WriteConfiguration();
+	void ReadConfiguration(DnhConfiguration& config);
+	void WriteConfiguration(DnhConfiguration& config);
 
 protected:
 	WComboBox comboPadIndex_;
 	ref_count_ptr<KeyListView> viewKey_;
 	KeyCodeList listKeyCode_;
-	virtual LRESULT _WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 	void LocateParts() override;
-	void _UpdateText(int row);
+	void _UpdateText(int row, DnhConfiguration& config);
 };
 
 class KeyPanel::KeyListView : public WListView {
@@ -95,26 +77,30 @@ protected:
 	virtual LRESULT _WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 };
 
-/**********************************************************
-//OptionPanel
-**********************************************************/
 class OptionPanel : public WPanel {
 protected:
 	enum {
 		ROW_LOG_WINDOW,
 		ROW_LOG_FILE,
-		ROW_MOUSE_UNVISIBLE,
+		ROW_MOUSE_UNVISIBLE, ROW_AUTO_UPDATE,
 	};
 
 public:
-	OptionPanel();
-	~OptionPanel();
+	bool busy() const { return cache_.busy(); }
 	bool Initialize(HWND hParent);
 
-	void ReadConfiguration();
-	void WriteConfiguration();
+	void ReadConfiguration(DnhConfiguration& config);
+	void WriteConfiguration(DnhConfiguration& config);
 
-protected:
+	void display(int index) { language_ = index; SetDlgItemTextW(hWnd_, IDC_CACHE_STATUS, result_.status[index].c_str()); }
+private:
+	int page() const {
+		auto const selected = SendDlgItemMessageW(hWnd_, IDC_CODEPAGE, CB_GETCURSEL, 0, 0);
+		return selected == CB_ERR ? 0 : static_cast<int>(selected);
+	}
+	CacheJob cache_;
+	CacheResult result_;
+	int language_{};
 	ref_count_ptr<WListView> viewOption_;
 	void LocateParts() override;
 

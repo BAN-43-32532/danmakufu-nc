@@ -1,7 +1,9 @@
-export module dnh.engine.presentation;
+export module dnc.engine.presentation;
 import std;
-import dnh.engine.core.types;
-export import dnh.engine.graphics;
+import dnc.engine.core.types;
+import dnc.engine.unicode;
+import dnc.engine.update;
+export import dnc.engine.graphics;
 
 export namespace engine::presentation {
 enum class Backend : std::uint8_t { d3d12, d3d11, vulkan };
@@ -56,4 +58,180 @@ class Output {
     return visit([](auto& renderer) { return renderer.present(); });
   }
 };
+
+using Options = std::map<std::string, std::string>;
+
+[[nodiscard]] inline auto known_gpu(std::string_view value) noexcept -> bool {
+  return value == "auto" || value == "high_performance" || value == "integrated";
+}
+
+[[nodiscard]] inline auto is_flag(std::string_view key) noexcept -> bool {
+  return key == "auto_update" || key == "mute" || key == "vsync" || key == "cas" || key == "fxaa" || key == "gpu_boost";
+}
+
+[[nodiscard]] inline auto parse_percent(std::string_view value) noexcept -> std::optional<int> {
+  if (value.empty()) return std::nullopt;
+  int percent{};
+  for (char digit : value) {
+    if (digit < '0' || digit > '9') return std::nullopt;
+    percent = percent * 10 + (digit - '0');
+    if (percent > 100) return std::nullopt;
+  }
+  return percent;
+}
+
+[[nodiscard]] inline auto default_options() -> Options {
+  return {
+    {  "backend",           "auto"},
+    {      "gpu",           "auto"},
+    {"auto_update", "1"},
+    {"ignored_update_version", ""},
+    {"ui_language", "en"},
+    {"script_codepage", "auto"},
+    {"sprite_filter", "linear"},
+    {   "filter", "sharp_bilinear"},
+    {     "mute",              "0"},
+    {    "vsync",              "0"},
+    {      "cas",              "0"},
+    {     "fxaa",              "0"},
+    {"cas_sharpness", "50"},
+    {"fxaa_strength", "100"},
+    {"gpu_boost",              "1"}
+  };
+}
+
+[[nodiscard]] inline auto valid_option(std::string_view key, std::string_view value) noexcept -> bool {
+  if (key == "cas_sharpness" || key == "fxaa_strength") return parse_percent(value).has_value();
+  if (key == "gpu") return known_gpu(value);
+  if (key == "ignored_update_version") return value.empty() || update::version(value).has_value();
+  if (key == "ui_language") return value == "en" || value == "zh-CN" || value == "ja";
+  if (key == "script_codepage") return value == "auto" || value == "cp932" || value == "cp936";
+  if (key == "sprite_filter") return value == "linear" || value == "sharp" || value == "point";
+  if (key == "filter")
+    return value == "sharp_bilinear"
+        || value == "integer_nearest"
+        || value == "easu"
+        || value == "compat_bilinear"
+        || value == "bicubic_lanczos";
+  return is_flag(key) && (value == "0" || value == "1");
+}
+
+struct LaunchMode {
+  bool strict{};
+  bool offscreen{};
+};
+
+[[nodiscard]] inline auto option_flag(Options const& options, std::string const& key, bool fallback = false) -> bool {
+  auto const it = options.find(key);
+  return it != options.end() ? text::parse_bool_flag(it->second).value_or(fallback) : fallback;
+}
+
+[[nodiscard]] inline auto option_value(Options const& options, std::string const& key) -> std::string_view {
+  auto const it = options.find(key);
+  return it != options.end() ? std::string_view(it->second) : std::string_view{};
+}
+
+[[nodiscard]] inline auto make_backend_request(Options const& options, LaunchMode mode) -> BackendRequest {
+  auto name = std::string(option_value(options, "backend"));
+  if (name.empty() && !mode.strict) name = "auto";
+  auto const gpu_name = option_value(options, "gpu");
+  auto const gpu      = gpu_name == "integrated"       ? graphics::gpu_preference::integrated
+                      : gpu_name == "high_performance" ? graphics::gpu_preference::high_performance
+                                                       : graphics::gpu_preference::automatic;
+  return {
+    std::move(name),
+    mode.strict,
+    option_flag(options, "gpu_boost", true),
+    option_flag(options, "vsync", false),
+    mode.offscreen,
+    gpu
+  };
+}
+
+[[nodiscard]] inline auto make_present_config(Options const& options) -> graphics::PresentConfig {
+  graphics::PresentConfig cfg{};
+  auto const              filter = option_value(options, "filter");
+  if (filter == "integer_nearest") cfg.filter = graphics::present_filter::integer_nearest;
+  else if (filter == "easu") cfg.filter = graphics::present_filter::easu;
+  else if (filter == "compat_bilinear") cfg.filter = graphics::present_filter::compat_bilinear;
+  else if (filter == "bicubic_lanczos") cfg.filter = graphics::present_filter::bicubic_lanczos;
+  cfg.enable_cas = option_flag(options, "cas", false);
+  if (option_flag(options, "fxaa", false)) cfg.aa = graphics::present_aa::fxaa;
+  if (auto p = parse_percent(option_value(options, "cas_sharpness"))) cfg.cas_sharpness = static_cast<float>(*p) / 100.f;
+  if (auto p = parse_percent(option_value(options, "fxaa_strength"))) cfg.fxaa_strength = static_cast<float>(*p) / 100.f;
+  return cfg;
+}
+
+[[nodiscard]] inline auto make_sprite_filter(Options const& options) -> graphics::sprite_filter {
+  auto const mode = option_value(options, "sprite_filter");
+  if (mode == "sharp") return graphics::sprite_filter::sharp;
+  if (mode == "point") return graphics::sprite_filter::point;
+  return graphics::sprite_filter::linear;
+}
+
+enum class VisualPreset : std::uint8_t { balanced, crisp, hd_smooth, pixel_art, classic, custom };
+
+namespace detail {
+struct Quality {
+  std::string_view sprite, filter;
+  // A disabled effect is reset to its default strength on application.
+  std::optional<int> fxaa, cas;
+};
+inline constexpr Quality presets[]{
+  {"linear", "sharp_bilinear",  {}, {}},
+  {"sharp",  "sharp_bilinear",  {}, 45},
+  {"linear", "easu",            30, 50},
+  {"point",  "integer_nearest", {}, {}},
+  {"linear", "compat_bilinear", {}, {}}
+};
+static_assert(std::size(presets) == std::to_underlying(VisualPreset::custom));
+}  // namespace detail
+
+[[nodiscard]] inline auto match_visual_preset(Options const& options) noexcept -> VisualPreset {
+  auto const sprite = option_value(options, "sprite_filter");
+  auto const filter = option_value(options, "filter");
+  for (std::size_t i = 0; i < std::size(detail::presets); ++i) {
+    auto const& q = detail::presets[i];
+    if (sprite == q.sprite && filter == q.filter
+        && option_value(options, "fxaa") == (q.fxaa ? "1" : "0")
+        && option_value(options, "cas") == (q.cas ? "1" : "0")
+        && (!q.fxaa || parse_percent(option_value(options, "fxaa_strength")) == q.fxaa)
+        && (!q.cas || parse_percent(option_value(options, "cas_sharpness")) == q.cas))
+      return static_cast<VisualPreset>(i);
+  }
+  return VisualPreset::custom;
+}
+
+inline auto apply_visual_preset(Options& options, VisualPreset preset) -> void {
+  if (preset >= VisualPreset::custom) return;
+  auto const& q = detail::presets[std::to_underlying(preset)];
+  options["sprite_filter"] = q.sprite;
+  options["filter"] = q.filter;
+  options["fxaa"] = q.fxaa ? "1" : "0";
+  options["fxaa_strength"] = std::to_string(q.fxaa.value_or(100));
+  options["cas"] = q.cas ? "1" : "0";
+  options["cas_sharpness"] = std::to_string(q.cas.value_or(50));
+}
+
+struct CanvasPreset {
+  int screen_width{};
+  int screen_height{};
+  int preset_index{};
+};
+
+struct WindowExtent {
+  int width{};
+  int height{};
+};
+
+[[nodiscard]] constexpr auto resolve_window_extent(CanvasPreset preset) noexcept -> WindowExtent {
+  if (preset.screen_width == 640 && preset.screen_height == 480) {
+    constexpr std::array<int, 6> widths{640, 800, 960, 1280, 1600, 1920};
+    if (preset.preset_index >= 0 && preset.preset_index < std::ssize(widths)) {
+      int const w = widths[static_cast<std::size_t>(preset.preset_index)];
+      return {w, w * 3 / 4};
+    }
+  }
+  return {preset.screen_width, preset.screen_height};
+}
 }  // namespace engine::presentation

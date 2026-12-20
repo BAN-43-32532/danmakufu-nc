@@ -1,43 +1,87 @@
-export module dnh.engine.world;
+export module dnc.engine.world;
 import std;
 
 export namespace engine::world {
 // Script ids are scoped to one manager. The generation is internal.
 using Id = std::uint32_t;
 
-// The clock advances only on ticks eligible to spawn children. Insertion
-// after equal deadlines preserves the order of sibling registrations.
+struct Handle {
+  Id generation{};
+};
+
+static_assert(sizeof(Handle) == 4);
+
+// Woo deadlines are absolute eligible ticks, relative to creation of the first reservation.
 class ShotReservations {
  public:
   struct Child {
     unsigned frame;
     Id       id;
     double   radius, angle;
+    Handle   ticket{};
   };
 
-  std::vector<Child> entries;
+ private:
+  std::vector<Child> entries_, missed_;
+  std::size_t        first_{};
+  unsigned           clock_{};
+
+ public:
+  auto empty() const noexcept -> bool { return first_ == entries_.size(); }
+
+  auto clock() const noexcept -> unsigned { return clock_; }
+
+  void advance_empty() noexcept { ++clock_; }
 
   void add(Child child) {
-    child.frame += clock_;
-    auto at      = std::ranges::upper_bound(entries, child.frame, {}, &Child::frame);
-    entries.insert(at, child);
+    // Past deadlines never spawn, but still belong to the parent until its destruction.
+    auto& list  = child.frame < clock_ ? missed_ : entries_;
+    auto  begin = list.begin() + static_cast<std::ptrdiff_t>(child.frame < clock_ ? 0 : first_);
+    list.insert(
+      std::upper_bound(begin, list.end(), child.frame, [](unsigned frame, Child const& v) { return frame < v.frame; }),
+      child
+    );
   }
 
   void step(auto&& emit) {
-    auto due = std::ranges::equal_range(entries, clock_++, {}, &Child::frame);
-    for (auto const& child: due) emit(child);
-    entries.erase(due.begin(), due.end());
+    auto now = clock_++;
+    while (!empty() && entries_[first_].frame == now) {
+      auto entry = entries_[first_++];
+      emit(entry);
+    }
+    if (first_ && first_ >= entries_.size() - first_) {
+      entries_.erase(entries_.begin(), entries_.begin() + static_cast<std::ptrdiff_t>(first_));
+      first_ = 0;
+    }
   }
 
- private:
-  unsigned clock_{};
+  void remaining(auto&& visit) const {
+    for (auto const& c: missed_) visit(c);
+    for (auto const& c: std::span(entries_).subspan(first_)) visit(c);
+  }
 };
 
-struct Handle {
-  Id generation{};
-};
+struct RetiredShots {
+  struct Owner {
+    Id               id;
+    Handle           ticket;
+    ShotReservations children;
+  };
 
-static_assert(sizeof(Handle) == 4);
+  std::vector<Owner> owners;
+
+  void collect(auto const& slots, auto&& remove) {
+    if (owners.empty()) return;
+    auto batch = std::exchange(owners, {});
+    for (auto& owner: batch) {
+      if (slots.pinned(owner.id, owner.ticket)) owners.push_back(std::move(owner));
+      else
+        owner.children.remaining([&](auto const& child) {
+          if (slots.valid(child.id, child.ticket)) remove(child.id);
+        });
+    }
+  }
+};
 
 class Ring {
   std::vector<Id> slots_;
@@ -87,6 +131,7 @@ struct Slot {
   auto kind() const noexcept -> Kind { return static_cast<Kind>(tag >> 24U); }
 
   Id row{};
+  [[nodiscard]] auto body() const noexcept -> bool { return kind() == Kind::shot || kind() == Kind::item; }
 };
 
 static_assert(sizeof(Slot) == 8);
@@ -98,10 +143,12 @@ class SlotTable {
     Id ticks      : 1;
   };
 
-  std::vector<Slot>          slots_;
-  std::vector<Activation>    active_;
-  std::vector<Id>            work_, pins_;
-  std::vector<unsigned char> queued_, suspended_;
+  std::vector<Slot>       slots_;
+  std::vector<Activation> active_;
+  std::vector<Id>         work_, pins_;
+  enum class Activity : unsigned char { absent, suspended, active };
+  std::vector<unsigned char> queued_;
+  std::vector<Activity>      activity_;
   Ring                       free_;
   bool                       dirty_{};
   Id                         serial_{};
@@ -112,7 +159,8 @@ class SlotTable {
     serial_             = serial_ % mask + 1;
     slots_[id]          = Slot{serial_ | (static_cast<Id>(kind) << 24U), row};
     pins_[id]           = 0;
-    queued_[id] = suspended_[id] = 0;
+    queued_[id]         = 0;
+    activity_[id]       = Activity::absent;
     return id;
   }
 
@@ -126,6 +174,10 @@ class SlotTable {
   auto count(bool observe) const noexcept -> std::size_t { return observe ? size() : work_.size(); }
 
   auto work(std::size_t i, bool observe) const noexcept -> Id { return observe ? static_cast<Id>(i) : work_[i]; }
+
+  [[nodiscard]] auto resolve(Id id) const noexcept -> Slot {
+    return id < slots_.size() ? slots_[id] : Slot{};
+  }
 
   auto current(Id id) const noexcept -> Handle { return {slots_[id].generation()}; }
 
@@ -155,7 +207,7 @@ class SlotTable {
     if (n <= capacity()) return;
     slots_.resize(n);
     pins_.resize(n);
-    suspended_.resize(n);
+    activity_.resize(n);
     // Woo rebuilds free ids in ascending order on growth, even for retained tombstones.
     free_.reset(n);
     queued_.assign(n, 0);
@@ -168,7 +220,7 @@ class SlotTable {
     active_.clear();
     work_.clear();
     pins_.clear();
-    suspended_.clear();
+    activity_.clear();
     dirty_ = false;
     grow(n);
   }
@@ -183,7 +235,7 @@ class SlotTable {
   }
 
   void activate(Id id, bool ticks) {
-    suspended_[id] = 0;
+    if (std::exchange(activity_[id], Activity::active) != Activity::absent) return;
     if (ticks) work_.push_back(static_cast<Id>(size()));
     active_.push_back({id, slots_[id].generation() & Slot::mask, ticks});
     ++pins_[id];
@@ -195,6 +247,10 @@ class SlotTable {
     return current(id);
   }
 
+  auto pinned(Id id, Handle ticket) const noexcept -> bool {
+    return id < capacity() && current(id).generation == ticket.generation && pins_[id] != 0;
+  }
+
   void drop(Id id, Handle ticket) {
     if (id >= capacity() || current(id).generation != ticket.generation || !pins_[id]) return;
     --pins_[id];
@@ -202,8 +258,8 @@ class SlotTable {
   }
 
   void suspend(Id id) {
-    suspended_[id] = 1;
-    dirty_         = true;
+    if (activity_[id] == Activity::active) activity_[id] = Activity::suspended;
+    dirty_ = true;
   }
 
   auto erase(Id id) -> bool {
@@ -219,7 +275,8 @@ class SlotTable {
     work_.clear();
     for (auto a: active_) {
       if (slots_[a.id].generation() != a.generation) continue;
-      if (kind(a.id) == Kind::vacant || suspended_[a.id]) {
+      if (kind(a.id) == Kind::vacant || activity_[a.id] == Activity::suspended) {
+        activity_[a.id] = Activity::absent;
         if (!--pins_[a.id] && kind(a.id) == Kind::vacant) release(a.id);
         continue;
       }
@@ -358,7 +415,7 @@ class ObjPropStore {
   }
 
   struct Property {
-    Id    handle;
+    Id&   handle;
     KeyId key;
   };
 
@@ -370,9 +427,10 @@ class ObjPropStore {
       for (auto& cell: block.cells) {
         if (cell.key != key) continue;
         cell = Cell{};
-        if (previous && std::ranges::none_of(block.cells, [](Cell const& c) { return c.key != 0; })) {
-          pool_[previous].next = block.next;
-          block.next           = std::exchange(free_, p);
+        if (std::ranges::none_of(block.cells, [](Cell const& c) { return c.key != 0; })) {
+          if (previous) pool_[previous].next = block.next;
+          else head = block.next;
+          block.next = std::exchange(free_, p);
         }
         return;
       }
@@ -620,6 +678,24 @@ class CurveHistory {
   }
 };
 
+// Snapshot all inputs before invoking script callbacks. An event may delete
+// the source, append new beams and compact a sparse pool.
+struct BeamConversion {
+  int    x, y;
+  double length, spacing, dx, dy;
+  bool   ready;
+
+  void run(auto&& notify, auto&& reward) const {
+    for (double t = 0; t < length;) {
+      auto px = x + t * dx, py = y + t * dy;
+      notify(px, py);
+      if (ready) reward(px, py);
+      if (!(t + spacing > t)) break;
+      t += spacing;
+    }
+  }
+};
+
 // Only lasers occupy these columns. Physical compaction of either table
 // is independent; the shared shot row carries the current laser row.
 class LaserColumns {
@@ -674,6 +750,41 @@ class LaserColumns {
   }
 };
 
+// Appending a page leaves existing motion objects and their back-pointers
+// in place. Only explicit row compaction moves live objects.
+template<class T>
+class PagedRows {
+  static constexpr auto width = std::bit_floor(std::max<std::size_t>(1, 16384 / sizeof(T)));
+  std::vector<std::vector<T>> pages_;
+  std::size_t size_{};
+
+ public:
+  auto size() const noexcept -> std::size_t { return size_; }
+  auto operator[](std::size_t i) -> T& { return pages_[i / width][i % width]; }
+
+  auto emplace_back(auto&&... args) -> T& {
+    auto const page = size_ / width;
+    if (page == pages_.size()) {
+      std::vector<T> next;
+      next.reserve(width);
+      pages_.push_back(std::move(next));
+    }
+    auto& item = pages_[page].emplace_back(std::forward<decltype(args)>(args)...);
+    ++size_;
+    return item;
+  }
+
+  void pop_back() {
+    --size_;
+    pages_[size_ / width].pop_back();
+  }
+
+  void clear() {
+    pages_.clear();
+    size_ = 0;
+  }
+};
+
 template<class Vec, class Shader, bool projectile>
 class BodyColumns: public DrawColumns<Vec, Shader> {
   CompactingSoA rows_;
@@ -700,7 +811,7 @@ class BodyColumns: public DrawColumns<Vec, Shader> {
 
  public:
   struct Rule {
-    bool clip{true}, erase{}, spell{}, custom{}, collision{true}, convert{true}, hit{};
+    bool clip{true}, erase{}, spell{}, custom{}, collision{true}, convert{true}, hit{}, registered{};
   };
 
   std::vector<int>          type;
@@ -782,7 +893,7 @@ class BodyColumns: public DrawColumns<Vec, Shader> {
       motion[dst] = std::move(motion[src]);
     }, [&](Id id, Id dst) { table.relocate(id, dst); })) {
       columns([&](auto&... col) { (col.resize(rows_.count()), ...); });
-      motion.erase(motion.begin() + static_cast<std::ptrdiff_t>(rows_.count()), motion.end());
+      while (motion.size() > rows_.count()) motion.pop_back();
     }
     if constexpr (projectile) lasers.compact(table, laser_row);
   }
@@ -816,7 +927,14 @@ class Site {
   }
 
   auto resolve(Value const& input, Identity const& generation, auto&& slow) -> Key const& {
-    if (resolved_ && generation_ == generation && held_.shares(input)) return *resolved_;
+    if (resolved_ && generation_ == generation) {
+      if (held_.shares(input)) return *resolved_;
+      // A rebuilt string can have the same key but a different backing cell.
+      if constexpr (requires { input.points(); }) {
+        auto text = input.points();
+        if (!text.empty() && text == held_.points()) return *resolved_;
+      }
+    }
     auto const& key = slow();
     held_           = input;
     generation_     = generation;
@@ -826,21 +944,40 @@ class Site {
   }
 };
 
-// Site numbers are instruction offsets. Allocate only the pages containing
-// CommonData calls, keeping the bytecode immutable and shared across machines.
+template<class Value>
+struct FieldSlotCache {
+  Value area_held{}, key_held{};
+  std::uint64_t epoch{};
+  Value* slot{};
+  void const* owner_gate{};
+  // Retain the gate's identity across manager destruction and address reuse.
+  std::shared_ptr<void const> gate_pin;
+
+  auto matches(Value const* area, Value const& key, std::uint64_t version, void const* gate) const -> bool {
+    return slot && epoch == version && owner_gate == gate && (!area || area_held.shares(*area)) && key_held.shares(key);
+  }
+};
+
+// Instruction offsets index pages private to one machine, never shared bytecode.
 template<class Value>
 class CallSites {
-  using Pair                                   = std::array<Site<Value>, 2>;
-  static constexpr auto                entries = std::max<std::size_t>(1, 4096 / sizeof(Pair));
-  std::vector<std::unique_ptr<Pair[]>> pages_;
+  struct Entry {
+    std::array<Site<Value>, 2> keys;
+    FieldSlotCache<Value> field;
+  };
+  static constexpr auto entries = std::max<std::size_t>(1, 4096 / sizeof(Entry));
+  std::vector<std::unique_ptr<Entry[]>> pages_;
 
- public:
-  auto at(std::size_t pc) -> Pair& {
+  auto entry(std::size_t pc) -> Entry& {
     auto page = pc / entries;
     if (pages_.size() <= page) pages_.resize(page + 1);
-    if (!pages_[page]) pages_[page] = std::make_unique<Pair[]>(entries);
+    if (!pages_[page]) pages_[page] = std::make_unique<Entry[]>(entries);
     return pages_[page][pc % entries];
   }
+
+ public:
+  auto at(std::size_t pc) -> std::array<Site<Value>, 2>& { return entry(pc).keys; }
+  auto field_at(std::size_t pc) -> FieldSlotCache<Value>& { return entry(pc).field; }
 };
 
 class Names {
@@ -876,7 +1013,9 @@ class Slots {
  private:
   Identity                               owner_;
   Map                                    rows_;
-  std::vector<typename Map::value_type*> slots_;
+  std::vector<T*> slots_;
+  static constexpr auto unknown = std::numeric_limits<std::size_t>::max();
+  std::size_t missing_ = unknown;
 
  public:
   Slots()                                = default;
@@ -891,19 +1030,22 @@ class Slots {
   auto locate(Key const& key, bool create) -> T* {
     if (owner_ != key.identity) {
       slots_.clear();
+      missing_ = unknown;
       owner_ = key.identity;
     }
-    if (key.slot < slots_.size()) {
-      auto* p = slots_[key.slot];
-      if (p && owner_) return &p->second;
-    }
+    if (key.slot < slots_.size() && slots_[key.slot] && owner_) return slots_[key.slot];
+    if (!create && owner_ && missing_ == key.slot) return nullptr;
     auto it = rows_.find(key.name);
     if (it == rows_.end()) {
-      if (!create) return nullptr;
+      if (!create) {
+        missing_ = key.slot;
+        return nullptr;
+      }
       it = rows_.try_emplace(key.name).first;
+      missing_ = unknown;
     }
     if (slots_.size() <= key.slot) slots_.resize(key.slot + 1);
-    slots_[key.slot] = &*it;
+    slots_[key.slot] = &it->second;
     return &it->second;
   }
 
@@ -916,44 +1058,58 @@ class Slots {
 
   auto rows() const noexcept -> Map const& { return rows_; }
 
-  auto operator[](std::string const& name) -> T& { return rows_[name]; }
+  auto operator[](std::string const& name) -> T& {
+    missing_ = unknown;
+    return rows_[name];
+  }
 
   void replace(Map next) {
     slots_.clear();
+    missing_ = unknown;
     rows_.swap(next);
   }
 
   void erase(std::string const& name) {
-    slots_.clear();
-    rows_.erase(name);
+    auto it = rows_.find(name);
+    if (it == rows_.end()) return;
+    // Several Unicode keys may encode to the same legacy name.
+    for (auto& slot: slots_)
+      if (slot == &it->second) slot = nullptr;
+    rows_.erase(it);
   }
 
   void clear() {
     slots_.clear();
+    missing_ = unknown;
     rows_.clear();
   }
 };
 
 template<class T>
 struct Events {
-  int                type{};
-  std::span<T const> args{};
+  int            type{};
+  std::vector<T> args;
 
   auto send(int code, std::span<T const> values, T& result, auto&& run) -> T {
     struct Restore {
       Events& dest;
-      Events  saved;
+      int     saved;
       T&      output;
       T       previous;
 
       ~Restore() {
-        dest   = saved;
-        output = std::move(previous);
+        dest.type = saved;
+        output    = std::move(previous);
       }
-    } guard{*this, *this, result, std::move(result)};
+    } guard{*this, type, result, std::move(result)};
 
-    type   = code;
-    args   = values;
+    type = code;
+    // Woo restores the event number and result, but retains the last argument list.
+    // Reuse live elements on repeated notifications, including a subspan of args.
+    auto const common = std::min(args.size(), values.size());
+    for (std::size_t i = 0; i < common; ++i) args[i] = values[i];
+    if (common < values.size()) args.insert(args.end(), values.begin() + common, values.end());
+    else args.resize(common);
     result = T{};
     run();
     return result;

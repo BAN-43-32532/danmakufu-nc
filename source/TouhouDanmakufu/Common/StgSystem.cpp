@@ -1,4 +1,5 @@
 #include "StgSystem.hpp"
+import std;
 #include "WooMath.hpp"
 
 #include "StgPackageController.hpp"
@@ -17,7 +18,7 @@ StgSystemController::~StgSystemController()
 void StgSystemController::Initialize(ref_count_ptr<StgSystemInformation> infoSystem)
 {
 	infoSystem_ = infoSystem;
-	commonDataManager_ = new ScriptCommonDataManager();
+	commonDataManager_ = new ScriptCommonDataManager(GetCurrentThreadId());
 	scriptEngineCache_ = new ScriptEngineCache();
 	infoControlScript_ = new StgControlScriptInformation();
 }
@@ -61,7 +62,7 @@ void StgSystemController::Start(ref_count_ptr<ScriptInformation> infoPlayer, ref
 		ref_count_ptr<ReplayInformation::StageData> replayStageData = NULL;
 		if (infoReplay != NULL) {
 			replayStageData = infoReplay->GetStageData(0);
-			if (replayStageData == NULL) throw gstd::wexception(L"invalid replay stage index");
+			if (replayStageData == NULL) return infoSystem_->SetError(L"invalid replay stage index");
 		}
 		ref_count_ptr<StgStageInformation> infoStage = new StgStageInformation();
 		infoStage->SetMainScriptInformation(infoMain);
@@ -71,12 +72,10 @@ void StgSystemController::Start(ref_count_ptr<ScriptInformation> infoPlayer, ref
 }
 void StgSystemController::Work()
 {
-	try {
-		_ControlScene();
-
-	} catch (gstd::wexception e) {
-		Logger::WriteTop(e.what());
-		infoSystem_->SetError(e.what());
+	if (!infoSystem_->IsError()) _ControlScene();
+	if (auto error = gstd::RuntimeFailure::take(); !error.empty()) {
+	    Logger::WriteTop(error);
+	    infoSystem_->SetError(error);
 	}
 
 	EDirectInput* input = EDirectInput::GetInstance();
@@ -151,32 +150,31 @@ void StgSystemController::Render()
 	if (infoSystem_->IsError())
 		return;
 
-	try {
-		int scene = infoSystem_->GetScene();
-		switch (scene) {
-		case StgSystemInformation::SCENE_STG:
-		case StgSystemInformation::SCENE_PACKAGE_CONTROL: {
-			RenderScriptObject();
-			break;
-		}
-		case StgSystemInformation::SCENE_END: {
-			if (endScene_ != NULL)
-				endScene_->Render();
-			break;
-		}
-		case StgSystemInformation::SCENE_REPLAY_SAVE: {
-			if (replaySaveScene_ != NULL)
-				replaySaveScene_->Render();
-			break;
-		}
-		}
-	} catch (gstd::wexception e) {
+	int scene = infoSystem_->GetScene();
+	switch (scene) {
+	case StgSystemInformation::SCENE_STG:
+	case StgSystemInformation::SCENE_PACKAGE_CONTROL: {
+		RenderScriptObject();
+		break;
+	}
+	case StgSystemInformation::SCENE_END: {
+		if (endScene_ != NULL)
+			endScene_->Render();
+		break;
+	}
+	case StgSystemInformation::SCENE_REPLAY_SAVE: {
+		if (replaySaveScene_ != NULL)
+			replaySaveScene_->Render();
+		break;
+	}
+	}
+	if (auto error = gstd::RuntimeFailure::take(); !error.empty()) {
 		DirectGraphics* graphics = DirectGraphics::GetBase();
 		gstd::ref_count_ptr<DxCamera2D> camera2D = graphics->GetCamera2D();
 		camera2D->SetEnable(false);
 		camera2D->Reset();
-		Logger::WriteTop(e.what());
-		infoSystem_->SetError(e.what());
+		Logger::WriteTop(error);
+		infoSystem_->SetError(error);
 	}
 }
 void StgSystemController::RenderScriptObject()
@@ -215,35 +213,6 @@ void StgSystemController::RenderScriptObject()
 		} else {
 			RenderScriptObject(0, invalidPriMin - 1);
 			RenderScriptObject(invalidPriMax + 1, countRender);
-		}
-
-		if (bReplay) {
-			//リプレイ中
-/*
-			ref_count_ptr<StgStageInformation> infoStage = stageController_->GetStageInformation();
-			ref_count_ptr<ReplayInformation::StageData> replayStageData = infoStage->GetReplayData();
-			DirectGraphics* graphics = DirectGraphics::GetBase();
-			graphics->SetBlendMode(DirectGraphics::MODE_BLEND_ALPHA);
-			graphics->SetZBufferEnable(false);
-			graphics->SetZWriteEnalbe(false);
-			graphics->SetFogEnable(false);
-
-			RECT rest = infoStage->GetStgFrameRect();
-			int frame = infoStage->GetCurrentFrame();
-			int fps = replayStageData->GetFramePerSecond(frame);
-			std::string strFps = StringUtility::Format("%02d", fps);
-			DxText dxText;
-			dxText.SetFontColorTop(D3DCOLOR_ARGB(255,128,128,255));
-			dxText.SetFontColorBottom(D3DCOLOR_ARGB(255,64,64,255));
-			dxText.SetFontBorderType(directx::DxFont::BORDER_FULL);
-			dxText.SetFontBorderColor(D3DCOLOR_ARGB(255, 255, 255, 255));
-			dxText.SetFontBorderWidth(1);
-			dxText.SetFontSize(12);
-			dxText.SetFontBold(true);
-			dxText.SetText(strFps);
-			dxText.SetPosition(rest.right - 18, rest.bottom - 14);
-			dxText.Render();
-*/
 		}
 	}
 }
@@ -540,6 +509,7 @@ void StgSystemController::TransStgEndScene()
 
 	if (!bReplay) {
 		ref_count_ptr<ReplayInformation> infoReplay = CreateReplayInformation();
+		if (infoReplay == NULL) return;
 		infoSystem_->SetActiveReplayInformation(infoReplay);
 		endScene_ = new StgEndScene(this);
 		endScene_->Start();
@@ -561,10 +531,10 @@ ref_count_ptr<ReplayInformation> StgSystemController::CreateReplayInformation()
 	ref_count_ptr<ReplayInformation> res = new ReplayInformation();
 
 	//メインスクリプト関連
-	if (stageController_ == NULL) throw gstd::wexception(L"no stage to record");
+	if (stageController_ == NULL) { infoSystem_->SetError(L"no stage to record"); return {}; }
 	ref_count_ptr<StgStageInformation> infoLastStage = stageController_->GetStageInformation();
 	if (infoLastStage == NULL || infoLastStage->GetPlayerScriptInformation() == NULL || infoLastStage->GetReplayData() == NULL)
-		throw gstd::wexception(L"incomplete replay stage");
+		{ infoSystem_->SetError(L"incomplete replay stage"); return {}; }
 	ref_count_ptr<ScriptInformation> infoMain = infoSystem_->GetMainScriptInformation();
 	std::wstring pathMainScript = infoMain->GetScriptPath();
 	std::wstring nameMainScript = PathProperty::GetFileName(pathMainScript);
@@ -587,9 +557,9 @@ ref_count_ptr<ReplayInformation> StgSystemController::CreateReplayInformation()
 		std::vector<ref_count_ptr<StgStageStartData>> listStageData = infoPackage->GetStageDataList();
 		for (int iStage = 0; iStage < listStageData.size(); iStage++) {
 			ref_count_ptr<StgStageStartData> stageData = listStageData[iStage];
-			if (stageData == NULL) throw gstd::wexception(L"missing replay stage");
+			if (stageData == NULL) { infoSystem_->SetError(L"missing replay stage"); return {}; }
 			ref_count_ptr<StgStageInformation> infoStage = stageData->GetStageInformation();
-			if (infoStage == NULL || infoStage->GetReplayData() == NULL) throw gstd::wexception(L"incomplete replay stage");
+			if (infoStage == NULL || infoStage->GetReplayData() == NULL) { infoSystem_->SetError(L"incomplete replay stage"); return {}; }
 			ref_count_ptr<ReplayInformation::StageData> replayStageData = infoStage->GetReplayData();
 			res->SetStageData(infoStage->GetStageIndex(), replayStageData);
 

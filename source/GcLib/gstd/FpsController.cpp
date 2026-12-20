@@ -1,7 +1,8 @@
 #include "FpsController.hpp"
+import std;
 #include "EngineServices.hpp"
 #include "../Compatibility.hpp"
-import dnh.engine.platform;
+import dnc.engine.platform;
 
 using namespace gstd;
 
@@ -20,6 +21,8 @@ struct FpsController::Timing {
 	std::int64_t epoch{};
 	unsigned work{}, render{};
 	float workFps = 60, renderFps = 60;
+	bool hasPresentDue{};
+	bool lastPresented{true};
 };
 
 FpsController::FpsController()
@@ -34,18 +37,28 @@ void FpsController::BindClock(EngineServices& services) {
 void FpsController::BeginFrame()
 {
 	auto& pacer = timing_->pacer();
+	timing_->hasPresentDue = false;
+	timing_->lastPresented = true;
 	engine::platform::Pacing config;
 	config.tick_hz = max(1, fps_);
 	config.pseudo_slow = max(1, GetControlObjectFps()) / config.tick_hz;
 	config.fast_mode = bFastMode_;
 	config.uncapped = !woo::timed(bUseTimer_, rateSkip_);
-	pacer.configure(config).value();
+	if (!pacer.configure(config)) {
+		engine::platform::Pacing fallback;
+		fallback.fast_mode = bFastMode_;
+		fallback.uncapped = !woo::timed(bUseTimer_, rateSkip_);
+		(void)pacer.configure(fallback);
+	}
 	pacer.begin_frame();
 }
 
 bool FpsController::PresentDue(double displayHz, bool rendered)
 {
-	return timing_->pacer().present_due(displayHz, rendered);
+	bool const due = timing_->pacer().present_due(displayHz, rendered);
+	timing_->hasPresentDue = true;
+	timing_->lastPresented = due;
+	return due;
 }
 
 void FpsController::ResetPacing()
@@ -60,12 +73,13 @@ void FpsController::WaitForSample(std::function_ref<bool()> step)
 	timing_->pacer().run_slack_maintenance(timing_->deadline, 2'000'000, step);
 }
 
-void FpsController::EndFrame(long long present_ns, bool sync)
+void FpsController::EndFrame(long long present_ns, bool sync, bool presented)
 {
 	auto& timer = *timing_;
 	timer.deadline = timer.pacer().end_frame(present_ns, sync);
 	++timer.work;
-	if (!IsSkip()) ++timer.render;
+	bool const didPresent = presented && (timer.hasPresentDue ? timer.lastPresented : !IsSkip());
+	if (didPresent) ++timer.render;
 	AdvanceSkip();
 	bCriticalFrame_ = false;
 
@@ -84,12 +98,13 @@ float FpsController::GetCurrentRenderFps() { return timing_->renderFps; }
 
 void StaticFpsController::AdvanceSkip()
 {
-	countSkip_ = (countSkip_ + 1) % (bFastMode_ ? 11 : rateSkip_ + 1);
+	int rate = bFastMode_ ? 10 : (rateSkip_ < 0 ? 0 : rateSkip_);
+	countSkip_ = (countSkip_ + 1) % (rate + 1);
 }
 
 bool StaticFpsController::IsSkip()
 {
-	int rate = bFastMode_ ? 10 : rateSkip_;
+	int rate = bFastMode_ ? 10 : (rateSkip_ < 0 ? 0 : rateSkip_);
 	return !bCriticalFrame_ && rate != 0 && countSkip_ % (rate + 1) != 0;
 }
 

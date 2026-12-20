@@ -38,24 +38,22 @@ public:
 public:
 	StgPackageScript(StgPackageController* packageController);
 
-	//パッケージ共通関数：パッケージ操作
-	static gstd::value Func_ClosePackage(gstd::script_machine* machine, int argc, gstd::value const* argv);
-
-	//パッケージ共通関数：ステージ操作
-	static gstd::value Func_InitializeStageScene(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_FinalizeStageScene(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_StartStageScene(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SetStageIndex(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SetStageMainScript(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SetStagePlayerScript(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_SetStageReplayFile(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetStageSceneState(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_GetStageSceneResult(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_PauseStageScene(gstd::script_machine* machine, int argc, gstd::value const* argv);
-	static gstd::value Func_TerminateStageScene(gstd::script_machine* machine, int argc, gstd::value const* argv);
+  using ScriptFn = ::engine::script::ScriptFn;
+  [[=ScriptFn{"ClosePackage"}]] void Func_ClosePackage();
+  [[=ScriptFn{"InitializeStageScene"}]] void Func_InitializeStageScene();
+  [[=ScriptFn{"FinalizeStageScene"}]] void Func_FinalizeStageScene();
+  [[=ScriptFn{"StartStageScene"}]] void Func_StartStageScene();
+  [[=ScriptFn{"SetStageIndex"}]] void Func_SetStageIndex(int stageIndex);
+  [[=ScriptFn{"SetStageMainScript"}]] void Func_SetStageMainScript(std::wstring path);
+  [[=ScriptFn{"SetStagePlayerScript"}]] bool Func_SetStagePlayerScript(std::wstring path);
+  [[=ScriptFn{"SetStageReplayFile"}]] void Func_SetStageReplayFile(std::wstring pathReplay);
+  [[=ScriptFn{"GetStageSceneState", true}]] double Func_GetStageSceneState();
+  [[=ScriptFn{"GetStageSceneResult"}]] double Func_GetStageSceneResult();
+  [[=ScriptFn{"PauseStageScene"}]] void Func_PauseStageScene(bool bPause);
+  [[=ScriptFn{"TerminateStageScene"}]] void Func_TerminateStageScene();
 
 private:
-	void _CheckNextStageExists();
+	bool _CheckNextStageExists();
 	StgPackageController* packageController_;
 };
 

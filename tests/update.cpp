@@ -1,0 +1,210 @@
+#include <cstdlib>
+#include <cstdio>
+#include <windows.h>
+#include <commctrl.h>
+#include <tlhelp32.h>
+import std;
+import dnc.engine.update;
+import dnc.engine.presentation;
+
+namespace {
+using namespace engine::update;
+
+void check(bool ok, std::source_location where = std::source_location::current()) {
+  if (ok) return;
+  std::fprintf(stderr, "update check failed at %u\n", where.line());
+  std::exit(1);
+}
+
+auto read(Path const& file) -> std::string {
+  std::ifstream stream(file, std::ios::binary);
+  return {std::istreambuf_iterator<char>(stream), {}};
+}
+
+void write(Path const& file, std::string_view bytes) {
+  std::ofstream stream(file, std::ios::binary);
+  stream << bytes;
+  check(stream.good());
+}
+
+void versions() {
+  static_assert(newer("1.10.0", "1.9.999"));
+  check(current_version() == "0.1.0");
+  check(version("1.10.0").has_value());
+  check(newer("1.10.0", "1.9.999"));
+  check(!newer("1.0.0", "1.0.0"));
+  check(newer("99999999999999999999.0.1", "9.0.0"));
+  for (auto bad : {"", "1.2", "1.2.3.", "1.02.3", "-1.2.3", "1..2", "1.2.a", "1.1.2 ", "1.2.3456789012345678901234567890123"})
+    check(!version(bad));
+  auto options = engine::presentation::default_options();
+  check(!engine::presentation::valid_option("ignored_update_version", "bad"));
+  int saves{};
+  auto save = [&]{ ++saves; return true; };
+  check(apply_choice(options, "0.2.0", {}, save) && !saves);
+  check(apply_choice(options, "0.2.0", {Choice::skip, false}, save) && saves == 1);
+  check(options.at("ignored_update_version") == "0.2.0" && options.at("auto_update") == "0");
+  check(apply_choice(options, "0.3.0", {Choice::later, false}, save) && saves == 2);
+  check(!enabled({}, true)); // CTest forces DNC_NO_UPDATE.
+  _putenv_s("DNC_NO_UPDATE", "");
+  check(enabled({}, true) && !enabled({}, false));
+  for (std::string arg : {"--no-update", "--headless", "--frame-samples", "--precompile", "--warp-render"}) {
+    char* args[]{arg.data()};
+    check(!enabled(args, true));
+  }
+  _putenv_s("DNC_NO_UPDATE", "1");
+  check(!GetModuleHandleW(L"winhttp.dll"));
+}
+
+struct Counts { DWORD handles{}, threads{}; };
+Counts resources() {
+  Counts counts;
+  check(GetProcessHandleCount(GetCurrentProcess(), &counts.handles));
+  auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+  check(snapshot != INVALID_HANDLE_VALUE);
+  THREADENTRY32 entry{};
+  entry.dwSize = sizeof(entry);
+  check(Thread32First(snapshot, &entry));
+  do {
+    if (entry.th32OwnerProcessID == GetCurrentProcessId()) ++counts.threads;
+  } while (Thread32Next(snapshot, &entry));
+  CloseHandle(snapshot);
+  return counts;
+}
+
+void network(std::string base, std::string key) {
+  auto endpoint = [&](std::string_view path){ return base + "/" + std::string(path) + "/manifest.json"; };
+  auto source = endpoint("ok");
+  auto body = read("manifest.json"), sig = read("manifest.sig");
+  check(verify(body, sig, key) && !verify(body+" ", sig, key));
+  sig[0] ^= 1;
+  check(!verify(body, sig, key) && !verify(body, sig.substr(1), key));
+  auto parsed = parse(body, source);
+  check(parsed && parsed->notes[1] == "新版本" && parsed->config.url == base + "/ok/dnc_config.exe");
+  for (auto bad : {body+"x", body+std::string(65536, ' '), body.substr(1), std::string("{}"),
+                   "{\"version\":\"1.0.0\"," + body.substr(1), "{\"unknown\":0," + body.substr(1)})
+    check(!parse(bad, source));
+  for (auto path : {"../file.exe", "https://elsewhere.invalid/dnc.exe", "/absolute", "a\\\\b"}) {
+    auto copy = body;
+    copy.replace(body.find("dnc.exe"), 7, path);
+    check(!parse(copy, source));
+  }
+  auto race = [&](bool reverse) {
+    auto slow = endpoint("slow");
+    auto fast = endpoint("fast");
+    auto start = std::chrono::steady_clock::now();
+    auto winner = probe(reverse ? fast+";"+slow : slow+";"+fast, key);
+    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start);
+    std::printf("fast source %d: %lld ms\n", reverse ? 1 : 2, static_cast<long long>(elapsed.count()));
+    check(winner && winner->game.url == base + "/fast/dnc.exe" && elapsed.count() < 800);
+    return winner;
+  };
+  auto release = race(false);
+  race(true);
+  Sleep(150);
+  auto before = resources();
+  for (int n=0; n<8; ++n) race(n%2 != 0);
+  // WinHTTP maintains a shared callback pool. Check the settled counts, after warm-up.
+  Sleep(250);
+  auto after = resources();
+  std::printf("warm handles %lu -> %lu threads %lu -> %lu\n",before.handles,after.handles,before.threads,after.threads);
+  check(after.handles <= before.handles+2 && after.threads <= before.threads+1);
+  check(probe(endpoint("bad")+";"+source, key).has_value());
+  check(!probe(endpoint("bad")+";"+endpoint("missing"), key));
+  check(!probe(endpoint("missing")+";"+endpoint("none"), key));
+  std::puts("loopback: failed, delayed and invalid-signature sources handled");
+
+  Path root = Path("game"), stage = "stage";
+  check(std::filesystem::create_directory(stage));
+  auto game = root/"dnc.exe", config = root/"dnc_config.exe";
+  auto original = read(game);
+  check(!original.empty() && !repair(root,*release) && !std::filesystem::exists(config));
+  auto same = probe(endpoint("same"),key);
+  check(same && repair(root,*same) && read(config) == "new config");
+  write(config,"old config");
+  check(!repair(root,*same) && read(config) == "old config");
+  for (auto fault : {"corrupt", "short", "long", "cancel"}) {
+    auto pair = endpoint(fault);
+    if (pair == endpoint("cancel")) pair += ";" + endpoint("backup");
+    auto test = probe(pair,key);
+    check(test.has_value());
+    Progress progress;
+    std::jthread cancel;
+    if (test->tag == "0.3.0") cancel = std::jthread([&] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(150));
+      progress.cancel.request_stop();
+    });
+    check(!download(stage,*test,progress));
+    check(read(game) == original && read(config) == "old config");
+    std::filesystem::remove(stage/"dnc.exe");
+    std::filesystem::remove(stage/"dnc_config.exe");
+  }
+  auto interrupted = probe(endpoint("disconnect")+";"+endpoint("mirror"),key);
+  check(interrupted && interrupted->game.url == base+"/disconnect/dnc.exe");
+  Progress retry;
+  check(download(stage,*interrupted,retry) && retry.bytes.load() == interrupted->game.size + interrupted->config.size);
+  std::puts("loopback: interrupted downloads of both assets recovered on mirror");
+  check(read(stage/"dnc.exe") == "new game" && read(stage/"dnc_config.exe") == "new config");
+  std::filesystem::remove(stage/"dnc.exe");
+  std::filesystem::remove(stage/"dnc_config.exe");
+  auto receive = [&] {
+    Progress progress;
+    check(download(stage, *release, progress));
+    check(progress.bytes.load() == release->game.size + release->config.size);
+  };
+  receive();
+  check(!install(root, stage, false, []{ return false; }));
+  check(read(game) == original && read(config) == "old config");
+  receive();
+  check(install(root, stage, false, []{ return true; }));
+  check(read(game) == "new game" && read(config) == "new config" && read(root/"dnc.exe.old") == original);
+  check(read(root/"dnc_config.exe.old") == "old config");
+  cleanup(root);
+  check(!std::filesystem::exists(root/"dnc_config.exe.old"));
+  std::filesystem::remove(game);
+  write(game,"second game");
+  receive();
+  check(install(root, stage, true, []{ return true; }));
+  check(read(root/"dnc v0.1.0.exe") == "second game" && read(root/"dnc_config v0.1.0.exe") == "new config");
+  std::puts("loopback: strict sizes, hash, cancellation, exact repair, rollback, running image, backups passed");
+}
+
+void dialogs() {
+  auto thread = GetCurrentThreadId();
+  for (int language = 0; language < 3; ++language) {
+    std::jthread drive([thread]{
+      for (int i = 0; i < 100; ++i) {
+        Sleep(50);
+        HWND found{};
+        EnumThreadWindows(thread, [](HWND h, LPARAM p) -> BOOL {
+          if (!IsWindowVisible(h)) return TRUE;
+          *reinterpret_cast<HWND*>(p) = h;
+          return FALSE;
+        }, reinterpret_cast<LPARAM>(&found));
+        if (!found) continue;
+        auto box = GetDlgItem(found, 104);
+        check(box && SendMessageW(box, BM_GETCHECK, 0, 0) == BST_CHECKED);
+        SendMessageW(box, BM_CLICK, 0, 0);
+        SendMessageW(found, TDM_CLICK_VERIFICATION, FALSE, FALSE);
+        SendMessageW(found, TDM_CLICK_BUTTON, 102, 0);
+        return;
+      }
+      check(false);
+    });
+    Manifest m;
+    m.tag = "0.2.0";
+    m.notes = {"Notes","说明","説明"};
+    auto choice = prompt(nullptr,m,language);
+    check(!choice.automatic && !choice.keep && choice.action == Choice::skip);
+  }
+  std::puts("TaskDialog: three languages and two independent checkboxes passed");
+}
+}
+int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--isolated-dialog-test") {
+    dialogs();
+    return 0;
+  }
+  check(argc == 3 && std::string_view(argv[1]).starts_with("http://127.0.0.1:"));
+  versions();
+  network(argv[1],argv[2]);
+}

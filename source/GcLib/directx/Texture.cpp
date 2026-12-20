@@ -1,4 +1,5 @@
 #include "Texture.hpp"
+import std;
 #include "DirectGraphics.hpp"
 
 using namespace gstd;
@@ -9,8 +10,6 @@ using namespace directx;
 **********************************************************/
 TextureData::TextureData()
 {
-	manager_ = NULL;
-
 	bLoad_ = true;
 
 	ZeroMemory(&infoImage_, sizeof(ImageSize));
@@ -22,101 +21,97 @@ TextureData::~TextureData() = default;
 namespace {
 // Dimension-only loads need just IHDR for PNG. Other formats can carry
 // variable-length headers, so fall back to the complete input for them.
-auto read_texture(FileReader& reader, bool dimensions) -> std::vector<std::byte> {
+using ImageBytes = std::expected<std::vector<std::byte>, std::wstring_view>;
+auto read_texture(std::wstring const& path, bool dimensions) -> ImageBytes {
+  auto file = FileManager::GetBase()->GetFileReader(path);
+  if (file == NULL) return std::unexpected(L"ファイルが見つかりません");
+  if (!file->Open()) return std::unexpected(L"ファイルが開けません");
+  auto& reader = *file;
   auto const size = reader.GetFileSize();
-  if (size <= 0) throw gstd::wexception(L"Empty image");
+  if (size <= 0) return std::unexpected(L"Empty image");
   auto const length = static_cast<DWORD>(size);
   auto const prefix = dimensions ? std::min<DWORD>(33, length) : length;
   std::vector<std::byte> bytes(prefix);
-  if (reader.Read(bytes.data(), prefix) != prefix) throw gstd::wexception(L"Short image read");
+  if (reader.Read(bytes.data(), prefix) != prefix) return std::unexpected(L"Short image read");
   if (prefix == length) return bytes;
   auto const info = engine::image::probe(bytes);
   if (info && info->format == engine::image::image_format::png) return bytes;
   bytes.resize(length);
   if (reader.Read(bytes.data() + prefix, length - prefix) != length - prefix)
-    throw gstd::wexception(L"Short image read");
+    return std::unexpected(L"Short image read");
   return bytes;
 }
 } // namespace
 
-auto TextureData::load_image(std::wstring const& path, std::vector<std::byte> bytes) -> void {
+auto TextureData::load_image(std::wstring const& path, std::vector<std::byte> bytes) -> std::expected<void, std::wstring_view> {
   if (!DirectGraphics::GetBase()->rendering()) {
     auto info = engine::image::probe(bytes);
-    if (!info) throw gstd::wexception(L"Invalid image header");
+    if (!info) return std::unexpected(L"Invalid image header");
     infoImage_ = {info->width, info->height};
-    return;
+    return {};
   }
   auto decoded = engine::image::decode(bytes);
-  if (!decoded) throw gstd::wexception(L"Image decoding failed");
+  if (!decoded) return std::unexpected(L"Image decoding failed");
   engine::image::apply_color_key(*decoded, path.find(L".bmp") != std::wstring::npos);
   infoImage_    = {decoded->width, decoded->height};
   image->pixels = std::move(*decoded);
   image->keyed = path.find(L".bmp") != std::wstring::npos;
   image->encoded = std::move(bytes);
+  return {};
 }
 
 /**********************************************************
 //Texture
 **********************************************************/
-Texture::Texture()
-{
+// Failed binds used to install a non-null wrapper with zero dimensions.
+// Keep UV operations distinct from a sprite that was never bound.
+auto TextureData::missing() -> std::shared_ptr<TextureData> {
+  static auto const empty = [] {
+    std::shared_ptr<TextureData> data = std::make_unique<TextureData>();
+    data->image.reset();
+    return data;
+  }();
+  return empty;
 }
-Texture::Texture(Texture* texture)
-{
-	{
-		Lock lock(TextureManager::GetBase()->GetLock());
-		data_ = texture->data_;
-	}
-}
-Texture::~Texture()
-{
-	Release();
-}
-void Texture::Release()
-{
-	{
-		Lock lock(TextureManager::GetBase()->GetLock());
-		if (data_ != NULL) {
-			TextureManager* manager = data_->manager_;
-			if (manager != NULL && manager->IsDataExists(data_->name_)) {
-				int countRef = data_.GetReferenceCount();
-				//自身とTextureManager内の数だけになったら削除
-				if (countRef == 2) {
-					manager->_ReleaseTextureData(data_->name_);
-				}
-			}
-			data_ = NULL;
-		}
-	}
-}
-std::wstring Texture::GetName()
-{
-	std::wstring res = L"";
-	{
-		Lock lock(TextureManager::GetBase()->GetLock());
-		if (data_ != NULL)
-			res = data_->GetName();
-	}
-	return res;
-}
-bool Texture::CreateFromFile(std::wstring path)
-{
-	path = PathProperty::GetUnique(path);
 
-	bool res = false;
-	{
-		Lock lock(TextureManager::GetBase()->GetLock());
-		if (data_ != NULL)
-			Release();
-		TextureManager* manager = TextureManager::GetBase();
-		ref_count_ptr<Texture> texture = manager->CreateFromFile(path);
-		if (texture != NULL) {
-			data_ = texture->data_;
-		}
-		res = data_ != NULL;
-	}
+auto TextureData::GetImageInfo() const -> ImageSize {
+  if (loaded()) return infoImage_;
+  // Before decoding, Woo exposes the optional header dimensions (otherwise zero).
+  if (auto gate = load_lock_.lock()) {
+    Lock guard(*gate);
+    return infoImage_;
+  }
+  return infoImage_;
+}
 
-	return res;
+auto TextureData::asset() const -> std::shared_ptr<GpuImage> {
+  if (loaded()) return image;
+  auto const start = timeGetTime();
+  while (auto gate = load_lock_.lock()) {
+    {
+      Lock guard(*gate);
+      if (loaded()) return image;
+    }
+    if (timeGetTime() - start > 10000) { gstd::RuntimeFailure::report(L"Texture loading timed out"); return {}; }
+    Sleep(1);
+  }
+  return loaded() ? image : nullptr;
+}
+
+Texture::Texture() = default;
+Texture::Texture(Texture* texture) : data_(texture->data_) {}
+Texture::Texture(std::shared_ptr<TextureData> data) noexcept : data_(std::move(data)) {}
+Texture::~Texture() = default;
+
+void Texture::Release() { data_.reset(); }
+
+std::wstring Texture::GetName() { return data_ ? data_->GetName() : std::wstring{}; }
+
+bool Texture::CreateFromFile(std::wstring path) {
+  path = PathProperty::GetUnique(std::move(path));
+  Release();
+  data_ = TextureManager::GetBase()->AcquireCanonical(path);
+  return bool(data_);
 }
 
 bool Texture::CreateRenderTarget(std::wstring name)
@@ -156,55 +151,61 @@ bool Texture::CreateFromFileInLoadThread(std::wstring path, bool bLoadImageInfo)
 }
 
 void Texture::use_atlas(engine::text::glyph_page page) {
-  data_               = new TextureData();
+  data_               = std::make_unique<TextureData>();
   data_->image->glyph = true;
   data_->image->page  = std::move(page);
   auto side           = DirectGraphics::GetBase()->session.atlas.side();
   data_->infoImage_   = {side, side};
 }
 
-auto Texture::asset() -> std::shared_ptr<GpuImage> {
-  auto start = timeGetTime();
-  for (;;) {
-    {
-      Lock lock(TextureManager::GetBase()->GetLock());
-      if (data_ == NULL) return {};
-      if (data_->bLoad_) return data_->image;
-    }
-    if (timeGetTime() - start > 10000) throw gstd::wexception(L"Texture loading timed out");
-    Sleep(1);
+auto Texture::asset() -> std::shared_ptr<GpuImage> { return data_ ? data_->asset() : nullptr; }
+int Texture::GetWidth() { return data_ ? data_->GetWidth() : 0; }
+int Texture::GetHeight() { return data_ ? data_->GetHeight() : 0; }
+
+struct TextureManager::Registry {
+  CriticalSection lock_;
+  std::unordered_map<std::wstring, std::weak_ptr<TextureData>> mapTextureData_;
+  std::atomic<std::uint64_t> version_{1};
+
+  auto find(std::wstring const& key) const -> std::shared_ptr<TextureData> {
+    auto it = mapTextureData_.find(key);
+    return it == mapTextureData_.end() ? nullptr : it->second.lock();
   }
+
+  void visit(auto&& fn) {
+    // Releasing our pin can recursively erase the current node.
+    for (auto it = mapTextureData_.begin(); it != mapTextureData_.end();) {
+      if (auto data = (it++)->second.lock()) fn(*data);
+    }
+  }
+};
+
+auto TextureManager::GetLock() -> CriticalSection& { return registry_->lock_; }
+
+auto TextureManager::Version() const noexcept -> std::uint64_t {
+  return registry_->version_.load(std::memory_order_acquire);
 }
-int Texture::GetWidth()
-{
-	int res = 0;
-	{
-		Lock lock(TextureManager::GetBase()->GetLock());
-		TextureData* data = _GetTextureData();
-		if (data != NULL)
-			res = data->infoImage_.Width;
-	}
-	return res;
+
+auto TextureManager::make_data(std::wstring const& key) -> std::shared_ptr<TextureData> {
+  auto evict = [weak_registry = std::weak_ptr{registry_}, key](TextureData* ptr) {
+    std::unique_ptr<TextureData> destroy(ptr);
+    if (auto reg = weak_registry.lock()) {
+      Lock guard(reg->lock_);
+      auto it = reg->mapTextureData_.find(key);
+      if (it == reg->mapTextureData_.end() || !it->second.expired()) return;
+      reg->mapTextureData_.erase(it);
+      ++reg->version_;
+      Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを解放しました[%s]", key.c_str()));
+    }
+  };
+  std::shared_ptr<TextureData> data(new TextureData(), std::move(evict));
+  data->name_ = key;
+  return data;
 }
-int Texture::GetHeight()
-{
-	int res = 0;
-	{
-		Lock lock(TextureManager::GetBase()->GetLock());
-		TextureData* data = _GetTextureData();
-		if (data != NULL)
-			res = data->infoImage_.Height;
-	}
-	return res;
-}
-/**********************************************************
-//TextureManager
-**********************************************************/
+
 const std::wstring TextureManager::TARGET_TRANSITION = L"__RENDERTARGET_TRANSITION__";
 TextureManager* TextureManager::thisBase_ = NULL;
-TextureManager::TextureManager()
-{
-}
+TextureManager::TextureManager() : registry_(std::make_unique<Registry>()) {}
 TextureManager::~TextureManager()
 {
 	FileManager::GetBase()->RemoveLoadThreadListener(this);
@@ -232,282 +233,174 @@ bool TextureManager::Initialize()
 
 	return res;
 }
-void TextureManager::Clear()
-{
-	{
-		Lock lock(lock_);
-		mapTexture_.clear();
-		mapTextureData_.clear();
-	}
-}
-void TextureManager::_ReleaseTextureData(std::wstring name)
-{
-	{
-		Lock lock(lock_);
-		if (IsDataExists(name)) {
-			mapTextureData_[name]->bLoad_ = true; //読み込み完了扱い
-			mapTextureData_.erase(name);
-			Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを解放しました[%s]", name.c_str()));
-		}
-	}
+void TextureManager::Clear() {
+  Lock guard(GetLock());
+  mapTexture_.clear();
+  registry_->visit([](TextureData& data) {
+    if (!data.loaded()) {
+      data.image.reset();
+      data.bLoad_.store(true, std::memory_order_release);
+    }
+  });
+  registry_->mapTextureData_.clear();
+  ++registry_->version_;
 }
 
 // The session owns GPU handles. Immutable encoded sources survive a device rebuild.
 void TextureManager::ReleaseDxResource() {
-  Lock lock(lock_);
-  for (auto& [name, data]: mapTextureData_) {
-    auto& asset  = *data->image;
-    asset.rt     = {};
-    asset.handle = {};
-    asset.mip    = {};
-  }
+  Lock guard(GetLock());
+  registry_->visit([](TextureData& data) {
+    if (!data.image) return;
+    data.image->rt = {};
+    data.image->handle = {};
+    data.image->mip = {};
+  });
 }
 
 void TextureManager::RestoreDxResource() {
-  Lock  lock(lock_);
+  Lock guard(GetLock());
   auto& session = DirectGraphics::GetBase()->session;
-  for (auto& [name, data]: mapTextureData_)
-    if (data->image->target) session.resolve(data->image);
+  registry_->visit([&](TextureData& data) {
+    if (data.image && data.image->target) session.resolve(data.image);
+  });
 }
-bool TextureManager::_CreateFromFile(std::wstring path)
-{
-	if (IsDataExists(path)) {
-		return true;
-	}
 
-	//まだ作成されていないなら、作成
-	try {
-		ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
-		if (reader == NULL)
-			throw gstd::wexception(L"ファイルが見つかりません");
-		if (!reader->Open())
-			throw gstd::wexception(L"ファイルが開けません");
-
-    ref_count_ptr<TextureData> data(new TextureData());
-    data->load_image(path, read_texture(*reader, !DirectGraphics::GetBase()->rendering()));
-
-    mapTextureData_[path] = data;
-		data->manager_ = this;
-		data->name_ = path;
-
-
-		Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを読み込みました[%s]", path.c_str()));
-	} catch (gstd::wexception& e) {
-		std::wstring str = StringUtility::Format(L"TextureManager：テクスチャ読み込み失敗[%s]\n\t%s", path.c_str(), e.what());
-		Logger::WriteTop(str);
-		return false;
-	}
-	return true;
+namespace {
+void image_error(std::wstring const& path, std::wstring_view reason) {
+  Logger::WriteTop(L"TextureManager：テクスチャ読み込み失敗[" + path + L"]\n\t" + std::wstring(reason));
 }
-bool TextureManager::_CreateRenderTarget(std::wstring name)
-{
-	if (IsDataExists(name)) {
-		return true;
-	}
-
-	bool res = true;
-	try {
-		ref_count_ptr<TextureData> data = new TextureData();
-		DirectGraphics* graphics = DirectGraphics::GetBase();
-    auto                       width    = gfx::target_extent(graphics->GetScreenWidth()),
-                               height   = gfx::target_extent(graphics->GetScreenHeight());
-    if (!width || !height) throw gstd::wexception(L"Invalid target dimensions");
-    data->image->target = true;
-    data->image->pixels = {width, height, {}};
-
-    mapTextureData_[name] = data;
-		data->manager_ = this;
-		data->name_ = name;
-		data->type_ = TextureData::TYPE_RENDER_TARGET;
-		data->infoImage_.Width = width;
-		data->infoImage_.Height = height;
-
-		Logger::WriteTop(StringUtility::Format(L"TextureManager：レンダリングターゲット作成[%s]", name.c_str()));
-
-	} catch (...) {
-		Logger::WriteTop(StringUtility::Format(L"TextureManager：レンダリングターゲット作成失敗[%s]", name.c_str()));
-		res = false;
-	}
-	return res;
 }
-gstd::ref_count_ptr<Texture> TextureManager::CreateFromFile(std::wstring path)
-{
+
+// Creation and publication run under the caller's registry lock.
+auto TextureManager::_CreateFromFile(std::wstring const& path) -> std::shared_ptr<TextureData> {
+  auto data = make_data(path);
+  auto loaded = read_texture(path, !DirectGraphics::GetBase()->rendering()).and_then(
+      [&](auto bytes) { return data->load_image(path, std::move(bytes)); });
+  if (!loaded) { image_error(path, loaded.error()); return {}; }
+  registry_->mapTextureData_[path] = data;
+  Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを読み込みました[%s]", path.c_str()));
+  return data;
+}
+
+auto TextureManager::_CreateRenderTarget(std::wstring const& name) -> std::shared_ptr<TextureData> {
+  auto* graphics = DirectGraphics::GetBase();
+  auto width = gfx::target_extent(graphics->GetScreenWidth());
+  auto height = gfx::target_extent(graphics->GetScreenHeight());
+  if (!width || !height) { image_error(name, L"Invalid target dimensions"); return {}; }
+  auto data = make_data(name);
+  data->image->target = true;
+  data->image->pixels = {width, height, {}};
+  data->type_ = TextureData::TYPE_RENDER_TARGET;
+  data->infoImage_ = {width, height};
+  registry_->mapTextureData_[name] = data;
+  Logger::WriteTop(StringUtility::Format(L"TextureManager：レンダリングターゲット作成[%s]", name.c_str()));
+  return data;
+}
+
+auto TextureManager::AcquireCanonical(std::wstring const& path) -> std::shared_ptr<TextureData> {
+  Lock guard(GetLock());
+  if (auto it = mapTexture_.find(path); it != mapTexture_.end())
+    return it->second.GetPointer() ? it->second->SharedData() : nullptr;
+  if (auto data = registry_->find(path)) return data;
+  return _CreateFromFile(path);
+}
+
+auto TextureManager::FromCanonical(std::wstring const& path) -> ref_count_ptr<Texture> {
+  auto data = AcquireCanonical(path);
+  return data ? new Texture(std::move(data)) : nullptr;
+}
+
+auto TextureManager::CreateFromFile(std::wstring path) -> ref_count_ptr<Texture> {
   return FromCanonical(PathProperty::GetUnique(std::move(path)));
 }
-gstd::ref_count_ptr<Texture> TextureManager::FromCanonical(std::wstring const& path)
-{
-  Lock lock(lock_);
-  if (auto i=mapTexture_.find(path);i!=mapTexture_.end())return i->second;
-  auto data=mapTextureData_.find(path);
-  if(data==mapTextureData_.end()){
-    if(!_CreateFromFile(path))return NULL;
-    data=mapTextureData_.find(path);
-    if(data==mapTextureData_.end())return NULL;
+
+auto TextureManager::CreateRenderTarget(std::wstring name) -> ref_count_ptr<Texture> {
+  Lock guard(GetLock());
+  if (auto it = mapTexture_.find(name); it != mapTexture_.end()) return it->second;
+  auto data = registry_->find(name);
+  if (!data) data = _CreateRenderTarget(name);
+  return data ? new Texture(std::move(data)) : nullptr;
+}
+
+auto TextureManager::CreateFromFileInLoadThread(std::wstring path, bool bLoadImageInfo) -> ref_count_ptr<Texture> {
+  path = PathProperty::GetUnique(std::move(path));
+  Lock guard(GetLock());
+  if (auto it = mapTexture_.find(path); it != mapTexture_.end()) return it->second;
+  if (auto data = registry_->find(path)) return new Texture(std::move(data));
+
+  auto data = make_data(path);
+  data->load_lock_ = std::shared_ptr<CriticalSection>(registry_, &GetLock());
+  data->bLoad_.store(false, std::memory_order_relaxed);
+  registry_->mapTextureData_[path] = data;
+  ref_count_ptr<Texture> result = new Texture(data);
+  auto failed = [&](std::wstring_view reason) {
+    image_error(path, reason);
+    data->image.reset();
+    data->bLoad_.store(true, std::memory_order_release);
+    return result;
+  };
+  if (bLoadImageInfo) {
+    auto bytes = read_texture(path, true);
+    if (!bytes) return failed(bytes.error());
+    auto info = engine::image::probe(*bytes);
+    if (!info) return failed(L"Invalid image header");
+    data->infoImage_ = {info->width, info->height};
   }
-  ref_count_ptr<Texture> result=new Texture();
-  result->data_=data->second;
+  if (!FileManager::GetBase()->AddLoadThreadEvent(new FileManager::LoadThreadEvent(this, path, result)))
+    return failed(L"File loader unavailable");
   return result;
 }
 
-gstd::ref_count_ptr<Texture> TextureManager::CreateRenderTarget(std::wstring name)
-{
-	gstd::ref_count_ptr<Texture> res;
-	{
-		Lock lock(lock_);
-		bool bExist = mapTexture_.find(name) != mapTexture_.end();
-		if (bExist) {
-			res = mapTexture_[name];
-		} else {
-			bool bSuccess = _CreateRenderTarget(name);
-			if (bSuccess) {
-				res = new Texture();
-				res->data_ = mapTextureData_[name];
-			}
-		}
-	}
-	return res;
-}
-gstd::ref_count_ptr<Texture> TextureManager::CreateFromFileInLoadThread(std::wstring path, bool bLoadImageInfo)
-{
-	path = PathProperty::GetUnique(path);
-	gstd::ref_count_ptr<Texture> res;
-	{
-		Lock lock(lock_);
-		bool bExist = mapTexture_.find(path) != mapTexture_.end();
-
-		if (bExist) {
-			res = mapTexture_[path];
-		} else {
-			bool bLoadTarget = true;
-			res = new Texture();
-			if (!IsDataExists(path)) {
-				ref_count_ptr<TextureData> data(new TextureData());
-				mapTextureData_[path] = data;
-				data->manager_ = this;
-				data->name_ = path;
-				data->bLoad_ = false;
-
-				//画像情報だけ事前に読み込み
-				if (bLoadImageInfo) {
-					try {
-						ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
-						if (reader == NULL)
-							throw gstd::wexception(L"ファイルが見つかりません");
-						if (!reader->Open())
-							throw gstd::wexception(L"ファイルが開けません");
-
-            auto bytes = read_texture(*reader, true);
-            auto info  = engine::image::probe(bytes);
-            if (!info) throw gstd::wexception(L"Invalid image header");
-            data->infoImage_ = {info->width, info->height};
-
-          } catch (gstd::wexception& e) {
-						std::wstring str = StringUtility::Format(L"TextureManager：テクスチャ読み込み失敗[%s]\n\t%s", path.c_str(), e.what());
-						Logger::WriteTop(str);
-						data->bLoad_ = true; //読み込み完了扱い
-						bLoadTarget = false;
-					}
-				}
-			} else
-				bLoadTarget = false;
-
-			res->data_ = mapTextureData_[path];
-			if (bLoadTarget) {
-				ref_count_ptr<FileManager::LoadObject> source = res;
-				ref_count_ptr<FileManager::LoadThreadEvent> event = new FileManager::LoadThreadEvent(this, path, res);
-				FileManager::GetBase()->AddLoadThreadEvent(event);
-			}
-		}
-	}
-	return res;
-}
-void TextureManager::CallFromLoadThread(ref_count_ptr<FileManager::LoadThreadEvent> event)
-{
-	std::wstring path = event->GetPath();
-	{
-		Lock lock(lock_);
-		ref_count_ptr<Texture> texture = ref_count_ptr<Texture>::DownCast(event->GetSource());
-		if (texture == NULL)
-			return;
-
-		ref_count_ptr<TextureData> data = texture->data_;
-		if (data == NULL || data->bLoad_)
-			return;
-
-		int countRef = data.GetReferenceCount();
-		//自身とTextureManager内の数だけになったら読み込まない。
-		if (countRef <= 2) {
-			data->bLoad_ = true; //念のため読み込み完了扱い
-			return;
-		}
-
-		try {
-			ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
-			if (reader == NULL)
-				throw gstd::wexception(L"ファイルが見つかりません");
-			if (!reader->Open())
-				throw gstd::wexception(L"ファイルが開けません");
-
-      data->load_image(path, read_texture(*reader, !DirectGraphics::GetBase()->rendering()));
-
-      Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを読み込みました(LT)[%s]", path.c_str()));
-		} catch (gstd::wexception& e) {
-			std::wstring str = StringUtility::Format(L"TextureManager：テクスチャ読み込み失敗(LT)[%s]\n\t%s", path.c_str(), e.what());
-			Logger::WriteTop(str);
-		}
-		data->bLoad_ = true;
-	}
+void TextureManager::CallFromLoadThread(ref_count_ptr<FileManager::LoadThreadEvent> event) {
+  auto path = event->GetPath();
+  Lock guard(GetLock());
+  auto texture = ref_count_ptr<Texture>::DownCast(event->GetSource());
+  if (texture == NULL) return;
+  auto data = texture->SharedData();
+  if (!data || data->loaded()) return;
+  // The event and this callback each own a wrapper reference. A sprite can
+  // independently keep the data alive after all external wrappers go away.
+  if (!IsDataExists(path) || (data.use_count() <= 2 && texture.GetReferenceCount() <= 2)) {
+    data->image.reset();
+    data->bLoad_.store(true, std::memory_order_release);
+    return;
+  }
+  auto loaded = read_texture(path, !DirectGraphics::GetBase()->rendering()).and_then(
+      [&](auto bytes) { return data->load_image(path, std::move(bytes)); });
+  if (loaded) {
+    Logger::WriteTop(L"TextureManager：テクスチャを読み込みました(LT)[" + path + L"]");
+  } else {
+    image_error(path, loaded.error());
+    data->image.reset();
+  }
+  data->bLoad_.store(true, std::memory_order_release);
 }
 
-gstd::ref_count_ptr<TextureData> TextureManager::GetTextureData(std::wstring name)
-{
-	gstd::ref_count_ptr<TextureData> res;
-	{
-		Lock lock(lock_);
-		bool bExist = mapTextureData_.find(name) != mapTextureData_.end();
-		if (bExist) {
-			res = mapTextureData_[name];
-		}
-	}
-	return res;
+auto TextureManager::GetTextureData(std::wstring const& name) -> std::shared_ptr<TextureData> {
+  Lock guard(GetLock());
+  return registry_->find(name);
 }
 
-gstd::ref_count_ptr<Texture> TextureManager::GetTexture(std::wstring name)
-{
-	gstd::ref_count_ptr<Texture> res;
-	{
-		Lock lock(lock_);
-		bool bExist = mapTexture_.find(name) != mapTexture_.end();
-		if (bExist) {
-			res = mapTexture_[name];
-		}
-	}
-	return res;
+auto TextureManager::GetTexture(std::wstring name) -> ref_count_ptr<Texture> {
+  Lock guard(GetLock());
+  if (auto it = mapTexture_.find(name); it != mapTexture_.end()) return it->second;
+  return {};
 }
 
-void TextureManager::Add(std::wstring name, gstd::ref_count_ptr<Texture> texture)
-{
-	{
-		Lock lock(lock_);
-		bool bExist = mapTexture_.find(name) != mapTexture_.end();
-		if (!bExist) {
-			mapTexture_[name] = texture;
-		}
-	}
+void TextureManager::Add(std::wstring name, ref_count_ptr<Texture> texture) {
+  Lock guard(GetLock());
+  mapTexture_.try_emplace(std::move(name), texture);
+  ++registry_->version_;
 }
-void TextureManager::Release(std::wstring name)
-{
-	{
-		Lock lock(lock_);
-		mapTexture_.erase(name);
-	}
+
+void TextureManager::Release(std::wstring name) {
+  Lock guard(GetLock());
+  mapTexture_.erase(name);
+  ++registry_->version_;
 }
-bool TextureManager::IsDataExists(std::wstring name)
-{
-	bool res = false;
-	{
-		Lock lock(lock_);
-		res = mapTextureData_.find(name) != mapTextureData_.end();
-	}
-	return res;
+
+bool TextureManager::IsDataExists(std::wstring name) {
+  Lock guard(GetLock());
+  auto it = registry_->mapTextureData_.find(name);
+  return it != registry_->mapTextureData_.end() && !it->second.expired();
 }

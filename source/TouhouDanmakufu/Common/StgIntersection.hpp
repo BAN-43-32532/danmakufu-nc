@@ -23,7 +23,7 @@ class StgIntersectionManager : public ObjectPool<StgIntersectionTarget, false> {
 	};
 
 public:
-	StgIntersectionManager();
+	StgIntersectionManager(int width=0,int height=0);
 	virtual ~StgIntersectionManager();
 	void Work();
 
@@ -134,36 +134,22 @@ struct StgHitboxes {
   std::vector<DxCircle>                                     circles;
   std::vector<DxWidthLine>                                  lines;
 };
-class StgIntersectionObject {
+struct IntersectionState {
+    int intersectedCount_{};
+    std::vector<int> listIntersectedID_;
+    void ClearIntersected(){intersectedCount_=0;}
+    bool IsIntersected() const{return intersectedCount_!=0;}
+    void SetIntersected(){++intersectedCount_;}
+    int GetIntersectedCount() const{return intersectedCount_;}
+    void ClearIntersectedIdList(){listIntersectedID_.clear();}
+    void AddIntersectedId(int id){listIntersectedID_.push_back(id);}
+    auto& GetIntersectedIdList(){return listIntersectedID_;}
+};
+class StgIntersectionObject : public IntersectionState {
  friend class StgStageScriptObjectManager;
 public:
-	StgIntersectionObject()
-	{
-		bIntersected_ = false;
-		intersectedCount_ = 0;
-	}
 	virtual ~StgIntersectionObject() {}
 	virtual void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget) = 0;
-	void ClearIntersected()
-	{
-		bIntersected_ = false;
-		intersectedCount_ = 0;
-	}
-	bool IsIntersected() { return bIntersected_; }
-	void SetIntersected()
-	{
-		bIntersected_ = true;
-		intersectedCount_++;
-	}
-	int GetIntersectedCount() { return intersectedCount_; }
-	void ClearIntersectedIdList()
-	{
-		if (listIntersectedID_.size() > 0)
-			listIntersectedID_.clear();
-	}
-	void AddIntersectedId(int id) { listIntersectedID_.push_back(id); }
-	std::vector<int>& GetIntersectedIdList() { return listIntersectedID_; }
-
 	void ClearIntersectionRelativeTarget();
 	void AddIntersectionRelativeTarget(ref_count_ptr<StgIntersectionTarget>::unsync target);
 	ref_count_ptr<StgIntersectionTarget>::unsync GetIntersectionRelativeTarget(int index) { return boxes_.Find()->targets[index]; }
@@ -176,10 +162,7 @@ public:
 	virtual std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> GetIntersectionTargetList() { return std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>(); }
 
 protected:
-	bool bIntersected_; //衝突判定
-	int intersectedCount_;
 	StgComponent<StgHitboxes> boxes_;
-	std::vector<int> listIntersectedID_;
 };
 
 /**********************************************************
@@ -213,7 +196,7 @@ public:
     StgStageScriptObjectManager* world{};
     int normal{-1};
     engine::world::Handle generation{};
-	void SetObject(ref_count_weak_ptr<StgIntersectionObject>::unsync obj) { world=nullptr;obj_ = obj; }
+	void SetObject(ref_count_weak_ptr<StgIntersectionObject>::unsync obj) { world=nullptr;normal=-1;generation={};obj_=obj; }
 
 	int GetMortonNumber() { return mortonNo_; }
 	void SetMortonNumber(int no) { mortonNo_ = no; }

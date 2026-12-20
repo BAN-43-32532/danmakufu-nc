@@ -1,28 +1,10 @@
-#include <algorithm>
-#include <array>
-#include <bit>
-#include <chrono>
-#include <cmath>
-#include <coroutine>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <expected>
-#include <limits>
-#include <list>
-#include <map>
-#include <memory>
-#include <new>
-#include <numbers>
-#include <random>
-#include <source_location>
-#include <string>
-#include <string_view>
-#include <type_traits>
-#include <vector>
-import dnh.engine.jobs;
-import dnh.engine.simd;
+import std;
+import dnc.engine.jobs;
+import dnc.engine.simd;
 
 namespace {
 using Id      = std::uint32_t;

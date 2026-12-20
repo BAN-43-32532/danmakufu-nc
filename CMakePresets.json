@@ -7,17 +7,16 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build-${presetName}",
       "environment": {
-        "PATH": "C:/Project/tools/mingw64-x86_64/bin;$penv{PATH}",
+        "PATH": "$env{DNC_WINLIBS_BIN};$penv{PATH}",
         "INCLUDE": null,
         "CPATH": null,
         "CPLUS_INCLUDE_PATH": null,
         "C_INCLUDE_PATH": null
       },
       "cacheVariables": {
-        "CMAKE_C_COMPILER": "C:/Project/tools/mingw64-x86_64/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "C:/Project/tools/mingw64-x86_64/bin/g++.exe",
-        "CMAKE_RC_COMPILER": "C:/Project/tools/mingw64-x86_64/bin/windres.exe",
-        "CMAKE_MAKE_PROGRAM": "C:/Project/tools/mingw64-x86_64/bin/ninja.exe",
+        "CMAKE_C_COMPILER": "gcc.exe",
+        "CMAKE_CXX_COMPILER": "g++.exe",
+        "CMAKE_RC_COMPILER": "windres.exe",
         "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG",
         "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
         "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",

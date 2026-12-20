@@ -1,11 +1,23 @@
 module;
 #include "event_fwd.hpp"
 
-export module dnh.engine.platform;
+export module dnc.engine.platform;
 import std;
-export import dnh.engine.core.types;
+export import dnc.engine.core.types;
 
 export namespace engine::platform {
+enum class DialogAction : std::uint8_t { closed, suppressed };
+
+struct ErrorDialogSpec {
+  std::string_view title{}, heading{}, summary{}, details{}, log_path{};
+  void*            owner_hwnd{};
+  bool             headless{};
+  std::string_view copy_label{}, close_label{};
+};
+
+[[nodiscard]] auto format_error_clipboard(ErrorDialogSpec const& spec) -> std::string;
+auto show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction;
+
 struct VBlankSample {
   std::int64_t time_ns{}, refresh_ns{};
   bool         variable{};
@@ -25,8 +37,15 @@ class FrameClock {
   std::int64_t frequency_{};
   void*        timer_{};
   void*        dwm_{};
+  void         (*dwm_query_)(){};
   bool         queried_{};
   bool         high_resolution_{};
+};
+
+struct DelayPolicy {
+  double delay_cap_ratio{1.0};
+  double rise_ratio{0.02};
+  double fall_ratio{1.0};
 };
 
 struct Pacing {
@@ -37,6 +56,7 @@ struct Pacing {
   bool         uncapped{};
   bool         frame_delay{true};
   std::int64_t safety_margin_ns{500'000};
+  DelayPolicy  policy{};
 };
 
 class FramePacer {
@@ -59,6 +79,7 @@ class FramePacer {
     previous_ = {};
     credit_   = 0;
     due_      = false;
+    ++generation_;
   }
 
   auto               begin_frame() -> void;
@@ -67,6 +88,12 @@ class FramePacer {
   auto               begin_at(std::int64_t now) -> void;
   [[nodiscard]] auto correction(std::int64_t target, VBlankSample sample, std::int64_t now) -> std::int64_t;
 
+  struct PresentQuery {
+    double display_hz{}, tick_hz{};
+    bool   fast_mode{};
+  };
+
+  [[nodiscard]] auto present_throttled(PresentQuery query) const noexcept -> bool;
   [[nodiscard]] auto present_due(double display_hz, bool rendered) noexcept -> bool;
 
   auto last_work_ns() const -> std::int64_t { return work_; }
@@ -75,26 +102,36 @@ class FramePacer {
   template<class step_fn>
   auto run_slack_maintenance(std::int64_t deadline_ns, std::int64_t reserve_ns, step_fn&& step) const -> void {
     if (config_.uncapped || deadline_ns <= 0) return;
+    auto const gen = generation_;
+    bool       aborted{};
     if (reserve_ns >= 0) {
       while (now_ns() + 1'000 < deadline_ns - reserve_ns) {
-        if (!step()) break;
+        if (!step() || generation_ != gen) {
+          aborted = true;
+          break;
+        }
       }
     }
+    if (aborted || generation_ != gen) return;
     clock_.sleep_until(deadline_ns);
   }
 
  private:
+  auto target_delay_ns() const -> std::int64_t;
+
   FrameClock                    clock_;
   VBlankSample                  previous_{};
   bool                          anchored_{};
   bool                          due_{};
   std::int64_t                  credit_{};
+  std::uint64_t                 generation_{};
   Pacing                        config_;
   std::int64_t                  period_{16'666'667};
   std::int64_t                  origin_{};
   std::int64_t                  start_{};
   std::int64_t                  work_{};
   std::int64_t                  p99_{};
+  std::int64_t                  delay_{};
   std::array<std::int64_t, 120> samples_{};
   std::size_t                   cursor_{};
   std::size_t                   count_{};
@@ -170,6 +207,7 @@ class Window {
   auto show() -> status;
   auto toggle_fullscreen() -> status;
   auto native_handle() const -> void*;
+  auto display_id() const -> std::uint32_t;
   auto metrics() const -> WindowMetrics;
   auto refresh_metrics(SDL_Event const& event, WindowMetrics& current) const -> bool;
 
@@ -188,6 +226,7 @@ class InputState {
   auto on_mouse_button(std::size_t button, bool down) -> void;
   auto on_mouse_motion(MouseMotion delta) -> void;
   auto on_pad_button(std::size_t slot, std::size_t button, bool down) -> void;
+  auto clear_key(std::size_t scan) -> void;
   auto inject_virtual(std::size_t id, bool down) -> void;
   auto commit_frame() -> void;
   auto reset_live_state() -> void;
@@ -211,8 +250,14 @@ class InputState {
 
     auto set(std::size_t index, bool down) -> void {
       if (index >= capacity) return;
-      if (down && !current[index]) tapped.set(index);
+      if (down && !live[index]) tapped.set(index);
       live.set(index, down);
+    }
+
+    auto clear(std::size_t index) -> void {
+      if (index >= capacity) return;
+      live.reset(index);
+      tapped.reset(index);
     }
 
     auto commit() -> void {
@@ -250,6 +295,25 @@ class InputState {
 
 class GamepadHub {
  public:
+  struct Slot {
+    std::bitset<4> stick;
+    std::bitset<4> dpad;
+
+    auto reset() noexcept -> void {
+      stick.reset();
+      dpad.reset();
+    }
+
+    struct PollDirections {
+      int  x{}, y{};
+      bool left{}, right{}, up{}, down{};
+    };
+
+    auto publish(std::size_t slot, InputState& input) const -> void;
+    auto apply(std::size_t slot, SDL_Event const& event, InputState& input) -> void;
+    auto poll_dirs(std::size_t slot, PollDirections state, InputState& input) -> void;
+  };
+
   GamepadHub();
   ~GamepadHub();
   GamepadHub(GamepadHub const&)                    = delete;

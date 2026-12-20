@@ -274,7 +274,7 @@ static inline double fastsum (double xh, double xl, double yh, double yl, double
   return sh;
 }
 
-/* dnh-woo2: recover the exact low product without a fused instruction.
+/* danmakufu-nc: recover the exact low product without a fused instruction.
    These operands are all moderate normal doubles or zero. */
 static inline double residual(double x, double y, double high)
 {
@@ -1046,7 +1046,7 @@ void cr_sincos (double x, double *s, double *c){
   // deal with tiny x to avoid underflow
   if (__builtin_expect (e < 0x3ff-27, 0)) { // |x| < 2^-27
     // for |x| < 2^-27, cos(x) rounds to 1 to nearest
-    /* dnh-woo2 uses round-to-nearest-even, including subnormals. */
+    /* danmakufu-nc uses round-to-nearest-even, including subnormals. */
     *c = 1.0;
     *s = x;
     return;

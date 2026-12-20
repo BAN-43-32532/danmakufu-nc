@@ -63,11 +63,25 @@ Vertex vs_mesh(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
  return v;
 }
 float4 sample_atlas(float2 uv) {
- if(control.y==0) return atlas.Sample(point_clamp,uv);
- if(control.y==1) return atlas.Sample(linear_clamp,uv);
- if(control.y==3) return atlas.Sample(point_wrap,uv);
- if(control.y==4) return atlas.Sample(linear_wrap,uv);
- return atlas.Sample(anisotropic_wrap,uv);
+ float4 color=0;
+ if(control.y==0) color=atlas.Sample(point_clamp,uv);
+ else if(control.y==1) color=atlas.Sample(linear_clamp,uv);
+ else if(control.y==3) color=atlas.Sample(point_wrap,uv);
+ else if(control.y==4) color=atlas.Sample(linear_wrap,uv);
+ else if(control.y==5){
+   uint w,h;
+   atlas.GetDimensions(w,h);
+   float2 size=float2(w,h);
+   float2 p=uv*size;
+   float2 fw=abs(ddx(p))+abs(ddy(p));
+   float2 inv_scale=clamp(fw,1.0/64.0,1.0);
+   float2 delta=frac(p)-0.5;
+   float2 edge=0.5-0.5*inv_scale;
+   float2 adjusted=(floor(p)+0.5+(delta-clamp(delta,-edge,edge))/inv_scale)/size;
+   color=atlas.SampleLevel(linear_wrap,adjusted,0);
+ }
+ else color=atlas.Sample(anisotropic_wrap,uv);
+ return color;
 }
 bool passes_alpha(float alpha) {
  uint op=control.w>>1;
@@ -118,22 +132,91 @@ float4 cubic(float t){
  float t2=t*t,t3=t*t2;
  return float4(-t+2*t2-t3,2-5*t2+3*t3,t+4*t2-3*t3,-t2+t3)*0.5;
 }
+// Each cross contributes a gradient and its consistency along both axes.
+float3 easu_cross(float top,float left,float center,float right,float bottom){
+ float2 a=float2(left,top),b=float2(right,bottom);
+ float2 gradient=b-a;
+ float2 ratio=saturate(abs(gradient)/max(max(abs(b-center),abs(center-a)),1e-6));
+ return float3(gradient,0.5*dot(ratio,ratio));
+}
+float4 easu_tap(float3 color,float2 offset,float2 dir,float2 axes,float lobe){
+ float2 v=float2(dot(offset,dir),dot(offset,float2(-dir.y,dir.x)))*axes;
+ float d2=min(dot(v,v),1/lobe);
+ // Polynomial Lanczos2 approximation, truncated at the second zero.
+ float window=1-lobe*d2;
+ float kernel=0.4*d2-1;
+ float weight=(1.5625*kernel*kernel-0.5625)*window*window;
+ return float4(color,1)*weight;
+}
+float3 easu_fetch(float2 center,float2 offset,float2 size){
+ return atlas.SampleLevel(point_clamp,(center+offset)/size,0).rgb;
+}
+float easu_luma(float3 rgb){return dot(rgb,float3(0.5,1,0.5));}
+float4 easu(float2 uv,float2 size){
+ float2 p=uv*size-0.5,base=floor(p),subpixel=p-base,center=base+0.5;
+ //      b c
+ //    e f g h
+ //    i j k l
+ //      n o
+ float3 b=easu_fetch(center,float2(0,-1),size);
+ float3 c=easu_fetch(center,float2(1,-1),size);
+ float3 e=easu_fetch(center,float2(-1,0),size);
+ float3 f=easu_fetch(center,float2(0,0),size);
+ float3 g=easu_fetch(center,float2(1,0),size);
+ float3 h=easu_fetch(center,float2(2,0),size);
+ float3 i=easu_fetch(center,float2(-1,1),size);
+ float3 j=easu_fetch(center,float2(0,1),size);
+ float3 k=easu_fetch(center,float2(1,1),size);
+ float3 l=easu_fetch(center,float2(2,1),size);
+ float3 n=easu_fetch(center,float2(0,2),size);
+ float3 o=easu_fetch(center,float2(1,2),size);
+ float lf=easu_luma(f),lg=easu_luma(g),lj=easu_luma(j),lk=easu_luma(k);
+ float3 grad=lerp(
+   lerp(easu_cross(easu_luma(b),easu_luma(e),lf,lg,lj),easu_cross(easu_luma(c),lf,lg,easu_luma(h),lk),subpixel.x),
+   lerp(easu_cross(lf,easu_luma(i),lj,lk,easu_luma(n)),easu_cross(lg,lj,lk,easu_luma(l),easu_luma(o)),subpixel.x),
+   subpixel.y);
+ float norm2=dot(grad.xy,grad.xy);
+ float2 dir=norm2<1.0/32768.0?float2(1,0):grad.xy*rsqrt(max(norm2,1e-8));
+ float len=norm2<1.0/32768.0?0:grad.z*grad.z;
+ float stretch=1/max(abs(dir.x),abs(dir.y));
+ float2 axes=lerp(float2(1,1),float2(stretch,0.5),len);
+ float lobe=lerp(0.5,0.21,len);
+ float4 sum=0;
+ sum+=easu_tap(b,float2(0,-1)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(c,float2(1,-1)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(e,float2(-1,0)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(f,float2(0,0)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(g,float2(1,0)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(h,float2(2,0)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(i,float2(-1,1)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(j,float2(0,1)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(k,float2(1,1)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(l,float2(2,1)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(n,float2(0,2)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(o,float2(1,2)-subpixel,dir,axes,lobe);
+ float3 lo=min(min(f,g),min(j,k)),hi=max(max(f,g),max(j,k));
+ return float4(clamp(sum.rgb/max(sum.w,1e-6),lo,hi),linear_sample(uv).a);
+}
 float4 resample(float2 uv,float2 size){
- if(control.x==0)return linear_sample(uv);
- if(control.x==1)return atlas.SampleLevel(point_clamp,uv,0);
+ float4 color=0;
  float2 p=uv*size;
- if(control.x==2){
- float2 delta=frac(p)-0.5;
- float2 scale=max(1,options.xy);
- float2 edge=0.5-0.5/scale;
- return linear_sample((floor(p)+0.5+(delta-clamp(delta,-edge,edge))*scale)/size);
+ if(control.x==0)color=linear_sample(uv);
+ else if(control.x==1)color=atlas.SampleLevel(point_clamp,uv,0);
+ else if(control.x==2){
+   float2 delta=frac(p)-0.5;
+   float2 scale=max(1,options.xy);
+   float2 edge=0.5-0.5/scale;
+   color=linear_sample((floor(p)+0.5+(delta-clamp(delta,-edge,edge))*scale)/size);
+ }else if(control.x==4)color=easu(uv,size);
+ else{
+   p-=0.5;
+   float4 wx=cubic(frac(p.x)),wy=cubic(frac(p.y)),sum=0;
+   [unroll] for(int y=0;y<4;++y)
+   [unroll] for(int x=0;x<4;++x)
+   sum+=wx[x]*wy[y]*linear_sample((floor(p)+float2(x,y)-0.5)/size);
+   color=saturate(sum);
  }
- p-=0.5;
- float4 wx=cubic(frac(p.x)),wy=cubic(frac(p.y)),sum=0;
- [unroll] for(int y=0;y<4;++y)
- [unroll] for(int x=0;x<4;++x)
- sum+=wx[x]*wy[y]*linear_sample((floor(p)+float2(x,y)-0.5)/size);
- return saturate(sum);
+ return color;
 }
 float luma(float3 c){return dot(c,float3(0.299,0.587,0.114));}
 float3 antialias(float2 uv,float2 step_uv,float3 center){
@@ -168,7 +251,7 @@ float4 ps_present(Screen v):SV_Target{
  atlas.GetDimensions(w,h);
  float2 size=float2(w,h);
  float4 color=resample(v.uv,size);
- if(control.y!=0)color.rgb=antialias(v.uv,1/size,color.rgb);
+ if(control.y!=0)color.rgb=lerp(color.rgb,antialias(v.uv,1/size,color.rgb),saturate(options.w));
  if(control.z!=0)color.rgb=sharpen(v.uv,1/size,color.rgb);
  return color;
 }

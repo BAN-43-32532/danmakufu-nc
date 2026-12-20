@@ -1,141 +1,250 @@
 #include"MainWindow.hpp"
+import std;
 #include"GcLibImpl.hpp"
 #include "../Common/BackendSettings.hpp"
 
-namespace {
-constexpr int first_backend = 1200;
-}
+import dnc.engine.platform;
+#include "../../../engine/platform/config_controls.hpp"
 
-/**********************************************************
-//MainWindow
-**********************************************************/
-MainWindow::MainWindow()
-{
+namespace visual = engine::presentation;
+constexpr UINT align_choices_message = WM_APP + 1;
 
-}
-MainWindow::~MainWindow()
-{
+class GraphicsPanel : public WPanel {
+	using Preset = visual::VisualPreset;
+	bool syncing_{false};
+	static constexpr std::string_view sampling[]{"linear", "sharp", "point"};
+	static constexpr int first_backend = IDC_BACKEND_AUTO;
+	static constexpr std::string_view gpus[]{"auto", "high_performance", "integrated"};
+	static constexpr std::string_view filters[]{"sharp_bilinear", "integer_nearest", "easu", "bicubic_lanczos", "compat_bilinear"};
+	struct Effect {
+		int check, slider, label;
+		std::string_view flag, strength;
+	};
+	static constexpr Effect effects[]{
+		{IDC_FXAA, IDC_FXAA_SLIDER, IDC_FXAA_VALUE, "fxaa", "fxaa_strength"},
+		{IDC_CAS, IDC_CAS_SLIDER, IDC_CAS_VALUE, "cas", "cas_sharpness"}
+	};
+	std::vector<backend_settings::Choice> backends_ = backend_settings::choices();
 
-}
-bool MainWindow::Initialize()
-{
-	hWnd_ = ::CreateDialog(GetModuleHandleW(nullptr),
-							MAKEINTRESOURCE(IDD_DIALOG_MAIN),
-							NULL,(DLGPROC)_StaticWindowProcedure);
+	void refresh(Effect const& effect) {
+		bool const enabled = IsDlgButtonChecked(hWnd_, effect.check) == BST_CHECKED;
+		auto const pos = SendDlgItemMessageW(hWnd_, effect.slider, TBM_GETPOS, 0, 0);
+		SetDlgItemTextW(hWnd_, effect.label, (std::to_wstring(pos) + L"%").c_str());
+		for (int id : {effect.slider, effect.label}) EnableWindow(GetDlgItem(hWnd_, id), enabled);
+	}
 
-//	::SetClassLong(hWnd_, GCL_HICON, 
-//		( LONG )(HICON)LoadImage(Application::GetApplicationHandle(), MAKEINTRESOURCE(IDI_ICON), IMAGE_ICON, 32, 32, 0));
+	void select(int id, auto const& items, std::string_view value) {
+		SendDlgItemMessageW(hWnd_, id, CB_SETCURSEL, std::ranges::find(items, value) - items, 0);
+	}
+	auto selected(int id, auto const& items) const -> std::string_view {
+		auto index = SendDlgItemMessageW(hWnd_, id, CB_GETCURSEL, 0, 0);
+		return items[index == CB_ERR ? 0 : index];
+	}
+	void show_quality(visual::Options const& options) {
+		syncing_ = true;
+		select(IDC_SPRITE_FILTER, sampling, options.at("sprite_filter"));
+		select(IDC_FILTER, filters, options.at("filter"));
+		for (auto const& effect : effects) {
+			CheckDlgButton(hWnd_, effect.check, options.at(std::string(effect.flag)) == "1");
+			auto pos = visual::parse_percent(options.at(std::string(effect.strength)));
+			SendDlgItemMessageW(hWnd_, effect.slider, TBM_SETPOS, TRUE, pos.value_or(0));
+			refresh(effect);
+		}
+		syncing_ = false;
+	}
+	void read_quality(visual::Options& options) const {
+		options["sprite_filter"] = selected(IDC_SPRITE_FILTER, sampling);
+		options["filter"] = selected(IDC_FILTER, filters);
+		for (auto const& effect : effects) {
+			options[std::string(effect.flag)] = IsDlgButtonChecked(hWnd_, effect.check) ? "1" : "0";
+			options[std::string(effect.strength)] = std::to_string(SendDlgItemMessageW(hWnd_, effect.slider, TBM_GETPOS, 0, 0));
+		}
+	}
+	void sync_preset() {
+		visual::Options options;
+		read_quality(options);
+		SendDlgItemMessageW(hWnd_, IDC_PRESET, CB_SETCURSEL, static_cast<int>(visual::match_visual_preset(options)), 0);
+	}
+	LRESULT _WindowProcedure(HWND window, UINT message, WPARAM wp, LPARAM lp) override {
+		if (!syncing_ && message == WM_COMMAND && HIWORD(wp) == CBN_SELCHANGE) {
+			if (LOWORD(wp) == IDC_PRESET) {
+				auto preset = static_cast<Preset>(SendDlgItemMessageW(window, IDC_PRESET, CB_GETCURSEL, 0, 0));
+				if (preset < Preset::custom) {
+					visual::Options options;
+					visual::apply_visual_preset(options, preset);
+					show_quality(options);
+				}
+			} else if (LOWORD(wp) == IDC_SPRITE_FILTER || LOWORD(wp) == IDC_FILTER) sync_preset();
+		}
+		if (!syncing_ && (message == WM_HSCROLL || (message == WM_COMMAND && HIWORD(wp) == BN_CLICKED)))
+			for (auto const& effect : effects)
+				if (message == WM_HSCROLL ? GetDlgItem(window, effect.slider) == reinterpret_cast<HWND>(lp)
+				                          : LOWORD(wp) == effect.check) {
+					refresh(effect);
+					sync_preset();
+				}
+		return WPanel::_WindowProcedure(window, message, wp, lp);
+	}
 
-	if (!Attach(hWnd_)) return false;
-	::ShowWindow(hWnd_, SW_HIDE);
+public:
+	bool Initialize(HWND parent) {
+		if (!Attach(CreateDialogW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_PANEL_GRAPHICS),
+		                          parent, _StaticWindowProcedure))) return false;
+		for (int i = 0; i < std::ssize(backends_); ++i) {
+			auto label = backends_[i].name;
+			CharUpperBuffW(label.data(), static_cast<DWORD>(label.size()));
+			RECT rect{20 + 82 * i, 21, 93 + 82 * i, 34};
+			MapDialogRect(hWnd_, &rect);
+			auto const style = WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | (i ? 0 : WS_GROUP | WS_TABSTOP);
+			auto button = CreateWindowExW(0, L"BUTTON", i ? label.c_str() : L"Auto", style, rect.left, rect.top,
+				rect.right - rect.left, rect.bottom - rect.top, hWnd_, reinterpret_cast<HMENU>(INT_PTR(first_backend + i)),
+				GetModuleHandleW(nullptr), nullptr);
+			if (!button) return false;
+			SendMessageW(button, WM_SETFONT, SendMessageW(hWnd_, WM_GETFONT, 0, 0), FALSE);
+			EnableWindow(button, backends_[i].available);
+		}
+		for (auto const& effect : effects) {
+			SendDlgItemMessageW(hWnd_, effect.slider, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
+			SendDlgItemMessageW(hWnd_, effect.slider, TBM_SETTICFREQ, 10, 0);
+		}
+		return true;
+	}
 
-	//タブ
-	HWND hTab = GetDlgItem(hWnd_, IDC_TAB_MAIN);
+	void ReadConfiguration(DnhConfiguration& config) {
+		auto const& options = config.graphics;
+		int checked = first_backend;
+		for (int i = 0; i < std::ssize(backends_); ++i)
+			if (backends_[i].available && std::ranges::equal(backends_[i].name, options.at("backend")))
+				checked += i;
+		CheckRadioButton(hWnd_, first_backend, first_backend + int(backends_.size()) - 1, checked);
+		select(IDC_GPU, gpus, options.at("gpu"));
+		CheckDlgButton(hWnd_, IDC_VSYNC, options.at("vsync") == "1");
+		CheckDlgButton(hWnd_, IDC_GPU_BOOST, options.at("gpu_boost") == "1");
+		show_quality(options);
+		sync_preset();
+	}
+
+	void WriteConfiguration(DnhConfiguration& config) {
+		auto& options = config.graphics;
+		for (int i = 0; i < std::ssize(backends_); ++i)
+			if (backends_[i].available && IsDlgButtonChecked(hWnd_, first_backend + i))
+				options["backend"].assign(backends_[i].name.begin(), backends_[i].name.end());
+		options["gpu"] = selected(IDC_GPU, gpus);
+		options["vsync"] = IsDlgButtonChecked(hWnd_, IDC_VSYNC) ? "1" : "0";
+		options["gpu_boost"] = IsDlgButtonChecked(hWnd_, IDC_GPU_BOOST) ? "1" : "0";
+		read_quality(options);
+	}
+};
+
+MainWindow::MainWindow() = default;
+MainWindow::~MainWindow() = default;
+
+bool MainWindow::Initialize() {
+	if (!Attach(CreateDialogW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_DIALOG_MAIN),
+	                          nullptr, _StaticWindowProcedure))) return false;
+	auto tab = GetDlgItem(hWnd_, IDC_TAB_MAIN);
 	wndTab_ = new WTabControll();
-	wndTab_->Attach(hTab);
-
-	//DevicePanel
-	panelDevice_ = new DevicePanel();
-	if (!panelDevice_->Initialize(hTab)) return false;
-	wndTab_->AddTab(L"Device", panelDevice_);
-
-	//KeyPanel
-	panelKey_ = new KeyPanel();
-	if (!panelKey_->Initialize(hTab)) return false;
-	wndTab_->AddTab(L"Key", panelKey_);
-
-	//OptionPanel
-	panelOption_ = new OptionPanel();
-	if (!panelOption_->Initialize(hTab)) return false;
-	wndTab_->AddTab(L"Option", panelOption_);
-
-	//初期化完了
+	if (!wndTab_->Attach(tab)) return false;
+	auto add = [&]<class Panel>(ref_count_ptr<Panel>& page, auto label) {
+		page = new Panel();
+		if (!page->Initialize(tab)) return false;
+		wndTab_->AddTab(label, page);
+		return true;
+	};
+	if (!add(panelDevice_, L"Device") || !add(panelGraphics_, L"Graphics") ||
+	    !add(panelKey_, L"Key") || !add(panelOption_, L"Option")) return false;
+	for (auto name : {L"English", L"简体中文", L"日本語"})
+		SendDlgItemMessageW(hWnd_, IDC_LANGUAGE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
 	ReadConfiguration();
 	MoveWindowCenter();
 	wndTab_->ShowPage();
-
 	wndTab_->LocateParts();
+	SendMessageW(hWnd_, align_choices_message, 0, 0);
 	::ShowWindow(hWnd_, SW_SHOW);
-
 	return true;
 }
-bool MainWindow::StartUp()
-{
-	panelKey_->StartUp();
-	return true;
-}
-LRESULT MainWindow::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam)
-{
-	switch (uMsg)
-	{
-		case WM_CLOSE:
-		{
-            if (panelDevice_ != NULL && panelDevice_->busy()) return 0;
-			::DestroyWindow(hWnd);
-			break;
-		}
-		case WM_DESTROY:
-		{
-			::PostQuitMessage(0);
-			break;
-		}
-		case WM_COMMAND:
-		{
-			if (panelDevice_ != NULL && panelDevice_->busy()) return 0;
-            switch(wParam & 0xffff)
-			{
-				case ID_MENUITEM_MAIN_EXIT:
-				case IDCANCEL:
-					::DestroyWindow(hWnd_);
-					break;
 
-				case IDOK:
-					if (!Save()) break;
-					::DestroyWindow(hWnd_);
-					break;
+bool MainWindow::StartUp() { return panelKey_->StartUp(); }
 
-				case ID_BUTTON_EXECUTE:
-				{
-					if (!Save()) break;
-					_RunExecutor();
-					::DestroyWindow(hWnd_);
-					break;
-				}
-			}
-			break;
+LRESULT MainWindow::_WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+	// Run after the dialog manager has rescaled the children.
+	if (uMsg == WM_DPICHANGED) PostMessageW(hWnd, align_choices_message, 0, 0);
+	if (uMsg == align_choices_message) {
+		auto gfx = panelGraphics_->GetWindowHandle();
+		auto opt = panelOption_->GetWindowHandle();
+		ui::center_choice(GetDlgItem(hWnd, IDC_LANGUAGE), GetDlgItem(hWnd, IDOK));
+		ui::center_choice(GetDlgItem(opt, IDC_CODEPAGE), GetDlgItem(opt, IDC_CODEPAGE_LABEL));
+		for (auto [box, row] : {std::pair{IDC_GPU, IDC_GPU_LABEL}, {IDC_PRESET, IDC_PRESET_LABEL},
+		                        {IDC_SPRITE_FILTER, IDC_SAMPLING_LABEL}, {IDC_FILTER, IDC_SCALING_LABEL}})
+			ui::center_choice(GetDlgItem(gfx, box), GetDlgItem(gfx, row));
+		return TRUE;
+	}
+	if (uMsg == WM_COMMAND && LOWORD(wParam) == IDC_LANGUAGE && HIWORD(wParam) == CBN_SELCHANGE) {
+		auto index = SendDlgItemMessageW(hWnd, IDC_LANGUAGE, CB_GETCURSEL, 0, 0);
+		if (index < 0 || index >= std::ssize(ui::languages)) return TRUE;
+		language = static_cast<int>(index);
+		ui::Localizer local{language};
+		auto dev = panelDevice_->GetWindowHandle(), gfx = panelGraphics_->GetWindowHandle();
+		auto key = panelKey_->GetWindowHandle(), opt = panelOption_->GetWindowHandle();
+		local.menu(hWnd, ID_MENUITEM_MAIN_EXIT);
+		local.tab_titles(wndTab_->GetWindowHandle());
+		local.captions(hWnd, ui::main, {ID_BUTTON_EXECUTE, IDOK, IDCANCEL, IDC_LANGUAGE_LABEL});
+		local.captions(dev, ui::device, {IDC_STYLE_LABEL, IDC_RADIO_FULLSCREEN, IDC_RADIO_WINDOW,
+			IDC_SIZE_LABEL, IDC_RATE_LABEL, IDC_RADIO_FPS_AUTO, IDC_AUDIO_LABEL, IDC_MUTE});
+		local.captions(gfx, ui::graphics, {IDC_BACKEND_LABEL, IDC_BACKEND_AUTO, IDC_VSYNC, IDC_GPU_BOOST,
+			IDC_QUALITY_LABEL, IDC_PRESET_LABEL, IDC_SAMPLING_LABEL, IDC_SCALING_LABEL, IDC_CAS});
+		local.combo(gfx, IDC_GPU, ui::gpu);
+		local.combo(gfx, IDC_PRESET, ui::presets);
+		local.combo(gfx, IDC_SPRITE_FILTER, ui::sampling);
+		local.combo(gfx, IDC_FILTER, ui::filters);
+		SetDlgItemTextW(key, IDC_PAD_LABEL, ui::columns[2][language].data());
+		if (!IsWindowEnabled(GetDlgItem(key, IDC_COMBO_PADINDEX))) local.combo(key, IDC_COMBO_PADINDEX, {&ui::no_pad, 1});
+		local.list(GetDlgItem(key, IDC_LIST_KEY), ui::columns, ui::actions);
+		local.list(GetDlgItem(opt, IDC_LIST_OPTION), {&ui::tabs[3], 1}, ui::options);
+		local.captions(opt, ui::maintenance, {IDC_CODEPAGE_LABEL, IDC_CACHE_LABEL, IDC_PRECOMPILE, IDC_CLEAR_CACHE});
+		local.combo(opt, IDC_CODEPAGE, ui::pages);
+		panelOption_->display(language);
+		if (::IsWindowVisible(hWnd))
+			RedrawWindow(hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+		return TRUE;
+	}
+	if ((uMsg == WM_CLOSE || uMsg == WM_COMMAND) && panelOption_ != NULL && panelOption_->busy()) return TRUE;
+	switch (uMsg) {
+	case WM_CLOSE:
+		DestroyWindow(hWnd);
+		return TRUE;
+	case WM_DESTROY:
+		PostQuitMessage(0);
+		break;
+	case WM_COMMAND:
+		switch (LOWORD(wParam)) {
+		case IDOK:
+		case ID_BUTTON_EXECUTE:
+			if (!Save()) return TRUE;
+			if (LOWORD(wParam) == ID_BUTTON_EXECUTE) _RunExecutor();
+			[[fallthrough]];
+		case ID_MENUITEM_MAIN_EXIT:
+		case IDCANCEL:
+			DestroyWindow(hWnd);
+			return TRUE;
 		}
-
-		case WM_NOTIFY:
-		{
-			switch (((NMHDR *)lParam)->code)
-			{
-				case TCN_SELCHANGE:
-					wndTab_->ShowPage();
-					break;
-			}
-			break;
-		}
-
+		break;
+	case WM_NOTIFY:
+		if (reinterpret_cast<NMHDR*>(lParam)->code == TCN_SELCHANGE) wndTab_->ShowPage();
+		break;
 	}
 	return _CallPreviousWindowProcedure(hWnd, uMsg, wParam, lParam);
 }
-void MainWindow::_RunExecutor()
-{
-	PROCESS_INFORMATION infoProcess;
-	ZeroMemory(&infoProcess, sizeof(infoProcess));
-
-	STARTUPINFO si;
-	ZeroMemory(&si, sizeof(si));
-	si.cb = sizeof(STARTUPINFO);
-
+void MainWindow::_RunExecutor() {
+	PROCESS_INFORMATION infoProcess{};
+	STARTUPINFO si{.cb = sizeof(STARTUPINFO)};
 	auto const directory = PathProperty::GetModuleDirectory();
-	auto path = directory + L"dnh_woo2.exe";
+	auto path = directory + L"dnc.exe";
 	if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
 		path = directory + L"th_dnh.exe";
 	auto const res = CreateProcessW(path.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
 		nullptr, directory.c_str(), &si, &infoProcess);
-	if(res == 0)
-	{
+	if(res == 0) {
 		std::wstring log = StringUtility::Format(L"実行失敗\r\n%s", ErrorUtility::GetLastErrorMessage().c_str());
 		Logger::WriteTop(log);
 		return;
@@ -145,261 +254,87 @@ void MainWindow::_RunExecutor()
 	::CloseHandle(infoProcess.hThread);
 }
 
-bool MainWindow::Save()
-{
-	if (!panelDevice_->save_backend()) return false;
+bool MainWindow::Save() {
 	WriteConfiguration();
-	DnhConfiguration* config = DnhConfiguration::GetInstance();
-	if (!config->SaveConfigFile()) {
-		MessageBoxW(hWnd_, L"Cannot write config.dat", L"DNH Woo Config", MB_ICONERROR);
-		return false;
-	}
-
-	return true;
-}
-void MainWindow::UpdateKeyAssign()
-{
-	if(!panelKey_->IsWindowVisible())return;
-	panelKey_->UpdateKeyAssign();
-
-}
-void MainWindow::ReadConfiguration()
-{
-	panelDevice_->ReadConfiguration();
-	panelKey_->ReadConfiguration();
-	panelOption_->ReadConfiguration();
-}
-void MainWindow::WriteConfiguration()
-{
-	panelDevice_->WriteConfiguration();
-	panelKey_->WriteConfiguration();
-	panelOption_->WriteConfiguration();
-}
-
-/**********************************************************
-//DevicePanel
-**********************************************************/
-DevicePanel::DevicePanel()
-{
-}
-DevicePanel::~DevicePanel()
-{
-
-}
-bool DevicePanel::Initialize(HWND hParent)
-{
-	hWnd_ = ::CreateDialog(GetModuleHandleW(nullptr),
-							MAKEINTRESOURCE(IDD_PANEL_DEVICE),
-							hParent,(DLGPROC)_StaticWindowProcedure);
-	if (!Attach(hWnd_)) return false;
-
-	comboWindowSize_.Attach(::GetDlgItem(hWnd_, IDC_COMBO_WINDOWSIZE));
-	comboWindowSize_.AddString(L"640x480");
-	comboWindowSize_.AddString(L"800x600");
-	comboWindowSize_.AddString(L"960x720");
-	comboWindowSize_.AddString(L"1280x960");
-	comboWindowSize_.AddString(L"1600x1200");
-	comboWindowSize_.AddString(L"1920x1440");
-
-	auto& options = DnhConfiguration::GetInstance()->graphics;
-    CheckDlgButton(hWnd_, IDC_MUTE, options["mute"] == "1" ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hWnd_, IDC_VSYNC, options["vsync"] == "1" ? BST_CHECKED : BST_UNCHECKED);
-    for (auto label : {L"Auto", L"High performance", L"Integrated"})
-        SendDlgItemMessageW(hWnd_, IDC_GPU, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
-    SendDlgItemMessageW(hWnd_, IDC_GPU, CB_SETCURSEL, options["gpu"] == "integrated" ? 2 : options["gpu"] == "high_performance" ? 1 : 0, 0);
-    std::wstring selected(options.at("backend").begin(), options.at("backend").end());
-	int checked = first_backend;
-	for (auto const& choice : backend_settings::choices()) {
-		auto const index = static_cast<int>(backends_.size());
-		auto const id = first_backend + index;
-		auto label = choice.name;
-		CharUpperBuffW(label.data(), static_cast<DWORD>(label.size()));
-		if (!index) label = L"Auto";
-		RECT rect{12 + 60 * index, 109, 68 + 60 * index, 122};
-		MapDialogRect(hWnd_, &rect);
-		auto const style = WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | (index ? 0 : WS_GROUP | WS_TABSTOP);
-		auto button = CreateWindowExW(0, L"BUTTON", label.c_str(), style, rect.left, rect.top,
-			rect.right - rect.left, rect.bottom - rect.top, hWnd_,
-			reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
-		if (!button) return false;
-		SendMessageW(button, WM_SETFONT, SendMessageW(hWnd_, WM_GETFONT, 0, 0), FALSE);
-		EnableWindow(button, choice.available);
-		if (choice.available && selected == choice.name) checked = id;
-		backends_.push_back(choice.name);
-	}
-	CheckRadioButton(hWnd_, first_backend, first_backend + static_cast<int>(backends_.size()) - 1, checked);
-	return true;
-}
-
-auto DevicePanel::save_backend() const -> bool {
-	int id = first_backend;
-	for (auto const& name : backends_) {
-		if (IsWindowEnabled(GetDlgItem(hWnd_, id)) && IsDlgButtonChecked(hWnd_, id) == BST_CHECKED)
-			{
-                auto const gpu = SendDlgItemMessageW(hWnd_, IDC_GPU, CB_GETCURSEL, 0, 0);
-                auto& options = DnhConfiguration::GetInstance()->graphics;
-                options["backend"].assign(name.begin(), name.end());
-                options["mute"] = IsDlgButtonChecked(hWnd_, IDC_MUTE) == BST_CHECKED ? "1" : "0";
-                options["vsync"] = IsDlgButtonChecked(hWnd_, IDC_VSYNC) == BST_CHECKED ? "1" : "0";
-                options["gpu"] = gpu == 2 ? "integrated" : gpu == 1 ? "high_performance" : "auto";
-                return true;
-            }
-		++id;
-	}
+	if (DnhConfiguration::GetInstance()->SaveConfigFile()) return true;
+	engine::platform::show_error_dialog({
+		.title = engine::text::to_utf8(ui::title[language]).value_or(""),
+		.heading = std::array{"Could not save settings", "无法保存设置", "設定を保存できません"}[language],
+		.summary = std::array{"Check write access to config.dat and dnc_config.dat.", "请检查 config.dat 和 dnc_config.dat 的写入权限。", "config.dat と dnc_config.dat の書き込み権限を確認してください。"}[language],
+		.owner_hwnd = hWnd_,
+		.copy_label = std::array{"Copy Error", "复制错误", "エラーをコピー"}[language],
+		.close_label = std::array{"Close", "关闭", "閉じる"}[language]});
 	return false;
 }
 
-LRESULT DevicePanel::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam)
-{
-    constexpr UINT_PTR cache_timer=IDC_CACHE_STATUS;
-    auto enable=[&](BOOL on) {
-        for(int id : {IDC_PRECOMPILE, IDC_CLEAR_CACHE}) EnableWindow(GetDlgItem(hWnd,id),on);
-    };
-    if(uMsg==WM_COMMAND && (LOWORD(wParam)==IDC_PRECOMPILE || LOWORD(wParam)==IDC_CLEAR_CACHE)) {
-        if(cache_.busy()) return 0;
-        bool compile=LOWORD(wParam)==IDC_PRECOMPILE;
-        try {
-            // Human-visible status polling only. Compilation and disk I/O run off the GUI thread.
-            if (!SetTimer(hWnd,cache_timer,100,nullptr)) {
-                SetDlgItemTextW(hWnd,IDC_CACHE_STATUS,L"无法创建状态计时器。");
-                return 0;
-            }
-            cache_.start(compile);
-            enable(FALSE);
-            SetDlgItemTextW(hWnd,IDC_CACHE_STATUS,compile?L"正在预编译当前作品…":L"正在清除缓存…");
-        } catch (...) {
-            KillTimer(hWnd,cache_timer);
-            SetDlgItemTextW(hWnd,IDC_CACHE_STATUS,L"无法启动缓存任务。");
-        }
-        return 0;
-    }
-    if(uMsg==WM_TIMER && wParam==cache_timer) {
-        CacheResult result;
-        try {
-            if(!cache_.poll(result)) return 0;
-        } catch (...) { result.status=L"缓存任务失败。"; }
-        KillTimer(hWnd,cache_timer);
-        enable(TRUE);
-        SetDlgItemTextW(hWnd,IDC_CACHE_STATUS,result.status.c_str());
-        return 0;
-    }
-	return WPanel::_WindowProcedure(hWnd, uMsg, wParam, lParam);
-}
-void DevicePanel::ReadConfiguration()
-{
-	DnhConfiguration* config = DnhConfiguration::GetInstance();
-	int screenMode = config->GetScreenMode();
-	switch(screenMode)
-	{
-	case DirectGraphics::SCREENMODE_FULLSCREEN:
-		SendDlgItemMessage(hWnd_, IDC_RADIO_FULLSCREEN ,BM_SETCHECK, 1, 0);
-		break;
-	default:
-		SendDlgItemMessage(hWnd_, IDC_RADIO_WINDOW ,BM_SETCHECK, 1, 0);
-		break;
-	}
-
-	int windowSize = config->GetWindowSize();
-	comboWindowSize_.SetSelectedIndex(windowSize);
-
-	int fpsType = config->GetFpsType();
-	switch(fpsType)
-	{
-	case DnhConfiguration::FPS_NORMAL:
-		SendDlgItemMessage(hWnd_, IDC_RADIO_FPS_1 ,BM_SETCHECK, 1, 0);
-		break;
-	case DnhConfiguration::FPS_1_2:
-		SendDlgItemMessage(hWnd_, IDC_RADIO_FPS_2 ,BM_SETCHECK, 1, 0);
-		break;
-	case DnhConfiguration::FPS_1_3:
-		SendDlgItemMessage(hWnd_, IDC_RADIO_FPS_3 ,BM_SETCHECK, 1, 0);
-		break;
-	case DnhConfiguration::FPS_AUTO:
-		SendDlgItemMessage(hWnd_, IDC_RADIO_FPS_AUTO ,BM_SETCHECK, 1, 0);
-		break;
-	}
-
-}
-void DevicePanel::WriteConfiguration()
-{
-	DnhConfiguration* config = DnhConfiguration::GetInstance();
-	int screenMode = DirectGraphics::SCREENMODE_WINDOW;
-	if(SendDlgItemMessage(hWnd_, IDC_RADIO_FULLSCREEN, BM_GETCHECK, 0, 0))
-		screenMode = DirectGraphics::SCREENMODE_FULLSCREEN;
-	config->SetScreenMode(screenMode);
-
-	int windowSize = comboWindowSize_.GetSelectedIndex();
-	config->SetWindowSize(windowSize);
-
-	int fpsType = DnhConfiguration::FPS_NORMAL;
-	if(SendDlgItemMessage(hWnd_, IDC_RADIO_FPS_1, BM_GETCHECK, 0, 0))
-		fpsType = DnhConfiguration::FPS_NORMAL;
-	else if(SendDlgItemMessage(hWnd_, IDC_RADIO_FPS_2, BM_GETCHECK, 0, 0))
-		fpsType = DnhConfiguration::FPS_1_2;
-	else if(SendDlgItemMessage(hWnd_, IDC_RADIO_FPS_3, BM_GETCHECK, 0, 0))
-		fpsType = DnhConfiguration::FPS_1_3;
-	else if(SendDlgItemMessage(hWnd_, IDC_RADIO_FPS_AUTO, BM_GETCHECK, 0, 0))
-		fpsType = DnhConfiguration::FPS_AUTO;
-	config->SetFpsType(fpsType);
+void MainWindow::UpdateKeyAssign() {
+	if (panelKey_->IsWindowVisible()) panelKey_->UpdateKeyAssign();
 }
 
-/**********************************************************
-//KeyPanel
-**********************************************************/
-KeyPanel::KeyPanel()
-{
+void MainWindow::ReadConfiguration() {
+	auto& config = *DnhConfiguration::GetInstance();
+	SendDlgItemMessageW(hWnd_, IDC_LANGUAGE, CB_SETCURSEL, ui::index(ui::languages, config.graphics.at("ui_language")), 0);
+	SendMessageW(hWnd_, WM_COMMAND, MAKEWPARAM(IDC_LANGUAGE, CBN_SELCHANGE), 0);
+	panelDevice_->ReadConfiguration(config);
+	panelGraphics_->ReadConfiguration(config);
+	panelKey_->ReadConfiguration(config);
+	panelOption_->ReadConfiguration(config);
 }
-KeyPanel::~KeyPanel()
-{
 
+void MainWindow::WriteConfiguration() {
+	auto& config = *DnhConfiguration::GetInstance();
+	config.graphics["ui_language"] = ui::languages[language];
+	panelDevice_->WriteConfiguration(config);
+	panelGraphics_->WriteConfiguration(config);
+	panelKey_->WriteConfiguration(config);
+	panelOption_->WriteConfiguration(config);
 }
-bool KeyPanel::Initialize(HWND hParent)
-{
-	hWnd_ = ::CreateDialog(GetModuleHandleW(nullptr),
-							MAKEINTRESOURCE(IDD_PANEL_KEY),
-							hParent,(DLGPROC)_StaticWindowProcedure);
-	if (!Attach(hWnd_)) return false;
+
+bool DevicePanel::Initialize(HWND parent) {
+	if (!Attach(CreateDialogW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_PANEL_DEVICE),
+	                          parent, _StaticWindowProcedure))) return false;
+	comboWindowSize_.Attach(GetDlgItem(hWnd_, IDC_COMBO_WINDOWSIZE));
+	for (auto size : {L"640x480", L"800x600", L"960x720", L"1280x960", L"1600x1200", L"1920x1440"})
+		comboWindowSize_.AddString(size);
+	return true;
+}
+
+void DevicePanel::ReadConfiguration(DnhConfiguration& config) {
+	CheckRadioButton(hWnd_, IDC_RADIO_FULLSCREEN, IDC_RADIO_WINDOW,
+		config.GetScreenMode() == DirectGraphics::SCREENMODE_FULLSCREEN ? IDC_RADIO_FULLSCREEN : IDC_RADIO_WINDOW);
+	CheckRadioButton(hWnd_, IDC_RADIO_FPS_1, IDC_RADIO_FPS_AUTO, IDC_RADIO_FPS_1 + config.GetFpsType());
+	comboWindowSize_.SetSelectedIndex(config.GetWindowSize());
+	CheckDlgButton(hWnd_, IDC_MUTE, config.graphics.at("mute") == "1");
+}
+
+void DevicePanel::WriteConfiguration(DnhConfiguration& config) {
+	config.SetScreenMode(IsDlgButtonChecked(hWnd_, IDC_RADIO_FULLSCREEN)
+		? DirectGraphics::SCREENMODE_FULLSCREEN : DirectGraphics::SCREENMODE_WINDOW);
+	if (int size = comboWindowSize_.GetSelectedIndex(); size >= 0) config.SetWindowSize(size);
+	for (int id = IDC_RADIO_FPS_1; id <= IDC_RADIO_FPS_AUTO; ++id)
+		if (IsDlgButtonChecked(hWnd_, id)) config.SetFpsType(id - IDC_RADIO_FPS_1);
+	config.graphics["mute"] = IsDlgButtonChecked(hWnd_, IDC_MUTE) ? "1" : "0";
+}
+
+bool KeyPanel::Initialize(HWND hParent) {
+	if (!Attach(CreateDialogW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_PANEL_KEY),
+	                          hParent, _StaticWindowProcedure))) return false;
 
 	comboPadIndex_.Attach(::GetDlgItem(hWnd_, IDC_COMBO_PADINDEX));
 
 	HWND hListKey = ::GetDlgItem(hWnd_, IDC_LIST_KEY);
-	DWORD dwStyle = ListView_GetExtendedListViewStyle(hListKey);
-	dwStyle |= LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES;
-	ListView_SetExtendedListViewStyle(hListKey, dwStyle);
-//	HIMAGELIST hImageList = ImageList_Create(32 , 22 , ILC_COLOR4 |ILC_MASK , 2 , 1);
-//	ListView_SetImageList(hList, hImageList, LVSIL_SMALL) ;
+	ListView_SetExtendedListViewStyleEx(hListKey, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
 
 	viewKey_ = new KeyListView();
 	viewKey_->Attach(hListKey);
-	viewKey_->AddColumn(0, COL_ACTION, L"Action(動作) [操作]");
-	viewKey_->AddColumn(0, COL_KEY_ASSIGN, L"Keyboard(キーボード) [键盘按键]");
-	viewKey_->AddColumn(0, COL_PAD_ASSIGN, L"Pad(パッド) [手柄按键]");
-
-	std::map<int, std::wstring> mapViewText;
-	mapViewText[EDirectInput::KEY_LEFT] = L"Left(左)";
-	mapViewText[EDirectInput::KEY_RIGHT] = L"Right(右)";
-	mapViewText[EDirectInput::KEY_UP] = L"Up(上)";
-	mapViewText[EDirectInput::KEY_DOWN] = L"Down(下)";
-	mapViewText[EDirectInput::KEY_OK] = L"Decide(決定) [确认]";
-	mapViewText[EDirectInput::KEY_CANCEL] = L"Cancel(キャンセル) [取消]";
-	mapViewText[EDirectInput::KEY_SHOT] = L"Shot(ショット) [射击键]";
-	mapViewText[EDirectInput::KEY_BOMB] = L"Spell(スペル) [施放符卡]";
-	mapViewText[EDirectInput::KEY_SLOWMOVE] = L"Slow-Moving(低速移動) [低速移动]";
-	mapViewText[EDirectInput::KEY_USER1] = L"User1(ユーザ定義1) [自定义按键1]";
-	mapViewText[EDirectInput::KEY_USER2] = L"User2(ユーザ定義2) [自定义按键2]";
-	mapViewText[EDirectInput::KEY_PAUSE] = L"Pause(ポーズ) [暂停]";
-	for(int iView = 0 ; iView < mapViewText.size() ; iView++)
-	{
-		std::wstring text = mapViewText[iView];
-		viewKey_->SetText(iView, COL_ACTION, text);
-		_UpdateText(iView);
-	}
+	static_assert(EDirectInput::KEY_LEFT == 0 && std::ssize(ui::actions) == EDirectInput::KEY_PAUSE + 1);
+	for (int i = 0; i < std::ssize(ui::columns); ++i) viewKey_->AddColumn(0, i, L"");
+	for (int i = 0; i < std::ssize(ui::actions); ++i) viewKey_->SetText(i, COL_ACTION, ui::actions[i][0].data());
 	LocateParts();
 
 	return true;
 }
-void KeyPanel::LocateParts()
-{
+void KeyPanel::LocateParts() {
 	if (viewKey_ == NULL) return;
 	auto const list = viewKey_->GetWindowHandle();
 	auto const width = viewKey_->GetClientWidth();
@@ -409,103 +344,61 @@ void KeyPanel::LocateParts()
 	ListView_SetColumnWidth(list, COL_KEY_ASSIGN, keyboard);
 	ListView_SetColumnWidth(list, COL_PAD_ASSIGN, width - action - keyboard);
 }
-bool KeyPanel::StartUp()
-{
-	EDirectInput* input = EDirectInput::GetInstance();
-	int padCount = input->GetPadDeviceCount();
-	for(int iPad = 0; iPad < padCount ; iPad++)
-	{
-		auto name = input->GetPadDeviceInformation(iPad);
-		std::wstring strPad = StringUtility::Format(L"%d : %s", iPad+1, name.c_str());
-		comboPadIndex_.AddString(strPad);
-	}
-	if(padCount == 0)
-	{
-		comboPadIndex_.AddString(L"(none)");
+bool KeyPanel::StartUp() {
+	auto* input = EDirectInput::GetInstance();
+	auto* config = DnhConfiguration::GetInstance();
+	int const count = input->GetPadDeviceCount();
+	for (int i = 0; i < count; ++i)
+		comboPadIndex_.AddString(StringUtility::Format(L"%d : %s", i + 1, input->GetPadDeviceInformation(i).c_str()));
+	if (!count) {
+		comboPadIndex_.AddString(ui::no_pad[ui::index(ui::languages, config->graphics.at("ui_language"))].data());
 		comboPadIndex_.SetWindowEnable(false);
 	}
-
-	DnhConfiguration* config = DnhConfiguration::GetInstance();
-	int padIndex = config->GetPadIndex();
-	padIndex = min(padIndex, padCount-1);
-	padIndex = max(padIndex, 0);
-	comboPadIndex_.SetSelectedIndex(padIndex);
-
+	comboPadIndex_.SetSelectedIndex(std::clamp(config->GetPadIndex(), 0, (std::max)(0, count - 1)));
 	return true;
 }
 
-LRESULT KeyPanel::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam)
-{
-	return WPanel::_WindowProcedure(hWnd, uMsg, wParam, lParam);
+void KeyPanel::_UpdateText(int row, DnhConfiguration& config) {
+	auto vk = config.GetVirtualKey(row);
+	if (vk == NULL) return;
+	viewKey_->SetText(row, COL_KEY_ASSIGN, listKeyCode_.GetCodeText(vk->GetKeyCode()));
+	viewKey_->SetText(row, COL_PAD_ASSIGN, StringUtility::Format(L"%02d", vk->GetPadButton()));
 }
-void KeyPanel::_UpdateText(int row)
-{
-	DnhConfiguration* config = DnhConfiguration::GetInstance();
-	ref_count_ptr<VirtualKey> vk = config->GetVirtualKey(row);
-	if(vk == NULL)return;
-
-	int keyCode = vk->GetKeyCode();
-	std::wstring strKey = listKeyCode_.GetCodeText(keyCode);
-	viewKey_->SetText(row, COL_KEY_ASSIGN, strKey);
-
-	int padButton = vk->GetPadButton();
-	std::wstring strPad = StringUtility::Format(L"PAD %02d", padButton);
-	viewKey_->SetText(row, COL_PAD_ASSIGN, strPad);
-	
-}
-void KeyPanel::UpdateKeyAssign()
-{
+void KeyPanel::UpdateKeyAssign() {
 	auto const key = std::exchange(viewKey_->pressed, -1);
 	int row = viewKey_->GetSelectedRow();
 	if (row < 0) return;
 	auto* input = EDirectInput::GetInstance();
-	auto vk = DnhConfiguration::GetInstance()->GetVirtualKey(row);
+	auto& config = *DnhConfiguration::GetInstance();
+	auto vk = config.GetVirtualKey(row);
 	bool bChange = listKeyCode_.IsValidCode(key);
 	if (bChange) vk->SetKeyCode(key);
 
-	int pushPadIndex = comboPadIndex_.GetSelectedIndex();
-	int pushPadButton = -1;
-	for(int iButton = 0 ; iButton < DirectInput::MAX_PAD_BUTTON ; iButton++)
-	{
-		int state = input->GetPadState(pushPadIndex, iButton);
-		if(state != KEY_PUSH)continue;
-
-		pushPadButton = iButton;
+	int const pad = comboPadIndex_.GetSelectedIndex();
+	for (int button = 0; button < DirectInput::MAX_PAD_BUTTON + 4; ++button) {
+		if (input->GetPadState(pad, button) != KEY_PUSH) continue;
+		vk->SetPadIndex(pad);
+		vk->SetPadButton(button);
 		bChange = true;
 		break;
 	}
-	if(pushPadButton >= 0)
-	{
-		vk->SetPadIndex(pushPadIndex);
-		vk->SetPadButton(pushPadButton);
-	}
-
-	if(bChange)
-	{
-		_UpdateText(row);
-
-		int nextRow = row + 1;
-		if(nextRow >= viewKey_->GetRowCount())
-			nextRow = 0;
-		viewKey_->SetSelectedRow(nextRow);
+	if (bChange) {
+		_UpdateText(row, config);
+		viewKey_->SetSelectedRow((row + 1) % viewKey_->GetRowCount());
 	}
 }
 
-void KeyPanel::ReadConfiguration()
-{
+void KeyPanel::ReadConfiguration(DnhConfiguration& config) {
+	for (int row = 0; row < viewKey_->GetRowCount(); ++row) _UpdateText(row, config);
 }
-void KeyPanel::WriteConfiguration()
-{
-	DnhConfiguration* config = DnhConfiguration::GetInstance();
+void KeyPanel::WriteConfiguration(DnhConfiguration& config) {
 	int padIndex = comboPadIndex_.GetSelectedIndex();
-	if (IsWindowEnabled(comboPadIndex_.GetWindowHandle())) config->SetPadIndex(padIndex);
+	if (IsWindowEnabled(comboPadIndex_.GetWindowHandle()) && padIndex >= 0) config.SetPadIndex(padIndex);
 }
 
 //KeyPanel::KeyListView
-LRESULT KeyPanel::KeyListView::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam)
-{
-	switch (uMsg)
-	{
+LRESULT KeyPanel::KeyListView::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam) {
+	switch (uMsg) {
 		case WM_SYSKEYDOWN:
 			if (wParam == VK_F4) break;
 			[[fallthrough]];
@@ -522,64 +415,73 @@ LRESULT KeyPanel::KeyListView::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wPara
 	return _CallPreviousWindowProcedure(hWnd, uMsg, wParam, lParam);
 }
 
-/**********************************************************
-//OptionPanel
-**********************************************************/
-OptionPanel::OptionPanel()
-{
-}
-OptionPanel::~OptionPanel()
-{
-
-}
-bool OptionPanel::Initialize(HWND hParent)
-{
-	hWnd_ = ::CreateDialog(GetModuleHandleW(nullptr),
-							MAKEINTRESOURCE(IDD_PANEL_OPTION),
-							hParent,(DLGPROC)_StaticWindowProcedure);
-	if (!Attach(hWnd_)) return false;
+bool OptionPanel::Initialize(HWND hParent) {
+	if (!Attach(CreateDialogW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_PANEL_OPTION),
+	                          hParent, _StaticWindowProcedure))) return false;
 
 	HWND hListOption = ::GetDlgItem(hWnd_, IDC_LIST_OPTION);
-	DWORD dwStyle = ListView_GetExtendedListViewStyle(hListOption);
-	dwStyle |= LVS_EX_FULLROWSELECT | LVS_EX_CHECKBOXES;
-	ListView_SetExtendedListViewStyle(hListOption, dwStyle);
+	ListView_SetExtendedListViewStyleEx(hListOption, LVS_EX_FULLROWSELECT | LVS_EX_CHECKBOXES, LVS_EX_FULLROWSELECT | LVS_EX_CHECKBOXES);
 
 	viewOption_ = new WListView();
 	viewOption_->Attach(hListOption);
-	viewOption_->AddColumn(0, 0, L"Option(オプション) [选项]");
-	viewOption_->SetText(ROW_LOG_WINDOW, 0, L"Show LogWindow(ログウィンドウを表示する) [显示调试窗口]");
-	viewOption_->SetText(ROW_LOG_FILE, 0, L"Save LogFile(ログファイルを保存する) [保存调试日志]");
-	viewOption_->SetText(ROW_MOUSE_UNVISIBLE, 0, L"Hide Mouse Cursor(マウスカーソルを非表示にする) [隐藏鼠标图标]");
+	viewOption_->AddColumn(0, 0, L"");
+	for (int i = 0; i < std::ssize(ui::options); ++i) viewOption_->SetText(i, 0, ui::options[i][0].data());
 	LocateParts();
 
 	return true;
 }
-void OptionPanel::LocateParts()
-{
+void OptionPanel::LocateParts() {
 	if (viewOption_ != NULL)
 		ListView_SetColumnWidth(viewOption_->GetWindowHandle(), 0, viewOption_->GetClientWidth());
 }
-LRESULT OptionPanel::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam)
-{
+LRESULT OptionPanel::_WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam) {
+    constexpr UINT_PTR cache_timer=IDC_CACHE_STATUS;
+    auto status = [&](ui::Text text) { result_ = CacheResult::message(text); display(language_); };
+    auto enable=[&](BOOL on) {
+        for(int id : {IDC_PRECOMPILE, IDC_CLEAR_CACHE}) EnableWindow(GetDlgItem(hWnd,id),on);
+    };
+    if(uMsg==WM_COMMAND && (LOWORD(wParam)==IDC_PRECOMPILE || LOWORD(wParam)==IDC_CLEAR_CACHE)) {
+        if(cache_.busy()) return 0;
+        bool compile=LOWORD(wParam)==IDC_PRECOMPILE;
+        // Human-visible status polling only. Compilation and disk I/O run off the GUI thread.
+        if (!SetTimer(hWnd,cache_timer,100,nullptr)) {
+            status({L"Could not start the timer.", L"无法创建状态计时器。", L"タイマーを開始できません。"});
+            return 0;
+        }
+        if (!cache_.start(compile, page())) {
+            KillTimer(hWnd, cache_timer);
+            status({L"Could not start the cache task.", L"无法启动缓存任务。", L"処理を開始できません。"});
+            return 0;
+        }
+        enable(FALSE);
+        status(compile ? ui::Text{L"Precompiling…", L"正在预编译…", L"事前コンパイル中…"}
+                       : ui::Text{L"Clearing cache…", L"正在清除缓存…", L"キャッシュ削除中…"});
+        return 0;
+    }
+    if(uMsg==WM_TIMER && wParam==cache_timer) {
+        if(!cache_.poll(result_)) return 0;
+        KillTimer(hWnd,cache_timer);
+        enable(TRUE);
+        display(language_);
+        return 0;
+    }
 	return WPanel::_WindowProcedure(hWnd, uMsg, wParam, lParam);
 }
-void OptionPanel::ReadConfiguration()
-{
-	DnhConfiguration* config = DnhConfiguration::GetInstance();
-	HWND hListOption = viewOption_->GetWindowHandle();
-	if(config->IsLogWindow())
-		ListView_SetItemState(hListOption, ROW_LOG_WINDOW, INDEXTOSTATEIMAGEMASK(2),LVIS_STATEIMAGEMASK);
-	if(config->IsLogFile())
-		ListView_SetItemState(hListOption, ROW_LOG_FILE, INDEXTOSTATEIMAGEMASK(2),LVIS_STATEIMAGEMASK);
-	if(!config->IsMouseVisible())
-		ListView_SetItemState(hListOption, ROW_MOUSE_UNVISIBLE, INDEXTOSTATEIMAGEMASK(2),LVIS_STATEIMAGEMASK);
-}
-void OptionPanel::WriteConfiguration()
-{
-	DnhConfiguration* config = DnhConfiguration::GetInstance();
-	HWND hListOption = viewOption_->GetWindowHandle();
-	config->SetLogWindow(ListView_GetCheckState(hListOption, ROW_LOG_WINDOW) ? true : false);
-	config->SetLogFile(ListView_GetCheckState(hListOption, ROW_LOG_FILE) ? true : false);
-	config->SetMouseVisible(ListView_GetCheckState(hListOption, ROW_MOUSE_UNVISIBLE) ? false : true);
+
+void OptionPanel::ReadConfiguration(DnhConfiguration& config) {
+	auto list = viewOption_->GetWindowHandle();
+	SendDlgItemMessageW(hWnd_, IDC_CODEPAGE, CB_SETCURSEL, ui::index(ui::encodings, config.graphics.at("script_codepage")), 0);
+	ListView_SetCheckState(list, ROW_LOG_WINDOW, config.IsLogWindow());
+	ListView_SetCheckState(list, ROW_LOG_FILE, config.IsLogFile());
+	ListView_SetCheckState(list, ROW_MOUSE_UNVISIBLE, !config.IsMouseVisible());
+	ListView_SetCheckState(list, ROW_AUTO_UPDATE, config.graphics.at("auto_update") == "1");
 }
 
+void OptionPanel::WriteConfiguration(DnhConfiguration& config) {
+	auto list = viewOption_->GetWindowHandle();
+	config.graphics["script_codepage"] = ui::encodings[page()];
+	config.SetLogWindow(ListView_GetCheckState(list, ROW_LOG_WINDOW));
+	config.SetLogFile(ListView_GetCheckState(list, ROW_LOG_FILE));
+	config.SetMouseVisible(!ListView_GetCheckState(list, ROW_MOUSE_UNVISIBLE));
+	config.graphics["auto_update"] = ListView_GetCheckState(list, ROW_AUTO_UPDATE) ? "1" : "0";
+}

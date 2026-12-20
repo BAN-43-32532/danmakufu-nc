@@ -1,4 +1,5 @@
 #include "StgPlayer.hpp"
+import std;
 #include "StgSystem.hpp"
 
 /**********************************************************
@@ -74,26 +75,7 @@ void StgPlayerObject::Work()
 			script_->RequestEvent(StgStagePlayerScript::EV_HIT, listScriptValue);
 		} else {
 			if (listGrazedShot_.size() > 0) {
-				std::vector<value> listValPos;
-				std::vector<double> listShotID;
-				int grazedShotCount = listGrazedShot_.size();
-				for (int iObj = 0; iObj < grazedShotCount; iObj++) {
-					ref_count_weak_ptr<StgShotObject>::unsync objShot = ref_count_weak_ptr<StgShotObject>::unsync::DownCast(listGrazedShot_[iObj]);
-					if (objShot != NULL) {
-						int id = objShot->GetObjectID();
-						listShotID.push_back(id);
-
-						std::vector<double> listPos;
-						listPos.push_back(objShot->GetPositionX());
-						listPos.push_back(objShot->GetPositionY());
-						listValPos.push_back(script_->CreateRealArrayValue(listPos));
-					}
-				}
-
-				std::vector<gstd::value> listScriptValue;
-				listScriptValue.push_back(script_->CreateRealValue(grazedShotCount));
-				listScriptValue.push_back(script_->CreateRealArrayValue(listShotID));
-				listScriptValue.push_back(script_->CreateValueArrayValue(listValPos));
+                auto listScriptValue=ShotContact::GrazePayload(*script_,listGrazedShot_);
 				script_->RequestEvent(StgStagePlayerScript::EV_GRAZE, listScriptValue);
 
 				ref_count_ptr<StgStageScriptManager> stageScriptManager = stageController_->GetScriptManagerR();
@@ -242,7 +224,7 @@ void StgPlayerObject::CallSpell()
 
 	gstd::value vUse = script_->RequestEvent(StgStagePlayerScript::EV_REQUEST_SPELL);
 	if (!script_->IsBooleanValue(vUse))
-		throw gstd::wexception(L"@Event(EV_REQUEST_SPELL)内でboolean型の値が返されていません。");
+		return stageController_->GetSystemInformation()->SetError(L"@Event(EV_REQUEST_SPELL)内でboolean型の値が返されていません。");
 	bool bUse = vUse.as_boolean();
 	if (!bUse) {
 		objSpell_ = NULL;
@@ -275,7 +257,9 @@ void StgPlayerObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync own
 		if (own->IsGraze()) {
 			StgShotObject* objShot = (StgShotObject*)otherTarget->GetObject().GetPointer();
 			if (objShot != NULL && objShot->IsValidGraze()) {
-				listGrazedShot_.push_back(otherTarget->GetObject());
+				auto* world=otherTarget->world;
+                if(!world || !world->Same(otherTarget->normal,otherTarget->generation))break;
+                listGrazedShot_.push_back(*world->Extras().contacts.find(otherTarget->normal));
 				stageController_->GetStageInformation()->AddGraze(1);
 			}
 		} else {

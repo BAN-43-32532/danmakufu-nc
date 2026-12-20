@@ -1,18 +1,14 @@
-#include <algorithm>
-#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <expected>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_hints.h>
-#include <source_location>
-#include <string_view>
 #include <windows.h>
 
+import std;
 #include "../source/GcLib/Compatibility.hpp"
-import dnh.engine.platform;
+import dnc.engine.platform;
 
 namespace {
 using namespace engine::platform;
@@ -30,7 +26,7 @@ auto timing() -> void {
   }
   check(!woo::timed(false, 0) && woo::timed(false, 1) && woo::timed(true, 0) && woo::timed(true, 2));
   check(!woo::wait_for_sample(1) && woo::wait_for_sample(0) && woo::wait_for_sample(-1));
-  std::puts("Woo key transitions=8/8 static timer and auto catch-up passed");
+  std::puts("Woo key transitions=8/8 static timer and automatic timer recovery passed");
   InputState live;
   int        previous = 0;
   for (auto expected: {1, 2, 3, 2, 0}) {
@@ -44,6 +40,21 @@ auto timing() -> void {
     }
     live.commit_frame();
     for (auto state: {live.key(4), live.mouse_button(0), live.pad_button(0, 4)})
+      check(woo::next_key(state == key_state::push || state == key_state::hold, previous) == expected);
+    previous = expected;
+  }
+  // Consecutive-frame sub-frame quick taps (no release frame in between) must stay pressed.
+  for (auto expected: {1, 3, 3, 2, 0}) {
+    if (expected == 1 || expected == 3) {
+      live.on_key_down(7);
+      live.on_key_up(7);
+      live.on_mouse_button(1, true);
+      live.on_mouse_button(1, false);
+      live.on_pad_button(1, 5, true);
+      live.on_pad_button(1, 5, false);
+    }
+    live.commit_frame();
+    for (auto state: {live.key(7), live.mouse_button(1), live.pad_button(1, 5)})
       check(woo::next_key(state == key_state::push || state == key_state::hold, previous) == expected);
     previous = expected;
   }
@@ -86,6 +97,18 @@ auto timing() -> void {
     check(lock.correction(target, {1, refresh}, target) == 0);
     check(lock.correction(target, {target + 1000, refresh, true}, target) == 0);
     check(lock.correction(target, {}, target) == 0);
+  }
+  {
+    FramePacer non_int;
+    check(bool(non_int.configure({})));
+    constexpr std::int64_t refresh_144 = 6'944'444;
+    auto const             base_144    = 100 * tick;
+    auto const             first_adj   = non_int.correction(101 * tick, {base_144 - 1'000'000, refresh_144}, base_144);
+    check(std::abs(first_adj) > 250'000);
+    check(
+      non_int.correction(102 * tick + first_adj, {base_144 - 1'000'000 + 2 * refresh_144, refresh_144}, base_144 + tick)
+      == 0
+    );
   }
   for (std::int64_t refresh: {33'366'700, 33'333'333, 20'000'000, 41'666'667}) {
     FramePacer low;
@@ -151,8 +174,23 @@ auto timing() -> void {
   pacer.record_work(4'000'000);
   pacer.record_work(15'000'000);
   check(pacer.work_p99_ns() == 4'000'000 && pacer.dynamic_delay_ns() == 5'500'000);
-  for (int i = 0; i < 119; ++i) pacer.record_work(1'000'000);
-  check(pacer.work_p99_ns() == 1'000'000);
+  for (int i = 0; i < 119; ++i) {
+    auto const prev_delay = pacer.dynamic_delay_ns();
+    pacer.record_work(1'000'000);
+    auto const cur_delay = pacer.dynamic_delay_ns();
+    check(cur_delay >= prev_delay && cur_delay - prev_delay <= 200'000);
+  }
+  check(pacer.work_p99_ns() == 1'000'000 && pacer.dynamic_delay_ns() < 8'500'000);
+  check(pacer.configure({.tick_hz = 100, .fast_mode = true}).has_value());
+  check(pacer.dynamic_delay_ns() == 0);
+  pacer.record_work(9'000'000);
+  check(pacer.configure({.tick_hz = 100}).has_value());
+  check(pacer.work_p99_ns() == 1'000'000 && pacer.dynamic_delay_ns() > 5'500'000);
+  check(pacer.configure({.tick_hz = 100, .pseudo_slow = 0.5}).has_value());
+  check(pacer.dynamic_delay_ns() == 0);
+  pacer.record_work(25'000'000);
+  check(pacer.configure({.tick_hz = 100}).has_value());
+  check(pacer.work_p99_ns() == 1'000'000 && pacer.dynamic_delay_ns() > 5'500'000);
   check(pacer.configure({.frame_delay = false}) && pacer.dynamic_delay_ns() == 0);
   check(pacer.work_p99_ns() == 0);
   check(pacer.configure({.fast_mode = true}).has_value());
@@ -186,11 +224,20 @@ auto timing() -> void {
     return true;
   });
   steps = 0;
-  pacer.run_slack_maintenance(pacer.now_ns() + 4'000'000, reserve, [&] {
+  auto const abort_deadline = pacer.now_ns() + 200'000'000;
+  pacer.run_slack_maintenance(abort_deadline, reserve, [&] {
     ++steps;
     return false;
   });
-  check(steps == 1);
+  check(steps == 1 && pacer.now_ns() < abort_deadline - 100'000'000);
+  steps = 0;
+  auto const reset_deadline = pacer.now_ns() + 200'000'000;
+  pacer.run_slack_maintenance(reset_deadline, reserve, [&] {
+    ++steps;
+    pacer.reset_deadline();
+    return true;
+  });
+  check(steps == 1 && pacer.now_ns() < reset_deadline - 100'000'000);
   check(pacer.configure({.uncapped = true}).has_value());
   pacer.begin_frame();
   auto const end = pacer.end_frame();
@@ -279,6 +326,35 @@ auto input() -> void {
   check(state.key(5) == key_state::free && state.key(511) == key_state::pull);
   check(state.virtual_key(6) == key_state::pull && state.pad_button(0, 2) == key_state::pull);
   check(state.pad_button(4, 0) == key_state::free && state.key(512) == key_state::free);
+  {
+    GamepadHub::Slot slot;
+    InputState       pad_input;
+    SDL_Event        ev{};
+    ev.type           = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    ev.gbutton.button = SDL_GAMEPAD_BUTTON_DPAD_DOWN;
+    ev.gbutton.down   = true;
+    slot.apply(0, ev, pad_input);
+    ev.type         = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    ev.gaxis.axis   = SDL_GAMEPAD_AXIS_LEFTY;
+    ev.gaxis.value  = 500;
+    slot.apply(0, ev, pad_input);
+    ev.gaxis.axis   = SDL_GAMEPAD_AXIS_LEFTX;
+    ev.gaxis.value  = -400;
+    slot.apply(0, ev, pad_input);
+    pad_input.commit_frame();
+    check(pad_input.pad_button(0, 3) == key_state::push);
+    slot.poll_dirs(0, {300, -300, false, false, false, true}, pad_input);
+    pad_input.commit_frame();
+    check(pad_input.pad_button(0, 3) == key_state::hold);
+    slot.poll_dirs(0, {-25'000, 0, false, false, false, true}, pad_input);
+    pad_input.commit_frame();
+    check(pad_input.pad_button(0, 0) == key_state::hold || pad_input.pad_button(0, 0) == key_state::push);
+    check(pad_input.pad_button(0, 3) == key_state::hold);
+    ev.type = SDL_EVENT_GAMEPAD_REMOVED;
+    slot.apply(0, ev, pad_input);
+    pad_input.commit_frame();
+    check(pad_input.pad_button(0, 0) == key_state::pull && pad_input.pad_button(0, 3) == key_state::pull);
+  }
   std::printf("DIK round trips=%u, sub-frame taps and focus reset passed\n", mapped);
 }
 
@@ -326,6 +402,12 @@ auto gamepad() -> void {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
+  ErrorDialogSpec spec{.heading = "Load failed", .summary = "Missing file", .details = "路径",
+                       .log_path = "C:\\日志\\game.log", .headless = true};
+  check(show_error_dialog(spec) == DialogAction::suppressed);
+  check(format_error_clipboard(spec) ==
+        "Danmakufu: New Classic\r\n\r\nLoad failed\r\n\r\nMissing file\r\n\r\n路径\r\n\r\nLog: C:\\日志\\game.log");
+  check(format_error_clipboard({.title = "Config", .summary = "Busy"}) == "Config\r\n\r\nBusy");
   if (argc == 2 && std::string_view{argv[1]} == "--window") {
     Window window;
     check(window.open({"dnh platform", 854, 480}).has_value());

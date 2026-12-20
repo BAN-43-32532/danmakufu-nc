@@ -1,4 +1,4 @@
-export module dnh.engine.script;
+export module dnc.engine.script;
 import std;
 
 export namespace engine::script {
@@ -6,27 +6,56 @@ static_assert(
   std::numeric_limits<double>::is_iec559 && sizeof(double) == 8 && std::numeric_limits<double>::digits == 53
 );
 
+// Spill pages stay with the frame pool until retirement. A recycled
+// frame keeps its high-water capacity, and each growth moves its live cells.
+template<class Cell>
+struct SlotPages {
+  static constexpr auto                capacity = std::size_t{16} * 1024 / sizeof(Cell);
+  std::vector<std::unique_ptr<Cell[]>> pages;
+  std::size_t                          used{capacity};
+
+  auto take(std::size_t count) -> Cell* {
+    if (count > capacity - used) {
+      pages.push_back(std::make_unique<Cell[]>(std::max(capacity, count)));
+      used = 0;
+    }
+    auto* result = pages.back().get() + used;
+    used         = std::min(capacity, used + count);
+    return result;
+  }
+
+  void retire(SlotPages& target) {
+    for (auto& page: pages) target.pages.push_back(std::move(page));
+    pages.clear();
+    used = capacity;
+  }
+};
+
 // One cache line of slots per operand stack and local frame before spill.
 // Keeping the spill area on the free list amortizes repeated script calls.
 template<class Cell>
 class Slots {
   static constexpr unsigned local_size = 64 / sizeof(Cell);
   Cell                      local_[local_size]{};
-  std::unique_ptr<Cell[]>   spill_;
+  SlotPages<Cell>*          spill_{};
 
  public:
   unsigned length{}, capacity{local_size};
   Cell*    at{local_};
-  Slots()                                = default;
+  Slots() = default;
+
+  void bind(SlotPages<Cell>& pool) noexcept { spill_ = &pool; }
+
+  using Element                          = Cell;
   Slots(Slots const&)                    = delete;
   auto operator=(Slots const&) -> Slots& = delete;
 
-  void expand() {
-    auto next = std::make_unique<Cell[]>(capacity * 2);
+  void expand(unsigned need = 0) {
+    auto const size = std::max(need, capacity * 2);
+    auto* next = spill_->take(size);
     for (unsigned i = 0; i < length; ++i) next[i] = std::move(at[i]);
-    capacity *= 2;
-    spill_    = std::move(next);
-    at        = spill_.get();
+    capacity  = size;
+    at        = next;
   }
 
   void push_back(Cell x) {
@@ -62,8 +91,11 @@ class TaskQueue {
 
  public:
   auto size() const noexcept -> std::size_t { return length_; }
+  auto capacity() const noexcept -> std::size_t { return rows_.size(); }
 
-  auto operator[](std::size_t i) noexcept -> T*& { return rows_[i < gap_ ? i : i + rows_.size() - length_]; }
+  auto operator[](std::size_t i) noexcept -> T*& {
+    return rows_[i < gap_ ? i : i + rows_.size() - length_];
+  }
 
   void clear() noexcept { gap_ = length_ = 0; }
 
@@ -96,10 +128,42 @@ struct FlatTask {
   Slots<Cell>      variables, stack;
   Slots<FlatTask*> display;
 
-  void inherit(FlatTask* caller) {
+  void reserve_locals(unsigned need) {
+    if (need > variables.capacity) variables.expand(need);
+  }
+
+  // The prologue only consumes consecutive fresh parameters. A duplicate
+  // name, nonlocal assignment or different prologue resumes at its own PC.
+  void take(Slots<Cell>& source, unsigned count, auto assign, bool function = false) {
+    if (!count) return;
+    // Woo reserves slot zero for the function result.
+    if (function && !variables.length) variables.push_back(Cell{});
+    auto     callee = sub->body;
+    auto*    args   = source.at + source.length - count;
+    unsigned k      = 0;
+    while (k < count
+           && variables.length < variables.capacity
+           && k < callee.size()
+           && callee[k].command == assign
+           && callee[k].operand == sub->level
+           && callee[k].arg == variables.length) {
+      variables.push_back(std::move(args[k]));
+      ++k;
+    }
+    ip = k;
+    for (unsigned i = count; i > k; --i) stack.push_back(std::move(args[i - 1]));
+    source.length -= count;
+  }
+
+  void inherit(FlatTask* caller, unsigned callee_level, FlatTask* root) {
     parent         = caller;
     display.length = 0;
     if (!caller) return;
+    if (callee_level == 1) {
+      display.at[0] = root;
+      display.length = 1;
+      return;
+    }
     auto const level = caller->sub->level;
     auto const n     = caller->display.length;
     while (display.capacity <= level || display.capacity < n) display.expand();
@@ -122,21 +186,30 @@ class FramePool {
   std::vector<std::unique_ptr<Frame[]>> pages_;
   std::size_t                           next_{per_page};
   Frame*                                free_{};
+  using Cells = SlotPages<typename decltype(Frame::variables)::Element>;
+  Cells             cells_;
+  SlotPages<Frame*> displays_;
 
  public:
   class Retired {
     friend class FramePool;
+    Cells                                 cells_;
+    SlotPages<Frame*>                     displays_;
     std::vector<std::unique_ptr<Frame[]>> pages_;
 
    public:
     auto drain_one() noexcept -> bool {
-      if (pages_.empty()) return false;
-      pages_.pop_back();
+      if (!pages_.empty()) pages_.pop_back();
+      else if (!cells_.pages.empty()) cells_.pages.pop_back();
+      else if (!displays_.pages.empty()) displays_.pages.pop_back();
+      else return false;
       return true;
     }
   };
 
   void retire(Retired& queue) {
+    cells_.retire(queue.cells_);
+    displays_.retire(queue.displays_);
     for (auto& page: pages_) queue.pages_.push_back(std::move(page));
     pages_.clear();
     next_ = per_page;
@@ -153,8 +226,14 @@ class FramePool {
       pages_.push_back(std::make_unique<Frame[]>(per_page));
       next_ = 0;
     }
-    return &pages_.back()[next_++];
+    auto* f = &pages_.back()[next_++];
+    f->variables.bind(cells_);
+    f->stack.bind(cells_);
+    f->display.bind(displays_);
+    return f;
   }
+
+  auto pages() const noexcept -> std::size_t { return pages_.size() + cells_.pages.size() + displays_.pages.size(); }
 
   void recycle(Frame* f) {
     f->variables.clear();
@@ -228,6 +307,18 @@ class Value {
  public:
   Value() noexcept = default;
 
+  // Native transfers use valid, normalized cells. A borrowed cell must be
+  // disarmed with into_raw() before the scoped wrapper is destroyed.
+  static auto from_raw(std::uint64_t bits) noexcept -> Value {
+    Value cell;
+    cell.bits_ = bits;
+    return cell;
+  }
+
+  auto into_raw() noexcept -> std::uint64_t { return std::exchange(bits_, empty); }
+
+  static void release_raw(std::uint64_t bits) noexcept { (void) from_raw(bits); }
+
   explicit Value(double x) noexcept: bits_(std::bit_cast<std::uint64_t>(x)) {
     if (bits_ >= empty) bits_ = 0x7ff8000000000000ULL;
   }
@@ -279,6 +370,11 @@ class Value {
   [[nodiscard]] auto        name_hint() const noexcept -> std::uint32_t;
   void                      remember_name(std::uint32_t id) const noexcept;
   [[nodiscard]] auto        points() const noexcept -> std::u32string_view;
+  // Publish recursively on the sole owning thread before handing a value
+  // across a synchronized boundary. All later mutations detach.
+  void                      publish() const noexcept;
+  [[nodiscard]] auto published() const noexcept -> bool;
+  [[nodiscard]] auto writable() const noexcept -> bool;
   void                      detach();
   void                      append(void* descriptor, Value const& x);
   void                      concat(Value const& x);
@@ -331,7 +427,8 @@ enum class Primitive : std::uint8_t {
   length,
   index,
   successor,
-  predecessor
+  predecessor,
+  array_append
 };
 
 struct Instruction {
@@ -344,26 +441,103 @@ struct Instruction {
 };
 
 static_assert(sizeof(Instruction) == 16);
+
+// Forward a scalar argument into a single outer-slot update. The specializer
+// marks the load only for a builtin arithmetic operation storing to the same
+// slot. There is no observable frame or callback between argument and store.
+[[nodiscard]] constexpr auto scalar_update(std::span<Instruction const> body, unsigned level) noexcept -> bool {
+  using enum Op;
+  return body.size() == 5 && body[0].command == pc_assign && body[0].operand == level && !body[0].arg
+      && body[1].command == pc_push_variable && body[1].operand < level
+      && body[1].primitive >= Primitive::add && body[1].primitive <= Primitive::div
+      && body[2].command == pc_push_variable && body[2].operand == level && !body[2].arg
+      && body[3].command == pc_call_and_push_result && body[3].arg == 2 && body[3].primitive == body[1].primitive
+      && body[4].command == pc_assign && body[4].operand == body[1].operand && body[4].arg == body[1].arg;
+}
 enum class Routine : std::uint8_t { normal, loop, sub, function, task, builtin, binding };
+
+using DirectNumericFn = double (*)(void*, double const*);
+
+enum class Domain : std::uint16_t {
+  none, motion = 1, color = 2, blend = 4, texture = 8, geometry = 16, shader = 32,
+  properties = 64, state = 128, identity = 256, all = 511
+};
+
+struct Effects {
+  Domain reads{}, writes{};
+  bool allocates{}, structural{}, reenters{};
+
+  [[nodiscard]] constexpr auto barrier() const noexcept -> bool { return structural || reenters; }
+  [[nodiscard]] constexpr auto observable() const noexcept -> bool {
+    return barrier() || allocates || writes != Domain::none;
+  }
+  [[nodiscard]] constexpr auto objects() const noexcept -> bool {
+    return (std::to_underlying(reads) | std::to_underlying(writes)) & ~std::to_underlying(Domain::state);
+  }
+  [[nodiscard]] constexpr auto bits() const noexcept -> std::uint32_t {
+    return std::uint32_t(reads) | (std::uint32_t(writes) << 9) | (unsigned(allocates) << 18)
+         | (unsigned(structural) << 19) | (unsigned(reenters) << 20);
+  }
+  static constexpr auto decode(std::uint32_t bits) noexcept -> Effects {
+    return {Domain(bits & 511), Domain((bits >> 9) & 511), bool(bits & (1u<<18)),
+            bool(bits & (1u<<19)), bool(bits & (1u<<20))};
+  }
+  constexpr auto merge(Effects other) noexcept -> bool {
+    auto const before = bits();
+    *this = decode(before | other.bits());
+    return before != bits();
+  }
+};
 
 struct Region {
   std::uint32_t begin{}, length{}, level{}, arguments{};
+  std::uint16_t local_slots{};
   Routine       kind{};
   Primitive     primitive{};
-  bool          escapes{}, may_yield{}, effect{}, event{};
-  std::string   name;
+  bool          escapes{}, may_yield{}, effect{}, event{}, may_reenter{}, leaf{};
+
+  auto synchronous() const noexcept -> bool { return kind == Routine::task && !may_yield && !may_reenter; }
+
+  std::string name;
+  Kind        return_kind{Kind::empty};
+  bool        direct_numeric{};
+  Effects     effects{};
 };
 
 struct Literal {
-  Kind         kind{};
-  double       number{};
-  std::wstring text;
+  enum class Form : std::uint8_t { scalar, string, real_array, bool_array, char_array };
+  Kind                kind{};
+  Form                form{Form::scalar};
+  double              number{};
+  std::wstring        text;
+  std::vector<double> numbers;
+
+  Literal() = default;
+  // Existing portable IR producers supply just kind, number and text.
+  Literal(Kind k, double v, std::wstring s)
+    : kind(k), form(k == Kind::array ? Form::string : Form::scalar), number(v), text(std::move(s)) {}
+  Literal(Kind k, Form f, double v, std::wstring s, std::vector<double> elements)
+    : kind(k), form(f), number(v), text(std::move(s)), numbers(std::move(elements)) {}
+};
+
+struct SwitchArm {
+  double        key{};
+  std::uint32_t target{};
+};
+
+struct SwitchTable {
+  std::uint32_t site_pc{}, default_pc{};
+  std::int32_t  dense_base{};
+  std::uint32_t dense_count{}, dense_begin{}, arms_begin{}, arms_count{};
 };
 
 struct Program {
   std::vector<Instruction> code;
   std::vector<Region>      blocks;
   std::vector<Literal>     literals;
+  std::vector<SwitchTable> switches;
+  std::vector<SwitchArm>   switch_arms;
+  std::vector<std::uint32_t> switch_dense;
   // Portable IR side indices. No process addresses or native code.
   std::vector<unsigned>    leaves, heads, counters;
   bool                     indexed{};
@@ -375,7 +549,7 @@ struct Diagnostic {
   std::string_view message;
 };
 
-[[nodiscard]] auto analyze(Program& program) -> std::expected<void, Diagnostic>;
+[[nodiscard]] auto analyze(Program& program, bool diagnostics = false) -> std::expected<void, Diagnostic>;
 [[nodiscard]] auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed = 14695981039346656037ULL) noexcept
   -> std::uint64_t;
 

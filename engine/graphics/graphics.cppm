@@ -1,10 +1,10 @@
 module;
 #include <cstddef>
-export module dnh.engine.graphics;
+export module dnc.engine.graphics;
 import std;
-import dnh.engine.core.types;
-import dnh.engine.math;
-import dnh.engine.shader;
+import dnc.engine.core.types;
+import dnc.engine.math;
+import dnc.engine.shader;
 
 export namespace engine::graphics {
 struct TextureHandle {
@@ -127,7 +127,7 @@ consteval auto valid_blends() -> bool {
 
 static_assert(blend_count == 18 && valid_blends());
 enum class alpha_scope : std::uint8_t { straight, premultiplied };
-enum class sampler_mode : std::uint8_t { point_clamp, linear_clamp, anisotropic_wrap, point_wrap, linear_wrap };
+enum class sampler_mode : std::uint8_t { point_clamp, linear_clamp, anisotropic_wrap, point_wrap, linear_wrap, sharp_wrap };
 enum class sprite_mode : std::uint8_t { solid, texture, glyph, gradient_glyph, transformed_quad };
 enum class cull_mode : std::uint8_t { none, front, back };
 
@@ -243,7 +243,20 @@ struct DrawMesh3d {
   bool          depth_test{true}, depth_write{true}, fog_enable{};
   cull_mode     cull{};
 };
-enum class present_filter : std::uint8_t { compat_bilinear, integer_nearest, sharp_bilinear, bicubic_lanczos };
+enum class sprite_filter : std::uint8_t { linear, sharp, point };
+enum class present_filter : std::uint8_t { compat_bilinear, integer_nearest, sharp_bilinear, bicubic_lanczos, easu };
+
+[[nodiscard]] constexpr auto uses_logical_canvas(present_filter filter) noexcept -> bool {
+  return filter == present_filter::compat_bilinear || filter == present_filter::integer_nearest
+      || filter == present_filter::easu;
+}
+
+[[nodiscard]] constexpr auto resolve_sprite_sampler(sprite_filter mode, bool linear_default) noexcept -> sampler_mode {
+  if (mode == sprite_filter::point) return sampler_mode::point_wrap;
+  if (mode == sprite_filter::sharp) return sampler_mode::sharp_wrap;
+  return linear_default ? sampler_mode::linear_wrap : sampler_mode::point_wrap;
+}
+
 enum class present_aa : std::uint8_t { none, fxaa };
 
 struct PresentConfig {
@@ -251,6 +264,7 @@ struct PresentConfig {
   present_aa     aa{};
   bool           enable_cas{};
   float          cas_sharpness{0.5f};
+  float          fxaa_strength{1.0f};
 };
 
 struct PresentPass {
@@ -343,23 +357,24 @@ class ScratchArena {
 };
 
 struct Draw2d {
-  std::vector<Vertex2d>       vertices;
-  TextureHandle               texture{};
-  blend_mode                  blend{};
-  ShaderBinding               shader{};
-  sampler_mode                sampler{};
-  topology                    primitive{};
-  cull_mode                   cull{};
-  bool                        depth_test{}, depth_write{}, projected{}, glyph{}, legacy_blend{}, wireframe{};
-  float                       alpha_threshold{-1};
-  std::vector<SkinVertex>     skin{};
-  Camera3d                    camera{};
-  FogParams                   fog{};
-  alpha_compare               comparison{alpha_compare::greater};
+  std::vector<Vertex2d>           vertices;
+  TextureHandle                   texture{};
+  blend_mode                      blend{};
+  ShaderBinding                   shader{};
+  sampler_mode                    sampler{};
+  topology                        primitive{};
+  cull_mode                       cull{};
+  bool                            depth_test{}, depth_write{}, projected{}, glyph{}, legacy_blend{}, wireframe{};
+  float                           alpha_threshold{-1};
+  std::vector<SkinVertex>         skin{};
+  Camera3d                        camera{};
+  FogParams                       fog{};
+  alpha_compare                   comparison{alpha_compare::greater};
   // Optional frame-local alternative to owned vertices, valid through submit.
-  std::span<Vertex2d const>   scratch{};
+  std::span<Vertex2d const>       scratch{};
   // In-order runs (interleaved with arbitrary triangles). Empty for ordinary draws.
-  std::vector<SpriteInstance> instances{};
+  std::span<SpriteInstance const> instances{};
+  std::size_t                     instance_offset{}, instance_count{};
 
   auto stream() const noexcept -> std::span<Vertex2d const> {
     return scratch.empty() ? std::span<Vertex2d const>{vertices} : scratch;
@@ -399,12 +414,19 @@ auto snapshot_feedback(RenderFrame& frame, auto&& texture_for, auto&& scratch_fo
   std::vector<RenderPass> split;
   std::size_t             copies{};
   for (auto it = frame.passes.begin(); it != frame.passes.end(); ++it) {
-    auto&      pass   = *it;
-    auto const active = pass.target.generation && !pass.draws.empty() ? texture_for(pass.target) : TextureHandle{};
-    auto const reads_target = [&](Draw2d const& draw) {
+    auto&      pass       = *it;
+    bool const has_work   = !pass.meshes.empty() || !pass.draws.empty() || !pass.sprites.empty();
+    auto const active     = pass.target.generation && has_work ? texture_for(pass.target) : TextureHandle{};
+    auto const reads_mesh = [&](DrawMesh3d const& draw) { return draw.texture == active; };
+    auto const reads_draw = [&](auto const& draw) {
       return draw.texture == active || std::ranges::contains(draw.shader.textures, active);
     };
-    if (!active.generation || std::ranges::none_of(pass.draws, reads_target)) {
+    if (
+      !active.generation
+      || (std::ranges::none_of(pass.meshes, reads_mesh)
+          && std::ranges::none_of(pass.draws, reads_draw)
+          && std::ranges::none_of(pass.sprites, reads_draw))
+    ) {
       if (copies) split.push_back(std::move(pass));
       continue;
     }
@@ -414,31 +436,49 @@ auto snapshot_feedback(RenderFrame& frame, auto&& texture_for, auto&& scratch_fo
     }
     auto const scratch  = scratch_for(pass.target);
     auto const snapshot = texture_for(scratch);
-    // Meshes precede Draw2d and sprites follow it. Never repeat either on a resumed pass.
+    auto       meshes   = std::exchange(pass.meshes, {});
     auto       draws    = std::exchange(pass.draws, {});
     auto       sprites  = std::exchange(pass.sprites, {});
-    auto       meshes   = std::exchange(pass.meshes, {});
     auto       segment  = pass;
-    segment.meshes      = std::move(meshes);
     pass.clear.enabled = pass.clear_depth.enabled = false;
+    auto const emit_copy                          = [&] {
+      if (
+        segment.clear.enabled
+        || segment.clear_depth.enabled
+        || !segment.meshes.empty()
+        || !segment.draws.empty()
+        || !segment.sprites.empty()
+      )
+        split.push_back(std::move(segment));
+      split.push_back(
+        {.target = scratch, .clear = {.enabled = false}, .clear_depth = {.enabled = false}, .copy_source = pass.target}
+      );
+      ++copies;
+      segment = pass;
+    };
+    for (auto& mesh: meshes) {
+      if (reads_mesh(mesh)) {
+        emit_copy();
+        mesh.texture = snapshot;
+      }
+      segment.meshes.push_back(mesh);
+    }
     for (auto& draw: draws) {
-      if (reads_target(draw)) {
-        if (segment.clear.enabled || segment.clear_depth.enabled || !segment.meshes.empty() || !segment.draws.empty())
-          split.push_back(std::move(segment));
-        split.push_back(
-          {.target      = scratch,
-           .clear       = {.enabled = false},
-           .clear_depth = {.enabled = false},
-           .copy_source = pass.target}
-        );
-        ++copies;
-        segment = pass;
+      if (reads_draw(draw)) {
+        emit_copy();
         if (draw.texture == active) draw.texture = snapshot;
         std::ranges::replace(draw.shader.textures, active, snapshot);
       }
       segment.draws.push_back(std::move(draw));
     }
-    segment.sprites = std::move(sprites);
+    for (auto& sprite: sprites) {
+      if (reads_draw(sprite)) {
+        emit_copy();
+        if (sprite.texture == active) sprite.texture = snapshot;
+        std::ranges::replace(sprite.shader.textures, active, snapshot);
+      }
+      segment.sprites.push_back(std::move(sprite));
+    }
     split.push_back(std::move(segment));
   }
   if (copies) frame.passes = std::move(split);
@@ -678,9 +718,12 @@ class D3d11Backend {
   auto telemetry() const -> FrameTelemetry;
 
  private:
+  friend auto simulate_d3d11_query_failure_for_test(D3d11Backend& backend) noexcept -> void;
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+auto simulate_d3d11_query_failure_for_test(D3d11Backend& backend) noexcept -> void;
 
 static_assert(render_backend<D3d11Backend>);
 
@@ -721,9 +764,12 @@ class VulkanBackend {
   auto telemetry() const -> FrameTelemetry;
 
  private:
+  friend auto disable_vulkan_depth_clamp_for_test(VulkanBackend& backend) noexcept -> void;
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+auto disable_vulkan_depth_clamp_for_test(VulkanBackend& backend) noexcept -> void;
 
 static_assert(render_backend<VulkanBackend>);
 
@@ -849,6 +895,16 @@ inline auto draw_key(Draw2d const& draw, unsigned samples) -> PipelineKey {
   };
 }
 
+struct Extent {
+  unsigned width{}, height{};
+};
+
+[[nodiscard]] constexpr auto clamp_region(Region const& r, Extent bounds) noexcept -> Region {
+  auto const w = static_cast<int>(bounds.width), h = static_cast<int>(bounds.height);
+  auto const left = std::clamp(r.left, 0, w), top = std::clamp(r.top, 0, h);
+  return {left, top, std::clamp(r.right, left, w), std::clamp(r.bottom, top, h)};
+}
+
 // Resolve t0 identically when validating and when copying SRVs.
 inline auto sampled_texture(ShaderBinding const& binding, TextureHandle fallback, unsigned slot) -> TextureHandle {
   auto t = binding.textures[slot];
@@ -903,7 +959,7 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
       auto const& passes = techniques[binding.technique].passes;
       if (binding.pass >= passes.size() || binding.cbuffer_bytes.size() != passes[binding.pass].cbuffer_size)
         return std::unexpected(error::invalid_argument);
-      bytes += 255 + binding.cbuffer_bytes.size();
+      if (!binding.cbuffer_bytes.empty()) bytes += 255 + ((binding.cbuffer_bytes.size() + 255) & ~std::size_t{255});
       return {};
     };
     auto const append = [&](auto const& data) {
@@ -918,9 +974,11 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
       if (!backend.valid_mesh(draw.mesh) || !valid_texture(draw.texture)) return std::unexpected(error::invalid_handle);
       if (
         ++draws > submission_capacity
-        || draw.sampler > sampler_mode::linear_wrap
+        || static_cast<unsigned>(draw.blend) >= blend_count
+        || draw.cull > cull_mode::back
+        || draw.sampler > sampler_mode::sharp_wrap
         || ((draw.depth_test || draw.depth_write) && !surface->depth)
-        || (draw.fog_enable && pass.fog.enabled && !(pass.fog.end > pass.fog.start))
+        || (draw.fog_enable && pass.fog.enabled && (!std::isfinite(pass.fog.start) || !std::isfinite(pass.fog.end) || !(pass.fog.end > pass.fog.start)))
       )
         return std::unexpected(error::invalid_argument);
       if (!backend.prepare(mesh_key(draw, samples))) return std::unexpected(error::platform_unavailable);
@@ -928,14 +986,17 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
     for (auto const& draw: pass.draws) {
       if (!valid_texture(draw.texture)) return std::unexpected(error::invalid_handle);
       if (
-        draw.comparison < alpha_compare::never
+        static_cast<unsigned>(draw.blend) >= blend_count
+        || draw.cull > cull_mode::back
+        || draw.comparison < alpha_compare::never
         || draw.comparison > alpha_compare::always
         || !std::isfinite(draw.alpha_threshold)
+        || (draw.fog.enabled && (!std::isfinite(draw.fog.start) || !std::isfinite(draw.fog.end) || !(draw.fog.end > draw.fog.start)))
       )
         return std::unexpected(error::invalid_argument);
       if (
         draw.primitive > topology::points
-        || draw.sampler > sampler_mode::linear_wrap
+        || draw.sampler > sampler_mode::sharp_wrap
         || ((draw.depth_test || draw.depth_write) && !surface->depth)
       )
         return std::unexpected(error::invalid_argument);
@@ -952,6 +1013,12 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
           || !append(draw.instances)
         )
           return std::unexpected(error::invalid_argument);
+        for (auto const& item: draw.instances)
+          if (
+            item.mode > sprite_mode::transformed_quad
+            || (item.mode != sprite_mode::solid && item.mode != sprite_mode::transformed_quad && !draw.texture.generation && !draw.shader.shader.generation)
+          )
+            return std::unexpected(error::invalid_argument);
       } else if (draw.skin.empty()) {
         if (draw.stream().size() % group || !append(draw.stream())) return std::unexpected(error::invalid_argument);
       } else if (draw.skin.size() % group || !draw.shader.shader.generation || !append(draw.skin))
@@ -962,11 +1029,12 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
     for (auto const& draw: pass.sprites) {
       if (!valid_texture(draw.texture)) return std::unexpected(error::invalid_handle);
       if (
-        draw.comparison < alpha_compare::never
+        static_cast<unsigned>(draw.blend) >= blend_count
+        || draw.comparison < alpha_compare::never
         || draw.comparison > alpha_compare::always
         || !std::isfinite(draw.alpha_threshold)
         || !append(draw.instances)
-        || draw.sampler > sampler_mode::linear_wrap
+        || draw.sampler > sampler_mode::sharp_wrap
         || draw.scope > alpha_scope::premultiplied
       )
         return std::unexpected(error::invalid_argument);
@@ -986,9 +1054,10 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
       return std::unexpected(error::invalid_handle);
     if (
       ++draws > submission_capacity
-      || pass.config.filter > present_filter::bicubic_lanczos
+      || pass.config.filter > present_filter::easu
       || pass.config.aa > present_aa::fxaa
       || !std::isfinite(pass.config.cas_sharpness)
+      || !std::isfinite(pass.config.fxaa_strength)
     )
       return std::unexpected(error::invalid_argument);
     if (!backend.prepare({stream_kind::present, blend_mode::opaque, out->output().samples}))
@@ -996,10 +1065,6 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
   }
   return bytes;
 }
-
-struct Extent {
-  unsigned width, height;
-};
 
 struct Constants {
   math::Mat4              projection{}, model_view{};

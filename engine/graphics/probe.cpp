@@ -7,11 +7,19 @@ module;
 #include <d3d12.h>
 #include <dxgi1_6.h>
 
+#include <cstdint>
+#include <cstdio>
+#include <unknwn.h>
+#include <windows.h>
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan_core.h>
+#include <vulkan/vulkan_win32.h>
+
+module dnc.engine.graphics;
+import std;
+
 #include "com.hpp"
 #include "vk_instance.hpp"
-
-module dnh.engine.graphics;
-import std;
 
 namespace engine::graphics {
 using detail::Com;
@@ -40,9 +48,12 @@ auto memory_budget(std::uint64_t luid, bool uma) noexcept -> MemoryBudget {
   return result;
 }
 
-auto VulkanBackend::probe(DeviceConfig const&) -> bool {
+auto VulkanBackend::probe(DeviceConfig const& config) -> bool {
   vk::Instance runtime;
-  return runtime.start(nullptr, false);
+  auto const   preference = config.gpu == gpu_preference::integrated       ? vk::Preference::integrated
+                          : config.gpu == gpu_preference::high_performance ? vk::Preference::high_performance
+                                                                           : vk::Preference::automatic;
+  return runtime.start(nullptr, false, preference);
 }
 
 namespace {

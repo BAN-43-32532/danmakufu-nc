@@ -1,4 +1,4 @@
-export module dnh.engine.math;
+export module dnc.engine.math;
 import std;
 
 export namespace engine::math {

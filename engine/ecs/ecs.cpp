@@ -1,4 +1,4 @@
-module dnh.engine.ecs;
+module dnc.engine.ecs;
 import std;
 
 namespace engine::ecs {
@@ -18,7 +18,6 @@ auto Motion::Pool<T>::add(Handle h) -> T& {
 
 auto Motion::append(Id id, Kind kind, Lane const& v) -> Handle {
   if (auto const* old = registry_.find(id)) erase({id, old->generation});
-  reusable_     = false;
   bool const xy = kind == Kind::linear || kind == Kind::delay;
   auto const at = xy ? linear_.owners.size() : polar_.owners.size();
   auto const j  = at % simd::capacity;
@@ -34,7 +33,6 @@ auto Motion::append(Id id, Kind kind, Lane const& v) -> Handle {
     p.limit_x[j] = v.e;
     p.limit_y[j] = v.f;
   } else {
-    stable_       = 0;
     auto& p       = polar_.add(h);
     p.x[j]        = v.x;
     p.y[j]        = v.y;
@@ -49,9 +47,18 @@ auto Motion::append(Id id, Kind kind, Lane const& v) -> Handle {
 }
 
 auto Motion::field(HandleSlot const& s, Field f) noexcept -> double& {
+  bool const linear = s.kind() == Kind::linear || s.kind() == Kind::delay;
+  if (f == Field::accel || f == Field::turn) {
+    auto const i = s.location / simd::capacity;
+    if (linear) linear_.meta[i].rates_dirty = true;
+    else polar_.meta[i].rates_dirty = true;
+  }
+  return const_cast<double&>(read(s, f));
+}
+
+auto Motion::read(HandleSlot const& s, Field f) const noexcept -> double const& {
   auto const i = s.location / simd::capacity, j = s.location % simd::capacity;
   if (s.kind() == Kind::linear || s.kind() == Kind::delay) {
-    if (f == Field::accel || f == Field::turn) linear_.meta[i].rates_dirty = true;
     auto& p = *linear_.chunks[i];
     switch (f) {
     case Field::x      : return p.x[j];
@@ -64,8 +71,6 @@ auto Motion::field(HandleSlot const& s, Field f) noexcept -> double& {
     case Field::limit_y: return p.limit_y[j];
     }
   }
-  if (f == Field::angle || f == Field::turn || f == Field::accel) stable_ = 0;
-  if (f == Field::accel || f == Field::turn) polar_.meta[i].rates_dirty = true;
   auto& p = *polar_.chunks[i];
   switch (f) {
   case Field::x      : return p.x[j];
@@ -83,10 +88,8 @@ auto Motion::field(HandleSlot const& s, Field f) noexcept -> double& {
 auto Motion::erase(Handle h) noexcept -> bool {
   auto const* s = slot(h);
   if (!s) return false;
-  reusable_    = false;
   auto& owners = (s->kind() == Kind::linear || s->kind() == Kind::delay) ? linear_.owners : polar_.owners;
-  if (&owners == &polar_.owners) stable_ = 0;
-  auto last = owners.back();
+  auto  last   = owners.back();
   if (last.id != h.id) {
     auto const& src = *slot(last);
     for (auto f:
@@ -101,25 +104,7 @@ auto Motion::erase(Handle h) noexcept -> bool {
   return registry_.erase(h);
 }
 
-auto Motion::expand_prefix() -> void {
-  reusable_ = false;
-  for (Id i = 0; i < matched_; ++i) mark(order_[i].handle, order_[i].rank, {});
-  matched_ = 0;
-}
-
-auto Motion::record(Handle h, Id rank, Flags flags) -> bool {
-  if (reusable_) expand_prefix();
-  if (!mark(h, rank, flags)) return false;
-  plain_ = plain_ && !flags.hold && !flags.notify;
-  if (plain_) {
-    auto const i = selected() - 1;
-    if (i == order_.size()) order_.push_back({h, rank});
-    else order_[i] = {h, rank};
-  }
-  return true;
-}
-
-auto Motion::mark(Handle h, Id rank, Flags flags) -> bool {
+auto Motion::select(Handle h, Id rank, Flags flags) -> bool {
   auto const* s = slot(h);
   if (!s) return false;
   auto mark = [&](auto& pool) {
@@ -144,8 +129,6 @@ auto Motion::mark(Handle h, Id rank, Flags flags) -> bool {
 }
 
 auto Motion::reset_selection() noexcept -> void {
-  matched_   = 0;
-  plain_     = true;
   auto reset = [](auto& pool) {
     for (auto i: pool.active) {
       pool.meta[i].bits   = {};
@@ -288,74 +271,6 @@ auto MotionFeedback::parallel(Load load, double elapsed_ns) noexcept -> void {
   if (!active_) wait_ = observation_period;
 }
 
-auto Motion::share(simd::Plan const& plan, bool subset) -> bool {
-  auto const n = polar_.owners.size();
-  if (n < simd::capacity) return false;
-  if (subset && (polar_.selected != n || std::any_of(polar_.active.begin(), polar_.active.end(), [&](Id i) {
-    return polar_.meta[i].held != 0;
-  }))) {
-    stable_ = 0;
-    return false;
-  }
-  // Wait for a full serial calibration window before paying to group
-  // directions. One attempt per stable layout, no lookup on rejected frames.
-  constexpr unsigned window = 3;
-  if (stable_ < window) {
-    ++stable_;
-    return false;
-  }
-  if (stable_ == window) {
-    ++stable_;
-    directions_.clear();
-    // Require table + dense ids to fit in the traffic budget of two
-    // skipped double columns. Open addressing at <= half load.
-    auto const      budget = n * (2 * sizeof(double) - sizeof(Id)) / sizeof(Direction);
-    std::vector<Id> table(std::bit_ceil(2 * budget));
-    members_.resize(n);
-    auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
-    for (std::size_t i = 0; i < n; ++i) {
-      auto const& p = *polar_.chunks[i / simd::capacity];
-      auto const  j = i % simd::capacity;
-      if (p.accel[j] != 0.) {
-        directions_.clear();
-        return false;
-      }
-      auto const a = bits(p.degrees[j]), t = bits(p.turn[j]);
-      // Fibonacci hashing mixes exponent and mantissa. Resolve collisions
-      // by comparing both complete keys, including signed zeros.
-      auto       k =
-        ((a ^ std::rotl(t, 32)) * 0x9e3779b97f4a7c15ULL) >> static_cast<unsigned>(std::countl_zero(table.size() - 1));
-      while (table[k]) {
-        auto const& v = directions_[table[k] - 1];
-        if (bits(v.degrees) == a && bits(v.turn) == t) break;
-        k = (k + 1) & (table.size() - 1);
-      }
-      if (!table[k]) {
-        if (directions_.size() == budget) {
-          directions_.clear();
-          return false;
-        }
-        directions_.push_back({p.degrees[j], p.turn[j], {}});
-        table[k] = static_cast<Id>(directions_.size());
-      }
-      members_[i] = table[k] - 1;
-    }
-  }
-  for (std::size_t i = 0; i < directions_.size(); i += simd::capacity) {
-    alignas(64) simd::Column radians;
-    simd::Waves              waves;
-    auto const               count = std::min(simd::capacity, directions_.size() - i);
-    for (std::size_t j = 0; j < count; ++j) {
-      auto& d = directions_[i + j];
-      if (d.turn != 0.) d.degrees += d.turn;
-      radians[j] = d.degrees * std::numbers::pi / 180.;
-    }
-    plan.sincos(radians, waves, count);
-    for (std::size_t j = 0; j < count; ++j) directions_[i + j].wave = {waves.sine[j], waves.cosine[j]};
-  }
-  return !directions_.empty();
-}
-
 auto Motion::step(
   simd::Plan const& plan,
   simd::Bounds      bounds,
@@ -364,40 +279,16 @@ auto Motion::step(
   bool              subset
 ) -> bool {
   events_.clear();
-  bool const ordered = subset;
-  if (ordered && reusable_) subset = false;
+  bool const ordered      = subset;
   auto const first        = subset ? linear_.active.size() : linear_.size();
   auto const count        = first + (subset ? polar_.active.size() : polar_.size());
   auto const linear_count = subset ? linear_.selected : static_cast<Id>(linear_.owners.size());
   auto const polar_count  = subset ? polar_.selected : static_cast<Id>(polar_.owners.size());
-  // Direction evaluation is a common serial prefix, independent of how
-  // many workers apply the resulting velocities. Recalibrate on transition.
-  bool const was_shared   = !directions_.empty();
-  bool const shared       = share(plan, subset);
-  if (!shared) directions_.clear();
-  if (was_shared != shared) feedback_ = {};
-  auto const visit = [&](auto& pool, std::size_t k, auto batch) {
+  auto const visit        = [&](auto& pool, std::size_t k, auto batch) {
     auto const i = subset ? pool.active[k] : k;
     auto&      m = pool.meta[i];
     auto&      p = *pool.chunks[i];
     auto const n = std::min(simd::capacity, pool.owners.size() - i * simd::capacity);
-    if constexpr (requires { p.degrees; }) {
-      if (shared) {
-        m.outside = {};
-        for (std::size_t j = 0; j < n; ++j) {
-          auto const& d = directions_[members_[i * simd::capacity + j]];
-          p.degrees[j]  = d.degrees;
-          auto const x = p.x[j] += p.speed[j] * d.wave.cosine;
-          auto const y = p.y[j]    += p.speed[j] * d.wave.sine;
-          auto const outside        = unsigned(x < bounds.left)
-                                    | unsigned(x > bounds.right)
-                                    | unsigned(y < bounds.top)
-                                    | unsigned(y > bounds.bottom);
-          m.outside[j / mask_bits] |= std::uint64_t{outside} << (j % mask_bits);
-        }
-        return;
-      }
-    }
     if (!subset || n == m.count) {
       // Writable rate access invalidates the summary. Recheck once after
       // edits, never scan acceleration columns on an unchanged coast frame.
@@ -483,11 +374,7 @@ auto Motion::step(
   collect(linear_);
   collect(polar_);
   std::sort(events_.begin(), events_.end(), [](auto a, auto b) { return a.rank < b.rank; });
-  if (ordered) {
-    reusable_ = plain_ && selected() == size() && size() != 0;
-    if (reusable_) order_.resize(size());
-    reset_selection();
-  }
+  if (ordered) { reset_selection(); }
   return parallel;
 }
 

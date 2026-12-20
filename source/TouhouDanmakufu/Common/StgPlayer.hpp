@@ -5,6 +5,7 @@
 #include "StgIntersection.hpp"
 #include "StgStageScript.hpp"
 
+struct ShotContact;
 class StgPlayerObject;
 class StgPlayerInformation;
 class StgPlayerSpellManageObject;
@@ -130,7 +131,7 @@ protected:
 	int frameRebirthDiff_; //くらいボム減少量
 	int frameStateDown_;
 
-	std::vector<ref_count_weak_ptr<StgIntersectionObject>::unsync> listGrazedShot_;
+	std::vector<ref_count_ptr<ShotContact>::unsync> listGrazedShot_;
 	int hitObjectID_;
 
 	double itemCircle_;

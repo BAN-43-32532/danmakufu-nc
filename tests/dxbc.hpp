@@ -1,14 +1,8 @@
 #pragma once
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <d3dcompiler.h>
-#include <string_view>
-#include <utility>
 
 #include "../engine/graphics/builtin.hpp"
 
-import dnh.engine.shader;
+import dnc.engine.shader;
 
 namespace fixtures {
 inline constexpr char const*

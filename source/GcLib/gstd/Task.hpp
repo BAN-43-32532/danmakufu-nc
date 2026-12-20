@@ -146,7 +146,7 @@ protected:
 	_int64 indexTaskManager_; //一意のインデックス
 
 	void _ArrangeTask(); //必要のなくなった領域削除
-	void _CheckInvalidFunctionDivision(int divFunc);
+	bool _CheckInvalidFunctionDivision(int divFunc);
 };
 
 

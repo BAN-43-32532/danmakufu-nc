@@ -1,7 +1,6 @@
 #ifndef __DIRECTX_SHADER__
 #define __DIRECTX_SHADER__
 
-#include <atomic>
 #include "DirectGraphics.hpp"
 #include "DxConstant.hpp"
 #include "Texture.hpp"
@@ -28,7 +27,7 @@ public:
 
 private:
 	ShaderManager* manager_;
-std::shared_ptr<GpuEffect> effect_=std::make_shared<GpuEffect>();
+std::shared_ptr<GpuEffect> effect_=std::make_unique<GpuEffect>();
 	std::wstring name_;
 	std::atomic<bool> bLoad_{};
 	volatile bool bText_;
@@ -74,7 +73,11 @@ protected:
 	std::map<std::wstring, gstd::ref_count_ptr<Shader>> mapShader_;
 	std::map<std::wstring, gstd::ref_count_ptr<ShaderData>> mapShaderData_;
 
+  // Only compiled CPU code survives the last Shader. Never retain an effect or its GPU handle.
+  std::map<std::wstring, engine::shader::Program> programs_;
+
 	std::list<Shader*> listExecuteShader_;
+	std::list<int> listExecutePass_;
 	std::wstring lastError_;
 
 	void _ReleaseShaderData(std::wstring name);
@@ -92,6 +95,8 @@ private:
 //ShaderParameter
 **********************************************************/
 class ShaderParameter {
+	friend Shader;
+
 public:
 	enum {
 		TYPE_UNKNOWN,

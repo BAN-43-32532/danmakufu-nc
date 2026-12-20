@@ -1,4 +1,5 @@
 #include "StgPackageController.hpp"
+import std;
 #include "StgSystem.hpp"
 
 /**********************************************************
@@ -25,6 +26,7 @@ void StgPackageController::Initialize()
 	ELogger::WriteTop(StringUtility::Format(L"パッケージスクリプト[%s]", pathMainScript.c_str()));
 	_int64 idScript = scriptManager_->LoadScript(pathMainScript, StgPackageScript::TYPE_PACKAGE_MAIN);
 	scriptManager_->StartScript(idScript);
+	if (scriptManager_->IsError()) return infoSystem->SetError(scriptManager_->LoadError());
 
 	infoPackage_->SetPackageStartTime(timeGetTime());
 }

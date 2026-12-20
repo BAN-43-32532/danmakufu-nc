@@ -7,7 +7,7 @@
 /**********************************************************
 //EApplication
 **********************************************************/
-import dnh.engine.session;
+import dnc.engine.session;
 
 engine::session::Step release_step(engine::session::EngineCore& owner);
 bool claim(engine::session::EngineCore& owner, engine::session::Step step);
@@ -22,7 +22,7 @@ public:
 	void Finish() { End(); _Finalize(); }
 	gstd::EngineServices* context{};
 	HWND main_window{};
-	bool screenshot{};
+	bool screenshot{}, initial_screen{true};
 
 protected:
 	bool _Initialize();
@@ -43,6 +43,7 @@ public:
  float              initial_dpi{1};
  std::wstring       dump;
  gfx::PresentConfig present;
+ gfx::sprite_filter sprite_filter{gfx::sprite_filter::linear};
  int                frames = 0, frame_limit = 300, exit_code = 1;
  bool               live_stage{};
  std::vector<int> checkpoints;

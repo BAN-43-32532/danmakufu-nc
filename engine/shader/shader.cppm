@@ -1,6 +1,6 @@
 module;
 #include <cstdint>
-export module dnh.engine.shader;
+export module dnc.engine.shader;
 import std;
 
 export namespace engine::shader {
@@ -122,4 +122,11 @@ struct Cache {
   [[nodiscard]] auto translate_dxbc(std::span<std::byte const> bytes, bool* hit = nullptr) const
     -> std::expected<SpirvModule, ShaderError>;
 };
+
+namespace detail {
+[[nodiscard]] auto encode_program(Program value) -> bytecode;
+[[nodiscard]] auto decode_program(std::span<std::byte const> bytes) -> std::optional<Program>;
+[[nodiscard]] auto encode_spirv(SpirvModule value) -> bytecode;
+[[nodiscard]] auto decode_spirv(std::span<std::byte const> bytes) -> std::optional<SpirvModule>;
+}  // namespace detail
 }  // namespace engine::shader

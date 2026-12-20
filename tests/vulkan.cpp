@@ -1,19 +1,15 @@
-#include <algorithm>
 #include <cstdint>
 #include <cstdio>
-#include <fstream>
-#include <iterator>
 #include <SDL3/SDL_vulkan.h>
-#include <string>
-#include <string_view>
-#include <vector>
 #include <vulkan/vulkan_core.h>
+#include <d3dcompiler.h>
 
+import std;
 #include "../source/GcLib/directx/HLSL.hpp"
 #include "dxbc.hpp"
-import dnh.engine.platform;
-import dnh.engine.graphics;
-import dnh.engine.core.types;
+import dnc.engine.platform;
+import dnc.engine.graphics;
+import dnc.engine.core.types;
 
 namespace {
 constexpr auto unavailable = 77;
@@ -303,9 +299,89 @@ auto check_surface(SDL_Window* window, Modules const& modules) -> int {
 }
 }  // namespace
 
+auto transformed_quad_without_depth_clamp() -> bool {
+  using namespace engine::graphics;
+  VulkanBackend backend;
+  if (!backend.initialize({.enable_debug_layer = true})) return false;
+  disable_vulkan_depth_clamp_for_test(backend);
+  auto rt = backend.create_render_target(64, 32);
+  if (!rt) return false;
+  std::array<SpriteInstance, 2> const quads{
+    {{0, 0, 32, 0, 0, 32, 32, 32, 0, 0, 1, 1, 0xff102030u, sprite_mode::transformed_quad},
+     {32, 0, 64, 0, 32, 32, 64, 32, 0, 0, 1, 1, 0xff405060u, sprite_mode::transformed_quad}}
+  };
+  Draw2d draw;
+  draw.instances = quads;
+  RenderPass pass{
+    *rt, {{0, 0, 0, 1}}, {draw}
+  };
+  if (!backend.submit({{pass}})) return false;
+  std::uint32_t             w{}, h{};
+  std::vector<std::uint8_t> pixels;
+  if (!backend.readback_rgba(*rt, w, h, pixels) || w != 64 || h != 32) return false;
+  auto const at = [&](unsigned x, unsigned y) {
+    auto const i = (std::size_t{y} * w + x) * 4;
+    return std::array<std::uint8_t, 4>{pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]};
+  };
+  if (
+    at(16, 16) != std::array<std::uint8_t, 4>{0x10, 0x20, 0x30, 0xff}
+    || at(48, 16) != std::array<std::uint8_t, 4>{0x40, 0x50, 0x60, 0xff}
+  )
+    return false;
+  auto texture = backend.render_target_texture(*rt);
+  auto scene = backend.create_render_target(128, 64);
+  auto output = backend.create_render_target(256, 128);
+  if (!texture || !scene || !output) return false;
+  RenderFrame quality;
+  auto& sample = quality.passes.emplace_back(*scene).sprites.emplace_back();
+  sample.texture = *texture;
+  sample.sampler = sampler_mode::sharp_wrap;
+  sample.instances = {{.w = 128, .h = 64, .mode = sprite_mode::texture}};
+  quality.presents.push_back({*scene, *output, {present_filter::easu}});
+  if (!backend.submit(quality) || !backend.readback_rgba(*output, w, h, pixels) || w != 256 || h != 128
+      || at(125, 64)[0] != 0x10 || at(130, 64)[0] != 0x40
+      || at(127, 64)[0] <= 0x10 || at(128, 64)[0] >= 0x40) return false;
+  if (!backend.destroy_render_target(*output) || !backend.destroy_render_target(*scene)) return false;
+  std::puts("Vulkan sharp_wrap -> EASU readback passed");
+  RenderPass sprite_pass{*rt, {{0, 0, 0, 1}}};
+  auto&      sprites = sprite_pass.sprites.emplace_back();
+  sprites.instances  = {
+    {.z = -12, .w = 4, .h = 8},
+    {.x = 4, .z = 12, .w = 4, .h = 8}
+  };
+  if (!backend.submit({{sprite_pass}}) || !backend.readback_rgba(*rt, w, h, pixels)) return false;
+  if (
+    at(2, 4) != std::array<std::uint8_t, 4>{255, 255, 255, 255}
+    || at(6, 4) != std::array<std::uint8_t, 4>{255, 255, 255, 255}
+  )
+    return false;
+  if (!backend.destroy_render_target(*rt) || !backend.wait_for_frame()) return false;
+  while (backend.drain_retired_step()) {}
+  auto const info = backend.telemetry();
+  if (info.device_removed || info.debug_error_count) return false;
+  std::puts("Vulkan transformed_quad without depthClamp passed");
+  return true;
+}
+
 auto main(int argc, char** argv) -> int {
   Modules modules;
   for (auto const* entry: fixtures::entries) modules.push_back(fixtures::translate(fixtures::compile(entry)));
+  for (auto const& module : modules)
+    if (!fx::validate_spirv(module.words)) return 1;
+  auto const& sprite = modules.at(3);
+  auto const& present = modules.at(6);
+  // SM5 coarse partial derivatives, texture dimensions and explicit LOD.
+  for (auto op : {122u, 124u, 61u, 72u})
+    if (!std::ranges::contains(sprite.opcodes, op)) return 1;
+  if (std::ranges::count(present.opcodes, 72u) < 12) return 1;
+  auto missing_control = sprite.words;
+  for (std::size_t i = 5; i < missing_control.size(); i += missing_control[i] >> 16u) {
+    if ((missing_control[i] & 65535u) == 17 && missing_control[i + 1] == 51) {
+      missing_control.erase(missing_control.begin() + i, missing_control.begin() + i + 2);
+      break;
+    }
+  }
+  if (fx::validate_spirv(missing_control)) return 1;
   auto const skin = fx::compile(directx::HLSL_DEFAULT_SKINED_MESH);
   if (!skin) return 1;
   modules.push_back(fixtures::translate(skin->techniques.front().passes.front().vertex));
@@ -373,6 +449,7 @@ auto main(int argc, char** argv) -> int {
       );
       if (!SDL_SetWindowSize(handle, 320, 240)) return 1;
     }
+    if (!transformed_quad_without_depth_clamp()) return 1;
   }
   if (result == 1) std::fputs("Vulkan surface check failed\n", stderr);
   return result;

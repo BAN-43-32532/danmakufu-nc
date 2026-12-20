@@ -1,9 +1,9 @@
-export module dnh.engine.image;
+export module dnc.engine.image;
 import std;
-import dnh.engine.core.types;
+import dnc.engine.core.types;
 
 export namespace engine::image {
-enum class image_format : std::uint8_t { png, bmp, tga, jpeg };
+enum class image_format : std::uint8_t { png, bmp, tga, jpeg, dds_bc3 };
 
 struct ImageInfo {
   image_format  format{};

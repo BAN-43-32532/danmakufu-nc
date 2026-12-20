@@ -1,6 +1,6 @@
 module;
 #include <xsimd/xsimd.hpp>
-module dnh.engine.simd;
+module dnc.engine.simd;
 import std;
 
 namespace engine::simd::detail {

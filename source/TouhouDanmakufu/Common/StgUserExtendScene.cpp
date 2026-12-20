@@ -1,11 +1,10 @@
 #include "StgUserExtendScene.hpp"
+import std;
 
 #include "StgStageScript.hpp"
 #include "StgSystem.hpp"
 
-/**********************************************************
-//StgUserExtendScene
-**********************************************************/
+// StgUserExtendScene
 StgUserExtendScene::StgUserExtendScene(StgSystemController* controller)
 {
 	systemController_ = controller;
@@ -77,9 +76,7 @@ void StgUserExtendScene::Finish()
 {
 }
 
-/**********************************************************
-//StgUserExtendSceneScriptManager
-**********************************************************/
+// StgUserExtendSceneScriptManager
 StgUserExtendSceneScriptManager::StgUserExtendSceneScriptManager(StgSystemController* controller)
 {
 	systemController_ = controller;
@@ -90,12 +87,9 @@ StgUserExtendSceneScriptManager::~StgUserExtendSceneScriptManager()
 }
 void StgUserExtendSceneScriptManager::Work()
 {
-	if (!IsError()) {
-		StgControlScriptManager::Work();
-		objectManager_->WorkObject();
-	} else {
-		systemController_->GetSystemInformation()->SetError(LoadError());
-	}
+	if (!IsError()) StgControlScriptManager::Work();
+	if (IsError()) return systemController_->GetSystemInformation()->SetError(LoadError());
+	objectManager_->WorkObject();
 }
 void StgUserExtendSceneScriptManager::Render()
 {
@@ -128,8 +122,7 @@ void StgUserExtendSceneScriptManager::CallScriptFinalizeAll()
 	std::list<ref_count_ptr<ManagedScript>>::iterator itr = listScriptRun_.begin();
 	for (; itr != listScriptRun_.end(); itr++) {
 		ref_count_ptr<ManagedScript> script = (*itr);
-		if (script->IsEventExists("Finalize"))
-			script->Run("Finalize");
+		if (script->IsEventExists("Finalize") && !script->Run("Finalize")) return systemController_->GetSystemInformation()->SetError(script->GetErrorMessage());
 	}
 }
 gstd::value StgUserExtendSceneScriptManager::GetResultValue()
@@ -156,9 +149,7 @@ bool StgUserExtendSceneScriptManager::IsRealValue(gstd::value val)
 	return res;
 }
 
-/**********************************************************
-//StgUserExtendSceneScript
-**********************************************************/
+// StgUserExtendSceneScript
 StgUserExtendSceneScript::StgUserExtendSceneScript(StgSystemController* systemController)
 	: StgControlScript(systemController)
 {
@@ -172,9 +163,7 @@ StgUserExtendSceneScript::~StgUserExtendSceneScript()
 {
 }
 
-/**********************************************************
-//StgPauseScene
-**********************************************************/
+// StgPauseScene
 StgPauseScene::StgPauseScene(StgSystemController* controller)
 	: StgUserExtendScene(controller)
 {
@@ -249,21 +238,20 @@ void StgPauseScene::Finish()
 	stageScriptManager->RequestEventAll(StgStageScript::EV_PAUSE_LEAVE);
 }
 
-/**********************************************************
-//StgPauseSceneScript
-**********************************************************/
-const function stgPauseFunction[] = {
-	//関数：
-
-	//定数：
-	{ "__stgPauseFunction__", constant<0>::func, 0 },
-
+// StgPauseSceneScript
+namespace {
+enum class StgPauseFunctionConstants : int {
+  marker [[=::engine::script::ScriptConst{"__stgPauseFunction__"}]] = 0,
 };
+constexpr auto stgPauseFunctionConstants = ::engine::script::collect_constants<StgPauseFunctionConstants, gstd::function,
+  [](std::string_view name, auto n) { return gstd::function{name, gstd::constant<n.value>::func, 0}; }>();
+static_assert(stgPauseFunctionConstants.size() == 1);
+}  // namespace
 StgPauseSceneScript::StgPauseSceneScript(StgSystemController* controller)
 	: StgUserExtendSceneScript(controller)
 {
 	typeScript_ = TYPE_PAUSE_SCENE;
-	_AddFunction(stgPauseFunction, sizeof(stgPauseFunction) / sizeof(function));
+	_AddFunction<stgPauseFunctionConstants>();
 }
 StgPauseSceneScript::~StgPauseSceneScript()
 {
@@ -271,9 +259,7 @@ StgPauseSceneScript::~StgPauseSceneScript()
 
 //一時停止専用関数：一時停止操作
 
-/**********************************************************
-//StgEndScene
-**********************************************************/
+// StgEndScene
 StgEndScene::StgEndScene(StgSystemController* controller)
 	: StgUserExtendScene(controller)
 {
@@ -328,29 +314,26 @@ void StgEndScene::Finish()
 	scriptManager_ = NULL;
 }
 
-/**********************************************************
-//StgEndSceneScript
-**********************************************************/
-const function stgEndFunction[] = {
-	//関数：
-
-	//定数：
-	{ "__stgEndFunction__", constant<0>::func, 0 },
-
+// StgEndSceneScript
+namespace {
+enum class StgEndFunctionConstants : int {
+  marker [[=::engine::script::ScriptConst{"__stgEndFunction__"}]] = 0,
 };
+constexpr auto stgEndFunctionConstants = ::engine::script::collect_constants<StgEndFunctionConstants, gstd::function,
+  [](std::string_view name, auto n) { return gstd::function{name, gstd::constant<n.value>::func, 0}; }>();
+static_assert(stgEndFunctionConstants.size() == 1);
+}  // namespace
 StgEndSceneScript::StgEndSceneScript(StgSystemController* controller)
 	: StgUserExtendSceneScript(controller)
 {
 	typeScript_ = TYPE_END_SCENE;
-	_AddFunction(stgEndFunction, sizeof(stgEndFunction) / sizeof(function));
+	_AddFunction<stgEndFunctionConstants>();
 }
 StgEndSceneScript::~StgEndSceneScript()
 {
 }
 
-/**********************************************************
-//StgReplaySaveScene
-**********************************************************/
+// StgReplaySaveScene
 StgReplaySaveScene::StgReplaySaveScene(StgSystemController* controller)
 	: StgUserExtendScene(controller)
 {
@@ -403,21 +386,20 @@ void StgReplaySaveScene::Finish()
 	scriptManager_ = NULL;
 }
 
-/**********************************************************
-//StgReplaySaveScript
-**********************************************************/
-const function stgReplaySaveFunction[] = {
-	//関数：
-
-	//定数：
-	{ "__stgReplaySaveFunction__", constant<0>::func, 0 },
-
+// StgReplaySaveScript
+namespace {
+enum class StgReplaySaveFunctionConstants : int {
+  marker [[=::engine::script::ScriptConst{"__stgReplaySaveFunction__"}]] = 0,
 };
+constexpr auto stgReplaySaveFunctionConstants = ::engine::script::collect_constants<StgReplaySaveFunctionConstants, gstd::function,
+  [](std::string_view name, auto n) { return gstd::function{name, gstd::constant<n.value>::func, 0}; }>();
+static_assert(stgReplaySaveFunctionConstants.size() == 1);
+}  // namespace
 StgReplaySaveScript::StgReplaySaveScript(StgSystemController* controller)
 	: StgUserExtendSceneScript(controller)
 {
 	typeScript_ = TYPE_REPLAY_SCENE;
-	_AddFunction(stgReplaySaveFunction, sizeof(stgReplaySaveFunction) / sizeof(function));
+	_AddFunction<stgReplaySaveFunctionConstants>();
 }
 StgReplaySaveScript::~StgReplaySaveScript()
 {

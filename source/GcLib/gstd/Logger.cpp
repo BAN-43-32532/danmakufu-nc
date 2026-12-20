@@ -1,8 +1,7 @@
 #include "Logger.hpp"
-#include <expected>
-#include <memory>
+import std;
 #include "EngineServices.hpp"
-import dnh.engine.core.types;
+import dnc.engine.core.types;
 
 using namespace gstd;
 
@@ -48,6 +47,7 @@ FileLogger::~FileLogger() = default;
 
 void FileLogger::BindLog(EngineServices& services)
 {
+	Lock lock(lock_);
 	state_->log = &services.log;
 }
 
@@ -58,7 +58,7 @@ void FileLogger::Clear()
 	state_->log->close();
 	File(path_).Delete();
 	File(path2_).Delete();
-	(void)state_->log->open(path_, sizeMax_);
+	(void)state_->log->open(path_, static_cast<std::uint64_t>(max(sizeMax_, 0)));
 }
 
 bool FileLogger::Initialize(bool enable)
@@ -68,8 +68,9 @@ bool FileLogger::Initialize(bool enable)
 
 bool FileLogger::Initialize(std::wstring path, bool enable)
 {
-	bEnable_ = enable;
 	if (path.empty()) path = PathProperty::GetModuleDirectory() + PathProperty::GetModuleName() + L".log";
+	Lock lock(lock_);
+	bEnable_ = enable;
 	return SetPath(std::move(path));
 }
 
@@ -82,19 +83,20 @@ bool FileLogger::SetPath(std::wstring path)
 	path2_ = path_ + L"_";
 	File file(path_);
 	if (!file.IsExists()) file.CreateDirectory();
-	return state_->log->open(path_, sizeMax_).has_value();
+	return state_->log->open(path_, static_cast<std::uint64_t>(max(sizeMax_, 0))).has_value();
 }
 
 void FileLogger::SetMaxFileSize(int size)
 {
+	if (size < 0) return;
 	Lock lock(lock_);
 	sizeMax_ = size;
-	state_->log->set_limit(size);
+	state_->log->set_limit(static_cast<std::uint64_t>(size));
 }
 
 void FileLogger::_Write(SYSTEMTIME&, std::wstring str)
 {
-	if (!bEnable_) return;
 	Lock lock(lock_);
-	state_->log->write(str);
+	if (!bEnable_) return;
+	state_->log->write_wide(str);
 }

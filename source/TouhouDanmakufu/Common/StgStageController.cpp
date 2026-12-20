@@ -1,6 +1,7 @@
+#include "StgStageController.hpp"
+import std;
 #include "../../GcLib/gstd/Order.hpp"
 #include "../../GcLib/gstd/FrameProfile.hpp"
-#include "StgStageController.hpp"
 #include "StgSystem.hpp"
 
 /**********************************************************
@@ -115,7 +116,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		//リプレイキー
 		if (replayStageData->GetReplayKeyRecord() == NULL ||
 			!keyReplayManager_->ReadRecord(*replayStageData->GetReplayKeyRecord()))
-			throw gstd::wexception(L"invalid replay key record");
+			return infoSystem_->SetError(L"invalid replay key record");
 
 		//ステージ情報
 		infoStage_->SetScore(replayStageData->GetStartScore());
@@ -163,12 +164,13 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		ELogger::WriteTop(StringUtility::Format(L"システムスクリプト[%s]", pathSystemScript.c_str()));
 		_int64 idScript = scriptManager_->LoadScript(pathSystemScript, StgStageScript::TYPE_SYSTEM);
 		scriptManager_->StartScript(idScript);
+		if (scriptManager_->IsError()) return;
 	}
 
 	//自機スクリプト
 	ref_count_ptr<StgPlayerObject>::unsync objPlayer = NULL;
 	ref_count_ptr<ScriptInformation> infoPlayer = infoStage_->GetPlayerScriptInformation();
-	if (infoPlayer == NULL) throw gstd::wexception(L"player not found");
+	if (infoPlayer == NULL) return infoSystem_->SetError(L"player not found");
 	std::wstring pathPlayerScript = infoPlayer->GetScriptPath();
 
 	if (pathPlayerScript.size() > 0) {
@@ -177,12 +179,14 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		objPlayer = ref_count_ptr<StgPlayerObject>::unsync::DownCast(GetMainRenderObject(idPlayer));
 
 		_int64 idScript = scriptManager_->LoadScript(pathPlayerScript, StgStageScript::TYPE_PLAYER);
+		if (scriptManager_->IsError()) return;
 		_SetupReplayTargetCommonDataArea(idScript);
 
 		ref_count_ptr<StgStagePlayerScript> script = ref_count_ptr<StgStagePlayerScript>::DownCast(scriptManager_->GetScript(idScript));
 		objPlayer->SetScript(script.GetPointer());
 		scriptManager_->SetPlayerScriptID(idScript);
 		scriptManager_->StartScript(idScript);
+		if (scriptManager_->IsError()) return;
 
 		//前ステージ情報反映
 		if (prevPlayerInfo != NULL)
@@ -196,16 +200,20 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		std::wstring pathMainScript = EPathProperty::GetSystemResourceDirectory() + L"script/System_SingleStage.txt";
 		_int64 idScript = scriptManager_->LoadScript(pathMainScript, StgStageScript::TYPE_STAGE);
 		scriptManager_->StartScript(idScript);
+		if (scriptManager_->IsError()) return;
 	} else if (infoMain->GetType() == ScriptInformation::TYPE_PLURAL) {
 		std::wstring pathMainScript = EPathProperty::GetSystemResourceDirectory() + L"script/System_PluralStage.txt";
 		_int64 idScript = scriptManager_->LoadScript(pathMainScript, StgStageScript::TYPE_STAGE);
 		scriptManager_->StartScript(idScript);
+		if (scriptManager_->IsError()) return;
 	} else {
 		std::wstring pathMainScript = infoMain->GetScriptPath();
 		if (pathMainScript.size() > 0) {
 			_int64 idScript = scriptManager_->LoadScript(pathMainScript, StgStageScript::TYPE_STAGE);
+			if (scriptManager_->IsError()) return;
 			_SetupReplayTargetCommonDataArea(idScript);
 			scriptManager_->StartScript(idScript);
+			if (scriptManager_->IsError()) return;
 		}
 	}
 
@@ -218,6 +226,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		ELogger::WriteTop(StringUtility::Format(L"背景スクリプト[%s]", pathBack.c_str()));
 		_int64 idScript = scriptManager_->LoadScript(pathBack, StgStageScript::TYPE_STAGE);
 		scriptManager_->StartScript(idScript);
+		if (scriptManager_->IsError()) return;
 	}
 
 	//音声再生
@@ -333,7 +342,7 @@ void StgStageController::Work()
 	}
 
 	bool bCurrentPause = infoStage_->IsPause();
-  if(woo::Order::current){
+  if(woo::Order::active()){
     woo::Order::mark(woo::Order::stage,infoStage_->GetStageIndex(),infoStage_->GetCurrentFrame());
     woo::Order::mark(woo::Order::pause,bCurrentPause);
   }
@@ -353,7 +362,7 @@ void StgStageController::Work()
 		if (!bCurrentPause) {
 			//リプレイキー更新
 			keyReplayManager_->Update();
-      if(woo::Order::current)for(int key=EDirectInput::KEY_LEFT;key<=EDirectInput::KEY_USER2;++key)
+      if(woo::Order::active())for(int key=EDirectInput::KEY_LEFT;key<=EDirectInput::KEY_USER2;++key)
         woo::Order::mark(woo::Order::replay,key,input->GetVirtualKeyState(key));
 
 			//スクリプト処理で、自機、敵、弾の動作が行われる。

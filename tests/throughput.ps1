@@ -7,7 +7,7 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $out=(New-Item -ItemType Directory -Path "$root/build/throughput-$([guid]::NewGuid())").FullName
 Write-Output "output=$out"
-$bins=@{old=(Resolve-Path $Baseline).Path; new="$root/build/bin/dnh_woo2.exe"}
+$bins=@{old=(Resolve-Path $Baseline).Path; new="$root/build/bin/dnc.exe"}
 if($Native){
     if(!$Previous -or !$NumericBaseline){throw 'Native matrix requires -Previous (5B-1) and -NumericBaseline.'}
     $bins['prepared']=$bins['new']
@@ -23,7 +23,7 @@ $reference=@{}
 # Link immutable input files only within this run's isolated copy.
 # Game saves, binaries, mutable data and caches remain private to each run.
 function Copy-HSoBFixture([string]$source,[string]$target){
-    foreach($name in 'th_dnh.def','config.dat','hsob-scenes.keys','dnh_woo2.exe'){
+    foreach($name in 'th_dnh.def','config.dat','hsob-scenes.keys','dnc.exe'){
         Copy-Item -LiteralPath "$source/$name" -Destination $target
     }
     $scripts=New-Item -ItemType Directory -Path "$target/script"
@@ -56,7 +56,7 @@ function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$ti
         $dir="$out/dlw"
         $flags+=" --keys $scene.keys --stage-frames 2000"
     }
-    Copy-Item -LiteralPath $bins[$version] -Destination "$dir/dnh_woo2.exe" -Force
+    Copy-Item -LiteralPath $bins[$version] -Destination "$dir/dnc.exe" -Force
     if($version -eq 'fresh'){
         # New target directory and empty local caches for each offline build.
         $dir=(New-Item -ItemType Directory "$out/$version-$trial").FullName
@@ -67,10 +67,10 @@ function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$ti
         if(!(Test-Path $dir)){
         $dir=(New-Item -ItemType Directory $dir).FullName
         Copy-HSoBFixture $fixture $dir
-        $prepare=Start-Process -FilePath "$dir/dnh_woo2.exe" -WorkingDirectory $dir -WindowStyle Hidden -ArgumentList '--precompile . --simd=avx2' -PassThru -Wait -RedirectStandardOutput "$stem.prepare" -RedirectStandardError "$stem.diagnostics"
+        $prepare=Start-Process -FilePath "$dir/dnc.exe" -WorkingDirectory $dir -WindowStyle Hidden -ArgumentList '--precompile . --simd=avx2' -PassThru -Wait -RedirectStandardOutput "$stem.prepare" -RedirectStandardError "$stem.diagnostics"
         if($prepare.ExitCode){throw "Precompile failed: $stem"}
         }
-        $cacheDir=Join-Path $dir 'dnh_script_cache'
+        $cacheDir=Join-Path $dir 'dnc_script_cache'
         $manifest=@(Get-ChildItem -LiteralPath $cacheDir -File | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" })
     }
     # 5B-1 and 5B-2 share filenames for include expansions but use
@@ -79,11 +79,11 @@ function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$ti
     $swap = $Native -and $version -eq 'a2'
     if ($swap) {
         if ([IO.Path]::GetFullPath($dir) -notin @("$out\dlw", "$out\hsob")) {throw 'Unexpected fixture'}
-        $active = Join-Path $dir 'dnh_script_cache'
+        $active = Join-Path $dir 'dnc_script_cache'
         $previousCache = Join-Path $dir 'previous-script-cache'
         $currentCache = Join-Path $dir 'current-script-cache'
         if (Test-Path -LiteralPath $active) {Rename-Item -LiteralPath $active -NewName 'current-script-cache'}
-        if (Test-Path -LiteralPath $previousCache) {Rename-Item -LiteralPath $previousCache -NewName 'dnh_script_cache'}
+        if (Test-Path -LiteralPath $previousCache) {Rename-Item -LiteralPath $previousCache -NewName 'dnc_script_cache'}
     }
     $priorDetail=$env:DNH_PROFILE_BINDINGS
     try {
@@ -92,7 +92,7 @@ function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$ti
         }
         # Synchronous redirection can charge console I/O to the next QPC
         # interval. Drain both streams in memory and persist only after exit.
-        $start=[Diagnostics.ProcessStartInfo]::new("$dir/dnh_woo2.exe",$flags)
+        $start=[Diagnostics.ProcessStartInfo]::new("$dir/dnc.exe",$flags)
         $start.WorkingDirectory=$dir
         $start.UseShellExecute=$false
         $start.CreateNoWindow=$true
@@ -112,7 +112,7 @@ function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$ti
         $env:DNH_PROFILE_BINDINGS=$priorDetail
         if ($swap) {
             if (Test-Path -LiteralPath $active) {Rename-Item -LiteralPath $active -NewName 'previous-script-cache'}
-            if (Test-Path -LiteralPath $currentCache) {Rename-Item -LiteralPath $currentCache -NewName 'dnh_script_cache'}
+            if (Test-Path -LiteralPath $currentCache) {Rename-Item -LiteralPath $currentCache -NewName 'dnc_script_cache'}
         }
     }
     $line=(Get-Content "$stem.out" | Where-Object {$_ -match '^headless frames='}) -join ''
@@ -255,7 +255,7 @@ foreach($scene in $scenes){
 
 if($PreviousEcs -and !$CheckOnly){
     # The archived ECS test already runs the independent 248a50a scalar reference.
-    $bench=@{a2=(Resolve-Path $PreviousEcs).Path;new="$root/build/bin/dnh_ecs_test.exe"}
+    $bench=@{a2=(Resolve-Path $PreviousEcs).Path;new="$root/build/bin/dnc_ecs_test.exe"}
     foreach($trial in 1..5){
         $order=if($trial%2){'a2','new'}else{'new','a2'}
         foreach($version in $order){

@@ -1,7 +1,7 @@
-export module dnh.engine.ecs;
+export module dnc.engine.ecs;
 import std;
-export import dnh.engine.simd;
-export import dnh.engine.jobs;
+export import dnc.engine.simd;
+export import dnc.engine.jobs;
 
 export namespace engine::ecs {
 using Id = std::uint32_t;
@@ -149,20 +149,9 @@ class MotionFeedback {
 };
 
 class Motion {
-  // Identical angle/turn bit patterns evolve in lockstep until an edit,
-  // freeze, partial frame or structural change invalidates the grouping.
-  struct Direction {
-    double     degrees, turn;
-    simd::Pair wave;
-  };
-
-  std::vector<Direction> directions_;
-  std::vector<Id>        members_;
-  unsigned               stable_{};
-  auto                   share(simd::Plan const&, bool subset) -> bool;
-  MotionFeedback         feedback_;
-  std::size_t            measured_workers_{};
-  simd::tier             measured_tier_{};
+  MotionFeedback feedback_;
+  std::size_t    measured_workers_{};
+  simd::tier     measured_tier_{};
 
   struct Selection {
     bool                           rates_dirty{true}, constant_speed{}, constant_angle{};
@@ -192,17 +181,6 @@ class Motion {
     bool   notified;
   };
 
-  // Reuse a dense selection only after checking every handle, generation and
-  // rank. A barrier, flag or reorder materializes the verified prefix once.
-  struct Entry {
-    Handle handle;
-    Id     rank;
-  };
-
-  std::vector<Entry> order_;
-  Id                 matched_{};
-  bool               reusable_{};
-  bool               plain_{true};
   std::vector<Event> events_;
   Pool<simd::Linear> linear_;
   Pool<simd::Polar>  polar_;
@@ -217,6 +195,7 @@ class Motion {
 
   [[nodiscard]] auto slot(Handle h) const noexcept -> HandleSlot const* { return registry_.resolve(h); }
 
+  [[nodiscard]] auto read(HandleSlot const& s, Field f) const noexcept -> double const&;
   [[nodiscard]] auto field(HandleSlot const& s, Field f) noexcept -> double&;
   [[nodiscard]] auto result(HandleSlot const& s) const noexcept -> Result;
 
@@ -227,24 +206,9 @@ class Motion {
     bool hold, notify;
   };
 
- private:
-  auto mark(Handle h, Id rank, Flags flags) -> bool;
-  auto expand_prefix() -> void;
-  auto record(Handle h, Id rank, Flags flags) -> bool;
+  auto select(Handle h, Id rank, Flags flags = {false, false}) -> bool;
 
- public:
-  auto select(Handle h, Id rank, Flags flags = {false, false}) -> bool {
-    if (reusable_ && matched_ < order_.size() && !flags.hold && !flags.notify) {
-      auto const& prev = order_[matched_];
-      if (prev.handle == h && prev.rank == rank) {
-        ++matched_;
-        return true;
-      }
-    }
-    return record(h, rank, flags);
-  }
-
-  [[nodiscard]] auto selected() const noexcept -> Id { return matched_ + linear_.selected + polar_.selected; }
+  [[nodiscard]] auto selected() const noexcept -> Id { return linear_.selected + polar_.selected; }
 
   [[nodiscard]] auto
   run(simd::Plan const& plan, simd::Bounds bounds, jobs::JobSystem* jobs, MotionCost const* price = nullptr) -> bool {
@@ -254,7 +218,6 @@ class Motion {
   [[nodiscard]] auto
   run_selected(simd::Plan const& plan, simd::Bounds bounds, jobs::JobSystem* jobs, MotionCost const* price = nullptr)
     -> bool {
-    if (reusable_ && matched_ != order_.size()) expand_prefix();
     return step(plan, bounds, jobs, price, true);
   }
 

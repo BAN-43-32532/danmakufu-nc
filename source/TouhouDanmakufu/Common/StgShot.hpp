@@ -15,10 +15,21 @@ struct ShotExtras {
     engine::ecs::SparseSet<engine::world::CurveHistory> curves;
     using Schedule=engine::world::ShotReservations;
     engine::ecs::SparseSet<Schedule> pending;
+    engine::world::RetiredShots retired;
+    engine::ecs::SparseSet<IntersectionState> records;
     engine::ecs::SparseSet<std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>> boxes;
     engine::ecs::SparseSet<ref_count_ptr<ShotContact>::unsync> contacts;
 };
 struct ShotContact : StgIntersectionObject {
+    static auto GrazePayload(gstd::ScriptClientBase& script,auto const& contacts){
+        std::vector<double> ids;std::vector<gstd::value> positions;
+        for(auto const& contact:contacts){
+            double xy[]{contact->GetPositionX(),contact->GetPositionY()};
+            ids.push_back(contact->GetObjectID());
+            positions.push_back(script.CreateRealArrayValue(xy));
+        }
+        return std::array{script.CreateRealValue(double(ids.size())),script.CreateRealArrayValue(ids),script.CreateValueArrayValue(positions)};
+    }
     virtual void retire() {}
     virtual int GetObjectID()=0;
     virtual bool IsValidGraze()=0;
@@ -108,7 +119,7 @@ public:
 	virtual ~StgShotDataList();
 
 	int GetTextureCount() { return listTexture_.size(); }
-	ref_count_ptr<Texture> GetTexture(int index) { return listTexture_[index]; }
+	ref_count_ptr<Texture> const& GetTexture(int index) { return listTexture_[index]; }
 	ref_count_ptr<StgShotRenderer>::unsync GetRenderer(int index, int typeRender) { return listRenderer_[typeRender][index]; }
 	std::vector<ref_count_ptr<StgShotRenderer>::unsync>* GetRendererList(int typeRender) { return &listRenderer_[typeRender]; }
 
@@ -152,7 +163,7 @@ public:
 	double GetAngularVelocityMax() { return angularVelocityMax_; }
 	bool IsFixedAngle() { return bFixedAngle_; }
 
-	ref_count_ptr<Texture> GetTexture();
+	ref_count_ptr<Texture> const& GetTexture();
 	StgShotRenderer* GetRenderer();
 	StgShotRenderer* GetRenderer(int type);
 	StgShotRenderer* GetRendererFromGraphicsBlendType(int blendType);
@@ -243,7 +254,7 @@ struct ShotView {
     void DeleteImmediate();
     void check_end(bool clock);
     void Work();
-    void _SendDeleteEvent(int bit);
+    void _SendDeleteEvent(int bit,std::optional<POINT> snapshot={});
     void _ConvertToItemAndSendEvent();
     StgShotData* _GetShotData();
     void _AddIntersectionRelativeTarget();

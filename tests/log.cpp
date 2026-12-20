@@ -1,20 +1,18 @@
-#include <algorithm>
-#include <charconv>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <expected>
-#include <filesystem>
-#include <fstream>
-#include <string>
-#include <thread>
-#include <vector>
-import dnh.engine.core.types;
-import dnh.engine.log;
+#include <windows.h>
+import std;
+import dnc.engine.core.types;
+import dnc.engine.log;
+import dnc.engine.diag;
+import dnc.engine.unicode;
 
 namespace {
-void check(bool ok) {
-  if (!ok) std::abort();
+void check(bool ok, std::source_location location = std::source_location::current()) {
+  if (!ok) {
+    std::fprintf(stderr, "log check failed on line %u\n", location.line());
+    std::abort();
+  }
 }
 
 auto read(std::filesystem::path const& path) -> std::string {
@@ -22,6 +20,197 @@ auto read(std::filesystem::path const& path) -> std::string {
   std::string   bytes{std::istreambuf_iterator<char>(file), {}};
   check(bytes.starts_with("\xef\xbb\xbf"));
   return bytes.substr(3);
+}
+
+void test_surrogate_sanitization(std::filesystem::path const& root) {
+  auto const path   = root / "surrogate.log";
+  auto const backup = path.wstring() + L"_";
+  std::filesystem::remove(path);
+  std::filesystem::remove(backup);
+  {
+    engine::log::FileLog log;
+    check(log.open(path).has_value());
+    std::wstring high(1, wchar_t{0xD800});
+    std::wstring low(1, wchar_t{0xDC00});
+    std::wstring mixed = std::wstring(L"pre") + wchar_t{0xD800} + L"mid" + wchar_t{0xDC00} + L"🌟";
+    log.write_wide(high);
+    log.write_wide(low);
+    log.write_wide(mixed);
+    log.write("after_surrogate");
+    check(log.flush().has_value());
+    log.close();
+  }
+  auto const bytes = read(path);
+  check(bytes.find("\xef\xbf\xbd") != std::string::npos);
+  check(bytes.find("pre\xef\xbf\xbdmid\xef\xbf\xbd🌟\r\n") != std::string::npos);
+  check(bytes.ends_with(" after_surrogate\r\n"));
+  std::filesystem::remove(path);
+  std::filesystem::remove(backup);
+}
+
+void test_rotation_fallback(std::filesystem::path const& root) {
+  auto const path   = root / "fallback.log";
+  auto const backup = path.wstring() + L"_";
+  std::filesystem::remove(path);
+  std::filesystem::remove(backup);
+  {
+    engine::log::FileLog log;
+    check(log.open(path, 16).has_value());
+    HANDLE lock = CreateFileW(
+      backup.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr
+    );
+    check(lock != INVALID_HANDLE_VALUE);
+    log.write("fallback_one");
+    log.write("fallback_two");
+    check(log.flush().has_value());
+    CloseHandle(lock);
+    auto const appended = read(path);
+    check(appended.find(" fallback_one\r\n") != std::string::npos);
+    check(appended.find(" fallback_two\r\n") != std::string::npos);
+    log.write("rotated_after_unlock");
+    check(log.flush().has_value());
+    log.set_limit(4096);
+    log.write("post_rotate_line");
+    check(log.flush().has_value());
+    log.close();
+  }
+  auto const rotated = read(backup);
+  auto const current = read(path);
+  check(rotated.find(" fallback_two\r\n") != std::string::npos);
+  check(rotated.ends_with(" rotated_after_unlock\r\n"));
+  check(current.ends_with(" post_rotate_line\r\n"));
+  std::filesystem::remove(path);
+  std::filesystem::remove(backup);
+}
+
+void test_concurrent_flush_close(std::filesystem::path const& root) {
+  auto const path   = root / "concurrent.log";
+  auto const backup = path.wstring() + L"_";
+  std::filesystem::remove(path);
+  std::filesystem::remove(backup);
+  for (int iter = 0; iter < 16; ++iter) {
+    engine::log::FileLog log;
+    check(log.open(path).has_value());
+    std::atomic<bool> stop{false};
+    std::barrier      start(4);
+    std::jthread      writer([&] {
+      start.arrive_and_wait();
+      for (int i = 0; !stop.load(std::memory_order_acquire) && i < 200; ++i) log.write("line");
+    });
+    auto flusher = [&] {
+      start.arrive_and_wait();
+      while (!stop.load(std::memory_order_acquire)) {
+        auto const r = log.flush();
+        check(r.has_value() || r.error() == engine::error::invalid_handle);
+      }
+    };
+    std::jthread f1(flusher), f2(flusher);
+    start.arrive_and_wait();
+    std::this_thread::yield();
+    log.close();
+    auto const closed_flush = log.flush();
+    check(!closed_flush && closed_flush.error() == engine::error::invalid_handle);
+    stop.store(true, std::memory_order_release);
+  }
+  std::filesystem::remove(path);
+  std::filesystem::remove(backup);
+}
+
+void test_records(std::filesystem::path const& root) {
+  using namespace engine::log;
+  auto path = root / "日志.log";
+  std::vector<Record> records;
+  auto const caller = std::this_thread::get_id();
+  FileLog log;
+  check(log.open(path).has_value());
+  SinkId once{};
+  unsigned calls{};
+  once = log.add_sink([&](Record const&) {
+    ++calls;
+    log.remove_sink(once);
+  });
+  auto observer = log.add_sink([&](Record const& record) {
+    check(caller != std::this_thread::get_id());
+    records.push_back(record);
+  });
+  log.write("filtered", Level::debug);
+  log.set_min_level(Level::debug);
+  log.write("trace", Level::debug);
+  log.set_min_level(Level::warn);
+  log.write("filtered");
+  for (int i = 0; i < 4; ++i) log.write("重复", Level::warn, "缓存");
+  check(log.flush().has_value());
+  check(calls == 1 && records.size() == 3 && records[0].level == Level::debug);
+  check(records[1].message == "重复" && records[2].message == "[repeated 3 times]");
+  check(records[2].level == Level::warn && records[2].channel == "缓存");
+  check(read(path).ends_with("[WARN][缓存] [repeated 3 times]\r\n"));
+  log.write("重复", Level::warn, "缓存");
+  log.write("重复", Level::warn, "io");
+  log.write("重复", Level::error, "io");
+  log.write("a\xff" "b\xc0\x80\xed\xa0\x80\xf4\x90\x80\x80尾\xe2\x82", Level::error, "bad\x80");
+  check(log.flush().has_value());
+  check(records.size() == 7 && records[6].channel == "bad�");
+  log.remove_sink(observer);
+  {
+    std::jthread change([&] {
+      for (int i = 0; i < 500; ++i) log.remove_sink(log.add_sink([](Record const&) {}));
+    });
+    for (int i = 0; i < 500; ++i) log.write(std::to_string(i), Level::error);
+  }
+  log.close();
+  auto bytes = read(path);
+  check(records.size() == 7 && calls == 1 && engine::text::from_utf8(bytes).has_value());
+  check(!bytes.contains("filtered") && bytes.contains("[DEBUG] trace\r\n"));
+  check(bytes.contains("[WARN][io] 重复\r\n") && bytes.contains("[ERROR][io] 重复\r\n"));
+  check(bytes.contains("[ERROR][bad�] a�b") && bytes.contains("尾�\r\n"));
+}
+
+void test_default_rotation(std::filesystem::path const& root) {
+  auto path = root / "rotate.log";
+  auto backup = root / "rotate.log_";
+  std::ofstream(path, std::ios::binary).write("\xff\xfeX\0", 4);
+  engine::log::FileLog log;
+  check(log.open(path).has_value());
+  log.write("fresh");
+  log.close();
+  check(std::filesystem::file_size(backup) == 4 && read(path).ends_with(" fresh\r\n"));
+  constexpr auto limit = 10ULL * 1024 * 1024;
+  std::filesystem::resize_file(path, limit - 64);
+  check(log.open(path).has_value());
+  log.write("first");
+  check(log.flush().has_value());
+  check(read(path).ends_with(" first\r\n"));
+  log.write("cross");
+  log.write("new file");
+  log.close();
+  check(std::filesystem::file_size(backup) > limit && read(path).ends_with(" new file\r\n"));
+}
+
+void test_diagnostics() {
+  using namespace engine::diag;
+  PrecompileSummary input{1, 2, 3, 4, 5, 6, 7, 8, {}};
+  auto summary = format_summary_line(input);
+  check(summary == "precompile scripts=1 shaders=2 fragments=3 warnings=4 traces=6 compiled=7 loaded=8 failures=5");
+  auto parsed = parse_summary_line(summary + "\r");
+  check(parsed && format_summary_line(*parsed) == summary && parsed->errors == 5);
+  auto prefix = summary.substr(0, summary.size() - 1);
+  for (std::string_view suffix : {"", "-1", "+1", "4294967296", "1 x", "2\n"})
+    check(!parse_summary_line(prefix + std::string(suffix)));
+  check(!parse_summary_line("") && !parse_summary_line(summary.substr(1)));
+  for (auto severity : {Severity::info, Severity::warning, Severity::error}) {
+    Diagnostic d{severity, R"(C:\测试\file name.dnh)", 42, "script", "line1\r\nline2 | text"};
+    auto line = format_diagnostic_line(d);
+    auto result = parse_diagnostic_line(line + "\r");
+    check(result && result->severity == severity && result->code == d.code && result->line == 42);
+    check(result->path == d.path && result->message == "line1  line2 | text" && format_diagnostic_line(*result) == line);
+  }
+  check(!parse_diagnostic_line("precompile error: a | x") && !parse_diagnostic_line("precompile error: a |  | x"));
+  check(!parse_diagnostic_line("precompile warning: a | x | a\nb") && !parse_diagnostic_line("bad: a | x | y"));
+  check(!parse_diagnostic_line("precompile error: a:4294967296 | x | y"));
+  check(classify_script(L"// @Initialize\n/* #東方弾幕風[Package] */ \"@MainLoop\"") == Entry::fragment);
+  check(classify_script(L"@Loading{}") == Entry::draft);
+  check(classify_script(L"#東方弾幕風[Player]") == Entry::declared);
+  check(classify_script(L"@Initialize{} #TouhouDanmakufu[Package]") == Entry::declared);
 }
 }  // namespace
 
@@ -32,13 +221,13 @@ int main() {
   constexpr int total = 20000;
   {
     engine::log::FileLog log;
-    check(log.open(path.wstring()).has_value());
+    check(log.open(path).has_value());
     auto start = std::chrono::steady_clock::now();
     {
       std::vector<std::jthread> writers;
       for (int i = 0; i < 4; ++i)
         writers.emplace_back([&, i] {
-          for (int j = i; j < total; j += 4) log.write(L"中文日本語𠀋🌟" + std::to_wstring(j));
+          for (int j = i; j < total; j += 4) log.write("中文日本語𠀋🌟" + std::to_string(j));
         });
     }
     auto elapsed = std::chrono::steady_clock::now() - start;
@@ -56,7 +245,7 @@ int main() {
         if (c >= '0' && c <= '9') c = '0';
       check(stamp == "0000/00/00 00:00:00.000 ");
       line.remove_prefix(24);
-      constexpr std::string_view prefix = "中文日本語𠀋🌟";
+      constexpr std::string_view prefix = "[INFO] 中文日本語𠀋🌟";
       check(line.starts_with(prefix));
       line.remove_prefix(prefix.size());
       int id{};
@@ -69,15 +258,27 @@ int main() {
       "writers=4 lines=%d enqueue_ms=%.3f\n", total, std::chrono::duration<double, std::milli>(elapsed).count()
     );
     log.set_limit(bytes.size() + 3);
-    log.write(L"rotate");
-    log.write(L"next");
+    log.write("rotate");
+    log.write("next");
     log.close();
     check(read(backup).ends_with(" rotate\r\n") && read(path).ends_with(" next\r\n"));
-    check(log.open(path.wstring()).has_value());
-    for (int i = 0; i < total; ++i) log.write(L"閉じる🌟");
+    check(log.open(path).has_value());
+    for (int i = 0; i < total; ++i) log.write("閉じる🌟");
   }
   auto bytes = read(path);
-  check(std::ranges::count(bytes, '\n') == total + 1 && bytes.ends_with(" 閉じる🌟\r\n"));
+  check(std::ranges::count(bytes, '\n') == 41 && bytes.ends_with(" [repeated 980 times]\r\n"));
+  check(bytes.contains(" 閉じる🌟\r\n") && bytes.contains(" [repeated 1000 times]\r\n"));
   std::filesystem::remove(path);
   std::filesystem::remove(backup);
+
+  auto const temp_dir = std::filesystem::current_path()
+                      / ("log_reg_" + std::to_string(GetCurrentProcessId()));
+  std::filesystem::create_directories(temp_dir);
+  test_records(temp_dir);
+  test_default_rotation(temp_dir);
+  test_diagnostics();
+  test_surrogate_sanitization(temp_dir);
+  test_rotation_fallback(temp_dir);
+  test_concurrent_flush_close(temp_dir);
+  std::filesystem::remove_all(temp_dir);
 }

@@ -6,10 +6,20 @@ module;
 #include <SDL3/SDL_video.h>
 #include <windows.h>
 
-module dnh.engine.platform;
+module dnc.engine.platform;
 import std;
 
 namespace engine::platform {
+namespace {
+constexpr std::int64_t high_res_spin_margin_ns = 700'000;
+constexpr std::int64_t low_res_spin_margin_ns  = 2'000'000;
+constexpr std::int64_t low_res_yield_margin_ns = 500'000;
+constexpr std::int64_t timer_wait_slack_ms     = 20;
+constexpr std::int64_t vblank_clamp_ns         = 250'000;
+constexpr std::int64_t min_refresh_ns          = 500'000;
+constexpr std::int64_t max_refresh_ns          = 100'000'000;
+}  // namespace
+
 FrameClock::FrameClock() {
   LARGE_INTEGER frequency{};
   QueryPerformanceFrequency(&frequency);
@@ -34,15 +44,17 @@ auto FrameClock::now_ns() const -> std::int64_t {
 
 auto FrameClock::vblank() -> VBlankSample {
   if (!queried_) {
-    dwm_     = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    dwm_ = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (dwm_)
+      dwm_query_ =
+        reinterpret_cast<void (*)()>(GetProcAddress(static_cast<HMODULE>(dwm_), "DwmGetCompositionTimingInfo"));
     queried_ = true;
   }
-  if (!dwm_) return {};
-  auto const      proc  = GetProcAddress(static_cast<HMODULE>(dwm_), "DwmGetCompositionTimingInfo");
-  auto const      query = reinterpret_cast<decltype(&DwmGetCompositionTimingInfo)>(reinterpret_cast<void (*)()>(proc));
+  auto const query = reinterpret_cast<decltype(&DwmGetCompositionTimingInfo)>(dwm_query_);
+  if (!query) return {};
   DWM_TIMING_INFO info{};
   info.cbSize = sizeof(info);
-  if (!query || FAILED(query(nullptr, &info))) return {};
+  if (FAILED(query(nullptr, &info))) return {};
   auto const convert = [&](std::int64_t ticks) {
     constexpr std::int64_t second = 1'000'000'000;
     return ticks / frequency_ * second + ticks % frequency_ * second / frequency_;
@@ -54,16 +66,21 @@ auto FrameClock::vblank() -> VBlankSample {
 
 auto FrameClock::sleep_until(std::int64_t deadline_ns) const -> void {
   if (deadline_ns <= 0) return;
-  auto const remaining = deadline_ns - now_ns();
-  auto const bulk      = remaining - (high_resolution_ ? 700'000 : 16'000'000);
+  auto const spin_margin = high_resolution_ ? high_res_spin_margin_ns : low_res_spin_margin_ns;
+  auto const remaining   = deadline_ns - now_ns();
+  auto const bulk        = remaining - spin_margin;
   if (bulk >= 100) {
     LARGE_INTEGER due{};
     due.QuadPart = -(bulk / 100);
     if (timer_ && SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, false)) {
-      WaitForSingleObject(timer_, INFINITE);
-    } else if (remaining > 16'000'000) {
-      Sleep(static_cast<DWORD>((remaining - 16'000'000) / 1'000'000));
+      auto const timeout_ms = high_resolution_ ? INFINITE : static_cast<DWORD>(bulk / 1'000'000 + timer_wait_slack_ms);
+      WaitForSingleObject(timer_, timeout_ms);
+    } else if (bulk >= 1'000'000) {
+      Sleep(static_cast<DWORD>(bulk / 1'000'000));
     }
+  }
+  if (!high_resolution_) {
+    while (deadline_ns - now_ns() > low_res_yield_margin_ns) SwitchToThread();
   }
   while (now_ns() < deadline_ns) _mm_pause();
 }
@@ -71,28 +88,66 @@ auto FrameClock::sleep_until(std::int64_t deadline_ns) const -> void {
 auto FramePacer::configure(Pacing config) -> status {
   auto const hz = config.fast_mode ? config.fast_hz : config.tick_hz * config.pseudo_slow;
   if (
-    !(config.tick_hz > 0 && config.pseudo_slow > 0 && config.fast_hz > 0 && hz >= 0.001 && hz <= 1e9)
+    !std::isfinite(config.tick_hz)
+    || !std::isfinite(config.pseudo_slow)
+    || !std::isfinite(config.fast_hz)
+    || !std::isfinite(config.policy.delay_cap_ratio)
+    || !std::isfinite(config.policy.rise_ratio)
+    || !std::isfinite(config.policy.fall_ratio)
+    || !(config.tick_hz > 0 && config.pseudo_slow > 0 && config.fast_hz > 0 && hz >= 0.001 && hz <= 1e9)
     || config.safety_margin_ns < 0
+    || config.policy.delay_cap_ratio < 0.0
+    || config.policy.delay_cap_ratio > 1.0
+    || config.policy.rise_ratio <= 0.0
+    || config.policy.rise_ratio > 1.0
+    || config.policy.fall_ratio < config.policy.rise_ratio
+    || config.policy.fall_ratio > 1.0
   )
     return std::unexpected(error::invalid_argument);
-  auto const period = std::llround(1e9 / hz);
+  auto const period        = std::llround(1e9 / hz);
+  bool const clear_history = config.tick_hz != config_.tick_hz
+                          || config.uncapped != config_.uncapped
+                          || config.frame_delay != config_.frame_delay;
   if (
-    period != period_
-    || config.uncapped != config_.uncapped
-    || config.frame_delay != config_.frame_delay
+    clear_history
+    || period != period_
     || config.fast_mode != config_.fast_mode
+    || config.pseudo_slow != config_.pseudo_slow
   ) {
     reset_deadline();
+  }
+  if (clear_history) {
     samples_.fill(0);
     count_ = cursor_ = 0;
     p99_             = 0;
+    delay_           = 0;
   }
   period_ = period;
   config_ = config;
+  if (!clear_history && count_ && !config_.fast_mode && config_.pseudo_slow == 1) {
+    delay_ = std::min(delay_, target_delay_ns());
+  }
   return {};
 }
 
+auto FramePacer::target_delay_ns() const -> std::int64_t {
+  if (
+    config_.uncapped
+    || !config_.frame_delay
+    || config_.fast_mode
+    || config_.pseudo_slow != 1
+    || !count_
+    || p99_ >= period_
+  )
+    return 0;
+  auto const max_delay =
+    static_cast<std::int64_t>(std::llround(static_cast<double>(period_) * config_.policy.delay_cap_ratio));
+  return std::clamp<std::int64_t>(period_ - p99_ - config_.safety_margin_ns, 0, max_delay);
+}
+
 auto FramePacer::record_work(std::int64_t work_and_render_ns) -> void {
+  if (config_.fast_mode || config_.pseudo_slow != 1) return;
+  auto const first  = count_ == 0;
   samples_[cursor_] = std::max<std::int64_t>(0, work_and_render_ns);
   cursor_           = (cursor_ + 1) % samples_.size();
   count_            = std::min(count_ + 1, samples_.size());
@@ -100,12 +155,22 @@ auto FramePacer::record_work(std::int64_t work_and_render_ns) -> void {
   auto const rank   = static_cast<std::ptrdiff_t>((99 * count_ - 1) / 100);
   auto const nth    = sorted.begin() + rank;
   std::nth_element(sorted.begin(), nth, sorted.begin() + static_cast<std::ptrdiff_t>(count_));
-  p99_ = *nth;
+  p99_              = *nth;
+  auto const target = target_delay_ns();
+  if (first) {
+    delay_ = target;
+    return;
+  }
+  auto const max_rise =
+    std::max<std::int64_t>(1, std::llround(static_cast<double>(period_) * config_.policy.rise_ratio));
+  auto const max_fall =
+    std::max<std::int64_t>(max_rise, std::llround(static_cast<double>(period_) * config_.policy.fall_ratio));
+  delay_ = std::clamp(target, delay_ - max_fall, delay_ + max_rise);
 }
 
 auto FramePacer::dynamic_delay_ns() const -> std::int64_t {
-  if (config_.uncapped || !config_.frame_delay || !count_ || p99_ >= period_) return 0;
-  return std::max<std::int64_t>(0, period_ - p99_ - config_.safety_margin_ns);
+  if (config_.uncapped || !config_.frame_delay || config_.fast_mode || config_.pseudo_slow != 1 || !count_) return 0;
+  return delay_;
 }
 
 auto FramePacer::begin_frame() -> void { begin_at(now_ns()); }
@@ -122,8 +187,9 @@ auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64
     config_.uncapped
     || config_.fast_mode
     || config_.pseudo_slow != 1
-    || refresh < 500'000
-    || refresh > 100'000'000
+    || sample.variable
+    || refresh < min_refresh_ns
+    || refresh > max_refresh_ns
     || sample.time_ns <= 0
     || sample.time_ns > now + refresh
     || now - sample.time_ns > 3 * refresh
@@ -143,22 +209,34 @@ auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64
                      && (std::abs(previous_.refresh_ns - refresh) > refresh / 100
                          || std::abs(phase(sample.time_ns - previous_.time_ns)) > refresh / 50);
   previous_           = sample;
-  if (anchored_ && (!on_grid || sample.variable || unstable)) return 0;
-  anchored_           = true;
-  auto const limit    = std::min<std::int64_t>(250'000, period_ / 50);
-  auto       error_ns = phase(sample.time_ns - target);
-  if (divided && !sample.variable) {
+  if (anchored_ && (!on_grid || unstable)) return 0;
+  auto const initial = !anchored_;
+  if (initial && unstable) return 0;
+  anchored_     = true;
+  auto error_ns = phase(sample.time_ns - target);
+  if (divided) {
     // Subdivide the whole refresh, retaining the fractional ns at odd periods.
     auto const offset  = ((target - sample.time_ns) % refresh + refresh) % refresh;
     auto const nearest = (offset * divisor + refresh / 2) / refresh;
     error_ns           = nearest * refresh / divisor - offset;
   }
+  auto const limit = std::min<std::int64_t>(vblank_clamp_ns, period_ / 50);
+  if (initial) {
+    auto const step = divided ? refresh / divisor : refresh;
+    if (error_ns < -limit && target - period_ + error_ns < now && error_ns + step <= std::max(period_, step))
+      error_ns += step;
+    return error_ns;
+  }
   return std::clamp(error_ns, -limit, limit);
 }
 
+auto FramePacer::present_throttled(PresentQuery query) const noexcept -> bool {
+  auto const hz = (query.tick_hz > 0 ? query.tick_hz : config_.tick_hz) * config_.pseudo_slow;
+  return !query.fast_mode && query.display_hz >= 10 && query.display_hz < hz * .98;
+}
+
 auto FramePacer::present_due(double display_hz, bool rendered) noexcept -> bool {
-  auto const hz = config_.tick_hz * config_.pseudo_slow;
-  if (!(display_hz >= 10 && display_hz < hz * .98) || config_.fast_mode) {
+  if (!present_throttled({display_hz, config_.tick_hz, config_.fast_mode})) {
     credit_ = 0;
     due_    = false;
     return rendered;

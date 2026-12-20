@@ -1,9 +1,9 @@
 #include "DirectInput.hpp"
+import std;
 #include "../gstd/EngineServices.hpp"
 #include "../Compatibility.hpp"
-#include <array>
 #include <SDL3/SDL_events.h>
-import dnh.engine.platform;
+import dnc.engine.platform;
 
 using namespace gstd;
 using namespace directx;

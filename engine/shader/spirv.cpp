@@ -3,7 +3,7 @@ module;
 
 #include <cstdint>
 
-module dnh.engine.shader;
+module dnc.engine.shader;
 import std;
 
 namespace engine::shader {
@@ -102,6 +102,8 @@ enum class Dx : std::uint8_t {
   dcl_temps_op           = 104,
   dcl_indexable_temp_op  = 105,
   dcl_global_flags_op    = 106,
+  deriv_rtx_coarse_op    = 122,
+  deriv_rty_coarse_op    = 124,
   rcp_op                 = 129
 };
 
@@ -111,7 +113,7 @@ using enum Dx;
   // Reserved slots and opcodes outside the translated subset must fail before reading operands.
   return value <= 129
       && value != 53
-      && (value < 107 || value == 129)
+      && (value < 107 || value == 122 || value == 124 || value == 129)
       && (value < 91 || value > 94)
       && (value < 4 || value > 6)
       && value != 9
@@ -172,6 +174,8 @@ static_assert(
   case rcp_op                :
   case itof_op               :
   case utof_op               :
+  case deriv_rtx_coarse_op   :
+  case deriv_rty_coarse_op   :
   case deriv_rtx_op          :
   case deriv_rty_op          : return 0x2000u;
   default                    : return 0;
@@ -191,6 +195,7 @@ auto put(Words& section, Op op, Args args) -> void { append(section, op, args); 
 struct Builder {
   Words annotations, types, body;
   Word  bound = 1;
+  bool  derivative_control{};
 
   auto id() noexcept -> Word { return bound++; }
 
@@ -212,7 +217,9 @@ struct Builder {
     Word first, second, result;
   };
 
-  std::vector<Cached> vectors, pointers;
+  std::vector<Cached>                 vectors, pointers;
+  std::unordered_map<Word, Word>      numbers, literals;
+  std::map<std::array<Word, 4>, Word> composites;
 
   auto vec(Word scalar, Word count = 4) -> Word {
     if (count == 1) return scalar;
@@ -243,15 +250,32 @@ struct Builder {
   }
 
   auto number(Word value) -> Word {
+    auto [it, inserted] = numbers.try_emplace(value, 0);
+    if (!inserted) return it->second;
     auto const result = id();
     put(types, constant, {u, result, value});
-    return result;
+    return it->second = result;
   }
 
   auto literal(Word value) -> Word {
+    auto [it, inserted] = literals.try_emplace(value, 0);
+    if (!inserted) return it->second;
     auto const x = number(value), result = id();
     put(types, constant_composite, {raw, result, x, x, x, x});
-    return result;
+    return it->second = result;
+  }
+
+  auto composite(std::array<Word, 4> const& values) -> Word {
+    if (values[0] == values[1] && values[0] == values[2] && values[0] == values[3]) return literal(values[0]);
+    auto [it, inserted] = composites.try_emplace(values, 0);
+    if (!inserted) return it->second;
+    auto const result = id();
+    put(
+      types,
+      constant_composite,
+      {raw, result, number(values[0]), number(values[1]), number(values[2]), number(values[3])}
+    );
+    return it->second = result;
   }
 
   Word const zero = literal(0);
@@ -274,6 +298,7 @@ struct Builder {
     words            = {magic, version, 0, bound, 0};
     put(words, capability, {1});
     if (query) put(words, capability, {50});
+    if (derivative_control) put(words, capability, {51});  // DerivativeControl
     put(words, import_set, {glsl, 0x4c534c47, 0x6474732e, 0x3035342e, 0});
     put(words, memory_model, {0, 1});
     auto entry = Words{pixel ? 4u : 0u, main_id, 0x6e69616d, 0};
@@ -637,23 +662,28 @@ struct Translator: Builder {
     return emit(type, shuffle, {value, value, swizzle & 3u, (swizzle >> 2u) & 3u, (swizzle >> 4u) & 3u, swizzle >> 6u});
   }
 
-  auto read(Operand const& a, Word type) -> Word {
+  enum class RawModifier : std::uint8_t { reject, float_op, int_op };
+
+  auto read(Operand const& a, Word type, RawModifier raw_mod = RawModifier::reject) -> Word {
     Word value{};
     if (a.mask) return fail("source needs swizzle or scalar selection");
     if (a.immediate.size() == 1) value = literal(a.immediate.front());
-    else if (a.immediate.size() == 4) {
-      value           = id();
-      auto const data = a.immediate;
-      put(types, constant_composite, {raw, value, number(data[0]), number(data[1]), number(data[2]), number(data[3])});
-    } else value = emit(raw, load, {address(a)});
-    auto const actual = type == raw && a.modifier ? floats : type;
-    value             = cast(actual, permute(raw, value, a.swizzle));
+    else if (a.immediate.size() == 4)
+      value = composite({a.immediate[0], a.immediate[1], a.immediate[2], a.immediate[3]});
+    else value = emit(raw, load, {address(a)});
+    auto actual = type;
+    if (type == raw && a.modifier) {
+      if (raw_mod == RawModifier::float_op) actual = floats;
+      else if (raw_mod == RawModifier::int_op) actual = ints;
+      else return unsupported("unsupported operand modifier");
+    }
+    value = cast(actual, permute(raw, value, a.swizzle));
     if (a.modifier & 2u) value = emit(actual, ext_inst, {glsl, actual == ints ? 5u : 4u, value});
     if (a.modifier & 1u) value = emit(actual, actual == ints ? ineg : fneg, {value});
     return actual == type ? value : bits(actual, value);
   }
 
-  auto source(Word type) -> Word { return read(operand(), type); }
+  auto source(Word type, RawModifier raw_mod = RawModifier::reject) -> Word { return read(operand(), type, raw_mod); }
 
   auto write(Operand const& dest, Word type, Word value) -> void {
     if (dest.kind == 13) {
@@ -861,10 +891,10 @@ struct Translator: Builder {
     case imul_op    :
     case umul_op    :
     case udiv_op    : product(op, dest); return;
-    case mov_op     : write(dest, raw, source(raw)); return;
+    case mov_op     : write(dest, raw, source(raw, RawModifier::float_op)); return;
     case movc_op    : {
-      auto const cond = emit(flags, ine, {source(raw), zero});
-      auto const a = source(raw), b = source(raw);
+      auto const cond = emit(flags, ine, {source(raw, RawModifier::float_op), zero});
+      auto const a = source(raw, RawModifier::float_op), b = source(raw, RawModifier::float_op);
       write(dest, raw, emit(raw, select, {cond, a, b}));
       return;
     }
@@ -928,6 +958,8 @@ struct Translator: Builder {
       {ftou_op, fp, ui, to_uint, 0, true},
       {itof_op, si, fp, from_int, 0, true},
       {utof_op, ui, fp, from_uint, 0, true},
+      {deriv_rtx_coarse_op, fp, fp, ddx_coarse, 0, true},
+      {deriv_rty_coarse_op, fp, fp, ddy_coarse, 0, true},
       {deriv_rtx_op, fp, fp, ddx, 0, true},
       {deriv_rty_op, fp, fp, ddy, 0, true},
       {min_op, fp, fp, ext_inst, 79},
@@ -949,12 +981,17 @@ struct Translator: Builder {
     auto const type = [&](Kind k) { return k == fp ? floats : k == si ? ints : k == mask ? flags : raw; };
     for (auto const& rule: rules) {
       if (rule.code != op) continue;
-      if ((op == deriv_rtx_op || op == deriv_rty_op) && result.stage != ShaderStage::pixel) {
+      bool const coarse = op == deriv_rtx_coarse_op || op == deriv_rty_coarse_op;
+      derivative_control |= coarse;
+      if ((coarse || op == deriv_rtx_op || op == deriv_rty_op) && result.stage != ShaderStage::pixel) {
         fail("vertex derivatives");
         return;
       }
-      auto const src = type(rule.in), dst = type(rule.out), a = source(src);
-      auto       b = rule.unary ? 0u : source(src);
+      auto const int_raw =
+        op == and_op || op == or_op || op == xor_op || op == not_op || op == ishl_op || op == ieq_op || op == ine_op;
+      auto const raw_mod = int_raw ? RawModifier::int_op : RawModifier::reject;
+      auto const src = type(rule.in), dst = type(rule.out), a = source(src, raw_mod);
+      auto       b = rule.unary ? 0u : source(src, raw_mod);
       if (op == ishl_op || op == ishr_op || op == ushr_op) b = emit(src, bit_and, {b, cast(src, literal(31))});
       auto const value = rule.extension
                          ? (rule.unary ? emit(dst, ext_inst, {glsl, rule.extension, a})
@@ -1078,7 +1115,7 @@ struct Translator: Builder {
       token           = code[pos];
       opcode          = token & 2047u;
       auto const size = (token >> 24u) & 127u;
-      if (!supported(opcode)) {
+      if (!supported(opcode) || (model < 0x50 && (opcode == 122 || opcode == 124))) {
         unsupported("unimplemented DXBC opcode");
         return;
       }

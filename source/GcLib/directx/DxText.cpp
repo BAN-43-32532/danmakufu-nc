@@ -1,7 +1,6 @@
 #include "DxText.hpp"
-#include <string_view>
-import dnh.engine.unicode;
-#include <vector>
+import std;
+import dnc.engine.unicode;
 #include "DirectGraphics.hpp"
 #include "DxUtility.hpp"
 #include "RenderObject.hpp"
@@ -87,8 +86,14 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont) {
   if (typeBorder == DxFont::BORDER_SHADOW) style.shadow_offset_x = style.shadow_offset_y = widthBorder;
   std::wstring glyph;
   engine::text::append_point(glyph, static_cast<char32_t>(code));
-  auto result = session.atlas.layout(utf8(glyph), style);
-  if (!result) throw gstd::wexception(StringUtility::Format(L"DirectWrite glyph layout failed U+%04X", code).c_str());
+  auto const start_epoch = session.atlas.epoch();
+  auto const start_page  = session.atlas.page();
+  auto       result      = session.atlas.layout(utf8(glyph), style);
+  if (!result) { gstd::RuntimeFailure::report(StringUtility::Format(L"DirectWrite glyph layout failed U+%04X", code)); return {}; }
+  if (session.atlas.epoch() != start_epoch || session.atlas.page() != start_page) {
+    result = session.atlas.layout(utf8(glyph), style);
+    if (!result) { gstd::RuntimeFailure::report(StringUtility::Format(L"DirectWrite glyph layout failed U+%04X", code)); return {}; }
+  }
   quads = std::move(*result);
   textures_.clear();
   for (auto const& page: quads.pages) {
@@ -149,22 +154,6 @@ ref_count_ptr<DxChar> DxCharCache::GetChar(DxCharCacheKey& key)
 	bool bExist = mapCache_.find(key) != mapCache_.end();
 	if (bExist) {
 		res = mapCache_[key];
-		/*
-		//キーの優先順位をトップにする
-		int tPri = mapKeyPri_[key];
-		mapPriKey_.erase(tPri);
-
-		countPri_++;
-		int nPri = countPri_;
-		mapKeyPri_[key] = nPri;
-		mapPriKey_[nPri] = key;
-
-		if(countPri_ >= INT_MAX)
-		{
-			//再配置
-			_arrange();
-		}
-		*/
 	}
 	return res;
 }
@@ -178,16 +167,6 @@ void DxCharCache::AddChar(DxCharCacheKey& key, ref_count_ptr<DxChar> value)
 
 	if (mapCache_.size() >= sizeMax_) {
 		mapCache_.clear();
-		/*
-		//優先度の低いキャッシュを削除
-		std::map<int, DxCharCacheKey>::iterator itrMinPri = mapPriKey_.begin();
-		int minPri = itrMinPri->first;
-		DxCharCacheKey keyMinPri = itrMinPri->second;
-
-		mapCache_.erase(keyMinPri);
-		mapKeyPri_.erase(keyMinPri);
-		mapPriKey_.erase(minPri);
-		*/
 	}
 }
 
@@ -228,6 +207,7 @@ DxTextScanner::DxTextScanner(std::vector<wchar_t>& buf)
 void DxTextScanner::init_buffer(std::vector<wchar_t>& buf)
 {
 	buffer_ = buf;
+	if (buffer_.empty() || buffer_.back()) buffer_.push_back(0);
 	pointer_ = buffer_.begin();
 
 	line_ = 1;
@@ -245,6 +225,7 @@ wchar_t DxTextScanner::_NextChar()
 		memcpy(&source[0], &buffer_[0], source.size() * sizeof(wchar_t));
 		std::wstring log = StringUtility::Format(L"_NextChar(Text):すでに文字列終端です -> %s", source.c_str());
 		_RaiseError(log);
+		return 0;
 	}
 
 	pointer_++;
@@ -255,7 +236,7 @@ wchar_t DxTextScanner::_NextChar()
 }
 void DxTextScanner::_SkipComment()
 {
-	while (true) {
+	while (!failed_) {
 		std::vector<wchar_t>::iterator posStart = pointer_;
 		_SkipSpace();
 
@@ -265,13 +246,13 @@ void DxTextScanner::_SkipComment()
 			std::vector<wchar_t>::iterator tPos = pointer_;
 			ch = _NextChar();
 			if (ch == L'/') { // "//"
-				while (true) {
+				while (!failed_) {
 					ch = _NextChar();
 					if (ch == L'\r' || ch == L'\n')
 						break;
 				}
 			} else if (ch == L'*') { // "/*"-"*/"
-				while (true) {
+				while (!failed_) {
 					ch = _NextChar();
 					if (ch == L'*') {
 						ch = _NextChar();
@@ -302,7 +283,8 @@ void DxTextScanner::_SkipSpace()
 }
 void DxTextScanner::_RaiseError(std::wstring str)
 {
-	throw gstd::wexception(str.c_str());
+	if (!failed_) gstd::RuntimeFailure::report(std::move(str));
+	failed_ = true;
 }
 bool DxTextScanner::_IsTextStartSign()
 {
@@ -364,6 +346,7 @@ DxTextToken& DxTextScanner::Next()
 		memcpy(&source[0], &buffer_[0], source.size() * sizeof(wchar_t));
 		std::wstring log = StringUtility::Format(L"Next(Text):すでに終端です -> %s", source.c_str());
 		_RaiseError(log);
+		return token_ = DxTextToken(DxTextToken::TK_EOF, L"");
 	}
 
 	_SkipComment(); //コメントをとばします
@@ -471,7 +454,7 @@ DxTextToken& DxTextScanner::Next()
 		case L'"': {
 			ch = _NextChar(); //1つ進めて
 			wchar_t pre = ch;
-			while (true) {
+			while (!failed_) {
 				if (ch == L'"' && pre != L'\\')
 					break;
 				pre = ch;
@@ -562,7 +545,7 @@ DxTextToken& DxTextScanner::Next()
 }
 bool DxTextScanner::HasNext()
 {
-	return pointer_ != buffer_.end() && *pointer_ != L'\0' && token_.GetType() != DxTextToken::TK_EOF;
+	return !failed_ && pointer_ != buffer_.end() && *pointer_ != L'\0' && token_.GetType() != DxTextToken::TK_EOF;
 }
 void DxTextScanner::CheckType(DxTextToken& tok, int type)
 {
@@ -617,21 +600,21 @@ int DxTextScanner::GetCurrentPosition()
 std::wstring& DxTextToken::GetIdentifier()
 {
 	if (type_ != TK_ID) {
-		throw gstd::wexception(L"DxTextToken::GetIdentifier:データのタイプが違います");
+		{ gstd::RuntimeFailure::report(L"DxTextToken::GetIdentifier:データのタイプが違います"); }
 	}
 	return element_;
 }
 std::wstring DxTextToken::GetString()
 {
-	if (type_ != TK_STRING) {
-		throw gstd::wexception(L"DxTextToken::GetString:データのタイプが違います");
+	if (type_ != TK_STRING || element_.size() < 2) {
+		{ gstd::RuntimeFailure::report(L"DxTextToken::GetString:データのタイプが違います"); return {}; }
 	}
 	return element_.substr(1, element_.size() - 2);
 }
 int DxTextToken::GetInteger()
 {
 	if (type_ != TK_INT) {
-		throw gstd::wexception(L"DxTextToken::GetInterger:データのタイプが違います");
+		{ gstd::RuntimeFailure::report(L"DxTextToken::GetInterger:データのタイプが違います"); return {}; }
 	}
 	int res = StringUtility::ToInteger(element_);
 	return res;
@@ -639,7 +622,7 @@ int DxTextToken::GetInteger()
 double DxTextToken::GetReal()
 {
 	if (type_ != TK_REAL && type_ != TK_INT) {
-		throw gstd::wexception(L"DxTextToken::GetReal:データのタイプが違います");
+		{ gstd::RuntimeFailure::report(L"DxTextToken::GetReal:データのタイプが違います"); return {}; }
 	}
 
 	double res = StringUtility::ToDouble(element_);
@@ -672,6 +655,7 @@ DxTextRenderObject::DxTextRenderObject()
 
 	angle_ = woo::Vec3(0.0f, 0.0f, 0.0f);
 	scale_ = woo::Vec3(1.0f, 1.0f, 1.0f);
+	color_ = D3DCOLOR_ARGB(255, 255, 255, 255);
 	center_ = woo::Vec2(0.0f, 0.0f);
 	bAutoCenter_ = true;
 	bPermitCamera_ = true;
@@ -783,6 +767,7 @@ DxTextRenderer::DxTextRenderer()
 }
 DxTextRenderer::~DxTextRenderer()
 {
+	if (thisBase_ == this) thisBase_ = nullptr;
 }
 bool DxTextRenderer::Initialize()
 {
@@ -819,7 +804,7 @@ ref_count_ptr<DxTextLine> DxTextRenderer::_GetTextInfoSub(std::wstring text, DxT
 	wchar_t* pText = const_cast<wchar_t*>(text.data());
 	wchar_t* eText = const_cast<wchar_t*>(text.data() + text.size());
 	while (true) {
-		if (*pText == L'\0' || pText >= eText)
+		if (pText >= eText || *pText == L'\0')
 			break;
 
 		//文字コード
@@ -877,7 +862,7 @@ gstd::ref_count_ptr<DxTextInfo> DxTextRenderer::GetTextInfo(DxText* dxText)
 	ref_count_ptr<Font> fontTemp;
 
 	HDC hDC = ::GetDC(NULL);
-	HFONT oldFont = (HFONT)SelectObject(hDC, winFont_.GetHandle());
+	HFONT const oldFont = (HFONT)SelectObject(hDC, winFont_.GetHandle());
 
 	bool bEnd = false;
 	int totalWidth = 0;
@@ -932,7 +917,7 @@ gstd::ref_count_ptr<DxTextInfo> DxTextRenderer::GetTextInfo(DxText* dxText)
 					ref_count_ptr<DxTextTag_Ruby> tag = new DxTextTag_Ruby();
 					tag->SetTagIndex(indexTag);
 
-					while (true) {
+					while (!scan.HasError()) {
 						tok = scan.Next();
 						if (tok.GetType() == DxTextScanner::TOKEN_TAG_END)
 							break;
@@ -954,8 +939,8 @@ gstd::ref_count_ptr<DxTextInfo> DxTextRenderer::GetTextInfo(DxText* dxText)
 					ref_count_ptr<DxTextLine> textLineRuby = textLine;
 					textLine = _GetTextInfoSub(text, dxText, res, textLine, hDC, totalWidth, totalHeight);
 
-					SIZE sizeText;
-					::GetTextExtentPoint32(hDC, &text[0], text.size(), &sizeText);
+					SIZE sizeText{};
+					if (!text.empty()) ::GetTextExtentPoint32(hDC, text.data(), text.size(), &sizeText);
 					int rubyWidth = dxText->GetFontSize() / 2;
 					std::wstring sRuby = tag->GetRuby();
 					int rubyCount = StringUtility::CountAsciiSizeCharacter(sRuby);
@@ -979,7 +964,9 @@ gstd::ref_count_ptr<DxTextInfo> DxTextRenderer::GetTextInfo(DxText* dxText)
 						tag->SetRenderText(dxTextRuby);
 
 						int currentCodeCount = textLineRuby->GetTextCodes().size();
-						if (codeCount == currentCodeCount) {
+						if (textLine == NULL) {
+							bEnd = true;
+						} else if (codeCount == currentCodeCount) {
 							//タグが完全に次の行に回る場合
 							tag->SetTagIndex(0);
 							textLine->tag_.push_back(tag);
@@ -995,7 +982,7 @@ gstd::ref_count_ptr<DxTextInfo> DxTextRenderer::GetTextInfo(DxText* dxText)
 					tag->SetTagIndex(indexTag);
 
 					bool bClear = false;
-					while (true) {
+					while (!scan.HasError()) {
 						tok = scan.Next();
 						if (tok.GetType() == DxTextScanner::TOKEN_TAG_END)
 							break;
@@ -1011,21 +998,22 @@ gstd::ref_count_ptr<DxTextInfo> DxTextRenderer::GetTextInfo(DxText* dxText)
 
 					if (bClear) {
 						widthBorder = dxFont.GetBorderType() != DxFont::BORDER_NONE ? dxFont.GetBorderWidth() : 0;
+						SelectObject(hDC, winFont_.GetHandle());
 						fontTemp = NULL;
-						oldFont = (HFONT)SelectObject(hDC, winFont_.GetHandle());
 					} else {
 						widthBorder = font.GetBorderType() != DxFont::BORDER_NONE ? font.GetBorderWidth() : 0;
-						fontTemp = new Font();
-						fontTemp->CreateFontIndirect(logFont);
+						ref_count_ptr<Font> nextFont = new Font();
+						nextFont->CreateFontIndirect(logFont);
 						font.SetLogFont(logFont);
-						oldFont = (HFONT)SelectObject(hDC, fontTemp->GetHandle());
+						SelectObject(hDC, nextFont->GetHandle());
+						fontTemp = nextFont;
 					}
 					tag->SetFont(font);
-					textLine->tag_.push_back(tag);
+					if (textLine != NULL) textLine->tag_.push_back(tag);
 				} else {
 					std::wstring text = DxTextScanner::TAG_START;
 					text += tok.GetElement();
-					while (true) {
+					while (!scan.HasError()) {
 						if (tok.GetType() == DxTextScanner::TOKEN_TAG_END)
 							break;
 						tok = scan.Next();
@@ -1046,13 +1034,14 @@ gstd::ref_count_ptr<DxTextInfo> DxTextRenderer::GetTextInfo(DxText* dxText)
 		text = _ReplaceRenderText(text);
 		if (text.size() > 0) {
 			textLine = _GetTextInfoSub(text, dxText, res, textLine, hDC, totalWidth, totalHeight);
-			res->AddTextLine(textLine);
+			if (textLine != NULL) res->AddTextLine(textLine);
 		}
 	}
 
 	res->totalWidth_ = totalWidth + widthBorder;
 	res->totalHeight_ = totalHeight + widthBorder;
 	::SelectObject(hDC, oldFont);
+	fontTemp = NULL;
 	::ReleaseDC(NULL, hDC);
 	return res;
 }
@@ -1068,7 +1057,7 @@ std::wstring DxTextRenderer::_ReplaceRenderText(std::wstring& text)
 	return text;
 }
 
-void DxTextRenderer::sync_atlas() {
+directx::GraphicsSession& DxTextRenderer::sync_atlas() {
   auto& session = DirectGraphics::GetBase()->session;
   auto  scale   = session.raster_scale();
   if (raster_scale != scale) {
@@ -1079,6 +1068,7 @@ void DxTextRenderer::sync_atlas() {
     cache_.Clear();
     atlas_epoch = session.atlas.epoch();
   }
+  return session;
 }
 
 void DxTextRenderer::_CreateRenderObject(
@@ -1137,8 +1127,7 @@ void DxTextRenderer::_CreateRenderObject(
     // キャッシュに存在するか確認
     keyFont.code_ = code;
     keyFont.font_ = dxFont;
-    auto& session = DirectGraphics::GetBase()->session;
-    sync_atlas();
+    auto& session = sync_atlas();
     ref_count_ptr<DxChar> dxChar = cache_.GetChar(keyFont);
     if (dxChar == NULL) {
       // キャッシュにない場合、作成して追加
@@ -1172,72 +1161,67 @@ gstd::ref_count_ptr<DxTextRenderObject> DxTextRenderer::CreateRenderObject(DxTex
 {
 	{
 		Lock lock(lock_);
-		gstd::ref_count_ptr<DxTextRenderObject> objRender = new DxTextRenderObject();
-		objRender->SetPosition(dxText->GetPosition());
-		objRender->SetVertexColor(dxText->GetVertexColor());
-		objRender->SetPermitCamera(dxText->IsPermitCamera());
-		objRender->SetShader(dxText->GetShader());
+		gstd::ref_count_ptr<DxTextRenderObject> objRender;
+		for (int attempt = 0; attempt < 2; ++attempt) {
+			auto& session = sync_atlas();
+			auto const start_epoch = session.atlas.epoch();
+			auto const start_page  = session.atlas.page();
+			objRender = new DxTextRenderObject();
+			objRender->SetPosition(dxText->GetPosition());
+			objRender->SetVertexColor(dxText->GetVertexColor());
+			objRender->SetPermitCamera(dxText->IsPermitCamera());
+			objRender->SetShader(dxText->GetShader());
 
-		DxFont dxFont = dxText->GetFont();
-		int linePitch = dxText->GetLinePitch();
-		int widthMax = dxText->GetMaxWidth();
-		int heightMax = dxText->GetMaxHeight();
-		RECT margin = dxText->GetMargin();
-		int alignmentHorizontal = dxText->GetHorizontalAlignment();
-		int alignmentVertical = dxText->GetVerticalAlignment();
-		POINT pos;
-		ZeroMemory(&pos, sizeof(POINT));
-		bool bAutoIndent = textInfo->IsAutoIndent();
+			DxFont dxFont = dxText->GetFont();
+			int linePitch = dxText->GetLinePitch();
+			int widthMax = dxText->GetMaxWidth();
+			int heightMax = dxText->GetMaxHeight();
+			RECT margin = dxText->GetMargin();
+			int alignmentHorizontal = dxText->GetHorizontalAlignment();
+			int alignmentVertical = dxText->GetVerticalAlignment();
+			POINT pos;
+			ZeroMemory(&pos, sizeof(POINT));
+			bool bAutoIndent = textInfo->IsAutoIndent();
 
-		switch (alignmentVertical) {
-		case ALIGNMENT_TOP:
-			break;
-		case ALIGNMENT_CENTER: {
-			int cy = pos.y + heightMax / 2;
-			pos.y = cy - textInfo->totalHeight_ / 2;
-			break;
-		}
-		case ALIGNMENT_BOTTOM: {
-			int by = pos.y + heightMax;
-			pos.y = by - textInfo->totalHeight_;
-			break;
-		}
-		}
-		pos.y += margin.top;
-
-		int heightTotal = 0;
-		int countLine = textInfo->textLine_.size();
-		int lineStart = textInfo->GetValidStartLine() - 1;
-		int lineEnd = textInfo->GetValidEndLine() - 1;
-		for (int iLine = lineStart; iLine <= lineEnd; iLine++) {
-			gstd::ref_count_ptr<DxTextLine> textLine = textInfo->GetTextLine(iLine);
-			pos.x = 0; //dxText->GetPosition().x;
-			if (iLine == 0)
-				pos.x += margin.left;
-			switch (alignmentHorizontal) {
-			case ALIGNMENT_LEFT:
-				if (iLine >= 1 && bAutoIndent)
-					pos.x = dxText->GetFontSize();
+			switch (alignmentVertical) {
+			case ALIGNMENT_TOP:
 				break;
-			case ALIGNMENT_CENTER: {
-				int cx = pos.x + widthMax / 2;
-				pos.x = cx - textLine->width_ / 2;
+			case ALIGNMENT_CENTER:
+				pos.y += heightMax / 2 - textInfo->totalHeight_ / 2;
+				break;
+			case ALIGNMENT_BOTTOM:
+				pos.y += heightMax - textInfo->totalHeight_;
 				break;
 			}
-			case ALIGNMENT_RIGHT: {
-				int rx = pos.x + widthMax;
-				pos.x = rx - textLine->width_;
-				break;
+			pos.y += margin.top;
+			int heightTotal = 0;
+			int lineStart = textInfo->GetValidStartLine() - 1;
+			int lineEnd = textInfo->GetValidEndLine() - 1;
+			for (int iLine = lineStart; iLine <= lineEnd; iLine++) {
+				gstd::ref_count_ptr<DxTextLine> textLine = textInfo->GetTextLine(iLine);
+				pos.x = iLine == 0 ? margin.left : 0;
+				switch (alignmentHorizontal) {
+				case ALIGNMENT_LEFT:
+					if (iLine >= 1 && bAutoIndent)
+						pos.x = dxText->GetFontSize();
+					break;
+				case ALIGNMENT_CENTER:
+					pos.x += widthMax / 2 - textLine->width_ / 2;
+					break;
+				case ALIGNMENT_RIGHT:
+					pos.x += widthMax - textLine->width_;
+					break;
+				}
+				heightTotal += textLine->height_ + linePitch;
+				if (heightTotal > heightMax)
+					break;
+				_CreateRenderObject(objRender, pos, dxFont, textLine);
+				if (attempt == 0 && (session.atlas.epoch() != start_epoch || session.atlas.page() != start_page))
+					break;
+				pos.y += textLine->height_ + linePitch;
 			}
-			}
-
-			heightTotal += textLine->height_ + linePitch;
-			if (heightTotal > heightMax)
+			if (session.atlas.epoch() == start_epoch && session.atlas.page() == start_page)
 				break;
-
-			_CreateRenderObject(objRender, pos, dxFont, textLine);
-
-			pos.y += textLine->height_ + linePitch;
 		}
 		return objRender;
 	}
@@ -1263,25 +1247,26 @@ void DxTextRenderer::Render(DxText* dxText, gstd::ref_count_ptr<DxTextInfo> text
 bool DxTextRenderer::AddFontFromFile(std::wstring path) {
   Lock guard(lock_);
   path = PathProperty::GetUnique(path);
+  auto fail = [](std::wstring message) { Logger::WriteTop(message); return false; };
   if (fonts.contains(path)) return true;
   ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
   if (reader == NULL)
-    throw gstd::wexception(StringUtility::Format(L"フォントファイルが見つかりません(%s)", path.c_str()).c_str());
+    return fail(StringUtility::Format(L"フォントファイルが見つかりません(%s)", path.c_str()));
   if (!reader->Open())
-    throw gstd::wexception(StringUtility::Format(L"フォントファイルを開けません(%s)", path.c_str()).c_str());
+    return fail(StringUtility::Format(L"フォントファイルを開けません(%s)", path.c_str()));
 
   int        size = reader->GetFileSize();
   ByteBuffer buf;
-  if (size <= 0 || size > 128 * 1024 * 1024) throw gstd::wexception(L"Invalid font size");
+  if (size <= 0 || size > 128 * 1024 * 1024) return fail(L"Invalid font size");
   buf.SetSize(size);
   if (reader->Read(buf.GetPointer(), size) != DWORD(size))
-    throw gstd::wexception((L"Font read failed " + path).c_str());
+    return fail((L"Font read failed " + path));
 
   DWORD                              count = 0;
   std::unique_ptr<void, FontRelease> handle(AddFontMemResourceEx(buf.GetPointer(), size, nullptr, &count));
   auto&                              session = DirectGraphics::GetBase()->session;
   if (!handle || !session.atlas.install_font(std::as_bytes(std::span(buf.GetPointer(), size))))
-    throw gstd::wexception((L"Cannot register font " + path).c_str());
+    return fail((L"Cannot register font " + path));
   fonts.emplace(path, std::move(handle));
   ++session.fonts;
   cache_.Clear();

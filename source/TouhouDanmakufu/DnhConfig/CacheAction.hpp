@@ -1,21 +1,19 @@
 #pragma once
-#include <string>
 
-struct CacheResult {
-  bool success{};
-  std::wstring status;
-};
+#include "../../../engine/platform/config_text.hpp"
+namespace ui = engine::config_text;
+using ui::CacheResult;
 
-CacheResult cache_action(bool compile);
+CacheResult cache_action(bool compile, int page);
 class CacheJob {
   struct State;
-  State* state_{};
+  std::unique_ptr<State> state_;
 public:
-  CacheJob() = default;
+  CacheJob();
   CacheJob(CacheJob const&) = delete;
   CacheJob& operator=(CacheJob const&) = delete;
   ~CacheJob();
   bool busy() const { return state_ != nullptr; }
-  void start(bool compile);
+  bool start(bool compile, int page);
   bool poll(CacheResult&);
 };

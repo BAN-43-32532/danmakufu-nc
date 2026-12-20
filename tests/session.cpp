@@ -1,12 +1,12 @@
 #include <cstdio>
 #include <cstdlib>
-#include <exception>
 #define SDL_MAIN_HANDLED
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #undef main
-import dnh.engine.session;
+import std;
+import dnc.engine.session;
 
 namespace {
 unsigned fault{}, depth{};
@@ -62,7 +62,9 @@ int main(int argc, char**) {
   std::uint64_t ticket{};
   check(catalog.resolve(core.context.files, L"session.dnh", {}, ticket).has_value());
   check(catalog.publish(ticket, L"path", {}));
-  catalog.change([] {});
+  catalog.change([] { return false; });
+  check(catalog.lookup(L"path", [](auto const&) { return true; }));
+  catalog.change([] { return true; });
   check(!catalog.lookup(L"path", [](auto const&) { return true; }));
   check(!catalog.publish(ticket, L"path", {}));
   check(!core.begin_frame());
@@ -77,7 +79,13 @@ int main(int argc, char**) {
   bool drained{};
   check(core.context.jobs.post_loading([&] { drained = true; }));
   core.quiesce();
-  check(drained && !catalog.resolve(core.context.files, L"session.dnh", {}, ticket));
+  bool updated{};
+  catalog.change([&] {
+    updated = true;
+    return true;
+  });
+  check(!updated);
+  check(drained && !core.content.resolve(core.context.files, L"session.dnh", {}, ticket));
   for (unsigned i = 1; i <= static_cast<unsigned>(session::Step::system); ++i) start(i);
   start(0);
   start(0);

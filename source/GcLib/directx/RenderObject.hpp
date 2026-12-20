@@ -1,7 +1,6 @@
 #ifndef __DIRECTX_RENDEROBJECT__
 #define __DIRECTX_RENDEROBJECT__
 
-#include <atomic>
 #include "DxConstant.hpp"
 #include "DxUtility.hpp"
 #include "Shader.hpp"

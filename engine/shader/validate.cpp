@@ -2,7 +2,7 @@ module;
 #include <cstdint>
 
 #include "spirv.hpp"
-module dnh.engine.shader;
+module dnc.engine.shader;
 import std;
 
 namespace engine::shader {
@@ -27,6 +27,7 @@ struct Verifier {
   std::vector<Definition> ids;
   Words                   targets, annotations;
   Word                    section{}, entry{}, model{}, block{}, merge{};
+  bool                    derivative_control{};
   bool                    shader{}, memory{}, origin{}, inside{}, ended{}, terminated{}, variables{};
 
   auto define(Word id, Definition definition) -> bool {
@@ -57,7 +58,8 @@ struct Verifier {
     case capability:
       if (!advance(1) || a.size() != 1) return false;
       if (a[0] == 1) shader = true;
-      return a[0] == 1 || a[0] == 50;
+      if (a[0] == 51) derivative_control = true;
+      return a[0] == 1 || a[0] == 50 || a[0] == 51;
     case import_set:
       return advance(3)
           && a.size() == 5
@@ -147,6 +149,20 @@ struct Verifier {
       if (a.size() < 3 || !is(a[0], Role::type)) return false;
       if (op == constant ? a.size() != 3 : !values(a.subspan(2))) return false;
       return define(a[1], {Role::value, a[0]});
+    case constant_null: {
+      if (a.size() != 2 || !is(a[0], Role::type)) return false;
+      auto const kind = ids[a[0]].type;
+      if (
+        ids[a[0]].storage
+        || kind == type_void
+        || kind == type_function
+        || kind == type_image
+        || kind == type_sampler
+        || kind == type_sampled_image
+      )
+        return false;
+      return define(a[1], {Role::value, a[0]});
+    }
     default: return false;
     }
   }
@@ -218,6 +234,10 @@ struct Verifier {
       )
         return false;
       break;
+    case ddx_coarse:
+    case ddy_coarse:
+      if (!derivative_control || model != 4) return false;
+      [[fallthrough]];
     case query_levels:
     case to_uint     :
     case to_int      :

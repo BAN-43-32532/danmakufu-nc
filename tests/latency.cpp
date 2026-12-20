@@ -1,20 +1,13 @@
-#include <algorithm>
-#include <array>
-#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <expected>
 #include <immintrin.h>
-#include <numeric>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_init.h>
-#include <source_location>
-#include <thread>
-#include <vector>
-import dnh.engine.platform;
-import dnh.engine.graphics;
-import dnh.engine.math;
+import std;
+import dnc.engine.platform;
+import dnc.engine.graphics;
+import dnc.engine.math;
 
 namespace {
 using namespace engine::platform;

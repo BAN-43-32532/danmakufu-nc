@@ -233,6 +233,7 @@ public:
 	DxTextToken& GetToken(); //現在のトークンを取得
 	DxTextToken& Next();
 	bool HasNext();
+	bool HasError() const { return failed_; }
 	void CheckType(DxTextToken& tok, int type);
 	void CheckIdentifer(DxTextToken& tok, std::wstring id);
 	int GetCurrentLine();
@@ -248,13 +249,14 @@ protected:
 	int line_;
 	std::vector<wchar_t> buffer_;
 	std::vector<wchar_t>::iterator pointer_; //今の位置
-	DxTextToken token_; //現在のトークン
+	bool failed_{};
+	DxTextToken token_;
 	boolean bTagScan_;
 
 	wchar_t _NextChar(); //ポインタを進めて次の文字を調べる
 	virtual void _SkipComment(); //コメントをとばす
 	virtual void _SkipSpace(); //空白をとばす
-	virtual void _RaiseError(std::wstring str); //例外を投げます
+	virtual void _RaiseError(std::wstring str);
 	bool _IsTextStartSign();
 	bool _IsTextScan();
 };
@@ -480,7 +482,7 @@ protected:
  std::map<std::wstring, std::unique_ptr<void, FontRelease>> fonts;
  float                                                      raster_scale{};
  std::uint64_t                                              atlas_epoch{};
- void                                                       sync_atlas();
+ directx::GraphicsSession&                                  sync_atlas();
  gstd::Font                                                 winFont_;
  D3DCOLOR                                                   colorVertex_;
  gstd::CriticalSection                                      lock_;

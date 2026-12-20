@@ -23,29 +23,15 @@
 #pragma warning(disable : 4786) //STL Warning抑止
 #pragma warning(disable : 4018) //signed と unsigned の数値を比較
 #pragma warning(disable : 4244) //double' から 'float' に変換
-#include <utility>
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <coroutine>
-#include <condition_variable>
-#include <mutex>
-#include <optional>
-#include <expected>
-#include <list>
-#include <deque>
-#include <span>
-#include <map>
-#include <string>
-#include <vector>
 
 //重複宣言チェックをしない
 //#define __SCRIPT_H__NO_CHECK_DUPLICATED
 
 //-------- 汎用
-import dnh.engine.world;
-import dnh.engine.script;
-import dnh.engine.native;
+import dnc.engine.world;
+import dnc.engine.script;
+import dnc.engine.script.bind;
+import dnc.engine.native;
 namespace gstd {
 class parser;
 
@@ -267,7 +253,10 @@ class value {
 
  public:
   value() = default;
-  value pair(type_data* type,double x,double y){return value(cell_.pair(type,x,y));}
+  void publish() const noexcept { cell_.publish(); }
+  friend class ScriptClientBase;
+  friend struct NativeCalls;
+  auto pair(type_data* type,double x,double y) -> value { return value(cell_.pair(type,x,y)); }
   static value numbers(type_data* type, std::span<double const> data) {
     return value(Cell::numbers(type,data));
   }
@@ -358,20 +347,29 @@ struct LiteralBinding {
   int      number;
 };
 
+// A leaf may mutate engine state but cannot suspend or enter another script.
+struct Leaf {};
 struct function {
-  char const* name{};
+  std::string_view name{};
   callback    func{};
   unsigned    arguments{};
   NumericBinding numeric{};
-  bool        literal{};
+  bool        literal{}, leaf{};
+	::engine::script::Effects effects{::engine::script::Domain::all, ::engine::script::Domain::all, true, true, true};
   int         number{};
+
+  ::engine::script::Kind return_kind{::engine::script::Kind::empty};
+  ::engine::script::DirectNumericFn direct{};
 
   constexpr function() = default;
 
-  constexpr function(char const* key, callback fn, unsigned count, NumericBinding id = {}):
-    name(key), func(fn), arguments(count), numeric(id) {}
+  constexpr function(std::string_view key, callback fn, unsigned count, NumericBinding id = {}):
+    name(key), func(fn), arguments(count), numeric(id), leaf(id!=NumericBinding::none && id!=NumericBinding::shot_a1), effects(::engine::script::api_effects(key,leaf,id)) {}
 
-  constexpr function(char const* key, LiteralBinding binding, unsigned count):
+  constexpr function(std::string_view key, callback fn, unsigned count, Leaf):
+    name(key), func(fn), arguments(count), leaf(true), effects(::engine::script::api_effects(key,true,{})) {}
+
+  constexpr function(std::string_view key, LiteralBinding binding, unsigned count):
     name(key), func(binding.fn), arguments(count), literal(true), number(binding.number) {}
 };
 
@@ -405,11 +403,14 @@ private:
 	script_type_manager(script_type_manager const&);
 	script_type_manager& operator=(script_type_manager const& source);
 
+	std::unordered_map<type_data*, type_data*> arrays_;
+    std::mutex types_lock_;
 	std::list<type_data> types; //中身のポインタを使うのでアドレスが変わらないようにlist
 	type_data* real_type;
 	type_data* char_type;
 	type_data* boolean_type;
 	type_data* string_type;
+    type_data *reals_, *booleans_, *strings_;
 };
 
 class script_engine {
@@ -567,13 +568,17 @@ private:
 		int arguments;
 		std::string name;
 		callback func;
-		bool externalBinding{};
+		bool externalBinding{}, leaf{};
+		::engine::script::Effects effects{};
 		NumericBinding numeric{};
+        ::engine::script::Kind return_kind{::engine::script::Kind::empty};
+        ::engine::script::DirectNumericFn direct{};
  bool literal{};
  int number{};
 		codes_t codes;
  unsigned id{};
- bool fast{};
+ std::uint16_t local_slots{};
+ bool fast{}, borrowed{};
  std::span<::engine::script::Instruction const> body;
 		block_kind kind;
 
@@ -613,13 +618,15 @@ public:
  auto native_stats() const { return native.stats(); }
 private:
  std::vector<block*> targets;
+ // Built on the loading thread before publication. Never write another thread's Profile.
+ std::vector<std::string> leaf_names;
  std::vector<value> constants;
  void lower();
  void link(bool cached);
  std::vector<block> restored; // IR supplies the exact capacity before any pointers escape.
  std::deque<block> blocks; // Appending a block preserves earlier addresses.
 	block* main_block;
-	std::map<std::string, block*> events;
+	std::map<std::string, block*, std::less<>> events;
 
 	block* new_block(int level, block_kind kind)
 	{
@@ -629,6 +636,8 @@ private:
 
 	friend class parser;
 	friend class script_machine;
+    friend struct RegionCall;
+    friend struct NativeCalls;
 };
 
 class script_machine {
@@ -639,15 +648,17 @@ public:
 	void* data; //クライアント用空間
 
 	void run();
-	void call(std::string event_name, script_engine::block* event = nullptr);
+	void call(std::string_view event_name, script_engine::block* event = nullptr);
+    value coordinates_;
     bool listens() const noexcept {return listener_!=nullptr;}
     void notify(){if(listener_)call({},listener_);}
-    value coordinates_;
-    auto& data_sites(){
-        auto* frame=threads[current_thread_index];
-        auto pc=frame->sub->body.data()+frame->ip-engine->program.code.data();
-        return sites_.at(pc);
+    auto data_pc() -> std::size_t {
+        if (native_pc_ != ~0u) return native_pc_;
+        auto* frame = threads[current_thread_index];
+        return static_cast<std::size_t>(frame->sub->body.data() + frame->ip - engine->program.code.data());
     }
+    auto& data_sites() { return sites_.at(data_pc()); }
+    auto& data_field_site() { return sites_.field_at(data_pc()); }
 	void resume();
 
 	void stop()
@@ -714,6 +725,8 @@ private:
 	script_engine* engine;
     script_engine::block* listener_{};
     ::engine::world::CallSites<value> sites_;
+    friend struct NativeCalls;
+    std::uint32_t native_pc_{~0u};
 
 	bool error;
 	std::wstring error_message;
@@ -734,25 +747,128 @@ private:
  std::vector<environment*> call_start_parent_environment_list;
  environment* first_using_environment{};
 	environment* new_environment(environment* parent, script_engine::block* b);
-	void dispose_environment(environment* object);
 
 	using threads_t = ::engine::script::TaskQueue<environment>;
 
 	threads_t threads;
 	unsigned current_thread_index;
 	bool finished;
-	bool stopped;
+	bool stopped = false;
 	bool resuming;
 
-	void yield()
-	{
-		if (current_thread_index > 0)
-			--current_thread_index;
-		else
-			current_thread_index = threads.size() - 1;
-	}
+    void yield() {
+      current_thread_index = current_thread_index ? current_thread_index - 1 : threads.size() - 1;
+    }
 
     void advance(bool profiling);
+};
+
+struct ScriptString {
+  value cell;
+};
+
+struct BindingAdapter {
+  static constexpr unsigned max_direct_args = 9;
+  using Entry = function;
+  using Kind = ::engine::script::Kind;
+
+  template<class T>
+  static constexpr bool scalar = std::is_same_v<T, double> || std::is_same_v<T, float> ||
+    std::is_same_v<T, int> || std::is_same_v<T, unsigned> || std::is_same_v<T, std::int64_t> ||
+    std::is_same_v<T, bool>;
+
+  template<class T>
+  static consteval auto kind() -> Kind {
+    if constexpr (std::is_same_v<T, ScriptString>) return Kind::array;
+    else if constexpr (std::is_same_v<T, bool>) return Kind::boolean;
+    else if constexpr (scalar<T>) return Kind::real;
+    else if constexpr (std::is_void_v<T> || std::is_same_v<T, value>) return Kind::empty;
+    else return Kind::array;
+  }
+
+  template<class T>
+  static decltype(auto) decode(value const& arg) {
+    if constexpr (std::is_same_v<T, value const&>) return (arg);
+    else if constexpr (std::is_same_v<T, std::wstring>) return arg.as_string();
+    else if constexpr (std::is_same_v<T, bool>) return arg.as_boolean();
+    else {
+      static_assert(scalar<T>);
+      return static_cast<T>(arg.as_real());
+    }
+  }
+
+  template<class Host, class T>
+  static auto encode(script_machine& vm, T result) -> value {
+    if constexpr (std::is_same_v<T, ScriptString>) return std::move(result.cell);
+    else if constexpr (std::is_same_v<T, value>) return result;
+    else if constexpr (std::is_same_v<T, bool>) return value(vm.get_engine()->get_boolean_type(), result);
+    else if constexpr (scalar<T>) return value(vm.get_engine()->get_real_type(), static_cast<double>(result));
+    else if constexpr (std::is_same_v<T, std::wstring>) return value(vm.get_engine()->get_string_type(), result);
+    else if constexpr (std::is_same_v<T, std::vector<double>>)
+      return static_cast<Host*>(vm.data)->CreateRealArrayValue(result);
+    else if constexpr (std::is_same_v<T, std::vector<value>>)
+      return static_cast<Host*>(vm.data)->CreateValueArrayValue(result);
+    else return static_cast<Host*>(vm.data)->CreateStringArrayValue(result);
+  }
+
+  template<class Host, auto fn, class R, class... Args>
+  struct Thunk {
+    template<class T>
+    static constexpr bool context = std::is_same_v<T, Host&> || std::is_same_v<T, script_machine&>;
+    static constexpr unsigned contexts = (0u + ... + unsigned(context<Args>));
+    static constexpr unsigned arity = sizeof...(Args) - contexts;
+
+    template<class T, std::size_t I, class Input>
+    static decltype(auto) argument(void* owner, script_machine* vm, Input const* args) {
+      static_assert(context<T> == (I < contexts), "Context parameters must precede script arguments");
+      if constexpr (std::is_same_v<T, Host&>) return *static_cast<Host*>(owner);
+      else if constexpr (std::is_same_v<T, script_machine&>) {
+        if constexpr (std::is_same_v<Input, value>) return *vm;
+        else return *static_cast<Host*>(owner)->machine_;
+      } else if constexpr (std::is_same_v<Input, value>) return decode<T>(args[I - contexts]);
+      else return static_cast<T>(args[I - contexts]);
+    }
+
+    template<class Input, std::size_t... I>
+    static auto invoke(void* owner, script_machine* vm, Input const* args, std::index_sequence<I...>) -> R {
+      if constexpr (std::is_member_function_pointer_v<decltype(fn)>)
+        return (static_cast<Host*>(owner)->*fn)(argument<Args, I>(owner, vm, args)...);
+      else return fn(argument<Args, I>(owner, vm, args)...);
+    }
+
+    static auto boxed(script_machine* vm, int, value const* args) -> value {
+      if constexpr (std::is_void_v<R>) {
+        invoke(vm->data, vm, args, std::index_sequence_for<Args...>{});
+        return {};
+      } else if constexpr (std::is_same_v<R, value>) {
+        return invoke(vm->data, vm, args, std::index_sequence_for<Args...>{});
+      } else {
+        auto result = invoke(vm->data, vm, args, std::index_sequence_for<Args...>{});
+        if (vm->get_error()) return {};
+        return encode<Host>(*vm, std::move(result));
+      }
+    }
+
+    static auto direct(void* owner, double const* args) -> double {
+      if constexpr (std::is_void_v<R>) {
+        invoke(owner, nullptr, args, std::index_sequence_for<Args...>{});
+        return 0.;
+      } else return static_cast<double>(invoke(owner, nullptr, args, std::index_sequence_for<Args...>{}));
+    }
+  };
+
+  template<class Host, auto fn, class R, class... Args>
+  static consteval auto make(std::string_view name, ::engine::script::ScriptFn attr) -> Entry {
+    using Call = Thunk<Host, fn, R, Args...>;
+    Entry entry(name, Call::boxed, Call::arity, attr.numeric);
+    entry.leaf = attr.leaf;
+        entry.effects = attr.effects(name);
+    entry.return_kind = kind<R>();
+    if constexpr (Call::arity <= max_direct_args && ((Call::template context<Args> || scalar<Args>) && ...) &&
+                  (std::is_void_v<R> || scalar<R>))
+      if (attr.leaf && attr.numeric == NumericBinding::none) entry.direct = Call::direct;
+    return entry;
+  }
 };
 
 template <int num>

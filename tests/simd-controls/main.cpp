@@ -1,10 +1,7 @@
-#include <algorithm>
-#include <bit>
-#include <chrono>
 #include <cstdint>
 #include <cstdio>
-#include <random>
 
+import std;
 #include "control.hpp"
 
 int main() {

@@ -1,6 +1,5 @@
 #pragma once
 #include "../../GcLib/gstd/File.hpp"
-#include <span>
 
 namespace record_storage {
 using gstd::ByteBuffer;

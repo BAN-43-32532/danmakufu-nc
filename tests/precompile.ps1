@@ -1,10 +1,10 @@
-#Requires -Version 7.2
+﻿#Requires -Version 7.2
 param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference='Stop'
 $dir=(New-Item -ItemType Directory "jit-package-$([guid]::NewGuid())").FullName
-Copy-Item -LiteralPath $Exe -Destination "$dir/dnh_woo2.exe"
+Copy-Item -LiteralPath $Exe -Destination "$dir/dnc.exe"
 function Invoke-Engine([string]$Label,[string]$Flags,[int]$Expected=0){
-    $run=Start-Process -FilePath "$dir/dnh_woo2.exe" -ArgumentList $Flags -WindowStyle Hidden -WorkingDirectory $dir -PassThru -Wait -RedirectStandardOutput "$dir/$Label.out" -RedirectStandardError "$dir/$Label.err"
+    $run=Start-Process -FilePath "$dir/dnc.exe" -ArgumentList $Flags -WindowStyle Hidden -WorkingDirectory $dir -PassThru -Wait -RedirectStandardOutput "$dir/$Label.out" -RedirectStandardError "$dir/$Label.err"
     $log=(Get-Content "$dir/$Label.out" -Raw)+(Get-Content "$dir/$Label.err" -Raw)
     if($run.ExitCode -ne $Expected){throw "$Label exited $($run.ExitCode) $log"}
     $log
@@ -42,7 +42,7 @@ $first=Invoke-Engine auto '--headless --frames 6 --profile --jit=async'
 if($first -notmatch 'loaded=1 compiled=0'){throw $first}
 $build=Invoke-Engine prepare '--precompile . --simd=avx2'
 if($build -notmatch 'scripts=1 shaders=1 .*compiled=1 loaded=1 failures=0'){throw $build}
-if(!(Test-Path "$dir/dnh_shader_cache/spv-*.bin")){throw 'SPIR-V cache absent'}
+if(!(Test-Path "$dir/dnc_shader_cache/spv-*.bin")){throw 'SPIR-V cache absent'}
 foreach($mode in 'sync','async','off'){
     $out=Invoke-Engine $mode "--headless --frames 6 --profile --simd=sse2 --jit=$mode"
     if($out -notmatch 'cache_hits=1 programs=1' -or $out -notmatch 'state=running'){throw $out}
@@ -51,7 +51,7 @@ foreach($mode in 'sync','async','off'){
 }
 # Valid dependency manifest with a damaged IR must re-expand the original
 # UTF-16 include rather than parsing the root alone or accepting stale code.
-$ir=@(Get-ChildItem "$dir/dnh_script_cache" -File -Filter '*.ir')
+$ir=@(Get-ChildItem "$dir/dnc_script_cache" -File -Filter '*.ir')
 if(!$ir.Count){throw 'IR not found'}
 foreach($file in $ir){ [IO.File]::WriteAllBytes($file.FullName,[byte[]](1,2,3)) }
 $recovered=Invoke-Engine recover '--headless --frames 6 --profile --jit=async'
@@ -63,18 +63,21 @@ $changed=Invoke-Engine invalidated '--precompile main.dnh --simd=avx2'
 if($changed -notmatch 'compiled=2 loaded=0'){throw $changed}
 "offline cache, cold process, restart, task turns and include invalidation passed in $dir"
 
-# Exercise the same background worker as both config.exe buttons, from a different cwd.
-Copy-Item (Join-Path (Split-Path $Exe) 'config.exe') -Destination $dir
+# Exercise the same background worker as both dnc_config.exe buttons, from a different cwd.
+Copy-Item (Join-Path (Split-Path $Exe) 'dnc_config.exe') -Destination $dir
 function Invoke-Cache([string]$flag) {
-    $p=Start-Process "$dir/config.exe" -ArgumentList $flag -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$dir/config.out" -RedirectStandardError "$dir/config.err"
-    if ($p.ExitCode -or (Get-Content "$dir/config.out" -Raw).Trim() -ne 'cache ok=1') { throw "$flag failed" }
+    $p=Start-Process "$dir/dnc_config.exe" -ArgumentList $flag -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$dir/config.out" -RedirectStandardError "$dir/config.err"
+    $status=Get-Content "$dir/config.out" -Raw -Encoding utf8
+    if ($p.ExitCode -or $status -notmatch '^cache ok=1\r?\n') { throw "$flag failed $status" }
+    if ($flag -eq '--precompile-cache' -and $status -notmatch 'Precompile complete.*Scripts 1  Shaders 1  Native images \d+  Skipped fragments \d+') { throw $status }
+    $status.Trim()
 }
 foreach($name in 'config.dat','save.dat','test_replay1.dat'){Set-Content "$dir/$name" $name -Encoding ascii}
 $original=@(Get-FileHash "$dir/*.dnh","$dir/*.dat","$dir/*.fx","$dir/th_dnh.def")
 Invoke-Cache '--clear-cache'
-if((Test-Path "$dir/dnh_script_cache") -or (Test-Path "$dir/dnh_shader_cache")){throw 'caches left behind'}
+if((Test-Path "$dir/dnc_script_cache") -or (Test-Path "$dir/dnc_shader_cache")){throw 'caches left behind'}
 Invoke-Cache '--precompile-cache'
-if(!(Test-Path "$dir/dnh_script_cache/*.sse2") -or !(Test-Path "$dir/dnh_shader_cache/dxbc-*.bin")){throw 'missing cache'}
+if(!(Test-Path "$dir/dnc_script_cache/*.sse2") -or !(Test-Path "$dir/dnc_shader_cache/dxbc-*.bin")){throw 'missing cache'}
 $first=Invoke-Engine 'config-first' '--headless --frames 6 --profile'
 if($first -notmatch 'loaded=1 compiled=0'){throw $first}
 $helper=Get-Content "$dir/helper.dnh" -Raw -Encoding unicode
@@ -84,8 +87,89 @@ Set-Content "$dir/helper.dnh" ($helper.Replace('changes dependency digest','chan
 $miss=Invoke-Engine 'same-size-change' '--headless --frames 6 --profile --jit=sync'
 if($miss -notmatch 'cache_hits=0 programs=1' -or $miss -notmatch 'loaded=0 compiled=[1-9]'){throw $miss}
 Set-Content "$dir/helper.dnh" $helper -Encoding unicode -NoNewline
-Set-Content "$dir/dnh_script_cache/keep.dat" 'unrelated'
+Set-Content "$dir/dnc_script_cache/keep.dat" 'unrelated'
 Invoke-Cache '--clear-cache'
-if(!(Test-Path "$dir/dnh_script_cache/keep.dat") -or (Test-Path "$dir/dnh_script_cache/*.ir")){throw 'clear filter'}
+if(!(Test-Path "$dir/dnc_script_cache/keep.dat") -or (Test-Path "$dir/dnc_script_cache/*.ir")){throw 'clear filter'}
 foreach($f in $original){if((Get-FileHash $f.Path).Hash -ne $f.Hash){throw "changed $($f.Path)"}}
 'config cache actions preserved assets and saves'
+
+Set-Content "$dir/draft.dnh" -Encoding utf8 -Value @'
+//#東方弾幕風[Package]
+@Initialize { MissingDraftFunction(); }
+@MainLoop { yield; }
+'@
+$batch=Invoke-Engine draft_batch '--precompile . --simd=auto'
+if($batch -notmatch 'scripts=1 shaders=1 fragments=2 warnings=1 .*failures=0' -or
+   (Get-Content "$dir/draft_batch.err" -Raw) -notmatch 'precompile warning: .*draft\.dnh \| fragment \| .+'){throw $batch}
+Invoke-Cache '--precompile-cache'
+if((Get-Content "$dir/config.out" -Raw) -notmatch 'Precompile complete \(warnings: 1\)'){throw 'missing warning count'}
+$single=Invoke-Engine draft_single '--precompile draft.dnh' 1
+if($single -notmatch 'failures=1' -or $single -notmatch 'precompile error: .*draft\.dnh \| script \| .*MissingDraftFunction'){throw $single}
+Remove-Item -LiteralPath "$dir/draft.dnh"
+Invoke-Cache '--clear-cache'
+Set-Content "$dir/broken.dnh" -Encoding utf8 -Value @'
+#TouhouDanmakufu[Package]
+@Initialize { MissingDeclaredFunction(); }
+'@
+$failure=Invoke-Engine broken_batch '--precompile . --simd=auto' 1
+if($failure -notmatch 'scripts=1 shaders=1 fragments=1 warnings=0 .*compiled=[1-9]\d* loaded=0 failures=1' -or
+   $failure -notmatch 'precompile error: .*broken\.dnh \| script \| MissingDeclaredFunction is not defined' -or
+   $failure -notmatch 'MissingDeclaredFunctionは未定義の識別子です' -or
+   !(Test-Path "$dir/dnc_script_cache/*.sse2")){throw $failure}
+$p=Start-Process "$dir/dnc_config.exe" -ArgumentList '--precompile-cache' -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$dir/failure.out" -RedirectStandardError "$dir/failure.err"
+$reason=Get-Content "$dir/failure.err" -Raw -Encoding utf8
+$status=Get-Content "$dir/failure.out" -Raw -Encoding utf8
+if($p.ExitCode -ne 1 -or $status -notmatch '^cache ok=0\r?\nPrecompile partially failed  Scripts 1  Shaders 1  Native images \d+  Failures 1  First: broken\.dnh \(MissingDeclaredFunction is not defined' -or
+   $reason -notmatch 'precompile error: .*broken\.dnh \| script \| MissingDeclaredFunction is not defined'){throw "cache failure details missing $status $reason"}
+$status.Trim()
+Set-Content "$dir/bad.fx" 'technique T { pass P { PixelShader=compile ps_3_0 missing(); } }' -Encoding ascii
+$multiple=Invoke-Engine multiple '--precompile .' 1
+if($multiple -notmatch 'scripts=1 shaders=1 .*failures=2' -or $multiple -notmatch 'precompile error: .*bad\.fx \| shader \|'){throw $multiple}
+$empty=(New-Item -ItemType Directory "$dir/empty").FullName
+Copy-Item "$dir/helper.dnh" $empty
+$none=Invoke-Engine empty '--precompile empty' 1
+if($none -notmatch 'scripts=0 shaders=0 fragments=1 warnings=0 .*failures=0'){throw $none}
+'directory drafts, single errors, partial cache, invalid shader and empty scan passed'
+
+# Check that a single Play survives deferred object destruction and the next audio update.
+Copy-Item -LiteralPath "$PSScriptRoot/sustain.ogg" -Destination $dir
+Set-Content "$dir/th_dnh.def" 'package.script.main=sound_lifetime.dnh' -Encoding ascii
+Set-Content "$dir/sound_lifetime.dnh" -Encoding ascii -Value @'
+#TouhouDanmakufu[Package]
+let path=GetCurrentScriptDirectory() ~ "sustain.ogg";
+let n=0;
+let current;
+let other;
+@Initialize {
+  assert(LoadSound(path),"preload");
+  let old=ObjSound_Create();
+  assert(ObjSound_Load(old,path),"first load");
+  ObjSound_Play(old);
+  Obj_Delete(old);
+  current=ObjSound_Create();
+  assert(ObjSound_Load(current,path),"same frame load");
+  ObjSound_Play(current);
+}
+@MainLoop {
+  n++;
+  if(n==3){
+    assert(ObjSound_IsPlaying(current),"same frame replacement stopped");
+    other=ObjSound_Create();
+    assert(ObjSound_Load(other,path),"overlapping load");
+    ObjSound_Play(other);
+  }
+  if(n==5){
+    assert(ObjSound_IsPlaying(current) && ObjSound_IsPlaying(other),"both must play");
+    Obj_Delete(current);
+  }
+  if(n==7){
+    assert(ObjSound_IsPlaying(other),"old object stopped new sound");
+    Obj_Delete(other);
+  }
+  if(n==9){PlayBGM(path,0,0);}
+  yield;
+}
+'@
+$sound=Invoke-Engine sound_lifetime '--headless --frames 14'
+if($sound -notmatch 'state=running' -or $sound -notmatch 'audio_voices_created=2 audio_voices_played=2\b'){throw $sound}
+'same-frame reload, overlapping sound objects and retained preload passed'

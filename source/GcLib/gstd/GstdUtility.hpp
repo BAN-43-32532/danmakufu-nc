@@ -1,23 +1,25 @@
 #ifndef __GSTD_UTILITIY__
 #define __GSTD_UTILITIY__
 
-#include <algorithm>
 #include "GstdConstant.hpp"
 #include "SmartPointer.hpp"
 
 namespace gstd {
 
-//================================================================
-//wexception
-class wexception {
+// Void callbacks can fail during a frame or on the file worker. Keep the
+// first diagnostic until the application boundary has reported it.
+class RuntimeFailure {
+    inline static std::mutex gate_;
+    inline static std::wstring message_;
 public:
-	wexception() {}
-	wexception(std::wstring msg) { message_ = msg; }
-	std::wstring GetMessage() { return message_; }
-	const wchar_t* what() { return message_.c_str(); }
-
-protected:
-	std::wstring message_;
+    static void report(std::wstring message) {
+        std::lock_guard lock(gate_);
+        if (message_.empty()) message_ = std::move(message);
+    }
+    static std::wstring take() {
+        std::lock_guard lock(gate_);
+        return std::exchange(message_, {});
+    }
 };
 
 //================================================================
@@ -185,71 +187,55 @@ public:
 
 //================================================================
 //PathProperty
+namespace path_detail {
+struct Parts {
+	std::wstring_view drive, dir, name, ext;
+};
+Parts split_path(std::wstring_view path) noexcept;
+std::wstring module_path();
+std::wstring canonicalize_path(std::wstring_view path);
+}
+
 class PathProperty {
 public:
 	static std::wstring GetFileDirectory(std::wstring path)
 	{
-		wchar_t pDrive[_MAX_PATH];
-		wchar_t pDir[_MAX_PATH];
-		_wsplitpath(path.c_str(), pDrive, pDir, NULL, NULL);
-		return std::wstring(pDrive) + std::wstring(pDir);
+		auto p = path_detail::split_path(path);
+		return std::wstring(p.drive) + std::wstring(p.dir);
 	}
-
 	static std::wstring GetDirectoryName(std::wstring path)
 	{
-		//ディレクトリ名を返す
-		std::wstring dir = GetFileDirectory(path);
-		dir = StringUtility::ReplaceAll(dir, L"\\", L"/");
+		std::wstring dir = ReplaceYenToSlash(GetFileDirectory(path));
 		std::vector<std::wstring> strs = StringUtility::Split(dir, L"/");
-		return strs[strs.size() - 1];
+		return strs.empty() ? std::wstring{} : strs.back();
 	}
-
 	static std::wstring GetFileName(std::wstring path)
 	{
-		wchar_t pFileName[_MAX_PATH];
-		wchar_t pExt[_MAX_PATH];
-		_wsplitpath(path.c_str(), NULL, NULL, pFileName, pExt);
-		return std::wstring(pFileName) + std::wstring(pExt);
+		auto p = path_detail::split_path(path);
+		return std::wstring(p.name) + std::wstring(p.ext);
 	}
-
 	static std::wstring GetDriveName(std::wstring path)
 	{
-		wchar_t pDrive[_MAX_PATH];
-		_wsplitpath(path.c_str(), pDrive, NULL, NULL, NULL);
-		return std::wstring(pDrive);
+		return std::wstring(path_detail::split_path(path).drive);
 	}
-
 	static std::wstring GetFileNameWithoutExtension(std::wstring path)
 	{
-		wchar_t pFileName[_MAX_PATH];
-		_wsplitpath(path.c_str(), NULL, NULL, pFileName, NULL);
-		return std::wstring(pFileName);
+		return std::wstring(path_detail::split_path(path).name);
 	}
-
 	static std::wstring GetFileExtension(std::wstring path)
 	{
-		wchar_t pExt[_MAX_PATH];
-		_wsplitpath(path.c_str(), NULL, NULL, NULL, pExt);
-		return std::wstring(pExt);
+		return std::wstring(path_detail::split_path(path).ext);
 	}
-
 	static std::wstring GetModuleName()
 	{
-		wchar_t modulePath[_MAX_PATH];
-		ZeroMemory(modulePath, sizeof(modulePath));
-		GetModuleFileName(NULL, modulePath, sizeof(modulePath) - 1); //実行ファイルパス取得
-		return GetFileNameWithoutExtension(std::wstring(modulePath));
+		return GetFileNameWithoutExtension(path_detail::module_path());
 	}
-
 	static std::wstring GetModuleDirectory()
 	{
-		wchar_t modulePath[_MAX_PATH];
-		ZeroMemory(modulePath, sizeof(modulePath));
-		GetModuleFileName(NULL, modulePath, sizeof(modulePath) - 1); //実行ファイルパス取得
-		return GetFileDirectory(std::wstring(modulePath));
+		return GetFileDirectory(path_detail::module_path());
 	}
 	static std::wstring GetDirectoryWithoutModuleDirectory(std::wstring path)
-	{	//パスから実行ファイルディレクトリを除いたディレクトリを返す
+	{
 		std::wstring res = GetFileDirectory(path);
 		std::wstring dirModule = GetModuleDirectory();
 		if (res.find(dirModule) != std::wstring::npos) {
@@ -258,13 +244,9 @@ public:
 		return res;
 	}
 	static std::wstring GetPathWithoutModuleDirectory(std::wstring path)
-	{	//パスから実行ファイルディレクトリを取り除く
-		std::wstring dirModule = GetModuleDirectory();
-		dirModule = ReplaceYenToSlash(dirModule);
-		path = Canonicalize(path);
-		path = ReplaceYenToSlash(path);
-
-		std::wstring res = path;
+	{
+		std::wstring dirModule = ReplaceYenToSlash(GetModuleDirectory());
+		std::wstring res = ReplaceYenToSlash(Canonicalize(path));
 		if (res.find(dirModule) != std::wstring::npos) {
 			res = res.substr(dirModule.size());
 		}
@@ -272,31 +254,30 @@ public:
 	}
 	static std::wstring GetRelativeDirectory(std::wstring from, std::wstring to)
 	{
-		wchar_t path[_MAX_PATH];
-		BOOL b = PathRelativePathTo(path, from.c_str(), FILE_ATTRIBUTE_DIRECTORY, to.c_str(), FILE_ATTRIBUTE_DIRECTORY);
-
-		std::wstring res;
-		if (b) {
-			res = GetFileDirectory(path);
+		wchar_t path[_MAX_PATH]{};
+		if (PathRelativePathTo(path, from.c_str(), FILE_ATTRIBUTE_DIRECTORY, to.c_str(), FILE_ATTRIBUTE_DIRECTORY)) {
+			return GetFileDirectory(path);
 		}
-		return res;
+		return {};
 	}
 	static std::wstring ReplaceYenToSlash(std::wstring path)
 	{
-        std::replace(path.begin(), path.end(), L'\\', L'/');
-        return path;
+		std::replace(path.begin(), path.end(), L'\\', L'/');
+		return path;
 	}
 	static std::wstring Canonicalize(std::wstring srcPath)
 	{
-		wchar_t destPath[_MAX_PATH];
-		PathCanonicalize(destPath, srcPath.c_str());
-		std::wstring res(destPath);
-		return res;
+		if (srcPath.size() < _MAX_PATH) {
+			wchar_t destPath[_MAX_PATH]{};
+			if (PathCanonicalize(destPath, srcPath.c_str()))
+				return destPath;
+		}
+		return path_detail::canonicalize_path(srcPath);
 	}
 	static std::wstring GetUnique(std::wstring srcPath)
 	{
-        std::replace(srcPath.begin(), srcPath.end(), L'/', L'\\');
-        return ReplaceYenToSlash(Canonicalize(std::move(srcPath)));
+		std::replace(srcPath.begin(), srcPath.end(), L'/', L'\\');
+		return ReplaceYenToSlash(Canonicalize(std::move(srcPath)));
 	}
 };
 
@@ -381,7 +362,8 @@ public:
 	static T* GetInstance()
 	{
 		if (_This() == NULL) {
-			throw std::runtime_error("Singleton::GetInstance 未初期化");
+			std::fputs("Singleton::GetInstance before initialization\n", stderr);
+			std::abort();
 		}
 		return _This();
 	}
@@ -458,6 +440,7 @@ public:
 	}
 	virtual ~Token(){};
 
+	bool HasError() const { return error_ && !error_->empty(); }
 	Type GetType() { return type_; }
 	std::wstring& GetElement() { return element_; }
 	std::string GetElementA();
@@ -475,6 +458,11 @@ public:
 	std::string GetIdentifierA();
 
 protected:
+	std::shared_ptr<std::wstring> error_;
+	void fail(std::wstring_view text) {
+	    if (!error_) error_ = std::make_unique<std::wstring>();
+	    if (error_->empty()) *error_ = text;
+	}
 	Type type_;
 	std::wstring element_;
 	int posStart_;
@@ -503,6 +491,9 @@ public:
 	Token& GetToken(); //現在のトークンを取得
 	Token& Next(bool materialize = true);
 	bool HasNext();
+	void Fail(std::wstring message) { _RaiseError(std::move(message)); }
+	bool HasError() const { return token_.HasError(); }
+	std::wstring const& GetErrorMessage() const { return *token_.error_; }
 	void CheckType(Token& tok, Token::Type type);
 	void CheckIdentifer(Token& tok, std::wstring id);
 	int GetCurrentLine();
@@ -529,7 +520,7 @@ protected:
 
 	virtual void _SkipComment(); //コメントをとばす
 	virtual void _SkipSpace(); //空白をとばす
-	virtual void _RaiseError(std::wstring str); //例外を投げます
+	virtual void _RaiseError(std::wstring str);
 };
 
 //================================================================
@@ -546,11 +537,11 @@ public:
 		friend TextParser;
 
 	protected:
-		int type_;
-		int pos_;
+		int type_{};
+		int pos_{};
 		std::wstring valueString_;
 		union {
-			double valueReal_;
+			double valueReal_{};
 			bool valueBoolean_;
 		};
 
@@ -612,8 +603,11 @@ public:
 	void SetSource(std::string source);
 	Result GetResult();
 	double GetReal();
+	bool HasError() const { return !error_.empty() || (scan_ != NULL && scan_->HasError()); }
+	std::wstring const& GetErrorMessage() const { return !error_.empty() || scan_ == NULL ? error_ : scan_->GetErrorMessage(); }
 
 protected:
+	std::wstring error_;
 	gstd::ref_count_ptr<Scanner> scan_;
 
 	void _RaiseError(std::wstring message);
