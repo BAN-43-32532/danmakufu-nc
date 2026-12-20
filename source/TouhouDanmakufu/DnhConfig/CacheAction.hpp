@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../engine/platform/config_text.hpp"
+import dnc.engine.config_text;
 namespace ui = engine::config_text;
 using ui::CacheResult;
 

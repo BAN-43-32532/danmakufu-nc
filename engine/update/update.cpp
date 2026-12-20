@@ -697,7 +697,7 @@ struct Replacement {
 };
 }  // namespace
 
-bool install(Path const& root, Path const& folder, bool keep, std::function<bool()> const& launch) {
+bool install(Path const& root, Path const& folder, bool keep, std::function_ref<bool()> launch) {
   Replacement game(root, folder, game_name, keep), config(root, folder, config_name, keep);
   if (!config.apply()) return false;
   if (game.apply()) {
@@ -892,7 +892,7 @@ void prompt_manual(void* owner, Manifest const& release, int language) {
     MessageBoxW(hwnd, manual_plain[language], titles[language], MB_OK | MB_ICONINFORMATION);
 }
 
-bool apply_choice(Options& options, std::string_view remote, Choice choice, Save const& save) {
+bool apply_choice(Options& options, std::string_view remote, Choice choice, std::function_ref<bool()> save) {
   if (choice.automatic && choice.action != Choice::skip) return true;
   if (!choice.automatic) options["auto_update"] = "0";
   if (choice.action == Choice::skip) options["ignored_update_version"] = remote;
@@ -1009,8 +1009,7 @@ struct Check::State {
 Check::Check()  = default;
 Check::~Check() = default;
 
-void Check::begin(std::span<char*> arguments, Options& options, Save save) {
-  if (!enabled(arguments, options.at("auto_update") == "1")) return;
+auto Check::start(Options& options, Save save) -> void {
   std::wstring path(32768, L'\0');
   auto         length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
   if (!length || length >= path.size()) return;

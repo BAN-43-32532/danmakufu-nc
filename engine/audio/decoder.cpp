@@ -2,11 +2,11 @@ module;
 #include <cerrno>
 #include <climits>
 #include <cstdint>
-#include <dr_mp3.h>
-#include <vorbis/vorbisfile.h>
+#include <cstdio>
 
 module dnc.engine.audio;
 import std;
+import dnc.vendor.codecs;
 
 namespace engine::audio {
 // Callbacks see only the payload, including for an MP3 inside a RIFF data chunk.
@@ -114,12 +114,12 @@ struct Mp3Decoder {
     };
     auto const position = [](void* p, drmp3_int64* cursor) -> drmp3_bool32 {
       *cursor = static_cast<drmp3_int64>(static_cast<Input*>(p)->tell());
-      return DRMP3_TRUE;
+      return drmp3_true;
     };
     ready = drmp3_init(&state, read_bytes, reposition, position, nullptr, &input, nullptr) != 0;
     if (!ready) return {};
     total = drmp3_get_pcm_frame_count(&state);
-    if (!total || total == DRMP3_UINT64_MAX) return {};
+    if (!total || total == drmp3_uint64_max) return {};
     return {codec::mp3, state.sampleRate, state.channels, total};
   }
 
@@ -217,14 +217,14 @@ struct OggDecoder {
     for (int attempt = 0; attempt < 4; ++attempt) {
       position = ov_pcm_tell(&state);
       n        = ov_read_float(&state, &planar, requested, nullptr);
-      if (n != OV_HOLE) break;
+      if (n != ov_hole) break;
       saw_hole    = true;
       hole_resync = true;
     }
     auto const after = ov_pcm_tell(&state);
     if (n <= 0 || after < 0) return 0;
     if (saw_hole || hole_resync) {
-      // After OV_HOLE, vorbisfile may resync pcm_offset forward to the next page's granulepos.
+      // After ov_hole, vorbisfile may resync pcm_offset forward to the next page's granulepos.
       if (after < position + n) return 0;
       if (after > position + n) hole_resync = false;
     } else if (after != position + n) {

@@ -1,0 +1,16 @@
+module;
+#include <xsimd/xsimd.hpp>
+export module dnc.vendor.xsimd_@isa@_media;
+
+export namespace engine::lanes {
+// Instantiate transcendental functions here, where all ADL overloads are visible.
+struct FloatOps {
+  using Batch = xsimd::batch<float, @arch@>;
+  [[gnu::always_inline]] static inline auto exp(Batch x) -> Batch { return xsimd::exp(x); }
+  [[gnu::always_inline]] static inline auto log(Batch x) -> Batch { return xsimd::log(x); }
+  [[gnu::always_inline]] static inline auto fma(Batch a, Batch b, Batch c) -> Batch { return xsimd::fma(a,b,c); }
+  [[gnu::always_inline]] static inline auto select(Batch::batch_bool_type m, Batch a, Batch b) -> Batch {
+    return xsimd::select(m,a,b);
+  }
+};
+}

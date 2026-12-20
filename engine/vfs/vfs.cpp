@@ -1,10 +1,11 @@
 module;
 #include <cstdint>
 #include <cstdlib>
-#include <libdeflate.h>
 #include <windows.h>
 module dnc.engine.vfs;
 import std;
+import dnc.vendor.deflate;
+import dnc.engine.file;
 
 namespace engine::vfs {
 namespace {
@@ -259,12 +260,7 @@ auto FileSystem::unmount(std::wstring const& path) -> bool {
 }
 
 auto FileSystem::resolve(std::wstring const& path, std::wstring_view module) -> result<Entry> {
-  std::error_code                        ec;
-  std::filesystem::directory_entry const fs_entry(std::filesystem::path(path), ec);
-  if (!ec && fs_entry.exists(ec) && !ec && !fs_entry.is_directory(ec) && !ec) {
-    auto const size = fs_entry.file_size(ec);
-    if (!ec) return Entry{path, {}, {}, 0, size};
-  }
+  if (auto const size = io::file_size(path)) return Entry{path, {}, {}, 0, *size};
   // Woo gives loose files priority. Archive basenames are case-sensitive;
   // only a non-unique basename needs a directory match, in record order.
   std::lock_guard const lock(mutex_);
@@ -358,47 +354,18 @@ auto canonicalize_path(std::wstring_view path) -> std::wstring {
 
 auto write_file_atomic(std::wstring_view path, std::span<std::byte const> bytes, bool durable) -> bool {
   if (path.empty() || bytes.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) return false;
-  std::wstring const                target(path);
-  static std::atomic<std::uint64_t> sequence{};
-  auto const                        tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
-  auto const   tick = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-  std::wstring temp;
-  HANDLE       hTemp = INVALID_HANDLE_VALUE;
-  for (int attempt = 0; attempt < 4; ++attempt) {
-    auto const seq = sequence.fetch_add(1, std::memory_order_relaxed);
-    temp  = target + L"." + std::to_wstring(tid) + L"." + std::to_wstring(tick) + L"." + std::to_wstring(seq) + L".tmp";
-    hTemp = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hTemp != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_EXISTS) break;
-  }
-  if (hTemp == INVALID_HANDLE_VALUE) return false;
-  DWORD const total   = static_cast<DWORD>(bytes.size());
-  DWORD       written = 0;
-  bool        ok = (total == 0 || (WriteFile(hTemp, bytes.data(), total, &written, nullptr) != 0 && written == total))
-                && (!durable || FlushFileBuffers(hTemp) != 0);
-  if (CloseHandle(hTemp) == 0) ok = false;
-  if (
-    ok
-    && MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | (durable ? MOVEFILE_WRITE_THROUGH : 0))
-         != 0
-  )
-    return true;
-  std::error_code ec;
-  std::filesystem::remove(std::filesystem::path(temp), ec);
-  return false;
+  return io::atomic_write(io::Path(path), bytes, durable).has_value();
 }
 
 auto read_file_bytes(std::wstring_view path, std::size_t min_size) -> result<std::vector<std::byte>> {
   if (path.empty()) return std::unexpected(error::invalid_argument);
-  std::filesystem::path const target(path);
-  std::error_code             ec;
-  auto const                  size    = std::filesystem::file_size(target, ec);
-  constexpr auto              max_i32 = static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max());
-  if (ec || size > max_i32 || size < min_size) return std::unexpected(error::read_failed);
-  std::ifstream file(target, std::ios::binary);
+  auto file = io::File::reader(io::Path(path));
   if (!file) return std::unexpected(error::read_failed);
-  std::vector<std::byte> out(static_cast<std::size_t>(size));
-  if (!out.empty() && !file.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size())))
+  auto const size = file->size();
+  if (!size || *size > std::numeric_limits<std::int32_t>::max() || *size < min_size)
     return std::unexpected(error::read_failed);
+  auto out = std::vector<std::byte>(static_cast<std::size_t>(*size));
+  if (!file->read_exact(0, out)) return std::unexpected(error::read_failed);
   return out;
 }
 
@@ -430,13 +397,5 @@ auto inflate_zlib(std::span<std::byte const> src, std::optional<std::size_t> exa
   }
 }
 
-auto create_directories(std::wstring_view path) -> bool {
-  if (path.empty()) return false;
-  std::filesystem::path const target(path);
-  std::error_code             ec;
-  if (std::filesystem::is_directory(target, ec)) return true;
-  ec.clear();
-  std::filesystem::create_directories(target, ec);
-  return !ec && std::filesystem::is_directory(target, ec);
-}
+auto create_directories(std::wstring_view path) -> bool { return io::directories(io::Path(path)); }
 }  // namespace engine::vfs

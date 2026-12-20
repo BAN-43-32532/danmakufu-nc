@@ -4,7 +4,7 @@ import std;
 #include "../Common/BackendSettings.hpp"
 
 import dnc.engine.platform;
-#include "../../../engine/platform/config_controls.hpp"
+import dnc.engine.config_controls;
 
 namespace visual = engine::presentation;
 constexpr UINT align_choices_message = WM_APP + 1;

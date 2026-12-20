@@ -45,8 +45,10 @@ $bmi=[IO.Directory]::CreateDirectory("$root/build/llvm-bmi").FullName
 $lock=[IO.File]::Open("$bmi/lock",'OpenOrCreate','ReadWrite','None')
 try {
     $ready=@{}
+    $wrappers = @(Get-ChildItem "$root/third_party/wrappers", "$root/build/wrappers" -File -Filter *.cppm)
+    $filesWithModules = @($files) + $wrappers
     $hash=@{}
-    foreach ($file in $files) { $hash[$file.FullName]=(Get-FileHash -LiteralPath $file.FullName).Hash }
+    foreach ($file in $filesWithModules) { $hash[$file.FullName]=(Get-FileHash -LiteralPath $file.FullName).Hash }
     $headers=Get-Key ((Get-ChildItem $engine -Recurse -File -Include *.hpp,*.h,*.inc,*.in,*.inl |
         Sort-Object FullName | ForEach-Object { $_.FullName + (Get-FileHash $_.FullName).Hash }) -join ';')
     $previous=@{}
@@ -57,7 +59,7 @@ try {
             ((Get-Content "$bmi/$module.key" -Raw).Trim() -eq $key)
     }
     $modules = @{}
-    foreach ($file in $files) {
+    foreach ($file in $filesWithModules) {
         $text = Get-Content -LiteralPath $file.FullName -Raw
         if ($text -match '(?m)^export module ([\w.]+);') { $modules.Add($Matches[1], $file) }
     }
@@ -80,7 +82,16 @@ try {
             $deps=($imports|ForEach-Object { $ready[$_.Matches[0].Groups[1].Value] }) -join ','
             if (!(Test-Pcm $name (Get-Key "$config $headers $deps $($hash[$file.FullName])"))) {
                 Write-Host "Precompile $name"
-                & "$winlibs/bin/cmake.exe" @clean "$llvm\clang++.exe" @gnu @cxx @flags $pcm -x c++-module --precompile $file.FullName -o "$bmi/$name.pcm"
+                $isa = switch -Wildcard ($name) {
+                    'dnc.vendor.xsimd_avx512_logic' { '-mavx512f'; '-mno-fma' }
+                    'dnc.vendor.xsimd_avx512_media' { '-mavx512f'; '-mfma' }
+                    'dnc.vendor.xsimd_avx2_logic' { '-mavx2'; '-mno-fma' }
+                    'dnc.vendor.xsimd_avx2_media' { '-mavx2'; '-mfma' }
+                    'dnc.vendor.xsimd_sse41_*' { '-msse4.1' }
+                    'dnc.vendor.xsimd_sse2_*' { '-msse2' }
+                    default { }
+                }
+                & "$winlibs/bin/cmake.exe" @clean "$llvm\clang++.exe" @gnu @cxx @flags @isa $pcm -x c++-module --precompile $file.FullName -o "$bmi/$name.pcm"
                 if ($LASTEXITCODE) { throw "BMI failed: $name" }
                 $ready[$name] | Set-Content "$bmi/$name.key"
             }
@@ -119,8 +130,8 @@ try {
         try {
             Write-Host "Check $($file.Name)"
             $lang = @('-x', 'c++') + $cxx + $pcm
-            if ($file.Name -in 'com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','vulkan.cpp','text.cpp','shader.cpp') { $lang += '-DWIDL_C_INLINE_WRAPPERS' }
-            if ($file.Name -in 'system.cpp','com.hpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','vulkan.cpp','text.cpp','shader.cpp') { $lang += '-DCINTERFACE', '-DCOBJMACROS' }
+            if ($file.Name -in 'image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','vulkan.cpp','text.cpp','shader.cpp') { $lang += '-DWIDL_C_INLINE_WRAPPERS' }
+            if ($file.Name -in 'system.cpp','image.cpp','probe.cpp','d3d12.cpp','d3d11.cpp','vulkan.cpp','text.cpp','shader.cpp') { $lang += '-DCINTERFACE', '-DCOBJMACROS' }
             if ($file.Directory.Name -eq 'simd') {
                 $lang += '-ffp-contract=off'
                 $lang += switch -Wildcard ($file.Name) {
@@ -133,7 +144,7 @@ try {
                     default { '-mno-fma' }
                 }
             }
-            if ($file.Name -eq 'native.cpp') { $lang += "-I$root/build" }
+            if ($file.Name -eq 'native.cpp') { $lang += '-DDNC_NATIVE_BUILD=1ULL' }
             if ($file.Name -in 'jobs.cpp','native.cpp') { $lang += '-D_WIN32_WINNT=0x0A00' }
             if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
             $diagnostics = & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `

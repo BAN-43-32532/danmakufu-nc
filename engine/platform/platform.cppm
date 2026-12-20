@@ -1,8 +1,6 @@
-module;
-#include "event_fwd.hpp"
-
 export module dnc.engine.platform;
 import std;
+import dnc.vendor.sdl;
 export import dnc.engine.core.types;
 
 export namespace engine::platform {
@@ -16,7 +14,7 @@ struct ErrorDialogSpec {
 };
 
 [[nodiscard]] auto format_error_clipboard(ErrorDialogSpec const& spec) -> std::string;
-auto show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction;
+auto               show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction;
 
 struct VBlankSample {
   std::int64_t time_ns{}, refresh_ns{};

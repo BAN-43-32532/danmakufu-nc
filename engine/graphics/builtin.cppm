@@ -1,6 +1,6 @@
-#pragma once
+export module dnc.engine.builtin;
 
-namespace engine::graphics::builtin {
+export namespace engine::graphics::builtin {
 inline constexpr char source[] = R"(
 cbuffer Scene : register(b0) {
  row_major float4x4 projection;

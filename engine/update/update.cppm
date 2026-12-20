@@ -1,5 +1,6 @@
 export module dnc.engine.update;
 import std;
+import dnc.engine.callback;
 
 export namespace engine::update {
 using Version = std::array<std::string_view, 3>;
@@ -50,7 +51,7 @@ struct Progress {
 
 using Path    = std::filesystem::path;
 using Options = std::map<std::string, std::string>;
-using Save    = std::function<bool()>;
+using Save    = Callback<bool()>;
 
 auto current_version() noexcept -> std::string_view;
 bool enabled(std::span<char*> arguments, bool automatic) noexcept;
@@ -61,7 +62,7 @@ auto probe(std::string_view endpoints, std::string_view public_key, std::stop_to
 void cleanup(Path const& root);
 bool repair(Path const& root, Manifest const& release, std::stop_token stop = {});
 bool download(Path const& folder, Manifest const& release, Progress& progress);
-bool install(Path const& root, Path const& folder, bool keep, std::function<bool()> const& launch);
+bool install(Path const& root, Path const& folder, bool keep, std::function_ref<bool()> launch);
 
 struct Choice {
   enum Action { later, skip, fetch } action{};
@@ -71,16 +72,22 @@ struct Choice {
 
 auto prompt(void* owner, Manifest const& release, int language) -> Choice;
 void prompt_manual(void* owner, Manifest const& release, int language);
-bool apply_choice(Options& options, std::string_view remote, Choice choice, Save const& save);
+bool apply_choice(Options& options, std::string_view remote, Choice choice, std::function_ref<bool()> save);
 
 class Check {
   struct State;
+  auto                   start(Options& options, Save save) -> void;
   std::unique_ptr<State> state_;
 
  public:
   Check();
   ~Check();
-  void begin(std::span<char*> arguments, Options& options, Save save);
+
+  template<std::invocable F>
+  auto begin(std::span<char*> arguments, Options& options, F save) -> void {
+    if (enabled(arguments, options.at("auto_update") == "1")) start(options, Save(std::move(save)));
+  }
+
   bool poll(void* owner, bool initial);
 };
 }  // namespace engine::update

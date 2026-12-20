@@ -1,6 +1,7 @@
-#pragma once
+export module dnc.engine.config_text;
+import std;
 
-namespace engine::config_text {
+export namespace engine::config_text {
 using Text = std::array<std::wstring_view, 3>;
 inline constexpr std::string_view languages[]{"en", "zh-CN", "ja"};
 inline constexpr std::string_view encodings[]{"auto", "cp932", "cp936"};

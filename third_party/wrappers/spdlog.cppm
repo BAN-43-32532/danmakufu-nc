@@ -1,6 +1,6 @@
-#pragma once
+export module dnc.vendor.spdlog;
 
-namespace engine::log::bridge {
+export namespace engine::log::bridge {
 struct Queue;
 using Handler = void (*)(void*, void*) noexcept;
 // Ownership of each event passes to the single consumer. A null event drains it.

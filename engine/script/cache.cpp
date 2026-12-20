@@ -4,6 +4,7 @@ module;
 #include <cstdlib>
 module dnc.engine.script;
 import std;
+import dnc.engine.file;
 
 namespace engine::script {
 auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept -> std::uint64_t {
@@ -289,29 +290,25 @@ auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool 
   if (cache.directory.empty()) return false;
   CacheTimer                  io(cache.times, 0);
   std::filesystem::path const path(filename(cache, suffix));
-  std::error_code             ec;
-  auto const                  size = std::filesystem::file_size(path, ec);
-  if (ec || size < sizeof(Header)) return false;
-  std::ifstream file(path, std::ios::binary);
+  auto                        file = io::File::reader(path);
   if (!file) return false;
+  auto const size = file->size();
+  if (!size || *size < sizeof(Header)) return false;
   Header         h{};
   // Bound the optional cache by the 32-bit source reader and actual file size.
   constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
-  bool           ok      = static_cast<bool>(file.read(reinterpret_cast<char*>(&h), sizeof h))
+  auto           ok      = file->read_exact(0, std::as_writable_bytes(std::span(&h, 1)))
                         && h.signature == magic
                         && h.version == revision
                         && h.key == cache.key
                         && h.length <= std::min(max_i32, cache.max_bytes)
-                        && h.length + sizeof h == size;
+                        && h.length + sizeof h == *size;
   if (ok) {
     input.storage = std::make_unique_for_overwrite<std::byte[]>(h.length);
-    ok            = h.length == 0
-                 || static_cast<bool>(
-                      file.read(reinterpret_cast<char*>(input.storage.get()), static_cast<std::streamsize>(h.length))
-      );
+    ok            = file->read_exact(sizeof h, {input.storage.get(), static_cast<std::size_t>(h.length)}).has_value();
     if (ok) input.payload = {input.storage.get(), h.length};
   }
-  file.close();
+  if (!file->close()) return false;
   if (!ok) return false;
   if (io.output) {
     *io.output += std::chrono::duration<double, std::milli>(CacheTimer::Clock::now() - io.start).count();
@@ -324,31 +321,9 @@ auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool 
 void write_file(Cache const& cache, wchar_t const* suffix, std::span<std::byte const> bytes) {
   constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
   if (bytes.size() > max_i32) return;
-  std::error_code ec;
-  std::filesystem::create_directories(std::filesystem::path(cache.directory), ec);
-  if (ec) return;
-  std::filesystem::path const       path(filename(cache, suffix));
-  static std::atomic<std::uint64_t> sequence{};
-  auto const                        tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
-  auto const                        seq = sequence.fetch_add(1, std::memory_order_relaxed);
-  std::filesystem::path const temp(path.native() + L"." + std::to_wstring(tid) + L"." + std::to_wstring(seq) + L".tmp");
-  Header const                h{magic, revision, cache.key, bytes.size(), fingerprint(bytes)};
-  bool                        ok{};
-  {
-    std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-    ok = static_cast<bool>(file.write(reinterpret_cast<char const*>(&h), sizeof h))
-      && (bytes.empty()
-          || static_cast<bool>(
-            file.write(reinterpret_cast<char const*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))
-          ))
-      && static_cast<bool>(file.flush());
-  }
-  if (!ok) {
-    std::filesystem::remove(temp, ec);
-    return;
-  }
-  std::filesystem::rename(temp, path, ec);
-  if (ec) std::filesystem::remove(temp, ec);
+  if (!io::directories(cache.directory)) return;
+  Header const h{magic, revision, cache.key, bytes.size(), fingerprint(bytes)};
+  if (!io::atomic_write(filename(cache, suffix), bytes, false, std::as_bytes(std::span(&h, 1)))) return;
 }
 }  // namespace
 

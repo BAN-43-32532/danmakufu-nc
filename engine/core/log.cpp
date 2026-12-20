@@ -1,38 +1,14 @@
 module;
-#include <cstdio>
 #include <ctime>
 
-#include "log_spdlog_bridge.hpp"
 module dnc.engine.log;
 import std;
+import dnc.vendor.spdlog;
+import dnc.engine.file;
 import dnc.engine.unicode;
 
 namespace engine::log {
 namespace {
-[[nodiscard]] auto open_log_file(std::filesystem::path const& path, bool append) noexcept -> std::FILE* {
-#ifdef _WIN32
-  return _wfopen(path.c_str(), append ? L"ab+" : L"wb");
-#else
-  return std::fopen(path.c_str(), append ? "ab+" : "wb");
-#endif
-}
-
-[[nodiscard]] auto seek_log64(std::FILE* file, std::int64_t offset, int origin) noexcept -> bool {
-#ifdef _WIN32
-  return _fseeki64(file, offset, origin) == 0;
-#else
-  return fseeko(file, static_cast<off_t>(offset), origin) == 0;
-#endif
-}
-
-[[nodiscard]] auto tell_log64(std::FILE* file) noexcept -> std::int64_t {
-#ifdef _WIN32
-  return _ftelli64(file);
-#else
-  return static_cast<std::int64_t>(ftello(file));
-#endif
-}
-
 [[nodiscard]] auto to_local_time(std::time_t time, std::tm& out) noexcept -> bool {
 #ifdef _WIN32
   return localtime_s(&out, &time) == 0;
@@ -91,7 +67,11 @@ struct FileLog::Impl {
   };
 
   using FlushRequest = std::shared_ptr<FlushState>;
-  using Event        = std::variant<Record, FlushRequest>;
+
+  struct Event {
+    Record       record{};
+    FlushRequest flush;
+  };
 
   FileLog&                   owner;
   std::filesystem::path      path, backup;
@@ -99,7 +79,7 @@ struct FileLog::Impl {
   std::mutex                 mutex;
   bridge::Queue*             queue{};
   bool                       failed{};
-  std::FILE*                 file{};
+  io::File                   file;
   std::uint64_t              size{};
   std::optional<Record>      previous;
   unsigned                   repeats{};
@@ -122,55 +102,40 @@ struct FileLog::Impl {
       pending = std::exchange(queue, nullptr);
     }
     bridge::close(pending);
-    if (file) std::fclose(std::exchange(file, nullptr));
+    if (!file.close()) failed = true;
   }
 
   [[nodiscard]] auto reopen_append() -> bool {
-    file = open_log_file(path, true);
-    if (!file || !seek_log64(file, 0, SEEK_END)) {
-      if (file) std::fclose(std::exchange(file, nullptr));
-      return false;
-    }
-    auto const end = tell_log64(file);
-    if (end < 0) {
-      std::fclose(std::exchange(file, nullptr));
-      return false;
-    }
-    size = static_cast<std::uint64_t>(end);
+    auto opened = io::File::append(path);
+    if (!opened) return false;
+    auto const end = opened->size();
+    if (!end) return false;
+    size = *end;
     if (!size) {
-      if (std::fwrite("\xef\xbb\xbf", 1, 3, file) != 3) {
-        std::fclose(std::exchange(file, nullptr));
-        return false;
-      }
-      size = 3;
+      constexpr auto bom = std::string_view("\xef\xbb\xbf");
+      if (!opened->write(0, std::as_bytes(std::span(bom)))) return false;
+      size = bom.size();
     }
+    file = std::move(*opened);
     return true;
   }
 
   [[nodiscard]] auto rotate(bool allow_fallback = true) -> bool {
-    if (file && std::fclose(std::exchange(file, nullptr)) != 0) failed = true;
-    std::error_code ec;
-    std::filesystem::rename(path, backup, ec);
-    if (ec) { return allow_fallback && reopen_append(); }
-    file = open_log_file(path, false);
-    if (!file) return allow_fallback && reopen_append();
-    size = 3;
-    if (std::fwrite("\xef\xbb\xbf", 1, 3, file) != 3) {
-      std::fclose(std::exchange(file, nullptr));
-      return false;
-    }
-    return true;
+    if (!file.close()) failed = true;
+    if (!io::replace(path, backup) && !allow_fallback) return false;
+    return reopen_append();
   }
 
   [[nodiscard]] auto start() -> bool {
     if (!reopen_append()) return false;
     if (size >= 2) {
-      if (!seek_log64(file, 0, SEEK_SET)) return false;
-      auto const first  = std::fgetc(file);
-      auto const second = std::fgetc(file);
-      if (!seek_log64(file, 0, SEEK_END)) return false;
-      if (first == 255 && second == 254 && !rotate(false)) return false;
+      auto header = std::uint16_t{};
+      auto reader = io::File::reader(path);
+      if (!reader || !reader->read_exact(0, std::as_writable_bytes(std::span(&header, 1))) || !reader->close())
+        return false;
+      if (header == 0xfeff && !rotate(false)) return false;
     }
+
     queue = bridge::create(this, receive);
     return true;
   }
@@ -196,7 +161,7 @@ struct FileLog::Impl {
       );
       if (!record.channel.empty()) line.append("[").append(record.channel).append("]");
       line.append(" ").append(record.message).append("\r\n");
-      if (std::fwrite(line.data(), 1, line.size(), file) != line.size() || std::fflush(file) != 0) failed = true;
+      if (!file.write(size, std::as_bytes(std::span(line)))) failed = true;
       size += line.size();
       if (size > limit.load(std::memory_order_relaxed) && !rotate()) failed = true;
     }
@@ -230,7 +195,7 @@ struct FileLog::Impl {
 
   auto drain() -> status {
     finish_run();
-    if (!file || std::fflush(file) != 0) failed = true;
+    if (!file || !file.flush()) failed = true;
     if (failed) return std::unexpected(error::platform_unavailable);
     return {};
   }
@@ -240,8 +205,8 @@ struct FileLog::Impl {
     consumer   = &self.owner;
     std::unique_ptr<Event> event(static_cast<Event*>(data));
     if (!event) (void) self.drain();
-    else if (auto* record = std::get_if<Record>(event.get())) self.consume(std::move(*record));
-    else std::get<FlushRequest>(*event)->signal(self.drain());
+    else if (event->flush) event->flush->signal(self.drain());
+    else self.consume(std::move(event->record));
     consumer = nullptr;
   }
 };
@@ -284,7 +249,10 @@ auto FileLog::set_min_level(Level level) noexcept -> void { minimum_.store(level
 auto FileLog::write(std::string_view message, Level level, std::string_view channel) -> void {
   if (consumer == this || level < minimum_.load(std::memory_order_relaxed) || level > Level::error) return;
   if (auto impl = current())
-    impl->post(Record{std::chrono::system_clock::now(), level, clean(channel), clean(message)});
+    impl->post({
+      Record{std::chrono::system_clock::now(), level, clean(channel), clean(message)},
+      {}
+    });
 }
 
 auto FileLog::write_wide(std::wstring_view message, Level level, std::string_view channel) -> void {
@@ -301,11 +269,9 @@ auto FileLog::write_wide(std::wstring_view message, Level level, std::string_vie
   write(bytes, level, channel);
 }
 
-auto FileLog::add_sink(Sink sink) -> SinkId {
-  if (!sink) return 0;
-  std::shared_ptr<Sink> target = std::make_unique<Sink>(std::move(sink));
-  std::lock_guard       lock(sinks_mutex_);
-  sinks_.emplace(++next_id_, std::move(target));
+auto FileLog::register_sink(Sink sink) -> SinkId {
+  std::lock_guard lock(sinks_mutex_);
+  sinks_.emplace(++next_id_, std::move(sink));
   return next_id_;
 }
 
@@ -316,20 +282,20 @@ auto FileLog::remove_sink(SinkId id) -> void {
 }
 
 auto FileLog::dispatch(Record const& record) -> void {
-  std::vector<std::shared_ptr<Sink>> targets;
+  std::vector<Sink> targets;
   {
     std::lock_guard lock(sinks_mutex_);
     targets.reserve(sinks_.size());
     for (auto const& [id, sink]: sinks_) targets.push_back(sink);
   }
-  for (auto const& sink: targets) (*sink)(record);
+  for (auto const& sink: targets) sink(record);
 }
 
 auto FileLog::flush() -> status {
   auto impl = current();
   if (!impl || consumer == this) return std::unexpected(error::invalid_handle);
   std::shared_ptr<Impl::FlushState> request = std::make_unique<Impl::FlushState>();
-  if (!impl->post(request)) return std::unexpected(error::invalid_handle);
+  if (!impl->post({{}, request})) return std::unexpected(error::invalid_handle);
   return request->wait();
 }
 

@@ -1,21 +1,10 @@
-module;
-#include <xsimd/xsimd.hpp>
 module dnc.engine.simd;
 import std;
+import dnc.vendor.xsimd_avx512_logic;
 
 namespace engine::simd::detail {
-namespace {
-using Arch   = xsimd::avx512f;
-using Native = xsimd::batch<double, Arch>;
-}  // namespace
-
-#include "arithmetic.inc"
-#include "logic.inc"
-#include "trig.inc"
-
 template<>
-struct Implementation<tier::avx512>: Logic, Trig {};
+struct Implementation<tier::avx512>: Logic<lanes::D> {};
 
-#include "instantiate.inc"
 template struct Kernel<tier::avx512>;
 }  // namespace engine::simd::detail

@@ -17,8 +17,8 @@ SigningKey::~SigningKey() { SecureZeroMemory(bytes.data(), bytes.size()); }
 namespace {
 using enum Op;
 using enum Primitive;
-#include "native_build.inc"
-constexpr auto literal = Trace::registers;
+constexpr auto native_build = DNC_NATIVE_BUILD;
+constexpr auto literal      = Trace::registers;
 
 struct Node {
   unsigned  dst{}, left{}, right{literal};
@@ -163,9 +163,9 @@ struct Step {
 // variable's entry guard or the scalar check on a successful index read.
 enum class SlotRepr : std::uint8_t { f64, raw64, bool_flag };
 
-struct FlowOp : Instruction {
+struct FlowOp: Instruction {
   SlotRepr repr{SlotRepr::f64};
-  bool owned{}, generic{}, direct{}, box{};
+  bool     owned{}, generic{}, direct{}, box{};
 
   FlowOp(Instruction op): Instruction(op) { numeric &= expression_head - 1; }
 };
@@ -173,7 +173,7 @@ struct FlowOp : Instruction {
 struct Statement {
   unsigned            pc{}, next{};
   std::vector<FlowOp> code;
-  Effects effects{};
+  Effects             effects{};
 };
 
 struct Flow {
@@ -311,9 +311,9 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
   using enum SlotRepr;
   std::vector<unsigned> stack;
   for (auto const& b: p.blocks) {
-    auto body = std::span(p.code).subspan(b.begin, b.length);
+    auto       body = std::span(p.code).subspan(b.begin, b.length);
     Expression block;
-    auto flush = [&] {
+    auto       flush = [&] {
       auto const& lines = block.flow.lines;
       if (!lines.empty() && (lines.size() > 1 || lines.front().code.size() > Trace::registers))
         result.push_back(std::move(block));
@@ -322,23 +322,29 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
     unsigned pc = 0;
     while (pc < body.size()) {
       auto const first = body[pc].command;
-      if (!block.flow.lines.empty() && (first == pc_case_next || first == pc_loop_back ||
-          first == pc_case_begin || first == pc_case_end || first == pc_skip)) {
+      if (
+        !block.flow.lines.empty()
+        && (first == pc_case_next || first == pc_loop_back || first == pc_case_begin || first == pc_case_end || first == pc_skip)
+      ) {
         block.flow.lines.push_back({pc, pc + 1, {body[pc]}});
         ++pc;
         continue;
       }
-      if (first != pc_push_value && first != pc_push_variable && first != pc_push_variable_writable &&
-          !((first == pc_call || first == pc_call_and_push_result) && !body[pc].arg)) {
+      if (
+        first != pc_push_value
+        && first != pc_push_variable
+        && first != pc_push_variable_writable
+        && !((first == pc_call || first == pc_call_and_push_result) && !body[pc].arg)
+      ) {
         flush();
         ++pc;
         continue;
       }
       Statement line{pc, pc, {}};
-      auto& ops = line.code;
-      auto locals = block.locals, globals = block.globals, extent = block.extent, capture = block.capture;
-      unsigned high{};
-      bool complete{}, effect{};
+      auto&     ops    = line.code;
+      auto      locals = block.locals, globals = block.globals, extent = block.extent, capture = block.capture;
+      unsigned  high{};
+      bool      complete{}, effect{};
       stack.clear();
       auto number = [&](unsigned producer) {
         auto& src = ops[producer];
@@ -349,50 +355,70 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
       };
       auto consume = [&](FlowOp& op) {
         auto& src = ops[stack.back()];
-        op.repr = src.repr;
-        op.owned = src.owned;
-        src.box = true;
+        op.repr   = src.repr;
+        op.owned  = src.owned;
+        src.box   = true;
         stack.pop_back();
       };
       for (; pc < body.size() && !complete; ++pc) {
-        auto const pos = static_cast<unsigned>(ops.size());
-        auto& i = ops.emplace_back(body[pc]);
-        auto const op = i.command;
-        auto const depth = static_cast<unsigned>(stack.size());
-        bool const branch = op == pc_case_if || op == pc_case_if_not || op == pc_loop_if;
+        auto const pos         = static_cast<unsigned>(ops.size());
+        auto&      i           = ops.emplace_back(body[pc]);
+        auto const op          = i.command;
+        auto const depth       = static_cast<unsigned>(stack.size());
+        bool const branch      = op == pc_case_if || op == pc_case_if_not || op == pc_loop_if;
         bool const negate_bool = op == pc_call_and_push_result && i.numeric == not_code && i.arg == 1;
         if (depth && ops[stack.back()].owned && op != pc_assign && !branch && !negate_bool && op != pc_pop) break;
-        if (depth && ops[stack.back()].repr == bool_flag && !branch && !negate_bool && op != pc_assign &&
-            op != pc_pop && op != pc_dup) break;
+        if (
+          depth
+          && ops[stack.back()].repr == bool_flag
+          && !branch
+          && !negate_bool
+          && op != pc_assign
+          && op != pc_pop
+          && op != pc_dup
+        )
+          break;
         if (branch || negate_bool || op == pc_pop) {
           if (depth != 1) break;
           consume(i);
           if (i.repr != bool_flag && !runtime.value_to_bool) break;
           if (negate_bool) {
             i.owned = false;
-            i.repr = bool_flag;
+            i.repr  = bool_flag;
             stack.push_back(pos);
           } else complete = true;
-        } else if (op == pc_dup && depth == 1 && ops[stack.back()].repr == bool_flag &&
-                   pc + 2 < body.size() && body[pc + 2].command == pc_pop) {
+        } else if (
+          op == pc_dup
+          && depth == 1
+          && ops[stack.back()].repr == bool_flag
+          && pc + 2 < body.size()
+          && body[pc + 2].command == pc_pop
+        ) {
           auto const& test = body[pc + 1];
           if ((test.command != pc_case_if && test.command != pc_case_if_not) || test.operand >= body.size()) break;
           auto const& sink = body[test.operand];
           if (sink.command != pc_case_if && sink.command != pc_case_if_not && sink.command != pc_loop_if) break;
-          i = FlowOp(test);
-          i.repr = bool_flag;
+          i         = FlowOp(test);
+          i.repr    = bool_flag;
           i.operand = ((sink.command == pc_case_if) == (test.command == pc_case_if)) ? sink.operand : test.operand + 1;
-          pc += 2;
-          complete = true;
+          pc       += 2;
+          complete  = true;
         } else if (op == pc_push_variable_writable) {
           // The bytecode specializer has checked the complete nine-op shape.
           // The helper validates both subscripts and ownership before storing.
-          if (depth || i.primitive == Primitive::none || !runtime.array_update || body.size() - pc < 9 ||
-              (i.operand && i.operand != b.level) || i.arg > INT32_MAX / 8) break;
+          if (
+            depth
+            || i.primitive == Primitive::none
+            || !runtime.array_update
+            || body.size() - pc < 9
+            || (i.operand && i.operand != b.level)
+            || i.arg > INT32_MAX / 8
+          )
+            break;
           auto& count = i.operand ? locals : globals;
-          count = std::max(count, i.arg + 1);
-          pc += 8;
-          complete = true;
+          count       = std::max(count, i.arg + 1);
+          pc         += 8;
+          complete    = true;
         } else if (op == pc_push_variable || op == pc_push_value || op == pc_assign) {
           if (op == pc_push_value) {
             if (i.operand > INT32_MAX / 8) break;
@@ -403,7 +429,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             if (parent && capture && capture != i.operand) break;
             if (parent) capture = i.operand;
             auto& count = parent ? extent : i.operand ? locals : globals;
-            count = std::max(count, i.arg + 1);
+            count       = std::max(count, i.arg + 1);
             if (op == pc_push_variable && (runtime.value_assign || runtime.generic_leaf || runtime.array_index))
               i.repr = raw64;
           }
@@ -416,14 +442,14 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
         } else if (op == pc_call_and_push_result || op == pc_call) {
           if (depth < i.arg) break;
           if (i.operand >= p.blocks.size()) break;
-        auto const& callee = p.blocks[i.operand];
-        if (callee.may_reenter || callee.effects.reenters) break;
-        line.effects.merge(callee.effects);
-        unsigned const start = depth - i.arg;
-          bool const numeric = i.numeric >= leaf_first && i.numeric < not_code;
+          auto const& callee = p.blocks[i.operand];
+          if (callee.may_reenter || callee.effects.reenters) break;
+          line.effects.merge(callee.effects);
+          unsigned const start   = depth - i.arg;
+          bool const     numeric = i.numeric >= leaf_first && i.numeric < not_code;
           if (numeric) {
-            if (i.arg > 6 || !runtime.numeric_bridge ||
-                !std::ranges::all_of(std::span(stack).subspan(start), number)) break;
+            if (i.arg > 6 || !runtime.numeric_bridge || !std::ranges::all_of(std::span(stack).subspan(start), number))
+              break;
             if (op != pc_call && i.inferred != Kind::real && i.inferred != Kind::boolean) break;
             if (i.inferred == Kind::boolean) i.repr = bool_flag;
             effect = true;
@@ -431,15 +457,25 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             // A failing index must never replay a preceding effectful call.
             if (effect || !runtime.array_index || ops[stack[start]].repr != raw64 || !number(stack.back())) break;
             i.repr = raw64;
-          } else if (runtime.direct_leaf && i.operand <= 0xffffffu && i.operand < p.blocks.size() &&
-                     p.blocks[i.operand].kind == Routine::binding && p.blocks[i.operand].direct_numeric &&
-                     i.arg <= 9 && i.arg == p.blocks[i.operand].arguments &&
-                     (op == pc_call || i.inferred == Kind::real || i.inferred == Kind::boolean)) {
+          } else if (
+            runtime.direct_leaf
+            && i.operand <= 0xffffffu
+            && i.operand < p.blocks.size()
+            && p.blocks[i.operand].kind == Routine::binding
+            && p.blocks[i.operand].direct_numeric
+            && i.arg <= 9
+            && i.arg == p.blocks[i.operand].arguments
+            && (op == pc_call || i.inferred == Kind::real || i.inferred == Kind::boolean)
+          ) {
             if (!std::ranges::all_of(std::span(stack).subspan(start), number)) break;
             i.direct = effect = true;
             if (i.inferred == Kind::boolean) i.repr = bool_flag;
-          } else if (i.operand < p.blocks.size() && p.blocks[i.operand].kind == Routine::binding &&
-                     p.blocks[i.operand].leaf && runtime.generic_leaf) {
+          } else if (
+            i.operand < p.blocks.size()
+            && p.blocks[i.operand].kind == Routine::binding
+            && p.blocks[i.operand].leaf
+            && runtime.generic_leaf
+          ) {
             if (i.arg > 8 || i.operand > 0xffffffu || i.arg != p.blocks[i.operand].arguments) break;
             for (unsigned k = start; k < depth; ++k) ops[stack[k]].box = true;
             i.generic = effect = true;
@@ -447,21 +483,27 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
               if (i.inferred == Kind::boolean) i.repr = bool_flag;
               else if (i.inferred != Kind::real) {
                 if (start) break;
-                i.repr = raw64;
+                i.repr  = raw64;
                 i.owned = true;
               }
             }
           } else {
             if (op == pc_call) break;
-            if (i.primitive == compare && depth == 2 && i.arg == 2 && pc + 1 < body.size() &&
-                body[pc + 1].command >= pc_compare_e && body[pc + 1].command <= pc_compare_ne) {
+            if (
+              i.primitive == compare
+              && depth == 2
+              && i.arg == 2
+              && pc + 1 < body.size()
+              && body[pc + 1].command >= pc_compare_e
+              && body[pc + 1].command <= pc_compare_ne
+            ) {
               if (!number(stack[0]) || !number(stack[1])) break;
               ops.emplace_back(body[++pc]).repr = bool_flag;
               stack.assign(1, pos + 1);
               continue;
             }
-            if (!((i.primitive >= add && i.primitive <= Primitive::div && i.arg == 2) ||
-                  ((i.primitive == negate || i.primitive == successor || i.primitive == predecessor) && i.arg == 1)))
+            if (!((i.primitive >= add && i.primitive <= Primitive::div && i.arg == 2)
+                  || ((i.primitive == negate || i.primitive == successor || i.primitive == predecessor) && i.arg == 1)))
               break;
             if (!std::ranges::all_of(std::span(stack).subspan(start), number)) break;
           }
@@ -480,17 +522,17 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
         continue;
       }
       if (block.flow.lines.empty()) {
-        block.pc = b.begin + line.pc;
+        block.pc         = b.begin + line.pc;
         block.flow.level = b.level;
         block.flow.begin = b.begin;
         block.flow.start = line.pc;
       }
-      block.locals = locals;
-      block.globals = globals;
-      block.extent = extent;
-      block.capture = capture;
+      block.locals     = locals;
+      block.globals    = globals;
+      block.extent     = extent;
+      block.capture    = capture;
       block.flow.depth = std::max(block.flow.depth, high);
-      line.next = pc;
+      line.next        = pc;
       block.flow.lines.push_back(std::move(line));
     }
     flush();
@@ -549,20 +591,23 @@ struct Image {
     if (!n || n >= path.size()) return false;
     path.resize(n);
     auto const legacy = path + L"\\dnh-woo2";
-    path += L"\\danmakufu-nc";
+    path             += L"\\danmakufu-nc";
     if (!CreateDirectoryW(path.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
     if (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return false;
     path += L"\\native-v1.key";
     DWORD bytes{};
-    auto read_key = [&](std::wstring const& name) -> DWORD {
-      auto file = CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    auto  read_key = [&](std::wstring const& name) -> DWORD {
+      auto file = CreateFileW(
+        name.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr
+      );
       if (file == INVALID_HANDLE_VALUE) return GetLastError();
       BY_HANDLE_FILE_INFORMATION info{};
       bool const ok = GetFileInformationByHandle(file, &info)
                    && !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
-                   && !info.nFileSizeHigh && info.nFileSizeLow == sizeof key
-                   && ReadFile(file, key.data(), sizeof key, &bytes, nullptr) && bytes == sizeof key;
+                   && !info.nFileSizeHigh
+                   && info.nFileSizeLow == sizeof key
+                   && ReadFile(file, key.data(), sizeof key, &bytes, nullptr)
+                   && bytes == sizeof key;
       CloseHandle(file);
       return ok ? ERROR_SUCCESS : ERROR_INVALID_DATA;
     };
@@ -570,11 +615,11 @@ struct Image {
     if (current != ERROR_FILE_NOT_FOUND) return current == ERROR_SUCCESS;
     // Never rename or update the previous installation's key.
     auto const attributes = GetFileAttributesW(legacy.c_str());
-    bool const migrate = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)
-                      && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)
-                      && read_key(legacy + L"\\native-v1.key") == ERROR_SUCCESS;
-    if (!migrate && BCryptGenRandom(nullptr, key.data(), sizeof key, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
-      return false;
+    bool const migrate    = attributes != INVALID_FILE_ATTRIBUTES
+                         && (attributes & FILE_ATTRIBUTE_DIRECTORY)
+                         && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+                         && read_key(legacy + L"\\native-v1.key") == ERROR_SUCCESS;
+    if (!migrate && BCryptGenRandom(nullptr, key.data(), sizeof key, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return false;
     // Exclusive creation protects concurrent compilers. A race loser runs
     // without publishing this image and retries on the next script.
     auto const out = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -1026,13 +1071,13 @@ void Image::flow(Flow const& plan) {
   auto           forwarded = invalid;
   using enum SlotRepr;
   using Symbols = NativeRuntimeSymbols;
-  auto call = [&](unsigned id, bool check) {
+  auto call     = [&](unsigned id, bool check) {
     emit({0xff, 0x15});
     fixups.push_back({pos(), bridge_symbol - id});
     word(0);
     constants_loaded = false;
-    loaded = ~0u;
-    forwarded = invalid;
+    loaded           = ~0u;
+    forwarded        = invalid;
     emit({0x4c, 0x8b, 0x94, 0x24});
     word(frame - 8);
     if (check) {
@@ -1044,7 +1089,7 @@ void Image::flow(Flow const& plan) {
   auto normalize = [&] {
     // Preserve every binary64 bit except a collision with a boxed tag.
     emit({0x66, 0x48, 0x0f, 0x7e, 0xc2, 0x48, 0x89, 0xd0, 0x48, 0xc1, 0xe8,
-          48, 0x3d, 0xfc, 0xff, 0, 0, 0x72, 10, 0x48, 0xba});
+          48,   0x3d, 0xfc, 0xff, 0,    0,    0x72, 10,   0x48, 0xba});
     word(0);
     word(0x7ff80000);
     emit({0x66, 0x48, 0x0f, 0x6e, 0xc2});
@@ -1053,8 +1098,8 @@ void Image::flow(Flow const& plan) {
     labels.push_back({pos(), line.pc});
     if (std::ranges::binary_search(joins, line.pc)) {
       constants_loaded = false;
-      loaded = ~0u;
-      forwarded = invalid;
+      loaded           = ~0u;
+      forwarded        = invalid;
       guarded.clear();
     }
     bool mapped = false;
@@ -1253,7 +1298,7 @@ void Image::flow(Flow const& plan) {
           emit({0x41, 0xb9});
           word(by_target ? pc : static_cast<unsigned>(i.line));
           if (line.effects.barrier()) guarded.clear();
-        call(i.direct ? Symbols::direct_id : i.generic ? Symbols::generic_id : i.numeric - leaf_first, true);
+          call(i.direct ? Symbols::direct_id : i.generic ? Symbols::generic_id : i.numeric - leaf_first, true);
           if (op == pc_call) continue;
           restore_prefix();
           if (i.generic) {
@@ -1408,7 +1453,8 @@ struct Native::State {
   void lower(Program const& p) {
     loops = collect(p);
     expr  = expressions(p);
-    if (options.symbols.numeric_bridge || options.symbols.generic_leaf || options.symbols.direct_leaf) regions(p, expr, options.symbols);
+    if (options.symbols.numeric_bridge || options.symbols.generic_leaf || options.symbols.direct_leaf)
+      regions(p, expr, options.symbols);
   }
 
   void index_sites(Program const& p) {
@@ -1602,7 +1648,7 @@ auto ReadAhead::take(Cache const& cache, Options const& mode, Program& p, Native
       auto key = forecast_[cursor_++];
       if (std::ranges::contains(seen_, key) || inflight_.contains(key)) continue;
       Cache source{directory_, key};
-      source.max_bytes = budget;
+      source.max_bytes           = budget;
       std::shared_ptr<Item> item = std::make_unique<Item>();
       if (!mode.jobs->post_compute([source, item, options = mode]() mutable {
         source.times        = &item->times;
@@ -1655,13 +1701,13 @@ auto Native::evaluate(unsigned pc, Batch& batch, void const* constants, Program 
   if (!state_ || !state_->activate(program, pc, false)) return {};
   auto& s = *state_;
   if (pc >= s.sites.size() || !s.sites[pc]) return {};
-  auto const id = s.sites[pc] - 1;
+  auto const  id   = s.sites[pc] - 1;
   auto const* page = s.acquire(state_, 1);
   if (!page) return {};
   auto const& m = page->meta[id];
   if (!m.accepts(batch)) return {};
   batch.constants = constants;
-  auto entry = reinterpret_cast<NativeEntry>(m.entry);
+  auto entry      = reinterpret_cast<NativeEntry>(m.entry);
   return m.finish(batch, entry(batch.locals, batch.globals, &batch, constants));
 }
 
@@ -1679,7 +1725,8 @@ void Native::index(Program& p) const {
   // entries are represented by the existing call-site index instead.
   for (auto const& site: state_->expr) {
     auto const command = p.code[site.pc].command;
-    if (command == pc_push_variable || command == pc_push_variable_writable || command == pc_push_value) p.heads.push_back(site.pc);
+    if (command == pc_push_variable || command == pc_push_variable_writable || command == pc_push_value)
+      p.heads.push_back(site.pc);
   }
   for (auto const& loop: state_->loops) p.counters.push_back(loop.pc);
 }

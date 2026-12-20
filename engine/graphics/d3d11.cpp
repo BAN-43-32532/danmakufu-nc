@@ -1,5 +1,4 @@
 module;
-#include <cstdio>
 #include <cstdlib>
 #include <initguid.h>
 
@@ -12,16 +11,15 @@ module;
 #include <unknwn.h>
 #include <windows.h>
 
-#include "builtin.hpp"
-
 module dnc.engine.graphics;
 import std;
+import dnc.engine.com;
+import dnc.engine.builtin;
+import dnc.engine.file;
 import dnc.engine.math;
 import dnc.engine.shader;
 import dnc.engine.core.types;
 import dnc.engine.unicode;
-
-#include "com.hpp"
 
 namespace engine::graphics {
 using namespace detail;
@@ -47,7 +45,7 @@ auto compile(char const* entry, char const* profile, Com<ID3DBlob>& code) -> HRE
     diagnostics.put()
   );
   if (FAILED(hr) && diagnostics.get())
-    std::fputs(static_cast<char const*>(ID3D10Blob_GetBufferPointer(diagnostics.get())), stderr);
+    io::diagnostic(static_cast<LPCSTR>(ID3D10Blob_GetBufferPointer(diagnostics.get())));
   return hr;
 }
 

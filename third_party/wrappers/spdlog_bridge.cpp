@@ -1,8 +1,10 @@
-#include "log_spdlog_bridge.hpp"
+module;
 #include <spdlog/async_logger.h>
 #include <spdlog/details/thread_pool.h>
 #include <spdlog/sinks/callback_sink.h>
 #include <cstring>
+
+module dnc.vendor.spdlog;
 
 namespace engine::log::bridge {
 struct Queue {

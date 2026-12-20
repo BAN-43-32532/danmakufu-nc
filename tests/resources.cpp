@@ -83,6 +83,32 @@ auto verify(result<ByteSource> source, std::string const& expected) -> void {
   check(source->seek(1) && source->read(output) == n - 1 && !source->seek(n + 1));
 }
 
+auto native_files(fs::path const& root) -> void {
+  auto const dir = root / L"資料" / L"中文";
+  check(vfs::create_directories(dir.native()));
+  auto const path = dir / L"試験.dat";
+  auto const first = std::string("abcdef");
+  check(vfs::write_file_atomic(path.native(), bytes(first)));
+  auto slice = ByteSource::file(path.c_str(), {1, 4});
+  check(slice && !ByteSource::file(path.c_str(), {4, 3}));
+  slice.set_read_limit(1);
+  auto output = std::vector<std::byte>(6);
+  check(slice.read(output) == 4 && std::ranges::equal(std::span(output).first(4), bytes(first).subspan(1, 4)));
+  check(slice.seek(4) && !slice.read(output) && !slice.seek(5));
+  slice = {};
+  auto lock = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  check(lock != INVALID_HANDLE_VALUE);
+  check(!vfs::write_file_atomic(path.native(), {}));
+  CloseHandle(lock);
+  auto const original = vfs::read_file_bytes(path.native(), first.size());
+  check(original && std::ranges::equal(*original, bytes(first)));
+  check(!vfs::read_file_bytes(path.native(), first.size() + 1));
+  check(vfs::write_file_atomic(path.native(), {}, false));
+  auto const empty = vfs::read_file_bytes(path.native());
+  check(empty && empty->empty());
+  check(std::ranges::distance(fs::directory_iterator(dir)) == 1);
+}
+
 auto archives(fs::path const& root) -> void {
   EngineContext        core;
   auto&                vfs = core.files;
@@ -469,6 +495,7 @@ auto main() -> int {
   auto const file = root / "not-a-directory";
   put(file, "file");
   check(!vfs::create_directories(file.wstring()));
+  native_files(root);
   archives(root);
   models();
   images();

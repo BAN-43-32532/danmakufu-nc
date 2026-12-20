@@ -1,7 +1,7 @@
-#pragma once
+export module dnc.engine.com;
+import std;
 
-namespace engine::graphics::detail {
-namespace {
+export namespace engine::graphics::detail {
 template<class object_type>
 class Com {
  public:
@@ -20,7 +20,7 @@ class Com {
   }
 
   auto reset() -> void {
-    if (ptr_) IUnknown_Release(reinterpret_cast<IUnknown*>(ptr_));
+    if (ptr_) ptr_->lpVtbl->Release(ptr_);
     ptr_ = nullptr;
   }
 
@@ -38,5 +38,4 @@ class Com {
  private:
   object_type* ptr_{};
 };
-}  // namespace
 }  // namespace engine::graphics::detail

@@ -1,7 +1,15 @@
-#pragma once
+module;
+#include <cstdlib>
+#include <guiddef.h>
+#include <windows.h>
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan_core.h>
+#include <vulkan/vulkan_win32.h>
+export module dnc.engine.vk_instance;
+import std;
+import dnc.engine.file;
 
-namespace engine::graphics::vk {
-namespace {
+export namespace engine::graphics::vk {
 enum class Preference : std::uint8_t { automatic, high_performance, integrated };
 
 struct Instance {
@@ -32,8 +40,8 @@ struct Instance {
   }
 
   template<class T>
-  [[nodiscard]] auto load(T& fn, char const* name) const noexcept -> bool {
-    fn = reinterpret_cast<T>(address(instance, name));
+  [[nodiscard]] auto load(T& fn, std::string_view name) const noexcept -> bool {
+    fn = reinterpret_cast<T>(address(instance, name.data()));
     return fn != nullptr;
   }
 
@@ -67,7 +75,7 @@ struct Instance {
     void*                                       owner
   ) noexcept -> VkBool32 {
     static_cast<Instance*>(owner)->errors.fetch_add(1, std::memory_order_relaxed);
-    std::fprintf(stderr, "Vulkan validation: %s\n", data->pMessage);
+    io::diagnostic(std::format("Vulkan validation: {}\n", data->pMessage));
     return VK_FALSE;
   }
 
@@ -198,5 +206,4 @@ struct Instance {
     return physical != nullptr;
   }
 };
-}  // namespace
 }  // namespace engine::graphics::vk

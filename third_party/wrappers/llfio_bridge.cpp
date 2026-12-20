@@ -1,0 +1,70 @@
+module;
+#include <llfio/llfio.hpp>
+#include <windows.h>
+
+module dnc.vendor.llfio;
+
+namespace engine::io::bridge {
+using Native = LLFIO_V2_NAMESPACE::file_handle;
+struct Handle {
+  Native file;
+};
+
+auto open(wchar_t const* path, Access mode) noexcept -> Handle* {
+  if (mode == Access::append) {
+    // LLFIO's append mode also requests DELETE. Ordinary Windows log readers
+    // do not share deletion. Adopt a narrow append handle so they can tail it.
+    using Raw = LLFIO_V2_NAMESPACE::native_handle_type;
+    using D = Raw::disposition;
+    auto const h = CreateFileW(path, GENERIC_READ | FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return nullptr;
+    auto const flags = D::file | D::kernel_handle | D::writable | D::append_only | D::seekable;
+    auto file = Native(Raw(flags, h), Native::flag::none);
+    return new (std::nothrow) Handle{std::move(file)};
+  }
+  auto const access = mode == Access::read ? Native::mode::read : Native::mode::write;
+  auto const creation = mode == Access::read ? Native::creation::open_existing : Native::creation::only_if_not_exist;
+  auto file = Native::file({}, path, access, creation);
+  if (!file) return nullptr;
+  return new (std::nothrow) Handle{std::move(file).assume_value()};
+}
+
+auto destroy(Handle* handle) noexcept -> void { delete handle; }
+
+auto close(Handle* handle) noexcept -> bool {
+  auto file = std::unique_ptr<Handle>(handle);
+  return !file || file->file.close().has_value();
+}
+
+auto extent(Handle& handle, Size& value) noexcept -> bool {
+  auto const result = handle.file.maximum_extent();
+  if (!result) return false;
+  value = result.assume_value();
+  return true;
+}
+
+auto read(Handle& handle, Size offset, void* dest, Size length, Size& actual) noexcept -> bool {
+  auto result = handle.file.read(offset, {{static_cast<std::byte*>(dest), length}});
+  if (!result) return false;
+  actual = result.assume_value();
+  return true;
+}
+
+auto write(Handle& handle, Size offset, void const* src, Size length) noexcept -> bool {
+  auto const* data = static_cast<std::byte const*>(src);
+  while (length) {
+    auto result = handle.file.write(offset, {{data, length}});
+    if (!result || !result.assume_value()) return false;
+    auto const n = result.assume_value();
+    data += n;
+    offset += n;
+    length -= n;
+  }
+  return true;
+}
+
+auto flush(Handle& handle) noexcept -> bool {
+  return handle.file.barrier(Native::barrier_kind::wait_all).has_value();
+}
+}

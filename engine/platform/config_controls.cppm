@@ -1,7 +1,15 @@
-#pragma once
-#include <shellapi.h>
+module;
+#include <cstdlib>
+#include <windows.h>
 
-namespace engine::config_text {
+// Common controls depend on the declarations in windows.h.
+#include <commctrl.h>
+#include <shellapi.h>
+export module dnc.engine.config_controls;
+import std;
+import dnc.engine.config_text;
+
+export namespace engine::config_text {
 inline bool open_download_link(HWND owner, LPARAM lparam) {
   auto* link = reinterpret_cast<PNMLINK>(lparam);
   if (!link) return false;

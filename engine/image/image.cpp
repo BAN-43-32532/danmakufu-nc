@@ -4,7 +4,6 @@ module;
 #ifdef __SSE2__
 #include <emmintrin.h>
 #endif
-#include <libdeflate.h>
 #include <windows.h>
 #include <objbase.h>
 #include <shlwapi.h>
@@ -14,9 +13,9 @@ module;
 
 module dnc.engine.image;
 import std;
+import dnc.vendor.deflate;
+import dnc.engine.com;
 import dnc.engine.core.types;
-
-#include "../graphics/com.hpp"
 
 namespace engine::image {
 namespace {

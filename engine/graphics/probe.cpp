@@ -3,12 +3,10 @@ module;
 #include <initguid.h>
 
 // The standalone probe must provide its own DXGI and D3D interface identifiers.
+#include <cstdint>
 #include <d3d11.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
-
-#include <cstdint>
-#include <cstdio>
 #include <unknwn.h>
 #include <windows.h>
 #define VK_NO_PROTOTYPES
@@ -17,9 +15,9 @@ module;
 
 module dnc.engine.graphics;
 import std;
-
-#include "com.hpp"
-#include "vk_instance.hpp"
+import dnc.engine.com;
+import dnc.engine.vk_instance;
+import dnc.engine.file;
 
 namespace engine::graphics {
 using detail::Com;

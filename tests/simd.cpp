@@ -303,6 +303,13 @@ struct Errors {
 };
 
 void media(Plan p) {
+  // A subspan can start one float past a cache line on every tier.
+  alignas(64) std::array<float, 34> source{}, gains{}, output{};
+  source.fill(2.F);
+  gains.fill(.25F);
+  check(p.mix({std::span(source).subspan(1, 32), std::span(gains).subspan(1, 32), std::span(output).subspan(1, 32)}));
+  check(output.front() == 0.F && output.back() == 0.F);
+  check(std::ranges::all_of(std::span(output).subspan(1, 32), [](float x) { return x == .5F; }));
   Errors       audio, visual;
   std::mt19937 rng(13);
   for (unsigned n = 1; n <= 259; ++n) {

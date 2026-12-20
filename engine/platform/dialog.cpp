@@ -10,6 +10,7 @@ module;
 
 module dnc.engine.platform;
 import std;
+import dnc.engine.file;
 import dnc.engine.unicode;
 
 namespace engine::platform {
@@ -74,12 +75,11 @@ auto native_dialog(ErrorDialogSpec const& spec, std::string const& report) -> bo
   auto const summary = text::from_utf8(spec.summary);
   auto const details = text::from_utf8(spec.details);
   if (!title || !heading || !summary || !details) return false;
-  auto const      log = text::from_utf8(spec.log_path).value_or(L"");
-  std::error_code ec;
-  bool const      has_log = !log.empty() && std::filesystem::is_regular_file(std::filesystem::path(log), ec) && !ec;
-  DialogData      data{report, log};
-  auto const      copy  = text::from_utf8(spec.copy_label);
-  auto const      close = text::from_utf8(spec.close_label);
+  auto const log     = text::from_utf8(spec.log_path).value_or(L"");
+  auto const has_log = !log.empty() && io::file_size(log).has_value();
+  DialogData data{report, log};
+  auto const copy  = text::from_utf8(spec.copy_label);
+  auto const close = text::from_utf8(spec.close_label);
   if (!copy || !close) return false;
   TASKDIALOG_BUTTON buttons[3]{
     {copy_error, copy->empty() ? L"Copy Error" : copy->c_str()}

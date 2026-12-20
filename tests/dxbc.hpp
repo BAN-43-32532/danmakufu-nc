@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../engine/graphics/builtin.hpp"
+import dnc.engine.builtin;
 
 import dnc.engine.shader;
 

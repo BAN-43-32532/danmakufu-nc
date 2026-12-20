@@ -1,7 +1,7 @@
-#pragma once
-#include <cstdint>
+export module dnc.engine.spirv;
+import std;
 
-namespace engine::shader::spv {
+export namespace engine::shader::spv {
 using Word                  = std::uint32_t;
 inline constexpr Word magic = 0x07230203, version = 0x10300;
 

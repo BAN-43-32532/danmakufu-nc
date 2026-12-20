@@ -1,10 +1,10 @@
 module;
-#include "spirv.hpp"
 
 #include <cstdint>
 
 module dnc.engine.shader;
 import std;
+import dnc.engine.spirv;
 
 namespace engine::shader {
 namespace {

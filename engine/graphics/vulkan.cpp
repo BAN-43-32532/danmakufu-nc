@@ -1,7 +1,9 @@
 module;
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
+#include <guiddef.h>
+
+// Declare GUID helpers with C++ linkage before the SDK headers.
 #include <d3dcompiler.h>
 #include <unknwn.h>
 #include <windows.h>
@@ -9,13 +11,12 @@ module;
 #include <vulkan/vulkan_core.h>
 #include <vulkan/vulkan_win32.h>
 
-#include "builtin.hpp"
-
 module dnc.engine.graphics;
 import std;
-
-#include "com.hpp"
-#include "vk_instance.hpp"
+import dnc.engine.com;
+import dnc.engine.builtin;
+import dnc.engine.vk_instance;
+import dnc.engine.file;
 
 namespace engine::graphics {
 using namespace detail;
@@ -874,7 +875,7 @@ struct VulkanBackend::Impl: Device {
     if (bytes.empty()) return true;
     auto result = disk_cache.translate_dxbc(bytes);
     if (!result) {
-      std::fprintf(stderr, "DXBC to SPIR-V: %s (opcode %u)\n", result.error().message.c_str(), result.error().opcode);
+      io::diagnostic(std::format("DXBC to SPIR-V: {} (opcode {})\n", result.error().message, result.error().opcode));
       return false;
     }
     stage.fields = std::move(result->interfaces);

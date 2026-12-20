@@ -1,12 +1,12 @@
 module;
-#include <cstdio>
 #include <cstdlib>
-#include <windows.h>
 #include <objbase.h>
+#include <windows.h>
 #include <xaudio2.h>
 
 module dnc.engine.audio;
 import std;
+import dnc.engine.file;
 
 namespace engine::audio {
 auto woo_gain(double rate) -> double {
@@ -59,7 +59,7 @@ struct Endpoint {
     float gain = 1;
     IXAudio2MasteringVoice_GetVolume(master, &gain);
     if (gain != 0) return E_FAIL;
-    std::fputs("xaudio2 master=muted verified\n", stderr);
+    io::diagnostic("xaudio2 master=muted verified\n");
     return S_OK;
   }
 
@@ -628,8 +628,8 @@ struct AudioSystem::Impl {
         {
           std::lock_guard guard(mutex);
           if (output.mode != audio_output_mode::silent_virtual_clock || output.hresult != hr) {
-            std::fprintf(
-              stderr, "XAudio2 unavailable HRESULT=0x%08lX, using silent clock\n", static_cast<unsigned long>(hr)
+            io::diagnostic(
+              std::format("XAudio2 unavailable HRESULT=0x{:08X}, using silent clock\n", static_cast<unsigned long>(hr))
             );
           }
           output.mode    = audio_output_mode::silent_virtual_clock;
@@ -681,9 +681,9 @@ auto AudioSystem::create_voice(ByteSource source) -> result<VoiceHandle> {
   auto decoder = Decoder::open(std::move(source), impl_->offline || impl_->worker.joinable());
   if (!decoder) return std::unexpected(decoder.error());
   std::shared_ptr<Decoder> owned = std::make_unique<Decoder>(std::move(*decoder));
-  std::lock_guard guard(impl_->mutex);
-  auto&           slots = impl_->slots;
-  std::size_t     index{};
+  std::lock_guard          guard(impl_->mutex);
+  auto&                    slots = impl_->slots;
+  std::size_t              index{};
   while (index < slots.size() && (slots[index].decoder || !slots[index].generation)) ++index;
   if (index == slots.size()) slots.emplace_back();
   auto& slot    = slots[index];

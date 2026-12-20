@@ -25,3 +25,12 @@
 [submodule "third_party/spdlog"]
 	path = third_party/spdlog
 	url = https://github.com/gabime/spdlog.git
+[submodule "third_party/llfio"]
+	path = third_party/llfio
+	url = https://github.com/ned14/llfio.git
+[submodule "third_party/quickcpplib"]
+	path = third_party/quickcpplib
+	url = https://github.com/ned14/quickcpplib.git
+[submodule "third_party/outcome"]
+	path = third_party/outcome
+	url = https://github.com/ned14/outcome.git

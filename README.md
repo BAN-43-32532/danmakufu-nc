@@ -25,6 +25,21 @@ cmake --build --preset release --target dnc dnc_config
 
 Both executables are written to `build/bin/`. To reduce peak build memory, configure with `cmake --preset release -DDNC_COMPILE_JOBS=1`.
 
+### Native file I/O
+
+The static LLFIO library uses the pinned quickcpplib and Outcome submodules. To populate just the required headers after a non-recursive checkout, run these commands from the repository root.
+
+```powershell
+git submodule update --init
+foreach ($name in "llfio", "quickcpplib", "outcome") {
+    git -C "third_party/$name" submodule update --init -- include
+}
+```
+
+MinGW builds use the upstream option to exclude LLFIO mapped files. The archive reader keeps its Win32 read-only mapping. LLFIO headers are private to the static library and its bridge.
+
+The engine uses named modules without project headers. Third-party adapters live in `third_party/wrappers/`. The xsimd adapters generate a separate module for each instruction set and kernel type. This keeps the floating-point options of gameplay and media code independent.
+
 ## License
 
 See [LICENSE](LICENSE) for the original Everyone'sWare terms. Third-party components retain their respective licenses and notices under [third_party](third_party).

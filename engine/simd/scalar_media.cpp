@@ -3,7 +3,7 @@ import std;
 
 namespace engine::simd::detail {
 namespace {
-struct Media {
+struct ScalarMedia {
   static auto gain(std::span<float> a) noexcept -> void {
     for (auto& x: a) x = x <= 0 ? 0 : x >= 1 ? 1 : std::pow(x, 1.66F);
   }
@@ -33,8 +33,7 @@ struct Media {
 }  // namespace
 
 template<>
-struct MediaImplementation<tier::scalar>: Media {};
+struct MediaImplementation<tier::scalar>: ScalarMedia {};
 
-#include "outputs.inc"
 template struct MediaKernel<tier::scalar>;
 }  // namespace engine::simd::detail

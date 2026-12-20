@@ -4,9 +4,10 @@ module;
 #  include <d3dcompiler.h>
 #endif
 
-#include "spirv.hpp"
 module dnc.engine.shader;
 import std;
+import dnc.engine.spirv;
+import dnc.engine.file;
 
 namespace engine::shader {
 namespace {
@@ -250,16 +251,6 @@ auto validate_cached(SpirvModule const& m) -> bool {
   return true;
 }
 
-auto ensure_directory(std::wstring_view dir) -> bool {
-  if (dir.empty()) return false;
-  std::filesystem::path const path(dir);
-  std::error_code             ec;
-  if (std::filesystem::is_directory(path, ec)) return true;
-  ec.clear();
-  std::filesystem::create_directories(path, ec);
-  return !ec && std::filesystem::is_directory(path, ec);
-}
-
 template<class Value>
 auto serialize_value(Value& value) -> bytecode {
   bytecode data;
@@ -293,14 +284,12 @@ struct Record {
   }
 
   auto load(auto& value) const -> bool {
-    std::filesystem::path const file_path(path);
-    std::error_code             ec;
-    auto const                  size = std::filesystem::file_size(file_path, ec);
-    if (ec || size < sizeof(Header)) return false;
-    std::ifstream file(file_path, std::ios::binary);
+    auto file = io::File::reader(path);
     if (!file) return false;
+    auto const size = file->size();
+    if (!size || *size < sizeof(Header)) return false;
     Header   h{};
-    bool     ok = static_cast<bool>(file.read(reinterpret_cast<char*>(&h), sizeof h))
+    auto     ok = file->read_exact(0, std::as_writable_bytes(std::span(&h, 1)))
                && h.signature == magic
                && h.revision == version
                && h.target == target
@@ -309,16 +298,13 @@ struct Record {
                && h.input_length == input_length
                && h.input_check == input_check
                && h.length <= limit
-               && h.length + sizeof h == size;
+               && h.length + sizeof h == *size;
     bytecode data;
     if (ok) {
       data.resize(h.length);
-      ok = data.empty()
-        || static_cast<bool>(
-             file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()))
-        );
+      ok = file->read_exact(sizeof h, data).has_value();
     }
-    file.close();
+    if (!file->close()) return false;
     if (!ok) return false;
     auto const check = payload_hashes(h, data);
     if (check.first != h.checksum || check.second != h.checksum2) return false;
@@ -332,27 +318,7 @@ struct Record {
     auto const check = payload_hashes(h, data);
     h.checksum       = check.first;
     h.checksum2      = check.second;
-    static std::atomic<std::uint64_t> sequence{};
-    auto const                        tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
-    auto const                        seq = sequence.fetch_add(1, std::memory_order_relaxed);
-    std::filesystem::path const       dest(path);
-    std::filesystem::path const       temp(path + L"." + std::to_wstring(tid) + L"." + std::to_wstring(seq) + L".tmp");
-    bool                              ok{};
-    {
-      std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-      ok = static_cast<bool>(file.write(reinterpret_cast<char const*>(&h), sizeof h))
-        && static_cast<bool>(
-             file.write(reinterpret_cast<char const*>(data.data()), static_cast<std::streamsize>(data.size()))
-        )
-        && static_cast<bool>(file.flush());
-    }
-    std::error_code ec;
-    if (!ok) {
-      std::filesystem::remove(temp, ec);
-      return;
-    }
-    std::filesystem::rename(temp, dest, ec);
-    if (ec) std::filesystem::remove(temp, ec);
+    if (!io::atomic_write(path, data, false, std::as_bytes(std::span(&h, 1)))) return;
   }
 };
 
@@ -366,7 +332,7 @@ auto cached(std::wstring const& directory, std::uint64_t target, Bytes input, bo
     return decltype(build()){std::move(value)};
   }
   auto result = build();
-  if (result && ensure_directory(directory)) record.save(*result);
+  if (result && io::directories(directory)) record.save(*result);
   return result;
 }
 }  // namespace

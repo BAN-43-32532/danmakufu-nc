@@ -96,12 +96,26 @@ target_include_directories(spdlog SYSTEM PUBLIC third_party/spdlog/include)
 target_compile_definitions(spdlog PUBLIC SPDLOG_COMPILED_LIB SPDLOG_USE_STD_FORMAT SPDLOG_DISABLE_DEFAULT_LOGGER)
 target_compile_definitions(spdlog PRIVATE SPDLOG_NO_EXCEPTIONS)
 set_target_properties(spdlog PROPERTIES CXX_SCAN_FOR_MODULES OFF)
-set_source_files_properties(engine/core/log_spdlog_bridge.cpp PROPERTIES
-    CXX_SCAN_FOR_MODULES OFF COMPILE_DEFINITIONS SPDLOG_NO_EXCEPTIONS)
+set_source_files_properties(third_party/wrappers/spdlog_bridge.cpp PROPERTIES
+    CXX_SCAN_FOR_MODULES ON COMPILE_DEFINITIONS SPDLOG_NO_EXCEPTIONS)
 
 set(DNC_UPDATE_PUBLIC_KEY "981efb027b07ddb36fc80ba3913f3308f16c6ac7d409a4d15cd6c18544df98026cf49fee4f5dda133518b912a71d3fc121f9bb29f743bcfb1f9c98ad2a9616ea" CACHE STRING "ECDSA P-256 public X and Y coordinates in hex")
 set_source_files_properties(engine/update/update.cpp PROPERTIES COMPILE_DEFINITIONS
     "_WIN32_WINNT=0x0A00;DNC_ENGINE_VERSION=\"${PROJECT_VERSION}\";DNC_UPDATE_PUBLIC_KEY=\"${DNC_UPDATE_PUBLIC_KEY}\"")
+# The MinGW build uses Win32 views for mapped archives. LLFIO's optional
+# mapped-file signal guard requires MSVC structured exception handling.
+set(ntkernel third_party/llfio/include/llfio/ntkernel-error-category)
+add_library(llfio STATIC third_party/llfio/src/llfio.cpp ${ntkernel}/src/ntkernel_category.cpp)
+target_include_directories(llfio SYSTEM PUBLIC third_party/llfio/include
+    third_party/quickcpplib/include third_party/outcome/include ${ntkernel}/include)
+# Upstream instantiates its static implementation with LLFIO_SOURCE and
+# requires LLFIO_HEADERS_ONLY to be defined only on the consumer side.
+target_compile_definitions(llfio PRIVATE LLFIO_SOURCE=1 INTERFACE LLFIO_HEADERS_ONLY=0
+    PUBLIC LLFIO_STATIC_LINK=1 LLFIO_EXCLUDE_MAPPED_FILE_HANDLE=1 LLFIO_LOGGING_LEVEL=0
+    NTKERNEL_ERROR_CATEGORY_STATIC=1 NTKERNEL_ERROR_CATEGORY_INLINE=0 _WIN32_WINNT=0x0A00)
+target_link_libraries(llfio PRIVATE ntdll psapi bcrypt ole32 uuid ws2_32)
+set_property(TARGET llfio PROPERTY CXX_SCAN_FOR_MODULES OFF)
+
 add_library(dnc_engine STATIC)
 # Bind native cache records to the compiler, IR, host ABI and code generator.
 set(native_signature "${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNH_ENABLE_UBSAN}")
@@ -114,18 +128,21 @@ foreach(unit IN ITEMS engine/script/native.cpp engine/script/native.cppm engine/
 endforeach()
 string(SHA256 native_signature "${native_signature}")
 string(SUBSTRING "${native_signature}" 0 16 native_signature)
-configure_file(engine/script/native_build.in "${CMAKE_CURRENT_BINARY_DIR}/native_build.inc" @ONLY)
-set_property(SOURCE engine/script/native.cpp APPEND PROPERTY COMPILE_DEFINITIONS _WIN32_WINNT=0x0A00)
-set_property(SOURCE engine/script/native.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}")
+set_property(SOURCE engine/script/native.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    _WIN32_WINNT=0x0A00 DNC_NATIVE_BUILD=0x${native_signature}ULL)
 set_source_files_properties(engine/platform/dialog.cpp PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00")
-target_link_libraries(dnc_engine PRIVATE bcrypt shell32 spdlog)
+target_link_libraries(dnc_engine PRIVATE bcrypt shell32 spdlog llfio)
 target_sources(dnc_engine
-    PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine FILES
+    PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrappers FILES
+        third_party/wrappers/llfio.cppm third_party/wrappers/spdlog.cppm third_party/wrappers/sdl.cppm
+        third_party/wrappers/deflate.cppm third_party/wrappers/codecs.cppm
+        engine/platform/config_text.cppm engine/platform/config_controls.cppm
+        engine/graphics/com.cppm engine/graphics/builtin.cppm engine/graphics/vk_instance.cppm engine/shader/spirv.cppm
         engine/update/update.cppm engine/world/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/presentation.cppm
-        engine/script/native.cppm engine/script/script.cppm engine/script/bind.cppm engine/ecs/ecs.cppm engine/simd/simd.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/core/diag.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
+        engine/script/native.cppm engine/script/script.cppm engine/script/bind.cppm engine/ecs/ecs.cppm engine/simd/simd.cppm engine/core/callback.cppm engine/core/file.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/core/diag.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
         engine/platform/platform.cppm engine/math/math.cppm engine/mesh/mesh.cppm engine/image/image.cppm engine/graphics/graphics.cppm
         engine/text/text.cppm engine/shader/shader.cppm
-    PRIVATE engine/update/update.cpp engine/script/native.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/math/elementary.cpp engine/ecs/ecs.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp engine/core/log_spdlog_bridge.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
+    PRIVATE third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/update/update.cpp engine/script/native.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/math/elementary.cpp engine/ecs/ecs.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/dialog.cpp engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
         engine/shader/spirv.cpp engine/shader/cache.cpp engine/shader/validate.cpp)
@@ -138,6 +155,26 @@ set(isa_avx512 -mavx512f)
 set(logic_avx2 -mno-fma)
 set(media_avx2 -mfma)
 set(media_avx512 -mfma)
+set(arch_sse2 xsimd::sse2)
+set(arch_sse41 xsimd::sse4_1)
+set(arch_avx2 xsimd::avx2)
+set(arch_avx512 xsimd::avx512f)
+foreach(isa IN ITEMS sse2 sse41 avx2 avx512)
+    set(arch_${isa}_logic ${arch_${isa}})
+    set(arch_${isa}_media ${arch_${isa}})
+endforeach()
+set(arch_avx2_media "xsimd::fma3<xsimd::avx2>")
+foreach(isa IN ITEMS sse2 sse41 avx2 avx512)
+    foreach(kind IN ITEMS logic media)
+        set(arch ${arch_${isa}_${kind}})
+        set(wrapper "${CMAKE_CURRENT_BINARY_DIR}/wrappers/xsimd_${isa}_${kind}.cppm")
+        configure_file(third_party/wrappers/xsimd_${kind}.cppm.in "${wrapper}" @ONLY)
+        target_sources(dnc_engine PUBLIC FILE_SET lanes TYPE CXX_MODULES
+            BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}/wrappers" FILES "${wrapper}")
+        set_source_files_properties("${wrapper}" PROPERTIES
+            COMPILE_OPTIONS "-fno-lto;-ffp-contract=off;${isa_${isa}};${${kind}_${isa}}")
+    endforeach()
+endforeach()
 foreach(isa IN ITEMS scalar sse2 sse41 avx2 avx512)
     foreach(kind IN ITEMS logic media)
         set(unit engine/simd/${isa}_${kind}.cpp)
@@ -148,7 +185,7 @@ foreach(isa IN ITEMS scalar sse2 sse41 avx2 avx512)
 endforeach()
 set_source_files_properties(engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
-set_source_files_properties(engine/graphics/probe.cpp engine/graphics/vulkan.cpp
+set_source_files_properties(engine/graphics/vk_instance.cppm engine/graphics/probe.cpp engine/graphics/vulkan.cpp
     PROPERTIES COMPILE_OPTIONS "-isystem${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/src/video/khronos")
 set_source_files_properties(engine/jobs/jobs.cpp PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
@@ -263,7 +300,7 @@ dnc_test_link(dnc_asset_audit)
 dnc_test_link(dnc_session_test)
 
 # Production links consume GIMPLE, while tests can link the ordinary object code.
-foreach(target IN ITEMS SDL3-static zlib ogg vorbis dr_mp3 deflate core_math spdlog dnc_engine woo_base woo_common)
+foreach(target IN ITEMS SDL3-static zlib ogg vorbis dr_mp3 deflate core_math spdlog llfio dnc_engine woo_base woo_common)
     set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
     target_compile_options(${target} PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffat-lto-objects>")
 endforeach()

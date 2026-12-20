@@ -41,19 +41,19 @@ struct D {
   friend auto root(D a) -> D { return D(std::sqrt(a.value)); }
 
   friend auto choose(unsigned m, D a, D b) -> D { return m ? a : b; }
+
+  using MaskType = unsigned;
+
+  static auto mask_of(unsigned m) -> std::uint64_t { return m ? 1u : 0u; }
+
+  static constexpr std::size_t width = 1;
+
+  static auto preserve(std::uint64_t bits, D old, D updated) -> D { return bits ? old : updated; }
 };
-
-auto mask_of(unsigned m) -> std::uint64_t { return m ? 1u : 0u; }
-
-constexpr std::size_t width = 1;
-
-auto preserve(std::uint64_t bits, D old, D updated) -> D { return bits ? old : updated; }
 }  // namespace
 
-#include "logic.inc"
-
 template<>
-struct Implementation<tier::scalar>: Logic {
+struct Implementation<tier::scalar>: Logic<D> {
   // No candidate buffer, uncertain mask or repair exit on the reference tier.
   [[gnu::always_inline]] static inline auto
   polar(Polar& b, Bounds const& r, Mask& m, std::size_t n, MotionMode mode) noexcept -> Statistics {
@@ -106,6 +106,5 @@ struct Implementation<tier::scalar>: Logic {
   }
 };
 
-#include "instantiate.inc"
 template struct Kernel<tier::scalar>;
 }  // namespace engine::simd::detail

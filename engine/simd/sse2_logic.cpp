@@ -1,21 +1,10 @@
-module;
-#include <xsimd/xsimd.hpp>
 module dnc.engine.simd;
 import std;
+import dnc.vendor.xsimd_sse2_logic;
 
 namespace engine::simd::detail {
-namespace {
-using Arch   = xsimd::sse2;
-using Native = xsimd::batch<double, Arch>;
-}  // namespace
-
-#include "arithmetic.inc"
-#include "logic.inc"
-#include "trig.inc"
-
 template<>
-struct Implementation<tier::sse2>: Logic, Trig {};
+struct Implementation<tier::sse2>: Logic<lanes::D> {};
 
-#include "instantiate.inc"
 template struct Kernel<tier::sse2>;
 }  // namespace engine::simd::detail
