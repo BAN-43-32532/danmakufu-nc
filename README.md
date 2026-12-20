@@ -1,6 +1,6 @@
-# Danmakufu: New Classic
+# Danmakufu: New Classic (dnc)
 
-**弹幕风：新典** · **dnc**
+**弹幕风：新典**
 
 Danmakufu: New Classic is a 64-bit Windows runtime for Touhou Danmakufu ph3 and Woo scripts. It supports Direct3D 12, Direct3D 11 and Vulkan, with scaling options for high-DPI displays.
 
@@ -11,14 +11,6 @@ Danmakufu: New Classic is a 64-bit Windows runtime for Touhou Danmakufu ph3 and 
 1. Download `dnc.exe` and `dnc_config.exe` from the [latest release](https://github.com/BAN-43-32532/danmakufu-nc/releases/latest).
 2. Put both files in the game folder alongside its scripts, assets and any existing `th_dnh.def`. Keep the original executable and back up your saves before switching runtimes.
 3. Open `dnc_config.exe` to choose the graphics backend, scaling, controls, script encoding and interface language. Select **Start Game** or run `dnc.exe` directly.
-
-Game scripts and assets are distributed separately. Compatibility varies by game. The configuration tool saves dnc settings in `dnc_config.dat` and shares the original runtime settings through `config.dat`.
-
-## Updates
-
-On startup, dnc checks [lenen.vip](https://lenen.vip/dnc/manifest.json) and GitHub Releases. It verifies the manifest with a built-in ECDSA P-256 public key and checks each download against the signed size and SHA-256 digest. You can install the update, skip a version, or decide later. If the configuration tool is missing, dnc can restore a verified copy for the same version.
-
-Clear **Check for updates on startup** on the **Option** tab to disable checks, or pass `--no-update` for one launch. The `manifest.json` and `manifest.sig` release files are for the updater.
 
 ## Build on Windows
 
