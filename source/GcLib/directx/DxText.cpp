@@ -1256,16 +1256,15 @@ bool DxTextRenderer::AddFontFromFile(std::wstring path) {
     return fail(StringUtility::Format(L"フォントファイルを開けません(%s)", path.c_str()));
 
   int        size = reader->GetFileSize();
-  ByteBuffer buf;
   if (size <= 0 || size > 128 * 1024 * 1024) return fail(L"Invalid font size");
-  buf.SetSize(size);
-  if (reader->Read(buf.GetPointer(), size) != DWORD(size))
+  auto buf = std::make_unique_for_overwrite<char[]>(size);
+  if (reader->Read(buf.get(), size) != DWORD(size))
     return fail((L"Font read failed " + path));
 
   DWORD                              count = 0;
-  std::unique_ptr<void, FontRelease> handle(AddFontMemResourceEx(buf.GetPointer(), size, nullptr, &count));
+  std::unique_ptr<void, FontRelease> handle(AddFontMemResourceEx(buf.get(), size, nullptr, &count));
   auto&                              session = DirectGraphics::GetBase()->session;
-  if (!handle || !session.atlas.install_font(std::as_bytes(std::span(buf.GetPointer(), size))))
+  if (!handle || !session.atlas.install_font(std::as_bytes(std::span(buf.get(), size))))
     return fail((L"Cannot register font " + path));
   fonts.emplace(path, std::move(handle));
   ++session.fonts;

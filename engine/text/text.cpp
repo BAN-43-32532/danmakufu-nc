@@ -178,10 +178,13 @@ struct GlyphAtlas::Impl {
   std::shared_ptr<std::vector<std::uint8_t>> data = std::make_unique<std::vector<std::uint8_t>>();
 
   auto reset() -> void {
+    // Every glyph lies in the packed prefix. Consecutive font installs can
+    // invalidate an already blank page without writing it all over again.
+    auto const rows = y + row_height;
     x = y = row_height = 0;
     cache.clear();
     // Quads that have not yet been submitted must retain the previous page.
-    if (data.use_count() == 1) std::ranges::fill(*data, 0);
+    if (data.use_count() == 1) std::ranges::fill(std::span(*data).first(std::size_t{rows} * side), 0);
     else data = std::make_unique<std::vector<std::uint8_t>>(std::size_t{side} * side);
     dirty = true;
     ++epoch;

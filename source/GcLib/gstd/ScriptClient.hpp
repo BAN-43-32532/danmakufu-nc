@@ -139,7 +139,7 @@ public:
   [[=ScriptFn{"atan", true, NumericBinding::atan}]] static auto Func_Atan(double x) -> double;
   [[=ScriptFn{"atan2", true, NumericBinding::atan2}]] static auto Func_Atan2(double x, double y) -> double;
   [[=ScriptFn{"rand", true}]] auto Func_Rand(double low, double high) -> double;
-  [[=ScriptFn{"ToString", true}]] static auto Func_ToString(std::wstring text) -> std::wstring;
+  [[=ScriptFn{"ToString", true}]] static auto Func_ToString(script_machine& vm, value const& input) -> ScriptString;
   [[=ScriptFn{"IntToString", true}]] static auto Func_IntToString(int number) -> std::wstring;
   [[=ScriptFn{"itoa", true}]] static auto Func_ItoA(int number) -> std::wstring;
   [[=ScriptFn{"rtoa", true}]] static auto Func_RtoA(double number) -> std::wstring;

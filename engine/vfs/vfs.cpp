@@ -139,22 +139,23 @@ auto index_archive(std::wstring const& path) -> result<std::vector<Entry>> {
 
 auto Entry::read(std::span<std::byte> target) const -> status {
   if (target.size() != size) return std::unexpected(error::invalid_argument);
-  auto source = ByteSource::file(path.c_str(), {offset, compressed ? packed : size});
-  if (!source.valid()) return std::unexpected(error::read_failed);
+  auto source = io::File::reader(path);
+  if (!source) return std::unexpected(error::read_failed);
+  auto const end = source->size();
+  if (!end || offset > *end || (compressed ? packed : size) > *end - offset) return std::unexpected(error::read_failed);
   if (!compressed) {
-    if (source.read(target) != size) return std::unexpected(error::read_failed);
+    if (!source->read_exact(offset, target)) return std::unexpected(error::read_failed);
     return {};
   }
-  if (source.size() != packed) return invalid;
-  std::vector<std::byte> input(packed);
-  if (source.read(input) != packed) return invalid;
+  auto const storage = std::make_unique_for_overwrite<std::byte[]>(packed);
+  auto const input   = std::span(storage.get(), packed);
+  if (!source->read_exact(offset, input)) return invalid;
   if (packed && unpack(input, target) == LIBDEFLATE_SUCCESS) return {};
   // The public Woo FileArchiver labels verbatim copies CT_COMPRESS. Only
   // accept its equal lengths and plain table. Never mask a bad zlib checksum.
   if (packed != size) return invalid;
-  auto      flag = ByteSource::file(path.c_str(), {15, 1});
   std::byte table{};
-  if (!flag.valid() || flag.read(std::span(&table, 1)) != 1 || table != std::byte{}) return invalid;
+  if (!source->read_exact(15, std::span(&table, 1)) || table != std::byte{}) return invalid;
   std::ranges::copy(input, target.begin());
   return {};
 }

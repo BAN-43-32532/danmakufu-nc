@@ -134,8 +134,11 @@ auto Value::string(void* descriptor, std::wstring_view text) -> Value {
   auto* p = result.storage();
   p->prepare(Kind::character);
   // UTF-16 unit count is an upper bound, including malformed input.
-  p->points.reserve(text.size());
-  while (!text.empty()) p->points.push_back(engine::text::take_point(text));
+  p->points.resize_and_overwrite(text.size(), [&](char32_t* dest, std::size_t) noexcept {
+    auto* next = dest;
+    while (!text.empty()) *next++ = engine::text::take_point(text);
+    return static_cast<std::size_t>(next - dest);
+  });
   return result;
 }
 
@@ -143,13 +146,9 @@ auto Value::descriptor() const noexcept -> void* {
   return inline_empty() ? std::bit_cast<void*>((bits_ & payload) >> 1U) : storage()->descriptor;
 }
 
-auto Value::published() const noexcept -> bool {
-  return is_array() && !inline_empty() && storage()->shared;
-}
+auto Value::published() const noexcept -> bool { return is_array() && !inline_empty() && storage()->shared; }
 
-auto Value::writable() const noexcept -> bool {
-  return is_array() && !inline_empty() && storage()->unique();
-}
+auto Value::writable() const noexcept -> bool { return is_array() && !inline_empty() && storage()->unique(); }
 
 void Value::publish() const noexcept {
   if (!is_array() || inline_empty()) return;

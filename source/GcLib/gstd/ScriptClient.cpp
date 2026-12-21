@@ -671,8 +671,7 @@ value ScriptClientBase::CreateStringArrayValue(std::vector<std::wstring>& list)
 	script_type_manager* typeManager = GetEngine()->GetEngine().GetPointer()->get_type_manager();
 	value res(typeManager->get_string_type(), std::wstring());
 	for (int iData = 0; iData < list.size(); iData++) {
-		value data = CreateStringValue(list[iData]);
-		res.append(typeManager->get_array_type(typeManager->get_string_type()), data);
+		res.append(typeManager->get_array_type(typeManager->get_string_type()), value(typeManager->get_string_type(), list[iData]));
 	}
 
 	return res;
@@ -681,10 +680,8 @@ value ScriptClientBase::CreateValueArrayValue(std::vector<value>& list)
 {
 	script_type_manager* typeManager = GetEngine()->GetEngine().GetPointer()->get_type_manager();
 	value res(typeManager->get_string_type(), std::wstring());
-	for (int iData = 0; iData < list.size(); iData++) {
-		value data = list[iData];
-		res.append(typeManager->get_array_type(typeManager->get_real_type()), data);
-	}
+	auto* type = typeManager->get_array_type(typeManager->get_real_type());
+	for (auto const& data : list) res.append(type, data);
 	return res;
 }
 bool ScriptClientBase::IsRealValue(value& v)
@@ -829,8 +826,11 @@ auto ScriptClientBase::Func_Rand(double low, double high) -> double {
   return mt_->GetReal(low, high);
 }
 
-auto ScriptClientBase::Func_ToString(std::wstring text) -> std::wstring {
-  return text;
+auto ScriptClientBase::Func_ToString(script_machine& vm, value const& input) -> ScriptString {
+  auto* type = vm.get_engine()->get_string_type();
+  auto const points = input.points();
+  if (input.get_type() == type && !points.empty() && std::ranges::all_of(points, engine::text::scalar)) return {input};
+  return {value(type, input.as_string())};
 }
 
 auto ScriptClientBase::Func_IntToString(int number) -> std::wstring {
@@ -951,7 +951,7 @@ auto ScriptClientBase::Func_TrimString(std::wstring text) -> std::wstring {
 }
 
 auto ScriptClientBase::Func_SplitString(std::wstring text, std::wstring delimiter) -> std::vector<std::wstring> {
-  return StringUtility::Split(text, delimiter);
+  return StringUtility::Split(std::move(text), std::move(delimiter));
 }
 
 auto ScriptClientBase::Func_GetModuleDirectory() -> std::wstring {
@@ -1334,7 +1334,7 @@ bool ScriptCommonData::WriteRecord(gstd::RecordBuffer& record)
         gstd::value comVal=item;
 		gstd::ByteBuffer buffer;
 		if (!_WriteRecord(buffer, comVal)) return false;
-		std::string keyValSize = StringUtility::Format("%s_size", key.c_str());
+		auto keyValSize = std::string(key.c_str()) + "_size";
 		int valSize = buffer.GetSize();
 		record.SetRecordAsInteger(keyValSize, valSize);
 		record.SetRecord(key, buffer.GetPointer(), valSize);

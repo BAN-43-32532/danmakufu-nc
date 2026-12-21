@@ -138,7 +138,6 @@ struct Slot {
 static_assert(sizeof(Slot) == 8);
 
 class SlotTable {
-  friend class SlotLookup;
   std::uint64_t revision_{};
 
   struct Activation {
@@ -179,6 +178,8 @@ class SlotTable {
   auto count(bool observe) const noexcept -> std::size_t { return observe ? size() : work_.size(); }
 
   auto work(std::size_t i, bool observe) const noexcept -> Id { return observe ? static_cast<Id>(i) : work_[i]; }
+
+  [[nodiscard]] auto revision() const noexcept -> std::uint64_t { return revision_; }
 
   [[nodiscard]] auto resolve(Id id) const noexcept -> Slot { return id < slots_.size() ? slots_[id] : Slot{}; }
 
@@ -295,41 +296,33 @@ class SlotTable {
   }
 };
 
-// One lookup belongs to one uninterrupted activation, never to the process.
-// No column pointers survive reallocation. A table revision is local to its
-// owner and changes only when a slot can acquire a different row or tag.
-class SlotLookup {
-  SlotTable const* owner_{};
-  std::uint64_t    revision_{};
-  Id               id_{};
-  Slot             slot_{};
-  bool             rejected_{};
+// One native entry owns one guard and uses one object manager. Always read
+// the table. Only the previous identity is retained for precise side exits.
+class SlotGuard {
+  enum class State : std::uint8_t { empty, armed, rejected };
+  Id    id_{};
+  Slot  previous_{};
+  State state_{};
 
  public:
-  auto reset() noexcept -> void {
-    owner_    = nullptr;
-    rejected_ = false;
-  }
+  auto reset() noexcept -> void { state_ = State::empty; }
 
-  [[nodiscard]] auto hit(SlotTable const& table, Id id) const noexcept -> bool {
-    return owner_ == &table && id == id_ && revision_ == table.revision_;
-  }
+  [[nodiscard]] auto rejected() const noexcept -> bool { return state_ == State::rejected; }
 
-  [[nodiscard]] auto rejected() const noexcept -> bool { return rejected_; }
-
-  [[nodiscard]] auto resolve(SlotTable const& table, Id id, bool guard = false) noexcept -> Slot {
-    if (hit(table, id)) return slot_;
-    auto const current = table.resolve(id);
-    if (guard && owner_ == &table && id == id_ && (slot_.tag != current.tag || slot_.row != current.row)) {
-      owner_    = nullptr;
-      rejected_ = true;
-      return {};
+  [[nodiscard]] auto accept(Id id, Slot current, bool restartable) noexcept -> bool {
+    if (
+      restartable
+      && state_ == State::armed
+      && id == id_
+      && (previous_.tag != current.tag || previous_.row != current.row)
+    ) [[unlikely]] {
+      state_ = State::rejected;
+      return false;
     }
-    owner_       = &table;
-    id_          = id;
-    revision_    = table.revision_;
-    rejected_    = false;
-    return slot_ = current;
+    id_       = id;
+    previous_ = current;
+    state_    = State::armed;
+    return true;
   }
 };
 

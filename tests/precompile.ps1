@@ -20,6 +20,8 @@ task Update(){loop(3){value++;yield;}}
 @Initialize{
   let n=0;loop(300.5){n=n+2;}
   assert(Half(n)==301,"counter");
+  let original="ab";let converted=ToString(original);converted[0]=original[1];
+  assert(original=="ab" && converted=="bb" && ToString("")=="","string copy");
   let a=[1,2];let b=a;loop(512){a[0]=a[0]+1;}assert(a[0]==513 && b[0]==1,"cow");
   Update();Update();
 }

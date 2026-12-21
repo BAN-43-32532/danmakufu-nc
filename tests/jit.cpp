@@ -309,7 +309,7 @@ void slot_side_exit(Isa target) {
   using enum Op;
   struct Context {
     engine::world::SlotTable table;
-    engine::world::SlotLookup lookup;
+    engine::world::SlotGuard guard;
     unsigned writes{};
   } site;
   site.table.grow(1);
@@ -318,8 +318,8 @@ void slot_side_exit(Isa target) {
   auto const bridge = +[](Batch* b, unsigned tag, double const* args, int) noexcept -> double {
     auto& state = *static_cast<Context*>(b->context);
     auto const key = static_cast<engine::world::Id>(args[0]);
-    auto const slot = state.lookup.resolve(state.table, key, (tag >> 8) != 0);
-    if (state.lookup.rejected()) {
+    auto const slot = state.table.resolve(key);
+    if (!state.guard.accept(key, slot, (tag >> 8) != 0)) {
       b->reject_slot(tag);
       return 0.;
     }
@@ -344,7 +344,7 @@ void slot_side_exit(Isa target) {
   Batch batch{&local, nullptr, 1, 0, {}, nullptr, 0, 0, nullptr, &site};
   check(n.evaluate(0, batch, &key).resume == 3);
   check(!batch.failed && !batch.restart && site.writes == 1 && local.real() == 7.);
-  check(site.lookup.rejected() && site.lookup.resolve(site.table, id).kind() == engine::world::Kind::vacant);
+  check(site.guard.rejected() && site.table.resolve(id).kind() == engine::world::Kind::vacant);
 }
 
 void tier(Isa target) {

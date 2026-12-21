@@ -632,7 +632,7 @@ public:
         }
     };
     using Slot = engine::world::Slot;
-    Slot Resolve(unsigned id, engine::world::SlotLookup* lookup=nullptr, bool guard=false) { return lookup?lookup->resolve(world_,id,guard):world_.resolve(id); }
+    Slot Resolve(unsigned id) { return world_.resolve(id); }
     auto* Legacy(unsigned id, Slot slot) { return slot.kind()==engine::world::Kind::legacy ? legacy_[id].GetPointer() : nullptr; }
     SpriteRow Row(Slot slot) { return {sprites_,slot.row}; }
     bool Sprite(unsigned id) const {return world_.kind(id)==engine::world::Kind::sprite;}

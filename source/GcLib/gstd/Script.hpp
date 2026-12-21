@@ -338,7 +338,7 @@ typedef value (*callback)(script_machine* machine, int argc, value const* argv);
 
 using ::engine::script::NumericBinding;
 
-double object_leaf(NumericBinding,void*,double const*,::engine::world::SlotLookup&,unsigned tag=0);
+double object_leaf(NumericBinding,void*,double const*,::engine::world::SlotGuard* guard=nullptr,unsigned tag=0);
 
 double evaluate(NumericBinding id, double x, double y);
 

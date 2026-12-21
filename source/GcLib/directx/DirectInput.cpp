@@ -166,17 +166,14 @@ int VirtualKeyManager::_GetVirtualKeyState(int id)
 
 int VirtualKeyManager::GetVirtualKeyState(int id)
 {
-	if (mapKey_.find(id) == mapKey_.end())
-		return KEY_FREE;
-	gstd::ref_count_ptr<VirtualKey> key = mapKey_[id];
-	return key->GetKeyState();
+	auto const it = mapKey_.find(id);
+	return it == mapKey_.end() ? KEY_FREE : it->second->GetKeyState();
 }
 
 gstd::ref_count_ptr<VirtualKey> VirtualKeyManager::GetVirtualKey(int id)
 {
-	if (mapKey_.find(id) == mapKey_.end())
-		return NULL;
-	return mapKey_[id];
+	auto const it = mapKey_.find(id);
+	return it == mapKey_.end() ? gstd::ref_count_ptr<VirtualKey>{} : it->second;
 }
 bool VirtualKeyManager::IsTargetKeyCode(int key)
 {
