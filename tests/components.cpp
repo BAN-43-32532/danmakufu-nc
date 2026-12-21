@@ -362,7 +362,7 @@ void clients() {
       check(ending == (s->id == second) && name == (ending ? "Finalize" : "MainLoop"));
       return true;
     });
-    check(root.table().result(second).real() == second);
+    check(root.table().result(second).real() == static_cast<double>(second));
   }
   calls.clear();
   root.broadcast(send);

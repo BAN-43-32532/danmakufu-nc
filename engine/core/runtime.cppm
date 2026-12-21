@@ -4,11 +4,11 @@ import dnc.engine.platform;
 
 export namespace engine::runtime {
 class Random {
-  std::mt19937 generator_{};
+  std::mt19937 generator_;
   int          seed_{};
 
  public:
-  explicit Random(std::uint32_t initial) { initialize(initial); }
+  explicit Random(std::uint32_t initial): generator_(initial), seed_(std::bit_cast<int>(initial)) {}
 
   using Observe = void (*)(std::uint32_t);
   void                 initialize(std::uint32_t seed) noexcept;
