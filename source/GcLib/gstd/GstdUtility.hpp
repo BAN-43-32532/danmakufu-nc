@@ -276,6 +276,7 @@ public:
 	}
 	static std::wstring GetUnique(std::wstring srcPath)
 	{
+		if (srcPath.empty()) return {};
 		std::replace(srcPath.begin(), srcPath.end(), L'/', L'\\');
 		return ReplaceYenToSlash(Canonicalize(std::move(srcPath)));
 	}

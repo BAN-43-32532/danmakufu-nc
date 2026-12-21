@@ -1245,6 +1245,7 @@ void DxTextRenderer::Render(DxText* dxText, gstd::ref_count_ptr<DxTextInfo> text
 }
 
 bool DxTextRenderer::AddFontFromFile(std::wstring path) {
+  if (path.empty()) return false;
   Lock guard(lock_);
   path = PathProperty::GetUnique(path);
   auto fail = [](std::wstring message) { Logger::WriteTop(message); return false; };

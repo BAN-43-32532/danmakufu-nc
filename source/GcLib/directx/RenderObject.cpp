@@ -1612,6 +1612,7 @@ void DxMesh::Release()
 }
 bool DxMesh::CreateFromFile(std::wstring path)
 {
+  if (path.empty()) return false;
 	path = PathProperty::GetUnique(path);
 	ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
 	if (reader != NULL && CreateFromFileReader(reader)) return true;

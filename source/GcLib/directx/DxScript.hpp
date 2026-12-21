@@ -456,11 +456,6 @@ class DxSoundObject : public DxScriptObjectBase {
 public:
 	DxSoundObject();
 	~DxSoundObject();
-	void ReleaseOwner() {
-		if (released_) return;
-		released_ = true;
-		if (player_ != NULL && --player_->owners_ == 0) player_->Delete();
-	}
 	virtual void Render() {}
 	virtual void SetRenderState() {}
 
@@ -473,7 +468,6 @@ public:
 protected:
 	gstd::ref_count_ptr<SoundPlayer> player_;
 	SoundPlayer::PlayStyle style_;
-	bool released_{};
 };
 
 /**********************************************************

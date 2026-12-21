@@ -664,17 +664,13 @@ DxSoundObject::DxSoundObject()
 }
 DxSoundObject::~DxSoundObject()
 {
-	// Woo retires the cache entry at destruction. Existing owners keep playing.
-	if (player_ != NULL) player_->reusable_ = false;
-	ReleaseOwner();
+	if (player_ != NULL) player_->Delete();
 }
 bool DxSoundObject::Load(std::wstring path)
 {
-	DirectSoundManager* manager = DirectSoundManager::GetBase();
-	if (player_ != NULL && !released_) --player_->owners_;
-	released_ = false;
-	player_ = manager->GetPlayer(path);
-	if (player_ != NULL) ++player_->owners_;
+	// Reload replaces this binding without deleting the previous cached voice.
+	if (path.empty()) { player_ = NULL; return false; }
+	player_ = DirectSoundManager::GetBase()->GetPlayer(std::move(path));
 	return player_ != NULL;
 }
 void DxSoundObject::Play()
@@ -941,7 +937,10 @@ void DxScriptObjectManager::DeleteObject(int id)
         if(world_.erase(id))world_.recycle(id);
     }else if(auto* obj=GetObjectPointer(id)){
         obj->bDeleted_=true;
-        if (obj->GetObjectType() == DxScript::OBJ_SOUND) static_cast<DxSoundObject*>(obj)->ReleaseOwner();
+        if (obj->GetObjectType() == DxScript::OBJ_SOUND) {
+            auto player = static_cast<DxSoundObject*>(obj)->GetPlayer();
+            if (player != NULL) { DeleteReservedSound(player); player->Delete(); }
+        }
         if(world_.erase(id))legacy_[id]=NULL;
     }
 }
@@ -950,6 +949,12 @@ void DxScriptObjectManager::ClearObject()
     for(auto* obj:shells_)if(obj)obj->manager_=nullptr;
     shells_.clear();
     for(unsigned id=0;id<world_.capacity();++id)if(Shot(id))ReleaseShot(id);else if(Item(id))ReleaseItem(Index(id));
+    mapReservedSound_.clear();
+    for (auto& obj : legacy_) {
+        if (obj == NULL || obj->GetObjectType() != DxScript::OBJ_SOUND) continue;
+        auto player = static_cast<DxSoundObject*>(obj.GetPointer())->GetPlayer();
+        if (player != NULL) player->Delete();
+    }
     legacy_.clear();
     CompactBodies(true);
     shots_={};
@@ -1011,15 +1016,7 @@ void DxScriptObjectManager::WorkObject()
  CompactBodies();
  WorkActive();
 
-	//音声再生
-	DirectSoundManager* soundManager = DirectSoundManager::GetBase();
-	std::map<std::wstring, ref_count_ptr<SoundInfo>>::iterator itrSound = mapReservedSound_.begin();
-	for (; itrSound != mapReservedSound_.end(); itrSound++) {
-		gstd::ref_count_ptr<SoundInfo> info = itrSound->second;
-		gstd::ref_count_ptr<SoundPlayer> player = info->player_;
-		SoundPlayer::PlayStyle style = info->style_;
-		player->Play(style);
-	}
+	for (auto& [path, info] : mapReservedSound_) info->player_->Play(info->style_);
 	mapReservedSound_.clear();
 }
 void DxScriptObjectManager::RenderObject()
@@ -1151,13 +1148,13 @@ void DxScriptObjectManager::ReserveSound(ref_count_ptr<SoundPlayer> player, Soun
 	info->player_ = player;
 	info->style_ = style;
 
-	std::wstring path = player->GetPath();
-	mapReservedSound_[path] = info;
+	mapReservedSound_[player->GetPath()] = info;
 }
 void DxScriptObjectManager::DeleteReservedSound(gstd::ref_count_ptr<SoundPlayer> player)
 {
-	std::wstring path = player->GetPath();
-	mapReservedSound_.erase(path);
+	if (player == NULL) return;
+	if (auto it = mapReservedSound_.find(player->GetPath()); it != mapReservedSound_.end() && it->second->player_ == player)
+		mapReservedSound_.erase(it);
 }
 void DxScriptObjectManager::SetFogParam(bool bEnable, D3DCOLOR fogColor, float start, float end)
 {
@@ -1374,9 +1371,8 @@ void DxScript::_ClearResource()
     texturePaths_.clear();
 	mapMesh_.clear();
 
-	std::map<std::wstring, gstd::ref_count_ptr<SoundPlayer>>::iterator itrSound;
-	for (itrSound = mapSoundPlayer_.begin(); itrSound != mapSoundPlayer_.end(); itrSound++) {
-		SoundPlayer* player = (itrSound->second).GetPointer();
+	for (auto& [path, player] : mapSoundPlayer_) {
+		if (objManager_ != NULL) objManager_->DeleteReservedSound(player);
 		player->Delete();
 	}
 	mapSoundPlayer_.clear();
@@ -1397,75 +1393,59 @@ gstd::ref_count_ptr<Texture> DxScript::_GetTexture(std::wstring name)
 
 //Dx関数：システム系系
 bool DxScript::Func_InstallFont(std::wstring path) {
-  DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-  path                     = PathProperty::GetUnique(path);
-  DxTextRenderer* renderer = DxTextRenderer::GetBase();
-  return renderer->AddFontFromFile(path);
+  if (path.empty()) return false;
+  return DxTextRenderer::GetBase()->AddFontFromFile(std::move(path));
 }
 
-// Dx関数：音声系
 bool DxScript::Func_LoadSound(std::wstring path) {
-  DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-  path = PathProperty::GetUnique(path);
-  if (mapSoundPlayer_.find(path) != mapSoundPlayer_.end()) return true;
-
-  ref_count_ptr<SoundPlayer> player = manager->GetPlayer(path, true);
-  if (player != NULL) { mapSoundPlayer_[path] = player; }
+  if (path.empty()) return false;
+  path = PathProperty::GetUnique(std::move(path));
+  if (mapSoundPlayer_.contains(path)) return true;
+  auto player = DirectSoundManager::GetBase()->GetPlayer(path, true);
+  if (player != NULL) mapSoundPlayer_[path] = player;
   return player != NULL;
 }
 
 void DxScript::Func_RemoveSound(std::wstring path) {
-  DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-  path = PathProperty::GetUnique(path);
-  if (mapSoundPlayer_.find(path) == mapSoundPlayer_.end()) return;
-
-  ref_count_ptr<SoundPlayer> player = mapSoundPlayer_[path];
-  player->Delete();
-  mapSoundPlayer_.erase(path);
+  if (path.empty()) return;
+  auto it = mapSoundPlayer_.find(PathProperty::GetUnique(std::move(path)));
+  if (it == mapSoundPlayer_.end()) return;
+  if (objManager_ != NULL) objManager_->DeleteReservedSound(it->second);
+  it->second->Delete();
+  mapSoundPlayer_.erase(it);
 }
 
 void DxScript::Func_PlayBGM(std::wstring path, double loopStart, double loopEnd) {
-  DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-  path = PathProperty::GetUnique(path);
-  if (mapSoundPlayer_.find(path) == mapSoundPlayer_.end()) return;
-
-  ref_count_ptr<SoundPlayer> player = mapSoundPlayer_[path];
+  if (path.empty()) return;
+  auto it = mapSoundPlayer_.find(PathProperty::GetUnique(std::move(path)));
+  if (it == mapSoundPlayer_.end()) return;
+  auto player = it->second;
   player->SetSoundDivision(SoundDivision::DIVISION_BGM);
 
   SoundPlayer::PlayStyle style;
   style.SetLoopEnable(true);
   style.SetLoopStartTime(loopStart);
   style.SetLoopEndTime(loopEnd);
-  // player->Play(style);
   GetObjectManager()->ReserveSound(player, style);
 }
 
 void DxScript::Func_PlaySE(std::wstring path) {
-  DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-  path = PathProperty::GetUnique(path);
-  if (mapSoundPlayer_.find(path) == mapSoundPlayer_.end()) return;
-
-  ref_count_ptr<SoundPlayer> player = mapSoundPlayer_[path];
+  if (path.empty()) return;
+  auto it = mapSoundPlayer_.find(PathProperty::GetUnique(std::move(path)));
+  if (it == mapSoundPlayer_.end()) return;
+  auto player = it->second;
   player->SetSoundDivision(SoundDivision::DIVISION_SE);
 
   SoundPlayer::PlayStyle style;
   style.SetLoopEnable(false);
-  // player->Play(style);
   GetObjectManager()->ReserveSound(player, style);
 }
 
 void DxScript::Func_StopSound(std::wstring path) {
-  DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-  path = PathProperty::GetUnique(path);
-  if (mapSoundPlayer_.find(path) == mapSoundPlayer_.end()) return;
-
-  ref_count_ptr<SoundPlayer> player = mapSoundPlayer_[path];
+  if (path.empty()) return;
+  auto it = mapSoundPlayer_.find(PathProperty::GetUnique(std::move(path)));
+  if (it == mapSoundPlayer_.end()) return;
+  auto player = it->second;
   player->Stop();
   GetObjectManager()->DeleteReservedSound(player);
 }
@@ -1535,71 +1515,47 @@ int DxScript::Func_GetScreenHeight() {
 }
 
 bool DxScript::Func_LoadTexture(std::wstring path) {
-  bool res = true;
-  path     = PathProperty::GetUnique(path);
-
-  if (mapTexture_.find(path) == mapTexture_.end()) {
-    ref_count_ptr<Texture> texture = new Texture();
-    res                            = texture->CreateFromFile(path);
-    if (res) {
-      Lock lock(criticalSection_);
-      mapTexture_[path] = texture;
-      ++mapTextureVersion_;
-    }
-  }
-  return res;
+  if (path.empty()) return false;
+  path = PathProperty::GetUnique(std::move(path));
+  if (mapTexture_.contains(path)) return true;
+  ref_count_ptr<Texture> texture = new Texture();
+  if (!texture->CreateFromFile(path)) return false;
+  Lock lock(criticalSection_);
+  mapTexture_[path] = texture;
+  ++mapTextureVersion_;
+  return true;
 }
 
 bool DxScript::Func_LoadTextureInLoadThread(std::wstring path) {
-  bool res = true;
-  path     = PathProperty::GetUnique(path);
-
-  if (mapTexture_.find(path) == mapTexture_.end()) {
-    ref_count_ptr<Texture> texture = new Texture();
-    bool                   res     = texture->CreateFromFileInLoadThread(path);
-    if (res) {
-      Lock lock(criticalSection_);
-      mapTexture_[path] = texture;
-      ++mapTextureVersion_;
-    }
+  if (path.empty()) return false;
+  path = PathProperty::GetUnique(std::move(path));
+  if (mapTexture_.contains(path)) return true;
+  ref_count_ptr<Texture> texture = new Texture();
+  if (texture->CreateFromFileInLoadThread(path)) {
+    Lock lock(criticalSection_);
+    mapTexture_[path] = texture;
+    ++mapTextureVersion_;
   }
-  return res;
+  return true;
 }
 
 void DxScript::Func_RemoveTexture(std::wstring path) {
-  path = PathProperty::GetUnique(path);
-  {
-    Lock lock(criticalSection_);
-    if (mapTexture_.erase(path)) ++mapTextureVersion_;
-  }
+  if (path.empty()) return;
+  path = PathProperty::GetUnique(std::move(path));
+  Lock lock(criticalSection_);
+  if (mapTexture_.erase(path)) ++mapTextureVersion_;
 }
 
 double DxScript::Func_GetTextureWidth(std::wstring path) {
-  double res = 0;
-
-  path                           = PathProperty::GetUnique(path);
-  TextureManager* textureManager = TextureManager::GetBase();
-
-  auto textureData = textureManager->GetTextureData(path);
-  if (textureData != NULL) {
-    ImageSize imageInfo = textureData->GetImageInfo();
-    res                 = imageInfo.Width;
-  }
-  return res;
+  if (path.empty()) return 0;
+  auto data = TextureManager::GetBase()->GetTextureData(PathProperty::GetUnique(std::move(path)));
+  return data != NULL ? data->GetImageInfo().Width : 0;
 }
 
 double DxScript::Func_GetTextureHeight(std::wstring path) {
-  double res = 0;
-
-  path                           = PathProperty::GetUnique(path);
-  TextureManager* textureManager = TextureManager::GetBase();
-
-  auto textureData = textureManager->GetTextureData(path);
-  if (textureData != NULL) {
-    ImageSize imageInfo = textureData->GetImageInfo();
-    res                 = imageInfo.Height;
-  }
-  return res;
+  if (path.empty()) return 0;
+  auto data = TextureManager::GetBase()->GetTextureData(PathProperty::GetUnique(std::move(path)));
+  return data != NULL ? data->GetImageInfo().Height : 0;
 }
 
 void DxScript::Func_SetFogEnable(bool bEnable) { GetObjectManager()->SetFogParam(bEnable, 0, 0, 0); }
@@ -1645,6 +1601,7 @@ std::wstring DxScript::Func_GetTransitionRenderTargetName() {
 }
 
 void DxScript::Func_SaveRenderedTextureA1(std::wstring nameTexture, std::wstring path) {
+  if (path.empty()) return;
   path = PathProperty::GetUnique(path);
 
   TextureManager* textureManager = TextureManager::GetBase();
@@ -1673,6 +1630,7 @@ void DxScript::Func_SaveRenderedTextureA2(
   int          rcRight,
   int          rcBottom
 ) {
+  if (path.empty()) return;
   path = PathProperty::GetUnique(path);
 
   TextureManager* textureManager = TextureManager::GetBase();
@@ -2349,6 +2307,7 @@ int DxScript::Func_ObjShader_Create() {
 }
 
 bool DxScript::Func_ObjShader_SetShaderF(int id, std::wstring path) {
+  if (path.empty()) return false;
   if (!objManager_->Renderable(id)) return false;
 
   bool res = false;
@@ -2488,6 +2447,7 @@ void DxScript::Func_ObjShader_SetTexture(int id, std::wstring parameter, std::ws
   if (shader == NULL) return;
 
   std::string name = StringUtility::ConvertWideToMulti(parameter);
+  if (path.empty()) { shader->SetTexture(name, NULL); return; }
   path             = PathProperty::GetUnique(path);
 
   if (auto it = mapTexture_.find(path); it != mapTexture_.end()) {
@@ -2551,6 +2511,15 @@ void DxScript::Func_ObjPrimitive_SetTexture(int id, gstd::value const& path) {
     if (sprite) manager.Row(slot).SetTextureData(std::move(data));
     else prim->SetTexture(new Texture(std::move(data)));
   };
+  auto const text = path.points();
+  std::wstring raw;
+  if (text.empty()) {
+    raw = path.as_string();
+    if (raw.empty()) {
+      assign(sprite ? TextureData::missing() : std::shared_ptr<TextureData>{});
+      return;
+    }
+  }
   auto&      mgr     = *TextureManager::GetBase();
   auto const version = mgr.Version();
   auto       cached  = [&](TexturePathEntry const& entry) -> bool {
@@ -2564,7 +2533,6 @@ void DxScript::Func_ObjPrimitive_SetTexture(int id, gstd::value const& path) {
   if (last && (last_texture_key_.shares(path) || last_texture_key_.points() == path.points()) && cached(*last)) return;
 
   auto& paths = texturePaths_;
-  auto  text  = path.points();
   auto  it    = paths.find(text);
   // Non-string values also have an empty points() view. Reconvert them each time.
   if (text.empty() || it == paths.end()) {
@@ -2572,7 +2540,7 @@ void DxScript::Func_ObjPrimitive_SetTexture(int id, gstd::value const& path) {
       last = nullptr;
       paths.clear();
     }
-    it = paths.insert_or_assign(std::u32string(text), TexturePathEntry{path.as_string()}).first;
+    it = paths.insert_or_assign(std::u32string(text), TexturePathEntry{text.empty() ? std::move(raw) : path.as_string()}).first;
   }
   auto& entry       = it->second;
   last              = text.empty() ? nullptr : &entry;
@@ -2777,6 +2745,7 @@ int DxScript::Func_ObjMesh_Create() {
 }
 
 gstd::value DxScript::Func_ObjMesh_Load(gstd::script_machine& vm, int id, std::wstring path) {
+  if (path.empty()) return value(vm.get_engine()->get_boolean_type(), false);
   DxScriptMeshObject* obj = dynamic_cast<DxScriptMeshObject*>(GetObjectPointer(id));
   if (obj == NULL) return value();
 
@@ -3014,11 +2983,7 @@ gstd::value DxScript::Func_ObjText_GetTotalHeight(gstd::script_machine& vm, int 
 
 // Dx関数：音声操作(DxSoundObject)
 int DxScript::Func_ObjSound_Create() {
-  DirectSoundManager* manager = DirectSoundManager::GetBase();
-
-  ref_count_ptr<DxSoundObject>::unsync obj = new DxSoundObject();
-  int                                  id  = AddObject(obj);
-  return id;
+  return AddObject(new DxSoundObject());
 }
 
 gstd::value DxScript::Func_ObjSound_Load(gstd::script_machine& vm, int id, std::wstring path) {
@@ -3036,7 +3001,6 @@ void DxScript::Func_ObjSound_Play(int id) {
   ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return;
 
-  // obj->Play();
   GetObjectManager()->ReserveSound(player, obj->GetStyle());
 }
 
@@ -3173,21 +3137,19 @@ int DxScript::Func_ObjFile_Create(int type) {
 }
 
 bool DxScript::Func_ObjFile_Open(int id, std::wstring path) {
+  if (path.empty()) return false;
   DxFileObject* obj = dynamic_cast<DxFileObject*>(GetObjectPointer(id));
   if (obj == NULL) return false;
 
-  path     = PathProperty::GetUnique(path);
-  bool res = obj->OpenR(path);
-  return res;
+  return obj->OpenR(PathProperty::GetUnique(std::move(path)));
 }
 
 bool DxScript::Func_ObjFile_OpenNW(int id, std::wstring path) {
+  if (path.empty()) return false;
   DxFileObject* obj = dynamic_cast<DxFileObject*>(GetObjectPointer(id));
   if (obj == NULL) return false;
 
-  path     = PathProperty::GetUnique(path);
-  bool res = obj->OpenW(path);
-  return res;
+  return obj->OpenW(PathProperty::GetUnique(std::move(path)));
 }
 
 gstd::value DxScript::Func_ObjFile_Store(gstd::script_machine& vm, int id) {

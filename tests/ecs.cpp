@@ -1135,6 +1135,134 @@ struct TextureProbe final : directx::TextureManager {
   }
 };
 
+void sound_bridge() {
+  using namespace directx;
+  struct Manager final : DxScriptObjectManager {
+    auto pending() const { return mapReservedSound_.size(); }
+  };
+  struct Script final : DxScript {
+    auto& vm() { return *machine_; }
+    auto paths() const { return texturePaths_.size(); }
+    auto raw() const { return texturePaths_.at(U"").raw; }
+    auto clear() { _ClearResource(); }
+  };
+  struct Log final : gstd::Logger {
+    std::atomic<unsigned> roots{};
+    void _Write(SYSTEMTIME&, std::wstring text) override {
+      if (text.contains(L"[/]")) ++roots;
+    }
+  } log;
+  gstd::Logger::SetTop(&log);
+  DirectSoundManager audio;
+  check(audio.Initialize(nullptr, true));
+  auto const file = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
+  auto const copy = std::filesystem::temp_directory_path() / ("bridge_" + std::to_string(GetCurrentProcessId()) + ".wav");
+  check(std::filesystem::copy_file(file, copy, std::filesystem::copy_options::overwrite_existing));
+  auto const a = file.generic_wstring(), b = copy.generic_wstring();
+  {
+    DxSoundObject survivor;
+    {
+      DxSoundObject first;
+      check(first.Load(a));
+      first.Play();
+      check(survivor.Load(a) && first.GetPlayer() == survivor.GetPlayer() && survivor.GetPlayer()->IsPlaying());
+    }
+    auto old = survivor.GetPlayer();
+    check(!old->IsPlaying() && !old->Play());
+    auto fresh = audio.GetPlayer(a);
+    check(fresh != NULL && fresh != old && fresh->Play());
+    fresh->Delete();
+  }
+  {
+    auto first = audio.GetPlayer(a), second = audio.GetPlayer(b);
+    {
+      DxSoundObject obj;
+      check(obj.Load(a));
+      obj.Play();
+      check(obj.Load(b) && first->IsPlaying());
+      obj.Play();
+      check(second->IsPlaying());
+    }
+    check(first->IsPlaying() && !second->IsPlaying());
+    DxSoundObject other;
+    check(other.Load(a) && !other.Load(L"") && other.GetPlayer() == NULL && first->IsPlaying());
+    first->Delete();
+  }
+  gstd::ref_count_ptr<Manager> manager = new Manager();
+  Script script;
+  script.SetObjectManager(manager);
+  script.SetSource(std::string("let a=0;"));
+  script.Compile();
+  auto& vm = script.vm();
+  auto const id = script.Func_ObjSound_Create();
+  check(script.Func_ObjSound_Load(vm, id, a).as_boolean());
+  auto retained = script.GetObject(id);
+  auto player = audio.GetPlayer(a);
+  script.Func_ObjSound_Play(id);
+  check(manager->pending() == 1);
+  script.DeleteObject(id);
+  check(!manager->pending());
+  script.WorkObject();
+  check(!player->IsPlaying() && !player->Play());
+  for (int mode : {0, 1, 2}) {
+    auto owner = std::make_unique<Script>();
+    owner->SetObjectManager(manager);
+    check(owner->Func_LoadSound(a));
+    auto cached = audio.GetPlayer(a);
+    owner->Func_PlayBGM(a, 0, 1);
+    check(manager->pending() == 1);
+    if (mode == 0) owner->Func_RemoveSound(a);
+    else if (mode == 1) owner->clear();
+    else owner.reset();
+    check(!manager->pending());
+    script.WorkObject();
+    check(!cached->IsPlaying() && !cached->Play());
+  }
+  auto const live = script.Func_ObjSound_Create();
+  check(script.Func_ObjSound_Load(vm, live, a).as_boolean());
+  auto hold = script.GetObject(live);
+  auto current = audio.GetPlayer(a);
+  script.Func_ObjSound_Play(live);
+  manager->DeleteReservedSound(NULL);
+  manager->DeleteReservedSound(player);
+  check(manager->pending() == 1);
+  script.WorkObject();
+  check(current->IsPlaying());
+  auto independent = audio.GetPlayer(b);
+  SoundPlayer::PlayStyle style;
+  manager->ReserveSound(independent, style);
+  script.ClearObject();
+  check(!manager->pending() && !current->IsPlaying() && !current->Play());
+  script.WorkObject();
+  check(!independent->IsPlaying());
+  auto const sprite = script.Func_ObjPrimitive_Create(DxScript::OBJ_SPRITE_2D);
+  auto const prim = script.Func_ObjPrimitive_Create(DxScript::OBJ_PRIMITIVE_2D);
+  auto const empty = script.CreateStringValue(L"");
+  script.Func_ObjPrimitive_SetTexture(sprite, empty);
+  script.Func_ObjPrimitive_SetTexture(prim, empty);
+  check(manager->Row(sprite).GetTexture() == TextureData::missing());
+  auto texture = script.GetObjectPointer(prim)->PrimPart()->GetTexture();
+  check(texture != NULL && !texture->SharedData() && !script.paths());
+  script.Func_ObjPrimitive_SetTexture(prim, script.CreateRealValue(0));
+  check(script.paths() == 1 && script.raw() == script.CreateRealValue(0).as_string() && !script.raw().empty());
+  script.Func_ObjPrimitive_SetTexture(sprite, empty);
+  check(script.paths() == 1 && audio.GetPlayer(L"") == NULL);
+  check(!script.Func_LoadTexture(L"") && !script.Func_LoadTextureInLoadThread(L""));
+  check(!script.Func_LoadSound(L"") && !script.Func_InstallFont(L""));
+  check(!script.Func_ObjSound_Load(vm, script.Func_ObjSound_Create(), L"").as_boolean());
+  check(!script.Func_ObjMesh_Load(vm, script.Func_ObjMesh_Create(), L"").as_boolean());
+  script.Func_PlayBGM(L"", 0, 1);
+  script.Func_PlaySE(L"");
+  script.Func_StopSound(L"");
+  script.Func_RemoveSound(L"");
+  check(!manager->pending() && !log.roots && gstd::PathProperty::GetUnique(L"").empty());
+  script.ClearObject();
+  independent->Delete();
+  independent = NULL;
+  audio.Update();
+  check(std::filesystem::remove(copy));
+}
+
 void check_texture_bindings(TextureProbe& textures, gstd::FileManager& files) {
   struct Script final : directx::DxScript {
     auto vm() { return machine_; }
@@ -1334,6 +1462,7 @@ void check_async_and_render_object() {
   {
     TextureProbe textures;
     check(textures.Initialize());
+    sound_bridge();
     check_texture_bindings(textures, files);
     auto old = textures.CreateRenderTarget(L"reuse");
     auto image = old->asset();

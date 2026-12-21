@@ -114,6 +114,7 @@ void Texture::Release() { data_.reset(); }
 std::wstring Texture::GetName() { return data_ ? data_->GetName() : std::wstring{}; }
 
 bool Texture::CreateFromFile(std::wstring path) {
+  if (path.empty()) return false;
   path = PathProperty::GetUnique(std::move(path));
   Release();
   data_ = TextureManager::GetBase()->AcquireCanonical(path);
@@ -138,6 +139,7 @@ bool Texture::CreateRenderTarget(std::wstring name)
 }
 bool Texture::CreateFromFileInLoadThread(std::wstring path, bool bLoadImageInfo)
 {
+  if (path.empty()) return false;
 	path = PathProperty::GetUnique(path);
 
 	bool res = false;
@@ -317,6 +319,7 @@ auto TextureManager::FromCanonical(std::wstring const& path) -> ref_count_ptr<Te
 }
 
 auto TextureManager::CreateFromFile(std::wstring path) -> ref_count_ptr<Texture> {
+  if (path.empty()) return NULL;
   return FromCanonical(PathProperty::GetUnique(std::move(path)));
 }
 
@@ -329,6 +332,7 @@ auto TextureManager::CreateRenderTarget(std::wstring name) -> ref_count_ptr<Text
 }
 
 auto TextureManager::CreateFromFileInLoadThread(std::wstring path, bool bLoadImageInfo) -> ref_count_ptr<Texture> {
+  if (path.empty()) return NULL;
   path = PathProperty::GetUnique(std::move(path));
   Lock guard(GetLock());
   if (auto it = mapTexture_.find(path); it != mapTexture_.end()) return it->second;

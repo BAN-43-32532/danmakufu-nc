@@ -52,7 +52,6 @@ private:
 
 class SoundPlayer {
 	friend DirectSoundManager;
-	friend class DxSoundObject;
 public:
 	class PlayStyle;
 	enum { FADE_DEFAULT = 20 };
@@ -82,8 +81,6 @@ private:
 	uint64_t fileBytes_{};
 	std::atomic_bool deleted_{false};
 	std::atomic_bool play_error_logged_{false};
-	std::atomic_int owners_{};
-	std::atomic_bool reusable_{true};
 };
 
 class SoundPlayer::PlayStyle {

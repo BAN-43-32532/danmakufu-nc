@@ -239,6 +239,7 @@ gstd::ref_count_ptr<ShaderData> ShaderManager::GetShaderData(std::wstring name)
 }
 gstd::ref_count_ptr<Shader> ShaderManager::CreateFromFile(std::wstring path)
 {
+  if (path.empty()) return NULL;
 	path = PathProperty::GetUnique(path);
 	gstd::ref_count_ptr<Shader> res;
 	{
@@ -485,6 +486,7 @@ void Shader::End()
 
 bool Shader::CreateFromFile(std::wstring path)
 {
+  if (path.empty()) return false;
 	path = PathProperty::GetUnique(path);
 
 	bool res = false;

@@ -473,6 +473,7 @@ bool ScriptClientBase::SetSourceFromFile(std::wstring path)
 	errorMessage_.clear();
 	delete machine_;
 	machine_ = nullptr;
+	if (path.empty()) return fail(ErrorUtility::GetFileNotFoundErrorMessage(path));
 	path = PathProperty::GetUnique(path);
     auto& files=*FileManager::GetBase();
     if(cache_!=NULL){

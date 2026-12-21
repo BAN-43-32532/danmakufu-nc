@@ -15,6 +15,7 @@ struct AudioSession {
 	audio::AudioSystem& system;
 	bool silent;
 	bool trace{};
+	bool lifetime{GetEnvironmentVariableW(L"DNH_AUDIO_LIFETIME", nullptr, 0) > 0};
 	uint64_t frame{1};
 	long lastError{};
 	std::vector<audio::VoiceActivity> activity;
@@ -50,6 +51,12 @@ DirectSoundManager::~DirectSoundManager()
 {
 	if (thisBase_ == this) thisBase_ = nullptr;
 	if (session_) Clear();
+	if (session_ && session_->lifetime) {
+		auto& activity = session_->activity;
+		session_->system.read_activity(activity);
+		auto live = std::ranges::count_if(activity, [](auto const& v) { return v.generation != 0; });
+		std::printf("audio_shutdown live=%lld\n", static_cast<long long>(live));
+	}
 	session_.reset();
 }
 void DirectSoundManager::Clear()
@@ -70,7 +77,7 @@ auto DirectSoundManager::voice_counts() const -> std::pair<uint64_t, uint64_t>
 void DirectSoundManager::Update()
 {
 	auto& system = session_->system;
-	if (session_->trace) ++session_->frame;
+	if (session_->trace || session_->lifetime) ++session_->frame;
 	if (session_->silent && !system.advance(1.0 / 60.0)) Logger::WriteTop(L"Audio clock error");
 	auto status = system.output_status();
 	if (status.hresult != session_->lastError) {
@@ -89,7 +96,6 @@ void DirectSoundManager::Update()
 			for (auto next = players.begin(); next != players.end();) {
 				auto player = next++;
 				if ((*player)->deleted_.load()) {
-					(*player)->Stop();
 					retired.splice(retired.end(), players, player);
 					continue;
 				}
@@ -105,13 +111,14 @@ void DirectSoundManager::Update()
 }
 ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool createAlways)
 {
+	if (path.empty()) return NULL;
 	auto& system = session_->system;
 	path = PathProperty::GetUnique(path);
 	if (!createAlways) {
 		Lock guard(lock_);
 		if (auto it = mapPlayer_.find(path); it != mapPlayer_.end())
 			for (auto& player : it->second)
-				if (player->reusable_ && !player->deleted_.load() && system.sample_rate(player->voice_->handle)) return player;
+				if (!player->deleted_.load() && system.sample_rate(player->voice_->handle)) return player;
 	}
 	auto source = EngineServices::OpenSource(*FileManager::GetBase(), path);
 	if (!source || source->size() <= 64) {
@@ -186,6 +193,7 @@ void SoundPlayer::SetSoundDivision(ref_count_ptr<SoundDivision> div)
 bool SoundPlayer::Play() { PlayStyle style; return Play(style); }
 bool SoundPlayer::Play(PlayStyle& style)
 {
+	if (deleted_.load()) return false;
 	auto s = voice_->owner.lock();
 	if (!s) return false;
 	audio::PlayParams p{style.GetStartTime(), style.IsLoopEnable(), style.GetLoopStartTime(),
@@ -234,7 +242,12 @@ WAVEFORMATEX SoundPlayer::GetWaveFormat()
 bool SoundPlayer::Stop()
 {
 	auto s = voice_->owner.lock();
-	return s && s->system.stop(voice_->handle);
+	if (!s) return false;
+	auto const report = s->lifetime && IsPlaying();
+	auto const stopped = s->system.stop(voice_->handle);
+	if (report) std::printf("audio_stop frame=%llu deleted=%d playing=%d file=%ls\n",
+		s->frame, deleted_.load(), IsPlaying(), PathProperty::GetFileName(path_).c_str());
+	return stopped.has_value();
 }
 bool SoundPlayer::IsPlaying()
 {
@@ -273,7 +286,7 @@ void SoundPlayer::SetAutoDelete(bool enabled)
 {
 	if (auto s = voice_->owner.lock()) [[maybe_unused]] auto result = s->system.set_auto_delete(voice_->handle, enabled);
 }
-void SoundPlayer::Delete() { deleted_.store(true); }
+void SoundPlayer::Delete() { deleted_.store(true); Stop(); }
 double SoundPlayer::GetVolumeRate()
 {
 	auto s = voice_->owner.lock();

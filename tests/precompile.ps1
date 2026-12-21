@@ -133,7 +133,7 @@ $none=Invoke-Engine empty '--precompile empty' 1
 if($none -notmatch 'scripts=0 shaders=0 fragments=1 warnings=0 .*failures=0'){throw $none}
 'directory drafts, single errors, partial cache, invalid shader and empty scan passed'
 
-# Check that a single Play survives deferred object destruction and the next audio update.
+# A fresh voice survives stale reservations. Destruction stops all aliases of the same voice.
 Copy-Item -LiteralPath "$PSScriptRoot/sustain.ogg" -Destination $dir
 Set-Content "$dir/th_dnh.def" 'package.script.main=sound_lifetime.dnh' -Encoding ascii
 Set-Content "$dir/sound_lifetime.dnh" -Encoding ascii -Value @'
@@ -163,15 +163,22 @@ let other;
   if(n==5){
     assert(ObjSound_IsPlaying(current) && ObjSound_IsPlaying(other),"both must play");
     Obj_Delete(current);
+    assert(!ObjSound_IsPlaying(other),"shared voice not stopped immediately");
+    ObjSound_Play(other);
   }
   if(n==7){
-    assert(ObjSound_IsPlaying(other),"old object stopped new sound");
+    assert(!ObjSound_IsPlaying(other),"deleted voice restarted");
     Obj_Delete(other);
   }
   if(n==9){PlayBGM(path,0,0);}
+  if(n==11){
+    RemoveSound(path);
+    assert(LoadSound(path),"fresh preload");
+    PlayBGM(path,0,0);
+  }
   yield;
 }
 '@
 $sound=Invoke-Engine sound_lifetime '--headless --frames 14'
-if($sound -notmatch 'state=running' -or $sound -notmatch 'audio_voices_created=2 audio_voices_played=2\b'){throw $sound}
-'same-frame reload, overlapping sound objects and retained preload passed'
+if($sound -notmatch 'state=running' -or $sound -notmatch 'audio_voices_created=3 audio_voices_played=2\b'){throw $sound}
+'same-frame replacement, shared deletion and fresh preload passed'

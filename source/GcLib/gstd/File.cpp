@@ -687,11 +687,13 @@ void FileManager::ClearArchives()
 }
 engine::result<engine::ByteSource> EngineServices::OpenSource(FileManager& manager, std::wstring const& path)
 {
+ if (path.empty()) return std::unexpected(engine::error::invalid_argument);
  auto& loading = *manager.loading_;
  return loading.files->open(PathProperty::GetUnique(path), loading.module);
 }
 ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path)
 {
+ if (path.empty()) return NULL;
  std::uint64_t ticket{};
  auto const source = loading_->catalog->resolve(*loading_->files,PathProperty::GetUnique(path), loading_->module,ticket);
  if (!source) return NULL;
