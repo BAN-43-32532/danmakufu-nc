@@ -10,8 +10,11 @@ import std;
 //StgIntersectionManager
 **********************************************************/
 StgIntersectionManager::StgIntersectionManager(int width,int height)
-    :space_({double(width?width:DirectGraphics::GetBase()->GetScreenWidth()),
-             double(height?height:DirectGraphics::GetBase()->GetScreenHeight())}) {}
+    :space_([&] {
+        auto* graphics = DirectGraphics::GetBase();
+        return collision::Extent{double(width ? width : graphics->GetScreenWidth()),
+                                 double(height ? height : graphics->GetScreenHeight())};
+    }()) {}
 StgIntersectionManager::~StgIntersectionManager()=default;
 namespace {
 using Target=ref_count_ptr<StgIntersectionTarget>::unsync;
