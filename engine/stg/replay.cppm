@@ -3,7 +3,7 @@ import std;
 
 export namespace engine::stg {
 struct ReplayDate {
-  std::uint16_t      year, month, weekday, day, hour, minute, second, millisecond;
+  std::uint16_t      year{}, month{}, weekday{}, day{}, hour{}, minute{}, second{}, millisecond{};
   [[nodiscard]] auto format() const -> std::wstring;
 };
 

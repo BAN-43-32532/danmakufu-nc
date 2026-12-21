@@ -19,8 +19,6 @@ public:
 	class StageData;
 
 private:
-	static ref_count_ptr<ReplayInformation> adapt(engine::stg::ReplayData data);
-	friend class ReplayInformationManager;
 	ref_count_ptr<ScriptCommonData> userData_;
 	std::map<int, ref_count_ptr<StageData>> mapStageData_;
 

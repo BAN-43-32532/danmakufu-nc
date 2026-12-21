@@ -243,7 +243,7 @@ auto player_paths(PlayerPaths source) -> std::vector<std::wstring> {
   auto                      base = directory(source.script);
   for (auto name: source.names) {
     std::ranges::replace(name, L'\\', L'/');
-    if (name.starts_with(L"./")) name = base + name.substr(2);
+    if (name.starts_with(L"./")) name.replace(0, 2, base);
     if (vfs::split_path(name).drive.empty()) name.insert(0, source.module);
     paths.emplace_back(std::move(name));
   }

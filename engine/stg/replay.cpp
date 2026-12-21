@@ -57,8 +57,13 @@ struct Cursor {
 };
 
 struct Entry {
-  Tag  type{};
+  Tag  type{Tag::blob};
   View data{};
+};
+
+struct ListKeys {
+  char const* count;
+  char const* data;
 };
 
 struct Reader {
@@ -117,12 +122,12 @@ struct Reader {
   }
 
   template<class T>
-  auto list(std::string_view count_key, std::string_view data_key, std::vector<T>& target) const -> bool {
+  auto list(ListKeys pair, std::vector<T>& target) const -> bool {
     int  count{};
-    auto data = get(data_key, Tag::blob);
+    auto data = get(pair.data, Tag::blob);
     if (
       !data
-      || !field(count_key, count)
+      || !field(pair.count, count)
       || count < 0
       || data->size() % sizeof(T) != 0
       || std::cmp_not_equal(count, data->size() / sizeof(T))
@@ -154,7 +159,7 @@ struct Reader {
 
 struct Writer {
   struct Owned {
-    Tag         type{};
+    Tag         type{Tag::blob};
     ReplayBytes data;
   };
 
@@ -185,8 +190,8 @@ struct Writer {
     return added && child.pack(pos->second.data);
   }
 
-  auto list(std::string const& count_key, std::string const& data_key, auto const& list_data) -> bool {
-    return add(data_key, Tag::blob, bytes(list_data)) && field(count_key, static_cast<int>(list_data.size()));
+  auto list(ListKeys pair, auto const& list_data) -> bool {
+    return add(pair.data, Tag::blob, bytes(list_data)) && field(pair.count, static_cast<int>(list_data.size()));
   }
 
   auto values(ReplayValues const& source) -> bool {
@@ -228,7 +233,7 @@ auto stage_fields(auto& record, auto& stage) -> bool {
       && record.field("playerPower", stage.player_power)
       && record.field("playerRebirthFrame", stage.rebirth_frame)
       && stage.end_frame >= 0
-      && record.list("countFramePerSecond", "listFramePerSecond", stage.fps)
+      && record.list({"countFramePerSecond", "listFramePerSecond"}, stage.fps)
       && std::ranges::all_of(stage.fps, [](float fps) { return fps >= 0 && fps < 2147483648.0f; });
 }
 
@@ -258,7 +263,7 @@ auto encode_replay(ReplayData const& data) -> std::optional<ReplayBytes> {
     if (
       !stage_fields(rec, stage)
       || !valid_keys(stage.key_record)
-      || !keys.list("count", "data", stage.key_record)
+      || !keys.list({"count", "data"}, stage.key_record)
       || !rec.nested("recordKey", keys)
     )
       return {};
@@ -269,7 +274,7 @@ auto encode_replay(ReplayData const& data) -> std::optional<ReplayBytes> {
     if (!rec.nested("mapCommonData", areas) || !root.nested("stage" + std::to_string(index), rec)) return {};
   }
   ReplayBytes result;
-  if (!root.list("stageCount", "stageIndexList", indices) || !append(result, bytes(magic)) || !root.pack(result))
+  if (!root.list({"stageCount", "stageIndexList"}, indices) || !append(result, bytes(magic)) || !root.pack(result))
     return {};
   return result;
 }
@@ -283,7 +288,7 @@ auto decode_replay(View source) -> std::optional<ReplayData> {
     || !std::ranges::starts_with(source, bytes(magic))
     || !root.unpack(source.subspan(magic.size()))
     || !header(root, data)
-    || !root.list("stageCount", "stageIndexList", indices)
+    || !root.list({"stageCount", "stageIndexList"}, indices)
     || indices.size() > root.fields.size()
   )
     return {};
@@ -297,7 +302,7 @@ auto decode_replay(View source) -> std::optional<ReplayData> {
       || !root.nested("stage" + std::to_string(index), rec)
       || !stage_fields(rec, stage)
       || !rec.nested("recordKey", keys)
-      || !keys.list("count", "data", stage.key_record)
+      || !keys.list({"count", "data"}, stage.key_record)
       || !valid_keys(stage.key_record)
       || !rec.nested("mapCommonData", areas)
     )
@@ -331,15 +336,10 @@ auto save_replay(std::wstring const& path, ReplayData const& data, bool (*valida
   auto file = io::File::create(temp);
   if (!file) return false;
   bool const flushed = file->write(0, *encoded) && file->flush();
-  if (
-    file->close()
-    && flushed
-    && (!validate || validate(temp))
-    && read_file(temp) == encoded
-    && decode_replay(*encoded)
-    && io::replace(temp, path, true)
-  )
-    return true;
+  if (file->close() && flushed && (!validate || validate(temp))) {
+    auto actual = read_file(temp);
+    if (actual && *actual == *encoded && decode_replay(*actual) && io::replace(temp, path, true)) return true;
+  }
   if (!fs::remove(temp, ec) && ec) io::diagnostic("Replay temporary file cleanup failed.");
   return false;
 }

@@ -48,13 +48,15 @@ bool ReplayInformation::SaveToFile(std::wstring scriptPath, int index)
     }
     return stg::save_replay(stg::ReplayCatalog(scriptPath).path(index), data);
 }
-ref_count_ptr<ReplayInformation> ReplayInformation::adapt(stg::ReplayData data)
+static ref_count_ptr<ReplayInformation> adapt(stg::ReplayData data)
 {
     ref_count_ptr<ReplayInformation> result = new ReplayInformation();
     static_cast<stg::ReplayHeader&>(*result) = std::move(static_cast<stg::ReplayHeader&>(data));
-    if (!restore(data.user_data, *result->userData_)) return NULL;
+    ScriptCommonData values;
+    if (!restore(data.user_data, values)) return NULL;
+    for (auto const& key : values.GetKeyList()) result->SetUserData(key, values.GetValue(key));
     for (auto& [id, source] : data.stages) {
-        ref_count_ptr<StageData> stage = new StageData();
+        ref_count_ptr<ReplayInformation::StageData> stage = new ReplayInformation::StageData();
         auto record = stage->GetReplayKeyRecord();
         record->SetRecordAsInteger("count", int(source.key_record.size()));
         record->SetRecord("data", source.key_record.data(), DWORD(source.key_record.size()*sizeof(stg::ReplayKey)));
@@ -95,7 +97,7 @@ void ReplayInformationManager::UpdateInformationList(std::wstring script)
 {
     mapInfo_.clear();
     for (auto& [slot, data] : stg::ReplayCatalog(script).scan()) {
-        auto info = ReplayInformation::adapt(std::move(data));
+        auto info = adapt(std::move(data));
         if (info != NULL) mapInfo_[slot] = info;
     }
 }
