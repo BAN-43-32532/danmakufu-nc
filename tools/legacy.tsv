@@ -440,7 +440,6 @@ include	source/GcLib/gstd/File.cpp	Logger.hpp	1
 include	source/GcLib/gstd/File.hpp	GstdConstant.hpp	1
 include	source/GcLib/gstd/File.hpp	GstdUtility.hpp	1
 include	source/GcLib/gstd/File.hpp	Thread.hpp	1
-include	source/GcLib/gstd/FpsController.cpp	../Compatibility.hpp	1
 include	source/GcLib/gstd/FpsController.cpp	EngineServices.hpp	1
 include	source/GcLib/gstd/FpsController.cpp	FpsController.hpp	1
 include	source/GcLib/gstd/FpsController.hpp	GstdConstant.hpp	1
@@ -685,7 +684,7 @@ include	tests/script.cpp	gstd/FrameProfile.hpp	1
 include	tests/shader.cpp	../source/GcLib/directx/HLSL.hpp	1
 include	tests/vulkan.cpp	../source/GcLib/directx/HLSL.hpp	1
 include	tests/world.cpp	gstd/ScriptClient.hpp	1
-loc	source/GcLib/	-	18735
+loc	source/GcLib/	-	17665
 loc	source/TouhouDanmakufu/	-	13365
 symbol	source/GcLib/directx/DirectGraphics.cpp	DirectGraphics::AddDirectGraphicsListener	1
 symbol	source/GcLib/directx/DirectGraphics.cpp	DirectGraphics::BeginScene	1
@@ -1535,7 +1534,6 @@ symbol	source/GcLib/gstd/FpsController.cpp	FpsController::AddFpsControlObject	1
 symbol	source/GcLib/gstd/FpsController.cpp	FpsController::BeginFrame	1
 symbol	source/GcLib/gstd/FpsController.cpp	FpsController::BindClock	1
 symbol	source/GcLib/gstd/FpsController.cpp	FpsController::EndFrame	1
-symbol	source/GcLib/gstd/FpsController.cpp	FpsController::FpsController	1
 symbol	source/GcLib/gstd/FpsController.cpp	FpsController::GetControlObjectFps	1
 symbol	source/GcLib/gstd/FpsController.cpp	FpsController::GetCurrentRenderFps	1
 symbol	source/GcLib/gstd/FpsController.cpp	FpsController::GetCurrentWorkFps	1
@@ -1630,9 +1628,8 @@ symbol	source/GcLib/gstd/MersenneTwister.cpp	MersenneTwister::GetInt	2
 symbol	source/GcLib/gstd/MersenneTwister.cpp	MersenneTwister::GetInt64	2
 symbol	source/GcLib/gstd/MersenneTwister.cpp	MersenneTwister::GetReal	2
 symbol	source/GcLib/gstd/MersenneTwister.cpp	MersenneTwister::Initialize	2
-symbol	source/GcLib/gstd/MersenneTwister.cpp	MersenneTwister::MersenneTwister	2
+symbol	source/GcLib/gstd/MersenneTwister.cpp	MersenneTwister::MersenneTwister	1
 symbol	source/GcLib/gstd/MersenneTwister.cpp	MersenneTwister::SeedRNG	1
-symbol	source/GcLib/gstd/MersenneTwister.cpp	MersenneTwister::_GenrandInt32	1
 symbol	source/GcLib/gstd/ScriptClient.cpp	EngineServices::dependencies	1
 symbol	source/GcLib/gstd/ScriptClient.cpp	FileManager::CachedInclude	1
 symbol	source/GcLib/gstd/ScriptClient.cpp	FileManager::IncludeDigest	1
@@ -1736,8 +1733,6 @@ symbol	source/GcLib/gstd/Task.cpp	TaskManager::RemoveTask	3
 symbol	source/GcLib/gstd/Task.cpp	TaskManager::RemoveTaskGroup	1
 symbol	source/GcLib/gstd/Task.cpp	TaskManager::RemoveTaskWithoutTypeInfo	1
 symbol	source/GcLib/gstd/Task.cpp	TaskManager::SetFunctionEnable	7
-symbol	source/GcLib/gstd/Task.cpp	TaskManager::TaskManager	1
-symbol	source/GcLib/gstd/Task.cpp	TaskManager::_ArrangeTask	1
 symbol	source/GcLib/gstd/Task.cpp	TaskManager::_CheckInvalidFunctionDivision	1
 symbol	source/GcLib/gstd/Task.cpp	TaskManager::~TaskManager	1
 symbol	source/GcLib/gstd/Task.cpp	WorkRenderTaskManager::AddRenderFunction	1

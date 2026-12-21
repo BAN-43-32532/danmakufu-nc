@@ -14,6 +14,7 @@
 import std;
 #include "../source/GcLib/Compatibility.hpp"
 import dnc.engine.core;
+import dnc.engine.vfs;
 
 extern "C" auto dnc_create_peak_limiter() noexcept -> IXAPO*;
 
@@ -862,7 +863,30 @@ auto odd_sized_final_wav_chunk() -> void {
 
 auto main(int argc, char** argv) -> int {
   if(argc>1){
+    vfs::FileSystem mounts;
     for(int i=1;i<argc;++i){
+      if(std::string_view(argv[i]).ends_with(".dat")){
+        auto path=std::filesystem::path(argv[i]).wstring();
+        auto entries=vfs::index_archive(path);
+        check(entries && mounts.mount(path).value_or(false));
+        std::printf("%s,mounted,%zu\n",argv[i],entries->size());
+        for(auto const& entry:*entries){
+          if(!entry.name.ends_with(L".ogg")&&!entry.name.ends_with(L".wav")&&!entry.name.ends_with(L".mp3"))continue;
+          auto input=entry.open();check(input.has_value());
+          auto track=Decoder::open(std::move(*input));check(track.has_value());
+          std::vector<float> chunk(4096*track->info().channels);
+          std::size_t frames{};
+          for(;;){
+            auto n=track->read(chunk);check(n.has_value());
+            if(!*n)break;
+            frames+=*n;
+          }
+          check(frames>0);
+          auto name=std::filesystem::path(entry.name).u8string();
+          std::printf("%s,%s,%zu\n",argv[i],reinterpret_cast<char const*>(name.c_str()),frames);
+        }
+        continue;
+      }
       auto bytes=tone(argv[i]);
       auto stream=Decoder::open(ByteSource::memory(bytes),false);
       check(stream.has_value());

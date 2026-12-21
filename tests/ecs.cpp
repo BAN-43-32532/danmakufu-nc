@@ -1135,7 +1135,7 @@ struct TextureProbe final : directx::TextureManager {
   }
 };
 
-void sound_bridge() {
+void sound_bridge(gstd::FileManager& files) {
   using namespace directx;
   struct Manager final : DxScriptObjectManager {
     auto pending() const { return mapReservedSound_.size(); }
@@ -1157,7 +1157,7 @@ void sound_bridge() {
   DirectSoundManager audio;
   check(audio.Initialize(nullptr, true));
   auto const file = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
-  check(!gstd::FileManager::GetBase()->AddArchiveFile(file.wstring()) && log.archive_errors==1);
+  check(!files.AddArchiveFile(file.wstring()) && log.archive_errors==1);
   auto const copy = std::filesystem::temp_directory_path() / ("bridge_" + std::to_string(GetCurrentProcessId()) + ".wav");
   check(std::filesystem::copy_file(file, copy, std::filesystem::copy_options::overwrite_existing));
   auto const a = file.generic_wstring(), b = copy.generic_wstring();
@@ -1464,7 +1464,7 @@ void check_async_and_render_object() {
   {
     TextureProbe textures;
     check(textures.Initialize());
-    sound_bridge();
+    sound_bridge(files);
     check_texture_bindings(textures, files);
     auto old = textures.CreateRenderTarget(L"reuse");
     auto image = old->asset();
