@@ -20,7 +20,7 @@ public:
 	};
 	const static std::wstring DEFAULT;
 	class Sort;
-	struct PlayerListSort;
+	using PlayerListSort = Sort;
 
 public:
 	ScriptInformation() {}
@@ -64,11 +64,7 @@ public:
 	static bool IsExcludeExtention(std::wstring ext);
 
 private:
-	static std::wstring _GetString(Scanner& scanner);
-	static std::vector<std::wstring> _GetStringList(Scanner& scanner);
-
-private:
-	int type_;
+	int type_{};
 	std::wstring pathArchive_;
 	std::wstring pathScript_;
 
@@ -88,29 +84,9 @@ class ScriptInformation::Sort {
 public:
 	BOOL operator()(const ref_count_ptr<ScriptInformation>& lf, const ref_count_ptr<ScriptInformation>& rf)
 	{
-		ref_count_ptr<ScriptInformation> lsp = lf;
-		ref_count_ptr<ScriptInformation> rsp = rf;
-		ScriptInformation* lp = (ScriptInformation*)lsp.GetPointer();
-		ScriptInformation* rp = (ScriptInformation*)rsp.GetPointer();
-		std::wstring lPath = lp->GetScriptPath();
-		std::wstring rPath = rp->GetScriptPath();
-		BOOL res = CompareString(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE,
-			lPath.c_str(), -1, rPath.c_str(), -1);
-		return res == CSTR_LESS_THAN ? TRUE : FALSE;
-	}
-};
-
-struct ScriptInformation::PlayerListSort {
-	BOOL operator()(const ref_count_ptr<ScriptInformation>& lf, const ref_count_ptr<ScriptInformation>& rf)
-	{
-		ref_count_ptr<ScriptInformation> lsp = lf;
-		ref_count_ptr<ScriptInformation> rsp = rf;
-		std::wstring lPath = lsp->GetScriptPath();
-		std::wstring rPath = rsp->GetScriptPath();
-		BOOL res = CompareString(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE,
-			lPath.c_str(), -1, rPath.c_str(), -1);
-		return res == CSTR_LESS_THAN ? TRUE : FALSE;
-	}
+        return CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE,
+            lf->pathScript_.c_str(), -1, rf->pathScript_.c_str(), -1) == CSTR_LESS_THAN;
+    }
 };
 
 /**********************************************************
