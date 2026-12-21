@@ -6,6 +6,7 @@
 namespace directx {
 
 class ManagedScript;
+struct ScriptHooks;
 /**********************************************************
 //ScriptManager
 **********************************************************/
@@ -23,25 +24,18 @@ public:
 	virtual void Work(int targetType);
 	virtual void Render();
 
-	virtual void SetError(std::wstring error) { gstd::Lock guard(lock_); error_ = error; }
-	virtual bool IsError() { gstd::Lock guard(lock_); return !error_.empty(); }
-	std::wstring LoadError() { gstd::Lock guard(lock_); return error_; }
+	virtual void SetError(std::wstring error) { registry_.set_error(std::move(error)); }
+	virtual bool IsError() { return registry_.failed(); }
+	std::wstring LoadError() { return registry_.error(); }
 
 	int GetMainThreadID() { return mainThreadID_; }
-	_int64 IssueScriptID()
-	{
-		{
-			gstd::Lock lock(lock_);
-			return sequence_?++*sequence_:++localId_;
-		}
-	}
-
+	_int64 IssueScriptID() {return registry_.issue();}
 	gstd::ref_count_ptr<ManagedScript> GetScript(_int64 id);
 	void StartScript(_int64 id);
 	void CloseScript(_int64 id);
 	void CloseScriptOnType(int type);
 	bool IsCloseScript(_int64 id);
-	int IsHasCloseScliptWork() { return bHasCloseScriptWork_; }
+	int IsHasCloseScliptWork() { return registry_.has_closing(); }
 	int GetAllScriptThreadCount();
 	void TerminateScriptAll(std::wstring message);
 
@@ -58,15 +52,10 @@ public:
 	static void AddRelativeScriptManagerMutual(gstd::ref_count_weak_ptr<ScriptManager> manager1, gstd::ref_count_weak_ptr<ScriptManager> manager2);
 
 protected:
-	gstd::CriticalSection lock_;
-	std::atomic<std::int64_t>* sequence_ = gstd::script_engine::script_sequence();
-    _int64 localId_{};
-	bool bHasCloseScriptWork_;
-
-	std::wstring error_;
-	std::map<_int64, gstd::ref_count_ptr<ManagedScript>> mapScriptLoad_;
-	std::list<gstd::ref_count_ptr<ManagedScript>> listScriptRun_, ready_, startingScripts_;
-	std::map<_int64, gstd::value> mapClosedScriptResult_;
+    using Owner=gstd::ref_count_ptr<ManagedScript>;
+    using Registry=engine::script::ScriptRegistry<Owner,gstd::value,ScriptHooks,std::list<Owner>>;
+    Registry registry_{gstd::script_engine::script_sequence()};
+    std::list<Owner>& listScriptRun_=registry_.running();
 	std::list<gstd::ref_count_weak_ptr<ScriptManager>> listRelativeManager_;
 
 	int mainThreadID_;
@@ -84,6 +73,7 @@ public:
 };
 class ManagedScript : public DxScript, public gstd::FileManager::LoadObject {
 	friend ScriptManager;
+    friend struct ScriptHooks;
 
 public:
 	enum {
@@ -128,8 +118,6 @@ protected:
 	int typeScript_;
 	gstd::ref_count_ptr<ManagedScriptParameter> scriptParam_;
 	std::atomic<bool> bLoad_{}, starting_{};
-    std::wstring queuedPath_;
-    DWORD loader_{};
     void Publish(){bLoad_.store(true,std::memory_order_release);bLoad_.notify_all();}
 	std::atomic<bool> bEndScript_{}, pendingObjectDelete_{}, bAutoDeleteObject_{};
 

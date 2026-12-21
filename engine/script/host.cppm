@@ -95,7 +95,7 @@ class CommonArea {
   using Gate = CommonGate<Mutex>;
   using Map  = typename world::Slots<Cell>::Map;
 
-  explicit CommonArea(std::shared_ptr<Gate> gate = std::make_shared<Gate>()): gate_(std::move(gate)) {}
+  explicit CommonArea(std::shared_ptr<Gate> gate = std::make_unique<Gate>()): gate_(std::move(gate)) {}
 
   CommonArea(CommonArea const&)                    = delete;
   auto operator=(CommonArea const&) -> CommonArea& = delete;
@@ -168,7 +168,7 @@ class BasicCommonDataStore {
   using Gate = typename Area::Gate;
   std::atomic<std::uint64_t> epoch_{1};
   std::atomic<std::uint32_t> readers_{};
-  std::shared_ptr<Gate>      gate_ = std::make_shared<Gate>();
+  std::shared_ptr<Gate>      gate_ = std::make_unique<Gate>();
   world::Names               names_;
   Ref*                       active_{};
   std::string                default_name_;
@@ -340,4 +340,208 @@ struct RecordTypes {
 
 [[nodiscard]] auto encode_record(Value const& item) -> std::vector<std::byte>;
 [[nodiscard]] auto decode_record(std::span<std::byte const> bytes, RecordTypes types) -> Value;
+
+// Load callbacks and Initialize may synchronously start another script. Never
+// hold the registry mutex across user code or a wait for a worker publication.
+template<class Owner, class Cell, class Hooks, class Run = std::vector<Owner>>
+class ScriptRegistry {
+  using Id = std::int64_t;
+
+  struct Load {
+    Owner           owner;
+    std::wstring    path;
+    std::thread::id loader{};
+  };
+
+  std::atomic<Id>*   sequence_;
+  Id                 local_{};
+  mutable std::mutex mutex_;
+  std::wstring       error_;
+  std::map<Id, Load> loads_;
+  std::vector<Owner> starting_, ready_;
+  Run                running_;
+  std::map<Id, Cell> results_;
+  bool               closing_{};
+
+  auto lookup(Id id) const -> Owner {
+    if (auto it = loads_.find(id); it != loads_.end()) return it->second.owner;
+    for (auto const& item: starting_)
+      if (Hooks::id(item) == id) return item;
+    for (auto const& item: ready_)
+      if (Hooks::id(item) == id) return item;
+    for (auto const& item: running_)
+      if (Hooks::id(item) == id) return item;
+    return {};
+  }
+
+  auto close_matching(auto&& match, bool main_thread) -> std::vector<Owner> {
+    std::vector<Owner> cleanup;
+    std::lock_guard    guard(mutex_);
+    auto               scan = [&](auto const& queue) {
+      for (auto const& item: queue) {
+        if (!match(item)) continue;
+        Hooks::end(item);
+        auto result = Hooks::result(item);
+        result.publish();
+        results_[Hooks::id(item)] = std::move(result);
+        // Preserve the legacy eviction order even for out-of-order closures.
+        if (results_.size() > max_closed_results) results_.erase(results_.begin());
+        if (Hooks::needs_cleanup(item)) {
+          if (main_thread) cleanup.push_back(item);
+          else Hooks::defer_cleanup(item);
+        }
+      }
+    };
+    scan(running_);
+    scan(ready_);
+    scan(starting_);
+    return cleanup;
+  }
+
+ public:
+  static constexpr std::size_t max_closed_results = 100;
+
+  explicit ScriptRegistry(std::atomic<Id>* sequence = nullptr): sequence_(sequence) {}
+
+  auto issue() -> Id {
+    std::lock_guard guard(mutex_);
+    return sequence_ ? ++*sequence_ : ++local_;
+  }
+
+  auto set_error(std::wstring error) -> void {
+    std::lock_guard guard(mutex_);
+    error_ = std::move(error);
+  }
+
+  auto error() const -> std::wstring {
+    std::lock_guard guard(mutex_);
+    return error_;
+  }
+
+  auto failed() const -> bool {
+    std::lock_guard guard(mutex_);
+    return !error_.empty();
+  }
+
+  auto find(Id id) const -> Owner {
+    std::lock_guard guard(mutex_);
+    return lookup(id);
+  }
+
+  auto enqueue(Owner const& owner, std::wstring path) -> void {
+    std::lock_guard guard(mutex_);
+    loads_[Hooks::id(owner)] = {owner, std::move(path)};
+  }
+
+  auto claim(Id id) -> std::wstring {
+    std::lock_guard guard(mutex_);
+    auto            it = loads_.find(id);
+    if (it == loads_.end() || it->second.path.empty()) return {};
+    it->second.loader = std::this_thread::get_id();
+    return std::exchange(it->second.path, {});
+  }
+
+  auto publish(Owner const& owner, bool success) -> void {
+    std::lock_guard guard(mutex_);
+    if (success) loads_[Hooks::id(owner)] = {owner, {}};
+    else loads_.erase(Hooks::id(owner));
+    Hooks::publish(owner);
+  }
+
+  auto start(Id id, bool worker, auto&& load, auto&& initialize) -> void {
+    Owner        owner;
+    std::wstring path;
+    {
+      std::lock_guard guard(mutex_);
+      auto            it = loads_.find(id);
+      if (it == loads_.end()) return;
+      auto& slot = it->second;
+      owner      = slot.owner;
+      if (worker && !Hooks::loaded(owner)) {
+        if (slot.loader == std::this_thread::get_id()) {
+          error_ = L"Circular script load";
+          return;
+        }
+        if (!slot.path.empty()) {
+          slot.loader = std::this_thread::get_id();
+          path.swap(slot.path);
+        }
+      }
+    }
+    if (!path.empty()) load(std::move(path), owner);
+    Hooks::wait(owner);
+    {
+      std::lock_guard guard(mutex_);
+      if (!loads_.erase(id)) return;
+      Hooks::starting(owner, worker);
+      if (worker) starting_.push_back(owner);
+      else running_.push_back(owner);
+    }
+    bool const ok = !failed() && initialize(owner);
+    if (worker) {
+      std::lock_guard guard(mutex_);
+      std::erase(starting_, owner);
+      Hooks::starting(owner, false);
+      if (ok && error_.empty()) ready_.push_back(owner);
+    }
+  }
+
+  // Only the main thread appends to the running sequence. Worker starts are
+  // made visible in completion order at the next work boundary.
+  auto work(int type, auto&& dispatch) -> void {
+    {
+      std::lock_guard guard(mutex_);
+      running_.insert(running_.end(), std::make_move_iterator(ready_.begin()), std::make_move_iterator(ready_.end()));
+      ready_.clear();
+      closing_ = false;
+    }
+    auto it = running_.begin();
+    while (it != running_.end()) {
+      auto owner = *it;
+      if (type != -1 && Hooks::type(owner) != type) {
+        ++it;
+        continue;
+      }
+      bool const  ending = Hooks::ended(owner);
+      std::size_t position{};
+      if constexpr (std::ranges::random_access_range<Run>) position = it - running_.begin();
+      if (!dispatch(owner, ending)) return;
+      if constexpr (std::ranges::random_access_range<Run>) it = running_.begin() + position;
+      if (ending) {
+        std::lock_guard guard(mutex_);
+        it       = running_.erase(it);
+        closing_ = true;
+      } else {
+        ++it;
+        closing_ |= Hooks::ended(owner);
+      }
+    }
+  }
+
+  auto running() noexcept -> Run& { return running_; }
+
+  auto has_closing() const noexcept -> bool { return closing_; }
+
+  auto close(Id id, bool main_thread) -> std::vector<Owner> {
+    return close_matching([&](Owner const& item) { return Hooks::id(item) == id; }, main_thread);
+  }
+
+  auto close_type(int type, bool main_thread) -> std::vector<Owner> {
+    return close_matching([&](Owner const& item) { return Hooks::type(item) == type; }, main_thread);
+  }
+
+  auto closed(Id id) const -> bool {
+    std::lock_guard guard(mutex_);
+    auto            owner = lookup(id);
+    return owner == nullptr || Hooks::ended(owner);
+  }
+
+  auto result(Id id) const -> Cell {
+    std::lock_guard guard(mutex_);
+    auto            owner = lookup(id);
+    if (owner != nullptr && Hooks::loaded(owner) && !Hooks::initializing(owner)) return Hooks::result(owner);
+    if (auto it = results_.find(id); it != results_.end()) return it->second;
+    return {};
+  }
+};
 }  // namespace engine::script

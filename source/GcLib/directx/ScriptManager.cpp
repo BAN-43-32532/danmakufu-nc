@@ -8,6 +8,22 @@ using namespace directx;
 /**********************************************************
 //ScriptManager
 **********************************************************/
+struct directx::ScriptHooks {
+    using Ref=ref_count_ptr<ManagedScript>;
+    static auto id(Ref const& s){return s->GetScriptID();}
+    static auto type(Ref const& s){return s->GetScriptType();}
+    static auto loaded(Ref const& s){return s->IsLoad();}
+    static auto ended(Ref const& s){return s->IsEndScript();}
+    static auto result(Ref const& s){return s->GetResultValue();}
+    static void end(Ref const& s){s->SetEndScript();}
+    static void wait(Ref const& s){s->bLoad_.wait(false,std::memory_order_acquire);}
+    static void publish(Ref const& s){s->Publish();}
+    static void starting(Ref const& s,bool active){s->starting_.store(active,std::memory_order_release);}
+    static bool initializing(Ref const& s){return s->starting_.load(std::memory_order_acquire);}
+    static bool needs_cleanup(Ref const& s){return s->IsAutoDeleteObject() && s->GetObjectManager()!=NULL;}
+    static void defer_cleanup(Ref const& s){s->RequestObjectDelete();}
+};
+
 ScriptManager::ScriptManager()
 {
 	mainThreadID_ = GetCurrentThreadId();
@@ -26,30 +42,14 @@ void ScriptManager::Work()
 }
 void ScriptManager::Work(int targetType)
 {
-    {Lock guard(lock_);listScriptRun_.splice(listScriptRun_.end(),ready_);}
-	bHasCloseScriptWork_ = false;
-	std::list<ref_count_ptr<ManagedScript>>::iterator itr = listScriptRun_.begin();
-	for (; itr != listScriptRun_.end();) {
-		ref_count_ptr<ManagedScript> script = (*itr);
-		int type = script->GetScriptType();
-		if (targetType != ManagedScript::TYPE_ALL && targetType != type) {
-			itr++;
-			continue;
-		}
-
-		if (script->IsEndScript()) {
-			if (script->TakeObjectDelete() && script->GetObjectManager() != NULL)
-				script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
-			if (script->IsEventExists("Finalize") && !script->Run("Finalize")) return SetError(script->GetErrorMessage());
-			{Lock guard(lock_);itr = listScriptRun_.erase(itr);}
-			bHasCloseScriptWork_ |= true;
-		} else {
-			if (script->IsEventExists("MainLoop") && !script->Run("MainLoop")) return SetError(script->GetErrorMessage());
-			itr++;
-
-			bHasCloseScriptWork_ |= script->IsEndScript();
-		}
-	}
+    registry_.work(targetType,[&](Owner const& script,bool ending){
+        if(ending && script->TakeObjectDelete() && script->GetObjectManager()!=NULL)
+            script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
+        auto event=ending?"Finalize":"MainLoop";
+        if(!script->IsEventExists(event)||script->Run(event))return true;
+        SetError(script->GetErrorMessage());
+        return false;
+    });
 }
 void ScriptManager::Render()
 {
@@ -57,142 +57,43 @@ void ScriptManager::Render()
 }
 ref_count_ptr<ManagedScript> ScriptManager::GetScript(_int64 id)
 {
-    Lock guard(lock_);
-    if(auto it=mapScriptLoad_.find(id);it!=mapScriptLoad_.end())return it->second;
-    for(auto const& starting:startingScripts_)if(starting->GetScriptID()==id)return starting;
-    for(auto const& ready:ready_)if(ready->GetScriptID()==id)return ready;
-    for(auto const& active:listScriptRun_)if(active->GetScriptID()==id)return active;
-    return {};
+    return registry_.find(id);
 }
 void ScriptManager::StartScript(_int64 id){
-    ref_count_ptr<ManagedScript> script;
-    std::wstring claim;
-    bool worker=GetCurrentThreadId()!=DWORD(mainThreadID_);
-    {
-        Lock guard(lock_);
-        auto it=mapScriptLoad_.find(id);
-        if(it==mapScriptLoad_.end())return;
-        script=it->second;
-        if(worker&&!script->IsLoad()){
-            if (script->loader_ == GetCurrentThreadId()) return SetError(L"Circular script load");
-            claim.swap(script->queuedPath_);
-        }
-    }
-    // The FIFO has one consumer. Claim its queued child, leaving a no-op for the original event.
-    if(!claim.empty())_LoadScript(std::move(claim),script);
-    script->bLoad_.wait(false,std::memory_order_acquire);
-    {
-        Lock guard(lock_);
-        if(!mapScriptLoad_.erase(id))return;
-        script->starting_.store(worker,std::memory_order_release);
-        if(worker) startingScripts_.push_back(script);
-        else listScriptRun_.push_back(script);
-    }
-    auto initialize = [&] {
-        if (!IsError() && script->IsEventExists("Initialize") && !script->Run("Initialize")) SetError(script->GetErrorMessage());
-    };
-    if(!worker)return initialize();
-    struct Starting {
-        ScriptManager& manager;
-        ref_count_ptr<ManagedScript>& script;
-        bool push_ready{};
-        ~Starting(){
-            Lock guard(manager.lock_);
-            manager.startingScripts_.remove(script);
-            script->starting_.store(false,std::memory_order_release);
-            if(push_ready) manager.ready_.push_back(script);
-        }
-    };
-    Starting reset{*this, script};
-    initialize();
-    reset.push_ready = !script->IsError() && !IsError();
+    registry_.start(id,GetCurrentThreadId()!=DWORD(mainThreadID_),
+        [&](std::wstring path,Owner const& script){_LoadScript(std::move(path),script);},
+        [&](Owner const& script){
+            if(script->IsEventExists("Initialize")&&!script->Run("Initialize"))SetError(script->GetErrorMessage());
+            return !script->IsError();
+        });
 }
-namespace {
-void close_target(ref_count_ptr<ManagedScript> const& script, _int64 id, int mainThreadID,
-    std::map<_int64, gstd::value>& results, std::vector<ref_count_ptr<ManagedScript>>& cleanup) {
-    script->SetEndScript();
-    results[id] = script->GetResultValue();
-    if (results.size() > ScriptManager::MAX_CLOSED_SCRIPT_RESULT) results.erase(results.begin());
-    if (script->IsAutoDeleteObject() && script->GetObjectManager() != NULL) {
-        if (mainThreadID == -1 || DWORD(mainThreadID) == GetCurrentThreadId()) cleanup.push_back(script);
-        else script->RequestObjectDelete();
-    }
+void ScriptManager::CloseScript(_int64 id){
+    for(auto const& script:registry_.close(id,mainThreadID_==-1||DWORD(mainThreadID_)==GetCurrentThreadId()))
+        script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
 }
+void ScriptManager::CloseScriptOnType(int type){
+    for(auto const& script:registry_.close_type(type,mainThreadID_==-1||DWORD(mainThreadID_)==GetCurrentThreadId()))
+        script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
 }
-void ScriptManager::CloseScript(_int64 id)
-{
-    std::vector<ref_count_ptr<ManagedScript>> cleanup;
-    {
-        Lock guard(lock_);
-        auto scan = [&](auto& list) {
-            for (auto const& script : list) {
-                if (script->GetScriptID() == id) {
-                    close_target(script, id, mainThreadID_, mapClosedScriptResult_, cleanup);
-                    return true;
-                }
-            }
-            return false;
-        };
-        if (!scan(listScriptRun_) && !scan(ready_)) scan(startingScripts_);
-    }
-    for (auto const& script : cleanup) script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
+bool ScriptManager::IsCloseScript(_int64 id){return registry_.closed(id);}
+int ScriptManager::GetAllScriptThreadCount(){
+    int result=0;
+    for(auto const& script:listScriptRun_)result+=script->GetThreadCount();
+    return result;
 }
-void ScriptManager::CloseScriptOnType(int type)
-{
-    std::vector<ref_count_ptr<ManagedScript>> cleanup;
-    {
-        Lock guard(lock_);
-        for (auto* list : {&listScriptRun_, &ready_, &startingScripts_}) {
-            for (auto const& script : *list) {
-                if (script->GetScriptType() == type)
-                    close_target(script, script->GetScriptID(), mainThreadID_, mapClosedScriptResult_, cleanup);
-            }
-        }
-    }
-    for (auto const& script : cleanup) script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
-}
-bool ScriptManager::IsCloseScript(_int64 id)
-{
-	ref_count_ptr<ManagedScript> script = GetScript(id);
-	bool res = script == NULL || script->IsEndScript();
-	return res;
-}
-int ScriptManager::GetAllScriptThreadCount()
-{
-	int res = 0;
-	{
-		Lock lock(lock_);
-		std::list<ref_count_ptr<ManagedScript>>::iterator itr = listScriptRun_.begin();
-		for (; itr != listScriptRun_.end(); itr++) {
-			res += (*itr)->GetThreadCount();
-		}
-	}
-	return res;
-}
-void ScriptManager::TerminateScriptAll(std::wstring message)
-{
-	{
-		Lock lock(lock_);
-		std::list<ref_count_ptr<ManagedScript>>::iterator itr = listScriptRun_.begin();
-		for (; itr != listScriptRun_.end(); itr++) {
-			(*itr)->Terminate(message);
-		}
-	}
+void ScriptManager::TerminateScriptAll(std::wstring message){
+    for(auto const& script:listScriptRun_)script->Terminate(message);
 }
 _int64 ScriptManager::_LoadScript(std::wstring path, ref_count_ptr<ManagedScript> script)
 {
     auto id=script->GetScriptID();
-    {Lock guard(lock_);script->loader_=GetCurrentThreadId();}
     bool ok = script->SetSourceFromFile(path) && script->Compile()
         && (!script->IsEventExists("Loading") || script->Run("Loading"));
     if (!ok) {
         Logger::WriteError(script->GetErrorMessage());
         SetError(script->GetErrorMessage());
     }
-    Lock guard(lock_);
-    if (ok) mapScriptLoad_[id] = script;
-    else mapScriptLoad_.erase(id);
-    script->Publish();
+    registry_.publish(script,ok);
     if (!ok) return -1;
     return id;
 }
@@ -209,7 +110,7 @@ _int64 ScriptManager::LoadScriptInThread(std::wstring path, ref_count_ptr<Manage
 {
     if (path.empty()) { SetError(L"Empty script path"); return -1; }
     auto id=script->GetScriptID();
-    {Lock guard(lock_);script->queuedPath_=path;mapScriptLoad_[id]=script;}
+    registry_.enqueue(script,path);
     // The queue retains the event through the callback, including nested
     // Loading/Initialize calls. Dropping an unclaimed event also releases it.
     struct ScriptLoad final : FileManager::LoadThreadEvent {
@@ -219,9 +120,7 @@ _int64 ScriptManager::LoadScriptInThread(std::wstring path, ref_count_ptr<Manage
     };
     if (!FileManager::GetBase()->AddLoadThreadEvent(new ScriptLoad(this, path, script))) {
         SetError(L"File loader unavailable");
-        Lock guard(lock_);
-        mapScriptLoad_.erase(id);
-        script->Publish();
+        registry_.publish(script,false);
         return -1;
     }
     return id;
@@ -236,9 +135,8 @@ void ScriptManager::CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::Lo
 {
     auto script=ref_count_ptr<ManagedScript>::DownCast(event->GetSource());
     if(script==NULL)return;
-    std::wstring path;
-    {Lock guard(lock_);path.swap(script->queuedPath_);}
-    if(path.empty()){if(!script->IsLoad()){SetError(L"Empty script path");script->Publish();}return;}
+    auto path=registry_.claim(script->GetScriptID());
+    if(path.empty())return;
     _LoadScript(std::move(path), script);
 }
 void ScriptManager::RequestEventAll(int type, std::span<gstd::value const> listValue)
@@ -260,19 +158,7 @@ void ScriptManager::RequestEventAll(int type, std::span<gstd::value const> listV
 }
 gstd::value ScriptManager::GetScriptResult(_int64 idScript)
 {
-	Lock guard(lock_);
-	ref_count_ptr<ManagedScript> script = GetScript(idScript);
-	if (script != NULL) {
-		if (!script->IsLoad() || script->starting_.load(std::memory_order_acquire)) {
-			if (auto it = mapClosedScriptResult_.find(idScript); it != mapClosedScriptResult_.end())
-				return it->second;
-			return {};
-		}
-		return script->GetResultValue();
-	}
-	if (auto it = mapClosedScriptResult_.find(idScript); it != mapClosedScriptResult_.end())
-		return it->second;
-	return {};
+    return registry_.result(idScript);
 }
 void ScriptManager::AddRelativeScriptManagerMutual(gstd::ref_count_weak_ptr<ScriptManager> manager1, gstd::ref_count_weak_ptr<ScriptManager> manager2)
 {
