@@ -14,7 +14,6 @@
 #include "Texture.hpp"
 
 #include "TransitionEffect.hpp"
-// #include"DxWindow.hpp"
 #include "DxScript.hpp"
 #include "ScriptManager.hpp"
 

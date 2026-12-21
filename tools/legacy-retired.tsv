@@ -3,3 +3,53 @@ dead	source/GcLib/directx/EventScript.hpp	Inactive EventScript API
 active	source/TouhouDanmakufu/Common/DnhScript.cpp	Folded key registration into StgControlScript, bindings retained
 active	source/TouhouDanmakufu/Common/DnhScript.hpp	Removed intermediate script base, registration retained
 active	source/GcLib/gstd/ModulePrelude.hpp	Replaced forced standard library preincludes with explicit import std in consumers
+dead	source/GcLib/directx/DxWindow.cpp	Unreferenced window wrapper, implementation compiled only by source glob
+dead	source/GcLib/directx/DxWindow.hpp	Unreferenced window wrapper, implementation compiled only by source glob
+dead	source/GcLib/ext/codec.h	Unused audio headers replaced by third_party/ogg and vorbis
+dead	source/GcLib/ext/ogg.h	Unused audio headers replaced by third_party/ogg and vorbis
+dead	source/GcLib/ext/os_types.h	Unused audio headers replaced by third_party/ogg and vorbis
+dead	source/GcLib/ext/vorbisfile.h	Unused audio headers replaced by third_party/ogg and vorbis
+dead	source/GcLib/zlib/adler32.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/compress.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/crc32.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/crc32.h	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/deflate.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/deflate.h	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/gzclose.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/gzguts.h	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/gzlib.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/gzread.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/gzwrite.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/infback.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/inffast.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/inffast.h	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/inffixed.h	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/inflate.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/inflate.h	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/inftrees.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/inftrees.h	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/trees.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/trees.h	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/uncompr.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/zconf.h	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/zlib.h	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/zutil.c	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/GcLib/zlib/zutil.h	Uncompiled zlib fork replaced by third_party/zlib
+dead	source/TouhouDanmakufu/DnhViewer/Common.cpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/Common.hpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/Constant.hpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/DebugWindow.cpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/DebugWindow.hpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/DnhViewer.aps	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/DnhViewer.rc	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/GcLibImpl.cpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/GcLibImpl.hpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/MainWindow.cpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/MainWindow.hpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/ScenePanel.cpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/ScenePanel.hpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/ScriptSelect.cpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/ScriptSelect.hpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/WinMain.cpp	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/resource.aps	Inactive viewer project excluded from CMake
+dead	source/TouhouDanmakufu/DnhViewer/resource.h	Inactive viewer project excluded from CMake
