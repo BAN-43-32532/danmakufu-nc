@@ -6,6 +6,7 @@ module dnc.engine.vfs;
 import std;
 import dnc.vendor.deflate;
 import dnc.engine.file;
+import dnc.engine.unicode;
 
 namespace engine::vfs {
 namespace {
@@ -54,8 +55,15 @@ struct Cursor {
     return n;
   }
 
-  auto string() -> std::wstring {
-    auto const   part = take(number() * sizeof(wchar_t));
+  auto string(std::size_t unit) -> std::wstring {
+    auto part = take(number() * unit);
+    if (!ok || part.empty()) return {};
+    if (unit == 1) {
+      auto decoded = text::from_codepage({reinterpret_cast<char const*>(part.data()), part.size()}, 932);
+      if (decoded.empty()) ok = false;
+      return decoded;
+    }
+    static_assert(sizeof(wchar_t) == 2);
     std::wstring value(part.size() / sizeof(wchar_t), L'\0');
     if (!part.empty()) std::memcpy(value.data(), part.data(), part.size());
     return value;
@@ -107,34 +115,41 @@ auto index_archive(std::wstring const& path) -> result<std::vector<Entry>> {
     }
   }
   if (count > table.bytes.size() / 28) return invalid;
-  std::vector<Entry> entries;
-  for (std::uint32_t i = 0; i < count; ++i) {
-    Cursor     record{table.take(table.number())};
-    Entry      entry{path, record.string(), record.string()};
-    auto const type   = record.number();
-    entry.compressed  = type == 1;
-    entry.size        = record.number();
-    entry.packed      = record.number();
-    entry.offset      = record.number();
-    auto const length = entry.compressed ? entry.packed : entry.size;
-    if (
-      !table.ok
-      || !record.ok
-      || !record.bytes.empty()
-      || entry.name.empty()
-      || type > 1
-      || entry.offset > file.size()
-      || length > file.size() - entry.offset
-      || entry.size > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())
-      || entry.packed > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())
-      || entry.offset > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())
-      || length > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())
-      || (entry.compressed && entry.size > length * 1032)
-    )
-      return invalid;
-    entries.push_back(std::move(entry));
-  }
-  return entries;
+  if (!table.ok) return invalid;
+  auto parse = [&](Cursor rows, std::size_t unit) -> result<std::vector<Entry>> {
+    std::vector<Entry> entries;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      Cursor     record{rows.take(rows.number())};
+      Entry      entry{path, record.string(unit), record.string(unit)};
+      auto const type   = record.number();
+      entry.compressed  = type == 1;
+      entry.size        = record.number();
+      entry.packed      = record.number();
+      entry.offset      = record.number();
+      auto const length = entry.compressed ? entry.packed : entry.size;
+      if (
+        !rows.ok
+        || !record.ok
+        || !record.bytes.empty()
+        || entry.name.empty()
+        || type > 1
+        || entry.offset > file.size()
+        || length > file.size() - entry.offset
+        || entry.size > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())
+        || entry.packed > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())
+        || entry.offset > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())
+        || length > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())
+        || (entry.compressed && entry.size > length * 1032)
+      )
+        return invalid;
+      entries.push_back(std::move(entry));
+    }
+    if (compressed && !rows.bytes.empty()) return invalid;
+    return entries;
+  };
+  auto wide = parse(table, 2);
+  if (wide) return wide;
+  return parse(table, 1);
 }
 
 auto Entry::read(std::span<std::byte> target) const -> status {

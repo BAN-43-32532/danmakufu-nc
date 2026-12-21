@@ -654,16 +654,31 @@ bool FileManager::AddArchiveFile(std::wstring path, std::uint64_t* confirmed)
   }
   std::wstring conflict;
   bool mounted{};
+  engine::error failure{};
   loading_->catalog->change([&] {
     auto change = loading_->files->mount(path, &conflict);
     mounted = change.has_value();
+    if (!mounted) failure = change.error();
     if (change.value_or(false)) mount_epoch_.fetch_add(1, std::memory_order_release);
     // Capture the version while the catalog still excludes removal.
     if (mounted && confirmed) *confirmed = MountEpoch();
     return change.value_or(false);
   });
   if (mounted) return true;
-  if (conflict.empty()) return false;
+  if (conflict.empty()) {
+    auto reason = L"unknown";
+    switch (failure) {
+    case engine::error::invalid_argument: reason = L"invalid_argument"; break;
+    case engine::error::invalid_handle: reason = L"invalid_handle"; break;
+    case engine::error::invalid_stream: reason = L"invalid_stream"; break;
+    case engine::error::unsupported_format: reason = L"unsupported_format"; break;
+    case engine::error::read_failed: reason = L"read_failed"; break;
+    case engine::error::platform_unavailable: reason = L"platform_unavailable"; break;
+    case engine::error::seek_failed: reason = L"seek_failed"; break;
+    }
+    Logger::WriteWarn(L"Archive mount failed [" + PathProperty::ReduceModuleDirectory(path) + L"] " + reason);
+    return false;
+  }
   auto log = StringUtility::Format(L"archive file entry already exists[%s]", PathProperty::ReduceModuleDirectory(conflict).c_str());
   Logger::WriteWarn(log);
   return false;

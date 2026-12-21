@@ -1147,15 +1147,17 @@ void sound_bridge() {
     auto clear() { _ClearResource(); }
   };
   struct Log final : gstd::Logger {
-    std::atomic<unsigned> roots{};
+    std::atomic<unsigned> roots{}, archive_errors{};
     void _Write(SYSTEMTIME&, std::wstring text) override {
       if (text.contains(L"[/]")) ++roots;
+      if (text.contains(L"packed.wav") && text.contains(L"invalid_stream") && !text.contains(L":/")) ++archive_errors;
     }
   } log;
   gstd::Logger::SetTop(&log);
   DirectSoundManager audio;
   check(audio.Initialize(nullptr, true));
   auto const file = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
+  check(!gstd::FileManager::GetBase()->AddArchiveFile(file.wstring()) && log.archive_errors==1);
   auto const copy = std::filesystem::temp_directory_path() / ("bridge_" + std::to_string(GetCurrentProcessId()) + ".wav");
   check(std::filesystem::copy_file(file, copy, std::filesystem::copy_options::overwrite_existing));
   auto const a = file.generic_wstring(), b = copy.generic_wstring();

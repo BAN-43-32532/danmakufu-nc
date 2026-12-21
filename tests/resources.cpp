@@ -46,14 +46,15 @@ auto block(std::string const& s) -> std::string {
   return z;
 }
 
-auto archive(bool compressed) -> std::string {
+auto archive(bool compressed, bool ansi = false, bool mixed = false) -> std::string {
   auto const text = [](std::wstring_view w) {
     auto encoded = word(static_cast<unsigned>(w.size()));
     for (auto byte : std::as_bytes(std::span{w})) encoded.push_back(static_cast<char>(byte));
     return encoded;
   };
-  auto const a      = text(L"dir/") + text(L"A.txt");
-  auto const b      = text(L"alt/") + text(L"A.txt");
+  auto const legacy = word(3) + "\x93\x8c/" + word(6) + "\x90\xbc.txt";
+  auto const a      = ansi ? legacy : text(L"dir/") + text(L"A.txt");
+  auto const b      = ansi && !mixed ? legacy : text(L"alt/") + text(L"A.txt");
   auto const z      = block("packed");
   auto const offset = static_cast<unsigned>(20 + a.size() + b.size() + 40 + (compressed ? 11 : 0));
   auto       table  = word(static_cast<unsigned>(a.size()) + 16) + a + word(0) + word(3) + word(0) + word(offset);
@@ -129,6 +130,21 @@ auto archives(fs::path const& root) -> void {
   fs::create_directories(raw.parent_path());
   for (bool compressed: {false, true}) {
     auto const pack = root / "pack.dat", second = root / "second.dat";
+    put(pack,archive(compressed,true));
+    auto entries = vfs::index_archive(pack.wstring());
+    check(entries && entries->size()==2);
+    for(auto const& entry:*entries){
+      check(entry.directory==L"東/" && entry.name==L"西.txt");
+      auto expected=entry.compressed ? std::string("packed") : std::string("raw");
+      std::vector<std::byte> decoded(expected.size());
+      check(entry.read(decoded) && std::ranges::equal(decoded,bytes(expected)));
+    }
+    put(pack,archive(compressed,true,true));
+    check(!vfs::index_archive(pack.wstring()));
+    auto damaged=archive(compressed,true);
+    damaged[20]=char(127);
+    put(pack,damaged);
+    check(!vfs::index_archive(pack.wstring()));
     auto       data = archive(compressed);
     put(pack, data);
     put(second, data);
