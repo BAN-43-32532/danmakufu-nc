@@ -1,0 +1,125 @@
+export module dnc.engine.pacing;
+import std;
+import dnc.engine.core.types;
+
+export namespace engine::pacing {
+struct PacingPolicy {
+  double      ema_alpha{0.125}, catchup_gain{0.125};
+  std::size_t soft_backlog{32}, hard_backlog{4096}, max_age_frames{60};
+
+  [[nodiscard]] constexpr auto valid() const noexcept -> bool {
+    return ema_alpha > 0
+        && ema_alpha <= 1
+        && catchup_gain > 0
+        && catchup_gain <= 1
+        && soft_backlog < hard_backlog
+        && max_age_frames > 0
+        && max_age_frames <= 256;
+  }
+};
+
+struct Plan {
+  std::size_t min_steps{}, target_steps{};
+  bool        hard_drain{};
+};
+
+struct PacingTelemetry {
+  std::size_t pending{}, waiting_fence{}, cooling{}, debt{}, oldest_age_frames{}, hard_drains{}, completed{};
+  double      ewma_step_ns{}, production{};
+};
+
+class BacklogPacer {
+  PacingPolicy    policy_;
+  PacingTelemetry stats_;
+
+  // One FIFO cohort per admission frame. Merge expired cohorts into the overdue bucket.
+  struct Cohort {
+    std::size_t count{}, frame{};
+  };
+
+  std::array<Cohort, 257> queue_{};
+  std::size_t             head_{}, tail_{}, frame_{}, minimum_{};
+
+  auto discard(std::size_t count) noexcept -> void {
+    while (count && head_ != tail_) {
+      auto&      cohort = queue_[head_ % queue_.size()];
+      auto const n      = std::min(count, cohort.count);
+      count            -= n;
+      cohort.count     -= n;
+      if (!cohort.count) ++head_;
+    }
+    stats_.oldest_age_frames = head_ == tail_ ? 0 : frame_ - queue_[head_ % queue_.size()].frame;
+  }
+
+  [[nodiscard]] auto quota(double n) const noexcept -> std::size_t {
+    return n >= static_cast<double>(stats_.pending) ? stats_.pending : static_cast<std::size_t>(std::ceil(n));
+  }
+
+ public:
+  auto configure(PacingPolicy policy) noexcept -> status {
+    if (!policy.valid()) return std::unexpected(error::invalid_argument);
+    policy_ = policy;
+    return {};
+  }
+
+  auto on_frame_begin(
+    std::size_t produced,
+    std::size_t ready_pending,
+    std::size_t waiting_fence,
+    std::size_t cooling = 0
+  ) noexcept -> void {
+    ++frame_;
+    auto& s = stats_;
+    if (ready_pending < s.pending) discard(s.pending - ready_pending);
+    if (ready_pending > s.pending) {
+      if (tail_ - head_ == queue_.size()) {
+        auto& oldest = queue_[head_++ % queue_.size()];
+        auto& next   = queue_[head_ % queue_.size()];
+        next.count  += oldest.count;
+        next.frame   = oldest.frame;
+      }
+      queue_[tail_++ % queue_.size()] = {ready_pending - s.pending, frame_};
+    }
+    discard(0);
+    s.completed        = 0;
+    s.pending          = ready_pending;
+    s.waiting_fence    = waiting_fence;
+    s.cooling          = cooling;
+    s.production       = std::lerp(s.production, static_cast<double>(produced), policy_.ema_alpha);
+    auto const backlog = ready_pending - std::min(ready_pending, produced);
+    auto const excess  = ready_pending - std::min(ready_pending, policy_.soft_backlog);
+    auto const due     = quota(
+      std::max(1.0, s.production + policy_.catchup_gain * (static_cast<double>(backlog) + static_cast<double>(excess)))
+    );
+    // Accrue once, even if no slack callback runs. A replan cannot charge the same frame twice.
+    s.debt   = due + std::min(s.debt, ready_pending - due);
+    minimum_ = 0;
+    if (ready_pending >= policy_.hard_backlog || s.oldest_age_frames >= policy_.max_age_frames) {
+      minimum_ = due;
+      ++s.hard_drains;
+    }
+  }
+
+  [[nodiscard]] auto plan_budget(std::uint64_t slack_budget_ns) const noexcept -> Plan {
+    auto const& s      = stats_;
+    auto const  floor  = minimum_ - std::min(minimum_, s.completed);
+    auto const  fit    = static_cast<double>(slack_budget_ns) / std::max(1.0, s.ewma_step_ns);
+    auto const  target = fit >= static_cast<double>(s.debt) ? s.debt : static_cast<std::size_t>(fit);
+    return {floor, std::max(floor, target), minimum_ != 0};
+  }
+
+  auto on_step_done(std::uint64_t step_ns) noexcept -> void {
+    auto&      s    = stats_;
+    auto const cost = static_cast<double>(std::max<std::uint64_t>(1, step_ns));
+    s.ewma_step_ns  = s.ewma_step_ns ? std::lerp(s.ewma_step_ns, cost, policy_.ema_alpha) : cost;
+    ++s.completed;
+    if (s.debt) --s.debt;
+    if (s.pending) {
+      --s.pending;
+      discard(1);
+    }
+  }
+
+  [[nodiscard]] auto telemetry() const noexcept -> PacingTelemetry { return stats_; }
+};
+}  // namespace engine::pacing

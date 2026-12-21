@@ -359,7 +359,10 @@ struct Overlay::State {
     row("Item count", data.items);
     row("Intersection count", data.intersections);
     row("Rand seed", data.seed);
-    row("Pending retirements", data.pending);
+    row(
+      "Pending retirements",
+      std::format("{} (debt {}, fence {}, cooling {})", data.pending, data.debt, data.waiting, data.cooling)
+    );
     ImGui::EndTable();
   }
 };

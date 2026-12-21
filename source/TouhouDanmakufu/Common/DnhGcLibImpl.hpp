@@ -46,7 +46,7 @@ public:
 	void BindClock(gstd::EngineServices& services) { controller_->BindClock(services); }
 	void BeginFrame() { controller_->BeginFrame(); }
 	bool PresentDue(double hz, bool rendered) { return controller_->PresentDue(hz, rendered); }
-	void WaitForSample(std::function_ref<bool()> step) { controller_->WaitForSample(step); }
+	void WaitForSample(std::function_ref<bool(std::uint64_t)> step) { controller_->WaitForSample(step); }
 	void EndFrame(long long present_ns = 0, bool sync = false, bool presented = true) { controller_->EndFrame(present_ns, sync, presented); }
 	void ResetPacing() { controller_->ResetPacing(); }
 	bool IsSkip() { return controller_->IsSkip(); }

@@ -78,7 +78,26 @@ struct GraphicsSession : engine::preload::Residency {
     if(scene_==next)return;
     scene_=next; ++retirement.scene_changes;
     epoch_.advance();
-    if(active())with_renderer([&](auto& gpu){static_cast<void>(consume(gpu,atlas));});
+    warm_requested_=true;
+    resume_warmup();
+  }
+  bool warm_requested_{};
+  void resume_warmup(){
+    if(active()&&warm_requested_&&!pacer.plan_budget(0).hard_drain){
+      with_renderer([&](auto& gpu){static_cast<void>(consume(gpu,atlas));});
+      warm_requested_=false;
+    }
+  }
+  void begin_slack(){
+    if(!active())return;
+    begin_maintenance(with_renderer([](auto& gpu){return gpu.retirement_backlog();}));
+    // A skipped sample wait may provide no callbacks. Only overdue/overfull ready work has a floor.
+    while(slack_step(0)){}
+  }
+  auto slack_step(std::uint64_t remaining) -> bool {
+    if(!pacer.plan_budget(remaining).target_steps || !drain_retired_step())return false;
+    pacer.on_step_done(retirement.last_ns);
+    return true;
   }
 
   auto drain_retired_step() -> bool {

@@ -396,10 +396,10 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
           ~SlackGuard() { flag = false; }
         } slack{host.in_slack};
         host.in_slack = true;
-        fps->WaitForSample([&] {
-          auto  start    = stamp();
-          auto* graphics = EDirectGraphics::GetInstance();
-          bool  progress = (graphics && graphics->session.drain_retired_step()) || frames.drain_one();
+        session.begin_slack();
+        fps->WaitForSample([&](std::uint64_t remaining) {
+          auto start=stamp();
+          bool progress=session.slack_step(remaining) || frames.drain_one();
           maintenance   += stamp() - start;
           if (progress) return true;
           if (SDL_WaitEventTimeout(&event, 1)) {

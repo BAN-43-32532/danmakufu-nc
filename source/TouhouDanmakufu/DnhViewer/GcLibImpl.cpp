@@ -88,7 +88,7 @@ bool EApplication::_Loop()
 	}
 
 	EDirectInput* input = EDirectInput::GetInstance();
-	fpsController->WaitForSample([] { return false; });
+	fpsController->WaitForSample([](std::uint64_t) { return false; });
 	input->Update();
 	fpsController->BeginFrame();
 	if (input->GetKeyState(DIK_R) == KEY_PUSH) {

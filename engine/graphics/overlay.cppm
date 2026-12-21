@@ -23,6 +23,7 @@ struct Info {
   float         fps{};
   std::uint64_t fonts{}, tasks{}, objects{}, shots{}, enemies{}, items{}, intersections{}, pending{};
   int           seed{};
+  std::size_t   debt{}, waiting{}, cooling{};
 };
 
 struct Stats {

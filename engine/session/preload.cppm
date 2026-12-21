@@ -1,5 +1,6 @@
 export module dnc.engine.preload;
 import std;
+export import dnc.engine.pacing;
 import dnc.engine.content;
 import dnc.engine.jobs;
 import dnc.engine.image;
@@ -136,6 +137,27 @@ struct Residency {
   Retirement                                          retirement;
   std::uint64_t                                       cache_limit = std::numeric_limits<std::uint64_t>::max();
 
+  pacing::BacklogPacer pacer;
+  std::size_t          glyph_scan_{};
+
+  auto host_work() const noexcept -> std::size_t {
+    return scan_
+         + effect_scan_
+         + glyph_scan_
+         + stale_maps.size()
+         + std::size_t(refresh_budget_)
+         + std::size_t(sweeping_);
+  }
+
+  auto begin_maintenance(graphics::RetirementBacklog gpu) -> void {
+    auto const ready       = host_work() + gpu.ready;
+    auto const prev        = pacer.telemetry();
+    retirement.pending     = ready + gpu.waiting_fence + gpu.cooling;
+    auto const outstanding = prev.pending + prev.waiting_fence + prev.cooling;
+    auto const produced    = retirement.pending - std::min<std::size_t>(outstanding, retirement.pending);
+    pacer.on_frame_begin(produced, ready, gpu.waiting_fence, gpu.cooling);
+  }
+
   auto begin_sweep() -> void {
     if (sweeping_) return;
     sweeping_    = true;
@@ -143,6 +165,7 @@ struct Residency {
     oldest_      = std::numeric_limits<std::size_t>::max();
     effect_scan_ = effects.size();
     cursor       = old_pages.begin();
+    glyph_scan_  = old_pages.size();
   }
 
   auto upload(auto& gpu, std::span<std::shared_ptr<GpuImage> const> batch) -> status {
@@ -222,7 +245,8 @@ struct Residency {
       refresh_budget_ = false;
       return true;
     }
-    if (sweeping_ && cursor != old_pages.end()) {
+    if (sweeping_ && glyph_scan_ && cursor != old_pages.end()) {
+      --glyph_scan_;
       auto const it = cursor++;
       if (it->first.use_count() == 1) {
         release(gpu.destroy_texture(it->second));
@@ -263,7 +287,7 @@ struct Residency {
       if (!result) on_error();
       else ++retirement.resources;
     });
-    retirement.pending  = scan_ + effect_scan_ + stale_maps.size() + std::size_t(sweeping_) + gpu.pending_retirements();
+    retirement.pending  = host_work() + gpu.pending_retirements();
     if (progress) {
       ++retirement.steps;
       retirement.last_ns = static_cast<std::uint64_t>(

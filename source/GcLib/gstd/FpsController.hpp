@@ -27,7 +27,7 @@ public:
 	void BindClock(EngineServices& services);
 	void BeginFrame();
 	bool PresentDue(double displayHz, bool rendered);
-	void WaitForSample(std::function_ref<bool()> step);
+	void WaitForSample(std::function_ref<bool(std::uint64_t)> step);
 	void EndFrame(long long present_ns, bool sync, bool presented = true);
 	void ResetPacing();
 	virtual bool IsSkip() { return false; }

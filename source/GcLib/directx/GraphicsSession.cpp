@@ -59,6 +59,7 @@ auto GraphicsSession::start() -> bool {
   instances_.clear();
   resident_ = scan_ = oldest_ = effect_scan_ = 0;
   sweeping_ = refresh_budget_ = false;
+  glyph_scan_=0; pacer={};
   canvas  = {};
   output  = {};
   current = {};
@@ -243,6 +244,7 @@ auto GraphicsSession::collect() -> void {
   arena_.reset();
   instances_.clear();
   begin_sweep();
+  resume_warmup();
   if (frames % 120 == 119) refresh_budget_ = true;
 }
 

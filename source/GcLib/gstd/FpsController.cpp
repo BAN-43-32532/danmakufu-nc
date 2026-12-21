@@ -67,10 +67,14 @@ void FpsController::ResetPacing()
 	timing_->pacer().reset_deadline();
 }
 
-void FpsController::WaitForSample(std::function_ref<bool()> step)
+void FpsController::WaitForSample(std::function_ref<bool(std::uint64_t)> step)
 {
 	if (!woo::wait_for_sample(autoSkipCount_)) return;
-	timing_->pacer().run_slack_maintenance(timing_->deadline, 2'000'000, step);
+	auto& pacer=timing_->pacer();
+  constexpr std::int64_t reserve=2'000'000;
+  pacer.run_slack_maintenance(timing_->deadline,reserve,[&]{
+    return step(std::uint64_t(std::max<std::int64_t>(0,timing_->deadline-reserve-pacer.now_ns())));
+  });
 }
 
 void FpsController::EndFrame(long long present_ns, bool sync, bool presented)
