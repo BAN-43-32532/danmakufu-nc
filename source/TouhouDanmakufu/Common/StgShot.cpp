@@ -22,13 +22,15 @@ void StgShotManager::AddShot(ShotView obj){
 }
 void StgShotManager::Work(){
     auto& world=*stageController_->GetMainObjectManager();
-    engine::stg::compact_shots(listObj_,[&](auto e){
+    auto retain=[&](auto e){
         if(!world.Same(e.id,e.ticket))return false;
         auto row=world.Index(e.id);
         if(world.shots_.flags[row].active)return true;
         world.shots_.rules[row].registered=false;
         return false;
-    },[&](auto e){world.DropItem(e.id,e.ticket);});
+    };
+    auto release=[&](auto e){world.DropItem(e.id,e.ticket);};
+    engine::stg::compact_shots(listObj_,retain,release);
     world.SweepShots(world.Extras().retired);
 }
 void StgShotManager::Render(int targetPriority)

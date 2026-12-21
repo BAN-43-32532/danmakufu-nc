@@ -326,13 +326,14 @@ void StgItemManager::Draw(int id,engine::math::Mat4 mat){
     renderer->SetScaleXYZ(1,1,1);
     renderer->SetColor(items.color[row]);
     renderer->SetPosition(0,0,0);
-    engine::stg::digits(items.score[row],pos,[&](auto digit){
+    auto emit=[&](auto digit){
         RECT_D src{double(digit.src.left),0.,double(digit.src.right),31.};
         RECT_D dest{digit.left,digit.top,digit.right,digit.bottom};
         renderer->SetSourceRect(src);
         renderer->SetDestinationRect(dest);
         renderer->AddVertex();
-    });
+    };
+    engine::stg::digits(items.score[row],pos,emit);
 }
 void StgItemManager::DrawUser(int id,engine::math::Mat4 mat){
     auto& items=Objects().items_;
