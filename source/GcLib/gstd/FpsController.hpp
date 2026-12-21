@@ -4,6 +4,7 @@
 #include "GstdConstant.hpp"
 #include "SmartPointer.hpp"
 
+import dnc.engine.core.runtime;
 namespace gstd {
 
 struct EngineServices;
@@ -20,9 +21,9 @@ public:
 public:
 	FpsController();
 	virtual ~FpsController();
-	virtual void SetFps(int fps) { fps_ = fps; }
-	virtual int GetFps() { return fps_; }
-	virtual void SetTimerEnable(bool b) { bUseTimer_ = b; }
+	virtual void SetFps(int fps) { timing_.fps = fps; }
+	virtual int GetFps() { return timing_.fps; }
+	virtual void SetTimerEnable(bool b) { timing_.timer = b; }
 
 	void BindClock(EngineServices& services);
 	void BeginFrame();
@@ -31,48 +32,39 @@ public:
 	void EndFrame(long long present_ns, bool sync, bool presented = true);
 	void ResetPacing();
 	virtual bool IsSkip() { return false; }
-	virtual void SetCriticalFrame() { bCriticalFrame_ = true; }
+	virtual void SetCriticalFrame() { timing_.critical = true; }
 	virtual float GetCurrentFps() { return GetCurrentRenderFps(); }
 	float GetCurrentWorkFps();
 	virtual float GetCurrentRenderFps();
-	bool IsFastMode() { return bFastMode_; }
-	void SetFastMode(bool b) { bFastMode_ = b; }
+	bool IsFastMode() { return timing_.fast; }
+	void SetFastMode(bool b) { timing_.fast = b; }
 
 	void AddFpsControlObject(ref_count_weak_ptr<FpsControlObject> obj);
 	void RemoveFpsControlObject(ref_count_weak_ptr<FpsControlObject> obj);
 	int GetControlObjectFps();
 
 protected:
-	int fps_; //設定されているFPS
-	bool bUseTimer_; //タイマー制御
-	bool bCriticalFrame_;
-	bool bFastMode_;
-	int rateSkip_{};
-	int autoSkipCount_{};
-
-	std::list<ref_count_weak_ptr<FpsControlObject>> listFpsControlObject_;
-
-	struct Timing;
-	std::unique_ptr<Timing> timing_;
+  engine::runtime::FrameControl timing_;
+  engine::runtime::SlowObservers<ref_count_weak_ptr<FpsControlObject>> observers_;
 	virtual void AdvanceSkip() = 0;
 };
 
 class StaticFpsController : public FpsController {
 public:
 	bool IsSkip() override;
-	void SetCriticalFrame() override { bCriticalFrame_ = true; countSkip_ = 0; }
+	void SetCriticalFrame() override { timing_.critical = true; timing_.reset_skip(); }
 	float GetCurrentRenderFps() override { return FpsController::GetCurrentRenderFps(); }
-	void SetSkipRate(int value) { rateSkip_ = value < 0 ? 0 : value; countSkip_ = 0; }
+	void SetSkipRate(int value) { timing_.rate = value < 0 ? 0 : value; timing_.reset_skip(); }
 
 private:
 	void AdvanceSkip() override;
-	int countSkip_{};
+
 };
 
 class AutoSkipFpsController : public FpsController {
 public:
-	bool IsSkip() override { return !bCriticalFrame_ && autoSkipCount_ > 0; }
-	void SetCriticalFrame() override { bCriticalFrame_ = true; autoSkipCount_ = 0; }
+	bool IsSkip() override { return !timing_.critical && timing_.automatic > 0; }
+	void SetCriticalFrame() override { timing_.critical = true; timing_.automatic = 0; }
 	float GetCurrentFps() override { return GetCurrentWorkFps(); }
 
 private:

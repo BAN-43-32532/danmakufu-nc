@@ -5,6 +5,7 @@
 #include "GstdUtility.hpp"
 #include "Logger.hpp"
 
+import dnc.engine.core.runtime;
 namespace gstd {
 
 class TaskBase;
@@ -104,9 +105,6 @@ protected:
 class TaskManager : public TaskBase {
 
 public:
-	typedef std::map<int, std::vector<std::list<ref_count_ptr<TaskFunction>>>> function_map;
-
-public:
 	TaskManager();
 	virtual ~TaskManager();
 	void Clear(); //全タスク削除
@@ -119,7 +117,7 @@ public:
 	void RemoveTaskGroup(int idGroup); //タスクをグループで削除
 	void RemoveTask(const std::type_info& info); //クラス型で削除
 	void RemoveTaskWithoutTypeInfo(std::set<const std::type_info*> listInfo); //クラス型以外のタスクを削除
-	auto TaskCount() const { return listTask_.size(); }
+	auto TaskCount() const { return queue_.size(); }
 
 	void InitializeFunctionDivision(int divFunc, int maxPri);
 	void CallFunction(int divFunc); //タスク機能実行
@@ -127,8 +125,6 @@ public:
 	void RemoveFunction(TaskBase* task); //タスク機能削除
 	void RemoveFunction(TaskBase* task, int divFunc, int idFunc); //タスク機能削除
 	void RemoveFunction(const std::type_info& info); //タスク機能削除
-	function_map GetFunctionMap() { return mapFunc_; }
-
 	void SetFunctionEnable(bool bEnable); //全タスク機能の状態を切り替える
 	void SetFunctionEnable(bool bEnable, int divFunc); //タスク機能の状態を切り替える
 	void SetFunctionEnable(bool bEnable, int idTask, int divFunc); //タスク機能の状態を切り替える
@@ -137,15 +133,8 @@ public:
 	void SetFunctionEnable(bool bEnable, TaskBase* task, int divFunc, int idFunc); //タスク機能の状態を切り替える
 	void SetFunctionEnable(bool bEnable, const std::type_info& info, int divFunc); //タスク機能の状態を切り替える
 
-	gstd::CriticalSection& GetStaticLock() { return lockStatic_; }
-
-protected:
-	static gstd::CriticalSection lockStatic_;
-	std::list<ref_count_ptr<TaskBase>> listTask_; //タスクの元クラス
-	function_map mapFunc_; //タスク機能のリスト(divFunc, priority, func)
-	_int64 indexTaskManager_; //一意のインデックス
-
-	void _ArrangeTask(); //必要のなくなった領域削除
+private:
+  engine::runtime::TaskQueue<ref_count_ptr<TaskBase>,ref_count_ptr<TaskFunction>> queue_;
 	bool _CheckInvalidFunctionDivision(int divFunc);
 };
 
