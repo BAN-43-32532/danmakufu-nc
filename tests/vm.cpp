@@ -1,0 +1,192 @@
+import std;
+import dnc.engine.script.vm;
+import dnc.engine.script.host;
+import dnc.engine.math;
+
+namespace {
+using namespace engine::script;
+namespace fs = std::filesystem;
+
+void check(bool ok, std::source_location where = std::source_location::current()) {
+  if (!ok) {
+    std::println("VM test failed at line {}", where.line());
+    std::exit(1);
+  }
+}
+
+static_assert(sizeof(ScriptValue) == sizeof(Value));
+
+auto capture(VirtualMachine* vm, int, ScriptValue const* args) -> ScriptValue {
+  *static_cast<ScriptValue*>(vm->data) = args[0];
+  return {};
+}
+
+auto fail(VirtualMachine* vm, int, ScriptValue const* args) -> ScriptValue {
+  if (args[0].as_real()) vm->terminate(L"terminate");
+  else vm->raise_error(L"raise");
+  return {};
+}
+
+constexpr std::array functions{
+  NativeFunction{"Capture", capture, 1},
+  NativeFunction{   "Fail",    fail, 1}
+};
+
+void numeric() {
+  using enum NumericBinding;
+  constexpr double pi = std::numbers::pi;
+  auto same = [](double a, double b) { check(std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b)); };
+  for (double x: {-1., -0., 0., 1., 90., 180., 359.999}) {
+    same(evaluate_numeric(min, x, 0.), x <= 0. ? x : 0.);
+    same(evaluate_numeric(max, x, 0.), x >= 0. ? x : 0.);
+    same(evaluate_numeric(power, x, 3.), engine::math::pow(x, 3.));
+    same(evaluate_numeric(log, x), engine::math::log(x));
+    same(evaluate_numeric(log10, x), engine::math::log10(x));
+    same(evaluate_numeric(sin, x), engine::math::sin(x * pi / 180));
+    same(evaluate_numeric(cos, x), engine::math::cos(x * pi / 180));
+    same(evaluate_numeric(tan, x), engine::math::tan(x * pi / 180));
+    same(evaluate_numeric(asin, x), engine::math::asin(x) * 180 / pi);
+    same(evaluate_numeric(acos, x), engine::math::acos(x) * 180 / pi);
+    same(evaluate_numeric(atan, x), engine::math::atan(x) * 180 / pi);
+    same(evaluate_numeric(atan2, x, -1.), engine::math::atan2(x, -1.) * 180 / pi);
+  }
+}
+
+void execution(TypeRegistry& types, Cache cache) {
+  constexpr std::string_view program = R"(
+    // The child mutates copies before suspension.
+    let original=[3,4];let text="ab";let stage=0;
+    function Add(x){return x+1;}
+    function Nested(x){return Add(Add(x));}
+    task Child(a,s){
+      a[0]=9;s[0]=s[1];
+      stage=1;yield;
+      assert(original[0]==3 && text=="ab" && a[0]==9 && s=="bb","COW");
+      stage=Nested(a[0]);
+    }
+    function Dense(x){
+      let y=0;
+      alternative(x)
+        case(-1,0){y=1;}
+        case(1){y=2;}
+        case(1,3){y=3;}
+        case(4){y=4;}
+        others{y=5;}
+      return y;
+    }
+    function Sparse(x){
+      let y=0;
+      alternative(x)
+        case(0.25){y=1;}
+        case(30){y=2;}
+        case(5000){y=3;}
+        case(3000000000){y=4;}
+        others{y=5;}
+      return y;
+    }
+    @Initialize{Child(original,text);}
+    @MainLoop{assert(stage==1,"yield");yield;}
+    @Verify{
+      let sum=0;loop(5){sum+=1;}
+      assert(Dense(1)==2 && Dense(2)==5 && Sparse(5000)==3 && Sparse(0)==5,"switch");
+      Capture(stage+sum);
+    }
+  )";
+  CompiledScript             code;
+  auto                       ok = code.compile(types, cache.manifest ? std::string_view{} : program, functions, cache);
+  if (!ok) std::println("compile line {} source required {}", code.error_line(), code.need_source());
+  check(ok);
+  auto const& tables = code.bytecode().switches;
+  check(tables.size() == 2 && (tables[0].dense_count == 0) != (tables[1].dense_count == 0));
+  VirtualMachine vm(&code);
+  ScriptValue    result;
+  vm.data = &result;
+  check(vm.has_event("Verify") && !vm.has_event("Absent"));
+  vm.run();
+  vm.call("Initialize");
+  vm.call("MainLoop");
+  vm.call("Verify");
+  if (vm.get_error()) std::println("execution line {}", vm.get_error_line());
+  check(!vm.get_error() && result.has_data() && result.as_real() == 16.);
+}
+
+void lexical(TypeRegistry& types) {
+  // CP932 double-byte characters whose trail looks like an escape before a closing quote.
+  for (auto const& [source, expected]: std::array{
+         std::pair{   R"(Capture("a\"b");)",   L"a\"b"},
+         std::pair{"Capture(\"\x83\x5c\");", L"\u30bd"},
+         std::pair{"Capture(\"\x95\x5c\");", L"\u8868"}
+  }) {
+    CompiledScript code;
+    check(code.compile(types, std::string_view(source), functions));
+    ScriptValue    result;
+    VirtualMachine vm(&code);
+    vm.data = &result;
+    vm.run();
+    check(!vm.get_error() && result.has_data() && result.as_string() == expected);
+  }
+  auto reject = [&](std::string_view source, DialectProfile profile, std::wstring_view msg) {
+    CompiledScript code;
+    check(!code.compile(types, source, functions, {}, profile));
+    check(code.error() && code.error_message().contains(msg));
+  };
+  DialectProfile profile;
+  profile.syntax.slash_comments = false;
+  reject("// comment\nlet x=1;", profile, L"disabled");
+  reject("/* comment */", profile, L"disabled");
+  profile.syntax.include_directive = false;
+  reject("#include \"a\"", profile, L"disabled");
+  // Both readers historically inspect the immediately preceding backslash.
+  constexpr std::string_view trailing = R"(let x="foo\\";)";
+  reject(trailing, {}, L"Unterminated string literal");
+  LineMap lines;
+  auto    read = [](std::wstring const&, std::optional<unsigned>) -> std::expected<IncludeInput, ReadError> {
+    return std::unexpected(ReadError::missing);
+  };
+  auto            identity = [](std::wstring path) { return path; };
+  IncludeExpander expander({read, identity, identity, L"/"});
+  auto            expanded = expander.expand(L"/main", trailing, lines, {}, {});
+  check(!expanded && expanded.error().line == 1 && expanded.error().message.contains(L"End-of-file"));
+}
+
+void errors(TypeRegistry& types) {
+  for (bool stop: {false, true}) {
+    CompiledScript   code;
+    std::string_view source = stop ? "Fail(1);Capture(1);" : "Fail(0);Capture(1);";
+    check(code.compile(types, source, functions));
+    ScriptValue    result;
+    VirtualMachine vm(&code);
+    vm.data = &result;
+    vm.run();
+    check(vm.get_error() && vm.get_error_message() == (stop ? L"terminate" : L"raise") && !result.has_data());
+  }
+}
+}  // namespace
+
+int main() {
+  numeric();
+  Runtime                      runtime;
+  CompiledScript::Installation install(runtime);
+  TypeRegistry                 types;
+  lexical(types);
+  errors(types);
+  auto const path =
+    fs::current_path() / std::format("vm-cache-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+  check(fs::create_directory(path));
+  Cache cache{path.wstring(), 123};
+  execution(types, cache);
+  check(std::ranges::any_of(fs::directory_iterator(path), [](auto const& entry) {
+    return entry.path().extension() == ".ir";
+  }));
+  cache.manifest = true;
+  execution(types, cache);
+  runtime.options.mode = Jit::sync;
+  execution(types, {});
+  DialectProfile changed;
+  changed.syntax.slash_comments = false;
+  CompiledScript miss;
+  check(!miss.compile(types, {}, functions, cache, changed) && miss.need_source());
+  for (auto const& file: fs::directory_iterator(path)) check(fs::remove(file.path()));
+  check(fs::remove(path));
+  std::println("Standalone VM passed: arithmetic, CP932, dialect, errors, tasks, COW, switches, cold/warm cache");
+}
