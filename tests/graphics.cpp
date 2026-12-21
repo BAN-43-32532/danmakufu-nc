@@ -1351,6 +1351,27 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
       check(r.drain_retired_step() && r.pending_retirements() == left - 1);
       check(r.telemetry().retired_resources == start + 3);
     }
+    auto stats=r.telemetry();
+    check(stats.spare_textures==1 && stats.spare_targets==1);
+    // A fresh arena guarantees first-fit page order, independent of earlier MSAA holes.
+    Renderer<D3d12Backend> fresh;
+    check(bool(fresh.initialize({.prefer_warp=true,.enable_debug_layer=true})));
+    auto rt=fresh.create_render_target({64,64,false});
+    check(rt && fresh.destroy_render_target(*rt) && fresh.wait_idle() && fresh.drain_retired_step());
+    auto pair=fresh.create_textures(std::array{big,big});
+    check(pair.has_value());
+    for(auto t:*pair)check(bool(fresh.destroy_texture(t)));
+    check(fresh.wait_idle() && fresh.drain_retired_step() && fresh.drain_retired_step());
+    check(fresh.pending_retirements()==1 && fresh.telemetry().spare_textures==2);
+    // First fit occupies the unmarked spare. Reactivate the cooldown before the scheduled trim.
+    auto reuse=fresh.create_textures(std::array{big});
+    check(reuse && fresh.retirement_backlog().cooling==1 && !fresh.drain_retired_step());
+    check(fresh.wait_idle() && fresh.drain_retired_step() && !fresh.pending_retirements());
+    stats=fresh.telemetry();
+    check(stats.spare_textures==1 && stats.spare_targets==1);
+    check(fresh.destroy_texture(reuse->front()) && fresh.wait_idle());
+    while(fresh.drain_retired_step()){}
+    check(!fresh.pending_retirements() && !fresh.telemetry().debug_error_count && fresh.telemetry().spare_textures==1);
   }
 }
 

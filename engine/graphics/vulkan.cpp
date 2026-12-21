@@ -1817,6 +1817,21 @@ auto VulkanBackend::destroy_shader(ShaderHandle h) -> status {
   return impl_->queue_retirement(Kind::effect, h.index, impl_->effects[h.index].retiring);
 }
 
+auto VulkanBackend::retirement_backlog() -> RetirementBacklog {
+  if (!impl_) return {};
+  auto& d = *impl_;
+  if (!d.retired.empty()) d.update_retired_serial();
+  // Entries follow queue submission order. Probe only the completed prefix, without a flush or wait.
+  auto const        first = std::partition_point(d.retired.begin(), d.retired.end(), [&](auto const& item) {
+    return item.serial <= d.retired_serial;
+  });
+  RetirementBacklog result{
+    static_cast<std::size_t>(first - d.retired.begin()), static_cast<std::size_t>(d.retired.end() - first)
+  };
+
+  return result;
+}
+
 auto VulkanBackend::pending_retirements() const noexcept -> std::size_t { return impl_ ? impl_->retired.size() : 0; }
 
 auto VulkanBackend::wait_idle() -> status {

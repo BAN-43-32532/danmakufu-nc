@@ -633,14 +633,11 @@ struct D3d11Backend::Impl {
     return true;
   }
 
-  auto ready() -> bool {
-    if (retired.empty()) return false;
+  auto ready() -> bool { return !retired.empty() && signalled(retired.front()); }
+
+  auto signalled(Retirement const& item) -> bool {
     auto const hr = ID3D11DeviceContext_GetData(
-      context.get(),
-      reinterpret_cast<ID3D11Asynchronous*>(retired.front().fence.get()),
-      nullptr,
-      0,
-      D3D11_ASYNC_GETDATA_DONOTFLUSH
+      context.get(), reinterpret_cast<ID3D11Asynchronous*>(item.fence.get()), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH
     );
     return check(hr) && hr == S_OK;
   }
@@ -1325,6 +1322,20 @@ auto D3d11Backend::destroy_texture(TextureHandle texture) -> status {
 auto D3d11Backend::destroy_render_target(RenderTargetHandle target) -> status {
   if (!impl_) return bad_handle;
   return impl_->retire(target);
+}
+
+auto D3d11Backend::retirement_backlog() -> RetirementBacklog {
+  if (!impl_) return {};
+  auto& d = *impl_;
+
+  // Entries follow queue submission order. Probe only the completed prefix, without a flush or wait.
+  auto const first =
+    std::partition_point(d.retired.begin(), d.retired.end(), [&](auto const& item) { return d.signalled(item); });
+  RetirementBacklog result{
+    static_cast<std::size_t>(first - d.retired.begin()), static_cast<std::size_t>(d.retired.end() - first)
+  };
+
+  return result;
 }
 
 auto D3d11Backend::pending_retirements() const noexcept -> std::size_t { return impl_ ? impl_->retired.size() : 0; }

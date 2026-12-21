@@ -591,7 +591,12 @@ struct DeviceConfig {
   gpu_preference       gpu{};
 };
 
+struct RetirementBacklog {
+  std::size_t ready{}, waiting_fence{}, cooling{};
+};
+
 struct FrameTelemetry {
+  std::size_t   spare_textures{}, spare_targets{};
   std::string   adapter_name;
   double        factory_ms{}, device_ms{}, builtin_ms{}, states_ms{};
   std::uint64_t luid{};
@@ -745,6 +750,7 @@ class D3d12Backend {
   auto submit(RenderFrame const& frame) -> status;
   auto present() -> status;
   auto wait_for_frame() -> status;
+  auto retirement_backlog() -> RetirementBacklog;
   auto pending_retirements() const noexcept -> std::size_t;
   auto wait_idle() -> status;
   auto drain_retired_step() -> bool;
@@ -795,6 +801,7 @@ class D3d11Backend {
   auto submit(RenderFrame const& frame) -> status;
   auto present() -> status;
   auto wait_for_frame() -> status;
+  auto retirement_backlog() -> RetirementBacklog;
   auto pending_retirements() const noexcept -> std::size_t;
   auto wait_idle() -> status;
   auto drain_retired_step() -> bool;
@@ -848,6 +855,7 @@ class VulkanBackend {
   auto submit(RenderFrame const& frame) -> status;
   auto present() -> status;
   auto wait_for_frame() -> status;
+  auto retirement_backlog() -> RetirementBacklog;
   auto pending_retirements() const noexcept -> std::size_t;
   auto wait_idle() -> status;
   auto drain_retired_step() -> bool;
@@ -918,6 +926,8 @@ class Renderer {
   auto present() -> status { return backend_.present(); }
 
   auto wait_for_frame() -> status { return backend_.wait_for_frame(); }
+
+  auto retirement_backlog() -> RetirementBacklog { return backend_.retirement_backlog(); }
 
   auto pending_retirements() const noexcept -> std::size_t { return backend_.pending_retirements(); }
 

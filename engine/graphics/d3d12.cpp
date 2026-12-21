@@ -190,12 +190,12 @@ struct Queue {
 };
 
 struct Page {
-  std::chrono::steady_clock::time_point trim_after{};
-  std::uint64_t                         alignment{};
-  Com<ID3D12Heap>                       heap;
-  bool                                  target{};
-  std::size_t                           live_tiles{};
-  std::vector<unsigned char>            used;
+  std::uint64_t              trim_after{};
+  std::uint64_t              alignment{};
+  Com<ID3D12Heap>            heap;
+  bool                       target{};
+  std::size_t                live_tiles{};
+  std::vector<unsigned char> used;
 
   auto find(std::size_t count) const -> std::size_t {
     std::size_t run{};
@@ -866,13 +866,21 @@ struct D3d12Backend::Impl {
       return false;
     std::fill_n(page.used.data() + s.offset, s.tiles, 1);
     flush_heaps = false;
-    if (page.trim_after != clock_type::time_point{}) {
+    if (page.trim_after != 0) {
       page.trim_after = {};
       --pending_heaps;
     }
     page.live_tiles += s.tiles;
     return true;
   }
+
+  auto spare_count(bool target) const -> std::size_t {
+    return static_cast<std::size_t>(std::ranges::count_if(pages, [target](auto const& p) {
+      return p.heap.get() && !p.live_tiles && p.target == target;
+    }));
+  }
+
+  auto cooling(Page const& page) const -> bool { return !flush_heaps && graphics.serial < page.trim_after; }
 
   auto free_range(Surface& s) -> void {
     if (!s.resource.get()) return;
@@ -881,11 +889,11 @@ struct D3d12Backend::Impl {
     std::fill_n(page.used.data() + s.offset, s.tiles, 0);
     page.live_tiles -= s.tiles;
     if (page.live_tiles == 0) {
-      auto const spares = std::ranges::count_if(pages, [](auto const& p) { return p.heap.get() && p.live_tiles == 0; });
+      auto const spares = spare_count(page.target);
       if (spares > 1) {
         // A COPY burst can need the same page again on the next frame.
         // Never destroy a heap in the step that returns its last texture.
-        page.trim_after = clock_type::now() + std::chrono::milliseconds(100);
+        page.trim_after = graphics.serial + graphics.ring.size();
         ++pending_heaps;
       }
     }
@@ -893,10 +901,10 @@ struct D3d12Backend::Impl {
 
   auto trim_one() -> bool {
     if (!pending_heaps) return false;
-    auto const now = clock_type::now();
     for (auto& page: pages) {
-      if (page.trim_after == clock_type::time_point{} || (!flush_heaps && now < page.trim_after)) continue;
-      page = Page{};
+      if (!page.trim_after || cooling(page)) continue;
+      page.trim_after = 0;
+      if (spare_count(page.target) > 1) page = Page{};
       --pending_heaps;
       return true;
     }
@@ -1559,6 +1567,25 @@ auto D3d12Backend::destroy_render_target(RenderTargetHandle target) -> status {
   return impl_->retire(target);
 }
 
+auto D3d12Backend::retirement_backlog() -> RetirementBacklog {
+  if (!impl_) return {};
+  auto& d = *impl_;
+
+  // Entries follow queue submission order. Probe only the completed prefix, without a flush or wait.
+  auto const        first = std::partition_point(d.retired.begin(), d.retired.end(), [&](auto const& item) {
+    return d.graphics.complete(item.graphics) && d.copy.complete(item.copy);
+  });
+  RetirementBacklog result{
+    static_cast<std::size_t>(first - d.retired.begin()), static_cast<std::size_t>(d.retired.end() - first)
+  };
+  if (d.pending_heaps) {
+    for (auto const& page: d.pages)
+      if (page.trim_after && d.cooling(page)) ++result.cooling;
+    result.ready += d.pending_heaps - result.cooling;
+  }
+  return result;
+}
+
 auto D3d12Backend::pending_retirements() const noexcept -> std::size_t {
   return impl_ ? impl_->retired.size() + impl_->pending_heaps : 0;
 }
@@ -1705,6 +1732,8 @@ auto D3d12Backend::readback_rgba(
 auto D3d12Backend::telemetry() const -> FrameTelemetry {
   if (!impl_) return {};
   auto stats                = impl_->stats;
+  stats.spare_textures      = impl_->spare_count(false);
+  stats.spare_targets       = impl_->spare_count(true);
   stats.pending_retirements = pending_retirements();
   if (auto* info = impl_->info.get()) stats.debug_error_count = ID3D12InfoQueue_GetNumStoredMessages(info);
   return stats;
