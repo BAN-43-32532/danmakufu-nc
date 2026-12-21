@@ -1336,6 +1336,22 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   check(r.destroy_render_target(*dest) && r.wait_idle());
   while(r.drain_retired_step()){}
   check(!r.pending_retirements()&&!r.telemetry().debug_error_count);
+  if constexpr (std::same_as<backend_type, D3d12Backend>) {
+    // Each texture needs more than half a 16 MiB page.
+    std::vector<std::byte> pixels(1536 * 1536 * 4);
+    TextureUpload const big{1536, 1536, pixel_format::rgba8_unorm, pixels};
+    auto batch = r.create_textures(std::array{big, big, big});
+    check(batch && batch->size() == 3);
+    for (auto t : *batch) check(bool(r.destroy_texture(t)));
+    check(bool(r.wait_idle()));
+    auto const start = r.telemetry().retired_resources;
+    for (int i = 0; i < 3; ++i) check(r.drain_retired_step());
+    check(r.telemetry().retired_resources == start + 3 && r.pending_retirements() >= 2);
+    while (auto left = r.pending_retirements()) {
+      check(r.drain_retired_step() && r.pending_retirements() == left - 1);
+      check(r.telemetry().retired_resources == start + 3);
+    }
+  }
 }
 
 auto bytes(byte_buffer const& data) -> std::span<std::byte const> { return std::as_bytes(std::span(data)); }

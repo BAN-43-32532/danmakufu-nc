@@ -190,11 +190,12 @@ struct Queue {
 };
 
 struct Page {
-  std::uint64_t              alignment{};
-  Com<ID3D12Heap>            heap;
-  bool                       target{};
-  std::size_t                live_tiles{};
-  std::vector<unsigned char> used;
+  std::chrono::steady_clock::time_point trim_after{};
+  std::uint64_t                         alignment{};
+  Com<ID3D12Heap>                       heap;
+  bool                                  target{};
+  std::size_t                           live_tiles{};
+  std::vector<unsigned char>            used;
 
   auto find(std::size_t count) const -> std::size_t {
     std::size_t run{};
@@ -380,6 +381,8 @@ struct D3d12Backend::Impl {
   std::array<Com<ID3DBlob>, 4>                    vertex_code;
   Com<ID3DBlob>                                   pixel_code, present_code;
   std::vector<Page>                               pages;
+  std::size_t                                     pending_heaps{};
+  bool                                            flush_heaps{};
   std::vector<Surface>                            surfaces;
   std::deque<Retirement>                          retired;
   clock_type::time_point                          previous{};
@@ -862,6 +865,11 @@ struct D3d12Backend::Impl {
         )))
       return false;
     std::fill_n(page.used.data() + s.offset, s.tiles, 1);
+    flush_heaps = false;
+    if (page.trim_after != clock_type::time_point{}) {
+      page.trim_after = {};
+      --pending_heaps;
+    }
     page.live_tiles += s.tiles;
     return true;
   }
@@ -875,11 +883,24 @@ struct D3d12Backend::Impl {
     if (page.live_tiles == 0) {
       auto const spares = std::ranges::count_if(pages, [](auto const& p) { return p.heap.get() && p.live_tiles == 0; });
       if (spares > 1) {
-        page.heap.reset();
-        page.used.clear();
-        page.alignment = 0;
+        // A COPY burst can need the same page again on the next frame.
+        // Never destroy a heap in the step that returns its last texture.
+        page.trim_after = clock_type::now() + std::chrono::milliseconds(100);
+        ++pending_heaps;
       }
     }
+  }
+
+  auto trim_one() -> bool {
+    if (!pending_heaps) return false;
+    auto const now = clock_type::now();
+    for (auto& page: pages) {
+      if (page.trim_after == clock_type::time_point{} || (!flush_heaps && now < page.trim_after)) continue;
+      page = Page{};
+      --pending_heaps;
+      return true;
+    }
+    return false;
   }
 
   auto release(unsigned index) -> void {
@@ -1363,10 +1384,11 @@ auto D3d12Backend::create_textures(std::span<TextureUpload const> uploads) -> re
     }
   }
   auto const rollback = [&] {
-    for (auto h: handles) static_cast<void>(d.retire(h));
+    for (auto h: handles)
+      if (!d.retire(h)) d.stats.last_hresult = E_FAIL;
   };
   // Keep a single oversized texture intact. All other packets fit the staging budget.
-  constexpr UINT64 block = 32u << 20;
+  constexpr UINT64 block = 32u << 20u;
   for (std::size_t first = 0; first < uploads.size();) {
     auto   end = first;
     UINT64 total{};
@@ -1405,12 +1427,15 @@ auto D3d12Backend::create_textures(std::span<TextureUpload const> uploads) -> re
         dst.SubresourceIndex = level;
         ID3D12GraphicsCommandList_CopyTextureRegion(slot.commands.get(), &dst, 0, 0, 0, &src, nullptr);
       }
-      offset+=entries[first].bytes;
+      offset += entries[first].bytes;
     }
-    if(!d.check(d.copy.execute(d.device.get()))){rollback();return unavailable;}
+    if (!d.check(d.copy.execute(d.device.get()))) {
+      rollback();
+      return unavailable;
+    }
     ++d.stats.copy_batches;
   }
-  d.stats.texture_uploads+=handles.size();
+  d.stats.texture_uploads += handles.size();
   return handles;
 }
 
@@ -1535,16 +1560,18 @@ auto D3d12Backend::destroy_render_target(RenderTargetHandle target) -> status {
 }
 
 auto D3d12Backend::pending_retirements() const noexcept -> std::size_t {
-  return impl_ ? impl_->retired.size() : 0;
+  return impl_ ? impl_->retired.size() + impl_->pending_heaps : 0;
 }
 
 auto D3d12Backend::wait_idle() -> status {
   if (!impl_ || !impl_->idle()) return unavailable;
+  impl_->flush_heaps = true;
   return {};
 }
 
 auto D3d12Backend::drain_retired_step() -> bool {
-  if (!impl_ || !impl_->ready()) return false;
+  if (!impl_) return false;
+  if (!impl_->ready()) return impl_->trim_one();
   auto const item = impl_->retired.front();
   if (item.effect) {
     auto& effect      = impl_->effects[item.index];
@@ -1606,7 +1633,7 @@ auto D3d12Backend::wait_for_frame() -> status {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
   if (impl_->latency) {
     if (WaitForSingleObject(impl_->latency, INFINITE) != WAIT_OBJECT_0) return unavailable;
-  } else if (!impl_->idle()) return unavailable;
+  } else return wait_idle();
   return {};
 }
 
@@ -1678,7 +1705,7 @@ auto D3d12Backend::readback_rgba(
 auto D3d12Backend::telemetry() const -> FrameTelemetry {
   if (!impl_) return {};
   auto stats                = impl_->stats;
-  stats.pending_retirements = impl_->retired.size();
+  stats.pending_retirements = pending_retirements();
   if (auto* info = impl_->info.get()) stats.debug_error_count = ID3D12InfoQueue_GetNumStoredMessages(info);
   return stats;
 }
