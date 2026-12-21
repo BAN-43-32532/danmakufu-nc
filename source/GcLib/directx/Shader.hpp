@@ -5,6 +5,7 @@
 #include "DxConstant.hpp"
 #include "Texture.hpp"
 
+import dnc.engine.shader.state;
 namespace directx {
 
 // http://msdn.microsoft.com/ja-jp/library/bb944006(v=vs.85).aspx
@@ -30,7 +31,7 @@ private:
 std::shared_ptr<GpuEffect> effect_=std::make_unique<GpuEffect>();
 	std::wstring name_;
 	std::atomic<bool> bLoad_{};
-	volatile bool bText_;
+	bool bText_;
 };
 
 /**********************************************************
@@ -45,16 +46,10 @@ public:
 	virtual ~ShaderManager();
 	static ShaderManager* GetBase() { return thisBase_; }
 	virtual bool Initialize();
-	gstd::CriticalSection& GetLock() { return lock_; }
 	void Clear();
 
-
-
-
-
-
 	virtual bool IsDataExists(std::wstring name);
-	gstd::ref_count_ptr<ShaderData> GetShaderData(std::wstring name);
+	gstd::ref_count_ptr<ShaderData> GetShaderData(std::wstring name,std::string const* source=nullptr,bool create=false);
 	gstd::ref_count_ptr<Shader> CreateFromFile(std::wstring path); //読み込みます。ShaderDataは保持しますが、Shaderは保持しません。
 	gstd::ref_count_ptr<Shader> CreateFromText(std::string source); //読み込みます。ShaderDataは保持しますが、Shaderは保持しません。
 	gstd::ref_count_ptr<Shader> CreateFromFileInLoadThread(std::wstring path);
@@ -69,71 +64,20 @@ public:
 	std::wstring GetLastError();
 
 protected:
-	gstd::CriticalSection lock_;
-	std::map<std::wstring, gstd::ref_count_ptr<Shader>> mapShader_;
-	std::map<std::wstring, gstd::ref_count_ptr<ShaderData>> mapShaderData_;
+    engine::shader::ShaderRegistry programs_;
+    engine::shader::NamedShaders<gstd::ref_count_ptr<Shader>> named_;
+    engine::shader::PassStack<Shader*> stack_;
+    std::mutex mutex_;
+    std::map<std::wstring, gstd::ref_count_ptr<ShaderData>> live_;
 
-  // Only compiled CPU code survives the last Shader. Never retain an effect or its GPU handle.
-  std::map<std::wstring, engine::shader::Program> programs_;
-
-	std::list<Shader*> listExecuteShader_;
-	std::list<int> listExecutePass_;
-	std::wstring lastError_;
-
-	void _ReleaseShaderData(std::wstring name);
-	bool _CreateFromFile(std::wstring path);
-	bool _CreateFromText(std::string& source);
 	void _BeginShader(Shader* shader, int pass);
 	void _EndShader(Shader* shader);
-	static std::wstring _GetTextSourceID(std::string& source);
-
 private:
 	static ShaderManager* thisBase_;
 };
 
 /**********************************************************
-//ShaderParameter
-**********************************************************/
-class ShaderParameter {
-	friend Shader;
-
-public:
-	enum {
-		TYPE_UNKNOWN,
-		TYPE_MATRIX,
-		TYPE_MATRIX_ARRAY,
-		TYPE_VECTOR,
-		TYPE_FLOAT,
-		TYPE_FLOAT_ARRAY,
-		TYPE_TEXTURE,
-	};
-
-public:
-	ShaderParameter();
-	virtual ~ShaderParameter();
-
-	int GetType() { return type_; }
-	void SetMatrix(woo::Mat4& matrix);
-	woo::Mat4 GetMatrix();
-	void SetMatrixArray(std::vector<woo::Mat4>& matrix);
-	std::vector<woo::Mat4> GetMatrixArray();
-	void SetVector(woo::Vec4& vector);
-	woo::Vec4 GetVector();
-	void SetFloat(float value);
-	float GetFloat();
-	void SetFloatArray(std::vector<float>& values);
-	std::vector<float> GetFloatArray();
-	void SetTexture(gstd::ref_count_ptr<Texture> texture);
-	gstd::ref_count_ptr<Texture> GetTexture();
-
-private:
-	int type_;
-	gstd::ref_count_ptr<gstd::ByteBuffer> value_;
-	gstd::ref_count_ptr<Texture> texture_;
-};
-
-/**********************************************************
-//Shader
+// Shader
 **********************************************************/
 class Shader {
 	friend ShaderManager;
@@ -146,10 +90,6 @@ public:
 
 	int Begin(int pass = 0);
 	void End();
-
-
-
-
 
 	bool CreateFromFile(std::wstring path);
 	bool CreateFromText(std::string& source);
@@ -166,19 +106,14 @@ public:
 protected:
 	gstd::ref_count_ptr<ShaderData> data_;
 
-	// bool bLoadShader_;
-unsigned selected{};
-
-	std::string technique_;
-	std::map<std::string, gstd::ref_count_ptr<ShaderParameter>> mapParam_;
-
-	ShaderData* _GetShaderData() { return data_.GetPointer(); }
-	gstd::ref_count_ptr<ShaderParameter> _GetParameter(std::string name, bool bCreate);
-
+    engine::shader::ShaderInstanceState state_;
+    std::vector<gstd::ref_count_ptr<Texture>> textures_;
+    unsigned selected{};
+    std::vector<std::size_t> available_;
+    engine::shader::ShaderParameterValue& _GetParameter(std::string const& name);
 	int _Begin();
 	void _End();
 	void _BeginPass(int pass = 0);
-	void _EndPass();
 
 };
 
