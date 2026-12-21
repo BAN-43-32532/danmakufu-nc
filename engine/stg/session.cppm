@@ -2,6 +2,7 @@ export module dnc.engine.stg.session;
 import std;
 import dnc.engine.stg.replay;
 import dnc.engine.stg.metadata;
+import dnc.engine.stg.actors;
 
 export namespace engine::stg {
 enum class Scene : std::uint8_t { idle, package, stage, save, end };
@@ -87,19 +88,19 @@ struct Bounds {
 };
 
 struct StageState {
-  bool         ended{}, paused{}, replay{};
-  int          frame{}, index{}, start_time{}, end_time{};
-  Bounds       rect{32, 16, 416, 464}, clip{-64, -64, 64, 64};
-  int          lower{20}, upper{80}, shots{50}, items{60}, camera{69};
-  std::int64_t score{}, graze{}, point{};
-  Result       result{};
-  auto         advance() noexcept -> void;
-  auto         inherit(StageState const& previous) noexcept -> void;
-  auto         restore(StageReplayData const& data) noexcept -> void;
-  auto         record(StageReplayData& data) const noexcept -> void;
-  auto         close(StageReplayData& data, int now) noexcept -> void;
-  auto         work(FrameInput input, std::function_ref<void(Phase)> dispatch) -> void;
-  auto         render(std::function_ref<void(Phase)> dispatch) const -> void;
+  bool               ended{}, paused{}, replay{};
+  int                frame{}, index{}, start_time{}, end_time{};
+  Bounds             rect{32, 16, 416, 464}, clip{-64, -64, 64, 64};
+  int                lower{20}, upper{80}, shots{50}, items{60}, camera{69};
+  std::int64_t       score{}, graze{}, point{};
+  Result             result{};
+  auto               advance() noexcept -> void;
+  auto               inherit(StageState const& previous) noexcept -> void;
+  [[nodiscard]] auto restore(StageReplayData const& data) noexcept -> PlayerStats;
+  auto               record(StageReplayData& data) const noexcept -> void;
+  auto               close(StageReplayData& data, int now) noexcept -> void;
+  auto               work(FrameInput input, std::function_ref<void(Phase)> dispatch) -> void;
+  auto               render(std::function_ref<void(Phase)> dispatch) const -> void;
 };
 
 template<class Stage, class Replay, class Player>

@@ -2,6 +2,7 @@ module dnc.engine.stg.session;
 import std;
 import dnc.engine.stg.replay;
 import dnc.engine.stg.metadata;
+import dnc.engine.stg.actors;
 
 namespace engine::stg {
 auto Bounds::half_width() const noexcept -> int { return static_cast<int>((std::int64_t{right} - left) / 2); }
@@ -18,10 +19,16 @@ auto StageState::inherit(StageState const& previous) noexcept -> void {
   point = previous.point;
 }
 
-auto StageState::restore(StageReplayData const& data) noexcept -> void {
+auto StageState::restore(StageReplayData const& data) noexcept -> PlayerStats {
   score = data.start_score;
   graze = data.graze;
   point = data.point;
+  return {
+    .life          = data.player_life,
+    .spell         = data.player_bombs,
+    .power         = data.player_power,
+    .rebirth_frame = data.rebirth_frame
+  };
 }
 
 auto StageState::record(StageReplayData& data) const noexcept -> void {

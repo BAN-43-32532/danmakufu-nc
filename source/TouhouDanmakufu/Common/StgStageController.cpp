@@ -53,17 +53,10 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	int replayState = infoStage_->IsReplay() ? KeyReplayManager::STATE_REPLAY : KeyReplayManager::STATE_RECORD;
 	keyReplayManager_ = new KeyReplayManager(EDirectInput::GetInstance());
 	keyReplayManager_->SetManageState(replayState);
-	keyReplayManager_->AddTarget(EDirectInput::KEY_LEFT);
-	keyReplayManager_->AddTarget(EDirectInput::KEY_RIGHT);
-	keyReplayManager_->AddTarget(EDirectInput::KEY_UP);
-	keyReplayManager_->AddTarget(EDirectInput::KEY_DOWN);
-	keyReplayManager_->AddTarget(EDirectInput::KEY_SHOT);
-	keyReplayManager_->AddTarget(EDirectInput::KEY_BOMB);
-	keyReplayManager_->AddTarget(EDirectInput::KEY_SLOWMOVE);
-	keyReplayManager_->AddTarget(EDirectInput::KEY_USER1);
-	keyReplayManager_->AddTarget(EDirectInput::KEY_USER2);
-	keyReplayManager_->AddTarget(EDirectInput::KEY_OK);
-	keyReplayManager_->AddTarget(EDirectInput::KEY_CANCEL);
+    for (int key : {EDirectInput::KEY_LEFT, EDirectInput::KEY_RIGHT, EDirectInput::KEY_UP,
+        EDirectInput::KEY_DOWN, EDirectInput::KEY_SHOT, EDirectInput::KEY_BOMB, EDirectInput::KEY_SLOWMOVE,
+        EDirectInput::KEY_USER1, EDirectInput::KEY_USER2, EDirectInput::KEY_OK, EDirectInput::KEY_CANCEL})
+        keyReplayManager_->AddTarget(key);
     for (int key : infoSystem_->GetReplayTargetKeyList()) keyReplayManager_->AddTarget(key);
 	if (replayStageData == NULL)
 		replayStageData = new ReplayInformation::StageData();
@@ -108,7 +101,8 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 			return infoSystem_->SetError(L"invalid replay key record");
 
 		//ステージ情報
-		infoStage_->restore(*replayStageData);
+		prevPlayerInfo = new StgPlayerInformation();
+        static_cast<engine::stg::PlayerStats&>(*prevPlayerInfo) = infoStage_->restore(*replayStageData);
 	}
 
 	objectManagerMain_ = new StgStageScriptObjectManager(this);

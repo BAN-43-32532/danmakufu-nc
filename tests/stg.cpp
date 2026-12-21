@@ -671,12 +671,19 @@ void replay_codec() {
   ReplayData data;
   data.date = {2026, 3, 6, 4, 5, 6, 7, 890};
   check(data.date.format() == L"2026/03/04 05:06");
-  data.comment     = L"字幕";
-  data.total_score = 9876543210LL;
-  auto& stage      = data.stages[4];
-  stage.main_id    = L"Main";
-  stage.rand_seed  = -1;
-  stage.key_record = {
+  data.comment        = L"字幕";
+  data.total_score    = 9876543210LL;
+  auto& stage         = data.stages[4];
+  stage.main_id       = L"Main";
+  stage.rand_seed     = -1;
+  stage.player_life   = 4.5;
+  stage.player_bombs  = 1.5;
+  stage.player_power  = 3.75;
+  stage.rebirth_frame = 9;
+  stage.start_score   = 512;
+  stage.graze         = 57;
+  stage.point         = 13;
+  stage.key_record    = {
     {7, 0, 1},
     {7, 1, 3}
   };
@@ -690,6 +697,10 @@ void replay_codec() {
   check(result && result->comment == data.comment && result->stages.begin()->first == 1);
   check(result->stages.at(4).key_record.back().state == 3 && encode_replay(*result) == raw);
   for (std::size_t n = 0; n < raw->size(); ++n) check(!decode_replay(std::span(*raw).first(n)));
+  StageState playback;
+  auto       player = playback.restore(result->stages.at(4));
+  check(player.life == 4.5 && player.spell == 1.5 && player.power == 3.75 && player.rebirth_frame == 9);
+  check(playback.score == 512 && playback.graze == 57 && playback.point == 13);
   auto offset = [&](std::string_view key) {
     auto found = std::ranges::search(*raw, std::as_bytes(std::span(key)));
     check(!found.empty());
