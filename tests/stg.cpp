@@ -755,9 +755,9 @@ void metadata() {
   auto root    = fs::temp_directory_path()
                / ("dnc-players-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directories(root / "nested"));
-  auto             file   = engine::io::File::create((root / "nested" / "player.dnh").wstring());
-  std::string_view source = "#TouhouDanmakufu[Player]";
-  check(file && file->write(0, std::as_bytes(std::span(source))) && file->close());
+  auto             file    = engine::io::File::create((root / "nested" / "player.dnh").wstring());
+  std::string_view fixture = "#TouhouDanmakufu[Player]";
+  check(file && file->write(0, std::as_bytes(std::span(fixture))) && file->close());
   for (auto suffix: {L"", L"/", L"\\"}) {
     auto players = find_players(root.wstring() + suffix);
     check(players.size() == 1 && players.front().id == L"player");
