@@ -272,6 +272,31 @@ place_text(TextInfo const& info, LayoutOptions const& options, std::function_ref
   }
 }
 
+auto TextStepper::clear() -> void {
+  next_ = 0;
+  source_.clear();
+  text_.clear();
+}
+
+auto TextStepper::source(std::wstring text) -> void {
+  next_   = 0;
+  source_ = std::move(text);
+}
+
+auto TextStepper::advance() -> void {
+  if (!pending()) return;
+  auto rest = std::wstring_view(source_).substr(next_);
+  if (rest.front() == L'[') {
+    auto close = rest.find(L']');
+    auto n     = close == rest.npos ? rest.size() : close + 1;
+    text_     += rest.substr(0, n);
+    next_     += n;
+  } else {
+    append_point(text_, take_point(rest));
+    next_ = source_.size() - rest.size();
+  }
+}
+
 auto rasterize(GlyphAtlas& atlas, GlyphCacheKey const& key, RasterMetrics metrics) -> std::optional<TextQuads> {
   auto const& f      = key.font;
   auto        family = to_utf8(f.family);

@@ -97,6 +97,20 @@ auto
 place_text(TextInfo const& info, LayoutOptions const& options, std::function_ref<std::optional<int>(Placement)> draw)
   -> void;
 
+class TextStepper {
+  std::size_t  next_{};
+  std::wstring source_, text_;
+
+ public:
+  auto clear() -> void;
+  auto source(std::wstring text) -> void;
+  auto advance() -> void;
+
+  [[nodiscard]] auto pending() const noexcept -> bool { return next_ < source_.size(); }
+
+  [[nodiscard]] auto text() const noexcept -> std::wstring const& { return text_; }
+};
+
 struct RasterMetrics {
   int   pixels{};
   float scale{};

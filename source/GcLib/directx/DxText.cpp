@@ -56,6 +56,7 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont) {
   int      widthBorder = font_.GetBorderType() != DxFont::BORDER_NONE ? font_.GetBorderWidth() : 0;
 
   HDC   hDC     = ::GetDC(NULL);
+  if(!hDC)return false;
   HFONT oldFont = (HFONT) SelectObject(hDC, winFont.GetHandle());
 
   // フォントビットマップ取得
@@ -532,67 +533,10 @@ gstd::ref_count_ptr<DxTextRenderObject> DxText::CreateRenderObject(gstd::ref_cou
 /**********************************************************
 //DxTextStepper
 **********************************************************/
-DxTextStepper::DxTextStepper()
-{
-	posNext_ = 0;
-	framePerSec_ = 60;
-	countNextPerFrame_ = 60;
-	countFrame_ = 0;
-	Clear();
-}
-DxTextStepper::~DxTextStepper()
-{
-}
-void DxTextStepper::Clear()
-{
-	posNext_ = 0;
-	text_ = L"";
-	source_ = L"";
-}
-void DxTextStepper::_Next()
-{
-	if (!HasNext())
-		return;
-
-	if (source_[posNext_] == L'[') {
-		text_ += source_[posNext_];
-		posNext_++;
-		while (HasNext()) {
-			auto unit = source_[posNext_++];
-			text_ += unit;
-			if (unit == L']') break;
-		}
-	} else {
-		auto remaining = std::wstring_view(source_).substr(posNext_);
-		engine::text::append_point(text_, engine::text::take_point(remaining));
-		posNext_ = static_cast<int>(source_.size() - remaining.size());
-	}
-}
-void DxTextStepper::Next()
-{
-	if(framePerSec_<=0)return;
-    double ratioFrame = (double)countNextPerFrame_ / (double)framePerSec_;
-	
-	countFrame_ += ratioFrame;
-	while (true) {
-		if (countFrame_ < 1.0)
-			break;
-		countFrame_ -= 1.0;
-		_Next();
-	}
-}
-void DxTextStepper::NextSkip()
-{
-	while (HasNext())
-		_Next();
-}
-bool DxTextStepper::HasNext()
-{
-	return posNext_ < source_.size();
-}
-void DxTextStepper::SetSource(std::wstring text)
-{
-	posNext_ = 0;
-	source_ = text;
-	// text_ = "";
-}
+DxTextStepper::DxTextStepper()=default;
+DxTextStepper::~DxTextStepper()=default;
+void DxTextStepper::Clear(){stepper_.clear();}
+void DxTextStepper::Next(){stepper_.advance();}
+void DxTextStepper::NextSkip(){while(HasNext())Next();}
+bool DxTextStepper::HasNext(){return stepper_.pending();}
+void DxTextStepper::SetSource(std::wstring text){stepper_.source(std::move(text));}

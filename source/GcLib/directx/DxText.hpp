@@ -326,20 +326,14 @@ public:
 	virtual ~DxTextStepper();
 	void Clear();
 
-	std::wstring GetText() { return text_; }
+	std::wstring GetText() { return stepper_.text(); }
 	void Next();
 	void NextSkip();
 	bool HasNext();
 	void SetSource(std::wstring text);
 
-protected:
-	int posNext_;
-	std::wstring text_;
-	std::wstring source_;
-	int framePerSec_;
-	int countNextPerFrame_;
-	double countFrame_;
-	void _Next();
+private:
+ engine::text::TextStepper stepper_;
 };
 
 } // namespace directx

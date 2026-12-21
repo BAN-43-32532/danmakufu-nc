@@ -119,12 +119,7 @@ struct Parser {
 
   auto count() -> std::size_t {
     expect("=");
-    auto v = number<int>();
-    if (v < 0) {
-      fail();
-      return 0;
-    }
-    return static_cast<std::size_t>(v);
+    return number<unsigned>();
   }
 
   auto name() -> std::wstring {

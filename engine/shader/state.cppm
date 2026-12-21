@@ -6,6 +6,7 @@ import dnc.engine.shader;
 export namespace engine::shader {
 struct TextureSlot {
   std::size_t index{};
+  auto        operator==(TextureSlot const&) const -> bool = default;
 };
 
 using ShaderParameterValue =

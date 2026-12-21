@@ -150,7 +150,8 @@ void Shader::Release(){
   {
     std::scoped_lock lock(manager->mutex_);
     auto it=manager->live_.find(data->name_);
-    if(it==manager->live_.end()||it->second!=data||data.GetReferenceCount()!=2)return;
+    if(it==manager->live_.end()||it->second!=data)return;
+    if(data.GetReferenceCount()!=2){data=NULL;return;}
     data->bLoad_=true;
     manager->live_.erase(it);
   }
@@ -207,7 +208,7 @@ void Shader::_BeginPass(int pass) {
 bool Shader::SetTechnique(std::string name){state_.technique(std::move(name));return true;}
 engine::shader::ShaderParameterValue& Shader::_GetParameter(std::string const& name){
   auto& p=state_.parameter(name);
-  if(auto slot=std::get_if<engine::shader::TextureSlot>(&p))textures_[slot->index]=NULL, available_.push_back(slot->index);
+  if(auto slot=std::get_if<engine::shader::TextureSlot>(&p)){textures_[slot->index]=NULL;available_.push_back(slot->index);}
   return p;
 }
 bool Shader::SetMatrix(std::string name,woo::Mat4& value){_GetParameter(name)=value;return true;}
