@@ -4,7 +4,7 @@ import dnc.engine.file;
 import dnc.engine.unicode;
 
 export namespace engine::text {
-enum class CodePage : unsigned { system = 0, shift_jis = 932, utf8 = 65001, utf16_le = 1200, utf16_be = 1201 };
+enum class CodePage : std::uint16_t { system = 0, shift_jis = 932, utf8 = 65001, utf16_le = 1200, utf16_be = 1201 };
 }  // namespace engine::text
 
 export namespace engine::script {
