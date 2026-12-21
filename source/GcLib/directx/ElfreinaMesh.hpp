@@ -2,6 +2,7 @@
 #define __DIRECTX_ElfreinaMeshData__
 
 #include "RenderObject.hpp"
+import dnc.engine.mesh.elfreina;
 
 namespace directx {
 
@@ -14,63 +15,17 @@ class ElfreinaMeshData : public DxMeshData {
 	friend ElfreinaMesh;
 
 public:
-	class Bone;
 	class Material;
 	class Mesh;
-	class AnimationData;
-	class BoneAnimationPart;
-
 public:
 	ElfreinaMeshData();
 	~ElfreinaMeshData();
 	bool CreateFromFileReader(gstd::ref_count_ptr<gstd::FileReader> reader);
-	std::vector<gstd::ref_count_ptr<Bone>>& GetBones() { return bone_; }
 
 protected:
 	std::wstring path_;
 	std::vector<gstd::ref_count_ptr<Mesh>> mesh_;
-	std::vector<gstd::ref_count_ptr<Bone>> bone_;
-	std::vector<gstd::ref_count_ptr<Material>> material_;
-	std::map<std::wstring, gstd::ref_count_ptr<AnimationData>> anime_;
-
-	std::map<std::wstring, int> mapBoneNameIndex_;
-
-	void _ReadMeshContainer(gstd::Scanner& scanner);
-	void _ReadMaterials(gstd::Scanner& scanner, Material& material);
-	void _ReadMesh(gstd::Scanner& scanner, Mesh& mesh);
-
-	void _ReadHierarchyList(gstd::Scanner& scanner);
-	int _ReadNode(gstd::Scanner& scanner, int parent);
-
-	void _ReadAnimationList(gstd::Scanner& scanner);
-	gstd::ref_count_ptr<AnimationData> _ReadAnimationData(gstd::Scanner& scanner);
-	void _ReadBoneAnimation(gstd::Scanner& scanner, AnimationData& anime);
-	void _ReadBoneAnimationPart(gstd::Scanner& scanner, AnimationData& anime);
-};
-
-class ElfreinaMeshData::Bone {
-	friend ElfreinaMesh;
-	friend ElfreinaMeshData;
-
-public:
-	enum {
-		NO_PARENT = -1,
-	};
-public:
-	Bone(){};
-	virtual ~Bone(){};
-	int GetParentIndex() { return indexParent_; }
-	std::vector<int>& GetChildIndex() { return indexChild_; }
-	woo::Mat4& GetOffsetMatrix() { return matOffset_; }
-	woo::Mat4& GetInitPostureMatrix() { return matInitPosture_; }
-
-protected:
-	std::wstring name_;
-	woo::Mat4 matOffset_;
-	woo::Mat4 matInitPosture_;
-
-	int indexParent_;
-	std::vector<int> indexChild_;
+    engine::mesh::Elfreina model_;
 };
 class ElfreinaMeshData::Material {
 	friend ElfreinaMeshData;
@@ -101,50 +56,7 @@ protected:
 	gstd::ref_count_ptr<Material> material_;
 	int indexWeightForCalucZValue_;
 
-private:
-	//頂点ボーンデータ読み込みに使う一時データ
-	struct BoneWeightData {
-		int index;
-		float weight;
-	};
 };
-class ElfreinaMeshData::AnimationData {
-	friend ElfreinaMesh;
-	friend ElfreinaMeshData;
-
-public:
-	AnimationData(){};
-	virtual ~AnimationData(){};
-	gstd::ref_count_ptr<Matrices> CreateBoneAnimationMatrix(double time, ElfreinaMeshData* mesh);
-
-protected:
-	std::wstring name_;
-	int timeTotal_;
-	int framePerSecond_;
-	bool bLoop_;
-	std::vector<gstd::ref_count_ptr<ElfreinaMeshData::BoneAnimationPart>> animeBone_;
-
-	void _CreateBoneAnimationMatrix(int time, ElfreinaMeshData* mesh, gstd::ref_count_ptr<Matrices> matrix, int indexOwn, woo::Mat4& matrixParentAnime);
-	woo::Mat4 _CalculateMatrix(double time, int index);
-};
-class ElfreinaMeshData::BoneAnimationPart {
-	friend ElfreinaMeshData;
-
-public:
-	BoneAnimationPart(){};
-	virtual ~BoneAnimationPart(){};
-	std::vector<float>& GetTimeKey() { return keyTime_; }
-	std::vector<woo::Vec3>& GetTransKey() { return keyTrans_; }
-	std::vector<woo::Vec4>& GetRotateKey() { return keyRotate_; }
-	std::vector<woo::Vec3>& GetScaleKey() { return keyScale_; }
-
-protected:
-	std::vector<float> keyTime_;
-	std::vector<woo::Vec3> keyTrans_;
-	std::vector<woo::Vec4> keyRotate_;
-	std::vector<woo::Vec3> keyScale_;
-};
-
 class RenderObjectElfreinaBlock : public RenderObjectB2NXBlock {
 public:
 	~RenderObjectElfreinaBlock();
@@ -167,9 +79,6 @@ public:
 
 	gstd::ref_count_ptr<Matrices> CreateAnimationMatrix(std::wstring nameAnime, double time);
 	virtual woo::Mat4 GetAnimationMatrix(std::wstring nameAnime, double time, std::wstring nameBone);
-
-protected:
-	double _CalcFrameToTime(double time, gstd::ref_count_ptr<ElfreinaMeshData::AnimationData> anime);
 };
 
 } // namespace directx
