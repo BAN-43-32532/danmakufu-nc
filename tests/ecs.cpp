@@ -9,6 +9,7 @@
 import std;
 import dnc.engine.session;
 import dnc.engine.image;
+import dnc.engine.preload;
 
 namespace {
 using namespace engine::ecs;
@@ -1155,6 +1156,29 @@ void check_texture_bindings(TextureProbe& textures, gstd::FileManager& files) {
   check(bool(bytes));
   std::ofstream(path, std::ios::binary).write(reinterpret_cast<char const*>(bytes->data()), bytes->size());
   auto name = path.generic_wstring();
+  engine::session::Config config{};
+  config.headless=true;
+  engine::session::EngineCore core(config,{});
+  auto& ctx=core.context;
+  check(bool(ctx.jobs.start({3})));
+  engine::preload::Queue queue;
+  auto start=[&]{
+    check(bool(queue.start({std::vector<std::wstring>(16,name),{}},ctx.jobs,core.content,ctx.files,L"")));
+  };
+  auto wait=[&]{
+    for(int i=0;i<5000&&queue.pending();++i)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    check(!queue.pending());
+  };
+  start();wait();
+  auto ready=queue.take_ready(3);
+  check(ready.size()==3&&ready[0].pixels.width==4&&ready[0].encoded==*bytes&&ready[0].keyed);
+  core.content.change([]{return true;});
+  check(queue.take_ready(16).empty());
+  start();queue.cancel();
+  check(queue.take_ready(16).empty());
+  start();wait();
+  core.content.close();
+  check(queue.take_ready(16).empty());
   auto key = script.CreateStringValue(name);
   std::weak_ptr<directx::TextureData> weak = bind(first, key);
   check(bind(second, key) == weak.lock() && script.paths() == 1);
@@ -1190,13 +1214,18 @@ void check_texture_bindings(TextureProbe& textures, gstd::FileManager& files) {
     gstd::Lock guard(textures.GetLock());
     auto pending = textures.CreateFromFileInLoadThread(name, true);
     check(pending->GetWidth() == 4 && !pending->IsLoad());
+    textures.Clear();
   }
   files.WaitForThreadLoadComplete();
   check(textures.canceled && !textures.IsDataExists(name));
   {
     gstd::Lock guard(textures.GetLock());
     auto pending = textures.CreateFromFileInLoadThread(name);
-    objects.Row(id).SetTexture(pending);
+    textures.Add(name,pending);
+    textures.Release(name);
+    auto revived=textures.CreateFromFileInLoadThread(name);
+    check(revived->SharedData()==pending->SharedData());
+    objects.Row(id).SetTexture(revived);
   }
   files.WaitForThreadLoadComplete();
   auto data = objects.Row(id).GetTexture();
@@ -1207,6 +1236,64 @@ void check_texture_bindings(TextureProbe& textures, gstd::FileManager& files) {
   files.WaitForThreadLoadComplete();
   check(wrapper->IsLoad() && wrapper->asset() && wrapper->GetWidth() == 4);
   std::filesystem::remove(path);
+}
+
+void graphics_pipeline(directx::GraphicsSession& session) {
+  namespace gfx=engine::graphics;
+  std::array<directx::VERTEX_TLX,4> quad;
+  for(unsigned i=0;i<4;++i){
+    auto x=float(i%2),y=float(i/2);
+    quad[i]={{x*32,y*32,0,1},0xffffffff,{x,y}};
+  }
+  session.cull=D3DCULL_NONE;
+  session.fill=D3DFILL_SOLID;
+  session.viewport={0,0,64,64};
+  session.depth=false;
+  auto draw=[&](directx::TextureData* data=nullptr){
+    session.draw_data(D3DPT_TRIANGLESTRIP,2,quad.data(),{},data,0,false);
+  };
+  draw();draw();
+  auto& rows=session.frame.passes.back().draws;
+  check(rows.size()==1&&rows[0].instance_count==2);
+  quad[0].diffuse_color=0xffff0000;
+  draw();draw();
+  check(rows.size()==2&&rows.back().scratch.size()==12);
+  ++session.blend;
+  draw();
+  check(rows.size()==3);
+  directx::TextureData first,second;
+  draw(&first);draw(&second);
+  check(rows.size()==5);
+  session.binding.shader.generation=1;
+  draw();draw();
+  check(rows.size()==7);
+  session.binding={};
+  session.viewport.X=1;
+  draw();
+  check(session.frame.passes.size()==2);
+  check(session.start());
+  session.viewport={0,0,64,64};
+  gfx::ScratchArena arena;
+  std::span<gfx::Vertex2d const> large=arena.allocate<gfx::Vertex2d>(3000);
+  check(!arena.join(large,arena.allocate<gfx::Vertex2d>(3)));
+  std::vector<std::shared_ptr<directx::GpuImage>> images;
+  for(int i=0;i<128;++i){
+    auto item=std::make_unique<directx::GpuImage>();
+    item->pixels={1,1,{1,2,3,255}};
+    images.emplace_back(std::move(item));
+  }
+  check(session.preload(images));
+  images.clear();
+  session.scene(5);
+  session.collect();
+  check(session.images.size()==128);
+  while(true){
+    auto const before=session.retirement.resources;
+    if(!session.drain_retired_step())break;
+    check(session.retirement.resources-before<=1);
+  }
+  check(session.images.empty()&&session.retirement.steps>=128&&session.finish_retirements());
+  check(!session.retirement.pending);
 }
 
 void check_async_and_render_object() {
@@ -1224,6 +1311,7 @@ void check_async_and_render_object() {
   config.SetScreenHeight(64);
   graphics.session.device.prefer_warp = true;
   check(graphics.Initialize(nullptr, config));
+  graphics_pipeline(graphics.session);
   std::shared_ptr<directx::TextureData> survivor;
   {
     TextureProbe textures;

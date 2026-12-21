@@ -560,7 +560,15 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
     "DirectWrite 128x128 epochs=%llu retained page, install, missing U+10FFFF, reset passed\n",
     static_cast<unsigned long long>(small.epoch())
   );
+  text::GlyphAtlas hot;
+  check(hot.install_font(std::as_bytes(std::span(font))) && hot.prewarm(label,style));
+  auto const count=hot.rasterizations();
+  hot.mark_uploaded();
+  auto warm=hot.layout(label,style);
+  check(count && warm && !hot.dirty() && count==hot.rasterizations());
   auto low = atlas.layout(label, style);
+  check(low && low->instances.size()==warm->instances.size() && std::ranges::equal(hot.pixels(),atlas.pixels()));
+  check(!hot.prewarm("\xff",style));
   check(low && low->instances.size() == 36 && atlas.dirty());
   atlas.mark_uploaded();
   style.raster_scale = 2;
@@ -1308,6 +1316,26 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
     && info.present_p99_ns > 0
   );
   regression_checks(r, comparison_log);
+
+  auto const packet=TextureUpload{4,4,pixel_format::rgba8_unorm,std::as_bytes(std::span(board))};
+  auto bad=packet;
+  bad.width=0;
+  check(!r.create_textures(std::array{packet,bad}));
+  auto const before=r.telemetry().copy_batches;
+  auto uploaded=r.create_textures(std::array{packet,packet,packet});
+  check(uploaded && uploaded->size()==3);
+  if constexpr(std::same_as<backend_type,D3d12Backend>)check(r.telemetry().copy_batches==before+1);
+  auto dest=r.create_render_target(16,16);
+  check(dest.has_value());
+  for(auto t:*uploaded){
+    RenderPass sample{*dest, {}, {rectangle(0,0,16,16,0xffffffff,t)}};
+    check(r.submit({{sample}}).has_value());
+    verify(*dest,[&](unsigned x,unsigned y){return board[(y/4)*4+x/4];});
+    check(r.destroy_texture(t).has_value());
+  }
+  check(r.destroy_render_target(*dest) && r.wait_idle());
+  while(r.drain_retired_step()){}
+  check(!r.pending_retirements()&&!r.telemetry().debug_error_count);
 }
 
 auto bytes(byte_buffer const& data) -> std::span<std::byte const> { return std::as_bytes(std::span(data)); }

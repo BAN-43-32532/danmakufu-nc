@@ -75,8 +75,7 @@ struct GraphicsSession : engine::preload::Residency {
 
   auto scene(int next) -> void {
     if(scene_==next)return;
-    scene_=next;
-    ++retirement.scene_changes;
+    scene_=next; ++retirement.scene_changes;
     epoch_.advance();
     if(active())with_renderer([&](auto& gpu){static_cast<void>(consume(gpu,atlas));});
   }
@@ -88,6 +87,7 @@ struct GraphicsSession : engine::preload::Residency {
     if(!active())return true;
     sweeping_=false;
     begin_sweep();
+    while(drain_retired_step()){} // D3D11 enqueues a query per retirement before the final flush.
     if(!with_renderer([](auto& gpu){return gpu.wait_idle();}))return false;
     while(drain_retired_step()){}
     return !retirement.pending && !failed;

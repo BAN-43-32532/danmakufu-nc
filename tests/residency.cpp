@@ -5,6 +5,9 @@ import std;
 import dnc.engine.graphics;
 import dnc.engine.image;
 import dnc.engine.platform;
+import dnc.engine.preload;
+import dnc.engine.content;
+import dnc.engine.jobs;
 
 namespace {
 auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {
@@ -22,9 +25,49 @@ auto make_image(std::uint8_t channel) {
   image->encoded = std::move(*encoded);
   return image;
 }
+// Recreate the device through the same session entry as the loss handler.
+// Each committed texture must be restorable after its CPU pixels were discarded.
+auto restore_batch(std::string const& backend) -> void {
+  namespace gfx = engine::graphics;
+  if (backend == "vulkan" && !gfx::VulkanBackend::probe({})) return;
+  engine::content::Catalog catalog;
+  engine::vfs::FileSystem vfs;
+  engine::jobs::JobSystem jobs;
+  check(bool(jobs.start({2})));
+  directx::GraphicsSession session;
+  session.width = session.height = 64;
+  session.device = {.width = 64, .height = 64, .prefer_warp = backend != "vulkan"};
+  session.request.name = backend;
+  session.request.strict = true;
+  check(session.start());
+  auto const root = std::filesystem::temp_directory_path() / ("dnc_warm_" + std::to_string(GetCurrentProcessId()));
+  std::filesystem::create_directories(root);
+  engine::preload::PreloadManifest manifest;
+  manifest.fonts.push_back({"Score 001122", {}});
+  for (unsigned i = 0; i < 4; ++i) {
+    auto path = (root / (std::to_string(i) + ".bmp")).generic_wstring();
+    auto pixels = make_image(static_cast<std::uint8_t>(i + 1));
+    check(engine::vfs::write_file_atomic(path, pixels->encoded));
+    manifest.textures.push_back(path);
+  }
+  check(bool(session.warmup.start(manifest, jobs, catalog, vfs, L"")));
+  for (int i = 0; i < 5000 && session.warmup.pending(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  check(!session.warmup.pending());
+  session.scene(1);
+  check(session.images.size() == 4 && session.atlas.rasterizations());
+  auto image = session.find_preloaded(manifest.textures[0], make_image(1)->encoded);
+  check(image && image->handle.generation && image->pixels.rgba.empty());
+  catalog.change([] { return true; });
+  check(!session.find_preloaded(manifest.textures[1], make_image(2)->encoded));
+  check(session.start() && !image->handle.generation && session.resolve(image).generation);
+  for (auto const& path: manifest.textures) check(std::filesystem::remove(path));
+  std::filesystem::remove(root);
+  jobs.stop();
+}
 }  // namespace
 
 auto check_residency() -> void {
+  for (auto name: {"d3d12", "d3d11", "vulkan"}) restore_batch(name);
   {
     directx::GraphicsSession session;
     session.device = {.width = 64, .height = 64, .prefer_warp = true};
@@ -71,9 +114,9 @@ auto check_residency() -> void {
       check(session.old_pages.size() == 1 && session.resolve(glyph_img) == h1);
       glyph_img.reset();
       session.collect();
-      check(session.old_pages.empty() && !session.stale_maps.empty());
+      check(session.old_pages.size()==1 && session.stale_maps.empty());
       while (session.drain_retired_step()) {}
-      check(session.stale_maps.empty());
+      check(session.old_pages.empty() && session.stale_maps.empty());
     }
     check(!session.resolve(std::make_unique<directx::GpuImage>()).generation);
     std::printf("residency: LRU, restore, mip, 32 expired and 1 pinned, slack steps=%u\n", steps);
