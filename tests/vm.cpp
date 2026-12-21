@@ -110,7 +110,28 @@ void execution(TypeRegistry& types, Cache cache) {
   check(!vm.get_error() && result.has_data() && result.as_real() == 16.);
 }
 
+void conversions(TypeRegistry& types) {
+  auto number = [&](std::wstring const& text) { return ScriptValue(types.get_string_type(), text).as_real(); };
+  check(number(L" \t\n\r\f\v-12.75units") == -12.75);
+  check(number(L"+.5e+2!") == 50 && number(L"3.25e-") == 3.25);
+  check(number(L"+0x1.8p1") == 3 && number(L"1,5") == 1);
+  check(number(L"") == 0 && number(L"  ") == 0 && number(L"+-4") == 0 && number(L"x12") == 0);
+  check(number(L"1e9999") == 0 && number(L"inf") == 0 && number(L"NaN") == 0);
+}
+
 void lexical(TypeRegistry& types) {
+  auto identifier = [&](std::string_view source) {
+    CompiledScript code;
+    check(code.compile(types, source, functions, {}, {}));
+    ScriptValue    value;
+    VirtualMachine vm(&code);
+    vm.data = &value;
+    vm.run();
+    check(!vm.get_error() && value.has_data() && value.as_real() == 12.5);
+  };
+  constexpr std::u16string_view wide = u"\ufefflet 変数_1 = 12.5; Capture(変数_1);";
+  identifier({reinterpret_cast<char const*>(wide.data()), wide.size() * sizeof(char16_t)});
+  identifier("let \x83\x41_1 = 12.5; Capture(\x83\x41_1);");
   // CP932 double-byte characters whose trail looks like an escape before a closing quote.
   for (auto const& [source, expected]: std::array{
          std::pair{   R"(Capture("a\"b");)",   L"a\"b"},
@@ -143,9 +164,9 @@ void lexical(TypeRegistry& types) {
   auto    read = [](std::wstring const&, std::optional<unsigned>) -> std::expected<IncludeInput, ReadError> {
     return std::unexpected(ReadError::missing);
   };
-  auto            identity = [](std::wstring path) { return path; };
-  IncludeExpander expander({read, identity, identity, L"/"});
-  auto            expanded = expander.expand(L"/main", trailing, lines, {}, {});
+  auto identity = [](std::wstring path) { return path; };
+  static_assert(std::is_empty_v<IncludeExpander>);
+  auto expanded = IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", trailing, lines, {}, {});
   check(!expanded && expanded.error().line == 1 && expanded.error().message.contains(L"End-of-file"));
 }
 
@@ -168,6 +189,7 @@ int main() {
   Runtime                      runtime;
   CompiledScript::Installation install(runtime);
   TypeRegistry                 types;
+  conversions(types);
   lexical(types);
   errors(types);
   auto const path =

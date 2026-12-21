@@ -142,7 +142,7 @@ static_assert(sizeof(ScriptValue) == 8);
 class CompiledScript;
 class VirtualMachine;
 
-typedef ScriptValue (*callback)(VirtualMachine* machine, int argc, ScriptValue const* argv);
+using callback = ScriptValue (*)(VirtualMachine* machine, int argc, ScriptValue const* argv);
 
 [[nodiscard]] auto evaluate_numeric(NumericBinding id, double x, double y = 0.) noexcept -> double;
 auto               to_wide(std::string const& text) -> std::wstring;
@@ -286,7 +286,6 @@ class CompiledScript {
 
   TypeRegistry* get_type_manager() { return type_manager; }
 
-  // compatibility
   TypeData* get_real_type() { return type_manager->get_real_type(); }
 
   TypeData* get_char_type() { return type_manager->get_char_type(); }

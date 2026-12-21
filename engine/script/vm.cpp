@@ -54,7 +54,7 @@ struct Dispatch {
 }  // namespace
 
 auto evaluate_numeric(NumericBinding id, double x, double y) noexcept -> double {
-  constexpr double pi      = 3.14159265358979323846;
+  constexpr double pi      = std::numbers::pi;
   auto             degrees = [=](double angle) { return angle * 180 / pi; };
   auto             radians = [=](double angle) { return angle * pi / 180; };
   switch (id) {
@@ -82,25 +82,33 @@ auto to_wide(std::string const& text) -> std::wstring { return engine::text::fro
 namespace {
 double fmod2(double i, double j) {
   if (j < 0) {
-    // return (i < 0) ? -(-i % -j) : (i % -j) + j;
     return (i < 0) ? -std::fmod(-i, -j) : std::fmod(i, -j) + j;
   } else {
-    // return (i < 0) ? -(-i % j) + j : i % j;
     return (i < 0) ? -std::fmod(-i, j) + j : std::fmod(i, j);
   }
 }
 }  // namespace
 
-/* value */
-
 ScriptValue::ScriptValue(TypeData* t, std::wstring const& v): cell_(Cell::string(t, v)) {}
 
 double ScriptValue::array_number() const {
   if (get_type()->get_element()->get_kind() != TypeData::tk_char) return 0.;
-  auto const text = to_mbcs(as_string());
-  char*      end{};
-  auto const number = std::strtod(text.c_str(), &end);
-  return end == text.c_str() ? 0. : number;
+  auto const       text = to_mbcs(as_string());
+  std::string_view prefix(text);
+  auto             start = prefix.find_first_not_of(" \t\r\n\f\v");
+  if (start == prefix.npos) return 0.;
+  prefix.remove_prefix(start);
+  bool const negative = prefix.front() == '-';
+  if (negative || prefix.front() == '+') prefix.remove_prefix(1);
+  if (prefix.empty() || prefix.front() == '-' || prefix.front() == '+') return 0.;
+  bool const hex = prefix.starts_with("0x") || prefix.starts_with("0X");
+  if (hex) prefix.remove_prefix(2);
+  double number{};
+  auto   parsed = std::from_chars(
+    prefix.data(), prefix.data() + prefix.size(), number, hex ? std::chars_format::hex : std::chars_format::general
+  );
+  if (parsed.ec != std::errc{} || !std::isfinite(number)) return 0.;
+  return negative ? -number : number;
 }
 
 char32_t ScriptValue::as_char() const {
@@ -563,7 +571,7 @@ ScriptValue absolute(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe
 }
 
 ScriptValue pi(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  return ScriptValue(machine->get_engine()->get_real_type(), (double) 3.14159265358979323846);
+  return ScriptValue(machine->get_engine()->get_real_type(), std::numbers::pi);
 }
 
 ScriptValue assert_(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
@@ -607,8 +615,6 @@ constexpr NativeFunction operations[] = {
 
 auto builtins() noexcept -> std::span<NativeFunction const> { return builtin::operations; }
 
-/* script_type_manager */
-
 TypeRegistry::TypeRegistry() {
   real_type    = &real_descriptor;
   char_type    = &char_descriptor;
@@ -630,8 +636,6 @@ TypeData* TypeRegistry::get_array_type(TypeData* element) {
   if (added) slot->second = &types.emplace_back(TypeData::tk_array, element);
   return slot->second;
 }
-
-/* script_engine */
 
 // The parser retains Woo's name and scope rules. No parser or callback pointer
 // crosses the boundary to the flat program.
@@ -1303,8 +1307,6 @@ auto CompiledScript::build(std::span<char const> source, std::span<NativeFunctio
 
 CompiledScript::~CompiledScript() { blocks.clear(); }
 
-/* script_machine */
-
 VirtualMachine::VirtualMachine(CompiledScript* the_engine) {
   assert(!the_engine->get_error());
   engine = the_engine;
@@ -1816,7 +1818,7 @@ slow_operand:
                   || i->sub->kind == CompiledScript::bk_microthread
                 )
                   break;
-                else if (i->sub->kind == CompiledScript::bk_loop) i->parent->stack.clear(); /*小細工もいいところ*/
+                else if (i->sub->kind == CompiledScript::bk_loop) i->parent->stack.clear();
               }
             }
             break;
