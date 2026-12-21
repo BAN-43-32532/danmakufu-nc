@@ -5,6 +5,8 @@
 #include "StgIntersection.hpp"
 #include "WooMath.hpp"
 
+import dnc.engine.stg.data;
+
 class StgItemDataList;
 class StgStageScriptObjectManager;
 class StgItemData;
@@ -109,10 +111,7 @@ public:
 	bool AddItemDataList(std::wstring path, bool bReload);
 
 private:
-	void _ScanItem(std::vector<ref_count_ptr<StgItemData>::unsync>& listData, Scanner& scanner);
-	void _ScanAnimation(ref_count_ptr<StgItemData>::unsync itemData, Scanner& scanner);
-	std::vector<std::wstring> _GetArgumentList(Scanner& scanner);
-
+    engine::stg::ItemDataTable table_;
 	std::set<std::wstring> listReadPath_;
 	std::vector<ref_count_ptr<Texture>> listTexture_;
 	std::vector<std::vector<ref_count_ptr<StgItemRenderer>::unsync>> listRenderer_;
@@ -121,24 +120,16 @@ private:
 };
 
 class StgItemData {
-	friend StgItemDataList;
-
-private:
-	struct AnimationData {
-		RECT rcSrc_;
-		int frame_;
-	};
-
 public:
-	StgItemData(StgItemDataList* listItemData);
-	virtual ~StgItemData();
+    StgItemData(StgItemDataList* owner, std::shared_ptr<engine::stg::ItemDataEntry const> entry)
+        : listItemData_(owner), entry_(std::move(entry)) {}
 
-	int GetTextureIndex() { return indexTexture_; }
-	int GetItemType() { return typeItem_; }
-	int GetRenderType() { return typeRender_; }
-	RECT GetRect(int frame);
-	RECT GetOut() { return rcOut_; }
-	int GetAlpha() { return alpha_; }
+	int GetTextureIndex() { return entry_->texture_index; }
+	int GetItemType() { return entry_->type_item; }
+	int GetRenderType() { return entry_->render_blend; }
+	RECT GetRect(int frame) { auto r=entry_->rect_at(frame); return {r.left,r.top,r.right,r.bottom}; }
+	RECT GetOut() { auto r=entry_->out_rect; return {r.left,r.top,r.right,r.bottom}; }
+	int GetAlpha() { return entry_->alpha; }
 
 	ref_count_ptr<Texture> const& GetTexture();
 	StgItemRenderer* GetRenderer();
@@ -146,16 +137,7 @@ public:
 
 private:
 	StgItemDataList* listItemData_;
-	int indexTexture_;
-
-	int typeItem_;
-	int typeRender_;
-	RECT rcSrc_;
-	RECT rcOut_;
-	int alpha_;
-
-	std::vector<AnimationData> listAnime_;
-	int totalAnimeFrame_;
+    std::shared_ptr<engine::stg::ItemDataEntry const> entry_;
 };
 
 /**********************************************************

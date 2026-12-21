@@ -201,257 +201,61 @@ bool StgItemDataList::AddItemDataList(std::wstring path, bool bReload)
 	}
 	std::string source = reader->ReadAllString();
 
-	Scanner scanner(source);
-	auto fail = [&](std::wstring const& message) {
-	    Logger::WriteError(StringUtility::Format(L"Failed to load item data: %s\r\n\t[Line=%d] (%s)", PathProperty::ReduceModuleDirectory(path).c_str(), scanner.GetCurrentLine(), message.c_str()));
-	    return false;
-	};
-	std::vector<ref_count_ptr<StgItemData>::unsync> listData;
-	std::wstring pathImage = L"";
-	RECT rcDelay = { -1, -1, -1, -1 };
-	while (scanner.HasNext()) {
-		Token& tok = scanner.Next();
-		if (tok.GetType() == Token::TK_EOF) //Eofの識別子が来たらファイルの調査終了
-		{
-			break;
-		} else if (tok.GetType() == Token::TK_ID) {
-			std::wstring element = tok.GetElement();
-			if (element == L"ItemData") {
-				_ScanItem(listData, scanner);
-			} else if (element == L"item_image") {
-				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-				pathImage = scanner.Next().GetString();
-			}
+    auto loaded=engine::stg::parse_item_data(source,path,table_,[&](std::wstring const& pathImage){
+        ref_count_ptr<Texture> texture = new Texture();
+        bool bTexture = texture->CreateFromFile(pathImage);
+        if (!bTexture)
+            return -1;
 
-			if (scanner.HasNext())
-				tok = scanner.Next();
-		}
-	}
-
-	//テクスチャ読み込み
-	if (scanner.HasError()) return fail(scanner.GetErrorMessage());
-	if (pathImage.empty())
-		return fail(L"Item texture must be set.");
-	std::wstring dir = PathProperty::GetFileDirectory(path);
-	pathImage = StringUtility::Replace(pathImage, L"./", dir);
-
-	ref_count_ptr<Texture> texture = new Texture();
-	bool bTexture = texture->CreateFromFile(pathImage);
-	if (!bTexture)
-		return fail(L"Failed to load the specified item texture.");
-
-	int textureIndex = -1;
-	for (int iTexture = 0; iTexture < listTexture_.size(); iTexture++) {
-		ref_count_ptr<Texture> tSearch = listTexture_[iTexture];
-		if (tSearch->GetName() == texture->GetName()) {
-			textureIndex = iTexture;
-			break;
-		}
-	}
-	if (textureIndex < 0) {
-		textureIndex = listTexture_.size();
-		listTexture_.push_back(texture);
-		for (int iRender = 0; iRender < listRenderer_.size(); iRender++) {
-			ref_count_ptr<StgItemRenderer>::unsync render = new StgItemRenderer();
-			render->SetTexture(texture);
-			listRenderer_[iRender].push_back(render);
-		}
-	}
-
-	if (listData_.size() < listData.size())
-		listData_.resize(listData.size());
-	for (int iData = 0; iData < listData.size(); iData++) {
-		ref_count_ptr<StgItemData>::unsync data = listData[iData];
-		if (data == NULL)
-			continue;
-		data->indexTexture_ = textureIndex;
-		listData_[iData] = data;
-	}
+        int textureIndex = -1;
+        for (int iTexture = 0; iTexture < listTexture_.size(); iTexture++) {
+            ref_count_ptr<Texture> tSearch = listTexture_[iTexture];
+            if (tSearch->GetName() == texture->GetName()) {
+                textureIndex = iTexture;
+                break;
+            }
+        }
+        if (textureIndex < 0) {
+            textureIndex = listTexture_.size();
+            listTexture_.push_back(texture);
+            for (int iRender = 0; iRender < listRenderer_.size(); iRender++) {
+                ref_count_ptr<StgItemRenderer>::unsync render = new StgItemRenderer();
+                render->SetTexture(texture);
+                listRenderer_[iRender].push_back(render);
+            }
+        }
+        return textureIndex;
+    });
+    if(!loaded){
+        Logger::WriteError(StringUtility::Format(L"Failed to load item data: %s\r\n\t[Line=%d] (%s)",
+            PathProperty::ReduceModuleDirectory(path).c_str(),table_.error_line,loaded.error().c_str()));
+        return false;
+    }
+    listData_.resize(table_.entries.size());
+    for(auto id:table_.updated)listData_[id]=new StgItemData(this,table_.entries[id]);
 
 	listReadPath_.insert(path);
 	Logger::WriteTop(StringUtility::Format(L"Loaded item data: %s", PathProperty::ReduceModuleDirectory(path).c_str()));
 		return true;
 }
-void StgItemDataList::_ScanItem(std::vector<ref_count_ptr<StgItemData>::unsync>& listData, Scanner& scanner)
-{
-	Token& tok = scanner.Next();
-	if (tok.GetType() == Token::TK_NEWLINE)
-		tok = scanner.Next();
-	scanner.CheckType(tok, Token::TK_OPENC);
-
-	ref_count_ptr<StgItemData>::unsync data = new StgItemData(this);
-	int id = -1;
-	int typeItem = -1;
-
-	while (!scanner.HasError()) {
-		tok = scanner.Next();
-		if (tok.GetType() == Token::TK_CLOSEC) {
-			break;
-		} else if (tok.GetType() == Token::TK_ID) {
-			std::wstring element = tok.GetElement();
-
-			if (element == L"id") {
-				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-				id = scanner.Next().GetInteger();
-			} else if (element == L"type") {
-				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-				typeItem = scanner.Next().GetInteger();
-			} else if (element == L"rect") {
-				std::vector<std::wstring> list = _GetArgumentList(scanner);
-				if (list.size() < 4) { scanner.Fail(L"Invalid argument count"); break; }
-				RECT rect;
-				rect.left = StringUtility::ToInteger(list[0]);
-				rect.top = StringUtility::ToInteger(list[1]);
-				rect.right = StringUtility::ToInteger(list[2]);
-				rect.bottom = StringUtility::ToInteger(list[3]);
-				data->rcSrc_ = rect;
-			} else if (element == L"out") {
-				std::vector<std::wstring> list = _GetArgumentList(scanner);
-				if (list.size() < 4) { scanner.Fail(L"Invalid argument count"); break; }
-				RECT rect;
-				rect.left = StringUtility::ToInteger(list[0]);
-				rect.top = StringUtility::ToInteger(list[1]);
-				rect.right = StringUtility::ToInteger(list[2]);
-				rect.bottom = StringUtility::ToInteger(list[3]);
-				data->rcOut_ = rect;
-			} else if (element == L"render") {
-				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-				std::wstring render = scanner.Next().GetElement();
-				if (render == L"ADD" || render == L"ADD_RGB")
-					data->typeRender_ = DirectGraphics::MODE_BLEND_ADD_RGB;
-				else if (render == L"ADD_ARGB")
-					data->typeRender_ = DirectGraphics::MODE_BLEND_ADD_ARGB;
-			} else if (element == L"alpha") {
-				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-				data->alpha_ = scanner.Next().GetInteger();
-			} else if (element == L"AnimationData") {
-				_ScanAnimation(data, scanner);
-			}
-		}
-	}
-
-	if (id >= 0) {
-		if (listData.size() <= id)
-			listData.resize(id + 1);
-
-		if (typeItem < 0)
-			typeItem = id;
-		data->typeItem_ = typeItem;
-
-		listData[id] = data;
-	}
-}
-void StgItemDataList::_ScanAnimation(ref_count_ptr<StgItemData>::unsync itemData, Scanner& scanner)
-{
-	Token& tok = scanner.Next();
-	if (tok.GetType() == Token::TK_NEWLINE)
-		tok = scanner.Next();
-	scanner.CheckType(tok, Token::TK_OPENC);
-
-	while (!scanner.HasError()) {
-		tok = scanner.Next();
-		if (tok.GetType() == Token::TK_CLOSEC) {
-			break;
-		} else if (tok.GetType() == Token::TK_ID) {
-			std::wstring element = tok.GetElement();
-
-			if (element == L"animation_data") {
-				std::vector<std::wstring> list = _GetArgumentList(scanner);
-				if (list.size() == 5) {
-					StgItemData::AnimationData anime;
-					int frame = StringUtility::ToInteger(list[0]);
-					RECT rcSrc = {
-						StringUtility::ToInteger(list[1]),
-						StringUtility::ToInteger(list[2]),
-						StringUtility::ToInteger(list[3]),
-						StringUtility::ToInteger(list[4]),
-					};
-
-					anime.frame_ = frame;
-					anime.rcSrc_ = rcSrc;
-
-					itemData->listAnime_.push_back(anime);
-					itemData->totalAnimeFrame_ += frame;
-				}
-			}
-		}
-	}
-}
-std::vector<std::wstring> StgItemDataList::_GetArgumentList(Scanner& scanner)
-{
-	std::vector<std::wstring> res;
-	scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-
-	Token& tok = scanner.Next();
-
-	if (tok.GetType() == Token::TK_OPENP) {
-		while (!scanner.HasError()) {
-			tok = scanner.Next();
-			int type = tok.GetType();
-			if (type == Token::TK_CLOSEP)
-				break;
-			else if (type != Token::TK_COMMA) {
-				std::wstring str = tok.GetElement();
-				res.push_back(str);
-			}
-		}
-	} else {
-		res.push_back(tok.GetElement());
-	}
-	return res;
-}
-
-//StgItemData
-StgItemData::StgItemData(StgItemDataList* listItemData)
-{
-	listItemData_ = listItemData;
-	typeRender_ = DirectGraphics::MODE_BLEND_ALPHA;
-	SetRect(&rcSrc_, 0, 0, 0, 0);
-	SetRect(&rcOut_, 0, 0, 0, 0);
-	alpha_ = 255;
-	totalAnimeFrame_ = 0;
-}
-StgItemData::~StgItemData()
-{
-}
-RECT StgItemData::GetRect(int frame)
-{
-	if (totalAnimeFrame_ == 0)
-		return rcSrc_;
-
-	RECT res;
-	frame = frame % totalAnimeFrame_;
-	int total = 0;
-	std::vector<AnimationData>::iterator itr = listAnime_.begin();
-	for (; itr != listAnime_.end(); itr++) {
-		// AnimationData* anime = itr;
-		total += itr->frame_;
-		if (total >= frame) {
-			res = itr->rcSrc_;
-			break;
-		}
-	}
-
-	return res;
-}
 ref_count_ptr<Texture> const& StgItemData::GetTexture()
 {
-	return listItemData_->GetTexture(indexTexture_);
+	return listItemData_->GetTexture(entry_->texture_index);
 }
 StgItemRenderer* StgItemData::GetRenderer()
 {
 	StgItemRenderer* res = NULL;
-	if (typeRender_ == DirectGraphics::MODE_BLEND_ALPHA)
-		res = listItemData_->GetRenderer(indexTexture_, StgItemDataList::RENDER_ALPHA).GetPointer();
-	else if (typeRender_ == DirectGraphics::MODE_BLEND_ADD_RGB)
-		res = listItemData_->GetRenderer(indexTexture_, StgItemDataList::RENDER_ADD_RGB).GetPointer();
-	else if (typeRender_ == DirectGraphics::MODE_BLEND_ADD_ARGB)
-		res = listItemData_->GetRenderer(indexTexture_, StgItemDataList::RENDER_ADD_ARGB).GetPointer();
+	if (entry_->render_blend == DirectGraphics::MODE_BLEND_ALPHA)
+		res = listItemData_->GetRenderer(entry_->texture_index, StgItemDataList::RENDER_ALPHA).GetPointer();
+	else if (entry_->render_blend == DirectGraphics::MODE_BLEND_ADD_RGB)
+		res = listItemData_->GetRenderer(entry_->texture_index, StgItemDataList::RENDER_ADD_RGB).GetPointer();
+	else if (entry_->render_blend == DirectGraphics::MODE_BLEND_ADD_ARGB)
+		res = listItemData_->GetRenderer(entry_->texture_index, StgItemDataList::RENDER_ADD_ARGB).GetPointer();
 	return res;
 }
 StgItemRenderer* StgItemData::GetRenderer(int type)
 {
-	return listItemData_->GetRenderer(indexTexture_, type).GetPointer();
+	return listItemData_->GetRenderer(entry_->texture_index, type).GetPointer();
 }
 
 /**********************************************************

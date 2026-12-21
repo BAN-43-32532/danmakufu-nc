@@ -1579,24 +1579,23 @@ gstd::value StgStageScript::Func_GetShotDataInfoA1(gstd::script_machine& vm, int
 
   case INFO_COLLISION: {
     double                 radius     = 0;
-    std::vector<DxCircle>* listCircle = shotData->GetIntersectionCircleList();
+    auto const* listCircle = shotData->GetIntersectionCircleList();
     if (listCircle->size() > 0) {
-      DxCircle circle = listCircle->at(0);
-      radius          = circle.GetR();
+      radius = listCircle->at(0).radius;
     }
     res = value(vm.get_engine()->get_real_type(), (double) radius);
     break;
   }
 
   case INFO_COLLISION_LIST: {
-    std::vector<DxCircle>*   listCircle = shotData->GetIntersectionCircleList();
+    auto const* listCircle = shotData->GetIntersectionCircleList();
     std::vector<gstd::value> listValue;
     for (int iCircle = 0; iCircle < listCircle->size(); iCircle++) {
-      DxCircle            circle = listCircle->at(iCircle);
+      auto const& circle = listCircle->at(iCircle);
       std::vector<double> list;
-      list.push_back(circle.GetR());
-      list.push_back(circle.GetX());
-      list.push_back(circle.GetY());
+      list.push_back(circle.radius);
+      list.push_back(circle.dx);
+      list.push_back(circle.dy);
       gstd::value val = CreateRealArrayValue(list);
       listValue.push_back(val);
     }

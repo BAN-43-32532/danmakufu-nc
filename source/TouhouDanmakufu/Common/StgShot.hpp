@@ -5,6 +5,8 @@
 #include "StgIntersection.hpp"
 #include "WooMath.hpp"
 
+import dnc.engine.stg.data;
+
 class StgShotDataList;
 class StgShotData;
 class StgShotRenderer;
@@ -127,40 +129,30 @@ public:
 	bool AddShotDataList(std::wstring path, bool bReload);
 
 private:
-	void _ScanShot(std::vector<ref_count_ptr<StgShotData>::unsync>& listData, Scanner& scanner);
-	void _ScanAnimation(ref_count_ptr<StgShotData>::unsync shotData, Scanner& scanner);
-	std::vector<std::wstring> _GetArgumentList(Scanner& scanner);
-
+    engine::stg::ShotDataTable table_;
 	std::set<std::wstring> listReadPath_;
 	std::vector<ref_count_ptr<Texture>> listTexture_;
 	std::vector<std::vector<ref_count_ptr<StgShotRenderer>::unsync>> listRenderer_;
 	std::vector<ref_count_ptr<StgShotData>::unsync> listData_;
 
-	D3DCOLOR defaultDelayColor_;
 };
 
 class StgShotData {
-	friend StgShotDataList;
-	struct AnimationData {
-		RECT rcSrc_;
-		int frame_;
-	};
-
 public:
-	StgShotData(StgShotDataList* listShotData);
-	virtual ~StgShotData();
+    StgShotData(StgShotDataList* owner, std::shared_ptr<engine::stg::ShotDataEntry const> entry)
+        : listShotData_(owner), entry_(std::move(entry)) {}
 
-	int GetTextureIndex() { return indexTexture_; }
-	int GetRenderType() { return typeRender_; }
-	int GetDelayRenderType() { return typeDelayRender_; }
-	RECT GetRect(int frame);
-	RECT GetDelayRect() { return rcDelay_; }
-	int GetAlpha() { return alpha_; }
-	D3DCOLOR GetDelayColor() { return colorDelay_; }
-	std::vector<DxCircle>* GetIntersectionCircleList() { return &listCol_; }
-	double GetAngularVelocityMin() { return angularVelocityMin_; }
-	double GetAngularVelocityMax() { return angularVelocityMax_; }
-	bool IsFixedAngle() { return bFixedAngle_; }
+	int GetTextureIndex() { return entry_->texture_index; }
+	int GetRenderType() { return entry_->render_blend; }
+	int GetDelayRenderType() { return entry_->delay_render_blend; }
+	RECT GetRect(int frame) { auto r=entry_->rect_at(frame); return {r.left,r.top,r.right,r.bottom}; }
+	RECT GetDelayRect() { auto r=entry_->delay_rect; return {r.left,r.top,r.right,r.bottom}; }
+	int GetAlpha() { return entry_->alpha; }
+	D3DCOLOR GetDelayColor() { return entry_->delay_color; }
+	auto GetIntersectionCircleList() { return &entry_->collisions; }
+	double GetAngularVelocityMin() { return entry_->angular_velocity_rand_min; }
+	double GetAngularVelocityMax() { return entry_->angular_velocity_rand_max; }
+	bool IsFixedAngle() { return entry_->fixed_angle; }
 
 	ref_count_ptr<Texture> const& GetTexture();
 	StgShotRenderer* GetRenderer();
@@ -170,21 +162,7 @@ public:
 
 private:
 	StgShotDataList* listShotData_;
-	int indexTexture_;
-	int typeRender_;
-	int typeDelayRender_;
-	RECT rcSrc_;
-	RECT rcDelay_;
-	int alpha_;
-	D3DCOLOR colorDelay_;
-	std::vector<DxCircle> listCol_;
-
-	std::vector<AnimationData> listAnime_;
-	int totalAnimeFrame_;
-
-	double angularVelocityMin_;
-	double angularVelocityMax_;
-	bool bFixedAngle_;
+    std::shared_ptr<engine::stg::ShotDataEntry const> entry_;
 };
 
 /**********************************************************

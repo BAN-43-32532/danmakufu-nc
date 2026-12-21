@@ -267,7 +267,6 @@ bool StgShotManager::IsDeleteEventEnable(int bit)
 StgShotDataList::StgShotDataList()
 {
 	listRenderer_.resize(RENDER_TYPE_COUNT);
-	defaultDelayColor_ = D3DCOLOR_ARGB(255, 128, 128, 128);
 }
 StgShotDataList::~StgShotDataList()
 {
@@ -284,341 +283,71 @@ bool StgShotDataList::AddShotDataList(std::wstring path, bool bReload)
 	}
 	std::string source = reader->ReadAllString();
 
-	Scanner scanner(source);
-	auto fail = [&](std::wstring const& message) {
-	    Logger::WriteError(StringUtility::Format(L"Failed to load shot data: %s\r\n\t[Line=%d] (%s)", PathProperty::ReduceModuleDirectory(path).c_str(), scanner.GetCurrentLine(), message.c_str()));
-	    return false;
-	};
-	std::vector<ref_count_ptr<StgShotData>::unsync> listData;
-	std::wstring pathImage = L"";
-	RECT rcDelay = { -1, -1, -1, -1 };
-	while (scanner.HasNext()) {
-		Token& tok = scanner.Next();
-		if (tok.GetType() == Token::TK_EOF) //Eofの識別子が来たらファイルの調査終了
-			break;
-		else if (tok.GetType() == Token::TK_ID) {
-			std::wstring element = tok.GetElement();
-			if (element == L"ShotData") {
-				_ScanShot(listData, scanner);
-			} else if (element == L"shot_image") {
-				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-				pathImage = scanner.Next().GetString();
-			} else if (element == L"delay_color") {
-				std::vector<std::wstring> list = _GetArgumentList(scanner);
-				if (list.size() < 3) { scanner.Fail(L"Invalid argument count"); break; }
-				defaultDelayColor_ = D3DCOLOR_ARGB(255,
-					StringUtility::ToInteger(list[0]),
-					StringUtility::ToInteger(list[1]),
-					StringUtility::ToInteger(list[2]));
-			} else if (element == L"delay_rect") {
-				std::vector<std::wstring> list = _GetArgumentList(scanner);
-				if (list.size() < 4) { scanner.Fail(L"Invalid argument count"); break; }
-				RECT rect;
-				rect.left = StringUtility::ToInteger(list[0]);
-				rect.top = StringUtility::ToInteger(list[1]);
-				rect.right = StringUtility::ToInteger(list[2]);
-				rect.bottom = StringUtility::ToInteger(list[3]);
-				rcDelay = rect;
-			}
-			if (scanner.HasNext())
-				tok = scanner.Next();
-		}
-	}
+    auto loaded=engine::stg::parse_shot_data(source,path,table_,[&](std::wstring const& pathImage){
+        ref_count_ptr<Texture> texture = new Texture();
+        bool bTexture = texture->CreateFromFile(pathImage);
+        if (!bTexture)
+            return -1;
 
-	//テクスチャ読み込み
-	if (scanner.HasError()) return fail(scanner.GetErrorMessage());
-	if (pathImage.empty())
-		return fail(L"Shot texture must be set.");
-	std::wstring dir = PathProperty::GetFileDirectory(path);
-	pathImage = StringUtility::Replace(pathImage, L"./", dir);
-
-	ref_count_ptr<Texture> texture = new Texture();
-	bool bTexture = texture->CreateFromFile(pathImage);
-	if (!bTexture)
-		return fail(L"Failed to load the specified shot texture.");
-
-	int textureIndex = -1;
-	for (int iTexture = 0; iTexture < listTexture_.size(); iTexture++) {
-		ref_count_ptr<Texture> tSearch = listTexture_[iTexture];
-		if (tSearch->GetName() == texture->GetName()) {
-			textureIndex = iTexture;
-			break;
-		}
-	}
-	if (textureIndex < 0) {
-		textureIndex = listTexture_.size();
-		listTexture_.push_back(texture);
-		for (int iRender = 0; iRender < listRenderer_.size(); iRender++) {
-			ref_count_ptr<StgShotRenderer>::unsync render = new StgShotRenderer();
-			render->SetTexture(texture);
-			listRenderer_[iRender].push_back(render);
-		}
-	}
-
-	if (listData_.size() < listData.size())
-		listData_.resize(listData.size());
-	for (int iData = 0; iData < listData.size(); iData++) {
-		ref_count_ptr<StgShotData>::unsync data = listData[iData];
-		if (data == NULL)
-			continue;
-		data->indexTexture_ = textureIndex;
-		if (data->rcDelay_.left < 0)
-			data->rcDelay_ = rcDelay;
-		listData_[iData] = data;
-	}
+        int textureIndex = -1;
+        for (int iTexture = 0; iTexture < listTexture_.size(); iTexture++) {
+            ref_count_ptr<Texture> tSearch = listTexture_[iTexture];
+            if (tSearch->GetName() == texture->GetName()) {
+                textureIndex = iTexture;
+                break;
+            }
+        }
+        if (textureIndex < 0) {
+            textureIndex = listTexture_.size();
+            listTexture_.push_back(texture);
+            for (int iRender = 0; iRender < listRenderer_.size(); iRender++) {
+                ref_count_ptr<StgShotRenderer>::unsync render = new StgShotRenderer();
+                render->SetTexture(texture);
+                listRenderer_[iRender].push_back(render);
+            }
+        }
+        return textureIndex;
+    });
+    if(!loaded){
+        Logger::WriteError(StringUtility::Format(L"Failed to load shot data: %s\r\n\t[Line=%d] (%s)",
+            PathProperty::ReduceModuleDirectory(path).c_str(),table_.error_line,loaded.error().c_str()));
+        return false;
+    }
+    listData_.resize(table_.entries.size());
+    for(auto id:table_.updated)listData_[id]=new StgShotData(this,table_.entries[id]);
 
 	listReadPath_.insert(path);
 	Logger::WriteTop(StringUtility::Format(L"Loaded shot data: %s", PathProperty::ReduceModuleDirectory(path).c_str()));
 		return true;
 }
-void StgShotDataList::_ScanShot(std::vector<ref_count_ptr<StgShotData>::unsync>& listData, Scanner& scanner)
-{
-	Token& tok = scanner.Next();
-	if (tok.GetType() == Token::TK_NEWLINE)
-		tok = scanner.Next();
-	scanner.CheckType(tok, Token::TK_OPENC);
-
-	ref_count_ptr<StgShotData>::unsync data = new StgShotData(this);
-	data->colorDelay_ = defaultDelayColor_;
-	int id = -1;
-
-	while (!scanner.HasError()) {
-		tok = scanner.Next();
-		if (tok.GetType() == Token::TK_CLOSEC) {
-			break;
-		} else if (tok.GetType() == Token::TK_ID) {
-			std::wstring element = tok.GetElement();
-
-			if (element == L"id") {
-				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-				id = scanner.Next().GetInteger();
-			} else if (element == L"rect") {
-				std::vector<std::wstring> list = _GetArgumentList(scanner);
-				if (list.size() < 4) { scanner.Fail(L"Invalid argument count"); break; }
-				RECT rect;
-				rect.left = StringUtility::ToInteger(list[0]);
-				rect.top = StringUtility::ToInteger(list[1]);
-				rect.right = StringUtility::ToInteger(list[2]);
-				rect.bottom = StringUtility::ToInteger(list[3]);
-				data->rcSrc_ = rect;
-			} else if (element == L"delay_color") {
-				std::vector<std::wstring> list = _GetArgumentList(scanner);
-				if (list.size() < 3) { scanner.Fail(L"Invalid argument count"); break; }
-				data->colorDelay_ = D3DCOLOR_ARGB(255,
-					StringUtility::ToInteger(list[0]),
-					StringUtility::ToInteger(list[1]),
-					StringUtility::ToInteger(list[2]));
-			} else if (element == L"delay_rect") {
-				std::vector<std::wstring> list = _GetArgumentList(scanner);
-				if (list.size() < 4) { scanner.Fail(L"Invalid argument count"); break; }
-				RECT rect;
-				rect.left = StringUtility::ToInteger(list[0]);
-				rect.top = StringUtility::ToInteger(list[1]);
-				rect.right = StringUtility::ToInteger(list[2]);
-				rect.bottom = StringUtility::ToInteger(list[3]);
-				data->rcDelay_ = rect;
-			} else if (element == L"collision") {
-				DxCircle circle;
-				std::vector<std::wstring> list = _GetArgumentList(scanner);
-				if (list.size() == 1) {
-					circle.SetR(StringUtility::ToInteger(list[0]));
-				} else if (list.size() == 3) {
-					circle.SetR(StringUtility::ToInteger(list[0]));
-					circle.SetX(StringUtility::ToInteger(list[1]));
-					circle.SetY(StringUtility::ToInteger(list[2]));
-				}
-
-				data->listCol_.push_back(circle);
-			} else if (element == L"render" || element == L"delay_render") {
-				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-				std::wstring strRender = scanner.Next().GetElement();
-				int typeRender = DirectGraphics::MODE_BLEND_ALPHA;
-
-				if (strRender == L"ADD" || strRender == L"ADD_RGB")
-					typeRender = DirectGraphics::MODE_BLEND_ADD_RGB;
-				else if (strRender == L"ADD_ARGB")
-					typeRender = DirectGraphics::MODE_BLEND_ADD_ARGB;
-				else if (strRender == L"MULTIPLY")
-					typeRender = DirectGraphics::MODE_BLEND_MULTIPLY;
-				else if (strRender == L"SUBTRACT")
-					typeRender = DirectGraphics::MODE_BLEND_SUBTRACT;
-				else if (strRender == L"INV_DESTRGB")
-					typeRender = DirectGraphics::MODE_BLEND_INV_DESTRGB;
-
-				if (element == L"render")
-					data->typeRender_ = typeRender;
-				else if (element == L"delay_render")
-					data->typeDelayRender_ = typeRender;
-			} else if (element == L"alpha") {
-				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-				data->alpha_ = scanner.Next().GetInteger();
-			} else if (element == L"angular_velocity") {
-				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-				tok = scanner.Next();
-				if (tok.GetElement() == L"rand") {
-					scanner.CheckType(scanner.Next(), Token::TK_OPENP);
-					data->angularVelocityMin_ = scanner.Next().GetReal();
-					scanner.CheckType(scanner.Next(), Token::TK_COMMA);
-					data->angularVelocityMax_ = scanner.Next().GetReal();
-					scanner.CheckType(scanner.Next(), Token::TK_CLOSEP);
-				} else {
-					data->angularVelocityMin_ = tok.GetReal();
-					data->angularVelocityMax_ = data->angularVelocityMin_;
-				}
-			} else if (element == L"fixed_angle") {
-				scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-				tok = scanner.Next();
-				data->bFixedAngle_ = tok.GetElement() == L"true";
-			} else if (element == L"AnimationData") {
-				_ScanAnimation(data, scanner);
-			}
-		}
-	}
-
-	if (id >= 0) {
-		if (data->listCol_.size() == 0) {
-			RECT rect = data->rcSrc_;
-			int rx = abs(rect.right - rect.left);
-			int ry = abs(rect.bottom - rect.top);
-			int r = min(rx, ry);
-			r = r / 3 - 3;
-			if (r <= 3)
-				r = 3;
-			DxCircle circle(0, 0, r);
-			data->listCol_.push_back(circle);
-		}
-		if (listData.size() <= id)
-			listData.resize(id + 1);
-
-		listData[id] = data;
-	}
-}
-void StgShotDataList::_ScanAnimation(ref_count_ptr<StgShotData>::unsync shotData, Scanner& scanner)
-{
-	Token& tok = scanner.Next();
-	if (tok.GetType() == Token::TK_NEWLINE)
-		tok = scanner.Next();
-	scanner.CheckType(tok, Token::TK_OPENC);
-
-	while (!scanner.HasError()) {
-		tok = scanner.Next();
-		if (tok.GetType() == Token::TK_CLOSEC)
-			break;
-		else if (tok.GetType() == Token::TK_ID) {
-			std::wstring element = tok.GetElement();
-
-			if (element == L"animation_data") {
-				std::vector<std::wstring> list = _GetArgumentList(scanner);
-				if (list.size() == 5) {
-					StgShotData::AnimationData anime;
-					int frame = StringUtility::ToInteger(list[0]);
-					RECT rcSrc = {
-						StringUtility::ToInteger(list[1]),
-						StringUtility::ToInteger(list[2]),
-						StringUtility::ToInteger(list[3]),
-						StringUtility::ToInteger(list[4]),
-					};
-
-					anime.frame_ = frame;
-					anime.rcSrc_ = rcSrc;
-
-					shotData->listAnime_.push_back(anime);
-					shotData->totalAnimeFrame_ += frame;
-				}
-			}
-		}
-	}
-}
-std::vector<std::wstring> StgShotDataList::_GetArgumentList(Scanner& scanner)
-{
-	std::vector<std::wstring> res;
-	scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
-
-	Token& tok = scanner.Next();
-
-	if (tok.GetType() == Token::TK_OPENP) {
-		while (!scanner.HasError()) {
-			tok = scanner.Next();
-			int type = tok.GetType();
-			if (type == Token::TK_CLOSEP)
-				break;
-			else if (type != Token::TK_COMMA) {
-				std::wstring str = tok.GetElement();
-				res.push_back(str);
-			}
-		}
-	} else {
-		res.push_back(tok.GetElement());
-	}
-	return res;
-}
-
-//StgShotData
-StgShotData::StgShotData(StgShotDataList* listShotData)
-{
-	listShotData_ = listShotData;
-	typeRender_ = DirectGraphics::MODE_BLEND_ALPHA;
-	typeDelayRender_ = DirectGraphics::MODE_BLEND_ADD_ARGB;
-	colorDelay_ = D3DCOLOR_ARGB(255, 255, 255, 255);
-	SetRect(&rcSrc_, 0, 0, 0, 0);
-	SetRect(&rcDelay_, -1, -1, -1, -1);
-	alpha_ = 255;
-	totalAnimeFrame_ = 0;
-	angularVelocityMin_ = 0;
-	angularVelocityMax_ = 0;
-	bFixedAngle_ = false;
-}
-StgShotData::~StgShotData()
-{
-}
-RECT StgShotData::GetRect(int frame)
-{
-	if (totalAnimeFrame_ == 0)
-		return rcSrc_;
-
-	RECT res;
-	frame = frame % totalAnimeFrame_;
-	int total = 0;
-	std::vector<AnimationData>::iterator itr = listAnime_.begin();
-	for (; itr != listAnime_.end(); itr++) {
-		// AnimationData* anime = itr;
-		total += itr->frame_;
-		if (total >= frame) {
-			res = itr->rcSrc_;
-			break;
-		}
-	}
-
-	return res;
-}
 ref_count_ptr<Texture> const& StgShotData::GetTexture()
 {
-	return listShotData_->GetTexture(indexTexture_);
+	return listShotData_->GetTexture(entry_->texture_index);
 }
 StgShotRenderer* StgShotData::GetRenderer()
 {
-	StgShotRenderer* res = GetRendererFromGraphicsBlendType(typeRender_);
+	StgShotRenderer* res = GetRendererFromGraphicsBlendType(entry_->render_blend);
 	return res;
 }
 StgShotRenderer* StgShotData::GetRenderer(int type)
 {
-	return listShotData_->GetRenderer(indexTexture_, type).GetPointer();
+	return listShotData_->GetRenderer(entry_->texture_index, type).GetPointer();
 }
 StgShotRenderer* StgShotData::GetRendererFromGraphicsBlendType(int blendType)
 {
 	StgShotRenderer* res = NULL;
 	if (blendType == DirectGraphics::MODE_BLEND_ALPHA)
-		res = listShotData_->GetRenderer(indexTexture_, StgShotDataList::RENDER_ALPHA).GetPointer();
+		res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_ALPHA).GetPointer();
 	else if (blendType == DirectGraphics::MODE_BLEND_ADD_RGB)
-		res = listShotData_->GetRenderer(indexTexture_, StgShotDataList::RENDER_ADD_RGB).GetPointer();
+		res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_ADD_RGB).GetPointer();
 	else if (blendType == DirectGraphics::MODE_BLEND_ADD_ARGB)
-		res = listShotData_->GetRenderer(indexTexture_, StgShotDataList::RENDER_ADD_ARGB).GetPointer();
+		res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_ADD_ARGB).GetPointer();
 	else if (blendType == DirectGraphics::MODE_BLEND_MULTIPLY)
-		res = listShotData_->GetRenderer(indexTexture_, StgShotDataList::RENDER_MULTIPLY).GetPointer();
+		res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_MULTIPLY).GetPointer();
 	else if (blendType == DirectGraphics::MODE_BLEND_SUBTRACT)
-		res = listShotData_->GetRenderer(indexTexture_, StgShotDataList::RENDER_SUBTRACT).GetPointer();
+		res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_SUBTRACT).GetPointer();
 	else if (blendType == DirectGraphics::MODE_BLEND_INV_DESTRGB)
-		res = listShotData_->GetRenderer(indexTexture_, StgShotDataList::RENDER_INV_DESTRGB).GetPointer();
+		res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_INV_DESTRGB).GetPointer();
 	return res;
 }
 bool StgShotData::IsAlphaBlendValidType(int blendType)
@@ -890,7 +619,8 @@ void ShotView::GetIntersectionTargetList(StgShapes& out){
     if(form()!=Beam::normal)return beam_targets(out);
     auto* listCircle=shotData->GetIntersectionCircleList();
     for(std::size_t iCircle=0;iCircle<listCircle->size();++iCircle){
-		DxCircle circle = listCircle->at(iCircle);
+		auto const& src = listCircle->at(iCircle);
+		DxCircle circle(src.dx,src.dy,src.radius);
 		if (circle.GetX() != 0 || circle.GetY() != 0) {
 			double angleZ = 0;
 			if (!shotData->IsFixedAngle())
