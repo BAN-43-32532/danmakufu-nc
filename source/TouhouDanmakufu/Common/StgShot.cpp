@@ -22,18 +22,13 @@ void StgShotManager::AddShot(ShotView obj){
 }
 void StgShotManager::Work(){
     auto& world=*stageController_->GetMainObjectManager();
-    std::size_t dst=0;
-    for(std::size_t i=0;i<listObj_.size();++i){
-        auto& e=listObj_[i];
-        if(!world.Same(e.id,e.ticket)||!world.shots_.flags[world.Index(e.id)].active){
-            if(world.Same(e.id,e.ticket))world.shots_.rules[world.Index(e.id)].registered=false;
-            world.DropItem(e.id,e.ticket);
-            continue;
-        }
-        if(dst!=i)listObj_[dst]=e;
-        ++dst;
-    }
-    listObj_.resize(dst);
+    engine::stg::compact_shots(listObj_,[&](auto e){
+        if(!world.Same(e.id,e.ticket))return false;
+        auto row=world.Index(e.id);
+        if(world.shots_.flags[row].active)return true;
+        world.shots_.rules[row].registered=false;
+        return false;
+    },[&](auto e){world.DropItem(e.id,e.ticket);});
     world.SweepShots(world.Extras().retired);
 }
 void StgShotManager::Render(int targetPriority)
@@ -138,65 +133,36 @@ RECT StgShotManager::GetShotAutoDeleteClipRect()
 	return rcClip;
 }
 
-void StgShotManager::DeleteInCircle(int typeDelete, int typeTo, int typeOnwer, int cx, int cy, double radius)
-{
-	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-
-	auto& world=*stageController_->GetMainObjectManager();
-    for(std::size_t i=0;i<listObj_.size();++i){
-        auto& entry=listObj_[i];
-        if(!world.Same(entry.id,entry.ticket))continue;
-        ShotView obj(world,entry.id);
-		if (obj->IsDeleted())
-			continue;
-
-		if (typeOnwer != ShotView::OWNER_NULL && obj->GetOwnerType() != typeOnwer)
-			continue;
-
-		if (typeDelete == DEL_TYPE_SHOT && obj->GetLife() == static_cast<double>(ShotView::LIFE_SPELL_REGIST))
-			continue;
-
-		double sx = obj->GetPositionX();
-		double sy = obj->GetPositionY();
-
-		double tr = std::sqrt(gstd::Math::Square(cx - sx) + gstd::Math::Square(cy - sy));
-		if (tr <= radius) {
-			if (typeTo == TO_TYPE_IMMEDIATE)
-				obj->DeleteImmediate();
-			else if (typeTo == TO_TYPE_FADE)
-				obj->SetFadeDelete();
-			else if (typeTo == TO_TYPE_ITEM)
-				obj->ConvertToItem();
-		}
-	}
+namespace {
+auto locations(StgStageScriptObjectManager& world){
+    return [&world](auto e)->std::optional<engine::stg::ShotLocation>{
+        if(!world.Same(e.id,e.ticket))return {};
+        ShotView shot(world,e.id);
+        if(shot.IsDeleted())return {};
+        return engine::stg::ShotLocation{{shot.GetPositionX(),shot.GetPositionY()},shot.GetLife(),shot.GetOwnerType()};
+    };
 }
-
-std::vector<int> StgShotManager::GetShotIdInCircle(int typeOnwer, int cx, int cy, int radius)
-{
-	std::vector<int> res;
-	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-
-	auto& world=*stageController_->GetMainObjectManager();
-    for(std::size_t i=0;i<listObj_.size();++i){
-        auto& entry=listObj_[i];
-        if(!world.Same(entry.id,entry.ticket))continue;
-        ShotView obj(world,entry.id);
-		if (obj->IsDeleted())
-			continue;
-
-		if (typeOnwer != ShotView::OWNER_NULL && obj->GetOwnerType() != typeOnwer)
-			continue;
-
-		double sx = obj->GetPositionX();
-		double sy = obj->GetPositionY();
-
-		double tr = std::sqrt(gstd::Math::Square(cx - sx) + gstd::Math::Square(cy - sy));
-		if (tr <= radius) {
-			int id = obj->GetObjectID();
-			res.push_back(id);
-		}
-	}
-	return res;
+}
+void StgShotManager::DeleteInCircle(int type,int action,int owner,int cx,int cy,double radius){
+    auto manager=stageController_->GetMainObjectManager();
+    auto& world=*manager;
+    engine::stg::ShotArea{owner,{double(cx),double(cy)},radius,type==DEL_TYPE_SHOT}.visit(
+        listObj_,locations(world),[&](int id){
+            ShotView shot(world,id);
+            using enum engine::stg::Removal;
+            switch(engine::stg::removal_mode(action)){
+            case immediate:shot.DeleteImmediate();break;
+            case fade:shot.SetFadeDelete();break;
+            case to_item:shot.ConvertToItem();break;
+            default:break;
+            }
+        });
+}
+std::vector<int> StgShotManager::GetShotIdInCircle(int owner,int cx,int cy,int radius){
+    std::vector<int> ids;
+    engine::stg::ShotArea{owner,{double(cx),double(cy)},double(radius),false}.visit(
+        listObj_,locations(*stageController_->GetMainObjectManager()),[&](int id){ids.push_back(id);});
+    return ids;
 }
 int StgShotManager::GetShotCount(int typeOnwer)
 {
@@ -350,85 +316,13 @@ StgShotRenderer* StgShotData::GetRendererFromGraphicsBlendType(int blendType)
 		res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_INV_DESTRGB).GetPointer();
 	return res;
 }
-bool StgShotData::IsAlphaBlendValidType(int blendType)
-{
-	bool bValidAlpha = false;
-	if (blendType == DirectGraphics::MODE_BLEND_ALPHA || blendType == DirectGraphics::MODE_BLEND_ADD_ARGB || blendType == DirectGraphics::MODE_BLEND_SUBTRACT) {
-		bValidAlpha = true;
-	}
-	return bValidAlpha;
+void StgShotRenderer::Render() {
+    if(batch.vertices.empty())return;
+    DirectGraphics::GetBase()->session.draw(typePrimitive_,_GetPrimitiveCount(),batch.vertices.data(),
+        vertexIndices_,texture_[0].GetPointer(),0);
+    batch.clear();
 }
 
-/**********************************************************
-//StgShotRenderer
-**********************************************************/
-StgShotRenderer::StgShotRenderer()
-{
-	countRenderVertex_ = 0;
-}
-int StgShotRenderer::GetVertexCount()
-{
-	return countRenderVertex_;
-}
-void StgShotRenderer::Render()
-{
-	if (!countRenderVertex_) return;
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-  graphics->session.draw(
-    typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture_[0].GetPointer(), 0
-  );
-
-  //描画対象をクリアする
-	countRenderVertex_ = 0;
-}
-void StgShotRenderer::AddVertex(VERTEX_TLX& vertex)
-{
-  // Woo caps this stream at 256 * 256 vertices. Start with one quad
-  // and double on demand. ByteBuffer preserves previously appended vertices.
-  // A texture/blend pair never submitted needs no backing pages.
-  constexpr int limit = 256 * 256;
-  if (countRenderVertex_ >= limit) return;
-  if (countRenderVertex_ * strideVertexStreamZero_ == vertex_.GetSize()) {
-    auto const capacity = countRenderVertex_ ? (std::min)(limit, 2 * countRenderVertex_) : 6;
-    vertex_.SetSize(capacity * strideVertexStreamZero_);
-  }
-	SetVertex(countRenderVertex_, vertex);
-	countRenderVertex_++;
-}
-void StgShotRenderer::AddSquareVertex(VERTEX_TLX* listVertex)
-{
-	AddVertex(listVertex[0]);
-	AddVertex(listVertex[2]);
-	AddVertex(listVertex[1]);
-	AddVertex(listVertex[1]);
-	AddVertex(listVertex[2]);
-	AddVertex(listVertex[3]);
-}
-
-void ShotView::_SetVertexPosition(VERTEX_TLX& vertex, float x, float y, float z, float w)
-{
-	float bias = -0.5f;
-	vertex.position.x = x + bias;
-	vertex.position.y = y + bias;
-	vertex.position.z = z;
-	vertex.position.w = w;
-}
-void ShotView::_SetVertexUV(VERTEX_TLX& vertex, float u, float v)
-{
-	StgShotData* shotData = _GetShotData();
-	if (shotData == NULL)
-		return;
-
-	auto const& texture = shotData->GetTexture();
-	int width = texture->GetWidth();
-	int height = texture->GetHeight();
-	vertex.texcoord.x = u / width;
-	vertex.texcoord.y = v / height;
-}
-void ShotView::_SetVertexColorARGB(VERTEX_TLX& vertex, D3DCOLOR color)
-{
-	vertex.diffuse_color = color;
-}
 ShotView::ShotView(StgStageScriptObjectManager& manager,int id)
   :objects(&manager),stageController_(manager.Stage()),idObject_(id),
    row(manager.Shot(id)?manager.Index(id):~0u),data(manager.shots_){
@@ -529,29 +423,25 @@ void ShotView::_AddReservedShotWork(){
     });
 }
 void ShotView::check_end(bool clock){
-    if(data.rules[row].clip&&outside()){objects->DeleteObject(idObject_);return;}
-    if(data.life[row]<=0){DeleteImmediate();return;}
-    if(data.fade[row]==0){
-        _SendDeleteEvent(StgShotManager::BIT_EV_DELETE_FADE);
-        objects->DeleteObject(idObject_);
-        return;
-    }
-    if(clock&&!data.delay[row]){
-        if(data.expiry[row]<=0){
-            if(form()==Beam::straight)SetFadeDelete();
-            else DeleteImmediate();
-        }
-        else --data.expiry[row];
+    auto core=engine::stg::ShotCore{data,row};
+    auto result=core.finish(clock,[&]{
+        auto r=stageController_->GetShotManager()->GetShotAutoDeleteClipRect();
+        return core.geometry(*motion(),form()==Beam::curve?&history():nullptr).outside(
+            {int(r.left),int(r.top),int(r.right),int(r.bottom)});
+    });
+    using enum engine::stg::Removal;
+    switch(result){
+    case immediate: DeleteImmediate();break;
+    case fade:SetFadeDelete();break;
+    case faded:_SendDeleteEvent(StgShotManager::BIT_EV_DELETE_FADE);[[fallthrough]];
+    case clip:objects->DeleteObject(idObject_);break;
+    default:break;
     }
 }
 void ShotView::Work(){
-    if(form()!=Beam::normal){move_beam();return;}
-    auto* move=motion();
-    if(!data.delay[row])move->_Move();
-    if(auto* p=move->GetPattern();p&&p->GetShotDataID()!=StgMovePattern::NO_CHANGE && p->GetShotDataID()!=data.image[row])SetShotDataID(p->GetShotDataID());
-    if(!data.delay[row])_AddReservedShotWork();
-    data.advance(row);
-    check_end(true);
+    engine::stg::ShotCore{data,row}.advance(*motion(),form()==Beam::curve?&history():nullptr,{
+        [&]{motion()->_Move();},[&](int id){SetShotDataID(id);},[&]{_AddReservedShotWork();},
+        [&]{check_end(true);},[&]{return IsDeleted();}});
 }
 void ShotView::_SendDeleteEvent(int bit,std::optional<POINT> snapshot){
     if(!snapshot && data.side[row]!=OWNER_ENEMY)return;
@@ -576,7 +466,7 @@ void ShotView::ConvertToItem(){
     if(data.rules[row].convert){
         bool enemy=data.side[row]==OWNER_ENEMY;
         int x=GetPositionX(),y=GetPositionY();
-        if(form()==Beam::normal)_ConvertToItemAndSendEvent();else convert_beam();
+        convert_beam();
         if(enemy)_SendDeleteEvent(StgShotManager::BIT_EV_DELETE_TO_ITEM,POINT{x,y});
     }
     if(objects->Same(idObject_,ticket))objects->DeleteObject(idObject_);
@@ -616,220 +506,32 @@ void ShotView::GetIntersectionTargetList(StgShapes& out){
     if(data.delay[row]>0||data.fade[row]>=0||IsDeleted()||data.rules[row].custom||!data.rules[row].collision)return;
     auto* shotData=_GetShotData();
     if(!shotData)return;
-    if(form()!=Beam::normal)return beam_targets(out);
-    auto* listCircle=shotData->GetIntersectionCircleList();
-    for(std::size_t iCircle=0;iCircle<listCircle->size();++iCircle){
-		auto const& src = listCircle->at(iCircle);
-		DxCircle circle(src.dx,src.dy,src.radius);
-		if (circle.GetX() != 0 || circle.GetY() != 0) {
-			double angleZ = 0;
-			if (!shotData->IsFixedAngle())
-				angleZ = GetDirectionAngle() + 90 + data.angle[row].z;
-			else
-				angleZ = data.angle[row].z;
-
-			auto const direction = engine::simd::sincos(woo::radians(angleZ));
-			double px = circle.GetX() * direction.cosine - (-circle.GetY()) * direction.sine;
-			double py = circle.GetX() * direction.sine + (-circle.GetY()) * direction.cosine;
-			circle.SetX(px + GetPositionX());
-			circle.SetY(py + GetPositionY());
-		} else {
-			circle.SetX(circle.GetX() + GetPositionX());
-			circle.SetY(circle.GetY() + GetPositionY());
-		}
-        out.circles.push_back({circle.GetX(),circle.GetY(),circle.GetR()});
-    }
+    engine::stg::ShotCore{data,row}.geometry(*motion(),form()==Beam::curve?&history():nullptr)
+        .targets(out,shotData->entry(),data.angle[row].z,GetOwnerType()==OWNER_PLAYER);
 }
-
-void ShotView::RenderOnShotManager(engine::math::Mat4& matO)
-{
-	switch(form()){
-    case Beam::loose:return draw_loose(matO);
-    case Beam::straight:return draw_straight(matO);
-    case Beam::curve:return draw_curve(matO);
-    case Beam::normal:break;
-    }
-    if (!data.flags[row].visible)
-		return;
-	engine::math::Mat4 mat = matO;
-
-	StgShotData* shotData = _GetShotData();
-	if (shotData == NULL)
-		return;
-
-	StgShotRenderer* renderer = NULL;
-
-	int shotBlendType = DirectGraphics::MODE_BLEND_ALPHA;
-	if (data.delay[row] > 0) {
-    // 遅延時間
-    shotBlendType = stageController_->GetShotManager()->delay_blend;
-    if (shotBlendType != DirectGraphics::MODE_BLEND_NONE) {
-      renderer = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
-    } else {
-      shotBlendType         = DirectGraphics::MODE_BLEND_ALPHA;
-      int objDelayBlendType = data.source_blend[row];
-      if (objDelayBlendType == DirectGraphics::MODE_BLEND_NONE) {
-        shotBlendType = shotData->GetDelayRenderType();
-        renderer      = shotData->GetRendererFromGraphicsBlendType(shotBlendType);
-      } else {
-        renderer = shotData->GetRendererFromGraphicsBlendType(objDelayBlendType);
-      }
-    }
-  } else {
-    int objBlendType = data.blend[row];
-    if (objBlendType == DirectGraphics::MODE_BLEND_NONE) {
-			renderer = shotData->GetRenderer();
-			shotBlendType = shotData->GetRenderType();
-		} else {
-			renderer = shotData->GetRendererFromGraphicsBlendType(objBlendType);
-		}
-  }
-
-  if (renderer == NULL)
-		return;
-
-	engine::math::Mat4 matScale;
-	engine::math::Mat4 matRot;
-	engine::math::Mat4 matTrans;
-	RECT rcSrc;
-	D3DCOLOR color;
-	if (data.delay[row] > 0) {
-		//遅延時間
-		double expa = 0.5f + (double)data.delay[row] / 30.0f * 2;
-		if (expa > 2)
-			expa = 2;
-
-		double angleZ = 0;
-		if (!shotData->IsFixedAngle())
-			angleZ = GetDirectionAngle() + 90 + data.angle[row].z;
-		else
-			angleZ = data.angle[row].z;
-
-		matScale = engine::math::scale(expa, expa, 1.0f);
-		matRot = woo::rotation(woo::radians(data.angle[row].y), woo::radians(data.angle[row].x), woo::radians(angleZ));
-		matTrans = engine::math::translation(static_cast<float>(GetPositionX()), static_cast<float>(GetPositionY()), data.z[row]);
-		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
-
-		rcSrc = shotData->GetDelayRect();
-		color = shotData->GetDelayColor();
-	} else {
-		double angleZ = 0;
-		if (!shotData->IsFixedAngle())
-			angleZ = GetDirectionAngle() + 90 + data.angle[row].z;
-		else
-			angleZ = data.angle[row].z;
-
-		matScale = engine::math::scale(data.scale[row].x, data.scale[row].y, data.scale[row].z);
-		matRot = woo::rotation(woo::radians(data.angle[row].y), woo::radians(data.angle[row].x), woo::radians(angleZ));
-		matTrans = engine::math::translation(static_cast<float>(GetPositionX()), static_cast<float>(GetPositionY()), data.z[row]);
-		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
-
-		rcSrc = shotData->GetRect(data.age[row]);
-		color = data.color[row];
-		double alpha = shotData->GetAlpha() / 255.0;
-		if (data.fade[row] >= 0)
-			alpha = (double)data.fade[row] / (double)ShotView::FRAME_FADEDELETE;
-
-		bool bValidAlpha = StgShotData::IsAlphaBlendValidType(shotBlendType);
-		if (bValidAlpha) {
-			//α有効
-			int colorA = ColorAccess::GetColorA(color);
-			color = ColorAccess::SetColorA(color, alpha * colorA);
-		} else {
-			//α無効
-			color = ColorAccess::ApplyAlpha(color, alpha);
-		}
-	}
-
-	int width = rcSrc.right - rcSrc.left;
-	int height = rcSrc.bottom - rcSrc.top;
-	RECT rcDest = { -width / 2, -height / 2, width / 2, height / 2 };
-	if (width % 2 == 1)
-		rcDest.right += 1;
-	if (height % 2 == 1)
-		rcDest.bottom += 1;
-
-	//if(bIntersected_)color = D3DCOLOR_ARGB(255, 255, 0, 0);//接触テスト
-
-	auto const& texture=shotData->GetTexture();
-    VERTEX_TLX verts[4];
-	int srcX[] = { rcSrc.left, rcSrc.right, rcSrc.left, rcSrc.right };
-	int srcY[] = { rcSrc.top, rcSrc.top, rcSrc.bottom, rcSrc.bottom };
-	int destX[] = { rcDest.left, rcDest.right, rcDest.left, rcDest.right };
-	int destY[] = { rcDest.top, rcDest.top, rcDest.bottom, rcDest.bottom };
-	for (int iVert = 0; iVert < 4; iVert++) {
-		verts[iVert].texcoord={float(srcX[iVert])/texture->GetWidth(),float(srcY[iVert])/texture->GetHeight()};
-        verts[iVert].position={destX[iVert]-.5f,destY[iVert]-.5f,1.f,1.f};
-        verts[iVert].diffuse_color=color;
-        verts[iVert].position = woo::transform(verts[iVert].position, mat);
-	}
-
-	renderer->AddVertex(verts[0]);
-	renderer->AddVertex(verts[2]);
-	renderer->AddVertex(verts[1]);
-	renderer->AddVertex(verts[1]);
-	renderer->AddVertex(verts[2]);
-	renderer->AddVertex(verts[3]);
+void ShotView::RenderOnShotManager(engine::math::Mat4& camera){
+    if(!data.flags[row].visible)return;
+    auto* shot=_GetShotData();
+    if(!shot)return;
+    auto const& texture=shot->GetTexture();
+    engine::stg::ShotDraw draw{{GetPositionX(),GetPositionY()},GetDirectionAngle(),data.z[row],
+        data.angle[row],data.scale[row],data.color[row],data.age[row],data.delay[row],data.fade[row],
+        data.blend[row],data.source_blend[row],stageController_->GetShotManager()->delay_blend,
+        form(),data.lasers,slot(),form()==Beam::curve?&history():nullptr};
+    draw.render(shot->entry(),{float(texture->GetWidth()),float(texture->GetHeight())},camera,[&](int mode){
+        auto* renderer=shot->GetRendererFromGraphicsBlendType(mode);
+        return renderer?&renderer->batch:nullptr;
+    });
 }
-
-void ShotView::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
-{
-	double damage = 0;
-	int otherType = otherTarget->GetTargetType();
-	switch (otherType) {
-	case StgIntersectionTarget::TYPE_PLAYER: {
-		//自機
-		if (data.graze[row]<=0) data.graze[row] = data.interval[row];
-		break;
-	}
-	case StgIntersectionTarget::TYPE_PLAYER_SHOT: {
-		//自機弾
-		ShotContact* shot = (ShotContact*)otherTarget->GetObject().GetPointer();
-		if (shot != NULL) {
-			bool bEraseShot = shot->IsEraseShot();
-			if (bEraseShot && data.life[row] != static_cast<double>(ShotView::LIFE_SPELL_REGIST))
-				ConvertToItem();
-		}
-		break;
-	}
-	case StgIntersectionTarget::TYPE_PLAYER_SPELL: {
-		//自機スペル
-		StgPlayerSpellObject* spell = (StgPlayerSpellObject*)otherTarget->GetObject().GetPointer();
-		if (spell != NULL) {
-			bool bEraseShot = spell->IsEraseShot();
-			if (bEraseShot && data.life[row] != static_cast<double>(ShotView::LIFE_SPELL_REGIST))
-				ConvertToItem();
-		}
-		break;
-	}
-	case StgIntersectionTarget::TYPE_ENEMY:
-	case StgIntersectionTarget::TYPE_ENEMY_SHOT: {
-		if(form()==Beam::normal)damage = 1;
-		break;
-	}
-	}
-
-	if (!IsDeleted() && data.life[row] != static_cast<double>(ShotView::LIFE_SPELL_REGIST))
-		data.life[row] = max(data.life[row] - damage, 0);
-}
-void ShotView::_ConvertToItemAndSendEvent()
-{
-	StgItemManager* itemManager = stageController_->GetItemManager();
-	StgStageScriptManager* stageScriptManager = stageController_->GetScriptManagerP();
-	ref_count_ptr<ManagedScript> scriptItem = stageScriptManager->GetItemScript();
-
-	int posX = GetPositionX();
-	int posY = GetPositionY();
-	if (scriptItem != NULL) {
-		double const listPos[]{double(posX),double(posY)};
-
-		gstd::value const listScriptValue[]{scriptItem->CreateRealValue(idObject_),scriptItem->CreateRealArrayValue(listPos)};
-		scriptItem->RequestEvent(StgStageScript::EV_DELETE_SHOT_TO_ITEM, listScriptValue);
-	}
-
-	if (itemManager->IsDefaultBonusItemEnable()) {
-		itemManager->Bonus(posX,posY);
-	}
+void ShotView::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync,ref_count_ptr<StgIntersectionTarget>::unsync other){
+    auto type=static_cast<collision::TargetType>(other->GetTargetType());
+    bool erase=false;
+    if(type==collision::TargetType::player_shot){
+        if(auto* shot=static_cast<ShotContact*>(other->GetObject().GetPointer()))erase=shot->IsEraseShot();
+    }else if(type==collision::TargetType::player_spell){
+        if(auto* spell=static_cast<StgPlayerSpellObject*>(other->GetObject().GetPointer()))erase=spell->IsEraseShot();
+    }
+    engine::stg::ShotCore{data,row}.hit(type,erase,[&]{ConvertToItem();},[&]{return IsDeleted();});
 }
 void ShotView::RegistIntersectionTarget(){
     if(data.rules[row].custom||data.delay[row]>0||data.fade[row]>=0)return;
@@ -837,116 +539,17 @@ void ShotView::RegistIntersectionTarget(){
     else if(auto* record=objects->Extras().records.find(idObject_))record->ClearIntersected();
     _AddIntersectionRelativeTarget();
 }
-void ShotView::SetShotDataID(int id)
-{
-	if(form()!=Beam::normal){data.image[row]=id;return;}
-    StgShotData* oldData = _GetShotData();
-	data.image[row]=id;
-
-	//角速度更新
-	StgShotData* shotData = _GetShotData();
-	if (shotData != NULL && oldData != shotData) {
-		if (data.spin[row] != 0) {
-			data.spin[row] = 0;
-			data.angle[row].z = 0;
-		}
-
-		double avMin = shotData->GetAngularVelocityMin();
-		double avMax = shotData->GetAngularVelocityMax();
-		if (avMin != 0 || avMax != 0) {
-			ref_count_ptr<StgStageInformation> stageInfo = stageController_->GetStageInformation();
-			ref_count_ptr<MersenneTwister> rand = stageInfo->GetMersenneTwister();
-			data.spin[row] = rand->GetReal(avMin, avMax);
-		}
-	}
+void ShotView::SetShotDataID(int id){
+    engine::stg::ShotCore{data,row}.set_image(id,[&]{
+        auto* shot=_GetShotData();
+        return shot?&shot->entry():nullptr;
+    },[&](double low,double high){
+        return stageController_->GetStageInformation()->GetMersenneTwister()->GetReal(low,high);
+    });
 }
-
-
 
 engine::world::CurveHistory& ShotView::history(){
     return objects->Extras().curves.get(idObject_);
-}
-void ShotView::move_beam(){
-    auto& beams=data.lasers;
-    const auto i=slot();
-    auto* moving=motion();
-    if(form()==Beam::loose && !data.age[row]){
-        beams.tail_x[i]=GetPositionX();
-        beams.tail_y[i]=GetPositionY();
-    }
-    // A curve records one point even during its delay. Loose and fixed
-    // beams wait; only fixed beams inherit a pattern's image override.
-    if(!data.delay[row]||form()==Beam::curve)moving->_Move();
-    if(form()==Beam::curve){
-        history().push({GetPositionX(),GetPositionY()},beams.length[i]);
-    }else if(form()==Beam::straight){
-        auto* p=moving->GetPattern();
-        if(p&&p->GetShotDataID()!=StgMovePattern::NO_CHANGE && p->GetShotDataID()!=data.image[row])SetShotDataID(p->GetShotDataID());
-    }else if(data.delay[row]<=0){
-        auto& x=beams.tail_x[i];
-        auto& y=beams.tail_y[i];
-        double distance=std::sqrt(Math::Square(x-GetPositionX())+Math::Square(y-GetPositionY()));
-        if(distance>beams.length[i]){
-            auto direction=engine::simd::sincos(Math::DegreeToRadian(GetDirectionAngle()));
-            auto speed=moving->GetSpeed();
-            x+=speed*direction.cosine;
-            y+=speed*direction.sine;
-        }
-    }
-    if(!data.delay[row])_AddReservedShotWork();
-    data.delay[row]=data.delay[row]>0?data.delay[row]-1:0;
-    if(form()==Beam::straight && !data.delay[row])beams.growth[i]=std::min(1.,beams.growth[i]+.1);
-    ++data.age[row];
-    if(data.fade[row]>=0)--data.fade[row];
-    check_end(true);
-    if(!IsDeleted() && data.graze[row]>0)--data.graze[row];
-}
-bool ShotView::outside(){
-    auto rect=stageController_->GetShotManager()->GetShotAutoDeleteClipRect();
-    auto out=[&](double x,double y){return x<rect.left||x>rect.right||y<rect.top||y>rect.bottom;};
-    const auto x=GetPositionX(),y=GetPositionY();
-    if(form()==Beam::normal)return out(x,y);
-    if(form()==Beam::curve){
-        auto const& points=history();
-        for(std::size_t n=0;n<points.size();++n)
-            if(!out(points[n].x,points[n].y))return false;
-        return points.size()!=0;
-    }
-    auto const& beams=data.lasers;
-    auto i=slot();
-    double ex=beams.tail_x[i],ey=beams.tail_y[i];
-    if(form()==Beam::straight){
-        auto dir=engine::simd::sincos(Math::DegreeToRadian(beams.direction[i]));
-        ex=int(x+int(beams.length[i]*dir.cosine));
-        ey=int(y+int(beams.length[i]*dir.sine));
-    }
-    return (x<rect.left&&ex<rect.left)||(x>rect.right&&ex>rect.right)||
-           (y<rect.top&&ey<rect.top)||(y>rect.bottom&&ey>rect.bottom);
-}
-void ShotView::beam_targets(StgShapes& out){
-    auto const& beams=data.lasers;
-    auto i=slot();
-    auto line=[&](double x,double y,double ex,double ey){
-        out.lines.emplace_back(collision::Segment::Point{x,y},collision::Segment::Point{ex,ey},beams.hit_width[i]);
-    };
-    auto x=GetPositionX(),y=GetPositionY();
-    if(form()==Beam::curve){
-        auto const& points=history();
-        for(std::size_t n=1;n<points.size();++n)
-            line(points[n-1].x,points[n-1].y,points[n].x,points[n].y);
-    }else if(form()==Beam::straight){
-        if(beams.growth[i]<1. && GetOwnerType()!=OWNER_PLAYER)return;
-        auto d=engine::simd::sincos(Math::DegreeToRadian(beams.direction[i]));
-        int length=std::max(beams.length[i]-beams.trim_end[i],0);
-        line(int(x+beams.trim_start[i]*d.cosine),int(y+beams.trim_start[i]*d.sine),
-             int(x+int(length*d.cosine)),int(y+int(length*d.sine)));
-    }else{
-        auto ex=beams.tail_x[i],ey=beams.tail_y[i];
-        int length=int(std::sqrt(Math::Square(ex-x)+Math::Square(ey-y)));
-        int start=std::min(length,beams.trim_start[i]),end=std::min(length,beams.trim_end[i]);
-        auto d=engine::simd::sincos(Math::DegreeToRadian(GetDirectionAngle()));
-        line(int(x-start*d.cosine),int(y-start*d.sine),int(ex+end*d.cosine),int(ey+end*d.sine));
-    }
 }
 void ShotView::convert_beam(){
     auto* items=stageController_->GetItemManager();
@@ -959,435 +562,6 @@ void ShotView::convert_beam(){
         script->RequestEvent(StgStageScript::EV_DELETE_SHOT_TO_ITEM,args);
     };
     auto reward=[&](double x,double y){if(items->IsDefaultBonusItemEnable())items->Bonus(x,y);};
-    if(form()==Beam::curve){
-        auto points=history();
-        for(std::size_t n=0;n<points.size();++n){
-            auto p=points[n];emit(p.x,p.y);if(ready)reward(p.x,p.y);
-        }
-        return;
-    }
-    auto const& beams=data.lasers;
-    auto i=slot();
-    auto x=GetPositionX(),y=GetPositionY();
-    bool loose=form()==Beam::loose;
-    double distance=loose?int(std::sqrt(Math::Square(beams.tail_x[i]-x)+Math::Square(beams.tail_y[i]-y))):beams.length[i];
-    auto d=engine::simd::sincos(Math::DegreeToRadian(loose?GetDirectionAngle():beams.direction[i]));
-    engine::world::BeamConversion{int(x),int(y),distance,double(beams.item_spacing[i]),
-        loose?-d.cosine:d.cosine,loose?-d.sine:d.sine,ready}.run(emit,reward);
-}
-
-void ShotView::draw_loose(engine::math::Mat4& matO)
-{
-	if (!data.flags[row].visible)
-		return;
-	engine::math::Mat4 mat = matO;
-
-	StgShotData* shotData = _GetShotData();
-	if (shotData == NULL)
-		return;
-
-	int shotBlendType = StgShotDataList::RENDER_ADD_ARGB;
-	StgShotRenderer* renderer = NULL;
-	if (data.delay[row] > 0) {
-		//遅延時間
-		int objDelayBlendType = GetSourceBlendType();
-		if (objDelayBlendType == DirectGraphics::MODE_BLEND_NONE) {
-			renderer = shotData->GetRenderer(StgShotDataList::RENDER_ADD_ARGB);
-			shotBlendType = DirectGraphics::MODE_BLEND_ADD_ARGB;
-		} else {
-			renderer = shotData->GetRendererFromGraphicsBlendType(objDelayBlendType);
-		}
-	} else {
-		int objBlendType = data.blend[row];
-		int shotBlendType = objBlendType;
-		if (objBlendType == DirectGraphics::MODE_BLEND_NONE) {
-			renderer = shotData->GetRenderer(StgShotDataList::RENDER_ADD_ARGB);
-			shotBlendType = DirectGraphics::MODE_BLEND_ADD_ARGB;
-		} else {
-			renderer = shotData->GetRendererFromGraphicsBlendType(objBlendType);
-		}
-	}
-
-	if (renderer == NULL)
-		return;
-
-	engine::math::Mat4 matScale;
-	engine::math::Mat4 matRot;
-	engine::math::Mat4 matTrans;
-	RECT rcSrc;
-	RECT rcDest;
-	D3DCOLOR color;
-	if (data.delay[row] > 0) {
-		//遅延時間
-		double expa = 0.5f + (double)data.delay[row] / 30.0f * 2;
-		if (expa > 3.5)
-			expa = 3.5;
-
-		matScale = engine::math::scale(expa, expa, 1.0f);
-		matRot = woo::rotation(0, 0, woo::radians(GetDirectionAngle() + 90));
-		matTrans = engine::math::translation(float(GetPositionX()), float(GetPositionY()), data.z[row]);
-		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
-
-		rcSrc = shotData->GetDelayRect();
-		color = shotData->GetDelayColor();
-
-		int width = rcSrc.right - rcSrc.left;
-		int height = rcSrc.bottom - rcSrc.top;
-		SetRect(&rcDest, -width / 2, -height / 2, width / 2, height / 2);
-		if (width % 2 == 1)
-			rcDest.right += 1;
-		if (height % 2 == 1)
-			rcDest.bottom += 1;
-	} else {
-		matScale = engine::math::scale(1.0f, 1.0f, 1.0f);
-		matRot = woo::rotation(0, 0, woo::radians(GetDirectionAngle() + 90));
-		matTrans = engine::math::translation(float(GetPositionX()), float(GetPositionY()), data.z[row]);
-		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
-
-		double radius = std::sqrt(gstd::Math::Square(data.lasers.tail_x[slot()] - GetPositionX()) + gstd::Math::Square(data.lasers.tail_y[slot()] - GetPositionY()));
-		rcSrc = shotData->GetRect(data.age[row]);
-		color = data.color[row];
-		double alpha = shotData->GetAlpha() / 255.0;
-		if (data.fade[row] >= 0)
-			alpha = (double)data.fade[row] / (double)FRAME_FADEDELETE;
-
-		bool bValidAlpha = StgShotData::IsAlphaBlendValidType(shotBlendType);
-		if (bValidAlpha) {
-			//α有効
-			int colorA = ColorAccess::GetColorA(color);
-			color = ColorAccess::SetColorA(color, alpha * colorA);
-		} else {
-			//α無効
-			color = ColorAccess::ApplyAlpha(color, alpha);
-		}
-
-		color = ColorAccess::ApplyAlpha(color, alpha);
-		SetRect(&rcDest, -data.lasers.width[slot()] / 2, 0, data.lasers.width[slot()] / 2, radius);
-	}
-
-	VERTEX_TLX verts[4];
-	int srcX[] = { rcSrc.left, rcSrc.right, rcSrc.left, rcSrc.right };
-	int srcY[] = { rcSrc.top, rcSrc.top, rcSrc.bottom, rcSrc.bottom };
-	int destX[] = { rcDest.left, rcDest.right, rcDest.left, rcDest.right };
-	int destY[] = { rcDest.top, rcDest.top, rcDest.bottom, rcDest.bottom };
-	for (int iVert = 0; iVert < 4; iVert++) {
-		_SetVertexUV(verts[iVert], srcX[iVert], srcY[iVert]);
-		_SetVertexPosition(verts[iVert], destX[iVert], destY[iVert]);
-		_SetVertexColorARGB(verts[iVert], color);
-		verts[iVert].position = woo::transform(verts[iVert].position, mat);
-	}
-
-	renderer->AddVertex(verts[0]);
-	renderer->AddVertex(verts[2]);
-	renderer->AddVertex(verts[1]);
-	renderer->AddVertex(verts[1]);
-	renderer->AddVertex(verts[2]);
-	renderer->AddVertex(verts[3]);
-}
-
-void ShotView::draw_straight(engine::math::Mat4& matO)
-{
-	if (!data.flags[row].visible)
-		return;
-	engine::math::Mat4 mat = matO;
-	StgShotData* shotData = _GetShotData();
-	if (shotData == NULL)
-		return;
-
-	int objBlendType = data.blend[row];
-	int shotBlendType = objBlendType;
-	{
-		StgShotRenderer* renderer = NULL;
-		if (objBlendType == DirectGraphics::MODE_BLEND_NONE) {
-			renderer = shotData->GetRenderer(StgShotDataList::RENDER_ADD_ARGB);
-			shotBlendType = DirectGraphics::MODE_BLEND_ADD_ARGB;
-		} else {
-			renderer = shotData->GetRendererFromGraphicsBlendType(objBlendType);
-		}
-		if (renderer == NULL)
-			return;
-
-		//レーザー
-		engine::math::Mat4 matScale;
-		engine::math::Mat4 matRot;
-		engine::math::Mat4 matTrans;
-		RECT rcSrc;
-		RECT rcDest;
-		D3DCOLOR color;
-		matScale = engine::math::scale(data.lasers.growth[slot()], 1.0f, 1.0f);
-		matRot = woo::rotation(0, 0, woo::radians(data.lasers.direction[slot()] + 270));
-		matTrans = engine::math::translation(float(GetPositionX()), float(GetPositionY()), data.z[row]);
-		engine::math::Mat4 matLaser = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
-
-		rcSrc = shotData->GetRect(data.age[row]);
-		color = data.color[row];
-		double alpha = shotData->GetAlpha() / 255.0;
-		if (data.fade[row] >= 0)
-			alpha = (double)data.fade[row] / (double)FRAME_FADEDELETE;
-
-		bool bValidAlpha = StgShotData::IsAlphaBlendValidType(shotBlendType);
-		if (bValidAlpha) {
-			//α有効
-			int colorA = ColorAccess::GetColorA(color);
-			color = ColorAccess::SetColorA(color, alpha * colorA);
-		} else {
-			//α無効
-			color = ColorAccess::ApplyAlpha(color, alpha);
-		}
-
-		// if(data.delay[row] > 0)
-		// 	SetRect(&rcDest, -16, data.lasers.length[slot()], 16, 0);
-		// else
-		SetRect(&rcDest, -data.lasers.width[slot()] / 2, data.lasers.length[slot()], data.lasers.width[slot()] / 2, 0);
-
-		VERTEX_TLX verts[4];
-		int srcX[] = { rcSrc.left, rcSrc.right, rcSrc.left, rcSrc.right };
-		int srcY[] = { rcSrc.top, rcSrc.top, rcSrc.bottom, rcSrc.bottom };
-		int destX[] = { rcDest.left, rcDest.right, rcDest.left, rcDest.right };
-		int destY[] = { rcDest.top, rcDest.top, rcDest.bottom, rcDest.bottom };
-		for (int iVert = 0; iVert < 4; iVert++) {
-			_SetVertexUV(verts[iVert], srcX[iVert], srcY[iVert]);
-			_SetVertexPosition(verts[iVert], destX[iVert], destY[iVert]);
-			_SetVertexColorARGB(verts[iVert], color);
-			verts[iVert].position = woo::transform(verts[iVert].position, matLaser);
-		}
-
-		renderer->AddVertex(verts[0]);
-		renderer->AddVertex(verts[2]);
-		renderer->AddVertex(verts[1]);
-		renderer->AddVertex(verts[1]);
-		renderer->AddVertex(verts[2]);
-		renderer->AddVertex(verts[3]);
-	}
-
-	if (data.lasers.source[slot()] && data.fade[row] < 0) {
-		StgShotRenderer* renderer = NULL;
-		int objSourceBlendType = GetSourceBlendType();
-		int sourceBlendType = shotBlendType;
-		if (objSourceBlendType == DirectGraphics::MODE_BLEND_NONE) {
-			//未設定の場合は、レーザー描画種別を引き継ぐ
-			renderer = shotData->GetRendererFromGraphicsBlendType(sourceBlendType);
-		} else {
-			renderer = shotData->GetRendererFromGraphicsBlendType(objSourceBlendType);
-			sourceBlendType = objSourceBlendType;
-		}
-		if (renderer == NULL)
-			return;
-
-		//光源
-		engine::math::Mat4 matScale;
-		engine::math::Mat4 matRot;
-		engine::math::Mat4 matTrans;
-		RECT rcSrc;
-		RECT rcDest;
-		D3DCOLOR color;
-		matScale = engine::math::scale(1.0f, 1.0f, 1.0f);
-		matRot = woo::rotation(0, 0, woo::radians(data.lasers.direction[slot()] + 270));
-		matTrans = engine::math::translation(float(GetPositionX()), float(GetPositionY()), data.z[row]);
-		engine::math::Mat4 matSource = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
-
-		rcSrc = shotData->GetDelayRect();
-		color = shotData->GetDelayColor();
-
-		int sourceWidth = data.lasers.width[slot()] * 2 / 3;
-		SetRect(&rcDest, -sourceWidth, -sourceWidth, sourceWidth, sourceWidth);
-
-		VERTEX_TLX verts[4];
-		int srcX[] = { rcSrc.left, rcSrc.right, rcSrc.left, rcSrc.right };
-		int srcY[] = { rcSrc.top, rcSrc.top, rcSrc.bottom, rcSrc.bottom };
-		int destX[] = { rcDest.left, rcDest.right, rcDest.left, rcDest.right };
-		int destY[] = { rcDest.top, rcDest.top, rcDest.bottom, rcDest.bottom };
-		for (int iVert = 0; iVert < 4; iVert++) {
-			_SetVertexUV(verts[iVert], srcX[iVert], srcY[iVert]);
-			_SetVertexPosition(verts[iVert], destX[iVert], destY[iVert]);
-			_SetVertexColorARGB(verts[iVert], color);
-			verts[iVert].position = woo::transform(verts[iVert].position, matSource);
-		}
-
-		renderer->AddVertex(verts[0]);
-		renderer->AddVertex(verts[2]);
-		renderer->AddVertex(verts[1]);
-		renderer->AddVertex(verts[1]);
-		renderer->AddVertex(verts[2]);
-		renderer->AddVertex(verts[3]);
-	}
-}
-
-void ShotView::draw_curve(engine::math::Mat4& mat)
-{ //original: (engine::math::Mat4 mat)
-	if (!data.flags[row].visible)
-		return;
-
-	StgShotData* shotData = _GetShotData();
-	if (shotData == nullptr)
-		return;
-
-	int shotBlendType = StgShotDataList::RENDER_ADD_ARGB;
-	StgShotRenderer* renderer = nullptr;
-	if (data.delay[row] > 0) {
-		int objDelayBlendType = GetSourceBlendType();
-		if (objDelayBlendType == DirectGraphics::MODE_BLEND_NONE) {
-			renderer = shotData->GetRenderer(StgShotDataList::RENDER_ADD_ARGB);
-			shotBlendType = DirectGraphics::MODE_BLEND_ADD_ARGB;
-		} else {
-			renderer = shotData->GetRendererFromGraphicsBlendType(objDelayBlendType);
-		}
-	} else {
-		int objBlendType = data.blend[row];
-		int shotBlendType = objBlendType;
-		if (objBlendType == DirectGraphics::MODE_BLEND_NONE) {
-			renderer = shotData->GetRenderer(StgShotDataList::RENDER_ADD_ARGB);
-			shotBlendType = DirectGraphics::MODE_BLEND_ADD_ARGB;
-		} else {
-			renderer = shotData->GetRendererFromGraphicsBlendType(objBlendType);
-		}
-	}
-	if (renderer == nullptr)
-		return;
-
-	D3DCOLOR color;
-
-	if (data.delay[row] > 0) {
-		RECT rcSrc = shotData->GetDelayRect();
-		RECT rcDest;
-
-		double expa = 0.5f + (double)data.delay[row] / 30.0f * 2;
-		if (expa > 3.5)
-			expa = 3.5;
-
-		double ang = GetDirectionAngle() + woo::radians(270); //woo::radians(GetDirectionAngle() + 270)
-		auto const [s, c] = engine::simd::sincos(ang);
-
-		color = shotData->GetDelayColor();
-
-		int width = rcSrc.right - rcSrc.left;
-		int height = rcSrc.bottom - rcSrc.top;
-		SetRect(&rcDest, -width / 2, -height / 2, width / 2, height / 2);
-		if (width % 2 == 1)
-			rcDest.right += 1;
-		if (height % 2 == 1)
-			rcDest.bottom += 1;
-
-		VERTEX_TLX verts[4];
-		int srcX[] = { rcSrc.left, rcSrc.right, rcSrc.left, rcSrc.right };
-		int srcY[] = { rcSrc.top, rcSrc.top, rcSrc.bottom, rcSrc.bottom };
-		int destX[] = { rcDest.left, rcDest.right, rcDest.left, rcDest.right };
-		int destY[] = { rcDest.top, rcDest.top, rcDest.bottom, rcDest.bottom };
-		for (int iVert = 0; iVert < 4; iVert++) {
-			VERTEX_TLX vt;
-
-			_SetVertexUV(vt, srcX[iVert], srcY[iVert]);
-			_SetVertexPosition(vt, destX[iVert], destY[iVert]);
-			_SetVertexColorARGB(vt, color);
-
-			double px = vt.position.x * expa;
-			double py = vt.position.y * expa;
-			vt.position.x = (px * c - py * s) + float(GetPositionX());
-			vt.position.y = (px * s + py * c) + float(GetPositionY());
-			vt.position.z = data.z[row];
-
-			vt.position = woo::transform(vt.position, mat);
-			verts[iVert] = vt;
-		}
-
-		renderer->AddSquareVertex(verts);
-	} else {
-		auto const& points=history();
-        int countPos = points.size();
-		RECT rcSrcOrg = shotData->GetRect(data.age[row]);
-		double rate = (double)(rcSrcOrg.bottom - rcSrcOrg.top) / (double)max(countPos, 1);
-
-		color = data.color[row];
-		double alpha = shotData->GetAlpha() / 255.0;
-		if (data.fade[row] >= 0)
-			alpha = (double)data.fade[row] / (double)FRAME_FADEDELETE;
-
-		bool bValidAlpha = StgShotData::IsAlphaBlendValidType(shotBlendType);
-		if (bValidAlpha) {
-			//α有効
-			int colorA = ColorAccess::GetColorA(color);
-			color = ColorAccess::SetColorA(color, alpha * colorA);
-		} else {
-			//α無効
-			color = ColorAccess::ApplyAlpha(color, alpha);
-		}
-
-		RECT_D rcSrcD = GetRectD(rcSrcOrg);
-		rcSrcD.bottom = rcSrcD.top;
-		double posSrc = 0;
-
-		int countRect = countPos - 1;
-
-		double tAlpha = ColorAccess::GetColorA(color);
-		double dAlpha = tAlpha / (double)countRect * 2.0 * data.lasers.tip[slot()];
-
-		VERTEX_TLX oldVerts[4];
-
-        for(std::size_t iPos=0;iPos+1<points.size();++iPos){
-			double posXS = points[iPos].x;
-			double posYS = points[iPos].y;
-			double posXE = points[iPos+1].x;
-			double posYE = points[iPos+1].y;
-
-			double dx = posXE - posXS;
-			double dy = posYE - posYS;
-			double radius = sqrt(dx * dx + dy * dy);
-
-			double c = dx / radius;
-			double s = dy / radius;
-
-			RECT_D rcDestD;
-			rcSrcD.top = rcSrcOrg.top + posSrc;
-			double bottom = rcSrcD.top + rate;
-			if (rcSrcD.top == bottom)
-				bottom++;
-			rcSrcD.bottom = bottom;
-			posSrc += rate;
-
-			SetRectD(&rcDestD, -data.lasers.width[slot()] / 2, 0, data.lasers.width[slot()] / 2, radius);
-
-			if (iPos > countRect / 2)
-				tAlpha -= dAlpha;
-			else if (iPos < countRect / 2)
-				tAlpha = iPos * 256 / (countRect / 2) + (255 - data.lasers.tip[slot()] * 255.);
-			tAlpha = max(0, tAlpha);
-
-			D3DCOLOR tColor = color;
-			bool bValidAlpha = StgShotData::IsAlphaBlendValidType(shotBlendType);
-			if (bValidAlpha) {
-				int colorA = ColorAccess::GetColorA(tColor);
-				tColor = ColorAccess::SetColorA(tColor, tAlpha * colorA);
-			} else {
-				tColor = ColorAccess::ApplyAlpha(tColor, tAlpha / 255.0);
-			}
-
-			VERTEX_TLX verts[4];
-			double srcX[] = { rcSrcD.left, rcSrcD.right, rcSrcD.left, rcSrcD.right };
-			double srcY[] = { rcSrcD.top, rcSrcD.top, rcSrcD.bottom, rcSrcD.bottom };
-			double destY[] = { rcDestD.left, rcDestD.right, rcDestD.left, rcDestD.right };
-			double destX[] = { rcDestD.top, rcDestD.top, rcDestD.bottom, rcDestD.bottom };
-			for (int iVert = (iPos > 0 ? 2 : 0); iVert < 4; iVert++) {
-				VERTEX_TLX vt;
-				_SetVertexUV(vt, srcX[iVert], srcY[iVert]);
-				_SetVertexPosition(vt, destX[iVert], destY[iVert]);
-				_SetVertexColorARGB(vt, tColor);
-
-				double px = vt.position.x;
-				double py = vt.position.y;
-				vt.position.x = (px * c - py * s) + posXS;
-				vt.position.y = (px * s + py * c) + posYS;
-				vt.position.z = data.z[row];
-				vt.position = woo::transform(vt.position, mat);
-				verts[iVert] = vt;
-			}
-
-			if (iPos > 0) {
-				verts[0] = oldVerts[2];
-				verts[1] = oldVerts[3];
-			}
-			memcpy(&oldVerts, verts, sizeof(VERTEX_TLX) * 4);
-
-			renderer->AddSquareVertex(verts);
-		}
-	}
+    engine::stg::ShotCore{data,row}.geometry(*motion(),form()==Beam::curve?&history():nullptr)
+        .convert(ready,emit,reward);
 }

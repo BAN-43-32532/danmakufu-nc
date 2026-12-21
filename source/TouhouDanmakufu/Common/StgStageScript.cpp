@@ -352,18 +352,9 @@ void StgStageScriptObjectManager::WorkActive() {
           }
         } else {
           auto r=Index(id);
-          bool const relative = p->relative_pending();
-          // Tick counters during the existing active traversal. Hold delayed
-          // lanes in place. Only terminal transitions and clips need Phase B.
-          bool const delayed=shots_.delay[r]>0;
-          bool const terminal=shots_.terminal(r);
-          auto* schedule=batch_->extras.pending.find(id);
-          if(!relative && shots_.delay[r]>=0 && (delayed || !schedule || schedule->empty())
-             && (p->GetShotDataID()==StgMovePattern::NO_CHANGE || p->GetShotDataID()==shots_.image[r])
-             && pool->select({h.id,h.generation},static_cast<Id>(i),{delayed,terminal})){
-            if(!delayed){if(schedule)schedule->advance_empty();moving->advance_shot();}
-            shots_.advance(r);
-            if(!shots_.delay[r]&&!terminal)--shots_.expiry[r];
+          if(engine::stg::batch_shot(shots_,r,*moving,batch_->extras.pending.find(id),[&](bool delayed,bool terminal){
+            return pool->select({h.id,h.generation},static_cast<Id>(i),{delayed,terminal});
+          })){
             pending = pool;
             continue;
           }

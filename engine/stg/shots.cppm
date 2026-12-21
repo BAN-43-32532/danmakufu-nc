@@ -1,0 +1,224 @@
+export module dnc.engine.stg.shots;
+import std;
+export import dnc.engine.stg.motion;
+export import dnc.engine.stg.data;
+export import dnc.engine.stg.collision;
+export import dnc.engine.render_types;
+export import dnc.engine.world;
+import dnc.engine.math;
+import dnc.engine.simd;
+
+export namespace engine::stg {
+using session::TransformedVertex;
+using world::Beam;
+using Color = session::PackedColor;
+
+struct TextureSize {
+  float width, height;
+};
+
+struct QuadBatchBuilder {
+  std::vector<TransformedVertex> vertices;
+  static constexpr std::size_t   limit = 65536;
+
+  void clear() { vertices.clear(); }
+
+  void append(std::array<TransformedVertex, 4> const&);
+  void quad(RectI src, RectI dest, TextureSize size, Color color, math::Mat4 const& matrix);
+};
+
+[[nodiscard]] auto centered(RectI src) -> RectI;
+[[nodiscard]] auto modulate(Color, double, bool alpha_only) -> Color;
+[[nodiscard]] auto sprite_rotation(math::Vec3 angles, double roll) -> math::Mat4;
+
+struct ShotDraw {
+  Position                   position;
+  double                     direction;
+  float                      z;
+  math::Vec3                 angle, scale;
+  Color                      color;
+  int                        age, delay, fade, blend, source_blend, delay_blend;
+  Beam                       form;
+  world::LaserColumns const& beams;
+  unsigned                   slot;
+  world::CurveHistory const* curve;
+  void
+  render(ShotDataEntry const&, TextureSize, math::Mat4 const&, std::function_ref<QuadBatchBuilder*(int)> batch) const;
+};
+
+inline constexpr double spell_resist = 256. * 256. * 256.;
+inline constexpr int    fade_frames  = 30;
+enum class Removal : std::uint8_t { none, clip, immediate, fade, to_item, faded };
+
+struct ShotCallbacks {
+  std::function_ref<void()>    move;
+  std::function_ref<void(int)> image;
+  std::function_ref<void()>    reserved;
+  std::function_ref<void()>    finish;
+  std::function_ref<bool()>    deleted;
+};
+
+struct ShotArea {
+  int      owner;
+  Position center;
+  double   radius;
+  bool     protect;
+
+  void visit(auto& entries, auto&& resolve, auto&& apply) const {
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+      auto shot = resolve(entries[i]);
+      if (!shot || (owner != 2 && owner != shot->owner) || (protect && shot->life == spell_resist)) continue;
+      auto dx = center.x - shot->position.x, dy = center.y - shot->position.y;
+      if (std::sqrt(dx * dx + dy * dy) <= radius) apply(entries[i].id);
+    }
+  }
+};
+
+struct ShotLocation {
+  Position position;
+  double   life;
+  int      owner;
+};
+
+void compact_shots(auto& entries, auto&& retain, auto&& release) {
+  std::size_t dst{};
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    auto e = entries[i];
+    if (!retain(e)) {
+      release(e);
+      continue;
+    }
+    if (i != dst) entries[dst] = e;
+    ++dst;
+  }
+  entries.resize(dst);
+}
+
+[[nodiscard]] auto removal_mode(int type) -> Removal;
+
+struct ShotGeometry {
+  Position                   pos;
+  double                     angle;
+  Beam                       form;
+  world::LaserColumns const& beams;
+  unsigned                   slot;
+  world::CurveHistory const* curve;
+  [[nodiscard]] auto         outside(RectI clip) const -> bool;
+  void                       targets(HitShapes&, ShotDataEntry const&, double spin, bool player_owned) const;
+  void                       convert(
+    bool                                    ready,
+    std::function_ref<void(double, double)> emit,
+    std::function_ref<void(double, double)> reward
+  ) const;
+};
+
+template<class Columns>
+struct ShotCore {
+  Columns& data;
+  unsigned row;
+
+  auto geometry(MotionBody& body, world::CurveHistory const* curve) const -> ShotGeometry {
+    return {
+      {body.GetPositionX(), body.GetPositionY()},
+      body.GetDirectionAngle(),
+      data.form(row),
+      data.lasers,
+      data.laser_row[row],
+      curve
+    };
+  }
+
+  void advance(MotionBody& body, world::CurveHistory* curve, ShotCallbacks cb) {
+    auto  form  = data.form(row);
+    auto& beams = data.lasers;
+    auto  i     = data.laser_row[row];
+    if (form == Beam::loose && !data.age[row]) {
+      beams.tail_x[i] = body.GetPositionX();
+      beams.tail_y[i] = body.GetPositionY();
+    }
+    if (!data.delay[row] || form == Beam::curve) cb.move();
+    if (form == Beam::curve) curve->push({body.GetPositionX(), body.GetPositionY()}, beams.length[i]);
+    else if (form == Beam::normal || form == Beam::straight) {
+      auto* p = body.GetPattern();
+      if (p && p->GetShotDataID() != no_change && p->GetShotDataID() != data.image[row]) cb.image(p->GetShotDataID());
+    } else if (data.delay[row] <= 0) {
+      auto& x  = beams.tail_x[i];
+      auto& y  = beams.tail_y[i];
+      auto  dx = x - body.GetPositionX(), dy = y - body.GetPositionY();
+      if (std::sqrt(dx * dx + dy * dy) > beams.length[i]) {
+        auto d     = simd::sincos(body.GetDirectionAngle() * std::numbers::pi / 180);
+        auto speed = body.GetSpeed();
+        x         += speed * d.cosine;
+        y         += speed * d.sine;
+      }
+    }
+    if (!data.delay[row]) cb.reserved();
+    if (form == Beam::normal) data.advance(row);
+    else {
+      data.delay[row] = data.delay[row] > 0 ? data.delay[row] - 1 : 0;
+      if (form == Beam::straight && !data.delay[row]) beams.growth[i] = std::min(1., beams.growth[i] + .1);
+      ++data.age[row];
+      if (data.fade[row] >= 0) --data.fade[row];
+    }
+    cb.finish();
+    if (form != Beam::normal && !cb.deleted() && data.graze[row] > 0) --data.graze[row];
+  }
+
+  auto finish(bool clock, auto&& outside) -> Removal {
+    if (data.rules[row].clip && outside()) return Removal::clip;
+    if (data.life[row] <= 0) return Removal::immediate;
+    if (data.fade[row] == 0) return Removal::faded;
+    if (clock && !data.delay[row]) {
+      if (data.expiry[row] <= 0) return data.form(row) == Beam::straight ? Removal::fade : Removal::immediate;
+      --data.expiry[row];
+    }
+    return Removal::none;
+  }
+
+  void hit(collision::TargetType type, bool erase, auto&& convert, auto&& deleted) {
+    using enum collision::TargetType;
+    double damage = 0;
+    if (type == player && data.graze[row] <= 0) data.graze[row] = data.interval[row];
+    if ((type == player_spell || type == player_shot) && erase && data.life[row] != spell_resist) convert();
+    if ((type == enemy || type == enemy_shot) && data.form(row) == Beam::normal) damage = 1;
+    if (!deleted() && data.life[row] != spell_resist) data.life[row] = std::max(data.life[row] - damage, 0.);
+  }
+
+  void set_image(int id, auto&& lookup, auto&& random) {
+    if (data.form(row) != Beam::normal) {
+      data.image[row] = id;
+      return;
+    }
+    auto old        = lookup();
+    data.image[row] = id;
+    auto entry      = lookup();
+    if (!entry || entry == old) return;
+    if (data.spin[row] != 0) {
+      data.spin[row]    = 0;
+      data.angle[row].z = 0;
+    }
+    double low = entry->angular_velocity_rand_min, high = entry->angular_velocity_rand_max;
+    if (low != 0 || high != 0) data.spin[row] = random(low, high);
+  }
+};
+
+bool batch_shot(auto& data, unsigned r, MotionBody& body, world::ShotReservations* schedule, auto&& select) {
+  auto*      p       = body.GetPattern();
+  bool const delayed = data.delay[r] > 0, terminal = data.terminal(r);
+  if (
+    p->relative_pending()
+    || data.delay[r] < 0
+    || (!delayed && schedule && !schedule->empty())
+    || (p->GetShotDataID() != no_change && p->GetShotDataID() != data.image[r])
+    || !select(delayed, terminal)
+  )
+    return false;
+  if (!delayed) {
+    if (schedule) schedule->advance_empty();
+    body.advance_shot();
+  }
+  data.advance(r);
+  if (!data.delay[r] && !terminal) --data.expiry[r];
+  return true;
+}
+}  // namespace engine::stg

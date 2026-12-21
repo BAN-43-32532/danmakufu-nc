@@ -5,7 +5,7 @@
 #include "StgIntersection.hpp"
 #include "WooMath.hpp"
 
-import dnc.engine.stg.data;
+import dnc.engine.stg.shots;
 
 class StgShotDataList;
 class StgShotData;
@@ -139,6 +139,7 @@ private:
 
 class StgShotData {
 public:
+    auto const& entry() const {return *entry_;}
     StgShotData(StgShotDataList* owner, std::shared_ptr<engine::stg::ShotDataEntry const> entry)
         : listShotData_(owner), entry_(std::move(entry)) {}
 
@@ -158,7 +159,6 @@ public:
 	StgShotRenderer* GetRenderer();
 	StgShotRenderer* GetRenderer(int type);
 	StgShotRenderer* GetRendererFromGraphicsBlendType(int blendType);
-	static bool IsAlphaBlendValidType(int blendType);
 
 private:
 	StgShotDataList* listShotData_;
@@ -170,14 +170,9 @@ private:
 **********************************************************/
 class StgShotRenderer : public RenderObjectTLX {
 public:
-	StgShotRenderer();
-	virtual int GetVertexCount();
-	virtual void Render();
-	void AddVertex(VERTEX_TLX& vertex);
-	void AddSquareVertex(VERTEX_TLX* listVertex);
-
-private:
-	int countRenderVertex_;
+    engine::stg::QuadBatchBuilder batch;
+    int GetVertexCount() override {return int(batch.vertices.size());}
+    void Render() override;
 };
 
 struct ShotView {
@@ -187,17 +182,7 @@ struct ShotView {
     auto form() const {return valid()?data.form(row):Beam::normal;}
     auto slot() const {return data.laser_row[row];}
     engine::world::CurveHistory& history();
-    void move_beam();
-    bool outside();
-    void beam_targets(StgShapes& out);
     void convert_beam();
-    void draw_loose(engine::math::Mat4& mat);
-    void draw_straight(engine::math::Mat4& mat);
-    void draw_curve(engine::math::Mat4& mat);
-    static void _SetVertexPosition(VERTEX_TLX&,float,float,float z=1.f,float w=1.f);
-    void _SetVertexUV(VERTEX_TLX&,float,float);
-    static void _SetVertexColorARGB(VERTEX_TLX&,D3DCOLOR);
-
     using Columns=engine::world::ShotColumns<woo::Vec3,gstd::ref_count_ptr<Shader>>;
     StgStageScriptObjectManager* objects;
     StgStageController* stageController_;
@@ -232,7 +217,6 @@ struct ShotView {
     void check_end(bool clock);
     void Work();
     void _SendDeleteEvent(int bit,std::optional<POINT> snapshot={});
-    void _ConvertToItemAndSendEvent();
     StgShotData* _GetShotData();
     void _AddIntersectionRelativeTarget();
     void _AddReservedShotWork();
