@@ -82,15 +82,15 @@ try {
             $deps=($imports|ForEach-Object { $ready[$_.Matches[0].Groups[1].Value] }) -join ','
             if (!(Test-Pcm $name (Get-Key "$config $headers $deps $($hash[$file.FullName])"))) {
                 Write-Host "Precompile $name"
-                $isa = switch -Wildcard ($name) {
-                    'dnc.vendor.xsimd_avx512_logic' { '-mavx512f'; '-mno-fma' }
+                $isa = @(switch -Wildcard ($name) {
+                    'dnc.vendor.xsimd_avx512_logic' { '-mno-fma'; '-mavx512f' }
                     'dnc.vendor.xsimd_avx512_media' { '-mavx512f'; '-mfma' }
                     'dnc.vendor.xsimd_avx2_logic' { '-mavx2'; '-mno-fma' }
                     'dnc.vendor.xsimd_avx2_media' { '-mavx2'; '-mfma' }
                     'dnc.vendor.xsimd_sse41_*' { '-msse4.1' }
                     'dnc.vendor.xsimd_sse2_*' { '-msse2' }
                     default { }
-                }
+                })
                 & "$winlibs/bin/cmake.exe" @clean "$llvm\clang++.exe" @gnu @cxx @flags @isa $pcm -x c++-module --precompile $file.FullName -o "$bmi/$name.pcm"
                 if ($LASTEXITCODE) { throw "BMI failed: $name" }
                 $ready[$name] | Set-Content "$bmi/$name.key"
