@@ -52,8 +52,9 @@ struct Localizer {
   void tab_titles(HWND tab) const {
     for (int i = 0; i < std::ssize(tabs); ++i) {
       TCITEMW item{};
-      item.mask    = TCIF_TEXT;
-      item.pszText = const_cast<LPWSTR>(tabs[i][language].data());
+      item.mask = TCIF_TEXT;
+      std::wstring label(tabs[i][language]);
+      item.pszText = label.data();
       SendMessageW(tab, TCM_SETITEMW, i, reinterpret_cast<LPARAM>(&item));
     }
   }
@@ -75,13 +76,15 @@ struct Localizer {
   void list(HWND view, std::span<Text const> headers, std::span<Text const> rows) const {
     for (int i = 0; i < std::ssize(headers); ++i) {
       LVCOLUMNW column{};
-      column.mask    = LVCF_TEXT;
-      column.pszText = const_cast<LPWSTR>(headers[i][language].data());
+      column.mask = LVCF_TEXT;
+      std::wstring label(headers[i][language]);
+      column.pszText = label.data();
       SendMessageW(view, LVM_SETCOLUMNW, i, reinterpret_cast<LPARAM>(&column));
     }
     for (int i = 0; i < std::ssize(rows); ++i) {
-      LVITEMW row{};
-      row.pszText = const_cast<LPWSTR>(rows[i][language].data());
+      LVITEMW      row{};
+      std::wstring label(rows[i][language]);
+      row.pszText = label.data();
       SendMessageW(view, LVM_SETITEMTEXTW, i, reinterpret_cast<LPARAM>(&row));
     }
   }

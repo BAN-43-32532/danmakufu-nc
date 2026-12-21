@@ -634,7 +634,7 @@ struct Image {
 
   SigningKey* signing{};
 
-  auto seal(std::span<std::byte const> content, Bytes& token, bool reading) const -> bool {
+  auto seal(std::span<std::byte> content, Bytes& token, bool reading) const -> bool {
     if (content.size() > INT32_MAX || (reading && token.size() != sizeof(Digest))) return false;
     Digest key{}, digest{};
     {
@@ -649,7 +649,7 @@ struct Image {
       }
       key = signing->bytes;
     }
-    auto*      first  = reinterpret_cast<PUCHAR>(const_cast<std::byte*>(content.data()));
+    auto*      first  = reinterpret_cast<PUCHAR>(content.data());
     auto const status = BCryptHash(
       BCRYPT_HMAC_SHA256_ALG_HANDLE,
       key.data(),
@@ -674,11 +674,11 @@ struct Image {
   std::array<double, 16>* times{};
 
   auto open(
-    std::span<std::byte const> stream,
-    std::uint64_t              key,
-    Program const&             p,
-    std::vector<Loop>&         loops,
-    std::vector<Expression>&   sites
+    std::span<std::byte>     stream,
+    std::uint64_t            key,
+    Program const&           p,
+    std::vector<Loop>&       loops,
+    std::vector<Expression>& sites
   ) -> bool {
     if (stream.size() < sizeof(Header)) return false;
     Header h{};

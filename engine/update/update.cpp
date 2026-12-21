@@ -41,11 +41,9 @@ struct Hash {
     if (handle) BCryptDestroyHash(handle);
   }
 
-  bool add(std::string_view data) {
+  bool add(std::span<char> data) {
     return handle
-        && BCryptHashData(
-             handle, reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())), static_cast<ULONG>(data.size()), 0
-           ) == 0;
+        && BCryptHashData(handle, reinterpret_cast<PUCHAR>(data.data()), static_cast<ULONG>(data.size()), 0) == 0;
   }
 
   bool finish(Digest& bytes) { return handle && BCryptFinishHash(handle, bytes.data(), 32, 0) == 0; }
@@ -318,9 +316,10 @@ bool verify(std::string_view bytes, std::string_view signature, std::string_view
     if (hi == digits.npos || lo == digits.npos) return false;
     blob.xy[i] = static_cast<UCHAR>(hi * 16 + lo);
   }
-  Hash   hash;
-  Digest digest{};
-  if (!hash.add(bytes) || !hash.finish(digest)) return false;
+  Hash        hash;
+  Digest      digest{};
+  std::string payload(bytes);
+  if (!hash.add(payload) || !hash.finish(digest)) return false;
   BCRYPT_KEY_HANDLE key{};
   if (
     BCryptImportKeyPair(
@@ -334,9 +333,9 @@ bool verify(std::string_view bytes, std::string_view signature, std::string_view
     )
   )
     return false;
-  auto status = BCryptVerifySignature(
-    key, nullptr, digest.data(), 32, reinterpret_cast<PUCHAR>(const_cast<char*>(signature.data())), 64, 0
-  );
+  std::array<UCHAR, 64> sig;
+  std::memcpy(sig.data(), signature.data(), sig.size());
+  auto status = BCryptVerifySignature(key, nullptr, digest.data(), 32, sig.data(), 64, 0);
   BCryptDestroyKey(key);
   return status == 0;
 }
@@ -521,7 +520,7 @@ bool request(std::string_view address, std::uint64_t limit, std::stop_token cons
       return false;
     auto n = state.length;
     if (!n) return !binary || !limit;
-    if (n > limit || !consume(std::string_view(buffer.data(), n))) return false;
+    if (n > limit || !consume(std::span(buffer.data(), n))) return false;
     limit -= n;
   }
   return false;
@@ -535,10 +534,10 @@ auto fetch_manifest(std::string_view endpoint, std::string_view key, std::stop_t
   auto        signature_url = std::string(endpoint.substr(0, endpoint.size() - 4)) + "sig";
   std::string body, signature;
   if (!request(endpoint, max_manifest, stop, false, [&](auto data) {
-    body.append(data);
+    body.append(data.data(), data.size());
     return true;
   }) || !request(signature_url, 64, stop, false, [&](auto data) {
-    signature.append(data);
+    signature.append(data.data(), data.size());
     return true;
   }) || !verify(body, signature, key))
     return {};
@@ -598,7 +597,7 @@ bool transfer(Path const& dest, Asset const& asset, std::stop_token const& stop,
   auto attempt = [&](std::string_view address) {
     Hash   hash;
     Digest digest{};
-    auto   write = [&](std::string_view data) {
+    auto   write = [&](std::span<char> data) {
       DWORD n{};
       if (
         !hash.add(data)
