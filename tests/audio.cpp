@@ -1,11 +1,21 @@
+#include <cstdlib>
+#define CINTERFACE
+#define COBJMACROS
+#include <windows.h>
+// The Windows SDK packs XAPO records at one byte. WinLibs omits that
+// pragma, but XAudio2 passes 12-byte lock records on x64.
+#include <pshpack1.h>
+#include <xapo.h>
+#include <poppack.h>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 
 import std;
 #include "../source/GcLib/Compatibility.hpp"
 import dnc.engine.core;
+
+extern "C" auto dnc_create_peak_limiter() noexcept -> IXAPO*;
 
 namespace {
 using namespace engine;
@@ -371,6 +381,142 @@ auto stress(byte_buffer const& bytes) -> void {
   );
 }
 
+void peak_limiter() {
+  auto* limiter = dnc_create_peak_limiter();
+  check(limiter);
+  constexpr GUID iid{
+    0xa410b984, 0x9839, 0x4819, {0xa0, 0xbe, 0x28, 0x56, 0xae, 0x6b, 0x3a, 0xdb}
+  };
+  constexpr GUID unknown{
+    0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}
+  };
+  void* alias{};
+  for (auto const& id: {iid, unknown}) {
+    check(IXAPO_QueryInterface(limiter, id, &alias) == S_OK && alias == limiter);
+    check(IXAPO_Release(static_cast<IXAPO*>(alias)) == 1);
+  }
+  check(IXAPO_QueryInterface(limiter, GUID{}, &alias) == E_NOINTERFACE && !alias);
+  XAPO_REGISTRATION_PROPERTIES* props{};
+  check(IXAPO_GetRegistrationProperties(limiter, &props) == S_OK && props && props->Flags == 0x3f);
+  check(
+    props->MinInputBufferCount == 1
+    && props->MaxInputBufferCount == 1
+    && props->MinOutputBufferCount == 1
+    && props->MaxOutputBufferCount == 1
+  );
+  CoTaskMemFree(props);
+  WAVEFORMATEX  wave{WAVE_FORMAT_IEEE_FLOAT, 2, 48000, 384000, 8, 32, 0};
+  WAVEFORMATEX  wrong{WAVE_FORMAT_PCM, 2, 48000, 192000, 4, 16, 0};
+  WAVEFORMATEX* suggested{};
+  check(IXAPO_IsInputFormatSupported(limiter, &wave, &wrong, &suggested) == MAKE_HRESULT(SEVERITY_ERROR, 0x897, 1));
+  check(suggested && suggested->wFormatTag == WAVE_FORMAT_IEEE_FLOAT && suggested->wBitsPerSample == 32);
+  CoTaskMemFree(suggested);
+  WAVEFORMATEXTENSIBLE ex{};
+  ex.Format                      = {WAVE_FORMAT_EXTENSIBLE, 2, 48000, 384000, 8, 32, 22};
+  ex.Samples.wValidBitsPerSample = 32;
+  ex.SubFormat                   = {
+    3, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71}
+  };
+  check(IXAPO_IsOutputFormatSupported(limiter, &wave, &ex.Format, nullptr) == S_OK);
+  constexpr UINT32                      count = 480;
+  XAPO_LOCKFORPROCESS_BUFFER_PARAMETERS params{&wave, count};
+  check(IXAPO_LockForProcess(limiter, 1, &params, 1, &params) == S_OK);
+  check(IXAPO_CalcOutputFrames(limiter, count) == count && IXAPO_CalcInputFrames(limiter, count) == count);
+  auto const process = [&](std::span<float> samples, bool enabled = true) {
+    auto                           n = static_cast<UINT32>(samples.size() / 2);
+    XAPO_PROCESS_BUFFER_PARAMETERS in{samples.data(), XAPO_BUFFER_VALID, n}, out{samples.data(), XAPO_BUFFER_SILENT, 0};
+    IXAPO_Process(limiter, 1, &in, 1, &out, enabled);
+    check(out.ValidFrameCount == n && out.BufferFlags == XAPO_BUFFER_VALID);
+  };
+  alignas(16) std::array<float, count * 2> block;
+  auto const                               phase = [](unsigned i) { return double(i) * 2 * std::numbers::pi / 48000; };
+  for (float amplitude: {.001f, .1f, .5f, .95f}) {
+    float max_error{};
+    for (unsigned j = 0; j < 60; ++j) {
+      for (unsigned i = 0; i < count; ++i)
+        block[i * 2] = block[i * 2 + 1] = amplitude * float(std::sin(500 * phase(j * count + i)));
+      auto const original = block;
+      process(block);
+      for (std::size_t i = 0; i < block.size(); ++i) max_error = std::max(max_error, std::abs(block[i] - original[i]));
+      check(block == original);
+    }
+    std::printf("peak_test,tone,%.6f,%.6f,%.9g,0\n", amplitude, amplitude, max_error);
+  }
+  std::array<float,16> impulse{};
+  impulse[0]=.5f;
+  auto const exact=impulse;
+  process(impulse);
+  check(impulse==exact);
+  std::puts("peak_test,impulse,0.5,0.5,0,0");
+  float before{}, after{};
+  for (unsigned j = 0; j < 60; ++j) {
+    for (unsigned i = 0; i < count; ++i) {
+      auto const x = phase(j * count + i);
+      auto const v = .5f * float(std::sin(500 * x)) + float(std::sin(1000 * x) + std::sin(1500 * x));
+      before       = std::max(before, std::abs(v));
+      block[i * 2] = block[i * 2 + 1] = v;
+    }
+    process(block);
+    for (auto v: block) {
+      check(std::isfinite(v) && std::abs(v) <= 1);
+      after = std::max(after, std::abs(v));
+    }
+  }
+  check(before > 2.19f && after > .99999f);
+  std::printf("peak_test,overload,%.9g,%.9g,,0\n", before, after);
+  IXAPO_Reset(limiter);
+  std::array stereo{2.f, .5f};
+  process(stereo);
+  check(stereo[0] == 1 && std::abs(stereo[1] / stereo[0] - .25f) < 1e-5f);
+  std::printf("peak_test,stereo,2,%.9g,%.9g,0\n", stereo[0], stereo[1] / stereo[0]);
+  // A low constant pilot in R makes gain observable at L's zero crossings.
+  float    previous = .5f, largest{};
+  unsigned crossing{};
+  for (unsigned j = 0; j < 40; ++j) {
+    for (unsigned i = 0; i < count; ++i) {
+      block[2 * i]     = .5f * float(std::sin(500 * phase(j * count + i)));
+      block[2 * i + 1] = .25f;
+    }
+    process(block);
+    for (unsigned i = 0; i < count; ++i) {
+      auto const gain = block[i * 2 + 1] * 4;
+      check(gain >= previous && gain <= 1);
+      largest  = std::max(largest, gain - previous);
+      previous = gain;
+      if (!crossing && gain >= .99f) crossing = j * count + i + 1;
+    }
+  }
+  check(crossing > 0 && crossing <= 14400 && previous >= .99f && largest < .0002f);
+  std::printf("peak_test,recover,0.5,%.9g,%.9g,%.6f\n", previous, largest, double(crossing) / 48);
+  stereo = {2, .5f};
+  process(stereo);
+  for (unsigned i = 0; i < 30; ++i) {
+    XAPO_PROCESS_BUFFER_PARAMETERS in{nullptr, XAPO_BUFFER_SILENT, count}, out{};
+    IXAPO_Process(limiter, 1, &in, 1, &out, TRUE);
+    check(out.BufferFlags == XAPO_BUFFER_SILENT && out.ValidFrameCount == count);
+  }
+  stereo = {.5f, .5f};
+  process(stereo);
+  check(stereo[0] >= .495f && stereo[0] <= .5f);
+  std::printf("peak_test,silence,0.5,%.9g,,300\n", 2 * stereo[0]);
+  stereo = {2, .5f};
+  process(stereo, false);
+  check(stereo[0] == 2);
+  std::array dirty{
+    std::numeric_limits<float>::quiet_NaN(),
+    std::numeric_limits<float>::infinity(),
+    -std::numeric_limits<float>::infinity(),
+    .125f,
+    .5f,
+    .25f
+  };
+  process(dirty);
+  check(dirty == std::array{0.f, 0.f, 0.f, .125f, .5f, .25f});
+  std::puts("peak_test,nonfinite,3,0,0,0");
+  IXAPO_UnlockForProcess(limiter);
+  check(IXAPO_Release(limiter) == 0);
+}
+
 auto hardware(byte_buffer const& bytes) -> void {
   using namespace std::chrono_literals;
   AudioSystem a(audio_output_mode::auto_xaudio2, {}, true);
@@ -390,6 +536,13 @@ auto hardware(byte_buffer const& bytes) -> void {
     check(!status.hresult && status.buffers_submitted >= 3 && status.frames_played > 0);
   else check(status.hresult < 0);
   if (status.mode == audio_output_mode::auto_xaudio2) {
+    check(status.limiter_active && status.submix_voices_created == 4 && status.commits);
+    check(a.set_division_volume(division::bgm, 50) && a.set_division(*h, division::bgm));
+    auto const expected = static_cast<float>(woo_gain(.5));
+    for (unsigned i = 0; i < 200 && !a.output_status().reroutes; ++i) std::this_thread::sleep_for(5ms);
+    check(a.output_status().reroutes && a.output_status().division_gains[0] == expected);
+    check(a.set_volume(*h, 50) && std::abs(a.voice_snapshot(*h)->gain - woo_gain(.25)) < 1e-7);
+    check(a.set_division(*h, division::voice).has_value());
     check(a.set_volume(*h, 0).has_value());
     auto p = style(bytes, a.voice_snapshot(*h)->stream);
     check(p.retrigger_if_playing);
@@ -430,6 +583,8 @@ auto hardware(byte_buffer const& bytes) -> void {
   a.quiesce();
   if (status.mode == audio_output_mode::auto_xaudio2) {
     auto const done = a.output_status();
+    check(done.submix_voices_created==done.submix_voices_destroyed && done.commits>status.commits);
+    std::printf("submix=%llu/%llu limiter=%d commits=%llu routes=%llu\n",done.submix_voices_created,done.submix_voices_destroyed,done.limiter_active,done.commits,done.reroutes);
     std::printf("shutdown created=%llu released=%llu HRESULT=0x%08X\n",
                 done.source_voices_created, done.source_voices_destroyed, unsigned(done.hresult));
     check(
@@ -640,6 +795,7 @@ auto odd_sized_final_wav_chunk() -> void {
 }  // namespace
 
 auto main() -> int {
+  peak_limiter();
   for (auto format: {codec::wav, codec::ogg, codec::mp3})
     for (bool small: {true, false}) {
       PlayParams p{.loop_enable = true, .loop_start = 1, .loop_end = 2};

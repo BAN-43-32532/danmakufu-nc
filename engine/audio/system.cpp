@@ -2,6 +2,11 @@ module;
 #include <cstdlib>
 #include <objbase.h>
 #include <windows.h>
+// The Windows SDK packs XAPO records at one byte. WinLibs omits that
+// pragma, but XAudio2 passes 12-byte lock records on x64.
+#include <pshpack1.h>
+#include <xapo.h>
+#include <poppack.h>
 #include <xaudio2.h>
 
 module dnc.engine.audio;
@@ -14,6 +19,203 @@ auto woo_gain(double rate) -> double {
   if (rate >= 1) return 1;
   auto const db = 33.2 * std::log10(rate);
   return std::pow(10.0, db / 20.0);
+}
+
+namespace {
+// This is the Windows IXAPO ABI. Only the audio processor touches the envelope.
+static_assert(sizeof(XAPO_LOCKFORPROCESS_BUFFER_PARAMETERS) == sizeof(void*) + sizeof(UINT32));
+static_assert(alignof(XAPO_PROCESS_BUFFER_PARAMETERS) == 1);
+struct PeakLimiter {
+  IXAPO     interface_{&table};
+  IXAPOVtbl table{
+    query,
+    add_ref,
+    release,
+    properties,
+    support,
+    support,
+    initialize,
+    reset,
+    lock,
+    unlock,
+    process,
+    frames,
+    frames
+  };
+  std::atomic<ULONG>     references{1};
+  UINT32                 channels{}, sample_rate{};
+  float                  coefficient{}, gain{1};
+  static constexpr float ceiling = 1.0f;
+
+  static auto self(IXAPO* object) noexcept -> PeakLimiter& { return *reinterpret_cast<PeakLimiter*>(object); }
+
+  static auto STDMETHODCALLTYPE query(IXAPO* object, REFIID id, void** out) noexcept -> HRESULT {
+    if (!out) return E_POINTER;
+    *out = nullptr;
+    constexpr IID unknown{
+      0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}
+    };
+    constexpr IID xapo{
+      0xa410b984, 0x9839, 0x4819, {0xa0, 0xbe, 0x28, 0x56, 0xae, 0x6b, 0x3a, 0xdb}
+    };
+    if (id != unknown && id != xapo) return E_NOINTERFACE;
+    *out = object;
+    add_ref(object);
+    return S_OK;
+  }
+
+  static auto STDMETHODCALLTYPE add_ref(IXAPO* object) noexcept -> ULONG {
+    return self(object).references.fetch_add(1, std::memory_order_relaxed) + 1;
+  }
+
+  static auto STDMETHODCALLTYPE release(IXAPO* object) noexcept -> ULONG {
+    auto&      limiter = self(object);
+    auto const left    = limiter.references.fetch_sub(1, std::memory_order_acq_rel) - 1;
+    if (!left) delete &limiter;
+    return left;
+  }
+
+  static auto STDMETHODCALLTYPE properties(IXAPO*, XAPO_REGISTRATION_PROPERTIES** out) noexcept -> HRESULT {
+    if (!out) return E_POINTER;
+    *out = static_cast<XAPO_REGISTRATION_PROPERTIES*>(CoTaskMemAlloc(sizeof(XAPO_REGISTRATION_PROPERTIES)));
+    if (!*out) return E_OUTOFMEMORY;
+    **out = {
+      {0x52500415, 0xaf9b, 0x44a6, {0x87, 0x6d, 0x97, 0x18, 0x2e, 0xfd, 0xb6, 0x03}},
+      L"dnc Peak Limiter",
+      L"Danmakufu: New Classic",
+      1,
+      0,
+      0x3f,
+      1,
+      1,
+      1,
+      1
+    };
+    return S_OK;
+  }
+
+  static auto valid(WAVEFORMATEX const& wave) noexcept -> bool {
+    if (
+      wave.nChannels < 1
+      || wave.nChannels > 8
+      || wave.nSamplesPerSec < 1000
+      || wave.nSamplesPerSec > 200000
+      || wave.wBitsPerSample != 32
+      || wave.nBlockAlign != 4 * wave.nChannels
+      || wave.nAvgBytesPerSec != wave.nBlockAlign * wave.nSamplesPerSec
+    )
+      return false;
+    if (wave.wFormatTag == WAVE_FORMAT_IEEE_FLOAT) return true;
+    if (wave.wFormatTag != WAVE_FORMAT_EXTENSIBLE || wave.cbSize < 22) return false;
+    auto const&    ex = *reinterpret_cast<WAVEFORMATEXTENSIBLE const*>(&wave);
+    constexpr GUID ieee_float{
+      3, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71}
+    };
+    GUID subtype{};
+    std::memcpy(&subtype, &ex.SubFormat, sizeof(subtype));
+    return subtype == ieee_float && ex.Samples.wValidBitsPerSample == 32;
+  }
+
+  static auto STDMETHODCALLTYPE
+  support(IXAPO*, WAVEFORMATEX const* fixed, WAVEFORMATEX const* asked, WAVEFORMATEX** suggestion) noexcept -> HRESULT {
+    if (suggestion) *suggestion = nullptr;
+    if (!asked) return E_POINTER;
+    if (
+      valid(*asked)
+      && (!fixed || (valid(*fixed) && fixed->nChannels == asked->nChannels && fixed->nSamplesPerSec == asked->nSamplesPerSec))
+    )
+      return S_OK;
+    if (suggestion) {
+      auto const& base  = fixed ? *fixed : *asked;
+      auto const  count = std::clamp<WORD>(base.nChannels, 1, 8);
+      auto const  rate  = base.nSamplesPerSec >= 1000 && base.nSamplesPerSec <= 200000 ? base.nSamplesPerSec : 48000UL;
+      *suggestion       = static_cast<WAVEFORMATEX*>(CoTaskMemAlloc(sizeof(WAVEFORMATEX)));
+      if (!*suggestion) return E_OUTOFMEMORY;
+      **suggestion = {WAVE_FORMAT_IEEE_FLOAT, count, rate, rate * count * 4, static_cast<WORD>(count * 4), 32, 0};
+    }
+    // MinGW's xapo.h omits XAPO_E_FORMAT_UNSUPPORTED.
+    return MAKE_HRESULT(SEVERITY_ERROR, 0x897, 1);
+  }
+
+  static auto STDMETHODCALLTYPE initialize(IXAPO*, void const*, UINT32 size) noexcept -> HRESULT {
+    return size ? E_INVALIDARG : S_OK;
+  }
+
+  static auto STDMETHODCALLTYPE reset(IXAPO* object) noexcept -> void { self(object).gain = 1; }
+
+  static auto STDMETHODCALLTYPE lock(
+    IXAPO*                                       object,
+    UINT32                                       inputs,
+    XAPO_LOCKFORPROCESS_BUFFER_PARAMETERS const* in,
+    UINT32                                       outputs,
+    XAPO_LOCKFORPROCESS_BUFFER_PARAMETERS const* out
+  ) noexcept -> HRESULT {
+    if (inputs != 1 || outputs != 1 || !in || !out || !in->pFormat || !out->pFormat) return E_INVALIDARG;
+    auto const hr = support(object, in->pFormat, out->pFormat, nullptr);
+    if (FAILED(hr)) return hr;
+    auto& state       = self(object);
+    state.channels    = in->pFormat->nChannels;
+    state.sample_rate = in->pFormat->nSamplesPerSec;
+    state.coefficient = std::exp(-1.0f / (static_cast<float>(state.sample_rate) * 0.060f));
+    state.gain        = 1;
+    return S_OK;
+  }
+
+  static auto STDMETHODCALLTYPE unlock(IXAPO* object) noexcept -> void { reset(object); }
+
+  static auto STDMETHODCALLTYPE frames(IXAPO*, UINT32 count) noexcept -> UINT32 { return count; }
+
+  auto relax(float decay) noexcept -> void {
+    if (decay >= 1) return;
+    auto const next = 1.0f - (1.0f - gain) * decay;
+    gain            = (1.0f - next < 1e-6f || next == gain) ? 1.0f : next;
+  }
+
+  static auto STDMETHODCALLTYPE process(
+    IXAPO*                                object,
+    UINT32                                inputs,
+    XAPO_PROCESS_BUFFER_PARAMETERS const* in,
+    UINT32                                outputs,
+    XAPO_PROCESS_BUFFER_PARAMETERS*       out,
+    WINBOOL                               enabled
+  ) noexcept -> void {
+    if (inputs != 1 || outputs != 1 || !in || !out) return;
+    auto&      state     = self(object);
+    auto const count     = in->ValidFrameCount;
+    out->ValidFrameCount = count;
+    out->BufferFlags     = in->BufferFlags;
+    if (!enabled) {
+      state.gain = 1;
+      return;
+    }
+    if (in->BufferFlags == XAPO_BUFFER_SILENT) {
+      state.relax(std::pow(state.coefficient, static_cast<float>(count)));
+      return;
+    }
+    auto* samples = static_cast<float*>(in->pBuffer);
+    for (UINT32 i = 0; i < count; ++i, samples += state.channels) {
+      float      peak{};
+      auto const frame = std::span(samples, state.channels);
+      for (auto& sample: frame) {
+        if (!std::isfinite(sample)) sample = 0;
+        peak = std::max(peak, std::abs(sample));
+      }
+      if (peak > ceiling) state.gain = std::min(state.gain, ceiling / peak);
+      else if (state.gain < 1) state.relax(state.coefficient);
+      if (state.gain < 1)
+        for (auto& sample: frame) sample = std::clamp(sample * state.gain, -ceiling, ceiling);
+    }
+  }
+};
+
+static_assert(std::is_standard_layout_v<PeakLimiter> && offsetof(PeakLimiter, interface_) == 0);
+}  // namespace
+
+// Expose only the native COM factory to the ABI test. The portable audio
+// interface never imports SDK types. The caller releases its initial reference.
+extern "C" auto dnc_create_peak_limiter() noexcept -> IXAPO* {
+  auto* limiter = new (std::nothrow) PeakLimiter;
+  return limiter ? &limiter->interface_ : nullptr;
 }
 
 // Owned exclusively by the worker. No XAudio2 call needs the control mutex.
@@ -56,31 +258,33 @@ struct Endpoint {
     if (SUCCEEDED(hr)) {
       std::lock_guard lock(mutex);
       ++output.commits;
-      output.reroutes += std::exchange(reroutes, 0);
+      output.division_gains = previous;
+      output.reroutes      += std::exchange(reroutes, 0);
     }
     return hr;
   }
 
   auto attach_limiter() -> HRESULT {
-    using Factory = HRESULT(WINAPI*)(REFCLSID, IUnknown**, void const*, UINT32);
-    constexpr GUID clsid{
-      0xc4137916, 0x2be1, 0x46fd, {0x85, 0x99, 0x44, 0x15, 0x36, 0xf4, 0x98, 0x56}
-    };
-    auto const create = std::bit_cast<Factory>(GetProcAddress(module, "CreateFX"));
-    if (!create) return E_NOINTERFACE;
-    IUnknown*                        effect{};
-    constexpr MasteringLimiterParams params{};
-    auto                             hr = create(clsid, &effect, &params, sizeof(params));
-    if (FAILED(hr)) return hr;
-    XAUDIO2_EFFECT_DESCRIPTOR descriptor{effect, TRUE, 2};
+    auto effect = dnc_create_peak_limiter();
+    if (!effect) return E_OUTOFMEMORY;
+    XAUDIO2_EFFECT_DESCRIPTOR descriptor{reinterpret_cast<IUnknown*>(effect), TRUE, 2};
     XAUDIO2_EFFECT_CHAIN      chain{1, &descriptor};
-    hr = IXAudio2SubmixVoice_SetEffectChain(limiter_bus, &chain);
-    if (SUCCEEDED(hr)) {
-      hr = IXAudio2SubmixVoice_SetEffectParameters(limiter_bus, 0, &params, sizeof(params), XAUDIO2_COMMIT_NOW);
-      if (FAILED(hr)) static_cast<void>(IXAudio2SubmixVoice_SetEffectChain(limiter_bus, nullptr));
-    }
-    IUnknown_Release(effect);
+    auto const                hr = IXAudio2SubmixVoice_SetEffectChain(limiter_bus, &chain);
+    IXAPO_Release(effect);
     return hr;
+  }
+
+  std::array<float, 3> previous{1, 1, 1};
+
+  auto set_groups(std::array<double, 3> const& rates) -> HRESULT {
+    for (std::size_t i = 0; i < rates.size(); ++i) {
+      auto const gain = static_cast<float>(woo_gain(rates[i] / 100.0));
+      if (gain == previous[i]) continue;
+      auto const hr = IXAudio2SubmixVoice_SetVolume(division_buses[i], gain, operation());
+      if (FAILED(hr)) return hr;
+      previous[i] = gain;
+    }
+    return S_OK;
   }
 
   auto bus(division group) const noexcept -> IXAudio2Voice* {
@@ -128,7 +332,7 @@ struct Endpoint {
     hr = make_bus(&limiter_bus, 1, master);
     if (FAILED(hr)) return hr;
     auto const active = SUCCEEDED(attach_limiter());
-    if (!active) io::diagnostic("xaudio2 FXMasteringLimiter unavailable, using dry submix\n");
+    if (!active) io::diagnostic("xaudio2 peak limiter unavailable, using dry submix\n");
     for (auto& group: division_buses) {
       hr = make_bus(&group, 0, limiter_bus);
       if (FAILED(hr)) return hr;
@@ -244,11 +448,10 @@ struct Channel {
   }
 
   auto flush(Endpoint& endpoint) -> HRESULT {
-    auto hr = IXAudio2SourceVoice_Stop(voice, 0, endpoint.operation());
-    if (SUCCEEDED(hr)) hr = IXAudio2SourceVoice_FlushSourceBuffers(voice);
-    started  = false;
-    revision = 0;
-    handle   = {};
+    auto const hr = IXAudio2SourceVoice_Stop(voice, 0, endpoint.operation());
+    started       = false;
+    revision      = 0;
+    handle        = {};
     return hr;
   }
 
@@ -288,7 +491,7 @@ struct Channel {
       levels_dirty = true;
       ++endpoint.reroutes;
     }
-    // snapshot already folds division_volume into the Woo gain. Buses stay at unity.
+    // The source carries only its own Woo gain. Stage 0 applies the division gain once.
     if (levels_dirty || vol != last_volume) {
       hr = IXAudio2SourceVoice_SetVolume(voice, vol, endpoint.operation());
       if (FAILED(hr)) return hr;
@@ -541,6 +744,12 @@ struct AudioSystem::Impl {
 
       auto retire(Endpoint& endpoint, std::unique_ptr<Channel> ch) -> HRESULT {
         if (!ch) return S_OK;
+        // The previous pump already committed Stop for an idle standby.
+        // It can serve a replacement generation in this pump without a third voice.
+        if (!ch->started && !ch->busy()) {
+          destroyed += pool.recycle(std::move(ch), idle_cap);
+          return S_OK;
+        }
         auto const flush_hr = ch->flush(endpoint);
         if (FAILED(flush_hr)) {
           ++destroyed;
@@ -552,16 +761,27 @@ struct AudioSystem::Impl {
 
       // Deferred Stop still owns PCM until CommitChanges. Never recycle or evict
       // a voice while the current operation set references it.
-      auto committed() -> void {
+      auto committed() -> HRESULT {
+        // FlushSourceBuffers is immediate. Before CommitChanges the playing
+        // buffer would survive the flush and strand a stopped standby voice.
+        for (auto& pair: voices)
+          if (pair.standby && pair.standby->busy()) {
+            auto const hr = IXAudio2SourceVoice_FlushSourceBuffers(pair.standby->voice);
+            if (FAILED(hr)) return hr;
+          }
         for (auto& ch: stopping) {
+          auto const hr = IXAudio2SourceVoice_FlushSourceBuffers(ch->voice);
+          if (FAILED(hr)) return hr;
           if (ch->busy()) push_draining(std::move(ch));
           else destroyed += pool.recycle(std::move(ch), idle_cap);
         }
         stopping.clear();
+        return S_OK;
       }
 
       auto drain() -> void {
         for (std::size_t i = 0; i < draining.size();) {
+          if (draining[i]->busy()) static_cast<void>(IXAudio2SourceVoice_FlushSourceBuffers(draining[i]->voice));
           if (!draining[i]->busy()) {
             destroyed  += pool.recycle(std::move(draining[i]), idle_cap);
             draining[i] = std::move(draining.back());
@@ -588,11 +808,13 @@ struct AudioSystem::Impl {
       if (FAILED(hr)) return hr;
       work.clear();
       retired.clear();
-      auto const now = std::chrono::steady_clock::now();
-      auto const dt  = std::chrono::duration<double>(now - last).count();
-      last           = now;
+      std::array<double, 3> rates{};
+      auto const            now = std::chrono::steady_clock::now();
+      auto const            dt  = std::chrono::duration<double>(now - last).count();
+      last                      = now;
       {
         std::lock_guard guard(mutex);
+        rates = divisions;
         retired.reserve(slots.size());
         for (std::uint32_t i = 0; i < slots.size(); ++i) {
           auto& slot = slots[i];
@@ -609,11 +831,13 @@ struct AudioSystem::Impl {
       }
       // Batch Woo's gain curve after releasing the control lock. XAudio2 owns PCM mixing.
       gains.resize(work.size());
-      for (std::size_t i = 0; i < work.size(); ++i) gains[i] = static_cast<float>(work[i].state.gain);
+      for (std::size_t i = 0; i < work.size(); ++i) gains[i] = static_cast<float>(work[i].state.volume / 100.0);
       plan.gain(gains);
       for (std::size_t i = 0; i < work.size(); ++i) work[i].state.gain = gains[i];
 
       if (++endpoint.operation_set == 0) ++endpoint.operation_set;
+      hr = endpoint.set_groups(rates);
+      if (FAILED(hr)) return hr;
       rack.drain();
       std::size_t w = 0;
       for (std::uint32_t i = 0; i < rack.voices.size(); ++i) {
@@ -649,7 +873,7 @@ struct AudioSystem::Impl {
           }
           pair.active.swap(pair.standby);
           if (pair.active && pair.active->busy()) {
-            hr = pair.active->flush(endpoint);
+            hr = IXAudio2SourceVoice_FlushSourceBuffers(pair.active->voice);
             if (FAILED(hr)) return hr;
             if (pair.active->busy()) rack.stopping.push_back(std::move(pair.active));
           }
@@ -711,7 +935,8 @@ struct AudioSystem::Impl {
       }
       hr = endpoint.commit();
       if (FAILED(hr)) return hr;
-      rack.committed();
+      hr = rack.committed();
+      if (FAILED(hr)) return hr;
       wait(stop);
     }
     return S_OK;

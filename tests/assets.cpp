@@ -65,6 +65,7 @@ auto replay_shots(fs::path const& log, std::string const& name, std::span<std::b
     if (status.source_voices_created == status.source_voices_destroyed) break;
     std::this_thread::sleep_for(2ms);
   }
+  audio.quiesce();
   auto const status = audio.output_status();
   std::cout
     << "XAudio2 "
@@ -79,11 +80,15 @@ auto replay_shots(fs::path const& log, std::string const& name, std::span<std::b
     << status.source_voices_created
     << " destroyed="
     << status.source_voices_destroyed
+    << " submix=" << status.submix_voices_created << "/" << status.submix_voices_destroyed
+    << " limiter=" << status.limiter_active << " commits=" << status.commits
     << " HRESULT="
     << status.hresult
     << std::endl;
   return status.mode == audio_output_mode::auto_xaudio2
       && !status.hresult
+      && status.limiter_active && status.commits && status.submix_voices_created == 4
+      && status.submix_voices_created == status.submix_voices_destroyed
       && status.source_starts == expected
       && status.source_voices_created == 2
       && status.source_voices_destroyed == status.source_voices_created;
