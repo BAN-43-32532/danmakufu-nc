@@ -597,22 +597,7 @@ auto ScriptClientBase::Func_SetScriptResult(value const& result) -> void {
 }
 
 double gstd::evaluate(NumericBinding id, double x, double y) {
-  switch (id) {
-  case NumericBinding::min: return x <= y ? x : y;
-  case NumericBinding::max: return x >= y ? x : y;
-  case NumericBinding::power: return ::engine::math::pow(x,y);
-  case NumericBinding::log: return ::engine::math::log(x);
-  case NumericBinding::log10: return ::engine::math::log10(x);
-  case NumericBinding::sin: return ::engine::math::sin(Math::DegreeToRadian(x));
-  case NumericBinding::cos: return ::engine::math::cos(Math::DegreeToRadian(x));
-  case NumericBinding::tan: return ::engine::math::tan(Math::DegreeToRadian(x));
-  case NumericBinding::asin: return Math::RadianToDegree(::engine::math::asin(x));
-  case NumericBinding::acos: return Math::RadianToDegree(::engine::math::acos(x));
-  case NumericBinding::atan: return Math::RadianToDegree(::engine::math::atan(x));
-  case NumericBinding::atan2: return Math::RadianToDegree(::engine::math::atan2(x, y));
-  case NumericBinding::none: break;
-  }
-  std::abort();
+  return ::engine::script::evaluate_numeric(id, x, y);
 }
 
 auto ScriptClientBase::Func_Min(double x, double y) -> double {
