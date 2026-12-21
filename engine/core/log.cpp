@@ -13,10 +13,36 @@ import dnc.engine.unicode;
 namespace engine::log {
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 auto sanitize_path(std::wstring_view path, std::wstring_view root) -> std::wstring {
+  // Only lexical reduction is needed. Do not consult the process working directory
+  // or pull the filesystem and locale backends into the configuration utility.
   auto normalize = [](std::wstring_view input) {
-    std::wstring result(input);
-    std::ranges::replace(result, L'\\', L'/');
-    return std::filesystem::path(result).lexically_normal().generic_wstring();
+    std::wstring text(input);
+    std::ranges::replace(text, L'\\', L'/');
+    std::wstring_view rest(text);
+    bool const        unc = rest.starts_with(L"//");
+    std::wstring      result;
+    if (unc) result = L"//";
+    else if (rest.size() > 1 && rest[1] == L':') {
+      result = rest.substr(0, 2);
+      rest.remove_prefix(2);
+      if (rest.starts_with(L'/')) result += L'/';
+    } else if (rest.starts_with(L'/')) result = L"/";
+    auto const                     boundary = result.size();
+    std::vector<std::wstring_view> parts;
+    for (auto part: rest | std::views::split(L'/')) {
+      std::wstring_view name(part);
+      if (name.empty() || name == L".") continue;
+      if (name == L"..") {
+        if (parts.size() > (unc ? 2u : 0u) && parts.back() != L"..") parts.pop_back();
+        else if (!boundary) parts.push_back(name);
+      } else parts.push_back(name);
+    }
+    for (auto part: parts) {
+      if (result.size() > boundary) result += L'/';
+      result.append(part);
+    }
+    if (!result.empty() && rest.ends_with(L'/') && !result.ends_with(L'/')) result += L'/';
+    return result;
   };
   auto value = normalize(path);
   auto base  = normalize(root);
