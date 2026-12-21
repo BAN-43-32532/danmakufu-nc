@@ -8,34 +8,21 @@ import dnc.engine.shader;
 import dnc.engine.graphics;
 import dnc.engine.presentation;
 import dnc.engine.text;
+import dnc.engine.preload;
 
 namespace directx {
 namespace gfx = engine::graphics;
 class Texture;
 class TextureData;
 
-struct GpuImage {
-  engine::image::Image     pixels;
-  std::vector<std::byte> encoded;
-  bool keyed{};
-  gfx::SceneEpoch::Stamp stamp;
-  std::uint64_t cost{};
-  bool                     target{}, glyph{};
-  engine::text::glyph_page page;
-  gfx::TextureHandle       handle{}, mip{};
-  gfx::RenderTargetHandle  rt{};
-};
-
-struct GpuEffect {
-  engine::shader::Program program;
-  gfx::ShaderHandle       handle{};
-};
+using engine::preload::GpuImage;
+using engine::preload::GpuEffect;
 
 using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
 
 using BackendRequest = engine::presentation::BackendRequest;
 
-struct GraphicsSession {
+struct GraphicsSession : engine::preload::Residency {
  private:
   using backend_kind = engine::presentation::Backend;
   engine::presentation::Output local_;
@@ -58,14 +45,7 @@ struct GraphicsSession {
   std::vector<PendingImage> pending_;
   std::vector<gfx::SpriteInstance> instances_;
   gfx::ScratchArena arena_;
-  gfx::SceneEpoch epoch_;
-  gfx::MemoryBudget budget_;
-  std::uint64_t resident_{}, hits_{}, uploaded_{}, retired_{};
-  std::size_t scan_{}, oldest_{}, effect_scan_{};
-  bool refresh_budget_{}, sweeping_{};
   int scene_{-1};
-  auto evict(std::size_t index) -> void;
-  auto maintain() -> bool;
 
   struct Snapshot {
     unsigned                width, height;
@@ -83,26 +63,34 @@ struct GraphicsSession {
 
  public:
   void bind(engine::presentation::Output& owner) { device_owner_=&owner; }
-  ~GraphicsSession() { release_scratch(); }
+  ~GraphicsSession() { release_scratch(); epoch_.advance(); finish_retirements(); }
 
   BackendRequest request;
 
   auto active() const -> bool { return device_owner_->active(); }
 
-  // Optional application cap, always subordinate to the current DXGI budget.
-  std::uint64_t cache_limit = UINT64_MAX;
+  auto preload(std::span<std::shared_ptr<GpuImage> const> items) -> bool {
+    return active() && bool(with_renderer([&](auto& gpu){return upload(gpu,items);}));
+  }
 
-  auto scene(int next) noexcept -> void {
-    if (scene_ != next) {
-      scene_ = next;
-      epoch_.advance();
-    }
+  auto scene(int next) -> void {
+    if(scene_==next)return;
+    scene_=next;
+    ++retirement.scene_changes;
+    epoch_.advance();
+    if(active())with_renderer([&](auto& gpu){static_cast<void>(consume(gpu,atlas));});
   }
 
   auto drain_retired_step() -> bool {
-    if (!active()) return false;
-    if (with_renderer([](auto& r) { return r.drain_retired_step(); })) return true;
-    return maintain();
+    return active() && with_renderer([&](auto& gpu){return step(gpu,[&]{failed=true;});});
+  }
+  auto finish_retirements() -> bool {
+    if(!active())return true;
+    sweeping_=false;
+    begin_sweep();
+    if(!with_renderer([](auto& gpu){return gpu.wait_idle();}))return false;
+    while(drain_retired_step()){}
+    return !retirement.pending && !failed;
   }
 
   gfx::SubmissionTimes times{};
@@ -125,8 +113,6 @@ struct GraphicsSession {
   gfx::sprite_filter sprite_filter{gfx::sprite_filter::linear};
   gfx::RenderTargetHandle                                canvas{}, output{}, current{};
   gfx::RenderFrame                                       frame;
-  std::vector<std::shared_ptr<GpuImage>>                 images;
-  std::vector<std::shared_ptr<GpuEffect>>                effects;
   gfx::ShaderBinding                                     binding;
   woo::Mat4                                              world = woo::m::identity(), view = world, projection = world;
   Light                                                  light;
@@ -137,7 +123,6 @@ struct GraphicsSession {
   gfx::alpha_compare                                     comparison{gfx::alpha_compare::greater};
   unsigned                                               queued_draws{};
   unsigned long long                                     passes{};
-  std::map<engine::text::glyph_page, gfx::TextureHandle> old_pages;
 
   auto raster_scale() const -> float { return std::max({1.f, dpi, scale}); }
 
@@ -146,7 +131,6 @@ struct GraphicsSession {
   gfx::FogParams                  fog{};
   engine::text::GlyphAtlas        atlas{2048};
   gfx::TextureHandle              glyph_map{};
-  std::vector<gfx::TextureHandle> stale_maps;
   unsigned long long              draws{}, meshes{}, shaders{}, letters{}, targets{}, fonts{}, frames{}, recoveries{};
   bool                            failed{};
   auto                            start() -> bool;

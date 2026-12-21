@@ -1315,59 +1315,103 @@ auto D3d12Backend::create_texture(
   std::span<std::byte const> rgba,
   TextureDesc                desc
 ) -> result<TextureHandle> {
+  TextureUpload const item{width, height, format, rgba, desc};
+  auto                handles = create_textures({&item, 1});
+  if (!handles) return std::unexpected(handles.error());
+  return handles->front();
+}
+
+auto D3d12Backend::create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
-  auto&       d = *impl_;
-  DXGI_FORMAT native{};
-  switch (format) {
-  case pixel_format::rgba8_unorm: native = color_format; break;
-  case pixel_format::bgra8_unorm: native = DXGI_FORMAT_B8G8R8A8_UNORM; break;
-  case pixel_format::r8_unorm   : native = DXGI_FORMAT_R8_UNORM; break;
-  default                       : return std::unexpected(error::unsupported_format);
-  }
-  auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
-  if (!width || !height || width > 16384 || height > 16384 || rgba.size() != std::size_t{width} * height * channels)
-    return bad_argument;
-  auto const levels = desc.generate_mipmaps ? std::bit_width(std::max(width, height)) : 1u;
-  auto       handle = d.allocate(width, height, native, false, levels);
-  if (!handle) return handle;
-  auto&                                           surface = d.surfaces[handle->index];
-  std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> layouts(levels);
-  D3D12_RESOURCE_DESC const                       resource_desc = ID3D12Resource_GetDesc(surface.resource.get());
-  UINT64                                          total{};
-  ID3D12Device_GetCopyableFootprints(
-    d.device.get(), &resource_desc, 0, levels, 0, layouts.data(), nullptr, nullptr, &total
-  );
-  if (!d.check(d.copy.begin(d.device.get(), total))) {
-    d.release(handle->index);
-    return unavailable;
-  }
-  auto& slot = d.copy.current();
-  surface.activate(slot.commands.get());
-  auto                   dst = subresource(surface);
-  std::vector<std::byte> previous;
-  for (unsigned level = 0; level < levels; ++level) {
-    auto const& layout = layouts[level];
-    auto const& fp     = layout.Footprint;
-    if (level) {
-      auto const& parent = layouts[level - 1].Footprint;
-      previous           = next_level(rgba, {parent.Width, parent.Height}, channels);
-      rgba               = previous;
+  auto& d = *impl_;
+
+  struct Copy {
+    std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, 15> layouts;
+    UINT64                                             bytes{};
+  };
+
+  std::vector<TextureHandle> handles;
+  handles.reserve(uploads.size());
+  std::vector<Copy> entries(uploads.size());
+  auto const        prepare = [&](TextureUpload const& item, Copy& entry) -> status {
+    auto const& [width, height, format, rgba, desc] = item;
+    DXGI_FORMAT native{};
+    switch (format) {
+    case pixel_format::rgba8_unorm: native = color_format; break;
+    case pixel_format::bgra8_unorm: native = DXGI_FORMAT_B8G8R8A8_UNORM; break;
+    case pixel_format::r8_unorm   : native = DXGI_FORMAT_R8_UNORM; break;
+    default                       : return std::unexpected(error::unsupported_format);
     }
-    auto const row = std::size_t{fp.Width} * channels;
-    for (unsigned y = 0; y < fp.Height; ++y)
-      std::memcpy(slot.mapped + layout.Offset + std::size_t{y} * fp.RowPitch, rgba.data() + row * y, row);
-    D3D12_TEXTURE_COPY_LOCATION src{};
-    src.pResource        = slot.upload.get();
-    src.Type             = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    src.PlacedFootprint  = layout;
-    dst.SubresourceIndex = level;
-    ID3D12GraphicsCommandList_CopyTextureRegion(slot.commands.get(), &dst, 0, 0, 0, &src, nullptr);
+    auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
+    if (!width || !height || width > 16384 || height > 16384 || rgba.size() != std::size_t{width} * height * channels)
+      return bad_argument;
+    auto const levels = desc.generate_mipmaps ? std::bit_width(std::max(width, height)) : 1u;
+    auto       handle = d.allocate(width, height, native, false, levels);
+    if (!handle) return std::unexpected(handle.error());
+    handles.push_back(*handle);
+    auto const resource = ID3D12Resource_GetDesc(d.surfaces[handle->index].resource.get());
+    ID3D12Device_GetCopyableFootprints(
+      d.device.get(), &resource, 0, levels, 0, entry.layouts.data(), nullptr, nullptr, &entry.bytes
+    );
+    entry.bytes = (entry.bytes + 511) & ~UINT64{511};
+    return {};
+  };
+  for (auto const& item: uploads) {
+    if (auto ok = prepare(item, entries[handles.size()]); !ok) {
+      for (auto h: handles) d.release(h.index);
+      return std::unexpected(ok.error());
+    }
   }
-  if (!d.check(d.copy.execute(d.device.get()))) {
-    d.release(handle->index);
-    return unavailable;
+  auto const rollback = [&] {
+    for (auto h: handles) static_cast<void>(d.retire(h));
+  };
+  // Keep a single oversized texture intact. All other packets fit the staging budget.
+  constexpr UINT64 block = 32u << 20;
+  for (std::size_t first = 0; first < uploads.size();) {
+    auto   end = first;
+    UINT64 total{};
+    do { total += entries[end++].bytes; } while (end < uploads.size() && total + entries[end].bytes <= block);
+    if (!d.check(d.copy.begin(d.device.get(), total))) {
+      rollback();
+      return unavailable;
+    }
+    auto&  slot = d.copy.current();
+    UINT64 offset{};
+    for (; first < end; ++first) {
+      auto&      surface  = d.surfaces[handles[first].index];
+      auto&      layouts  = entries[first].layouts;
+      auto const levels   = surface.levels;
+      auto       rgba     = uploads[first].data;
+      auto const channels = uploads[first].format == pixel_format::r8_unorm ? 1u : 4u;
+      surface.activate(slot.commands.get());
+      auto                   dst = subresource(surface);
+      std::vector<std::byte> previous;
+      for (unsigned level = 0; level < levels; ++level) {
+        auto& layout   = layouts[level];
+        layout.Offset += offset;
+        auto const& fp = layout.Footprint;
+        if (level) {
+          auto const& parent = layouts[level - 1].Footprint;
+          previous           = next_level(rgba, {parent.Width, parent.Height}, channels);
+          rgba               = previous;
+        }
+        auto const row = std::size_t{fp.Width} * channels;
+        for (unsigned y = 0; y < fp.Height; ++y)
+          std::memcpy(slot.mapped + layout.Offset + std::size_t{y} * fp.RowPitch, rgba.data() + row * y, row);
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource        = slot.upload.get();
+        src.Type             = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint  = layout;
+        dst.SubresourceIndex = level;
+        ID3D12GraphicsCommandList_CopyTextureRegion(slot.commands.get(), &dst, 0, 0, 0, &src, nullptr);
+      }
+      offset+=entries[first].bytes;
+    }
+    if(!d.check(d.copy.execute(d.device.get()))){rollback();return unavailable;}
+    ++d.stats.copy_batches;
   }
-  return handle;
+  d.stats.texture_uploads+=handles.size();
+  return handles;
 }
 
 auto D3d12Backend::create_shader(shader::Program const& program) -> result<ShaderHandle> {
@@ -1490,6 +1534,15 @@ auto D3d12Backend::destroy_render_target(RenderTargetHandle target) -> status {
   return impl_->retire(target);
 }
 
+auto D3d12Backend::pending_retirements() const noexcept -> std::size_t {
+  return impl_ ? impl_->retired.size() : 0;
+}
+
+auto D3d12Backend::wait_idle() -> status {
+  if (!impl_ || !impl_->idle()) return unavailable;
+  return {};
+}
+
 auto D3d12Backend::drain_retired_step() -> bool {
   if (!impl_ || !impl_->ready()) return false;
   auto const item = impl_->retired.front();
@@ -1506,7 +1559,7 @@ auto D3d12Backend::drain_retired_step() -> bool {
   } else impl_->release(item.index);
   impl_->retired.pop_front();
   ++impl_->stats.retired_resources;
-  return impl_->ready();
+  return true;
 }
 
 auto D3d12Backend::submit(RenderFrame const& frame) -> status {

@@ -1,0 +1,254 @@
+export module dnc.engine.preload;
+import std;
+import dnc.engine.content;
+import dnc.engine.jobs;
+import dnc.engine.image;
+import dnc.engine.graphics;
+import dnc.engine.shader;
+import dnc.engine.text;
+
+export namespace engine::preload {
+struct FontWarmup {
+  std::string     utf8;
+  text::TextStyle style;
+};
+
+struct PreloadManifest {
+  std::vector<std::wstring> textures;
+  std::vector<FontWarmup>   fonts;
+};
+
+struct DecodedTexture {
+  std::wstring           path;
+  std::uint64_t          ticket{};
+  image::Image           pixels;
+  std::vector<std::byte> encoded;
+  bool                   keyed{};
+};
+
+// Only the main thread installs handles. A script can outlive a scene, so the
+// cache keeps one reference until both the last client and GPU are finished.
+struct GpuImage {
+  image::Image                 pixels;
+  std::vector<std::byte>       encoded;
+  bool                         keyed{};
+  graphics::SceneEpoch::Stamp  stamp;
+  std::uint64_t                cost{}, ticket{};
+  bool                         target{}, glyph{};
+  text::glyph_page             page;
+  graphics::TextureHandle      handle{}, mip{};
+  graphics::RenderTargetHandle rt{};
+};
+
+struct GpuEffect {
+  shader::Program        program;
+  graphics::ShaderHandle handle{};
+};
+
+// The owning engine drains its workers before closing the catalog or VFS.
+// Jobs only hold their own queue generation. Replacement cannot publish to it.
+class Queue {
+  struct State {
+    std::atomic<bool>           cancelled{};
+    std::mutex                  mutex;
+    std::vector<DecodedTexture> ready;
+    std::size_t                 bytes{};
+    std::atomic<std::size_t>    pending{};
+  };
+
+  std::shared_ptr<State>  state_;
+  content::Catalog*       catalog_{};
+  std::vector<FontWarmup> fonts_;
+
+ public:
+  Queue()                                = default;
+  Queue(Queue const&)                    = delete;
+  auto operator=(Queue const&) -> Queue& = delete;
+
+  ~Queue() { cancel(); }
+
+  auto cancel() noexcept -> void {
+    if (state_) state_->cancelled = true;
+    state_.reset();
+    fonts_.clear();
+  }
+
+  [[nodiscard]] auto pending() const noexcept -> std::size_t { return state_ ? state_->pending.load() : 0; }
+
+  [[nodiscard]] auto valid(std::uint64_t ticket) const -> bool {
+    return !ticket || (state_ && catalog_->valid(ticket));
+  }
+
+  auto start(
+    PreloadManifest     manifest,
+    jobs::JobSystem&    jobs,
+    content::Catalog&   catalog,
+    vfs::FileSystem&    files,
+    std::wstring const& root
+  ) -> status;
+
+  [[nodiscard]] auto take_ready(std::size_t max_count) -> std::vector<DecodedTexture>;
+
+  auto warm_fonts(text::GlyphAtlas& atlas) -> status;
+
+  // Optional UTF-8 list relative to the application directory. No script lookups.
+  auto configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::FileSystem& files, std::wstring const& root)
+    -> void;
+};
+
+struct Retirement {
+  std::uint64_t steps{}, resources{}, scene_changes{}, peak_ns{}, last_ns{}, pending{};
+};
+
+struct Residency {
+  std::vector<std::shared_ptr<GpuImage>>              images;
+  std::vector<std::shared_ptr<GpuEffect>>             effects;
+  std::map<text::glyph_page, graphics::TextureHandle> old_pages;
+  decltype(old_pages)::iterator                       cursor{};
+  std::vector<graphics::TextureHandle>                stale_maps;
+  graphics::SceneEpoch                                epoch_;
+  graphics::MemoryBudget                              budget_;
+  std::uint64_t                                       resident_{}, hits_{}, uploaded_{}, retired_{};
+  std::size_t                                         scan_{}, oldest_{}, effect_scan_{};
+  bool                                                sweeping_{}, refresh_budget_{};
+  Retirement                                          retirement;
+  std::uint64_t                                       cache_limit = std::numeric_limits<std::uint64_t>::max();
+
+  auto begin_sweep() -> void {
+    if (sweeping_) return;
+    sweeping_    = true;
+    scan_        = images.size();
+    oldest_      = std::numeric_limits<std::size_t>::max();
+    effect_scan_ = effects.size();
+    cursor       = old_pages.begin();
+  }
+
+  auto upload(auto& gpu, std::span<std::shared_ptr<GpuImage> const> batch) -> status {
+    std::vector<graphics::TextureUpload> uploads;
+    uploads.reserve(batch.size());
+    for (auto const& item: batch) {
+      if (!item || item->glyph || item->target || item->handle.generation || item->mip.generation)
+        return std::unexpected(error::invalid_argument);
+      auto const& p = item->pixels;
+      uploads.push_back({p.width, p.height, graphics::pixel_format::rgba8_unorm, std::as_bytes(std::span(p.rgba))});
+    }
+    auto handles = gpu.create_textures(uploads);
+    if (!handles) return std::unexpected(handles.error());
+    std::size_t i{};
+    for (auto const& item: batch) {
+      item->handle = (*handles)[i++];
+      epoch_.touch(item->stamp);
+      item->cost = item->pixels.rgba.size();
+      resident_ += item->cost;
+      uploaded_ += item->cost;
+      std::vector<std::uint8_t>().swap(item->pixels.rgba);
+      images.push_back(item);
+    }
+    return {};
+  }
+
+  Queue                                           warmup;
+  std::mutex                                      published_mutex;
+  std::map<std::wstring, std::weak_ptr<GpuImage>> published;
+
+  auto find_preloaded(std::wstring const& path, std::vector<std::byte> const& bytes) -> std::shared_ptr<GpuImage>;
+
+  auto consume(auto& gpu, text::GlyphAtlas& atlas) -> status {
+    if (auto ok = warmup.warm_fonts(atlas); !ok) return ok;
+    auto ready = warmup.take_ready(128);
+    if (ready.empty()) return {};
+    std::vector<std::shared_ptr<GpuImage>> batch;
+    for (auto& value: ready) {
+      auto item     = std::make_unique<GpuImage>();
+      item->pixels  = std::move(value.pixels);
+      item->encoded = std::move(value.encoded);
+      item->keyed   = value.keyed;
+      item->ticket  = value.ticket;
+      batch.emplace_back(std::move(item));
+    }
+    if (auto ok = upload(gpu, batch); !ok) return ok;
+    std::lock_guard lock(published_mutex);
+    for (std::size_t i = 0; i < batch.size(); ++i) {
+      if (warmup.valid(batch[i]->ticket)) published[ready[i].path] = batch[i];
+      else batch[i]->stamp = {};
+    }
+    return {};
+  }
+
+  auto evict(auto& gpu, std::size_t index, auto& release) -> void {
+    auto& item = images[index];
+    if (item->rt.generation) release(gpu.destroy_render_target(item->rt));
+    else if (item->handle.generation) release(gpu.destroy_texture(item->handle));
+    if (item->mip.generation) stale_maps.push_back(item->mip);
+    resident_ -= item->cost;
+    ++retired_;
+    if (oldest_ == images.size() - 1) oldest_ = index;
+    if (index + 1 != images.size()) item = std::move(images.back());
+    images.pop_back();
+  }
+
+  auto maintain(auto& gpu, auto release) -> bool {
+    if (!stale_maps.empty()) {
+      release(gpu.destroy_texture(stale_maps.back()));
+      stale_maps.pop_back();
+      return true;
+    }
+    if (refresh_budget_) {
+      auto const info = gpu.telemetry();
+      budget_         = graphics::memory_budget(info.luid, info.uma);
+      refresh_budget_ = false;
+      return true;
+    }
+    if (sweeping_ && cursor != old_pages.end()) {
+      auto const it = cursor++;
+      if (it->first.use_count() == 1) {
+        release(gpu.destroy_texture(it->second));
+        old_pages.erase(it);
+      }
+      return true;
+    }
+    if (effect_scan_) {
+      auto& e = effects[--effect_scan_];
+      if (e.use_count() == 1) {
+        release(gpu.destroy_shader(e->handle));
+        if (effect_scan_ + 1 != effects.size()) e = std::move(effects.back());
+        effects.pop_back();
+      }
+      return true;
+    }
+    if (scan_) {
+      auto const& i = images[--scan_];
+      if (i.use_count() == 1) {
+        if (i->target || epoch_.expired(i->stamp)) evict(gpu, scan_, release);
+        else if (oldest_ >= images.size() || i->stamp.use < images[oldest_]->stamp.use) oldest_ = scan_;
+      }
+      return true;
+    }
+    if (resident_ > std::min(cache_limit, budget_.soft_limit()) && oldest_ < images.size()) {
+      if (images[oldest_].use_count() == 1) evict(gpu, oldest_, release);
+      oldest_ = std::numeric_limits<std::size_t>::max();
+      scan_   = images.size();
+      return true;
+    }
+    sweeping_ = false;
+    return false;
+  }
+
+  auto step(auto& gpu, auto on_error) -> bool {
+    auto const begin    = std::chrono::steady_clock::now();
+    auto const progress = gpu.drain_retired_step() || maintain(gpu, [&](status result) {
+      if (!result) on_error();
+      else ++retirement.resources;
+    });
+    retirement.pending  = scan_ + effect_scan_ + stale_maps.size() + std::size_t(sweeping_) + gpu.pending_retirements();
+    if (progress) {
+      ++retirement.steps;
+      retirement.last_ns = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count()
+      );
+      retirement.peak_ns = std::max(retirement.last_ns, retirement.peak_ns);
+    }
+    return progress;
+  }
+};
+}  // namespace engine::preload

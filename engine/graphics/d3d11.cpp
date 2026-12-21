@@ -1327,6 +1327,15 @@ auto D3d11Backend::destroy_render_target(RenderTargetHandle target) -> status {
   return impl_->retire(target);
 }
 
+auto D3d11Backend::pending_retirements() const noexcept -> std::size_t {
+  return impl_ ? impl_->retired.size() : 0;
+}
+
+auto D3d11Backend::wait_idle() -> status {
+  if (!impl_ || !impl_->idle()) return unavailable;
+  return {};
+}
+
 auto D3d11Backend::drain_retired_step() -> bool {
   if (!impl_ || !impl_->ready()) return false;
 
@@ -1334,7 +1343,7 @@ auto D3d11Backend::drain_retired_step() -> bool {
   impl_->release_resource(entry.kind, entry.index);
   impl_->retired.pop_front();
   ++impl_->stats.retired_resources;
-  return impl_->ready();
+  return true;
 }
 
 auto D3d11Backend::submit(RenderFrame const& frame) -> status {

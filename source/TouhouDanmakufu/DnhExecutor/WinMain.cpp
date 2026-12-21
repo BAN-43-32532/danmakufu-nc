@@ -393,9 +393,7 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
       if (!core.pacer.present_throttled({app->sync_display_hz, static_cast<double>(fps->GetFps()), fps->IsFastMode()}))
         session.wait_for_slot();
       auto drain = stamp();
-      for (int step = 0; step < 8 && session.drain_retired_step(); ++step) {}
       auto& frames = host.retired;
-      frames.drain_one();
       auto         wait = stamp();
       std::int64_t maintenance{};
       {

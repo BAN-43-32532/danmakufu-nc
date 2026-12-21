@@ -54,6 +54,7 @@ auto GraphicsSession::start() -> bool {
   for (auto& e: effects) e->handle = {};
   effects.clear();
   images.clear();
+  {std::lock_guard lock(published_mutex);published.clear();}
   arena_.reset();
   instances_.clear();
   resident_ = scan_ = oldest_ = effect_scan_ = 0;
@@ -180,7 +181,7 @@ auto GraphicsSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) 
   if (!image->target && !image->handle.generation && !image->mip.generation) {
     // Compare source bytes, not paths: scripts may replace a file between loads.
     for (auto& old : images) {
-      if (old.use_count() != 1 || old->target || epoch_.expired(old->stamp) ||
+      if (old.use_count() != 1 || old->target || !warmup.valid(old->ticket) || epoch_.expired(old->stamp) ||
           old->keyed != image->keyed || old->encoded != image->encoded) continue;
       image->handle = old->handle;
       image->mip = old->mip;
@@ -239,75 +240,8 @@ auto GraphicsSession::resolve(std::shared_ptr<GpuEffect> const& effect) -> gfx::
 auto GraphicsSession::collect() -> void {
   arena_.reset();
   instances_.clear();
-  for (auto it = old_pages.begin(); it != old_pages.end();) {
-    if (it->first.use_count() <= 1) {
-      stale_maps.push_back(it->second);
-      it = old_pages.erase(it);
-    } else ++it;
-  }
-  // If a frame had no slack, continue the previous sweep instead of
-  // restarting at the back of the vector and starving older entries.
-  if (!sweeping_) {
-    sweeping_ = true;
-    scan_ = images.size();
-    oldest_ = SIZE_MAX;
-    effect_scan_ = effects.size();
-  }
+  begin_sweep();
   if (frames % 120 == 119) refresh_budget_ = true;
-}
-
-auto GraphicsSession::evict(std::size_t index) -> void {
-  auto& i = images[index];
-  if (i->rt.generation) release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(i->rt); }));
-  else if (i->handle.generation)
-    release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_texture(i->handle); }));
-  if (i->mip.generation) release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_texture(i->mip); }));
-  resident_ -= i->cost;
-  ++retired_;
-  if (oldest_ == images.size() - 1) oldest_ = index;
-  if (index + 1 != images.size()) i = std::move(images.back());
-  images.pop_back();
-}
-
-// All references in the submitted frame have been consumed. Bound each step
-// to one candidate. Never evict a handle still held by a script.
-auto GraphicsSession::maintain() -> bool {
-  if (!stale_maps.empty()) {
-    release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_texture(stale_maps.back()); }));
-    stale_maps.pop_back();
-    return true;
-  }
-  if (refresh_budget_) {
-    auto const info = with_renderer([](auto& gpu) { return gpu.telemetry(); });
-    budget_ = gfx::memory_budget(info.luid, info.uma);
-    refresh_budget_ = false;
-    return true;
-  }
-  if (effect_scan_) {
-    auto& e = effects[--effect_scan_];
-    if (e.use_count() == 1) {
-      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_shader(e->handle); }));
-      if (effect_scan_ + 1 != effects.size()) e = std::move(effects.back());
-      effects.pop_back();
-    }
-    return true;
-  }
-  if (scan_) {
-    auto const& i = images[--scan_];
-    if (i.use_count() == 1) {
-      if (i->target || epoch_.expired(i->stamp)) evict(scan_);
-      else if (oldest_ >= images.size() || i->stamp.use < images[oldest_]->stamp.use) oldest_ = scan_;
-    }
-    return true;
-  }
-  if (resident_ > std::min(cache_limit, budget_.soft_limit()) && oldest_ < images.size()) {
-    if (images[oldest_].use_count() == 1) evict(oldest_);
-    oldest_ = SIZE_MAX;
-    scan_ = images.size();
-    return true;
-  }
-  sweeping_ = false;
-  return false;
 }
 
 auto GraphicsSession::area(RECT r) const -> gfx::Region {
@@ -463,11 +397,7 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
   }
   release_scratch();
   epoch_.advance();
-  sweeping_ = false;
-  collect();
-  while (maintain()) {}
-  if (!with_renderer([&](auto& gpu) { return gpu.wait_for_frame(); })) return false;
-  while (drain_retired_step()) {}
+  if(!finish_retirements())return false;
   std::size_t cpu = 0, encoded = 0, baseline = 0;
   for (auto const& image : images) {
     cpu += image->pixels.rgba.capacity();

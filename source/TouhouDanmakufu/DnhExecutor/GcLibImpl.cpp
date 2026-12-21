@@ -57,6 +57,7 @@ bool EApplication::_Initialize()
   EDirectGraphics*  graphics                  = EDirectGraphics::CreateInstance();
   if(!claim(*owner,Step::graphics))return false;
   graphics->session.bind(owner->output);
+  if(!headless||warp)graphics->session.warmup.configure(context->jobs,owner->content,owner->context.files,PathProperty::GetModuleDirectory());
   graphics->session.request                   = backend_request;
   graphics->session.dpi                       = initial_dpi;
   auto& cache = graphics->session.shader_cache;

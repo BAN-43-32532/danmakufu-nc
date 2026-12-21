@@ -39,17 +39,19 @@ class GlyphAtlas {
   explicit GlyphAtlas(std::uint32_t side = 1024);
   ~GlyphAtlas();
   GlyphAtlas(GlyphAtlas&&) noexcept;
-  auto operator=(GlyphAtlas&&) noexcept -> GlyphAtlas&;
-  auto install_font(std::span<std::byte const> bytes) -> status;
-  auto has_family(std::string_view family) const -> bool;
-  auto layout(std::string_view utf8, TextStyle const& style) -> result<TextQuads>;
-  auto reset() -> void;
-  auto epoch() const -> std::uint64_t;
-  auto page() const -> glyph_page;
-  auto pixels() const -> std::span<std::uint8_t const>;
-  auto side() const -> std::uint32_t;
-  auto dirty() const -> bool;
-  auto mark_uploaded() -> void;
+  auto               operator=(GlyphAtlas&&) noexcept -> GlyphAtlas&;
+  auto               install_font(std::span<std::byte const> bytes) -> status;
+  auto               has_family(std::string_view family) const -> bool;
+  [[nodiscard]] auto prewarm(std::string_view utf8, TextStyle const& style) -> status;
+  [[nodiscard]] auto rasterizations() const noexcept -> std::uint64_t;
+  auto               layout(std::string_view utf8, TextStyle const& style) -> result<TextQuads>;
+  auto               reset() -> void;
+  auto               epoch() const -> std::uint64_t;
+  auto               page() const -> glyph_page;
+  auto               pixels() const -> std::span<std::uint8_t const>;
+  auto               side() const -> std::uint32_t;
+  auto               dirty() const -> bool;
+  auto               mark_uploaded() -> void;
 
  private:
   struct Impl;

@@ -228,10 +228,12 @@ struct GlyphAtlas::Impl {
     return &fonts.emplace(key, std::move(face)).first->second;
   }
 
+  std::uint64_t raster_count{};
   auto raster(Face const& face, GlyphKey const& key) -> result<Glyph> {
     if (key.radius > 64) return invalid;
     if (auto it = cache.find(key); it != cache.end()) return it->second;
     auto const                   em_px = static_cast<float>(key.size_q16) / 16.f;
+    ++raster_count;
     DWRITE_GLYPH_RUN             run{face.font.get(), em_px, 1, &key.glyph, nullptr, nullptr, false, 0};
     Com<IDWriteGlyphRunAnalysis> analysis;
     if (
@@ -457,6 +459,28 @@ auto GlyphAtlas::layout(std::string_view utf8, TextStyle const& style) -> result
   auto value = widen(utf8);
   if (value.empty()) return invalid;
   return impl_->layout(value, style);
+}
+
+auto GlyphAtlas::rasterizations() const noexcept -> std::uint64_t { return impl_->raster_count; }
+
+auto GlyphAtlas::prewarm(std::string_view utf8, TextStyle const& style) -> status {
+  if (utf8.empty()) return {};
+  auto const value = widen(utf8);
+  if (value.empty()) return invalid;
+  std::wstring     unique;
+  std::set<UINT32> seen;
+  auto             rest = std::wstring_view(value);
+  while (!rest.empty()) {
+    auto const before = rest;
+    auto const cp     = take_point(rest);
+    if (!scalar(cp)) return invalid;
+    if (cp > 32 && cp != 0x3000 && seen.insert(cp).second) unique.append(before.substr(0, before.size() - rest.size()));
+  }
+  if (!unique.empty()) {
+    auto result = impl_->layout(unique, style);
+    if (!result) return std::unexpected(result.error());
+  }
+  return {};
 }
 
 auto GlyphAtlas::side() const -> std::uint32_t { return impl_->side; }

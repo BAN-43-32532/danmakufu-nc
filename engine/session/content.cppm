@@ -15,7 +15,7 @@ struct Fingerprint {
 // newer mount's dependency table. File contents are never shared across runs.
 class Catalog {
   std::mutex                                                 mutex_;
-  std::uint64_t                                              generation_{1};
+  std::atomic<std::uint64_t>                                 generation_{1};
   std::map<std::wstring, std::shared_ptr<Fingerprint const>> stamps_;
   bool                                                       closed_{};
 
@@ -27,6 +27,10 @@ class Catalog {
   }
 
  public:
+  [[nodiscard]] auto ticket() const noexcept -> std::uint64_t { return generation_.load(); }
+
+  [[nodiscard]] auto valid(std::uint64_t value) const noexcept -> bool { return value && value == ticket(); }
+
   auto resolve(vfs::FileSystem& files, std::wstring const& path, std::wstring_view root, std::uint64_t& ticket)
     -> result<vfs::Entry> {
     {
@@ -66,7 +70,8 @@ class Catalog {
   void close() {
     std::lock_guard guard(mutex_);
     if (!closed_) invalidate();
-    closed_ = true;
+    generation_ = 0;
+    closed_     = true;
   }
 };
 }  // namespace engine::content

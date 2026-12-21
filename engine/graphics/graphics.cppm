@@ -220,6 +220,13 @@ struct TextureDesc {
   bool generate_mipmaps{};
 };
 
+struct TextureUpload {
+  std::uint32_t              width{}, height{};
+  pixel_format               format{};
+  std::span<std::byte const> data;
+  TextureDesc                desc{};
+};
+
 struct RenderTargetDesc {
   std::uint32_t width{}, height{};
   bool          with_depth{};
@@ -596,6 +603,7 @@ struct FrameTelemetry {
   bool          device_removed{};
   std::int32_t  last_hresult{};
   bool          debug_layer_active{}, gbv_active{};
+  std::uint64_t copy_batches{}, texture_uploads{};
   std::uint64_t debug_error_count{}, sprite_draws{}, sprite_instances{}, mesh_uploads{}, mesh_draws{};
 };
 
@@ -625,6 +633,7 @@ concept render_backend = requires(
   { backend.destroy_shader(ShaderHandle{}) } -> std::same_as<status>;
   { backend.destroy_mesh(MeshHandle{}) } -> std::same_as<status>;
   { backend.create_render_target(RenderTargetDesc{}) } -> std::same_as<result<RenderTargetHandle>>;
+  { backend.create_textures(std::span<TextureUpload const>{}) } -> std::same_as<result<std::vector<TextureHandle>>>;
   { backend.create_texture(width, height, format, rgba, TextureDesc{}) } -> std::same_as<result<TextureHandle>>;
   { backend.initialize(config) } -> std::same_as<status>;
   { backend.resize(width, height) } -> std::same_as<status>;
@@ -688,6 +697,22 @@ struct BackendList {
   }
 };
 
+// Backends without a separate transfer queue still publish all handles or none.
+inline auto upload_sequence(auto& backend, std::span<TextureUpload const> uploads)
+  -> result<std::vector<TextureHandle>> {
+  std::vector<TextureHandle> handles;
+  handles.reserve(uploads.size());
+  for (auto const& u: uploads) {
+    auto const handle = backend.create_texture(u.width, u.height, u.format, u.data, u.desc);
+    if (!handle) {
+      for (auto h: handles) static_cast<void>(backend.destroy_texture(h));
+      return std::unexpected(handle.error());
+    }
+    handles.push_back(*handle);
+  }
+  return handles;
+}
+
 class D3d12Backend {
  public:
   static constexpr std::string_view backend_name     = "d3d12";
@@ -699,6 +724,8 @@ class D3d12Backend {
   auto operator=(D3d12Backend&&) noexcept -> D3d12Backend&;
   auto initialize(DeviceConfig const& config) -> status;
   auto resize(std::uint32_t width, std::uint32_t height) -> status;
+  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>>;
+
   auto create_texture(
     std::uint32_t              width,
     std::uint32_t              height,
@@ -718,6 +745,8 @@ class D3d12Backend {
   auto submit(RenderFrame const& frame) -> status;
   auto present() -> status;
   auto wait_for_frame() -> status;
+  auto pending_retirements() const noexcept -> std::size_t;
+  auto wait_idle() -> status;
   auto drain_retired_step() -> bool;
   auto
   readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
@@ -742,6 +771,11 @@ class D3d11Backend {
   auto operator=(D3d11Backend&&) noexcept -> D3d11Backend&;
   auto initialize(DeviceConfig const& config) -> status;
   auto resize(std::uint32_t width, std::uint32_t height) -> status;
+
+  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
+    return upload_sequence(*this, uploads);
+  }
+
   auto create_texture(
     std::uint32_t              width,
     std::uint32_t              height,
@@ -761,6 +795,8 @@ class D3d11Backend {
   auto submit(RenderFrame const& frame) -> status;
   auto present() -> status;
   auto wait_for_frame() -> status;
+  auto pending_retirements() const noexcept -> std::size_t;
+  auto wait_idle() -> status;
   auto drain_retired_step() -> bool;
   auto
   readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
@@ -788,6 +824,11 @@ class VulkanBackend {
   auto operator=(VulkanBackend&&) noexcept -> VulkanBackend&;
   auto initialize(DeviceConfig const& config) -> status;
   auto resize(std::uint32_t width, std::uint32_t height) -> status;
+
+  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
+    return upload_sequence(*this, uploads);
+  }
+
   auto create_texture(
     std::uint32_t              width,
     std::uint32_t              height,
@@ -807,6 +848,8 @@ class VulkanBackend {
   auto submit(RenderFrame const& frame) -> status;
   auto present() -> status;
   auto wait_for_frame() -> status;
+  auto pending_retirements() const noexcept -> std::size_t;
+  auto wait_idle() -> status;
   auto drain_retired_step() -> bool;
   auto
   readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
@@ -829,6 +872,10 @@ class Renderer {
   auto initialize(DeviceConfig const& config) -> status { return backend_.initialize(config); }
 
   auto resize(std::uint32_t width, std::uint32_t height) -> status { return backend_.resize(width, height); }
+
+  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
+    return backend_.create_textures(uploads);
+  }
 
   auto create_texture(
     std::uint32_t              width,
@@ -871,6 +918,10 @@ class Renderer {
   auto present() -> status { return backend_.present(); }
 
   auto wait_for_frame() -> status { return backend_.wait_for_frame(); }
+
+  auto pending_retirements() const noexcept -> std::size_t { return backend_.pending_retirements(); }
+
+  auto wait_idle() -> status { return backend_.wait_idle(); }
 
   auto drain_retired_step() -> bool { return backend_.drain_retired_step(); }
 

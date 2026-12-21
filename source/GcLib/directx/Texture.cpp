@@ -44,10 +44,16 @@ auto read_texture(std::wstring const& path, bool dimensions) -> ImageBytes {
 } // namespace
 
 auto TextureData::load_image(std::wstring const& path, std::vector<std::byte> bytes) -> std::expected<void, std::wstring_view> {
-  if (!DirectGraphics::GetBase()->rendering()) {
+  auto& graphics=*DirectGraphics::GetBase();
+  if (!graphics.rendering()) {
     auto info = engine::image::probe(bytes);
     if (!info) return std::unexpected(L"Invalid image header");
     infoImage_ = {info->width, info->height};
+    return {};
+  }
+  if(auto ready=graphics.session.find_preloaded(path,bytes)){
+    image=std::move(ready);
+    infoImage_={image->pixels.width,image->pixels.height};
     return {};
   }
   auto decoded = engine::image::decode(bytes);
@@ -358,9 +364,8 @@ void TextureManager::CallFromLoadThread(ref_count_ptr<FileManager::LoadThreadEve
   if (texture == NULL) return;
   auto data = texture->SharedData();
   if (!data || data->loaded()) return;
-  // The event and this callback each own a wrapper reference. A sprite can
-  // independently keep the data alive after all external wrappers go away.
-  if (!IsDataExists(path) || (data.use_count() <= 2 && texture.GetReferenceCount() <= 2)) {
+  // Clear publishes cancellation under this lock. Reuse of the wrapper is irrelevant.
+  if (registry_->find(path) != data) {
     data->image.reset();
     data->bLoad_.store(true, std::memory_order_release);
     return;

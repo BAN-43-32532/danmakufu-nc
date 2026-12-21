@@ -1817,6 +1817,15 @@ auto VulkanBackend::destroy_shader(ShaderHandle h) -> status {
   return impl_->queue_retirement(Kind::effect, h.index, impl_->effects[h.index].retiring);
 }
 
+auto VulkanBackend::pending_retirements() const noexcept -> std::size_t {
+  return impl_ ? impl_->retired.size() : 0;
+}
+
+auto VulkanBackend::wait_idle() -> status {
+  if (!impl_ || !impl_->idle()) return unavailable;
+  return {};
+}
+
 auto VulkanBackend::drain_retired_step() -> bool {
   if (!impl_ || !impl_->ready()) return false;
   auto&      d     = *impl_;
@@ -1831,7 +1840,7 @@ auto VulkanBackend::drain_retired_step() -> bool {
   case Kind::effect: d.release(d.effects[entry.index]); break;
   }
   ++d.stats.retired_resources;
-  return d.ready();
+  return true;
 }
 
 auto VulkanBackend::submit(RenderFrame const& frame) -> status {
