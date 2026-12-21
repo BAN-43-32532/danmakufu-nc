@@ -1,4 +1,8 @@
 import std;
+import dnc.engine.unicode;
+import dnc.engine.stg.replay;
+import dnc.engine.stg.metadata;
+import dnc.engine.stg.session;
 import dnc.engine.stg.items;
 import dnc.engine.stg.actors;
 import dnc.engine.math;
@@ -661,6 +665,270 @@ void actors() {
   });
   check(radii == std::vector<double>{2, 11});
 }
+
+void replay_codec() {
+  namespace fs = std::filesystem;
+  ReplayData data;
+  data.date = {2026, 3, 6, 4, 5, 6, 7, 890};
+  check(data.date.format() == L"2026/03/04 05:06");
+  data.comment     = L"字幕";
+  data.total_score = 9876543210LL;
+  auto& stage      = data.stages[4];
+  stage.main_id    = L"Main";
+  stage.rand_seed  = -1;
+  stage.key_record = {
+    {7, 0, 1},
+    {7, 1, 3}
+  };
+  check(stage.average_fps() == 0 && stage.fps_at(-1) == 0);
+  stage.fps = {59.5f, 60.f};
+  check(stage.average_fps() == 59.75 && stage.fps_at(0) == 59 && stage.fps_at(60) == 60);
+  data.stages[1].end_frame = 10;
+  auto raw                 = encode_replay(data);
+  check(raw.has_value());
+  auto result = decode_replay(*raw);
+  check(result && result->comment == data.comment && result->stages.begin()->first == 1);
+  check(result->stages.at(4).key_record.back().state == 3 && encode_replay(*result) == raw);
+  for (std::size_t n = 0; n < raw->size(); ++n) check(!decode_replay(std::span(*raw).first(n)));
+  auto offset = [&](std::string_view key) {
+    auto found = std::ranges::search(*raw, std::as_bytes(std::span(key)));
+    check(!found.empty());
+    return std::size_t(found.end() - raw->begin());
+  };
+  auto damage = [&](std::size_t pos, int value) {
+    auto copy = *raw;
+    check(pos + 4 <= copy.size());
+    std::memcpy(copy.data() + pos, &value, 4);
+    check(!decode_replay(copy));
+  };
+  damage(6, std::numeric_limits<int>::max());
+  damage(11, -1);
+  damage(offset("comment"), 3);
+  damage(offset("version") + 4, 2);
+  damage(offset("stageIndexList") + 8, 1);
+  damage(offset("listFramePerSecond"), std::numeric_limits<int>::max());
+  damage(offset("recordKey"), -1);
+  auto copy = *raw;
+  copy.emplace_back();
+  check(!decode_replay(copy));
+  copy                       = *raw;
+  copy[offset("stage4") - 1] = std::byte{'1'};
+  check(!decode_replay(copy));
+  stage.key_record.back().state = 4;
+  check(!encode_replay(data));
+  stage.key_record.back().state = 3;
+  auto root = fs::temp_directory_path()
+            / ("dnc-stg-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  check(fs::create_directory(root));
+  ReplayCatalog catalog((root / "Example.txt").wstring());
+  check(catalog.path(0).empty() && catalog.path(1).ends_with(L"Example_replay01.dat"));
+  check(save_replay(catalog.path(1), data));
+  data.comment = L"replacement";
+  check(!save_replay(catalog.path(1), data, [](std::wstring const& path) {
+    check(load_replay(path).has_value());
+    return false;
+  }));
+  check(save_replay(catalog.path(100), data));
+  for (auto name: {L"1.dat", L"A.dat", L"z.DAT", L"0001.dat", L"3999999999.dat"})
+    check(save_replay(catalog.directory + catalog.prefix + name, data));
+  auto slots = catalog.scan();
+  check(slots.size() == 4 && slots.at(1).comment == L"字幕" && slots.at(100).comment == data.comment);
+  check(slots.at(101).path.ends_with(L"A.dat") && slots.at(102).path.ends_with(L"z.DAT"));
+  check(std::ranges::distance(fs::directory_iterator(catalog.directory)) == 7);
+  check(fs::remove_all(root) == 9);
+}
+
+void metadata() {
+  auto parse = [](std::string_view source, bool need = true) {
+    return parse_metadata({L"script/0123456789.dnh", {}, std::as_bytes(std::span(source)), need});
+  };
+  auto info = parse(R"(#ScriptVersion[2]
+#東方弾幕風[Package]
+// #Image["wrong"]
+#ID["1234567🌟9"] #Title["Game"] #Text["Body"]
+#Image["./../../a.png"] #BGM["bgm"] #System["sys"] #Background["bg"]
+#Player["a", "b"] #ScriptVersion[3])");
+  check(info && info->type == ScriptType::package && info->replay_name == L"1234567🌟");
+  check(
+    info->image == L"script/../../a.png"
+    && info->title == L"Game"
+    && info->text == L"Body"
+    && info->system == L"sys"
+    && info->background == L"bg"
+    && info->bgm == L"bgm"
+  );
+  check(info->players == std::vector<std::wstring>{L"a", L"b"});
+  auto defaults = parse("#Unknown[thing]", false);
+  check(
+    defaults
+    && defaults->id == L"0123456789"
+    && defaults->replay_name == L"01234567"
+    && defaults->type == ScriptType::unknown
+    && defaults->bgm == L"DEFAULT"
+  );
+  check(!parse("#ScriptVersion[2]"));
+  auto simple = parse(R"(#TouhouDanmakufu[Player] #Image["././test"] #ReplayName["R"])");
+  check(
+    simple && simple->type == ScriptType::player && simple->image == L"script/./test" && simple->replay_name == L"R"
+  );
+  auto broken = parse("\n\n#TouhouDanmakufu[Stage)");
+  check(!broken && broken.error().line == 3 && broken.error().message == L"Invalid script header");
+  check(!parse("#TouhouDanmakufu[???]", false));
+  auto unknown = parse("#TouhouDanmakufu[Other]");
+  check(unknown && unknown->type == ScriptType::single);
+  std::wstring script = L"#東方弾幕風[Stage] #Title[\"日本語\"]";
+  auto         sjis   = parse(engine::text::to_codepage(script, 932));
+  check(sjis && sjis->title == L"日本語" && sjis->type == ScriptType::stage);
+  script.insert(0, 1, L'\ufeff');
+  auto wide = parse_metadata({L"name.txt", {}, std::as_bytes(std::span(script))});
+  check(wide && wide->title == L"日本語");
+  check(
+    excluded_extension(L".dat")
+    && excluded_extension(L"jpg")
+    && !excluded_extension(L".jpg")
+    && !excluded_extension(L".PNG")
+  );
+  std::vector<std::wstring> names{L"./c", L"./a", L"b"};
+  auto                      paths = player_paths({L"C:/d/a.txt", L"D:/", names});
+  sort_players(paths, std::identity{});
+  check(paths == std::vector<std::wstring>{L"C:/d/a", L"C:/d/c", L"D:/b"});
+}
+
+void session_flow() {
+  using P = Phase;
+  using S = SystemStep;
+  using E = ExtensionStep;
+  PseudoSlowInformation slow;
+  for (int rate: {-1, 0, 1, 17, 30, 45, 59, 60, 100}) {
+    slow.add(rate, SlowOwner::player, 2);
+    check(slow.fps() == std::clamp(rate, 1, 60));
+    int budget{};
+    for (int i = 0; i < 60; ++i) {
+      budget += slow.fps();
+      slow.next();
+      check(slow.valid(2) == (budget >= 60) && slow.valid(1));
+      budget %= 60;
+    }
+  }
+  slow.add(25, SlowOwner::enemy, 2);
+  check(slow.fps() == 25);
+  slow.remove(SlowOwner::enemy, 2);
+  check(slow.fps() == 60);
+  StageState state;
+  check(state.rect.half_width() == 192 && state.rect.half_height() == 224 && state.camera == 69);
+  std::vector<P> phases;
+  auto           record = [&](P p) { phases.emplace_back(p); };
+  state.work({}, record);
+  check(
+    state.frame == 1
+    && phases
+         == std::vector<P>{
+           P::observe,
+           P::keys,
+           P::system,
+           P::stage,
+           P::shot,
+           P::item,
+           P::move_player,
+           P::player,
+           P::objects,
+           P::enemies,
+           P::shots,
+           P::items,
+           P::enemy_hits,
+           P::shot_hits,
+           P::collisions,
+           P::finish_hits,
+           P::sample
+         }
+  );
+  phases.clear();
+  state.work({.retry = true}, record);
+  check(phases == std::vector<P>{P::retry});
+  state.work({.pause = true}, record);
+  check(phases.back() == P::pause);
+  state.paused = true;
+  state.work({.package = true}, record);
+  check(phases.back() == P::observe);
+  state.work({}, record);
+  check(phases.back() == P::pause_work);
+  state.render(record);
+  check(phases.back() == P::pause_render && state.frame == 1);
+  state.paused = false;
+  state.work({}, [&](P op) {
+    record(op);
+    if (op == P::player) state.ended = true;
+  });
+  check(phases.back() == P::player && state.frame == 1);
+  SystemState system;
+  system.start(true, [&](Scene s) { check(s == Scene::package && s == system.scene); });
+  system.enter_stage([&] { check(system.scene == Scene::stage); });
+  std::vector<S> order;
+  system.control(true, [&](S op) { order.emplace_back(op); }, [&] { return &state; }, [] { return true; });
+  check(
+    order == std::vector<S>{S::package, S::close, S::transition, S::finish, S::package_again}
+    && state.result == Result::down
+    && system.scene == Scene::package
+  );
+  system.enter_end(false, [] { return true; });
+  check(system.scene == Scene::end);
+  system.enter_save([&] { check(system.scene == Scene::end); });
+  check(system.scene == Scene::save);
+  std::vector<E> events;
+  auto           emit = [&](E op) { events.emplace_back(op); };
+  system.start_extension(Extension::save, nullptr, emit);
+  check(events == std::vector<E>{E::manager, E::script});
+  system.resolve_extension(Extension::save, nullptr, false, int(Choice::cancel), emit);
+  check(events[2] == E::go_end && events.back() == E::finalize);
+  events.clear();
+  system.start_extension(Extension::pause, &state, emit);
+  check(state.paused && events == std::vector<E>{E::enter, E::manager, E::transition, E::script});
+  system.resolve_extension(Extension::pause, &state, false, std::numeric_limits<double>::quiet_NaN(), emit);
+  check(state.paused && events.size() == 4);
+  system.resolve_extension(Extension::pause, &state, false, int(Choice::retry), emit);
+  check(!state.paused && system.retry && events.back() == E::leave);
+  system.reset_retry();
+  system.resolve_extension(Extension::end, &state, false, int(Choice::save), emit);
+  check(events[events.size() - 3] == E::go_save);
+  system.enter_end(true, [] {
+    check(false);
+    return true;
+  });
+  check(system.ended);
+  system.reset_retry();
+  system.invalid = {20, 79};
+  std::vector<PriorityRange> segments;
+  system.ranges(100, [&](auto range) { segments.emplace_back(range); });
+  check(segments.size() == 2 && segments.front().last == 19 && segments.back().first == 80);
+  std::vector<Layer> layers;
+  render_layers(state, {20, 80}, [&](Layer op, int) { layers.emplace_back(op); });
+  check(
+    layers.size() == 125
+    && layers.front() == Layer::enter
+    && layers[1] == Layer::stage
+    && layers[2] == Layer::package
+    && layers.back() == Layer::exit
+  );
+  int ticks{};
+  package_work([&] { ++ticks; }, [] { return true; });
+  check(ticks == 2);
+  PackageState<StageStart<int, int, int>, int, int> package;
+  package.initialize({.stage = 1});
+  package.finish([](auto const& prev) { return StageStart<int, int, int>{.stage = 2, .previous = prev.stage}; });
+  check(package.next.previous == 1 && package.retry_source().stage == 1);
+  std::vector<std::jthread> writers;
+  for (int i = 0; i < 4; ++i)
+    writers.emplace_back([&] {
+      for (int j = 0; j < 100; ++j) system.errors.push(L"x");
+    });
+  auto snapshot = system.errors.text();
+  check(snapshot.size() % 5 == 0);
+  writers.clear();
+  system.errors.push(L"Retry");
+  check(system.errors.pending() && system.errors.text().size() == 2000);
+  system.reset_retry();
+  check(!system.errors.pending() && system.errors.text().empty());
+}
 }  // namespace
 
 int main() {
@@ -671,5 +939,8 @@ int main() {
   projectiles();
   pickups();
   actors();
-  std::println("STG motion, collision, data, shots, items and actors passed");
+  replay_codec();
+  metadata();
+  session_flow();
+  std::println("STG motion, collision, data, shots, items, actors, replay, metadata and session passed");
 }
