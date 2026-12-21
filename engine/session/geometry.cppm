@@ -135,24 +135,26 @@ struct PrimitiveBuffer: VertexStorage<V> {
     for (auto& v: this->vertices()) v.diffuse_color = replace_alpha(v.diffuse_color, a);
   }
 
+  // TLX traverses rows, LX traverses columns. Position and UV must use the same corner.
+  static auto corner(Rect rect, int i) -> math::Vec2 {
+    constexpr bool flat = std::same_as<V, TransformedVertex>;
+    return {
+      static_cast<float>((flat ? i % 2 != 0 : i >= 2) ? rect.right : rect.left),
+      static_cast<float>((flat ? i >= 2 : i % 2 != 0) ? rect.bottom : rect.top)
+    };
+  }
+
   void set_source_rect(Rect rect, Extent size) {
-    for (int i = 0; i < 4; ++i)
-      set_vertex_uv(
-        i,
-        static_cast<float>(i % 2 ? rect.right : rect.left) / static_cast<float>(size.width),
-        static_cast<float>(i >= 2 ? rect.bottom : rect.top) / static_cast<float>(size.height)
-      );
+    for (int i = 0; i < 4; ++i) {
+      auto p = corner(rect, i);
+      set_vertex_uv(i, p.x / static_cast<float>(size.width), p.y / static_cast<float>(size.height));
+    }
   }
 
   void set_dest_rect(Rect rect) {
     for (int i = 0; i < 4; ++i) {
-      constexpr bool flat = std::same_as<V, TransformedVertex>;
-      set_vertex_position(
-        i,
-        static_cast<float>((flat ? i % 2 != 0 : i >= 2) ? rect.right : rect.left),
-        static_cast<float>((flat ? i >= 2 : i % 2 != 0) ? rect.bottom : rect.top),
-        flat ? 1.f : 0.f
-      );
+      auto p = corner(rect, i);
+      set_vertex_position(i, p.x, p.y, std::same_as<V, TransformedVertex> ? 1.f : 0.f);
     }
   }
 

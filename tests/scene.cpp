@@ -217,6 +217,10 @@ void geometry() {
   Sprite3DBuffer sprite;
   sprite.set_vertex_count(4);
   sprite.set_dest_rect({1, 2, 3, 4});
+  sprite.set_source_rect({4, 8, 12, 32}, {16, 64});
+  check(sprite.vertex(0)->texcoord == m::Vec2{.25f, .125f} && sprite.vertex(1)->texcoord == m::Vec2{.25f, .5f});
+  check(sprite.vertex(2)->texcoord == m::Vec2{.75f, .125f} && sprite.vertex(3)->texcoord == m::Vec2{.75f, .5f});
+  check(buffer.vertex(1)->texcoord == m::Vec2{.25f, 0} && buffer.vertex(2)->texcoord == m::Vec2{0, .5f});
   check(sprite.vertex(1)->position == m::Vec3{.5f, 3.5f, 0} && sprite.vertex(2)->position == m::Vec3{2.5f, 1.5f, 0});
   NormalPrimitive3D normal;
   normal.set_vertex_count(1);
