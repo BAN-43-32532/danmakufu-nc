@@ -122,7 +122,7 @@ auto RenderSession::start() -> bool {
 }
 
 auto RenderSession::resize(unsigned w, unsigned h) -> void {
-  if (!active() || !w || !h) return;
+  if (!active() || !w || !h || width <= 0 || height <= 0) return;
   bool const resizing_canvas = current == canvas;
   if (canvas.generation) {
     if (device.width == w && device.height == h) return;
@@ -409,8 +409,9 @@ auto RenderSession::save_bitmap(std::wstring const& path, image::Image const& im
 }
 
 auto RenderSession::report_capture(image::Image const& pixels, std::string& report) -> bool {
-  auto const&        data = pixels.rgba;
-  auto const         w = pixels.width, h = pixels.height;
+  auto const& data = pixels.rgba;
+  auto const  w = pixels.width, h = pixels.height;
+  if (!w || !h || data.size() % 4 || std::uint64_t(w) * h != data.size() / 4) return false;
   unsigned           nonblack = 0, colored = 0;
   unsigned long long sum = 0;
   for (std::size_t i = 0; i < data.size(); i += 4) {

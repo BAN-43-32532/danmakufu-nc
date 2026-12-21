@@ -62,6 +62,7 @@ void QuadBatchBuilder::append(std::array<TransformedVertex, 4> const& v) {
 }
 
 void QuadBatchBuilder::quad(RectI src, RectI dest, TextureSize size, Color color, math::Mat4 const& matrix) {
+  if (!(size.width > 0 && size.height > 0)) return;
   auto v = corners(src, size, dest, color);
   for (auto& p: v) p.position = math::mul(p.position, matrix);
   append(v);
@@ -73,6 +74,7 @@ void ShotDraw::render(
   math::Mat4 const&                         camera,
   std::function_ref<QuadBatchBuilder*(int)> batch
 ) const {
+  if (!(size.width > 0 && size.height > 0)) return;
   bool const regular    = form == Beam::normal;
   bool const delayed    = delay > 0 && form != Beam::straight;
   int        mode       = delayed ? source_blend : blend;
@@ -117,7 +119,8 @@ void ShotDraw::render(
       auto   p = (*curve)[i], q = (*curve)[i + 1];
       double dx = q.x - p.x, dy = q.y - p.y;
       double radius = std::sqrt(dx * dx + dy * dy);
-      double c = dx / radius, s = dy / radius;
+      if (!std::isfinite(radius)) return;
+      double c = radius > 0 ? dx / radius : 1., s = radius > 0 ? dy / radius : 0.;
       double top = src.top + offset, bottom = top + rate;
       if (top == bottom) ++bottom;
       offset += rate;
@@ -198,6 +201,7 @@ auto ShotGeometry::outside(RectI rect) const -> bool {
   auto const x = pos.x, y = pos.y;
   if (form == Beam::normal) return out(x, y);
   if (form == Beam::curve) {
+    if (!curve) return false;
     auto const& points = *curve;
     for (std::size_t n = 0; n < points.size(); ++n)
       if (!out(points[n].x, points[n].y)) return false;
@@ -238,6 +242,7 @@ void ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double sp
   };
   auto x = pos.x, y = pos.y;
   if (form == Beam::curve) {
+    if (!curve) return;
     auto const& points = *curve;
     for (std::size_t n = 1; n < points.size(); ++n) line(points[n - 1].x, points[n - 1].y, points[n].x, points[n].y);
   } else if (form == Beam::straight) {
@@ -270,6 +275,7 @@ void ShotGeometry::convert(
     return;
   }
   if (form == Beam::curve) {
+    if (!curve) return;
     auto points = *curve;
     for (std::size_t n = 0; n < points.size(); ++n) {
       auto p = points[n];

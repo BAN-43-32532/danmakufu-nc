@@ -46,20 +46,11 @@ auto Motion::append(Id id, Kind kind, Lane const& v) -> Handle {
   return h;
 }
 
-auto Motion::field(HandleSlot const& s, Field f) noexcept -> double& {
-  bool const linear = s.kind() == Kind::linear || s.kind() == Kind::delay;
-  if (f == Field::accel || f == Field::turn) {
-    auto const i = s.location / simd::capacity;
-    if (linear) linear_.meta[i].rates_dirty = true;
-    else polar_.meta[i].rates_dirty = true;
-  }
-  return const_cast<double&>(read(s, f));
-}
-
-auto Motion::read(HandleSlot const& s, Field f) const noexcept -> double const& {
+namespace {
+decltype(auto) lane(auto& linear, auto& polar, HandleSlot const& s, Field f) noexcept {
   auto const i = s.location / simd::capacity, j = s.location % simd::capacity;
   if (s.kind() == Kind::linear || s.kind() == Kind::delay) {
-    auto& p = *linear_.chunks[i];
+    auto& p = std::forward_like<decltype(linear)>(*linear.chunks[i]);
     switch (f) {
     case Field::x      : return p.x[j];
     case Field::y      : return p.y[j];
@@ -71,7 +62,7 @@ auto Motion::read(HandleSlot const& s, Field f) const noexcept -> double const& 
     case Field::limit_y: return p.limit_y[j];
     }
   }
-  auto& p = *polar_.chunks[i];
+  auto& p = std::forward_like<decltype(polar)>(*polar.chunks[i]);
   switch (f) {
   case Field::x      : return p.x[j];
   case Field::y      : return p.y[j];
@@ -84,6 +75,19 @@ auto Motion::read(HandleSlot const& s, Field f) const noexcept -> double const& 
   }
   std::unreachable();
 }
+}  // namespace
+
+auto Motion::field(HandleSlot const& s, Field f) noexcept -> double& {
+  bool const linear = s.kind() == Kind::linear || s.kind() == Kind::delay;
+  if (f == Field::accel || f == Field::turn) {
+    auto const i = s.location / simd::capacity;
+    if (linear) linear_.meta[i].rates_dirty = true;
+    else polar_.meta[i].rates_dirty = true;
+  }
+  return lane(linear_, polar_, s, f);
+}
+
+auto Motion::read(HandleSlot const& s, Field f) const noexcept -> double const& { return lane(linear_, polar_, s, f); }
 
 auto Motion::erase(Handle h) noexcept -> bool {
   auto const* s = slot(h);

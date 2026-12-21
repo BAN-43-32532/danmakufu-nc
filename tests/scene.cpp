@@ -3,6 +3,7 @@ import dnc.engine.file;
 import dnc.engine.script.file;
 import dnc.engine.scene;
 import dnc.engine.geometry;
+import dnc.engine.render_session;
 import dnc.engine.render_types;
 import dnc.engine.math;
 
@@ -160,7 +161,62 @@ void scene() {
   check(pool.valid_ids() == std::vector<int>{1});
 }
 
+void geometry_boundaries() {
+  TransformedVertex flat;
+  LitVertex         lit;
+  NormalVertex      normal;
+  check(flat.position == m::Vec4{} && !flat.diffuse_color && flat.texcoord == m::Vec2{});
+  check(lit.position == m::Vec3{} && !lit.diffuse_color && lit.texcoord == m::Vec2{});
+  check(normal.position == m::Vec3{} && normal.normal == m::Vec3{} && normal.texcoord == m::Vec2{});
+  RenderSession session({});
+  Transform3D   transform;
+  transform.position_ = {3, 6, 9};
+  auto camera         = m::translation(1, 2, 3);
+  auto fallback       = m::mul(transform.calculate_world_matrix(), camera);
+  auto screen         = [&] { return transform.screen_matrix(session, &camera); };
+  session.viewport    = {0, 0, 640, 480};
+  session.view        = m::identity();
+  session.projection  = {};
+  check(screen() == fallback);
+  session.view       = m::scale(1, 0, 1);
+  session.projection = m::identity();
+  check(screen() == fallback);
+  session.view = m::identity();
+  check(screen() != fallback);
+  Primitive2DBuffer quad;
+  quad.set_vertex_count(4);
+  quad.set_vertex_uv(0, 1, 2);
+  SpriteList2DBuffer list;
+  Camera3D           projection;
+  projection.set_projection(640, 480, 1, 2000);
+  auto expected = projection.matProjection_;
+  for (Extent size: {
+         Extent{ 0,  1},
+         { 1,  0},
+         {-1,  1},
+         { 1, -1}
+  }) {
+    session.viewport = {0, 0, size.width, size.height};
+    Transform3D::coordinate_matrices(session);
+    check(screen() == fallback && session.projection == m::identity());
+    projection.set_projection(float(size.width), float(size.height), 1, 2000);
+    check(projection.matProjection_ == expected);
+    quad.set_source_rect({1, 2, 3, 4}, size);
+    check(quad.vertex(0)->texcoord == m::Vec2{1, 2});
+    list.add_vertex(size);
+    check(list.vertex_count() == 0);
+  }
+  engine::image::Image image;
+  std::string          report;
+  check(!session.report_capture(image, report));
+  image.width = 1;
+  check(!session.report_capture(image, report));
+  image.height = 1;
+  check(!session.report_capture(image, report) && report.empty());
+}
+
 void geometry() {
+  geometry_boundaries();
   Camera3D camera;
   camera.angleElevation_ = 0;
   camera.angleAzimuth_   = 0;
@@ -238,6 +294,10 @@ void geometry() {
   trail.generate(lit, 2);
   check(lit.vertex_count() == 18 && lit.vertex(1)->position.x == 1.5f && lit.vertex(0)->diffuse_color == 0xd7d7d7d7);
   check(lit.vertex(2)->texcoord.x == static_cast<float>(1. / 2 / 9) && lit.vertex(3)->texcoord.y == 1);
+  for (int invalid: {0, -1}) {
+    trail.generate(lit, invalid);
+    check(!lit.vertex_count());
+  }
   for (int i = 0; i < 13; ++i) trail.advance();
   trail.generate(lit, 2);
   check(lit.vertex_count() == 0);

@@ -25,37 +25,37 @@ struct Viewport {
 };
 
 struct TransformedVertex {
-  TransformedVertex() {}
+  TransformedVertex() = default;
 
   TransformedVertex(math::Vec4 pos, PackedColor diffcol, math::Vec2 tex):
     position(pos), diffuse_color(diffcol), texcoord(tex) {}
 
-  math::Vec4  position;
-  PackedColor diffuse_color;
-  math::Vec2  texcoord;
+  math::Vec4  position{};
+  PackedColor diffuse_color{};
+  math::Vec2  texcoord{};
 };
 
 struct LitVertex {
-  LitVertex() {}
+  LitVertex() = default;
 
   LitVertex(math::Vec3 pos, PackedColor diffcol, math::Vec2 tex):
     position(pos), diffuse_color(diffcol), texcoord(tex) {}
 
-  math::Vec3  position;
-  PackedColor diffuse_color;
-  math::Vec2  texcoord;
+  math::Vec3  position{};
+  PackedColor diffuse_color{};
+  math::Vec2  texcoord{};
 };
 
 struct NormalVertex {
-  NormalVertex() {}
+  NormalVertex() = default;
 
   // Preserve the position, normal, UV constructor used by mesh producers.
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   NormalVertex(math::Vec3 pos, math::Vec3 n, math::Vec2 tc): position(pos), normal(n), texcoord(tc) {}
 
-  math::Vec3 position;
-  math::Vec3 normal;
-  math::Vec2 texcoord;
+  math::Vec3 position{};
+  math::Vec3 normal{};
+  math::Vec2 texcoord{};
 };
 
 inline auto inverse(math::Mat4* out, std::nullptr_t, math::Mat4 const* matrix) -> math::Mat4* {

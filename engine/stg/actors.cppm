@@ -102,6 +102,7 @@ struct BossSceneState {
   }
 
   void work(BossSceneCallbacks callbacks, auto&& advance, auto&& done) {
+    if (active == nullptr) return;
     if (active->ready) {
       if (!callbacks.exists() && !advance()) done();
     } else settle(*active, callbacks);
@@ -131,6 +132,7 @@ struct BossSceneState {
   auto rates() const -> std::vector<double> {
     std::vector<double> result;
     double              rate{}, sum = maximum();
+    if (!(sum > 0) || !std::isfinite(sum)) return std::vector<double>(std::size_t(count()));
     for (int i = 0; i < count(); ++i) {
       double hp{};
       for (double v: steps[step][i]->max_life) hp += v;

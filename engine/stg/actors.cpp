@@ -10,8 +10,12 @@ void EnemyCore::apply_hit(Hit kind, double damage) {
 
 auto BossStepData::current_score() const -> std::int64_t {
   if (is_durable_spell) return score;
-  double rate = double(timer) / double(original_timer);
-  return static_cast<std::int64_t>(double(score) * rate);
+  if (original_timer <= 0) return 0;
+  double rate  = double(timer) / double(original_timer);
+  auto   value = double(score) * rate;
+  if (value >= double(std::numeric_limits<std::int64_t>::max())) return std::numeric_limits<std::int64_t>::max();
+  if (value <= double(std::numeric_limits<std::int64_t>::min())) return std::numeric_limits<std::int64_t>::min();
+  return static_cast<std::int64_t>(value);
 }
 
 void settle(BossStepData& step, BossSceneCallbacks cb) {

@@ -79,6 +79,27 @@ void movement() {
   check(world.movers[10] == &moved && !replacement.Bound());
   moved.step();
   check(near(moved.GetPositionY(), 8));
+  auto const& fixed = std::as_const(moved);
+  check(near(fixed.GetPositionY(), 8) && near(fixed.GetSpeed(), moved.GetSpeed()));
+  for (double invalid:
+       {0.,
+        -1.,
+        std::numeric_limits<double>::infinity(),
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::denorm_min(),
+        1.e20}) {
+    for (auto kind: {LineKind::speed, LineKind::frame, LineKind::weight}) {
+      MotionBody  target;
+      MovePattern invalid_line(&target, MoveKind::line);
+      if (kind == LineKind::speed) invalid_line.SetAtSpeed(12, 0, invalid);
+      if (kind == LineKind::frame) invalid_line.SetAtFrame(12, 0, invalid);
+      if (kind == LineKind::weight) invalid_line.SetAtWait(12, 0, invalid, 3);
+      target.SetPattern(invalid_line);
+      target.step();
+      check(std::isfinite(target.GetPositionX()) && std::isfinite(target.GetSpeed()));
+      if (!(invalid > 0) || !std::isfinite(invalid)) check(target.GetPositionX() == 0 && target.GetSpeed() == 0);
+    }
+  }
   for (auto type: {LineKind::speed, LineKind::frame, LineKind::weight}) {
     MotionBody  line;
     MovePattern p(&line, MoveKind::line);
@@ -252,6 +273,20 @@ ShotData /* two */ {id=3 rect=(0,0,30,60) angular_velocity=-1.5 delay_color=(4,5
     && shots.entries[1]->delay_rect.left == -1
   );
   check(shots.entries[3].get() == &three);
+  check(parse(R"(shot_image="./s.png"
+ShotData {id=4 rect=(-3.9,+2.4,8e2,10) angular_velocity=rand(+1.25,-2.5e-1)}
+ShotData {id=5 rect=(-99999999999,0,99999999999,8) collision=2 angular_velocity=-4.5e-}
+)")
+          .has_value());
+  auto const& four = *shots.entries[4];
+  check(four.rect == RectI{-3, 2, 8, 10});
+  check(four.angular_velocity_rand_min == 1.25 && four.angular_velocity_rand_max == -.25);
+  auto const& five = *shots.entries[5];
+  check(five.rect.left == std::numeric_limits<int>::min() && five.rect.right == std::numeric_limits<int>::max());
+  check(five.angular_velocity == -4.5);
+  auto long_token =
+    std::string("shot_image=\"./s.png\"\nShotData {id=6 angular_velocity=1") + std::string(1200, '0') + "e-1200}";
+  check(parse(long_token).has_value() && shots.entries[6]->angular_velocity == 1.);
   ItemDataTable          items;
   std::string_view const text = R"(#UserItemData
 item_image="./../../img/file.png"
@@ -388,6 +423,22 @@ void projectiles() {
   });
   check(batch.vertices.size() == 18 && batch.vertices[1].position.x == batch.vertices[6].position.x);
   batch.clear();
+  auto missing = trail.geometry(body, nullptr);
+  shapes.clear();
+  missing.targets(shapes, def, 0, false);
+  check(!missing.outside({}) && shapes.lines.empty());
+  auto never = [](double, double) { check(false); };
+  missing.convert(true, never, never);
+  trail.advance(body, nullptr, {[] { check(false); }, [](int) {}, [] {}, [] { check(false); }, [] { return false; }});
+  history.push(history[0], 4);
+  draw.render(def, {64, 64}, engine::math::identity(), [&](int) { return &batch; });
+  check(!batch.vertices.empty());
+  for (auto const& p: batch.vertices)
+    check(std::isfinite(p.position.x) && std::isfinite(p.position.y) && std::isfinite(p.position.z));
+  batch.clear();
+  draw.render(def, {0, 64}, engine::math::identity(), [&](int) { return &batch; });
+  batch.quad(def.rect, centered(def.rect), {16, 0}, 0, engine::math::identity());
+  check(batch.vertices.empty());
   batch.quad(def.rect, centered(def.rect), {16, 32}, modulate(0x80402010u, .5, true), engine::math::identity());
   auto& v = batch.vertices;
   check(v.size() == 6 && v[0].position.x == -4.5f && v[0].position.y == -8.5f && v[0].diffuse_color == 0x40402010u);
@@ -395,6 +446,14 @@ void projectiles() {
 }
 
 void pickups() {
+  for (auto score: std::array<std::int64_t, 3>{0, -123, std::numeric_limits<std::int64_t>::min()}) {
+    int count{};
+    digits(score, {}, [&](Digit digit) {
+      ++count;
+      check(digit.src.left == 0 && digit.src.right == 35);
+    });
+    check(count == 1);
+  }
   engine::world::ItemColumns<engine::math::Vec3, int> items;
   auto                                                r = items.append({1, 0, point, 0, 0, false});
   MotionBody                                          body;
@@ -505,6 +564,20 @@ void actors() {
   auto tick = [&] {
     scene.work({send, [&] { hp = 0; }, [&] { return hp > 0; }, [&] { return exists; }}, advance, [&] { done = true; });
   };
+  tick();
+  check(!done && events.empty() && !starts);
+  BossStepData invalid;
+  invalid.score = 123;
+  for (int timer: {-1, 0}) {
+    invalid.set_timer(timer);
+    check(invalid.current_score() == 0);
+  }
+  invalid.is_durable_spell = true;
+  check(invalid.current_score() == 123);
+  BossSceneState<> empty;
+  empty.add(0, std::make_unique<BossStepData>());
+  empty.steps[0][0]->max_life = {0, 0};
+  check(empty.rates() == std::vector<double>{0.});
   check(advance() && hp == 20 && scene.maximum() == 80 && scene.remaining() == 2);
   check(scene.rates() == std::vector<double>{.25, 1.});
   hp = 0;

@@ -129,7 +129,8 @@ struct ShotCore {
   }
 
   void advance(MotionBody& body, world::CurveHistory* curve, ShotCallbacks cb) {
-    auto  form  = data.form(row);
+    auto form = data.form(row);
+    if (form == Beam::curve && !curve) return;
     auto& beams = data.lasers;
     auto  i     = data.laser_row[row];
     if (form == Beam::loose && !data.age[row]) {

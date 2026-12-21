@@ -61,8 +61,8 @@ class MovePattern {
 
   auto GetType() const -> int { return type_move_; }
 
-  auto GetSpeed() -> double;
-  auto GetDirectionAngle() -> double;
+  auto GetSpeed() const -> double;
+  auto GetDirectionAngle() const -> double;
 
   auto GetShotDataID() const -> int { return id_shot_data_; }
 
@@ -130,17 +130,17 @@ class MotionBody {
   MotionBody& operator=(MotionBody&& other) noexcept;
   using Column = MovePattern::Column;
 
-  auto GetPositionX() -> double { return Bound() ? field_ref(Column::x, posX_, false) : posX_; }
+  auto GetPositionX() const -> double { return read_field(Column::x, posX_); }
 
-  auto GetPositionY() -> double { return Bound() ? field_ref(Column::y, posY_, false) : posY_; }
+  auto GetPositionY() const -> double { return read_field(Column::y, posY_); }
 
-  void SetPositionX(double x) { field_ref(Column::x, posX_) = x; }
+  void SetPositionX(double x) { write_field(Column::x, posX_) = x; }
 
-  void SetPositionY(double y) { field_ref(Column::y, posY_) = y; }
+  void SetPositionY(double y) { write_field(Column::y, posY_) = y; }
 
-  auto GetSpeed() -> double { return pattern_ ? pattern_->GetSpeed() : 0.; }
+  auto GetSpeed() const -> double { return pattern_ ? pattern_->GetSpeed() : 0.; }
 
-  auto GetDirectionAngle() -> double { return pattern_ ? pattern_->GetDirectionAngle() : 0.; }
+  auto GetDirectionAngle() const -> double { return pattern_ ? pattern_->GetDirectionAngle() : 0.; }
 
   auto AnglePattern() -> MovePattern* {
     if (!pattern_ || pattern_->GetType() != MovePattern::TYPE_ANGLE) SetPattern({this, MovePattern::TYPE_ANGLE});
@@ -161,7 +161,8 @@ class MotionBody {
 
   auto Bound() const -> bool { return slot_.id != ~0u; }
 
-  auto field_ref(Column column, double& fallback, bool write = true) -> double&;
+  [[nodiscard]] auto read_field(Column column, double fallback) const noexcept -> double;
+  auto               write_field(Column column, double& fallback) -> double&;
 
   struct Address {
     unsigned id = ~0u, generation{};

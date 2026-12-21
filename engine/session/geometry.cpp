@@ -31,6 +31,7 @@ auto perspective(float angle, float aspect, float near_z, float far_z) -> Mat4 {
 
 auto project_point(Vec3 p, Mat4 const& matrix) -> Vec3 {
   auto v = mul(Vec4{p.x, p.y, p.z, 1}, matrix);
+  if (v.w == 0 || !std::isfinite(v.w)) return {};
   return {v.x / v.w, v.y / v.w, v.z / v.w};
 }
 
@@ -85,6 +86,8 @@ auto Camera3D::view() const -> Mat4 {
 }
 
 void Camera3D::set_projection(float width, float height, float near_z, float far_z) {
+  auto valid = [](float n) { return n > 0 && double(n) <= std::numeric_limits<int>::max(); };
+  if (!valid(width) || !valid(height) || near_z == far_z || !std::isfinite(near_z) || !std::isfinite(far_z)) return;
   screen         = {static_cast<int>(width), static_cast<int>(height)};
   matProjection_ = perspective(radians(45), width / height, near_z, far_z);
   clipNear_      = near_z;
@@ -160,10 +163,15 @@ auto Transform3D::screen_matrix(RenderSession const& session, Mat4 const* camera
   viewport.m[0][0] = viewport.m[3][0] = w / 2.f;
   viewport.m[1][1]                    = -h / 2.f;
   viewport.m[3][1]                    = h / 2.f;
-  Mat4 iv, ip, iw;
-  inverse(&iv, nullptr, &session.view);
-  inverse(&ip, nullptr, &session.projection);
-  inverse(&iw, nullptr, &viewport);
+  Mat4 iv = math::identity(), ip = math::identity(), iw = math::identity();
+  if (
+    w <= 0
+    || h <= 0
+    || !inverse(&iv, nullptr, &session.view)
+    || !inverse(&ip, nullptr, &session.projection)
+    || !inverse(&iw, nullptr, &viewport)
+  )
+    return mat;
   mat          = mul(mat, math::translation(-w / 2.f, -h / 2.f, 0));
   mat          = mul(mat, math::scale(200, 200, -.002f));
   mat          = mul(mul(mul(mat, iw), ip), iv);
@@ -172,6 +180,7 @@ auto Transform3D::screen_matrix(RenderSession const& session, Mat4 const* camera
 }
 
 void Transform3D::coordinate_matrices(RenderSession& session) {
+  if (session.viewport.Width <= 0 || session.viewport.Height <= 0) return;
   session.view       = math::look_at_lh({0, 0, -100}, {0, 0, 0}, {0, 1, 0});
   session.projection = perspective(
     radians(180), static_cast<float>(session.viewport.Width) / static_cast<float>(session.viewport.Height), 1, 2000
@@ -250,7 +259,7 @@ auto Primitive2DBuffer::expand(
 }
 
 void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform) {
-  if (closed) return;
+  if (closed || size.width <= 0 || size.height <= 0) return;
   auto                             mat = transform.local();
   std::array<TransformedVertex, 4> corners;
   for (unsigned i = 0; i < 4; ++i) {
@@ -318,8 +327,8 @@ void Trajectory3DBuffer::add_point(Mat4 const& matrix) {
 }
 
 void Trajectory3DBuffer::generate(LitPrimitive3D& out, int texture_width) const {
-  out.set_vertex_count(static_cast<int>(segments.size() * 2));
-  if (segments.empty()) return;
+  out.set_vertex_count(texture_width > 0 ? static_cast<int>(segments.size() * 2) : 0);
+  if (texture_width <= 0 || segments.empty()) return;
   float step = static_cast<float>(1. / texture_width / static_cast<double>(segments.size()));
   for (std::size_t i = 0; i < segments.size(); ++i) {
     auto const& s       = segments[i];

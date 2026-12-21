@@ -26,9 +26,68 @@ constexpr auto letter(wchar_t ch) -> bool {
 
 constexpr auto newline(wchar_t ch) -> bool { return ch == L'\r' || ch == L'\n'; }
 
+// Rectangle and collision arguments take the signed decimal prefix, even for real tokens.
 auto integer(Word value) -> int {
-  // Rectangle and collision arguments use decimal prefix conversion, even for real tokens.
-  return static_cast<int>(std::wcstol(std::wstring(value).c_str(), nullptr, 10));
+  bool const negative = value.starts_with(L'-');
+  if (negative || value.starts_with(L'+')) value.remove_prefix(1);
+  constexpr int maximum = std::numeric_limits<int>::max();
+  int           magnitude{};
+  for (auto c: value) {
+    if (!digit(c)) break;
+    int d = c - L'0';
+    if (magnitude > (maximum - d) / 10) return negative ? std::numeric_limits<int>::min() : maximum;
+    magnitude = magnitude * 10 + d;
+  }
+  return negative ? -magnitude : magnitude;
+}
+
+// Keep more significant digits than any binary64 rounding midpoint needs.
+// A final sticky digit distinguishes an exact tie from a nonzero tail.
+auto decimal(Word token) -> double {
+  bool const negative = token.starts_with(L'-');
+  if (negative || token.starts_with(L'+')) token.remove_prefix(1);
+  constexpr std::size_t            precision = 800;
+  std::array<char, precision + 32> ascii;
+  std::size_t                      count{};
+  std::int64_t                     scale{};
+  bool                             fraction{}, sticky{};
+  for (; !token.empty(); token.remove_prefix(1)) {
+    auto c = token.front();
+    if (c == L'.') {
+      fraction = true;
+      continue;
+    }
+    if (!digit(c)) break;
+    if (fraction) --scale;
+    if (!count && c == L'0') continue;
+    if (count < precision) ascii[count++] = static_cast<char>(c);
+    else {
+      ++scale;
+      sticky |= c != L'0';
+    }
+  }
+  if (!count) return negative ? -0. : 0.;
+  if (sticky) {
+    ascii[count++] = '1';
+    --scale;
+  }
+  if (token.starts_with(L'e') || token.starts_with(L'E')) {
+    token.remove_prefix(1);
+    bool const minus = token.starts_with(L'-');
+    if (minus || token.starts_with(L'+')) token.remove_prefix(1);
+    std::int64_t exponent{};
+    for (auto c: token) {
+      if (!digit(c)) break;
+      if (exponent > std::numeric_limits<std::int64_t>::max() / 100) return 0.;
+      exponent = exponent * 10 + (c - L'0');
+    }
+    scale += minus ? -exponent : exponent;
+  }
+  ascii[count++] = 'e';
+  auto   last    = std::to_chars(ascii.data() + count, ascii.data() + ascii.size(), scale);
+  double value{};
+  if (std::from_chars(ascii.data(), last.ptr, value).ec != std::errc{}) return 0.;
+  return negative ? -value : value;
 }
 
 struct Scanner {
@@ -116,7 +175,7 @@ struct Scanner {
 
   auto number(Word token) -> double {
     if (kind != Kind::integral && kind != Kind::real) fail(L"Token::GetReal: Incorrect token type");
-    return std::wcstod(std::wstring(token).c_str(), nullptr);
+    return decimal(token);
   }
 
   auto scalar() -> int {

@@ -145,6 +145,7 @@ struct PrimitiveBuffer: VertexStorage<V> {
   }
 
   void set_source_rect(Rect rect, Extent size) {
+    if (size.width <= 0 || size.height <= 0) return;
     for (int i = 0; i < 4; ++i) {
       auto p = corner(rect, i);
       set_vertex_uv(i, p.x / static_cast<float>(size.width), p.y / static_cast<float>(size.height));

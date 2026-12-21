@@ -31,7 +31,7 @@ void MotionBody::attach_reserved_pattern(MovePattern pattern) {
 }
 
 auto MovePattern::parameter(Column col, double& fallback) -> double& {
-  return resident_ ? target_->field_ref(col, fallback) : fallback;
+  return resident_ ? target_->write_field(col, fallback) : fallback;
 }
 
 void MovePattern::Move(MotionContext const& context) {
@@ -106,19 +106,19 @@ void MovePattern::MoveXY() {
   frame_work_++;
 }
 
-auto MovePattern::GetSpeed() -> double {
+auto MovePattern::GetSpeed() const -> double {
   if (type_move_ == TYPE_OTHER) return 0.;
-  auto x = resident_ ? target_->field_ref(Column::speed, speed_, false) : speed_;
+  auto x = resident_ ? target_->read_field(Column::speed, speed_) : speed_;
   if (type_move_ != TYPE_XY) return x;
-  auto y = resident_ ? target_->field_ref(Column::angle, ang_direction_, false) : ang_direction_;
+  auto y = resident_ ? target_->read_field(Column::angle, ang_direction_) : ang_direction_;
   return std::sqrt(x * x + y * y);
 }
 
-auto MovePattern::GetDirectionAngle() -> double {
+auto MovePattern::GetDirectionAngle() const -> double {
   if (type_move_ == TYPE_OTHER) return 0.;
-  auto y = resident_ ? target_->field_ref(Column::angle, ang_direction_, false) : ang_direction_;
+  auto y = resident_ ? target_->read_field(Column::angle, ang_direction_) : ang_direction_;
   if (type_move_ != TYPE_XY) return y;
-  auto x = resident_ ? target_->field_ref(Column::speed, speed_, false) : speed_;
+  auto x = resident_ ? target_->read_field(Column::speed, speed_) : speed_;
   return degrees(::engine::math::atan2(y, x));
 }
 
@@ -142,7 +142,7 @@ void MovePattern::MoveLine() {
     double nx   = target_->GetPositionX();
     double ny   = target_->GetPositionY();
     double dist = std::sqrt(square(to_x_ - nx) + square(to_y_ - ny));
-    if (dist < 1) {
+    if (dist < 1 || !std::isfinite(dist) || weight_ <= 0 || !std::isfinite(weight_)) {
       type_line_ = LineKind::none;
       speed_     = 0;
     } else {
@@ -163,27 +163,38 @@ void MovePattern::MoveLine() {
 // Keep the positional script ABI for line commands.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void MovePattern::SetAtSpeed(double tx, double ty, double speed) {
-  type_line_     = LineKind::speed;
-  to_x_          = tx;
-  to_y_          = ty;
-  double nx      = target_->GetPositionX();
-  double ny      = target_->GetPositionY();
-  double dist    = std::sqrt(square(tx - nx) + square(ty - ny));
+  type_line_    = LineKind::speed;
+  to_x_         = tx;
+  to_y_         = ty;
+  double nx     = target_->GetPositionX();
+  double ny     = target_->GetPositionY();
+  double dist   = std::sqrt(square(tx - nx) + square(ty - ny));
+  double frames = speed > 0 && std::isfinite(speed) ? dist / speed : -1.;
+  if (!(frames >= 0 && frames < double(std::numeric_limits<int>::max()) + 1)) {
+    type_line_ = LineKind::none;
+    speed_     = 0;
+    return;
+  }
   speed_         = speed;
   ang_direction_ = degrees(::engine::math::atan2(ty - ny, tx - nx));
-  frame_stop_    = static_cast<int>(dist / speed);
+  frame_stop_    = static_cast<int>(frames);
 }
 
 // Keep the positional script ABI for line commands.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void MovePattern::SetAtFrame(double tx, double ty, double frame) {
-  type_line_     = LineKind::frame;
-  to_x_          = tx;
-  to_y_          = ty;
-  double nx      = target_->GetPositionX();
-  double ny      = target_->GetPositionY();
-  double dist    = std::sqrt(square(tx - nx) + square(ty - ny));
-  speed_         = dist / frame;
+  type_line_  = LineKind::frame;
+  to_x_       = tx;
+  to_y_       = ty;
+  double nx   = target_->GetPositionX();
+  double ny   = target_->GetPositionY();
+  double dist = std::sqrt(square(tx - nx) + square(ty - ny));
+  speed_      = frame > 0 && frame < double(std::numeric_limits<int>::max()) + 1 ? dist / frame : -1.;
+  if (!(speed_ >= 0) || !std::isfinite(speed_)) {
+    type_line_ = LineKind::none;
+    speed_     = 0;
+    return;
+  }
   ang_direction_ = degrees(::engine::math::atan2(ty - ny, tx - nx));
   frame_stop_    = static_cast<int>(frame);
 }
@@ -191,9 +202,16 @@ void MovePattern::SetAtFrame(double tx, double ty, double frame) {
 // Keep the positional script ABI for line commands.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void MovePattern::SetAtWait(double tx, double ty, double weight, double max_speed) {
-  type_line_     = LineKind::weight;
-  to_x_          = tx;
-  to_y_          = ty;
+  type_line_ = LineKind::weight;
+  to_x_      = tx;
+  to_y_      = ty;
+  if (
+    !(weight > 0) || !std::isfinite(weight) || !std::isfinite(max_speed) || !std::isfinite(tx) || !std::isfinite(ty)
+  ) {
+    type_line_ = LineKind::none;
+    speed_     = 0;
+    return;
+  }
   weight_        = weight;
   max_speed_     = max_speed;
   double nx      = target_->GetPositionX();
@@ -258,12 +276,18 @@ void MotionBody::step(MotionContext const& context) {
   ++frame_pattern_;
 }
 
-auto MotionBody::field_ref(Column column, double& fallback, bool write) -> double& {
+auto MotionBody::read_field(Column column, double fallback) const noexcept -> double {
+  if (Bound()) {
+    auto const& pool = domain_->motion;
+    if (auto const* s = pool.slot({slot_.id, slot_.generation})) return pool.read(*s, static_cast<ecs::Field>(column));
+  }
+  return fallback;
+}
+
+auto MotionBody::write_field(Column column, double& fallback) -> double& {
   if (Bound()) {
     auto& pool = domain_->motion;
-    if (auto* s = pool.slot({slot_.id, slot_.generation}))
-      return write ? pool.field(*s, static_cast<engine::ecs::Field>(column))
-                   : const_cast<double&>(pool.read(*s, static_cast<engine::ecs::Field>(column)));
+    if (auto const* s = pool.slot({slot_.id, slot_.generation})) return pool.field(*s, static_cast<ecs::Field>(column));
   }
   return fallback;
 }

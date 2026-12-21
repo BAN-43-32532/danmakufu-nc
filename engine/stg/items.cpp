@@ -44,6 +44,7 @@ auto item_icon(int type, Position position) -> ItemIcon {
 }
 
 void digits(std::int64_t score, Position pos, std::function_ref<void(Digit)> emit) {
+  if (score < 0) score = 0;
   std::array<int, 20> numbers{};
   unsigned            count{};
   do {
