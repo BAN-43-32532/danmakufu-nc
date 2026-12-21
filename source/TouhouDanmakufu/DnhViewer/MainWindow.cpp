@@ -166,12 +166,12 @@ void MainWindow::SetStgController(ref_count_ptr<StgControllerForViewer> controll
 
 		task->RemoveTask(controller_.GetPointer());
 		controller_ = NULL;
-		Logger::WriteTop(L"STGシーン終了");
+		Logger::WriteTop(L"Stage ended.");
 	}
 
 	controller_ = controller;
 	if (controller_ != NULL) {
-		Logger::WriteTop(L"STGシーン開始");
+		Logger::WriteTop(L"Stage started.");
 		try {
 			DirectGraphics* graphics = DirectGraphics::GetBase();
 			graphics->GetCamera2D()->Reset();
@@ -181,7 +181,7 @@ void MainWindow::SetStgController(ref_count_ptr<StgControllerForViewer> controll
 			task->AddWorkFunction(TTaskFunction<StgControllerForViewer>::Create(controller_, &StgControllerForViewer::Work), StgSystemController::TASK_PRI_WORK);
 			task->AddRenderFunction(TTaskFunction<StgControllerForViewer>::Create(controller_, &StgControllerForViewer::Render), StgSystemController::TASK_PRI_RENDER);
 		} catch (gstd::wexception& e) {
-			Logger::WriteTop(e.what());
+			Logger::WriteError(e.what());
 			ErrorDialog::ShowErrorDialog(e.what());
 		}
 	}

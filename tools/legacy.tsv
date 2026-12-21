@@ -869,8 +869,8 @@ include	tests/script.cpp	gstd/FrameProfile.hpp	1
 include	tests/shader.cpp	../source/GcLib/directx/HLSL.hpp	1
 include	tests/vulkan.cpp	../source/GcLib/directx/HLSL.hpp	1
 include	tests/world.cpp	gstd/ScriptClient.hpp	1
-loc	source/GcLib/	-	41195
-loc	source/TouhouDanmakufu/	-	18292
+loc	source/GcLib/	-	41190
+loc	source/TouhouDanmakufu/	-	18290
 symbol	source/GcLib/directx/DirectGraphics.cpp	DirectGraphics::AddDirectGraphicsListener	1
 symbol	source/GcLib/directx/DirectGraphics.cpp	DirectGraphics::BeginScene	1
 symbol	source/GcLib/directx/DirectGraphics.cpp	DirectGraphics::ClearRenderTarget	2
@@ -1993,7 +1993,6 @@ symbol	source/GcLib/gstd/Logger.cpp	FileLogger::Initialize	2
 symbol	source/GcLib/gstd/Logger.cpp	FileLogger::SetMaxFileSize	1
 symbol	source/GcLib/gstd/Logger.cpp	FileLogger::SetPath	1
 symbol	source/GcLib/gstd/Logger.cpp	FileLogger::_Write	1
-symbol	source/GcLib/gstd/Logger.cpp	Logger::Logger	1
 symbol	source/GcLib/gstd/Logger.cpp	Logger::Write	1
 symbol	source/GcLib/gstd/Logger.cpp	Logger::_WriteChild	1
 symbol	source/GcLib/gstd/Logger.cpp	Logger::~Logger	1
@@ -2961,15 +2960,11 @@ symbol	source/TouhouDanmakufu/DnhExecutor/Common.cpp	MenuTask::~MenuTask	1
 symbol	source/TouhouDanmakufu/DnhExecutor/Common.cpp	TextLightUpMenuItem::TextLightUpMenuItem	1
 symbol	source/TouhouDanmakufu/DnhExecutor/Common.cpp	TextLightUpMenuItem::_GetSelectedItemAlpha	1
 symbol	source/TouhouDanmakufu/DnhExecutor/Common.cpp	TextLightUpMenuItem::_WorkSelectedItem	1
-symbol	source/TouhouDanmakufu/DnhExecutor/GcLibImpl.cpp	EApplication::EApplication	1
 symbol	source/TouhouDanmakufu/DnhExecutor/GcLibImpl.cpp	EApplication::_Finalize	1
 symbol	source/TouhouDanmakufu/DnhExecutor/GcLibImpl.cpp	EApplication::_Initialize	1
 symbol	source/TouhouDanmakufu/DnhExecutor/GcLibImpl.cpp	EApplication::_Loop	1
-symbol	source/TouhouDanmakufu/DnhExecutor/GcLibImpl.cpp	EApplication::~EApplication	1
-symbol	source/TouhouDanmakufu/DnhExecutor/GcLibImpl.cpp	EDirectGraphics::EDirectGraphics	1
 symbol	source/TouhouDanmakufu/DnhExecutor/GcLibImpl.cpp	EDirectGraphics::Initialize	1
 symbol	source/TouhouDanmakufu/DnhExecutor/GcLibImpl.cpp	EDirectGraphics::SetRenderStateFor2D	1
-symbol	source/TouhouDanmakufu/DnhExecutor/GcLibImpl.cpp	EDirectGraphics::~EDirectGraphics	1
 symbol	source/TouhouDanmakufu/DnhExecutor/Precompile.cpp	std::ranges::transform	1
 symbol	source/TouhouDanmakufu/DnhExecutor/ScriptSelectScene.cpp	PlayTypeSelectMenuItem::PlayTypeSelectMenuItem	1
 symbol	source/TouhouDanmakufu/DnhExecutor/ScriptSelectScene.cpp	PlayTypeSelectMenuItem::Render	1

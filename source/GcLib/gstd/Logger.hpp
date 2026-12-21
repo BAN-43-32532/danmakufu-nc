@@ -22,14 +22,19 @@ public:
 	virtual void Write(std::wstring str);
 
 	static void SetTop(Logger* logger) { top_ = logger; }
-	static void WriteTop(std::wstring str)
-	{
-		if (top_ != NULL)
-			top_->Write(str);
-	} //トップのロガに出力します
-
+	using Level = engine::log::Level;
+	static void WriteTop(std::wstring const& str, Level level=Level::info, bool script=false) {
+		if (!top_) return;
+		auto text=script ? str : engine::log::sanitize_message(str,PathProperty::GetModuleDirectory());
+		if (top_->destination_) top_->destination_->write_wide(text,level,script?"script":"app");
+		else top_->Write(std::move(text));
+	}
+	static void WriteWarn(std::wstring const& s) { WriteTop(s,Level::warn); }
+	static void WriteError(std::wstring const& s) { WriteTop(s,Level::error); }
+	static void WriteScript(std::wstring const& s) { WriteTop(s,Level::info,true); }
 protected:
 	static Logger* top_;
+	engine::log::FileLog* destination_{};
 	gstd::CriticalSection lock_;
 	std::list<ref_count_ptr<Logger>> listLogger_; //子のロガ
 	virtual void _WriteChild(SYSTEMTIME& time, std::wstring str);

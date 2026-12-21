@@ -73,7 +73,7 @@ def game_over(folder: Path, choice: str) -> None:
     result = b"RESULT_RETRY" if choice == "retry" else b"RESULT_END"
     end = script / "default_system/Default_EndScene.dnh"
     replace_once(end, b"TMenu();", b"TestChoice();")
-    task = ("\r\ntask TestChoice { loop(60) { yield; } SetScriptResult("
+    task = ("\r\ntask TestChoice { WriteLog(\"原文 X:/test/log\"); loop(60) { yield; } SetScriptResult("
             + result.decode("ascii") + "); CloseScript(GetOwnScriptID()); }\r\n")
     with end.open("ab") as stream:
         stream.write(task.encode("utf-16le"))
@@ -147,7 +147,7 @@ def run_case(game: str, case: str, folder: Path, exe: Path, out: Path, timeout: 
         log_text = decode(source.read_bytes())
     package = re.search(rb"(?m)^package\.script\.main\s*=\s*([^\r\n]+)", (folder / "th_dnh.def").read_bytes())
     if (not package or decode(package[1]).strip().lower() not in log_text.replace("\\", "/").lower()
-            or "パッケージスクリプト" not in log_text or "終了処理完了" not in log_text):
+            or "Package script: [" not in log_text or "Application finalized." not in log_text):
         issues.append("missing package or shutdown log")
     summary = re.search(r"^headless frames=.*", text, re.M)
     fields = dict(re.findall(r"(\w+)=(\S+)", summary[0])) if summary else {}
@@ -164,6 +164,16 @@ def run_case(game: str, case: str, folder: Path, exe: Path, out: Path, timeout: 
     shutdown = re.findall(r"^audio_shutdown live=(\d+)", text, re.M)
     if shutdown != ["0"]:
         issues.append("live handles or missing census")
+    lines = log_text.splitlines()
+    if (len(lines) < 3 or not re.search(r"\[INFO\]\[app\] Danmakufu: New Classic \S+ \([^)]+\)", lines[0])
+            or "[INFO][config] screen_mode=" not in lines[1] or " package_script=[" not in lines[1]
+            or "[INFO][config] backend=" not in lines[2] or "headless=true" not in lines[2]):
+        issues.append("missing startup fingerprint or config")
+    if any(re.search(r"(?i)[a-z]:[/\\]|Users[/\\]|(?:^|[\s\[\x22])(?:\\\\|//)\w", line)
+           for line in lines if "[INFO][script]" not in line):
+        issues.append("absolute path in engine log")
+    if case in ("retry","title") and "[INFO][script] 原文 X:/test/log" not in log_text:
+        issues.append("script channel or message changed")
     errors = [line for line in (text + "\n" + log_text).splitlines() if re.search(
         r"\[ERROR\]|script (?:error|failure)|runtime error:|スクリプトエラー|エラーが発生|audio (play|decode) failed", line, re.I)]
     roots = log_text.count("[/]")
@@ -175,7 +185,7 @@ def run_case(game: str, case: str, folder: Path, exe: Path, out: Path, timeout: 
         print(case, "22.mp3", play, stop, flush=True)
         if len(play) != 1 or len(stop) != 1 or not 58 <= int(stop[0])-int(play[0]) <= 63:
             issues.append("Game Over sound lifetime")
-        if case == "retry" and log_text.count("自機スクリプト[") < 2:
+        if case == "retry" and log_text.count("Player script: [") < 2:
             issues.append("stage did not restart")
         if case == "title":
             theme = re.search(r"^audio_event frame=(\d+).*started=1 file=1\.mp3\s*$", text, re.M)
@@ -183,7 +193,7 @@ def run_case(game: str, case: str, folder: Path, exe: Path, out: Path, timeout: 
                 issues.append("title or Game Start not reached")
     return [case, "FAIL" if issues else "PASS", fields.get("frames", ""), steps, fields.get("replay", ""),
             fields.get("audio_voices_created", ""), fields.get("audio_voices_played", ""),
-            ",".join(shutdown), str(roots), str(len(errors)), str(log_text.count("見つかりません")),
+            ",".join(shutdown), str(roots), str(len(errors)), str(log_text.count("Cannot open file")),
             fields.get("elapsed_ms", ""), " / ".join(issues)]
 
 

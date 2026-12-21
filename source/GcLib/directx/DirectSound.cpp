@@ -78,11 +78,11 @@ void DirectSoundManager::Update()
 {
 	auto& system = session_->system;
 	if (session_->trace || session_->lifetime) ++session_->frame;
-	if (session_->silent && !system.advance(1.0 / 60.0)) Logger::WriteTop(L"Audio clock error");
+	if (session_->silent && !system.advance(1.0 / 60.0)) Logger::WriteError(L"Audio clock error");
 	auto status = system.output_status();
 	if (status.hresult != session_->lastError) {
 		session_->lastError = status.hresult;
-		Logger::WriteTop(StringUtility::Format(L"XAudio2 HRESULT=0x%08X, silent=%d", status.hresult,
+		Logger::WriteWarn(StringUtility::Format(L"XAudio2 HRESULT=0x%08X, silent=%d", status.hresult,
 			status.mode == audio::audio_output_mode::silent_virtual_clock));
 	}
 	// Destroy voices after releasing the manager lock.
@@ -122,13 +122,13 @@ ref_count_ptr<SoundPlayer> DirectSoundManager::GetPlayer(std::wstring path, bool
 	}
 	auto source = EngineServices::OpenSource(*FileManager::GetBase(), path);
 	if (!source || source->size() <= 64) {
-		Logger::WriteTop(ErrorUtility::GetFileNotFoundErrorMessage(path));
+		Logger::WriteWarn(ErrorUtility::GetFileNotFoundErrorMessage(path));
 		return NULL;
 	}
 	auto const fileBytes = source->size();
 	auto handle = system.create_voice(std::move(*source));
 	if (!handle) {
-		Logger::WriteTop(L"Audio decode failed: " + path);
+		Logger::WriteError(L"Audio decode failed: " + PathProperty::ReduceModuleDirectory(path));
 		return NULL;
 	}
 	ref_count_ptr<SoundPlayer> player = new SoundPlayer(std::make_unique<SoundVoice>(session_, *handle), path);
@@ -201,7 +201,7 @@ bool SoundPlayer::Play(PlayStyle& style)
 	auto snapshot = s->system.voice_snapshot(voice_->handle, false);
 	if (!snapshot) {
 		if (!play_error_logged_.exchange(true))
-			Logger::WriteTop(L"Audio play failed (invalid_handle): " + path_);
+			Logger::WriteError(L"Audio play failed (invalid_handle): " + PathProperty::ReduceModuleDirectory(path_));
 		return false;
 	}
 	p.resume_from_pause = style.IsRestart();
@@ -217,7 +217,7 @@ bool SoundPlayer::Play(PlayStyle& style)
 	if (result)
 		play_error_logged_.store(false, std::memory_order_relaxed);
 	else if (!play_error_logged_.exchange(true))
-		Logger::WriteTop(StringUtility::Format(L"Audio play failed (error=%d): %s", int(result.error()), path_.c_str()));
+		Logger::WriteError(StringUtility::Format(L"Audio play failed (error=%d): %s", int(result.error()), PathProperty::ReduceModuleDirectory(path_).c_str()));
 	if (s->trace) std::printf("audio_event frame=%llu active=%d local=%d started=%llu file=%ls\n",
 		s->frame, snapshot->playing, p.retrigger_if_playing, audio.output_status().voices_played - before,
 		PathProperty::GetFileName(path_).c_str());
@@ -304,7 +304,7 @@ bool DirectSoundManager::AddSoundInfoFromFile(std::wstring path)
 	FileManager* fileManager = FileManager::GetBase();
 	ref_count_ptr<FileReader> reader = fileManager->GetFileReader(path);
 	if (reader == NULL || !reader->Open()) {
-		Logger::WriteTop(ErrorUtility::GetFileNotFoundErrorMessage(path));
+		Logger::WriteWarn(ErrorUtility::GetFileNotFoundErrorMessage(path));
 		return false;
 	}
 
@@ -362,8 +362,8 @@ bool DirectSoundManager::AddSoundInfoFromFile(std::wstring path)
 					Lock lock(lock_);
 					const auto name = PathProperty::GetFileName(info->name_);
 					mapInfo_[name] = info;
-					std::wstring log = StringUtility::Format(L"音声情報設定:path[%s] title[%s] start[%.3f] end[%.3f]",
-						name.c_str(), info->GetTitle().c_str(), info->GetLoopStartTime(), info->GetLoopEndTime());
+					std::wstring log = StringUtility::Format(L"DirectSound: Sound information set. path[%s] title[%s] start[%.3f] end[%.3f]",
+						PathProperty::ReduceModuleDirectory(name).c_str(), info->GetTitle().c_str(), info->GetLoopStartTime(), info->GetLoopEndTime());
 					Logger::WriteTop(log);
 				}
 			}
@@ -373,9 +373,9 @@ bool DirectSoundManager::AddSoundInfoFromFile(std::wstring path)
 		res = !scanner.HasError();
 		if (!res) {
 		int line = scanner.GetCurrentLine();
-		std::wstring log = StringUtility::Format(L"音声情報読み込み失敗:path[%s] line[%d] msg[%s]",
-			path.c_str(), line, scanner.GetErrorMessage().c_str());
-		Logger::WriteTop(log);
+		std::wstring log = StringUtility::Format(L"DirectSound: Failed to load sound information. path[%s] line[%d] msg[%s]",
+			PathProperty::ReduceModuleDirectory(path).c_str(), line, scanner.GetErrorMessage().c_str());
+		Logger::WriteError(log);
 	}
 
 	return res;

@@ -997,7 +997,7 @@ auto ScriptClientBase::Func_GetCurrentDateTimeS() -> std::wstring {
 }
 
 auto ScriptClientBase::Func_WriteLog(std::wstring message) -> void {
-  Logger::WriteTop(message);
+  Logger::WriteScript(message);
 }
 
 auto ScriptClientBase::Func_RaiseError(std::wstring message) -> void {

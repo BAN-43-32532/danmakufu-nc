@@ -23,12 +23,12 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
 		app->Run();
 	} catch (std::exception& e) {
 		std::wstring log = StringUtility::ConvertMultiToWide(e.what());
-		Logger::WriteTop(log);
+		Logger::WriteError(log);
 	} catch (gstd::wexception& e) {
-		Logger::WriteTop(e.what());
+		Logger::WriteError(e.what());
 	}
 	// catch(...) {
-	// 	Logger::WriteTop("不明なエラー");
+	// 	Logger::WriteError("Unknown error");
 	// }
 
 	EApplication::DeleteInstance();

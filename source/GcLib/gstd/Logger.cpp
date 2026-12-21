@@ -5,19 +5,9 @@ import dnc.engine.core.types;
 
 using namespace gstd;
 
-/**********************************************************
-//Logger
-**********************************************************/
 Logger* Logger::top_ = NULL;
-Logger::Logger()
-{
-}
-Logger::~Logger()
-{
-	listLogger_.clear();
-	if (top_ == this)
-		top_ = NULL;
-}
+Logger::Logger() = default;
+Logger::~Logger() { if (top_ == this) top_ = nullptr; }
 void Logger::_WriteChild(SYSTEMTIME& time, std::wstring str)
 {
 	_Write(time, str);
@@ -34,20 +24,18 @@ void Logger::Write(std::wstring str)
 	this->_WriteChild(systemTime, str);
 }
 
-/**********************************************************
-//FileLogger
-**********************************************************/
 struct FileLogger::State {
 	engine::log::FileLog fallback;
 	engine::log::FileLog* log = &fallback;
 };
 
-FileLogger::FileLogger() : sizeMax_(10 * 1024 * 1024), state_(std::make_unique<State>()) {}
+FileLogger::FileLogger() : sizeMax_(10 * 1024 * 1024), state_(std::make_unique<State>()) { destination_=state_->log; }
 FileLogger::~FileLogger() = default;
 
 void FileLogger::BindLog(EngineServices& services)
 {
 	Lock lock(lock_);
+	destination_ = &services.log;
 	state_->log = &services.log;
 }
 

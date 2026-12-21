@@ -7,6 +7,7 @@ import dnc.engine.image;
 import dnc.engine.shader;
 import dnc.engine.graphics;
 import dnc.engine.presentation;
+import dnc.engine.overlay;
 import dnc.engine.text;
 import dnc.engine.preload;
 
@@ -102,7 +103,12 @@ struct GraphicsSession : engine::preload::Residency {
     if (!with_renderer([](auto& r) {return r.wait_for_frame();})) failed = true;
   }
 
+  engine::overlay::Overlay* overlay{};
   auto present_frame() -> engine::status {
+    if (overlay && overlay->visible()) {
+      auto result=overlay->render(*device_owner_,device.width,device.height,dpi,output);
+      if(!result)return result;
+    }
     return device_owner_->present();
   }
 

@@ -13,7 +13,39 @@ struct Record {
   std::string                           message;
 };
 
-// Observers run sequentially on the writer thread and must never raise exceptions.
+[[nodiscard]] auto sanitize_path(std::wstring_view path, std::wstring_view root) -> std::wstring;
+[[nodiscard]] auto sanitize_message(std::wstring_view message, std::wstring_view root) -> std::wstring;
+
+[[nodiscard]] inline auto fingerprint(std::string_view version, std::string_view commit, std::string_view config)
+  -> std::string {
+  return std::format("Danmakufu: New Classic {} ({}, {})", version, commit, config);
+}
+
+class Ring {
+ public:
+  static constexpr std::size_t capacity = 2048;
+  using Entry                           = Record;
+
+  void push(Record const& record) {
+    std::lock_guard lock(mutex_);
+    entries_[next_++ % capacity] = record;
+  }
+
+  // The consumer copies only new records and never holds this lock while drawing.
+  auto read(std::uint64_t cursor, auto&& receive) const -> std::uint64_t {
+    std::lock_guard lock(mutex_);
+    if (next_ > capacity) cursor = std::max(cursor, next_ - capacity);
+    for (; cursor < next_; ++cursor) receive(cursor, entries_[cursor % capacity]);
+    return next_;
+  }
+
+ private:
+  mutable std::mutex          mutex_;
+  std::uint64_t               next_{};
+  std::array<Entry, capacity> entries_;
+};
+
+// Observers run on the writer thread or synchronously in sink-only mode.
 using Sink   = Callback<void(Record const&)>;
 using SinkId = std::uint64_t;
 

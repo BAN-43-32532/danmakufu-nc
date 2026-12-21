@@ -66,7 +66,7 @@ void ShaderManager::_ReleaseShaderData(std::wstring name)
       mapShaderData_[name]->bLoad_ = true;  // 読み込み完了扱い
       mapShaderData_.erase(name);
       Logger::WriteTop(
-        StringUtility::Format(L"ShaderManager：Shaderを解放しました(Shader Released)[%s]", name.c_str())
+        StringUtility::Format(L"ShaderManager: Shader released [%s]", PathProperty::ReduceModuleDirectory(name).c_str())
       );
     }
   }
@@ -90,8 +90,8 @@ bool ShaderManager::_CreateFromFile(std::wstring path) {
 
   ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
   if (reader == NULL || !reader->Open()) {
-    std::wstring log = StringUtility::Format(L"Shader読み込み失敗(Shader Load Failed)：\r\n%s", path.c_str());
-    Logger::WriteTop(log);
+    std::wstring log = StringUtility::Format(L"ShaderManager: Failed to load shader [%s]", PathProperty::ReduceModuleDirectory(path).c_str());
+    Logger::WriteError(log);
     lastError_ = log;
     return false;
   }
@@ -103,7 +103,7 @@ bool ShaderManager::_CreateFromFile(std::wstring path) {
 
   auto decoded = engine::text::decode_text({reinterpret_cast<std::byte const*>(buf.GetPointer()), static_cast<size_t>(size)}, engine::text::script_codepage());
   if (!decoded) {
-    Logger::WriteTop(L"Invalid shader encoding: " + path);
+    Logger::WriteError(L"Invalid shader encoding: " + PathProperty::ReduceModuleDirectory(path));
     return false;
   }
   auto source = engine::text::to_utf8(decoded->text);
@@ -113,15 +113,15 @@ bool ShaderManager::_CreateFromFile(std::wstring path) {
   if (!program) {
     auto         err = StringUtility::ConvertMultiToWide(program.error().c_str());
     std::wstring log =
-      StringUtility::Format(L"Shader読み込み失敗(Shader Load Failed)：\r\n%s\r\n[%s]", path.c_str(), err.c_str());
-    Logger::WriteTop(log);
+      StringUtility::Format(L"ShaderManager: Shader compile failed [%s]\r\n\t%s", PathProperty::ReduceModuleDirectory(path).c_str(), err.c_str());
+    Logger::WriteError(log);
     lastError_ = log;
     return false;
   }
 
   if (programs_.size() >= 128) programs_.erase(programs_.begin());
   auto const it = programs_.emplace(path, std::move(*program)).first;
-  Logger::WriteTop(StringUtility::Format(L"Shader読み込み(Shader Load Success)：\r\n%s", path.c_str()));
+  Logger::WriteTop(StringUtility::Format(L"ShaderManager: Shader loaded [%s]", PathProperty::ReduceModuleDirectory(path).c_str()));
   return install(it->second);
 }
 
@@ -142,11 +142,11 @@ bool ShaderManager::_CreateFromText(std::string& source) {
     res              = false;
     auto         err = program.error().c_str();
     std::wstring log =
-      StringUtility::Format(L"Shader読み込み失敗(Load Shader Failed)：\r\n%hs\r\n[%hs]", tStr.c_str(), err);
-    Logger::WriteTop(log);
+      StringUtility::Format(L"ShaderManager: Shader compile failed [%hs]\r\n\t%hs", tStr.c_str(), err);
+    Logger::WriteError(log);
     lastError_ = log;
   } else {
-    std::wstring log = L"Shader読み込み(Load Shader Success)：";
+    std::wstring log = L"ShaderManager: Shader loaded. ";
     log             += StringUtility::FormatToWide("%s", tStr.c_str());
     Logger::WriteTop(log);
 
@@ -195,7 +195,7 @@ void ShaderManager::_EndShader(Shader* shader)
 	}
 
 	if (shader != preShader)
-		return gstd::RuntimeFailure::report(L"EndShader異常");
+		return gstd::RuntimeFailure::report(L"EndShader failed");
 
 	preShader = NULL;
 	int prePass = 0;

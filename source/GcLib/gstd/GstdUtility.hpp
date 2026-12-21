@@ -4,6 +4,7 @@
 #include "GstdConstant.hpp"
 #include "SmartPointer.hpp"
 
+import dnc.engine.log;
 namespace gstd {
 
 // Void callbacks can fail during a frame or on the file worker. Keep the
@@ -230,6 +231,7 @@ public:
 	{
 		return GetFileNameWithoutExtension(path_detail::module_path());
 	}
+	static std::wstring ReduceModuleDirectory(std::wstring_view path) { return engine::log::sanitize_path(path, GetModuleDirectory()); }
 	static std::wstring GetModuleDirectory()
 	{
 		return GetFileDirectory(path_detail::module_path());

@@ -8,15 +8,8 @@ import std;
 #include "../../GcLib/gstd/EngineServices.hpp"
 import dnc.engine.unicode;
 
-/**********************************************************
-//EApplication
-**********************************************************/
-EApplication::EApplication()
-{
-}
-EApplication::~EApplication()
-{
-}
+EApplication::EApplication() = default;
+EApplication::~EApplication() = default;
 using engine::session::Step;
 Step release_step(engine::session::EngineCore& owner){
   auto step=owner.pop();
@@ -38,7 +31,7 @@ bool claim(engine::session::EngineCore& owner, Step step) {
 
 bool EApplication::_Initialize()
 {
-	Logger::WriteTop(L"アプリケーション初期化");
+	Logger::WriteTop(L"Initializing application.");
 
 	EFileManager* fileManager = EFileManager::CreateInstance();
   if(!claim(*owner,Step::files))return false;
@@ -57,6 +50,7 @@ bool EApplication::_Initialize()
   EDirectGraphics*  graphics                  = EDirectGraphics::CreateInstance();
   if(!claim(*owner,Step::graphics))return false;
   graphics->session.bind(owner->output);
+  if(!headless) graphics->session.overlay=&owner->overlay;
   if(!headless||warp)graphics->session.warmup.configure(context->jobs,owner->content,owner->context.files,PathProperty::GetModuleDirectory());
   graphics->session.request                   = backend_request;
   graphics->session.dpi                       = initial_dpi;
@@ -116,7 +110,7 @@ bool EApplication::_Initialize()
   if(!claim(*owner,Step::system))return false;
 	systemController->Reset();
 
-	Logger::WriteTop(L"アプリケーション初期化完了");
+	Logger::WriteTop(L"Application initialized.");
 
   return true;
 }
@@ -228,7 +222,25 @@ bool EApplication::_Loop() {
     auto* system = dynamic_cast<StgSystemController*>(task.GetPointer());
     auto info = system ? system->GetSystemInformation() : ref_count_ptr<StgSystemInformation>();
     if (info != NULL && info->GetScene() == StgSystemInformation::SCENE_STG) initial_screen = false;
-    graphics->session.scene(info != NULL ? info->GetScene() : -1);
+    auto& session=graphics->session;
+    session.scene(info != NULL ? info->GetScene() : -1);
+    auto* stage=system ? system->GetStageController() : nullptr;
+    auto* collisions=stage ? stage->GetIntersectionManager() : nullptr;
+    if(collisions)collisions->observing=owner->overlay.wants_info();
+    if(owner->overlay.wants_info()){
+      auto& view=owner->overlay.snapshot;
+      view={fpsController->GetCurrentFps(),session.atlas.rasterizations(),taskManager->TaskCount()};
+      view.pending=session.retirement.pending;
+      if(auto* package=system ? system->GetPackageController() : nullptr)view.objects=package->GetMainObjectManager()->GetAliveObjectCount();
+      if(stage && collisions){
+        view.objects+=stage->GetMainObjectManager()->GetAliveObjectCount();
+        view.shots=stage->GetShotManager()->GetShotCountAll();
+        view.enemies=stage->GetEnemyManager()->GetEnemyCount();
+        view.items=stage->GetItemManager()->GetItemCount();
+        view.intersections=collisions->registrations;
+        view.seed=stage->GetStageInformation()->GetMersenneTwister()->GetSeed();
+      }
+    }
   }
   int stage_tick = sampled_frame + 1;
   if (warp && (sample_only || !stage_captures.empty())) {
@@ -296,7 +308,7 @@ bool EApplication::_Loop() {
     bool failed = info == NULL || info->IsError();
     if (failed && info != NULL) {
       auto problem=info->GetErrorMessage();
-      Logger::WriteTop(problem);
+      Logger::WriteError(problem);
       std::fprintf(stderr, "script failure: %s\n", engine::text::to_utf8(problem).value_or("Script failure").c_str());
     }
     if(probe && tracking && !failed){
@@ -378,18 +390,14 @@ bool EApplication::_Loop() {
 
 	//高速動作
 	int fastModeKey = fpsController->GetFastModeKey();
-	if (input->GetKeyState(fastModeKey) == KEY_HOLD) {
-		if (!fpsController->IsFastMode())
-			fpsController->SetFastMode(true);
-	} else if (input->GetKeyState(fastModeKey) == KEY_PULL || input->GetKeyState(fastModeKey) == KEY_FREE) {
-		if (fpsController->IsFastMode())
-			fpsController->SetFastMode(false);
-	}
+	auto keyState=input->GetKeyState(fastModeKey);
+	if (keyState==KEY_HOLD && !fpsController->IsFastMode()) fpsController->SetFastMode(true);
+	if ((keyState==KEY_PULL || keyState==KEY_FREE) && fpsController->IsFastMode()) fpsController->SetFastMode(false);
 	return true;
 }
 bool EApplication::_Finalize()
 {
-	Logger::WriteTop(L"アプリケーション終了処理開始");
+	Logger::WriteTop(L"Finalizing application.");
 	if (auto* files = FileManager::GetBase()) files->EndLoadThread();
   owner->quiesce();
   while(owner->step()>Step::application) {
@@ -409,19 +417,12 @@ bool EApplication::_Finalize()
     }
   }
   ErrorDialog::SetParentWindowHandle(nullptr);
-	Logger::WriteTop(L"アプリケーション終了処理完了");
+	Logger::WriteTop(L"Application finalized.");
 	return true;
 }
 
-/**********************************************************
-//EDirectGraphics
-**********************************************************/
-EDirectGraphics::EDirectGraphics()
-{
-}
-EDirectGraphics::~EDirectGraphics()
-{
-}
+EDirectGraphics::EDirectGraphics() = default;
+EDirectGraphics::~EDirectGraphics() = default;
 bool EDirectGraphics::Initialize(HWND window)
 {
 	auto* config = DnhConfiguration::GetInstance();

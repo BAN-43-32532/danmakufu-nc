@@ -283,7 +283,7 @@ void DxWindowManager::SetWindowEnableWithoutArgumentWindow(bool bEnable, DxWindo
 		}
 
 		if (bError) {
-			return gstd::RuntimeFailure::report(StringUtility::Format(L"DxWindowロックが不正です:id[%d] idLock[%d]", id, idLock));
+			return gstd::RuntimeFailure::report(StringUtility::Format(L"DxWindow: Invalid lock:id[%d] idLock[%d]", id, idLock));
 		}
 	} else {
 		std::list<int>::iterator itr;

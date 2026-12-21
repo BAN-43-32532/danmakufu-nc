@@ -286,7 +286,7 @@ bool StgShotDataList::AddShotDataList(std::wstring path, bool bReload)
 
 	Scanner scanner(source);
 	auto fail = [&](std::wstring const& message) {
-	    Logger::WriteTop(StringUtility::Format(L"弾データ読み込み失敗:%d行目(%s)", scanner.GetCurrentLine(), message.c_str()));
+	    Logger::WriteError(StringUtility::Format(L"Failed to load shot data: %s\r\n\t[Line=%d] (%s)", PathProperty::ReduceModuleDirectory(path).c_str(), scanner.GetCurrentLine(), message.c_str()));
 	    return false;
 	};
 	std::vector<ref_count_ptr<StgShotData>::unsync> listData;
@@ -328,14 +328,14 @@ bool StgShotDataList::AddShotDataList(std::wstring path, bool bReload)
 	//テクスチャ読み込み
 	if (scanner.HasError()) return fail(scanner.GetErrorMessage());
 	if (pathImage.empty())
-		return fail(L"画像ファイルが設定されていません。");
+		return fail(L"Shot texture must be set.");
 	std::wstring dir = PathProperty::GetFileDirectory(path);
 	pathImage = StringUtility::Replace(pathImage, L"./", dir);
 
 	ref_count_ptr<Texture> texture = new Texture();
 	bool bTexture = texture->CreateFromFile(pathImage);
 	if (!bTexture)
-		return fail(L"画像ファイルが見つかりませんでした。");
+		return fail(L"Failed to load the specified shot texture.");
 
 	int textureIndex = -1;
 	for (int iTexture = 0; iTexture < listTexture_.size(); iTexture++) {
@@ -368,7 +368,7 @@ bool StgShotDataList::AddShotDataList(std::wstring path, bool bReload)
 	}
 
 	listReadPath_.insert(path);
-	Logger::WriteTop(StringUtility::Format(L"弾データを読み込みました:%s", path.c_str()));
+	Logger::WriteTop(StringUtility::Format(L"Loaded shot data: %s", PathProperty::ReduceModuleDirectory(path).c_str()));
 		return true;
 }
 void StgShotDataList::_ScanShot(std::vector<ref_count_ptr<StgShotData>::unsync>& listData, Scanner& scanner)

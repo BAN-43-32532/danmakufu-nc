@@ -28,7 +28,7 @@ bool MetasequoiaMeshData::CreateFromFileReader(gstd::ref_count_ptr<gstd::FileRea
  if (reader->Read(bytes.data(), size) != bytes.size()) return false;
  auto model = engine::mesh::parse_mqo(bytes);
  if (!model) {
-  Logger::WriteTop(L"MetasequoiaMeshData読み込み失敗 " + path_);
+  Logger::WriteError(L"MetasequoiaMesh: Failed to load mesh " + PathProperty::ReduceModuleDirectory(path_));
   return false;
  }
  material_.resize(model->materials.size());
@@ -92,7 +92,7 @@ bool MetasequoiaMesh::CreateFromFileReader(gstd::ref_count_ptr<gstd::FileReader>
 			MetasequoiaMeshData* data = (MetasequoiaMeshData*)data_.GetPointer();
 			res = data->CreateFromFileReader(reader);
 			if (res) {
-				Logger::WriteTop(StringUtility::Format(L"メッシュを読み込みました[%s]", name.c_str()));
+				Logger::WriteTop(StringUtility::Format(L"MetasequoiaMesh: Mesh loaded. [%s]", PathProperty::ReduceModuleDirectory(name).c_str()));
 				_AddManager(name, data_);
 			} else {
 				data_ = NULL;

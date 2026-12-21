@@ -308,7 +308,7 @@ bool MainWindow::_IsValidFilePath(std::wstring dirBase, std::wstring path)
 	std::wstring key = _CreateKey(dirBase, path);
 	res &= listFile_.find(key) == listFile_.end();
 	if (!res)
-		Logger::WriteTop(StringUtility::Format(L"ファイルに重複があります[%s]", key.c_str()));
+		Logger::WriteError(StringUtility::Format(L"Duplicate file [%s]", PathProperty::ReduceModuleDirectory(key).c_str()));
 	return res;
 }
 std::wstring MainWindow::_CreateKey(std::wstring dirBase, std::wstring path)
@@ -397,12 +397,12 @@ void MainWindow::_Archive()
 	try {
 		writer.CreateArchiveFile(pathArchive_);
 
-		std::wstring log = StringUtility::Format(L"アーカイブファイル作成完了\n [%s]", pathArchive_.c_str());
+		std::wstring log = StringUtility::Format(L"Archive created. [%s]", PathProperty::ReduceModuleDirectory(pathArchive_).c_str());
 		Logger::WriteTop(log);
 		MessageBox(hWnd_, log.c_str(), L"success", MB_OK);
 	} catch (gstd::wexception e) {
-		std::wstring log = StringUtility::Format(L"アーカイブファイル作成失敗[%s]", e.what());
-		Logger::WriteTop(log);
+		std::wstring log = StringUtility::Format(L"Failed to create archive [%s]", e.what());
+		Logger::WriteError(log);
 		MessageBox(hWnd_, log.c_str(), L"error", MB_OK);
 	}
 }

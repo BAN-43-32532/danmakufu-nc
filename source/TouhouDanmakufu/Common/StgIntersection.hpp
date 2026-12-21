@@ -193,6 +193,8 @@ class StgIntersectionManager {
 public:
     StgStageScriptObjectManager* world{};
     StgShapes scratch;
+    bool observing{};
+    std::size_t registrations{};
     explicit StgIntersectionManager(int width=0,int height=0);
     ~StgIntersectionManager();
     void Work();

@@ -24,8 +24,8 @@ namespace {
 using ImageBytes = std::expected<std::vector<std::byte>, std::wstring_view>;
 auto read_texture(std::wstring const& path, bool dimensions) -> ImageBytes {
   auto file = FileManager::GetBase()->GetFileReader(path);
-  if (file == NULL) return std::unexpected(L"ファイルが見つかりません");
-  if (!file->Open()) return std::unexpected(L"ファイルが開けません");
+  if (file == NULL) return std::unexpected(L"Cannot open file");
+  if (!file->Open()) return std::unexpected(L"Cannot open file");
   auto& reader = *file;
   auto const size = reader.GetFileSize();
   if (size <= 0) return std::unexpected(L"Empty image");
@@ -203,7 +203,7 @@ auto TextureManager::make_data(std::wstring const& key) -> std::shared_ptr<Textu
       if (it == reg->mapTextureData_.end() || !it->second.expired()) return;
       reg->mapTextureData_.erase(it);
       ++reg->version_;
-      Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを解放しました[%s]", key.c_str()));
+      Logger::WriteTop(StringUtility::Format(L"TextureManager: Texture released. [%s]", PathProperty::ReduceModuleDirectory(key).c_str()));
     }
   };
   std::shared_ptr<TextureData> data(new TextureData(), std::move(evict));
@@ -275,7 +275,7 @@ void TextureManager::RestoreDxResource() {
 
 namespace {
 void image_error(std::wstring const& path, std::wstring_view reason) {
-  Logger::WriteTop(L"TextureManager：テクスチャ読み込み失敗[" + path + L"]\n\t" + std::wstring(reason));
+  Logger::WriteWarn(L"TextureManager: Failed to load texture [" + PathProperty::ReduceModuleDirectory(path) + L"]\n\t" + std::wstring(reason));
 }
 }
 
@@ -286,7 +286,7 @@ auto TextureManager::_CreateFromFile(std::wstring const& path) -> std::shared_pt
       [&](auto bytes) { return data->load_image(path, std::move(bytes)); });
   if (!loaded) { image_error(path, loaded.error()); return {}; }
   registry_->mapTextureData_[path] = data;
-  Logger::WriteTop(StringUtility::Format(L"TextureManager：テクスチャを読み込みました[%s]", path.c_str()));
+  Logger::WriteTop(StringUtility::Format(L"TextureManager: Texture loaded. [%s]", PathProperty::ReduceModuleDirectory(path).c_str()));
   return data;
 }
 
@@ -301,7 +301,7 @@ auto TextureManager::_CreateRenderTarget(std::wstring const& name) -> std::share
   data->type_ = TextureData::TYPE_RENDER_TARGET;
   data->infoImage_ = {width, height};
   registry_->mapTextureData_[name] = data;
-  Logger::WriteTop(StringUtility::Format(L"TextureManager：レンダリングターゲット作成[%s]", name.c_str()));
+  Logger::WriteTop(StringUtility::Format(L"TextureManager: Render target created. [%s]", PathProperty::ReduceModuleDirectory(name).c_str()));
   return data;
 }
 
@@ -377,7 +377,7 @@ void TextureManager::CallFromLoadThread(ref_count_ptr<FileManager::LoadThreadEve
   auto loaded = read_texture(path, !DirectGraphics::GetBase()->rendering()).and_then(
       [&](auto bytes) { return data->load_image(path, std::move(bytes)); });
   if (loaded) {
-    Logger::WriteTop(L"TextureManager：テクスチャを読み込みました(LT)[" + path + L"]");
+    Logger::WriteTop(L"TextureManager(LT): Texture loaded. [" + PathProperty::ReduceModuleDirectory(path) + L"]");
   } else {
     image_error(path, loaded.error());
     data->image.reset();

@@ -74,7 +74,7 @@ void StgSystemController::Work()
 {
 	if (!infoSystem_->IsError()) _ControlScene();
 	if (auto error = gstd::RuntimeFailure::take(); !error.empty()) {
-	    Logger::WriteTop(error);
+	    Logger::WriteError(error);
 	    infoSystem_->SetError(error);
 	}
 
@@ -125,7 +125,7 @@ void StgSystemController::Work()
 			std::wstring error = infoSystem_->GetErrorMessage();
 			if (error.size() > 0) {
 				if (DirectGraphics::GetBase()->windowed()) ErrorDialog::ShowErrorDialog(error);
-				else Logger::WriteTop(error);
+				else Logger::WriteError(error);
 			} else {
 				//リトライ
 				bRetry = true;
@@ -173,7 +173,7 @@ void StgSystemController::Render()
 		gstd::ref_count_ptr<DxCamera2D> camera2D = graphics->GetCamera2D();
 		camera2D->SetEnable(false);
 		camera2D->Reset();
-		Logger::WriteTop(error);
+		Logger::WriteError(error);
 		infoSystem_->SetError(error);
 	}
 }

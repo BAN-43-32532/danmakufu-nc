@@ -37,11 +37,11 @@ hAttachedWindow_=nullptr;
 }
 DirectGraphics::~DirectGraphics()
 {
-	Logger::WriteTop(L"DirectGraphics：終了開始");
+	Logger::WriteTop(L"DirectGraphics: Finalizing.");
 
 
 	thisBase_ = NULL;
-	Logger::WriteTop(L"DirectGraphics：終了完了");
+	Logger::WriteTop(L"DirectGraphics: Finalized.");
 }
 
 bool DirectGraphics::Initialize(HWND hWnd) { return this->Initialize(hWnd, config_); }
@@ -296,7 +296,7 @@ auto DirectGraphics::save_surface(Texture* target, std::wstring const& path, REC
 }
 
 void DirectGraphics::SaveBackSurfaceToFile(std::wstring path) {
-  if (rendering() && !session.capture(session.canvas, path, nullptr)) Logger::WriteTop(L"Screenshot failed");
+  if (rendering() && !session.capture(session.canvas, path, nullptr)) Logger::WriteWarn(L"Screenshot failed");
 }
 
 bool DirectGraphics::IsPixelShaderSupported(int major, int minor) {

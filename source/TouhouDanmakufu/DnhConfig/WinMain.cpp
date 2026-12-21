@@ -85,7 +85,7 @@ int WINAPI wWinMain(HINSTANCE hInstance,
 	logger->Initialize(DnhConfiguration::GetInstance()->IsLogFile());
 	Logger::SetTop(logger);
 	MainWindow* wndMain = MainWindow::CreateInstance();
-	if (!wndMain->Initialize()) Logger::WriteTop(L"Config dialog creation failed");
+	if (!wndMain->Initialize()) Logger::WriteError(L"Config dialog creation failed");
 	else if (EApplication* app = EApplication::CreateInstance(); app->Initialize() && app->Run()) result = 0;
 	EApplication::DeleteInstance();
 	MainWindow::DeleteInstance();

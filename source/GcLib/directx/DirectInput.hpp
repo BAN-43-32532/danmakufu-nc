@@ -3,7 +3,7 @@
 
 #include "DxConstant.hpp"
 
-union SDL_Event;
+import dnc.vendor.sdl;
 namespace gstd {struct EngineServices;}
 
 // Stable key IDs in scripts, replay data and config.dat.

@@ -41,7 +41,7 @@ bool DirectInput::Initialize(HWND hWnd)
     impl_->state=&impl_->local->state;
     impl_->pads=&impl_->local->pads;
   }
-	if (hWnd && !impl_->pads->initialize()) Logger::WriteTop(L"SDL gamepad initialization failed");
+	if (hWnd && !impl_->pads->initialize()) Logger::WriteWarn(L"SDL gamepad initialization failed");
 	thisBase_ = this;
 	return true;
 }

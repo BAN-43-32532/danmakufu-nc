@@ -1,0 +1,113 @@
+#include <cstdio>
+#include <SDL3/SDL_events.h>
+import std;
+import dnc.engine.overlay;
+import dnc.engine.presentation;
+import dnc.engine.log;
+import dnc.engine.core.types;
+
+namespace {
+using namespace engine;
+using namespace engine::graphics;
+
+void check(bool ok, std::source_location loc = std::source_location::current()) {
+  if (!ok) {
+    std::println(stderr, "Overlay check failed on line {}", loc.line());
+    std::abort();
+  }
+}
+
+template<class Backend>
+void exercise() {
+  log::FileLog         file;
+  presentation::Output output;
+  overlay::Overlay     ui;
+  SDL_Event            toggle{};
+  toggle.type         = SDL_EVENT_KEY_DOWN;
+  toggle.key.scancode = SDL_SCANCODE_F3;
+  ui.attach(file, "Test version", false, false);
+  file.write("Info ABCDEFGHIJK");
+  file.write("Warning WWWWWWWWWWWW", log::Level::warn);
+  file.write("Failure MMMMMMMMMMMMM", log::Level::error);
+  file.write("Script 中文 日本語 あいう WWWWWW", log::Level::info, "script");
+  for (int cycle = 0; cycle < 2; ++cycle) {
+    auto  renderer = std::make_unique<Renderer<Backend>>();
+    auto& gpu      = *renderer;
+    check(bool(gpu.initialize({.prefer_warp = !std::same_as<Backend, VulkanBackend>, .enable_debug_layer = true})));
+    auto info = gpu.telemetry();
+    check(std::same_as<Backend, VulkanBackend> || info.is_warp);
+    output.install(std::move(renderer));
+    auto target = gpu.create_render_target(800, 540);
+    check(bool(target));
+    auto draw = [&] {
+      RenderPass pass;
+      pass.target = *target;
+      check(bool(gpu.submit({{pass}})));
+      check(bool(ui.render(output, 800, 540, 1, *target)));
+    };
+    auto pixels = [&] {
+      unsigned                  w{}, h{};
+      std::vector<std::uint8_t> bytes;
+      check(bool(gpu.readback_rgba(*target, w, h, bytes)) && w == 800 && h == 540);
+      return bytes;
+    };
+    auto before = ui.stats();
+    draw();
+    check(ui.stats().frames == before.frames && !ui.stats().draws && ui.stats().uploads == before.uploads);
+    check(ui.event(toggle) && ui.visible());
+    toggle.key.repeat = true;
+    check(ui.event(toggle) && ui.visible());
+    toggle.key.repeat = false;
+    ui.select(overlay::Panel::events);
+    for (int i = 0; i < 3; ++i) draw();
+    check(ui.stats().uploads > before.uploads && ui.stats().draws && ui.stats().filtered == 4);
+    auto log_image = pixels();
+    auto count     = [&](auto const& bytes) {
+      std::array<int, 4> counts{};
+      for (std::size_t i = 0; i < bytes.size(); i += 4) {
+        auto r = bytes[i], g = bytes[i + 1], b = bytes[i + 2];
+        if (r > 245 && g > 115 && g < 150 && b < 40) ++counts[0];
+        if (r > 245 && g < 54 && b < 54) ++counts[1];
+        if (r < 40 && g < 72 && b > 175 && b < 215) ++counts[2];
+        if (r < 40 && g < 40 && b > 56 && b < 96) ++counts[3];
+      }
+      return counts;
+    };
+    auto counts = count(log_image);
+    std::println(
+      "{} cycle={} adapter={} debug={} warn={} error={} script={} info={}",
+      Backend::backend_name,
+      cycle,
+      info.adapter_name,
+      info.debug_layer_active,
+      counts[0],
+      counts[1],
+      counts[2],
+      counts[3]
+    );
+    std::fflush(stdout);
+    check(std::ranges::all_of(counts, [](int n) { return n > 0; }));
+    ui.select(overlay::Panel::events, "Failure");
+    draw();
+    auto filtered = count(pixels());
+    check(ui.stats().filtered == 1 && !filtered[0] && filtered[1] && !filtered[2]);
+    ui.select(overlay::Panel::info);
+    for (int i = 0; i < 3; ++i) draw();
+    check(ui.wants_info() && ui.stats().draws && pixels() != log_image);
+    ui.snapshot.seed = 7654321 + cycle;
+    auto first       = pixels();
+    draw();
+    check(pixels() != first);
+    check(ui.event(toggle) && !ui.visible());
+    check(!ui.wants_info());
+    check(bool(gpu.destroy_render_target(*target)) && !gpu.telemetry().debug_error_count);
+    output.reset();
+  }
+}
+}  // namespace
+
+int main() {
+  exercise<D3d11Backend>();
+  exercise<D3d12Backend>();
+  exercise<VulkanBackend>();
+}

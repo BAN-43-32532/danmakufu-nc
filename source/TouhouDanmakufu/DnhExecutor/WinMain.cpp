@@ -210,6 +210,11 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   if(!claim(core,Step::logger))return SDL_APP_FAILURE;
   logger->BindLog(session->services);
   logger->Initialize(headless || sampling || config->IsLogFile(), !headless && config->IsLogWindow());
+  auto version=engine::log::fingerprint(DNC_ENGINE_VERSION,DNC_GIT_COMMIT,DNC_BUILD_CONFIG);
+  if(!headless) core.overlay.attach(core.context.log,version,config->IsLogWindow(),!config->IsMouseVisible());
+  engine::overlay::startup(core.context.log,version,{wc.fullscreen,config->GetScreenWidth(),config->GetScreenHeight(),
+    wc.width,wc.height,config->GetFpsType(),config->IsLogWindow(),config->IsLogFile(),config->IsMouseVisible(),
+    config->GetPadIndex(),config->GetPackageScriptPath(),root,core.config.mute,headless,warp,DnhConfiguration::codepageOverride},options);
   session->app=std::make_unique<EApplication>();
   auto* app=session->app.get();
   app->owner=&core;
@@ -220,7 +225,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
         window_fallback ? "Configured backend %s window unavailable, falling back to auto\n"
                         : "Unknown configured backend: %s, falling back to auto\n",
         effective.name.c_str());
-    Logger::WriteTop(window_fallback ? L"Configured backend window unavailable, falling back to auto"
+    Logger::WriteWarn(window_fallback ? L"Configured backend window unavailable, falling back to auto"
                                      : L"Unknown configured backend, falling back to auto");
     effective.name = "auto";
   }
@@ -249,22 +254,11 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   app->started     = timeGetTime();
   auto window      = static_cast<HWND>(session->core.window.native_handle());
   if (window) {
-    if (!config->IsMouseVisible()) SDL_HideCursor();
+    if (!config->IsMouseVisible() && !core.overlay.visible()) SDL_HideCursor();
     session->core.metrics = session->core.window.metrics();
     auto const& info = session->core.metrics;
-    Logger::WriteTop(
-      StringUtility::Format(
-        L"SDL window=%dx%d pixels=%dx%d logical=%dx%d refresh=%.3f Hz ratio=%.3f",
-        info.width,
-        info.height,
-        info.pixel_width,
-        info.pixel_height,
-        config->GetScreenWidth(),
-        config->GetScreenHeight(),
-        info.rate.hz,
-        info.rate.ticks_ratio
-      )
-    );
+    Logger::WriteTop(std::format(L"SDL window={}x{} pixels={}x{} logical={}x{} refresh={:.3f} Hz ratio={:.3f}",
+      info.width,info.height,info.pixel_width,info.pixel_height,config->GetScreenWidth(),config->GetScreenHeight(),info.rate.hz,info.rate.ticks_ratio));
   }
   if (window) app->initial_dpi = session->core.metrics.display_scale;
   if (!app->Start(window)) {
@@ -282,7 +276,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
 auto report_failure(std::string_view message) -> SDL_AppResult {
   std::fprintf(stderr, "executor: %.*s\n", static_cast<int>(message.size()), message.data());
   auto const wide = engine::text::from_utf8(message).value_or(L"Executor failure");
-  Logger::WriteTop(wide);
+  Logger::WriteError(wide);
   auto const log = PathProperty::GetModuleDirectory() + PathProperty::GetModuleName() + L".log";
   auto const path = GetFileAttributesW(log.c_str()) == INVALID_FILE_ATTRIBUTES ? std::string{} : engine::text::to_utf8(log).value_or("");
   engine::platform::show_error_dialog({
@@ -358,7 +352,7 @@ SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) {
       }
       fps->ResetPacing();
     }
-    EDirectInput::GetInstance()->OnEvent(*event);
+    if(!session.core.overlay.event(*event)) EDirectInput::GetInstance()->OnEvent(*event);
     if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SDL_EVENT_WINDOW_FOCUS_GAINED)
       fps->ResetPacing();
     return SDL_APP_CONTINUE;

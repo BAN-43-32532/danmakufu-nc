@@ -5,6 +5,7 @@ export import dnc.engine.content;
 export import dnc.engine.native;
 export import dnc.engine.platform;
 export import dnc.engine.presentation;
+export import dnc.engine.overlay;
 export import dnc.engine.world;
 
 export namespace engine::session {
@@ -60,6 +61,7 @@ class EngineCore {
   platform::InputState    input;
   platform::GamepadHub    pads;
   presentation::Output    output;
+  overlay::Overlay        overlay;
   content::Catalog        content;
   script::ReadAhead       prefetch;
   script::Runtime         runtime;

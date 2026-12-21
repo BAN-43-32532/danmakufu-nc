@@ -664,8 +664,8 @@ bool FileManager::AddArchiveFile(std::wstring path, std::uint64_t* confirmed)
   });
   if (mounted) return true;
   if (conflict.empty()) return false;
-  auto log = StringUtility::Format(L"archive file entry already exists[%s]", conflict.c_str());
-  Logger::WriteTop(log);
+  auto log = StringUtility::Format(L"archive file entry already exists[%s]", PathProperty::ReduceModuleDirectory(conflict).c_str());
+  Logger::WriteWarn(log);
   return false;
 }
 bool FileManager::RemoveArchiveFile(std::wstring path)
@@ -1246,7 +1246,7 @@ bool PropertyFile::Load(std::wstring path)
 		ref_count_ptr<FileReader> reader = fileManager->GetFileReader(path);
 
 		if (reader == NULL || !reader->Open()) {
-			Logger::WriteTop(ErrorUtility::GetFileNotFoundErrorMessage(path));
+			Logger::WriteWarn(ErrorUtility::GetFileNotFoundErrorMessage(path));
 			return false;
 		}
 
@@ -1306,7 +1306,7 @@ bool PropertyFile::Load(std::wstring path)
 	res = !scanner.HasError();
 	if (!res) {
 	    mapEntry_.clear();
-	    Logger::WriteTop(ErrorUtility::GetParseErrorMessage(path, line, scanner.GetErrorMessage()));
+	    Logger::WriteError(ErrorUtility::GetParseErrorMessage(path, line, scanner.GetErrorMessage()));
 	}
 	return res;
 }

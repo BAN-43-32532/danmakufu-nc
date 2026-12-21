@@ -22,9 +22,9 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
 		app->Run();
 	} catch (std::exception& e) {
 		std::wstring error = StringUtility::ConvertMultiToWide(e.what());
-		Logger::WriteTop(error);
+		Logger::WriteError(error);
 	} catch (gstd::wexception& e) {
-		Logger::WriteTop(e.what());
+		Logger::WriteError(e.what());
 	}
 
 	EApplication::DeleteInstance();

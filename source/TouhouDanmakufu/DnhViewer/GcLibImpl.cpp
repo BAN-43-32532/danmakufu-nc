@@ -13,7 +13,7 @@ EApplication::~EApplication()
 }
 bool EApplication::_Initialize()
 {
-	Logger::WriteTop(L"アプリケーション初期化");
+	Logger::WriteTop(L"Initializing application.");
 
 	EFileManager* fileManager = EFileManager::CreateInstance();
 	fileManager->Initialize();
@@ -67,7 +67,7 @@ bool EApplication::_Initialize()
 	MainWindow* wndMain = MainWindow::GetInstance();
 	::SetForegroundWindow(wndMain->GetWindowHandle());
 
-	Logger::WriteTop(L"アプリケーション初期化完了");
+	Logger::WriteTop(L"Application initialized.");
 
 	return true;
 }
@@ -120,7 +120,7 @@ bool EApplication::_Loop()
 }
 bool EApplication::_Finalize()
 {
-	Logger::WriteTop(L"アプリケーション終了処理開始");
+	Logger::WriteTop(L"Finalizing application.");
 	MainWindow::GetInstance()->SetStgController(NULL);
 	ETaskManager::DeleteInstance();
 	EFileManager::GetInstance()->EndLoadThread();
@@ -135,7 +135,7 @@ bool EApplication::_Finalize()
 	EFileManager::DeleteInstance();
 
 
-	Logger::WriteTop(L"アプリケーション終了処理完了");
+	Logger::WriteTop(L"Application finalized.");
 	return true;
 }
 

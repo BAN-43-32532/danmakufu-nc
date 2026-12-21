@@ -224,7 +224,7 @@ void StgPlayerObject::CallSpell()
 
 	gstd::value vUse = script_->RequestEvent(StgStagePlayerScript::EV_REQUEST_SPELL);
 	if (!script_->IsBooleanValue(vUse))
-		return stageController_->GetSystemInformation()->SetError(L"@Event(EV_REQUEST_SPELL)内でboolean型の値が返されていません。");
+		return stageController_->GetSystemInformation()->SetError(L"@Event(EV_REQUEST_SPELL) must return a boolean value.");
 	bool bUse = vUse.as_boolean();
 	if (!bUse) {
 		objSpell_ = NULL;

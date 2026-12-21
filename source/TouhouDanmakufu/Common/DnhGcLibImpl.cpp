@@ -141,7 +141,7 @@ bool ETextureManager::Initialize()
 		Add(name, texture);
 	}
 
-	if (!res) gstd::RuntimeFailure::report(L"ETextureManager初期化失敗");
+	if (!res) gstd::RuntimeFailure::report(L"ETextureManager: Initialization failed.");
 	return res;
 }
 std::wstring ETextureManager::GetReservedRenderTargetName(int index)

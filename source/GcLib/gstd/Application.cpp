@@ -34,7 +34,7 @@ bool Application::Run()
 
 	bool ok = _Initialize();
 	if (!ok) {
-	  Logger::WriteTop(L"初期化中に例外が発生しました。強制終了します。");
+	  Logger::WriteError(L"Initialization failed.");
 	  bAppRun_ = false;
 	}
 
@@ -54,8 +54,8 @@ bool Application::Run()
 			}
 			bool more = _Loop();
             if (auto message = RuntimeFailure::take(); !message.empty()) {
-                Logger::WriteTop(message);
-                Logger::WriteTop(L"実行中に例外が発生しました。終了します。");
+                Logger::WriteError(message);
+                Logger::WriteError(L"Runtime failure.");
                 ok = false;
                 break;
             }
@@ -66,7 +66,7 @@ bool Application::Run()
 	bAppRun_ = false;
 
 	if (!_Finalize()) {
-	  Logger::WriteTop(L"正常に終了できませんでした。");
+	  Logger::WriteError(L"Finalization failed.");
 	  return false;
 	}
 	return ok;

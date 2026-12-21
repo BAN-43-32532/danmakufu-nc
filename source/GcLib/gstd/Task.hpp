@@ -119,7 +119,7 @@ public:
 	void RemoveTaskGroup(int idGroup); //タスクをグループで削除
 	void RemoveTask(const std::type_info& info); //クラス型で削除
 	void RemoveTaskWithoutTypeInfo(std::set<const std::type_info*> listInfo); //クラス型以外のタスクを削除
-	std::list<ref_count_ptr<TaskBase>> GetTaskList() { return listTask_; }
+	auto TaskCount() const { return listTask_.size(); }
 
 	void InitializeFunctionDivision(int divFunc, int maxPri);
 	void CallFunction(int divFunc); //タスク機能実行

@@ -780,6 +780,6 @@ bool StgControlScript::Func_SaveReplay(int index, std::wstring userName) {
   replayInfoActive->SetUserName(userName);
 
   bool res = replayInfoActive->SaveToFile(infoMain->GetScriptPath(), index);
-  if (!res) ELogger::WriteTop(L"SaveReplay failed: " + infoMain->GetScriptPath() + L" slot " + std::to_wstring(index));
+  if (!res) ELogger::WriteError(L"SaveReplay failed: " + PathProperty::ReduceModuleDirectory(infoMain->GetScriptPath()) + L" slot " + std::to_wstring(index));
   return res;
 }

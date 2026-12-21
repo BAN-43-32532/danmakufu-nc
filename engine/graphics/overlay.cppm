@@ -1,0 +1,60 @@
+export module dnc.engine.overlay;
+import std;
+import dnc.vendor.sdl;
+import dnc.engine.core.types;
+import dnc.engine.log;
+import dnc.engine.presentation;
+
+export namespace engine::overlay {
+struct Startup {
+  bool              fullscreen{};
+  int               width{}, height{}, window_width{}, window_height{}, fps{};
+  bool              log_window{}, log_file{}, mouse{};
+  int               pad{};
+  std::wstring_view package, root;
+  bool              mute{}, headless{}, offscreen{};
+  std::string_view  codepage;
+};
+
+void
+startup(log::FileLog& file, std::string_view version, Startup const& settings, presentation::Options const& options);
+
+struct Info {
+  float         fps{};
+  std::uint64_t fonts{}, tasks{}, objects{}, shots{}, enemies{}, items{}, intersections{}, pending{};
+  int           seed{};
+};
+
+struct Stats {
+  std::uint64_t frames{}, uploads{};
+  std::size_t   draws{}, filtered{};
+};
+enum class Panel : std::uint8_t { events, info };
+
+class Overlay {
+  struct State;
+  std::unique_ptr<State>     state_;
+  std::shared_ptr<log::Ring> ring_;
+  std::string                version_;
+  bool                       visible_{}, info_{}, hide_cursor_{};
+  Stats                      stats_;
+
+ public:
+  Overlay();
+  ~Overlay();
+  Info snapshot;
+  void attach(log::FileLog& file, std::string version, bool show, bool hide_cursor);
+  void show(bool open);
+
+  auto visible() const noexcept -> bool { return visible_; }
+
+  auto wants_info() const noexcept -> bool { return visible_ && info_; }
+
+  auto stats() const noexcept -> Stats { return stats_; }
+
+  auto event(SDL_Event const& event) -> bool;
+  void select(Panel panel, std::string_view filter = {});
+  auto render(presentation::Output& output, int width, int height, float dpi, graphics::RenderTargetHandle target = {})
+    -> status;
+};
+}  // namespace engine::overlay

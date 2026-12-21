@@ -793,7 +793,7 @@ void RenderObjectBNX::Render()
 
       shader->End();
 		} else {
-			Logger::WriteTop(StringUtility::Format(L"Shader error[%s]", "DEFAULT"));
+			Logger::WriteError(StringUtility::Format(L"Shader error[%s]", "DEFAULT"));
 		}
 
 
@@ -1616,7 +1616,7 @@ bool DxMesh::CreateFromFile(std::wstring path)
 	path = PathProperty::GetUnique(path);
 	ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
 	if (reader != NULL && CreateFromFileReader(reader)) return true;
-	Logger::WriteTop(L"DxMesh：メッシュ読み込み失敗[" + path + L"]");
+	Logger::WriteError(L"DxMesh: Failed to load mesh [" + PathProperty::ReduceModuleDirectory(path) + L"]");
 	return false;
 }
 bool DxMesh::CreateFromFileInLoadThread(std::wstring path, int type)
@@ -1704,7 +1704,7 @@ void DxMeshManager::_ReleaseMeshData(std::wstring name)
 		Lock lock(lock_);
 		if (IsDataExists(name)) {
 			mapMeshData_.erase(name);
-			Logger::WriteTop(StringUtility::Format(L"DxMeshManager：メッシュを解放しました[%s]", name.c_str()));
+			Logger::WriteTop(StringUtility::Format(L"DxMeshManager: Mesh released. [%s]", PathProperty::ReduceModuleDirectory(name).c_str()));
 		}
 	}
 }
@@ -1762,7 +1762,7 @@ gstd::ref_count_ptr<DxMesh> DxMeshManager::CreateFromFileInLoadThread(std::wstri
 				ref_count_ptr<FileManager::LoadThreadEvent> event = new FileManager::LoadThreadEvent(this, path, res);
 				if (!FileManager::GetBase()->AddLoadThreadEvent(event)) {
 				    mapMeshData_.erase(path);
-				    Logger::WriteTop(L"Mesh loader unavailable: " + path);
+				    Logger::WriteWarn(L"Mesh loader unavailable: " + PathProperty::ReduceModuleDirectory(path));
 				    return {};
 				}
 			}
@@ -1791,9 +1791,9 @@ void DxMeshManager::CallFromLoadThread(ref_count_ptr<FileManager::LoadThreadEven
 			res = data->CreateFromFileReader(reader);
 		}
 		if (res) {
-			Logger::WriteTop(StringUtility::Format(L"メッシュを読み込みました[%s]", path.c_str()));
+			Logger::WriteTop(StringUtility::Format(L"DxMeshManager(LT): Mesh loaded. [%s]", PathProperty::ReduceModuleDirectory(path).c_str()));
 		} else {
-			Logger::WriteTop(StringUtility::Format(L"メッシュを読み込み失敗[%s]", path.c_str()));
+			Logger::WriteError(StringUtility::Format(L"DxMeshManager(LT): Failed to load mesh \"%s\"", PathProperty::ReduceModuleDirectory(path).c_str()));
 		}
 		data->bLoad_ = true;
 	}

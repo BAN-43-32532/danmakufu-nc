@@ -186,7 +186,7 @@ _int64 ScriptManager::_LoadScript(std::wstring path, ref_count_ptr<ManagedScript
     bool ok = script->SetSourceFromFile(path) && script->Compile()
         && (!script->IsEventExists("Loading") || script->Run("Loading"));
     if (!ok) {
-        Logger::WriteTop(script->GetErrorMessage());
+        Logger::WriteError(script->GetErrorMessage());
         SetError(script->GetErrorMessage());
     }
     Lock guard(lock_);
@@ -367,7 +367,7 @@ double ManagedScript::Func_GetEventType() {
 }
 
 gstd::value ManagedScript::Func_GetEventArgument(int index) {
-  if (index < 0 || index >= event_.args.size()) { RaiseError(L"スクリプト引数のインデックスが不正です"); return {}; }
+  if (index < 0 || index >= event_.args.size()) { RaiseError(L"Invalid script argument index"); return {}; }
   return event_.args[index];
 }
 

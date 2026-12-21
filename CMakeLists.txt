@@ -137,7 +137,14 @@ target_compile_definitions(llfio PRIVATE LLFIO_SOURCE=1 INTERFACE LLFIO_HEADERS_
 target_link_libraries(llfio PRIVATE ntdll psapi bcrypt ole32 uuid ws2_32)
 set_property(TARGET llfio PROPERTY CXX_SCAN_FOR_MODULES OFF)
 
+add_library(imgui STATIC third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp
+    third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp)
+set_target_properties(imgui PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+target_compile_options(imgui PRIVATE -fno-exceptions)
+target_compile_definitions(imgui PRIVATE IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS)
+set_property(SOURCE engine/graphics/overlay.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${PROJECT_SOURCE_DIR}/third_party/imgui")
 add_library(dnc_engine STATIC)
+target_link_libraries(dnc_engine PRIVATE imgui)
 # Bind native cache records to the compiler, IR, host ABI and code generator.
 set(native_signature "${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNH_ENABLE_UBSAN}")
 foreach(unit IN ITEMS engine/script/native.cpp engine/script/native.cppm engine/script/script.cppm
@@ -161,11 +168,11 @@ target_sources(dnc_engine
         engine/graphics/com.cppm engine/graphics/builtin.cppm engine/graphics/vk_instance.cppm engine/shader/spirv.cppm
         engine/update/update.cppm engine/world/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/preload.cppm engine/session/presentation.cppm
         engine/script/native.cppm engine/script/script.cppm engine/script/bind.cppm engine/ecs/ecs.cppm engine/collision/collision.cppm engine/simd/simd.cppm engine/core/callback.cppm engine/core/file.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/core/diag.cppm engine/text/unicode.cppm engine/audio/audio.cppm engine/core/context.cppm
-        engine/platform/platform.cppm engine/math/math.cppm engine/mesh/mesh.cppm engine/image/image.cppm engine/graphics/graphics.cppm
+        engine/platform/platform.cppm engine/math/math.cppm engine/mesh/mesh.cppm engine/image/image.cppm engine/graphics/graphics.cppm engine/graphics/overlay.cppm
         engine/text/text.cppm engine/shader/shader.cppm
     PRIVATE third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/update/update.cpp engine/script/native.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/math/elementary.cpp engine/ecs/ecs.cpp engine/collision/collision.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/dialog.cpp engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
-        engine/session/preload.cpp engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
+        engine/session/preload.cpp engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/overlay.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
         engine/shader/spirv.cpp engine/shader/cache.cpp engine/shader/validate.cpp)
 target_include_directories(dnc_engine SYSTEM PRIVATE third_party/xsimd/include)
 set(isa_scalar -fno-tree-vectorize)
@@ -221,7 +228,7 @@ dnc_apply_engine_checks(dnc_engine)
 enable_testing()
 add_test(NAME legacy_boundary COMMAND python "${PROJECT_SOURCE_DIR}/tools/check-legacy.py"
     --db "${CMAKE_CURRENT_BINARY_DIR}/compile_commands.json")
-foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms simd ecs collision script jit world)
+foreach(name IN ITEMS audio platform overlay graphics shader vulkan log unicode jobs latency resources replay algorithms simd ecs collision script jit world)
     set(target dnc_${name}_test)
     add_executable(${target} tests/${name}.cpp)
     target_link_libraries(${target} PRIVATE dnc_engine)
@@ -230,8 +237,9 @@ foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs lat
     dnc_apply_engine_checks(${target})
     add_test(NAME ${name} COMMAND ${target})
 endforeach()
+target_link_libraries(dnc_overlay_test PRIVATE SDL3::SDL3-static)
 # WinLibs keeps the std::print terminal backend in the experimental archive.
-foreach(name IN ITEMS graphics shader vulkan collision)
+foreach(name IN ITEMS graphics shader vulkan collision overlay)
     target_link_libraries(dnc_${name}_test PRIVATE stdc++exp)
 endforeach()
 foreach(name IN ITEMS graphics shader)
@@ -263,6 +271,13 @@ target_link_libraries(dnc_platform_test PRIVATE SDL3::SDL3-static)
 target_compile_definitions(dnc_platform_test PRIVATE _WIN32_WINNT=0x0A00)
 
 set(executor source/TouhouDanmakufu/DnhExecutor)
+set(fingerprint "${PROJECT_BINARY_DIR}/dnc_version.h")
+add_custom_target(dnc_version COMMAND python "${PROJECT_SOURCE_DIR}/tools/version.py" "${fingerprint}"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" BYPRODUCTS "${fingerprint}" VERBATIM)
+set_property(SOURCE ${executor}/WinMain.cpp APPEND PROPERTY COMPILE_OPTIONS "-include${fingerprint}")
+set_property(SOURCE ${executor}/WinMain.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    "DNC_ENGINE_VERSION=\"${PROJECT_VERSION}\""
+    "DNC_BUILD_CONFIG=\"$<IF:$<BOOL:${DNH_ENABLE_UBSAN}>,UBSan,$<CONFIG>> LTO=$<IF:$<OR:$<CONFIG:Release>,$<BOOL:${DNH_ENABLE_LTO}>>,ON,OFF> UBSan=${DNH_ENABLE_UBSAN}\"")
 set(config source/TouhouDanmakufu/DnhConfig)
 set(common source/TouhouDanmakufu/Common)
 set(gstd source/GcLib/gstd)
@@ -323,6 +338,8 @@ target_link_libraries(dnc PRIVATE woo_common)
 
 # Use the same SDL callbacks in-process, without SDL's generated main.
 add_executable(dnc_session_test tests/session.cpp ${executor_sources})
+add_dependencies(dnc dnc_version)
+add_dependencies(dnc_session_test dnc_version)
 target_include_directories(dnc_session_test PRIVATE ${executor})
 target_compile_definitions(dnc_session_test PRIVATE DNH_SESSION_TEST SDL_MAIN_NOIMPL)
 target_link_libraries(dnc_session_test PRIVATE woo_common)

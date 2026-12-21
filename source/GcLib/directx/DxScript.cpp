@@ -862,7 +862,7 @@ void DxScriptObjectManager::EnsureSpace()
     if(world_.unused()<=world_.capacity()/2){
         int old=GetMaxObject(), next=old+old/2;
         SetMaxObject(next);
-        Logger::WriteTop(StringUtility::Format(L"DxScriptObjectManagerサイズ拡張[%d->%d]",old,next));
+        Logger::WriteTop(StringUtility::Format(L"DxScriptObjectManager: Object pool expansion. [%d->%d]",old,next));
     }
 }
 int DxScriptObjectManager::AddSprite(_int64 owner){

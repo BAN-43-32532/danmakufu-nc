@@ -134,10 +134,10 @@ bool ScenePanel::StartStg()
 		wndMain->SetStgController(controller);
 	} catch (gstd::wexception& e) {
 		ErrorDialog::ShowErrorDialog(e.what());
-		Logger::WriteTop(e.what());
+		Logger::WriteError(e.what());
 	} catch (...) {
-		MessageBox(hWnd_, L"開始失敗", L"error", MB_OK);
-		Logger::WriteTop(L"開始失敗");
+		MessageBox(hWnd_, L"Failed to start.", L"error", MB_OK);
+		Logger::WriteError(L"Failed to start.");
 	}
 
 	return true;

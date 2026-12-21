@@ -134,6 +134,12 @@ class Frame {
   [[nodiscard]] auto update(TargetIndex, Circle) -> std::expected<void, Error>;
   [[nodiscard]] auto update(TargetIndex, Segment const&) -> std::expected<void, Error>;
 
+  [[nodiscard]] auto registrations() const noexcept -> std::size_t {
+    std::size_t total{};
+    for (auto const& space: spaces_) total += space.a.entries.size() + space.b.entries.size();
+    return total;
+  }
+
   [[nodiscard]] auto stats() const noexcept -> Statistics { return stats_; }
 
   // Copy identifiers before crossing the callback boundary. A callback may append

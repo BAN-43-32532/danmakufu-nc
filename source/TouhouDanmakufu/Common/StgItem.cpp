@@ -203,7 +203,7 @@ bool StgItemDataList::AddItemDataList(std::wstring path, bool bReload)
 
 	Scanner scanner(source);
 	auto fail = [&](std::wstring const& message) {
-	    Logger::WriteTop(StringUtility::Format(L"アイテムデータ読み込み失敗:%d行目(%s)", scanner.GetCurrentLine(), message.c_str()));
+	    Logger::WriteError(StringUtility::Format(L"Failed to load item data: %s\r\n\t[Line=%d] (%s)", PathProperty::ReduceModuleDirectory(path).c_str(), scanner.GetCurrentLine(), message.c_str()));
 	    return false;
 	};
 	std::vector<ref_count_ptr<StgItemData>::unsync> listData;
@@ -231,14 +231,14 @@ bool StgItemDataList::AddItemDataList(std::wstring path, bool bReload)
 	//テクスチャ読み込み
 	if (scanner.HasError()) return fail(scanner.GetErrorMessage());
 	if (pathImage.empty())
-		return fail(L"画像ファイルが設定されていません。");
+		return fail(L"Item texture must be set.");
 	std::wstring dir = PathProperty::GetFileDirectory(path);
 	pathImage = StringUtility::Replace(pathImage, L"./", dir);
 
 	ref_count_ptr<Texture> texture = new Texture();
 	bool bTexture = texture->CreateFromFile(pathImage);
 	if (!bTexture)
-		return fail(L"画像ファイルが見つかりませんでした。");
+		return fail(L"Failed to load the specified item texture.");
 
 	int textureIndex = -1;
 	for (int iTexture = 0; iTexture < listTexture_.size(); iTexture++) {
@@ -269,7 +269,7 @@ bool StgItemDataList::AddItemDataList(std::wstring path, bool bReload)
 	}
 
 	listReadPath_.insert(path);
-	Logger::WriteTop(StringUtility::Format(L"アイテムデータを読み込みました:%s", path.c_str()));
+	Logger::WriteTop(StringUtility::Format(L"Loaded item data: %s", PathProperty::ReduceModuleDirectory(path).c_str()));
 		return true;
 }
 void StgItemDataList::_ScanItem(std::vector<ref_count_ptr<StgItemData>::unsync>& listData, Scanner& scanner)

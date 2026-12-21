@@ -1,5 +1,8 @@
 module;
 #include <ctime>
+#ifdef _WIN32
+#  include <windows.h>
+#endif
 
 module dnc.engine.log;
 import std;
@@ -8,6 +11,65 @@ import dnc.engine.file;
 import dnc.engine.unicode;
 
 namespace engine::log {
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+auto sanitize_path(std::wstring_view path, std::wstring_view root) -> std::wstring {
+  auto normalize = [](std::wstring_view input) {
+    std::wstring result(input);
+    std::ranges::replace(result, L'\\', L'/');
+    return std::filesystem::path(result).lexically_normal().generic_wstring();
+  };
+  auto value = normalize(path);
+  auto base  = normalize(root);
+  while (base.size() > 1 && base.ends_with(L'/')) base.pop_back();
+  auto matches = [&] {
+    if (base.empty() || base.size() > value.size()) return false;
+#ifdef _WIN32
+    if (base.size() > std::size_t(INT_MAX)) return false;
+    return CompareStringOrdinal(value.data(), int(base.size()), base.data(), int(base.size()), TRUE) == CSTR_EQUAL;
+#else
+    return value.starts_with(base);
+#endif
+  };
+  if (matches()) {
+    if (value.size() == base.size()) return L".";
+    if (value[base.size()] == L'/') return value.substr(base.size() + 1);
+  }
+  if (
+    value.starts_with(L'/') || (value.size() > 1 && value[1] == L':') || value.starts_with(L"../") || value == L".."
+  ) {
+    if (
+      (path.starts_with(L"//") || path.starts_with(L"\\\\"))
+      && std::ranges::count(value, L'/') < (value.starts_with(L"//") ? 4 : 3)
+    )
+      return L"<external>";
+    auto file = value.substr(value.find_last_of(L"/:") + 1);
+    if (file.empty() || file == L"..") return L"<external>";
+    return L"<external>/" + file;
+  }
+  return value;
+}
+
+// Legacy diagnostics can embed paths in brackets, quotes or nested compiler messages.
+auto sanitize_message(std::wstring_view message, std::wstring_view root) -> std::wstring {
+  std::wstring result;
+  std::size_t  start{};
+  for (std::size_t i = 0; i + 2 < message.size(); ++i) {
+    auto slash = [](wchar_t c) { return c == L'/' || c == L'\\'; };
+    if (
+      !(message[i + 1] == L':' && slash(message[i + 2]))
+      && !(slash(message[i]) && slash(message[i + 1]) && (!i || message[i - 1] != L':'))
+    )
+      continue;
+    auto end = message.find_first_of(L"\r\n]\"'<>|", i);
+    if (end == std::wstring_view::npos) end = message.size();
+    result.append(message.substr(start, i - start)).append(sanitize_path(message.substr(i, end - i), root));
+    start = end;
+    i     = end - 1;
+  }
+  result.append(message.substr(start));
+  return result;
+}
+
 namespace {
 [[nodiscard]] auto to_local_time(std::time_t time, std::tm& out) noexcept -> bool {
 #ifdef _WIN32
@@ -184,6 +246,7 @@ struct FileLog::Impl {
   auto consume(Record record) -> void {
     if (
       previous
+      && record.channel != "script"
       && previous->level == record.level
       && previous->channel == record.channel
       && previous->message == record.message
@@ -260,6 +323,11 @@ auto FileLog::write(std::string_view message, Level level, std::string_view chan
       Record{std::chrono::system_clock::now(), level, clean(channel), clean(message)},
       {}
     });
+  else {
+    auto* previous = std::exchange(consumer, this);
+    dispatch({std::chrono::system_clock::now(), level, clean(channel), clean(message)});
+    consumer = previous;
+  }
 }
 
 auto FileLog::write_wide(std::wstring_view message, Level level, std::string_view channel) -> void {

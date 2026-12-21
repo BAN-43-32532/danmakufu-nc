@@ -313,12 +313,12 @@ void StgEnemyBossSceneObject::Activate()
 			_int64 idScript = data->GetScriptID();
 			ref_count_ptr<ManagedScript> script = scriptManager->GetScript(idScript);
 			if (script == NULL)
-				return scriptManager->SetError(StringUtility::Format(L"読み込まれていないスクリプト：%s", data->GetPath().c_str()));
+				return scriptManager->SetError(StringUtility::Format(L"Script not loaded: %s", data->GetPath().c_str()));
 			if (!script->IsLoad()) {
 				int count = 0;
 				while (!script->IsLoad()) {
 					if (count % 1000 == 999) {
-						std::wstring log = StringUtility::Format(L"読み込み完了待機(StgEnemyBossSceneObject)：[%d, %d] %s", iStep, iData, data->GetPath().c_str());
+						std::wstring log = StringUtility::Format(L"StgEnemyBossSceneObject: Waiting for load. [%d, %d] %s", iStep, iData, PathProperty::ReduceModuleDirectory(data->GetPath()).c_str());
 						Logger::WriteTop(log);
 					}
 					Sleep(1);
@@ -344,7 +344,7 @@ void StgEnemyBossSceneObject::Activate()
 			}
 
 			if (listLife.size() == 0)
-				return scriptManager->SetError(StringUtility::Format(L"敵ライフを適切に返していません。(%s)", data->GetPath().c_str()));
+				return scriptManager->SetError(StringUtility::Format(L"EV_REQUEST_LIFE must return a value. (%s)", data->GetPath().c_str()));
 			data->SetLifeList(listLife);
 
 			//タイマー読み込み

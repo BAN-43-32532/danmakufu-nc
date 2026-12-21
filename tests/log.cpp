@@ -4,6 +4,8 @@
 import std;
 import dnc.engine.core.types;
 import dnc.engine.log;
+import dnc.engine.overlay;
+import dnc.engine.presentation;
 import dnc.engine.diag;
 import dnc.engine.unicode;
 
@@ -274,6 +276,59 @@ int main() {
   auto const temp_dir = std::filesystem::current_path()
                       / ("log_reg_" + std::to_string(GetCurrentProcessId()));
   std::filesystem::create_directories(temp_dir);
+  {
+    using namespace engine::log;
+    constexpr auto root = LR"(C:\Games\Dnc\)";
+    check(sanitize_path(LR"(c:\GAMES\dnc\assets\..\script\Package.dnh)", root) == L"script/Package.dnh");
+    check(sanitize_path(LR"(script\old\..\main.dnh)", root) == L"script/main.dnh");
+    check(sanitize_path(L"C:/Games/dnc2/secret/font.ttf", root) == L"<external>/font.ttf");
+    check(sanitize_path(L"C:/Games/dnc/../user/foo", root) == L"<external>/foo");
+    check(sanitize_path(LR"(\\server\share\User\音.wav)", root) == L"<external>/音.wav");
+    check(sanitize_path(L"D:/Users/name/", root) == L"<external>");
+    check(sanitize_path(LR"(\\server\share)", root) == L"<external>");
+    check(sanitize_path(L"c:/é/音.wav", L"C:/É") == L"音.wav");
+    check(sanitize_message(LR"(File [D:\Users\a b\file] [C:\Games\dnc\s\p])", root) == L"File [<external>/file] [s/p]");
+    FileLog file;
+    auto    startup_path = temp_dir / "startup.log";
+    check(bool(file.open(startup_path)));
+    auto ring = std::shared_ptr<Ring>(new Ring);
+    file.add_sink([ring](Record const& r) { ring->push(r); });
+    engine::overlay::startup(
+      file,
+      fingerprint("1.2.3", "abcdef0-dirty", "Release"),
+      {.width         = 640,
+       .height        = 480,
+       .window_width  = 960,
+       .window_height = 720,
+       .package       = L"C:/Games/dnc/package.dnh",
+       .root          = root,
+       .headless      = true,
+       .codepage      = {}},
+      {}
+    );
+    file.write("原文 C:/Users/x/sample", Level::info, "script");
+    check(bool(file.flush()));
+    auto lines = read(startup_path);
+    check(lines.contains("[INFO][app] Danmakufu: New Classic 1.2.3 (abcdef0-dirty, Release)"));
+    check(lines.contains("[INFO][config] screen_mode=window logical_size=640x480 window_size=960x720 fps_mode=normal"));
+    check(lines.contains("package_script=[package.dnh]") && lines.contains("[INFO][config] backend=auto gpu=auto"));
+    check(lines.contains("[INFO][script] 原文 C:/Users/x/sample"));
+    std::uint64_t cursor = 0;
+    {
+      std::jthread producer([&] {
+        for (unsigned i = 0; i < Ring::capacity * 2; ++i) file.write(std::to_string(i));
+      });
+      for (int i = 0; i < 500; ++i)
+        cursor = ring->read(cursor, [&](auto seq, auto const& r) { check(seq >= cursor && !r.message.empty()); });
+    }
+    check(bool(file.flush()));
+    unsigned seen{};
+    auto     last = ring->read(0, [&](auto seq, auto const& r) {
+      check(seq == 5 + Ring::capacity + seen && r.message == std::to_string(Ring::capacity + seen));
+      ++seen;
+    });
+    check(seen == Ring::capacity && last == 5 + 2 * Ring::capacity);
+  }
   test_records(temp_dir);
   test_default_rotation(temp_dir);
   test_diagnostics();

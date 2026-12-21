@@ -79,9 +79,11 @@ auto GraphicsSession::start() -> bool {
     if (!ok) {
       auto message = std::string("Backend initialization failed: ") + backend_type::backend_name.data();
       std::fprintf(stderr, "%s (hr=0x%08x)\n", message.c_str(), unsigned(candidate->telemetry().last_hresult));
-      gstd::Logger::WriteTop(gstd::StringUtility::ConvertMultiToWide(message));
+      gstd::Logger::WriteWarn(gstd::StringUtility::ConvertMultiToWide(message));
       return ok;
     }
+    gstd::Logger::WriteTop(gstd::StringUtility::ConvertMultiToWide(std::format("backend_actual={} adapter=[{}]",
+      backend_type::backend_name,candidate->telemetry().adapter_name),CP_UTF8));
     device_owner_->install(std::move(candidate));
     return {};
   };
@@ -91,7 +93,7 @@ auto GraphicsSession::start() -> bool {
   auto result = graphics_backends::select_and_run(request.name, device, attempt, direct);
   if (!result && !request.strict && request.name != "auto" && !request.name.empty()) {
     std::fprintf(stderr, "Configured backend %s unavailable, falling back to auto\n", request.name.c_str());
-    gstd::Logger::WriteTop(L"Configured backend unavailable, falling back to auto");
+    gstd::Logger::WriteWarn(L"Configured backend unavailable, falling back to auto");
     request.name = "auto";
     result       = graphics_backends::select_and_run(request.name, device, attempt,direct);
   }

@@ -2,6 +2,7 @@
 #include <cstring>
 #include "GstdUtility.hpp"
 import std;
+import dnc.engine.log;
 #include "Logger.hpp"
 import dnc.engine.core.types;
 import dnc.engine.unicode;
@@ -378,24 +379,14 @@ std::wstring ErrorUtility::GetLastErrorMessage()
 {
 	return GetLastErrorMessage(GetLastError());
 }
-std::wstring ErrorUtility::GetErrorMessage(int type)
-{
-	std::wstring res = L"unknown error";
-	if (type == ERROR_FILE_NOTFOUND)
-		res = L"cannot file open";
-	else if (type == ERROR_PARSE)
-		res = L"parse failed";
-	else if (type == ERROR_END_OF_FILE)
-		res = L"end of file error";
-	else if (type == ERROR_OUTOFRANGE_INDEX)
-		res = L"invalid index";
-	return res;
+std::wstring ErrorUtility::GetErrorMessage(int type) {
+	if (type == ERROR_FILE_NOTFOUND) return L"Cannot open file";
+	if (type == ERROR_PARSE) return L"Parse failed";
+	if (type == ERROR_END_OF_FILE) return L"End of file error";
+	return type == ERROR_OUTOFRANGE_INDEX ? L"Invalid index" : L"Unknown error";
 }
-std::wstring ErrorUtility::GetFileNotFoundErrorMessage(std::wstring path)
-{
-	std::wstring res = GetErrorMessage(ERROR_FILE_NOTFOUND);
-	res += StringUtility::Format(L" path[%s]", path.c_str());
-	return res;
+std::wstring ErrorUtility::GetFileNotFoundErrorMessage(std::wstring path) {
+	return StringUtility::Format(L"Cannot open file \"%s\"", PathProperty::ReduceModuleDirectory(path).c_str());
 }
 std::wstring ErrorUtility::GetParseErrorMessage(int line, std::wstring what)
 {
@@ -404,7 +395,7 @@ std::wstring ErrorUtility::GetParseErrorMessage(int line, std::wstring what)
 std::wstring ErrorUtility::GetParseErrorMessage(std::wstring path, int line, std::wstring what)
 {
 	std::wstring res = GetErrorMessage(ERROR_PARSE);
-	res += StringUtility::Format(L" path[%s] line[%d] msg[%s]", path.c_str(), line, what.c_str());
+	res += StringUtility::Format(L" path[%s] line[%d] msg[%s]", PathProperty::ReduceModuleDirectory(path).c_str(), line, what.c_str());
 	return res;
 }
 
@@ -490,12 +481,12 @@ wchar_t Scanner::_CurrentChar()
 wchar_t Scanner::_NextChar()
 {
 	if (HasNext() == false) {
-		Logger::WriteTop(L"終端異常発生->");
+		Logger::WriteError(L"End of file error");
 
 		int size = buffer_.size() - textStartPointer_;
 		std::wstring source = GetString(textStartPointer_, size);
-		std::wstring target = StringUtility::Format(L"字句解析対象 -> \r\n%s...", source.c_str());
-		Logger::WriteTop(target);
+		std::wstring target = StringUtility::Format(L"Input text \r\n%s...", source.c_str());
+		Logger::WriteError(target);
 
 		int index = 1;
 		for(auto const& tokenPos:listDebugToken_){
@@ -508,7 +499,7 @@ wchar_t Scanner::_NextChar()
 			index++;
 		}
 
-		_RaiseError(L"_NextChar:すでに文字列終端です");
+		_RaiseError(L"Scanner: End-of-file already reached.");
 		return 0;
 	}
 
@@ -583,7 +574,7 @@ Token& Scanner::GetToken()
 Token& Scanner::Next(bool materialize)
 {
 	if (!HasNext()) {
-		_RaiseError(L"Next:すでに終端です");
+		_RaiseError(L"Scanner::Next: End-of-file already reached.");
 		token_.type_ = Token::TK_EOF;
 		return token_;
 	}
@@ -695,7 +686,7 @@ Token& Scanner::Next(bool materialize)
 			_NextChar(); //ダブルクオーテーションだったら1つ進める
 		else {
 			std::wstring error = GetString(posStart, pointer_);
-			std::wstring log = StringUtility::Format(L"Next:すでに文字列終端です(String字句解析) -> %s", error.c_str());
+			std::wstring log = StringUtility::Format(L"Scanner::Next: End-of-file already reached. -> %s", error.c_str());
 			pointer_ = posStart;
 			_RaiseError(log);
 			token_.type_ = Token::TK_EOF;
@@ -873,14 +864,14 @@ bool Scanner::CompareMemory(int start, int end, const char* data)
 std::wstring& Token::GetIdentifier()
 {
 	if (type_ != TK_ID) {
-		fail(L"Token::GetIdentifier:データのタイプが違います");
+		fail(L"Token::GetIdentifier: Incorrect token type");
 	}
 	return element_;
 }
 std::wstring Token::GetString()
 {
 	if (type_ != TK_STRING || element_.size() < 2) {
-		fail(L"Token::GetString:データのタイプが違います");
+		fail(L"Token::GetString: Incorrect token type");
 		return {};
 	}
 	return element_.substr(1, element_.size() - 2);
@@ -888,7 +879,7 @@ std::wstring Token::GetString()
 int Token::GetInteger()
 {
 	if (type_ != TK_INT) {
-		fail(L"Token::GetInterger:データのタイプが違います");
+		fail(L"Token::GetInterger: Incorrect token type");
 		return {};
 	}
 	return StringUtility::ToInteger(element_);
@@ -896,7 +887,7 @@ int Token::GetInteger()
 double Token::GetReal()
 {
 	if (type_ != TK_REAL && type_ != TK_INT) {
-		fail(L"Token::GetReal:データのタイプが違います");
+		fail(L"Token::GetReal: Incorrect token type");
 		return {};
 	}
 	return StringUtility::ToDouble(element_);
@@ -970,7 +961,7 @@ TextParser::Result TextParser::_ParseComparison(int pos)
 			} else if (res.type_ == TYPE_REAL && tRes.type_ == TYPE_REAL) {
 				res.valueBoolean_ = bNot ? res.valueReal_ != tRes.valueReal_ : res.valueReal_ == tRes.valueReal_;
 			} else {
-				_RaiseError(L"比較できない型");
+				_RaiseError(L"Cannot compare these types.");
 			}
 			res.type_ = TYPE_BOOLEAN;
 		} else if (type == Token::TK_PIPE) {
@@ -983,7 +974,7 @@ TextParser::Result TextParser::_ParseComparison(int pos)
 			if (res.type_ == TYPE_BOOLEAN && tRes.type_ == TYPE_BOOLEAN) {
 				res.valueBoolean_ = res.valueBoolean_ || tRes.valueBoolean_;
 			} else {
-				_RaiseError(L"真偽値以外での||");
+				_RaiseError(L"Expected boolean operands for ||");
 			}
 		} else if (type == Token::TK_AMPERSAND) {
 			tok = scan_->Next();
@@ -995,7 +986,7 @@ TextParser::Result TextParser::_ParseComparison(int pos)
 			if (res.type_ == TYPE_BOOLEAN && tRes.type_ == TYPE_BOOLEAN) {
 				res.valueBoolean_ = res.valueBoolean_ && tRes.valueBoolean_;
 			} else {
-				_RaiseError(L"真偽値以外での&&");
+				_RaiseError(L"Expected boolean operands for &&");
 			}
 		} else
 			break;
@@ -1020,7 +1011,7 @@ TextParser::Result TextParser::_ParseSum(int pos)
 			res.valueString_ = res.GetString() + tRes.GetString();
 		} else {
 			if (tRes.type_ == TYPE_BOOLEAN)
-				_RaiseError(L"真偽値の加算減算");
+				_RaiseError(L"Cannot add or subtract boolean values.");
 			res.pos_ = tRes.pos_;
 			if (type == Token::TK_PLUS) {
 				res.valueReal_ += tRes.valueReal_;
@@ -1043,7 +1034,7 @@ TextParser::Result TextParser::_ParseProduct(int pos)
 
 		Result tRes = _ParseTerm(scan_->GetCurrentPointer());
 		if (tRes.type_ == TYPE_BOOLEAN)
-			_RaiseError(L"真偽値の乗算除算");
+			_RaiseError(L"Cannot multiply or divide boolean values.");
 
 		res.type_ = tRes.type_;
 		res.pos_ = tRes.pos_;
@@ -1078,7 +1069,7 @@ TextParser::Result TextParser::_ParseTerm(int pos)
 		scan_->SetCurrentPointer(res.pos_);
 		tok = scan_->Next();
 		if (tok.GetType() != Token::TK_CLOSEP)
-			_RaiseError(L")がありません");
+			_RaiseError(L"Missing closing parenthesis");
 	} else {
 		int type = tok.GetType();
 		if (type == Token::TK_INT || type == Token::TK_REAL) {
@@ -1091,17 +1082,17 @@ TextParser::Result TextParser::_ParseTerm(int pos)
 			res.valueString_ = tok.GetString();
 			res.type_ = TYPE_STRING;
 		} else
-			_RaiseError(StringUtility::Format(L"不正なトークン:%s", tok.GetElement().c_str()));
+			_RaiseError(StringUtility::Format(L"Invalid token: %s", tok.GetElement().c_str()));
 	}
 
 	if (bMinus) {
 		if (res.type_ != TYPE_REAL)
-			_RaiseError(L"実数以外での負記号");
+			_RaiseError(L"Expected a number after the minus sign.");
 		res.valueReal_ = -res.valueReal_;
 	}
 	if (bNot) {
 		if (res.type_ != TYPE_BOOLEAN)
-			_RaiseError(L"真偽値以外での否定");
+			_RaiseError(L"Expected a boolean value after negation.");
 		res.valueBoolean_ = !res.valueBoolean_;
 	}
 	res.pos_ = scan_->GetCurrentPointer();
@@ -1121,7 +1112,7 @@ TextParser::Result TextParser::_ParseIdentifer(int pos)
 		res.type_ = TYPE_BOOLEAN;
 		res.valueBoolean_ = false;
 	} else {
-		_RaiseError(StringUtility::Format(L"不正な識別子:%s", id.c_str()));
+		_RaiseError(StringUtility::Format(L"Invalid identifier: %s", id.c_str()));
 	}
 	return res;
 }
@@ -1138,21 +1129,21 @@ void TextParser::SetSource(std::string source)
 TextParser::Result TextParser::GetResult()
 {
 	if (scan_ == NULL)
-		{ _RaiseError(L"テキストが設定されていません"); return {}; }
+		{ _RaiseError(L"Text has not been set."); return {}; }
 	scan_->SetPointerBegin();
 	Result res = _ParseComparison(scan_->GetCurrentPointer());
 	if (scan_->HasNext())
-		_RaiseError(StringUtility::Format(L"不正なトークン:%s", scan_->GetToken().GetElement().c_str()));
+		_RaiseError(StringUtility::Format(L"Invalid token: %s", scan_->GetToken().GetElement().c_str()));
 	return res;
 }
 double TextParser::GetReal()
 {
 	if (scan_ == NULL)
-		{ _RaiseError(L"テキストが設定されていません"); return {}; }
+		{ _RaiseError(L"Text has not been set."); return {}; }
 	scan_->SetPointerBegin();
 	Result res = _ParseSum(scan_->GetCurrentPointer());
 	if (scan_->HasNext())
-		_RaiseError(StringUtility::Format(L"不正なトークン:%s", scan_->GetToken().GetElement().c_str()));
+		_RaiseError(StringUtility::Format(L"Invalid token: %s", scan_->GetToken().GetElement().c_str()));
 	return res.GetReal();
 }
 

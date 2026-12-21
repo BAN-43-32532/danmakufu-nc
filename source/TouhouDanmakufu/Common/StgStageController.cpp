@@ -153,7 +153,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	ref_count_ptr<ScriptInformation> infoMain = infoStage_->GetMainScriptInformation();
 	std::wstring dirInfo = PathProperty::GetFileDirectory(infoMain->GetScriptPath());
 
-	ELogger::WriteTop(StringUtility::Format(L"メインスクリプト[%s]", infoMain->GetScriptPath().c_str()));
+	ELogger::WriteTop(StringUtility::Format(L"Main script: [%s]", PathProperty::ReduceModuleDirectory(infoMain->GetScriptPath()).c_str()));
 
 	//システムスクリプト
 	std::wstring pathSystemScript = infoMain->GetSystemPath();
@@ -161,7 +161,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		pathSystemScript = EPathProperty::GetStgDefaultScriptDirectory() + L"Default_System.txt";
 	if (pathSystemScript.size() > 0) {
 		pathSystemScript = EPathProperty::ExtendRelativeToFull(dirInfo, pathSystemScript);
-		ELogger::WriteTop(StringUtility::Format(L"システムスクリプト[%s]", pathSystemScript.c_str()));
+		ELogger::WriteTop(StringUtility::Format(L"System script: [%s]", PathProperty::ReduceModuleDirectory(pathSystemScript).c_str()));
 		_int64 idScript = scriptManager_->LoadScript(pathSystemScript, StgStageScript::TYPE_SYSTEM);
 		scriptManager_->StartScript(idScript);
 		if (scriptManager_->IsError()) return;
@@ -174,7 +174,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	std::wstring pathPlayerScript = infoPlayer->GetScriptPath();
 
 	if (pathPlayerScript.size() > 0) {
-		ELogger::WriteTop(StringUtility::Format(L"自機スクリプト[%s]", pathPlayerScript.c_str()));
+		ELogger::WriteTop(StringUtility::Format(L"Player script: [%s]", PathProperty::ReduceModuleDirectory(pathPlayerScript).c_str()));
 		int idPlayer = objectManager->CreatePlayerObject();
 		objPlayer = ref_count_ptr<StgPlayerObject>::unsync::DownCast(GetMainRenderObject(idPlayer));
 
@@ -223,7 +223,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		pathBack = L"";
 	if (pathBack.size() > 0) {
 		pathBack = EPathProperty::ExtendRelativeToFull(dirInfo, pathBack);
-		ELogger::WriteTop(StringUtility::Format(L"背景スクリプト[%s]", pathBack.c_str()));
+		ELogger::WriteTop(StringUtility::Format(L"Background script: [%s]", PathProperty::ReduceModuleDirectory(pathBack).c_str()));
 		_int64 idScript = scriptManager_->LoadScript(pathBack, StgStageScript::TYPE_STAGE);
 		scriptManager_->StartScript(idScript);
 		if (scriptManager_->IsError()) return;
@@ -235,7 +235,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		pathBGM = L"";
 	if (pathBGM.size() > 0) {
 		pathBGM = EPathProperty::ExtendRelativeToFull(dirInfo, pathBGM);
-		ELogger::WriteTop(StringUtility::Format(L"BGM[%s]", pathBGM.c_str()));
+		ELogger::WriteTop(StringUtility::Format(L"BGM: [%s]", PathProperty::ReduceModuleDirectory(pathBGM).c_str()));
 		ref_count_ptr<SoundPlayer> player = DirectSoundManager::GetBase()->GetPlayer(pathBGM);
 		if (player != NULL) {
 			player->SetSoundDivision(SoundDivision::DIVISION_BGM);

@@ -16,12 +16,16 @@ struct BackendRequest {
 };
 
 class Output {
+  std::uint64_t                                                generation_{};
   std::unique_ptr<graphics::Renderer<graphics::D3d12Backend>>  dx12_;
   std::unique_ptr<graphics::Renderer<graphics::D3d11Backend>>  dx11_;
   std::unique_ptr<graphics::Renderer<graphics::VulkanBackend>> vk_;
 
  public:
+  [[nodiscard]] auto generation() const noexcept -> std::uint64_t { return generation_; }
+
   void reset() noexcept {
+    ++generation_;
     dx12_.reset();
     dx11_.reset();
     vk_.reset();

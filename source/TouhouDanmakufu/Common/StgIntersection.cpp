@@ -145,6 +145,7 @@ void StgIntersectionManager::Work(){
             profile->batches+=frame_.stats().batches;
         }
     }
+    if(observing)registrations=frame_.registrations();
     frame_.clear();
     for(unsigned i=0;i<used_;++i){
         slots_[i].relative=NULL;

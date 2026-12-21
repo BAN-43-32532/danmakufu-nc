@@ -245,8 +245,8 @@ void MainWindow::_RunExecutor() {
 	auto const res = CreateProcessW(path.c_str(), nullptr, nullptr, nullptr, FALSE, 0,
 		nullptr, directory.c_str(), &si, &infoProcess);
 	if(res == 0) {
-		std::wstring log = StringUtility::Format(L"実行失敗\r\n%s", ErrorUtility::GetLastErrorMessage().c_str());
-		Logger::WriteTop(log);
+		std::wstring log = StringUtility::Format(L"Execution failed.\r\n%s", ErrorUtility::GetLastErrorMessage().c_str());
+		Logger::WriteError(log);
 		return;
 	}
 

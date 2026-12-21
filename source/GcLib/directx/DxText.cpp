@@ -223,7 +223,7 @@ wchar_t DxTextScanner::_NextChar()
 		std::wstring source;
 		source.resize(buffer_.size());
 		memcpy(&source[0], &buffer_[0], source.size() * sizeof(wchar_t));
-		std::wstring log = StringUtility::Format(L"_NextChar(Text):すでに文字列終端です -> %s", source.c_str());
+		std::wstring log = StringUtility::Format(L"_NextChar(Text): End-of-file already reached. -> %s", source.c_str());
 		_RaiseError(log);
 		return 0;
 	}
@@ -327,7 +327,7 @@ bool DxTextScanner::_IsTextScan()
 	} else {
 		bool bGreater = ch == CHAR_TAG_END;
 		if (bGreater) {
-			_RaiseError(L"テキスト中にタグ終了文字が存在しました");
+			_RaiseError(L"Unexpected closing tag in text.");
 		}
 		bool bNotLess = ch != CHAR_TAG_START;
 		res = bNotLess;
@@ -344,7 +344,7 @@ DxTextToken& DxTextScanner::Next()
 		std::wstring source;
 		source.resize(buffer_.size());
 		memcpy(&source[0], &buffer_[0], source.size() * sizeof(wchar_t));
-		std::wstring log = StringUtility::Format(L"Next(Text):すでに終端です -> %s", source.c_str());
+		std::wstring log = StringUtility::Format(L"Next(Text): End-of-file already reached. -> %s", source.c_str());
 		_RaiseError(log);
 		return token_ = DxTextToken(DxTextToken::TK_EOF, L"");
 	}
@@ -371,7 +371,7 @@ DxTextToken& DxTextScanner::Next()
 		if (ch == CHAR_TAG_START) {
 		} else if (!HasNext()) {
 		}
-		// else _RaiseError("Next:すでに文字列終端です");
+		// else _RaiseError("Next: End-of-file already reached.");
 
 		type = DxTextToken::TK_TEXT;
 		std::wstring text = std::wstring(posStart, pointer_);
@@ -464,7 +464,7 @@ DxTextToken& DxTextScanner::Next()
 			if (ch == L'"')
 				_NextChar(); //ダブルクオーテーションだったら1つ進める
 			else
-				_RaiseError(L"Next(Text):すでに文字列終端です");
+				_RaiseError(L"Next(Text): End-of-file already reached.");
 			type = DxTextToken::TK_STRING;
 			break;
 		}
@@ -600,21 +600,21 @@ int DxTextScanner::GetCurrentPosition()
 std::wstring& DxTextToken::GetIdentifier()
 {
 	if (type_ != TK_ID) {
-		{ gstd::RuntimeFailure::report(L"DxTextToken::GetIdentifier:データのタイプが違います"); }
+		{ gstd::RuntimeFailure::report(L"DxTextToken::GetIdentifier: Incorrect token type"); }
 	}
 	return element_;
 }
 std::wstring DxTextToken::GetString()
 {
 	if (type_ != TK_STRING || element_.size() < 2) {
-		{ gstd::RuntimeFailure::report(L"DxTextToken::GetString:データのタイプが違います"); return {}; }
+		{ gstd::RuntimeFailure::report(L"DxTextToken::GetString: Incorrect token type"); return {}; }
 	}
 	return element_.substr(1, element_.size() - 2);
 }
 int DxTextToken::GetInteger()
 {
 	if (type_ != TK_INT) {
-		{ gstd::RuntimeFailure::report(L"DxTextToken::GetInterger:データのタイプが違います"); return {}; }
+		{ gstd::RuntimeFailure::report(L"DxTextToken::GetInterger: Incorrect token type"); return {}; }
 	}
 	int res = StringUtility::ToInteger(element_);
 	return res;
@@ -622,7 +622,7 @@ int DxTextToken::GetInteger()
 double DxTextToken::GetReal()
 {
 	if (type_ != TK_REAL && type_ != TK_INT) {
-		{ gstd::RuntimeFailure::report(L"DxTextToken::GetReal:データのタイプが違います"); return {}; }
+		{ gstd::RuntimeFailure::report(L"DxTextToken::GetReal: Incorrect token type"); return {}; }
 	}
 
 	double res = StringUtility::ToDouble(element_);
@@ -1248,13 +1248,13 @@ bool DxTextRenderer::AddFontFromFile(std::wstring path) {
   if (path.empty()) return false;
   Lock guard(lock_);
   path = PathProperty::GetUnique(path);
-  auto fail = [](std::wstring message) { Logger::WriteTop(message); return false; };
+  auto fail = [](std::wstring message) { Logger::WriteWarn(message); return false; };
   if (fonts.contains(path)) return true;
   ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
   if (reader == NULL)
-    return fail(StringUtility::Format(L"フォントファイルが見つかりません(%s)", path.c_str()));
+    return fail(StringUtility::Format(L"AddFontFromFile: Cannot open file \"%s\"", PathProperty::ReduceModuleDirectory(path).c_str()));
   if (!reader->Open())
-    return fail(StringUtility::Format(L"フォントファイルを開けません(%s)", path.c_str()));
+    return fail(StringUtility::Format(L"AddFontFromFile: Cannot open file \"%s\"", PathProperty::ReduceModuleDirectory(path).c_str()));
 
   int        size = reader->GetFileSize();
   if (size <= 0 || size > 128 * 1024 * 1024) return fail(L"Invalid font size");
@@ -1270,7 +1270,7 @@ bool DxTextRenderer::AddFontFromFile(std::wstring path) {
   fonts.emplace(path, std::move(handle));
   ++session.fonts;
   cache_.Clear();
-  Logger::WriteTop(L"フォント読み込み：" + path);
+  Logger::WriteTop(L"AddFontFromFile: Font loaded. [" + PathProperty::ReduceModuleDirectory(path) + L"]");
   return true;
 }
 

@@ -15,7 +15,7 @@ ref_count_ptr<ScriptInformation> ScriptInformation::CreateScriptInformation(std:
 {
 	ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(pathScript);
 	if (reader == NULL || !reader->Open()) {
-		Logger::WriteTop(ErrorUtility::GetFileNotFoundErrorMessage(pathScript));
+		Logger::WriteWarn(ErrorUtility::GetFileNotFoundErrorMessage(pathScript));
 		return NULL;
 	}
 
@@ -174,7 +174,7 @@ std::vector<ref_count_ptr<ScriptInformation>> ScriptInformation::CreatePlayerScr
 
 		ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
 		if (reader == NULL || !reader->Open()) {
-			Logger::WriteTop(ErrorUtility::GetFileNotFoundErrorMessage(path));
+			Logger::WriteWarn(ErrorUtility::GetFileNotFoundErrorMessage(path));
 			continue;
 		}
 

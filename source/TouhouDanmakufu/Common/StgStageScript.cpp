@@ -1946,11 +1946,11 @@ double StgStageScript::Func_ObjEnemy_Create(int type) {
     obj = new StgEnemyObject(stageController_);
   } else if (type == OBJ_ENEMY_BOSS) {
     ref_count_ptr<StgEnemyBossSceneObject>::unsync objScene = enemyManager->GetBossSceneObject();
-    if (objScene == NULL) { RaiseError(L"EnemyBossSceneが作成されていません"); return ID_INVALID; }
+    if (objScene == NULL) { RaiseError(L"ObjEnemyBossScene has not been created."); return ID_INVALID; }
 
     ref_count_ptr<StgEnemyBossSceneData>::unsync data = objScene->GetActiveData();
     int id = data != NULL ? data->GetEnemyBossIdInCreate() : ID_INVALID;
-    if (id < 0) RaiseError(L"EnemyBossオブジェクトはこれ以上作成できません");
+    if (id < 0) RaiseError(L"Cannot create any more ObjEnemyBoss objects.");
     return id;
   }
 
@@ -2075,7 +2075,7 @@ void StgStageScript::Func_ObjEnemyBossScene_Regist(int id) {
   ref_count_ptr<StgEnemyBossSceneObject>::unsync objScene =
     ref_count_ptr<StgEnemyBossSceneObject>::unsync::DownCast(stageController_->GetMainRenderObject(id));
   if (objScene != NULL) {
-    if (!enemyManager->SetBossSceneObject(objScene)) return RaiseError(L"すでにEnemyBossSceneオブジェクトが存在します");
+    if (!enemyManager->SetBossSceneObject(objScene)) return RaiseError(L"ObjEnemyBossScene already exists.");
     objScene->Activate();
     if (stageController_->GetSystemInformation()->IsError()) return RaiseError(stageController_->GetSystemInformation()->GetErrorMessage());
     ActivateObject(objScene->GetObjectID(), true);

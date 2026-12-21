@@ -43,7 +43,7 @@ bool ElfreinaMeshData::CreateFromFileReader(gstd::ref_count_ptr<gstd::FileReader
 	}
 
 		if (scanner.HasError()) {
-		    Logger::WriteTop(StringUtility::Format(L"ElfreinaMeshData読み込み失敗 %s %d", scanner.GetErrorMessage().c_str(), scanner.GetCurrentLine()));
+		    Logger::WriteError(StringUtility::Format(L"ElfreinaMesh: Failed to load mesh %s [Line=%d]", scanner.GetErrorMessage().c_str(), scanner.GetCurrentLine()));
 		    return false;
 		}
 		for (auto& mesh : mesh_) mesh->InitializeVertexBuffer();
@@ -106,7 +106,7 @@ void ElfreinaMeshData::_ReadMeshContainer(gstd::Scanner& scanner)
 
 				if (tok.GetType() == Token::TK_NEWLINE) {
 					if (iCount != 0 && iBone != -1 && iCount != 16)
-						return scanner.Fail(L"ElfreinaMeshData:OffsetMatricesの数が不正です");
+						return scanner.Fail(L"ElfreinaMeshData: Invalid number of offset matrices");
 					iCount = 0;
 					iBone++;
 				}
@@ -307,7 +307,7 @@ void ElfreinaMeshData::_ReadMesh(gstd::Scanner& scanner, Mesh& mesh)
 			for (int iFace = 0; iFace < countFace; iFace++) {
 				int face = scanner.Next().GetInteger();
 				if (face != 3)
-					return scanner.Fail(L"3頂点で形成されていない面があります");
+					return scanner.Fail(L"A face does not have three vertices.");
 				scanner.CheckType(scanner.Next(), Token::TK_COMMA);
 				mesh.vertexIndices_[iFace * 3] = scanner.Next().GetInteger();
 				scanner.CheckType(scanner.Next(), Token::TK_COLON);
@@ -327,7 +327,7 @@ void ElfreinaMeshData::_ReadMesh(gstd::Scanner& scanner, Mesh& mesh)
 				if (attr == -1)
 					attr = index;
 				if (attr != index)
-					return scanner.Fail(L"1オブジェクトに複数マテリアルは非対応");
+					return scanner.Fail(L"Multiple materials per object are not supported.");
 				scanner.CheckType(scanner.Next(), Token::TK_NEWLINE);
 			}
 			if (attr < 0 || attr >= material_.size()) return scanner.Fail(L"Invalid mesh material");
@@ -752,7 +752,7 @@ bool ElfreinaMesh::CreateFromFileReader(gstd::ref_count_ptr<gstd::FileReader> re
 			ElfreinaMeshData* data = (ElfreinaMeshData*)data_.GetPointer();
 			res = data->CreateFromFileReader(reader);
 			if (res) {
-				Logger::WriteTop(StringUtility::Format(L"メッシュを読み込みました[%s]", name.c_str()));
+				Logger::WriteTop(StringUtility::Format(L"ElfreinaMesh: Mesh loaded. [%s]", PathProperty::ReduceModuleDirectory(name).c_str()));
 				_AddManager(name, data_);
 
 			} else {

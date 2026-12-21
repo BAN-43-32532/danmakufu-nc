@@ -166,7 +166,7 @@ void SceneManager::TransStgScene(ref_count_ptr<ScriptInformation> infoMain, ref_
 	task->Start(infoPlayer, infoReplay);
 	if (infoStgSystem->IsError()) {
 	    auto error = infoStgSystem->GetErrorMessage();
-	    Logger::WriteTop(error);
+	    Logger::WriteError(error);
 	    SystemController::GetInstance()->ShowErrorDialog(error);
 	    if (!ErrorDialog::headless) TransScriptSelectScene_Last();
 	    return;
@@ -213,8 +213,8 @@ void SceneManager::TransStgScene(ref_count_ptr<ScriptInformation> infoMain, ref_
 	}
 
 	if (infoPlayer == NULL) {
-		std::wstring log = StringUtility::Format(L"自機スクリプトが見つかりません:[%s]", replayPlayerScriptFileName.c_str());
-		Logger::WriteTop(log);
+		std::wstring log = StringUtility::Format(L"Player script not found: [%s]", PathProperty::ReduceModuleDirectory(replayPlayerScriptFileName).c_str());
+		Logger::WriteError(log);
 		SystemController::GetInstance()->ShowErrorDialog(log);
 		if (!ErrorDialog::headless) TransScriptSelectScene_Last();
 		return;
@@ -243,7 +243,7 @@ void SceneManager::TransPackageScene(ref_count_ptr<ScriptInformation> infoMain, 
 	task->Start(NULL, NULL);
 	if (infoStgSystem->IsError()) {
 	    auto error = infoStgSystem->GetErrorMessage();
-	    Logger::WriteTop(error);
+	    Logger::WriteError(error);
 	    SystemController::GetInstance()->ShowErrorDialog(error);
 	    if (bOnlyPackage) Application::GetBase()->End();
 	    else if (!ErrorDialog::headless) TransScriptSelectScene_Last();
@@ -348,7 +348,7 @@ void SystemInformation::_SearchFreePlayerScript(std::wstring dir)
 	for (int iPlayer = 0; iPlayer < listFreePlayer_.size(); iPlayer++) {
 		ref_count_ptr<ScriptInformation> info = listFreePlayer_[iPlayer];
 		std::wstring path = info->GetScriptPath();
-		std::wstring log = StringUtility::Format(L"自機スクリプト：%s", path.c_str());
+		std::wstring log = StringUtility::Format(L"Player script: [%s]", PathProperty::ReduceModuleDirectory(path).c_str());
 		ELogger::WriteTop(log);
 	}
 }
