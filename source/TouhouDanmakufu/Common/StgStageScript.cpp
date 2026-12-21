@@ -333,20 +333,12 @@ void StgStageScriptObjectManager::WorkActive() {
     if (!manager->EventsEnabled() && (item || type == StgStageScript::OBJ_SHOT)) {
       auto* moving=Movement(id);
       if constexpr(observe)woo::Order::xy(moving->GetPositionX(),moving->GetPositionY());
-      auto* p      = moving->GetPattern();
       auto  h      = moving->address();
       if (moving->batchable()) {
         auto select = [&] { return pool->select({h.id, h.generation}, static_cast<Id>(i)); };
         if (item) {
           auto r=Index(id);
-          auto& flags=items_.flags[r];
-          auto kind=items_.type[r];
-          bool score=!flags.user && kind==StgItemManager::ITEM_SCORE;
-          if(p->GetType()==StgMovePattern::TYPE_OTHER && (flags.user||kind!=StgItemManager::ITEM_BONUS)
-              && (!score||items_.fade[r]<=30) && select()){
-            moving->_Move(true);
-            if(score)stageController_->GetItemManager()->Fade(id);
-            if(flags.user)++items_.age[r];
+          if(engine::stg::batch_item(items_,r,*moving,select,[&]{moving->_Move(true);})){
             pending=pool;
             continue;
           }

@@ -31,7 +31,7 @@ StgItemManager::StgItemManager(StgStageController* stageController)
 	listSpriteDigit_->SetTexture(textureDigit);
 
 	bDefaultBonusItemEnable_ = true;
-	bAllItemToPlayer_ = false;
+	collection_.all = false;
 }
 StgItemManager::~StgItemManager()
 {
@@ -58,43 +58,12 @@ void StgItemManager::Work(){
     double px=player->GetX(),py=player->GetY(),radius=player->GetItemIntersectionRadius();
     int line=player->GetAutoItemCollectY();
     auto& objects=Objects();
-    auto& items=objects.items_;
-    // A callback may append new registrations. Copy the ticket, not an iterator.
-    std::size_t dst=0;
-    for(std::size_t src=0;src<listObj_.size();++src){
-        auto entry=listObj_[src];
-        auto id=entry.id;
-        if(!objects.CurrentItem(id,entry.ticket)){
-            objects.DropItem(id,entry.ticket);
-            continue;
-        }
-        listObj_[dst++]=entry;
-        auto* mover=objects.Movement(id);
-        auto x=mover->GetPositionX(),y=mover->GetPositionY();
-        bool normal=player->GetState()==StgPlayerObject::STATE_NORMAL;
-        if(normal && std::sqrt(gstd::Math::Square(px-x)+gstd::Math::Square(py-y))<=radius){
-            Collect(id);
-            if(!objects.CurrentItem(id,entry.ticket))continue;
-            mover=objects.Movement(id);
-        }
-        auto row=objects.Index(id);
-        auto& flags=items.flags[row];
-        if(!normal||bCancelToPlayer_){
-            if(flags.attract)mover->RefreshMotion();
-            flags.attract=false;
-        }else if(flags.permit){
-            if(bAllItemToPlayer_||(line>=0&&py<=line)||listItemTypeToPlayer_.contains(items.type[row]))
-                flags.attract=true;
-            for(auto& circle:listCircleToPlayer_){
-                auto d=std::sqrt(gstd::Math::Square(x-circle.GetX())+gstd::Math::Square(y-circle.GetY()));
-                if(d<=circle.GetR()){flags.attract=true;break;}
-            }
-        }
-    }
-    listObj_.resize(dst);
-    listItemTypeToPlayer_.clear();
-    listCircleToPlayer_.clear();
-    bAllItemToPlayer_=bCancelToPlayer_=false;
+    collection_.work(listObj_,{{px,py},radius,line},objects.items_,
+        [&](auto entry)->std::optional<unsigned>{
+            if(!objects.CurrentItem(entry.id,entry.ticket))return {};
+            return objects.Index(entry.id);
+        },[&](auto e){objects.DropItem(e.id,e.ticket);},[&](int id){return objects.Movement(id);},
+        [&]{return player->GetState()==StgPlayerObject::STATE_NORMAL;},[&](int id){Collect(id);});
 }
 void StgItemManager::Render(int targetPriority)
 {
@@ -164,19 +133,19 @@ bool StgItemManager::LoadItemData(std::wstring path, bool bReload)
 }
 void StgItemManager::CollectItemsAll()
 {
-	bAllItemToPlayer_ = true;
+	collection_.all = true;
 }
 void StgItemManager::CollectItemsByType(int type)
 {
-	listItemTypeToPlayer_.insert(type);
+	collection_.types.insert(type);
 }
 void StgItemManager::CollectItemsInCircle(DxCircle circle)
 {
-	listCircleToPlayer_.push_back(circle);
+	collection_.circles.push_back({{circle.GetX(),circle.GetY()},circle.GetR()});
 }
 void StgItemManager::CancelCollectItems()
 {
-	bCancelToPlayer_ = true;
+	collection_.cancel = true;
 }
 
 /**********************************************************
@@ -261,83 +230,27 @@ StgItemRenderer* StgItemData::GetRenderer(int type)
 /**********************************************************
 //StgItemRenderer
 **********************************************************/
-StgItemRenderer::StgItemRenderer()
-{
-	countRenderVertex_ = 0;
-}
-int StgItemRenderer::GetVertexCount()
-{
-	return countRenderVertex_;
-}
-void StgItemRenderer::Render()
-{
-	if (!countRenderVertex_) return;
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->session.draw(typePrimitive_,_GetPrimitiveCount(),vertex_.GetPointer(),vertexIndices_,texture_[0].GetPointer(),0,true);
-
-	//描画対象をクリアする
-	countRenderVertex_ = 0;
-}
-void StgItemRenderer::AddVertex(VERTEX_TLX& vertex)
-{
-  // Woo caps this stream at 256 * 256 vertices. Start with one quad
-  // and double on demand. ByteBuffer preserves previously appended vertices.
-  // A texture/blend pair never submitted needs no backing pages.
-  constexpr int limit = 256 * 256;
-  if (countRenderVertex_ >= limit) return;
-  if (countRenderVertex_ * strideVertexStreamZero_ == vertex_.GetSize()) {
-    auto const capacity = countRenderVertex_ ? (std::min)(limit, 2 * countRenderVertex_) : 6;
-    vertex_.SetSize(capacity * strideVertexStreamZero_);
-  }
-	SetVertex(countRenderVertex_, vertex);
-	countRenderVertex_++;
-}
-void StgItemRenderer::AddSquareVertex(VERTEX_TLX* listVertex)
-{
-	AddVertex(listVertex[0]);
-	AddVertex(listVertex[2]);
-	AddVertex(listVertex[1]);
-	AddVertex(listVertex[1]);
-	AddVertex(listVertex[2]);
-	AddVertex(listVertex[3]);
+void StgItemRenderer::Render() {
+    if(batch.vertices.empty())return;
+    DirectGraphics::GetBase()->session.draw(typePrimitive_,_GetPrimitiveCount(),batch.vertices.data(),
+        vertexIndices_,texture_[0].GetPointer(),0,true);
+    batch.clear();
 }
 
 void StgItemManager::Clip(int id){
-    auto& objects=Objects();
-    auto* move=objects.Movement(id);
-    auto* graphics=DirectGraphics::GetBase();
-    if(move->GetPositionX() < -64 || move->GetPositionX()>graphics->GetScreenWidth()+64 ||
-       move->GetPositionY()>graphics->GetScreenHeight()+64)objects.DeleteObject(id);
-}
-bool StgItemManager::Fade(int id){
-    auto& objects=Objects();
-    auto row=objects.Index(id);
-    auto& ticks=objects.items_.fade[row];
-    int alpha=255-ticks*8;
-    objects.items_.color[row]=D3DCOLOR_ARGB(alpha,alpha,alpha,alpha);
-    return ticks++>30;
+    auto* m=Objects().Movement(id);
+    auto* g=DirectGraphics::GetBase();
+    if(engine::stg::ItemFrame{{m->GetPositionX(),m->GetPositionY()}}.outside(
+        {float(g->GetScreenWidth()),float(g->GetScreenHeight())}))Objects().DeleteObject(id);
 }
 void StgItemManager::Tick(int id){
     auto& objects=Objects();
-    auto& items=objects.items_;
-    auto row=objects.Index(id);
-    auto* mover=objects.Movement(id);
-    if(mover->GetPattern()->GetType()!=StgMovePattern::TYPE_OTHER && items.flags[row].attract){
-        auto player=stageController_->GetPlayerObject();
-        auto angle=::engine::math::atan2(player->GetY()-mover->GetPositionY(),player->GetX()-mover->GetPositionX());
-        mover->SetSpeed(8);
-        mover->SetDirectionAngle(Math::RadianToDegree(angle));
-    }
-    mover->_Move();
-    if(items.flags[row].user)++items.age[row];
-    else if(items.type[row]==ITEM_BONUS && stageController_->GetPlayerObject()->GetState()!=StgPlayerObject::STATE_NORMAL){
-        Collect(id);
-        return;
-    }else if(items.type[row]==ITEM_SCORE && Fade(id)){
-        objects.DeleteObject(id);
-        return;
-    }
-    Clip(id);
+    auto* m=objects.Movement(id);
+    engine::stg::tick_item(objects.items_,objects.Index(id),*m,[&]{
+        auto p=stageController_->GetPlayerObject();
+        return engine::stg::Position{p->GetX(),p->GetY()};
+    },[&]{m->_Move();},[&]{return stageController_->GetPlayerObject()->GetState()==StgPlayerObject::STATE_NORMAL;},
+    [&]{Collect(id);},[&]{objects.DeleteObject(id);},[&]{Clip(id);});
 }
 void StgItemManager::SetImage(int id,int image){
     auto& objects=Objects();
@@ -352,28 +265,23 @@ void StgItemManager::Collect(int id){
     auto& items=objects.items_;
     auto row=objects.Index(id);
     auto flags=items.flags[row];
-    auto type=items.type[row];
-    if(!flags.user && type==ITEM_SCORE)return;
-    auto bonus=!flags.user && type==ITEM_BONUS;
-    if(flags.user || (type>=ITEM_POWER && type<=ITEM_POINT_S) || bonus){
-        auto score=items.score[row];
-        if(flags.show_score||bonus){
+    engine::stg::Pickup{items.type[row],flags.user,flags.show_score,items.score[row]}.collect({
+        [&](auto value){
             auto* source=objects.Movement(id);
             auto x=source->GetPositionX(),y=source->GetPositionY();
             auto popup=CreateItem(ITEM_SCORE);
-            auto* motion=objects.Movement(popup);
-            motion->SetPositionX(x);
-            motion->SetPositionY(y);
-            items.score[objects.Index(popup)]=score;
-        }
-        stageController_->GetStageInformation()->AddScore(score);
-    }
-    if(!bonus){
-        gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(type)),gstd::value(&gstd::real_descriptor,double(id))};
-        if(!flags.user)_NotifyEventToPlayerScript(args);
-        _NotifyEventToItemScript(args);
-    }
-    objects.DeleteObject(id);
+            auto* m=objects.Movement(popup);
+            m->SetPositionX(x);m->SetPositionY(y);
+            items.score[objects.Index(popup)]=value;
+        },
+        [&](auto value){stageController_->GetStageInformation()->AddScore(value);},
+        [&](int type,bool user){
+            gstd::value const args[]{gstd::value(&gstd::real_descriptor,double(type)),gstd::value(&gstd::real_descriptor,double(id))};
+            if(!user)_NotifyEventToPlayerScript(args);
+            _NotifyEventToItemScript(args);
+        },
+        [&]{objects.DeleteObject(id);}
+    });
 }
 void StgItemManager::_NotifyEventToPlayerScript(std::span<gstd::value const> args)
 {
@@ -399,195 +307,44 @@ void StgItemManager::Draw(int id,engine::math::Mat4 mat){
     auto& items=objects.items_;
     auto row=objects.Index(id);
     if(items.flags[row].user){DrawUser(id,mat);return;}
-    auto typeItem_=items.type[row];
-    auto* motion=objects.Movement(id);
-    auto score_=items.score[row];
-    auto color_=items.color[row];
-	SpriteList2D* renderer = typeItem_ == ITEM_SCORE ? GetDigitRenderer() : GetItemRenderer();
-
-	if (typeItem_ != ITEM_SCORE) {
-		double scale = 1.0;
-		switch (typeItem_) {
-		case ITEM_1UP:
-		case ITEM_SPELL:
-		case ITEM_POWER:
-		case ITEM_POINT:
-			scale = 1.0;
-			break;
-
-		case ITEM_1UP_S:
-		case ITEM_SPELL_S:
-		case ITEM_POWER_S:
-		case ITEM_POINT_S:
-		case ITEM_BONUS:
-			scale = 0.75;
-			break;
-		}
-
-		RECT rcSrc;
-		switch (typeItem_) {
-		case ITEM_1UP:
-		case ITEM_1UP_S:
-			SetRect(&rcSrc, 1, 1, 16, 16);
-			break;
-		case ITEM_SPELL:
-		case ITEM_SPELL_S:
-			SetRect(&rcSrc, 20, 1, 35, 16);
-			break;
-		case ITEM_POWER:
-		case ITEM_POWER_S:
-			SetRect(&rcSrc, 40, 1, 55, 16);
-			break;
-		case ITEM_POINT:
-		case ITEM_POINT_S:
-			SetRect(&rcSrc, 1, 20, 16, 35);
-			break;
-		case ITEM_BONUS:
-			SetRect(&rcSrc, 20, 20, 35, 35);
-			break;
-		}
-
-		//上にはみ出している
-		double posY = motion->GetPositionY();
-		D3DCOLOR color = D3DCOLOR_ARGB(255, 255, 255, 255);
-		if (motion->GetPositionY() <= 0) {
-			D3DCOLOR colorOver = D3DCOLOR_ARGB(255, 255, 255, 255);
-			switch (typeItem_) {
-			case ITEM_1UP:
-			case ITEM_1UP_S:
-				colorOver = D3DCOLOR_ARGB(255, 236, 0, 236);
-				break;
-			case ITEM_SPELL:
-			case ITEM_SPELL_S:
-				colorOver = D3DCOLOR_ARGB(255, 0, 160, 0);
-				break;
-			case ITEM_POWER:
-			case ITEM_POWER_S:
-				colorOver = D3DCOLOR_ARGB(255, 209, 0, 0);
-				break;
-			case ITEM_POINT:
-			case ITEM_POINT_S:
-				colorOver = D3DCOLOR_ARGB(255, 0, 0, 160);
-				break;
-			}
-			if (color != colorOver) {
-				SetRect(&rcSrc, 113, 1, 126, 10);
-				posY = 6;
-			}
-			color = colorOver;
-		}
-
-		RECT_D rcSrcD = GetRectD(rcSrc);
-		renderer->SetColor(color);
-		renderer->SetPosition(motion->GetPositionX(), posY, 0);
-		renderer->SetScaleXYZ(scale, scale, scale);
-		renderer->SetSourceRect(rcSrcD);
-		renderer->SetDestinationCenter();
-		renderer->AddVertex();
-	} else {
-		renderer->SetScaleXYZ(1.0, 1.0, 1.0);
-		renderer->SetColor(color_);
-		renderer->SetPosition(0, 0, 0);
-
-		int fontSize = 14;
-		_int64 score = score_;
-		std::vector<int> listNum;
-		while (true) {
-			int tnum = score % 10;
-			score /= 10;
-			listNum.push_back(tnum);
-			if (score == 0)
-				break;
-		}
-		for (int iNum = listNum.size() - 1; iNum >= 0; iNum--) {
-			RECT_D rcSrc = { (double)(listNum[iNum] * 36), 0.,
-				(double)((listNum[iNum] + 1) * 36 - 1), 31. };
-			RECT_D rcDest = { (double)(motion->GetPositionX() + (listNum.size() - 1 - iNum) * fontSize / 2), (double)motion->GetPositionY(),
-				(double)(motion->GetPositionX() + (listNum.size() - iNum) * fontSize / 2), (double)(motion->GetPositionY() + fontSize) };
-			renderer->SetSourceRect(rcSrc);
-			renderer->SetDestinationRect(rcDest);
-			renderer->AddVertex();
-		}
-	}
+    auto* m=objects.Movement(id);
+    engine::stg::Position pos{m->GetPositionX(),m->GetPositionY()};
+    if(items.type[row]!=ITEM_SCORE){
+        auto icon=engine::stg::item_icon(items.type[row],pos);
+        auto* renderer=GetItemRenderer();
+        auto r=icon.src;
+        RECT_D src{double(r.left),double(r.top),double(r.right),double(r.bottom)};
+        renderer->SetColor(icon.color);
+        renderer->SetPosition(pos.x,icon.y,0);
+        renderer->SetScaleXYZ(icon.scale,icon.scale,icon.scale);
+        renderer->SetSourceRect(src);
+        renderer->SetDestinationCenter();
+        renderer->AddVertex();
+        return;
+    }
+    auto* renderer=GetDigitRenderer();
+    renderer->SetScaleXYZ(1,1,1);
+    renderer->SetColor(items.color[row]);
+    renderer->SetPosition(0,0,0);
+    engine::stg::digits(items.score[row],pos,[&](auto digit){
+        RECT_D src{double(digit.src.left),0.,double(digit.src.right),31.};
+        RECT_D dest{digit.left,digit.top,digit.right,digit.bottom};
+        renderer->SetSourceRect(src);
+        renderer->SetDestinationRect(dest);
+        renderer->AddVertex();
+    });
 }
 void StgItemManager::DrawUser(int id,engine::math::Mat4 mat){
-    auto& objects=Objects();
-    auto& items=objects.items_;
-    auto row=objects.Index(id);
-    if(!items.flags[row].visible)return;
-    auto* motion=objects.Movement(id);
-    auto itemData=listItemData_->GetData(items.image[row]);
-    if(itemData==NULL)return;
-    auto objBlendType=items.blend[row];
-    auto const& angle_=items.angle[row];
-    auto const& scale_=items.scale[row];
-    auto color_=items.color[row];
-    auto frameWork_=items.age[row];
-	StgItemRenderer* renderer = itemData->GetRenderer();
-	if (renderer == NULL)
-		return;
-
-	engine::math::Mat4 matScale;
-	engine::math::Mat4 matRot;
-	engine::math::Mat4 matTrans;
-	RECT rcSrc;
-	D3DCOLOR color;
-	{
-		//上にはみ出している
-		bool bOutY = false;
-		rcSrc = itemData->GetRect(frameWork_);
-		if (static_cast<float>(motion->GetPositionY()) + (rcSrc.bottom - rcSrc.top) / 2 <= 0) {
-			bOutY = true;
-			rcSrc = itemData->GetOut();
-		}
-
-		double angleZ = angle_.z;
-		if (!bOutY) {
-			matScale = engine::math::scale(scale_.x, scale_.y, scale_.z);
-			matRot = woo::rotation(woo::radians(angle_.y), woo::radians(angle_.x), woo::radians(angleZ));
-			matTrans = engine::math::translation(static_cast<float>(motion->GetPositionX()), static_cast<float>(motion->GetPositionY()), items.z[row]);
-		} else {
-			matScale = engine::math::identity();
-			matRot = engine::math::identity();
-			matTrans = engine::math::translation(static_cast<float>(motion->GetPositionX()), (rcSrc.bottom - rcSrc.top) / 2, items.z[row]);
-		}
-
-		mat = engine::math::mul(engine::math::mul(engine::math::mul(matScale, matRot), matTrans), mat);
-
-		bool bBlendAddRGB = (objBlendType == DirectGraphics::MODE_BLEND_ADD_RGB);
-
-		color = color_;
-		double alpha = itemData->GetAlpha() / 255.0;
-		if (bBlendAddRGB)
-			color = ColorAccess::ApplyAlpha(color, alpha);
-		else {
-			int colorA = ColorAccess::GetColorA(color);
-			color = ColorAccess::SetColorA(color, alpha * colorA);
-		}
-	}
-
-	int width = rcSrc.right - rcSrc.left;
-	int height = rcSrc.bottom - rcSrc.top;
-	RECT rcDest = { -width / 2, -height / 2, width / 2, height / 2 };
-	if (width % 2 == 1)
-		rcDest.right += 1;
-	if (height % 2 == 1)
-		rcDest.bottom += 1;
-
-	//if(bIntersected_)color = D3DCOLOR_ARGB(255, 255, 0, 0);//接触テスト
-
-	VERTEX_TLX verts[4];
-	int srcX[] = { rcSrc.left, rcSrc.right, rcSrc.left, rcSrc.right };
-	int srcY[] = { rcSrc.top, rcSrc.top, rcSrc.bottom, rcSrc.bottom };
-	int destX[] = { rcDest.left, rcDest.right, rcDest.left, rcDest.right };
-	int destY[] = { rcDest.top, rcDest.top, rcDest.bottom, rcDest.bottom };
-    auto const& texture=itemData->GetTexture();
-    for(int i=0;i<4;++i){
-        auto& v=verts[i];
-        v.texcoord.x=float(srcX[i])/texture->GetWidth();
-        v.texcoord.y=float(srcY[i])/texture->GetHeight();
-        v.position=woo::transform(woo::Vec4(destX[i]-.5f,destY[i]-.5f,1.f,1.f),mat);
-        v.diffuse_color=color;
-    }
-    renderer->AddSquareVertex(verts);
+    auto& items=Objects().items_;
+    auto r=Objects().Index(id);
+    if(!items.flags[r].visible)return;
+    auto def=listItemData_->GetData(items.image[r]);
+    if(def==NULL)return;
+    auto* renderer=def->GetRenderer();
+    if(!renderer)return;
+    auto* m=Objects().Movement(id);
+    auto const& texture=def->GetTexture();
+    engine::stg::ItemDraw{{m->GetPositionX(),m->GetPositionY()},items.angle[r],items.scale[r],
+        items.z[r],items.color[r],items.age[r],items.blend[r]}.render(def->entry(),
+        {float(texture->GetWidth()),float(texture->GetHeight())},mat,renderer->batch);
 }

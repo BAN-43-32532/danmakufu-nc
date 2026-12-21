@@ -5,7 +5,7 @@
 #include "StgIntersection.hpp"
 #include "WooMath.hpp"
 
-import dnc.engine.stg.data;
+import dnc.engine.stg.items;
 
 class StgItemDataList;
 class StgStageScriptObjectManager;
@@ -42,7 +42,6 @@ public:
     void Bonus(double x,double y);
     StgStageScriptObjectManager& Objects(){return *objects_;}
     void Tick(int id);
-    bool Fade(int id);
     void Clip(int id);
     void SetImage(int id,int image);
 	int GetItemCount() { return listObj_.size(); }
@@ -78,10 +77,7 @@ private:
     void DrawUser(int id,engine::math::Mat4 mat);
     void _NotifyEventToPlayerScript(std::span<gstd::value const> args);
     void _NotifyEventToItemScript(std::span<gstd::value const> args);
-	std::set<int> listItemTypeToPlayer_;
-	std::list<DxCircle> listCircleToPlayer_;
-	bool bAllItemToPlayer_;
-	bool bCancelToPlayer_{};
+    engine::stg::Collection collection_;
 	bool bDefaultBonusItemEnable_;
 };
 
@@ -121,6 +117,7 @@ private:
 
 class StgItemData {
 public:
+    auto const& entry() const {return *entry_;}
     StgItemData(StgItemDataList* owner, std::shared_ptr<engine::stg::ItemDataEntry const> entry)
         : listItemData_(owner), entry_(std::move(entry)) {}
 
@@ -145,13 +142,8 @@ private:
 **********************************************************/
 class StgItemRenderer : public RenderObjectTLX {
 public:
-	StgItemRenderer();
-	virtual int GetVertexCount();
-	virtual void Render();
-	void AddVertex(VERTEX_TLX& vertex);
-	void AddSquareVertex(VERTEX_TLX* listVertex);
-
-private:
-	int countRenderVertex_;
+    engine::stg::QuadBatchBuilder batch;
+    int GetVertexCount() override {return int(batch.vertices.size());}
+    void Render() override;
 };
 #endif
