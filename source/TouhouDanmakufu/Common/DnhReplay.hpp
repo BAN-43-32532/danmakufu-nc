@@ -2,11 +2,12 @@
 #define __TOUHOUDANMAKUFU_DNHREPLAY__
 
 #include "DnhCommon.hpp"
+import dnc.engine.stg.replay;
 
 /**********************************************************
 //ReplayInformation
 **********************************************************/
-class ReplayInformation {
+class ReplayInformation : public engine::stg::ReplayHeader {
 public:
 	enum {
 		INDEX_ACTIVE = 0,
@@ -18,41 +19,33 @@ public:
 	class StageData;
 
 private:
-	std::wstring path_;
-	std::wstring playerScriptID_;
-	std::wstring playerScriptFileName_;
-	std::wstring playerScriptReplayName_;
-
-	std::wstring comment_;
-	std::wstring userName_;
-	_int64 totalScore_{};
-	double fpsAvarage_{};
-	SYSTEMTIME date_{};
+	static ref_count_ptr<ReplayInformation> adapt(engine::stg::ReplayData data);
+	friend class ReplayInformationManager;
 	ref_count_ptr<ScriptCommonData> userData_;
 	std::map<int, ref_count_ptr<StageData>> mapStageData_;
 
 public:
 	ReplayInformation();
-	virtual ~ReplayInformation();
+	virtual ~ReplayInformation() = default;
 
-	std::wstring GetPath() { return path_; }
-	std::wstring GetPlayerScriptID() { return playerScriptID_; }
-	void SetPlayerScriptID(std::wstring id) { playerScriptID_ = id; }
-	std::wstring GetPlayerScriptFileName() { return playerScriptFileName_; }
-	void SetPlayerScriptFileName(std::wstring name) { playerScriptFileName_ = name; }
-	std::wstring GetPlayerScriptReplayName() { return playerScriptReplayName_; }
-	void SetPlayerScriptReplayName(std::wstring name) { playerScriptReplayName_ = name; }
+	std::wstring GetPath() { return this->path; }
+	std::wstring GetPlayerScriptID() { return this->player_id; }
+	void SetPlayerScriptID(std::wstring id) { this->player_id = id; }
+	std::wstring GetPlayerScriptFileName() { return this->player_file; }
+	void SetPlayerScriptFileName(std::wstring name) { this->player_file = name; }
+	std::wstring GetPlayerScriptReplayName() { return this->player_replay_name; }
+	void SetPlayerScriptReplayName(std::wstring name) { this->player_replay_name = name; }
 
-	std::wstring GetComment() { return comment_; }
-	void SetComment(std::wstring comment) { comment_ = comment; }
-	std::wstring GetUserName() { return userName_; }
-	void SetUserName(std::wstring name) { userName_ = name; }
-	_int64 GetTotalScore() { return totalScore_; }
-	void SetTotalScore(_int64 score) { totalScore_ = score; }
-	double GetAvarageFps() { return fpsAvarage_; }
-	void SetAvarageFps(double fps) { fpsAvarage_ = fps; }
-	SYSTEMTIME GetDate() { return date_; }
-	void SetDate(SYSTEMTIME date) { date_ = date; }
+	std::wstring GetComment() { return this->comment; }
+	void SetComment(std::wstring comment) { this->comment = comment; }
+	std::wstring GetUserName() { return this->user_name; }
+	void SetUserName(std::wstring name) { this->user_name = name; }
+	_int64 GetTotalScore() { return this->total_score; }
+	void SetTotalScore(_int64 score) { this->total_score = score; }
+	double GetAvarageFps() { return this->average_fps; }
+	void SetAvarageFps(double fps) { this->average_fps = fps; }
+	SYSTEMTIME GetDate() { return std::bit_cast<SYSTEMTIME>(this->date); }
+	void SetDate(SYSTEMTIME date) { this->date = std::bit_cast<engine::stg::ReplayDate>(date); }
 	std::wstring GetDateAsString();
 
 	void SetUserData(std::string key, gstd::value val);
@@ -68,44 +61,38 @@ public:
 	static ref_count_ptr<ReplayInformation> CreateFromFile(std::wstring path);
 };
 
-class ReplayInformation::StageData {
+class ReplayInformation::StageData : public engine::stg::StageReplayData {
 public:
 	StageData()
 	{
 		recordKey_ = new gstd::RecordBuffer();
 		recordKey_->SetRecordAsInteger("count", 0);
 		recordKey_->SetRecord("data", nullptr, 0);
-		scoreStart_ = 0;
-		scoreLast_ = 0;
+		this->start_score = 0;
+		this->last_score = 0;
 	}
-	virtual ~StageData() {}
+	virtual ~StageData() = default;
 
-	std::wstring GetMainScriptID() { return mainScriptID_; }
-	void SetMainScriptID(std::wstring id) { mainScriptID_ = id; }
-	std::wstring GetMainScriptName() { return mainScriptName_; }
-	void SetMainScriptName(std::wstring name) { mainScriptName_ = name; }
-	std::wstring GetMainScriptRelativePath() { return mainScriptRelativePath_; }
-	void SetMainScriptRelativePath(std::wstring path) { mainScriptRelativePath_ = path; }
-	_int64 GetStartScore() { return scoreStart_; }
-	void SetStartScore(_int64 score) { scoreStart_ = score; }
-	_int64 GetLastScore() { return scoreLast_; }
-	void SetLastScore(_int64 score) { scoreLast_ = score; }
-	_int64 GetGraze() { return graze_; }
-	void SetGraze(_int64 graze) { graze_ = graze; }
-	_int64 GetPoint() { return point_; }
-	void SetPoint(_int64 point) { point_ = point; }
-	int GetEndFrame() { return frameEnd_; }
-	void SetEndFrame(int frame) { frameEnd_ = frame; }
-	int GetRandSeed() { return randSeed_; }
-	void SetRandSeed(int seed) { randSeed_ = seed; }
-	float GetFramePerSecond(int frame)
-	{
-		if (frame < 0) return 0;
-		int index = frame / 60;
-		int res = index < listFramePerSecond_.size() ? listFramePerSecond_[index] : 0;
-		return res;
-	}
-	void AddFramePerSecond(float frame) { listFramePerSecond_.push_back(frame); }
+	std::wstring GetMainScriptID() { return this->main_id; }
+	void SetMainScriptID(std::wstring id) { this->main_id = id; }
+	std::wstring GetMainScriptName() { return this->main_name; }
+	void SetMainScriptName(std::wstring name) { this->main_name = name; }
+	std::wstring GetMainScriptRelativePath() { return this->main_path; }
+	void SetMainScriptRelativePath(std::wstring path) { this->main_path = path; }
+	_int64 GetStartScore() { return this->start_score; }
+	void SetStartScore(_int64 score) { this->start_score = score; }
+	_int64 GetLastScore() { return this->last_score; }
+	void SetLastScore(_int64 score) { this->last_score = score; }
+	_int64 GetGraze() { return this->graze; }
+	void SetGraze(_int64 graze) { this->graze = graze; }
+	_int64 GetPoint() { return this->point; }
+	void SetPoint(_int64 point) { this->point = point; }
+	int GetEndFrame() { return this->end_frame; }
+	void SetEndFrame(int frame) { this->end_frame = frame; }
+	int GetRandSeed() { return this->rand_seed; }
+	void SetRandSeed(int seed) { this->rand_seed = seed; }
+	float GetFramePerSecond(int frame) { return fps_at(frame); }
+	void AddFramePerSecond(float frame) { this->fps.push_back(frame); }
 	double GetFramePerSecondAvarage();
 	ref_count_ptr<gstd::RecordBuffer> GetReplayKeyRecord() { return recordKey_; }
 	void SetReplayKeyRecord(ref_count_ptr<gstd::RecordBuffer> rec) { recordKey_ = rec; }
@@ -113,49 +100,23 @@ public:
 	ref_count_ptr<ScriptCommonData> GetCommonData(std::string area);
 	void SetCommonData(std::string area, ref_count_ptr<ScriptCommonData> commonData);
 
-	std::wstring GetPlayerScriptID() { return playerScriptID_; }
-	void SetPlayerScriptID(std::wstring id) { playerScriptID_ = id; }
-	std::wstring GetPlayerScriptFileName() { return playerScriptFileName_; }
-	void SetPlayerScriptFileName(std::wstring name) { playerScriptFileName_ = name; }
-	std::wstring GetPlayerScriptReplayName() { return playerScriptReplayName_; }
-	void SetPlayerScriptReplayName(std::wstring name) { playerScriptReplayName_ = name; }
-	double GetPlayerLife() { return playerLife_; }
-	void SetPlayerLife(double life) { playerLife_ = life; }
-	double GetPlayerBombCount() { return playerBombCount_; }
-	void SetPlayerBombCount(double bomb) { playerBombCount_ = bomb; }
-	double GetPlayerPower() { return playerPower_; }
-	void SetPlayerPower(double power) { playerPower_ = power; }
-	int GetPlayerRebirthFrame() { return playerRebirthFrame_; }
-	void SetPlayerRebirthFrame(int frame) { playerRebirthFrame_ = frame; }
-
-	bool ReadRecord(gstd::RecordBuffer& record);
-	void WriteRecord(gstd::RecordBuffer& record);
+	std::wstring GetPlayerScriptID() { return this->player_id; }
+	void SetPlayerScriptID(std::wstring id) { this->player_id = id; }
+	std::wstring GetPlayerScriptFileName() { return this->player_file; }
+	void SetPlayerScriptFileName(std::wstring name) { this->player_file = name; }
+	std::wstring GetPlayerScriptReplayName() { return this->player_replay_name; }
+	void SetPlayerScriptReplayName(std::wstring name) { this->player_replay_name = name; }
+	double GetPlayerLife() { return this->player_life; }
+	void SetPlayerLife(double life) { this->player_life = life; }
+	double GetPlayerBombCount() { return this->player_bombs; }
+	void SetPlayerBombCount(double bomb) { this->player_bombs = bomb; }
+	double GetPlayerPower() { return this->player_power; }
+	void SetPlayerPower(double power) { this->player_power = power; }
+	int GetPlayerRebirthFrame() { return this->rebirth_frame; }
+	void SetPlayerRebirthFrame(int frame) { this->rebirth_frame = frame; }
 
 private:
-	//ステージ情報
-	std::wstring mainScriptID_;
-	std::wstring mainScriptName_;
-	std::wstring mainScriptRelativePath_;
-
-	_int64 scoreStart_;
-	_int64 scoreLast_;
-	_int64 graze_{};
-	_int64 point_{};
-	int frameEnd_{};
-	int randSeed_{};
-	std::vector<float> listFramePerSecond_;
 	ref_count_ptr<gstd::RecordBuffer> recordKey_;
-	std::map<std::string, ref_count_ptr<gstd::RecordBuffer>> mapCommonData_;
-
-	//自機情報
-	std::wstring playerScriptID_;
-	std::wstring playerScriptFileName_;
-	std::wstring playerScriptReplayName_;
-
-	double playerLife_{};
-	double playerBombCount_{};
-	double playerPower_{};
-	int playerRebirthFrame_{}; //くらいボム有効フレーム
 };
 
 /**********************************************************
@@ -163,8 +124,8 @@ private:
 **********************************************************/
 class ReplayInformationManager {
 public:
-	ReplayInformationManager();
-	virtual ~ReplayInformationManager();
+	ReplayInformationManager() = default;
+	virtual ~ReplayInformationManager() = default;
 
 	void UpdateInformationList(std::wstring pathScript);
 	std::vector<int> GetIndexList();

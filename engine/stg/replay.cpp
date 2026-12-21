@@ -1,0 +1,425 @@
+module dnc.engine.stg.replay;
+import std;
+import dnc.engine.file;
+import dnc.engine.unicode;
+import dnc.engine.script;
+import dnc.engine.script.host;
+
+namespace engine::stg {
+namespace {
+namespace fs                     = std::filesystem;
+using View                       = std::span<std::byte const>;
+constexpr std::string_view magic = "REPLAY";
+constexpr auto             limit = std::numeric_limits<int>::max();
+static_assert(
+  sizeof(ReplayDate) == 16
+  && sizeof(ReplayKey) == 12
+  && sizeof(wchar_t) == 2
+  && std::endian::native == std::endian::little
+);
+enum class Tag : std::int8_t { blob = -1, integer = 2, real = 4, narrow = 5, record = 6, wide = 7 };
+template<class T>
+constexpr auto tag = std::same_as<T, int>    ? Tag::integer
+                   : std::same_as<T, double> ? Tag::real
+                                             : Tag::blob;
+
+auto raw(auto const& item) noexcept -> View { return std::as_bytes(std::span(&item, 1)); }
+
+auto bytes(auto const& items) noexcept -> View { return std::as_bytes(std::span(items)); }
+
+auto append(ReplayBytes& target, View data) -> bool {
+  if (data.size() > limit - target.size()) return false;
+  target.append_range(data);
+  return true;
+}
+
+auto put(ReplayBytes& target, View data) -> bool {
+  return data.size() <= limit && append(target, raw(static_cast<int>(data.size()))) && append(target, data);
+}
+
+struct Cursor {
+  View rest;
+
+  auto take(auto& value) noexcept -> bool {
+    if (rest.size() < sizeof(value)) return false;
+    std::memcpy(&value, rest.data(), sizeof(value));
+    rest = rest.subspan(sizeof(value));
+    return true;
+  }
+
+  auto block(View& result) noexcept -> bool {
+    int size{};
+    if (!take(size) || size < 0 || std::cmp_greater(size, rest.size())) return false;
+    result = rest.first(size);
+    rest   = rest.subspan(size);
+    return true;
+  }
+};
+
+struct Entry {
+  Tag  type{};
+  View data{};
+};
+
+struct Reader {
+  std::map<std::string, Entry, std::less<>> fields;
+
+  auto unpack(View source) -> bool {
+    Cursor cursor{source};
+    int    count{};
+    if (!cursor.take(count) || count < 0 || std::cmp_greater(count, cursor.rest.size() / 9)) return false;
+    for (int i = 0; i < count; ++i) {
+      Entry item;
+      View  name;
+      if (
+        !cursor.take(item.type)
+        || !cursor.block(name)
+        || !cursor.block(item.data)
+        || (item.type == Tag::wide && item.data.size() % 2 != 0)
+        || !fields.try_emplace(std::string(reinterpret_cast<char const*>(name.data()), name.size()), item).second
+      )
+        return false;
+    }
+    return cursor.rest.empty();
+  }
+
+  auto get(std::string_view key, Tag type) const -> std::optional<View> {
+    auto pos = fields.find(key);
+    if (pos == fields.end() || pos->second.type != type) return {};
+    return pos->second.data;
+  }
+
+  template<class T>
+  auto field(std::string_view key, T& value, bool optional = false) const -> bool {
+    auto data = get(key, tag<T>);
+    if (!data) return optional && !fields.contains(key);
+    if (data->size() != sizeof(T)) return false;
+    std::memcpy(&value, data->data(), sizeof(T));
+    if constexpr (std::same_as<T, double>) return std::isfinite(value);
+    return true;
+  }
+
+  auto field(std::string_view key, std::wstring& value) const -> bool {
+    if (auto data = get(key, Tag::wide)) {
+      value.resize(data->size() / 2);
+      if (!data->empty()) std::memcpy(value.data(), data->data(), data->size());
+      return true;
+    }
+    auto data = get(key, Tag::narrow);
+    if (!data) return false;
+    value = text::from_codepage({reinterpret_cast<char const*>(data->data()), data->size()}, 932);
+    return true;
+  }
+
+  auto nested(std::string_view key, Reader& child) const -> bool {
+    auto block = get(key, Tag::record);
+    return block && child.unpack(*block);
+  }
+
+  template<class T>
+  auto list(std::string_view count_key, std::string_view data_key, std::vector<T>& target) const -> bool {
+    int  count{};
+    auto data = get(data_key, Tag::blob);
+    if (
+      !data
+      || !field(count_key, count)
+      || count < 0
+      || data->size() % sizeof(T) != 0
+      || std::cmp_not_equal(count, data->size() / sizeof(T))
+    )
+      return false;
+    target.resize(count);
+    if (count) std::memcpy(target.data(), data->data(), data->size());
+    return true;
+  }
+
+  auto values(ReplayValues& dest) const -> bool {
+    int  type_token{};
+    auto array = [&](script::Value const&) -> void* { return &type_token; };
+    for (auto const& [key, item]: fields) {
+      if (item.type == Tag::integer) continue;
+      int n{};
+      if (
+        item.type != Tag::blob
+        || !field(key + "_size", n)
+        || std::cmp_not_equal(n, item.data.size())
+        || script::decode_record(item.data, {&type_token, array}).kind() == script::Kind::empty
+      )
+        return false;
+      dest.emplace(key, std::ranges::to<ReplayBytes>(item.data));
+    }
+    return dest.size() == fields.size() - dest.size();
+  }
+};
+
+struct Writer {
+  struct Owned {
+    Tag         type{};
+    ReplayBytes data;
+  };
+
+  std::map<std::string, Owned> fields;
+
+  auto pack(ReplayBytes& dest) const -> bool {
+    if (fields.size() > limit || !append(dest, raw(static_cast<int>(fields.size())))) return false;
+    for (auto const& [key, item]: fields)
+      if (!append(dest, raw(item.type)) || !put(dest, bytes(key)) || !put(dest, item.data)) return false;
+    return true;
+  }
+
+  auto add(std::string const& key, Tag type, View data) -> bool {
+    return data.size() <= limit && fields.try_emplace(key, type, std::ranges::to<ReplayBytes>(data)).second;
+  }
+
+  template<class T>
+  auto field(std::string const& key, T const& value, bool = false) -> bool {
+    if constexpr (std::same_as<T, double>)
+      if (!std::isfinite(value)) return false;
+    return add(key, tag<T>, raw(value));
+  }
+
+  auto field(std::string const& key, std::wstring const& value) -> bool { return add(key, Tag::wide, bytes(value)); }
+
+  auto nested(std::string const& key, Writer const& child) -> bool {
+    auto [pos, added] = fields.try_emplace(key, Tag::record, ReplayBytes{});
+    return added && child.pack(pos->second.data);
+  }
+
+  auto list(std::string const& count_key, std::string const& data_key, auto const& list_data) -> bool {
+    return add(data_key, Tag::blob, bytes(list_data)) && field(count_key, static_cast<int>(list_data.size()));
+  }
+
+  auto values(ReplayValues const& source) -> bool {
+    for (auto const& [key, data]: source)
+      if (!add(key, Tag::blob, data) || !field(key + "_size", static_cast<int>(data.size()))) return false;
+    return true;
+  }
+};
+
+auto header(auto& record, auto& h) -> bool {
+  int version = 1;
+  return record.field("version", version)
+      && version == 1
+      && record.field("playerScriptID", h.player_id)
+      && record.field("playerScriptFileName", h.player_file)
+      && record.field("playerScriptReplayName", h.player_replay_name)
+      && record.field("comment", h.comment)
+      && record.field("userName", h.user_name)
+      && record.field("totalScore", h.total_score)
+      && record.field("fpsAvarage", h.average_fps)
+      && record.field("date", h.date);
+}
+
+auto stage_fields(auto& record, auto& stage) -> bool {
+  return record.field("playerScriptID", stage.player_id)
+      && record.field("playerScriptFileName", stage.player_file)
+      && record.field("playerScriptReplayName", stage.player_replay_name)
+      && record.field("mainScriptID", stage.main_id)
+      && record.field("mainScriptName", stage.main_name)
+      && record.field("mainScriptRelativePath", stage.main_path)
+      && record.field("scoreStart", stage.start_score, true)
+      && record.field("scoreLast", stage.last_score, true)
+      && record.field("graze", stage.graze)
+      && record.field("point", stage.point)
+      && record.field("frameEnd", stage.end_frame)
+      && record.field("randSeed", stage.rand_seed)
+      && record.field("playerLife", stage.player_life)
+      && record.field("playerBombCount", stage.player_bombs)
+      && record.field("playerPower", stage.player_power)
+      && record.field("playerRebirthFrame", stage.rebirth_frame)
+      && stage.end_frame >= 0
+      && record.list("countFramePerSecond", "listFramePerSecond", stage.fps)
+      && std::ranges::all_of(stage.fps, [](float fps) { return fps >= 0 && fps < 2147483648.0f; });
+}
+
+auto valid_keys(std::span<ReplayKey const> keys) -> bool {
+  return std::ranges::is_sorted(keys, {}, &ReplayKey::frame)
+      && std::ranges::all_of(keys, [](ReplayKey k) { return k.frame >= 0 && k.state >= 0 && k.state <= 3; });
+}
+
+auto read_file(std::wstring const& path) -> std::optional<ReplayBytes> {
+  auto file = io::File::reader(path);
+  if (!file) return {};
+  auto n = file->size();
+  if (!n || *n > limit) return {};
+  ReplayBytes data(*n);
+  if (!file->read_exact(0, data) || !file->close()) return {};
+  return data;
+}
+}  // namespace
+
+auto encode_replay(ReplayData const& data) -> std::optional<ReplayBytes> {
+  Writer root, user;
+  if (!header(root, data) || !user.values(data.user_data) || !root.nested("userData", user)) return {};
+  std::vector<int> indices;
+  for (auto const& [index, stage]: data.stages) {
+    indices.emplace_back(index);
+    Writer rec, keys, areas;
+    if (
+      !stage_fields(rec, stage)
+      || !valid_keys(stage.key_record)
+      || !keys.list("count", "data", stage.key_record)
+      || !rec.nested("recordKey", keys)
+    )
+      return {};
+    for (auto const& [name, values]: stage.common_data) {
+      Writer area;
+      if (!area.values(values) || !areas.nested(name, area)) return {};
+    }
+    if (!rec.nested("mapCommonData", areas) || !root.nested("stage" + std::to_string(index), rec)) return {};
+  }
+  ReplayBytes result;
+  if (!root.list("stageCount", "stageIndexList", indices) || !append(result, bytes(magic)) || !root.pack(result))
+    return {};
+  return result;
+}
+
+auto decode_replay(View source) -> std::optional<ReplayData> {
+  Reader           root, user;
+  ReplayData       data;
+  std::vector<int> indices;
+  if (
+    source.size() > limit
+    || !std::ranges::starts_with(source, bytes(magic))
+    || !root.unpack(source.subspan(magic.size()))
+    || !header(root, data)
+    || !root.list("stageCount", "stageIndexList", indices)
+    || indices.size() > root.fields.size()
+  )
+    return {};
+  if (root.fields.contains("userData") && (!root.nested("userData", user) || !user.values(data.user_data))) return {};
+  for (int index: indices) {
+    auto [pos, added] = data.stages.try_emplace(index);
+    auto&  stage      = pos->second;
+    Reader rec, keys, areas;
+    if (
+      !added
+      || !root.nested("stage" + std::to_string(index), rec)
+      || !stage_fields(rec, stage)
+      || !rec.nested("recordKey", keys)
+      || !keys.list("count", "data", stage.key_record)
+      || !valid_keys(stage.key_record)
+      || !rec.nested("mapCommonData", areas)
+    )
+      return {};
+    for (auto const& name: areas.fields | std::views::keys) {
+      Reader area;
+      if (!areas.nested(name, area) || !area.values(stage.common_data[name])) return {};
+    }
+  }
+  return data;
+}
+
+auto load_replay(std::wstring const& path) -> std::optional<ReplayData> {
+  auto raw_data = read_file(path);
+  if (!raw_data) return {};
+  auto data = decode_replay(*raw_data);
+  if (data) data->path = path;
+  return data;
+}
+
+auto save_replay(std::wstring const& path, ReplayData const& data, bool (*validate)(std::wstring const&)) -> bool {
+  auto encoded = encode_replay(data);
+  if (!encoded || path.empty()) return false;
+  auto            parent = fs::path(path).parent_path();
+  std::error_code ec;
+  if (!parent.empty()) {
+    fs::create_directories(parent, ec);
+    if (ec) return false;
+  }
+  auto temp = path + L"." + std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()) + L".tmp";
+  auto file = io::File::create(temp);
+  if (!file) return false;
+  bool const flushed = file->write(0, *encoded) && file->flush();
+  if (
+    file->close()
+    && flushed
+    && (!validate || validate(temp))
+    && read_file(temp) == encoded
+    && decode_replay(*encoded)
+    && io::replace(temp, path, true)
+  )
+    return true;
+  if (!fs::remove(temp, ec) && ec) io::diagnostic("Replay temporary file cleanup failed.");
+  return false;
+}
+
+auto ReplayDate::format() const -> std::wstring {
+  auto pad = [](unsigned value, std::size_t width) {
+    auto result = std::to_wstring(value);
+    if (result.size() < width) result.insert(0, width - result.size(), L'0');
+    return result;
+  };
+  return pad(year, 4) + L"/" + pad(month, 2) + L"/" + pad(day, 2) + L" " + pad(hour, 2) + L":" + pad(minute, 2);
+}
+
+auto StageReplayData::average_fps() const noexcept -> double {
+  double sum{};
+  for (auto f: fps) sum += f;
+  return fps.empty() ? 0 : sum / static_cast<double>(fps.size());
+}
+
+auto StageReplayData::fps_at(int frame) const noexcept -> float {
+  if (frame < 0 || std::cmp_greater_equal(frame / 60, fps.size())) return 0;
+  auto value = fps[frame / 60];
+  return value >= 0 && value < 2147483648.0f ? std::trunc(value) : 0;
+}
+
+ReplayCatalog::ReplayCatalog(std::wstring_view script) {
+  auto split = script.find_last_of(L"/\\") + 1;
+  directory  = std::wstring(script.substr(0, split)) + L"replay/";
+  auto name  = script.substr(split);
+  prefix     = std::wstring(name.substr(0, name.rfind(L'.'))) + L"_replay";
+}
+
+auto ReplayCatalog::path(int slot) const -> std::wstring {
+  if (slot < first) return {};
+  return directory + prefix + (slot < 10 ? L"0" : L"") + std::to_wstring(slot) + L".dat";
+}
+
+auto ReplayCatalog::scan() const -> std::map<int, ReplayData> {
+  std::map<int, ReplayData> entries;
+  std::vector<std::wstring> names, users;
+  std::error_code           ec;
+  for (fs::directory_iterator it(directory, ec); !ec && it != fs::directory_iterator{}; it.increment(ec)) {
+    std::error_code status;
+    if (it->is_regular_file(status)) names.emplace_back(it->path().filename().wstring());
+  }
+  std::ranges::sort(names);
+  for (auto const& name: names) {
+    if (!name.starts_with(prefix) || name.size() <= prefix.size() + 4) continue;
+    auto ext = name.substr(name.size() - 4);
+    for (auto& c: ext)
+      if (c >= L'A' && c <= L'Z') c += 32;
+    if (ext != L".dat") continue;
+    auto suffix = std::wstring_view(name).substr(prefix.size(), name.size() - prefix.size() - 4);
+    if (suffix.find_first_not_of(L"0123456789") != std::wstring_view::npos) {
+      users.emplace_back(name);
+      continue;
+    }
+    if (suffix.size() > 2 && suffix.front() == L'0') continue;
+    int slot{};
+    for (auto c: suffix) {
+      int digit = c - L'0';
+      if (slot > (limit - digit) / 10) {
+        slot = 0;
+        break;
+      }
+      slot = slot * 10 + digit;
+    }
+    if (slot < first || (suffix.size() == 1 && entries.contains(slot))) continue;
+    if (auto data = load_replay(directory + name)) entries.insert_or_assign(slot, std::move(*data));
+  }
+  int next = user;
+  for (auto const& name: users) {
+    auto data = load_replay(directory + name);
+    if (!data) continue;
+    while (entries.contains(next)) {
+      if (next == limit) return entries;
+      ++next;
+    }
+    entries.try_emplace(next, std::move(*data));
+  }
+  return entries;
+}
+}  // namespace engine::stg
