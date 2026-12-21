@@ -1,4 +1,7 @@
 import std;
+import dnc.engine.stg.items;
+import dnc.engine.stg.actors;
+import dnc.engine.math;
 import dnc.engine.stg.motion;
 import dnc.engine.stg.collision;
 import dnc.engine.stg.data;
@@ -270,6 +273,321 @@ ItemData {id=7}
   );
   check(!parse_item_data(text, L"defs.txt", items, [](auto const&) { return -1; }));
 }
+
+void projectiles() {
+  using engine::math::Vec3;
+  engine::world::ShotColumns<Vec3, int> shots;
+  auto                                  r = shots.append({1, 0, 1, 0, 0, false});
+  ShotCore                              shot{shots, r};
+  MotionBody                            body;
+  body.SetSpeed(5);
+  shots.delay[r]   = 1;
+  shots.spin[r]    = 2.5;
+  shots.expiry[r]  = 10;
+  int     reserved = 0;
+  Removal result{};
+  auto    tick = [&] {
+    shot.advance(body, nullptr, {[&] { body.step(); }, [](int) { check(false); }, [&] { ++reserved; }, [&] {
+      result = shot.finish(true, [&] { return shot.geometry(body, nullptr).outside({0, 0, 5, 10}); });
+    }, [] { return false; }});
+  };
+  tick();
+  check(body.GetPositionX() == 0 && shots.delay[r] == 0 && shots.angle[r].z == 2.5f && reserved == 0);
+  tick();
+  check(body.GetPositionX() == 5 && shots.angle[r].z == 5 && reserved == 1 && result == Removal::none);
+  tick();
+  check(result == Removal::clip && shots.expiry[r] == 8);
+  shots.life[r] = 2;
+  shot.hit(col::TargetType::enemy, false, [] { check(false); }, [] { return false; });
+  check(shots.life[r] == 1);
+  shot.hit(col::TargetType::player, false, [] { check(false); }, [] { return false; });
+  check(shots.graze[r] == shots.interval[r]);
+  ShotDataEntry def;
+  def.collisions = {
+    {4, 2, 0},
+    {2, 0, 0}
+  };
+  HitShapes shapes;
+  shot.geometry(body, nullptr).targets(shapes, def, 0, false);
+  check(shapes.circles.size() == 2 && shapes.circles[0].y == 2 && shapes.circles[1].x == 10);
+
+  struct Entry {
+    unsigned id;
+  };
+
+  std::array<Entry, 4> list{
+    {{0}, {1}, {2}, {3}}
+  };
+  std::array<ShotLocation, 4> locations{
+    {{{3, 4}, 1, 1}, {{0, 0}, spell_resist, 1}, {{5, 1}, 1, 1}, {{0, 2}, 1, 0}}
+  };
+  std::vector<unsigned> ids;
+  auto                  resolve = [&](Entry e) { return &locations[e.id]; };
+  ShotArea{
+    1, {0, 0},
+     5, true
+  }
+    .visit(list, resolve, [&](auto id) { ids.push_back(id); });
+  check(ids == std::vector<unsigned>{0});
+  ids.clear();
+  ShotArea{
+    2, {0, 0},
+     5, false
+  }
+    .visit(list, resolve, [&](auto id) { ids.push_back(id); });
+  check(ids == std::vector<unsigned>{0, 1, 3});
+  check(
+    removal_mode(3) == Removal::immediate && removal_mode(4) == Removal::fade && removal_mode(5) == Removal::to_item
+  );
+  int rewards = 0;
+  shot.geometry(body, nullptr).convert(false, [](double x, double y) {
+    check(x == 10 && y == 0);
+  }, [&](double, double) { ++rewards; });
+  check(rewards == 1);
+  auto     line = shots.append({2, 0, 1, 0, 0, false}, Beam::straight);
+  ShotCore laser{shots, line};
+  auto     i     = shots.laser_row[line];
+  auto&    beams = shots.lasers;
+  beams.set_width(i, 16);
+  beams.set_length(i, 100);
+  beams.direction[i]  = 0;
+  beams.trim_start[i] = 7;
+  beams.trim_end[i]   = 12;
+  auto g              = laser.geometry(body, nullptr);
+  g.targets(shapes, def, 0, false);
+  check(shapes.lines.empty());
+  beams.growth[i] = 1;
+  g.targets(shapes, def, 0, false);
+  check(shapes.lines.size() == 1 && shapes.lines[0].x == 17 && shapes.lines[0].u == 98 && shapes.lines[0].width == 4);
+  shots.expiry[line] = 0;
+  check(laser.finish(true, [] { return false; }) == Removal::fade);
+  auto curve = shots.append({3, 0, 1, 0, 0, false}, Beam::curve);
+  auto index = shots.laser_row[curve];
+  beams.set_length(index, 4);
+  beams.set_width(index, 8);
+  engine::world::CurveHistory history;
+  ShotCore                    trail{shots, curve};
+  shots.delay[curve] = 2;
+  for (int j = 0; j < 10; ++j)
+    trail.advance(body, &history, {[&] { body.step(); }, [](int) {}, [] {}, [] {}, [] { return false; }});
+  check(history.size() == 4 && history[0].x == 60 && history[3].x == 45);
+  shapes.clear();
+  trail.geometry(body, &history).targets(shapes, def, 0, false);
+  check(shapes.lines.size() == 3);
+  QuadBatchBuilder batch;
+  def.rect = {0, 0, 8, 16};
+  ShotDraw draw{
+    {60, 0},
+    0, 0, {},
+    {1, 1, 1},
+    0xffffffffu, 1, 0, -1, 0, 0, 0, Beam::curve, beams, index, &history
+  };
+  draw.render(def, {64, 64}, engine::math::identity(), [&](int mode) {
+    check(mode == 3);
+    return &batch;
+  });
+  check(batch.vertices.size() == 18 && batch.vertices[1].position.x == batch.vertices[6].position.x);
+  batch.clear();
+  batch.quad(def.rect, centered(def.rect), {16, 32}, modulate(0x80402010u, .5, true), engine::math::identity());
+  auto& v = batch.vertices;
+  check(v.size() == 6 && v[0].position.x == -4.5f && v[0].position.y == -8.5f && v[0].diffuse_color == 0x40402010u);
+  check(v[1].texcoord.y == .5f && v[2].texcoord.x == .5f && modulate(0x80402010u, .5, false) == 0x40201008u);
+}
+
+void pickups() {
+  engine::world::ItemColumns<engine::math::Vec3, int> items;
+  auto                                                r = items.append({1, 0, point, 0, 0, false});
+  MotionBody                                          body;
+  body.SetPositionX(3);
+  body.SetPositionY(4);
+  Collection collection;
+
+  struct Entry {
+    int id;
+  };
+
+  std::vector<Entry> list{{1}};
+  int                taken = 0;
+  auto               work  = [&](bool normal) {
+    collection.work(
+      list,
+      {
+        {0, 0},
+        5, 0
+    },
+      items,
+      [&](Entry) { return std::optional{r}; },
+      [](Entry) { check(false); },
+      [&](int) { return &body; },
+      [&] { return normal; },
+      [&](int id) {
+      check(id == 1);
+      ++taken;
+    }
+    );
+  };
+  work(true);
+  check(taken == 1 && items.flags[r].attract);
+  work(false);
+  check(taken == 1 && !items.flags[r].attract);
+  check(
+    ItemFrame{
+      {-65, 0}
+  }
+      .outside({640, 480})
+    && !ItemFrame{{0, -100}}.outside({640, 480})
+  );
+  std::string log;
+  auto        collect = [&](Pickup p) {
+    p.collect({[&](auto) { log += 'p'; }, [&](auto value) {
+      check(value == 42);
+      log += 's';
+    }, [&](int, bool user) { log += user ? 'u' : 'e'; }, [&] { log += 'd'; }});
+  };
+  collect({bonus, false, false, 42});
+  collect({spell, false, false, 0});
+  collect({22, true, false, 42});
+  check(log == "psdedsud");
+  auto icon = item_icon(power_small, {0, -1});
+  check(icon.y == 6 && icon.scale == .75 && icon.color == 0xffd10000u);
+  ItemDataEntry def;
+  def.rect     = {1, 2, 11, 12};
+  def.out_rect = {4, 6, 10, 14};
+  def.alpha    = 128;
+  QuadBatchBuilder batch;
+  ItemDraw{
+    {20, -5},
+    {},
+    {2, 2, 1},
+    0, 0xffffffffu, 0, 1
+  }
+    .render(def, {16, 16}, engine::math::identity(), batch);
+  auto const& v = batch.vertices.front();
+  check(v.position.x == 16.5f && v.position.y == -.5f && v.texcoord.x == .25f && v.diffuse_color == 0x80ffffffu);
+}
+
+void actors() {
+  EnemyCore enemy{100, 50, 200};
+  using Hit = EnemyCore::Hit;
+  enemy.apply_hit(Hit::shot, 10);
+  enemy.apply_hit(Hit::spell_shot, 10);
+  enemy.apply_hit(Hit::spell, 10);
+  check(enemy.life == 55 && enemy.intersected_player_shot_count == 2);
+  enemy.add_life(-60);
+  check(enemy.dead() && enemy.life == 0);
+  BossSceneState<> scene;
+  auto             add = [&](unsigned group, double life) {
+    auto data      = std::make_unique<BossStepData>();
+    data->max_life = {life};
+    data->set_timer(2);
+    data->is_spell = true;
+    data->score    = 1000;
+    scene.add(group, std::move(data));
+  };
+  add(0, 20);
+  add(0, 60);
+  add(2, 50);
+  int loads = 0;
+  scene.load([&](auto const&) { return ++loads; });
+  check(loads == 3);
+  using enum BossEvent;
+  std::vector<BossEvent> events;
+  auto                   send   = [&](BossEvent e) { events.push_back(e); };
+  bool                   exists = true, done = false;
+  int                    starts = 0;
+  double                 hp{};
+  auto                   advance = [&] {
+    return scene.next(send, [&](auto const&, auto, double life) {
+      hp     = life;
+      exists = true;
+    }, [&](auto id) { check(id == ++starts); });
+  };
+  auto tick = [&] {
+    scene.work({send, [&] { hp = 0; }, [&] { return hp > 0; }, [&] { return exists; }}, advance, [&] { done = true; });
+  };
+  check(advance() && hp == 20 && scene.maximum() == 80 && scene.remaining() == 2);
+  check(scene.rates() == std::vector<double>{.25, 1.});
+  hp = 0;
+  tick();
+  check(scene.active->current_score() == 500 && scene.active->ready && events.back() == gain);
+  check(scene.total([&] { return hp; }) == 60);
+  tick();
+  check(scene.index == 0);
+  exists = false;
+  tick();
+  check(hp == 60 && scene.index == 1);
+  tick();
+  tick();
+  check(hp == 0 && events.back() == timeout && scene.active->ready);
+  exists = false;
+  tick();
+  check(scene.is_last_step() && scene.step == 2);
+  scene.active->is_durable_spell = true;
+  tick();
+  tick();
+  check(scene.active->current_score() == 1000 && events.back() == gain);
+  exists = false;
+  tick();
+  check(done);
+  check(events == std::vector<BossEvent>{start, gain, end, start, timeout, end, start, timeout, gain, end});
+  PlayerCore player;
+  player.clip = {0, 0, 100, 100};
+  for (int dx = -1; dx <= 1; ++dx)
+    for (int dy = -1; dy <= 1; ++dy) {
+      auto   p     = player.move({50, 50}, {dx < 0, dx > 0, dy < 0, dy > 0, false});
+      double speed = dx && dy ? 4. / 1.41421356 : 4.;
+      check(p.x == 50 + dx * speed && p.y == 50 + dy * speed);
+    }
+  auto edge = player.move({0, 100}, {true, false, false, true, true});
+  check(edge.x == 0 && edge.y == 100);
+  PlayerStats stats;
+  bool        bomb     = false;
+  int         rebirths = 0, deaths = 0, hits = 0, targets = 0;
+  player.down_state_frame = 2;
+  auto frame              = [&] {
+    player.tick(stats, {[&](int) { ++hits; }, [] {}, [&] { return bomb; }, [&] {
+      if (player.can_cast()) {
+        player.accept_spell(stats);
+        player.invincibility_frame = 3;
+      }
+    }, [&] { ++targets; }, [] { return false; }, [&] { ++deaths; }, [](bool) {}, [] {}, [&] { ++rebirths; }});
+  };
+  player.hit_id = 1;
+  frame();
+  check(player.state == PlayerState::hit && player.countdown == 14);
+  bomb = true;
+  frame();
+  bomb = false;
+  check(
+    stats.rebirth_frame == 12
+    && stats.life == 2
+    && player.invincibility_frame == 2
+    && player.state == PlayerState::normal
+  );
+  frame();
+  frame();
+  check(!targets);
+  frame();
+  check(targets == 1);
+  stats.life          = 1;
+  stats.rebirth_frame = 1;
+  player.hit_id       = 3;
+  frame();
+  frame();
+  check(stats.life == 0 && player.state == PlayerState::down && player.countdown == 1);
+  frame();
+  check(player.state == PlayerState::normal && rebirths == 1);
+  player.hit_id = 4;
+  frame();
+  frame();
+  check(stats.life == -1 && player.state == PlayerState::end && deaths == 2 && hits == 3);
+  std::vector<double> radii;
+  PlayerCore::circles({0, 0}, 2., 9., [&](auto c, bool is_graze) {
+    check(is_graze == !radii.empty());
+    radii.push_back(c.r);
+  });
+  check(radii == std::vector<double>{2, 11});
+}
 }  // namespace
 
 int main() {
@@ -277,5 +595,8 @@ int main() {
   item_modes();
   hits();
   tables();
-  std::println("STG motion, collision and data passed");
+  projectiles();
+  pickups();
+  actors();
+  std::println("STG motion, collision, data, shots, items and actors passed");
 }
