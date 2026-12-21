@@ -120,17 +120,30 @@ auto check_residency() -> void {
     session.scene(2);
     session.collect();
     check(session.images.size() == 33);
+    session.begin_slack();
+    auto const initial=session.pacer.telemetry();
+    check(initial.pending>=33 && initial.debt>0 && !session.slack_step(0));
+    auto const initial_size=session.images.size();
+    check(session.slack_step(1'000'000) && session.images.size()+1>=initial_size);
+    check(session.pacer.telemetry().completed==1 && session.pacer.telemetry().debt+1==initial.debt);
+    session.begin_slack();
     engine::platform::FramePacer pacer;
     auto const                   deadline = pacer.now_ns() + 100'000'000;
     unsigned                     steps{};
     pacer.run_slack_maintenance(deadline, 1'000'000, [&] {
       auto const before = session.images.size();
-      auto const more   = session.drain_retired_step();
+      auto const left = std::max<std::int64_t>(0,deadline-pacer.now_ns()-1'000'000);
+      auto more=session.slack_step(std::uint64_t(left));
+      if(!more && session.images.size()>1){
+        session.begin_slack();
+        more=session.slack_step(std::uint64_t(left));
+      }
       check(session.images.size() + 1 >= before);
       ++steps;
       return more;
     });
     check(steps >= 32 && session.images.size() == 1 && session.resolve(reused).generation);
+    check(session.finish_retirements() && !session.retirement.pending && !session.pacer.telemetry().debt);
     {
       std::shared_ptr<directx::GpuImage> glyph_img = std::make_unique<directx::GpuImage>();
       glyph_img->glyph = true;

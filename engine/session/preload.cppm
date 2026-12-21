@@ -120,7 +120,7 @@ class Queue {
 };
 
 struct Retirement {
-  std::uint64_t steps{}, resources{}, scene_changes{}, peak_ns{}, last_ns{}, pending{};
+  std::uint64_t steps{}, resources{}, scene_changes{}, peak_ns{}, last_ns{}, pending{}, slack_ns{};
 };
 
 struct Residency {
@@ -140,13 +140,17 @@ struct Residency {
   pacing::BacklogPacer pacer;
   std::size_t          glyph_scan_{};
 
+  auto needs_eviction() const noexcept -> bool {
+    return resident_ > std::min(cache_limit, budget_.soft_limit()) && oldest_ < images.size();
+  }
+
   auto host_work() const noexcept -> std::size_t {
     return scan_
          + effect_scan_
          + glyph_scan_
          + stale_maps.size()
          + std::size_t(refresh_budget_)
-         + std::size_t(sweeping_);
+         + std::size_t(needs_eviction() && !scan_);
   }
 
   auto begin_maintenance(graphics::RetirementBacklog gpu) -> void {
@@ -160,7 +164,7 @@ struct Residency {
 
   auto begin_sweep() -> void {
     if (sweeping_) return;
-    sweeping_    = true;
+    sweeping_    = !images.empty() || !effects.empty() || !old_pages.empty();
     scan_        = images.size();
     oldest_      = std::numeric_limits<std::size_t>::max();
     effect_scan_ = effects.size();
@@ -271,7 +275,7 @@ struct Residency {
       }
       return true;
     }
-    if (resident_ > std::min(cache_limit, budget_.soft_limit()) && oldest_ < images.size()) {
+    if (needs_eviction()) {
       if (images[oldest_].use_count() == 1) evict(gpu, oldest_, release);
       oldest_ = std::numeric_limits<std::size_t>::max();
       scan_   = images.size();
@@ -287,7 +291,8 @@ struct Residency {
       if (!result) on_error();
       else ++retirement.resources;
     });
-    retirement.pending  = host_work() + gpu.pending_retirements();
+    if (!host_work()) sweeping_ = false;
+    retirement.pending = host_work() + gpu.pending_retirements();
     if (progress) {
       ++retirement.steps;
       retirement.last_ns = static_cast<std::uint64_t>(

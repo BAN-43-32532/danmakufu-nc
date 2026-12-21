@@ -4,6 +4,7 @@
 
 #include <mmreg.h>
 import dnc.engine.math;
+import dnc.engine.render_types;
 
 using D3DCOLOR         = DWORD;
 using D3DVECTOR        = engine::math::Vec3;
@@ -39,23 +40,10 @@ constexpr auto D3DCOLOR_ARGB(unsigned a, unsigned r, unsigned g, unsigned b) -> 
 
 constexpr auto D3DCOLOR_XRGB(unsigned r, unsigned g, unsigned b) -> D3DCOLOR { return D3DCOLOR_ARGB(255, r, g, b); }
 
-struct D3DCOLORVALUE {
-  float r, g, b, a;
-};
-
-struct Material {
-  D3DCOLORVALUE Diffuse, Ambient, Specular, Emissive;
-  float         Power;
-};
-
-struct Light {
-  D3DCOLORVALUE Diffuse{.5f, .5f, .5f, 1}, Ambient{.5f, .5f, .5f, 1};
-  D3DVECTOR     direction{-1, -1, -1};
-};
-
-struct Viewport {
-  int X{}, Y{}, Width{}, Height{};
-};
+using D3DCOLORVALUE = engine::session::ColorValue;
+using engine::session::Material;
+using engine::session::Light;
+using engine::session::Viewport;
 
 struct ImageSize {
   unsigned Width{}, Height{};
@@ -119,34 +107,7 @@ inline auto slerp(Vec4* out, Vec4 const* a, Vec4 const* b, float t) -> void {
   *out = *a * s + *b * (d < 0 ? -u : u);
 }
 
-inline auto inverse(Mat4* out, std::nullptr_t, Mat4 const* matrix) -> Mat4* {
-  auto a = *matrix, inv = m::identity();
-  for (int i = 0; i < 4; ++i) {
-    int k = i;
-    for (int j = i + 1; j < 4; ++j)
-      if (std::abs(a.m[j][i]) > std::abs(a.m[k][i])) k = j;
-    if (!a.m[k][i]) return nullptr;
-    if (i != k) {
-      std::swap(a.m[i], a.m[k]);
-      std::swap(inv.m[i], inv.m[k]);
-    }
-    float divisor = a.m[i][i];
-    for (int j = 0; j < 4; ++j) {
-      a.m[i][j]   /= divisor;
-      inv.m[i][j] /= divisor;
-    }
-    for (int r = 0; r < 4; ++r)
-      if (r != i) {
-        float f = a.m[r][i];
-        for (int j = 0; j < 4; ++j) {
-          a.m[r][j]   -= a.m[i][j] * f;
-          inv.m[r][j] -= inv.m[i][j] * f;
-        }
-      }
-  }
-  *out = inv;
-  return out;
-}
+using engine::session::inverse;
 
 inline auto coord(Vec3* out, Vec3 const* p, Mat4 const* mat) -> Vec3* {
   auto v = m::mul(Vec4{p->x, p->y, p->z, 1}, *mat);

@@ -27,20 +27,7 @@ struct VERTEX_TL {
 
 };
 
-struct VERTEX_TLX {
-	//座標3D変換済み、ライティング済み、テクスチャ有り
-	VERTEX_TLX() {}
-	VERTEX_TLX(woo::Vec4 pos, D3DCOLOR diffcol, woo::Vec2 tex)
-		: position(pos)
-		, diffuse_color(diffcol)
-		, texcoord(tex)
-	{
-	}
-	woo::Vec4 position;
-	D3DCOLOR diffuse_color;
-	woo::Vec2 texcoord;
-
-};
+using VERTEX_TLX = engine::session::TransformedVertex;
 
 struct VERTEX_L {
 	//ライティング済み
@@ -55,20 +42,7 @@ struct VERTEX_L {
 
 };
 
-struct VERTEX_LX {
-	//ライティング済み、テクスチャ有り
-	VERTEX_LX() {}
-	VERTEX_LX(woo::Vec3& pos, D3DCOLOR& diffcol, woo::Vec2 tex)
-		: position(pos)
-		, diffuse_color(diffcol)
-		, texcoord(tex)
-	{
-	}
-	woo::Vec3 position;
-	D3DCOLOR diffuse_color;
-	woo::Vec2 texcoord;
-
-};
+using VERTEX_LX = engine::session::LitVertex;
 
 struct VERTEX_N {
 	//未ライティング
@@ -83,20 +57,7 @@ struct VERTEX_N {
 
 };
 
-struct VERTEX_NX {
-	//未ライティング、テクスチャ有り
-	VERTEX_NX() {}
-	VERTEX_NX(woo::Vec3& pos, woo::Vec3& n, woo::Vec2& tc)
-		: position(pos)
-		, normal(n)
-		, texcoord(tc)
-	{
-	}
-	woo::Vec3 position;
-	woo::Vec3 normal;
-	woo::Vec2 texcoord;
-
-};
+using VERTEX_NX = engine::session::NormalVertex;
 
 struct VERTEX_NXG {
 	VERTEX_NXG() {}

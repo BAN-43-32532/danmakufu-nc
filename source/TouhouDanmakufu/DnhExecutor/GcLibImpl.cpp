@@ -230,8 +230,7 @@ bool EApplication::_Loop() {
     if(owner->overlay.wants_info()){
       auto& view=owner->overlay.snapshot;
       view={fpsController->GetCurrentFps(),session.atlas.rasterizations(),taskManager->TaskCount()};
-      auto const backlog=session.pacer.telemetry();
-      view.pending=session.retirement.pending;view.debt=backlog.debt;view.waiting=backlog.waiting_fence;view.cooling=backlog.cooling;
+      view.retirements(session.retirement.pending,session.pacer.telemetry());
       if(auto* package=system ? system->GetPackageController() : nullptr)view.objects=package->GetMainObjectManager()->GetAliveObjectCount();
       if(stage && collisions){
         view.objects+=stage->GetMainObjectManager()->GetAliveObjectCount();

@@ -139,7 +139,7 @@ access	source/TouhouDanmakufu/DnhExecutor/TitleScene.cpp	EDirectInput::GetInstan
 access	source/TouhouDanmakufu/DnhExecutor/TitleScene.cpp	SystemController::GetInstance	3
 access	source/TouhouDanmakufu/DnhExecutor/WinMain.cpp	DnhConfiguration::CreateInstance	1
 access	source/TouhouDanmakufu/DnhExecutor/WinMain.cpp	DnhConfiguration::DeleteInstance	2
-access	source/TouhouDanmakufu/DnhExecutor/WinMain.cpp	EDirectGraphics::GetInstance	3
+access	source/TouhouDanmakufu/DnhExecutor/WinMain.cpp	EDirectGraphics::GetInstance	2
 access	source/TouhouDanmakufu/DnhExecutor/WinMain.cpp	EDirectInput::GetInstance	1
 access	source/TouhouDanmakufu/DnhExecutor/WinMain.cpp	EFpsController::GetInstance	2
 access	source/TouhouDanmakufu/DnhExecutor/WinMain.cpp	ELogger::CreateInstance	1
@@ -869,7 +869,7 @@ include	tests/script.cpp	gstd/FrameProfile.hpp	1
 include	tests/shader.cpp	../source/GcLib/directx/HLSL.hpp	1
 include	tests/vulkan.cpp	../source/GcLib/directx/HLSL.hpp	1
 include	tests/world.cpp	gstd/ScriptClient.hpp	1
-loc	source/GcLib/	-	41190
+loc	source/GcLib/	-	40460
 loc	source/TouhouDanmakufu/	-	18290
 symbol	source/GcLib/directx/DirectGraphics.cpp	DirectGraphics::AddDirectGraphicsListener	1
 symbol	source/GcLib/directx/DirectGraphics.cpp	DirectGraphics::BeginScene	1
@@ -1473,19 +1473,9 @@ symbol	source/GcLib/directx/ElfreinaMesh.cpp	ElfreinaMeshData::~ElfreinaMeshData
 symbol	source/GcLib/directx/ElfreinaMesh.cpp	RenderObjectElfreinaBlock::CalculateZValue	1
 symbol	source/GcLib/directx/ElfreinaMesh.cpp	RenderObjectElfreinaBlock::IsTranslucent	1
 symbol	source/GcLib/directx/ElfreinaMesh.cpp	RenderObjectElfreinaBlock::~RenderObjectElfreinaBlock	1
-symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::area	1
 symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::capture	1
-symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::collect	1
 symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::draw	1
 symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::draw_data	1
-symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::flush	1
-symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::pass	1
-symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::prepare_frame	1
-symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::release_scratch	1
-symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::resize	1
-symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::resolve	2
-symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::scratch_for	1
-symbol	source/GcLib/directx/GraphicsSession.cpp	GraphicsSession::start	1
 symbol	source/GcLib/directx/MetasequoiaMesh.cpp	MetasequoiaMesh::CreateFromFileInLoadThread	1
 symbol	source/GcLib/directx/MetasequoiaMesh.cpp	MetasequoiaMesh::CreateFromFileReader	1
 symbol	source/GcLib/directx/MetasequoiaMesh.cpp	MetasequoiaMesh::CreateIntersectionTriangles	1

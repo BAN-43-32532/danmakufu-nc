@@ -5,7 +5,7 @@ import dnc.engine.pacing;
 namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    (void) loc;
+    std::fprintf(stderr, "pacing failure line %u\n", loc.line());
     std::abort();
   }
 }
@@ -51,7 +51,13 @@ int main() {
   drive(0, 2000);
   check(!pacer.telemetry().debt && !pending);
   check(drive(80, 500).target_steps == 5 && pending == 75);
-  while (pending) check(!drive(0, 500).hard_drain);
+  unsigned recovery = 1;
+  while (pending) {
+    check(!drive(0, 500).hard_drain);
+    ++recovery;
+  }
+  check(recovery == 16);
+  std::printf("steady=2000/2000 debt=20 burst=80 recovery_frames=%u\n", recovery);
   check(drive(128, 0).hard_drain && pending < 128);
   while (pending) drive(0, 50000);
   check(!drive(1, 0).hard_drain);
@@ -59,6 +65,10 @@ int main() {
   check(drive(0, 0).min_steps == 1 && !pending);
   for (int i = 0; i < 100; ++i) check(!drive(0, 0).hard_drain);
   // A nonempty FIFO that continuously replaces its head never grows old.
-  for (int i = 0; i < 300; ++i) check(!drive(1, 100).hard_drain);
+  check(!drive(3, 100).hard_drain && pending == 2);
+  for (int i = 0; i < 300; ++i) check(!drive(1, 100).hard_drain && pending == 2);
+  check(pacer.telemetry().oldest_age_frames == 1);
+  drive(0, 500);
+  check(!pending);
   check(pacer.telemetry().ewma_step_ns == 100);
 }

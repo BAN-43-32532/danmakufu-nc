@@ -24,8 +24,9 @@ struct Plan {
 };
 
 struct PacingTelemetry {
-  std::size_t pending{}, waiting_fence{}, cooling{}, debt{}, oldest_age_frames{}, hard_drains{}, completed{};
-  double      ewma_step_ns{}, production{};
+  std::size_t produced{}, pending{}, waiting_fence{}, cooling{}, debt{}, oldest_age_frames{}, hard_drains{},
+    completed{};
+  double ewma_step_ns{}, production{};
 };
 
 class BacklogPacer {
@@ -62,7 +63,9 @@ class BacklogPacer {
     return {};
   }
 
+  // The counts follow the public per-frame contract. Keep their units explicit at call sites.
   auto on_frame_begin(
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     std::size_t produced,
     std::size_t ready_pending,
     std::size_t waiting_fence,
@@ -81,11 +84,14 @@ class BacklogPacer {
       queue_[tail_++ % queue_.size()] = {ready_pending - s.pending, frame_};
     }
     discard(0);
+    s.produced         = produced;
     s.completed        = 0;
     s.pending          = ready_pending;
     s.waiting_fence    = waiting_fence;
     s.cooling          = cooling;
     s.production       = std::lerp(s.production, static_cast<double>(produced), policy_.ema_alpha);
+    // Correct carry-over even below the soft watermark, otherwise a constant stream
+    // can preserve the deficit from the first few EWMA samples indefinitely.
     auto const backlog = ready_pending - std::min(ready_pending, produced);
     auto const excess  = ready_pending - std::min(ready_pending, policy_.soft_backlog);
     auto const due     = quota(
@@ -111,7 +117,7 @@ class BacklogPacer {
   auto on_step_done(std::uint64_t step_ns) noexcept -> void {
     auto&      s    = stats_;
     auto const cost = static_cast<double>(std::max<std::uint64_t>(1, step_ns));
-    s.ewma_step_ns  = s.ewma_step_ns ? std::lerp(s.ewma_step_ns, cost, policy_.ema_alpha) : cost;
+    s.ewma_step_ns  = s.ewma_step_ns > 0 ? std::lerp(s.ewma_step_ns, cost, policy_.ema_alpha) : cost;
     ++s.completed;
     if (s.debt) --s.debt;
     if (s.pending) {

@@ -1,5 +1,6 @@
 export module dnc.engine.overlay;
 import std;
+import dnc.engine.pacing;
 import dnc.vendor.sdl;
 import dnc.engine.core.types;
 import dnc.engine.log;
@@ -24,6 +25,13 @@ struct Info {
   std::uint64_t fonts{}, tasks{}, objects{}, shots{}, enemies{}, items{}, intersections{}, pending{};
   int           seed{};
   std::size_t   debt{}, waiting{}, cooling{};
+
+  void retirements(std::uint64_t total, pacing::PacingTelemetry stats) {
+    pending = total;
+    debt    = stats.debt;
+    waiting = stats.waiting_fence;
+    cooling = stats.cooling;
+  }
 };
 
 struct Stats {
