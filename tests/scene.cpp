@@ -1,0 +1,253 @@
+import std;
+import dnc.engine.file;
+import dnc.engine.script.file;
+import dnc.engine.scene;
+import dnc.engine.geometry;
+import dnc.engine.render_types;
+import dnc.engine.math;
+
+namespace {
+using namespace engine::session;
+using namespace engine::script;
+namespace m  = engine::math;
+namespace fs = std::filesystem;
+
+void check(bool ok, std::source_location loc = std::source_location::current()) {
+  if (!ok) {
+    std::println("scene check failed at line {}", loc.line());
+    std::exit(1);
+  }
+}
+
+void text_files(fs::path const& root) {
+  ScriptTextFile   text;
+  auto             in   = root / "input";
+  std::string_view data = "first\r\nsecond\nthird\rlast\r";
+  check(bool(engine::io::atomic_write(in.native(), std::as_bytes(std::span(data)))));
+  check(text.open_read(in.wstring()) && text.size() == data.size());
+  check(
+    text.line_count() == 5
+    && text.line(1) == "first"
+    && text.line(2) == "second"
+    && text.line(3) == "third"
+    && text.line(4) == "last"
+    && text.line(5).empty()
+  );
+  for (auto i: {0, -1, std::numeric_limits<int>::min(), 6}) check(text.line(i).empty());
+  auto out = root / "sub" / "out";
+  check(!text.open_write((root / ".." / "other" / "x").wstring(), root.wstring()));
+  auto sibling = root.parent_path() / (root.filename().wstring() + L"-suffix");
+  check(!text.open_write((sibling / "file").wstring(), root.wstring()) && !fs::exists(sibling));
+  check(text.open_write(out.wstring(), root.wstring()));
+  text.clear_lines();
+  text.add_line("one");
+  text.add_line("");
+  text.add_line("two");
+  check(text.store() && text.size() == 10);
+  text.close();
+  ScriptBinaryFile raw;
+  check(raw.open_read(out.wstring()) && raw.size() == 10);
+  check(raw.read_string(10, engine::text::CodePage::utf8) == L"one\r\n\r\ntwo");
+  raw.close();
+  check(text.open_write(out.wstring(), root.wstring()));
+  text.close();
+  check(text.open_read(out.wstring()) && !text.line_count() && !text.size());
+  check(!text.open_read((root / "missing").wstring()));
+  check(fs::remove(in) && fs::remove(out) && fs::remove(out.parent_path()));
+}
+
+void binary_files(fs::path const& root) {
+  using Page                  = engine::text::CodePage;
+  auto                   path = root / "binary";
+  std::vector<std::byte> data;
+  for (bool big: {false, true}) {
+    auto put = [&](auto value) {
+      auto bytes = std::bit_cast<std::array<std::byte, sizeof(value)>>(value);
+      if (big != (std::endian::native == std::endian::big)) std::ranges::reverse(bytes);
+      data.insert(data.end(), bytes.begin(), bytes.end());
+    };
+    put(std::uint8_t{1});
+    put(std::int8_t{-128});
+    put(std::uint8_t{255});
+    put(std::int16_t{-123});
+    put(std::uint16_t{65000});
+    put(std::int32_t{-123456});
+    put(std::uint32_t{0xdeadbeef});
+    put(std::int64_t{-100000000000});
+    put(std::uint64_t{0xff88776655443322});
+    put(-1.5f);
+    put(1.25);
+  }
+  for (unsigned char c: std::string_view("\x95\x5c\xe8\xa1\xa8\x68\x88\x88\x68")) data.push_back(std::byte{c});
+  check(bool(engine::io::atomic_write(path.native(), data)));
+  ScriptBinaryFile file;
+  check(file.open_read(path.wstring()));
+  for (auto order: {ByteOrder::little, ByteOrder::big}) {
+    file.set_byte_order(order);
+    check(file.byte_order() == order && file.read_bool());
+    check(file.read_i8() == -128 && file.read_u8() == 255);
+    check(file.read_i16() == -123 && file.read_u16() == 65000);
+    check(file.read_i32() == -123456 && file.read_u32() == 0xdeadbeef);
+    check(file.read_i64() == -100000000000 && file.read_u64() == 0xff88776655443322);
+    check(file.read_f32() == -1.5f && file.read_f64() == 1.25);
+  }
+  check(file.read_string(2, Page::shift_jis) == L"\u8868");
+  check(file.read_string(3, Page::utf8) == L"\u8868");
+  check(file.read_string(2, Page::utf16_le) == L"\u8868");
+  check(file.read_string(2, Page::utf16_be) == L"\u8868");
+  check(file.position() == data.size() && file.read_i64() == 0);
+  file.seek(data.size() - 1);
+  check(!file.readable(std::numeric_limits<std::size_t>::max()) && file.read_bytes(2).empty());
+  check(file.read_string(2, Page::utf8).empty() && file.position() == data.size() - 1);
+  file.seek(data.size() + 1);
+  check(!file.readable(1));
+  file.seek(0);
+  check(file.read_bool());
+  file.close();
+  check(!file.size() && !file.position() && fs::remove(path));
+}
+
+void scene() {
+  ScenePool<int, int, int> pool(4);
+  pool.expanded = [](int old, int next) { check(old == 4 && next == 6); };
+  auto a = pool.add_sprite(11), b = pool.add_sprite(12), c = pool.add_sprite(11);
+  check(pool.world_.capacity() == 6 && pool.valid_ids() == std::vector<int>{0, 1, 2});
+  auto row = pool.view(b);
+  row.set_vertex_position(0, 3, 9);
+  check(row.vertices()[0].position == m::Vec4{2.5f, 8.5f, 1, 1} && row.vertex_position(0) == m::Vec3{3, 9, 0});
+  row.set_source_rect(8, 16, 24, 48, 64, 64);
+  row.set_dest_center(64, 64);
+  check(row.vertices()[0].texcoord == m::Vec2{.125f, .25f} && row.vertex_position(3) == m::Vec3{8, 16, 0});
+  row.set_vertex_count(6);
+  row.set_primitive_type(4);
+  row.set_alpha(-5);
+  row.set_color(270, -1, 7);
+  row.set_vertex_alpha(5, 260);
+  row.set_vertex_color(5, 7, 15, 22);
+  check(row.vertices()[0].diffuse_color == 0x00ff0007 && row.vertices()[5].diffuse_color == 0xff070f16);
+  auto packed = row.vertices()[5].diffuse_color;
+  check(
+    get_color_a(packed) == 255 && get_color_r(packed) == 7 && get_color_g(packed) == 15 && get_color_b(packed) == 22
+  );
+  row.set_vertex_count(-1);
+  check(row.vertex_count() == 6);
+  row.set_vertex_count(4);
+  check(row.vertices()[3].diffuse_color == 0xffffffff);
+  pool.activate(a, false);
+  pool.compact([](int) { return false; });
+  pool.activate(a, true);
+  check(!pool.prepare([](int) { return true; }, [](int) { return .5; }));
+  auto& buckets = pool.buckets_;
+  check(buckets.size() == 101 && buckets.bucket(50) == std::vector<unsigned>{b, c, a});
+  buckets.set_shader_range(7, .2, .9);
+  buckets.set_shader_range(8, .3, .5);
+  buckets.reset_shader_range(.4, .4);
+  check(
+    buckets.shader_at(19) == 0
+    && buckets.shader_at(20) == 7
+    && buckets.shader_at(30) == 8
+    && buckets.shader_at(40) == 0
+    && buckets.shader_at(50) == 8
+    && buckets.shader_at(90) == 7
+  );
+  buckets.reset_all_shaders();
+  check(buckets.shader_at(50) == 0);
+  buckets.set_fog(true, 0xffff0000u, 1, 5);
+  check(buckets.fog_enabled_ && buckets.fog_end_ == 5 && buckets.fog_color_ == 0xffff0000u);
+  pool.delete_by_script_id(11, [](int v) { return v; }, [&](unsigned id) { pool.erase_columns(id); });
+  pool.compact([](int) { return false; });
+  check(!pool.exists(a) && pool.exists(b) && !pool.exists(c) && pool.view(b).vertex_count() == 4);
+  check(pool.valid_ids() == std::vector<int>{1});
+}
+
+void geometry() {
+  Camera3D camera;
+  camera.angleElevation_ = 0;
+  camera.angleAzimuth_   = 0;
+  check(camera.position() == m::Vec3{500, 0, 0});
+  camera.set_projection(640, 480, 1, 2000);
+  check(camera.view() == m::look_at_lh({500, 0, 0}, {0, 0, 0}, {0, 1, 0}));
+  check(camera.project({0, 0, 0}) == m::Vec2{320, 240});
+  auto p = camera.project({0, 10, 0});
+  check(std::abs(p.y - (240. - 240. * 10. / 500. / std::tan(std::numbers::pi / 8))) < 0.00005);
+  camera.reset();
+  check(camera.radius_ == 500 && camera.clipNear_ == 10);
+  Camera2D flat;
+  flat.reset({641, 481});
+  check(flat.matrix() == m::identity());
+  flat.pos_    = {330, 235};
+  flat.ratioX_ = 2;
+  flat.ratioY_ = .5;
+  check(flat.origin() == m::Vec2{-340, 122.5f});
+  check(flat.matrix() == m::mul(m::scale(2, .5, 1), m::translation(-340, 122.5f, 0)));
+  Transform3D t;
+  t.position_    = {4, 6, 1};
+  t.scale_       = {2, 3, 4};
+  t.matRelative_ = m::translation(7, 9, 11);
+  check(t.calculate_world_matrix() == m::mul(m::mul(m::scale(2, 3, 4), m::translation(4, 6, 1)), t.matRelative_));
+  Primitive2DBuffer buffer;
+  buffer.set_vertex_count(4);
+  buffer.set_source_rect({0, 0, 8, 16}, {32, 32});
+  buffer.set_dest_center({32, 32});
+  auto out = buffer.expand(t);
+  check(out[0].position == m::Vec4{-5, -19.5f, 5, 1} && buffer.vertex(0)->position.x == -4.5f);
+  buffer.indices = {0, 2, 1, 1, 2, 3};
+  check(buffer.stream(Primitive::triangles, buffer.vertices()).count == 2);
+  SpriteList2DBuffer list;
+  list.source      = {0, 0, 8, 16};
+  list.destination = {1.9, 2.7, 9.9, 18.6};
+  list.add_vertex({32, 32});
+  check(list.vertex_count() == 6);
+  int order[] = {0, 2, 1, 1, 2, 3};
+  for (int i = 0; i < 6; ++i) {
+    auto& v = *list.vertex(i);
+    check(v.position == m::Vec4{(order[i] & 1) ? 8.5f : .5f, (order[i] & 2) ? 17.5f : 1.5f, 1, 1});
+    check(v.texcoord == buffer.vertex(order[i])->texcoord);
+  }
+  list.add_vertex({32, 32}, t);
+  list.close_vertex(t);
+  list.add_vertex({32, 32});
+  check(list.vertex_count() == 12 && !t.changed() && list.vertex(6)->position.x == 5);
+  list.clear_vertex_count();
+  check(!list.closed && list.vertex_count() == 0);
+  auto view      = m::look_at_lh({10, 0, 0}, {0, 0, 0}, {0, 1, 0});
+  auto billboard = Sprite3DBuffer::world({}, &view);
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j) check(billboard.m[i][j] == view.m[j][i]);
+  Sprite3DBuffer sprite;
+  sprite.set_vertex_count(4);
+  sprite.set_dest_rect({1, 2, 3, 4});
+  check(sprite.vertex(1)->position == m::Vec3{.5f, 3.5f, 0} && sprite.vertex(2)->position == m::Vec3{2.5f, 1.5f, 0});
+  NormalPrimitive3D normal;
+  normal.set_vertex_count(1);
+  normal.set_normal(0, {0, 0, -1});
+  check(normal.vertex(0)->normal.z == -1);
+  Trajectory3DBuffer trail;
+  trail.set_initial_line({0, 0, 1}, {2, 0, 1});
+  trail.add_point(m::identity());
+  trail.advance();
+  trail.add_point(m::translation(0, 2, 0));
+  trail.advance();
+  trail.add_point(m::translation(0, 4, 0));
+  check(trail.segments.size() == 9 && trail.segments[0].alpha == 215 && trail.segments[2].alpha == 241);
+  LitPrimitive3D lit;
+  trail.generate(lit, 2);
+  check(lit.vertex_count() == 18 && lit.vertex(1)->position.x == 1.5f && lit.vertex(0)->diffuse_color == 0xd7d7d7d7);
+  check(lit.vertex(2)->texcoord.x == static_cast<float>(1. / 2 / 9) && lit.vertex(3)->texcoord.y == 1);
+  for (int i = 0; i < 13; ++i) trail.advance();
+  trail.generate(lit, 2);
+  check(lit.vertex_count() == 0);
+}
+}  // namespace
+
+int main() {
+  auto folder =
+    fs::current_path() / std::format("scene-test-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+  check(fs::create_directory(folder));
+  text_files(folder);
+  binary_files(folder);
+  check(fs::remove(folder));
+  scene();
+  geometry();
+  std::println("Script files, scene pool, cameras, transformed streams, billboards and trajectories passed");
+}
