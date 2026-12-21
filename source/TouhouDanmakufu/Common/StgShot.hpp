@@ -17,7 +17,6 @@ struct ShotExtras {
     engine::ecs::SparseSet<Schedule> pending;
     engine::world::RetiredShots retired;
     engine::ecs::SparseSet<IntersectionState> records;
-    engine::ecs::SparseSet<std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>> boxes;
     engine::ecs::SparseSet<ref_count_ptr<ShotContact>::unsync> contacts;
 };
 struct ShotContact : StgIntersectionObject {
@@ -212,7 +211,7 @@ struct ShotView {
     engine::world::CurveHistory& history();
     void move_beam();
     bool outside();
-    void beam_targets(std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>& out);
+    void beam_targets(StgShapes& out);
     void convert_beam();
     void draw_loose(engine::math::Mat4& mat);
     void draw_straight(engine::math::Mat4& mat);
@@ -240,11 +239,11 @@ struct ShotView {
     double GetDirectionAngle(){return motion()->GetDirectionAngle();}
     void SetX(double x){motion()->SetPositionX(x);if(form()==Beam::loose)data.lasers.tail_x[slot()]=x;}
     void SetY(double y){motion()->SetPositionY(y);if(form()==Beam::loose)data.lasers.tail_y[slot()]=y;}
-    void RegisterTarget(StgIntersectionTarget* target);
+    auto RegisterTarget() -> collision::OwnerRef;
     void RegistIntersectionTarget();
     void RenderOnShotManager(engine::math::Mat4& mat);
     void Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget);
-    auto GetIntersectionTargetList()->std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>;
+    void GetIntersectionTargetList(StgShapes& out);
     void SetShotDataID(int id);
     void AddShot(int frame,int id,int radius,int angle);
     void SetFadeDelete(){

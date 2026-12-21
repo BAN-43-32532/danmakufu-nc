@@ -72,6 +72,7 @@ public:
  void TickShot(int id) override;
  ShotExtras& Extras();
  auto Hit(int id,bool create)->gstd::ref_count_weak_ptr<StgIntersectionObject>::unsync;
+ auto collision_revision()const{return world_.revision();}
  auto Ticket(unsigned id)const{return world_.current(id);}
  bool Same(unsigned id,engine::world::Handle ticket)const{return Shot(id)&&world_.valid(id,ticket);}
  void ReleaseItem(unsigned row) override;

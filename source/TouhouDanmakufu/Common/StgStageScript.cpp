@@ -275,7 +275,6 @@ void StgStageScriptObjectManager::ReleaseShot(unsigned id){
     shots_.erase(i);
     extras.contacts.erase(id);
     extras.records.erase(id);
-    extras.boxes.erase(id);
     extras.curves.erase(id);
     if(auto* children=extras.pending.find(id)){
         auto remaining=std::move(*children);
@@ -1556,36 +1555,16 @@ void StgStageScript::Func_SetShotIntersectionCircle(int px, int py, int radius) 
   int typeTarget =
     GetScriptType() == TYPE_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT : StgIntersectionTarget::TYPE_ENEMY_SHOT;
 
-  StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
-  DxCircle                circle(px, py, radius);
-
-  // 当たり判定
-  ref_count_ptr<StgIntersectionTarget_Circle>::unsync target =
-    ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(
-      intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE)
-    );
-  target->SetTargetType(typeTarget);
-  target->SetCircle(circle);
-
-  intersectionManager->AddTarget(target);
+  stageController_->GetIntersectionManager()->AddTarget(
+    collision::Circle{double(px), double(py), double(radius)}, {0,0,collision::OwnerKind::detached,static_cast<collision::TargetType>(typeTarget)});
 }
 
 void StgStageScript::Func_SetShotIntersectionLine(int px1, int py1, int px2, int py2, int width) {
   int typeTarget =
     GetScriptType() == TYPE_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT : StgIntersectionTarget::TYPE_ENEMY_SHOT;
 
-  StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
-  DxWidthLine             line(px1, py1, px2, py2, width);
-
-  // 当たり判定
-  ref_count_ptr<StgIntersectionTarget_Line>::unsync target =
-    ref_count_ptr<StgIntersectionTarget_Line>::unsync::DownCast(
-      intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_LINE)
-    );
-  target->SetTargetType(typeTarget);
-  target->SetLine(line);
-
-  intersectionManager->AddTarget(target);
+  stageController_->GetIntersectionManager()->AddTarget(
+    collision::Segment({double(px1),double(py1)}, {double(px2),double(py2)},double(width)), {0,0,collision::OwnerKind::detached,static_cast<collision::TargetType>(typeTarget)});
 }
 
 std::vector<double> StgStageScript::Func_GetShotIdInCircleA1(int px, int py, int radius) {
@@ -1899,18 +1878,10 @@ bool StgStageScript::Func_IsIntersected_Obj_Obj(int id1, int id2) {
   ShotView obj2(stage_objects(), id2);
   if (!obj2.valid()) return false;
 
-  std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> listTaget1 = obj1->GetIntersectionTargetList();
-  std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> listTaget2 = obj2->GetIntersectionTargetList();
-
-  bool res = false;
-  for (int iTarget1 = 0; iTarget1 < listTaget1.size() && !res; iTarget1++) {
-    for (int iTarget2 = 0; iTarget2 < listTaget2.size() && !res; iTarget2++) {
-      ref_count_ptr<StgIntersectionTarget>::unsync target1 = listTaget1[iTarget1];
-      ref_count_ptr<StgIntersectionTarget>::unsync target2 = listTaget2[iTarget2];
-      res                                                  = StgIntersectionManager::IsIntersected(target1, target2);
-    }
-  }
-  return res;
+  StgShapes a,b;
+  obj1.GetIntersectionTargetList(a);
+  obj2.GetIntersectionTargetList(b);
+  return StgIntersectionManager::IsIntersected(a,b);
 }
 
 //STD共通関数：移動オブジェクト操作
@@ -2048,8 +2019,6 @@ void StgStageScript::Func_ObjEnemy_SetDamageRate(int id, double rateShot, double
 }
 
 void StgStageScript::Func_ObjEnemy_AddIntersectionCircleA(int id, int px, int py, double radius) {
-  StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
-
   ref_count_ptr<StgEnemyObject>::unsync obj = ref_count_ptr<StgEnemyObject>::unsync::DownCast(GetObject(id));
   if (obj == NULL) return;
 
@@ -2057,10 +2026,7 @@ void StgStageScript::Func_ObjEnemy_AddIntersectionCircleA(int id, int px, int py
 
   // 当たり判定
   ref_count_weak_ptr<StgEnemyObject>::unsync          wObj = obj;
-  ref_count_ptr<StgIntersectionTarget_Circle>::unsync target =
-    ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(
-      intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE)
-    );
+  ref_count_ptr<StgIntersectionTarget_Circle>::unsync target=new StgIntersectionTarget_Circle();
   target->SetTargetType(StgIntersectionTarget::TYPE_ENEMY);
   target->SetObject(wObj);
   target->SetCircle(circle);
@@ -2073,18 +2039,8 @@ void StgStageScript::Func_ObjEnemy_SetIntersectionCircleToShot(int id, int px, i
   ref_count_ptr<StgEnemyObject>::unsync obj = ref_count_ptr<StgEnemyObject>::unsync::DownCast(GetObject(id));
   if (obj == NULL) return;
 
-  DxCircle circle(px, py, radius);
-
-  // 当たり判定
-  ref_count_weak_ptr<StgEnemyObject>::unsync          wObj = obj;
-  ref_count_ptr<StgIntersectionTarget_Circle>::unsync target =
-    ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(
-      intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE)
-    );
-  target->SetTargetType(StgIntersectionTarget::TYPE_ENEMY);
-  target->SetObject(wObj);
-  target->SetCircle(circle);
-  intersectionManager->AddEnemyTargetToShot(target);
+  ref_count_weak_ptr<StgEnemyObject>::unsync weak=obj;
+  intersectionManager->AddEnemyTargetToShot({double(px),double(py),radius},weak);
 }
 
 void StgStageScript::Func_ObjEnemy_SetIntersectionCircleToPlayer(int id, int px, int py, double radius) {
@@ -2093,18 +2049,8 @@ void StgStageScript::Func_ObjEnemy_SetIntersectionCircleToPlayer(int id, int px,
   ref_count_ptr<StgEnemyObject>::unsync obj = ref_count_ptr<StgEnemyObject>::unsync::DownCast(GetObject(id));
   if (obj == NULL) return;
 
-  DxCircle circle(px, py, radius);
-
-  // 当たり判定
-  ref_count_weak_ptr<StgEnemyObject>::unsync          wObj = obj;
-  ref_count_ptr<StgIntersectionTarget_Circle>::unsync target =
-    ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(
-      intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE)
-    );
-  target->SetTargetType(StgIntersectionTarget::TYPE_ENEMY);
-  target->SetObject(wObj);
-  target->SetCircle(circle);
-  intersectionManager->AddEnemyTargetToPlayer(target);
+  ref_count_weak_ptr<StgEnemyObject>::unsync weak=obj;
+  intersectionManager->AddEnemyTargetToPlayer({double(px),double(py),radius},weak);
 }
 
 //STG共通関数：敵ボスシーンオブジェクト操作
@@ -2348,24 +2294,8 @@ void StgStageScript::Func_ObjShot_SetIntersectionCircleA1(int id, int radius) {
   if (obj->GetDelay() > 0) return;
 
   obj->SetUserIntersectionMode(true);
-  int typeTarget = obj->GetOwnerType() == ShotView::OWNER_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT
-                                                                 : StgIntersectionTarget::TYPE_ENEMY_SHOT;
-
-  StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
-  int                     px                  = (int) obj->GetPositionX();
-  int                     py                  = (int) obj->GetPositionY();
-  DxCircle                circle(px, py, radius);
-
-  // 当たり判定
-  ref_count_ptr<StgIntersectionTarget_Circle>::unsync target =
-    ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(
-      intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE)
-    );
-  target->SetTargetType(typeTarget);
-  target->SetCircle(circle);
-  obj.RegisterTarget(target.GetPointer());
-
-  intersectionManager->AddTarget(target);
+  int px=int(obj->GetPositionX()),py=int(obj->GetPositionY());
+  stageController_->GetIntersectionManager()->AddTarget(collision::Circle{double(px), double(py), double(radius)},obj.RegisterTarget());
 }
 
 void StgStageScript::Func_ObjShot_SetIntersectionCircleA2(int id, int px, int py, int radius) {
@@ -2374,22 +2304,7 @@ void StgStageScript::Func_ObjShot_SetIntersectionCircleA2(int id, int px, int py
   if (obj->GetDelay() > 0) return;
 
   obj->SetUserIntersectionMode(true);
-  int typeTarget = obj->GetOwnerType() == ShotView::OWNER_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT
-                                                                 : StgIntersectionTarget::TYPE_ENEMY_SHOT;
-
-  StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
-  DxCircle                circle(px, py, radius);
-
-  // 当たり判定
-  ref_count_ptr<StgIntersectionTarget_Circle>::unsync target =
-    ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(
-      intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE)
-    );
-  target->SetTargetType(typeTarget);
-  target->SetCircle(circle);
-  obj.RegisterTarget(target.GetPointer());
-
-  intersectionManager->AddTarget(target);
+  stageController_->GetIntersectionManager()->AddTarget(collision::Circle{double(px), double(py), double(radius)},obj.RegisterTarget());
 }
 
 void StgStageScript::Func_ObjShot_SetIntersectionLine(int id, int px1, int py1, int px2, int py2, int width) {
@@ -2398,23 +2313,7 @@ void StgStageScript::Func_ObjShot_SetIntersectionLine(int id, int px1, int py1, 
   if (obj->GetDelay() > 0) return;
 
   obj->SetUserIntersectionMode(true);
-  int typeTarget = obj->GetOwnerType() == ShotView::OWNER_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT
-                                                                 : StgIntersectionTarget::TYPE_ENEMY_SHOT;
-
-  StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
-  DxWidthLine             line(px1, py1, px2, py2, width);
-
-  // 当たり判定
-
-  ref_count_ptr<StgIntersectionTarget_Line>::unsync target =
-    ref_count_ptr<StgIntersectionTarget_Line>::unsync::DownCast(
-      intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_LINE)
-    );
-  target->SetTargetType(typeTarget);
-  obj.RegisterTarget(target.GetPointer());
-  target->SetLine(line);
-
-  intersectionManager->AddTarget(target);
+  stageController_->GetIntersectionManager()->AddTarget(collision::Segment({double(px1),double(py1)}, {double(px2),double(py2)},double(width)),obj.RegisterTarget());
 }
 
 gstd::value StgStageScript::Func_ObjShot_IsSpellResist(gstd::script_machine& vm, int id) {
@@ -2856,20 +2755,9 @@ void StgStagePlayerScript::Func_ObjSpell_SetIntersectionCircle(int id, int px, i
     ref_count_ptr<StgPlayerSpellObject>::unsync::DownCast(stageController_->GetMainRenderObject(id));
   if (objSpell == NULL) return;
 
-  StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
-  DxCircle                circle(px, py, radius);
-
-  // 当たり判定
-  ref_count_weak_ptr<StgPlayerSpellObject>::unsync    wObjSpell = objSpell;
-  ref_count_ptr<StgIntersectionTarget_Circle>::unsync target =
-    ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(
-      intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE)
-    );
-  target->SetTargetType(StgIntersectionTarget::TYPE_PLAYER_SPELL);
-  target->SetObject(wObjSpell);
-  target->SetCircle(circle);
-
-  intersectionManager->AddTarget(target);
+  ref_count_weak_ptr<StgPlayerSpellObject>::unsync weak=objSpell;
+  stageController_->GetIntersectionManager()->AddTarget(collision::Circle{double(px), double(py), double(radius)},
+    weak,StgIntersectionTarget::TYPE_PLAYER_SPELL,objSpell->IsEraseShot()?collision::erase_shot:0);
 }
 
 void StgStagePlayerScript::Func_ObjSpell_SetIntersectionLine(int id, int px1, int py1, int px2, int py2, int width) {
@@ -2877,20 +2765,9 @@ void StgStagePlayerScript::Func_ObjSpell_SetIntersectionLine(int id, int px1, in
     ref_count_ptr<StgPlayerSpellObject>::unsync::DownCast(stageController_->GetMainRenderObject(id));
   if (objSpell == NULL) return;
 
-  StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
-  DxWidthLine             line(px1, py1, px2, py2, width);
-
-  // 当たり判定
-  ref_count_weak_ptr<StgPlayerSpellObject>::unsync  wObjSpell = objSpell;
-  ref_count_ptr<StgIntersectionTarget_Line>::unsync target =
-    ref_count_ptr<StgIntersectionTarget_Line>::unsync::DownCast(
-      intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_LINE)
-    );
-  target->SetTargetType(StgIntersectionTarget::TYPE_PLAYER_SPELL);
-  target->SetObject(wObjSpell);
-  target->SetLine(line);
-
-  intersectionManager->AddTarget(target);
+  ref_count_weak_ptr<StgPlayerSpellObject>::unsync weak=objSpell;
+  stageController_->GetIntersectionManager()->AddTarget(collision::Segment({double(px1),double(py1)}, {double(px2),double(py2)},double(width)),
+    weak,StgIntersectionTarget::TYPE_PLAYER_SPELL,objSpell->IsEraseShot()?collision::erase_shot:0);
 }
 
 // Only explicit registry entries reach these leaves. Never specialize a user

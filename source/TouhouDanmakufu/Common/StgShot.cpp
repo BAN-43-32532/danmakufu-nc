@@ -712,11 +712,12 @@ MotionState* ShotView::motion(){return objects->Movement(idObject_);}
 int ShotView::GetRenderPriorityI(){
     return int(data.priority[row]*(objects->GetRenderBucketCapacity()-1)+.5);
 }
-void ShotView::RegisterTarget(StgIntersectionTarget* target){
-    target->SetObject({});
-    target->world=objects;
-    target->normal=idObject_;
-    target->generation=objects->Ticket(idObject_);
+auto ShotView::RegisterTarget() -> collision::OwnerRef {
+    using enum collision::TargetType;
+    stageController_->GetIntersectionManager()->world=objects;
+    return {unsigned(idObject_),objects->Ticket(idObject_).generation,collision::OwnerKind::world_shot,
+        data.side[row]==OWNER_PLAYER?player_shot:enemy_shot,
+        static_cast<unsigned char>(data.rules[row].erase?collision::erase_shot:0)};
 }
 // Materialize a weak callback endpoint only on a delivered contact. Player
 // retains this endpoint for graze notification until the next script tick.
@@ -861,114 +862,34 @@ void ShotView::DeleteImmediate(){
 	objectManager->DeleteObject(idObject_);
 }
 
-void ShotView::_AddIntersectionRelativeTarget()
-{
-	if (data.delay[row] > 0)
-		return;
-	if (data.fade[row] >= 0)
-		return;
-	if(auto hit=objects->Hit(idObject_,false);hit!=NULL)hit->ClearIntersected();
-    else if(auto* record=objects->Extras().records.find(idObject_))record->ClearIntersected();
-	if (IsDeleted())
-		return;
-	if (data.rules[row].custom)
-		return; //ユーザ定義あたり判定モード
-	if (!data.rules[row].collision)
-		return;
-
-	StgShotData* shotData = _GetShotData();
-	if (shotData == NULL)
-		return;
-
-	StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
-	std::vector<DxCircle>* listCircle = shotData->GetIntersectionCircleList();
-	auto& boxes=objects->Extras().boxes.get(idObject_);
-    if(boxes.size()!=listCircle->size()){
-        for(auto& box:boxes)box->SetObject({});
-        boxes.clear();
-        for (int iTarget = 0; iTarget < listCircle->size(); iTarget++) {
-			ref_count_ptr<StgIntersectionTarget_Circle>::unsync target = ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE));
-			if (data.side[row] == ShotView::OWNER_PLAYER)
-				target->SetTargetType(StgIntersectionTarget::TYPE_PLAYER_SHOT);
-			else
-				target->SetTargetType(StgIntersectionTarget::TYPE_ENEMY_SHOT);
-			RegisterTarget(target.GetPointer());
-			boxes.push_back(target);
-		}
-	}
-
-	bool bInvalid = true;
-	for (int iCircle = 0; iCircle < listCircle->size(); iCircle++) {
-		ref_count_ptr<StgIntersectionTarget>::unsync target = boxes[iCircle];
-		StgIntersectionTarget_Circle* cTarget = (StgIntersectionTarget_Circle*)target.GetPointer();
-
-		DxCircle circle = listCircle->at(iCircle);
-		if (circle.GetX() != 0 || circle.GetY() != 0) {
-			double angleZ = 0;
-			if (!shotData->IsFixedAngle())
-				angleZ = GetDirectionAngle() + 90 + data.angle[row].z;
-			else
-				angleZ = data.angle[row].z;
-
-			auto const direction = engine::simd::sincos(woo::radians(angleZ));
-			double px = circle.GetX() * direction.cosine - (-circle.GetY()) * direction.sine;
-			double py = circle.GetX() * direction.sine + (-circle.GetY()) * direction.cosine;
-			circle.SetX(px + GetPositionX());
-			circle.SetY(py + GetPositionY());
-		} else {
-			circle.SetX(circle.GetX() + GetPositionX());
-			circle.SetY(circle.GetY() + GetPositionY());
-		}
-		cTarget->SetCircle(circle);
-
-		RECT rect = cTarget->GetIntersectionSapceRect();
-		if (rect.left != rect.right && rect.top != rect.bottom)
-			bInvalid = false;
-	}
-
-	if (data.side[row] == ShotView::OWNER_PLAYER) {
-		//自弾の場合は登録
-		bInvalid = false;
-	} else {
-		//自機の移動範囲が負の値が可能であれば敵弾でも登録
-		ref_count_ptr<StgPlayerObject>::unsync player = stageController_->GetPlayerObject();
-		if (player != NULL) {
-			RECT rcClip = player->GetClip();
-			if (rcClip.left < 0 || rcClip.top < 0)
-				bInvalid = false;
-		}
-	}
-
-	if (!bInvalid)
-		for(auto& target:boxes)intersectionManager->AddTarget(target);
+void ShotView::_AddIntersectionRelativeTarget(){
+    auto* manager=stageController_->GetIntersectionManager();
+    auto& shapes=manager->scratch;
+    GetIntersectionTargetList(shapes);
+    if(shapes.circles.empty()&&shapes.lines.empty())return;
+    if(form()==Beam::normal && data.side[row]!=OWNER_PLAYER){
+        // Woo discards the entire shot only if every clipped circle collapses.
+        bool invalid=true;
+        for(auto c:shapes.circles)if(manager->visible(c)){invalid=false;break;}
+        if(invalid){
+            auto player=stageController_->GetPlayerObject();
+            if(player==NULL)return;
+            auto clip=player->GetClip();
+            if(clip.left>=0 && clip.top>=0)return;
+        }
+    }
+    auto owner=RegisterTarget();
+    for(auto c:shapes.circles)manager->AddTarget(c,owner);
+    for(auto const& l:shapes.lines)manager->AddTarget(l,owner);
 }
-std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> ShotView::GetIntersectionTargetList()
-{
-	std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> res;
-
-
-    if (data.delay[row] > 0) return res;
-	if (data.fade[row] >= 0)
-		return res;
-	if (IsDeleted())
-		return res;
-	if (data.rules[row].custom)
-		return res; //ユーザ定義あたり判定モード
-	if (!data.rules[row].collision)
-		return res;
-
-	StgShotData* shotData = _GetShotData();
-	if (shotData == NULL)
-		return res;
-
-    if(form()!=Beam::normal){beam_targets(res);return res;}
-	std::vector<DxCircle>* listCircle = shotData->GetIntersectionCircleList();
-	StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
-
-	for (int iCircle = 0; iCircle < listCircle->size(); iCircle++) {
-		ref_count_ptr<StgIntersectionTarget_Circle>::unsync target = ref_count_ptr<StgIntersectionTarget_Circle>::unsync::DownCast(intersectionManager->GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE));
-		StgIntersectionTarget_Circle* cTarget = (StgIntersectionTarget_Circle*)target.GetPointer();
-
+void ShotView::GetIntersectionTargetList(StgShapes& out){
+    out.clear();
+    if(data.delay[row]>0||data.fade[row]>=0||IsDeleted()||data.rules[row].custom||!data.rules[row].collision)return;
+    auto* shotData=_GetShotData();
+    if(!shotData)return;
+    if(form()!=Beam::normal)return beam_targets(out);
+    auto* listCircle=shotData->GetIntersectionCircleList();
+    for(std::size_t iCircle=0;iCircle<listCircle->size();++iCircle){
 		DxCircle circle = listCircle->at(iCircle);
 		if (circle.GetX() != 0 || circle.GetY() != 0) {
 			double angleZ = 0;
@@ -986,12 +907,8 @@ std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> ShotView::GetIntersect
 			circle.SetX(circle.GetX() + GetPositionX());
 			circle.SetY(circle.GetY() + GetPositionY());
 		}
-		cTarget->SetCircle(circle);
-
-		res.push_back(target);
-	}
-
-	return res;
+        out.circles.push_back({circle.GetX(),circle.GetY(),circle.GetR()});
+    }
 }
 
 void ShotView::RenderOnShotManager(engine::math::Mat4& matO)
@@ -1184,15 +1101,11 @@ void ShotView::_ConvertToItemAndSendEvent()
 		itemManager->Bonus(posX,posY);
 	}
 }
-void ShotView::RegistIntersectionTarget()
-{
-	if(data.rules[row].custom)return;
-    if(form()==Beam::normal){_AddIntersectionRelativeTarget();return;}
-    if(data.delay[row]>0 || data.fade[row]>=0)return;
+void ShotView::RegistIntersectionTarget(){
+    if(data.rules[row].custom||data.delay[row]>0||data.fade[row]>=0)return;
     if(auto hit=objects->Hit(idObject_,false);hit!=NULL)hit->ClearIntersected();
     else if(auto* record=objects->Extras().records.find(idObject_))record->ClearIntersected();
-    auto* manager=stageController_->GetIntersectionManager();
-    for(auto& target:GetIntersectionTargetList())manager->AddTarget(target);
+    _AddIntersectionRelativeTarget();
 }
 void ShotView::SetShotDataID(int id)
 {
@@ -1280,18 +1193,11 @@ bool ShotView::outside(){
     return (x<rect.left&&ex<rect.left)||(x>rect.right&&ex>rect.right)||
            (y<rect.top&&ey<rect.top)||(y>rect.bottom&&ey>rect.bottom);
 }
-void ShotView::beam_targets(std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>& out){
+void ShotView::beam_targets(StgShapes& out){
     auto const& beams=data.lasers;
     auto i=slot();
-    auto* manager=stageController_->GetIntersectionManager();
     auto line=[&](double x,double y,double ex,double ey){
-        auto target=ref_count_ptr<StgIntersectionTarget_Line>::unsync::DownCast(
-            manager->GetPoolObject(StgIntersectionTarget::SHAPE_LINE));
-        target->SetTargetType(GetOwnerType()==OWNER_PLAYER?StgIntersectionTarget::TYPE_PLAYER_SHOT:StgIntersectionTarget::TYPE_ENEMY_SHOT);
-        RegisterTarget(target.GetPointer());
-        DxWidthLine segment(x,y,ex,ey,beams.hit_width[i]);
-        target->SetLine(segment);
-        out.push_back(target);
+        out.lines.emplace_back(collision::Segment::Point{x,y},collision::Segment::Point{ex,ey},beams.hit_width[i]);
     };
     auto x=GetPositionX(),y=GetPositionY();
     if(form()==Beam::curve){

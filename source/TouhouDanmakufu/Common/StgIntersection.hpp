@@ -3,131 +3,22 @@
 
 #include "StgCommon.hpp"
 
-class StgIntersectionSpace;
-class StgIntersectionCheckList;
+import std;
+import dnc.engine.collision;
+
 class StgStageScriptObjectManager;
 class StgIntersectionTarget;
 class StgIntersectionObject;
 class StgIntersectionTargetPoint;
+namespace collision = engine::collision;
 
-/**********************************************************
-//StgIntersectionManager
-//下記を参考
-//http://marupeke296.com/COL_2D_No8_QuadTree.html
-**********************************************************/
-class StgIntersectionManager : public ObjectPool<StgIntersectionTarget, false> {
-	enum {
-		SPACE_PLAYER_ENEMY = 0, //自機-敵、敵弾
-		SPACE_PLAYERSOHT_ENEMY, //自弾,スペル-敵
-		SPACE_PLAYERSHOT_ENEMYSHOT, //自弾,スペル-敵弾
-	};
-
-public:
-	StgIntersectionManager(int width=0,int height=0);
-	virtual ~StgIntersectionManager();
-	void Work();
-
-	void AddTarget(ref_count_ptr<StgIntersectionTarget>::unsync target);
-	void AddEnemyTargetToShot(ref_count_ptr<StgIntersectionTarget>::unsync target);
-	void AddEnemyTargetToPlayer(ref_count_ptr<StgIntersectionTarget>::unsync target);
-	std::vector<StgIntersectionTargetPoint>* GetAllEnemyTargetPoint() { return &listEnemyTargetPoint_; }
-
-	void CheckDeletedObject(std::string funcName);
-
-	static bool IsIntersected(ref_count_ptr<StgIntersectionTarget>::unsync& target1, ref_count_ptr<StgIntersectionTarget>::unsync& target2);
-	static bool IsIntersected(DxCircle& circle, DxWidthLine& line);
-	static bool IsIntersected(DxWidthLine& line1, DxWidthLine& line2);
-
-private:
-	virtual void _ResetPoolObject(gstd::ref_count_ptr<StgIntersectionTarget>::unsync& obj);
-	virtual gstd::ref_count_ptr<StgIntersectionTarget>::unsync _CreatePoolObject(int type);
-
-	std::vector<ref_count_ptr<StgIntersectionSpace>> listSpace_;
-	std::vector<StgIntersectionTargetPoint> listEnemyTargetPoint_;
-	std::vector<StgIntersectionTargetPoint> listEnemyTargetPointNext_;
+struct StgShapes {
+    std::vector<collision::Circle> circles;
+    std::vector<collision::Segment> lines;
+    void clear(){circles.clear();lines.clear();}
 };
 
-/**********************************************************
-//StgIntersectionSpace
-//以下サイトを参考
-//　○×（まるぺけ）つくろーどっとコム
-//　http://marupeke296.com/
-**********************************************************/
-class StgIntersectionSpace {
-	enum {
-		MAX_LEVEL = 9,
-		TYPE_A = 0,
-		TYPE_B = 1,
-	};
-
-public:
-	StgIntersectionSpace();
-	virtual ~StgIntersectionSpace();
-	bool Initialize(int level, int left, int top, int right, int bottom);
-  void SetGrid(double left, double top, double right, double bottom, double pitch);
-	bool RegistTarget(int type, ref_count_ptr<StgIntersectionTarget>::unsync& target);
-	bool RegistTargetA(ref_count_ptr<StgIntersectionTarget>::unsync& target) { return RegistTarget(TYPE_A, target); }
-	bool RegistTargetB(ref_count_ptr<StgIntersectionTarget>::unsync& target) { return RegistTarget(TYPE_B, target); }
-	void ClearTarget();
-	ref_count_ptr<StgIntersectionCheckList>::unsync CreateIntersectionCheckList();
-
-protected:
-	unsigned int _GetMortonNumber(float left, float top, float right, float bottom);
-	unsigned int _BitSeparate32(unsigned int n);
-	unsigned short _Get2DMortonNumber(unsigned short x, unsigned short y);
-	unsigned int _GetPointElem(float pos_x, float pos_y);
-	void _WriteIntersectionCheckList(int indexSpace, ref_count_ptr<StgIntersectionCheckList>::unsync& listCheck, std::vector<std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>>& listStack);
-
-	// Cell TARGETA/B listTarget
-	std::vector<std::vector<std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>>> listCell_;
-	std::vector<std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>> ancestors_{2};
-	int listCountLevel_[MAX_LEVEL + 1]; // 各レベルのセル数
-	double spaceWidth_; // 領域のX軸幅
-	double spaceHeight_; // 領域のY軸幅
-	double spaceLeft_; // 領域の左側（X軸最小値）
-	double spaceTop_; // 領域の上側（Y軸最小値）
-	double unitWidth_; // 最小レベル空間の幅単位
-	double unitHeight_; // 最小レベル空間の高単位
-	int countCell_; // 空間の数
-	int unitLevel_; // 最下位レベル
-	ref_count_ptr<StgIntersectionCheckList>::unsync listCheck_;
-};
-
-class StgIntersectionCheckList {
- public:
-  using Target = ref_count_ptr<StgIntersectionTarget>::unsync;
-  StgIntersectionCheckList();
-  ~StgIntersectionCheckList();
-
-  void Clear() {
-    targets_.clear();
-    groups_.clear();
-  }
-
-  void Add(std::vector<Target>& rows, std::vector<Target>& cols, bool reverse = false) {
-    if (rows.empty() || cols.empty()) return;
-    groups_.push_back({targets_.size(), rows.size(), cols.size(), reverse});
-    targets_.insert(targets_.end(), rows.begin(), rows.end());
-    targets_.insert(targets_.end(), cols.begin(), cols.end());
-  }
-
-  enum class Strategy { automatic, direct, indexed };
-  // A cell comparable to the diameter of a small shot/player envelope:
-  // a box up to 32 px across touches at most two cells per axis.
-  static constexpr double defaultPitch = 32.;
-  void Configure(double left, double top, double right, double bottom, double pitch = defaultPitch);
-  void Run(Strategy strategy = Strategy::automatic);
-
- private:
-  struct Group {
-    std::size_t first, rows, cols;
-    bool        reverse;
-  };
-  struct Scratch;
-  std::unique_ptr<Scratch> scratch_;
-  std::vector<Group>       groups_;
-  std::vector<Target>      targets_;
-};
+class StgIntersectionManager;
 
 struct StgHitboxes {
   std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> targets;
@@ -159,8 +50,6 @@ public:
 	int GetIntersectionRelativeTargetCount() { auto* data=boxes_.Find();return data?int(data->targets.size()):0; }
 	int GetDxScriptObjectID();
 
-	virtual std::vector<ref_count_ptr<StgIntersectionTarget>::unsync> GetIntersectionTargetList() { return std::vector<ref_count_ptr<StgIntersectionTarget>::unsync>(); }
-
 protected:
 	StgComponent<StgHitboxes> boxes_;
 };
@@ -168,7 +57,7 @@ protected:
 /**********************************************************
 //StgIntersectionTarget
 **********************************************************/
-class StgIntersectionTarget : public IStringInfo {
+class StgIntersectionTarget {
 	friend StgIntersectionManager;
 
 public:
@@ -185,9 +74,9 @@ public:
 
 public:
 	static inline thread_local std::uint64_t revision{};
-	StgIntersectionTarget() { mortonNo_ = -1; }
+	StgIntersectionTarget() = default;
 	virtual ~StgIntersectionTarget() {}
-	virtual RECT GetIntersectionSapceRect() = 0;
+
 
 	int GetTargetType() { return typeTarget_; }
 	void SetTargetType(int type) { typeTarget_ = type; }
@@ -196,17 +85,11 @@ public:
     StgStageScriptObjectManager* world{};
     int normal{-1};
     engine::world::Handle generation{};
-	void SetObject(ref_count_weak_ptr<StgIntersectionObject>::unsync obj) { world=nullptr;normal=-1;generation={};obj_=obj; }
-
-	int GetMortonNumber() { return mortonNo_; }
-	void SetMortonNumber(int no) { mortonNo_ = no; }
-	void ClearObjectIntersectedIdList();
-
-	virtual std::wstring GetInfoAsString();
+	void SetObject(ref_count_weak_ptr<StgIntersectionObject>::unsync obj) { world=nullptr;normal=-1;generation={};obj_=obj; ++revision; }
 
 protected:
-	int mortonNo_;
-	int typeTarget_;
+
+	int typeTarget_{};
 	int shape_;
 	ref_count_weak_ptr<StgIntersectionObject>::unsync obj_;
 };
@@ -217,28 +100,6 @@ class StgIntersectionTarget_Circle : public StgIntersectionTarget {
 public:
 	StgIntersectionTarget_Circle() { shape_ = SHAPE_CIRCLE; }
 	virtual ~StgIntersectionTarget_Circle() {}
-	virtual RECT GetIntersectionSapceRect()
-	{
-		DirectGraphics* graphics = DirectGraphics::GetBase();
-		int screenWidth = graphics->GetScreenWidth();
-		int screenHeight = graphics->GetScreenWidth();
-
-		double x = circle_.GetX();
-		double y = circle_.GetY();
-		double r = circle_.GetR();
-		RECT rect = { (int)(x - r), (int)(y - r), (int)(x + r), (int)(y + r) };
-		rect.left = max(rect.left, 0);
-		rect.left = min(rect.left, screenWidth);
-		rect.top = max(rect.top, 0);
-		rect.top = min(rect.top, screenHeight);
-
-		rect.right = max(rect.right, 0);
-		rect.right = min(rect.right, screenWidth);
-		rect.bottom = max(rect.bottom, 0);
-		rect.bottom = min(rect.bottom, screenHeight);
-		return rect;
-	}
-
 	DxCircle& GetCircle() { return circle_; }
 	void SetCircle(DxCircle& circle) { circle_ = circle; ++revision; }
 
@@ -249,52 +110,11 @@ private:
 class StgIntersectionTarget_Line : public StgIntersectionTarget {
 	friend StgIntersectionManager;
 
-protected:
+public:
 	StgIntersectionTarget_Line() { shape_ = SHAPE_LINE; }
 
 public:
 	virtual ~StgIntersectionTarget_Line() {}
-	virtual RECT GetIntersectionSapceRect()
-	{
-		double x1 = line_.GetX1();
-		double y1 = line_.GetY1();
-		double x2 = line_.GetX2();
-		double y2 = line_.GetY2();
-		double width = line_.GetWidth();
-		if (x1 > x2) {
-			double tx = x1;
-			x1 = x2;
-			x2 = tx;
-		}
-		if (y1 > y2) {
-			double ty = y1;
-			y1 = y2;
-			y2 = ty;
-		}
-
-		x1 -= width;
-		x2 += width;
-		y1 -= width;
-		y2 += width;
-
-		DirectGraphics* graphics = DirectGraphics::GetBase();
-		int screenWidth = graphics->GetScreenWidth();
-		int screenHeight = graphics->GetScreenWidth();
-		x1 = min(x1, screenWidth);
-		x1 = max(x1, 0);
-		x2 = min(x2, screenWidth);
-		x2 = max(x2, 0);
-
-		y1 = min(y1, screenHeight);
-		y1 = max(y1, 0);
-		y2 = min(y2, screenHeight);
-		y2 = max(y2, 0);
-
-		// RECT rect = {x1 - width, y1 - width, x2 + width, y2 + width};
-		RECT rect = { (int)x1, (int)y1, (int)x2, (int)y2 };
-		return rect;
-	}
-
 	DxWidthLine& GetLine() { return line_; }
 	void SetLine(DxWidthLine& line) { line_ = line; ++revision; }
 
@@ -315,6 +135,79 @@ public:
 private:
 	POINT pos_;
 	int idObject_;
+};
+
+class StgIntersectionManager {
+    using Target = ref_count_ptr<StgIntersectionTarget>::unsync;
+    using Weak = ref_count_weak_ptr<StgIntersectionObject>::unsync;
+    using Owner = collision::OwnerRef;
+    struct Slot {
+        Weak object;
+        bool detached{};
+        Target relative;
+        std::vector<collision::TargetIndex> indices;
+    };
+    std::vector<Slot> slots_;
+    unsigned used_{};
+    double width_;
+    engine::simd::Plan fallback_;
+    collision::Frame frame_;
+    std::vector<StgIntersectionTargetPoint> listEnemyTargetPoint_;
+    Target views_[2];
+
+    Owner slot(Weak obj,int type,unsigned flags,Target relative={}) {
+        if(used_==slots_.size())slots_.emplace_back();
+        auto& entry=slots_[used_];
+        entry.object=obj;
+        entry.relative=relative;
+        auto* shell=dynamic_cast<DxScriptObjectBase*>(obj.GetPointer());
+        return {shell?unsigned(shell->GetObjectID()):~0u,shell?shell->trace_generation:0,
+            collision::OwnerKind::legacy_slot,static_cast<collision::TargetType>(type),static_cast<unsigned char>(flags),used_++};
+    }
+    void submit(auto const& shape, Owner owner) {
+        using enum collision::Channel;
+        using enum collision::Side;
+        auto push=[&](auto channel,auto side){
+            auto index=[&]{
+                if constexpr(std::is_same_v<std::remove_cvref_t<decltype(shape)>,collision::Circle>)
+                    return frame_.push_circle(channel,side,shape,owner);
+                else return frame_.push_line(channel,side,shape,owner);
+            }();
+            if(index.valid() && owner.kind==collision::OwnerKind::legacy_slot && slots_[owner.slot].relative!=NULL)
+                slots_[owner.slot].indices.push_back(index);
+        };
+        using enum collision::TargetType;
+        switch(owner.target_type){
+        case player: push(player_enemy,a);break;
+        case player_shot: case player_spell:
+            push(player_shot_enemy,a);
+            if(owner.flags&collision::erase_shot)push(player_shot_enemy_shot,a);
+            break;
+        case enemy:
+            if(owner.flags&collision::enemy_to_player)push(player_enemy,b);
+            if(owner.flags&collision::enemy_to_shot)push(player_shot_enemy,b);
+            break;
+        case enemy_shot:push(player_enemy,b);push(player_shot_enemy_shot,b);break;
+        }
+    }
+public:
+    StgStageScriptObjectManager* world{};
+    StgShapes scratch;
+    explicit StgIntersectionManager(int width=0,int height=0);
+    ~StgIntersectionManager();
+    void Work();
+    void AddTarget(Target target);
+    void AddTarget(collision::Circle c,Owner owner){submit(c,owner);}
+    void AddTarget(collision::Segment const& l,Owner owner){submit(l,owner);}
+    void AddTarget(auto const& shape,Weak obj,int type,unsigned flags){AddTarget(shape,slot(obj,type,flags));}
+    void AddEnemyTargetToShot(collision::Circle c,Weak obj);
+    void AddEnemyTargetToPlayer(collision::Circle c,Weak obj);
+    auto GetAllEnemyTargetPoint(){return &listEnemyTargetPoint_;}
+    auto visible(collision::Circle c) const {
+        auto box=collision::clipped(collision::bounds(c),width_);
+        return box.left!=box.right && box.top!=box.bottom;
+    }
+    static bool IsIntersected(StgShapes const& a,StgShapes const& b);
 };
 
 #endif

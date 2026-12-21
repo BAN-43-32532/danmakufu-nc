@@ -13,8 +13,9 @@ import dnc.engine.image;
 namespace {
 using namespace engine::ecs;
 using Clock   = std::chrono::steady_clock;
-using Target  = StgIntersectionCheckList::Target;
+using Target = ref_count_ptr<StgIntersectionTarget>::unsync;
 using Targets = std::vector<Target>;
+using enum collision::Channel;
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
@@ -84,16 +85,9 @@ struct Ball: StgIntersectionTarget_Circle {
 
   explicit Ball(int index): id(index) {}
 
-  RECT GetIntersectionSapceRect() override {
-    auto& c = GetCircle();
-    auto  r = c.GetR();
-    return {LONG(c.GetX() - r), LONG(c.GetY() - r), LONG(c.GetX() + r), LONG(c.GetY() + r)};
-  }
-
   void place(double x, double y, double r) {
     DxCircle c(x, y, r);
     SetCircle(c);
-    SetMortonNumber(-1);
   }
 };
 
@@ -112,36 +106,42 @@ struct Observer: StgIntersectionObject {
   }
 };
 
-using Strategy = StgIntersectionCheckList::Strategy;
-
-void callbacks(Strategy mode) {
-  Targets a, b;
-  auto*   q = new Ball(-1);
-  q->place(10, 10, 2);
-  a.emplace_back(q);
-  ref_count_ptr<Observer>::unsync observer = new Observer();
+void callbacks() {
+  struct Silent:StgIntersectionObject{void Intersect(Target,Target)override{}};
+  ref_count_ptr<Silent>::unsync silent=new Silent();
+  StgIntersectionManager manager(640,480);
+  ref_count_ptr<Observer>::unsync observer=new Observer();
+  auto* q=new Ball(-1);
   q->SetObject(ref_count_weak_ptr<Observer>::unsync(observer));
-  for (int i = 0; i < 300; ++i) {
-    auto* ball = new Ball(i);
-    ball->place(i % 2 ? 90 : 10, 10, 1);
-    if (i == 1) observer->change = ball;
-    b.emplace_back(ball);
+  q->SetTargetType(StgIntersectionTarget::TYPE_PLAYER);
+  q->place(10,10,2);
+  manager.AddTarget(Target(q));
+  for(int i=0;i<300;++i){
+    auto* ball=new Ball(i);
+    ball->place(i%2?30:10,10,1);
+    ball->SetTargetType(StgIntersectionTarget::TYPE_ENEMY_SHOT);
+    if(i==1)observer->change=ball;
+    ball->SetObject(ref_count_weak_ptr<Silent>::unsync(silent));
+    manager.AddTarget(Target(ball));
   }
-  StgIntersectionCheckList checks;
-  checks.Configure(-100, -100, 100, 100);
-  checks.Add(a, b);
-  checks.Run(mode);
-  check(observer->seen.size() == 151 && observer->seen[1] == 1 && observer->seen.back() == 298);
-  observer->seen.clear();
-  auto*       line = new Beam();
-  DxWidthLine segment(0, 10, 20, 10, 1);
+  manager.Work();
+  check(observer->seen.size()==151 && observer->seen[1]==1 && observer->seen.back()==298);
+  auto* line=new Beam();
+  DxWidthLine segment(0,10,20,10,1);
   line->SetLine(segment);
   line->SetObject(ref_count_weak_ptr<Observer>::unsync(observer));
-  a.clear();
-  a.emplace_back(line);
-  checks.Add(a, b, true);
-  checks.Run(mode);
-  check(observer->seen.size() == 151 && observer->seen.front() == 0 && observer->seen.back() == 298);
+  line->SetTargetType(StgIntersectionTarget::TYPE_ENEMY_SHOT);
+  manager.AddTarget(Target(line));
+  observer->seen.clear();
+  for(int i=0;i<300;++i){
+    auto* ball=new Ball(i);
+    ball->place(i%2&&i!=1?90:10,10,1);
+    ball->SetTargetType(StgIntersectionTarget::TYPE_PLAYER);
+    ball->SetObject(ref_count_weak_ptr<Silent>::unsync(silent));
+    manager.AddTarget(Target(ball));
+  }
+  manager.Work();
+  check(observer->seen.size()==151 && observer->seen.front()==0 && observer->seen.back()==298);
 }
 
 struct Body {
@@ -154,10 +154,28 @@ struct Time {
 
 // Independent 248a50a pair enumeration. Keep the two reusable reference arrays
 // and clear each consumed pair before delivering its callbacks.
-struct ComparisonSpace: StgIntersectionSpace {
-  Targets     left, right;
+struct ComparisonSpace {
+  Targets left, right;
   std::size_t count{};
+  struct Cell {Targets players, shots;};
+  std::vector<Cell> cells{341};
+  Targets parents_a, parents_b;
 
+  void insert(Target const& t,bool player){
+    auto& c=static_cast<Ball*>(t.GetPointer())->GetCircle();
+    double x=-100.,y=-100.,size=840.;
+    unsigned node=0;
+    for(int level=0;level<4;++level){
+      size*=.5;
+      bool east=int(c.GetX()-c.GetR())>=x+size;
+      bool south=int(c.GetY()-c.GetR())>=y+size;
+      if(east!=(int(c.GetX()+c.GetR())>=x+size)||south!=(int(c.GetY()+c.GetR())>=y+size))break;
+      node=node*4+1+unsigned(east)+2*unsigned(south);
+      if(east)x+=size;
+      if(south)y+=size;
+    }
+    (player?cells[node].players:cells[node].shots).push_back(t);
+  }
   void pair(Target& a, Target& b) {
     if (count == left.size()) {
       left.push_back(a);
@@ -170,10 +188,10 @@ struct ComparisonSpace: StgIntersectionSpace {
   }
 
   void walk(int cell) {
-    auto& a  = listCell_[cell][0];
-    auto& b  = listCell_[cell][1];
-    auto& pa = ancestors_[0];
-    auto& pb = ancestors_[1];
+    auto& a  = cells[cell].players;
+    auto& b  = cells[cell].shots;
+    auto& pa = parents_a;
+    auto& pb = parents_b;
     if (!b.empty()) {
       for (auto& x: a)
         for (auto& y: b) pair(x, y);
@@ -185,7 +203,7 @@ struct ComparisonSpace: StgIntersectionSpace {
         for (auto& x: a) pair(x, y);
     }
     int first = cell * 4 + 1;
-    if (first >= countCell_) return;
+    if (first >= int(cells.size())) return;
     auto na = pa.size(), nb = pb.size();
     for (auto& v: a) pa.push_back(v);
     for (auto& v: b) pb.push_back(v);
@@ -197,11 +215,12 @@ struct ComparisonSpace: StgIntersectionSpace {
   void original() {
     count = 0;
     walk(0);
+    for(auto& cell:cells){cell.players.clear();cell.shots.clear();}
     for (std::size_t i = 0; i < count; ++i) {
       Target a = left[i], b = right[i];
       left[i]  = NULL;
       right[i] = NULL;
-      if (!StgIntersectionManager::IsIntersected(a, b)) continue;
+      if (!DxMath::IsIntersected(static_cast<Ball*>(a.GetPointer())->GetCircle(),static_cast<Ball*>(b.GetPointer())->GetCircle())) continue;
       auto x = a->GetObject(), y = b->GetObject();
       if (x != NULL) {
         x->Intersect(a, b);
@@ -223,6 +242,7 @@ struct Scene {
   std::vector<Handle>              handles;
   std::array<std::vector<Id>, 101> bins;
   ComparisonSpace                  space;
+  collision::Frame frame{{640,480}};
   Targets                          shots, probes;
   ref_count_ptr<Observer>::unsync  observer = new Observer();
   std::vector<Body>                state;
@@ -230,7 +250,7 @@ struct Scene {
   std::vector<std::list<Id>>       buckets{101};
 
   explicit Scene(Id n): state(n), priorities(n), draw(n) {
-    check(space.Initialize(4, -100, -100, 740, 740));
+
     std::mt19937 rng(737);
     for (Id i = 0; i < n; ++i) {
       state[i]      = {32. + double(rng() % 320), 32. + double(rng() % 384), .025, double(rng() % 360)};
@@ -274,18 +294,28 @@ struct Scene {
     }
     auto t1 = Clock::now();
     observer->seen.clear();
-    for (auto& q: probes) space.RegistTargetA(q);
-    for (Id i = 0; i < shots.size(); ++i) {
-      if (old) static_cast<Ball*>(shots[i].GetPointer())->place(state[i].x, state[i].y, 3.);
-      else {
-        auto b = moves.result(*moves.slot(handles[i]));
-        static_cast<Ball*>(shots[i].GetPointer())->place(b.x, b.y, 3.);
+    for (auto& q:probes){
+      if(old)space.insert(q,true);
+      else{
+        auto& c=static_cast<Ball*>(q.GetPointer())->GetCircle();
+        check(frame.push_circle(player_enemy,collision::Side::a,{c.GetX(),c.GetY(),c.GetR()},{}).valid());
       }
-      space.RegistTargetB(shots[i]);
     }
-    if (old) space.original();
-    else space.CreateIntersectionCheckList()->Run();
-    space.ClearTarget();
+    for(Id i=0;i<shots.size();++i){
+      if(old){
+        static_cast<Ball*>(shots[i].GetPointer())->place(state[i].x,state[i].y,3.);
+        space.insert(shots[i],false);
+      }else{
+        auto b=moves.result(*moves.slot(handles[i]));
+        check(frame.push_circle(player_enemy,collision::Side::b,{b.x,b.y,3.},{i}).valid());
+      }
+    }
+    if(old)space.original();
+    else{
+      frame.run(player_enemy,plan,[&](auto,auto shot){observer->seen.push_back(int(shot.id));},
+          [](auto){return true;},[]{return 0;});
+      frame.clear();
+    }
     auto t2 = Clock::now();
     if (old) {
       for (Id i = 0; i < priorities.size(); ++i) buckets[priorities[i]].push_back(i);
@@ -492,6 +522,34 @@ void laser_motion(engine::world::Beam form) {
   }
 }
 
+void enemy_points() {
+  struct Enemy final : StgEnemyObject {
+    Enemy() : StgEnemyObject(nullptr) { idObject_ = 37; }
+  };
+  StgIntersectionManager manager(640, 480);
+  ref_count_ptr<Enemy>::unsync enemy = new Enemy();
+  ref_count_weak_ptr<Enemy>::unsync weak(enemy);
+  auto* ball = new Ball(0);
+  ball->place(13, 17, 3);
+  ball->SetObject(weak);
+  ball->SetTargetType(StgIntersectionTarget::TYPE_ENEMY);
+  manager.AddTarget(Target(ball));
+  manager.AddEnemyTargetToPlayer({24, 25, 2}, weak);
+  manager.AddEnemyTargetToShot({31, 32, 2}, weak);
+  manager.AddTarget(collision::Segment({6, 7}, {8, 9}, 1), weak,
+                    StgIntersectionTarget::TYPE_ENEMY, collision::enemy_to_shot);
+  auto const& points = *manager.GetAllEnemyTargetPoint();
+  check(points.empty());
+  manager.Work();
+  auto& visible = *manager.GetAllEnemyTargetPoint();
+  check(visible.size() == 2 && visible[0].GetObjectID() == 37 && visible[1].GetObjectID() == 37);
+  check(visible[0].GetPoint().x == 13 && visible[1].GetPoint().y == 32);
+  manager.AddEnemyTargetToPlayer({1, 1, 2}, weak);
+  check(visible.size() == 2);
+  manager.Work();
+  check(visible.empty());
+}
+
 void retained_contact(engine::world::Beam form) {
   gstd::ref_count_ptr<ShotContact>::unsync retained;
   {
@@ -499,19 +557,11 @@ void retained_contact(engine::world::Beam form) {
     world.SetMaxObject(1);
     const int id = world.insert_shot(0, false, .5, form);
     const auto ticket = world.Ticket(id);
-    struct Pool : StgIntersectionManager {
-      Pool():StgIntersectionManager(640,480){}
-      using StgIntersectionManager::_ArrangePool;
-    } pool;
-    auto target=pool.GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE);
-    auto* previous=target.GetPointer();
-    target->world=&world;
-    target->normal=id;
-    target->generation=ticket;
-    target=NULL;
-    pool._ArrangePool();
-    target=pool.GetPoolObject(StgIntersectionTarget::SHAPE_CIRCLE);
-    check(previous==target.GetPointer() && !target->world && target->normal==-1 && target->GetObject()==NULL && !world.Extras().contacts.find(id));
+    StgIntersectionManager manager(640,480);
+    manager.world=&world;
+    manager.AddTarget(collision::Circle{10,20,1},{unsigned(id),ticket.generation,collision::OwnerKind::world_shot,collision::TargetType::enemy_shot});
+    manager.Work();
+    check(!world.Extras().contacts.find(id));
     world.Hit(id, true);
     retained = *world.Extras().contacts.find(id);
     ShotView old(world, id);
@@ -881,31 +931,31 @@ void queries(engine::jobs::JobSystem& jobs, bool bench) {
     auto& b = scene.state[i];
     static_cast<Ball*>(scene.shots[i].GetPointer())->place(b.x, b.y, 3.);
   }
-  StgIntersectionCheckList list;
-  list.Configure(0, 0, 384, 448);
-  for (unsigned rows: {1u, 2u, 8u, 16u, 32u, 64u, 128u}) {
-    Targets a;
-    for (unsigned i = 0; i < rows; ++i) a.push_back(scene.probes[i % scene.probes.size()]);
-    std::vector<int>                   expected;
-    std::array<std::vector<double>, 3> times;
-    constexpr Strategy                 routes[]{Strategy::direct, Strategy::indexed, Strategy::automatic};
-    for (int r = 0; r < (bench ? 33 : 2); ++r)
-      for (unsigned j = 0; j < 3; ++j) {
-        auto i = (j + static_cast<unsigned>(r)) % 3;
-        list.Add(a, scene.shots);
-        scene.observer->seen.clear();
-        auto t = Clock::now();
-        list.Run(routes[i]);
-        if (r) times[i].push_back(std::chrono::duration<double, std::micro>(Clock::now() - t).count());
-        if (!r && !j) expected = scene.observer->seen;
-        check(!expected.empty() && expected == scene.observer->seen);
+  for(unsigned rows:{1u,2u,8u,16u,32u,64u,128u}){
+    std::vector<int> expected;
+    for(auto pitch:{0.,21.,32.}){
+      collision::Frame frame({640,480},pitch);
+      for(unsigned i=0;i<rows;++i){
+        auto& c=static_cast<Ball*>(scene.probes[i%scene.probes.size()].GetPointer())->GetCircle();
+        check(frame.push_circle(player_enemy,collision::Side::a,{c.GetX(),c.GetY(),c.GetR()},{i}).valid());
       }
-    std::printf("query %u", rows);
-    for (auto& v: times) {
-      std::sort(v.begin(), v.end());
-      std::printf(" %.3f", v[v.size() / 2]);
+      for(Id i=0;i<scene.state.size();++i){
+        auto const& b=scene.state[i];
+        check(frame.push_circle(player_enemy,collision::Side::b,{b.x,b.y,3.},{i}).valid());
+      }
+      std::vector<double> times;
+      for(int r=0;r<(bench?33:2);++r){
+        auto& seen=scene.observer->seen;
+        seen.clear();
+        auto t=Clock::now();
+        frame.run(player_enemy,plan,[&](auto,auto shot){seen.push_back(int(shot.id));},[](auto){return true;},[]{return 0;});
+        if(r)times.push_back(std::chrono::duration<double,std::micro>(Clock::now()-t).count());
+        if(expected.empty())expected=seen;
+        check(!expected.empty()&&expected==seen);
+      }
+      std::ranges::sort(times);
+      std::printf("query %u %.0f %.3f\n",rows,pitch,times[times.size()/2]);
     }
-    std::puts("");
   }
 }
 
@@ -1320,14 +1370,14 @@ int main(int argc, char** argv) {
   loading_contract();
   lifetime();
   using enum engine::world::Beam;
+  enemy_points();
   for(auto form:{normal, loose, straight, curve}) retained_contact(form);
   for(auto form:{loose, straight, curve}) laser_motion(form);
   engine::jobs::JobSystem jobs;
   check(bool(jobs.start()));
   {
     woo::BatchContext ctx({}, jobs);
-    callbacks(Strategy::direct);
-    callbacks(Strategy::indexed);
+    callbacks();
   }
   schedule(jobs);
   queries(jobs, argc > 1);
