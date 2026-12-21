@@ -216,6 +216,18 @@ auto unfilter_sub_sse2(byte* dst, byte const* src, std::size_t n) -> void {
   if (dst != src) std::copy_n(src, Stride, dst);
   auto        a = load_pixel<Stride>(dst);
   std::size_t i = Stride;
+  if constexpr (Stride == 4) {
+    // Compute four independent channel prefix sums, carrying the last pixel.
+    a = _mm_shuffle_epi32(a, 0);
+    for (; i + 16 <= n; i += 16) {
+      auto pixels = _mm_loadu_si128(reinterpret_cast<__m128i_u const*>(src + i));
+      pixels      = _mm_add_epi8(pixels, _mm_slli_si128(pixels, 4));
+      pixels      = _mm_add_epi8(pixels, _mm_slli_si128(pixels, 8));
+      pixels      = _mm_add_epi8(pixels, a);
+      _mm_storeu_si128(reinterpret_cast<__m128i_u*>(dst + i), pixels);
+      a = _mm_shuffle_epi32(pixels, 0xff);
+    }
+  }
   for (; i + 4 <= n; i += Stride) {
     a = _mm_add_epi8(a, load_pixel(src + i));
     store_pixel<Stride>(dst + i, a);
@@ -226,14 +238,15 @@ auto unfilter_sub_sse2(byte* dst, byte const* src, std::size_t n) -> void {
 template<unsigned Stride>
 auto unfilter_avg_sse2(byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
   auto const  zero = _mm_setzero_si128();
-  auto        a16  = zero;
+  auto        left = zero;
   std::size_t i{};
   for (; i + 4 <= n; i += Stride) {
-    auto const b16  = prev ? _mm_unpacklo_epi8(load_pixel(prev + i), zero) : zero;
-    auto const mean = _mm_srli_epi16(_mm_add_epi16(a16, b16), 1);
-    auto const out  = _mm_add_epi8(load_pixel(src + i), _mm_packus_epi16(mean, zero));
-    store_pixel<Stride>(dst + i, out);
-    a16 = _mm_unpacklo_epi8(out, zero);
+    auto const up   = prev ? load_pixel(prev + i) : zero;
+    // PAVGB rounds up. PNG rounds down when the two low bits differ.
+    auto const odd  = _mm_and_si128(_mm_xor_si128(left, up), _mm_set1_epi8(1));
+    auto const mean = _mm_sub_epi8(_mm_avg_epu8(left, up), odd);
+    left            = _mm_add_epi8(load_pixel(src + i), mean);
+    store_pixel<Stride>(dst + i, left);
   }
   for (; i < n; ++i) {
     int const a = i >= Stride ? dst[i - Stride] : 0, b = prev ? prev[i] : 0;
@@ -245,22 +258,23 @@ template<unsigned Stride>
 auto unfilter_paeth_sse2(byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
   if (!prev) return unfilter_sub_sse2<Stride>(dst, src, n);
   for (unsigned k = 0; k < Stride; ++k) dst[k] = static_cast<byte>(src[k] + prev[k]);
-  auto const  zero     = _mm_setzero_si128();
-  auto const  distance = [](__m128i x, __m128i y) { return _mm_max_epi16(_mm_sub_epi16(x, y), _mm_sub_epi16(y, x)); };
-  auto        a16      = _mm_unpacklo_epi8(load_pixel<Stride>(dst), zero);
-  auto        c16      = _mm_unpacklo_epi8(load_pixel<Stride>(prev), zero);
-  std::size_t i        = Stride;
+  auto const  zero = _mm_setzero_si128();
+  auto        a16  = _mm_unpacklo_epi8(load_pixel<Stride>(dst), zero);
+  auto        c16  = _mm_unpacklo_epi8(load_pixel<Stride>(prev), zero);
+  std::size_t i    = Stride;
   for (; i + 4 <= n; i += Stride) {
-    auto const b16    = _mm_unpacklo_epi8(load_pixel(prev + i), zero);
-    auto const pa     = distance(b16, c16);
-    auto const pb     = distance(a16, c16);
-    auto const pc     = distance(_mm_add_epi16(a16, b16), _mm_add_epi16(c16, c16));
-    // Use strict comparisons so equal distances prefer left, then up, then upper left.
-    auto const skip_a = _mm_or_si128(_mm_cmpgt_epi16(pa, pb), _mm_cmpgt_epi16(pa, pc));
-    auto const skip_b = _mm_cmpgt_epi16(pb, pc);
-    auto const bc     = _mm_or_si128(_mm_andnot_si128(skip_b, b16), _mm_and_si128(skip_b, c16));
-    auto const pred   = _mm_or_si128(_mm_andnot_si128(skip_a, a16), _mm_and_si128(skip_a, bc));
-    auto const out    = _mm_add_epi8(load_pixel(src + i), _mm_packus_epi16(pred, zero));
+    auto const b16       = _mm_unpacklo_epi8(load_pixel(prev + i), zero);
+    // Paeth selects the opposite endpoint outside the middle third of
+    // [min(a,b), max(a,b)]. Equality prefers the endpoint over c.
+    auto const lo        = _mm_min_epi16(a16, b16);
+    auto const hi        = _mm_max_epi16(a16, b16);
+    auto const triple    = _mm_add_epi16(c16, _mm_add_epi16(c16, c16));
+    auto const t         = _mm_sub_epi16(_mm_sub_epi16(triple, b16), a16);
+    auto const above     = _mm_cmpgt_epi16(t, lo);
+    auto const below     = _mm_cmpgt_epi16(hi, t);
+    auto const endpoints = _mm_or_si128(_mm_andnot_si128(above, hi), _mm_andnot_si128(below, lo));
+    auto const pred      = _mm_or_si128(endpoints, _mm_and_si128(_mm_and_si128(above, below), c16));
+    auto const out       = _mm_add_epi8(load_pixel(src + i), _mm_packus_epi16(pred, zero));
     store_pixel<Stride>(dst + i, out);
     a16 = _mm_unpacklo_epi8(out, zero);
     c16 = b16;

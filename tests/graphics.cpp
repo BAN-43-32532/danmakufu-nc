@@ -1382,6 +1382,33 @@ auto images() -> void {
   byte_buffer       expected;
   for (int i = 0; i < 5; ++i) expected.insert(expected.end(), {10, 20, 30, 255, 40, 50, 60, 0});
   expect(data, image_format::png, expected);
+  // A four-pixel Sub prefix, carry into another block and a partial tail.
+  // Check Average and Paeth against the scalar PNG definitions on the same bytes.
+  for (unsigned channels : {3u, 4u}) {
+    byte_buffer encoded, pixels;
+    unsigned const width = 19, pitch = width * channels;
+    byte_buffer prior(pitch), current(pitch);
+    unsigned seed = 137;
+    for (unsigned y = 0; y < 64; ++y) {
+      unsigned const filter = y % 3 == 0 ? 1 : y % 3 == 1 ? 3 : 4;
+      encoded.push_back(static_cast<unsigned char>(filter));
+      for (unsigned i = 0; i < pitch; ++i) {
+        int const a = i < channels ? 0 : current[i - channels];
+        int const b = prior[i], c = i < channels ? 0 : prior[i - channels];
+        int const pa = std::abs(b - c), pb = std::abs(a - c), pc = std::abs(a + b - 2 * c);
+        int const pred = filter == 1 ? a : filter == 3 ? (a + b) / 2
+                          : pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+        seed = seed * 1664525u + 1013904223u;
+        current[i] = static_cast<unsigned char>(seed >> 24);
+        encoded.push_back(static_cast<unsigned char>(current[i] - pred));
+        pixels.push_back(current[i]);
+        if (channels == 3 && i % 3 == 2) pixels.push_back(255);
+      }
+      prior.swap(current);
+    }
+    auto const kind = static_cast<unsigned char>(channels == 4 ? 6 : 2);
+    expect(png({0, 0, 0, width, 0, 0, 0, 64, 8, kind, 0, 0, 0}, encoded), image_format::png, pixels);
+  }
   byte_buffer profile;
   chunk(profile, "iCCP", {1, 2, 3});
   profile.back() ^= 1;
