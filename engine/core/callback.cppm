@@ -2,21 +2,22 @@ export module dnc.engine.callback;
 import std;
 
 export namespace engine {
-// Snapshots keep a sink alive until the consumer finishes dispatching.
-// The callable never moves after registration, so the view remains valid.
+// Copies share the callable. The dispatch function never captures a borrowed reference.
 template<class Signature>
-class Callback {
-  std::shared_ptr<void>        owner_;
-  std::function_ref<Signature> call_;
+class Callback;
+
+template<class R, class... Args>
+class Callback<R(Args...)> {
+  std::shared_ptr<void> owner_;
+  R                     (*invoke_)(void*, Args...);
 
  public:
   template<class F>
-  requires std::constructible_from<std::function_ref<Signature>, F&>
-  explicit Callback(F fn): owner_(std::make_unique<F>(std::move(fn))), call_(*static_cast<F*>(owner_.get())) {}
+  requires std::is_invocable_r_v<R, F&, Args...> && (!std::same_as<F, Callback>) explicit Callback(F fn):
+    owner_(std::make_unique<F>(std::move(fn))), invoke_([](void* data, Args... args) -> R {
+      return std::invoke_r<R>(*static_cast<F*>(data), std::forward<Args>(args)...);
+    }) {}
 
-  template<class... Args>
-  auto operator()(Args&&... args) const -> decltype(auto) {
-    return call_(std::forward<Args>(args)...);
-  }
+  auto operator()(Args... args) const -> R { return invoke_(owner_.get(), std::forward<Args>(args)...); }
 };
 }  // namespace engine

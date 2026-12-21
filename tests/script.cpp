@@ -1279,20 +1279,27 @@ void host_expansion() {
     }
     return file;
   };
-  auto            identity = [](std::wstring path) { return path; };
-  IncludeExpander expander({read, identity, identity, L"/"});
-  auto            first = expander.expand(L"/main", root, lines, {}, {});
+  auto identity = [](std::wstring path) { return path; };
+  static_assert(std::is_empty_v<IncludeExpander>);
+  auto first = IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", root, lines, {}, {});
   check(first && reads == 2 && first->dependencies.inputs.size() == 2 && lines.path_at(2) == L"/sub/b");
-  auto valid = [&] { return expander.verify_expansion(first->seed, first->dependencies, first->root_lines); };
+  auto valid = [&] {
+    return IncludeExpander::verify_expansion(
+      {read, identity, identity, L"/"}, first->seed, first->dependencies, first->root_lines
+    );
+  };
   check(valid());
   files[L"/sub/b"] = "edit";
   check(!valid());
-  auto next = expander.expand(L"/main", root, lines, {}, {});
+  auto next = IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", root, lines, {}, {});
   check(next && next->dependencies.digest != first->dependencies.digest);
   files[L"/sub/b"] = "#include \"./a\"";
-  check(expander.expand(L"/main", root, lines, {}, {})->dependencies.inputs.size() == 2);
+  check(
+    IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", root, lines, {}, {})->dependencies.inputs.size()
+    == 2
+  );
   files.erase(L"/sub/b");
-  auto bad = expander.expand(L"/main", root, lines, {}, {});
+  auto bad = IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", root, lines, {}, {});
   check(!bad && bad.error().line == 2 && lines.path_at(2) == L"/sub/a" && bad.error().message.contains(L"/sub/b"));
 }
 

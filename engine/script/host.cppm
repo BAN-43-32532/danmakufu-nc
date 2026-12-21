@@ -59,23 +59,19 @@ struct Expanded {
   bool              manifest_hit{};
 };
 
-class IncludeExpander {
- public:
-  explicit IncludeExpander(IncludeCallbacks callbacks): callbacks_(callbacks) {}
-
+struct IncludeExpander {
   [[nodiscard]] static auto normalize(std::span<char const> bytes) -> std::vector<char>;
-  [[nodiscard]] auto        verify_expansion(std::uint64_t seed, Expansion const& saved, int root_lines) const -> bool;
-  [[nodiscard]] auto        expand(
+  [[nodiscard]] static auto
+  verify_expansion(IncludeCallbacks callbacks, std::uint64_t seed, Expansion const& saved, int root_lines) -> bool;
+  [[nodiscard]] static auto expand(
+    IncludeCallbacks      callbacks,
     std::wstring const&   path,
     std::span<char const> source,
     LineMap&              lines,
     Cache                 cache,
     DialectProfile const& profile,
     bool                  force_text = false
-  ) const -> std::expected<Expanded, IncludeError>;
-
- private:
-  IncludeCallbacks callbacks_;
+  ) -> std::expected<Expanded, IncludeError>;
 };
 
 // An imported replay area may outlive its original store. Disconnect the

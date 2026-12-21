@@ -251,9 +251,9 @@ struct IncludeBridge {
       return std::unexpected(ReadError::encoding);
     return file;
   }
-  auto expander() -> IncludeExpander {
+  auto callbacks() & -> IncludeCallbacks {
     static constexpr auto canonical=[](std::wstring path){return PathProperty::GetUnique(path);};
-    return IncludeExpander({*this,canonical,disk_name,root});
+    return {*this,canonical,disk_name,root};
   }
 };
 }
@@ -265,7 +265,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
     ::engine::script::Cache cache{std::wstring(script_engine::directory()),dependency_hash_^overlay_key_};
     if(auto* p=woo::Profile::get();p&&p->detail)cache.times=&p->cache_times;
     engine_->SetScriptFileLineMap(new ScriptFileLineMap());
-    auto result=bridge.expander().expand(engine_->GetPath(),source,*engine_->LineMap(),cache,profile_,expand_text_);
+    auto result=engine::script::IncludeExpander::expand(bridge.callbacks(),engine_->GetPath(),source,*engine_->LineMap(),cache,profile_,expand_text_);
     if(!result){
         auto& error=result.error();
         if(error.line){
@@ -318,8 +318,8 @@ bool ScriptClientBase::SetSourceFromFile(std::wstring path)
         IncludeBridge bridge{&files};
         std::uint64_t hash{};
         if(cached!=NULL && files.CachedInclude(path,cached->root_size,hash,&bridge.batch) &&
-           (hash^cached->root_size)==cached->root_digest &&
-           bridge.expander().verify_expansion(cached->seed,cached->dependencies,cached->root_lines)){
+           (hash^cached->root_size)==cached->root_digest && engine::script::IncludeExpander::verify_expansion(
+               bridge.callbacks(),cached->seed,cached->dependencies,cached->root_lines)){
             engine_=cached;
             return true;
         }

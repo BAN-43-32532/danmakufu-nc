@@ -135,13 +135,18 @@ auto IncludeExpander::normalize(std::span<char const> bytes) -> std::vector<char
   return encode(decoded->text);
 }
 
-auto IncludeExpander::verify_expansion(std::uint64_t seed, Expansion const& saved, int root_lines) const -> bool {
+auto IncludeExpander::verify_expansion(
+  IncludeCallbacks callbacks,
+  std::uint64_t    seed,
+  Expansion const& saved,
+  int              root_lines
+) -> bool {
   auto lines = static_cast<std::uint64_t>(root_lines);
   for (auto const& dep: saved.inputs) {
     if (!dep.line || !dep.count || dep.line > lines || lines + dep.count > std::numeric_limits<int>::max())
       return false;
     lines    += dep.count - 1;
-    auto file = callbacks_.read(dep.path, dep.size);
+    auto file = callbacks.read(dep.path, dep.size);
     if (!file || file->size != dep.size) return false;
     seed = hash_include(seed, dep.path, *file);
   }
@@ -149,15 +154,16 @@ auto IncludeExpander::verify_expansion(std::uint64_t seed, Expansion const& save
 }
 
 auto IncludeExpander::expand(
+  IncludeCallbacks      callbacks,
   std::wstring const&   path,
   std::span<char const> source,
   LineMap&              lines,
   Cache                 cache,
   DialectProfile const& profile,
   bool                  force_text
-) const -> std::expected<Expanded, IncludeError> {
+) -> std::expected<Expanded, IncludeError> {
   Expanded   out;
-  auto const key = cache.directory.empty() || path.empty() ? path : callbacks_.disk_name(path);
+  auto const key = cache.directory.empty() || path.empty() ? path : callbacks.disk_name(path);
   out.seed       = fingerprint(
     std::as_bytes(std::span(key)), profile.fingerprint(cache.key) ^ std::to_underlying(text::script_codepage())
   );
@@ -179,7 +185,7 @@ auto IncludeExpander::expand(
   if (!force_text && !cache.directory.empty() && !path.empty() && cache.read(manifest)) {
     {
       CacheTimer timer(cache.times, 7);
-      out.manifest_hit = verify_expansion(out.seed, manifest, out.root_lines);
+      out.manifest_hit = verify_expansion(callbacks, out.seed, manifest, out.root_lines);
     }
     if (out.manifest_hit) {
       CacheTimer timer(cache.times, 13);
@@ -241,17 +247,17 @@ auto IncludeExpander::expand(
     auto name = body.substr(first + 1, end - first - 2);
     for (auto pos = name.find(L"\\\""); pos != name.npos; pos = name.find(L"\\\"", pos + 1)) name.erase(pos, 1);
     if (name.starts_with(L"../") || name.starts_with(L"..\\")) name.insert(0, L"./");
-    auto const module_dir = callbacks_.module_directory;
+    auto const module_dir = callbacks.module_directory;
     if (name.contains(L"./") || name.contains(L".\\")) {
       auto const owner = lines.path_at(line);
       auto const dir   = owner.substr(0, owner.find_last_of(L"/\\") + 1);
       name             = std::wstring(dir.substr(std::min(module_dir.size(), dir.size()))) + name.substr(2);
     }
     name.insert(0, module_dir);
-    name = callbacks_.canonical(std::move(name));
+    name = callbacks.canonical(std::move(name));
     std::wstring replacement;
     if (seen.insert(name).second) {
-      auto file = callbacks_.read(name, std::nullopt);
+      auto file = callbacks.read(name, std::nullopt);
       if (!file && file.error() == ReadError::missing)
         return error(
           line,
@@ -288,7 +294,6 @@ enum class Tag : std::int32_t { real, character, boolean, array };
 
 struct Decoder {
   std::span<std::byte const> bytes;
-  RecordTypes                types;
 
   template<class T>
   auto take() -> T {
@@ -298,7 +303,7 @@ struct Decoder {
     return value;
   }
 
-  auto read(unsigned depth) -> Value {
+  auto read(unsigned depth, RecordTypes const& types) -> Value {
     if (depth > 128 || bytes.size() < sizeof(Tag)) return {};
     auto const tag = take<Tag>();
     if (tag == Tag::real && bytes.size() >= sizeof(double)) return Value(take<double>());
@@ -321,7 +326,7 @@ struct Decoder {
     Value        array;
     std::wstring units;
     for (std::uint32_t i = 0; i < count; ++i) {
-      auto item = read(depth + 1);
+      auto item = read(depth + 1, types);
       if (item.kind() == Kind::empty) return {};
       if (item.kind() == Kind::character) {
         if (array.is_array()) return {};
@@ -390,8 +395,8 @@ auto encode_record(Value const& item) -> std::vector<std::byte> {
 }
 
 auto decode_record(std::span<std::byte const> bytes, RecordTypes types) -> Value {
-  Decoder decoder{bytes, types};
-  auto    result = decoder.read(0);
+  Decoder decoder{bytes};
+  auto    result = decoder.read(0, types);
   if (!decoder.bytes.empty()) return {};
   return result;
 }
