@@ -2,7 +2,6 @@ module;
 #include <cerrno>
 #include <climits>
 #include <cstdint>
-#include <cstdio>
 
 module dnc.engine.audio;
 import std;
@@ -27,8 +26,8 @@ struct Input {
 
   auto relative(Offset offset_from) -> bool {
     auto const [delta, origin] = offset_from;
-    if (origin != SEEK_SET && origin != SEEK_CUR && origin != SEEK_END) return false;
-    auto const base = origin == SEEK_CUR ? tell() : origin == SEEK_END ? length : 0;
+    if (origin != ov_seek_set && origin != ov_seek_cur && origin != ov_seek_end) return false;
+    auto const base = origin == ov_seek_cur ? tell() : origin == ov_seek_end ? length : 0;
     if (delta < 0) {
       auto const back = 0 - static_cast<std::uint64_t>(delta);
       return back <= base && seek(base - back);
@@ -109,7 +108,7 @@ struct Mp3Decoder {
 
   auto open(Input& input) -> StreamInfo {
     auto const reposition = [](void* p, int delta, drmp3_seek_origin origin) -> drmp3_bool32 {
-      int const base = origin == DRMP3_SEEK_CUR ? SEEK_CUR : origin == DRMP3_SEEK_END ? SEEK_END : SEEK_SET;
+      int const base = origin == DRMP3_SEEK_CUR ? ov_seek_cur : origin == DRMP3_SEEK_END ? ov_seek_end : ov_seek_set;
       return static_cast<Input*>(p)->relative({delta, base});
     };
     auto const position = [](void* p, drmp3_int64* cursor) -> drmp3_bool32 {

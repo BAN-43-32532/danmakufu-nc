@@ -7,6 +7,7 @@ module;
 #else
 #  include <cerrno>
 #  include <fcntl.h>
+#  include <stdio.h>  // POSIX renameat
 #  include <sys/stat.h>
 #  include <unistd.h>
 #endif
@@ -52,7 +53,7 @@ auto file_size(Path const& path) noexcept -> std::expected<std::uint64_t, Error>
     || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
   )
     return std::unexpected(Error::size);
-  return (std::uint64_t{info.nFileSizeHigh} << 32) | info.nFileSizeLow;
+  return (std::uint64_t{info.nFileSizeHigh} << 32u) | info.nFileSizeLow;
 #else
   struct stat info{};
   if (::stat(path.c_str(), &info) != 0 || S_ISDIR(info.st_mode) || info.st_size < 0)
@@ -94,7 +95,7 @@ auto replace(Path const& from, Path const& to, bool durable) noexcept -> Status 
   auto const flags = MOVEFILE_REPLACE_EXISTING | (durable ? MOVEFILE_WRITE_THROUGH : 0);
   if (!MoveFileExW(from.c_str(), to.c_str(), flags)) return std::unexpected(Error::replace);
 #else
-  if (std::rename(from.c_str(), to.c_str()) != 0) return std::unexpected(Error::replace);
+  if (::renameat(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str()) != 0) return std::unexpected(Error::replace);
   if (durable) {
     // The staged file is already synced. Persist its new directory entry too.
     auto const parent = std::filesystem::path(to).parent_path();

@@ -1685,7 +1685,8 @@ auto VulkanBackend::create_texture(
   if (!impl_ || !impl_->valid()) return unavailable;
   if (format > pixel_format::r8_unorm) return std::unexpected(error::unsupported_format);
   auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
-  if (!width || !height || width > 16384 || height > 16384 || bytes.size() != std::size_t{width} * height * channels)
+  auto const limit    = std::min(16384u, impl_->properties.limits.maxImageDimension2D);
+  if (!width || !height || width > limit || height > limit || bytes.size() != std::size_t{width} * height * channels)
     return bad_argument;
   auto const type = channels == 1                       ? VK_FORMAT_R8_UNORM
                   : format == pixel_format::bgra8_unorm ? VK_FORMAT_B8G8R8A8_UNORM
@@ -1708,11 +1709,12 @@ auto VulkanBackend::create_render_target(unsigned w, unsigned h) -> result<Rende
 
 auto VulkanBackend::create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle> {
   if (!impl_ || !impl_->valid()) return unavailable;
+  auto const limit = std::min(16384u, impl_->properties.limits.maxImageDimension2D);
   if (
     !desc.width
     || !desc.height
-    || desc.width > 16384
-    || desc.height > 16384
+    || desc.width > limit
+    || desc.height > limit
     || (desc.sample_count != 1 && desc.sample_count != 4)
   )
     return bad_argument;

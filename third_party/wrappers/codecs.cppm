@@ -1,4 +1,5 @@
 module;
+#include <cstdio>
 #include <dr_mp3.h>
 #include <vorbis/vorbisfile.h>
 export module dnc.vendor.codecs;
@@ -28,6 +29,9 @@ export using ::ov_pcm_tell;
 export using ::ov_pcm_total;
 export using ::ov_read_float;
 export using ::ov_streams;
+export inline constexpr auto ov_seek_set = SEEK_SET;
+export inline constexpr auto ov_seek_cur = SEEK_CUR;
+export inline constexpr auto ov_seek_end = SEEK_END;
 export inline constexpr auto ov_hole = OV_HOLE;
 export inline constexpr auto drmp3_true = DRMP3_TRUE;
 export inline constexpr auto drmp3_uint64_max = DRMP3_UINT64_MAX;
