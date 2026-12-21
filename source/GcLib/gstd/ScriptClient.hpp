@@ -9,6 +9,7 @@
 #include "Script.hpp"
 #include "Thread.hpp"
 import dnc.engine.world;
+import dnc.engine.script.client;
 import dnc.engine.script.host;
 
 namespace gstd {
@@ -18,16 +19,13 @@ class ScriptCommonDataManager;
 /**********************************************************
 //ScriptEngineData
 **********************************************************/
-class ScriptEngineData {
+class ScriptEngineData : public engine::script::SourceStamp {
 public:
 	ScriptEngineData();
 	virtual ~ScriptEngineData();
 
 	void SetPath(std::wstring path) { path_ = path; }
 	std::wstring GetPath() { return path_; }
-  bool manifest{}; std::uint64_t root_digest{}, bindings{}, seed{};
-  unsigned root_size{}; int root_lines{};
-  ::engine::script::Expansion dependencies;
 	void SetSource(std::vector<char> source);
 	std::vector<char>& GetSource() { return source_; }
 	int GetEncoding() { return encoding_; }
@@ -56,10 +54,8 @@ public:
 
 	void AddCache(std::wstring name, ref_count_ptr<ScriptEngineData> data);
 	ref_count_ptr<ScriptEngineData> GetCache(std::wstring const& name, std::uint64_t key);
-    std::mutex gate_;
-
-protected:
-	std::map<std::wstring, ref_count_ptr<ScriptEngineData>> cache_;
+private:
+  engine::script::CompilationCache<ref_count_ptr<ScriptEngineData>> cache_;
 };
 
 /**********************************************************
@@ -115,7 +111,7 @@ public:
 	    if (machine_) machine_->raise_error(error);
 	    else fail(std::move(error));
 	}
-	void Terminate(std::wstring error) { machine_->terminate(error); }
+	void Terminate(std::wstring error) { if(machine_) machine_->terminate(error); }
 	_int64 GetScriptID() { return idScript_; }
 	int GetThreadCount();
 
@@ -212,15 +208,16 @@ protected:
 	    return false;
 	}
 	gstd::ref_count_ptr<ScriptEngineCache> cache_;
-	std::uint64_t dependency_hash_{};
-  bool manifest_hit_{},expand_text_{};
+	engine::script::Compilation compilation_;
+  std::uint64_t& dependency_hash_=compilation_.digest;
  gstd::ref_count_ptr<ScriptEngineData> engine_;
   struct DirectoryCache {
     ref_count_ptr<ScriptFileLineMap> map;
     int first{}, last{};
     value directory;
   } directory_cache_;
-	script_machine* machine_;
+	engine::script::Execution execution_;
+  script_machine* machine_{};
 
 	std::vector<function> func_;
     ::engine::script::DialectProfile const profile_;

@@ -32,6 +32,7 @@ ScriptManager::ScriptManager()
 }
 ScriptManager::~ScriptManager()
 {
+    group_.detach();
 	FileManager::GetBase()->RemoveLoadThreadListener(this);
 	FileManager::GetBase()->WaitForThreadLoadComplete();
 }
@@ -42,10 +43,9 @@ void ScriptManager::Work()
 }
 void ScriptManager::Work(int targetType)
 {
-    registry_.work(targetType,[&](Owner const& script,bool ending){
+    group_.work(targetType,[&](Owner const& script,bool ending,char const* event){
         if(ending && script->TakeObjectDelete() && script->GetObjectManager()!=NULL)
             script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
-        auto event=ending?"Finalize":"MainLoop";
         if(!script->IsEventExists(event)||script->Run(event))return true;
         SetError(script->GetErrorMessage());
         return false;
@@ -77,12 +77,10 @@ void ScriptManager::CloseScriptOnType(int type){
 }
 bool ScriptManager::IsCloseScript(_int64 id){return registry_.closed(id);}
 int ScriptManager::GetAllScriptThreadCount(){
-    int result=0;
-    for(auto const& script:listScriptRun_)result+=script->GetThreadCount();
-    return result;
+    return group_.threads([](Owner const& script){return script->GetThreadCount();});
 }
 void ScriptManager::TerminateScriptAll(std::wstring message){
-    for(auto const& script:listScriptRun_)script->Terminate(message);
+    group_.terminate([&](Owner const& script){script->Terminate(message);});
 }
 _int64 ScriptManager::_LoadScript(std::wstring path, ref_count_ptr<ManagedScript> script)
 {
@@ -141,20 +139,10 @@ void ScriptManager::CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::Lo
 }
 void ScriptManager::RequestEventAll(int type, std::span<gstd::value const> listValue)
 {
-    auto send=[&](auto& listeners){
-        for(auto& owner:listeners){
-            if(owner->IsEndScript())continue;
-            auto keep=owner;
-            keep->RequestEvent(type, listValue);
-            if (keep->IsError()) return;
-        }
-    };
-    send(listScriptRun_);
-    for(auto it=listRelativeManager_.begin();it!=listRelativeManager_.end();){
-        auto manager=*it;
-        if(manager!=NULL){send(manager->listScriptRun_);++it;}
-        else it=listRelativeManager_.erase(it);
-    }
+    group_.broadcast([&](Owner const& owner){
+        owner->RequestEvent(type,listValue);
+        return !owner->IsError();
+    });
 }
 gstd::value ScriptManager::GetScriptResult(_int64 idScript)
 {
@@ -162,8 +150,7 @@ gstd::value ScriptManager::GetScriptResult(_int64 idScript)
 }
 void ScriptManager::AddRelativeScriptManagerMutual(gstd::ref_count_weak_ptr<ScriptManager> manager1, gstd::ref_count_weak_ptr<ScriptManager> manager2)
 {
-	manager1->AddRelativeScriptManager(manager2);
-	manager2->AddRelativeScriptManager(manager1);
+    if(manager1!=NULL && manager2!=NULL) manager1->group_.mutual(manager1->group_,manager2->group_);
 }
 
 /**********************************************************

@@ -28,15 +28,14 @@ ScriptEngineCache::ScriptEngineCache()=default;
 ScriptEngineCache::~ScriptEngineCache()=default;
 void ScriptEngineCache::Clear()
 {
-	std::lock_guard guard(gate_);cache_.clear();
+    cache_.clear();
 }
 void ScriptEngineCache::AddCache(std::wstring name, ref_count_ptr<ScriptEngineData> data)
 {
-	std::lock_guard guard(gate_);cache_[name] = data;
+    cache_.publish(std::move(name),std::move(data));
 }
 ref_count_ptr<ScriptEngineData> ScriptEngineCache::GetCache(std::wstring const& name,std::uint64_t key){
-    std::lock_guard guard(gate_);auto it=cache_.find(name);
-    return it!=cache_.end() && it->second->bindings==key ? it->second : ref_count_ptr<ScriptEngineData>{};
+    return cache_.find(name,key);
 }
 
 script_type_manager ScriptClientBase::typeManagerDefault_;
@@ -66,7 +65,7 @@ ScriptClientBase::ScriptClientBase(::engine::script::DialectProfile profile): pr
 }
 ScriptClientBase::~ScriptClientBase()
 {
-    delete machine_;
+    execution_.reset();
 	machine_ = NULL;
 	engine_ = NULL;
 }
@@ -114,27 +113,14 @@ std::wstring ScriptClientBase::_GetErrorLineSource(int line)
   if(engine_->manifest){
     engine_->manifest=false;
     dependency_hash_=engine_->root_digest;
-    expand_text_=true;
+    compilation_.force_text=true;
     auto const saved=engine_->GetScriptFileLineMap();
     auto full = _Include(engine_->GetSource());
     engine_->SetScriptFileLineMap(saved);
     if (full.empty()) return {};
     engine_->SetSource(std::move(full));
   }
-	auto const& source = engine_->GetSource();
-	if (source.size() < 2) return {};
-	std::wstring text((source.size() - 2) / 2, L'\0');
-	memcpy(text.data(), source.data() + 2, text.size() * 2);
-	std::wstring_view rest(text);
-	while (--line) {
-		auto const next = rest.find(L'\n');
-		if (next == rest.npos) return {};
-		rest.remove_prefix(next + 1);
-	}
-	std::wstring result;
-	while (!rest.empty() && rest.front() && rest.front() != L'\r' && rest.front() != L'\n' && result.size() < 256)
-		engine::text::append_point(result, engine::text::take_point(rest));
-	return result;
+    return engine::script::error_source(engine_->GetSource(),line);
 }
 
 struct FileManager::IncludeBatch {
@@ -265,7 +251,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
     ::engine::script::Cache cache{std::wstring(script_engine::directory()),dependency_hash_^overlay_key_};
     if(auto* p=woo::Profile::get();p&&p->detail)cache.times=&p->cache_times;
     engine_->SetScriptFileLineMap(new ScriptFileLineMap());
-    auto result=engine::script::IncludeExpander::expand(bridge.callbacks(),engine_->GetPath(),source,*engine_->LineMap(),cache,profile_,expand_text_);
+    auto result=engine::script::IncludeExpander::expand(bridge.callbacks(),engine_->GetPath(),source,*engine_->LineMap(),cache,profile_,compilation_.force_text);
     if(!result){
         auto& error=result.error();
         if(error.line){
@@ -274,7 +260,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
         }else fail(std::move(error.message));
         return {};
     }
-    manifest_hit_=result->manifest_hit;
+    compilation_.hit=result->manifest_hit;
     dependency_hash_=result->dependencies.digest;
     if(cache_!=NULL){
         engine_->root_lines=result->root_lines;
@@ -286,7 +272,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 bool ScriptClientBase::_CreateEngine()
 {
 	woo::Measure timer(woo::Profile::compile);
-    delete machine_;
+    execution_.reset();
 	machine_ = NULL;
 
 	std::vector<char>& source = engine_->GetSource();
@@ -296,7 +282,7 @@ bool ScriptClientBase::_CreateEngine()
  if(!script_engine::directory().empty() && !engine_->GetPath().empty()){
   cache.directory=script_engine::directory();
   cache.key=dependency_hash_;
-  cache.manifest=manifest_hit_;
+  cache.manifest=compilation_.hit;
  }
  ref_count_ptr<script_engine> engine = new script_engine(&typeManagerDefault_, source, func_.size(), func_.data(),std::move(cache),profile_);
 	if(engine->need_source)return false;
@@ -308,7 +294,7 @@ bool ScriptClientBase::SetSourceFromFile(std::wstring path)
 	woo::Measure timer(woo::Profile::preprocess);
 	bError_ = false;
 	errorMessage_.clear();
-	delete machine_;
+	execution_.reset();
 	machine_ = nullptr;
 	if (path.empty()) return fail(ErrorUtility::GetFileNotFoundErrorMessage(path));
 	path = PathProperty::GetUnique(path);
@@ -318,8 +304,7 @@ bool ScriptClientBase::SetSourceFromFile(std::wstring path)
         IncludeBridge bridge{&files};
         std::uint64_t hash{};
         if(cached!=NULL && files.CachedInclude(path,cached->root_size,hash,&bridge.batch) &&
-           (hash^cached->root_size)==cached->root_digest && engine::script::IncludeExpander::verify_expansion(
-               bridge.callbacks(),cached->seed,cached->dependencies,cached->root_lines)){
+           compilation_.verify(*cached.GetPointer(),bridge.callbacks(),hash)){
             engine_=cached;
             return true;
         }
@@ -353,7 +338,7 @@ bool ScriptClientBase::SetSource(std::vector<char>& source)
 {
 	bError_ = false;
 	errorMessage_.clear();
-	delete machine_;
+	execution_.reset();
 	machine_ = nullptr;
 	woo::Measure timer(woo::Profile::preprocess);
 	dependency_hash_=::engine::script::fingerprint(std::as_bytes(std::span(source)))^source.size();
@@ -373,24 +358,14 @@ bool ScriptClientBase::Compile()
     if (bError_) return false;
     if (cache_ != NULL && engine_->GetEngine() != NULL && engine_->bindings != registry_ && !SetSourceFromFile(engine_->GetPath())) return false;
 	if (engine_->GetEngine() == NULL) {
-    auto const root=dependency_hash_;
-    manifest_hit_=expand_text_=false;
-    auto source = _Include(engine_->GetSource());
-    if (bError_) return false;
-    engine_->root_digest = root;
-    if(cache_!=NULL)engine_->bindings=registry_;
-    if(!manifest_hit_) engine_->SetSource(std::move(source));
-    if(!_CreateEngine()){
-      // Missing or corrupt IR: reconstruct from the verified root and VFS.
-      dependency_hash_=root;
-      manifest_hit_=false;
-      expand_text_=true;
-      source=_Include(engine_->GetSource());
-      if (bError_) return false;
-      engine_->SetSource(std::move(source));
-      if (!_CreateEngine()) return fail(L"Cannot compile " + engine_->GetPath());
-    }
-		engine_->manifest=manifest_hit_;
+    auto ok=compilation_.compile(*engine_.GetPointer(),cache_!=NULL?registry_:0,
+      [&](bool force){
+        auto source=_Include(engine_->GetSource());
+        if(bError_)return false;
+        if(force||!compilation_.hit)engine_->SetSource(std::move(source));
+        return true;
+      },[&]{return _CreateEngine();});
+    if(!ok)return bError_?false:fail(L"Cannot compile "+engine_->GetPath());
     if (engine_->GetEngine()->get_error()) {
 			_RaiseErrorFromEngine();
 			return false;
@@ -400,26 +375,19 @@ bool ScriptClientBase::Compile()
 		}
 	}
 
-    delete machine_;
-	machine_ = new script_machine(engine_->GetEngine().GetPointer());
-	if (machine_->get_error()) {
-		_RaiseErrorFromMachine();
-		return false;
-	}
-	machine_->data = this;
-	return true;
+    auto ok=execution_.attach(engine_->GetEngine().GetPointer(),this);
+    machine_=execution_.get();
+    if(!machine_)return fail(L"Cannot create virtual machine");
+    if(!ok)_RaiseErrorFromMachine();
+    return ok;
 }
 
 bool ScriptClientBase::Run()
 {
-	if (bError_ || !machine_)
-		return false;
-	machine_->run();
-	if (machine_->get_error()) {
-		_RaiseErrorFromMachine();
-		return false;
-	}
-	return true;
+    if(bError_||!machine_)return false;
+    if(execution_.run())return true;
+    _RaiseErrorFromMachine();
+    return false;
 }
 
 bool ScriptClientBase::Run(std::string target)
@@ -434,13 +402,9 @@ bool ScriptClientBase::Run(std::string target)
 		return false;
 	}
 
-	if (!Run()) return false;
-	machine_->call(target);
-	if (machine_->get_error()) {
-		_RaiseErrorFromMachine();
-		return false;
-	}
-	return true;
+    if(execution_.run(target))return true;
+    _RaiseErrorFromMachine();
+    return false;
 }
 bool ScriptClientBase::IsEventExists(std::string name)
 {

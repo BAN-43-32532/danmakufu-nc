@@ -48,15 +48,14 @@ public:
 	virtual gstd::ref_count_ptr<ManagedScript> Create(int type) = 0;
 	virtual void RequestEventAll(int type, std::span<gstd::value const> listValue = {});
 	gstd::value GetScriptResult(_int64 idScript);
-	void AddRelativeScriptManager(gstd::ref_count_weak_ptr<ScriptManager> manager) { listRelativeManager_.push_back(manager); }
+    void AddRelativeScriptManager(gstd::ref_count_weak_ptr<ScriptManager> manager) { if(manager!=NULL) group_.link(manager->group_); }
 	static void AddRelativeScriptManagerMutual(gstd::ref_count_weak_ptr<ScriptManager> manager1, gstd::ref_count_weak_ptr<ScriptManager> manager2);
 
 protected:
     using Owner=gstd::ref_count_ptr<ManagedScript>;
-    using Registry=engine::script::ScriptRegistry<Owner,gstd::value,ScriptHooks,std::list<Owner>>;
-    Registry registry_{gstd::script_engine::script_sequence()};
+    engine::script::ScriptGroup<Owner,gstd::value,ScriptHooks,std::list<Owner>> group_{gstd::script_engine::script_sequence()};
+    decltype(group_.table()) registry_=group_.table();
     std::list<Owner>& listScriptRun_=registry_.running();
-	std::list<gstd::ref_count_weak_ptr<ScriptManager>> listRelativeManager_;
 
 	int mainThreadID_;
 
