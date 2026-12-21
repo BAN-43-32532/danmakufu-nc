@@ -31,9 +31,9 @@ The static LLFIO library uses the pinned quickcpplib and Outcome submodules. To 
 
 ```powershell
 git submodule update --init
-foreach ($name in "llfio", "quickcpplib", "outcome") {
-    git -C "third_party/$name" submodule update --init -- include
-}
+git -C third_party/llfio submodule update --init -- include
+git -C third_party/outcome submodule update --init -- include
+git -C third_party/quickcpplib submodule update --init -- include
 ```
 
 MinGW builds use the upstream option to exclude LLFIO mapped files. The archive reader keeps its Win32 read-only mapping. LLFIO headers are private to the static library and its bridge.

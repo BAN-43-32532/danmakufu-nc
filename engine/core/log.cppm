@@ -23,7 +23,7 @@ class FileLog {
   ~FileLog();
   FileLog(FileLog const&)                                  = delete;
   auto               operator=(FileLog const&) -> FileLog& = delete;
-  [[nodiscard]] auto open(std::filesystem::path path, std::uint64_t limit = 10ULL * 1024 * 1024) -> status;
+  [[nodiscard]] auto open(std::filesystem::path::string_type path, std::uint64_t limit = 10ULL * 1024 * 1024) -> status;
   auto               set_limit(std::uint64_t bytes) noexcept -> void;
   auto               set_min_level(Level level) noexcept -> void;
   auto               write(std::string_view message, Level level = Level::info, std::string_view channel = {}) -> void;

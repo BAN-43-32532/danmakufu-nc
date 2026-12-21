@@ -74,7 +74,7 @@ struct FileLog::Impl {
   };
 
   FileLog&                   owner;
-  std::filesystem::path      path, backup;
+  io::Path                   path, backup;
   std::atomic<std::uint64_t> limit{};
   std::mutex                 mutex;
   bridge::Queue*             queue{};
@@ -148,17 +148,21 @@ struct FileLog::Impl {
     std::tm    local{};
     if (!file || !to_local_time(time, local)) failed = true;
     else {
-      auto line = std::format(
-        "{:04}/{:02}/{:02} {:02}:{:02}:{:02}.{:03} [{}]",
-        local.tm_year + 1900,
-        local.tm_mon + 1,
-        local.tm_mday,
-        local.tm_hour,
-        local.tm_min,
-        local.tm_sec,
-        millis,
-        labels[std::to_underlying(record.level)]
-      );
+      auto line = std::string{};
+      line.reserve(32 + record.channel.size() + record.message.size());
+      auto const append = [&](auto value, char separator, std::size_t width = 2) {
+        auto const digits = std::to_string(value);
+        if (digits.size() < width) line.append(width - digits.size(), '0');
+        line.append(digits).push_back(separator);
+      };
+      append(local.tm_year + 1900, '/', 4);
+      append(local.tm_mon + 1, '/');
+      append(local.tm_mday, ' ');
+      append(local.tm_hour, ':');
+      append(local.tm_min, ':');
+      append(local.tm_sec, '.');
+      append(millis, ' ', 3);
+      line.append("[").append(labels[std::to_underlying(record.level)]).append("]");
       if (!record.channel.empty()) line.append("[").append(record.channel).append("]");
       line.append(" ").append(record.message).append("\r\n");
       if (!file.write(size, std::as_bytes(std::span(line)))) failed = true;
@@ -170,7 +174,7 @@ struct FileLog::Impl {
 
   auto finish_run() -> void {
     if (repeats) {
-      previous->message = std::format("[repeated {} times]", repeats);
+      previous->message = "[repeated " + std::to_string(repeats) + " times]";
       emit(*previous);
       repeats = 0;
     }
@@ -220,7 +224,7 @@ auto FileLog::current() -> std::shared_ptr<Impl> {
   return impl_;
 }
 
-auto FileLog::open(std::filesystem::path path, std::uint64_t limit) -> status {
+auto FileLog::open(io::Path path, std::uint64_t limit) -> status {
   if (consumer == this) return std::unexpected(error::invalid_handle);
   std::lock_guard       lifecycle(lifecycle_);
   std::shared_ptr<Impl> old;
@@ -232,7 +236,7 @@ auto FileLog::open(std::filesystem::path path, std::uint64_t limit) -> status {
   std::shared_ptr<Impl> next = std::make_unique<Impl>(*this);
   next->path                 = std::move(path);
   next->backup               = next->path;
-  next->backup              += "_";
+  next->backup              += std::filesystem::path::value_type{'_'};
   next->limit                = limit;
   if (!next->start()) return std::unexpected(error::platform_unavailable);
   std::lock_guard lock(mutex_);

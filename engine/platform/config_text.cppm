@@ -126,9 +126,26 @@ struct CacheResult {
   static auto cleared(unsigned files, unsigned long long bytes, unsigned failures) -> CacheResult {
     return {
       !failures,
-      {std::format(L"Removed {} files, freed {} bytes, {} failed.", files, bytes, failures),
-                std::format(L"清除 {} 个缓存文件，释放 {} 字节，失败 {}", files, bytes, failures),
-                std::format(L"{} ファイルを削除、{} バイト解放、失敗 {} 件", files, bytes, failures)}
+      {L"Removed "
+         + std::to_wstring(files)
+         + L" files, freed "
+         + std::to_wstring(bytes)
+         + L" bytes, "
+         + std::to_wstring(failures)
+         + L" failed.",
+                L"清除 "
+         + std::to_wstring(files)
+         + L" 个缓存文件，释放 "
+         + std::to_wstring(bytes)
+         + L" 字节，失败 "
+         + std::to_wstring(failures),
+                L""
+         + std::to_wstring(files)
+         + L" ファイルを削除、"
+         + std::to_wstring(bytes)
+         + L" バイト解放、失敗 "
+         + std::to_wstring(failures)
+         + L" 件"}
     };
   }
 
@@ -141,21 +158,36 @@ struct CacheResult {
     result.success     = ok;
     auto& [en, zh, ja] = result.status;
     if (ok && s.warnings) {
-      en += std::format(L" (warnings: {})", s.warnings);
-      zh += std::format(L"（含 {} 条告警）", s.warnings);
-      ja += std::format(L"（警告 {} 件）", s.warnings);
+      en += L" (warnings: " + std::to_wstring(s.warnings) + L")";
+      zh += L"（含 " + std::to_wstring(s.warnings) + L" 条告警）";
+      ja += L"（警告 " + std::to_wstring(s.warnings) + L" 件）";
     }
-    en += std::format(L"  Scripts {}  Shaders {}  Native images {}", s.scripts, s.shaders, images);
-    zh += std::format(L"  脚本 {}  着色器 {}  原生映像 {}", s.scripts, s.shaders, images);
-    ja += std::format(L"  スクリプト {}  シェーダー {}  ネイティブイメージ {}", s.scripts, s.shaders, images);
+    en += L"  Scripts "
+        + std::to_wstring(s.scripts)
+        + L"  Shaders "
+        + std::to_wstring(s.shaders)
+        + L"  Native images "
+        + std::to_wstring(images);
+    zh += L"  脚本 "
+        + std::to_wstring(s.scripts)
+        + L"  着色器 "
+        + std::to_wstring(s.shaders)
+        + L"  原生映像 "
+        + std::to_wstring(images);
+    ja += L"  スクリプト "
+        + std::to_wstring(s.scripts)
+        + L"  シェーダー "
+        + std::to_wstring(s.shaders)
+        + L"  ネイティブイメージ "
+        + std::to_wstring(images);
     if (ok) {
-      en += std::format(L"  Skipped fragments {}", s.fragments);
-      zh += std::format(L"  跳过片段 {}", s.fragments);
-      ja += std::format(L"  スキップした断片 {}", s.fragments);
+      en += L"  Skipped fragments " + std::to_wstring(s.fragments);
+      zh += L"  跳过片段 " + std::to_wstring(s.fragments);
+      ja += L"  スキップした断片 " + std::to_wstring(s.fragments);
     } else {
-      en += std::format(L"  Failures {}", s.errors);
-      zh += std::format(L"  失败 {}", s.errors);
-      ja += std::format(L"  失敗 {}", s.errors);
+      en += L"  Failures " + std::to_wstring(s.errors);
+      zh += L"  失败 " + std::to_wstring(s.errors);
+      ja += L"  失敗 " + std::to_wstring(s.errors);
       if (!first.empty()) {
         en.append(L"  First: ").append(first);
         zh.append(L"  首项：").append(first);

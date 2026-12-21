@@ -75,7 +75,7 @@ struct Instance {
     void*                                       owner
   ) noexcept -> VkBool32 {
     static_cast<Instance*>(owner)->errors.fetch_add(1, std::memory_order_relaxed);
-    io::diagnostic(std::format("Vulkan validation: {}\n", data->pMessage));
+    io::diagnostic(std::string("Vulkan validation: ") + data->pMessage + '\n');
     return VK_FALSE;
   }
 

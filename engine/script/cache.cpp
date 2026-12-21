@@ -288,9 +288,9 @@ struct Input {
 
 auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool {
   if (cache.directory.empty()) return false;
-  CacheTimer                  io(cache.times, 0);
-  std::filesystem::path const path(filename(cache, suffix));
-  auto                        file = io::File::reader(path);
+  CacheTimer io(cache.times, 0);
+  auto const path = filename(cache, suffix);
+  auto       file = io::File::reader(path);
   if (!file) return false;
   auto const size = file->size();
   if (!size || *size < sizeof(Header)) return false;

@@ -1,6 +1,8 @@
 module;
 #include <llfio/llfio.hpp>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 module dnc.vendor.llfio;
 
@@ -10,8 +12,9 @@ struct Handle {
   Native file;
 };
 
-auto open(wchar_t const* path, Access mode) noexcept -> Handle* {
+auto open(std::filesystem::path::value_type const* path, Access mode) noexcept -> Handle* {
   if (mode == Access::append) {
+#ifdef _WIN32
     // LLFIO's append mode also requests DELETE. Ordinary Windows log readers
     // do not share deletion. Adopt a narrow append handle so they can tail it.
     using Raw = LLFIO_V2_NAMESPACE::native_handle_type;
@@ -22,6 +25,11 @@ auto open(wchar_t const* path, Access mode) noexcept -> Handle* {
     auto const flags = D::file | D::kernel_handle | D::writable | D::append_only | D::seekable;
     auto file = Native(Raw(flags, h), Native::flag::none);
     return new (std::nothrow) Handle{std::move(file)};
+#else
+    auto file = Native::file({}, path, Native::mode::append, Native::creation::if_needed);
+    if (!file) return nullptr;
+    return new (std::nothrow) Handle{std::move(file).assume_value()};
+#endif
   }
   auto const access = mode == Access::read ? Native::mode::read : Native::mode::write;
   auto const creation = mode == Access::read ? Native::creation::open_existing : Native::creation::only_if_not_exist;

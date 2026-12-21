@@ -107,10 +107,10 @@ CacheResult cache_action(bool compile, int page) {
     while(ReadFile(input.h,buffer,sizeof buffer,&n,nullptr)&&n) text.append(buffer,n);
     if(WaitForSingleObject(process.h,INFINITE)!=WAIT_OBJECT_0 || !GetExitCodeProcess(process.h,&code)) return error;
     using namespace engine::diag;
-    std::istringstream lines(std::move(text));
     std::optional<PrecompileSummary> summary;
     std::optional<Diagnostic> first;
-    for (std::string line; std::getline(lines, line);) {
+    for (auto part : std::views::split(text, '\n')) {
+        auto const line = std::string_view(part);
         if (auto parsed = parse_summary_line(line)) summary = std::move(*parsed);
         else if (!first) {
             auto item = parse_diagnostic_line(line);
@@ -124,7 +124,7 @@ CacheResult cache_action(bool compile, int page) {
     if (first) {
         std::fprintf(stderr, "%s\n", format_diagnostic_line(*first).c_str());
         auto name = first->path.substr(first->path.find_last_of("\\/") + 1);
-        detail = engine::text::from_utf8(std::format("{} ({})", name, first->message)).value_or(L"?");
+        detail = engine::text::from_utf8(name + " (" + first->message + ")").value_or(L"?");
     }
     return CacheResult::compiled(success, s, detail);
 }

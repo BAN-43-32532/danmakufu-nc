@@ -3,7 +3,7 @@ import std;
 import dnc.vendor.llfio;
 
 export namespace engine::io {
-using Path  = std::filesystem::path;
+using Path  = std::filesystem::path::string_type;
 using Bytes = std::span<std::byte const>;
 enum class Error : std::uint8_t { open, read, write, size, close, flush, replace };
 using Status = std::expected<void, Error>;

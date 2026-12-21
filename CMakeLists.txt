@@ -1,4 +1,25 @@
 cmake_minimum_required(VERSION 4.3)
+# Check pinned dependencies before import_std attempts a metadata download.
+set(io_headers
+    llfio/include/llfio/llfio.hpp
+    llfio/include/llfio/ntkernel-error-category/include/ntkernel-error-category/ntkernel_category.hpp
+    llfio/include/llfio/wg14_signals/include/wg14_signals/thrd_signal_handle.h
+    outcome/include/outcome/outcome.hpp
+    outcome/include/outcome/experimental/status-code/include/status-code/status_code.hpp
+    outcome/include/outcome/experimental/wg14_result/include/wg14_result/result.h
+    quickcpplib/include/quickcpplib/config.hpp
+    quickcpplib/include/quickcpplib/span-lite/include/nonstd/span.hpp)
+list(TRANSFORM io_headers PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/third_party/")
+file(GLOB available_headers LIST_DIRECTORIES false ${io_headers})
+list(REMOVE_ITEM io_headers ${available_headers})
+foreach(missing IN LISTS io_headers)
+    message(FATAL_ERROR "Missing ${missing}. Run from the repository root:\n"
+        "  git submodule update --init\n"
+        "  git -C third_party/llfio submodule update --init -- include\n"
+        "  git -C third_party/outcome submodule update --init -- include\n"
+        "  git -C third_party/quickcpplib submodule update --init -- include")
+endforeach()
+
 set(CMAKE_BUILD_TYPE_INIT Release)
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -131,7 +152,7 @@ string(SUBSTRING "${native_signature}" 0 16 native_signature)
 set_property(SOURCE engine/script/native.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     _WIN32_WINNT=0x0A00 DNC_NATIVE_BUILD=0x${native_signature}ULL)
 set_source_files_properties(engine/platform/dialog.cpp PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00")
-target_link_libraries(dnc_engine PRIVATE bcrypt shell32 spdlog llfio)
+target_link_libraries(dnc_engine PRIVATE bcrypt shell32 spdlog llfio "$<$<PLATFORM_ID:Windows>:pathcch>")
 target_sources(dnc_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrappers FILES
         third_party/wrappers/llfio.cppm third_party/wrappers/spdlog.cppm third_party/wrappers/sdl.cppm
@@ -287,7 +308,8 @@ target_link_libraries(dnc_script_test PRIVATE woo_common quadmath)
 file(GLOB executor_sources CONFIGURE_DEPENDS ${executor}/*.cpp)
 file(GLOB config_sources CONFIGURE_DEPENDS ${config}/*.cpp)
 add_executable(dnc WIN32 ${executor_sources} ${executor}/DnhExecuter.rc)
-add_executable(dnc_config WIN32 ${config_sources} ${config}/DnhConfig.rc)
+add_executable(dnc_config WIN32 ${config_sources} ${config}/DnhConfig.rc
+    "$<$<PLATFORM_ID:Windows>:third_party/wrappers/config_file.cpp>")
 set_property(SOURCE ${executor}/DnhExecuter.rc ${config}/DnhConfig.rc APPEND PROPERTY OBJECT_DEPENDS
     "${PROJECT_SOURCE_DIR}/${executor}/dnc.manifest")
 

@@ -40,21 +40,30 @@ enum class Entry : std::uint8_t { fragment, draft, declared };
 }
 
 struct Diagnostic {
-  Severity severity{Severity::error};
+  Severity    severity{Severity::error};
   std::string path;
-  unsigned line{};
+  unsigned    line{};
   std::string code;
   std::string message;
 };
 
 struct PrecompileSummary {
-  unsigned scripts{}, shaders{}, fragments{}, warnings{}, errors{}, traces{}, compiled{}, loaded{};
+  unsigned                scripts{}, shaders{}, fragments{}, warnings{}, errors{}, traces{}, compiled{}, loaded{};
   std::vector<Diagnostic> diagnostics;
 };
 
 [[nodiscard]] inline auto format_summary_line(PrecompileSummary const& s) -> std::string {
-  return std::format("precompile scripts={} shaders={} fragments={} warnings={} traces={} compiled={} loaded={} failures={}",
-                     s.scripts, s.shaders, s.fragments, s.warnings, s.traces, s.compiled, s.loaded, s.errors);
+  return std::format(
+    "precompile scripts={} shaders={} fragments={} warnings={} traces={} compiled={} loaded={} failures={}",
+    s.scripts,
+    s.shaders,
+    s.fragments,
+    s.warnings,
+    s.traces,
+    s.compiled,
+    s.loaded,
+    s.errors
+  );
 }
 
 [[nodiscard]] inline auto parse_summary_line(std::string_view text) -> std::expected<PrecompileSummary, error> {
@@ -68,19 +77,31 @@ struct PrecompileSummary {
     return true;
   };
   PrecompileSummary s;
-  if (!field("precompile scripts=", s.scripts) || !field(" shaders=", s.shaders)
-      || !field(" fragments=", s.fragments) || !field(" warnings=", s.warnings)
-      || !field(" traces=", s.traces) || !field(" compiled=", s.compiled)
-      || !field(" loaded=", s.loaded) || !field(" failures=", s.errors) || !text.empty())
+  if (
+    !field("precompile scripts=", s.scripts)
+    || !field(" shaders=", s.shaders)
+    || !field(" fragments=", s.fragments)
+    || !field(" warnings=", s.warnings)
+    || !field(" traces=", s.traces)
+    || !field(" compiled=", s.compiled)
+    || !field(" loaded=", s.loaded)
+    || !field(" failures=", s.errors)
+    || !text.empty()
+  )
     return std::unexpected(error::invalid_argument);
   return s;
 }
 
 [[nodiscard]] inline auto format_diagnostic_line(Diagnostic const& d) -> std::string {
-  std::string_view const severity = d.severity == Severity::warning ? "warning" : d.severity == Severity::info ? "info" : "error";
-  auto line = std::format("precompile {}: {}{} | {} | {}", severity, d.path,
-                          d.line ? ":" + std::to_string(d.line) : std::string{}, d.code, d.message);
-  for (auto& c : line) if (c == '\r' || c == '\n' || c == '\0') c = ' ';
+  std::string_view const severity = d.severity == Severity::warning ? "warning"
+                                  : d.severity == Severity::info    ? "info"
+                                                                    : "error";
+  auto                   line     = std::string("precompile ");
+  line.append(severity).append(": ").append(d.path);
+  if (d.line) line.append(":").append(std::to_string(d.line));
+  line.append(" | ").append(d.code).append(" | ").append(d.message);
+  for (auto& c: line)
+    if (c == '\r' || c == '\n' || c == '\0') c = ' ';
   return line;
 }
 
@@ -88,7 +109,7 @@ struct PrecompileSummary {
   if (text.ends_with('\r')) text.remove_suffix(1);
   if (text.find_first_of("\r\n") != text.npos || text.contains('\0')) return std::nullopt;
   Diagnostic d;
-  auto take = [&](std::string_view separator) {
+  auto       take = [&](std::string_view separator) {
     auto const pos = text.find(separator);
     if (pos == text.npos) return std::string_view{};
     auto const field = text.substr(0, pos);
@@ -104,8 +125,10 @@ struct PrecompileSummary {
   if (d.path.empty() || d.code.empty() || text.empty()) return std::nullopt;
   // A drive letter is followed by a slash, never by a decimal line number.
   auto const colon = d.path.rfind(':');
-  if (colon != d.path.npos && colon + 1 < d.path.size() && std::isdigit(static_cast<unsigned char>(d.path[colon + 1]))) {
-    auto const end = d.path.data() + d.path.size();
+  if (
+    colon != d.path.npos && colon + 1 < d.path.size() && std::isdigit(static_cast<unsigned char>(d.path[colon + 1]))
+  ) {
+    auto const end       = d.path.data() + d.path.size();
     auto const [ptr, ec] = std::from_chars(d.path.data() + colon + 1, end, d.line);
     if (!colon || ec != std::errc{} || ptr != end || !d.line) return std::nullopt;
     d.path.resize(colon);
