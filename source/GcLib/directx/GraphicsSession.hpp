@@ -157,6 +157,8 @@ struct GraphicsSession {
   auto area(RECT rect) const -> gfx::Region;
   auto flush() -> void;
   auto collect() -> void;
+  std::size_t queued_bytes{};
+  GpuImage const* last_image{};
   bool adjacent_sprite{};
   void break_sprites(){adjacent_sprite=false;}
   auto draw(int type, int count, void const* vertices, std::span<short const> indices, Texture* texture, int format,bool sprite=false)

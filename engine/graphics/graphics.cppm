@@ -127,7 +127,14 @@ consteval auto valid_blends() -> bool {
 
 static_assert(blend_count == 18 && valid_blends());
 enum class alpha_scope : std::uint8_t { straight, premultiplied };
-enum class sampler_mode : std::uint8_t { point_clamp, linear_clamp, anisotropic_wrap, point_wrap, linear_wrap, sharp_wrap };
+enum class sampler_mode : std::uint8_t {
+  point_clamp,
+  linear_clamp,
+  anisotropic_wrap,
+  point_wrap,
+  linear_wrap,
+  sharp_wrap
+};
 enum class sprite_mode : std::uint8_t { solid, texture, glyph, gradient_glyph, transformed_quad };
 enum class cull_mode : std::uint8_t { none, front, back };
 
@@ -247,7 +254,8 @@ enum class sprite_filter : std::uint8_t { linear, sharp, point };
 enum class present_filter : std::uint8_t { compat_bilinear, integer_nearest, sharp_bilinear, bicubic_lanczos, easu };
 
 [[nodiscard]] constexpr auto uses_logical_canvas(present_filter filter) noexcept -> bool {
-  return filter == present_filter::compat_bilinear || filter == present_filter::integer_nearest
+  return filter == present_filter::compat_bilinear
+      || filter == present_filter::integer_nearest
       || filter == present_filter::easu;
 }
 
@@ -335,6 +343,21 @@ class ScratchArena {
 
   [[nodiscard]] auto pages() const noexcept -> std::size_t { return pages_.size(); }
 
+  // Only join allocations ending at the cursor of the same backing array.
+  [[nodiscard]] auto join(std::span<Vertex2d const>& first, std::span<Vertex2d const> last) const noexcept -> bool {
+    if (first.empty() || last.empty() || page_ >= pages_.size()) return false;
+    auto const& page  = pages_[page_];
+    auto const  bytes = first.size_bytes() + last.size_bytes();
+    if (
+      bytes > page.used
+      || page.data.get() + (page.used - bytes) != reinterpret_cast<std::byte const*>(first.data())
+      || first.data() + first.size() != last.data()
+    )
+      return false;
+    first = {first.data(), first.size() + last.size()};
+    return true;
+  }
+
   template<class T>
   requires(
     std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T> && alignof(T) <= alignof(std::max_align_t)
@@ -380,6 +403,33 @@ struct Draw2d {
     return scratch.empty() ? std::span<Vertex2d const>{vertices} : scratch;
   }
 };
+
+// The caller also checks image identity and that both draws belong to the same pass.
+[[nodiscard]] inline auto merge_triangles(ScratchArena const& arena, Draw2d& a, Draw2d const& b) noexcept -> bool {
+  auto const eligible = [](Draw2d const& d) {
+    return d.primitive == topology::triangles
+        && !d.instance_count
+        && d.instances.empty()
+        && !d.projected
+        && !d.wireframe
+        && !d.shader.shader.generation
+        && d.skin.empty()
+        && d.vertices.empty();
+  };
+  return eligible(a)
+      && eligible(b)
+      && a.blend == b.blend
+      && a.legacy_blend == b.legacy_blend
+      && a.sampler == b.sampler
+      && a.depth_test == b.depth_test
+      && a.depth_write == b.depth_write
+      && a.cull == b.cull
+      && a.alpha_threshold == b.alpha_threshold
+      && a.comparison == b.comparison
+      && a.glyph == b.glyph
+      && a.texture == b.texture
+      && arena.join(a.scratch, b.scratch);
+}
 
 // A default target selects the current back buffer in windowed mode.
 struct RenderPass {

@@ -39,7 +39,8 @@ auto GraphicsSession::start() -> bool {
   pending_.clear();
   batches_.clear();
   frame        = {};
-  queued_draws = 0;
+  queued_draws = queued_bytes = 0;
+  break_sprites();
   binding      = {};
   glyph_map    = {};
   stale_maps.clear();
@@ -417,7 +418,8 @@ auto GraphicsSession::flush() -> void {
     spare_.clear();
     spare_.swap(returned_);
     std::ranges::reverse(spare_);
-    queued_draws = 0;
+    queued_draws = queued_bytes = 0;
+    break_sprites();
     frame        = {};
   }
 }
@@ -481,27 +483,9 @@ auto GraphicsSession::capture(gfx::RenderTargetHandle handle, std::wstring const
     "recoveries=%llu frames=%llu size=%ux%u nonblack=%u colored=%u mean_luma=%.2f draws=%llu meshes=%llu fx=%llu "
     "glyphs=%llu fonts=%llu targets=%llu passes=%llu snapshots=%llu\n",
     device_owner_->backend() == backend_kind::vulkan ? "vulkan" : device_owner_->backend() == backend_kind::d3d12 ? "d3d12" : "d3d11",
-    t.adapter_name.c_str(),
-    t.is_warp,
-    t.debug_layer_active,
-    t.debug_error_count,
-    t.pending_retirements,
-    t.device_removed,
-    recoveries,
-    frames,
-    w,
-    h,
-    nonblack,
-    colored,
-    double(sum) / (256. * w * h),
-    draws,
-    meshes,
-    shaders,
-    letters,
-    fonts,
-    targets,
-    passes,
-    snapshots_
+    t.adapter_name.c_str(), t.is_warp, t.debug_layer_active, t.debug_error_count, t.pending_retirements,
+    t.device_removed, recoveries, frames, w, h, nonblack, colored, double(sum) / (256. * w * h),
+    draws, meshes, shaders, letters, fonts, targets, passes, snapshots_
   );
   std::fflush(stdout);
   return frames
@@ -530,26 +514,38 @@ auto GraphicsSession::draw(
 auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::span<short const> indices,
                                 TextureData const* texture, int format, bool sprite) -> void {
   if (!active() || count <= 0) return;
-  auto image = texture ? texture->asset() : nullptr;
+  auto delayed = texture && !texture->loaded() ? texture->asset() : nullptr;
+  auto const& owner = delayed || !texture ? delayed : texture->image;
+  auto* image = owner.get();
   woo::Order::mark(woo::Order::draw,type,count);
-  auto append_draw=[&]() -> gfx::Draw2d& {
-    if(queued_draws>=gfx::submission_capacity-1){
-      batches_.push_back(std::move(frame));
-      frame={};
-      queued_draws=0;
-    }
-    auto& rows=pass(false).draws;
-    if(!rows.capacity()&&!spare_.empty()){rows.swap(spare_.back());spare_.pop_back();}
+  auto const size = std::size_t(count) * (type == D3DPT_POINTLIST ? 1 : type <= D3DPT_LINESTRIP ? 2 : 3);
+  auto const bytes = size * (format == 3 ? sizeof(gfx::SkinVertex) : sizeof(gfx::Vertex2d))
+                   + binding.cbuffer_bytes.size() + 512;
+  if (bytes > UINT_MAX) { failed=true; return; }
+  if (queued_draws >= gfx::submission_capacity-1 || queued_bytes > UINT_MAX-bytes) {
+    batches_.push_back(std::move(frame));
+    frame={};
+    queued_draws=queued_bytes=0;
+    break_sprites();
+  }
+  queued_bytes+=bytes;
+  bool previous=std::exchange(adjacent_sprite,false) && last_image==image;
+  last_image=image;
+  auto& rows=pass(false).draws;
+  if(!rows.capacity()&&!spare_.empty()){rows.swap(spare_.back());spare_.pop_back();}
+  auto publish=[&](gfx::Draw2d& d){
     ++queued_draws;
-    return rows.emplace_back();
+    ++draws;
+    adjacent_sprite=!image||!image->target;
+    if(!image)return;
+    d.texture=d.projected&&!image->target?image->mip:image->handle;
+    if(!image->glyph&&d.texture.generation) epoch_.touch(image->stamp);
+    else pending_.push_back({batches_.size(),frame.passes.size()-1,rows.size()-1,owner});
   };
-  // Only adjacent, unshaded, non-feedback quads can share a draw.
-  // Pending image identity stays stable until prepare_frame resolves the handle.
-  bool previous=std::exchange(adjacent_sprite,false);
   auto sampler = gfx::resolve_sprite_sampler(sprite_filter, filter == DirectGraphics::MODE_TEXTURE_FILTER_LINEAR);
   bool strip=type==D3DPT_TRIANGLESTRIP&&count==2;
   bool list=type==D3DPT_TRIANGLELIST&&count%2==0;
-  if(sprite&&(strip||list)&&indices.empty()&&!depth&&cull==D3DCULL_NONE&&fill!=D3DFILL_POINT&&fill!=D3DFILL_WIREFRAME
+  if(!format&&(sprite||fill==D3DFILL_SOLID)&&(strip||list)&&indices.empty()&&!depth&&cull==D3DCULL_NONE&&fill!=D3DFILL_POINT&&fill!=D3DFILL_WIREFRAME
       &&!binding.shader.generation&&(!image||(!image->glyph&&!image->target))){
     auto src=static_cast<VERTEX_TLX const*>(vertices);
     // Item streams are emitted as 0,2,1,1,2,3. Preserve the logical list draw
@@ -568,33 +564,24 @@ auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::
         ||v[3].texcoord.x!=v[1].texcoord.x||v[3].texcoord.y!=v[2].texcoord.y){valid=false;break;}
     }
     if(valid){
-      auto [vx,vy,vw,vh]=viewport;
-      auto rect=area({vx,vy,vx+vw,vy+vh});
       auto mode=static_cast<gfx::blend_mode>(blend);
       auto can_merge=[&]{
-        if(!previous||frame.passes.empty())return false;
-        auto const& p=frame.passes.back();
-        if(p.target!=current||p.viewport!=rect||p.logical_width!=float(vw)||p.logical_height!=float(vh)||p.draws.empty())return false;
-        auto const& back=p.draws.back();
-        if(!back.instance_count||back.blend!=mode||back.sampler!=sampler||
-            back.alpha_threshold!=threshold||back.comparison!=comparison)return false;
-        if(pending_.empty())return !image;
-        auto const& last=pending_.back();
-        if(last.batch!=batches_.size()||last.pass+1!=frame.passes.size()||last.draw+1!=p.draws.size())return !image;
-        return last.image==image;
+        if(!previous||rows.empty())return false;
+        auto const& back=rows.back();
+        return back.instance_count && back.blend==mode && back.sampler==sampler &&
+            back.alpha_threshold==threshold && back.comparison==comparison;
       };
       if(!can_merge()){
-        auto& run=append_draw();
+        auto& run=rows.emplace_back();
         run.instance_offset=instances_.size();
         run.blend=mode;
         run.legacy_blend=true;
         run.sampler=sampler;
         run.alpha_threshold=threshold;
         run.comparison=comparison;
-        if(image)pending_.push_back({batches_.size(),frame.passes.size()-1,frame.passes.back().draws.size()-1,image});
-        ++draws;
+        publish(run);
       }
-      frame.passes.back().draws.back().instance_count+=count/2;
+      rows.back().instance_count+=count/2;
       for(int j=0;j<count;j+=2){
         auto v=corners(j);
         auto x=[&](int i){return gfx::pixel_edge(v[i].position.x,viewport.X);};
@@ -606,8 +593,7 @@ auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::
       return;
     }
   }
-  auto& draw = append_draw();
-  if (image) pending_.push_back({batches_.size(), frame.passes.size() - 1, frame.passes.back().draws.size() - 1, image});
+  auto& draw = rows.emplace_back();
   draw.shader          = binding;
   draw.glyph           = image && image->glyph;
   draw.legacy_blend    = true;
@@ -629,10 +615,6 @@ auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::
     draw.camera.view       = world * view;
     draw.camera.projection = draw.camera.view * projection;
   }
-  ++draws;
-  meshes        += format >= 2;
-  shaders       += bool(binding.shader.generation);
-  letters       += draw.glyph;
   draw.primitive = type == D3DPT_POINTLIST ? gfx::topology::points
                  : type <= D3DPT_LINESTRIP ? gfx::topology::lines
                                            : gfx::topology::triangles;
@@ -640,7 +622,6 @@ auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::
     draw.wireframe = fill == D3DFILL_WIREFRAME;
     if (fill == D3DFILL_POINT) draw.primitive = gfx::topology::points;
   }
-  auto const size = std::size_t(count) * (type == D3DPT_POINTLIST ? 1 : type <= D3DPT_LINESTRIP ? 2 : 3);
   if (format == 3) draw.skin.reserve(size);
   auto vertices_out = arena_.allocate<gfx::Vertex2d>(format == 3 ? 0 : size);
   draw.scratch = vertices_out;
@@ -713,4 +694,13 @@ auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::
       break;
     case D3DPT_POINTLIST: emit(i); break;
     }
+  if (previous && rows.size()>1 && gfx::merge_triangles(arena_,rows[rows.size()-2],draw)) {
+    rows.pop_back();
+    adjacent_sprite=true;
+    return;
+  }
+  publish(draw);
+  meshes += format >= 2;
+  shaders += bool(binding.shader.generation);
+  letters += draw.glyph;
 }

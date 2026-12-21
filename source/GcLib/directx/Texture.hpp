@@ -14,6 +14,7 @@ class TextureManager;
 //Texture
 **********************************************************/
 class TextureData {
+  friend struct GraphicsSession;
 	friend Texture;
 	friend TextureManager;
 
