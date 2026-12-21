@@ -30,8 +30,7 @@ public:
 	void Initialize(int frame, gstd::ref_count_ptr<Texture> texture);
 
 protected:
-	double diffAlpha_;
-	double alpha_;
+  engine::session::Fade fade_;
 	gstd::ref_count_ptr<Sprite2D> sprite_;
 };
 

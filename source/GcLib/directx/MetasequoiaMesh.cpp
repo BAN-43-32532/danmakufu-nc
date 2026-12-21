@@ -26,7 +26,7 @@ bool MetasequoiaMeshData::CreateFromFileReader(gstd::ref_count_ptr<gstd::FileRea
  if (size <= 0) return false;
  std::vector<std::byte> bytes(size);
  if (reader->Read(bytes.data(), size) != bytes.size()) return false;
- auto model = engine::mesh::parse_mqo(bytes);
+  auto model=engine::session::metasequoia(bytes,PathProperty::GetFileDirectory(path_));
  if (!model) {
   Logger::WriteError(L"MetasequoiaMesh: Failed to load mesh " + PathProperty::ReduceModuleDirectory(path_));
   return false;
@@ -37,22 +37,19 @@ bool MetasequoiaMeshData::CreateFromFileReader(gstd::ref_count_ptr<gstd::FileRea
   auto* mat = new Material();
   material_[i] = mat;
   mat->name_ = std::move(src.name);
-  mat->mat_ = std::bit_cast<::Material>(src.surface);
-  if (!src.texture.empty()) {
-   mat->texture_ = new Texture();
-   mat->texture_->CreateFromFile(PathProperty::GetFileDirectory(path_) + src.texture);
+    mat->mat_=src.material;
+    if(!src.path.empty()){
+      mat->texture_=new Texture();
+      if(!mat->texture_->CreateFromFile(src.path))mat->texture_=NULL;
+    }
   }
- }
- for (auto const& batch : model->batches) {
+  for(auto& batch:model->parts){
   auto* render = new RenderObject();
   obj_.push_back(render);
   if (batch.material >= 0) render->material_ = material_[batch.material];
-  if (batch.vertices.size() > INT_MAX / sizeof(VERTEX_NX)) return false;
-  render->SetVertexCount(static_cast<int>(batch.vertices.size()));
-  static_assert(sizeof(VERTEX_NX) == sizeof(engine::mesh::Vertex));
-  static_assert(offsetof(VERTEX_NX, normal) == offsetof(engine::mesh::Vertex, normal));
-  static_assert(offsetof(VERTEX_NX, texcoord) == offsetof(engine::mesh::Vertex, uv));
-  std::memcpy(render->GetVertexPointer()->GetPointer(), batch.vertices.data(), batch.vertices.size() * sizeof(VERTEX_NX));
+    render->SetVertexCount(static_cast<int>(batch.vertices.size()));
+    int i=0;
+    for(auto& v:batch.vertices)render->SetVertex(i++,v);
  }
  return true;
 }
@@ -137,19 +134,12 @@ void MetasequoiaMesh::Render()
 std::vector<DxTriangle> MetasequoiaMesh::CreateIntersectionTriangles()
 {
 	std::vector<DxTriangle> res;
-	MetasequoiaMeshData* data = (MetasequoiaMeshData*)data_.GetPointer();
-	for (int iObj = 0; iObj < data->obj_.size(); iObj++) {
-		MetasequoiaMeshData::RenderObject* obj = (MetasequoiaMeshData::RenderObject*)data->obj_[iObj].GetPointer();
-		int vertexCount = obj->GetVertexCount();
-		for (int iVert = 0; iVert < vertexCount - 2;) {
-			VERTEX_NX* nx1 = obj->GetVertex(iVert);
-			VERTEX_NX* nx2 = obj->GetVertex(iVert + 1);
-			VERTEX_NX* nx3 = obj->GetVertex(iVert + 2);
-			DxTriangle triangle(nx1->position, nx2->position, nx3->position);
-			res.push_back(triangle);
-
-			iVert += 3;
-		}
-	}
+  if(data_==NULL)return res;
+  auto* data=static_cast<MetasequoiaMeshData*>(data_.GetPointer());
+  for(auto& obj:data->obj_){
+    using engine::session::triangles;
+    triangles(obj->GetVertexCount(),[&](int i){ return obj->GetVertex(i); },
+      [&](auto const& tri){ res.emplace_back(tri[0],tri[1],tri[2]); });
+  }
 	return res;
 }

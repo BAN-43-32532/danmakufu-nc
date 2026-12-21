@@ -21,9 +21,7 @@ void TransitionEffect_FadeOut::Work()
 {
 	if (sprite_ == NULL)
 		return;
-	alpha_ -= diffAlpha_;
-	alpha_ = max(alpha_, 0);
-	sprite_->SetAlpha((int)alpha_);
+    sprite_->SetAlpha(fade_.step());
 }
 void TransitionEffect_FadeOut::Render()
 {
@@ -37,13 +35,11 @@ void TransitionEffect_FadeOut::Render()
 }
 bool TransitionEffect_FadeOut::IsEnd()
 {
-	bool res = (alpha_ <= 0);
-	return res;
+    return fade_.ended();
 }
 void TransitionEffect_FadeOut::Initialize(int frame, gstd::ref_count_ptr<Texture> texture)
 {
-	diffAlpha_ = 255.0 / frame;
-	alpha_ = 255.0;
+    fade_.start(frame);
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	int width = graphics->GetScreenWidth();
 	int height = graphics->GetScreenHeight();
@@ -51,7 +47,7 @@ void TransitionEffect_FadeOut::Initialize(int frame, gstd::ref_count_ptr<Texture
 
 	sprite_ = new Sprite2D();
 	sprite_->SetTexture(texture);
-	sprite_->SetVertex(rect, rect, D3DCOLOR_ARGB((int)alpha_, 255, 255, 255));
+    sprite_->SetVertex(rect,rect,D3DCOLOR_ARGB(fade_.alpha(),255,255,255));
 }
 
 /**********************************************************

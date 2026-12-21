@@ -6,6 +6,7 @@
 #include "Shader.hpp"
 #include "Texture.hpp"
 
+import dnc.engine.session.render_objects;
 import dnc.engine.geometry;
 namespace directx {
 
@@ -92,46 +93,8 @@ struct VERTEX_B1NX {
 
 };
 
-struct VERTEX_B2NX {
-	//未ライティング、テクスチャ有り、頂点ブレンド2
-	VERTEX_B2NX() {}
-	VERTEX_B2NX(woo::Vec3& pos, float rate, BYTE index1, BYTE index2, woo::Vec3& n, woo::Vec2& tc)
-		: position(pos)
-		, normal(n)
-		, texcoord(tc)
-	{
-		blendRate = rate;
-		gstd::BitAccess::SetByte(blendIndex, 0, index1);
-		gstd::BitAccess::SetByte(blendIndex, 8, index2);
-	}
-	woo::Vec3 position;
-	float blendRate;
-	DWORD blendIndex;
-	woo::Vec3 normal;
-	woo::Vec2 texcoord;
-
-};
-
-struct VERTEX_B4NX {
-	//未ライティング、テクスチャ有り、頂点ブレンド4
-	VERTEX_B4NX() {}
-	VERTEX_B4NX(woo::Vec3& pos, float rate[3], BYTE index[4], woo::Vec3& n, woo::Vec2& tc)
-		: position(pos)
-		, normal(n)
-		, texcoord(tc)
-	{
-		for (int iRate = 0; iRate < 3; iRate++)
-			blendRate[iRate] = rate[iRate];
-		for (int iIndex = 0; iIndex < 4; iIndex++)
-			gstd::BitAccess::SetByte(blendIndex, 8 * iIndex, index[iIndex]);
-	}
-	woo::Vec3 position;
-	float blendRate[3];
-	DWORD blendIndex;
-	woo::Vec3 normal;
-	woo::Vec2 texcoord;
-
-};
+using VERTEX_B2NX = engine::session::BlendVertex<2>;
+using VERTEX_B4NX = engine::session::BlendVertex<4>;
 
 class RenderStateFunction;
 class RenderBlock;
@@ -173,10 +136,10 @@ public:
 	RenderBlocks(){};
 	virtual ~RenderBlocks(){};
 	void Add(gstd::ref_count_ptr<RenderBlock> block) { listBlock_.push_back(block); }
-	std::list<gstd::ref_count_ptr<RenderBlock>>& GetList() { return listBlock_; }
+    auto& GetList() { return listBlock_; }
 
 protected:
-	std::list<gstd::ref_count_ptr<RenderBlock>> listBlock_;
+    std::vector<gstd::ref_count_ptr<RenderBlock>> listBlock_;
 };
 
 /**********************************************************
@@ -188,7 +151,6 @@ protected:
 //順に描画する
 **********************************************************/
 class RenderManager {
-	class ComparatorRenderBlockTranslucent;
 
 public:
 	RenderManager();
@@ -198,16 +160,7 @@ public:
 	void AddBlock(gstd::ref_count_ptr<RenderBlocks> blocks);
 
 protected:
-	std::list<gstd::ref_count_ptr<RenderBlock>> listBlockOpaque_;
-	std::list<gstd::ref_count_ptr<RenderBlock>> listBlockTranslucent_;
-};
-
-class RenderManager::ComparatorRenderBlockTranslucent {
-public:
-	bool operator()(gstd::ref_count_ptr<RenderBlock> l, gstd::ref_count_ptr<RenderBlock> r)
-	{
-		return l->GetZValue() > r->GetZValue();
-	}
+    engine::session::RenderQueue<gstd::ref_count_ptr<RenderBlock>> queue_;
 };
 
 /**********************************************************
@@ -242,24 +195,7 @@ private:
 	std::map<FUNC_TYPE, gstd::ref_count_ptr<gstd::ByteBuffer>> mapFuncRenderState_;
 };
 
-class Matrices {
-public:
-	Matrices(){};
-	virtual ~Matrices(){};
-	void SetSize(int size)
-	{
-		matrix_.resize(size);
-		for (int iMat = 0; iMat < size; iMat++) {
-			woo::identity(&matrix_[iMat]);
-		}
-	}
-	int GetSize() { return matrix_.size(); }
-	void SetMatrix(int index, const woo::Mat4& mat) { matrix_[index] = mat; }
-	woo::Mat4& GetMatrix(int index) { return matrix_[index]; }
-
-private:
-	std::vector<woo::Mat4> matrix_;
-};
+using engine::session::Matrices;
 
 /**********************************************************
 //RenderObject
@@ -332,8 +268,9 @@ protected:
 	int strideVertexStreamZero_; //1頂点のサイズ
 	gstd::ByteBuffer vertex_; //頂点
 	std::vector<short> vertexIndices_;
+	int _GetPrimitiveCount();
 	std::array<gstd::ref_count_ptr<Texture>,1> texture_{}; //テクスチャ
-	woo::Vec3 posWeightCenter_; //重心
+	woo::Vec3 posWeightCenter_{}; //重心
 
 	//シェーダ用
 
@@ -344,7 +281,7 @@ protected:
 
 
 
-	int _GetPrimitiveCount();
+
 	virtual woo::Mat4 _CreateWorldTransformMaxtrix(); //position_,angle_,scale_から作成
 	void _SetCoordinate2dDeviceMatrix();
 };
@@ -439,8 +376,8 @@ protected:
 **********************************************************/
 class RenderObjectBNX : public RenderObject {
 public:
-using Vertex=gfx::SkinVertex;
-std::vector<Vertex> skin;
+    engine::session::SkinBatch batch_;
+    void SetVertexIndicies(std::vector<short>& indices) override {batch_.indices=indices;}
 
 public:
 	RenderObjectBNX();
@@ -454,8 +391,8 @@ public:
 
 protected:
 	gstd::ref_count_ptr<Matrices> matrix_;
-	D3DCOLOR color_;
-	Material materialBNX_;
+    D3DCOLOR color_{0xffffffff};
+    Material materialBNX_{};
 
 	virtual void _CopyVertexBufferOnInitialize() = 0;
 };
@@ -478,7 +415,10 @@ protected:
 //テクスチャ有り
 **********************************************************/
 class RenderObjectB2NX : public RenderObjectBNX {
+    engine::session::SkinBuffer<2> data_;
 public:
+    void SetVertexCount(int n) override {data_.resize(n);}
+    int GetVertexCount() override {return data_.size();}
 	RenderObjectB2NX();
 	~RenderObjectB2NX();
 
@@ -510,7 +450,10 @@ public:
 //テクスチャ有り
 **********************************************************/
 class RenderObjectB4NX : public RenderObjectBNX {
+    engine::session::SkinBuffer<4> data_;
 public:
+    void SetVertexCount(int n) override {data_.resize(n);}
+    int GetVertexCount() override {return data_.size();}
 	RenderObjectB4NX();
 	~RenderObjectB4NX();
 

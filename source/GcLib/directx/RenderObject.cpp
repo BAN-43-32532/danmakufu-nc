@@ -10,18 +10,6 @@ import std;
 using namespace gstd;
 using namespace directx;
 
-namespace {
-// ByteBuffer owns new char[] storage. Each concrete stream only contains
-// one implicit-lifetime vertex type. Validate the index before multiplying.
-template<class V>
-auto vertex_slot(ByteBuffer& buffer, int index, int stride) -> V* {
-    static_assert(std::is_trivially_copyable_v<V> && alignof(V) <= alignof(std::max_align_t));
-    if (stride != sizeof(V) || index < 0 || index >= buffer.GetSize() / stride) return nullptr;
-    return static_cast<V*>(static_cast<void*>(buffer.GetPointer(index * stride)));
-}
-
-
-} // namespace
 
 /**********************************************************
 //RenderBlock
@@ -37,7 +25,8 @@ RenderBlock::~RenderBlock()
 }
 void RenderBlock::Render()
 {
-	RenderObject* obj = (RenderObject*)obj_.GetPointer();
+    auto* obj = obj_.GetPointer();
+    if (!obj) return;
 	obj->SetPosition(position_);
 	obj->SetAngle(angle_);
 	obj->SetScale(scale_);
@@ -57,49 +46,17 @@ RenderManager::~RenderManager()
 }
 void RenderManager::Render()
 {
-	DirectGraphics* graph = DirectGraphics::GetBase();
-
-	//不透明
-	graph->SetZBufferEnable(true);
-	graph->SetZWriteEnalbe(true);
-	std::list<gstd::ref_count_ptr<RenderBlock>>::iterator itrOpaque;
-	for (itrOpaque = listBlockOpaque_.begin(); itrOpaque != listBlockOpaque_.end(); itrOpaque++) {
-		(*itrOpaque)->Render();
-	}
-
-	//半透明
-	graph->SetZBufferEnable(true);
-	graph->SetZWriteEnalbe(false);
-	std::list<gstd::ref_count_ptr<RenderBlock>>::iterator itrTrans;
-	for (itrTrans = listBlockTranslucent_.begin(); itrTrans != listBlockTranslucent_.end(); itrTrans++) {
-		(*itrTrans)->CalculateZValue();
-	}
-	SortUtility::CombSort(listBlockTranslucent_.begin(), listBlockTranslucent_.end(), ComparatorRenderBlockTranslucent());
-	for (itrTrans = listBlockTranslucent_.begin(); itrTrans != listBlockTranslucent_.end(); itrTrans++) {
-		(*itrTrans)->Render();
-	}
-
-	listBlockOpaque_.clear();
-	listBlockTranslucent_.clear();
+    auto* graph=DirectGraphics::GetBase();
+    queue_.render([&](bool write){graph->SetZBufferEnable(true);graph->SetZWriteEnalbe(write);},
+      [](auto& b){b->CalculateZValue();},[](auto& b){return b->GetZValue();},[](auto& b){b->Render();});
 }
 void RenderManager::AddBlock(gstd::ref_count_ptr<RenderBlock> block)
 {
-	if (block == NULL)
-		return;
-	if (block->IsTranslucent()) {
-		listBlockTranslucent_.push_back(block);
-	} else {
-		listBlockOpaque_.push_back(block);
-	}
+    if(block!=NULL)queue_.add(block,block->IsTranslucent());
 }
 void RenderManager::AddBlock(gstd::ref_count_ptr<RenderBlocks> blocks)
 {
-	std::list<gstd::ref_count_ptr<RenderBlock>>& listBlock = blocks->GetList();
-	int size = listBlock.size();
-	std::list<gstd::ref_count_ptr<RenderBlock>>::iterator itr;
-	for (itr = listBlock.begin(); itr != listBlock.end(); itr++) {
-		AddBlock(*itr);
-	}
+    if(blocks!=NULL)for(auto& b:blocks->GetList())AddBlock(b);
 }
 
 /**********************************************************
@@ -276,34 +233,17 @@ void RenderObjectNX::Render(){
 **********************************************************/
 RenderObjectBNX::RenderObjectBNX()
 {
-	color_ = D3DCOLOR_ARGB(255, 255, 255, 255);
-
-
-	materialBNX_.Diffuse.a = 1.0f;
-	materialBNX_.Diffuse.r = 1.0f;
-	materialBNX_.Diffuse.g = 1.0f;
-	materialBNX_.Diffuse.b = 1.0f;
-	materialBNX_.Ambient.a = 1.0f;
-	materialBNX_.Ambient.r = 1.0f;
-	materialBNX_.Ambient.g = 1.0f;
-	materialBNX_.Ambient.b = 1.0f;
-	materialBNX_.Specular.a = 1.0f;
-	materialBNX_.Specular.r = 1.0f;
-	materialBNX_.Specular.g = 1.0f;
-	materialBNX_.Specular.b = 1.0f;
-	materialBNX_.Emissive.a = 1.0f;
-	materialBNX_.Emissive.r = 1.0f;
-	materialBNX_.Emissive.g = 1.0f;
-	materialBNX_.Emissive.b = 1.0f;
+    constexpr D3DCOLORVALUE white{1,1,1,1};
+    materialBNX_={white,white,white,white,0};
 }
 RenderObjectBNX::~RenderObjectBNX() {}
 
 void RenderObjectBNX::InitializeVertexBuffer() {
-  skin.resize(GetVertexCount());
   _CopyVertexBufferOnInitialize();
 }
 void RenderObjectBNX::Render()
 {
+    if(matrix_==NULL || !batch_.valid())return;
 	auto* device = &DirectGraphics::GetBase()->session;
 	ref_count_ptr<Texture>& texture = texture_[0];
 
@@ -334,19 +274,8 @@ void RenderObjectBNX::Render()
 			shader->SetMatrix("mViewProj", view_proj);
 
 			woo::Mat4 matWorld = _CreateWorldTransformMaxtrix();
-			Light light;
-			light=device->light;
-			D3DCOLORVALUE diffuse = materialBNX_.Diffuse;
-			diffuse.r = min(diffuse.r + light.Diffuse.r, 1.0f);
-			diffuse.g = min(diffuse.g + light.Diffuse.g, 1.0f);
-			diffuse.b = min(diffuse.b + light.Diffuse.b, 1.0f);
-			diffuse = ColorAccess::SetColor(diffuse, color_);
-
-			D3DCOLORVALUE ambient = materialBNX_.Ambient;
-			ambient.r = min(ambient.r + light.Ambient.r, 1.0f);
-			ambient.g = min(ambient.g + light.Ambient.g, 1.0f);
-			ambient.b = min(ambient.b + light.Ambient.b, 1.0f);
-			ambient = ColorAccess::SetColor(ambient, color_);
+      auto diffuse=engine::session::lit_color(materialBNX_.Diffuse,device->light.Diffuse,color_);
+      auto ambient=engine::session::lit_color(materialBNX_.Ambient,device->light.Ambient,color_);
 
 			//ライト
 			woo::Vec4 white(1.0f, 1.0f, 1.0f, 1.0f);
@@ -362,17 +291,14 @@ void RenderObjectBNX::Render()
       shader->SetFloat("fogFar", device->fog.end);
 
       //座標変換
-			int sizeMatrix = matrix_->GetSize();
-			std::vector<woo::Mat4> listMatrix(sizeMatrix);
-			for (int iMatrix = 0; iMatrix < sizeMatrix; iMatrix++) {
-				woo::Mat4 matrix = matrix_->GetMatrix(iMatrix) * matWorld;
-				listMatrix[iMatrix] = matrix;
-			}
+      auto listMatrix=matrix_->palette(matWorld);
 			shader->SetMatrixArray("mWorldMatrixArray", listMatrix);
 
 			unsigned int numPass = shader->Begin();
 
-      device->draw(typePrimitive_, _GetPrimitiveCount(), skin.data(), vertexIndices_, texture.GetPointer(), 3);
+      int count=batch_.indices.empty()?GetVertexCount():static_cast<int>(batch_.indices.size());
+      device->draw(typePrimitive_, engine::session::primitive_count(static_cast<engine::session::Primitive>(typePrimitive_),count),
+                   batch_.vertices.data(),batch_.indices,texture.GetPointer(),3);
 
       shader->End();
 		} else {
@@ -399,96 +325,14 @@ RenderObjectB2NX::RenderObjectB2NX()
 RenderObjectB2NX::~RenderObjectB2NX()
 {
 }
-void RenderObjectB2NX::_CopyVertexBufferOnInitialize()
-{
-	int countVertex = GetVertexCount();
-  auto  lane        = [](woo::Vec4& v, int i) -> float& { return i == 0 ? v.x : i == 1 ? v.y : i == 2 ? v.z : v.w; };
-  auto* bufVertex   = skin.data();
-  {
-    for (int iVert = 0; iVert < countVertex; iVert++) {
-			Vertex* dest = &bufVertex[iVert];
-			VERTEX_B2NX* src = GetVertex(iVert);
-			ZeroMemory(dest, sizeof(Vertex));
-
-			dest->position = src->position;
-			dest->normal = src->normal;
-			dest->uv = src->texcoord;
-
-			for (int iBlend = 0; iBlend < 2; iBlend++) {
-				int indexBlend = BitAccess::GetByte(src->blendIndex, iBlend * 8);
-				lane(dest->indices,iBlend) = indexBlend;
-			}
-
-			lane(dest->weights,0) = src->blendRate;
-			lane(dest->weights,1) = 1.0f - lane(dest->weights,0);
-		}
-  }
-}
-
-void RenderObjectB2NX::CalculateWeightCenter()
-{
-	double xTotal = 0;
-	double yTotal = 0;
-	double zTotal = 0;
-	int countVert = GetVertexCount();
-	for (int iVert = 0; iVert < countVert; iVert++) {
-		VERTEX_B2NX* vertex = GetVertex(iVert);
-		xTotal += vertex->position.x;
-		yTotal += vertex->position.y;
-		zTotal += vertex->position.z;
-	}
-	xTotal /= countVert;
-	yTotal /= countVert;
-	zTotal /= countVert;
-	posWeightCenter_.x = (float)xTotal;
-	posWeightCenter_.y = (float)yTotal;
-	posWeightCenter_.z = (float)zTotal;
-}
-VERTEX_B2NX* RenderObjectB2NX::GetVertex(int index)
-{
-	return vertex_slot<VERTEX_B2NX>(vertex_, index, strideVertexStreamZero_);
-}
-void RenderObjectB2NX::SetVertex(int index, VERTEX_B2NX& vertex)
-{
-	if (auto* dest = GetVertex(index)) *dest = vertex;
-}
-void RenderObjectB2NX::SetVertexPosition(int index, float x, float y, float z)
-{
-	VERTEX_B2NX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-
-	float bias = -0.5f;
-	vertex->position.x = x + bias;
-	vertex->position.y = y + bias;
-	vertex->position.z = z;
-}
-void RenderObjectB2NX::SetVertexUV(int index, float u, float v)
-{
-	VERTEX_B2NX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	vertex->texcoord.x = u;
-	vertex->texcoord.y = v;
-}
-void RenderObjectB2NX::SetVertexBlend(int index, int pos, BYTE indexBlend, float rate)
-{
-	VERTEX_B2NX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	BitAccess::SetByte(vertex->blendIndex, pos * 8, indexBlend);
-	if (pos == 0)
-		vertex->blendRate = rate;
-}
-void RenderObjectB2NX::SetVertexNormal(int index, float x, float y, float z)
-{
-	VERTEX_B2NX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	vertex->normal.x = x;
-	vertex->normal.y = y;
-	vertex->normal.z = z;
-}
+void RenderObjectB2NX::_CopyVertexBufferOnInitialize() { data_.expand(batch_); }
+void RenderObjectB2NX::CalculateWeightCenter() { posWeightCenter_=data_.center(); }
+VERTEX_B2NX* RenderObjectB2NX::GetVertex(int i) { return data_.vertex(i); }
+void RenderObjectB2NX::SetVertex(int i,VERTEX_B2NX& v) { data_.set(i,v); }
+void RenderObjectB2NX::SetVertexPosition(int i,float x,float y,float z) { data_.position(i,{x,y,z}); }
+void RenderObjectB2NX::SetVertexUV(int i,float u,float v) { data_.uv(i,{u,v}); }
+void RenderObjectB2NX::SetVertexBlend(int i,int slot,BYTE bone,float rate) { data_.blend(i,{slot,bone,rate}); }
+void RenderObjectB2NX::SetVertexNormal(int i,float x,float y,float z) { data_.normal(i,{x,y,z}); }
 
 //RenderObjectB2NXBlock
 RenderObjectB2NXBlock::RenderObjectB2NXBlock()
@@ -514,101 +358,14 @@ RenderObjectB4NX::RenderObjectB4NX()
 RenderObjectB4NX::~RenderObjectB4NX()
 {
 }
-void RenderObjectB4NX::_CopyVertexBufferOnInitialize()
-{
-	int countVertex = GetVertexCount();
-  auto  lane        = [](woo::Vec4& v, int i) -> float& { return i == 0 ? v.x : i == 1 ? v.y : i == 2 ? v.z : v.w; };
-  auto* bufVertex   = skin.data();
-  {
-    for (int iVert = 0; iVert < countVertex; iVert++) {
-			Vertex* dest = &bufVertex[iVert];
-			VERTEX_B4NX* src = GetVertex(iVert);
-			ZeroMemory(dest, sizeof(Vertex));
-
-			dest->position = src->position;
-			dest->normal = src->normal;
-			dest->uv = src->texcoord;
-
-			for (int iBlend = 0; iBlend < 4; iBlend++) {
-				int indexBlend = BitAccess::GetByte(src->blendIndex, iBlend * 8);
-				lane(dest->indices,iBlend) = indexBlend;
-			}
-
-			float lastRate = 1.0f;
-			for (int iRate = 0; iRate < 3; iRate++) {
-				float rate = src->blendRate[iRate];
-				lane(dest->weights,iRate) = rate;
-				lastRate -= rate;
-			}
-			lane(dest->weights,3) = lastRate;
-		}
-  }
-}
-
-void RenderObjectB4NX::CalculateWeightCenter()
-{
-	double xTotal = 0;
-	double yTotal = 0;
-	double zTotal = 0;
-	int countVert = GetVertexCount();
-	for (int iVert = 0; iVert < countVert; iVert++) {
-		VERTEX_B4NX* vertex = GetVertex(iVert);
-		xTotal += vertex->position.x;
-		yTotal += vertex->position.y;
-		zTotal += vertex->position.z;
-	}
-	xTotal /= countVert;
-	yTotal /= countVert;
-	zTotal /= countVert;
-	posWeightCenter_.x = (float)xTotal;
-	posWeightCenter_.y = (float)yTotal;
-	posWeightCenter_.z = (float)zTotal;
-}
-VERTEX_B4NX* RenderObjectB4NX::GetVertex(int index)
-{
-	return vertex_slot<VERTEX_B4NX>(vertex_, index, strideVertexStreamZero_);
-}
-void RenderObjectB4NX::SetVertex(int index, VERTEX_B4NX& vertex)
-{
-	if (auto* dest = GetVertex(index)) *dest = vertex;
-}
-void RenderObjectB4NX::SetVertexPosition(int index, float x, float y, float z)
-{
-	VERTEX_B4NX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-
-	float bias = -0.5f;
-	vertex->position.x = x + bias;
-	vertex->position.y = y + bias;
-	vertex->position.z = z;
-}
-void RenderObjectB4NX::SetVertexUV(int index, float u, float v)
-{
-	VERTEX_B4NX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	vertex->texcoord.x = u;
-	vertex->texcoord.y = v;
-}
-void RenderObjectB4NX::SetVertexBlend(int index, int pos, BYTE indexBlend, float rate)
-{
-	VERTEX_B4NX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	BitAccess::SetByte(vertex->blendIndex, pos * 8, indexBlend);
-	if (pos <= 2)
-		vertex->blendRate[pos] = rate;
-}
-void RenderObjectB4NX::SetVertexNormal(int index, float x, float y, float z)
-{
-	VERTEX_B4NX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	vertex->normal.x = x;
-	vertex->normal.y = y;
-	vertex->normal.z = z;
-}
+void RenderObjectB4NX::_CopyVertexBufferOnInitialize() { data_.expand(batch_); }
+void RenderObjectB4NX::CalculateWeightCenter() { posWeightCenter_=data_.center(); }
+VERTEX_B4NX* RenderObjectB4NX::GetVertex(int i) { return data_.vertex(i); }
+void RenderObjectB4NX::SetVertex(int i,VERTEX_B4NX& v) { data_.set(i,v); }
+void RenderObjectB4NX::SetVertexPosition(int i,float x,float y,float z) { data_.position(i,{x,y,z}); }
+void RenderObjectB4NX::SetVertexUV(int i,float u,float v) { data_.uv(i,{u,v}); }
+void RenderObjectB4NX::SetVertexBlend(int i,int slot,BYTE bone,float rate) { data_.blend(i,{slot,bone,rate}); }
+void RenderObjectB4NX::SetVertexNormal(int i,float x,float y,float z) { data_.normal(i,{x,y,z}); }
 
 //RenderObjectB4NXBlock
 RenderObjectB4NXBlock::RenderObjectB4NXBlock()

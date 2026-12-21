@@ -111,7 +111,7 @@ public:
 	woo::Vec3& GetPosition2() { return vertex_[1]; }
 
 private:
-	woo::Vec3 vertex_[2];
+	woo::Vec3 vertex_[2]{};
 };
 
 class DxTriangle {
@@ -122,7 +122,7 @@ public:
 		vertex_[0] = p1;
 		vertex_[1] = p2;
 		vertex_[2] = p3;
-		_Compute();
+
 	}
 
 	woo::Vec3& GetPosition(int index) { return vertex_[index]; }
@@ -131,25 +131,8 @@ public:
 	woo::Vec3& GetPosition3() { return vertex_[2]; }
 
 private:
-	woo::Vec3 vertex_[3];
-	woo::Vec3 normal_;
+	woo::Vec3 vertex_[3]{};
 
-	void _Compute()
-	{
-		woo::Vec3 lv[3];
-		lv[0] = vertex_[1] - vertex_[0];
-		woo::unit(&lv[0], &lv[0]);
-
-		lv[1] = vertex_[2] - vertex_[1];
-		woo::unit(&lv[1], &lv[1]);
-
-		lv[2] = vertex_[0] - vertex_[2];
-		woo::unit(&lv[2], &lv[2]);
-
-		woo::Vec3 cross;
-		woo::normal(&cross, &lv[0], &lv[1]);
-		woo::unit(&normal_, &cross);
-	}
 };
 
 /**********************************************************

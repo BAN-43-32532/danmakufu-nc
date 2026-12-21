@@ -32,15 +32,13 @@ class MetasequoiaMeshData::Material {
 	friend MetasequoiaMeshData::RenderObject;
 
 public:
-	Material() { ZeroMemory(&mat_, sizeof(mat_)); };
+	Material() = default;
 	virtual ~Material(){};
 
 protected:
 	std::wstring name_; //材質名
-	::Material mat_;
+	::Material mat_{};
 	gstd::ref_count_ptr<Texture> texture_; //模様マッピング 相対パス
-	std::string pathTextureAlpha_; //透明マッピングの名前 相対パス(未使用)
-	std::string pathTextureBump_; //凹凸マッピングの名前 相対パス(未使用)
 };
 
 class MetasequoiaMeshData::RenderObject : public RenderObjectNX {
