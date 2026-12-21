@@ -529,13 +529,14 @@ struct Media {
     std::size_t i = 0;
     for (; i + F::size <= v.x.size(); i += F::size) {
       auto x = read(v.x.data() + i), y = read(v.y.data() + i), z = read(v.z.data() + i);
-      auto row = [&](unsigned j) {
+      // MinGW can under-align the hidden return slot of an outlined batch lambda.
+      auto row = [&](unsigned j, float* dst) {
         auto const& a = v.matrix;
-        return Ops::fma(x, F(a[j]), Ops::fma(y, F(a[j + 1]), Ops::fma(z, F(a[j + 2]), F(a[j + 3]))));
+        write(dst, Ops::fma(x, F(a[j]), Ops::fma(y, F(a[j + 1]), Ops::fma(z, F(a[j + 2]), F(a[j + 3])))));
       };
-      write(v.u.data() + i, row(0));
-      write(v.v.data() + i, row(4));
-      write(v.w.data() + i, row(8));
+      row(0, v.u.data() + i);
+      row(4, v.v.data() + i);
+      row(8, v.w.data() + i);
     }
     MediaKernel<tier::scalar>::transform(
       {v.x.subspan(i), v.y.subspan(i), v.z.subspan(i), v.u.subspan(i), v.v.subspan(i), v.w.subspan(i), v.matrix}
