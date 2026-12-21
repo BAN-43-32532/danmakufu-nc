@@ -252,7 +252,7 @@ protected:
     template<auto& Table> void _AddFunction() {
         static_assert(std::is_const_v<std::remove_reference_t<decltype(Table)>>);
         static const auto key=signature(Table);
-        static const bool core=std::ranges::all_of(Table,[](auto const& f){return f.dialects==1;});
+        static const bool core=std::ranges::all_of(Table,[](auto const& f){return f.dialects==std::to_underlying(::engine::script::Dialect::core);});
         if(core && ::engine::script::matches(profile_.enabled,::engine::script::Dialect::core))
             func_.insert(func_.end(),std::begin(Table),std::end(Table));
         else for(auto const& f:Table) if(f.dialects&profile_.enabled)func_.push_back(f);
@@ -312,7 +312,7 @@ public:
     template<bool named,bool write>
     auto access(script_machine& vm,value const* area,value const& key,value const& input)->value{
         return BasicCommonDataStore::access<named,write>(main_thread_id_&&GetCurrentThreadId()==main_thread_id_,
-            vm.data_field_site(),vm.data_sites(),area,key,input,[&](value const& k)->auto& {return Key(k);});
+            vm.data_field_site(),vm.data_sites(),area,key,[&](value const& k)->auto& {return Key(k);},input);
     }
     auto Default(){return current();}
     auto GetDefaultAreaName(){return default_name();}
@@ -320,7 +320,7 @@ public:
     bool IsExists(std::string const& name){return contains(name);}
     void Clear(){clear();}
     void CreateArea(std::string const& name){create(name);}
-    void CopyArea(std::string const& dest,std::string const& src){copy(dest,src);}
+    void CopyArea(std::string const& dest,std::string const& src){copy({dest,src});}
     auto GetData(std::string const& name){return get(name);}
     void SetData(std::string const& name,ref_count_ptr<ScriptCommonData> data){set(name,std::move(data));}
     auto GetKeyList(){return keys();}

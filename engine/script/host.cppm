@@ -35,7 +35,7 @@ struct IncludeInput {
   std::uint64_t     digest{};
   std::uint32_t     size{};
 };
-enum class ReadError { missing, encoding };
+enum class ReadError : std::uint8_t { missing, encoding };
 
 struct IncludeCallbacks {
   // A size requests validation only. A full read returns BOM-prefixed UTF-16LE.
@@ -64,7 +64,7 @@ class IncludeExpander {
   explicit IncludeExpander(IncludeCallbacks callbacks): callbacks_(callbacks) {}
 
   [[nodiscard]] static auto normalize(std::span<char const> bytes) -> std::vector<char>;
-  [[nodiscard]] auto        verify_expansion(Expansion const& saved, std::uint64_t seed, int root_lines) const -> bool;
+  [[nodiscard]] auto        verify_expansion(std::uint64_t seed, Expansion const& saved, int root_lines) const -> bool;
   [[nodiscard]] auto        expand(
     std::wstring const&   path,
     std::span<char const> source,
@@ -247,7 +247,13 @@ class BasicCommonDataStore {
     gate_->invalidate();
   }
 
-  auto copy(std::string const& dest, std::string const& source) -> void {
+  struct CopyArea {
+    std::string const& dest;
+    std::string const& source;
+  };
+
+  auto copy(CopyArea request) -> void {
+    auto const& [dest, source] = request;
     std::lock_guard guard(*gate_);
     if (auto* src = borrow(areas_.find(source))) {
       Ref target(new Area(gate_));
@@ -293,8 +299,8 @@ class BasicCommonDataStore {
     auto&                        sites,
     Cell const*                  area,
     Cell const&                  key,
-    Cell const&                  input,
-    auto&&                       intern_key
+    auto&&                       intern_key,
+    Cell const&                  input
   ) -> Cell {
     std::unique_lock guard(*gate_, std::defer_lock);
     if (!owner_thread || !exclusive()) guard.lock();

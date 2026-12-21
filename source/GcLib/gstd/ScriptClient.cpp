@@ -319,7 +319,7 @@ bool ScriptClientBase::SetSourceFromFile(std::wstring path)
         std::uint64_t hash{};
         if(cached!=NULL && files.CachedInclude(path,cached->root_size,hash,&bridge.batch) &&
            (hash^cached->root_size)==cached->root_digest &&
-           bridge.expander().verify_expansion(cached->dependencies,cached->seed,cached->root_lines)){
+           bridge.expander().verify_expansion(cached->seed,cached->dependencies,cached->root_lines)){
             engine_=cached;
             return true;
         }
@@ -808,7 +808,7 @@ auto ScriptClientBase::Func_GetCurrentScriptDirectory(script_machine& vm) -> Scr
     return {cache.directory};
 
   auto const entry = map->GetEntry(line);
-  value directory(vm.get_engine()->get_string_type(), PathProperty::GetFileDirectory(profile_.semantics.current_dir==::engine::script::CurrentDirMode::root_script ? engine_->GetPath() : entry.path_));
+  value directory(vm.get_engine()->get_string_type(), PathProperty::GetFileDirectory(profile_.semantics.current_dir==::engine::script::CurrentDirMode::root_script ? std::wstring(map->root_path()) : entry.path_));
   directory.publish();
   cache = {engine_->GetScriptFileLineMap(), entry.lineStart_, entry.lineEnd_, std::move(directory)};
   return {cache.directory};

@@ -135,7 +135,7 @@ auto IncludeExpander::normalize(std::span<char const> bytes) -> std::vector<char
   return encode(decoded->text);
 }
 
-auto IncludeExpander::verify_expansion(Expansion const& saved, std::uint64_t seed, int root_lines) const -> bool {
+auto IncludeExpander::verify_expansion(std::uint64_t seed, Expansion const& saved, int root_lines) const -> bool {
   auto lines = static_cast<std::uint64_t>(root_lines);
   for (auto const& dep: saved.inputs) {
     if (!dep.line || !dep.count || dep.line > lines || lines + dep.count > std::numeric_limits<int>::max())
@@ -179,7 +179,7 @@ auto IncludeExpander::expand(
   if (!force_text && !cache.directory.empty() && !path.empty() && cache.read(manifest)) {
     {
       CacheTimer timer(cache.times, 7);
-      out.manifest_hit = verify_expansion(manifest, out.seed, out.root_lines);
+      out.manifest_hit = verify_expansion(out.seed, manifest, out.root_lines);
     }
     if (out.manifest_hit) {
       CacheTimer timer(cache.times, 13);
@@ -247,14 +247,19 @@ auto IncludeExpander::expand(
       auto const dir   = owner.substr(0, owner.find_last_of(L"/\\") + 1);
       name             = std::wstring(dir.substr(std::min(module_dir.size(), dir.size()))) + name.substr(2);
     }
-    name = callbacks_.canonical(std::wstring(module_dir) + name);
+    name.insert(0, module_dir);
+    name = callbacks_.canonical(std::move(name));
     std::wstring replacement;
     if (seen.insert(name).second) {
       auto file = callbacks_.read(name, std::nullopt);
       if (!file && file.error() == ReadError::missing)
         return error(
           line,
-          L"#Include file is not found[" + name + L"].\r\n(#includeで置換するファイル[" + name + L"]が見つかりません)"
+          std::wstring(L"#Include file is not found[")
+            .append(name)
+            .append(L"].\r\n(#includeで置換するファイル[")
+            .append(name)
+            .append(L"]が見つかりません)")
         );
       if (!file || file->normalized.size() < 2 || file->normalized.size() % 2)
         return error(line, L"Invalid text encoding: " + name);
@@ -277,6 +282,8 @@ auto IncludeExpander::expand(
 
 namespace {
 // The on-disk tags predate Kind. In particular, character precedes boolean.
+// Wire tags occupy exactly four bytes in replay and save records.
+// NOLINTNEXTLINE(performance-enum-size)
 enum class Tag : std::int32_t { real, character, boolean, array };
 
 struct Decoder {

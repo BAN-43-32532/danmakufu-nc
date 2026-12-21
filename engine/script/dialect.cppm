@@ -3,13 +3,15 @@ import std;
 import dnc.engine.script;
 
 export namespace engine::script {
+// The mask ABI reserves 32 slots, including future dialects.
+// NOLINTNEXTLINE(performance-enum-size)
 enum class Dialect : std::uint32_t {
-  core     = 1U << 0,
-  ph3_woo  = 1U << 1,
-  ph3sx    = 1U << 2,
-  zlabel   = 1U << 3,
-  dnh_012m = 1U << 4,
-  overlay  = 1U << 5
+  core     = 1U << 0U,
+  ph3_woo  = 1U << 1U,
+  ph3sx    = 1U << 2U,
+  zlabel   = 1U << 3U,
+  dnh_012m = 1U << 4U,
+  overlay  = 1U << 5U
 };
 using DialectMask = std::uint32_t;
 
@@ -18,6 +20,8 @@ constexpr auto operator|(Dialect a, Dialect b) noexcept -> DialectMask {
 }
 
 constexpr auto operator|(DialectMask a, Dialect b) noexcept -> DialectMask { return a | std::to_underlying(b); }
+
+constexpr auto operator|(Dialect a, DialectMask b) noexcept -> DialectMask { return b | a; }
 
 [[nodiscard]] constexpr auto matches(DialectMask mask, Dialect active) noexcept -> bool {
   return (mask & std::to_underlying(active)) != 0;
@@ -29,12 +33,12 @@ struct SyntaxFeatures {
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
     return unsigned(script_version_2)
-         | (unsigned(slash_comments) << 1)
-         | (unsigned(include_directive) << 2)
-         | (unsigned(compound_assign) << 3)
-         | (unsigned(bitwise_ops) << 4)
-         | (unsigned(ternary_op) << 5)
-         | (unsigned(case_fallthrough) << 6);
+         | (unsigned(slash_comments) << 1U)
+         | (unsigned(include_directive) << 2U)
+         | (unsigned(compound_assign) << 3U)
+         | (unsigned(bitwise_ops) << 4U)
+         | (unsigned(ternary_op) << 5U)
+         | (unsigned(case_fallthrough) << 6U);
   }
 };
 enum class CurrentDirMode : std::uint8_t { included_file, root_script };
@@ -49,9 +53,9 @@ struct SemanticsConfig {
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
     return unsigned(current_dir)
-         | (unsigned(line_break) << 8)
-         | (unsigned(rng) << 16)
-         | (unsigned(strict_overlay_conflict) << 24);
+         | (unsigned(line_break) << 8U)
+         | (unsigned(rng) << 16U)
+         | (unsigned(strict_overlay_conflict) << 24U);
   }
 };
 

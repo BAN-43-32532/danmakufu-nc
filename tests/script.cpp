@@ -5,6 +5,7 @@
 #include <gstd/FrameProfile.hpp>
 import std;
 import dnc.engine.script;
+import dnc.engine.script.host;
 import dnc.engine.jobs;
 import dnc.engine.script.bind;
 import dnc.engine.math;
@@ -1111,6 +1112,295 @@ void math() {
     same(m::pow(x, -.75), powq(x, -.75));
   }
 }
+
+struct HostProbe: gstd::ScriptClientBase {
+  using ScriptClientBase::ScriptClientBase;
+
+  auto registry() const { return registry_; }
+
+  auto digest() const { return dependency_hash_; }
+
+  auto slot(std::string_view name) const {
+    return std::ranges::find(func_, name, &gstd::function::name) - func_.begin();
+  }
+};
+
+struct MaskProbe {
+  [[= ScriptFn{"Shared"}]] static int shared() { return 1; }
+
+  [[= ScriptFn{"Extra", false, NumericBinding::none, std::to_underlying(Dialect::overlay)}]] static int extra() {
+    return 2;
+  }
+};
+
+void host_profiles(std::filesystem::path const& root, std::filesystem::path const& main) {
+  namespace fs          = std::filesystem;
+  constexpr auto masked = collect_bindings<MaskProbe, gstd::BindingAdapter>(Dialect::core | Dialect::ph3_woo);
+  static_assert(masked.size() == 1 && masked[0].name == "Shared");
+  constexpr auto all = collect_bindings<MaskProbe, gstd::BindingAdapter>();
+  static_assert(all.size() == 2 && matches(all[1].dialects, Dialect::overlay));
+  Runtime runtime;
+  runtime.options.mode = Jit::off;
+  auto dir             = root / "host-cache";
+  runtime.directory    = dir.wstring();
+  gstd::script_engine::Installation install(runtime);
+  auto                              profile = DialectProfile::ph3_woo_default();
+  std::set<std::uint64_t>           fingerprints;
+  std::vector<DialectProfile>       alternatives{profile};
+  for (auto field:
+       {&SyntaxFeatures::script_version_2,
+        &SyntaxFeatures::slash_comments,
+        &SyntaxFeatures::include_directive,
+        &SyntaxFeatures::compound_assign,
+        &SyntaxFeatures::bitwise_ops,
+        &SyntaxFeatures::ternary_op,
+        &SyntaxFeatures::case_fallthrough}) {
+    auto copy          = profile;
+    copy.syntax.*field = !(copy.syntax.*field);
+    alternatives.push_back(copy);
+  }
+  alternatives.emplace_back().semantics.current_dir             = CurrentDirMode::root_script;
+  alternatives.emplace_back().semantics.line_break              = LineBreakMode::backslash_n;
+  alternatives.emplace_back().semantics.rng                     = RngMode::ph3_mt_u32;
+  alternatives.emplace_back().semantics.strict_overlay_conflict = false;
+  alternatives.emplace_back().active                            = Dialect::overlay;
+  alternatives.emplace_back().enabled                           = profile.enabled | Dialect::overlay;
+  gstd::script_type_manager types;
+  std::string               code = "@Test { let x = 1; }";
+  std::vector<char>         bytes(code.begin(), code.end());
+  Cache                     ir{runtime.directory, 19};
+  for (auto const& variant: alternatives) {
+    check(fingerprints.insert(variant.fingerprint()).second);
+    gstd::script_engine miss(&types, bytes, 0, nullptr, ir, variant);
+    check(!miss.get_error() && !miss.need_source);
+    ir.manifest = true;
+    gstd::script_engine warm(&types, bytes, 0, nullptr, ir, variant);
+    check(!warm.need_source && !warm.get_error());
+    gstd::script_engine absent(&types, bytes, 0, nullptr, ir, DialectProfile{.enabled = 0});
+    check(absent.need_source);
+    ir.manifest = false;
+  }
+  check(std::ranges::count_if(fs::directory_iterator(dir), [](auto const& e) {
+    return e.path().extension() == ".ir";
+  }) == std::ptrdiff_t(fingerprints.size()));
+  auto root_mode                                      = profile;
+  root_mode.semantics.current_dir                     = CurrentDirMode::root_script;
+  gstd::ref_count_ptr<gstd::ScriptEngineCache> memory = new gstd::ScriptEngineCache();
+  for (auto mode: {profile, root_mode}) {
+    for (bool warm: {false, true}) {
+      HostProbe host(mode);
+      if (!warm) host.SetScriptEngineCache(memory);
+      check(host.SetSourceFromFile(main.wstring()) && host.Compile());
+      check(host.GetEngine()->manifest == warm);
+      check(host.Run("Child"));
+      auto expected = mode.semantics.current_dir == CurrentDirMode::root_script ? main : root / "sub" / "child.txt";
+      check(
+        host.GetResultValue().as_string()
+        == gstd::PathProperty::GetFileDirectory(gstd::PathProperty::GetUnique(expected.wstring()))
+      );
+    }
+  }
+  for (bool slash: {false, true}) {
+    auto mode = profile;
+    if (slash) mode.syntax.slash_comments = false;
+    else mode.syntax.include_directive = false;
+    HostProbe host(mode);
+    host.SetScriptEngineCache(memory);
+    check(host.SetSourceFromFile(main.wstring()) && !host.Compile());
+    auto message = slash ? L"Slash comments disabled" : L"#include disabled";
+    check(host.GetErrorMessage().contains(message));
+    gstd::script_engine bad(&types, slash ? "/* test */" : "#include \"x\"", 0, nullptr, mode);
+    check(bad.get_error() && bad.get_error_message().contains(message));
+  }
+  using Spec            = ApiOverlayEntry<gstd::function>;
+  constexpr auto answer = [](gstd::script_machine*, int, gstd::value const*) -> gstd::value {
+    return gstd::value(nullptr, 42.);
+  };
+  Spec replace{
+    {"GetScriptArgumentCount", answer, 0}
+  };
+  HostProbe host;
+  auto      before = host.registry();
+  auto      pos    = host.slot(replace.entry.name);
+  auto      denied = host.RegisterOverlay({&replace, 1});
+  check(!denied && denied.error().contains(replace.entry.name) && host.registry() == before);
+  replace.allow_override = true;
+  Spec extra{
+    {"Answer", answer, 0}
+  };
+  std::array specs{replace, extra};
+  check(host.RegisterOverlay(specs).has_value() && host.registry() != before && host.slot(replace.entry.name) == pos);
+  check(
+    host.SetSource("@Test { SetScriptResult(GetScriptArgumentCount()+Answer()); }")
+    && host.Compile()
+    && host.Run("Test")
+  );
+  check(host.GetResultValue().as_real() == 84 && !host.RegisterOverlay(specs));
+  std::set<std::uint64_t> keys, registries;
+  for (int i = 0; i < 5; ++i) {
+    auto spec = extra;
+    if (i == 1) spec.allow_override = true;
+    if (i == 2) spec.dialects = profile.enabled;
+    if (i == 3) spec.entry.name = "Other";
+    if (i == 4)
+      spec.entry.func = [](gstd::script_machine*, int, gstd::value const*) { return gstd::value(nullptr, 43.); };
+    HostProbe test;
+    check(test.RegisterOverlay({&spec, 1}).has_value());
+    check(test.SetSourceFromFile(main.wstring()) && test.Compile() && !test.GetEngine()->manifest);
+    check(keys.insert(test.digest()).second && registries.insert(test.registry()).second);
+  }
+  for (auto const& file: fs::directory_iterator(dir)) check(fs::remove(file));
+  check(fs::remove(dir));
+}
+
+void host_expansion() {
+  LineMap lines;
+  check(lines.add(L"root", 1, 4) && lines.add(L"part", 2, 3) && lines.add(L"inner", 3, 2));
+  check(lines.root_path() == L"root" && lines.path_at(4) == L"inner" && lines.lookup(5).lineStartOriginal_ == 3);
+  check(lines.lookup(6).lineStartOriginal_ == 3 && !lines.add(L"invalid", 9, 1));
+  lines.clear();
+  check(lines.path_at(1).empty() && lines.root_path().empty());
+  std::string                         root = "#include \"./sub/a\"\n#include \"./sub/a\"\nrest";
+  std::map<std::wstring, std::string> files{
+    {L"/sub/a", "// comment\n#include \"./b\""},
+    {L"/sub/b",                         "body"}
+  };
+  unsigned reads{};
+  auto read = [&](std::wstring const& path, std::optional<unsigned> size) -> std::expected<IncludeInput, ReadError> {
+    auto it = files.find(path);
+    if (it == files.end()) return std::unexpected(ReadError::missing);
+    auto const&  data = it->second;
+    IncludeInput file;
+    file.size   = unsigned(data.size());
+    file.digest = fingerprint(std::as_bytes(std::span(data)));
+    if (!size) {
+      ++reads;
+      file.normalized = IncludeExpander::normalize(data);
+    }
+    return file;
+  };
+  auto            identity = [](std::wstring path) { return path; };
+  IncludeExpander expander({read, identity, identity, L"/"});
+  auto            first = expander.expand(L"/main", root, lines, {}, {});
+  check(first && reads == 2 && first->dependencies.inputs.size() == 2 && lines.path_at(2) == L"/sub/b");
+  auto valid = [&] { return expander.verify_expansion(first->seed, first->dependencies, first->root_lines); };
+  check(valid());
+  files[L"/sub/b"] = "edit";
+  check(!valid());
+  auto next = expander.expand(L"/main", root, lines, {}, {});
+  check(next && next->dependencies.digest != first->dependencies.digest);
+  files[L"/sub/b"] = "#include \"./a\"";
+  check(expander.expand(L"/main", root, lines, {}, {})->dependencies.inputs.size() == 2);
+  files.erase(L"/sub/b");
+  auto bad = expander.expand(L"/main", root, lines, {}, {});
+  check(!bad && bad.error().line == 2 && lines.path_at(2) == L"/sub/a" && bad.error().message.contains(L"/sub/b"));
+}
+
+void host_values() {
+  CommonDataStore data;
+  auto            area = data.get("");
+  int             descriptor{};
+  auto            value = Value::string(&descriptor, L"A\U0001f600");
+  area->set("name", value);
+  check(value.published());
+  data.copy({"copy", ""});
+  auto         copy = data.get("copy");
+  std::jthread reader([&] {
+    CommonDataStore::SharedAccessScope access(data);
+    for (int i = 0; i < 1024; ++i) check(copy->get("name").points() == U"A\U0001f600");
+  });
+  value.replace(0, Value(U'B'));
+  area->set("name", value);
+  reader.join();
+  check(copy->get("name").points() == U"A\U0001f600" && area->get("name").points() == U"B\U0001f600");
+  auto                          bytes = encode_record(value);
+  std::array<unsigned char, 26> gold{3, 0, 0, 0, 3, 0,  0,   0, 1, 0, 0, 0, 66,
+                                     0, 1, 0, 0, 0, 61, 216, 1, 0, 0, 0, 0, 222};
+  check(std::ranges::equal(bytes, std::as_bytes(std::span(gold))));
+  auto        type = [&](Value const&) -> void* { return &descriptor; };
+  RecordTypes types{&descriptor, type};
+  check(encode_record(decode_record(bytes, types)) == bytes);
+  bytes.pop_back();
+  check(decode_record(bytes, types).kind() == Kind::empty);
+  for (auto x: {Value(true), Value(4.25), Value(U'\U0001f600'), Value::numbers(&descriptor, std::array{1., 2.})}) {
+    auto encoded = encode_record(x);
+    check(!encoded.empty() && encode_record(decode_record(encoded, types)) == encoded);
+  }
+  data.erase("copy");
+  check(!data.contains("copy"));
+  data.clear();
+  check(data.keys().empty());
+}
+
+struct RegistryHooks {
+  struct State {
+    std::int64_t id{};
+    bool         loaded{}, starting{}, closed{};
+  };
+
+  using Ref = std::shared_ptr<State>;
+
+  static auto id(Ref const& s) { return s->id; }
+
+  static int type(Ref const&) { return 4; }
+
+  static bool ended(Ref const& s) { return s->closed; }
+
+  static void end(Ref const& s) { s->closed = true; }
+
+  static bool loaded(Ref const& s) { return s->loaded; }
+
+  static void publish(Ref const& s) { s->loaded = true; }
+
+  static void wait(Ref const& s) { check(s->loaded); }
+
+  static void starting(Ref const& s, bool start) { s->starting = start; }
+
+  static bool initializing(Ref const& s) { return s->starting; }
+
+  static Value result(Ref const& s) { return Value(double(s->id)); }
+
+  static bool needs_cleanup(Ref const&) { return false; }
+
+  static void defer_cleanup(Ref const&) { check(false); }
+};
+
+void host_registry() {
+  Runtime runtime;
+  using Registry = ScriptRegistry<RegistryHooks::Ref, Value, RegistryHooks>;
+  Registry registry(&runtime.script_id), other(&runtime.script_id);
+  check(other.issue() == 1);
+  for (int i = 2; i <= 102; ++i) {
+    RegistryHooks::Ref ref(new RegistryHooks::State{registry.issue()});
+    check(ref->id == i);
+    registry.enqueue(ref, L"child");
+    check(!registry.closed(i) && registry.result(i).kind() == Kind::empty);
+    registry.start(i, true, [&](std::wstring path, auto const& s) {
+      check(path == L"child" && registry.claim(i).empty());
+      registry.publish(s, true);
+    }, [&](auto const& s) {
+      check(s->starting && registry.find(i) == s);
+      return true;
+    });
+    check(registry.running().empty());
+    registry.work(-1, [&](auto const& s, bool ending) {
+      check(s == ref && !ending);
+      return true;
+    });
+    check(registry.running().size() == 1);
+    registry.close(i, true);
+    check(registry.closed(i));
+    registry.work(4, [](auto const&, bool ending) {
+      check(ending);
+      return true;
+    });
+    check(!registry.find(i) && registry.result(i).real() == i);
+  }
+  check(registry.result(2).kind() == Kind::empty && registry.result(3).real() == 3);
+  registry.set_error(L"error");
+  check(registry.failed() && registry.error() == L"error");
+}
+
 void script_directories() {
   namespace fs = std::filesystem;
   gstd::FileManager files;
@@ -1119,9 +1409,10 @@ void script_directories() {
   auto const main = root / "main.txt", included = root / "sub" / "child.txt";
   fs::create_directories(included.parent_path());
   std::ofstream(included) << "@Child { SetScriptResult(GetCurrentScriptDirectory()); }\n";
-  std::ofstream(main) << "@First { SetScriptResult(GetCurrentScriptDirectory()); }\n"
+  std::ofstream(main) << "/* #include ignored */ // test\n@First { SetScriptResult(GetCurrentScriptDirectory()); }\n"
                          "#include \"./sub/child.txt\"\n"
                          "@Last { SetScriptResult(GetCurrentScriptDirectory()); }\n";
+  host_profiles(root,main);
   gstd::ScriptClientBase client;
   check(client.SetSourceFromFile(main.wstring()));
   check(client.Compile());
@@ -1221,6 +1512,9 @@ int main() {
   native_bindings();
   guarded_paths();
   scheduler();
+  host_expansion();
+  host_values();
+  host_registry();
   script_directories();
   shader_file_cache();
   std::puts("script passed");
