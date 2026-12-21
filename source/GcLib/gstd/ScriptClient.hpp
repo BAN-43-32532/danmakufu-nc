@@ -9,6 +9,7 @@
 #include "Script.hpp"
 #include "Thread.hpp"
 import dnc.engine.world;
+import dnc.engine.script.host;
 
 namespace gstd {
 
@@ -269,26 +270,11 @@ protected:
 /**********************************************************
 //ScriptFileLineMap
 **********************************************************/
-class ScriptFileLineMap {
+class ScriptFileLineMap : public engine::script::LineMap {
 public:
-	struct Entry {
-		int lineStart_;
-		int lineEnd_;
-		int lineStartOriginal_;
-		int lineEndOriginal_;
-		std::wstring path_;
-	};
-
-public:
-	ScriptFileLineMap();
-	virtual ~ScriptFileLineMap();
-	bool AddEntry(std::wstring path, int lineAdd, int lineCount);
-	Entry GetEntry(int line);
-	std::wstring GetPath(int line);
-	std::list<Entry> GetEntryList() { return listEntry_; }
-
-protected:
-	std::list<Entry> listEntry_;
+    bool AddEntry(std::wstring path,int line,int count){return add(std::move(path),line,count);}
+    Entry GetEntry(int line) const {return lookup(line);}
+    std::wstring GetPath(int line) const {return std::wstring(path_at(line));}
 };
 
 /**********************************************************
@@ -296,119 +282,50 @@ protected:
 **********************************************************/
 class ScriptCommonData;
 using InternedKey = engine::world::Key;
-// Areas can outlive their manager. The manager disconnects its counter under
-// this same gate before destroying it. Imported areas keep their own gate.
-struct CommonDataGate : CriticalSection {
-    std::atomic<std::uint64_t>* epoch{};
-    void invalidate() const noexcept {
-        if (epoch) epoch->fetch_add(1, std::memory_order_release);
-    }
+struct CommonMutex : CriticalSection {
+    void lock(){ Enter(); }
+    void unlock(){ Leave(); }
 };
 
-class ScriptCommonDataManager {
+class ScriptCommonData : public engine::script::CommonArea<value,CommonMutex> {
 public:
-    explicit ScriptCommonDataManager(DWORD main_thread_id = 0);
-    auto StructureEpoch() const noexcept -> std::uint64_t {
-        return structure_epoch_.load(std::memory_order_acquire);
-    }
-    auto ExclusiveMainThread() const noexcept -> bool {
-        return main_thread_id_ && GetCurrentThreadId() == main_thread_id_
-            && shared_access_.load(std::memory_order_acquire) == 0;
-    }
-
-    class SharedAccessScope {
-        ScriptCommonDataManager& manager_;
-    public:
-        explicit SharedAccessScope(ScriptCommonDataManager& manager) noexcept : manager_(manager) {
-            manager_.shared_access_.fetch_add(1, std::memory_order_acq_rel);
-        }
-        SharedAccessScope(SharedAccessScope const&) = delete;
-        auto operator=(SharedAccessScope const&) -> SharedAccessScope& = delete;
-        ~SharedAccessScope() { manager_.shared_access_.fetch_sub(1, std::memory_order_release); }
-    };
-
-    template<bool named, bool write>
-    auto access(script_machine& vm, value const* area, value const& key, value const& input) -> value;
-	virtual ~ScriptCommonDataManager();
-	void Clear();
-
-	InternedKey const& Key(value const& key);
-    auto& Cached(engine::world::Site<value>& site, value const& key){
-        return site.resolve(key,names_.identity(),[&]() -> auto& {return Key(key);});
-    }
-    std::string const& Intern(value const& key) {return Key(key).name;}
-    ScriptCommonData* Borrow(InternedKey const& area) {
-        auto* ref=areas_.locate(area,false);
-        return ref?ref->GetPointer():nullptr;
-    }
-    ScriptCommonData* Default(){
-        if(!default_)default_=areas_.find(nameAreaDefailt_);
-        return default_?default_->GetPointer():nullptr;
-    }
- std::string GetDefaultAreaName() {Lock guard(*lock_);return nameAreaDefailt_;}
-    void SetDefaultAreaName(std::string name) {
-        Lock guard(*lock_);
-        if (nameAreaDefailt_ == name) return;
-        default_ = nullptr;
-        nameAreaDefailt_ = std::move(name);
-        lock_->invalidate();
-    }
-	bool IsExists(std::string name);
-	void CreateArea(std::string name);
-	void CopyArea(std::string nameDest, std::string nameSrc);
-	gstd::ref_count_ptr<ScriptCommonData> GetData(std::string const& name);
-	void SetData(std::string name, gstd::ref_count_ptr<ScriptCommonData> commonData);
-	std::vector<std::string> GetKeyList();
-
-	gstd::CriticalSection& GetLock() { return *lock_; }
-
-protected:
-    std::atomic<std::uint64_t> structure_epoch_{1};
-    DWORD main_thread_id_{0};
-    std::atomic<std::uint32_t> shared_access_{0};
-    std::shared_ptr<CommonDataGate> lock_ = std::make_unique<CommonDataGate>();
-	engine::world::Names names_;
-    gstd::ref_count_ptr<ScriptCommonData>* default_{};
- std::string nameAreaDefailt_;
-	engine::world::Slots<gstd::ref_count_ptr<ScriptCommonData>> areas_;
+    using CommonArea::CommonArea;
+    void Clear(){clear();}
+    bool IsExists(std::string const& name){return contains(name);}
+    value GetValue(std::string const& name,value const& fallback={}){return get(name,fallback);}
+    void SetValue(std::string const& name,value item){set(name,std::move(item));}
+    void DeleteValue(std::string const& name){erase(name);}
+    void Copy(ref_count_ptr<ScriptCommonData> src){if(src!=NULL)copy(*src.GetPointer());}
+    auto GetKeyList(){return keys();}
+    bool ReadRecord(RecordBuffer& record,bool replay=false);
+    bool WriteRecord(RecordBuffer& record);
 };
 
-/**********************************************************
-//ScriptCommonData
-**********************************************************/
-class ScriptCommonData {
-    friend class ScriptCommonDataManager;
-    std::shared_ptr<CommonDataGate> gate_;
+class ScriptCommonDataManager : public engine::script::BasicCommonDataStore<value,ScriptCommonData,ref_count_ptr<ScriptCommonData>> {
+    DWORD main_thread_id_;
 public:
-    explicit ScriptCommonData(std::shared_ptr<CommonDataGate> gate = std::make_unique<CommonDataGate>())
-        : gate_(std::move(gate)) {}
-    ScriptCommonData(ScriptCommonData const&)=delete;
-    ScriptCommonData& operator=(ScriptCommonData const&)=delete;
-    virtual ~ScriptCommonData() {
-        Lock guard(*gate_);
-        gate_->invalidate();
+    explicit ScriptCommonDataManager(DWORD main_thread_id=0):main_thread_id_(main_thread_id){}
+    auto StructureEpoch() const noexcept {return epoch();}
+    bool ExclusiveMainThread() const noexcept {return main_thread_id_&&GetCurrentThreadId()==main_thread_id_&&exclusive();}
+    InternedKey const& Key(value const& key);
+    std::string const& Intern(value const& key){return Key(key).name;}
+    template<bool named,bool write>
+    auto access(script_machine& vm,value const* area,value const& key,value const& input)->value{
+        return BasicCommonDataStore::access<named,write>(main_thread_id_&&GetCurrentThreadId()==main_thread_id_,
+            vm.data_field_site(),vm.data_sites(),area,key,input,[&](value const& k)->auto& {return Key(k);});
     }
-    void Clear() {
-        Lock guard(*gate_);
-        fields_.clear();
-        gate_->invalidate();
-    }
-	bool IsExists(std::string name){Lock guard(*gate_);return fields_.find(name)!=nullptr;}
-	gstd::value GetValue(std::string const& name, gstd::value const& fallback = {});
-	void SetValue(std::string name, gstd::value v);
-	void DeleteValue(std::string name);
-	void Copy(gstd::ref_count_ptr<ScriptCommonData> dataSrc);
-	std::vector<std::string> GetKeyList();
-
-	bool ReadRecord(gstd::RecordBuffer& record, bool replay = false);
-	bool WriteRecord(gstd::RecordBuffer& record);
-
-protected:
-    engine::world::Slots<value> fields_;
-	gstd::value _ReadRecord(gstd::ByteBuffer& buffer, int depth);
-	bool _WriteRecord(gstd::ByteBuffer& buffer, gstd::value& comValue);
+    auto Default(){return current();}
+    auto GetDefaultAreaName(){return default_name();}
+    void SetDefaultAreaName(std::string name){select(std::move(name));}
+    bool IsExists(std::string const& name){return contains(name);}
+    void Clear(){clear();}
+    void CreateArea(std::string const& name){create(name);}
+    void CopyArea(std::string const& dest,std::string const& src){copy(dest,src);}
+    auto GetData(std::string const& name){return get(name);}
+    void SetData(std::string const& name,ref_count_ptr<ScriptCommonData> data){set(name,std::move(data));}
+    auto GetKeyList(){return keys();}
+    CriticalSection& GetLock(){return gate();}
 };
-
 
 } // namespace gstd
 

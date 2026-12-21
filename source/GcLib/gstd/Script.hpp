@@ -253,6 +253,8 @@ class value {
 
  public:
   value() = default;
+  static auto from_cell(Cell data) {return value(std::move(data));}
+  auto const& cell() const noexcept {return cell_;}
   void publish() const noexcept { cell_.publish(); }
   friend class ScriptClientBase;
   friend struct NativeCalls;

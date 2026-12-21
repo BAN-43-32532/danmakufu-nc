@@ -1,0 +1,391 @@
+module dnc.engine.script.host;
+import std;
+import dnc.engine.unicode;
+import dnc.engine.script;
+import dnc.engine.script.dialect;
+
+namespace engine::script {
+auto LineMap::add(std::wstring path, int line_add, int line_count) -> bool {
+  constexpr auto limit = std::numeric_limits<int>::max();
+  if (line_add < 1 || line_count < 1 || line_add > limit - (line_count - 1)) return false;
+  Entry replacement{line_add, line_add + (line_count - 1), 1, line_count, std::move(path)};
+  if (entries_.empty()) {
+    root_ = replacement.path_;
+    entries_.push_back(std::move(replacement));
+    return true;
+  }
+  auto it = std::ranges::lower_bound(entries_, line_add, {}, &Entry::lineEnd_);
+  if (it == entries_.end() || it->lineStart_ > line_add || entries_.back().lineEnd_ > limit - (line_count - 1))
+    return false;
+  auto const old      = *it;
+  auto const original = old.lineStartOriginal_ + (line_add - old.lineStart_);
+  *it                 = std::move(replacement);
+  for (auto& row: std::span(it + 1, entries_.end())) {
+    row.lineStart_ += line_count - 1;
+    row.lineEnd_   += line_count - 1;
+  }
+  if (line_add < old.lineEnd_) {
+    auto const index = it - entries_.begin();
+    entries_.insert(
+      it + 1,
+      Entry{line_add + line_count, old.lineEnd_ + (line_count - 1), original + 1, old.lineEndOriginal_, old.path_}
+    );
+    it = entries_.begin() + index;
+  }
+  if (old.lineStart_ < line_add)
+    entries_.insert(it, Entry{old.lineStart_, line_add - 1, old.lineStartOriginal_, original - 1, old.path_});
+  return true;
+}
+
+auto LineMap::find(int line) const noexcept -> Entry const* {
+  if (entries_.empty()) return nullptr;
+  auto const it = std::ranges::lower_bound(entries_, line, {}, &Entry::lineEnd_);
+  return it == entries_.end() || it->lineStart_ > line ? &entries_.back() : &*it;
+}
+
+auto LineMap::lookup(int line) const -> Entry {
+  auto const* row = find(line);
+  return row ? *row : Entry{};
+}
+
+auto LineMap::path_at(int line) const noexcept -> std::wstring_view {
+  auto const* row = find(line);
+  return row ? std::wstring_view(row->path_) : std::wstring_view{};
+}
+
+namespace {
+auto hash_include(std::uint64_t seed, std::wstring const& path, IncludeInput const& file) -> std::uint64_t {
+  auto const h = fingerprint(std::as_bytes(std::span(path)), seed);
+  return fingerprint(std::as_bytes(std::span(&file.digest, 1)), h ^ file.size);
+}
+
+auto encode(std::wstring_view text, bool terminated = false) -> std::vector<char> {
+  static_assert(sizeof(wchar_t) == 2);
+  std::vector<char> bytes(2 + text.size() * 2 + (terminated ? 2 : 0));
+  bytes[0] = char(0xff);
+  bytes[1] = char(0xfe);
+  if (!text.empty()) std::memcpy(bytes.data() + 2, text.data(), text.size() * 2);
+  return bytes;
+}
+
+auto unpack(std::span<char const> bytes) -> std::wstring {
+  std::wstring result(bytes.size() / 2 - 1, L'\0');
+  if (!result.empty()) std::memcpy(result.data(), bytes.data() + 2, result.size() * 2);
+  return result;
+}
+
+auto count_lines(std::span<char const> bytes) -> int {
+  int lines = 1;
+  for (std::size_t i = 2; i + 1 < bytes.size(); i += 2) lines += bytes[i] == '\n' && bytes[i + 1] == 0;
+  return lines;
+}
+
+// Only restart on a newline reached outside a string or block comment.
+struct Scanner {
+  std::wstring_view text;
+  std::size_t       cursor{};
+  int               line{1};
+
+  auto peek(std::size_t offset = 0) const noexcept -> wchar_t {
+    return cursor + offset < text.size() ? text[cursor + offset] : 0;
+  }
+
+  auto advance() noexcept -> void {
+    if (peek() == L'\n') ++line;
+    ++cursor;
+  }
+
+  auto comment() const noexcept -> bool { return peek() == L'/' && (peek(1) == L'*' || peek(1) == L'/'); }
+
+  auto skip_comment() noexcept -> void {
+    if (peek(1) == L'/') {
+      while (peek() && peek() != L'\r' && peek() != L'\n') advance();
+      return;
+    }
+    cursor += 2;
+    while (peek() && !(peek() == L'*' && peek(1) == L'/')) advance();
+    if (peek()) cursor += 2;
+  }
+
+  auto spaces(bool comments) -> void {
+    while (true) {
+      if (peek() == L' ' || peek() == L'\t') advance();
+      else if (comments && comment()) skip_comment();
+      else return;
+    }
+  }
+
+  auto quoted() -> bool {
+    ++cursor;
+    while (peek()) {
+      if (peek() == L'"' && text[cursor - 1] != L'\\') {
+        ++cursor;
+        return true;
+      }
+      advance();
+    }
+    return false;
+  }
+};
+}  // namespace
+
+auto IncludeExpander::normalize(std::span<char const> bytes) -> std::vector<char> {
+  auto decoded = text::decode_text(std::as_bytes(bytes), text::script_codepage());
+  if (!decoded) return {};
+  return encode(decoded->text);
+}
+
+auto IncludeExpander::verify_expansion(Expansion const& saved, std::uint64_t seed, int root_lines) const -> bool {
+  auto lines = static_cast<std::uint64_t>(root_lines);
+  for (auto const& dep: saved.inputs) {
+    if (!dep.line || !dep.count || dep.line > lines || lines + dep.count > std::numeric_limits<int>::max())
+      return false;
+    lines    += dep.count - 1;
+    auto file = callbacks_.read(dep.path, dep.size);
+    if (!file || file->size != dep.size) return false;
+    seed = hash_include(seed, dep.path, *file);
+  }
+  return saved.digest == seed;
+}
+
+auto IncludeExpander::expand(
+  std::wstring const&   path,
+  std::span<char const> source,
+  LineMap&              lines,
+  Cache                 cache,
+  DialectProfile const& profile,
+  bool                  force_text
+) const -> std::expected<Expanded, IncludeError> {
+  Expanded   out;
+  auto const key = cache.directory.empty() || path.empty() ? path : callbacks_.disk_name(path);
+  out.seed       = fingerprint(
+    std::as_bytes(std::span(key)), profile.fingerprint(cache.key) ^ std::to_underlying(text::script_codepage())
+  );
+  cache.key                       = out.seed;
+  cache.manifest                  = true;
+  auto&                  manifest = out.dependencies;
+  std::string_view const bytes(source.data(), source.size());
+  bool const             le = bytes.starts_with("\xff\xfe") && bytes.size() % 2 == 0;
+  bool const narrow = !le && !bytes.starts_with("\xfe\xff") && !bytes.starts_with("\xff\xfe") && !bytes.contains('\0');
+  std::vector<char> decoded;
+  if (!narrow && !le) {
+    decoded = normalize(source);
+    if (decoded.empty()) return std::unexpected(IncludeError{L"Invalid text encoding: " + path, 0, {}});
+    source = decoded;
+  }
+  out.root_lines = narrow ? 1 + int(std::ranges::count(source, '\n')) : count_lines(source);
+  lines.clear();
+  if (!lines.add(path, 1, out.root_lines)) return std::unexpected(IncludeError{L"Invalid root line count", 0, {}});
+  if (!force_text && !cache.directory.empty() && !path.empty() && cache.read(manifest)) {
+    {
+      CacheTimer timer(cache.times, 7);
+      out.manifest_hit = verify_expansion(manifest, out.seed, out.root_lines);
+    }
+    if (out.manifest_hit) {
+      CacheTimer timer(cache.times, 13);
+      for (auto const& dep: manifest.inputs)
+        if (!lines.add(dep.path, int(dep.line), int(dep.count)))
+          return std::unexpected(IncludeError{L"Invalid include line: " + dep.path, 0, {}});
+      return out;
+    }
+  }
+  manifest        = {};
+  manifest.digest = out.seed;
+  auto root       = text::decode_text(std::as_bytes(source), text::script_codepage());
+  if (!root) return std::unexpected(IncludeError{L"Invalid text encoding: " + path, 0, {}});
+  auto&                  body = root->text;
+  std::set<std::wstring> seen;
+  Scanner                scan{body};
+  std::size_t            restart{};
+  int                    restart_line = 1;
+  auto const             error        = [&](int line, std::wstring message) {
+    return std::unexpected(IncludeError{std::move(message), line, encode(body)});
+  };
+  auto const& syntax = profile.syntax;
+  while (scan.peek()) {
+    auto const start = scan.cursor;
+    auto const line  = scan.line;
+    if (scan.comment()) {
+      if (!syntax.slash_comments) return error(line, L"Slash comments disabled");
+      scan.skip_comment();
+      continue;
+    }
+    if (scan.peek() == L'"') {
+      if (!scan.quoted()) return error(line, L"Scanner::Next: End-of-file already reached. -> " + body.substr(start));
+      continue;
+    }
+    if (scan.peek() != L'#') {
+      bool const newline = scan.peek() == L'\n' || scan.peek() == L'\r';
+      scan.advance();
+      if (newline) {
+        restart      = scan.cursor;
+        restart_line = scan.line;
+      }
+      continue;
+    }
+    scan.advance();
+    scan.spaces(syntax.slash_comments);
+    if (!scan.text.substr(scan.cursor).starts_with(L"include")) continue;
+    scan.cursor  += 7;
+    auto const ch = scan.peek();
+    if ((ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') || ch == L'_' || (ch >= L'0' && ch <= L'9')) continue;
+    if (!syntax.include_directive) return error(line, L"#include disabled");
+    scan.spaces(syntax.slash_comments);
+    auto const first = scan.cursor;
+    if (scan.peek() != L'"') return error(line, L"Invalid #include path");
+    if (!scan.quoted()) return error(line, L"Scanner::Next: End-of-file already reached. -> " + body.substr(first));
+    auto const end = scan.cursor;
+    scan.spaces(syntax.slash_comments);
+    if (scan.peek() != L'\n' && scan.peek() != L'\r' && scan.peek())
+      return error(line, L"New line is not found after #include.\r\n(#include後に改行がありません)");
+    auto name = body.substr(first + 1, end - first - 2);
+    for (auto pos = name.find(L"\\\""); pos != name.npos; pos = name.find(L"\\\"", pos + 1)) name.erase(pos, 1);
+    if (name.starts_with(L"../") || name.starts_with(L"..\\")) name.insert(0, L"./");
+    auto const module_dir = callbacks_.module_directory;
+    if (name.contains(L"./") || name.contains(L".\\")) {
+      auto const owner = lines.path_at(line);
+      auto const dir   = owner.substr(0, owner.find_last_of(L"/\\") + 1);
+      name             = std::wstring(dir.substr(std::min(module_dir.size(), dir.size()))) + name.substr(2);
+    }
+    name = callbacks_.canonical(std::wstring(module_dir) + name);
+    std::wstring replacement;
+    if (seen.insert(name).second) {
+      auto file = callbacks_.read(name, std::nullopt);
+      if (!file && file.error() == ReadError::missing)
+        return error(
+          line,
+          L"#Include file is not found[" + name + L"].\r\n(#includeで置換するファイル[" + name + L"]が見つかりません)"
+        );
+      if (!file || file->normalized.size() < 2 || file->normalized.size() % 2)
+        return error(line, L"Invalid text encoding: " + name);
+      manifest.digest  = hash_include(manifest.digest, name, *file);
+      auto const count = count_lines(file->normalized);
+      if (!lines.add(name, line, count)) return error(line, L"Invalid include line");
+      manifest.inputs.push_back({name, unsigned(line), unsigned(count), file->size});
+      replacement = unpack(file->normalized);
+    }
+    body.replace(start, end - start, replacement);
+    scan = {body, restart, restart_line};
+  }
+  out.source = encode(body, true);
+  if (!cache.directory.empty() && !path.empty() && !manifest.inputs.empty()) {
+    CacheTimer timer(cache.times, 14);
+    cache.write(manifest);
+  }
+  return out;
+}
+
+namespace {
+// The on-disk tags predate Kind. In particular, character precedes boolean.
+enum class Tag : std::int32_t { real, character, boolean, array };
+
+struct Decoder {
+  std::span<std::byte const> bytes;
+  RecordTypes                types;
+
+  template<class T>
+  auto take() -> T {
+    T value{};
+    std::memcpy(&value, bytes.data(), sizeof(T));
+    bytes = bytes.subspan(sizeof(T));
+    return value;
+  }
+
+  auto read(unsigned depth) -> Value {
+    if (depth > 128 || bytes.size() < sizeof(Tag)) return {};
+    auto const tag = take<Tag>();
+    if (tag == Tag::real && bytes.size() >= sizeof(double)) return Value(take<double>());
+    if (tag == Tag::boolean && !bytes.empty()) {
+      auto const bit = take<std::uint8_t>();
+      if (bit <= 1) return Value(bit != 0);
+    }
+    if (tag == Tag::character && bytes.size() >= 2) {
+      auto const high = take<std::uint16_t>();
+      if (!depth && high >= 0xd800 && high <= 0xdbff && bytes.size() == 2) {
+        auto const low = take<std::uint16_t>();
+        if (low < 0xdc00 || low > 0xdfff) return {};
+        return Value(char32_t(0x10000 + (high - 0xd800) * 1024 + low - 0xdc00));
+      }
+      return Value(char32_t(high));
+    }
+    if (tag != Tag::array || bytes.size() < 4) return {};
+    auto const count = take<std::uint32_t>();
+    if (count > bytes.size() / 5) return {};
+    Value        array;
+    std::wstring units;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      auto item = read(depth + 1);
+      if (item.kind() == Kind::empty) return {};
+      if (item.kind() == Kind::character) {
+        if (array.is_array()) return {};
+        units += static_cast<wchar_t>(item.scalar());
+      } else {
+        if (!units.empty()) return {};
+        array.append(types.array_type(item), item);
+      }
+    }
+    return array.is_array() ? std::move(array) : Value::string(types.string_type, units);
+  }
+};
+
+struct Encoder {
+  std::vector<std::byte> bytes;
+
+  auto put(auto value) -> void {
+    auto const data = std::as_bytes(std::span(&value, 1));
+    bytes.insert(bytes.end(), data.begin(), data.end());
+  }
+
+  auto write(Value const& item) -> bool {
+    switch (item.kind()) {
+    case Kind::empty: return false;
+    case Kind::real:
+      put(Tag::real);
+      put(item.real());
+      break;
+    case Kind::boolean:
+      put(Tag::boolean);
+      put(std::uint8_t(item.scalar()));
+      break;
+    case Kind::character: {
+      put(Tag::character);
+      std::wstring units;
+      text::append_point(units, char32_t(item.scalar()));
+      for (auto unit: units) put(unit);
+      break;
+    }
+    case Kind::array:
+      put(Tag::array);
+      if (item.element_kind() == Kind::character) {
+        std::wstring units;
+        for (auto cp: item.points()) text::append_point(units, cp);
+        put(std::uint32_t(units.size()));
+        for (auto unit: units) {
+          put(Tag::character);
+          put(unit);
+        }
+      } else {
+        put(std::uint32_t(item.size()));
+        for (std::size_t i = 0; i < item.size(); ++i)
+          if (!write(item.at(i))) return false;
+      }
+      break;
+    }
+    return true;
+  }
+};
+}  // namespace
+
+auto encode_record(Value const& item) -> std::vector<std::byte> {
+  Encoder encoder;
+  if (!encoder.write(item)) return {};
+  return std::move(encoder.bytes);
+}
+
+auto decode_record(std::span<std::byte const> bytes, RecordTypes types) -> Value {
+  Decoder decoder{bytes, types};
+  auto    result = decoder.read(0);
+  if (!decoder.bytes.empty()) return {};
+  return result;
+}
+}  // namespace engine::script
