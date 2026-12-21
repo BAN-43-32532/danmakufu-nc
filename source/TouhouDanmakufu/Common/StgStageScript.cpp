@@ -130,113 +130,25 @@ T& StgComponent<T>::Get() {
 }
 template class StgComponent<StgHitboxes>;
 
-MotionState::MotionState(MotionState&& other) noexcept:MotionState(nullptr){*this=std::move(other);}
-MotionState& MotionState::operator=(MotionState&& other) noexcept {
-    if(this==&other)return *this;
-    DetachMotion(true);
-    slot_=std::exchange(other.slot_,Address{});
-    posX_=other.posX_;posY_=other.posY_;framePattern_=other.framePattern_;
-    current_=other.current_;
-    current_.target_=this;
-    pattern_=other.pattern_?&current_:nullptr;
-    domain_=std::exchange(other.domain_,nullptr);
-    motionId_=other.motionId_;
-    residentAllowed_=other.residentAllowed_;
-    pending_=other.pending_;
-    stageController_=other.stageController_;
-    if(domain_)domain_->movers[motionId_]=this;
-    return *this;
-}
-void MotionState::BindMotion(MotionDomain& store,unsigned id,bool integrate){
-    DetachMotion();
-    if(id>=store.movers.size())store.movers.resize(std::size_t{id}+1);
-    if(auto* prior=store.movers[id])prior->DetachMotion();
-    store.movers[id]=this;
-    motionId_=id;
-    domain_=&store;
-    residentAllowed_=integrate;
-    RefreshMotion();
-}
-bool MotionState::PlanDue() const{
-    return pending_ && domain_->plans.due(motionId_,framePattern_);
-}
-void MotionState::AddPattern(int delay,StgMovePattern pattern){
-    if(!delay){_AttachReservedPattern(pattern);return;}
-    domain_->plans.schedule(motionId_,static_cast<int>(unsigned(framePattern_)+unsigned(delay)),pattern);
-    pending_=true;
-}
-void MotionState::_Move(){
-    if(!pattern_)return;
-    if(PlanDue()){
-        auto next=domain_->plans.take(motionId_,framePattern_);
-        pending_=domain_->plans.pending(motionId_);
-        _AttachReservedPattern(*next);
-    }
-    pattern_->Move();
-    ++framePattern_;
-}
-
-double& MotionState::FieldRef(Column column, double& fallback,bool write) {
-  if (Bound()) {
-    auto& pool = domain_->motion;
-    if (auto* s = pool.slot({slot_.id, slot_.generation}))
-      return write?pool.field(*s,static_cast<engine::ecs::Field>(column)):const_cast<double&>(pool.read(*s,static_cast<engine::ecs::Field>(column)));
-  }
-  return fallback;
-}
-
-void MotionState::ReleaseSlot() {
-  if (!Bound()) return;
-  auto&               pool = domain_->motion;
-  engine::ecs::Handle h{slot_.id, slot_.generation};
-  if (auto* s = pool.slot(h)) {
-    using engine::ecs::Field;
-    posX_   = pool.read(*s, Field::x);
-    posY_   = pool.read(*s, Field::y);
-    // Preserve exact lane values when changing the resident mode.
-    auto* p = pattern_;
-    p->speed_=pool.read(*s,Field::speed);
-    p->angDirection_=pool.read(*s,Field::angle);
-    p->acceleration_=pool.read(*s,Field::accel);
-    p->angularVelocity_=pool.read(*s,Field::turn);
-    p->maxSpeed_=pool.read(*s,Field::limit);
-    p->maxSpeedY_=pool.read(*s,Field::limit_y);
-    pool.erase(h);
-  }
-  pattern_->resident_ = false;
-  slot_ = {};
-}
-
-void MotionState::DetachMotion(bool dying){
-    if(!domain_)return;
-    if(pending_)domain_->plans.erase(motionId_);
-    pending_=false;
-    domain_->movers[motionId_]=nullptr;
-    if(dying && Bound())domain_->motion.erase({slot_.id,slot_.generation});
-    else ReleaseSlot();
-    domain_=nullptr;
-}
-void MotionState::SetPattern(StgMovePattern pattern){
-    ReleaseSlot();
-    current_=pattern;
-    current_.target_=this;
-    current_.resident_=false;
-    pattern_=&current_;
-    RefreshMotion();
-}
-void MotionState::RefreshMotion(){
-    using namespace engine::ecs;
-    ReleaseSlot();
-    auto* p=pattern_;
-    if(!domain_||!residentAllowed_||!p||p->typeMove_==StgMovePattern::TYPE_LINE)return;
-    auto kind=p->typeMove_==StgMovePattern::TYPE_XY?Kind::linear:Kind::polar;
-    if(p->typeMove_==StgMovePattern::TYPE_OTHER){
-        if(p->itemMode_==StgMovePattern::MOVE_NONE)return;
-        kind=Kind::item;
-    }
-    auto h=domain_->motion.append(motionId_,kind,{posX_,posY_,p->speed_,p->angDirection_,p->acceleration_,p->angularVelocity_,p->maxSpeed_,p->maxSpeedY_});
-    slot_={h.id,h.generation};
-    p->resident_=true;
+void MotionState::_Move(bool selected){
+    using Context=engine::stg::MotionContext;
+    auto resolve=[this](int id)->Context::Point{
+        auto* obj=stage_->GetMainObjectManager()->Movement(id);
+        if(!obj)return {};
+        return engine::stg::Position{obj->GetPositionX(),obj->GetPositionY()};
+    };
+    auto player=[this]()->Context::Point{
+        auto p=stage_->GetPlayerObject();
+        if(p==NULL)return {};
+        return engine::stg::Position{p->GetX(),p->GetY()};
+    };
+    auto attract=[this](unsigned id){
+        auto& objects=stage_->GetItemManager()->Objects();
+        return bool(objects.items_.flags[objects.Index(id)].attract);
+    };
+    Context context{resolve,player,+[]{return true;},attract};
+    if(selected)prepare_item(context);
+    else step(context);
 }
 
 struct StgStageScriptObjectManager::Batch {
@@ -313,8 +225,7 @@ int StgStageScriptObjectManager::AddItem(int type,_int64 owner){
     auto i=items_.append({id,owner,type,DirectGraphics::MODE_BLEND_ALPHA,pri,type==StgItemManager::ITEM_USER});
     world_.relocate(id,i);
     ++totalObjectCreateCount_;
-    auto& pattern = mover.current_;
-    pattern = StgMovePattern(&mover, StgMovePattern::TYPE_OTHER);
+    auto pattern = StgMovePattern(&mover, StgMovePattern::TYPE_OTHER);
     if(type==StgItemManager::ITEM_BONUS){
         pattern.SetItemMoveType(StgMovePattern::MOVE_TOPLAYER);
         items_.score[i] = info->GetGraze() / 40 * 10 + 300;
@@ -325,7 +236,7 @@ int StgStageScriptObjectManager::AddItem(int type,_int64 owner){
         pattern.SetItemMoveType(StgMovePattern::MOVE_TOPOSITION_A);
         if(type==StgItemManager::ITEM_POWER||type==StgItemManager::ITEM_POWER_S)items_.score[i]=10;
     }
-    mover.pattern_ = &pattern;
+    mover.SetPattern(pattern);
     mover.BindMotion(batch_->items, id, true);
     return int(id);
 }
@@ -422,20 +333,18 @@ void StgStageScriptObjectManager::WorkActive() {
     if (!manager->EventsEnabled() && (item || type == StgStageScript::OBJ_SHOT)) {
       auto* moving=Movement(id);
       if constexpr(observe)woo::Order::xy(moving->GetPositionX(),moving->GetPositionY());
-      auto* p      = moving->pattern_;
-      auto  h      = moving->slot_;
-      if (moving->Bound() && !moving->PlanDue() && p && p->target_ == moving) {
+      auto* p      = moving->GetPattern();
+      auto  h      = moving->address();
+      if (moving->batchable()) {
         auto select = [&] { return pool->select({h.id, h.generation}, static_cast<Id>(i)); };
         if (item) {
           auto r=Index(id);
           auto& flags=items_.flags[r];
           auto kind=items_.type[r];
           bool score=!flags.user && kind==StgItemManager::ITEM_SCORE;
-          if(p->typeMove_==StgMovePattern::TYPE_OTHER && (flags.user||kind!=StgItemManager::ITEM_BONUS)
+          if(p->GetType()==StgMovePattern::TYPE_OTHER && (flags.user||kind!=StgItemManager::ITEM_BONUS)
               && (!score||items_.fade[r]<=30) && select()){
-            p->MoveItem(false);
-            ++p->frame_;
-            ++moving->framePattern_;
+            moving->_Move(true);
             if(score)stageController_->GetItemManager()->Fade(id);
             if(flags.user)++items_.age[r];
             pending=pool;
@@ -443,18 +352,16 @@ void StgStageScriptObjectManager::WorkActive() {
           }
         } else {
           auto r=Index(id);
-          bool const relative = p->typeMove_ == StgMovePattern::TYPE_ANGLE
-                             && !p->frameWork_
-                             && p->idRalativeID_ != DxScript::ID_INVALID;
+          bool const relative = p->relative_pending();
           // Tick counters during the existing active traversal. Hold delayed
           // lanes in place. Only terminal transitions and clips need Phase B.
           bool const delayed=shots_.delay[r]>0;
           bool const terminal=shots_.terminal(r);
           auto* schedule=batch_->extras.pending.find(id);
           if(!relative && shots_.delay[r]>=0 && (delayed || !schedule || schedule->empty())
-             && (p->idShotData_==StgMovePattern::NO_CHANGE || p->idShotData_==shots_.image[r])
+             && (p->GetShotDataID()==StgMovePattern::NO_CHANGE || p->GetShotDataID()==shots_.image[r])
              && pool->select({h.id,h.generation},static_cast<Id>(i),{delayed,terminal})){
-            if(!delayed){if(schedule)schedule->advance_empty();++p->frameWork_;++moving->framePattern_;}
+            if(!delayed){if(schedule)schedule->advance_empty();moving->advance_shot();}
             shots_.advance(r);
             if(!shots_.delay[r]&&!terminal)--shots_.expiry[r];
             pending = pool;
@@ -1729,7 +1636,8 @@ int create_item(StgStageScript& script, StgStageController* stage, bool custom, 
     mover->SetPositionX(x);
     mover->SetPositionY(y);
     objects->items_.score[objects->Index(id)] = score;
-    mover->GetPattern()->SetToPosition(target ? *target : POINT{x, y - 128});
+    auto dest=target ? *target : POINT{x,y-128};
+    mover->GetPattern()->SetToPosition({double(dest.x),double(dest.y)});
     if (custom) {
       items->SetImage(id, type);
       mover->GetPattern()->SetItemMoveType(StgMovePattern::MOVE_TOPOSITION_A);
