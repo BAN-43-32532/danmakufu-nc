@@ -221,7 +221,7 @@ dnc_apply_engine_checks(dnc_engine)
 enable_testing()
 add_test(NAME legacy_boundary COMMAND python "${PROJECT_SOURCE_DIR}/tools/check-legacy.py"
     --db "${CMAKE_CURRENT_BINARY_DIR}/compile_commands.json")
-foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms simd ecs script jit world)
+foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs latency resources replay algorithms simd ecs collision script jit world)
     set(target dnc_${name}_test)
     add_executable(${target} tests/${name}.cpp)
     target_link_libraries(${target} PRIVATE dnc_engine)
@@ -231,7 +231,7 @@ foreach(name IN ITEMS audio platform graphics shader vulkan log unicode jobs lat
     add_test(NAME ${name} COMMAND ${target})
 endforeach()
 # WinLibs keeps the std::print terminal backend in the experimental archive.
-foreach(name IN ITEMS graphics shader vulkan)
+foreach(name IN ITEMS graphics shader vulkan collision)
     target_link_libraries(dnc_${name}_test PRIVATE stdc++exp)
 endforeach()
 foreach(name IN ITEMS graphics shader)
