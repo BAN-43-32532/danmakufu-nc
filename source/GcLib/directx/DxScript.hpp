@@ -7,6 +7,7 @@
 #include "RenderObject.hpp"
 #include "Texture.hpp"
 import dnc.engine.world;
+import dnc.engine.scene;
 import dnc.engine.script.file;
 
 class StgMoveObject;
@@ -507,7 +508,9 @@ public:
   bool IsReadableSize(int n) const {return n>=0&&file.readable(n);}
 };
 
-class DxScriptObjectManager {
+using ObjectPoolState=engine::session::ScenePool<gstd::ref_count_ptr<DxScriptObjectBase>::unsync,
+    std::shared_ptr<TextureData>,gstd::ref_count_ptr<Shader>>;
+class DxScriptObjectManager : public ObjectPoolState {
 	friend DxScriptObjectBase;
 
 public:
@@ -525,70 +528,26 @@ public:
 	void SetMaxObject(int max);
 	int GetAliveObjectCount() { return world_.capacity() - world_.unused(); }
 	using Entry=gstd::ref_count_ptr<DxScriptObjectBase>::unsync;
-	using Buckets = std::vector<std::vector<unsigned>>;
-    using Columns = engine::world::SpriteColumns<woo::Vec3,VERTEX_TLX,std::shared_ptr<TextureData>,gstd::ref_count_ptr<Shader>>;
-    // Ephemeral row address, never stored across object creation, callbacks or compaction.
-    struct SpriteRow {
-        Columns& cols;
-        unsigned row;
-        static VERTEX_TLX White(){return {{0,0,0,0},0xffffffffu,{0,0}};}
-        auto vertices() const {return cols.vertices(row);}
-        int GetVertexCount() const {return cols.vertex_count[row];}
-        void SetVertexCount(int n) {
-            if(n<0)return;
-            cols.vertex_count[row]=n;
-            cols.extra[row].resize(n>4?n:0);
-            std::ranges::fill(vertices(),White());
+    struct SpriteRow : View {
+        SpriteRow(Columns& src,unsigned i):View{src,i}{}
+        int GetVertexCount() const {return vertex_count();}
+        void SetVertexCount(int n){set_vertex_count(n);}
+        void SetPrimitiveType(int t){set_primitive_type(t);}
+        auto GetTexture() const -> std::shared_ptr<TextureData> const& {return cols.texture[row];}
+        void SetTextureData(std::shared_ptr<TextureData> data){cols.texture[row]=std::move(data);}
+        void SetTexture(gstd::ref_count_ptr<Texture> const& t){SetTextureData(t.GetPointer()?t->SharedData():nullptr);}
+        void SetVertexPosition(int i,float x,float y,float z=1){set_vertex_position(i,x,y,z);}
+        void SetVertexUV(int i,float u,float v){set_vertex_uv(i,u,v);}
+        woo::Vec3 GetVertexPosition(int i) const {return vertex_position(i);}
+        void SetVertexColor(int i,int r,int g,int b){set_vertex_color(i,r,g,b);}
+        void SetVertexAlpha(int i,int a){set_vertex_alpha(i,a);}
+        void SetAlpha(int a){set_alpha(a);}
+        void SetColor(int r,int g,int b){set_color(r,g,b);}
+        void SetSourceRect(RECT_D const& r){
+            if(auto* image=GetTexture().get())set_source_rect(r.left,r.top,r.right,r.bottom,image->GetWidth(),image->GetHeight());
         }
-        void SetPrimitiveType(int t){cols.primitive[row]=t;}
-        auto GetTexture() const -> std::shared_ptr<TextureData> const& { return cols.texture[row]; }
-        void SetTextureData(std::shared_ptr<TextureData> data) { cols.texture[row] = std::move(data); }
-        void SetTexture(gstd::ref_count_ptr<Texture> const& t) {
-            SetTextureData(t.GetPointer() ? t->SharedData() : nullptr);
-        }
-        void SetVertexPosition(int i,float x,float y,float z=1) {
-            if(auto span=vertices();unsigned(i)<span.size())span[i].position={x-.5f,y-.5f,z,1};
-        }
-        void SetVertexUV(int i,float u,float v){
-            if(auto span=vertices();unsigned(i)<span.size())span[i].texcoord={u,v};
-        }
-        woo::Vec3 GetVertexPosition(int i) const {
-            if(unsigned(i)>=vertices().size())return {0,0,0};
-            auto p=vertices()[i].position;return {p.x+.5f,p.y+.5f,0};
-        }
-        void SetVertexColor(int i,int r,int g,int b){
-            auto span=vertices(); if(unsigned(i)>=span.size())return;
-            auto& v=span[i].diffuse_color;
-            v=ColorAccess::SetColorB(ColorAccess::SetColorG(ColorAccess::SetColorR(v,r),g),b);
-        }
-        void SetVertexAlpha(int i,int a){
-            auto span=vertices(); if(unsigned(i)>=span.size())return;
-            auto& v=span[i].diffuse_color;
-            v=ColorAccess::SetColorA(v,a);
-        }
-        void SetAlpha(int a){for(auto& v:vertices())ColorAccess::SetColorA(v.diffuse_color,a);}
-        void SetColor(int r,int g,int b){
-            D3DCOLOR rgb=0;
-            ColorAccess::SetColorB(ColorAccess::SetColorG(ColorAccess::SetColorR(rgb,r),g),b);
-            for(auto& v:vertices())v.diffuse_color=(v.diffuse_color&0xff000000u)|rgb;
-        }
-        void SetSourceRect(RECT_D const& rect){
-            auto* image = GetTexture().get();
-            if(!image)return;
-            float w=image->GetWidth(),h=image->GetHeight();
-            for(int i=0;i<4;++i)SetVertexUV(i,float(i&1?rect.right:rect.left)/w,float(i&2?rect.bottom:rect.top)/h);
-        }
-        void SetDestinationRect(RECT_D const& rect){
-            for(int i=0;i<4;++i)SetVertexPosition(i,i&1?rect.right:rect.left,i&2?rect.bottom:rect.top);
-        }
-        void SetDestinationCenter(){
-            auto* image = GetTexture().get();
-            if(!image||GetVertexCount()<4)return;
-            auto a=vertices()[0].texcoord,b=vertices()[3].texcoord;
-            int w=image->GetWidth(),h=image->GetHeight();
-            double x=int(b.x*w-a.x*w)/2., y=int(b.y*h-a.y*h)/2.;
-            SetDestinationRect({-x,-y,x,y});
-        }
+        void SetDestinationRect(RECT_D const& r){set_dest_rect(r.left,r.top,r.right,r.bottom);}
+        void SetDestinationCenter(){if(auto* image=GetTexture().get())set_dest_center(image->GetWidth(),image->GetHeight());}
     };
     using Slot = engine::world::Slot;
     Slot Resolve(unsigned id) { return world_.resolve(id); }
@@ -596,18 +555,12 @@ public:
     SpriteRow Row(Slot slot) { return {sprites_,slot.row}; }
     bool Sprite(unsigned id) const {return world_.kind(id)==engine::world::Kind::sprite;}
     SpriteRow Row(unsigned id){return {sprites_,world_.row(id)};}
-    bool Exists(unsigned id) const {return world_.kind(id)!=engine::world::Kind::vacant;}
-    Columns sprites_;
-    engine::world::ItemColumns<woo::Vec3,gstd::ref_count_ptr<Shader>> items_;
-    engine::world::ShotColumns<woo::Vec3,gstd::ref_count_ptr<Shader>> shots_;
+    bool Exists(unsigned id) const {return exists(id);}
     int item_code{},shot_code{};
     int shot_type(int id)const{return shot_code+int(shots_.form(Index(id)));}
     bool Shot(unsigned id) const {return world_.kind(id)==engine::world::Kind::shot;}
     bool Body(unsigned id) const {return Item(id)||Shot(id);}
-    auto& DrawData(Slot slot){
-        using Data=engine::world::DrawColumns<woo::Vec3,gstd::ref_count_ptr<Shader>>;
-        return slot.kind()==engine::world::Kind::shot ? static_cast<Data&>(shots_) : static_cast<Data&>(items_);
-    }
+    auto& DrawData(Slot slot){return draw_data(slot);}
     auto& DrawData(unsigned id){return DrawData(Resolve(id));}
     virtual void CompactBodies(bool=false){}
     virtual void ReleaseShot(unsigned id){std::terminate();}
@@ -621,8 +574,7 @@ public:
     auto& BodyColor(Slot slot){return DrawData(slot).color[slot.row];}
     void BodyAlpha(Slot slot,int a){D3DCOLOR v=BodyColor(slot);BodyColor(slot)=ColorAccess::SetColorA(v,a);}
     auto* RenderAt(int id){auto* obj=GetObjectPointer(id);return obj?obj->RenderPart():nullptr;}
-    engine::world::ObjPropStore<gstd::value> properties_;
-    std::vector<unsigned> props_;
+
     int AddSprite(_int64 owner);
     void EnsureSpace();
     void DrawBucket(DirectGraphics* graphics,int index,bool* cleared=nullptr);
@@ -654,7 +606,7 @@ public:
         else if(auto* obj=GetObjectPointer(id))if(auto* prim=obj->PrimPart())apply(prim);
     }
 
- int GetRenderBucketCapacity() { return objRender_.size(); }
+ int GetRenderBucketCapacity() { return buckets_.size(); }
 	void SetRenderBucketCapacity(int capacity);
 	virtual int AddObject(gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
 	void AddObject(int id, gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
@@ -683,33 +635,24 @@ public:
 	void SetFogParam(bool bEnable, D3DCOLOR fogColor, float start, float end);
 	_int64 GetTotalObjectCreateCount() { return totalObjectCreateCount_; }
 
-	bool IsFogEneble() { return bFogEnable_; }
-	D3DCOLOR GetFogColor() { return fogColor_; }
-	float GetFogStart() { return fogStart_; }
-	float GetFogEnd() { return fogEnd_; }
+	bool IsFogEneble() { return buckets_.fog_enabled_; }
+	D3DCOLOR GetFogColor() { return buckets_.fog_color_; }
+	float GetFogStart() { return buckets_.fog_start_; }
+	float GetFogEnd() { return buckets_.fog_end_; }
 
 protected:
-	_int64 totalObjectCreateCount_;
-    int limit_{};
-    engine::world::SlotTable world_;
-    std::vector<Entry> legacy_;
+
     Entry ActiveAt(std::size_t i) {
       return GetObject(world_.ordered(i));
     }
-    void Grow(std::size_t n){world_.grow(n);legacy_.resize(n);props_.resize(n);}
+
     std::vector<DxScriptObjectBase*> shells_; // includes retained tombstones
  virtual void WorkActive();
 
 	std::map<std::wstring, gstd::ref_count_ptr<SoundInfo>> mapReservedSound_;
 
 	//フォグ
-	bool bFogEnable_;
-	D3DCOLOR fogColor_;
-	float fogStart_;
-	float fogEnd_;
 
-	Buckets objRender_; //描画バケットソート
-	std::vector<gstd::ref_count_ptr<Shader>> listShader_;
 
 	void _SetObjectID(DxScriptObjectBase* obj, int index)
 	{

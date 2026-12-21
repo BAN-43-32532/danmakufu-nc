@@ -684,61 +684,33 @@ void DxSoundObject::Play()
 DxTextFileObject::DxTextFileObject(){typeObject_=DxScript::OBJ_FILE_TEXT;}
 DxBinaryFileObject::DxBinaryFileObject(){typeObject_=DxScript::OBJ_FILE_BINARY;}
 
-DxScriptObjectManager::DxScriptObjectManager()
-{
-	SetMaxObject(256 * 256); //orig: 256*256 - hard limit is 256*256*16 without crashing, and going higher causes undefined behavior
-	SetRenderBucketCapacity(101);
-	totalObjectCreateCount_ = 0;
-
-	bFogEnable_ = false;
-	fogColor_ = D3DCOLOR_ARGB(255, 255, 255, 255);
-	fogStart_ = 0;
-	fogEnd_ = 0;
+DxScriptObjectManager::DxScriptObjectManager(){
+    expanded=[](int old,int next){
+        Logger::WriteTop(StringUtility::Format(L"DxScriptObjectManager: Object pool expansion. [%d->%d]",old,next));
+    };
 }
 DxScriptObjectManager::~DxScriptObjectManager()
 {
   for (auto* obj : shells_) if (obj) obj->manager_ = nullptr;
 }
-void DxScriptObjectManager::SetMaxObject(int max)
-{
-    if(max>0) { limit_=max; if(world_.capacity())Grow(max); }
-}
-void DxScriptObjectManager::SetRenderBucketCapacity(int capacity)
-{
-	objRender_.resize(capacity);
-	listShader_.resize(capacity);
-}
-void DxScriptObjectManager::EnsureSpace()
-{
-    if(!world_.capacity())Grow(limit_);
-    if(world_.unused()<=world_.capacity()/2){
-        int old=GetMaxObject(), next=old+old/2;
-        SetMaxObject(next);
-        Logger::WriteTop(StringUtility::Format(L"DxScriptObjectManager: Object pool expansion. [%d->%d]",old,next));
-    }
-}
+void DxScriptObjectManager::SetMaxObject(int max){set_limit(max);}
+void DxScriptObjectManager::SetRenderBucketCapacity(int capacity){buckets_.resize(capacity);}
+void DxScriptObjectManager::EnsureSpace(){ensure_space();}
 int DxScriptObjectManager::AddSprite(_int64 owner){
-    EnsureSpace();
-    auto id=world_.insert(engine::world::Kind::sprite);
-    if(id<shells_.size()&&shells_[id]){shells_[id]->manager_=nullptr;shells_[id]=nullptr;}
-    legacy_[id]=NULL;
-    world_.relocate(id,sprites_.append({id,owner,DirectGraphics::MODE_BLEND_ALPHA,D3DPT_TRIANGLESTRIP,SpriteRow::White()}));
-    world_.activate(id,false);
-    ++totalObjectCreateCount_;
-    return id;
+    return add_sprite(owner,DirectGraphics::MODE_BLEND_ALPHA,D3DPT_TRIANGLESTRIP,[this](unsigned id){
+        if(id<shells_.size()&&shells_[id]){shells_[id]->manager_=nullptr;shells_[id]=nullptr;}
+    });
 }
 int DxScriptObjectManager::AddObject(Entry obj, bool active){
-    EnsureSpace();
-    auto id=world_.insert();
-    legacy_[id]=obj;
+    auto id=add_legacy(obj);
     _SetObjectID(obj.GetPointer(),id);
     if(active){obj->bActive_=true;world_.activate(id,obj->requiresTick_);}
-    ++totalObjectCreateCount_;
+
     return id;
 }
 void DxScriptObjectManager::AddObject(int id,Entry obj,bool active)
 {
-    if(!world_.capacity())Grow(limit_);
+    if(!world_.capacity())grow(limit_);
     if(unsigned(id)>=world_.capacity())return;
     properties_.release(Props(id));
     if(Sprite(id))sprites_.erase(Index(id));
@@ -748,33 +720,14 @@ void DxScriptObjectManager::AddObject(int id,Entry obj,bool active)
     _SetObjectID(obj.GetPointer(),id);
     if(active){obj->bActive_=true;world_.activate(id,obj->requiresTick_);}
 }
-void DxScriptObjectManager::ActivateObject(int id,bool active)
-{
-    if(Body(id)){
-        auto& state=DrawData(id).flags[Index(id)];
-        if(std::exchange(state.active,active)!=active){if(active)world_.activate(id,true);else world_.suspend(id);}
-        return;
-    }
-    if(Sprite(id)){
-        auto& on=sprites_.active[world_.row(id)];
-        if(bool(on)!=active){
-            on=active;
-            if(active)world_.activate(id,false);else world_.suspend(id);
-        }
-        return;
-    }
+void DxScriptObjectManager::ActivateObject(int id,bool active){
+    if(Body(id)||Sprite(id))return activate(id,active);
     auto* obj=GetObjectPointer(id);
     if(!obj||obj->IsDeleted()||obj->IsActive()==active)return;
     obj->bActive_=active;
-    if(active)world_.activate(id,obj->requiresTick_);
-    else world_.suspend(id);
+    activate(id,active,obj->requiresTick_);
 }
-std::vector<int> DxScriptObjectManager::GetValidObjectIdentifier()
-{
-    std::vector<int> result;
-    for(int i=0;i<world_.capacity();++i)if(Exists(i))result.push_back(i);
-    return result;
-}
+std::vector<int> DxScriptObjectManager::GetValidObjectIdentifier(){return valid_ids();}
 DxScriptObjectBase* DxScriptObjectManager::GetObjectPointer(int id)
 {
     return world_.kind(id)==engine::world::Kind::legacy?legacy_[id].GetPointer():nullptr;
@@ -809,29 +762,12 @@ void DxScriptObjectManager::ClearObject()
     }
     legacy_.clear();
     CompactBodies(true);
-    shots_={};
-    items_={};
-    sprites_=Columns{};
-    properties_={};
-    props_.assign(world_.capacity(),0);
-    ClearRenderObject();
-    world_.clear();
-    legacy_.resize(world_.capacity());
+    reset_columns();
 }
-gstd::ref_count_ptr<Shader> DxScriptObjectManager::GetShader(int index)
-{
-	if (index < 0 || index >= listShader_.size())
-		return NULL;
-	ref_count_ptr<Shader> shader = listShader_[index];
-	return shader;
-}
-void DxScriptObjectManager::DeleteObjectByScriptID(_int64 idScript)
-{
-	if (idScript == ScriptClientBase::ID_SCRIPT_FREE)
-		return;
-
-    for(int i=0;i<world_.capacity();++i)
-        if(Exists(i)&&(Sprite(i)?sprites_.owner[Index(i)]:Body(i)?DrawData(i).owner[Index(i)]:GetObjectPointer(i)->GetScriptID())==idScript)DeleteObject(i);
+gstd::ref_count_ptr<Shader> DxScriptObjectManager::GetShader(int index){return buckets_.shader_at(index);}
+void DxScriptObjectManager::DeleteObjectByScriptID(_int64 idScript){
+    if(idScript!=ScriptClientBase::ID_SCRIPT_FREE)
+        delete_by_script_id(idScript,[](Entry& obj){return obj->GetScriptID();},[this](unsigned id){DeleteObject(id);});
 }
 void DxScriptObjectManager::WorkActive()
 {
@@ -860,11 +796,7 @@ void DxScriptObjectManager::WorkActive()
 }
 void DxScriptObjectManager::WorkObject()
 {
- world_.compact([&](unsigned id){
-   if(legacy_[id]!=NULL)legacy_[id]=NULL;
-   else world_.recycle(id);
- });
- sprites_.compact(world_);
+ compact([](Entry& obj){if(obj==NULL)return false;obj=NULL;return true;});
  CompactBodies();
  WorkActive();
 
@@ -876,10 +808,10 @@ void DxScriptObjectManager::RenderObject()
 	PrepareRenderObject();
 
 	DirectGraphics* graphics = DirectGraphics::GetBase();
-	graphics->SetVertexFog(bFogEnable_, fogColor_, fogStart_, fogEnd_);
+	graphics->SetVertexFog(buckets_.fog_enabled_, buckets_.fog_color_, buckets_.fog_start_, buckets_.fog_end_);
 
-	for (int iPri = 0; iPri < objRender_.size(); iPri++) {
-		ref_count_ptr<Shader> shader = listShader_[iPri];
+	for (int iPri = 0; iPri < buckets_.size(); iPri++) {
+		ref_count_ptr<Shader> shader = buckets_.shader_at(iPri);
 		if (shader != NULL) {
 			shader->Begin();
 		}
@@ -892,19 +824,10 @@ void DxScriptObjectManager::RenderObject()
 	}
 }
 void DxScriptObjectManager::PrepareRenderObject() {
-  ClearRenderObject();
-  for (std::size_t i=0;i<world_.size();++i) {
-    auto id=world_.ordered(i);
-    if(!Exists(id))continue;
-    auto sprite=Sprite(id);
-    auto row=world_.row(id);
-    if(!(sprite?sprites_.visible[row]:Body(id)?DrawData(id).flags[row].visible:legacy_[id]->IsVisible()))continue;
-    auto pri=sprite?sprites_.priority[row]:Body(id)?DrawData(id).priority[row]:legacy_[id]->GetRenderPriority();
-    if (!(pri >= 0 && pri <= 1)) return gstd::RuntimeFailure::report(StringUtility::Format(L"Render priority out of range [0,1]: %.9g", pri));
-    if(!Body(id))objRender_[int(pri*(GetRenderBucketCapacity()-1)+.5)].push_back(id);
-  }
-  if (auto* profile = woo::Profile::get())
-    for (auto const& bucket : objRender_) profile->sorted += bucket.size();
+    auto invalid=prepare([](Entry& e){return e->IsVisible();},[](Entry& e){return e->GetRenderPriority();});
+    if(invalid)return gstd::RuntimeFailure::report(StringUtility::Format(L"Render priority out of range [0,1]: %.9g",*invalid));
+    if(auto* profile=woo::Profile::get())
+        for(auto const& bucket:buckets_.buckets())profile->sorted+=bucket.size();
 }
 void DxScriptObjectManager::DrawSprite(DirectGraphics* graphics,int id){
     auto view=Row(id);
@@ -952,9 +875,9 @@ void DxScriptObjectManager::DrawSprite(DirectGraphics* graphics,int id){
     if(fog)graphics->SetFogEnable(true);
 }
 void DxScriptObjectManager::DrawBucket(DirectGraphics* graphics,int index,bool* cleared){
-    if(unsigned(index)>=objRender_.size())return;
+    if(unsigned(index)>=buckets_.size())return;
     graphics->session.break_sprites();
-    for(auto id:objRender_[index]){
+    for(auto id:buckets_.bucket(index)){
         if(Sprite(id)){DrawSprite(graphics,id);continue;}
         if(Body(id)){graphics->session.break_sprites();continue;}
         auto* obj=GetObjectPointer(id);
@@ -967,33 +890,14 @@ void DxScriptObjectManager::DrawBucket(DirectGraphics* graphics,int index,bool* 
         obj->Render();
     }
     graphics->session.break_sprites();
-    objRender_[index].clear();
+    buckets_.bucket(index).clear();
 }
-void DxScriptObjectManager::ClearRenderObject()
-{
-	for (int iPri = 0; iPri < objRender_.size(); iPri++) {
-		objRender_[iPri].clear();
-	}
+void DxScriptObjectManager::ClearRenderObject(){buckets_.clear_buckets();}
+void DxScriptObjectManager::SetShader(gstd::ref_count_ptr<Shader> shader,double min,double max){
+    buckets_.set_shader_range(shader,min,max);
 }
-void DxScriptObjectManager::SetShader(gstd::ref_count_ptr<Shader> shader, double min, double max)
-{
-	int tPriMin = (int)(min * (listShader_.size() - 1) + 0.5);
-	int tPriMax = (int)(max * (listShader_.size() - 1) + 0.5);
-	for (int iPri = tPriMin; iPri <= tPriMax; iPri++) {
-		if (iPri < 0 || iPri >= listShader_.size())
-			break;
-		listShader_[iPri] = shader;
-	}
-}
-void DxScriptObjectManager::ResetShader()
-{
-	ResetShader(0, listShader_.size());
-}
-void DxScriptObjectManager::ResetShader(double min, double max)
-{
-	SetShader(NULL, min, max);
-}
-
+void DxScriptObjectManager::ResetShader(){buckets_.reset_all_shaders();}
+void DxScriptObjectManager::ResetShader(double min,double max){buckets_.reset_shader_range(min,max);}
 void DxScriptObjectManager::ReserveSound(ref_count_ptr<SoundPlayer> player, SoundPlayer::PlayStyle& style)
 {
 	ref_count_ptr<SoundInfo> info = new SoundInfo();
@@ -1010,10 +914,7 @@ void DxScriptObjectManager::DeleteReservedSound(gstd::ref_count_ptr<SoundPlayer>
 }
 void DxScriptObjectManager::SetFogParam(bool bEnable, D3DCOLOR fogColor, float start, float end)
 {
-	bFogEnable_ = bEnable;
-	fogColor_ = fogColor;
-	fogStart_ = start;
-	fogEnd_ = end;
+    buckets_.set_fog(bEnable,fogColor,start,end);
 }
 
 /**********************************************************
