@@ -21,11 +21,20 @@ template<class Backend>
 void exercise() {
   log::FileLog         file;
   presentation::Output output;
+  {
+    log::FileLog other;
+    overlay::Overlay bound;
+    bound.attach(other,"old",false,false);
+    bound.attach(file,"new",false,false);
+    check(!other.sink_count() && file.sink_count()==1);
+  }
+  check(!file.sink_count());
   overlay::Overlay     ui;
   SDL_Event            toggle{};
   toggle.type         = SDL_EVENT_KEY_DOWN;
   toggle.key.scancode = SDL_SCANCODE_F3;
   ui.attach(file, "Test version", false, false);
+  file.write("Debug only\nnext",log::Level::debug);
   file.write("Info ABCDEFGHIJK");
   file.write("Warning WWWWWWWWWWWW", log::Level::warn);
   file.write("Failure MMMMMMMMMMMMM", log::Level::error);
@@ -61,6 +70,13 @@ void exercise() {
     ui.select(overlay::Panel::events);
     for (int i = 0; i < 3; ++i) draw();
     check(ui.stats().uploads > before.uploads && ui.stats().draws && ui.stats().filtered == 4);
+    ui.show_debug(true);
+    draw();
+    auto text=ui.copy_text();
+    check(ui.stats().filtered==6 && text[2]==':' && text[5]==':' && text[8]=='.'
+          && text.substr(12).starts_with(" Debug only\n             next\n"));
+    ui.show_debug(false);
+    draw();
     auto log_image = pixels();
     auto count     = [&](auto const& bytes) {
       std::array<int, 4> counts{};

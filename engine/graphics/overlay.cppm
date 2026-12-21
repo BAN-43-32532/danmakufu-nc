@@ -35,6 +35,8 @@ class Overlay {
   struct State;
   std::unique_ptr<State>     state_;
   std::shared_ptr<log::Ring> ring_;
+  log::FileLog*              file_{};  // Owned by the enclosing engine context.
+  log::SinkId                sink_id_{};
   std::string                version_;
   bool                       visible_{}, info_{}, hide_cursor_{};
   Stats                      stats_;
@@ -52,8 +54,10 @@ class Overlay {
 
   auto stats() const noexcept -> Stats { return stats_; }
 
-  auto event(SDL_Event const& event) -> bool;
-  void select(Panel panel, std::string_view filter = {});
+  auto               event(SDL_Event const& event) -> bool;
+  void               show_debug(bool enabled);
+  [[nodiscard]] auto copy_text() const -> std::string;
+  void               select(Panel panel, std::string_view filter = {});
   auto render(presentation::Output& output, int width, int height, float dpi, graphics::RenderTargetHandle target = {})
     -> status;
 };

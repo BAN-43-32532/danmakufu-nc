@@ -251,19 +251,24 @@ struct Overlay::State {
       auto        group = category(r);
       if (!enabled[group] || !filter.PassFilter(r.message.c_str())) continue;
       std::string_view rest   = r.message;
-      std::string      prefix = group == 2 ? "[warn] " : group == 3 ? "[error] " : "";
+      std::string      prefix = log::local_timestamp(r.timestamp)
+                              + " "
+                              + (group == 2   ? "[warn] "
+                                 : group == 3 ? "[error] "
+                                              : "");
       do {
         auto n   = rest.find('\n');
         auto row = rest.substr(0, n);
         if (row.ends_with('\r')) row.remove_suffix(1);
         lines.push_back({id, prefix + std::string(row)});
         if (n == rest.npos) break;
+        prefix.assign(13, ' ');
         rest.remove_prefix(n + 1);
       } while (!rest.empty());
     }
   }
 
-  void events(log::Ring const& ring, Stats& stats) {
+  void events(log::Ring const& ring, Stats& stats, Overlay const& ui) {
     bool clear = ImGui::Button("Clear");
     ImGui::SameLine();
     bool copy = ImGui::Button("Copy");
@@ -288,8 +293,7 @@ struct Overlay::State {
       lines.clear();
     }
     if (copy) {
-      std::string text;
-      for (auto const& l: lines) text.append(l.text).append("\n");
+      auto text = ui.copy_text();
       SDL_SetClipboardText(text.c_str());
     }
     stats.filtered = lines.size();
@@ -360,13 +364,33 @@ struct Overlay::State {
   }
 };
 
-Overlay::Overlay()  = default;
-Overlay::~Overlay() = default;
+Overlay::Overlay() = default;
+
+Overlay::~Overlay() {
+  if (file_) file_->remove_sink(sink_id_);
+}
+
+void Overlay::show_debug(bool enabled) {
+  if (state_) {
+    state_->enabled[0] = enabled;
+    state_->refresh    = true;
+  }
+}
+
+auto Overlay::copy_text() const -> std::string {
+  std::string text;
+  if (state_)
+    for (auto const& line: state_->lines) text.append(line.text).append("\n");
+  return text;
+}
 
 void Overlay::attach(log::FileLog& file, std::string version, bool open, bool hide_cursor) {
   ring_ = std::shared_ptr<log::Ring>(new log::Ring);
-  file.set_min_level(log::Level::debug);
-  file.add_sink([sink = ring_](log::Record const& r) { sink->push(r); });
+  if (file_) file_->remove_sink(sink_id_);
+  show(false);
+  state_.reset();
+  file_        = &file;
+  sink_id_     = file.add_sink([sink = ring_](log::Record const& r) { sink->push(r); }, log::Level::debug);
   version_     = std::move(version);
   hide_cursor_ = hide_cursor;
   show(open);
@@ -486,7 +510,7 @@ auto Overlay::render(presentation::Output& output, int width, int height, float 
         ImGui::EndTabItem();
       }
     };
-    panel(Panel::events, "Log", [&] { s.events(*ring_, stats_); });
+    panel(Panel::events, "Log", [&] { s.events(*ring_, stats_, *this); });
     panel(Panel::info, "Info", [&] {
       constexpr std::array names{"D3D12", "D3D11", "Vulkan"};
       s.info(snapshot, version_, names[std::to_underlying(output.backend())], width, height);

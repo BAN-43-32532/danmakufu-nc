@@ -11,7 +11,10 @@ struct Record {
   Level                                 level{Level::info};
   std::string                           channel;
   std::string                           message;
+  bool                                  to_file{true};  // Snapshot the file threshold before asynchronous dispatch.
 };
+
+[[nodiscard]] auto local_timestamp(std::chrono::system_clock::time_point timestamp) -> std::string;
 
 [[nodiscard]] auto sanitize_path(std::wstring_view path, std::wstring_view root) -> std::wstring;
 [[nodiscard]] auto sanitize_message(std::wstring_view message, std::wstring_view root) -> std::wstring;
@@ -62,10 +65,15 @@ class FileLog {
   auto write_wide(std::wstring_view message, Level level = Level::info, std::string_view channel = {}) -> void;
 
   template<std::invocable<Record const&> F>
-  auto add_sink(F sink) -> SinkId {
+  auto add_sink(F sink, std::optional<Level> minimum = std::nullopt) -> SinkId {
     if constexpr (std::is_pointer_v<F>)
       if (!sink) return 0;
-    return register_sink(Sink(std::move(sink)));
+    return register_sink(Sink(std::move(sink)), minimum);
+  }
+
+  [[nodiscard]] auto sink_count() -> std::size_t {
+    std::lock_guard lock(sinks_mutex_);
+    return sinks_.size();
   }
 
   auto               remove_sink(SinkId id) -> void;
@@ -74,15 +82,22 @@ class FileLog {
 
  private:
   struct Impl;
-  std::atomic<Level>     minimum_{Level::info};
-  std::mutex             sinks_mutex_;
-  SinkId                 next_id_{};
-  std::map<SinkId, Sink> sinks_;
-  auto                   register_sink(Sink sink) -> SinkId;
-  auto                   dispatch(Record const& record) -> void;
-  auto                   current() -> std::shared_ptr<Impl>;
-  mutable std::mutex     mutex_;
-  std::mutex             lifecycle_;
-  std::shared_ptr<Impl>  impl_;
+  std::atomic<Level> minimum_{Level::info};
+  std::mutex         sinks_mutex_;
+  SinkId             next_id_{};
+
+  struct Observer {
+    Sink                 sink;
+    std::optional<Level> minimum;
+  };
+
+  std::atomic<Level>         sink_floor_{Level::error};
+  std::map<SinkId, Observer> sinks_;
+  auto                       register_sink(Sink sink, std::optional<Level> minimum) -> SinkId;
+  auto                       dispatch(Record const& record) -> void;
+  auto                       current() -> std::shared_ptr<Impl>;
+  mutable std::mutex         mutex_;
+  std::mutex                 lifecycle_;
+  std::shared_ptr<Impl>      impl_;
 };
 }  // namespace engine::log

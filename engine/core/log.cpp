@@ -135,6 +135,20 @@ constexpr std::string_view labels[]{"DEBUG", "INFO", "WARN", "ERROR"};
 thread_local FileLog*      consumer{};
 }  // namespace
 
+auto local_timestamp(std::chrono::system_clock::time_point timestamp) -> std::string {
+  using namespace std::chrono;
+  auto const secs = floor<seconds>(timestamp);
+  std::tm    local{};
+  if (!to_local_time(system_clock::to_time_t(secs), local)) return "--:--:--.---";
+  return std::format(
+    "{:02}:{:02}:{:02}.{:03}",
+    local.tm_hour,
+    local.tm_min,
+    local.tm_sec,
+    duration_cast<milliseconds>(timestamp - secs).count()
+  );
+}
+
 struct FileLog::Impl {
   struct FlushState {
     std::mutex              mutex;
@@ -270,6 +284,7 @@ struct FileLog::Impl {
   }
 
   auto consume(Record record) -> void {
+    if (!record.to_file) return owner.dispatch(record);
     if (
       previous
       && record.channel != "script"
@@ -343,21 +358,22 @@ auto FileLog::set_limit(std::uint64_t bytes) noexcept -> void {
 auto FileLog::set_min_level(Level level) noexcept -> void { minimum_.store(level, std::memory_order_relaxed); }
 
 auto FileLog::write(std::string_view message, Level level, std::string_view channel) -> void {
-  if (consumer == this || level < minimum_.load(std::memory_order_relaxed) || level > Level::error) return;
+  auto const disk = level >= minimum_.load(std::memory_order_relaxed);
+  if (consumer == this || (!disk && level < sink_floor_.load()) || level > Level::error) return;
   if (auto impl = current())
     impl->post({
-      Record{std::chrono::system_clock::now(), level, clean(channel), clean(message)},
+      Record{std::chrono::system_clock::now(), level, clean(channel), clean(message), disk},
       {}
     });
   else {
     auto* previous = std::exchange(consumer, this);
-    dispatch({std::chrono::system_clock::now(), level, clean(channel), clean(message)});
+    dispatch({std::chrono::system_clock::now(), level, clean(channel), clean(message), disk});
     consumer = previous;
   }
 }
 
 auto FileLog::write_wide(std::wstring_view message, Level level, std::string_view channel) -> void {
-  if (level < minimum_.load(std::memory_order_relaxed)) return;
+  if (level < minimum_.load(std::memory_order_relaxed) && level < sink_floor_.load()) return;
   if (auto bytes = text::to_utf8(message)) return write(*bytes, level, channel);
   std::string bytes;
   while (!message.empty()) {
@@ -370,16 +386,21 @@ auto FileLog::write_wide(std::wstring_view message, Level level, std::string_vie
   write(bytes, level, channel);
 }
 
-auto FileLog::register_sink(Sink sink) -> SinkId {
+auto FileLog::register_sink(Sink sink, std::optional<Level> minimum) -> SinkId {
   std::lock_guard lock(sinks_mutex_);
-  sinks_.emplace(++next_id_, std::move(sink));
+  sinks_.emplace(++next_id_, Observer{std::move(sink), minimum});
+  if (minimum && *minimum < sink_floor_.load()) sink_floor_.store(*minimum);
   return next_id_;
 }
 
 auto FileLog::remove_sink(SinkId id) -> void {
   decltype(sinks_)::node_type removed;
   std::lock_guard             lock(sinks_mutex_);
-  removed = sinks_.extract(id);
+  removed    = sinks_.extract(id);
+  auto floor = Level::error;
+  for (auto const& [key, observer]: sinks_)
+    if (observer.minimum) floor = std::min(floor, *observer.minimum);
+  sink_floor_.store(floor);
 }
 
 auto FileLog::dispatch(Record const& record) -> void {
@@ -387,7 +408,8 @@ auto FileLog::dispatch(Record const& record) -> void {
   {
     std::lock_guard lock(sinks_mutex_);
     targets.reserve(sinks_.size());
-    for (auto const& [id, sink]: sinks_) targets.push_back(sink);
+    for (auto const& [id, observer]: sinks_)
+      if (observer.minimum ? record.level >= *observer.minimum : record.to_file) targets.push_back(observer.sink);
   }
   for (auto const& sink: targets) sink(record);
 }

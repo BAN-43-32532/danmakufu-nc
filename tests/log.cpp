@@ -135,7 +135,14 @@ void test_records(std::filesystem::path const& root) {
     check(caller != std::this_thread::get_id());
     records.push_back(record);
   });
+  unsigned debug{};
+  auto id = log.add_sink([&](Record const&) {++debug;},Level::debug);
   log.write("filtered", Level::debug);
+  log.write_wide(L"filtered wide",Level::debug);
+  check(log.flush().has_value() && debug==2 && records.empty() && !read(path).contains("filtered"));
+  log.remove_sink(id);
+  auto ts=local_timestamp(std::chrono::system_clock::time_point{}+std::chrono::milliseconds(42));
+  check(ts.size()==12 && ts[2]==':' && ts[5]==':' && ts.ends_with(".042"));
   log.set_min_level(Level::debug);
   log.write("trace", Level::debug);
   log.set_min_level(Level::warn);
