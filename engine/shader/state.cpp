@@ -31,8 +31,8 @@ auto ShaderInstanceState::constants(Pass const& pass, bytecode& bytes) const -> 
     auto put    = [&](std::size_t offset, float v) { c.set_float(offset, bytes, v); };
     auto matrix = [&](math::Mat4 const& m, std::size_t i) {
       if (c.rows > 4 || c.columns > 4 || i > bytes.size() / 16) return;
-      for (unsigned r = 0; r < c.rows; ++r)
-        for (unsigned k = 0; k < c.columns; ++k)
+      for (std::size_t r = 0; r < c.rows; ++r)
+        for (std::size_t k = 0; k < c.columns; ++k)
           put(c.row_major ? (i * c.rows + r) * 16 + k * 4 : (i * c.columns + k) * 16 + r * 4, m.m[r][k]);
     };
     std::visit([&]<class T>(T const& p) {

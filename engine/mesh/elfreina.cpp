@@ -229,7 +229,8 @@ struct Parser {
       if (sum <= 0) return fail(L"Empty bone weights");
       for (std::size_t j = 0; j < values.size(); ++j) {
         auto v = values[j];
-        if (static_cast<float>(sum) != 1.f) v.weight = static_cast<float>(v.weight / sum);
+        if (sum > std::numeric_limits<float>::max() || static_cast<float>(sum) != 1.f)
+          v.weight = static_cast<float>(v.weight / sum);
         dest[j]        = v;
         total[v.bone] += v.weight;
       }
@@ -477,7 +478,13 @@ struct Parser {
   }
 };
 
-auto sample(Track const& track, int duration, double time) -> Mat4 {
+struct SampleTime {
+  int    duration{};
+  double value{};
+};
+
+auto sample(Track const& track, SampleTime tick) -> Mat4 {
+  auto [duration, time] = tick;
   if (track.times.empty()) return math::identity();
   auto const& times = track.times;
   std::size_t next{};
@@ -550,7 +557,7 @@ auto Elfreina::matrices(Pose pose) const -> std::optional<std::vector<Mat4>> {
     state[i]         = 1;
     auto const& bone = bones[i];
     if (bone.parent < -1 || !a.tracks[i].valid()) return false;
-    auto m = math::mul(sample(a.tracks[i], a.duration, time), bone.rest);
+    auto m = math::mul(sample(a.tracks[i], {a.duration, static_cast<double>(time)}), bone.rest);
     if (bone.parent >= 0) {
       if (!self(static_cast<std::size_t>(bone.parent))) return false;
       m = math::mul(m, world[bone.parent]);
