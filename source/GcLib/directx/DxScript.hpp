@@ -7,6 +7,7 @@
 #include "RenderObject.hpp"
 #include "Texture.hpp"
 import dnc.engine.world;
+import dnc.engine.script.file;
 
 class StgMoveObject;
 namespace directx {
@@ -474,74 +475,38 @@ protected:
 //DxFileObject
 **********************************************************/
 class DxFileObject : public DxScriptObjectBase {
-	friend DxScript;
-
 public:
-	DxFileObject();
-	~DxFileObject();
-	gstd::ref_count_ptr<gstd::File> GetFile() { return file_; }
-
-	virtual void Render() {}
-	virtual void SetRenderState() {}
-
-	virtual bool OpenR(std::wstring path);
-	virtual bool OpenW(std::wstring path);
-	virtual bool Store() = 0;
-	virtual void Close();
-
-protected:
-	gstd::ref_count_ptr<gstd::File> file_;
+  DxFileObject() { requiresTick_=false; }
+  void Render() override {}
+  void SetRenderState() override {}
+  virtual bool OpenR(std::wstring const& path)=0;
+  virtual bool OpenW(std::wstring const&){return false;}
+  virtual bool Store(){return false;}
+  virtual std::uint64_t size() const=0;
 };
-
-/**********************************************************
-//DxTextFileObject
-**********************************************************/
 class DxTextFileObject : public DxFileObject {
+  engine::script::ScriptTextFile file_;
 public:
-	DxTextFileObject();
-	virtual ~DxTextFileObject();
-	virtual bool OpenR(std::wstring path);
-	virtual bool OpenW(std::wstring path);
-	virtual bool Store();
-	int GetLineCount() { return listLine_.size(); }
-	std::string GetLine(int line);
-
-	void AddLine(std::string line) { listLine_.push_back(line); }
-	void ClearLine() { listLine_.clear(); }
-
-protected:
-	std::vector<std::string> listLine_;
+  DxTextFileObject();
+  bool OpenR(std::wstring const& path) override {return file_.open_read(path);}
+  bool OpenW(std::wstring const& path) override {return file_.open_write(path,gstd::PathProperty::GetModuleDirectory());}
+  bool Store() override {return file_.store();}
+  std::uint64_t size() const override {return file_.size();}
+  int GetLineCount() const {return static_cast<int>(file_.line_count());}
+  std::string GetLine(int line) const {return std::string(file_.line(line));}
+  void AddLine(std::string line){file_.add_line(std::move(line));}
+  void ClearLine(){file_.clear_lines();}
 };
-
-/**********************************************************
-//DxBinaryFileObject
-**********************************************************/
 class DxBinaryFileObject : public DxFileObject {
 public:
-	DxBinaryFileObject();
-	virtual ~DxBinaryFileObject();
-	virtual bool OpenR(std::wstring path);
-	virtual bool OpenW(std::wstring path);
-	virtual bool Store();
-
-	gstd::ref_count_ptr<gstd::ByteBuffer> GetBuffer() { return buffer_; }
-	bool IsReadableSize(int size);
-
-	unsigned int GetCodePage() { return codePage_; }
-	void SetCodePage(unsigned int page) { codePage_ = page; }
-
-	void SetByteOrder(int order) { byteOrder_ = order; }
-	int GetByteOrder() { return byteOrder_; }
-
-protected:
-	int byteOrder_;
-	unsigned int codePage_;
-	gstd::ref_count_ptr<gstd::ByteBuffer> buffer_;
+  DxBinaryFileObject();
+  engine::script::ScriptBinaryFile file;
+  unsigned code{};
+  bool OpenR(std::wstring const& path) override {return file.open_read(path);}
+  std::uint64_t size() const override {return file.size();}
+  bool IsReadableSize(int n) const {return n>=0&&file.readable(n);}
 };
 
-/**********************************************************
-	//DxScriptObjectManager
-	**********************************************************/
 class DxScriptObjectManager {
 	friend DxScriptObjectBase;
 

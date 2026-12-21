@@ -681,157 +681,9 @@ void DxSoundObject::Play()
 /**********************************************************
 //DxFileObject
 **********************************************************/
-DxFileObject::DxFileObject()
-{
-    requiresTick_=false;
-}
-DxFileObject::~DxFileObject()
-{
-}
-bool DxFileObject::OpenR(std::wstring path)
-{
-	file_ = new File(path);
-	bool res = file_->Open();
-	if (!res)
-		file_ = NULL;
-	return res;
-}
-bool DxFileObject::OpenW(std::wstring path)
-{
-	path = PathProperty::Canonicalize(path);
-	path = PathProperty::ReplaceYenToSlash(path);
+DxTextFileObject::DxTextFileObject(){typeObject_=DxScript::OBJ_FILE_TEXT;}
+DxBinaryFileObject::DxBinaryFileObject(){typeObject_=DxScript::OBJ_FILE_BINARY;}
 
-	std::wstring dir = PathProperty::GetFileDirectory(path);
-	File fDir(dir);
-	bool bDir = fDir.CreateDirectory();
-	if (!bDir)
-		return false;
-
-	std::wstring dirModule = PathProperty::GetFileDirectory(path);
-	if (dir.find(dirModule) == std::wstring::npos)
-		return false;
-
-	file_ = new File(path);
-	bool res = file_->Create();
-	if (!res)
-		file_ = NULL;
-	return res;
-}
-void DxFileObject::Close()
-{
-	if (file_ == NULL)
-		return;
-	file_->Close();
-}
-
-/**********************************************************
-//DxTextFileObject
-**********************************************************/
-DxTextFileObject::DxTextFileObject()
-{
-	typeObject_ = DxScript::OBJ_FILE_TEXT;
-}
-DxTextFileObject::~DxTextFileObject()
-{
-}
-bool DxTextFileObject::OpenR(std::wstring path)
-{
-	listLine_.clear();
-	bool res = DxFileObject::OpenR(path);
-	if (!res)
-		return false;
-
-	int size = file_->GetSize();
-	if (size == 0)
-		return true;
-
-    if (size < 0) return false;
-    std::string text(size, '\0');
-    if (file_->Read(text.data(), size) != DWORD(size)) return false;
-    std::size_t begin = 0;
-    while (true) {
-        auto end = text.find_first_of("\r\n", begin);
-        listLine_.push_back(text.substr(begin, end - begin));
-        if (end == text.npos) break;
-        begin = end + 1;
-        if (text[end] == '\r' && begin < text.size() && text[begin] == '\n') ++begin;
-    }
-	return true;
-}
-bool DxTextFileObject::OpenW(std::wstring path)
-{
-	bool res = DxFileObject::OpenW(path);
-	return res;
-}
-bool DxTextFileObject::Store()
-{
-	if (file_ == NULL)
-		return false;
-	for (int iLine = 0; iLine < listLine_.size(); iLine++) {
-		std::string str = listLine_[iLine];
-		if (iLine < listLine_.size() - 1)
-			str += "\r\n";
-
-		const char* text = str.c_str();
-		int length = str.size();
-		file_->Write((void*)text, length);
-	}
-	return true;
-}
-std::string DxTextFileObject::GetLine(int line)
-{
-	line--; //行数は1開始
-	if (line >= listLine_.size())
-		return "";
-
-	std::string res = listLine_[line];
-	return res;
-}
-
-/**********************************************************
-//DxBinaryFileObject
-**********************************************************/
-DxBinaryFileObject::DxBinaryFileObject()
-{
-	typeObject_ = DxScript::OBJ_FILE_BINARY;
-	byteOrder_ = ByteOrder::ENDIAN_LITTLE;
-	codePage_ = CP_ACP;
-}
-DxBinaryFileObject::~DxBinaryFileObject()
-{
-}
-bool DxBinaryFileObject::OpenR(std::wstring path)
-{
-	bool res = DxFileObject::OpenR(path);
-	if (!res)
-		return false;
-
-	int size = file_->GetSize();
-	buffer_ = new gstd::ByteBuffer();
-	buffer_->SetSize(size);
-
-	file_->Read(buffer_->GetPointer(), size);
-
-	return true;
-}
-bool DxBinaryFileObject::OpenW(std::wstring path)
-{
-	return false;
-}
-bool DxBinaryFileObject::Store()
-{
-	return false;
-}
-bool DxBinaryFileObject::IsReadableSize(int size)
-{
-	int pos = buffer_->GetOffset();
-	bool res = pos + size <= buffer_->GetSize();
-	return res;
-}
-
-/**********************************************************
-//DxScriptObjectManager
-**********************************************************/
 DxScriptObjectManager::DxScriptObjectManager()
 {
 	SetMaxObject(256 * 256); //orig: 256*256 - hard limit is 256*256*16 without crashing, and going higher causes undefined behavior
@@ -3164,9 +3016,7 @@ double DxScript::Func_ObjFile_GetSize(int id) {
   DxFileObject* obj = dynamic_cast<DxFileObject*>(GetObjectPointer(id));
   if (obj == NULL) return (double) 0;
 
-  gstd::ref_count_ptr<File> file = obj->GetFile();
-  int                       res  = file != NULL ? file->GetSize() : 0;
-  return (double) res;
+  return static_cast<double>(obj->size());
 }
 
 // Dx関数：ファイル操作(DxTextFileObject)
@@ -3219,7 +3069,7 @@ void DxScript::Func_ObjFileB_SetByteOrder(int id, int order) {
   DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
   if (obj == NULL) return;
 
-  obj->SetByteOrder(order);
+  obj->file.set_byte_order(order==ByteOrder::ENDIAN_BIG ? engine::script::ByteOrder::big : engine::script::ByteOrder::little);
 }
 
 void DxScript::Func_ObjFileB_SetCharacterCode(int id, double encoding) {
@@ -3227,24 +3077,21 @@ void DxScript::Func_ObjFileB_SetCharacterCode(int id, double encoding) {
   if (obj == NULL) return;
 
   unsigned int code = (unsigned int) encoding;
-  obj->SetCodePage(code);
+  obj->code=code;
 }
 
 double DxScript::Func_ObjFileB_GetPointer(int id) {
   DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
   if (obj == NULL) return (double) -1;
 
-  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-  double                                res    = buffer->GetOffset();
-  return res;
+  return static_cast<double>(obj->file.position());
 }
 
 void DxScript::Func_ObjFileB_Seek(int id, int pos) {
   DxBinaryFileObject* obj = dynamic_cast<DxBinaryFileObject*>(GetObjectPointer(id));
   if (obj == NULL) return;
 
-  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-  buffer->Seek(pos);
+  obj->file.seek(std::max(0,pos));
 }
 
 gstd::value DxScript::Func_ObjFileB_ReadBoolean(gstd::script_machine& vm, int id) {
@@ -3252,9 +3099,7 @@ gstd::value DxScript::Func_ObjFileB_ReadBoolean(gstd::script_machine& vm, int id
   if (obj == NULL) return value(vm.get_engine()->get_real_type(), (double) -1);
   if (!obj->IsReadableSize(1)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
 
-  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-  bool                                  res    = buffer->ReadBoolean();
-  return value(vm.get_engine()->get_boolean_type(), res);
+  return value(vm.get_engine()->get_boolean_type(),obj->file.read_bool());
 }
 
 double DxScript::Func_ObjFileB_ReadByte(int id) {
@@ -3262,9 +3107,7 @@ double DxScript::Func_ObjFileB_ReadByte(int id) {
   if (obj == NULL) return (double) -1;
   if (!obj->IsReadableSize(1)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
 
-  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-  double                                res    = buffer->ReadCharacter();
-  return res;
+  return static_cast<double>(obj->file.read_i8());
 }
 
 double DxScript::Func_ObjFileB_ReadShort(int id) {
@@ -3272,12 +3115,7 @@ double DxScript::Func_ObjFileB_ReadShort(int id) {
   if (obj == NULL) return (double) 0;
   if (!obj->IsReadableSize(2)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
 
-  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-  short                                 bv     = buffer->ReadShort();
-  if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) ByteOrder::Reverse(&bv, sizeof(bv));
-
-  double res = bv;
-  return res;
+  return static_cast<double>(obj->file.read_i16());
 }
 
 double DxScript::Func_ObjFileB_ReadInteger(int id) {
@@ -3285,12 +3123,7 @@ double DxScript::Func_ObjFileB_ReadInteger(int id) {
   if (obj == NULL) return (double) -1;
   if (!obj->IsReadableSize(4)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
 
-  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-  int                                   bv     = buffer->ReadInteger();
-  if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) ByteOrder::Reverse(&bv, sizeof(bv));
-
-  double res = bv;
-  return res;
+  return static_cast<double>(obj->file.read_i32());
 }
 
 double DxScript::Func_ObjFileB_ReadLong(int id) {
@@ -3298,11 +3131,7 @@ double DxScript::Func_ObjFileB_ReadLong(int id) {
   if (obj == NULL) return (double) -1;
   if (!obj->IsReadableSize(8)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
 
-  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-  _int64                                bv     = buffer->ReadInteger64();
-  if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) ByteOrder::Reverse(&bv, sizeof(bv));
-  double res = bv;
-  return res;
+  return static_cast<double>(obj->file.read_i64());
 }
 
 double DxScript::Func_ObjFileB_ReadFloat(int id) {
@@ -3310,14 +3139,7 @@ double DxScript::Func_ObjFileB_ReadFloat(int id) {
   if (obj == NULL) return (double) -1;
   if (!obj->IsReadableSize(4)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
 
-  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-  double                                res    = 0;
-  if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) {
-    int bv = buffer->ReadInteger();
-    ByteOrder::Reverse(&bv, sizeof(bv));
-    res = std::bit_cast<float>(bv);
-  } else res = buffer->ReadFloat();
-  return res;
+  return static_cast<double>(obj->file.read_f32());
 }
 
 double DxScript::Func_ObjFileB_ReadDouble(int id) {
@@ -3325,14 +3147,7 @@ double DxScript::Func_ObjFileB_ReadDouble(int id) {
   if (obj == NULL) return (double) -1;
   if (!obj->IsReadableSize(8)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
 
-  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-  double                                res    = 0;
-  if (obj->GetByteOrder() == ByteOrder::ENDIAN_BIG) {
-    _int64 bv = buffer->ReadInteger64();
-    ByteOrder::Reverse(&bv, sizeof(bv));
-    res = std::bit_cast<double>(bv);
-  } else res = buffer->ReadDouble();
-  return res;
+  return static_cast<double>(obj->file.read_f64());
 }
 
 std::wstring DxScript::Func_ObjFileB_ReadString(int id, int readSize) {
@@ -3341,41 +3156,13 @@ std::wstring DxScript::Func_ObjFileB_ReadString(int id, int readSize) {
 
   if (!obj->IsReadableSize(readSize)) { RaiseError(gstd::ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_END_OF_FILE)); return {}; }
 
-  ref_count_ptr<gstd::ByteBuffer> data = new gstd::ByteBuffer();
-  data->SetSize(readSize);
-
-  gstd::ref_count_ptr<gstd::ByteBuffer> buffer = obj->GetBuffer();
-  buffer->Read(data->GetPointer(), readSize);
-
-  std::wstring res;
-  int          code = obj->GetCodePage();
-  if (code == CODE_ACP || code == CODE_UTF8) {
-    std::string str;
-    str.resize(readSize);
-    memcpy(&str[0], data->GetPointer(), readSize);
-
-    if (code == CODE_UTF8) {
-      std::wstring wstr = StringUtility::ConvertMultiToWide(str, code);
-      str               = StringUtility::ConvertWideToMulti(wstr, CP_ACP);
-    }
-    res = to_wide(str);
-  } else if (code == CODE_UTF16LE || code == CODE_UTF16BE) {
-    int strSize = readSize / 2 * 2;
-    int wsize   = strSize / 2;
-    if (code == CODE_UTF16BE) {
-      char* pt = data->GetPointer();
-      for (int iChar = 0; iChar < wsize; iChar++) {
-        int  pos    = iChar * 2;
-        char temp   = pt[pos];
-        pt[pos]     = pt[pos + 1];
-        pt[pos + 1] = temp;
-      }
-    }
-    res.resize(wsize);
-    memcpy(&res[0], data->GetPointer(), readSize);
-
-    std::string str = StringUtility::ConvertWideToMulti(res);
-    res             = to_wide(str);
+  using Page=engine::text::CodePage;
+  // Preserve the script API's historical ACP and Shift-JIS round trips.
+  switch(obj->code){
+  case CODE_ACP:return obj->file.read_string(readSize,Page::shift_jis);
+  case CODE_UTF8:return to_wide(engine::text::to_codepage(obj->file.read_string(readSize,Page::utf8),CP_ACP));
+  case CODE_UTF16LE:case CODE_UTF16BE:
+    return to_wide(to_mbcs(obj->file.read_string(readSize,obj->code==CODE_UTF16LE?Page::utf16_le:Page::utf16_be)));
+  default:obj->file.read_bytes(readSize);return {};
   }
-  return res;
 }
