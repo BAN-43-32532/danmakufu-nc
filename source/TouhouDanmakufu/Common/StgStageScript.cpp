@@ -957,10 +957,10 @@ std::vector<double> StgStageScript::Func_GetIntersectionRegistedEnemyID() {
   StgIntersectionManager* interSectionManager = stageController_->GetIntersectionManager();
 
   std::vector<double>                      listLD;
-  std::vector<StgIntersectionTargetPoint>* listPoint = interSectionManager->GetAllEnemyTargetPoint();
+  auto const* listPoint = interSectionManager->GetAllEnemyTargetPoint();
   listLD.reserve(listPoint->size());
   for (int iPoint = 0; iPoint < listPoint->size(); iPoint++) {
-    StgIntersectionTargetPoint& target = listPoint->at(iPoint);
+    auto const& target = listPoint->at(iPoint);
     int                         id     = target.GetObjectID();
     listLD.push_back(id);
   }
@@ -972,10 +972,10 @@ std::vector<gstd::value> StgStageScript::Func_GetAllEnemyIntersectionPosition() 
   StgIntersectionManager* interSectionManager = stageController_->GetIntersectionManager();
 
   std::vector<gstd::value>                 listV;
-  std::vector<StgIntersectionTargetPoint>* listPoint = interSectionManager->GetAllEnemyTargetPoint();
+  auto const* listPoint = interSectionManager->GetAllEnemyTargetPoint();
   for (int iPoint = 0; iPoint < listPoint->size(); iPoint++) {
-    StgIntersectionTargetPoint& target = listPoint->at(iPoint);
-    POINT                       pos    = target.GetPoint();
+    auto const& target = listPoint->at(iPoint);
+    POINT pos{target.x,target.y};
     std::vector<double>         listLD;
     listLD.push_back(pos.x);
     listLD.push_back(pos.y);
@@ -1014,7 +1014,7 @@ std::vector<gstd::value> StgStageScript::Func_GetEnemyIntersectionPosition(doubl
   int posX = (int) x;
   int posY = (int) y;
 
-  std::vector<StgIntersectionTargetPoint>* listPoint = intersectionManager->GetAllEnemyTargetPoint();
+  auto const* listPoint = intersectionManager->GetAllEnemyTargetPoint();
   std::vector<POINT>                       listRes;
   std::vector<_int64>                      listDist;
   if (countRes > 0) {
@@ -1024,8 +1024,8 @@ std::vector<gstd::value> StgStageScript::Func_GetEnemyIntersectionPosition(doubl
   }
   int iPoint = 0;
   for (iPoint = 0; iPoint < listPoint->size() && countRes > 0; iPoint++) {
-    StgIntersectionTargetPoint& target = listPoint->at(iPoint);
-    POINT                       pos    = target.GetPoint();
+    auto const& target = listPoint->at(iPoint);
+    POINT pos{target.x,target.y};
     if (listRes.size() < countRes) {
       listRes.push_back(pos);
       listDist.push_back((pos.x - posX) * (pos.x - posX) + (pos.y - posY) * (pos.y - posY));
@@ -1070,12 +1070,12 @@ std::vector<gstd::value> StgStageScript::Func_GetEnemyIntersectionPositionByIdA1
     int                     enemyY = obj->GetPositionY();
 
     StgIntersectionManager*                  interSectionManager = stageController_->GetIntersectionManager();
-    std::vector<StgIntersectionTargetPoint>* listPoint           = interSectionManager->GetAllEnemyTargetPoint();
+    auto const* listPoint           = interSectionManager->GetAllEnemyTargetPoint();
     for (int iPoint = 0; iPoint < listPoint->size(); iPoint++) {
-      StgIntersectionTargetPoint& target = listPoint->at(iPoint);
+      auto const& target = listPoint->at(iPoint);
       if (target.GetObjectID() != id) continue;
 
-      POINT  pos   = target.GetPoint();
+      POINT pos{target.x,target.y};
       _int64 dist  = (pos.x - enemyX) * (pos.x - enemyX) + (pos.y - enemyY) * (pos.y - enemyY);
       mapPos[dist] = pos;
     }
@@ -1106,12 +1106,12 @@ std::vector<gstd::value> StgStageScript::Func_GetEnemyIntersectionPositionByIdA2
     std::map<_int64, POINT> mapPos;
 
     StgIntersectionManager*                  interSectionManager = stageController_->GetIntersectionManager();
-    std::vector<StgIntersectionTargetPoint>* listPoint           = interSectionManager->GetAllEnemyTargetPoint();
+    auto const* listPoint           = interSectionManager->GetAllEnemyTargetPoint();
     for (int iPoint = 0; iPoint < listPoint->size(); iPoint++) {
-      StgIntersectionTargetPoint& target = listPoint->at(iPoint);
+      auto const& target = listPoint->at(iPoint);
       if (target.GetObjectID() != id) continue;
 
-      POINT  pos   = target.GetPoint();
+      POINT pos{target.x,target.y};
       _int64 dist  = (pos.x - tX) * (pos.x - tX) + (pos.y - tY) * (pos.y - tY);
       mapPos[dist] = pos;
     }

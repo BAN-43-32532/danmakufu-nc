@@ -10,11 +10,8 @@ import std;
 //StgIntersectionManager
 **********************************************************/
 StgIntersectionManager::StgIntersectionManager(int width,int height)
-    :width_(width),frame_([&]{
-        auto* graphics=DirectGraphics::GetBase();
-        if(!width)width_=graphics->GetScreenWidth();
-        return collision::Frame({width_,double(height?height:graphics->GetScreenHeight())});
-    }()) {}
+    :space_({double(width?width:DirectGraphics::GetBase()->GetScreenWidth()),
+             double(height?height:DirectGraphics::GetBase()->GetScreenHeight())}) {}
 StgIntersectionManager::~StgIntersectionManager()=default;
 namespace {
 using Target=ref_count_ptr<StgIntersectionTarget>::unsync;
@@ -83,15 +80,6 @@ void deliver(Target targetA, Target targetB) {
 }  // namespace
 
 void StgIntersectionManager::Work(){
-    frame_.flip_points();
-    listEnemyTargetPoint_.clear();
-    for(auto p:frame_.enemy_points()){
-        if(p.id==~0u)continue;
-        POINT pos{LONG(p.x),LONG(p.y)};
-        auto& point=listEnemyTargetPoint_.emplace_back();
-        point.SetPoint(pos);
-        point.SetObjectID(int(p.id));
-    }
     // Single-frame script geometry survives an expired weak endpoint at Work
     // entry. Woo still notifies the other side, with no ID for this endpoint.
     for(unsigned i=0;i<used_;++i)slots_[i].detached=slots_[i].object==NULL;
@@ -121,7 +109,7 @@ void StgIntersectionManager::Work(){
         return t;
     };
     auto revision=[&]{return StgIntersectionTarget::revision+(world?world->collision_revision():0);};
-    auto hit=[&](Owner a,Owner b){
+    auto hit=[&](Owner a,Owner b,engine::stg::TargetKind){
         auto before=StgIntersectionTarget::revision;
         deliver(view(a,0),view(b,1));
         if(before==StgIntersectionTarget::revision)return;
@@ -131,22 +119,18 @@ void StgIntersectionManager::Work(){
             if(t==NULL)continue;
             for(auto index:slot.indices){
                 auto changed=t->GetShape()==StgIntersectionTarget::SHAPE_CIRCLE?
-                    frame_.update(index,geometry(t)):frame_.update(index,segment(t));
+                    space_.update(index,geometry(t)):space_.update(index,segment(t));
                 if(!changed)continue;
             }
         }
     };
     auto* ctx=woo::BatchContext::active;
-    using enum collision::Channel;
-    for(auto channel:{player_enemy,player_shot_enemy,player_shot_enemy_shot}){
-        frame_.run(channel,ctx?ctx->plan:fallback_,hit,valid,revision);
-        if(auto* profile=woo::Profile::get()){
-            profile->candidates+=frame_.stats().candidates;
-            profile->batches+=frame_.stats().batches;
-        }
+    auto stats=space_.check_target_list(ctx?ctx->plan:fallback_,hit,valid,revision);
+    if(auto* profile=woo::Profile::get()){
+        profile->candidates+=stats.candidates;
+        profile->batches+=stats.batches;
     }
-    if(observing)registrations=frame_.registrations();
-    frame_.clear();
+    if(observing)registrations=stats.registrations;
     for(unsigned i=0;i<used_;++i){
         slots_[i].relative=NULL;
         slots_[i].object=Weak{};
@@ -172,13 +156,7 @@ void StgIntersectionManager::AddEnemyTargetToPlayer(collision::Circle c,Weak obj
 }
 
 bool StgIntersectionManager::IsIntersected(StgShapes const& a,StgShapes const& b){
-    for(auto c:a.circles){
-        for(auto d:b.circles)if(collision::intersect(c,d))return true;
-        for(auto const& l:b.lines)if(collision::intersect(c,l))return true;
-    }
-    for(auto const& l:a.lines)
-        for(auto c:b.circles)if(collision::intersect(c,l))return true;
-    return false;
+    return engine::stg::IntersectionSpace::is_intersected(a,b);
 }
 
 //StgIntersectionObject
@@ -195,12 +173,10 @@ void StgIntersectionObject::AddIntersectionRelativeTarget(ref_count_ptr<StgInter
 	data->targets.push_back(target);
 	int shape = target->GetShape();
 	if (shape == StgIntersectionTarget::SHAPE_CIRCLE) {
-		StgIntersectionTarget_Circle* tTarget = (StgIntersectionTarget_Circle*)target.GetPointer();
-		data->circles.push_back(tTarget->GetCircle());
-	} else if (shape == StgIntersectionTarget::SHAPE_LINE) {
-		StgIntersectionTarget_Line* tTarget = (StgIntersectionTarget_Line*)target.GetPointer();
-		data->lines.push_back(tTarget->GetLine());
-	}
+        data->circles.push_back(geometry(target));
+    } else if (shape == StgIntersectionTarget::SHAPE_LINE) {
+        data->lines.push_back(segment(target));
+    }
 }
 void StgIntersectionObject::UpdateIntersectionRelativeTarget(int posX, int posY, double angle)
 {
@@ -210,10 +186,10 @@ void StgIntersectionObject::UpdateIntersectionRelativeTarget(int posX, int posY,
     for (auto& target : data->targets) {
         if (target->GetShape() != StgIntersectionTarget::SHAPE_CIRCLE) continue;
         auto* shape=static_cast<StgIntersectionTarget_Circle*>(target.GetPointer());
-        auto org=data->circles[iCircle++];
+        auto org=data->relative(iCircle++,{posX,posY});
         auto circle=shape->GetCircle();
-        circle.SetX(int(org.GetX()+posX));
-        circle.SetY(int(org.GetY()+posY));
+        circle.SetX(org.x);
+        circle.SetY(org.y);
         shape->SetCircle(circle);
     }
 }

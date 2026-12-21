@@ -1,0 +1,30 @@
+module dnc.engine.stg.collision;
+import std;
+
+namespace engine::stg {
+void IntersectionSpace::flip_points() {
+  frame_.flip_points();
+  points_.clear();
+  for (auto p: frame_.enemy_points()) {
+    if (p.id != ~0u) points_.push_back({static_cast<int>(p.id), static_cast<int>(p.x), static_cast<int>(p.y)});
+  }
+}
+
+auto IntersectionSpace::visible(HitCircle c) const -> bool {
+  auto const box = collision::clipped(collision::bounds(c), width_);
+  return box.left != box.right && box.top != box.bottom;
+}
+
+auto IntersectionSpace::is_intersected(HitShapes const& a, HitShapes const& b) -> bool {
+  for (auto c: a.circles) {
+    for (auto d: b.circles)
+      if (collision::intersect(c, d)) return true;
+    for (auto const& l: b.lines)
+      if (collision::intersect(c, l)) return true;
+  }
+  for (auto const& l: a.lines)
+    for (auto c: b.circles)
+      if (collision::intersect(c, l)) return true;
+  return false;
+}
+}  // namespace engine::stg
