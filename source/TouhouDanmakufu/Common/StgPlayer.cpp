@@ -18,28 +18,7 @@ StgPlayerObject::StgPlayerObject(StgStageController* stageController)
 	int stgHeight = rcStgFrame.bottom - rcStgFrame.top;
 
 	SetRenderPriority(0.30);
-	speedFast_ = 4;
-	speedSlow_ = 1.6;
-	SetRect(&rcClip_, 0, 0, stgWidth, stgHeight);
-
-	state_ = STATE_NORMAL;
-	frameStateDown_ = 120;
-	frameRebirthMax_ = 15;
-	infoPlayer_->frameRebirth_ = frameRebirthMax_;
-	frameRebirthDiff_ = 3;
-
-	infoPlayer_->life_ = 2;
-	infoPlayer_->countBomb_ = 3;
-	infoPlayer_->power_ = 1.0;
-
-	itemCircle_ = 24;
-	frameInvincibility_ = 0;
-	bForbidShot_ = false;
-	bForbidSpell_ = false;
-	yAutoItemCollect_ = -256 * 256;
-
-	hitObjectID_ = DxScript::ID_INVALID;
-
+    core_.clip={0,0,stgWidth,stgHeight};
 	_InitializeRebirth();
 }
 StgPlayerObject::~StgPlayerObject()
@@ -54,162 +33,56 @@ void StgPlayerObject::_InitializeRebirth()
 	SetX(stgWidth / 2);
 	SetY(rcStgFrame.bottom - 48);
 }
-void StgPlayerObject::Work()
-{
-	EDirectInput* input = EDirectInput::GetInstance();
-	StgStageScriptManager* scriptManager = stageController_->GetScriptManagerP();
-	StgEnemyManager* enemyManager = stageController_->GetEnemyManager();
-
-	//当たり判定クリア
-	ClearIntersected();
-
-	if (state_ == STATE_NORMAL) {
-		//通常時
-		if (hitObjectID_ != DxScript::ID_INVALID) {
-			state_ = STATE_HIT;
-			frameState_ = infoPlayer_->frameRebirth_;
-
-			gstd::value valueHitObjectID = script_->CreateRealValue(hitObjectID_);
-			std::vector<gstd::value> listScriptValue;
-			listScriptValue.push_back(valueHitObjectID);
-			script_->RequestEvent(StgStagePlayerScript::EV_HIT, listScriptValue);
-		} else {
-			if (listGrazedShot_.size() > 0) {
-                auto listScriptValue=ShotContact::GrazePayload(*script_,listGrazedShot_);
-				script_->RequestEvent(StgStagePlayerScript::EV_GRAZE, listScriptValue);
-
-				ref_count_ptr<StgStageScriptManager> stageScriptManager = stageController_->GetScriptManagerR();
-				ref_count_ptr<ManagedScript> itemScript = stageScriptManager->GetItemScript();
-				if (itemScript != NULL) {
-					itemScript->RequestEvent(StgStagePlayerScript::EV_GRAZE, listScriptValue);
-				}
-			}
-			// _Move();
-			if (input->GetVirtualKeyState(EDirectInput::KEY_BOMB) == KEY_PUSH)
-				CallSpell();
-
-			_AddIntersection();
-		}
-	}
-	if (state_ == STATE_HIT) {
-		//くらいボム待機
-		if (input->GetVirtualKeyState(EDirectInput::KEY_BOMB) == KEY_PUSH)
-			CallSpell();
-
-		if (state_ == STATE_HIT) {
-			//くらいボム有効フレーム減少
-			frameState_--;
-			if (frameState_ < 0) {
-				//自機ダウン
-				bool bEnemyLastSpell = false;
-				ref_count_ptr<StgEnemyBossSceneObject>::unsync objBossScene = enemyManager->GetBossSceneObject();
-				if (objBossScene != NULL) {
-					objBossScene->AddPlayerShootDownCount();
-					if (objBossScene->GetActiveData()->IsLastSpell())
-						bEnemyLastSpell = true;
-				}
-				if (!bEnemyLastSpell)
-					infoPlayer_->life_--;
-				scriptManager->RequestEventAll(StgStagePlayerScript::EV_PLAYER_SHOOTDOWN);
-
-				if (infoPlayer_->life_ >= 0) {
-					bVisible_ = false;
-					state_ = STATE_DOWN;
-					frameState_ = frameStateDown_;
-				} else {
-					state_ = STATE_END;
-				}
-			}
-		}
-	}
-	if (state_ == STATE_DOWN) {
-		//ダウン
-		frameState_--;
-		if (frameState_ <= 0) {
-			bVisible_ = true;
-			_InitializeRebirth();
-			state_ = STATE_NORMAL;
-			scriptManager->RequestEventAll(StgStageScript::EV_PLAYER_REBIRTH);
-		}
-	}
-	if (state_ == STATE_END) {
-		bVisible_ = false;
-	}
-
-	frameInvincibility_ = max(frameInvincibility_ - 1, 0);
-	listGrazedShot_.clear();
-	hitObjectID_ = DxScript::ID_INVALID;
+void StgPlayerObject::Work(){
+    auto* input=EDirectInput::GetInstance();
+    auto* scripts=stageController_->GetScriptManagerP();
+    ClearIntersected();
+    core_.tick(*infoPlayer_,{
+        [&](int id){
+            gstd::value const args[]{script_->CreateRealValue(id)};
+            script_->RequestEvent(StgStagePlayerScript::EV_HIT,args);
+        },
+        [&]{
+            if(listGrazedShot_.empty())return;
+            auto payload=ShotContact::GrazePayload(*script_,listGrazedShot_);
+            script_->RequestEvent(StgStagePlayerScript::EV_GRAZE,payload);
+            auto item=stageController_->GetScriptManagerR()->GetItemScript();
+            if(item!=NULL)item->RequestEvent(StgStagePlayerScript::EV_GRAZE,payload);
+        },
+        [&]{return input->GetVirtualKeyState(EDirectInput::KEY_BOMB)==KEY_PUSH;},
+        [&]{CallSpell();},[&]{_AddIntersection();},
+        [&]{
+            auto boss=stageController_->GetEnemyManager()->GetBossSceneObject();
+            if(boss==NULL)return false;
+            boss->AddPlayerShootDownCount();
+            return boss->GetActiveData()->IsLastSpell();
+        },
+        [&]{scripts->RequestEventAll(StgStagePlayerScript::EV_PLAYER_SHOOTDOWN);},
+        [&](bool visible){bVisible_=visible;},[&]{_InitializeRebirth();},
+        [&]{scripts->RequestEventAll(StgStageScript::EV_PLAYER_REBIRTH);}
+    });
+    listGrazedShot_.clear();
 }
-void StgPlayerObject::Move()
-{
-	if (state_ == STATE_NORMAL) {
-		//通常時
-		if (hitObjectID_ == DxScript::ID_INVALID) {
-			_Move();
-		}
-	}
-}
-void StgPlayerObject::_Move()
-{
-	double sx = 0;
-	double sy = 0;
-	EDirectInput* input = EDirectInput::GetInstance();
-	int keyLeft = input->GetVirtualKeyState(EDirectInput::KEY_LEFT);
-	int keyRight = input->GetVirtualKeyState(EDirectInput::KEY_RIGHT);
-	int keyUp = input->GetVirtualKeyState(EDirectInput::KEY_UP);
-	int keyDown = input->GetVirtualKeyState(EDirectInput::KEY_DOWN);
-	int keySlow = input->GetVirtualKeyState(EDirectInput::KEY_SLOWMOVE);
-
-	double speed = speedFast_;
-	if (keySlow == KEY_PUSH || keySlow == KEY_HOLD)
-		speed = speedSlow_;
-
-	bool bKetLeft = keyLeft == KEY_PUSH || keyLeft == KEY_HOLD;
-	bool bKeyRight = keyRight == KEY_PUSH || keyRight == KEY_HOLD;
-	bool bKeyUp = keyUp == KEY_PUSH || keyUp == KEY_HOLD;
-	bool bKeyDown = keyDown == KEY_PUSH || keyDown == KEY_HOLD;
-
-	if (bKetLeft && !bKeyRight)
-		sx += -speed;
-	if (!bKetLeft && bKeyRight)
-		sx += speed;
-	if (bKeyUp && !bKeyDown)
-		sy += -speed;
-	if (!bKeyUp && bKeyDown)
-		sy += speed;
-
-	if (sx != 0 && sy != 0) {
-		sx /= 1.41421356;
-		sy /= 1.41421356;
-	}
-
-	double px = posX_ + sx;
-	double py = posY_ + sy;
-
-	//はみ出たときの処理
-	px = max(px, rcClip_.left);
-	px = min(px, rcClip_.right);
-	py = max(py, rcClip_.top);
-	py = min(py, rcClip_.bottom);
-
-	SetX(px);
-	SetY(py);
+void StgPlayerObject::Move(){if(core_.movable())_Move();}
+void StgPlayerObject::_Move(){
+    auto* input=EDirectInput::GetInstance();
+    auto key=[&](int id){
+        auto state=input->GetVirtualKeyState(id);
+        return state==KEY_PUSH||state==KEY_HOLD;
+    };
+    auto pos=core_.move({posX_,posY_},{key(EDirectInput::KEY_LEFT),key(EDirectInput::KEY_RIGHT),
+        key(EDirectInput::KEY_UP),key(EDirectInput::KEY_DOWN),key(EDirectInput::KEY_SLOWMOVE)});
+    SetX(pos.x);SetY(pos.y);
 }
 void StgPlayerObject::_AddIntersection()
 {
-	if (frameInvincibility_ > 0)
-		return;
 	StgIntersectionManager* intersectionManager = stageController_->GetIntersectionManager();
 
 	UpdateIntersectionRelativeTarget(posX_, posY_, 0);
 	RegistIntersectionRelativeTarget(intersectionManager);
 }
-bool StgPlayerObject::_IsValidSpell()
-{
-	bool res = true;
-	res &= (state_ == STATE_NORMAL || (state_ == STATE_HIT && frameState_ > 0));
-	res &= (objSpell_ == NULL || objSpell_->IsDeleted());
-	return res;
+bool StgPlayerObject::_IsValidSpell(){
+    return core_.can_cast()&&(objSpell_==NULL||objSpell_->IsDeleted());
 }
 void StgPlayerObject::CallSpell()
 {
@@ -232,11 +105,7 @@ void StgPlayerObject::CallSpell()
 		return;
 	}
 
-	if (state_ == STATE_HIT) {
-		state_ = STATE_NORMAL;
-		infoPlayer_->frameRebirth_ = max(infoPlayer_->frameRebirth_ - frameRebirthDiff_, 0);
-	}
-
+    core_.accept_spell(*infoPlayer_);
 	StgEnemyManager* enemyManager = stageController_->GetEnemyManager();
 	ref_count_ptr<StgEnemyBossSceneObject>::unsync objBossScene = enemyManager->GetBossSceneObject();
 	if (objBossScene != NULL) {
@@ -249,35 +118,21 @@ void StgPlayerObject::CallSpell()
 
 void StgPlayerObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownTarget, ref_count_ptr<StgIntersectionTarget>::unsync otherTarget)
 {
-	StgIntersectionTarget_Player* own = (StgIntersectionTarget_Player*)ownTarget.GetPointer();
-	int otherType = otherTarget->GetTargetType();
-	switch (otherType) {
-	case StgIntersectionTarget::TYPE_ENEMY_SHOT: {
-		//敵弾
-		if (own->IsGraze()) {
-			StgShotObject* objShot = (StgShotObject*)otherTarget->GetObject().GetPointer();
-			if (objShot != NULL && objShot->IsValidGraze()) {
-				auto* world=otherTarget->world;
-                if(!world || !world->Same(otherTarget->normal,otherTarget->generation))break;
-                listGrazedShot_.push_back(*world->Extras().contacts.find(otherTarget->normal));
-				stageController_->GetStageInformation()->AddGraze(1);
-			}
-		} else {
-			ref_count_weak_ptr<StgShotObject>::unsync objShot = ref_count_weak_ptr<StgShotObject>::unsync::DownCast(otherTarget->GetObject());
-			if (objShot != NULL)
-				hitObjectID_ = objShot->GetObjectID();
-		}
-	} break;
-
-	case StgIntersectionTarget::TYPE_ENEMY: {
-		//敵
-		if (!own->IsGraze()) {
-			ref_count_weak_ptr<StgEnemyObject>::unsync objEnemy = ref_count_weak_ptr<StgEnemyObject>::unsync::DownCast(otherTarget->GetObject());
-			if (objEnemy != NULL)
-				hitObjectID_ = objEnemy->GetObjectID();
-		}
-	} break;
-	}
+    auto* own=static_cast<StgIntersectionTarget_Player*>(ownTarget.GetPointer());
+    auto object_id=[&]<class T>()->std::optional<int>{
+        auto obj=ref_count_weak_ptr<T>::unsync::DownCast(otherTarget->GetObject());
+        if(obj==NULL)return {};
+        return obj->GetObjectID();
+    };
+    core_.contact(static_cast<collision::TargetType>(otherTarget->GetTargetType()),own->IsGraze(),
+        [&]{return object_id.operator()<StgShotObject>();},[&]{return object_id.operator()<StgEnemyObject>();},
+        [&]{
+            auto* shot=static_cast<StgShotObject*>(otherTarget->GetObject().GetPointer());
+            auto* world=otherTarget->world;
+            if(!shot||!shot->IsValidGraze()||!world||!world->Same(otherTarget->normal,otherTarget->generation))return;
+            listGrazedShot_.push_back(*world->Extras().contacts.find(otherTarget->normal));
+            stageController_->GetStageInformation()->AddGraze(1);
+        });
 }
 ref_count_ptr<StgPlayerObject>::unsync StgPlayerObject::GetOwnObject()
 {
@@ -287,7 +142,7 @@ bool StgPlayerObject::IsPermitShot()
 {
 	//以下のとき不可
 	//・会話中
-	return !bForbidShot_;
+	return !core_.forbid_shot;
 }
 bool StgPlayerObject::IsPermitSpell()
 {
@@ -303,11 +158,11 @@ bool StgPlayerObject::IsPermitSpell()
 			bEnemyLastSpell = true;
 	}
 
-	return !bEnemyLastSpell && !bForbidSpell_;
+	return !bEnemyLastSpell && !core_.forbid_spell;
 }
 bool StgPlayerObject::IsWaitLastSpell()
 {
-	bool res = IsPermitSpell() && state_ == STATE_HIT;
+	bool res = IsPermitSpell() && GetState() == STATE_HIT;
 	return res;
 }
 

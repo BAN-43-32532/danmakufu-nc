@@ -11,36 +11,16 @@ StgEnemyManager::StgEnemyManager(StgStageController* stageController)
 }
 StgEnemyManager::~StgEnemyManager()
 {
-	std::list<ref_count_ptr<StgEnemyObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end(); itr++) {
-		ref_count_ptr<StgEnemyObject>::unsync obj = (*itr);
-		if (obj != NULL) {
-			obj->ClearEnemyObject();
-		}
-	}
+    for(auto& obj:roster_.entries)if(obj!=NULL)obj->ClearEnemyObject();
 }
-void StgEnemyManager::Work()
-{
-	std::list<ref_count_ptr<StgEnemyObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end();) {
-		ref_count_ptr<StgEnemyObject>::unsync obj = (*itr);
-		if (obj->IsDeleted()) {
-			obj->ClearEnemyObject();
-			itr = listObj_.erase(itr);
-		} else
-			itr++;
-	}
+void StgEnemyManager::Work(){
+    roster_.sweep([](auto& obj){return obj->IsDeleted();},[](auto& obj){obj->ClearEnemyObject();});
 }
-void StgEnemyManager::RegistIntersectionTarget()
-{
-	std::list<ref_count_ptr<StgEnemyObject>::unsync>::iterator itr = listObj_.begin();
-	for (; itr != listObj_.end(); itr++) {
-		ref_count_ptr<StgEnemyObject>::unsync obj = (*itr);
-		if (!obj->IsDeleted()) {
-			obj->ClearIntersectedIdList();
-			obj->RegistIntersectionTarget();
-		}
-	}
+void StgEnemyManager::RegistIntersectionTarget(){
+    roster_.each([](auto& obj){return obj->IsDeleted();},[](auto& obj){
+        obj->ClearIntersectedIdList();
+        obj->RegistIntersectionTarget();
+    });
 }
 bool StgEnemyManager::SetBossSceneObject(ref_count_ptr<StgEnemyBossSceneObject>::unsync obj)
 {
@@ -70,10 +50,6 @@ StgEnemyObject::StgEnemyObject(StgStageController* stageController)
 
 	SetRenderPriority(0.40);
 
-	life_ = 0;
-	rateDamageShot_ = 100;
-	rateDamageSpell_ = 100;
-	intersectedPlayerShotCount_ = 0;
 }
 StgEnemyObject::~StgEnemyObject()
 {
@@ -81,7 +57,7 @@ StgEnemyObject::~StgEnemyObject()
 void StgEnemyObject::Work()
 {
 	ClearIntersected();
-	intersectedPlayerShotCount_ = 0;
+	core_.intersected_player_shot_count = 0;
 
 	_Move();
 }
@@ -118,16 +94,12 @@ void StgEnemyObject::Intersect(ref_count_ptr<StgIntersectionTarget>::unsync ownT
             if(!shot)return;
             damage=shot->GetDamage();spell=shot->IsSpellFactor();
         }
-        damage=damage*(spell?rateDamageSpell_:rateDamageShot_)/100;
-        ++intersectedPlayerShotCount_;
-	} else if (otherTarget->GetTargetType() == StgIntersectionTarget::TYPE_PLAYER_SPELL) {
-		StgPlayerSpellObject* spell = (StgPlayerSpellObject*)otherTarget->GetObject().GetPointer();
-		if (spell != NULL) {
-			damage = spell->GetDamage();
-			damage = damage * rateDamageSpell_ / 100;
-		}
-	}
-	life_ = max(life_ - damage, 0);
+            using Hit=engine::stg::EnemyCore::Hit;
+    core_.apply_hit(spell?Hit::spell_shot:Hit::shot,damage);
+    }else if(otherTarget->GetTargetType()==StgIntersectionTarget::TYPE_PLAYER_SPELL){
+        auto* spell=static_cast<StgPlayerSpellObject*>(otherTarget->GetObject().GetPointer());
+        core_.apply_hit(engine::stg::EnemyCore::Hit::spell,spell?spell->GetDamage():0);
+    }else core_.apply_hit(engine::stg::EnemyCore::Hit::other,0);
 }
 void StgEnemyObject::RegistIntersectionTarget()
 {
@@ -156,160 +128,49 @@ StgEnemyBossSceneObject::StgEnemyBossSceneObject(StgStageController* stageContro
 	typeObject_ = StgStageScript::OBJ_ENEMY_BOSS_SCENE;
 
 	bVisible_ = false;
-	bLoad_ = false;
-	dataStep_ = 0;
-	dataIndex_ = -1;
 }
-bool StgEnemyBossSceneObject::_NextStep()
-{
-	if (dataStep_ >= listData_.size())
-		return false;
-
-	StgStageScriptManager* scriptManager = stageController_->GetScriptManagerP();
-
-	//現ステップ終了通知
-	if (activeData_ != NULL) {
-		scriptManager->RequestEventAll(StgStageScript::EV_END_BOSS_STEP);
-	}
-
-	dataIndex_++;
-	if (dataIndex_ >= listData_[dataStep_].size()) {
-		dataIndex_ = 0;
-		while (true) {
-			dataStep_++;
-			if (dataStep_ >= listData_.size())
-				return false;
-			if (listData_[dataStep_].size() > 0)
-				break;
-		}
-	}
-
-	ref_count_ptr<StgEnemyBossSceneData>::unsync oldActiveData = activeData_;
-
-	//敵登録
-	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-	activeData_ = listData_[dataStep_][dataIndex_];
-	std::vector<ref_count_ptr<StgEnemyBossObject>::unsync>& listEnemy = activeData_->GetEnemyObjectList();
-	std::vector<double>& listLife = activeData_->GetLifeList();
-	for (int iEnemy = 0; iEnemy < listEnemy.size(); iEnemy++) {
-		ref_count_ptr<StgEnemyBossObject>::unsync obj = listEnemy[iEnemy];
-		obj->SetLife(listLife[iEnemy]);
-		if (oldActiveData != NULL) {
-			std::vector<ref_count_ptr<StgEnemyBossObject>::unsync> listOldEnemyObject = oldActiveData->GetEnemyObjectList();
-			if (iEnemy < listOldEnemyObject.size()) {
-				ref_count_ptr<StgEnemyBossObject>::unsync objOld = listOldEnemyObject[iEnemy];
-				obj->SetPositionX(objOld->GetPositionX());
-				obj->SetPositionY(objOld->GetPositionY());
-			}
-		}
-		objectManager->ActivateObject(obj->GetObjectID(), true);
-	}
-
-	//スクリプト開始
-	_int64 idScript = activeData_->GetScriptID();
-	scriptManager->StartScript(idScript);
-
-	//新ステップ開始通知
-	scriptManager->RequestEventAll(StgStageScript::EV_START_BOSS_STEP);
-
-	return true;
+bool StgEnemyBossSceneObject::_NextStep(){
+    auto* scripts=stageController_->GetScriptManagerP();
+    using Event=engine::stg::BossEvent;
+    return scene_.next([&](Event e){
+        scripts->RequestEventAll(e==Event::end?StgStageScript::EV_END_BOSS_STEP:StgStageScript::EV_START_BOSS_STEP);
+    },[&](auto old,std::size_t i,double life){
+        auto obj=scene_.active->GetEnemyObjectList()[i];
+        obj->SetLife(life);
+        if(old!=NULL&&i<old->GetEnemyObjectList().size()){
+            auto prev=old->GetEnemyObjectList()[i];
+            obj->SetPositionX(prev->GetPositionX());
+            obj->SetPositionY(prev->GetPositionY());
+        }
+        stageController_->GetMainObjectManager()->ActivateObject(obj->GetObjectID(),true);
+    },[&](auto id){scripts->StartScript(id);});
 }
-void StgEnemyBossSceneObject::Work()
-{
-	if (activeData_->IsReadyNext()) {
-		//次ステップ遷移可能
-		bool bEnemyExists = false;
-		std::vector<ref_count_ptr<StgEnemyBossObject>::unsync> listEnemy = activeData_->GetEnemyObjectList();
-		for (int iEnemy = 0; iEnemy < listEnemy.size(); iEnemy++) {
-			ref_count_ptr<StgEnemyBossObject>::unsync obj = listEnemy[iEnemy];
-			bEnemyExists |= (!obj->IsDeleted());
-		}
-
-		if (!bEnemyExists) {
-			bool bNext = _NextStep();
-			if (!bNext) {
-				//終了
-				StgEnemyManager* enemyManager = stageController_->GetEnemyManager();
-				ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-				objectManager->DeleteObject(idObject_);
-				enemyManager->SetBossSceneObject(NULL);
-				return;
-			}
-		}
-
-	} else if (!activeData_->IsReadyNext()) {
-		//タイマー監視
-		bool bZeroTimer = false;
-		int timer = activeData_->GetSpellTimer();
-		if (timer > 0) {
-			timer--;
-			activeData_->SetSpellTimer(timer);
-			if (timer == 0) {
-				bZeroTimer = true;
-			}
-		}
-
-		//ラストスペル監視
-		bool bEndLastSpell = false;
-		if (activeData_->IsLastSpell()) {
-			bEndLastSpell = activeData_->GetPlayerShootDownCount() > 0;
-		}
-
-		if (bZeroTimer || bEndLastSpell) {
-			//タイマー0なら敵のライフを0にする
-			std::vector<ref_count_ptr<StgEnemyBossObject>::unsync>& listEnemy = activeData_->GetEnemyObjectList();
-			for (int iEnemy = 0; iEnemy < listEnemy.size(); iEnemy++) {
-				ref_count_ptr<StgEnemyBossObject>::unsync obj = listEnemy[iEnemy];
-				obj->SetLife(0);
-			}
-
-			if (bZeroTimer) {
-				//タイムアウト通知
-				StgStageScriptManager* scriptManager = stageController_->GetScriptManagerP();
-				scriptManager->RequestEventAll(StgStageScript::EV_TIMEOUT);
-			}
-		}
-
-		//次シーンへの遷移フラグ設定
-		bool bReadyNext = true;
-		std::vector<ref_count_ptr<StgEnemyBossObject>::unsync>& listEnemy = activeData_->GetEnemyObjectList();
-		for (int iEnemy = 0; iEnemy < listEnemy.size(); iEnemy++) {
-			ref_count_ptr<StgEnemyBossObject>::unsync obj = listEnemy[iEnemy];
-			if (obj->GetLife() > 0)
-				bReadyNext = false;
-		}
-
-		if (bReadyNext) {
-			if (activeData_->IsSpellCard()) {
-				//スペルカード取得
-				//・タイマー0／スペル使用／被弾時は取得不可
-				//・耐久の場合はタイマー0でも取得可能
-				bool bGrain = true;
-				bGrain &= (activeData_->GetPlayerShootDownCount() == 0);
-				bGrain &= (activeData_->GetPlayerSpellCount() == 0);
-				bGrain &= (activeData_->IsDurable() || activeData_->GetSpellTimer() > 0);
-
-				if (bGrain) {
-					StgStageScriptManager* scriptManager = stageController_->GetScriptManagerP();
-					_int64 score = activeData_->GetCurrentSpellScore();
-					scriptManager->RequestEventAll(StgStageScript::EV_GAIN_SPELL);
-				}
-			}
-			activeData_->SetReadyNext();
-		}
-	}
+void StgEnemyBossSceneObject::Work(){
+    using Event=engine::stg::BossEvent;
+    auto enemies=[&]() ->auto& {return scene_.active->GetEnemyObjectList();};
+    scene_.work({
+        [&](Event e){stageController_->GetScriptManagerP()->RequestEventAll(
+            e==Event::timeout?StgStageScript::EV_TIMEOUT:StgStageScript::EV_GAIN_SPELL);},
+        [&]{for(auto& obj:enemies())obj->SetLife(0);},
+        [&]{return std::ranges::any_of(enemies(),[](auto& obj){return obj->GetLife()>0;});},
+        [&]{return std::ranges::any_of(enemies(),[](auto& obj){return !obj->IsDeleted();});}
+    },[&]{return _NextStep();},[&]{
+        auto* manager=stageController_->GetEnemyManager();
+        stageController_->GetMainObjectManager()->DeleteObject(idObject_);
+        manager->SetBossSceneObject(NULL);
+    });
 }
 void StgEnemyBossSceneObject::Activate()
 {
 	//スクリプトを読み込んでいなかったら読み込む。
-	if (!bLoad_)
+	if (!scene_.loaded)
 		LoadAllScriptInThread();
 
 	StgStageScriptManager* scriptManager = stageController_->GetScriptManagerP();
 	ref_count_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-	for (int iStep = 0; iStep < listData_.size(); iStep++) {
-		for (int iData = 0; iData < listData_[iStep].size(); iData++) {
-			ref_count_ptr<StgEnemyBossSceneData>::unsync data = listData_[iStep][iData];
+	for (int iStep = 0; iStep < scene_.steps.size(); iStep++) {
+		for (int iData = 0; iData < scene_.steps[iStep].size(); iData++) {
+			ref_count_ptr<StgEnemyBossSceneData>::unsync data = scene_.steps[iStep][iData];
 			_int64 idScript = data->GetScriptID();
 			ref_count_ptr<ManagedScript> script = scriptManager->GetScript(idScript);
 			if (script == NULL)
@@ -390,128 +251,11 @@ void StgEnemyBossSceneObject::Activate()
 }
 void StgEnemyBossSceneObject::AddData(int step, ref_count_ptr<StgEnemyBossSceneData>::unsync data)
 {
-	if (listData_.size() <= step)
-		listData_.resize(step + 1);
-	listData_[step].push_back(data);
+    scene_.add(step,data);
 }
-void StgEnemyBossSceneObject::LoadAllScriptInThread()
-{
-	StgStageScriptManager* scriptManager = stageController_->GetScriptManagerP();
-	for (int iStep = 0; iStep < listData_.size(); iStep++) {
-		for (int iData = 0; iData < listData_[iStep].size(); iData++) {
-			ref_count_ptr<StgEnemyBossSceneData>::unsync data = listData_[iStep][iData];
-			std::wstring path = data->GetPath();
-
-			_int64 idScript = scriptManager->LoadScriptInThread(path, StgStageScript::TYPE_SYSTEM);
-			data->SetScriptID(idScript);
-		}
-	}
-	bLoad_ = true;
-}
-int StgEnemyBossSceneObject::GetRemainStepCount()
-{
-	int res = listData_.size() - dataStep_ - 1;
-	res = max(res, 0);
-	return res;
-}
-int StgEnemyBossSceneObject::GetActiveStepLifeCount()
-{
-	if (dataStep_ >= listData_.size())
-		return 0;
-	return listData_[dataStep_].size();
-}
-double StgEnemyBossSceneObject::GetActiveStepTotalMaxLife()
-{
-	if (dataStep_ >= listData_.size())
-		return 0;
-
-	double res = 0;
-	for (int iData = 0; iData < listData_[dataStep_].size(); iData++) {
-		ref_count_ptr<StgEnemyBossSceneData>::unsync data = listData_[dataStep_][iData];
-		std::vector<double>& listLife = data->GetLifeList();
-		for (int iLife = 0; iLife < listLife.size(); iLife++)
-			res += listLife[iLife];
-	}
-	return res;
-}
-double StgEnemyBossSceneObject::GetActiveStepTotalLife()
-{
-	if (dataStep_ >= listData_.size())
-		return 0;
-
-	double res = 0;
-	for (int iData = dataIndex_; iData < listData_[dataStep_].size(); iData++) {
-		res += GetActiveStepLife(iData);
-	}
-	return res;
-}
-double StgEnemyBossSceneObject::GetActiveStepLife(int index)
-{
-	if (dataStep_ >= listData_.size())
-		return 0;
-	if (index < dataIndex_)
-		return 0;
-
-	double res = 0;
-	ref_count_ptr<StgEnemyBossSceneData>::unsync data = listData_[dataStep_][index];
-	if (index == dataIndex_) {
-		std::vector<ref_count_ptr<StgEnemyBossObject>::unsync>& listEnemyObject = data->GetEnemyObjectList();
-		for (int iEnemy = 0; iEnemy < listEnemyObject.size(); iEnemy++) {
-			ref_count_ptr<StgEnemyBossObject>::unsync obj = listEnemyObject[iEnemy];
-			res += obj->GetLife();
-		}
-	} else {
-		std::vector<double>& listLife = data->GetLifeList();
-		for (int iLife = 0; iLife < listLife.size(); iLife++)
-			res += listLife[iLife];
-	}
-	return res;
-}
-std::vector<double> StgEnemyBossSceneObject::GetActiveStepLifeRateList()
-{
-	std::vector<double> res;
-	int count = GetActiveStepLifeCount();
-	double total = GetActiveStepTotalMaxLife();
-	double rate = 0;
-	for (int iData = 0; iData < count; iData++) {
-		ref_count_ptr<StgEnemyBossSceneData>::unsync data = listData_[dataStep_][iData];
-
-		double life = 0;
-		std::vector<double>& listLife = data->GetLifeList();
-		for (int iLife = 0; iLife < listLife.size(); iLife++) {
-			life += listLife[iLife];
-		}
-		rate += life / total;
-		res.push_back(rate);
-	}
-	return res;
-}
-void StgEnemyBossSceneObject::AddPlayerShootDownCount()
-{
-	if (activeData_ == NULL)
-		return;
-	activeData_->AddPlayerShootDownCount();
-}
-void StgEnemyBossSceneObject::AddPlayerSpellCount()
-{
-	if (activeData_ == NULL)
-		return;
-	activeData_->AddPlayerSpellCount();
-}
-
-//StgEnemyBossSceneData
-StgEnemyBossSceneData::StgEnemyBossSceneData()
-{
-	countCreate_ = 0;
-	bReadyNext_ = false;
-
-	scoreSpell_ = 0;
-	timerSpell_ = -1;
-	bSpell_ = false;
-	bLastSpell_ = false;
-	bDurable_ = false;
-	countPlayerShootDown_ = 0;
-	countPlayerSpell_ = 0;
+void StgEnemyBossSceneObject::LoadAllScriptInThread(){
+    auto* scripts=stageController_->GetScriptManagerP();
+    scene_.load([&](auto const& path){return scripts->LoadScriptInThread(path,StgStageScript::TYPE_SYSTEM);});
 }
 int StgEnemyBossSceneData::GetEnemyBossIdInCreate()
 {
@@ -523,13 +267,4 @@ int StgEnemyBossSceneData::GetEnemyBossIdInCreate()
 	countCreate_++;
 
 	return obj->GetObjectID();
-}
-_int64 StgEnemyBossSceneData::GetCurrentSpellScore()
-{
-	_int64 res = scoreSpell_;
-	if (!bDurable_) {
-		double rate = (double)timerSpell_ / (double)timerSpellOrg_;
-		res = scoreSpell_ * rate;
-	}
-	return res;
 }

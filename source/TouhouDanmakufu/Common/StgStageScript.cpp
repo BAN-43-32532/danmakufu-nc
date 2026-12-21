@@ -922,10 +922,10 @@ std::vector<double> StgStageScript::Func_GetEnemyBossObjectID() {
 std::vector<double> StgStageScript::Func_GetAllEnemyID() {
   StgEnemyManager* enemyManager = stageController_->GetEnemyManager();
 
-  std::list<ref_count_ptr<StgEnemyObject>::unsync>& listEnemy = enemyManager->GetEnemyList();
+  auto& listEnemy = enemyManager->GetEnemyList();
 
   std::vector<double>                                        listLD;
-  std::list<ref_count_ptr<StgEnemyObject>::unsync>::iterator itr = listEnemy.begin();
+  auto itr = listEnemy.begin();
   for (; itr != listEnemy.end(); itr++) {
     ref_count_ptr<StgEnemyObject>::unsync obj = (*itr);
     if (obj->IsDeleted()) continue;
@@ -2365,36 +2365,28 @@ void StgStageScript::Func_ObjPlayer_AddIntersectionCircleA1(int id, int px, int 
   ref_count_ptr<StgPlayerObject>::unsync obj = ref_count_ptr<StgPlayerObject>::unsync::DownCast(GetObject(id));
   if (obj == NULL) return;
 
-  DxCircle circle(px, py, rHit);
-
-  // 当たり判定
-  ref_count_weak_ptr<StgPlayerObject>::unsync         wObj      = obj;
-  ref_count_ptr<StgIntersectionTarget_Player>::unsync targetHit = new StgIntersectionTarget_Player(false);
-  targetHit->SetObject(wObj);
-  targetHit->SetCircle(circle);
-  obj->AddIntersectionRelativeTarget(targetHit);
-
-  // Graze判定
-  circle.SetR(rHit + rGraze);
-  ref_count_ptr<StgIntersectionTarget_Player>::unsync targetGraze = new StgIntersectionTarget_Player(true);
-  targetGraze->SetObject(wObj);
-  targetGraze->SetCircle(circle);
-  obj->AddIntersectionRelativeTarget(targetGraze);
+  engine::stg::PlayerCore::circles({double(px),double(py)},rHit,rGraze,[&](auto shape,bool graze){
+    DxCircle circle(shape.x,shape.y,shape.r);
+    ref_count_weak_ptr<StgPlayerObject>::unsync weak=obj;
+    ref_count_ptr<StgIntersectionTarget_Player>::unsync target=new StgIntersectionTarget_Player(graze);
+    target->SetObject(weak);
+    target->SetCircle(circle);
+    obj->AddIntersectionRelativeTarget(target);
+  });
 }
 
 void StgStageScript::Func_ObjPlayer_AddIntersectionCircleA2(int id, int px, int py, double rGraze) {
   ref_count_ptr<StgPlayerObject>::unsync obj = ref_count_ptr<StgPlayerObject>::unsync::DownCast(GetObject(id));
   if (obj == NULL) return;
 
-  DxCircle circle(px, py, 0);
-
-  // Graze判定
-  ref_count_weak_ptr<StgPlayerObject>::unsync wObj = obj;
-  circle.SetR(rGraze);
-  ref_count_ptr<StgIntersectionTarget_Player>::unsync targetGraze = new StgIntersectionTarget_Player(true);
-  targetGraze->SetObject(wObj);
-  targetGraze->SetCircle(circle);
-  obj->AddIntersectionRelativeTarget(targetGraze);
+  engine::stg::PlayerCore::circles({double(px),double(py)},std::nullopt,rGraze,[&](auto shape,bool graze){
+    DxCircle circle(shape.x,shape.y,shape.r);
+    ref_count_weak_ptr<StgPlayerObject>::unsync weak=obj;
+    ref_count_ptr<StgIntersectionTarget_Player>::unsync target=new StgIntersectionTarget_Player(graze);
+    target->SetObject(weak);
+    target->SetCircle(circle);
+    obj->AddIntersectionRelativeTarget(target);
+  });
 }
 
 void StgStageScript::Func_ObjPlayer_ClearIntersection(int id) {

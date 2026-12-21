@@ -4,6 +4,7 @@
 #include "StgCommon.hpp"
 #include "StgIntersection.hpp"
 #include "StgStageScript.hpp"
+import dnc.engine.stg.actors;
 
 struct ShotContact;
 class StgPlayerObject;
@@ -13,28 +14,24 @@ class StgPlayerSpellObject;
 /**********************************************************
 //StgPlayerObject
 **********************************************************/
-class StgPlayerInformation {
+class StgPlayerInformation : public engine::stg::PlayerStats {
 	friend StgPlayerObject;
 
 public:
 	StgPlayerInformation() {}
 	virtual ~StgPlayerInformation() {}
 
-	double GetLife() { return life_; }
-	void SetLife(double life) { life_ = life; }
-	double GetSpell() { return countBomb_; }
-	void SetSpell(double spell) { countBomb_ = spell; }
-	double GetPower() { return power_; }
-	void SetPower(double power) { power_ = power; }
+	double GetLife() { return life; }
+	void SetLife(double life) { this->life = life; }
+	double GetSpell() { return spell; }
+	void SetSpell(double spell) { this->spell = spell; }
+	double GetPower() { return power; }
+	void SetPower(double power) { this->power = power; }
 
-	int GetRebirthFrame() { return frameRebirth_; }
-	void SetRebirthFrame(int frame) { frameRebirth_ = frame; }
+	int GetRebirthFrame() { return rebirth_frame; }
+	void SetRebirthFrame(int frame) { rebirth_frame = frame; }
 
-private:
-	double life_;
-	double countBomb_;
-	double power_;
-	int frameRebirth_; //くらいボム有効フレーム
+
 };
 
 class StgPlayerObject : public DxScriptPrimitiveObject2D, public StgMoveObject, public StgIntersectionObject {
@@ -76,38 +73,37 @@ public:
 	ref_count_ptr<StgPlayerObject>::unsync GetOwnObject();
 	double GetX() { return posX_; }
 	double GetY() { return posY_; }
-	double GetFastSpeed() { return speedFast_; }
-	void SetFastSpeed(double speed) { speedFast_ = speed; }
-	double GetSlowSpeed() { return speedSlow_; }
-	void SetSlowSpeed(double speed) { speedSlow_ = speed; }
+	double GetFastSpeed() { return core_.fast_speed; }
+	void SetFastSpeed(double speed) { core_.fast_speed = speed; }
+	double GetSlowSpeed() { return core_.slow_speed; }
+	void SetSlowSpeed(double speed) { core_.slow_speed = speed; }
 
-	RECT GetClip() { return rcClip_; }
-	void SetClip(RECT rect) { rcClip_ = rect; }
-
-	int GetState() { return state_; }
-	int GetDownStateFrame() { return frameStateDown_; }
-	void SetDownStateFrame(int frame) { frameStateDown_ = frame; }
+    RECT GetClip(){auto c=core_.clip;return {c.left,c.top,c.right,c.bottom};}
+    void SetClip(RECT r){core_.clip={int(r.left),int(r.top),int(r.right),int(r.bottom)};}
+    int GetState(){return int(core_.state);}
+	int GetDownStateFrame() { return core_.down_state_frame; }
+	void SetDownStateFrame(int frame) { core_.down_state_frame = frame; }
 	int GetRebirthFrame() { return infoPlayer_->GetRebirthFrame(); }
-	void SetRebirthFrameMax(int frame) { frameRebirthMax_ = frame; }
+	void SetRebirthFrameMax(int frame) { core_.rebirth_max = frame; }
 	void SetRebirthFrame(int frame) { infoPlayer_->SetRebirthFrame(frame); }
-	void SetRebirthLossFrame(int frame) { frameRebirthDiff_ = frame; }
-	double GetItemIntersectionRadius() { return itemCircle_; }
-	void SetItemIntersectionRadius(double r) { itemCircle_ = r; }
+	void SetRebirthLossFrame(int frame) { core_.rebirth_loss_frame = frame; }
+	double GetItemIntersectionRadius() { return core_.item_radius; }
+	void SetItemIntersectionRadius(double r) { core_.item_radius = r; }
 	double GetLife() { return infoPlayer_->GetLife(); }
 	void SetLife(double life) { infoPlayer_->SetLife(life); }
 	double GetSpell() { return infoPlayer_->GetSpell(); }
 	void SetSpell(double spell) { infoPlayer_->SetSpell(spell); }
 	double GetPower() { return infoPlayer_->GetPower(); }
 	void SetPower(double power) { infoPlayer_->SetPower(power); }
-	int GetInvincibilityFrame() { return frameInvincibility_; }
-	void SetInvincibilityFrame(int frame) { frameInvincibility_ = frame; }
-	int GetAutoItemCollectY() { return yAutoItemCollect_; }
-	void SetAutoItemCollectY(int y) { yAutoItemCollect_ = y; }
+	int GetInvincibilityFrame() { return core_.invincibility_frame; }
+	void SetInvincibilityFrame(int frame) { core_.invincibility_frame = frame; }
+	int GetAutoItemCollectY() { return core_.auto_collect_line; }
+	void SetAutoItemCollectY(int y) { core_.auto_collect_line = y; }
 
 	bool IsPermitShot();
-	void SetForbidShot(bool bForbid) { bForbidShot_ = bForbid; }
+	void SetForbidShot(bool bForbid) { core_.forbid_shot = bForbid; }
 	bool IsPermitSpell();
-	void SetForbidSpell(bool bForbid) { bForbidSpell_ = bForbid; }
+	void SetForbidSpell(bool bForbid) { core_.forbid_spell = bForbid; }
 	bool IsWaitLastSpell();
 
 protected:
@@ -121,24 +117,8 @@ protected:
 	ref_count_ptr<StgPlayerInformation> infoPlayer_;
 	ref_count_ptr<StgPlayerSpellManageObject>::unsync objSpell_;
 
-	double speedFast_;
-	double speedSlow_;
-	RECT rcClip_;
-
-	int state_;
-	int frameState_; //各ステートで使用されるフレーム
-	int frameRebirthMax_; //くらいボム有効フレーム初期値
-	int frameRebirthDiff_; //くらいボム減少量
-	int frameStateDown_;
-
-	std::vector<ref_count_ptr<ShotContact>::unsync> listGrazedShot_;
-	int hitObjectID_;
-
-	double itemCircle_;
-	int frameInvincibility_;
-	bool bForbidShot_;
-	bool bForbidSpell_;
-	int yAutoItemCollect_;
+    engine::stg::PlayerCore core_;
+    std::vector<ref_count_ptr<ShotContact>::unsync> listGrazedShot_;
 };
 
 class StgIntersectionTarget_Player : public StgIntersectionTarget_Circle {

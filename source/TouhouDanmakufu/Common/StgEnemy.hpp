@@ -3,6 +3,7 @@
 
 #include "StgCommon.hpp"
 #include "StgIntersection.hpp"
+import dnc.engine.stg.actors;
 
 class StgEnemyObject;
 class StgEnemyBossSceneObject;
@@ -16,16 +17,16 @@ public:
 	void Work();
 	void RegistIntersectionTarget();
 
-	void AddEnemy(ref_count_ptr<StgEnemyObject>::unsync obj) { listObj_.push_back(obj); }
-	int GetEnemyCount() { return listObj_.size(); }
+	void AddEnemy(ref_count_ptr<StgEnemyObject>::unsync obj) { roster_.entries.push_back(obj); }
+	int GetEnemyCount() { return roster_.entries.size(); }
 
 	bool SetBossSceneObject(ref_count_ptr<StgEnemyBossSceneObject>::unsync obj);
 	ref_count_ptr<StgEnemyBossSceneObject>::unsync GetBossSceneObject();
-	std::list<ref_count_ptr<StgEnemyObject>::unsync>& GetEnemyList() { return listObj_; }
+	auto& GetEnemyList() { return roster_.entries; }
 
 private:
 	StgStageController* stageController_;
-	std::list<ref_count_ptr<StgEnemyObject>::unsync> listObj_;
+	engine::stg::EnemyRoster<ref_count_ptr<StgEnemyObject>::unsync> roster_;
 	ref_count_ptr<StgEnemyBossSceneObject>::unsync objBossScene_;
 };
 
@@ -55,21 +56,17 @@ public:
 	}
 
 	ref_count_ptr<StgEnemyObject>::unsync GetOwnObject();
-	double GetLife() { return life_; }
-	void SetLife(double life) { life_ = life; }
-	void AddLife(double inc)
-	{
-		life_ += inc;
-		life_ = max(life_, 0);
-	}
+	double GetLife() { return core_.life; }
+	void SetLife(double life) { core_.life = life; }
+    void AddLife(double inc){core_.add_life(inc);}
 	void SetDamageRate(double rateShot, double rateSpell)
 	{
-		rateDamageShot_ = rateShot;
-		rateDamageSpell_ = rateSpell;
+		core_.rate_damage_shot = rateShot;
+		core_.rate_damage_spell = rateSpell;
 	}
-	double GetShotDamageRate() { return rateDamageShot_; }
-	double GetSpellDamageRate() { return rateDamageSpell_; }
-	int GetIntersectedPlayerShotCount() { return intersectedPlayerShotCount_; }
+	double GetShotDamageRate() { return core_.rate_damage_shot; }
+	double GetSpellDamageRate() { return core_.rate_damage_spell; }
+	int GetIntersectedPlayerShotCount() { return core_.intersected_player_shot_count; }
 
 protected:
 	virtual void _Move();
@@ -77,10 +74,7 @@ protected:
 
 	StgStageController* stageController_;
 
-	double life_;
-	double rateDamageShot_;
-	double rateDamageSpell_;
-	int intersectedPlayerShotCount_;
+    engine::stg::EnemyCore core_;
 };
 
 /**********************************************************
@@ -97,7 +91,47 @@ private:
 /**********************************************************
 //StgEnemyBossSceneObject
 **********************************************************/
-class StgEnemyBossSceneData;
+class StgEnemyBossSceneData : public engine::stg::BossStepData {
+public:
+	StgEnemyBossSceneData()=default;
+	virtual ~StgEnemyBossSceneData() {}
+	std::wstring GetPath() { return path; }
+	void SetPath(std::wstring path) { this->path = path; }
+	_int64 GetScriptID() { return script_id; }
+	void SetScriptID(_int64 id) { script_id = id; }
+	std::vector<double>& GetLifeList() { return max_life; }
+	void SetLifeList(std::vector<double>& list) { max_life = list; }
+	std::vector<ref_count_ptr<StgEnemyBossObject>::unsync>& GetEnemyObjectList() { return listEnemyObject_; }
+	void SetEnemyObjectList(std::vector<ref_count_ptr<StgEnemyBossObject>::unsync>& list) { listEnemyObject_ = list; }
+	int GetEnemyBossIdInCreate();
+	bool IsReadyNext() { return ready; }
+	void SetReadyNext() { ready = true; }
+
+	_int64 GetCurrentSpellScore(){return current_score();}
+	_int64 GetSpellScore() { return score; }
+	void SetSpellScore(_int64 score) { this->score = score; }
+	int GetSpellTimer() { return timer; }
+	void SetSpellTimer(int timer) { this->timer = timer; }
+	int GetOriginalSpellTimer() { return original_timer; }
+    void SetOriginalSpellTimer(int frames){set_timer(frames);}
+	bool IsSpellCard() { return is_spell; }
+	void SetSpellCard(bool b) { is_spell = b; }
+	bool IsLastSpell() { return is_last_spell; }
+	void SetLastSpell(bool b) { is_last_spell = b; }
+	bool IsDurable() { return is_durable_spell; }
+	void SetDurable(bool b) { is_durable_spell = b; }
+
+	void AddPlayerShootDownCount() { misses++; }
+	int GetPlayerShootDownCount() { return misses; }
+	void AddPlayerSpellCount() { spells++; }
+	int GetPlayerSpellCount() { return spells; }
+
+private:
+	std::vector<ref_count_ptr<StgEnemyBossObject>::unsync> listEnemyObject_;
+    std::size_t countCreate_{};
+};
+
+
 class StgEnemyBossSceneObject : public DxScriptObjectBase {
 public:
 	StgEnemyBossSceneObject(StgStageController* stageController);
@@ -107,88 +141,32 @@ public:
 	virtual void SetRenderState() {} //何もしない
 
 	void AddData(int step, ref_count_ptr<StgEnemyBossSceneData>::unsync data);
-	ref_count_ptr<StgEnemyBossSceneData>::unsync GetActiveData() { return activeData_; }
+	ref_count_ptr<StgEnemyBossSceneData>::unsync GetActiveData() { return scene_.active; }
 	void LoadAllScriptInThread();
 
-	int GetRemainStepCount();
-	int GetActiveStepLifeCount();
-	double GetActiveStepTotalMaxLife();
-	double GetActiveStepTotalLife();
-	double GetActiveStepLife(int index);
-	std::vector<double> GetActiveStepLifeRateList();
-	int GetDataStep() { return dataStep_; }
-	int GetDataIndex() { return dataIndex_; }
+	int GetRemainStepCount(){return scene_.remaining();}
+	int GetActiveStepLifeCount(){return scene_.count();}
+	double GetActiveStepTotalMaxLife(){return scene_.maximum();}
+	double GetActiveStepTotalLife(){return scene_.total([&]{return active_life();});}
+	double GetActiveStepLife(int index){return scene_.life(index,[&]{return active_life();});}
+	std::vector<double> GetActiveStepLifeRateList(){return scene_.rates();}
+	int GetDataStep() { return scene_.step; }
+	int GetDataIndex() { return scene_.index; }
 
-	void AddPlayerShootDownCount();
-	void AddPlayerSpellCount();
+	void AddPlayerShootDownCount(){if(scene_.active!=NULL)scene_.active->AddPlayerShootDownCount();}
+	void AddPlayerSpellCount(){if(scene_.active!=NULL)scene_.active->AddPlayerSpellCount();}
 
 private:
 	bool _NextStep();
 
 	StgStageController* stageController_;
-	volatile bool bLoad_;
-
-	int dataStep_;
-	int dataIndex_;
-	ref_count_ptr<StgEnemyBossSceneData>::unsync activeData_;
-	std::vector<std::vector<ref_count_ptr<StgEnemyBossSceneData>::unsync>> listData_;
-};
-
-class StgEnemyBossSceneData {
-public:
-	StgEnemyBossSceneData();
-	virtual ~StgEnemyBossSceneData() {}
-	std::wstring GetPath() { return path_; }
-	void SetPath(std::wstring path) { path_ = path; }
-	_int64 GetScriptID() { return isScript_; }
-	void SetScriptID(_int64 id) { isScript_ = id; }
-	std::vector<double>& GetLifeList() { return listLife_; }
-	void SetLifeList(std::vector<double>& list) { listLife_ = list; }
-	std::vector<ref_count_ptr<StgEnemyBossObject>::unsync>& GetEnemyObjectList() { return listEnemyObject_; }
-	void SetEnemyObjectList(std::vector<ref_count_ptr<StgEnemyBossObject>::unsync>& list) { listEnemyObject_ = list; }
-	int GetEnemyBossIdInCreate();
-	bool IsReadyNext() { return bReadyNext_; }
-	void SetReadyNext() { bReadyNext_ = true; }
-
-	_int64 GetCurrentSpellScore();
-	_int64 GetSpellScore() { return scoreSpell_; }
-	void SetSpellScore(_int64 score) { scoreSpell_ = score; }
-	int GetSpellTimer() { return timerSpell_; }
-	void SetSpellTimer(int timer) { timerSpell_ = timer; }
-	int GetOriginalSpellTimer() { return timerSpellOrg_; }
-	void SetOriginalSpellTimer(int timer)
-	{
-		timerSpellOrg_ = timer;
-		timerSpell_ = timer;
-	}
-	bool IsSpellCard() { return bSpell_; }
-	void SetSpellCard(bool b) { bSpell_ = b; }
-	bool IsLastSpell() { return bLastSpell_; }
-	void SetLastSpell(bool b) { bLastSpell_ = b; }
-	bool IsDurable() { return bDurable_; }
-	void SetDurable(bool b) { bDurable_ = b; }
-
-	void AddPlayerShootDownCount() { countPlayerShootDown_++; }
-	int GetPlayerShootDownCount() { return countPlayerShootDown_; }
-	void AddPlayerSpellCount() { countPlayerSpell_++; }
-	int GetPlayerSpellCount() { return countPlayerSpell_; }
-
-private:
-	std::wstring path_;
-	_int64 isScript_;
-	std::vector<double> listLife_;
-	std::vector<ref_count_ptr<StgEnemyBossObject>::unsync> listEnemyObject_;
-	int countCreate_; //ボス生成数。listEnemyObject_を超えて生成しようとしたらエラー。
-	bool bReadyNext_;
-
-	bool bSpell_; //スペルカード
-	bool bLastSpell_; //ラストスペル
-	bool bDurable_; //耐久スペル
-	_int64 scoreSpell_;
-	int timerSpellOrg_; //初期タイマー フレーム単位 -1で無効
-	int timerSpell_; //タイマー フレーム単位 -1で無効
-	int countPlayerShootDown_; //自機撃破数
-	int countPlayerSpell_; //自機スペル使用数
+    engine::stg::BossSceneState<ref_count_ptr<StgEnemyBossSceneData>::unsync> scene_;
+    double active_life(){
+        double sum=0;
+        auto active=GetActiveData();
+        if(active!=NULL)for(auto& enemy:active->GetEnemyObjectList())sum+=enemy->GetLife();
+        return sum;
+    }
 };
 
 #endif
