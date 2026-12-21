@@ -306,7 +306,8 @@ auto parse(std::span<char const> bytes, Word source_path, DataTable<Entry>& out,
     if constexpr (shot)
       if (entry.delay_rect.left < 0) entry.delay_rect = delay;
     entry.texture_index = index;
-    out.entries[id]     = std::make_shared<Entry const>(std::move(entry));
+    // Avoid the duplicate make_shared tag emitted by MinGW for named modules and the logging TU.
+    out.entries[id]     = std::make_unique<Entry const>(std::move(entry));
     out.updated.push_back(id);
   }
   return {};
