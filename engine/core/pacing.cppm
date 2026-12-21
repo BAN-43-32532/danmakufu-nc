@@ -65,8 +65,8 @@ class BacklogPacer {
 
   // The counts follow the public per-frame contract. Keep their units explicit at call sites.
   auto on_frame_begin(
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     std::size_t produced,
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     std::size_t ready_pending,
     std::size_t waiting_fence,
     std::size_t cooling = 0
