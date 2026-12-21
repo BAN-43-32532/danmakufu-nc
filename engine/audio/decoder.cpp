@@ -151,7 +151,11 @@ struct Mp3Decoder {
 struct OggDecoder {
   OggVorbis_File state{};
   bool           ready{};
-  bool           hole_resync{};
+  OggDecoder()                                     = default;
+  OggDecoder(OggDecoder const&)                    = delete;
+  OggDecoder(OggDecoder&&)                         = delete;
+  auto operator=(OggDecoder const&) -> OggDecoder& = delete;
+  auto operator=(OggDecoder&&) -> OggDecoder&      = delete;
 
   ~OggDecoder() {
     if (ready) ov_clear(&state);
@@ -201,37 +205,27 @@ struct OggDecoder {
 
   auto seek(Input&, std::uint64_t frame) -> bool {
     auto const target = static_cast<ogg_int64_t>(frame);
-    if (ov_pcm_seek(&state, target) != 0 || ov_pcm_tell(&state) != target) return false;
-    hole_resync = false;
-    return true;
+    return ov_pcm_seek(&state, target) == 0 && ov_pcm_tell(&state) >= 0;
   }
 
-  auto read(Input&, std::span<float> out, std::size_t frames) -> std::size_t {
-    float**     planar{};
-    ogg_int64_t position  = ov_pcm_tell(&state);
-    auto const  requested = static_cast<int>(std::min<std::size_t>(frames, std::numeric_limits<int>::max()));
-    // Same retry budget as dnh-woo/platform/audio_vorbis_retry.hpp.
-    long        n{};
-    bool        saw_hole{};
-    for (int attempt = 0; attempt < 4; ++attempt) {
-      position = ov_pcm_tell(&state);
-      n        = ov_read_float(&state, &planar, requested, nullptr);
+  auto read(Input& input, std::span<float> out, std::size_t frames) -> result<std::size_t> {
+    if (!frames) return 0;
+    auto const requested = static_cast<int>(std::min<std::size_t>(frames, std::numeric_limits<int>::max()));
+    float**    planar{};
+    long       n{};
+    for (int retry = 0; retry <= 4; ++retry) {
+      n = ov_read_float(&state, &planar, requested, nullptr);
+      if (input.failed) return std::unexpected(error::read_failed);
       if (n != ov_hole) break;
-      saw_hole    = true;
-      hole_resync = true;
     }
-    auto const after = ov_pcm_tell(&state);
-    if (n <= 0 || after < 0) return 0;
-    if (saw_hole || hole_resync) {
-      // After ov_hole, vorbisfile may resync pcm_offset forward to the next page's granulepos.
-      if (after < position + n) return 0;
-      if (after > position + n) hole_resync = false;
-    } else if (after != position + n) {
-      return 0;
-    }
+    if (!n) return 0;
+    if (n < 0 || n > requested || !planar) return std::unexpected(error::invalid_stream);
+    // Granule positions may jump between pages. The caller counts actual PCM frames.
     auto const channels = out.size() / frames;
-    for (std::size_t c = 0; c < channels; ++c)
+    for (std::size_t c = 0; c < channels; ++c) {
+      if (!planar[c]) return std::unexpected(error::invalid_stream);
       for (long i = 0; i < n; ++i) out[static_cast<std::size_t>(i) * channels + c] = planar[c][i];
+    }
     return static_cast<std::size_t>(n);
   }
 };
@@ -255,9 +249,9 @@ struct Decoder::Impl {
   // RIFF bounds, padding and extensible subtypes follow dnh-woo/platform/audio_wave.cpp.
   auto wave() -> status {
     std::uint32_t size{}, tag{};
-    if (!input.fetch(size) || !input.fetch(tag) || tag != 0x45564157 || size < 4 || size > input.length - 8)
+    if (!input.fetch(size) || !input.fetch(tag) || tag != 0x45564157 || size < 4)
       return std::unexpected(error::invalid_stream);  // WAVE
-    input.length = 8ULL + size;
+    input.length = std::min<std::uint64_t>(input.length, 8ULL + size);
     std::uint64_t payload{}, bytes{};
     while (input.tell() < input.length) {
       if (!input.fetch(tag) || !input.fetch(size)) return std::unexpected(error::invalid_stream);
@@ -357,7 +351,13 @@ auto Decoder::open(ByteSource source, bool cache_static) -> result<Decoder> {
     && info.decoded_bytes_within(max_static_buffer_bytes)
   ) {
     std::vector<float> samples(static_cast<std::size_t>(info.frames * info.channels));
-    if (decoder.read(samples) != info.frames) return std::unexpected(error::read_failed);
+    auto               got = decoder.read(samples);
+    if (!got) return std::unexpected(got.error());
+    if (!*got) return std::unexpected(error::invalid_stream);
+    if (*got < info.frames) {
+      samples.resize(*got * info.channels);
+      decoder.impl_->info.frames = *got;
+    }
     decoder.impl_->resident = std::move(samples);
     decoder.impl_->cursor   = 0;
     decoder.impl_->ogg.reset();
@@ -388,13 +388,15 @@ auto Decoder::read(std::span<float> samples, Loop loop) -> result<std::size_t> {
   if ((!loop.end && loop.begin) || samples.size() % channels || end > info().frames || (loop.end && loop.begin >= end))
     return std::unexpected(error::invalid_argument);
   std::size_t done{};
+  bool        rewound{};
   while (!samples.empty()) {
     if (tell() >= end) {
       if (!loop.end) break;
-      if (!seek(loop.begin)) return std::unexpected(error::seek_failed);
+      if (auto r = seek(loop.begin); !r) return std::unexpected(r.error());
+      rewound = true;
     }
     auto const frames = std::min(samples.size() / channels, end - tell());
-    auto const n      = impl_->dispatch([&](auto& decoder) {
+    auto const got    = impl_->dispatch([&](auto& decoder) -> result<std::size_t> {
       if (!impl_->resident.empty()) {
         std::ranges::copy(std::span(impl_->resident).subspan(tell() * channels, frames * channels), samples.begin());
         return frames;
@@ -402,7 +404,17 @@ auto Decoder::read(std::span<float> samples, Loop loop) -> result<std::size_t> {
       return decoder.read(impl_->input, samples.first(frames * channels), frames);
     });
     if (impl_->input.failed) return std::unexpected(error::read_failed);
-    if (!n) break;
+    if (!got) return std::unexpected(got.error());
+    auto n = *got;
+    if (!n) {
+      if (!loop.end) break;
+      if (rewound) return std::unexpected(error::invalid_stream);
+      if (auto r = seek(loop.begin); !r) return std::unexpected(r.error());
+      rewound = true;
+      continue;
+    }
+    if (n > frames) return std::unexpected(error::invalid_stream);
+    rewound        = false;
     done          += n;
     impl_->cursor += n;
     samples        = samples.subspan(n * channels);

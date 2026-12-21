@@ -497,8 +497,9 @@ struct Channel {
     for (auto queued = current.BuffersQueued; !eof && queued < buffers.size(); ++queued) {
       auto& block = buffers[next];
       auto  count = job.decoder->read(block, loop);
-      if (!count) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-      eof = *count < block.size() / channels || (!loop.end && job.decoder->tell() == s.stream.frames);
+      if (!count || (loop.end && (!*count || *count != block.size() / channels)))
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      eof = !loop.end && (*count < block.size() / channels || job.decoder->tell() == s.stream.frames);
       if (!*count) break;
       XAUDIO2_BUFFER packet{};
       packet.pAudioData = reinterpret_cast<const BYTE*>(block.data());

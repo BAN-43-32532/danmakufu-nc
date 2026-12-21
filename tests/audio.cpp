@@ -658,6 +658,59 @@ auto invalid_rate_isolation(byte_buffer const& valid_wav) -> void {
   check(done.source_voices_created == done.source_voices_destroyed);
 }
 
+auto granule_regression(byte_buffer const& original) -> void {
+  std::vector<std::size_t> pages;
+  for(std::size_t i=0;i<original.size();i+=ogg_page_size(std::span(original).subspan(i)))pages.push_back(i);
+  check(pages.size()==4);
+  auto patch=[&](byte_buffer& copy,unsigned page,unsigned value){
+    auto part=std::span(copy).subspan(pages[page]);
+    for(unsigned i=0;i<8;++i)part[i+6]=static_cast<std::byte>(std::uint64_t{value}>>(8*i));
+    patch_ogg_crc(part.first(ogg_page_size(part)));
+  };
+  for(unsigned granule:{48830U,48834U}){
+    auto copy=original;
+    patch(copy,2,granule);
+    auto d=Decoder::open(ByteSource::memory(copy),false);
+    check(d.has_value());
+    std::vector<float> pcm(96000*d->info().channels);
+    auto n=d->read(pcm);
+    check(n && *n>=95990 && d->tell()==*n);
+    check(d->seek(95990) && d->tell()==95990);
+  }
+  auto copy=original;
+  patch(copy,3,98000);
+  auto d=Decoder::open(ByteSource::memory(copy),false);
+  check(d && d->info().frames==98000);
+  std::vector<float> pcm(98000*d->info().channels);
+  auto got=d->read(pcm);
+  check(got && *got>95000 && *got<98000);
+  check(d->read(pcm,{0,98000})==98000);
+  auto stuck=d->read(pcm,{97999,98000});
+  check(!stuck && stuck.error()==error::invalid_stream);
+  patch(copy,2,46000);
+  patch(copy,3,96000);
+  auto cached=Decoder::open(ByteSource::memory(copy));
+  check(cached && cached->info().frames<96000);
+  // Consecutive discontinuities with no PCM between them exhaust the hole retry budget.
+  copy=original;
+  copy.resize(pages.back());
+  for(unsigned i=0;i<7;++i){
+    auto offset=copy.size();
+    copy.insert_range(copy.end(),std::span(original).subspan(pages.back(),27));
+    auto empty=std::span(copy).subspan(offset);
+    empty[5]=empty[26]=std::byte{};
+    empty[18]=std::byte(5+2*i);
+    patch_ogg_crc(empty);
+  }
+  copy.insert_range(copy.end(),std::span(original).subspan(pages.back()));
+  auto broken=Decoder::open(ByteSource::memory(copy),false);
+  check(broken.has_value());
+  auto result=broken->read(pcm);
+  check(!result && result.error()==error::invalid_stream);
+  check(!Decoder::open(ByteSource::memory(copy)));
+
+}
+
 auto crafted_ogg_static_buffer_cap(byte_buffer const& ogg) -> void {
   auto const  page0_len = ogg_page_size(ogg);
   auto const  seg0      = std::to_integer<std::size_t>(ogg[26]);
@@ -784,6 +837,9 @@ auto odd_sized_final_wav_chunk() -> void {
   std::vector<float> out(3);
   check(d->read(out) == 3 && out[0] == -1.0F && out[1] == 0.0F && out[2] == 0.5F);
 
+  bytes[4] = std::byte{42};
+  auto overstated=Decoder::open(ByteSource::memory(bytes));
+  check(overstated && overstated->read(out)==3 && out[2]==0.5F);
   auto truncated = bytes;
   truncated.pop_back();
   check(!Decoder::open(ByteSource::memory(truncated)));
@@ -804,7 +860,34 @@ auto odd_sized_final_wav_chunk() -> void {
 }
 }  // namespace
 
-auto main() -> int {
+auto main(int argc, char** argv) -> int {
+  if(argc>1){
+    for(int i=1;i<argc;++i){
+      auto bytes=tone(argv[i]);
+      auto stream=Decoder::open(ByteSource::memory(bytes),false);
+      check(stream.has_value());
+      auto info=stream->info();
+      std::vector<float> block(info.sample_rate*info.channels);
+      std::size_t total{},active{},last{};
+      for(;;){
+        auto count=stream->read(block);
+        check(count.has_value());
+        if(!*count)break;
+        auto peak=std::ranges::max(std::span(block).first(*count*info.channels),{},[](float x){return std::abs(x);});
+        total+=*count;
+        if(std::abs(peak)>1e-6F){++active;last=total;}
+      }
+      check(active && (info.frames<=info.sample_rate*2ULL || last>info.sample_rate*2ULL));
+      auto local=Decoder::open(ByteSource::memory(bytes));
+      check(local && local->read(block).value_or(0)>0);
+      auto near_end=info.frames>16?info.frames-16:0;
+      check(stream->seek(near_end) && stream->tell()==near_end);
+      check(stream->read(block,{0,info.frames})==info.sample_rate);
+      std::printf("%s,%u,%llu,%zu,%llu,%zu,%zu,ok,ok\n",argv[i],info.sample_rate,info.frames,total,local->info().frames,active,last);
+    }
+    return 0;
+  }
+  granule_regression(tone("onset.ogg"));
   peak_limiter();
   for (auto format: {codec::wav, codec::ogg, codec::mp3})
     for (bool small: {true, false}) {
@@ -840,6 +923,10 @@ auto main() -> int {
     auto               d    = Decoder::open(ByteSource::memory(file));
     std::vector<float> out(3);
     check(d && d->read(out) == 3 && out[0] == -1 && out[1] == 0 && out[2] == 0.5F);
+    if(data.size()%2){
+      file.pop_back(); // Missing final alignment byte, all samples intact.
+      check(Decoder::open(ByteSource::memory(file)).has_value());
+    }
     file.pop_back();
     check(!Decoder::open(ByteSource::memory(file)));
   }
