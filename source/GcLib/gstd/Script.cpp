@@ -182,8 +182,8 @@ public:
 	std::wstring string_value;
 	int line;
 
-	scanner(char const* source, char const* end)
-		: current(source)
+	scanner(char const* source, char const* end, ::engine::script::SyntaxFeatures features)
+		: syntax(features), current(source)
 		, line(1)
 	{
 		endPoint = end;
@@ -198,7 +198,7 @@ public:
 	}
 
 	scanner(scanner const& source)
-		: encoding(source.encoding)
+		: syntax(source.syntax), encoding(source.encoding)
 		, current(source.current)
 		, endPoint(source.endPoint)
 		, next(source.next)
@@ -213,6 +213,7 @@ public:
 
 
 private:
+    ::engine::script::SyntaxFeatures syntax;
 	int encoding;
 	char const* current;
 	char const* endPoint;
@@ -250,6 +251,15 @@ void scanner::skip()
 		|| ch1 == L'#' || (ch1 == L'/' && (ch2 == L'/' || ch2 == L'*'))) {
 		//コメントを飛ばす
 		if (ch1 == L'#' || (ch1 == L'/' && (ch2 == L'/' || ch2 == L'*'))) {
+            if (ch1 == L'/' && !syntax.slash_comments) return fail(L"Slash comments disabled");
+            if (ch1 == L'#' && !syntax.include_directive) {
+                int i=1;
+                while(index_from_current_char(i)==L' ' || index_from_current_char(i)==L'\t') ++i;
+                constexpr std::wstring_view directive=L"include";
+                if(std::ranges::all_of(directive,[&](wchar_t c){return index_from_current_char(i++)==c;}) &&
+                   !iswalnum(index_from_current_char(i)) && index_from_current_char(i)!=L'_')
+                    return fail(L"#include disabled");
+            }
 			if (ch1 == L'#' || ch2 == L'/') {
 				do {
 					ch1 = next_char();
@@ -2795,16 +2805,16 @@ script_engine::script_engine(
   script_type_manager* types,
   std::string const&   source,
   int                  count,
-  function const*      functions
+  function const*      functions, ::engine::script::DialectProfile dialect
 ):
-  script_engine(types, std::vector<char>(source.begin(), source.end()), count, functions, {}) {}
+  script_engine(types, std::vector<char>(source.begin(), source.end()), count, functions, {}, dialect) {}
 
 script_engine::script_engine(
   script_type_manager*     types,
   std::vector<char> const& source,
   int                      count,
   function const*          functions,
-  ::engine::script::Cache  cache
+  ::engine::script::Cache  cache, ::engine::script::DialectProfile dialect
 ):
   type_manager(types) {
   main_block = nullptr;
@@ -2816,6 +2826,7 @@ script_engine::script_engine(
     woo::Measure timer(woo::Profile::cache);
     {
     ::engine::script::CacheTimer registry(cache.times,12);
+    cache.key=dialect.fingerprint(cache.key);
     for (int i = 0; i < count; ++i) {
       auto const& f = functions[i];
       cache.key     = ::engine::script::fingerprint(std::as_bytes(std::span(std::string_view(f.name))), cache.key);
@@ -2841,7 +2852,7 @@ script_engine::script_engine(
   if(!cached && cache.manifest){need_source=true;return;}
   if(cached)restored.reserve(program.blocks.size());
   main_block = new_block(0, bk_normal);
-  scanner lex(source.data(), source.data() + source.size());
+  scanner lex(source.data(), source.data() + source.size(), dialect.syntax);
   parser  p(this, &lex, count, functions, cached);
   error = p.error;
   if (error) {

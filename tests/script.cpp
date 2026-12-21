@@ -491,6 +491,7 @@ void global_constants() {
     check(!vm.get_error());
   }
   Program p;
+  cache.key=::engine::script::DialectProfile{}.fingerprint(cache.key);
   check(cache.read(p) && p.switches.size() == 1);
   auto const& sw = p.switches.front();
   check(sw.dense_base == 1001 && sw.dense_count == 4);
@@ -503,7 +504,7 @@ void global_constants() {
     }
   }
   check(global_reads == 3);
-  std::filesystem::remove(dir / "91.ir");
+  std::filesystem::remove(dir / (std::to_string(cache.key)+".ir"));
   std::filesystem::remove(dir);
 }
 
@@ -591,7 +592,8 @@ void portable_literals_and_switches() {
     vm.call("Mismatch");
     check(vm.get_error() && vm.get_error_message().find(L"different types") != std::wstring::npos);
   }
-  auto const file = dir / "21.ir";
+  cache.key=::engine::script::DialectProfile{}.fingerprint(cache.key);
+  auto const file = dir / (std::to_string(cache.key)+".ir");
   {
     std::ifstream stream(file, std::ios::binary);
     std::uint64_t version{};

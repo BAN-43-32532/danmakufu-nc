@@ -78,7 +78,22 @@ public:
  static script_type_manager* GetDefaultScriptTypeManager() { return &typeManagerDefault_; }
 
 public:
-	ScriptClientBase();
+    explicit ScriptClientBase(::engine::script::DialectProfile profile={});
+    // Entries borrow static names and executable callbacks for the lifetime of the program.
+    auto RegisterOverlay(std::span<::engine::script::ApiOverlayEntry<function> const> entries)
+        -> std::expected<void,std::string> {
+        if(machine_ || engine_->GetEngine()!=NULL || !engine_->GetSource().empty())
+            return std::unexpected("Script registration is closed");
+        auto resolved=::engine::script::resolve_bindings<function>(func_,entries,profile_);
+        if(!resolved)return std::unexpected(std::move(resolved.error()));
+        for(auto const& spec:entries){
+            std::array<std::uint64_t,3> fields{spec.allow_override,spec.dialects,signature({&spec.entry,1})};
+            overlay_key_=::engine::script::fingerprint(std::as_bytes(std::span(fields)),overlay_key_);
+        }
+        func_=std::move(*resolved);
+        registry_=profile_.fingerprint(signature(func_)^overlay_key_);
+        return {};
+    }
 	virtual ~ScriptClientBase();
 	void SetScriptEngineCache(gstd::ref_count_ptr<ScriptEngineCache> cache) { cache_ = cache; }
 	gstd::ref_count_ptr<ScriptEngineData> GetEngine() { return engine_; }
@@ -207,13 +222,14 @@ protected:
 	script_machine* machine_;
 
 	std::vector<function> func_;
-    std::uint64_t registry_{};
+    ::engine::script::DialectProfile const profile_;
+    std::uint64_t registry_{},overlay_key_{};
     static auto signature(std::span<function const> table) -> std::uint64_t {
         auto key=std::uint64_t(table.size());
         for(auto const& fn:table){
             key=::engine::script::fingerprint(std::as_bytes(std::span(std::string_view(fn.name))),key);
-            std::array<std::uint64_t,9> fields{fn.effects.bits(),reinterpret_cast<std::uintptr_t>(fn.func),fn.arguments,
-                unsigned(fn.numeric),fn.literal,fn.leaf,unsigned(fn.number),unsigned(fn.return_kind),bool(fn.direct)};
+            std::array<std::uint64_t,10> fields{fn.effects.bits(),reinterpret_cast<std::uintptr_t>(fn.func)-reinterpret_cast<std::uintptr_t>(&signature),fn.arguments,
+                unsigned(fn.numeric),fn.literal,fn.leaf,unsigned(fn.number),unsigned(fn.return_kind),fn.direct ? reinterpret_cast<std::uintptr_t>(fn.direct)-reinterpret_cast<std::uintptr_t>(&signature):0,fn.dialects};
             key=::engine::script::fingerprint(std::as_bytes(std::span(fields)),key);
         }
         return key;
@@ -235,7 +251,10 @@ protected:
     template<auto& Table> void _AddFunction() {
         static_assert(std::is_const_v<std::remove_reference_t<decltype(Table)>>);
         static const auto key=signature(Table);
-        func_.insert(func_.end(),std::begin(Table),std::end(Table));
+        static const bool core=std::ranges::all_of(Table,[](auto const& f){return f.dialects==1;});
+        if(core && ::engine::script::matches(profile_.enabled,::engine::script::Dialect::core))
+            func_.insert(func_.end(),std::begin(Table),std::end(Table));
+        else for(auto const& f:Table) if(f.dialects&profile_.enabled)func_.push_back(f);
         registry_=::engine::script::fingerprint(std::as_bytes(std::span(&key,1)),registry_);
     }
 	void _RaiseErrorFromEngine();

@@ -1,6 +1,7 @@
 export module dnc.engine.script.bind;
 import std;
 import dnc.engine.script;
+export import dnc.engine.script.dialect;
 
 export namespace engine::script {
 [[noreturn]] auto binding_name_too_long() -> void;
@@ -327,6 +328,7 @@ struct NameBuffer {
 }
 
 struct ScriptFn {
+  DialectMask    dialects{std::to_underlying(Dialect::core)};
   NameBuffer     name{};
   bool           leaf{};
   NumericBinding numeric{NumericBinding::none};
@@ -337,15 +339,22 @@ struct ScriptFn {
 
   constexpr ScriptFn() = default;
 
-  constexpr ScriptFn(std::string_view alias, bool is_leaf = false, NumericBinding id = NumericBinding::none) noexcept:
-    name(alias), leaf(is_leaf), numeric(id) {}
+  constexpr ScriptFn(
+    std::string_view alias,
+    bool             is_leaf = false,
+    NumericBinding   id      = NumericBinding::none,
+    DialectMask      mask    = std::to_underlying(Dialect::core)
+  ) noexcept:
+    dialects(mask), name(alias), leaf(is_leaf), numeric(id) {}
 };
 
 struct ScriptConst {
-  NameBuffer name{};
+  DialectMask dialects{std::to_underlying(Dialect::core)};
+  NameBuffer  name{};
   constexpr ScriptConst() = default;
 
-  constexpr ScriptConst(std::string_view alias) noexcept: name(alias) {}
+  constexpr ScriptConst(std::string_view alias, DialectMask mask = std::to_underlying(Dialect::core)) noexcept:
+    dialects(mask), name(alias) {}
 };
 }  // namespace engine::script
 
@@ -368,12 +377,14 @@ consteval auto annotated_functions() {
 template<class Host, class Adapter, std::meta::info fn, std::size_t... I>
 consteval auto binding_entry(std::index_sequence<I...>) {
   [[maybe_unused]] static constexpr auto params = std::define_static_array(std::meta::parameters_of(fn));
-  constexpr auto attr = std::meta::extract<ScriptFn>(std::meta::annotations_of_with_type(fn, ^^ScriptFn).front());
-  return Adapter::template make<
+  constexpr auto attr  = std::meta::extract<ScriptFn>(std::meta::annotations_of_with_type(fn, ^^ScriptFn).front());
+  auto           entry = Adapter::template make<
     Host,
     &[:fn:], typename
      [:std::meta::return_type_of(fn):], typename
      [:std::meta::type_of(params[I]):]...>(static_binding_name<fn, attr.name>(), attr);
+  if constexpr (requires { entry.dialects; }) entry.dialects = attr.dialects;
+  return entry;
 }
 
 export template<class Enum, class Entry, auto MakeFn>
@@ -382,12 +393,13 @@ consteval auto collect_constants() {
   std::array<Entry, items.size()> result{};
   std::size_t                     index{};
   template for (constexpr auto item: items) {
-    constexpr NameBuffer alias = [] consteval {
+    constexpr ScriptConst attr = [] consteval {
       auto const attrs = std::meta::annotations_of_with_type(item, ^^ScriptConst);
-      return attrs.empty() ? NameBuffer{} : std::meta::extract<ScriptConst>(attrs.front()).name;
+      return attrs.empty() ? ScriptConst{} : std::meta::extract<ScriptConst>(attrs.front());
     }();
     result[index++] =
-      MakeFn(static_binding_name<item, alias>(), std::integral_constant<int, static_cast<int>([:item:])>{});
+      MakeFn(static_binding_name<item, attr.name>(), std::integral_constant<int, static_cast<int>([:item:])>{});
+    if constexpr (requires(Entry e) { e.dialects; }) result[index - 1].dialects = attr.dialects;
   }
   return result;
 }
@@ -400,6 +412,35 @@ consteval auto collect_bindings() {
   template for (constexpr auto fn: functions) {
     constexpr auto count = std::meta::parameters_of(fn).size();
     result[index++]      = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
+  }
+  return result;
+}
+
+export template<class Entry, std::size_t N>
+struct BindingSet {
+  std::array<Entry, N> storage{};
+  std::size_t          count{};
+
+  constexpr auto begin() const noexcept { return storage.begin(); }
+
+  constexpr auto end() const noexcept { return begin() + count; }
+
+  constexpr auto size() const noexcept -> std::size_t { return count; }
+
+  constexpr auto data() const noexcept { return storage.data(); }
+
+  constexpr auto operator[](std::size_t i) const noexcept -> Entry const& { return storage[i]; }
+};
+
+export template<class Host, class Adapter>
+consteval auto collect_bindings(DialectMask enabled) {
+  static constexpr auto                                 functions = annotated_functions<Host>();
+  BindingSet<typename Adapter::Entry, functions.size()> result{};
+  template for (constexpr auto fn: functions) {
+    constexpr auto attr  = std::meta::extract<ScriptFn>(std::meta::annotations_of_with_type(fn, ^^ScriptFn).front());
+    constexpr auto count = std::meta::parameters_of(fn).size();
+    if (enabled & attr.dialects)
+      result.storage[result.count++] = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
   }
   return result;
 }

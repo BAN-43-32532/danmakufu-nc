@@ -361,6 +361,7 @@ struct function {
   ::engine::script::Kind return_kind{::engine::script::Kind::empty};
   ::engine::script::DirectNumericFn direct{};
 
+  ::engine::script::DialectMask dialects{std::to_underlying(::engine::script::Dialect::core)};
   constexpr function() = default;
 
   constexpr function(std::string_view key, callback fn, unsigned count, NumericBinding id = {}):
@@ -415,8 +416,8 @@ private:
 
 class script_engine {
 public:
-	script_engine(script_type_manager* a_type_manager, std::string const& source, int funcc, function const* funcv);
-	script_engine(script_type_manager* a_type_manager, std::vector<char> const& source, int funcc, function const* funcv, ::engine::script::Cache cache={});
+	script_engine(script_type_manager* a_type_manager, std::string const& source, int funcc, function const* funcv, ::engine::script::DialectProfile profile={});
+	script_engine(script_type_manager* a_type_manager, std::vector<char> const& source, int funcc, function const* funcv, ::engine::script::Cache cache={}, ::engine::script::DialectProfile profile={});
 	virtual ~script_engine();
 
 	void* data; //クライアント用空間

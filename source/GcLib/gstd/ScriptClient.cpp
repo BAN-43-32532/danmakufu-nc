@@ -49,7 +49,7 @@ constexpr auto commonConstants = ::engine::script::collect_constants<CommonConst
 static_assert(commonFunction.size() == 48 && commonConstants.size() == 1);
 }  // namespace
 
-ScriptClientBase::ScriptClientBase()
+ScriptClientBase::ScriptClientBase(::engine::script::DialectProfile profile): profile_(profile),registry_(profile.fingerprint())
 {
 	bError_ = false;
 	engine_ = new ScriptEngineData();
@@ -263,7 +263,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
         keyPath.replace(start,keyPath.npos,info.cFileName);
     }
   }
-  dependency_hash_=::engine::script::fingerprint(std::as_bytes(std::span(keyPath)),dependency_hash_ ^ std::to_underlying(::engine::text::script_codepage()));
+  dependency_hash_=::engine::script::fingerprint(std::as_bytes(std::span(keyPath)),profile_.fingerprint(dependency_hash_ ^ overlay_key_) ^ std::to_underlying(::engine::text::script_codepage()));
   ::engine::script::Cache expansion_cache;
   if(auto* p=woo::Profile::get();p&&p->detail) expansion_cache.times=&p->cache_times;
   ::engine::script::Expansion expansion;
@@ -461,7 +461,7 @@ bool ScriptClientBase::_CreateEngine()
   cache.key=dependency_hash_;
   cache.manifest=manifest_hit_;
  }
- ref_count_ptr<script_engine> engine = new script_engine(&typeManagerDefault_, source, func_.size(), func_.data(),std::move(cache));
+ ref_count_ptr<script_engine> engine = new script_engine(&typeManagerDefault_, source, func_.size(), func_.data(),std::move(cache),profile_);
 	if(engine->need_source)return false;
     engine_->SetEngine(engine);
 	return true;
@@ -971,7 +971,7 @@ auto ScriptClientBase::Func_GetCurrentScriptDirectory(script_machine& vm) -> Scr
     return {cache.directory};
 
   auto const entry = map->GetEntry(line);
-  value directory(vm.get_engine()->get_string_type(), PathProperty::GetFileDirectory(entry.path_));
+  value directory(vm.get_engine()->get_string_type(), PathProperty::GetFileDirectory(profile_.semantics.current_dir==::engine::script::CurrentDirMode::root_script ? engine_->GetPath() : entry.path_));
   directory.publish();
   cache = {engine_->GetScriptFileLineMap(), entry.lineStart_, entry.lineEnd_, std::move(directory)};
   return {cache.directory};
