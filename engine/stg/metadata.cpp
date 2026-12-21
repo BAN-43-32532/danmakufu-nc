@@ -225,13 +225,15 @@ auto scan_metadata(std::wstring const& path, bool require_header) -> std::vector
 auto find_players(std::wstring const& root) -> std::vector<ScriptMetadata> {
   std::vector<ScriptMetadata> result;
   std::error_code             ec;
+  auto                        prefix = root;
+  if (!prefix.empty() && !prefix.ends_with(L'/') && !prefix.ends_with(L'\\')) prefix += L'/';
   for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
        !ec && it != fs::recursive_directory_iterator{};
        it.increment(ec)) {
     if (it.depth() >= 128) it.disable_recursion_pending();
     std::error_code status;
     if (!it->is_regular_file(status)) continue;
-    auto path = root + it->path().lexically_relative(root).wstring();
+    auto path = prefix + it->path().lexically_relative(root).wstring();
     for (auto& meta: scan_metadata(path, true))
       if (meta.type == ScriptType::player) result.emplace_back(std::move(meta));
   }

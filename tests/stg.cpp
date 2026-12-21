@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.file;
 import dnc.engine.unicode;
 import dnc.engine.stg.replay;
 import dnc.engine.stg.metadata;
@@ -750,6 +751,19 @@ void replay_codec() {
 }
 
 void metadata() {
+  namespace fs = std::filesystem;
+  auto root    = fs::temp_directory_path()
+               / ("dnc-players-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  check(fs::create_directories(root / "nested"));
+  auto             file   = engine::io::File::create((root / "nested" / "player.dnh").wstring());
+  std::string_view source = "#TouhouDanmakufu[Player]";
+  check(file && file->write(0, std::as_bytes(std::span(source))) && file->close());
+  for (auto suffix: {L"", L"/", L"\\"}) {
+    auto players = find_players(root.wstring() + suffix);
+    check(players.size() == 1 && players.front().id == L"player");
+    check(fs::equivalent(players.front().path, root / "nested" / "player.dnh"));
+  }
+  check(fs::remove_all(root) == 3);
   auto parse = [](std::string_view source, bool need = true) {
     return parse_metadata({L"script/0123456789.dnh", {}, std::as_bytes(std::span(source)), need});
   };
