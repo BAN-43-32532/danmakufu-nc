@@ -11,7 +11,8 @@ struct PathParts {
 [[nodiscard]] auto module_path() -> std::wstring;
 [[nodiscard]] auto canonicalize_path(std::wstring_view path) -> std::wstring;
 [[nodiscard]] auto create_directories(std::wstring_view path) -> bool;
-[[nodiscard]] auto write_file_atomic(std::wstring_view path, std::span<std::byte const> bytes, bool durable = true) -> bool;
+[[nodiscard]] auto write_file_atomic(std::wstring_view path, std::span<std::byte const> bytes, bool durable = true)
+  -> bool;
 [[nodiscard]] auto read_file_bytes(std::wstring_view path, std::size_t min_size = 0) -> result<std::vector<std::byte>>;
 [[nodiscard]] auto inflate_zlib(std::span<std::byte const> src, std::optional<std::size_t> exact_output = std::nullopt)
   -> result<std::vector<std::byte>>;
@@ -30,7 +31,7 @@ class FileSystem {
   std::mutex                                              mutex_;
   std::map<std::wstring, std::vector<Entry>, std::less<>> by_name_;
   std::map<std::wstring, std::vector<std::wstring>>       mounts_;
-  std::set<std::wstring, std::less<>>                    mounted_paths_;
+  std::set<std::wstring, std::less<>>                     mounted_paths_;
 
  public:
   [[nodiscard]] auto is_mounted(std::wstring_view path) -> bool;

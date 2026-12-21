@@ -11,12 +11,14 @@ import dnc.engine.config_text;
 
 export namespace engine::config_text {
 inline bool open_download_link(HWND owner, LPARAM lparam) {
+  // Win32 passes the original pointer through a pointer-sized integer.
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   auto* link = reinterpret_cast<PNMLINK>(lparam);
   if (!link) return false;
   std::wstring_view url(link->item.szUrl);
   if (url != L"https://lenen.vip/dnc" && url != L"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest")
     return false;
-  ShellExecuteW(owner, L"open", url.data(), nullptr, nullptr, SW_SHOWNORMAL);
+  ShellExecuteW(owner, L"open", link->item.szUrl, nullptr, nullptr, SW_SHOWNORMAL);
   return true;
 }
 
@@ -37,11 +39,13 @@ struct Localizer {
   void menu(HWND window, int exit_id) const {
     constexpr Text file{L"&File", L"文件(&F)", L"ファイル(&F)"};
     constexpr Text exit{L"E&xit\tAlt+F4", L"退出(&X)\tAlt+F4", L"終了(&X)\tAlt+F4"};
-    SetWindowTextW(window, title[language].data());
+    SetWindowTextW(window, std::wstring(title[language]).c_str());
     auto bar   = GetMenu(window);
     auto popup = GetSubMenu(bar, 0);
-    ModifyMenuW(bar, 0, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(popup), file[language].data());
-    ModifyMenuW(popup, exit_id, MF_BYCOMMAND | MF_STRING, exit_id, exit[language].data());
+    ModifyMenuW(
+      bar, 0, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(popup), std::wstring(file[language]).c_str()
+    );
+    ModifyMenuW(popup, exit_id, MF_BYCOMMAND | MF_STRING, exit_id, std::wstring(exit[language]).c_str());
     DrawMenuBar(window);
   }
 

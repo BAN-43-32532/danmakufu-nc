@@ -15,6 +15,14 @@ if (!$files.Count) {
     exit 0
 }
 
+# import std makes these names available without a textual include.
+$banned = '(?m)^\s*#\s*include\s*[<"](?:sstream|fstream|iostream|regex)[>"]|\bstd\s*::\s*(?:w?[io]?(?:stringstream|fstream)|w?c(?:in|out|err|log)|w?regex)\b'
+foreach ($file in $files) {
+    if ([IO.File]::ReadAllText($file.FullName) -cmatch $banned) {
+        throw "Forbidden engine stream or regex in $($file.FullName) - $($Matches[0])"
+    }
+}
+
 $llvmCmd = Get-Command clang++.exe -ErrorAction SilentlyContinue
 $llvm = if ($env:DNC_LLVM_BIN) { $env:DNC_LLVM_BIN } elseif ($llvmCmd) { Split-Path $llvmCmd.Source } elseif (Test-Path 'C:\Program Files\LLVM\bin\clang++.exe') { 'C:\Program Files\LLVM\bin' } else { throw 'clang++.exe not found on PATH or DNC_LLVM_BIN' }
 $gxxCmd = Get-Command g++.exe -ErrorAction SilentlyContinue
@@ -58,10 +66,35 @@ try {
         (Test-Path "$bmi/$module.pcm") -and (Test-Path "$bmi/$module.key") -and
             ((Get-Content "$bmi/$module.key" -Raw).Trim() -eq $key)
     }
+    # The WinLibs standard library exposes std::meta only with compiler reflection.
+    # Analyze reflection-only leaf modules with the production GCC and its real
+    # imports. Keep analyzer output isolated from Ninja's BMI and object files.
+    $gccChecked = @{}
     $modules = @{}
     foreach ($file in $filesWithModules) {
         $text = Get-Content -LiteralPath $file.FullName -Raw
-        if ($text -match '(?m)^export module ([\w.]+);') { $modules.Add($Matches[1], $file) }
+        if ($text -notmatch '(?m)^export module ([\w.]+);') { continue }
+        $module = $Matches[1]
+        if ($text -notmatch '\bstd::meta::') {
+            $modules.Add($module, $file)
+            continue
+        }
+        Write-Host "GCC -fanalyzer $module (C++26 reflection)"
+        $rel = [IO.Path]::GetRelativePath($root, $file.FullName)
+        $mapFile = "$root/build/CMakeFiles/dnc_engine.dir/$rel.obj.modmap"
+        $map = [IO.File]::ReadAllText($mapFile).Replace("`r","")
+        $rule = '(?m)^' + [regex]::Escape($module) + ' .+$'
+        if ($map -notmatch $rule) { throw "Missing module mapping for $module" }
+        $map = $map -replace $rule, "$module llvm-bmi/$module.analysis.gcm"
+        [IO.File]::WriteAllText("$bmi/$module.modmap", $map)
+        Push-Location "$root/build"
+        try {
+            & "$winlibs/bin/g++.exe" -std=c++26 -freflection -fno-exceptions -fmodules-ts "-fmodule-mapper=llvm-bmi/$module.modmap" `
+                -march=x86-64 -mno-fma -ffp-contract=off -Wall -Wextra -Wshadow -Wconversion -Werror -fanalyzer `
+                -x c++ -c $file.FullName -o "$bmi/$module.analysis.obj"
+            if ($LASTEXITCODE) { throw "GCC analysis failed: $module" }
+        } finally { Pop-Location }
+        $gccChecked[$file.FullName] = $true
     }
     $pcm = "-fprebuilt-module-path=$bmi"
     # The standard library is the root of the project module graph.
@@ -113,9 +146,14 @@ try {
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }
     # The PCM graph is immutable here. Keep LLVM's per-process working sets bounded.
+    $cache = Get-Content -LiteralPath "$root/build/CMakeCache.txt"
+    $version = ($cache -match '^CMAKE_PROJECT_VERSION:STATIC=') -replace '^.*=', ''
+    $key = ($cache -match '^DNC_UPDATE_PUBLIC_KEY:STRING=') -replace '^.*=', ''
+    if (!$version -or $null -eq $key) { throw 'Missing update definitions in the Release CMake cache' }
+    $updateFlags = @(('-DDNC_ENGINE_VERSION="' + $version + '"'), ('-DDNC_UPDATE_PUBLIC_KEY="' + $key + '"'))
     $throttle = [Math]::Clamp([Environment]::ProcessorCount, 1, 6)
     Write-Host "clang-tidy parallelism=$throttle"
-    $failed = @($files | ForEach-Object -Parallel {
+    $failed = @($files | Where-Object { !$gccChecked.ContainsKey($_.FullName) } | ForEach-Object -Parallel {
         $ErrorActionPreference = 'Stop'
         $file = $_
         $winlibs = $using:winlibs
@@ -145,7 +183,8 @@ try {
                 }
             }
             if ($file.Name -eq 'native.cpp') { $lang += '-DDNC_NATIVE_BUILD=1ULL' }
-            if ($file.Name -in 'jobs.cpp','native.cpp') { $lang += '-D_WIN32_WINNT=0x0A00' }
+            if ($file.Name -eq 'update.cpp') { $lang += $using:updateFlags }
+            if ($file.Name -in 'jobs.cpp','native.cpp','dialog.cpp','update.cpp') { $lang += '-D_WIN32_WINNT=0x0A00' }
             if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
             $diagnostics = & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `
                 --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @gnu @lang @flags 2>&1

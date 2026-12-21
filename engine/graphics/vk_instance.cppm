@@ -40,8 +40,8 @@ struct Instance {
   }
 
   template<class T>
-  [[nodiscard]] auto load(T& fn, std::string_view name) const noexcept -> bool {
-    fn = reinterpret_cast<T>(address(instance, name.data()));
+  [[nodiscard]] auto load(T& fn, char const* name) const noexcept -> bool {
+    fn = reinterpret_cast<T>(address(instance, name));
     return fn != nullptr;
   }
 

@@ -88,7 +88,7 @@ struct Site {
 // The low byte identifies a numeric binding. A nonzero upper field encodes
 // a restartable statement PC plus one, only before the first observable call.
 [[nodiscard]] constexpr auto binding_tag(unsigned ordinal, unsigned pc, bool restartable) noexcept -> unsigned {
-  return ordinal | (restartable && pc < 0xffffffu ? ((pc + 1) << 8) : 0u);
+  return ordinal | (restartable && pc < 0xffffffu ? ((pc + 1u) << 8u) : 0u);
 }
 
 struct Batch {
@@ -107,7 +107,7 @@ struct Batch {
   unsigned              restart{};
 
   auto reject_slot(unsigned tag) noexcept -> void {
-    restart = tag >> 8;
+    restart = tag >> 8u;
     failed  = true;
   }
 };

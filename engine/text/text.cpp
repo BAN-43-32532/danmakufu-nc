@@ -229,10 +229,11 @@ struct GlyphAtlas::Impl {
   }
 
   std::uint64_t raster_count{};
+
   auto raster(Face const& face, GlyphKey const& key) -> result<Glyph> {
     if (key.radius > 64) return invalid;
     if (auto it = cache.find(key); it != cache.end()) return it->second;
-    auto const                   em_px = static_cast<float>(key.size_q16) / 16.f;
+    auto const em_px = static_cast<float>(key.size_q16) / 16.f;
     ++raster_count;
     DWRITE_GLYPH_RUN             run{face.font.get(), em_px, 1, &key.glyph, nullptr, nullptr, false, 0};
     Com<IDWriteGlyphRunAnalysis> analysis;

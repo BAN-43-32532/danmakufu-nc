@@ -72,7 +72,7 @@ using Options = std::map<std::string, std::string>;
 [[nodiscard]] inline auto parse_percent(std::string_view value) noexcept -> std::optional<int> {
   if (value.empty()) return std::nullopt;
   int percent{};
-  for (char digit : value) {
+  for (char digit: value) {
     if (digit < '0' || digit > '9') return std::nullopt;
     percent = percent * 10 + (digit - '0');
     if (percent > 100) return std::nullopt;
@@ -82,21 +82,21 @@ using Options = std::map<std::string, std::string>;
 
 [[nodiscard]] inline auto default_options() -> Options {
   return {
-    {  "backend",           "auto"},
-    {      "gpu",           "auto"},
-    {"auto_update", "1"},
-    {"ignored_update_version", ""},
-    {"ui_language", "en"},
-    {"script_codepage", "auto"},
-    {"sprite_filter", "linear"},
-    {   "filter", "sharp_bilinear"},
-    {     "mute",              "0"},
-    {    "vsync",              "0"},
-    {      "cas",              "0"},
-    {     "fxaa",              "0"},
-    {"cas_sharpness", "50"},
-    {"fxaa_strength", "100"},
-    {"gpu_boost",              "1"}
+    {               "backend",           "auto"},
+    {                   "gpu",           "auto"},
+    {           "auto_update",              "1"},
+    {"ignored_update_version",               ""},
+    {           "ui_language",             "en"},
+    {       "script_codepage",           "auto"},
+    {         "sprite_filter",         "linear"},
+    {                "filter", "sharp_bilinear"},
+    {                  "mute",              "0"},
+    {                 "vsync",              "0"},
+    {                   "cas",              "0"},
+    {                  "fxaa",              "0"},
+    {         "cas_sharpness",             "50"},
+    {         "fxaa_strength",            "100"},
+    {             "gpu_boost",              "1"}
   };
 }
 
@@ -157,8 +157,10 @@ struct LaunchMode {
   else if (filter == "bicubic_lanczos") cfg.filter = graphics::present_filter::bicubic_lanczos;
   cfg.enable_cas = option_flag(options, "cas", false);
   if (option_flag(options, "fxaa", false)) cfg.aa = graphics::present_aa::fxaa;
-  if (auto p = parse_percent(option_value(options, "cas_sharpness"))) cfg.cas_sharpness = static_cast<float>(*p) / 100.f;
-  if (auto p = parse_percent(option_value(options, "fxaa_strength"))) cfg.fxaa_strength = static_cast<float>(*p) / 100.f;
+  if (auto p = parse_percent(option_value(options, "cas_sharpness")))
+    cfg.cas_sharpness = static_cast<float>(*p) / 100.f;
+  if (auto p = parse_percent(option_value(options, "fxaa_strength")))
+    cfg.fxaa_strength = static_cast<float>(*p) / 100.f;
   return cfg;
 }
 
@@ -173,15 +175,16 @@ enum class VisualPreset : std::uint8_t { balanced, crisp, hd_smooth, pixel_art, 
 
 namespace detail {
 struct Quality {
-  std::string_view sprite, filter;
+  std::string_view   sprite, filter;
   // A disabled effect is reset to its default strength on application.
   std::optional<int> fxaa, cas;
 };
+
 inline constexpr Quality presets[]{
-  {"linear", "sharp_bilinear",  {}, {}},
-  {"sharp",  "sharp_bilinear",  {}, 45},
-  {"linear", "easu",            30, 50},
-  {"point",  "integer_nearest", {}, {}},
+  {"linear",  "sharp_bilinear", {}, {}},
+  { "sharp",  "sharp_bilinear", {}, 45},
+  {"linear",            "easu", 30, 50},
+  { "point", "integer_nearest", {}, {}},
   {"linear", "compat_bilinear", {}, {}}
 };
 static_assert(std::size(presets) == std::to_underlying(VisualPreset::custom));
@@ -192,11 +195,14 @@ static_assert(std::size(presets) == std::to_underlying(VisualPreset::custom));
   auto const filter = option_value(options, "filter");
   for (std::size_t i = 0; i < std::size(detail::presets); ++i) {
     auto const& q = detail::presets[i];
-    if (sprite == q.sprite && filter == q.filter
-        && option_value(options, "fxaa") == (q.fxaa ? "1" : "0")
-        && option_value(options, "cas") == (q.cas ? "1" : "0")
-        && (!q.fxaa || parse_percent(option_value(options, "fxaa_strength")) == q.fxaa)
-        && (!q.cas || parse_percent(option_value(options, "cas_sharpness")) == q.cas))
+    if (
+      sprite == q.sprite
+      && filter == q.filter
+      && option_value(options, "fxaa") == (q.fxaa ? "1" : "0")
+      && option_value(options, "cas") == (q.cas ? "1" : "0")
+      && (!q.fxaa || parse_percent(option_value(options, "fxaa_strength")) == q.fxaa)
+      && (!q.cas || parse_percent(option_value(options, "cas_sharpness")) == q.cas)
+    )
       return static_cast<VisualPreset>(i);
   }
   return VisualPreset::custom;
@@ -204,12 +210,12 @@ static_assert(std::size(presets) == std::to_underlying(VisualPreset::custom));
 
 inline auto apply_visual_preset(Options& options, VisualPreset preset) -> void {
   if (preset >= VisualPreset::custom) return;
-  auto const& q = detail::presets[std::to_underlying(preset)];
+  auto const& q            = detail::presets[std::to_underlying(preset)];
   options["sprite_filter"] = q.sprite;
-  options["filter"] = q.filter;
-  options["fxaa"] = q.fxaa ? "1" : "0";
+  options["filter"]        = q.filter;
+  options["fxaa"]          = q.fxaa ? "1" : "0";
   options["fxaa_strength"] = std::to_string(q.fxaa.value_or(100));
-  options["cas"] = q.cas ? "1" : "0";
+  options["cas"]           = q.cas ? "1" : "0";
   options["cas_sharpness"] = std::to_string(q.cas.value_or(50));
 }
 

@@ -297,7 +297,7 @@ void propagate_globals(Program& p) {
 void build_switches(Program& p) {
   for (auto const& r: p.blocks) {
     auto body = std::span(p.code).subspan(r.begin, r.length);
-    if (body.size() < 4 * 7) continue;
+    if (body.size() < 4uz * 7) continue;
     auto const        jumps = incoming_jumps(body);
     std::vector<bool> visited(body.size());
     for (unsigned head = 0; head < body.size(); ++head) {
@@ -364,7 +364,7 @@ void build_switches(Program& p) {
       if (integers) {
         auto const low   = static_cast<std::int32_t>(arms.begin()->first);
         auto const width = static_cast<std::int64_t>(arms.rbegin()->first) - low + 1;
-        if (width <= std::min<std::int64_t>(256, arms.size() * 2)) {
+        if (width <= std::min<std::int64_t>(256, std::ssize(arms) * 2)) {
           sw.dense_base  = low;
           sw.dense_begin = static_cast<unsigned>(p.switch_dense.size());
           sw.dense_count = static_cast<unsigned>(width);

@@ -7,7 +7,7 @@ enum class Encoding : std::uint8_t { utf8, utf8_bom, utf16_le, utf16_le_bom, utf
 enum class CodepagePreference : std::uint8_t { automatic, cp932, cp936 };
 
 // Selected at startup, before the definition file or any loading jobs run.
-auto set_script_codepage(std::string_view name) noexcept -> void;
+auto               set_script_codepage(std::string_view name) noexcept -> void;
 [[nodiscard]] auto script_codepage() noexcept -> CodepagePreference;
 
 struct DecodedText {
@@ -15,8 +15,10 @@ struct DecodedText {
   Encoding     encoding{};
 };
 
-[[nodiscard]] auto decode_text(std::span<std::byte const> bytes,
-                               CodepagePreference pref = CodepagePreference::automatic) -> result<DecodedText>;
+[[nodiscard]] auto decode_text(
+  std::span<std::byte const> bytes,
+  CodepagePreference         pref = CodepagePreference::automatic
+) -> result<DecodedText>;
 [[nodiscard]] auto from_utf8(std::string_view text) -> result<std::wstring>;
 [[nodiscard]] auto to_utf8(std::wstring_view text) -> result<std::string>;
 [[nodiscard]] auto from_codepage(std::string_view text, unsigned page) -> std::wstring;

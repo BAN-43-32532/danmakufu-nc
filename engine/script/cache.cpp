@@ -144,7 +144,7 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
     d.scalar(flags);
     std::uint32_t effects{};
     d.scalar(effects);
-    if (effects >> 22) return false;
+    if (effects >> 22u) return false;
     r.effects     = Effects::decode(effects);
     r.escapes     = (static_cast<unsigned>(flags) & 1u) != 0;
     r.may_yield   = (static_cast<unsigned>(flags) & 2u) != 0;

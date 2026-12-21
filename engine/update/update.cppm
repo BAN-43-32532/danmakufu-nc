@@ -10,7 +10,10 @@ using Version = std::array<std::string_view, 3>;
   Version     parts{};
   std::size_t pos{};
   for (auto& part: parts) {
-    if (&part != &parts.front() && (pos == text.size() || text[pos++] != '.')) return {};
+    if (&part != &parts.front()) {
+      if (pos == text.size() || text[pos] != '.') return {};
+      ++pos;
+    }
     auto first = pos;
     while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') ++pos;
     if (pos == first || (pos - first > 1 && text[first] == '0')) return {};
@@ -20,6 +23,8 @@ using Version = std::array<std::string_view, 3>;
   return parts;
 }
 
+// Both arguments are dotted versions, in candidate then current order.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 [[nodiscard]] constexpr bool newer(std::string_view candidate, std::string_view current) noexcept {
   auto a = version(candidate), b = version(current);
   if (!a || !b) return false;
@@ -60,12 +65,12 @@ bool verify(std::string_view bytes, std::string_view signature, std::string_view
 auto probe(std::string_view endpoints, std::string_view public_key, std::stop_token stop = {})
   -> std::optional<Manifest>;
 void cleanup(Path const& root);
-bool repair(Path const& root, Manifest const& release, std::stop_token stop = {});
+bool repair(Path const& root, Manifest const& release, std::stop_token const& stop = {});
 bool download(Path const& folder, Manifest const& release, Progress& progress);
 bool install(Path const& root, Path const& folder, bool keep, std::function_ref<bool()> launch);
 
 struct Choice {
-  enum Action { later, skip, fetch } action{};
+  enum Action : std::uint8_t { later, skip, fetch } action{};
 
   bool automatic{true}, keep{true};
 };

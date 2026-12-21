@@ -23,6 +23,15 @@ constexpr std::size_t       max_manifest         = 65536;
 constexpr std::string_view  digits               = "0123456789abcdef";
 using Digest                                     = std::array<UCHAR, 32>;
 
+auto environment(char const* name) -> std::optional<std::string> {
+  char*       value{};
+  std::size_t count{};
+  if (_dupenv_s(&value, &count, name) != 0 || !value) return {};
+  std::string copy(value);
+  std::free(value);
+  return copy;
+}
+
 struct Hash {
   BCRYPT_HASH_HANDLE handle{};
 
@@ -204,7 +213,7 @@ struct Reader {
     space();
     if (in.empty() || in.front() == '0') return false;
     auto [end, ec] = std::from_chars(in.data(), in.data() + in.size(), value);
-    if (ec != std::errc{} || value > 512 * 1024 * 1024) return false;
+    if (ec != std::errc{} || value > 512ull * 1024 * 1024) return false;
     in.remove_prefix(static_cast<std::size_t>(end - in.data()));
     return true;
   }
@@ -215,7 +224,7 @@ auto current_version() noexcept -> std::string_view { return DNC_ENGINE_VERSION;
 
 bool enabled(std::span<char*> arguments, bool automatic) noexcept {
   if (!automatic) return false;
-  if (auto env = std::getenv("DNC_NO_UPDATE"); env && std::string_view(env) == "1") return false;
+  if (auto env = environment("DNC_NO_UPDATE"); env && *env == "1") return false;
   for (std::string_view arg: arguments)
     if (
       arg == "--headless"
@@ -284,7 +293,7 @@ auto parse(std::string_view json, std::string_view endpoint) -> std::optional<Ma
     for (auto asset: {&m.game, &m.config}) {
       auto& file = asset->url;
       if (!asset->size || !hex64(asset->sha256) || file.empty() || file.starts_with('/')) return {};
-      if (!file.contains(':')) file = std::string(endpoint.substr(0, endpoint.rfind('/') + 1)) + file;
+      if (!file.contains(':')) file.insert(0, endpoint.substr(0, endpoint.rfind('/') + 1));
       auto target = url(file);
       if (!target || target->origin != base->origin) return {};
     }
@@ -305,7 +314,7 @@ bool verify(std::string_view bytes, std::string_view signature, std::string_view
   };
 
   for (unsigned i = 0; i < 64; ++i) {
-    auto hi = digits.find(public_key[2 * i]), lo = digits.find(public_key[2 * i + 1]);
+    auto hi = digits.find(public_key[2uz * i]), lo = digits.find(public_key[2uz * i + 1]);
     if (hi == digits.npos || lo == digits.npos) return false;
     blob.xy[i] = static_cast<UCHAR>(hi * 16 + lo);
   }
@@ -337,23 +346,25 @@ struct Http {
   HMODULE dll = LoadLibraryExW(L"winhttp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
 
   template<class T>
-  T function(std::string_view name) const {
-    return dll ? std::bit_cast<T>(GetProcAddress(dll, name.data())) : nullptr;
+  T function(char const* name) const {
+    // FARPROC carries an untyped SDK entry point. Cast to the exact imported signature.
+    // NOLINTNEXTLINE(bugprone-bitwise-pointer-cast)
+    return dll ? std::bit_cast<T>(GetProcAddress(dll, name)) : nullptr;
   }
 
-#define DNC_HTTP(name) decltype(&WinHttp##name) name = function<decltype(&WinHttp##name)>("WinHttp" #name)
-  DNC_HTTP(Open);
-  DNC_HTTP(Connect);
-  DNC_HTTP(OpenRequest);
-  DNC_HTTP(SetTimeouts);
-  DNC_HTTP(SetOption);
-  DNC_HTTP(SetStatusCallback);
-  DNC_HTTP(SendRequest);
-  DNC_HTTP(ReceiveResponse);
-  DNC_HTTP(QueryHeaders);
-  DNC_HTTP(ReadData);
-  DNC_HTTP(CloseHandle);
-#undef DNC_HTTP
+  decltype(&WinHttpOpen)              Open        = function<decltype(&WinHttpOpen)>("WinHttpOpen");
+  decltype(&WinHttpConnect)           Connect     = function<decltype(&WinHttpConnect)>("WinHttpConnect");
+  decltype(&WinHttpOpenRequest)       OpenRequest = function<decltype(&WinHttpOpenRequest)>("WinHttpOpenRequest");
+  decltype(&WinHttpSetTimeouts)       SetTimeouts = function<decltype(&WinHttpSetTimeouts)>("WinHttpSetTimeouts");
+  decltype(&WinHttpSetOption)         SetOption   = function<decltype(&WinHttpSetOption)>("WinHttpSetOption");
+  decltype(&WinHttpSetStatusCallback) SetStatusCallback =
+    function<decltype(&WinHttpSetStatusCallback)>("WinHttpSetStatusCallback");
+  decltype(&WinHttpSendRequest)     SendRequest = function<decltype(&WinHttpSendRequest)>("WinHttpSendRequest");
+  decltype(&WinHttpReceiveResponse) ReceiveResponse =
+    function<decltype(&WinHttpReceiveResponse)>("WinHttpReceiveResponse");
+  decltype(&WinHttpQueryHeaders) QueryHeaders = function<decltype(&WinHttpQueryHeaders)>("WinHttpQueryHeaders");
+  decltype(&WinHttpReadData)     ReadData     = function<decltype(&WinHttpReadData)>("WinHttpReadData");
+  decltype(&WinHttpCloseHandle)  CloseHandle  = function<decltype(&WinHttpCloseHandle)>("WinHttpCloseHandle");
 
   bool ready() const {
     return Open
@@ -385,8 +396,12 @@ struct Completion {
   DWORD                   event{}, length{};
   bool                    closed{};
 
+  // The argument types and order are fixed by the callback ABI.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static void CALLBACK notify(HINTERNET, DWORD_PTR opaque, DWORD status, void*, DWORD size) noexcept {
     if (!opaque) return;
+    // Win32 passes the original pointer through a pointer-sized integer.
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
     auto&           self = *reinterpret_cast<Completion*>(opaque);
     std::lock_guard guard(self.mutex);
     if (status == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) self.closed = true;
@@ -397,7 +412,7 @@ struct Completion {
     self.changed.notify_one();
   }
 
-  bool wait(DWORD expected, std::stop_token stop, int ms) {
+  bool wait(DWORD expected, std::stop_token const& stop, int ms) {
     std::stop_callback interrupt(stop, [&] {
       std::lock_guard guard(mutex);
       changed.notify_one();
@@ -429,7 +444,7 @@ HINTERNET session(bool secure) {
 }
 
 template<class Consume>
-bool request(std::string_view address, std::uint64_t limit, std::stop_token stop, bool binary, Consume consume) {
+bool request(std::string_view address, std::uint64_t limit, std::stop_token const& stop, bool binary, Consume consume) {
   auto parsed = url(address);
   if (!parsed || stop.stop_requested()) return false;
   static Http const& api = winhttp();
@@ -512,7 +527,10 @@ bool request(std::string_view address, std::uint64_t limit, std::stop_token stop
   return false;
 }
 
-auto fetch_manifest(std::string_view endpoint, std::string_view key, std::stop_token stop) -> std::optional<Manifest> {
+// The endpoint and pinned key are both non-owning views.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+auto fetch_manifest(std::string_view endpoint, std::string_view key, std::stop_token const& stop)
+  -> std::optional<Manifest> {
   if (!endpoint.ends_with("/manifest.json")) return {};
   auto        signature_url = std::string(endpoint.substr(0, endpoint.size() - 4)) + "sig";
   std::string body, signature;
@@ -572,7 +590,7 @@ struct File {
   }
 };
 
-bool transfer(Path const& dest, Asset const& asset, std::stop_token stop, Progress* progress) {
+bool transfer(Path const& dest, Asset const& asset, std::stop_token const& stop, Progress* progress) {
   if (stop.stop_requested()) return false;
   File file{CreateFileW(dest.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
   if (file.handle == INVALID_HANDLE_VALUE) return false;
@@ -594,8 +612,8 @@ bool transfer(Path const& dest, Asset const& asset, std::stop_token stop, Progre
     if (!request(address, asset.size, stop, true, write) || !hash.finish(digest)) return false;
     std::string hex;
     for (auto byte: digest) {
-      hex += digits[byte >> 4];
-      hex += digits[byte & 15];
+      hex += digits[unsigned(byte) >> 4u];
+      hex += digits[unsigned(byte) & 15u];
     }
     return !stop.stop_requested() && hex == asset.sha256 && FlushFileBuffers(file.handle);
   };
@@ -637,7 +655,7 @@ void cleanup(Path const& root) {
   for (auto name: {L"dnc.exe.old", L"dnc_config.exe.old"}) DeleteFileW((root / name).c_str());
 }
 
-bool repair(Path const& root, Manifest const& release, std::stop_token stop) {
+bool repair(Path const& root, Manifest const& release, std::stop_token const& stop) {
   auto target = root / config_name;
   if (!release.has_target() || release.tag != current_version() || !absent(target)) return false;
   Stage stage(root);
@@ -674,7 +692,8 @@ struct Replacement {
     existed = !absent(live);
     if (existed) {
       auto attrs = GetFileAttributesW(live.c_str());
-      if ((attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !absent(saved)) return false;
+      if ((attrs & (DWORD{FILE_ATTRIBUTE_DIRECTORY} | DWORD{FILE_ATTRIBUTE_REPARSE_POINT})) || !absent(saved))
+        return false;
       // ReplaceFile exchanges a file and creates its backup in one operation.
       if (ReplaceFileW(live.c_str(), incoming.c_str(), saved.c_str(), 0, nullptr, nullptr)) return true;
       if (!absent(saved)) {
@@ -765,6 +784,8 @@ constexpr int   fetch_id = 101, skip_id = 102, later_id = 103, keep_id = 104;
 auto task_dialog() {
   static auto library = LoadLibraryExW(L"comctl32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
   static auto show =
+    // FARPROC carries an untyped SDK entry point. Cast to the exact imported signature.
+    // NOLINTNEXTLINE(bugprone-bitwise-pointer-cast)
     library ? std::bit_cast<decltype(&TaskDialogIndirect)>(GetProcAddress(library, "TaskDialogIndirect")) : nullptr;
   return show;
 }
@@ -775,8 +796,10 @@ bool allowed_download_url(std::wstring_view target) noexcept {
 
 HRESULT CALLBACK manual_callback(HWND dialog, UINT event, WPARAM, LPARAM lparam, LONG_PTR) {
   if (event == TDN_HYPERLINK_CLICKED && lparam) {
-    std::wstring_view href(reinterpret_cast<LPCWSTR>(lparam));
-    if (allowed_download_url(href)) ShellExecuteW(dialog, L"open", href.data(), nullptr, nullptr, SW_SHOWNORMAL);
+    // Win32 passes the original pointer through a pointer-sized integer.
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
+    auto const href = reinterpret_cast<LPCWSTR>(lparam);
+    if (allowed_download_url(href)) ShellExecuteW(dialog, L"open", href, nullptr, nullptr, SW_SHOWNORMAL);
   }
   return S_OK;
 }
@@ -789,6 +812,8 @@ struct Question {
 };
 
 HRESULT CALLBACK question_callback(HWND dialog, UINT event, WPARAM, LPARAM, LONG_PTR opaque) {
+  // Win32 passes the original pointer through a pointer-sized integer.
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   auto& question = *reinterpret_cast<Question*>(opaque);
   if (event == TDN_CREATED && question.show_keep) {
     // Some ComCtl32 versions draw verification via DirectUI without a child HWND.
@@ -807,6 +832,8 @@ HRESULT CALLBACK question_callback(HWND dialog, UINT event, WPARAM, LPARAM, LONG
       client.right - 2 * x,
       h,
       dialog,
+      // A child control ID is passed in the HMENU slot of CreateWindowExW.
+      // NOLINTNEXTLINE(performance-no-int-to-ptr)
       reinterpret_cast<HMENU>(INT_PTR(keep_id)),
       GetModuleHandleW(nullptr),
       nullptr
@@ -910,6 +937,8 @@ struct Transfer {
 };
 
 HRESULT CALLBACK progress_callback(HWND window, UINT event, WPARAM button, LPARAM, LONG_PTR opaque) {
+  // Win32 passes the original pointer through a pointer-sized integer.
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   auto& t = *reinterpret_cast<Transfer*>(opaque);
   if (event == TDN_CREATED) {
     t.worker = std::jthread([&t] {
@@ -962,12 +991,12 @@ bool run_update(HWND owner, Path const& root, Manifest const& release, int langu
   d.pszWindowTitle     = titles[language];
   d.pszMainInstruction = downloading[language];
   d.pszContent         = L"0%";
-  d.dwFlags            = TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER | TDF_ALLOW_DIALOG_CANCELLATION;
-  d.cButtons           = 1;
-  d.pButtons           = &button;
-  d.pfCallback         = progress_callback;
-  d.lpCallbackData     = reinterpret_cast<LONG_PTR>(&t);
-  auto show            = task_dialog();
+  d.dwFlags  = unsigned(TDF_SHOW_PROGRESS_BAR) | unsigned(TDF_CALLBACK_TIMER) | unsigned(TDF_ALLOW_DIALOG_CANCELLATION);
+  d.cButtons = 1;
+  d.pButtons = &button;
+  d.pfCallback     = progress_callback;
+  d.lpCallbackData = reinterpret_cast<LONG_PTR>(&t);
+  auto show        = task_dialog();
   if (!show || FAILED(show(&d, nullptr, nullptr, nullptr))) t.cancelled = true;
   t.progress.cancel.request_stop();
   if (t.worker.joinable()) t.worker.join();
@@ -989,15 +1018,15 @@ struct Check::State {
   State(Path directory, Options& settings, Save persist):
     root(std::move(directory)), options(settings), save(std::move(persist)) {}
 
-  void run(std::stop_token stop) {
+  void run(std::stop_token const& stop) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     cleanup(root);
     if (pinned.empty()) {
       ready.store(true);
       return;
     }
-    auto override_url = std::getenv("DNC_UPDATE_ENDPOINTS");
-    auto release      = probe(override_url ? std::string_view(override_url) : defaults, pinned, stop);
+    auto override_url = environment("DNC_UPDATE_ENDPOINTS");
+    auto release      = probe(override_url ? std::string_view(*override_url) : defaults, pinned, stop);
     if (stop.stop_requested()) return;
     if (!release) OutputDebugStringW(L"DNC: no verified update manifest available.\n");
     else if (release->tag == current_version()) repair(root, *release, stop);
@@ -1017,25 +1046,27 @@ auto Check::start(Options& options, Save save) -> void {
   auto exe = Path(path);
   if (exe.filename() != game_name) return;
   state_         = std::make_unique<State>(exe.parent_path(), options, std::move(save));
-  state_->worker = std::jthread([state = state_.get()](std::stop_token stop) { state->run(stop); });
+  state_->worker = std::jthread([state = state_.get()](std::stop_token const& stop) { state->run(stop); });
 }
 
 bool Check::poll(void* parent, bool initial) {
   if (!state_ || !state_->ready.load()) return false;
   state_->ready.store(false);
   auto& s = *state_;
-  if (!initial || !s.found || s.options.at("ignored_update_version") == s.found->tag) return false;
+  if (!initial || !s.found) return false;
+  auto const& release = *s.found;
+  if (s.options.at("ignored_update_version") == release.tag) return false;
   auto& lang     = s.options.at("ui_language");
   int   language = lang == "zh-CN" ? 1 : lang == "ja" ? 2 : 0;
   auto  owner    = static_cast<HWND>(parent);
-  auto  choice   = prompt(parent, *s.found, language);
-  if (!apply_choice(s.options, s.found->tag, choice, s.save))
+  auto  choice   = prompt(parent, release, language);
+  if (!apply_choice(s.options, release.tag, choice, s.save))
     MessageBoxW(owner, save_error[language], titles[language], MB_OK | MB_ICONWARNING);
   if (choice.action != Choice::fetch) return false;
-  if (!s.found->has_target()) {
-    prompt_manual(parent, *s.found, language);
+  if (!release.has_target()) {
+    prompt_manual(parent, release, language);
     return false;
   }
-  return run_update(owner, s.root, *s.found, language, choice.keep);
+  return run_update(owner, s.root, release, language, choice.keep);
 }
 }  // namespace engine::update

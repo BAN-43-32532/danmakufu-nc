@@ -87,7 +87,7 @@ auto header(bytes_view data) -> result<ImageInfo> {
   auto const* p = data.data();
   if (data.size() >= 4 && std::memcmp(p, "DDS ", 4) == 0) {
     if (data.size() < 128 || le32(p + 4) != 124 || le32(p + 76) != 32) return invalid;
-    if (!(le32(p + 80) & 4u) || std::memcmp(p + 84, "DXT5", 4) || le32(p + 112) || le32(p + 24) > 1)
+    if (!(le32(p + 80) & 4u) || std::memcmp(p + 84, "DXT5", 4) != 0 || le32(p + 112) || le32(p + 24) > 1)
       return std::unexpected(error::unsupported_format);
     auto const w = le32(p + 16), h = le32(p + 12);
     // Only the top 2D surface is consumed. Some writers store a row pitch in dwLinearSize.
@@ -131,8 +131,8 @@ auto put(Image& image, unsigned x, unsigned y, pixel const& color) -> void {
 }
 
 auto rgb565(unsigned word) -> pixel {
-  auto const r = word >> 11, g = (word >> 5) & 63u, b = word & 31u;
-  return {byte((r << 3) | (r >> 2)), byte((g << 2) | (g >> 4)), byte((b << 3) | (b >> 2)), 255};
+  auto const r = word >> 11u, g = (word >> 5u) & 63u, b = word & 31u;
+  return {byte((r << 3u) | (r >> 2u)), byte((g << 2u) | (g >> 4u)), byte((b << 3u) | (b >> 2u)), 255};
 }
 
 auto bc3(bytes_view blocks, Image& image) -> void {
@@ -149,7 +149,7 @@ auto bc3(bytes_view blocks, Image& image) -> void {
         colors[2][i] = byte((2 * colors[0][i] + colors[1][i]) / 3);
         colors[3][i] = byte((colors[0][i] + 2 * colors[1][i]) / 3);
       }
-      auto const a = std::uint64_t{le32(p + 2)} | (std::uint64_t{le16(p + 6)} << 32);
+      auto const a = std::uint64_t{le32(p + 2)} | (std::uint64_t{le16(p + 6)} << 32u);
       auto const c = le32(p + 12);
       for (unsigned i = 0; i < 16; ++i) {
         auto const u = x + i % 4, v = y + i / 4;
@@ -236,7 +236,7 @@ auto unfilter_sub_sse2(byte* dst, byte const* src, std::size_t n) -> void {
 }
 
 template<unsigned Stride>
-auto unfilter_avg_sse2(byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
+auto unfilter_avg_sse2(byte* dst, byte const* src, std::size_t n, byte const* prev) -> void {
   auto const  zero = _mm_setzero_si128();
   auto        left = zero;
   std::size_t i{};
@@ -250,7 +250,7 @@ auto unfilter_avg_sse2(byte* dst, byte const* src, byte const* prev, std::size_t
   }
   for (; i < n; ++i) {
     int const a = i >= Stride ? dst[i - Stride] : 0, b = prev ? prev[i] : 0;
-    dst[i] = static_cast<byte>(src[i] + ((a + b) >> 1));
+    dst[i] = static_cast<byte>(src[i] + ((a + b) / 2));
   }
 }
 
@@ -285,7 +285,7 @@ auto unfilter_paeth_sse2(byte* dst, byte const* src, byte const* prev, std::size
 template<unsigned Stride>
 auto unfilter_color(byte filter, byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
   if (filter == 1) return unfilter_sub_sse2<Stride>(dst, src, n);
-  if (filter == 3) return unfilter_avg_sse2<Stride>(dst, src, prev, n);
+  if (filter == 3) return unfilter_avg_sse2<Stride>(dst, src, n, prev);
   unfilter_paeth_sse2<Stride>(dst, src, prev, n);
 }
 #endif
@@ -316,7 +316,7 @@ auto unfilter(byte filter, byte* dst, bytes_view row, byte const* prev, unsigned
       int const a    = i >= stride ? dst[i - stride] : 0;
       int const b    = prev ? prev[i] : 0;
       int const c    = prev && i >= stride ? prev[i - stride] : 0;
-      int const pred = filter == 1 ? a : filter == 3 ? (a + b) >> 1 : paeth(a, b, c);
+      int const pred = filter == 1 ? a : filter == 3 ? (a + b) / 2 : paeth(a, b, c);
       dst[i]         = static_cast<byte>(src[i] + pred);
     }
   }

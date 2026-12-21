@@ -22,18 +22,17 @@ struct Completion {
 
 template<class T>
 struct Result {
-  std::optional<T>   value;
+  std::optional<T> value;
 
-  auto return_value(T result) noexcept(std::is_nothrow_move_constructible_v<T>) -> void { value.emplace(std::move(result)); }
-
-  auto take() noexcept(std::is_nothrow_move_constructible_v<T>) -> T {
-    return std::move(*value);
+  auto return_value(T result) noexcept(std::is_nothrow_move_constructible_v<T>) -> void {
+    value.emplace(std::move(result));
   }
+
+  auto take() noexcept(std::is_nothrow_move_constructible_v<T>) -> T { return std::move(*value); }
 };
 
 template<>
 struct Result<void> {
-
   constexpr auto return_void() const noexcept -> void {}
 
   constexpr auto take() const noexcept -> void {}
@@ -257,7 +256,7 @@ class JobSystem {
       detail::Resume resume{h};
       if constexpr (requires { h.promise().active; }) resume.active = h.promise().active;
       // A worker can resume and destroy this awaiter before enqueue returns.
-      ok_ = true;
+      ok_               = true;
       bool const queued = jobs.enqueue(lane, resume);
       if (!queued) ok_ = false;
       return queued;

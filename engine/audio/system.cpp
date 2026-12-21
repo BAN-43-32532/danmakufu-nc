@@ -1,12 +1,15 @@
 module;
+#include <cstddef>
 #include <cstdlib>
 #include <objbase.h>
 #include <windows.h>
 // The Windows SDK packs XAPO records at one byte. WinLibs omits that
 // pragma, but XAudio2 passes 12-byte lock records on x64.
+// clang-format off
 #include <pshpack1.h>
 #include <xapo.h>
 #include <poppack.h>
+// clang-format on
 #include <xaudio2.h>
 
 module dnc.engine.audio;
@@ -25,6 +28,7 @@ namespace {
 // This is the Windows IXAPO ABI. Only the audio processor touches the envelope.
 static_assert(sizeof(XAPO_LOCKFORPROCESS_BUFFER_PARAMETERS) == sizeof(void*) + sizeof(UINT32));
 static_assert(alignof(XAPO_PROCESS_BUFFER_PARAMETERS) == 1);
+
 struct PeakLimiter {
   IXAPO     interface_{&table};
   IXAPOVtbl table{

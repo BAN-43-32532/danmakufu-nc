@@ -28,7 +28,7 @@ auto clean(std::string_view input) -> std::string {
     unsigned       n      = 1;
     while (n < length && n < input.size()) {
       auto const b = static_cast<unsigned char>(input[n]);
-      if ((b & 0xc0) != 0x80) break;
+      if ((b & 0xc0u) != 0x80) break;
       if (
         n == 1
         && ((lead == 0xe0 && b < 0xa0) || (lead == 0xed && b >= 0xa0) || (lead == 0xf0 && b < 0x90) || (lead == 0xf4 && b >= 0x90))
@@ -62,7 +62,7 @@ struct FileLog::Impl {
     auto wait() noexcept -> status {
       std::unique_lock lock(mutex);
       completed.wait(lock, [&] { return result.has_value(); });
-      return *result;
+      return result.value_or(status(std::unexpected(error::platform_unavailable)));
     }
   };
 
@@ -150,18 +150,18 @@ struct FileLog::Impl {
     else {
       auto line = std::string{};
       line.reserve(32 + record.channel.size() + record.message.size());
-      auto const append = [&](auto value, char separator, std::size_t width = 2) {
+      auto const append = [&](auto value, std::string_view separator, std::size_t width = 2) {
         auto const digits = std::to_string(value);
         if (digits.size() < width) line.append(width - digits.size(), '0');
-        line.append(digits).push_back(separator);
+        line.append(digits).append(separator);
       };
-      append(local.tm_year + 1900, '/', 4);
-      append(local.tm_mon + 1, '/');
-      append(local.tm_mday, ' ');
-      append(local.tm_hour, ':');
-      append(local.tm_min, ':');
-      append(local.tm_sec, '.');
-      append(millis, ' ', 3);
+      append(local.tm_year + 1900, "/", 4);
+      append(local.tm_mon + 1, "/");
+      append(local.tm_mday, " ");
+      append(local.tm_hour, ":");
+      append(local.tm_min, ":");
+      append(local.tm_sec, ".");
+      append(millis, " ", 3);
       line.append("[").append(labels[std::to_underlying(record.level)]).append("]");
       if (!record.channel.empty()) line.append("[").append(record.channel).append("]");
       line.append(" ").append(record.message).append("\r\n");
@@ -173,7 +173,7 @@ struct FileLog::Impl {
   }
 
   auto finish_run() -> void {
-    if (repeats) {
+    if (repeats && previous) {
       previous->message = "[repeated " + std::to_string(repeats) + " times]";
       emit(*previous);
       repeats = 0;
@@ -204,12 +204,15 @@ struct FileLog::Impl {
     return {};
   }
 
+  // The argument types and order are fixed by the callback ABI.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static auto receive(void* context, void* data) noexcept -> void {
     auto& self = *static_cast<Impl*>(context);
     consumer   = &self.owner;
     std::unique_ptr<Event> event(static_cast<Event*>(data));
-    if (!event) (void) self.drain();
-    else if (event->flush) event->flush->signal(self.drain());
+    if (!event) {
+      if (!self.drain()) self.failed = true;
+    } else if (event->flush) event->flush->signal(self.drain());
     else self.consume(std::move(event->record));
     consumer = nullptr;
   }

@@ -47,8 +47,12 @@ struct DialogData {
   std::wstring const& log;
 };
 
+// The argument types and order are fixed by the callback ABI.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 auto CALLBACK on_dialog(HWND window, UINT event, WPARAM button, LPARAM, LONG_PTR context) -> HRESULT {
   if (event != TDN_BUTTON_CLICKED) return S_OK;
+  // Win32 passes the original pointer through a pointer-sized integer.
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   auto& data = *reinterpret_cast<DialogData*>(context);
   if (button == copy_error) {
     return copy_report(window, data.report) ? S_FALSE : E_FAIL;
@@ -68,6 +72,8 @@ auto native_dialog(ErrorDialogSpec const& spec, std::string const& report) -> bo
     ~Library() { FreeLibrary(handle); }
   } guard{library};
 
+  // FARPROC carries an untyped SDK entry point. Cast to the exact imported signature.
+  // NOLINTNEXTLINE(bugprone-bitwise-pointer-cast)
   auto const show = std::bit_cast<decltype(&TaskDialogIndirect)>(GetProcAddress(library, "TaskDialogIndirect"));
   if (!show) return false;
   auto const title   = text::from_utf8(spec.title);

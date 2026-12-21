@@ -20,7 +20,7 @@ struct Config {
   platform::WindowConfig       window;
   presentation::BackendRequest backend;
   graphics::PresentConfig      present{};
-  graphics::sprite_filter sprite_filter{graphics::sprite_filter::linear};
+  graphics::sprite_filter      sprite_filter{graphics::sprite_filter::linear};
 };
 
 enum class Step : std::uint8_t {

@@ -499,26 +499,26 @@ struct Effects {
   }
 
   [[nodiscard]] constexpr auto objects() const noexcept -> bool {
-    return (std::to_underlying(reads) | std::to_underlying(writes)) & ~std::to_underlying(Domain::state);
+    return (std::uint32_t(reads) | std::uint32_t(writes)) & ~std::uint32_t(Domain::state);
   }
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint32_t {
     return std::uint32_t(reads)
-         | (std::uint32_t(writes) << 9)
-         | (unsigned(allocates) << 18)
-         | (unsigned(structural) << 19)
-         | (unsigned(reenters) << 20)
-         | (unsigned(suspends) << 21);
+         | (std::uint32_t(writes) << 9u)
+         | (unsigned(allocates) << 18u)
+         | (unsigned(structural) << 19u)
+         | (unsigned(reenters) << 20u)
+         | (unsigned(suspends) << 21u);
   }
 
   static constexpr auto decode(std::uint32_t bits) noexcept -> Effects {
     return {
-      Domain(bits & 511),
-      Domain((bits >> 9) & 511),
-      bool(bits & (1u << 18)),
-      bool(bits & (1u << 19)),
-      bool(bits & (1u << 20)),
-      bool(bits & (1u << 21))
+      Domain(bits & 511u),
+      Domain((bits >> 9u) & 511u),
+      bool(bits & (1u << 18u)),
+      bool(bits & (1u << 19u)),
+      bool(bits & (1u << 20u)),
+      bool(bits & (1u << 21u))
     };
   }
 

@@ -1327,9 +1327,7 @@ auto D3d11Backend::destroy_render_target(RenderTargetHandle target) -> status {
   return impl_->retire(target);
 }
 
-auto D3d11Backend::pending_retirements() const noexcept -> std::size_t {
-  return impl_ ? impl_->retired.size() : 0;
-}
+auto D3d11Backend::pending_retirements() const noexcept -> std::size_t { return impl_ ? impl_->retired.size() : 0; }
 
 auto D3d11Backend::wait_idle() -> status {
   if (!impl_ || !impl_->idle()) return unavailable;

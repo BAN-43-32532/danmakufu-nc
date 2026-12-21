@@ -604,7 +604,7 @@ struct Image {
       if (file == INVALID_HANDLE_VALUE) return GetLastError();
       BY_HANDLE_FILE_INFORMATION info{};
       bool const ok = GetFileInformationByHandle(file, &info)
-                   && !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
+                   && !(info.dwFileAttributes & (DWORD{FILE_ATTRIBUTE_REPARSE_POINT} | DWORD{FILE_ATTRIBUTE_DIRECTORY}))
                    && !info.nFileSizeHigh
                    && info.nFileSizeLow == sizeof key
                    && ReadFile(file, key.data(), sizeof key, &bytes, nullptr)
@@ -1219,7 +1219,7 @@ void Image::flow(Flow const& plan) {
           emit({0x4c, 0x89, 0xd1, 0x49, 0x8d, 0x93});
           word(i.arg * 8);
           emit({0x41, 0xb9});
-          word(pc | (unsigned(i.owned) << 31));
+          word(pc | (unsigned(i.owned) << 31u));
           call(Symbols::assign_id, true);
           if (done) patch(done, pos());
           // The slow path may have committed a non-numeric value.
@@ -1294,7 +1294,7 @@ void Image::flow(Flow const& plan) {
           depth -= i.arg;
           emit({0x4c, 0x89, 0xd1, 0xba});
           word(
-            by_target ? i.operand | (i.arg << 24) | (unsigned(op == pc_call) << 31)
+            by_target ? i.operand | (i.arg << 24u) | (unsigned(op == pc_call) << 31u)
                       : binding_tag(i.numeric - leaf_first, line.pc, i.guard_slot)
           );
           emit({0x4c, 0x8d, 0x84, 0x24});
@@ -1711,6 +1711,8 @@ auto Native::evaluate(unsigned pc, Batch& batch, void const* constants, Program 
   auto const& m = page->meta[id];
   if (!m.accepts(batch)) return {};
   batch.constants = constants;
+  // The code cache stores a relocated entry address in the native image.
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   auto entry      = reinterpret_cast<NativeEntry>(m.entry);
   return m.finish(batch, entry(batch.locals, batch.globals, &batch, constants));
 }
