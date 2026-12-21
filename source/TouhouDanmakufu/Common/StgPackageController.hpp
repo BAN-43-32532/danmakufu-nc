@@ -2,6 +2,7 @@
 #define __TOUHOUDANMAKUFU_DNHSTG_PACKAGECONTROLLER__
 
 #include "StgCommon.hpp"
+import dnc.engine.stg.session;
 #include "StgPackageScript.hpp"
 
 class StgPackageInformation;
@@ -33,36 +34,30 @@ private:
 /**********************************************************
 //StgPackageInformation
 **********************************************************/
-class StgPackageInformation {
+class StgPackageInformation : public engine::stg::PackageState<ref_count_ptr<StgStageStartData>,
+    ref_count_ptr<ReplayInformation>, ref_count_ptr<ScriptInformation>> {
 public:
 	StgPackageInformation();
 	virtual ~StgPackageInformation();
 
-	bool IsEnd() { return bEndPackage_; }
-	void SetEnd() { bEndPackage_ = true; }
+	bool IsEnd() { return this->ended; }
+	void SetEnd() { this->ended = true; }
 
 	void InitializeStageData();
 	void FinishCurrentStage();
-	ref_count_ptr<StgStageStartData> GetNextStageData() { return nextStageStartData_; }
-	void SetNextStageData(ref_count_ptr<StgStageStartData> data) { nextStageStartData_ = data; }
-	std::vector<ref_count_ptr<StgStageStartData>>& GetStageDataList() { return listStageData_; }
+	ref_count_ptr<StgStageStartData> GetNextStageData() { return this->next; }
+	void SetNextStageData(ref_count_ptr<StgStageStartData> data) { this->next = data; }
+	std::vector<ref_count_ptr<StgStageStartData>>& GetStageDataList() { return this->stages; }
 
-	ref_count_ptr<ReplayInformation> GetReplayInformation() { return infoReplay_; }
-	void SetReplayInformation(ref_count_ptr<ReplayInformation> info) { infoReplay_ = info; }
+	ref_count_ptr<ReplayInformation> GetReplayInformation() { return this->replay; }
+	void SetReplayInformation(ref_count_ptr<ReplayInformation> info) { this->replay = info; }
 
-	ref_count_ptr<ScriptInformation> GetMainScriptInformation() { return infoMainScript_; }
-	void SetMainScriptInformation(ref_count_ptr<ScriptInformation> info) { infoMainScript_ = info; }
+	ref_count_ptr<ScriptInformation> GetMainScriptInformation() { return this->script; }
+	void SetMainScriptInformation(ref_count_ptr<ScriptInformation> info) { this->script = info; }
 
-	int GetPackageStartTime() { return timeStart_; }
-	void SetPackageStartTime(int time) { timeStart_ = time; }
+	int GetPackageStartTime() { return this->start_time; }
+	void SetPackageStartTime(int time) { this->start_time = time; }
 
-private:
-	bool bEndPackage_;
-	ref_count_ptr<StgStageStartData> nextStageStartData_;
-	ref_count_ptr<ReplayInformation> infoReplay_;
-	std::vector<ref_count_ptr<StgStageStartData>> listStageData_;
-	ref_count_ptr<ScriptInformation> infoMainScript_;
-	int timeStart_;
 };
 
 #endif

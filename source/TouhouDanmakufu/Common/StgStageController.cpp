@@ -1,5 +1,6 @@
 #include "StgStageController.hpp"
 import std;
+import dnc.engine.stg.metadata;
 #include "../../GcLib/gstd/Order.hpp"
 #include "../../GcLib/gstd/FrameProfile.hpp"
 #include "StgSystem.hpp"
@@ -63,13 +64,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	keyReplayManager_->AddTarget(EDirectInput::KEY_USER2);
 	keyReplayManager_->AddTarget(EDirectInput::KEY_OK);
 	keyReplayManager_->AddTarget(EDirectInput::KEY_CANCEL);
-	std::set<int> listReplayTargetKey = infoSystem_->GetReplayTargetKeyList();
-	std::set<int>::iterator itrKey = listReplayTargetKey.begin();
-	for (; itrKey != listReplayTargetKey.end(); itrKey++) {
-		int id = *itrKey;
-		keyReplayManager_->AddTarget(id);
-	}
-
+    for (int key : infoSystem_->GetReplayTargetKeyList()) keyReplayManager_->AddTarget(key);
 	if (replayStageData == NULL)
 		replayStageData = new ReplayInformation::StageData();
 	infoStage_->SetReplayData(replayStageData);
@@ -80,11 +75,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	EFpsController::GetInstance()->AddFpsControlObject(wPtr);
 
 	//前ステージ情報反映
-	if (prevStageData != NULL) {
-		infoStage_->SetScore(prevStageData->GetScore());
-		infoStage_->SetGraze(prevStageData->GetGraze());
-		infoStage_->SetPoint(prevStageData->GetPoint());
-	}
+	if (prevStageData != NULL) infoStage_->inherit(*prevStageData);
 
 	//リプレイ関連(スクリプト初期化前)
 	if (!infoStage_->IsReplay()) {
@@ -105,9 +96,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		replayStageData->SetMainScriptID(infoMain->GetID());
 		replayStageData->SetMainScriptName(filenameMainScript);
 		replayStageData->SetMainScriptRelativePath(pathMainScriptRelative);
-		replayStageData->SetStartScore(infoStage_->GetScore());
-		replayStageData->SetGraze(infoStage_->GetGraze());
-		replayStageData->SetPoint(infoStage_->GetPoint());
+		infoStage_->record(*replayStageData);
 	} else {
 		//乱数
 		int randSeed = replayStageData->GetRandSeed();
@@ -119,16 +108,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 			return infoSystem_->SetError(L"invalid replay key record");
 
 		//ステージ情報
-		infoStage_->SetScore(replayStageData->GetStartScore());
-		infoStage_->SetGraze(replayStageData->GetGraze());
-		infoStage_->SetPoint(replayStageData->GetPoint());
-
-		//自機設定
-		prevPlayerInfo = new StgPlayerInformation();
-		prevPlayerInfo->SetLife(replayStageData->GetPlayerLife());
-		prevPlayerInfo->SetSpell(replayStageData->GetPlayerBombCount());
-		prevPlayerInfo->SetPower(replayStageData->GetPlayerPower());
-		prevPlayerInfo->SetRebirthFrame(replayStageData->GetPlayerRebirthFrame());
+		infoStage_->restore(*replayStageData);
 	}
 
 	objectManagerMain_ = new StgStageScriptObjectManager(this);
@@ -196,28 +176,17 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		infoStage_->SetPlayerObjectInformation(objPlayer->GetPlayerInformation());
 
 	//メインスクリプト
-	if (infoMain->GetType() == ScriptInformation::TYPE_SINGLE) {
-		std::wstring pathMainScript = EPathProperty::GetSystemResourceDirectory() + L"script/System_SingleStage.txt";
-		_int64 idScript = scriptManager_->LoadScript(pathMainScript, StgStageScript::TYPE_STAGE);
-		scriptManager_->StartScript(idScript);
-		if (scriptManager_->IsError()) return;
-	} else if (infoMain->GetType() == ScriptInformation::TYPE_PLURAL) {
-		std::wstring pathMainScript = EPathProperty::GetSystemResourceDirectory() + L"script/System_PluralStage.txt";
-		_int64 idScript = scriptManager_->LoadScript(pathMainScript, StgStageScript::TYPE_STAGE);
-		scriptManager_->StartScript(idScript);
-		if (scriptManager_->IsError()) return;
-	} else {
-		std::wstring pathMainScript = infoMain->GetScriptPath();
-		if (pathMainScript.size() > 0) {
-			_int64 idScript = scriptManager_->LoadScript(pathMainScript, StgStageScript::TYPE_STAGE);
-			if (scriptManager_->IsError()) return;
-			_SetupReplayTargetCommonDataArea(idScript);
-			scriptManager_->StartScript(idScript);
-			if (scriptManager_->IsError()) return;
-		}
-	}
-
-	//背景スクリプト
+    auto main = engine::stg::stage_script({engine::stg::ScriptType(infoMain->GetType()),
+        infoMain->GetScriptPath(), EPathProperty::GetSystemResourceDirectory()});
+    if (!main.path.empty()) {
+        auto id = scriptManager_->LoadScript(main.path, StgStageScript::TYPE_STAGE);
+        if (main.load_common) {
+            if (scriptManager_->IsError()) return;
+            _SetupReplayTargetCommonDataArea(id);
+        }
+        scriptManager_->StartScript(id);
+        if (scriptManager_->IsError()) return;
+    }
 	std::wstring pathBack = infoMain->GetBackgroundPath();
 	if (pathBack == ScriptInformation::DEFAULT)
 		pathBack = L"";
@@ -279,10 +248,7 @@ void StgStageController::CloseScene()
 		replayStageData->SetReplayKeyRecord(recKey);
 
 		//最終フレーム
-		int stageFrame = infoStage_->GetCurrentFrame();
-		replayStageData->SetEndFrame(stageFrame);
-
-		replayStageData->SetLastScore(infoStage_->GetScore());
+        infoStage_->close(*replayStageData, timeGetTime());
 	}
 }
 void StgStageController::_SetupReplayTargetCommonDataArea(_int64 idScript)
@@ -327,107 +293,55 @@ void StgStageController::_SetupReplayTargetCommonDataArea(_int64 idScript)
 
 void StgStageController::Work()
 {
-	EDirectInput* input = EDirectInput::GetInstance();
-	ref_count_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-	bool bPackageMode = infoSystem->IsPackageMode();
-
-	bool bPermitRetryKey = !input->IsTargetKeyCode(DIK_BACK);
-	if (!bPackageMode && bPermitRetryKey && input->GetKeyState(DIK_BACK) == KEY_PUSH) {
-		//リトライ
-		if (!infoStage_->IsReplay()) {
-			ref_count_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-			infoSystem->SetRetry();
-			return;
-		}
-	}
-
-	bool bCurrentPause = infoStage_->IsPause();
-  if(woo::Order::active()){
-    woo::Order::mark(woo::Order::stage,infoStage_->GetStageIndex(),infoStage_->GetCurrentFrame());
-    woo::Order::mark(woo::Order::pause,bCurrentPause);
-  }
-	if (bPackageMode && bCurrentPause) {
-		//パッケージモードで停止中の場合は、パッケージスクリプトで処理する
-		return;
-	}
-
-	bool bPauseKey = (input->GetVirtualKeyState(EDirectInput::KEY_PAUSE) == KEY_PUSH);
-	if (bPauseKey && !bPackageMode) {
-		//停止キー押下
-		if (!bCurrentPause)
-			pauseManager_->Start();
-		else
-			pauseManager_->Finish();
-	} else {
-		if (!bCurrentPause) {
-			//リプレイキー更新
-			keyReplayManager_->Update();
-      if(woo::Order::active())for(int key=EDirectInput::KEY_LEFT;key<=EDirectInput::KEY_USER2;++key)
-        woo::Order::mark(woo::Order::replay,key,input->GetVirtualKeyState(key));
-
-			//スクリプト処理で、自機、敵、弾の動作が行われる。
-			scriptManager_->Work(StgStageScript::TYPE_SYSTEM);
-			scriptManager_->Work(StgStageScript::TYPE_STAGE);
-			scriptManager_->Work(StgStageScript::TYPE_SHOT);
-			scriptManager_->Work(StgStageScript::TYPE_ITEM);
-
-			ref_count_ptr<StgPlayerObject>::unsync objPlayer = GetPlayerObject();
-			if (objPlayer != NULL)
-				objPlayer->Move(); //自機だけ先に移動
-			scriptManager_->Work(StgStageScript::TYPE_PLAYER);
-
-			//オブジェクト動作処理
-			if (infoStage_->IsEnd())
-				return;
-			{
-			woo::Measure timer(woo::Profile::objects);
-			objectManagerMain_->WorkObject();
-
-			enemyManager_->Work();
-			shotManager_->Work();
-			itemManager_->Work();
-			}
-
-			//当たり判定処理
-			{
-			woo::Measure timer(woo::Profile::collisions);
-			enemyManager_->RegistIntersectionTarget();
-			shotManager_->RegistIntersectionTarget();
-			intersectionManager_->Work();
-			}
-
-			if (!infoStage_->IsReplay()) {
-				//リプレイ用情報更新
-				int stageFrame = infoStage_->GetCurrentFrame();
-				if (stageFrame % 60 == 0) {
-					ref_count_ptr<ReplayInformation::StageData> replayStageData = infoStage_->GetReplayData();
-					float framePerSecond = EFpsController::GetInstance()->GetCurrentFps();
-					replayStageData->AddFramePerSecond(framePerSecond);
-				}
-			}
-
-			infoStage_->AdvanceFrame();
-
-		} else {
-			//停止中
-			pauseManager_->Work();
-		}
-	}
-
+    using P = engine::stg::Phase;
+    auto* input = EDirectInput::GetInstance();
+    bool package = infoSystem_->IsPackageMode();
+    engine::stg::FrameInput keys{package,
+        !package && !input->IsTargetKeyCode(DIK_BACK) && input->GetKeyState(DIK_BACK) == KEY_PUSH,
+        input->GetVirtualKeyState(EDirectInput::KEY_PAUSE) == KEY_PUSH};
+    std::optional<woo::Measure> timer;
+    infoStage_->work(keys, [&](P op) {
+        switch (op) {
+        case P::retry: infoSystem_->SetRetry(); break;
+        case P::observe:
+            if (woo::Order::active()) {
+                woo::Order::mark(woo::Order::stage, infoStage_->GetStageIndex(), infoStage_->GetCurrentFrame());
+                woo::Order::mark(woo::Order::pause, infoStage_->IsPause());
+            }
+            break;
+        case P::pause: pauseManager_->Start(); break;
+        case P::resume: pauseManager_->Finish(); break;
+        case P::pause_work: pauseManager_->Work(); break;
+        case P::keys:
+            keyReplayManager_->Update();
+            if (woo::Order::active()) for (int key=EDirectInput::KEY_LEFT; key<=EDirectInput::KEY_USER2; ++key)
+                woo::Order::mark(woo::Order::replay, key, input->GetVirtualKeyState(key));
+            break;
+        case P::system: scriptManager_->Work(StgStageScript::TYPE_SYSTEM); break;
+        case P::stage: scriptManager_->Work(StgStageScript::TYPE_STAGE); break;
+        case P::shot: scriptManager_->Work(StgStageScript::TYPE_SHOT); break;
+        case P::item: scriptManager_->Work(StgStageScript::TYPE_ITEM); break;
+        case P::move_player: if (auto player = GetPlayerObject(); player != NULL) player->Move(); break;
+        case P::player: scriptManager_->Work(StgStageScript::TYPE_PLAYER); break;
+        case P::objects: timer.emplace(woo::Profile::objects); objectManagerMain_->WorkObject(); break;
+        case P::enemies: enemyManager_->Work(); break;
+        case P::shots: shotManager_->Work(); break;
+        case P::items: itemManager_->Work(); break;
+        case P::enemy_hits: timer.emplace(woo::Profile::collisions); enemyManager_->RegistIntersectionTarget(); break;
+        case P::shot_hits: shotManager_->RegistIntersectionTarget(); break;
+        case P::collisions: intersectionManager_->Work(); break;
+        case P::finish_hits: timer.reset(); break;
+        case P::sample: infoStage_->GetReplayData()->AddFramePerSecond(EFpsController::GetInstance()->GetCurrentFps()); break;
+        default: break;
+        }
+    });
 }
 void StgStageController::Render()
 {
-	bool bPause = infoStage_->IsPause();
-	if (!bPause) {
-		objectManagerMain_->RenderObject();
-
-		if (infoStage_->IsReplay()) {
-			//リプレイ中
-		}
-	} else {
-		//停止
-		pauseManager_->Render();
-	}
+    infoStage_->render([&](engine::stg::Phase op) {
+        if (op == engine::stg::Phase::render) objectManagerMain_->RenderObject();
+        else pauseManager_->Render();
+    });
 }
 void StgStageController::RenderToTransitionTexture()
 {
@@ -464,120 +378,33 @@ ref_count_ptr<StgPlayerObject>::unsync StgStageController::GetPlayerObject()
 **********************************************************/
 StgStageInformation::StgStageInformation()
 {
-	bEndStg_ = false;
-	bPause_ = false;
-	bReplay_ = false;
-	frame_ = 0;
-	stageIndex_ = 0;
-
-	SetRect(&rcStgFrame_, 32, 16, 32 + 384, 16 + 448);
-	SetStgFrameRect(rcStgFrame_);
-	priMinStgFrame_ = 20;
-	priMaxStgFrame_ = 80;
-	priShotObject_ = 50;
-	priItemObject_ = 60;
-	priCameraFocusPermit_ = 69;
-	SetRect(&rcShotAutoDeleteClip_, -64, -64, 64, 64);
-
-	rand_ = new MersenneTwister();
-	rand_->Initialize(woo::Order::clock_seed(timeGetTime()));
-	score_ = 0;
-	graze_ = 0;
-	point_ = 0;
-	result_ = RESULT_UNKNOWN;
-
-	timeStart_ = 0;
+    SetStgFrameRect(GetStgFrameRect());
+    rand_ = new MersenneTwister();
+    rand_->Initialize(woo::Order::clock_seed(timeGetTime()));
 }
-StgStageInformation::~StgStageInformation()
+StgStageInformation::~StgStageInformation() = default;
+void StgStageInformation::SetStgFrameRect(RECT value, bool reset)
 {
+    rect = std::bit_cast<engine::stg::Bounds>(value);
+    if (!reset) return;
+    auto camera2D = DirectGraphics::GetBase()->GetCamera2D();
+    using Focus = decltype(camera2D->GetFocusPosition());
+    gstd::ref_count_ptr<Focus> pos = new Focus();
+    pos->x = rect.half_width();
+    pos->y = rect.half_height();
+    camera2D->SetResetFocus(pos);
+    camera2D->Reset();
 }
-void StgStageInformation::SetStgFrameRect(RECT rect, bool bUpdateFocusResetValue)
-{
-	rcStgFrame_ = rect;
-	using focus_type = decltype(std::declval<DxCamera2D&>().GetFocusPosition());
-	gstd::ref_count_ptr<focus_type> pos = new focus_type();
-	pos->x = (rect.right - rect.left) / 2;
-	pos->y = (rect.bottom - rect.top) / 2;
-
-	if (bUpdateFocusResetValue) {
-		DirectGraphics* graphics = DirectGraphics::GetBase();
-		gstd::ref_count_ptr<DxCamera2D> camera2D = graphics->GetCamera2D();
-		camera2D->SetResetFocus(pos);
-		camera2D->Reset();
-	}
-}
-
-/**********************************************************
-//PseudoSlowInformation
-**********************************************************/
-int PseudoSlowInformation::GetFps()
-{
-	int fps = STANDARD_FPS;
-	int target = TARGET_ALL;
-	if (mapDataPlayer_.find(target) != mapDataPlayer_.end()) {
-		ref_count_ptr<SlowData> data = mapDataPlayer_[target];
-		fps = min(fps, data->GetFps());
-	}
-	if (mapDataEnemy_.find(target) != mapDataEnemy_.end()) {
-		ref_count_ptr<SlowData> data = mapDataEnemy_[target];
-		fps = min(fps, data->GetFps());
-	}
-	return fps;
-}
-bool PseudoSlowInformation::IsValidFrame(int target)
-{
-	bool res = mapValid_.find(target) == mapValid_.end() || mapValid_[target];
-	return res;
-}
-void PseudoSlowInformation::Next()
-{
-	int fps = STANDARD_FPS;
-	int target = TARGET_ALL;
-	if (mapDataPlayer_.find(target) != mapDataPlayer_.end()) {
-		ref_count_ptr<SlowData> data = mapDataPlayer_[target];
-		fps = min(fps, data->GetFps());
-	}
-	if (mapDataEnemy_.find(target) != mapDataEnemy_.end()) {
-		ref_count_ptr<SlowData> data = mapDataEnemy_[target];
-		fps = min(fps, data->GetFps());
-	}
-
-	bool bValid = false;
-	if (fps == STANDARD_FPS) {
-		bValid = true;
-	} else {
-		current_ += fps;
-		if (current_ >= STANDARD_FPS) {
-			current_ %= STANDARD_FPS;
-			bValid = true;
-		}
-	}
-
-	mapValid_[target] = bValid;
-}
+int PseudoSlowInformation::GetFps() { return slow_.fps(); }
+bool PseudoSlowInformation::IsValidFrame(int target) { return slow_.valid(target); }
+void PseudoSlowInformation::Next() { slow_.next(); }
 void PseudoSlowInformation::AddSlow(int fps, int owner, int target)
 {
-	fps = max(1, fps);
-	fps = min(STANDARD_FPS, fps);
-	ref_count_ptr<SlowData> data = new SlowData();
-	data->SetFps(fps);
-	switch (owner) {
-	case OWNER_PLAYER:
-		mapDataPlayer_[target] = data;
-		break;
-	case OWNER_ENEMY:
-		mapDataEnemy_[target] = data;
-		break;
-	}
+    if (owner != OWNER_PLAYER && owner != OWNER_ENEMY) return;
+    slow_.add(fps, engine::stg::SlowOwner(owner), target);
 }
 void PseudoSlowInformation::RemoveSlow(int owner, int target)
 {
-	switch (owner) {
-	case OWNER_PLAYER:
-		mapDataPlayer_.erase(target);
-		break;
-	case OWNER_ENEMY:
-		mapDataEnemy_.erase(target);
-		break;
-	}
+    if (owner != OWNER_PLAYER && owner != OWNER_ENEMY) return;
+    slow_.remove(engine::stg::SlowOwner(owner), target);
 }

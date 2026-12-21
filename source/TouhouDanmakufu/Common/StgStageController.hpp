@@ -2,6 +2,7 @@
 #define __TOUHOUDANMAKUFU_DNHSTG_STAGECONTROLLER__
 
 #include "StgCommon.hpp"
+import dnc.engine.stg.session;
 #include "StgEnemy.hpp"
 #include "StgIntersection.hpp"
 #include "StgItem.hpp"
@@ -66,7 +67,7 @@ private:
 /**********************************************************
 //StgStageInformation
 **********************************************************/
-class StgStageInformation {
+class StgStageInformation : public engine::stg::StageState {
 public:
 	enum {
 		RESULT_UNKNOWN,
@@ -78,16 +79,16 @@ public:
 public:
 	StgStageInformation();
 	virtual ~StgStageInformation();
-	bool IsEnd() { return bEndStg_; }
-	void SetEnd() { bEndStg_ = true; }
-	bool IsPause() { return bPause_; }
-	void SetPause(bool bPause) { bPause_ = bPause; }
-	bool IsReplay() { return bReplay_; }
-	void SetReplay(bool bReplay) { bReplay_ = bReplay; }
-	int GetCurrentFrame() { return frame_; }
-	void AdvanceFrame() { frame_++; }
-	int GetStageIndex() { return stageIndex_; }
-	void SetStageIndex(int index) { stageIndex_ = index; }
+	bool IsEnd() { return this->ended; }
+	void SetEnd() { this->ended = true; }
+	bool IsPause() { return this->paused; }
+	void SetPause(bool bPause) { this->paused = bPause; }
+	bool IsReplay() { return this->replay; }
+	void SetReplay(bool bReplay) { this->replay = bReplay; }
+	int GetCurrentFrame() { return this->frame; }
+	void AdvanceFrame() { advance(); }
+	int GetStageIndex() { return this->index; }
+	void SetStageIndex(int index) { this->index = index; }
 
 	ref_count_ptr<ScriptInformation> GetMainScriptInformation() { return infoMainScript_; }
 	void SetMainScriptInformation(ref_count_ptr<ScriptInformation> info) { infoMainScript_ = info; }
@@ -98,91 +99,67 @@ public:
 	ref_count_ptr<ReplayInformation::StageData> GetReplayData() { return replayStageData_; }
 	void SetReplayData(ref_count_ptr<ReplayInformation::StageData> data) { replayStageData_ = data; }
 
-	RECT GetStgFrameRect() { return rcStgFrame_; }
+	RECT GetStgFrameRect() { return std::bit_cast<RECT>(this->rect); }
 	void SetStgFrameRect(RECT rect, bool bUpdateFocusResetValue = true);
-	int GetStgFrameMinPriority() { return priMinStgFrame_; }
-	void SetStgFrameMinPriority(int pri) { priMinStgFrame_ = pri; }
-	int GetStgFrameMaxPriority() { return priMaxStgFrame_; }
-	void SetStgFrameMaxPriority(int pri) { priMaxStgFrame_ = pri; }
-	int GetShotObjectPriority() { return priShotObject_; }
-	void SetShotObjectPriority(int pri) { priShotObject_ = pri; }
-	int GetItemObjectPriority() { return priItemObject_; }
-	void SetItemObjectPriority(int pri) { priItemObject_ = pri; }
-	int GetCameraFocusPermitPriority() { return priCameraFocusPermit_; }
-	void SetCameraFocusPermitPriority(int pri) { priCameraFocusPermit_ = pri; }
-	RECT GetShotAutoDeleteClip() { return rcShotAutoDeleteClip_; }
-	void SetShotAutoDeleteClip(RECT rect) { rcShotAutoDeleteClip_ = rect; }
+	int GetStgFrameMinPriority() { return this->lower; }
+	void SetStgFrameMinPriority(int pri) { this->lower = pri; }
+	int GetStgFrameMaxPriority() { return this->upper; }
+	void SetStgFrameMaxPriority(int pri) { this->upper = pri; }
+	int GetShotObjectPriority() { return this->shots; }
+	void SetShotObjectPriority(int pri) { this->shots = pri; }
+	int GetItemObjectPriority() { return this->items; }
+	void SetItemObjectPriority(int pri) { this->items = pri; }
+	int GetCameraFocusPermitPriority() { return this->camera; }
+	void SetCameraFocusPermitPriority(int pri) { this->camera = pri; }
+	RECT GetShotAutoDeleteClip() { return std::bit_cast<RECT>(this->clip); }
+	void SetShotAutoDeleteClip(RECT rect) { this->clip = std::bit_cast<engine::stg::Bounds>(rect); }
 
 	ref_count_ptr<MersenneTwister> GetMersenneTwister() { return rand_; }
 	void SetMersenneTwisterSeed(int seed) { rand_->Initialize(seed); }
-	_int64 GetScore() { return score_; }
-	void SetScore(_int64 score) { score_ = score; }
-	void AddScore(_int64 inc) { score_ += inc; }
-	_int64 GetGraze() { return graze_; }
-	void SetGraze(_int64 graze) { graze_ = graze; }
-	void AddGraze(_int64 inc) { graze_ += inc; }
-	_int64 GetPoint() { return point_; }
-	void SetPoint(_int64 point) { point_ = point; }
-	void AddPoint(_int64 inc) { point_ += inc; }
+	_int64 GetScore() { return this->score; }
+	void SetScore(_int64 score) { this->score = score; }
+	void AddScore(_int64 inc) { this->score += inc; }
+	_int64 GetGraze() { return this->graze; }
+	void SetGraze(_int64 graze) { this->graze = graze; }
+	void AddGraze(_int64 inc) { this->graze += inc; }
+	_int64 GetPoint() { return this->point; }
+	void SetPoint(_int64 point) { this->point = point; }
+	void AddPoint(_int64 inc) { this->point += inc; }
 
-	int GetResult() { return result_; }
-	void SetResult(int result) { result_ = result; }
+	int GetResult() { return int(this->result); }
+	void SetResult(int result) { this->result = engine::stg::Result(result); }
 
-	int GetStageStartTime() { return timeStart_; }
-	void SetStageStartTime(int time) { timeStart_ = time; }
+	int GetStageStartTime() { return this->start_time; }
+	void SetStageStartTime(int time) { this->start_time = time; }
 
 private:
-	bool bEndStg_;
-	bool bPause_;
-	bool bReplay_; //リプレイ
-	int frame_;
-	int stageIndex_;
-
 	ref_count_ptr<ScriptInformation> infoMainScript_;
 	ref_count_ptr<ScriptInformation> infoPlayerScript_;
 	ref_count_ptr<StgPlayerInformation> infoPlayerObject_;
 	ref_count_ptr<ReplayInformation::StageData> replayStageData_;
 
 	//STG設定
-	RECT rcStgFrame_;
-	int priMinStgFrame_;
-	int priMaxStgFrame_;
-	int priShotObject_;
-	int priItemObject_;
-	int priCameraFocusPermit_;
-	RECT rcShotAutoDeleteClip_;
-
-	//STG情報
 	ref_count_ptr<MersenneTwister> rand_;
-	_int64 score_;
-	_int64 graze_;
-	_int64 point_;
-	int result_;
-	int timeStart_;
 };
 
 /**********************************************************
 //StgStageStartData
 **********************************************************/
-class StgStageStartData {
+class StgStageStartData : public engine::stg::StageStart<ref_count_ptr<StgStageInformation>,
+    ref_count_ptr<ReplayInformation::StageData>, ref_count_ptr<StgPlayerInformation>> {
 public:
 	StgStageStartData() {}
 	virtual ~StgStageStartData() {}
 
-	ref_count_ptr<StgStageInformation> GetStageInformation() { return infoStage_; }
-	void SetStageInformation(ref_count_ptr<StgStageInformation> info) { infoStage_ = info; }
-	ref_count_ptr<ReplayInformation::StageData> GetStageReplayData() { return replayStageData_; }
-	void SetStageReplayData(ref_count_ptr<ReplayInformation::StageData> data) { replayStageData_ = data; }
-	ref_count_ptr<StgStageInformation> GetPrevStageInformation() { return prevStageInfo_; }
-	void SetPrevStageInformation(ref_count_ptr<StgStageInformation> info) { prevStageInfo_ = info; }
-	ref_count_ptr<StgPlayerInformation> GetPrevPlayerInformation() { return prevPlayerInfo_; }
-	void SetPrevPlayerInformation(ref_count_ptr<StgPlayerInformation> info) { prevPlayerInfo_ = info; }
+	ref_count_ptr<StgStageInformation> GetStageInformation() { return this->stage; }
+	void SetStageInformation(ref_count_ptr<StgStageInformation> info) { this->stage = info; }
+	ref_count_ptr<ReplayInformation::StageData> GetStageReplayData() { return this->replay; }
+	void SetStageReplayData(ref_count_ptr<ReplayInformation::StageData> data) { this->replay = data; }
+	ref_count_ptr<StgStageInformation> GetPrevStageInformation() { return this->previous; }
+	void SetPrevStageInformation(ref_count_ptr<StgStageInformation> info) { this->previous = info; }
+	ref_count_ptr<StgPlayerInformation> GetPrevPlayerInformation() { return this->player; }
+	void SetPrevPlayerInformation(ref_count_ptr<StgPlayerInformation> info) { this->player = info; }
 
-private:
-	ref_count_ptr<StgStageInformation> infoStage_;
-	ref_count_ptr<ReplayInformation::StageData> replayStageData_;
-	ref_count_ptr<StgStageInformation> prevStageInfo_;
-	ref_count_ptr<StgPlayerInformation> prevPlayerInfo_;
 };
 
 /**********************************************************
@@ -190,7 +167,6 @@ private:
 **********************************************************/
 class PseudoSlowInformation : public gstd::FpsControlObject {
 public:
-	class SlowData;
 	enum {
 		OWNER_PLAYER = 0,
 		OWNER_ENEMY,
@@ -198,7 +174,7 @@ public:
 	};
 
 public:
-	PseudoSlowInformation() { current_ = 0; }
+	PseudoSlowInformation() = default;
 	virtual ~PseudoSlowInformation() {}
 	virtual int GetFps();
 
@@ -209,21 +185,6 @@ public:
 	void RemoveSlow(int owner, int target);
 
 private:
-	int current_;
-	std::map<int, gstd::ref_count_ptr<SlowData>> mapDataPlayer_;
-	std::map<int, gstd::ref_count_ptr<SlowData>> mapDataEnemy_;
-	std::map<int, bool> mapValid_;
+    engine::stg::PseudoSlowInformation slow_;
 };
-
-class PseudoSlowInformation::SlowData {
-public:
-	SlowData() { fps_ = STANDARD_FPS; }
-	virtual ~SlowData() {}
-	int GetFps() { return fps_; }
-	void SetFps(int fps) { fps_ = fps; }
-
-private:
-	int fps_;
-};
-
 #endif

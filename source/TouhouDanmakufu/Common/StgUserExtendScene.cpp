@@ -5,10 +5,22 @@ import std;
 #include "StgSystem.hpp"
 
 // StgUserExtendScene
-StgUserExtendScene::StgUserExtendScene(StgSystemController* controller)
+namespace {
+using Extension = engine::stg::Extension;
+using Step = engine::stg::ExtensionStep;
+using Choice = engine::stg::Choice;
+static_assert(int(Choice::cancel)==StgControlScript::RESULT_CANCEL && int(Choice::save)==StgControlScript::RESULT_SAVE_REPLAY);
+void release_scene(Step op, StgStageController* stage, ref_count_ptr<StgUserExtendSceneScriptManager>& manager)
 {
-	systemController_ = controller;
+    if (op == Step::finalize && manager != NULL) {
+        manager->CallScriptFinalizeAll();
+        manager = NULL;
+    }
+    if (op == Step::leave && stage) stage->GetScriptManagerP()->RequestEventAll(StgStageScript::EV_PAUSE_LEAVE);
 }
+}
+StgUserExtendScene::StgUserExtendScene(StgSystemController* controller, Extension kind)
+    : kind_(kind), systemController_(controller) {}
 StgUserExtendScene::~StgUserExtendScene()
 {
 }
@@ -31,12 +43,6 @@ void StgUserExtendScene::_CallScriptMainLoop()
 	if (scriptManager_ == NULL)
 		return;
 	scriptManager_->Work();
-}
-void StgUserExtendScene::_CallScriptFinalize()
-{
-	if (scriptManager_ == NULL)
-		return;
-	scriptManager_->CallScriptFinalizeAll();
 }
 void StgUserExtendScene::_AddRelativeManager()
 {
@@ -61,6 +67,20 @@ void StgUserExtendScene::_AddRelativeManager()
 
 void StgUserExtendScene::Work()
 {
+    if (scriptManager_ == NULL) return;
+    _CallScriptMainLoop();
+    if (scriptManager_ == NULL) return;
+    auto value = scriptManager_->GetResultValue();
+    if (!scriptManager_->IsRealValue(value)) return;
+    auto info = systemController_->GetSystemInformation();
+    auto* stage = systemController_->GetStageController();
+    info->resolve_extension(kind_, stage ? stage->GetStageInformation().GetPointer() : nullptr,
+        info->IsPackageMode(), value.as_real(), [&](Step op) {
+            if (op == Step::go_end) systemController_->TransStgEndScene();
+            else if (op == Step::go_save) systemController_->TransReplaySaveScene();
+            else if (op == Step::reset_input) EDirectInput::GetInstance()->ResetInputState();
+            else release_scene(op, stage, scriptManager_);
+        });
 }
 void StgUserExtendScene::Render()
 {
@@ -71,11 +91,32 @@ void StgUserExtendScene::Render()
 
 void StgUserExtendScene::Start()
 {
+    auto info = systemController_->GetSystemInformation();
+    auto* stage = systemController_->GetStageController();
+    info->start_extension(kind_, stage ? stage->GetStageInformation().GetPointer() : nullptr, [&](Step op) {
+        switch (op) {
+        case Step::enter: if (stage) stage->GetScriptManagerP()->RequestEventAll(StgStageScript::EV_PAUSE_ENTER); break;
+        case Step::manager:
+            scriptManager_ = NULL;
+            scriptManager_ = new StgUserExtendSceneScriptManager(systemController_);
+            _AddRelativeManager();
+            break;
+        case Step::transition: _InitializeTransitionTexture(); break;
+        case Step::script:
+            _InitializeScript(kind_ == Extension::pause ? info->pause_path :
+                kind_ == Extension::end ? info->end_path : info->save_path, int(kind_));
+            break;
+        default: break;
+        }
+    });
 }
 void StgUserExtendScene::Finish()
 {
+    auto* stage = systemController_->GetStageController();
+    systemController_->GetSystemInformation()->finish_extension(kind_,
+        stage ? stage->GetStageInformation().GetPointer() : nullptr, scriptManager_ != NULL,
+        [&](Step op){ release_scene(op, stage, scriptManager_); });
 }
-
 // StgUserExtendSceneScriptManager
 StgUserExtendSceneScriptManager::StgUserExtendSceneScriptManager(StgSystemController* controller)
 {
@@ -165,79 +206,12 @@ StgUserExtendSceneScript::~StgUserExtendSceneScript()
 
 // StgPauseScene
 StgPauseScene::StgPauseScene(StgSystemController* controller)
-	: StgUserExtendScene(controller)
+	: StgUserExtendScene(controller, Extension::pause)
 {
 }
 StgPauseScene::~StgPauseScene()
 {
 }
-void StgPauseScene::Work()
-{
-	if (scriptManager_ == NULL)
-		return;
-	_CallScriptMainLoop();
-
-	ref_count_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-	ref_count_ptr<StgStageInformation> infoStage = systemController_->GetStageController()->GetStageInformation();
-	gstd::value resValue = scriptManager_->GetResultValue();
-	if (scriptManager_->IsRealValue(resValue)) {
-		int result = (int)resValue.as_real();
-		if (result == StgControlScript::RESULT_CANCEL) {
-		} else if (result == StgControlScript::RESULT_END) {
-			if (infoSystem->IsPackageMode()) {
-				infoStage->SetResult(StgStageInformation::RESULT_BREAK_OFF);
-				infoStage->SetEnd();
-				// infoSystem->SetScene(StgSystemInformation::SCENE_PACKAGE_CONTROL);
-			} else {
-				infoSystem->SetStgEnd();
-			}
-		} else if (result == StgControlScript::RESULT_RETRY) {
-			if (!infoStage->IsReplay())
-				infoSystem->SetRetry();
-		}
-		EDirectInput::GetInstance()->ResetInputState();
-		Finish();
-	}
-}
-
-void StgPauseScene::Start()
-{
-	//停止イベント呼び出し
-	StgStageController* stageController = systemController_->GetStageController();
-	StgStageScriptManager* stageScriptManager = stageController->GetScriptManagerP();
-	stageScriptManager->RequestEventAll(StgStageScript::EV_PAUSE_ENTER);
-
-	//停止処理初期化
-	scriptManager_ = NULL;
-	scriptManager_ = new StgUserExtendSceneScriptManager(systemController_);
-	_AddRelativeManager();
-	ref_count_ptr<StgSystemInformation> sysInfo = systemController_->GetSystemInformation();
-
-	_InitializeTransitionTexture();
-
-	//スクリプト初期化
-	std::wstring path = sysInfo->GetPauseScriptPath();
-	_InitializeScript(path, StgUserExtendSceneScript::TYPE_PAUSE_SCENE);
-
-	if (stageController != NULL)
-		stageController->GetStageInformation()->SetPause(true);
-}
-void StgPauseScene::Finish()
-{
-	StgStageController* stageController = systemController_->GetStageController();
-	if (stageController != NULL)
-		stageController->GetStageInformation()->SetPause(false);
-
-	if (scriptManager_ == NULL)
-		return;
-	_CallScriptFinalize();
-	scriptManager_ = NULL;
-
-	//解除イベント呼び出し
-	StgStageScriptManager* stageScriptManager = stageController->GetScriptManagerP();
-	stageScriptManager->RequestEventAll(StgStageScript::EV_PAUSE_LEAVE);
-}
-
 // StgPauseSceneScript
 namespace {
 enum class StgPauseFunctionConstants : int {
@@ -261,59 +235,12 @@ StgPauseSceneScript::~StgPauseSceneScript()
 
 // StgEndScene
 StgEndScene::StgEndScene(StgSystemController* controller)
-	: StgUserExtendScene(controller)
+	: StgUserExtendScene(controller, Extension::end)
 {
 }
 StgEndScene::~StgEndScene()
 {
 }
-void StgEndScene::Work()
-{
-	if (scriptManager_ == NULL)
-		return;
-	_CallScriptMainLoop();
-
-	ref_count_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-	gstd::value resValue = scriptManager_->GetResultValue();
-	if (scriptManager_->IsRealValue(resValue)) {
-		int result = (int)resValue.as_real();
-		if (result == StgControlScript::RESULT_SAVE_REPLAY) {
-			// info->SetStgEnd();
-			systemController_->TransReplaySaveScene();
-		} else if (result == StgControlScript::RESULT_END) {
-			infoSystem->SetStgEnd();
-		} else if (result == StgControlScript::RESULT_RETRY) {
-			infoSystem->SetRetry();
-		}
-		EDirectInput::GetInstance()->ResetInputState();
-		Finish();
-	}
-}
-
-void StgEndScene::Start()
-{
-	scriptManager_ = NULL;
-	scriptManager_ = new StgUserExtendSceneScriptManager(systemController_);
-	_AddRelativeManager();
-
-	ref_count_ptr<StgSystemInformation> info = systemController_->GetSystemInformation();
-
-	_InitializeTransitionTexture();
-
-	//スクリプト初期化
-	std::wstring path = info->GetEndSceneScriptPath();
-	_InitializeScript(path, StgUserExtendSceneScript::TYPE_END_SCENE);
-}
-void StgEndScene::Finish()
-{
-	ref_count_ptr<StgSystemInformation> info = systemController_->GetSystemInformation();
-
-	if (scriptManager_ == NULL)
-		return;
-	_CallScriptFinalize();
-	scriptManager_ = NULL;
-}
-
 // StgEndSceneScript
 namespace {
 enum class StgEndFunctionConstants : int {
@@ -335,57 +262,12 @@ StgEndSceneScript::~StgEndSceneScript()
 
 // StgReplaySaveScene
 StgReplaySaveScene::StgReplaySaveScene(StgSystemController* controller)
-	: StgUserExtendScene(controller)
+	: StgUserExtendScene(controller, Extension::save)
 {
 }
 StgReplaySaveScene::~StgReplaySaveScene()
 {
 }
-void StgReplaySaveScene::Work()
-{
-	if (scriptManager_ == NULL)
-		return;
-	_CallScriptMainLoop();
-
-	ref_count_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-	gstd::value resValue = scriptManager_->GetResultValue();
-	if (scriptManager_->IsRealValue(resValue)) {
-		int result = (int)resValue.as_real();
-		if (result == StgControlScript::RESULT_END) {
-			infoSystem->SetStgEnd();
-		} else if (result == StgControlScript::RESULT_CANCEL) {
-			systemController_->TransStgEndScene();
-		}
-
-		EDirectInput::GetInstance()->ResetInputState();
-		Finish();
-	}
-}
-
-void StgReplaySaveScene::Start()
-{
-	scriptManager_ = NULL;
-	scriptManager_ = new StgUserExtendSceneScriptManager(systemController_);
-	_AddRelativeManager();
-
-	ref_count_ptr<StgSystemInformation> info = systemController_->GetSystemInformation();
-
-	// _InitializeTransitionTexture();
-
-	//スクリプト初期化
-	std::wstring path = info->GetReplaySaveSceneScriptPath();
-	_InitializeScript(path, StgUserExtendSceneScript::TYPE_REPLAY_SCENE);
-}
-void StgReplaySaveScene::Finish()
-{
-	ref_count_ptr<StgSystemInformation> info = systemController_->GetSystemInformation();
-
-	if (scriptManager_ == NULL)
-		return;
-	_CallScriptFinalize();
-	scriptManager_ = NULL;
-}
-
 // StgReplaySaveScript
 namespace {
 enum class StgReplaySaveFunctionConstants : int {

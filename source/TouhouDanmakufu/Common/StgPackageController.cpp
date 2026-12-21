@@ -32,10 +32,7 @@ void StgPackageController::Initialize()
 }
 void StgPackageController::Work()
 {
-	scriptManager_->Work();
-	//スクリプトが閉じられた場合は再度実行(描画の継ぎ目を目立たなくする)
-	if (scriptManager_->IsHasCloseScliptWork())
-		scriptManager_->Work();
+    engine::stg::package_work([&] { scriptManager_->Work(); }, [&] { return scriptManager_->IsHasCloseScliptWork(); });
 }
 void StgPackageController::Render()
 {
@@ -59,35 +56,26 @@ void StgPackageController::RenderToTransitionTexture()
 /**********************************************************
 //StgPackageInformation
 **********************************************************/
-StgPackageInformation::StgPackageInformation()
+StgPackageInformation::StgPackageInformation() = default;
+StgPackageInformation::~StgPackageInformation() = default;
+namespace {
+auto fresh_stage() -> ref_count_ptr<StgStageStartData>
 {
-	bEndPackage_ = false;
-	timeStart_ = 0;
+    ref_count_ptr<StgStageStartData> start = new StgStageStartData();
+    start->SetStageInformation(new StgStageInformation());
+    return start;
 }
-StgPackageInformation::~StgPackageInformation()
-{
 }
-void StgPackageInformation::InitializeStageData()
-{
-	infoReplay_ = NULL;
-	listStageData_.clear();
-
-	nextStageStartData_ = new StgStageStartData();
-	ref_count_ptr<StgStageInformation> infoStage = new StgStageInformation();
-	nextStageStartData_->SetStageInformation(infoStage);
-}
+void StgPackageInformation::InitializeStageData() { initialize(fresh_stage()); }
 void StgPackageInformation::FinishCurrentStage()
 {
-	ref_count_ptr<StgStageStartData> currentStageStartData = nextStageStartData_;
-	ref_count_ptr<StgStageInformation> currentStageInfo = currentStageStartData->GetStageInformation();
-	listStageData_.push_back(currentStageStartData);
-
-	nextStageStartData_ = new StgStageStartData();
-	ref_count_ptr<StgStageInformation> nextStageInfo = new StgStageInformation();
-	nextStageStartData_->SetStageInformation(nextStageInfo);
-
-	nextStageStartData_->SetPrevStageInformation(currentStageInfo);
-
-	ref_count_ptr<StgPlayerInformation> infoPlayer = currentStageInfo->GetPlayerObjectInformation();
-	nextStageStartData_->SetPrevPlayerInformation(infoPlayer);
+    finish([](auto const& start) {
+        auto fresh = fresh_stage();
+        if (start != NULL) {
+            auto info = start->GetStageInformation();
+            fresh->SetPrevStageInformation(info);
+            if (info != NULL) fresh->SetPrevPlayerInformation(info->GetPlayerObjectInformation());
+        }
+        return fresh;
+    });
 }

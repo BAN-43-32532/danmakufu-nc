@@ -1,5 +1,6 @@
 #include "StgSystem.hpp"
 import std;
+namespace flow = engine::stg;
 #include "WooMath.hpp"
 
 #include "StgPackageController.hpp"
@@ -7,7 +8,6 @@ import std;
 #include "StgStageScript.hpp"
 
 /**********************************************************
-//StgSystemController
 **********************************************************/
 StgSystemController::StgSystemController()
 {
@@ -24,7 +24,6 @@ void StgSystemController::Initialize(ref_count_ptr<StgSystemInformation> infoSys
 }
 void StgSystemController::Start(ref_count_ptr<ScriptInformation> infoPlayer, ref_count_ptr<ReplayInformation> infoReplay)
 {
-	//DirectX
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	gstd::ref_count_ptr<DxCamera> camera3D = graphics->GetCamera();
 	gstd::ref_count_ptr<DxCamera2D> camera2D = graphics->GetCamera2D();
@@ -32,16 +31,13 @@ void StgSystemController::Start(ref_count_ptr<ScriptInformation> infoPlayer, ref
 	camera3D->SetProjectionMatrix(384, 448, 10, 2000);
 	camera2D->Reset();
 
-	//キャッシュをクリア
 	scriptEngineCache_->Clear();
 
-	//キー設定
 	EDirectInput* input = EDirectInput::GetInstance();
 	input->ResetVirtualKeyMap();
 
 	ref_count_ptr<ScriptInformation> infoMain = infoSystem_->GetMainScriptInformation();
 
-	//アーカイブ
 	EFileManager* fileManager = EFileManager::GetInstance();
 	std::wstring archiveMain = infoMain->GetArchivePath();
 	if (archiveMain.size() > 0)
@@ -54,21 +50,22 @@ void StgSystemController::Start(ref_count_ptr<ScriptInformation> infoPlayer, ref
 		}
 	}
 
-	if (infoSystem_->IsPackageMode()) {
-		infoSystem_->SetScene(StgSystemInformation::SCENE_PACKAGE_CONTROL);
-		packageController_ = new StgPackageController(this);
-		packageController_->Initialize();
-	} else {
-		ref_count_ptr<ReplayInformation::StageData> replayStageData = NULL;
-		if (infoReplay != NULL) {
-			replayStageData = infoReplay->GetStageData(0);
-			if (replayStageData == NULL) return infoSystem_->SetError(L"invalid replay stage index");
-		}
-		ref_count_ptr<StgStageInformation> infoStage = new StgStageInformation();
-		infoStage->SetMainScriptInformation(infoMain);
-		infoStage->SetPlayerScriptInformation(infoPlayer);
-		StartStgScene(infoStage, replayStageData);
-	}
+    infoSystem_->start(infoSystem_->IsPackageMode(), [&](flow::Scene target) {
+        if (target == flow::Scene::package) {
+            packageController_ = new StgPackageController(this);
+            packageController_->Initialize();
+            return;
+        }
+        ref_count_ptr<ReplayInformation::StageData> record;
+        if (infoReplay != NULL) {
+            record = infoReplay->GetStageData(0);
+            if (record == NULL) return infoSystem_->SetError(L"invalid replay stage index");
+        }
+        ref_count_ptr<StgStageInformation> stage = new StgStageInformation();
+        stage->SetMainScriptInformation(infoMain);
+        stage->SetPlayerScriptInformation(infoPlayer);
+        StartStgScene(stage, record);
+    });
 }
 void StgSystemController::Work()
 {
@@ -78,96 +75,52 @@ void StgSystemController::Work()
 	    infoSystem_->SetError(error);
 	}
 
-	EDirectInput* input = EDirectInput::GetInstance();
-	if (infoSystem_->IsRetry()) {
-		infoSystem_->SetError(L"Retry");
-
-		DirectSoundManager* soundManager = DirectSoundManager::GetBase();
-		soundManager->Clear();
-
-		ShaderManager* shaderManager = ShaderManager::GetBase();
-		shaderManager->Clear();
-
-		if (infoSystem_->IsPackageMode()) {
-			ref_count_ptr<StgStageStartData> oldStageStartData;
-			ref_count_ptr<StgPackageInformation> infoPackage = packageController_->GetPackageInformation();
-			std::vector<ref_count_ptr<StgStageStartData>> listStageData = infoPackage->GetStageDataList();
-			if (listStageData.size() > 0) {
-				oldStageStartData = *listStageData.begin();
-			} else {
-				oldStageStartData = infoPackage->GetNextStageData();
-			}
-			ref_count_ptr<StgStageInformation> oldStageInformation = oldStageStartData->GetStageInformation();
-
-			ref_count_ptr<StgStageStartData> newStageStartData = new StgStageStartData();
-			ref_count_ptr<StgStageInformation> newStageInformaiton = new StgStageInformation();
-			newStageInformaiton->SetMainScriptInformation(oldStageInformation->GetMainScriptInformation());
-			newStageInformaiton->SetPlayerScriptInformation(oldStageInformation->GetPlayerScriptInformation());
-			newStageInformaiton->SetStageIndex(oldStageInformation->GetStageIndex());
-			newStageStartData->SetStageInformation(newStageInformaiton);
-			infoPackage->SetNextStageData(newStageStartData);
-			infoSystem_->ResetRetry();
-
-			StartStgScene(newStageStartData);
-		} else {
-			DoRetry();
-		}
-		return;
-	}
-
-	if (infoSystem_->IsError() || infoSystem_->IsStgEnd()) {
-		EFileManager* fileManager = EFileManager::GetInstance();
-		fileManager->ResetArchiveFile();
-
-		//終了
-		bool bRetry = false;
-		if (infoSystem_->IsError()) {
-			std::wstring error = infoSystem_->GetErrorMessage();
-			if (error.size() > 0) {
-				if (DirectGraphics::GetBase()->windowed()) ErrorDialog::ShowErrorDialog(error);
-				else Logger::WriteError(error);
-			} else {
-				//リトライ
-				bRetry = true;
-			}
-		}
-
-		if (!bRetry) {
-			DirectSoundManager* soundManager = DirectSoundManager::GetBase();
-			soundManager->Clear();
-		}
-
-
-		EFpsController* fpsController = EFpsController::GetInstance();
-		fpsController->SetFastModeKey(DIK_LCONTROL);
-
-		DoEnd();
-		return;
-	}
+    using Op = flow::SystemStep;
+    infoSystem_->finish_work([&](Op op) {
+        switch (op) {
+        case Op::clear_sound: DirectSoundManager::GetBase()->Clear(); break;
+        case Op::retry: {
+            ShaderManager::GetBase()->Clear();
+            if (!infoSystem_->IsPackageMode()) return DoRetry();
+            auto package = packageController_->GetPackageInformation();
+            auto source = package->retry_source();
+            if (source == NULL || source->GetStageInformation() == NULL) {
+                infoSystem_->ResetRetry();
+                return infoSystem_->SetError(L"missing retry stage");
+            }
+            auto old = source->GetStageInformation();
+            ref_count_ptr<StgStageStartData> start = new StgStageStartData();
+            ref_count_ptr<StgStageInformation> stage = new StgStageInformation();
+            stage->SetMainScriptInformation(old->GetMainScriptInformation());
+            stage->SetPlayerScriptInformation(old->GetPlayerScriptInformation());
+            stage->SetStageIndex(old->GetStageIndex());
+            start->SetStageInformation(stage);
+            package->SetNextStageData(start);
+            infoSystem_->ResetRetry();
+            StartStgScene(start);
+            break;
+        }
+        case Op::reset: EFileManager::GetInstance()->ResetArchiveFile(); break;
+        case Op::show_error: {
+            auto error = infoSystem_->GetErrorMessage();
+            if (DirectGraphics::GetBase()->windowed()) ErrorDialog::ShowErrorDialog(error);
+            else Logger::WriteError(error);
+            break;
+        }
+        case Op::stop: EFpsController::GetInstance()->SetFastModeKey(DIK_LCONTROL); DoEnd(); break;
+        default: break;
+        }
+    });
 }
 void StgSystemController::Render()
 {
-	if (infoSystem_->IsError())
-		return;
-
-	int scene = infoSystem_->GetScene();
-	switch (scene) {
-	case StgSystemInformation::SCENE_STG:
-	case StgSystemInformation::SCENE_PACKAGE_CONTROL: {
-		RenderScriptObject();
-		break;
-	}
-	case StgSystemInformation::SCENE_END: {
-		if (endScene_ != NULL)
-			endScene_->Render();
-		break;
-	}
-	case StgSystemInformation::SCENE_REPLAY_SAVE: {
-		if (replaySaveScene_ != NULL)
-			replaySaveScene_->Render();
-		break;
-	}
-	}
+    if (infoSystem_->IsError()) return;
+    using Op = flow::SystemStep;
+    infoSystem_->render([&](Op op) {
+        if (op == Op::objects) RenderScriptObject();
+        if (op == Op::render_end && endScene_ != NULL) endScene_->Render();
+        if (op == Op::render_save && replaySaveScene_ != NULL) replaySaveScene_->Render();
+    });
 	if (auto error = gstd::RuntimeFailure::take(); !error.empty()) {
 		DirectGraphics* graphics = DirectGraphics::GetBase();
 		gstd::ref_count_ptr<DxCamera2D> camera2D = graphics->GetCamera2D();
@@ -179,42 +132,14 @@ void StgSystemController::Render()
 }
 void StgSystemController::RenderScriptObject()
 {
-	int scene = infoSystem_->GetScene();
-	bool bPackageMode = infoSystem_->IsPackageMode();
-	bool bPause = false;
-	if (scene == StgSystemInformation::SCENE_STG) {
-		ref_count_ptr<StgStageInformation> infoStage = stageController_->GetStageInformation();
-		bPause = infoStage->IsPause();
-	}
-
-	if (bPause && !bPackageMode) {
-		//停止
-		stageController_->GetPauseManager()->Render();
-	} else {
-		bool bReplay = false;
-		int countRender = 0;
-		if (scene == StgSystemInformation::SCENE_STG && stageController_ != NULL) {
-			ref_count_ptr<StgStageScriptObjectManager> objectManagerStage = stageController_->GetMainObjectManager();
-			countRender = max(objectManagerStage->GetRenderBucketCapacity() - 1, countRender);
-
-			ref_count_ptr<StgStageInformation> infoStage = stageController_->GetStageInformation();
-			bReplay = infoStage->IsReplay();
-		}
-
-		if (infoSystem_->IsPackageMode()) {
-			ref_count_ptr<DxScriptObjectManager> objectManagerPackage = packageController_->GetMainObjectManager();
-			countRender = max(objectManagerPackage->GetRenderBucketCapacity() - 1, countRender);
-		}
-
-		int invalidPriMin = infoSystem_->GetInvaridRenderPriorityMin();
-		int invalidPriMax = infoSystem_->GetInvaridRenderPriorityMax();
-		if (invalidPriMin < 0 && invalidPriMax < 0) {
-			RenderScriptObject(0, countRender);
-		} else {
-			RenderScriptObject(0, invalidPriMin - 1);
-			RenderScriptObject(invalidPriMax + 1, countRender);
-		}
-	}
+    bool stage = infoSystem_->scene == flow::Scene::stage && stageController_ != NULL;
+    if (stage && stageController_->GetStageInformation()->IsPause() && !infoSystem_->IsPackageMode())
+        return stageController_->GetPauseManager()->Render();
+    int capacity = 0;
+    if (stage) capacity = std::max(0, int(stageController_->GetMainObjectManager()->GetRenderBucketCapacity()) - 1);
+    if (infoSystem_->IsPackageMode())
+        capacity = std::max(capacity, int(packageController_->GetMainObjectManager()->GetRenderBucketCapacity()) - 1);
+    infoSystem_->ranges(capacity, [&](flow::PriorityRange r) { RenderScriptObject(r.first, r.last); });
 }
 void StgSystemController::RenderScriptObject(int priMin, int priMax)
 {
@@ -228,10 +153,6 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 		bPause = infoStage->IsPause();
 	}
 
-	//以下の場合にステージ描画有効とする
-	//・パッケージモードでない(一時停止もステージ処理側で処理するため)
-	//・パッケージスクリプトの場合は、一時停止をパッケージスクリプトで処理するため
-	//　一時停止中はSTGシーンは描画対象外とする
 	bool bValidStage = (scene == StgSystemInformation::SCENE_STG || !infoSystem_->IsPackageMode()) && stageController_ != NULL && !bPause;
 	if (bValidStage) {
 		objectManagerStage = stageController_->GetMainObjectManager();
@@ -243,7 +164,6 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 		objectManagerPackage->PrepareRenderObject();
 	}
 
-	//--------------------------------
 
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	gstd::ref_count_ptr<DxCamera> camera3D = graphics->GetCamera();
@@ -259,8 +179,6 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 		stageInfo = stageController_->GetStageInformation();
 		RECT rcStgFrame = stageInfo->GetStgFrameRect();
 
-		//pause後に、フォーカスリセット値が上書きされていることがあるので
-		//STGシーン用にリセット値を更新する
 		using focus_type = decltype(std::declval<DxCamera2D&>().GetFocusPosition());
 		gstd::ref_count_ptr<focus_type> pos = new focus_type();
 		pos->x = (rcStgFrame.right - rcStgFrame.left) / 2;
@@ -279,7 +197,6 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 
 		stageInfo->SetStgFrameRect(rect);
 		if (scene != StgSystemInformation::SCENE_STG) {
-			//STGシーンでないならカメラ座標をリセットしておく
 			orgFocusPos = woo::focus(camera2D->GetFocusPosition());
 			focusPos = orgFocusPos;
 		}
@@ -289,13 +206,8 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 	int stgWidth = rcStgFrame.right - rcStgFrame.left;
 	int stgHeight = rcStgFrame.bottom - rcStgFrame.top;
 	POINT stgCenter = { rcStgFrame.left + stgWidth / 2, rcStgFrame.top + stgHeight / 2 };
-	int priMinStgFrame = stageInfo->GetStgFrameMinPriority();
-	int priMaxStgFrame = stageInfo->GetStgFrameMaxPriority();
-	int priShot = stageInfo->GetShotObjectPriority();
-	int priItem = stageInfo->GetItemObjectPriority();
-	int priCamera = stageInfo->GetCameraFocusPermitPriority();
 	int invalidPriMin = infoSystem_->GetInvaridRenderPriorityMin();
-	int invalidPriMax = infoSystem_->GetInvaridRenderPriorityMax();
+
 
 	std::vector<bool> listShotValidPriority;
 	std::vector<bool> listItemValidPriority;
@@ -307,7 +219,6 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 	focusPos.x -= stgWidth / 2;
 	focusPos.y -= stgHeight / 2;
 
-	//フォグ設定
 	bool bFogEnable = false;
 	D3DCOLOR fogColor = D3DCOLOR_ARGB(255, 255, 255, 255);
 	float fogStart = 0;
@@ -326,17 +237,16 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 
 	graphics->SetVertexFog(bFogEnable, fogColor, fogStart, fogEnd);
 
-	//描画開始前リセット
 	camera2D->SetEnable(false);
 	camera2D->Reset();
 	graphics->ResetViewPort();
 
 	bool bClearZBufferFor2DCoordinate = false;
-	bool bRunMinStgFrame = false;
-	bool bRunMaxStgFrame = false;
-	for (int iPri = priMin; iPri <= priMax; iPri++) {
-		if (iPri >= priMinStgFrame && !bRunMinStgFrame) {
-			//STGフレーム開始
+
+
+    using Layer = flow::Layer;
+    flow::render_layers(*stageInfo, {priMin, priMax}, [&](Layer layer, int iPri) {
+        if (layer == Layer::enter) {
 			if (bValidStage && iPri < invalidPriMin)
 				graphics->ClearRenderTarget(rcStgFrame);
 
@@ -354,24 +264,20 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 
 			graphics->SetViewPort(rcStgFrame.left, rcStgFrame.top, stgWidth, stgHeight);
 
-			bRunMinStgFrame = true;
+
 			bClearZBufferFor2DCoordinate = false;
 		}
 
-		if (objectManagerStage != NULL && !bPause) {
-			//シェーダ設定
+		if (layer == Layer::stage && objectManagerStage != NULL && !bPause) {
 			ref_count_ptr<Shader> shader = objectManagerStage->GetShader(iPri);
 			if (shader != NULL) {
 				shader->Begin();
 			}
 
-			//ステージ描画
-			if (listShotValidPriority[iPri]) {
-				//弾描画
+			if (iPri < listShotValidPriority.size() && listShotValidPriority[iPri]) {
 				stageController_->GetShotManager()->Render(iPri);
 			}
-			if (listItemValidPriority[iPri]) {
-				//アイテム描画
+			if (iPri < listItemValidPriority.size() && listItemValidPriority[iPri]) {
 				stageController_->GetItemManager()->Render(iPri);
 			}
 
@@ -382,9 +288,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 			}
 		}
 
-		//パッケージ
-		if (objectManagerPackage != NULL) {
-			//シェーダ設定
+		if (layer == Layer::package && objectManagerPackage != NULL) {
 			ref_count_ptr<Shader> shader = objectManagerPackage->GetShader(iPri);
 			if (shader != NULL) {
 				shader->Begin();
@@ -396,27 +300,25 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 			}
 		}
 
-		if (iPri == priCamera) {
+		if (layer == Layer::center) {
 			camera2D->SetFocus(stgCenter.x, stgCenter.y);
 			camera2D->SetRatio(1);
 			camera2D->SetAngleZ(0);
 		}
-		if (iPri >= priMaxStgFrame && !bRunMaxStgFrame) {
-			//STGフレーム終了
+		if (layer == Layer::exit) {
 			camera2D->SetEnable(false);
 			camera2D->Reset();
 			graphics->ResetViewPort();
 
-			bRunMaxStgFrame = true;
+
 			bClearZBufferFor2DCoordinate = false;
 		}
-	}
+    });
 	camera2D->SetFocus(orgFocusPos.x, orgFocusPos.y);
 	camera2D->SetRatioX(focusRatioX);
 	camera2D->SetRatioY(focusRatioY);
 	camera2D->SetAngleZ(focusAngleZ);
 
-	//--------------------------------
 	if (objectManagerStage != NULL)
 		objectManagerStage->ClearRenderObject();
 	if (objectManagerPackage != NULL)
@@ -424,63 +326,31 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 }
 void StgSystemController::_ControlScene()
 {
-	if (infoSystem_->IsPackageMode()) {
-		packageController_->Work();
-
-		ref_count_ptr<StgPackageInformation> infoPackage = packageController_->GetPackageInformation();
-		if (infoPackage->IsEnd()) {
-			infoSystem_->SetStgEnd();
-		}
-	}
-
-	int scene = infoSystem_->GetScene();
-	switch (scene) {
-	case StgSystemInformation::SCENE_STG: {
-		ref_count_ptr<StgStageInformation> infoStage = stageController_->GetStageInformation();
-		if (!infoStage->IsEnd())
-			stageController_->Work();
-
-		if (infoStage->IsEnd()) {
-			//次ステージへ
-			stageController_->CloseScene();
-			if (infoSystem_->IsPackageMode()) {
-				stageController_->RenderToTransitionTexture();
-				if (infoStage->GetResult() == StgStageInformation::RESULT_UNKNOWN) {
-					int sceneResult = StgStageInformation::RESULT_CLEARED;
-					ref_count_ptr<StgPlayerObject>::unsync objPlayer = stageController_->GetPlayerObject();
-					if (objPlayer != NULL) {
-						int statePlayer = objPlayer->GetState();
-						if (statePlayer == StgPlayerObject::STATE_END)
-							sceneResult = StgStageInformation::RESULT_PLAYER_DOWN;
-					}
-					infoStage->SetResult(sceneResult);
-				}
-				infoSystem_->SetScene(StgSystemInformation::SCENE_PACKAGE_CONTROL);
-
-				ref_count_ptr<StgPackageInformation> infoPackage = packageController_->GetPackageInformation();
-				infoPackage->FinishCurrentStage();
-			} else {
-				TransStgEndScene();
-			}
-		}
-		break;
-	}
-	case StgSystemInformation::SCENE_END:
-		endScene_->Work();
-		break;
-	case StgSystemInformation::SCENE_REPLAY_SAVE:
-		replaySaveScene_->Work();
-		break;
-	}
-
-	if (infoSystem_->IsPackageMode()) {
-		//シーン変化時には即座にパッケージ管理機能を実行する
-		//パッケージスクリプト内で起動するシーン遷移の描画などが追いつかなくなるため
-		if (scene != infoSystem_->GetScene()) {
-			packageController_->Work();
-		}
-	}
-
+    using Op = flow::SystemStep;
+    ref_count_ptr<StgStageInformation> stage;
+    infoSystem_->control(infoSystem_->IsPackageMode(), [&](Op op) {
+        switch (op) {
+        case Op::package:
+            packageController_->Work();
+            if (packageController_->GetPackageInformation()->IsEnd()) infoSystem_->SetStgEnd();
+            break;
+        case Op::package_again: packageController_->Work(); break;
+        case Op::stage: stageController_->Work(); break;
+        case Op::close: stageController_->CloseScene(); break;
+        case Op::transition: stageController_->RenderToTransitionTexture(); break;
+        case Op::finish: packageController_->GetPackageInformation()->FinishCurrentStage(); break;
+        case Op::go_end: TransStgEndScene(); break;
+        case Op::end: if (endScene_ != NULL) endScene_->Work(); break;
+        case Op::save: if (replaySaveScene_ != NULL) replaySaveScene_->Work(); break;
+        default: break;
+        }
+    }, [&]() -> flow::StageState* {
+        if (stageController_ != NULL) stage = stageController_->GetStageInformation();
+        return stage.GetPointer();
+    }, [&] {
+        auto player = stageController_->GetPlayerObject();
+        return player != NULL && player->GetState() == StgPlayerObject::STATE_END;
+    });
 }
 void StgSystemController::StartStgScene(ref_count_ptr<StgStageInformation> infoStage, ref_count_ptr<ReplayInformation::StageData> replayStageData)
 {
@@ -494,176 +364,80 @@ void StgSystemController::StartStgScene(ref_count_ptr<StgStageStartData> startDa
 	EDirectInput* input = EDirectInput::GetInstance();
 	input->ClearKeyState();
 
-	infoSystem_->SetScene(StgSystemInformation::SCENE_STG);
-	stageController_ = new StgStageController(this);
-
-	stageController_->Initialize(startData);
+    infoSystem_->enter_stage([&] {
+        stageController_ = new StgStageController(this);
+        stageController_->Initialize(startData);
+    });
 }
 void StgSystemController::TransStgEndScene()
 {
-	bool bReplay = false;
-	if (stageController_ != NULL) {
-		ref_count_ptr<StgStageInformation> infoStage = stageController_->GetStageInformation();
-		bReplay = infoStage->IsReplay();
-	}
-
-	if (!bReplay) {
-		ref_count_ptr<ReplayInformation> infoReplay = CreateReplayInformation();
-		if (infoReplay == NULL) return;
-		infoSystem_->SetActiveReplayInformation(infoReplay);
-		endScene_ = new StgEndScene(this);
-		endScene_->Start();
-		infoSystem_->SetScene(StgSystemInformation::SCENE_END);
-	} else {
-		infoSystem_->SetStgEnd();
-	}
+    infoSystem_->enter_end(stageController_ != NULL && stageController_->GetStageInformation()->IsReplay(), [&] {
+        auto replay = CreateReplayInformation();
+        if (replay == NULL) return false;
+        infoSystem_->SetActiveReplayInformation(replay);
+        endScene_ = new StgEndScene(this);
+        endScene_->Start();
+        return true;
+    });
 }
-
 void StgSystemController::TransReplaySaveScene()
 {
-	replaySaveScene_ = new StgReplaySaveScene(this);
-	replaySaveScene_->Start();
-	infoSystem_->SetScene(StgSystemInformation::SCENE_REPLAY_SAVE);
+    infoSystem_->enter_save([&] {
+        replaySaveScene_ = new StgReplaySaveScene(this);
+        replaySaveScene_->Start();
+    });
 }
-
 ref_count_ptr<ReplayInformation> StgSystemController::CreateReplayInformation()
 {
 	ref_count_ptr<ReplayInformation> res = new ReplayInformation();
 
-	//メインスクリプト関連
 	if (stageController_ == NULL) { infoSystem_->SetError(L"no stage to record"); return {}; }
 	ref_count_ptr<StgStageInformation> infoLastStage = stageController_->GetStageInformation();
 	if (infoLastStage == NULL || infoLastStage->GetPlayerScriptInformation() == NULL || infoLastStage->GetReplayData() == NULL)
 		{ infoSystem_->SetError(L"incomplete replay stage"); return {}; }
-	ref_count_ptr<ScriptInformation> infoMain = infoSystem_->GetMainScriptInformation();
-	std::wstring pathMainScript = infoMain->GetScriptPath();
-	std::wstring nameMainScript = PathProperty::GetFileName(pathMainScript);
-
-	//自機関連
-	ref_count_ptr<ScriptInformation> infoPlayer = infoLastStage->GetPlayerScriptInformation();
-	std::wstring pathPlayerScript = infoPlayer->GetScriptPath();
-	std::wstring filenamePlayerScript = PathProperty::GetFileName(pathPlayerScript);
-	res->SetPlayerScriptFileName(filenamePlayerScript);
-	res->SetPlayerScriptID(infoPlayer->GetID());
-	res->SetPlayerScriptReplayName(infoPlayer->GetReplayName());
-
-	//システム関連
-	_int64 totalScore = infoLastStage->GetScore();
-	double fpsAvarage = 0;
-
-	//ステージ
-	if (infoSystem_->IsPackageMode()) {
-		ref_count_ptr<StgPackageInformation> infoPackage = packageController_->GetPackageInformation();
-		std::vector<ref_count_ptr<StgStageStartData>> listStageData = infoPackage->GetStageDataList();
-		for (int iStage = 0; iStage < listStageData.size(); iStage++) {
-			ref_count_ptr<StgStageStartData> stageData = listStageData[iStage];
-			if (stageData == NULL) { infoSystem_->SetError(L"missing replay stage"); return {}; }
-			ref_count_ptr<StgStageInformation> infoStage = stageData->GetStageInformation();
-			if (infoStage == NULL || infoStage->GetReplayData() == NULL) { infoSystem_->SetError(L"incomplete replay stage"); return {}; }
-			ref_count_ptr<ReplayInformation::StageData> replayStageData = infoStage->GetReplayData();
-			res->SetStageData(infoStage->GetStageIndex(), replayStageData);
-
-			fpsAvarage += replayStageData->GetFramePerSecondAvarage();
-		}
-		if (listStageData.size() > 0)
-			fpsAvarage = fpsAvarage / listStageData.size();
-	} else {
-		ref_count_ptr<StgStageController> stageController = stageController_;
-		ref_count_ptr<ReplayInformation::StageData> replayStageData = infoLastStage->GetReplayData();
-		res->SetStageData(0, replayStageData);
-		fpsAvarage = replayStageData->GetFramePerSecondAvarage();
-	}
-
-	SYSTEMTIME sysTime;
-	GetLocalTime(&sysTime);
-	res->SetDate(sysTime);
-	res->SetTotalScore(totalScore);
-	res->SetAvarageFps(fpsAvarage);
-
-	return res;
+    auto player = infoLastStage->GetPlayerScriptInformation();
+    flow::ActiveReplay active;
+    active.header.player_file = PathProperty::GetFileName(player->GetScriptPath());
+    active.header.player_id = player->GetID();
+    active.header.player_replay_name = player->GetReplayName();
+    if (infoSystem_->IsPackageMode()) {
+        auto package = packageController_->GetPackageInformation();
+        auto read = [&](auto const& start) -> std::optional<std::pair<int, ref_count_ptr<ReplayInformation::StageData>>> {
+            if (start == NULL) { infoSystem_->SetError(L"missing replay stage"); return {}; }
+            auto stage = start->GetStageInformation();
+            if (stage == NULL || stage->GetReplayData() == NULL)
+                { infoSystem_->SetError(L"incomplete replay stage"); return {}; }
+            return std::pair{stage->GetStageIndex(), stage->GetReplayData()};
+        };
+        if (!active.collect(package->GetStageDataList(), read, [&](int id, auto data) { res->SetStageData(id, data); })) return {};
+    } else {
+        res->SetStageData(0, infoLastStage->GetReplayData());
+        active.append(*infoLastStage->GetReplayData());
+    }
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    static_cast<flow::ReplayHeader&>(*res) = active.finish(infoLastStage->GetScore(), std::bit_cast<flow::ReplayDate>(now));
+    return res;
 }
-
 void StgSystemController::TerminateScriptAll()
 {
-	std::wstring error = L"force terminate";
-	if (packageController_ != NULL) {
-		ref_count_ptr<ScriptManager> scriptManager = packageController_->GetScriptManager();
-		if (scriptManager != NULL)
-			scriptManager->TerminateScriptAll(error);
-	}
-
-	if (stageController_ != NULL) {
-		ScriptManager* scriptManager = stageController_->GetScriptManagerP();
-		if (scriptManager != NULL)
-			scriptManager->TerminateScriptAll(error);
-
-		ref_count_ptr<StgPauseScene> pauseScene = stageController_->GetPauseManager();
-		if (pauseScene != NULL) {
-			ref_count_ptr<ScriptManager> pauseScriptManager = pauseScene->GetScriptManager();
-			if (pauseScriptManager != NULL)
-				pauseScriptManager->TerminateScriptAll(error);
-		}
-	}
-
-	if (endScene_ != NULL) {
-		ref_count_ptr<ScriptManager> scriptManager = endScene_->GetScriptManager();
-		if (scriptManager != NULL)
-			scriptManager->TerminateScriptAll(error);
-	}
-
-	if (replaySaveScene_ != NULL) {
-		ref_count_ptr<ScriptManager> scriptManager = replaySaveScene_->GetScriptManager();
-		if (scriptManager != NULL)
-			scriptManager->TerminateScriptAll(error);
-	}
+    using G = flow::ScriptGroup;
+    using flow::terminate_all;
+    terminate_all([&](G group, std::wstring const& reason) {
+        auto stop = [&](auto* manager) { if (manager) manager->TerminateScriptAll(reason); };
+        if (group == G::package && packageController_ != NULL) stop(packageController_->GetScriptManager().GetPointer());
+        if (group == G::stage && stageController_ != NULL) stop(stageController_->GetScriptManagerP());
+        if (group == G::pause && stageController_ != NULL) {
+            auto pause = stageController_->GetPauseManager();
+            if (pause != NULL) stop(pause->GetScriptManager().GetPointer());
+        }
+        if (group == G::end && endScene_ != NULL) stop(endScene_->GetScriptManager().GetPointer());
+        if (group == G::save && replaySaveScene_ != NULL) stop(replaySaveScene_->GetScriptManager().GetPointer());
+    });
 }
-
-/**********************************************************
-//StgSystemInformation
-**********************************************************/
-StgSystemInformation::StgSystemInformation()
-{
-	scene_ = SCENE_NULL;
-	bEndStg_ = false;
-	bRetry_ = false;
-
-	invalidPriMin_ = -1;
-	invalidPriMax_ = -1;
-
-	pathPauseScript_ = EPathProperty::GetStgDefaultScriptDirectory() + L"Default_Pause.txt";
-	pathEndSceneScript_ = EPathProperty::GetStgDefaultScriptDirectory() + L"Default_EndScene.txt";
-	pathReplaySaveSceneScript_ = EPathProperty::GetStgDefaultScriptDirectory() + L"Default_ReplaySaveScene.txt";
-}
-StgSystemInformation::~StgSystemInformation()
-{
-}
-std::wstring StgSystemInformation::GetErrorMessage()
-{
-	gstd::Lock guard(errorLock_);
-	std::wstring res = L"";
-	std::list<std::wstring>::iterator itr = listError_.begin();
-	for (; itr != listError_.end(); itr++) {
-		std::wstring str = (*itr);
-		if (str == L"Retry")
-			continue;
-		res += str + L"\r\n" + L"\r\n";
-	}
-	return res;
-}
-bool StgSystemInformation::IsPackageMode()
-{
-	bool res = infoMain_->GetType() == ScriptInformation::TYPE_PACKAGE;
-	return res;
-}
-void StgSystemInformation::ResetRetry()
-{
-	bEndStg_ = false;
-	bRetry_ = false;
-	gstd::Lock guard(errorLock_);
-	listError_.clear();
-}
-void StgSystemInformation::SetInvaridRenderPriority(int priMin, int priMax)
-{
-	invalidPriMin_ = priMin;
-	invalidPriMax_ = priMax;
-}
+StgSystemInformation::StgSystemInformation() : SystemState(EPathProperty::GetStgDefaultScriptDirectory()) {}
+StgSystemInformation::~StgSystemInformation() = default;
+std::wstring StgSystemInformation::GetErrorMessage() { return errors.text(); }
+bool StgSystemInformation::IsPackageMode() { return infoMain_ != NULL && infoMain_->GetType() == ScriptInformation::TYPE_PACKAGE; }
+void StgSystemInformation::ResetRetry() { reset_retry(); }
+void StgSystemInformation::SetInvaridRenderPriority(int low, int high) { invalid = {low, high}; }

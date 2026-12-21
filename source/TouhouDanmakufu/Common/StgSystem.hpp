@@ -2,6 +2,7 @@
 #define __TOUHOUDANMAKUFU_DNHSTG_SYSTEM__
 
 #include "StgCommon.hpp"
+import dnc.engine.stg.session;
 #include "StgEnemy.hpp"
 #include "StgIntersection.hpp"
 #include "StgItem.hpp"
@@ -72,7 +73,7 @@ protected:
 /**********************************************************
 //StgSystemInformation
 **********************************************************/
-class StgSystemInformation {
+class StgSystemInformation : public engine::stg::SystemState {
 public:
 	enum {
 		SCENE_NULL,
@@ -88,22 +89,22 @@ public:
 
 	bool IsPackageMode();
 	void ResetRetry();
-	int GetScene() { return scene_; }
-	void SetScene(int scene) { scene_ = scene; }
-	bool IsStgEnd() { return bEndStg_; }
-	void SetStgEnd() { bEndStg_ = true; }
-	bool IsRetry() { return bRetry_; }
-	void SetRetry() { bRetry_ = true; }
-	bool IsError() { gstd::Lock guard(errorLock_); return !listError_.empty(); }
-	void SetError(std::wstring error) { gstd::Lock guard(errorLock_); listError_.push_back(error); }
+	int GetScene() { return int(this->scene); }
+	void SetScene(int scene) { this->scene = engine::stg::Scene(scene); }
+	bool IsStgEnd() { return this->ended; }
+	void SetStgEnd() { this->ended = true; }
+	bool IsRetry() { return this->retry; }
+	void SetRetry() { this->retry = true; }
+	bool IsError() { return errors.pending(); }
+	void SetError(std::wstring error) { errors.push(std::move(error)); }
 	std::wstring GetErrorMessage();
 
-	std::wstring GetPauseScriptPath() { return pathPauseScript_; }
-	void SetPauseScriptPath(std::wstring path) { pathPauseScript_ = path; }
-	std::wstring GetEndSceneScriptPath() { return pathEndSceneScript_; }
-	void SetEndSceneScriptPath(std::wstring path) { pathEndSceneScript_ = path; }
-	std::wstring GetReplaySaveSceneScriptPath() { return pathReplaySaveSceneScript_; }
-	void SetReplaySaveSceneScriptPath(std::wstring path) { pathReplaySaveSceneScript_ = path; }
+	std::wstring GetPauseScriptPath() { return this->pause_path; }
+	void SetPauseScriptPath(std::wstring path) { this->pause_path = path; }
+	std::wstring GetEndSceneScriptPath() { return this->end_path; }
+	void SetEndSceneScriptPath(std::wstring path) { this->end_path = path; }
+	std::wstring GetReplaySaveSceneScriptPath() { return this->save_path; }
+	void SetReplaySaveSceneScriptPath(std::wstring path) { this->save_path = path; }
 
 	ref_count_ptr<ScriptInformation> GetMainScriptInformation() { return infoMain_; }
 	void SetMainScriptInformation(ref_count_ptr<ScriptInformation> info) { infoMain_ = info; }
@@ -112,29 +113,16 @@ public:
 	void SetActiveReplayInformation(ref_count_ptr<ReplayInformation> info) { infoReplayActive_ = info; }
 
 	void SetInvaridRenderPriority(int priMin, int priMax);
-	int GetInvaridRenderPriorityMin() { return invalidPriMin_; }
-	int GetInvaridRenderPriorityMax() { return invalidPriMax_; }
+	int GetInvaridRenderPriorityMin() { return this->invalid.first; }
+	int GetInvaridRenderPriorityMax() { return this->invalid.last; }
 
-	void AddReplayTargetKey(int id) { listReplayTargetKey_.insert(id); }
-	std::set<int> GetReplayTargetKeyList() { return listReplayTargetKey_; }
+	void AddReplayTargetKey(int id) { this->keys.insert(id); }
+	std::set<int> GetReplayTargetKeyList() { return this->keys; }
 
 private:
-	int scene_;
-	bool bEndStg_;
-	bool bRetry_;
-
-	std::wstring pathPauseScript_;
-	std::wstring pathEndSceneScript_;
-	std::wstring pathReplaySaveSceneScript_;
-
-	gstd::CriticalSection errorLock_;
-	std::list<std::wstring> listError_;
 	ref_count_ptr<ScriptInformation> infoMain_;
 	ref_count_ptr<ReplayInformation> infoReplayActive_; //アクティブリプレイ情報
 
-	int invalidPriMin_;
-	int invalidPriMax_;
-	std::set<int> listReplayTargetKey_;
 };
 
 #endif

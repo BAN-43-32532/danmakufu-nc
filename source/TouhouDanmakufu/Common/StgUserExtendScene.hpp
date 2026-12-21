@@ -2,6 +2,7 @@
 #define __TOUHOUDANMAKUFU_DNHSTG_USER_EXTEND_SCENE__
 
 #include "StgCommon.hpp"
+import dnc.engine.stg.session;
 #include "StgControlScript.hpp"
 
 /**********************************************************
@@ -10,7 +11,7 @@
 class StgUserExtendSceneScriptManager;
 class StgUserExtendScene {
 public:
-	StgUserExtendScene(StgSystemController* controller);
+	StgUserExtendScene(StgSystemController* controller, engine::stg::Extension kind);
 	virtual ~StgUserExtendScene();
 	ref_count_ptr<StgUserExtendSceneScriptManager> GetScriptManager() { return scriptManager_; }
 
@@ -21,10 +22,10 @@ public:
 	virtual void Finish();
 
 protected:
+    engine::stg::Extension kind_;
 	void _InitializeTransitionTexture();
 	void _InitializeScript(std::wstring path, int type);
 	void _CallScriptMainLoop();
-	void _CallScriptFinalize();
 	void _AddRelativeManager();
 
 	StgSystemController* systemController_;
@@ -77,10 +78,7 @@ public:
 	StgPauseScene(StgSystemController* controller);
 	virtual ~StgPauseScene();
 
-	virtual void Work();
 
-	virtual void Start();
-	virtual void Finish();
 };
 
 class StgPauseSceneScript : public StgUserExtendSceneScript {
@@ -103,10 +101,7 @@ public:
 	StgEndScene(StgSystemController* controller);
 	virtual ~StgEndScene();
 
-	void Work();
 
-	void Start();
-	void Finish();
 };
 
 /**********************************************************
@@ -132,10 +127,7 @@ public:
 	StgReplaySaveScene(StgSystemController* controller);
 	virtual ~StgReplaySaveScene();
 
-	void Work();
 
-	void Start();
-	void Finish();
 };
 
 /**********************************************************
