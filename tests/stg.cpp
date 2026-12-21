@@ -251,12 +251,15 @@ ShotData /* two */ {id=3 rect=(0,0,30,60) angular_velocity=-1.5 delay_color=(4,5
   check(shots.entries[3].get() == &three);
   ItemDataTable          items;
   std::string_view const text = R"(#UserItemData
-item_image="file.png"
+item_image="./../../img/file.png"
 ItemData {id=2 type=5 out=(1,2,3,4) rect=(1,1,20,20) render=ADD alpha=80
 AnimationData {animation_data=(1,1,2,3,4) animation_data=(3,5,6,7,8)}}
 ItemData {id=7}
 )";
-  check(parse_item_data(text, L"defs.txt", items, [](auto const&) { return 0; }).has_value());
+  check(parse_item_data(text, L"root/sub/defs.txt", items, [](auto const& path) {
+    check(path == L"root/sub/../../img/file.png");
+    return 0;
+  }).has_value());
   auto const& item = *items.entries[2];
   check(item.type_item == 5 && item.out_rect == RectI{1, 2, 3, 4} && item.render_blend == 2 && item.alpha == 80);
   check(
