@@ -58,10 +58,10 @@ auto TextureData::load_image(std::wstring const& path, std::vector<std::byte> by
   }
   auto decoded = engine::image::decode(bytes);
   if (!decoded) return std::unexpected(L"Image decoding failed");
-  engine::image::apply_color_key(*decoded, path.find(L".bmp") != std::wstring::npos);
+  image->keyed = engine::preload::bmp_color_key(path);
+  engine::image::apply_color_key(*decoded, image->keyed);
   infoImage_    = {decoded->width, decoded->height};
   image->pixels = std::move(*decoded);
-  image->keyed = path.find(L".bmp") != std::wstring::npos;
   image->encoded = std::move(bytes);
   return {};
 }

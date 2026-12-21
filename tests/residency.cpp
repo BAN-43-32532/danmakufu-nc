@@ -45,7 +45,7 @@ auto restore_batch(std::string const& backend) -> void {
   engine::preload::PreloadManifest manifest;
   manifest.fonts.push_back({"Score 001122", {}});
   for (unsigned i = 0; i < 4; ++i) {
-    auto path = (root / (std::to_string(i) + ".bmp")).generic_wstring();
+    auto path = (root / (std::to_string(i) + (i ? ".bmp" : ".BmP"))).generic_wstring();
     auto pixels = make_image(static_cast<std::uint8_t>(i + 1));
     check(engine::vfs::write_file_atomic(path, pixels->encoded));
     manifest.textures.push_back(path);
@@ -56,7 +56,35 @@ auto restore_batch(std::string const& backend) -> void {
   session.scene(1);
   check(session.images.size() == 4 && session.atlas.rasterizations());
   auto image = session.find_preloaded(manifest.textures[0], make_image(1)->encoded);
-  check(image && image->handle.generation && image->pixels.rgba.empty());
+  check(image && image->handle.generation && image->pixels.rgba.empty() && image->keyed);
+  static_assert(engine::preload::bmp_color_key(L"texture.BMP"));
+  static_assert(!engine::preload::bmp_color_key(L"folder.bmp/texture.png"));
+
+  // Restart with the same catalog ticket. A previous queue must not become valid again.
+  session.warmup.cancel();
+  check(bool(session.warmup.start({}, jobs, catalog, vfs, L"")));
+  check(!session.find_preloaded(manifest.textures[2], make_image(3)->encoded));
+  std::barrier gate(2);
+  constexpr int rounds = 512;
+  std::jthread reader([&] {
+    for (int i = 0; i < rounds; ++i) {
+      {
+        std::lock_guard lock(session.published_mutex);
+        session.published[manifest.textures[0]] = image;
+      }
+      gate.arrive_and_wait();
+      check(!session.find_preloaded(manifest.textures[0], image->encoded));
+      gate.arrive_and_wait();
+    }
+  });
+  for (int i = 0; i < rounds; ++i) {
+    gate.arrive_and_wait();
+    session.warmup.cancel();
+    if (i % 2) catalog.change([] { return true; });
+    check(bool(session.warmup.start({}, jobs, catalog, vfs, L"")));
+    gate.arrive_and_wait();
+  }
+  reader.join();
   catalog.change([] { return true; });
   check(!session.find_preloaded(manifest.textures[1], make_image(2)->encoded));
   check(session.start() && !image->handle.generation && session.resolve(image).generation);

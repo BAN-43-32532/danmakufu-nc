@@ -8,6 +8,15 @@ import dnc.engine.shader;
 import dnc.engine.text;
 
 export namespace engine::preload {
+[[nodiscard]] constexpr auto bmp_color_key(std::wstring_view path) noexcept -> bool {
+  if (path.size() < 4) return false;
+  auto const ext = path.substr(path.size() - 4);
+  return ext[0] == L'.'
+      && (ext[1] == L'b' || ext[1] == L'B')
+      && (ext[2] == L'm' || ext[2] == L'M')
+      && (ext[3] == L'p' || ext[3] == L'P');
+}
+
 struct FontWarmup {
   std::string     utf8;
   text::TextStyle style;
@@ -20,7 +29,7 @@ struct PreloadManifest {
 
 struct DecodedTexture {
   std::wstring           path;
-  std::uint64_t          ticket{};
+  std::uint64_t          ticket{}, queue_id{};
   image::Image           pixels;
   std::vector<std::byte> encoded;
   bool                   keyed{};
@@ -33,7 +42,7 @@ struct GpuImage {
   std::vector<std::byte>       encoded;
   bool                         keyed{};
   graphics::SceneEpoch::Stamp  stamp;
-  std::uint64_t                cost{}, ticket{};
+  std::uint64_t                cost{}, ticket{}, queue_id{};
   bool                         target{}, glyph{};
   text::glyph_page             page;
   graphics::TextureHandle      handle{}, mip{};
@@ -56,9 +65,18 @@ class Queue {
     std::atomic<std::size_t>    pending{};
   };
 
+  mutable std::mutex      control_;
+  std::uint64_t           queue_id_{};
   std::shared_ptr<State>  state_;
   content::Catalog*       catalog_{};
   std::vector<FontWarmup> fonts_;
+
+  auto reset_locked() noexcept -> void {
+    if (state_) state_->cancelled = true;
+    state_.reset();
+    catalog_ = nullptr;
+    fonts_.clear();
+  }
 
  public:
   Queue()                                = default;
@@ -68,15 +86,19 @@ class Queue {
   ~Queue() { cancel(); }
 
   auto cancel() noexcept -> void {
-    if (state_) state_->cancelled = true;
-    state_.reset();
-    fonts_.clear();
+    std::lock_guard lock(control_);
+    reset_locked();
   }
 
-  [[nodiscard]] auto pending() const noexcept -> std::size_t { return state_ ? state_->pending.load() : 0; }
+  [[nodiscard]] auto pending() const noexcept -> std::size_t {
+    std::lock_guard lock(control_);
+    return state_ ? state_->pending.load() : 0;
+  }
 
-  [[nodiscard]] auto valid(std::uint64_t ticket) const -> bool {
-    return !ticket || (state_ && catalog_->valid(ticket));
+  [[nodiscard]] auto valid(std::uint64_t ticket, std::uint64_t queue_id = 0) const -> bool {
+    if (!ticket) return true;
+    std::lock_guard lock(control_);
+    return state_ && (!queue_id || queue_id == queue_id_) && catalog_->valid(ticket);
   }
 
   auto start(
@@ -159,17 +181,18 @@ struct Residency {
     if (ready.empty()) return {};
     std::vector<std::shared_ptr<GpuImage>> batch;
     for (auto& value: ready) {
-      auto item     = std::make_unique<GpuImage>();
-      item->pixels  = std::move(value.pixels);
-      item->encoded = std::move(value.encoded);
-      item->keyed   = value.keyed;
-      item->ticket  = value.ticket;
+      auto item      = std::make_unique<GpuImage>();
+      item->pixels   = std::move(value.pixels);
+      item->encoded  = std::move(value.encoded);
+      item->keyed    = value.keyed;
+      item->ticket   = value.ticket;
+      item->queue_id = value.queue_id;
       batch.emplace_back(std::move(item));
     }
     if (auto ok = upload(gpu, batch); !ok) return ok;
     std::lock_guard lock(published_mutex);
     for (std::size_t i = 0; i < batch.size(); ++i) {
-      if (warmup.valid(batch[i]->ticket)) published[ready[i].path] = batch[i];
+      if (warmup.valid(batch[i]->ticket, batch[i]->queue_id)) published[ready[i].path] = batch[i];
       else batch[i]->stamp = {};
     }
     return {};

@@ -181,7 +181,7 @@ auto GraphicsSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) 
   if (!image->target && !image->handle.generation && !image->mip.generation) {
     // Compare source bytes, not paths: scripts may replace a file between loads.
     for (auto& old : images) {
-      if (old.use_count() != 1 || old->target || !warmup.valid(old->ticket) || epoch_.expired(old->stamp) ||
+      if (old.use_count() != 1 || old->target || !warmup.valid(old->ticket,old->queue_id) || epoch_.expired(old->stamp) ||
           old->keyed != image->keyed || old->encoded != image->encoded) continue;
       image->handle = old->handle;
       image->mip = old->mip;
@@ -468,27 +468,24 @@ auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::
     ++draws;
     adjacent_sprite=!image||!image->target;
     if(!image)return;
-    d.texture=d.projected&&!image->target?image->mip:image->handle;
     if(!image->glyph&&d.texture.generation) epoch_.touch(image->stamp);
     else pending_.push_back({batches_.size(),frame.passes.size()-1,rows.size()-1,owner});
   };
   auto sampler = gfx::resolve_sprite_sampler(sprite_filter, filter == DirectGraphics::MODE_TEXTURE_FILTER_LINEAR);
-  bool strip=type==D3DPT_TRIANGLESTRIP&&count==2;
-  bool list=type==D3DPT_TRIANGLELIST&&count%2==0;
+  bool strip=type==D3DPT_TRIANGLESTRIP&&count==2, list=type==D3DPT_TRIANGLELIST&&count%2==0;
   if(!format&&(sprite||fill==D3DFILL_SOLID)&&(strip||list)&&indices.empty()&&!depth&&cull==D3DCULL_NONE&&fill!=D3DFILL_POINT&&fill!=D3DFILL_WIREFRAME
       &&!binding.shader.generation&&(!image||(!image->glyph&&!image->target))){
     auto src=static_cast<VERTEX_TLX const*>(vertices);
-    // Item streams are emitted as 0,2,1,1,2,3. Preserve the logical list draw
-    // and reject a truncated or non-rectangular batch before publishing it.
     auto corners=[&](int i){
       auto* v=src+i*3;
       return std::array{v[0],v[list?2:1],v[list?1:2],v[list?5:3]};
     };
     bool valid=true;
     for(int i=0;i<count;i+=2){
-      auto v=corners(i);
       auto const* q=src+i*3;
+      if(q[0].diffuse_color!=q[1].diffuse_color || (list && q[1].position.x!=q[4].position.x)){valid=false;break;}
       if(list&&(std::memcmp(q+1,q+4,sizeof(*q))||std::memcmp(q+2,q+3,sizeof(*q)))){valid=false;break;}
+      auto v=corners(i);
       if(v[0].diffuse_color!=v[1].diffuse_color||v[0].diffuse_color!=v[2].diffuse_color||v[0].diffuse_color!=v[3].diffuse_color
         ||v[0].texcoord.x!=v[2].texcoord.x||v[0].texcoord.y!=v[1].texcoord.y
         ||v[3].texcoord.x!=v[1].texcoord.x||v[3].texcoord.y!=v[2].texcoord.y){valid=false;break;}
@@ -509,6 +506,7 @@ auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::
         run.sampler=sampler;
         run.alpha_threshold=threshold;
         run.comparison=comparison;
+        if(image)run.texture=image->handle;
         publish(run);
       }
       rows.back().instance_count+=count/2;
@@ -624,10 +622,10 @@ auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::
       break;
     case D3DPT_POINTLIST: emit(i); break;
     }
+  if (image) draw.texture=draw.projected&&!image->target?image->mip:image->handle;
   if (previous && rows.size()>1 && gfx::merge_triangles(arena_,rows[rows.size()-2],draw)) {
-    rows.pop_back();
-    adjacent_sprite=true;
-    return;
+    if(image&&!image->glyph&&draw.texture.generation)epoch_.touch(image->stamp);
+    rows.pop_back(); adjacent_sprite=true; return;
   }
   publish(draw);
   meshes += format >= 2;

@@ -1294,6 +1294,24 @@ void graphics_pipeline(directx::GraphicsSession& session) {
   }
   check(session.images.empty()&&session.retirement.steps>=128&&session.finish_retirements());
   check(!session.retirement.pending);
+
+  auto a = first.asset(), b = second.asset();
+  a->pixels = {1,1,{1,2,3,255}};
+  b->pixels = {1,1,{4,5,6,255}};
+  check(session.preload(std::array{a,b}));
+  check(a->handle.generation && b->handle.generation && a->handle != b->handle);
+  auto fan = [&](auto& tex) { session.draw_data(D3DPT_TRIANGLEFAN,2,quad.data(),{},&tex,0,false); };
+  fan(first);
+  auto& batch = session.frame.passes.back().draws;
+  auto const used = a->stamp.use;
+  check(batch.size()==1 && batch.back().texture==a->handle && batch.back().scratch.size()==6);
+  fan(first);
+  check(batch.size()==1 && batch.back().scratch.size()==12 && a->stamp.use>used);
+  fan(second);
+  check(batch.size()==2 && batch.back().texture==b->handle);
+  ++session.blend;
+  fan(second);
+  check(batch.size()==3 && batch.back().scratch.size()==6);
 }
 
 void check_async_and_render_object() {
