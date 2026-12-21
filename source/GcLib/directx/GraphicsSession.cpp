@@ -72,6 +72,6 @@ auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::
   auto delayed = texture && !texture->loaded() ? texture->asset() : nullptr;
   auto const& owner = delayed || !texture ? delayed : texture->image;
   woo::Order::mark(woo::Order::draw,type,count);
-  submit_vertices({static_cast<engine::session::Primitive>(type),count,vertices,indices,format,sprite,
+  engine::session::submit(*this,{static_cast<engine::session::Primitive>(type),count,vertices,indices,format,sprite,
                    filter==DirectGraphics::MODE_TEXTURE_FILTER_LINEAR},owner);
 }

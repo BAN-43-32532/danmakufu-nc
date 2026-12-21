@@ -6,6 +6,7 @@
 #include "Shader.hpp"
 #include "Texture.hpp"
 
+import dnc.engine.geometry;
 namespace directx {
 
 class RenderObjectBase;
@@ -267,7 +268,7 @@ private:
 //RenderManagerに登録して描画してもらう
 //(直接描画も可能)
 **********************************************************/
-class RenderObject {
+class RenderObject : public engine::session::Transform3D {
 public:
 	RenderObject();
 	virtual ~RenderObject();
@@ -287,7 +288,7 @@ public:
 		ZeroMemory(vertex_.GetPointer(), vertex_.GetSize());
 	}
 	virtual int GetVertexCount() { return vertex_.GetSize() / strideVertexStreamZero_; }
-	void SetVertexIndicies(std::vector<short>& indecies) { vertexIndices_ = indecies; }
+	virtual void SetVertexIndicies(std::vector<short>& indecies) { vertexIndices_ = indecies; }
 	gstd::ByteBuffer* GetVertexPointer() { return &vertex_; }
 
 	//描画用設定
@@ -337,10 +338,7 @@ protected:
 	//シェーダ用
 
 
-	woo::Vec3 position_; //移動先座標
-	woo::Vec3 angle_; //回転角度
-	woo::Vec3 scale_; //拡大率
-	woo::Mat4 matRelative_; //関係行列
+
 	bool bCoordinate2D_; //2D座標指定
 	gstd::ref_count_ptr<Shader> shader_;
 
@@ -357,125 +355,82 @@ protected:
 //2D自由変形スプライト用
 **********************************************************/
 // Shared CPU transform for transformed/lit vertices. Multiplication order is visible at pixel boundaries.
-inline bool tlx_matrix(woo::Mat4& mat,woo::Vec3 position_,woo::Vec3 angle_,woo::Vec3 scale_,woo::Mat4 const* camera){
-	bool bPos = position_.x != 0.0f || position_.y != 0.0f || position_.z != 0.0f;
-	bool bAngle = angle_.x != 0.0f || angle_.y != 0.0f || angle_.z != 0.0f;
-	bool bScale = scale_.x != 1.0f || scale_.y != 1.0f || scale_.z != 1.0f;
-	bool bCamera = camera!=nullptr;
-	if (bPos || bAngle || bScale || bCamera) {
-		//座標変換有りなら、座標3D変換済みなため自前で変換をかける
-
-		woo::identity(&mat);
-		if (bScale) {
-			woo::Mat4 matScale;
-			woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
-			mat = mat * matScale;
-		}
-		if (bAngle) {
-      woo::Mat4 matRot;
-      woo::rotate(
-        &matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z)
-      );
-      mat = mat * matRot;
-		}
-		if (bPos) {
-			woo::Mat4 matTrans;
-			woo::translation(&matTrans, position_.x, position_.y, position_.z);
-			mat = mat * matTrans;
-		}
-
-		if (bCamera) {
-			woo::Mat4 matCamera = *camera;
-			mat = mat * matCamera;
-		}
-        return true;
-    }
-    return false;
-}
-
 class RenderObjectTLX : public RenderObject {
-public:
-	RenderObjectTLX();
-	~RenderObjectTLX();
-	virtual void Render();
-	virtual void SetVertexCount(int count);
-
-	//頂点設定
-	VERTEX_TLX* GetVertex(int index);
-	void SetVertex(int index, VERTEX_TLX& vertex);
-	void SetVertexPosition(int index, float x, float y, float z = 1.0f, float w = 1.0f);
-	void SetVertexUV(int index, float u, float v);
-	void SetVertexColor(int index, D3DCOLOR color);
-	void SetVertexColorARGB(int index, int a, int r, int g, int b);
-	void SetVertexAlpha(int index, int alpha);
-	void SetVertexColorRGB(int index, int r, int g, int b);
-	void SetColorRGB(D3DCOLOR color);
-	void SetAlpha(int alpha);
-
-	//カメラ
-	bool IsPermitCamera() { return bPermitCamera_; }
-	void SetPermitCamera(bool bPermit) { bPermitCamera_ = bPermit; }
-
 protected:
-	bool bPermitCamera_;
-    // A quad and its transformed copy stay in the owning primitive.
-    VERTEX_TLX quad_[4], transformed_[4];
-    gstd::ByteBuffer vertCopy_;
-
-
+    engine::session::SpriteList2DBuffer buffer_;
+public:
+    RenderObjectTLX(){strideVertexStreamZero_=sizeof(VERTEX_TLX);}
+    void Render() override;
+    void SetVertexCount(int n) override {buffer_.set_vertex_count(n);}
+    int GetVertexCount() override {return buffer_.vertex_count();}
+    void SetVertexIndicies(std::vector<short>& indices) override {buffer_.indices=indices;}
+    // Stage streams still grow the base byte buffer directly.
+    VERTEX_TLX* GetVertex(int i){
+        if(!vertex_.GetSize())return buffer_.vertex(i);
+        if(i<0 || i>=vertex_.GetSize()/strideVertexStreamZero_)return nullptr;
+        return reinterpret_cast<VERTEX_TLX*>(vertex_.GetPointer(i*strideVertexStreamZero_));
+    }
+    void SetVertex(int i,VERTEX_TLX& v){if(auto* dest=GetVertex(i))*dest=v;}
+    void SetVertexPosition(int i,float x,float y,float z=1,float w=1){buffer_.set_vertex_position(i,x,y,z,w);}
+    void SetVertexUV(int i,float u,float v){buffer_.set_vertex_uv(i,u,v);}
+    void SetVertexColor(int i,D3DCOLOR c){buffer_.set_vertex_color(i,c);}
+    void SetVertexColorARGB(int i,int a,int r,int g,int b){SetVertexColor(i,engine::session::pack_argb(a,r,g,b));}
+    void SetVertexAlpha(int i,int a){buffer_.set_vertex_alpha(i,a);}
+    void SetVertexColorRGB(int i,int r,int g,int b){buffer_.set_vertex_rgb(i,r,g,b);}
+    void SetColorRGB(D3DCOLOR c){buffer_.set_rgb(c);}
+    void SetAlpha(int a){buffer_.set_alpha(a);}
+    bool IsPermitCamera(){return bPermitCamera_;}
+    void SetPermitCamera(bool on){bPermitCamera_=on;}
+protected:
+    bool bPermitCamera_{true};
+    bool list_{};
+public:
+    bool item_quads{};
 };
 
-/**********************************************************
-//RenderObjectLX
-//ライティング済み、テクスチャ有り
-//3Dエフェクト用
-**********************************************************/
 class RenderObjectLX : public RenderObject {
-public:
-	RenderObjectLX();
-	~RenderObjectLX();
-	virtual void Render();
-	virtual void SetVertexCount(int count);
-
-	//頂点設定
-	VERTEX_LX* GetVertex(int index);
-	void SetVertex(int index, VERTEX_LX& vertex);
-	void SetVertexPosition(int index, float x, float y, float z);
-	void SetVertexUV(int index, float u, float v);
-	void SetVertexColor(int index, D3DCOLOR color);
-	void SetVertexColorARGB(int index, int a, int r, int g, int b);
-	void SetVertexAlpha(int index, int alpha);
-	void SetVertexColorRGB(int index, int r, int g, int b);
-	void SetColorRGB(D3DCOLOR color);
-	void SetAlpha(int alpha);
-
 protected:
-
+    engine::session::Sprite3DBuffer buffer_;
+public:
+    RenderObjectLX(){strideVertexStreamZero_=sizeof(VERTEX_LX);}
+    void Render() override;
+    void SetVertexCount(int n) override {buffer_.set_vertex_count(n);}
+    int GetVertexCount() override {return buffer_.vertex_count();}
+    void SetVertexIndicies(std::vector<short>& indices) override {buffer_.indices=indices;}
+    VERTEX_LX* GetVertex(int i){return buffer_.vertex(i);}
+    void SetVertex(int i,VERTEX_LX& v){buffer_.set_vertex(i,v);}
+    void SetVertexPosition(int i,float x,float y,float z){buffer_.set_vertex_position(i,x,y,z);}
+    void SetVertexUV(int i,float u,float v){buffer_.set_vertex_uv(i,u,v);}
+    void SetVertexColor(int i,D3DCOLOR c){buffer_.set_vertex_color(i,c);}
+    void SetVertexColorARGB(int i,int a,int r,int g,int b){SetVertexColor(i,engine::session::pack_argb(a,r,g,b));}
+    void SetVertexAlpha(int i,int a){buffer_.set_vertex_alpha(i,a);}
+    void SetVertexColorRGB(int i,int r,int g,int b){buffer_.set_vertex_rgb(i,r,g,b);}
+    void SetColorRGB(D3DCOLOR c){buffer_.set_rgb(c);}
+    void SetAlpha(int a){buffer_.set_alpha(a);}
 };
 
-/**********************************************************
-//RenderObjectNX
-//法線有り、テクスチャ有り
-**********************************************************/
 class RenderObjectNX : public RenderObject {
-public:
-	RenderObjectNX();
-	~RenderObjectNX();
-	virtual void Render();
-
-	//頂点設定
-	VERTEX_NX* GetVertex(int index);
-	void SetVertex(int index, VERTEX_NX& vertex);
-	void SetVertexPosition(int index, float x, float y, float z);
-	void SetVertexUV(int index, float u, float v);
-	void SetVertexNormal(int index, float x, float y, float z);
-	void SetColor(D3DCOLOR color) { color_ = color; }
-
 protected:
-	D3DCOLOR color_;
-
+    engine::session::NormalPrimitive3D buffer_;
+public:
+    RenderObjectNX(){strideVertexStreamZero_=sizeof(VERTEX_NX);}
+    void Render() override;
+    void SetVertexCount(int n) override {buffer_.set_vertex_count(n);
+        // Retain the byte view used by the mesh loader.
+        auto data=buffer_.vertices();
+        vertex_.Attach(reinterpret_cast<char*>(data.data()),int(data.size_bytes()));
+        vertex_.SetSize(int(data.size_bytes()));}
+    int GetVertexCount() override {return buffer_.vertex_count();}
+    void SetVertexIndicies(std::vector<short>& indices) override {buffer_.indices=indices;}
+    VERTEX_NX* GetVertex(int i){return buffer_.vertex(i);}
+    void SetVertex(int i,VERTEX_NX& v){buffer_.set_vertex(i,v);}
+    void SetVertexPosition(int i,float x,float y,float z){buffer_.set_vertex_position(i,x,y,z);}
+    void SetVertexUV(int i,float u,float v){buffer_.set_vertex_uv(i,u,v);}
+    void SetVertexNormal(int i,float x,float y,float z){buffer_.set_normal(i,{x,y,z});}
+    void SetColor(D3DCOLOR color){color_=color;}
+protected:
+    D3DCOLOR color_{};
 };
-
 /**********************************************************
 //RenderObjectBNX
 //頂点ブレンド
@@ -603,32 +558,21 @@ public:
 **********************************************************/
 class SpriteList2D : public RenderObjectTLX {
 public:
-    bool item_quads{};
-	SpriteList2D();
-	virtual int GetVertexCount();
-	virtual void Render();
-	void ClearVertexCount()
-	{
-		countRenderVertex_ = 0;
-		bCloseVertexList_ = false;
-	}
-	void AddVertex();
-	void SetSourceRect(RECT_D& rcSrc) { rcSrc_ = rcSrc; }
-	void SetDestinationRect(RECT_D& rcDest) { rcDest_ = rcDest; }
-	void SetDestinationCenter();
-	D3DCOLOR GetColor() { return color_; }
-	void SetColor(D3DCOLOR color) { color_ = color; }
-	void CloseVertex();
-
-private:
-	int countRenderVertex_;
-	RECT_D rcSrc_;
-	RECT_D rcDest_;
-	D3DCOLOR color_;
-	bool bCloseVertexList_;
-	void _AddVertex(VERTEX_TLX& vertex);
+    SpriteList2D(){list_=true;}
+    void SetVertexCount(int count) override {
+        auto n=buffer_.count;
+        buffer_.set_vertex_count(count);
+        buffer_.count=std::min(n,buffer_.count);
+    }
+    void ClearVertexCount(){buffer_.clear_vertex_count();}
+    void AddVertex();
+    void SetSourceRect(RECT_D& r){buffer_.source={r.left,r.top,r.right,r.bottom};}
+    void SetDestinationRect(RECT_D& r){buffer_.destination={r.left,r.top,r.right,r.bottom};}
+    void SetDestinationCenter(){if(texture_[0]!=NULL)buffer_.destination=engine::session::centered(buffer_.source);}
+    D3DCOLOR GetColor(){return buffer_.color;}
+    void SetColor(D3DCOLOR color){buffer_.color=color;}
+    void CloseVertex(){buffer_.close_vertex(*this);}
 };
-
 /**********************************************************
 //Sprite3D
 //矩形スプライト
@@ -654,34 +598,18 @@ protected:
 //3D軌跡
 **********************************************************/
 class TrajectoryObject3D : public RenderObjectLX {
+    engine::session::Trajectory3DBuffer trail_;
 public:
-	TrajectoryObject3D();
-	~TrajectoryObject3D();
-	virtual void Work();
-	virtual void Render();
-	void SetInitialLine(woo::Vec3 pos1, woo::Vec3 pos2);
-	void AddPoint(woo::Mat4 mat);
-	void SetAlphaVariation(int diff) { diffAlpha_ = diff; }
-	void SetComplementCount(int count) { countComplement_ = count; }
-	void SetColor(D3DCOLOR color) { color_ = color; }
-
-private:
-	struct Data {
-		int alpha;
-		woo::Vec3 pos1;
-		woo::Vec3 pos2;
-	};
-
+    TrajectoryObject3D(){SetPrimitiveType(D3DPT_TRIANGLESTRIP);}
+    virtual void Work(){trail_.advance();}
+    void Render() override;
+    void SetInitialLine(woo::Vec3 a,woo::Vec3 b){trail_.set_initial_line(a,b);}
+    void AddPoint(woo::Mat4 mat){trail_.add_point(mat);}
+    void SetAlphaVariation(int diff){trail_.decay=diff;}
+    void SetComplementCount(int count){trail_.subdivisions=count;}
+    void SetColor(D3DCOLOR color){trail_.color=color;}
 protected:
-	D3DCOLOR color_;
-	int diffAlpha_;
-	int countComplement_;
-	Data dataInit_;
-	Data dataLast1_;
-	Data dataLast2_;
-	std::list<Data> listData_;
-	virtual woo::Mat4 _CreateWorldTransformMaxtrix();
-
+    woo::Mat4 _CreateWorldTransformMaxtrix() override {return engine::math::identity();}
 };
 
 /**********************************************************

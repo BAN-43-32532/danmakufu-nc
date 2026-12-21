@@ -3,6 +3,7 @@
 
 #include "GraphicsSession.hpp"
 
+import dnc.engine.geometry;
 namespace directx {
 
 class DxCamera;
@@ -167,7 +168,7 @@ protected:
 /**********************************************************
 //DxCamera
 **********************************************************/
-class DxCamera {
+class DxCamera : private engine::session::Camera3D {
 public:
 	DxCamera();
 	virtual ~DxCamera();
@@ -206,26 +207,12 @@ public:
 	void UpdateDeviceProjectionMatrix();
 
 	woo::Vec2 TransformCoordinateTo2D(woo::Vec3 pos);
-
-private:
-	woo::Vec3 pos_; //焦点
-	float radius_;
-	float angleAzimuth_;
-	float angleElevation_;
-	woo::Mat4 matProjection_;
-
-	float yaw_;
-	float pitch_;
-	float roll_;
-
-	double clipNear_;
-	double clipFar_;
 };
 
 /**********************************************************
 //DxCamera2D
 **********************************************************/
-class DxCamera2D {
+class DxCamera2D : private engine::session::Camera2D {
 public:
 	DxCamera2D();
 	virtual ~DxCamera2D();
@@ -257,25 +244,19 @@ public:
 	double GetAngleZ() { return angleZ_; }
 	void SetAngleZ(double angle) { angleZ_ = angle; }
 
-	RECT GetClip() { return rcClip_; }
-	void SetClip(RECT rect) { rcClip_ = rect; }
+    RECT GetClip() {return {clip.X,clip.Y,clip.X+clip.Width,clip.Y+clip.Height};}
+    void SetClip(RECT rect){clip={int(rect.left),int(rect.top),int(rect.right-rect.left),int(rect.bottom-rect.top)};}
 
 	void SetResetFocus(gstd::ref_count_ptr<woo::Vec2> pos) { posReset_ = pos; }
 	void Reset();
-	inline woo::Vec2 GetLeftTopPosition();
-	inline static woo::Vec2 GetLeftTopPosition(woo::Vec2 focus, double ratio);
-	inline static woo::Vec2 GetLeftTopPosition(woo::Vec2 focus, double ratioX, double ratioY);
-	inline static woo::Vec2 GetLeftTopPosition(woo::Vec2 focus, double ratioX, double ratioY, RECT rcClip);
+	woo::Vec2 GetLeftTopPosition();
+	static woo::Vec2 GetLeftTopPosition(woo::Vec2 focus, double ratio);
+	static woo::Vec2 GetLeftTopPosition(woo::Vec2 focus, double ratioX, double ratioY);
+	static woo::Vec2 GetLeftTopPosition(woo::Vec2 focus, double ratioX, double ratioY, RECT rcClip);
 
 	woo::Mat4 GetMatrix();
 
 private:
-	bool bEnable_;
-	woo::Vec2 pos_; //焦点
-	double ratioX_; //拡大率
-	double ratioY_;
-	double angleZ_;
-	RECT rcClip_; //視野
 
 	gstd::ref_count_ptr<woo::Vec2> posReset_;
 };

@@ -832,17 +832,9 @@ void DxScriptObjectManager::PrepareRenderObject() {
 void DxScriptObjectManager::DrawSprite(DirectGraphics* graphics,int id){
     auto view=Row(id);
     auto row=view.row;
-    auto src=view.vertices();
-    int count=view.GetVertexCount();
     int type=sprites_.primitive[row];
-    switch(type){
-        case D3DPT_POINTLIST:break;
-        case D3DPT_LINELIST:count/=2;break;
-        case D3DPT_LINESTRIP:--count;break;
-        case D3DPT_TRIANGLELIST:count/=3;break;
-        case D3DPT_TRIANGLEFAN:case D3DPT_TRIANGLESTRIP:count-=2;break;
-        default:return;
-    }
+    int count=engine::session::primitive_count(static_cast<engine::session::Primitive>(type),view.GetVertexCount());
+    if(type<D3DPT_POINTLIST||type>D3DPT_TRIANGLEFAN)return;
     auto* camera=graphics->GetCamera2D().GetPointer();
     auto fog=graphics->IsFogEnable();
     if(fog)graphics->SetFogEnable(false);
@@ -851,23 +843,12 @@ void DxScriptObjectManager::DrawSprite(DirectGraphics* graphics,int id){
     graphics->SetZBufferEnable(false);
     graphics->SetBlendMode(sprites_.blend[row]);
     graphics->SetCullingMode(D3DCULL_NONE);
-    woo::Mat4 mat,cam;
+    woo::Mat4 cam;
     auto permit=camera->IsEnable()&&sprites_.camera[row];
     if(permit)cam=camera->GetMatrix();
-    std::array<VERTEX_TLX,4> local;
-    std::vector<VERTEX_TLX> large;
-    if(tlx_matrix(mat,sprites_.position[row],sprites_.angle[row],sprites_.scale[row],permit?&cam:nullptr)){
-        if(src.size()>local.size())large.resize(src.size());
-        auto* out=large.empty()?local.data():large.data();
-        std::copy(src.begin(),src.end(),out);
-        src={out,src.size()};
-        for(auto& vertex:src){
-            auto& p=vertex.position;
-            woo::Vec3 v{p.x,p.y,p.z};
-            woo::coord(&v,&v,&mat);
-            p.x=v.x;p.y=v.y;p.z=v.z;
-        }
-    }
+    engine::session::VertexStorage<VERTEX_TLX> scratch;
+    engine::session::Transform3D pose{sprites_.position[row],sprites_.angle[row],sprites_.scale[row]};
+    auto src=engine::session::Primitive2DBuffer::expand(view.vertices(),scratch,pose,permit?&cam:nullptr);
     auto* shader=sprites_.shader[row].GetPointer();
     if(shader)shader->Begin();
     graphics->session.draw_data(type, count, src.data(), {}, sprites_.texture[row].get(), 0, !shader);

@@ -20,16 +20,7 @@ auto vertex_slot(ByteBuffer& buffer, int index, int stride) -> V* {
     return static_cast<V*>(static_cast<void*>(buffer.GetPointer(index * stride)));
 }
 
-void transform_vertices(ByteBuffer& buffer, int count, woo::Mat4& matrix) {
-    for (int i = 0; i < count; ++i) {
-        auto& v = vertex_slot<VERTEX_TLX>(buffer, i, sizeof(VERTEX_TLX))->position;
-        woo::Vec3 xyz{v.x, v.y, v.z};
-        woo::coord(&xyz, &xyz, &matrix);
-        v.x = xyz.x;
-        v.y = xyz.y;
-        v.z = xyz.z;
-    }
-}
+
 } // namespace
 
 /**********************************************************
@@ -190,149 +181,22 @@ void RenderStateFunction::SetTextureFilter(DWORD mode, int stage)
 /**********************************************************
 //RenderObject
 **********************************************************/
-RenderObject::RenderObject()
-{
-	typePrimitive_ = D3DPT_TRIANGLELIST;
-	position_ = woo::Vec3(0.0f, 0.0f, 0.0f);
-	angle_ = woo::Vec3(0.0f, 0.0f, 0.0f);
-	scale_ = woo::Vec3(1.0f, 1.0f, 1.0f);
-	posWeightCenter_ = woo::Vec3(0.0f, 0.0f, 0.0f);
-	woo::identity(&matRelative_);
-
-
-	bCoordinate2D_ = false;
+RenderObject::RenderObject():typePrimitive_(D3DPT_TRIANGLELIST),posWeightCenter_(0,0,0),bCoordinate2D_(false){}
+RenderObject::~RenderObject()=default;
+int RenderObject::_GetPrimitiveCount(){
+    return engine::session::primitive_count(static_cast<engine::session::Primitive>(typePrimitive_),
+        vertexIndices_.empty()?GetVertexCount():int(vertexIndices_.size()));
 }
-RenderObject::~RenderObject()
-{
+woo::Mat4 RenderObject::_CreateWorldTransformMaxtrix(){
+    if(!bCoordinate2D_)return calculate_world_matrix();
+    auto* graph=DirectGraphics::GetBase();
+    auto* camera=graph->GetCamera2D().GetPointer();
+    if(!camera->IsEnable())return screen_matrix(graph->session,nullptr);
+    auto mat=camera->GetMatrix();
+    return screen_matrix(graph->session,&mat);
 }
-int RenderObject::_GetPrimitiveCount()
-{
-	int res = 0;
-	int count = GetVertexCount();
-	if (vertexIndices_.size() != 0)
-		count = vertexIndices_.size();
-	switch (typePrimitive_) {
-	case D3DPT_POINTLIST: //ポイントリスト
-		res = count;
-		break;
-	case D3DPT_LINELIST: //ラインリスト
-		res = count / 2;
-		break;
-	case D3DPT_LINESTRIP: //ラインストリップ
-		res = count - 1;
-		break;
-	case D3DPT_TRIANGLELIST: //トライアングルリスト
-		res = count / 3;
-		break;
-	case D3DPT_TRIANGLESTRIP: //トライアングルストリップ
-		res = count - 2;
-		break;
-	case D3DPT_TRIANGLEFAN: //トライアングルファン
-		res = count - 2;
-		break;
-	}
-
-	return res;
-}
-woo::Mat4 RenderObject::_CreateWorldTransformMaxtrix()
-{
-	woo::Mat4 mat;
-	woo::identity(&mat);
-	bool bPos = position_.x != 0.0f || position_.y != 0.0f || position_.z != 0.0f;
-	bool bAngle = angle_.x != 0.0f || angle_.y != 0.0f || angle_.z != 0.0f;
-	bool bScale = scale_.x != 1.0f || scale_.y != 1.0f || scale_.z != 1.0f;
-	if (bPos || bAngle || bScale) {
-		if (bScale) {
-			woo::Mat4 matScale;
-			woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
-			mat = mat * matScale;
-		}
-		if (bAngle) {
-      woo::Mat4 matRot;
-      woo::rotate(
-        &matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z)
-      );
-      mat = mat * matRot;
-		}
-
-		if (bPos) {
-			woo::Mat4 matTrans;
-			woo::translation(&matTrans, position_.x, position_.y, position_.z);
-			mat = mat * matTrans;
-		}
-	}
-	mat = mat * matRelative_;
-
-	if (bCoordinate2D_) {
-		DirectGraphics* graphics = DirectGraphics::GetBase();
-		auto* device = &graphics->session;
-
-		Viewport viewPort;
-		viewPort=device->viewport;
-		float width = viewPort.Width;
-		float height = viewPort.Height;
-
-		DxCamera2D* camera2D = graphics->GetCamera2D().GetPointer();
-		if (camera2D->IsEnable()) {
-			woo::Mat4 matCamera = camera2D->GetMatrix();
-			mat = mat * matCamera;
-		}
-
-		woo::Mat4 matViewPort;
-		woo::identity(&matViewPort);
-		matViewPort.m[0][0] = width / 2.0f;
-		matViewPort.m[3][0] = width / 2.0f;
-		matViewPort.m[1][1] = -height / 2.0f;
-		matViewPort.m[3][1] = height / 2.0f;
-
-		woo::Mat4 matView;
-		matView = device->view;
-		woo::Mat4 matProj;
-		matProj = device->projection;
-
-		woo::Mat4 matTrans;
-		woo::identity(&matTrans);
-		woo::translation(&matTrans, -width / 2.0f, -height / 2.0f, 0);
-
-		woo::Mat4 matScale;
-		woo::identity(&matScale);
-		woo::scale(&matScale, 200.0f, 200.0f, -0.002f);
-
-		woo::Mat4 matInvView;
-		woo::Mat4 matInvProj;
-		woo::Mat4 matInvViewPort;
-		woo::inverse(&matInvView, NULL, &matView);
-		woo::inverse(&matInvProj, NULL, &matProj);
-		woo::inverse(&matInvViewPort, NULL, &matViewPort);
-
-		mat = mat * matTrans * matScale * matInvViewPort * matInvProj * matInvView;
-		mat.m[3][2] *= -1;
-	}
-	return mat;
-}
-void RenderObject::_SetCoordinate2dDeviceMatrix()
-{
-	if (!bCoordinate2D_)
-		return;
-
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	auto* device = &graphics->session;
-	float width = graphics->GetScreenWidth();
-	float height = graphics->GetScreenHeight();
-
-	Viewport viewPort;
-	viewPort=device->viewport;
-
-	woo::Mat4 viewMat;
-	woo::Mat4 persMat;
-	D3DVECTOR viewFrom = woo::Vec3(0, 0, -100);
-	const woo::Vec3 origin(0, 0, 0), up(0, 1, 0);
-	woo::look_at(&viewMat, &viewFrom, &origin, &up);
-	woo::perspective(&persMat, woo::degrees_to_radians(180),
-		(float)viewPort.Width / (float)viewPort.Height, 1, 2000);
-
-	device->view = viewMat;
-	device->projection = persMat;
+void RenderObject::_SetCoordinate2dDeviceMatrix(){
+    if(bCoordinate2D_)coordinate_matrices(DirectGraphics::GetBase()->session);
 }
 void RenderObject::SetTexture(Texture* texture, int stage)
 {
@@ -372,320 +236,39 @@ void RenderObject::EndShader()
 //RenderObjectTLX
 //座標3D変換済み、ライティング済み、テクスチャ有り
 **********************************************************/
-RenderObjectTLX::RenderObjectTLX()
-{
-    vertex_.Attach(reinterpret_cast<char*>(quad_),sizeof quad_);
-    vertCopy_.Attach(reinterpret_cast<char*>(transformed_),sizeof transformed_);
-	strideVertexStreamZero_ = sizeof(VERTEX_TLX);
-	bPermitCamera_ = true;
+namespace {
+void draw_stream(RenderObject& object,GraphicsSession& session,Texture* texture,engine::session::VertexStream vertices){
+    object.BeginShader();
+    session.draw(int(vertices.primitive),vertices.count,vertices.vertices,vertices.indices,texture,vertices.format,vertices.sprite);
+    object.EndShader();
 }
-RenderObjectTLX::~RenderObjectTLX()
-{
 }
-
-void RenderObjectTLX::Render()
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	DxCamera2D* camera = graphics->GetCamera2D().GetPointer();
-	auto* device = &graphics->session;
-	ref_count_ptr<Texture>& texture = texture_[0];
-
-
-
-	//座標変換
-    woo::Mat4 mat,view;
+void RenderObjectTLX::Render(){
+    auto* graph=DirectGraphics::GetBase();
+    auto* camera=graph->GetCamera2D().GetPointer();
     auto permit=camera->IsEnable()&&bPermitCamera_;
+    woo::Mat4 view;
     if(permit)view=camera->GetMatrix();
-    if(tlx_matrix(mat,position_,angle_,scale_,permit?&view:nullptr)){
-		//頂点情報のコピーをとる
-		int const count = GetVertexCount();
-		int const bytes = count * strideVertexStreamZero_;
-		if (vertCopy_.GetSize() < bytes) vertCopy_.SetSize(bytes);
-		if (bytes > 0) std::memcpy(vertCopy_.GetPointer(), vertex_.GetPointer(), bytes);
-
-		//各頂点と行列の積を計算する
-		transform_vertices(vertCopy_, count, mat);
-
-		//描画
-		BeginShader();
-		int oldSamplerState = 0;
-    device->draw(typePrimitive_, _GetPrimitiveCount(), vertCopy_.GetPointer(), vertexIndices_, texture.GetPointer(), 0);
-    EndShader();
-
-		//頂点情報を元に戻す
-		// memcpy(vertex_.GetPointer(), vertCopy_.GetPointer(), vertex_.GetSize());
-	} else {
-		//座標変換無しならそのまま描画
-		BeginShader();
-    device->draw(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture.GetPointer(), 0);
-    EndShader();
-	}
+    auto* cam=permit?&view:nullptr;
+    auto data=list_?buffer_.expanded_list(*this,cam):buffer_.expand(*this,cam);
+    draw_stream(*this,graph->session,texture_[0].GetPointer(),
+        buffer_.stream(static_cast<engine::session::Primitive>(typePrimitive_),data,item_quads));
 }
-void RenderObjectTLX::SetVertexCount(int count)
-{
-	RenderObject::SetVertexCount(count);
-	SetColorRGB(D3DCOLOR_ARGB(255, 255, 255, 255));
-	SetAlpha(255);
+void RenderObjectLX::Render(){
+    auto& device=DirectGraphics::GetBase()->session;
+    device.world=_CreateWorldTransformMaxtrix();
+    draw_stream(*this,device,texture_[0].GetPointer(),
+        buffer_.stream(static_cast<engine::session::Primitive>(typePrimitive_),buffer_.vertices()));
 }
-VERTEX_TLX* RenderObjectTLX::GetVertex(int index)
-{
-	return vertex_slot<VERTEX_TLX>(vertex_, index, strideVertexStreamZero_);
-}
-void RenderObjectTLX::SetVertex(int index, VERTEX_TLX& vertex)
-{
-	if (auto* dest = GetVertex(index)) *dest = vertex;
-}
-void RenderObjectTLX::SetVertexPosition(int index, float x, float y, float z, float w)
-{
-	VERTEX_TLX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-
-	float bias = -0.5f;
-	vertex->position.x = x + bias;
-	vertex->position.y = y + bias;
-	vertex->position.z = z;
-	vertex->position.w = w;
-}
-void RenderObjectTLX::SetVertexUV(int index, float u, float v)
-{
-	VERTEX_TLX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	vertex->texcoord.x = u;
-	vertex->texcoord.y = v;
-}
-void RenderObjectTLX::SetVertexColor(int index, D3DCOLOR color)
-{
-	VERTEX_TLX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	vertex->diffuse_color = color;
-}
-void RenderObjectTLX::SetVertexColorARGB(int index, int a, int r, int g, int b)
-{
-	VERTEX_TLX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	vertex->diffuse_color = D3DCOLOR_ARGB(a, r, g, b);
-}
-void RenderObjectTLX::SetVertexAlpha(int index, int alpha)
-{
-	VERTEX_TLX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	D3DCOLOR& color = vertex->diffuse_color;
-	color = ColorAccess::SetColorA(color, alpha);
-}
-void RenderObjectTLX::SetVertexColorRGB(int index, int r, int g, int b)
-{
-	VERTEX_TLX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	D3DCOLOR& color = vertex->diffuse_color;
-	color = ColorAccess::SetColorR(color, r);
-	color = ColorAccess::SetColorG(color, g);
-	color = ColorAccess::SetColorB(color, b);
-}
-void RenderObjectTLX::SetColorRGB(D3DCOLOR color)
-{
-	int r = ColorAccess::GetColorR(color);
-	int g = ColorAccess::GetColorG(color);
-	int b = ColorAccess::GetColorB(color);
-	for (int iVert = 0; iVert < vertex_.GetSize() / strideVertexStreamZero_; iVert++) {
-		SetVertexColorRGB(iVert, r, g, b);
-	}
-}
-void RenderObjectTLX::SetAlpha(int alpha)
-{
-	for (int iVert = 0; iVert < vertex_.GetSize() / strideVertexStreamZero_; iVert++) {
-		SetVertexAlpha(iVert, alpha);
-	}
-}
-/**********************************************************
-//RenderObjectLX
-//ライティング済み、テクスチャ有り
-**********************************************************/
-RenderObjectLX::RenderObjectLX()
-{
-	strideVertexStreamZero_ = sizeof(VERTEX_LX);
-}
-RenderObjectLX::~RenderObjectLX()
-{
-}
-
-void RenderObjectLX::Render()
-{
-	auto* device = &DirectGraphics::GetBase()->session;
-	ref_count_ptr<Texture>& texture = texture_[0];
-
-
-	woo::Mat4 mat = _CreateWorldTransformMaxtrix();
-	device->world = mat;
-
-
-
-	BeginShader();
-  device->draw(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture.GetPointer(), 1);
-  EndShader();
-}
-void RenderObjectLX::SetVertexCount(int count)
-{
-	RenderObject::SetVertexCount(count);
-	SetColorRGB(D3DCOLOR_ARGB(255, 255, 255, 255));
-	SetAlpha(255);
-}
-VERTEX_LX* RenderObjectLX::GetVertex(int index)
-{
-	return vertex_slot<VERTEX_LX>(vertex_, index, strideVertexStreamZero_);
-}
-void RenderObjectLX::SetVertex(int index, VERTEX_LX& vertex)
-{
-	if (auto* dest = GetVertex(index)) *dest = vertex;
-}
-void RenderObjectLX::SetVertexPosition(int index, float x, float y, float z)
-{
-	VERTEX_LX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-
-	float bias = -0.5f;
-	vertex->position.x = x + bias;
-	vertex->position.y = y + bias;
-	vertex->position.z = z;
-}
-void RenderObjectLX::SetVertexUV(int index, float u, float v)
-{
-	VERTEX_LX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	vertex->texcoord.x = u;
-	vertex->texcoord.y = v;
-}
-void RenderObjectLX::SetVertexColor(int index, D3DCOLOR color)
-{
-	VERTEX_LX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	vertex->diffuse_color = color;
-}
-void RenderObjectLX::SetVertexColorARGB(int index, int a, int r, int g, int b)
-{
-	VERTEX_LX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	vertex->diffuse_color = D3DCOLOR_ARGB(a, r, g, b);
-}
-void RenderObjectLX::SetVertexAlpha(int index, int alpha)
-{
-	VERTEX_LX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	D3DCOLOR& color = vertex->diffuse_color;
-	color = ColorAccess::SetColorA(color, alpha);
-}
-void RenderObjectLX::SetVertexColorRGB(int index, int r, int g, int b)
-{
-	VERTEX_LX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	D3DCOLOR& color = vertex->diffuse_color;
-	color = ColorAccess::SetColorR(color, r);
-	color = ColorAccess::SetColorG(color, g);
-	color = ColorAccess::SetColorB(color, b);
-}
-void RenderObjectLX::SetColorRGB(D3DCOLOR color)
-{
-	int r = ColorAccess::GetColorR(color);
-	int g = ColorAccess::GetColorG(color);
-	int b = ColorAccess::GetColorB(color);
-	for (int iVert = 0; iVert < vertex_.GetSize() / strideVertexStreamZero_; iVert++) {
-		SetVertexColorRGB(iVert, r, g, b);
-	}
-}
-void RenderObjectLX::SetAlpha(int alpha)
-{
-	for (int iVert = 0; iVert < vertex_.GetSize() / strideVertexStreamZero_; iVert++) {
-		SetVertexAlpha(iVert, alpha);
-	}
-}
-/**********************************************************
-//RenderObjectNX
-**********************************************************/
-RenderObjectNX::RenderObjectNX()
-{
-	strideVertexStreamZero_ = sizeof(VERTEX_NX);
-}
-RenderObjectNX::~RenderObjectNX()
-{
-}
-
-void RenderObjectNX::Render()
-{
-	auto* device = &DirectGraphics::GetBase()->session;
-	ref_count_ptr<Texture>& texture = texture_[0];
-
-
-	DWORD bFogEnable = FALSE;
-	woo::Mat4 matView;
-	woo::Mat4 matProj;
-	if (bCoordinate2D_) {
-		matView = device->view;
-		matProj = device->projection;
-		bFogEnable=device->fog.enabled;
-		device->fog.enabled=false;
-		_SetCoordinate2dDeviceMatrix();
-	}
-
-	woo::Mat4 mat = _CreateWorldTransformMaxtrix();
-	device->world = mat;
-
-
-	BeginShader();
-  device->draw(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture.GetPointer(), 2);
-  EndShader();
-
-	if (bCoordinate2D_) {
-		device->view = matView;
-		device->projection = matProj;
-		device->fog.enabled=bFogEnable;
-	}
-}
-VERTEX_NX* RenderObjectNX::GetVertex(int index)
-{
-	return vertex_slot<VERTEX_NX>(vertex_, index, strideVertexStreamZero_);
-}
-void RenderObjectNX::SetVertex(int index, VERTEX_NX& vertex)
-{
-	if (auto* dest = GetVertex(index)) *dest = vertex;
-}
-void RenderObjectNX::SetVertexPosition(int index, float x, float y, float z)
-{
-	VERTEX_NX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-
-	float bias = -0.5f;
-	vertex->position.x = x + bias;
-	vertex->position.y = y + bias;
-	vertex->position.z = z;
-}
-void RenderObjectNX::SetVertexUV(int index, float u, float v)
-{
-	VERTEX_NX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	vertex->texcoord.x = u;
-	vertex->texcoord.y = v;
-}
-void RenderObjectNX::SetVertexNormal(int index, float x, float y, float z)
-{
-	VERTEX_NX* vertex = GetVertex(index);
-	if (vertex == NULL)
-		return;
-	vertex->normal.x = x;
-	vertex->normal.y = y;
-	vertex->normal.z = z;
+void RenderObjectNX::Render(){
+    auto& device=DirectGraphics::GetBase()->session;
+    auto original_view=device.view,original_projection=device.projection;
+    auto fog=device.fog.enabled;
+    if(bCoordinate2D_){device.fog.enabled=false;_SetCoordinate2dDeviceMatrix();}
+    device.world=_CreateWorldTransformMaxtrix();
+    draw_stream(*this,device,texture_[0].GetPointer(),
+        buffer_.stream(static_cast<engine::session::Primitive>(typePrimitive_),buffer_.vertices()));
+    if(bCoordinate2D_){device.view=original_view;device.projection=original_projection;device.fog.enabled=fog;}
 }
 
 /**********************************************************
@@ -1045,520 +628,55 @@ void RenderObjectB4NXBlock::Render()
 //Sprite2D
 //矩形スプライト
 **********************************************************/
-Sprite2D::Sprite2D()
-{
-	SetVertexCount(4); //左上、右上、左下、右下
-	SetPrimitiveType(D3DPT_TRIANGLESTRIP);
+Sprite2D::Sprite2D(){SetVertexCount(4);SetPrimitiveType(D3DPT_TRIANGLESTRIP);}
+Sprite2D::~Sprite2D()=default;
+void Sprite2D::Copy(Sprite2D* src){
+    typePrimitive_=src->typePrimitive_;
+    buffer_.set_vertex_count(src->GetVertexCount());
+    std::ranges::copy(src->buffer_.vertices(),buffer_.vertices().begin());
+    buffer_.indices=src->buffer_.indices;
+    texture_=src->texture_;
+    posWeightCenter_=src->posWeightCenter_;
+    static_cast<engine::session::Transform3D&>(*this)=*src;
 }
-Sprite2D::~Sprite2D()
-{
+void Sprite2D::SetSourceRect(RECT_D& r){
+    if(auto* t=texture_[0].GetPointer())buffer_.set_source_rect({r.left,r.top,r.right,r.bottom},{t->GetWidth(),t->GetHeight()});
 }
-void Sprite2D::Copy(Sprite2D* src)
-{
-	typePrimitive_ = src->typePrimitive_;
-	strideVertexStreamZero_ = src->strideVertexStreamZero_;
-	vertex_.Copy(src->vertex_);
-	vertexIndices_ = src->vertexIndices_;
-	for (int iTex = 0; iTex < texture_.size(); iTex++) {
-		texture_[iTex] = src->texture_[iTex];
-	}
-
-	posWeightCenter_ = src->posWeightCenter_;
-
-	position_ = src->position_;
-	angle_ = src->angle_;
-	scale_ = src->scale_;
-	matRelative_ = src->matRelative_;
+void Sprite2D::SetDestinationRect(RECT_D& r){buffer_.set_dest_rect({r.left,r.top,r.right,r.bottom});}
+void Sprite2D::SetDestinationCenter(){
+    if(auto* t=texture_[0].GetPointer())buffer_.set_dest_center({t->GetWidth(),t->GetHeight()});
 }
-void Sprite2D::SetSourceRect(RECT_D& rcSrc)
-{
-	ref_count_ptr<Texture>& texture = texture_[0];
-	if (texture == NULL)
-		return;
-	int width = texture->GetWidth();
-	int height = texture->GetHeight();
-
-	//テクスチャUV
-	SetVertexUV(0, (float)rcSrc.left / (float)width, (float)rcSrc.top / (float)height);
-	SetVertexUV(1, (float)rcSrc.right / (float)width, (float)rcSrc.top / (float)height);
-	SetVertexUV(2, (float)rcSrc.left / (float)width, (float)rcSrc.bottom / (float)height);
-	SetVertexUV(3, (float)rcSrc.right / (float)width, (float)rcSrc.bottom / (float)height);
+void Sprite2D::SetVertex(RECT_D& src,RECT_D& dest,D3DCOLOR color){
+    SetSourceRect(src);SetDestinationRect(dest);SetColorRGB(color);SetAlpha(ColorAccess::GetColorA(color));
 }
-void Sprite2D::SetDestinationRect(RECT_D& rcDest)
-{
-	//頂点位置
-	SetVertexPosition(0, rcDest.left, rcDest.top);
-	SetVertexPosition(1, rcDest.right, rcDest.top);
-	SetVertexPosition(2, rcDest.left, rcDest.bottom);
-	SetVertexPosition(3, rcDest.right, rcDest.bottom);
+RECT_D Sprite2D::GetDestinationRect(){
+    auto r=buffer_.dest_rect();return {r.left,r.top,r.right,r.bottom};
 }
-void Sprite2D::SetDestinationCenter()
-{
-	ref_count_ptr<Texture>& texture = texture_[0];
-	if (texture == NULL || GetVertexCount() < 4)
-		return;
-	int width = texture->GetWidth();
-	int height = texture->GetHeight();
-
-	VERTEX_TLX* vertLT = GetVertex(0); //左上
-	VERTEX_TLX* vertRB = GetVertex(3); //右下
-
-	int vWidth = vertRB->texcoord.x * width - vertLT->texcoord.x * width;
-	int vHeight = vertRB->texcoord.y * height - vertLT->texcoord.y * height;
-	RECT_D rcDest = { -vWidth / 2., -vHeight / 2., vWidth / 2., vHeight / 2. };
-
-	SetDestinationRect(rcDest);
+void SpriteList2D::AddVertex(){
+    if(auto* t=texture_[0].GetPointer())buffer_.add_vertex({t->GetWidth(),t->GetHeight()},*this);
 }
-void Sprite2D::SetVertex(RECT_D& rcSrc, RECT_D& rcDest, D3DCOLOR color)
-{
-	SetSourceRect(rcSrc);
-	SetDestinationRect(rcDest);
-	SetColorRGB(color);
-	SetAlpha(ColorAccess::GetColorA(color));
+Sprite3D::Sprite3D(){SetVertexCount(4);SetPrimitiveType(D3DPT_TRIANGLESTRIP);}
+Sprite3D::~Sprite3D()=default;
+woo::Mat4 Sprite3D::_CreateWorldTransformMaxtrix(){
+    return buffer_.world(*this,bBillboard_?&DirectGraphics::GetBase()->session.view:nullptr);
 }
-RECT_D Sprite2D::GetDestinationRect()
-{
-	float bias = -0.5f;
-
-	RECT_D rect;
-	VERTEX_TLX* vertexLeftTop = GetVertex(0);
-	VERTEX_TLX* vertexRightBottom = GetVertex(3);
-
-	rect.left = vertexLeftTop->position.x - bias;
-	rect.top = vertexLeftTop->position.y - bias;
-	rect.right = vertexRightBottom->position.x - bias;
-	rect.bottom = vertexRightBottom->position.y - bias;
-
-	return rect;
+void Sprite3D::SetSourceRect(RECT_D& r){
+    if(auto* t=texture_[0].GetPointer())buffer_.set_source_rect({r.left,r.top,r.right,r.bottom},{t->GetWidth(),t->GetHeight()});
 }
-
-/**********************************************************
-//SpriteList2D
-**********************************************************/
-SpriteList2D::SpriteList2D()
-{
-	countRenderVertex_ = 0;
-	color_ = D3DCOLOR_ARGB(255, 255, 255, 255);
-	bCloseVertexList_ = false;
+void Sprite3D::SetDestinationRect(RECT_D& r){buffer_.set_dest_rect({r.left,r.top,r.right,r.bottom});}
+void Sprite3D::SetVertex(RECT_D& src,RECT_D& dest,D3DCOLOR color){
+    SetSourceRect(src);SetDestinationRect(dest);SetColorRGB(color);SetAlpha(ColorAccess::GetColorA(color));
 }
-void SpriteList2D::Render()
-{
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	DxCamera2D* camera = graphics->GetCamera2D().GetPointer();
-	auto* device = &graphics->session;
-	ref_count_ptr<Texture>& texture = texture_[0];
-
-
-
-	//座標変換
-	bool bPos = position_.x != 0.0f || position_.y != 0.0f || position_.z != 0.0f;
-	bool bAngle = angle_.x != 0.0f || angle_.y != 0.0f || angle_.z != 0.0f;
-	bool bScale = scale_.x != 1.0f || scale_.y != 1.0f || scale_.z != 1.0f;
-	bool bCamera = camera->IsEnable() && bPermitCamera_;
-	if (bPos || bAngle || bScale || bCamera) {
-		//座標変換有りなら、座標3D変換済みなため自前で変換をかける
-		woo::Mat4 mat;
-		woo::identity(&mat);
-
-		if (bCloseVertexList_) {
-			if (bScale) {
-				woo::Mat4 matScale;
-				woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
-				mat = mat * matScale;
-			}
-			if (bAngle) {
-        woo::Mat4 matRot;
-        woo::rotate(
-          &matRot,
-          woo::degrees_to_radians(angle_.y),
-          woo::degrees_to_radians(angle_.x),
-          woo::degrees_to_radians(angle_.z)
-        );
-        mat = mat * matRot;
-			}
-			if (bPos) {
-				woo::Mat4 matTrans;
-				woo::translation(&matTrans, position_.x, position_.y, position_.z);
-				mat = mat * matTrans;
-			}
-		}
-
-		if (bCamera) {
-			woo::Mat4 matCamera = camera->GetMatrix();
-			mat = mat * matCamera;
-		}
-
-		//頂点情報のコピーをとる
-		int const count = GetVertexCount();
-		int const bytes = count * strideVertexStreamZero_;
-		if (vertCopy_.GetSize() < bytes) vertCopy_.SetSize(bytes);
-		if (bytes > 0) std::memcpy(vertCopy_.GetPointer(), vertex_.GetPointer(), bytes);
-
-		//各頂点と行列の積を計算する
-		transform_vertices(vertCopy_, count, mat);
-
-		//描画
-		int oldSamplerState = 0;
-
-		BeginShader();
-    device->draw(typePrimitive_, _GetPrimitiveCount(), vertCopy_.GetPointer(), vertexIndices_, texture.GetPointer(), 0, item_quads);
-    EndShader();
-
-		//頂点情報を元に戻す
-		// memcpy(vertex_.GetPointer(), vertCopy_.GetPointer(), vertex_.GetSize());
-	} else {
-		//座標変換無しならそのまま描画
-		BeginShader();
-    device->draw(typePrimitive_, _GetPrimitiveCount(), vertex_.GetPointer(), vertexIndices_, texture.GetPointer(), 0, item_quads);
-    EndShader();
-	}
+void Sprite3D::SetSourceDestRect(RECT_D& src){
+    SetSourceRect(src);buffer_.set_dest_rect(engine::session::centered({src.left,src.top,src.right,src.bottom}));
 }
-int SpriteList2D::GetVertexCount()
-{
-	int res = countRenderVertex_;
-	res = min(countRenderVertex_, vertex_.GetSize() / strideVertexStreamZero_);
-	return res;
+void Sprite3D::SetVertex(RECT_D& src,D3DCOLOR color){
+    SetSourceDestRect(src);SetColorRGB(color);SetAlpha(ColorAccess::GetColorA(color));
 }
-void SpriteList2D::_AddVertex(VERTEX_TLX& vertex)
-{
-	int count = vertex_.GetSize() / strideVertexStreamZero_;
-	if (countRenderVertex_ >= count) {
-		//リサイズ
-		int newCount = max(10, count * 1.5);
-		ByteBuffer buffer(vertex_);
-		SetVertexCount(newCount);
-		memcpy(vertex_.GetPointer(), buffer.GetPointer(), buffer.GetSize());
-	}
-	SetVertex(countRenderVertex_, vertex);
-	countRenderVertex_++;
-}
-void SpriteList2D::AddVertex()
-{
-	if (bCloseVertexList_)
-		return;
-
-	ref_count_ptr<Texture>& texture = texture_[0];
-	if (texture == NULL)
-		return;
-
-	int width = texture->GetWidth();
-	int height = texture->GetHeight();
-
-	woo::Mat4 mat;
-	woo::identity(&mat);
-
-	DirectGraphics* graphics = DirectGraphics::GetBase();
-	bool bPos = position_.x != 0.0f || position_.y != 0.0f || position_.z != 0.0f;
-	bool bAngle = angle_.x != 0.0f || angle_.y != 0.0f || angle_.z != 0.0f;
-	bool bScale = scale_.x != 1.0f || scale_.y != 1.0f || scale_.z != 1.0f;
-
-	if (bScale) {
-		woo::Mat4 matScale;
-		woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
-		mat = mat * matScale;
-	}
-	if (bAngle) {
-    woo::Mat4 matRot;
-    woo::rotate(
-      &matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z)
-    );
-    mat = mat * matRot;
-	}
-	if (bPos) {
-		woo::Mat4 matTrans;
-		woo::translation(&matTrans, position_.x, position_.y, position_.z);
-		mat = mat * matTrans;
-	}
-
-	VERTEX_TLX verts[4];
-	float srcX[] = { (float)rcSrc_.left, (float)rcSrc_.right, (float)rcSrc_.left, (float)rcSrc_.right };
-	float srcY[] = { (float)rcSrc_.top, (float)rcSrc_.top, (float)rcSrc_.bottom, (float)rcSrc_.bottom };
-	int destX[] = { (int)rcDest_.left, (int)rcDest_.right, (int)rcDest_.left, (int)rcDest_.right };
-	int destY[] = { (int)rcDest_.top, (int)rcDest_.top, (int)rcDest_.bottom, (int)rcDest_.bottom };
-	for (int iVert = 0; iVert < 4; iVert++) {
-		VERTEX_TLX& vert = verts[iVert];
-
-		vert.texcoord.x = srcX[iVert] / width;
-		vert.texcoord.y = srcY[iVert] / height;
-
-		float bias = -0.5f;
-		vert.position.x = destX[iVert] + bias;
-		vert.position.y = destY[iVert] + bias;
-		vert.position.z = 1.0;
-		vert.position.w = 1.0;
-
-		vert.diffuse_color = color_;
-		vert.position = DxMath::VectMatMulti(verts[iVert].position, mat);
-	}
-
-	_AddVertex(verts[0]);
-	_AddVertex(verts[2]);
-	_AddVertex(verts[1]);
-	_AddVertex(verts[1]);
-	_AddVertex(verts[2]);
-	_AddVertex(verts[3]);
-}
-void SpriteList2D::SetDestinationCenter()
-{
-	ref_count_ptr<Texture>& texture = texture_[0];
-	if (texture == NULL)
-		return;
-	int width = texture->GetWidth();
-	int height = texture->GetHeight();
-
-	VERTEX_TLX* vertLT = GetVertex(0); //左上
-	VERTEX_TLX* vertRB = GetVertex(3); //右下
-
-	int vWidth = rcSrc_.right - rcSrc_.left;
-	int vHeight = rcSrc_.bottom - rcSrc_.top;
-	RECT_D rcDest = { -vWidth / 2., -vHeight / 2., vWidth / 2., vHeight / 2. };
-
-	SetDestinationRect(rcDest);
-}
-void SpriteList2D::CloseVertex()
-{
-	bCloseVertexList_ = true;
-
-	position_ = woo::Vec3(0.0f, 0.0f, 0.0f);
-	angle_ = woo::Vec3(0.0f, 0.0f, 0.0f);
-	scale_ = woo::Vec3(1.0f, 1.0f, 1.0f);
-}
-
-/**********************************************************
-//Sprite3D
-**********************************************************/
-Sprite3D::Sprite3D()
-{
-	SetVertexCount(4); //左上、右上、左下、右下
-	SetPrimitiveType(D3DPT_TRIANGLESTRIP);
-	bBillboard_ = false;
-}
-Sprite3D::~Sprite3D()
-{
-}
-woo::Mat4 Sprite3D::_CreateWorldTransformMaxtrix()
-{
-	woo::Mat4 mat;
-	woo::identity(&mat);
-	bool bPos = position_.x != 0.0f || position_.y != 0.0f || position_.z != 0.0f;
-	bool bAngle = angle_.x != 0.0f || angle_.y != 0.0f || angle_.z != 0.0f;
-	bool bScale = scale_.x != 1.0f || scale_.y != 1.0f || scale_.z != 1.0f;
-	if (bPos || bAngle || bScale || bBillboard_) {
-		if (bScale) {
-			woo::Mat4 matScale;
-			woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
-			mat = mat * matScale;
-		}
-		if (bAngle) {
-      woo::Mat4 matRot;
-      woo::rotate(
-        &matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z)
-      );
-      mat = mat * matRot;
-		}
-		if (bBillboard_) {
-			DirectGraphics* graph = DirectGraphics::GetBase();
-			auto* device = &graph->session;
-			woo::Mat4 matView;
-			matView = device->view;
-
-			woo::Mat4 matInv;
-			woo::identity(&matInv);
-			matInv.m[0][0] = matView.m[0][0];
-			matInv.m[0][1] = matView.m[1][0];
-			matInv.m[0][2] = matView.m[2][0];
-			matInv.m[1][0] = matView.m[0][1];
-			matInv.m[1][1] = matView.m[1][1];
-			matInv.m[1][2] = matView.m[2][1];
-			matInv.m[2][0] = matView.m[0][2];
-			matInv.m[2][1] = matView.m[1][2];
-			matInv.m[2][2] = matView.m[2][2];
-			mat = mat * matInv;
-		}
-		if (bPos) {
-			woo::Mat4 matTrans;
-			woo::translation(&matTrans, position_.x, position_.y, position_.z);
-			mat = mat * matTrans;
-		}
-	}
-
-	if (bBillboard_) {
-		woo::Mat4 matRelative;
-		woo::identity(&matRelative);
-		woo::Vec3 pos;
-		const woo::Vec3 origin(0, 0, 0);
-		woo::coord(&pos, &origin, &matRelative_);
-		woo::translation(&matRelative, pos.x, pos.y, pos.z);
-		mat = mat * matRelative;
-	} else {
-		mat = mat * matRelative_;
-	}
-	return mat;
-}
-void Sprite3D::SetSourceRect(RECT_D& rcSrc)
-{
-	ref_count_ptr<Texture>& texture = texture_[0];
-	if (texture == NULL)
-		return;
-	int width = texture->GetWidth();
-	int height = texture->GetHeight();
-
-	//テクスチャUV
-	SetVertexUV(0, (float)rcSrc.left / (float)width, (float)rcSrc.top / (float)height);
-	SetVertexUV(1, (float)rcSrc.left / (float)width, (float)rcSrc.bottom / (float)height);
-	SetVertexUV(2, (float)rcSrc.right / (float)width, (float)rcSrc.top / (float)height);
-	SetVertexUV(3, (float)rcSrc.right / (float)width, (float)rcSrc.bottom / (float)height);
-}
-void Sprite3D::SetDestinationRect(RECT_D& rcDest)
-{
-	//頂点位置
-	SetVertexPosition(0, rcDest.left, rcDest.top, 0);
-	SetVertexPosition(1, rcDest.left, rcDest.bottom, 0);
-	SetVertexPosition(2, rcDest.right, rcDest.top, 0);
-	SetVertexPosition(3, rcDest.right, rcDest.bottom, 0);
-}
-void Sprite3D::SetVertex(RECT_D& rcSrc, RECT_D& rcDest, D3DCOLOR color)
-{
-	SetSourceRect(rcSrc);
-	SetDestinationRect(rcDest);
-
-	//頂点色
-	SetColorRGB(color);
-	SetAlpha(ColorAccess::GetColorA(color));
-}
-
-void Sprite3D::SetSourceDestRect(RECT_D& rcSrc)
-{
-	int width = rcSrc.right - rcSrc.left;
-	int height = rcSrc.bottom - rcSrc.top;
-	RECT_D rcDest;
-	SetRectD(&rcDest, -width / 2., -height / 2., width / 2., height / 2.);
-
-	SetSourceRect(rcSrc);
-	SetDestinationRect(rcDest);
-}
-void Sprite3D::SetVertex(RECT_D& rcSrc, D3DCOLOR color)
-{
-	SetSourceDestRect(rcSrc);
-
-	//頂点色
-	SetColorRGB(color);
-	SetAlpha(ColorAccess::GetColorA(color));
-}
-
-/**********************************************************
-//TrajectoryObject3D
-**********************************************************/
-TrajectoryObject3D::TrajectoryObject3D()
-{
-	SetPrimitiveType(D3DPT_TRIANGLESTRIP);
-	diffAlpha_ = 20;
-	countComplement_ = 8;
-	color_ = D3DCOLOR_ARGB(255, 255, 255, 255);
-}
-TrajectoryObject3D::~TrajectoryObject3D()
-{
-}
-woo::Mat4 TrajectoryObject3D::_CreateWorldTransformMaxtrix()
-{
-	woo::Mat4 mat;
-	woo::identity(&mat);
-	return mat;
-}
-void TrajectoryObject3D::Work()
-{
-	std::list<Data>::iterator itr;
-	for (itr = listData_.begin(); itr != listData_.end();) {
-		Data& data = (*itr);
-		data.alpha -= diffAlpha_;
-		if (data.alpha < 0)
-			itr = listData_.erase(itr);
-		else
-			itr++;
-	}
-}
-void TrajectoryObject3D::Render()
-{
-	int size = listData_.size() * 2;
-	SetVertexCount(size);
-
-	int width = 1;
-	gstd::ref_count_ptr<Texture> texture = texture_[0];
-	if (texture != NULL) {
-		width = texture->GetWidth();
-	}
-
-	float dWidth = 1.0 / width / listData_.size();
-	int iData = 0;
-	std::list<Data>::iterator itr;
-	for (itr = listData_.begin(); itr != listData_.end(); itr++, iData++) {
-		Data data = (*itr);
-		int alpha = data.alpha;
-		for (int iPos = 0; iPos < 2; iPos++) {
-			int index = iData * 2 + iPos;
-			woo::Vec3& pos = iPos == 0 ? data.pos1 : data.pos2;
-			float u = dWidth * iData;
-			float v = iPos == 0 ? 0 : 1;
-
-			SetVertexPosition(index, pos.x, pos.y, pos.z);
-			SetVertexUV(index, u, v);
-
-			float r = ColorAccess::GetColorR(color_) * alpha / 255;
-			float g = ColorAccess::GetColorG(color_) * alpha / 255;
-			float b = ColorAccess::GetColorB(color_) * alpha / 255;
-			SetVertexColorARGB(index, alpha, r, g, b);
-		}
-	}
-	RenderObjectLX::Render();
-}
-void TrajectoryObject3D::SetInitialLine(woo::Vec3 pos1, woo::Vec3 pos2)
-{
-	dataInit_.pos1 = pos1;
-	dataInit_.pos2 = pos2;
-}
-void TrajectoryObject3D::AddPoint(woo::Mat4 mat)
-{
-	Data data;
-	data.alpha = 255;
-	data.pos1 = dataInit_.pos1;
-	data.pos2 = dataInit_.pos2;
-	woo::coord(&data.pos1, &data.pos1, &mat);
-	woo::coord(&data.pos2, &data.pos2, &mat);
-
-	if (listData_.size() <= 1) {
-		listData_.push_back(data);
-		dataLast2_ = dataLast1_;
-		dataLast1_ = data;
-	} else {
-		float cDiff = 1.0 / (countComplement_);
-		float diffAlpha = diffAlpha_ / countComplement_;
-		for (int iCount = 0; iCount < countComplement_ - 1; iCount++) {
-			Data cData;
-			float flame = cDiff * (iCount + 1);
-			for (int iPos = 0; iPos < 2; iPos++) {
-				woo::Vec3& outPos = iPos == 0 ? cData.pos1 : cData.pos2;
-				woo::Vec3& cPos = iPos == 0 ? data.pos1 : data.pos2;
-				woo::Vec3& lPos1 = iPos == 0 ? dataLast1_.pos1 : dataLast1_.pos2;
-				woo::Vec3& lPos2 = iPos == 0 ? dataLast2_.pos1 : dataLast2_.pos2;
-
-				woo::Vec3 vPos1 = lPos1 - lPos2;
-				woo::Vec3 vPos2 = lPos2 - cPos + vPos1;
-
-				// woo::Vec3 vPos1 = lPos2 - lPos1;
-				// woo::Vec3 vPos2 = lPos2 - cPos + vPos1;
-
-				// woo::Vec3 vPos1 = lPos1 - lPos2;
-				// woo::Vec3 vPos2 = cPos - lPos1;
-
-				woo::hermite(&outPos, &lPos1, &vPos1, &cPos, &vPos2, flame);
-			}
-
-			cData.alpha = 255 - diffAlpha * (countComplement_ - iCount - 1);
-			listData_.push_back(cData);
-		}
-		dataLast2_ = dataLast1_;
-		dataLast1_ = data;
-	}
+void TrajectoryObject3D::Render(){
+    auto* texture=texture_[0].GetPointer();
+    trail_.generate(buffer_,texture?texture->GetWidth():1);
+    RenderObjectLX::Render();
 }
 
 /**********************************************************
