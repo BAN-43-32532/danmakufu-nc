@@ -1,5 +1,6 @@
 export module dnc.engine.audio;
 import std;
+export import dnc.engine.audio.limiter;
 export import dnc.engine.core.types;
 export import dnc.engine.simd;
 

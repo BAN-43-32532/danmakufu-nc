@@ -46,10 +46,9 @@ struct PeakLimiter {
     frames,
     frames
   };
-  std::atomic<ULONG>     references{1};
-  UINT32                 channels{}, sample_rate{};
-  float                  coefficient{}, gain{1};
-  static constexpr float ceiling = 1.0f;
+  std::atomic<ULONG> references{1};
+  UINT32             channels{};
+  PeakLimiterDsp     dsp;
 
   static auto self(IXAPO* object) noexcept -> PeakLimiter& { return *reinterpret_cast<PeakLimiter*>(object); }
 
@@ -145,7 +144,7 @@ struct PeakLimiter {
     return size ? E_INVALIDARG : S_OK;
   }
 
-  static auto STDMETHODCALLTYPE reset(IXAPO* object) noexcept -> void { self(object).gain = 1; }
+  static auto STDMETHODCALLTYPE reset(IXAPO* object) noexcept -> void { self(object).dsp.reset(); }
 
   static auto STDMETHODCALLTYPE lock(
     IXAPO*                                       object,
@@ -157,23 +156,15 @@ struct PeakLimiter {
     if (inputs != 1 || outputs != 1 || !in || !out || !in->pFormat || !out->pFormat) return E_INVALIDARG;
     auto const hr = support(object, in->pFormat, out->pFormat, nullptr);
     if (FAILED(hr)) return hr;
-    auto& state       = self(object);
-    state.channels    = in->pFormat->nChannels;
-    state.sample_rate = in->pFormat->nSamplesPerSec;
-    state.coefficient = std::exp(-1.0f / (static_cast<float>(state.sample_rate) * 0.060f));
-    state.gain        = 1;
+    auto& state    = self(object);
+    state.channels = in->pFormat->nChannels;
+    state.dsp      = PeakLimiterDsp(in->pFormat->nSamplesPerSec);
     return S_OK;
   }
 
   static auto STDMETHODCALLTYPE unlock(IXAPO* object) noexcept -> void { reset(object); }
 
   static auto STDMETHODCALLTYPE frames(IXAPO*, UINT32 count) noexcept -> UINT32 { return count; }
-
-  auto relax(float decay) noexcept -> void {
-    if (decay >= 1) return;
-    auto const next = 1.0f - (1.0f - gain) * decay;
-    gain            = (1.0f - next < 1e-6f || next == gain) ? 1.0f : next;
-  }
 
   static auto STDMETHODCALLTYPE process(
     IXAPO*                                object,
@@ -189,26 +180,14 @@ struct PeakLimiter {
     out->ValidFrameCount = count;
     out->BufferFlags     = in->BufferFlags;
     if (!enabled) {
-      state.gain = 1;
+      state.dsp.reset();
       return;
     }
     if (in->BufferFlags == XAPO_BUFFER_SILENT) {
-      state.relax(std::pow(state.coefficient, static_cast<float>(count)));
+      state.dsp.silence(count);
       return;
     }
-    auto* samples = static_cast<float*>(in->pBuffer);
-    for (UINT32 i = 0; i < count; ++i, samples += state.channels) {
-      float      peak{};
-      auto const frame = std::span(samples, state.channels);
-      for (auto& sample: frame) {
-        if (!std::isfinite(sample)) sample = 0;
-        peak = std::max(peak, std::abs(sample));
-      }
-      if (peak > ceiling) state.gain = std::min(state.gain, ceiling / peak);
-      else if (state.gain < 1) state.relax(state.coefficient);
-      if (state.gain < 1)
-        for (auto& sample: frame) sample = std::clamp(sample * state.gain, -ceiling, ceiling);
-    }
+    state.dsp.process({static_cast<float*>(in->pBuffer), std::size_t{count} * state.channels}, state.channels);
   }
 };
 

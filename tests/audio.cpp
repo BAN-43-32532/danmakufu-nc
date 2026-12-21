@@ -422,10 +422,18 @@ void peak_limiter() {
   XAPO_LOCKFORPROCESS_BUFFER_PARAMETERS params{&wave, count};
   check(IXAPO_LockForProcess(limiter, 1, &params, 1, &params) == S_OK);
   check(IXAPO_CalcOutputFrames(limiter, count) == count && IXAPO_CalcInputFrames(limiter, count) == count);
+  engine::audio::PeakLimiterDsp dsp(wave.nSamplesPerSec);
   auto const process = [&](std::span<float> samples, bool enabled = true) {
     auto                           n = static_cast<UINT32>(samples.size() / 2);
     XAPO_PROCESS_BUFFER_PARAMETERS in{samples.data(), XAPO_BUFFER_VALID, n}, out{samples.data(), XAPO_BUFFER_SILENT, 0};
+    std::vector<float> direct(samples.begin(), samples.end());
+    if (enabled) {
+      auto const split = samples.size() / 6 * 2;
+      dsp.process(std::span(direct).first(split));
+      dsp.process(std::span(direct).subspan(split));
+    } else dsp.reset();
     IXAPO_Process(limiter, 1, &in, 1, &out, enabled);
+    check(std::ranges::equal(samples, direct));
     check(out.ValidFrameCount == n && out.BufferFlags == XAPO_BUFFER_VALID);
   };
   alignas(16) std::array<float, count * 2> block;
@@ -464,6 +472,7 @@ void peak_limiter() {
   }
   check(before > 2.19f && after > .99999f);
   std::printf("peak_test,overload,%.9g,%.9g,,0\n", before, after);
+  dsp.reset();
   IXAPO_Reset(limiter);
   std::array stereo{2.f, .5f};
   process(stereo);
@@ -493,6 +502,7 @@ void peak_limiter() {
   for (unsigned i = 0; i < 30; ++i) {
     XAPO_PROCESS_BUFFER_PARAMETERS in{nullptr, XAPO_BUFFER_SILENT, count}, out{};
     IXAPO_Process(limiter, 1, &in, 1, &out, TRUE);
+    dsp.silence(count);
     check(out.BufferFlags == XAPO_BUFFER_SILENT && out.ValidFrameCount == count);
   }
   stereo = {.5f, .5f};
