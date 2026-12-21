@@ -655,7 +655,7 @@ RECT_D Sprite2D::GetDestinationRect(){
 void SpriteList2D::AddVertex(){
     if(auto* t=texture_[0].GetPointer())buffer_.add_vertex({t->GetWidth(),t->GetHeight()},*this);
 }
-Sprite3D::Sprite3D(){SetVertexCount(4);SetPrimitiveType(D3DPT_TRIANGLESTRIP);}
+Sprite3D::Sprite3D() : bBillboard_(false) { SetVertexCount(4); SetPrimitiveType(D3DPT_TRIANGLESTRIP); }
 Sprite3D::~Sprite3D()=default;
 woo::Mat4 Sprite3D::_CreateWorldTransformMaxtrix(){
     return buffer_.world(*this,bBillboard_?&DirectGraphics::GetBase()->session.view:nullptr);
