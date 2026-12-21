@@ -131,6 +131,20 @@ auto clean(std::string_view input) -> std::string {
   return result;
 }
 
+// The configuration tool also links FileLog. Keep its timestamp path integer-only.
+void append_field(std::string& line, auto value, std::string_view separator, std::size_t width = 2) {
+  auto const digits = std::to_string(value);
+  if (digits.size() < width) line.append(width - digits.size(), '0');
+  line.append(digits).append(separator);
+}
+
+void append_clock(std::string& line, std::tm const& local, std::chrono::milliseconds millis) {
+  append_field(line, local.tm_hour, ":");
+  append_field(line, local.tm_min, ":");
+  append_field(line, local.tm_sec, ".");
+  append_field(line, millis.count(), "", 3);
+}
+
 constexpr std::string_view labels[]{"DEBUG", "INFO", "WARN", "ERROR"};
 thread_local FileLog*      consumer{};
 }  // namespace
@@ -140,13 +154,9 @@ auto local_timestamp(std::chrono::system_clock::time_point timestamp) -> std::st
   auto const secs = floor<seconds>(timestamp);
   std::tm    local{};
   if (!to_local_time(system_clock::to_time_t(secs), local)) return "--:--:--.---";
-  return std::format(
-    "{:02}:{:02}:{:02}.{:03}",
-    local.tm_hour,
-    local.tm_min,
-    local.tm_sec,
-    duration_cast<milliseconds>(timestamp - secs).count()
-  );
+  std::string result;
+  append_clock(result, local, duration_cast<milliseconds>(timestamp - secs));
+  return result;
 }
 
 struct FileLog::Impl {
@@ -245,25 +255,18 @@ struct FileLog::Impl {
   auto emit(Record const& record) -> void {
     if (!file && !reopen_append()) failed = true;
     auto const seconds = std::chrono::floor<std::chrono::seconds>(record.timestamp);
-    auto const millis  = std::chrono::duration_cast<std::chrono::milliseconds>(record.timestamp - seconds).count();
+    auto const millis  = std::chrono::duration_cast<std::chrono::milliseconds>(record.timestamp - seconds);
     auto const time    = std::chrono::system_clock::to_time_t(seconds);
     std::tm    local{};
     if (!file || !to_local_time(time, local)) failed = true;
     else {
       auto line = std::string{};
       line.reserve(32 + record.channel.size() + record.message.size());
-      auto const append = [&](auto value, std::string_view separator, std::size_t width = 2) {
-        auto const digits = std::to_string(value);
-        if (digits.size() < width) line.append(width - digits.size(), '0');
-        line.append(digits).append(separator);
-      };
-      append(local.tm_year + 1900, "/", 4);
-      append(local.tm_mon + 1, "/");
-      append(local.tm_mday, " ");
-      append(local.tm_hour, ":");
-      append(local.tm_min, ":");
-      append(local.tm_sec, ".");
-      append(millis, " ", 3);
+      append_field(line, local.tm_year + 1900, "/", 4);
+      append_field(line, local.tm_mon + 1, "/");
+      append_field(line, local.tm_mday, " ");
+      append_clock(line, local, millis);
+      line.push_back(' ');
       line.append("[").append(labels[std::to_underlying(record.level)]).append("]");
       if (!record.channel.empty()) line.append("[").append(record.channel).append("]");
       line.append(" ").append(record.message).append("\r\n");
