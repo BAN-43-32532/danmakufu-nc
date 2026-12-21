@@ -74,7 +74,7 @@ void TaskManager::CallFunction(int div) {
              [](auto& f){ f->SetDelay(f->GetDelay()>0 ? f->GetDelay()-1 : 0); });
 }
 void TaskManager::AddFunction(int div, ref_count_ptr<TaskFunction> f, int priority, int id) {
-  if (!_CheckInvalidFunctionDivision(div) && queue_.enqueue(div,priority,f)) f->id_=id;
+  if (!_CheckInvalidFunctionDivision(div) && queue_.enqueue({div,priority},f)) f->id_=id;
 }
 void TaskManager::RemoveFunction(TaskBase* task) {
   queue_.each({},[&](auto& f){ if(f->task_==task) f=ref_count_ptr<TaskFunction>{}; });

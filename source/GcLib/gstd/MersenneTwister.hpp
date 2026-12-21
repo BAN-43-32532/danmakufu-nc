@@ -13,7 +13,7 @@ namespace gstd {
 // http://www.math.sci.hiroshima-u.ac.jp/~m-mat/MT/what-is-mt.html
 **********************************************************/
 class MersenneTwister {
-  engine::runtime::Random rng_;
+  engine::runtime::Random rng_{0};
 public:
 	MersenneTwister();
 	MersenneTwister(unsigned long s);

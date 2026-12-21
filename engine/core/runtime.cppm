@@ -4,10 +4,12 @@ import dnc.engine.platform;
 
 export namespace engine::runtime {
 class Random {
-  std::mt19937 generator_{0};
+  std::mt19937 generator_{};
   int          seed_{};
 
  public:
+  explicit Random(std::uint32_t initial) { initialize(initial); }
+
   using Observe = void (*)(std::uint32_t);
   void                 initialize(std::uint32_t seed) noexcept;
 
@@ -134,8 +136,13 @@ class TaskQueue {
 
   [[nodiscard]] bool contains(int division) const { return groups_.contains(division); }
 
-  [[nodiscard]] bool enqueue(int division, int priority, Function fn) {
-    auto it = groups_.find(division);
+  struct Slot {
+    int division{}, priority{};
+  };
+
+  [[nodiscard]] bool enqueue(Slot slot, Function fn) {
+    auto [division, priority] = slot;
+    auto it                   = groups_.find(division);
     if (it == groups_.end() || priority < 0 || std::cmp_greater_equal(priority, it->second.size()) || fn == Function{})
       return false;
     it->second[priority].emplace_back(fn);
