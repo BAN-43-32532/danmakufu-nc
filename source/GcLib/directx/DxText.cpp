@@ -35,23 +35,25 @@ DxChar::~DxChar()
 }
 
 namespace {
-auto utf8(std::wstring_view input) -> std::string {
-  int         n = WideCharToMultiByte(CP_UTF8, 0, input.data(), input.size(), nullptr, 0, nullptr, nullptr);
-  std::string result(n, '\0');
-  WideCharToMultiByte(CP_UTF8, 0, input.data(), input.size(), result.data(), n, nullptr, nullptr);
-  return result;
+namespace layout=engine::text;
+auto style_of(DxFont font)->layout::FontStyle {
+  auto f=font.GetLogFont();
+  auto end=std::ranges::find(f.lfFaceName,L'\0');
+  return {std::wstring(f.lfFaceName, end),f.lfHeight,f.lfWidth,f.lfEscapement,f.lfOrientation,f.lfWeight,
+    f.lfItalic,f.lfUnderline,f.lfStrikeOut,f.lfCharSet,f.lfOutPrecision,f.lfClipPrecision,f.lfQuality,f.lfPitchAndFamily,
+    font.GetTopColor(),font.GetBottomColor(),font.GetBorderColor(),static_cast<layout::Border>(font.GetBorderType()),font.GetBorderWidth()};
 }
-}  // namespace
-
+auto options_of(DxText& text)->layout::LayoutOptions {
+  auto m=text.GetMargin();
+  return {style_of(text.GetFont()),text.GetMaxWidth(),text.GetMaxHeight(),m.left,m.top,text.GetSidePitch(),text.GetLinePitch(),
+    static_cast<layout::Align>(text.GetHorizontalAlignment()),static_cast<layout::Align>(text.GetVerticalAlignment()),text.IsSyntacticAnalysis()};
+}
+}
 bool DxChar::Create(int code, Font& winFont, DxFont& dxFont) {
   code_ = code;
   font_ = dxFont;
 
-  int      typeBorder  = font_.GetBorderType();
-  D3DCOLOR colorTop    = font_.GetTopColor();
-  D3DCOLOR colorBottom = font_.GetBottomColor();
-  D3DCOLOR colorBorder = font_.GetBorderColor();
-  int      widthBorder = typeBorder != DxFont::BORDER_NONE ? font_.GetBorderWidth() : 0;
+  int      widthBorder = font_.GetBorderType() != DxFont::BORDER_NONE ? font_.GetBorderWidth() : 0;
 
   HDC   hDC     = ::GetDC(NULL);
   HFONT oldFont = (HFONT) SelectObject(hDC, winFont.GetHandle());
@@ -72,28 +74,9 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont) {
   ReleaseDC(nullptr, hDC);
   if (!have_metrics || size == GDI_ERROR) return false;
   auto&                   session = DirectGraphics::GetBase()->session;
-  auto                    lf      = font_.GetLogFont();
-  engine::text::TextStyle style;
-  style.family        = utf8(lf.lfFaceName);
-  style.bold          = lf.lfWeight >= FW_BOLD;
-  style.italic        = lf.lfItalic;
-  style.font_size_px  = std::max(1L, tm.tmHeight - tm.tmInternalLeading);
-  style.raster_scale  = session.raster_scale();
-  style.top_color     = woo::m::Color::from_argb_u32(colorTop);
-  style.bottom_color  = woo::m::Color::from_argb_u32(colorBottom);
-  style.outline_color = style.shadow_color = woo::m::Color::from_argb_u32(colorBorder);
-  if (typeBorder == DxFont::BORDER_FULL) style.outline_width_px = widthBorder;
-  if (typeBorder == DxFont::BORDER_SHADOW) style.shadow_offset_x = style.shadow_offset_y = widthBorder;
-  std::wstring glyph;
-  engine::text::append_point(glyph, static_cast<char32_t>(code));
-  auto const start_epoch = session.atlas.epoch();
-  auto const start_page  = session.atlas.page();
-  auto       result      = session.atlas.layout(utf8(glyph), style);
-  if (!result) { gstd::RuntimeFailure::report(StringUtility::Format(L"DirectWrite glyph layout failed U+%04X", code)); return {}; }
-  if (session.atlas.epoch() != start_epoch || session.atlas.page() != start_page) {
-    result = session.atlas.layout(utf8(glyph), style);
-    if (!result) { gstd::RuntimeFailure::report(StringUtility::Format(L"DirectWrite glyph layout failed U+%04X", code)); return {}; }
-  }
+  auto result=layout::rasterize(session.atlas,{static_cast<char32_t>(code),style_of(font_)},
+    {layout::clamp_pixel(int64_t(tm.tmHeight)-tm.tmInternalLeading),session.raster_scale()});
+  if(!result){RuntimeFailure::report(StringUtility::Format(L"DirectWrite glyph layout failed U+%04X",code));return false;}
   quads = std::move(*result);
   textures_.clear();
   for (auto const& page: quads.pages) {
@@ -107,546 +90,12 @@ bool DxChar::Create(int code, Font& winFont, DxFont& dxFont) {
     }
   }
 
-  width_  = (code > 0xffff ? static_cast<int>(std::ceil(quads.width)) : gm.gmCellIncX) + widthBorder * 2;
-  height_ = tm.tmHeight + widthBorder * 2;
-
+  auto width=std::ceil(static_cast<double>(quads.width));
+  if(!std::isfinite(width)||width<0||width>INT_MAX)return false;
+  width_=layout::clamp_pixel((code>0xffff?static_cast<int>(width):gm.gmCellIncX)+2LL*widthBorder);
+  height_=layout::clamp_pixel(tm.tmHeight+2LL*widthBorder);
   return true;
 }
-
-/**********************************************************
-//DxCharCache
-**********************************************************/
-DxCharCache::DxCharCache()
-{
-	sizeMax_ = 512;
-	countPri_ = 0;
-}
-DxCharCache::~DxCharCache()
-{
-	Clear();
-}
-void DxCharCache::_arrange()
-{
-	countPri_ = 0;
-	std::map<int, DxCharCacheKey> mapPriKeyLast = mapPriKey_;
-	mapPriKey_.clear();
-	mapKeyPri_.clear();
-	std::map<int, DxCharCacheKey>::iterator itr;
-	for (itr = mapPriKeyLast.begin(); itr != mapPriKeyLast.end(); itr++) {
-		DxCharCacheKey key = itr->second;
-		int pri = countPri_;
-
-		mapPriKey_[pri] = key;
-		mapKeyPri_[key] = pri;
-
-		countPri_++;
-	}
-}
-void DxCharCache::Clear()
-{
-	mapPriKey_.clear();
-	mapKeyPri_.clear();
-	mapCache_.clear();
-}
-ref_count_ptr<DxChar> DxCharCache::GetChar(DxCharCacheKey& key)
-{
-	gstd::ref_count_ptr<DxChar> res;
-	bool bExist = mapCache_.find(key) != mapCache_.end();
-	if (bExist) {
-		res = mapCache_[key];
-	}
-	return res;
-}
-
-void DxCharCache::AddChar(DxCharCacheKey& key, ref_count_ptr<DxChar> value)
-{
-	bool bExist = mapCache_.find(key) != mapCache_.end();
-	if (bExist)
-		return;
-	mapCache_[key] = value;
-
-	if (mapCache_.size() >= sizeMax_) {
-		mapCache_.clear();
-	}
-}
-
-/**********************************************************
-//DxTextScanner
-**********************************************************/
-const int DxTextScanner::TOKEN_TAG_START = DxTextToken::TK_OPENB;
-const int DxTextScanner::TOKEN_TAG_END = DxTextToken::TK_CLOSEB;
-const std::wstring DxTextScanner::TAG_START = L"[";
-const std::wstring DxTextScanner::TAG_END = L"]";
-const std::wstring DxTextScanner::TAG_NEW_LINE = L"r";
-const std::wstring DxTextScanner::TAG_RUBY = L"ruby";
-const std::wstring DxTextScanner::TAG_FONT = L"font";
-const wchar_t CHAR_TAG_START = L'[';
-const wchar_t CHAR_TAG_END = L']';
-DxTextScanner::DxTextScanner(wchar_t* str, int charCount)
-{
-	std::vector<wchar_t> buf;
-	buf.resize(charCount);
-	if (buf.size() != 0) {
-		memcpy(&buf[0], str, charCount * sizeof(wchar_t));
-	}
-
-	buf.push_back(L'\0');
-	init_buffer(buf);
-}
-DxTextScanner::DxTextScanner(std::wstring str)
-{
-	std::vector<wchar_t> buf;
-	buf.resize(str.size() + 1);
-	memcpy(&buf[0], str.c_str(), (str.size() + 1) * sizeof(wchar_t));
-	init_buffer(buf);
-}
-DxTextScanner::DxTextScanner(std::vector<wchar_t>& buf)
-{
-	init_buffer(buf);
-}
-void DxTextScanner::init_buffer(std::vector<wchar_t>& buf)
-{
-	buffer_ = buf;
-	if (buffer_.empty() || buffer_.back()) buffer_.push_back(0);
-	pointer_ = buffer_.begin();
-
-	line_ = 1;
-	bTagScan_ = false;
-}
-DxTextScanner::~DxTextScanner()
-{
-}
-
-wchar_t DxTextScanner::_NextChar()
-{
-	if (HasNext() == false) {
-		std::wstring source;
-		source.resize(buffer_.size());
-		memcpy(&source[0], &buffer_[0], source.size() * sizeof(wchar_t));
-		std::wstring log = StringUtility::Format(L"_NextChar(Text): End-of-file already reached. -> %s", source.c_str());
-		_RaiseError(log);
-		return 0;
-	}
-
-	pointer_++;
-
-	if (*pointer_ == L'\n')
-		line_++;
-	return *pointer_;
-}
-void DxTextScanner::_SkipComment()
-{
-	while (!failed_) {
-		std::vector<wchar_t>::iterator posStart = pointer_;
-		_SkipSpace();
-
-		wchar_t ch = *pointer_;
-
-		if (ch == L'/') { //コメントアウト処理
-			std::vector<wchar_t>::iterator tPos = pointer_;
-			ch = _NextChar();
-			if (ch == L'/') { // "//"
-				while (!failed_) {
-					ch = _NextChar();
-					if (ch == L'\r' || ch == L'\n')
-						break;
-				}
-			} else if (ch == L'*') { // "/*"-"*/"
-				while (!failed_) {
-					ch = _NextChar();
-					if (ch == L'*') {
-						ch = _NextChar();
-						if (ch == L'/')
-							break;
-					}
-				}
-				ch = _NextChar();
-			} else {
-				pointer_ = tPos;
-				ch = L'/';
-			}
-		}
-
-		//スキップも空白飛ばしも無い場合、終了
-		if (posStart == pointer_)
-			break;
-	}
-}
-void DxTextScanner::_SkipSpace()
-{
-	wchar_t ch = *pointer_;
-	while (true) {
-		if (ch != L' ' && ch != L'\t')
-			break;
-		ch = _NextChar();
-	}
-}
-void DxTextScanner::_RaiseError(std::wstring str)
-{
-	if (!failed_) gstd::RuntimeFailure::report(std::move(str));
-	failed_ = true;
-}
-bool DxTextScanner::_IsTextStartSign()
-{
-	if (bTagScan_)
-		return false;
-
-	bool res = false;
-	wchar_t ch = *pointer_;
-
-	if (false && ch == L'\\') {
-		std::vector<wchar_t>::iterator pos = pointer_;
-		ch = _NextChar(); //次のタグまで進める
-		bool bLess = ch == CHAR_TAG_START;
-		if (!bLess) {
-			res = false;
-			SetCurrentPointer(pos);
-		} else {
-			res = !bLess;
-		}
-	} else {
-		bool bLess = ch == CHAR_TAG_START;
-		res = !bLess;
-	}
-
-	return res;
-}
-bool DxTextScanner::_IsTextScan()
-{
-	bool res = false;
-	wchar_t ch = _NextChar();
-	if (!HasNext()) {
-		return false;
-	} else if (ch == L'/') {
-		ch = *(pointer_ + 1);
-		if (ch == L'/' || ch == L'*')
-			res = false;
-	} else if (false && ch == L'\\') {
-		ch = _NextChar(); //次のタグまで進める
-		res = true;
-	} else {
-		bool bGreater = ch == CHAR_TAG_END;
-		if (bGreater) {
-			_RaiseError(L"Unexpected closing tag in text.");
-		}
-		bool bNotLess = ch != CHAR_TAG_START;
-		res = bNotLess;
-	}
-	return res;
-}
-DxTextToken& DxTextScanner::GetToken()
-{
-	return token_;
-}
-DxTextToken& DxTextScanner::Next()
-{
-	if (!HasNext()) {
-		std::wstring source;
-		source.resize(buffer_.size());
-		memcpy(&source[0], &buffer_[0], source.size() * sizeof(wchar_t));
-		std::wstring log = StringUtility::Format(L"Next(Text): End-of-file already reached. -> %s", source.c_str());
-		_RaiseError(log);
-		return token_ = DxTextToken(DxTextToken::TK_EOF, L"");
-	}
-
-	_SkipComment(); //コメントをとばします
-
-	wchar_t ch = *pointer_;
-	if (ch == L'\0') {
-		token_ = DxTextToken(DxTextToken::TK_EOF, L"\0");
-		return token_;
-	}
-
-	DxTextToken::Type type = DxTextToken::TK_UNKNOWN;
-	std::vector<wchar_t>::iterator posStart = pointer_; //先頭を保存
-
-	if (_IsTextStartSign()) {
-		ch = *pointer_;
-
-		posStart = pointer_;
-		while (_IsTextScan()) {
-		}
-
-		ch = *pointer_;
-		if (ch == CHAR_TAG_START) {
-		} else if (!HasNext()) {
-		}
-		// else _RaiseError("Next: End-of-file already reached.");
-
-		type = DxTextToken::TK_TEXT;
-		std::wstring text = std::wstring(posStart, pointer_);
-		text = StringUtility::ReplaceAll(text, L"\\", L"");
-		token_ = DxTextToken(type, text);
-	} else {
-		switch (ch) {
-		case L'\0':
-			type = DxTextToken::TK_EOF;
-			break; //終端
-		case L',':
-			_NextChar();
-			type = DxTextToken::TK_COMMA;
-			break;
-		case L'=':
-			_NextChar();
-			type = DxTextToken::TK_EQUAL;
-			break;
-		case L'(':
-			_NextChar();
-			type = DxTextToken::TK_OPENP;
-			break;
-		case L')':
-			_NextChar();
-			type = DxTextToken::TK_CLOSEP;
-			break;
-		case L'[':
-			_NextChar();
-			type = DxTextToken::TK_OPENB;
-			break;
-		case L']':
-			_NextChar();
-			type = DxTextToken::TK_CLOSEB;
-			break;
-		case L'{':
-			_NextChar();
-			type = DxTextToken::TK_OPENC;
-			break;
-		case L'}':
-			_NextChar();
-			type = DxTextToken::TK_CLOSEC;
-			break;
-		case L'*':
-			_NextChar();
-			type = DxTextToken::TK_ASTERISK;
-			break;
-		case L'/':
-			_NextChar();
-			type = DxTextToken::TK_SLASH;
-			break;
-		case L':':
-			_NextChar();
-			type = DxTextToken::TK_COLON;
-			break;
-		case L';':
-			_NextChar();
-			type = DxTextToken::TK_SEMICOLON;
-			break;
-		case L'~':
-			_NextChar();
-			type = DxTextToken::TK_TILDE;
-			break;
-		case L'!':
-			_NextChar();
-			type = DxTextToken::TK_EXCLAMATION;
-			break;
-		case L'#':
-			_NextChar();
-			type = DxTextToken::TK_SHARP;
-			break;
-		case L'<':
-			_NextChar();
-			type = DxTextToken::TK_LESS;
-			break;
-		case L'>':
-			_NextChar();
-			type = DxTextToken::TK_GREATER;
-			break;
-
-		case L'"': {
-			ch = _NextChar(); //1つ進めて
-			wchar_t pre = ch;
-			while (!failed_) {
-				if (ch == L'"' && pre != L'\\')
-					break;
-				pre = ch;
-				ch = _NextChar(); //次のダブルクオーテーションまで進める
-			}
-
-			if (ch == L'"')
-				_NextChar(); //ダブルクオーテーションだったら1つ進める
-			else
-				_RaiseError(L"Next(Text): End-of-file already reached.");
-			type = DxTextToken::TK_STRING;
-			break;
-		}
-
-		case L'\r':
-		case L'\n': //改行
-			//改行がいつまでも続くようなのも1つの改行として扱う
-			while (ch == L'\r' || ch == L'\n')
-				ch = _NextChar();
-			type = DxTextToken::TK_NEWLINE;
-			break;
-
-		case L'+':
-		case L'-': {
-			if (ch == L'+') {
-				ch = _NextChar();
-				type = DxTextToken::TK_PLUS;
-
-			} else if (ch == L'-') {
-				ch = _NextChar();
-				type = DxTextToken::TK_MINUS;
-			}
-
-			if (!iswdigit(ch))
-				break; //次が数字でないなら抜ける
-		}
-
-		default: {
-			if (iswdigit(ch)) {
-				//整数か実数
-				while (iswdigit(ch))
-					ch = _NextChar(); //数字だけの間ポインタを進める
-				type = DxTextToken::TK_INT;
-				if (ch == L'.') {
-					//実数か整数かを調べる。小数点があったら実数
-					ch = _NextChar();
-					while (iswdigit(ch))
-						ch = _NextChar(); //数字だけの間ポインタを進める
-					type = DxTextToken::TK_REAL;
-				}
-
-				if (ch == L'E' || ch == L'e') {
-					//1E-5みたいなケース
-					std::vector<wchar_t>::iterator pos = pointer_;
-					ch = _NextChar();
-					while (iswdigit(ch) || ch == L'-')
-						ch = _NextChar(); //数字だけの間ポインタを進める
-					type = DxTextToken::TK_REAL;
-				}
-
-			} else if (iswalpha(ch) || ch == L'_') {
-				//たぶん識別子
-				while (iswalpha(ch) || iswdigit(ch) || ch == L'_')
-					ch = _NextChar(); //たぶん識別子な間ポインタを進める
-				type = DxTextToken::TK_ID;
-			} else {
-				_NextChar();
-				type = DxTextToken::TK_UNKNOWN;
-			}
-			break;
-		}
-		}
-		if (type == DxTextScanner::TOKEN_TAG_START)
-			bTagScan_ = true;
-		else if (type == DxTextScanner::TOKEN_TAG_END)
-			bTagScan_ = false;
-
-		if (type == DxTextToken::TK_STRING) {
-			//\を除去
-			std::wstring str = StringUtility::ReplaceAll(std::wstring(posStart, pointer_), L"\\\"", L"\"");
-			token_ = DxTextToken(type, str);
-		} else {
-			token_ = DxTextToken(type, std::wstring(posStart, pointer_));
-		}
-	}
-
-	return token_;
-}
-bool DxTextScanner::HasNext()
-{
-	return !failed_ && pointer_ != buffer_.end() && *pointer_ != L'\0' && token_.GetType() != DxTextToken::TK_EOF;
-}
-void DxTextScanner::CheckType(DxTextToken& tok, int type)
-{
-	if (tok.type_ != type) {
-		std::wstring str = StringUtility::Format(L"CheckType error[%s]:", tok.element_.c_str());
-		_RaiseError(str);
-	}
-}
-void DxTextScanner::CheckIdentifer(DxTextToken& tok, std::wstring id)
-{
-	if (tok.type_ != DxTextToken::TK_ID || tok.GetIdentifier() != id) {
-		std::wstring str = StringUtility::Format(L"CheckID error[%s]:", tok.element_.c_str());
-		_RaiseError(str);
-	}
-}
-int DxTextScanner::GetCurrentLine()
-{
-	return line_;
-}
-int DxTextScanner::SearchCurrentLine()
-{
-	int line = 1;
-	wchar_t* pbuf = &(*buffer_.begin());
-	wchar_t* ebuf = &(*pointer_);
-	while (true) {
-		if (pbuf >= ebuf)
-			break;
-		else if (*pbuf == L'\n')
-			line++;
-
-		pbuf++;
-	}
-	return line;
-}
-std::vector<wchar_t>::iterator DxTextScanner::GetCurrentPointer()
-{
-	return pointer_;
-}
-void DxTextScanner::SetCurrentPointer(std::vector<wchar_t>::iterator pos)
-{
-	pointer_ = pos;
-}
-int DxTextScanner::GetCurrentPosition()
-{
-	if (buffer_.size() == 0)
-		return 0;
-	wchar_t* pos = (wchar_t*)&*pointer_;
-	return pos - &buffer_[0];
-}
-
-//DxTextToken
-std::wstring& DxTextToken::GetIdentifier()
-{
-	if (type_ != TK_ID) {
-		{ gstd::RuntimeFailure::report(L"DxTextToken::GetIdentifier: Incorrect token type"); }
-	}
-	return element_;
-}
-std::wstring DxTextToken::GetString()
-{
-	if (type_ != TK_STRING || element_.size() < 2) {
-		{ gstd::RuntimeFailure::report(L"DxTextToken::GetString: Incorrect token type"); return {}; }
-	}
-	return element_.substr(1, element_.size() - 2);
-}
-int DxTextToken::GetInteger()
-{
-	if (type_ != TK_INT) {
-		{ gstd::RuntimeFailure::report(L"DxTextToken::GetInterger: Incorrect token type"); return {}; }
-	}
-	int res = StringUtility::ToInteger(element_);
-	return res;
-}
-double DxTextToken::GetReal()
-{
-	if (type_ != TK_REAL && type_ != TK_INT) {
-		{ gstd::RuntimeFailure::report(L"DxTextToken::GetReal: Incorrect token type"); return {}; }
-	}
-
-	double res = StringUtility::ToDouble(element_);
-	return res;
-}
-bool DxTextToken::GetBoolean()
-{
-	bool res = false;
-	if (type_ == TK_REAL && type_ == TK_INT) {
-		res = GetReal() == 1;
-	} else {
-		res = element_ == L"true";
-	}
-	return res;
-}
-
-/**********************************************************
-//DxTextRenderer
-//テキスト描画エンジン
-**********************************************************/
-//Tag
-
-//DxTextTag_Ruby
-
 //DxTextRenderObject
 DxTextRenderObject::DxTextRenderObject()
 {
@@ -779,284 +228,46 @@ bool DxTextRenderer::Initialize()
 	thisBase_ = this;
 	return true;
 }
-SIZE DxTextRenderer::_GetTextSize(HDC hDC, wchar_t* pText)
-{
-	//文字コード
-	int charCount = IS_SURROGATE_PAIR(pText[0], pText[1]) ? 2 : 1;
-
-	//文字サイズ計算
-	SIZE size;
-	::GetTextExtentPoint32(hDC, pText, charCount, &size);
-	return size;
+ref_count_ptr<DxTextInfo> DxTextRenderer::GetTextInfo(DxText* text){
+  ref_count_ptr<DxTextInfo> result=new DxTextInfo();
+  if(!text)return result;
+  auto font=text->GetFont().GetLogFont();
+  SetFont(font);
+  auto dc=::GetDC(nullptr);
+  if(!dc)return result;
+  auto old=SelectObject(dc,winFont_.GetHandle());
+  ref_count_ptr<Font> temp;
+  int selected=font.lfHeight;
+  auto measure=[&](std::wstring_view run,int size){
+    if(size!=selected){
+      SelectObject(dc,winFont_.GetHandle());
+      temp=NULL;
+      if(size!=font.lfHeight){
+        auto f=font;f.lfHeight=size;
+        temp=new Font();
+        temp->CreateFontIndirect(f);
+        SelectObject(dc,temp->GetHandle());
+      }
+      selected=size;
+    }
+    SIZE extent{};
+    if(!run.empty()&&run.size()<=INT_MAX&&!GetTextExtentPoint32W(dc,run.data(),static_cast<int>(run.size()),&extent))return layout::Extent{};
+    return layout::Extent{extent.cx,extent.cy};
+  };
+  result->info_=layout::layout_text(text->GetText(),options_of(*text),measure,[](std::wstring_view s){
+    if(s.empty()||s.size()>INT_MAX/2)return 0;
+    std::wstring copy(s);
+    return StringUtility::CountAsciiSizeCharacter(copy);
+  });
+  SelectObject(dc,old);
+  ReleaseDC(nullptr,dc);
+  for(auto const& line:result->info_.lines){
+    auto& view=result->textLine_.emplace_back(new DxTextLine());
+    view->count=static_cast<int>(std::min(line.codes.size(),size_t(INT_MAX)));
+  }
+  if(!result->info_.diagnostic.empty())RuntimeFailure::report(result->info_.diagnostic);
+  return result;
 }
-ref_count_ptr<DxTextLine> DxTextRenderer::_GetTextInfoSub(std::wstring text, DxText* dxText, DxTextInfo* textInfo, ref_count_ptr<DxTextLine> textLine, HDC& hDC, int& totalWidth, int& totalHeight)
-{
-	DxFont dxFont = dxText->GetFont();
-	int sidePitch = dxText->GetSidePitch();
-	int linePitch = dxText->GetLinePitch();
-	int widthMax = dxText->GetMaxWidth();
-	int heightMax = dxText->GetMaxHeight();
-	int widthBorder = dxFont.GetBorderType() != DxFont::BORDER_NONE ? dxFont.GetBorderWidth() : 0;
-	textLine->SetSidePitch(sidePitch);
-
-	const std::wstring strFirstForbid = L"」、。";
-
-	wchar_t* pText = const_cast<wchar_t*>(text.data());
-	wchar_t* eText = const_cast<wchar_t*>(text.data() + text.size());
-	while (true) {
-		if (pText >= eText || *pText == L'\0')
-			break;
-
-		//文字コード
-		std::wstring_view remaining(pText, static_cast<size_t>(eText - pText));
-		int code = static_cast<int>(engine::text::take_point(remaining));
-		int charCount = code > 0xffff && code <= 0x10ffff ? 2 : 1;
-
-		//禁則処理
-		SIZE sizeNext;
-		ZeroMemory(&sizeNext, sizeof(SIZE));
-		wchar_t* pNextChar = pText + charCount;
-		if (pNextChar < eText) {
-			//次の文字
-			bool bFirstForbid = strFirstForbid.find(*pNextChar) != std::wstring::npos;
-			if (bFirstForbid)
-				sizeNext = _GetTextSize(hDC, pNextChar);
-		}
-
-		//文字サイズ計算
-		SIZE size = _GetTextSize(hDC, pText);
-		int lw = size.cx + widthBorder + sidePitch;
-		int lh = size.cy;
-		if (!textLine->code_.empty() && textLine->width_ + lw + sizeNext.cx >= widthMax) {
-			//改行
-			totalWidth = max(totalWidth, textLine->width_);
-			totalHeight += textLine->height_ + linePitch;
-			textInfo->AddTextLine(textLine);
-			textLine = new DxTextLine();
-			textLine->SetSidePitch(sidePitch);
-			continue;
-		}
-		if (totalHeight + size.cy > heightMax) {
-			textLine = NULL;
-			break;
-		}
-		textLine->width_ += lw;
-		textLine->height_ = max(textLine->height_, lh);
-		textLine->code_.push_back(code);
-
-		pText += charCount;
-	}
-	return textLine;
-}
-gstd::ref_count_ptr<DxTextInfo> DxTextRenderer::GetTextInfo(DxText* dxText)
-{
-	SetFont(dxText->dxFont_.GetLogFont());
-	DxTextInfo* res = new DxTextInfo();
-	std::wstring& text = dxText->GetText();
-	DxFont dxFont = dxText->GetFont();
-	int linePitch = dxText->GetLinePitch();
-	int widthMax = dxText->GetMaxWidth();
-	int heightMax = dxText->GetMaxHeight();
-	RECT margin = dxText->GetMargin();
-
-	ref_count_ptr<Font> fontTemp;
-
-	HDC hDC = ::GetDC(NULL);
-	HFONT const oldFont = (HFONT)SelectObject(hDC, winFont_.GetHandle());
-
-	bool bEnd = false;
-	int totalWidth = 0;
-	int totalHeight = 0;
-	int widthBorder = dxFont.GetBorderType() != DxFont::BORDER_NONE ? dxFont.GetBorderWidth() : 0;
-	ref_count_ptr<DxTextLine> textLine = new DxTextLine();
-	textLine->width_ = margin.left;
-
-	if (dxText->IsSyntacticAnalysis()) {
-		DxTextScanner scan(text);
-		while (!bEnd) {
-			if (!scan.HasNext()) {
-				//残りを加える
-				if (textLine->code_.size() > 0) {
-					totalWidth = max(totalWidth, textLine->width_);
-					totalHeight += textLine->height_;
-					res->AddTextLine(textLine);
-				}
-				break;
-			}
-
-			DxTextToken& tok = scan.Next();
-			int typeToken = tok.GetType();
-			if (typeToken == DxTextToken::TK_TEXT) {
-				std::wstring text = tok.GetElement();
-				text = _ReplaceRenderText(text);
-				if (text.size() == 0 || text == L"")
-					continue;
-
-				textLine = _GetTextInfoSub(text, dxText, res, textLine, hDC, totalWidth, totalHeight);
-				if (textLine == NULL)
-					bEnd = true;
-			} else if (typeToken == DxTextScanner::TOKEN_TAG_START) {
-				int indexTag = textLine->code_.size();
-				tok = scan.Next();
-				std::wstring element = tok.GetElement();
-				if (element == DxTextScanner::TAG_NEW_LINE) {
-					//改行
-					if (textLine->height_ == 0) {
-						//空文字の場合も空白文字で高さを計算する
-						textLine = _GetTextInfoSub(L" ", dxText, res, textLine, hDC, totalWidth, totalHeight);
-					}
-
-					if (textLine != NULL) {
-						totalWidth = max(totalWidth, textLine->width_);
-						totalHeight += textLine->height_ + linePitch;
-						res->AddTextLine(textLine);
-					}
-
-					textLine = new DxTextLine();
-				} else if (element == DxTextScanner::TAG_RUBY) {
-					ref_count_ptr<DxTextTag_Ruby> tag = new DxTextTag_Ruby();
-					tag->SetTagIndex(indexTag);
-
-					while (!scan.HasError()) {
-						tok = scan.Next();
-						if (tok.GetType() == DxTextScanner::TOKEN_TAG_END)
-							break;
-						std::wstring str = tok.GetElement();
-						if (str == L"rb") {
-							scan.CheckType(scan.Next(), DxTextToken::TK_EQUAL);
-							std::wstring text = scan.Next().GetString();
-							tag->SetText(text);
-						} else if (str == L"rt") {
-							scan.CheckType(scan.Next(), DxTextToken::TK_EQUAL);
-							std::wstring text = scan.Next().GetString();
-							tag->SetRuby(text);
-						}
-					}
-
-					int linePos = res->GetLineCount();
-					int codeCount = textLine->GetTextCodes().size();
-					std::wstring text = tag->GetText();
-					ref_count_ptr<DxTextLine> textLineRuby = textLine;
-					textLine = _GetTextInfoSub(text, dxText, res, textLine, hDC, totalWidth, totalHeight);
-
-					SIZE sizeText{};
-					if (!text.empty()) ::GetTextExtentPoint32(hDC, text.data(), text.size(), &sizeText);
-					int rubyWidth = dxText->GetFontSize() / 2;
-					std::wstring sRuby = tag->GetRuby();
-					int rubyCount = StringUtility::CountAsciiSizeCharacter(sRuby);
-					if (rubyCount > 0) {
-						int rubyPitch = max(sizeText.cx / rubyCount - rubyWidth, 0);
-						int rubyMarginLeft = rubyPitch / 2;
-						tag->SetLeftMargin(rubyMarginLeft);
-
-						gstd::ref_count_ptr<DxText> dxTextRuby = new DxText();
-						dxTextRuby->SetText(tag->GetRuby());
-						dxTextRuby->SetFont(dxFont);
-						dxTextRuby->SetPosition(dxText->GetPosition());
-						dxTextRuby->SetMaxWidth(dxText->GetMaxWidth());
-						dxTextRuby->SetSidePitch(rubyPitch);
-						dxTextRuby->SetLinePitch(linePitch + dxText->GetFontSize() - rubyWidth);
-						dxTextRuby->SetFontBold(true);
-						dxTextRuby->SetFontItalic(false);
-						dxTextRuby->SetFontUnderLine(false);
-						dxTextRuby->SetFontSize(rubyWidth);
-						dxTextRuby->SetFontBorderWidth(dxFont.GetBorderWidth() / 2);
-						tag->SetRenderText(dxTextRuby);
-
-						int currentCodeCount = textLineRuby->GetTextCodes().size();
-						if (textLine == NULL) {
-							bEnd = true;
-						} else if (codeCount == currentCodeCount) {
-							//タグが完全に次の行に回る場合
-							tag->SetTagIndex(0);
-							textLine->tag_.push_back(tag);
-						} else {
-							textLineRuby->tag_.push_back(tag);
-						}
-					}
-
-				} else if (element == DxTextScanner::TAG_FONT) {
-					DxTextTag_Font* tag = new DxTextTag_Font();
-					DxFont font = dxText->GetFont();
-					LOGFONT logFont = font.GetLogFont();
-					tag->SetTagIndex(indexTag);
-
-					bool bClear = false;
-					while (!scan.HasError()) {
-						tok = scan.Next();
-						if (tok.GetType() == DxTextScanner::TOKEN_TAG_END)
-							break;
-						std::wstring str = tok.GetElement();
-						if (str == L"clear") {
-							bClear = true;
-						} else if (str == L"size") {
-							scan.CheckType(scan.Next(), DxTextToken::TK_EQUAL);
-							int size = scan.Next().GetInteger();
-							logFont.lfHeight = size;
-						}
-					}
-
-					if (bClear) {
-						widthBorder = dxFont.GetBorderType() != DxFont::BORDER_NONE ? dxFont.GetBorderWidth() : 0;
-						SelectObject(hDC, winFont_.GetHandle());
-						fontTemp = NULL;
-					} else {
-						widthBorder = font.GetBorderType() != DxFont::BORDER_NONE ? font.GetBorderWidth() : 0;
-						ref_count_ptr<Font> nextFont = new Font();
-						nextFont->CreateFontIndirect(logFont);
-						font.SetLogFont(logFont);
-						SelectObject(hDC, nextFont->GetHandle());
-						fontTemp = nextFont;
-					}
-					tag->SetFont(font);
-					if (textLine != NULL) textLine->tag_.push_back(tag);
-				} else {
-					std::wstring text = DxTextScanner::TAG_START;
-					text += tok.GetElement();
-					while (!scan.HasError()) {
-						if (tok.GetType() == DxTextScanner::TOKEN_TAG_END)
-							break;
-						tok = scan.Next();
-						text += tok.GetElement();
-					}
-					text = _ReplaceRenderText(text);
-					if (text.size() == 0 || text == L"")
-						continue;
-
-					textLine = _GetTextInfoSub(text, dxText, res, textLine, hDC, totalWidth, totalHeight);
-					if (textLine == NULL)
-						bEnd = true;
-				}
-			}
-		}
-	} else {
-		std::wstring& text = dxText->GetText();
-		text = _ReplaceRenderText(text);
-		if (text.size() > 0) {
-			textLine = _GetTextInfoSub(text, dxText, res, textLine, hDC, totalWidth, totalHeight);
-			if (textLine != NULL) res->AddTextLine(textLine);
-		}
-	}
-
-	res->totalWidth_ = totalWidth + widthBorder;
-	res->totalHeight_ = totalHeight + widthBorder;
-	::SelectObject(hDC, oldFont);
-	fontTemp = NULL;
-	::ReleaseDC(NULL, hDC);
-	return res;
-}
-std::wstring DxTextRenderer::_ReplaceRenderText(std::wstring& text)
-{
-	text = StringUtility::ReplaceAll(text, L"\r", L"");
-	text = StringUtility::ReplaceAll(text, L"\n", L"");
-	text = StringUtility::ReplaceAll(text, L"\t", L"");
-	text = StringUtility::ReplaceAll(text, L"&nbsp;", L" ");
-	text = StringUtility::ReplaceAll(text, L"&quot;", L"\"");
-	text = StringUtility::ReplaceAll(text, L"&osb;", L"[");
-	text = StringUtility::ReplaceAll(text, L"&csb;", L"]");
-	return text;
-}
-
 directx::GraphicsSession& DxTextRenderer::sync_atlas() {
   auto& session = DirectGraphics::GetBase()->session;
   auto  scale   = session.raster_scale();
@@ -1065,96 +276,10 @@ directx::GraphicsSession& DxTextRenderer::sync_atlas() {
     raster_scale = scale;
   }
   if (atlas_epoch != session.atlas.epoch()) {
-    cache_.Clear();
+    cache_.clear();
     atlas_epoch = session.atlas.epoch();
   }
   return session;
-}
-
-void DxTextRenderer::_CreateRenderObject(
-  gstd::ref_count_ptr<DxTextRenderObject> objRender,
-  POINT                                   pos,
-  DxFont&                                 dxFont,
-  gstd::ref_count_ptr<DxTextLine>         textLine
-) {
-  SetFont(dxFont.GetLogFont());
-  DxCharCacheKey keyFont;
-  keyFont.font_  = dxFont;
-  int textHeight = textLine->GetHeight();
-
-  int xRender = pos.x;
-  int yRender = pos.y;
-
-  int countTag  = textLine->GetTagCount();
-  int indexTag  = 0;
-  int countCode = textLine->code_.size();
-  for (int iCode = 0; iCode < countCode; iCode++) {
-    for (; indexTag < countTag;) {
-      gstd::ref_count_ptr<DxTextTag> tag   = textLine->GetTag(indexTag);
-      int                            tagNo = tag->GetTagIndex();
-      if (tagNo != iCode) break;
-      int type = tag->GetTagType();
-      if (type == DxTextTag::TYPE_FONT) {
-        DxTextTag_Font* font = (DxTextTag_Font*) tag.GetPointer();
-        dxFont               = font->GetFont();
-        keyFont.font_        = dxFont;
-        winFont_.CreateFontIndirect(dxFont.GetLogFont());
-        indexTag++;
-      } else if (type == DxTextTag::TYPE_RUBY) {
-        DxTextTag_Ruby*       ruby     = (DxTextTag_Ruby*) tag.GetPointer();
-        ref_count_ptr<DxText> textRuby = ruby->GetRenderText();
-
-        RECT margin;
-        ZeroMemory(&margin, sizeof(RECT));
-        margin.left = xRender + ruby->GetLeftMargin();
-        margin.top  = pos.y - textRuby->GetFontSize();
-        textRuby->SetMargin(margin);
-
-        POINT bias;
-        ZeroMemory(&bias, sizeof(POINT));
-
-        objRender->AddRenderObject(textRuby->CreateRenderObject(), bias);
-
-        SetFont(dxFont.GetLogFont());
-
-        indexTag++;
-      } else break;
-    }
-
-    // 文字コード
-    int code = textLine->code_[iCode];
-
-    // キャッシュに存在するか確認
-    keyFont.code_ = code;
-    keyFont.font_ = dxFont;
-    auto& session = sync_atlas();
-    ref_count_ptr<DxChar> dxChar = cache_.GetChar(keyFont);
-    if (dxChar == NULL) {
-      // キャッシュにない場合、作成して追加
-      dxChar = new DxChar();
-      if (!dxChar->Create(code, winFont_, dxFont)) continue;
-      sync_atlas();
-      cache_.AddChar(keyFont, dxChar);
-    }
-    int const border = dxFont.GetBorderType() != DxFont::BORDER_NONE ? dxFont.GetBorderWidth() : 0;
-    size_t    index  = 0;
-    for (auto const& q: dxChar->quads.instances) {
-      ref_count_ptr<Sprite2D> spriteText = new Sprite2D();
-      auto                    texture    = dxChar->GetTexture(index++);
-      spriteText->SetTexture(texture);
-      auto   side = session.atlas.side();
-      double x = xRender + border + q.x, y = pos.y + border + q.y;
-      RECT_D rcDest{x, y, x + q.w, y + q.h};
-      RECT_D rcSrc{q.u0 * side, q.v0 * side, q.u1 * side, q.v1 * side};
-      spriteText->SetVertex(rcSrc, rcDest, colorVertex_);
-      objRender->AddRenderObject(
-        spriteText, q.color, q.mode == gfx::sprite_mode::gradient_glyph ? q.bottom_color : q.color
-      );
-    }
-
-    // 次の文字
-    xRender += dxChar->GetWidth() - dxFont.GetBorderWidth() + textLine->GetSidePitch();
-  }
 }
 
 gstd::ref_count_ptr<DxTextRenderObject> DxTextRenderer::CreateRenderObject(DxText* dxText, ref_count_ptr<DxTextInfo> textInfo)
@@ -1173,53 +298,64 @@ gstd::ref_count_ptr<DxTextRenderObject> DxTextRenderer::CreateRenderObject(DxTex
 			objRender->SetShader(dxText->GetShader());
 
 			DxFont dxFont = dxText->GetFont();
-			int linePitch = dxText->GetLinePitch();
-			int widthMax = dxText->GetMaxWidth();
-			int heightMax = dxText->GetMaxHeight();
-			RECT margin = dxText->GetMargin();
-			int alignmentHorizontal = dxText->GetHorizontalAlignment();
-			int alignmentVertical = dxText->GetVerticalAlignment();
-			POINT pos;
-			ZeroMemory(&pos, sizeof(POINT));
-			bool bAutoIndent = textInfo->IsAutoIndent();
-
-			switch (alignmentVertical) {
-			case ALIGNMENT_TOP:
-				break;
-			case ALIGNMENT_CENTER:
-				pos.y += heightMax / 2 - textInfo->totalHeight_ / 2;
-				break;
-			case ALIGNMENT_BOTTOM:
-				pos.y += heightMax - textInfo->totalHeight_;
-				break;
-			}
-			pos.y += margin.top;
-			int heightTotal = 0;
-			int lineStart = textInfo->GetValidStartLine() - 1;
-			int lineEnd = textInfo->GetValidEndLine() - 1;
-			for (int iLine = lineStart; iLine <= lineEnd; iLine++) {
-				gstd::ref_count_ptr<DxTextLine> textLine = textInfo->GetTextLine(iLine);
-				pos.x = iLine == 0 ? margin.left : 0;
-				switch (alignmentHorizontal) {
-				case ALIGNMENT_LEFT:
-					if (iLine >= 1 && bAutoIndent)
-						pos.x = dxText->GetFontSize();
-					break;
-				case ALIGNMENT_CENTER:
-					pos.x += widthMax / 2 - textLine->width_ / 2;
-					break;
-				case ALIGNMENT_RIGHT:
-					pos.x += widthMax - textLine->width_;
-					break;
-				}
-				heightTotal += textLine->height_ + linePitch;
-				if (heightTotal > heightMax)
-					break;
-				_CreateRenderObject(objRender, pos, dxFont, textLine);
-				if (attempt == 0 && (session.atlas.epoch() != start_epoch || session.atlas.page() != start_page))
-					break;
-				pos.y += textLine->height_ + linePitch;
-			}
+    auto options=options_of(*dxText);
+    auto selected=dxFont.GetLogFont();
+    SetFont(selected);
+    auto style=options.font;
+    using layout::place_text;
+    place_text(textInfo->info_,options,[&](layout::Placement glyph)->std::optional<int>{
+      if(!glyph.ruby.empty()){
+        DxText ruby;
+        ruby.SetText(std::wstring(glyph.ruby));
+        ruby.SetFont(dxText->GetFont());
+        ruby.SetPosition(dxText->GetPosition());
+        ruby.SetMaxWidth(options.width);
+        ruby.SetSidePitch(glyph.pitch);
+        ruby.SetLinePitch(glyph.leading);
+        ruby.SetFontBold(true);
+        ruby.SetFontItalic(false);
+        ruby.SetFontUnderLine(false);
+        ruby.SetFontSize(glyph.size);
+        ruby.SetFontBorderWidth(options.font.thickness/2);
+        RECT margin{glyph.x,glyph.y,0,0};
+        ruby.SetMargin(margin);
+        objRender->AddRenderObject(ruby.CreateRenderObject(),POINT{});
+        SetFont(selected);
+        return 0;
+      }
+      if(selected.lfHeight!=glyph.size){
+        selected.lfHeight=glyph.size;
+        style.height=glyph.size;
+        dxFont.SetLogFont(selected);
+        SetFont(selected);
+      }
+      layout::GlyphCacheKey key{glyph.code,style};
+      sync_atlas();
+      auto dxChar=cache_.find(key);
+      if(dxChar==NULL){
+        dxChar=new DxChar();
+        if(!dxChar->Create(static_cast<int>(glyph.code),winFont_,dxFont))return 0;
+        sync_atlas();
+        cache_.add(std::move(key),dxChar);
+      }
+      int xRender=glyph.x;
+    int const border = dxFont.GetBorderType() != DxFont::BORDER_NONE ? dxFont.GetBorderWidth() : 0;
+    size_t    index  = 0;
+    for (auto const& q: dxChar->quads.instances) {
+      ref_count_ptr<Sprite2D> spriteText = new Sprite2D();
+      auto                    texture    = dxChar->GetTexture(index++);
+      spriteText->SetTexture(texture);
+      auto   side = session.atlas.side();
+      double x = layout::clamp_pixel(int64_t(xRender)+border) + q.x, y = layout::clamp_pixel(int64_t(glyph.y)+border) + q.y;
+      RECT_D rcDest{x, y, x + q.w, y + q.h};
+      RECT_D rcSrc{q.u0 * side, q.v0 * side, q.u1 * side, q.v1 * side};
+      spriteText->SetVertex(rcSrc, rcDest, colorVertex_);
+      objRender->AddRenderObject(
+        spriteText, q.color, q.mode == gfx::sprite_mode::gradient_glyph ? q.bottom_color : q.color
+      );
+    }
+      return layout::clamp_pixel(int64_t(dxChar->GetWidth())-style.thickness+options.spacing);
+    });
 			if (session.atlas.epoch() == start_epoch && session.atlas.page() == start_page)
 				break;
 		}
@@ -1269,7 +405,7 @@ bool DxTextRenderer::AddFontFromFile(std::wstring path) {
     return fail((L"Cannot register font " + path));
   fonts.emplace(path, std::move(handle));
   ++session.fonts;
-  cache_.Clear();
+  cache_.clear();
   Logger::WriteTop(L"AddFontFromFile: Font loaded. [" + PathProperty::ReduceModuleDirectory(path) + L"]");
   return true;
 }
@@ -1332,10 +468,11 @@ void DxText::Copy(const DxText& src)
 void DxText::SetFontType(const wchar_t* type)
 {
 	LOGFONT info = dxFont_.GetLogFont();
-	lstrcpy(info.lfFaceName, type);
+	if(!type)return;
+    lstrcpynW(info.lfFaceName,type,LF_FACESIZE);
 	info.lfCharSet = DEFAULT_CHARSET;
 
-	for (int i = 0; i < (int)wcslen(type); i++) {
+	for (int i = 0; info.lfFaceName[i]; i++) {
 		if (!(IsCharAlphaNumeric(type[i]) || type[i] == L' ' || type[i] == L'-')) {
 			info.lfCharSet = SHIFTJIS_CHARSET;
 			break;
@@ -1417,13 +554,13 @@ void DxTextStepper::_Next()
 	if (!HasNext())
 		return;
 
-	if (source_[posNext_] == DxTextScanner::TAG_START[0]) {
+	if (source_[posNext_] == L'[') {
 		text_ += source_[posNext_];
 		posNext_++;
 		while (HasNext()) {
 			auto unit = source_[posNext_++];
 			text_ += unit;
-			if (unit == DxTextScanner::TAG_END[0]) break;
+			if (unit == L']') break;
 		}
 	} else {
 		auto remaining = std::wstring_view(source_).substr(posNext_);
@@ -1433,8 +570,9 @@ void DxTextStepper::_Next()
 }
 void DxTextStepper::Next()
 {
-	double ratioFrame = (double)countNextPerFrame_ / (double)framePerSec_;
-	int lastCountFrame = (int)countFrame_;
+	if(framePerSec_<=0)return;
+    double ratioFrame = (double)countNextPerFrame_ / (double)framePerSec_;
+	
 	countFrame_ += ratioFrame;
 	while (true) {
 		if (countFrame_ < 1.0)
