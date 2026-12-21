@@ -57,6 +57,12 @@ class Decoder {
 
 enum class audio_output_mode : std::uint8_t { silent_virtual_clock, auto_xaudio2, offline_pcm };
 
+struct MasteringLimiterParams {
+  std::uint32_t release_ms{6}, loudness{1000};
+};
+
+static_assert(std::is_standard_layout_v<MasteringLimiterParams> && sizeof(MasteringLimiterParams) == 8);
+
 struct OutputStatus {
   audio_output_mode mode{audio_output_mode::silent_virtual_clock};
   bool              ready{true};
@@ -65,6 +71,8 @@ struct OutputStatus {
   std::uint64_t     frames_played{};
   std::uint64_t     voices_created{};
   std::uint64_t     voices_played{};
+  std::uint64_t     submix_voices_created{}, submix_voices_destroyed{}, commits{}, reroutes{};
+  bool              limiter_active{};
   std::uint64_t     source_voices_created{}, source_voices_destroyed{}, source_starts{};
 };
 enum class division : std::uint8_t { bgm, se, voice };

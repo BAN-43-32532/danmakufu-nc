@@ -32,11 +32,62 @@ struct Endpoint {
 
   static_assert(std::is_standard_layout_v<Events>);
 
-  HMODULE                 module{};
-  IXAudio2*               device{};
-  IXAudio2MasteringVoice* master{};
-  bool                    registered{};
-  HRESULT                 com{CoInitializeEx(nullptr, COINIT_MULTITHREADED)};
+  HMODULE                             module{};
+  IXAudio2*                           device{};
+  IXAudio2MasteringVoice*             master{};
+  IXAudio2SubmixVoice*                limiter_bus{};
+  std::array<IXAudio2SubmixVoice*, 3> division_buses{};
+  std::mutex&                         mutex;
+  OutputStatus&                       output;
+  UINT32                              operation_set{};
+  bool                                dirty{}, registered{};
+  std::uint64_t                       reroutes{};
+
+  Endpoint(std::mutex& lock, OutputStatus& status): mutex(lock), output(status) {}
+
+  auto operation() noexcept -> UINT32 {
+    dirty = true;
+    return operation_set;
+  }
+
+  auto commit() -> HRESULT {
+    if (!std::exchange(dirty, false)) return S_OK;
+    auto const hr = IXAudio2_CommitChanges(device, operation_set);
+    if (SUCCEEDED(hr)) {
+      std::lock_guard lock(mutex);
+      ++output.commits;
+      output.reroutes += std::exchange(reroutes, 0);
+    }
+    return hr;
+  }
+
+  auto attach_limiter() -> HRESULT {
+    using Factory = HRESULT(WINAPI*)(REFCLSID, IUnknown**, void const*, UINT32);
+    constexpr GUID clsid{
+      0xc4137916, 0x2be1, 0x46fd, {0x85, 0x99, 0x44, 0x15, 0x36, 0xf4, 0x98, 0x56}
+    };
+    auto const create = std::bit_cast<Factory>(GetProcAddress(module, "CreateFX"));
+    if (!create) return E_NOINTERFACE;
+    IUnknown*                        effect{};
+    constexpr MasteringLimiterParams params{};
+    auto                             hr = create(clsid, &effect, &params, sizeof(params));
+    if (FAILED(hr)) return hr;
+    XAUDIO2_EFFECT_DESCRIPTOR descriptor{effect, TRUE, 2};
+    XAUDIO2_EFFECT_CHAIN      chain{1, &descriptor};
+    hr = IXAudio2SubmixVoice_SetEffectChain(limiter_bus, &chain);
+    if (SUCCEEDED(hr)) {
+      hr = IXAudio2SubmixVoice_SetEffectParameters(limiter_bus, 0, &params, sizeof(params), XAUDIO2_COMMIT_NOW);
+      if (FAILED(hr)) static_cast<void>(IXAudio2SubmixVoice_SetEffectChain(limiter_bus, nullptr));
+    }
+    IUnknown_Release(effect);
+    return hr;
+  }
+
+  auto bus(division group) const noexcept -> IXAudio2Voice* {
+    return reinterpret_cast<IXAudio2Voice*>(division_buses[std::to_underlying(group)]);
+  }
+
+  HRESULT com{CoInitializeEx(nullptr, COINIT_MULTITHREADED)};
 
   auto open(bool mute) -> HRESULT {
     if (FAILED(com)) return com;
@@ -51,20 +102,52 @@ struct Endpoint {
     if (FAILED(hr)) return hr;
     registered = true;
     hr         = IXAudio2_CreateMasteringVoice(device, &master, 2, 0, 0, nullptr, nullptr, AudioCategory_GameEffects);
-    if (FAILED(hr) || !mute) return hr;
-    // The hidden desktop shares the endpoint. Silence this graph before any
-    // source voice exists and fail closed if the driver cannot confirm it.
-    hr = IXAudio2MasteringVoice_SetVolume(master, 0.0f, XAUDIO2_COMMIT_NOW);
     if (FAILED(hr)) return hr;
-    float gain = 1;
-    IXAudio2MasteringVoice_GetVolume(master, &gain);
-    if (gain != 0) return E_FAIL;
-    io::diagnostic("xaudio2 master=muted verified\n");
+    if (mute) {
+      // The hidden desktop shares the endpoint. Silence this graph before any
+      // source voice exists and fail closed if the driver cannot confirm it.
+      hr = IXAudio2MasteringVoice_SetVolume(master, 0.0f, XAUDIO2_COMMIT_NOW);
+      if (FAILED(hr)) return hr;
+      float gain = 1;
+      IXAudio2MasteringVoice_GetVolume(master, &gain);
+      if (gain != 0) return E_FAIL;
+      io::diagnostic("xaudio2 master=muted verified\n");
+    }
+    XAUDIO2_VOICE_DETAILS info{};
+    IXAudio2MasteringVoice_GetVoiceDetails(master, &info);
+    auto const make_bus = [&](IXAudio2SubmixVoice** voice, UINT32 stage, auto* target) {
+      XAUDIO2_SEND_DESCRIPTOR dest{0, reinterpret_cast<IXAudio2Voice*>(target)};
+      XAUDIO2_VOICE_SENDS     sends{1, &dest};
+      auto const result = IXAudio2_CreateSubmixVoice(device, voice, 2, info.InputSampleRate, 0, stage, &sends, nullptr);
+      if (SUCCEEDED(result)) {
+        std::lock_guard lock(mutex);
+        ++output.submix_voices_created;
+      }
+      return result;
+    };
+    hr = make_bus(&limiter_bus, 1, master);
+    if (FAILED(hr)) return hr;
+    auto const active = SUCCEEDED(attach_limiter());
+    if (!active) io::diagnostic("xaudio2 FXMasteringLimiter unavailable, using dry submix\n");
+    for (auto& group: division_buses) {
+      hr = make_bus(&group, 0, limiter_bus);
+      if (FAILED(hr)) return hr;
+    }
+    std::lock_guard lock(mutex);
+    output.limiter_active = active;
     return S_OK;
   }
 
   ~Endpoint() {
     if (registered) IXAudio2_UnregisterForCallbacks(device, &events.callback);
+    auto const destroy = [&](IXAudio2SubmixVoice* voice) {
+      if (!voice) return;
+      IXAudio2SubmixVoice_DestroyVoice(voice);
+      std::lock_guard lock(mutex);
+      ++output.submix_voices_destroyed;
+    };
+    for (auto* group: division_buses) destroy(group);
+    destroy(limiter_bus);
     if (master) IXAudio2MasteringVoice_DestroyVoice(master);
     if (device) IXAudio2_Release(device);
     if (module) FreeLibrary(module);
@@ -118,6 +201,8 @@ struct Channel {
   float                             last_volume{-1.0F}, last_left{-1.0F}, last_right{-1.0F};
   bool                              eof{}, started{}, drained{}, levels_dirty{true};
 
+  division group{};
+
   ~Channel() {
     if (voice) IXAudio2SourceVoice_DestroyVoice(voice);
   }
@@ -145,8 +230,11 @@ struct Channel {
       32,
       0
     };
-    auto const hr = IXAudio2_CreateSourceVoice(
-      endpoint.device, &voice, &format, XAUDIO2_VOICE_NOPITCH, 1.0F, nullptr, nullptr, nullptr
+    group = s.division;
+    XAUDIO2_SEND_DESCRIPTOR dest{0, endpoint.bus(group)};
+    XAUDIO2_VOICE_SENDS     sends{1, &dest};
+    auto const              hr = IXAudio2_CreateSourceVoice(
+      endpoint.device, &voice, &format, XAUDIO2_VOICE_NOPITCH, 1.0F, nullptr, &sends, nullptr
     );
     if (FAILED(hr)) return hr;
     handle   = job.handle;
@@ -155,8 +243,8 @@ struct Channel {
     return hr;
   }
 
-  auto flush() -> HRESULT {
-    auto hr = IXAudio2SourceVoice_Stop(voice, 0, 0);
+  auto flush(Endpoint& endpoint) -> HRESULT {
+    auto hr = IXAudio2SourceVoice_Stop(voice, 0, endpoint.operation());
     if (SUCCEEDED(hr)) hr = IXAudio2SourceVoice_FlushSourceBuffers(voice);
     started  = false;
     revision = 0;
@@ -191,15 +279,25 @@ struct Channel {
     auto const& s   = job.state;
     auto const  vol = static_cast<float>(s.gain);
     HRESULT     hr  = S_OK;
+    if (group != s.division) {
+      XAUDIO2_SEND_DESCRIPTOR dest{0, endpoint.bus(s.division)};
+      XAUDIO2_VOICE_SENDS     sends{1, &dest};
+      hr = IXAudio2SourceVoice_SetOutputVoices(voice, &sends);
+      if (FAILED(hr)) return hr;
+      group        = s.division;
+      levels_dirty = true;
+      ++endpoint.reroutes;
+    }
+    // snapshot already folds division_volume into the Woo gain. Buses stay at unity.
     if (levels_dirty || vol != last_volume) {
-      hr = IXAudio2SourceVoice_SetVolume(voice, vol, 0);
+      hr = IXAudio2SourceVoice_SetVolume(voice, vol, endpoint.operation());
       if (FAILED(hr)) return hr;
       last_volume = vol;
     }
     if (channels <= 2 && (levels_dirty || s.left != last_left || s.right != last_right)) {
       std::array const matrix{s.left, channels == 1 ? s.right : 0.0F, 0.0F, s.right};
       hr = IXAudio2SourceVoice_SetOutputMatrix(
-        voice, reinterpret_cast<IXAudio2Voice*>(endpoint.master), channels, 2, matrix.data(), 0
+        voice, endpoint.bus(group), channels, 2, matrix.data(), endpoint.operation()
       );
       if (FAILED(hr)) return hr;
       last_left  = s.left;
@@ -228,7 +326,7 @@ struct Channel {
     }
     if (started) return S_OK;
     started = true;
-    return IXAudio2SourceVoice_Start(voice, 0, 0);
+    return IXAudio2SourceVoice_Start(voice, 0, endpoint.operation());
   }
 };
 
@@ -344,7 +442,7 @@ struct AudioSystem::Impl {
   }
 
   auto mix(std::stop_token const& stop) -> HRESULT {
-    Endpoint endpoint;
+    Endpoint endpoint{mutex, output};
     auto     hr = endpoint.open(muted);
     if (FAILED(hr)) return hr;
     {
@@ -406,6 +504,7 @@ struct AudioSystem::Impl {
       std::size_t                           draining_cap{};
       std::vector<Pair>                     voices;
       std::vector<std::unique_ptr<Channel>> draining;
+      std::vector<std::unique_ptr<Channel>> stopping;
       VoicePool                             pool;
       std::uint64_t                         destroyed{};
 
@@ -419,6 +518,8 @@ struct AudioSystem::Impl {
       ~VoiceRack() {
         destroyed += pool.clear() + static_cast<std::uint64_t>(draining.size());
         draining.clear();
+        destroyed += stopping.size();
+        stopping.clear();
         for (auto& pair: voices) {
           if (pair.active) ++destroyed;
           if (pair.standby) ++destroyed;
@@ -438,16 +539,25 @@ struct AudioSystem::Impl {
         draining.push_back(std::move(ch));
       }
 
-      auto retire(std::unique_ptr<Channel> ch) -> HRESULT {
+      auto retire(Endpoint& endpoint, std::unique_ptr<Channel> ch) -> HRESULT {
         if (!ch) return S_OK;
-        auto const flush_hr = ch->flush();
+        auto const flush_hr = ch->flush(endpoint);
         if (FAILED(flush_hr)) {
           ++destroyed;
           return flush_hr;
         }
-        if (ch->busy()) push_draining(std::move(ch));
-        else destroyed += pool.recycle(std::move(ch), idle_cap);
+        stopping.push_back(std::move(ch));
         return S_OK;
+      }
+
+      // Deferred Stop still owns PCM until CommitChanges. Never recycle or evict
+      // a voice while the current operation set references it.
+      auto committed() -> void {
+        for (auto& ch: stopping) {
+          if (ch->busy()) push_draining(std::move(ch));
+          else destroyed += pool.recycle(std::move(ch), idle_cap);
+        }
+        stopping.clear();
       }
 
       auto drain() -> void {
@@ -503,6 +613,7 @@ struct AudioSystem::Impl {
       plan.gain(gains);
       for (std::size_t i = 0; i < work.size(); ++i) work[i].state.gain = gains[i];
 
+      if (++endpoint.operation_set == 0) ++endpoint.operation_set;
       rack.drain();
       std::size_t w = 0;
       for (std::uint32_t i = 0; i < rack.voices.size(); ++i) {
@@ -516,9 +627,9 @@ struct AudioSystem::Impl {
                        && work[w].state.stream.sample_rate == pair.active->rate
                        && work[w].state.stream.channels == pair.active->channels;
         if (keep) continue;
-        hr = rack.retire(std::move(pair.active));
+        hr = rack.retire(endpoint, std::move(pair.active));
         if (FAILED(hr)) return hr;
-        hr = rack.retire(std::move(pair.standby));
+        hr = rack.retire(endpoint, std::move(pair.standby));
         if (FAILED(hr)) return hr;
       }
       if (rack.destroyed) {
@@ -533,14 +644,14 @@ struct AudioSystem::Impl {
         // Stop is asynchronous. Keep queued PCM alive and start the next revision on the other voice.
         if (pair.active && pair.active->revision != job.revision) {
           if (pair.active->revision) {
-            hr = pair.active->flush();
+            hr = pair.active->flush(endpoint);
             if (FAILED(hr)) return hr;
           }
           pair.active.swap(pair.standby);
           if (pair.active && pair.active->busy()) {
-            hr = pair.active->flush();
+            hr = pair.active->flush(endpoint);
             if (FAILED(hr)) return hr;
-            if (pair.active->busy()) rack.push_draining(std::move(pair.active));
+            if (pair.active->busy()) rack.stopping.push_back(std::move(pair.active));
           }
         }
         if (!pair.active) {
@@ -554,7 +665,7 @@ struct AudioSystem::Impl {
               if (is_device_loss(hr, endpoint)) return hr;
               auto const open_hr = hr;
               if (pair.standby) {
-                auto const rhr = rack.retire(std::move(pair.standby));
+                auto const rhr = rack.retire(endpoint, std::move(pair.standby));
                 if (FAILED(rhr)) return rhr;
               }
               std::shared_ptr<Decoder> released;
@@ -598,6 +709,9 @@ struct AudioSystem::Impl {
         output.frames_played += frames;
         released              = slot->tick(static_cast<double>(frames) / job.state.stream.sample_rate, channel.drained);
       }
+      hr = endpoint.commit();
+      if (FAILED(hr)) return hr;
+      rack.committed();
       wait(stop);
     }
     return S_OK;
