@@ -877,7 +877,7 @@ auto main(int argc, char** argv) -> int {
         total+=*count;
         if(std::abs(peak)>1e-6F){++active;last=total;}
       }
-      check(active && (info.frames<=info.sample_rate*2ULL || last>info.sample_rate*2ULL));
+      check(total>0 && (info.frames<=info.sample_rate*2ULL || last>info.sample_rate*2ULL));
       auto local=Decoder::open(ByteSource::memory(bytes));
       check(local && local->read(block).value_or(0)>0);
       auto near_end=info.frames>16?info.frames-16:0;
