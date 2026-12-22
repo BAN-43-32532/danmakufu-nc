@@ -59,7 +59,7 @@ class ReplayInformation: public ReplayHeader {
 
   double GetAverageFps() { return average_fps; }
 
-  void SetAvarageFps(double input) { average_fps = input; }
+  void SetAverageFps(double input) { average_fps = input; }
 
   std::wstring GetDateAsString();
 

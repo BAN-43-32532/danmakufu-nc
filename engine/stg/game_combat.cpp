@@ -263,6 +263,7 @@ StgEnemyObject::StgEnemyObject(StgStageController* stageController):
   axis.emplace([this](bool y, double v) { (y ? posY_ : posX_) = v; });
   tick.emplace([this] { simulate(); });
   stg_tag          = StgTag::enemy;
+  typeObject_      = StgStageScript::OBJ_ENEMY;
   stageController_ = stageController;
   SetRenderPriority(0.40);
 }

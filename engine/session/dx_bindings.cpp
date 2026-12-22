@@ -53,11 +53,13 @@ ScriptValue property(
   return found ? *found : op == DxScript::PropertyOp::fallback && data ? *data : ScriptValue{};
 }
 
-void edit_sprite(dx::Objects& manager, int id, auto apply) {
+void edit_sprite(Ports const& ports, dx::Objects& manager, int id, auto apply) {
   auto const slot = manager.Resolve(id);
   if (slot.kind() == engine::world::Kind::sprite) {
     auto sprite = manager.Row(slot);
     apply(sprite);
+  } else if (auto* obj = dx_cast<Plane>(ports, manager.Legacy(id, slot)); obj && obj->ActorSprite()) {
+    apply(*obj->ActorSprite());
   }
 }
 }  // namespace
@@ -1303,7 +1305,7 @@ std::vector<double> DxScript::Func_ObjPrimitive_GetVertexPosition(ObjPrimitive_G
 
 void DxScript::Func_ObjSprite2D_SetSourceRect(ObjSprite2D_SetSourceRectArgs params) {
   auto& [id, left, top, right, bottom] = params;
-  edit_sprite(Objects(), id, [&](auto& sprite) {
+  edit_sprite(ports_, Objects(), id, [&](auto& sprite) {
     RECT_D rect{left, top, right, bottom};
     sprite.SetSourceRect(rect);
   });
@@ -1311,14 +1313,14 @@ void DxScript::Func_ObjSprite2D_SetSourceRect(ObjSprite2D_SetSourceRectArgs para
 
 void DxScript::Func_ObjSprite2D_SetDestRect(ObjSprite2D_SetDestRectArgs params) {
   auto& [id, left, top, right, bottom] = params;
-  edit_sprite(Objects(), id, [&](auto& sprite) {
+  edit_sprite(ports_, Objects(), id, [&](auto& sprite) {
     RECT_D rect{left, top, right, bottom};
     sprite.SetDestinationRect(rect);
   });
 }
 
 void DxScript::Func_ObjSprite2D_SetDestCenter(int id) {
-  edit_sprite(Objects(), id, [](auto& sprite) { sprite.SetDestinationCenter(); });
+  edit_sprite(ports_, Objects(), id, [](auto& sprite) { sprite.SetDestinationCenter(); });
 }
 
 void DxScript::Func_ObjSpriteList2D_SetSourceRect(ObjSpriteList2D_SetSourceRectArgs params) {
