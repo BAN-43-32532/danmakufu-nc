@@ -49,7 +49,9 @@ void sound_bridge(Application& app) {
   } log;
 
   auto& sink          = app.core.context.log;
-  journal.sink        = &sink;
+  auto log_file = std::filesystem::temp_directory_path() / ("dnc_adapters_" + std::to_string(GetCurrentProcessId()) + ".log");
+  check(sink.open(log_file).has_value());
+  journal.sink = &sink;
   auto       listener = sink.add_sink([&](engine::log::Record const& event) {
     auto const& text = event.message;
     if (text.contains("[/]")) ++log.roots;
@@ -172,6 +174,8 @@ void sound_bridge(Application& app) {
   check(bool(sink.flush()));
   sink.remove_sink(listener);
   journal.sink = nullptr;
+  sink.close();
+  check(std::filesystem::remove(log_file));
   check(!log.roots);
   check(std::filesystem::remove(copy));
 }
