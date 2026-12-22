@@ -79,3 +79,5 @@ active	source/GcLib/directx/MetasequoiaMesh.cpp	Native MeshCatalog and MeshInsta
 active	source/GcLib/directx/MetasequoiaMesh.hpp	Native MeshCatalog and MeshInstance in runtime.mesh_host
 active	source/GcLib/gstd/MersenneTwister.cpp	Native ScriptRandom and injected RNG observer in runtime.client
 active	source/GcLib/gstd/MersenneTwister.hpp	Native ScriptRandom and injected RNG observer in runtime.client
+active	source/TouhouDanmakufu/Common/DnhReplay.hpp	Native replay records and session snapshots in stg.records
+active	source/TouhouDanmakufu/Common/DnhReplay.cpp	Native replay records and session snapshots in stg.records

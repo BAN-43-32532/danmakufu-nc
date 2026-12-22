@@ -283,8 +283,8 @@ class StgStageBindings {
     if (!self_stage().stageController_) return {};
     Ref<StgStageInformation> infoStage = self_stage().stageController_->GetStageInformation();
     if (infoStage == nullptr) return {};
-    Ref<typename ReplayInformation::StageData> replayStageData   = infoStage->GetReplayData();
-    ScriptCommonDataManager*                   commonDataManager = self_stage().GetCommonDataManager();
+    std::shared_ptr<typename ReplayInformation::StageData> replayStageData   = infoStage->GetReplayData();
+    ScriptCommonDataManager*                               commonDataManager = self_stage().GetCommonDataManager();
     if (commonDataManager == nullptr) return {};
 
     if (infoStage->IsReplay()) {
@@ -312,8 +312,8 @@ class StgStageBindings {
     if (!self_stage().stageController_) return {};
     Ref<StgStageInformation> infoStage = self_stage().stageController_->GetStageInformation();
     if (infoStage == nullptr) return {};
-    Ref<typename ReplayInformation::StageData> replayStageData   = infoStage->GetReplayData();
-    ScriptCommonDataManager*                   commonDataManager = self_stage().GetCommonDataManager();
+    std::shared_ptr<typename ReplayInformation::StageData> replayStageData   = infoStage->GetReplayData();
+    ScriptCommonDataManager*                               commonDataManager = self_stage().GetCommonDataManager();
     if (commonDataManager == nullptr) return {};
 
     if (!infoStage->IsReplay()) {
@@ -339,7 +339,7 @@ class StgStageBindings {
     if (!self_stage().stageController_) return {};
     auto const stage_info = self_stage().stageController_->GetStageInformation();
     if (stage_info == nullptr) return {};
-    Ref<ScriptInformation> infoMain = stage_info->GetMainScriptInformation();
+    std::shared_ptr<ScriptInformation> infoMain = stage_info->GetMainScriptInformation();
     if (infoMain == nullptr) return {};
 
     std::wstring path = infoMain->GetScriptPath();
@@ -354,7 +354,7 @@ class StgStageBindings {
     if (!self_stage().stageController_) return {};
     auto const stage_info = self_stage().stageController_->GetStageInformation();
     if (stage_info == nullptr) return {};
-    Ref<ScriptInformation> infoMain = stage_info->GetMainScriptInformation();
+    std::shared_ptr<ScriptInformation> infoMain = stage_info->GetMainScriptInformation();
     if (infoMain == nullptr) return {};
 
     std::wstring path = infoMain->GetScriptPath();
@@ -495,9 +495,9 @@ class StgStageBindings {
 
     int fps = 0;
     if (infoStage->IsReplay()) {
-      Ref<typename ReplayInformation::StageData> replayStageData = infoStage->GetReplayData();
-      int                                        frame           = infoStage->GetCurrentFrame();
-      fps                                                        = replayStageData->GetFramePerSecond(frame);
+      std::shared_ptr<typename ReplayInformation::StageData> replayStageData = infoStage->GetReplayData();
+      int                                                    frame           = infoStage->GetCurrentFrame();
+      fps = replayStageData->GetFramePerSecond(frame);
     }
 
     return number<double>(fps);

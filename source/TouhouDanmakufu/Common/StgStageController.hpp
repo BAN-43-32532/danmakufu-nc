@@ -90,14 +90,14 @@ public:
 	int GetStageIndex() { return this->index; }
 	void SetStageIndex(int index) { this->index = index; }
 
-	ref_count_ptr<ScriptInformation> GetMainScriptInformation() { return infoMainScript_; }
-	void SetMainScriptInformation(ref_count_ptr<ScriptInformation> info) { infoMainScript_ = info; }
-	ref_count_ptr<ScriptInformation> GetPlayerScriptInformation() { return infoPlayerScript_; }
-	void SetPlayerScriptInformation(ref_count_ptr<ScriptInformation> info) { infoPlayerScript_ = info; }
+	std::shared_ptr<ScriptInformation> GetMainScriptInformation() { return infoMainScript_; }
+	void SetMainScriptInformation(std::shared_ptr<ScriptInformation> info) { infoMainScript_ = info; }
+	std::shared_ptr<ScriptInformation> GetPlayerScriptInformation() { return infoPlayerScript_; }
+	void SetPlayerScriptInformation(std::shared_ptr<ScriptInformation> info) { infoPlayerScript_ = info; }
 	ref_count_ptr<StgPlayerInformation> GetPlayerObjectInformation() { return infoPlayerObject_; }
 	void SetPlayerObjectInformation(ref_count_ptr<StgPlayerInformation> info) { infoPlayerObject_ = info; }
-	ref_count_ptr<ReplayInformation::StageData> GetReplayData() { return replayStageData_; }
-	void SetReplayData(ref_count_ptr<ReplayInformation::StageData> data) { replayStageData_ = data; }
+	std::shared_ptr<ReplayInformation::StageData> GetReplayData() { return replayStageData_; }
+	void SetReplayData(std::shared_ptr<ReplayInformation::StageData> data) { replayStageData_ = data; }
 
 	RECT GetStgFrameRect() { return std::bit_cast<RECT>(this->rect); }
 	void SetStgFrameRect(RECT rect, bool bUpdateFocusResetValue = true);
@@ -133,10 +133,10 @@ public:
 	void SetStageStartTime(int time) { this->start_time = time; }
 
 private:
-	ref_count_ptr<ScriptInformation> infoMainScript_;
-	ref_count_ptr<ScriptInformation> infoPlayerScript_;
+	std::shared_ptr<ScriptInformation> infoMainScript_;
+	std::shared_ptr<ScriptInformation> infoPlayerScript_;
 	ref_count_ptr<StgPlayerInformation> infoPlayerObject_;
-	ref_count_ptr<ReplayInformation::StageData> replayStageData_;
+	std::shared_ptr<ReplayInformation::StageData> replayStageData_;
 
 	//STG設定
 	std::shared_ptr<MersenneTwister> rand_;
@@ -146,15 +146,15 @@ private:
 //StgStageStartData
 **********************************************************/
 class StgStageStartData : public engine::stg::StageStart<ref_count_ptr<StgStageInformation>,
-    ref_count_ptr<ReplayInformation::StageData>, ref_count_ptr<StgPlayerInformation>> {
+    std::shared_ptr<ReplayInformation::StageData>, ref_count_ptr<StgPlayerInformation>> {
 public:
 	StgStageStartData() {}
 	virtual ~StgStageStartData() {}
 
 	ref_count_ptr<StgStageInformation> GetStageInformation() { return this->stage; }
 	void SetStageInformation(ref_count_ptr<StgStageInformation> info) { this->stage = info; }
-	ref_count_ptr<ReplayInformation::StageData> GetStageReplayData() { return this->replay; }
-	void SetStageReplayData(ref_count_ptr<ReplayInformation::StageData> data) { this->replay = data; }
+	std::shared_ptr<ReplayInformation::StageData> GetStageReplayData() { return this->replay; }
+	void SetStageReplayData(std::shared_ptr<ReplayInformation::StageData> data) { this->replay = data; }
 	ref_count_ptr<StgStageInformation> GetPrevStageInformation() { return this->previous; }
 	void SetPrevStageInformation(ref_count_ptr<StgStageInformation> info) { this->previous = info; }
 	ref_count_ptr<StgPlayerInformation> GetPrevPlayerInformation() { return this->player; }

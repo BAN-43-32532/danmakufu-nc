@@ -3,7 +3,6 @@
 
 #include "DnhCommon.hpp"
 #include "DnhGcLibImpl.hpp"
-#include "DnhReplay.hpp"
 import dnc.engine.ecs;
 
 class StgSystemController;
@@ -18,34 +17,8 @@ using MotionDomain=engine::stg::MotionWorld;
 /**********************************************************
 //MotionState
 **********************************************************/
-// A scene owns the table. Only objects which escape it need detached storage.
-template<class T>
-class StgComponent {
-  friend class MotionState;
-  friend class StgStageScriptObjectManager;
-
- public:
-  struct Store {
-    struct Data;
-    std::unique_ptr<Data> data;
-    Store();
-    ~Store();
-  };
-
-  StgComponent()                                       = default;
-  StgComponent(StgComponent const&)                    = delete;
-  auto operator=(StgComponent const&) -> StgComponent& = delete;
-  ~StgComponent();
-  void Bind(Store& store, unsigned id);
-  void Detach();
-  T*   Find() const;
-  T&   Get();
-
- private:
-  Store*             table_{};
-  unsigned           id_{};
-  std::unique_ptr<T> local_;
-};
+import dnc.engine.stg.controller;
+template<class T> using StgComponent = engine::stg::Component<T>;
 class MotionState : public engine::stg::MotionBody {
     StgStageController* stage_;
 public:

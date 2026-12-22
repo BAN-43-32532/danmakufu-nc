@@ -68,7 +68,7 @@ void ScriptSelectScene::_ChangePage()
 				dxText.SetFontColorTop(D3DCOLOR_ARGB(255,255,255,255));
 				dxText.SetFontColorBottom(D3DCOLOR_ARGB(255,64,64,255));
 				dxText.SetFontBorderColor(D3DCOLOR_ARGB(255,32,32,128));
-				ref_count_ptr<ScriptInformation> info = pItem->GetScriptInformation();
+				std::shared_ptr<ScriptInformation> info = pItem->GetScriptInformation();
 				dxText.SetText(info->GetTitle());
 			}
 
@@ -132,7 +132,7 @@ void ScriptSelectScene::Work()
 
 				int index = GetSelectedItemIndex();
 				ScriptSelectSceneMenuItem* pItem = (ScriptSelectSceneMenuItem*)item_[index].GetPointer();
-				ref_count_ptr<ScriptInformation> info = pItem->GetScriptInformation();
+				std::shared_ptr<ScriptInformation> info = pItem->GetScriptInformation();
 
 				std::wstring pathLastSelected = info->GetScriptPath();
 				SystemController::GetInstance()->GetSystemInformation()->SetLastSelectedScriptPath(pathLastSelected);
@@ -279,7 +279,7 @@ void ScriptSelectScene::Render()
 			ref_count_ptr<ScriptSelectSceneMenuItem>::DownCast(GetSelectedMenuItem());
 		if(bActive_ && item != NULL && item->GetType() != ScriptSelectSceneMenuItem::TYPE_DIR)
 		{
-			ref_count_ptr<ScriptInformation> info = item->GetScriptInformation();
+			std::shared_ptr<ScriptInformation> info = item->GetScriptInformation();
 
 			DxText dxTextInfo;
 			dxTextInfo.SetFontBorderColor(D3DCOLOR_ARGB(255,255,255,255));
@@ -492,7 +492,7 @@ void ScriptSelectScene::AddMenuItem(std::list<ref_count_ptr<ScriptSelectSceneMen
 }
 
 //ScriptSelectSceneMenuItem
-ScriptSelectSceneMenuItem::ScriptSelectSceneMenuItem(int type, std::wstring path, ref_count_ptr<ScriptInformation> info)
+ScriptSelectSceneMenuItem::ScriptSelectSceneMenuItem(int type, std::wstring path, std::shared_ptr<ScriptInformation> info)
 {
 	type_ = type;
 	path_ = PathProperty::ReplaceYenToSlash(path);
@@ -588,11 +588,11 @@ void ScriptSelectFileModel::_SearchScript(std::wstring dir)
 }
 void ScriptSelectFileModel::_CreateMenuItem(std::wstring path)
 {
-	std::vector<ref_count_ptr<ScriptInformation> >listInfo =
+	std::vector<std::shared_ptr<ScriptInformation> >listInfo =
 		ScriptInformation::CreateScriptInformationList(path, true);
 	for(int iInfo = 0 ; iInfo < listInfo.size() ; iInfo++)
 	{
-		ref_count_ptr<ScriptInformation> info = listInfo[iInfo];
+		std::shared_ptr<ScriptInformation> info = listInfo[iInfo];
 		if(!_IsValidScriptInformation(info))continue;
 
 		int typeItem = _ConvertTypeInfoToItem(info->GetType());
@@ -602,7 +602,7 @@ void ScriptSelectFileModel::_CreateMenuItem(std::wstring path)
 	}
 
 }
-bool ScriptSelectFileModel::_IsValidScriptInformation(ref_count_ptr<ScriptInformation> info)
+bool ScriptSelectFileModel::_IsValidScriptInformation(std::shared_ptr<ScriptInformation> info)
 {
 	int typeScript = info->GetType();
 	bool bTarget = false;
@@ -664,7 +664,7 @@ void ScriptSelectFileModel::CreateMenuItem()
 /**********************************************************
 //PlayTypeSelectScene
 **********************************************************/
-PlayTypeSelectScene::PlayTypeSelectScene(ref_count_ptr<ScriptInformation> info)
+PlayTypeSelectScene::PlayTypeSelectScene(std::shared_ptr<ScriptInformation> info)
 {
 	pageMaxY_ = 10;
 	bPageChangeX_ = true;
@@ -679,18 +679,18 @@ PlayTypeSelectScene::PlayTypeSelectScene(ref_count_ptr<ScriptInformation> info)
 	{
 		int itemCount = 1;
 		std::wstring pathScript = info->GetScriptPath();
-		replayInfoManager_ = new ReplayInformationManager();
+		replayInfoManager_ = std::make_unique<ReplayInformationManager>();
 		replayInfoManager_->UpdateInformationList(pathScript);
 		std::vector<int> listReplayIndex = replayInfoManager_->GetIndexList();
 		for(int iList = 0 ; iList < listReplayIndex.size() ; iList++)
 		{
 			int index = listReplayIndex[iList];
-			ref_count_ptr<ReplayInformation> replay = replayInfoManager_->GetInformation(index);
+			std::shared_ptr<ReplayInformation> replay = replayInfoManager_->GetInformation(index);
 			int itemY = 256 + (itemCount % pageMaxY_) * 20;
 
 			std::wstring text = StringUtility::Format(L"No.%02d %-8s %012I64d %-8s (%2.2ffps) <%s>",
 				index,
-				replay->GetUserName().c_str(),
+				replay->user_name.c_str(),
 				replay->GetTotalScore(),
 				replay->GetPlayerScriptReplayName().c_str(),
 				replay->GetAvarageFps(),
@@ -744,7 +744,7 @@ void PlayTypeSelectScene::Work()
 				std::vector<int> listReplayIndex = replayInfoManager_->GetIndexList();
 				if (indexSelect < 1 || indexSelect > listReplayIndex.size()) return;
 				int replayIndex = listReplayIndex[indexSelect-1];
-				ref_count_ptr<ReplayInformation> replay = replayInfoManager_->GetInformation(replayIndex);
+				std::shared_ptr<ReplayInformation> replay = replayInfoManager_->GetInformation(replayIndex);
 				if (replay == NULL) return;
 
 				SceneManager* sceneManager = SystemController::GetInstance()->GetSceneManager();
@@ -816,7 +816,7 @@ void PlayTypeSelectMenuItem::Render()
 /**********************************************************
 //PlayerSelectScene
 **********************************************************/
-PlayerSelectScene::PlayerSelectScene(ref_count_ptr<ScriptInformation> info)
+PlayerSelectScene::PlayerSelectScene(std::shared_ptr<ScriptInformation> info)
 {
 	pageMaxY_ = 4;
 	bPageChangeX_ = true;
@@ -850,7 +850,7 @@ PlayerSelectScene::PlayerSelectScene(ref_count_ptr<ScriptInformation> info)
 	}
 	else
 	{
-		listPlayer_ = info_->CreatePlayerScriptInformationList();
+		listPlayer_ = info_->CreatePlayerScriptInformationList(gstd::client_services());
 	}
 
 	//メニュー作成
@@ -859,7 +859,7 @@ PlayerSelectScene::PlayerSelectScene(ref_count_ptr<ScriptInformation> info)
 		AddMenuItem(new PlayerSelectMenuItem(listPlayer_[iMenu]));
 	}
 
-	std::vector<ref_count_ptr<ScriptInformation> > listLastPlayerSelect = systemInfo->GetLastPlayerSelectedList();
+	std::vector<std::shared_ptr<ScriptInformation> > listLastPlayerSelect = systemInfo->GetLastPlayerSelectedList();
 	bool bSameList = false;
 	if(listPlayer_.size() == listLastPlayerSelect.size())
 	{
@@ -888,7 +888,7 @@ void PlayerSelectScene::Work()
 	if(input->GetVirtualKeyState(EDirectInput::KEY_OK) == KEY_PUSH)
 	{
 		int index = GetSelectedItemIndex();
-		ref_count_ptr<ScriptInformation> infoPlayer = listPlayer_[index];
+		std::shared_ptr<ScriptInformation> infoPlayer = listPlayer_[index];
 		SystemController::GetInstance()->GetSystemInformation()->SetLastSelectedPlayerIndex(index, listPlayer_);
 
 		SceneManager* sceneManager = SystemController::GetInstance()->GetSceneManager();
@@ -919,7 +919,7 @@ void PlayerSelectScene::Render()
 	spriteBack_->Render();
 
 	int top = (pageCurrent_ - 1) * (pageMaxY_ + 1);
-	ref_count_ptr<ScriptInformation> infoSelected = NULL;
+	std::shared_ptr<ScriptInformation> infoSelected = NULL;
 	{
 		Lock lock(cs_);
 		for(int iItem = 0 ; iItem <= pageMaxY_ ; iItem++)
@@ -928,7 +928,7 @@ void PlayerSelectScene::Render()
 			if(index < item_.size() && item_[index] != NULL)
 			{
 				PlayerSelectMenuItem* pItem = (PlayerSelectMenuItem*)item_[index].GetPointer();
-				ref_count_ptr<ScriptInformation> info = pItem->GetScriptInformation();
+				std::shared_ptr<ScriptInformation> info = pItem->GetScriptInformation();
 				if(GetSelectedItemIndex() == index)
 					infoSelected = info;
 			}
@@ -1033,7 +1033,7 @@ void PlayerSelectScene::Render()
 				int my = 48 + (iItem % (pageMaxY_ + 1)) * 18;
 
 				PlayerSelectMenuItem* pItem = (PlayerSelectMenuItem*)item_[index].GetPointer();
-				ref_count_ptr<ScriptInformation> info = pItem->GetScriptInformation();
+				std::shared_ptr<ScriptInformation> info = pItem->GetScriptInformation();
 
 				DxText dxText;
 				dxText.SetPosition(mx, my);
@@ -1065,7 +1065,7 @@ void PlayerSelectScene::Render()
 }
 
 //PlayerSelectMenuItem
-PlayerSelectMenuItem::PlayerSelectMenuItem(ref_count_ptr<ScriptInformation> info)
+PlayerSelectMenuItem::PlayerSelectMenuItem(std::shared_ptr<ScriptInformation> info)
 {
 	info_ = info;
 }

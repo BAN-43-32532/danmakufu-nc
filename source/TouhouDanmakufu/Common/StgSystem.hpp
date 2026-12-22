@@ -29,7 +29,7 @@ public:
 	StgSystemController();
 	~StgSystemController();
 	void Initialize(ref_count_ptr<StgSystemInformation> infoSystem);
-	void Start(ref_count_ptr<ScriptInformation> infoPlayer, ref_count_ptr<ReplayInformation> infoReplay);
+	void Start(std::shared_ptr<ScriptInformation> infoPlayer, std::shared_ptr<ReplayInformation> infoReplay);
 	void Work();
 	void Render();
 	void RenderScriptObject();
@@ -43,13 +43,13 @@ public:
 	std::shared_ptr<ScriptEngineCache> GetScriptEngineCache() { return scriptEngineCache_; }
 	std::shared_ptr<ScriptCommonDataManager> GetCommonDataManager() { return commonDataManager_; }
 
-	void StartStgScene(ref_count_ptr<StgStageInformation> infoStage, ref_count_ptr<ReplayInformation::StageData> replayStageData);
+	void StartStgScene(ref_count_ptr<StgStageInformation> infoStage, std::shared_ptr<ReplayInformation::StageData> replayStageData);
 	void StartStgScene(ref_count_ptr<StgStageStartData> startData);
 
 	void TransStgEndScene();
 	void TransReplaySaveScene();
 
-	ref_count_ptr<ReplayInformation> CreateReplayInformation();
+	std::shared_ptr<ReplayInformation> CreateReplayInformation();
 	void TerminateScriptAll();
 
 protected:
@@ -106,11 +106,11 @@ public:
 	std::wstring GetReplaySaveSceneScriptPath() { return this->save_path; }
 	void SetReplaySaveSceneScriptPath(std::wstring path) { this->save_path = path; }
 
-	ref_count_ptr<ScriptInformation> GetMainScriptInformation() { return infoMain_; }
-	void SetMainScriptInformation(ref_count_ptr<ScriptInformation> info) { infoMain_ = info; }
+	std::shared_ptr<ScriptInformation> GetMainScriptInformation() { return infoMain_; }
+	void SetMainScriptInformation(std::shared_ptr<ScriptInformation> info) { infoMain_ = info; }
 
-	ref_count_ptr<ReplayInformation> GetActiveReplayInformation() { return infoReplayActive_; }
-	void SetActiveReplayInformation(ref_count_ptr<ReplayInformation> info) { infoReplayActive_ = info; }
+	std::shared_ptr<ReplayInformation> GetActiveReplayInformation() { return infoReplayActive_; }
+	void SetActiveReplayInformation(std::shared_ptr<ReplayInformation> info) { infoReplayActive_ = info; }
 
 	void SetInvaridRenderPriority(int priMin, int priMax);
 	int GetInvaridRenderPriorityMin() { return this->invalid.first; }
@@ -120,8 +120,8 @@ public:
 	std::set<int> GetReplayTargetKeyList() { return this->keys; }
 
 private:
-	ref_count_ptr<ScriptInformation> infoMain_;
-	ref_count_ptr<ReplayInformation> infoReplayActive_; //アクティブリプレイ情報
+	std::shared_ptr<ScriptInformation> infoMain_;
+	std::shared_ptr<ReplayInformation> infoReplayActive_; //アクティブリプレイ情報
 
 };
 

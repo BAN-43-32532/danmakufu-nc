@@ -22,7 +22,7 @@ void StgSystemController::Initialize(ref_count_ptr<StgSystemInformation> infoSys
 	scriptEngineCache_ = std::make_unique<ScriptEngineCache>();
 	infoControlScript_ = new StgControlScriptInformation();
 }
-void StgSystemController::Start(ref_count_ptr<ScriptInformation> infoPlayer, ref_count_ptr<ReplayInformation> infoReplay)
+void StgSystemController::Start(std::shared_ptr<ScriptInformation> infoPlayer, std::shared_ptr<ReplayInformation> infoReplay)
 {
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	gstd::ref_count_ptr<DxCamera> camera3D = graphics->GetCamera();
@@ -36,7 +36,7 @@ void StgSystemController::Start(ref_count_ptr<ScriptInformation> infoPlayer, ref
 	EDirectInput* input = EDirectInput::GetInstance();
 	input->ResetVirtualKeyMap();
 
-	ref_count_ptr<ScriptInformation> infoMain = infoSystem_->GetMainScriptInformation();
+	std::shared_ptr<ScriptInformation> infoMain = infoSystem_->GetMainScriptInformation();
 
 	EFileManager* fileManager = EFileManager::GetInstance();
 	std::wstring archiveMain = infoMain->GetArchivePath();
@@ -56,7 +56,7 @@ void StgSystemController::Start(ref_count_ptr<ScriptInformation> infoPlayer, ref
             packageController_->Initialize();
             return;
         }
-        ref_count_ptr<ReplayInformation::StageData> record;
+        std::shared_ptr<ReplayInformation::StageData> record;
         if (infoReplay != NULL) {
             record = infoReplay->GetStageData(0);
             if (record == NULL) return infoSystem_->SetError(L"invalid replay stage index");
@@ -322,7 +322,7 @@ void StgSystemController::_ControlScene()
     flow::control_scene(*infoSystem_, packageController_, stageController_, endScene_, replaySaveScene_,
         [&] { TransStgEndScene(); }, [](auto& player) { return player.GetState() == StgPlayerObject::STATE_END; });
 }
-void StgSystemController::StartStgScene(ref_count_ptr<StgStageInformation> infoStage, ref_count_ptr<ReplayInformation::StageData> replayStageData)
+void StgSystemController::StartStgScene(ref_count_ptr<StgStageInformation> infoStage, std::shared_ptr<ReplayInformation::StageData> replayStageData)
 {
 	ref_count_ptr<StgStageStartData> startData = new StgStageStartData();
 	startData->SetStageInformation(infoStage);
@@ -357,9 +357,9 @@ void StgSystemController::TransReplaySaveScene()
         replaySaveScene_->Start();
     });
 }
-ref_count_ptr<ReplayInformation> StgSystemController::CreateReplayInformation()
+std::shared_ptr<ReplayInformation> StgSystemController::CreateReplayInformation()
 {
-	ref_count_ptr<ReplayInformation> res = new ReplayInformation();
+	std::shared_ptr<ReplayInformation> res = std::make_unique<ReplayInformation>();
 
 	if (stageController_ == NULL) { infoSystem_->SetError(L"no stage to record"); return {}; }
 	ref_count_ptr<StgStageInformation> infoLastStage = stageController_->GetStageInformation();
@@ -372,7 +372,7 @@ ref_count_ptr<ReplayInformation> StgSystemController::CreateReplayInformation()
     active.header.player_replay_name = player->GetReplayName();
     if (infoSystem_->IsPackageMode()) {
         auto package = packageController_->GetPackageInformation();
-        auto read = [&](auto const& start) -> std::optional<std::pair<int, ref_count_ptr<ReplayInformation::StageData>>> {
+        auto read = [&](auto const& start) -> std::optional<std::pair<int, std::shared_ptr<ReplayInformation::StageData>>> {
             if (start == NULL) { infoSystem_->SetError(L"missing replay stage"); return {}; }
             auto stage = start->GetStageInformation();
             if (stage == NULL || stage->GetReplayData() == NULL)

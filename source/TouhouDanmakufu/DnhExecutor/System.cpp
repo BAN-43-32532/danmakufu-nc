@@ -37,7 +37,7 @@ void SystemController::Reset()
 		sceneManager_->TransTitleScene();
 	} else {
 		std::wstring error;
-        auto info = ScriptInformation::CreateScriptInformation(pathPackageScript, false, &error);
+        auto info = ScriptInformation::CreateScriptInformation(gstd::client_services(),pathPackageScript,false,&error);
         if (info == NULL) return ShowErrorDialog(error.empty() ? ErrorUtility::GetFileNotFoundErrorMessage(pathPackageScript) : error);
         sceneManager_->TransPackageScene(info, true);
 	}
@@ -150,7 +150,7 @@ void SceneManager::TransScriptSelectScene_Last()
 	int type = SystemController::GetInstance()->GetSystemInformation()->GetLastSelectScriptSceneType();
 	TransScriptSelectScene(type);
 }
-void SceneManager::TransStgScene(ref_count_ptr<ScriptInformation> infoMain, ref_count_ptr<ScriptInformation> infoPlayer, ref_count_ptr<ReplayInformation> infoReplay)
+void SceneManager::TransStgScene(std::shared_ptr<ScriptInformation> infoMain, std::shared_ptr<ScriptInformation> infoPlayer, std::shared_ptr<ReplayInformation> infoReplay)
 {
 	EDirectInput* input = EDirectInput::GetInstance();
 	input->ClearKeyState();
@@ -185,23 +185,23 @@ void SceneManager::TransStgScene(ref_count_ptr<ScriptInformation> infoMain, ref_
 		StgSystemController::TASK_PRI_RENDER);
 }
 
-void SceneManager::TransStgScene(ref_count_ptr<ScriptInformation> infoMain, ref_count_ptr<ReplayInformation> infoReplay)
+void SceneManager::TransStgScene(std::shared_ptr<ScriptInformation> infoMain, std::shared_ptr<ReplayInformation> infoReplay)
 {
 	std::wstring replayPlayerID = infoReplay->GetPlayerScriptID();
 	std::wstring replayPlayerScriptFileName = infoReplay->GetPlayerScriptFileName();
 
 	//自機を検索
-	ref_count_ptr<ScriptInformation> infoPlayer;
-	std::vector<ref_count_ptr<ScriptInformation>> listPlayer;
+	std::shared_ptr<ScriptInformation> infoPlayer;
+	std::vector<std::shared_ptr<ScriptInformation>> listPlayer;
 	std::vector<std::wstring> listPlayerPath = infoMain->GetPlayerList();
 	if (listPlayerPath.size() == 0) {
 		listPlayer = SystemController::GetInstance()->GetSystemInformation()->GetFreePlayerScriptInformationList();
 	} else {
-		listPlayer = infoMain->CreatePlayerScriptInformationList();
+		listPlayer = infoMain->CreatePlayerScriptInformationList(gstd::client_services());
 	}
 
 	for (int iPlayer = 0; iPlayer < listPlayer.size(); iPlayer++) {
-		ref_count_ptr<ScriptInformation> tInfo = listPlayer[iPlayer];
+		std::shared_ptr<ScriptInformation> tInfo = listPlayer[iPlayer];
 		if (tInfo->GetID() != replayPlayerID)
 			continue;
 		std::wstring tPlayerScriptFileName = PathProperty::GetFileName(tInfo->GetScriptPath());
@@ -222,7 +222,7 @@ void SceneManager::TransStgScene(ref_count_ptr<ScriptInformation> infoMain, ref_
 
 	TransStgScene(infoMain, infoPlayer, infoReplay);
 }
-void SceneManager::TransPackageScene(ref_count_ptr<ScriptInformation> infoMain, bool bOnlyPackage)
+void SceneManager::TransPackageScene(std::shared_ptr<ScriptInformation> infoMain, bool bOnlyPackage)
 {
 	EDirectInput* input = EDirectInput::GetInstance();
 	input->ClearKeyState();
@@ -346,7 +346,7 @@ void SystemInformation::_SearchFreePlayerScript(std::wstring dir)
 {
 	listFreePlayer_ = ScriptInformation::FindPlayerScriptInformationList(dir);
 	for (int iPlayer = 0; iPlayer < listFreePlayer_.size(); iPlayer++) {
-		ref_count_ptr<ScriptInformation> info = listFreePlayer_[iPlayer];
+		std::shared_ptr<ScriptInformation> info = listFreePlayer_[iPlayer];
 		std::wstring path = info->GetScriptPath();
 		std::wstring log = StringUtility::Format(L"Player script: [%s]", PathProperty::ReduceModuleDirectory(path).c_str());
 		ELogger::WriteTop(log);

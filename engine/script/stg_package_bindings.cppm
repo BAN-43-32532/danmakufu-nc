@@ -110,7 +110,7 @@ class StgPackageBindings {
       if (bReplay) return;
     }
 
-    Ref<ReplayInformation> infoReplay = systemController->CreateReplayInformation();
+    std::shared_ptr<ReplayInformation> infoReplay = systemController->CreateReplayInformation();
     if (infoReplay == nullptr) return self_package().RaiseError(infoSystem->GetErrorMessage());
     infoSystem->SetActiveReplayInformation(infoReplay);
   }
@@ -141,19 +141,19 @@ class StgPackageBindings {
     Ref<StgStageInformation> infoStage = nextStageData->GetStageInformation();
     if (infoStage == nullptr) return;
 
-    int                    stageIndex = infoStage->GetStageIndex();
-    Ref<ReplayInformation> infoReplay = infoPackage->GetReplayInformation();
-    std::wstring           replayPlayerID;
-    std::wstring           replayPlayerScriptFileName;
+    int                                stageIndex = infoStage->GetStageIndex();
+    std::shared_ptr<ReplayInformation> infoReplay = infoPackage->GetReplayInformation();
+    std::wstring                       replayPlayerID;
+    std::wstring                       replayPlayerScriptFileName;
     if (infoReplay != nullptr) {
-      Ref<typename ReplayInformation::StageData> replayStageData = infoReplay->GetStageData(stageIndex);
+      std::shared_ptr<typename ReplayInformation::StageData> replayStageData = infoReplay->GetStageData(stageIndex);
       if (replayStageData == nullptr) return self_package().RaiseError(L"invalid replay stage index");
       nextStageData->SetStageReplayData(replayStageData);
 
       replayPlayerID             = replayStageData->GetPlayerScriptID();
       replayPlayerScriptFileName = replayStageData->GetPlayerScriptFileName();
     } else {
-      Ref<ScriptInformation> infoPlayer = infoStage->GetPlayerScriptInformation();
+      std::shared_ptr<ScriptInformation> infoPlayer = infoStage->GetPlayerScriptInformation();
       if (infoPlayer != nullptr) {
         replayPlayerID             = infoPlayer->GetID();
         replayPlayerScriptFileName = PathProperty::GetFileName(infoPlayer->GetScriptPath());
@@ -161,19 +161,19 @@ class StgPackageBindings {
     }
 
     infoStage->SetPlayerScriptInformation(nullptr);
-    Ref<ScriptInformation> infoMain = infoSystem->GetMainScriptInformation();
+    std::shared_ptr<ScriptInformation> infoMain = infoSystem->GetMainScriptInformation();
     if (infoMain == nullptr) return;
-    std::vector<Ref<ScriptInformation>> listPlayer;
-    std::vector<std::wstring>           listPlayerPath = infoMain->GetPlayerList();
+    std::vector<std::shared_ptr<ScriptInformation>> listPlayer;
+    std::vector<std::wstring>                       listPlayerPath = infoMain->GetPlayerList();
     if (listPlayerPath.size() == 0) {
       std::wstring dir = EPathProperty::GetPlayerScriptRootDirectory();
       listPlayer       = ScriptInformation::FindPlayerScriptInformationList(dir);
     } else {
-      listPlayer = infoMain->CreatePlayerScriptInformationList();
+      listPlayer = infoMain->CreatePlayerScriptInformationList(self_package().client_ports());
     }
 
     for (int iPlayer = 0; iPlayer < listPlayer.size(); iPlayer++) {
-      Ref<ScriptInformation> tInfo = listPlayer[iPlayer];
+      std::shared_ptr<ScriptInformation> tInfo = listPlayer[iPlayer];
       if (tInfo == nullptr) continue;
       if (tInfo->GetID() != replayPlayerID) continue;
       std::wstring tPlayerScriptFileName = PathProperty::GetFileName(tInfo->GetScriptPath());
@@ -234,7 +234,7 @@ class StgPackageBindings {
     if (infoStage == nullptr) return;
 
     std::wstring error;
-    auto         infoScript = ScriptInformation::CreateScriptInformation(path, false, &error);
+    auto infoScript = ScriptInformation::CreateScriptInformation(self_package().client_ports(), path, false, &error);
     if (infoScript == nullptr)
       return self_package().RaiseError(error.empty() ? ErrorUtility::GetFileNotFoundErrorMessage(path) : error);
     infoStage->SetMainScriptInformation(infoScript);
@@ -276,7 +276,7 @@ class StgPackageBindings {
       return false;
     }
 
-    Ref<ScriptInformation> infoScript = ScriptInformation::CreateScriptInformation(path, L"", source);
+    std::shared_ptr<ScriptInformation> infoScript = ScriptInformation::CreateScriptInformation(path, L"", source);
     infoStage->SetPlayerScriptInformation(infoScript);
 
     return true;
@@ -294,7 +294,7 @@ class StgPackageBindings {
     Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
     if (infoPackage == nullptr) return;
 
-    Ref<ReplayInformation> infoRepray = ReplayInformation::CreateFromFile(pathReplay);
+    std::shared_ptr<ReplayInformation> infoRepray = ReplayInformation::CreateFromFile(pathReplay);
     if (infoRepray == nullptr) {
       std::wstring path = ErrorUtility::GetFileNotFoundErrorMessage(pathReplay);
       return self_package().RaiseError(path);

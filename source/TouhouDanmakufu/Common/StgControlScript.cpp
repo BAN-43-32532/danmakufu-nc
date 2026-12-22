@@ -11,7 +11,7 @@ import std;
 **********************************************************/
 StgControlScriptInformation::StgControlScriptInformation()
 {
-	replayManager_ = new ReplayInformationManager();
+	replayManager_ = std::make_unique<ReplayInformationManager>();
 }
 StgControlScriptInformation::~StgControlScriptInformation()
 {
@@ -67,7 +67,7 @@ struct StgControlPorts {
  template<class T> using Weak=typename gstd::ref_count_weak_ptr<T>::unsync;
  template<class T> static T* make(auto&&... args){return new T(std::forward<decltype(args)>(args)...);}
  static bool directory(File& file){return file.CreateDirectory();}
- static auto username(ReplayInformation& replay){return replay.GetUserName();}
+ static auto username(ReplayInformation& replay){return replay.user_name;}
  static auto fps(){return EFpsController::GetInstance();}
  static auto textures(){return ETextureManager::GetInstance();}
  static auto input(){return EDirectInput::GetInstance();}

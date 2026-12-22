@@ -471,7 +471,7 @@ class StgControlBindings {
     if (packageController != nullptr) {
       auto const package_info = packageController->GetPackageInformation();
       if (package_info == nullptr) return {};
-      Ref<ScriptInformation> infoScript = package_info->GetMainScriptInformation();
+      std::shared_ptr<ScriptInformation> infoScript = package_info->GetMainScriptInformation();
       if (infoScript == nullptr) return {};
       path = infoScript->GetScriptPath();
     }
@@ -501,8 +501,9 @@ class StgControlBindings {
       std::wstring ext = PathProperty::GetFileExtension(path);
       if (ScriptInformation::IsExcludeExtention(ext)) continue;
 
-      path                              = PathProperty::GetUnique(path);
-      Ref<ScriptInformation> infoScript = ScriptInformation::CreateScriptInformation(path, true);
+      path = PathProperty::GetUnique(path);
+      std::shared_ptr<ScriptInformation> infoScript =
+        ScriptInformation::CreateScriptInformation(self_control().client_ports(), path, true);
       if (infoScript == nullptr) continue;
       if (typeScript != Host::TYPE_SCRIPT_ALL && typeScript != infoScript->GetType()) continue;
 
@@ -524,11 +525,11 @@ class StgControlBindings {
     using ErrorUtility      = typename Ports::ErrorUtility;
     using ScriptInformation = typename Ports::ScriptInformation;
 
-    Ref<ScriptInformation> infoScript = nullptr;
+    std::shared_ptr<ScriptInformation> infoScript = nullptr;
     if (self_control().mapScriptInfo_.find(path) != self_control().mapScriptInfo_.end())
       infoScript = self_control().mapScriptInfo_[path];
     else {
-      infoScript                          = ScriptInformation::CreateScriptInformation(path, true);
+      infoScript = ScriptInformation::CreateScriptInformation(self_control().client_ports(), path, true);
       self_control().mapScriptInfo_[path] = infoScript;
     }
     if (infoScript == nullptr) {
@@ -813,8 +814,8 @@ class StgControlBindings {
     if (infoControlScript == nullptr) return {};
 
     infoControlScript->LoadFreePlayerList();
-    std::vector<Ref<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
-    int                                 res            = listFreePlayer.size();
+    std::vector<std::shared_ptr<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
+    int                                             res            = listFreePlayer.size();
     return res;
   }
 
@@ -825,7 +826,7 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
-    std::vector<Ref<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
+    std::vector<std::shared_ptr<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
 
     int res = listFreePlayer.size();
     return res;
@@ -846,14 +847,14 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
-    std::vector<Ref<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
+    std::vector<std::shared_ptr<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
 
     if (index < 0 || index >= listFreePlayer.size()) {
       self_control().RaiseError(ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
       return {};
     }
 
-    Ref<ScriptInformation> infoPlayer = listFreePlayer[index];
+    std::shared_ptr<ScriptInformation> infoPlayer = listFreePlayer[index];
     if (infoPlayer == nullptr) return {};
     ScriptValue res;
     switch (type) {
@@ -890,7 +891,7 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
-    Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
     if (replayInfoManager == nullptr) return {};
 
     std::vector<int> listValidIndices = replayInfoManager->GetIndexList();
@@ -905,7 +906,7 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
-    Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
     if (replayInfoManager == nullptr) return {};
 
     bool res = replayInfoManager->GetInformation(index) != nullptr;
@@ -929,12 +930,12 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
-    Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
     if (replayInfoManager == nullptr) return {};
     Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
     if (infoSystem == nullptr) return {};
 
-    Ref<ReplayInformation> replayInfo;
+    std::shared_ptr<ReplayInformation> replayInfo;
     if (index == ReplayInformation::INDEX_ACTIVE) replayInfo = infoSystem->GetActiveReplayInformation();
     else replayInfo = replayInfoManager->GetInformation(index);
 
@@ -967,8 +968,8 @@ class StgControlBindings {
       std::vector<int>    listStage = replayInfo->GetStageIndexList();
       std::vector<double> listScoreD;
       for (int iStage = 0; iStage < listStage.size(); iStage++) {
-        int                                        stage = listStage[iStage];
-        Ref<typename ReplayInformation::StageData> data  = replayInfo->GetStageData(stage);
+        int                                                    stage = listStage[iStage];
+        std::shared_ptr<typename ReplayInformation::StageData> data  = replayInfo->GetStageData(stage);
 
         double score = data->GetStartScore();
         listScoreD.push_back(score);
@@ -980,8 +981,8 @@ class StgControlBindings {
       std::vector<int>    listStage = replayInfo->GetStageIndexList();
       std::vector<double> listScoreD;
       for (int iStage = 0; iStage < listStage.size(); iStage++) {
-        int                                        stage = listStage[iStage];
-        Ref<typename ReplayInformation::StageData> data  = replayInfo->GetStageData(stage);
+        int                                                    stage = listStage[iStage];
+        std::shared_ptr<typename ReplayInformation::StageData> data  = replayInfo->GetStageData(stage);
 
         double score = data->GetLastScore();
         listScoreD.push_back(score);
@@ -1010,10 +1011,10 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return;
-    Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
-    Ref<StgSystemInformation>     infoSystem        = self_control().systemController_->GetSystemInformation();
+    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    Ref<StgSystemInformation>                 infoSystem = self_control().systemController_->GetSystemInformation();
     if (infoSystem == nullptr) return;
-    Ref<ReplayInformation> replayInfo = infoSystem->GetActiveReplayInformation();
+    std::shared_ptr<ReplayInformation> replayInfo = infoSystem->GetActiveReplayInformation();
     if (replayInfo == nullptr) return self_control().RaiseError(L"save target replay not found");
 
     switch (type) {
@@ -1038,14 +1039,14 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
-    Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
     if (replayInfoManager == nullptr) return {};
     Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
     if (infoSystem == nullptr) return {};
 
     std::string key = to_mbcs(field);
 
-    Ref<ReplayInformation> replayInfo;
+    std::shared_ptr<ReplayInformation> replayInfo;
     if (index == ReplayInformation::INDEX_ACTIVE) replayInfo = infoSystem->GetActiveReplayInformation();
     else replayInfo = replayInfoManager->GetInformation(index);
 
@@ -1074,10 +1075,10 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return;
-    Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
-    Ref<StgSystemInformation>     infoSystem        = self_control().systemController_->GetSystemInformation();
+    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    Ref<StgSystemInformation>                 infoSystem = self_control().systemController_->GetSystemInformation();
     if (infoSystem == nullptr) return;
-    Ref<ReplayInformation> replayInfo = infoSystem->GetActiveReplayInformation();
+    std::shared_ptr<ReplayInformation> replayInfo = infoSystem->GetActiveReplayInformation();
     if (replayInfo == nullptr) return self_control().RaiseError(L"save target replay not found");
 
     std::string key = to_mbcs(key_arg);
@@ -1102,14 +1103,14 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
-    Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
     if (replayInfoManager == nullptr) return {};
     Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
     if (infoSystem == nullptr) return {};
 
     std::string key = to_mbcs(field);
 
-    Ref<ReplayInformation> replayInfo;
+    std::shared_ptr<ReplayInformation> replayInfo;
     if (index == ReplayInformation::INDEX_ACTIVE) replayInfo = infoSystem->GetActiveReplayInformation();
     else replayInfo = replayInfoManager->GetInformation(index);
 
@@ -1138,10 +1139,10 @@ class StgControlBindings {
     if (!self_control().systemController_) return {};
     Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
     if (infoSystem == nullptr) return {};
-    Ref<ScriptInformation> infoMain = infoSystem->GetMainScriptInformation();
+    std::shared_ptr<ScriptInformation> infoMain = infoSystem->GetMainScriptInformation();
     if (infoMain == nullptr) return false;
 
-    Ref<ReplayInformation> replayInfoActive = infoSystem->GetActiveReplayInformation();
+    std::shared_ptr<ReplayInformation> replayInfoActive = infoSystem->GetActiveReplayInformation();
     if (replayInfoActive == nullptr) {
       self_control().RaiseError(L"replay information not found");
       return {};

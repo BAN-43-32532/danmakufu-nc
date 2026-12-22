@@ -19,7 +19,7 @@ void StgPackageController::Initialize()
 	scriptManager_ = new StgPackageScriptManager(systemController_);
 
 	ref_count_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-	ref_count_ptr<ScriptInformation> infoScript = infoSystem->GetMainScriptInformation();
+	std::shared_ptr<ScriptInformation> infoScript = infoSystem->GetMainScriptInformation();
 	infoPackage_->SetMainScriptInformation(infoScript);
 
 	//メインスクリプト

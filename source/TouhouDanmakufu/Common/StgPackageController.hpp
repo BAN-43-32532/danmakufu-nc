@@ -35,7 +35,7 @@ private:
 //StgPackageInformation
 **********************************************************/
 class StgPackageInformation : public engine::stg::PackageState<ref_count_ptr<StgStageStartData>,
-    ref_count_ptr<ReplayInformation>, ref_count_ptr<ScriptInformation>> {
+    std::shared_ptr<ReplayInformation>, std::shared_ptr<ScriptInformation>> {
 public:
 	StgPackageInformation();
 	virtual ~StgPackageInformation();
@@ -49,11 +49,11 @@ public:
 	void SetNextStageData(ref_count_ptr<StgStageStartData> data) { this->next = data; }
 	std::vector<ref_count_ptr<StgStageStartData>>& GetStageDataList() { return this->stages; }
 
-	ref_count_ptr<ReplayInformation> GetReplayInformation() { return this->replay; }
-	void SetReplayInformation(ref_count_ptr<ReplayInformation> info) { this->replay = info; }
+	std::shared_ptr<ReplayInformation> GetReplayInformation() { return this->replay; }
+	void SetReplayInformation(std::shared_ptr<ReplayInformation> info) { this->replay = info; }
 
-	ref_count_ptr<ScriptInformation> GetMainScriptInformation() { return this->script; }
-	void SetMainScriptInformation(ref_count_ptr<ScriptInformation> info) { this->script = info; }
+	std::shared_ptr<ScriptInformation> GetMainScriptInformation() { return this->script; }
+	void SetMainScriptInformation(std::shared_ptr<ScriptInformation> info) { this->script = info; }
 
 	int GetPackageStartTime() { return this->start_time; }
 	void SetPackageStartTime(int time) { this->start_time = time; }

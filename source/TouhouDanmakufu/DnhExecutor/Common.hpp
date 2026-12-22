@@ -2,7 +2,6 @@
 #define __TOUHOUDANMAKUFU_EXE_COMMON__
 
 #include "../Common/DnhCommon.hpp"
-#include "../Common/DnhReplay.hpp"
 
 #include "GcLibImpl.hpp"
 

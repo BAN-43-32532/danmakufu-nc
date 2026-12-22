@@ -3,26 +3,8 @@
 
 #include "DnhConstant.hpp"
 
-/**********************************************************
-//EPathProperty
-**********************************************************/
-class EPathProperty : public PathProperty {
-public:
-	static std::wstring GetSystemResourceDirectory();
-	static std::wstring GetSystemImageDirectory();
-	static std::wstring GetSystemBgmDirectory();
-	static std::wstring GetSystemSeDirectory();
-
-	static std::wstring GetStgScriptRootDirectory();
-	static std::wstring GetStgDefaultScriptDirectory();
-	static std::wstring GetPlayerScriptRootDirectory();
-
-	static std::wstring GetReplaySaveDirectory(std::wstring scriptPath);
-	static std::wstring GetCommonDataPath(std::wstring scriptPath, std::wstring area);
-
-	static std::wstring ExtendRelativeToFull(std::wstring dir, std::wstring path);
-};
-
+import dnc.engine.stg.library;
+using EPathProperty=engine::stg::Paths;
 /**********************************************************
 //ELogger
 **********************************************************/

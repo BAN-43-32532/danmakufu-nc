@@ -8,6 +8,76 @@ import dnc.engine.stg.items;
 import dnc.engine.collision;
 
 export namespace engine::stg {
+// The scene owns sparse storage. A component that outlives its scene retains its last value.
+template<class T>
+class Component {
+ public:
+  struct Store {
+    ecs::SparseSet<T>       entries;
+    std::vector<Component*> bound;
+    Store()                                = default;
+    Store(Store const&)                    = delete;
+    Store(Store&&)                         = delete;
+    auto operator=(Store const&) -> Store& = delete;
+    auto operator=(Store&&) -> Store&      = delete;
+
+    ~Store() {
+      for (auto* entry: bound)
+        if (entry) entry->Detach();
+    }
+  };
+
+  Component()                                    = default;
+  Component(Component const&)                    = delete;
+  Component(Component&&)                         = delete;
+  auto operator=(Component const&) -> Component& = delete;
+  auto operator=(Component&&) -> Component&      = delete;
+
+  ~Component() {
+    if (table_) {
+      table_->bound[id_] = nullptr;
+      table_->entries.erase(id_);
+    }
+  }
+
+  void Detach() {
+    if (!table_) return;
+    auto& store      = *std::exchange(table_, nullptr);
+    store.bound[id_] = nullptr;
+    if (auto* old = store.entries.find(id_)) {
+      local_ = std::make_unique<T>(std::move(*old));
+      store.entries.erase(id_);
+    }
+  }
+
+  void Bind(Store& store, unsigned id) {
+    if ((table_ == &store && id_ == id) || id == std::numeric_limits<unsigned>::max()) return;
+    Detach();
+    if (id >= store.bound.size()) store.bound.resize(static_cast<std::size_t>(id) + 1);
+    if (auto* prior = store.bound[id]) prior->Detach();
+    store.bound[id] = this;
+    table_          = &store;
+    id_             = id;
+    if (local_) {
+      store.entries.get(id) = std::move(*local_);
+      local_.reset();
+    }
+  }
+
+  [[nodiscard]] auto Find() const -> T* { return table_ ? table_->entries.find(id_) : local_.get(); }
+
+  [[nodiscard]] auto Get() -> T& {
+    if (table_) return table_->entries.get(id_);
+    if (!local_) local_ = std::make_unique<T>();
+    return *local_;
+  }
+
+ private:
+  Store*             table_{};
+  unsigned           id_{};
+  std::unique_ptr<T> local_;
+};
+
 inline constexpr std::array replay_keys{0, 1, 2, 3, 6, 7, 8, 9, 10, 4, 5};
 
 template<class Keys>

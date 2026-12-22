@@ -43,7 +43,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	camera2D->Reset();
 
 	ref_count_ptr<StgStageInformation> infoStage = startData->GetStageInformation();
-	ref_count_ptr<ReplayInformation::StageData> replayStageData = startData->GetStageReplayData();
+	std::shared_ptr<ReplayInformation::StageData> replayStageData = startData->GetStageReplayData();
 	ref_count_ptr<StgStageInformation> prevStageData = startData->GetPrevStageInformation();
 	ref_count_ptr<StgPlayerInformation> prevPlayerInfo = startData->GetPrevPlayerInformation();
 
@@ -58,7 +58,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
     keyReplayManager_ = new KeyReplayManager(EDirectInput::GetInstance());
     engine::stg::configure_keys(*keyReplayManager_, infoStage_->IsReplay(), infoSystem_->GetReplayTargetKeyList());
 	if (replayStageData == NULL)
-		replayStageData = new ReplayInformation::StageData();
+		replayStageData = std::make_unique<ReplayInformation::StageData>();
 	infoStage_->SetReplayData(replayStageData);
 
 	//ステージ要素
@@ -72,8 +72,8 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	//リプレイ関連(スクリプト初期化前)
     if (!engine::stg::prepare_replay(*infoStage_, *replayStageData, *keyReplayManager_,
         systemController_->liveStageSeed, [&] {
-		ref_count_ptr<ScriptInformation> infoParent = systemController_->GetSystemInformation()->GetMainScriptInformation();
-		ref_count_ptr<ScriptInformation> infoMain = infoStage_->GetMainScriptInformation();
+		std::shared_ptr<ScriptInformation> infoParent = systemController_->GetSystemInformation()->GetMainScriptInformation();
+		std::shared_ptr<ScriptInformation> infoMain = infoStage_->GetMainScriptInformation();
 		std::wstring pathParentScript = infoParent->GetScriptPath();
 		std::wstring pathMainScript = infoMain->GetScriptPath();
 		std::wstring filenameMainScript = PathProperty::GetFileName(pathMainScript);
@@ -106,7 +106,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	gstd::ref_count_ptr<StgStageScriptObjectManager> objectManager = scriptManager_->GetObjectManager();
 
 	//メインスクリプト情報
-	ref_count_ptr<ScriptInformation> infoMain = infoStage_->GetMainScriptInformation();
+	std::shared_ptr<ScriptInformation> infoMain = infoStage_->GetMainScriptInformation();
 	std::wstring dirInfo = PathProperty::GetFileDirectory(infoMain->GetScriptPath());
 
 	ELogger::WriteTop(StringUtility::Format(L"Main script: [%s]", PathProperty::ReduceModuleDirectory(infoMain->GetScriptPath()).c_str()));
@@ -123,7 +123,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 
 	//自機スクリプト
 	ref_count_ptr<StgPlayerObject>::unsync objPlayer = NULL;
-	ref_count_ptr<ScriptInformation> infoPlayer = infoStage_->GetPlayerScriptInformation();
+	std::shared_ptr<ScriptInformation> infoPlayer = infoStage_->GetPlayerScriptInformation();
 	if (infoPlayer == NULL) return infoSystem_->SetError(L"player not found");
 	std::wstring pathPlayerScript = infoPlayer->GetScriptPath();
 
@@ -209,10 +209,10 @@ void StgStageController::CloseScene()
 	//リプレイ
 	if (!infoStage_->IsReplay()) {
 		//キー
-		ref_count_ptr<RecordBuffer> recKey = new RecordBuffer();
-		keyReplayManager_->WriteRecord(*recKey.GetPointer());
+		std::shared_ptr<RecordBuffer> recKey = std::make_unique<RecordBuffer>();
+		keyReplayManager_->WriteRecord(*recKey);
 
-		ref_count_ptr<ReplayInformation::StageData> replayStageData = infoStage_->GetReplayData();
+		std::shared_ptr<ReplayInformation::StageData> replayStageData = infoStage_->GetReplayData();
 		replayStageData->SetReplayKeyRecord(recKey);
 
 		//最終フレーム
