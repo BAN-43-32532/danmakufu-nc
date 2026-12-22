@@ -1135,7 +1135,7 @@ struct TextureProbe final : directx::TextureManager {
   }
 };
 
-void sound_bridge(gstd::FileManager& files) {
+void sound_bridge(gstd::FileManager& files, directx::TextureManager& textures) {
   using namespace directx;
   struct Manager final : DxScriptObjectManager {
     auto pending() const { return mapReservedSound_.size(); }
@@ -1144,7 +1144,7 @@ void sound_bridge(gstd::FileManager& files) {
     auto& vm() { return *machine_; }
     auto paths() const { return texturePaths_.size(); }
     auto raw() const { return texturePaths_.at(U"").raw; }
-    auto clear() { _ClearResource(); }
+    auto clear() { clear_resources(); }
   };
   struct Log final : gstd::Logger {
     std::atomic<unsigned> roots{}, archive_errors{};
@@ -1211,7 +1211,7 @@ void sound_bridge(gstd::FileManager& files) {
     owner->SetObjectManager(manager);
     check(owner->Func_LoadSound(a));
     auto cached = audio.GetPlayer(a);
-    owner->Func_PlayBGM(a, 0, 1);
+    owner->Func_PlayBGM({a, 0, 1});
     check(manager->pending() == 1);
     if (mode == 0) owner->Func_RemoveSound(a);
     else if (mode == 1) owner->clear();
@@ -1242,7 +1242,7 @@ void sound_bridge(gstd::FileManager& files) {
   auto const empty = script.CreateStringValue(L"");
   script.Func_ObjPrimitive_SetTexture(sprite, empty);
   script.Func_ObjPrimitive_SetTexture(prim, empty);
-  check(manager->Row(sprite).GetTexture() == TextureManager::GetBase()->catalog.missing);
+  check(manager->Row(sprite).GetTexture() == textures.catalog.missing);
   auto texture = script.GetObjectPointer(prim)->PrimPart()->GetTexture();
   check(texture != NULL && !texture->SharedData() && !script.paths());
   script.Func_ObjPrimitive_SetTexture(prim, script.CreateRealValue(0));
@@ -1253,7 +1253,7 @@ void sound_bridge(gstd::FileManager& files) {
   check(!script.Func_LoadSound(L"") && !script.Func_InstallFont(L""));
   check(!script.Func_ObjSound_Load(vm, script.Func_ObjSound_Create(), L"").as_boolean());
   check(!script.Func_ObjMesh_Load(vm, script.Func_ObjMesh_Create(), L"").as_boolean());
-  script.Func_PlayBGM(L"", 0, 1);
+  script.Func_PlayBGM({L"", 0, 1});
   script.Func_PlaySE(L"");
   script.Func_StopSound(L"");
   script.Func_RemoveSound(L"");
@@ -1464,7 +1464,7 @@ void check_async_and_render_object() {
   {
     TextureProbe textures;
     check(textures.Initialize());
-    sound_bridge(files);
+    sound_bridge(files,textures);
     check_texture_bindings(textures, files);
     auto old = textures.CreateRenderTarget(L"reuse");
     auto image = old->asset();

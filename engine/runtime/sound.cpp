@@ -5,8 +5,19 @@ import dnc.engine.core.utility;
 namespace engine::runtime {
 using utility::PathProperty;
 
+SoundBus::~SoundBus() {
+  for (auto handle: live | std::views::values) {
+    auto result = system.destroy_voice(handle);
+    if (!result && events.failure) (*events.failure)(L"", static_cast<int>(result.error()));
+  }
+}
+
 SoundPlayerState::~SoundPlayerState() {
   if (auto bus = bus_.lock()) {
+    {
+      std::scoped_lock lock(bus->gate);
+      bus->live.erase(handle_.index);
+    }
     auto result = bus->system.destroy_voice(handle_);
     if (!result && bus->events.failure) (*bus->events.failure)(path_, static_cast<int>(result.error()));
   }
@@ -142,6 +153,7 @@ auto SoundCatalog::acquire(std::wstring const& path, bool unique, std::function_
   if (!handle) return std::unexpected(error::invalid_stream);
   Player           created = std::make_unique<SoundPlayerState>(bus_, *handle, path, bytes);
   std::scoped_lock lock(bus_->gate);
+  bus_->live.emplace(handle->index, *handle);
   if (auto p = find()) return p;
   players_[path].emplace_back(created);
   return created;

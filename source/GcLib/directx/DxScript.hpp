@@ -7,6 +7,9 @@
 #include "RenderObject.hpp"
 #include "Texture.hpp"
 import dnc.engine.world;
+import dnc.engine.script.dx_bindings;
+import dnc.engine.script.dx_objects;
+import dnc.engine.runtime.host;
 import dnc.engine.scene;
 import dnc.engine.script.file;
 
@@ -15,19 +18,20 @@ namespace directx {
 class DxScriptPrimitiveObject;
 
 class DxScript;
+struct DxPorts;
+std::span<gstd::function const> dx_functions();
 class DxScriptObjectManager;
 class DxScriptObjectBase;
 class DxScriptRenderObject;
 /**********************************************************
 //DxScriptObjectBase
 **********************************************************/
-class DxScriptObjectBase {
-	friend DxScript;
+class DxScriptObjectBase : public engine::script::DxObjectState {
+	friend DxScript; friend engine::script::DxBindings<DxScript,DxPorts>;
 	friend DxScriptObjectManager;
 
 public:
 	DxScriptObjectBase();
-    bool requiresTick_ = true;
 	virtual ~DxScriptObjectBase();
 	void SetObjectManager(DxScriptObjectManager* manager) { manager_ = manager; }
 	virtual void Initialize() {}
@@ -35,41 +39,23 @@ public:
 	virtual void Render() = 0;
 	virtual void SetRenderState() = 0;
 
-	int GetObjectID() { return idObject_; }
 	DxScriptRenderObject* RenderPart();
     StgMoveObject* MovePart() const noexcept { return move_part_; }
     DxScriptPrimitiveObject* PrimPart() noexcept;
- unsigned trace_generation{};
- int GetObjectType() { return typeObject_; }
-	_int64 GetScriptID() { return idScript_; }
-	bool IsDeleted() { return bDeleted_; }
-	bool IsActive() { return bActive_; }
-	bool IsVisible() { return bVisible_; }
-
-	double GetRenderPriority() { return priRender_; }
 	int GetRenderPriorityI();
-	void SetRenderPriority(double pri) { priRender_ = pri; }
+
 	void SetRenderPriorityI(int pri);
 
 protected:
-	int idObject_;
-	int typeObject_;
-	_int64 idScript_;
-	DxScriptObjectManager* manager_;
-	double priRender_;
-	bool bVisible_;
-	bool bDeleted_;
- bool render_part_{}, primitive_part_{};
- StgMoveObject* move_part_{};
-	bool bActive_;
-
+	DxScriptObjectManager* manager_{};
+	StgMoveObject* move_part_{};
 };
 
 /**********************************************************
 //DxScriptRenderObject
 **********************************************************/
-class DxScriptRenderObject : public DxScriptObjectBase {
-	friend DxScript;
+class DxScriptRenderObject : public DxScriptObjectBase, public engine::script::DxRenderState {
+	friend DxScript; friend engine::script::DxBindings<DxScript,DxPorts>;
 
 public:
 	DxScriptRenderObject();
@@ -87,43 +73,17 @@ public:
 	virtual void SetAlpha(int alpha) = 0;
 
 	virtual woo::Vec3 GetPosition() { return position_; }
-	woo::Vec3 GetAngle() { return angle_; }
-	woo::Vec3 GetScale() { return scale_; }
-	void SetPosition(woo::Vec3 pos) { position_ = pos; }
-	void SetAngle(woo::Vec3 angle) { angle_ = angle; }
-	void SetScale(woo::Vec3 scale) { scale_ = scale; }
-
-	int GetBlendType() { return typeBlend_; }
-	void SetRelativeObject(int id, std::wstring bone)
-	{
-		idRelative_ = id;
-		nameRelativeBone_ = bone;
-	}
-
 	virtual gstd::ref_count_ptr<Shader> GetShader() { return NULL; }
 	virtual void SetShader(gstd::ref_count_ptr<Shader> shader) {}
 	virtual void Render() {}
 	virtual void SetRenderState() {}
 
-protected:
-	bool bZWrite_;
-	bool bZTest_;
-	bool bFogEnable_;
-	int modeCulling_;
-
-	woo::Vec3 position_; //移動先座標
-	woo::Vec3 angle_; //回転角度
-	woo::Vec3 scale_; //拡大率
-	int typeBlend_;
-
-	int idRelative_;
-	std::wstring nameRelativeBone_;
 };
 
 /**********************************************************
 //DxScriptShaderObject
 **********************************************************/
-class DxScriptShaderObject : public DxScriptRenderObject {
+class DxScriptShaderObject : public DxScriptRenderObject, public engine::script::DxShaderState<gstd::ref_count_ptr<Shader>> {
 public:
 	DxScriptShaderObject();
 	virtual gstd::ref_count_ptr<Shader> GetShader() { return shader_; }
@@ -132,15 +92,13 @@ public:
 	virtual void SetColor(int r, int g, int b) {}
 	virtual void SetAlpha(int alpha) {}
 
-private:
-	gstd::ref_count_ptr<Shader> shader_;
 };
 
 /**********************************************************
 //DxScriptPrimitiveObject
 **********************************************************/
 class DxScriptPrimitiveObject : public DxScriptRenderObject {
-	friend DxScript;
+	friend DxScript; friend engine::script::DxBindings<DxScript,DxPorts>;
 
 public:
 	DxScriptPrimitiveObject();
@@ -213,7 +171,7 @@ public:
 //DxScriptPrimitiveObject3D
 **********************************************************/
 class DxScriptPrimitiveObject3D : public DxScriptPrimitiveObject {
-	friend DxScript;
+	friend DxScript; friend engine::script::DxBindings<DxScript,DxPorts>;
 
 public:
 	DxScriptPrimitiveObject3D();
@@ -262,8 +220,8 @@ public:
 /**********************************************************
 //DxScriptMeshObject
 **********************************************************/
-class DxScriptMeshObject : public DxScriptRenderObject {
-	friend DxScript;
+class DxScriptMeshObject : public DxScriptRenderObject, public engine::script::DxMeshState<gstd::ref_count_ptr<DxMesh>> {
+	friend DxScript; friend engine::script::DxBindings<DxScript,DxPorts>;
 
 public:
 	DxScriptMeshObject();
@@ -324,115 +282,23 @@ public:
 	virtual void SetShader(gstd::ref_count_ptr<Shader> shader);
 
 protected:
-	gstd::ref_count_ptr<DxMesh> mesh_;
-	int time_;
-	std::wstring anime_;
-	D3DCOLOR color_;
-	bool bCoordinate2D_;
 	void _UpdateMeshState();
 };
 
 /**********************************************************
 //DxScriptTextObject
 **********************************************************/
-class DxScriptTextObject : public DxScriptRenderObject {
-	friend DxScript;
+class DxScriptTextObject : public DxScriptRenderObject, public engine::script::DxTextState<DxText,gstd::ref_count_ptr<DxTextInfo>,gstd::ref_count_ptr<DxTextRenderObject>> {
+	friend DxScript; friend engine::script::DxBindings<DxScript,DxPorts>;
 
 public:
 	DxScriptTextObject();
 	virtual void Render();
 	virtual void SetRenderState();
 
-	void SetText(std::wstring text)
-	{
-		text_.SetText(text);
-		bChange_ = true;
-	}
-	std::wstring GetText() { return text_.GetText(); }
 	std::vector<int> GetTextCountCU();
 	int GetTotalWidth();
 	int GetTotalHeight();
-
-	void SetFontType(std::wstring type)
-	{
-		text_.SetFontType(type.c_str());
-		bChange_ = true;
-	}
-	void SetFontSize(int size)
-	{
-		text_.SetFontSize(size);
-		bChange_ = true;
-	}
-	void SetFontBold(bool bBold) { text_.SetFontBold(bBold); }
-	void SetFontItalic(bool bItalic)
-	{
-		text_.SetFontItalic(bItalic);
-		bChange_ = true;
-	}
-	void SetFontUnderLine(bool bLine)
-	{
-		text_.SetFontUnderLine(bLine);
-		bChange_ = true;
-	}
-
-	void SetFontColorTop(int r, int g, int b)
-	{
-		text_.SetFontColorTop(D3DCOLOR_ARGB(255, r, g, b));
-		bChange_ = true;
-	}
-	void SetFontColorBottom(int r, int g, int b)
-	{
-		text_.SetFontColorBottom(D3DCOLOR_ARGB(255, r, g, b));
-		bChange_ = true;
-	}
-	void SetFontBorderWidth(int width)
-	{
-		text_.SetFontBorderWidth(width);
-		bChange_ = true;
-	}
-	void SetFontBorderType(int type)
-	{
-		text_.SetFontBorderType(type);
-		bChange_ = true;
-	}
-	void SetFontBorderColor(int r, int g, int b)
-	{
-		text_.SetFontBorderColor(D3DCOLOR_ARGB(255, r, g, b));
-		bChange_ = true;
-	}
-
-	void SetMaxWidth(int width)
-	{
-		text_.SetMaxWidth(width);
-		bChange_ = true;
-	}
-	void SetMaxHeight(int height)
-	{
-		text_.SetMaxHeight(height);
-		bChange_ = true;
-	}
-	void SetLinePitch(int pitch)
-	{
-		text_.SetLinePitch(pitch);
-		bChange_ = true;
-	}
-	void SetSidePitch(int pitch)
-	{
-		text_.SetSidePitch(pitch);
-		bChange_ = true;
-	}
-	void SetHorizontalAlignment(int value)
-	{
-		text_.SetHorizontalAlignment(value);
-		bChange_ = true;
-	}
-	void SetVerticalAlignment(int value)
-	{
-		text_.SetVerticalAlignment(value);
-		bChange_ = true;
-	}
-	void SetPermitCamera(bool bPermit) { text_.SetPermitCamera(bPermit); }
-	void SetSyntacticAnalysis(bool bEnable) { text_.SetSyntacticAnalysis(bEnable); }
 
 	virtual void SetAlpha(int alpha);
 	virtual void SetColor(int r, int g, int b);
@@ -440,20 +306,11 @@ public:
 	virtual void SetShader(gstd::ref_count_ptr<Shader> shader);
 
 protected:
- bool                                    bChange_;
- std::uint64_t                           atlas_epoch{};
- float                                   raster_scale{};
- DxText                                  text_;
- gstd::ref_count_ptr<DxTextInfo>         textInfo_;
- gstd::ref_count_ptr<DxTextRenderObject> objRender_;
- woo::Vec2                               center_;  // 座標変換の中心
- bool                                    bAutoCenter_;
-
  void _UpdateRenderer();
 };
 
-class DxSoundObject : public DxScriptObjectBase {
-	friend DxScript;
+class DxSoundObject : public DxScriptObjectBase, public engine::script::DxSoundState {
+	friend DxScript; friend engine::script::DxBindings<DxScript,DxPorts>;
 
 public:
 	DxSoundObject();
@@ -464,12 +321,6 @@ public:
 	bool Load(std::wstring path);
 	void Play();
 
-	std::shared_ptr<SoundPlayer> GetPlayer() { return player_; }
-	SoundPlayer::PlayStyle& GetStyle() { return style_; }
-
-protected:
-	std::shared_ptr<SoundPlayer> player_;
-	SoundPlayer::PlayStyle style_;
 };
 
 /**********************************************************
@@ -485,40 +336,27 @@ public:
   virtual bool Store(){return false;}
   virtual std::uint64_t size() const=0;
 };
-class DxTextFileObject : public DxFileObject {
-  engine::script::ScriptTextFile file_;
+class DxTextFileObject : public DxFileObject, public engine::script::DxTextFileState {
 public:
   DxTextFileObject();
   bool OpenR(std::wstring const& path) override {return file_.open_read(path);}
   bool OpenW(std::wstring const& path) override {return file_.open_write(path,gstd::PathProperty::GetModuleDirectory());}
   bool Store() override {return file_.store();}
   std::uint64_t size() const override {return file_.size();}
-  int GetLineCount() const {return static_cast<int>(file_.line_count());}
-  std::string GetLine(int line) const {return std::string(file_.line(line));}
-  void AddLine(std::string line){file_.add_line(std::move(line));}
-  void ClearLine(){file_.clear_lines();}
 };
-class DxBinaryFileObject : public DxFileObject {
+class DxBinaryFileObject : public DxFileObject, public engine::script::DxBinaryFileState {
 public:
   DxBinaryFileObject();
-  engine::script::ScriptBinaryFile file;
-  unsigned code{};
+
   bool OpenR(std::wstring const& path) override {return file.open_read(path);}
   std::uint64_t size() const override {return file.size();}
-  bool IsReadableSize(int n) const {return n>=0&&file.readable(n);}
+
 };
 
-using ObjectPoolState=engine::session::ScenePool<gstd::ref_count_ptr<DxScriptObjectBase>::unsync,
+using ObjectPoolState=engine::script::DxObjectTable<gstd::ref_count_ptr<DxScriptObjectBase>::unsync,
     std::shared_ptr<TextureData>,gstd::ref_count_ptr<Shader>>;
 class DxScriptObjectManager : public ObjectPoolState {
 	friend DxScriptObjectBase;
-
-public:
-	struct SoundInfo {
-		std::shared_ptr<SoundPlayer> player_;
-		SoundPlayer::PlayStyle style_;
-		virtual ~SoundInfo() {}
-	};
 
 public:
 	DxScriptObjectManager();
@@ -528,34 +366,7 @@ public:
 	void SetMaxObject(int max);
 	int GetAliveObjectCount() { return world_.capacity() - world_.unused(); }
 	using Entry=gstd::ref_count_ptr<DxScriptObjectBase>::unsync;
-    struct SpriteRow : View {
-        SpriteRow(Columns& src,unsigned i):View{src,i}{}
-        int GetVertexCount() const {return vertex_count();}
-        void SetVertexCount(int n){set_vertex_count(n);}
-        void SetPrimitiveType(int t){set_primitive_type(t);}
-        auto GetTexture() const -> std::shared_ptr<TextureData> const& {return cols.texture[row];}
-        void SetTextureData(std::shared_ptr<TextureData> data){cols.texture[row]=std::move(data);}
-        void SetTexture(gstd::ref_count_ptr<Texture> const& t){SetTextureData(t.GetPointer()?t->SharedData():nullptr);}
-        void SetVertexPosition(int i,float x,float y,float z=1){set_vertex_position(i,x,y,z);}
-        void SetVertexUV(int i,float u,float v){set_vertex_uv(i,u,v);}
-        woo::Vec3 GetVertexPosition(int i) const {return vertex_position(i);}
-        void SetVertexColor(int i,int r,int g,int b){set_vertex_color(i,r,g,b);}
-        void SetVertexAlpha(int i,int a){set_vertex_alpha(i,a);}
-        void SetAlpha(int a){set_alpha(a);}
-        void SetColor(int r,int g,int b){set_color(r,g,b);}
-        void SetSourceRect(RECT_D const& r){
-            if(auto* image=GetTexture().get())set_source_rect(r.left,r.top,r.right,r.bottom,image->GetWidth(),image->GetHeight());
-        }
-        void SetDestinationRect(RECT_D const& r){set_dest_rect(r.left,r.top,r.right,r.bottom);}
-        void SetDestinationCenter(){if(auto* image=GetTexture().get())set_dest_center(image->GetWidth(),image->GetHeight());}
-    };
-    using Slot = engine::world::Slot;
-    Slot Resolve(unsigned id) { return world_.resolve(id); }
     auto* Legacy(unsigned id, Slot slot) { return slot.kind()==engine::world::Kind::legacy ? legacy_[id].GetPointer() : nullptr; }
-    SpriteRow Row(Slot slot) { return {sprites_,slot.row}; }
-    bool Sprite(unsigned id) const {return world_.kind(id)==engine::world::Kind::sprite;}
-    SpriteRow Row(unsigned id){return {sprites_,world_.row(id)};}
-    bool Exists(unsigned id) const {return exists(id);}
     int item_code{},shot_code{};
     int shot_type(int id)const{return shot_code+int(shots_.form(Index(id)));}
     bool Shot(unsigned id) const {return world_.kind(id)==engine::world::Kind::shot;}
@@ -611,7 +422,7 @@ public:
 	virtual int AddObject(gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
 	void AddObject(int id, gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
 	void ActivateObject(int id, bool bActivate);
-	gstd::ref_count_ptr<DxScriptObjectBase>::unsync GetObject(int id) { return world_.kind(id)==engine::world::Kind::legacy?legacy_[id]:Entry{}; }
+	gstd::ref_count_ptr<DxScriptObjectBase>::unsync GetObject(int id) { return acquire(id); }
 	std::vector<int> GetValidObjectIdentifier();
 	DxScriptObjectBase* GetObjectPointer(int id);
 	virtual void DeleteObject(int id);
@@ -623,7 +434,6 @@ public:
 
 	void PrepareRenderObject();
 	void ClearRenderObject();
-
 
 	void SetShader(gstd::ref_count_ptr<Shader> shader, double min, double max);
 	void ResetShader();
@@ -649,10 +459,7 @@ protected:
     std::vector<DxScriptObjectBase*> shells_; // includes retained tombstones
  virtual void WorkActive();
 
-	std::map<std::wstring, gstd::ref_count_ptr<SoundInfo>> mapReservedSound_;
-
 	//フォグ
-
 
 	void _SetObjectID(DxScriptObjectBase* obj, int index)
 	{
@@ -668,32 +475,55 @@ protected:
 /**********************************************************
 //DxScript
 **********************************************************/
-class DxScript : public gstd::ScriptClientBase {
-public:
-	enum {
-		ID_INVALID = -1,
-		OBJ_INVALID = -1,
-		OBJ_PRIMITIVE_2D = 1,
-		OBJ_SPRITE_2D,
-		OBJ_SPRITE_LIST_2D,
-		OBJ_PRIMITIVE_3D,
-		OBJ_SPRITE_3D,
-		OBJ_TRAJECTORY_3D,
-		OBJ_SHADER,
+class DirectInput;
+class VirtualKeyManager;
+struct DxPorts {
+ using DxBinaryFileObject=directx::DxBinaryFileObject;
+ using DxFileObject=directx::DxFileObject;
+ using DxMesh=directx::DxMesh;
+ using DxScriptMeshObject=directx::DxScriptMeshObject;
+ using DxScriptObjectBase=directx::DxScriptObjectBase;
+ using DxScriptObjectManager=directx::DxScriptObjectManager;
+ using DxScriptPrimitiveObject=directx::DxScriptPrimitiveObject;
+ using DxScriptPrimitiveObject2D=directx::DxScriptPrimitiveObject2D;
+ using DxScriptPrimitiveObject3D=directx::DxScriptPrimitiveObject3D;
+ using DxScriptRenderObject=directx::DxScriptRenderObject;
+ using DxScriptShaderObject=directx::DxScriptShaderObject;
+ using DxScriptSpriteListObject2D=directx::DxScriptSpriteListObject2D;
+ using DxScriptSpriteObject3D=directx::DxScriptSpriteObject3D;
+ using DxScriptTextObject=directx::DxScriptTextObject;
+ using DxScriptTrajectoryObject3D=directx::DxScriptTrajectoryObject3D;
+ using DxSoundObject=directx::DxSoundObject;
+ using DxTextFileObject=directx::DxTextFileObject;
+ using RECT_D=directx::RECT_D;
+ using Shader=directx::Shader;
+ using Texture=directx::Texture;
 
-		OBJ_MESH,
-		OBJ_TEXT,
-		OBJ_SOUND,
-
-		OBJ_FILE_TEXT,
-		OBJ_FILE_BINARY,
-
-		CODE_ACP = CP_ACP,
-		CODE_UTF8 = CP_UTF8,
-		CODE_UTF16LE,
-		CODE_UTF16BE,
-	};
-
+ using RECT=::RECT;
+ using ShaderRef=gstd::ref_count_ptr<Shader>;
+ using TextureRef=gstd::ref_count_ptr<Texture>;
+ using MeshRef=gstd::ref_count_ptr<DxMesh>;
+ template<class T> using Entry=typename gstd::ref_count_ptr<T>::unsync;
+ DirectGraphics* graphics{};
+ DirectInput* input{};
+ VirtualKeyManager* keys{};
+ DirectSoundManager* sounds{};
+ TextureManager* textures{};
+ DxTextRenderer* fonts{};
+ ShaderManager* shaders{};
+ engine::runtime::Services services{};
+};
+template<class T> T* dx_cast(DxPorts const&,DxScriptObjectBase*);
+template<class T> T* dx_create(DxPorts const&);
+template<class T> auto dx_pointer(DxPorts const&,T const& ref)->decltype(ref.GetPointer());
+DxPorts::TextureRef dx_texture(DxPorts const&,std::shared_ptr<TextureData>);
+DxPorts::ShaderRef dx_shader(DxPorts const&);
+DxPorts::MeshRef dx_mesh(DxPorts const&,bool);
+bool dx_directory(DxPorts const&,std::wstring const&);
+int dx_text_width(DxPorts const&,std::wstring&);
+class DxScript : public gstd::ScriptClientBase, public engine::script::DxBindings<DxScript,DxPorts> {
+ friend engine::script::DxAdapter;
+ using Api=engine::script::DxBindings<DxScript,DxPorts>;
 public:
 	DxScript();
 	virtual ~DxScript();
@@ -714,320 +544,9 @@ public:
 
 	void AddMeshResource(std::wstring name, gstd::ref_count_ptr<DxMesh> mesh) { mapMesh_[name] = mesh; }
 
-private:
- using ScriptFn = ::engine::script::ScriptFn;
- enum class Transform { position, angle, scale };
-
- template<Transform part, auto axis>
- float render_component(int id) {
-   auto& manager = Objects();
-   float result  = 0;
-   if (manager.Sprite(id)) {
-     auto const row     = manager.Index(id);
-     auto&      columns = manager.sprites_;
-     if constexpr (part == Transform::position) result = columns.position[row].*axis;
-     if constexpr (part == Transform::angle) result = columns.angle[row].*axis;
-     if constexpr (part == Transform::scale) result = columns.scale[row].*axis;
-   } else if (manager.Body(id)) {
-     auto const row     = manager.Index(id);
-     auto&      columns = manager.DrawData(id);
-     if constexpr (part == Transform::position) {
-       if constexpr (axis == &woo::Vec3::z) result = columns.z[row];
-       else result = float(manager.BodyAxis(id, axis == &woo::Vec3::y));
-     }
-     if constexpr (part == Transform::angle) result = columns.angle[row].*axis;
-     if constexpr (part == Transform::scale) result = columns.scale[row].*axis;
-   } else if (auto* obj = manager.RenderAt(id)) {
-     if constexpr (part == Transform::position) result = obj->GetPosition().*axis;
-     if constexpr (part == Transform::angle) result = obj->GetAngle().*axis;
-     if constexpr (part == Transform::scale) result = obj->GetScale().*axis;
-   }
-   return result;
- }
-
-public:
- [[=ScriptFn{"InstallFont"}]] bool                Func_InstallFont(std::wstring path);
- [[=ScriptFn{"LoadSound"}]] bool                  Func_LoadSound(std::wstring path);
- [[=ScriptFn{"RemoveSound"}]] void                Func_RemoveSound(std::wstring path);
- [[=ScriptFn{"PlayBGM"}]] void                    Func_PlayBGM(std::wstring path, double loopStart, double loopEnd);
- [[=ScriptFn{"PlaySE"}]] void                     Func_PlaySE(std::wstring path);
- [[=ScriptFn{"StopSound"}]] void                  Func_StopSound(std::wstring path);
- [[=ScriptFn{"GetKeyState", true}]] double        Func_GetKeyState(int key);
- [[=ScriptFn{"GetMouseX"}]] double                Func_GetMouseX();
- [[=ScriptFn{"GetMouseY"}]] double                Func_GetMouseY();
- [[=ScriptFn{"GetMouseMoveZ"}]] double            Func_GetMouseMoveZ();
- [[=ScriptFn{"GetMouseState"}]] double            Func_GetMouseState(double button);
- [[=ScriptFn{"GetVirtualKeyState", true}]] double Func_GetVirtualKeyState(double key);
- [[=ScriptFn{"SetVirtualKeyState"}]] void         Func_SetVirtualKeyState(double key, double input_state);
- [[=ScriptFn{"GetScreenWidth", true}]] int        Func_GetScreenWidth();
- [[=ScriptFn{"GetScreenHeight", true}]] int       Func_GetScreenHeight();
- [[=ScriptFn{"LoadTexture"}]] bool                Func_LoadTexture(std::wstring path);
- [[=ScriptFn{"LoadTextureInLoadThread"}]] bool    Func_LoadTextureInLoadThread(std::wstring path);
- [[=ScriptFn{"RemoveTexture"}]] void              Func_RemoveTexture(std::wstring path);
- [[=ScriptFn{"GetTextureWidth", true}]] double    Func_GetTextureWidth(std::wstring path);
- [[=ScriptFn{"GetTextureHeight", true}]] double   Func_GetTextureHeight(std::wstring path);
- [[=ScriptFn{"SetFogEnable"}]] void               Func_SetFogEnable(bool bEnable);
- [[=ScriptFn{"SetFogParam"}]] void                Func_SetFogParam(double start, double end, int r, int g, int b);
- [[=ScriptFn{"CreateRenderTarget"}]] bool         Func_CreateRenderTarget(std::wstring name);
- [[=ScriptFn{"SetRenderTarget"}]] void            Func_SetRenderTarget(std::wstring name);
- [[=ScriptFn{"GetTransitionRenderTargetName"}]] std::wstring Func_GetTransitionRenderTargetName();
- [[=ScriptFn{"SaveRenderedTextureA1"}]] void Func_SaveRenderedTextureA1(std::wstring nameTexture, std::wstring path);
- [[=ScriptFn{"SaveRenderedTextureA2"}]] void Func_SaveRenderedTextureA2(
-   std::wstring nameTexture,
-   std::wstring path,
-   int          rcLeft,
-   int          rcTop,
-   int          rcRight,
-   int          rcBottom
- );
- [[=ScriptFn{"IsPixelShaderSupported"}]] bool  Func_IsPixelShaderSupported(double major_version, double minor_version);
- [[=ScriptFn{"SetShader"}]] void               Func_SetShader(int id, double min, double max);
- [[=ScriptFn{"SetShaderI"}]] void              Func_SetShaderI(int id, double first, double last);
- [[=ScriptFn{"ResetShader"}]] void             Func_ResetShader(double min, double max);
- [[=ScriptFn{"ResetShaderI"}]] void            Func_ResetShaderI(double first, double last);
- [[=ScriptFn{"SetCameraFocusX"}]] void         Func_SetCameraFocusX(double setting);
- [[=ScriptFn{"SetCameraFocusY"}]] void         Func_SetCameraFocusY(double setting);
- [[=ScriptFn{"SetCameraFocusZ"}]] void         Func_SetCameraFocusZ(double setting);
- [[=ScriptFn{"SetCameraFocusXYZ"}]] void       Func_SetCameraFocusXYZ(float x, float y, float z);
- [[=ScriptFn{"SetCameraRadius"}]] void         Func_SetCameraRadius(double setting);
- [[=ScriptFn{"SetCameraAzimuthAngle"}]] void   Func_SetCameraAzimuthAngle(double setting);
- [[=ScriptFn{"SetCameraElevationAngle"}]] void Func_SetCameraElevationAngle(double setting);
- [[=ScriptFn{"SetCameraYaw"}]] void            Func_SetCameraYaw(double setting);
- [[=ScriptFn{"SetCameraPitch"}]] void          Func_SetCameraPitch(double setting);
- [[=ScriptFn{"SetCameraRoll"}]] void           Func_SetCameraRoll(double setting);
- [[=ScriptFn{"GetCameraX"}]] double            Func_GetCameraX();
- [[=ScriptFn{"GetCameraY"}]] double            Func_GetCameraY();
- [[=ScriptFn{"GetCameraZ"}]] double            Func_GetCameraZ();
- [[=ScriptFn{"GetCameraFocusX"}]] double       Func_GetCameraFocusX();
- [[=ScriptFn{"GetCameraFocusY"}]] double       Func_GetCameraFocusY();
- [[=ScriptFn{"GetCameraFocusZ"}]] double       Func_GetCameraFocusZ();
- [[=ScriptFn{"GetCameraRadius"}]] double       Func_GetCameraRadius();
- [[=ScriptFn{"GetCameraAzimuthAngle"}]] double Func_GetCameraAzimuthAngle();
- [[=ScriptFn{"GetCameraElevationAngle"}]] double Func_GetCameraElevationAngle();
- [[=ScriptFn{"GetCameraYaw"}]] double            Func_GetCameraYaw();
- [[=ScriptFn{"GetCameraPitch"}]] double          Func_GetCameraPitch();
- [[=ScriptFn{"GetCameraRoll"}]] double           Func_GetCameraRoll();
- [[=ScriptFn{"SetCameraPerspectiveClip"}]] void  Func_SetCameraPerspectiveClip(double clipNear, double clipFar);
- [[=ScriptFn{"Set2DCameraFocusX"}]] void         Func_Set2DCameraFocusX(double setting);
- [[=ScriptFn{"Set2DCameraFocusY"}]] void         Func_Set2DCameraFocusY(double setting);
- [[=ScriptFn{"Set2DCameraAngleZ"}]] void         Func_Set2DCameraAngleZ(double setting);
- [[=ScriptFn{"Set2DCameraRatio"}]] void          Func_Set2DCameraRatio(double setting);
- [[=ScriptFn{"Set2DCameraRatioX"}]] void         Func_Set2DCameraRatioX(double setting);
- [[=ScriptFn{"Set2DCameraRatioY"}]] void         Func_Set2DCameraRatioY(double setting);
- [[=ScriptFn{"Reset2DCamera"}]] void             Func_Reset2DCamera();
- [[=ScriptFn{"Get2DCameraX"}]] double            Func_Get2DCameraX();
- [[=ScriptFn{"Get2DCameraY"}]] double            Func_Get2DCameraY();
- [[=ScriptFn{"Get2DCameraAngleZ"}]] double       Func_Get2DCameraAngleZ();
- [[=ScriptFn{"Get2DCameraRatio"}]] double        Func_Get2DCameraRatio();
- [[=ScriptFn{"Get2DCameraRatioX"}]] double       Func_Get2DCameraRatioX();
- [[=ScriptFn{"Get2DCameraRatioY"}]] double       Func_Get2DCameraRatioY();
- [[=ScriptFn{"GetObjectDistance", true}]] double Func_GetObjectDistance(int id1, int id2);
- [[=ScriptFn{"GetObject2dPosition"}]] std::vector<double> Func_GetObject2dPosition(int id);
- [[=ScriptFn{"Get2dPosition"}]] std::vector<double>       Func_Get2dPosition(double px, double py, double pz);
- [[=ScriptFn{"Obj_Delete", true}]] void                   Func_Obj_Delete(int id);
- [[=ScriptFn{"Obj_IsDeleted", true, gstd::NumericBinding::deleted}]] bool Func_Obj_IsDeleted(int id);
- [[=ScriptFn{"Obj_SetVisible", true}]] void                               Func_Obj_SetVisible(int id, bool visible);
- [[=ScriptFn{"Obj_IsVisible", true}]] bool                                Func_Obj_IsVisible(int id);
- [[=ScriptFn{"Obj_SetRenderPriority", true}]] void Func_Obj_SetRenderPriority(int id, double priority);
- [[=ScriptFn{"Obj_SetRenderPriorityI", true, gstd::NumericBinding::priority}]] void
-                                                       Func_Obj_SetRenderPriorityI(int id, double priority);
- [[=ScriptFn{"Obj_GetRenderPriority", true}]] double  Func_Obj_GetRenderPriority(int id);
- [[=ScriptFn{"Obj_GetRenderPriorityI", true}]] double Func_Obj_GetRenderPriorityI(int id);
- [[=ScriptFn{"Obj_GetValue", true}]] gstd::value
-   Func_Obj_GetValue(gstd::script_machine& vm, int id, gstd::value const& key);
- [[=ScriptFn{"Obj_GetValueD", true}]] gstd::value
-   Func_Obj_GetValueD(gstd::script_machine& vm, int id, gstd::value const& key, gstd::value const& data);
- [[=ScriptFn{"Obj_SetValue", true}]] void
-   Func_Obj_SetValue(gstd::script_machine& vm, int id, gstd::value const& key, gstd::value const& data);
- [[=ScriptFn{"Obj_DeleteValue", true}]] void
-   Func_Obj_DeleteValue(gstd::script_machine& vm, int id, gstd::value const& key);
- [[=ScriptFn{"Obj_IsValueExists", true}]] gstd::value
-   Func_Obj_IsValueExists(gstd::script_machine& vm, int id, gstd::value const& key);
- [[=ScriptFn{"Obj_GetType", true}]] double Func_Obj_GetType(int id);
- [[=ScriptFn{"ObjRender_SetX", true, gstd::NumericBinding::render_x_set}]] void
-   Func_ObjRender_SetX(int id, double setting);
- [[=ScriptFn{"ObjRender_SetY", true, gstd::NumericBinding::render_y_set}]] void
-                                             Func_ObjRender_SetY(int id, double setting);
- [[=ScriptFn{"ObjRender_SetZ", true}]] void Func_ObjRender_SetZ(int id, double setting);
- [[=ScriptFn{"ObjRender_SetPosition", true, gstd::NumericBinding::position}]] void
-                                                    Func_ObjRender_SetPosition(int id, double x, double y, double z);
- [[=ScriptFn{"ObjRender_SetAngleX", true}]] void   Func_ObjRender_SetAngleX(int id, double setting);
- [[=ScriptFn{"ObjRender_SetAngleY", true}]] void   Func_ObjRender_SetAngleY(int id, double setting);
- [[=ScriptFn{"ObjRender_SetAngleZ", true}]] void   Func_ObjRender_SetAngleZ(int id, double setting);
- [[=ScriptFn{"ObjRender_SetAngleXYZ", true}]] void Func_ObjRender_SetAngleXYZ(int id, double x, double y, double z);
- [[=ScriptFn{"ObjRender_SetScaleX", true}]] void   Func_ObjRender_SetScaleX(int id, double setting);
- [[=ScriptFn{"ObjRender_SetScaleY", true}]] void   Func_ObjRender_SetScaleY(int id, double setting);
- [[=ScriptFn{"ObjRender_SetScaleZ", true}]] void   Func_ObjRender_SetScaleZ(int id, double setting);
- [[=ScriptFn{"ObjRender_SetScaleXYZ", true, gstd::NumericBinding::scale}]] void
-                                                 Func_ObjRender_SetScaleXYZ(int id, double x, double y, double z);
- [[=ScriptFn{"ObjRender_SetColor", true}]] void Func_ObjRender_SetColor(int id, int red, int green, int blue);
- [[=ScriptFn{"ObjRender_SetColorHSV", true}]] void
-   Func_ObjRender_SetColorHSV(int id, int hue, int saturation, int brightness);
- [[=ScriptFn{"ObjRender_SetAlpha", true, gstd::NumericBinding::alpha}]] void
-                                                     Func_ObjRender_SetAlpha(int id, int alpha);
- [[=ScriptFn{"ObjRender_SetBlendType", true}]] void Func_ObjRender_SetBlendType(int id, int blend);
-
- [[=ScriptFn{"ObjRender_GetX", true}]] float Func_ObjRender_GetX(int id) { return render_component<Transform::position, &woo::Vec3::x>(id); }
-
- [[=ScriptFn{"ObjRender_GetY", true}]] float Func_ObjRender_GetY(int id) { return render_component<Transform::position, &woo::Vec3::y>(id); }
-
- [[=ScriptFn{"ObjRender_GetZ", true, gstd::NumericBinding::render_z}]] float Func_ObjRender_GetZ(int id) { return render_component<Transform::position, &woo::Vec3::z>(id); }
-
- [[=ScriptFn{"ObjRender_GetAngleX", true}]] float Func_ObjRender_GetAngleX(int id) { return render_component<Transform::angle, &woo::Vec3::x>(id); }
-
- [[=ScriptFn{"ObjRender_GetAngleY", true}]] float Func_ObjRender_GetAngleY(int id) { return render_component<Transform::angle, &woo::Vec3::y>(id); }
-
- [[=ScriptFn{"ObjRender_GetAngleZ", true}]] float Func_ObjRender_GetAngleZ(int id) { return render_component<Transform::angle, &woo::Vec3::z>(id); }
-
- [[=ScriptFn{"ObjRender_GetScaleX", true}]] float Func_ObjRender_GetScaleX(int id) { return render_component<Transform::scale, &woo::Vec3::x>(id); }
-
- [[=ScriptFn{"ObjRender_GetScaleY", true}]] float Func_ObjRender_GetScaleY(int id) { return render_component<Transform::scale, &woo::Vec3::y>(id); }
-
- [[=ScriptFn{"ObjRender_GetScaleZ", true}]] float Func_ObjRender_GetScaleZ(int id) { return render_component<Transform::scale, &woo::Vec3::z>(id); }
-
- [[=ScriptFn{"ObjRender_SetZWrite", true}]] void      Func_ObjRender_SetZWrite(int id, bool setting);
- [[=ScriptFn{"ObjRender_SetZTest", true}]] void       Func_ObjRender_SetZTest(int id, bool setting);
- [[=ScriptFn{"ObjRender_SetFogEnable", true}]] void   Func_ObjRender_SetFogEnable(int id, bool setting);
- [[=ScriptFn{"ObjRender_SetCullingMode", true}]] void Func_ObjRender_SetCullingMode(int id, bool setting);
- [[=ScriptFn{"ObjRender_SetRalativeObject", true}]] void
-   Func_ObjRender_SetRalativeObject(int id, int idRelative, std::wstring nameBone);
- [[=ScriptFn{"ObjRender_SetPermitCamera", true}]] void Func_ObjRender_SetPermitCamera(int id, bool bEnable);
- [[=ScriptFn{"ObjRender_GetBlendType", true}]] double  Func_ObjRender_GetBlendType(int id);
- [[=ScriptFn{"ObjShader_Create"}]] int                 Func_ObjShader_Create();
- [[=ScriptFn{"ObjShader_SetShaderF"}]] bool            Func_ObjShader_SetShaderF(int id, std::wstring path);
- [[=ScriptFn{"ObjShader_SetShaderO"}]] bool            Func_ObjShader_SetShaderO(int id1, int id2);
- [[=ScriptFn{"ObjShader_ResetShader"}]] void           Func_ObjShader_ResetShader(int id);
- [[=ScriptFn{"ObjShader_SetTechnique"}]] void          Func_ObjShader_SetTechnique(int id, std::wstring technique);
- [[=ScriptFn{
-   "ObjShader_SetMatrix"
- }]] void Func_ObjShader_SetMatrix(int id, std::wstring parameter, gstd::value const& matrix_arg);
- [[=ScriptFn{
-   "ObjShader_SetMatrixArray"
- }]] void Func_ObjShader_SetMatrixArray(int id, std::wstring parameter, gstd::value const& matrices);
- [[=ScriptFn{"ObjShader_SetVector", true}]] void
-   Func_ObjShader_SetVector(int id, std::wstring parameter, double x, double y, double z, double w);
- [[=ScriptFn{"ObjShader_SetFloat", true}]] void Func_ObjShader_SetFloat(int id, std::wstring parameter, float vValue);
- [[=ScriptFn{
-   "ObjShader_SetFloatArray"
- }]] void Func_ObjShader_SetFloatArray(int id, std::wstring parameter, gstd::value const& values);
- [[=ScriptFn{
-   "ObjShader_SetTexture"
- }]] void Func_ObjShader_SetTexture(int id, std::wstring parameter, std::wstring path);
- [[=ScriptFn{"ObjPrim_Create", true}]] int            Func_ObjPrimitive_Create(int type);
- [[=ScriptFn{"ObjPrim_SetPrimitiveType", true}]] void Func_ObjPrimitive_SetPrimitiveType(int id, int primitive);
- [[=ScriptFn{"ObjPrim_SetVertexCount", true}]] void   Func_ObjPrimitive_SetVertexCount(int id, int count);
- [[=ScriptFn{"ObjPrim_SetTexture", true}]] void       Func_ObjPrimitive_SetTexture(int id, gstd::value const& path);
- [[=ScriptFn{"ObjPrim_GetVertexCount", true}]] int    Func_ObjPrimitive_GetVertexCount(int id);
- [[=ScriptFn{"ObjPrim_SetVertexPosition", true, gstd::NumericBinding::vertex}]] void
-   Func_ObjPrimitive_SetVertexPosition(int id, int index, double x, double y, double z);
- [[=ScriptFn{"ObjPrim_SetVertexUV", true}]] void Func_ObjPrimitive_SetVertexUV(int id, int index, double u, double v);
- [[=ScriptFn{"ObjPrim_SetVertexUVT", true}]] void
-   Func_ObjPrimitive_SetVertexUVT(int id, int index, double u, double v);
- [[=ScriptFn{"ObjPrim_SetVertexColor", true}]] void
-   Func_ObjPrimitive_SetVertexColor(int id, int index, int red, int green, int blue);
- [[=ScriptFn{"ObjPrim_SetVertexAlpha", true}]] void Func_ObjPrimitive_SetVertexAlpha(int id, int index, int alpha);
- [[=ScriptFn{"ObjPrim_GetVertexPosition", true}]] std::vector<double>
-   Func_ObjPrimitive_GetVertexPosition(int id, int index);
- [[=ScriptFn{"ObjSprite2D_SetSourceRect", true}]] void
-   Func_ObjSprite2D_SetSourceRect(int id, double left, double top, double right, double bottom);
- [[=ScriptFn{"ObjSprite2D_SetDestRect", true}]] void
-   Func_ObjSprite2D_SetDestRect(int id, double left, double top, double right, double bottom);
- [[=ScriptFn{"ObjSprite2D_SetDestCenter", true}]] void Func_ObjSprite2D_SetDestCenter(int id);
- [[=ScriptFn{"ObjSpriteList2D_SetSourceRect", true}]] void
-   Func_ObjSpriteList2D_SetSourceRect(int id, double left, double top, double right, double bottom);
- [[=ScriptFn{"ObjSpriteList2D_SetDestRect", true}]] void
-   Func_ObjSpriteList2D_SetDestRect(int id, double left, double top, double right, double bottom);
- [[=ScriptFn{"ObjSpriteList2D_SetDestCenter", true}]] void    Func_ObjSpriteList2D_SetDestCenter(int id);
- [[=ScriptFn{"ObjSpriteList2D_AddVertex", true}]] void        Func_ObjSpriteList2D_AddVertex(int id);
- [[=ScriptFn{"ObjSpriteList2D_CloseVertex", true}]] void      Func_ObjSpriteList2D_CloseVertex(int id);
- [[=ScriptFn{"ObjSpriteList2D_ClearVertexCount", true}]] void Func_ObjSpriteList2D_ClearVertexCount(int id);
- [[=ScriptFn{"ObjSprite3D_SetSourceRect", true}]] void
-   Func_ObjSprite3D_SetSourceRect(int id, double left, double top, double right, double bottom);
- [[=ScriptFn{"ObjSprite3D_SetDestRect", true}]] void
-   Func_ObjSprite3D_SetDestRect(int id, double left, double top, double right, double bottom);
- [[=ScriptFn{"ObjSprite3D_SetSourceDestRect", true}]] void
-   Func_ObjSprite3D_SetSourceDestRect(int id, double left, double top, double right, double bottom);
- [[=ScriptFn{"ObjSprite3D_SetBillboard", true}]] void Func_ObjSprite3D_SetBillboard(int id, bool bEnable);
- [[=ScriptFn{"ObjTrajectory3D_SetInitialPoint"}]] void
-   Func_ObjTrajectory3D_SetInitialPoint(int id, double x1, double y1, double z1, double x2, double y2, double z2);
- [[=ScriptFn{
-   "ObjTrajectory3D_SetAlphaVariation"
- }]] void                                       Func_ObjTrajectory3D_SetAlphaVariation(int id, double variation);
- [[=ScriptFn{
-   "ObjTrajectory3D_SetComplementCount"
- }]] void                                       Func_ObjTrajectory3D_SetComplementCount(int id, double count);
- [[=ScriptFn{"ObjMesh_Create"}]] int           Func_ObjMesh_Create();
- [[=ScriptFn{"ObjMesh_Load"}]] gstd::value     Func_ObjMesh_Load(gstd::script_machine& vm, int id, std::wstring path);
- [[=ScriptFn{"ObjMesh_SetColor"}]] void        Func_ObjMesh_SetColor(int id, double red, double green, double blue);
- [[=ScriptFn{"ObjMesh_SetAlpha"}]] void        Func_ObjMesh_SetAlpha(int id, double alpha);
- [[=ScriptFn{"ObjMesh_SetAnimation"}]] void    Func_ObjMesh_SetAnimation(int id, std::wstring anime, double frame);
- [[=ScriptFn{"ObjMesh_SetCoordinate2D"}]] void Func_ObjMesh_SetCoordinate2D(int id, bool bEnable);
- [[=ScriptFn{"ObjMesh_GetPath"}]] std::wstring Func_ObjMesh_GetPath(int id);
- [[=ScriptFn{"ObjText_Create"}]] int           Func_ObjText_Create();
- [[=ScriptFn{"ObjText_SetText"}]] void         Func_ObjText_SetText(int id, std::wstring wstr);
- [[=ScriptFn{"ObjText_SetFontType"}]] void     Func_ObjText_SetFontType(int id, std::wstring wstr);
- [[=ScriptFn{"ObjText_SetFontSize"}]] void     Func_ObjText_SetFontSize(int id, int size);
- [[=ScriptFn{"ObjText_SetFontBold"}]] void     Func_ObjText_SetFontBold(int id, bool bBold);
- [[=ScriptFn{"ObjText_SetFontColorTop"}]] void Func_ObjText_SetFontColorTop(int id, int r, int g, int b);
- [[=ScriptFn{"ObjText_SetFontColorBottom"}]] void Func_ObjText_SetFontColorBottom(int id, int r, int g, int b);
- [[=ScriptFn{"ObjText_SetFontBorderWidth"}]] void Func_ObjText_SetFontBorderWidth(int id, int width);
- [[=ScriptFn{"ObjText_SetFontBorderType"}]] void  Func_ObjText_SetFontBorderType(int id, int type);
- [[=ScriptFn{"ObjText_SetFontBorderColor"}]] void Func_ObjText_SetFontBorderColor(int id, int r, int g, int b);
- [[=ScriptFn{"ObjText_SetMaxWidth"}]] void        Func_ObjText_SetMaxWidth(int id, int width);
- [[=ScriptFn{"ObjText_SetMaxHeight"}]] void       Func_ObjText_SetMaxHeight(int id, int height);
- [[=ScriptFn{"ObjText_SetLinePitch"}]] void       Func_ObjText_SetLinePitch(int id, int pitch);
- [[=ScriptFn{"ObjText_SetSidePitch"}]] void       Func_ObjText_SetSidePitch(int id, int pitch);
- [[=ScriptFn{"ObjText_SetVertexColor"}]] void     Func_ObjText_SetVertexColor(int id, int a, int r, int g, int b);
- [[=ScriptFn{"ObjText_SetTransCenter"}]] void     Func_ObjText_SetTransCenter(int id, double centerX, double centerY);
- [[=ScriptFn{"ObjText_SetAutoTransCenter"}]] void Func_ObjText_SetAutoTransCenter(int id, bool bAutoCenter);
- [[=ScriptFn{"ObjText_SetHorizontalAlignment"}]] void  Func_ObjText_SetHorizontalAlignment(int id, int align);
- [[=ScriptFn{"ObjText_SetSyntacticAnalysis"}]] void    Func_ObjText_SetSyntacticAnalysis(int id, bool bEnable);
- [[=ScriptFn{"ObjText_GetTextLength"}]] gstd::value    Func_ObjText_GetTextLength(gstd::script_machine& vm, int id);
- [[=ScriptFn{"ObjText_GetTextLengthCU"}]] gstd::value  Func_ObjText_GetTextLengthCU(gstd::script_machine& vm, int id);
- [[=ScriptFn{"ObjText_GetTextLengthCUL"}]] gstd::value Func_ObjText_GetTextLengthCUL(int id);
- [[=ScriptFn{"ObjText_GetTotalWidth"}]] gstd::value    Func_ObjText_GetTotalWidth(gstd::script_machine& vm, int id);
- [[=ScriptFn{"ObjText_GetTotalHeight"}]] gstd::value   Func_ObjText_GetTotalHeight(gstd::script_machine& vm, int id);
- [[=ScriptFn{"ObjSound_Create"}]] int                  Func_ObjSound_Create();
- [[=ScriptFn{"ObjSound_Load"}]] gstd::value   Func_ObjSound_Load(gstd::script_machine& vm, int id, std::wstring path);
- [[=ScriptFn{"ObjSound_Play"}]] void          Func_ObjSound_Play(int id);
- [[=ScriptFn{"ObjSound_Stop"}]] void          Func_ObjSound_Stop(int id);
- [[=ScriptFn{"ObjSound_SetVolumeRate"}]] void Func_ObjSound_SetVolumeRate(int id, double rate);
- [[=ScriptFn{"ObjSound_SetPanRate"}]] void    Func_ObjSound_SetPanRate(int id, double rate);
- [[=ScriptFn{"ObjSound_SetFade"}]] void       Func_ObjSound_SetFade(int id, double fade);
- [[=ScriptFn{"ObjSound_SetLoopEnable"}]] void Func_ObjSound_SetLoopEnable(int id, bool bLoop);
- [[=ScriptFn{"ObjSound_SetLoopTime"}]] void   Func_ObjSound_SetLoopTime(int id, double startTime, double endTime);
- [[=ScriptFn{
-   "ObjSound_SetLoopSampleCount"
- }]] void Func_ObjSound_SetLoopSampleCount(int id, double startSample, double endSample);
- [[=ScriptFn{"ObjSound_SetRestartEnable"}]] void     Func_ObjSound_SetRestartEnable(int id, bool bRestart);
- [[=ScriptFn{"ObjSound_SetSoundDivision"}]] void     Func_ObjSound_SetSoundDivision(int id, int div);
- [[=ScriptFn{"ObjSound_IsPlaying"}]] gstd::value     Func_ObjSound_IsPlaying(gstd::script_machine& vm, int id);
- [[=ScriptFn{"ObjSound_GetVolumeRate"}]] gstd::value Func_ObjSound_GetVolumeRate(gstd::script_machine& vm, int id);
- [[=ScriptFn{"ObjFile_Create"}]] int                 Func_ObjFile_Create(int type);
- [[=ScriptFn{"ObjFile_Open"}]] bool                  Func_ObjFile_Open(int id, std::wstring path);
- [[=ScriptFn{"ObjFile_OpenNW"}]] bool                Func_ObjFile_OpenNW(int id, std::wstring path);
- [[=ScriptFn{"ObjFile_Store"}]] gstd::value          Func_ObjFile_Store(gstd::script_machine& vm, int id);
- [[=ScriptFn{"ObjFile_GetSize"}]] double             Func_ObjFile_GetSize(int id);
- [[=ScriptFn{"ObjFileT_GetLineCount"}]] double       Func_ObjFileT_GetLineCount(int id);
- [[=ScriptFn{"ObjFileT_GetLineText"}]] std::wstring  Func_ObjFileT_GetLineText(int id, int pos);
- [[=ScriptFn{
-   "ObjFileT_SplitLineText"
- }]] gstd::value Func_ObjFileT_SplitLineText(gstd::script_machine& vm, int id, int pos, std::wstring delimiter);
- [[=ScriptFn{"ObjFileT_AddLine"}]] void            Func_ObjFileT_AddLine(int id, std::wstring line);
- [[=ScriptFn{"ObjFileT_ClearLine"}]] void          Func_ObjFileT_ClearLine(int id);
- [[=ScriptFn{"ObjFileB_SetByteOrder"}]] void       Func_ObjFileB_SetByteOrder(int id, int order);
- [[=ScriptFn{"ObjFileB_SetCharacterCode"}]] void   Func_ObjFileB_SetCharacterCode(int id, double encoding);
- [[=ScriptFn{"ObjFileB_GetPointer"}]] double       Func_ObjFileB_GetPointer(int id);
- [[=ScriptFn{"ObjFileB_Seek"}]] void               Func_ObjFileB_Seek(int id, int pos);
- [[=ScriptFn{"ObjFileB_ReadBoolean"}]] gstd::value Func_ObjFileB_ReadBoolean(gstd::script_machine& vm, int id);
- [[=ScriptFn{"ObjFileB_ReadByte"}]] double         Func_ObjFileB_ReadByte(int id);
- [[=ScriptFn{"ObjFileB_ReadShort"}]] double        Func_ObjFileB_ReadShort(int id);
- [[=ScriptFn{"ObjFileB_ReadInteger"}]] double      Func_ObjFileB_ReadInteger(int id);
- [[=ScriptFn{"ObjFileB_ReadLong"}]] double         Func_ObjFileB_ReadLong(int id);
- [[=ScriptFn{"ObjFileB_ReadFloat"}]] double        Func_ObjFileB_ReadFloat(int id);
- [[=ScriptFn{"ObjFileB_ReadDouble"}]] double       Func_ObjFileB_ReadDouble(int id);
- [[=ScriptFn{"ObjFileB_ReadString"}]] std::wstring Func_ObjFileB_ReadString(int id, int readSize);
-
+ using Api::Func_LoadTexture;
+ using Api::Func_RemoveTexture;
+ using Api::Func_ObjPrimitive_SetTexture;
  // Preserve the legacy callback entry points used by the texture residency tests.
  static gstd::value Func_LoadTexture(gstd::script_machine* vm, int, gstd::value const* args) {
    auto& host = *static_cast<DxScript*>(vm->data);
@@ -1047,25 +566,6 @@ public:
 protected:
 	gstd::ref_count_ptr<DxScriptObjectManager> objManager_;
 
-	//リソース
-	std::map<std::wstring, gstd::ref_count_ptr<Texture>> mapTexture_;
-    static constexpr std::size_t kMaxTexturePathCache = 256;
-    struct TexturePathEntry {
-        std::wstring raw;
-        std::wstring canonical;
-        std::uint64_t script_version{};
-        std::uint64_t manager_version{};
-        std::weak_ptr<TextureData> cached;
-    };
-    gstd::value last_texture_key_;
-    TexturePathEntry* last_texture_path_{};
-    std::uint64_t mapTextureVersion_{1};
-    std::map<std::u32string, TexturePathEntry, std::less<>> texturePaths_;
-	std::map<std::wstring, std::shared_ptr<SoundPlayer>> mapSoundPlayer_;
-	std::map<std::wstring, gstd::ref_count_ptr<DxMesh>> mapMesh_;
-
-	void _ClearResource();
-	gstd::ref_count_ptr<Texture> _GetTexture(std::wstring name);
 };
 
 } // namespace directx

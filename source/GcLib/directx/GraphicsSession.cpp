@@ -36,21 +36,10 @@ GraphicsSession::GraphicsSession():GraphicsHost({
   std::getenv("DNH_RENDER_DRILL")!=nullptr,std::getenv("DNH_PROFILE_PROBE")!=nullptr}){}
 
 auto GraphicsSession::capture(gfx::RenderTargetHandle handle,std::wstring const& path,RECT const* rect,bool report) -> bool {
-  flush();
-  engine::image::Image image;
-  {
-    woo::Part part(woo::Profile::readback);
-    if(!readback(handle,image,rect?std::optional{region(*rect)}:std::nullopt))return false;
-  }
-  if(!path.empty()){
-    woo::Part part(woo::Profile::write_bmp);
-    if(!save_bitmap(path,image))return false;
-  }
-  if(!report)return true;
   std::string summary;
-  bool ok=report_capture(image,summary);
-  std::fputs(summary.c_str(), stdout);
-  std::fflush(stdout);
+  bool ok=capture_frame({handle,path,rect?std::optional{region(*rect)}:std::nullopt,report?&summary:nullptr},
+     [](CapturePhase phase,auto work){woo::Part part(phase==CapturePhase::read?woo::Profile::readback:woo::Profile::write_bmp);return work();});
+  if(!summary.empty()){std::fputs(summary.c_str(),stdout);std::fflush(stdout);}
   return ok;
 }
 
@@ -68,10 +57,7 @@ auto GraphicsSession::draw(
 
 auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::span<short const> indices,
                                 TextureData const* texture, int format, bool sprite) -> void {
-  if (!active() || count <= 0) return;
-  auto delayed = texture && !texture->loaded() ? texture->asset() : nullptr;
-  auto const& owner = !texture || delayed || !texture->loaded() ? delayed : texture->image;
-  woo::Order::mark(woo::Order::draw,type,count);
-  engine::session::submit(*this,{static_cast<engine::session::Primitive>(type),count,vertices,indices,format,sprite,
-                   filter==DirectGraphics::MODE_TEXTURE_FILTER_LINEAR},owner);
+  submit_draw({static_cast<engine::session::Primitive>(type),count,vertices,indices,format,sprite,
+                   filter==DirectGraphics::MODE_TEXTURE_FILTER_LINEAR},texture,
+                   [](auto const& s){woo::Order::mark(woo::Order::draw,static_cast<int>(s.primitive),s.count);});
 }

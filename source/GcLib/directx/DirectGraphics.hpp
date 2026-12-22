@@ -168,7 +168,7 @@ protected:
 /**********************************************************
 //DxCamera
 **********************************************************/
-class DxCamera : private engine::session::Camera3D {
+class DxCamera : public engine::session::Camera3D {
 public:
 	DxCamera();
 	virtual ~DxCamera();
@@ -212,7 +212,7 @@ public:
 /**********************************************************
 //DxCamera2D
 **********************************************************/
-class DxCamera2D : private engine::session::Camera2D {
+class DxCamera2D : public engine::session::Camera2D {
 public:
 	DxCamera2D();
 	virtual ~DxCamera2D();

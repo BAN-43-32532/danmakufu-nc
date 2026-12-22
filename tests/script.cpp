@@ -62,8 +62,8 @@ void reflected_bindings() {
     if (fn.name == "ator") check(fn.return_kind == Kind::real);
   }
   check(common.size() == 48 && math == 11);
-  constexpr auto dx = collect_bindings<directx::DxScript, gstd::BindingAdapter>();
-  static_assert(dx.size() == 222);
+  auto dx = directx::dx_functions();
+  check(dx.size() == 222);
   unsigned numeric = 0, direct = 0;
   for (auto const& fn: dx) {
     if (fn.numeric != NumericBinding::none) {

@@ -29,6 +29,14 @@ struct SoundBus {
   std::mutex                        gate;
   std::map<std::wstring, SoundInfo> info;
 
+  // A script handle can outlive its catalog. Keep the device slots owned until the last bus operation exits.
+  std::map<std::uint32_t, VoiceHandle> live;
+  SoundBus(SoundBus const&)                    = delete;
+  SoundBus(SoundBus&&)                         = delete;
+  auto operator=(SoundBus const&) -> SoundBus& = delete;
+  auto operator=(SoundBus&&) -> SoundBus&      = delete;
+  ~SoundBus();
+
   explicit SoundBus(audio::AudioSystem& device, SoundEvents hooks): system(device), events(std::move(hooks)) {}
 };
 

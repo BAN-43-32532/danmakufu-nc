@@ -91,7 +91,13 @@ auto TextureCatalog::publish(TextureRef const& entry, std::shared_ptr<preload::G
   -> bool {
   if (!entry) return false;
   {
-    std::scoped_lock lock(entry->mutex);
+    std::scoped_lock lock(index_->gate, entry->mutex);
+    auto             current = index_->entries.find(entry->name);
+    if (
+      image
+      && (current == index_->entries.end() || current->second.owner_before(entry) || entry.owner_before(current->second))
+    )
+      return false;
     if (entry->loaded()) return false;
     entry->image.swap(image);
     entry->info = info;
@@ -145,11 +151,12 @@ auto TextureCatalog::complete(
     }
     size = {gpu->pixels.width, gpu->pixels.height};
   }
-  if (find(entry->name) != entry || !publish(entry, std::move(gpu), size)) return fail(L"Texture canceled");
+  if (!publish(entry, std::move(gpu), size)) return fail(L"Texture canceled");
   return {};
 }
 
 auto TextureCatalog::target(std::wstring const& name, session::Extent screen) -> Ticket {
+  if (screen.width <= 0 || screen.height <= 0) return {};
   auto w = graphics::target_extent(screen.width), h = graphics::target_extent(screen.height);
   if (!w || !h) return {};
   auto ticket = reserve(name);

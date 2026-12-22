@@ -4,6 +4,7 @@
 #include "DxConstant.hpp"
 
 import dnc.vendor.sdl;
+import dnc.engine.runtime.input;
 namespace gstd {struct EngineServices;}
 
 // Stable key IDs in scripts, replay data and config.dat.
@@ -214,8 +215,7 @@ public:
 	std::wstring GetPadDeviceInformation(int index);
 
 private:
-	struct Impl;
-	std::unique_ptr<Impl> impl_;
+	friend class DxScript; HWND window_{}; std::unique_ptr<engine::runtime::InputHost> impl_;
 };
 
 /**********************************************************

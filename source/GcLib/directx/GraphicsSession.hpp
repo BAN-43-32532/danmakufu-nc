@@ -22,10 +22,8 @@ struct GraphicsSession : engine::runtime::GraphicsHost {
   GraphicsSession();
   static auto region(RECT r) -> gfx::Region { return {int(r.left),int(r.top),int(r.right),int(r.bottom)}; }
   auto area(RECT rect) const -> gfx::Region {return RenderSession::area(region(rect));}
-  auto draw(int type, int count, void const* vertices, std::span<short const> indices, Texture* texture, int format,bool sprite=false)
-    -> void;
-  auto draw_data(int type, int count, void const* vertices, std::span<short const> indices,
-                 TextureData const* texture, int format, bool sprite) -> void;
+  void draw(int type, int count, void const* vertices, std::span<short const> indices, Texture* texture, int format,bool sprite=false);
+  void draw_data(int type, int count, void const* vertices, std::span<short const> indices, TextureData const* texture, int format, bool sprite);
   auto capture(gfx::RenderTargetHandle target, std::wstring const& path, RECT const* rect, bool report = false) -> bool;
 };
 }  // namespace directx

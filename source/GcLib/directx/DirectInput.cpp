@@ -11,9 +11,9 @@ using namespace gstd;
 using namespace directx;
 namespace platform = engine::platform;
 
-struct DirectInput::Impl:engine::runtime::InputHost {HWND window{};};
+
 DirectInput* DirectInput::thisBase_ = nullptr;
-DirectInput::DirectInput() : impl_(std::make_unique<Impl>()) {}
+DirectInput::DirectInput() : impl_(std::make_unique<engine::runtime::InputHost>()) {}
 DirectInput::~DirectInput()
 {
 	if (thisBase_ == this) thisBase_ = nullptr;
@@ -27,7 +27,7 @@ void DirectInput::BindInput(EngineServices& services) {
 bool DirectInput::Initialize(HWND hWnd)
 {
 	if (thisBase_) return false;
-	impl_->window = hWnd;
+	window_ = hWnd;
   if(!impl_->initialize(hWnd!=nullptr)) Logger::WriteWarn(L"SDL gamepad initialization failed");
 	thisBase_ = this;
 	return true;
@@ -48,7 +48,7 @@ int DirectInput::GetMouseMoveZ(){return impl_->state?impl_->motion(impl_->state-
 POINT DirectInput::GetMousePosition()
 {
 	POINT point{};
-	if (impl_->window && GetCursorPos(&point)) ScreenToClient(impl_->window, &point);
+	if (window_ && GetCursorPos(&point)) ScreenToClient(window_, &point);
 	return point;
 }
 

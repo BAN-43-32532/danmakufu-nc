@@ -456,7 +456,7 @@ void StgControlScript::Func_RenderToTextureA1(std::wstring name, int priMin, int
   StgSystemController* systemController = systemController_;
 
   DirectGraphics*        graphics = DirectGraphics::GetBase();
-  ref_count_ptr<Texture> texture  = _GetTexture(name);
+  ref_count_ptr<Texture> texture  = find_texture(name);
   if (texture == NULL) texture = textureManager->GetTexture(name);
   if (texture == NULL && textureManager->IsDataExists(name)) {
     texture = new Texture();
@@ -481,7 +481,7 @@ void StgControlScript::Func_RenderToTextureB1(std::wstring name, int id, bool bC
   if (obj == NULL && !Objects().Sprite(id)) return;
 
   DirectGraphics*        graphics = DirectGraphics::GetBase();
-  ref_count_ptr<Texture> texture  = _GetTexture(name);
+  ref_count_ptr<Texture> texture  = find_texture(name);
   if (texture == NULL) texture = textureManager->GetTexture(name);
 
   if (texture == NULL && textureManager->IsDataExists(name)) {

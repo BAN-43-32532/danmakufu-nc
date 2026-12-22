@@ -16,7 +16,7 @@ struct AudioSession {
 	bool silent;
 	bool trace{};
 	bool lifetime{GetEnvironmentVariableW(L"DNH_AUDIO_LIFETIME", nullptr, 0) > 0};
-	
+
 	long lastError{};
 	std::vector<audio::VoiceActivity> activity;
 	AudioSession(bool headless, audio::AudioSystem* borrowed)
