@@ -1,0 +1,457 @@
+#include "app.hpp"
+#undef GetUserName
+import dnc.engine.session.render_objects;
+
+namespace fs  = std::filesystem;
+using Paths   = engine::stg::Paths;
+using Info    = std::shared_ptr<ScriptInformation>;
+using Replay  = std::shared_ptr<ReplayInformation>;
+using Rect    = engine::session::Rect;
+using Request = engine::dx::ImageRequest;
+
+namespace {
+constexpr unsigned   blue = 0xff4040ff, red = 0xffff4040, white = 0xffffffff;
+constexpr std::array modes{L"All", L"Single", L"Plural", L"Stage", L"Package", L"Directory", L"Quit"};
+constexpr std::array types{
+  0,
+  ScriptInformation::TYPE_SINGLE,
+  ScriptInformation::TYPE_PLURAL,
+  ScriptInformation::TYPE_STAGE,
+  ScriptInformation::TYPE_PACKAGE,
+  0
+};
+enum class Screen { title, files, play, player };
+
+struct Entry {
+  std::wstring path;
+  Info         info;
+};
+
+void blit(Application& app, rt::TextureRef const& tex, Rect dest, int alpha = 255, bool background = false) {
+  if (!tex || !tex->loaded()) return;
+  int w = tex->GetWidth(), h = tex->GetHeight();
+  if (w <= 0 || h <= 0) return;
+  engine::session::Primitive2DBuffer q;
+  q.set_vertex_count(4);
+  q.set_source_rect(
+    {0, 0, background ? 640. : static_cast<double>(w), background ? 480. : static_cast<double>(h)}, {w, h}
+  );
+  q.set_dest_rect(dest);
+  q.set_alpha(alpha);
+  app.graphics.set_blend(1);
+  app.api.draw(q.stream(engine::session::Primitive::triangle_strip, q.vertices(), true), tex.get(), {});
+}
+
+Rect full(Application& app) {
+  return {0, 0, static_cast<double>(app.graphics.width), static_cast<double>(app.graphics.height)};
+}
+
+struct Label {
+  int      x{}, y{}, size{};
+  unsigned bottom = blue, top = 0xff8080ff, edge = white;
+  int      width = 1920;
+  bool     right = false;
+};
+
+void draw(Application& app, std::wstring const& text, Label pos, int selected = -1, unsigned color = white) {
+  engine::text::LayoutOptions o;
+  auto&                       f = o.font;
+  f.family                      = L"ＭＳ ゴシック";
+  f.height                      = pos.size;
+  f.weight                      = FW_BOLD;
+  f.charset                     = DEFAULT_CHARSET;
+  f.top                         = pos.top;
+  f.bottom                      = pos.bottom;
+  f.edge                        = pos.edge;
+  f.border                      = engine::text::Border::outline;
+  o.width                       = pos.width;
+  if (pos.right) o.horizontal = engine::text::Align::right;
+  auto lines  = app.layout(text, o);
+  auto submit = [&](unsigned blend, unsigned tint) {
+    app.graphics.set_blend(blend);
+    lines.batch.draw({app.graphics}, {.x = pos.x, .y = pos.y, .color = tint}, [&](auto v, auto* tex) {
+      app.api.draw(v, tex, {});
+    });
+  };
+  submit(1, color);
+  if (selected >= 0) {
+    unsigned level = static_cast<unsigned>(255 * std::abs(selected % 60 - 30) / 30);
+    submit(2, 0xff000000u | level * 0x10101u);
+    app.graphics.set_blend(1);
+  }
+}
+}  // namespace
+
+struct Menu {
+  Screen                              mode{};
+  std::size_t                         category{}, file{}, play{}, player{};
+  int                                 pulse{}, hold{};
+  bool                                ready{}, loading{};
+  fs::path                            directory;
+  std::vector<Entry>                  entries, pending;
+  std::vector<Info>                   free_players, players;
+  std::vector<std::pair<int, Replay>> slots;
+  rt::TextureRef                      background, preview;
+  std::wstring                        preview_name, chosen;
+  std::mutex                          gate;
+  bool                                done{};
+  std::jthread                        scan;
+
+  void browse(Application& app, fs::path path) {
+    scan      = {};
+    directory = path.lexically_normal();
+    if (!directory.has_filename() && directory != directory.root_path()) directory = directory.parent_path();
+    file = 0;
+    entries.clear();
+    pending.clear();
+    done    = false;
+    loading = true;
+    change(app, Screen::files);
+    scan = std::jthread([this](std::stop_token stop) {
+      std::error_code ec;
+      auto            add = [this](Entry item) {
+        std::scoped_lock lock(gate);
+        pending.emplace_back(std::move(item));
+      };
+      fs::recursive_directory_iterator it(directory, fs::directory_options::skip_permission_denied, ec);
+      for (; !ec && it != fs::recursive_directory_iterator{} && !stop.stop_requested(); it.increment(ec)) {
+        auto name = it->path().generic_wstring();
+        if (it->is_directory(ec)) {
+          if (category == 5) {
+            it.disable_recursion_pending();
+            add({name, {}});
+          }
+          continue;
+        }
+        for (auto& info: ScriptInformation::CreateScriptInformationList(name, true)) {
+          if (
+            info
+            && info->GetType() != ScriptInformation::TYPE_PLAYER
+            && (!types[category] || types[category] == info->GetType())
+          )
+            add({info->GetScriptPath(), info});
+        }
+      }
+      std::scoped_lock lock(gate);
+      done = true;
+    });
+  }
+
+  void refresh() {
+    if (!loading) return;
+    std::vector<Entry> update;
+    {
+      std::scoped_lock lock(gate);
+      update.swap(pending);
+      loading = !done;
+    }
+    if (update.empty()) return;
+    auto path = file < entries.size() ? entries[file].path : chosen;
+    entries.append_range(update);
+    std::ranges::stable_sort(entries, [](Entry const& a, Entry const& b) {
+      if (bool(a.info) != bool(b.info)) return !a.info;
+      return CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, a.path.c_str(), -1, b.path.c_str(), -1)
+          == CSTR_LESS_THAN;
+    });
+    if (auto it = std::ranges::find(entries, path, &Entry::path); it != entries.end())
+      file = static_cast<std::size_t>(it - entries.begin());
+  }
+
+  void change(Application& app, Screen next) {
+    if (next != mode) app.transition();
+    mode  = next;
+    ready = false;
+    pulse = 0;
+    if (mode == Screen::title) {
+      scan    = {};
+      loading = false;
+    }
+    background = app.image(
+      Paths::GetSystemImageDirectory()
+        + (mode == Screen::title ? L"System_Title_Background.png" : L"System_ScriptSelect_Background.png"),
+      Request::file
+    );
+  }
+
+  void tick(Application& app) {
+    if (mode == Screen::files) refresh();
+    pulse = (pulse + 1) % 60;
+    if (!ready) {
+      ready = !app.key(4) && !app.key(5);
+      return;
+    }
+    auto&       index  = mode == Screen::title ? category
+                       : mode == Screen::files ? file
+                       : mode == Screen::play  ? play
+                                               : player;
+    auto        count  = mode == Screen::title ? modes.size()
+                       : mode == Screen::files ? entries.size()
+                       : mode == Screen::play  ? slots.size() + 1
+                                               : players.size();
+    std::size_t page   = mode == Screen::title ? 7u : mode == Screen::play ? 11u : mode == Screen::player ? 5u : 10u;
+    bool        repeat = false;
+    for (int i = 0; i < 4 && count; ++i) {
+      auto k = app.key(i);
+      if (k == 3) repeat = true;
+      if (k != 1 && !(k == 3 && hold >= 15 && hold % 5 == 4)) continue;
+      auto first = index / page * page, last = std::min(count, first + page) - 1;
+      if (i == 0) index = std::min(count - 1, index < page ? (count - 1) / page * page + index : index - page);
+      if (i == 1) index = std::min(count - 1, first + page >= count ? index % page : index + page);
+      if (i == 2) index = index == first ? last : index - 1;
+      if (i == 3) index = index == last ? first : index + 1;
+      pulse = 0;
+      break;
+    }
+    hold = repeat ? std::min(hold, 100) + 1 : 0;
+    if (hold == 101) hold = 16;
+    if (app.key(5) == 1) {
+      if (mode == Screen::title) category = 6;
+      else if (mode == Screen::files) {
+        if (
+          category == 5
+          && directory / "" != fs::path(Paths::GetStgScriptRootDirectory()).lexically_normal() / ""
+          && directory.has_filename()
+        )
+          browse(app, directory.parent_path());
+        else change(app, Screen::title);
+      } else change(app, mode == Screen::player ? Screen::play : Screen::files);
+      return;
+    }
+    if (app.key(4) != 1 || !count) return;
+    if (mode == Screen::title) {
+      if (category == 6) {
+        app.running = false;
+        return;
+      }
+      browse(app, Paths::GetStgScriptRootDirectory());
+      return;
+    }
+    if (file >= entries.size()) return;
+    auto info = entries[file].info;
+    if (!info) {
+      browse(app, entries[file].path);
+      return;
+    }
+    chosen = info->GetScriptPath();
+    if (mode == Screen::files) {
+      play = 0;
+      slots.clear();
+      if (info->GetType() != ScriptInformation::TYPE_PACKAGE) {
+        engine::stg::ReplayInformationManager replay;
+        replay.UpdateInformationList(chosen);
+        for (auto id: replay.GetIndexList())
+          if (auto slot = replay.GetInformation(id)) slots.emplace_back(id, slot);
+      }
+      change(app, Screen::play);
+    } else if (mode == Screen::player) {
+      if (player < players.size()) app.launch(info, players[player], {}, false);
+    } else if (info->GetType() == ScriptInformation::TYPE_PACKAGE) app.launch(info, {}, {}, false);
+    else {
+      players = info->GetPlayerList().empty() ? free_players : info->CreatePlayerScriptInformationList(app.api.client);
+      if (player >= players.size()) player = 0;
+      if (!play) change(app, Screen::player);
+      else {
+        auto replay = slots[play - 1].second;
+        for (auto const& p: players)
+          if (
+            p
+            && p->GetID() == replay->GetPlayerScriptID()
+            && PathProperty::GetFileName(p->GetScriptPath()) == replay->GetPlayerScriptFileName()
+          ) {
+            app.launch(info, p, replay, false);
+            return;
+          }
+        auto error = L"Player script not found: [" + replay->GetPlayerScriptID() + L"]";
+        warn(error);
+        journal.dialog(error);
+      }
+    }
+  }
+
+  void paint(Application& app) {
+    blit(app, background, full(app), 255, true);
+    if (mode == Screen::title) {
+      for (int i = 0; i < 7; ++i)
+        draw(
+          app,
+          modes[i],
+          {48 + i * 6 + (i % 2 ? 12 : -12), 154 + i * 30, 24, 0xff404040, white, 0xff202080},
+          std::cmp_equal(i, category) ? pulse : -1
+        );
+      return;
+    }
+    auto path = [](std::wstring const& p) { return PathProperty::ReduceModuleDirectory(p); };
+    auto show = [&](Info const& entry, bool top) {
+      if (!entry) return;
+      auto const& name = entry->GetImagePath();
+      if (name != preview_name) {
+        preview_name = name;
+        preview      = name.empty() ? nullptr : app.image(name, Request::background);
+      }
+      if (preview)
+        blit(
+          app,
+          preview,
+          top ? Rect{0, 48, static_cast<double>(preview->GetWidth()), 48. + preview->GetHeight()}
+              : Rect{340, 250, 620, 460}
+        );
+      draw(
+        app,
+        path(entry->GetScriptPath())
+          + (entry->GetArchivePath().empty() ? L"" : L" [" + path(entry->GetArchivePath()) + L"]"),
+        {top ? 40 : 16, top ? 32 : 240, 14, red}
+      );
+      draw(app, entry->GetText(), {top ? 320 : 24, top ? 240 : 288, 16, blue, 0xff8080ff, white, 320});
+    };
+    if (mode == Screen::player) {
+      draw(
+        app, std::format(L"攻撃方法を選択してください ({}/{})", player / 5 + 1, (players.size() + 4) / 5), {32, 8, 20}
+      );
+      for (auto i = player / 5 * 5; i < players.size() && i < player / 5 * 5 + 5; ++i)
+        if (players[i])
+          draw(app, players[i]->GetTitle(), {320, 48 + 18 * static_cast<int>(i % 5), 16}, i == player ? pulse : -1);
+      if (player < players.size()) show(players[player], true);
+      return;
+    }
+    draw(
+      app,
+      std::format(L"ファイルを選択してください ({}：{}/{})", modes[category], file / 10 + 1, (entries.size() + 9) / 10),
+      {32, 8, 20}
+    );
+    if (category == 5) draw(app, path(directory.generic_wstring()), {40, 32, 14, red});
+    for (auto i = file / 10 * 10; i < entries.size() && i < file / 10 * 10 + 10; ++i) {
+      auto const& e = entries[i];
+      draw(
+        app,
+        e.info ? e.info->GetTitle() : L"[DIR.] " + PathProperty::GetFileName(e.path),
+        {32, 48 + 18 * static_cast<int>(i % 10), 16, e.info ? blue : red},
+        i == file && mode == Screen::files ? pulse : -1,
+        mode == Screen::play ? 0xff808080 : white
+      );
+    }
+    if (mode == Screen::play) {
+      for (auto i = play / 11 * 11; i <= slots.size() && i < play / 11 * 11 + 11; ++i) {
+        std::wstring row = L"Play";
+        if (i) {
+          auto& [id, rec] = slots[i - 1];
+          row             = std::format(
+            L"No.{:02} {:8} {:012} {:8} ({:.2f}fps) <{}>",
+            id,
+            rec->GetUserName(),
+            rec->GetTotalScore(),
+            rec->GetPlayerScriptReplayName(),
+            rec->GetAvarageFps(),
+            rec->GetDateAsString()
+          );
+        }
+        draw(app, row, {24, 256 + 20 * static_cast<int>(i % 11), 16}, i == play ? pulse : -1);
+      }
+    } else if (file < entries.size() && entries[file].info) {
+      auto const& info = entries[file].info;
+      for (std::size_t i = 1; i < 5; ++i)
+        if (info->GetType() == types[i]) draw(app, std::format(L"({})", modes[i]), {32, 256, 16, 0xffff40ff});
+      show(info, false);
+    }
+    if (loading) draw(app, L"Now Loading...", {24, 452, 16});
+  }
+};
+
+void Application::reset() {
+  files.clear();
+  auto path = config.GetPackageScriptPath();
+  if (path.empty()) {
+    menu               = std::make_unique<Menu>();
+    menu->free_players = ScriptInformation::FindPlayerScriptInformationList(Paths::GetPlayerScriptRootDirectory());
+    ScriptInformation::SortPlayerList(menu->free_players);
+    for (auto const& p: menu->free_players)
+      if (p) journal.write(L"Player script: [" + PathProperty::ReduceModuleDirectory(p->GetScriptPath()) + L"]");
+    menu->change(*this, Screen::title);
+    return;
+  }
+  std::wstring error;
+  auto         info = ScriptInformation::CreateScriptInformation(api.client, path, false, &error);
+  if (!info) {
+    journal.report(error.empty() ? game::ErrorUtility::GetFileNotFoundErrorMessage(path) : error);
+    running = false;
+    return;
+  }
+  launch(info, {}, {}, true);
+}
+
+void Application::launch(Info const& main, Info const& player, Replay const& record, bool only) {
+  if (!main) return;
+  clear_keys();
+  std::shared_ptr<game::StgSystemInformation> info = std::make_unique<game::StgSystemInformation>();
+  info->SetMainScriptInformation(main);
+  std::shared_ptr<System> next = std::make_unique<System>();
+  if (only || main->GetType() == ScriptInformation::TYPE_PACKAGE) next->liveStageSeed = stage_seed;
+  next->ended.emplace([this, only] {
+    if (only) {
+      if (main_window) ShowWindow(main_window, SW_HIDE);
+      running = false;
+    } else if (menu) {
+      menu->change(*this, Screen::files);
+      system.reset();
+    }
+  });
+  next->retry_handler.emplace([this, only] {
+    if (only) {
+      reset();
+      return;
+    }
+    auto* stage = system ? system->GetStageController() : nullptr;
+    if (auto data = stage ? stage->GetStageInformation() : nullptr)
+      launch(data->GetMainScriptInformation(), data->GetPlayerScriptInformation(), {}, false);
+  });
+  next->Initialize(info);
+  next->Start(player, record);
+  if (info->IsError()) {
+    auto error = info->GetErrorMessage();
+    journal.write(error, Level::error);
+    if (headless) journal.report(error);
+    else {
+      journal.dialog(error);
+      if (!only && menu) menu->change(*this, Screen::files);
+    }
+    if (only) running = false;
+    return;
+  }
+  transition();
+  system       = std::move(next);
+  package_only = only;
+}
+
+void Application::transition() {
+  if (headless) return;
+  auto target = api.GetTexture(game::Services::TARGET_TRANSITION);
+  if (!target || !target->data) return;
+  api.SetRenderTarget(target);
+  api.ClearRenderTarget();
+  begin();
+  render();
+  end();
+  api.SetRenderTarget({});
+  fade.start(10);
+}
+
+unsigned Application::task_count() const { return 1u + unsigned{system || menu} + unsigned{!fade.ended()}; }
+
+void Application::work() {
+  if (auto current = system) current->Work();
+  else if (menu) menu->tick(*this);
+  if (!fade.ended()) (void) fade.step();
+}
+
+void Application::render() {
+  if (auto current = system) current->Render();
+  else {
+    if (menu) menu->paint(*this);
+    draw(
+      *this,
+      std::format(L"{:.2f}fps", timing.stats.work_fps),
+      {0, graphics.height - 20, 14, blue, 0xffa0a0ff, white, graphics.width - 8, true}
+    );
+  }
+  if (!fade.ended())
+    if (auto tex = api.GetTexture(game::Services::TARGET_TRANSITION)) blit(*this, tex->data, full(*this), fade.alpha());
+}

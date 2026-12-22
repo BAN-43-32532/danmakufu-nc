@@ -1846,7 +1846,112 @@ void concrete_scene() {
   check(&game::context() == original);
 }
 
+namespace {
+void common_data() {
+  using Manager = engine::runtime::ScriptCommonDataManager;
+  using Field = engine::world::FieldSlotCache<engine::script::ScriptValue>;
+  struct Client final : engine::runtime::ScriptClientBase {
+    Field* read{};
+    double result{};
+    Client() {
+      check(!GetCommonDataManager()->ExclusiveMainThread());
+      commonDataManager_ = std::make_unique<Manager>(engine::runtime::client_thread_id());
+      add_function("ProbeRead", [](engine::script::VirtualMachine* vm, int n, engine::script::ScriptValue const* args) {
+        auto& self = *static_cast<Client*>(vm->data);
+        self.read = &vm->data_field_site();
+        self.result = Func_GetAreaCommonData(vm, n, args).as_real();
+        return engine::script::ScriptValue{};
+      }, 3);
+    }
+  } script;
+  script.SetSource(std::string(R"(
+    @Read { ProbeRead("a", "k", -1); }
+    @Write { SetAreaCommonData("a", "k", 7); }
+    @Default { SetCommonData("k", 13); SetScriptResult(GetCommonData("k", -1)); }
+  )"));
+  script.Compile();
+  auto& manager = *script.GetCommonDataManager();
+  check(manager.ExclusiveMainThread());
+  manager.CreateArea("a");
+  auto area = manager.GetData("a");
+  auto read = [&](double expected) { check(script.Run("Read") && script.result == expected); };
+  auto invalid = [&] { check(script.read->slot && script.read->epoch != manager.StructureEpoch()); };
+  auto epoch = manager.StructureEpoch();
+  read(-1);
+  check(!script.read->slot);
+  check(script.Run("Write"));
+  read(7);
+  auto* slot = script.read->slot;
+  check(slot && script.read->matches(&script.read->area_held, script.read->key_held, epoch, &manager.GetLock()));
+  check(!script.read->matches(&script.read->area_held, script.read->key_held, epoch, nullptr));
+  area->SetValue("k", script.CreateRealValue(8));
+  area->SetValue("other", script.CreateRealValue(9));
+  read(8);
+  check(manager.StructureEpoch() == epoch && script.read->slot == slot);
+  area->DeleteValue("k");
+  invalid();
+  read(-1);
+  check(!script.read->slot);
+  check(script.Run("Write"));
+  read(7);
+  engine::record::RecordBuffer record;
+  area->WriteRecord(record);
+  area->Clear();
+  invalid();
+  read(-1);
+  area->SetValue("k", script.CreateRealValue(3));
+  read(3);
+  check(area->ReadRecord(record));
+  invalid();
+  read(7);
+  manager.CopyArea("a", "");
+  invalid();
+  read(-1);
+  check(script.Run("Write"));
+  read(7);
+  manager.SetData("a", area);
+  invalid();
+  read(7);
+  manager.SetDefaultAreaName("a");
+  invalid();
+  check(script.Run("Default") && script.GetResultValue().as_real() == 13);
+  read(13);
+  {
+    Manager::SharedAccessScope shared(manager);
+    check(!manager.ExclusiveMainThread());
+    {
+      Manager::SharedAccessScope nested(manager);
+      check(!manager.ExclusiveMainThread());
+    }
+    std::jthread worker([&] {
+      check(!manager.ExclusiveMainThread());
+      for (int i = 0; i < 1000; ++i) area->SetValue("k", engine::script::ScriptValue(nullptr, 13.));
+    });
+    for (int i = 0; i < 100; ++i) read(13);
+  }
+  check(manager.ExclusiveMainThread());
+  std::shared_ptr<engine::runtime::ScriptCommonData> imported = std::make_unique<engine::runtime::ScriptCommonData>();
+  imported->Copy(area);
+  manager.SetData("a", imported);
+  invalid();
+  read(13);
+  check(!script.read->slot);
+  imported->DeleteValue("k");
+  read(-1);
+  manager.SetData("a", area);
+  read(13);
+  area->Copy(imported);
+  invalid();
+  read(-1);
+  check(script.Run("Write"));
+  read(7);
+  manager.Clear();
+  invalid();
+  read(-1);
+}
+}
 int main() {
+  common_data();
   concrete_scene();
   concrete_objects();
   native::run();

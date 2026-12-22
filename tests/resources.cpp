@@ -3,15 +3,21 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <gstd/File.hpp>
-// Import the engine graph after the Woo headers.
-#include <gstd/EngineServices.hpp>
+#include <windows.h>
 import std;
+import dnc.engine.core;
+import dnc.engine.runtime.vfs_host;
+import dnc.engine.callback;
 import dnc.engine.image;
 import dnc.engine.mesh;
 import dnc.engine.vfs;
 
 namespace {
+std::string contents(engine::runtime::ResourceReader& reader) {
+ std::string s(static_cast<std::size_t>(reader.size()),'\0');
+ if (reader.read(std::as_writable_bytes(std::span{s})) != s.size()) std::abort();
+ return s;
+}
 namespace fs = std::filesystem;
 using namespace engine;
 
@@ -113,12 +119,10 @@ auto native_files(fs::path const& root) -> void {
 auto archives(fs::path const& root) -> void {
   EngineContext        core;
   auto&                vfs = core.files;
-  gstd::EngineServices services{core.log, core.jobs, core.audio, core.files};
-  struct Manager : gstd::FileManager {
-    using FileManager::ClearArchives;
-  } files;
-  files.BindJobs(services);
-  check(files.Initialize());
+  runtime::VfsHost files;
+ files.bind(core.jobs,vfs,nullptr);
+ std::wstring conflict;
+ auto mount=[&](std::wstring const& path,std::uint64_t* ticket=nullptr){return files.mount(path,conflict,ticket).has_value();};
   auto const target = (root / "atomic.dat").wstring();
   std::string first = "durable", second_write = "replaced";
   check(engine::vfs::write_file_atomic(target, bytes(first)));
@@ -150,33 +154,33 @@ auto archives(fs::path const& root) -> void {
     put(second, data);
     auto const path = pack.wstring();
     auto const alias = (root / "." / "pack.dat").wstring();
-    auto const initial = files.MountEpoch();
+    auto const initial = files.epoch();
     std::uint64_t version{};
-    check(!files.IsArchiveMounted(path) && files.AddArchiveFile(path, &version));
-    check(version > initial && files.MountEpoch() == version && files.IsArchiveMounted(path));
-    check(files.AddArchiveFile(path) && files.AddArchiveFile(alias));
-    check(files.MountEpoch() == version && files.IsArchiveMounted(alias));
+    check(!files.mounted(path) && mount(path, &version));
+    check(version > initial && files.epoch() == version && files.mounted(path));
+    check(mount(path) && mount(alias));
+    check(files.epoch() == version && files.mounted(alias));
     check(!vfs.mount(second.wstring()));
     check(!vfs.open((root / "alt/a.txt").wstring()));
     auto const entry = vfs.resolve(raw.wstring());
     check(entry && !entry->compressed && entry->offset > 0);
     verify(vfs.open(raw.wstring()), "raw");
     verify(vfs.open(packed.wstring()), "packed");
-    auto reader = files.GetFileReader(packed.wstring());
-    check(reader != NULL && reader->Open() && reader->IsCompressed() && reader->ReadAllString() == "packed");
-    reader->Close();
+    auto reader = files.resolve(packed.wstring());
+    check(reader && reader->open() && reader->compressed() && contents(*reader) == "packed");
+    reader->close();
     put(raw, "loose");
     verify(vfs.open(raw.wstring()), "loose");
     fs::remove(raw);
     auto held = vfs.open(raw.wstring());
-    check(files.RemoveArchiveFile(pack.wstring()));
+    files.unmount(pack.wstring());check(!files.mounted(pack.wstring()));
     verify(std::move(held), "raw");
     check(!vfs.open(raw.wstring()));
-    check(files.MountEpoch() > version && !files.IsArchiveMounted(path) && !files.IsArchiveMounted(alias));
-    check(files.AddArchiveFile(alias, &version) && files.IsArchiveMounted(alias));
+    check(files.epoch() > version && !files.mounted(path) && !files.mounted(alias));
+    check(mount(alias, &version) && files.mounted(alias));
     verify(vfs.open(raw.wstring()), "raw");
-    files.ClearArchives();
-    check(files.MountEpoch() > version && !files.IsArchiveMounted(alias) && !vfs.open(raw.wstring()));
+    files.clear();
+    check(files.epoch() > version && !files.mounted(alias) && !vfs.open(raw.wstring()));
     data.back() ^= 1;
     put(pack, data);
     check(vfs.mount(pack.wstring()).value_or(false) && !vfs.open(packed.wstring()));
@@ -187,17 +191,17 @@ auto archives(fs::path const& root) -> void {
   }
   auto const file = root / "woo.txt", pack = root / "writer.dat";
   put(file, "writer");
-  for (auto kind: {gstd::ArchiveFileEntry::CT_NON, gstd::ArchiveFileEntry::CT_COMPRESS}) {
-    gstd::FileArchiver                          writer;
-    gstd::ref_count_ptr<gstd::ArchiveFileEntry> member = new gstd::ArchiveFileEntry();
-    member->SetName(file.wstring());
-    member->SetCompressType(kind);
-    writer.AddEntry(member);
-    check(writer.CreateArchiveFile(pack.wstring()) && vfs.mount(pack.wstring()));
+  for(bool compressed:{true,false}){
+ auto field = std::wstring_view(L"woo.txt");
+ std::string meta=word(0)+word(7);
+ for(auto b:std::as_bytes(std::span(field)))meta.push_back(static_cast<char>(b));
+ auto payload=compressed?block("writer"):std::string("writer");
+ put(pack,"ArchiveFile"+word(1)+'\0'+word(0)+word(static_cast<unsigned>(meta.size()+16))+meta+word(compressed)+word(6)+word(compressed?static_cast<unsigned>(payload.size()):0)+word(static_cast<unsigned>(40+meta.size()))+payload);
+ check(mount(pack.wstring()));
     verify(vfs.open((root / "elsewhere/woo.txt").wstring()), "writer");
-    auto reader = files.GetFileReader((root / "elsewhere/woo.txt").wstring());
-    check(reader != NULL && reader->Open() && reader->ReadAllString() == "writer");
-    reader->Close();
+    auto reader = files.resolve((root / "elsewhere/woo.txt").wstring());
+    check(reader && reader->open() && contents(*reader) == "writer");
+    reader->close();
     vfs.clear();
   }
 }

@@ -3,7 +3,7 @@
 #include <quadmath.h>
 #include <windows.h>
 import std;
-#include <gstd/FrameProfile.hpp>
+#include "../app/dnc/diagnostics.hpp"
 import dnc.engine.script;
 import dnc.engine.script.host;
 import dnc.engine.jobs;
@@ -14,7 +14,7 @@ import dnc.engine.script.vm;
 import dnc.engine.runtime.vfs_host;
 import dnc.engine.core.utility;
 import dnc.engine.native;
-namespace gstd { auto script_hooks() noexcept -> engine::script::VmRuntimeHooks; }
+
 namespace fixture {
 using namespace engine::script;
 using engine::runtime::function;
@@ -23,7 +23,7 @@ using engine::runtime::script_machine;
 using engine::runtime::script_type_manager;
 using engine::runtime::ScriptEngineCache;
 using engine::utility::PathProperty;
-using gstd::script_hooks;
+using telemetry::script_hooks;
 engine::runtime::VfsHost files(PathProperty::GetModuleDirectory());
 class ScriptClientBase:public engine::runtime::ScriptClientBase {
  public:
@@ -271,7 +271,7 @@ void reflected_bindings() {
     )", int(bindings.size()), bindings.data());
     check(!code.get_error());
     host.base = 10;
-    woo::Profile profile;
+    telemetry::Profile profile;
     profile.detail = true;
     profile.start();
     fixture::script_machine vm(&code);
@@ -954,7 +954,7 @@ void native_bindings() {
     Runtime runtime;
     runtime.options.mode = mode;
     script_engine::Installation install(runtime);
-    woo::Profile profile;
+    telemetry::Profile profile;
     profile.detail = true;
     profile.start();
     Client client;

@@ -1,119 +1,14 @@
 #include <cstdlib>
-#include <gstd/ScriptClient.hpp>
 import std;
 import dnc.engine.world;
-
 namespace {
 void require(bool ok) {
   if (!ok) std::abort();
 }
 
-void common_data() {
-  using Manager = gstd::ScriptCommonDataManager;
-  using Field = engine::world::FieldSlotCache<gstd::value>;
-  struct Client final : gstd::ScriptClientBase {
-    Field* read{};
-    double result{};
-    Client() {
-      require(!GetCommonDataManager()->ExclusiveMainThread());
-      commonDataManager_ = std::make_unique<Manager>(GetCurrentThreadId());
-      add_function("ProbeRead", [](gstd::script_machine* vm, int n, gstd::value const* args) {
-        auto& self = *static_cast<Client*>(vm->data);
-        self.read = &vm->data_field_site();
-        self.result = Func_GetAreaCommonData(vm, n, args).as_real();
-        return gstd::value{};
-      }, 3);
-    }
-  } script;
-  script.SetSource(std::string(R"(
-    @Read { ProbeRead("a", "k", -1); }
-    @Write { SetAreaCommonData("a", "k", 7); }
-    @Default { SetCommonData("k", 13); SetScriptResult(GetCommonData("k", -1)); }
-  )"));
-  script.Compile();
-  auto& manager = *script.GetCommonDataManager();
-  require(manager.ExclusiveMainThread());
-  manager.CreateArea("a");
-  auto area = manager.GetData("a");
-  auto read = [&](double expected) { require(script.Run("Read") && script.result == expected); };
-  auto invalid = [&] { require(script.read->slot && script.read->epoch != manager.StructureEpoch()); };
-  auto epoch = manager.StructureEpoch();
-  read(-1);
-  require(!script.read->slot);
-  require(script.Run("Write"));
-  read(7);
-  auto* slot = script.read->slot;
-  require(slot && script.read->matches(&script.read->area_held, script.read->key_held, epoch, &manager.GetLock()));
-  require(!script.read->matches(&script.read->area_held, script.read->key_held, epoch, nullptr));
-  area->SetValue("k", script.CreateRealValue(8));
-  area->SetValue("other", script.CreateRealValue(9));
-  read(8);
-  require(manager.StructureEpoch() == epoch && script.read->slot == slot);
-  area->DeleteValue("k");
-  invalid();
-  read(-1);
-  require(!script.read->slot);
-  require(script.Run("Write"));
-  read(7);
-  gstd::RecordBuffer record;
-  area->WriteRecord(record);
-  area->Clear();
-  invalid();
-  read(-1);
-  area->SetValue("k", script.CreateRealValue(3));
-  read(3);
-  require(area->ReadRecord(record));
-  invalid();
-  read(7);
-  manager.CopyArea("a", "");
-  invalid();
-  read(-1);
-  require(script.Run("Write"));
-  read(7);
-  manager.SetData("a", area);
-  invalid();
-  read(7);
-  manager.SetDefaultAreaName("a");
-  invalid();
-  require(script.Run("Default") && script.GetResultValue().as_real() == 13);
-  read(13);
-  {
-    Manager::SharedAccessScope shared(manager);
-    require(!manager.ExclusiveMainThread());
-    {
-      Manager::SharedAccessScope nested(manager);
-      require(!manager.ExclusiveMainThread());
-    }
-    std::jthread worker([&] {
-      require(!manager.ExclusiveMainThread());
-      for (int i = 0; i < 1000; ++i) area->SetValue("k", gstd::value(nullptr, 13.));
-    });
-    for (int i = 0; i < 100; ++i) read(13);
-  }
-  require(manager.ExclusiveMainThread());
-  std::shared_ptr<gstd::ScriptCommonData> imported = std::make_unique<gstd::ScriptCommonData>();
-  imported->Copy(area);
-  manager.SetData("a", imported);
-  invalid();
-  read(13);
-  require(!script.read->slot);
-  imported->DeleteValue("k");
-  read(-1);
-  manager.SetData("a", area);
-  read(13);
-  area->Copy(imported);
-  invalid();
-  read(-1);
-  require(script.Run("Write"));
-  read(7);
-  manager.Clear();
-  invalid();
-  read(-1);
-}
 }  // namespace
 
 int main() {
-  common_data();
   using namespace engine::world;
   {
     SlotTable table;

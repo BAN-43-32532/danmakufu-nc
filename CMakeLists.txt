@@ -26,6 +26,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 include(third_party/cmake-import-std/import_std.cmake)
 project(danmakufu_nc VERSION 0.1.0 LANGUAGES C CXX RC)
+set(DNC_VERSION_TAG "v${PROJECT_VERSION}")
+set(DNC_VERSION_NUMBER "${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
@@ -158,7 +160,7 @@ target_link_libraries(dnc_engine PRIVATE imgui)
 set(native_signature "${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNH_ENABLE_UBSAN}")
 foreach(unit IN ITEMS engine/script/native.cpp engine/script/native.cppm engine/script/script.cppm
         engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/value.cpp engine/script/cache.cpp
-        source/GcLib/gstd/Script.cpp source/GcLib/gstd/Script.hpp engine/runtime/client.cpp engine/runtime/client.cppm engine/script/adapter.cppm)
+        engine/runtime/manager.cppm engine/runtime/dx.cppm engine/runtime/client.cpp engine/runtime/client.cppm engine/script/adapter.cppm)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${unit}")
     file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${unit}" unit_hash)
     string(APPEND native_signature "${unit_hash}")
@@ -292,7 +294,7 @@ foreach(name IN ITEMS shader vulkan)
     target_sources(dnc_${name}_test PRIVATE FILE_SET dxbc TYPE CXX_MODULES FILES tests/dxbc.cppm)
 endforeach()
 add_executable(dnc_update_test tests/update.cpp tests/update.rc)
-target_link_options(dnc_update_test PRIVATE -specs=${CMAKE_CURRENT_BINARY_DIR}/woo.specs)
+target_link_options(dnc_update_test PRIVATE -specs=${CMAKE_CURRENT_BINARY_DIR}/dnc.specs)
 target_link_libraries(dnc_update_test PRIVATE dnc_engine)
 target_link_options(dnc_update_test PRIVATE -static-libgcc -static-libstdc++)
 dnc_test_link(dnc_update_test)
@@ -304,6 +306,7 @@ configure_file(third_party/core-math/cases.wc cases.wc COPYONLY)
 target_link_options(dnc_simd_test PRIVATE -Wl,-Map=dnc_simd_test.map)
 target_compile_options(dnc_algorithms_test PRIVATE -fno-tree-vectorize)
 target_link_libraries(dnc_graphics_test PRIVATE zlib)
+target_link_libraries(dnc_resources_test PRIVATE zlib)
 target_link_libraries(dnc_vulkan_test PRIVATE SDL3::SDL3-static)
 target_include_directories(dnc_vulkan_test SYSTEM PRIVATE third_party/sdl3/src/video/khronos)
 target_compile_definitions(dnc_vulkan_test PRIVATE VK_NO_PROTOTYPES)
@@ -313,74 +316,57 @@ set_tests_properties(latency PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 target_link_libraries(dnc_platform_test PRIVATE SDL3::SDL3-static)
 target_compile_definitions(dnc_platform_test PRIVATE _WIN32_WINNT=0x0A00)
 
-set(executor source/TouhouDanmakufu/DnhExecutor)
+set(executor app/dnc)
 set(fingerprint "${PROJECT_BINARY_DIR}/dnc_version.h")
 add_custom_target(dnc_version COMMAND python "${PROJECT_SOURCE_DIR}/tools/version.py" "${fingerprint}"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" BYPRODUCTS "${fingerprint}" VERBATIM)
-set_property(SOURCE ${executor}/WinMain.cpp APPEND PROPERTY COMPILE_OPTIONS "-include${fingerprint}")
-set_property(SOURCE ${executor}/WinMain.cpp APPEND PROPERTY COMPILE_DEFINITIONS
-    "DNC_ENGINE_VERSION=\"${PROJECT_VERSION}\""
+set_property(SOURCE ${executor}/main.cpp APPEND PROPERTY COMPILE_OPTIONS "-include${fingerprint}")
+set_property(SOURCE ${executor}/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    "DNC_ENGINE_VERSION=\"${DNC_VERSION_TAG}\""
     "DNC_BUILD_CONFIG=\"$<IF:$<BOOL:${DNH_ENABLE_UBSAN}>,UBSan,$<CONFIG>> LTO=$<IF:$<OR:$<CONFIG:Release>,$<BOOL:${DNH_ENABLE_LTO}>>,ON,OFF> UBSan=${DNH_ENABLE_UBSAN}\"")
 set(config app/config)
-set(common source/TouhouDanmakufu/Common)
-set(gstd source/GcLib/gstd)
-set(base_sources
-    ${gstd}/Application.cpp ${gstd}/File.cpp ${gstd}/GstdUtility.cpp
-    ${gstd}/Logger.cpp ${gstd}/Thread.cpp
-    source/GcLib/directx/DirectInput.cpp ${common}/DnhConfiguration.cpp)
-add_library(woo_base STATIC ${base_sources})
-target_compile_options(woo_base PUBLIC $<$<COMPILE_LANGUAGE:CXX>:-Wstrict-aliasing=2>)
-target_compile_definitions(woo_base PUBLIC WIN32 _WINDOWS UNICODE _UNICODE)
-target_link_libraries(woo_base PUBLIC zlib dnc_engine SDL3::SDL3-static
-    winmm comctl32 gdi32 shlwapi psapi)
-
-target_include_directories(dnc_resources_test SYSTEM PRIVATE source/GcLib)
-target_link_libraries(dnc_resources_test PRIVATE woo_base)
 target_sources(dnc_jobs_test PRIVATE tests/loading.cpp)
-target_include_directories(dnc_jobs_test SYSTEM PRIVATE source/GcLib)
-target_link_libraries(dnc_jobs_test PRIVATE woo_base)
 set_tests_properties(jobs PROPERTIES TIMEOUT 60)
 
 add_executable(dnc_asset_audit EXCLUDE_FROM_ALL tests/assets.cpp)
-target_link_libraries(dnc_asset_audit PRIVATE woo_base bcrypt deflate)
+target_link_libraries(dnc_asset_audit PRIVATE dnc_engine bcrypt deflate zlib)
 target_link_options(dnc_asset_audit PRIVATE -static-libgcc -static-libstdc++)
 
-file(GLOB woo_sources CONFIGURE_DEPENDS ${gstd}/*.cpp source/GcLib/directx/*.cpp ${common}/*.cpp)
-list(TRANSFORM base_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
-list(REMOVE_ITEM woo_sources ${base_sources})
-add_library(woo_common STATIC ${woo_sources})
-target_link_libraries(woo_common PUBLIC woo_base)
-# Device adapter contracts exercise the executor bridges separately from native ECS.
-add_executable(dnc_adapters_test tests/ecs.cpp)
-target_include_directories(dnc_adapters_test SYSTEM PRIVATE ${common} source/GcLib)
-target_link_libraries(dnc_adapters_test PRIVATE woo_common)
+add_executable(dnc_adapters_test tests/ecs.cpp
+    ${executor}/app.cpp ${executor}/assets.cpp ${executor}/menu.cpp ${executor}/frame.cpp ${executor}/output.cpp)
+target_include_directories(dnc_adapters_test PRIVATE ${executor})
+target_link_libraries(dnc_adapters_test PRIVATE dnc_engine SDL3::SDL3-static winmm comctl32 gdi32 shlwapi psapi)
 target_link_options(dnc_adapters_test PRIVATE -static-libgcc -static-libstdc++)
 dnc_test_link(dnc_adapters_test)
 dnc_apply_engine_checks(dnc_adapters_test)
 add_test(NAME adapters COMMAND dnc_adapters_test)
-target_include_directories(dnc_world_test SYSTEM PRIVATE source/GcLib)
-target_link_libraries(dnc_world_test PRIVATE woo_common)
-target_include_directories(dnc_script_test SYSTEM PRIVATE source/GcLib)
-target_link_libraries(dnc_script_test PRIVATE woo_common quadmath)
+target_link_libraries(dnc_script_test PRIVATE dnc_engine winmm quadmath)
 
 file(GLOB executor_sources CONFIGURE_DEPENDS ${executor}/*.cpp)
 file(GLOB config_sources CONFIGURE_DEPENDS ${config}/*.cpp)
-add_executable(dnc WIN32 ${executor_sources} ${executor}/DnhExecuter.rc)
+add_executable(dnc WIN32 ${executor_sources} ${executor}/dnc.rc)
 add_executable(dnc_config WIN32 ${config_sources} ${config}/DnhConfig.rc
     "$<$<PLATFORM_ID:Windows>:third_party/wrappers/config_file.cpp>")
-set_property(SOURCE ${executor}/DnhExecuter.rc ${config}/DnhConfig.rc APPEND PROPERTY OBJECT_DEPENDS
+set_property(SOURCE ${executor}/dnc.rc ${config}/DnhConfig.rc APPEND PROPERTY OBJECT_DEPENDS
     "${PROJECT_SOURCE_DIR}/app/dnc.manifest")
 
 # Keep GCC's end files except the second RT_MANIFEST injected by WinLibs.
 execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -dumpspecs OUTPUT_VARIABLE gcc_specs)
 string(REGEX MATCH "\\*endfile:\n[^\n]+" end_files "${gcc_specs}")
 string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${end_files}")
-file(CONFIGURE OUTPUT woo.specs CONTENT "@end_files@\n\n" @ONLY)
+file(CONFIGURE OUTPUT dnc.specs CONTENT "@end_files@\n\n" @ONLY)
 target_link_options(dnc_config PRIVATE "$<$<CONFIG:Release>:-Os>")
 target_link_libraries(dnc_config PRIVATE dnc_engine SDL3::SDL3-static winmm comctl32 gdi32 shlwapi)
 target_compile_definitions(dnc_config PRIVATE WIN32 _WINDOWS UNICODE _UNICODE NOMINMAX)
 target_compile_options(dnc_config PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wshadow;-Wconversion;-Werror>")
-target_link_libraries(dnc PRIVATE woo_common)
+function(dnc_version_resource target description)
+    set(resource "${PROJECT_BINARY_DIR}/${target}_version.rc")
+    configure_file(app/version.rc.in "${resource}" @ONLY)
+    target_sources(${target} PRIVATE "${resource}")
+endfunction()
+dnc_version_resource(dnc "Danmakufu: New Classic")
+dnc_version_resource(dnc_config "Danmakufu: New Classic Config")
+
 
 # Use the same SDL callbacks in-process, without SDL's generated main.
 add_executable(dnc_session_test tests/session.cpp ${executor_sources})
@@ -388,14 +374,18 @@ add_dependencies(dnc dnc_version)
 add_dependencies(dnc_session_test dnc_version)
 target_include_directories(dnc_session_test PRIVATE ${executor})
 target_compile_definitions(dnc_session_test PRIVATE DNH_SESSION_TEST SDL_MAIN_NOIMPL)
-target_link_libraries(dnc_session_test PRIVATE woo_common)
+foreach(target IN ITEMS dnc dnc_session_test)
+    target_compile_definitions(${target} PRIVATE WIN32 _WINDOWS UNICODE _UNICODE _WIN32_WINNT=0x0A00)
+    target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wshadow;-Wconversion;-Werror>")
+    target_link_libraries(${target} PRIVATE dnc_engine SDL3::SDL3-static winmm comctl32 gdi32 shlwapi psapi)
+endforeach()
 target_link_options(dnc_session_test PRIVATE -static-libgcc -static-libstdc++)
 
 dnc_test_link(dnc_asset_audit)
 dnc_test_link(dnc_session_test)
 
 # Production links consume GIMPLE, while tests can link the ordinary object code.
-foreach(target IN ITEMS SDL3-static zlib ogg vorbis dr_mp3 deflate core_math spdlog llfio dnc_engine woo_base woo_common)
+foreach(target IN ITEMS SDL3-static zlib ogg vorbis dr_mp3 deflate core_math spdlog llfio dnc_engine)
     set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
     target_compile_options(${target} PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffat-lto-objects>")
 endforeach()
@@ -418,14 +408,14 @@ get_property(regressions DIRECTORY PROPERTY TESTS)
 set_tests_properties(${regressions} PROPERTIES ENVIRONMENT "DNC_NO_UPDATE=1")
 
 # Importers of instrumented GCC module templates must use the same sanitizer settings.
-foreach(target IN ITEMS woo_base woo_common dnc_asset_audit dnc_session_test)
+foreach(target IN ITEMS dnc_asset_audit dnc_session_test)
     target_compile_options(${target} PRIVATE
         "$<$<BOOL:${DNH_ENABLE_UBSAN}>:-fsanitize=undefined;-fsanitize-undefined-trap-on-error;-fstack-protector-strong>")
 endforeach()
 
 foreach(app IN ITEMS dnc dnc_config)
     target_include_directories(${app} PRIVATE "$<$<COMPILE_LANGUAGE:RC>:${PROJECT_SOURCE_DIR}/app>")
-    target_link_options(${app} PRIVATE -specs=${CMAKE_CURRENT_BINARY_DIR}/woo.specs -municode -static-libgcc -static-libstdc++)
+    target_link_options(${app} PRIVATE -specs=${CMAKE_CURRENT_BINARY_DIR}/dnc.specs -municode -static-libgcc -static-libstdc++)
     target_compile_options(${app} PRIVATE
         "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<BOOL:${DNH_ENABLE_UBSAN}>>:-fsanitize=undefined;-fsanitize-undefined-trap-on-error;-fstack-protector-strong>")
     target_link_options(${app} PRIVATE "$<$<CONFIG:Release>:-Wl,-Map=${app}.map>")

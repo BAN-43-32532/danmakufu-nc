@@ -12,13 +12,23 @@
 #include <cstdio>
 
 import std;
-#include "../source/GcLib/Compatibility.hpp"
 import dnc.engine.core;
 import dnc.engine.vfs;
 
 extern "C" auto dnc_create_peak_limiter() noexcept -> IXAPO*;
 
 namespace {
+// Reference rules for the original frame and playback contracts.
+constexpr auto keep_player(bool valid, bool auto_delete, bool playing) noexcept -> bool {
+  return valid && (!auto_delete || playing);
+}
+
+constexpr auto apply_sound_info(auto& params, double start, double end) noexcept -> void {
+  if (params.retrigger_if_playing) return;
+  params.loop_start = start;
+  params.loop_end = end;
+}
+
 using namespace engine;
 using namespace engine::audio;
 using byte_buffer = std::vector<std::byte>;
@@ -209,7 +219,7 @@ auto probe_wave(bool large) -> byte_buffer {
 }
 
 auto style(byte_buffer const& bytes, StreamInfo const& stream) -> PlayParams {
-  return {.retrigger_if_playing = woo::retrigger(bytes.size(), stream)};
+  return {.retrigger_if_playing = stream.uses_static_buffer(bytes.size())};
 }
 
 auto onsets(byte_buffer const& bytes, bool resident) -> void {
@@ -264,7 +274,7 @@ auto sound_info(byte_buffer const& bytes, bool local) -> void {
   p.loop_end       = 180 / rate;
   auto const start = local ? 39u : stream.sample_rate + 37u;
   auto const end   = start + (local ? 141u : 211u);
-  woo::apply_sound_info(p, (stream.sample_rate + 37) / rate, (stream.sample_rate + 248) / rate);
+  apply_sound_info(p, (stream.sample_rate + 37) / rate, (stream.sample_rate + 248) / rate);
   check(p.loop_start == start / rate && p.loop_end == end / rate);
   auto               d = Decoder::open(ByteSource::memory(bytes), false);
   std::vector<float> ref(end * stream.channels), out(1013 * stream.channels);
@@ -917,15 +927,15 @@ auto main(int argc, char** argv) -> int {
     for (bool small: {true, false}) {
       PlayParams p{.loop_enable = true, .loop_start = 1, .loop_end = 2};
       StreamInfo stream{format, 48000, 2, small ? 96000u : 96001u};
-      p.retrigger_if_playing = woo::retrigger((1u << 20u) - unsigned(small), stream);
-      if (format != codec::wav) check(woo::retrigger(1u << 22u, stream) == small);
-      else check(woo::retrigger(42u, stream));
-      woo::apply_sound_info(p, 3, 4);
+      p.retrigger_if_playing = stream.uses_static_buffer((1u << 20u) - unsigned(small));
+      if (format != codec::wav) check(stream.uses_static_buffer(1u << 22u) == small);
+      else check(stream.uses_static_buffer(42u));
+      apply_sound_info(p, 3, 4);
       bool const local = small;
       check(p.retrigger_if_playing == local && p.loop_start == (local ? 1 : 3) && p.loop_end == (local ? 2 : 4));
     }
-  check(woo::keep_player(true, false, false) && woo::keep_player(true, true, true));
-  check(!woo::keep_player(false, false, true) && !woo::keep_player(true, true, false));
+  check(keep_player(true, false, false) && keep_player(true, true, true));
+  check(!keep_player(false, false, true) && !keep_player(true, true, false));
   std::puts("Woo retrigger, SoundInfo and cached-player lifetime passed");
   check(StreamInfo{}.duration() == 0.0);
   byte_buffer pcm(16000);

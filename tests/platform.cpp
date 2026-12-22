@@ -7,10 +7,25 @@
 #include <windows.h>
 
 import std;
-#include "../source/GcLib/Compatibility.hpp"
+import dnc.engine.render_session;
 import dnc.engine.platform;
 
 namespace {
+// Reference rules for the original frame and playback contracts.
+constexpr auto next_key(bool down, int previous) noexcept -> int {
+  if (down) return previous == 0 ? 1 : 3;
+  return previous == 1 || previous == 3 ? 2 : 0;
+}
+
+constexpr auto timed(bool timer, int skip_rate) noexcept -> bool {
+  return timer || skip_rate != 0;
+}
+
+constexpr auto wait_for_sample(int auto_skip_count) noexcept -> bool {
+  return auto_skip_count <= 0;
+}
+
+
 using namespace engine::platform;
 
 auto check(bool condition, std::source_location where = std::source_location::current()) -> void {
@@ -21,11 +36,11 @@ auto check(bool condition, std::source_location where = std::source_location::cu
 
 auto timing() -> void {
   for (int i = 0; i < 4; ++i) {
-    check(woo::next_key(true, i) == std::array{1, 3, 3, 3}[i]);
-    check(woo::next_key(false, i) == std::array{0, 2, 0, 2}[i]);
+    check(next_key(true, i) == std::array{1, 3, 3, 3}[i]);
+    check(next_key(false, i) == std::array{0, 2, 0, 2}[i]);
   }
-  check(!woo::timed(false, 0) && woo::timed(false, 1) && woo::timed(true, 0) && woo::timed(true, 2));
-  check(!woo::wait_for_sample(1) && woo::wait_for_sample(0) && woo::wait_for_sample(-1));
+  check(!timed(false, 0) && timed(false, 1) && timed(true, 0) && timed(true, 2));
+  check(!wait_for_sample(1) && wait_for_sample(0) && wait_for_sample(-1));
   std::puts("Woo key transitions=8/8 static timer and automatic timer recovery passed");
   InputState live;
   int        previous = 0;
@@ -40,7 +55,7 @@ auto timing() -> void {
     }
     live.commit_frame();
     for (auto state: {live.key(4), live.mouse_button(0), live.pad_button(0, 4)})
-      check(woo::next_key(state == key_state::push || state == key_state::hold, previous) == expected);
+      check(next_key(state == key_state::push || state == key_state::hold, previous) == expected);
     previous = expected;
   }
   // Consecutive-frame sub-frame quick taps (no release frame in between) must stay pressed.
@@ -55,7 +70,7 @@ auto timing() -> void {
     }
     live.commit_frame();
     for (auto state: {live.key(7), live.mouse_button(1), live.pad_button(1, 5)})
-      check(woo::next_key(state == key_state::push || state == key_state::hold, previous) == expected);
+      check(next_key(state == key_state::push || state == key_state::hold, previous) == expected);
     previous = expected;
   }
   FrameClock                  clock;
@@ -117,7 +132,7 @@ auto timing() -> void {
     auto             target   = base;
     auto const       half     = refresh == 33'366'700 || refresh == 33'333'333;
     int              presents = 0, slots = 0;
-    woo::PresentSlot slot;
+    engine::session::RenderSession::PresentSlot slot;
     FramePacer       simulated;
     check(bool(simulated.configure({.frame_delay = false})));
     auto now = base;

@@ -7,9 +7,10 @@
 #include <bcrypt.h>
 #include <zlib.h>
 
-#include "../source/GcLib/gstd/File.hpp"
 import std;
-#include "../source/GcLib/Compatibility.hpp"
+import dnc.engine.core;
+import dnc.engine.runtime.vfs_host;
+import dnc.engine.callback;
 
 import dnc.engine.mesh;
 import dnc.engine.core.types;
@@ -48,7 +49,7 @@ auto replay_shots(fs::path const& log, std::string const& name, std::span<std::b
   auto const  h = audio.create_voice(engine::ByteSource::memory(bytes));
   if (!h || !audio.set_volume(*h, 0)) return false;
   auto const info = audio.voice_snapshot(*h)->stream;
-  PlayParams params{.retrigger_if_playing = woo::retrigger(bytes.size(), info)};
+  PlayParams params{.retrigger_if_playing = info.uses_static_buffer(bytes.size())};
   if (!params.retrigger_if_playing) return false;
   for (int i = 0; i < 500 && !audio.output_status().ready; ++i) std::this_thread::sleep_for(2ms);
   if (audio.output_mode() != audio_output_mode::auto_xaudio2) return false;
@@ -138,10 +139,10 @@ struct Audit {
   fs::path cache_root;
   unsigned shader_id{};
 
-  void benchmark_entry(fs::path const& path, gstd::ArchiveFileEntry& entry) {
+  void benchmark_entry(fs::path const& path, engine::vfs::Entry const& entry) {
     std::ifstream input(path, std::ios::binary);
-    input.seekg(entry.GetOffset());
-    std::vector<unsigned char> data(entry.GetCompressedDataSize()), a(entry.GetDataSize()), b(a.size());
+    input.seekg(entry.offset);
+    std::vector<unsigned char> data(entry.packed), a(entry.size), b(a.size());
     if (!input.read(reinterpret_cast<char*>(data.data()), data.size())) return fail(path, "compressed input");
     for (unsigned i = 0; i < 20; ++i) {
       auto const run = [&](bool fast) {
@@ -173,18 +174,18 @@ struct Audit {
     }
   }
 
-  void inspect(fs::path const& name, gstd::ref_count_ptr<gstd::FileReader> reader, bool archived) {
-    auto& file = *reader;
+  void inspect(fs::path const& name, engine::runtime::ResourceReader& file, bool archived) {
+
     ++counts[archived ? "entries" : "loose"];
     auto const read_begin = Clock::now();
-    if (!file.Open() || file.GetFileSize() < 0) return fail(name, "open");
-    std::vector<std::byte> bytes(file.GetFileSize());
-    if (!bytes.empty() && file.Read(bytes.data(), DWORD(bytes.size())) != bytes.size()) return fail(name, "short read");
+    if (!file.open() || file.size() < 0) return fail(name, "open");
+    std::vector<std::byte> bytes(file.size());
+    if (!bytes.empty() && file.read(bytes) != bytes.size()) return fail(name, "short read");
 
     if (archived) {
       auto const read_ns   = elapsed(read_begin);
       counts["member_ns"] += read_ns;
-      if (file.IsCompressed()) {
+      if (file.compressed()) {
         ++counts["compressed"];
         counts["compressed_ns"] += read_ns;
       }
@@ -411,7 +412,7 @@ struct Audit {
     }
   }
 
-  void scan(fs::path root, gstd::FileManager& files) {
+  void scan(fs::path root, engine::runtime::VfsHost& files) {
     counts.clear();
     for (auto const& f: fs::recursive_directory_iterator(root)) {
       if (!f.is_regular_file()) continue;
@@ -419,36 +420,26 @@ struct Audit {
       // The running game owns its log exclusively. Neither logs nor executables are game assets.
       if (_wcsicmp(path.extension().c_str(), L".log") == 0 || _wcsicmp(path.extension().c_str(), L".exe") == 0)
         continue;
-      auto reader = files.GetFileReader(path.wstring());
-      if (reader == NULL) {
+      auto reader = files.resolve(path.wstring());
+      if (!reader) {
         fail(path, "missing");
         continue;
       }
-      inspect(path, reader, false);
+      inspect(path, *reader, false);
       if (_wcsicmp(path.extension().c_str(), L".dat") != 0) continue;
       ++counts["dat"];
-      auto header = gstd::HEADER_ARCHIVEFILE;
-      if (
-        !reader->SetFilePointerBegin()
-        || reader->Read(header.data(), DWORD(header.size())) != header.size()
-        || header != gstd::HEADER_ARCHIVEFILE
-      )
-        continue;
-      gstd::ArchiveFile archive(path.wstring());
-      if (!archive.Open()) {
-        fail(path, "archive");
-        continue;
-      }
-      ++counts["archives"];
-      auto entries = archive.GetEntryMap();
-      std::cout << path << " entries=" << entries.size() << std::endl;
-      for (auto& [key, entry]: entries) {
-        if (!text_only && entry->GetCompressType() == gstd::ArchiveFileEntry::CT_COMPRESS)
-          benchmark_entry(path, *entry);
-        gstd::ref_count_ptr<gstd::FileReader> member =
-          new gstd::ManagedFileReader(new gstd::File(path.wstring()), entry);
-        inspect(path / entry->GetDirectory() / entry->GetName(), member, true);
-      }
+      std::string header(11, ' ');
+ if(!reader->seek(0)||reader->read(std::as_writable_bytes(std::span(header)))!=11||header!="ArchiveFile")continue;
+ auto entries=engine::vfs::index_archive(path.wstring());
+ if(!entries){fail(path,"archive");continue;}
+ ++counts["archives"];
+ std::cout<<path<<" entries="<<entries->size()<<std::endl;
+ std::ranges::stable_sort(*entries,{},&engine::vfs::Entry::name);
+ for(auto const& entry:*entries){
+ if(!text_only&&entry.compressed)benchmark_entry(path,entry);
+ engine::runtime::ResourceReader member(entry);
+ inspect(path/entry.directory/entry.name,member,true);
+ }
     }
     std::cout << root;
     for (auto const& [key, n]: counts) std::cout << " " << key << "=" << n;
@@ -459,8 +450,8 @@ struct Audit {
 
 int main(int argc, char** argv) {
   if (argc < 3) return 2;
-  gstd::FileManager files;
-  if (!files.Initialize()) return 2;
+  engine::runtime::VfsHost files;
+
   Audit audit;
   audit.text_only = std::string_view(argv[2]) == "--text";
   if (!audit.text_only) {
