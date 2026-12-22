@@ -72,7 +72,7 @@ void StgUserExtendScene::Work()
     if (!scriptManager_->IsRealValue(value)) return;
     auto info = systemController_->GetSystemInformation();
     auto* stage = systemController_->GetStageController();
-    info->resolve_extension(kind_, stage ? stage->GetStageInformation().GetPointer() : nullptr,
+    info->resolve_extension(kind_, stage ? stage->GetStageInformation().get() : nullptr,
         info->IsPackageMode(), value.as_real(), [&](Step op) {
             if (op == Step::go_end) systemController_->TransStgEndScene();
             else if (op == Step::go_save) systemController_->TransReplaySaveScene();
@@ -91,7 +91,7 @@ void StgUserExtendScene::Start()
 {
     auto info = systemController_->GetSystemInformation();
     auto* stage = systemController_->GetStageController();
-    info->start_extension(kind_, stage ? stage->GetStageInformation().GetPointer() : nullptr, [&](Step op) {
+    info->start_extension(kind_, stage ? stage->GetStageInformation().get() : nullptr, [&](Step op) {
         switch (op) {
         case Step::enter: if (stage) stage->GetScriptManagerP()->RequestEventAll(StgStageScript::EV_PAUSE_ENTER); break;
         case Step::manager:
@@ -112,7 +112,7 @@ void StgUserExtendScene::Finish()
 {
     auto* stage = systemController_->GetStageController();
     systemController_->GetSystemInformation()->finish_extension(kind_,
-        stage ? stage->GetStageInformation().GetPointer() : nullptr, scriptManager_ != NULL,
+        stage ? stage->GetStageInformation().get() : nullptr, scriptManager_ != NULL,
         [&](Step op){ release_scene(op, stage, scriptManager_); });
 }
 // StgUserExtendSceneScriptManager

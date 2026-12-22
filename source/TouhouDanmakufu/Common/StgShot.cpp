@@ -116,7 +116,7 @@ bool StgShotManager::LoadEnemyShotData(std::wstring path, bool bReload)
 }
 RECT StgShotManager::GetShotAutoDeleteClipRect()
 {
-	ref_count_ptr<StgStageInformation> stageInfo = stageController_->GetStageInformation();
+	std::shared_ptr<StgStageInformation> stageInfo = stageController_->GetStageInformation();
 	RECT rcStgFrame = stageInfo->GetStgFrameRect();
 	RECT rcClip = stageInfo->GetShotAutoDeleteClip();
 

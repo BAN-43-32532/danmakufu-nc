@@ -23,7 +23,7 @@ StgStageController::~StgStageController()
 	objectManagerMain_ = NULL;
 	scriptManager_ = NULL;
 }
-void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
+void StgStageController::Initialize(std::shared_ptr<StgStageStartData> startData)
 {
 	//FPU初期化
 	Math::InitializeFPU();
@@ -42,10 +42,10 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	gstd::ref_count_ptr<DxCamera2D> camera2D = graphics->GetCamera2D();
 	camera2D->Reset();
 
-	ref_count_ptr<StgStageInformation> infoStage = startData->GetStageInformation();
+	std::shared_ptr<StgStageInformation> infoStage = startData->GetStageInformation();
 	std::shared_ptr<ReplayInformation::StageData> replayStageData = startData->GetStageReplayData();
-	ref_count_ptr<StgStageInformation> prevStageData = startData->GetPrevStageInformation();
-	ref_count_ptr<StgPlayerInformation> prevPlayerInfo = startData->GetPrevPlayerInformation();
+	std::shared_ptr<StgStageInformation> prevStageData = startData->GetPrevStageInformation();
+	std::shared_ptr<StgPlayerInformation> prevPlayerInfo = startData->GetPrevPlayerInformation();
 
 	infoStage_ = infoStage;
 	infoStage_->SetReplay(replayStageData != NULL);
@@ -83,7 +83,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		replayStageData->SetMainScriptName(filenameMainScript);
 		replayStageData->SetMainScriptRelativePath(pathMainScriptRelative);
     }, [&](engine::stg::PlayerStats stats) {
-        prevPlayerInfo = new StgPlayerInformation();
+        prevPlayerInfo = std::make_unique<StgPlayerInformation>();
         static_cast<engine::stg::PlayerStats&>(*prevPlayerInfo) = stats;
     })) return infoSystem_->SetError(L"invalid replay key record");
 
@@ -319,13 +319,11 @@ ref_count_ptr<StgPlayerObject>::unsync StgStageController::GetPlayerObject()
 /**********************************************************
 //StgStageInformation
 **********************************************************/
-StgStageInformation::StgStageInformation()
+StgStageInformation::StgStageInformation() : StageInformation(client_services())
 {
     SetStgFrameRect(GetStgFrameRect());
-    rand_ = std::make_unique<MersenneTwister>(0,client_services().observe);
     rand_->Initialize(woo::Order::clock_seed(timeGetTime()));
 }
-StgStageInformation::~StgStageInformation() = default;
 void StgStageInformation::SetStgFrameRect(RECT value, bool reset)
 {
     rect = std::bit_cast<engine::stg::Bounds>(value);

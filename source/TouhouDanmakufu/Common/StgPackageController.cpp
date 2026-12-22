@@ -15,10 +15,10 @@ StgPackageController::~StgPackageController()
 }
 void StgPackageController::Initialize()
 {
-	infoPackage_ = new StgPackageInformation();
+	infoPackage_ = std::make_unique<StgPackageInformation>();
 	scriptManager_ = new StgPackageScriptManager(systemController_);
 
-	ref_count_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
+	std::shared_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
 	std::shared_ptr<ScriptInformation> infoScript = infoSystem->GetMainScriptInformation();
 	infoPackage_->SetMainScriptInformation(infoScript);
 
@@ -51,23 +51,4 @@ void StgPackageController::RenderToTransitionTexture()
 
 	graphics->EndScene();
 	graphics->SetRenderTarget(NULL);
-}
-
-/**********************************************************
-//StgPackageInformation
-**********************************************************/
-StgPackageInformation::StgPackageInformation() = default;
-StgPackageInformation::~StgPackageInformation() = default;
-namespace {
-auto fresh_stage() -> ref_count_ptr<StgStageStartData>
-{
-    ref_count_ptr<StgStageStartData> start = new StgStageStartData();
-    start->SetStageInformation(new StgStageInformation());
-    return start;
-}
-}
-void StgPackageInformation::InitializeStageData() { initialize(fresh_stage()); }
-void StgPackageInformation::FinishCurrentStage()
-{
-    engine::stg::finish_package_stage(*this, fresh_stage);
 }

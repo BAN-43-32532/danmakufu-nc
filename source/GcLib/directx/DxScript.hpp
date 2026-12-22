@@ -9,6 +9,7 @@
 import dnc.engine.world;
 import dnc.engine.script.dx_bindings;
 import dnc.engine.script.dx_objects;
+import dnc.engine.runtime.objects;
 import dnc.engine.runtime.host;
 import dnc.engine.scene;
 import dnc.engine.script.file;
@@ -353,7 +354,7 @@ public:
 
 };
 
-using ObjectPoolState=engine::script::DxObjectTable<gstd::ref_count_ptr<DxScriptObjectBase>::unsync,
+using ObjectPoolState=engine::runtime::DxObjectManager<gstd::ref_count_ptr<DxScriptObjectBase>::unsync,
     std::shared_ptr<TextureData>,gstd::ref_count_ptr<Shader>>;
 class DxScriptObjectManager : public ObjectPoolState {
 	friend DxScriptObjectBase;
@@ -362,34 +363,26 @@ public:
 	DxScriptObjectManager();
 	virtual ~DxScriptObjectManager();
 
-    int GetMaxObject() { return limit_; }
-	void SetMaxObject(int max);
-	int GetAliveObjectCount() { return world_.capacity() - world_.unused(); }
 	using Entry=gstd::ref_count_ptr<DxScriptObjectBase>::unsync;
-    auto* Legacy(unsigned id, Slot slot) { return slot.kind()==engine::world::Kind::legacy ? legacy_[id].GetPointer() : nullptr; }
-    int item_code{},shot_code{};
-    int shot_type(int id)const{return shot_code+int(shots_.form(Index(id)));}
-    bool Shot(unsigned id) const {return world_.kind(id)==engine::world::Kind::shot;}
-    bool Body(unsigned id) const {return Item(id)||Shot(id);}
-    auto& DrawData(Slot slot){return draw_data(slot);}
-    auto& DrawData(unsigned id){return DrawData(Resolve(id));}
+    Entry GetObject(int id) { return acquire(id); }
     virtual void CompactBodies(bool=false){}
     virtual void ReleaseShot(unsigned id){std::terminate();}
     virtual void TickShot(int id){std::terminate();}
-    bool Item(unsigned id) const {return world_.kind(id)==engine::world::Kind::item;}
-    unsigned Index(unsigned id) const {return world_.row(id);}
-    unsigned& Props(unsigned id){return props_[id];}
     virtual double BodyAxis(int id,bool y,std::optional<double> set={}){std::terminate();}
     virtual void ReleaseItem(unsigned row){std::terminate();}
     virtual void TickItem(int id){std::terminate();}
-    auto& BodyColor(Slot slot){return DrawData(slot).color[slot.row];}
-    void BodyAlpha(Slot slot,int a){D3DCOLOR v=BodyColor(slot);BodyColor(slot)=ColorAccess::SetColorA(v,a);}
-    auto* RenderAt(int id){auto* obj=GetObjectPointer(id);return obj?obj->RenderPart():nullptr;}
-
     int AddSprite(_int64 owner);
-    void EnsureSpace();
     void DrawBucket(DirectGraphics* graphics,int index,bool* cleared=nullptr);
     void DrawSprite(DirectGraphics* graphics,int id);
+	virtual int AddObject(gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
+	void AddObject(int id, gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
+	virtual void DeleteObject(int id);
+	void ClearObject();
+	void DeleteObjectByScriptID(_int64 idScript);
+	void WorkObject();
+	void RenderObject();
+	void PrepareRenderObject();
+ virtual void WorkActive();
     bool Position(int id,woo::Vec3& pos){
         if(Sprite(id)){pos=sprites_.position[world_.row(id)];return true;}
         if(Body(id)){auto i=Index(id); pos=woo::Vec3(BodyAxis(id,false),BodyAxis(id,true),DrawData(id).z[i]);return true;}
@@ -397,79 +390,9 @@ public:
         if(!obj||!obj->RenderPart())return false;
         pos=obj->RenderPart()->GetPosition();return true;
     }
-    bool Renderable(int id){auto s=Resolve(id);return s.body()||s.kind()==engine::world::Kind::sprite||RenderAt(id);}
-    auto ShaderAt(int id){
-        auto s=Resolve(id);
-        if(s.body())return DrawData(s).shader[s.row];
-        if(s.kind()==engine::world::Kind::sprite)return sprites_.shader[s.row];
-        auto* obj=Legacy(id,s);
-        auto* render=obj?obj->RenderPart():nullptr;
-        return render?render->GetShader():gstd::ref_count_ptr<Shader>{};
-    }
-    void SetObjectShader(int id,gstd::ref_count_ptr<Shader> shader){
-        auto s=Resolve(id);
-        if(s.body())DrawData(s).shader[s.row]=shader;
-        else if(s.kind()==engine::world::Kind::sprite)sprites_.shader[s.row]=shader;
-        else if(auto* obj=Legacy(id,s);obj&&obj->RenderPart())obj->RenderPart()->SetShader(shader);
-    }
-    void Primitive(int id,auto&& apply){
-        if(Sprite(id)){auto sprite=Row(id); apply(&sprite);}
-        else if(auto* obj=GetObjectPointer(id))if(auto* prim=obj->PrimPart())apply(prim);
-    }
-
- int GetRenderBucketCapacity() { return buckets_.size(); }
-	void SetRenderBucketCapacity(int capacity);
-	virtual int AddObject(gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
-	void AddObject(int id, gstd::ref_count_ptr<DxScriptObjectBase>::unsync obj, bool bActivate = true);
-	void ActivateObject(int id, bool bActivate);
-	gstd::ref_count_ptr<DxScriptObjectBase>::unsync GetObject(int id) { return acquire(id); }
-	std::vector<int> GetValidObjectIdentifier();
-	DxScriptObjectBase* GetObjectPointer(int id);
-	virtual void DeleteObject(int id);
-	void ClearObject();
-	void DeleteObjectByScriptID(_int64 idScript);
-	 //要フレームごとに登録
-	void WorkObject();
-	void RenderObject();
-
-	void PrepareRenderObject();
-	void ClearRenderObject();
-
-	void SetShader(gstd::ref_count_ptr<Shader> shader, double min, double max);
-	void ResetShader();
-	void ResetShader(double min, double max);
-	gstd::ref_count_ptr<Shader> GetShader(int index);
-
-	void ReserveSound(std::shared_ptr<SoundPlayer> player, SoundPlayer::PlayStyle& style);
-	void DeleteReservedSound(std::shared_ptr<SoundPlayer> player);
-	void SetFogParam(bool bEnable, D3DCOLOR fogColor, float start, float end);
-	_int64 GetTotalObjectCreateCount() { return totalObjectCreateCount_; }
-
-	bool IsFogEneble() { return buckets_.fog_enabled_; }
-	D3DCOLOR GetFogColor() { return buckets_.fog_color_; }
-	float GetFogStart() { return buckets_.fog_start_; }
-	float GetFogEnd() { return buckets_.fog_end_; }
 
 protected:
-
-    Entry ActiveAt(std::size_t i) {
-      return GetObject(world_.ordered(i));
-    }
-
-    std::vector<DxScriptObjectBase*> shells_; // includes retained tombstones
- virtual void WorkActive();
-
-	//フォグ
-
-	void _SetObjectID(DxScriptObjectBase* obj, int index)
-	{
-		if (shells_.size() <= static_cast<std::size_t>(index)) shells_.resize(index + 1);
-    if(auto* previous=shells_[index];previous && previous!=obj) previous->manager_=nullptr;
-    shells_[index] = obj;
-    obj->idObject_ = index;
-    obj->trace_generation=world_.current(index).generation;
-		obj->manager_ = this;
-	}
+    Entry ActiveAt(std::size_t i) {return GetObject(world_.ordered(i));}
 };
 
 /**********************************************************

@@ -2,36 +2,6 @@
 import std;
 #include "StgSystem.hpp"
 
-/**********************************************************
-//StgControlScriptManager
-**********************************************************/
-
-/**********************************************************
-//StgControlScriptInformation
-**********************************************************/
-StgControlScriptInformation::StgControlScriptInformation()
-{
-	replayManager_ = std::make_unique<ReplayInformationManager>();
-}
-StgControlScriptInformation::~StgControlScriptInformation()
-{
-}
-void StgControlScriptInformation::LoadFreePlayerList()
-{
-	std::wstring dir = EPathProperty::GetPlayerScriptRootDirectory();
-	listFreePlayer_ = ScriptInformation::FindPlayerScriptInformationList(dir);
-
-	//ソート
-	ScriptInformation::SortPlayerList(listFreePlayer_);
-}
-void StgControlScriptInformation::LoadReplayInformation(std::wstring pathMainScript)
-{
-	replayManager_->UpdateInformationList(pathMainScript);
-}
-
-/**********************************************************
-//StgControlScript
-**********************************************************/
 struct StgControlPorts {
  using DirectGraphics=::DirectGraphics;
  using DxScriptRenderObject=::DxScriptRenderObject;
@@ -62,7 +32,7 @@ struct StgControlPorts {
  using TextureManager=::TextureManager;
  using VirtualKey=::VirtualKey;
 
- template<class T> using Ref=gstd::ref_count_ptr<T>;
+ template<class T> using Ref=std::conditional_t<engine::stg::information_type<T>,std::shared_ptr<T>,gstd::ref_count_ptr<T>>;
  template<class T> using Local=typename gstd::ref_count_ptr<T>::unsync;
  template<class T> using Weak=typename gstd::ref_count_weak_ptr<T>::unsync;
  template<class T> static T* make(auto&&... args){return new T(std::forward<decltype(args)>(args)...);}

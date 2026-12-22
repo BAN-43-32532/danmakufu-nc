@@ -11,24 +11,6 @@ class StgControlScriptManager : public ScriptManager {
 };
 
 /**********************************************************
-//StgControlScriptInformation
-**********************************************************/
-class StgControlScriptInformation {
-public:
-	StgControlScriptInformation();
-	virtual ~StgControlScriptInformation();
-	void LoadFreePlayerList();
-	std::vector<std::shared_ptr<ScriptInformation>>& GetFreePlayerList() { return listFreePlayer_; }
-
-	void LoadReplayInformation(std::wstring pathMainScript);
-	std::shared_ptr<ReplayInformationManager> GetReplayInformationManager() { return replayManager_; }
-
-private:
-	std::vector<std::shared_ptr<ScriptInformation>> listFreePlayer_; //標準自機
-	std::shared_ptr<ReplayInformationManager> replayManager_; //リプレイ情報
-};
-
-/**********************************************************
 //StgControlScript
 **********************************************************/
 struct StgControlPorts;
@@ -83,7 +65,6 @@ public:
 public:
 	StgControlScript(StgSystemController* systemController);
 
-
 protected:
   gstd::value archive_key_;
   std::uint64_t archive_epoch_{~std::uint64_t{}};
@@ -92,6 +73,5 @@ protected:
 	//スクリプト情報のキャッシュ
 	std::map<std::wstring, std::shared_ptr<ScriptInformation>> mapScriptInfo_;
 };
-
 
 #endif

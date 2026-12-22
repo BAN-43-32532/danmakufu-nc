@@ -8,31 +8,12 @@ import dnc.engine.stg.actors;
 
 struct ShotContact;
 class StgPlayerObject;
-class StgPlayerInformation;
+
 class StgPlayerSpellManageObject;
 class StgPlayerSpellObject;
 /**********************************************************
 //StgPlayerObject
 **********************************************************/
-class StgPlayerInformation : public engine::stg::PlayerStats {
-	friend StgPlayerObject;
-
-public:
-	StgPlayerInformation() {}
-	virtual ~StgPlayerInformation() {}
-
-	double GetLife() { return life; }
-	void SetLife(double life) { this->life = life; }
-	double GetSpell() { return spell; }
-	void SetSpell(double spell) { this->spell = spell; }
-	double GetPower() { return power; }
-	void SetPower(double power) { this->power = power; }
-
-	int GetRebirthFrame() { return rebirth_frame; }
-	void SetRebirthFrame(int frame) { rebirth_frame = frame; }
-
-
-};
 
 class StgPlayerObject : public DxScriptPrimitiveObject2D, public StgMoveObject, public StgIntersectionObject {
 public:
@@ -65,8 +46,8 @@ public:
 		DxScriptRenderObject::SetY(y);
 	}
 
-	ref_count_ptr<StgPlayerInformation> GetPlayerInformation() { return infoPlayer_; }
-	void SetPlayerInforamtion(ref_count_ptr<StgPlayerInformation> info) { infoPlayer_ = info; }
+	std::shared_ptr<StgPlayerInformation> GetPlayerInformation() { return infoPlayer_; }
+	void SetPlayerInforamtion(std::shared_ptr<StgPlayerInformation> info) { infoPlayer_ = info; }
 	ref_count_ptr<StgPlayerSpellManageObject>::unsync GetSpellManageObject() { return objSpell_; }
 
 	StgStagePlayerScript* GetPlayerScript() { return script_; }
@@ -114,7 +95,7 @@ protected:
 
 	StgStageController* stageController_;
 	StgStagePlayerScript* script_;
-	ref_count_ptr<StgPlayerInformation> infoPlayer_;
+	std::shared_ptr<StgPlayerInformation> infoPlayer_;
 	ref_count_ptr<StgPlayerSpellManageObject>::unsync objSpell_;
 
     engine::stg::PlayerCore core_;

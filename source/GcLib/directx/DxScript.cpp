@@ -16,11 +16,7 @@ using namespace directx;
 DxScriptObjectBase::DxScriptObjectBase() = default;
 DxScriptObjectBase::~DxScriptObjectBase()
 {
-  if (manager_ && idObject_ >= 0 && static_cast<std::size_t>(idObject_) < manager_->shells_.size()
-      && manager_->shells_[idObject_] == this) {
-    manager_->shells_[idObject_] = nullptr;
-    manager_->world_.recycle(idObject_);
-  }
+  if(manager_)manager_->recycle(this);
 }
 int DxScriptObjectBase::GetRenderPriorityI()
 {
@@ -502,39 +498,13 @@ DxScriptObjectManager::DxScriptObjectManager(){
 }
 DxScriptObjectManager::~DxScriptObjectManager()
 {
-  for (auto* obj : shells_) if (obj) obj->manager_ = nullptr;
+  disconnect();
 }
-void DxScriptObjectManager::SetMaxObject(int max){set_limit(max);}
-void DxScriptObjectManager::SetRenderBucketCapacity(int capacity){if(capacity>0)buckets_.resize(capacity);}
-void DxScriptObjectManager::EnsureSpace(){ensure_space();}
 int DxScriptObjectManager::AddSprite(_int64 owner){
-    return add_sprite(owner,DirectGraphics::MODE_BLEND_ALPHA,D3DPT_TRIANGLESTRIP,[this](unsigned id){
-        if(id<shells_.size()&&shells_[id]){shells_[id]->manager_=nullptr;shells_[id]=nullptr;}
-    });
+ return add_sprite(owner,DirectGraphics::MODE_BLEND_ALPHA,D3DPT_TRIANGLESTRIP,[this](unsigned id){detach(id);});
 }
-int DxScriptObjectManager::AddObject(Entry obj, bool active){
-    return insert_object(obj,active,[this](Entry const& e,int id){_SetObjectID(e.GetPointer(),id);});
-}
-void DxScriptObjectManager::AddObject(int id,Entry obj,bool active)
-{
-    if(!world_.capacity())grow(limit_);
-    if(unsigned(id)>=world_.capacity())return;
-    properties_.release(Props(id));
-    if(Sprite(id))sprites_.erase(Index(id));
-    if(Shot(id))ReleaseShot(id);else if(Item(id))ReleaseItem(Index(id));
-    if(world_.assign(id))++totalObjectCreateCount_;
-    legacy_[id]=obj;
-    _SetObjectID(obj.GetPointer(),id);
-    if(active){obj->bActive_=true;world_.activate(id,obj->requiresTick_);}
-}
-void DxScriptObjectManager::ActivateObject(int id,bool active){
-    activate_object(id,active);
-}
-std::vector<int> DxScriptObjectManager::GetValidObjectIdentifier(){return valid_ids();}
-DxScriptObjectBase* DxScriptObjectManager::GetObjectPointer(int id)
-{
-    return world_.kind(id)==engine::world::Kind::legacy?legacy_[id].GetPointer():nullptr;
-}
+int DxScriptObjectManager::AddObject(Entry obj,bool active){return insert(this,obj,active);}
+void DxScriptObjectManager::AddObject(int id,Entry obj,bool active){assign(*this,id,obj,active);}
 void DxScriptObjectManager::DeleteObject(int id)
 {
     if(!Exists(id))return;
@@ -551,22 +521,14 @@ void DxScriptObjectManager::DeleteObject(int id)
 }
 void DxScriptObjectManager::ClearObject()
 {
-    for(auto* obj:shells_)if(obj)obj->manager_=nullptr;
-    shells_.clear();
-    for(unsigned id=0;id<world_.capacity();++id)if(Shot(id))ReleaseShot(id);else if(Item(id))ReleaseItem(Index(id));
-    mapReservedSound_.clear();
-    for (auto& obj : legacy_) {
-        if (obj == NULL || obj->GetObjectType() != DxScript::OBJ_SOUND) continue;
-        auto player = static_cast<DxSoundObject*>(obj.GetPointer())->GetPlayer();
-        if (player != NULL) player->Delete();
-    }
-    CompactBodies(true);
-    reset_table();
+    release_all(*this,[](Entry const& obj){
+        if(obj->GetObjectType()!=DxScript::OBJ_SOUND)return;
+        auto player=static_cast<DxSoundObject*>(obj.GetPointer())->GetPlayer();
+        if(player)player->Delete();
+    });
 }
-gstd::ref_count_ptr<Shader> DxScriptObjectManager::GetShader(int index){return buckets_.shader_at(index);}
 void DxScriptObjectManager::DeleteObjectByScriptID(_int64 idScript){
-    if(idScript!=ScriptClientBase::ID_SCRIPT_FREE)
-        delete_by_script_id(idScript,[](Entry& obj){return obj->GetScriptID();},[this](unsigned id){DeleteObject(id);});
+ erase_owned(idScript,[this](unsigned id){DeleteObject(id);});
 }
 void DxScriptObjectManager::WorkActive()
 {
@@ -585,11 +547,7 @@ void DxScriptObjectManager::WorkActive()
 }
 void DxScriptObjectManager::WorkObject()
 {
- compact([](Entry& obj){if(obj==NULL)return false;obj=NULL;return true;});
- CompactBodies();
- WorkActive();
-
-    if(!flush_sounds())Logger::WriteWarn(L"Sound reservation could not be started.");
+ if(!update(*this,[this]{WorkActive();}))Logger::WriteWarn(L"Sound reservation could not be started.");
 }
 void DxScriptObjectManager::RenderObject()
 {
@@ -647,22 +605,6 @@ void DxScriptObjectManager::DrawBucket(DirectGraphics* graphics,int index,bool* 
     });
     graphics->session.break_sprites();
 }
-void DxScriptObjectManager::ClearRenderObject(){buckets_.clear_buckets();}
-void DxScriptObjectManager::SetShader(gstd::ref_count_ptr<Shader> shader,double min,double max){
-    buckets_.set_shader_range(shader,min,max);
-}
-void DxScriptObjectManager::ResetShader(){buckets_.reset_all_shaders();}
-void DxScriptObjectManager::ResetShader(double min,double max){buckets_.reset_shader_range(min,max);}
-void DxScriptObjectManager::ReserveSound(std::shared_ptr<SoundPlayer> player, SoundPlayer::PlayStyle& style)
-{
-    reserve(player,style);
-}
-void DxScriptObjectManager::DeleteReservedSound(std::shared_ptr<SoundPlayer> player){cancel(player);}
-void DxScriptObjectManager::SetFogParam(bool bEnable, D3DCOLOR fogColor, float start, float end)
-{
-    buckets_.set_fog(bEnable,fogColor,start,end);
-}
-
 /**********************************************************
 //DxScript
 **********************************************************/

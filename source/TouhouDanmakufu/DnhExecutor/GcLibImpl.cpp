@@ -220,7 +220,7 @@ bool EApplication::_Loop() {
   if (graphics->session.active()) {
     auto task = taskManager->GetTask(typeid(PStgSystemController));
     auto* system = dynamic_cast<StgSystemController*>(task.GetPointer());
-    auto info = system ? system->GetSystemInformation() : ref_count_ptr<StgSystemInformation>();
+    auto info = system ? system->GetSystemInformation() : std::shared_ptr<StgSystemInformation>();
     if (info != NULL && info->GetScene() == StgSystemInformation::SCENE_STG) initial_screen = false;
     auto& session=graphics->session;
     session.scene(info != NULL ? info->GetScene() : -1);
@@ -247,7 +247,7 @@ bool EApplication::_Loop() {
     auto task = taskManager->GetTask(typeid(PStgSystemController));
     auto* system = dynamic_cast<StgSystemController*>(task.GetPointer());
     auto* stage = system ? system->GetStageController() : nullptr;
-    auto data = stage ? stage->GetStageInformation() : ref_count_ptr<StgStageInformation>();
+    auto data = stage ? stage->GetStageInformation() : std::shared_ptr<StgStageInformation>();
     stage_tick = data != NULL && data->IsReplay() != live_stage ? data->GetCurrentFrame() : 0;
   }
   bool const capture_frame = warp && captures.contains(frames + 1);
@@ -288,9 +288,9 @@ bool EApplication::_Loop() {
     auto  task         = taskManager->GetTask(typeid(PStgSystemController));
     auto* stg          = dynamic_cast<StgSystemController*>(task.GetPointer());
     auto* package      = stg ? stg->GetPackageController() : nullptr;
-    auto  info         = stg ? stg->GetSystemInformation() : ref_count_ptr<StgSystemInformation>();
+    auto  info         = stg ? stg->GetSystemInformation() : std::shared_ptr<StgSystemInformation>();
     auto* stage        = stg ? stg->GetStageController() : nullptr;
-    auto  data         = stage ? stage->GetStageInformation() : ref_count_ptr<StgStageInformation>();
+    auto  data         = stage ? stage->GetStageInformation() : std::shared_ptr<StgStageInformation>();
     bool  replay       = data != NULL && data->IsReplay();
     if(woo::Order::active() && info!=NULL) woo::Order::mark(woo::Order::scene,info->GetScene(),data!=NULL?data->GetCurrentFrame():0);
     bool const tracking = live_stage ? data != NULL && !replay : replay;

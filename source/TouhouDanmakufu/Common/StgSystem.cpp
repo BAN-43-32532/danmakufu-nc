@@ -15,12 +15,12 @@ StgSystemController::StgSystemController()
 StgSystemController::~StgSystemController()
 {
 }
-void StgSystemController::Initialize(ref_count_ptr<StgSystemInformation> infoSystem)
+void StgSystemController::Initialize(std::shared_ptr<StgSystemInformation> infoSystem)
 {
 	infoSystem_ = infoSystem;
 	commonDataManager_ = std::make_unique<ScriptCommonDataManager>(GetCurrentThreadId());
 	scriptEngineCache_ = std::make_unique<ScriptEngineCache>();
-	infoControlScript_ = new StgControlScriptInformation();
+	infoControlScript_ = std::make_unique<StgControlScriptInformation>();
 }
 void StgSystemController::Start(std::shared_ptr<ScriptInformation> infoPlayer, std::shared_ptr<ReplayInformation> infoReplay)
 {
@@ -61,7 +61,7 @@ void StgSystemController::Start(std::shared_ptr<ScriptInformation> infoPlayer, s
             record = infoReplay->GetStageData(0);
             if (record == NULL) return infoSystem_->SetError(L"invalid replay stage index");
         }
-        ref_count_ptr<StgStageInformation> stage = new StgStageInformation();
+        std::shared_ptr<StgStageInformation> stage = std::make_unique<StgStageInformation>();
         stage->SetMainScriptInformation(infoMain);
         stage->SetPlayerScriptInformation(infoPlayer);
         StartStgScene(stage, record);
@@ -83,8 +83,8 @@ void StgSystemController::Work()
             ShaderManager::GetBase()->Clear();
             if (!infoSystem_->IsPackageMode()) return DoRetry();
             auto package = packageController_->GetPackageInformation();
-            ref_count_ptr<StgStageStartData> start = new StgStageStartData();
-            start->SetStageInformation(new StgStageInformation());
+            std::shared_ptr<StgStageStartData> start = std::make_unique<StgStageStartData>();
+            start->SetStageInformation(std::make_unique<StgStageInformation>());
             if (package == nullptr || !flow::retry_package(*package, start)) {
                 infoSystem_->ResetRetry();
                 return infoSystem_->SetError(L"missing retry stage");
@@ -142,7 +142,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 	int scene = infoSystem_->GetScene();
 	bool bPause = false;
 	if (scene == StgSystemInformation::SCENE_STG) {
-		ref_count_ptr<StgStageInformation> infoStage = stageController_->GetStageInformation();
+		std::shared_ptr<StgStageInformation> infoStage = stageController_->GetStageInformation();
 		bPause = infoStage->IsPause();
 	}
 
@@ -167,7 +167,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 	auto orgFocusPos = camera2D->GetFocusPosition();
 	auto focusPos = orgFocusPos;
 
-	ref_count_ptr<StgStageInformation> stageInfo = NULL;
+	std::shared_ptr<StgStageInformation> stageInfo = NULL;
 	if (bValidStage) {
 		stageInfo = stageController_->GetStageInformation();
 		RECT rcStgFrame = stageInfo->GetStgFrameRect();
@@ -181,7 +181,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 		orgFocusPos = camera2D->GetFocusPosition();
 		focusPos = orgFocusPos;
 	} else {
-		stageInfo = new StgStageInformation();
+		stageInfo = std::make_unique<StgStageInformation>();
 
 		RECT rect;
 		ZeroMemory(&rect, sizeof(RECT));
@@ -322,14 +322,14 @@ void StgSystemController::_ControlScene()
     flow::control_scene(*infoSystem_, packageController_, stageController_, endScene_, replaySaveScene_,
         [&] { TransStgEndScene(); }, [](auto& player) { return player.GetState() == StgPlayerObject::STATE_END; });
 }
-void StgSystemController::StartStgScene(ref_count_ptr<StgStageInformation> infoStage, std::shared_ptr<ReplayInformation::StageData> replayStageData)
+void StgSystemController::StartStgScene(std::shared_ptr<StgStageInformation> infoStage, std::shared_ptr<ReplayInformation::StageData> replayStageData)
 {
-	ref_count_ptr<StgStageStartData> startData = new StgStageStartData();
+	std::shared_ptr<StgStageStartData> startData = std::make_unique<StgStageStartData>();
 	startData->SetStageInformation(infoStage);
 	startData->SetStageReplayData(replayStageData);
 	StartStgScene(startData);
 }
-void StgSystemController::StartStgScene(ref_count_ptr<StgStageStartData> startData)
+void StgSystemController::StartStgScene(std::shared_ptr<StgStageStartData> startData)
 {
 	EDirectInput* input = EDirectInput::GetInstance();
 	input->ClearKeyState();
@@ -362,7 +362,7 @@ std::shared_ptr<ReplayInformation> StgSystemController::CreateReplayInformation(
 	std::shared_ptr<ReplayInformation> res = std::make_unique<ReplayInformation>();
 
 	if (stageController_ == NULL) { infoSystem_->SetError(L"no stage to record"); return {}; }
-	ref_count_ptr<StgStageInformation> infoLastStage = stageController_->GetStageInformation();
+	std::shared_ptr<StgStageInformation> infoLastStage = stageController_->GetStageInformation();
 	if (infoLastStage == NULL || infoLastStage->GetPlayerScriptInformation() == NULL || infoLastStage->GetReplayData() == NULL)
 		{ infoSystem_->SetError(L"incomplete replay stage"); return {}; }
     auto player = infoLastStage->GetPlayerScriptInformation();
@@ -405,9 +405,3 @@ void StgSystemController::TerminateScriptAll()
         if (group == G::save && replaySaveScene_ != NULL) stop(replaySaveScene_->GetScriptManager().GetPointer());
     });
 }
-StgSystemInformation::StgSystemInformation() : SystemState(EPathProperty::GetStgDefaultScriptDirectory()) {}
-StgSystemInformation::~StgSystemInformation() = default;
-std::wstring StgSystemInformation::GetErrorMessage() { return errors.text(); }
-bool StgSystemInformation::IsPackageMode() { return infoMain_ != NULL && infoMain_->GetType() == ScriptInformation::TYPE_PACKAGE; }
-void StgSystemInformation::ResetRetry() { reset_retry(); }
-void StgSystemInformation::SetInvaridRenderPriority(int low, int high) { invalid = {low, high}; }

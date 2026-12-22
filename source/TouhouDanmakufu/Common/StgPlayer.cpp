@@ -13,7 +13,7 @@ StgPlayerObject::StgPlayerObject(StgStageController* stageController)
 	stageController_ = stageController;
 	typeObject_ = StgStageScript::OBJ_PLAYER;
 
-	infoPlayer_ = new StgPlayerInformation();
+	infoPlayer_ = std::make_unique<StgPlayerInformation>();
 	RECT rcStgFrame = stageController_->GetStageInformation()->GetStgFrameRect();
 	int stgWidth = rcStgFrame.right - rcStgFrame.left;
 	int stgHeight = rcStgFrame.bottom - rcStgFrame.top;

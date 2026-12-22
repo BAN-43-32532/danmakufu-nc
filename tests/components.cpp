@@ -3,6 +3,9 @@ import dnc.engine.jobs;
 import dnc.engine.callback;
 import dnc.engine.runtime.vfs_host;
 import dnc.engine.runtime.script_host;
+import dnc.engine.runtime.manager;
+import dnc.engine.runtime.objects;
+import dnc.engine.stg.information;
 import dnc.engine.runtime.mesh_host;
 import dnc.engine.runtime.text_host;
 import dnc.engine.core.types;
@@ -985,6 +988,77 @@ struct RegistryHooks {
   static void defer_cleanup(Ref const&) { check(false); }
 };
 
+namespace native {
+using namespace engine;
+struct Manager;
+struct Sprite : script::DxObjectState {
+ void *host{};
+ void SetObjectManager(void* owner){host=owner;}
+};
+using Pool=runtime::DxObjectManager<std::shared_ptr<Sprite>,runtime::TextureRef,dx::Effect>;
+struct Base:runtime::ScriptClientBase {
+ struct World{void DeleteObjectByScriptID(std::int64_t){}};
+ World* GetObjectManager(){return nullptr;}
+};
+using Client=runtime::ManagedClient<Base,Manager>;
+struct Manager:runtime::ScriptManagerCore<Client,Manager> {
+ Manager():ScriptManagerCore({}){}
+ void SetError(std::wstring error){registry_.set_error(std::move(error));}
+ bool IsError(){return registry_.failed();}
+ std::shared_ptr<Client> Create(int){
+ auto client=std::make_unique<Client>();
+ client->SetScriptManager(this);
+ return client;
+ }
+};
+void run(){
+ Pool objects(8);
+ std::shared_ptr<Sprite> old=std::make_unique<Sprite>();
+ auto first=objects.insert(&objects,old,true);
+ check(first>=0 && objects.GetObject(first)==old && old->host==&objects);
+ objects.erase_object(first,[](auto,auto&){});
+ check(!objects.Exists(first) && !objects.GetObject(-1));
+ objects.recycle(old.get());
+ std::shared_ptr<Sprite> replacement=std::make_unique<Sprite>();
+ auto second=objects.insert(&objects,replacement,false);
+ objects.recycle(old.get());
+ check(objects.GetObject(second)==replacement);
+ objects.disconnect();check(!replacement->host);
+ using Stage=stg::StageInformation<stg::Bounds>;
+ stg::PackageInformation<Stage> package;
+ package.InitializeStageData();
+ auto stage=package.GetNextStageData()->GetStageInformation();
+ auto player=std::make_unique<stg::PlayerInformation>();
+ player->SetLife(7);
+ stage->SetPlayerObjectInformation(std::move(player));
+ stage->SetScore(std::numeric_limits<std::int64_t>::max());
+ stage->AddScore(1);
+ check(stage->GetScore()==std::numeric_limits<std::int64_t>::min());
+ package.FinishCurrentStage();
+ check(package.GetStageDataList().size()==1 && package.GetNextStageData()->GetPrevStageInformation()==stage);
+ check(package.GetNextStageData()->GetPrevPlayerInformation()->GetLife()==7);
+ stg::SystemInformation system;
+ check(!system.IsPackageMode());
+ system.SetRetry();system.ResetRetry();check(!system.IsRetry());
+ script::TypeRegistry types;
+ auto* type=types.get_array_type(types.get_real_type());
+ script::ScriptValue other;
+ {
+ auto data=script::ScriptValue::numbers(type,std::array{5.,6.});
+ other=std::move(data);
+ check(other.length_as_array()==2);
+ }
+ auto copy=other;
+ check(other.index_as_array(0).as_real()==5. && copy.index_as_array(1).as_real()==6.);
+ Manager manager;
+ static_assert(Client::bindings.size()==13);
+ auto client=manager.Create(1);
+ check(!client->RequestEvent(1).has_data());
+ check(client->SetSource(std::string("@Initialize{SetScriptResult(GetOwnScriptID());}"))&&client->Compile());
+ check(client->Run("Initialize") && client->GetResultValue().as_real()==static_cast<double>(client->GetScriptID()));
+ check(manager.LoadScriptInThread(L"",client)==-1&&manager.IsError());
+}
+}
 void clients() {
   using Group = engine::script::ScriptGroup<RegistryHooks::Ref, Value, RegistryHooks>;
   std::atomic<std::int64_t> ids{};
@@ -1384,6 +1458,7 @@ void run() {
 }  // namespace
 
 int main() {
+  native::run();
   coordination::run();
   std::println("Native STG bindings, replay boundaries and reentrant scene coordination passed");
   namespace fs = std::filesystem;

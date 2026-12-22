@@ -156,7 +156,7 @@ void SceneManager::TransStgScene(std::shared_ptr<ScriptInformation> infoMain, st
 	input->ClearKeyState();
 
 	//STGシーン初期化
-	ref_count_ptr<StgSystemInformation> infoStgSystem = new StgSystemInformation();
+	std::shared_ptr<StgSystemInformation> infoStgSystem = std::make_unique<StgSystemInformation>();
 	infoStgSystem->SetMainScriptInformation(infoMain);
 	ref_count_ptr<StgSystemController> task = new EStgSystemController();
 
@@ -228,7 +228,7 @@ void SceneManager::TransPackageScene(std::shared_ptr<ScriptInformation> infoMain
 	input->ClearKeyState();
 
 	//STGシーン初期化
-	ref_count_ptr<StgSystemInformation> infoStgSystem = new StgSystemInformation();
+	std::shared_ptr<StgSystemInformation> infoStgSystem = std::make_unique<StgSystemInformation>();
 	infoStgSystem->SetMainScriptInformation(infoMain);
 	ref_count_ptr<StgSystemController> task = NULL;
 	if (!bOnlyPackage)
