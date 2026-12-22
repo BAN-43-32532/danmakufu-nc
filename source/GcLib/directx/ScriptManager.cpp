@@ -30,11 +30,12 @@ ScriptManager::ScriptManager()
 
 	FileManager::GetBase()->AddLoadThreadListener(this);
 }
-ScriptManager::~ScriptManager()
-{
-    group_.detach();
-	FileManager::GetBase()->RemoveLoadThreadListener(this);
-	FileManager::GetBase()->WaitForThreadLoadComplete();
+ScriptManager::~ScriptManager(){stop_loading();group_.detach();}
+void ScriptManager::stop_loading(){
+ if(auto* files=FileManager::GetBase()){
+    files->RemoveLoadThreadListener(this);
+    files->WaitForThreadLoadComplete();
+ }
 }
 
 void ScriptManager::Work()
@@ -43,13 +44,7 @@ void ScriptManager::Work()
 }
 void ScriptManager::Work(int targetType)
 {
-    group_.work(targetType,[&](Owner const& script,bool ending,char const* event){
-        if(ending && script->TakeObjectDelete() && script->GetObjectManager()!=NULL)
-            script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
-        if(!script->IsEventExists(event)||script->Run(event))return true;
-        SetError(script->GetErrorMessage());
-        return false;
-    });
+    group_.dispatch(targetType,[&](std::wstring message){SetError(std::move(message));});
 }
 void ScriptManager::Render()
 {
@@ -60,20 +55,17 @@ ref_count_ptr<ManagedScript> ScriptManager::GetScript(_int64 id)
     return registry_.find(id);
 }
 void ScriptManager::StartScript(_int64 id){
-    registry_.start(id,GetCurrentThreadId()!=DWORD(mainThreadID_),
+    group_.start_script(id,GetCurrentThreadId()!=DWORD(mainThreadID_),
         [&](std::wstring path,Owner const& script){_LoadScript(std::move(path),script);},
-        [&](Owner const& script){
-            if(script->IsEventExists("Initialize")&&!script->Run("Initialize"))SetError(script->GetErrorMessage());
-            return !script->IsError();
-        });
+        [&](std::wstring message){SetError(std::move(message));});
 }
 void ScriptManager::CloseScript(_int64 id){
     for(auto const& script:registry_.close(id,mainThreadID_==-1||DWORD(mainThreadID_)==GetCurrentThreadId()))
-        script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
+        group_.cleanup(script);
 }
 void ScriptManager::CloseScriptOnType(int type){
     for(auto const& script:registry_.close_type(type,mainThreadID_==-1||DWORD(mainThreadID_)==GetCurrentThreadId()))
-        script->GetObjectManager()->DeleteObjectByScriptID(script->GetScriptID());
+        group_.cleanup(script);
 }
 bool ScriptManager::IsCloseScript(_int64 id){return registry_.closed(id);}
 int ScriptManager::GetAllScriptThreadCount(){
@@ -84,16 +76,10 @@ void ScriptManager::TerminateScriptAll(std::wstring message){
 }
 _int64 ScriptManager::_LoadScript(std::wstring path, ref_count_ptr<ManagedScript> script)
 {
-    auto id=script->GetScriptID();
-    bool ok = script->SetSourceFromFile(path) && script->Compile()
-        && (!script->IsEventExists("Loading") || script->Run("Loading"));
-    if (!ok) {
-        Logger::WriteError(script->GetErrorMessage());
-        SetError(script->GetErrorMessage());
-    }
-    registry_.publish(script,ok);
-    if (!ok) return -1;
-    return id;
+    return group_.load_script(path,script,[&](std::wstring error){
+        Logger::WriteError(error);
+        SetError(std::move(error));
+    });
 }
 _int64 ScriptManager::LoadScript(std::wstring path,ref_count_ptr<ManagedScript> script){
     return _LoadScript(std::move(path),script);
@@ -106,6 +92,7 @@ _int64 ScriptManager::LoadScript(std::wstring path, int type)
 }
 _int64 ScriptManager::LoadScriptInThread(std::wstring path, ref_count_ptr<ManagedScript> script)
 {
+    if(script==NULL||script->GetCommonDataManager()==nullptr)return -1;
     if (path.empty()) { SetError(L"Empty script path"); return -1; }
     auto id=script->GetScriptID();
     registry_.enqueue(script,path);
@@ -139,10 +126,7 @@ void ScriptManager::CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::Lo
 }
 void ScriptManager::RequestEventAll(int type, std::span<gstd::value const> listValue)
 {
-    group_.broadcast([&](Owner const& owner){
-        owner->RequestEvent(type,listValue);
-        return !owner->IsError();
-    });
+    group_.notify(type,listValue);
 }
 gstd::value ScriptManager::GetScriptResult(_int64 idScript)
 {

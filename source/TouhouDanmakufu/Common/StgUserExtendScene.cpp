@@ -123,6 +123,7 @@ StgUserExtendSceneScriptManager::StgUserExtendSceneScriptManager(StgSystemContro
 }
 StgUserExtendSceneScriptManager::~StgUserExtendSceneScriptManager()
 {
+    stop_loading();
 }
 void StgUserExtendSceneScriptManager::Work()
 {
@@ -159,17 +160,17 @@ ref_count_ptr<ManagedScript> StgUserExtendSceneScriptManager::Create(int type)
 void StgUserExtendSceneScriptManager::CallScriptFinalizeAll()
 {
     auto report = [&](auto const& error) { systemController_->GetSystemInformation()->SetError(error); };
-    engine::stg::finalize_scripts(listScriptRun_, report);
+    engine::stg::finalize_scripts(group_.running(), report);
 }
 gstd::value StgUserExtendSceneScriptManager::GetResultValue()
 {
-    return engine::stg::first_result(listScriptRun_);
+    return engine::stg::first_result(group_.running());
 }
 bool StgUserExtendSceneScriptManager::IsRealValue(gstd::value val)
 {
-	if (listScriptRun_.size() == 0)
+	if (group_.running().size() == 0)
 		return false;
-	ref_count_ptr<ManagedScript> script = *listScriptRun_.begin();
+	ref_count_ptr<ManagedScript> script = *group_.running().begin();
 
 	bool res = script->IsRealValue(val);
 	return res;

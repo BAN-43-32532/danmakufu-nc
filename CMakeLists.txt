@@ -174,6 +174,7 @@ target_sources(dnc_engine
         engine/graphics/com.cppm engine/graphics/builtin.cppm engine/graphics/vk_instance.cppm engine/shader/spirv.cppm
         engine/update/update.cppm engine/world/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/render_types.cppm engine/stg/motion.cppm engine/stg/collision.cppm engine/stg/data.cppm engine/stg/shots.cppm engine/stg/items.cppm engine/stg/actors.cppm engine/stg/replay.cppm engine/stg/metadata.cppm engine/stg/controller.cppm
         engine/runtime/sound.cppm engine/runtime/texture.cppm engine/runtime/input.cppm engine/runtime/graphics.cppm engine/runtime/host.cppm
+        engine/runtime/script_host.cppm
         engine/runtime/vfs_host.cppm
         engine/script/dx_objects.cppm engine/script/dx_bindings.cppm
         engine/script/stg_control_bindings.cppm engine/script/stg_stage_bindings.cppm engine/script/stg_package_bindings.cppm
@@ -186,6 +187,7 @@ target_sources(dnc_engine
         engine/platform/dialog.cpp engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/stg/motion.cpp engine/stg/collision.cpp engine/stg/data.cpp engine/stg/shots.cpp engine/stg/items.cpp engine/stg/actors.cpp engine/stg/replay.cpp engine/stg/metadata.cpp engine/stg/controller.cpp
         engine/runtime/sound.cpp engine/runtime/texture.cpp engine/runtime/input.cpp engine/runtime/graphics.cpp engine/runtime/host.cpp
+        engine/runtime/script_host.cpp
         engine/runtime/vfs_host.cpp
         engine/script/dx_objects.cpp engine/script/dx_bindings.cpp
         engine/script/stg_control_bindings.cpp engine/script/stg_stage_bindings.cpp engine/script/stg_package_bindings.cpp
@@ -328,8 +330,6 @@ file(GLOB woo_sources CONFIGURE_DEPENDS ${gstd}/*.cpp source/GcLib/directx/*.cpp
 list(TRANSFORM base_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 list(REMOVE_ITEM woo_sources ${base_sources})
 add_library(woo_common STATIC ${woo_sources})
-# SDK declarations only. ScriptClient resolves GetFileInformationByName at runtime.
-set_property(SOURCE ${gstd}/ScriptClient.cpp APPEND PROPERTY COMPILE_DEFINITIONS NTDDI_VERSION=NTDDI_WIN11_ZN)
 target_link_libraries(woo_common PUBLIC woo_base)
 target_sources(dnc_resources_test PRIVATE tests/residency.cpp)
 target_link_libraries(dnc_resources_test PRIVATE woo_common)

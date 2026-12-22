@@ -1,5 +1,6 @@
 #include "ScriptClient.hpp"
 import std;
+import dnc.engine.runtime.script_host;
 #include "FrameProfile.hpp"
 #include "Order.hpp"
 #include "File.hpp"
@@ -83,19 +84,7 @@ void ScriptClientBase::_RaiseError(int line, std::wstring message)
 	bError_ = true;
 	std::wstring errorPos = _GetErrorLineSource(line);
 
-	gstd::ref_count_ptr<ScriptFileLineMap> mapLine = engine_->GetScriptFileLineMap();
-	ScriptFileLineMap::Entry entry = mapLine->GetEntry(line);
-	int lineOriginal = entry.lineEndOriginal_ - (entry.lineEnd_ - line);
-
-	std::wstring fileName = PathProperty::GetFileName(entry.path_);
-
-	std::wstring str = StringUtility::Format(L"%s\r\n%s \r\n%s line(行)=%d\r\n\r\n↓\r\n%s\r\n～～～",
-		message.c_str(),
-		entry.path_.c_str(),
-		fileName.c_str(),
-		lineOriginal,
-		errorPos.c_str());
-	errorMessage_ = std::move(str);
+    errorMessage_=engine::runtime::source_error(*engine_->LineMap(),line,message,errorPos);
 }
 void ScriptClientBase::_RaiseErrorFromEngine()
 {
@@ -123,49 +112,16 @@ std::wstring ScriptClientBase::_GetErrorLineSource(int line)
     return engine::script::error_source(engine_->GetSource(),line);
 }
 
-namespace {
-using namespace engine::script;
-auto disk_name(std::wstring keyPath) -> std::wstring {
-  if (!script_engine::directory().empty() && !keyPath.empty() && keyPath.find_first_of(L"*?") == keyPath.npos) {
-    WIN32_FIND_DATAW info{};
-    auto const file = FindFirstFileW(keyPath.c_str(), &info);
-    if (file != INVALID_HANDLE_VALUE) {
-      FindClose(file);
-      auto const start=keyPath.find_last_of(L"/\\")+1;
-      if (_wcsicmp(keyPath.c_str()+start,info.cFileName)==0)
-        keyPath.replace(start,keyPath.npos,info.cFileName);
-    }
-  }
-  return keyPath;
-}
-struct IncludeBridge {
-  FileManager* files;
-  engine::runtime::IncludeBatch batch{};
-  std::wstring root=PathProperty::GetModuleDirectory();
-  auto operator()(std::wstring const& path,std::optional<unsigned> size) -> std::expected<IncludeInput,ReadError> {
-    if(!files)return std::unexpected(ReadError::missing);
-    auto& host=files->host();
-    if(size)if(auto hit=host.cached(path,*size,batch))return IncludeInput{{},*hit,*size};
-    using Mode=engine::runtime::ReadMode;
-    auto file=host.include(path,size?Mode::digest:Mode::normalized,batch);
-    if(!file|| (size&&file->size!=*size))return std::unexpected(!file&&file.error()==engine::error::invalid_stream?ReadError::encoding:ReadError::missing);
-    return IncludeInput{std::move(file->bytes),file->hash,file->size};
-  }
-  auto callbacks() & -> IncludeCallbacks {
-    static constexpr auto canonical=[](std::wstring path){return PathProperty::GetUnique(path);};
-    return {*this,canonical,disk_name,root};
-  }
-};
-}
-
 std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
 {
     woo::Measure timer(woo::Profile::preprocess);
-    IncludeBridge bridge{FileManager::GetBase()};
+    auto* files=FileManager::GetBase();
+    engine::runtime::ScriptHost bridge(files?&files->host():nullptr);
     ::engine::script::Cache cache{std::wstring(script_engine::directory()),dependency_hash_^overlay_key_};
     if(auto* p=woo::Profile::get();p&&p->detail)cache.times=&p->cache_times;
     engine_->SetScriptFileLineMap(new ScriptFileLineMap());
-    auto result=engine::script::IncludeExpander::expand(bridge.callbacks(),engine_->GetPath(),source,*engine_->LineMap(),cache,profile_,compilation_.force_text);
+    auto result=bridge.expand(*engine_.GetPointer(),compilation_,*engine_->LineMap(),
+        {engine_->GetPath(),source,std::move(cache),profile_,cache_!=NULL});
     if(!result){
         auto& error=result.error();
         if(error.line){
@@ -174,14 +130,7 @@ std::vector<char> ScriptClientBase::_Include(std::vector<char>& source)
         }else fail(std::move(error.message));
         return {};
     }
-    compilation_.hit=result->manifest_hit;
-    dependency_hash_=result->dependencies.digest;
-    if(cache_!=NULL){
-        engine_->root_lines=result->root_lines;
-        engine_->seed=result->seed;
-        engine_->dependencies=std::move(result->dependencies);
-    }
-    return std::move(result->source);
+    return std::move(*result);
 }
 bool ScriptClientBase::_CreateEngine()
 {
@@ -212,13 +161,12 @@ bool ScriptClientBase::SetSourceFromFile(std::wstring path)
 	machine_ = nullptr;
 	if (path.empty()) return fail(ErrorUtility::GetFileNotFoundErrorMessage(path));
 	path = PathProperty::GetUnique(path);
+    if(!FileManager::GetBase())return fail(ErrorUtility::GetFileNotFoundErrorMessage(path));
     auto& files=*FileManager::GetBase();
     if(cache_!=NULL){
         auto cached=cache_->GetCache(path,registry_);
-        IncludeBridge bridge{&files};
-        std::uint64_t hash{};
-        if(cached!=NULL && files.CachedInclude(path,cached->root_size,hash) &&
-           compilation_.verify(*cached.GetPointer(),bridge.callbacks(),hash)){
+        engine::runtime::ScriptHost bridge(&files.host());
+        if(cached!=NULL && bridge.verify(compilation_,*cached.GetPointer(),path)){
             engine_=cached;
             return true;
         }
@@ -772,41 +720,15 @@ InternedKey const& ScriptCommonDataManager::Key(value const& key) {
   if(hint!=cached.slot)key.remember(static_cast<std::uint32_t>(cached.slot));
   return cached;
 }
-bool ScriptCommonData::ReadRecord(gstd::RecordBuffer& record, bool replay)
-{ Lock guard(*gate_);
-	engine::world::Slots<value>::Map values;
-	for (auto const& key : record.GetKeyList()) {
-		auto sizeKey = key + "_size";
-		if (!record.IsExists(sizeKey)) {
-			if (replay && (!key.ends_with("_size") || !record.IsExists(key.substr(0, key.size() - 5)))) return false;
-			continue;
-		}
-		if (record.GetEntrySize(sizeKey) != sizeof(int) || record.GetEntryType(sizeKey) != RecordEntry::TYPE_INTEGER
-			|| record.GetEntryType(key) != RecordEntry::TYPE_UNKNOWN) return false;
-		int size = record.GetRecordAsInteger(sizeKey);
-		auto& buffer = record.GetEntry(key)->GetBufferRef();
-		if (size < 0 || size != buffer.GetSize()) return false;
-        auto* types=ScriptClientBase::GetDefaultScriptTypeManager();
-        auto array_type=[&](::engine::script::Value const& cell)->void*{
-            return types->get_array_type(value::from_cell(cell).get_type());
-        };
-        auto item=value::from_cell(::engine::script::decode_record(
-            std::as_bytes(std::span(buffer.GetPointer(),size)),{types->get_string_type(),array_type}));
-        if(!item.has_data())return false;
-		item.publish();values[key] = item;
-	}
-	fields_.replace(std::move(values));
-    gate_->invalidate();
-	return true;
+bool ScriptCommonData::ReadRecord(gstd::RecordBuffer& record,bool replay){
+ auto values=engine::runtime::read_common(record,*ScriptClientBase::GetDefaultScriptTypeManager(),replay);
+ if(!values)return false;
+ Lock guard(*gate_);
+ fields_.replace(std::move(*values));
+ gate_->invalidate();
+ return true;
 }
-bool ScriptCommonData::WriteRecord(gstd::RecordBuffer& record)
-{
-    Lock guard(*gate_);
-    for(auto const& [key,item]:fields_.rows()){
-        auto bytes=::engine::script::encode_record(item.cell());
-        if(bytes.empty()||bytes.size()>INT_MAX)return false;
-        record.SetRecordAsInteger(std::string(key.c_str())+"_size",int(bytes.size()));
-        record.SetRecord(key,bytes.data(),int(bytes.size()));
-    }
-    return true;
+bool ScriptCommonData::WriteRecord(gstd::RecordBuffer& record){
+ Lock guard(*gate_);
+ return engine::runtime::write_common(record,fields_.rows());
 }

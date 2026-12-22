@@ -2,6 +2,7 @@
 #define __DIRECTX_SCRIPTMANAGER__
 
 #include "DxScript.hpp"
+import dnc.engine.runtime.script_host;
 
 namespace directx {
 
@@ -12,10 +13,7 @@ struct ScriptHooks;
 **********************************************************/
 class ScriptManager : public gstd::FileManager::LoadThreadListener {
 public:
-	enum {
-		MAX_CLOSED_SCRIPT_RESULT = 100,
-		ID_INVALID = -1,
-	};
+	enum { MAX_CLOSED_SCRIPT_RESULT = 100, ID_INVALID = -1 };
 
 public:
 	ScriptManager();
@@ -53,9 +51,9 @@ public:
 
 protected:
     using Owner=gstd::ref_count_ptr<ManagedScript>;
-    engine::script::ScriptGroup<Owner,gstd::value,ScriptHooks,std::list<Owner>> group_{gstd::script_engine::script_sequence()};
+    engine::runtime::ScriptManagerHost<Owner,ScriptHooks,std::list<Owner>> group_{gstd::script_engine::script_sequence()};
     decltype(group_.table()) registry_=group_.table();
-    std::list<Owner>& listScriptRun_=registry_.running();
+    void stop_loading();
 
 	int mainThreadID_;
 

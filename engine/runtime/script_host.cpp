@@ -1,0 +1,119 @@
+module;
+#include <cstdint>
+#include <cstdlib>
+#include <windows.h>
+module dnc.engine.runtime.script_host;
+import std;
+import dnc.engine.core.utility;
+
+namespace engine::runtime {
+namespace {
+auto disk_name(std::wstring path) -> std::wstring {
+  if (script::CompiledScript::directory().empty() || path.empty() || path.find_first_of(L"*?") != path.npos)
+    return path;
+  WIN32_FIND_DATAW info{};
+  auto             h = FindFirstFileW(path.c_str(), &info);
+  if (h == INVALID_HANDLE_VALUE) return path;
+  if (!FindClose(h)) return path;
+  auto const start = path.find_last_of(L"/\\") + 1;
+  if (CompareStringOrdinal(path.c_str() + start, -1, info.cFileName, -1, TRUE) == CSTR_EQUAL)
+    path.replace(start, path.npos, info.cFileName);
+  return path;
+}
+}  // namespace
+
+ScriptHost::ScriptHost(VfsHost* files): files_(files), root_(utility::PathProperty::GetModuleDirectory()) {}
+
+auto ScriptHost::operator()(std::wstring const& path, std::optional<unsigned> size)
+  -> std::expected<script::IncludeInput, script::ReadError> {
+  using script::ReadError;
+  if (!files_) return std::unexpected(ReadError::missing);
+  if (size)
+    if (auto hit = files_->cached(path, *size, batch_)) return script::IncludeInput{{}, *hit, *size};
+  auto file = files_->include(path, size ? ReadMode::digest : ReadMode::normalized, batch_);
+  if (!file) return std::unexpected(file.error() == error::invalid_stream ? ReadError::encoding : ReadError::missing);
+  if (size && file->size != *size) return std::unexpected(ReadError::missing);
+  return script::IncludeInput{std::move(file->bytes), file->hash, file->size};
+}
+
+auto ScriptHost::callbacks() & -> script::IncludeCallbacks {
+  static constexpr auto canonical = [](std::wstring path) { return utility::PathProperty::GetUnique(std::move(path)); };
+  return {*this, canonical, disk_name, root_};
+}
+
+auto
+ScriptHost::verify(script::Compilation const& compilation, script::SourceStamp const& stamp, std::wstring const& path)
+  -> bool {
+  if (!files_) return false;
+  auto const ticket = files_->catalog().ticket();
+  auto       digest = files_->cached(path, stamp.root_size, batch_);
+  return digest && compilation.verify(stamp, callbacks(), *digest) && files_->catalog().valid(ticket);
+}
+
+auto ScriptHost::expand(
+  script::SourceStamp&    stamp,
+  script::Compilation&    compilation,
+  script::LineMap&        lines,
+  ExpansionRequest const& request
+) -> std::expected<std::vector<char>, script::IncludeError> {
+  auto result = script::IncludeExpander::expand(
+    callbacks(), request.path, request.source, lines, request.cache, request.profile, compilation.force_text
+  );
+  if (!result) return std::unexpected(std::move(result.error()));
+  compilation.hit    = result->manifest_hit;
+  compilation.digest = result->dependencies.digest;
+  if (request.retain) {
+    stamp.root_lines   = result->root_lines;
+    stamp.seed         = result->seed;
+    stamp.dependencies = std::move(result->dependencies);
+  }
+  return std::move(result->source);
+}
+
+auto source_error(script::LineMap const& lines, int line, std::wstring_view message, std::wstring_view source)
+  -> std::wstring {
+  auto entry    = lines.lookup(line);
+  auto original = std::int64_t(entry.lineEndOriginal_) - entry.lineEnd_ + line;
+  return std::format(
+    L"{}\r\n{} \r\n{} line(行)={}\r\n\r\n↓\r\n{}\r\n～～～",
+    message,
+    entry.path_,
+    utility::PathProperty::GetFileName(entry.path_),
+    original,
+    source
+  );
+}
+
+auto read_common(record::RecordBuffer const& record, script::TypeRegistry& types, bool replay)
+  -> std::optional<CommonFields> {
+  CommonFields values;
+  using Entry = record::RecordEntry;
+  for (auto const& key: record.GetKeyList()) {
+    auto size_key = key + "_size";
+    if (!record.IsExists(size_key)) {
+      if (replay && (!key.ends_with("_size") || !record.IsExists(key.substr(0, key.size() - 5)))) return {};
+      continue;
+    }
+    auto* entry = record.GetEntry(key);
+    if (
+      !entry
+      || record.GetEntrySize(size_key) != sizeof(int)
+      || record.GetEntryType(size_key) != Entry::TYPE_INTEGER
+      || entry->type != Entry::TYPE_UNKNOWN
+    )
+      return {};
+    int size = record.GetRecordAsInteger(size_key);
+    if (size < 0 || size != entry->buffer.GetSize()) return {};
+    auto array_type = [&](script::Value const& cell) -> void* {
+      return types.get_array_type(script::ScriptValue::from_cell(cell).get_type());
+    };
+    auto item = script::ScriptValue::from_cell(
+      script::decode_record(std::as_bytes(entry->buffer.bytes()), {types.get_string_type(), array_type})
+    );
+    if (!item.has_data()) return {};
+    item.publish();
+    values[key] = std::move(item);
+  }
+  return values;
+}
+}  // namespace engine::runtime
