@@ -567,6 +567,14 @@ void laser_motion(engine::world::Beam form) {
 }
 
 void enemy_points() {
+  for (int capacity : {-1, 0, 1, 101, 102, 512}) {
+    game::RenderPriorities layers(capacity);
+    for (int i : {-1, 0, 100, 101, 511, 512}) {
+      check(!layers.contains(i));
+      layers.mark(i);
+      check(layers.contains(i) == (i >= 0 && i < capacity));
+    }
+  }
   struct Enemy final : StgEnemyObject {
     Enemy() : StgEnemyObject(nullptr) { idObject_ = 37; }
   };

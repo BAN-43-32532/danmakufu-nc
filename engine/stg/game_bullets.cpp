@@ -160,18 +160,16 @@ int StgShotManager::GetShotCount(int typeOnwer) {
   return res;
 }
 
-std::vector<bool> StgShotManager::GetValidRenderPriorityList() {
-  std::vector<bool> res(stageController_->GetMainObjectManager()->GetRenderBucketCapacity());
-  auto&             world = *stageController_->GetMainObjectManager();
-  for (std::size_t i = 0; i < listObj_.size(); ++i) {
-    auto& entry = listObj_[i];
-    if (!world.Same(entry.id, entry.ticket)) continue;
-    ShotView obj(world, entry.id);
-    if (obj->IsDeleted()) continue;
-    int pri = obj->GetRenderPriorityI();
-    if (unsigned(pri) < res.size()) res[pri] = true;
+auto StgShotManager::visible_priorities() const -> RenderPriorities {
+  auto const world = stageController_ ? stageController_->GetMainObjectManager() : nullptr;
+  if (!world) return {};
+  RenderPriorities result(world->GetRenderBucketCapacity());
+  for (auto const& entry: listObj_) {
+    if (!world->Same(entry.id, entry.ticket)) continue;
+    ShotView shot(*world, entry.id);
+    if (shot.valid() && !shot.IsDeleted()) result.mark(shot.GetRenderPriorityI());
   }
-  return res;
+  return result;
 }
 
 void StgShotManager::SetDeleteEventEnableByType(int type, bool bEnable) {
@@ -684,17 +682,16 @@ void StgItemManager::Render(int targetPriority) {
   if (bEnableFog) graphics->SetFogEnable(true);
 }
 
-std::vector<bool> StgItemManager::GetValidRenderPriorityList() {
-  std::vector<bool>                            res;
-  std::shared_ptr<StgStageScriptObjectManager> objectManager = stageController_->GetMainObjectManager();
-  res.resize(objectManager->GetRenderBucketCapacity());
-  for (auto [id, ticket]: listObj_) {
-    if (!objectManager->CurrentItem(id, ticket)) continue;
-    int priority =
-      number<int>(objectManager->items_.priority[objectManager->Index(id)] * static_cast<double>(res.size() - 1) + .5);
-    if (unsigned(priority) < res.size()) res[priority] = true;
+auto StgItemManager::visible_priorities() const -> RenderPriorities {
+  auto const world = stageController_ ? stageController_->GetMainObjectManager() : nullptr;
+  auto const count = world ? world->GetRenderBucketCapacity() : 0;
+  if (count <= 0) return {};
+  RenderPriorities result(count);
+  for (auto const& [id, ticket]: listObj_) {
+    if (!world->CurrentItem(id, ticket)) continue;
+    result.mark(number<int>(world->items_.priority[world->Index(id)] * static_cast<double>(count - 1) + .5));
   }
-  return res;
+  return result;
 }
 
 bool StgItemManager::LoadItemData(std::wstring const& path, bool bReload) {

@@ -1,5 +1,4 @@
 module;
-#include <cstdlib>
 #include <initguid.h>
 
 // Use the SDK's C wrappers for reflection and blob ownership.
@@ -23,21 +22,26 @@ template<class object_type>
 struct Com {
   object_type* ptr{};
   Com()                              = default;
+  Com(Com&&)                         = delete;
+  auto operator=(Com&&) -> Com&      = delete;
   Com(Com const&)                    = delete;
   auto operator=(Com const&) -> Com& = delete;
 
   ~Com() {
-    if (ptr) IUnknown_Release(reinterpret_cast<IUnknown*>(ptr));
+    if (ptr) ptr->lpVtbl->Release(ptr);
   }
 };
 
-auto identifier(char c) -> bool { return c == '_' || std::isalpha(static_cast<unsigned char>(c)); }
+constexpr auto identifier(char c) noexcept -> bool {
+  return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
 
 auto digit(char c) -> bool { return c >= '0' && c <= '9'; }
 
 auto lower(view word) -> std::string {
   std::string text(word);
-  for (auto& c: text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  for (auto& c: text)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
   return text;
 }
 
@@ -60,7 +64,7 @@ struct Tokens {
       auto const start = i;
       auto const c     = source[i++];
       auto       peek  = [&]() { return i < source.size() ? source[i] : '\0'; };
-      if (std::isspace(static_cast<unsigned char>(c))) continue;
+      if (c == ' ' || (c >= '\t' && c <= '\r')) continue;
       if (c == '/' && peek() == '/') {
         i = source.find_first_of("\r\n", i);
         continue;
@@ -563,12 +567,10 @@ bool dnh_passes(float alpha) {
 
   auto reflect(bytecode const& code, Pass& pass) -> status {
     Com<ID3D12ShaderReflection> reflection;
-    if (
-      FAILED(
-        D3DReflect(code.data(), code.size(), IID_ID3D12ShaderReflection, reinterpret_cast<void**>(&reflection.ptr))
-      )
-    )
+    void*                       result_ptr{};
+    if (FAILED(D3DReflect(code.data(), code.size(), IID_ID3D12ShaderReflection, &result_ptr)) || !result_ptr)
       return std::unexpected("D3DReflect failed");
+    reflection.ptr = static_cast<ID3D12ShaderReflection*>(result_ptr);
     D3D12_SHADER_DESC desc{};
     if (FAILED(ID3D12ShaderReflection_GetDesc(reflection.ptr, &desc)))
       return std::unexpected("Missing shader descriptor");

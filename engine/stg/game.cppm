@@ -3135,6 +3135,35 @@ struct ShotContact: StgIntersectionObject {
 
 using StgShotObject = ShotContact;
 
+// SceneBuckets uses the inclusive 0..100 priority interval by default.
+// Each render (including re-entrant snapshots) owns its independent mask.
+class RenderPriorities {
+  static constexpr unsigned   standard_count = 101;
+  std::bitset<standard_count> standard_{};
+  std::vector<bool>           extra_;
+  unsigned                    count_{};
+
+ public:
+  RenderPriorities() = default;
+
+  explicit RenderPriorities(int capacity):
+    extra_(std::cmp_greater(capacity, standard_count) ? static_cast<unsigned>(capacity) - standard_count : 0u),
+    count_(capacity > 0 ? static_cast<unsigned>(capacity) : 0u) {}
+
+  void mark(int priority) noexcept {
+    if (priority < 0 || std::cmp_greater_equal(priority, count_)) return;
+    auto const index = static_cast<unsigned>(priority);
+    if (index < standard_count) standard_[index] = true;
+    else extra_[index - standard_count] = true;
+  }
+
+  [[nodiscard]] auto contains(int priority) const noexcept -> bool {
+    if (priority < 0 || std::cmp_greater_equal(priority, count_)) return false;
+    auto const index = static_cast<unsigned>(priority);
+    return index < standard_count ? standard_[index] : extra_[index - standard_count];
+  }
+};
+
 class StgShotManager {
  public:
   enum : std::uint8_t {
@@ -3179,10 +3208,10 @@ class StgShotManager {
 
   int GetShotCountAll() { return static_cast<int>(listObj_.size()); }
 
-  int               delay_blend = DirectGraphics::MODE_BLEND_NONE;
-  std::vector<bool> GetValidRenderPriorityList();
-  void              SetDeleteEventEnableByType(int type, bool bEnable);
-  bool              IsDeleteEventEnable(int bit);
+  int                delay_blend = DirectGraphics::MODE_BLEND_NONE;
+  [[nodiscard]] auto visible_priorities() const -> RenderPriorities;
+  void               SetDeleteEventEnableByType(int type, bool bEnable);
+  bool               IsDeleteEventEnable(int bit);
 
   bool EventsEnabled() const { return listDeleteEventEnable_.any(); }
 
@@ -3464,7 +3493,7 @@ class StgItemManager {
 
   SpriteList2D* GetDigitRenderer() { return listSpriteDigit_.get(); }
 
-  std::vector<bool> GetValidRenderPriorityList();
+  [[nodiscard]] auto visible_priorities() const -> RenderPriorities;
 
   StgItemDataList* GetItemDataList() { return listItemData_.get(); }
 

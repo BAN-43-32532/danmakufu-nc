@@ -77,7 +77,7 @@ auto TextureCatalog::reserve(std::wstring const& key) -> Ticket {
   if (auto it = index_->named.find(key); it != index_->named.end()) return {it->second, false};
   auto& slot = index_->entries[key];
   if (auto existing = slot.lock()) return {std::move(existing), false};
-  TextureRef item(new TextureEntry, evict);
+  TextureRef item(std::make_unique<TextureEntry>().release(), evict);
   item->name = key;
   item->published.store(false);
   slot = item;

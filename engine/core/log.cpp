@@ -166,7 +166,7 @@ struct FileLog::Impl {
     std::optional<status>   result;
 
     auto signal(status value) noexcept -> void {
-      std::lock_guard lock(mutex);
+      std::scoped_lock lock(mutex);
       result = value;
       completed.notify_one();
     }
@@ -201,16 +201,16 @@ struct FileLog::Impl {
   ~Impl() { shutdown(); }
 
   auto post(Event event) -> bool {
-    std::lock_guard lock(mutex);
+    std::scoped_lock lock(mutex);
     if (!queue) return false;
-    bridge::post(queue, new Event(std::move(event)));
+    bridge::post(queue, std::make_unique<Event>(std::move(event)).release());
     return true;
   }
 
   auto shutdown() noexcept -> void {
     bridge::Queue* pending;
     {
-      std::lock_guard lock(mutex);
+      std::scoped_lock lock(mutex);
       pending = std::exchange(queue, nullptr);
     }
     bridge::close(pending);
@@ -330,16 +330,16 @@ FileLog::FileLog() = default;
 FileLog::~FileLog() { close(); }
 
 auto FileLog::current() -> std::shared_ptr<Impl> {
-  std::lock_guard lock(mutex_);
+  std::scoped_lock lock(mutex_);
   return impl_;
 }
 
 auto FileLog::open(io::Path path, std::uint64_t limit) -> status {
   if (consumer == this) return std::unexpected(error::invalid_handle);
-  std::lock_guard       lifecycle(lifecycle_);
+  std::scoped_lock      lifecycle(lifecycle_);
   std::shared_ptr<Impl> old;
   {
-    std::lock_guard lock(mutex_);
+    std::scoped_lock lock(mutex_);
     old = std::move(impl_);
   }
   if (old) old->shutdown();
@@ -349,7 +349,7 @@ auto FileLog::open(io::Path path, std::uint64_t limit) -> status {
   next->backup              += std::filesystem::path::value_type{'_'};
   next->limit                = limit;
   if (!next->start()) return std::unexpected(error::platform_unavailable);
-  std::lock_guard lock(mutex_);
+  std::scoped_lock lock(mutex_);
   impl_ = std::move(next);
   return {};
 }
@@ -390,7 +390,7 @@ auto FileLog::write_wide(std::wstring_view message, Level level, std::string_vie
 }
 
 auto FileLog::register_sink(Sink sink, std::optional<Level> minimum) -> SinkId {
-  std::lock_guard lock(sinks_mutex_);
+  std::scoped_lock lock(sinks_mutex_);
   sinks_.emplace(++next_id_, Observer{std::move(sink), minimum});
   if (minimum && *minimum < sink_floor_.load()) sink_floor_.store(*minimum);
   return next_id_;
@@ -398,7 +398,7 @@ auto FileLog::register_sink(Sink sink, std::optional<Level> minimum) -> SinkId {
 
 auto FileLog::remove_sink(SinkId id) -> void {
   decltype(sinks_)::node_type removed;
-  std::lock_guard             lock(sinks_mutex_);
+  std::scoped_lock            lock(sinks_mutex_);
   removed    = sinks_.extract(id);
   auto floor = Level::error;
   for (auto const& [key, observer]: sinks_)
@@ -409,7 +409,7 @@ auto FileLog::remove_sink(SinkId id) -> void {
 auto FileLog::dispatch(Record const& record) -> void {
   std::vector<Sink> targets;
   {
-    std::lock_guard lock(sinks_mutex_);
+    std::scoped_lock lock(sinks_mutex_);
     targets.reserve(sinks_.size());
     for (auto const& [id, observer]: sinks_)
       if (observer.minimum ? record.level >= *observer.minimum : record.to_file) targets.push_back(observer.sink);
@@ -427,10 +427,10 @@ auto FileLog::flush() -> status {
 
 auto FileLog::close() -> void {
   if (consumer == this) return;
-  std::lock_guard       lifecycle(lifecycle_);
+  std::scoped_lock      lifecycle(lifecycle_);
   std::shared_ptr<Impl> old;
   {
-    std::lock_guard lock(mutex_);
+    std::scoped_lock lock(mutex_);
     old = std::move(impl_);
   }
   if (old) old->shutdown();

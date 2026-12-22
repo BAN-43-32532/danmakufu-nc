@@ -561,23 +561,21 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax) {
       focusPos    = orgFocusPos;
     }
   }
-  RECT              rcStgFrame    = stageInfo->GetStgFrameRect();
-  int               stgWidth      = rcStgFrame.right - rcStgFrame.left;
-  int               stgHeight     = rcStgFrame.bottom - rcStgFrame.top;
-  POINT             stgCenter     = {rcStgFrame.left + stgWidth / 2, rcStgFrame.top + stgHeight / 2};
-  int               invalidPriMin = infoSystem_->GetInvalidRenderPriorityMin();
-  std::vector<bool> listShotValidPriority;
-  std::vector<bool> listItemValidPriority;
-  if (bValidStage) {
-    listShotValidPriority = stageController_->GetShotManager()->GetValidRenderPriorityList();
-    listItemValidPriority = stageController_->GetItemManager()->GetValidRenderPriorityList();
-  }
-  focusPos.x         -= static_cast<float>(half(stgWidth));
-  focusPos.y         -= static_cast<float>(half(stgHeight));
-  bool     bFogEnable = false;
-  D3DCOLOR fogColor   = 0xffffffffu;
-  float    fogStart   = 0;
-  float    fogEnd     = 0;
+  RECT       rcStgFrame    = stageInfo->GetStgFrameRect();
+  int        stgWidth      = rcStgFrame.right - rcStgFrame.left;
+  int        stgHeight     = rcStgFrame.bottom - rcStgFrame.top;
+  POINT      stgCenter     = {rcStgFrame.left + stgWidth / 2, rcStgFrame.top + stgHeight / 2};
+  int        invalidPriMin = infoSystem_->GetInvalidRenderPriorityMin();
+  auto const shots         = bValidStage ? stageController_->GetShotManager() : nullptr;
+  auto const items         = bValidStage ? stageController_->GetItemManager() : nullptr;
+  auto const shot_layers   = shots ? shots->visible_priorities() : RenderPriorities{};
+  auto const item_layers   = items ? items->visible_priorities() : RenderPriorities{};
+  focusPos.x              -= static_cast<float>(half(stgWidth));
+  focusPos.y              -= static_cast<float>(half(stgHeight));
+  bool     bFogEnable      = false;
+  D3DCOLOR fogColor        = 0xffffffffu;
+  float    fogStart        = 0;
+  float    fogEnd          = 0;
   if (objectManagerStage != nullptr) {
     bFogEnable = objectManagerStage->IsFogEnable();
     fogColor   = objectManagerStage->GetFogColor();
@@ -597,8 +595,8 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax) {
   using Layer                       = flow::Layer;
   flow::render_layers(*stageInfo, {priMin, priMax}, [&](Layer layer, int iPri) {
     if (layer == Layer::enter) {
-      // Early ph3 clears the playfield after the lower-priority frame art.
-      // Narrow ArchiveFile tables predate Woo. Preserve Woo compositing for
+      // The older ANSI player clears over the frame art. Archive width is
+      // a compatibility hint, not a version stamp. Keep Woo compositing for
       // wide, mixed and loose packages, and for explicit partial renders.
       // Snapshots replay the whole scene on the transition target.
       if (bValidStage) {
@@ -632,12 +630,8 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax) {
     if (layer == Layer::stage && objectManagerStage != nullptr && !bPause) {
       std::shared_ptr<Shader> shader = objectManagerStage->GetShader(iPri);
       if (shader != nullptr) { shader->Begin(); }
-      if (iPri >= 0 && std::cmp_less(iPri, listShotValidPriority.size()) && listShotValidPriority[iPri]) {
-        stageController_->GetShotManager()->Render(iPri);
-      }
-      if (iPri >= 0 && std::cmp_less(iPri, listItemValidPriority.size()) && listItemValidPriority[iPri]) {
-        stageController_->GetItemManager()->Render(iPri);
-      }
+      if (shots && shot_layers.contains(iPri)) shots->Render(iPri);
+      if (items && item_layers.contains(iPri)) items->Render(iPri);
       if (objectManagerStage != nullptr) objectManagerStage->DrawBucket(iPri, &bClearZBufferFor2DCoordinate);
       if (shader != nullptr) { shader->End(); }
     }

@@ -325,7 +325,7 @@ struct Decoder::Impl {
   }
 };
 
-Decoder::Decoder(ByteSource source): impl_(new Impl{Input{std::move(source)}}) {}
+Decoder::Decoder(ByteSource source): impl_(std::make_unique<Impl>(Input{std::move(source)})) {}
 
 Decoder::Decoder(Decoder&&) noexcept                    = default;
 auto Decoder::operator=(Decoder&&) noexcept -> Decoder& = default;

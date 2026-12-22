@@ -388,7 +388,7 @@ auto Overlay::copy_text() const -> std::string {
 }
 
 void Overlay::attach(log::FileLog& file, std::string version, bool open, bool hide_cursor) {
-  ring_ = std::shared_ptr<log::Ring>(new log::Ring);
+  ring_ = std::make_unique<log::Ring>();
   if (file_) file_->remove_sink(sink_id_);
   show(false);
   state_.reset();

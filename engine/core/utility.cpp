@@ -425,16 +425,6 @@ std::wstring Scanner::GetString(int start, int end) {
   return source_.substr(static_cast<std::size_t>(start / 2 - 1), static_cast<std::size_t>((end - start) / 2));
 }
 
-bool Scanner::CompareMemory(int start, int end, char const* data) const {
-  return data
-      && start >= 2
-      && end >= start
-      && std::cmp_less_equal(end - 2, source_.size() * 2)
-      && std::memcmp(
-           reinterpret_cast<char const*>(source_.data()) + (start - 2), data, static_cast<std::size_t>(end - start)
-         ) == 0;
-}
-
 bool PropertyFile::Load(std::wstring const& path) {
   values_.clear();
   auto f = io::File::reader(path);

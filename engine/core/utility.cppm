@@ -244,7 +244,6 @@ class Scanner {
   void SetPointerBegin() { pointer_ = 2; }
 
   [[nodiscard]] std::wstring GetString(int start, int end);
-  [[nodiscard]] bool         CompareMemory(int start, int end, char const* data) const;
 };
 
 class PropertyFile {
