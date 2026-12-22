@@ -11,31 +11,43 @@ if len(sys.argv) < 2:
 
 for root in map(Path, sys.argv[1:]):
     for isa in ('sse2', 'avx2'):
-        images = list(root.rglob('*.' + isa))
-        assert images, (root, isa)
+        images = sorted(root.rglob('*.' + isa))
+        if not images:
+            raise SystemExit(f'{root}: no {isa} images')
         count = calls = branches = 0
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'jit.bin'
             with path.open('wb') as stream:
                 for image in images:
                     data = image.read_bytes()
-                    magic, version, key, length, checksum, abi, wide, size, fixes, pool, loops, expr, source, build = struct.unpack_from('<14Q', data)
-                    assert length == len(data) - 40 and wide < 4 and wide & 1 == (isa == 'avx2')
+                    if len(data) < 112:
+                        raise ValueError(f'{image}: truncated native header')
+                    (magic, version, key, length, _, abi, wide, size,
+                     fixes, pool, loops, expr, source, build) = struct.unpack_from('<14Q', data)
+                    if (magic != 0x3152495449524353 or version != 24 or length != len(data) - 40
+                            or wide >= 4 or wide & 1 != (isa == 'avx2')
+                            or abi != 0x444e48000000000d or source != key or not build):
+                        raise ValueError(f'{image}: invalid cache version, key or ISA')
                     start = 112 + 8 * (fixes + pool) + 4 * (loops + expr)
-                    assert abi == 0x444e48000000000d and source == key and build
-                    assert start + size < len(data) and size > 0
+                    # Native ABI 13: LoopRecord has five input slots and SiteRecord has nine words.
+                    trailer = 4 * ((3 + 4 * 5) * loops + 9 * expr) + 32
+                    if not size or start + size + trailer != len(data):
+                        raise ValueError(f'{image}: invalid native section lengths')
                     stream.write(data[start:start + size])
-            proc = subprocess.Popen(['objdump', '-D', '-b', 'binary', '-m', 'i386:x86-64',
-                                     '--no-show-raw-insn', str(path)], stdout=subprocess.PIPE, text=True)
-            for line in proc.stdout:
-                m = re.match(r'^\s*[0-9a-f]+:\s+(\S+)', line)
-                if not m:
-                    continue
-                count += 1
-                op = m[1]
-                calls += op == 'call'
-                branches += op.startswith('j') and op != 'jmp'
-                if re.match(r'v?fn?m(add|sub)|\(bad\)|\.byte', op) or (isa == 'sse2' and op.startswith('v')):
-                    raise ValueError(line)
-            assert proc.wait() == 0 and count > 0
+            command = ['objdump', '-D', '-z', '-b', 'binary', '-m', 'i386:x86-64',
+                       '--no-show-raw-insn', str(path)]
+            with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as proc:
+                for line in proc.stdout:
+                    m = re.match(r'^\s*[0-9a-f]+:\s+(\S+)', line)
+                    if not m:
+                        continue
+                    count += 1
+                    op = m[1]
+                    calls += op == 'call'
+                    branches += op.startswith('j') and op != 'jmp'
+                    if re.match(r'v?fn?m(add|sub)|\(bad\)|\.byte', op) or (isa == 'sse2' and op.startswith('v')):
+                        proc.kill()
+                        raise ValueError(line)
+                if proc.wait() != 0 or not count:
+                    raise RuntimeError(f'{root}: failed to inspect {isa} instructions')
         print(root, isa, 'images', len(images), 'instructions', count, 'calls', calls, 'branches', branches, 'FMA=0')
