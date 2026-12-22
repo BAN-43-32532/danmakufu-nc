@@ -1,4 +1,21 @@
 import std;
+import dnc.engine.core.types;
+import dnc.engine.runtime.graphics;
+import dnc.engine.render_session;
+import dnc.engine.runtime.input;
+import dnc.engine.runtime.sound;
+import dnc.engine.runtime.texture;
+import dnc.engine.runtime.host;
+import dnc.engine.audio;
+import dnc.engine.preload;
+import dnc.engine.render_types;
+import dnc.engine.geometry;
+import dnc.engine.scene;
+import dnc.engine.world;
+import dnc.engine.script.vm;
+import dnc.engine.script.file;
+import dnc.engine.script.dx_objects;
+import dnc.engine.script.dx_bindings;
 import dnc.engine.file;
 import dnc.engine.core.record;
 import dnc.engine.core.utility;
@@ -24,6 +41,297 @@ void check(bool ok, std::source_location at = std::source_location::current()) {
     std::exit(1);
   }
 }
+
+namespace dx {
+using namespace engine;
+using namespace engine::script;
+using namespace engine::runtime;
+using namespace engine::session;
+
+struct ShaderProbe {
+  int depth{};
+
+  void Begin() { ++depth; }
+
+  void End() { --depth; }
+};
+
+using Effect = std::shared_ptr<ShaderProbe>;
+
+struct Object: DxObjectState, DxRenderState {
+  std::uint32_t color{};
+
+  void SetX(double x) { position_.x = number<float>(x); }
+
+  void SetY(double y) { position_.y = number<float>(y); }
+
+  void SetZ(double z) { position_.z = number<float>(z); }
+
+  void SetColor(int r, int g, int b) { color = replace_rgb(color, r, g, b); }
+
+  void SetAlpha(int a) { color = replace_alpha(color, a); }
+};
+
+using Ref = std::shared_ptr<Object>;
+
+struct Table: DxObjectTable<Ref, TextureRef, Effect> {
+  Table(): DxObjectTable(8) {}
+
+  auto BodyColor(world::Slot slot) -> auto& { return draw_data(slot).color[slot.row]; }
+
+  void BodyAlpha(world::Slot slot, int a) { BodyColor(slot) = set_color_a(BodyColor(slot), a); }
+
+  bool Body(unsigned id) { return Resolve(id).body(); }
+
+  unsigned Index(unsigned id) { return Resolve(id).row; }
+
+  auto& DrawData(unsigned id) { return draw_data(Resolve(id)); }
+
+  void BodyAxis(int, bool, double) { check(false); }
+
+  Object* RenderAt(unsigned id) { return acquire(id).get(); }
+
+  void Primitive(unsigned id, auto apply) {
+    if (Sprite(id)) {
+      auto row = Row(id);
+      apply(&row);
+    }
+  }
+};
+
+struct Ports {
+  Services services{};
+  using TextureRef                 = runtime::TextureRef;
+  using MeshRef                    = std::shared_ptr<DxMeshState<int>>;
+  using ShaderRef                  = Effect;
+  using DxScriptObjectManager      = Table;
+  using DxBinaryFileObject         = DxBinaryFileState;
+  using DxTextFileObject           = DxTextFileState;
+  using DxSoundObject              = DxSoundState;
+  using RECT_D                     = Rect;
+  using RECT                       = Rect;
+  using Shader                     = ShaderProbe;
+  using Texture                    = TextureEntry;
+  using DxScriptShaderObject       = DxShaderState<Effect>;
+  using DxScriptObjectBase         = DxObjectState;
+  using DxScriptRenderObject       = Object;
+  using DxScriptMeshObject         = DxMeshState<int>;
+  using DxScriptTrajectoryObject3D = Trajectory3DBuffer;
+  using DxScriptPrimitiveObject2D  = Primitive2DBuffer;
+  using DxScriptSpriteListObject2D = SpriteList2DBuffer;
+  using DxScriptSpriteObject3D     = Sprite3DBuffer;
+  using DxScriptPrimitiveObject3D  = LitPrimitive3D;
+  struct DxMesh;
+  struct DxFileObject;
+  struct DxScriptPrimitiveObject;
+  struct DxScriptTextObject;
+};
+
+struct Host: DxBindings<Host, Ports> {
+  using DxBindings::DxBindings;
+  Table table;
+
+  auto& Objects() { return table; }
+};
+
+struct Label {
+  int           size{}, layout_count{};
+  std::uint32_t color{0xffffffffu};
+
+  void SetFontSize(int s) { size = s; }
+
+  void SetVertexColor(std::uint32_t c) { color = c; }
+
+  auto GetVertexColor() { return color; }
+
+  auto GetTextInfo() -> std::shared_ptr<int> {
+    ++layout_count;
+    return std::make_unique<int>(size);
+  }
+
+  auto CreateRenderObject(std::shared_ptr<int> const& info) { return info; }
+};
+
+void objects() {
+  Table table;
+  auto  add = [&](double priority) {
+    Ref obj = std::make_unique<Object>();
+    obj->SetRenderPriority(priority);
+    return table.insert_object(obj, true, [](auto const& ref, int id) { ref->idObject_ = id; });
+  };
+  int a = add(.25), b = add(.75);
+  check(table.acquire(a)->priority_index(101) == 25 && table.acquire(b)->priority_index(101) == 75);
+  Effect effect = std::make_unique<ShaderProbe>();
+  table.buckets_.set_shader_range(effect, .25, .75);
+  check(!table.prepare_render() && table.buckets_.bucket(25).size() == 1);
+  auto del     = [&](unsigned id) { table.erase_object(id, [](auto, auto&) {}); };
+  int  visited = 0;
+  table.draw_passes([&](int priority) {
+    table.draw_bucket(priority, [&](unsigned id, auto, Ref& keep) {
+      check(id == unsigned(a) && effect->depth == 1);
+      del(id);
+      del(b);
+      check(keep && keep->IsDeleted() && !table.acquire(id));
+      table.world_.compact([&](unsigned dead) {
+        table.legacy_[dead].reset();
+        table.world_.recycle(dead);
+      });
+      check(table.world_.assign(b));
+      table.legacy_[b]            = std::make_unique<Object>();
+      table.legacy_[b]->idObject_ = b;
+      table.activate_object(b, true);
+      ++visited;
+    });
+  });
+  check(visited == 1 && effect->depth == 0);
+  table.work_active(false, [&](unsigned id, auto, auto, Ref& obj) {
+    ++visited;
+    check(id == unsigned(b));
+    del(id);
+    check(obj->IsDeleted());
+  });
+  check(visited == 2 && table.valid_ids().empty());
+  Camera3D camera;
+  Camera2D flat;
+  Host     host(
+    Ports{
+      .services = {.camera = &camera, .camera2d = &flat}
+  }
+  );
+  host.Func_SetCameraFocusXYZ({1, 2, 3});
+  host.Func_Set2DCameraRatio(2.5);
+  check(host.Func_GetCameraFocusY() == 2 && host.Func_Get2DCameraRatioX() == 2.5 && flat.ratioY_ == 2.5);
+  auto& t  = host.Objects();
+  int   id = static_cast<int>(t.add_sprite(82));
+  host.Func_ObjRender_SetPosition(id, 3.5, 4, 1);
+  host.Func_ObjRender_SetColorHSV({id, 120, 255, 255});
+  host.Func_ObjRender_SetAlpha({id, 73});
+  check(t.sprites_.position[t.Index(id)].x == 3.5f);
+  auto row = t.Row(id);
+  check(row.vertices().front().diffuse_color == 0x4900ff00u);
+  host.Func_ObjPrimitive_SetVertexCount({id, -3});
+  check(row.GetVertexCount() == 4);
+  host.Func_ObjPrimitive_SetVertexPosition({id, 0, 8, 9, 1});
+  host.Func_ObjPrimitive_SetVertexPosition({id, -1, 100, 200, 0});
+  host.Func_ObjPrimitive_SetVertexPosition({id, 4, 100, 200, 0});
+  row.SetTextureData(std::make_unique<TextureEntry>());
+  host.Func_ObjPrimitive_SetVertexUVT({id, 0, 16, 8});
+  check(
+    row.vertices()[0].position.x == 7.5f
+    && row.GetVertexPosition(0).y == 9
+    && std::isfinite(row.vertices()[0].texcoord.x)
+  );
+  check(number<int>(std::numeric_limits<double>::infinity()) == 0);
+  std::array<LitVertex, 3> vertices{};
+  DxVertices<LitVertex>    editor{vertices};
+  editor.position(1, {1, 2, 3});
+  editor.tint({-1, 300, 0}, 1);
+  editor.alpha(255, 1);
+  editor.uv(3, {1, 1});
+  check(editor.position(1).z == 3 && editor.position(-1).x == 0 && vertices[1].diffuse_color == 0xff00ff00u);
+  SpriteList2DBuffer list;
+  list.destination = {0, 0, 16, 16};
+  list.source      = list.destination;
+  list.add_vertex({64, 64});
+  list.close_vertex();
+  check(list.closed && list.vertex_count() == 6);
+  DxTextState<Label, std::shared_ptr<int>, std::shared_ptr<int>> label;
+  label.SetFontSize(16);
+  label.update_text(1, 1);
+  label.update_text(1, 1);
+  check(*label.objRender_ == 16 && label.text_.layout_count == 1);
+  label.SetFontSize(32);
+  label.tint({255, 0, 0});
+  label.update_text(1, 1);
+  check(*label.objRender_ == 32 && label.text_.color == 0xffff0000u);
+  label.update_text(2, 1);
+  check(label.text_.layout_count == 3);
+  DxShaderState<Effect> shader{effect};
+  t.buckets_.set_shader_range(shader.shader_, .5, .7);
+  check(t.buckets_.shader_at(50) == effect && !t.buckets_.shader_at(49));
+}
+
+void files(std::filesystem::path const& root) {
+  DxTextFileState text;
+  auto            path = (root / "dx.txt").wstring();
+  check(text.file_.open_write(path, root.wstring()));
+  text.AddLine("AB");
+  text.AddLine("CD");
+  check(text.file_.store());
+  text.file_.close();
+  check(text.file_.open_read(path) && text.GetLineCount() == 2 && text.GetLine(-1).empty() && text.GetLine(2) == "CD");
+  text.file_.close();
+  DxBinaryFileState binary;
+  check(binary.file.open_read(path) && !binary.IsReadableSize(-1) && !binary.IsReadableSize(7));
+  check(binary.file.read_u16() == 0x4241);
+  binary.file.seek(4);
+  check(binary.file.read_u16() == 0x4443 && binary.file.read_u8() == 0);
+  binary.file.close();
+  check(std::filesystem::remove(path));
+}
+
+void catalogs() {
+  TextureCatalog textures;
+  auto           first = textures.request(L"dir/./sprite.png");
+  auto           alias = textures.request(L"dir\\sprite.png");
+  check(first.fresh && !alias.fresh && first.entry == alias.entry);
+  auto key      = first.entry->name;
+  auto canceled = textures.complete(first.entry, nullptr, [&](bool) -> ImageBytes {
+    std::jthread clear([&] {
+      check(textures.find(key) == first.entry);
+      textures.clear();
+    });
+    return std::unexpected(L"Canceled");
+  });
+  check(!canceled && !textures.find(key) && first.entry->loaded());
+  auto next = textures.reserve(key);
+  check(next.fresh && next.entry != first.entry);
+  textures.cancel(next.entry);
+  next.entry.reset();
+  check(!textures.find(key));
+  auto target = textures.target(L"RT", {640, 480});
+  check(target.fresh && target.entry->asset() && !textures.target(L"invalid", {0, 480}).entry);
+  GraphicsHost graphics(RenderHooks{});
+  check(!graphics.open(nullptr, {0, 1}, {1, 1}));
+  graphics.width  = 640;
+  graphics.height = 480;
+  graphics.set_viewport({0, 0, 640, 480});
+  graphics.set_viewport({2, 2, std::numeric_limits<int>::max(), 9});
+  check(graphics.viewport.Width == 640 && graphics.presentation_rect({1280, 720}).left == 160);
+  check(graphics.push_target(target.entry->asset()));
+  check(!graphics.push_target(std::make_unique<preload::GpuImage>()) && graphics.target == target.entry->asset());
+  check(graphics.pop_target() && !graphics.target && !graphics.pop_target());
+  audio::AudioSystem audio;
+  Player             escaped;
+  auto               wav  = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
+  auto               open = [&]() -> result<ByteSource> {
+    return ByteSource::file(wav.c_str(), {0, std::filesystem::file_size(wav)});
+  };
+  {
+    SoundCatalog sounds(audio);
+    InputHost    input;
+    Camera3D     cam;
+    Camera2D     flat;
+    Services     services{&textures, &sounds, &graphics, &input, &cam, &flat};
+    check(services.ready());
+    auto player = sounds.acquire(L"sfx", false, open);
+    auto reused = sounds.acquire(L"sfx", false, open);
+    check(player && reused && *player == *reused);
+    check(sounds.volume(audio::division::se, 60) && (*player)->SetSoundDivision(1) && !(*player)->SetSoundDivision(-1));
+    check((*player)->SetVolumeRate(70) && (*player)->SetPanRate(-10) && (*player)->Play() && (*player)->SetFade(10));
+    check((*player)->GetFadeVolumeRate() == 10 && sounds.update(true) && (*player)->GetVolumeRate() > 70);
+    check((*player)->SetAutoDelete() && (*player)->Stop() && sounds.update(false));
+    auto newer = sounds.acquire(L"sfx", false, open);
+    check(newer && *newer != *player);
+    escaped = *newer;
+    check(sounds.clear());
+  }
+  check(!escaped->Play());
+  std::vector<audio::VoiceActivity> voices;
+  audio.read_activity(voices);
+  check(std::ranges::none_of(voices, [](auto const& v) { return v.generation != 0; }));
+}
+}  // namespace dx
 
 void records(std::filesystem::path const& root) {
   using namespace engine::record;
@@ -681,6 +989,10 @@ int main() {
   auto root    = fs::temp_directory_path()
                / ("dnc-components-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
+  dx::files(root);
+  dx::objects();
+  dx::catalogs();
+  std::println("Native catalogs, object callbacks, bindings and file operations passed");
   records(root);
   utility_cases();
   configs(root);

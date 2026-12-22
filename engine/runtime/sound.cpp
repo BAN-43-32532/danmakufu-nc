@@ -8,7 +8,8 @@ using utility::PathProperty;
 SoundBus::~SoundBus() {
   for (auto handle: live | std::views::values) {
     auto result = system.destroy_voice(handle);
-    if (!result && events.failure) (*events.failure)(L"", static_cast<int>(result.error()));
+    if (!result && result.error() != error::invalid_handle && events.failure)
+      (*events.failure)(std::wstring{}, static_cast<int>(result.error()));
   }
 }
 
@@ -16,10 +17,14 @@ SoundPlayerState::~SoundPlayerState() {
   if (auto bus = bus_.lock()) {
     {
       std::scoped_lock lock(bus->gate);
-      bus->live.erase(handle_.index);
+      // Auto-delete can recycle the device slot while a script still holds the retired player.
+      auto             it = bus->live.find(handle_.index);
+      if (it == bus->live.end() || it->second.generation != handle_.generation) return;
+      bus->live.erase(it);
     }
     auto result = bus->system.destroy_voice(handle_);
-    if (!result && bus->events.failure) (*bus->events.failure)(path_, static_cast<int>(result.error()));
+    if (!result && result.error() != error::invalid_handle && bus->events.failure)
+      (*bus->events.failure)(path_, static_cast<int>(result.error()));
   }
 }
 
@@ -153,7 +158,7 @@ auto SoundCatalog::acquire(std::wstring const& path, bool unique, std::function_
   if (!handle) return std::unexpected(error::invalid_stream);
   Player           created = std::make_unique<SoundPlayerState>(bus_, *handle, path, bytes);
   std::scoped_lock lock(bus_->gate);
-  bus_->live.emplace(handle->index, *handle);
+  bus_->live.insert_or_assign(handle->index, *handle);
   if (auto p = find()) return p;
   players_[path].emplace_back(created);
   return created;
