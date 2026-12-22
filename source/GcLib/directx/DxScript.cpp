@@ -233,7 +233,7 @@ void DxScriptPrimitiveObject3D::SetRenderState()
 				int frameAnime = objMesh->GetAnimeFrame();
 				std::wstring nameAnime = objMesh->GetAnimeName();
 				ref_count_ptr<DxMesh> mesh = objMesh->GetMesh();
-				woo::Mat4 mat = mesh->GetAnimationMatrix(nameAnime, frameAnime, nameRelativeBone_);
+				woo::Mat4 mat = mesh->bone({nameAnime,static_cast<double>(frameAnime)}, nameRelativeBone_);
 				objRender_->SetRalativeMatrix(mat);
 			}
 		}
@@ -307,7 +307,7 @@ void DxScriptTrajectoryObject3D::Work()
 				int frameAnime = objMesh->GetAnimeFrame();
 				std::wstring nameAnime = objMesh->GetAnimeName();
 				ref_count_ptr<DxMesh> mesh = objMesh->GetMesh();
-				woo::Mat4 matAnime = mesh->GetAnimationMatrix(nameAnime, frameAnime, nameRelativeBone_);
+				woo::Mat4 matAnime = mesh->bone({nameAnime,static_cast<double>(frameAnime)}, nameRelativeBone_);
 
 				TrajectoryObject3D* objRender = GetObjectPointer();
 				objRender->AddPoint(matAnime);
@@ -359,7 +359,15 @@ void DxScriptMeshObject::Render()
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	bool bEnvFogEnable = graphics->IsFogEnable();
 	SetRenderState();
-	mesh_->Render(anime_, time_);
+	auto camera=graphics->GetCamera2D();
+    auto view=camera->GetMatrix();
+    auto shader=mesh_->skinned_?mesh_->skin_:mesh_->shader_;
+    mesh_->draw({{graphics->session,camera->IsEnable()?&view:nullptr},{anime_,static_cast<double>(time_)},shader.GetPointer()},
+        [&](engine::session::VertexStream v,TextureData const* texture){
+            if(shader!=NULL)shader->Begin();
+            graphics->session.draw_data(int(v.primitive),v.count,v.vertices,v.indices,texture,v.format,v.sprite);
+            if(shader!=NULL)shader->End();
+        });
 
 	//フォグの状態をリセット
 	if (bEnvFogEnable)
@@ -370,11 +378,8 @@ void DxScriptMeshObject::SetRenderState()
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	bool bEnvFogEnable = graphics->IsFogEnable();
 
-	mesh_->SetPosition(position_);
-	mesh_->SetAngle(angle_);
-	mesh_->SetScale(scale_);
-	mesh_->SetColor(color_);
-	mesh_->SetCoordinate2D(bCoordinate2D_);
+	_UpdateMeshState();
+	mesh_->screen=bCoordinate2D_;
 
 	graphics->SetLightingEnable(true);
 	graphics->SetZWriteEnalbe(bZWrite_);
@@ -393,7 +398,7 @@ void DxScriptMeshObject::SetShader(gstd::ref_count_ptr<Shader> shader)
 {
 	if (mesh_ == NULL)
 		return;
-	mesh_->SetShader(shader);
+	mesh_->shader_=std::move(shader);
 }
 
 /**********************************************************
@@ -636,7 +641,7 @@ void DxScriptObjectManager::DrawBucket(DirectGraphics* graphics,int index,bool* 
         if(obj==NULL)return;
         if(cleared&&!*cleared)if(auto* m=dynamic_cast<DxScriptMeshObject*>(obj.GetPointer())){
             auto mesh=m->GetMesh();
-            if(mesh!=NULL&&mesh->IsCoordinate2D()){graphics->clear_depth();*cleared=true;}
+            if(mesh!=NULL&&mesh->screen){graphics->clear_depth();*cleared=true;}
         }
         obj->Render();
     });

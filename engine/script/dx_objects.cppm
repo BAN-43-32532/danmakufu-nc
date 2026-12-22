@@ -120,10 +120,10 @@ struct DxMeshState {
 
   void update_mesh(DxRenderState const& pose) {
     if (mesh_ == nullptr) return;
-    mesh_->SetPosition(pose.position_);
-    mesh_->SetAngle(pose.angle_);
-    mesh_->SetScale(pose.scale_);
-    mesh_->SetColor(color_);
+    mesh_->position_ = pose.position_;
+    mesh_->angle_    = pose.angle_;
+    mesh_->scale_    = pose.scale_;
+    mesh_->color     = color_;
   }
 };
 

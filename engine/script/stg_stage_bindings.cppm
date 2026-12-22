@@ -199,11 +199,13 @@ class StgStageBindings {
     if (!script || !args || !script->stageController_ || script->objManager_ == nullptr) return Host::ID_INVALID;
     StgStageController* stageController = script->stageController_;
 
+    auto* shots = stageController->GetShotManager();
+    if (!shots) return Host::ID_INVALID;
     auto&    world = static_cast<StgStageScriptObjectManager&>(script->Objects());
     int      id    = world.AddNormal(script->GetScriptID());
     ShotView obj(world, id);
     if (id != Host::ID_INVALID) {
-      stageController->GetShotManager()->AddShot(obj);
+      shots->AddShot(obj);
       double posX      = args[0];
       double posY      = args[1];
       double speed     = args[2];
@@ -1895,7 +1897,9 @@ class StgStageBindings {
     if (!self_stage().CheckRunInMainThread()) return {};
     auto* stage   = self_stage().stageController_;
     auto  objects = stage->GetMainObjectManager();
-    int   id      = stage->GetItemManager()->CreateItem(StgItemManager::ITEM_SCORE, self_stage().GetScriptID());
+    auto* items   = stage->GetItemManager();
+    if (objects == nullptr || !items) return Host::ID_INVALID;
+    int id = items->CreateItem(StgItemManager::ITEM_SCORE, self_stage().GetScriptID());
     if (id == Host::ID_INVALID) return id;
     auto* move = objects->Movement(id);
     if (!move) return Host::ID_INVALID;

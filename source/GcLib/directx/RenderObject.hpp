@@ -230,27 +230,17 @@ protected:
 //DxMesh
 **********************************************************/
 class DxMesh : public engine::runtime::MeshInstance {
+public:
     bool skinned_{};
     std::wstring path_;
-    gstd::ref_count_ptr<Shader> shader_;
-public:
+    gstd::ref_count_ptr<Shader> shader_,skin_;
     explicit DxMesh(bool skinned);
     bool CreateFromFile(std::wstring path);
-    void Render(std::wstring const& animation,int time);
-    woo::Mat4 GetAnimationMatrix(std::wstring const& animation,double time,std::wstring const& name);
-    std::wstring GetPath();
-    void SetPosition(woo::Vec3 pos);
-    void SetAngle(woo::Vec3 angle);
-    void SetScale(woo::Vec3 scale);
-    void SetColor(D3DCOLOR c);
-    void SetCoordinate2D(bool enabled);
-    bool IsCoordinate2D() const;
-    void SetShader(gstd::ref_count_ptr<Shader> shader);
 };
 class DxMeshManager : public engine::runtime::MeshCatalog {
     static DxMeshManager* thisBase_;
 public:
-    static DxMeshManager* GetBase();
+    static DxMeshManager* GetBase() { return thisBase_; }
     virtual ~DxMeshManager();
     virtual bool Initialize();
 };

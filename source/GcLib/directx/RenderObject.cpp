@@ -148,22 +148,10 @@ void TrajectoryObject3D::Render(){
 
 
 DxMeshManager* DxMeshManager::thisBase_ = nullptr;
-DxMeshManager* DxMeshManager::GetBase(){return thisBase_;}
 DxMeshManager::~DxMeshManager(){if(thisBase_==this)thisBase_=nullptr;}
 bool DxMeshManager::Initialize(){thisBase_=this;return true;}
 
 DxMesh::DxMesh(bool skinned):skinned_(skinned){}
-void DxMesh::SetPosition(woo::Vec3 pos){position_=pos;}
-void DxMesh::SetAngle(woo::Vec3 angle){angle_=angle;}
-void DxMesh::SetScale(woo::Vec3 scale){scale_=scale;}
-void DxMesh::SetColor(D3DCOLOR c){color=c;}
-void DxMesh::SetCoordinate2D(bool enabled){screen=enabled;}
-bool DxMesh::IsCoordinate2D() const{return screen;}
-void DxMesh::SetShader(ref_count_ptr<Shader> shader){shader_=std::move(shader);}
-std::wstring DxMesh::GetPath(){return asset?path_:L"";}
-woo::Mat4 DxMesh::GetAnimationMatrix(std::wstring const& animation,double time,std::wstring const& name){
-    return bone({animation,time},name);
-}
 bool DxMesh::CreateFromFile(std::wstring path){
     auto* manager=DxMeshManager::GetBase();
     if(path.empty()||!manager||!FileManager::GetBase())return false;
@@ -177,8 +165,8 @@ bool DxMesh::CreateFromFile(std::wstring path){
         using engine::runtime::MeshKind;
         auto parsed=engine::runtime::parse_mesh({bytes,PathProperty::GetFileDirectory(key),skinned_?MeshKind::skinned:MeshKind::plain},
             [](std::wstring const& file)->engine::runtime::TextureRef{
-                auto t=TextureManager::GetBase()->CreateFromFile(file);
-                return t!=NULL?t->SharedData():nullptr;
+                Texture texture;
+                return texture.CreateFromFile(file)?texture.SharedData():nullptr;
             });
         if(parsed)Logger::WriteTop(std::wstring(skinned_?L"ElfreinaMesh":L"MetasequoiaMesh")+L": Mesh loaded. ["+PathProperty::ReduceModuleDirectory(key)+L"]");
         return parsed;
@@ -189,18 +177,6 @@ bool DxMesh::CreateFromFile(std::wstring path){
     }
     asset=*result;
     path_=std::move(key);
+    if(skinned_)if(auto* shaders=ShaderManager::GetBase())skin_=shaders->GetDefaultSkinnedMeshShader();
     return true;
-}
-void DxMesh::Render(std::wstring const& animation,int time){
-    auto* graph=DirectGraphics::GetBase();
-    if(!graph||!asset)return;
-    auto camera=graph->GetCamera2D();
-    auto view=camera->GetMatrix();
-    auto shader=skinned_?ShaderManager::GetBase()->GetDefaultSkinnedMeshShader():shader_;
-    draw({{graph->session,camera->IsEnable()?&view:nullptr},{animation,static_cast<double>(time)},shader.GetPointer()},
-        [&](engine::session::VertexStream v,TextureData const* texture){
-            if(shader!=NULL)shader->Begin();
-            graph->session.draw_data(int(v.primitive),v.count,v.vertices,v.indices,texture,v.format,v.sprite);
-            if(shader!=NULL)shader->End();
-        });
 }

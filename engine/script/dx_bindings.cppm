@@ -2218,7 +2218,7 @@ class DxBindings {
     if (obj == nullptr) return res;
     DxMesh* mesh = dx_pointer(ports, obj->mesh_);
     if (mesh == nullptr) return res;
-    res = mesh->GetPath();
+    if (mesh->asset) res = mesh->path_;
     return res;
   }
 
