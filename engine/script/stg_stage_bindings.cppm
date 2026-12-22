@@ -245,6 +245,7 @@ class StgStageBindings {
       if (objects == nullptr) return Host::ID_INVALID;
       auto* mover = objects->Movement(id);
       if (!mover) return Host::ID_INVALID;
+      if (!mover->GetPattern()) return Host::ID_INVALID;
       mover->SetPositionX(x);
       mover->SetPositionY(y);
       objects->items_.score[objects->Index(id)] = score;
@@ -252,6 +253,8 @@ class StgStageBindings {
       mover->GetPattern()->SetToPosition({double(dest.x), double(dest.y)});
       if (custom) {
         items->SetImage(id, type);
+        mover = objects->Movement(id);
+        if (!mover || !mover->GetPattern()) return Host::ID_INVALID;
         mover->GetPattern()->SetItemMoveType(StgMovePattern::MOVE_TOPOSITION_A);
       }
     }
@@ -332,7 +335,10 @@ class StgStageBindings {
     using PathProperty      = typename Ports::PathProperty;
     using ScriptInformation = typename Ports::ScriptInformation;
     if (!self_stage().stageController_) return {};
-    Ref<ScriptInformation> infoMain = self_stage().stageController_->GetStageInformation()->GetMainScriptInformation();
+    auto const stage_info = self_stage().stageController_->GetStageInformation();
+    if (stage_info == nullptr) return {};
+    Ref<ScriptInformation> infoMain = stage_info->GetMainScriptInformation();
+    if (infoMain == nullptr) return {};
 
     std::wstring path = infoMain->GetScriptPath();
     path              = PathProperty::GetUnique(path);
@@ -344,7 +350,10 @@ class StgStageBindings {
     using PathProperty      = typename Ports::PathProperty;
     using ScriptInformation = typename Ports::ScriptInformation;
     if (!self_stage().stageController_) return {};
-    Ref<ScriptInformation> infoMain = self_stage().stageController_->GetStageInformation()->GetMainScriptInformation();
+    auto const stage_info = self_stage().stageController_->GetStageInformation();
+    if (stage_info == nullptr) return {};
+    Ref<ScriptInformation> infoMain = stage_info->GetMainScriptInformation();
+    if (infoMain == nullptr) return {};
 
     std::wstring path = infoMain->GetScriptPath();
     path              = PathProperty::GetUnique(path);
@@ -391,6 +400,7 @@ class StgStageBindings {
     using StgStageInformation = typename Ports::StgStageInformation;
     if (!self_stage().stageController_) return;
     Ref<StgStageInformation> info = self_stage().stageController_->GetStageInformation();
+    if (info == nullptr) return;
 
     if (info != nullptr && valid_priority(pri)) info->SetItemObjectPriority(pri);
   }
@@ -399,31 +409,40 @@ class StgStageBindings {
     using StgStageInformation = typename Ports::StgStageInformation;
     if (!self_stage().stageController_) return;
     Ref<StgStageInformation> info = self_stage().stageController_->GetStageInformation();
+    if (info == nullptr) return;
 
     if (info != nullptr && valid_priority(pri)) info->SetShotObjectPriority(pri);
   }
 
   auto Func_GetStgFrameRenderPriorityMinI() -> double {
     if (!self_stage().stageController_) return {};
-    double res = self_stage().stageController_->GetStageInformation()->GetStgFrameMinPriority();
+    auto const stage_info = self_stage().stageController_->GetStageInformation();
+    if (stage_info == nullptr) return {};
+    double res = stage_info->GetStgFrameMinPriority();
     return res;
   }
 
   auto Func_GetStgFrameRenderPriorityMaxI() -> double {
     if (!self_stage().stageController_) return {};
-    double res = self_stage().stageController_->GetStageInformation()->GetStgFrameMaxPriority();
+    auto const stage_info = self_stage().stageController_->GetStageInformation();
+    if (stage_info == nullptr) return {};
+    double res = stage_info->GetStgFrameMaxPriority();
     return res;
   }
 
   auto Func_GetItemRenderPriorityI() -> double {
     if (!self_stage().stageController_) return {};
-    double res = self_stage().stageController_->GetStageInformation()->GetItemObjectPriority();
+    auto const stage_info = self_stage().stageController_->GetStageInformation();
+    if (stage_info == nullptr) return {};
+    double res = stage_info->GetItemObjectPriority();
     return res;
   }
 
   auto Func_GetShotRenderPriorityI() -> double {
     if (!self_stage().stageController_) return {};
-    double res = self_stage().stageController_->GetStageInformation()->GetShotObjectPriority();
+    auto const stage_info = self_stage().stageController_->GetStageInformation();
+    if (stage_info == nullptr) return {};
+    double res = stage_info->GetShotObjectPriority();
     return res;
   }
 
@@ -448,7 +467,9 @@ class StgStageBindings {
 
   auto Func_GetCameraFocusPermitPriorityI() -> double {
     if (!self_stage().stageController_) return {};
-    double res = self_stage().stageController_->GetStageInformation()->GetCameraFocusPermitPriority();
+    auto const stage_info = self_stage().stageController_->GetStageInformation();
+    if (stage_info == nullptr) return {};
+    double res = stage_info->GetCameraFocusPermitPriority();
     return res;
   }
 
@@ -459,6 +480,7 @@ class StgStageBindings {
     StgSystemController* systemController = self_stage().stageController_->GetSystemController();
 
     Ref<StgStageInformation> info = self_stage().stageController_->GetStageInformation();
+    if (info == nullptr) return;
     info->SetEnd();
   }
 
@@ -853,6 +875,7 @@ class StgStageBindings {
     using StgIntersectionManager = typename Ports::StgIntersectionManager;
     if (!self_stage().stageController_) return {};
     StgIntersectionManager* interSectionManager = self_stage().stageController_->GetIntersectionManager();
+    if (interSectionManager == nullptr) return {};
 
     std::vector<double> listLD;
     auto const*         listPoint = interSectionManager->GetAllEnemyTargetPoint();
@@ -871,6 +894,7 @@ class StgStageBindings {
     using POINT                  = typename Ports::POINT;
     if (!self_stage().stageController_) return {};
     StgIntersectionManager* interSectionManager = self_stage().stageController_->GetIntersectionManager();
+    if (interSectionManager == nullptr) return {};
 
     std::vector<ScriptValue> listV;
     auto const*              listPoint = interSectionManager->GetAllEnemyTargetPoint();
@@ -899,6 +923,7 @@ class StgStageBindings {
     using POINT                  = typename Ports::POINT;
     if (!self_stage().stageController_) return {};
     StgIntersectionManager* intersectionManager = self_stage().stageController_->GetIntersectionManager();
+    if (intersectionManager == nullptr) return {};
 
     struct SortDistance {
       static std::vector<POINT>
@@ -986,7 +1011,8 @@ class StgStageBindings {
       int                           enemyY = number<int>(obj->GetPositionY());
 
       StgIntersectionManager* interSectionManager = self_stage().stageController_->GetIntersectionManager();
-      auto const*             listPoint           = interSectionManager->GetAllEnemyTargetPoint();
+      if (interSectionManager == nullptr) return {};
+      auto const* listPoint = interSectionManager->GetAllEnemyTargetPoint();
       for (std::size_t iPoint = 0; iPoint < listPoint->size(); iPoint++) {
         auto const& target = listPoint->at(iPoint);
         if (target.GetObjectID() != id) continue;
@@ -1030,7 +1056,8 @@ class StgStageBindings {
       std::map<std::int64_t, POINT> mapPos;
 
       StgIntersectionManager* interSectionManager = self_stage().stageController_->GetIntersectionManager();
-      auto const*             listPoint           = interSectionManager->GetAllEnemyTargetPoint();
+      if (interSectionManager == nullptr) return {};
+      auto const* listPoint = interSectionManager->GetAllEnemyTargetPoint();
       for (std::size_t iPoint = 0; iPoint < listPoint->size(); iPoint++) {
         auto const& target = listPoint->at(iPoint);
         if (target.GetObjectID() != id) continue;
@@ -1057,6 +1084,7 @@ class StgStageBindings {
     using StgShotManager = typename Ports::StgShotManager;
     if (!self_stage().stageController_) return {};
     StgShotManager* shotManager = self_stage().stageController_->GetShotManager();
+    if (shotManager == nullptr) return {};
 
     path = PathProperty::GetUnique(path);
 
@@ -1070,6 +1098,7 @@ class StgStageBindings {
     using StgShotManager = typename Ports::StgShotManager;
     if (!self_stage().stageController_) return {};
     StgShotManager* shotManager = self_stage().stageController_->GetShotManager();
+    if (shotManager == nullptr) return {};
 
     path = PathProperty::GetUnique(path);
 
@@ -1101,9 +1130,9 @@ class StgStageBindings {
     case Host::TYPE_ITEM     : typeTo = StgShotManager::TO_TYPE_ITEM; break;
     }
 
-    self_stage().stageController_->GetShotManager()->DeleteInCircle(
-      typeDel, typeTo, ShotView::OWNER_ENEMY, 0, 0, 256 * 256
-    );
+    auto* const manager = self_stage().stageController_->GetShotManager();
+    if (!manager) return;
+    manager->DeleteInCircle(typeDel, typeTo, ShotView::OWNER_ENEMY, 0, 0, 256 * 256);
   }
 
   struct DeleteShotInCircleArgs {
@@ -1132,9 +1161,9 @@ class StgStageBindings {
     case Host::TYPE_ITEM     : typeTo = StgShotManager::TO_TYPE_ITEM; break;
     }
 
-    self_stage().stageController_->GetShotManager()->DeleteInCircle(
-      typeDel, typeTo, ShotView::OWNER_ENEMY, posX, posY, radius
-    );
+    auto* const manager = self_stage().stageController_->GetShotManager();
+    if (!manager) return;
+    manager->DeleteInCircle(typeDel, typeTo, ShotView::OWNER_ENEMY, posX, posY, radius);
   }
 
   struct CreateShotA1Args {
@@ -1171,11 +1200,13 @@ class StgStageBindings {
     auto& [posX, posY, speed, angle, accele, maxSpeed, idShot, delay] = params;
     using ShotView                                                    = typename Host::ShotViewType;
     if (!self_stage().stageController_) return {};
+    auto* const manager = self_stage().stageController_->GetShotManager();
+    if (!manager) return Host::ID_INVALID;
     auto&    world = self_stage().stage_objects();
     int      id    = world.AddNormal(self_stage().GetScriptID());
     ShotView obj(world, id);
     if (id != Host::ID_INVALID) {
-      self_stage().stageController_->GetShotManager()->AddShot(obj);
+      manager->AddShot(obj);
       int typeOwner =
         self_stage().GetScriptType() == Host::TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
@@ -1210,6 +1241,8 @@ class StgStageBindings {
     auto& [tId, speed, angle, idShot, delay] = params;
     using ShotView                           = typename Host::ShotViewType;
     if (!self_stage().stageController_) return {};
+    auto* const manager = self_stage().stageController_->GetShotManager();
+    if (!manager) return Host::ID_INVALID;
     math::Vec3 target;
     if (!self_stage().Objects().Position(tId, target)) return number<double>(Host::ID_INVALID);
 
@@ -1220,7 +1253,7 @@ class StgStageBindings {
     int      id    = world.AddNormal(self_stage().GetScriptID());
     ShotView obj(world, id);
     if (id != Host::ID_INVALID) {
-      self_stage().stageController_->GetShotManager()->AddShot(obj);
+      manager->AddShot(obj);
       int typeOwner =
         self_stage().GetScriptType() == Host::TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
@@ -1252,11 +1285,13 @@ class StgStageBindings {
     using ShotView                                    = typename Host::ShotViewType;
     using StgMovePattern                              = stg::MovePattern;
     if (!self_stage().stageController_) return {};
+    auto* const manager = self_stage().stageController_->GetShotManager();
+    if (!manager) return Host::ID_INVALID;
     auto&    world = self_stage().stage_objects();
     int      id    = world.AddNormal(self_stage().GetScriptID());
     ShotView obj(world, id);
     if (id != Host::ID_INVALID) {
-      self_stage().stageController_->GetShotManager()->AddShot(obj);
+      manager->AddShot(obj);
       int typeOwner =
         self_stage().GetScriptType() == Host::TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
@@ -1295,11 +1330,13 @@ class StgStageBindings {
     using ShotView       = typename Host::ShotViewType;
     using StgMovePattern = stg::MovePattern;
     if (!self_stage().stageController_) return {};
+    auto* const manager = self_stage().stageController_->GetShotManager();
+    if (!manager) return Host::ID_INVALID;
     auto&    world = self_stage().stage_objects();
     int      id    = world.AddNormal(self_stage().GetScriptID());
     ShotView obj(world, id);
     if (id != Host::ID_INVALID) {
-      self_stage().stageController_->GetShotManager()->AddShot(obj);
+      manager->AddShot(obj);
       int typeOwner =
         self_stage().GetScriptType() == Host::TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
@@ -1337,6 +1374,8 @@ class StgStageBindings {
     using ShotView                             = typename Host::ShotViewType;
     using StgMovePattern                       = stg::MovePattern;
     if (!self_stage().stageController_) return {};
+    auto* const manager = self_stage().stageController_->GetShotManager();
+    if (!manager) return Host::ID_INVALID;
     math::Vec3 target;
     if (!self_stage().Objects().Position(tId, target)) return number<double>(Host::ID_INVALID);
 
@@ -1347,7 +1386,7 @@ class StgStageBindings {
     int      id    = world.AddNormal(self_stage().GetScriptID());
     ShotView obj(world, id);
     if (id != Host::ID_INVALID) {
-      self_stage().stageController_->GetShotManager()->AddShot(obj);
+      manager->AddShot(obj);
       int typeOwner =
         self_stage().GetScriptType() == Host::TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
@@ -1383,11 +1422,13 @@ class StgStageBindings {
     auto& [posX, posY, speed, angle, length, width, idShot, delay] = params;
     using ShotView                                                 = typename Host::ShotViewType;
     if (!self_stage().stageController_) return {};
+    auto* const manager = self_stage().stageController_->GetShotManager();
+    if (!manager) return Host::ID_INVALID;
     auto&    world = self_stage().stage_objects();
     int      id    = world.AddNormal(self_stage().GetScriptID(), true, ShotView::Beam::loose);
     ShotView obj(world, id);
     if (id != Host::ID_INVALID) {
-      self_stage().stageController_->GetShotManager()->AddShot(obj);
+      manager->AddShot(obj);
       int typeOwner =
         self_stage().GetScriptType() == Host::TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
@@ -1422,11 +1463,13 @@ class StgStageBindings {
     auto& [posX, posY, angle, length, width, deleteFrame, idShot, delay] = params;
     using ShotView                                                       = typename Host::ShotViewType;
     if (!self_stage().stageController_) return {};
+    auto* const manager = self_stage().stageController_->GetShotManager();
+    if (!manager) return Host::ID_INVALID;
     auto&    world = self_stage().stage_objects();
     int      id    = world.AddNormal(self_stage().GetScriptID(), true, ShotView::Beam::straight);
     ShotView obj(world, id);
     if (id != Host::ID_INVALID) {
-      self_stage().stageController_->GetShotManager()->AddShot(obj);
+      manager->AddShot(obj);
       int typeOwner =
         self_stage().GetScriptType() == Host::TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
@@ -1460,11 +1503,13 @@ class StgStageBindings {
     auto& [posX, posY, speed, angle, length, width, idShot, delay] = params;
     using ShotView                                                 = typename Host::ShotViewType;
     if (!self_stage().stageController_) return {};
+    auto* const manager = self_stage().stageController_->GetShotManager();
+    if (!manager) return Host::ID_INVALID;
     auto&    world = self_stage().stage_objects();
     int      id    = world.AddNormal(self_stage().GetScriptID(), true, ShotView::Beam::curve);
     ShotView obj(world, id);
     if (id != Host::ID_INVALID) {
-      self_stage().stageController_->GetShotManager()->AddShot(obj);
+      manager->AddShot(obj);
       int typeOwner =
         self_stage().GetScriptType() == Host::TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
@@ -1513,7 +1558,9 @@ class StgStageBindings {
     int typeTarget = self_stage().GetScriptType() == Host::TYPE_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT
                                                                        : StgIntersectionTarget::TYPE_ENEMY_SHOT;
 
-    self_stage().stageController_->GetIntersectionManager()->AddTarget(
+    auto* const manager = self_stage().stageController_->GetIntersectionManager();
+    if (!manager) return;
+    manager->AddTarget(
       collision::Circle{double(px), double(py), double(radius)},
       {0, 0, collision::OwnerKind::detached, static_cast<collision::TargetType>(typeTarget)}
     );
@@ -1535,7 +1582,9 @@ class StgStageBindings {
     int typeTarget = self_stage().GetScriptType() == Host::TYPE_PLAYER ? StgIntersectionTarget::TYPE_PLAYER_SHOT
                                                                        : StgIntersectionTarget::TYPE_ENEMY_SHOT;
 
-    self_stage().stageController_->GetIntersectionManager()->AddTarget(
+    auto* const manager = self_stage().stageController_->GetIntersectionManager();
+    if (!manager) return;
+    manager->AddTarget(
       collision::Segment({double(px1), double(py1)}, {double(px2), double(py2)}, double(width)),
       {0, 0, collision::OwnerKind::detached, static_cast<collision::TargetType>(typeTarget)}
     );
@@ -1554,6 +1603,7 @@ class StgStageBindings {
     using StgShotManager   = typename Ports::StgShotManager;
     if (!self_stage().stageController_) return {};
     StgShotManager* shotManager = self_stage().stageController_->GetShotManager();
+    if (shotManager == nullptr) return {};
     int typeOwner = self_stage().GetScriptType() == Host::TYPE_PLAYER ? ShotView::OWNER_ENEMY : ShotView::OWNER_PLAYER;
 
     std::vector<int> listID = shotManager->GetShotIdInCircle(typeOwner, px, py, radius);
@@ -1574,6 +1624,7 @@ class StgStageBindings {
     using StgShotManager           = typename Ports::StgShotManager;
     if (!self_stage().stageController_) return {};
     StgShotManager* shotManager = self_stage().stageController_->GetShotManager();
+    if (shotManager == nullptr) return {};
 
     int typeOwner = ShotView::OWNER_NULL;
     switch (target) {
@@ -1615,6 +1666,7 @@ class StgStageBindings {
     using StgShotManager = typename Ports::StgShotManager;
     if (!self_stage().stageController_) return {};
     StgShotManager* shotManager = self_stage().stageController_->GetShotManager();
+    if (shotManager == nullptr) return {};
 
     int typeOwner = ShotView::OWNER_NULL;
     switch (target) {
@@ -1672,8 +1724,10 @@ class StgStageBindings {
     using D3DCOLOR                   = typename Ports::D3DCOLOR;
     if (!self_stage().stageController_) return {};
     Ref<StgStageInformation> infoStage = self_stage().stageController_->GetStageInformation();
+    if (infoStage == nullptr) return {};
 
-    StgShotManager*  shotManager = self_stage().stageController_->GetShotManager();
+    StgShotManager* shotManager = self_stage().stageController_->GetShotManager();
+    if (shotManager == nullptr) return {};
     StgShotDataList* dataList =
       (target == Host::TARGET_PLAYER) ? shotManager->GetPlayerShotDataList() : shotManager->GetEnemyShotDataList();
 
@@ -1855,6 +1909,7 @@ class StgStageBindings {
     using StgItemManager = typename Ports::StgItemManager;
     if (!self_stage().stageController_) return;
     StgItemManager* itemManager = self_stage().stageController_->GetItemManager();
+    if (itemManager == nullptr) return;
     itemManager->CollectItemsAll();
   }
 
@@ -1862,6 +1917,7 @@ class StgStageBindings {
     using StgItemManager = typename Ports::StgItemManager;
     if (!self_stage().stageController_) return;
     StgItemManager* itemManager = self_stage().stageController_->GetItemManager();
+    if (itemManager == nullptr) return;
 
     itemManager->CollectItemsByType(type);
   }
@@ -1879,6 +1935,7 @@ class StgStageBindings {
     using StgItemManager = typename Ports::StgItemManager;
     if (!self_stage().stageController_) return;
     StgItemManager* itemManager = self_stage().stageController_->GetItemManager();
+    if (itemManager == nullptr) return;
 
     DxCircle circle(cx, cy, cr);
     itemManager->CollectItemsInCircle(circle);
@@ -1888,6 +1945,7 @@ class StgStageBindings {
     using StgItemManager = typename Ports::StgItemManager;
     if (!self_stage().stageController_) return;
     StgItemManager* itemManager = self_stage().stageController_->GetItemManager();
+    if (itemManager == nullptr) return;
 
     itemManager->CancelCollectItems();
   }
@@ -1915,6 +1973,7 @@ class StgStageBindings {
     using StgItemManager = typename Ports::StgItemManager;
     if (!self_stage().stageController_) return;
     StgItemManager* itemManager = self_stage().stageController_->GetItemManager();
+    if (itemManager == nullptr) return;
 
     itemManager->SetDefaultBonusItemEnable(bEnable);
   }
@@ -1924,6 +1983,7 @@ class StgStageBindings {
     using StgItemManager = typename Ports::StgItemManager;
     if (!self_stage().stageController_) return {};
     StgItemManager* itemManager = self_stage().stageController_->GetItemManager();
+    if (itemManager == nullptr) return {};
 
     path = PathProperty::GetUnique(path);
 
@@ -1936,6 +1996,7 @@ class StgStageBindings {
     using StgItemManager = typename Ports::StgItemManager;
     if (!self_stage().stageController_) return {};
     StgItemManager* itemManager = self_stage().stageController_->GetItemManager();
+    if (itemManager == nullptr) return {};
 
     path = PathProperty::GetUnique(path);
 
@@ -2510,6 +2571,7 @@ class StgStageBindings {
     using StgIntersectionManager = typename Ports::StgIntersectionManager;
     if (!self_stage().stageController_) return;
     StgIntersectionManager* intersectionManager = self_stage().stageController_->GetIntersectionManager();
+    if (intersectionManager == nullptr) return;
 
     Local<StgEnemyObject> obj = Local<StgEnemyObject>::DownCast(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
@@ -2533,6 +2595,7 @@ class StgStageBindings {
     using StgIntersectionManager = typename Ports::StgIntersectionManager;
     if (!self_stage().stageController_) return;
     StgIntersectionManager* intersectionManager = self_stage().stageController_->GetIntersectionManager();
+    if (intersectionManager == nullptr) return;
 
     Local<StgEnemyObject> obj = Local<StgEnemyObject>::DownCast(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
@@ -2574,8 +2637,9 @@ class StgStageBindings {
       if (!enemyManager->SetBossSceneObject(objScene))
         return self_stage().RaiseError(L"ObjEnemyBossScene already exists.");
       objScene->Activate();
-      if (self_stage().stageController_->GetSystemInformation()->IsError())
-        return self_stage().RaiseError(self_stage().stageController_->GetSystemInformation()->GetErrorMessage());
+      auto const system_info = self_stage().stageController_->GetSystemInformation();
+      if (system_info == nullptr) return;
+      if (system_info->IsError()) return self_stage().RaiseError(system_info->GetErrorMessage());
       self_stage().ActivateObject(objScene->GetObjectID(), true);
     }
   }
@@ -2810,6 +2874,7 @@ class StgStageBindings {
       }
 
       StgShotManager* shotManager = self_stage().stageController_->GetShotManager();
+      if (shotManager == nullptr) return;
       shotManager->AddShot(objShot);
 
       self_stage().ActivateObject(objShot->GetObjectID(), true);
@@ -3000,10 +3065,10 @@ class StgStageBindings {
     if (obj->GetDelay() > 0) return;
 
     obj->SetUserIntersectionMode(true);
-    int px = number<int>(obj->GetPositionX()), py = number<int>(obj->GetPositionY());
-    self_stage().stageController_->GetIntersectionManager()->AddTarget(
-      collision::Circle{double(px), double(py), double(radius)}, obj.RegisterTarget()
-    );
+    int         px = number<int>(obj->GetPositionX()), py = number<int>(obj->GetPositionY());
+    auto* const manager = self_stage().stageController_->GetIntersectionManager();
+    if (!manager) return;
+    manager->AddTarget(collision::Circle{double(px), double(py), double(radius)}, obj.RegisterTarget());
   }
 
   struct ObjShot_SetIntersectionCircleA2Args {
@@ -3024,9 +3089,9 @@ class StgStageBindings {
     if (obj->GetDelay() > 0) return;
 
     obj->SetUserIntersectionMode(true);
-    self_stage().stageController_->GetIntersectionManager()->AddTarget(
-      collision::Circle{double(px), double(py), double(radius)}, obj.RegisterTarget()
-    );
+    auto* const manager = self_stage().stageController_->GetIntersectionManager();
+    if (!manager) return;
+    manager->AddTarget(collision::Circle{double(px), double(py), double(radius)}, obj.RegisterTarget());
   }
 
   struct ObjShot_SetIntersectionLineArgs {
@@ -3049,7 +3114,9 @@ class StgStageBindings {
     if (obj->GetDelay() > 0) return;
 
     obj->SetUserIntersectionMode(true);
-    self_stage().stageController_->GetIntersectionManager()->AddTarget(
+    auto* const manager = self_stage().stageController_->GetIntersectionManager();
+    if (!manager) return;
+    manager->AddTarget(
       collision::Segment({double(px1), double(py1)}, {double(px2), double(py2)}, double(width)), obj.RegisterTarget()
     );
   }
@@ -3309,17 +3376,20 @@ class StgStageBindings {
     using StgItemManager = typename Ports::StgItemManager;
     if (!self_stage().stageController_) return {};
     if (!self_stage().CheckRunInMainThread()) return {};
+    auto* const manager = self_stage().stageController_->GetItemManager();
+    if (!manager) return Host::ID_INVALID;
     auto type = kind;
-    int  id   = type == StgItemManager::ITEM_USER
-                ? self_stage().stageController_->GetItemManager()->CreateItem(type, self_stage().GetScriptID(), false)
-                : Host::ID_INVALID;
+    int  id   = type == StgItemManager::ITEM_USER ? manager->CreateItem(type, self_stage().GetScriptID(), false)
+                                                  : Host::ID_INVALID;
     return double(id);
   }
 
   auto Func_ObjItem_Regist(int id) -> void {
     if (!self_stage().stageController_) return;
     if (!self_stage().CheckRunInMainThread()) return;
-    self_stage().stageController_->GetItemManager()->AddItem(id);
+    auto* const manager = self_stage().stageController_->GetItemManager();
+    if (!manager) return;
+    manager->AddItem(id);
   }
 
   struct ObjItem_SetItemIDArgs {
@@ -3332,7 +3402,9 @@ class StgStageBindings {
     if (self_stage().objManager_ == nullptr) return;
     auto& [id, image] = params;
     if (!self_stage().stageController_) return;
-    if (self_stage().Objects().Item(id)) self_stage().stageController_->GetItemManager()->SetImage(id, image);
+    auto* const manager = self_stage().stageController_->GetItemManager();
+    if (!manager) return;
+    if (self_stage().Objects().Item(id)) manager->SetImage(id, image);
   }
 
   struct ObjItem_SetRenderScoreEnableArgs {
@@ -4076,6 +4148,7 @@ class StgStageShotBindings {
     using StgShotManager  = typename Ports::StgShotManager;
     if (!self_stageshot().stageController_) return;
     StgShotManager* shotManager = self_stageshot().stageController_->GetShotManager();
+    if (shotManager == nullptr) return;
     shotManager->SetDeleteEventEnableByType(type, bEnable);
   }
 
@@ -4123,6 +4196,8 @@ class StgStagePlayerBindings {
     using ShotView                                             = typename Host::ShotViewType;
     using StgPlayerObject                                      = typename Ports::StgPlayerObject;
     if (!self_stageplayer().stageController_) return {};
+    auto* const manager = self_stageplayer().stageController_->GetShotManager();
+    if (!manager) return {};
     Local<StgPlayerObject> objPlayer = self_stageplayer().stageController_->GetPlayerObject();
     if (objPlayer != nullptr && !objPlayer->IsPermitShot()) return ScriptValue();
 
@@ -4130,7 +4205,7 @@ class StgStagePlayerBindings {
     int      id    = world.AddNormal(self_stageplayer().GetScriptID());
     ShotView obj(world, id);
     if (id != Host::ID_INVALID) {
-      self_stageplayer().stageController_->GetShotManager()->AddShot(obj);
+      manager->AddShot(obj);
 
       obj->SetOwnerType(ShotView::OWNER_PLAYER);
       obj->SetX(posX);
@@ -4159,6 +4234,7 @@ class StgStagePlayerBindings {
     using StgShotManager = typename Ports::StgShotManager;
     if (!self_stageplayer().stageController_) return {};
     StgShotManager* shotManager = self_stageplayer().stageController_->GetShotManager();
+    if (shotManager == nullptr) return {};
 
     path = PathProperty::GetUnique(path);
 
@@ -4171,6 +4247,7 @@ class StgStagePlayerBindings {
     using StgShotManager = typename Ports::StgShotManager;
     if (!self_stageplayer().stageController_) return {};
     StgShotManager* shotManager = self_stageplayer().stageController_->GetShotManager();
+    if (shotManager == nullptr) return {};
 
     path = PathProperty::GetUnique(path);
 
@@ -4284,8 +4361,10 @@ class StgStagePlayerBindings {
       Local<StgPlayerSpellObject>::DownCast(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell == nullptr) return;
 
-    Weak<StgPlayerSpellObject> weak = objSpell;
-    self_stageplayer().stageController_->GetIntersectionManager()->AddTarget(
+    Weak<StgPlayerSpellObject> weak    = objSpell;
+    auto* const                manager = self_stageplayer().stageController_->GetIntersectionManager();
+    if (!manager) return;
+    manager->AddTarget(
       collision::Circle{double(px), double(py), double(radius)},
       weak,
       StgIntersectionTarget::TYPE_PLAYER_SPELL,
@@ -4312,8 +4391,10 @@ class StgStagePlayerBindings {
       Local<StgPlayerSpellObject>::DownCast(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell == nullptr) return;
 
-    Weak<StgPlayerSpellObject> weak = objSpell;
-    self_stageplayer().stageController_->GetIntersectionManager()->AddTarget(
+    Weak<StgPlayerSpellObject> weak    = objSpell;
+    auto* const                manager = self_stageplayer().stageController_->GetIntersectionManager();
+    if (!manager) return;
+    manager->AddTarget(
       collision::Segment({double(px1), double(py1)}, {double(px2), double(py2)}, double(width)),
       weak,
       StgIntersectionTarget::TYPE_PLAYER_SPELL,

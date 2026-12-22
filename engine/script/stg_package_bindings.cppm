@@ -10,6 +10,13 @@ import dnc.engine.stg.actors;
 import dnc.engine.stg.motion;
 
 export namespace engine::script {
+[[nodiscard]] auto read_player_source(auto& reader, std::string& source) -> bool {
+  int const size = reader.GetFileSize();
+  if (size < 0) return false;
+  source.resize(static_cast<std::size_t>(size));
+  return size == 0 || reader.Read(source.data(), static_cast<std::size_t>(size)) == static_cast<std::size_t>(size);
+}
+
 inline constexpr std::array stg_package_constants{
   dx_constant<1>("STAGE_STATE_FINISHED"),
   dx_constant<1>("STAGE_RESULT_BREAK_OFF"),
@@ -95,9 +102,11 @@ class StgPackageBindings {
 
     std::vector<Ref<StgStageStartData>> listStage = infoPackage->GetStageDataList();
     if (listStage.size() > 0) {
-      Ref<StgStageStartData>   stageData = listStage.back();
+      Ref<StgStageStartData> stageData = listStage.back();
+      if (stageData == nullptr) return;
       Ref<StgStageInformation> infoStage = stageData->GetStageInformation();
-      bool                     bReplay   = infoStage->IsReplay();
+      if (infoStage == nullptr) return;
+      bool bReplay = infoStage->IsReplay();
       if (bReplay) return;
     }
 
@@ -152,7 +161,8 @@ class StgPackageBindings {
     }
 
     infoStage->SetPlayerScriptInformation(nullptr);
-    Ref<ScriptInformation>              infoMain = infoSystem->GetMainScriptInformation();
+    Ref<ScriptInformation> infoMain = infoSystem->GetMainScriptInformation();
+    if (infoMain == nullptr) return;
     std::vector<Ref<ScriptInformation>> listPlayer;
     std::vector<std::wstring>           listPlayerPath = infoMain->GetPlayerList();
     if (listPlayerPath.size() == 0) {
@@ -164,6 +174,7 @@ class StgPackageBindings {
 
     for (int iPlayer = 0; iPlayer < listPlayer.size(); iPlayer++) {
       Ref<ScriptInformation> tInfo = listPlayer[iPlayer];
+      if (tInfo == nullptr) continue;
       if (tInfo->GetID() != replayPlayerID) continue;
       std::wstring tPlayerScriptFileName = PathProperty::GetFileName(tInfo->GetScriptPath());
       if (tPlayerScriptFileName != replayPlayerScriptFileName) continue;
@@ -249,6 +260,7 @@ class StgPackageBindings {
     Ref<StgStageInformation> infoStage = nextStageData->GetStageInformation();
     if (infoStage == nullptr) return {};
 
+    if (!stg_files(self_package())) return false;
     Ref<FileReader> reader = stg_files(self_package())->GetFileReader(path);
     if (reader == nullptr || !reader->Open()) {
       std::wstring error = ErrorUtility::GetFileNotFoundErrorMessage(path);
@@ -258,10 +270,11 @@ class StgPackageBindings {
       }
     }
 
-    std::string source = "";
-    int         size   = reader->GetFileSize();
-    source.resize(size);
-    reader->Read(&source[0], size);
+    std::string source;
+    if (!read_player_source(*reader.GetPointer(), source)) {
+      self_package().RaiseError(ErrorUtility::GetFileNotFoundErrorMessage(path));
+      return false;
+    }
 
     Ref<ScriptInformation> infoScript = ScriptInformation::CreateScriptInformation(path, L"", source);
     infoStage->SetPlayerScriptInformation(infoScript);
@@ -321,9 +334,11 @@ class StgPackageBindings {
     if (infoPackage == nullptr) return {};
     std::vector<Ref<StgStageStartData>> listStage = infoPackage->GetStageDataList();
     if (listStage.size() > 0) {
-      Ref<StgStageStartData>   stageData = listStage.back();
+      Ref<StgStageStartData> stageData = listStage.back();
+      if (stageData == nullptr) return res;
       Ref<StgStageInformation> infoStage = stageData->GetStageInformation();
-      res                                = infoStage->GetResult();
+      if (infoStage == nullptr) return res;
+      res = infoStage->GetResult();
     }
 
     return res;
@@ -343,8 +358,9 @@ class StgPackageBindings {
     StgStageController* stageController = systemController->GetStageController();
     if (stageController == nullptr) return;
 
-    StgStageScriptManager*   stageScriptManager = stageController->GetScriptManagerP();
-    Ref<StgStageInformation> infoStage          = stageController->GetStageInformation();
+    StgStageScriptManager* stageScriptManager = stageController->GetScriptManagerP();
+    if (!stageScriptManager) return;
+    Ref<StgStageInformation> infoStage = stageController->GetStageInformation();
     if (infoStage == nullptr) return;
     if (bPause && !infoStage->IsPause()) stageScriptManager->RequestEventAll(StgStageScript::EV_PAUSE_ENTER);
     else if (!bPause && infoStage->IsPause()) stageScriptManager->RequestEventAll(StgStageScript::EV_PAUSE_LEAVE);
