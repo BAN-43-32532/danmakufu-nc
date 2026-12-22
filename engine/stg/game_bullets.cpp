@@ -320,46 +320,42 @@ auto ShotView::RegisterTarget() -> collision::OwnerRef {
   };
 }
 
-struct ColumnHit final: ShotContact {
-  StgStageScriptObjectManager* world;
-  int                          id;
-  engine::world::Handle        ticket;
-  double                       x{}, y{}, damage{};
-  bool                         spell{}, erase{};
+ShotContact::ShotContact(StgStageScriptObjectManager& owner, int key):
+  StgIntersectionObject(Kind::shot), world(&owner), id(key), ticket(owner.Ticket(key)) {}
 
-  ColumnHit(StgStageScriptObjectManager& owner, int key): world(&owner), id(key), ticket(owner.Ticket(key)) {}
+bool ShotContact::live() const { return world && world->Same(id, ticket); }
 
-  bool live() const { return world && world->Same(id, ticket); }
-
-  void retire() override {
-    if (live()) {
-      x      = GetPositionX();
-      y      = GetPositionY();
-      damage = GetDamage();
-      spell  = IsSpellFactor();
-      erase  = IsEraseShot();
-    }
-    world = nullptr;
+void ShotContact::retire() {
+  if (live()) {
+    x      = GetPositionX();
+    y      = GetPositionY();
+    damage = GetDamage();
+    spell  = IsSpellFactor();
+    erase  = IsEraseShot();
   }
+  world = nullptr;
+}
 
-  int GetObjectID() override { return id; }
+int ShotContact::GetObjectID() { return id; }
 
-  bool IsValidGraze() override { return live() && world->shots_.graze[world->Index(id)] <= 0; }
+bool ShotContact::IsValidGraze() { return live() && world->shots_.graze[world->Index(id)] <= 0; }
 
-  double GetPositionX() override { return live() ? world->Movement(id)->GetPositionX() : x; }
+double ShotContact::GetPositionX() { return live() ? world->Movement(id)->GetPositionX() : x; }
 
-  double GetPositionY() override { return live() ? world->Movement(id)->GetPositionY() : y; }
+double ShotContact::GetPositionY() { return live() ? world->Movement(id)->GetPositionY() : y; }
 
-  double GetDamage() override { return live() ? world->shots_.damage[world->Index(id)] : damage; }
+double ShotContact::GetDamage() { return live() ? world->shots_.damage[world->Index(id)] : damage; }
 
-  bool IsSpellFactor() override { return live() ? world->shots_.rules[world->Index(id)].spell : spell; }
+bool ShotContact::IsSpellFactor() { return live() ? world->shots_.rules[world->Index(id)].spell : spell; }
 
-  bool IsEraseShot() override { return live() ? world->shots_.rules[world->Index(id)].erase : erase; }
+bool ShotContact::IsEraseShot() { return live() ? world->shots_.rules[world->Index(id)].erase : erase; }
 
-  void Intersect(std::shared_ptr<StgIntersectionTarget> own, std::shared_ptr<StgIntersectionTarget> other) override {
-    if (live()) ShotView(*world, id).Intersect(own, other);
-  }
-};
+void ShotContact::Intersect(
+  std::shared_ptr<StgIntersectionTarget> const& own,
+  std::shared_ptr<StgIntersectionTarget> const& other
+) {
+  if (live()) ShotView(*world, id).Intersect(own, other);
+}
 
 auto StgStageScriptObjectManager::Hit(int id, bool create) -> std::shared_ptr<StgIntersectionObject> {
   if (!Shot(id)) return {};
@@ -368,7 +364,7 @@ auto StgStageScriptObjectManager::Hit(int id, bool create) -> std::shared_ptr<St
   if (!contact) {
     if (!create) return {};
     contact  = &hits.get(id);
-    *contact = std::make_unique<ColumnHit>(*this, id);
+    *contact = std::make_unique<ShotContact>(*this, id);
     if (auto* record = Extras().records.find(id)) {
       static_cast<IntersectionState&>(**contact) = std::move(*record);
       Extras().records.erase(id);

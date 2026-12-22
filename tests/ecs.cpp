@@ -572,12 +572,12 @@ void session_test_script_and_fps() {
     std::jthread worker([&] { mgr.StartScript(id); });
     gate.entered.wait(false, std::memory_order_acquire);
     check(on_pause(id, script));
-    mgr.Work();
+    mgr.run_all();
     gate.release.store(true, std::memory_order_release);
     gate.release.notify_all();
     worker.join();
     check(mgr.IsCloseScript(id) && mgr.GetScriptResult(id).as_real() == expected);
-    mgr.Work();
+    mgr.run_all();
     check(
       !gate.main_ran
       && gate.final_ran

@@ -7,6 +7,7 @@
 #include <cstddef>
 
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.session;
 import dnc.engine.assets.image;
 import dnc.engine.session.preload;
@@ -132,11 +133,14 @@ struct Ball: StgIntersectionTarget_Circle {
 
 struct Beam: StgIntersectionTarget_Line {};
 
-struct Observer: StgIntersectionObject {
+struct Observer: game::ContactObserver {
+  Observer(): game::ContactObserver(engine::Callback<void(Target,Target)>{[this](Target own, Target other) {
+    observe(std::move(own), std::move(other));
+  }}) {}
   std::vector<int> seen;
   Ball*            change{};
 
-  void Intersect(Target, Target other) override {
+  void observe(Target, Target other) {
     seen.push_back(static_cast<Ball*>(other.get())->id);
     if (change) {
       change->place(10, 10, 1);
@@ -146,7 +150,7 @@ struct Observer: StgIntersectionObject {
 };
 
 void callbacks() {
-  struct Silent:StgIntersectionObject{void Intersect(Target,Target)override{}};
+  using Silent = StgIntersectionObject;
   std::shared_ptr<Silent> silent=std::make_unique<Silent>();
   StgIntersectionManager manager(640,480);
   std::shared_ptr<Observer> observer=std::make_unique<Observer>();
@@ -263,12 +267,12 @@ struct ComparisonSpace {
       if (!collision::intersect(collision::Circle{ca.x,ca.y,ca.radius},collision::Circle{cb.x,cb.y,cb.radius})) continue;
       auto x = a->GetObject(), y = b->GetObject();
       if (x != NULL) {
-        x->Intersect(a, b);
+        x->dispatch_hit(a, b);
         x->SetIntersected();
         if (y != NULL) x->AddIntersectedId(y->GetDxScriptObjectID());
       }
       if (y != NULL) {
-        y->Intersect(b, a);
+        y->dispatch_hit(b, a);
         y->SetIntersected();
         if (x != NULL) y->AddIntersectedId(x->GetDxScriptObjectID());
       }
@@ -588,6 +592,22 @@ void enemy_points() {
   check(visible.size() == 2);
   manager.Work();
   check(visible.empty());
+
+  // thDLW closes the enemy after registering its last absolute circle.
+  StgStageScriptObjectManager world(nullptr);
+  world.SetMaxObject(1);
+  const int id = world.insert_shot(0, true, .5, engine::world::Beam::normal);
+  check(id >= 0);
+  ShotView player_shot(world, id);
+  player_shot.data.life[player_shot.row] = 1;
+  manager.world = &world;
+  manager.AddTarget(collision::Circle{10, 20, 1},
+                    {static_cast<unsigned>(id), world.Ticket(id).generation,
+                     collision::OwnerKind::world_shot, collision::TargetType::player_shot});
+  manager.AddEnemyTargetToShot({10, 20, 2}, weak);
+  enemy->bDeleted_ = true;
+  manager.Work();
+  check(player_shot.data.life[player_shot.row] == 0);
 }
 
 void retained_contact(engine::world::Beam form) {

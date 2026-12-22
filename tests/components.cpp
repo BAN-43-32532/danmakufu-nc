@@ -678,6 +678,28 @@ void native_hosts(std::filesystem::path const& root) {
   check(calls == 2);
   check(!files.post(&key, Callback<void()>([&] { ++calls; })));
   external.stop();
+  {
+    VfsHost refused;
+    refused.bind(external, mounted_files, &catalog);
+    refused.subscribe(&key);
+    bool cancelled{};
+    auto cleanup = [&](int*) { cancelled = !refused.closed(); };
+    auto guard = std::unique_ptr<int, decltype(cleanup)>(&key, cleanup);
+    check(!refused.post(&key, Callback<void()>([owner = std::move(guard)] { check(false); })));
+    check(cancelled);
+  }
+  auto const ticket = catalog.ticket();
+  check(catalog.publish(ticket, L"cache", {}));
+  catalog.change([&] {
+    check(catalog.lookup(L"cache", [](auto const&) { return true; }));
+    return true;
+  });
+  check(!catalog.valid(ticket) && !catalog.lookup(L"cache", [](auto const&) { return true; }));
+  catalog.change([&] {
+    catalog.close();
+    return true;
+  });
+  check(catalog.ticket() == 0);
   check(std::filesystem::remove(path) && std::filesystem::remove(pack) && std::filesystem::remove(member));
 
   script::TypeRegistry types;
@@ -825,7 +847,7 @@ void shader_cases() {
   check(!state.get("missing"));
   auto                              id = engine::math::identity();
   std::vector<ShaderParameterValue> examples{
-    std::monostate{},
+    ShaderParameterValue{},
     0.25f, Vec4{1, 2, 3, 4},
     id, std::vector<float>{1, 2},
     std::vector<Mat4>{id},
@@ -1710,7 +1732,9 @@ void concrete_scene() {
     check(controller.GetCommonDataManager() && !controller.GetStageController());
     controller.launch_scene(nullptr, nullptr, [](auto const&) { check(false); });
     check(controller.GetSystemInformation()->IsError() && !controller.GetPackageController());
-    static_assert(std::has_virtual_destructor_v<game::StgMoveObject>);
+    static_assert(!std::is_polymorphic_v<game::StgMoveObject>);
+    static_assert(!std::is_polymorphic_v<game::StgIntersectionObject>);
+    static_assert(!std::is_polymorphic_v<game::ShotContact>);
     game::StgUserExtendSceneScript detached(nullptr);
     game::StgUserExtendSceneScript unstaged(&controller);
     game::StgShotManager           events(nullptr);

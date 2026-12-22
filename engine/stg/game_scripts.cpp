@@ -84,7 +84,7 @@ StgPackageScriptManager::StgPackageScriptManager(StgSystemController* controller
 StgPackageScriptManager::~StgPackageScriptManager() { group_.stop_loading(); }
 
 void StgPackageScriptManager::Work() {
-  if (!IsError()) StgControlScriptManager::Work();
+  if (!IsError()) StgControlScriptManager::run_all();
   if (IsError()) return systemController_->GetSystemInformation()->SetError(LoadError());
   objectManager_->WorkObject();
 }
@@ -114,6 +114,10 @@ StgPackageScript::StgPackageScript(StgPackageController* packageController):
 }
 
 StgStageScriptManager::StgStageScriptManager(StgStageController* stageController) {
+  stage_error.emplace([stageController] {
+    auto info = stageController->GetSystemInformation();
+    return info && info->IsError();
+  });
   stageController_ = stageController;
   objManager_      = stageController_->GetMainObjectManager();
   make.emplace([this](int type) { return create_script(type); });
@@ -124,10 +128,6 @@ StgStageScriptManager::StgStageScriptManager(StgStageController* stageController
 }
 
 StgStageScriptManager::~StgStageScriptManager() { group_.stop_loading(); }
-
-bool StgStageScriptManager::IsError() {
-  return StgControlScriptManager::IsError() || stageController_->GetSystemInformation()->IsError();
-}
 
 std::shared_ptr<ManagedScript> StgStageScriptManager::create_script(int type) {
   std::shared_ptr<ManagedScript> res = nullptr;

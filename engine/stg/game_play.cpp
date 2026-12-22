@@ -368,7 +368,7 @@ StgUserExtendSceneScriptManager::StgUserExtendSceneScriptManager(StgSystemContro
 StgUserExtendSceneScriptManager::~StgUserExtendSceneScriptManager() { group_.stop_loading(); }
 
 void StgUserExtendSceneScriptManager::Work() {
-  if (!IsError()) StgControlScriptManager::Work();
+  if (!IsError()) StgControlScriptManager::run_all();
   if (IsError()) return systemController_->GetSystemInformation()->SetError(LoadError());
   objectManager_->WorkObject();
 }
@@ -597,7 +597,23 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax) {
   using Layer                       = flow::Layer;
   flow::render_layers(*stageInfo, {priMin, priMax}, [&](Layer layer, int iPri) {
     if (layer == Layer::enter) {
-      if (bValidStage && iPri < invalidPriMin) graphics->ClearRenderTarget(rcStgFrame);
+      // Early ph3 clears the playfield after the lower-priority frame art.
+      // Narrow ArchiveFile tables predate Woo. Preserve Woo compositing for
+      // wide, mixed and loose packages, and for explicit partial renders.
+      // Snapshots replay the whole scene on the transition target.
+      if (bValidStage) {
+        auto* files = graphics->client.files;
+        bool const
+          early_frame = invalidPriMin < 0
+                     && priMin == 0
+                     && iPri == stageInfo->lower
+                     && graphics->services.graphics
+                     && (!graphics->services.graphics->target
+                         || (graphics->target && graphics->target->data && graphics->target->data->name == Services::TARGET_TRANSITION))
+                     && files
+                     && files->narrow_archives_only();
+        if (early_frame || iPri < invalidPriMin) graphics->ClearRenderTarget(rcStgFrame);
+      }
       double clipNear    = camera3D->clipNear_;
       double clipFar     = camera3D->clipFar_;
       camera2D->bEnable_ = true;

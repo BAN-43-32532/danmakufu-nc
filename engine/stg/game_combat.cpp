@@ -2,6 +2,45 @@ module dnc.engine.stg.game;
 import std;
 
 namespace engine::stg::game {
+auto StgIntersectionTarget::as_player_target() noexcept -> StgIntersectionTarget_Player* {
+  return player_target_ ? static_cast<StgIntersectionTarget_Player*>(this) : nullptr;
+}
+
+auto StgIntersectionObject::as_dx_object() noexcept -> DxScriptObjectBase* {
+  switch (kind_) {
+  case Kind::enemy : return as_enemy();
+  case Kind::player: return static_cast<StgPlayerObject*>(this);
+  case Kind::spell : return as_player_spell();
+  default          : return nullptr;
+  }
+}
+
+auto StgIntersectionObject::as_enemy() noexcept -> StgEnemyObject* {
+  return kind_ == Kind::enemy ? static_cast<StgEnemyObject*>(this) : nullptr;
+}
+
+auto StgIntersectionObject::as_shot_contact() noexcept -> ShotContact* {
+  return kind_ == Kind::shot ? static_cast<ShotContact*>(this) : nullptr;
+}
+
+auto StgIntersectionObject::as_player_spell() noexcept -> StgPlayerSpellObject* {
+  return kind_ == Kind::spell ? static_cast<StgPlayerSpellObject*>(this) : nullptr;
+}
+
+void StgIntersectionObject::dispatch_hit(
+  std::shared_ptr<StgIntersectionTarget> const& own,
+  std::shared_ptr<StgIntersectionTarget> const& other
+) {
+  switch (kind_) {
+  case Kind::silent  : return;
+  case Kind::observer: return static_cast<ContactObserver*>(this)->on_contact(own, other);
+  case Kind::enemy   : return static_cast<StgEnemyObject*>(this)->Intersect(own, other);
+  case Kind::shot    : return static_cast<ShotContact*>(this)->Intersect(own, other);
+  case Kind::spell   : return static_cast<StgPlayerSpellObject*>(this)->Intersect(own, other);
+  case Kind::player  : return static_cast<StgPlayerObject*>(this)->Intersect(own, other);
+  }
+}
+
 StgIntersectionManager::StgIntersectionManager(int width, int height):
   space_([&] {
     auto* graphics = &context();
@@ -63,7 +102,7 @@ void deliver(Target const& targetA, Target const& targetB) {
         tap->observe(Trace::hit, b, a);
         context().trace->mark(Trace::hit, other, -1);
       }
-      enemy->Intersect(targetB, targetA);
+      enemy->dispatch_hit(targetB, targetA);
       if (enemy != nullptr) {
         enemy->SetIntersected();
         if (world->Same(id, targetA->generation)) enemy->AddIntersectedId(-1);
@@ -80,7 +119,7 @@ void deliver(Target const& targetA, Target const& targetB) {
         Trace::hit, objA->GetDxScriptObjectID(), objB != nullptr ? objB->GetDxScriptObjectID() : -1
       );
     }
-    objA->Intersect(targetA, targetB);
+    objA->dispatch_hit(targetA, targetB);
     if (objA != nullptr) objA->SetIntersected();
     if (objA != nullptr && objB != nullptr) {
       int idObject = objB->GetDxScriptObjectID();
@@ -94,7 +133,7 @@ void deliver(Target const& targetA, Target const& targetB) {
         Trace::hit, objB->GetDxScriptObjectID(), objA != nullptr ? objA->GetDxScriptObjectID() : -1
       );
     }
-    objB->Intersect(targetB, targetA);
+    objB->dispatch_hit(targetB, targetA);
     if (objB != nullptr) objB->SetIntersected();
     if (objB != nullptr && objA != nullptr) {
       int idObject = objA->GetDxScriptObjectID();
@@ -105,7 +144,16 @@ void deliver(Target const& targetA, Target const& targetB) {
 }  // namespace
 
 void StgIntersectionManager::Work() {
-  for (unsigned i = 0; i < used_; ++i) slots_[i].detached = slots_[i].object.expired();
+  // A script can register an absolute enemy circle, then close its boss
+  // before collision work. The circle still consumes player shots this
+  // frame. Detach the retired receiver, never resolve a recycled object ID.
+  for (auto& entry: slots_ | std::views::take(used_)) {
+    if (!entry.relative) {
+      auto const pin = entry.object.lock();
+      if (auto* enemy = pin ? pin->as_enemy() : nullptr; enemy && enemy->IsDeleted()) entry.object.reset();
+    }
+    entry.detached = entry.object.expired();
+  }
   using enum collision::OwnerKind;
   auto valid = [&](Owner owner) {
     auto attached = [](auto& target) { return target->GetObject() != nullptr; };
@@ -258,7 +306,7 @@ std::shared_ptr<StgEnemyBossSceneObject> StgEnemyManager::GetBossSceneObject() {
 StgEnemyObject::~StgEnemyObject() = default;
 
 StgEnemyObject::StgEnemyObject(StgStageController* stageController):
-  DxScriptPrimitiveObject2D(Shape::sprite), StgMoveObject(stageController) {
+  DxScriptPrimitiveObject2D(Shape::sprite), StgMoveObject(stageController), StgIntersectionObject(Kind::enemy) {
   actor = true;
   axis.emplace([this](bool y, double v) { (y ? posY_ : posX_) = v; });
   tick.emplace([this] { simulate(); });
@@ -288,8 +336,10 @@ void StgEnemyObject::stage_AddRelativeIntersection() {
 
 void StgEnemyObject::Activate() {}
 
-void
-StgEnemyObject::Intersect(std::shared_ptr<StgIntersectionTarget>, std::shared_ptr<StgIntersectionTarget> otherTarget) {
+void StgEnemyObject::Intersect(
+  std::shared_ptr<StgIntersectionTarget> const&,
+  std::shared_ptr<StgIntersectionTarget> const& otherTarget
+) {
   double damage = 0;
   if (otherTarget->GetTargetType() == StgIntersectionTarget::TYPE_PLAYER_SHOT) {
     auto* w  = otherTarget->world;
@@ -465,7 +515,7 @@ int StgEnemyBossSceneData::GetEnemyBossIdInCreate() {
 StgPlayerObject::~StgPlayerObject() = default;
 
 StgPlayerObject::StgPlayerObject(StgStageController* stageController):
-  DxScriptPrimitiveObject2D(Shape::sprite), StgMoveObject(stageController) {
+  DxScriptPrimitiveObject2D(Shape::sprite), StgMoveObject(stageController), StgIntersectionObject(Kind::player) {
   actor = true;
   axis.emplace([this](bool y, double v) { (y ? posY_ : posX_) = v; });
   tick.emplace([this] { simulate(); });
@@ -573,12 +623,11 @@ void StgPlayerObject::CallSpell() {
 }
 
 void StgPlayerObject::Intersect(
-  std::shared_ptr<StgIntersectionTarget> ownTarget,
-  std::shared_ptr<StgIntersectionTarget> otherTarget
+  std::shared_ptr<StgIntersectionTarget> const& ownTarget,
+  std::shared_ptr<StgIntersectionTarget> const& otherTarget
 ) {
-  auto const pair = std::pair{ownTarget, otherTarget};
-  auto*      own  = pair.first ? pair.first->as_player_target() : nullptr;
-  if (!own || !pair.second) return;
+  auto* own = ownTarget ? ownTarget->as_player_target() : nullptr;
+  if (!own || !otherTarget) return;
   auto other = otherTarget->GetObject();
   core_.contact(
     static_cast<collision::TargetType>(otherTarget->GetTargetType()), own->IsGraze(), [&]() -> std::optional<int> {
@@ -615,7 +664,7 @@ bool StgPlayerObject::IsWaitLastSpell() {
   return res;
 }
 
-StgPlayerSpellObject::StgPlayerSpellObject(StgStageController* stageController) {
+StgPlayerSpellObject::StgPlayerSpellObject(StgStageController* stageController): StgIntersectionObject(Kind::spell) {
   stg_tag          = StgTag::player_spell;
   stageController_ = stageController;
   tick.emplace([this] { simulate(); });
@@ -633,8 +682,8 @@ void StgPlayerSpellObject::simulate() {
 }
 
 void StgPlayerSpellObject::Intersect(
-  std::shared_ptr<StgIntersectionTarget>,
-  std::shared_ptr<StgIntersectionTarget> otherTarget
+  std::shared_ptr<StgIntersectionTarget> const&,
+  std::shared_ptr<StgIntersectionTarget> const& otherTarget
 ) {
   double damage    = 0;
   int    otherType = otherTarget->GetTargetType();

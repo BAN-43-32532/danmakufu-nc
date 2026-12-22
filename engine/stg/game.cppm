@@ -22,7 +22,7 @@ import dnc.engine.session.render_types;
 import dnc.engine.core.vfs;
 
 export namespace engine::stg::game {
-static_assert(std::is_polymorphic_v<runtime::ScriptClientBase>);
+static_assert(!std::is_polymorphic_v<runtime::ScriptClientBase>);
 using ScriptCommonData        = runtime::ScriptCommonData;
 using ScriptCommonDataManager = runtime::ScriptCommonDataManager;
 using runtime::ScriptClientBase;
@@ -723,14 +723,16 @@ class ScriptManager: public runtime::ScriptManagerCore<ManagedScript, ScriptMana
   std::optional<Callback<std::shared_ptr<ManagedScript>(int)>> make;
   std::optional<Callback<void(std::wstring const&)>>           on_error;
 
-  virtual void Work() { Work(ManagedScript::TYPE_ALL); }
+  void run_all() { Work(ManagedScript::TYPE_ALL); }
 
   void SetError(std::wstring message) {
     if (on_error) (*on_error)(message);
     registry_.set_error(std::move(message));
   }
 
-  virtual bool IsError() { return registry_.failed(); }
+  std::optional<Callback<bool()>> stage_error;
+
+  [[nodiscard]] bool IsError() { return registry_.failed() || (stage_error && (*stage_error)()); }
 
   std::shared_ptr<ManagedScript> Create(int type) { return make ? (*make)(type) : nullptr; }
 };
@@ -786,9 +788,7 @@ class StgMoveObject: public MotionState {
   StgMoveObject(StgMoveObject&&)                 = delete;
   StgMoveObject& operator=(StgMoveObject const&) = delete;
   StgMoveObject& operator=(StgMoveObject&&)      = delete;
-  virtual ~StgMoveObject()                       = default;
-
-  virtual void stage_Move() { MotionState::stage_Move(); }
+  ~StgMoveObject()                               = default;
 };
 
 static_assert(!std::is_polymorphic_v<MotionState>);
@@ -1062,8 +1062,8 @@ class StgPackageScriptManager: public StgControlScriptManager {
   StgPackageScriptManager(StgPackageScriptManager&&)                       = delete;
   StgPackageScriptManager&       operator=(StgPackageScriptManager const&) = delete;
   StgPackageScriptManager&       operator=(StgPackageScriptManager&&)      = delete;
-  void                           Work() override;
-  virtual void                   Render();
+  void                           Work();
+  void                           Render();
   std::shared_ptr<ManagedScript> create_script(int type);
 
   std::shared_ptr<DxScriptObjectManager> GetObjectManager() { return objectManager_; }
@@ -1129,8 +1129,6 @@ class StgStageScriptManager: public StgControlScriptManager {
   StgStageScriptManager(StgStageScriptManager&&)                 = delete;
   StgStageScriptManager& operator=(StgStageScriptManager const&) = delete;
   StgStageScriptManager& operator=(StgStageScriptManager&&)      = delete;
-
-  bool IsError() override;
 
   std::shared_ptr<StgStageScriptObjectManager> GetObjectManager() { return objManager_; }
 
@@ -2650,17 +2648,28 @@ struct StgHitboxes: engine::stg::Hitboxes {
 };
 
 class StgIntersectionObject: public IntersectionState {
+  friend class StgEnemyObject;
+  friend class StgPlayerObject;
+  friend class StgPlayerSpellObject;
+  friend struct ShotContact;
+  friend class ContactObserver;
+  enum class Kind : std::uint8_t { silent, enemy, player, spell, shot, observer };
+  Kind const kind_{Kind::silent};
+
+  explicit StgIntersectionObject(Kind kind) noexcept: kind_(kind) {}
   friend class StgStageScriptObjectManager;
 
  public:
-  virtual ~StgIntersectionObject()                               = default;
+  ~StgIntersectionObject()                                       = default;
   StgIntersectionObject()                                        = default;
   StgIntersectionObject(StgIntersectionObject const&)            = delete;
   StgIntersectionObject(StgIntersectionObject&&)                 = delete;
   StgIntersectionObject& operator=(StgIntersectionObject const&) = delete;
   StgIntersectionObject& operator=(StgIntersectionObject&&)      = delete;
-  virtual void
-  Intersect(std::shared_ptr<StgIntersectionTarget> ownTarget, std::shared_ptr<StgIntersectionTarget> otherTarget) = 0;
+  void                   dispatch_hit(
+    std::shared_ptr<StgIntersectionTarget> const& ownTarget,
+    std::shared_ptr<StgIntersectionTarget> const& otherTarget
+  );
   void ClearIntersectionRelativeTarget();
   void AddIntersectionRelativeTarget(std::shared_ptr<StgIntersectionTarget> const& target);
 
@@ -2677,13 +2686,13 @@ class StgIntersectionObject: public IntersectionState {
     return data ? int(data->targets.size()) : 0;
   }
 
-  [[nodiscard]] virtual auto as_enemy() noexcept -> StgEnemyObject* { return nullptr; }
+  [[nodiscard]] auto as_enemy() noexcept -> StgEnemyObject*;
 
-  [[nodiscard]] virtual auto as_dx_object() noexcept -> DxScriptObjectBase* { return nullptr; }
+  [[nodiscard]] auto as_dx_object() noexcept -> DxScriptObjectBase*;
 
-  [[nodiscard]] virtual auto as_shot_contact() noexcept -> ShotContact* { return nullptr; }
+  [[nodiscard]] auto as_shot_contact() noexcept -> ShotContact*;
 
-  [[nodiscard]] virtual auto as_player_spell() noexcept -> StgPlayerSpellObject* { return nullptr; }
+  [[nodiscard]] auto as_player_spell() noexcept -> StgPlayerSpellObject*;
 
   int GetDxScriptObjectID();
 
@@ -2691,7 +2700,19 @@ class StgIntersectionObject: public IntersectionState {
   StgComponent<StgHitboxes> boxes_;
 };
 
+class ContactObserver: public StgIntersectionObject {
+ public:
+  using Target = std::shared_ptr<StgIntersectionTarget>;
+
+  explicit ContactObserver(Callback<void(Target, Target)> consume):
+    StgIntersectionObject(Kind::observer), on_contact(std::move(consume)) {}
+
+  Callback<void(Target, Target)> on_contact;
+};
+
 class StgIntersectionTarget {
+  friend class StgIntersectionTarget_Player;
+  bool player_target_{};
   friend StgIntersectionManager;
 
  public:
@@ -2708,13 +2729,13 @@ class StgIntersectionTarget {
  public:
   static inline thread_local std::uint64_t revision{};
   StgIntersectionTarget()                                        = default;
-  virtual ~StgIntersectionTarget()                               = default;
+  ~StgIntersectionTarget()                                       = default;
   StgIntersectionTarget(StgIntersectionTarget const&)            = delete;
   StgIntersectionTarget(StgIntersectionTarget&&)                 = delete;
   StgIntersectionTarget& operator=(StgIntersectionTarget const&) = delete;
   StgIntersectionTarget& operator=(StgIntersectionTarget&&)      = delete;
 
-  [[nodiscard]] virtual auto as_player_target() noexcept -> StgIntersectionTarget_Player* { return nullptr; }
+  [[nodiscard]] auto as_player_target() noexcept -> StgIntersectionTarget_Player*;
 
   int GetTargetType() { return typeTarget_; }
 
@@ -2876,21 +2897,21 @@ class StgEnemyManager {
 class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, public StgIntersectionObject {
  public:
   explicit StgEnemyObject(StgStageController* stageController);
-  ~StgEnemyObject() override;
+  ~StgEnemyObject();
   StgEnemyObject(StgEnemyObject const&)            = delete;
   StgEnemyObject(StgEnemyObject&&)                 = delete;
   StgEnemyObject& operator=(StgEnemyObject const&) = delete;
   StgEnemyObject& operator=(StgEnemyObject&&)      = delete;
-  virtual void    simulate();
-  virtual void    Activate();
+  void            simulate();
+  void            Activate();
   void            Intersect(
-    std::shared_ptr<StgIntersectionTarget> ownTarget,
-    std::shared_ptr<StgIntersectionTarget> otherTarget
-  ) override;
+    std::shared_ptr<StgIntersectionTarget> const& ownTarget,
+    std::shared_ptr<StgIntersectionTarget> const& otherTarget
+  );
 
-  virtual void ClearEnemyObject() { ClearIntersectionRelativeTarget(); }
+  void ClearEnemyObject() { ClearIntersectionRelativeTarget(); }
 
-  virtual void RegistIntersectionTarget();
+  void RegistIntersectionTarget();
 
   std::shared_ptr<StgEnemyObject> GetOwnObject();
 
@@ -2903,10 +2924,6 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
   struct DamageRates {
     double shot{}, spell{};
   };
-
-  auto as_enemy() noexcept -> StgEnemyObject* override { return this; }
-
-  auto as_dx_object() noexcept -> DxScriptObjectBase* override { return this; }
 
   void SetDamageRate(DamageRates rates) {
     auto [rateShot, rateSpell] = rates;
@@ -2921,8 +2938,8 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
   int GetIntersectedPlayerShotCount() { return core_.intersected_player_shot_count; }
 
  protected:
-  void                   stage_Move() override;
-  virtual void           stage_AddRelativeIntersection();
+  void                   stage_Move();
+  void                   stage_AddRelativeIntersection();
   StgStageController*    stageController_{};
   engine::stg::EnemyCore core_;
 };
@@ -2930,7 +2947,7 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
 class StgEnemyBossObject: public StgEnemyObject {
  public:
   explicit StgEnemyBossObject(StgStageController* stageController);
-  ~StgEnemyBossObject() override;
+  ~StgEnemyBossObject();
   StgEnemyBossObject(StgEnemyBossObject const&)            = delete;
   StgEnemyBossObject(StgEnemyBossObject&&)                 = delete;
   StgEnemyBossObject& operator=(StgEnemyBossObject const&) = delete;
@@ -3008,8 +3025,8 @@ class StgEnemyBossSceneData: public engine::stg::BossStepData {
 class StgEnemyBossSceneObject: public DxScriptObjectBase {
  public:
   StgEnemyBossSceneObject(StgStageController* stageController);
-  virtual void simulate();
-  virtual void Activate();
+  void simulate();
+  void Activate();
 
   void AddData(int step, std::shared_ptr<StgEnemyBossSceneData> data);
 
@@ -3095,17 +3112,25 @@ struct ShotContact: StgIntersectionObject {
     };
   }
 
-  auto as_shot_contact() noexcept -> ShotContact* override { return this; }
+  ShotContact(StgStageScriptObjectManager& owner, int key);
+  bool   live() const;
+  void   retire();
+  int    GetObjectID();
+  bool   IsValidGraze();
+  double GetPositionX();
+  double GetPositionY();
+  double GetDamage();
+  bool   IsSpellFactor();
+  bool   IsEraseShot();
+  void
+  Intersect(std::shared_ptr<StgIntersectionTarget> const& own, std::shared_ptr<StgIntersectionTarget> const& other);
 
-  virtual void retire() {}
-
-  virtual int    GetObjectID()   = 0;
-  virtual bool   IsValidGraze()  = 0;
-  virtual double GetPositionX()  = 0;
-  virtual double GetPositionY()  = 0;
-  virtual double GetDamage()     = 0;
-  virtual bool   IsSpellFactor() = 0;
-  virtual bool   IsEraseShot()   = 0;
+ private:
+  StgStageScriptObjectManager* world{};
+  int                          id{};
+  engine::world::Handle        ticket{};
+  double                       x{}, y{}, damage{};
+  bool                         spell{}, erase{};
 };
 
 using StgShotObject = ShotContact;
@@ -3576,7 +3601,7 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
  public:
   explicit StgPlayerObject(StgStageController* stageController);
-  ~StgPlayerObject() override;
+  ~StgPlayerObject();
   StgPlayerObject(StgPlayerObject const&)            = delete;
   StgPlayerObject(StgPlayerObject&&)                 = delete;
   StgPlayerObject& operator=(StgPlayerObject const&) = delete;
@@ -3584,16 +3609,14 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
   void Clear() { ClearIntersectionRelativeTarget(); }
 
-  auto as_dx_object() noexcept -> DxScriptObjectBase* override { return this; }
-
   void SetScript(StgStagePlayerScript* script) { script_ = script; }
 
-  virtual void simulate();
-  void         Move();
-  void         Intersect(
-    std::shared_ptr<StgIntersectionTarget> ownTarget,
-    std::shared_ptr<StgIntersectionTarget> otherTarget
-  ) override;
+  void simulate();
+  void Move();
+  void Intersect(
+    std::shared_ptr<StgIntersectionTarget> const& ownTarget,
+    std::shared_ptr<StgIntersectionTarget> const& otherTarget
+  );
   void CallSpell();
 
   std::shared_ptr<StgPlayerInformation> GetPlayerInformation() { return infoPlayer_; }
@@ -3675,7 +3698,7 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
  protected:
   void                                        stage_InitializeRebirth();
-  void                                        stage_Move() override;
+  void                                        stage_Move();
   void                                        stage_AddIntersection();
   bool                                        stage_IsValidSpell();
   StgStageController*                         stageController_{};
@@ -3688,12 +3711,11 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
 class StgIntersectionTarget_Player: public StgIntersectionTarget_Circle {
  public:
-  StgIntersectionTarget_Player(bool bGraze) {
-    typeTarget_ = TYPE_PLAYER;
-    bGraze_     = bGraze;
+  explicit StgIntersectionTarget_Player(bool bGraze) {
+    player_target_ = true;
+    typeTarget_    = TYPE_PLAYER;
+    bGraze_        = bGraze;
   }
-
-  [[nodiscard]] auto as_player_target() noexcept -> StgIntersectionTarget_Player* override { return this; }
 
   bool IsGraze() { return bGraze_; }
 
@@ -3709,15 +3731,11 @@ class StgPlayerSpellManageObject: public DxScriptObjectBase {
 class StgPlayerSpellObject: public DxScriptPrimitiveObject2D, public StgIntersectionObject {
  public:
   StgPlayerSpellObject(StgStageController* stageController);
-  virtual void simulate();
-  void         Intersect(
-    std::shared_ptr<StgIntersectionTarget> ownTarget,
-    std::shared_ptr<StgIntersectionTarget> otherTarget
-  ) override;
-
-  auto as_dx_object() noexcept -> DxScriptObjectBase* override { return this; }
-
-  auto as_player_spell() noexcept -> StgPlayerSpellObject* override { return this; }
+  void simulate();
+  void Intersect(
+    std::shared_ptr<StgIntersectionTarget> const& ownTarget,
+    std::shared_ptr<StgIntersectionTarget> const& otherTarget
+  );
 
   double GetDamage() { return damage_; }
 
@@ -3755,8 +3773,8 @@ class StgUserExtendSceneScriptManager: public StgControlScriptManager {
   StgUserExtendSceneScriptManager(StgUserExtendSceneScriptManager&&)                 = delete;
   StgUserExtendSceneScriptManager& operator=(StgUserExtendSceneScriptManager const&) = delete;
   StgUserExtendSceneScriptManager& operator=(StgUserExtendSceneScriptManager&&)      = delete;
-  void                             Work() override;
-  virtual void                     Render();
+  void                             Work();
+  void                             Render();
   std::shared_ptr<ManagedScript>   create_script(int type);
   void                             CallScriptFinalizeAll();
   value                            GetResultValue();

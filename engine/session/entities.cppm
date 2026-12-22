@@ -790,11 +790,11 @@ struct Shader: runtime::ShaderHost {
 
   void SetMatrix(std::string key, math::Mat4 const& value) { set(std::move(key), value); }
 
-  void SetMatrixArray(std::string key, std::vector<math::Mat4> const& value) { set(std::move(key), value); }
+  void SetMatrixArray(std::string key, std::vector<math::Mat4> value) { set(std::move(key), std::move(value)); }
 
   void SetVector(std::string key, math::Vec4 value) { set(std::move(key), value); }
 
-  void SetFloatArray(std::string key, std::vector<float> const& value) { set(std::move(key), value); }
+  void SetFloatArray(std::string key, std::vector<float> value) { set(std::move(key), std::move(value)); }
 };
 
 using Effect = std::shared_ptr<Shader>;
@@ -983,7 +983,7 @@ enum class Class : std::uint8_t {
 class Object: public script::DxObjectState, public script::DxRenderState {
  public:
   explicit Object(Class type = Class::basic);
-  virtual ~Object();
+  ~Object();
   Object(Object const&)            = delete;
   Object(Object&&)                 = delete;
   Object& operator=(Object const&) = delete;

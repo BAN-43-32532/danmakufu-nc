@@ -565,24 +565,24 @@ class ScriptClientBase {
     return {};
   }
 
-  virtual ~ScriptClientBase();
+  ~ScriptClientBase();
 
   void SetScriptEngineCache(std::shared_ptr<ScriptEngineCache> cache) { cache_ = std::move(cache); }
 
   std::shared_ptr<ScriptEngineData> GetEngine() { return engine_; }
 
-  virtual bool SetSourceFromFile(std::wstring path);
-  virtual bool SetSource(std::vector<char>& source);
-  virtual bool SetSource(std::string source);
+  bool SetSourceFromFile(std::wstring path);
+  bool SetSource(std::vector<char>& source);
+  bool SetSource(std::string source);
 
   std::wstring GetPath() { return engine_->GetPath(); }
 
   void SetPath(std::wstring path) { engine_->SetPath(std::move(path)); }
 
-  virtual bool Compile();
-  virtual bool Run();
-  virtual bool Run(std::string target);
-  bool         IsEventExists(std::string const& name);
+  bool Compile();
+  bool Run();
+  bool Run(std::string target);
+  bool IsEventExists(std::string const& name);
 
   bool IsError() const noexcept { return bError_; }
 
@@ -772,13 +772,13 @@ class ScriptClientBase {
     registry_ = ::engine::script::fingerprint(std::as_bytes(std::span(&key, 1)), registry_);
   }
 
-  void                      report_compile_error();
-  void                      report_machine_error();
-  void                      report_error(int line, std::wstring const& message);
-  std::wstring              error_line_source(int line);
-  virtual std::vector<char> expand_source(std::vector<char>& source);
-  virtual bool              create_engine();
-  std::wstring              extend_path(std::wstring path);
+  void              report_compile_error();
+  void              report_machine_error();
+  void              report_error(int line, std::wstring const& message);
+  std::wstring      error_line_source(int line);
+  std::vector<char> expand_source(std::vector<char>& source);
+  bool              create_engine();
+  std::wstring      extend_path(std::wstring path);
 };
 
 class ScriptCommonData;

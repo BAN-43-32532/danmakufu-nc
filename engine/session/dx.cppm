@@ -290,7 +290,7 @@ class DxScript: public runtime::ScriptClientBase {
   explicit DxScript(runtime::ClientServices services = {});
   explicit DxScript(Device& context);
   DxScript(Ports const& adapters);
-  ~DxScript() override;
+  ~DxScript();
   DxScript(DxScript const&)            = delete;
   DxScript(DxScript&&)                 = delete;
   DxScript& operator=(DxScript const&) = delete;
