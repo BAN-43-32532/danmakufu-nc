@@ -102,8 +102,9 @@ auto TextHost::glyph(
   std::shared_ptr<Glyph> entry = std::make_unique<Glyph>();
   entry->width =
     text::clamp_pixel((key.code > 0xffff ? static_cast<int>(width) : metrics->advance) + 2LL * key.font.inset());
-  entry->quads = std::move(*result);
-  auto side    = graphics.atlas.side();
+  entry->quads    = std::move(*result);
+  auto const side = graphics.atlas.side();
+  if (side <= 0 || !std::in_range<int>(side)) return {};
   for (auto const& page: entry->quads.pages) {
     if (!page) return {};
     if (!entry->pages.empty() && entry->pages.back()->image->page == page) entry->pages.push_back(entry->pages.back());
@@ -143,7 +144,7 @@ auto TextHost::build(
       auto entry   = glyph(graphics, {placement.code, style}, measure);
       if (!entry) return 0;
       auto side = graphics.atlas.side();
-      if (!std::in_range<int>(side)) return 0;
+      if (side <= 0 || !std::in_range<int>(side)) return 0;
       auto        size   = static_cast<float>(side);
       auto        border = style.inset();
       std::size_t index{};

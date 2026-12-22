@@ -514,6 +514,12 @@ auto sample(Track const& track, SampleTime tick) -> Mat4 {
 }
 }  // namespace
 
+auto parse_elfreina(std::span<std::byte const> source) -> std::expected<Elfreina, ParseError> {
+  if (source.empty()) return parse_elfreina(std::string_view{});
+  auto chars = static_cast<char const*>(static_cast<void const*>(source.data()));
+  return parse_elfreina(std::string_view(chars, source.size()));
+}
+
 auto parse_elfreina(std::string_view source) -> std::expected<Elfreina, ParseError> {
   Parser parser{source};
   parser.parse();

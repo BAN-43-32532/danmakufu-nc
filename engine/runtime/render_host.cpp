@@ -144,18 +144,20 @@ auto ShaderHost::bind(GraphicsHost& host, std::shared_ptr<preload::GpuEffect> co
   auto const& list     = effect->program.techniques;
   if (!selected || *selected >= list.size() || std::cmp_greater_equal(pass, list[*selected].passes.size()))
     return false;
-  auto const& code = list[*selected].passes[static_cast<unsigned>(pass)];
-  auto&       b    = host.binding;
-  b.shader         = host.resolve(effect);
-  b.technique      = *selected;
-  b.pass           = static_cast<unsigned>(pass);
-  b.textures       = {};
+  auto const& code   = list[*selected].passes[static_cast<unsigned>(pass)];
+  auto const  handle = host.resolve(effect);
+  if (!handle.generation) return false;
+  auto& b     = host.binding;
+  b.shader    = handle;
+  b.technique = *selected;
+  b.pass      = static_cast<unsigned>(pass);
+  b.textures  = {};
   state_.constants(code, b.cbuffer_bytes);
   for (auto const& t: code.textures) {
     if (auto entry = texture_at(t.name); entry && t.slot < b.textures.size())
       b.textures[t.slot] = host.resolve(entry->asset());
   }
-  return b.shader.generation != 0;
+  return true;
 }
 
 void ShaderHost::unbind(GraphicsHost& host) {

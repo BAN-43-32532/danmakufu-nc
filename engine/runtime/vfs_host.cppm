@@ -59,15 +59,15 @@ enum class ReadMode : std::uint8_t { digest, raw, normalized };
 
 class VfsHost {
   struct Registration {
-    std::atomic<bool> live{true};
-    std::atomic<bool> running{};
+    std::atomic<bool>          live{true};
+    std::atomic<std::uint32_t> running{};
   };
 
-  std::mutex                                           gate_;
+  mutable std::mutex                                   gate_;
   std::map<void const*, std::shared_ptr<Registration>> listeners_;
-  std::unique_ptr<jobs::JobSystem>                     fallback_;
+  std::shared_ptr<jobs::JobSystem>                     fallback_;
   jobs::JobSystem*                                     jobs_{};
-  bool                                                 closed_{};
+  bool                                                 closed_{}, switching_{};
   vfs::FileSystem                                      standalone_;
   vfs::FileSystem*                                     files_{&standalone_};
   content::Catalog                                     local_;
@@ -75,16 +75,28 @@ class VfsHost {
   std::atomic<std::uint64_t>                           epoch_{};
   std::wstring                                         root_;
 
+  struct Mounts {
+    vfs::FileSystem&  files;
+    content::Catalog& catalog;
+  };
+
+  [[nodiscard]] auto resolve(Mounts target, std::wstring const& path) const -> result<ResourceReader>;
+
+  [[nodiscard]] auto mounts() const -> Mounts {
+    std::scoped_lock lock(gate_);
+    return {*files_, *catalog_};
+  }
+
  public:
   explicit VfsHost(std::wstring root = {}): root_(std::move(root)) {}
 
   void bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catalog* catalog);
 
-  [[nodiscard]] auto catalog() const noexcept -> content::Catalog& { return *catalog_; }
+  [[nodiscard]] auto catalog() const noexcept -> content::Catalog& { return mounts().catalog; }
 
   [[nodiscard]] auto epoch() const noexcept -> std::uint64_t { return epoch_.load(); }
 
-  [[nodiscard]] auto mounted(std::wstring_view path) const -> bool { return files_->is_mounted(path); }
+  [[nodiscard]] auto mounted(std::wstring_view path) const -> bool { return mounts().files.is_mounted(path); }
 
   [[nodiscard]] auto mount(std::wstring const& path, std::wstring& conflict, std::uint64_t* confirmed = nullptr)
     -> result<bool>;
@@ -100,6 +112,12 @@ class VfsHost {
   [[nodiscard]] auto post(void const* key, Callback<void()> action) -> bool;
   [[nodiscard]] auto idle() -> bool;
   void               wait();
-  void               shutdown();
+
+  [[nodiscard]] auto closed() const -> bool {
+    std::scoped_lock lock(gate_);
+    return closed_;
+  }
+
+  void shutdown();
 };
 }  // namespace engine::runtime

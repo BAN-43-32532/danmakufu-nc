@@ -44,7 +44,7 @@ auto parse_mesh(MeshSource source, std::function_ref<TextureRef(std::wstring con
     }
     return asset;
   }
-  auto parsed = mesh::parse_elfreina({reinterpret_cast<char const*>(source.bytes.data()), source.bytes.size()});
+  auto parsed = mesh::parse_elfreina(source.bytes);
   if (!parsed) return std::unexpected(parsed.error());
   for (auto const& mat: parsed->materials) {
     auto& surface    = asset->surfaces.emplace_back();

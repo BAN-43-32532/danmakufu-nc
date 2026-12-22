@@ -67,21 +67,39 @@ auto ResourceReader::size() const noexcept -> int {
 }
 
 void VfsHost::bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catalog* catalog) {
-  jobs_  = &jobs;
-  files_ = &files;
-  if (catalog) catalog_ = catalog;
-  ++epoch_;
+  std::shared_ptr<jobs::JobSystem> previous;
+  {
+    std::scoped_lock lock(gate_);
+    if (closed_ || switching_ || (fallback_ && fallback_->is_loading_thread())) return;
+    switching_ = true;
+    previous   = fallback_;
+  }
+  if (previous) {
+    previous->wait_loading_idle();
+    previous->stop();
+  }
+  {
+    std::scoped_lock lock(gate_);
+    switching_ = false;
+    if (closed_) return;
+    fallback_.reset();
+    jobs_    = &jobs;
+    files_   = &files;
+    catalog_ = catalog ? catalog : &local_;
+    ++epoch_;
+  }
 }
 
 auto VfsHost::mount(std::wstring const& path, std::wstring& conflict, std::uint64_t* confirmed) -> result<bool> {
   auto const before = epoch();
-  if (mounted(path)) {
+  auto       target = mounts();
+  if (target.files.is_mounted(path)) {
     if (confirmed) *confirmed = before;
     return false;
   }
-  auto result = files_->mount(path, &conflict);
+  auto result = target.files.mount(path, &conflict);
   if (result && *result) {
-    catalog_->change([] { return true; });
+    target.catalog.change([] { return true; });
     ++epoch_;
   }
   if (result && confirmed) *confirmed = epoch();
@@ -89,33 +107,39 @@ auto VfsHost::mount(std::wstring const& path, std::wstring& conflict, std::uint6
 }
 
 void VfsHost::unmount(std::wstring const& path) {
-  if (files_->unmount(path)) catalog_->change([] { return true; });
+  auto target = mounts();
+  if (target.files.unmount(path)) target.catalog.change([] { return true; });
   ++epoch_;
 }
 
 void VfsHost::clear() {
-  if (files_->clear()) catalog_->change([] { return true; });
+  auto target = mounts();
+  if (target.files.clear()) target.catalog.change([] { return true; });
   ++epoch_;
 }
 
-auto VfsHost::resolve(std::wstring const& path) const -> result<ResourceReader> {
+auto VfsHost::resolve(std::wstring const& path) const -> result<ResourceReader> { return resolve(mounts(), path); }
+
+auto VfsHost::resolve(Mounts target, std::wstring const& path) const -> result<ResourceReader> {
   if (path.empty()) return std::unexpected(error::invalid_argument);
+
   std::uint64_t ticket{};
-  auto          e = catalog_->resolve(*files_, path, root_, ticket);
+  auto          e = target.catalog.resolve(target.files, path, root_, ticket);
   if (!e) return std::unexpected(e.error());
-  if (!catalog_->valid(ticket)) return std::unexpected(error::invalid_handle);
+  if (!target.catalog.valid(ticket)) return std::unexpected(error::invalid_handle);
   return ResourceReader(std::move(*e), ticket);
 }
 
 auto VfsHost::open(std::wstring const& path) const -> result<ByteSource> {
   if (path.empty()) return std::unexpected(error::invalid_argument);
-  return files_->open(path, root_);
+  return mounts().files.open(path, root_);
 }
 
 auto VfsHost::cached(std::wstring const& path, unsigned length, IncludeBatch& batch) const
   -> std::optional<std::uint64_t> {
+  auto                         target = mounts();
   std::optional<std::uint64_t> hit;
-  if (!catalog_->lookup(path, [&](auto const& old) {
+  if (!target.catalog.lookup(path, [&](auto const& old) {
     if (old.length != length || (old.archived && io::file_size(path))) return false;
     if (!matches(old, batch.inspect(old.backing, old.archived))) return false;
     hit = old.hash;
@@ -126,13 +150,14 @@ auto VfsHost::cached(std::wstring const& path, unsigned length, IncludeBatch& ba
 }
 
 auto VfsHost::include(std::wstring const& path, ReadMode mode, IncludeBatch& batch) const -> result<IncludeFile> {
-  auto reader = resolve(path);
+  auto target = mounts();
+  auto reader = resolve(target, path);
   if (!reader || reader->size() < 0) return std::unexpected(error::read_failed);
   auto const  length = static_cast<unsigned>(reader->size());
   auto const  id     = batch.inspect(reader->backing(), reader->archived());
   IncludeFile out;
   out.size = length;
-  if (mode != ReadMode::raw && catalog_->lookup(path, [&](auto const& old) {
+  if (mode != ReadMode::raw && target.catalog.lookup(path, [&](auto const& old) {
     if (
       old.length != length
       || old.backing != reader->backing()
@@ -146,7 +171,7 @@ auto VfsHost::include(std::wstring const& path, ReadMode mode, IncludeBatch& bat
     }
     out.hash = old.hash;
     return true;
-  }) && catalog_->valid(reader->ticket()))
+  }) && target.catalog.valid(reader->ticket()))
     return out;
   if (!reader->open()) return std::unexpected(error::read_failed);
   std::vector<char> bytes(length);
@@ -157,14 +182,15 @@ auto VfsHost::include(std::wstring const& path, ReadMode mode, IncludeBatch& bat
     out.bytes = script::IncludeExpander::normalize(bytes);
     if (out.bytes.empty()) return std::unexpected(error::invalid_stream);
   }
-  if (!catalog_->valid(reader->ticket())) return std::unexpected(error::invalid_handle);
+  if (!target.catalog.valid(reader->ticket())) return std::unexpected(error::invalid_handle);
   if (id.valid()) {
     if (id != identity(reader->backing())) return std::unexpected(error::read_failed);
     content::Fingerprint stamp{
       id.index, id.change, id.write, out.hash, id.volume, length, {}, reader->backing(), reader->archived()
     };
     if (mode == ReadMode::normalized) stamp.normalized = out.bytes;
-    if (!catalog_->publish(reader->ticket(), path, std::move(stamp))) return std::unexpected(error::invalid_handle);
+    if (!target.catalog.publish(reader->ticket(), path, std::move(stamp)))
+      return std::unexpected(error::invalid_handle);
   }
   return out;
 }
@@ -185,12 +211,14 @@ void VfsHost::unsubscribe(void const* key) {
     token->live = false;
     self        = jobs_ && jobs_->is_loading_thread();
   }
-  if (!self) token->running.wait(true);
+  if (!self) {
+    for (auto n = token->running.load(); n; n = token->running.load()) token->running.wait(n);
+  }
 }
 
 auto VfsHost::post(void const* key, Callback<void()> action) -> bool {
   std::scoped_lock lock(gate_);
-  if (closed_ && (!jobs_ || !jobs_->is_loading_thread())) return false;
+  if (closed_ || switching_) return false;
   auto it = listeners_.find(key);
   if (it == listeners_.end()) return false;
   if (!jobs_) {
@@ -200,36 +228,41 @@ auto VfsHost::post(void const* key, Callback<void()> action) -> bool {
     jobs_     = fallback_.get();
   }
   return jobs_->post_loading([token = it->second, work = std::move(action)] {
-    token->running = true;
+    token->running.fetch_add(1);
     if (token->live) work();
-    token->running = false;
-    token->running.notify_all();
+    if (token->running.fetch_sub(1) == 1) token->running.notify_all();
   });
 }
 
 auto VfsHost::idle() -> bool {
   std::scoped_lock lock(gate_);
-  return !jobs_ || jobs_->is_loading_idle();
+  return !switching_ && (!jobs_ || jobs_->is_loading_idle());
 }
 
 void VfsHost::wait() {
-  jobs::JobSystem* pool{};
+  jobs::JobSystem*                 pool{};
+  std::shared_ptr<jobs::JobSystem> keep;
   {
     std::scoped_lock lock(gate_);
+    keep = fallback_;
     pool = jobs_;
   }
   if (pool && !pool->is_loading_thread()) pool->wait_loading_idle();
 }
 
 void VfsHost::shutdown() {
-  jobs::JobSystem* pool{};
+  jobs::JobSystem*                 pool{};
+  std::shared_ptr<jobs::JobSystem> keep;
   {
     std::scoped_lock lock(gate_);
     closed_ = true;
-    pool    = jobs_;
+    for (auto const& listener: listeners_) listener.second->live = false;
+    pool             = jobs_;
+    bool const owned = pool == fallback_.get();
+    if (owned && !switching_) keep = fallback_;
   }
   if (!pool || pool->is_loading_thread()) return;
   pool->wait_loading_idle();
-  if (pool == fallback_.get()) pool->stop();
+  if (keep) keep->stop();
 }
 }  // namespace engine::runtime

@@ -72,4 +72,5 @@ struct ParseError {
 };
 
 [[nodiscard]] auto parse_elfreina(std::string_view source) -> std::expected<Elfreina, ParseError>;
+[[nodiscard]] auto parse_elfreina(std::span<std::byte const> source) -> std::expected<Elfreina, ParseError>;
 }  // namespace engine::mesh

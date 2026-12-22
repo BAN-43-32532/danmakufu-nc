@@ -15,7 +15,8 @@ auto disk_name(std::wstring path) -> std::wstring {
   auto             h = FindFirstFileW(path.c_str(), &info);
   if (h == INVALID_HANDLE_VALUE) return path;
   if (!FindClose(h)) return path;
-  auto const start = path.find_last_of(L"/\\") + 1;
+  auto const sep   = path.find_last_of(L"/\\");
+  auto const start = sep == path.npos ? 0 : sep + 1;
   if (CompareStringOrdinal(path.c_str() + start, -1, info.cFileName, -1, TRUE) == CSTR_EQUAL)
     path.replace(start, path.npos, info.cFileName);
   return path;

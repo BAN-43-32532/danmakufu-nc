@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.jobs;
 import dnc.engine.callback;
 import dnc.engine.runtime.vfs_host;
 import dnc.engine.runtime.script_host;
@@ -694,7 +695,32 @@ void native_hosts(std::filesystem::path const& root) {
   })));
   files.wait();
   check(calls == 1 && !files.post(&key, Callback<void()>([&] { ++calls; })));
-  files.shutdown();
+  jobs::JobSystem external;
+  check(external.start({1}).has_value());
+  vfs::FileSystem  mounted_files;
+  content::Catalog catalog;
+  files.bind(external, mounted_files, &catalog);
+  check(&files.catalog() == &catalog && files.idle());
+  files.subscribe(&key);
+  check(files.post(&key, Callback<void()>([&] { ++calls; })));
+  files.wait();
+  check(calls == 2);
+  std::atomic<bool> entered{}, leave{};
+  check(files.post(&key, Callback<void()>([&] {
+    entered.store(true);
+    entered.notify_all();
+    leave.wait(false);
+  })));
+  entered.wait(false);
+  check(files.post(&key, Callback<void()>([&] { ++calls; })));
+  std::jthread closing([&] { files.shutdown(); });
+  while (!files.closed()) std::this_thread::yield();
+  leave.store(true);
+  leave.notify_all();
+  closing.join();
+  check(calls == 2);
+  check(!files.post(&key, Callback<void()>([&] { ++calls; })));
+  external.stop();
   check(std::filesystem::remove(path) && std::filesystem::remove(pack) && std::filesystem::remove(member));
 
   script::TypeRegistry types;
@@ -712,6 +738,10 @@ void native_hosts(std::filesystem::path const& root) {
   RenderHost   host_draw{graphics};
   ShaderHost   shader;
   check(!shader.bind(graphics, {}, -1));
+  std::shared_ptr<preload::GpuEffect> effect = std::make_unique<preload::GpuEffect>();
+  effect->program.techniques.emplace_back().passes.emplace_back();
+  graphics.binding.pass = 17;
+  check(!shader.bind(graphics, effect, 0) && graphics.binding.pass == 17);
   TextureRef page = std::make_unique<TextureEntry>();
   shader.texture("g", page);
   check(shader.texture_at("g") == page);
@@ -774,6 +804,7 @@ void mesh_cases() {
   using namespace engine::mesh;
   auto raw    = fixture();
   auto parsed = parse_elfreina(raw);
+  check(parse_elfreina(std::as_bytes(std::span(raw))).has_value());
   if (!parsed) std::println("parse failed at {}", parsed.error().line);
   check(parsed.has_value());
   auto& m = *parsed;
@@ -1137,6 +1168,7 @@ void rendering() {
           .has_value());
   check(transform_point({1, 2, 3, 1}, engine::math::identity()).z == 3);
 }
+
 namespace coordination {
 using namespace engine;
 
