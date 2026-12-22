@@ -307,7 +307,6 @@ public:
 	ref_count_ptr<FileReader> GetFileReader(std::wstring path);
 
     engine::runtime::VfsHost& host() { return loading_; }
-    bool CachedInclude(std::wstring const& path,unsigned length,std::uint64_t& hash);
     bool AddLoadThreadEvent(ref_count_ptr<LoadThreadEvent> event);
 	void AddLoadThreadListener(FileManager::LoadThreadListener* listener);
 	void RemoveLoadThreadListener(FileManager::LoadThreadListener* listener);

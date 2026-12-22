@@ -123,7 +123,7 @@ StgUserExtendSceneScriptManager::StgUserExtendSceneScriptManager(StgSystemContro
 }
 StgUserExtendSceneScriptManager::~StgUserExtendSceneScriptManager()
 {
-    stop_loading();
+    group_.stop_loading();
 }
 void StgUserExtendSceneScriptManager::Work()
 {
@@ -168,12 +168,8 @@ gstd::value StgUserExtendSceneScriptManager::GetResultValue()
 }
 bool StgUserExtendSceneScriptManager::IsRealValue(gstd::value val)
 {
-	if (group_.running().size() == 0)
-		return false;
-	ref_count_ptr<ManagedScript> script = *group_.running().begin();
-
-	bool res = script->IsRealValue(val);
-	return res;
+    auto const& scripts=group_.running();
+    return !scripts.empty() && scripts.front()!=NULL && scripts.front()->IsRealValue(val);
 }
 
 // StgUserExtendSceneScript

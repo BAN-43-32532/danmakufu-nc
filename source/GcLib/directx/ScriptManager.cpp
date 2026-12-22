@@ -28,15 +28,15 @@ ScriptManager::ScriptManager()
 {
 	mainThreadID_ = GetCurrentThreadId();
 
-	FileManager::GetBase()->AddLoadThreadListener(this);
+    group_.cancel.emplace([this]{
+        if(auto* files=FileManager::GetBase()){
+            files->RemoveLoadThreadListener(this);
+            files->WaitForThreadLoadComplete();
+        }
+    });
+    FileManager::GetBase()->AddLoadThreadListener(this);
 }
-ScriptManager::~ScriptManager(){stop_loading();group_.detach();}
-void ScriptManager::stop_loading(){
- if(auto* files=FileManager::GetBase()){
-    files->RemoveLoadThreadListener(this);
-    files->WaitForThreadLoadComplete();
- }
-}
+ScriptManager::~ScriptManager(){group_.stop_loading();group_.detach();}
 
 void ScriptManager::Work()
 {

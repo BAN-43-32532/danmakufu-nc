@@ -22,6 +22,24 @@ auto disk_name(std::wstring path) -> std::wstring {
 }
 }  // namespace
 
+auto ScriptUnit::build(ScriptBuild request) -> bool {
+  script::Cache cache;
+  cache.times = request.times;
+  if (!path_.empty() && !script::CompiledScript::directory().empty()) {
+    cache.directory = script::CompiledScript::directory();
+    cache.key       = request.digest;
+    cache.manifest  = request.manifest;
+  }
+  auto program = std::make_unique<Code>(request.hooks);
+  // Preserve a failed compilation for line diagnostics. Only a manifest miss requests source expansion.
+  if (
+    !program->compile(request.types, source_, request.functions, std::move(cache), request.dialect) && !program->error()
+  )
+    return false;
+  program_ = std::move(program);
+  return true;
+}
+
 ScriptHost::ScriptHost(VfsHost* files): files_(files), root_(utility::PathProperty::GetModuleDirectory()) {}
 
 auto ScriptHost::operator()(std::wstring const& path, std::optional<unsigned> size)

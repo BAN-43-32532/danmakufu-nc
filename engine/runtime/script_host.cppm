@@ -1,5 +1,6 @@
 export module dnc.engine.runtime.script_host;
 import std;
+import dnc.engine.callback;
 import dnc.engine.script;
 import dnc.engine.script.dialect;
 import dnc.engine.script.vm;
@@ -10,6 +11,43 @@ import dnc.engine.world;
 import dnc.engine.runtime.vfs_host;
 
 export namespace engine::runtime {
+struct ScriptBuild {
+  script::TypeRegistry&                   types;
+  std::span<script::NativeFunction const> functions;
+  script::VmRuntimeHooks                  hooks{};
+  script::DialectProfile                  dialect{};
+  std::uint64_t                           digest{};
+  bool                                    manifest{};
+  std::array<double, 16>*                 times{};
+};
+
+class ScriptUnit: public script::SourceStamp {
+  struct Code final: script::CompiledScript {
+    explicit Code(script::VmRuntimeHooks hooks): CompiledScript(hooks) {}
+  };
+
+  std::unique_ptr<Code> program_;
+  std::wstring          path_;
+  std::vector<char>     source_;
+
+ public:
+  std::shared_ptr<script::LineMap> lines = std::make_unique<script::LineMap>();
+
+  [[nodiscard]] auto GetPath() const noexcept -> std::wstring const& { return path_; }
+
+  void SetPath(std::wstring path) { path_ = std::move(path); }
+
+  [[nodiscard]] auto GetSource() noexcept -> std::vector<char>& { return source_; }
+
+  void SetSource(std::vector<char> source) { source_ = std::move(source); }
+
+  [[nodiscard]] auto GetEngine() const noexcept -> script::CompiledScript* { return program_.get(); }
+
+  [[nodiscard]] auto build(ScriptBuild request) -> bool;
+};
+
+using ScriptUnits = script::CompilationCache<std::shared_ptr<ScriptUnit>>;
+
 class ScriptHost {
   VfsHost*     files_{};
   IncludeBatch batch_;
@@ -62,6 +100,11 @@ template<class Owner, class Hooks, class Run = std::vector<Owner>>
 class ScriptManagerHost: public script::ScriptGroup<Owner, script::ScriptValue, Hooks, Run> {
  public:
   using script::ScriptGroup<Owner, script::ScriptValue, Hooks, Run>::ScriptGroup;
+  std::optional<Callback<void()>> cancel;
+
+  void stop_loading() {
+    if (auto action = std::exchange(cancel, std::nullopt)) (*action)();
+  }
 
   auto running() -> Run& { return this->table().running(); }
 

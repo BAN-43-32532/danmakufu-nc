@@ -626,7 +626,8 @@ void stage_bindings() {
   } stage;
   constexpr auto managed = collect_bindings<directx::ManagedScript, gstd::BindingAdapter>();
   static_assert(managed.size()==13);
-  check(managed[6].direct && !managed[7].direct && managed[7].return_kind == engine::script::Kind::empty);
+  auto has_direct=[](auto const& entry){return entry.direct!=nullptr;};
+  check(has_direct(managed[6]) && !has_direct(managed[7]) && managed[7].return_kind == engine::script::Kind::empty);
   check(!managed[0].leaf && !managed[11].leaf && !managed[12].leaf);
   check(RegistryProbe<StgControlScript>{}.functions(103)==50);
   check(RegistryProbe<StgPackageScript>{}.functions(16)==12);
@@ -820,10 +821,10 @@ void loading_contract(){
   write(temp,u'2');fs::last_write_time(temp,stamp);
   auto length=unsigned(fs::file_size(inc));
   auto key=gstd::PathProperty::GetUnique(inc.wstring());
-  std::uint64_t digest{};
-  check(files.CachedInclude(key,length,digest));
+  engine::runtime::IncludeBatch inspect;
+  check(files.host().cached(key,length,inspect).has_value());
   check(MoveFileExW(temp.c_str(),inc.c_str(),MOVEFILE_REPLACE_EXISTING));
-  check(!files.CachedInclude(key,length,digest));
+  check(!files.host().cached(key,length,inspect));
   auto changed=compile(true,2.);
   check(compile(true,2.,true)==changed);
   auto original_time=fs::last_write_time(a);

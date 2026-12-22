@@ -10,52 +10,16 @@
 #include "Thread.hpp"
 import dnc.engine.world;
 import dnc.engine.script.client;
+import dnc.engine.runtime.script_host;
 import dnc.engine.script.host;
 
 namespace gstd {
 
-class ScriptFileLineMap;
 class ScriptCommonDataManager;
-/**********************************************************
-//ScriptEngineData
-**********************************************************/
-class ScriptEngineData : public engine::script::SourceStamp {
+using ScriptEngineData=engine::runtime::ScriptUnit;
+class ScriptEngineCache : public engine::runtime::ScriptUnits {
 public:
-	ScriptEngineData();
-	virtual ~ScriptEngineData();
-
-	void SetPath(std::wstring path) { path_ = path; }
-	std::wstring GetPath() { return path_; }
-	void SetSource(std::vector<char> source);
-	std::vector<char>& GetSource() { return source_; }
-	int GetEncoding() { return encoding_; }
-	void SetEngine(gstd::ref_count_ptr<script_engine> engine) { engine_ = engine; }
-	gstd::ref_count_ptr<script_engine> GetEngine() { return engine_; }
-	auto LineMap() const noexcept { return mapLine_.GetPointer(); }
-	gstd::ref_count_ptr<ScriptFileLineMap> GetScriptFileLineMap() { return mapLine_; }
-	void SetScriptFileLineMap(gstd::ref_count_ptr<ScriptFileLineMap> mapLine) { mapLine_ = mapLine; }
-
-protected:
-	std::wstring path_;
-	int encoding_;
-	std::vector<char> source_;
-	gstd::ref_count_ptr<script_engine> engine_;
-	gstd::ref_count_ptr<ScriptFileLineMap> mapLine_;
-};
-
-/**********************************************************
-//ScriptEngineCache
-**********************************************************/
-class ScriptEngineCache {
-public:
-	ScriptEngineCache();
-	virtual ~ScriptEngineCache();
-	void Clear();
-
-	void AddCache(std::wstring name, ref_count_ptr<ScriptEngineData> data);
-	ref_count_ptr<ScriptEngineData> GetCache(std::wstring const& name, std::uint64_t key);
-private:
-  engine::script::CompilationCache<ref_count_ptr<ScriptEngineData>> cache_;
+    void Clear();
 };
 
 /**********************************************************
@@ -93,7 +57,7 @@ public:
     }
 	virtual ~ScriptClientBase();
 	void SetScriptEngineCache(gstd::ref_count_ptr<ScriptEngineCache> cache) { cache_ = cache; }
-	gstd::ref_count_ptr<ScriptEngineData> GetEngine() { return engine_; }
+	std::shared_ptr<ScriptEngineData> GetEngine() { return engine_; }
 	virtual bool SetSourceFromFile(std::wstring path);
 	virtual bool SetSource(std::vector<char>& source);
 	virtual bool SetSource(std::string source);
@@ -210,9 +174,9 @@ protected:
 	gstd::ref_count_ptr<ScriptEngineCache> cache_;
 	engine::script::Compilation compilation_;
   std::uint64_t& dependency_hash_=compilation_.digest;
- gstd::ref_count_ptr<ScriptEngineData> engine_;
+ std::shared_ptr<ScriptEngineData> engine_;
   struct DirectoryCache {
-    ref_count_ptr<ScriptFileLineMap> map;
+    std::shared_ptr<engine::script::LineMap> map;
     int first{}, last{};
     value directory;
   } directory_cache_;
@@ -262,16 +226,6 @@ protected:
 	virtual std::vector<char> _Include(std::vector<char>& source);
 	virtual bool _CreateEngine();
 	std::wstring _ExtendPath(std::wstring path);
-};
-
-/**********************************************************
-//ScriptFileLineMap
-**********************************************************/
-class ScriptFileLineMap : public engine::script::LineMap {
-public:
-    bool AddEntry(std::wstring path,int line,int count){return add(std::move(path),line,count);}
-    Entry GetEntry(int line) const {return lookup(line);}
-    std::wstring GetPath(int line) const {return std::wstring(path_at(line));}
 };
 
 /**********************************************************

@@ -552,12 +552,6 @@ ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path){
  result->_SetOriginalPath(path);
  return result;
 }
-bool FileManager::CachedInclude(std::wstring const& path,unsigned length,std::uint64_t& hash){
- engine::runtime::IncludeBatch batch;
- auto digest=loading_.cached(path,length,batch);
- if(digest)hash=*digest;
- return digest.has_value();
-}
 bool FileManager::AddLoadThreadEvent(ref_count_ptr<LoadThreadEvent> event){
  if(event==NULL)return false;
  auto* listener=event->GetListener();

@@ -53,7 +53,6 @@ protected:
     using Owner=gstd::ref_count_ptr<ManagedScript>;
     engine::runtime::ScriptManagerHost<Owner,ScriptHooks,std::list<Owner>> group_{gstd::script_engine::script_sequence()};
     decltype(group_.table()) registry_=group_.table();
-    void stop_loading();
 
 	int mainThreadID_;
 

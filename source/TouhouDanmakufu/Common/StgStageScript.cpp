@@ -20,7 +20,7 @@ StgStageScriptManager::StgStageScriptManager(StgStageController* stageController
 }
 StgStageScriptManager::~StgStageScriptManager()
 {
-    stop_loading();
+    group_.stop_loading();
 }
 
 void StgStageScriptManager::SetError(std::wstring error)

@@ -13,7 +13,7 @@ StgPackageScriptManager::StgPackageScriptManager(StgSystemController* controller
 }
 StgPackageScriptManager::~StgPackageScriptManager()
 {
-    stop_loading();
+    group_.stop_loading();
 }
 void StgPackageScriptManager::Work()
 {

@@ -27,10 +27,10 @@ auto identity(std::wstring const& path) -> FileIdentity {
     GetFileInformationByHandle(h, &file) && GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof basic);
   if (!CloseHandle(h) || !ok) return {};
   return {
-    (std::uint64_t{file.nFileIndexHigh} << 32) | file.nFileIndexLow,
+    (std::uint64_t{file.nFileIndexHigh} << 32u) | file.nFileIndexLow,
     static_cast<std::uint64_t>(basic.ChangeTime.QuadPart),
     static_cast<std::uint64_t>(basic.LastWriteTime.QuadPart),
-    (std::uint64_t{file.nFileSizeHigh} << 32) | file.nFileSizeLow,
+    (std::uint64_t{file.nFileSizeHigh} << 32u) | file.nFileSizeLow,
     file.dwVolumeSerialNumber
   };
 }
@@ -153,7 +153,7 @@ auto VfsHost::include(std::wstring const& path, ReadMode mode, IncludeBatch& bat
   if (reader->read(std::as_writable_bytes(std::span(bytes))) != length) return std::unexpected(error::read_failed);
   out.hash = script::fingerprint(std::as_bytes(std::span(bytes)));
   if (mode == ReadMode::raw) out.bytes = std::move(bytes);
-  if (mode == ReadMode::normalized) {
+  else if (mode == ReadMode::normalized) {
     out.bytes = script::IncludeExpander::normalize(bytes);
     if (out.bytes.empty()) return std::unexpected(error::invalid_stream);
   }
