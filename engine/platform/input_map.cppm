@@ -1,0 +1,81 @@
+export module dnc.engine.platform.input_map;
+import std;
+import dnc.engine.core.record;
+
+export namespace engine::input {
+struct Binding {
+  int code{}, device{}, button{};
+};
+
+class VirtualKey {
+  int keyboard_{}, padIndex_{}, padButton_{}, state_{};
+
+ public:
+  VirtualKey() = default;
+
+  explicit constexpr VirtualKey(Binding key) noexcept:
+    keyboard_(key.code), padIndex_(key.device), padButton_(key.button) {}
+
+  [[nodiscard]] int GetKeyState() const noexcept { return state_; }
+
+  void SetKeyState(int state) { state_ = state; }
+
+  [[nodiscard]] int GetKeyCode() const noexcept { return keyboard_; }
+
+  void SetKeyCode(int code) { keyboard_ = code; }
+
+  [[nodiscard]] int GetPadIndex() const noexcept { return padIndex_; }
+
+  void SetPadIndex(int index) { padIndex_ = index; }
+
+  [[nodiscard]] int GetPadButton() const noexcept { return padButton_; }
+
+  void SetPadButton(int button) { padButton_ = button; }
+};
+
+inline constexpr auto defaults = [] {
+  constexpr Binding bindings[]{
+    {203, 0,  0},
+    {205, 0,  1},
+    {200, 0,  2},
+    {208, 0,  3},
+    { 44, 0,  5},
+    { 45, 0,  6},
+    { 44, 0,  5},
+    { 45, 0,  6},
+    { 42, 0,  7},
+    { 46, 0,  8},
+    { 47, 0,  9},
+    {  1, 0, 10}
+  };
+  std::array<VirtualKey, std::size(bindings)> result{};
+  for (std::size_t i = 0; i < result.size(); ++i) result[i] = VirtualKey(bindings[i]);
+  return result;
+}();
+inline constexpr int max_pads = 4;
+
+class KeyReplayManager {
+  struct Event {
+    int id{}, frame{}, state{};
+  };
+
+  static_assert(sizeof(Event) == 12);
+  std::vector<int>   targets_;
+  std::map<int, int> states_;
+  std::vector<Event> events_;
+  std::size_t        cursor_{};
+  int                frame_{};
+
+ public:
+  void add(int id) {
+    if (states_.try_emplace(id, 0).second) targets_.push_back(id);
+  }
+
+  [[nodiscard]] auto targets() const noexcept -> std::span<int const> { return targets_; }
+
+  void update(bool playing, std::function_ref<int(int)> sample, std::function_ref<void(int, int)> apply);
+  [[nodiscard]] static bool valid(record::RecordBuffer const& data);
+  [[nodiscard]] bool        read(record::RecordBuffer const& data);
+  [[nodiscard]] bool        write(record::RecordBuffer& data) const;
+};
+}  // namespace engine::input

@@ -1,4 +1,9 @@
 import std;
+import dnc.engine.file;
+import dnc.engine.core.record;
+import dnc.engine.core.utility;
+import dnc.engine.config;
+import dnc.engine.unicode;
 import dnc.engine.vfs;
 import dnc.engine.graphics;
 import dnc.engine.script;
@@ -17,6 +22,173 @@ void check(bool ok, std::source_location at = std::source_location::current()) {
   if (!ok) {
     std::println("Component failure at {}", at.line());
     std::exit(1);
+  }
+}
+
+void records(std::filesystem::path const& root) {
+  using namespace engine::record;
+  ByteBuffer buffer;
+  char       storage[4]{};
+  buffer.Attach(storage, 4);
+  check(buffer.WriteInteger(73) && buffer.GetSize() == 4 && buffer.GetPointer() == storage);
+  check(buffer.Write(storage, 4) == 4 && buffer.GetSize() == 8);
+  buffer.Seek(0);
+  check(buffer.ReadInteger() == 73 && buffer.ReadInteger() == 73 && buffer.ReadInteger() == 0);
+  check(!buffer.SetSize(-1) && !buffer.GetPointer(9) && !buffer.GetPointer(-1));
+  RecordBuffer data, copy;
+  check(data.SetRecordAsInteger("i", -19) && data.SetRecordAsFloat("f", 2.5f) && data.SetRecordAsDouble("d", .125));
+  check(
+    data.SetRecordAsBoolean("b", true) && data.SetRecordAsStringW("w", L"白") && data.SetRecordAsStringA("a", "abc")
+  );
+  check(data.SetRecord("raw", storage, 4) && copy.SetRecordAsRecordBuffer("nested", data));
+  auto bytes = copy.encode();
+  check(bytes.has_value());
+  RecordBuffer unpacked, inner;
+  check(
+    unpacked.decode(*bytes) && unpacked.GetRecordAsRecordBuffer("nested", inner) && inner.encode() == data.encode()
+  );
+  check(
+    inner.GetRecordAsInteger("i") == -19
+    && inner.GetRecordAsBoolean("b")
+    && inner.GetRecordAsFloat("f") == 2.5f
+    && inner.GetRecordAsDouble("d") == .125
+  );
+  check(
+    inner.GetRecordAsStringA("a") == "abc" && inner.GetRecordAsStringW("w") == L"白" && inner.GetEntrySize("raw") == 4
+  );
+  for (std::size_t i = 0; i < bytes->size(); ++i) check(!unpacked.decode(std::span(*bytes).first(i)));
+  auto damaged = *bytes;
+  damaged[19]  = 127;  // Nested count crosses the entry boundary.
+  check(!unpacked.decode(damaged));
+  damaged     = *bytes;
+  damaged[15] = static_cast<char>(static_cast<unsigned char>(damaged[15]) + 1);
+  damaged.push_back('x');
+  check(!unpacked.decode(damaged));
+  bytes->push_back('x');
+  check(!unpacked.decode(*bytes));
+  // Independent byte fixture: one UTF-16 field stored in little endian order.
+  std::vector<char> fixture{1, 0, 0, 0, 7, 1, 0, 0, 0, 'x', 2, 0, 0, 0, 'A', 0};
+  check(unpacked.decode(fixture) && unpacked.GetRecordAsStringW("x") == L"A" && unpacked.encode() == fixture);
+  auto duplicate = fixture;
+  duplicate[0]   = 2;
+  duplicate.append_range(fixture | std::views::drop(4));
+  check(!unpacked.decode(duplicate));
+  fixture[10] = 1;
+  fixture.pop_back();
+  check(!unpacked.decode(fixture));
+  fixture[10] = static_cast<char>(-1);
+  check(!unpacked.decode(fixture));
+  auto name = (root / "record.dat").wstring();
+  check(data.WriteToFile(name));
+  auto deny = [](RecordBuffer const& candidate) { return !candidate.IsExists("nested"); };
+  check(!copy.WriteToFile(name, header, true, RecordBuffer::Verify(deny)));
+  check(inner.ReadFromFile(name) && inner.encode() == data.encode());
+  check(std::ranges::distance(std::filesystem::directory_iterator(root)) == 1);
+}
+
+void utility_cases() {
+  using namespace engine::utility;
+  check(split(L" /a//b ", L" /") == std::vector<std::wstring>{L"a", L"b"});
+  check(replace({"a/b/c", "/", "@", 1}) == "a@b/c" && replace({"abc", "", "x"}) == "abc");
+  check(
+    ascii_case(L"abc123語", true) == L"ABC123語" && number<int>(" +72tail") == 72 && number<double>(L" -2.25s") == -2.25
+  );
+  check(PathProperty::GetUnique(L"C:\\demo\\a\\..\\b.dnh") == L"C:/demo/b.dnh");
+  check(PathProperty::GetRelativeDirectory(L"C:\\demo", L"C:\\demo\\sub\\test.dnh") == L".\\sub\\");
+  PropertyFile prop;
+  check(prop.parse(std::string_view("// comment\r\n  x.y =  47  \n/* comment */ window.title = Example \r\n")));
+  check(
+    prop.GetInteger(L"x.y") == 47
+    && prop.GetString(L"window.title") == L"Example"
+    && prop.GetString(L"absent", L"default") == L"default"
+  );
+  check(!prop.parse(std::string_view("a = \"unclosed")));
+  engine::input::KeyReplayManager events, play;
+  events.add(99);
+  events.add(99);
+  int  state = 1;
+  auto get   = [&](int id) {
+    check(id == 99);
+    return state;
+  };
+  auto set = [&](int id, int value) {
+    check(id == 99);
+    state = value;
+  };
+  events.update(false, get, set);
+  state = 3;
+  events.update(false, get, set);
+  engine::record::RecordBuffer record;
+  check(events.write(record) && record.GetRecordAsInteger("count") == 2 && play.read(record));
+  play.add(99);
+  play.update(true, get, set);
+  check(state == 1);
+  play.update(true, get, set);
+  check(state == 3);
+  check(record.SetRecordAsInteger("count", 3) && !play.read(record));
+  auto& raw = record.GetEntry("data")->buffer;
+  raw.Seek(20);
+  check(raw.WriteInteger(4) && record.SetRecordAsInteger("count", 2) && !play.read(record));
+}
+
+void configs(std::filesystem::path const& root) {
+  using namespace engine;
+  using config::Configuration;
+  using record::RecordBuffer;
+  std::string_view def =
+    "screen.width = 5000\nscreen.height = -50\npackage.script.main = script/game.dnh\nwindow.title = My Game\n";
+  check(io::atomic_write((root / "th_dnh.def").wstring(), std::as_bytes(std::span(def))).has_value());
+  auto dir = root.wstring(), primary = (root / "dnc_config.dat").wstring(), native = (root / "config.dat").wstring();
+  Configuration original(dir);
+  check(
+    original.GetScreenWidth() == 1920
+    && original.GetScreenHeight() == 480
+    && original.GetWindowTitle() == L"My Game"
+    && original.GetPackageScriptPath() == dir + L"/script/game.dnh"
+  );
+  check(original.key(0)->GetKeyCode() == 203 && original.key(11)->GetPadButton() == 10 && !original.key(12));
+  original.SetWindowSize(3);
+  original.SetPadIndex(2);
+  check(original.SaveConfigFile());
+  RecordBuffer old, complete;
+  check(old.ReadFromFile(native) && old.GetEntryCount() == 10 && old.GetEntrySize("mapKey") == 196);
+  check(
+    complete.ReadFromFile(primary) && complete.SetRecordAsStringA("future", "retained") && complete.WriteToFile(primary)
+  );
+  Configuration edit(dir);
+  check(edit.GetWindowSize() == 3 && edit.key(3)->GetPadIndex() == 2);
+  edit.SetWindowSize(5);
+  edit.key(3)->SetKeyCode(61);
+  presentation::apply_visual_preset(edit.graphics, presentation::VisualPreset::pixel_art);
+  check(edit.SaveConfigFile(true));
+  Configuration reload(dir);
+  check(
+    reload.GetWindowSize() == 3
+    && reload.key(3)->GetKeyCode() == 208
+    && presentation::match_visual_preset(reload.graphics) == presentation::VisualPreset::pixel_art
+  );
+  RecordBuffer readback;
+  check(
+    readback.ReadFromFile(native)
+    && readback.encode() == old.encode()
+    && readback.ReadFromFile(primary)
+    && readback.GetRecordAsStringA("future") == "retained"
+  );
+  for (auto field: {"version", "modeScreen", "sizeWindow", "fpsType", "padIndex", "mapKey_size", "mapKey"}) {
+    auto bad = complete;
+    if (std::string_view(field) == "mapKey") {
+      auto& raw = bad.GetEntry(field)->buffer;
+      raw.Seek(4);
+      check(raw.WriteInteger(1));
+    } else check(bad.SetRecordAsInteger(field, 5000));
+    check(bad.WriteToFile(primary));
+    Configuration rejected(dir);
+    check(
+      !rejected.LoadConfigFile()
+      && rejected.GetWindowSize() == 0
+      && rejected.GetPadIndex() == 0
+      && !rejected.SaveConfigFile(true)
+    );
   }
 }
 
@@ -505,6 +677,15 @@ void rendering() {
 }  // namespace
 
 int main() {
+  namespace fs = std::filesystem;
+  auto root    = fs::temp_directory_path()
+               / ("dnc-components-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  check(fs::create_directory(root));
+  records(root);
+  utility_cases();
+  configs(root);
+  check(fs::remove_all(root) == 5);
+  std::println("Record, utility, key replay and configuration passed");
   clients();
   runtimes();
   rendering();

@@ -108,7 +108,13 @@ auto replace(Path const& from, Path const& to, bool durable) noexcept -> Status 
   return {};
 }
 
-auto atomic_write(Path const& path, Bytes data, bool durable, Bytes prefix) -> Status {
+auto atomic_write(
+  Path const&                                         path,
+  Bytes                                               data,
+  bool                                                durable,
+  Bytes                                               prefix,
+  std::optional<std::function_ref<bool(Path const&)>> verify
+) -> Status {
   // Create a sibling exclusively so concurrent writers cannot share a staging file.
   for (auto attempt = 0; attempt < 4; ++attempt) {
     auto const tick = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -134,6 +140,7 @@ auto atomic_write(Path const& path, Bytes data, bool durable, Bytes prefix) -> S
     if (result && durable) result = file->flush();
     auto const closed = file->close();
     if (result && !closed) result = closed;
+    if (result && verify && !(*verify)(temp)) result = std::unexpected(Error::read);
     if (result) {
       result = replace(temp, path, durable);
       if (result || result.error() == Error::flush) return result;

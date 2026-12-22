@@ -81,5 +81,11 @@ auto               diagnostic(std::string_view text) noexcept -> void;
 [[nodiscard]] auto file_size(Path const& path) noexcept -> std::expected<std::uint64_t, Error>;
 [[nodiscard]] auto directories(Path const& path) -> bool;
 [[nodiscard]] auto replace(Path const& from, Path const& to, bool durable = false) noexcept -> Status;
-[[nodiscard]] auto atomic_write(Path const& path, Bytes data, bool durable = false, Bytes prefix = {}) -> Status;
+[[nodiscard]] auto atomic_write(
+  Path const&                                         path,
+  Bytes                                               data,
+  bool                                                durable = false,
+  Bytes                                               prefix  = {},
+  std::optional<std::function_ref<bool(Path const&)>> verify  = {}
+) -> Status;
 }  // namespace engine::io
