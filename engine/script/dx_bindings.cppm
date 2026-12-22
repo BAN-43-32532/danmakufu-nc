@@ -611,13 +611,15 @@ class DxBindings {
 
   int Func_GetScreenWidth() {
     auto* graphics = ports.graphics;
-    int   res      = graphics->GetScreenWidth();
+    if (!graphics) return 0;
+    int res = graphics->GetScreenWidth();
     return res;
   }
 
   int Func_GetScreenHeight() {
     auto* graphics = ports.graphics;
-    int   res      = graphics->GetScreenHeight();
+    if (!graphics) return 0;
+    int res = graphics->GetScreenHeight();
     return res;
   }
 
@@ -684,6 +686,7 @@ class DxBindings {
   }
 
   void Func_SetRenderTarget(std::wstring name) {
+    if (!ports.graphics || !ports.textures) return;
     auto* textureManager = ports.textures;
 
     typename Ports::TextureRef texture = find_texture(name);
@@ -714,6 +717,7 @@ class DxBindings {
     if (path.empty()) return;
     path = PathProperty::GetUnique(path);
 
+    if (!ports.graphics || !ports.textures) return;
     auto* textureManager = ports.textures;
     auto* graphics       = ports.graphics;
 
@@ -744,6 +748,7 @@ class DxBindings {
     if (path.empty()) return;
     path = PathProperty::GetUnique(path);
 
+    if (!ports.graphics || !ports.textures) return;
     auto* textureManager = ports.textures;
     auto* graphics       = ports.graphics;
 
@@ -766,13 +771,12 @@ class DxBindings {
 
   bool Func_IsPixelShaderSupported(IsPixelShaderSupportedArgs params) {
     auto& [major_version, minor_version] = params;
-    typename Ports::ShaderRef shader     = nullptr;
-
-    int major = number<int>(major_version + 0.5);
-    int minor = number<int>(minor_version + 0.5);
+    int major                            = number<int>(major_version + 0.5);
+    int minor                            = number<int>(minor_version + 0.5);
 
     auto* graphics = ports.graphics;
-    bool  res      = graphics->IsPixelShaderSupported(major, minor);
+    if (!graphics) return false;
+    bool res = graphics->IsPixelShaderSupported(major, minor);
     return res;
   }
 
@@ -802,8 +806,8 @@ class DxBindings {
     int min  = number<int>(first + 0.5);
     int max  = number<int>(last + 0.5);
 
-    double priMin = (double) min / std::max(1, size - 1);
-    double priMax = (double) max / std::max(1, size - 1);
+    double priMin = static_cast<double>(min) / std::max(1, size - 1);
+    double priMax = static_cast<double>(max) / std::max(1, size - 1);
 
     auto objectManager = host().GetObjectManager();
     objectManager->SetShader(shader, priMin, priMax);
@@ -823,8 +827,8 @@ class DxBindings {
     int min  = number<int>(first + 0.5);
     int max  = number<int>(last + 0.5);
 
-    double priMin = (double) min / std::max(1, size - 1);
-    double priMax = (double) max / std::max(1, size - 1);
+    double priMin = static_cast<double>(min) / std::max(1, size - 1);
+    double priMax = static_cast<double>(max) / std::max(1, size - 1);
 
     auto objectManager = host().GetObjectManager();
     objectManager->SetShader(shader, priMin, priMax);
@@ -1060,10 +1064,10 @@ class DxBindings {
 
   double Func_GetObjectDistance(int id1, int id2) {
     math::Vec3 p1{};
-    if (!host().Objects().Position(id1, p1)) return (double) -1;
+    if (!host().Objects().Position(id1, p1)) return -1.0;
 
     math::Vec3 p2{};
-    if (!host().Objects().Position(id2, p2)) return (double) -1;
+    if (!host().Objects().Position(id2, p2)) return -1.0;
 
     int tx = number<int>(p1.x - p2.x);
     int ty = number<int>(p1.y - p2.y);
@@ -1081,7 +1085,9 @@ class DxBindings {
     }
 
     auto* graphics = ports.graphics;
-    auto  camera   = graphics->GetCamera();
+    if (!graphics) return {};
+    auto camera = graphics->GetCamera();
+    if (camera == nullptr) return {};
 
     math::Vec2          point = camera->TransformCoordinateTo2D(pos);
     std::vector<double> listRes;
@@ -1094,9 +1100,11 @@ class DxBindings {
   std::vector<double> Func_Get2dPosition(double px, double py, double pz) {
     math::Vec3 pos(number<float>(px), number<float>(py), number<float>(pz));
 
-    auto*               graphics = ports.graphics;
-    auto                camera   = graphics->GetCamera();
-    math::Vec2          point    = camera->TransformCoordinateTo2D(pos);
+    auto* graphics = ports.graphics;
+    if (!graphics) return {};
+    auto camera = graphics->GetCamera();
+    if (camera == nullptr) return {};
+    math::Vec2          point = camera->TransformCoordinateTo2D(pos);
     std::vector<double> listRes;
     listRes.push_back(point.x);
     listRes.push_back(point.y);
@@ -1458,8 +1466,6 @@ class DxBindings {
     if (obj == nullptr) return;
 
     obj->SetRelativeObject(idRelative, nameBone);
-    auto* objRelative = dx_cast<DxScriptObjectBase>(ports, host().GetObjectPointer(idRelative));
-    if (objRelative == nullptr) return;
   }
 
   void Func_ObjRender_SetPermitCamera(int id, bool bEnable) {
@@ -1484,10 +1490,10 @@ class DxBindings {
   int Func_ObjShader_Create() {
     if (!host().CheckRunInMainThread()) return ID_INVALID;
     typename Ports::template Entry<DxScriptShaderObject> obj = dx_create<DxScriptShaderObject>(ports);
-    obj->requiresTick_                                       = false;
 
     int id = ID_INVALID;
     if (obj != nullptr) {
+      obj->requiresTick_ = false;
       obj->Initialize();
       obj->manager_ = std::addressof(host().Objects());
       id            = host().AddObject(obj);
@@ -1497,13 +1503,14 @@ class DxBindings {
 
   bool Func_ObjShader_SetShaderF(int id, std::wstring path) {
     if (path.empty()) return false;
-    if (!host().Objects().Renderable(id)) return false;
+    if (!ports.shaders || !host().Objects().Renderable(id)) return false;
 
     bool res = false;
     path     = PathProperty::GetUnique(path);
     {
       typename Ports::ShaderRef shader = dx_shader(ports);
-      res                              = shader->CreateFromFile(path);
+      if (shader == nullptr) return false;
+      res = shader->CreateFromFile(path);
       host().Objects().SetObjectShader(id, shader);
 
       if (!res) {
@@ -1610,10 +1617,10 @@ class DxBindings {
 
     std::string name = to_mbcs(parameter);
     math::Vec4  vect4;
-    vect4.x = (float) x;
-    vect4.y = (float) y;
-    vect4.z = (float) z;
-    vect4.w = (float) w;
+    vect4.x = number<float>(x);
+    vect4.y = number<float>(y);
+    vect4.z = number<float>(z);
+    vect4.w = number<float>(w);
     shader->SetVector(name, vect4);
   }
 
@@ -1958,7 +1965,9 @@ class DxBindings {
     auto* obj                            = dx_cast<DxScriptSpriteListObject2D>(ports, host().GetObjectPointer(id));
     if (obj == nullptr) return;
 
-    RECT_D rcDest = {(double) left, (double) top, (double) right, (double) bottom};
+    RECT_D rcDest = {
+      static_cast<double>(left), static_cast<double>(top), static_cast<double>(right), static_cast<double>(bottom)
+    };
     obj->GetSpritePointer()->SetSourceRect(rcDest);
   }
 
@@ -1976,7 +1985,9 @@ class DxBindings {
     auto* obj                            = dx_cast<DxScriptSpriteListObject2D>(ports, host().GetObjectPointer(id));
     if (obj == nullptr) return;
 
-    RECT_D rcDest = {(double) left, (double) top, (double) right, (double) bottom};
+    RECT_D rcDest = {
+      static_cast<double>(left), static_cast<double>(top), static_cast<double>(right), static_cast<double>(bottom)
+    };
     obj->GetSpritePointer()->SetDestinationRect(rcDest);
   }
 
@@ -2022,7 +2033,9 @@ class DxBindings {
     auto* obj                            = dx_cast<DxScriptSpriteObject3D>(ports, host().GetObjectPointer(id));
     if (obj == nullptr) return;
 
-    RECT_D rcSrc = {(double) left, (double) top, (double) right, (double) bottom};
+    RECT_D rcSrc = {
+      static_cast<double>(left), static_cast<double>(top), static_cast<double>(right), static_cast<double>(bottom)
+    };
     obj->GetSpritePointer()->SetSourceRect(rcSrc);
   }
 
@@ -2040,7 +2053,9 @@ class DxBindings {
     auto* obj                            = dx_cast<DxScriptSpriteObject3D>(ports, host().GetObjectPointer(id));
     if (obj == nullptr) return;
 
-    RECT_D rcDest = {(double) left, (double) top, (double) right, (double) bottom};
+    RECT_D rcDest = {
+      static_cast<double>(left), static_cast<double>(top), static_cast<double>(right), static_cast<double>(bottom)
+    };
     obj->GetSpritePointer()->SetDestinationRect(rcDest);
   }
 
@@ -2058,7 +2073,9 @@ class DxBindings {
     auto* obj                            = dx_cast<DxScriptSpriteObject3D>(ports, host().GetObjectPointer(id));
     if (obj == nullptr) return;
 
-    RECT_D rcSrc = {(double) left, (double) top, (double) right, (double) bottom};
+    RECT_D rcSrc = {
+      static_cast<double>(left), static_cast<double>(top), static_cast<double>(right), static_cast<double>(bottom)
+    };
     obj->GetSpritePointer()->SetSourceDestRect(rcSrc);
   }
 
@@ -2120,9 +2137,11 @@ class DxBindings {
 
   int Func_ObjMesh_Create() {
     typename Ports::template Entry<DxScriptMeshObject> obj = dx_create<DxScriptMeshObject>(ports);
-    obj->requiresTick_                                     = false;
-    int id                                                 = ID_INVALID;
-    if (obj != nullptr) id = host().AddObject(obj);
+    int                                                id  = ID_INVALID;
+    if (obj != nullptr) {
+      obj->requiresTick_ = false;
+      id                 = host().AddObject(obj);
+    }
     return id;
   }
 
@@ -2203,9 +2222,11 @@ class DxBindings {
 
   int Func_ObjText_Create() {
     typename Ports::template Entry<DxScriptTextObject> obj = dx_create<DxScriptTextObject>(ports);
-    obj->requiresTick_                                     = false;
-    int id                                                 = ID_INVALID;
-    if (obj != nullptr) id = host().AddObject(obj);
+    int                                                id  = ID_INVALID;
+    if (obj != nullptr) {
+      obj->requiresTick_ = false;
+      id                 = host().AddObject(obj);
+    }
     return id;
   }
 
@@ -2427,7 +2448,7 @@ class DxBindings {
     if (obj == nullptr) return ScriptValue();
     std::wstring text = obj->GetText();
     int          res  = dx_text_width(ports, text);
-    return ScriptValue(vm.get_engine()->get_real_type(), (double) res);
+    return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(res));
   }
 
   ScriptValue Func_ObjText_GetTextLengthCU(VirtualMachine& vm, int id) {
@@ -2439,7 +2460,7 @@ class DxBindings {
       int count = listCount[iLine];
       res      += count;
     }
-    return ScriptValue(vm.get_engine()->get_real_type(), (double) res);
+    return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(res));
   }
 
   ScriptValue Func_ObjText_GetTextLengthCUL(int id) {
@@ -2461,7 +2482,7 @@ class DxBindings {
     if (obj == nullptr) return ScriptValue();
 
     int res = obj->GetTotalWidth();
-    return ScriptValue(vm.get_engine()->get_real_type(), (double) res);
+    return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(res));
   }
 
   ScriptValue Func_ObjText_GetTotalHeight(VirtualMachine& vm, int id) {
@@ -2469,7 +2490,7 @@ class DxBindings {
     if (obj == nullptr) return ScriptValue();
 
     int res = obj->GetTotalHeight();
-    return ScriptValue(vm.get_engine()->get_real_type(), (double) res);
+    return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(res));
   }
 
   int Func_ObjSound_Create() { return host().AddObject(dx_create<DxSoundObject>(ports)); }
@@ -2595,8 +2616,8 @@ class DxBindings {
 
     auto rate = player->sample_rate();
     if (!rate) return;
-    double                  startTime = startSample / (double) rate;
-    double                  endTime   = endSample / (double) rate;
+    double                  startTime = startSample / static_cast<double>(rate);
+    double                  endTime   = endSample / static_cast<double>(rate);
     SoundPlayer::PlayStyle& style     = obj->GetStyle();
     style.SetLoopStartTime(startTime);
     style.SetLoopEndTime(endTime);
@@ -2643,11 +2664,11 @@ class DxBindings {
     auto* obj = dx_cast<DxSoundObject>(ports, host().GetObjectPointer(id));
     if (obj == nullptr) return ScriptValue();
     runtime::Player player = obj->GetPlayer();
-    if (player == nullptr) return ScriptValue(vm.get_engine()->get_real_type(), (double) 0);
+    if (player == nullptr) return ScriptValue(vm.get_engine()->get_real_type(), 0.0);
 
     double rate = player->GetVolumeRate();
 
-    return ScriptValue(vm.get_engine()->get_real_type(), (double) rate);
+    return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(rate));
   }
 
   int Func_ObjFile_Create(int type) {
@@ -2688,22 +2709,22 @@ class DxBindings {
     if (obj == nullptr) return ScriptValue(vm.get_engine()->get_boolean_type(), false);
 
     bool res = obj->Store();
-    return ScriptValue(vm.get_engine()->get_real_type(), (double) res);
+    return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(res));
   }
 
   double Func_ObjFile_GetSize(int id) {
     auto* obj = dx_cast<DxFileObject>(ports, host().GetObjectPointer(id));
-    if (obj == nullptr) return (double) 0;
+    if (obj == nullptr) return 0.0;
 
     return static_cast<double>(obj->size());
   }
 
   double Func_ObjFileT_GetLineCount(int id) {
     auto* obj = dx_cast<DxTextFileObject>(ports, host().GetObjectPointer(id));
-    if (obj == nullptr) return (double) 0;
+    if (obj == nullptr) return 0.0;
 
     int res = obj->GetLineCount();
-    return (double) res;
+    return static_cast<double>(res);
   }
 
   struct ObjFileT_GetLineTextArgs {
@@ -2789,7 +2810,7 @@ class DxBindings {
 
   double Func_ObjFileB_GetPointer(int id) {
     auto* obj = dx_cast<DxBinaryFileObject>(ports, host().GetObjectPointer(id));
-    if (obj == nullptr) return (double) -1;
+    if (obj == nullptr) return -1.0;
 
     return static_cast<double>(obj->file.position());
   }
@@ -2810,7 +2831,7 @@ class DxBindings {
 
   ScriptValue Func_ObjFileB_ReadBoolean(VirtualMachine& vm, int id) {
     auto* obj = dx_cast<DxBinaryFileObject>(ports, host().GetObjectPointer(id));
-    if (obj == nullptr) return ScriptValue(vm.get_engine()->get_real_type(), (double) -1);
+    if (obj == nullptr) return ScriptValue(vm.get_engine()->get_real_type(), -1.0);
     if (!obj->IsReadableSize(1)) {
       host().RaiseError(L"End of file error");
       return {};
@@ -2821,7 +2842,7 @@ class DxBindings {
 
   double Func_ObjFileB_ReadByte(int id) {
     auto* obj = dx_cast<DxBinaryFileObject>(ports, host().GetObjectPointer(id));
-    if (obj == nullptr) return (double) -1;
+    if (obj == nullptr) return -1.0;
     if (!obj->IsReadableSize(1)) {
       host().RaiseError(L"End of file error");
       return {};
@@ -2832,7 +2853,7 @@ class DxBindings {
 
   double Func_ObjFileB_ReadShort(int id) {
     auto* obj = dx_cast<DxBinaryFileObject>(ports, host().GetObjectPointer(id));
-    if (obj == nullptr) return (double) 0;
+    if (obj == nullptr) return 0.0;
     if (!obj->IsReadableSize(2)) {
       host().RaiseError(L"End of file error");
       return {};
@@ -2843,7 +2864,7 @@ class DxBindings {
 
   double Func_ObjFileB_ReadInteger(int id) {
     auto* obj = dx_cast<DxBinaryFileObject>(ports, host().GetObjectPointer(id));
-    if (obj == nullptr) return (double) -1;
+    if (obj == nullptr) return -1.0;
     if (!obj->IsReadableSize(4)) {
       host().RaiseError(L"End of file error");
       return {};
@@ -2854,7 +2875,7 @@ class DxBindings {
 
   double Func_ObjFileB_ReadLong(int id) {
     auto* obj = dx_cast<DxBinaryFileObject>(ports, host().GetObjectPointer(id));
-    if (obj == nullptr) return (double) -1;
+    if (obj == nullptr) return -1.0;
     if (!obj->IsReadableSize(8)) {
       host().RaiseError(L"End of file error");
       return {};
@@ -2865,7 +2886,7 @@ class DxBindings {
 
   double Func_ObjFileB_ReadFloat(int id) {
     auto* obj = dx_cast<DxBinaryFileObject>(ports, host().GetObjectPointer(id));
-    if (obj == nullptr) return (double) -1;
+    if (obj == nullptr) return -1.0;
     if (!obj->IsReadableSize(4)) {
       host().RaiseError(L"End of file error");
       return {};
@@ -2876,7 +2897,7 @@ class DxBindings {
 
   double Func_ObjFileB_ReadDouble(int id) {
     auto* obj = dx_cast<DxBinaryFileObject>(ports, host().GetObjectPointer(id));
-    if (obj == nullptr) return (double) -1;
+    if (obj == nullptr) return -1.0;
     if (!obj->IsReadableSize(8)) {
       host().RaiseError(L"End of file error");
       return {};

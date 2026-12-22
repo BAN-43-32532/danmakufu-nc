@@ -35,6 +35,7 @@ void InputHost::reset_pads() {
   if (!state || !pads) return;
   state->reset_pads();
   auto count = std::min<std::size_t>(pads->count(), pads_state.size());
+  // Woo resets only the first count buttons of each of the first count pads.
   for (auto& row: pads_state | std::views::take(count)) std::ranges::fill(row | std::views::take(count), 0);
 }
 
