@@ -15,7 +15,7 @@ public:
 	virtual ~StgPackageScriptManager();
 	virtual void Work();
 	virtual void Render();
-	virtual ref_count_ptr<ManagedScript> Create(int type);
+	virtual std::shared_ptr<ManagedScript> Create(int type);
 
 	ref_count_ptr<DxScriptObjectManager> GetObjectManager() { return objectManager_; }
 

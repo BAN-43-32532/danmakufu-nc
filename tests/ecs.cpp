@@ -624,7 +624,7 @@ void stage_bindings() {
     Stage() : StgStageScript(nullptr) {}
     auto const& entries() const { return func_; }
   } stage;
-  constexpr auto managed = collect_bindings<directx::ManagedScript, gstd::BindingAdapter>();
+  constexpr auto managed = directx::ManagedScript::bindings;
   static_assert(managed.size()==13);
   auto has_direct=[](auto const& entry){return entry.direct!=nullptr;};
   check(has_direct(managed[6]) && !has_direct(managed[7]) && managed[7].return_kind == engine::script::Kind::empty);
@@ -727,8 +727,8 @@ struct LoadTest final:directx::ManagedScript{
   bool starting() const{return starting_.load(std::memory_order_acquire);}
 };
 struct LoadManager final:directx::ScriptManager{
-  gstd::ref_count_ptr<directx::ManagedScript> Create(int) override{
-    auto* child=new LoadTest;
+  std::shared_ptr<directx::ManagedScript> Create(int) override{
+    auto child=std::make_unique<LoadTest>();
     child->SetScriptManager(this);
     return child;
   }
@@ -745,7 +745,7 @@ void loading_contract(){
   std::ofstream(a)<<"@Loading {SetCommonData(\"bg\",1);let id=LoadScriptInThread(\""<<b.generic_string()<<"\" );StartScript(id);SetScriptResult(GetScriptResult(id));}\n";
   auto first=manager.Create(0);
   check(!first->RequestEvent(1).has_data());
-  static_cast<LoadTest*>(first.GetPointer())->enable_main_thread();
+  static_cast<LoadTest*>(first.get())->enable_main_thread();
   auto* common = first->GetCommonDataManager();
   check(common->ExclusiveMainThread());
   {
@@ -765,7 +765,7 @@ void loading_contract(){
   std::thread init([&]{ manager.StartScript(bad_id); });
   init.join();
   check(failing->IsError() && failing->GetErrorMessage().contains(L"init failure"));
-  check(manager.IsError() && !static_cast<LoadTest*>(failing.GetPointer())->starting());
+  check(manager.IsError() && !static_cast<LoadTest*>(failing.get())->starting());
   for(int bad:{-1,INT_MAX}){
     check(!first->SetArgumentValue({}, bad));
   }
@@ -794,7 +794,7 @@ void loading_contract(){
   worker->Compile();
   std::thread denied([&]{ check(!worker->Run("Loading") && worker->IsError()); });
   denied.join();
-  check(!worker->GetResultValue().has_data()&&static_cast<LoadTest*>(worker.GetPointer())->vm()->get_error());
+  check(!worker->GetResultValue().has_data()&&static_cast<LoadTest*>(worker.get())->vm()->get_error());
   auto write=[&](fs::path const& p,char16_t digit){
     std::u16string content=u"\ufefflet x=";
     content+=digit;content+=u";\n";
@@ -1550,7 +1550,7 @@ void session_test_script_and_fps() {
     }
   };
   struct ProbeMgr final : directx::ScriptManager {
-    gstd::ref_count_ptr<directx::ManagedScript> Create(int) override { return {}; }
+    std::shared_ptr<directx::ManagedScript> Create(int) override { return {}; }
   } mgr;
   auto path = std::filesystem::temp_directory_path() / (L"dnh_bg_close_" + std::to_wstring(GetCurrentProcessId()) + L".dnh");
   struct Cleanup {
@@ -1565,7 +1565,7 @@ void session_test_script_and_fps() {
     check(::WriteFile(h, sv.data(), static_cast<DWORD>(sv.size()), &written, nullptr) != 0 && written == sv.size());
     ::CloseHandle(h);
     Gate gate;
-    gstd::ref_count_ptr<ProbeScript> script = new ProbeScript(gate, type);
+    std::shared_ptr<ProbeScript> script = std::make_unique<ProbeScript>(gate, type);
     script->SetScriptManager(&mgr);
     auto id = mgr.LoadScript(path.wstring(), script);
     std::jthread worker([&] { mgr.StartScript(id); });

@@ -14,7 +14,7 @@ double evaluate(NumericBinding id,double x,double y){return engine::script::eval
 engine::runtime::ClientServices client_services(){
  auto* files = FileManager::GetBase();
  using Profile = woo::Profile;
- return {files?&files->host():nullptr,script_hooks(),woo::Order::clock_seed(timeGetTime()),
+ return {[](int type,std::size_t count){woo::Order::mark(woo::Order::event,type,count);}, [](std::wstring const& message){Logger::WriteError(message);}, files?&files->host():nullptr,script_hooks(),woo::Order::clock_seed(timeGetTime()),
  [](std::uint32_t word){woo::Order::mark(woo::Order::random,word);},
  [](std::wstring const& text){Logger::WriteScript(text);},
  [](bool compile)->std::uint8_t{

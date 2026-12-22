@@ -149,7 +149,7 @@ add_custom_target(dnc_space_check
     COMMAND python "${space_guard}" "${PROJECT_BINARY_DIR}"
     VERBATIM)
 # GCC 16 may read the shared script data destructor before its module dependencies.
-set_property(SOURCE tests/replay.cpp engine/stg/records.cppm engine/stg/records.cpp engine/stg/library.cppm engine/stg/library.cpp
+set_property(SOURCE tests/replay.cpp engine/runtime/manager.cppm engine/stg/records.cppm engine/stg/records.cpp engine/stg/library.cppm engine/stg/library.cpp
     APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")
 add_library(dnc_engine STATIC)
 add_dependencies(dnc_engine dnc_space_check)
@@ -181,7 +181,7 @@ target_sources(dnc_engine
         engine/runtime/mesh_host.cppm
         engine/runtime/render_host.cppm
         engine/runtime/script_host.cppm
-        engine/runtime/client.cppm engine/stg/records.cppm engine/stg/library.cppm
+        engine/runtime/manager.cppm engine/runtime/client.cppm engine/stg/records.cppm engine/stg/library.cppm
         engine/runtime/vfs_host.cppm
         engine/script/dx_objects.cppm engine/script/adapter.cppm engine/script/dx_bindings.cppm
         engine/script/stg_control_bindings.cppm engine/script/stg_stage_bindings.cppm engine/script/stg_package_bindings.cppm

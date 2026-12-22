@@ -135,9 +135,9 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
         if (objPlayer == nullptr || !engine::stg::launch(scriptManager_,
             {pathPlayerScript, StgStageScript::TYPE_PLAYER}, [&](auto id) {
                 _SetupReplayTargetCommonDataArea(id);
-                auto script = ref_count_ptr<StgStagePlayerScript>::DownCast(scriptManager_->GetScript(id));
+                auto script = std::dynamic_pointer_cast<StgStagePlayerScript>(scriptManager_->GetScript(id));
                 if (script == nullptr) return false;
-                objPlayer->SetScript(script.GetPointer());
+                objPlayer->SetScript(script.get());
                 scriptManager_->SetPlayerScriptID(id);
                 return true;
             })) return;
@@ -221,7 +221,7 @@ void StgStageController::CloseScene()
 }
 void StgStageController::_SetupReplayTargetCommonDataArea(_int64 idScript)
 {
-	ref_count_ptr<StgStageScript> script = ref_count_ptr<StgStageScript>::DownCast(scriptManager_->GetScript(idScript));
+	std::shared_ptr<StgStageScript> script = std::dynamic_pointer_cast<StgStageScript>(scriptManager_->GetScript(idScript));
 	if (script == NULL)
 		return;
 

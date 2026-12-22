@@ -42,7 +42,7 @@ public:
 	virtual ~StgUserExtendSceneScriptManager();
 	virtual void Work();
 	virtual void Render();
-	virtual ref_count_ptr<ManagedScript> Create(int type);
+	virtual std::shared_ptr<ManagedScript> Create(int type);
 
 	void CallScriptFinalizeAll();
 	gstd::value GetResultValue();

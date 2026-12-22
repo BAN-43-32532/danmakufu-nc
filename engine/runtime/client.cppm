@@ -25,6 +25,8 @@ using script::NumericBinding;
 using script::ScriptString;
 
 struct ClientServices {
+  void                   (*event)(int, std::size_t){};
+  void                   (*error)(std::wstring const&){};
   VfsHost*               files{};
   script::VmRuntimeHooks hooks{};
   std::uint32_t          seed{};

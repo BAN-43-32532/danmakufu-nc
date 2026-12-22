@@ -25,12 +25,12 @@ void StgPackageScriptManager::Render()
 {
 	objectManager_->RenderObject();
 }
-ref_count_ptr<ManagedScript> StgPackageScriptManager::Create(int type)
+std::shared_ptr<ManagedScript> StgPackageScriptManager::Create(int type)
 {
-	ref_count_ptr<ManagedScript> res;
+	std::shared_ptr<ManagedScript> res;
 	switch (type) {
 	case StgPackageScript::TYPE_PACKAGE_MAIN:
-		res = new StgPackageScript(systemController_->GetPackageController());
+		res = std::make_unique<StgPackageScript>(systemController_->GetPackageController());
 		break;
 	}
 

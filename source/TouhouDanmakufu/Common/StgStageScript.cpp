@@ -33,15 +33,15 @@ bool StgStageScriptManager::IsError()
 	return StgControlScriptManager::IsError() || stageController_->GetSystemInformation()->IsError();
 }
 
-ref_count_ptr<ManagedScript> StgStageScriptManager::Create(int type)
+std::shared_ptr<ManagedScript> StgStageScriptManager::Create(int type)
 {
-	ref_count_ptr<ManagedScript> res = NULL;
+	std::shared_ptr<ManagedScript> res = NULL;
 	switch (type) {
-	case StgStageScript::TYPE_STAGE:res=new StgStageScript(stageController_);break;
-	case StgStageScript::TYPE_SYSTEM:res=new StgStageSystemScript(stageController_);break;
-	case StgStageScript::TYPE_ITEM:res=new StgStageItemScript(stageController_);break;
-	case StgStageScript::TYPE_SHOT:res=new StgStageShotScript(stageController_);break;
-	case StgStageScript::TYPE_PLAYER:res=new StgStagePlayerScript(stageController_);break;
+	case StgStageScript::TYPE_STAGE:res = std::make_unique<StgStageScript>(stageController_);break;
+	case StgStageScript::TYPE_SYSTEM:res = std::make_unique<StgStageSystemScript>(stageController_);break;
+	case StgStageScript::TYPE_ITEM:res = std::make_unique<StgStageItemScript>(stageController_);break;
+	case StgStageScript::TYPE_SHOT:res = std::make_unique<StgStageShotScript>(stageController_);break;
+	case StgStageScript::TYPE_PLAYER:res = std::make_unique<StgStagePlayerScript>(stageController_);break;
 	}
 
 	if (res != NULL) {
@@ -50,17 +50,17 @@ ref_count_ptr<ManagedScript> StgStageScriptManager::Create(int type)
 
 	return res;
 }
-ref_count_ptr<ManagedScript> StgStageScriptManager::GetItemScript()
+std::shared_ptr<ManagedScript> StgStageScriptManager::GetItemScript()
 {
     if(idItemScript_==StgControlScriptManager::ID_INVALID)return {};
     auto res=GetScript(idItemScript_);
-    return res!=NULL&&res->IsLoad()?res:ref_count_ptr<ManagedScript>{};
+    return res!=NULL&&res->IsLoad()?res:std::shared_ptr<ManagedScript>{};
 }
-ref_count_ptr<ManagedScript> StgStageScriptManager::GetShotScript()
+std::shared_ptr<ManagedScript> StgStageScriptManager::GetShotScript()
 {
     if(idShotScript_==StgControlScriptManager::ID_INVALID)return {};
     auto res=GetScript(idShotScript_);
-    return res!=NULL&&res->IsLoad()?res:ref_count_ptr<ManagedScript>{};
+    return res!=NULL&&res->IsLoad()?res:std::shared_ptr<ManagedScript>{};
 }
 
 // StgStageScriptObjectManager

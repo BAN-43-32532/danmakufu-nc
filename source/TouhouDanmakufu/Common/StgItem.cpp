@@ -290,7 +290,7 @@ void StgItemManager::_NotifyEventToItemScript(std::span<gstd::value const> args)
 	StgStageScriptManager* stageScriptManager = stageController_->GetScriptManagerP();
 	_int64 idItemScript = stageScriptManager->GetItemScriptID();
 	if (idItemScript != StgControlScriptManager::ID_INVALID) {
-		ref_count_ptr<ManagedScript> scriptItem = stageScriptManager->GetScript(idItemScript);
+		std::shared_ptr<ManagedScript> scriptItem = stageScriptManager->GetScript(idItemScript);
 		if (scriptItem != NULL) {
 			scriptItem->RequestEvent(StgStageItemScript::EV_GET_ITEM, args);
 		}

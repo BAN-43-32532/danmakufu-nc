@@ -135,18 +135,18 @@ void StgUserExtendSceneScriptManager::Render()
 {
 	objectManager_->RenderObject();
 }
-ref_count_ptr<ManagedScript> StgUserExtendSceneScriptManager::Create(int type)
+std::shared_ptr<ManagedScript> StgUserExtendSceneScriptManager::Create(int type)
 {
-	ref_count_ptr<ManagedScript> res;
+	std::shared_ptr<ManagedScript> res;
 	switch (type) {
 	case StgUserExtendSceneScript::TYPE_PAUSE_SCENE:
-		res = new StgPauseSceneScript(systemController_);
+		res = std::make_unique<StgPauseSceneScript>(systemController_);
 		break;
 	case StgUserExtendSceneScript::TYPE_END_SCENE:
-		res = new StgEndSceneScript(systemController_);
+		res = std::make_unique<StgEndSceneScript>(systemController_);
 		break;
 	case StgUserExtendSceneScript::TYPE_REPLAY_SCENE:
-		res = new StgReplaySaveScript(systemController_);
+		res = std::make_unique<StgReplaySaveScript>(systemController_);
 		break;
 	}
 

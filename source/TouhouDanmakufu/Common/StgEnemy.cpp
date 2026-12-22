@@ -167,7 +167,7 @@ void StgEnemyBossSceneObject::Activate()
 		for (int iData = 0; iData < scene_.steps[iStep].size(); iData++) {
 			ref_count_ptr<StgEnemyBossSceneData>::unsync data = scene_.steps[iStep][iData];
 			_int64 idScript = data->GetScriptID();
-			ref_count_ptr<ManagedScript> script = scriptManager->GetScript(idScript);
+			std::shared_ptr<ManagedScript> script = scriptManager->GetScript(idScript);
 			if (script == NULL)
 				return scriptManager->SetError(StringUtility::Format(L"Script not loaded: %s", data->GetPath().c_str()));
 			if (!script->IsLoad()) {
