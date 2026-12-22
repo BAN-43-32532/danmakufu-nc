@@ -16,7 +16,10 @@ void SoundReservations::reserve(runtime::Player const& player, runtime::SoundPla
 
 void SoundReservations::cancel(runtime::Player const& player) {
   if (!player) return;
-  if (auto it = map_reserved_sound_.find(player->get_path()); it != map_reserved_sound_.end() && it->second.player == player)
+  if (
+    auto it = map_reserved_sound_.find(player->get_path());
+    it != map_reserved_sound_.end() && it->second.player == player
+  )
     map_reserved_sound_.erase(it);
 }
 

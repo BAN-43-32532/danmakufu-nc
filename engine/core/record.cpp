@@ -100,7 +100,9 @@ void ByteBuffer::attach_buffer(char* buffer, int count) noexcept {
   local_ = buffer && count > 0 ? std::span(buffer, static_cast<std::size_t>(count)) : std::span<char>{};
 }
 
-void ByteBuffer::seek_position(int offset) noexcept { cursor_ = static_cast<std::size_t>(std::clamp(offset, 0, get_size())); }
+void ByteBuffer::seek_position(int offset) noexcept {
+  cursor_ = static_cast<std::size_t>(std::clamp(offset, 0, get_size()));
+}
 
 bool ByteBuffer::set_size(int size) {
   if (size < 0) return false;

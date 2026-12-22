@@ -50,10 +50,10 @@ double StgStageScript::create_normal_shot(StgStageScript* script, double const* 
     shots->add_shot(obj);
     double pos_x      = args[0];
     double pos_y      = args[1];
-    double speed     = args[2];
-    double angle     = args[3];
+    double speed      = args[2];
+    double angle      = args[3];
     int    id_shot    = number<int>(args[4]);
-    int    delay     = number<int>(args[5]);
+    int    delay      = number<int>(args[5]);
     int    type_owner = script->get_script_type() == TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY;
 
     obj->set_x_value(pos_x);
@@ -110,7 +110,7 @@ auto StgStageScript::Func_SaveCommonDataAreaToReplayFile(std::wstring const& nam
     return {};
   }
 
-  std::string                       area        = to_mbcs(name);
+  std::string                       area          = to_mbcs(name);
   std::shared_ptr<ScriptCommonData> common_data_o = common_data_manager->get_data(area);
   if (common_data_o == nullptr) return false;
 
@@ -135,7 +135,7 @@ auto StgStageScript::Func_LoadCommonDataAreaFromReplayFile(std::wstring const& n
     return {};
   }
 
-  std::string                       area        = to_mbcs(name);
+  std::string                       area          = to_mbcs(name);
   std::shared_ptr<ScriptCommonData> common_data_s = replay_stage_data->get_common_data(area);
   if (common_data_s == nullptr) return false;
 
@@ -284,7 +284,7 @@ auto StgStageScript::Func_GetReplayFps() -> double {
   int fps = 0;
   if (info_stage->is_replay()) {
     std::shared_ptr<ReplayInformation::StageData> replay_stage_data = info_stage->get_replay_data();
-    int                                           frame           = info_stage->get_current_frame();
+    int                                           frame             = info_stage->get_current_frame();
     fps = number<int>(replay_stage_data->get_frame_per_second(frame));
   }
 
@@ -310,7 +310,7 @@ auto StgStageScript::Func_SetPlayerSpeed(SetPlayerSpeedArgs params) -> void {
 
 auto StgStageScript::Func_SetPlayerClip(SetPlayerClipArgs params) -> void {
   if (obj_manager_ == nullptr) return;
-  auto& [left, top, right, bottom]                           = params;
+  auto& [left, top, right, bottom]                            = params;
   std::shared_ptr<StgStageScriptObjectManager> object_manager = get_stg_object_manager();
   if (object_manager == nullptr) return;
   int id_obj_player = object_manager->get_player_object_id();
@@ -535,11 +535,11 @@ auto StgStageScript::Func_IsPlayerLastSpellWait() -> bool {
 
 auto StgStageScript::Func_IsPlayerSpellActive() -> bool {
   if (!stage_controller_) return {};
-  bool                             res       = false;
+  bool                             res        = false;
   std::shared_ptr<StgPlayerObject> obj_player = stage_controller_->get_player_object();
   if (obj_player != nullptr) {
     std::shared_ptr<StgPlayerSpellManageObject> obj_spell = obj_player->get_spell_manage_object();
-    res                                                  = (obj_spell != nullptr && !obj_spell->is_deleted());
+    res                                                   = (obj_spell != nullptr && !obj_spell->is_deleted());
   }
   return res;
 }
@@ -566,7 +566,7 @@ auto StgStageScript::Func_GetEnemyBossSceneObjectID() -> double {
 auto StgStageScript::Func_GetEnemyBossObjectID() -> std::vector<double> {
   if (!stage_controller_) return {};
   StgEnemyManager*                         enemy_manager = stage_controller_->get_enemy_manager();
-  std::shared_ptr<StgEnemyBossSceneObject> scene        = enemy_manager->get_boss_scene_object();
+  std::shared_ptr<StgEnemyBossSceneObject> scene         = enemy_manager->get_boss_scene_object();
 
   std::vector<double> list_ld;
   if (scene != nullptr) {
@@ -659,7 +659,7 @@ auto StgStageScript::Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPosit
         std::int64_t dist = target_distance({pos.x, pos.y}, {pos_x, pos_y});
         for (int i_dist = 0; std::cmp_less(i_dist, list_dist_copy.size()); i_dist++) {
           if (dist == list_dist_copy[i_dist]) {
-            list_res[i_dist]      = pos;
+            list_res[i_dist]       = pos;
             list_dist_copy[i_dist] = -1;
             break;
           }
@@ -739,7 +739,7 @@ auto StgStageScript::Func_GetEnemyIntersectionPositionByIdA1(int id) -> std::vec
 
       POINT        pos{target.x, target.y};
       std::int64_t dist = target_distance({pos.x, pos.y}, {enemy_x, enemy_y});
-      map_pos[dist]      = pos;
+      map_pos[dist]     = pos;
     }
 
     for (auto const& pos: map_pos | std::views::values) {
@@ -774,7 +774,7 @@ auto StgStageScript::Func_GetEnemyIntersectionPositionByIdA2(GetEnemyIntersectio
 
       POINT        pos{target.x, target.y};
       std::int64_t dist = target_distance({pos.x, pos.y}, {t_x, t_y});
-      map_pos[dist]      = pos;
+      map_pos[dist]     = pos;
     }
 
     for (auto const& pos: map_pos | std::views::values) {
@@ -815,7 +815,7 @@ auto StgStageScript::Func_ReloadEnemyShotData(std::wstring path) -> bool {
 
 auto StgStageScript::Func_DeleteShotAll(DeleteShotAllArgs params) -> void {
   auto& [type_del, type_to] = params;
-  using ShotView          = ShotViewType;
+  using ShotView            = ShotViewType;
   if (!stage_controller_) return;
   switch (type_del) {
   case TYPE_ALL  : type_del = StgShotManager::DEL_TYPE_ALL; break;
@@ -838,7 +838,7 @@ auto StgStageScript::Func_DeleteShotAll(DeleteShotAllArgs params) -> void {
 
 auto StgStageScript::Func_DeleteShotInCircle(DeleteShotInCircleArgs params) -> void {
   auto& [type_del, type_to, pos_x, pos_y, radius] = params;
-  using ShotView                              = ShotViewType;
+  using ShotView                                  = ShotViewType;
   if (!stage_controller_) return;
   switch (type_del) {
   case TYPE_ALL  : type_del = StgShotManager::DEL_TYPE_ALL; break;
@@ -869,7 +869,7 @@ auto StgStageScript::Func_CreateShotA1(CreateShotA1Args params) -> double {
 auto StgStageScript::Func_CreateShotA2(CreateShotA2Args params) -> double {
   if (obj_manager_ == nullptr) return {};
   auto& [pos_x, pos_y, speed, angle, accele, speed_limit_value, id_shot, delay] = params;
-  using ShotView                                                    = ShotViewType;
+  using ShotView                                                                = ShotViewType;
   if (!stage_controller_) return {};
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
@@ -889,7 +889,7 @@ auto StgStageScript::Func_CreateShotA2(CreateShotA2Args params) -> double {
     obj->set_delay(delay);
 
     auto* obj_move = obj.motion();
-    auto* pattern = obj_move->get_pattern();
+    auto* pattern  = obj_move->get_pattern();
     pattern->set_acceleration(accele);
     pattern->set_max_speed(speed_limit_value);
   }
@@ -900,7 +900,7 @@ auto StgStageScript::Func_CreateShotA2(CreateShotA2Args params) -> double {
 auto StgStageScript::Func_CreateShotOA1(CreateShotOA1Args params) -> double {
   if (obj_manager_ == nullptr) return {};
   auto& [t_id, speed, angle, id_shot, delay] = params;
-  using ShotView                           = ShotViewType;
+  using ShotView                             = ShotViewType;
   if (!stage_controller_) return {};
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
@@ -932,8 +932,8 @@ auto StgStageScript::Func_CreateShotOA1(CreateShotOA1Args params) -> double {
 auto StgStageScript::Func_CreateShotB1(CreateShotB1Args params) -> double {
   if (obj_manager_ == nullptr) return {};
   auto& [pos_x, pos_y, speed_x, speed_y, id_shot, delay] = params;
-  using ShotView                                    = ShotViewType;
-  using StgMovePattern                              = stg::MovePattern;
+  using ShotView                                         = ShotViewType;
+  using StgMovePattern                                   = stg::MovePattern;
   if (!stage_controller_) return {};
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
@@ -962,8 +962,8 @@ auto StgStageScript::Func_CreateShotB1(CreateShotB1Args params) -> double {
 auto StgStageScript::Func_CreateShotB2(CreateShotB2Args params) -> double {
   if (obj_manager_ == nullptr) return {};
   auto& [pos_x, pos_y, speed_x, speed_y, accel_x, accel_y, max_speed_x, max_speed_y, id_shot, delay] = params;
-  using ShotView                                                                          = ShotViewType;
-  using StgMovePattern                                                                    = stg::MovePattern;
+  using ShotView                                                                                     = ShotViewType;
+  using StgMovePattern                                                                               = stg::MovePattern;
   if (!stage_controller_) return {};
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
@@ -996,8 +996,8 @@ auto StgStageScript::Func_CreateShotB2(CreateShotB2Args params) -> double {
 auto StgStageScript::Func_CreateShotOB1(CreateShotOB1Args params) -> double {
   if (obj_manager_ == nullptr) return {};
   auto& [t_id, speed_x, speed_y, id_shot, delay] = params;
-  using ShotView                             = ShotViewType;
-  using StgMovePattern                       = stg::MovePattern;
+  using ShotView                                 = ShotViewType;
+  using StgMovePattern                           = stg::MovePattern;
   if (!stage_controller_) return {};
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
@@ -1032,7 +1032,7 @@ auto StgStageScript::Func_CreateShotOB1(CreateShotOB1Args params) -> double {
 auto StgStageScript::Func_CreateLooseLaserA1(CreateLooseLaserA1Args params) -> double {
   if (obj_manager_ == nullptr) return {};
   auto& [pos_x, pos_y, speed, angle, length, width, id_shot, delay] = params;
-  using ShotView                                                 = ShotViewType;
+  using ShotView                                                    = ShotViewType;
   if (!stage_controller_) return {};
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
@@ -1060,7 +1060,7 @@ auto StgStageScript::Func_CreateLooseLaserA1(CreateLooseLaserA1Args params) -> d
 auto StgStageScript::Func_CreateStraightLaserA1(CreateStraightLaserA1Args params) -> double {
   if (obj_manager_ == nullptr) return {};
   auto& [pos_x, pos_y, angle, length, width, delete_frame, id_shot, delay] = params;
-  using ShotView                                                       = ShotViewType;
+  using ShotView                                                           = ShotViewType;
   if (!stage_controller_) return {};
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
@@ -1087,7 +1087,7 @@ auto StgStageScript::Func_CreateStraightLaserA1(CreateStraightLaserA1Args params
 auto StgStageScript::Func_CreateCurveLaserA1(CreateCurveLaserA1Args params) -> double {
   if (obj_manager_ == nullptr) return {};
   auto& [pos_x, pos_y, speed, angle, length, width, id_shot, delay] = params;
-  using ShotView                                                 = ShotViewType;
+  using ShotView                                                    = ShotViewType;
   if (!stage_controller_) return {};
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
@@ -1257,7 +1257,7 @@ auto StgStageScript::Func_GetShotDataInfoA1(GetShotDataInfoA1Args params) -> Scr
   }
 
   case INFO_DELAY_COLOR: {
-    D3DCOLOR color  = shot_data->get_delay_color();
+    D3DCOLOR color   = shot_data->get_delay_color();
     int      color_r = ColorAccess::red_component(color);
     int      color_g = ColorAccess::green_component(color);
     int      color_b = ColorAccess::blue_component(color);
@@ -1272,12 +1272,12 @@ auto StgStageScript::Func_GetShotDataInfoA1(GetShotDataInfoA1Args params) -> Scr
 
   case INFO_BLEND: {
     int blend_type = shot_data->get_render_type();
-    res           = ScriptValue(vm.get_engine()->get_real_type(), number<double>(blend_type));
+    res            = ScriptValue(vm.get_engine()->get_real_type(), number<double>(blend_type));
     break;
   }
 
   case INFO_COLLISION: {
-    double      radius     = 0;
+    double      radius      = 0;
     auto const* list_circle = shot_data->get_intersection_circle_list();
     if (list_circle->size() > 0) { radius = list_circle->at(0).radius; }
     res = ScriptValue(vm.get_engine()->get_real_type(), number<double>(radius));
@@ -1577,7 +1577,7 @@ auto StgStageScript::Func_ObjMove_SetDestAtFrame(ObjMove_SetDestAtFrameArgs para
 auto StgStageScript::Func_ObjMove_SetDestAtWeight(ObjMove_SetDestAtWeightArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, tx, ty, weight, speed_limit_value] = params;
-  using StgMovePattern                 = stg::MovePattern;
+  using StgMovePattern                          = stg::MovePattern;
 
   auto* obj = stage_objects().movement_at(id);
   if (obj == nullptr) return;
@@ -1682,7 +1682,8 @@ auto StgStageScript::Func_ObjEnemy_Create(int type) -> double {
 
 auto StgStageScript::Func_ObjEnemy_Regist(int id) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgEnemyObject> obj_enemy = as_stg_shared<StgEnemyObject>(stage_controller_->get_main_render_object(id));
+  std::shared_ptr<StgEnemyObject> obj_enemy =
+    as_stg_shared<StgEnemyObject>(stage_controller_->get_main_render_object(id));
   if (obj_enemy != nullptr) {
     StgEnemyManager* enemy_manager = stage_controller_->get_enemy_manager();
     enemy_manager->add_enemy(obj_enemy);
@@ -1742,7 +1743,7 @@ auto StgStageScript::Func_ObjEnemy_AddLife(ObjEnemy_AddLifeArgs params) -> void 
 auto StgStageScript::Func_ObjEnemy_SetDamageRate(ObjEnemy_SetDamageRateArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, rate_shot, rate_spell] = params;
-  StgEnemyObject* obj             = as_stg<StgEnemyObject>(get_object_pointer(id));
+  StgEnemyObject* obj               = as_stg<StgEnemyObject>(get_object_pointer(id));
   if (obj == nullptr) return;
 
   obj->set_damage_rate({rate_shot, rate_spell});
@@ -1756,7 +1757,7 @@ auto StgStageScript::Func_ObjEnemy_AddIntersectionCircleA(ObjEnemy_AddIntersecti
 
   DxCircle circle(px, py, radius);
 
-  std::weak_ptr<StgEnemyObject>                 w_obj   = obj;
+  std::weak_ptr<StgEnemyObject>                 w_obj  = obj;
   std::shared_ptr<StgIntersectionTarget_Circle> target = stg_make<StgIntersectionTarget_Circle>();
   if (target == nullptr) return;
   target->set_target_type(StgIntersectionTarget::TYPE_ENEMY);
@@ -1818,7 +1819,8 @@ auto StgStageScript::Func_ObjEnemyBossScene_Regist(int id) -> void {
   std::shared_ptr<StgEnemyBossSceneObject> obj_scene =
     as_stg_shared<StgEnemyBossSceneObject>(stage_controller_->get_main_render_object(id));
   if (obj_scene != nullptr) {
-    if (!enemy_manager->set_boss_scene_object(obj_scene)) return report_script_error(L"ObjEnemyBossScene already exists.");
+    if (!enemy_manager->set_boss_scene_object(obj_scene))
+      return report_script_error(L"ObjEnemyBossScene already exists.");
     obj_scene->activate_now();
     auto const system_info = stage_controller_->get_system_information();
     if (system_info == nullptr) return;
@@ -1948,7 +1950,7 @@ auto StgStageScript::Func_ObjEnemyBossScene_GetInfo(ObjEnemyBossScene_GetInfoArg
     double res = 0;
     if (scene_data != nullptr) {
       int data_index = obj->get_data_index();
-      res           = obj->get_active_step_life(data_index);
+      res            = obj->get_active_step_life(data_index);
     }
     return create_real_value(res);
   }
@@ -2001,7 +2003,9 @@ auto StgStageScript::Func_ObjShot_Create(int type) -> double {
     auto& world = stage_objects();
     id          = world.add_normal(get_script_id(), false, static_cast<ShotView::Beam>(type - OBJ_SHOT));
     if (id == ID_INVALID) return id;
-    ShotView(world, id).set_owner_type(get_script_type() == TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY);
+    ShotView(world, id).set_owner_type(
+      get_script_type() == TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY
+    );
   }
   return id;
 }
@@ -2047,7 +2051,7 @@ auto StgStageScript::Func_ObjShot_SetDelay(ObjShot_SetDelayArgs params) -> void 
 auto StgStageScript::Func_ObjShot_SetSpellResist(ObjShot_SetSpellResistArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, b_regist] = params;
-  using ShotView      = ShotViewType;
+  using ShotView       = ShotViewType;
 
   ShotView obj(stage_objects(), id);
   if (!obj.valid()) return;
@@ -2098,7 +2102,7 @@ auto StgStageScript::Func_ObjShot_ToItem(int id) -> void {
 auto StgStageScript::Func_ObjShot_AddShotA1(ObjShot_AddShotA1Args params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, id_shot, frame] = params;
-  using ShotView            = ShotViewType;
+  using ShotView             = ShotViewType;
 
   ShotView obj(stage_objects(), id);
   if (!obj.valid()) return;
@@ -2109,7 +2113,7 @@ auto StgStageScript::Func_ObjShot_AddShotA1(ObjShot_AddShotA1Args params) -> voi
 auto StgStageScript::Func_ObjShot_AddShotA2(ObjShot_AddShotA2Args params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, id_shot, frame, radius, angle] = params;
-  using ShotView                           = ShotViewType;
+  using ShotView                            = ShotViewType;
 
   ShotView obj(stage_objects(), id);
   if (!obj.valid()) return;
@@ -2328,7 +2332,7 @@ auto StgStageScript::Func_ObjStLaser_GetAngle(int id) -> double {
 auto StgStageScript::Func_ObjStLaser_SetSource(ObjStLaser_SetSourceArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, b_enable] = params;
-  using ShotView      = ShotViewType;
+  using ShotView       = ShotViewType;
 
   ShotView obj(stage_objects(), id);
   if (obj.form() != ShotView::Beam::straight) return;
@@ -2419,7 +2423,7 @@ auto StgStageScript::Func_ObjItem_GetInfo(ObjItem_GetInfoArgs params) -> ScriptV
 
 auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA1(ObjPlayer_AddIntersectionCircleA1Args params) -> void {
   if (obj_manager_ == nullptr) return;
-  auto& [id, px, py, r_hit, r_graze]     = params;
+  auto& [id, px, py, r_hit, r_graze]   = params;
   std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(Objects().acquire(id));
   if (obj == nullptr) return;
 
@@ -2436,7 +2440,7 @@ auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA1(ObjPlayer_AddInterse
 
 auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA2(ObjPlayer_AddIntersectionCircleA2Args params) -> void {
   if (obj_manager_ == nullptr) return;
-  auto& [id, px, py, r_graze]           = params;
+  auto& [id, px, py, r_graze]          = params;
   std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(Objects().acquire(id));
   if (obj == nullptr) return;
 
@@ -2492,7 +2496,7 @@ auto StgStageShotScript::Func_SetShotDeleteEventEnable(SetShotDeleteEventEnableA
 auto StgStagePlayerScript::Func_CreatePlayerShotA1(CreatePlayerShotA1Args params) -> ScriptValue {
   if (obj_manager_ == nullptr) return {};
   auto& [vm, pos_x, pos_y, speed, angle, damage, life, id_shot] = params;
-  using ShotView                                             = ShotViewType;
+  using ShotView                                                = ShotViewType;
   if (!stage_controller_) return {};
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return {};

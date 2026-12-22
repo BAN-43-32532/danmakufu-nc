@@ -249,15 +249,15 @@ auto ScriptClientBase::bindings() -> std::span<function const> { return common_f
 
 ScriptClientBase::ScriptClientBase(ClientServices services, script::DialectProfile profile):
   services_(services), profile_(profile), registry_(profile.fingerprint()) {
-  b_error_       = false;
-  engine_       = std::make_unique<ScriptEngineData>();
-  machine_      = nullptr;
+  b_error_          = false;
+  engine_           = std::make_unique<ScriptEngineData>();
+  machine_          = nullptr;
   client_thread_id_ = 0;
-  id_script_     = ID_SCRIPT_FREE;
-  value_res_     = value();
+  id_script_        = ID_SCRIPT_FREE;
+  value_res_        = value();
 
   common_data_manager_ = std::make_unique<ScriptCommonDataManager>();
-  mt_                = std::make_unique<ScriptRandom>(services.seed, services.observe);
+  mt_                  = std::make_unique<ScriptRandom>(services.seed, services.observe);
   add_function<common_function>();
   add_function<common_constants>();
 }
@@ -375,8 +375,8 @@ bool ScriptClientBase::set_source_from_file(std::wstring path) {
   auto                          file = files.include(path, engine::runtime::ReadMode::raw, batch);
   if (!file) return fail(missing(path));
   if (cache_ == nullptr) return set_source(file->bytes);
-  dependency_hash_     = file->hash ^ file->size;
-  engine_->root_size   = file->size;
+  dependency_hash_      = file->hash ^ file->size;
+  engine_->root_size    = file->size;
   engine_->get_source() = std::move(file->bytes);
   return true;
 }
@@ -403,7 +403,9 @@ bool ScriptClientBase::set_source(std::vector<char>& source) {
   engine_->set_source(std::move(normalized));
   auto& map_line = engine_->lines;
   return map_line->add(
-    engine_->get_path(), 1, script::number<int>(static_cast<double>(std::ranges::count(engine_->get_source(), '\n')) + 1)
+    engine_->get_path(),
+    1,
+    script::number<int>(static_cast<double>(std::ranges::count(engine_->get_source(), '\n')) + 1)
   );
 }
 
@@ -490,7 +492,7 @@ value ScriptClientBase::create_boolean_value(bool b) {
 
 value ScriptClientBase::create_string_value(std::string const& s) {
   script_type_manager* script_types = get_default_script_type_manager();
-  std::wstring         wstr        = to_wide(s);
+  std::wstring         wstr         = to_wide(s);
   value                res(script_types->get_string_type(), wstr);
   return res;
 }
@@ -581,7 +583,7 @@ bool ScriptClientBase::check_run_in_main_thread() {
 
 std::wstring ScriptClientBase::extend_path(std::wstring path) {
   if (!machine_ || !engine_ || !engine_->lines) return path;
-  int          line       = machine_->get_current_line();
+  int          line        = machine_->get_current_line();
   std::wstring path_script = std::wstring(compiled_engine()->lines->path_at(line));
 
   std::ranges::replace(path, L'\\', L'/');

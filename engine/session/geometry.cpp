@@ -63,7 +63,7 @@ void Camera3D::reset() noexcept {
   auto projection = mat_projection_;
   auto dimensions = screen;
   *this           = {};
-  mat_projection_  = projection;
+  mat_projection_ = projection;
   screen          = dimensions;
 }
 
@@ -89,7 +89,7 @@ auto Camera3D::view() const -> Mat4 {
 void Camera3D::set_projection(float width, float height, float near_z, float far_z) {
   auto valid = [](float n) { return n > 0 && double(n) <= std::numeric_limits<int>::max(); };
   if (!valid(width) || !valid(height) || near_z == far_z || !std::isfinite(near_z) || !std::isfinite(far_z)) return;
-  screen         = {static_cast<int>(width), static_cast<int>(height)};
+  screen          = {static_cast<int>(width), static_cast<int>(height)};
   mat_projection_ = perspective(radians(45), width / height, near_z, far_z);
   clip_near_      = near_z;
   clip_far_       = far_z;
@@ -107,10 +107,10 @@ auto Camera3D::world_to_screen(Vec3 pos, Extent screen, Mat4 const& view, Mat4 c
 }
 
 void Camera2D::reset(Extent size, std::optional<Vec2> focus) {
-  pos_    = focus.value_or(Vec2{static_cast<float>(half(size.width)), static_cast<float>(half(size.height))});
+  pos_     = focus.value_or(Vec2{static_cast<float>(half(size.width)), static_cast<float>(half(size.height))});
   ratio_x_ = ratio_y_ = 1;
-  angle_z_           = 0;
-  clip              = {0, 0, size.width, size.height};
+  angle_z_            = 0;
+  clip                = {0, 0, size.width, size.height};
 }
 
 auto Camera2D::left_top(Vec2 focus, double ratio_x, double ratio_y, Viewport clip) -> Vec2 {

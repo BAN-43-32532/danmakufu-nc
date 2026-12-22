@@ -195,7 +195,9 @@ bool Application::iterate() {
     auto  data    = stage ? stage->get_stage_information() : std::shared_ptr<game::StgStageInformation>();
     bool  replay  = data != nullptr && data->is_replay();
     if (telemetry::Order::active() && info != nullptr)
-      telemetry::Order::mark(telemetry::Order::scene, info->get_scene(), data != nullptr ? data->get_current_frame() : 0);
+      telemetry::Order::mark(
+        telemetry::Order::scene, info->get_scene(), data != nullptr ? data->get_current_frame() : 0
+      );
     bool const tracking     = live_stage ? data != nullptr && !replay : replay;
     int        stage_frames = tracking ? data->get_current_frame() : 0;
     // Package scripts may start temporary stages before activating a replay.
@@ -332,8 +334,9 @@ bool Application::iterate() {
     }
     if (tracking && data) {
       auto rng = data->get_mersenne_twister();
-      summary +=
-        std::format(L" seed={} input_hash={:016x} paused={:d}", rng ? rng->get_seed() : 0, input_hash, data->is_pause());
+      summary += std::format(
+        L" seed={} input_hash={:016x} paused={:d}", rng ? rng->get_seed() : 0, input_hash, data->is_pause()
+      );
     }
     journal.write(summary);
     output(engine::text::to_utf8(summary).value_or("") + "\n");

@@ -453,8 +453,9 @@ class ScriptManagerHost: public script::ScriptGroup<Owner, script::ScriptValue, 
   [[nodiscard]] auto load_script(std::wstring const& path, Owner const& item, auto&& fail) -> std::int64_t {
     if (item == nullptr) return -1;
     auto const id = item->get_script_id();
-    bool const ok =
-      item->set_source_from_file(path) && item->compile_source_unit() && (!item->is_event_exists("Loading") || item->Run("Loading"));
+    bool const ok = item->set_source_from_file(path)
+                 && item->compile_source_unit()
+                 && (!item->is_event_exists("Loading") || item->Run("Loading"));
     if (!ok) fail(item->error_message_text());
     this->table().publish(item, ok);
     return ok ? id : -1;
@@ -1036,7 +1037,9 @@ class ScriptManagerCore {
     return id;
   }
 
-  auto load_script_in_thread(std::wstring const& path, int type) { return load_script_in_thread(path, host().Create(type)); }
+  auto load_script_in_thread(std::wstring const& path, int type) {
+    return load_script_in_thread(path, host().Create(type));
+  }
 
   void request_event_all(int type, std::span<value const> args = {}) { group_.notify(type, args); }
 
@@ -1073,7 +1076,7 @@ class ManagedClient: public Base {
     script_manager_ = manager;
     if (!manager) return;
     this->client_thread_id_ = manager->get_main_thread_id();
-    this->id_script_     = manager->issue_script_id();
+    this->id_script_        = manager->issue_script_id();
   }
 
   int get_script_type() { return type_script_; }
@@ -1169,7 +1172,9 @@ class ManagedClient: public Base {
     target->set_argument_value(argument, static_cast<int>(index));
   }
 
-  value Func_GetScriptResult(std::int64_t id) { return script_manager_ ? script_manager_->get_script_result(id) : value{}; }
+  value Func_GetScriptResult(std::int64_t id) {
+    return script_manager_ ? script_manager_->get_script_result(id) : value{};
+  }
 
   void Func_SetAutoDeleteObject(bool enable) { set_auto_delete_object(enable); }
 

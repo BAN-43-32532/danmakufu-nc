@@ -133,7 +133,7 @@ void Scanner::skip_comment_text() {
 
     if (ch == L'/') {
       int t_pos = pointer_;
-      ch       = next_unit();
+      ch        = next_unit();
       if (ch == L'/') {
         while (ch != L'\r' && ch != L'\n' && has_next()) ch = next_unit();
       } else if (ch == L'*') {
@@ -178,7 +178,7 @@ Token& Scanner::advance_to_next(bool materialize) {
 
   wchar_t ch = current_unit();
 
-  Token::Type type     = Token::TK_UNKNOWN;
+  Token::Type type      = Token::TK_UNKNOWN;
   int         pos_start = pointer_;
 
   switch (ch) {
@@ -340,10 +340,10 @@ Token& Scanner::advance_to_next(bool materialize) {
   }
   }
 
-  token_.type_     = type;
+  token_.type_      = type;
   token_.pos_start_ = pos_start;
   token_.pos_end_   = pointer_;
-  auto& text       = token_.element_;
+  auto& text        = token_.element_;
   if (!materialize) {
     text.clear();
     return token_;

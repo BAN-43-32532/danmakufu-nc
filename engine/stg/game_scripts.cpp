@@ -66,8 +66,8 @@ StgControlScript::StgControlScript(StgSystemController* system_controller): Mana
   system_controller_ = system_controller;
   script_manager_    = nullptr;
   register_stg_control_bindings(*this);
-  b_load_             = false;
-  b_end_script_        = false;
+  b_load_               = false;
+  b_end_script_         = false;
   b_auto_delete_object_ = false;
   if (!system_controller) return;  // Offline compilation only builds the binding registry.
   set_script_engine_cache(system_controller->get_script_engine_cache());
@@ -403,8 +403,8 @@ StgStageScriptObjectManager::StgStageScriptObjectManager(StgStageController* sta
     if (auto* move = as_stg<MotionState>(obj.get())) move->bind_motion(batch_->plans, obj->get_object_id(), false);
   });
 
-  shot_code        = StgStageScript::OBJ_SHOT;
-  item_code        = StgStageScript::OBJ_ITEM;
+  shot_code         = StgStageScript::OBJ_SHOT;
+  item_code         = StgStageScript::OBJ_ITEM;
   stage_controller_ = stage_controller;
   set_max_object(256 * 256);
   id_obj_player_ = DxScript::ID_INVALID;
@@ -421,7 +421,7 @@ StgStageScriptObjectManager::~StgStageScriptObjectManager() {
 
 int StgStageScriptObjectManager::create_player_object() {
   std::shared_ptr<StgPlayerObject> obj_player = std::make_unique<StgPlayerObject>(stage_controller_);
-  id_obj_player_                               = add_object(obj_player);
+  id_obj_player_                              = add_object(obj_player);
   return id_obj_player_;
 }
 
@@ -433,7 +433,7 @@ StgStageScript::StgStageScript(StgStageController* stage_controller):
   if (!stage_controller) return;
   std::shared_ptr<StgStageInformation> info = stage_controller_->get_stage_information();
   if (!info) return;
-  mt_                                  = info->get_mersenne_twister();
+  mt_                                   = info->get_mersenne_twister();
   script_manager_                       = stage_controller_->get_script_manager_p();
   StgStageScriptManager* script_manager = static_cast<StgStageScriptManager*>(script_manager_);
   if (script_manager) set_object_manager(script_manager->get_object_manager());

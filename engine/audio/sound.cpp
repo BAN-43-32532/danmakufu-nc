@@ -248,12 +248,12 @@ auto SoundCatalog::load_info(std::vector<char>& text, std::function_ref<void(Sou
           }
           if (element == L"loop_start_time") {
             scanner.check_type(scanner.advance_to_next(), Token::TK_EQUAL);
-            tok                 = scanner.advance_to_next();
+            tok                   = scanner.advance_to_next();
             info.time_loop_start_ = tok.get_real();
           }
           if (element == L"loop_end_time") {
             scanner.check_type(scanner.advance_to_next(), Token::TK_EQUAL);
-            tok               = scanner.advance_to_next();
+            tok                 = scanner.advance_to_next();
             info.time_loop_end_ = tok.get_real();
           }
         }

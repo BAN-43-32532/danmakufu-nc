@@ -90,7 +90,7 @@ class PathProperty {
   [[nodiscard]] static std::wstring GetModuleDirectory() { return get_file_directory(vfs::module_path()); }
 
   [[nodiscard]] static std::wstring get_directory_without_module_directory(std::wstring const& path) {
-    std::wstring res       = get_file_directory(path);
+    std::wstring res        = get_file_directory(path);
     std::wstring dir_module = GetModuleDirectory();
     if (res.starts_with(dir_module)) { res = res.substr(dir_module.size()); }
     return res;
@@ -98,7 +98,7 @@ class PathProperty {
 
   [[nodiscard]] static std::wstring get_path_without_module_directory(std::wstring const& path) {
     std::wstring dir_module = replace_yen_to_slash(GetModuleDirectory());
-    std::wstring res       = replace_yen_to_slash(canonicalize(path));
+    std::wstring res        = replace_yen_to_slash(canonicalize(path));
     if (res.starts_with(dir_module)) { res = res.substr(dir_module.size()); }
     return res;
   }

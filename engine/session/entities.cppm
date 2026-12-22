@@ -67,11 +67,11 @@ auto edit_vertices(Buffer& buffer) {
 }
 
 struct DxObjectState {
-  bool               requires_tick_{true}, b_visible_{true}, b_deleted_{}, b_active_{}, render_part_{}, primitive_part_{};
-  int                id_object_{-1}, type_object_{-1};
-  unsigned           trace_generation{};
-  std::int64_t       id_script_{-1};
-  double             pri_render_{.5};
+  bool         requires_tick_{true}, b_visible_{true}, b_deleted_{}, b_active_{}, render_part_{}, primitive_part_{};
+  int          id_object_{-1}, type_object_{-1};
+  unsigned     trace_generation{};
+  std::int64_t id_script_{-1};
+  double       pri_render_{.5};
   [[nodiscard]] auto priority_index(std::size_t count) const noexcept -> int;
 
   [[nodiscard]] auto get_object_id() const noexcept -> int { return id_object_; }
@@ -110,7 +110,7 @@ struct DxRenderState {
   int get_blend_type() { return type_blend_; }
 
   void set_relative_object(int id, std::wstring bone) {
-    id_relative_       = id;
+    id_relative_        = id;
     name_relative_bone_ = std::move(bone);
   }
 };
@@ -155,10 +155,10 @@ struct DxTextState {
       b_change_   = true;
       return;
     }
-    obj_render_   = text_.create_render_object(text_info_);
+    obj_render_  = text_.create_render_object(text_info_);
     atlas_epoch  = epoch;
     raster_scale = scale;
-    b_change_     = obj_render_ == nullptr;
+    b_change_    = obj_render_ == nullptr;
   }
 
   void tint(std::array<int, 3> channels) {
@@ -647,7 +647,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     if (id >= shells_.size()) shells_.resize(static_cast<std::size_t>(id) + 1);
     if (shells_[id] != object) detach(id);
     shells_[id]              = object;
-    object->id_object_        = static_cast<int>(id);
+    object->id_object_       = static_cast<int>(id);
     object->trace_generation = world_.current(id).generation;
     object->set_object_manager(host);
   }
@@ -1206,7 +1206,9 @@ struct Objects: Table {
     if (compact_bodies) (*compact_bodies)(all);
   }
 
-  double body_axis_ref(int id, bool y, std::optional<double> set = {}) { return body_axis ? (*body_axis)(id, y, set) : 0; }
+  double body_axis_ref(int id, bool y, std::optional<double> set = {}) {
+    return body_axis ? (*body_axis)(id, y, set) : 0;
+  }
 
   [[nodiscard]] bool Position(int id, math::Vec3& pos);
   int                insert_sprite(std::int64_t owner);

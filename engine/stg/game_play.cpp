@@ -14,7 +14,7 @@ StgStageController::~StgStageController() {
   item_manager_         = nullptr;
   shot_manager_         = nullptr;
   enemy_manager_        = nullptr;
-  object_manager_main_   = nullptr;
+  object_manager_main_  = nullptr;
   script_manager_       = nullptr;
 }
 
@@ -23,17 +23,17 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   context().perform(Action::reset_fpu);
   EDirectInput* input = &context();
   input->clear_key_state();
-  DirectGraphics* graphics = &context();
+  DirectGraphics* graphics  = &context();
   auto*           camera_3d = &graphics->projection();
   camera_3d->reset();
   camera_3d->set_projection(384, 448, 10, 2000);
 
   context().reset_plane();
-  std::shared_ptr<StgStageInformation>          info_stage       = start_data->get_stage_information();
+  std::shared_ptr<StgStageInformation>          info_stage        = start_data->get_stage_information();
   std::shared_ptr<ReplayInformation::StageData> replay_stage_data = start_data->get_stage_replay_data();
   std::shared_ptr<StgStageInformation>          prev_stage_data   = start_data->get_prev_stage_information();
   std::shared_ptr<StgPlayerInformation>         prev_player_info  = start_data->get_prev_player_information();
-  info_stage_                                                    = std::move(info_stage);
+  info_stage_                                                     = std::move(info_stage);
   info_stage_->set_replay(replay_stage_data != nullptr);
   static_assert(
     engine::stg::replay_keys
@@ -52,7 +52,9 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     }
   );
   key_replay_manager_ = std::make_unique<KeyReplayManager>(&context());
-  engine::stg::configure_keys(*key_replay_manager_, info_stage_->is_replay(), info_system_->get_replay_target_key_list());
+  engine::stg::configure_keys(
+    *key_replay_manager_, info_stage_->is_replay(), info_system_->get_replay_target_key_list()
+  );
   if (replay_stage_data == nullptr) replay_stage_data = std::make_unique<ReplayInformation::StageData>();
   info_stage_->set_replay_data(replay_stage_data);
   info_slow_ = std::make_unique<PseudoSlowInformation>();
@@ -63,7 +65,7 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
         *info_stage_, *replay_stage_data, *key_replay_manager_, system_controller_->live_stage_seed, [&] {
     std::shared_ptr<ScriptInformation> info_parent =
       system_controller_->get_system_information()->get_main_script_information();
-    std::shared_ptr<ScriptInformation> info_main           = info_stage_->get_main_script_information();
+    std::shared_ptr<ScriptInformation> info_main            = info_stage_->get_main_script_information();
     std::wstring                       path_parent_script   = info_parent->get_script_path();
     std::wstring                       path_main_script     = info_main->get_script_path();
     std::wstring                       filename_main_script = PathProperty::get_file_name(path_main_script);
@@ -77,7 +79,7 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   }
       ))
     return info_system_->record_error(L"invalid replay key record");
-  object_manager_main_                      = std::make_unique<StgStageScriptObjectManager>(this);
+  object_manager_main_                     = std::make_unique<StgStageScriptObjectManager>(this);
   script_manager_                          = std::make_unique<StgStageScriptManager>(this);
   enemy_manager_                           = std::make_unique<StgEnemyManager>(this);
   shot_manager_                            = std::make_unique<StgShotManager>(this);
@@ -141,16 +143,20 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
      info_main->get_script_path(),
      EPathProperty::get_system_resource_directory()}
   );
-  if (!main.path.empty() && !engine::stg::launch(script_manager_, {main.path, StgStageScript::TYPE_STAGE}, [&](auto id) {
+  if (
+    !main.path.empty() && !engine::stg::launch(script_manager_, {main.path, StgStageScript::TYPE_STAGE}, [&](auto id) {
     if (main.load_common) stage_setup_replay_target_common_data_area(id);
     return true;
-  }))
+  })
+  )
     return;
   std::wstring path_back = info_main->get_background_path();
   if (path_back == ScriptInformation::DEFAULT) path_back = L"";
   if (path_back.size() > 0) {
     path_back = EPathProperty::extend_relative_to_full(dir_info, path_back);
-    ELogger::write_top(std::format(L"Background script: [{}]", PathProperty::reduce_module_directory(path_back).c_str()));
+    ELogger::write_top(
+      std::format(L"Background script: [{}]", PathProperty::reduce_module_directory(path_back).c_str())
+    );
     if (!engine::stg::launch(script_manager_, {path_back, StgStageScript::TYPE_STAGE})) return;
   }
   std::wstring path_bgm = info_main->get_bgm_path();
@@ -274,9 +280,9 @@ void StgStageController::render_frame() {
 
 void StgStageController::render_to_transition_texture() {
   if (!context().rendering()) return;
-  DirectGraphics*          graphics       = &context();
+  DirectGraphics*          graphics        = &context();
   TextureManager*          texture_manager = &context();
-  std::shared_ptr<Texture> texture        = texture_manager->get_texture(TextureManager::TARGET_TRANSITION);
+  std::shared_ptr<Texture> texture         = texture_manager->get_texture(TextureManager::TARGET_TRANSITION);
 
   graphics->set_render_target(texture);
   graphics->begin_scene(true);
@@ -332,9 +338,9 @@ void StgPackageController::initialize_state() {
 void StgPackageController::render_to_transition_texture() {
   auto manager = get_script_manager();
   if (!manager) return;
-  DirectGraphics*          graphics       = &context();
+  DirectGraphics*          graphics        = &context();
   TextureManager*          texture_manager = &context();
-  std::shared_ptr<Texture> texture        = texture_manager->get_texture(TextureManager::TARGET_TRANSITION);
+  std::shared_ptr<Texture> texture         = texture_manager->get_texture(TextureManager::TARGET_TRANSITION);
   graphics->set_render_target(texture);
   graphics->begin_scene(true);
   manager->render_frame();
@@ -441,7 +447,7 @@ void StgSystemController::Start(
   std::shared_ptr<ScriptInformation>        info_player,
   std::shared_ptr<ReplayInformation> const& info_replay
 ) {
-  DirectGraphics* graphics = &context();
+  DirectGraphics* graphics  = &context();
   auto*           camera_3d = &graphics->projection();
 
   camera_3d->set_projection(384, 448, 10, 2000);
@@ -491,9 +497,9 @@ void StgSystemController::render_frame() {
   render_scenes([&] { render_script_object(); });
   if (auto& fetch = context().error; fetch)
     if (auto error = (*fetch)(); !error.empty()) {
-      DirectGraphics* graphics = &context();
+      DirectGraphics* graphics  = &context();
       auto*           camera_2d = &graphics->plane();
-      camera_2d->b_enable_       = false;
+      camera_2d->b_enable_      = false;
       context().reset_plane();
       Logger::write_error(error);
       info_system_->record_error(error);
@@ -505,24 +511,26 @@ void StgSystemController::render_script_object() {
   if (stage && stage_controller_->get_stage_information()->is_pause() && !info_system_->is_package_mode())
     return stage_controller_->get_pause_manager()->render_frame();
   int capacity = 0;
-  if (stage) capacity = std::max(0, int(stage_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1);
+  if (stage)
+    capacity = std::max(0, int(stage_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1);
   if (info_system_->is_package_mode())
-    capacity = std::max(capacity, int(package_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1);
+    capacity =
+      std::max(capacity, int(package_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1);
   info_system_->ranges(capacity, [&](flow::PriorityRange r) { render_script_object(r.first, r.last); });
 }
 
 void StgSystemController::render_script_object(int pri_min, int pri_max) {
   std::shared_ptr<StgStageScriptObjectManager> object_manager_stage   = nullptr;
   std::shared_ptr<DxScriptObjectManager>       object_manager_package = nullptr;
-  int                                          scene                = info_system_->get_scene();
-  bool                                         b_pause               = false;
+  int                                          scene                  = info_system_->get_scene();
+  bool                                         b_pause                = false;
   if (scene == StgSystemInformation::SCENE_STG) {
     std::shared_ptr<StgStageInformation> info_stage = stage_controller_->get_stage_information();
     b_pause                                         = info_stage->is_pause();
   }
   bool b_valid_stage = (scene == StgSystemInformation::SCENE_STG || !info_system_->is_package_mode())
-                  && stage_controller_ != nullptr
-                  && !b_pause;
+                    && stage_controller_ != nullptr
+                    && !b_pause;
   if (b_valid_stage) {
     object_manager_stage = stage_controller_->get_main_object_manager();
     object_manager_stage->prepare_render_object();
@@ -531,24 +539,24 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
     object_manager_package = package_controller_->get_main_object_manager();
     object_manager_package->prepare_render_object();
   }
-  DirectGraphics*                      graphics    = &context();
-  auto*                                camera_3d    = &graphics->projection();
-  auto*                                camera_2d    = &graphics->plane();
+  DirectGraphics*                      graphics      = &context();
+  auto*                                camera_3d     = &graphics->projection();
+  auto*                                camera_2d     = &graphics->plane();
   double                               focus_ratio_x = camera_2d->ratio_x_;
   double                               focus_ratio_y = camera_2d->ratio_y_;
   double                               focus_angle_z = camera_2d->angle_z_;
   auto                                 org_focus_pos = camera_2d->pos_;
-  auto                                 focus_pos    = org_focus_pos;
-  std::shared_ptr<StgStageInformation> stage_details   = nullptr;
+  auto                                 focus_pos     = org_focus_pos;
+  std::shared_ptr<StgStageInformation> stage_details = nullptr;
   if (b_valid_stage) {
-    stage_details       = stage_controller_->get_stage_information();
+    stage_details     = stage_controller_->get_stage_information();
     RECT rc_stg_frame = stage_details->get_stg_frame_rect();
-    context().focus = math::Vec2{
+    context().focus   = math::Vec2{
       static_cast<float>(half(rc_stg_frame.right - rc_stg_frame.left)),
       static_cast<float>(half(rc_stg_frame.bottom - rc_stg_frame.top))
     };
     org_focus_pos = camera_2d->pos_;
-    focus_pos    = org_focus_pos;
+    focus_pos     = org_focus_pos;
   } else {
     stage_details = std::make_unique<StgStageInformation>();
     RECT rect;
@@ -558,41 +566,41 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
     stage_details->set_stg_frame_rect(rect);
     if (scene != StgSystemInformation::SCENE_STG) {
       org_focus_pos = camera_2d->pos_;
-      focus_pos    = org_focus_pos;
+      focus_pos     = org_focus_pos;
     }
   }
-  RECT              rc_stg_frame    = stage_details->get_stg_frame_rect();
-  int               stg_width      = rc_stg_frame.right - rc_stg_frame.left;
-  int               stg_height     = rc_stg_frame.bottom - rc_stg_frame.top;
-  POINT             stg_center     = {rc_stg_frame.left + stg_width / 2, rc_stg_frame.top + stg_height / 2};
-  int               invalid_pri_min = info_system_->get_invalid_render_priority_min();
-  auto const shots = b_valid_stage ? stage_controller_->get_shot_manager() : nullptr;
-  auto const items = b_valid_stage ? stage_controller_->get_item_manager() : nullptr;
-  auto const shot_layers = shots ? shots->visible_priorities() : RenderPriorities{};
-  auto const item_layers = items ? items->visible_priorities() : RenderPriorities{};
-  focus_pos.x         -= static_cast<float>(half(stg_width));
-  focus_pos.y         -= static_cast<float>(half(stg_height));
-  bool     b_fog_enable = false;
-  D3DCOLOR fog_color   = 0xffffffffu;
-  float    fog_start   = 0;
-  float    fog_end     = 0;
+  RECT       rc_stg_frame    = stage_details->get_stg_frame_rect();
+  int        stg_width       = rc_stg_frame.right - rc_stg_frame.left;
+  int        stg_height      = rc_stg_frame.bottom - rc_stg_frame.top;
+  POINT      stg_center      = {rc_stg_frame.left + stg_width / 2, rc_stg_frame.top + stg_height / 2};
+  int        invalid_pri_min = info_system_->get_invalid_render_priority_min();
+  auto const shots           = b_valid_stage ? stage_controller_->get_shot_manager() : nullptr;
+  auto const items           = b_valid_stage ? stage_controller_->get_item_manager() : nullptr;
+  auto const shot_layers     = shots ? shots->visible_priorities() : RenderPriorities{};
+  auto const item_layers     = items ? items->visible_priorities() : RenderPriorities{};
+  focus_pos.x               -= static_cast<float>(half(stg_width));
+  focus_pos.y               -= static_cast<float>(half(stg_height));
+  bool     b_fog_enable      = false;
+  D3DCOLOR fog_color         = 0xffffffffu;
+  float    fog_start         = 0;
+  float    fog_end           = 0;
   if (object_manager_stage != nullptr) {
     b_fog_enable = object_manager_stage->is_fog_enable();
-    fog_color   = object_manager_stage->get_fog_color();
-    fog_start   = object_manager_stage->get_fog_start();
-    fog_end     = object_manager_stage->get_fog_end();
+    fog_color    = object_manager_stage->get_fog_color();
+    fog_start    = object_manager_stage->get_fog_start();
+    fog_end      = object_manager_stage->get_fog_end();
   } else if (object_manager_package != nullptr) {
     b_fog_enable = object_manager_package->is_fog_enable();
-    fog_color   = object_manager_package->get_fog_color();
-    fog_start   = object_manager_package->get_fog_start();
-    fog_end     = object_manager_package->get_fog_end();
+    fog_color    = object_manager_package->get_fog_color();
+    fog_start    = object_manager_package->get_fog_start();
+    fog_end      = object_manager_package->get_fog_end();
   }
   graphics->set_vertex_fog(b_fog_enable, fog_color, fog_start, fog_end);
   camera_2d->b_enable_ = false;
   context().reset_plane();
   graphics->reset_view_port();
   bool b_clear_z_buffer_for_2d_coordinate = false;
-  using Layer                       = flow::Layer;
+  using Layer                             = flow::Layer;
   flow::render_layers(*stage_details, {pri_min, pri_max}, [&](Layer layer, int i_pri) {
     if (layer == Layer::enter) {
       // The older ANSI player clears over the frame art. Archive width is
@@ -612,14 +620,16 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
                      && files->narrow_archives_only();
         if (early_frame || i_pri < invalid_pri_min) graphics->clear_render_target(rc_stg_frame);
       }
-      double clip_near    = camera_3d->clip_near_;
-      double clip_far     = camera_3d->clip_far_;
+      double clip_near     = camera_3d->clip_near_;
+      double clip_far      = camera_3d->clip_far_;
       camera_2d->b_enable_ = true;
       camera_2d->ratio_x_  = focus_ratio_x;
       camera_2d->ratio_y_  = focus_ratio_y;
       camera_2d->angle_z_  = focus_angle_z;
-      camera_2d->clip     = {rc_stg_frame.left, rc_stg_frame.top, stg_width, stg_height};
-      camera_2d->pos_     = {static_cast<float>(stg_center.x) + focus_pos.x, static_cast<float>(stg_center.y) + focus_pos.y};
+      camera_2d->clip      = {rc_stg_frame.left, rc_stg_frame.top, stg_width, stg_height};
+      camera_2d->pos_      = {
+        static_cast<float>(stg_center.x) + focus_pos.x, static_cast<float>(stg_center.y) + focus_pos.y
+      };
       camera_3d->set_projection(
         static_cast<float>(stg_width), static_cast<float>(stg_height), number<float>(clip_near), number<float>(clip_far)
       );
@@ -632,19 +642,21 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
       if (shader != nullptr) { shader->begin_effect(); }
       if (shots && shot_layers.contains(i_pri)) shots->render_frame(i_pri);
       if (items && item_layers.contains(i_pri)) items->render_frame(i_pri);
-      if (object_manager_stage != nullptr) object_manager_stage->draw_priority_bucket(i_pri, &b_clear_z_buffer_for_2d_coordinate);
+      if (object_manager_stage != nullptr)
+        object_manager_stage->draw_priority_bucket(i_pri, &b_clear_z_buffer_for_2d_coordinate);
       if (shader != nullptr) { shader->End(); }
     }
     if (layer == Layer::package && object_manager_package != nullptr) {
       std::shared_ptr<Shader> shader = object_manager_package->get_shader(i_pri);
       if (shader != nullptr) { shader->begin_effect(); }
-      if (object_manager_package != nullptr) object_manager_package->draw_priority_bucket(i_pri, &b_clear_z_buffer_for_2d_coordinate);
+      if (object_manager_package != nullptr)
+        object_manager_package->draw_priority_bucket(i_pri, &b_clear_z_buffer_for_2d_coordinate);
       if (shader != nullptr) { shader->End(); }
     }
     if (layer == Layer::center) {
-      camera_2d->pos_    = {static_cast<float>(stg_center.x), static_cast<float>(stg_center.y)};
+      camera_2d->pos_     = {static_cast<float>(stg_center.x), static_cast<float>(stg_center.y)};
       camera_2d->ratio_x_ = camera_2d->ratio_y_ = 1;
-      camera_2d->angle_z_                     = 0;
+      camera_2d->angle_z_                       = 0;
     }
     if (layer == Layer::exit) {
       camera_2d->b_enable_ = false;
@@ -653,7 +665,7 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
       b_clear_z_buffer_for_2d_coordinate = false;
     }
   });
-  camera_2d->pos_    = {org_focus_pos.x, org_focus_pos.y};
+  camera_2d->pos_     = {org_focus_pos.x, org_focus_pos.y};
   camera_2d->ratio_x_ = focus_ratio_x;
   camera_2d->ratio_y_ = focus_ratio_y;
   camera_2d->angle_z_ = focus_angle_z;

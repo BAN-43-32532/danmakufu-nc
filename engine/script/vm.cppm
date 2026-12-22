@@ -518,7 +518,7 @@ class VirtualMachine {
   }
 
   void terminate(std::wstring const& message) {
-    b_terminate    = true;
+    b_terminate   = true;
     error         = true;
     error_message = message;
     finished      = true;

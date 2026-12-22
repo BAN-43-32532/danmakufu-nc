@@ -183,7 +183,7 @@ void StgIntersectionManager::run_frame_step() {
       if (t == nullptr) continue;
       for (auto index: slot.indices) {
         auto changed = t->get_shape() == StgIntersectionTarget::SHAPE_CIRCLE ? space_.update(index, geometry(t))
-                                                                            : space_.update(index, segment(t));
+                                                                             : space_.update(index, segment(t));
         if (!changed) continue;
       }
     }
@@ -247,7 +247,7 @@ void StgIntersectionObject::add_intersection_relative_target(std::shared_ptr<Stg
 
 void StgIntersectionObject::update_intersection_relative_target(int pos_x, int pos_y, double) {
   int   i_circle = 0;
-  auto* data    = boxes_.find_state();
+  auto* data     = boxes_.find_state();
   if (!data) return;
   for (auto& target: data->targets) {
     if (target->get_shape() != StgIntersectionTarget::SHAPE_CIRCLE) continue;
@@ -310,7 +310,7 @@ StgEnemyObject::StgEnemyObject(StgStageController* stage_controller):
   actor = true;
   axis.emplace([this](bool y, double v) { (y ? pos_y_ : pos_x_) = v; });
   tick.emplace([this] { simulate(); });
-  stg_tag          = StgTag::enemy;
+  stg_tag           = StgTag::enemy;
   type_object_      = StgStageScript::OBJ_ENEMY;
   stage_controller_ = stage_controller;
   set_render_priority(0.40);
@@ -379,7 +379,7 @@ StgEnemyBossObject::StgEnemyBossObject(StgStageController* stage_controller): St
 }
 
 StgEnemyBossSceneObject::StgEnemyBossSceneObject(StgStageController* stage_controller) {
-  stg_tag          = StgTag::boss_scene;
+  stg_tag           = StgTag::boss_scene;
   stage_controller_ = stage_controller;
   tick.emplace([this] { simulate(); });
   type_object_ = StgStageScript::OBJ_ENEMY_BOSS_SCENE;
@@ -432,9 +432,9 @@ void StgEnemyBossSceneObject::activate_now() {
   std::shared_ptr<StgStageScriptObjectManager> object_manager = stage_controller_->get_main_object_manager();
   for (int i_step = 0; std::cmp_less(i_step, scene_.steps.size()); i_step++) {
     for (int i_data = 0; std::cmp_less(i_data, scene_.steps[i_step].size()); i_data++) {
-      std::shared_ptr<StgEnemyBossSceneData> data     = scene_.steps[i_step][i_data];
+      std::shared_ptr<StgEnemyBossSceneData> data      = scene_.steps[i_step][i_data];
       std::int64_t                           id_script = data->get_script_id();
-      std::shared_ptr<ManagedScript>         script   = script_manager->get_script(id_script);
+      std::shared_ptr<ManagedScript>         script    = script_manager->get_script(id_script);
       if (script == nullptr)
         return script_manager->record_error(std::format(L"Script not loaded: {}", data->get_path().c_str()));
       if (!script->is_load()) {
@@ -473,7 +473,9 @@ void StgEnemyBossSceneObject::activate_now() {
         );
       data->set_life_list(list_life);
       value v_timer = script->request_event(StgStageScript::EV_REQUEST_TIMER);
-      if (script->is_real_value(v_timer)) { data->set_original_spell_timer(number<int>(v_timer.as_real() * STANDARD_FPS)); }
+      if (script->is_real_value(v_timer)) {
+        data->set_original_spell_timer(number<int>(v_timer.as_real() * STANDARD_FPS));
+      }
       value v_spell = script->request_event(StgStageScript::EV_REQUEST_IS_SPELL);
       if (script->is_boolean_value(v_spell)) { data->set_spell_card(v_spell.as_boolean()); }
       {
@@ -519,11 +521,11 @@ StgPlayerObject::StgPlayerObject(StgStageController* stage_controller):
   actor = true;
   axis.emplace([this](bool y, double v) { (y ? pos_y_ : pos_x_) = v; });
   tick.emplace([this] { simulate(); });
-  stg_tag          = StgTag::player;
+  stg_tag           = StgTag::player;
   stage_controller_ = stage_controller;
   type_object_      = StgStageScript::OBJ_PLAYER;
   info_player_      = std::make_unique<StgPlayerInformation>();
-  RECT rc_stg_frame  = stage_controller_->get_stage_information()->get_stg_frame_rect();
+  RECT rc_stg_frame = stage_controller_->get_stage_information()->get_stg_frame_rect();
   int  stg_width    = rc_stg_frame.right - rc_stg_frame.left;
   int  stg_height   = rc_stg_frame.bottom - rc_stg_frame.top;
   set_render_priority(0.30);
@@ -533,7 +535,7 @@ StgPlayerObject::StgPlayerObject(StgStageController* stage_controller):
 
 void StgPlayerObject::stage_initialize_rebirth() {
   RECT rc_stg_frame = stage_controller_->get_stage_information()->get_stg_frame_rect();
-  int  stg_width   = rc_stg_frame.right - rc_stg_frame.left;
+  int  stg_width    = rc_stg_frame.right - rc_stg_frame.left;
 
   auto const center = stg_width / 2;
   set_x_value(center);
@@ -607,7 +609,9 @@ void StgPlayerObject::call_spell() {
   int   id_spell                                              = object_manager->add_object(obj_spell_);
   value v_use = script_->request_event(StgStagePlayerScript::EV_REQUEST_SPELL);
   if (!script_->is_boolean_value(v_use))
-    return stage_controller_->get_system_information()->record_error(L"@Event(EV_REQUEST_SPELL) must return a boolean value.");
+    return stage_controller_->get_system_information()->record_error(
+      L"@Event(EV_REQUEST_SPELL) must return a boolean value."
+    );
   bool b_use = v_use.as_boolean();
   if (!b_use) {
     obj_spell_ = nullptr;
@@ -615,7 +619,7 @@ void StgPlayerObject::call_spell() {
     return;
   }
   core_.accept_spell(*info_player_);
-  StgEnemyManager*                         enemy_manager = stage_controller_->get_enemy_manager();
+  StgEnemyManager*                         enemy_manager  = stage_controller_->get_enemy_manager();
   std::shared_ptr<StgEnemyBossSceneObject> obj_boss_scene = enemy_manager->get_boss_scene_object();
   if (obj_boss_scene != nullptr) { obj_boss_scene->add_player_spell_count(); }
   StgStageScriptManager* script_manager = stage_controller_->get_script_manager_p();
@@ -630,16 +634,26 @@ void StgPlayerObject::handle_intersection(
   if (!own || !other_target) return;
   auto other = other_target->get_object();
   core_.contact(
-    static_cast<collision::TargetType>(other_target->get_target_type()), own->is_graze_hit(), [&]() -> std::optional<int> {
+    static_cast<collision::TargetType>(other_target->get_target_type()),
+    own->is_graze_hit(),
+    [&]() -> std::optional<int> {
     if (auto* shot = other ? other->as_shot_contact() : nullptr) return shot->get_object_id();
     return {};
-  }, [&]() -> std::optional<int> {
+  },
+    [&]() -> std::optional<int> {
     if (auto* enemy = other ? other->as_enemy() : nullptr) return enemy->get_object_id();
     return {};
-  }, [&] {
+  },
+    [&] {
     auto* shot  = other ? other->as_shot_contact() : nullptr;
     auto* world = other_target->world;
-    if (!shot || !shot->is_valid_graze() || !world || !world->matches_generation(other_target->normal, other_target->generation)) return;
+    if (
+      !shot
+      || !shot->is_valid_graze()
+      || !world
+      || !world->matches_generation(other_target->normal, other_target->generation)
+    )
+      return;
     auto contact = world->shot_extras().contacts.find(other_target->normal);
     auto info    = stage_controller_ ? stage_controller_->get_stage_information() : nullptr;
     if (!contact || !info) return;
@@ -665,12 +679,12 @@ bool StgPlayerObject::is_wait_last_spell() {
 }
 
 StgPlayerSpellObject::StgPlayerSpellObject(StgStageController* stage_controller): StgIntersectionObject(Kind::spell) {
-  stg_tag          = StgTag::player_spell;
+  stg_tag           = StgTag::player_spell;
   stage_controller_ = stage_controller;
   tick.emplace([this] { simulate(); });
-  damage_     = 0;
+  damage_       = 0;
   b_erase_shot_ = true;
-  life_       = 256 * 256 * 256;
+  life_         = 256 * 256 * 256;
 }
 
 void StgPlayerSpellObject::simulate() {
@@ -685,7 +699,7 @@ void StgPlayerSpellObject::handle_intersection(
   std::shared_ptr<StgIntersectionTarget> const&,
   std::shared_ptr<StgIntersectionTarget> const& other_target
 ) {
-  double damage    = 0;
+  double damage     = 0;
   int    other_type = other_target->get_target_type();
   switch (other_type) {
   case StgIntersectionTarget::TYPE_ENEMY     :

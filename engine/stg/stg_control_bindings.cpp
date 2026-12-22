@@ -42,7 +42,7 @@ auto StgControlScript::Func_SaveCommonDataAreaA1(std::wstring const& area) -> bo
   std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
   if (info_system == nullptr) return {};
 
-  std::string              s_area             = to_mbcs(area);
+  std::string              s_area              = to_mbcs(area);
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
   if (common_data_manager == nullptr) return {};
   std::shared_ptr<ScriptCommonData> shared_area = common_data_manager->get_data(s_area);
@@ -69,7 +69,7 @@ auto StgControlScript::Func_LoadCommonDataAreaA1(std::wstring const& area) -> bo
   std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
   if (info_system == nullptr) return {};
 
-  std::string              s_area             = to_mbcs(area);
+  std::string              s_area              = to_mbcs(area);
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
   if (common_data_manager == nullptr) return {};
 
@@ -93,7 +93,7 @@ auto StgControlScript::Func_SaveCommonDataAreaA2(SaveCommonDataAreaA2Args const&
   auto& [area_name, path_save] = params;
   if (!system_controller_) return {};
 
-  std::string              area              = to_mbcs(area_name);
+  std::string              area                = to_mbcs(area_name);
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
   if (common_data_manager == nullptr) return {};
   std::shared_ptr<ScriptCommonData> shared_area = common_data_manager->get_data(area);
@@ -115,7 +115,7 @@ auto StgControlScript::Func_LoadCommonDataAreaA2(LoadCommonDataAreaA2Args const&
   auto& [area_name, path_save] = params;
   if (!system_controller_) return {};
 
-  std::string              area              = to_mbcs(area_name);
+  std::string              area                = to_mbcs(area_name);
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
   if (common_data_manager == nullptr) return {};
 
@@ -134,7 +134,7 @@ auto StgControlScript::Func_LoadCommonDataAreaA2(LoadCommonDataAreaA2Args const&
 auto StgControlScript::Func_AddVirtualKey(AddVirtualKeyArgs params) -> void {
   auto& [id, key, gamepad_button] = params;
   if (!stg_input()) return;
-  EDirectInput* input    = stg_input();
+  EDirectInput* input     = stg_input();
   int           pad_index = input->GetPadIndex();
 
   std::shared_ptr<VirtualKey> vkey = stg_make<VirtualKey>(key, pad_index, gamepad_button);
@@ -241,7 +241,7 @@ auto StgControlScript::Func_AddArchiveFile(ScriptValue const& path) -> bool {
 auto StgControlScript::Func_GetCurrentFps() -> double {
   if (!stg_fps()) return {};
   EFpsController* fps_controller = stg_fps();
-  double          res           = fps_controller->get_current_work_fps();
+  double          res            = fps_controller->get_current_work_fps();
   return res;
 }
 
@@ -255,7 +255,7 @@ auto StgControlScript::Func_GetStageTime() -> double {
   int time = static_cast<int>(stg_ticks());
 
   int    time_start = info_stage->get_stage_start_time();
-  double res       = time_start > 0 ? time - time_start : 0;
+  double res        = time_start > 0 ? time - time_start : 0;
   return res;
 }
 
@@ -280,7 +280,7 @@ auto StgControlScript::Func_GetPackageTime() -> double {
   int time = static_cast<int>(stg_ticks());
 
   int    time_start = info_package->get_package_start_time();
-  double res       = time_start > 0 ? time - time_start : 0;
+  double res        = time_start > 0 ? time - time_start : 0;
   return res;
 }
 
@@ -382,11 +382,11 @@ auto StgControlScript::Func_GetScriptPathList(GetScriptPathListArgs params) -> s
 }
 
 auto StgControlScript::Func_GetScriptInfoA1(GetScriptInfoA1Args const& params) -> ScriptValue {
-  auto& [path, type]                            = params;
+  auto& [path, type]                             = params;
   std::shared_ptr<ScriptInformation> info_script = nullptr;
   if (map_script_info_.find(path) != map_script_info_.end()) info_script = map_script_info_[path];
   else {
-    info_script           = ScriptInformation::create_script_information(client_ports(), path, true);
+    info_script            = ScriptInformation::create_script_information(client_ports(), path, true);
     map_script_info_[path] = info_script;
   }
   if (info_script == nullptr) {
@@ -432,7 +432,7 @@ auto StgControlScript::Func_SetInvalidRenderPriorityA1(SetInvalidRenderPriorityA
 auto StgControlScript::Func_GetReservedRenderTargetName(int index) -> std::wstring {
   if (!stg_textures()) return {};
   ETextureManager* texture_manager = stg_textures();
-  std::wstring     name           = texture_manager->get_reserved_render_target_name(index);
+  std::wstring     name            = texture_manager->get_reserved_render_target_name(index);
 
   return name;
 }
@@ -607,7 +607,7 @@ auto StgControlScript::Func_GetLoadFreePlayerScriptList() -> double {
 
   info_control_script->load_free_player_list();
   std::vector<std::shared_ptr<ScriptInformation>> list_free_player = info_control_script->get_free_player_list();
-  int                                             res            = static_cast<int>(list_free_player.size());
+  int                                             res              = static_cast<int>(list_free_player.size());
   return res;
 }
 
@@ -669,7 +669,7 @@ auto StgControlScript::Func_GetValidReplayIndices() -> std::vector<double> {
   if (replay_info_manager == nullptr) return {};
 
   std::vector<int> list_valid_indices = replay_info_manager->get_index_list();
-  auto             list             = list_valid_indices | std::ranges::to<std::vector<double>>();
+  auto             list               = list_valid_indices | std::ranges::to<std::vector<double>>();
   return list;
 }
 

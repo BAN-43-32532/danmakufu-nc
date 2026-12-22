@@ -1312,7 +1312,7 @@ VirtualMachine::VirtualMachine(CompiledScript* the_engine) {
   engine = the_engine;
   if (auto it = engine->events.find("Event"); it != engine->events.end()) listener_ = it->second;
 
-  error      = false;
+  error       = false;
   b_terminate = false;
 }
 
@@ -1380,7 +1380,7 @@ void VirtualMachine::call(std::string_view event_name, CompiledScript::block* ev
   if (error || b_terminate) return;
   {
     auto const thread_index = current_thread_index;
-    current_thread_index   = 0;
+    current_thread_index    = 0;
 
     if (!event->borrowed) ++threads[0]->ref_count;
     threads[0] = new_environment(threads[0], event);

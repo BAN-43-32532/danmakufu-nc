@@ -48,7 +48,8 @@ auto StgPackageScript::Func_FinalizeStageScene() -> void {
   std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
   if (info_package == nullptr) return;
   if (
-    info_package->get_next_stage_data() != nullptr && info_package->get_next_stage_data()->get_prev_stage_information() == nullptr
+    info_package->get_next_stage_data() != nullptr
+    && info_package->get_next_stage_data()->get_prev_stage_information() == nullptr
   )
     return report_script_error(L"not finished stage");
 
@@ -92,12 +93,12 @@ auto StgPackageScript::Func_StartStageScene() -> void {
     if (replay_stage_data == nullptr) return report_script_error(L"invalid replay stage index");
     next_stage_data->set_stage_replay_data(replay_stage_data);
 
-    replay_player_id             = replay_stage_data->get_player_script_id();
+    replay_player_id               = replay_stage_data->get_player_script_id();
     replay_player_script_file_name = replay_stage_data->get_player_script_file_name();
   } else {
     std::shared_ptr<ScriptInformation> info_player = info_stage->get_player_script_information();
     if (info_player != nullptr) {
-      replay_player_id             = info_player->id_value();
+      replay_player_id               = info_player->id_value();
       replay_player_script_file_name = PathProperty::get_file_name(info_player->get_script_path());
     }
   }
@@ -109,7 +110,7 @@ auto StgPackageScript::Func_StartStageScene() -> void {
   std::vector<std::wstring>                       list_player_path = info_main->get_player_list();
   if (list_player_path.size() == 0) {
     std::wstring dir = EPathProperty::get_player_script_root_directory();
-    list_player       = ScriptInformation::find_player_script_information_list(dir);
+    list_player      = ScriptInformation::find_player_script_information_list(dir);
   } else {
     list_player = info_main->create_player_script_information_list(client_ports());
   }
@@ -146,7 +147,8 @@ auto StgPackageScript::Func_SetStageIndex(int stage_index) -> void {
   std::vector<std::shared_ptr<StgStageStartData>> list_stage = info_package->get_stage_data_list();
   for (auto& stage_data: list_stage) {
     if (stage_data == nullptr || stage_data->get_stage_information() == nullptr) continue;
-    if (stage_index == stage_data->get_stage_information()->get_stage_index()) return report_script_error(L"stage index already used");
+    if (stage_index == stage_data->get_stage_information()->get_stage_index())
+      return report_script_error(L"stage index already used");
   }
 
   info_stage->set_stage_index(stage_index);
@@ -166,7 +168,8 @@ auto StgPackageScript::Func_SetStageMainScript(std::wstring const& path) -> void
 
   std::wstring error;
   auto         info_script = ScriptInformation::create_script_information(client_ports(), path, false, &error);
-  if (info_script == nullptr) return report_script_error(error.empty() ? ErrorUtility::get_file_not_found_error_message(path) : error);
+  if (info_script == nullptr)
+    return report_script_error(error.empty() ? ErrorUtility::get_file_not_found_error_message(path) : error);
   info_stage->set_main_script_information(info_script);
 }
 
@@ -241,7 +244,7 @@ auto StgPackageScript::Func_GetStageSceneResult() -> double {
   StgPackageController* package_controller = package_controller_;
   if (!next_stage_ready()) return {};
 
-  int                                    res         = StgStageInformation::RESULT_UNKNOWN;
+  int                                    res          = StgStageInformation::RESULT_UNKNOWN;
   std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
   if (info_package == nullptr) return {};
   std::vector<std::shared_ptr<StgStageStartData>> list_stage = info_package->get_stage_data_list();

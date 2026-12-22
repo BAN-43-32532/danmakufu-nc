@@ -29,10 +29,10 @@ void stop_sound(Entry const& object, Objects& table) {
 }  // namespace
 
 Object::Object(Class type): kind(type) {
-  type_object_     = type == Class::basic ? -1 : type == Class::plane ? 1 : static_cast<int>(type) + 1;
+  type_object_    = type == Class::basic ? -1 : type == Class::plane ? 1 : static_cast<int>(type) + 1;
   render_part_    = type >= Class::plane && type <= Class::label;
   primitive_part_ = type >= Class::plane && type <= Class::trail;
-  requires_tick_   = type == Class::basic || type == Class::trail;
+  requires_tick_  = type == Class::basic || type == Class::trail;
 }
 
 Object::~Object() {
@@ -44,7 +44,9 @@ void Object::set_object_manager(Objects* manager) {
   device   = manager ? manager->device : nullptr;
 }
 
-int Object::get_render_priority_i() const { return manager_ ? priority_index(manager_->get_render_bucket_capacity()) : 0; }
+int Object::get_render_priority_i() const {
+  return manager_ ? priority_index(manager_->get_render_bucket_capacity()) : 0;
+}
 
 Primitive* Object::prim_part() noexcept { return primitive_part_ ? static_cast<Primitive*>(this) : nullptr; }
 
@@ -89,7 +91,7 @@ Primitive::Primitive(Class type): Object(type) {}
 Plane::Plane(Shape shape): Primitive(shape == Shape::list ? Class::list : Class::plane), actor(shape == Shape::sprite) {
   if (actor) {
     requires_tick_ = true;
-    topology      = session::Primitive::triangle_strip;
+    topology       = session::Primitive::triangle_strip;
     buffer.set_vertex_count(4);
   }
 }
@@ -244,11 +246,11 @@ void Text::measure() {
   auto& graphics = *device->services.graphics;
   if (!b_change_ && atlas_epoch == graphics.atlas.epoch() && raster_scale == graphics.raster_scale()) return;
   auto out     = (*device->layout)(text_.text, text_.options);
-  text_info_    = std::move(out.info);
-  obj_render_   = std::move(out.batch);
+  text_info_   = std::move(out.info);
+  obj_render_  = std::move(out.batch);
   atlas_epoch  = graphics.atlas.epoch();
   raster_scale = graphics.raster_scale();
-  b_change_     = false;
+  b_change_    = false;
 }
 
 std::vector<int> Text::get_text_count_cu() {

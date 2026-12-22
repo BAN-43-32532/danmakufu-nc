@@ -312,7 +312,7 @@ void DxScript::Func_SaveRenderedTextureA1(SaveRenderedTextureA1Args params) {
 
   if (!ports_.graphics || !ports_.textures) return;
   auto* texture_manager = ports_.textures;
-  auto* graphics       = ports_.graphics;
+  auto* graphics        = ports_.graphics;
 
   Image texture = find_texture(name_texture);
   if (texture == nullptr) texture = texture_manager->get_texture(name_texture);
@@ -333,7 +333,7 @@ void DxScript::Func_SaveRenderedTextureA2(SaveRenderedTextureA2Args params) {
 
   if (!ports_.graphics || !ports_.textures) return;
   auto* texture_manager = ports_.textures;
-  auto* graphics       = ports_.graphics;
+  auto* graphics        = ports_.graphics;
 
   Image texture = find_texture(name_texture);
   if (texture == nullptr) texture = texture_manager->get_texture(name_texture);
@@ -438,13 +438,13 @@ void DxScript::Func_SetCameraRadius(double setting) {
 
 void DxScript::Func_SetCameraAzimuthAngle(double setting) {
   if (!ports_.services.camera) return;
-  float angle                           = number<float>(setting);
+  float angle                            = number<float>(setting);
   ports_.services.camera->angle_azimuth_ = angle;
 }
 
 void DxScript::Func_SetCameraElevationAngle(double setting) {
   if (!ports_.services.camera) return;
-  float angle                             = number<float>(setting);
+  float angle                              = number<float>(setting);
   ports_.services.camera->angle_elevation_ = angle;
 }
 
@@ -563,25 +563,25 @@ void DxScript::Func_Set2DCameraFocusY(double setting) {
 
 void DxScript::Func_Set2DCameraAngleZ(double setting) {
   if (!ports_.services.camera2d) return;
-  float angle                       = number<float>(setting);
+  float angle                        = number<float>(setting);
   ports_.services.camera2d->angle_z_ = angle;
 }
 
 void DxScript::Func_Set2DCameraRatio(double setting) {
   if (!ports_.services.camera2d) return;
-  float ratio                       = number<float>(setting);
+  float ratio                        = number<float>(setting);
   ports_.services.camera2d->ratio_x_ = ports_.services.camera2d->ratio_y_ = ratio;
 }
 
 void DxScript::Func_Set2DCameraRatioX(double setting) {
   if (!ports_.services.camera2d) return;
-  float ratio                       = number<float>(setting);
+  float ratio                        = number<float>(setting);
   ports_.services.camera2d->ratio_x_ = ratio;
 }
 
 void DxScript::Func_Set2DCameraRatioY(double setting) {
   if (!ports_.services.camera2d) return;
-  float ratio                       = number<float>(setting);
+  float ratio                        = number<float>(setting);
   ports_.services.camera2d->ratio_y_ = ratio;
 }
 
@@ -722,19 +722,19 @@ void DxScript::Func_Obj_SetRenderPriorityI(Obj_SetRenderPriorityIArgs params) {
 
 double DxScript::Func_Obj_GetRenderPriority(int id) {
   auto& manager = Objects();
-  auto  pri     = manager.Sprite(id) ? manager.sprites_.priority[manager.Index(id)]
-                : manager.Body(id)   ? manager.DrawData(id).priority[manager.Index(id)]
+  auto  pri     = manager.Sprite(id)             ? manager.sprites_.priority[manager.Index(id)]
+                : manager.Body(id)               ? manager.DrawData(id).priority[manager.Index(id)]
                 : manager.is_existing_object(id) ? manager.get_object_pointer(id)->get_render_priority()
-                                     : 0.;
+                                                 : 0.;
   return double(pri);
 }
 
 double DxScript::Func_Obj_GetRenderPriorityI(int id) {
   auto& manager = Objects();
-  auto  pri     = manager.Sprite(id) ? manager.sprites_.priority[manager.Index(id)]
-                : manager.Body(id)   ? manager.DrawData(id).priority[manager.Index(id)]
+  auto  pri     = manager.Sprite(id)             ? manager.sprites_.priority[manager.Index(id)]
+                : manager.Body(id)               ? manager.DrawData(id).priority[manager.Index(id)]
                 : manager.is_existing_object(id) ? manager.get_object_pointer(id)->get_render_priority()
-                                     : 0.;
+                                                 : 0.;
   return double(number<int>(pri * (manager.get_render_bucket_capacity() - 1) + .5));
 }
 
@@ -761,11 +761,11 @@ ScriptValue DxScript::Func_Obj_IsValueExists(VirtualMachine& vm, int id, ScriptV
 double DxScript::Func_Obj_GetType(int id) {
   auto& manager = Objects();
   return double(
-    manager.Sprite(id)   ? OBJ_SPRITE_2D
-    : manager.is_shot_slot(id)   ? manager.shot_type(id)
-    : manager.Body(id)   ? manager.item_code
+    manager.Sprite(id)               ? OBJ_SPRITE_2D
+    : manager.is_shot_slot(id)       ? manager.shot_type(id)
+    : manager.Body(id)               ? manager.item_code
     : manager.is_existing_object(id) ? manager.get_object_pointer(id)->get_object_type()
-                         : OBJ_INVALID
+                                     : OBJ_INVALID
   );
 }
 
@@ -880,7 +880,7 @@ void DxScript::Func_ObjRender_SetColor(ObjRender_SetColorArgs params) {
   auto const slot              = manager.resolve_slot(id);
   if (slot.kind() == engine::world::Kind::sprite) manager.Row(slot).set_rgb_components(red, green, blue);
   else if (slot.body()) {
-    std::uint32_t v         = manager.body_color(slot);
+    std::uint32_t v          = manager.body_color(slot);
     manager.body_color(slot) = session::set_color_b(session::set_color_g(session::set_color_r(v, red), green), blue);
   } else if (auto* render = manager.render_at(id)) render->set_rgb_components(red, green, blue);
 }
@@ -940,7 +940,7 @@ void DxScript::Func_ObjRender_SetCullingMode(int id, bool setting) {
 
 void DxScript::Func_ObjRender_SetRalativeObject(ObjRender_SetRalativeObjectArgs const& params) {
   auto& [id, id_relative, name_bone] = params;
-  auto* obj                        = dx_cast<DxScriptRenderObject>(ports_, get_object_pointer(id));
+  auto* obj                          = dx_cast<DxScriptRenderObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return;
 
   obj->set_relative_object(id_relative, name_bone);
@@ -958,10 +958,10 @@ double DxScript::Func_ObjRender_GetBlendType(int id) {
   auto& manager = Objects();
   auto* obj     = manager.Sprite(id) ? nullptr : manager.get_object_pointer(id);
   return double(
-    manager.Sprite(id)         ? manager.sprites_.blend[manager.Index(id)]
-    : manager.Body(id)         ? manager.DrawData(id).blend[manager.Index(id)]
+    manager.Sprite(id)          ? manager.sprites_.blend[manager.Index(id)]
+    : manager.Body(id)          ? manager.DrawData(id).blend[manager.Index(id)]
     : obj && obj->render_part() ? obj->render_part()->get_blend_type()
-                               : 0
+                                : 0
   );
 }
 
@@ -1028,9 +1028,9 @@ void DxScript::Func_ObjShader_SetMatrix(int id, std::wstring const& parameter, S
   ShaderRef shader = Objects().shader_slot_at(id);
   if (shader == nullptr) return;
 
-  std::string         name    = to_mbcs(parameter);
+  std::string         name     = to_mbcs(parameter);
   auto const&         s_matrix = matrix_arg;
-  TypeData::type_kind kind    = s_matrix.get_type() ? s_matrix.get_type()->get_kind() : TypeData::tk_real;
+  TypeData::type_kind kind     = s_matrix.get_type() ? s_matrix.get_type()->get_kind() : TypeData::tk_real;
   if (kind != TypeData::tk_array) return;
   auto array_length = s_matrix.length_as_array();
   if (array_length != 16) return;
@@ -1038,10 +1038,10 @@ void DxScript::Func_ObjShader_SetMatrix(int id, std::wstring const& parameter, S
   math::Mat4 matrix{};
   for (int i_row = 0; i_row < 4; i_row++) {
     for (int i_col = 0; i_col < 4; i_col++) {
-      int         index      = i_row * 4 + i_col;
+      int         index       = i_row * 4 + i_col;
       ScriptValue array_value = s_matrix.index_as_array(index);
       float       f_value     = number<float>(array_value.as_real());
-      matrix.m[i_row][i_col]   = f_value;
+      matrix.m[i_row][i_col]  = f_value;
     }
   }
   shader->set_matrix(name, matrix);
@@ -1068,10 +1068,10 @@ void DxScript::Func_ObjShader_SetMatrixArray(int id, std::wstring const& paramet
     math::Mat4 matrix{};
     for (int i_row = 0; i_row < 4; i_row++) {
       for (int i_col = 0; i_col < 4; i_col++) {
-        int         index      = i_row * 4 + i_col;
+        int         index       = i_row * 4 + i_col;
         ScriptValue array_value = s_matrix.index_as_array(index);
         float       f_value     = number<float>(array_value.as_real());
-        matrix.m[i_row][i_col]   = f_value;
+        matrix.m[i_row][i_col]  = f_value;
       }
     }
     list_matrix.push_back(matrix);
@@ -1244,8 +1244,8 @@ void DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) {
     if (entry.canonical.empty()) entry.canonical = PathProperty::get_unique(entry.raw);
     found = textures.find(entry.canonical);
   }
-  auto data            = found != textures.end() ? found->second->shared_data() : mgr.acquire_canonical(entry.canonical);
-  entry.cached         = data;
+  auto data    = found != textures.end() ? found->second->shared_data() : mgr.acquire_canonical(entry.canonical);
+  entry.cached = data;
   entry.script_version = map_texture_version_;
 
   entry.manager_version = version;
@@ -1446,7 +1446,7 @@ int DxScript::Func_ObjMesh_Create() {
   int                                 id  = ID_INVALID;
   if (obj != nullptr) {
     obj->requires_tick_ = false;
-    id                 = add_object(obj);
+    id                  = add_object(obj);
   }
   return id;
 }
@@ -1517,7 +1517,7 @@ int DxScript::Func_ObjText_Create() {
   int                                 id  = ID_INVALID;
   if (obj != nullptr) {
     obj->requires_tick_ = false;
-    id                 = add_object(obj);
+    id                  = add_object(obj);
   }
   return id;
 }
@@ -1619,7 +1619,7 @@ void DxScript::Func_ObjText_SetVertexColor(ObjText_SetVertexColorArgs params) {
 
 void DxScript::Func_ObjText_SetTransCenter(ObjText_SetTransCenterArgs params) {
   auto& [id, center_x, center_y] = params;
-  auto* obj                    = dx_cast<DxScriptTextObject>(ports_, get_object_pointer(id));
+  auto* obj                      = dx_cast<DxScriptTextObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return;
 
   obj->center_ = math::Vec2(number<float>(center_x), number<float>(center_y));
@@ -1769,7 +1769,7 @@ void DxScript::Func_ObjSound_SetLoopEnable(int id, bool b_loop) {
 
 void DxScript::Func_ObjSound_SetLoopTime(ObjSound_SetLoopTimeArgs params) {
   auto& [id, starting_time, ending_time] = params;
-  auto* obj                      = dx_cast<DxSoundObject>(ports_, get_object_pointer(id));
+  auto* obj                              = dx_cast<DxSoundObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return;
   runtime::Player player = obj->get_player();
   if (player == nullptr) return;
@@ -1781,7 +1781,7 @@ void DxScript::Func_ObjSound_SetLoopTime(ObjSound_SetLoopTimeArgs params) {
 
 void DxScript::Func_ObjSound_SetLoopSampleCount(ObjSound_SetLoopSampleCountArgs params) {
   auto& [id, start_sample, end_sample] = params;
-  auto* obj                          = dx_cast<DxSoundObject>(ports_, get_object_pointer(id));
+  auto* obj                            = dx_cast<DxSoundObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return;
   runtime::Player player = obj->get_player();
   if (player == nullptr) return;
@@ -1790,7 +1790,7 @@ void DxScript::Func_ObjSound_SetLoopSampleCount(ObjSound_SetLoopSampleCountArgs 
   if (!rate) return;
   double                  starting_time = start_sample / static_cast<double>(rate);
   double                  ending_time   = end_sample / static_cast<double>(rate);
-  SoundPlayer::PlayStyle& style     = obj->play_style_ref();
+  SoundPlayer::PlayStyle& style         = obj->play_style_ref();
   style.set_loop_start_time(starting_time);
   style.set_loop_end_time(ending_time);
 }
@@ -2042,7 +2042,7 @@ double DxScript::Func_ObjFileB_ReadDouble(int id) {
 
 std::wstring DxScript::Func_ObjFileB_ReadString(ObjFileB_ReadStringArgs params) {
   auto& [id, read_size] = params;
-  auto* obj            = dx_cast<DxBinaryFileObject>(ports_, get_object_pointer(id));
+  auto* obj             = dx_cast<DxBinaryFileObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return std::wstring();
 
   if (read_size < 0 || !obj->is_readable_size(read_size)) {

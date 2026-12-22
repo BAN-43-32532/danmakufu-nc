@@ -83,7 +83,7 @@ void MovePattern::move_xy() {
   auto& local_speed_y        = parameter(Column::angle, ang_direction_);
   auto& local_acceleration_x = parameter(Column::accel, acceleration_);
   auto& local_acceleration_y = parameter(Column::turn, angular_velocity_);
-  auto& local_max_speed_x     = parameter(Column::limit, max_speed_);
+  auto& local_max_speed_x    = parameter(Column::limit, max_speed_);
   auto& local_max_speed_y    = parameter(Column::limit_y, max_speed_y_);
 
   if (local_acceleration_x != 0) {
@@ -226,8 +226,8 @@ auto MotionBody::operator=(MotionBody&& other) noexcept -> MotionBody& {
   if (this == &other) return *this;
   detach_motion(true);
   slot_             = std::exchange(other.slot_, Address{});
-  pos_x_             = other.pos_x_;
-  pos_y_             = other.pos_y_;
+  pos_x_            = other.pos_x_;
+  pos_y_            = other.pos_y_;
   frame_pattern_    = other.frame_pattern_;
   current_          = other.current_;
   current_.target_  = this;
@@ -298,8 +298,8 @@ void MotionBody::release_slot() {
   engine::ecs::Handle h{slot_.id, slot_.generation};
   if (auto* s = pool.slot(h)) {
     using engine::ecs::Field;
-    pos_x_                = pool.read(*s, Field::x);
-    pos_y_                = pool.read(*s, Field::y);
+    pos_x_               = pool.read(*s, Field::x);
+    pos_y_               = pool.read(*s, Field::y);
     // Preserve exact lane values when changing the resident mode.
     auto* p              = &current_;
     p->speed_            = pool.read(*s, Field::speed);
@@ -349,7 +349,14 @@ void MotionBody::refresh() {
   auto h = domain_->motion.append(
     motion_id_,
     kind,
-    {pos_x_, pos_y_, p->speed_, p->ang_direction_, p->acceleration_, p->angular_velocity_, p->max_speed_, p->max_speed_y_}
+    {pos_x_,
+     pos_y_,
+     p->speed_,
+     p->ang_direction_,
+     p->acceleration_,
+     p->angular_velocity_,
+     p->max_speed_,
+     p->max_speed_y_}
   );
   slot_        = {h.id, h.generation};
   p->resident_ = true;

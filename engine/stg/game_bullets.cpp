@@ -3,7 +3,7 @@ import std;
 
 namespace engine::stg::game {
 StgShotManager::StgShotManager(StgStageController* stage_controller) {
-  stage_controller_    = stage_controller;
+  stage_controller_      = stage_controller;
   list_player_shot_data_ = std::make_unique<StgShotDataList>();
   list_enemy_shot_data_  = std::make_unique<StgShotDataList>();
 }
@@ -27,9 +27,9 @@ void StgShotManager::render_frame(int target_priority) {
   bool b_enable_fog{};
   b_enable_fog = graphics->is_fog_enable();
   if (b_enable_fog) graphics->set_fog_enable(false);
-  auto*              camera    = &graphics->plane();
+  auto*              camera     = &graphics->plane();
   engine::math::Mat4 mat_camera = camera->matrix();
-  auto&              world     = *stage_controller_->get_main_object_manager();
+  auto&              world      = *stage_controller_->get_main_object_manager();
   for (std::size_t i = 0; i < list_obj_.size(); ++i) {
     auto& entry = list_obj_[i];
     if (!world.matches_generation(entry.id, entry.ticket)) continue;
@@ -62,9 +62,11 @@ void StgShotManager::render_frame(int target_priority) {
     graphics->set_blend_mode(blend_setting[i_blend]);
     auto* list_player = list_player_shot_data_->get_renderer_list(type_render[i_blend]);
     int   i_render    = 0;
-    for (i_render = 0; std::cmp_less(i_render, list_player->size()); i_render++) (list_player->at(i_render))->render_frame();
+    for (i_render = 0; std::cmp_less(i_render, list_player->size()); i_render++)
+      (list_player->at(i_render))->render_frame();
     auto* list_enemy = list_enemy_shot_data_->get_renderer_list(type_render[i_blend]);
-    for (i_render = 0; std::cmp_less(i_render, list_enemy->size()); i_render++) (list_enemy->at(i_render))->render_frame();
+    for (i_render = 0; std::cmp_less(i_render, list_enemy->size()); i_render++)
+      (list_enemy->at(i_render))->render_frame();
   }
   if (b_enable_fog) graphics->set_fog_enable(true);
 }
@@ -92,13 +94,13 @@ bool StgShotManager::load_enemy_shot_data(std::wstring const& path, bool b_reloa
 }
 
 RECT StgShotManager::get_shot_auto_delete_clip_rect() {
-  std::shared_ptr<StgStageInformation> stage_details  = stage_controller_->get_stage_information();
-  RECT                                 rc_stg_frame = stage_details->get_stg_frame_rect();
-  RECT                                 rc_clip     = stage_details->get_shot_auto_delete_clip();
-  int                                  width      = rc_stg_frame.right - rc_stg_frame.left;
-  int                                  height     = rc_stg_frame.bottom - rc_stg_frame.top;
-  rc_clip.right                                   += width;
-  rc_clip.bottom                                  += height;
+  std::shared_ptr<StgStageInformation> stage_details = stage_controller_->get_stage_information();
+  RECT                                 rc_stg_frame  = stage_details->get_stg_frame_rect();
+  RECT                                 rc_clip       = stage_details->get_shot_auto_delete_clip();
+  int                                  width         = rc_stg_frame.right - rc_stg_frame.left;
+  int                                  height        = rc_stg_frame.bottom - rc_stg_frame.top;
+  rc_clip.right                                     += width;
+  rc_clip.bottom                                    += height;
   return rc_clip;
 }
 
@@ -164,7 +166,7 @@ auto StgShotManager::visible_priorities() const -> RenderPriorities {
   auto const world = stage_controller_ ? stage_controller_->get_main_object_manager() : nullptr;
   if (!world) return {};
   RenderPriorities result(world->get_render_bucket_capacity());
-  for (auto const& entry : list_obj_) {
+  for (auto const& entry: list_obj_) {
     if (!world->matches_generation(entry.id, entry.ticket)) continue;
     ShotView shot(*world, entry.id);
     if (shot.valid() && !shot.is_deleted()) result.mark(shot.get_render_priority_i());
@@ -204,7 +206,7 @@ bool StgShotDataList::add_shot_data_list(std::wstring const& path, bool b_reload
   auto        loaded = engine::stg::parse_shot_data(source, path, table_, [&](std::wstring const& path_image) {
     std::shared_ptr<Texture> texture = std::make_unique<Texture>();
     texture->device                  = &context();
-    bool b_texture                    = texture->create_from_file(path_image);
+    bool b_texture                   = texture->create_from_file(path_image);
     if (!b_texture) return -1;
     int texture_slot_index = -1;
     for (int i_texture = 0; std::cmp_less(i_texture, list_texture_.size()); i_texture++) {
@@ -243,7 +245,9 @@ bool StgShotDataList::add_shot_data_list(std::wstring const& path, bool b_reload
   return true;
 }
 
-std::shared_ptr<Texture> const& StgShotData::get_texture() { return list_shot_data_->get_texture(entry_->texture_index); }
+std::shared_ptr<Texture> const& StgShotData::get_texture() {
+  return list_shot_data_->get_texture(entry_->texture_index);
+}
 
 StgShotRenderer* StgShotData::get_renderer() {
   StgShotRenderer* res = get_renderer_from_graphics_blend_type(entry_->render_blend);
@@ -436,16 +440,19 @@ void ShotView::stage_send_delete_event(int bit, std::optional<POINT> snapshot) {
   if (script_shot == nullptr || !stage_controller_->get_shot_manager()->is_delete_event_enable(bit)) return;
   POINT        point = snapshot ? *snapshot : POINT{number<int>(get_position_x()), number<int>(get_position_y())};
   double const list_pos[]{double(point.x), double(point.y)};
-  int          type_event = bit == StgShotManager::BIT_EV_DELETE_IMMEDIATE ? StgStageShotScript::EV_DELETE_SHOT_IMMEDIATE
+  int         type_event = bit == StgShotManager::BIT_EV_DELETE_IMMEDIATE ? StgStageShotScript::EV_DELETE_SHOT_IMMEDIATE
                          : bit == StgShotManager::BIT_EV_DELETE_TO_ITEM   ? StgStageShotScript::EV_DELETE_SHOT_TO_ITEM
                                                                           : StgStageShotScript::EV_DELETE_SHOT_FADE;
-  value const  list_script_value[]{script_shot->create_real_value(id_object_), script_shot->create_real_array_value(list_pos)};
+  value const list_script_value[]{
+    script_shot->create_real_value(id_object_), script_shot->create_real_array_value(list_pos)
+  };
   script_shot->request_event(type_event, list_script_value);
 }
 
 StgShotData* ShotView::stage_get_shot_data() {
   auto* manager = stage_controller_->get_shot_manager();
-  auto* list    = data.side[row] == OWNER_PLAYER ? manager->get_player_shot_data_list() : manager->get_enemy_shot_data_list();
+  auto* list =
+    data.side[row] == OWNER_PLAYER ? manager->get_player_shot_data_list() : manager->get_enemy_shot_data_list();
   return list ? list->get_data(data.image[row]).get() : nullptr;
 }
 
@@ -494,7 +501,9 @@ void ShotView::stage_add_intersection_relative_target() {
 
 void ShotView::get_intersection_target_list(StgShapes& out) {
   out.clear();
-  if (data.delay[row] > 0 || data.fade[row] >= 0 || is_deleted() || data.rules[row].custom || !data.rules[row].collision)
+  if (
+    data.delay[row] > 0 || data.fade[row] >= 0 || is_deleted() || data.rules[row].custom || !data.rules[row].collision
+  )
     return;
   auto* shot_data = stage_get_shot_data();
   if (!shot_data) return;
@@ -587,29 +596,29 @@ void ShotView::convert_beam() {
 
 StgItemManager::StgItemManager(StgStageController* stage_controller) {
   stage_controller_                     = stage_controller;
-  objects_                             = stage_controller->get_main_object_manager().get();
-  list_item_data_                        = std::make_unique<StgItemDataList>();
-  std::wstring dir                     = EPathProperty::get_system_image_directory();
-  list_sprite_item_                      = std::make_unique<SpriteList2D>();
-  list_sprite_item_->device              = &context();
+  objects_                              = stage_controller->get_main_object_manager().get();
+  list_item_data_                       = std::make_unique<StgItemDataList>();
+  std::wstring dir                      = EPathProperty::get_system_image_directory();
+  list_sprite_item_                     = std::make_unique<SpriteList2D>();
+  list_sprite_item_->device             = &context();
   std::wstring             path_item    = dir + L"System_Stg_Item.png";
   std::shared_ptr<Texture> texture_item = std::make_unique<Texture>();
   texture_item->device                  = &context();
   texture_item->create_from_file(path_item);
   list_sprite_item_->set_texture(texture_item);
-  list_sprite_digit_             = std::make_unique<SpriteList2D>();
-  list_sprite_digit_->device     = &context();
+  list_sprite_digit_              = std::make_unique<SpriteList2D>();
+  list_sprite_digit_->device      = &context();
   // A native list reapplies its own blend when drawn, including the score pass.
   list_sprite_digit_->type_blend_ = DirectGraphics::MODE_BLEND_ADD_ARGB;
   list_sprite_item_->type_blend_  = DirectGraphics::MODE_BLEND_ALPHA;
   list_sprite_item_->item_quads = list_sprite_digit_->item_quads = true;
-  std::wstring             path_digit                         = dir + L"System_Stg_Digit.png";
-  std::shared_ptr<Texture> texture_digit                      = std::make_unique<Texture>();
-  texture_digit->device                                       = &context();
+  std::wstring             path_digit                            = dir + L"System_Stg_Digit.png";
+  std::shared_ptr<Texture> texture_digit                         = std::make_unique<Texture>();
+  texture_digit->device                                          = &context();
   texture_digit->create_from_file(path_digit);
   list_sprite_digit_->set_texture(texture_digit);
   b_default_bonus_item_enable_ = true;
-  collection_.all          = false;
+  collection_.all              = false;
 }
 
 int StgItemManager::spawn_item(int type, std::int64_t owner, bool active) {
@@ -651,9 +660,9 @@ void StgItemManager::render_frame(int target_priority) {
   bool b_enable_fog{};
   b_enable_fog = graphics->is_fog_enable();
   if (b_enable_fog) graphics->set_fog_enable(false);
-  auto*              camera    = &graphics->plane();
+  auto*              camera     = &graphics->plane();
   engine::math::Mat4 mat_camera = camera->matrix();
-  auto&              objects   = Objects();
+  auto&              objects    = Objects();
   for (auto [id, ticket]: list_obj_) {
     if (!objects.current_item(id, ticket)) continue;
     auto row      = objects.Index(id);
@@ -661,10 +670,12 @@ void StgItemManager::render_frame(int target_priority) {
     if (priority == target_priority) Draw(id, mat_camera);
   }
   int count_blend_type = StgItemDataList::RENDER_TYPE_COUNT;
-  int blend_setting[]    = {
+  int blend_setting[]  = {
     DirectGraphics::MODE_BLEND_ADD_ARGB, DirectGraphics::MODE_BLEND_ADD_RGB, DirectGraphics::MODE_BLEND_ALPHA
   };
-  int type_render[] = {StgShotDataList::RENDER_ADD_ARGB, StgShotDataList::RENDER_ADD_RGB, StgShotDataList::RENDER_ALPHA};
+  int type_render[] = {
+    StgShotDataList::RENDER_ADD_ARGB, StgShotDataList::RENDER_ADD_RGB, StgShotDataList::RENDER_ALPHA
+  };
 
   for (int i_blend = 0; i_blend < count_blend_type; i_blend++) {
     graphics->set_blend_mode(blend_setting[i_blend]);
@@ -677,7 +688,8 @@ void StgItemManager::render_frame(int target_priority) {
     }
     auto* list_renderer = list_item_data_->get_renderer_list(type_render[i_blend]);
     int   i_render      = 0;
-    for (i_render = 0; std::cmp_less(i_render, list_renderer->size()); i_render++) (list_renderer->at(i_render))->render_frame();
+    for (i_render = 0; std::cmp_less(i_render, list_renderer->size()); i_render++)
+      (list_renderer->at(i_render))->render_frame();
   }
   if (b_enable_fog) graphics->set_fog_enable(true);
 }
@@ -687,7 +699,7 @@ auto StgItemManager::visible_priorities() const -> RenderPriorities {
   auto const count = world ? world->get_render_bucket_capacity() : 0;
   if (count <= 0) return {};
   RenderPriorities result(count);
-  for (auto const& [id, ticket] : list_obj_) {
+  for (auto const& [id, ticket]: list_obj_) {
     if (!world->current_item(id, ticket)) continue;
     result.mark(number<int>(world->items_.priority[world->Index(id)] * static_cast<double>(count - 1) + .5));
   }
@@ -724,7 +736,7 @@ bool StgItemDataList::add_item_data_list(std::wstring const& path, bool b_reload
   auto        loaded = engine::stg::parse_item_data(source, path, table_, [&](std::wstring const& path_image) {
     std::shared_ptr<Texture> texture = std::make_unique<Texture>();
     texture->device                  = &context();
-    bool b_texture                    = texture->create_from_file(path_image);
+    bool b_texture                   = texture->create_from_file(path_image);
     if (!b_texture) return -1;
     int texture_slot_index = -1;
     for (int i_texture = 0; std::cmp_less(i_texture, list_texture_.size()); i_texture++) {
@@ -763,7 +775,9 @@ bool StgItemDataList::add_item_data_list(std::wstring const& path, bool b_reload
   return true;
 }
 
-std::shared_ptr<Texture> const& StgItemData::get_texture() { return list_item_data_->get_texture(entry_->texture_index); }
+std::shared_ptr<Texture> const& StgItemData::get_texture() {
+  return list_item_data_->get_texture(entry_->texture_index);
+}
 
 StgItemRenderer* StgItemData::get_renderer() {
   using Entry = std::pair<int, int>;

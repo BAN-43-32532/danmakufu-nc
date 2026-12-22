@@ -302,7 +302,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   app->stage_limit     = stage_limit;
   app->frame_limit     = limit ? limit : stage_limit ? 3000 : 300;
   app->keys            = std::move(keys);
-  app->stage_keys = std::move(stage_keys);
+  app->stage_keys      = std::move(stage_keys);
   app->started         = timeGetTime();
   auto window          = static_cast<HWND>(session->core.window.native_handle());
   if (window) {

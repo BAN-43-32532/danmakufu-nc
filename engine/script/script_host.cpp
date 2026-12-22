@@ -82,7 +82,9 @@ auto ScriptHost::operator()(std::wstring const& path, std::optional<unsigned> si
 }
 
 auto ScriptHost::callbacks() & -> script::IncludeCallbacks {
-  static constexpr auto canonical = [](std::wstring path) { return utility::PathProperty::get_unique(std::move(path)); };
+  static constexpr auto canonical = [](std::wstring path) {
+    return utility::PathProperty::get_unique(std::move(path));
+  };
   return {*this, canonical, disk_name, root_};
 }
 

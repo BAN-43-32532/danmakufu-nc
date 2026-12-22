@@ -320,7 +320,9 @@ class SystemInformation: public Information, public SystemState {
  public:
   SystemInformation(): SystemState(Paths::get_stg_default_script_directory()) {}
 
-  bool is_package_mode() const noexcept { return info_main_ && info_main_->type_code() == ScriptInformation::TYPE_PACKAGE; }
+  bool is_package_mode() const noexcept {
+    return info_main_ && info_main_->type_code() == ScriptInformation::TYPE_PACKAGE;
+  }
 
   void clear_retry_flag() { reset_retry(); }
 
@@ -643,7 +645,7 @@ class SystemController {
   int live_stage_seed{};
 
   void initialize_state(std::shared_ptr<SystemInformation> system) {
-    info_system_        = std::move(system);
+    info_system_         = std::move(system);
     common_data_manager_ = std::make_unique<runtime::ScriptCommonDataManager>(runtime::client_thread_id());
     script_engine_cache_ = std::make_unique<runtime::ScriptEngineCache>();
     info_control_script_ = std::make_unique<ControlScriptInformation>();
@@ -675,7 +677,7 @@ class SystemController {
     system->start(system->is_package_mode(), [&](Scene target) {
       if (target == Scene::package) {
         std::shared_ptr<Package> next = std::make_unique<Package>(&host());
-        package_controller_            = next;
+        package_controller_           = next;
         next->initialize_state();
         return;
       }
@@ -732,7 +734,7 @@ class SystemController {
     if (!data || !data->get_stage_information()) return info_system_->record_error(L"missing stage data");
     info_system_->enter_stage([&] {
       std::shared_ptr<Stage> next = std::make_unique<Stage>(&host());
-      stage_controller_            = next;
+      stage_controller_           = next;
       next->initialize_state(data);
     });
   }
@@ -745,7 +747,7 @@ class SystemController {
       if (!replay) return false;
       info_system_->set_active_replay_information(replay);
       std::shared_ptr<End> next = std::make_unique<End>(&host());
-      end_scene_                 = next;
+      end_scene_                = next;
       next->Start();
       return true;
     });
@@ -755,7 +757,7 @@ class SystemController {
     if (!info_system_) return;
     info_system_->enter_save([&] {
       std::shared_ptr<Save> next = std::make_unique<Save>(&host());
-      replay_save_scene_           = next;
+      replay_save_scene_         = next;
       next->Start();
     });
   }
@@ -801,7 +803,9 @@ class SystemController {
         }
         return std::pair{stage->get_stage_index(), stage->get_replay_data()};
       };
-      if (!active.collect(package->get_stage_data_list(), read, [&](int id, auto data) { res->set_stage_data(id, data); }))
+      if (!active.collect(package->get_stage_data_list(), read, [&](int id, auto data) {
+        res->set_stage_data(id, data);
+      }))
         return {};
     } else {
       res->set_stage_data(0, info_last_stage->get_replay_data());
@@ -879,7 +883,9 @@ class PackageController {
   void run_frame_step() {
     auto current = manager_;
     if (!current) return;
-    package_work([&] { current->run_frame_step(); }, [&] { return current == manager_ && current->has_closing_scripts(); });
+    package_work([&] { current->run_frame_step(); }, [&] {
+      return current == manager_ && current->has_closing_scripts();
+    });
   }
 
   void render_frame() const noexcept {}

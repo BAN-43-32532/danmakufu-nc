@@ -1199,7 +1199,9 @@ class StgStageScriptObjectManager: public DxScriptObjectManager {
 
   auto Ticket(unsigned id) const { return world_.current(id); }
 
-  bool matches_generation(unsigned id, engine::world::Handle ticket) const { return is_shot_slot(id) && world_.valid(id, ticket); }
+  bool matches_generation(unsigned id, engine::world::Handle ticket) const {
+    return is_shot_slot(id) && world_.valid(id, ticket);
+  }
 
   void   stage_release_item(unsigned row);
   void   stage_compact_bodies(bool clear = false);
@@ -2927,8 +2929,8 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
 
   void set_damage_rate(DamageRates rates) {
     auto [rate_shot, rate_spell] = rates;
-    core_.rate_damage_shot     = rate_shot;
-    core_.rate_damage_spell    = rate_spell;
+    core_.rate_damage_shot       = rate_shot;
+    core_.rate_damage_spell      = rate_spell;
   }
 
   double get_shot_damage_rate() { return core_.rate_damage_shot; }
@@ -3122,8 +3124,10 @@ struct ShotContact: StgIntersectionObject {
   double get_damage();
   bool   is_spell_factor();
   bool   is_erase_shot();
-  void
-  handle_intersection(std::shared_ptr<StgIntersectionTarget> const& own, std::shared_ptr<StgIntersectionTarget> const& other);
+  void   handle_intersection(
+    std::shared_ptr<StgIntersectionTarget> const& own,
+    std::shared_ptr<StgIntersectionTarget> const& other
+  );
 
  private:
   StgStageScriptObjectManager* world{};
@@ -3138,13 +3142,14 @@ using StgShotObject = ShotContact;
 // SceneBuckets uses the inclusive 0..100 priority interval by default.
 // Each render (including re-entrant snapshots) owns its independent mask.
 class RenderPriorities {
-  static constexpr unsigned standard_count = 101;
+  static constexpr unsigned   standard_count = 101;
   std::bitset<standard_count> standard_{};
-  std::vector<bool> extra_;
-  unsigned count_{};
+  std::vector<bool>           extra_;
+  unsigned                    count_{};
 
  public:
   RenderPriorities() = default;
+
   explicit RenderPriorities(int capacity):
     extra_(std::cmp_greater(capacity, standard_count) ? static_cast<unsigned>(capacity) - standard_count : 0u),
     count_(capacity > 0 ? static_cast<unsigned>(capacity) : 0u) {}
@@ -3207,10 +3212,10 @@ class StgShotManager {
 
   int get_shot_count_all() { return static_cast<int>(list_obj_.size()); }
 
-  int               delay_blend = DirectGraphics::MODE_BLEND_NONE;
+  int                delay_blend = DirectGraphics::MODE_BLEND_NONE;
   [[nodiscard]] auto visible_priorities() const -> RenderPriorities;
-  void              set_delete_event_enable_by_type(int type, bool b_enable);
-  bool              is_delete_event_enable(int bit);
+  void               set_delete_event_enable_by_type(int type, bool b_enable);
+  bool               is_delete_event_enable(int bit);
 
   bool events_enabled() const { return list_delete_event_enable_.any(); }
 
@@ -3741,8 +3746,8 @@ class StgIntersectionTarget_Player: public StgIntersectionTarget_Circle {
  public:
   explicit StgIntersectionTarget_Player(bool b_graze) {
     player_target_ = true;
-    type_target_    = TYPE_PLAYER;
-    b_graze_        = b_graze;
+    type_target_   = TYPE_PLAYER;
+    b_graze_       = b_graze;
   }
 
   bool is_graze_hit() { return b_graze_; }

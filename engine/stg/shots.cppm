@@ -142,7 +142,8 @@ struct ShotCore {
     if (form == Beam::curve) curve->push({body.get_position_x(), body.get_position_y()}, beams.length[i]);
     else if (form == Beam::normal || form == Beam::straight) {
       auto* p = body.get_pattern();
-      if (p && p->get_shot_data_id() != no_change && p->get_shot_data_id() != data.image[row]) cb.image(p->get_shot_data_id());
+      if (p && p->get_shot_data_id() != no_change && p->get_shot_data_id() != data.image[row])
+        cb.image(p->get_shot_data_id());
     } else if (data.delay[row] <= 0) {
       auto& x  = beams.tail_x[i];
       auto& y  = beams.tail_y[i];

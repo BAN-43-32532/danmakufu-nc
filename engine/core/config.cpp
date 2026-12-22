@@ -187,20 +187,22 @@ void apply_graphics_fields(RecordBuffer& record, Options& graphics) {
 
 bool Configuration::load_config_file() {
   auto const& root = root_;
-  mode_screen_      = 1;
+  mode_screen_     = 1;
   size_window_ = fps_type_ = pad_index_ = 0;
   b_log_window_ = b_log_file_ = false;
-  b_mouse_visible_          = true;
-  keys_                   = input::defaults;
+  b_mouse_visible_            = true;
+  keys_                       = input::defaults;
   auto const main = root + L"dnc_config.dat", native = root + L"config.dat";
   graphics = defaults();
   persisted_.clear_contents();
-  invalid_config_     = false;
+  invalid_config_    = false;
   auto const primary = query_mtime(main);
   auto const source  = primary.exists ? primary : query_mtime(native);
   if (!source.exists) return false;
 
-  auto load = [](auto const& path, RecordBuffer& record) { return record.read_from_file(path) && valid_config(record); };
+  auto load = [](auto const& path, RecordBuffer& record) {
+    return record.read_from_file(path) && valid_config(record);
+  };
   if (
     !source.modified
     || !load(primary.exists ? main : native, persisted_)
@@ -229,11 +231,13 @@ bool Configuration::SaveConfigFile(bool graphics_only) {
     if (!write_native_fields(data, *this, keys_)) return false;
   } else {
     if (!data.is_exists("padIndex") && !data.set_record_as_integer("padIndex", pad_index_)) return false;
-    if (!data.is_exists("bMouseVisible") && !data.set_record_as_boolean("bMouseVisible", b_mouse_visible_)) return false;
+    if (!data.is_exists("bMouseVisible") && !data.set_record_as_boolean("bMouseVisible", b_mouse_visible_))
+      return false;
   }
   for (auto const& [name, setting]: graphics) {
     if (!valid(name, setting)) return false;
-    if (!(is_flag(name) ? data.set_record_as_boolean(name, setting == "1") : data.set_record_as_string_a(name, setting)))
+    if (!(is_flag(name) ? data.set_record_as_boolean(name, setting == "1")
+                        : data.set_record_as_string_a(name, setting)))
       return false;
   }
   if (!valid_config(data)) return false;
@@ -245,7 +249,7 @@ bool Configuration::SaveConfigFile(bool graphics_only) {
     if (!write_native_fields(native, *this, keys_) || !save(L"config.dat", native)) return false;
   }
   if (!save(L"dnc_config.dat", data)) return false;
-  persisted_     = std::move(data);
+  persisted_      = std::move(data);
   invalid_config_ = false;
   return true;
 }

@@ -35,7 +35,8 @@ bool restore(ReplayValues& values, ScriptCommonData& area) {
 }  // namespace
 
 ReplayInformation::StageData::StageData(): record_key_(std::make_unique<RecordBuffer>()) {
-  if (!record_key_->set_record_as_integer("count", 0) || !record_key_->set_record("data", nullptr, 0)) record_key_.reset();
+  if (!record_key_->set_record_as_integer("count", 0) || !record_key_->set_record("data", nullptr, 0))
+    record_key_.reset();
 }
 
 ReplayInformation::ReplayInformation(): user_data_(std::make_unique<ScriptCommonData>()) {}

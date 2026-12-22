@@ -271,14 +271,14 @@ void Application::connect() {
     measure.reset();
     if (phase) measure.emplace(phase == 1 ? telemetry::Profile::objects : telemetry::Profile::collisions);
     if (auto* p = telemetry::Profile::get(); p && !phase) {
-      auto v             = std::exchange(counters, {});
-      p->moved          += v.moved;
-      p->deferred       += v.deferred;
-      p->parallel       += v.parallel;
-      p->passive        += v.passive;
+      auto v              = std::exchange(counters, {});
+      p->moved           += v.moved;
+      p->deferred        += v.deferred;
+      p->parallel        += v.parallel;
+      p->passive         += v.passive;
       p->motion_fallback += v.motion_fallback;
-      p->candidates     += v.candidates;
-      p->batches        += v.batches;
+      p->candidates      += v.candidates;
+      p->batches         += v.batches;
       for (std::size_t i = 0; i < std::min(v.slow_types.size(), p->slow_types.size()); ++i)
         p->slow_types[i] += v.slow_types[i];
     }

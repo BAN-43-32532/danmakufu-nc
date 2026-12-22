@@ -351,7 +351,7 @@ struct Http {
     return dll ? std::bit_cast<T>(GetProcAddress(dll, name)) : nullptr;
   }
 
-  decltype(&WinHttpOpen)              open_stream        = function<decltype(&WinHttpOpen)>("WinHttpOpen");
+  decltype(&WinHttpOpen)              open_stream = function<decltype(&WinHttpOpen)>("WinHttpOpen");
   decltype(&WinHttpConnect)           Connect     = function<decltype(&WinHttpConnect)>("WinHttpConnect");
   decltype(&WinHttpOpenRequest)       OpenRequest = function<decltype(&WinHttpOpenRequest)>("WinHttpOpenRequest");
   decltype(&WinHttpSetTimeouts)       SetTimeouts = function<decltype(&WinHttpSetTimeouts)>("WinHttpSetTimeouts");

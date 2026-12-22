@@ -19,7 +19,9 @@ bool Shader::create_from_file(std::wstring const& path) {
   return device && device->program && (*device->program)(*this, path);
 }
 
-bool Mesh::create_from_file(std::wstring const& path) { return device && device->model && (*device->model)(*this, path); }
+bool Mesh::create_from_file(std::wstring const& path) {
+  return device && device->model && (*device->model)(*this, path);
+}
 
 void Device::activate(Shader* shader, int pass) {
   if (

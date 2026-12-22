@@ -267,7 +267,8 @@ struct Menu {
       if (player < players.size()) app.launch(info, players[player], {}, false);
     } else if (info->type_code() == ScriptInformation::TYPE_PACKAGE) app.launch(info, {}, {}, false);
     else {
-      players = info->get_player_list().empty() ? free_players : info->create_player_script_information_list(app.api.client);
+      players =
+        info->get_player_list().empty() ? free_players : info->create_player_script_information_list(app.api.client);
       if (player >= players.size()) player = 0;
       if (!play) change(app, Screen::player, true);
       else {
@@ -383,7 +384,8 @@ void Application::reset() {
   if (path.empty()) {
     transition();
     menu.reset(new Menu());
-    menu->free_players = ScriptInformation::find_player_script_information_list(Paths::get_player_script_root_directory());
+    menu->free_players =
+      ScriptInformation::find_player_script_information_list(Paths::get_player_script_root_directory());
     ScriptInformation::sort_player_list(menu->free_players);
     for (auto const& p: menu->free_players)
       if (p) journal.write(L"Player script: [" + PathProperty::reduce_module_directory(p->get_script_path()) + L"]");

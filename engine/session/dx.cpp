@@ -58,7 +58,7 @@ DxScript::DxScript(Ports const& adapters): ScriptClientBase(runtime::ClientServi
 }
 
 void DxScript::connect(Device& context) {
-  ports_              = {&context, &context, &context, &context, &context, &context, context.services};
+  ports_               = {&context, &context, &context, &context, &context, &context, context.services};
   obj_manager_->device = &context;
 }
 
