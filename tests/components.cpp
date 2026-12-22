@@ -1828,7 +1828,7 @@ void concrete_scene() {
     hits.Work();
     check(hits.GetAllEnemyTargetPoint()->empty());
     game::StgShotDataList data;
-    check(!data.GetTexture(-1) && !data.GetRenderer(0, -1) && !data.GetRendererList(100));
+    check(!data.GetTexture(-1) && !data.GetRenderer({.texture = 0, .blend = -1}) && !data.GetRendererList(100));
   }
   check(&game::context() == original);
 }

@@ -1181,6 +1181,11 @@ class StgEnemyBossSceneObject: public DxScriptObjectBase {
     return sum;
   }
 };
+
+struct RendererKey {
+  int texture{};
+  int blend{};
+};
 class StgShotDataList;
 class StgShotData;
 class StgShotRenderer;
@@ -1313,8 +1318,9 @@ class StgShotDataList {
     return index >= 0 && std::cmp_less(index, listTexture_.size()) ? listTexture_[index] : empty;
   }
 
-  std::shared_ptr<StgShotRenderer> GetRenderer(int index, int typeRender) {
-    auto* list = GetRendererList(typeRender);
+  std::shared_ptr<StgShotRenderer> GetRenderer(RendererKey key) {
+    auto const index = key.texture;
+    auto*      list  = GetRendererList(key.blend);
     return list && index >= 0 && std::cmp_less(index, list->size()) ? (*list)[index] : nullptr;
   }
 
@@ -1609,8 +1615,9 @@ class StgItemDataList {
     return index >= 0 && std::cmp_less(index, listTexture_.size()) ? listTexture_[index] : empty;
   }
 
-  std::shared_ptr<StgItemRenderer> GetRenderer(int index, int typeRender) {
-    auto* list = GetRendererList(typeRender);
+  std::shared_ptr<StgItemRenderer> GetRenderer(RendererKey key) {
+    auto const index = key.texture;
+    auto*      list  = GetRendererList(key.blend);
     return list && index >= 0 && std::cmp_less(index, list->size()) ? (*list)[index] : nullptr;
   }
 

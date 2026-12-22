@@ -18,12 +18,12 @@ Services& context() {
 ScriptManager::ScriptManager(): ScriptManagerCore(context().client) {}
 
 void fail(std::wstring const& message) {
-  if (context().failure) (*context().failure)(message);
+  if (auto& service = context().failure; service) (*service)(message);
   else Logger::WriteError(message);
 }
 
 void Logger::WriteTop(std::wstring const& message) {
-  if (context().info) (*context().info)(message);
+  if (auto& service = context().info; service) (*service)(message);
 }
 
 void Logger::WriteError(std::wstring const& message) {
@@ -31,7 +31,7 @@ void Logger::WriteError(std::wstring const& message) {
 }
 
 std::vector<std::wstring> File::GetFilePathList(std::wstring const& directory) {
-  if (context().list) return (*context().list)(directory);
+  if (auto& service = context().list; service) return (*service)(directory);
   return {};
 }
 
@@ -393,7 +393,9 @@ void StgStageScriptObjectManager::stageReleaseItem(unsigned row) {
   items_.erase(row);
 }
 
-void StgStageScriptObjectManager::TickItem(int id) { stageController_->GetItemManager()->Tick(id); }
+void StgStageScriptObjectManager::TickItem(int id) {
+  if (auto* items = stageController_ ? stageController_->GetItemManager() : nullptr) items->Tick(id);
+}
 
 void StgStageScriptObjectManager::stageWorkActive() {
   using namespace engine::ecs;

@@ -253,23 +253,28 @@ StgShotRenderer* StgShotData::GetRenderer() {
 }
 
 StgShotRenderer* StgShotData::GetRenderer(int type) {
-  return listShotData_->GetRenderer(entry_->texture_index, type).get();
+  return listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = type}).get();
 }
 
 StgShotRenderer* StgShotData::GetRendererFromGraphicsBlendType(int blendType) {
   StgShotRenderer* res = nullptr;
   if (blendType == DirectGraphics::MODE_BLEND_ALPHA)
-    res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_ALPHA).get();
+    res = listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = StgShotDataList::RENDER_ALPHA}).get();
   else if (blendType == DirectGraphics::MODE_BLEND_ADD_RGB)
-    res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_ADD_RGB).get();
+    res =
+      listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = StgShotDataList::RENDER_ADD_RGB}).get();
   else if (blendType == DirectGraphics::MODE_BLEND_ADD_ARGB)
-    res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_ADD_ARGB).get();
+    res =
+      listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = StgShotDataList::RENDER_ADD_ARGB}).get();
   else if (blendType == DirectGraphics::MODE_BLEND_MULTIPLY)
-    res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_MULTIPLY).get();
+    res =
+      listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = StgShotDataList::RENDER_MULTIPLY}).get();
   else if (blendType == DirectGraphics::MODE_BLEND_SUBTRACT)
-    res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_SUBTRACT).get();
+    res =
+      listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = StgShotDataList::RENDER_SUBTRACT}).get();
   else if (blendType == DirectGraphics::MODE_BLEND_INV_DESTRGB)
-    res = listShotData_->GetRenderer(entry_->texture_index, StgShotDataList::RENDER_INV_DESTRGB).get();
+    res = listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = StgShotDataList::RENDER_INV_DESTRGB})
+            .get();
   return res;
 }
 
@@ -770,16 +775,18 @@ std::shared_ptr<Texture> const& StgItemData::GetTexture() { return listItemData_
 StgItemRenderer* StgItemData::GetRenderer() {
   StgItemRenderer* res = nullptr;
   if (entry_->render_blend == DirectGraphics::MODE_BLEND_ALPHA)
-    res = listItemData_->GetRenderer(entry_->texture_index, StgItemDataList::RENDER_ALPHA).get();
+    res = listItemData_->GetRenderer({.texture = entry_->texture_index, .blend = StgItemDataList::RENDER_ALPHA}).get();
   else if (entry_->render_blend == DirectGraphics::MODE_BLEND_ADD_RGB)
-    res = listItemData_->GetRenderer(entry_->texture_index, StgItemDataList::RENDER_ADD_RGB).get();
+    res =
+      listItemData_->GetRenderer({.texture = entry_->texture_index, .blend = StgItemDataList::RENDER_ADD_RGB}).get();
   else if (entry_->render_blend == DirectGraphics::MODE_BLEND_ADD_ARGB)
-    res = listItemData_->GetRenderer(entry_->texture_index, StgItemDataList::RENDER_ADD_ARGB).get();
+    res =
+      listItemData_->GetRenderer({.texture = entry_->texture_index, .blend = StgItemDataList::RENDER_ADD_ARGB}).get();
   return res;
 }
 
 StgItemRenderer* StgItemData::GetRenderer(int type) {
-  return listItemData_->GetRenderer(entry_->texture_index, type).get();
+  return listItemData_->GetRenderer({.texture = entry_->texture_index, .blend = type}).get();
 }
 
 void StgItemRenderer::Render() {
