@@ -89,7 +89,10 @@ struct Compiler {
     Script unit(nullptr);
     if (!unit.SetSourceFromFile(path.native()) || !unit.Compile())
       return failure(path, "script", engine::text::to_utf8(unit.GetErrorMessage()).value_or("script error"));
-    auto const info   = unit.GetEngine()->GetEngine()->native_stats();
+    auto  engine_data = unit.GetEngine();
+    auto* program     = engine_data ? engine_data->GetEngine() : nullptr;
+    if (!program) return failure(path, "script", "missing compiled program");
+    auto const info   = program->native_stats();
     summary.traces   += info.traces;
     summary.compiled += info.compiled;
     summary.loaded   += info.loaded;
