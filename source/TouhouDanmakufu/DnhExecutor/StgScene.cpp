@@ -7,11 +7,11 @@ import std;
 **********************************************************/
 void EStgSystemController::DoEnd()
 {
-	SystemController::GetInstance()->GetSceneManager()->TransScriptSelectScene_Last();
+	::SystemController::GetInstance()->GetSceneManager()->TransScriptSelectScene_Last();
 }
 void EStgSystemController::DoRetry()
 {
-	SceneManager* sceneManager = SystemController::GetInstance()->GetSceneManager();
+	SceneManager* sceneManager = ::SystemController::GetInstance()->GetSceneManager();
 	std::shared_ptr<StgStageInformation> infoStage = stageController_->GetStageInformation();
 	sceneManager->TransStgScene(infoStage->GetMainScriptInformation(), infoStage->GetPlayerScriptInformation(), NULL);
 }
@@ -26,5 +26,5 @@ void PStgSystemController::DoEnd()
 }
 void PStgSystemController::DoRetry()
 {
-	SystemController::GetInstance()->Reset();
+	::SystemController::GetInstance()->Reset();
 }
