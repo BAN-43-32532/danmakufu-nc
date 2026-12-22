@@ -1,13 +1,13 @@
 #include "MainWindow.hpp"
 #include "LibImpl.hpp"
+#include <bit>
+#include <string_view>
 
 /**********************************************************
 //MainWindow
 **********************************************************/
 
-MainWindow::MainWindow()
-{
-}
+MainWindow::MainWindow() = default;
 MainWindow::~MainWindow()
 {
 	//コンパイル中なら停止
@@ -166,18 +166,17 @@ LRESULT MainWindow::_WindowProcedure(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM
 }
 BOOL MainWindow::_DropFiles(WPARAM wParam, LPARAM lParam)
 {
-	wchar_t szFileName[MAX_PATH];
-	HDROP hDrop = (HDROP)wParam;
-	UINT uFileNo = DragQueryFile((HDROP)wParam, 0xFFFFFFFF, NULL, 0);
-
-	for (int iDrop = 0; iDrop < (int)uFileNo; iDrop++) {
-		DragQueryFile(hDrop, iDrop, szFileName, sizeof(szFileName));
-		std::wstring path = szFileName;
-
-		std::wstring dirBase = PathProperty::GetFileDirectory(path);
-		_AddFile(dirBase, path);
+	auto const drop = std::bit_cast<HDROP>(wParam);
+	auto const count = DragQueryFileW(drop, 0xffffffffu, nullptr, 0);
+	for (UINT index = 0; index < count; ++index) {
+		auto const size = DragQueryFileW(drop, index, nullptr, 0);
+		if (!size || size == 0xffffffffu) continue;
+		std::wstring path(size + 1, L'\0');
+		if (DragQueryFileW(drop, index, path.data(), size + 1) != size) continue;
+		path.resize(size);
+		_AddFile(PathProperty::GetFileDirectory(path), path);
 	}
-	DragFinish(hDrop);
+	DragFinish(drop);
 
 	buttonDecompile_.SetWindowEnable(listFile_.size() > 0);
 
@@ -186,38 +185,30 @@ BOOL MainWindow::_DropFiles(WPARAM wParam, LPARAM lParam)
 void MainWindow::_AddFileFromDialog()
 {
 	const int maxFileCount = 64;
-	wchar_t outFileName[MAX_PATH * maxFileCount];
-	ZeroMemory(&outFileName, MAX_PATH * maxFileCount);
-	OPENFILENAME ofn;
-	ZeroMemory(&ofn, sizeof(OPENFILENAME));
+	std::vector<wchar_t> selection(MAX_PATH * maxFileCount + 1);
+	OPENFILENAME ofn{};
 	ofn.lStructSize = sizeof(OPENFILENAME);
 	ofn.hwndOwner = hWnd_;
 	ofn.nMaxFile = MAX_PATH * maxFileCount;
-	ofn.lpstrFile = outFileName;
+	ofn.lpstrFile = selection.data();
 	ofn.lpstrTitle = L"ファイルの追加";
 	ofn.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_HIDEREADONLY;
 	if (!GetOpenFileName(&ofn))
 		return;
 
-	wchar_t* endstr = wcschr(outFileName, '\0');
-	wchar_t* nextstr = endstr + 1;
-
-	if (*(nextstr) == L'\0') //選択したファイルが１つ
-	{
-		std::wstring path = outFileName;
-		std::wstring dirBase = PathProperty::GetFileDirectory(path);
-		_AddFile(dirBase, path);
-	} else //複数選択
-	{
-		while (*(nextstr) != L'\0') {
-			endstr = wcschr(nextstr, L'\0');
-			std::wstring path = outFileName;
-			path += L"\\";
-			path += nextstr;
-			nextstr = endstr + 1;
-
-			std::wstring dirBase = PathProperty::GetFileDirectory(path);
-			_AddFile(dirBase, path);
+	// The extra zero after nMaxFile also terminates a full single selection.
+	auto const root = std::wstring(selection.data());
+	auto const* next = selection.data() + root.size() + 1;
+	if (root.empty()) return;
+	if (*next == L'\0') {
+		_AddFile(PathProperty::GetFileDirectory(root), root);
+	} else {
+		auto const* const limit = selection.data() + selection.size();
+		while (next < limit && *next) {
+			std::wstring_view const name(next);
+			auto const path = (root + L"\\").append(name);
+			_AddFile(PathProperty::GetFileDirectory(path), path);
+			next += name.size() + 1;
 		}
 	}
 
@@ -231,37 +222,16 @@ void MainWindow::_AddFile(std::wstring dirBase, std::wstring path)
 	File filePath(path);
 	if (filePath.IsDirectory()) {
 		path += L"/";
-		WIN32_FIND_DATA data;
-		HANDLE hFind;
+		WIN32_FIND_DATA data{};
 		std::wstring findDir = path + L"*.*";
-		hFind = FindFirstFile(findDir.c_str(), &data);
+		auto const search = FindFirstFile(findDir.c_str(), &data);
+		if (search == INVALID_HANDLE_VALUE) return;
 		do {
-			if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (wcscmp(data.cFileName, L"..") != 0 && wcscmp(data.cFileName, L".") != 0)) {
-				std::wstring tDir = path + data.cFileName;
-				_AddFile(dirBase, tDir);
-				continue;
-			}
-			if (wcscmp(data.cFileName, L"..") == 0 || wcscmp(data.cFileName, L".") == 0) {
-				continue;
-			}
-
-			std::wstring tName = path + data.cFileName;
-			if (!_IsValidFilePath(dirBase, tName))
-				return;
-
-			std::wstring filename = PathProperty::GetFileName(tName);
-			std::wstring dir = _CreateRelativeDirectory(dirBase, path);
-
-			int row = wndListFile_.GetRowCount();
-			wndListFile_.SetText(row, COL_FILENAME, filename);
-			wndListFile_.SetText(row, COL_DIRECTORY, dir);
-			wndListFile_.SetText(row, COL_FULLPATH, tName);
-
-			std::wstring key = dir + filename;
-			listFile_.insert(key);
-
-		} while (FindNextFile(hFind, &data) == TRUE);
-		FindClose(hFind);
+			std::wstring_view const name(data.cFileName);
+			if (name == L"." || name == L".." || (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+			_AddFile(dirBase, path + data.cFileName);
+		} while (FindNextFile(search, &data));
+		FindClose(search);
 	} else {
 		if (!_IsValidFilePath(dirBase, path))
 			return;
@@ -321,19 +291,17 @@ std::wstring MainWindow::_CreateKey(std::wstring dirBase, std::wstring path)
 std::wstring MainWindow::_CreateRelativeDirectory(std::wstring dirBase, std::wstring path)
 {
 	std::wstring dirFull = PathProperty::GetFileDirectory(path);
-	std::wstring dir = StringUtility::ReplaceAll(dirFull, dirBase, L"");
-	return dir;
+	return dirFull.starts_with(dirBase) ? dirFull.substr(dirBase.size()) : dirFull;
 }
 void MainWindow::_StartArchive()
 {
 	std::wstring path;
 	path.resize(MAX_PATH * 4);
-	OPENFILENAME ofn;
-	ZeroMemory(&ofn, sizeof(OPENFILENAME));
+	OPENFILENAME ofn{};
 	ofn.lStructSize = sizeof(OPENFILENAME);
 	ofn.hwndOwner = hWnd_;
-	ofn.nMaxFile = path.size();
-	ofn.lpstrFile = &path[0];
+	ofn.nMaxFile = static_cast<DWORD>(path.size());
+	ofn.lpstrFile = path.data();
 	ofn.Flags = OFN_EXPLORER | OFN_HIDEREADONLY | OFN_OVERWRITEPROMPT;
 	ofn.nFilterIndex = 2;
 	ofn.lpstrDefExt = L".dat";
@@ -349,7 +317,7 @@ void MainWindow::_StartArchive()
 		HMENU hSubMenu = GetSubMenu(hMenu, 0);
 		EnableMenuItem(hSubMenu, ID_MENUITEM_ADD, MF_GRAYED);
 
-		pathArchive_ = path;
+		pathArchive_.assign(path.c_str());
 		Start();
 	}
 }
