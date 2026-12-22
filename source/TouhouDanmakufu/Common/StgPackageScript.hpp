@@ -43,7 +43,6 @@ public:
 
 
 private:
-	bool _CheckNextStageExists();
 	StgPackageController* packageController_;
 };
 

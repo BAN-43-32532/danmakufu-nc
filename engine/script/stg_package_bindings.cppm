@@ -29,6 +29,17 @@ class StgPackageBindings {
   template<class T, class P = Ports>
   using Weak = typename P::template Weak<T>;
 
+  [[nodiscard]] bool next_stage_ready() {
+    auto package = self_package().packageController_;
+    if (!package) return false;
+    auto info = package->GetPackageInformation();
+    if (info == nullptr) return false;
+    auto next = info->GetNextStageData();
+    if (next != nullptr && next->GetStageInformation() != nullptr) return true;
+    self_package().RaiseError(L"not initialized stage data");
+    return false;
+  }
+
   auto Func_ClosePackage() -> void {
     using StgPackageController  = typename Ports::StgPackageController;
     using StgPackageInformation = typename Ports::StgPackageInformation;
@@ -36,6 +47,7 @@ class StgPackageBindings {
     StgPackageController* packageController = self_package().packageController_;
 
     Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+    if (infoPackage == nullptr) return;
     infoPackage->SetEnd();
   }
 
@@ -47,11 +59,14 @@ class StgPackageBindings {
     if (!self_package().packageController_) return;
     StgPackageController* packageController = self_package().packageController_;
 
-    StgSystemController*      systemController = packageController->GetSystemController();
-    Ref<StgSystemInformation> infoSystem       = systemController->GetSystemInformation();
+    StgSystemController* systemController = packageController->GetSystemController();
+    if (systemController == nullptr) return;
+    Ref<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
+    if (infoSystem == nullptr) return;
     infoSystem->SetActiveReplayInformation(nullptr);
 
     Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+    if (infoPackage == nullptr) return;
     infoPackage->InitializeStageData();
   }
 
@@ -64,11 +79,14 @@ class StgPackageBindings {
     using StgSystemInformation  = typename Ports::StgSystemInformation;
     using StgStageStartData     = typename Ports::StgStageStartData;
     if (!self_package().packageController_) return;
-    StgPackageController*     packageController = self_package().packageController_;
-    StgSystemController*      systemController  = packageController->GetSystemController();
-    Ref<StgSystemInformation> infoSystem        = systemController->GetSystemInformation();
+    StgPackageController* packageController = self_package().packageController_;
+    StgSystemController*  systemController  = packageController->GetSystemController();
+    if (systemController == nullptr) return;
+    Ref<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
+    if (infoSystem == nullptr) return;
 
     Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+    if (infoPackage == nullptr) return;
     if (
       infoPackage->GetNextStageData() != nullptr
       && infoPackage->GetNextStageData()->GetPrevStageInformation() == nullptr
@@ -77,7 +95,7 @@ class StgPackageBindings {
 
     std::vector<Ref<StgStageStartData>> listStage = infoPackage->GetStageDataList();
     if (listStage.size() > 0) {
-      Ref<StgStageStartData>   stageData = listStage[listStage.size() - 1];
+      Ref<StgStageStartData>   stageData = listStage.back();
       Ref<StgStageInformation> infoStage = stageData->GetStageInformation();
       bool                     bReplay   = infoStage->IsReplay();
       if (bReplay) return;
@@ -101,13 +119,18 @@ class StgPackageBindings {
     using StgStageStartData     = typename Ports::StgStageStartData;
     if (!self_package().packageController_) return;
     StgPackageController* packageController = self_package().packageController_;
-    if (!self_package()._CheckNextStageExists()) return;
+    if (!next_stage_ready()) return;
 
-    StgSystemController*       systemController = packageController->GetSystemController();
-    Ref<StgSystemInformation>  infoSystem       = systemController->GetSystemInformation();
-    Ref<StgPackageInformation> infoPackage      = packageController->GetPackageInformation();
-    Ref<StgStageStartData>     nextStageData    = infoPackage->GetNextStageData();
-    Ref<StgStageInformation>   infoStage        = nextStageData->GetStageInformation();
+    StgSystemController* systemController = packageController->GetSystemController();
+    if (systemController == nullptr) return;
+    Ref<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
+    if (infoSystem == nullptr) return;
+    Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+    if (infoPackage == nullptr) return;
+    Ref<StgStageStartData> nextStageData = infoPackage->GetNextStageData();
+    if (nextStageData == nullptr) return;
+    Ref<StgStageInformation> infoStage = nextStageData->GetStageInformation();
+    if (infoStage == nullptr) return;
 
     int                    stageIndex = infoStage->GetStageIndex();
     Ref<ReplayInformation> infoReplay = infoPackage->GetReplayInformation();
@@ -162,15 +185,18 @@ class StgPackageBindings {
     using StgStageStartData     = typename Ports::StgStageStartData;
     if (!self_package().packageController_) return;
     StgPackageController* packageController = self_package().packageController_;
-    if (!self_package()._CheckNextStageExists()) return;
+    if (!next_stage_ready()) return;
 
-    Ref<StgPackageInformation> infoPackage   = packageController->GetPackageInformation();
-    Ref<StgStageStartData>     nextStageData = infoPackage->GetNextStageData();
-    Ref<StgStageInformation>   infoStage     = nextStageData->GetStageInformation();
+    Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+    if (infoPackage == nullptr) return;
+    Ref<StgStageStartData> nextStageData = infoPackage->GetNextStageData();
+    if (nextStageData == nullptr) return;
+    Ref<StgStageInformation> infoStage = nextStageData->GetStageInformation();
+    if (infoStage == nullptr) return;
 
     std::vector<Ref<StgStageStartData>> listStage = infoPackage->GetStageDataList();
-    for (int iStage = 0; iStage < listStage.size(); iStage++) {
-      Ref<StgStageStartData> stageData = listStage[iStage];
+    for (auto& stageData: listStage) {
+      if (stageData == nullptr || stageData->GetStageInformation() == nullptr) continue;
       if (stageIndex == stageData->GetStageInformation()->GetStageIndex())
         return self_package().RaiseError(L"stage index already used");
     }
@@ -187,11 +213,14 @@ class StgPackageBindings {
     using StgStageStartData     = typename Ports::StgStageStartData;
     if (!self_package().packageController_) return;
     StgPackageController* packageController = self_package().packageController_;
-    if (!self_package()._CheckNextStageExists()) return;
+    if (!next_stage_ready()) return;
 
-    Ref<StgPackageInformation> infoPackage   = packageController->GetPackageInformation();
-    Ref<StgStageStartData>     nextStageData = infoPackage->GetNextStageData();
-    Ref<StgStageInformation>   infoStage     = nextStageData->GetStageInformation();
+    Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+    if (infoPackage == nullptr) return;
+    Ref<StgStageStartData> nextStageData = infoPackage->GetNextStageData();
+    if (nextStageData == nullptr) return;
+    Ref<StgStageInformation> infoStage = nextStageData->GetStageInformation();
+    if (infoStage == nullptr) return;
 
     std::wstring error;
     auto         infoScript = ScriptInformation::CreateScriptInformation(path, false, &error);
@@ -211,11 +240,14 @@ class StgPackageBindings {
     if (!self_package().packageController_) return {};
     if (!stg_files(self_package())) return {};
     StgPackageController* packageController = self_package().packageController_;
-    if (!self_package()._CheckNextStageExists()) return {};
+    if (!next_stage_ready()) return {};
 
-    Ref<StgPackageInformation> infoPackage   = packageController->GetPackageInformation();
-    Ref<StgStageStartData>     nextStageData = infoPackage->GetNextStageData();
-    Ref<StgStageInformation>   infoStage     = nextStageData->GetStageInformation();
+    Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+    if (infoPackage == nullptr) return {};
+    Ref<StgStageStartData> nextStageData = infoPackage->GetNextStageData();
+    if (nextStageData == nullptr) return {};
+    Ref<StgStageInformation> infoStage = nextStageData->GetStageInformation();
+    if (infoStage == nullptr) return {};
 
     Ref<FileReader> reader = stg_files(self_package())->GetFileReader(path);
     if (reader == nullptr || !reader->Open()) {
@@ -244,9 +276,10 @@ class StgPackageBindings {
     using StgPackageInformation = typename Ports::StgPackageInformation;
     if (!self_package().packageController_) return;
     StgPackageController* packageController = self_package().packageController_;
-    if (!self_package()._CheckNextStageExists()) return;
+    if (!next_stage_ready()) return;
 
     Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+    if (infoPackage == nullptr) return;
 
     Ref<ReplayInformation> infoRepray = ReplayInformation::CreateFromFile(pathReplay);
     if (infoRepray == nullptr) {
@@ -261,9 +294,11 @@ class StgPackageBindings {
     using StgSystemController  = typename Ports::StgSystemController;
     using StgSystemInformation = typename Ports::StgSystemInformation;
     if (!self_package().packageController_) return {};
-    StgPackageController*     packageController = self_package().packageController_;
-    StgSystemController*      systemController  = packageController->GetSystemController();
-    Ref<StgSystemInformation> infoSystem        = systemController->GetSystemInformation();
+    StgPackageController* packageController = self_package().packageController_;
+    StgSystemController*  systemController  = packageController->GetSystemController();
+    if (systemController == nullptr) return {};
+    Ref<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
+    if (infoSystem == nullptr) return {};
 
     int res   = -1;
     int scene = infoSystem->GetScene();
@@ -279,13 +314,14 @@ class StgPackageBindings {
     using StgStageStartData     = typename Ports::StgStageStartData;
     if (!self_package().packageController_) return {};
     StgPackageController* packageController = self_package().packageController_;
-    if (!self_package()._CheckNextStageExists()) return {};
+    if (!next_stage_ready()) return {};
 
-    int                                 res         = StgStageInformation::RESULT_UNKNOWN;
-    Ref<StgPackageInformation>          infoPackage = packageController->GetPackageInformation();
-    std::vector<Ref<StgStageStartData>> listStage   = infoPackage->GetStageDataList();
+    int                        res         = StgStageInformation::RESULT_UNKNOWN;
+    Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+    if (infoPackage == nullptr) return {};
+    std::vector<Ref<StgStageStartData>> listStage = infoPackage->GetStageDataList();
     if (listStage.size() > 0) {
-      Ref<StgStageStartData>   stageData = listStage[listStage.size() - 1];
+      Ref<StgStageStartData>   stageData = listStage.back();
       Ref<StgStageInformation> infoStage = stageData->GetStageInformation();
       res                                = infoStage->GetResult();
     }
@@ -303,11 +339,13 @@ class StgPackageBindings {
     if (!self_package().packageController_) return;
     StgPackageController* packageController = self_package().packageController_;
     StgSystemController*  systemController  = packageController->GetSystemController();
-    StgStageController*   stageController   = systemController->GetStageController();
+    if (systemController == nullptr) return;
+    StgStageController* stageController = systemController->GetStageController();
     if (stageController == nullptr) return;
 
     StgStageScriptManager*   stageScriptManager = stageController->GetScriptManagerP();
     Ref<StgStageInformation> infoStage          = stageController->GetStageInformation();
+    if (infoStage == nullptr) return;
     if (bPause && !infoStage->IsPause()) stageScriptManager->RequestEventAll(StgStageScript::EV_PAUSE_ENTER);
     else if (!bPause && infoStage->IsPause()) stageScriptManager->RequestEventAll(StgStageScript::EV_PAUSE_LEAVE);
 
@@ -322,10 +360,12 @@ class StgPackageBindings {
     if (!self_package().packageController_) return;
     StgPackageController* packageController = self_package().packageController_;
     StgSystemController*  systemController  = packageController->GetSystemController();
-    StgStageController*   stageController   = systemController->GetStageController();
+    if (systemController == nullptr) return;
+    StgStageController* stageController = systemController->GetStageController();
     if (stageController == nullptr) return;
 
     Ref<StgStageInformation> infoStage = stageController->GetStageInformation();
+    if (infoStage == nullptr) return;
     infoStage->SetResult(StgStageInformation::RESULT_BREAK_OFF);
     infoStage->SetEnd();
   }

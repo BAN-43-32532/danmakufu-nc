@@ -10,6 +10,7 @@ import dnc.engine.stg.actors;
 import dnc.engine.stg.motion;
 
 export namespace engine::script {
+[[nodiscard]] auto          bounded_increment(std::int64_t current, double amount) noexcept -> std::int64_t;
 inline constexpr std::array pause_marker{dx_constant<0>("__stgPauseFunction__")};
 inline constexpr std::array end_marker{dx_constant<0>("__stgEndFunction__")};
 inline constexpr std::array save_marker{dx_constant<0>("__stgReplaySaveFunction__")};
@@ -93,10 +94,12 @@ class StgControlBindings {
     using StgSystemInformation    = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return {};
     Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
+    if (infoSystem == nullptr) return {};
 
     std::string              sArea             = to_mbcs(area);
     ScriptCommonDataManager* commonDataManager = self_control().GetCommonDataManager();
-    Ref<ScriptCommonData>    commonData        = commonDataManager->GetData(sArea);
+    if (commonDataManager == nullptr) return {};
+    Ref<ScriptCommonData> commonData = commonDataManager->GetData(sArea);
     if (commonData == nullptr) return false;
 
     std::wstring pathMain = infoSystem->GetMainScriptInformation()->GetScriptPath();
@@ -121,9 +124,11 @@ class StgControlBindings {
     using StgSystemInformation    = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return {};
     Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
+    if (infoSystem == nullptr) return {};
 
     std::string              sArea             = to_mbcs(area);
     ScriptCommonDataManager* commonDataManager = self_control().GetCommonDataManager();
+    if (commonDataManager == nullptr) return {};
 
     std::wstring pathMain = infoSystem->GetMainScriptInformation()->GetScriptPath();
     std::wstring pathSave = EPathProperty::GetCommonDataPath(pathMain, area);
@@ -158,7 +163,8 @@ class StgControlBindings {
 
     std::string              area              = to_mbcs(area_name);
     ScriptCommonDataManager* commonDataManager = self_control().GetCommonDataManager();
-    Ref<ScriptCommonData>    commonData        = commonDataManager->GetData(area);
+    if (commonDataManager == nullptr) return {};
+    Ref<ScriptCommonData> commonData = commonDataManager->GetData(area);
     if (commonData == nullptr) return false;
 
     std::wstring dirSave = PathProperty::GetFileDirectory(pathSave);
@@ -190,6 +196,7 @@ class StgControlBindings {
 
     std::string              area              = to_mbcs(area_name);
     ScriptCommonDataManager* commonDataManager = self_control().GetCommonDataManager();
+    if (commonDataManager == nullptr) return {};
 
     RecordBuffer record;
     bool         res = record.ReadFromFile(pathSave);
@@ -228,8 +235,9 @@ class StgControlBindings {
     using StgStageController   = typename Ports::StgStageController;
     using StgSystemInformation = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return;
-    Ref<StgSystemInformation> infoSystem      = self_control().systemController_->GetSystemInformation();
-    StgStageController*       stageController = self_control().systemController_->GetStageController();
+    Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
+    if (infoSystem == nullptr) return;
+    StgStageController* stageController = self_control().systemController_->GetStageController();
 
     infoSystem->AddReplayTargetKey(id);
     if (stageController != nullptr) {
@@ -251,8 +259,8 @@ class StgControlBindings {
     StgStageController* stageController = self_control().systemController_->GetStageController();
     if (stageController == nullptr) return 0.0;
 
-    double res = stageController->GetStageInformation()->GetScore();
-    return res;
+    auto info = stageController->GetStageInformation();
+    return info == nullptr ? 0. : static_cast<double>(info->GetScore());
   }
 
   auto Func_AddScore(double inc) -> void {
@@ -261,7 +269,8 @@ class StgControlBindings {
     StgStageController* stageController = self_control().systemController_->GetStageController();
     if (stageController == nullptr) return;
 
-    stageController->GetStageInformation()->AddScore(inc);
+    auto info = stageController->GetStageInformation();
+    if (info != nullptr) info->AddScore(bounded_increment(info->GetScore(), inc));
   }
 
   auto Func_GetGraze() -> double {
@@ -270,8 +279,8 @@ class StgControlBindings {
     StgStageController* stageController = self_control().systemController_->GetStageController();
     if (stageController == nullptr) return 0.0;
 
-    double res = stageController->GetStageInformation()->GetGraze();
-    return res;
+    auto info = stageController->GetStageInformation();
+    return info == nullptr ? 0. : static_cast<double>(info->GetGraze());
   }
 
   auto Func_AddGraze(double inc) -> void {
@@ -280,7 +289,8 @@ class StgControlBindings {
     StgStageController* stageController = self_control().systemController_->GetStageController();
     if (stageController == nullptr) return;
 
-    stageController->GetStageInformation()->AddGraze(inc);
+    auto info = stageController->GetStageInformation();
+    if (info != nullptr) info->AddGraze(bounded_increment(info->GetGraze(), inc));
   }
 
   auto Func_GetPoint() -> double {
@@ -289,8 +299,8 @@ class StgControlBindings {
     StgStageController* stageController = self_control().systemController_->GetStageController();
     if (stageController == nullptr) return 0.0;
 
-    double res = stageController->GetStageInformation()->GetPoint();
-    return res;
+    auto info = stageController->GetStageInformation();
+    return info == nullptr ? 0. : static_cast<double>(info->GetPoint());
   }
 
   auto Func_AddPoint(double inc) -> void {
@@ -299,7 +309,8 @@ class StgControlBindings {
     StgStageController* stageController = self_control().systemController_->GetStageController();
     if (stageController == nullptr) return;
 
-    stageController->GetStageInformation()->AddPoint(inc);
+    auto info = stageController->GetStageInformation();
+    if (info != nullptr) info->AddPoint(bounded_increment(info->GetPoint(), inc));
   }
 
   auto Func_IsReplay() -> bool {
@@ -340,7 +351,8 @@ class StgControlBindings {
     if (stageController == nullptr) return 0.0;
 
     Ref<StgStageInformation> infoStage = stageController->GetStageInformation();
-    int                      time      = Ports::ticks();
+    if (infoStage == nullptr) return {};
+    int time = Ports::ticks();
 
     int    timeStart = infoStage->GetStageStartTime();
     double res       = timeStart > 0 ? time - timeStart : 0;
@@ -355,7 +367,8 @@ class StgControlBindings {
     if (stageController == nullptr) return 0.0;
 
     Ref<StgStageInformation> infoStage = stageController->GetStageInformation();
-    double                   res       = infoStage->GetCurrentFrame();
+    if (infoStage == nullptr) return {};
+    double res = infoStage->GetCurrentFrame();
     return res;
   }
 
@@ -367,7 +380,8 @@ class StgControlBindings {
     if (packageController == nullptr) return 0.0;
 
     Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
-    int                        time        = Ports::ticks();
+    if (infoPackage == nullptr) return {};
+    int time = Ports::ticks();
 
     int    timeStart = infoPackage->GetPackageStartTime();
     double res       = timeStart > 0 ? time - timeStart : 0;
@@ -520,8 +534,10 @@ class StgControlBindings {
     using StgSystemController  = typename Ports::StgSystemController;
     using StgSystemInformation = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return;
-    StgSystemController*      systemController = self_control().systemController_;
-    Ref<StgSystemInformation> infoSystem       = systemController->GetSystemInformation();
+    StgSystemController* systemController = self_control().systemController_;
+    if (systemController == nullptr) return;
+    Ref<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
+    if (infoSystem == nullptr) return;
     infoSystem->SetInvaridRenderPriority(-1, -1);
   }
 
@@ -536,8 +552,10 @@ class StgControlBindings {
     using StgSystemController  = typename Ports::StgSystemController;
     using StgSystemInformation = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return;
-    StgSystemController*      systemController = self_control().systemController_;
-    Ref<StgSystemInformation> infoSystem       = systemController->GetSystemInformation();
+    StgSystemController* systemController = self_control().systemController_;
+    if (systemController == nullptr) return;
+    Ref<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
+    if (infoSystem == nullptr) return;
 
     infoSystem->SetInvaridRenderPriority(priMin, priMax);
   }
@@ -571,6 +589,7 @@ class StgControlBindings {
     if (!self_control().ports.graphics->rendering()) return;
     ETextureManager*     textureManager   = Ports::textures();
     StgSystemController* systemController = self_control().systemController_;
+    if (systemController == nullptr) return;
 
     DirectGraphics* graphics = self_control().ports.graphics;
     Ref<Texture>    texture  = self_control().find_texture(name);
@@ -648,6 +667,7 @@ class StgControlBindings {
     if (!self_control().ports.graphics->rendering()) return;
     ETextureManager*     textureManager   = Ports::textures();
     StgSystemController* systemController = self_control().systemController_;
+    if (systemController == nullptr) return;
 
     DirectGraphics* graphics = self_control().ports.graphics;
     Ref<Texture>    texture  = textureManager->GetTexture(TextureManager::TARGET_TRANSITION);
@@ -691,6 +711,7 @@ class StgControlBindings {
     if (!self_control().ports.graphics->rendering()) return;
     ETextureManager*     textureManager   = Ports::textures();
     StgSystemController* systemController = self_control().systemController_;
+    if (systemController == nullptr) return;
 
     DirectGraphics* graphics = self_control().ports.graphics;
     Ref<Texture>    texture  = textureManager->GetTexture(TextureManager::TARGET_TRANSITION);
@@ -819,6 +840,7 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
+    if (infoSystem == nullptr) return;
 
     std::wstring pathMainScript = infoSystem->GetMainScriptInformation()->GetScriptPath();
     infoControlScript->LoadReplayInformation(pathMainScript);
@@ -831,6 +853,7 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    if (replayInfoManager == nullptr) return {};
 
     std::vector<int> listValidIndices = replayInfoManager->GetIndexList();
     auto             list             = listValidIndices | std::ranges::to<std::vector<double>>();
@@ -844,6 +867,7 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    if (replayInfoManager == nullptr) return {};
 
     bool res = replayInfoManager->GetInformation(index) != nullptr;
     return res;
@@ -866,7 +890,9 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
-    Ref<StgSystemInformation>     infoSystem        = self_control().systemController_->GetSystemInformation();
+    if (replayInfoManager == nullptr) return {};
+    Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
+    if (infoSystem == nullptr) return {};
 
     Ref<ReplayInformation> replayInfo;
     if (index == ReplayInformation::INDEX_ACTIVE) replayInfo = infoSystem->GetActiveReplayInformation();
@@ -945,7 +971,8 @@ class StgControlBindings {
       self_control().systemController_->GetControlScriptInformation();
     Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
     Ref<StgSystemInformation>     infoSystem        = self_control().systemController_->GetSystemInformation();
-    Ref<ReplayInformation>        replayInfo        = infoSystem->GetActiveReplayInformation();
+    if (infoSystem == nullptr) return;
+    Ref<ReplayInformation> replayInfo = infoSystem->GetActiveReplayInformation();
     if (replayInfo == nullptr) return self_control().RaiseError(L"save target replay not found");
 
     switch (type) {
@@ -970,7 +997,9 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
-    Ref<StgSystemInformation>     infoSystem        = self_control().systemController_->GetSystemInformation();
+    if (replayInfoManager == nullptr) return {};
+    Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
+    if (infoSystem == nullptr) return {};
 
     std::string key = to_mbcs(field);
 
@@ -1004,7 +1033,8 @@ class StgControlBindings {
       self_control().systemController_->GetControlScriptInformation();
     Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
     Ref<StgSystemInformation>     infoSystem        = self_control().systemController_->GetSystemInformation();
-    Ref<ReplayInformation>        replayInfo        = infoSystem->GetActiveReplayInformation();
+    if (infoSystem == nullptr) return;
+    Ref<ReplayInformation> replayInfo = infoSystem->GetActiveReplayInformation();
     if (replayInfo == nullptr) return self_control().RaiseError(L"save target replay not found");
 
     std::string key = to_mbcs(key_arg);
@@ -1029,7 +1059,9 @@ class StgControlBindings {
     Ref<StgControlScriptInformation> infoControlScript =
       self_control().systemController_->GetControlScriptInformation();
     Ref<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
-    Ref<StgSystemInformation>     infoSystem        = self_control().systemController_->GetSystemInformation();
+    if (replayInfoManager == nullptr) return {};
+    Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
+    if (infoSystem == nullptr) return {};
 
     std::string key = to_mbcs(field);
 
@@ -1061,7 +1093,8 @@ class StgControlBindings {
     using StgSystemInformation = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return {};
     Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
-    Ref<ScriptInformation>    infoMain =
+    if (infoSystem == nullptr) return {};
+    Ref<ScriptInformation> infoMain =
       self_control().systemController_->GetSystemInformation()->GetMainScriptInformation();
 
     Ref<ReplayInformation> replayInfoActive = infoSystem->GetActiveReplayInformation();

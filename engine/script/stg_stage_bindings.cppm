@@ -238,10 +238,12 @@ class StgStageBindings {
     if (!self_stage().stageController_) return Host::ID_INVALID;
     if (!self_stage().CheckRunInMainThread()) return Host::ID_INVALID;
     auto* items = self_stage().stageController_->GetItemManager();
-    auto  id    = items->CreateItem(custom ? StgItemManager::ITEM_USER : type, self_stage().GetScriptID());
+    if (!items) return Host::ID_INVALID;
+    auto id = items->CreateItem(custom ? StgItemManager::ITEM_USER : type, self_stage().GetScriptID());
     if (id != Host::ID_INVALID) {
-      auto  objects = self_stage().stageController_->GetMainObjectManager();
-      auto* mover   = objects->Movement(id);
+      auto objects = self_stage().stageController_->GetMainObjectManager();
+      if (objects == nullptr) return Host::ID_INVALID;
+      auto* mover = objects->Movement(id);
       if (!mover) return Host::ID_INVALID;
       mover->SetPositionX(x);
       mover->SetPositionY(y);
@@ -274,9 +276,11 @@ class StgStageBindings {
     using ScriptCommonDataManager = typename Ports::ScriptCommonDataManager;
     using StgStageInformation     = typename Ports::StgStageInformation;
     if (!self_stage().stageController_) return {};
-    Ref<StgStageInformation>                   infoStage         = self_stage().stageController_->GetStageInformation();
+    Ref<StgStageInformation> infoStage = self_stage().stageController_->GetStageInformation();
+    if (infoStage == nullptr) return {};
     Ref<typename ReplayInformation::StageData> replayStageData   = infoStage->GetReplayData();
     ScriptCommonDataManager*                   commonDataManager = self_stage().GetCommonDataManager();
+    if (commonDataManager == nullptr) return {};
 
     if (infoStage->IsReplay()) {
       self_stage().RaiseError(L"call only in normal play (not replay)");
@@ -301,9 +305,11 @@ class StgStageBindings {
     using ScriptCommonDataManager = typename Ports::ScriptCommonDataManager;
     using StgStageInformation     = typename Ports::StgStageInformation;
     if (!self_stage().stageController_) return {};
-    Ref<StgStageInformation>                   infoStage         = self_stage().stageController_->GetStageInformation();
+    Ref<StgStageInformation> infoStage = self_stage().stageController_->GetStageInformation();
+    if (infoStage == nullptr) return {};
     Ref<typename ReplayInformation::StageData> replayStageData   = infoStage->GetReplayData();
     ScriptCommonDataManager*                   commonDataManager = self_stage().GetCommonDataManager();
+    if (commonDataManager == nullptr) return {};
 
     if (!infoStage->IsReplay()) {
       self_stage().RaiseError(L"call only in replay");
@@ -370,9 +376,15 @@ class StgStageBindings {
     rect.bottom = number<int>(bottom);
 
     Ref<StgStageInformation> stageInfo = self_stage().stageController_->GetStageInformation();
+    if (stageInfo == nullptr) return;
     stageInfo->SetStgFrameRect(rect);
     stageInfo->SetStgFrameMinPriority(min);
     stageInfo->SetStgFrameMaxPriority(max);
+  }
+
+  [[nodiscard]] bool valid_priority(int priority) {
+    if (priority < 0 || self_stage().objManager_ == nullptr) return false;
+    return priority < self_stage().objManager_->GetRenderBucketCapacity();
   }
 
   auto Func_SetItemRenderPriorityI(int pri) -> void {
@@ -380,7 +392,7 @@ class StgStageBindings {
     if (!self_stage().stageController_) return;
     Ref<StgStageInformation> info = self_stage().stageController_->GetStageInformation();
 
-    info->SetItemObjectPriority(pri);
+    if (info != nullptr && valid_priority(pri)) info->SetItemObjectPriority(pri);
   }
 
   auto Func_SetShotRenderPriorityI(int pri) -> void {
@@ -388,7 +400,7 @@ class StgStageBindings {
     if (!self_stage().stageController_) return;
     Ref<StgStageInformation> info = self_stage().stageController_->GetStageInformation();
 
-    info->SetShotObjectPriority(pri);
+    if (info != nullptr && valid_priority(pri)) info->SetShotObjectPriority(pri);
   }
 
   auto Func_GetStgFrameRenderPriorityMinI() -> double {
@@ -455,6 +467,7 @@ class StgStageBindings {
     using StgStageInformation = typename Ports::StgStageInformation;
     if (!self_stage().stageController_) return {};
     Ref<StgStageInformation> infoStage = self_stage().stageController_->GetStageInformation();
+    if (infoStage == nullptr) return {};
 
     int fps = 0;
     if (infoStage->IsReplay()) {
@@ -933,7 +946,7 @@ class StgStageBindings {
         if (listRes.size() == countRes && countRes > 1) { listRes = SortDistance::Sort(posX, posY, listDist, listRes); }
       } else {
         std::int64_t dist  = target_distance({pos.x, pos.y}, {posX, posY});
-        std::int64_t worst = listDist[listDist.size() - 1];
+        std::int64_t worst = listDist.back();
         if (dist >= worst) continue;
 
         for (int iDist = 0; iDist < listDist.size(); iDist++) {
@@ -983,9 +996,7 @@ class StgStageBindings {
         mapPos[dist]      = pos;
       }
 
-      auto itr = mapPos.begin();
-      for (; itr != mapPos.end(); itr++) {
-        POINT               pos = (itr->second);
+      for (auto const& pos: mapPos | std::views::values) {
         std::vector<double> listLD;
         listLD.push_back(pos.x);
         listLD.push_back(pos.y);
@@ -1029,9 +1040,7 @@ class StgStageBindings {
         mapPos[dist]      = pos;
       }
 
-      auto itr = mapPos.begin();
-      for (; itr != mapPos.end(); itr++) {
-        POINT               pos = (itr->second);
+      for (auto const& pos: mapPos | std::views::values) {
         std::vector<double> listLD;
         listLD.push_back(pos.x);
         listLD.push_back(pos.y);
@@ -1633,6 +1642,7 @@ class StgStageBindings {
     using RECT                       = typename Ports::RECT;
     if (!self_stage().stageController_) return;
     Ref<StgStageInformation> infoStage = self_stage().stageController_->GetStageInformation();
+    if (infoStage == nullptr) return;
 
     RECT rect{};
     rect.left   = number<int>(-left);
@@ -2778,6 +2788,7 @@ class StgStageBindings {
       auto& world = self_stage().stage_objects();
       id =
         world.AddNormal(self_stage().GetScriptID(), false, static_cast<typename ShotView::Beam>(type - Host::OBJ_SHOT));
+      if (id == Host::ID_INVALID) return id;
       ShotView(world, id).SetOwnerType(
         self_stage().GetScriptType() == Host::TYPE_PLAYER ? ShotView::OWNER_PLAYER : ShotView::OWNER_ENEMY
       );
@@ -4367,7 +4378,7 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
     auto player = static_cast<Stage*>(owner)->PlayerForLeaf();
     return player == nullptr ? 0. : (binding == player_x ? player->GetX() : player->GetY());
   }
-  if (!args) return 0.;
+  if (!args || !DxAdapter::has_objects(*script)) return 0.;
   auto       id      = number<int>(args[0]);
   auto&      manager = script->Objects();
   auto const slot    = manager.Resolve(id);
@@ -4389,8 +4400,9 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
       cols.position[i] = math::Vec3(number<float>(args[1]), number<float>(args[2]), number<float>(args[3]));
       break;
     case priority:
-      cols.priority[i] =
-        std::clamp(double(number<int>(args[1] + .5)) / std::max(1, manager.GetRenderBucketCapacity() - 1), 0., 1.);
+      cols.priority[i] = std::clamp(
+        static_cast<double>(number<int>(args[1] + .5)) / (std::max(2, manager.GetRenderBucketCapacity()) - 1), 0., 1.
+      );
       break;
     case vertex: view.SetVertexPosition(number<int>(args[1]), args[2], args[3], args[4]); break;
     default    : break;
@@ -4425,8 +4437,9 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
       items.z[i] = args[3];
       break;
     case priority:
-      items.priority[i] =
-        std::clamp(double(number<int>(args[1] + .5)) / std::max(1, manager.GetRenderBucketCapacity() - 1), 0., 1.);
+      items.priority[i] = std::clamp(
+        static_cast<double>(number<int>(args[1] + .5)) / (std::max(2, manager.GetRenderBucketCapacity()) - 1), 0., 1.
+      );
       break;
     default: break;
     }
@@ -4462,7 +4475,7 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
     break;
   case priority: {
     int const    pos   = number<int>(args[1] + .5);
-    double const level = static_cast<double>(pos) / std::max(1, manager.GetRenderBucketCapacity() - 1);
+    double const level = static_cast<double>(pos) / (std::max(2, manager.GetRenderBucketCapacity()) - 1);
     base->SetRenderPriority(std::clamp(level, 0., 1.));
     break;
   }

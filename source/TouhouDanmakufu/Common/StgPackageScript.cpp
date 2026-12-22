@@ -76,12 +76,3 @@ StgPackageScript::StgPackageScript(StgPackageController* packageController)
 	typeScript_ = TYPE_PACKAGE_MAIN;
 	packageController_ = packageController;
 }
-bool StgPackageScript::_CheckNextStageExists()
-{
-	ref_count_ptr<StgPackageInformation> infoPackage = packageController_->GetPackageInformation();
-	ref_count_ptr<StgStageStartData> nextStageData = infoPackage->GetNextStageData();
-	if (nextStageData == NULL)
-		{ RaiseError(L"not initialized stage data"); return false; }
-		return true;
-}
-

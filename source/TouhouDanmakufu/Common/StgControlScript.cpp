@@ -91,4 +91,3 @@ StgControlScript::StgControlScript(StgSystemController* systemController)
 	SetScriptEngineCache(systemController->GetScriptEngineCache());
 	commonDataManager_ = systemController->GetCommonDataManager();
 }
-

@@ -229,6 +229,8 @@ template<class... Args>
 struct Parameters {};
 
 struct DxAdapter {
+  [[nodiscard]] static bool has_objects(auto& host) noexcept { return host.objManager_ != nullptr; }
+
   static constexpr unsigned max_direct_args = ::engine::script::max_direct_args;
   using Entry                               = NativeFunction;
   using Kind                                = ::engine::script::Kind;
