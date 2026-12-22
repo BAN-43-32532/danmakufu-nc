@@ -514,7 +514,7 @@ bool FileManager::Initialize()
 	return true;
 }
 
-void FileManager::EndLoadThread(){loading_.shutdown();}
+void FileManager::EndLoadThread(){loading_.wait();loading_.shutdown();}
 bool FileManager::AddArchiveFile(std::wstring path, std::uint64_t* confirmed)
 {
   std::wstring conflict;
