@@ -143,7 +143,13 @@ set_target_properties(imgui PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 target_compile_options(imgui PRIVATE -fno-exceptions)
 target_compile_definitions(imgui PRIVATE IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS)
 set_property(SOURCE engine/graphics/overlay.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${PROJECT_SOURCE_DIR}/third_party/imgui")
+# Refuse new build and test runs below the project volume reserve.
+set(space_guard "${PROJECT_SOURCE_DIR}/tools/check-space.py")
+add_custom_target(dnc_space_check
+    COMMAND python "${space_guard}" "${PROJECT_BINARY_DIR}"
+    VERBATIM)
 add_library(dnc_engine STATIC)
+add_dependencies(dnc_engine dnc_space_check)
 target_link_libraries(dnc_engine PRIVATE imgui)
 # Bind native cache records to the compiler, IR, host ABI and code generator.
 set(native_signature "${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNH_ENABLE_UBSAN}")
@@ -236,6 +242,10 @@ target_link_libraries(dnc_engine PRIVATE core_math deflate zlib d3d12 d3d11 dxgi
 dnc_apply_engine_checks(dnc_engine)
 
 enable_testing()
+file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/check-space.cmake" CONTENT [[
+execute_process(COMMAND python "@space_guard@" "@PROJECT_BINARY_DIR@" COMMAND_ERROR_IS_FATAL ANY)
+]] @ONLY)
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${PROJECT_BINARY_DIR}/check-space.cmake")
 add_test(NAME legacy_boundary COMMAND python "${PROJECT_SOURCE_DIR}/tools/check-legacy.py"
     --db "${CMAKE_CURRENT_BINARY_DIR}/compile_commands.json")
 foreach(name IN ITEMS audio pacing platform overlay graphics shader vulkan log unicode jobs latency resources replay algorithms simd ecs collision script jit world vm scene stg components)
