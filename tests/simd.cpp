@@ -1,7 +1,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <quadmath.h>
 import std;
 import dnc.engine.simd;
@@ -26,6 +25,11 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 }
 
 auto bits(double x) { return std::bit_cast<Word>(x); }
+
+auto same_columns(auto const& lhs, auto const& rhs) -> bool {
+  auto as_bytes = [](auto const& value) { return std::as_bytes(std::span(&value, 1)); };
+  return std::ranges::equal(as_bytes(lhs), as_bytes(rhs));
+}
 
 void power_bits() {
   using Limits = std::numeric_limits<double>;
@@ -100,12 +104,25 @@ auto accuracy(std::vector<Plan> const& paths, bool full, char const* fixture) ->
   check(file != nullptr);
   char line[256]{};
   while (std::fgets(line, sizeof(line), file)) {
-    char*      tail = nullptr;
-    auto const x    = std::strtod(line, &tail);
-    if (tail != line && std::isfinite(x)) input.push_back(x);
+    std::string_view text(line);
+    auto const first = text.find_first_not_of(" \t\r\n");
+    if (first == text.npos || text[first] == '#') continue;
+    text.remove_prefix(first);
+    auto const negative = text.front() == '-';
+    if (negative || text.front() == '+') text.remove_prefix(1);
+    check(text.starts_with("0x") || text.starts_with("0X"));
+    text.remove_prefix(2);
+    double value{};
+    auto const end = text.data() + text.size();
+    auto const parsed = std::from_chars(text.data(), end, value, std::chars_format::hex);
+    check(parsed.ec == std::errc{} && std::isfinite(value));
+    auto const rest = std::string_view(parsed.ptr, end).find_first_not_of(" \t\r\n");
+    check(rest == text.npos || parsed.ptr[rest] == '#');
+    input.push_back(negative ? -value : value);
   }
-  std::fclose(file);
-  check(input.size() > hard_start + 100);
+  check(!std::ferror(file));
+  check(std::fclose(file) == 0);
+  check(input.size() == hard_start + 853);  // Every numeric row of the pinned CORE-MATH cases.wc.
   auto const special = input.size();
   unsigned   steps   = full ? 262144 : 16384;
   for (unsigned i = 0; i < steps; ++i) {
@@ -135,7 +152,7 @@ auto accuracy(std::vector<Plan> const& paths, bool full, char const* fixture) ->
     Column a{};
     Waves  w{};
     // Tail lanes must not write past n, including when the final mask crosses a word.
-    std::copy_n(input.data(), capacity, a.data());
+    std::ranges::copy_n(input.data(), capacity, a.data());
     for (std::size_t n = 0; n <= capacity; ++n) {
       w.sine.fill(7.);
       w.cosine.fill(9.);
@@ -147,7 +164,7 @@ auto accuracy(std::vector<Plan> const& paths, bool full, char const* fixture) ->
       std::size_t fallback = 0;
       while (first < last) {
         auto n = std::min(last - first, capacity);
-        std::copy_n(input.data() + first, n, a.data());
+        std::ranges::copy_n(input.data() + first, n, a.data());
         fallback += plan.sincos(a, w, n).fallback;
         for (std::size_t j = 0; j < n; ++j) {
           auto g = expected[first + j];
@@ -222,10 +239,10 @@ void logic(Plan p, Plan scalar) {
     Mask ma{}, mb{};
     scalar.linear(a, r, ma, n);
     p.linear(b, r, mb, n);
-    check(ma == mb && std::memcmp(&a, &b, sizeof(a)) == 0);
+    check(ma == mb && same_columns(a, b));
     scalar.polar(c, r, ma, n);
     p.polar(d, r, mb, n);
-    check(ma == mb && std::memcmp(&c, &d, sizeof(c)) == 0);
+    check(ma == mb && same_columns(c, d));
     Mask hold{};
     for (unsigned j = 0; j < n; j += 3) hold[j / 64] |= std::uint64_t{1} << (j % 64);
     for (bool constant: {false, true})
@@ -244,10 +261,10 @@ void logic(Plan p, Plan scalar) {
           auto        v0   = v;
           scalar.linear(l0, r, ma, n, {mask});
           p.linear(l, r, mb, n, {mask, constant});
-          check(ma == mb && !std::memcmp(&l0, &l, sizeof(l)));
+          check(ma == mb && same_columns(l0, l));
           scalar.polar(v0, r, ma, n, {mask});
           p.polar(v, r, mb, n, {mask, constant, fixed});
-          check(ma == mb && !std::memcmp(&v0, &v, sizeof(v)));
+          check(ma == mb && same_columns(v0, v));
         }
     auto frozen = polar;
     p.polar(frozen, r, mb, n, {&hold});
@@ -257,17 +274,17 @@ void logic(Plan p, Plan scalar) {
       bool const  still  = j % 3 == 0;
       auto const& expect = still ? polar : c;
       auto const& xy     = still ? init : a;
-      check(!std::memcmp(&expect.x[j], &frozen.x[j], sizeof(double)));
-      check(!std::memcmp(&expect.y[j], &frozen.y[j], sizeof(double)));
-      check(!std::memcmp(&expect.degrees[j], &frozen.degrees[j], sizeof(double)));
-      check(!std::memcmp(&expect.speed[j], &frozen.speed[j], sizeof(double)));
-      check(!std::memcmp(&xy.x[j], &held.x[j], sizeof(double)) && !std::memcmp(&xy.vy[j], &held.vy[j], sizeof(double)));
+      check(bits(expect.x[j]) == bits(frozen.x[j]));
+      check(bits(expect.y[j]) == bits(frozen.y[j]));
+      check(bits(expect.degrees[j]) == bits(frozen.degrees[j]));
+      check(bits(expect.speed[j]) == bits(frozen.speed[j]));
+      check(bits(xy.x[j]) == bits(held.x[j]) && bits(xy.vy[j]) == bits(held.vy[j]));
     }
     Hits h{}, g{};
     auto compare = [&] {
       check(
         g.count == h.count
-        && std::equal(g.ids.begin(), g.ids.begin() + static_cast<std::ptrdiff_t>(g.count), h.ids.begin())
+        && std::ranges::equal(std::span(g.ids).first(g.count), std::span(h.ids).first(h.count))
       );
     };
     scalar.circles(circles, {5, 0, 3}, g, n);
@@ -373,7 +390,7 @@ auto throughput(std::vector<Plan> const& paths) -> void {
       for (auto const& w: outputs)
         for (unsigned i = 0; i < capacity; ++i) checksum = checksum * 31 + bits(w.sine[i]) + bits(w.cosine[i]);
     }
-    std::sort(times.begin(), times.end());
+    std::ranges::sort(times);
     std::printf("speed %s ns=%.3f p99=%.3f checksum=%llu\n", label, times[50], times[99], checksum);
   };
   measure("ucrt", [](Column const& a, Waves& w) {

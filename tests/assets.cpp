@@ -335,7 +335,9 @@ struct Audit {
     } else if (ext == L".fx" || ext == L".txt") {
       ++counts["fx_txt"];
       std::string lower(text);
-      std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+      std::ranges::transform(lower, lower.begin(), [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+      });
       if (
         ext != L".fx"
         && !(

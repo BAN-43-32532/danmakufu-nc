@@ -24,7 +24,7 @@ int main() {
       for (int j = 0; j < 128; ++j) op(b);
       t = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / 128.;
     }
-    std::sort(times.begin(), times.end());
+    std::ranges::sort(times);
     return times[50];
   };
   auto          move   = time([](Block& a) { move_batch(a); });

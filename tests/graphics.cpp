@@ -190,7 +190,7 @@ struct Readback {
   auto at(unsigned x, unsigned y) const -> rgba8 {
     check(x < width && y < height);
     rgba8 pixel;
-    std::copy_n(pixels.data() + 4uz * (y * width + x), 4, pixel.begin());
+    std::ranges::copy_n(pixels.data() + 4uz * (y * width + x), 4, pixel.begin());
     return pixel;
   }
 };
@@ -1121,7 +1121,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
       for (unsigned x = 0; x < w; ++x) {
         auto const  p = expected(x, y);
         auto const* v = out.data() + 4 * (y * w + x);
-        if (!std::equal(p.begin(), p.end(), v)) {
+        if (!std::ranges::equal(p, std::span(v, p.size()))) {
           std::fprintf(
             stderr,
             "(%u,%u) got %u %u %u %u expected %u %u %u %u\n",

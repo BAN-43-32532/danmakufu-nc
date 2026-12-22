@@ -365,14 +365,14 @@ struct Scene {
       for (Id i = 0; i < priorities.size(); ++i) buckets[priorities[i]].push_back(i);
       auto it = draw.begin();
       for (auto& b: buckets) {
-        it = std::copy(b.begin(), b.end(), it);
+        it = std::ranges::copy(b, it).out;
         b.clear();
       }
     } else {
       for (Id i = 0; i < priorities.size(); ++i) bins[priorities[i]].push_back(i);
       auto it = draw.begin();
       for (auto& bucket: bins) {
-        it = std::copy(bucket.begin(), bucket.end(), it);
+        it = std::ranges::copy(bucket, it).out;
         bucket.clear();
       }
     }
@@ -416,7 +416,7 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
   }
   for (std::size_t i = 0; i < stats.size(); ++i) {
     auto& s = stats[i];
-    std::sort(s.begin(), s.end(), [](auto a, auto b) { return a.total < b.total; });
+    std::ranges::sort(s, [](auto a, auto b) { return a.total < b.total; });
     auto t = s[s.size() / 2];
     std::printf(
       "density %u %s %.6f %.6f %.6f %.6f %.6f\n",
@@ -429,7 +429,7 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
       s[(s.size() * 95 - 1) / 100].total
     );
     std::printf("parallel %u %s %d\n", n, labels[i].data(), scenes[i]->dispatches);
-    std::sort(s.begin(), s.end(), [](auto a, auto b) { return a.movement < b.movement; });
+    std::ranges::sort(s, [](auto a, auto b) { return a.movement < b.movement; });
     std::printf(
       "motion %u %s %.6f %.6f\n", n, labels[i].data(), s[s.size() / 2].movement, s[(s.size() * 95 - 1) / 100].movement
     );
@@ -1132,7 +1132,7 @@ void semantic(Id n, unsigned samples) {
   for (auto& t: trials) {
     std::printf("semantic_us %u %s", n, engine::simd::name(t.plan.level()).data());
     for (auto& times: t.times) {
-      std::sort(times.begin(), times.end());
+      std::ranges::sort(times);
       std::printf(" %.3f", times[samples / 2]);
     }
     std::puts("");
@@ -1226,7 +1226,7 @@ void kernels(Id n, bool shared) {
   for (auto& t: trials) {
     std::printf("kernels_us %u %s %s", n, shared ? "shared" : "continuous", engine::simd::name(t->plan.level()).data());
     for (auto& series: t->samples) {
-      std::sort(series.begin(), series.end());
+      std::ranges::sort(series);
       std::printf(" %.3f", series[series.size() / 2]);
     }
     std::puts("");

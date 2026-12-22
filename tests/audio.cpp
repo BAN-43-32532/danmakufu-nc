@@ -93,7 +93,7 @@ auto decode(byte_buffer const& bytes, codec codec) -> void {
   for (std::size_t n = 0; n < frames;) {
     auto const count = d->read(block);
     check(count && *count == std::min<std::size_t>(127, frames - n));
-    std::copy_n(block.begin(), *count * channels, reference.begin() + n * channels);
+    std::ranges::copy_n(block.begin(), *count * channels, reference.begin() + n * channels);
     n += *count;
   }
   check(d->read(block) == 0 && d->tell() == frames && !d->seek(frames + 1));

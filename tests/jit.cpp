@@ -203,7 +203,7 @@ void mixed_flow(Isa target) {
     auto disk = cache.read_native(wide);
     check(disk.size() > 8);
     std::array<std::byte, 8> header{};
-    std::copy_n(disk.begin(), 8, header.begin());
+    std::ranges::copy_n(disk.begin(), 8, header.begin());
     check(std::bit_cast<std::uint64_t>(header) == 0x444e48000000000dULL);
     auto view = n.snapshot();
     auto const* m = view.find(0);

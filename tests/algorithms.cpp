@@ -25,7 +25,7 @@ double us(Time a, Time b) { return std::chrono::duration<double, std::micro>(b -
 
 double percentile(Samples values, unsigned p = 50) {
   check(!values.empty());
-  std::sort(values.begin(), values.end());
+  std::ranges::sort(values);
   return values[(p * values.size() - 1) / 100];
 }
 
@@ -197,7 +197,7 @@ struct Links {
   explicit Links(unsigned count): head(count) {}
 
   void reset() {
-    std::fill(head.begin(), head.end(), -1);
+    std::ranges::fill(head, -1);
     entries.clear();
   }
 
@@ -292,7 +292,7 @@ struct Sweep {
       width     = std::max(width, b.r - b.l);
       sorted[i] = {b.l, i};
     }
-    std::sort(sorted.begin(), sorted.end(), [](auto const& a, auto const& b) { return a.left < b.left; });
+    std::ranges::sort(sorted, [](auto const& a, auto const& b) { return a.left < b.left; });
   }
 
   void query(Box b, auto const& emit) const {
@@ -526,7 +526,7 @@ void sorting(unsigned n, int rounds) {
       alloc    = allocations - before;
       init     = before - prior;
       check(init == (std::string_view(label) == "list" ? n : 1u));
-      check(std::equal(items.begin(), items.end(), expected.begin(), expected.end()));
+      check(std::ranges::equal(items, expected));
       if (f) times.push_back(us(begin, end));
     }
     std::printf("sort %u %s %.3f %.3f %llu %llu\n", n, label, percentile(times), percentile(times, 99), init, alloc);
@@ -621,7 +621,7 @@ void hot(int rounds) {
   check(run("intern_flat", [&](int f) {
     return access(f, [&](unsigned i) -> unsigned& { return values[flat.intern(names[requests[i]], keys)]; });
   }) == ref);
-  std::fill(values.begin(), values.end(), 0);
+  std::ranges::fill(values, 0);
   check(run("cached_id", [&](int f) {
     return access(f, [&](unsigned i) -> unsigned& { return values[ids[i]]; });
   }) == ref);
@@ -651,7 +651,7 @@ void churn(unsigned n, int rounds) {
       auto begin = Clock::now();
       Id   size  = n;
       if (mode == 2) {
-        std::fill(dead.begin(), dead.end(), 0);
+        std::ranges::fill(dead, 0);
         for (auto id: removed) dead[id / 64] |= Word{1} << (id % 64);
         size = 0;
         for (auto id: dense)
@@ -669,7 +669,7 @@ void churn(unsigned n, int rounds) {
       }
       auto end = Clock::now();
       check(size == n);
-      std::fill(checkset.begin(), checkset.end(), 0);
+      std::ranges::fill(checkset, 0);
       for (Id i = 0; i < n; ++i) {
         check(dense[i] < n && ++checkset[dense[i]] == 1);
         if (mode == 1) check(sparse[dense[i]] == i);
