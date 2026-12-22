@@ -3,6 +3,8 @@ import std;
 import dnc.engine.script.vm;
 import dnc.engine.stg.session;
 import dnc.engine.stg.shots;
+import dnc.engine.ecs;
+import dnc.engine.stg.items;
 import dnc.engine.collision;
 
 export namespace engine::stg {
@@ -216,5 +218,96 @@ void update_items(auto& collection, auto& entries, auto& player, auto& objects, 
   if (slot.relative != nullptr && !attached(slot.relative)) return false;
   auto* shell = resolve(slot.object);
   return !shell || (!shell->IsDeleted() && shell->trace_generation == owner.generation);
+}
+
+struct ObjectKinds {
+  int passive{}, item{}, shot{};
+};
+
+[[nodiscard]] inline auto normalized_layer(int priority, int capacity) noexcept -> double {
+  return capacity > 1 ? static_cast<double>(priority) / (capacity - 1) : 0.;
+}
+
+// Only consecutive work from the same motion pool can be submitted together.
+// At each flush, callbacks may release or recycle the next object's slot.
+template<bool Observe>
+void advance_objects(
+  auto&       world,
+  auto&       objects,
+  auto&       batch,
+  ObjectKinds kinds,
+  auto        events,
+  auto        submit,
+  auto        fallback,
+  auto        mark,
+  auto        position
+) {
+  auto& shots  = batch.plans.motion;
+  auto& items  = batch.items.motion;
+  batch.active = true;
+  ecs::Motion* pending{};
+  auto         flush = [&] {
+    if (auto* pool = std::exchange(pending, nullptr)) submit(*pool, pool == &items);
+  };
+  for (std::size_t row = 0; row < world.count(Observe); ++row) {
+    auto index = world.work(row, Observe);
+    if (index >= world.size()) continue;
+    auto id = world.ordered(index);
+    if (id > static_cast<unsigned>(std::numeric_limits<int>::max())) continue;
+    if constexpr (Observe) {
+      if (objects.Sprite(id)) {
+        mark(id, kinds.passive, false);
+        flush();
+        continue;
+      }
+    }
+    auto  ticket = world.current(id);
+    int   key    = static_cast<int>(id);
+    bool  item = objects.Item(id), shot = objects.Shot(id);
+    auto* obj = item || shot ? nullptr : objects.GetObjectPointer(key);
+    if (!item && !shot && (!obj || obj->IsDeleted())) continue;
+    int type = item ? kinds.item : shot ? objects.shot_type(key) : obj->GetObjectType();
+    if constexpr (Observe) mark(id, type, item || shot);
+    auto* pool = item ? &items : &shots;
+    if (pending && pending != pool) {
+      flush();
+      if (!world.valid(id, ticket)) continue;
+    }
+    if (!events() && (item || type == kinds.shot)) {
+      auto* moving = objects.Movement(key);
+      if (moving) {
+        if constexpr (Observe) position(*moving);
+        if (moving->batchable()) {
+          auto address = moving->address();
+          auto i       = objects.Index(id);
+          auto selected =
+            item
+              ? batch_item(
+                  objects.items_,
+                  i,
+                  *moving,
+                  [&] { return pool->select({address.id, address.generation}, index); },
+                  [&] { moving->_Move(true); }
+                )
+              : batch_shot(objects.shots_, i, *moving, batch.extras.pending.find(id), [&](bool delayed, bool terminal) {
+            return pool->select({address.id, address.generation}, index, {delayed, terminal});
+          });
+          if (selected) {
+            pending = pool;
+            continue;
+          }
+        }
+      }
+    }
+    flush();
+    if (!world.valid(id, ticket) || index >= world.size() || world.ordered(index) != id) continue;
+    fallback(index, type, item || type == kinds.shot, item || shot);
+    if (shot) objects.TickShot(key);
+    else if (item) objects.TickItem(key);
+  }
+  flush();
+  shots.reset_selection();
+  items.reset_selection();
+  batch.active = false;
 }
 }  // namespace engine::stg

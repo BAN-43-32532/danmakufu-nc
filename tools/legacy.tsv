@@ -598,7 +598,7 @@ include	tests/shader.cpp	../source/GcLib/directx/HLSL.hpp	1
 include	tests/vulkan.cpp	../source/GcLib/directx/HLSL.hpp	1
 include	tests/world.cpp	gstd/ScriptClient.hpp	1
 loc	source/GcLib/	-	11671
-loc	source/TouhouDanmakufu/	-	8800
+loc	source/TouhouDanmakufu/	-	8757
 symbol	source/GcLib/directx/DirectGraphics.cpp	DirectGraphics::AddDirectGraphicsListener	1
 symbol	source/GcLib/directx/DirectGraphics.cpp	DirectGraphics::BeginScene	1
 symbol	source/GcLib/directx/DirectGraphics.cpp	DirectGraphics::ClearRenderTarget	2

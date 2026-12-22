@@ -10,7 +10,12 @@ import dnc.engine.stg.actors;
 import dnc.engine.stg.motion;
 
 export namespace engine::script {
-[[nodiscard]] auto          bounded_increment(std::int64_t current, double amount) noexcept -> std::int64_t;
+struct CounterUpdate {
+  std::int64_t current{};
+  double       amount{};
+};
+
+[[nodiscard]] auto          bounded_increment(CounterUpdate update) noexcept -> std::int64_t;
 inline constexpr std::array pause_marker{dx_constant<0>("__stgPauseFunction__")};
 inline constexpr std::array end_marker{dx_constant<0>("__stgEndFunction__")};
 inline constexpr std::array save_marker{dx_constant<0>("__stgReplaySaveFunction__")};
@@ -270,7 +275,7 @@ class StgControlBindings {
     if (stageController == nullptr) return;
 
     auto info = stageController->GetStageInformation();
-    if (info != nullptr) info->AddScore(bounded_increment(info->GetScore(), inc));
+    if (info != nullptr) info->AddScore(bounded_increment({info->GetScore(), inc}));
   }
 
   auto Func_GetGraze() -> double {
@@ -290,7 +295,7 @@ class StgControlBindings {
     if (stageController == nullptr) return;
 
     auto info = stageController->GetStageInformation();
-    if (info != nullptr) info->AddGraze(bounded_increment(info->GetGraze(), inc));
+    if (info != nullptr) info->AddGraze(bounded_increment({info->GetGraze(), inc}));
   }
 
   auto Func_GetPoint() -> double {
@@ -310,7 +315,7 @@ class StgControlBindings {
     if (stageController == nullptr) return;
 
     auto info = stageController->GetStageInformation();
-    if (info != nullptr) info->AddPoint(bounded_increment(info->GetPoint(), inc));
+    if (info != nullptr) info->AddPoint(bounded_increment({info->GetPoint(), inc}));
   }
 
   auto Func_IsReplay() -> bool {

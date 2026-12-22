@@ -1,5 +1,6 @@
 #include "StgStageScript.hpp"
 import std;
+import dnc.engine.stg.controller;
 #include "../../GcLib/gstd/Order.hpp"
 #include "StgItem.hpp"
 #include "StgPlayer.hpp"
@@ -163,7 +164,7 @@ static_assert(StgStageScript::OBJ_LOOSE_LASER==StgStageScript::OBJ_SHOT+int(Shot
 static_assert(StgStageScript::OBJ_STRAIGHT_LASER==StgStageScript::OBJ_SHOT+int(ShotView::Beam::straight));
 static_assert(StgStageScript::OBJ_CURVE_LASER==StgStageScript::OBJ_SHOT+int(ShotView::Beam::curve));
 int StgStageScriptObjectManager::AddNormal(_int64 owner,bool active,ShotView::Beam form){
-    auto pri=double(stageController_->GetStageInformation()->GetShotObjectPriority())/(GetRenderBucketCapacity()-1);
+    auto pri=engine::stg::normalized_layer(stageController_->GetStageInformation()->GetShotObjectPriority(),GetRenderBucketCapacity());
     return insert_shot(owner,active,pri,form);
 }
 int StgStageScriptObjectManager::insert_shot(_int64 owner,bool active,double pri,ShotView::Beam form){
@@ -203,7 +204,9 @@ MotionState* StgStageScriptObjectManager::Movement(int id, Slot slot){
 }
 double StgStageScriptObjectManager::BodyAxis(int id,bool y,std::optional<double> set){
     auto const slot=Resolve(id);
-    auto& mover=*Movement(id,slot);
+    auto* movement=Movement(id,slot);
+    if(!movement)return 0.;
+    auto& mover=*movement;
     if(set)SetAxis(mover,slot,y,*set);
     return y?mover.GetPositionY():mover.GetPositionX();
 }
@@ -220,7 +223,7 @@ int StgStageScriptObjectManager::AddItem(int type,_int64 owner){
     legacy_[id]=NULL;
     auto& mover=batch_->item_motion.emplace_back(stageController_);
     auto info = stageController_->GetStageInformation();
-    double pri = double(info->GetItemObjectPriority()) / (GetRenderBucketCapacity() - 1);
+    double pri = engine::stg::normalized_layer(info->GetItemObjectPriority(),GetRenderBucketCapacity());
     auto i=items_.append({id,owner,type,DirectGraphics::MODE_BLEND_ALPHA,pri,type==StgItemManager::ITEM_USER});
     world_.relocate(id,i);
     ++totalObjectCreateCount_;
@@ -263,30 +266,13 @@ void StgStageScriptObjectManager::WorkActive() {
     DxScriptObjectManager::WorkActive();
     return;
   }
-  auto& shots = batch_->plans.motion;
-  auto& items = batch_->items.motion;
-
-  struct Guard {
-    bool&   active;
-    Motion& shots;
-    Motion& items;
-
-    ~Guard() {
-      shots.reset_selection();
-      items.reset_selection();
-      active = false;
-    }
-  } guard{batch_->active, shots, items};
-
-  batch_->active  = true;
-  auto*   profile = woo::Profile::get();
-  Motion* pending = nullptr;
-  auto    flush   = [&] {
-    if (!pending) return;
+  auto* profile = woo::Profile::get();
+  auto submit = [&](Motion& pool, bool item) {
+    auto* pending = &pool;
     auto                 n = pending->selected();
     auto                 r = manager->GetShotAutoDeleteClipRect();
     engine::simd::Bounds bounds{double(r.left), double(r.top), double(r.right), double(r.bottom)};
-    if (pending == &items) {
+    if (item) {
       auto* graphics = DirectGraphics::GetBase();
       // Items use Woo's own 64-pixel clip margin and can enter from above.
       bounds         = {
@@ -302,69 +288,37 @@ void StgStageScriptObjectManager::WorkActive() {
       profile->parallel += parallel;
     }
     for (auto const& ev: pending->exceptions()) {
-      if(pending==&items){
+      if(item){
         if(Item(ev.handle.id)&&pending->slot(ev.handle))stageController_->GetItemManager()->Clip(ev.handle.id);
         continue;
       }
       if(Shot(ev.handle.id)&&pending->slot(ev.handle))ShotView(*this,ev.handle.id).check_end(ev.notified);
     }
-    pending = nullptr;
   };
-  bool const trace=woo::Order::active()!=nullptr;
-  if(profile)profile->passive+=world_.size()-world_.count(false);
-  auto walk=[&]<bool observe>(){
-  for (std::size_t row=0;row<world_.count(observe);++row){
-    auto i=world_.work(row,observe);
-    if constexpr(observe)if(Sprite(world_.ordered(i))){
-      woo::Order::mark(woo::Order::work,world_.ordered(i),DxScript::OBJ_SPRITE_2D);
-      flush(); // Only the trace consumes passive work markers and their relative retirement order.
-      continue;
-    }
-    auto id=world_.ordered(i);
-    bool item=Item(id), shot=Shot(id);
-    auto* obj=item||shot?nullptr:GetObjectPointer(id);
-    if(!item && !shot && (!obj||obj->IsDeleted()))continue;
-    int type=item?item_code:shot?shot_type(id):obj->GetObjectType();
-    if constexpr(observe){woo::Order::mark(woo::Order::work,id,type);
-      if(item||shot)tap->body(id,Ticket(id).generation,BodyAxis(id,false),BodyAxis(id,true));}
-    auto* pool=item?&items:&shots;
-    if (pending && pending != pool) flush();
-    if (!manager->EventsEnabled() && (item || type == StgStageScript::OBJ_SHOT)) {
-      auto* moving=Movement(id);
-      if constexpr(observe)woo::Order::xy(moving->GetPositionX(),moving->GetPositionY());
-      auto  h      = moving->address();
-      if (moving->batchable()) {
-        auto select = [&] { return pool->select({h.id, h.generation}, static_cast<Id>(i)); };
-        if (item) {
-          auto r=Index(id);
-          if(engine::stg::batch_item(items_,r,*moving,select,[&]{moving->_Move(true);})){
-            pending=pool;
-            continue;
-          }
-        } else {
-          auto r=Index(id);
-          if(engine::stg::batch_shot(shots_,r,*moving,batch_->extras.pending.find(id),[&](bool delayed,bool terminal){
-            return pool->select({h.id,h.generation},static_cast<Id>(i),{delayed,terminal});
-          })){
-            pending = pool;
-            continue;
-          }
-        }
-      }
-    }
-    flush();
-    auto keep = ActiveAt(i);
-    if (profile) {
+  auto fallback = [&](auto index, int type, bool motion, bool body) {
+    if(profile){
       ++profile->deferred;
       if(unsigned(type)<profile->slowTypes.size())++profile->slowTypes[type];
-      if(item||type==StgStageScript::OBJ_SHOT)++profile->motionFallback;
+      if(motion)++profile->motionFallback;
     }
-    if(shot)TickShot(id);else if(item)TickItem(id);else if(keep!=NULL&&!keep->IsDeleted())keep->Work();
-  }
+    if(!body){
+      auto keep=ActiveAt(index);
+      if(keep!=nullptr&&!keep->IsDeleted())keep->Work();
+    }
   };
-  if(trace)walk.operator()<true>();
+  auto mark=[&](auto id,int type,bool body){
+    woo::Order::mark(woo::Order::work,id,type);
+    if(body)tap->body(id,Ticket(id).generation,BodyAxis(id,false),BodyAxis(id,true));
+  };
+  auto position=[](auto& moving){woo::Order::xy(moving.GetPositionX(),moving.GetPositionY());};
+  auto events=[&]{return manager->EventsEnabled();};
+  if(profile)profile->passive+=world_.size()-world_.count(false);
+  engine::stg::ObjectKinds kinds{DxScript::OBJ_SPRITE_2D,item_code,StgStageScript::OBJ_SHOT};
+  auto walk=[&]<bool trace>(){
+    engine::stg::advance_objects<trace>(world_,*this,*batch_,kinds,events,submit,fallback,mark,position);
+  };
+  if(tap)walk.operator()<true>();
   else walk.operator()<false>();
-  flush();
 }
 StgStageScriptObjectManager::StgStageScriptObjectManager(StgStageController* stageController)
 {

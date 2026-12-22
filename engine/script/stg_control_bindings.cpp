@@ -3,9 +3,10 @@ import std;
 import dnc.engine.script.dx_bindings;
 
 namespace engine::script {
-auto bounded_increment(std::int64_t current, double amount) noexcept -> std::int64_t {
-  using Range = std::numeric_limits<std::int64_t>;
-  auto delta  = number<std::int64_t>(amount);
+auto bounded_increment(CounterUpdate update) noexcept -> std::int64_t {
+  auto [current, amount] = update;
+  using Range            = std::numeric_limits<std::int64_t>;
+  auto delta             = number<std::int64_t>(amount);
   if (current > 0) return std::min(delta, Range::max() - current);
   if (current < 0) return std::max(delta, Range::min() - current);
   return delta;
