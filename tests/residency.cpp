@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
-#include <directx/GraphicsSession.hpp>
+import dnc.engine.runtime.graphics;
+import dnc.engine.render_session;
 import std;
 import dnc.engine.graphics;
 import dnc.engine.image;
@@ -17,8 +18,16 @@ auto check(bool ok, std::source_location loc = std::source_location::current()) 
   }
 }
 
+constexpr engine::session::RenderHooks hooks{
+  [](std::wstring const&) { check(false); },
+  [](std::string const&, bool) {},
+  [](std::size_t) {},
+  [] { return false; },
+  [] {}
+};
+
 auto make_image(std::uint8_t channel) {
-  std::shared_ptr<directx::GpuImage> image = std::make_unique<directx::GpuImage>();
+  std::shared_ptr<engine::preload::GpuImage> image = std::make_unique<engine::preload::GpuImage>();
   image->pixels = {64, 64, std::vector<std::uint8_t>(64 * 64 * 4, channel)};
   auto encoded  = engine::image::encode_bmp(image->pixels);
   check(bool(encoded));
@@ -34,13 +43,13 @@ auto restore_batch(std::string const& backend) -> void {
   engine::vfs::FileSystem vfs;
   engine::jobs::JobSystem jobs;
   check(bool(jobs.start({2})));
-  directx::GraphicsSession session;
+  engine::runtime::GraphicsHost session(hooks);
   session.width = session.height = 64;
   session.device = {.width = 64, .height = 64, .prefer_warp = backend != "vulkan"};
   session.request.name = backend;
   session.request.strict = true;
   check(session.start());
-  auto const root = std::filesystem::temp_directory_path() / ("dnc_warm_" + std::to_string(GetCurrentProcessId()));
+  auto const root = std::filesystem::temp_directory_path() / ("dnc_warm_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   std::filesystem::create_directories(root);
   engine::preload::PreloadManifest manifest;
   manifest.fonts.push_back({"Score 001122", {}});
@@ -94,13 +103,13 @@ auto restore_batch(std::string const& backend) -> void {
 }
 }  // namespace
 
-auto check_residency() -> void {
+int main() {
   for (auto name: {"d3d12", "d3d11", "vulkan"}) restore_batch(name);
   {
-    directx::GraphicsSession session;
+    engine::runtime::GraphicsHost session(hooks);
     session.device = {.width = 64, .height = 64, .prefer_warp = true};
     session.width = session.height = 64;
-    session.start();
+    check(session.start());
     auto       a = make_image(1), b = make_image(2);
     auto const h = session.resolve(a);
     check(h.generation && session.resolve(b).generation && !a->pixels.rgba.capacity());
@@ -114,7 +123,7 @@ auto check_residency() -> void {
     auto reused = make_image(1);
     check(session.resolve(reused) == h && !reused->pixels.rgba.capacity());
     check(session.resolve(reused, true).generation && !reused->pixels.rgba.capacity());
-    session.start();
+    check(session.start());
     check(session.resolve(reused).generation && !reused->pixels.rgba.capacity());
     for (std::uint8_t i = 2; i < 34; ++i) check(session.resolve(make_image(i)).generation != 0);
     session.scene(2);
@@ -145,7 +154,7 @@ auto check_residency() -> void {
     check(steps >= 32 && session.images.size() == 1 && session.resolve(reused).generation);
     check(session.finish_retirements() && !session.retirement.pending && !session.pacer.telemetry().debt);
     {
-      std::shared_ptr<directx::GpuImage> glyph_img = std::make_unique<directx::GpuImage>();
+      std::shared_ptr<engine::preload::GpuImage> glyph_img = std::make_unique<engine::preload::GpuImage>();
       glyph_img->glyph = true;
       glyph_img->page  = std::make_unique<std::vector<std::uint8_t>>(session.atlas.side() * session.atlas.side(), 128);
       auto const h1    = session.resolve(glyph_img);
@@ -159,7 +168,7 @@ auto check_residency() -> void {
       while (session.drain_retired_step()) {}
       check(session.old_pages.empty() && session.stale_maps.empty());
     }
-    check(!session.resolve(std::make_unique<directx::GpuImage>()).generation);
+    check(!session.resolve(std::make_unique<engine::preload::GpuImage>()).generation);
     std::printf("residency: LRU, restore, mip, 32 expired and 1 pinned, slack steps=%u\n", steps);
   }
 }

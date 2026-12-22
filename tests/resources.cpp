@@ -498,10 +498,8 @@ auto images() -> void {
 }
 }  // namespace
 
-auto check_residency() -> void;
 
 auto main() -> int {
-  check_residency();
   auto const root = fs::current_path() / ("resources-" + std::to_string(GetCurrentProcessId()));
   check(fs::create_directory(root));
   auto const nested = root / "created" / "nested";

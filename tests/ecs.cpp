@@ -4,17 +4,46 @@
 #include <cstring>
 #include <StgSystem.hpp>
 
-// Import the batch module after all Woo headers.
-#include <gstd/BatchContext.hpp>
 import std;
 import dnc.engine.session;
 import dnc.engine.image;
 import dnc.engine.preload;
+import dnc.engine.ecs;
+import dnc.engine.collision;
+import dnc.engine.stg.game;
+import dnc.engine.math;
+#undef GetObject
+namespace game=engine::stg::game;
+namespace collision=engine::collision;
+using DxSoundObject=engine::dx::Sound;
+using game::DxScript;
+using game::DxScriptObjectManager;
+using game::MotionDomain;
+using game::ShotContact;
+using game::ShotView;
+using game::StgComponent;
+using game::StgControlScript;
+using game::StgEnemyObject;
+using game::StgHitboxes;
+using game::StgIntersectionManager;
+using game::StgIntersectionObject;
+using game::StgIntersectionTarget;
+using game::StgIntersectionTarget_Circle;
+using game::StgIntersectionTarget_Line;
+using game::StgMoveObject;
+using game::StgMovePattern;
+using game::StgPackageScript;
+using game::StgStageItemScript;
+using game::StgStagePlayerScript;
+using game::StgStageScript;
+using game::StgStageScriptObjectManager;
+using game::StgStageShotScript;
+using game::StgStageSystemScript;
 
 namespace {
 using namespace engine::ecs;
 using Clock   = std::chrono::steady_clock;
-using Target = ref_count_ptr<StgIntersectionTarget>::unsync;
+using Target = std::shared_ptr<StgIntersectionTarget>;
 using Targets = std::vector<Target>;
 using enum collision::Channel;
 
@@ -87,7 +116,7 @@ struct Ball: StgIntersectionTarget_Circle {
   explicit Ball(int index): id(index) {}
 
   void place(double x, double y, double r) {
-    DxCircle c(x, y, r);
+    game::DxCircle c(x, y, r);
     SetCircle(c);
   }
 };
@@ -99,7 +128,7 @@ struct Observer: StgIntersectionObject {
   Ball*            change{};
 
   void Intersect(Target, Target other) override {
-    seen.push_back(static_cast<Ball*>(other.GetPointer())->id);
+    seen.push_back(static_cast<Ball*>(other.get())->id);
     if (change) {
       change->place(10, 10, 1);
       change = nullptr;
@@ -109,11 +138,11 @@ struct Observer: StgIntersectionObject {
 
 void callbacks() {
   struct Silent:StgIntersectionObject{void Intersect(Target,Target)override{}};
-  ref_count_ptr<Silent>::unsync silent=new Silent();
+  std::shared_ptr<Silent> silent=std::make_unique<Silent>();
   StgIntersectionManager manager(640,480);
-  ref_count_ptr<Observer>::unsync observer=new Observer();
+  std::shared_ptr<Observer> observer=std::make_unique<Observer>();
   auto* q=new Ball(-1);
-  q->SetObject(ref_count_weak_ptr<Observer>::unsync(observer));
+  q->SetObject(std::weak_ptr<Observer>(observer));
   q->SetTargetType(StgIntersectionTarget::TYPE_PLAYER);
   q->place(10,10,2);
   manager.AddTarget(Target(q));
@@ -122,15 +151,15 @@ void callbacks() {
     ball->place(i%2?30:10,10,1);
     ball->SetTargetType(StgIntersectionTarget::TYPE_ENEMY_SHOT);
     if(i==1)observer->change=ball;
-    ball->SetObject(ref_count_weak_ptr<Silent>::unsync(silent));
+    ball->SetObject(std::weak_ptr<Silent>(silent));
     manager.AddTarget(Target(ball));
   }
   manager.Work();
   check(observer->seen.size()==151 && observer->seen[1]==1 && observer->seen.back()==298);
   auto* line=new Beam();
-  DxWidthLine segment(0,10,20,10,1);
+  game::DxWidthLine segment(0,10,20,10,1);
   line->SetLine(segment);
-  line->SetObject(ref_count_weak_ptr<Observer>::unsync(observer));
+  line->SetObject(std::weak_ptr<Observer>(observer));
   line->SetTargetType(StgIntersectionTarget::TYPE_ENEMY_SHOT);
   manager.AddTarget(Target(line));
   observer->seen.clear();
@@ -138,7 +167,7 @@ void callbacks() {
     auto* ball=new Ball(i);
     ball->place(i%2&&i!=1?90:10,10,1);
     ball->SetTargetType(StgIntersectionTarget::TYPE_PLAYER);
-    ball->SetObject(ref_count_weak_ptr<Silent>::unsync(silent));
+    ball->SetObject(std::weak_ptr<Silent>(silent));
     manager.AddTarget(Target(ball));
   }
   manager.Work();
@@ -163,7 +192,7 @@ struct ComparisonSpace {
   Targets parents_a, parents_b;
 
   void insert(Target const& t,bool player){
-    auto& c=static_cast<Ball*>(t.GetPointer())->GetCircle();
+    auto& c=static_cast<Ball*>(t.get())->GetCircle();
     double x=-100.,y=-100.,size=840.;
     unsigned node=0;
     for(int level=0;level<4;++level){
@@ -221,7 +250,8 @@ struct ComparisonSpace {
       Target a = left[i], b = right[i];
       left[i]  = NULL;
       right[i] = NULL;
-      if (!DxMath::IsIntersected(static_cast<Ball*>(a.GetPointer())->GetCircle(),static_cast<Ball*>(b.GetPointer())->GetCircle())) continue;
+      auto const ca=static_cast<Ball*>(a.get())->GetCircle(),cb=static_cast<Ball*>(b.get())->GetCircle();
+      if (!collision::intersect(collision::Circle{ca.x,ca.y,ca.radius},collision::Circle{cb.x,cb.y,cb.radius})) continue;
       auto x = a->GetObject(), y = b->GetObject();
       if (x != NULL) {
         x->Intersect(a, b);
@@ -245,7 +275,7 @@ struct Scene {
   ComparisonSpace                  space;
   collision::Frame frame{{640,480}};
   Targets                          shots, probes;
-  ref_count_ptr<Observer>::unsync  observer = new Observer();
+  std::shared_ptr<Observer>  observer = std::make_unique<Observer>();
   std::vector<Body>                state;
   std::vector<Id>                  priorities, draw;
   std::vector<std::list<Id>>       buckets{101};
@@ -265,7 +295,7 @@ struct Scene {
     for (int i = 0; i < 17; ++i) {
       auto* b = new Ball(-1);
       b->place(32 + 20 * i, 224, 18);
-      b->SetObject(ref_count_weak_ptr<Observer>::unsync(observer));
+      b->SetObject(std::weak_ptr<Observer>(observer));
       probes.emplace_back(b);
     }
   }
@@ -298,13 +328,13 @@ struct Scene {
     for (auto& q:probes){
       if(old)space.insert(q,true);
       else{
-        auto& c=static_cast<Ball*>(q.GetPointer())->GetCircle();
+        auto& c=static_cast<Ball*>(q.get())->GetCircle();
         check(frame.push_circle(player_enemy,collision::Side::a,{c.GetX(),c.GetY(),c.GetR()},{}).valid());
       }
     }
     for(Id i=0;i<shots.size();++i){
       if(old){
-        static_cast<Ball*>(shots[i].GetPointer())->place(state[i].x,state[i].y,3.);
+        static_cast<Ball*>(shots[i].get())->place(state[i].x,state[i].y,3.);
         space.insert(shots[i],false);
       }else{
         auto b=moves.result(*moves.slot(handles[i]));
@@ -355,7 +385,7 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
   for (int f = 0; f < rounds + 4; ++f) {
     for (std::size_t k = 0; k < plans.size(); ++k) {
       auto              j = (k + static_cast<unsigned>(f)) % plans.size();
-      woo::BatchContext ctx(plans[j], jobs);
+      game::Services api; api.plan=plans[j]; api.jobs=&jobs; game::SessionScope scope(api);
       auto              t = scenes[j]->step(plans[j], jobs, j == 0, labels[j] == "ordered");
       if (f >= 4) stats[j].push_back(t);
     }
@@ -528,8 +558,8 @@ void enemy_points() {
     Enemy() : StgEnemyObject(nullptr) { idObject_ = 37; }
   };
   StgIntersectionManager manager(640, 480);
-  ref_count_ptr<Enemy>::unsync enemy = new Enemy();
-  ref_count_weak_ptr<Enemy>::unsync weak(enemy);
+  std::shared_ptr<Enemy> enemy = std::make_unique<Enemy>();
+  std::weak_ptr<Enemy> weak(enemy);
   auto* ball = new Ball(0);
   ball->place(13, 17, 3);
   ball->SetObject(weak);
@@ -552,7 +582,7 @@ void enemy_points() {
 }
 
 void retained_contact(engine::world::Beam form) {
-  gstd::ref_count_ptr<ShotContact>::unsync retained;
+  std::shared_ptr<ShotContact> retained;
   {
     StgStageScriptObjectManager world(nullptr);
     world.SetMaxObject(1);
@@ -619,12 +649,15 @@ struct RegistryProbe : T {
 };
 
 void stage_bindings() {
+  gstd::FileManager files;
+  check(files.Initialize());
+  game::context().client=gstd::client_services();
   using namespace engine::script;
   struct Stage : StgStageScript {
     Stage() : StgStageScript(nullptr) {}
     auto const& entries() const { return func_; }
   } stage;
-  constexpr auto managed = directx::ManagedScript::bindings;
+  constexpr auto managed = game::ManagedScript::bindings;
   static_assert(managed.size()==13);
   auto has_direct=[](auto const& entry){return entry.direct!=nullptr;};
   check(has_direct(managed[6]) && !has_direct(managed[7]) && managed[7].return_kind == engine::script::Kind::empty);
@@ -653,8 +686,6 @@ void stage_bindings() {
         fn.name == "ObjMove_SetPosition" || fn.name == "IsPermitPlayerShot") check(fn.direct);
   }
   check(numeric == 11 && patterns == 7);
-  gstd::FileManager files;
-  check(files.Initialize());
   auto const path = std::filesystem::absolute("stage_bindings.dat");
   std::ofstream(path, std::ios::binary) << "ArchiveFile" << std::string(9, '\0');
   stage.SetSource(std::string("let a = 0;"));
@@ -667,14 +698,14 @@ void stage_bindings() {
   check(stage.Func_AddArchiveFile(key) && files.IsArchiveMounted(path.wstring()));
   check(files.RemoveArchiveFile(path.wstring()) && std::filesystem::remove(path));
   check(!stage.Func_AddArchiveFile(key));
-  gstd::ref_count_ptr<StgStageScriptObjectManager> world = new StgStageScriptObjectManager(nullptr);
+  std::shared_ptr<StgStageScriptObjectManager> world = std::make_unique<StgStageScriptObjectManager>(nullptr);
   world->SetMaxObject(4);
   stage.SetObjectManager(world);
   auto id = world->insert_shot(0, true, .5);
   stage.Func_ObjMove_SetPosition({id, 1.25, -4.5});
   check(stage.Func_ObjMove_GetX(id) == 1.25 && stage.Func_ObjMove_GetY(id) == -4.5);
   stage.Func_ObjShot_SetDamage({id, 2.75});
-  check(ShotView(*world.GetPointer(), id).GetDamage() == 2.75);
+  check(ShotView(*world.get(), id).GetDamage() == 2.75);
 }
 
 void reservation_lifetime(){
@@ -719,15 +750,16 @@ void reservation_lifetime(){
   check(world.Shot(child));
 }
 
-struct LoadTest final:directx::ManagedScript{
-  LoadTest(){typeScript_=0;}
+struct LoadTest final:game::ManagedScript{
+  LoadTest():game::ManagedScript(gstd::client_services()){typeScript_=0;}
   void enable_main_thread() { commonDataManager_ = std::make_unique<gstd::ScriptCommonDataManager>(GetCurrentThreadId()); }
   void extra(){add_function("TestRand",Func_Rand,2);}
   auto* vm(){return machine_;}
   bool starting() const{return starting_.load(std::memory_order_acquire);}
 };
-struct LoadManager final:directx::ScriptManager{
-  std::shared_ptr<directx::ManagedScript> Create(int) override{
+struct LoadManager final:game::ScriptManager{
+  LoadManager(){make.emplace([this](int type){return Create(type);});}
+  std::shared_ptr<game::ManagedScript> Create(int){
     auto child=std::make_unique<LoadTest>();
     child->SetScriptManager(this);
     return child;
@@ -739,6 +771,7 @@ void loading_contract(){
   check(fs::create_directory(root));
   gstd::FileManager files;
   check(files.Initialize());
+  game::context().client=gstd::client_services();
   LoadManager manager;
   auto a=root/"a.dnh",b=root/"b.dnh",inc=root/"inc.txt";
   std::ofstream(b)<<"@Initialize {SetScriptResult(42);}\n";
@@ -856,7 +889,7 @@ void lifetime() {
     xy.SetSpeedY(1.);
     escaped.AddPattern(0, xy);
     escaped.GetPattern()->SetAccelerationX(1.);
-    escaped._Move();
+    escaped.stage_Move();
     check(escaped.GetPositionX() == 21. && escaped.GetPositionY() == 1. && escaped.GetSpeed() == std::sqrt(10.));
     {
       StgMoveObject short_lived(nullptr);
@@ -883,9 +916,9 @@ void lifetime() {
     polar.SetSpeed(1.);
     reused.AddPattern(1, polar);
     reused.AddPattern(1, xy);
-    reused._Move();
+    reused.stage_Move();
     check(reused.GetPositionX() == 9.);
-    reused._Move();
+    reused.stage_Move();
     check(reused.GetPositionX() == 11. && reused.GetPositionY() == 1. && !domain.plans.pending(8));
   }
   check(!escaped.Bound() && escaped.GetPositionX() == 21. && extra.Get().circles.size() == 1);
@@ -945,18 +978,18 @@ void schedule(engine::jobs::JobSystem& jobs) {
 void queries(engine::jobs::JobSystem& jobs, bool bench) {
   engine::simd::Plan plan;
   check(plan.select("auto"));
-  woo::BatchContext ctx(plan, jobs);
+  game::Services api; api.plan=plan; api.jobs=&jobs; game::SessionScope scope(api);
   Scene             scene(4096);
   for (std::size_t i = 0; i < scene.shots.size(); ++i) {
     auto& b = scene.state[i];
-    static_cast<Ball*>(scene.shots[i].GetPointer())->place(b.x, b.y, 3.);
+    static_cast<Ball*>(scene.shots[i].get())->place(b.x, b.y, 3.);
   }
   for(unsigned rows:{1u,2u,8u,16u,32u,64u,128u}){
     std::vector<int> expected;
     for(auto pitch:{0.,21.,32.}){
       collision::Frame frame({640,480},pitch);
       for(unsigned i=0;i<rows;++i){
-        auto& c=static_cast<Ball*>(scene.probes[i%scene.probes.size()].GetPointer())->GetCircle();
+        auto& c=static_cast<Ball*>(scene.probes[i%scene.probes.size()].get())->GetCircle();
         check(frame.push_circle(player_enemy,collision::Side::a,{c.GetX(),c.GetY(),c.GetR()},{i}).valid());
       }
       for(Id i=0;i<scene.state.size();++i){
@@ -1160,6 +1193,7 @@ void sound_bridge(gstd::FileManager& files, directx::TextureManager& textures) {
     auto pending() const { return mapReservedSound_.size(); }
   };
   struct Script final : DxScript {
+    Script():DxScript(gstd::client_services()) {}
     auto& vm() { return *machine_; }
     auto paths() const { return texturePaths_.size(); }
     auto raw() const { return texturePaths_.at(U"").raw; }
@@ -1175,17 +1209,22 @@ void sound_bridge(gstd::FileManager& files, directx::TextureManager& textures) {
   gstd::Logger::SetTop(&log);
   DirectSoundManager audio;
   check(audio.Initialize(nullptr, true));
+  game::Services device;
+  device.services.sounds=audio.catalog();
+  device.sound.emplace([&audio](auto const& path,bool create){return audio.GetPlayer(path,create);});
+  device.services.textures=&textures.catalog;
+  device.image.emplace([&textures](auto const& path,engine::dx::ImageRequest){return textures.AcquireCanonical(path);});
   auto const file = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
   check(!files.AddArchiveFile(file.wstring()) && log.archive_errors==1);
   auto const copy = std::filesystem::temp_directory_path() / ("bridge_" + std::to_string(GetCurrentProcessId()) + ".wav");
   check(std::filesystem::copy_file(file, copy, std::filesystem::copy_options::overwrite_existing));
   auto const a = file.generic_wstring(), b = copy.generic_wstring();
   {
-    DxSoundObject survivor;
+    DxSoundObject survivor; survivor.device=&device;
     {
-      DxSoundObject first;
+      DxSoundObject first; first.device=&device;
       check(first.Load(a));
-      first.Play();
+      check(first.play());
       check(survivor.Load(a) && first.GetPlayer() == survivor.GetPlayer() && survivor.GetPlayer()->IsPlaying());
     }
     auto old = survivor.GetPlayer();
@@ -1197,23 +1236,25 @@ void sound_bridge(gstd::FileManager& files, directx::TextureManager& textures) {
   {
     auto first = audio.GetPlayer(a), second = audio.GetPlayer(b);
     {
-      DxSoundObject obj;
+      DxSoundObject obj; obj.device=&device;
       check(obj.Load(a));
-      obj.Play();
+      check(obj.play());
       check(obj.Load(b) && first->IsPlaying());
-      obj.Play();
+      check(obj.play());
       check(second->IsPlaying());
     }
     check(first->IsPlaying() && !second->IsPlaying());
-    DxSoundObject other;
+    DxSoundObject other; other.device=&device;
     check(other.Load(a) && !other.Load(L"") && other.GetPlayer() == NULL && first->IsPlaying());
     first->Delete();
   }
-  gstd::ref_count_ptr<Manager> manager = new Manager();
+  std::shared_ptr<Manager> manager = std::make_unique<Manager>();
   Script script;
+  manager->device=&device;
+  script.connect(device);
   script.SetObjectManager(manager);
-  script.SetSource(std::string("let a=0;"));
-  script.Compile();
+  check(script.SetSource(std::string("let a=0;")));
+  check(script.Compile());
   auto& vm = script.vm();
   auto const id = script.Func_ObjSound_Create();
   check(script.Func_ObjSound_Load(vm, id, a).as_boolean());
@@ -1227,6 +1268,7 @@ void sound_bridge(gstd::FileManager& files, directx::TextureManager& textures) {
   check(!player->IsPlaying() && !player->Play());
   for (int mode : {0, 1, 2}) {
     auto owner = std::make_unique<Script>();
+    owner->connect(device);
     owner->SetObjectManager(manager);
     check(owner->Func_LoadSound(a));
     auto cached = audio.GetPlayer(a);
@@ -1285,18 +1327,24 @@ void sound_bridge(gstd::FileManager& files, directx::TextureManager& textures) {
 }
 
 void check_texture_bindings(TextureProbe& textures, gstd::FileManager& files) {
-  struct Script final : directx::DxScript {
+  struct Script final : game::DxScript {
+    Script():game::DxScript(gstd::client_services()) {}
     auto vm() { return machine_; }
     auto paths() const { return texturePaths_.size(); }
-  } script;
-  script.SetSource(std::string("let a=0;"));
-  script.Compile();
+  };
+  game::Services device;
+  Script script;
+  device.services.textures=&textures.catalog;
+  device.image.emplace([&textures](auto const& path,engine::dx::ImageRequest){return textures.AcquireCanonical(path);});
+  script.connect(device);
+  check(script.SetSource(std::string("let a=0;")));
+  check(script.Compile());
   auto& objects = script.Objects();
   auto first = objects.AddSprite(1);
   auto second = objects.AddSprite(1);
   auto bind = [&](int id, gstd::value const& key) {
     std::array args{script.CreateRealValue(id), key};
-    Script::Func_ObjPrimitive_SetTexture(script.vm(), 2, args.data());
+    script.Func_ObjPrimitive_SetTexture(id, args[1]);
     return objects.Row(id).GetTexture();
   };
 
@@ -1334,11 +1382,11 @@ void check_texture_bindings(TextureProbe& textures, gstd::FileManager& files) {
   check(bind(first, script.CreateStringValue(name)) == weak.lock() && script.paths() == 1);
   check(bind(first, key) == weak.lock());
   check(weak.lock()->GetWidth() == 4 && weak.lock()->GetHeight() == 2);
-  check(Script::Func_LoadTexture(script.vm(), 1, &key).as_boolean());
+  check(script.Func_LoadTexture(key.as_string()));
   auto target = textures.CreateRenderTarget(L"override");
   textures.Add(name, target);
   check(bind(first, key) == weak.lock());
-  Script::Func_RemoveTexture(script.vm(), 1, &key);
+  script.Func_RemoveTexture(key.as_string());
   check(bind(first, key) == target->SharedData());
   textures.Release(name);
   check(bind(first, key) == weak.lock());
@@ -1463,7 +1511,54 @@ void graphics_pipeline(directx::GraphicsSession& session) {
   check(batch.size()==3 && batch.back().scratch.size()==6);
 }
 
+void shader_file_cache() {
+  struct Manager : directx::ShaderManager {
+    auto programs() const -> auto const& { return programs_; }
+  };
+  struct Effect : directx::Shader {
+    int passes() { return _Begin(); }
+  };
+  gstd::FileManager files;
+  check(files.Initialize());
+  game::context().client=gstd::client_services();
+  directx::DirectGraphics graphics;
+  check(graphics.Initialize(nullptr));
+  Manager manager;
+  check(manager.Initialize());
+  auto const dir = std::filesystem::path("script_shader_test");
+  check(std::filesystem::create_directory(dir));
+  auto const path = dir / "cached.fx";
+  auto const key = path.generic_wstring();
+  std::ofstream(path) << R"(
+    float4 shade() : COLOR0 { return float4(1,0,0,1); }
+    technique red { pass p0 { PixelShader = compile ps_2_0 shade(); } }
+  )";
+  {
+    Effect first;
+    check(first.CreateFromFile(key));
+    check(first.SetTechnique("red") && first.passes() == 1);
+    check(manager.IsDataExists(key) && manager.programs().size() == 1);
+  }
+  check(!manager.IsDataExists(key));
+  auto const original = manager.programs().at(key);
+  check(std::filesystem::remove(path));
+  {
+    // No source remains to re-read. Exercise normalization and CPU-only reuse.
+    Effect second;
+    check(second.CreateFromFile(L"script_shader_test\\unused\\..\\cached.fx"));
+    check(second.SetTechnique("red") && second.passes() == 1);
+    check(manager.IsDataExists(key) && manager.programs().size() == 1);
+    check(manager.programs().at(key) == original);
+  }
+  check(!manager.IsDataExists(key));
+  manager.Clear();
+  check(manager.programs().empty());
+  check(manager.CreateFromFile(key) == nullptr);
+  check(std::filesystem::remove(dir));
+}
+
 void check_async_and_render_object() {
+  shader_file_cache();
   directx::Sprite2D sprite;
   sprite.SetTexture(static_cast<directx::Texture*>(nullptr), 1);
   sprite.SetTexture(static_cast<directx::Texture*>(nullptr), -1);
@@ -1472,6 +1567,7 @@ void check_async_and_render_object() {
 
   gstd::FileManager files;
   check(files.Initialize());
+  game::context().client=gstd::client_services();
   directx::DirectGraphics       graphics;
   directx::DirectGraphicsConfig config;
   config.SetScreenWidth(64);
@@ -1524,13 +1620,14 @@ void session_test_script_and_fps() {
   gstd::script_engine::Installation install{core.runtime};
   gstd::FileManager files;
   check(files.Initialize());
+  game::context().client=gstd::client_services();
   struct Gate {
     std::atomic<bool> entered{}, release{};
     bool              main_ran{}, final_ran{};
   };
-  struct ProbeScript final : directx::ManagedScript {
+  struct ProbeScript final : game::ManagedScript {
     Gate& gate;
-    ProbeScript(Gate& g, int type) : gate(g) {
+    ProbeScript(Gate& g, int type) : game::ManagedScript(gstd::client_services()), gate(g) {
       typeScript_ = type;
       add_function("ProbeEnter", [](gstd::script_machine* m, int, gstd::value const*) {
         auto& target = static_cast<ProbeScript*>(m->data)->gate;
@@ -1549,8 +1646,8 @@ void session_test_script_and_fps() {
       }, 0);
     }
   };
-  struct ProbeMgr final : directx::ScriptManager {
-    std::shared_ptr<directx::ManagedScript> Create(int) override { return {}; }
+  struct ProbeMgr final : game::ScriptManager {
+    std::shared_ptr<game::ManagedScript> Create(int) { return {}; }
   } mgr;
   auto path = std::filesystem::temp_directory_path() / (L"dnh_bg_close_" + std::to_wstring(GetCurrentProcessId()) + L".dnh");
   struct Cleanup {
@@ -1568,6 +1665,7 @@ void session_test_script_and_fps() {
     std::shared_ptr<ProbeScript> script = std::make_unique<ProbeScript>(gate, type);
     script->SetScriptManager(&mgr);
     auto id = mgr.LoadScript(path.wstring(), script);
+    check(id >= 0 && !script->IsError());
     std::jthread worker([&] { mgr.StartScript(id); });
     gate.entered.wait(false, std::memory_order_acquire);
     check(on_pause(id, script));
@@ -1643,7 +1741,7 @@ int main(int argc, char** argv) {
   engine::jobs::JobSystem jobs;
   check(bool(jobs.start()));
   {
-    woo::BatchContext ctx({}, jobs);
+    game::Services api; api.plan={}; api.jobs=&jobs; game::SessionScope scope(api);
     callbacks();
   }
   schedule(jobs);

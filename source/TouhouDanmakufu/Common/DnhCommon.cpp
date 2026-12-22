@@ -3,9 +3,6 @@ import std;
 #include "DnhGcLibImpl.hpp"
 import dnc.engine.unicode;
 import dnc.engine.platform;
-/**********************************************************
-//ErrorDialog
-**********************************************************/
 bool ErrorDialog::ShowModal(std::wstring msg)
 {
 	if (headless) return false;

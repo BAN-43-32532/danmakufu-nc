@@ -4,12 +4,13 @@ import std;
 #include "FrameProfile.hpp"
 #include "Script.hpp"
 
+import dnc.engine.stg.game;
 namespace gstd {
 auto script_hooks() noexcept -> ::engine::script::VmRuntimeHooks {
   using namespace ::engine::script;
   using Profile = woo::Profile;
   return {
-    .object_leaf = object_leaf,
+    .object_leaf = engine::stg::game::object_leaf,
     .observer = {
       .order_active = []() noexcept { return woo::Order::active()!=nullptr; },
       .order_mark_task = [](std::size_t thread,std::size_t pc) noexcept {

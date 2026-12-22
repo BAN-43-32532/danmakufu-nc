@@ -1,24 +1,18 @@
-#ifndef __TOUHOUDANMAKUFU_EXE_STG_SCENE__
-#define __TOUHOUDANMAKUFU_EXE_STG_SCENE__
-
+#pragma once
 #include "../Common/StgSystem.hpp"
-
-/**********************************************************
-//EStgSystemController
-**********************************************************/
+class StgSystemController : public TaskBase, public engine::stg::game::StgSystemController {
+public:
+  StgSystemController() { ended.emplace([this]{ DoEnd(); }); retry_handler.emplace([this]{ DoRetry(); }); }
+  void Work(){ engine::stg::game::StgSystemController::Work(); }
+  void Render(){ engine::stg::game::StgSystemController::Render(); }
+  virtual void DoEnd()=0;
+  virtual void DoRetry()=0;
+};
 class EStgSystemController : public StgSystemController {
-protected:
-	virtual void DoEnd();
-	virtual void DoRetry();
+  void DoEnd() override;
+  void DoRetry() override;
 };
-
-/**********************************************************
-//PStgSystemController
-**********************************************************/
 class PStgSystemController : public StgSystemController {
-protected:
-	virtual void DoEnd();
-	virtual void DoRetry();
+  void DoEnd() override;
+  void DoRetry() override;
 };
-
-#endif

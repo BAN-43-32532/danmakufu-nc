@@ -1,13 +1,9 @@
 #ifndef __DIRECTX_DIRECTINPUT__
 #define __DIRECTX_DIRECTINPUT__
-
 #include "DxConstant.hpp"
-
 import dnc.vendor.sdl;
 import dnc.engine.runtime.input;
 namespace gstd {struct EngineServices;}
-
-// Stable key IDs in scripts, replay data and config.dat.
 enum : int {
 	DIK_ESCAPE = 0x01,
 	DIK_1 = 0x02,
@@ -155,30 +151,21 @@ enum : int {
 	DIK_MAIL = 0xEC,
 	DIK_MEDIASELECT = 0xED,
 };
-
-
 import dnc.engine.platform.input_map;
 namespace directx {
-
 enum {
 	DI_MOUSE_LEFT   = 0,
 	DI_MOUSE_RIGHT  = 1,
 	DI_MOUSE_MIDDLE = 2,
 };
-
 enum {
 	KEY_FREE = 0, // キーが押されていない状態
 	KEY_PUSH = 1, // キーを押した瞬間
 	KEY_PULL = 2, // キーが離された瞬間
 	KEY_HOLD = 3, // キーが押されている状態
 };
-
-/**********************************************************
-//DirectInput
-**********************************************************/
 class DirectInput {
 	static DirectInput* thisBase_;
-
 public:
 	enum {
 		MAX_JOYPAD = 4,
@@ -186,65 +173,51 @@ public:
 		MAX_MOUSE_BUTTON = 4,
 		MAX_PAD_BUTTON = 16,
 	};
-
 public:
 	DirectInput();
   void BindInput(gstd::EngineServices& services);
 	virtual ~DirectInput();
 	static DirectInput* GetBase() { return thisBase_; }
-
 	virtual bool Initialize(HWND hWnd);
-
 	virtual void Update(); //キーをセットする
 	int GetKeyState(int key);
 	int GetMouseState(int button);
 	int GetPadState(int padNo, int button);
-
 	void OnEvent(const SDL_Event& event);
 	int GetMouseMoveX();
 	int GetMouseMoveY();
 	int GetMouseMoveZ();
 	POINT GetMousePosition();
-
 	void ResetInputState();
 	void ResetMouseState();
 	void ResetKeyState();
 	void ResetPadState();
-
 	int GetPadDeviceCount();
 	std::wstring GetPadDeviceInformation(int index);
-
 private:
-	friend class DxScript; HWND window_{}; std::unique_ptr<engine::runtime::InputHost> impl_;
+	public: auto native_input() noexcept { return impl_.get(); }
+private: HWND window_{}; std::unique_ptr<engine::runtime::InputHost> impl_;
 };
-
-/**********************************************************
-//VirtualKeyManager
-**********************************************************/
 class VirtualKeyManager;
 class VirtualKey : public engine::input::VirtualKey {
 public:
  VirtualKey(int keyboard,int padIndex,int padButton);
 };
-
 class VirtualKeyManager : public DirectInput {
 public:
 	VirtualKeyManager();
 	~VirtualKeyManager();
 	virtual void Update(); //キーをセットする
 	void ClearKeyState();
-
 	void AddKeyMap(int id, gstd::ref_count_ptr<VirtualKey> key) { mapKey_[id] = key; }
 	void DeleteKeyMap(int id) { mapKey_.erase(id); };
 	void ClearKeyMap() { mapKey_.clear(); };
 	int GetVirtualKeyState(int id);
 	gstd::ref_count_ptr<VirtualKey> GetVirtualKey(int id);
 	bool IsTargetKeyCode(int key);
-
 protected:
 	std::map<int, gstd::ref_count_ptr<VirtualKey>> mapKey_;
 	int _GetVirtualKeyState(int id);
 };
-
 } // namespace directx
 #endif

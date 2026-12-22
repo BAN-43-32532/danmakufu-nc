@@ -1,7 +1,5 @@
 #include "GcLibImpl.hpp"
 import std;
-#include "../Common/StgStageScript.hpp"
-#include "../Common/StgPackageScript.hpp"
 #include "../../GcLib/gstd/EngineServices.hpp"
 #include "../Common/StgSystem.hpp"
 import dnc.engine.unicode;
@@ -26,6 +24,8 @@ struct Compiler {
   Runtime runtime{{},PathProperty::GetModuleDirectory()+L"dnc_script_cache"};
   gstd::script_engine::Installation install{runtime};
   gstd::FileManager files;
+  engine::stg::game::Services api;
+  engine::stg::game::SessionScope scope{api};
   engine::shader::Cache cache{PathProperty::GetModuleDirectory()+L"dnc_shader_cache"};
   std::set<fs::path> paths;
   PrecompileSummary summary;
@@ -79,6 +79,7 @@ struct Compiler {
 
   template<class Script>
   Result<> compile(fs::path const& path) {
+    api.client=gstd::client_services();
     Script unit(nullptr);
     if (!unit.SetSourceFromFile(path.native()) || !unit.Compile())
         return failure(path, "script", engine::text::to_utf8(unit.GetErrorMessage()).value_or("script error"));
@@ -90,20 +91,20 @@ struct Compiler {
   }
 
   Result<> probe(fs::path const& path, int type) {
-    if (type == ScriptInformation::TYPE_PACKAGE) return compile<StgPackageScript>(path);
-    if (type == ScriptInformation::TYPE_PLAYER) return compile<StgStagePlayerScript>(path);
-    auto stage = compile<StgStageScript>(path);
+    if (type == ScriptInformation::TYPE_PACKAGE) return compile<engine::stg::game::StgPackageScript>(path);
+    if (type == ScriptInformation::TYPE_PLAYER) return compile<engine::stg::game::StgStagePlayerScript>(path);
+    auto stage = compile<engine::stg::game::StgStageScript>(path);
     if (type != ScriptInformation::TYPE_UNKNOWN) {
-      if (stage) (void)compile<StgStageSystemScript>(path);
+      if (stage) (void)compile<engine::stg::game::StgStageSystemScript>(path);
       return stage;
     }
     // Cache every compatible registry, even after a successful probe.
     bool ok = stage.has_value();
-    ok |= compile<StgPackageScript>(path).has_value();
-    ok |= compile<StgStageSystemScript>(path).has_value();
-    ok |= compile<StgStageShotScript>(path).has_value();
-    ok |= compile<StgStageItemScript>(path).has_value();
-    ok |= compile<StgStagePlayerScript>(path).has_value();
+    ok |= compile<engine::stg::game::StgPackageScript>(path).has_value();
+    ok |= compile<engine::stg::game::StgStageSystemScript>(path).has_value();
+    ok |= compile<engine::stg::game::StgStageShotScript>(path).has_value();
+    ok |= compile<engine::stg::game::StgStageItemScript>(path).has_value();
+    ok |= compile<engine::stg::game::StgStagePlayerScript>(path).has_value();
     if (!ok) return stage;
     return {};
   }

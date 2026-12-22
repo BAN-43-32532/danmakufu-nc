@@ -1,21 +1,15 @@
 #ifndef __TOUHOUDANMAKUFU_EXE_GCLIBIMPL__
 #define __TOUHOUDANMAKUFU_EXE_GCLIBIMPL__
-
 #include "../Common/DnhGcLibImpl.hpp"
 #include "Constant.hpp"
-
-/**********************************************************
-//EApplication
-**********************************************************/
 import dnc.engine.session;
-
 engine::session::Step release_step(engine::session::EngineCore& owner);
 bool claim(engine::session::EngineCore& owner, engine::session::Step step);
 class EApplication : public Application {
 public:
+  std::unique_ptr<struct GameSession> game_;
   engine::session::EngineCore* owner{};
 	EApplication();
-
 public:
 	bool Start(HWND window) { main_window = window; return Initialize() && _Initialize(); }
 	bool Iterate() { return IsRun() && owner->begin_frame() && _Loop() && IsRun(); }
@@ -23,12 +17,10 @@ public:
 	gstd::EngineServices* context{};
 	HWND main_window{};
 	bool screenshot{}, initial_screen{true};
-
 protected:
 	bool _Initialize();
 	bool _Loop();
 	bool _Finalize();
-
 public:
  ~EApplication();
  bool sampling{};
@@ -52,21 +44,13 @@ public:
  DWORD              started    = 0;
  std::map<int, int> keys;
 };
-
-/**********************************************************
-//EDirectGraphics
-**********************************************************/
 class EDirectGraphics : public Singleton<EDirectGraphics>, public DirectGraphics {
 	friend Singleton<EDirectGraphics>;
-
 private:
 	EDirectGraphics();
-
-
 public:
 	~EDirectGraphics();
 	bool Initialize(HWND window) override;
 	void SetRenderStateFor2D(int blend);
 };
-
 #endif

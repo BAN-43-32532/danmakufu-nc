@@ -12,8 +12,6 @@
 #include "Texture.hpp"
 
 #include "TransitionEffect.hpp"
-#include "DxScript.hpp"
-#include "ScriptManager.hpp"
 
 #include "DirectInput.hpp"
 #include "DirectSound.hpp"

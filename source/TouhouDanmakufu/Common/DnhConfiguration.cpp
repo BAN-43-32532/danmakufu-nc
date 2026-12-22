@@ -2,10 +2,8 @@
 import std;
 import dnc.engine.unicode;
 #include "DnhCommon.hpp"
-
 DnhConfiguration::DnhConfiguration()
 	: Configuration(PathProperty::GetModuleDirectory(), codepageOverride) {}
-
 bool DnhConfiguration::LoadConfigFile()
 {
 	mapKey_.clear();
@@ -26,23 +24,16 @@ ref_count_ptr<VirtualKey> DnhConfiguration::GetVirtualKey(int id)
 		result = new VirtualKey(value->GetKeyCode(), value->GetPadIndex(), value->GetPadButton());
 	return result;
 }
-
 bool EDirectInput::Initialize(HWND hWnd)
 {
 	padIndex_ = 0;
-
 	VirtualKeyManager::Initialize(hWnd);
-
 	ResetVirtualKeyMap();
-
 	return true;
 }
 void EDirectInput::ResetVirtualKeyMap()
 {
 	ClearKeyMap();
-
-	//キー登録
 	DnhConfiguration* config = DnhConfiguration::GetInstance();
-
 	for (int id = KEY_LEFT; id <= KEY_PAUSE; ++id) AddKeyMap(id, config->GetVirtualKey(id));
 }

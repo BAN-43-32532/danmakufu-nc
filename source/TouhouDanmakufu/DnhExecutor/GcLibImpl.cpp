@@ -4,9 +4,24 @@ import std;
 #include "../../GcLib/gstd/FrameProfile.hpp"
 #include "StgScene.hpp"
 #include "System.hpp"
-#include "../Common/StgPackageController.hpp"
+import dnc.engine.stg.game;
 #include "../../GcLib/gstd/EngineServices.hpp"
 import dnc.engine.unicode;
+namespace game=engine::stg::game;
+
+struct Slow final: gstd::FpsControlObject {
+ std::shared_ptr<game::PseudoSlowInformation> value;
+ int GetFps() override{return value?value->GetFps():60;}
+};
+struct GameSession {
+ game::Services api;
+ game::SessionScope bind{api};
+ game::Counters counters;
+ game::Trace trace;
+ std::map<game::PseudoSlowInformation*,ref_count_ptr<gstd::FpsControlObject>> clocks;
+ std::optional<woo::Measure> timing;
+};
+
 
 EApplication::EApplication() = default;
 EApplication::~EApplication() = default;
@@ -106,7 +121,137 @@ bool EApplication::_Initialize()
   if(!claim(*owner,Step::tasks))return false;
 	if (!taskManager->Initialize()) return false;
 
-	SystemController* systemController = SystemController::CreateInstance();
+	  game_=std::make_unique<GameSession>();
+  auto& api=game_->api;
+  api.services={&textureManager->catalog,soundManager->catalog(),&graphics->session,input->native_input(),
+    graphics->GetCamera().GetPointer(),graphics->GetCamera2D().GetPointer()};
+  api.client=client_services();
+  api.jobs=&context->jobs;
+  api.plan=owner->config.plan;
+  api.pad=input->GetPadIndex();
+  if(auto* observer=woo::Order::active()){
+    api.trace=&game_->trace;
+    api.trace->scalar=observer->scalar;
+    api.trace->notify.emplace([observer](bool detail,game::Trace::Kind kind,std::uint64_t a,std::uint64_t b){
+       if(detail)observer->observe(kind,a,b);
+       else woo::Order::mark(static_cast<woo::Order::Kind>(kind),a,b);
+    });
+    api.observe.emplace([](engine::session::VertexStream s){woo::Order::mark(woo::Order::draw,static_cast<int>(s.primitive),s.count);});
+  }
+  if(woo::Profile::get())api.profile=&game_->counters;
+  api.phase.emplace([this](int phase){
+    game_->timing.reset();
+    if(phase)game_->timing.emplace(phase==1?woo::Profile::objects:woo::Profile::collisions);
+    if(auto* p=woo::Profile::get(); p&&!phase){
+       auto v=std::exchange(game_->counters,{});
+       p->moved+=v.moved;p->deferred+=v.deferred;p->parallel+=v.parallel;p->passive+=v.passive;
+       p->motionFallback+=v.motionFallback;p->candidates+=v.candidates;p->batches+=v.batches;
+       for(std::size_t i=0;i<std::min(v.slowTypes.size(),p->slowTypes.size());++i)p->slowTypes[i]+=v.slowTypes[i];
+    }
+  });
+  api.info.emplace([](auto const& message){Logger::WriteTop(message);});
+  api.failure.emplace([](auto const& message){RuntimeFailure::report(message);});
+  api.error.emplace([]{return RuntimeFailure::take();});
+  if(graphics->windowed())api.dialog.emplace([](auto const& message){ErrorDialog::ShowErrorDialog(message);});
+  api.action.emplace([=](game::Action op){
+    using enum game::Action;
+    switch(op){
+      case clear_keys:input->ClearKeyState();break;
+      case reset_keys:input->ResetVirtualKeyMap();break;
+      case reset_input:input->ResetInputState();break;
+      case reset_archives:fileManager->ResetArchiveFile();break;
+      case clear_sounds:soundManager->Clear();break;
+      case clear_shaders:shaderManager->Clear();break;
+      case begin_clear:graphics->BeginScene(true);break;
+      case begin:graphics->BeginScene(false);break;
+      case end:graphics->EndScene();break;
+      case reset_view:graphics->ResetViewPort();break;
+      case reset_fpu:Math::InitializeFPU();break;
+    }
+  });
+  api.mount.emplace([fileManager](auto const& path,auto* epoch){return fileManager->AddArchiveFile(path,epoch);});
+  api.map_key.emplace([input](int id,engine::input::VirtualKey key){
+    input->AddKeyMap(id,new VirtualKey(key.GetKeyCode(),key.GetPadIndex(),key.GetPadButton()));
+  });
+  api.target_key.emplace([input](int code){return input->IsTargetKeyCode(code);});
+  api.key.emplace([input](int id)->engine::input::VirtualKey*{return input->GetVirtualKey(id).GetPointer();});
+  api.mouse.emplace([input]{auto pt=input->GetMousePosition();return engine::math::Vec2{float(pt.x),float(pt.y)};});
+  api.fps.emplace([fpsController](bool work){return work?fpsController->GetCurrentWorkFps():fpsController->GetCurrentFps();});
+  api.fast.emplace([fpsController](int code){fpsController->SetFastModeKey(code);});
+  api.clock.emplace([](bool seed){return seed?woo::Order::clock_seed(timeGetTime()):timeGetTime();});
+  api.date.emplace([]{SYSTEMTIME n{};GetLocalTime(&n);return engine::stg::ReplayDate{n.wYear,n.wMonth,n.wDayOfWeek,n.wDay,n.wHour,n.wMinute,n.wSecond,n.wMilliseconds};});
+  api.slow.emplace([this,fpsController](bool add,auto slow){
+    auto& clocks=game_->clocks;
+    if(add){auto& ref=clocks[slow.get()];auto* hook=new Slow();hook->value=slow;ref=hook;fpsController->AddFpsControlObject(ref);}
+    else if(auto it=clocks.find(slow.get());it!=clocks.end()){fpsController->RemoveFpsControlObject(it->second);clocks.erase(it);}
+  });
+  api.list.emplace([](auto const& path){return File::GetFilePathList(path);});
+  api.units.emplace([](std::wstring_view s){std::wstring copy(s);return StringUtility::CountAsciiSizeCharacter(copy);});
+  api.image.emplace([textureManager](auto const& path,engine::dx::ImageRequest request)->engine::runtime::TextureRef{
+     using enum engine::dx::ImageRequest;
+     if(request==canonical)return textureManager->AcquireCanonical(path);
+     ref_count_ptr<Texture> tex;
+     switch(request){
+     case file:tex=textureManager->CreateFromFile(path);break;
+     case background:tex=textureManager->CreateFromFileInLoadThread(path);break;
+     case named:tex=textureManager->GetTexture(path);break;
+     case target:tex=textureManager->CreateRenderTarget(path);break;
+     default:return {};
+     }
+     return tex!=nullptr?tex->SharedData():nullptr;
+  });
+  api.sound.emplace([soundManager](auto const& path,bool create){return soundManager->GetPlayer(path,create);});
+  api.program.emplace([shaderManager](auto& shader,auto const& path){
+    auto ref=shaderManager->CreateFromFile(path);
+    shader.effect=ref!=nullptr?ref->native_effect():nullptr;
+    return bool(shader.effect);
+  });
+  api.model.emplace([&api](auto& mesh,auto const& path){
+    DxMesh source(mesh.skinned);
+    if(!source.CreateFromFile(path))return false;
+    mesh.asset=source.asset;mesh.path_=source.path_;
+    if(source.skin_!=nullptr){
+       mesh.skin=std::make_unique<engine::dx::Shader>();
+       mesh.skin->device=&api;
+       mesh.skin->effect=source.skin_->native_effect();
+    }
+    return true;
+  });
+  api.last_error.emplace([shaderManager]{return shaderManager->GetLastError();});
+  api.font.emplace([textRenderer](auto const& path){return textRenderer->AddFontFromFile(path);});
+  api.layout.emplace([textRenderer](auto const& content,auto const& spec){
+    auto& f=spec.font;
+    LOGFONT lf{f.height,f.width,f.escapement,f.orientation,f.weight,f.italic,f.underline,f.strike,f.charset,f.output,f.clip,f.quality,f.pitch,{}};
+    std::ranges::copy(f.family|std::views::take(LF_FACESIZE-1),lf.lfFaceName);
+    DxText text;
+    text.SetText(content);text.SetFont(lf);
+    text.SetFontColorTop(f.top);text.SetFontColorBottom(f.bottom);text.SetFontBorderType(static_cast<int>(f.border));
+    text.SetFontBorderColor(f.edge);text.SetFontBorderWidth(f.thickness);text.SetMaxWidth(spec.width);text.SetMaxHeight(spec.height);
+    text.SetMargin(RECT{spec.left,spec.top,0,0});text.SetSidePitch(spec.spacing);text.SetLinePitch(spec.leading);
+    text.SetHorizontalAlignment(static_cast<int>(spec.horizontal));text.SetVerticalAlignment(static_cast<int>(spec.vertical));
+    text.SetSyntacticAnalysis(spec.markup);
+    engine::dx::TextGeometry result;
+    auto info=textRenderer->GetTextInfo(&text);
+    if(info!=nullptr){
+      auto draw=textRenderer->CreateRenderObject(&text,info);
+      if(draw!=nullptr)result.batch=draw->take_batch();
+      result.info=std::move(info->take_info());
+    }
+    return result;
+  });
+  api.select.emplace([graphics](auto const& img){
+    ref_count_ptr<Texture> tex;
+    if(img)tex=new Texture(img->data);
+    graphics->SetRenderTarget(tex);
+  });
+  api.save.emplace([graphics](auto* img,auto const& path,auto const& region){
+    auto* area=&region;
+    RECT rect{};
+    if(area)rect={area->left,area->top,area->right,area->bottom};
+    Texture tex(img?img->data:nullptr);
+    if(!graphics->save_surface(img?&tex:nullptr,path,area?&rect:nullptr))Logger::WriteError(L"Cannot save snapshot");
+  });
+SystemController* systemController = SystemController::CreateInstance();
   if(!claim(*owner,Step::system))return false;
 	systemController->Reset();
 
@@ -403,7 +548,7 @@ bool EApplication::_Finalize()
   while(owner->step()>Step::application) {
     switch(release_step(*owner)) {
     case Step::system: SystemController::DeleteInstance(); break;
-    case Step::tasks: ETaskManager::DeleteInstance(); break;
+    case Step::tasks: ETaskManager::DeleteInstance(); game_.reset(); break;
     case Step::input: EDirectInput::DeleteInstance(); break;
     case Step::sound: EDirectSoundManager::DeleteInstance(); break;
     case Step::text: EDxTextRenderer::DeleteInstance(); break;

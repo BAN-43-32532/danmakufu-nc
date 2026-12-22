@@ -81,3 +81,30 @@ active	source/GcLib/gstd/MersenneTwister.cpp	Native ScriptRandom and injected RN
 active	source/GcLib/gstd/MersenneTwister.hpp	Native ScriptRandom and injected RNG observer in runtime.client
 active	source/TouhouDanmakufu/Common/DnhReplay.hpp	Native replay records and session snapshots in stg.records
 active	source/TouhouDanmakufu/Common/DnhReplay.cpp	Native replay records and session snapshots in stg.records
+active	source/GcLib/directx/DxScript.cpp	Concrete native runtime in runtime.dx and runtime.manager
+active	source/GcLib/directx/DxScript.hpp	Concrete native runtime in runtime.dx and runtime.manager
+active	source/GcLib/directx/ScriptManager.cpp	Concrete native runtime in runtime.dx and runtime.manager
+active	source/GcLib/directx/ScriptManager.hpp	Concrete native runtime in runtime.dx and runtime.manager
+active	source/TouhouDanmakufu/Common/StgControlScript.cpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgControlScript.hpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgEnemy.cpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgEnemy.hpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgIntersection.cpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgIntersection.hpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgItem.cpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgItem.hpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgPackageController.cpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgPackageController.hpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgPackageScript.cpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgPackageScript.hpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgPlayer.cpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgPlayer.hpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgShot.cpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgShot.hpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgStageController.cpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgStageController.hpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgStageScript.cpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgStageScript.hpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgSystem.cpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgUserExtendScene.cpp	Concrete native runtime in stg.game
+active	source/TouhouDanmakufu/Common/StgUserExtendScene.hpp	Concrete native runtime in stg.game

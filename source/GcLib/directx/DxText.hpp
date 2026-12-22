@@ -1,28 +1,19 @@
 #ifndef __DIRECTX_DXTEXT__
 #define __DIRECTX_DXTEXT__
-
 #include "DxConstant.hpp"
 #include "RenderObject.hpp"
 #include "Texture.hpp"
-
 import dnc.engine.runtime.text_host;
 namespace directx {
-
 class DxTextRenderer;
 class DxText;
-
-/**********************************************************
-//DxFont
-**********************************************************/
 class DxFont {
-
 public:
 	enum {
 		BORDER_NONE,
 		BORDER_FULL,
 		BORDER_SHADOW,
 	};
-
 public:
 	DxFont();
 	virtual ~DxFont();
@@ -38,7 +29,6 @@ public:
 	int GetBorderWidth() { return widthBorder_; }
 	void SetBorderColor(D3DCOLOR color) { colorBorder_ = color; }
 	D3DCOLOR GetBorderColor() { return colorBorder_; }
-
 protected:
 	LOGFONT info_; //フォント種別
 	D3DCOLOR colorTop_;
@@ -47,7 +37,6 @@ protected:
 	int widthBorder_;
 	D3DCOLOR colorBorder_; //縁取り色
 };
-
 class DxTextLine {
  public:
   int count{};
@@ -56,6 +45,7 @@ class DxTextLine {
 class DxTextInfo {
   friend DxTextRenderer;
   engine::text::TextInfo info_;
+public: auto take_info(){return std::move(info_);}
   std::vector<gstd::ref_count_ptr<DxTextLine>> textLine_;
 public:
   int GetTotalWidth(){return info_.width;}
@@ -73,6 +63,7 @@ class DxTextRenderObject {
     friend DxTextRenderer;
     engine::runtime::TextBatch batch_;
 public:
+    auto take_batch(){return std::move(batch_);}
     void Render();
 	POINT GetPosition() { return position_; }
 	void SetPosition(POINT pos)
@@ -86,16 +77,13 @@ public:
 		position_.y = y;
 	}
 	void SetVertexColor(D3DCOLOR color) { color_ = color; }
-
 	void SetAngle(woo::Vec3& angle) { angle_ = angle; }
 	void SetScale(woo::Vec3& scale) { scale_ = scale; }
 	void SetTransCenter(woo::Vec2& center) { center_ = center; }
 	void SetAutoCenter(bool bAuto) { bAutoCenter_ = bAuto; }
 	void SetPermitCamera(bool bPermit) { bPermitCamera_ = bPermit; }
-
 	gstd::ref_count_ptr<Shader> GetShader() { return shader_; }
 	void SetShader(gstd::ref_count_ptr<Shader> shader) { shader_ = shader; }
-
 protected:
 	POINT position_{}; //移動先座標
 	woo::Vec3 angle_{}; //回転角度
@@ -106,11 +94,9 @@ protected:
 	bool bPermitCamera_{true};
 	gstd::ref_count_ptr<Shader> shader_;
 };
-
 class DxTextRenderer {
 private:
 	static DxTextRenderer* thisBase_;
-
 public:
 	enum {
 		ALIGNMENT_LEFT,
@@ -119,44 +105,28 @@ public:
 		ALIGNMENT_BOTTOM,
 		ALIGNMENT_CENTER,
 	};
-
 public:
 	DxTextRenderer();
 	virtual ~DxTextRenderer();
 	static DxTextRenderer* GetBase() { return thisBase_; }
 	bool Initialize();
-
 	void ClearCache() { cache_.clear(); }
 	gstd::ref_count_ptr<DxTextInfo> GetTextInfo(DxText* dxText);
-
 	gstd::ref_count_ptr<DxTextRenderObject> CreateRenderObject(DxText* dxText, gstd::ref_count_ptr<DxTextInfo> textInfo);
-
 	void Render(DxText* dxText);
 	void Render(DxText* dxText, gstd::ref_count_ptr<DxTextInfo> textInfo);
-
 	int GetCacheCount() { return static_cast<int>(cache_.size()); }
-
 	bool AddFontFromFile(std::wstring path);
-
 protected:
  engine::runtime::TextHost cache_;
-
  struct FontRelease {
    auto operator()(void* h) const -> void { RemoveFontMemResourceEx(h); }
  };
-
  std::map<std::wstring, std::unique_ptr<void, FontRelease>> fonts;
  gstd::CriticalSection                                      lock_;
-
 };
-
-/**********************************************************
-//DxText
-//テキスト描画
-**********************************************************/
 class DxText {
 	friend DxTextRenderer;
-
 public:
 	enum {
 		ALIGNMENT_LEFT = DxTextRenderer::ALIGNMENT_LEFT,
@@ -171,15 +141,12 @@ public:
 	void Copy(const DxText& src);
 	virtual void Render();
 	void Render(gstd::ref_count_ptr<DxTextInfo> textInfo);
-
 	gstd::ref_count_ptr<DxTextInfo> GetTextInfo();
 	gstd::ref_count_ptr<DxTextRenderObject> CreateRenderObject();
 	gstd::ref_count_ptr<DxTextRenderObject> CreateRenderObject(gstd::ref_count_ptr<DxTextInfo> textInfo);
-
 	DxFont GetFont() { return dxFont_; }
 	void SetFont(DxFont font) { dxFont_ = font; }
 	void SetFont(LOGFONT logFont) { dxFont_.SetLogFont(logFont); }
-
 	void SetFontType(const wchar_t* type);
 	int GetFontSize() { return dxFont_.GetLogFont().lfHeight; }
 	void SetFontSize(int size)
@@ -206,13 +173,11 @@ public:
 		info.lfUnderline = bLine;
 		SetFont(info);
 	}
-
 	void SetFontColorTop(D3DCOLOR color) { dxFont_.SetTopColor(color); }
 	void SetFontColorBottom(D3DCOLOR color) { dxFont_.SetBottomColor(color); }
 	void SetFontBorderWidth(int width) { dxFont_.SetBorderWidth(width); }
 	void SetFontBorderType(int type) { dxFont_.SetBorderType(type); }
 	void SetFontBorderColor(D3DCOLOR color) { dxFont_.SetBorderColor(color); }
-
 	POINT GetPosition() { return pos_; }
 	void SetPosition(int x, int y)
 	{
@@ -234,20 +199,16 @@ public:
 	void SetHorizontalAlignment(int value) { alignmentHorizontal_ = value; }
 	int GetVerticalAlignment() { return alignmentVertical_; }
 	void SetVerticalAlignment(int value) { alignmentVertical_ = value; }
-
 	D3DCOLOR GetVertexColor() { return colorVertex_; }
 	void SetVertexColor(D3DCOLOR color) { colorVertex_ = color; }
 	bool IsPermitCamera() { return bPermitCamera_; }
 	void SetPermitCamera(bool bPermit) { bPermitCamera_ = bPermit; }
 	bool IsSyntacticAnalysis() { return bSyntacticAnalysis_; }
 	void SetSyntacticAnalysis(bool bEnable) { bSyntacticAnalysis_ = bEnable; }
-
 	std::wstring& GetText() { return text_; }
 	void SetText(std::wstring text) { text_ = text; }
-
 	gstd::ref_count_ptr<Shader> GetShader() { return shader_; }
 	void SetShader(gstd::ref_count_ptr<Shader> shader) { shader_ = shader; }
-
 protected:
 	DxFont dxFont_;
 	POINT pos_;
@@ -261,10 +222,8 @@ protected:
 	D3DCOLOR colorVertex_;
 	bool bPermitCamera_{true};
 	bool bSyntacticAnalysis_;
-
 	gstd::ref_count_ptr<Shader> shader_;
 	std::wstring text_;
 };
-
 } // namespace directx
 #endif

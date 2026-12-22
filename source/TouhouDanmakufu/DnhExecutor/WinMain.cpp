@@ -27,7 +27,6 @@ struct Session {
   woo::Profile profile;
   engine::session::EngineCore core;
   gstd::script_engine::Installation install{core.runtime};
-  woo::BatchContext batch{core.config.plan,core.context.jobs};
   gstd::script_machine::RetiredFrames retired;
   gstd::EngineServices services{core.context.log,core.context.jobs,core.context.audio,core.context.files,
                                 &core.content,&core.pacer,&core.input,&core.pads};

@@ -1,10 +1,6 @@
 #include "DnhGcLibImpl.hpp"
 import std;
 #include "DnhCommon.hpp"
-
-/**********************************************************
-//ELogger
-**********************************************************/
 ELogger::ELogger()
 {
 }
@@ -14,10 +10,6 @@ void ELogger::Initialize(bool bFile, bool)
 	Clear();
 	Logger::SetTop(this);
 }
-
-/**********************************************************
-//EFpsController
-**********************************************************/
 EFpsController::EFpsController()
 {
 	DnhConfiguration* config = DnhConfiguration::GetInstance();
@@ -33,44 +25,28 @@ EFpsController::EFpsController()
 		AutoSkipFpsController* controller = new AutoSkipFpsController();
 		controller_ = controller;
 	}
-
 	SetFps(STANDARD_FPS);
 	fastModeKey_ = DIK_LCONTROL;
 }
-
-/**********************************************************
-//EFileManager
-**********************************************************/
 void EFileManager::ResetArchiveFile()
 {
 	ClearArchives();
 }
-
-/**********************************************************
-//ETaskManager
-**********************************************************/
 bool ETaskManager::Initialize()
 {
 	InitializeFunctionDivision(TASK_WORK_PRI_MAX, TASK_RENDER_PRI_MAX);
 	return true;
 }
-
-/**********************************************************
-//ETextureManager
-**********************************************************/
 ETextureManager::~ETextureManager() = default;
-
 bool ETextureManager::Initialize()
 {
 	bool res = TextureManager::Initialize();
-
 	for (int iRender = 0; iRender < MAX_RESERVED_RENDERTARGET; iRender++) {
 		std::wstring name = GetReservedRenderTargetName(iRender);
 		ref_count_ptr<Texture> texture = new Texture();
 		res &= texture->CreateRenderTarget(name);
 		Add(name, texture);
 	}
-
 	if (!res) gstd::RuntimeFailure::report(L"ETextureManager: Initialization failed.");
 	return res;
 }

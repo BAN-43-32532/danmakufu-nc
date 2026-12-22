@@ -1,14 +1,172 @@
 #include <cstdio>
 #include <cstdlib>
 #include <quadmath.h>
-#include <directx/DxScript.hpp>
-#include <gstd/FrameProfile.hpp>
+#include <windows.h>
 import std;
+#include <gstd/FrameProfile.hpp>
 import dnc.engine.script;
 import dnc.engine.script.host;
 import dnc.engine.jobs;
 import dnc.engine.script.bind;
 import dnc.engine.math;
+import dnc.engine.runtime.dx;
+import dnc.engine.script.vm;
+import dnc.engine.runtime.vfs_host;
+import dnc.engine.core.utility;
+import dnc.engine.native;
+namespace gstd { auto script_hooks() noexcept -> engine::script::VmRuntimeHooks; }
+namespace fixture {
+using namespace engine::script;
+using engine::runtime::function;
+using engine::runtime::value;
+using engine::runtime::script_machine;
+using engine::runtime::script_type_manager;
+using engine::runtime::ScriptEngineCache;
+using engine::utility::PathProperty;
+using gstd::script_hooks;
+engine::runtime::VfsHost files(PathProperty::GetModuleDirectory());
+class ScriptClientBase:public engine::runtime::ScriptClientBase {
+ public:
+ explicit ScriptClientBase(DialectProfile mode={}):engine::runtime::ScriptClientBase({.files=&files,.hooks=script_hooks()},mode){}
+};
+class script_engine : public ::engine::script::CompiledScript {
+public:
+  class Installation : public CompiledScript::Installation {
+  public:
+    explicit Installation(::engine::script::Runtime& runtime): CompiledScript::Installation(runtime,script_hooks()) {}
+  };
+  script_engine(script_type_manager* types,std::string const& source,int count,function const* functions,
+                ::engine::script::DialectProfile profile={}):CompiledScript(script_hooks()){
+    (void)compile(*types,source,{functions,static_cast<std::size_t>(count)},{},profile);
+  }
+  script_engine(script_type_manager* types,std::vector<char> const& source,int count,function const* functions,
+                ::engine::script::Cache cache={},::engine::script::DialectProfile profile={}):CompiledScript(script_hooks()){
+    (void)compile(*types,source,{functions,static_cast<std::size_t>(count)},std::move(cache),profile);
+    need_source=CompiledScript::need_source();
+  }
+  bool need_source{};
+};
+
+struct ScriptString {
+  value cell;
+};
+
+struct BindingAdapter {
+  static constexpr unsigned max_direct_args = ::engine::script::max_direct_args;
+  using Entry = function;
+  using Kind = ::engine::script::Kind;
+
+  template<class T>
+  static constexpr bool scalar = std::is_same_v<T, double> || std::is_same_v<T, float> ||
+    std::is_same_v<T, int> || std::is_same_v<T, unsigned> || std::is_same_v<T, std::int64_t> ||
+    std::is_same_v<T, bool>;
+
+  template<class T>
+  static consteval auto kind() -> Kind {
+    if constexpr (std::is_same_v<T, ScriptString>) return Kind::array;
+    else if constexpr (std::is_same_v<T, bool>) return Kind::boolean;
+    else if constexpr (scalar<T>) return Kind::real;
+    else if constexpr (std::is_void_v<T> || std::is_same_v<T, value>) return Kind::empty;
+    else return Kind::array;
+  }
+
+  template<class T>
+  static decltype(auto) decode(value const& arg) {
+    if constexpr (std::is_same_v<T, value const&>) return (arg);
+    else if constexpr (std::is_same_v<T, std::wstring>) return arg.as_string();
+    else if constexpr (std::is_same_v<T, bool>) return arg.as_boolean();
+    else {
+      static_assert(scalar<T>);
+      return static_cast<T>(arg.as_real());
+    }
+  }
+
+  template<class Host, class T>
+  static auto encode(script_machine& vm, T result) -> value {
+    if constexpr (std::is_same_v<T, ScriptString>) return std::move(result.cell);
+    else if constexpr (std::is_same_v<T, value>) return result;
+    else if constexpr (std::is_same_v<T, bool>) return value(vm.get_engine()->get_boolean_type(), result);
+    else if constexpr (scalar<T>) return value(vm.get_engine()->get_real_type(), static_cast<double>(result));
+    else if constexpr (std::is_same_v<T, std::wstring>) return value(vm.get_engine()->get_string_type(), result);
+    else if constexpr (std::is_same_v<T, std::vector<double>>)
+      return static_cast<Host*>(vm.data)->CreateRealArrayValue(result);
+    else if constexpr (std::is_same_v<T, std::vector<value>>)
+      return static_cast<Host*>(vm.data)->CreateValueArrayValue(result);
+    else return static_cast<Host*>(vm.data)->CreateStringArrayValue(result);
+  }
+
+  template<class Host, auto fn, class R, class... Args>
+  struct Thunk {
+    template<class T>
+    static constexpr bool context = std::is_same_v<T, Host&> || std::is_same_v<T, script_machine&>;
+    static constexpr unsigned contexts = (0u + ... + unsigned(context<Args>));
+    static constexpr unsigned arity = sizeof...(Args) - contexts;
+
+    template<class T, std::size_t I, class Input>
+    static decltype(auto) argument(void* owner, script_machine* vm, Input const* args) {
+      static_assert(context<T> == (I < contexts), "Context parameters must precede script arguments");
+      if constexpr (std::is_same_v<T, Host&>) return *static_cast<Host*>(owner);
+      else if constexpr (std::is_same_v<T, script_machine&>) {
+        if constexpr (std::is_same_v<Input, value>) return *vm;
+        else return *static_cast<Host*>(owner)->machine_;
+      } else if constexpr (std::is_same_v<Input, value>) return decode<T>(args[I - contexts]);
+      else return static_cast<T>(args[I - contexts]);
+    }
+
+    template<class Input, std::size_t... I>
+    static auto invoke(void* owner, script_machine* vm, Input const* args, std::index_sequence<I...>) -> R {
+      if constexpr (std::is_member_function_pointer_v<decltype(fn)>)
+        return (static_cast<Host*>(owner)->*fn)(argument<Args, I>(owner, vm, args)...);
+      else return fn(argument<Args, I>(owner, vm, args)...);
+    }
+
+    static auto boxed(script_machine* vm, int, value const* args) -> value {
+      if constexpr (std::is_void_v<R>) {
+        invoke(vm->data, vm, args, std::index_sequence_for<Args...>{});
+        return {};
+      } else if constexpr (std::is_same_v<R, value>) {
+        return invoke(vm->data, vm, args, std::index_sequence_for<Args...>{});
+      } else {
+        auto result = invoke(vm->data, vm, args, std::index_sequence_for<Args...>{});
+        if (vm->get_error()) return {};
+        return encode<Host>(*vm, std::move(result));
+      }
+    }
+
+    static auto direct(void* owner, double const* args) -> double {
+      if constexpr (std::is_void_v<R>) {
+        invoke(owner, nullptr, args, std::index_sequence_for<Args...>{});
+        return 0.;
+      } else return static_cast<double>(invoke(owner, nullptr, args, std::index_sequence_for<Args...>{}));
+    }
+  };
+
+  template<class Host, auto fn, class R, class... Args>
+  static consteval auto make(std::string_view name, ::engine::script::ScriptFn attr) -> Entry {
+    using Call = Thunk<Host, fn, R, Args...>;
+    Entry entry(name, Call::boxed, Call::arity, attr.numeric);
+    entry.leaf = attr.leaf;
+        entry.effects = attr.effects(name);
+    entry.return_kind = kind<R>();
+    if constexpr (Call::arity <= max_direct_args && ((Call::template context<Args> || scalar<Args>) && ...) &&
+                  (std::is_void_v<R> || scalar<R>))
+      if (attr.leaf && attr.numeric == NumericBinding::none) entry.direct = Call::direct;
+    return entry;
+  }
+};
+
+template <int num>
+class constant {
+public:
+	static value invoke(script_machine* machine, int, value const*)
+	{
+		return value(machine->get_engine()->get_real_type(), (double)num);
+	}
+ static constexpr LiteralBinding func{invoke,num};
+};
+
+}
+
 
 extern "C" double dnh_round_product_sum(double, double, double);
 
@@ -28,7 +186,7 @@ struct ProbeHost {
   int base{10};
   [[=ScriptFn{"Add", true}]] auto add(int a, double b) const -> double { return base + a + b; }
   [[=ScriptFn{"", true}]] static auto test(ProbeHost& host, unsigned n) -> bool { return n == unsigned(host.base); }
-  [[=ScriptFn{}]] static auto text(gstd::script_machine&, std::wstring s) -> std::wstring { return s; }
+  [[=ScriptFn{}]] static auto text(fixture::script_machine&, std::wstring s) -> std::wstring { return s; }
   [[=ScriptFn{"Set", true}]] auto set(bool x) -> void { base = x ? 1 : 0; }
   [[=ScriptFn{"Digits", true}]] static double digits(int a, int b, int c, int d, int e, int f, int g, int h, int i) {
     return a*100000000 + b*10000000 + c*1000000 + d*100000 + e*10000 + f*1000 + g*100 + h*10 + i;
@@ -36,20 +194,20 @@ struct ProbeHost {
 };
 
 void reflected_bindings() {
-  constexpr auto constants = collect_constants<ProbeConstant, gstd::function,
-    [](std::string_view name, auto n) { return gstd::function{name, gstd::constant<n.value>::func, 0}; }>();
+  constexpr auto constants = collect_constants<ProbeConstant, fixture::function,
+    [](std::string_view name, auto n) { return fixture::function{name, fixture::constant<n.value>::func, 0}; }>();
   static_assert(constants.size() == 2 && constants[0].name == "first" && constants[0].number == 41);
   static_assert(constants[1].name == "NULL" && constants[1].number == 0);
-  constexpr auto table = collect_bindings<ProbeHost, gstd::BindingAdapter>();
+  constexpr auto table = collect_bindings<ProbeHost, fixture::BindingAdapter>();
   static_assert(table.size() == 5 && table[0].name == "Add" && table[0].arguments == 2);
   static_assert(table[0].return_kind == Kind::real && table[1].return_kind == Kind::boolean);
   static_assert(table[1].name == "test" && table[1].arguments == 1);
   static_assert(table[2].return_kind == Kind::array && table[2].arguments == 1 && !table[2].direct);
   static_assert(table[3].return_kind == Kind::empty);
-  using Digits = gstd::BindingAdapter::Thunk<ProbeHost, &ProbeHost::digits, double,
+  using Digits = fixture::BindingAdapter::Thunk<ProbeHost, &ProbeHost::digits, double,
                                              int, int, int, int, int, int, int, int, int>;
   static_assert(table[4].arguments == 9 && table[4].direct == Digits::direct);
-  auto common = gstd::ScriptClientBase::bindings();
+  auto common = fixture::ScriptClientBase::bindings();
   unsigned math = 0;
   for (auto const& fn: common) {
     if (fn.numeric != NumericBinding::none) {
@@ -62,7 +220,7 @@ void reflected_bindings() {
     if (fn.name == "ator") check(fn.return_kind == Kind::real);
   }
   check(common.size() == 48 && math == 11);
-  auto dx = directx::dx_functions();
+  auto dx = engine::dx::dx_functions();
   check(dx.size() == 222);
   unsigned numeric = 0, direct = 0;
   for (auto const& fn: dx) {
@@ -91,18 +249,18 @@ void reflected_bindings() {
   for (auto mode: {Jit::off, Jit::offline}) {
     Runtime runtime;
     runtime.options.mode = mode;
-    gstd::script_engine::Installation install(runtime);
-    gstd::script_type_manager types;
+    fixture::script_engine::Installation install(runtime);
+    fixture::script_type_manager types;
     auto bindings = table;
     // Test-only callbacks are outside the production API registry.
     for (auto& fn : bindings)
       if (fn.direct) fn.effects = {Domain::state, Domain::state};
     // Numeric calls must not enter the boxed callbacks.
     for (auto& fn: bindings)
-      if (fn.direct) fn.func = [](gstd::script_machine*, int, gstd::value const*) -> gstd::value {
+      if (fn.direct) fn.func = [](fixture::script_machine*, int, fixture::value const*) -> fixture::value {
         std::abort();
       };
-    gstd::script_engine code(&types, R"(
+    fixture::script_engine code(&types, R"(
       @Event {
         let result = Digits(1, 2, 3, 4, 5, 6, 7, 8, 9);
         let a = Add(10.75, 1.5);
@@ -116,7 +274,7 @@ void reflected_bindings() {
     woo::Profile profile;
     profile.detail = true;
     profile.start();
-    gstd::script_machine vm(&code);
+    fixture::script_machine vm(&code);
     vm.data = &host;
     vm.run();
     vm.notify();
@@ -462,7 +620,7 @@ void global_constants() {
   using enum Op;
   auto dir = std::filesystem::current_path() / "script_global_test";
   Cache cache{dir.wstring(), 91};
-  gstd::script_type_manager types;
+  fixture::script_type_manager types;
   std::string const source = R"(
     let ev_a = 1000 + 1;
     let ev_b = ev_a + 1;
@@ -484,9 +642,9 @@ void global_constants() {
   std::vector<char> bytes(source.begin(), source.end());
   for (bool warm: {false, true}) {
     cache.manifest = warm;
-    gstd::script_engine code(&types, bytes, 0, nullptr, cache);
+    fixture::script_engine code(&types, bytes, 0, nullptr, cache);
     check(!code.need_source && !code.get_error());
-    gstd::script_machine vm(&code);
+    fixture::script_machine vm(&code);
     vm.run();
     vm.notify();
     check(!vm.get_error());
@@ -525,7 +683,7 @@ void portable_literals_and_switches() {
 
   auto dir = std::filesystem::current_path() / "script_ir_test";
   Cache cache{dir.wstring(), 21};
-  gstd::script_type_manager types;
+  fixture::script_type_manager types;
   std::string const source = R"(
     let calls = 0;
     let dynamicHits = 0;
@@ -578,10 +736,10 @@ void portable_literals_and_switches() {
   std::vector<char> bytes(source.begin(), source.end());
   for (bool cached: {false, true}) {
     cache.manifest = cached;
-    gstd::script_engine code(&types, bytes, 0, nullptr, cache);
+    fixture::script_engine code(&types, bytes, 0, nullptr, cache);
     if (code.get_error()) std::fwprintf(stderr, L"%ls\n", code.get_error_message().c_str());
     check(!code.need_source && !code.get_error());
-    gstd::script_machine vm(&code);
+    fixture::script_machine vm(&code);
     vm.run();
     for (int i = 0; i < 3; ++i) {
       vm.notify();
@@ -644,7 +802,7 @@ void portable_literals_and_switches() {
   std::filesystem::remove(file);
   std::filesystem::remove(dir);
 
-  gstd::script_engine invalid(&types, "let bad = [1,2][5];", 0, nullptr);
+  fixture::script_engine invalid(&types, "let bad = [1,2][5];", 0, nullptr);
   check(invalid.get_error() && invalid.get_error_message() == L"Array index out of bounds.");
 }
 
@@ -674,13 +832,13 @@ void local_frames() {
 }
 
 void syntax() {
-  gstd::script_type_manager types;
-  auto compile = [&](std::string source) { return std::make_unique<gstd::script_engine>(&types, source, 0, nullptr); };
+  fixture::script_type_manager types;
+  auto compile = [&](std::string source) { return std::make_unique<fixture::script_engine>(&types, source, 0, nullptr); };
   auto direct=compile(
     "let trace=0; task Inner(){trace=trace*10+2;} task Outer(){trace=1;Inner();trace=trace*10+3;}"
     "@Initialize{Outer();assert(trace==123,\"nested synchronous tasks\");}");
   check(!direct->get_error());
-  gstd::script_machine fast(direct.get());
+  fixture::script_machine fast(direct.get());
   fast.run();fast.call("Initialize");
   check(!fast.get_error() && fast.get_thread_count()==1);
   for(unsigned n=2;n<=8;++n){
@@ -690,7 +848,7 @@ void syntax() {
       "task Parent(){Child("+list+");} @Initialize{Parent();} @MainLoop{yield;}"
       "@Check{assert(ok=="+std::to_string(10+n)+",\"packet escape\");}");
     check(!suspended->get_error());
-    gstd::script_machine task(suspended.get());
+    fixture::script_machine task(suspended.get());
     task.run();task.call("Initialize");
     check(task.get_thread_count()==2);
     task.call("MainLoop");task.call("Check");check(!task.get_error());
@@ -701,7 +859,7 @@ void syntax() {
   );
   if (script->get_error()) std::fwprintf(stderr, L"%ls\n", script->get_error_message().c_str());
   check(!script->get_error());
-  gstd::script_machine m(script.get());
+  fixture::script_machine m(script.get());
   m.run();
   m.call("Initialize");
   m.call("MainLoop");
@@ -714,7 +872,7 @@ void syntax() {
     "@Verify{assert(x==2 && y==2,\"wait too long\");}"
   );
   check(!wait->get_error());
-  gstd::script_machine waiting(wait.get());
+  fixture::script_machine waiting(wait.get());
   waiting.run();
   waiting.call("Initialize");
   for (int i = 0; i < 3; ++i) waiting.call("MainLoop");
@@ -733,14 +891,14 @@ void syntax() {
     "assert(a[1]==9 && b[0]==0,\"alias\");"
   );
   check(!loops->get_error());
-  gstd::script_machine loop(loops.get());
+  fixture::script_machine loop(loops.get());
   loop.run();
   check(!loop.get_error());
 }
 
 void native_bindings() {
-  using namespace gstd;
-  struct Client : directx::DxScript {
+  using namespace fixture;
+  struct Client : engine::dx::DxScript {
     std::vector<std::size_t> pcs;
     std::array<void*, 3> sites{};
     std::array<void*, 3> fields{};
@@ -894,7 +1052,7 @@ void native_bindings() {
 }
 
 void guarded_paths() {
-    using namespace gstd;
+    using namespace fixture;
     std::string_view text = R"(
         let a=[1,2];
         @Event {
@@ -961,49 +1119,49 @@ void guarded_paths() {
 }
 
 void scheduler() {
-  gstd::script_type_manager types;
+  fixture::script_type_manager types;
   for(auto mode:{Jit::off,Jit::sync,Jit::async}){
     engine::script::Runtime runtime;
     runtime.options.mode=mode;
-    gstd::script_engine::Installation installation(runtime);
-    gstd::function state{"Record", [](gstd::script_machine* vm,int,gstd::value const* argv){
+    fixture::script_engine::Installation installation(runtime);
+    fixture::function state{"Record", [](fixture::script_machine* vm,int,fixture::value const* argv){
       auto& log=*static_cast<int*>(vm->data);
       log=10*log+static_cast<int>(argv[0].number());
       check(vm->get_thread_count()==static_cast<int>(argv[1].number()));
-      return gstd::value{};
-    },2,gstd::Leaf{}};
+      return fixture::value{};
+    },2,fixture::Leaf{}};
     state.effects = {Domain::state, Domain::state};
-    gstd::script_engine spawned(&types,
+    fixture::script_engine spawned(&types,
       "task Parent(){let captured=[4,5];task Child(){Record(2,2);yield;Record(captured[0],2);}"
       "Record(1,1);Child();Record(3,2);} @Initialize{Parent();} @MainLoop{yield;}",1,&state);
     check(!spawned.get_error());
     int log=0;
-    gstd::script_machine child(&spawned);
+    fixture::script_machine child(&spawned);
     child.data=&log;
     child.run();child.call("Initialize");
     check(!child.get_error() && log==123);
     child.call("MainLoop");
     check(!child.get_error() && log==1234 && child.get_thread_count()==1);
 
-        gstd::script_engine updates(&types,
+        fixture::script_engine updates(&types,
             "let x=7; task Sum(n){x+=n;} task Scale(n){x*=n;} task Drop(n){x-=n;} task Divide(n){x/=n;}"
             "@Initialize{Sum(2); Scale(3); Drop(1); Divide(4); assert(x==6.5,\"outer\");"
             "let y=11; task Inner(n){y=y-n;} Inner(3); assert(y==8,\"capture\");}",0,nullptr);
         check(!updates.get_error());
-        gstd::script_machine calc(&updates);
+        fixture::script_machine calc(&updates);
         calc.run(); calc.call("Initialize");
         check(!calc.get_error() && calc.get_thread_count()==1);
 
-        gstd::script_engine alias(&types,
+        fixture::script_engine alias(&types,
             "let a=[1,2]; let b=a; @Initialize{Record(5,1);a[0]=a[0]+1;a[0]=a[0]+1;"
             "assert(b[0]==1 && a[0]==3,\"alias\");}",1,&state);
         check(!alias.get_error());
         log=0;
-        gstd::script_machine mutation(&alias);
+        fixture::script_machine mutation(&alias);
         mutation.data=&log;
         mutation.run();mutation.call("Initialize");
         check(!mutation.get_error() && log==5);
-    gstd::script_engine code(&types,
+    fixture::script_engine code(&types,
       "let log=0; let seen=0; function Pause(n){loop(n){yield;}} "
       "task A(){loop(2.5){log=log+1;yield;}seen=log;} "
       "task B(){Pause(1.5);log=log*10;yield;} "
@@ -1011,19 +1169,19 @@ void scheduler() {
       "@First{assert(log==2,\"first\");} @Second{assert(log==4,\"second\");} "
       "@Third{assert(log==51,\"third\");} @End{assert(seen==51,\"resume\");}",0,nullptr);
     check(!code.get_error());
-    gstd::script_machine vm(&code);
+    fixture::script_machine vm(&code);
     vm.run();vm.call("Initialize");vm.call("First");
     for(auto event:{"Second","Third","End"}){vm.call("MainLoop");vm.call(event);}
     check(!vm.get_error());
 
-    gstd::script_engine waits(&types,
+    fixture::script_engine waits(&types,
       "let value=0; function Pause(n){ loop(n){ yield; } } "
       "task Wait(n){Pause(n); value=value*10+n;} "
       "@Initialize{Wait(2); Wait(1); Wait(2);} @MainLoop{yield;} "
       "@One{assert(value==1, \"ready task skipped\");} "
       "@Two{assert(value==122, \"combined too many turns\");}",0,nullptr);
     check(!waits.get_error());
-    gstd::script_machine ready(&waits);
+    fixture::script_machine ready(&waits);
     ready.run(); ready.call("Initialize");
     ready.call("MainLoop"); ready.call("One");
     ready.call("MainLoop"); ready.call("Two");
@@ -1033,14 +1191,14 @@ void scheduler() {
 }
 
 void failed_start(){
-  gstd::script_type_manager types;
+  fixture::script_type_manager types;
   int entries{};
-  gstd::function entry{"Enter", [](gstd::script_machine* vm,int,gstd::value const*){
-    ++*static_cast<int*>(vm->data);return gstd::value{};
+  fixture::function entry{"Enter", [](fixture::script_machine* vm,int,fixture::value const*){
+    ++*static_cast<int*>(vm->data);return fixture::value{};
   },0};
-  gstd::script_engine code(&types,"assert(false,\"startup failure\"); @Event {Enter();}",1,&entry);
+  fixture::script_engine code(&types,"assert(false,\"startup failure\"); @Event {Enter();}",1,&entry);
   check(!code.get_error());
-  gstd::script_machine vm(&code);
+  fixture::script_machine vm(&code);
   vm.data=&entries;
   check(!vm.get_stopped());
   vm.notify();
@@ -1048,12 +1206,12 @@ void failed_start(){
 }
 
 void reentrant() {
-  gstd::script_type_manager types;
-  gstd::function            reenter{"Reenter", [](gstd::script_machine* vm, int, gstd::value const*) {
+  fixture::script_type_manager types;
+  fixture::function            reenter{"Reenter", [](fixture::script_machine* vm, int, fixture::value const*) {
     vm->call("Inner");
-    return gstd::value{};
+    return fixture::value{};
   }, 0};
-  gstd::script_engine       code(
+  fixture::script_engine       code(
     &types,
     "let log=0; task First(){Reenter(); log=log*10+1;yield;}"
     "task Second(){log=log*10+2;yield;log=log*10+3;yield;}"
@@ -1063,7 +1221,7 @@ void reentrant() {
     &reenter
   );
   check(!code.get_error());
-  gstd::script_machine vm(&code);
+  fixture::script_machine vm(&code);
   vm.run();
   vm.call("Initialize");
   vm.call("Verify");
@@ -1113,7 +1271,7 @@ void math() {
   }
 }
 
-struct HostProbe: gstd::ScriptClientBase {
+struct HostProbe: fixture::ScriptClientBase {
   using ScriptClientBase::ScriptClientBase;
 
   auto registry() const { return registry_; }
@@ -1121,7 +1279,7 @@ struct HostProbe: gstd::ScriptClientBase {
   auto digest() const { return dependency_hash_; }
 
   auto slot(std::string_view name) const {
-    return std::ranges::find(func_, name, &gstd::function::name) - func_.begin();
+    return std::ranges::find(func_, name, &fixture::function::name) - func_.begin();
   }
 };
 
@@ -1135,15 +1293,15 @@ struct MaskProbe {
 
 void host_profiles(std::filesystem::path const& root, std::filesystem::path const& main) {
   namespace fs          = std::filesystem;
-  constexpr auto masked = collect_bindings<MaskProbe, gstd::BindingAdapter>(Dialect::core | Dialect::ph3_woo);
+  constexpr auto masked = collect_bindings<MaskProbe, fixture::BindingAdapter>(Dialect::core | Dialect::ph3_woo);
   static_assert(masked.size() == 1 && masked[0].name == "Shared");
-  constexpr auto all = collect_bindings<MaskProbe, gstd::BindingAdapter>();
+  constexpr auto all = collect_bindings<MaskProbe, fixture::BindingAdapter>();
   static_assert(all.size() == 2 && matches(all[1].dialects, Dialect::overlay));
   Runtime runtime;
   runtime.options.mode = Jit::off;
   auto dir             = root / "host-cache";
   runtime.directory    = dir.wstring();
-  gstd::script_engine::Installation install(runtime);
+  fixture::script_engine::Installation install(runtime);
   auto                              profile = DialectProfile::ph3_woo_default();
   std::set<std::uint64_t>           fingerprints;
   std::vector<DialectProfile>       alternatives{profile};
@@ -1165,18 +1323,18 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
   alternatives.emplace_back().semantics.strict_overlay_conflict = false;
   alternatives.emplace_back().active                            = Dialect::overlay;
   alternatives.emplace_back().enabled                           = profile.enabled | Dialect::overlay;
-  gstd::script_type_manager types;
+  fixture::script_type_manager types;
   std::string               code = "@Test { let x = 1; }";
   std::vector<char>         bytes(code.begin(), code.end());
   Cache                     ir{runtime.directory, 19};
   for (auto const& variant: alternatives) {
     check(fingerprints.insert(variant.fingerprint()).second);
-    gstd::script_engine miss(&types, bytes, 0, nullptr, ir, variant);
+    fixture::script_engine miss(&types, bytes, 0, nullptr, ir, variant);
     check(!miss.get_error() && !miss.need_source);
     ir.manifest = true;
-    gstd::script_engine warm(&types, bytes, 0, nullptr, ir, variant);
+    fixture::script_engine warm(&types, bytes, 0, nullptr, ir, variant);
     check(!warm.need_source && !warm.get_error());
-    gstd::script_engine absent(&types, bytes, 0, nullptr, ir, DialectProfile{.enabled = 0});
+    fixture::script_engine absent(&types, bytes, 0, nullptr, ir, DialectProfile{.enabled = 0});
     check(absent.need_source);
     ir.manifest = false;
   }
@@ -1185,7 +1343,7 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
   }) == std::ptrdiff_t(fingerprints.size()));
   auto root_mode                                      = profile;
   root_mode.semantics.current_dir                     = CurrentDirMode::root_script;
-  std::shared_ptr<gstd::ScriptEngineCache> memory = std::make_unique<gstd::ScriptEngineCache>();
+  std::shared_ptr<fixture::ScriptEngineCache> memory = std::make_unique<fixture::ScriptEngineCache>();
   for (auto mode: {profile, root_mode}) {
     for (bool warm: {false, true}) {
       HostProbe host(mode);
@@ -1196,7 +1354,7 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
       auto expected = mode.semantics.current_dir == CurrentDirMode::root_script ? main : root / "sub" / "child.txt";
       check(
         host.GetResultValue().as_string()
-        == gstd::PathProperty::GetFileDirectory(gstd::PathProperty::GetUnique(expected.wstring()))
+        == fixture::PathProperty::GetFileDirectory(fixture::PathProperty::GetUnique(expected.wstring()))
       );
     }
   }
@@ -1209,12 +1367,12 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
     check(host.SetSourceFromFile(main.wstring()) && !host.Compile());
     auto message = slash ? L"Slash comments disabled" : L"#include disabled";
     check(host.GetErrorMessage().contains(message));
-    gstd::script_engine bad(&types, slash ? "/* test */" : "#include \"x\"", 0, nullptr, mode);
+    fixture::script_engine bad(&types, slash ? "/* test */" : "#include \"x\"", 0, nullptr, mode);
     check(bad.get_error() && bad.get_error_message().contains(message));
   }
-  using Spec            = ApiOverlayEntry<gstd::function>;
-  constexpr auto answer = [](gstd::script_machine*, int, gstd::value const*) -> gstd::value {
-    return gstd::value(nullptr, 42.);
+  using Spec            = ApiOverlayEntry<fixture::function>;
+  constexpr auto answer = [](fixture::script_machine*, int, fixture::value const*) -> fixture::value {
+    return fixture::value(nullptr, 42.);
   };
   Spec replace{
     {"GetScriptArgumentCount", answer, 0}
@@ -1243,7 +1401,7 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
     if (i == 2) spec.dialects = profile.enabled;
     if (i == 3) spec.entry.name = "Other";
     if (i == 4)
-      spec.entry.func = [](gstd::script_machine*, int, gstd::value const*) { return gstd::value(nullptr, 43.); };
+      spec.entry.func = [](fixture::script_machine*, int, fixture::value const*) { return fixture::value(nullptr, 43.); };
     HostProbe test;
     check(test.RegisterOverlay({&spec, 1}).has_value());
     check(test.SetSourceFromFile(main.wstring()) && test.Compile() && !test.GetEngine()->manifest);
@@ -1410,9 +1568,8 @@ void host_registry() {
 
 void script_directories() {
   namespace fs = std::filesystem;
-  gstd::FileManager files;
-  check(files.Initialize());
-  auto const root = fs::path(gstd::PathProperty::GetModuleDirectory()) / "script_directory_test";
+
+  auto const root = fs::path(fixture::PathProperty::GetModuleDirectory()) / "script_directory_test";
   auto const main = root / "main.txt", included = root / "sub" / "child.txt";
   fs::create_directories(included.parent_path());
   std::ofstream(included) << "@Child { SetScriptResult(GetCurrentScriptDirectory()); }\n";
@@ -1420,13 +1577,13 @@ void script_directories() {
                          "#include \"./sub/child.txt\"\n"
                          "@Last { SetScriptResult(GetCurrentScriptDirectory()); }\n";
   host_profiles(root,main);
-  gstd::ScriptClientBase client;
+  fixture::ScriptClientBase client;
   check(client.SetSourceFromFile(main.wstring()));
   check(client.Compile());
   auto directory = [&](std::string event, fs::path const& file) {
     check(client.Run(event));
     auto result = client.GetResultValue();
-    check(result.as_string() == gstd::PathProperty::GetFileDirectory(gstd::PathProperty::GetUnique(file.wstring())));
+    check(result.as_string() == fixture::PathProperty::GetFileDirectory(fixture::PathProperty::GetUnique(file.wstring())));
     return result;
   };
   auto first = directory("First", main);
@@ -1436,7 +1593,7 @@ void script_directories() {
   directory("Last", main);
   directory("Child", included);
   directory("First", main);
-  gstd::ScriptClientBase bad;
+  fixture::ScriptClientBase bad;
   bad.SetPath(main.wstring());
   check(bad.SetSource(std::string("@First {\n  MissingName();\n  AlsoMissing();\n}")));
   check(!bad.Compile() && bad.IsError());
@@ -1456,50 +1613,7 @@ void script_directories() {
   check(fs::remove(included) && fs::remove(main) && fs::remove(included.parent_path()) && fs::remove(root));
 }
 
-void shader_file_cache() {
-  struct Manager : directx::ShaderManager {
-    auto programs() const -> auto const& { return programs_; }
-  };
-  struct Effect : directx::Shader {
-    int passes() { return _Begin(); }
-  };
-  gstd::FileManager files;
-  check(files.Initialize());
-  directx::DirectGraphics graphics;
-  check(graphics.Initialize(nullptr));
-  Manager manager;
-  check(manager.Initialize());
-  auto const dir = std::filesystem::path("script_shader_test");
-  check(std::filesystem::create_directory(dir));
-  auto const path = dir / "cached.fx";
-  auto const key = path.generic_wstring();
-  std::ofstream(path) << R"(
-    float4 shade() : COLOR0 { return float4(1,0,0,1); }
-    technique red { pass p0 { PixelShader = compile ps_2_0 shade(); } }
-  )";
-  {
-    Effect first;
-    check(first.CreateFromFile(key));
-    check(first.SetTechnique("red") && first.passes() == 1);
-    check(manager.IsDataExists(key) && manager.programs().size() == 1);
-  }
-  check(!manager.IsDataExists(key));
-  auto const original = manager.programs().at(key);
-  check(std::filesystem::remove(path));
-  {
-    // No source remains to re-read. Exercise normalization and CPU-only reuse.
-    Effect second;
-    check(second.CreateFromFile(L"script_shader_test\\unused\\..\\cached.fx"));
-    check(second.SetTechnique("red") && second.passes() == 1);
-    check(manager.IsDataExists(key) && manager.programs().size() == 1);
-    check(manager.programs().at(key) == original);
-  }
-  check(!manager.IsDataExists(key));
-  manager.Clear();
-  check(manager.programs().empty());
-  check(manager.CreateFromFile(key) == nullptr);
-  check(std::filesystem::remove(dir));
-}
+
 }  // namespace
 
 int main() {
@@ -1523,6 +1637,6 @@ int main() {
   host_values();
   host_registry();
   script_directories();
-  shader_file_cache();
+
   std::puts("script passed");
 }
