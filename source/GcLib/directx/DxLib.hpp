@@ -7,8 +7,6 @@
 
 #include "DirectGraphics.hpp"
 #include "DxText.hpp"
-#include "ElfreinaMesh.hpp"
-#include "MetasequoiaMesh.hpp"
 #include "RenderObject.hpp"
 #include "Shader.hpp"
 #include "Texture.hpp"

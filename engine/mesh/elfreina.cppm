@@ -8,23 +8,23 @@ struct Influence {
   float        weight{};
 };
 
-struct Vertex {
+struct ElfreinaVertex {
   math::Vec3               position{}, normal{};
   math::Vec2               uv{};
   std::array<Influence, 4> weights{};
 };
 
-struct Material {
+struct ElfreinaMaterial {
   std::wstring name, texture;
   math::Vec4   diffuse{}, ambient{}, emissive{}, specular{};
   float        sharpness{};
 };
 
 struct Part {
-  std::wstring        name;
-  std::vector<Vertex> vertices;
-  std::vector<short>  indices;
-  std::size_t         material{}, depth_bone{};
+  std::wstring                name;
+  std::vector<ElfreinaVertex> vertices;
+  std::vector<short>          indices;
+  std::size_t                 material{}, depth_bone{};
 };
 
 struct Bone {
@@ -58,7 +58,7 @@ struct Placement {
 
 struct Elfreina {
   std::vector<Part>                              parts;
-  std::vector<Material>                          materials;
+  std::vector<ElfreinaMaterial>                  materials;
   std::vector<Bone>                              bones;
   std::map<std::wstring, Animation, std::less<>> animations;
   [[nodiscard]] auto                             matrices(Pose pose) const -> std::optional<std::vector<math::Mat4>>;

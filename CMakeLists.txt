@@ -174,6 +174,7 @@ target_sources(dnc_engine
         engine/graphics/com.cppm engine/graphics/builtin.cppm engine/graphics/vk_instance.cppm engine/shader/spirv.cppm
         engine/update/update.cppm engine/world/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/render_types.cppm engine/stg/motion.cppm engine/stg/collision.cppm engine/stg/data.cppm engine/stg/shots.cppm engine/stg/items.cppm engine/stg/actors.cppm engine/stg/replay.cppm engine/stg/metadata.cppm engine/stg/controller.cppm
         engine/runtime/sound.cppm engine/runtime/texture.cppm engine/runtime/input.cppm engine/runtime/graphics.cppm engine/runtime/host.cppm
+        engine/runtime/mesh_host.cppm
         engine/runtime/render_host.cppm
         engine/runtime/script_host.cppm
         engine/runtime/vfs_host.cppm
@@ -188,6 +189,7 @@ target_sources(dnc_engine
         engine/platform/dialog.cpp engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/stg/motion.cpp engine/stg/collision.cpp engine/stg/data.cpp engine/stg/shots.cpp engine/stg/items.cpp engine/stg/actors.cpp engine/stg/replay.cpp engine/stg/metadata.cpp engine/stg/controller.cpp
         engine/runtime/sound.cpp engine/runtime/texture.cpp engine/runtime/input.cpp engine/runtime/graphics.cpp engine/runtime/host.cpp
+        engine/runtime/mesh_host.cpp
         engine/runtime/render_host.cpp
         engine/runtime/script_host.cpp
         engine/runtime/vfs_host.cpp

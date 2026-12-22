@@ -73,3 +73,7 @@ active	source/TouhouDanmakufu/Common/WooMath.hpp	Use engine math camera values d
 active	source/TouhouDanmakufu/Common/StgCommon.cpp	Defaulted the sole virtual destructor at declaration
 active	source/TouhouDanmakufu/Common/BackendSettings.hpp	Import engine config directly in executor
 active	source/GcLib/directx/HLSL.hpp	Default skin shader moved to runtime.render_host
+active	source/GcLib/directx/ElfreinaMesh.cpp	Native MeshCatalog and MeshInstance in runtime.mesh_host
+active	source/GcLib/directx/ElfreinaMesh.hpp	Native MeshCatalog and MeshInstance in runtime.mesh_host
+active	source/GcLib/directx/MetasequoiaMesh.cpp	Native MeshCatalog and MeshInstance in runtime.mesh_host
+active	source/GcLib/directx/MetasequoiaMesh.hpp	Native MeshCatalog and MeshInstance in runtime.mesh_host

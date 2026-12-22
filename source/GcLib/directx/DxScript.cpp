@@ -5,8 +5,6 @@ import std;
 #include "DirectGraphics.hpp"
 #include "DirectInput.hpp"
 #include "DxUtility.hpp"
-#include "ElfreinaMesh.hpp"
-#include "MetasequoiaMesh.hpp"
 
 import dnc.engine.unicode;
 using namespace gstd;
@@ -677,7 +675,7 @@ template<class T> T* dx_create(DxPorts const&){return new T();}
 template<class T> auto dx_pointer(DxPorts const&,T const& ref)->decltype(ref.GetPointer()){return ref.GetPointer();}
 DxPorts::TextureRef dx_texture(DxPorts const&,std::shared_ptr<TextureData> data){if(data)return new Texture(std::move(data));return new Texture();}
 DxPorts::ShaderRef dx_shader(DxPorts const&){return new Shader();}
-DxPorts::MeshRef dx_mesh(DxPorts const&,bool elem){if(elem)return new ElfreinaMesh();return new MetasequoiaMesh();}
+DxPorts::MeshRef dx_mesh(DxPorts const&,bool elem){return new DxMesh(elem);}
 bool dx_directory(DxPorts const&,std::wstring const& dir){return File(dir).CreateDirectory();}
 int dx_text_width(DxPorts const&,std::wstring& text){return StringUtility::CountAsciiSizeCharacter(text);}
 
