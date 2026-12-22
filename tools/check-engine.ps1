@@ -18,6 +18,8 @@ if (!$files.Count) {
 # import std makes these names available without a textual include.
 $banned = '(?m)^\s*#\s*include\s*[<"](?:sstream|fstream|iostream|regex)[>"]|\bstd\s*::\s*(?:w?[io]?(?:stringstream|fstream)|w?c(?:in|out|err|log)|w?regex)\b'
 $banned += '|\bconst_cast\b|\bstd\s*::\s*(?:wcstol|wcstod|strtod|strtol|iswalnum|iswdigit|iswalpha)\b'
+$banned += '|\bdynamic_(?:pointer_)?cast\b|\bstd\s*::\s*make_shared\b'
+$banned += '|\bstd\s*::\s*(?:sort|stable_sort|find|find_if|find_if_not|count|count_if|copy|copy_if|copy_n|fill|fill_n|transform|remove|remove_if|replace|replace_if|reverse|rotate|unique|lower_bound|upper_bound|equal_range|binary_search|all_of|any_of|none_of|for_each|min_element|max_element|minmax_element|equal|mismatch|is_sorted|partial_sort|nth_element|shuffle|partition|stable_partition|merge|inplace_merge)\s*\('
 foreach ($file in $files) {
     if ([IO.File]::ReadAllText($file.FullName) -cmatch $banned) {
         throw "Forbidden engine construct in $($file.FullName) - $($Matches[0])"
