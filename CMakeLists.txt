@@ -68,11 +68,6 @@ function(dnc_apply_engine_checks target)
         "$<$<BOOL:${DNH_ENABLE_UBSAN}>:-fsanitize=undefined;-fsanitize-undefined-trap-on-error;-fstack-protector-strong>")
 endfunction()
 
-add_library(zlib STATIC
-    third_party/zlib/adler32.c third_party/zlib/crc32.c third_party/zlib/inffast.c
-    third_party/zlib/inflate.c third_party/zlib/inftrees.c third_party/zlib/zutil.c)
-target_include_directories(zlib PUBLIC third_party/zlib)
-
 add_library(ogg STATIC third_party/ogg/src/bitwise.c third_party/ogg/src/framing.c)
 target_include_directories(ogg PUBLIC third_party/ogg/include)
 
@@ -92,11 +87,11 @@ target_include_directories(dr_mp3 PUBLIC third_party/dr_libs)
 target_compile_definitions(dr_mp3 PUBLIC DR_MP3_NO_STDIO PRIVATE DR_MP3_IMPLEMENTATION DR_MP3_FLOAT_OUTPUT)
 
 # Keep Windows video and HID/XInput, without SDL's legacy DirectInput backend.
-foreach(feature IN ITEMS STATIC DISABLE_INSTALL VIDEO EVENTS JOYSTICK HAPTIC HIDAPI XINPUT VULKAN)
+foreach(feature IN ITEMS STATIC DISABLE_INSTALL VIDEO EVENTS JOYSTICK HIDAPI XINPUT VULKAN)
     set(SDL_${feature} ON CACHE BOOL "" FORCE)
 endforeach()
 foreach(feature IN ITEMS SHARED TEST_LIBRARY TESTS EXAMPLES INSTALL AUDIO RENDER GPU CAMERA DIALOG DIRECTX
-        POWER SENSOR TRAY OPENGL OPENGLES DUMMYVIDEO OFFSCREEN VIRTUAL_JOYSTICK)
+        HAPTIC POWER SENSOR TRAY OPENGL OPENGLES DUMMYVIDEO OFFSCREEN VIRTUAL_JOYSTICK)
     set(SDL_${feature} OFF CACHE BOOL "" FORCE)
 endforeach()
 add_subdirectory(third_party/sdl3 EXCLUDE_FROM_ALL)
@@ -142,7 +137,7 @@ set_property(TARGET llfio PROPERTY CXX_SCAN_FOR_MODULES OFF)
 add_library(imgui STATIC third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp
     third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp)
 set_target_properties(imgui PROPERTIES CXX_SCAN_FOR_MODULES OFF)
-target_compile_options(imgui PRIVATE -fno-exceptions)
+target_compile_options(imgui PRIVATE -fno-exceptions "$<$<CONFIG:Release>:-Os>")
 target_compile_definitions(imgui PRIVATE IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS)
 set_property(SOURCE engine/graphics/overlay.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${PROJECT_SOURCE_DIR}/third_party/imgui")
 # Refuse new build and test runs below the project volume reserve.
@@ -257,7 +252,7 @@ set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIO
 target_compile_definitions(dnc_engine
     PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:NOMINMAX;WIN32_LEAN_AND_MEAN>"
     PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
-target_link_libraries(dnc_engine PRIVATE core_math deflate zlib d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi SDL3::SDL3-static
+target_link_libraries(dnc_engine PRIVATE core_math deflate d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi SDL3::SDL3-static
     # Resolve GCC TLS and unwind helpers before the implicit dynamic pthread import.
     -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnc_apply_engine_checks(dnc_engine)
@@ -305,8 +300,8 @@ target_link_libraries(dnc_simd_test PRIVATE quadmath)
 configure_file(third_party/core-math/cases.wc cases.wc COPYONLY)
 target_link_options(dnc_simd_test PRIVATE -Wl,-Map=dnc_simd_test.map)
 target_compile_options(dnc_algorithms_test PRIVATE -fno-tree-vectorize)
-target_link_libraries(dnc_graphics_test PRIVATE zlib)
-target_link_libraries(dnc_resources_test PRIVATE zlib)
+target_link_libraries(dnc_graphics_test PRIVATE deflate)
+target_link_libraries(dnc_resources_test PRIVATE deflate)
 target_link_libraries(dnc_vulkan_test PRIVATE SDL3::SDL3-static)
 target_include_directories(dnc_vulkan_test SYSTEM PRIVATE third_party/sdl3/src/video/khronos)
 target_compile_definitions(dnc_vulkan_test PRIVATE VK_NO_PROTOTYPES)
@@ -329,7 +324,7 @@ target_sources(dnc_jobs_test PRIVATE tests/loading.cpp)
 set_tests_properties(jobs PROPERTIES TIMEOUT 60)
 
 add_executable(dnc_asset_audit EXCLUDE_FROM_ALL tests/assets.cpp)
-target_link_libraries(dnc_asset_audit PRIVATE dnc_engine bcrypt deflate zlib)
+target_link_libraries(dnc_asset_audit PRIVATE dnc_engine bcrypt deflate)
 target_link_options(dnc_asset_audit PRIVATE -static-libgcc -static-libstdc++)
 
 add_executable(dnc_adapters_test tests/ecs.cpp
@@ -385,7 +380,7 @@ dnc_test_link(dnc_asset_audit)
 dnc_test_link(dnc_session_test)
 
 # Production links consume GIMPLE, while tests can link the ordinary object code.
-foreach(target IN ITEMS SDL3-static zlib ogg vorbis dr_mp3 deflate core_math spdlog llfio dnc_engine)
+foreach(target IN ITEMS SDL3-static ogg vorbis dr_mp3 deflate core_math spdlog llfio dnc_engine)
     set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
     target_compile_options(${target} PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffat-lto-objects>")
 endforeach()

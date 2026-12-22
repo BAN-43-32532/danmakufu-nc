@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <zlib.h>
+#include <libdeflate.h>
 
 import std;
 import dnc.tests.pixel;
@@ -1386,7 +1386,7 @@ auto chunk(byte_buffer& data, std::string_view tag, byte_buffer const& payload) 
   auto const start = data.size();
   data.insert(data.end(), tag.begin(), tag.end());
   data.insert(data.end(), payload.begin(), payload.end());
-  append(data, crc32_z(0, data.data() + start, data.size() - start));
+  append(data, libdeflate_crc32(0, data.data() + start, data.size() - start));
 }
 
 auto png(
@@ -1401,8 +1401,8 @@ auto png(
   chunk(data, "IHDR", header);
   if (!palette.empty()) chunk(data, "PLTE", palette);
   if (!alpha.empty()) chunk(data, "tRNS", alpha);
-  auto const n = static_cast<uLong>(rows.size());
-  // A single final, uncompressed DEFLATE block needs only the repository's inflate-only zlib.
+  auto const n = rows.size();
+  // A single final, uncompressed DEFLATE block needs only stored zlib framing.
   check(n <= 65535);
   byte_buffer encoded{
     0x78,
@@ -1414,7 +1414,7 @@ auto png(
     static_cast<std::uint8_t>(~n >> 8)
   };
   encoded.insert(encoded.end(), rows.begin(), rows.end());
-  append(encoded, adler32(1, rows.data(), n));
+  append(encoded, libdeflate_adler32(1, rows.data(), n));
   if (padded) encoded.insert(encoded.end(), {0, 0, 0});
   if (split) {
     chunk(data, "IDAT", {encoded.begin(), encoded.begin() + 2});

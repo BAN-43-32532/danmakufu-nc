@@ -1,4 +1,4 @@
-#include <zlib.h>
+#include <libdeflate.h>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -41,7 +41,7 @@ auto word(std::uint32_t v) -> std::string { return {reinterpret_cast<char const*
 auto block(std::string const& s) -> std::string {
   auto const n = static_cast<unsigned>(s.size());
   check(n < 256);
-  auto const  sum = adler32(1, reinterpret_cast<Bytef const*>(s.data()), n);
+  auto const  sum = libdeflate_adler32(1, s.data(), n);
   std::string z   = "\x78\x01\x01";
   z              += static_cast<char>(n);
   z              += '\0';
@@ -303,7 +303,7 @@ auto png_stream(unsigned width, unsigned height, unsigned stride, PngBytes const
     auto const start = png.size();
     png.insert(png.end(), tag.begin(), tag.end());
     png.insert(png.end(), payload.begin(), payload.end());
-    append32(png, crc32_z(0, png.data() + start, png.size() - start));
+    append32(png, libdeflate_crc32(0, png.data() + start, png.size() - start));
   };
   constexpr std::uint8_t types[]{0, 4, 2, 6};
   PngBytes header;
@@ -312,7 +312,7 @@ auto png_stream(unsigned width, unsigned height, unsigned stride, PngBytes const
   header.insert(header.end(), {8, types[stride - 1], 0, 0, 0});
   chunk("IHDR", header);
 
-  // The linked zlib is inflate-only. Emit stored DEFLATE blocks with zlib checksums.
+  // Emit stored DEFLATE blocks with zlib checksums.
   PngBytes encoded{0x78, 1};
   for (std::size_t pos = 0; pos < rows.size();) {
     auto const n = std::min(65535uz, rows.size() - pos);
@@ -324,7 +324,7 @@ auto png_stream(unsigned width, unsigned height, unsigned stride, PngBytes const
     encoded.insert(encoded.end(), rows.data() + pos, rows.data() + pos + n);
     pos += n;
   }
-  append32(encoded, adler32_z(1, rows.data(), rows.size()));
+  append32(encoded, libdeflate_adler32(1, rows.data(), rows.size()));
   chunk("IDAT", encoded);
   chunk("IEND", {});
   return png;

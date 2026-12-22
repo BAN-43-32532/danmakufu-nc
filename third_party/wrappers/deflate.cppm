@@ -1,6 +1,7 @@
 module;
 #include <libdeflate.h>
 export module dnc.vendor.deflate;
+export using ::libdeflate_adler32;
 export using ::libdeflate_alloc_decompressor;
 export using ::LIBDEFLATE_BAD_DATA;
 export using ::libdeflate_crc32;

@@ -5,7 +5,6 @@
 #include <windows.h>
 // Windows scalar types must precede bcrypt.
 #include <bcrypt.h>
-#include <zlib.h>
 
 import std;
 import dnc.engine.core;
@@ -145,31 +144,17 @@ struct Audit {
     std::vector<unsigned char> data(entry.packed), a(entry.size), b(a.size());
     if (!input.read(reinterpret_cast<char*>(data.data()), data.size())) return fail(path, "compressed input");
     for (unsigned i = 0; i < 20; ++i) {
-      auto const run = [&](bool fast) {
-        auto const begin = Clock::now();
-        bool       ok    = false;
-        if (fast) {
-          auto* decoder = libdeflate_alloc_decompressor();
-          if (!decoder) return fail(path, "decoder");
-          ok = libdeflate_zlib_decompress(decoder, data.data(), data.size(), b.data(), b.size(), nullptr)
-            == LIBDEFLATE_SUCCESS;
-          libdeflate_free_decompressor(decoder);
-        } else {
-          z_stream stream{};
-          stream.next_in   = data.data();
-          stream.avail_in  = static_cast<uInt>(data.size());
-          stream.next_out  = a.data();
-          stream.avail_out = static_cast<uInt>(a.size());
-          if (inflateInit(&stream) != Z_OK) return fail(path, "zlib init");
-          ok = inflate(&stream, Z_NO_FLUSH) == Z_STREAM_END && stream.total_out == a.size();
-          inflateEnd(&stream);
-        }
-        auto const ns                               = elapsed(begin);
-        counts[fast ? "libdeflate_ns" : "zlib_ns"] += ns;
-        if (!ok) fail(path, "decompression");
-      };
-      run(i % 2 == 0);
-      run(i % 2 != 0);
+      auto const begin = Clock::now();
+      auto*      decoder = libdeflate_alloc_decompressor();
+      if (!decoder) return fail(path, "decoder");
+      std::size_t actual{};
+      bool const  ok =
+        libdeflate_zlib_decompress(decoder, data.data(), data.size(), b.data(), b.size(), &actual) == LIBDEFLATE_SUCCESS
+        && actual == a.size();
+      libdeflate_free_decompressor(decoder);
+      counts["libdeflate_ns"] += elapsed(begin);
+      if (!ok) fail(path, "decompression");
+      if (i == 0) a = b;
       if (a != b) fail(path, "decompression mismatch");
     }
   }
