@@ -64,13 +64,14 @@ void Application::dump_projected_layers(std::wstring const& path) {
 bool Application::iterate() {
   if (frames == INT_MAX || sampled_frame == INT_MAX) return false;
   if (!running || !core.begin_frame()) return false;
-  auto*        probe = sampling ? telemetry::Profile::get() : nullptr;
-  std::int64_t start{}, before[telemetry::Profile::count]{};
+  auto*                                               probe = sampling ? telemetry::Profile::get() : nullptr;
+  std::int64_t                                        start{};
+  std::array<std::int64_t, telemetry::Profile::count> before{};
   if (probe) {
     probe->enter(telemetry::Profile::other);
     if (probe->pulse_only && pulse && sampled_frame + 1 == pulse) probe->op_detail = probe->detail = true;
-    start = probe->last;
-    std::ranges::copy(probe->ticks, before);
+    start  = probe->last;
+    before = probe->ticks;
   }
   if (!headless) {
     if (!sampling) update_input();

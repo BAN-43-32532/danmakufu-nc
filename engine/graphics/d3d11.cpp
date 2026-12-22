@@ -1407,7 +1407,7 @@ auto D3d11Backend::present() -> status {
     sorted                                        = d.intervals;
     auto const n   = static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(count, sorted.size()));
     auto const nth = sorted.begin() + (99 * n - 1) / 100;
-    std::nth_element(sorted.begin(), nth, sorted.begin() + n);
+    std::ranges::nth_element(sorted.begin(), nth, sorted.begin() + n);
     stats.present_p99_ns = *nth;
   }
   d.previous = now;

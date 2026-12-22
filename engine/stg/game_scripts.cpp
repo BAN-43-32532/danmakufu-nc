@@ -95,6 +95,16 @@ struct StgControlPorts {
   using Weak = std::weak_ptr<T>;
 
   template<class T>
+  static auto cast(dx::Object* obj) noexcept -> T* {
+    return as_stg<T>(obj);
+  }
+
+  template<class T>
+  static auto cast_shared(std::shared_ptr<dx::Object> const& obj) noexcept -> std::shared_ptr<T> {
+    return as_stg_shared<T>(obj);
+  }
+
+  template<class T>
   static std::shared_ptr<T> make(auto&&... args) {
     return [](auto&&... params) -> std::shared_ptr<T> {
       if constexpr (std::same_as<T, VirtualKey>) return std::make_unique<T>(input::Binding{params...});
@@ -191,6 +201,16 @@ struct StgPackagePorts {
   using Local = std::shared_ptr<T>;
   template<class T>
   using Weak = std::weak_ptr<T>;
+
+  template<class T>
+  static auto cast(dx::Object* obj) noexcept -> T* {
+    return as_stg<T>(obj);
+  }
+
+  template<class T>
+  static auto cast_shared(std::shared_ptr<dx::Object> const& obj) noexcept -> std::shared_ptr<T> {
+    return as_stg_shared<T>(obj);
+  }
 
   template<class T>
   static std::shared_ptr<T> make(auto&&... args) {
@@ -337,7 +357,7 @@ MotionState* StgStageScriptObjectManager::Movement(int id, Slot slot) {
   if (slot.kind() == engine::world::Kind::shot) return &batch_->shot_motion[slot.row];
   if (slot.kind() == engine::world::Kind::item) return &batch_->item_motion[slot.row];
   auto* base = Legacy(id, slot);
-  return dynamic_cast<MotionState*>(base);
+  return as_stg<MotionState>(base);
 }
 
 double StgStageScriptObjectManager::stageBodyAxis(int id, bool y, std::optional<double> set) {
@@ -501,29 +521,29 @@ StgStageScriptObjectManager::StgStageScriptObjectManager(StgStageController* sta
   active_step.emplace([this] { stageWorkActive(); });
   body_axis.emplace([this](int id, bool y, std::optional<double> v) { return stageBodyAxis(id, y, v); });
   attached.emplace([this](Entry const& obj) {
-    if (auto* move = dynamic_cast<MotionState*>(obj.get())) move->BindMotion(batch_->plans, obj->GetObjectID(), false);
+    if (auto* move = as_stg<MotionState>(obj.get())) move->BindMotion(batch_->plans, obj->GetObjectID(), false);
   });
 
   shot_code        = StgStageScript::OBJ_SHOT;
   item_code        = StgStageScript::OBJ_ITEM;
   stageController_ = stageController;
   SetMaxObject(256 * 256);
-  idObjPleyer_ = DxScript::ID_INVALID;
+  idObjPlayer_ = DxScript::ID_INVALID;
 }
 
 StgStageScriptObjectManager::~StgStageScriptObjectManager() {
   for (unsigned id = 0; id < batch_->plans.movers.size(); ++id)
     if (auto* ref = Extras().contacts.find(id)) (*ref)->retire();
-  if (idObjPleyer_ != DxScript::ID_INVALID) {
-    std::shared_ptr<StgPlayerObject> obj = std::dynamic_pointer_cast<StgPlayerObject>(GetObject(idObjPleyer_));
+  if (idObjPlayer_ != DxScript::ID_INVALID) {
+    auto obj = as_stg_shared<StgPlayerObject>(GetObject(idObjPlayer_));
     if (obj != nullptr) obj->Clear();
   }
 }
 
 int StgStageScriptObjectManager::CreatePlayerObject() {
   std::shared_ptr<StgPlayerObject> objPlayer = std::make_unique<StgPlayerObject>(stageController_);
-  idObjPleyer_                               = AddObject(objPlayer);
-  return idObjPleyer_;
+  idObjPlayer_                               = AddObject(objPlayer);
+  return idObjPlayer_;
 }
 
 struct StgStagePorts {
@@ -574,6 +594,16 @@ struct StgStagePorts {
   using Local = std::shared_ptr<T>;
   template<class T>
   using Weak = std::weak_ptr<T>;
+
+  template<class T>
+  static auto cast(dx::Object* obj) noexcept -> T* {
+    return as_stg<T>(obj);
+  }
+
+  template<class T>
+  static auto cast_shared(std::shared_ptr<dx::Object> const& obj) noexcept -> std::shared_ptr<T> {
+    return as_stg_shared<T>(obj);
+  }
 
   template<class T>
   static std::shared_ptr<T> make(auto&&... args) {
@@ -649,6 +679,8 @@ StgStagePlayerScript::StgStagePlayerScript(StgStageController* stageController):
 std::shared_ptr<StgPlayerObject> StgStageScript::PlayerForLeaf() {
   return stageController_ ? stageController_->GetPlayerObject() : nullptr;
 }
+
+MotionState* StgStageScript::cast_motion(dx::Object* obj) noexcept { return as_stg<MotionState>(obj); }
 
 double
 object_leaf(NumericBinding binding, void* owner, double const* args, engine::world::SlotGuard* guard, unsigned tag) {

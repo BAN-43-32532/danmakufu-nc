@@ -227,7 +227,7 @@ struct Logic {
     [[gnu::always_inline]] inline auto read(Column const& a) const -> D {
       if constexpr (!Tail) return D::read(a.data() + i);
       alignas(64) std::array<double, width> tmp{};
-      std::copy_n(a.data() + i, count, tmp.data());
+      std::ranges::copy_n(a.data() + i, count, tmp.data());
       return D::read(tmp.data());
     }
 
@@ -236,7 +236,7 @@ struct Logic {
       else {
         alignas(64) std::array<double, width> tmp{};
         x.write(tmp.data());
-        std::copy_n(tmp.data(), count, a.data() + i);
+        std::ranges::copy_n(tmp.data(), count, a.data() + i);
       }
     }
 

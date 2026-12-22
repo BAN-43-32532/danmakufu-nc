@@ -29,11 +29,13 @@ class Object: public script::DxObjectState, public script::DxRenderState {
  public:
   explicit Object(Class type = Class::basic);
   virtual ~Object();
-  Object(Object const&)                                                = delete;
-  Object(Object&&)                                                     = delete;
-  Object&                                     operator=(Object const&) = delete;
-  Object&                                     operator=(Object&&)      = delete;
+  Object(Object const&)            = delete;
+  Object(Object&&)                 = delete;
+  Object& operator=(Object const&) = delete;
+  Object& operator=(Object&&)      = delete;
+  enum class StgTag : std::uint8_t { none, enemy, boss_scene, player, player_spell };
   Class const                                 kind;
+  StgTag                                      stg_tag{StgTag::none};
   Objects*                                    manager_{};
   Device*                                     device{};
   Effect                                      shader;

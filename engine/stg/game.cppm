@@ -319,7 +319,7 @@ struct Services: dx::Device {
     if (services.graphics) services.graphics->depth = enabled;
   }
 
-  void SetZWriteEnalbe(bool enabled) {
+  void SetZWriteEnable(bool enabled) {
     if (services.graphics) services.graphics->write_depth = enabled;
   }
 
@@ -644,13 +644,13 @@ class StgStageScriptObjectManager: public DxScriptObjectManager {
   struct Batch;
   std::unique_ptr<Batch> batch_;
 
-  int GetPlayerObjectID() { return idObjPleyer_; }
+  int GetPlayerObjectID() { return idObjPlayer_; }
 
   int CreatePlayerObject();
 
  private:
   StgStageController* stageController_{};
-  int                 idObjPleyer_{};
+  int                 idObjPlayer_{};
 };
 class StgPlayerObject;
 struct StgStagePorts;
@@ -746,6 +746,7 @@ class StgStageScript: public StgControlScript, public engine::script::StgStageBi
  public:
   using ShotViewType    = ShotView;
   using MotionStateType = MotionState;
+  static auto cast_motion(dx::Object* obj) noexcept -> MotionState*;
 
  protected:
   StgStageController* stageController_{};
@@ -791,6 +792,12 @@ class StgStagePlayerScript:
  public:
   StgStagePlayerScript(StgStageController* stageController);
 };
+class StgEnemyObject;
+class StgEnemyBossSceneObject;
+class StgPlayerObject;
+class StgPlayerSpellObject;
+class StgIntersectionTarget_Player;
+struct ShotContact;
 class StgStageScriptObjectManager;
 class StgIntersectionTarget;
 class StgIntersectionObject;
@@ -832,6 +839,14 @@ class StgIntersectionObject: public IntersectionState {
     return data ? int(data->targets.size()) : 0;
   }
 
+  [[nodiscard]] virtual auto as_enemy() noexcept -> StgEnemyObject* { return nullptr; }
+
+  [[nodiscard]] virtual auto as_dx_object() noexcept -> DxScriptObjectBase* { return nullptr; }
+
+  [[nodiscard]] virtual auto as_shot_contact() noexcept -> ShotContact* { return nullptr; }
+
+  [[nodiscard]] virtual auto as_player_spell() noexcept -> StgPlayerSpellObject* { return nullptr; }
+
   int GetDxScriptObjectID();
 
  protected:
@@ -860,6 +875,8 @@ class StgIntersectionTarget {
   StgIntersectionTarget(StgIntersectionTarget&&)                 = delete;
   StgIntersectionTarget& operator=(StgIntersectionTarget const&) = delete;
   StgIntersectionTarget& operator=(StgIntersectionTarget&&)      = delete;
+
+  [[nodiscard]] virtual auto as_player_target() noexcept -> StgIntersectionTarget_Player* { return nullptr; }
 
   int GetTargetType() { return typeTarget_; }
 
@@ -945,7 +962,7 @@ class StgIntersectionManager {
     entry.object   = obj;
     entry.relative = std::move(relative);
     auto  pin      = obj.lock();
-    auto* shell    = dynamic_cast<DxScriptObjectBase*>(pin.get());
+    auto* shell    = pin ? pin->as_dx_object() : nullptr;
     return {
       shell ? unsigned(shell->GetObjectID()) : ~0u,
       shell ? shell->trace_generation : 0,
@@ -1048,6 +1065,10 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
   struct DamageRates {
     double shot{}, spell{};
   };
+
+  auto as_enemy() noexcept -> StgEnemyObject* override { return this; }
+
+  auto as_dx_object() noexcept -> DxScriptObjectBase* override { return this; }
 
   void SetDamageRate(DamageRates rates) {
     auto [rateShot, rateSpell] = rates;
@@ -1235,6 +1256,8 @@ struct ShotContact: StgIntersectionObject {
       script.CreateValueArrayValue(positions)
     };
   }
+
+  auto as_shot_contact() noexcept -> ShotContact* override { return this; }
 
   virtual void retire() {}
 
@@ -1723,6 +1746,8 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
   void Clear() { ClearIntersectionRelativeTarget(); }
 
+  auto as_dx_object() noexcept -> DxScriptObjectBase* override { return this; }
+
   void SetScript(StgStagePlayerScript* script) { script_ = script; }
 
   virtual void simulate();
@@ -1735,7 +1760,7 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
   std::shared_ptr<StgPlayerInformation> GetPlayerInformation() { return infoPlayer_; }
 
-  void SetPlayerInforamtion(std::shared_ptr<StgPlayerInformation> info) { infoPlayer_ = std::move(info); }
+  void SetPlayerInformation(std::shared_ptr<StgPlayerInformation> info) { infoPlayer_ = std::move(info); }
 
   std::shared_ptr<StgPlayerSpellManageObject> GetSpellManageObject() { return objSpell_; }
 
@@ -1830,6 +1855,8 @@ class StgIntersectionTarget_Player: public StgIntersectionTarget_Circle {
     bGraze_     = bGraze;
   }
 
+  [[nodiscard]] auto as_player_target() noexcept -> StgIntersectionTarget_Player* override { return this; }
+
   bool IsGraze() { return bGraze_; }
 
  private:
@@ -1849,6 +1876,10 @@ class StgPlayerSpellObject: public DxScriptPrimitiveObject2D, public StgIntersec
     std::shared_ptr<StgIntersectionTarget> ownTarget,
     std::shared_ptr<StgIntersectionTarget> otherTarget
   ) override;
+
+  auto as_dx_object() noexcept -> DxScriptObjectBase* override { return this; }
+
+  auto as_player_spell() noexcept -> StgPlayerSpellObject* override { return this; }
 
   double GetDamage() { return damage_; }
 
@@ -2073,4 +2104,33 @@ class StgSystemController: public StgSystemRuntime {
     if (retry_handler) (*retry_handler)();
   }
 };
+
+template<class T>
+[[nodiscard]] inline auto as_stg(dx::Object* obj) noexcept -> T* {
+  if (!obj) return nullptr;
+  using S = dx::Object::StgTag;
+  if constexpr (std::same_as<T, StgEnemyObject>) return obj->stg_tag == S::enemy ? static_cast<T*>(obj) : nullptr;
+  else if constexpr (std::same_as<T, StgEnemyBossSceneObject>)
+    return obj->stg_tag == S::boss_scene ? static_cast<T*>(obj) : nullptr;
+  else if constexpr (std::same_as<T, StgPlayerObject>)
+    return obj->stg_tag == S::player ? static_cast<T*>(obj) : nullptr;
+  else if constexpr (std::same_as<T, StgPlayerSpellObject>)
+    return obj->stg_tag == S::player_spell ? static_cast<T*>(obj) : nullptr;
+  else if constexpr (std::same_as<T, MotionState>) {
+    if (obj->stg_tag == S::enemy) return static_cast<StgEnemyObject*>(obj);
+    if (obj->stg_tag == S::player) return static_cast<StgPlayerObject*>(obj);
+    return nullptr;
+  } else if constexpr (std::same_as<T, StgIntersectionObject>) {
+    if (obj->stg_tag == S::enemy) return static_cast<StgEnemyObject*>(obj);
+    if (obj->stg_tag == S::player) return static_cast<StgPlayerObject*>(obj);
+    if (obj->stg_tag == S::player_spell) return static_cast<StgPlayerSpellObject*>(obj);
+    return nullptr;
+  } else static_assert(false, "unsupported STG target type");
+}
+
+template<class T>
+[[nodiscard]] inline auto as_stg_shared(std::shared_ptr<dx::Object> const& obj) noexcept -> std::shared_ptr<T> {
+  if (auto* raw = as_stg<T>(obj.get())) return {obj, raw};
+  return {};
+}
 }  // namespace engine::stg::game

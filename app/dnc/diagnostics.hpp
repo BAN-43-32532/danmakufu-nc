@@ -71,7 +71,8 @@ struct Order {
     observe(position, std::bit_cast<std::uint64_t>(x), std::bit_cast<std::uint64_t>(y));
   }
 
-  std::uint64_t counts[count]{}, sequence{}, hash{};
+  std::array<std::uint64_t, count> counts{};
+  std::uint64_t                    sequence{}, hash{};
 
   static void mark(Kind kind, std::uint64_t a = 0, std::uint64_t b = 0) noexcept {
     if (observers.load(std::memory_order_relaxed)) [[unlikely]]
@@ -165,14 +166,15 @@ struct Profile {
     count
   };
 
-  using Clock         = std::chrono::steady_clock;
+  using Clock                            = std::chrono::steady_clock;
   // Raw QPC ticks avoid re-querying the frequency and converting to ns on
   // every binding transition. A comparison run can use the old clock.
-  bool         legacy = enabled(L"DNH_PROFILE_STEADY");
-  std::int64_t last{}, ticks[count]{};
-  double       tick_ms{};
-  std::int64_t slot_ticks{}, wait_ticks{}, drain_ticks{};
-  Phase        active = other;
+  bool                            legacy = enabled(L"DNH_PROFILE_STEADY");
+  std::int64_t                    last{};
+  std::array<std::int64_t, count> ticks{};
+  double                          tick_ms{};
+  std::int64_t                    slot_ticks{}, wait_ticks{}, drain_ticks{};
+  Phase                           active = other;
 
   std::int64_t sample() const {
     if (legacy) return Clock::now().time_since_epoch().count();

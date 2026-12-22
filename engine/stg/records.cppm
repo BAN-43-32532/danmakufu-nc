@@ -50,7 +50,7 @@ class ReplayInformation: public ReplayHeader {
 
   void SetTotalScore(std::int64_t input) { total_score = input; }
 
-  double GetAvarageFps() { return average_fps; }
+  double GetAverageFps() { return average_fps; }
 
   void SetAvarageFps(double input) { average_fps = input; }
 
@@ -119,7 +119,7 @@ class ReplayInformation::StageData: public StageReplayData {
 
   void AddFramePerSecond(float frame) { fps.push_back(frame); }
 
-  double GetFramePerSecondAvarage();
+  double GetFramePerSecondAverage();
 
   std::shared_ptr<record::RecordBuffer> GetReplayKeyRecord() { return recordKey_; }
 

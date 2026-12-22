@@ -118,7 +118,7 @@ class ScriptManagerCore {
 
   [[nodiscard]] bool IsCloseScript(std::int64_t id) { return registry_.closed(id); }
 
-  [[nodiscard]] bool IsHasCloseScliptWork() { return registry_.has_closing(); }
+  [[nodiscard]] bool IsHasCloseScriptWork() { return registry_.has_closing(); }
 
   [[nodiscard]] auto LoadError() { return registry_.error(); }
 

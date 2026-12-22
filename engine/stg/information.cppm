@@ -31,21 +31,21 @@ class ControlScriptInformation: public Information {
 
 class PlayerInformation: public Information, public PlayerStats {
  public:
-  [[nodiscard]] double GetLife() { return life; }
+  [[nodiscard]] double GetLife() const noexcept { return life; }
 
-  void SetLife(double input) { this->life = input; }
+  void SetLife(double input) noexcept { this->life = input; }
 
-  [[nodiscard]] double GetSpell() { return spell; }
+  [[nodiscard]] double GetSpell() const noexcept { return spell; }
 
-  void SetSpell(double input) { this->spell = input; }
+  void SetSpell(double input) noexcept { this->spell = input; }
 
-  [[nodiscard]] double GetPower() { return power; }
+  [[nodiscard]] double GetPower() const noexcept { return power; }
 
-  void SetPower(double input) { this->power = input; }
+  void SetPower(double input) noexcept { this->power = input; }
 
-  [[nodiscard]] int GetRebirthFrame() { return rebirth_frame; }
+  [[nodiscard]] int GetRebirthFrame() const noexcept { return rebirth_frame; }
 
-  void SetRebirthFrame(int frame) { rebirth_frame = frame; }
+  void SetRebirthFrame(int frame) noexcept { rebirth_frame = frame; }
 };
 
 class SystemInformation: public Information, public SystemState {
@@ -63,53 +63,57 @@ class SystemInformation: public Information, public SystemState {
 
   void ResetRetry() { reset_retry(); }
 
-  [[nodiscard]] int GetScene() { return std::to_underlying(this->scene); }
+  [[nodiscard]] int GetScene() const noexcept { return std::to_underlying(this->scene); }
 
-  void SetScene(int input) { this->scene = static_cast<Scene>(input); }
+  void SetScene(int input) noexcept { this->scene = static_cast<Scene>(input); }
 
-  [[nodiscard]] bool IsStgEnd() { return this->ended; }
+  [[nodiscard]] bool IsStgEnd() const noexcept { return this->ended; }
 
-  void SetStgEnd() { this->ended = true; }
+  void SetStgEnd() noexcept { this->ended = true; }
 
-  [[nodiscard]] bool IsRetry() { return this->retry; }
+  [[nodiscard]] bool IsRetry() const noexcept { return this->retry; }
 
-  void SetRetry() { this->retry = true; }
+  void SetRetry() noexcept { this->retry = true; }
 
-  [[nodiscard]] bool IsError() { return errors.pending(); }
+  [[nodiscard]] bool IsError() const noexcept { return errors.pending(); }
 
   void SetError(std::wstring error) { errors.push(std::move(error)); }
 
-  std::wstring GetErrorMessage() { return errors.text(); }
+  [[nodiscard]] std::wstring GetErrorMessage() const { return errors.text(); }
 
-  [[nodiscard]] std::wstring GetPauseScriptPath() { return this->pause_path; }
+  [[nodiscard]] std::wstring const& GetPauseScriptPath() const noexcept { return this->pause_path; }
 
   void SetPauseScriptPath(std::wstring path) { this->pause_path = std::move(path); }
 
-  [[nodiscard]] std::wstring GetEndSceneScriptPath() { return this->end_path; }
+  [[nodiscard]] std::wstring const& GetEndSceneScriptPath() const noexcept { return this->end_path; }
 
   void SetEndSceneScriptPath(std::wstring path) { this->end_path = std::move(path); }
 
-  [[nodiscard]] std::wstring GetReplaySaveSceneScriptPath() { return this->save_path; }
+  [[nodiscard]] std::wstring const& GetReplaySaveSceneScriptPath() const noexcept { return this->save_path; }
 
   void SetReplaySaveSceneScriptPath(std::wstring path) { this->save_path = std::move(path); }
 
-  [[nodiscard]] std::shared_ptr<ScriptInformation> GetMainScriptInformation() { return infoMain_; }
+  [[nodiscard]] std::shared_ptr<ScriptInformation> const& GetMainScriptInformation() const noexcept {
+    return infoMain_;
+  }
 
   void SetMainScriptInformation(std::shared_ptr<ScriptInformation> info) { infoMain_ = std::move(info); }
 
-  [[nodiscard]] std::shared_ptr<ReplayInformation> GetActiveReplayInformation() { return infoReplayActive_; }
+  [[nodiscard]] std::shared_ptr<ReplayInformation> const& GetActiveReplayInformation() const noexcept {
+    return infoReplayActive_;
+  }
 
   void SetActiveReplayInformation(std::shared_ptr<ReplayInformation> info) { infoReplayActive_ = std::move(info); }
 
-  void SetInvaridRenderPriority(int lower, int upper) { invalid = {lower, upper}; }
+  void SetInvalidRenderPriority(int lower, int upper) noexcept { invalid = {lower, upper}; }
 
-  [[nodiscard]] int GetInvaridRenderPriorityMin() { return this->invalid.first; }
+  [[nodiscard]] int GetInvalidRenderPriorityMin() const noexcept { return this->invalid.first; }
 
-  [[nodiscard]] int GetInvaridRenderPriorityMax() { return this->invalid.last; }
+  [[nodiscard]] int GetInvalidRenderPriorityMax() const noexcept { return this->invalid.last; }
 
   void AddReplayTargetKey(int id) { this->keys.insert(id); }
 
-  [[nodiscard]] std::set<int> GetReplayTargetKeyList() { return this->keys; }
+  [[nodiscard]] std::set<int> const& GetReplayTargetKeyList() const noexcept { return this->keys; }
 
  private:
   std::shared_ptr<ScriptInformation> infoMain_;

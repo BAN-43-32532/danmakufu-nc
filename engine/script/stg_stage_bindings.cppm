@@ -269,7 +269,7 @@ class StgStageBindings {
     using StgStageScriptObjectManager = typename Ports::StgStageScriptObjectManager;
 
     auto& world = static_cast<StgStageScriptObjectManager&>(self_stage().Objects());
-    if (!world.Shot(id)) return dynamic_cast<StgIntersectionObject*>(world.GetObjectPointer(id));
+    if (!world.Shot(id)) return Ports::template cast<StgIntersectionObject>(world.GetObjectPointer(id));
     if (auto* hit = world.Hit(id, false).get()) return hit;
     return world.Extras().records.find(id);
   }
@@ -457,7 +457,7 @@ class StgStageBindings {
     int idObjPlayer = objectManager->GetPlayerObjectID();
 
     double           res = 30;
-    StgPlayerObject* obj = dynamic_cast<StgPlayerObject*>(self_stage().GetObjectPointer(idObjPlayer));
+    StgPlayerObject* obj = Ports::template cast<StgPlayerObject>(self_stage().GetObjectPointer(idObjPlayer));
     if (obj != nullptr) {
       double pri    = obj->GetRenderPriority();
       int    vacket = objectManager->GetRenderBucketCapacity();
@@ -546,7 +546,7 @@ class StgStageBindings {
     if (objectManager == nullptr) return;
     int idObjPlayer = objectManager->GetPlayerObjectID();
 
-    StgPlayerObject* obj = dynamic_cast<StgPlayerObject*>(self_stage().GetObjectPointer(idObjPlayer));
+    StgPlayerObject* obj = Ports::template cast<StgPlayerObject>(self_stage().GetObjectPointer(idObjPlayer));
     if (obj == nullptr) return;
 
     RECT rect{};
@@ -1004,7 +1004,7 @@ class StgStageBindings {
     using POINT                  = typename Ports::POINT;
     if (!self_stage().stageController_) return {};
 
-    StgEnemyObject* obj = dynamic_cast<StgEnemyObject*>(self_stage().GetObjectPointer(id));
+    StgEnemyObject* obj = Ports::template cast<StgEnemyObject>(self_stage().GetObjectPointer(id));
 
     std::vector<ScriptValue> listV;
     if (obj != nullptr) {
@@ -1051,7 +1051,7 @@ class StgStageBindings {
     using POINT                  = typename Ports::POINT;
     if (!self_stage().stageController_) return {};
 
-    StgEnemyObject* obj = dynamic_cast<StgEnemyObject*>(self_stage().GetObjectPointer(id));
+    StgEnemyObject* obj = Ports::template cast<StgEnemyObject>(self_stage().GetObjectPointer(id));
 
     std::vector<ScriptValue> listV;
     if (obj != nullptr) {
@@ -2430,7 +2430,7 @@ class StgStageBindings {
     using StgEnemyObject  = typename Ports::StgEnemyObject;
     if (!self_stage().stageController_) return;
     Local<StgEnemyObject> objEnemy =
-      std::dynamic_pointer_cast<StgEnemyObject>(self_stage().stageController_->GetMainRenderObject(id));
+      Ports::template cast_shared<StgEnemyObject>(self_stage().stageController_->GetMainRenderObject(id));
     if (objEnemy != nullptr) {
       StgEnemyManager* enemyManager = self_stage().stageController_->GetEnemyManager();
       enemyManager->AddEnemy(objEnemy);
@@ -2452,7 +2452,7 @@ class StgStageBindings {
     auto& [vm, id, type] = params;
     using StgEnemyObject = typename Ports::StgEnemyObject;
 
-    StgEnemyObject* obj = dynamic_cast<StgEnemyObject*>(self_stage().GetObjectPointer(id));
+    StgEnemyObject* obj = Ports::template cast<StgEnemyObject>(self_stage().GetObjectPointer(id));
     if (obj == nullptr) {
       switch (type) {
       case Host::INFO_LIFE             :
@@ -2487,7 +2487,7 @@ class StgStageBindings {
     auto& [id, param]    = params;
     using StgEnemyObject = typename Ports::StgEnemyObject;
 
-    StgEnemyObject* obj = dynamic_cast<StgEnemyObject*>(self_stage().GetObjectPointer(id));
+    StgEnemyObject* obj = Ports::template cast<StgEnemyObject>(self_stage().GetObjectPointer(id));
     if (obj == nullptr) return;
 
     obj->SetLife(param);
@@ -2504,7 +2504,7 @@ class StgStageBindings {
     auto& [id, inc]      = params;
     using StgEnemyObject = typename Ports::StgEnemyObject;
 
-    StgEnemyObject* obj = dynamic_cast<StgEnemyObject*>(self_stage().GetObjectPointer(id));
+    StgEnemyObject* obj = Ports::template cast<StgEnemyObject>(self_stage().GetObjectPointer(id));
     if (obj == nullptr) return;
 
     obj->AddLife(inc);
@@ -2522,7 +2522,7 @@ class StgStageBindings {
     auto& [id, rateShot, rateSpell] = params;
     using StgEnemyObject            = typename Ports::StgEnemyObject;
 
-    StgEnemyObject* obj = dynamic_cast<StgEnemyObject*>(self_stage().GetObjectPointer(id));
+    StgEnemyObject* obj = Ports::template cast<StgEnemyObject>(self_stage().GetObjectPointer(id));
     if (obj == nullptr) return;
 
     obj->SetDamageRate({rateShot, rateSpell});
@@ -2544,7 +2544,7 @@ class StgStageBindings {
     using StgIntersectionTarget        = typename Ports::StgIntersectionTarget;
     using StgIntersectionTarget_Circle = typename Ports::StgIntersectionTarget_Circle;
 
-    Local<StgEnemyObject> obj = std::dynamic_pointer_cast<StgEnemyObject>(self_stage().Objects().acquire(id));
+    Local<StgEnemyObject> obj = Ports::template cast_shared<StgEnemyObject>(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
 
     DxCircle circle(px, py, radius);
@@ -2575,7 +2575,7 @@ class StgStageBindings {
     StgIntersectionManager* intersectionManager = self_stage().stageController_->GetIntersectionManager();
     if (intersectionManager == nullptr) return;
 
-    Local<StgEnemyObject> obj = std::dynamic_pointer_cast<StgEnemyObject>(self_stage().Objects().acquire(id));
+    Local<StgEnemyObject> obj = Ports::template cast_shared<StgEnemyObject>(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
 
     Weak<StgEnemyObject> weak = obj;
@@ -2599,7 +2599,7 @@ class StgStageBindings {
     StgIntersectionManager* intersectionManager = self_stage().stageController_->GetIntersectionManager();
     if (intersectionManager == nullptr) return;
 
-    Local<StgEnemyObject> obj = std::dynamic_pointer_cast<StgEnemyObject>(self_stage().Objects().acquire(id));
+    Local<StgEnemyObject> obj = Ports::template cast_shared<StgEnemyObject>(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
 
     Weak<StgEnemyObject> weak = obj;
@@ -2632,7 +2632,7 @@ class StgStageBindings {
     StgEnemyManager* enemyManager = self_stage().stageController_->GetEnemyManager();
 
     Local<StgEnemyBossSceneObject> objScene =
-      std::dynamic_pointer_cast<StgEnemyBossSceneObject>(self_stage().stageController_->GetMainRenderObject(id));
+      Ports::template cast_shared<StgEnemyBossSceneObject>(self_stage().stageController_->GetMainRenderObject(id));
     if (objScene != nullptr) {
       if (!enemyManager->SetBossSceneObject(objScene))
         return self_stage().RaiseError(L"ObjEnemyBossScene already exists.");
@@ -2658,7 +2658,7 @@ class StgStageBindings {
     using StgEnemyBossSceneData   = typename Ports::StgEnemyBossSceneData;
     using StgEnemyBossSceneObject = typename Ports::StgEnemyBossSceneObject;
 
-    StgEnemyBossSceneObject* obj = dynamic_cast<StgEnemyBossSceneObject*>(self_stage().GetObjectPointer(id));
+    StgEnemyBossSceneObject* obj = Ports::template cast<StgEnemyBossSceneObject>(self_stage().GetObjectPointer(id));
     if (obj == nullptr) return;
 
     path = PathProperty::GetUnique(path);
@@ -2673,7 +2673,7 @@ class StgStageBindings {
     if (self_stage().objManager_ == nullptr) return;
     using StgEnemyBossSceneObject = typename Ports::StgEnemyBossSceneObject;
 
-    StgEnemyBossSceneObject* obj = dynamic_cast<StgEnemyBossSceneObject*>(self_stage().GetObjectPointer(id));
+    StgEnemyBossSceneObject* obj = Ports::template cast<StgEnemyBossSceneObject>(self_stage().GetObjectPointer(id));
     if (obj == nullptr) return;
 
     obj->LoadAllScriptInThread();
@@ -2692,7 +2692,7 @@ class StgStageBindings {
     using StgEnemyBossSceneData   = typename Ports::StgEnemyBossSceneData;
     using StgEnemyBossSceneObject = typename Ports::StgEnemyBossSceneObject;
 
-    StgEnemyBossSceneObject* obj = dynamic_cast<StgEnemyBossSceneObject*>(self_stage().GetObjectPointer(id));
+    StgEnemyBossSceneObject* obj = Ports::template cast<StgEnemyBossSceneObject>(self_stage().GetObjectPointer(id));
     if (obj == nullptr) {
       switch (type) {
       case Host::INFO_IS_SPELL                  :
@@ -2816,7 +2816,7 @@ class StgStageBindings {
     using StgEnemyBossSceneData   = typename Ports::StgEnemyBossSceneData;
     using StgEnemyBossSceneObject = typename Ports::StgEnemyBossSceneObject;
 
-    StgEnemyBossSceneObject* obj = dynamic_cast<StgEnemyBossSceneObject*>(self_stage().GetObjectPointer(id));
+    StgEnemyBossSceneObject* obj = Ports::template cast<StgEnemyBossSceneObject>(self_stage().GetObjectPointer(id));
     if (obj == nullptr) return;
     Local<StgEnemyBossSceneData> sceneData = obj->GetActiveData();
     if (sceneData == nullptr) return;
@@ -2830,7 +2830,7 @@ class StgStageBindings {
     using StgEnemyBossSceneData   = typename Ports::StgEnemyBossSceneData;
     using StgEnemyBossSceneObject = typename Ports::StgEnemyBossSceneObject;
     if (!self_stage().scriptManager_) return;
-    StgEnemyBossSceneObject* obj = dynamic_cast<StgEnemyBossSceneObject*>(self_stage().GetObjectPointer(id));
+    StgEnemyBossSceneObject* obj = Ports::template cast<StgEnemyBossSceneObject>(self_stage().GetObjectPointer(id));
     if (obj == nullptr) return;
     Local<StgEnemyBossSceneData> sceneData = obj->GetActiveData();
     if (sceneData == nullptr) return;
@@ -3488,7 +3488,7 @@ class StgStageBindings {
     using StgIntersectionTarget_Player = typename Ports::StgIntersectionTarget_Player;
     using StgPlayerObject              = typename Ports::StgPlayerObject;
 
-    Local<StgPlayerObject> obj = std::dynamic_pointer_cast<StgPlayerObject>(self_stage().Objects().acquire(id));
+    Local<StgPlayerObject> obj = Ports::template cast_shared<StgPlayerObject>(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
 
     engine::stg::PlayerCore::circles({double(px), double(py)}, rHit, rGraze, [&](auto shape, bool graze) {
@@ -3517,7 +3517,7 @@ class StgStageBindings {
     using StgIntersectionTarget_Player = typename Ports::StgIntersectionTarget_Player;
     using StgPlayerObject              = typename Ports::StgPlayerObject;
 
-    Local<StgPlayerObject> obj = std::dynamic_pointer_cast<StgPlayerObject>(self_stage().Objects().acquire(id));
+    Local<StgPlayerObject> obj = Ports::template cast_shared<StgPlayerObject>(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
 
     engine::stg::PlayerCore::circles({double(px), double(py)}, std::nullopt, rGraze, [&](auto shape, bool graze) {
@@ -3535,7 +3535,7 @@ class StgStageBindings {
     if (self_stage().objManager_ == nullptr) return;
     using StgPlayerObject = typename Ports::StgPlayerObject;
 
-    Local<StgPlayerObject> obj = std::dynamic_pointer_cast<StgPlayerObject>(self_stage().Objects().acquire(id));
+    Local<StgPlayerObject> obj = Ports::template cast_shared<StgPlayerObject>(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
     obj->ClearIntersectionRelativeTarget();
   }
@@ -3556,7 +3556,7 @@ class StgStageBindings {
     std::vector<double> ids;
     if (state)
       for (auto other: state->GetIntersectedIdList())
-        if (dynamic_cast<StgEnemyObject*>(self_stage().Objects().GetObjectPointer(other))) ids.push_back(other);
+        if (Ports::template cast<StgEnemyObject>(self_stage().Objects().GetObjectPointer(other))) ids.push_back(other);
     return self_stage().CreateRealArrayValue(ids);
   }
 
@@ -4298,7 +4298,7 @@ class StgStagePlayerBindings {
     using StgPlayerSpellObject = typename Ports::StgPlayerSpellObject;
     if (!self_stageplayer().stageController_) return;
     Local<StgPlayerSpellObject> objSpell =
-      std::dynamic_pointer_cast<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
+      Ports::template cast_shared<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell != nullptr) { self_stageplayer().ActivateObject(objSpell->GetObjectID(), true); }
   }
 
@@ -4313,7 +4313,7 @@ class StgStagePlayerBindings {
     using StgPlayerSpellObject = typename Ports::StgPlayerSpellObject;
     if (!self_stageplayer().stageController_) return;
     Local<StgPlayerSpellObject> objSpell =
-      std::dynamic_pointer_cast<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
+      Ports::template cast_shared<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell == nullptr) return;
 
     objSpell->SetDamage(damage);
@@ -4330,7 +4330,7 @@ class StgStagePlayerBindings {
     using StgPlayerSpellObject = typename Ports::StgPlayerSpellObject;
     if (!self_stageplayer().stageController_) return;
     Local<StgPlayerSpellObject> objSpell =
-      std::dynamic_pointer_cast<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
+      Ports::template cast_shared<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell == nullptr) return;
 
     objSpell->SetLife(life);
@@ -4347,7 +4347,7 @@ class StgStagePlayerBindings {
     using StgPlayerSpellObject = typename Ports::StgPlayerSpellObject;
     if (!self_stageplayer().stageController_) return;
     Local<StgPlayerSpellObject> objSpell =
-      std::dynamic_pointer_cast<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
+      Ports::template cast_shared<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell == nullptr) return;
 
     objSpell->SetEraseShot(bEraseShot);
@@ -4367,7 +4367,7 @@ class StgStagePlayerBindings {
     using StgPlayerSpellObject  = typename Ports::StgPlayerSpellObject;
     if (!self_stageplayer().stageController_) return;
     Local<StgPlayerSpellObject> objSpell =
-      std::dynamic_pointer_cast<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
+      Ports::template cast_shared<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell == nullptr) return;
 
     Weak<StgPlayerSpellObject> weak    = objSpell;
@@ -4397,7 +4397,7 @@ class StgStagePlayerBindings {
     using StgPlayerSpellObject            = typename Ports::StgPlayerSpellObject;
     if (!self_stageplayer().stageController_) return;
     Local<StgPlayerSpellObject> objSpell =
-      std::dynamic_pointer_cast<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
+      Ports::template cast_shared<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell == nullptr) return;
 
     Weak<StgPlayerSpellObject> weak    = objSpell;
@@ -4580,7 +4580,7 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
       );
     break;
   default: {
-    auto* move = dynamic_cast<typename Stage::MotionStateType*>(base);
+    auto* move = Stage::cast_motion(base);
     if (!move) return 0.;
     switch (binding) {
     case get_x    : return move->GetPositionX();

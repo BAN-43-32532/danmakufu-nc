@@ -143,7 +143,7 @@ class SceneBuckets {
     auto const last = static_cast<double>(size() - 1);
     auto const lo = std::trunc(min_p * last + .5), hi = std::trunc(max_p * last + .5);
     if (lo < 0 || lo > last || hi < lo) return;
-    std::fill(
+    std::ranges::fill(
       shaders_.begin() + static_cast<std::ptrdiff_t>(lo),
       shaders_.begin() + static_cast<std::ptrdiff_t>(std::min(hi, last)) + 1,
       shader

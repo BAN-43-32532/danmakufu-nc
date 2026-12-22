@@ -492,9 +492,10 @@ auto sample(Track const& track, SampleTime tick) -> Mat4 {
   auto interpolate = [&](auto const& keys) { return keys[prev] + (keys[next] - keys[prev]) * t; };
   auto p           = interpolate(track.translation);
   auto scale       = interpolate(track.scale);
-  auto safe        = [](Vec4 q) {
+  auto safe        = [](Vec4 q) noexcept {
     auto n = math::dot(q, q);
-    return n > 0 && std::isfinite(n) ? q : Vec4{0, 0, 0, 1};
+    if (!(n > 0) || !std::isfinite(n)) return Vec4{0, 0, 0, 1};
+    return q * (1.f / std::sqrt(n));
   };
   auto  a = safe(track.rotation[prev]), b = safe(track.rotation[next]);
   float d = math::dot(a, b), angle = std::acos(std::min(1.f, std::abs(d)));
@@ -503,7 +504,7 @@ auto sample(Track const& track, SampleTime tick) -> Mat4 {
     s = std::sin((1 - t) * angle) / std::sin(angle);
     u = std::sin(t * angle) / std::sin(angle);
   }
-  auto [x, y, z, w] = a * s + b * (d < 0 ? -u : u);
+  auto [x, y, z, w] = safe(a * s + b * (d < 0 ? -u : u));
   Mat4 rotation{
     {{1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0},
      {2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0},

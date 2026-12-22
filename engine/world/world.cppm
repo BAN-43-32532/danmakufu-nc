@@ -37,10 +37,7 @@ class ShotReservations {
     // Past deadlines never spawn, but still belong to the parent until its destruction.
     auto& list  = child.frame < clock_ ? missed_ : entries_;
     auto  begin = list.begin() + static_cast<std::ptrdiff_t>(child.frame < clock_ ? 0 : first_);
-    list.insert(
-      std::upper_bound(begin, list.end(), child.frame, [](unsigned frame, Child const& v) { return frame < v.frame; }),
-      child
-    );
+    list.insert(std::ranges::upper_bound(begin, list.end(), child.frame, {}, &Child::frame), child);
   }
 
   void step(auto&& emit) {

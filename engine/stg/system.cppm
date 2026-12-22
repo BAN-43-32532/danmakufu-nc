@@ -305,7 +305,7 @@ class PackageController {
   void Work() {
     auto current = manager_;
     if (!current) return;
-    package_work([&] { current->Work(); }, [&] { return current == manager_ && current->IsHasCloseScliptWork(); });
+    package_work([&] { current->Work(); }, [&] { return current == manager_ && current->IsHasCloseScriptWork(); });
   }
 
   void Render() const noexcept {}

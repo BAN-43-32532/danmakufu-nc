@@ -5,7 +5,7 @@ import dnc.engine.simd;
 
 namespace engine::stg {
 namespace {
-constexpr auto radians(auto x) { return x * (3.141592654f / 180.f); }
+constexpr auto radians(auto x) noexcept { return x * (std::numbers::pi_v<float> / 180.f); }
 
 constexpr auto direction_vector(double angle) { return angle * std::numbers::pi / 180; }
 

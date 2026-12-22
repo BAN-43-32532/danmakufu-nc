@@ -21,7 +21,7 @@ void StgShotManager::Work() {
 void StgShotManager::Render(int targetPriority) {
   DirectGraphics* graphics = &context();
   graphics->SetZBufferEnable(false);
-  graphics->SetZWriteEnalbe(false);
+  graphics->SetZWriteEnable(false);
   graphics->SetCullingMode(D3DCULL_NONE);
   graphics->SetLightingEnable(false);
   bool bEnableFog{};
@@ -39,8 +39,8 @@ void StgShotManager::Render(int targetPriority) {
     if (obj->GetRenderPriorityI() != targetPriority) continue;
     obj->RenderOnShotManager(matCamera);
   }
-  int countBlendType = StgShotDataList::RENDER_TYPE_COUNT;
-  int blendMode[]    = {
+  int                  countBlendType = StgShotDataList::RENDER_TYPE_COUNT;
+  constexpr std::array blendMode{
     DirectGraphics::MODE_BLEND_ADD_ARGB,
     DirectGraphics::MODE_BLEND_ADD_RGB,
     DirectGraphics::MODE_BLEND_MULTIPLY,
@@ -48,7 +48,7 @@ void StgShotManager::Render(int targetPriority) {
     DirectGraphics::MODE_BLEND_INV_DESTRGB,
     DirectGraphics::MODE_BLEND_ALPHA
   };
-  int typeRender[] = {
+  constexpr std::array typeRender{
     StgShotDataList::RENDER_ADD_ARGB,
     StgShotDataList::RENDER_ADD_RGB,
     StgShotDataList::RENDER_MULTIPLY,
@@ -56,6 +56,8 @@ void StgShotManager::Render(int targetPriority) {
     StgShotDataList::RENDER_INV_DESTRGB,
     StgShotDataList::RENDER_ALPHA
   };
+  static_assert(blendMode.size() == StgShotDataList::RENDER_TYPE_COUNT);
+  static_assert(typeRender.size() == StgShotDataList::RENDER_TYPE_COUNT);
   for (int iBlend = 0; iBlend < countBlendType; iBlend++) {
     graphics->SetBlendMode(blendMode[iBlend]);
     std::vector<std::shared_ptr<StgShotRenderer>>* listPlayer =
@@ -551,10 +553,10 @@ void ShotView::Intersect(
   bool erase = false;
   if (type == collision::TargetType::player_shot) {
     auto target = other->GetObject();
-    if (auto* shot = dynamic_cast<ShotContact*>(target.get())) erase = shot->IsEraseShot();
+    if (auto* shot = target ? target->as_shot_contact() : nullptr) erase = shot->IsEraseShot();
   } else if (type == collision::TargetType::player_spell) {
     auto target = other->GetObject();
-    if (auto* spell = dynamic_cast<StgPlayerSpellObject*>(target.get())) erase = spell->IsEraseShot();
+    if (auto* spell = target ? target->as_player_spell() : nullptr) erase = spell->IsEraseShot();
   }
   engine::stg::ShotCore{data, row}.hit(type, erase, [&] { ConvertToItem(); }, [&] { return IsDeleted(); });
 }
@@ -655,7 +657,7 @@ void StgItemManager::Work() {
 void StgItemManager::Render(int targetPriority) {
   DirectGraphics* graphics = &context();
   graphics->SetZBufferEnable(false);
-  graphics->SetZWriteEnalbe(false);
+  graphics->SetZWriteEnable(false);
   graphics->SetCullingMode(D3DCULL_NONE);
   graphics->SetLightingEnable(false);
   bool bEnableFog{};

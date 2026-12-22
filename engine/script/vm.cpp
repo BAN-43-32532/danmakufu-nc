@@ -2118,7 +2118,7 @@ slow:
               } else {
                 auto const first = engine->program.switch_arms.begin() + sw.arms_begin;
                 auto const end   = first + sw.arms_count;
-                auto it = std::lower_bound(first, end, sel, [](auto const& arm, double key) { return arm.key < key; });
+                auto       it    = std::ranges::lower_bound(first, end, sel, {}, &SwitchArm::key);
                 if (it != end && it->key == sel) ip = it->target;
               }
               break;

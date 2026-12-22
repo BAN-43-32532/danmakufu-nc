@@ -340,7 +340,7 @@ struct Menu {
             rec->GetUserName(),
             rec->GetTotalScore(),
             rec->GetPlayerScriptReplayName(),
-            rec->GetAvarageFps(),
+            rec->GetAverageFps(),
             rec->GetDateAsString()
           );
         }

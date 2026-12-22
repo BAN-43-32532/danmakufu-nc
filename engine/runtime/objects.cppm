@@ -220,7 +220,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
 
   [[nodiscard]] std::int64_t GetTotalObjectCreateCount() const noexcept { return this->totalObjectCreateCount_; }
 
-  [[nodiscard]] bool IsFogEneble() const { return buckets_.fog_enabled_; }
+  [[nodiscard]] bool IsFogEnable() const noexcept { return buckets_.fog_enabled_; }
 
   [[nodiscard]] auto GetFogColor() const { return buckets_.fog_color_; }
 

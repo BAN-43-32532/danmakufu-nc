@@ -168,8 +168,8 @@ struct FlatTask {
     auto const level = caller->sub->level;
     auto const n     = caller->display.length;
     while (display.capacity <= level || display.capacity < n) display.expand();
-    std::copy_n(caller->display.at, n, display.at);
-    if (n < level) std::fill(display.at + n, display.at + level, nullptr);
+    std::ranges::copy_n(caller->display.at, n, display.at);
+    if (n < level) std::ranges::fill(display.at + n, display.at + level, nullptr);
     display.at[level] = caller;
     display.length    = std::max<unsigned>(n, level + 1);
   }

@@ -199,7 +199,7 @@ auto store_pixel(byte* dst, __m128i x) -> void {
 
 auto unfilter_up_sse2(byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
   if (!prev) {
-    if (dst != src) std::copy_n(src, n, dst);
+    if (dst != src) std::ranges::copy_n(src, static_cast<std::ptrdiff_t>(n), dst);
     return;
   }
   std::size_t i{};
@@ -213,7 +213,7 @@ auto unfilter_up_sse2(byte* dst, byte const* src, byte const* prev, std::size_t 
 
 template<unsigned Stride>
 auto unfilter_sub_sse2(byte* dst, byte const* src, std::size_t n) -> void {
-  if (dst != src) std::copy_n(src, Stride, dst);
+  if (dst != src) std::ranges::copy_n(src, Stride, dst);
   auto        a = load_pixel<Stride>(dst);
   std::size_t i = Stride;
   if constexpr (Stride == 4) {
@@ -304,10 +304,10 @@ auto unfilter(byte filter, byte* dst, bytes_view row, byte const* prev, unsigned
   } else
 #endif
     if (filter == 0) {
-    if (dst != src) std::copy_n(src, n, dst);
+    if (dst != src) std::ranges::copy_n(src, static_cast<std::ptrdiff_t>(n), dst);
   } else if (filter == 2) {
     if (!prev) {
-      if (dst != src) std::copy_n(src, n, dst);
+      if (dst != src) std::ranges::copy_n(src, static_cast<std::ptrdiff_t>(n), dst);
     } else {
       for (std::size_t i = 0; i < n; ++i) dst[i] = static_cast<byte>(src[i] + prev[i]);
     }
@@ -416,7 +416,7 @@ struct Png {
     auto const first = sample(0);
     if (type == 3) {
       if (first >= palette.size() / 3) return false;
-      std::copy_n(palette.data() + 3uz * first, 3, color.data());
+      std::ranges::copy_n(palette.data() + 3uz * first, 3, color.data());
       color[3] = first < alpha.size() ? alpha[first] : byte{255};
     } else {
       auto const gray = reduce(first);

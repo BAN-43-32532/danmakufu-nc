@@ -188,7 +188,7 @@ auto FramePacer::record_work(std::int64_t work_and_render_ns) -> void {
   auto       sorted = samples_;
   auto const rank   = static_cast<std::ptrdiff_t>((99 * count_ - 1) / 100);
   auto const nth    = sorted.begin() + rank;
-  std::nth_element(sorted.begin(), nth, sorted.begin() + static_cast<std::ptrdiff_t>(count_));
+  std::ranges::nth_element(sorted.begin(), nth, sorted.begin() + static_cast<std::ptrdiff_t>(count_));
   p99_              = *nth;
   auto const target = target_delay_ns();
   if (first) {

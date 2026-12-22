@@ -108,7 +108,7 @@ std::shared_ptr<ReplayInformation> ReplayInformation::CreateFromFile(std::wstrin
   return data ? adapt(std::move(*data)) : nullptr;
 }
 
-double ReplayInformation::StageData::GetFramePerSecondAvarage() { return average_fps(); }
+double ReplayInformation::StageData::GetFramePerSecondAverage() { return average_fps(); }
 
 std::set<std::string> ReplayInformation::StageData::GetCommonDataAreaList() {
   return common_data | std::views::keys | std::ranges::to<std::set<std::string>>();

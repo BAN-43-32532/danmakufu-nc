@@ -17,6 +17,7 @@ struct TextureEntry {
   std::shared_ptr<preload::GpuImage> image = std::make_unique<preload::GpuImage>();
   Size                               info{};
   mutable std::mutex                 mutex;
+  mutable std::condition_variable    ready;
 
   std::atomic_bool published{true};
 

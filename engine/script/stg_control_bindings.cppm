@@ -498,7 +498,7 @@ class StgControlBindings {
       std::wstring path = listFile[iFile];
 
       std::wstring ext = PathProperty::GetFileExtension(path);
-      if (ScriptInformation::IsExcludeExtention(ext)) continue;
+      if (ScriptInformation::IsExcludeExtension(ext)) continue;
 
       path = PathProperty::GetUnique(path);
       std::shared_ptr<ScriptInformation> infoScript =
@@ -558,7 +558,7 @@ class StgControlBindings {
     if (systemController == nullptr) return;
     Ref<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
     if (infoSystem == nullptr) return;
-    infoSystem->SetInvaridRenderPriority(-1, -1);
+    infoSystem->SetInvalidRenderPriority(-1, -1);
   }
 
   struct SetInvalidRenderPriorityA1Args {
@@ -577,7 +577,7 @@ class StgControlBindings {
     Ref<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
     if (infoSystem == nullptr) return;
 
-    infoSystem->SetInvaridRenderPriority(priMin, priMax);
+    infoSystem->SetInvalidRenderPriority(priMin, priMax);
   }
 
   auto Func_GetReservedRenderTargetName(int index) -> std::wstring {
@@ -648,7 +648,8 @@ class StgControlBindings {
     if (!self_control().ports.graphics->rendering()) return;
     ETextureManager* textureManager = Ports::textures();
 
-    DxScriptRenderObject* obj = dynamic_cast<DxScriptRenderObject*>(self_control().GetObjectPointer(id));
+    auto*                 raw = self_control().GetObjectPointer(id);
+    DxScriptRenderObject* obj = raw ? raw->RenderPart() : nullptr;
     if (obj == nullptr && !self_control().Objects().Sprite(id)) return;
 
     DirectGraphics* graphics = static_cast<DirectGraphics*>(self_control().ports.graphics);
@@ -951,7 +952,7 @@ class StgControlBindings {
     case Host::REPLAY_TOTAL_SCORE:
       res = self_control().CreateRealValue(static_cast<double>(replayInfo->GetTotalScore()));
       break;
-    case Host::REPLAY_FPS_AVERAGE: res = self_control().CreateRealValue(replayInfo->GetAvarageFps()); break;
+    case Host::REPLAY_FPS_AVERAGE: res = self_control().CreateRealValue(replayInfo->GetAverageFps()); break;
     case Host::REPLAY_PLAYER_NAME:
       res = self_control().CreateStringValue(replayInfo->GetPlayerScriptReplayName());
       break;

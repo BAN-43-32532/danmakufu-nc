@@ -30,7 +30,7 @@ auto segment(Target const& t) -> collision::Segment {
 auto identity(Target const& t) -> std::uint64_t {
   if (t->world) return (std::uint64_t(t->generation.generation) << 32U) | unsigned(t->normal);
   auto obj = t->GetObject();
-  if (auto* shell = dynamic_cast<DxScriptObjectBase*>(obj.get()))
+  if (auto* shell = obj ? obj->as_dx_object() : nullptr)
     return (std::uint64_t(shell->trace_generation) << 32U) | unsigned(shell->GetObjectID());
   return ~std::uint64_t{};
 }
@@ -109,7 +109,7 @@ void StgIntersectionManager::Work() {
   using enum collision::OwnerKind;
   auto valid = [&](Owner owner) {
     auto attached = [](auto& target) { return target->GetObject() != nullptr; };
-    auto resolve  = [](auto& object) { return dynamic_cast<DxScriptObjectBase*>(object.get()); };
+    auto resolve  = [](auto& object) { return object ? object->as_dx_object() : nullptr; };
     return engine::stg::live_endpoint(owner, world, std::span(slots_).first(used_), attached, resolve);
   };
   auto view = [&](Owner owner, unsigned side) -> Target {
@@ -159,7 +159,7 @@ void StgIntersectionManager::AddTarget(Target const& target) {
   if (!target) return;
   auto     type  = target->GetTargetType();
   unsigned flags = collision::enemy_to_player | collision::enemy_to_shot;
-  if (auto* player = dynamic_cast<StgIntersectionTarget_Player*>(target.get()))
+  if (auto* player = target ? target->as_player_target() : nullptr)
     flags = player->IsGraze() ? collision::player_graze : 0;
   auto owner = slot(target->GetObject(), type, flags, target);
   if (target->GetShape() == StgIntersectionTarget::SHAPE_CIRCLE) AddTarget(geometry(target), owner);
@@ -218,10 +218,8 @@ void StgIntersectionObject::RegistIntersectionRelativeTarget(StgIntersectionMana
 }
 
 int StgIntersectionObject::GetDxScriptObjectID() {
-  int             res      = DxScript::ID_INVALID;
-  StgEnemyObject* objEnemy = dynamic_cast<StgEnemyObject*>(this);
-  if (objEnemy != nullptr) { res = objEnemy->GetObjectID(); }
-  return res;
+  if (auto* objEnemy = as_enemy()) return objEnemy->GetObjectID();
+  return DxScript::ID_INVALID;
 }
 
 std::shared_ptr<StgIntersectionObject> StgIntersectionTarget::GetObject() {
@@ -264,8 +262,8 @@ StgEnemyObject::StgEnemyObject(StgStageController* stageController):
   actor = true;
   axis.emplace([this](bool y, double v) { (y ? posY_ : posX_) = v; });
   tick.emplace([this] { simulate(); });
+  stg_tag          = StgTag::enemy;
   stageController_ = stageController;
-  typeObject_      = StgStageScript::OBJ_ENEMY;
   SetRenderPriority(0.40);
 }
 
@@ -302,7 +300,8 @@ StgEnemyObject::Intersect(std::shared_ptr<StgIntersectionTarget>, std::shared_pt
       damage   = w->shots_.damage[row];
       spell    = w->shots_.rules[row].spell;
     } else {
-      auto shot = std::dynamic_pointer_cast<ShotContact>(otherTarget->GetObject());
+      auto  target = otherTarget->GetObject();
+      auto* shot   = target ? target->as_shot_contact() : nullptr;
       if (!shot) return;
       damage = shot->GetDamage();
       spell  = shot->IsSpellFactor();
@@ -310,7 +309,8 @@ StgEnemyObject::Intersect(std::shared_ptr<StgIntersectionTarget>, std::shared_pt
     using Hit = engine::stg::EnemyCore::Hit;
     core_.apply_hit(spell ? Hit::spell_shot : Hit::shot, damage);
   } else if (otherTarget->GetTargetType() == StgIntersectionTarget::TYPE_PLAYER_SPELL) {
-    auto spell = std::dynamic_pointer_cast<StgPlayerSpellObject>(otherTarget->GetObject());
+    auto  target = otherTarget->GetObject();
+    auto* spell  = target ? target->as_player_spell() : nullptr;
     core_.apply_hit(engine::stg::EnemyCore::Hit::spell, spell ? spell->GetDamage() : 0);
   } else core_.apply_hit(engine::stg::EnemyCore::Hit::other, 0);
 }
@@ -318,7 +318,7 @@ StgEnemyObject::Intersect(std::shared_ptr<StgIntersectionTarget>, std::shared_pt
 void StgEnemyObject::RegistIntersectionTarget() { stage_AddRelativeIntersection(); }
 
 std::shared_ptr<StgEnemyObject> StgEnemyObject::GetOwnObject() {
-  return std::dynamic_pointer_cast<StgEnemyObject>(stageController_->GetMainRenderObject(idObject_));
+  return as_stg_shared<StgEnemyObject>(stageController_->GetMainRenderObject(idObject_));
 }
 
 StgEnemyBossObject::~StgEnemyBossObject() = default;
@@ -328,6 +328,7 @@ StgEnemyBossObject::StgEnemyBossObject(StgStageController* stageController): Stg
 }
 
 StgEnemyBossSceneObject::StgEnemyBossSceneObject(StgStageController* stageController) {
+  stg_tag          = StgTag::boss_scene;
   stageController_ = stageController;
   tick.emplace([this] { simulate(); });
   typeObject_ = StgStageScript::OBJ_ENEMY_BOSS_SCENE;
@@ -467,6 +468,7 @@ StgPlayerObject::StgPlayerObject(StgStageController* stageController):
   actor = true;
   axis.emplace([this](bool y, double v) { (y ? posY_ : posX_) = v; });
   tick.emplace([this] { simulate(); });
+  stg_tag          = StgTag::player;
   stageController_ = stageController;
   typeObject_      = StgStageScript::OBJ_PLAYER;
   infoPlayer_      = std::make_unique<StgPlayerInformation>();
@@ -574,17 +576,18 @@ void StgPlayerObject::Intersect(
   std::shared_ptr<StgIntersectionTarget> otherTarget
 ) {
   auto const pair = std::pair{ownTarget, otherTarget};
-  auto*      own  = dynamic_cast<StgIntersectionTarget_Player*>(pair.first.get());
+  auto*      own  = pair.first ? pair.first->as_player_target() : nullptr;
   if (!own || !pair.second) return;
-  auto object_id = [&]<class T>() -> std::optional<int> {
-    auto obj = std::dynamic_pointer_cast<T>(otherTarget->GetObject());
-    if (obj == nullptr) return {};
-    return obj->GetObjectID();
-  };
-  core_.contact(static_cast<collision::TargetType>(otherTarget->GetTargetType()), own->IsGraze(), [&] {
-    return object_id.operator()<StgShotObject>();
-  }, [&] { return object_id.operator()<StgEnemyObject>(); }, [&] {
-    auto  shot  = std::dynamic_pointer_cast<StgShotObject>(otherTarget->GetObject());
+  auto other = otherTarget->GetObject();
+  core_.contact(
+    static_cast<collision::TargetType>(otherTarget->GetTargetType()), own->IsGraze(), [&]() -> std::optional<int> {
+    if (auto* shot = other ? other->as_shot_contact() : nullptr) return shot->GetObjectID();
+    return {};
+  }, [&]() -> std::optional<int> {
+    if (auto* enemy = other ? other->as_enemy() : nullptr) return enemy->GetObjectID();
+    return {};
+  }, [&] {
+    auto* shot  = other ? other->as_shot_contact() : nullptr;
     auto* world = otherTarget->world;
     if (!shot || !shot->IsValidGraze() || !world || !world->Same(otherTarget->normal, otherTarget->generation)) return;
     auto contact = world->Extras().contacts.find(otherTarget->normal);
@@ -592,11 +595,12 @@ void StgPlayerObject::Intersect(
     if (!contact || !info) return;
     listGrazedShot_.push_back(*contact);
     info->AddGraze(1);
-  });
+  }
+  );
 }
 
 std::shared_ptr<StgPlayerObject> StgPlayerObject::GetOwnObject() {
-  return std::dynamic_pointer_cast<StgPlayerObject>(stageController_->GetMainRenderObject(idObject_));
+  return as_stg_shared<StgPlayerObject>(stageController_->GetMainRenderObject(idObject_));
 }
 
 bool StgPlayerObject::IsPermitShot() { return !core_.forbid_shot; }
@@ -611,6 +615,7 @@ bool StgPlayerObject::IsWaitLastSpell() {
 }
 
 StgPlayerSpellObject::StgPlayerSpellObject(StgStageController* stageController) {
+  stg_tag          = StgTag::player_spell;
   stageController_ = stageController;
   tick.emplace([this] { simulate(); });
   damage_     = 0;

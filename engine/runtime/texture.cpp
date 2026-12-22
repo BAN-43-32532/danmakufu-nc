@@ -21,11 +21,8 @@ auto TextureEntry::GetHeight() const -> int {
 
 auto TextureEntry::asset() const -> std::shared_ptr<preload::GpuImage> {
   if (!loaded()) {
-    auto start = std::chrono::steady_clock::now();
-    while (!loaded()) {
-      if (std::chrono::steady_clock::now() - start > std::chrono::seconds(10)) return {};
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    std::unique_lock lock(mutex);
+    if (!ready.wait_for(lock, std::chrono::seconds(10), [this] { return loaded(); })) return {};
   }
   return image;
 }
@@ -103,6 +100,7 @@ auto TextureCatalog::publish(TextureRef const& entry, std::shared_ptr<preload::G
     entry->info = info;
     entry->published.store(true, std::memory_order_release);
   }
+  entry->ready.notify_all();
 
   return true;
 }

@@ -81,6 +81,6 @@ class ScriptInformation {
   [[nodiscard]] static auto CreateScriptInformationList(std::wstring const& path, bool need = true) -> List;
   [[nodiscard]] static auto FindPlayerScriptInformationList(std::wstring const& root) -> List;
   static void               SortPlayerList(List& list);
-  [[nodiscard]] static bool IsExcludeExtention(std::wstring_view extension);
+  [[nodiscard]] static bool IsExcludeExtension(std::wstring_view extension);
 };
 }  // namespace engine::stg

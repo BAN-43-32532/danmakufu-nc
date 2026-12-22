@@ -280,7 +280,7 @@ struct GlyphAtlas::Impl {
     // Dilate the coverage mask with a circular kernel for the stroke.
     if (!radius) {
       for (unsigned j = 0; j < height; ++j)
-        std::copy_n(&coverage[std::size_t{j} * width], width, &(*data)[(glyph.y + j) * side + glyph.x]);
+        std::ranges::copy_n(&coverage[std::size_t{j} * width], width, &(*data)[(glyph.y + j) * side + glyph.x]);
     } else {
       std::array<unsigned, 129> spans{};
       for (unsigned dy = 0; dy <= 2 * radius; ++dy) {

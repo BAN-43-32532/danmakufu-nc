@@ -119,20 +119,21 @@ void StgStageController::Initialize(std::shared_ptr<StgStageStartData> const& st
       std::format(L"Player script: [{}]", PathProperty::ReduceModuleDirectory(pathPlayerScript).c_str())
     );
     int idPlayer = objectManager->CreatePlayerObject();
-    objPlayer    = std::dynamic_pointer_cast<StgPlayerObject>(GetMainRenderObject(idPlayer));
+    objPlayer    = as_stg_shared<StgPlayerObject>(GetMainRenderObject(idPlayer));
     if (
       objPlayer == nullptr
       || !engine::stg::launch(scriptManager_, {pathPlayerScript, StgStageScript::TYPE_PLAYER}, [&](auto id) {
       stage_SetupReplayTargetCommonDataArea(id);
-      auto script = std::dynamic_pointer_cast<StgStagePlayerScript>(scriptManager_->GetScript(id));
-      if (script == nullptr) return false;
-      objPlayer->SetScript(script.get());
+      auto base = scriptManager_->GetScript(id);
+      if (base == nullptr || base->GetScriptType() != StgStageScript::TYPE_PLAYER) return false;
+      auto* script = static_cast<StgStagePlayerScript*>(base.get());
+      objPlayer->SetScript(script);
       scriptManager_->SetPlayerScriptID(id);
       return true;
     })
     )
       return;
-    if (prevPlayerInfo != nullptr) objPlayer->SetPlayerInforamtion(prevPlayerInfo);
+    if (prevPlayerInfo != nullptr) objPlayer->SetPlayerInformation(prevPlayerInfo);
   }
   if (objPlayer != nullptr) infoStage_->SetPlayerObjectInformation(objPlayer->GetPlayerInformation());
   auto main = engine::stg::stage_script(
@@ -194,11 +195,11 @@ void StgStageController::CloseScene() {
 }
 
 void StgStageController::stage_SetupReplayTargetCommonDataArea(std::int64_t idScript) {
-  std::shared_ptr<StgStageScript> script =
-    std::dynamic_pointer_cast<StgStageScript>(scriptManager_->GetScript(idScript));
-  if (script == nullptr) return;
-  value res   = script->RequestEvent(StgStageScript::EV_REQUEST_REPLAY_TARGET_COMMON_AREA);
-  auto  areas = engine::stg::requested_areas(res);
+  auto base = scriptManager_->GetScript(idScript);
+  if (base == nullptr) return;
+  auto* script = static_cast<StgStageScript*>(base.get());
+  value res    = script->RequestEvent(StgStageScript::EV_REQUEST_REPLAY_TARGET_COMMON_AREA);
+  auto  areas  = engine::stg::requested_areas(res);
   if (areas.empty()) return;
   auto record = infoStage_->GetReplayData();
   auto common = systemController_->GetCommonDataManager();
@@ -291,7 +292,7 @@ std::shared_ptr<DxScriptObjectBase> StgStageController::GetMainRenderObject(int 
 std::shared_ptr<StgPlayerObject> StgStageController::GetPlayerObject() {
   int idPlayer = objectManagerMain_->GetPlayerObjectID();
   if (idPlayer == DxScript::ID_INVALID) return nullptr;
-  return std::dynamic_pointer_cast<StgPlayerObject>(GetMainRenderObject(idPlayer));
+  return as_stg_shared<StgPlayerObject>(GetMainRenderObject(idPlayer));
 }
 
 StgStageInformation::StgStageInformation(): StageInformation(context().client) {
@@ -564,7 +565,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax) {
   int               stgWidth      = rcStgFrame.right - rcStgFrame.left;
   int               stgHeight     = rcStgFrame.bottom - rcStgFrame.top;
   POINT             stgCenter     = {rcStgFrame.left + stgWidth / 2, rcStgFrame.top + stgHeight / 2};
-  int               invalidPriMin = infoSystem_->GetInvaridRenderPriorityMin();
+  int               invalidPriMin = infoSystem_->GetInvalidRenderPriorityMin();
   std::vector<bool> listShotValidPriority;
   std::vector<bool> listItemValidPriority;
   if (bValidStage) {
@@ -578,12 +579,12 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax) {
   float    fogStart   = 0;
   float    fogEnd     = 0;
   if (objectManagerStage != nullptr) {
-    bFogEnable = objectManagerStage->IsFogEneble();
+    bFogEnable = objectManagerStage->IsFogEnable();
     fogColor   = objectManagerStage->GetFogColor();
     fogStart   = objectManagerStage->GetFogStart();
     fogEnd     = objectManagerStage->GetFogEnd();
   } else if (objectManagerPackage != nullptr) {
-    bFogEnable = objectManagerPackage->IsFogEneble();
+    bFogEnable = objectManagerPackage->IsFogEnable();
     fogColor   = objectManagerPackage->GetFogColor();
     fogStart   = objectManagerPackage->GetFogStart();
     fogEnd     = objectManagerPackage->GetFogEnd();

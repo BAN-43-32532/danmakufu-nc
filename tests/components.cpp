@@ -1031,7 +1031,7 @@ struct SceneScript {
 
   Result GetResultValue() const { return {}; }
 
-  bool IsHasCloseScliptWork() const { return false; }
+  bool IsHasCloseScriptWork() const { return false; }
 };
 
 struct StagePort {
@@ -1849,21 +1849,24 @@ void concrete_scene() {
 namespace {
 void common_data() {
   using Manager = engine::runtime::ScriptCommonDataManager;
-  using Field = engine::world::FieldSlotCache<engine::script::ScriptValue>;
-  struct Client final : engine::runtime::ScriptClientBase {
+  using Field   = engine::world::FieldSlotCache<engine::script::ScriptValue>;
+
+  struct Client final: engine::runtime::ScriptClientBase {
     Field* read{};
     double result{};
+
     Client() {
       check(!GetCommonDataManager()->ExclusiveMainThread());
       commonDataManager_ = std::make_unique<Manager>(engine::runtime::client_thread_id());
       add_function("ProbeRead", [](engine::script::VirtualMachine* vm, int n, engine::script::ScriptValue const* args) {
-        auto& self = *static_cast<Client*>(vm->data);
-        self.read = &vm->data_field_site();
+        auto& self  = *static_cast<Client*>(vm->data);
+        self.read   = &vm->data_field_site();
         self.result = Func_GetAreaCommonData(vm, n, args).as_real();
         return engine::script::ScriptValue{};
       }, 3);
     }
   } script;
+
   script.SetSource(std::string(R"(
     @Read { ProbeRead("a", "k", -1); }
     @Write { SetAreaCommonData("a", "k", 7); }
@@ -1873,10 +1876,10 @@ void common_data() {
   auto& manager = *script.GetCommonDataManager();
   check(manager.ExclusiveMainThread());
   manager.CreateArea("a");
-  auto area = manager.GetData("a");
-  auto read = [&](double expected) { check(script.Run("Read") && script.result == expected); };
+  auto area    = manager.GetData("a");
+  auto read    = [&](double expected) { check(script.Run("Read") && script.result == expected); };
   auto invalid = [&] { check(script.read->slot && script.read->epoch != manager.StructureEpoch()); };
-  auto epoch = manager.StructureEpoch();
+  auto epoch   = manager.StructureEpoch();
   read(-1);
   check(!script.read->slot);
   check(script.Run("Write"));
@@ -1949,7 +1952,8 @@ void common_data() {
   invalid();
   read(-1);
 }
-}
+}  // namespace
+
 int main() {
   common_data();
   concrete_scene();

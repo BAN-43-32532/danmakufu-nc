@@ -542,8 +542,9 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
   // before code generation, serialization and index construction.
   std::vector<bool> occupied(p.code.size());
   for (auto i = expressions_end; i < result.size(); ++i) occupied[result[i].pc] = true;
-  auto end = result.begin() + static_cast<std::ptrdiff_t>(expressions_end);
-  result.erase(std::remove_if(result.begin(), end, [&](auto const& e) { return occupied[e.pc]; }), end);
+  auto end                 = result.begin() + static_cast<std::ptrdiff_t>(expressions_end);
+  auto [rm_first, rm_last] = std::ranges::remove_if(result.begin(), end, [&](auto const& e) { return occupied[e.pc]; });
+  result.erase(rm_first, rm_last);
 }
 
 using Bytes = std::vector<std::byte>;
@@ -740,7 +741,7 @@ struct Image {
       unsigned v;
       std::memcpy(&v, part.data() + fix.field, sizeof v);
       if (v || fix.field < 2) return false;
-      auto const next = std::upper_bound(starts.begin(), starts.end(), fix.field);
+      auto const next = std::ranges::upper_bound(starts, fix.field);
       if (next == starts.begin() || fix.field < *(next - 1) + 2 || (next != starts.end() && fix.field + 4 > *next))
         return false;
       auto const modrm = std::to_integer<unsigned>(part[fix.field - 1]);

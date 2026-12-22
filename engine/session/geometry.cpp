@@ -15,7 +15,9 @@ using math::Vec4;
 // Odd viewports use integer centers before any floating point operations.
 constexpr auto half(int extent) noexcept -> int { return extent / 2; }
 
-auto radians(double degrees) -> float { return static_cast<float>(degrees * (3.141592654f / 180.f)); }
+auto radians(double degrees) noexcept -> float {
+  return static_cast<float>(degrees * (std::numbers::pi_v<float> / 180.f));
+}
 
 auto camera_angle(double degrees) -> float { return static_cast<float>(degrees * std::numbers::pi / 180); }
 
@@ -275,7 +277,7 @@ void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform) {
   }
   auto start = count;
   auto out   = resize(count + 6);
-  if (start <= 4) std::copy_n(quad.begin(), start, out.begin());
+  if (start <= 4) std::ranges::copy_n(quad.begin(), static_cast<std::ptrdiff_t>(start), out.begin());
   for (auto i: {0, 2, 1, 1, 2, 3}) out[start++] = corners[i];
 }
 

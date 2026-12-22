@@ -101,5 +101,5 @@ void ScriptInformation::SortPlayerList(List& list) {
   });
 }
 
-bool ScriptInformation::IsExcludeExtention(std::wstring_view extension) { return excluded_extension(extension); }
+bool ScriptInformation::IsExcludeExtension(std::wstring_view extension) { return excluded_extension(extension); }
 }  // namespace engine::stg

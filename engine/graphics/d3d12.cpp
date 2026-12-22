@@ -864,7 +864,7 @@ struct D3d12Backend::Impl {
           s.resource.address()
         )))
       return false;
-    std::fill_n(page.used.data() + s.offset, s.tiles, 1);
+    std::ranges::fill_n(page.used.data() + s.offset, static_cast<std::ptrdiff_t>(s.tiles), 1);
     flush_heaps = false;
     if (page.trim_after != 0) {
       page.trim_after = {};
@@ -886,7 +886,7 @@ struct D3d12Backend::Impl {
     if (!s.resource.get()) return;
     s.resource.reset();
     auto& page = pages[s.page];
-    std::fill_n(page.used.data() + s.offset, s.tiles, 0);
+    std::ranges::fill_n(page.used.data() + s.offset, static_cast<std::ptrdiff_t>(s.tiles), 0);
     page.live_tiles -= s.tiles;
     if (page.live_tiles == 0) {
       auto const spares = spare_count(page.target);
@@ -1685,7 +1685,7 @@ auto D3d12Backend::present() -> status {
     sorted                                        = d.intervals;
     auto const n   = static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(count, sorted.size()));
     auto const nth = sorted.begin() + (99 * n - 1) / 100;
-    std::nth_element(sorted.begin(), nth, sorted.begin() + n);
+    std::ranges::nth_element(sorted.begin(), nth, sorted.begin() + n);
     stats.present_p99_ns = *nth;
   }
   d.previous = now;

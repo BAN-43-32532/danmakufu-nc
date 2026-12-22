@@ -206,7 +206,7 @@ auto MotionFeedback::Window::push(double value) noexcept -> void { data[count++ 
 
 auto MotionFeedback::Window::median() const noexcept -> double {
   auto sorted = data;
-  std::sort(sorted.begin(), sorted.end());
+  std::ranges::sort(sorted);
   return sorted[sorted.size() / 2];
 }
 
@@ -298,9 +298,7 @@ auto Motion::step(
       // edits, never scan acceleration columns on an unchanged coast frame.
       if (m.rates_dirty) {
         auto zero = [n](auto const& col) {
-          return std::all_of(col.begin(), col.begin() + static_cast<std::ptrdiff_t>(n), [](double v) {
-            return v == 0.;
-          });
+          return std::ranges::all_of(col | std::views::take(n), [](double v) { return v == 0.; });
         };
         if constexpr (requires { p.ax; }) m.constant_speed = zero(p.ax) && zero(p.ay);
         else {
@@ -377,7 +375,7 @@ auto Motion::step(
   };
   collect(linear_);
   collect(polar_);
-  std::sort(events_.begin(), events_.end(), [](auto a, auto b) { return a.rank < b.rank; });
+  std::ranges::sort(events_, {}, &Event::rank);
   if (ordered) { reset_selection(); }
   return parallel;
 }
