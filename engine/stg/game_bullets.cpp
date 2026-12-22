@@ -60,11 +60,10 @@ void StgShotManager::Render(int targetPriority) {
   static_assert(typeRender.size() == StgShotDataList::RENDER_TYPE_COUNT);
   for (int iBlend = 0; iBlend < countBlendType; iBlend++) {
     graphics->SetBlendMode(blendMode[iBlend]);
-    std::vector<std::shared_ptr<StgShotRenderer>>* listPlayer =
-      listPlayerShotData_->GetRendererList(typeRender[iBlend]);
-    int iRender = 0;
+    auto* listPlayer = listPlayerShotData_->GetRendererList(typeRender[iBlend]);
+    int   iRender    = 0;
     for (iRender = 0; std::cmp_less(iRender, listPlayer->size()); iRender++) (listPlayer->at(iRender))->Render();
-    std::vector<std::shared_ptr<StgShotRenderer>>* listEnemy = listEnemyShotData_->GetRendererList(typeRender[iBlend]);
+    auto* listEnemy = listEnemyShotData_->GetRendererList(typeRender[iBlend]);
     for (iRender = 0; std::cmp_less(iRender, listEnemy->size()); iRender++) (listEnemy->at(iRender))->Render();
   }
   if (bEnableFog) graphics->SetFogEnable(true);
@@ -221,9 +220,9 @@ bool StgShotDataList::AddShotDataList(std::wstring const& path, bool bReload) {
       textureIndex = static_cast<int>(listTexture_.size());
       listTexture_.push_back(texture);
       for (int iRender = 0; std::cmp_less(iRender, listRenderer_.size()); iRender++) {
-        std::shared_ptr<StgShotRenderer> render = std::make_unique<StgShotRenderer>();
+        auto render = std::make_unique<StgShotRenderer>();
         render->SetTexture(texture);
-        listRenderer_[iRender].push_back(render);
+        listRenderer_[iRender].push_back(std::move(render));
       }
     }
     return textureIndex;
@@ -254,29 +253,24 @@ StgShotRenderer* StgShotData::GetRenderer() {
 }
 
 StgShotRenderer* StgShotData::GetRenderer(int type) {
-  return listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = type}).get();
+  return listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = type});
 }
 
 StgShotRenderer* StgShotData::GetRendererFromGraphicsBlendType(int blendType) {
-  StgShotRenderer* res = nullptr;
-  if (blendType == DirectGraphics::MODE_BLEND_ALPHA)
-    res = listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = StgShotDataList::RENDER_ALPHA}).get();
-  else if (blendType == DirectGraphics::MODE_BLEND_ADD_RGB)
-    res =
-      listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = StgShotDataList::RENDER_ADD_RGB}).get();
-  else if (blendType == DirectGraphics::MODE_BLEND_ADD_ARGB)
-    res =
-      listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = StgShotDataList::RENDER_ADD_ARGB}).get();
-  else if (blendType == DirectGraphics::MODE_BLEND_MULTIPLY)
-    res =
-      listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = StgShotDataList::RENDER_MULTIPLY}).get();
-  else if (blendType == DirectGraphics::MODE_BLEND_SUBTRACT)
-    res =
-      listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = StgShotDataList::RENDER_SUBTRACT}).get();
-  else if (blendType == DirectGraphics::MODE_BLEND_INV_DESTRGB)
-    res = listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = StgShotDataList::RENDER_INV_DESTRGB})
-            .get();
-  return res;
+  using Entry = std::pair<int, int>;
+  constexpr std::array<Entry, 6> mapping{
+    {
+     {DirectGraphics::MODE_BLEND_ALPHA, StgShotDataList::RENDER_ALPHA},
+     {DirectGraphics::MODE_BLEND_ADD_RGB, StgShotDataList::RENDER_ADD_RGB},
+     {DirectGraphics::MODE_BLEND_ADD_ARGB, StgShotDataList::RENDER_ADD_ARGB},
+     {DirectGraphics::MODE_BLEND_MULTIPLY, StgShotDataList::RENDER_MULTIPLY},
+     {DirectGraphics::MODE_BLEND_SUBTRACT, StgShotDataList::RENDER_SUBTRACT},
+     {DirectGraphics::MODE_BLEND_INV_DESTRGB, StgShotDataList::RENDER_INV_DESTRGB},
+     }
+  };
+  for (auto [mode, render]: mapping)
+    if (mode == blendType) return listShotData_->GetRenderer({.texture = entry_->texture_index, .blend = render});
+  return nullptr;
 }
 
 void StgShotRenderer::Render() {
@@ -687,8 +681,8 @@ void StgItemManager::Render(int targetPriority) {
       listSpriteItem_->Render();
       listSpriteItem_->ClearVertexCount();
     }
-    std::vector<std::shared_ptr<StgItemRenderer>>* listRenderer = listItemData_->GetRendererList(typeRender[iBlend]);
-    int                                            iRender      = 0;
+    auto* listRenderer = listItemData_->GetRendererList(typeRender[iBlend]);
+    int   iRender      = 0;
     for (iRender = 0; std::cmp_less(iRender, listRenderer->size()); iRender++) (listRenderer->at(iRender))->Render();
   }
   if (bEnableFog) graphics->SetFogEnable(true);
@@ -751,9 +745,9 @@ bool StgItemDataList::AddItemDataList(std::wstring const& path, bool bReload) {
       textureIndex = static_cast<int>(listTexture_.size());
       listTexture_.push_back(texture);
       for (int iRender = 0; std::cmp_less(iRender, listRenderer_.size()); iRender++) {
-        std::shared_ptr<StgItemRenderer> render = std::make_unique<StgItemRenderer>();
+        auto render = std::make_unique<StgItemRenderer>();
         render->SetTexture(texture);
-        listRenderer_[iRender].push_back(render);
+        listRenderer_[iRender].push_back(std::move(render));
       }
     }
     return textureIndex;
@@ -779,20 +773,22 @@ bool StgItemDataList::AddItemDataList(std::wstring const& path, bool bReload) {
 std::shared_ptr<Texture> const& StgItemData::GetTexture() { return listItemData_->GetTexture(entry_->texture_index); }
 
 StgItemRenderer* StgItemData::GetRenderer() {
-  StgItemRenderer* res = nullptr;
-  if (entry_->render_blend == DirectGraphics::MODE_BLEND_ALPHA)
-    res = listItemData_->GetRenderer({.texture = entry_->texture_index, .blend = StgItemDataList::RENDER_ALPHA}).get();
-  else if (entry_->render_blend == DirectGraphics::MODE_BLEND_ADD_RGB)
-    res =
-      listItemData_->GetRenderer({.texture = entry_->texture_index, .blend = StgItemDataList::RENDER_ADD_RGB}).get();
-  else if (entry_->render_blend == DirectGraphics::MODE_BLEND_ADD_ARGB)
-    res =
-      listItemData_->GetRenderer({.texture = entry_->texture_index, .blend = StgItemDataList::RENDER_ADD_ARGB}).get();
-  return res;
+  using Entry = std::pair<int, int>;
+  constexpr std::array<Entry, 3> mapping{
+    {
+     {DirectGraphics::MODE_BLEND_ALPHA, StgItemDataList::RENDER_ALPHA},
+     {DirectGraphics::MODE_BLEND_ADD_RGB, StgItemDataList::RENDER_ADD_RGB},
+     {DirectGraphics::MODE_BLEND_ADD_ARGB, StgItemDataList::RENDER_ADD_ARGB},
+     }
+  };
+  for (auto [mode, render]: mapping)
+    if (mode == entry_->render_blend)
+      return listItemData_->GetRenderer({.texture = entry_->texture_index, .blend = render});
+  return nullptr;
 }
 
 StgItemRenderer* StgItemData::GetRenderer(int type) {
-  return listItemData_->GetRenderer({.texture = entry_->texture_index, .blend = type}).get();
+  return listItemData_->GetRenderer({.texture = entry_->texture_index, .blend = type});
 }
 
 void StgItemRenderer::Render() {

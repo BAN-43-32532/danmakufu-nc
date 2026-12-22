@@ -1325,8 +1325,8 @@ class StgShotManager {
 
  protected:
   StgStageController*              stageController_{};
-  std::shared_ptr<StgShotDataList> listPlayerShotData_;
-  std::shared_ptr<StgShotDataList> listEnemyShotData_;
+  std::unique_ptr<StgShotDataList> listPlayerShotData_;
+  std::unique_ptr<StgShotDataList> listEnemyShotData_;
 
   struct Registration {
     int                   id{};
@@ -1359,13 +1359,13 @@ class StgShotDataList {
     return index >= 0 && std::cmp_less(index, listTexture_.size()) ? listTexture_[index] : empty;
   }
 
-  std::shared_ptr<StgShotRenderer> GetRenderer(RendererKey key) {
+  StgShotRenderer* GetRenderer(RendererKey key) {
     auto const index = key.texture;
     auto*      list  = GetRendererList(key.blend);
-    return list && index >= 0 && std::cmp_less(index, list->size()) ? (*list)[index] : nullptr;
+    return list && index >= 0 && std::cmp_less(index, list->size()) ? (*list)[index].get() : nullptr;
   }
 
-  std::vector<std::shared_ptr<StgShotRenderer>>* GetRendererList(int typeRender) {
+  std::vector<std::unique_ptr<StgShotRenderer>>* GetRendererList(int typeRender) {
     return typeRender >= 0 && typeRender < RENDER_TYPE_COUNT ? &listRenderer_[typeRender] : nullptr;
   }
 
@@ -1379,7 +1379,7 @@ class StgShotDataList {
   engine::stg::ShotDataTable                                 table_;
   std::set<std::wstring>                                     listReadPath_;
   std::vector<std::shared_ptr<Texture>>                      listTexture_;
-  std::vector<std::vector<std::shared_ptr<StgShotRenderer>>> listRenderer_;
+  std::vector<std::vector<std::unique_ptr<StgShotRenderer>>> listRenderer_;
   std::vector<std::shared_ptr<StgShotData>>                  listData_;
 };
 
@@ -1617,9 +1617,9 @@ class StgItemManager {
 
  private:
   StgStageController*              stageController_{};
-  std::shared_ptr<SpriteList2D>    listSpriteItem_;
-  std::shared_ptr<SpriteList2D>    listSpriteDigit_;
-  std::shared_ptr<StgItemDataList> listItemData_;
+  std::unique_ptr<SpriteList2D>    listSpriteItem_;
+  std::unique_ptr<SpriteList2D>    listSpriteDigit_;
+  std::unique_ptr<StgItemDataList> listItemData_;
 
   struct Registration {
     int                   id{};
@@ -1656,13 +1656,13 @@ class StgItemDataList {
     return index >= 0 && std::cmp_less(index, listTexture_.size()) ? listTexture_[index] : empty;
   }
 
-  std::shared_ptr<StgItemRenderer> GetRenderer(RendererKey key) {
+  StgItemRenderer* GetRenderer(RendererKey key) {
     auto const index = key.texture;
     auto*      list  = GetRendererList(key.blend);
-    return list && index >= 0 && std::cmp_less(index, list->size()) ? (*list)[index] : nullptr;
+    return list && index >= 0 && std::cmp_less(index, list->size()) ? (*list)[index].get() : nullptr;
   }
 
-  std::vector<std::shared_ptr<StgItemRenderer>>* GetRendererList(int typeRender) {
+  std::vector<std::unique_ptr<StgItemRenderer>>* GetRendererList(int typeRender) {
     return typeRender >= 0 && typeRender < RENDER_TYPE_COUNT ? &listRenderer_[typeRender] : nullptr;
   }
 
@@ -1676,7 +1676,7 @@ class StgItemDataList {
   engine::stg::ItemDataTable                                 table_;
   std::set<std::wstring>                                     listReadPath_;
   std::vector<std::shared_ptr<Texture>>                      listTexture_;
-  std::vector<std::vector<std::shared_ptr<StgItemRenderer>>> listRenderer_;
+  std::vector<std::vector<std::unique_ptr<StgItemRenderer>>> listRenderer_;
   std::vector<std::shared_ptr<StgItemData>>                  listData_;
 };
 
@@ -2005,7 +2005,7 @@ class StgStageController {
 
   StgIntersectionManager* GetIntersectionManager() { return intersectionManager_.get(); }
 
-  std::shared_ptr<StgPauseScene> GetPauseManager() { return pauseManager_; }
+  StgPauseScene* GetPauseManager() const noexcept { return pauseManager_.get(); }
 
   std::shared_ptr<DxScriptObjectBase> GetMainRenderObject(int idObject);
   std::shared_ptr<StgPlayerObject>    GetPlayerObject();
@@ -2016,7 +2016,7 @@ class StgStageController {
 
   std::shared_ptr<StgStageInformation> GetStageInformation() { return infoStage_; }
 
-  std::shared_ptr<KeyReplayManager> GetKeyReplayManager() { return keyReplayManager_; }
+  KeyReplayManager* GetKeyReplayManager() const noexcept { return keyReplayManager_.get(); }
 
   std::shared_ptr<PseudoSlowInformation> GetSlowInformation() { return infoSlow_; }
 
@@ -2026,14 +2026,14 @@ class StgStageController {
   std::shared_ptr<StgSystemInformation>        infoSystem_;
   std::shared_ptr<StgStageInformation>         infoStage_;
   std::shared_ptr<PseudoSlowInformation>       infoSlow_;
-  std::shared_ptr<StgPauseScene>               pauseManager_;
-  std::shared_ptr<KeyReplayManager>            keyReplayManager_;
+  std::unique_ptr<StgPauseScene>               pauseManager_;
+  std::unique_ptr<KeyReplayManager>            keyReplayManager_;
   std::shared_ptr<StgStageScriptObjectManager> objectManagerMain_;
   std::shared_ptr<StgStageScriptManager>       scriptManager_;
-  std::shared_ptr<StgEnemyManager>             enemyManager_;
-  std::shared_ptr<StgShotManager>              shotManager_;
-  std::shared_ptr<StgItemManager>              itemManager_;
-  std::shared_ptr<StgIntersectionManager>      intersectionManager_;
+  std::unique_ptr<StgEnemyManager>             enemyManager_;
+  std::unique_ptr<StgShotManager>              shotManager_;
+  std::unique_ptr<StgItemManager>              itemManager_;
+  std::unique_ptr<StgIntersectionManager>      intersectionManager_;
 };
 
 class StgStageInformation: public engine::stg::StageInformation<RECT> {

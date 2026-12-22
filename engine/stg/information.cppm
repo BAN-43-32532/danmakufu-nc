@@ -14,7 +14,7 @@ concept information_type = std::derived_from<T, Information>;
 
 class ControlScriptInformation: public Information {
   std::vector<std::shared_ptr<ScriptInformation>> players_;
-  std::shared_ptr<ReplayInformationManager>       replays_ = std::make_unique<ReplayInformationManager>();
+  ReplayInformationManager                        replays_;
 
  public:
   void LoadFreePlayerList() {
@@ -24,9 +24,11 @@ class ControlScriptInformation: public Information {
 
   [[nodiscard]] auto& GetFreePlayerList() noexcept { return players_; }
 
-  void LoadReplayInformation(std::wstring const& main_path) { replays_->UpdateInformationList(main_path); }
+  void LoadReplayInformation(std::wstring const& main_path) { replays_.UpdateInformationList(main_path); }
 
-  [[nodiscard]] auto GetReplayInformationManager() const { return replays_; }
+  [[nodiscard]] ReplayInformationManager* GetReplayInformationManager() noexcept { return &replays_; }
+
+  [[nodiscard]] ReplayInformationManager const* GetReplayInformationManager() const noexcept { return &replays_; }
 };
 
 class PlayerInformation: public Information, public PlayerStats {

@@ -361,7 +361,7 @@ void Application::reset() {
   files.clear();
   auto path = config.GetPackageScriptPath();
   if (path.empty()) {
-    menu               = std::make_unique<Menu>();
+    menu.reset(new Menu());
     menu->free_players = ScriptInformation::FindPlayerScriptInformationList(Paths::GetPlayerScriptRootDirectory());
     ScriptInformation::SortPlayerList(menu->free_players);
     for (auto const& p: menu->free_players)
@@ -460,3 +460,7 @@ void Application::render() {
   if (!fade.ended())
     if (auto tex = api.GetTexture(game::Services::TARGET_TRANSITION)) blit(*this, tex->data, full(*this), fade.alpha());
 }
+
+void Application::MenuDeleter::operator()(Menu* p) const noexcept { delete p; }
+
+Application::~Application() = default;

@@ -65,7 +65,7 @@ class SystemController {
   std::shared_ptr<Save>                             replaySaveScene_;
   std::shared_ptr<Stage>                            stageController_;
   std::shared_ptr<Package>                          packageController_;
-  std::shared_ptr<ControlScriptInformation>         infoControlScript_;
+  std::unique_ptr<ControlScriptInformation>         infoControlScript_;
 
  public:
   int liveStageSeed{};
@@ -85,7 +85,9 @@ class SystemController {
 
   [[nodiscard]] Package* GetPackageController() const noexcept { return packageController_.get(); }
 
-  [[nodiscard]] auto& GetControlScriptInformation() noexcept { return infoControlScript_; }
+  [[nodiscard]] ControlScriptInformation* GetControlScriptInformation() const noexcept {
+    return infoControlScript_.get();
+  }
 
   [[nodiscard]] auto GetScriptEngineCache() const { return scriptEngineCache_; }
 

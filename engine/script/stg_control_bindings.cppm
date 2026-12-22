@@ -809,8 +809,7 @@ class StgControlBindings {
     using ScriptInformation           = typename Ports::ScriptInformation;
     using StgControlScriptInformation = typename Ports::StgControlScriptInformation;
     if (!self_control().systemController_) return {};
-    Ref<StgControlScriptInformation> infoControlScript =
-      self_control().systemController_->GetControlScriptInformation();
+    StgControlScriptInformation* infoControlScript = self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
 
     infoControlScript->LoadFreePlayerList();
@@ -823,8 +822,7 @@ class StgControlBindings {
     using ScriptInformation           = typename Ports::ScriptInformation;
     using StgControlScriptInformation = typename Ports::StgControlScriptInformation;
     if (!self_control().systemController_) return {};
-    Ref<StgControlScriptInformation> infoControlScript =
-      self_control().systemController_->GetControlScriptInformation();
+    StgControlScriptInformation* infoControlScript = self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
     std::vector<std::shared_ptr<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
 
@@ -844,8 +842,7 @@ class StgControlBindings {
     using ScriptInformation           = typename Ports::ScriptInformation;
     using StgControlScriptInformation = typename Ports::StgControlScriptInformation;
     if (!self_control().systemController_) return {};
-    Ref<StgControlScriptInformation> infoControlScript =
-      self_control().systemController_->GetControlScriptInformation();
+    StgControlScriptInformation* infoControlScript = self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
     std::vector<std::shared_ptr<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
 
@@ -872,8 +869,7 @@ class StgControlBindings {
     using StgControlScriptInformation = typename Ports::StgControlScriptInformation;
     using StgSystemInformation        = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return;
-    Ref<StgControlScriptInformation> infoControlScript =
-      self_control().systemController_->GetControlScriptInformation();
+    StgControlScriptInformation* infoControlScript = self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return;
     Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
     if (infoSystem == nullptr) return;
@@ -888,10 +884,9 @@ class StgControlBindings {
     using ReplayInformationManager    = typename Ports::ReplayInformationManager;
     using StgControlScriptInformation = typename Ports::StgControlScriptInformation;
     if (!self_control().systemController_) return {};
-    Ref<StgControlScriptInformation> infoControlScript =
-      self_control().systemController_->GetControlScriptInformation();
+    StgControlScriptInformation* infoControlScript = self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
-    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    ReplayInformationManager* replayInfoManager = infoControlScript->GetReplayInformationManager();
     if (replayInfoManager == nullptr) return {};
 
     std::vector<int> listValidIndices = replayInfoManager->GetIndexList();
@@ -903,10 +898,9 @@ class StgControlBindings {
     using ReplayInformationManager    = typename Ports::ReplayInformationManager;
     using StgControlScriptInformation = typename Ports::StgControlScriptInformation;
     if (!self_control().systemController_) return {};
-    Ref<StgControlScriptInformation> infoControlScript =
-      self_control().systemController_->GetControlScriptInformation();
+    StgControlScriptInformation* infoControlScript = self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
-    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    ReplayInformationManager* replayInfoManager = infoControlScript->GetReplayInformationManager();
     if (replayInfoManager == nullptr) return {};
 
     bool res = replayInfoManager->GetInformation(index) != nullptr;
@@ -927,10 +921,9 @@ class StgControlBindings {
     using StgControlScriptInformation = typename Ports::StgControlScriptInformation;
     using StgSystemInformation        = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return {};
-    Ref<StgControlScriptInformation> infoControlScript =
-      self_control().systemController_->GetControlScriptInformation();
+    StgControlScriptInformation* infoControlScript = self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
-    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    ReplayInformationManager* replayInfoManager = infoControlScript->GetReplayInformationManager();
     if (replayInfoManager == nullptr) return {};
     Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
     if (infoSystem == nullptr) return {};
@@ -1006,15 +999,12 @@ class StgControlBindings {
   auto Func_SetReplayInfo(SetReplayInfoArgs params) -> void {
     auto& [type, data]                = params;
     using ReplayInformation           = typename Ports::ReplayInformation;
-    using ReplayInformationManager    = typename Ports::ReplayInformationManager;
     using StgControlScriptInformation = typename Ports::StgControlScriptInformation;
     using StgSystemInformation        = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return;
-    Ref<StgControlScriptInformation> infoControlScript =
-      self_control().systemController_->GetControlScriptInformation();
+    StgControlScriptInformation* infoControlScript = self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return;
-    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
-    Ref<StgSystemInformation>                 infoSystem = self_control().systemController_->GetSystemInformation();
+    Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
     if (infoSystem == nullptr) return;
     std::shared_ptr<ReplayInformation> replayInfo = infoSystem->GetActiveReplayInformation();
     if (replayInfo == nullptr) return self_control().RaiseError(L"save target replay not found");
@@ -1038,10 +1028,9 @@ class StgControlBindings {
     using StgControlScriptInformation = typename Ports::StgControlScriptInformation;
     using StgSystemInformation        = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return {};
-    Ref<StgControlScriptInformation> infoControlScript =
-      self_control().systemController_->GetControlScriptInformation();
+    StgControlScriptInformation* infoControlScript = self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
-    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    ReplayInformationManager* replayInfoManager = infoControlScript->GetReplayInformationManager();
     if (replayInfoManager == nullptr) return {};
     Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
     if (infoSystem == nullptr) return {};
@@ -1070,15 +1059,12 @@ class StgControlBindings {
   auto Func_SetReplayUserData(SetReplayUserDataArgs params) -> void {
     auto& [key_arg, data]             = params;
     using ReplayInformation           = typename Ports::ReplayInformation;
-    using ReplayInformationManager    = typename Ports::ReplayInformationManager;
     using StgControlScriptInformation = typename Ports::StgControlScriptInformation;
     using StgSystemInformation        = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return;
-    Ref<StgControlScriptInformation> infoControlScript =
-      self_control().systemController_->GetControlScriptInformation();
+    StgControlScriptInformation* infoControlScript = self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return;
-    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
-    Ref<StgSystemInformation>                 infoSystem = self_control().systemController_->GetSystemInformation();
+    Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
     if (infoSystem == nullptr) return;
     std::shared_ptr<ReplayInformation> replayInfo = infoSystem->GetActiveReplayInformation();
     if (replayInfo == nullptr) return self_control().RaiseError(L"save target replay not found");
@@ -1102,10 +1088,9 @@ class StgControlBindings {
     using StgControlScriptInformation = typename Ports::StgControlScriptInformation;
     using StgSystemInformation        = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return {};
-    Ref<StgControlScriptInformation> infoControlScript =
-      self_control().systemController_->GetControlScriptInformation();
+    StgControlScriptInformation* infoControlScript = self_control().systemController_->GetControlScriptInformation();
     if (infoControlScript == nullptr) return {};
-    std::shared_ptr<ReplayInformationManager> replayInfoManager = infoControlScript->GetReplayInformationManager();
+    ReplayInformationManager* replayInfoManager = infoControlScript->GetReplayInformationManager();
     if (replayInfoManager == nullptr) return {};
     Ref<StgSystemInformation> infoSystem = self_control().systemController_->GetSystemInformation();
     if (infoSystem == nullptr) return {};

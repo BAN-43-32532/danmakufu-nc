@@ -92,10 +92,14 @@ struct Application {
   game::Trace                                               trace;
   std::optional<telemetry::Measure>                         measure;
   std::shared_ptr<System>                                   system;
-  std::shared_ptr<struct Menu>                              menu;
-  bool                                                      package_only{};
-  engine::session::Fade                                     fade;
-  void                                                      launch(
+
+  struct MenuDeleter {
+    void operator()(struct Menu*) const noexcept;
+  };
+  std::unique_ptr<struct Menu, MenuDeleter> menu;
+  bool                                      package_only{};
+  engine::session::Fade                     fade;
+  void                                      launch(
     std::shared_ptr<ScriptInformation> const&,
     std::shared_ptr<ScriptInformation> const&,
     std::shared_ptr<ReplayInformation> const&,
@@ -104,23 +108,28 @@ struct Application {
   bool scene_pending{};
   void transition();
   Application(engine::session::EngineCore&, Configuration&);
-  void  reset();
-  void  work();
-  void  render();
-  bool  start(HWND);
-  bool  iterate();
-  void  finish();
-  void  reset_input();
-  void  clear_keys();
-  void  reset_keys();
-  int   key(int) const;
-  void  update_input();
-  bool  skip() const;
-  float fps() const;
-  void  begin(bool clear = true);
-  void  end(bool snapshot = false, bool display = true);
-  void  resize(unsigned, unsigned, float);
-  void  recover();
+  ~Application();
+  Application(Application const&)            = delete;
+  Application(Application&&)                 = delete;
+  Application& operator=(Application const&) = delete;
+  Application& operator=(Application&&)      = delete;
+  void         reset();
+  void         work();
+  void         render();
+  bool         start(HWND);
+  bool         iterate();
+  void         finish();
+  void         reset_input();
+  void         clear_keys();
+  void         reset_keys();
+  int          key(int) const;
+  void         update_input();
+  bool         skip() const;
+  float        fps() const;
+  void         begin(bool clear = true);
+  void         end(bool snapshot = false, bool display = true);
+  void         resize(unsigned, unsigned, float);
+  void         recover();
   bool capture(gfx::RenderTargetHandle, std::wstring const&, std::optional<gfx::Region> rect = {}, bool report = false);
   bool start_audio();
   void update_audio();
