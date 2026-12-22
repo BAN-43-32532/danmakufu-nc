@@ -1,5 +1,6 @@
 #include "StgUserExtendScene.hpp"
 import std;
+import dnc.engine.script.stg_control_bindings;
 
 #include "StgStageScript.hpp"
 #include "StgSystem.hpp"
@@ -213,19 +214,11 @@ StgPauseScene::~StgPauseScene()
 {
 }
 // StgPauseSceneScript
-namespace {
-enum class StgPauseFunctionConstants : int {
-  marker [[=::engine::script::ScriptConst{"__stgPauseFunction__"}]] = 0,
-};
-constexpr auto stgPauseFunctionConstants = ::engine::script::collect_constants<StgPauseFunctionConstants, gstd::function,
-  [](std::string_view name, auto n) { return gstd::function{name, gstd::constant<n.value>::func, 0}; }>();
-static_assert(stgPauseFunctionConstants.size() == 1);
-}  // namespace
 StgPauseSceneScript::StgPauseSceneScript(StgSystemController* controller)
 	: StgUserExtendSceneScript(controller)
 {
 	typeScript_ = TYPE_PAUSE_SCENE;
-	_AddFunction<stgPauseFunctionConstants>();
+	_AddFunction<engine::script::pause_marker>();
 }
 StgPauseSceneScript::~StgPauseSceneScript()
 {
@@ -242,19 +235,11 @@ StgEndScene::~StgEndScene()
 {
 }
 // StgEndSceneScript
-namespace {
-enum class StgEndFunctionConstants : int {
-  marker [[=::engine::script::ScriptConst{"__stgEndFunction__"}]] = 0,
-};
-constexpr auto stgEndFunctionConstants = ::engine::script::collect_constants<StgEndFunctionConstants, gstd::function,
-  [](std::string_view name, auto n) { return gstd::function{name, gstd::constant<n.value>::func, 0}; }>();
-static_assert(stgEndFunctionConstants.size() == 1);
-}  // namespace
 StgEndSceneScript::StgEndSceneScript(StgSystemController* controller)
 	: StgUserExtendSceneScript(controller)
 {
 	typeScript_ = TYPE_END_SCENE;
-	_AddFunction<stgEndFunctionConstants>();
+	_AddFunction<engine::script::end_marker>();
 }
 StgEndSceneScript::~StgEndSceneScript()
 {
@@ -269,19 +254,11 @@ StgReplaySaveScene::~StgReplaySaveScene()
 {
 }
 // StgReplaySaveScript
-namespace {
-enum class StgReplaySaveFunctionConstants : int {
-  marker [[=::engine::script::ScriptConst{"__stgReplaySaveFunction__"}]] = 0,
-};
-constexpr auto stgReplaySaveFunctionConstants = ::engine::script::collect_constants<StgReplaySaveFunctionConstants, gstd::function,
-  [](std::string_view name, auto n) { return gstd::function{name, gstd::constant<n.value>::func, 0}; }>();
-static_assert(stgReplaySaveFunctionConstants.size() == 1);
-}  // namespace
 StgReplaySaveScript::StgReplaySaveScript(StgSystemController* controller)
 	: StgUserExtendSceneScript(controller)
 {
 	typeScript_ = TYPE_REPLAY_SCENE;
-	_AddFunction<stgReplaySaveFunctionConstants>();
+	_AddFunction<engine::script::save_marker>();
 }
 StgReplaySaveScript::~StgReplaySaveScript()
 {

@@ -1,0 +1,374 @@
+export module dnc.engine.script.stg_package_bindings;
+import std;
+import dnc.engine.script.dx_bindings;
+import dnc.engine.script.vm;
+import dnc.engine.script;
+import dnc.engine.math;
+import dnc.engine.runtime.host;
+import dnc.engine.collision;
+import dnc.engine.stg.actors;
+import dnc.engine.stg.motion;
+
+export namespace engine::script {
+inline constexpr std::array stg_package_constants{
+  dx_constant<1>("STAGE_STATE_FINISHED"),
+  dx_constant<1>("STAGE_RESULT_BREAK_OFF"),
+  dx_constant<2>("STAGE_RESULT_PLAYER_DOWN"),
+  dx_constant<3>("STAGE_RESULT_CLEARED")
+};
+
+template<class Host, class Ports>
+class StgPackageBindings {
+  auto self_package() noexcept -> Host& { return *static_cast<Host*>(this); }
+
+ public:
+  template<class T, class P = Ports>
+  using Ref = typename P::template Ref<T>;
+  template<class T, class P = Ports>
+  using Local = typename P::template Local<T>;
+  template<class T, class P = Ports>
+  using Weak = typename P::template Weak<T>;
+
+  auto Func_ClosePackage() -> void {
+    using StgPackageController  = typename Ports::StgPackageController;
+    using StgPackageInformation = typename Ports::StgPackageInformation;
+    if (!self_package().packageController_) return;
+    StgPackageController* packageController = self_package().packageController_;
+
+    Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+    infoPackage->SetEnd();
+  }
+
+  auto Func_InitializeStageScene() -> void {
+    using StgPackageController  = typename Ports::StgPackageController;
+    using StgPackageInformation = typename Ports::StgPackageInformation;
+    using StgSystemController   = typename Ports::StgSystemController;
+    using StgSystemInformation  = typename Ports::StgSystemInformation;
+    if (!self_package().packageController_) return;
+    StgPackageController* packageController = self_package().packageController_;
+
+    StgSystemController*      systemController = packageController->GetSystemController();
+    Ref<StgSystemInformation> infoSystem       = systemController->GetSystemInformation();
+    infoSystem->SetActiveReplayInformation(nullptr);
+
+    Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+    infoPackage->InitializeStageData();
+  }
+
+  auto Func_FinalizeStageScene() -> void {
+    using ReplayInformation     = typename Ports::ReplayInformation;
+    using StgPackageController  = typename Ports::StgPackageController;
+    using StgPackageInformation = typename Ports::StgPackageInformation;
+    using StgStageInformation   = typename Ports::StgStageInformation;
+    using StgSystemController   = typename Ports::StgSystemController;
+    using StgSystemInformation  = typename Ports::StgSystemInformation;
+    using StgStageStartData     = typename Ports::StgStageStartData;
+    if (!self_package().packageController_) return;
+    StgPackageController*     packageController = self_package().packageController_;
+    StgSystemController*      systemController  = packageController->GetSystemController();
+    Ref<StgSystemInformation> infoSystem        = systemController->GetSystemInformation();
+
+    Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+    if (
+      infoPackage->GetNextStageData() != nullptr
+      && infoPackage->GetNextStageData()->GetPrevStageInformation() == nullptr
+    )
+      return self_package().RaiseError(L"not finished stage");
+
+    std::vector<Ref<StgStageStartData>> listStage = infoPackage->GetStageDataList();
+    if (listStage.size() > 0) {
+      Ref<StgStageStartData>   stageData = listStage[listStage.size() - 1];
+      Ref<StgStageInformation> infoStage = stageData->GetStageInformation();
+      bool                     bReplay   = infoStage->IsReplay();
+      if (bReplay) return;
+    }
+
+    Ref<ReplayInformation> infoReplay = systemController->CreateReplayInformation();
+    if (infoReplay == nullptr) return self_package().RaiseError(infoSystem->GetErrorMessage());
+    infoSystem->SetActiveReplayInformation(infoReplay);
+  }
+
+  auto Func_StartStageScene() -> void {
+    using EPathProperty         = typename Ports::EPathProperty;
+    using PathProperty          = typename Ports::PathProperty;
+    using ReplayInformation     = typename Ports::ReplayInformation;
+    using ScriptInformation     = typename Ports::ScriptInformation;
+    using StgPackageController  = typename Ports::StgPackageController;
+    using StgPackageInformation = typename Ports::StgPackageInformation;
+    using StgStageInformation   = typename Ports::StgStageInformation;
+    using StgSystemController   = typename Ports::StgSystemController;
+    using StgSystemInformation  = typename Ports::StgSystemInformation;
+    using StgStageStartData     = typename Ports::StgStageStartData;
+    if (!self_package().packageController_) return;
+    StgPackageController* packageController = self_package().packageController_;
+    if (!self_package()._CheckNextStageExists()) return;
+
+    StgSystemController*       systemController = packageController->GetSystemController();
+    Ref<StgSystemInformation>  infoSystem       = systemController->GetSystemInformation();
+    Ref<StgPackageInformation> infoPackage      = packageController->GetPackageInformation();
+    Ref<StgStageStartData>     nextStageData    = infoPackage->GetNextStageData();
+    Ref<StgStageInformation>   infoStage        = nextStageData->GetStageInformation();
+
+    int                    stageIndex = infoStage->GetStageIndex();
+    Ref<ReplayInformation> infoReplay = infoPackage->GetReplayInformation();
+    std::wstring           replayPlayerID;
+    std::wstring           replayPlayerScriptFileName;
+    if (infoReplay != nullptr) {
+      Ref<typename ReplayInformation::StageData> replayStageData = infoReplay->GetStageData(stageIndex);
+      if (replayStageData == nullptr) return self_package().RaiseError(L"invalid replay stage index");
+      nextStageData->SetStageReplayData(replayStageData);
+
+      replayPlayerID             = replayStageData->GetPlayerScriptID();
+      replayPlayerScriptFileName = replayStageData->GetPlayerScriptFileName();
+    } else {
+      Ref<ScriptInformation> infoPlayer = infoStage->GetPlayerScriptInformation();
+      if (infoPlayer != nullptr) {
+        replayPlayerID             = infoPlayer->GetID();
+        replayPlayerScriptFileName = PathProperty::GetFileName(infoPlayer->GetScriptPath());
+      }
+    }
+
+    infoStage->SetPlayerScriptInformation(nullptr);
+    Ref<ScriptInformation>              infoMain = infoSystem->GetMainScriptInformation();
+    std::vector<Ref<ScriptInformation>> listPlayer;
+    std::vector<std::wstring>           listPlayerPath = infoMain->GetPlayerList();
+    if (listPlayerPath.size() == 0) {
+      std::wstring dir = EPathProperty::GetPlayerScriptRootDirectory();
+      listPlayer       = ScriptInformation::FindPlayerScriptInformationList(dir);
+    } else {
+      listPlayer = infoMain->CreatePlayerScriptInformationList();
+    }
+
+    for (int iPlayer = 0; iPlayer < listPlayer.size(); iPlayer++) {
+      Ref<ScriptInformation> tInfo = listPlayer[iPlayer];
+      if (tInfo->GetID() != replayPlayerID) continue;
+      std::wstring tPlayerScriptFileName = PathProperty::GetFileName(tInfo->GetScriptPath());
+      if (tPlayerScriptFileName != replayPlayerScriptFileName) continue;
+
+      infoStage->SetPlayerScriptInformation(tInfo);
+      break;
+    }
+
+    if (infoStage->GetPlayerScriptInformation() == nullptr) return self_package().RaiseError(L"player not found");
+
+    systemController->StartStgScene(nextStageData);
+    if (infoSystem->IsError()) return self_package().RaiseError(infoSystem->GetErrorMessage());
+  }
+
+  auto Func_SetStageIndex(int stageIndex) -> void {
+    using StgPackageController  = typename Ports::StgPackageController;
+    using StgPackageInformation = typename Ports::StgPackageInformation;
+    using StgStageInformation   = typename Ports::StgStageInformation;
+    using StgStageStartData     = typename Ports::StgStageStartData;
+    if (!self_package().packageController_) return;
+    StgPackageController* packageController = self_package().packageController_;
+    if (!self_package()._CheckNextStageExists()) return;
+
+    Ref<StgPackageInformation> infoPackage   = packageController->GetPackageInformation();
+    Ref<StgStageStartData>     nextStageData = infoPackage->GetNextStageData();
+    Ref<StgStageInformation>   infoStage     = nextStageData->GetStageInformation();
+
+    std::vector<Ref<StgStageStartData>> listStage = infoPackage->GetStageDataList();
+    for (int iStage = 0; iStage < listStage.size(); iStage++) {
+      Ref<StgStageStartData> stageData = listStage[iStage];
+      if (stageIndex == stageData->GetStageInformation()->GetStageIndex())
+        return self_package().RaiseError(L"stage index already used");
+    }
+
+    infoStage->SetStageIndex(stageIndex);
+  }
+
+  auto Func_SetStageMainScript(std::wstring path) -> void {
+    using ErrorUtility          = typename Ports::ErrorUtility;
+    using ScriptInformation     = typename Ports::ScriptInformation;
+    using StgPackageController  = typename Ports::StgPackageController;
+    using StgPackageInformation = typename Ports::StgPackageInformation;
+    using StgStageInformation   = typename Ports::StgStageInformation;
+    using StgStageStartData     = typename Ports::StgStageStartData;
+    if (!self_package().packageController_) return;
+    StgPackageController* packageController = self_package().packageController_;
+    if (!self_package()._CheckNextStageExists()) return;
+
+    Ref<StgPackageInformation> infoPackage   = packageController->GetPackageInformation();
+    Ref<StgStageStartData>     nextStageData = infoPackage->GetNextStageData();
+    Ref<StgStageInformation>   infoStage     = nextStageData->GetStageInformation();
+
+    std::wstring error;
+    auto         infoScript = ScriptInformation::CreateScriptInformation(path, false, &error);
+    if (infoScript == nullptr)
+      return self_package().RaiseError(error.empty() ? ErrorUtility::GetFileNotFoundErrorMessage(path) : error);
+    infoStage->SetMainScriptInformation(infoScript);
+  }
+
+  auto Func_SetStagePlayerScript(std::wstring path) -> bool {
+    using ErrorUtility          = typename Ports::ErrorUtility;
+    using FileReader            = typename Ports::FileReader;
+    using ScriptInformation     = typename Ports::ScriptInformation;
+    using StgPackageController  = typename Ports::StgPackageController;
+    using StgPackageInformation = typename Ports::StgPackageInformation;
+    using StgStageInformation   = typename Ports::StgStageInformation;
+    using StgStageStartData     = typename Ports::StgStageStartData;
+    if (!self_package().packageController_) return {};
+    if (!stg_files(self_package())) return {};
+    StgPackageController* packageController = self_package().packageController_;
+    if (!self_package()._CheckNextStageExists()) return {};
+
+    Ref<StgPackageInformation> infoPackage   = packageController->GetPackageInformation();
+    Ref<StgStageStartData>     nextStageData = infoPackage->GetNextStageData();
+    Ref<StgStageInformation>   infoStage     = nextStageData->GetStageInformation();
+
+    Ref<FileReader> reader = stg_files(self_package())->GetFileReader(path);
+    if (reader == nullptr || !reader->Open()) {
+      std::wstring error = ErrorUtility::GetFileNotFoundErrorMessage(path);
+      {
+        self_package().RaiseError(error);
+        return {};
+      }
+    }
+
+    std::string source = "";
+    int         size   = reader->GetFileSize();
+    source.resize(size);
+    reader->Read(&source[0], size);
+
+    Ref<ScriptInformation> infoScript = ScriptInformation::CreateScriptInformation(path, L"", source);
+    infoStage->SetPlayerScriptInformation(infoScript);
+
+    return true;
+  }
+
+  auto Func_SetStageReplayFile(std::wstring pathReplay) -> void {
+    using ErrorUtility          = typename Ports::ErrorUtility;
+    using ReplayInformation     = typename Ports::ReplayInformation;
+    using StgPackageController  = typename Ports::StgPackageController;
+    using StgPackageInformation = typename Ports::StgPackageInformation;
+    if (!self_package().packageController_) return;
+    StgPackageController* packageController = self_package().packageController_;
+    if (!self_package()._CheckNextStageExists()) return;
+
+    Ref<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
+
+    Ref<ReplayInformation> infoRepray = ReplayInformation::CreateFromFile(pathReplay);
+    if (infoRepray == nullptr) {
+      std::wstring path = ErrorUtility::GetFileNotFoundErrorMessage(pathReplay);
+      return self_package().RaiseError(path);
+    }
+    infoPackage->SetReplayInformation(infoRepray);
+  }
+
+  auto Func_GetStageSceneState() -> double {
+    using StgPackageController = typename Ports::StgPackageController;
+    using StgSystemController  = typename Ports::StgSystemController;
+    using StgSystemInformation = typename Ports::StgSystemInformation;
+    if (!self_package().packageController_) return {};
+    StgPackageController*     packageController = self_package().packageController_;
+    StgSystemController*      systemController  = packageController->GetSystemController();
+    Ref<StgSystemInformation> infoSystem        = systemController->GetSystemInformation();
+
+    int res   = -1;
+    int scene = infoSystem->GetScene();
+    if (scene == StgSystemInformation::SCENE_PACKAGE_CONTROL) res = Host::STAGE_STATE_FINISHED;
+
+    return res;
+  }
+
+  auto Func_GetStageSceneResult() -> double {
+    using StgPackageController  = typename Ports::StgPackageController;
+    using StgPackageInformation = typename Ports::StgPackageInformation;
+    using StgStageInformation   = typename Ports::StgStageInformation;
+    using StgStageStartData     = typename Ports::StgStageStartData;
+    if (!self_package().packageController_) return {};
+    StgPackageController* packageController = self_package().packageController_;
+    if (!self_package()._CheckNextStageExists()) return {};
+
+    int                                 res         = StgStageInformation::RESULT_UNKNOWN;
+    Ref<StgPackageInformation>          infoPackage = packageController->GetPackageInformation();
+    std::vector<Ref<StgStageStartData>> listStage   = infoPackage->GetStageDataList();
+    if (listStage.size() > 0) {
+      Ref<StgStageStartData>   stageData = listStage[listStage.size() - 1];
+      Ref<StgStageInformation> infoStage = stageData->GetStageInformation();
+      res                                = infoStage->GetResult();
+    }
+
+    return res;
+  }
+
+  auto Func_PauseStageScene(bool bPause) -> void {
+    using StgPackageController  = typename Ports::StgPackageController;
+    using StgStageController    = typename Ports::StgStageController;
+    using StgStageInformation   = typename Ports::StgStageInformation;
+    using StgSystemController   = typename Ports::StgSystemController;
+    using StgStageScript        = typename Ports::StgStageScript;
+    using StgStageScriptManager = typename Ports::StgStageScriptManager;
+    if (!self_package().packageController_) return;
+    StgPackageController* packageController = self_package().packageController_;
+    StgSystemController*  systemController  = packageController->GetSystemController();
+    StgStageController*   stageController   = systemController->GetStageController();
+    if (stageController == nullptr) return;
+
+    StgStageScriptManager*   stageScriptManager = stageController->GetScriptManagerP();
+    Ref<StgStageInformation> infoStage          = stageController->GetStageInformation();
+    if (bPause && !infoStage->IsPause()) stageScriptManager->RequestEventAll(StgStageScript::EV_PAUSE_ENTER);
+    else if (!bPause && infoStage->IsPause()) stageScriptManager->RequestEventAll(StgStageScript::EV_PAUSE_LEAVE);
+
+    infoStage->SetPause(bPause);
+  }
+
+  auto Func_TerminateStageScene() -> void {
+    using StgPackageController = typename Ports::StgPackageController;
+    using StgStageController   = typename Ports::StgStageController;
+    using StgStageInformation  = typename Ports::StgStageInformation;
+    using StgSystemController  = typename Ports::StgSystemController;
+    if (!self_package().packageController_) return;
+    StgPackageController* packageController = self_package().packageController_;
+    StgSystemController*  systemController  = packageController->GetSystemController();
+    StgStageController*   stageController   = systemController->GetStageController();
+    if (stageController == nullptr) return;
+
+    Ref<StgStageInformation> infoStage = stageController->GetStageInformation();
+    infoStage->SetResult(StgStageInformation::RESULT_BREAK_OFF);
+    infoStage->SetEnd();
+  }
+
+  static consteval auto package_functions() {
+    return std::array{
+      DxAdapter::bind<Host, &StgPackageBindings::Func_ClosePackage>(
+        "ClosePackage", &StgPackageBindings::Func_ClosePackage
+      ),
+      DxAdapter::bind<Host, &StgPackageBindings::Func_InitializeStageScene>(
+        "InitializeStageScene", &StgPackageBindings::Func_InitializeStageScene
+      ),
+      DxAdapter::bind<Host, &StgPackageBindings::Func_FinalizeStageScene>(
+        "FinalizeStageScene", &StgPackageBindings::Func_FinalizeStageScene
+      ),
+      DxAdapter::bind<Host, &StgPackageBindings::Func_StartStageScene>(
+        "StartStageScene", &StgPackageBindings::Func_StartStageScene
+      ),
+      DxAdapter::bind<Host, &StgPackageBindings::Func_SetStageIndex>(
+        "SetStageIndex", &StgPackageBindings::Func_SetStageIndex
+      ),
+      DxAdapter::bind<Host, &StgPackageBindings::Func_SetStageMainScript>(
+        "SetStageMainScript", &StgPackageBindings::Func_SetStageMainScript
+      ),
+      DxAdapter::bind<Host, &StgPackageBindings::Func_SetStagePlayerScript>(
+        "SetStagePlayerScript", &StgPackageBindings::Func_SetStagePlayerScript
+      ),
+      DxAdapter::bind<Host, &StgPackageBindings::Func_SetStageReplayFile>(
+        "SetStageReplayFile", &StgPackageBindings::Func_SetStageReplayFile
+      ),
+      DxAdapter::bind<Host, &StgPackageBindings::Func_GetStageSceneState>(
+        "GetStageSceneState", &StgPackageBindings::Func_GetStageSceneState, true
+      ),
+      DxAdapter::bind<Host, &StgPackageBindings::Func_GetStageSceneResult>(
+        "GetStageSceneResult", &StgPackageBindings::Func_GetStageSceneResult
+      ),
+      DxAdapter::bind<Host, &StgPackageBindings::Func_PauseStageScene>(
+        "PauseStageScene", &StgPackageBindings::Func_PauseStageScene
+      ),
+      DxAdapter::bind<Host, &StgPackageBindings::Func_TerminateStageScene>(
+        "TerminateStageScene", &StgPackageBindings::Func_TerminateStageScene
+      )
+    };
+  }
+};
+}  // namespace engine::script

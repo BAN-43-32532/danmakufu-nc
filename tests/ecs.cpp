@@ -599,6 +599,25 @@ void retained_contact(engine::world::Beam form) {
   check(!retained->IsValidGraze() && retained->GetDamage() == 9.);
 }
 
+template<class T>
+struct RegistryProbe : T {
+  RegistryProbe() : T(nullptr) {}
+  auto functions(std::size_t count) const {
+    check(this->func_.size() >= count);
+    return std::ranges::count_if(std::span(this->func_).last(count), [](auto const& fn){return !fn.literal;});
+  }
+  void dump(char const* surface, unsigned count) const {
+    check(this->func_.size() >= count);
+    auto start = this->func_.size() - count;
+    for (unsigned i=0; i<count; ++i) {
+      auto const& fn=this->func_[start+i];
+      std::printf("%s,%u,%.*s,%u,%d,%u,%d,%d,%d,%u,%u\n", surface, i, int(fn.name.size()), fn.name.data(),
+        fn.arguments, int(fn.leaf), unsigned(fn.numeric), int(fn.direct != nullptr), int(fn.literal), fn.number,
+        unsigned(fn.return_kind), unsigned(fn.dialects));
+    }
+  }
+};
+
 void stage_bindings() {
   using namespace engine::script;
   struct Stage : StgStageScript {
@@ -606,14 +625,13 @@ void stage_bindings() {
     auto const& entries() const { return func_; }
   } stage;
   constexpr auto managed = collect_bindings<directx::ManagedScript, gstd::BindingAdapter>();
-  constexpr auto control = collect_bindings<StgControlScript, gstd::BindingAdapter>();
-  constexpr auto package = collect_bindings<StgPackageScript, gstd::BindingAdapter>();
-  constexpr auto shots = collect_bindings<StgStageShotScript, gstd::BindingAdapter>();
-  constexpr auto player = collect_bindings<StgStagePlayerScript, gstd::BindingAdapter>();
-  static_assert(managed.size() == 13 && control.size() == 50 && package.size() == 12);
-  static_assert(shots.size() == 1 && player.size() == 12);
+  static_assert(managed.size()==13);
   check(managed[6].direct && !managed[7].direct && managed[7].return_kind == engine::script::Kind::empty);
   check(!managed[0].leaf && !managed[11].leaf && !managed[12].leaf);
+  check(RegistryProbe<StgControlScript>{}.functions(103)==50);
+  check(RegistryProbe<StgPackageScript>{}.functions(16)==12);
+  check(RegistryProbe<StgStageShotScript>{}.functions(4)==1);
+  check(RegistryProbe<StgStagePlayerScript>{}.functions(16)==12);
   auto const& entries = stage.entries();
   auto const first = entries.size() - 267;
   check(entries[first].name == "SaveCommonDataAreaToReplayFile");
@@ -652,9 +670,9 @@ void stage_bindings() {
   world->SetMaxObject(4);
   stage.SetObjectManager(world);
   auto id = world->insert_shot(0, true, .5);
-  stage.Func_ObjMove_SetPosition(id, 1.25, -4.5);
+  stage.Func_ObjMove_SetPosition({id, 1.25, -4.5});
   check(stage.Func_ObjMove_GetX(id) == 1.25 && stage.Func_ObjMove_GetY(id) == -4.5);
-  stage.Func_ObjShot_SetDamage(id, 2.75);
+  stage.Func_ObjShot_SetDamage({id, 2.75});
   check(ShotView(*world.GetPointer(), id).GetDamage() == 2.75);
 }
 
@@ -1589,6 +1607,17 @@ void session_test_script_and_fps() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc>1 && std::string_view(argv[1])=="--stg-registry") {
+    std::puts("surface,index,name,arity,leaf,numeric,direct,literal,value,kind,dialects");
+    RegistryProbe<StgControlScript>{}.dump("Control", 103);
+    RegistryProbe<StgPackageScript>{}.dump("Package", 16);
+    RegistryProbe<StgStageScript>{}.dump("Stage", 267);
+    RegistryProbe<StgStageSystemScript>{}.dump("StageSystem", 1);
+    RegistryProbe<StgStageItemScript>{}.dump("StageItem", 3);
+    RegistryProbe<StgStageShotScript>{}.dump("StageShot", 4);
+    RegistryProbe<StgStagePlayerScript>{}.dump("StagePlayer", 16);
+    return 0;
+  }
   if (argc > 1 && std::string_view(argv[1]) == "--kernels") {
     (void) engine::jobs::apply_performance_qos();
     std::puts("kernels_us count angles tier coast polar constant_speed select run_selected");

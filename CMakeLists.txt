@@ -169,6 +169,7 @@ target_sources(dnc_engine
         engine/update/update.cppm engine/world/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/render_types.cppm engine/stg/motion.cppm engine/stg/collision.cppm engine/stg/data.cppm engine/stg/shots.cppm engine/stg/items.cppm engine/stg/actors.cppm engine/stg/replay.cppm engine/stg/metadata.cppm
         engine/runtime/sound.cppm engine/runtime/texture.cppm engine/runtime/input.cppm engine/runtime/graphics.cppm engine/runtime/host.cppm
         engine/script/dx_objects.cppm engine/script/dx_bindings.cppm
+        engine/script/stg_control_bindings.cppm engine/script/stg_stage_bindings.cppm engine/script/stg_package_bindings.cppm
         engine/config/config.cppm engine/platform/input_map.cppm engine/core/utility.cppm engine/core/record.cppm
         engine/session/render_objects.cppm engine/script/client.cppm engine/core/runtime.cppm engine/text/layout.cppm engine/shader/state.cppm engine/mesh/elfreina.cppm engine/stg/session.cppm engine/script/file.cppm engine/session/scene.cppm engine/session/geometry.cppm engine/session/render_session.cppm engine/session/preload.cppm engine/session/presentation.cppm
         engine/script/native.cppm engine/script/script.cppm engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/ecs/ecs.cppm engine/collision/collision.cppm engine/simd/simd.cppm engine/core/pacing.cppm engine/core/callback.cppm engine/core/file.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/core/diag.cppm engine/text/unicode.cppm engine/audio/limiter.cppm engine/audio/audio.cppm engine/core/context.cppm
@@ -179,6 +180,7 @@ target_sources(dnc_engine
         engine/stg/motion.cpp engine/stg/collision.cpp engine/stg/data.cpp engine/stg/shots.cpp engine/stg/items.cpp engine/stg/actors.cpp engine/stg/replay.cpp engine/stg/metadata.cpp
         engine/runtime/sound.cpp engine/runtime/texture.cpp engine/runtime/input.cpp engine/runtime/graphics.cpp engine/runtime/host.cpp
         engine/script/dx_objects.cpp engine/script/dx_bindings.cpp
+        engine/script/stg_control_bindings.cpp engine/script/stg_stage_bindings.cpp engine/script/stg_package_bindings.cpp
         engine/config/config.cpp engine/platform/input_map.cpp engine/core/utility.cpp engine/core/record.cpp
         engine/session/render_objects.cpp engine/script/client.cpp engine/core/runtime.cpp engine/text/layout.cpp engine/shader/state.cpp engine/mesh/elfreina.cpp engine/stg/session.cpp engine/script/file.cpp engine/session/scene.cpp engine/session/geometry.cpp engine/session/render_session.cpp engine/session/preload.cpp engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/overlay.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
         engine/shader/spirv.cpp engine/shader/cache.cpp engine/shader/validate.cpp)
