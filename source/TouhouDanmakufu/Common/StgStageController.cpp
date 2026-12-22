@@ -199,7 +199,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	if (pathBGM.size() > 0) {
 		pathBGM = EPathProperty::ExtendRelativeToFull(dirInfo, pathBGM);
 		ELogger::WriteTop(StringUtility::Format(L"BGM: [%s]", PathProperty::ReduceModuleDirectory(pathBGM).c_str()));
-		ref_count_ptr<SoundPlayer> player = DirectSoundManager::GetBase()->GetPlayer(pathBGM);
+		std::shared_ptr<SoundPlayer> player = DirectSoundManager::GetBase()->GetPlayer(pathBGM);
 		if (player != NULL) {
 			player->SetSoundDivision(SoundDivision::DIVISION_BGM);
 			SoundPlayer::PlayStyle style;

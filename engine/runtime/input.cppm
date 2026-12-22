@@ -1,0 +1,30 @@
+export module dnc.engine.runtime.input;
+import std;
+import dnc.engine.platform;
+
+export namespace engine::runtime {
+struct PadButton {
+  int slot{}, code{};
+};
+
+struct InputHost {
+  struct Local {
+    platform::InputState state;
+    platform::GamepadHub pads;
+  };
+
+  std::unique_ptr<Local>             local;
+  platform::InputState*              state{};
+  platform::GamepadHub*              pads{};
+  std::array<int, 256>               keys{};
+  std::array<int, 4>                 mouse{};
+  std::array<std::array<int, 20>, 4> pads_state{};
+  [[nodiscard]] auto                 initialize(bool window) -> bool;
+  void                               update();
+  void                               reset_pads();
+  [[nodiscard]] auto                 key(int code) const noexcept -> int;
+  [[nodiscard]] auto                 button(int code) const noexcept -> int;
+  [[nodiscard]] auto                 pad(PadButton button) const noexcept -> int;
+  [[nodiscard]] static auto          motion(double axis) noexcept -> int;
+};
+}  // namespace engine::runtime

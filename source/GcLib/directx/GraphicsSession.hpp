@@ -3,11 +3,13 @@
 #include "DxConstant.hpp"
 #include "../Compatibility.hpp"
 import dnc.engine.render_session;
+import dnc.engine.runtime.graphics;
+import dnc.engine.runtime.texture;
 
 namespace directx {
 namespace gfx = engine::graphics;
 class Texture;
-class TextureData;
+using TextureData=engine::runtime::TextureEntry;
 
 using engine::preload::GpuImage;
 using engine::preload::GpuEffect;
@@ -16,7 +18,7 @@ using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend,
 
 using BackendRequest = engine::presentation::BackendRequest;
 
-struct GraphicsSession : engine::session::RenderSession {
+struct GraphicsSession : engine::runtime::GraphicsHost {
   GraphicsSession();
   static auto region(RECT r) -> gfx::Region { return {int(r.left),int(r.top),int(r.right),int(r.bottom)}; }
   auto area(RECT rect) const -> gfx::Region {return RenderSession::area(region(rect));}

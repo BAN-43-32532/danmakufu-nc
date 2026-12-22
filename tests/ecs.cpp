@@ -1242,7 +1242,7 @@ void sound_bridge(gstd::FileManager& files) {
   auto const empty = script.CreateStringValue(L"");
   script.Func_ObjPrimitive_SetTexture(sprite, empty);
   script.Func_ObjPrimitive_SetTexture(prim, empty);
-  check(manager->Row(sprite).GetTexture() == TextureData::missing());
+  check(manager->Row(sprite).GetTexture() == TextureManager::GetBase()->catalog.missing);
   auto texture = script.GetObjectPointer(prim)->PrimPart()->GetTexture();
   check(texture != NULL && !texture->SharedData() && !script.paths());
   script.Func_ObjPrimitive_SetTexture(prim, script.CreateRealValue(0));

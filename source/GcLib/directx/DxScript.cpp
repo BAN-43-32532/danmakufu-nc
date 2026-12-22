@@ -879,7 +879,7 @@ void DxScriptObjectManager::SetShader(gstd::ref_count_ptr<Shader> shader,double 
 }
 void DxScriptObjectManager::ResetShader(){buckets_.reset_all_shaders();}
 void DxScriptObjectManager::ResetShader(double min,double max){buckets_.reset_shader_range(min,max);}
-void DxScriptObjectManager::ReserveSound(ref_count_ptr<SoundPlayer> player, SoundPlayer::PlayStyle& style)
+void DxScriptObjectManager::ReserveSound(std::shared_ptr<SoundPlayer> player, SoundPlayer::PlayStyle& style)
 {
 	ref_count_ptr<SoundInfo> info = new SoundInfo();
 	info->player_ = player;
@@ -887,7 +887,7 @@ void DxScriptObjectManager::ReserveSound(ref_count_ptr<SoundPlayer> player, Soun
 
 	mapReservedSound_[player->GetPath()] = info;
 }
-void DxScriptObjectManager::DeleteReservedSound(gstd::ref_count_ptr<SoundPlayer> player)
+void DxScriptObjectManager::DeleteReservedSound(std::shared_ptr<SoundPlayer> player)
 {
 	if (player == NULL) return;
 	if (auto it = mapReservedSound_.find(player->GetPath()); it != mapReservedSound_.end() && it->second->player_ == player)
@@ -2250,7 +2250,7 @@ void DxScript::Func_ObjPrimitive_SetTexture(int id, gstd::value const& path) {
   if (text.empty()) {
     raw = path.as_string();
     if (raw.empty()) {
-      assign(sprite ? TextureData::missing() : std::shared_ptr<TextureData>{});
+      assign(sprite ? TextureManager::GetBase()->catalog.missing : std::shared_ptr<TextureData>{});
       return;
     }
   }
@@ -2292,7 +2292,7 @@ void DxScript::Func_ObjPrimitive_SetTexture(int id, gstd::value const& path) {
   entry.script_version  = mapTextureVersion_;
   // A concurrent registry change during resolution must force another lookup.
   entry.manager_version = version;
-  if (sprite && !data) data = TextureData::missing();
+  if (sprite && !data) data = TextureManager::GetBase()->catalog.missing;
   assign(std::move(data));
 }
 
@@ -2732,7 +2732,7 @@ gstd::value DxScript::Func_ObjSound_Load(gstd::script_machine& vm, int id, std::
 void DxScript::Func_ObjSound_Play(int id) {
   DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
   if (obj == NULL) return;
-  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  std::shared_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return;
 
   GetObjectManager()->ReserveSound(player, obj->GetStyle());
@@ -2741,7 +2741,7 @@ void DxScript::Func_ObjSound_Play(int id) {
 void DxScript::Func_ObjSound_Stop(int id) {
   DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
   if (obj == NULL) return;
-  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  std::shared_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return;
 
   player->Stop();
@@ -2751,7 +2751,7 @@ void DxScript::Func_ObjSound_Stop(int id) {
 void DxScript::Func_ObjSound_SetVolumeRate(int id, double rate) {
   DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
   if (obj == NULL) return;
-  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  std::shared_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return;
 
   player->SetVolumeRate(rate);
@@ -2760,7 +2760,7 @@ void DxScript::Func_ObjSound_SetVolumeRate(int id, double rate) {
 void DxScript::Func_ObjSound_SetPanRate(int id, double rate) {
   DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
   if (obj == NULL) return;
-  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  std::shared_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return;
 
   player->SetPanRate(rate);
@@ -2769,7 +2769,7 @@ void DxScript::Func_ObjSound_SetPanRate(int id, double rate) {
 void DxScript::Func_ObjSound_SetFade(int id, double fade) {
   DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
   if (obj == NULL) return;
-  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  std::shared_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return;
 
   player->SetFade(fade);
@@ -2778,7 +2778,7 @@ void DxScript::Func_ObjSound_SetFade(int id, double fade) {
 void DxScript::Func_ObjSound_SetLoopEnable(int id, bool bLoop) {
   DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
   if (obj == NULL) return;
-  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  std::shared_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return;
 
   SoundPlayer::PlayStyle& style = obj->GetStyle();
@@ -2788,7 +2788,7 @@ void DxScript::Func_ObjSound_SetLoopEnable(int id, bool bLoop) {
 void DxScript::Func_ObjSound_SetLoopTime(int id, double startTime, double endTime) {
   DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
   if (obj == NULL) return;
-  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  std::shared_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return;
 
   SoundPlayer::PlayStyle& style = obj->GetStyle();
@@ -2799,12 +2799,12 @@ void DxScript::Func_ObjSound_SetLoopTime(int id, double startTime, double endTim
 void DxScript::Func_ObjSound_SetLoopSampleCount(int id, double startSample, double endSample) {
   DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
   if (obj == NULL) return;
-  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  std::shared_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return;
 
-  WAVEFORMATEX fmt       = obj->GetPlayer()->GetWaveFormat();
-  double       startTime = startSample / (double) fmt.nSamplesPerSec;
-  double       endTime   = endSample / (double) fmt.nSamplesPerSec;
+  auto rate = player->sample_rate(); if(!rate)return;
+  double       startTime = startSample / (double) rate;
+  double       endTime   = endSample / (double) rate;
   ;
   SoundPlayer::PlayStyle& style = obj->GetStyle();
   style.SetLoopStartTime(startTime);
@@ -2814,7 +2814,7 @@ void DxScript::Func_ObjSound_SetLoopSampleCount(int id, double startSample, doub
 void DxScript::Func_ObjSound_SetRestartEnable(int id, bool bRestart) {
   DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
   if (obj == NULL) return;
-  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  std::shared_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return;
 
   SoundPlayer::PlayStyle& style = obj->GetStyle();
@@ -2824,7 +2824,7 @@ void DxScript::Func_ObjSound_SetRestartEnable(int id, bool bRestart) {
 void DxScript::Func_ObjSound_SetSoundDivision(int id, int div) {
   DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
   if (obj == NULL) return;
-  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  std::shared_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return;
 
   player->SetSoundDivision(div);
@@ -2833,7 +2833,7 @@ void DxScript::Func_ObjSound_SetSoundDivision(int id, int div) {
 gstd::value DxScript::Func_ObjSound_IsPlaying(gstd::script_machine& vm, int id) {
   DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
   if (obj == NULL) return value();
-  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  std::shared_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return value(vm.get_engine()->get_boolean_type(), false);
 
   bool bPlay = player->IsPlaying();
@@ -2844,7 +2844,7 @@ gstd::value DxScript::Func_ObjSound_IsPlaying(gstd::script_machine& vm, int id) 
 gstd::value DxScript::Func_ObjSound_GetVolumeRate(gstd::script_machine& vm, int id) {
   DxSoundObject* obj = dynamic_cast<DxSoundObject*>(GetObjectPointer(id));
   if (obj == NULL) return value();
-  ref_count_ptr<SoundPlayer> player = obj->GetPlayer();
+  std::shared_ptr<SoundPlayer> player = obj->GetPlayer();
   if (player == NULL) return value(vm.get_engine()->get_real_type(), (double) 0);
 
   double rate = player->GetVolumeRate();

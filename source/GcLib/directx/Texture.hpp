@@ -6,49 +6,9 @@
 
 namespace directx {
 
-class TextureData;
-class Texture;
 class TextureManager;
-
-/**********************************************************
-//Texture
-**********************************************************/
-class TextureData {
-  friend struct GraphicsSession;
-	friend Texture;
-	friend TextureManager;
-
-public:
-	enum {
-		TYPE_TEXTURE,
-		TYPE_RENDER_TARGET,
-	};
-
-public:
-	TextureData();
-	virtual ~TextureData();
-  auto GetName() const -> std::wstring { return name_; }
-  auto GetImageInfo() const -> ImageSize;
-  auto GetWidth() const -> int { return GetImageInfo().Width; }
-  auto GetHeight() const -> int { return GetImageInfo().Height; }
-  auto asset() const -> std::shared_ptr<GpuImage>;
-  static auto missing() -> std::shared_ptr<TextureData>;
-  auto loaded() const noexcept -> bool { return bLoad_.load(std::memory_order_acquire); }
-
-protected:
-  int type_;
-  std::weak_ptr<gstd::CriticalSection> load_lock_;
-  auto                      load_image(std::wstring const& path, std::vector<std::byte> bytes) -> std::expected<void, std::wstring_view>;
-  std::shared_ptr<GpuImage> image = std::make_unique<GpuImage>();
-  ImageSize                 infoImage_;
-  std::wstring name_;
-	std::atomic<bool> bLoad_{};
-
-
-};
-
 class Texture : public gstd::FileManager::LoadObject {
-	friend TextureData;
+
 	friend TextureManager;
 
 public:
@@ -80,7 +40,7 @@ protected:
 	**********************************************************/
 class TextureManager : public DirectGraphicsListener, public gstd::FileManager::LoadThreadListener {
 	friend Texture;
-	friend TextureData;
+
 	static TextureManager* thisBase_;
 
 public:
@@ -115,13 +75,10 @@ public:
 
 
 private:
-  struct Registry;
-  std::shared_ptr<Registry> registry_;
-  std::map<std::wstring, gstd::ref_count_ptr<Texture>> mapTexture_;
+  gstd::CriticalSection gate_;
 
-  auto make_data(std::wstring const& key) -> std::shared_ptr<TextureData>;
-  auto _CreateFromFile(std::wstring const& path) -> std::shared_ptr<TextureData>;
-  auto _CreateRenderTarget(std::wstring const& name) -> std::shared_ptr<TextureData>;
+public:
+  engine::runtime::TextureCatalog catalog;
 };
 
 

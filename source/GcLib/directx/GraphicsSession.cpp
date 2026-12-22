@@ -24,7 +24,7 @@ auto probe_nvapi() -> void {
 
 } // namespace
 
-GraphicsSession::GraphicsSession():RenderSession({
+GraphicsSession::GraphicsSession():GraphicsHost({
   [](std::wstring const& text){gstd::RuntimeFailure::report(text);},
   [](std::string const& text,bool warn){
     auto message=gstd::StringUtility::ConvertMultiToWide(text,CP_UTF8);
@@ -70,7 +70,7 @@ auto GraphicsSession::draw_data(int type, int count, void const* vertices, std::
                                 TextureData const* texture, int format, bool sprite) -> void {
   if (!active() || count <= 0) return;
   auto delayed = texture && !texture->loaded() ? texture->asset() : nullptr;
-  auto const& owner = delayed || !texture ? delayed : texture->image;
+  auto const& owner = !texture || delayed || !texture->loaded() ? delayed : texture->image;
   woo::Order::mark(woo::Order::draw,type,count);
   engine::session::submit(*this,{static_cast<engine::session::Primitive>(type),count,vertices,indices,format,sprite,
                    filter==DirectGraphics::MODE_TEXTURE_FILTER_LINEAR},owner);

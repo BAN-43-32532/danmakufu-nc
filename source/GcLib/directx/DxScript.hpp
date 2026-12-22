@@ -464,11 +464,11 @@ public:
 	bool Load(std::wstring path);
 	void Play();
 
-	gstd::ref_count_ptr<SoundPlayer> GetPlayer() { return player_; }
+	std::shared_ptr<SoundPlayer> GetPlayer() { return player_; }
 	SoundPlayer::PlayStyle& GetStyle() { return style_; }
 
 protected:
-	gstd::ref_count_ptr<SoundPlayer> player_;
+	std::shared_ptr<SoundPlayer> player_;
 	SoundPlayer::PlayStyle style_;
 };
 
@@ -515,7 +515,7 @@ class DxScriptObjectManager : public ObjectPoolState {
 
 public:
 	struct SoundInfo {
-		gstd::ref_count_ptr<SoundPlayer> player_;
+		std::shared_ptr<SoundPlayer> player_;
 		SoundPlayer::PlayStyle style_;
 		virtual ~SoundInfo() {}
 	};
@@ -630,8 +630,8 @@ public:
 	void ResetShader(double min, double max);
 	gstd::ref_count_ptr<Shader> GetShader(int index);
 
-	void ReserveSound(gstd::ref_count_ptr<SoundPlayer> player, SoundPlayer::PlayStyle& style);
-	void DeleteReservedSound(gstd::ref_count_ptr<SoundPlayer> player);
+	void ReserveSound(std::shared_ptr<SoundPlayer> player, SoundPlayer::PlayStyle& style);
+	void DeleteReservedSound(std::shared_ptr<SoundPlayer> player);
 	void SetFogParam(bool bEnable, D3DCOLOR fogColor, float start, float end);
 	_int64 GetTotalObjectCreateCount() { return totalObjectCreateCount_; }
 
@@ -1061,7 +1061,7 @@ protected:
     TexturePathEntry* last_texture_path_{};
     std::uint64_t mapTextureVersion_{1};
     std::map<std::u32string, TexturePathEntry, std::less<>> texturePaths_;
-	std::map<std::wstring, gstd::ref_count_ptr<SoundPlayer>> mapSoundPlayer_;
+	std::map<std::wstring, std::shared_ptr<SoundPlayer>> mapSoundPlayer_;
 	std::map<std::wstring, gstd::ref_count_ptr<DxMesh>> mapMesh_;
 
 	void _ClearResource();

@@ -51,14 +51,10 @@ bool DirectGraphics::Initialize(HWND hWnd, DirectGraphicsConfig& config) {
   config_                      = config;
   hAttachedWindow_             = hWnd;
   modeScreen_                  = SCREENMODE_WINDOW;
-  session.width                = config.GetScreenWidth();
-  session.height               = config.GetScreenHeight();
-  session.device.native_window = hWnd;
-  RECT r{0, 0, session.width, session.height};
-  if (hWnd) GetClientRect(hWnd, &r);
-  session.device.width  = r.right;
-  session.device.height = r.bottom;
-  if ((hWnd || session.request.offscreen || session.device.prefer_warp) && !session.start()) return false;
+  engine::session::Extent logical{config.GetScreenWidth(),config.GetScreenHeight()};
+ RECT r{0,0,logical.width,logical.height};
+ if(hWnd&&!GetClientRect(hWnd,&r))return false;
+ if(!session.open(hWnd,logical,{int(r.right),int(r.bottom)}))return false;
   thisBase_ = this;
   camera2D_->Reset();
   if (rendering()) _InitializeDeviceState();
@@ -76,6 +72,7 @@ void DirectGraphics::_RestoreDxResource() {
 
 void DirectGraphics::_Restore() {
   textureTarget_ = NULL;
+  session.reset_targets();
   _ReleaseDxResource();
   ++session.recoveries;
   if (!session.start()) return;
@@ -83,21 +80,8 @@ void DirectGraphics::_Restore() {
 }
 
 void DirectGraphics::_InitializeDeviceState() {
-  camera_->UpdateDeviceWorldViewMatrix();
-  woo::perspective(
-    &session.projection, float(woo::m::to_radians(45)), float(GetScreenWidth()) / GetScreenHeight(), 10, 2000
-  );
-  SetCullingMode(D3DCULL_NONE);
-  SetLightingEnable(true);
-  session.light = Light{};
-  SetBlendMode(MODE_BLEND_ALPHA);
-  SetAlphaTest(true);
-  SetZBufferEnable(false);
-  SetZWriteEnalbe(false);
-  SetTextureFilter(MODE_TEXTURE_FILTER_LINEAR);
-  ResetViewPort();
+  session.reset_state(camera_->GetMatrixLookAtLH());
 }
-
 auto DirectGraphics::resize(unsigned w, unsigned h, float dpi) -> void {
   session.dpi = dpi;
   session.resize(w, h);
@@ -146,51 +130,12 @@ void DirectGraphics::EndScene(bool screenshot, bool present) {
     );
     SaveBackSurfaceToFile(PathProperty::GetModuleDirectory() + name);
   }
-  auto const slot = std::chrono::steady_clock::now();
-  if (present) {
-    session.wait_for_slot();
-    session.frame.presents.push_back({session.canvas, session.output, session.present});
-  }
-  auto const waited = std::chrono::steady_clock::now() - slot;
-  if(session.drill)session.times.slot+=std::chrono::duration<double,std::milli>(waited).count();
-  session.flush();
-  auto const begin = std::chrono::steady_clock::now();
-  auto const ok = !session.failed && (!present || session.present_frame());
-  session.present_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin + waited).count();
-  auto cleanup=session.drill?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
-  if(session.drill) session.times.present=std::chrono::duration<double,std::milli>(cleanup-begin).count();
-  if (present && ok && session.device.native_window) session.slot.submitted();
-  if (!ok) _Restore();
-  else {
-    session.collect();
-    // Headless replay has no pacing callback. Only retire already completed work.
-    if (!session.device.native_window)
-      while (session.drain_retired_step()) {}
-    ++session.frames;
-  }
-  if(session.drill)session.times.cleanup=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-cleanup).count();
+  if(!session.finish(present))_Restore();
 }
-
-void DirectGraphics::ClearRenderTarget() {
-  ClearRenderTarget(
-    {session.viewport.X,
-     session.viewport.Y,
-     session.viewport.X + session.viewport.Width,
-     session.viewport.Y + session.viewport.Height}
-  );
+void DirectGraphics::ClearRenderTarget(){
+ auto r=session.viewport;session.clear_area({r.X,r.Y,r.X+r.Width,r.Y+r.Height});
 }
-
-void DirectGraphics::ClearRenderTarget(RECT r) {
-  if (IsRectEmpty(&r)) return;
-  auto& p = session.pass();
-  p.clear = {
-    {0, 0, 0, textureTarget_ != NULL ? 0.f : 1.f},
-    true
-  };
-  p.clear_depth.enabled = true;
-  p.clear_rect          = session.area(r);
-}
-
+void DirectGraphics::ClearRenderTarget(RECT r){session.clear_area(session.region(r));}
 auto DirectGraphics::clear_depth() -> void {
   auto& p               = session.pass();
   p.clear_depth.enabled = true;
@@ -198,13 +143,8 @@ auto DirectGraphics::clear_depth() -> void {
 }
 
 void DirectGraphics::SetRenderTarget(ref_count_ptr<Texture> texture) {
-  if (texture != NULL) {
-    auto image = texture->asset();
-    if (!image || !image->target) return gstd::RuntimeFailure::report(L"Invalid render target");
-    session.resolve(image);
-    session.current = image->rt;
-    ++session.targets;
-  } else session.current = session.canvas;
+  auto image=texture!=NULL?texture->asset():nullptr;
+ if((texture!=NULL&&!image)||!session.select_target(image))return gstd::RuntimeFailure::report(L"Invalid render target");
   textureTarget_ = texture;
   _InitializeDeviceState();
 }
@@ -227,7 +167,7 @@ void DirectGraphics::SetAlphaTest(bool enabled, DWORD ref, D3DCMPFUNC func) {
 }
 
 void DirectGraphics::SetBlendMode(DWORD mode, int) {
-  if (mode <= MODE_BLEND_INV_DESTRGB) session.blend = mode;
+  session.set_blend(mode);
 }
 
 void DirectGraphics::SetFillMode(DWORD mode) { session.fill = mode; }
@@ -237,20 +177,20 @@ void DirectGraphics::SetFogEnable(bool b) { session.fog.enabled = b; }
 bool DirectGraphics::IsFogEnable() { return session.fog.enabled; }
 
 void DirectGraphics::SetVertexFog(bool b, D3DCOLOR color, float start, float end) {
-  session.fog = {b, start, end, woo::m::Color::from_argb_u32(color)};
+  session.set_fog(b,color,{start,end});
 }
 
 void DirectGraphics::SetPixelFog(bool, D3DCOLOR, float, float) {}
 
 void DirectGraphics::SetTextureFilter(DWORD mode, int) {
-  if (mode >= MODE_TEXTURE_FILTER_NONE && mode <= MODE_TEXTURE_FILTER_LINEAR) session.filter = mode;
+  session.set_filter(mode);
 }
 
 DWORD DirectGraphics::GetTextureFilter(int) { return session.filter; }
 
 void DirectGraphics::SetDirectionalLight(D3DVECTOR& dir) { session.light.direction = dir; }
 
-void DirectGraphics::SetViewPort(int x, int y, int width, int height) { session.viewport = {x, y, width, height}; }
+void DirectGraphics::SetViewPort(int x, int y, int width, int height) { session.set_viewport({x,y,width,height}); }
 
 void DirectGraphics::ResetViewPort() { SetViewPort(0, 0, GetScreenWidth(), GetScreenHeight()); }
 
@@ -262,13 +202,9 @@ int DirectGraphics::GetScreenHeight() { return config_.GetScreenHeight(); }
 RECT DirectGraphics::GetPresentationRect() {
   RECT client{};
   if (!hAttachedWindow_ || !GetClientRect(hAttachedWindow_, &client)) return {};
-  int    w = config_.GetScreenWidth(), h = config_.GetScreenHeight();
-  double scale = min(double(client.right) / w, double(client.bottom) / h);
-  int    width = int(w * scale + 0.5), height = int(h * scale + 0.5);
-  int    x = (client.right - width) / 2, y = (client.bottom - height) / 2;
-  return {x, y, x + width, y + height};
+  auto r=session.presentation_rect({int(client.right),int(client.bottom)});
+ return {r.left,r.top,r.right,r.bottom};
 }
-
 double DirectGraphics::GetScreenWidthRatio() {
   auto r = GetPresentationRect();
   return hAttachedWindow_ ? double(r.right - r.left) / config_.GetScreenWidth() : 1;
@@ -283,11 +219,9 @@ POINT DirectGraphics::GetMousePosition() {
   auto  r = GetPresentationRect();
   POINT pos{};
   if (IsRectEmpty(&r) || !GetCursorPos(&pos) || !ScreenToClient(hAttachedWindow_, &pos)) return {};
-  pos.x = int(double(pos.x - r.left) * config_.GetScreenWidth() / (r.right - r.left));
-  pos.y = int(double(pos.y - r.top) * config_.GetScreenHeight() / (r.bottom - r.top));
-  return pos;
+  auto point=session.screen_point(session.region(r),{float(pos.x),float(pos.y)});
+ return {point[0],point[1]};
 }
-
 auto DirectGraphics::save_surface(Texture* target, std::wstring const& path, RECT const* rect) -> bool {
   if (!rendering()) return false;
   auto image = target->asset();

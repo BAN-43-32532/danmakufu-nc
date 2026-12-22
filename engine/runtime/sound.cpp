@@ -1,0 +1,260 @@
+module dnc.engine.runtime.sound;
+import std;
+import dnc.engine.core.utility;
+
+namespace engine::runtime {
+using utility::PathProperty;
+
+SoundPlayerState::~SoundPlayerState() {
+  if (auto bus = bus_.lock()) {
+    auto result = bus->system.destroy_voice(handle_);
+    if (!result && bus->events.failure) (*bus->events.failure)(path_, static_cast<int>(result.error()));
+  }
+}
+
+auto SoundPlayerState::sample_rate() const -> std::uint32_t {
+  auto bus = bus_.lock();
+  return bus ? bus->system.sample_rate(handle_).value_or(0) : 0;
+}
+
+bool SoundPlayerState::Play(PlayStyle const& style) {
+  auto bus = bus_.lock();
+  if (!bus || deleted_.load()) return false;
+  auto& system = bus->system;
+  auto& hooks  = bus->events;
+  auto  fail   = [&](int code) {
+    if (!reported_.exchange(true) && hooks.failure) (*hooks.failure)(path_, code);
+    return false;
+  };
+  auto snap = system.voice_snapshot(handle_, false);
+  if (!snap) return fail(-1);
+  audio::PlayParams params{
+    style.GetStartTime(),
+    style.IsLoopEnable(),
+    style.GetLoopStartTime(),
+    style.GetLoopEndTime(),
+    style.IsRestart(),
+    snap->stream.uses_static_buffer(bytes_)
+  };
+  if (!params.retrigger_if_playing) {
+    auto             key = PathProperty::GetFileName(path_);
+    std::scoped_lock lock(bus->gate);
+    if (auto it = bus->info.find(key); it != bus->info.end()) {
+      params.loop_start = it->second.timeLoopStart_;
+      params.loop_end   = it->second.timeLoopEnd_;
+    }
+  }
+  if (hooks.order) (*hooks.order)(params.retrigger_if_playing);
+  if (deleted_.load()) return false;
+  auto before = hooks.trace ? system.output_status().voices_played : 0;
+  auto result = system.play(handle_, params);
+  if (result) reported_.store(false);
+  if (hooks.trace)
+    (*hooks.trace)(
+      path_,
+      {bus->frame.load(),
+       system.output_status().voices_played - before,
+       snap->playing,
+       params.retrigger_if_playing,
+       false}
+    );
+  return result.has_value() || fail(static_cast<int>(result.error()));
+}
+
+bool SoundPlayerState::Stop() {
+  auto bus = bus_.lock();
+  if (!bus) return false;
+  auto report = bus->events.lifetime && IsPlaying();
+  auto result = bus->system.stop(handle_);
+  if (report && bus->events.trace)
+    (*bus->events.trace)(path_, {bus->frame.load(), 0, IsPlaying(), deleted_.load(), true});
+  return result.has_value();
+}
+
+bool SoundPlayerState::IsPlaying() const {
+  auto bus = bus_.lock();
+  return bus && bus->system.is_playing(handle_);
+}
+
+bool SoundPlayerState::SetSoundDivision(int index) {
+  auto bus = bus_.lock();
+  return bus && index >= 0 && index <= 2 && bus->system.set_division(handle_, static_cast<audio::division>(index));
+}
+
+bool SoundPlayerState::SetAutoDelete(bool enabled) {
+  auto bus = bus_.lock();
+  return bus && bus->system.set_auto_delete(handle_, enabled);
+}
+
+bool SoundPlayerState::Seek(double value) {
+  auto bus = bus_.lock();
+  return bus && std::isfinite(value) && bus->system.seek(handle_, value);
+}
+
+bool SoundPlayerState::SetVolumeRate(double value) {
+  auto bus = bus_.lock();
+  return bus && std::isfinite(value) && bus->system.set_volume(handle_, value);
+}
+
+bool SoundPlayerState::SetPanRate(double value) {
+  auto bus = bus_.lock();
+  return bus && std::isfinite(value) && bus->system.set_pan(handle_, value);
+}
+
+bool SoundPlayerState::SetFade(double value) {
+  auto bus = bus_.lock();
+  return bus && std::isfinite(value) && bus->system.set_fade(handle_, value);
+}
+
+bool SoundPlayerState::SetFadeDelete(double value) {
+  auto bus = bus_.lock();
+  return bus && std::isfinite(value) && bus->system.set_fade_delete(handle_, value);
+}
+
+double SoundPlayerState::GetVolumeRate() const {
+  auto bus = bus_.lock();
+  return bus ? bus->system.volume(handle_).value_or(0) : 0;
+}
+
+double SoundPlayerState::GetFadeVolumeRate() const {
+  auto bus = bus_.lock();
+  return bus ? bus->system.fade_rate(handle_).value_or(0) : 0;
+}
+
+auto SoundCatalog::acquire(std::wstring const& path, bool unique, std::function_ref<result<ByteSource>()> open)
+  -> result<Player> {
+  if (path.empty()) return std::unexpected(error::invalid_argument);
+  auto find = [&]() -> Player {
+    if (!unique)
+      if (auto it = players_.find(path); it != players_.end())
+        for (auto const& player: it->second)
+          if (!player->deleted_.load() && player->sample_rate()) return player;
+    return {};
+  };
+  if (!unique) {
+    std::scoped_lock lock(bus_->gate);
+    if (auto p = find()) return p;
+  }
+  auto source = open();
+  if (!source || source->size() <= 64) return std::unexpected(error::read_failed);
+  auto bytes  = source->size();
+  auto handle = bus_->system.create_voice(std::move(*source));
+  if (!handle) return std::unexpected(error::invalid_stream);
+  Player           created = std::make_unique<SoundPlayerState>(bus_, *handle, path, bytes);
+  std::scoped_lock lock(bus_->gate);
+  if (auto p = find()) return p;
+  players_[path].emplace_back(created);
+  return created;
+}
+
+auto SoundCatalog::update(bool advance) -> status {
+  ++bus_->frame;
+  auto                result = advance ? bus_->system.advance(1.0 / 60.0) : status{};
+  std::vector<Player> retired;
+  std::scoped_lock    lock(bus_->gate);
+  bus_->system.read_activity(activity_);
+  for (auto& [path, row]: players_) {
+    std::erase_if(row, [&](Player const& p) {
+      auto h     = p->handle_;
+      auto state = h.index < activity_.size() ? activity_[h.index] : audio::VoiceActivity{};
+      if (!p->deleted_.load() && state.generation == h.generation && (!state.auto_delete || state.playing))
+        return false;
+      retired.emplace_back(p);
+      return true;
+    });
+  }
+  std::erase_if(players_, [](auto const& entry) { return entry.second.empty(); });
+  return result;
+}
+
+auto SoundCatalog::clear() -> bool {
+  decltype(players_) old;
+  {
+    std::scoped_lock lock(bus_->gate);
+    old.swap(players_);
+  }
+  bool ok = true;
+  for (auto const& player: old | std::views::values | std::views::join)
+    if (!player->Stop()) ok = false;
+  return ok;
+}
+
+auto SoundCatalog::fade_all() -> bool {
+  std::vector<Player> snapshot;
+  {
+    std::scoped_lock lock(bus_->gate);
+    snapshot.append_range(players_ | std::views::values | std::views::join);
+  }
+  bool ok = true;
+  for (auto const& p: snapshot)
+    if (!p->SetFadeDelete(20)) ok = false;
+  return ok;
+}
+
+auto SoundCatalog::volume(audio::division group, double rate) -> status {
+  if (!std::isfinite(rate) || group > audio::division::voice) return std::unexpected(error::invalid_argument);
+  return bus_->system.set_division_volume(group, rate);
+}
+
+auto SoundCatalog::load_info(std::vector<char>& text, std::function_ref<void(SoundInfo const&)> notify)
+  -> std::expected<void, std::pair<int, std::wstring>> {
+  using utility::Scanner;
+  using utility::Token;
+  Scanner scanner(text);
+  while (scanner.HasNext()) {
+    Token& tok = scanner.Next();
+    if (tok.GetType() == Token::TK_EOF) break;
+
+    if (tok.GetType() == Token::TK_ID) {
+      std::wstring element = tok.GetElement();
+      if (element == L"SoundInfo") {
+        tok = scanner.Next();
+        if (tok.GetType() == Token::TK_NEWLINE) tok = scanner.Next();
+        scanner.CheckType(tok, Token::TK_OPENC);
+
+        SoundInfo info;
+        while (scanner.HasNext()) {
+          tok = scanner.Next();
+          if (tok.GetType() == Token::TK_CLOSEC) break;
+          if (tok.GetType() != Token::TK_ID) continue;
+
+          element = tok.GetElement();
+          if (element == L"name") {
+            scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
+            tok        = scanner.Next();
+            info.name_ = tok.GetString();
+          }
+          if (element == L"title") {
+            scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
+            tok         = scanner.Next();
+            info.title_ = tok.GetString();
+          }
+          if (element == L"loop_start_time") {
+            scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
+            tok                 = scanner.Next();
+            info.timeLoopStart_ = tok.GetReal();
+          }
+          if (element == L"loop_end_time") {
+            scanner.CheckType(scanner.Next(), Token::TK_EQUAL);
+            tok               = scanner.Next();
+            info.timeLoopEnd_ = tok.GetReal();
+          }
+        }
+
+        if (!scanner.HasError() && !info.name_.empty()) {
+          auto name = PathProperty::GetFileName(info.name_);
+          {
+            std::scoped_lock lock(bus_->gate);
+            bus_->info.insert_or_assign(name, info);
+          }
+          notify(info);
+        }
+      }
+    }
+  }
+
+  if (scanner.HasError())
+    return std::unexpected(std::pair{scanner.GetCurrentLine(), std::wstring(scanner.GetErrorMessage())});
+  return {};
+}
+}  // namespace engine::runtime
