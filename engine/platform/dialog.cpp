@@ -81,7 +81,7 @@ auto native_dialog(ErrorDialogSpec const& spec, std::string const& report) -> bo
   auto const summary = text::from_utf8(spec.summary);
   auto const details = text::from_utf8(spec.details);
   if (!title || !heading || !summary || !details) return false;
-  auto const log     = text::from_utf8(spec.log_path).value_or(L"");
+  auto const log     = text::from_utf8(spec.log_path).value_or(std::wstring{});
   auto const has_log = !log.empty() && io::file_size(log).has_value();
   DialogData data{report, log};
   auto const copy  = text::from_utf8(spec.copy_label);

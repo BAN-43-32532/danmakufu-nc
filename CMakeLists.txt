@@ -174,7 +174,9 @@ target_sources(dnc_engine
         engine/text/text.cppm engine/shader/shader.cppm
     PRIVATE third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/update/update.cpp engine/script/native.cpp engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/math/elementary.cpp engine/ecs/ecs.cpp engine/collision/collision.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/dialog.cpp engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
-        engine/stg/motion.cpp engine/stg/collision.cpp engine/stg/data.cpp engine/stg/shots.cpp engine/stg/items.cpp engine/stg/actors.cpp engine/stg/replay.cpp engine/stg/metadata.cpp engine/session/render_objects.cpp engine/script/client.cpp engine/core/runtime.cpp engine/text/layout.cpp engine/shader/state.cpp engine/mesh/elfreina.cpp engine/stg/session.cpp engine/script/file.cpp engine/session/scene.cpp engine/session/geometry.cpp engine/session/render_session.cpp engine/session/preload.cpp engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/overlay.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
+        engine/stg/motion.cpp engine/stg/collision.cpp engine/stg/data.cpp engine/stg/shots.cpp engine/stg/items.cpp engine/stg/actors.cpp engine/stg/replay.cpp engine/stg/metadata.cpp
+        engine/config/config.cpp engine/platform/input_map.cpp engine/core/utility.cpp engine/core/record.cpp
+        engine/session/render_objects.cpp engine/script/client.cpp engine/core/runtime.cpp engine/text/layout.cpp engine/shader/state.cpp engine/mesh/elfreina.cpp engine/stg/session.cpp engine/script/file.cpp engine/session/scene.cpp engine/session/geometry.cpp engine/session/render_session.cpp engine/session/preload.cpp engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/overlay.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
         engine/shader/spirv.cpp engine/shader/cache.cpp engine/shader/validate.cpp)
 target_include_directories(dnc_engine SYSTEM PRIVATE third_party/xsimd/include)
 set(isa_scalar -fno-tree-vectorize)
@@ -280,12 +282,12 @@ set_property(SOURCE ${executor}/WinMain.cpp APPEND PROPERTY COMPILE_OPTIONS "-in
 set_property(SOURCE ${executor}/WinMain.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     "DNC_ENGINE_VERSION=\"${PROJECT_VERSION}\""
     "DNC_BUILD_CONFIG=\"$<IF:$<BOOL:${DNH_ENABLE_UBSAN}>,UBSan,$<CONFIG>> LTO=$<IF:$<OR:$<CONFIG:Release>,$<BOOL:${DNH_ENABLE_LTO}>>,ON,OFF> UBSan=${DNH_ENABLE_UBSAN}\"")
-set(config source/TouhouDanmakufu/DnhConfig)
+set(config app/config)
 set(common source/TouhouDanmakufu/Common)
 set(gstd source/GcLib/gstd)
 set(base_sources
     ${gstd}/Application.cpp ${gstd}/File.cpp ${gstd}/GstdUtility.cpp
-    ${gstd}/Logger.cpp ${gstd}/Thread.cpp ${gstd}/Window.cpp
+    ${gstd}/Logger.cpp ${gstd}/Thread.cpp
     source/GcLib/directx/DirectInput.cpp ${common}/DnhConfiguration.cpp)
 add_library(woo_base STATIC ${base_sources})
 target_compile_options(woo_base PUBLIC $<$<COMPILE_LANGUAGE:CXX>:-Wstrict-aliasing=2>)
@@ -328,14 +330,17 @@ add_executable(dnc WIN32 ${executor_sources} ${executor}/DnhExecuter.rc)
 add_executable(dnc_config WIN32 ${config_sources} ${config}/DnhConfig.rc
     "$<$<PLATFORM_ID:Windows>:third_party/wrappers/config_file.cpp>")
 set_property(SOURCE ${executor}/DnhExecuter.rc ${config}/DnhConfig.rc APPEND PROPERTY OBJECT_DEPENDS
-    "${PROJECT_SOURCE_DIR}/${executor}/dnc.manifest")
+    "${PROJECT_SOURCE_DIR}/app/dnc.manifest")
 
 # Keep GCC's end files except the second RT_MANIFEST injected by WinLibs.
 execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -dumpspecs OUTPUT_VARIABLE gcc_specs)
 string(REGEX MATCH "\\*endfile:\n[^\n]+" end_files "${gcc_specs}")
 string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${end_files}")
 file(CONFIGURE OUTPUT woo.specs CONTENT "@end_files@\n\n" @ONLY)
-target_link_libraries(dnc_config PRIVATE woo_base)
+target_link_options(dnc_config PRIVATE "$<$<CONFIG:Release>:-Os>")
+target_link_libraries(dnc_config PRIVATE dnc_engine SDL3::SDL3-static winmm comctl32 gdi32 shlwapi)
+target_compile_definitions(dnc_config PRIVATE WIN32 _WINDOWS UNICODE _UNICODE NOMINMAX)
+target_compile_options(dnc_config PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wshadow;-Wconversion;-Werror>")
 target_link_libraries(dnc PRIVATE woo_common)
 
 # Use the same SDL callbacks in-process, without SDL's generated main.
@@ -380,7 +385,7 @@ foreach(target IN ITEMS woo_base woo_common dnc_asset_audit dnc_session_test)
 endforeach()
 
 foreach(app IN ITEMS dnc dnc_config)
-    target_include_directories(${app} PRIVATE ${executor})
+    target_include_directories(${app} PRIVATE "$<$<COMPILE_LANGUAGE:RC>:${PROJECT_SOURCE_DIR}/app>")
     target_link_options(${app} PRIVATE -specs=${CMAKE_CURRENT_BINARY_DIR}/woo.specs -municode -static-libgcc -static-libstdc++)
     target_compile_options(${app} PRIVATE
         "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<BOOL:${DNH_ENABLE_UBSAN}>>:-fsanitize=undefined;-fsanitize-undefined-trap-on-error;-fstack-protector-strong>")

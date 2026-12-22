@@ -14,6 +14,5 @@
 #include "FpsController.hpp"
 
 #include "Application.hpp"
-#include "Window.hpp"
 
 #endif

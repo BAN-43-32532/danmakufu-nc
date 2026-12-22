@@ -6,7 +6,6 @@
 #include "GstdUtility.hpp"
 #include "Thread.hpp"
 
-#include "Window.hpp"
 
 namespace gstd {
 
