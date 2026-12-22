@@ -53,3 +53,19 @@ dead	source/TouhouDanmakufu/DnhViewer/ScriptSelect.hpp	Inactive viewer project e
 dead	source/TouhouDanmakufu/DnhViewer/WinMain.cpp	Inactive viewer project excluded from CMake
 dead	source/TouhouDanmakufu/DnhViewer/resource.aps	Inactive viewer project excluded from CMake
 dead	source/TouhouDanmakufu/DnhViewer/resource.h	Inactive viewer project excluded from CMake
+active	source/GcLib/gstd/Window.cpp	Native dialogs in app/config replace the control wrappers
+active	source/GcLib/gstd/Window.hpp	Native dialogs in app/config replace the control wrappers
+active	source/TouhouDanmakufu/Common/RecordStorage.hpp	Replaced by engine.core.record
+active	source/TouhouDanmakufu/DnhConfig/CacheAction.cpp	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/DnhConfig/CacheAction.hpp	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/DnhConfig/Common.cpp	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/DnhConfig/Common.hpp	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/DnhConfig/Constant.hpp	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/DnhConfig/DnhConfig.aps	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/DnhConfig/DnhConfig.rc	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/DnhConfig/GcLibImpl.cpp	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/DnhConfig/GcLibImpl.hpp	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/DnhConfig/MainWindow.cpp	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/DnhConfig/MainWindow.hpp	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/DnhConfig/WinMain.cpp	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/DnhConfig/resource.h	Replaced by native app/config and engine.config

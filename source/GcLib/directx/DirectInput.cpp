@@ -112,17 +112,8 @@ std::wstring DirectInput::GetPadDeviceInformation(int index)
 	return result;
 }
 
-VirtualKey::VirtualKey(int keyboard, int padIndex, int padButton)
-{
-	keyboard_ = keyboard;
-	padIndex_ = padIndex;
-	padButton_ = padButton;
-	state_ = KEY_FREE;
-}
-VirtualKey::~VirtualKey()
-{
-}
-
+VirtualKey::VirtualKey(int keyboard,int padIndex,int padButton)
+ :engine::input::VirtualKey(engine::input::Binding{keyboard,padIndex,padButton}) {}
 //VirtualKeyManager
 VirtualKeyManager::VirtualKeyManager()
 {
@@ -160,8 +151,8 @@ int VirtualKeyManager::_GetVirtualKeyState(int id)
 
 	gstd::ref_count_ptr<VirtualKey> key = mapKey_[id];
 
-	int state = GetKeyState(key->keyboard_);
-	return state == KEY_FREE ? GetPadState(key->padIndex_, key->padButton_) : state;
+	int state = GetKeyState(key->GetKeyCode());
+	return state == KEY_FREE ? GetPadState(key->GetPadIndex(), key->GetPadButton()) : state;
 }
 
 int VirtualKeyManager::GetVirtualKeyState(int id)
@@ -193,122 +184,20 @@ bool VirtualKeyManager::IsTargetKeyCode(int key)
 /**********************************************************
 //KeyReplayManager
 **********************************************************/
-KeyReplayManager::KeyReplayManager(VirtualKeyManager* input)
-{
-	frame_ = 0;
-	input_ = input;
-	state_ = STATE_RECORD;
+KeyReplayManager::KeyReplayManager(VirtualKeyManager* input):input_(input){}
+KeyReplayManager::~KeyReplayManager() = default;
+void KeyReplayManager::AddTarget(int key){replay_.add(key);}
+void KeyReplayManager::Update(){
+ replay_.update(state_==STATE_REPLAY,[&](int id){return input_->GetVirtualKeyState(id);},
+  [&](int id,int state){auto key=input_->GetVirtualKey(id);if(key!=NULL)key->SetKeyState(state);});
 }
-KeyReplayManager::~KeyReplayManager()
-{
+bool KeyReplayManager::IsTargetKeyCode(int key){
+ for(auto id:replay_.targets()){
+  auto vk=input_->GetVirtualKey(id);
+  if(vk!=NULL&&vk->GetKeyCode()==key)return true;
+ }
+ return false;
 }
-void KeyReplayManager::AddTarget(int key)
-{
-	// Scripts can declare a target before binding the virtual key.
-	if (mapLastKeyState_.try_emplace(key, KEY_FREE).second)
-		listTarget_.push_back(key);
-}
-void KeyReplayManager::Update()
-{
-	if (state_ == STATE_RECORD) {
-		std::list<int>::iterator itrTarget = listTarget_.begin();
-		for (; itrTarget != listTarget_.end(); itrTarget++) {
-			int idKey = *itrTarget;
-			int keyState = input_->GetVirtualKeyState(idKey);
-			bool bInsert = (frame_ == 0 || mapLastKeyState_[idKey] != keyState);
-			if (bInsert) {
-				ReplayData data;
-				data.id_ = idKey;
-				data.frame_ = frame_;
-				data.state_ = keyState;
-				listReplayData_.push_back(data);
-			}
-			mapLastKeyState_[idKey] = keyState;
-		}
-	} else if (state_ == STATE_REPLAY) {
-		std::list<int>::iterator itrTarget = listTarget_.begin();
-		for (; itrTarget != listTarget_.end(); itrTarget++) {
-			int idKey = *itrTarget;
-			std::list<ReplayData>::iterator itrData = listReplayData_.begin();
-			for (; itrData != listReplayData_.end();) {
-				ReplayData data = *itrData;
-				if (data.frame_ > frame_)
-					break;
-
-				if (idKey == data.id_ && data.frame_ == frame_) {
-					mapLastKeyState_[idKey] = data.state_;
-					itrData = listReplayData_.erase(itrData);
-				} else {
-					itrData++;
-				}
-			}
-
-			gstd::ref_count_ptr<VirtualKey> key = input_->GetVirtualKey(idKey);
-			int lastKeyState = mapLastKeyState_[idKey];
-			if (key != NULL) key->SetKeyState(lastKeyState);
-		}
-	}
-	frame_++;
-}
-bool KeyReplayManager::IsTargetKeyCode(int key)
-{
-	bool res = false;
-	std::list<int>::iterator itrTarget = listTarget_.begin();
-	for (; itrTarget != listTarget_.end(); itrTarget++) {
-		int idKey = *itrTarget;
-		gstd::ref_count_ptr<VirtualKey> vKey = input_->GetVirtualKey(idKey);
-		if (vKey == NULL) continue;
-		int keyCode = vKey->GetKeyCode();
-		if (key == keyCode) {
-			res = true;
-			break;
-		}
-	}
-	return res;
-}
-bool KeyReplayManager::ValidateRecord(gstd::RecordBuffer& record)
-{
-	static_assert(sizeof(ReplayData) == 12);
-	if (record.GetEntryType("count") != RecordEntry::TYPE_INTEGER || record.GetEntrySize("count") != sizeof(int)
-		|| record.GetEntryType("data") != RecordEntry::TYPE_UNKNOWN) return false;
-	int count = record.GetRecordAsInteger("count");
-	int bytes = record.GetEntrySize("data");
-	if (count < 0 || bytes % sizeof(ReplayData) || count != bytes / sizeof(ReplayData)) return false;
-	auto& buffer = record.GetEntry("data")->GetBufferRef();
-	int previous = 0;
-	for (int i = 0; i < count; ++i) {
-		ReplayData data;
-		memcpy(&data, buffer.GetPointer(i * sizeof(data)), sizeof(data));
-		if (data.frame_ < previous || data.state_ < KEY_FREE || data.state_ > KEY_HOLD) return false;
-		previous = data.frame_;
-	}
-	return true;
-}
-bool KeyReplayManager::ReadRecord(gstd::RecordBuffer& record)
-{
-	if (!ValidateRecord(record)) return false;
-	auto& buffer = record.GetEntry("data")->GetBufferRef();
-	listReplayData_.clear();
-	frame_ = 0;
-	for (auto& item : mapLastKeyState_) item.second = KEY_FREE;
-	for (int i = 0; i < buffer.GetSize(); i += sizeof(ReplayData)) {
-		ReplayData data;
-		memcpy(&data, buffer.GetPointer(i), sizeof(data));
-		listReplayData_.push_back(data);
-	}
-	return true;
-}
-void KeyReplayManager::WriteRecord(gstd::RecordBuffer& record)
-{
-	int countReplayData = listReplayData_.size();
-	record.SetRecordAsInteger("count", countReplayData);
-
-	ByteBuffer buffer;
-	std::list<ReplayData>::iterator itrData = listReplayData_.begin();
-	for (; itrData != listReplayData_.end(); itrData++) {
-		ReplayData data = *itrData;
-		buffer.Write(&data, sizeof(ReplayData));
-	}
-
-	record.SetRecord("data", buffer.GetPointer(), buffer.GetSize());
-}
+bool KeyReplayManager::ValidateRecord(gstd::RecordBuffer& record){return engine::input::KeyReplayManager::valid(record);}
+bool KeyReplayManager::ReadRecord(gstd::RecordBuffer& record){return replay_.read(record);}
+void KeyReplayManager::WriteRecord(gstd::RecordBuffer& record){if(!replay_.write(record))record.Clear();}

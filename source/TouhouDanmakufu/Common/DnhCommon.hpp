@@ -2,6 +2,7 @@
 #define __TOUHOUDANMAKUFU_DNHCOMMON__
 
 #include "DnhConstant.hpp"
+import dnc.engine.config;
 
 /**********************************************************
 //ScriptInformation
@@ -106,75 +107,14 @@ public:
 /**********************************************************
 //DnhConfiguration
 **********************************************************/
-class DnhConfiguration : public Singleton<DnhConfiguration> {
-	static const int VERSION;
-
+class DnhConfiguration : public Singleton<DnhConfiguration>, public engine::config::Configuration {
+ std::map<int,ref_count_ptr<VirtualKey>> mapKey_;
 public:
-	enum {
-		WINDOW_SIZE_640x480 = 0,
-		WINDOW_SIZE_800x600,
-		WINDOW_SIZE_960x720,
-		WINDOW_SIZE_1280x960,
-		WINDOW_SIZE_1600x1200,
-		WINDOW_SIZE_1920x1200,
-
-		FPS_NORMAL = 0,
-		FPS_1_2, // 1/2
-		FPS_1_3, // 1/3
-		FPS_AUTO,
-	};
-
-public:
-	inline static std::string_view codepageOverride;
-	DnhConfiguration();
-	virtual ~DnhConfiguration();
-	bool LoadConfigFile();
-	bool SaveConfigFile(bool graphicsOnly = false);
-	std::map<std::string, std::string> graphics;
-
-	int GetScreenMode() { return modeScreen_; }
-	void SetScreenMode(int mode) { modeScreen_ = mode; }
-	int GetWindowSize() { return sizeWindow_; }
-	void SetWindowSize(int size) { sizeWindow_ = size; }
-	int GetFpsType() { return fpsType_; }
-	void SetFpsType(int type) { fpsType_ = type; }
-
-	int GetPadIndex() { return padIndex_; }
-	void SetPadIndex(int index) { padIndex_ = index; }
-	ref_count_ptr<VirtualKey> GetVirtualKey(int id);
-
-	bool IsLogWindow() { return bLogWindow_; }
-	void SetLogWindow(bool b) { bLogWindow_ = b; }
-	bool IsLogFile() { return bLogFile_; }
-	void SetLogFile(bool b) { bLogFile_ = b; }
-	bool IsMouseVisible() { return bMouseVisible_; }
-	void SetMouseVisible(bool b) { bMouseVisible_ = b; }
-
-	std::wstring GetPackageScriptPath() { return pathPackageScript_; }
-	std::wstring GetWindowTitle() { return windowTitle_; }
-	int GetScreenWidth() { return screenWidth_; }
-	int GetScreenHeight() { return screenHeight_; }
-
-private:
-	RecordBuffer persisted_;
-	bool invalidConfig_{};
-	int modeScreen_; //DirectGraphics::SCREENMODE_FULLSCREEN,SCREENMODE_WINDOW
-	int sizeWindow_;
-	int fpsType_;
-
-	int padIndex_;
-	std::map<int, ref_count_ptr<VirtualKey>> mapKey_;
-
-	bool bLogWindow_;
-	bool bLogFile_;
-	bool bMouseVisible_;
-
-	std::wstring pathPackageScript_;
-	std::wstring windowTitle_;
-	int screenWidth_;
-	int screenHeight_;
-
-	bool _LoadDefintionFile();
+ inline static std::string_view codepageOverride;
+ DnhConfiguration();
+ bool LoadConfigFile();
+ bool SaveConfigFile(bool graphicsOnly=false);
+ ref_count_ptr<VirtualKey> GetVirtualKey(int id);
 };
 
 #endif

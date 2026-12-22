@@ -5,6 +5,7 @@
 #include "GstdUtility.hpp"
 #include "Thread.hpp"
 
+import dnc.engine.core.record;
 namespace gstd {
 struct EngineServices;
 
@@ -131,39 +132,14 @@ protected:
 /**********************************************************
 //ByteBuffer
 **********************************************************/
-class ByteBuffer : public Writer, public Reader {
+class ByteBuffer : public Writer, public Reader, public engine::record::ByteBuffer {
 public:
-	ByteBuffer();
-	ByteBuffer(ByteBuffer& buffer);
-	virtual ~ByteBuffer();
-	void Copy(ByteBuffer& src);
-	void Clear();
-
-	void Seek(int pos);
-	bool SetSize(int size);
-	int GetSize() { return size_; }
-	int GetOffset() { return offset_; }
-	int Decompress();
-	int Decompress(int size);
-
-	virtual DWORD Write(LPVOID buf, DWORD size);
-	virtual DWORD Read(LPVOID buf, DWORD size);
-
-	char* GetPointer(int offset = 0);
-
-protected:
-	int reserve_;
-	int size_;
-	int offset_;
-	char* data_;
-    char empty_{};
-    char* local_=&empty_;
-    int capacity_{};
-public:
-    void Attach(char* buffer,int bytes){Clear();local_=data_=buffer;capacity_=bytes;}
-protected:
-    int _GetReservedSize();
-	bool _Resize(int size);
+ using Reader::ReadInteger;
+ using Writer::WriteInteger;
+ int Decompress();
+ int Decompress(int size);
+ DWORD Write(LPVOID buf,DWORD size) override;
+ DWORD Read(LPVOID buf,DWORD size) override;
 };
 
 /**********************************************************
@@ -420,171 +396,21 @@ private:
 	ref_count_ptr<File> file_;
 	ref_count_ptr<ArchiveFileEntry> entry_;
 	ref_count_ptr<ByteBuffer> buffer_;
-	int offset_;
+ engine::record::FileCursor cursor_;
 };
 
 /**********************************************************
 //Recordable
 **********************************************************/
-class Recordable;
-class RecordEntry;
-class RecordBuffer;
-class Recordable {
-public:
-	virtual ~Recordable() {}
-	virtual void Read(RecordBuffer& record) = 0;
-	virtual void Write(RecordBuffer& record) = 0;
-};
-
-/**********************************************************
-//RecordEntry
-**********************************************************/
-class RecordEntry {
-	friend RecordBuffer;
-
-public:
-	enum {
-		TYPE_NOENTRY = -2,
-		TYPE_UNKNOWN = -1,
-		TYPE_BOOLEAN = 1,
-		TYPE_INTEGER = 2,
-		TYPE_FLOAT = 3,
-		TYPE_DOUBLE = 4,
-		TYPE_STRING_A = 5,
-		TYPE_RECORD = 6,
-		TYPE_STRING_W = 7,
-	};
-
-public:
-	RecordEntry();
-	virtual ~RecordEntry();
-	char GetType() { return type_; }
-
-	void SetKey(std::string key) { key_ = key; }
-	void SetType(char type) { type_ = type; }
-	std::string& GetKey() { return key_; }
-	ByteBuffer& GetBufferRef() { return buffer_; }
-
-private:
-	char type_;
-	std::string key_;
-	ByteBuffer buffer_;
-
-	int _GetEntryRecordSize();
-	void _WriteEntryRecord(Writer& writer);
-	bool _ReadEntryRecord(Reader& reader);
-};
-
-/**********************************************************
-//RecordBuffer
-**********************************************************/
-class RecordBuffer : public Recordable {
-public:
-	RecordBuffer();
-	virtual ~RecordBuffer();
-	void Clear(); //保持データクリア
-	int GetEntryCount() { return mapEntry_.size(); }
-	bool IsExists(std::string key);
-	std::vector<std::string> GetKeyList();
-	ref_count_ptr<RecordEntry> GetEntry(std::string key);
-
-	void Write(Writer& writer);
-	bool Read(Reader& reader);
-	bool WriteToFile(std::wstring path, std::string header = HEADER_RECORDFILE, bool durable = true);
-	bool ReadFromFile(std::wstring path, std::string header = HEADER_RECORDFILE);
-
-	//エントリ
-	int GetEntryType(std::string key);
-	int GetEntrySize(std::string key);
-
-	//エントリ取得(文字列キー)
-	bool GetRecord(std::string key, LPVOID buf, DWORD size);
-	template <typename T>
-	bool GetRecord(std::string key, T& data)
-	{
-		return GetRecord(key, &data, sizeof(T));
-	}
-	bool GetRecordAsBoolean(std::string key);
-	int GetRecordAsInteger(std::string key);
-	float GetRecordAsFloat(std::string key);
-	double GetRecordAsDouble(std::string key);
-	std::string GetRecordAsStringA(std::string key);
-	std::wstring GetRecordAsStringW(std::string key);
-	bool GetRecordAsRecordBuffer(std::string key, RecordBuffer& record);
-
-	//エントリ取得(数値キー)
-	bool GetRecord(int key, LPVOID buf, DWORD size) { return GetRecord(StringUtility::Format("%d", key), buf, size); }
-	template <typename T>
-	bool GetRecord(int key, T& data) { return GetRecord(StringUtility::Format("%d", key), data); }
-	bool GetRecordAsBoolean(int key) { return GetRecordAsBoolean(StringUtility::Format("%d", key)); };
-	int GetRecordAsInteger(int key) { return GetRecordAsInteger(StringUtility::Format("%d", key)); }
-	float GetRecordAsFloat(int key) { return GetRecordAsFloat(StringUtility::Format("%d", key)); }
-	double GetRecordAsDouble(int key) { return GetRecordAsDouble(StringUtility::Format("%d", key)); }
-	std::string GetRecordAsStringA(int key) { return GetRecordAsStringA(StringUtility::Format("%d", key)); }
-	std::wstring GetRecordAsStringW(int key) { return GetRecordAsStringW(StringUtility::Format("%d", key)); }
-	bool GetRecordAsRecordBuffer(int key, RecordBuffer& record) { return GetRecordAsRecordBuffer(StringUtility::Format("%d", key), record); }
-
-	//エントリ設定(文字列キー)
-	void SetRecord(std::string key, LPVOID buf, DWORD size) { SetRecord(RecordEntry::TYPE_UNKNOWN, key, buf, size); }
-	template <typename T>
-	void SetRecord(std::string key, T& data)
-	{
-		SetRecord(RecordEntry::TYPE_UNKNOWN, key, &data, sizeof(T));
-	}
-	void SetRecord(int type, std::string key, LPVOID buf, DWORD size);
-	template <typename T>
-	void SetRecord(int type, std::string key, T& data)
-	{
-		SetRecord(type, key, &data, sizeof(T));
-	}
-	void SetRecordAsBoolean(std::string key, bool data) { SetRecord(RecordEntry::TYPE_BOOLEAN, key, data); }
-	void SetRecordAsInteger(std::string key, int data) { SetRecord(RecordEntry::TYPE_INTEGER, key, data); }
-	void SetRecordAsFloat(std::string key, float data) { SetRecord(RecordEntry::TYPE_FLOAT, key, data); }
-	void SetRecordAsDouble(std::string key, double data) { SetRecord(RecordEntry::TYPE_DOUBLE, key, data); }
-	void SetRecordAsStringA(std::string key, std::string data) { SetRecord(RecordEntry::TYPE_STRING_A, key, data.data(), static_cast<DWORD>(data.size())); }
-	void SetRecordAsStringW(std::string key, std::wstring data) { SetRecord(RecordEntry::TYPE_STRING_W, key, data.data(), static_cast<DWORD>(data.size() * sizeof(wchar_t))); }
-	void SetRecordAsRecordBuffer(std::string key, RecordBuffer& record);
-
-	//エントリ設定(数値キー)
-	void SetRecord(int key, LPVOID buf, DWORD size) { SetRecord(StringUtility::Format("%d", key), buf, size); }
-	template <typename T>
-	void SetRecord(int key, T& data) { SetRecord(StringUtility::Format("%d", key), data); }
-	void SetRecordAsBoolean(int key, bool data) { SetRecordAsInteger(StringUtility::Format("%d", key), data); }
-	void SetRecordAsInteger(int key, int data) { SetRecordAsInteger(StringUtility::Format("%d", key), data); }
-	void SetRecordAsFloat(int key, float data) { SetRecordAsFloat(StringUtility::Format("%d", key), data); }
-	void SetRecordAsDouble(int key, double data) { SetRecordAsDouble(StringUtility::Format("%d", key), data); }
-	void SetRecordAsStringA(int key, std::string data) { SetRecordAsStringA(StringUtility::Format("%d", key), data); }
-	void SetRecordAsStringW(int key, std::wstring data) { SetRecordAsStringW(StringUtility::Format("%d", key), data); }
-	void SetRecordAsRecordBuffer(int key, RecordBuffer& record) { SetRecordAsRecordBuffer(StringUtility::Format("%d", key), record); }
-
-	//Recoedable
-	virtual void Read(RecordBuffer& record);
-	virtual void Write(RecordBuffer& record);
-
-private:
-	std::map<std::string, ref_count_ptr<RecordEntry>> mapEntry_;
-};
+using RecordEntry = engine::record::RecordEntry;
+using RecordBuffer = engine::record::RecordBuffer;
 
 /**********************************************************
 //PropertyFile
 **********************************************************/
-class PropertyFile {
+class PropertyFile : public engine::utility::PropertyFile {
 public:
-	PropertyFile();
-	virtual ~PropertyFile();
-
-	bool Load(std::wstring path);
-
-	bool HasProperty(std::wstring key);
-	std::wstring GetString(std::wstring key) { return GetString(key, L""); }
-	std::wstring GetString(std::wstring key, std::wstring def);
-	int GetInteger(std::wstring key) { return GetInteger(key, 0); }
-	int GetInteger(std::wstring key, int def);
-	double GetReal(std::wstring key) { return GetReal(key, 0.0); }
-	double GetReal(std::wstring key, double def);
-
-protected:
-	std::map<std::wstring, std::wstring> mapEntry_;
+ bool Load(std::wstring path);
 };
 
 /**********************************************************

@@ -156,6 +156,7 @@ enum : int {
 };
 
 
+import dnc.engine.platform.input_map;
 namespace directx {
 
 enum {
@@ -221,27 +222,9 @@ private:
 //VirtualKeyManager
 **********************************************************/
 class VirtualKeyManager;
-class VirtualKey {
-	friend VirtualKeyManager;
-
+class VirtualKey : public engine::input::VirtualKey {
 public:
-	VirtualKey(int keyboard, int padIndex, int padButton);
-	virtual ~VirtualKey();
-	int GetKeyState() { return state_; }
-	void SetKeyState(int state) { state_ = state; }
-
-	int GetKeyCode() { return keyboard_; }
-	void SetKeyCode(int code) { keyboard_ = code; }
-	int GetPadIndex() { return padIndex_; }
-	void SetPadIndex(int index) { padIndex_ = index; }
-	int GetPadButton() { return padButton_; }
-	void SetPadButton(int button) { padButton_ = button; }
-
-private:
-	int keyboard_; //キーボードのキー
-	int padIndex_; //ジョイパッドの番号
-	int padButton_; //ジョイパッドのボタン
-	int state_; //現在の状態
+ VirtualKey(int keyboard,int padIndex,int padButton);
 };
 
 class VirtualKeyManager : public DirectInput {
@@ -286,17 +269,8 @@ public:
 	void WriteRecord(gstd::RecordBuffer& record);
 
 protected:
-	struct ReplayData {
-		int id_;
-		int frame_;
-		int state_;
-	};
-
-	int state_;
-	int frame_;
-	std::map<int, int> mapLastKeyState_;
-	std::list<int> listTarget_;
-	std::list<ReplayData> listReplayData_;
+ engine::input::KeyReplayManager replay_;
+ int state_{STATE_RECORD};
 	VirtualKeyManager* input_;
 };
 
