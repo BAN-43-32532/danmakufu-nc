@@ -1020,10 +1020,15 @@ class StgEnemyManager {
 
 class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, public StgIntersectionObject {
  public:
-  StgEnemyObject(StgStageController* stageController);
-  virtual void simulate();
-  virtual void Activate();
-  void         Intersect(
+  explicit StgEnemyObject(StgStageController* stageController);
+  ~StgEnemyObject() override;
+  StgEnemyObject(StgEnemyObject const&)            = delete;
+  StgEnemyObject(StgEnemyObject&&)                 = delete;
+  StgEnemyObject& operator=(StgEnemyObject const&) = delete;
+  StgEnemyObject& operator=(StgEnemyObject&&)      = delete;
+  virtual void    simulate();
+  virtual void    Activate();
+  void            Intersect(
     std::shared_ptr<StgIntersectionTarget> ownTarget,
     std::shared_ptr<StgIntersectionTarget> otherTarget
   ) override;
@@ -1065,7 +1070,12 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
 
 class StgEnemyBossObject: public StgEnemyObject {
  public:
-  StgEnemyBossObject(StgStageController* stageController);
+  explicit StgEnemyBossObject(StgStageController* stageController);
+  ~StgEnemyBossObject() override;
+  StgEnemyBossObject(StgEnemyBossObject const&)            = delete;
+  StgEnemyBossObject(StgEnemyBossObject&&)                 = delete;
+  StgEnemyBossObject& operator=(StgEnemyBossObject const&) = delete;
+  StgEnemyBossObject& operator=(StgEnemyBossObject&&)      = delete;
 
  private:
   int timeSpellCard_{};
@@ -1704,7 +1714,12 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
   };
 
  public:
-  StgPlayerObject(StgStageController* stageController);
+  explicit StgPlayerObject(StgStageController* stageController);
+  ~StgPlayerObject() override;
+  StgPlayerObject(StgPlayerObject const&)            = delete;
+  StgPlayerObject(StgPlayerObject&&)                 = delete;
+  StgPlayerObject& operator=(StgPlayerObject const&) = delete;
+  StgPlayerObject& operator=(StgPlayerObject&&)      = delete;
 
   void Clear() { ClearIntersectionRelativeTarget(); }
 

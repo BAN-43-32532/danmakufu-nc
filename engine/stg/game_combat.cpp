@@ -257,6 +257,8 @@ std::shared_ptr<StgEnemyBossSceneObject> StgEnemyManager::GetBossSceneObject() {
   return nullptr;
 }
 
+StgEnemyObject::~StgEnemyObject() = default;
+
 StgEnemyObject::StgEnemyObject(StgStageController* stageController):
   DxScriptPrimitiveObject2D(Shape::sprite), StgMoveObject(stageController) {
   actor = true;
@@ -318,6 +320,8 @@ void StgEnemyObject::RegistIntersectionTarget() { stage_AddRelativeIntersection(
 std::shared_ptr<StgEnemyObject> StgEnemyObject::GetOwnObject() {
   return std::dynamic_pointer_cast<StgEnemyObject>(stageController_->GetMainRenderObject(idObject_));
 }
+
+StgEnemyBossObject::~StgEnemyBossObject() = default;
 
 StgEnemyBossObject::StgEnemyBossObject(StgStageController* stageController): StgEnemyObject(stageController) {
   typeObject_ = StgStageScript::OBJ_ENEMY_BOSS;
@@ -455,6 +459,8 @@ int StgEnemyBossSceneData::GetEnemyBossIdInCreate() {
   countCreate_++;
   return obj->GetObjectID();
 }
+
+StgPlayerObject::~StgPlayerObject() = default;
 
 StgPlayerObject::StgPlayerObject(StgStageController* stageController):
   DxScriptPrimitiveObject2D(Shape::sprite), StgMoveObject(stageController) {
