@@ -82,12 +82,14 @@ bool Application::iterate() {
   }
   if (headless || sampling) {
     clear_keys();
-    if (pulse && sampled_frame + 1 == pulse) bindings.at(game::Services::KEY_USER1).SetKeyState(KEY_PUSH);
-    if (pulse && sampled_frame == pulse) bindings.at(game::Services::KEY_USER1).SetKeyState(KEY_PULL);
-    if (hold_shot && sampled_frame)
-      bindings.at(game::Services::KEY_SHOT).SetKeyState(sampled_frame == 1 ? KEY_PUSH : KEY_HOLD);
-    if (auto it = keys.find(frames); it != keys.end()) bindings.at(it->second).SetKeyState(KEY_PULL);
-    if (auto it = keys.find(frames + 1); it != keys.end()) bindings.at(it->second).SetKeyState(KEY_PUSH);
+    auto inject = [this](int id, int state) {
+      if (auto key_it = bindings.find(id); key_it != bindings.end()) key_it->second.SetKeyState(state);
+    };
+    if (pulse && sampled_frame + 1 == pulse) inject(game::Services::KEY_USER1, KEY_PUSH);
+    if (pulse && sampled_frame == pulse) inject(game::Services::KEY_USER1, KEY_PULL);
+    if (hold_shot && sampled_frame) inject(game::Services::KEY_SHOT, sampled_frame == 1 ? KEY_PUSH : KEY_HOLD);
+    if (auto it = keys.find(frames); it != keys.end()) inject(it->second, KEY_PULL);
+    if (auto it = keys.find(frames + 1); it != keys.end()) inject(it->second, KEY_PUSH);
   }
   if (input.key(DIK_LCONTROL) == KEY_HOLD && input.key(DIK_LSHIFT) == KEY_HOLD && input.key(DIK_R) == KEY_PUSH) {
     // リセット

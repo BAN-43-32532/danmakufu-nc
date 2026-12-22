@@ -1,6 +1,8 @@
-#include <cstddef>
 #pragma once
+#include <cstddef>
 #include <windows.h>
+
+// The common controls require the Win32 type declarations above.
 #include <commctrl.h>
 #include <mmsystem.h>
 
@@ -92,8 +94,13 @@ struct Application {
   std::shared_ptr<System>                                   system;
   std::shared_ptr<struct Menu>                              menu;
   bool                                                      package_only{};
-  engine::session::Fade fade;
-  void launch(std::shared_ptr<ScriptInformation> const&,std::shared_ptr<ScriptInformation> const&,std::shared_ptr<ReplayInformation> const&,bool);
+  engine::session::Fade                                     fade;
+  void                                                      launch(
+    std::shared_ptr<ScriptInformation> const&,
+    std::shared_ptr<ScriptInformation> const&,
+    std::shared_ptr<ReplayInformation> const&,
+    bool
+  );
   void transition();
   Application(engine::session::EngineCore&, Configuration&);
   void  reset();
