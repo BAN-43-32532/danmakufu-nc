@@ -4,7 +4,7 @@
 #include <vulkan/vulkan_core.h>
 
 import std;
-#include "../source/GcLib/directx/HLSL.hpp"
+import dnc.engine.runtime.render_host;
 import dnc.tests.dxbc;
 import dnc.engine.shader;
 import dnc.engine.platform;
@@ -382,7 +382,7 @@ auto main(int argc, char** argv) -> int {
     }
   }
   if (fx::validate_spirv(missing_control)) return 1;
-  auto const skin = fx::compile(directx::HLSL_DEFAULT_SKINED_MESH);
+  auto const skin = fx::compile(engine::runtime::skin_source());
   if (!skin) return 1;
   modules.push_back(fixtures::translate(skin->techniques.front().passes.front().vertex));
   auto const add_effect = [&](std::string_view source) {

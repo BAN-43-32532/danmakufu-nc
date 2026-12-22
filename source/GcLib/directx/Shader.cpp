@@ -1,6 +1,6 @@
 #include "Shader.hpp"
 import std;
-#include "HLSL.hpp"
+
 
 import dnc.engine.unicode;
 import dnc.engine.core.types;
@@ -44,7 +44,7 @@ bool ShaderManager::Initialize() {
   if (!graphics->rendering()) return true;
 
   ref_count_ptr<Shader> shaderSkinedMesh = new Shader();
-  std::string           sourceSkinedMesh = HLSL_DEFAULT_SKINED_MESH;
+  std::string           sourceSkinedMesh(engine::runtime::skin_source());
   if (!shaderSkinedMesh->CreateFromText(sourceSkinedMesh)) { gstd::RuntimeFailure::report(GetLastError()); return false; }
   AddShader(NAME_DEFAULT_SKINNED_MESH, shaderSkinedMesh);
 	return true;
@@ -67,25 +67,11 @@ ref_count_ptr<ShaderData> ShaderManager::GetShaderData(std::wstring key,std::str
   if(!create)return NULL;
   {
     auto program=programs_.load(key,[&]() -> engine::shader::BuildResult {
-      std::string source;
       auto label=text?StringUtility::ConvertMultiToWide(StringUtility::Slice(*text,128)):PathProperty::ReduceModuleDirectory(key);
-      if(!text){
-        auto reader=FileManager::GetBase()->GetFileReader(key);
-        if(reader==NULL||!reader->Open())return std::unexpected(L"ShaderManager: Failed to load shader ["+label+L"]");
-        auto size=reader->GetFileSize();
-        if(size<=0||std::cmp_greater(size,INT_MAX))return std::unexpected(L"Invalid shader size: "+label);
-        std::vector<std::byte> bytes(size);
-        if(reader->Read(bytes.data(),size)!=bytes.size())return std::unexpected(L"Cannot read shader: "+label);
-        auto decoded=engine::text::decode_text(bytes,engine::text::script_codepage());
-        if(!decoded)return std::unexpected(L"Invalid shader encoding: "+label);
-        auto utf=engine::text::to_utf8(decoded->text);
-        if(!utf)return std::unexpected(L"Invalid shader encoding: "+label);
-        source=std::move(*utf);
-      }
-      auto result=DirectGraphics::GetBase()->session.shader_cache.compile(text?*text:source);
-      if(!result)return std::unexpected(L"ShaderManager: Shader compile failed ["+label+L"]\r\n\t"+StringUtility::ConvertMultiToWide(result.error().c_str()));
-      Logger::WriteTop(text?L"ShaderManager: Shader loaded. "+label:L"ShaderManager: Shader loaded ["+label+L"]");
-      return std::move(*result);
+      auto* files=FileManager::GetBase();
+      auto result=engine::runtime::compile_shader(DirectGraphics::GetBase()->session,files?&files->host():nullptr,{key,label,text});
+      if(result) Logger::WriteTop(text?L"ShaderManager: Shader loaded. "+label:L"ShaderManager: Shader loaded ["+label+L"]");
+      return result;
     });
     if(!program){Logger::WriteError(GetLastError());return NULL;}
     ref_count_ptr<ShaderData> fresh=new ShaderData();
@@ -128,8 +114,6 @@ ref_count_ptr<Shader> ShaderManager::CreateFromText(std::string source){
   shader->data_=std::move(data);
   return shader;
 }
-ref_count_ptr<Shader> ShaderManager::CreateFromFileInLoadThread(std::wstring){return {};}
-void ShaderManager::CallFromLoadThread(ref_count_ptr<FileManager::LoadThreadEvent>){}
 void ShaderManager::AddShader(std::wstring name,ref_count_ptr<Shader> shader){named_.set(name,std::move(shader));}
 void ShaderManager::DeleteShader(std::wstring name){named_.erase(name);}
 ref_count_ptr<Shader> ShaderManager::GetShader(std::wstring name){return named_.get(name);}
@@ -172,58 +156,18 @@ bool Shader::CreateFromText(std::string& source){
   if(shader!=NULL)data_=shader->data_;
   return data_!=NULL;
 }
-int Shader::_Begin(){
-  selected=data_==NULL?UINT_MAX:state_.select(data_->effect_->program).value_or(UINT_MAX);
-  if(selected==UINT_MAX)return 0;
-  return static_cast<int>(data_->effect_->program.techniques[selected].passes.size());
+int Shader::_Begin(){return data_!=NULL;}
+void Shader::_End(){unbind(DirectGraphics::GetBase()->session);}
+void Shader::_BeginPass(int pass){
+  if(data_!=NULL && !bind(DirectGraphics::GetBase()->session,data_->effect_,pass)) _End();
 }
-void Shader::_End() {
-  auto& b     = DirectGraphics::GetBase()->session.binding;
-  b.shader    = {};
-  b.technique = b.pass = 0;
-  b.cbuffer_bytes.clear();
-  b.textures = {};
-}
-
-void Shader::_BeginPass(int pass) {
-  if (data_ == NULL) return;
-  auto& session = DirectGraphics::GetBase()->session;
-  auto& effect  = data_->effect_;
-  auto& list    = effect->program.techniques;
-  if (selected >= list.size() || unsigned(pass) >= list[selected].passes.size()) return;
-  auto& code  = list[selected].passes[pass];
-  auto& b     = session.binding;
-  b.shader    = session.resolve(effect);
-  b.technique = selected;
-  b.pass      = unsigned(pass);
-  b.textures  = {};
-  state_.constants(code,b.cbuffer_bytes);
-  for(auto const& t:code.textures){
-    auto value=state_.get(t.name);
-    auto* slot=std::get_if<engine::shader::TextureSlot>(value);
-    if(slot&&slot->index<textures_.size()&&textures_[slot->index]!=NULL&&t.slot<b.textures.size())
-      b.textures[t.slot]=session.resolve(textures_[slot->index]->asset());
-  }
-}
-bool Shader::SetTechnique(std::string name){state_.technique(std::move(name));return true;}
-engine::shader::ShaderParameterValue& Shader::_GetParameter(std::string const& name){
-  auto& p=state_.parameter(name);
-  if(auto slot=std::get_if<engine::shader::TextureSlot>(&p)){textures_[slot->index]=NULL;available_.push_back(slot->index);}
-  return p;
-}
-bool Shader::SetMatrix(std::string name,woo::Mat4& value){_GetParameter(name)=value;return true;}
-bool Shader::SetMatrixArray(std::string name,std::vector<woo::Mat4>& value){_GetParameter(name)=value;return true;}
-bool Shader::SetVector(std::string name,woo::Vec4& value){_GetParameter(name)=value;return true;}
-bool Shader::SetFloat(std::string name,float value){_GetParameter(name)=value;return true;}
-bool Shader::SetFloatArray(std::string name,std::vector<float>& value){_GetParameter(name)=value;return true;}
+bool Shader::SetTechnique(std::string name){technique(std::move(name));return true;}
+bool Shader::SetMatrix(std::string name,woo::Mat4& value){set(std::move(name),value);return true;}
+bool Shader::SetMatrixArray(std::string name,std::vector<woo::Mat4>& value){set(std::move(name),value);return true;}
+bool Shader::SetVector(std::string name,woo::Vec4& value){set(std::move(name),value);return true;}
+bool Shader::SetFloat(std::string name,float value){set(std::move(name),value);return true;}
+bool Shader::SetFloatArray(std::string name,std::vector<float>& value){set(std::move(name),value);return true;}
 bool Shader::SetTexture(std::string name,ref_count_ptr<Texture> texture){
-  auto slot=std::get_if<engine::shader::TextureSlot>(state_.get(name));
-  if(slot)textures_[slot->index]=std::move(texture);
-  else if(!available_.empty()){
-    auto i=available_.back();available_.pop_back();textures_[i]=std::move(texture);state_.set(std::move(name),engine::shader::TextureSlot{i});
-  }else{
-    state_.set(std::move(name),engine::shader::TextureSlot{textures_.size()});
-    textures_.push_back(std::move(texture));
-  }
+  this->texture(std::move(name),texture!=NULL?texture->SharedData():nullptr);
   return true;
 }

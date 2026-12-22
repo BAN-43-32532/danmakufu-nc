@@ -5,7 +5,7 @@
 #include <cstdio>
 
 import std;
-#include "../source/GcLib/directx/HLSL.hpp"
+import dnc.engine.runtime.render_host;
 import dnc.tests.dxbc;
 import dnc.tests.pixel;
 import dnc.engine.shader;
@@ -615,7 +615,7 @@ auto main(int argc, char** argv) -> int {
         "sampler x:register(s8);technique t{pass{PixelShader=compile ps_2_0 P();}}"})
     if (fx::compile(malformed)) return 1;
   translation();
-  auto skin = fx::compile(directx::HLSL_DEFAULT_SKINED_MESH);
+  auto skin = fx::compile(engine::runtime::skin_source());
   if (!skin) {
     std::cerr << skin.error();
     return 1;

@@ -72,3 +72,4 @@ active	source/TouhouDanmakufu/DnhConfig/resource.h	Replaced by native app/config
 active	source/TouhouDanmakufu/Common/WooMath.hpp	Use engine math camera values directly
 active	source/TouhouDanmakufu/Common/StgCommon.cpp	Defaulted the sole virtual destructor at declaration
 active	source/TouhouDanmakufu/Common/BackendSettings.hpp	Import engine config directly in executor
+active	source/GcLib/directx/HLSL.hpp	Default skin shader moved to runtime.render_host

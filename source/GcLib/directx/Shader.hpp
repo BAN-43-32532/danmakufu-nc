@@ -5,7 +5,7 @@
 #include "DxConstant.hpp"
 #include "Texture.hpp"
 
-import dnc.engine.shader.state;
+import dnc.engine.runtime.render_host;
 namespace directx {
 
 // http://msdn.microsoft.com/ja-jp/library/bb944006(v=vs.85).aspx
@@ -52,8 +52,6 @@ public:
 	gstd::ref_count_ptr<ShaderData> GetShaderData(std::wstring name,std::string const* source=nullptr,bool create=false);
 	gstd::ref_count_ptr<Shader> CreateFromFile(std::wstring path); //読み込みます。ShaderDataは保持しますが、Shaderは保持しません。
 	gstd::ref_count_ptr<Shader> CreateFromText(std::string source); //読み込みます。ShaderDataは保持しますが、Shaderは保持しません。
-	gstd::ref_count_ptr<Shader> CreateFromFileInLoadThread(std::wstring path);
-	virtual void CallFromLoadThread(gstd::ref_count_ptr<gstd::FileManager::LoadThreadEvent> event);
 
 	void AddShader(std::wstring name, gstd::ref_count_ptr<Shader> shader);
 	void DeleteShader(std::wstring name);
@@ -79,7 +77,7 @@ private:
 /**********************************************************
 // Shader
 **********************************************************/
-class Shader {
+class Shader : public engine::runtime::ShaderHost {
 	friend ShaderManager;
 
 public:
@@ -106,11 +104,7 @@ public:
 protected:
 	gstd::ref_count_ptr<ShaderData> data_;
 
-    engine::shader::ShaderInstanceState state_;
-    std::vector<gstd::ref_count_ptr<Texture>> textures_;
-    unsigned selected{};
-    std::vector<std::size_t> available_;
-    engine::shader::ShaderParameterValue& _GetParameter(std::string const& name);
+
 	int _Begin();
 	void _End();
 	void _BeginPass(int pass = 0);
