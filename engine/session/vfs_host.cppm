@@ -98,6 +98,8 @@ class VfsHost {
 
   [[nodiscard]] auto epoch() const noexcept -> std::uint64_t { return epoch_.load(); }
 
+  [[nodiscard]] bool narrow_archives_only() const { return mounts().files.narrow_archives_only(); }
+
   [[nodiscard]] auto mounted(std::wstring_view path) const -> bool { return mounts().files.is_mounted(path); }
 
   [[nodiscard]] auto mount(std::wstring const& path, std::wstring& conflict, std::uint64_t* confirmed = nullptr)
@@ -111,7 +113,7 @@ class VfsHost {
   [[nodiscard]] auto include(std::wstring const& path, ReadMode mode, IncludeBatch& batch) const -> result<IncludeFile>;
   void               subscribe(void const* key);
   void               unsubscribe(void const* key);
-  [[nodiscard]] auto post(void const* key, Callback<void()> action) -> bool;
+  [[nodiscard]] auto post(void const* key, Callback<void()> const& action) -> bool;
   [[nodiscard]] auto idle() -> bool;
   void               wait();
 

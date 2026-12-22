@@ -30,10 +30,20 @@ struct Entry {
 class FileSystem {
   std::mutex                                              mutex_;
   std::map<std::wstring, std::vector<Entry>, std::less<>> by_name_;
-  std::map<std::wstring, std::vector<std::wstring>>       mounts_;
-  std::set<std::wstring, std::less<>>                     mounted_paths_;
+
+  struct Mount {
+    std::vector<std::wstring> names;
+    bool                      narrow{};
+  };
+
+  std::map<std::wstring, Mount>       mounts_;
+  std::size_t                         narrow_count_{};
+  std::atomic<bool>                   narrow_only_{};
+  std::set<std::wstring, std::less<>> mounted_paths_;
 
  public:
+  [[nodiscard]] bool narrow_archives_only() const noexcept { return narrow_only_.load(); }
+
   [[nodiscard]] auto is_mounted(std::wstring_view path) -> bool;
   [[nodiscard]] auto mount(std::wstring const& path, std::wstring* conflict = nullptr) -> result<bool>;
   auto               clear() -> bool;

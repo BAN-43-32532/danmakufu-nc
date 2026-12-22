@@ -143,6 +143,13 @@ auto archives(fs::path const& root) -> void {
       std::vector<std::byte> decoded(expected.size());
       check(entry.read(decoded) && std::ranges::equal(decoded,bytes(expected)));
     }
+    check(mount(pack.wstring()) && files.narrow_archives_only());
+    put(second, archive(compressed));
+    check(mount(second.wstring()) && !files.narrow_archives_only());
+    files.unmount(second.wstring());
+    check(files.narrow_archives_only());
+    files.unmount(pack.wstring());
+    check(!files.narrow_archives_only());
     put(pack,archive(compressed,true,true));
     check(!vfs::index_archive(pack.wstring()));
     auto damaged=archive(compressed,true);

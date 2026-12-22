@@ -16,6 +16,12 @@ struct Mapping {
   HANDLE      file{INVALID_HANDLE_VALUE}, mapping{};
   void const* data{};
 
+  Mapping()                                  = default;
+  Mapping(Mapping const&)                    = delete;
+  Mapping(Mapping&&)                         = delete;
+  auto operator=(Mapping const&) -> Mapping& = delete;
+  auto operator=(Mapping&&) -> Mapping&      = delete;
+
   ~Mapping() {
     if (data) UnmapViewOfFile(data);
     if (mapping) CloseHandle(mapping);
@@ -59,7 +65,9 @@ struct Cursor {
     auto part = take(number() * unit);
     if (!ok || part.empty()) return {};
     if (unit == 1) {
-      auto decoded = text::from_codepage({reinterpret_cast<char const*>(part.data()), part.size()}, 932);
+      std::string input(part.size(), '\0');
+      std::memcpy(input.data(), part.data(), part.size());
+      auto decoded = text::from_codepage(input, 932);
       if (decoded.empty()) ok = false;
       return decoded;
     }
@@ -77,7 +85,12 @@ struct Decompressor {
   Decompressor(Decompressor const&)                    = delete;
   auto operator=(Decompressor const&) -> Decompressor& = delete;
 
-  ~Decompressor() { libdeflate_free_decompressor(handle); }
+  Decompressor(Decompressor&&)                    = delete;
+  auto operator=(Decompressor&&) -> Decompressor& = delete;
+
+  ~Decompressor() {
+    if (handle) libdeflate_free_decompressor(handle);
+  }
 };
 
 auto unpack(Bytes src, std::span<std::byte> out, std::size_t* written = nullptr) -> libdeflate_result {
@@ -87,13 +100,13 @@ auto unpack(Bytes src, std::span<std::byte> out, std::size_t* written = nullptr)
 }
 
 constexpr auto invalid = std::unexpected(error::invalid_stream);
-}  // namespace
 
-auto index_archive(std::wstring const& path) -> result<std::vector<Entry>> {
-  Mapping    mapping;
-  auto const file = mapping.view(path);
-  if (file.empty() || std::memcmp(file.data(), "ArchiveFile", 11) != 0) return invalid;
-  Cursor                 table{file.subspan(11)};
+auto parse_archive(std::wstring const& path, bool& narrow) -> result<std::vector<Entry>> {
+  Mapping                    mapping;
+  auto const                 file      = mapping.view(path);
+  constexpr std::string_view signature = "ArchiveFile";
+  if (!std::ranges::starts_with(file, std::as_bytes(std::span(signature)))) return invalid;
+  Cursor                 table{file.subspan(signature.size())};
   auto const             count       = table.number();
   auto const             header_flag = table.take(1);
   auto const             compressed  = !header_flag.empty() && header_flag.front() != std::byte{};
@@ -149,7 +162,14 @@ auto index_archive(std::wstring const& path) -> result<std::vector<Entry>> {
   };
   auto wide = parse(table, 2);
   if (wide) return wide;
+  narrow = true;
   return parse(table, 1);
+}
+}  // namespace
+
+auto index_archive(std::wstring const& path) -> result<std::vector<Entry>> {
+  bool narrow{};
+  return parse_archive(path, narrow);
 }
 
 auto Entry::read(std::span<std::byte> target) const -> status {
@@ -217,7 +237,7 @@ auto mount_key(std::wstring const& path) -> std::wstring {
 }  // namespace
 
 auto FileSystem::is_mounted(std::wstring_view path) -> bool {
-  std::lock_guard const lock(mutex_);
+  std::scoped_lock const lock(mutex_);
   return mounted_paths_.contains(path);
 }
 
@@ -233,11 +253,12 @@ auto FileSystem::mount(std::wstring const& path, std::wstring* conflict) -> resu
     return true;
   };
   {
-    std::lock_guard const lock(mutex_);
+    std::scoped_lock const lock(mutex_);
     if (already_mounted()) return false;
   }
-  auto                  entries = index_archive(path);
-  std::lock_guard const lock(mutex_);
+  bool                   narrow{};
+  auto                   entries = parse_archive(path, narrow);
+  std::scoped_lock const lock(mutex_);
   if (already_mounted()) return false;
   if (!entries) return std::unexpected(entries.error());
   for (auto const& e: *entries)
@@ -245,32 +266,40 @@ auto FileSystem::mount(std::wstring const& path, std::wstring* conflict) -> resu
       if (conflict) *conflict = e.name;
       return std::unexpected(error::invalid_argument);
     }
-  auto& names = mounts_[key];
+  auto& group_info  = mounts_[key];
+  group_info.narrow = narrow;
+  if (narrow) ++narrow_count_;
+  auto& names = group_info.names;
   for (auto& e: *entries) {
     auto& group = by_name_[e.name];
     if (group.empty()) names.push_back(e.name);
     group.push_back(std::move(e));
   }
   remember();
+  narrow_only_.store(narrow_count_ == mounts_.size());
   return true;
 }
 
 auto FileSystem::clear() -> bool {
-  std::lock_guard const lock(mutex_);
+  std::scoped_lock const lock(mutex_);
   if (mounts_.empty()) return false;
   by_name_.clear();
   mounts_.clear();
+  narrow_count_ = 0;
+  narrow_only_.store(false);
   mounted_paths_.clear();
   return true;
 }
 
 auto FileSystem::unmount(std::wstring const& path) -> bool {
-  auto                  key = mount_key(path);
-  std::lock_guard const lock(mutex_);
-  auto const            item = mounts_.find(key);
+  auto                   key = mount_key(path);
+  std::scoped_lock const lock(mutex_);
+  auto const             item = mounts_.find(key);
   if (item == mounts_.end()) return false;
-  for (auto const& name: item->second) by_name_.erase(name);
+  for (auto const& name: item->second.names) by_name_.erase(name);
+  if (item->second.narrow) --narrow_count_;
   mounts_.erase(item);
+  narrow_only_.store(narrow_count_ != 0 && narrow_count_ == mounts_.size());
   mounted_paths_.clear();
   return true;
 }
@@ -279,8 +308,8 @@ auto FileSystem::resolve(std::wstring const& path, std::wstring_view module) -> 
   if (auto const size = io::file_size(path)) return Entry{path, {}, {}, 0, *size};
   // Woo gives loose files priority. Archive basenames are case-sensitive;
   // only a non-unique basename needs a directory match, in record order.
-  std::lock_guard const lock(mutex_);
-  auto const            it = by_name_.find(std::wstring_view(path).substr(path.find_last_of(L"/\\") + 1));
+  std::scoped_lock const lock(mutex_);
+  auto const             it = by_name_.find(std::wstring_view(path).substr(path.find_last_of(L"/\\") + 1));
   if (it == by_name_.end()) return std::unexpected(error::read_failed);
   if (it->second.size() == 1) return it->second.front();
   auto target = path;

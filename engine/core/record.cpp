@@ -4,24 +4,6 @@ import dnc.engine.core.types;
 import dnc.engine.assets.unicode;
 
 namespace engine::record {
-auto mount(
-  content::Catalog&           catalog,
-  vfs::FileSystem&            files,
-  std::atomic<std::uint64_t>& epoch,
-  std::wstring const&         path,
-  std::wstring&               conflict,
-  std::uint64_t*              confirmed
-) -> result<bool> {
-  result<bool> mounted = std::unexpected(error::invalid_handle);
-  catalog.change([&] {
-    mounted = files.mount(path, &conflict);
-    if (mounted.value_or(false)) epoch.fetch_add(1, std::memory_order_release);
-    if (mounted && confirmed) *confirmed = epoch.load(std::memory_order_acquire);
-    return mounted.value_or(false);
-  });
-  return mounted;
-}
-
 namespace {
 constexpr std::size_t bound = std::numeric_limits<int>::max();
 static_assert(

@@ -1,6 +1,5 @@
 export module dnc.engine.core.record;
 import std;
-import dnc.engine.session.content;
 
 export namespace engine::record {
 inline constexpr std::string_view header = "RecordBufferFile";
@@ -88,15 +87,6 @@ class FileCursor {
     return n;
   }
 };
-
-[[nodiscard]] auto mount(
-  content::Catalog&           catalog,
-  vfs::FileSystem&            files,
-  std::atomic<std::uint64_t>& epoch,
-  std::wstring const&         path,
-  std::wstring&               conflict,
-  std::uint64_t*              confirmed
-) -> result<bool>;
 
 struct RecordEntry {
   enum : std::int8_t {

@@ -19,13 +19,6 @@ class Catalog {
   std::map<std::wstring, std::shared_ptr<Fingerprint const>> stamps_;
   bool                                                       closed_{};
 
-  void invalidate() {
-    ++generation_;
-    stamps_.clear();
-    // Prefetched programs contain no VFS handles. Take() requires a freshly
-    // validated dependency key before any image can become visible.
-  }
-
  public:
   [[nodiscard]] auto ticket() const noexcept -> std::uint64_t { return generation_.load(); }
 
@@ -34,7 +27,7 @@ class Catalog {
   auto resolve(vfs::FileSystem& files, std::wstring const& path, std::wstring_view root, std::uint64_t& ticket)
     -> result<vfs::Entry> {
     {
-      std::lock_guard guard(mutex_);
+      std::scoped_lock guard(mutex_);
       ticket = generation_;
       if (closed_) return std::unexpected(error::invalid_handle);
     }
@@ -42,34 +35,39 @@ class Catalog {
   }
 
   auto change(auto&& update) -> void {
-    std::lock_guard guard(mutex_);
-    if (!closed_ && update()) invalidate();
+    if (!ticket() || !update()) return;
+    decltype(stamps_) retired;
+    std::scoped_lock  guard(mutex_);
+    if (closed_) return;
+    ++generation_;
+    retired.swap(stamps_);
   }
 
   auto lookup(std::wstring const& path, auto&& visit) -> bool {
     std::shared_ptr<Fingerprint const> saved;
     {
-      std::lock_guard guard(mutex_);
-      auto const      it = stamps_.find(path);
+      std::scoped_lock guard(mutex_);
+      auto const       it = stamps_.find(path);
       if (it == stamps_.end()) return false;
       saved = it->second;
     }
     if (!visit(*saved)) return false;
-    std::lock_guard guard(mutex_);
-    auto const      it = stamps_.find(path);
+    std::scoped_lock guard(mutex_);
+    auto const       it = stamps_.find(path);
     return it != stamps_.end() && saved == it->second;
   }
 
   auto publish(std::uint64_t ticket, std::wstring const& path, Fingerprint stamp) -> bool {
-    std::lock_guard guard(mutex_);
+    std::scoped_lock guard(mutex_);
     if (closed_ || ticket != generation_) return false;
-    stamps_.insert_or_assign(path, std::shared_ptr<Fingerprint const>(new Fingerprint(std::move(stamp))));
+    stamps_.insert_or_assign(path, std::make_unique<Fingerprint>(std::move(stamp)));
     return true;
   }
 
   void close() {
-    std::lock_guard guard(mutex_);
-    if (!closed_) invalidate();
+    decltype(stamps_) retired;
+    std::scoped_lock  guard(mutex_);
+    retired.swap(stamps_);
     generation_ = 0;
     closed_     = true;
   }

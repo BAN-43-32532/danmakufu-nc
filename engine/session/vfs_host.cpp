@@ -226,7 +226,7 @@ void VfsHost::unsubscribe(void const* key) {
   }
 }
 
-auto VfsHost::post(void const* key, Callback<void()> action) -> bool {
+auto VfsHost::post(void const* key, Callback<void()> const& action) -> bool {
   std::scoped_lock lock(gate_);
   if (closed_ || switching_) return false;
   auto it = listeners_.find(key);
@@ -237,7 +237,9 @@ auto VfsHost::post(void const* key, Callback<void()> action) -> bool {
     fallback_ = std::move(pool);
     jobs_     = fallback_.get();
   }
-  return jobs_->post_loading([token = it->second, work = std::move(action)] {
+  // A rejected job is destroyed synchronously. Keep the final owner outside
+  // gate_ so a cancellation handler can safely re-enter the host.
+  return jobs_->post_loading([token = it->second, work = action] {
     token->running.fetch_add(1);
     if (token->live) work();
     if (token->running.fetch_sub(1) == 1) token->running.notify_all();
