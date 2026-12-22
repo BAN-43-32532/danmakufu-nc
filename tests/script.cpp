@@ -89,10 +89,10 @@ struct BindingAdapter {
     else if constexpr (scalar<T>) return value(vm.get_engine()->get_real_type(), static_cast<double>(result));
     else if constexpr (std::is_same_v<T, std::wstring>) return value(vm.get_engine()->get_string_type(), result);
     else if constexpr (std::is_same_v<T, std::vector<double>>)
-      return static_cast<Host*>(vm.data)->CreateRealArrayValue(result);
+      return static_cast<Host*>(vm.data)->create_real_array_value(result);
     else if constexpr (std::is_same_v<T, std::vector<value>>)
-      return static_cast<Host*>(vm.data)->CreateValueArrayValue(result);
-    else return static_cast<Host*>(vm.data)->CreateStringArrayValue(result);
+      return static_cast<Host*>(vm.data)->create_value_array_value(result);
+    else return static_cast<Host*>(vm.data)->create_string_array_value(result);
   }
 
   template<class Host, auto fn, class R, class... Args>
@@ -902,7 +902,7 @@ void native_bindings() {
     std::vector<std::size_t> pcs;
     std::array<void*, 3> sites{};
     std::array<void*, 3> fields{};
-    int id = Objects().AddSprite(0);
+    int id = Objects().insert_sprite(0);
     value held;
     unsigned calls{};
     void record(script_machine& vm, unsigned i) {
@@ -958,7 +958,7 @@ void native_bindings() {
     profile.detail = true;
     profile.start();
     Client client;
-    client.GetCommonDataManager()->CreateArea("area");
+    client.get_common_data_manager()->create_area("area");
     auto* type = types.get_array_type(types.get_real_type());
     client.held = value::numbers(type, std::array{5., 6.});
     auto address = [&] {
@@ -1347,14 +1347,14 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
   for (auto mode: {profile, root_mode}) {
     for (bool warm: {false, true}) {
       HostProbe host(mode);
-      if (!warm) host.SetScriptEngineCache(memory);
-      check(host.SetSourceFromFile(main.wstring()) && host.Compile());
-      check(host.GetEngine()->manifest == warm);
+      if (!warm) host.set_script_engine_cache(memory);
+      check(host.set_source_from_file(main.wstring()) && host.compile_source_unit());
+      check(host.compiled_engine()->manifest == warm);
       check(host.Run("Child"));
       auto expected = mode.semantics.current_dir == CurrentDirMode::root_script ? main : root / "sub" / "child.txt";
       check(
-        host.GetResultValue().as_string()
-        == fixture::PathProperty::GetFileDirectory(fixture::PathProperty::GetUnique(expected.wstring()))
+        host.get_result_value().as_string()
+        == fixture::PathProperty::get_file_directory(fixture::PathProperty::get_unique(expected.wstring()))
       );
     }
   }
@@ -1363,10 +1363,10 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
     if (slash) mode.syntax.slash_comments = false;
     else mode.syntax.include_directive = false;
     HostProbe host(mode);
-    host.SetScriptEngineCache(memory);
-    check(host.SetSourceFromFile(main.wstring()) && !host.Compile());
+    host.set_script_engine_cache(memory);
+    check(host.set_source_from_file(main.wstring()) && !host.compile_source_unit());
     auto message = slash ? L"Slash comments disabled" : L"#include disabled";
-    check(host.GetErrorMessage().contains(message));
+    check(host.error_message_text().contains(message));
     fixture::script_engine bad(&types, slash ? "/* test */" : "#include \"x\"", 0, nullptr, mode);
     check(bad.get_error() && bad.get_error_message().contains(message));
   }
@@ -1380,20 +1380,20 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
   HostProbe host;
   auto      before = host.registry();
   auto      pos    = host.slot(replace.entry.name);
-  auto      denied = host.RegisterOverlay({&replace, 1});
+  auto      denied = host.register_overlay({&replace, 1});
   check(!denied && denied.error().contains(replace.entry.name) && host.registry() == before);
   replace.allow_override = true;
   Spec extra{
     {"Answer", answer, 0}
   };
   std::array specs{replace, extra};
-  check(host.RegisterOverlay(specs).has_value() && host.registry() != before && host.slot(replace.entry.name) == pos);
+  check(host.register_overlay(specs).has_value() && host.registry() != before && host.slot(replace.entry.name) == pos);
   check(
-    host.SetSource("@Test { SetScriptResult(GetScriptArgumentCount()+Answer()); }")
-    && host.Compile()
+    host.set_source("@Test { SetScriptResult(GetScriptArgumentCount()+Answer()); }")
+    && host.compile_source_unit()
     && host.Run("Test")
   );
-  check(host.GetResultValue().as_real() == 84 && !host.RegisterOverlay(specs));
+  check(host.get_result_value().as_real() == 84 && !host.register_overlay(specs));
   std::set<std::uint64_t> keys, registries;
   for (int i = 0; i < 5; ++i) {
     auto spec = extra;
@@ -1403,8 +1403,8 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
     if (i == 4)
       spec.entry.func = [](fixture::script_machine*, int, fixture::value const*) { return fixture::value(nullptr, 43.); };
     HostProbe test;
-    check(test.RegisterOverlay({&spec, 1}).has_value());
-    check(test.SetSourceFromFile(main.wstring()) && test.Compile() && !test.GetEngine()->manifest);
+    check(test.register_overlay({&spec, 1}).has_value());
+    check(test.set_source_from_file(main.wstring()) && test.compile_source_unit() && !test.compiled_engine()->manifest);
     check(keys.insert(test.digest()).second && registries.insert(test.registry()).second);
   }
   for (auto const& file: fs::directory_iterator(dir)) check(fs::remove(file));
@@ -1414,8 +1414,8 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
 void host_expansion() {
   LineMap lines;
   check(lines.add(L"root", 1, 4) && lines.add(L"part", 2, 3) && lines.add(L"inner", 3, 2));
-  check(lines.root_path() == L"root" && lines.path_at(4) == L"inner" && lines.lookup(5).lineStartOriginal_ == 3);
-  check(lines.lookup(6).lineStartOriginal_ == 3 && !lines.add(L"invalid", 9, 1));
+  check(lines.root_path() == L"root" && lines.path_at(4) == L"inner" && lines.lookup(5).line_start_original_ == 3);
+  check(lines.lookup(6).line_start_original_ == 3 && !lines.add(L"invalid", 9, 1));
   lines.clear();
   check(lines.path_at(1).empty() && lines.root_path().empty());
   std::string                         root = "#include \"./sub/a\"\n#include \"./sub/a\"\nrest";
@@ -1578,12 +1578,12 @@ void script_directories() {
                          "@Last { SetScriptResult(GetCurrentScriptDirectory()); }\n";
   host_profiles(root,main);
   fixture::ScriptClientBase client;
-  check(client.SetSourceFromFile(main.wstring()));
-  check(client.Compile());
+  check(client.set_source_from_file(main.wstring()));
+  check(client.compile_source_unit());
   auto directory = [&](std::string event, fs::path const& file) {
     check(client.Run(event));
-    auto result = client.GetResultValue();
-    check(result.as_string() == fixture::PathProperty::GetFileDirectory(fixture::PathProperty::GetUnique(file.wstring())));
+    auto result = client.get_result_value();
+    check(result.as_string() == fixture::PathProperty::get_file_directory(fixture::PathProperty::get_unique(file.wstring())));
     return result;
   };
   auto first = directory("First", main);
@@ -1594,22 +1594,22 @@ void script_directories() {
   directory("Child", included);
   directory("First", main);
   fixture::ScriptClientBase bad;
-  bad.SetPath(main.wstring());
-  check(bad.SetSource(std::string("@First {\n  MissingName();\n  AlsoMissing();\n}")));
-  check(!bad.Compile() && bad.IsError());
-  auto const diagnostic = bad.GetErrorMessage();
+  bad.set_path(main.wstring());
+  check(bad.set_source(std::string("@First {\n  MissingName();\n  AlsoMissing();\n}")));
+  check(!bad.compile_source_unit() && bad.is_error());
+  auto const diagnostic = bad.error_message_text();
   check(diagnostic.contains(L"main.txt") && diagnostic.contains(L"line(行)=2"));
   check(diagnostic.contains(L"MissingName();") && !diagnostic.contains(L"AlsoMissing"));
-  check(!bad.Run() && bad.GetErrorMessage() == diagnostic);
-  check(bad.SetSource(std::string("@First {\n  let value = \"unfinished")));
-  check(!bad.Compile() && bad.GetErrorMessage().contains(L"line(行)=2"));
-  check(bad.SetSource(std::string("@First {\n  let a = (1 + );\n}")));
-  check(!bad.Compile() && bad.GetErrorMessage().contains(L"line(行)=2"));
-  check(bad.SetSource(std::string("@First {\n  RaiseError(\"explicit failure\");\n}")));
-  check(bad.Compile() && !bad.Run("First") && bad.IsError());
-  check(bad.GetErrorMessage().contains(L"explicit failure") && bad.GetErrorMessage().contains(L"line(行)=2"));
+  check(!bad.Run() && bad.error_message_text() == diagnostic);
+  check(bad.set_source(std::string("@First {\n  let value = \"unfinished")));
+  check(!bad.compile_source_unit() && bad.error_message_text().contains(L"line(行)=2"));
+  check(bad.set_source(std::string("@First {\n  let a = (1 + );\n}")));
+  check(!bad.compile_source_unit() && bad.error_message_text().contains(L"line(行)=2"));
+  check(bad.set_source(std::string("@First {\n  RaiseError(\"explicit failure\");\n}")));
+  check(bad.compile_source_unit() && !bad.Run("First") && bad.is_error());
+  check(bad.error_message_text().contains(L"explicit failure") && bad.error_message_text().contains(L"line(行)=2"));
   std::vector<char> invalid{char(0xff), char(0xfe), 'a'};
-  check(!bad.SetSource(invalid) && !bad.Compile() && bad.GetErrorMessage().contains(L"Invalid text encoding"));
+  check(!bad.set_source(invalid) && !bad.compile_source_unit() && bad.error_message_text().contains(L"Invalid text encoding"));
   check(fs::remove(included) && fs::remove(main) && fs::remove(included.parent_path()) && fs::remove(root));
 }
 

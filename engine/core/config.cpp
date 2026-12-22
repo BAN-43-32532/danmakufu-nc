@@ -32,27 +32,27 @@ auto valid(std::string_view key, std::string_view value) -> bool {
 
 Configuration::Configuration(std::wstring root, std::string_view override_page): root_(std::move(root)) {
   if (!root_.empty() && !root_.ends_with(L'/') && !root_.ends_with(L'\\')) root_ += L'/';
-  if (!LoadConfigFile()) graphics = defaults();
+  if (!load_config_file()) graphics = defaults();
   text::set_script_codepage(override_page.empty() ? graphics.at("script_codepage") : override_page);
   utility::PropertyFile prop;
   if (!prop.Load(root_ + L"th_dnh.def")) return;
-  pathPackageScript_ = prop.GetString(L"package.script.main");
-  if (!pathPackageScript_.empty()) pathPackageScript_ = root_ + pathPackageScript_;
+  path_package_script_ = prop.get_string(L"package.script.main");
+  if (!path_package_script_.empty()) path_package_script_ = root_ + path_package_script_;
 
-  windowTitle_ = prop.GetString(L"window.title");
+  window_title_ = prop.get_string(L"window.title");
 
-  screenWidth_  = std::clamp(prop.GetInteger(L"screen.width", 640), 640, 1920);
-  screenHeight_ = std::clamp(prop.GetInteger(L"screen.height", 480), 480, 1200);
+  screen_width_  = std::clamp(prop.get_integer(L"screen.width", 640), 640, 1920);
+  screen_height_ = std::clamp(prop.get_integer(L"screen.height", 480), 480, 1200);
 }
 
 namespace {
 using KeyBlock = std::array<int, 1 + 4 * input::defaults.size()>;
 
-[[nodiscard]] bool validConfig(RecordBuffer const& record) {
-  if (record.GetRecordAsInteger("version") != 1) return false;
+[[nodiscard]] bool valid_config(RecordBuffer const& record) {
+  if (record.get_record_as_integer("version") != 1) return false;
   for (auto name: {"version", "modeScreen", "sizeWindow", "fpsType", "padIndex", "mapKey_size"}) {
-    if (!record.IsExists(name) && std::string_view(name) == "padIndex") continue;
-    if (record.GetEntryType(name) != RecordEntry::TYPE_INTEGER || record.GetEntrySize(name) != sizeof(int))
+    if (!record.is_exists(name) && std::string_view(name) == "padIndex") continue;
+    if (record.get_entry_type(name) != RecordEntry::TYPE_INTEGER || record.get_entry_size(name) != sizeof(int))
       return false;
   }
 
@@ -66,20 +66,20 @@ using KeyBlock = std::array<int, 1 + 4 * input::defaults.size()>;
          Range{"sizeWindow", Configuration::WINDOW_SIZE_640x480, Configuration::WINDOW_SIZE_1920x1200},
          Range{   "fpsType",          Configuration::FPS_NORMAL,              Configuration::FPS_AUTO},
   }) {
-    int const v = record.GetRecordAsInteger(r.key);
+    int const v = record.get_record_as_integer(r.key);
     if (v < r.lo || v > r.hi) return false;
   }
-  if (record.IsExists("padIndex")) {
-    int const pad = record.GetRecordAsInteger("padIndex");
+  if (record.is_exists("padIndex")) {
+    int const pad = record.get_record_as_integer("padIndex");
     if (pad < 0 || pad >= input::max_pads) return false;
   }
   for (auto name: {"bLogWindow", "bLogFile", "bMouseVisible"}) {
-    if (!record.IsExists(name) && std::string_view(name) == "bMouseVisible") continue;
+    if (!record.is_exists(name) && std::string_view(name) == "bMouseVisible") continue;
     unsigned char value{};
     if (
-      record.GetEntryType(name) != RecordEntry::TYPE_BOOLEAN
-      || record.GetEntrySize(name) != 1
-      || !record.GetRecord(name, value)
+      record.get_entry_type(name) != RecordEntry::TYPE_BOOLEAN
+      || record.get_entry_size(name) != 1
+      || !record.get_record(name, value)
       || value > 1
     )
       return false;
@@ -87,10 +87,10 @@ using KeyBlock = std::array<int, 1 + 4 * input::defaults.size()>;
 
   KeyBlock data{};
   if (
-    record.GetRecordAsInteger("mapKey_size") != sizeof(data)
-    || record.GetEntrySize("mapKey") != sizeof(data)
-    || record.GetEntryType("mapKey") != RecordEntry::TYPE_UNKNOWN
-    || !record.GetRecord("mapKey", data)
+    record.get_record_as_integer("mapKey_size") != sizeof(data)
+    || record.get_entry_size("mapKey") != sizeof(data)
+    || record.get_entry_type("mapKey") != RecordEntry::TYPE_UNKNOWN
+    || !record.get_record("mapKey", data)
     || !std::cmp_equal(data[0], input::defaults.size())
   )
     return false;
@@ -118,17 +118,17 @@ auto query_mtime(std::wstring const& path) -> FileTime {
 
 bool apply_native_fields(RecordBuffer const& record, Configuration& cfg, auto& keys) {
   KeyBlock data{};
-  if (!record.GetRecord("mapKey", data)) return false;
-  cfg.SetScreenMode(record.GetRecordAsInteger("modeScreen"));
-  cfg.SetWindowSize(record.GetRecordAsInteger("sizeWindow"));
-  cfg.SetFpsType(record.GetRecordAsInteger("fpsType"));
-  if (record.IsExists("padIndex")) cfg.SetPadIndex(record.GetRecordAsInteger("padIndex"));
+  if (!record.get_record("mapKey", data)) return false;
+  cfg.SetScreenMode(record.get_record_as_integer("modeScreen"));
+  cfg.SetWindowSize(record.get_record_as_integer("sizeWindow"));
+  cfg.SetFpsType(record.get_record_as_integer("fpsType"));
+  if (record.is_exists("padIndex")) cfg.SetPadIndex(record.get_record_as_integer("padIndex"));
 
   for (std::size_t i = 1; i < data.size(); i += 4)
     keys[static_cast<unsigned>(data[i])] = input::VirtualKey(input::Binding{data[i + 1], data[i + 2], data[i + 3]});
-  cfg.SetLogWindow(record.GetRecordAsBoolean("bLogWindow"));
-  cfg.SetLogFile(record.GetRecordAsBoolean("bLogFile"));
-  if (record.IsExists("bMouseVisible")) cfg.SetMouseVisible(record.GetRecordAsBoolean("bMouseVisible"));
+  cfg.SetLogWindow(record.get_record_as_boolean("bLogWindow"));
+  cfg.SetLogFile(record.get_record_as_boolean("bLogFile"));
+  if (record.is_exists("bMouseVisible")) cfg.SetMouseVisible(record.get_record_as_boolean("bMouseVisible"));
 
   return true;
 }
@@ -141,7 +141,7 @@ bool write_native_fields(
 ) {
   KeyBlock data{};
   if (original) {
-    if (!original->GetRecord("mapKey", data)) return false;
+    if (!original->get_record("mapKey", data)) return false;
   } else {
     data[0] = static_cast<int>(keys.size());
     for (auto [id, vk]: keys | std::views::enumerate) {
@@ -152,62 +152,62 @@ bool write_native_fields(
       data[i + 3] = vk.GetPadButton();
     }
   }
-  return record.SetRecordAsInteger("version", 1)
-      && record.SetRecordAsInteger("modeScreen", cfg.GetScreenMode())
-      && record.SetRecordAsInteger("sizeWindow", cfg.GetWindowSize())
-      && record.SetRecordAsInteger("fpsType", cfg.GetFpsType())
-      && record.SetRecordAsInteger("padIndex", cfg.GetPadIndex())
-      && record.SetRecordAsInteger("mapKey_size", sizeof(data))
-      && record.SetRecord("mapKey", data.data(), sizeof(data))
-      && record.SetRecordAsBoolean("bLogWindow", cfg.IsLogWindow())
-      && record.SetRecordAsBoolean("bLogFile", cfg.IsLogFile())
-      && record.SetRecordAsBoolean("bMouseVisible", cfg.IsMouseVisible());
+  return record.set_record_as_integer("version", 1)
+      && record.set_record_as_integer("modeScreen", cfg.GetScreenMode())
+      && record.set_record_as_integer("sizeWindow", cfg.GetWindowSize())
+      && record.set_record_as_integer("fpsType", cfg.GetFpsType())
+      && record.set_record_as_integer("padIndex", cfg.GetPadIndex())
+      && record.set_record_as_integer("mapKey_size", sizeof(data))
+      && record.set_record("mapKey", data.data(), sizeof(data))
+      && record.set_record_as_boolean("bLogWindow", cfg.IsLogWindow())
+      && record.set_record_as_boolean("bLogFile", cfg.IsLogFile())
+      && record.set_record_as_boolean("bMouseVisible", cfg.IsMouseVisible());
 }
 
 void apply_graphics_fields(RecordBuffer& record, Options& graphics) {
   for (auto& [key, setting]: graphics) {
-    if (!record.IsExists(key)) continue;
+    if (!record.is_exists(key)) continue;
     std::string candidate;
     if (is_flag(key)) {
       unsigned char bit{};
       if (
-        record.GetEntryType(key) == RecordEntry::TYPE_BOOLEAN
-        && record.GetEntrySize(key) == 1
-        && record.GetRecord(key, bit)
+        record.get_entry_type(key) == RecordEntry::TYPE_BOOLEAN
+        && record.get_entry_size(key) == 1
+        && record.get_record(key, bit)
         && bit <= 1
       )
         candidate = bit ? "1" : "0";
-    } else if (record.GetEntryType(key) == RecordEntry::TYPE_STRING_A) {
-      candidate = record.GetRecordAsStringA(key);
+    } else if (record.get_entry_type(key) == RecordEntry::TYPE_STRING_A) {
+      candidate = record.get_record_as_string_a(key);
     }
     if (valid(key, candidate)) setting = candidate;
   }
 }
 }  // namespace
 
-bool Configuration::LoadConfigFile() {
+bool Configuration::load_config_file() {
   auto const& root = root_;
-  modeScreen_      = 1;
-  sizeWindow_ = fpsType_ = padIndex_ = 0;
-  bLogWindow_ = bLogFile_ = false;
-  bMouseVisible_          = true;
+  mode_screen_      = 1;
+  size_window_ = fps_type_ = pad_index_ = 0;
+  b_log_window_ = b_log_file_ = false;
+  b_mouse_visible_          = true;
   keys_                   = input::defaults;
   auto const main = root + L"dnc_config.dat", native = root + L"config.dat";
   graphics = defaults();
-  persisted_.Clear();
-  invalidConfig_     = false;
+  persisted_.clear_contents();
+  invalid_config_     = false;
   auto const primary = query_mtime(main);
   auto const source  = primary.exists ? primary : query_mtime(native);
   if (!source.exists) return false;
 
-  auto load = [](auto const& path, RecordBuffer& record) { return record.ReadFromFile(path) && validConfig(record); };
+  auto load = [](auto const& path, RecordBuffer& record) { return record.read_from_file(path) && valid_config(record); };
   if (
     !source.modified
     || !load(primary.exists ? main : native, persisted_)
     || !apply_native_fields(persisted_, *this, keys_)
   ) {
-    persisted_.Clear();
-    invalidConfig_ = true;
+    persisted_.clear_contents();
+    invalid_config_ = true;
     return false;
   }
   apply_graphics_fields(persisted_, graphics);
@@ -222,31 +222,31 @@ bool Configuration::LoadConfigFile() {
   return true;
 }
 
-bool Configuration::SaveConfigFile(bool graphicsOnly) {
-  if (graphicsOnly && invalidConfig_) return false;
+bool Configuration::SaveConfigFile(bool graphics_only) {
+  if (graphics_only && invalid_config_) return false;
   auto data = persisted_;
-  if (!graphicsOnly || !data.IsExists("version")) {
+  if (!graphics_only || !data.is_exists("version")) {
     if (!write_native_fields(data, *this, keys_)) return false;
   } else {
-    if (!data.IsExists("padIndex") && !data.SetRecordAsInteger("padIndex", padIndex_)) return false;
-    if (!data.IsExists("bMouseVisible") && !data.SetRecordAsBoolean("bMouseVisible", bMouseVisible_)) return false;
+    if (!data.is_exists("padIndex") && !data.set_record_as_integer("padIndex", pad_index_)) return false;
+    if (!data.is_exists("bMouseVisible") && !data.set_record_as_boolean("bMouseVisible", b_mouse_visible_)) return false;
   }
   for (auto const& [name, setting]: graphics) {
     if (!valid(name, setting)) return false;
-    if (!(is_flag(name) ? data.SetRecordAsBoolean(name, setting == "1") : data.SetRecordAsStringA(name, setting)))
+    if (!(is_flag(name) ? data.set_record_as_boolean(name, setting == "1") : data.set_record_as_string_a(name, setting)))
       return false;
   }
-  if (!validConfig(data)) return false;
+  if (!valid_config(data)) return false;
   auto save = [&](std::wstring const& name, RecordBuffer const& value) {
-    return value.WriteToFile(root_ + name, record::header, true, RecordBuffer::Verify(validConfig));
+    return value.write_to_file(root_ + name, record::header, true, RecordBuffer::Verify(valid_config));
   };
-  if (!graphicsOnly) {
+  if (!graphics_only) {
     RecordBuffer native;
     if (!write_native_fields(native, *this, keys_) || !save(L"config.dat", native)) return false;
   }
   if (!save(L"dnc_config.dat", data)) return false;
   persisted_     = std::move(data);
-  invalidConfig_ = false;
+  invalid_config_ = false;
   return true;
 }
 }  // namespace engine::config

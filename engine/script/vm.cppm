@@ -382,7 +382,7 @@ class CompiledScript {
     int                          arguments;
     std::string                  name;
     callback                     func;
-    bool                         externalBinding{}, leaf{};
+    bool                         external_binding{}, leaf{};
     Effects                      effects{};
     NumericBinding               numeric{};
     Kind                         return_kind{Kind::empty};
@@ -518,7 +518,7 @@ class VirtualMachine {
   }
 
   void terminate(std::wstring const& message) {
-    bTerminate    = true;
+    b_terminate    = true;
     error         = true;
     error_message = message;
     finished      = true;
@@ -547,7 +547,7 @@ class VirtualMachine {
   std::wstring error_message;
   int          error_line{};
 
-  bool bTerminate;
+  bool b_terminate;
 
   using variables_t = Slots<ScriptValue>;
   using stack_t     = variables_t;

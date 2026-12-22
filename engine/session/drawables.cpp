@@ -8,18 +8,18 @@ bool Texture::request(std::wstring const& path, ImageRequest mode) {
   return data != nullptr;
 }
 
-Image Device::GetTexture(std::wstring const& path) {
+Image Device::get_texture(std::wstring const& path) {
   auto ref    = std::make_unique<Texture>();
   ref->device = this;
   if (!ref->request(path, ImageRequest::named)) return {};
   return ref;
 }
 
-bool Shader::CreateFromFile(std::wstring const& path) {
+bool Shader::create_from_file(std::wstring const& path) {
   return device && device->program && (*device->program)(*this, path);
 }
 
-bool Mesh::CreateFromFile(std::wstring const& path) { return device && device->model && (*device->model)(*this, path); }
+bool Mesh::create_from_file(std::wstring const& path) { return device && device->model && (*device->model)(*this, path); }
 
 void Device::activate(Shader* shader, int pass) {
   if (
@@ -29,7 +29,7 @@ void Device::activate(Shader* shader, int pass) {
     runtime::ShaderHost::unbind(*graphics);
 }
 
-void Shader::Begin(int pass) {
+void Shader::begin_effect(int pass) {
   if (device)
     device->passes.begin(this, pass, [this](Shader*) { device->activate(nullptr, 0); }, [this](Shader* s, int p) {
       device->activate(s, p);
@@ -43,7 +43,7 @@ void Shader::End() {
     (*device->failure)(L"EndShader failed");
 }
 
-void Device::SetRenderTarget(Image const& image_ref) {
+void Device::set_render_target(Image const& image_ref) {
   if (select) {
     (*select)(image_ref);
     target = image_ref;
@@ -59,7 +59,7 @@ void Device::SetRenderTarget(Image const& image_ref) {
   graphics->reset_state(services.camera ? services.camera->view() : math::identity());
 }
 
-void Device::ClearRenderTarget() {
+void Device::clear_render_target() {
   if (auto* graphics = services.graphics) {
     auto const& v = graphics->viewport;
     graphics->clear_area({v.X, v.Y, v.X + v.Width, v.Y + v.Height});
@@ -69,7 +69,7 @@ void Device::ClearRenderTarget() {
 void Device::draw(session::VertexStream stream, runtime::TextureEntry const* entry, Effect const& effect) {
   auto* graphics = services.graphics;
   if (!graphics) return;
-  if (effect) effect->Begin();
+  if (effect) effect->begin_effect();
   constexpr unsigned linear_filter = 10;
   stream.linear                    = graphics->filter == linear_filter;
   graphics->submit_draw(stream, entry, [this](session::VertexStream vertices) {
@@ -87,7 +87,7 @@ Label::Label() {
   options.font.thickness                                     = 0;
 }
 
-void Label::SetFontType(std::wstring_view name) {
+void Label::set_font_type(std::wstring_view name) {
   options.font.family  = name.substr(0, 31);
   options.font.charset = std::ranges::all_of(
                            options.font.family,

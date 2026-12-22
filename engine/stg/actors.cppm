@@ -38,27 +38,27 @@ struct IntersectionState {
   int              count{};
   std::vector<int> ids;
 
-  void ClearIntersected() { count = 0; }
+  void clear_intersected() { count = 0; }
 
-  [[nodiscard]] auto IsIntersected() const -> bool { return count != 0; }
+  [[nodiscard]] auto has_intersection() const -> bool { return count != 0; }
 
-  void SetIntersected() { ++count; }
+  void set_intersected() { ++count; }
 
-  [[nodiscard]] auto GetIntersectedCount() const -> int { return count; }
+  [[nodiscard]] auto get_intersected_count() const -> int { return count; }
 
-  void ClearIntersectedIdList() { ids.clear(); }
+  void clear_intersected_id_list() { ids.clear(); }
 
-  void AddIntersectedId(int id) { ids.push_back(id); }
+  void add_intersected_id(int id) { ids.push_back(id); }
 
-  auto& GetIntersectedIdList() { return ids; }
+  auto& get_intersected_id_list() { return ids; }
 };
 
 struct IntersectionPoint {
   int id, x, y;
 
-  [[nodiscard]] auto GetPoint() const noexcept -> IntersectionPoint const& { return *this; }
+  [[nodiscard]] auto get_point() const noexcept -> IntersectionPoint const& { return *this; }
 
-  [[nodiscard]] auto GetObjectID() const noexcept -> int { return id; }
+  [[nodiscard]] auto get_object_id() const noexcept -> int { return id; }
 };
 
 enum class TargetKind : std::uint8_t { player, enemy_to_shot, enemy_to_player, player_shot, enemy_shot, player_spell };
@@ -183,7 +183,7 @@ class MovePattern {
 
   MovePattern(MotionBody* target, MoveKind kind): MovePattern(target, int(kind)) {}
 
-  void SetItemMoveType(ItemMoveKind kind) { SetItemMoveType(int(kind)); }
+  void set_item_move_type(ItemMoveKind kind) { set_item_move_type(int(kind)); }
 
   auto relative_pending() const noexcept -> bool {
     return type_move_ == TYPE_ANGLE && !frame_work_ && relative_id_ != -1;
@@ -199,49 +199,49 @@ class MovePattern {
     }
   }
 
-  void Move(MotionContext const& context = {});
+  void apply_movement(MotionContext const& context = {});
 
-  auto GetType() const -> int { return type_move_; }
+  auto type_code() const -> int { return type_move_; }
 
-  auto GetSpeed() const -> double;
-  auto GetDirectionAngle() const -> double;
+  auto speed_value() const -> double;
+  auto get_direction_angle() const -> double;
 
-  auto GetShotDataID() const -> int { return id_shot_data_; }
+  auto get_shot_data_id() const -> int { return id_shot_data_; }
 
-  void SetShotDataID(int id) { id_shot_data_ = id; }
+  void set_shot_data_id(int id) { id_shot_data_ = id; }
 
-  void SetSpeed(double n) { parameter(Column::speed, speed_) = n; }
+  void set_speed_value(double n) { parameter(Column::speed, speed_) = n; }
 
-  void SetDirectionAngle(double n) { parameter(Column::angle, ang_direction_) = n; }
+  void set_direction_angle(double n) { parameter(Column::angle, ang_direction_) = n; }
 
-  void SetAcceleration(double n) { parameter(Column::accel, acceleration_) = n; }
+  void set_acceleration(double n) { parameter(Column::accel, acceleration_) = n; }
 
-  void SetAngularVelocity(double n) { parameter(Column::turn, angular_velocity_) = n; }
+  void set_angular_velocity(double n) { parameter(Column::turn, angular_velocity_) = n; }
 
-  void SetMaxSpeed(double n) { parameter(Column::limit, max_speed_) = n; }
+  void set_max_speed(double n) { parameter(Column::limit, max_speed_) = n; }
 
-  void SetRelativeObjectID(int id) { relative_id_ = id; }
+  void set_relative_object_id(int id) { relative_id_ = id; }
 
-  void SetSpeedX(double n) { SetSpeed(n); }
+  void set_speed_x(double n) { set_speed_value(n); }
 
-  void SetSpeedY(double n) { SetDirectionAngle(n); }
+  void set_speed_y(double n) { set_direction_angle(n); }
 
-  void SetAccelerationX(double n) { SetAcceleration(n); }
+  void set_acceleration_x(double n) { set_acceleration(n); }
 
-  void SetAccelerationY(double n) { SetAngularVelocity(n); }
+  void set_acceleration_y(double n) { set_angular_velocity(n); }
 
-  void SetMaxSpeedX(double n) { SetMaxSpeed(n); }
+  void set_max_speed_x(double n) { set_max_speed(n); }
 
-  void SetMaxSpeedY(double n) { parameter(Column::limit_y, max_speed_y_) = n; }
+  void set_max_speed_y(double n) { parameter(Column::limit_y, max_speed_y_) = n; }
 
-  void SetAtSpeed(double tx, double ty, double speed);
-  void SetAtFrame(double tx, double ty, double frame);
-  void SetAtWait(double tx, double ty, double weight, double max_speed);
+  void set_at_speed(double tx, double ty, double speed);
+  void set_at_frame(double tx, double ty, double frame);
+  void set_at_wait(double tx, double ty, double weight, double max_speed);
 
-  void SetToPosition(Position pos) { pos_to_ = pos; }
+  void set_to_position(Position pos) { pos_to_ = pos; }
 
-  void SetItemMoveType(int mode);
-  void MoveItem(bool integrate, MotionContext const& context = {});
+  void set_item_move_type(int mode);
+  void move_item(bool integrate, MotionContext const& context = {});
 
  private:
   int         type_move_{}, frame_work_{}, id_shot_data_{NO_CHANGE}, relative_id_{-1};
@@ -254,9 +254,9 @@ class MovePattern {
   double      weight_{}, to_x_{}, to_y_{};
   Position    pos_to_{};
   auto        parameter(Column column, double& fallback) -> double&;
-  void        MoveAngle(MotionContext const& context);
-  void        MoveXY();
-  void        MoveLine();
+  void        move_angle(MotionContext const& context);
+  void        move_xy();
+  void        move_line();
   void        activate(MotionContext const& context);
 };
 
@@ -272,36 +272,36 @@ class MotionBody {
   MotionBody& operator=(MotionBody&& other) noexcept;
   using Column = MovePattern::Column;
 
-  auto GetPositionX() const -> double { return read_field(Column::x, posX_); }
+  auto get_position_x() const -> double { return read_field(Column::x, pos_x_); }
 
-  auto GetPositionY() const -> double { return read_field(Column::y, posY_); }
+  auto get_position_y() const -> double { return read_field(Column::y, pos_y_); }
 
-  void SetPositionX(double x) { write_field(Column::x, posX_) = x; }
+  void set_position_x(double x) { write_field(Column::x, pos_x_) = x; }
 
-  void SetPositionY(double y) { write_field(Column::y, posY_) = y; }
+  void set_position_y(double y) { write_field(Column::y, pos_y_) = y; }
 
-  auto GetSpeed() const -> double { return pattern_ ? pattern_->GetSpeed() : 0.; }
+  auto speed_value() const -> double { return pattern_ ? pattern_->speed_value() : 0.; }
 
-  auto GetDirectionAngle() const -> double { return pattern_ ? pattern_->GetDirectionAngle() : 0.; }
+  auto get_direction_angle() const -> double { return pattern_ ? pattern_->get_direction_angle() : 0.; }
 
-  auto AnglePattern() -> MovePattern* {
-    if (!pattern_ || pattern_->GetType() != MovePattern::TYPE_ANGLE) SetPattern({this, MovePattern::TYPE_ANGLE});
+  auto angle_pattern() -> MovePattern* {
+    if (!pattern_ || pattern_->type_code() != MovePattern::TYPE_ANGLE) set_pattern({this, MovePattern::TYPE_ANGLE});
     return pattern_;
   }
 
-  void SetSpeed(double speed) { AnglePattern()->SetSpeed(speed); }
+  void set_speed_value(double speed) { angle_pattern()->set_speed_value(speed); }
 
-  void SetDirectionAngle(double angle) { AnglePattern()->SetDirectionAngle(angle); }
+  void set_direction_angle(double angle) { angle_pattern()->set_direction_angle(angle); }
 
-  auto GetPattern() -> MovePattern* { return pattern_; }
+  auto get_pattern() -> MovePattern* { return pattern_; }
 
-  void SetPattern(MovePattern pattern);
+  void set_pattern(MovePattern pattern);
   void bind(MotionWorld& store, unsigned id, bool integrate);
   void refresh();
   void detach(bool dying = false);
   void release_slot();
 
-  auto Bound() const -> bool { return slot_.id != ~0u; }
+  auto is_bound_to_slot() const -> bool { return slot_.id != ~0u; }
 
   [[nodiscard]] auto read_field(Column column, double fallback) const noexcept -> double;
   auto               write_field(Column column, double& fallback) -> double&;
@@ -316,7 +316,7 @@ class MotionBody {
 
   auto address() const noexcept -> Address { return slot_; }
 
-  auto batchable() const -> bool { return Bound() && !plan_due() && pattern_ && pattern_->target_ == this; }
+  auto batchable() const -> bool { return is_bound_to_slot() && !plan_due() && pattern_ && pattern_->target_ == this; }
 
   void advance_shot() {
     ++pattern_->frame_work_;
@@ -324,24 +324,24 @@ class MotionBody {
   }
 
   void prepare_item(MotionContext const& context) {
-    pattern_->MoveItem(false, context);
+    pattern_->move_item(false, context);
     ++pattern_->frame_;
     ++frame_pattern_;
   }
 
-  void BindMotion(MotionWorld& w, unsigned id, bool integrate) { bind(w, id, integrate); }
+  void bind_motion(MotionWorld& w, unsigned id, bool integrate) { bind(w, id, integrate); }
 
-  void RefreshMotion() { refresh(); }
+  void refresh_motion() { refresh(); }
 
-  void DetachMotion(bool dying = false) { detach(dying); }
+  void detach_motion(bool dying = false) { detach(dying); }
 
-  void AddPattern(int delay, MovePattern pattern) { add_pattern(delay, pattern); }
+  void queue_pattern(int delay, MovePattern pattern) { add_pattern(delay, pattern); }
 
   void attach_reserved_pattern(MovePattern pattern);
 
  protected:
   Address      slot_;
-  double       posX_{}, posY_{};
+  double       pos_x_{}, pos_y_{};
   MovePattern* pattern_{};
   int          frame_pattern_{};
 
@@ -360,7 +360,7 @@ struct MotionWorld {
 
   ~MotionWorld() {
     for (auto* mover: movers)
-      if (mover) mover->DetachMotion();
+      if (mover) mover->detach_motion();
   }
 };
 

@@ -25,13 +25,13 @@ auto near(double a, double b) -> bool { return std::abs(a - b) < 1.e-10; }
 void movement() {
   MotionWorld world;
   MotionBody  body;
-  auto*       angle = body.AnglePattern();
-  angle->SetRelativeObjectID(12);
-  angle->SetSpeed(2);
-  angle->SetMaxSpeed(3);
-  angle->SetAcceleration(2);
-  angle->SetDirectionAngle(-5);
-  angle->SetAngularVelocity(5);
+  auto*       angle = body.angle_pattern();
+  angle->set_relative_object_id(12);
+  angle->set_speed_value(2);
+  angle->set_max_speed(3);
+  angle->set_acceleration(2);
+  angle->set_direction_angle(-5);
+  angle->set_angular_velocity(5);
   body.bind(world, 10, true);
   int  queries{};
   auto resolve = [&](int id) -> MotionContext::Point {
@@ -41,49 +41,49 @@ void movement() {
   };
   MotionContext ctx{resolve};
   body.step(ctx);
-  check(near(body.GetPositionY(), 3) && near(body.GetDirectionAngle(), 90));
+  check(near(body.get_position_y(), 3) && near(body.get_direction_angle(), 90));
   body.step(ctx);
-  check(body.GetSpeed() == 3 && near(body.GetDirectionAngle(), 95) && queries == 1);
+  check(body.speed_value() == 3 && near(body.get_direction_angle(), 95) && queries == 1);
   MovePattern xy(&body, MoveKind::xy);
-  xy.SetSpeedX(1);
-  xy.SetSpeedY(-2);
-  xy.SetAccelerationX(3);
-  xy.SetAccelerationY(-4);
-  xy.SetMaxSpeedX(3);
-  xy.SetMaxSpeedY(-4);
-  body.SetPattern(xy);
-  auto x = body.GetPositionX(), y = body.GetPositionY();
+  xy.set_speed_x(1);
+  xy.set_speed_y(-2);
+  xy.set_acceleration_x(3);
+  xy.set_acceleration_y(-4);
+  xy.set_max_speed_x(3);
+  xy.set_max_speed_y(-4);
+  body.set_pattern(xy);
+  auto x = body.get_position_x(), y = body.get_position_y();
   body.step();
-  check(body.GetSpeed() == 5 && body.GetPositionX() == x + 3 && body.GetPositionY() == y - 4);
+  check(body.speed_value() == 5 && body.get_position_x() == x + 3 && body.get_position_y() == y - 4);
   auto old = body.address();
   body.detach();
-  check(!body.Bound() && world.movers[10] == nullptr && body.GetSpeed() == 5);
+  check(!body.is_bound_to_slot() && world.movers[10] == nullptr && body.speed_value() == 5);
   MotionBody replacement;
-  replacement.SetSpeed(4);
-  replacement.SetDirectionAngle(30);
+  replacement.set_speed_value(4);
+  replacement.set_direction_angle(30);
   replacement.bind(world, 10, true);
   auto slot = replacement.address();
-  check(replacement.Bound() && slot.id == old.id && slot.generation != old.generation);
+  check(replacement.is_bound_to_slot() && slot.id == old.id && slot.generation != old.generation);
   MovePattern keep(&replacement, MoveKind::angle);
-  keep.SetSpeed(no_change);
-  keep.SetDirectionAngle(no_change);
+  keep.set_speed_value(no_change);
+  keep.set_direction_angle(no_change);
   replacement.add_pattern(1, keep);
   MovePattern linear(&replacement, MoveKind::xy);
-  linear.SetSpeedX(no_change);
-  linear.SetSpeedY(no_change);
+  linear.set_speed_x(no_change);
+  linear.set_speed_y(no_change);
   replacement.add_pattern(2, linear);
   replacement.step();
   replacement.step();
-  check(replacement.GetSpeed() == 4 && replacement.GetDirectionAngle() == 30);
+  check(replacement.speed_value() == 4 && replacement.get_direction_angle() == 30);
   replacement.step();
-  check(replacement.GetPattern()->GetType() == MovePattern::TYPE_XY);
-  check(near(replacement.GetPositionX(), 6 * std::sqrt(3.)) && near(replacement.GetPositionY(), 6));
+  check(replacement.get_pattern()->type_code() == MovePattern::TYPE_XY);
+  check(near(replacement.get_position_x(), 6 * std::sqrt(3.)) && near(replacement.get_position_y(), 6));
   MotionBody moved(std::move(replacement));
-  check(world.movers[10] == &moved && !replacement.Bound());
+  check(world.movers[10] == &moved && !replacement.is_bound_to_slot());
   moved.step();
-  check(near(moved.GetPositionY(), 8));
+  check(near(moved.get_position_y(), 8));
   auto const& fixed = std::as_const(moved);
-  check(near(fixed.GetPositionY(), 8) && near(fixed.GetSpeed(), moved.GetSpeed()));
+  check(near(fixed.get_position_y(), 8) && near(fixed.speed_value(), moved.speed_value()));
   for (double invalid:
        {0.,
         -1.,
@@ -94,36 +94,36 @@ void movement() {
     for (auto kind: {LineKind::speed, LineKind::frame, LineKind::weight}) {
       MotionBody  target;
       MovePattern invalid_line(&target, MoveKind::line);
-      if (kind == LineKind::speed) invalid_line.SetAtSpeed(12, 0, invalid);
-      if (kind == LineKind::frame) invalid_line.SetAtFrame(12, 0, invalid);
-      if (kind == LineKind::weight) invalid_line.SetAtWait(12, 0, invalid, 3);
-      target.SetPattern(invalid_line);
+      if (kind == LineKind::speed) invalid_line.set_at_speed(12, 0, invalid);
+      if (kind == LineKind::frame) invalid_line.set_at_frame(12, 0, invalid);
+      if (kind == LineKind::weight) invalid_line.set_at_wait(12, 0, invalid, 3);
+      target.set_pattern(invalid_line);
       target.step();
-      check(std::isfinite(target.GetPositionX()) && std::isfinite(target.GetSpeed()));
-      if (!(invalid > 0) || !std::isfinite(invalid)) check(target.GetPositionX() == 0 && target.GetSpeed() == 0);
+      check(std::isfinite(target.get_position_x()) && std::isfinite(target.speed_value()));
+      if (!(invalid > 0) || !std::isfinite(invalid)) check(target.get_position_x() == 0 && target.speed_value() == 0);
     }
   }
   for (auto type: {LineKind::speed, LineKind::frame, LineKind::weight}) {
     MotionBody  line;
     MovePattern p(&line, MoveKind::line);
-    if (type == LineKind::speed) p.SetAtSpeed(12, 0, 4);
-    if (type == LineKind::frame) p.SetAtFrame(12, 0, 3);
-    if (type == LineKind::weight) p.SetAtWait(12, 0, 2, 4);
-    line.SetPattern(p);
+    if (type == LineKind::speed) p.set_at_speed(12, 0, 4);
+    if (type == LineKind::frame) p.set_at_frame(12, 0, 3);
+    if (type == LineKind::weight) p.set_at_wait(12, 0, 2, 4);
+    line.set_pattern(p);
     line.step();
-    check(line.GetPositionX() == 4);
+    check(line.get_position_x() == 4);
     line.step();
-    check(line.GetSpeed() == 4);
+    check(line.speed_value() == 4);
     line.step();
     if (type == LineKind::weight) {
-      check(line.GetPositionX() == 10);
+      check(line.get_position_x() == 10);
       line.step();
       line.step();
       line.step();
     }
-    check(line.GetSpeed() == 0);
+    check(line.speed_value() == 0);
     line.step();
-    check(line.GetPositionX() == (type == LineKind::weight ? 11.5 : 12));
+    check(line.get_position_x() == (type == LineKind::weight ? 11.5 : 12));
   }
 }
 
@@ -141,34 +141,34 @@ void item_modes() {
         ItemMoveKind::score}) {
     MotionBody  body;
     MovePattern p(&body, MoveKind::other);
-    p.SetItemMoveType(mode);
-    p.SetToPosition({32, 0});
-    body.SetPattern(p);
+    p.set_item_move_type(mode);
+    p.set_to_position({32, 0});
+    body.set_pattern(p);
     body.step(ctx);
     switch (mode) {
-    case ItemMoveKind::none: check(body.GetPositionX() == 0 && body.GetPositionY() == 0); break;
+    case ItemMoveKind::none: check(body.get_position_x() == 0 && body.get_position_y() == 0); break;
     case ItemMoveKind::to_position_a:
-      check(body.GetPositionX() == 2);
+      check(body.get_position_x() == 2);
       for (int i = 1; i <= 60; ++i) body.step(ctx);
-      check(body.GetPositionY() == 0);
+      check(body.get_position_y() == 0);
       body.step(ctx);
-      check(near(body.GetPositionY(), 3.f / 60.f));
+      check(near(body.get_position_y(), 3.f / 60.f));
       break;
     case ItemMoveKind::down:
-      check(near(body.GetPositionY(), 2.5));
+      check(near(body.get_position_y(), 2.5));
       attract = true;
       body.step(ctx);
       attract = false;
-      check(body.GetPositionX() > 7.9);
+      check(body.get_position_x() > 7.9);
       break;
     case ItemMoveKind::to_player:
-      check(body.GetPositionX() == 8);
+      check(body.get_position_x() == 8);
       alive = false;
       body.step(ctx);
       alive = true;
-      check(body.GetPositionX() == 8);
+      check(body.get_position_x() == 8);
       break;
-    case ItemMoveKind::score: check(near(body.GetPositionY(), -1)); break;
+    case ItemMoveKind::score: check(near(body.get_position_y(), -1)); break;
     }
   }
 }
@@ -318,7 +318,7 @@ void projectiles() {
   auto                                  r = shots.append({1, 0, 1, 0, 0, false});
   ShotCore                              shot{shots, r};
   MotionBody                            body;
-  body.SetSpeed(5);
+  body.set_speed_value(5);
   shots.delay[r]   = 1;
   shots.spin[r]    = 2.5;
   shots.expiry[r]  = 10;
@@ -330,9 +330,9 @@ void projectiles() {
     }, [] { return false; }});
   };
   tick();
-  check(body.GetPositionX() == 0 && shots.delay[r] == 0 && shots.angle[r].z == 2.5f && reserved == 0);
+  check(body.get_position_x() == 0 && shots.delay[r] == 0 && shots.angle[r].z == 2.5f && reserved == 0);
   tick();
-  check(body.GetPositionX() == 5 && shots.angle[r].z == 5 && reserved == 1 && result == Removal::none);
+  check(body.get_position_x() == 5 && shots.angle[r].z == 5 && reserved == 1 && result == Removal::none);
   tick();
   check(result == Removal::clip && shots.expiry[r] == 8);
   shots.life[r] = 2;
@@ -460,8 +460,8 @@ void pickups() {
   engine::world::ItemColumns<engine::math::Vec3, int> items;
   auto                                                r = items.append({1, 0, point, 0, 0, false});
   MotionBody                                          body;
-  body.SetPositionX(3);
-  body.SetPositionY(4);
+  body.set_position_x(3);
+  body.set_position_y(4);
   Collection collection;
 
   struct Entry {
@@ -823,7 +823,7 @@ void session_flow() {
   using E = ExtensionStep;
   PseudoSlowInformation slow;
   for (int rate: {-1, 0, 1, 17, 30, 45, 59, 60, 100}) {
-    slow.add(rate, SlowOwner::player, 2);
+    slow.add(rate, slow_owner::player, 2);
     check(slow.fps() == std::clamp(rate, 1, 60));
     int budget{};
     for (int i = 0; i < 60; ++i) {
@@ -833,9 +833,9 @@ void session_flow() {
       budget %= 60;
     }
   }
-  slow.add(25, SlowOwner::enemy, 2);
+  slow.add(25, slow_owner::enemy, 2);
   check(slow.fps() == 25);
-  slow.remove(SlowOwner::enemy, 2);
+  slow.remove(slow_owner::enemy, 2);
   check(slow.fps() == 60);
   StageState state;
   check(state.rect.half_width() == 192 && state.rect.half_height() == 224 && state.camera == 69);

@@ -415,7 +415,7 @@ class ScenePool {
   world::ItemColumns<math::Vec3, ShaderRef> items_;
   world::ShotColumns<math::Vec3, ShaderRef> shots_;
   SceneBuckets<ShaderRef>                   buckets_;
-  std::int64_t                              totalObjectCreateCount_{};
+  std::int64_t                              total_object_create_count_{};
   int                                       limit_;
   using Expansion = void                    (*)(int, int);
   Expansion                                 expanded{};
@@ -455,7 +455,7 @@ class ScenePool {
     legacy_[id] = LegacyRef{};
     world_.relocate(id, sprites_.append({id, owner, blend, primitive, white_vertex()}));
     world_.activate(id, false);
-    ++totalObjectCreateCount_;
+    ++total_object_create_count_;
     return id;
   }
 
@@ -463,7 +463,7 @@ class ScenePool {
     ensure_space();
     auto id     = world_.insert();
     legacy_[id] = object;
-    ++totalObjectCreateCount_;
+    ++total_object_create_count_;
     return id;
   }
 
@@ -559,12 +559,12 @@ class Matrices {
   std::vector<math::Mat4> bones_;
 
  public:
-  void SetSize(int size);
+  void set_size(int size);
 
-  [[nodiscard]] int GetSize() const noexcept { return static_cast<int>(bones_.size()); }
+  [[nodiscard]] int get_size() const noexcept { return static_cast<int>(bones_.size()); }
 
-  void                     SetMatrix(int index, math::Mat4 const& value) noexcept;
-  [[nodiscard]] math::Mat4 GetMatrix(int index) const noexcept;
+  void                     set_matrix(int index, math::Mat4 const& value) noexcept;
+  [[nodiscard]] math::Mat4 get_matrix(int index) const noexcept;
   [[nodiscard]] auto       palette(math::Mat4 const& world) const -> std::vector<math::Mat4>;
 };
 
@@ -760,10 +760,10 @@ struct Extent {
 
 struct Camera3D {
   math::Vec3         pos_{};
-  float              radius_{500}, angleAzimuth_{15}, angleElevation_{45};
-  math::Mat4         matProjection_{};
+  float              radius_{500}, angle_azimuth_{15}, angle_elevation_{45};
+  math::Mat4         mat_projection_{};
   float              yaw_{}, pitch_{}, roll_{};
-  double             clipNear_{10}, clipFar_{2000};
+  double             clip_near_{10}, clip_far_{2000};
   Extent             screen{};
   void               reset() noexcept;
   [[nodiscard]] auto position() const -> math::Vec3;
@@ -775,21 +775,21 @@ struct Camera3D {
 };
 
 struct Camera2D {
-  bool                      bEnable_{};
+  bool                      b_enable_{};
   math::Vec2                pos_{400, 300};
-  double                    ratioX_{1}, ratioY_{1}, angleZ_{};
+  double                    ratio_x_{1}, ratio_y_{1}, angle_z_{};
   Viewport                  clip{};
   void                      reset(Extent size, std::optional<math::Vec2> focus = {});
   [[nodiscard]] static auto left_top(math::Vec2 focus, double ratio_x, double ratio_y, Viewport clip) -> math::Vec2;
 
-  [[nodiscard]] auto origin() const -> math::Vec2 { return left_top(pos_, ratioX_, ratioY_, clip); }
+  [[nodiscard]] auto origin() const -> math::Vec2 { return left_top(pos_, ratio_x_, ratio_y_, clip); }
 
   [[nodiscard]] auto matrix() const -> math::Mat4;
 };
 
 struct Transform3D {
   math::Vec3         position_{}, angle_{}, scale_{1, 1, 1};
-  math::Mat4         matRelative_{math::identity()};
+  math::Mat4         mat_relative_{math::identity()};
   [[nodiscard]] auto changed() const noexcept -> bool;
   [[nodiscard]] auto local(math::Mat4 const* billboard = nullptr) const -> math::Mat4;
   [[nodiscard]] auto calculate_world_matrix(math::Vec2 camera_origin = {}, bool permit_camera = false) const
@@ -1012,11 +1012,11 @@ struct TextureEntry {
 
   [[nodiscard]] auto loaded() const noexcept -> bool { return published.load(std::memory_order_acquire); }
 
-  [[nodiscard]] auto GetName() const noexcept -> std::wstring const& { return name; }
+  [[nodiscard]] auto get_name() const noexcept -> std::wstring const& { return name; }
 
-  [[nodiscard]] auto GetImageInfo() const -> Size;
-  [[nodiscard]] auto GetWidth() const -> int;
-  [[nodiscard]] auto GetHeight() const -> int;
+  [[nodiscard]] auto get_image_info() const -> Size;
+  [[nodiscard]] auto get_width() const -> int;
+  [[nodiscard]] auto get_height() const -> int;
   [[nodiscard]] auto asset() const -> std::shared_ptr<preload::GpuImage>;
 };
 

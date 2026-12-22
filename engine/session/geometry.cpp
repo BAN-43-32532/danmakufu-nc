@@ -60,15 +60,15 @@ auto hermite(Vec3 p, Vec3 v, Vec3 q, Vec3 w, float t) -> Vec3 {
 }  // namespace
 
 void Camera3D::reset() noexcept {
-  auto projection = matProjection_;
+  auto projection = mat_projection_;
   auto dimensions = screen;
   *this           = {};
-  matProjection_  = projection;
+  mat_projection_  = projection;
   screen          = dimensions;
 }
 
 auto Camera3D::position() const -> Vec3 {
-  auto azimuth = radians(angleAzimuth_), elevation = radians(angleElevation_);
+  auto azimuth = radians(angle_azimuth_), elevation = radians(angle_elevation_);
   return {
     pos_.x + radius_ * std::cos(elevation) * std::cos(azimuth),
     pos_.y + radius_ * std::sin(elevation),
@@ -90,12 +90,12 @@ void Camera3D::set_projection(float width, float height, float near_z, float far
   auto valid = [](float n) { return n > 0 && double(n) <= std::numeric_limits<int>::max(); };
   if (!valid(width) || !valid(height) || near_z == far_z || !std::isfinite(near_z) || !std::isfinite(far_z)) return;
   screen         = {static_cast<int>(width), static_cast<int>(height)};
-  matProjection_ = perspective(radians(45), width / height, near_z, far_z);
-  clipNear_      = near_z;
-  clipFar_       = far_z;
+  mat_projection_ = perspective(radians(45), width / height, near_z, far_z);
+  clip_near_      = near_z;
+  clip_far_       = far_z;
 }
 
-auto Camera3D::project(Vec3 pos) const -> Vec2 { return world_to_screen(pos, screen, view(), matProjection_); }
+auto Camera3D::project(Vec3 pos) const -> Vec2 { return world_to_screen(pos, screen, view(), mat_projection_); }
 
 auto Camera3D::world_to_screen(Vec3 pos, Extent screen, Mat4 const& view, Mat4 const& projection) -> Vec2 {
   auto v = mul(Vec4{pos.x, pos.y, pos.z, 1}, mul(view, projection));
@@ -108,8 +108,8 @@ auto Camera3D::world_to_screen(Vec3 pos, Extent screen, Mat4 const& view, Mat4 c
 
 void Camera2D::reset(Extent size, std::optional<Vec2> focus) {
   pos_    = focus.value_or(Vec2{static_cast<float>(half(size.width)), static_cast<float>(half(size.height))});
-  ratioX_ = ratioY_ = 1;
-  angleZ_           = 0;
+  ratio_x_ = ratio_y_ = 1;
+  angle_z_           = 0;
   clip              = {0, 0, size.width, size.height};
 }
 
@@ -126,12 +126,12 @@ auto Camera2D::left_top(Vec2 focus, double ratio_x, double ratio_y, Viewport cli
 
 auto Camera2D::matrix() const -> Mat4 {
   auto p     = origin();
-  auto scale = math::scale(static_cast<float>(ratioX_), static_cast<float>(ratioY_), 1);
+  auto scale = math::scale(static_cast<float>(ratio_x_), static_cast<float>(ratio_y_), 1);
   auto angle = math::identity();
-  if (angleZ_ != 0) {
+  if (angle_z_ != 0) {
     auto first  = math::translation(-pos_.x + p.x, -pos_.y + p.y, 0);
     auto second = math::translation(pos_.x - p.x, pos_.y - p.y, 0);
-    auto rot    = mul(mul(math::rotation_z(radians(angleZ_)), math::rotation_x(0)), math::rotation_y(0));
+    auto rot    = mul(mul(math::rotation_z(radians(angle_z_)), math::rotation_x(0)), math::rotation_y(0));
     angle       = mul(mul(first, rot), second);
   }
   return mul(mul(mul(math::identity(), scale), angle), math::translation(p.x, p.y, 0));
@@ -151,7 +151,7 @@ auto Transform3D::local(Mat4 const* billboard) const -> Mat4 {
 }
 
 auto Transform3D::calculate_world_matrix(Vec2 camera_origin, bool permit_camera) const -> Mat4 {
-  auto mat = mul(local(), matRelative_);
+  auto mat = mul(local(), mat_relative_);
   if (permit_camera) mat = mul(mat, math::translation(camera_origin.x, camera_origin.y, 0));
   return mat;
 }
@@ -293,7 +293,7 @@ auto Sprite3DBuffer::world(Transform3D const& transform, Mat4 const* view) -> Ma
   for (int i = 0; i < 3; ++i)
     for (int j = 0; j < 3; ++j) inv.m[i][j] = view->m[j][i];
   auto mat = transform.local(&inv);
-  auto p   = project_point({}, transform.matRelative_);
+  auto p   = project_point({}, transform.mat_relative_);
   return mul(mat, math::translation(p.x, p.y, p.z));
 }
 

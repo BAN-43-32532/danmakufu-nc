@@ -6,13 +6,13 @@ bool Application::start_audio() {
   events.order.emplace([](bool local) { telemetry::Order::mark(telemetry::Order::sound, local); });
   events.failure.emplace([](auto const& path, int code) {
     journal.write(
-      std::format(L"Audio play failed (error={}): {}", code, PathProperty::ReduceModuleDirectory(path)), Level::error
+      std::format(L"Audio play failed (error={}): {}", code, PathProperty::reduce_module_directory(path)), Level::error
     );
   });
   bool trace_audio = headless && telemetry::enabled(L"DNH_AUDIO_TRACE");
   if (trace_audio || lifetime)
     events.trace.emplace([trace_audio](auto const& path, rt::SoundEvents::Trace v) {
-      auto name = engine::text::to_utf8(PathProperty::GetFileName(path)).value_or("");
+      auto name = engine::text::to_utf8(PathProperty::get_file_name(path)).value_or("");
       if (v.stop)
         output(
           std::format("audio_stop frame={} deleted={:d} playing={:d} file={}\n", v.frame, v.local, v.active, name)
@@ -69,20 +69,20 @@ void Application::reset_keys() {
 
 void Application::clear_keys() {
   reset_input();
-  for (auto& v: bindings) v.second.SetKeyState(0);
+  for (auto& v: bindings) v.second.set_key_state(0);
 }
 
 void Application::update_input() {
   input.update();
   for (auto& [id, v]: bindings) {
     auto state = input.key(v.GetKeyCode());
-    v.SetKeyState(state ? state : input.pad({v.GetPadIndex(), v.GetPadButton()}));
+    v.set_key_state(state ? state : input.pad({v.GetPadIndex(), v.GetPadButton()}));
   }
 }
 
 int Application::key(int id) const {
   auto it = bindings.find(id);
-  return it == bindings.end() ? 0 : it->second.GetKeyState();
+  return it == bindings.end() ? 0 : it->second.get_key_state();
 }
 
 bool Application::skip() const { return automatic ? !timing.critical && timing.automatic > 0 : timing.skip(); }
@@ -90,7 +90,7 @@ bool Application::skip() const { return automatic ? !timing.critical && timing.a
 float Application::fps() const { return automatic ? timing.stats.work_fps : timing.stats.render_fps; }
 
 void Application::begin(bool clear) {
-  if (clear) api.ClearRenderTarget();
+  if (clear) api.clear_render_target();
   graphics.view = api.projection().view();
 }
 

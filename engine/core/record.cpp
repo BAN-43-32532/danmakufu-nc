@@ -90,19 +90,19 @@ void ByteBuffer::Copy(ByteBuffer const& other) {
   cursor_ = other.cursor_;
 }
 
-void ByteBuffer::Clear() noexcept {
+void ByteBuffer::clear_contents() noexcept {
   owned_.clear();
   cursor_ = size_ = 0;
 }
 
-void ByteBuffer::Attach(char* buffer, int count) noexcept {
-  Clear();
+void ByteBuffer::attach_buffer(char* buffer, int count) noexcept {
+  clear_contents();
   local_ = buffer && count > 0 ? std::span(buffer, static_cast<std::size_t>(count)) : std::span<char>{};
 }
 
-void ByteBuffer::Seek(int offset) noexcept { cursor_ = static_cast<std::size_t>(std::clamp(offset, 0, GetSize())); }
+void ByteBuffer::seek_position(int offset) noexcept { cursor_ = static_cast<std::size_t>(std::clamp(offset, 0, get_size())); }
 
-bool ByteBuffer::SetSize(int size) {
+bool ByteBuffer::set_size(int size) {
   if (size < 0) return false;
   auto n = static_cast<std::size_t>(size);
   if (n <= local_.size()) {
@@ -118,8 +118,8 @@ bool ByteBuffer::SetSize(int size) {
   return true;
 }
 
-char* ByteBuffer::GetPointer(int offset) noexcept {
-  if (offset < 0 || offset > GetSize()) return nullptr;
+char* ByteBuffer::get_pointer(int offset) noexcept {
+  if (offset < 0 || offset > get_size()) return nullptr;
   return (size_ == 0 ? &empty_ : owned_.empty() ? local_.data() : owned_.data()) + offset;
 }
 
@@ -127,16 +127,16 @@ Bytes ByteBuffer::bytes() const noexcept {
   return {size_ == 0 ? &empty_ : owned_.empty() ? local_.data() : owned_.data(), size_};
 }
 
-std::size_t ByteBuffer::Write(void const* data, std::size_t length) {
+std::size_t ByteBuffer::write_buffer_bytes(void const* data, std::size_t length) {
   if (!length || !data || length > bound - cursor_) return 0;
   auto end      = cursor_ + length;
-  auto first    = reinterpret_cast<std::uintptr_t>(GetPointer());
+  auto first    = reinterpret_cast<std::uintptr_t>(get_pointer());
   auto source   = reinterpret_cast<std::uintptr_t>(data);
   bool internal = source >= first && source - first < size_;
   if (internal && length > size_ - (source - first)) return 0;
-  if (end > size_ && !SetSize(static_cast<int>(end))) return 0;
-  if (internal) data = GetPointer() + (source - first);
-  std::memmove(GetPointer() + cursor_, data, length);
+  if (end > size_ && !set_size(static_cast<int>(end))) return 0;
+  if (internal) data = get_pointer() + (source - first);
+  std::memmove(get_pointer() + cursor_, data, length);
   cursor_ = end;
   return length;
 }
@@ -144,74 +144,74 @@ std::size_t ByteBuffer::Write(void const* data, std::size_t length) {
 std::size_t ByteBuffer::Read(void* data, std::size_t length) noexcept {
   if (!data) return 0;
   auto n = std::min(length, size_ - cursor_);
-  if (n) std::memmove(data, GetPointer() + cursor_, n);
+  if (n) std::memmove(data, get_pointer() + cursor_, n);
   cursor_ += n;
   return n;
 }
 
-auto RecordBuffer::GetKeyList() const -> std::vector<std::string> {
+auto RecordBuffer::get_key_list() const -> std::vector<std::string> {
   return entries_ | std::views::keys | std::ranges::to<std::vector>();
 }
 
-RecordEntry* RecordBuffer::GetEntry(std::string_view key) {
+RecordEntry* RecordBuffer::get_entry(std::string_view key) {
   auto it = entries_.find(key);
   return it == entries_.end() ? nullptr : &it->second;
 }
 
-RecordEntry const* RecordBuffer::GetEntry(std::string_view key) const {
+RecordEntry const* RecordBuffer::get_entry(std::string_view key) const {
   auto it = entries_.find(key);
   return it == entries_.end() ? nullptr : &it->second;
 }
 
-int RecordBuffer::GetEntryType(std::string_view key) const {
-  auto* e = GetEntry(key);
+int RecordBuffer::get_entry_type(std::string_view key) const {
+  auto* e = get_entry(key);
   return e ? e->type : E::TYPE_NOENTRY;
 }
 
-int RecordBuffer::GetEntrySize(std::string_view key) const {
-  auto* e = GetEntry(key);
-  return e ? e->buffer.GetSize() : 0;
+int RecordBuffer::get_entry_size(std::string_view key) const {
+  auto* e = get_entry(key);
+  return e ? e->buffer.get_size() : 0;
 }
 
-bool RecordBuffer::GetRecord(std::string_view key, void* output, std::size_t size) const {
-  auto* e = GetEntry(key);
+bool RecordBuffer::get_record(std::string_view key, void* output, std::size_t size) const {
+  auto* e = get_entry(key);
   if (!e || size > e->buffer.bytes().size() || (size && !output)) return false;
   if (e->type == E::TYPE_BOOLEAN && size && static_cast<unsigned char>(e->buffer.bytes().front()) > 1) return false;
   if (size) std::memmove(output, e->buffer.bytes().data(), size);
   return true;
 }
 
-bool RecordBuffer::SetRecord(int type, std::string key, void const* data, std::size_t size) {
+bool RecordBuffer::set_record(int type, std::string key, void const* data, std::size_t size) {
   if (size > bound || key.size() > bound || (!data && size)) return false;
   RecordEntry e{type, {}};
-  if (size && e.buffer.Write(data, size) != size) return false;
+  if (size && e.buffer.write_buffer_bytes(data, size) != size) return false;
   entries_.insert_or_assign(std::move(key), std::move(e));
   return true;
 }
 
-std::string RecordBuffer::GetRecordAsStringA(std::string_view key) const {
-  if (GetEntryType(key) == E::TYPE_STRING_W) return text::to_codepage(GetRecordAsStringW(key), 932);
-  auto* e = GetEntry(key);
+std::string RecordBuffer::get_record_as_string_a(std::string_view key) const {
+  if (get_entry_type(key) == E::TYPE_STRING_W) return text::to_codepage(get_record_as_string_w(key), 932);
+  auto* e = get_entry(key);
   if (!e || e->type != E::TYPE_STRING_A) return {};
   return std::string(std::from_range, e->buffer.bytes());
 }
 
-std::wstring RecordBuffer::GetRecordAsStringW(std::string_view key) const {
-  if (GetEntryType(key) == E::TYPE_STRING_A) return text::from_codepage(GetRecordAsStringA(key), 932);
-  auto* e = GetEntry(key);
-  if (!e || e->type != E::TYPE_STRING_W || e->buffer.GetSize() % 2) return {};
+std::wstring RecordBuffer::get_record_as_string_w(std::string_view key) const {
+  if (get_entry_type(key) == E::TYPE_STRING_A) return text::from_codepage(get_record_as_string_a(key), 932);
+  auto* e = get_entry(key);
+  if (!e || e->type != E::TYPE_STRING_W || e->buffer.get_size() % 2) return {};
   std::wstring value(e->buffer.bytes().size() / 2, L'\0');
-  if (!GetRecord(key, value.data(), value.size() * 2)) return {};
+  if (!get_record(key, value.data(), value.size() * 2)) return {};
   return value;
 }
 
-bool RecordBuffer::SetRecordAsRecordBuffer(std::string key, RecordBuffer const& value) {
+bool RecordBuffer::set_record_as_record_buffer(std::string key, RecordBuffer const& value) {
   auto raw = value.encode();
-  return raw && SetRecord(E::TYPE_RECORD, std::move(key), raw->data(), raw->size());
+  return raw && set_record(E::TYPE_RECORD, std::move(key), raw->data(), raw->size());
 }
 
-bool RecordBuffer::GetRecordAsRecordBuffer(std::string_view key, RecordBuffer& value) const {
-  auto* e = GetEntry(key);
+bool RecordBuffer::get_record_as_record_buffer(std::string_view key, RecordBuffer& value) const {
+  auto* e = get_entry(key);
   return e && e->type == E::TYPE_RECORD && value.decode(e->buffer.bytes());
 }
 
@@ -219,14 +219,14 @@ auto RecordBuffer::encode(std::string_view prefix) const -> std::optional<std::v
   if (prefix.size() > bound - 4 || entries_.size() > bound) return {};
   std::vector<char> raw(std::from_range, prefix);
   auto              integer = [&](int n) { raw.append_range(std::bit_cast<std::array<char, 4>>(n)); };
-  integer(GetEntryCount());
+  integer(get_entry_count());
   for (auto const& [key, e]: entries_) {
     auto bytes = e.buffer.bytes();
     if (9 + key.size() + bytes.size() > bound - raw.size() || !valid(e.type, bytes, 1)) return {};
     raw.push_back(static_cast<char>(e.type));
     integer(static_cast<int>(key.size()));
     raw.append_range(key);
-    integer(e.buffer.GetSize());
+    integer(e.buffer.get_size());
     raw.append_range(bytes);
   }
   return raw;
@@ -243,21 +243,21 @@ bool RecordBuffer::decode(Bytes bytes, std::string_view prefix) {
     Bytes       name, data;
     if (!input.take(&type, 1) || !input.block(name) || !input.block(data) || !valid(type, data, 1)) return false;
     std::string key(std::from_range, name);
-    if (next.IsExists(key) || !next.SetRecord(type, std::move(key), data.data(), data.size())) return false;
+    if (next.is_exists(key) || !next.set_record(type, std::move(key), data.data(), data.size())) return false;
   }
   if (!input.rest.empty()) return false;
   entries_.swap(next.entries_);
   return true;
 }
 
-bool RecordBuffer::ReadFromFile(std::wstring const& path, std::string_view prefix) {
+bool RecordBuffer::read_from_file(std::wstring const& path, std::string_view prefix) {
   auto bytes = read_file(path);
   if (bytes && decode(*bytes, prefix)) return true;
-  Clear();
+  clear_contents();
   return false;
 }
 
-bool RecordBuffer::WriteToFile(
+bool RecordBuffer::write_to_file(
   std::wstring const&   path,
   std::string_view      prefix,
   bool                  durable,

@@ -183,8 +183,8 @@ struct Profile {
     return q.QuadPart;
   }
 
-  std::array<std::uint64_t, 256> slowTypes{};
-  std::uint64_t moved{}, deferred{}, passive{}, motionFallback{}, parallel{}, candidates{}, batches{}, sorted{};
+  std::array<std::uint64_t, 256> slow_types{};
+  std::uint64_t moved{}, deferred{}, passive{}, motion_fallback{}, parallel{}, candidates{}, batches{}, sorted{};
   static inline thread_local Profile* current{};
   static inline std::atomic<unsigned> observers{};
 
@@ -419,8 +419,8 @@ struct Profile {
             )
           );
     if (detail) report_detail();
-    for (unsigned i = 0; i < slowTypes.size(); ++i)
-      if (slowTypes[i]) engine::io::diagnostic(std::format("deferred type={} count={}\n", i, slowTypes[i]));
+    for (unsigned i = 0; i < slow_types.size(); ++i)
+      if (slow_types[i]) engine::io::diagnostic(std::format("deferred type={} count={}\n", i, slow_types[i]));
     engine::io::diagnostic(
       std::format(
         "profile vm_bytecode={:.6f} vm_binding={:.6f} vm_startup_binding={:.6f} vm_runtime_binding={:.6f} "
@@ -442,7 +442,7 @@ struct Profile {
         moved,
         deferred,
         passive,
-        motionFallback,
+        motion_fallback,
         parallel,
         candidates,
         batches,

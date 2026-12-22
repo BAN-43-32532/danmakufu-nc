@@ -4,14 +4,14 @@ import dnc.engine.core.math;
 import dnc.engine.assets.mesh;
 
 namespace engine::session {
-void Matrices::SetSize(int size) { bones_.assign(size > 0 ? static_cast<std::size_t>(size) : 0, math::identity()); }
+void Matrices::set_size(int size) { bones_.assign(size > 0 ? static_cast<std::size_t>(size) : 0, math::identity()); }
 
-void Matrices::SetMatrix(int index, math::Mat4 const& value) noexcept {
-  if (index >= 0 && index < GetSize()) bones_[index] = value;
+void Matrices::set_matrix(int index, math::Mat4 const& value) noexcept {
+  if (index >= 0 && index < get_size()) bones_[index] = value;
 }
 
-math::Mat4 Matrices::GetMatrix(int index) const noexcept {
-  return index >= 0 && index < GetSize() ? bones_[index] : math::identity();
+math::Mat4 Matrices::get_matrix(int index) const noexcept {
+  return index >= 0 && index < get_size() ? bones_[index] : math::identity();
 }
 
 auto Matrices::palette(math::Mat4 const& world) const -> std::vector<math::Mat4> {

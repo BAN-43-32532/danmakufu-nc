@@ -3,288 +3,288 @@ import std;
 
 namespace engine::stg::game {
 bool StgPackageScript::next_stage_ready() {
-  auto package = packageController_;
+  auto package = package_controller_;
   if (!package) return false;
-  auto info = package->GetPackageInformation();
+  auto info = package->get_package_information();
   if (info == nullptr) return false;
-  auto next = info->GetNextStageData();
-  if (next != nullptr && next->GetStageInformation() != nullptr) return true;
-  RaiseError(L"not initialized stage data");
+  auto next = info->get_next_stage_data();
+  if (next != nullptr && next->get_stage_information() != nullptr) return true;
+  report_script_error(L"not initialized stage data");
   return false;
 }
 
 auto StgPackageScript::Func_ClosePackage() -> void {
-  if (!packageController_) return;
-  StgPackageController* packageController = packageController_;
+  if (!package_controller_) return;
+  StgPackageController* package_controller = package_controller_;
 
-  std::shared_ptr<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
-  if (infoPackage == nullptr) return;
-  infoPackage->SetEnd();
+  std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
+  if (info_package == nullptr) return;
+  info_package->set_end();
 }
 
 auto StgPackageScript::Func_InitializeStageScene() -> void {
-  if (!packageController_) return;
-  StgPackageController* packageController = packageController_;
+  if (!package_controller_) return;
+  StgPackageController* package_controller = package_controller_;
 
-  StgSystemController* systemController = packageController->GetSystemController();
-  if (systemController == nullptr) return;
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
-  if (infoSystem == nullptr) return;
-  infoSystem->SetActiveReplayInformation(nullptr);
+  StgSystemController* system_controller = package_controller->get_system_controller();
+  if (system_controller == nullptr) return;
+  std::shared_ptr<StgSystemInformation> info_system = system_controller->get_system_information();
+  if (info_system == nullptr) return;
+  info_system->set_active_replay_information(nullptr);
 
-  std::shared_ptr<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
-  if (infoPackage == nullptr) return;
-  infoPackage->InitializeStageData();
+  std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
+  if (info_package == nullptr) return;
+  info_package->initialize_stage_data();
 }
 
 auto StgPackageScript::Func_FinalizeStageScene() -> void {
-  if (!packageController_) return;
-  StgPackageController* packageController = packageController_;
-  StgSystemController*  systemController  = packageController->GetSystemController();
-  if (systemController == nullptr) return;
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
-  if (infoSystem == nullptr) return;
+  if (!package_controller_) return;
+  StgPackageController* package_controller = package_controller_;
+  StgSystemController*  system_controller  = package_controller->get_system_controller();
+  if (system_controller == nullptr) return;
+  std::shared_ptr<StgSystemInformation> info_system = system_controller->get_system_information();
+  if (info_system == nullptr) return;
 
-  std::shared_ptr<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
-  if (infoPackage == nullptr) return;
+  std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
+  if (info_package == nullptr) return;
   if (
-    infoPackage->GetNextStageData() != nullptr && infoPackage->GetNextStageData()->GetPrevStageInformation() == nullptr
+    info_package->get_next_stage_data() != nullptr && info_package->get_next_stage_data()->get_prev_stage_information() == nullptr
   )
-    return RaiseError(L"not finished stage");
+    return report_script_error(L"not finished stage");
 
-  std::vector<std::shared_ptr<StgStageStartData>> listStage = infoPackage->GetStageDataList();
-  if (listStage.size() > 0) {
-    auto const& stageData = listStage.back();
-    if (stageData == nullptr) return;
-    std::shared_ptr<StgStageInformation> infoStage = stageData->GetStageInformation();
-    if (infoStage == nullptr) return;
-    bool bReplay = infoStage->IsReplay();
-    if (bReplay) return;
+  std::vector<std::shared_ptr<StgStageStartData>> list_stage = info_package->get_stage_data_list();
+  if (list_stage.size() > 0) {
+    auto const& stage_data = list_stage.back();
+    if (stage_data == nullptr) return;
+    std::shared_ptr<StgStageInformation> info_stage = stage_data->get_stage_information();
+    if (info_stage == nullptr) return;
+    bool b_replay = info_stage->is_replay();
+    if (b_replay) return;
   }
 
-  std::shared_ptr<ReplayInformation> infoReplay = systemController->CreateReplayInformation();
-  if (infoReplay == nullptr) return RaiseError(infoSystem->GetErrorMessage());
-  infoSystem->SetActiveReplayInformation(infoReplay);
+  std::shared_ptr<ReplayInformation> info_replay = system_controller->create_replay_information();
+  if (info_replay == nullptr) return report_script_error(info_system->error_message_text());
+  info_system->set_active_replay_information(info_replay);
 }
 
 auto StgPackageScript::Func_StartStageScene() -> void {
-  if (!packageController_) return;
-  StgPackageController* packageController = packageController_;
+  if (!package_controller_) return;
+  StgPackageController* package_controller = package_controller_;
   if (!next_stage_ready()) return;
 
-  StgSystemController* systemController = packageController->GetSystemController();
-  if (systemController == nullptr) return;
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
-  if (infoSystem == nullptr) return;
-  std::shared_ptr<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
-  if (infoPackage == nullptr) return;
-  std::shared_ptr<StgStageStartData> nextStageData = infoPackage->GetNextStageData();
-  if (nextStageData == nullptr) return;
-  std::shared_ptr<StgStageInformation> infoStage = nextStageData->GetStageInformation();
-  if (infoStage == nullptr) return;
+  StgSystemController* system_controller = package_controller->get_system_controller();
+  if (system_controller == nullptr) return;
+  std::shared_ptr<StgSystemInformation> info_system = system_controller->get_system_information();
+  if (info_system == nullptr) return;
+  std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
+  if (info_package == nullptr) return;
+  std::shared_ptr<StgStageStartData> next_stage_data = info_package->get_next_stage_data();
+  if (next_stage_data == nullptr) return;
+  std::shared_ptr<StgStageInformation> info_stage = next_stage_data->get_stage_information();
+  if (info_stage == nullptr) return;
 
-  int                                stageIndex = infoStage->GetStageIndex();
-  std::shared_ptr<ReplayInformation> infoReplay = infoPackage->GetReplayInformation();
-  std::wstring                       replayPlayerID;
-  std::wstring                       replayPlayerScriptFileName;
-  if (infoReplay != nullptr) {
-    std::shared_ptr<ReplayInformation::StageData> replayStageData = infoReplay->GetStageData(stageIndex);
-    if (replayStageData == nullptr) return RaiseError(L"invalid replay stage index");
-    nextStageData->SetStageReplayData(replayStageData);
+  int                                stage_index = info_stage->get_stage_index();
+  std::shared_ptr<ReplayInformation> info_replay = info_package->get_replay_information();
+  std::wstring                       replay_player_id;
+  std::wstring                       replay_player_script_file_name;
+  if (info_replay != nullptr) {
+    std::shared_ptr<ReplayInformation::StageData> replay_stage_data = info_replay->get_stage_data(stage_index);
+    if (replay_stage_data == nullptr) return report_script_error(L"invalid replay stage index");
+    next_stage_data->set_stage_replay_data(replay_stage_data);
 
-    replayPlayerID             = replayStageData->GetPlayerScriptID();
-    replayPlayerScriptFileName = replayStageData->GetPlayerScriptFileName();
+    replay_player_id             = replay_stage_data->get_player_script_id();
+    replay_player_script_file_name = replay_stage_data->get_player_script_file_name();
   } else {
-    std::shared_ptr<ScriptInformation> infoPlayer = infoStage->GetPlayerScriptInformation();
-    if (infoPlayer != nullptr) {
-      replayPlayerID             = infoPlayer->GetID();
-      replayPlayerScriptFileName = PathProperty::GetFileName(infoPlayer->GetScriptPath());
+    std::shared_ptr<ScriptInformation> info_player = info_stage->get_player_script_information();
+    if (info_player != nullptr) {
+      replay_player_id             = info_player->id_value();
+      replay_player_script_file_name = PathProperty::get_file_name(info_player->get_script_path());
     }
   }
 
-  infoStage->SetPlayerScriptInformation(nullptr);
-  std::shared_ptr<ScriptInformation> infoMain = infoSystem->GetMainScriptInformation();
-  if (infoMain == nullptr) return;
-  std::vector<std::shared_ptr<ScriptInformation>> listPlayer;
-  std::vector<std::wstring>                       listPlayerPath = infoMain->GetPlayerList();
-  if (listPlayerPath.size() == 0) {
-    std::wstring dir = EPathProperty::GetPlayerScriptRootDirectory();
-    listPlayer       = ScriptInformation::FindPlayerScriptInformationList(dir);
+  info_stage->set_player_script_information(nullptr);
+  std::shared_ptr<ScriptInformation> info_main = info_system->get_main_script_information();
+  if (info_main == nullptr) return;
+  std::vector<std::shared_ptr<ScriptInformation>> list_player;
+  std::vector<std::wstring>                       list_player_path = info_main->get_player_list();
+  if (list_player_path.size() == 0) {
+    std::wstring dir = EPathProperty::get_player_script_root_directory();
+    list_player       = ScriptInformation::find_player_script_information_list(dir);
   } else {
-    listPlayer = infoMain->CreatePlayerScriptInformationList(client_ports());
+    list_player = info_main->create_player_script_information_list(client_ports());
   }
 
-  for (int iPlayer = 0; std::cmp_less(iPlayer, listPlayer.size()); iPlayer++) {
-    auto const& tInfo = listPlayer[iPlayer];
-    if (tInfo == nullptr) continue;
-    if (tInfo->GetID() != replayPlayerID) continue;
-    std::wstring tPlayerScriptFileName = PathProperty::GetFileName(tInfo->GetScriptPath());
-    if (tPlayerScriptFileName != replayPlayerScriptFileName) continue;
+  for (int i_player = 0; std::cmp_less(i_player, list_player.size()); i_player++) {
+    auto const& t_info = list_player[i_player];
+    if (t_info == nullptr) continue;
+    if (t_info->id_value() != replay_player_id) continue;
+    std::wstring t_player_script_file_name = PathProperty::get_file_name(t_info->get_script_path());
+    if (t_player_script_file_name != replay_player_script_file_name) continue;
 
-    infoStage->SetPlayerScriptInformation(tInfo);
+    info_stage->set_player_script_information(t_info);
     break;
   }
 
-  if (infoStage->GetPlayerScriptInformation() == nullptr) return RaiseError(L"player not found");
+  if (info_stage->get_player_script_information() == nullptr) return report_script_error(L"player not found");
 
-  systemController->StartStgScene(nextStageData);
-  if (infoSystem->IsError()) return RaiseError(infoSystem->GetErrorMessage());
+  system_controller->start_stg_scene(next_stage_data);
+  if (info_system->is_error()) return report_script_error(info_system->error_message_text());
 }
 
-auto StgPackageScript::Func_SetStageIndex(int stageIndex) -> void {
-  if (!packageController_) return;
-  StgPackageController* packageController = packageController_;
+auto StgPackageScript::Func_SetStageIndex(int stage_index) -> void {
+  if (!package_controller_) return;
+  StgPackageController* package_controller = package_controller_;
   if (!next_stage_ready()) return;
 
-  std::shared_ptr<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
-  if (infoPackage == nullptr) return;
-  std::shared_ptr<StgStageStartData> nextStageData = infoPackage->GetNextStageData();
-  if (nextStageData == nullptr) return;
-  std::shared_ptr<StgStageInformation> infoStage = nextStageData->GetStageInformation();
-  if (infoStage == nullptr) return;
+  std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
+  if (info_package == nullptr) return;
+  std::shared_ptr<StgStageStartData> next_stage_data = info_package->get_next_stage_data();
+  if (next_stage_data == nullptr) return;
+  std::shared_ptr<StgStageInformation> info_stage = next_stage_data->get_stage_information();
+  if (info_stage == nullptr) return;
 
-  std::vector<std::shared_ptr<StgStageStartData>> listStage = infoPackage->GetStageDataList();
-  for (auto& stageData: listStage) {
-    if (stageData == nullptr || stageData->GetStageInformation() == nullptr) continue;
-    if (stageIndex == stageData->GetStageInformation()->GetStageIndex()) return RaiseError(L"stage index already used");
+  std::vector<std::shared_ptr<StgStageStartData>> list_stage = info_package->get_stage_data_list();
+  for (auto& stage_data: list_stage) {
+    if (stage_data == nullptr || stage_data->get_stage_information() == nullptr) continue;
+    if (stage_index == stage_data->get_stage_information()->get_stage_index()) return report_script_error(L"stage index already used");
   }
 
-  infoStage->SetStageIndex(stageIndex);
+  info_stage->set_stage_index(stage_index);
 }
 
 auto StgPackageScript::Func_SetStageMainScript(std::wstring const& path) -> void {
-  if (!packageController_) return;
-  StgPackageController* packageController = packageController_;
+  if (!package_controller_) return;
+  StgPackageController* package_controller = package_controller_;
   if (!next_stage_ready()) return;
 
-  std::shared_ptr<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
-  if (infoPackage == nullptr) return;
-  std::shared_ptr<StgStageStartData> nextStageData = infoPackage->GetNextStageData();
-  if (nextStageData == nullptr) return;
-  std::shared_ptr<StgStageInformation> infoStage = nextStageData->GetStageInformation();
-  if (infoStage == nullptr) return;
+  std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
+  if (info_package == nullptr) return;
+  std::shared_ptr<StgStageStartData> next_stage_data = info_package->get_next_stage_data();
+  if (next_stage_data == nullptr) return;
+  std::shared_ptr<StgStageInformation> info_stage = next_stage_data->get_stage_information();
+  if (info_stage == nullptr) return;
 
   std::wstring error;
-  auto         infoScript = ScriptInformation::CreateScriptInformation(client_ports(), path, false, &error);
-  if (infoScript == nullptr) return RaiseError(error.empty() ? ErrorUtility::GetFileNotFoundErrorMessage(path) : error);
-  infoStage->SetMainScriptInformation(infoScript);
+  auto         info_script = ScriptInformation::create_script_information(client_ports(), path, false, &error);
+  if (info_script == nullptr) return report_script_error(error.empty() ? ErrorUtility::get_file_not_found_error_message(path) : error);
+  info_stage->set_main_script_information(info_script);
 }
 
 auto StgPackageScript::Func_SetStagePlayerScript(std::wstring const& path) -> bool {
-  if (!packageController_) return {};
+  if (!package_controller_) return {};
   if (!stg_files(*this)) return {};
-  StgPackageController* packageController = packageController_;
+  StgPackageController* package_controller = package_controller_;
   if (!next_stage_ready()) return {};
 
-  std::shared_ptr<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
-  if (infoPackage == nullptr) return {};
-  std::shared_ptr<StgStageStartData> nextStageData = infoPackage->GetNextStageData();
-  if (nextStageData == nullptr) return {};
-  std::shared_ptr<StgStageInformation> infoStage = nextStageData->GetStageInformation();
-  if (infoStage == nullptr) return {};
+  std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
+  if (info_package == nullptr) return {};
+  std::shared_ptr<StgStageStartData> next_stage_data = info_package->get_next_stage_data();
+  if (next_stage_data == nullptr) return {};
+  std::shared_ptr<StgStageInformation> info_stage = next_stage_data->get_stage_information();
+  if (info_stage == nullptr) return {};
 
   if (!stg_files(*this)) return false;
-  std::shared_ptr<FileReader> reader = stg_files(*this)->GetFileReader(path);
-  if (reader == nullptr || !reader->Open()) {
-    std::wstring error = ErrorUtility::GetFileNotFoundErrorMessage(path);
+  std::shared_ptr<FileReader> reader = stg_files(*this)->get_file_reader(path);
+  if (reader == nullptr || !reader->open_stream()) {
+    std::wstring error = ErrorUtility::get_file_not_found_error_message(path);
     {
-      RaiseError(error);
+      report_script_error(error);
       return {};
     }
   }
 
   std::string source;
   if (!read_player_source(*reader, source)) {
-    RaiseError(ErrorUtility::GetFileNotFoundErrorMessage(path));
+    report_script_error(ErrorUtility::get_file_not_found_error_message(path));
     return false;
   }
 
-  std::shared_ptr<ScriptInformation> infoScript = ScriptInformation::CreateScriptInformation(path, L"", source);
-  infoStage->SetPlayerScriptInformation(infoScript);
+  std::shared_ptr<ScriptInformation> info_script = ScriptInformation::create_script_information(path, L"", source);
+  info_stage->set_player_script_information(info_script);
 
   return true;
 }
 
-auto StgPackageScript::Func_SetStageReplayFile(std::wstring const& pathReplay) -> void {
-  if (!packageController_) return;
-  StgPackageController* packageController = packageController_;
+auto StgPackageScript::Func_SetStageReplayFile(std::wstring const& path_replay) -> void {
+  if (!package_controller_) return;
+  StgPackageController* package_controller = package_controller_;
   if (!next_stage_ready()) return;
 
-  std::shared_ptr<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
-  if (infoPackage == nullptr) return;
+  std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
+  if (info_package == nullptr) return;
 
-  std::shared_ptr<ReplayInformation> infoRepray = ReplayInformation::CreateFromFile(pathReplay);
-  if (infoRepray == nullptr) {
-    std::wstring path = ErrorUtility::GetFileNotFoundErrorMessage(pathReplay);
-    return RaiseError(path);
+  std::shared_ptr<ReplayInformation> replay_details = ReplayInformation::create_from_file(path_replay);
+  if (replay_details == nullptr) {
+    std::wstring path = ErrorUtility::get_file_not_found_error_message(path_replay);
+    return report_script_error(path);
   }
-  infoPackage->SetReplayInformation(infoRepray);
+  info_package->set_replay_information(replay_details);
 }
 
 auto StgPackageScript::Func_GetStageSceneState() -> double {
-  if (!packageController_) return {};
-  StgPackageController* packageController = packageController_;
-  StgSystemController*  systemController  = packageController->GetSystemController();
-  if (systemController == nullptr) return {};
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
-  if (infoSystem == nullptr) return {};
+  if (!package_controller_) return {};
+  StgPackageController* package_controller = package_controller_;
+  StgSystemController*  system_controller  = package_controller->get_system_controller();
+  if (system_controller == nullptr) return {};
+  std::shared_ptr<StgSystemInformation> info_system = system_controller->get_system_information();
+  if (info_system == nullptr) return {};
 
   int res   = -1;
-  int scene = infoSystem->GetScene();
+  int scene = info_system->get_scene();
   if (scene == StgSystemInformation::SCENE_PACKAGE_CONTROL) res = STAGE_STATE_FINISHED;
 
   return res;
 }
 
 auto StgPackageScript::Func_GetStageSceneResult() -> double {
-  if (!packageController_) return {};
-  StgPackageController* packageController = packageController_;
+  if (!package_controller_) return {};
+  StgPackageController* package_controller = package_controller_;
   if (!next_stage_ready()) return {};
 
   int                                    res         = StgStageInformation::RESULT_UNKNOWN;
-  std::shared_ptr<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
-  if (infoPackage == nullptr) return {};
-  std::vector<std::shared_ptr<StgStageStartData>> listStage = infoPackage->GetStageDataList();
-  if (listStage.size() > 0) {
-    auto const& stageData = listStage.back();
-    if (stageData == nullptr) return res;
-    std::shared_ptr<StgStageInformation> infoStage = stageData->GetStageInformation();
-    if (infoStage == nullptr) return res;
-    res = infoStage->GetResult();
+  std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
+  if (info_package == nullptr) return {};
+  std::vector<std::shared_ptr<StgStageStartData>> list_stage = info_package->get_stage_data_list();
+  if (list_stage.size() > 0) {
+    auto const& stage_data = list_stage.back();
+    if (stage_data == nullptr) return res;
+    std::shared_ptr<StgStageInformation> info_stage = stage_data->get_stage_information();
+    if (info_stage == nullptr) return res;
+    res = info_stage->get_result();
   }
 
   return res;
 }
 
-auto StgPackageScript::Func_PauseStageScene(bool bPause) -> void {
-  if (!packageController_) return;
-  StgPackageController* packageController = packageController_;
-  StgSystemController*  systemController  = packageController->GetSystemController();
-  if (systemController == nullptr) return;
-  StgStageController* stageController = systemController->GetStageController();
-  if (stageController == nullptr) return;
+auto StgPackageScript::Func_PauseStageScene(bool b_pause) -> void {
+  if (!package_controller_) return;
+  StgPackageController* package_controller = package_controller_;
+  StgSystemController*  system_controller  = package_controller->get_system_controller();
+  if (system_controller == nullptr) return;
+  StgStageController* stage_controller = system_controller->get_stage_controller();
+  if (stage_controller == nullptr) return;
 
-  StgStageScriptManager* stageScriptManager = stageController->GetScriptManagerP();
-  if (!stageScriptManager) return;
-  std::shared_ptr<StgStageInformation> infoStage = stageController->GetStageInformation();
-  if (infoStage == nullptr) return;
-  if (bPause && !infoStage->IsPause()) stageScriptManager->RequestEventAll(StgStageScript::EV_PAUSE_ENTER);
-  else if (!bPause && infoStage->IsPause()) stageScriptManager->RequestEventAll(StgStageScript::EV_PAUSE_LEAVE);
+  StgStageScriptManager* stage_script_manager = stage_controller->get_script_manager_p();
+  if (!stage_script_manager) return;
+  std::shared_ptr<StgStageInformation> info_stage = stage_controller->get_stage_information();
+  if (info_stage == nullptr) return;
+  if (b_pause && !info_stage->is_pause()) stage_script_manager->request_event_all(StgStageScript::EV_PAUSE_ENTER);
+  else if (!b_pause && info_stage->is_pause()) stage_script_manager->request_event_all(StgStageScript::EV_PAUSE_LEAVE);
 
-  infoStage->SetPause(bPause);
+  info_stage->set_pause(b_pause);
 }
 
 auto StgPackageScript::Func_TerminateStageScene() -> void {
-  if (!packageController_) return;
-  StgPackageController* packageController = packageController_;
-  StgSystemController*  systemController  = packageController->GetSystemController();
-  if (systemController == nullptr) return;
-  StgStageController* stageController = systemController->GetStageController();
-  if (stageController == nullptr) return;
+  if (!package_controller_) return;
+  StgPackageController* package_controller = package_controller_;
+  StgSystemController*  system_controller  = package_controller->get_system_controller();
+  if (system_controller == nullptr) return;
+  StgStageController* stage_controller = system_controller->get_stage_controller();
+  if (stage_controller == nullptr) return;
 
-  std::shared_ptr<StgStageInformation> infoStage = stageController->GetStageInformation();
-  if (infoStage == nullptr) return;
-  infoStage->SetResult(StgStageInformation::RESULT_BREAK_OFF);
-  infoStage->SetEnd();
+  std::shared_ptr<StgStageInformation> info_stage = stage_controller->get_stage_information();
+  if (info_stage == nullptr) return;
+  info_stage->set_result(StgStageInformation::RESULT_BREAK_OFF);
+  info_stage->set_end();
 }
 }  // namespace engine::stg::game

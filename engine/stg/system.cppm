@@ -25,159 +25,159 @@ class ReplayInformation: public ReplayHeader {
   class StageData;
 
  private:
-  std::shared_ptr<runtime::ScriptCommonData> userData_;
-  std::map<int, std::shared_ptr<StageData>>  mapStageData_;
+  std::shared_ptr<runtime::ScriptCommonData> user_data_;
+  std::map<int, std::shared_ptr<StageData>>  map_stage_data_;
 
  public:
   ReplayInformation();
 
-  std::wstring GetPath() { return path; }
+  std::wstring get_path() { return path; }
 
-  std::wstring GetPlayerScriptID() { return player_id; }
+  std::wstring get_player_script_id() { return player_id; }
 
-  void SetPlayerScriptID(std::wstring input) { player_id = std::move(input); }
+  void set_player_script_id(std::wstring input) { player_id = std::move(input); }
 
-  std::wstring GetPlayerScriptFileName() { return player_file; }
+  std::wstring get_player_script_file_name() { return player_file; }
 
-  void SetPlayerScriptFileName(std::wstring input) { player_file = std::move(input); }
+  void set_player_script_file_name(std::wstring input) { player_file = std::move(input); }
 
-  std::wstring GetPlayerScriptReplayName() { return player_replay_name; }
+  std::wstring get_player_script_replay_name() { return player_replay_name; }
 
-  void SetPlayerScriptReplayName(std::wstring input) { player_replay_name = std::move(input); }
+  void set_player_script_replay_name(std::wstring input) { player_replay_name = std::move(input); }
 
-  std::wstring GetComment() { return comment; }
+  std::wstring get_comment() { return comment; }
 
-  void SetComment(std::wstring text) { comment = std::move(text); }
+  void set_comment(std::wstring text) { comment = std::move(text); }
 
-  std::wstring GetUserName() { return user_name; }
+  std::wstring get_user_name() { return user_name; }
 
-  void SetUserName(std::wstring input) { user_name = std::move(input); }
+  void set_user_name(std::wstring input) { user_name = std::move(input); }
 
-  std::int64_t GetTotalScore() { return total_score; }
+  std::int64_t get_total_score() { return total_score; }
 
-  void SetTotalScore(std::int64_t input) { total_score = input; }
+  void set_total_score(std::int64_t input) { total_score = input; }
 
-  double GetAverageFps() { return average_fps; }
+  double get_average_fps() { return average_fps; }
 
-  void SetAverageFps(double input) { average_fps = input; }
+  void set_average_fps(double input) { average_fps = input; }
 
-  std::wstring GetDateAsString();
+  std::wstring get_date_as_string();
 
-  void                SetUserData(std::string const& key, script::ScriptValue const& val);
-  script::ScriptValue GetUserData(std::string const& key);
-  bool                IsUserDataExists(std::string const& key);
+  void                set_user_data(std::string const& key, script::ScriptValue const& val);
+  script::ScriptValue get_user_data(std::string const& key);
+  bool                is_user_data_exists(std::string const& key);
 
-  std::shared_ptr<StageData> GetStageData(int stage) {
-    auto it = mapStageData_.find(stage);
-    return it == mapStageData_.end() ? nullptr : it->second;
+  std::shared_ptr<StageData> get_stage_data(int stage) {
+    auto it = map_stage_data_.find(stage);
+    return it == map_stage_data_.end() ? nullptr : it->second;
   }
 
-  void SetStageData(int stage, std::shared_ptr<StageData> data) { mapStageData_[stage] = std::move(data); }
+  void set_stage_data(int stage, std::shared_ptr<StageData> data) { map_stage_data_[stage] = std::move(data); }
 
-  std::vector<int> GetStageIndexList();
+  std::vector<int> get_stage_index_list();
 
-  bool SaveToFile(std::wstring const& scriptPath, int index);
+  bool save_to_file(std::wstring const& script_path, int index);
   static std::shared_ptr<ReplayInformation>
-  CreateFromFile(std::wstring const& scriptPath, std::wstring const& fileName);
-  static std::shared_ptr<ReplayInformation> CreateFromFile(std::wstring const& path);
+  create_from_file(std::wstring const& script_path, std::wstring const& source_filename);
+  static std::shared_ptr<ReplayInformation> create_from_file(std::wstring const& path);
 };
 
 class ReplayInformation::StageData: public StageReplayData {
  public:
   StageData();
 
-  std::wstring GetMainScriptID() { return main_id; }
+  std::wstring get_main_script_id() { return main_id; }
 
-  void SetMainScriptID(std::wstring input) { main_id = std::move(input); }
+  void set_main_script_id(std::wstring input) { main_id = std::move(input); }
 
-  std::wstring GetMainScriptName() { return main_name; }
+  std::wstring get_main_script_name() { return main_name; }
 
-  void SetMainScriptName(std::wstring input) { main_name = std::move(input); }
+  void set_main_script_name(std::wstring input) { main_name = std::move(input); }
 
-  std::wstring GetMainScriptRelativePath() { return main_path; }
+  std::wstring get_main_script_relative_path() { return main_path; }
 
-  void SetMainScriptRelativePath(std::wstring input) { main_path = std::move(input); }
+  void set_main_script_relative_path(std::wstring input) { main_path = std::move(input); }
 
-  std::int64_t GetStartScore() { return start_score; }
+  std::int64_t get_start_score() { return start_score; }
 
-  void SetStartScore(std::int64_t input) { start_score = input; }
+  void set_start_score(std::int64_t input) { start_score = input; }
 
-  std::int64_t GetLastScore() { return last_score; }
+  std::int64_t get_last_score() { return last_score; }
 
-  void SetLastScore(std::int64_t input) { last_score = input; }
+  void set_last_score(std::int64_t input) { last_score = input; }
 
-  std::int64_t GetGraze() { return graze; }
+  std::int64_t get_graze() { return graze; }
 
-  void SetGraze(std::int64_t input) { graze = input; }
+  void set_graze(std::int64_t input) { graze = input; }
 
-  std::int64_t GetPoint() { return point; }
+  std::int64_t get_point() { return point; }
 
-  void SetPoint(std::int64_t input) { point = input; }
+  void set_point(std::int64_t input) { point = input; }
 
-  int GetEndFrame() { return end_frame; }
+  int get_end_frame() { return end_frame; }
 
-  void SetEndFrame(int input) { end_frame = input; }
+  void set_end_frame(int input) { end_frame = input; }
 
-  int GetRandSeed() { return rand_seed; }
+  int get_rand_seed() { return rand_seed; }
 
-  void SetRandSeed(int input) { rand_seed = input; }
+  void set_rand_seed(int input) { rand_seed = input; }
 
-  float GetFramePerSecond(int frame) { return fps_at(frame); }
+  float get_frame_per_second(int frame) { return fps_at(frame); }
 
-  void AddFramePerSecond(float frame) { fps.push_back(frame); }
+  void add_frame_per_second(float frame) { fps.push_back(frame); }
 
-  double GetFramePerSecondAverage();
+  double get_frame_per_second_average();
 
-  std::shared_ptr<record::RecordBuffer> GetReplayKeyRecord() { return recordKey_; }
+  std::shared_ptr<record::RecordBuffer> get_replay_key_record() { return record_key_; }
 
-  void SetReplayKeyRecord(std::shared_ptr<record::RecordBuffer> rec) { recordKey_ = std::move(rec); }
+  void set_replay_key_record(std::shared_ptr<record::RecordBuffer> rec) { record_key_ = std::move(rec); }
 
-  std::set<std::string>                      GetCommonDataAreaList();
-  std::shared_ptr<runtime::ScriptCommonData> GetCommonData(std::string const& area);
-  void SetCommonData(std::string const& area, std::shared_ptr<runtime::ScriptCommonData> const& commonData);
+  std::set<std::string>                      get_common_data_area_list();
+  std::shared_ptr<runtime::ScriptCommonData> get_common_data(std::string const& area);
+  void set_common_data(std::string const& area, std::shared_ptr<runtime::ScriptCommonData> const& shared_area);
 
-  std::wstring GetPlayerScriptID() { return player_id; }
+  std::wstring get_player_script_id() { return player_id; }
 
-  void SetPlayerScriptID(std::wstring input) { player_id = std::move(input); }
+  void set_player_script_id(std::wstring input) { player_id = std::move(input); }
 
-  std::wstring GetPlayerScriptFileName() { return player_file; }
+  std::wstring get_player_script_file_name() { return player_file; }
 
-  void SetPlayerScriptFileName(std::wstring input) { player_file = std::move(input); }
+  void set_player_script_file_name(std::wstring input) { player_file = std::move(input); }
 
-  std::wstring GetPlayerScriptReplayName() { return player_replay_name; }
+  std::wstring get_player_script_replay_name() { return player_replay_name; }
 
-  void SetPlayerScriptReplayName(std::wstring input) { player_replay_name = std::move(input); }
+  void set_player_script_replay_name(std::wstring input) { player_replay_name = std::move(input); }
 
-  double GetPlayerLife() { return player_life; }
+  double get_player_life() { return player_life; }
 
-  void SetPlayerLife(double input) { player_life = input; }
+  void set_player_life(double input) { player_life = input; }
 
-  double GetPlayerBombCount() { return player_bombs; }
+  double get_player_bomb_count() { return player_bombs; }
 
-  void SetPlayerBombCount(double input) { player_bombs = input; }
+  void set_player_bomb_count(double input) { player_bombs = input; }
 
-  double GetPlayerPower() { return player_power; }
+  double get_player_power() { return player_power; }
 
-  void SetPlayerPower(double input) { player_power = input; }
+  void set_player_power(double input) { player_power = input; }
 
-  int GetPlayerRebirthFrame() { return rebirth_frame; }
+  int get_player_rebirth_frame() { return rebirth_frame; }
 
-  void SetPlayerRebirthFrame(int input) { rebirth_frame = input; }
+  void set_player_rebirth_frame(int input) { rebirth_frame = input; }
 
  private:
-  std::shared_ptr<record::RecordBuffer> recordKey_;
+  std::shared_ptr<record::RecordBuffer> record_key_;
 };
 
 class ReplayInformationManager {
  public:
   ReplayInformationManager() = default;
 
-  void                               UpdateInformationList(std::wstring const& pathScript);
-  std::vector<int>                   GetIndexList();
-  std::shared_ptr<ReplayInformation> GetInformation(int index);
+  void                               update_information_list(std::wstring const& path_script);
+  std::vector<int>                   get_index_list();
+  std::shared_ptr<ReplayInformation> get_information(int index);
 
  protected:
-  std::map<int, std::shared_ptr<ReplayInformation>> mapInfo_;
+  std::map<int, std::shared_ptr<ReplayInformation>> map_info_;
 };
 }  // namespace engine::stg
 
@@ -186,19 +186,19 @@ class ReplayInformationManager {
 export namespace engine::stg {
 class Paths: public utility::PathProperty {
  public:
-  [[nodiscard]] static std::wstring GetSystemResourceDirectory();
-  [[nodiscard]] static std::wstring GetSystemImageDirectory();
-  [[nodiscard]] static std::wstring GetSystemBgmDirectory();
-  [[nodiscard]] static std::wstring GetSystemSeDirectory();
+  [[nodiscard]] static std::wstring get_system_resource_directory();
+  [[nodiscard]] static std::wstring get_system_image_directory();
+  [[nodiscard]] static std::wstring get_system_bgm_directory();
+  [[nodiscard]] static std::wstring get_system_se_directory();
 
-  [[nodiscard]] static std::wstring GetStgScriptRootDirectory();
-  [[nodiscard]] static std::wstring GetStgDefaultScriptDirectory();
-  [[nodiscard]] static std::wstring GetPlayerScriptRootDirectory();
+  [[nodiscard]] static std::wstring get_stg_script_root_directory();
+  [[nodiscard]] static std::wstring get_stg_default_script_directory();
+  [[nodiscard]] static std::wstring get_player_script_root_directory();
 
-  [[nodiscard]] static std::wstring GetReplaySaveDirectory(std::wstring const& scriptPath);
-  [[nodiscard]] static std::wstring GetCommonDataPath(std::wstring const& scriptPath, std::wstring_view area);
+  [[nodiscard]] static std::wstring get_replay_save_directory(std::wstring const& script_path);
+  [[nodiscard]] static std::wstring get_common_data_path(std::wstring const& script_path, std::wstring_view area);
 
-  [[nodiscard]] static std::wstring ExtendRelativeToFull(std::wstring_view dir, std::wstring path);
+  [[nodiscard]] static std::wstring extend_relative_to_full(std::wstring_view dir, std::wstring path);
 };
 
 class ScriptInformation {
@@ -219,48 +219,48 @@ class ScriptInformation {
 
   explicit ScriptInformation(ScriptMetadata data): data_(std::move(data)) {}
 
-  [[nodiscard]] int GetType() const noexcept { return std::to_underlying(data_.type); }
+  [[nodiscard]] int type_code() const noexcept { return std::to_underlying(data_.type); }
 
-  [[nodiscard]] auto GetScriptPath() const noexcept -> std::wstring const& { return data_.path; }
+  [[nodiscard]] auto get_script_path() const noexcept -> std::wstring const& { return data_.path; }
 
-  [[nodiscard]] auto GetArchivePath() const noexcept -> std::wstring const& { return data_.archive; }
+  [[nodiscard]] auto get_archive_path() const noexcept -> std::wstring const& { return data_.archive; }
 
-  [[nodiscard]] auto GetID() const noexcept -> std::wstring const& { return data_.id; }
+  [[nodiscard]] auto id_value() const noexcept -> std::wstring const& { return data_.id; }
 
-  [[nodiscard]] auto GetTitle() const noexcept -> std::wstring const& { return data_.title; }
+  [[nodiscard]] auto get_title() const noexcept -> std::wstring const& { return data_.title; }
 
-  [[nodiscard]] auto GetText() const noexcept -> std::wstring const& { return data_.text; }
+  [[nodiscard]] auto get_text() const noexcept -> std::wstring const& { return data_.text; }
 
-  [[nodiscard]] auto GetImagePath() const noexcept -> std::wstring const& { return data_.image; }
+  [[nodiscard]] auto get_image_path() const noexcept -> std::wstring const& { return data_.image; }
 
-  [[nodiscard]] auto GetSystemPath() const noexcept -> std::wstring const& { return data_.system; }
+  [[nodiscard]] auto get_system_path() const noexcept -> std::wstring const& { return data_.system; }
 
-  [[nodiscard]] auto GetBackgroundPath() const noexcept -> std::wstring const& { return data_.background; }
+  [[nodiscard]] auto get_background_path() const noexcept -> std::wstring const& { return data_.background; }
 
-  [[nodiscard]] auto GetBgmPath() const noexcept -> std::wstring const& { return data_.bgm; }
+  [[nodiscard]] auto get_bgm_path() const noexcept -> std::wstring const& { return data_.bgm; }
 
-  [[nodiscard]] auto GetReplayName() const noexcept -> std::wstring const& { return data_.replay_name; }
+  [[nodiscard]] auto get_replay_name() const noexcept -> std::wstring const& { return data_.replay_name; }
 
-  [[nodiscard]] auto GetPlayerList() const noexcept -> std::vector<std::wstring> const& { return data_.players; }
+  [[nodiscard]] auto get_player_list() const noexcept -> std::vector<std::wstring> const& { return data_.players; }
 
-  [[nodiscard]] static auto CreateScriptInformation(
+  [[nodiscard]] static auto create_script_information(
     runtime::ClientServices const& host,
     std::wstring const&            path,
     bool                           need  = true,
     std::wstring*                  error = nullptr
   ) -> Info;
-  [[nodiscard]] static auto CreateScriptInformation(
+  [[nodiscard]] static auto create_script_information(
     std::wstring const& path,
     std::wstring_view   archive,
     std::string const&  bytes,
     bool                need  = true,
     std::wstring*       error = nullptr
   ) -> Info;
-  [[nodiscard]] auto        CreatePlayerScriptInformationList(runtime::ClientServices const& host) const -> List;
-  [[nodiscard]] static auto CreateScriptInformationList(std::wstring const& path, bool need = true) -> List;
-  [[nodiscard]] static auto FindPlayerScriptInformationList(std::wstring const& root) -> List;
-  static void               SortPlayerList(List& list);
-  [[nodiscard]] static bool IsExcludeExtension(std::wstring_view extension);
+  [[nodiscard]] auto        create_player_script_information_list(runtime::ClientServices const& host) const -> List;
+  [[nodiscard]] static auto create_script_information_list(std::wstring const& path, bool need = true) -> List;
+  [[nodiscard]] static auto find_player_script_information_list(std::wstring const& root) -> List;
+  static void               sort_player_list(List& list);
+  [[nodiscard]] static bool is_exclude_extension(std::wstring_view extension);
 };
 }  // namespace engine::stg
 
@@ -276,37 +276,37 @@ class ControlScriptInformation: public Information {
   ReplayInformationManager                        replays_;
 
  public:
-  void LoadFreePlayerList() {
-    players_ = ScriptInformation::FindPlayerScriptInformationList(Paths::GetPlayerScriptRootDirectory());
-    ScriptInformation::SortPlayerList(players_);
+  void load_free_player_list() {
+    players_ = ScriptInformation::find_player_script_information_list(Paths::get_player_script_root_directory());
+    ScriptInformation::sort_player_list(players_);
   }
 
-  [[nodiscard]] auto& GetFreePlayerList() noexcept { return players_; }
+  [[nodiscard]] auto& get_free_player_list() noexcept { return players_; }
 
-  void LoadReplayInformation(std::wstring const& main_path) { replays_.UpdateInformationList(main_path); }
+  void load_replay_information(std::wstring const& main_path) { replays_.update_information_list(main_path); }
 
-  [[nodiscard]] ReplayInformationManager* GetReplayInformationManager() noexcept { return &replays_; }
+  [[nodiscard]] ReplayInformationManager* get_replay_information_manager() noexcept { return &replays_; }
 
-  [[nodiscard]] ReplayInformationManager const* GetReplayInformationManager() const noexcept { return &replays_; }
+  [[nodiscard]] ReplayInformationManager const* get_replay_information_manager() const noexcept { return &replays_; }
 };
 
 class PlayerInformation: public Information, public PlayerStats {
  public:
-  [[nodiscard]] double GetLife() const noexcept { return life; }
+  [[nodiscard]] double get_life() const noexcept { return life; }
 
-  void SetLife(double input) noexcept { this->life = input; }
+  void set_life(double input) noexcept { this->life = input; }
 
-  [[nodiscard]] double GetSpell() const noexcept { return spell; }
+  [[nodiscard]] double get_spell() const noexcept { return spell; }
 
-  void SetSpell(double input) noexcept { this->spell = input; }
+  void set_spell(double input) noexcept { this->spell = input; }
 
-  [[nodiscard]] double GetPower() const noexcept { return power; }
+  [[nodiscard]] double get_power() const noexcept { return power; }
 
-  void SetPower(double input) noexcept { this->power = input; }
+  void set_power(double input) noexcept { this->power = input; }
 
-  [[nodiscard]] int GetRebirthFrame() const noexcept { return rebirth_frame; }
+  [[nodiscard]] int get_rebirth_frame() const noexcept { return rebirth_frame; }
 
-  void SetRebirthFrame(int frame) noexcept { rebirth_frame = frame; }
+  void set_rebirth_frame(int frame) noexcept { rebirth_frame = frame; }
 };
 
 class SystemInformation: public Information, public SystemState {
@@ -318,67 +318,67 @@ class SystemInformation: public Information, public SystemState {
   static constexpr int SCENE_END             = std::to_underlying(Scene::end);
 
  public:
-  SystemInformation(): SystemState(Paths::GetStgDefaultScriptDirectory()) {}
+  SystemInformation(): SystemState(Paths::get_stg_default_script_directory()) {}
 
-  bool IsPackageMode() const noexcept { return infoMain_ && infoMain_->GetType() == ScriptInformation::TYPE_PACKAGE; }
+  bool is_package_mode() const noexcept { return info_main_ && info_main_->type_code() == ScriptInformation::TYPE_PACKAGE; }
 
-  void ResetRetry() { reset_retry(); }
+  void clear_retry_flag() { reset_retry(); }
 
-  [[nodiscard]] int GetScene() const noexcept { return std::to_underlying(this->scene); }
+  [[nodiscard]] int get_scene() const noexcept { return std::to_underlying(this->scene); }
 
-  void SetScene(int input) noexcept { this->scene = static_cast<Scene>(input); }
+  void set_scene(int input) noexcept { this->scene = static_cast<Scene>(input); }
 
-  [[nodiscard]] bool IsStgEnd() const noexcept { return this->ended; }
+  [[nodiscard]] bool is_stg_end() const noexcept { return this->ended; }
 
-  void SetStgEnd() noexcept { this->ended = true; }
+  void set_stg_end() noexcept { this->ended = true; }
 
-  [[nodiscard]] bool IsRetry() const noexcept { return this->retry; }
+  [[nodiscard]] bool is_retry() const noexcept { return this->retry; }
 
-  void SetRetry() noexcept { this->retry = true; }
+  void set_retry() noexcept { this->retry = true; }
 
-  [[nodiscard]] bool IsError() const noexcept { return errors.pending(); }
+  [[nodiscard]] bool is_error() const noexcept { return errors.pending(); }
 
-  void SetError(std::wstring error) { errors.push(std::move(error)); }
+  void record_error(std::wstring error) { errors.push(std::move(error)); }
 
-  [[nodiscard]] std::wstring GetErrorMessage() const { return errors.text(); }
+  [[nodiscard]] std::wstring error_message_text() const { return errors.text(); }
 
-  [[nodiscard]] std::wstring const& GetPauseScriptPath() const noexcept { return this->pause_path; }
+  [[nodiscard]] std::wstring const& get_pause_script_path() const noexcept { return this->pause_path; }
 
-  void SetPauseScriptPath(std::wstring path) { this->pause_path = std::move(path); }
+  void set_pause_script_path(std::wstring path) { this->pause_path = std::move(path); }
 
-  [[nodiscard]] std::wstring const& GetEndSceneScriptPath() const noexcept { return this->end_path; }
+  [[nodiscard]] std::wstring const& get_end_scene_script_path() const noexcept { return this->end_path; }
 
-  void SetEndSceneScriptPath(std::wstring path) { this->end_path = std::move(path); }
+  void set_end_scene_script_path(std::wstring path) { this->end_path = std::move(path); }
 
-  [[nodiscard]] std::wstring const& GetReplaySaveSceneScriptPath() const noexcept { return this->save_path; }
+  [[nodiscard]] std::wstring const& get_replay_save_scene_script_path() const noexcept { return this->save_path; }
 
-  void SetReplaySaveSceneScriptPath(std::wstring path) { this->save_path = std::move(path); }
+  void set_replay_save_scene_script_path(std::wstring path) { this->save_path = std::move(path); }
 
-  [[nodiscard]] std::shared_ptr<ScriptInformation> const& GetMainScriptInformation() const noexcept {
-    return infoMain_;
+  [[nodiscard]] std::shared_ptr<ScriptInformation> const& get_main_script_information() const noexcept {
+    return info_main_;
   }
 
-  void SetMainScriptInformation(std::shared_ptr<ScriptInformation> info) { infoMain_ = std::move(info); }
+  void set_main_script_information(std::shared_ptr<ScriptInformation> info) { info_main_ = std::move(info); }
 
-  [[nodiscard]] std::shared_ptr<ReplayInformation> const& GetActiveReplayInformation() const noexcept {
-    return infoReplayActive_;
+  [[nodiscard]] std::shared_ptr<ReplayInformation> const& get_active_replay_information() const noexcept {
+    return info_replay_active_;
   }
 
-  void SetActiveReplayInformation(std::shared_ptr<ReplayInformation> info) { infoReplayActive_ = std::move(info); }
+  void set_active_replay_information(std::shared_ptr<ReplayInformation> info) { info_replay_active_ = std::move(info); }
 
-  void SetInvalidRenderPriority(int lower, int upper) noexcept { invalid = {lower, upper}; }
+  void set_invalid_render_priority(int lower, int upper) noexcept { invalid = {lower, upper}; }
 
-  [[nodiscard]] int GetInvalidRenderPriorityMin() const noexcept { return this->invalid.first; }
+  [[nodiscard]] int get_invalid_render_priority_min() const noexcept { return this->invalid.first; }
 
-  [[nodiscard]] int GetInvalidRenderPriorityMax() const noexcept { return this->invalid.last; }
+  [[nodiscard]] int get_invalid_render_priority_max() const noexcept { return this->invalid.last; }
 
-  void AddReplayTargetKey(int id) { this->keys.insert(id); }
+  void add_replay_target_key(int id) { this->keys.insert(id); }
 
-  [[nodiscard]] std::set<int> const& GetReplayTargetKeyList() const noexcept { return this->keys; }
+  [[nodiscard]] std::set<int> const& get_replay_target_key_list() const noexcept { return this->keys; }
 
  private:
-  std::shared_ptr<ScriptInformation> infoMain_;
-  std::shared_ptr<ReplayInformation> infoReplayActive_;
+  std::shared_ptr<ScriptInformation> info_main_;
+  std::shared_ptr<ReplayInformation> info_replay_active_;
 };
 
 template<class Rectangle>
@@ -396,73 +396,73 @@ class StageInformation: public Information, public StageState {
   static constexpr int RESULT_PLAYER_DOWN = std::to_underlying(Result::down);
   static constexpr int RESULT_CLEARED     = std::to_underlying(Result::cleared);
 
-  [[nodiscard]] bool IsEnd() { return this->ended; }
+  [[nodiscard]] bool is_end() { return this->ended; }
 
-  void SetEnd() { this->ended = true; }
+  void set_end() { this->ended = true; }
 
-  [[nodiscard]] bool IsPause() { return this->paused; }
+  [[nodiscard]] bool is_pause() { return this->paused; }
 
-  void SetPause(bool bPause) { this->paused = bPause; }
+  void set_pause(bool b_pause) { this->paused = b_pause; }
 
-  [[nodiscard]] bool IsReplay() { return this->replay; }
+  [[nodiscard]] bool is_replay() { return this->replay; }
 
-  void SetReplay(bool bReplay) { this->replay = bReplay; }
+  void set_replay(bool b_replay) { this->replay = b_replay; }
 
-  [[nodiscard]] int GetCurrentFrame() { return this->frame; }
+  [[nodiscard]] int get_current_frame() { return this->frame; }
 
-  void AdvanceFrame() { advance(); }
+  void advance_frame() { advance(); }
 
-  [[nodiscard]] int GetStageIndex() { return this->index; }
+  [[nodiscard]] int get_stage_index() { return this->index; }
 
-  void SetStageIndex(int input) { this->index = input; }
+  void set_stage_index(int input) { this->index = input; }
 
-  [[nodiscard]] std::shared_ptr<ScriptInformation> GetMainScriptInformation() { return infoMainScript_; }
+  [[nodiscard]] std::shared_ptr<ScriptInformation> get_main_script_information() { return info_main_script_; }
 
-  void SetMainScriptInformation(std::shared_ptr<ScriptInformation> info) { infoMainScript_ = std::move(info); }
+  void set_main_script_information(std::shared_ptr<ScriptInformation> info) { info_main_script_ = std::move(info); }
 
-  [[nodiscard]] std::shared_ptr<ScriptInformation> GetPlayerScriptInformation() { return infoPlayerScript_; }
+  [[nodiscard]] std::shared_ptr<ScriptInformation> get_player_script_information() { return info_player_script_; }
 
-  void SetPlayerScriptInformation(std::shared_ptr<ScriptInformation> info) { infoPlayerScript_ = std::move(info); }
+  void set_player_script_information(std::shared_ptr<ScriptInformation> info) { info_player_script_ = std::move(info); }
 
-  [[nodiscard]] std::shared_ptr<PlayerInformation> GetPlayerObjectInformation() { return infoPlayerObject_; }
+  [[nodiscard]] std::shared_ptr<PlayerInformation> get_player_object_information() { return info_player_object_; }
 
-  void SetPlayerObjectInformation(std::shared_ptr<PlayerInformation> info) { infoPlayerObject_ = std::move(info); }
+  void set_player_object_information(std::shared_ptr<PlayerInformation> info) { info_player_object_ = std::move(info); }
 
-  [[nodiscard]] std::shared_ptr<ReplayInformation::StageData> GetReplayData() { return replayStageData_; }
+  [[nodiscard]] std::shared_ptr<ReplayInformation::StageData> get_replay_data() { return replay_stage_data_; }
 
-  void SetReplayData(std::shared_ptr<ReplayInformation::StageData> data) { replayStageData_ = std::move(data); }
+  void set_replay_data(std::shared_ptr<ReplayInformation::StageData> data) { replay_stage_data_ = std::move(data); }
 
-  [[nodiscard]] Rectangle GetStgFrameRect() {
+  [[nodiscard]] Rectangle get_stg_frame_rect() {
     auto const& area = this->rect;
     return {area.left, area.top, area.right, area.bottom};
   }
 
-  [[nodiscard]] int GetStgFrameMinPriority() { return this->lower; }
+  [[nodiscard]] int get_stg_frame_min_priority() { return this->lower; }
 
-  void SetStgFrameMinPriority(int pri) { this->lower = pri; }
+  void set_stg_frame_min_priority(int pri) { this->lower = pri; }
 
-  [[nodiscard]] int GetStgFrameMaxPriority() { return this->upper; }
+  [[nodiscard]] int get_stg_frame_max_priority() { return this->upper; }
 
-  void SetStgFrameMaxPriority(int pri) { this->upper = pri; }
+  void set_stg_frame_max_priority(int pri) { this->upper = pri; }
 
-  [[nodiscard]] int GetShotObjectPriority() { return this->shots; }
+  [[nodiscard]] int get_shot_object_priority() { return this->shots; }
 
-  void SetShotObjectPriority(int pri) { this->shots = pri; }
+  void set_shot_object_priority(int pri) { this->shots = pri; }
 
-  [[nodiscard]] int GetItemObjectPriority() { return this->items; }
+  [[nodiscard]] int get_item_object_priority() { return this->items; }
 
-  void SetItemObjectPriority(int pri) { this->items = pri; }
+  void set_item_object_priority(int pri) { this->items = pri; }
 
-  [[nodiscard]] int GetCameraFocusPermitPriority() { return this->camera; }
+  [[nodiscard]] int get_camera_focus_permit_priority() { return this->camera; }
 
-  void SetCameraFocusPermitPriority(int pri) { this->camera = pri; }
+  void set_camera_focus_permit_priority(int pri) { this->camera = pri; }
 
-  [[nodiscard]] Rectangle GetShotAutoDeleteClip() {
+  [[nodiscard]] Rectangle get_shot_auto_delete_clip() {
     auto const& area = this->clip;
     return {area.left, area.top, area.right, area.bottom};
   }
 
-  void SetShotAutoDeleteClip(Rectangle input) {
+  void set_shot_auto_delete_clip(Rectangle input) {
     this->clip = {
       static_cast<int>(input.left),
       static_cast<int>(input.top),
@@ -471,43 +471,43 @@ class StageInformation: public Information, public StageState {
     };
   }
 
-  [[nodiscard]] std::shared_ptr<runtime::ScriptRandom> GetMersenneTwister() { return rand_; }
+  [[nodiscard]] std::shared_ptr<runtime::ScriptRandom> get_mersenne_twister() { return rand_; }
 
-  void SetMersenneTwisterSeed(int seed) {
-    if (rand_) rand_->Initialize(static_cast<std::uint32_t>(seed));
+  void set_mersenne_twister_seed(int seed) {
+    if (rand_) rand_->initialize_state(static_cast<std::uint32_t>(seed));
   }
 
-  [[nodiscard]] std::int64_t GetScore() { return this->score; }
+  [[nodiscard]] std::int64_t get_score() { return this->score; }
 
-  void SetScore(std::int64_t input) { this->score = input; }
+  void set_score(std::int64_t input) { this->score = input; }
 
-  void AddScore(std::int64_t inc) { accumulate(this->score, inc); }
+  void add_score(std::int64_t inc) { accumulate(this->score, inc); }
 
-  [[nodiscard]] std::int64_t GetGraze() { return this->graze; }
+  [[nodiscard]] std::int64_t get_graze() { return this->graze; }
 
-  void SetGraze(std::int64_t input) { this->graze = input; }
+  void set_graze(std::int64_t input) { this->graze = input; }
 
-  void AddGraze(std::int64_t inc) { accumulate(this->graze, inc); }
+  void add_graze(std::int64_t inc) { accumulate(this->graze, inc); }
 
-  [[nodiscard]] std::int64_t GetPoint() { return this->point; }
+  [[nodiscard]] std::int64_t get_point() { return this->point; }
 
-  void SetPoint(std::int64_t input) { this->point = input; }
+  void set_point(std::int64_t input) { this->point = input; }
 
-  void AddPoint(std::int64_t inc) { accumulate(this->point, inc); }
+  void increase_points(std::int64_t inc) { accumulate(this->point, inc); }
 
-  [[nodiscard]] int GetResult() { return std::to_underlying(this->result); }
+  [[nodiscard]] int get_result() { return std::to_underlying(this->result); }
 
-  void SetResult(int input) { this->result = static_cast<Result>(input); }
+  void set_result(int input) { this->result = static_cast<Result>(input); }
 
-  [[nodiscard]] int GetStageStartTime() { return this->start_time; }
+  [[nodiscard]] int get_stage_start_time() { return this->start_time; }
 
-  void SetStageStartTime(int time) { this->start_time = time; }
+  void set_stage_start_time(int time) { this->start_time = time; }
 
  protected:
-  std::shared_ptr<ScriptInformation>            infoMainScript_;
-  std::shared_ptr<ScriptInformation>            infoPlayerScript_;
-  std::shared_ptr<PlayerInformation>            infoPlayerObject_;
-  std::shared_ptr<ReplayInformation::StageData> replayStageData_;
+  std::shared_ptr<ScriptInformation>            info_main_script_;
+  std::shared_ptr<ScriptInformation>            info_player_script_;
+  std::shared_ptr<PlayerInformation>            info_player_object_;
+  std::shared_ptr<ReplayInformation::StageData> replay_stage_data_;
 
   std::shared_ptr<runtime::ScriptRandom> rand_;
 };
@@ -520,21 +520,21 @@ class StageStartData:
     std::shared_ptr<ReplayInformation::StageData>,
     std::shared_ptr<PlayerInformation>> {
  public:
-  [[nodiscard]] std::shared_ptr<Stage> GetStageInformation() { return this->stage; }
+  [[nodiscard]] std::shared_ptr<Stage> get_stage_information() { return this->stage; }
 
-  void SetStageInformation(std::shared_ptr<Stage> info) { this->stage = std::move(info); }
+  void set_stage_information(std::shared_ptr<Stage> info) { this->stage = std::move(info); }
 
-  [[nodiscard]] std::shared_ptr<ReplayInformation::StageData> GetStageReplayData() { return this->replay; }
+  [[nodiscard]] std::shared_ptr<ReplayInformation::StageData> get_stage_replay_data() { return this->replay; }
 
-  void SetStageReplayData(std::shared_ptr<ReplayInformation::StageData> data) { this->replay = std::move(data); }
+  void set_stage_replay_data(std::shared_ptr<ReplayInformation::StageData> data) { this->replay = std::move(data); }
 
-  [[nodiscard]] std::shared_ptr<Stage> GetPrevStageInformation() { return this->previous; }
+  [[nodiscard]] std::shared_ptr<Stage> get_prev_stage_information() { return this->previous; }
 
-  void SetPrevStageInformation(std::shared_ptr<Stage> info) { this->previous = std::move(info); }
+  void set_prev_stage_information(std::shared_ptr<Stage> info) { this->previous = std::move(info); }
 
-  [[nodiscard]] std::shared_ptr<PlayerInformation> GetPrevPlayerInformation() { return this->player; }
+  [[nodiscard]] std::shared_ptr<PlayerInformation> get_prev_player_information() { return this->player; }
 
-  void SetPrevPlayerInformation(std::shared_ptr<PlayerInformation> info) { this->player = std::move(info); }
+  void set_prev_player_information(std::shared_ptr<PlayerInformation> info) { this->player = std::move(info); }
 };
 
 template<class Stage>
@@ -545,39 +545,39 @@ class PackageInformation:
     std::shared_ptr<ReplayInformation>,
     std::shared_ptr<ScriptInformation>> {
  public:
-  [[nodiscard]] bool IsEnd() { return this->ended; }
+  [[nodiscard]] bool is_end() { return this->ended; }
 
-  void SetEnd() { this->ended = true; }
+  void set_end() { this->ended = true; }
 
  private:
   static auto fresh_stage() -> std::shared_ptr<StageStartData<Stage>> {
     auto next_stage = std::make_unique<StageStartData<Stage>>();
-    next_stage->SetStageInformation(std::make_unique<Stage>());
+    next_stage->set_stage_information(std::make_unique<Stage>());
     return next_stage;
   }
 
  public:
-  void InitializeStageData() { this->initialize(fresh_stage()); }
+  void initialize_stage_data() { this->initialize(fresh_stage()); }
 
-  void FinishCurrentStage() { finish_package_stage(*this, fresh_stage); }
+  void finish_current_stage() { finish_package_stage(*this, fresh_stage); }
 
-  std::shared_ptr<StageStartData<Stage>> GetNextStageData() { return this->next; }
+  std::shared_ptr<StageStartData<Stage>> get_next_stage_data() { return this->next; }
 
-  void SetNextStageData(std::shared_ptr<StageStartData<Stage>> data) { this->next = std::move(data); }
+  void set_next_stage_data(std::shared_ptr<StageStartData<Stage>> data) { this->next = std::move(data); }
 
-  std::vector<std::shared_ptr<StageStartData<Stage>>>& GetStageDataList() { return this->stages; }
+  std::vector<std::shared_ptr<StageStartData<Stage>>>& get_stage_data_list() { return this->stages; }
 
-  [[nodiscard]] std::shared_ptr<ReplayInformation> GetReplayInformation() { return this->replay; }
+  [[nodiscard]] std::shared_ptr<ReplayInformation> get_replay_information() { return this->replay; }
 
-  void SetReplayInformation(std::shared_ptr<ReplayInformation> info) { this->replay = std::move(info); }
+  void set_replay_information(std::shared_ptr<ReplayInformation> info) { this->replay = std::move(info); }
 
-  [[nodiscard]] std::shared_ptr<ScriptInformation> GetMainScriptInformation() { return this->script; }
+  [[nodiscard]] std::shared_ptr<ScriptInformation> get_main_script_information() { return this->script; }
 
-  void SetMainScriptInformation(std::shared_ptr<ScriptInformation> info) { this->script = std::move(info); }
+  void set_main_script_information(std::shared_ptr<ScriptInformation> info) { this->script = std::move(info); }
 
-  [[nodiscard]] int GetPackageStartTime() { return this->start_time; }
+  [[nodiscard]] int get_package_start_time() { return this->start_time; }
 
-  void SetPackageStartTime(int time) { this->start_time = time; }
+  void set_package_start_time(int time) { this->start_time = time; }
 };
 }  // namespace engine::stg
 
@@ -596,28 +596,28 @@ class ReplayKeys {
 
   explicit ReplayKeys(Input* device): input_(device) {}
 
-  void SetManageState(int mode) noexcept { playing_ = mode == STATE_REPLAY; }
+  void set_manage_state(int mode) noexcept { playing_ = mode == STATE_REPLAY; }
 
-  void AddTarget(int key) { replay_.add(key); }
+  void add_target(int key) { replay_.add(key); }
 
-  void Update() {
+  void update_state_for_frame() {
     if (!input_) return;
-    replay_.update(playing_, [&](int id) { return input_->GetVirtualKeyState(id); }, [&](int id, int state) {
-      if (auto key = input_->GetVirtualKey(id); key != nullptr) key->SetKeyState(state);
+    replay_.update(playing_, [&](int id) { return input_->get_virtual_key_state(id); }, [&](int id, int state) {
+      if (auto key = input_->get_virtual_key(id); key != nullptr) key->set_key_state(state);
     });
   }
 
-  [[nodiscard]] bool IsTargetKeyCode(int code) const {
+  [[nodiscard]] bool is_target_key_code(int code) const {
     return input_ && std::ranges::any_of(replay_.targets(), [&](int id) {
-      auto key = input_->GetVirtualKey(id);
+      auto key = input_->get_virtual_key(id);
       return key != nullptr && key->GetKeyCode() == code;
     });
   }
 
-  [[nodiscard]] bool ReadRecord(record::RecordBuffer const& source) { return replay_.read(source); }
+  [[nodiscard]] bool read_record(record::RecordBuffer const& source) { return replay_.read(source); }
 
-  void WriteRecord(record::RecordBuffer& target) const {
-    if (!replay_.write(target)) target.Clear();
+  void write_record(record::RecordBuffer& target) const {
+    if (!replay_.write(target)) target.clear_contents();
   }
 };
 
@@ -630,209 +630,209 @@ class SystemController {
   auto host() noexcept -> Host& { return static_cast<Host&>(*this); }
 
  protected:
-  std::shared_ptr<SystemInformation>                infoSystem_;
-  std::shared_ptr<runtime::ScriptEngineCache>       scriptEngineCache_;
-  std::shared_ptr<runtime::ScriptCommonDataManager> commonDataManager_;
-  std::shared_ptr<End>                              endScene_;
-  std::shared_ptr<Save>                             replaySaveScene_;
-  std::shared_ptr<Stage>                            stageController_;
-  std::shared_ptr<Package>                          packageController_;
-  std::unique_ptr<ControlScriptInformation>         infoControlScript_;
+  std::shared_ptr<SystemInformation>                info_system_;
+  std::shared_ptr<runtime::ScriptEngineCache>       script_engine_cache_;
+  std::shared_ptr<runtime::ScriptCommonDataManager> common_data_manager_;
+  std::shared_ptr<End>                              end_scene_;
+  std::shared_ptr<Save>                             replay_save_scene_;
+  std::shared_ptr<Stage>                            stage_controller_;
+  std::shared_ptr<Package>                          package_controller_;
+  std::unique_ptr<ControlScriptInformation>         info_control_script_;
 
  public:
-  int liveStageSeed{};
+  int live_stage_seed{};
 
-  void Initialize(std::shared_ptr<SystemInformation> system) {
-    infoSystem_        = std::move(system);
-    commonDataManager_ = std::make_unique<runtime::ScriptCommonDataManager>(runtime::client_thread_id());
-    scriptEngineCache_ = std::make_unique<runtime::ScriptEngineCache>();
-    infoControlScript_ = std::make_unique<ControlScriptInformation>();
+  void initialize_state(std::shared_ptr<SystemInformation> system) {
+    info_system_        = std::move(system);
+    common_data_manager_ = std::make_unique<runtime::ScriptCommonDataManager>(runtime::client_thread_id());
+    script_engine_cache_ = std::make_unique<runtime::ScriptEngineCache>();
+    info_control_script_ = std::make_unique<ControlScriptInformation>();
   }
 
-  [[nodiscard]] auto& GetSystemInformation() noexcept { return infoSystem_; }
+  [[nodiscard]] auto& get_system_information() noexcept { return info_system_; }
 
-  [[nodiscard]] auto stage_owner() const noexcept { return stageController_; }
+  [[nodiscard]] auto stage_owner() const noexcept { return stage_controller_; }
 
-  [[nodiscard]] Stage* GetStageController() const noexcept { return stageController_.get(); }
+  [[nodiscard]] Stage* get_stage_controller() const noexcept { return stage_controller_.get(); }
 
-  [[nodiscard]] Package* GetPackageController() const noexcept { return packageController_.get(); }
+  [[nodiscard]] Package* get_package_controller() const noexcept { return package_controller_.get(); }
 
-  [[nodiscard]] ControlScriptInformation* GetControlScriptInformation() const noexcept {
-    return infoControlScript_.get();
+  [[nodiscard]] ControlScriptInformation* get_control_script_information() const noexcept {
+    return info_control_script_.get();
   }
 
-  [[nodiscard]] auto GetScriptEngineCache() const { return scriptEngineCache_; }
+  [[nodiscard]] auto get_script_engine_cache() const { return script_engine_cache_; }
 
-  [[nodiscard]] auto GetCommonDataManager() const { return commonDataManager_; }
+  [[nodiscard]] auto get_common_data_manager() const { return common_data_manager_; }
 
   void launch_scene(std::shared_ptr<ScriptInformation> player, Record const& replay, auto mount) {
-    auto system = infoSystem_;
+    auto system = info_system_;
     if (!system) return;
-    auto main = system->GetMainScriptInformation();
-    if (!main) return system->SetError(L"missing main script");
-    if (!main->GetArchivePath().empty()) mount(main->GetArchivePath());
-    if (player && !player->GetArchivePath().empty()) mount(player->GetArchivePath());
-    system->start(system->IsPackageMode(), [&](Scene target) {
+    auto main = system->get_main_script_information();
+    if (!main) return system->record_error(L"missing main script");
+    if (!main->get_archive_path().empty()) mount(main->get_archive_path());
+    if (player && !player->get_archive_path().empty()) mount(player->get_archive_path());
+    system->start(system->is_package_mode(), [&](Scene target) {
       if (target == Scene::package) {
         std::shared_ptr<Package> next = std::make_unique<Package>(&host());
-        packageController_            = next;
-        next->Initialize();
+        package_controller_            = next;
+        next->initialize_state();
         return;
       }
       std::shared_ptr<ReplayInformation::StageData> record;
       if (replay) {
-        record = replay->GetStageData(0);
-        if (!record) return system->SetError(L"invalid replay stage index");
+        record = replay->get_stage_data(0);
+        if (!record) return system->record_error(L"invalid replay stage index");
       }
       auto stage = std::make_unique<Info>();
-      stage->SetMainScriptInformation(main);
-      stage->SetPlayerScriptInformation(player);
-      StartStgScene(std::move(stage), record);
+      stage->set_main_script_information(main);
+      stage->set_player_script_information(player);
+      start_stg_scene(std::move(stage), record);
     });
   }
 
   void retry() {
-    auto                       package = packageController_ ? packageController_->GetPackageInformation() : nullptr;
+    auto                       package = package_controller_ ? package_controller_->get_package_information() : nullptr;
     std::shared_ptr<StartData> start   = std::make_unique<StartData>();
-    start->SetStageInformation(std::make_unique<Info>());
-    if (!infoSystem_) return;
+    start->set_stage_information(std::make_unique<Info>());
+    if (!info_system_) return;
     bool const ready = package && retry_package(*package, start);
-    infoSystem_->ResetRetry();
-    if (!ready) return infoSystem_->SetError(L"missing retry stage");
-    host().StartStgScene(start);
+    info_system_->clear_retry_flag();
+    if (!ready) return info_system_->record_error(L"missing retry stage");
+    host().start_stg_scene(start);
   }
 
   void control(auto ended) {
-    if (infoSystem_)
-      control_scene(*infoSystem_, packageController_, stageController_, endScene_, replaySaveScene_, [&] {
-        TransStgEndScene();
+    if (info_system_)
+      control_scene(*info_system_, package_controller_, stage_controller_, end_scene_, replay_save_scene_, [&] {
+        trans_stg_end_scene();
       }, ended);
   }
 
   void render_scenes(auto objects) {
-    if (!infoSystem_ || infoSystem_->IsError()) return;
-    infoSystem_->render([&](SystemStep op) {
+    if (!info_system_ || info_system_->is_error()) return;
+    info_system_->render([&](SystemStep op) {
       if (op == SystemStep::objects) objects();
       if (op == SystemStep::render_end)
-        if (auto scene = endScene_) scene->Render();
+        if (auto scene = end_scene_) scene->render_frame();
       if (op == SystemStep::render_save)
-        if (auto scene = replaySaveScene_) scene->Render();
+        if (auto scene = replay_save_scene_) scene->render_frame();
     });
   }
 
-  void StartStgScene(std::shared_ptr<Info> stage, std::shared_ptr<ReplayInformation::StageData> replay) {
+  void start_stg_scene(std::shared_ptr<Info> stage, std::shared_ptr<ReplayInformation::StageData> replay) {
     auto next = std::make_unique<StartData>();
-    next->SetStageInformation(std::move(stage));
-    next->SetStageReplayData(std::move(replay));
-    host().StartStgScene(std::move(next));
+    next->set_stage_information(std::move(stage));
+    next->set_stage_replay_data(std::move(replay));
+    host().start_stg_scene(std::move(next));
   }
 
   void enter(std::shared_ptr<StartData> const& data) {
-    if (!infoSystem_) return;
-    if (!data || !data->GetStageInformation()) return infoSystem_->SetError(L"missing stage data");
-    infoSystem_->enter_stage([&] {
+    if (!info_system_) return;
+    if (!data || !data->get_stage_information()) return info_system_->record_error(L"missing stage data");
+    info_system_->enter_stage([&] {
       std::shared_ptr<Stage> next = std::make_unique<Stage>(&host());
-      stageController_            = next;
-      next->Initialize(data);
+      stage_controller_            = next;
+      next->initialize_state(data);
     });
   }
 
-  void TransStgEndScene() {
-    if (!infoSystem_) return;
-    auto stage = stageController_ ? stageController_->GetStageInformation() : nullptr;
-    infoSystem_->enter_end(stage && stage->IsReplay(), [&] {
-      auto replay = host().CreateReplayInformation();
+  void trans_stg_end_scene() {
+    if (!info_system_) return;
+    auto stage = stage_controller_ ? stage_controller_->get_stage_information() : nullptr;
+    info_system_->enter_end(stage && stage->is_replay(), [&] {
+      auto replay = host().create_replay_information();
       if (!replay) return false;
-      infoSystem_->SetActiveReplayInformation(replay);
+      info_system_->set_active_replay_information(replay);
       std::shared_ptr<End> next = std::make_unique<End>(&host());
-      endScene_                 = next;
+      end_scene_                 = next;
       next->Start();
       return true;
     });
   }
 
-  void TransReplaySaveScene() {
-    if (!infoSystem_) return;
-    infoSystem_->enter_save([&] {
+  void trans_replay_save_scene() {
+    if (!info_system_) return;
+    info_system_->enter_save([&] {
       std::shared_ptr<Save> next = std::make_unique<Save>(&host());
-      replaySaveScene_           = next;
+      replay_save_scene_           = next;
       next->Start();
     });
   }
 
   [[nodiscard]] auto record_replay(auto now) -> Record {
-    if (!infoSystem_) return {};
+    if (!info_system_) return {};
     std::shared_ptr<ReplayInformation> res = std::make_unique<ReplayInformation>();
 
-    if (stageController_ == nullptr) {
-      infoSystem_->SetError(L"no stage to record");
+    if (stage_controller_ == nullptr) {
+      info_system_->record_error(L"no stage to record");
       return {};
     }
-    std::shared_ptr<Info> infoLastStage = stageController_->GetStageInformation();
+    std::shared_ptr<Info> info_last_stage = stage_controller_->get_stage_information();
     if (
-      infoLastStage == nullptr
-      || infoLastStage->GetPlayerScriptInformation() == nullptr
-      || infoLastStage->GetReplayData() == nullptr
+      info_last_stage == nullptr
+      || info_last_stage->get_player_script_information() == nullptr
+      || info_last_stage->get_replay_data() == nullptr
     ) {
-      infoSystem_->SetError(L"incomplete replay stage");
+      info_system_->record_error(L"incomplete replay stage");
       return {};
     }
-    auto         player = infoLastStage->GetPlayerScriptInformation();
+    auto         player = info_last_stage->get_player_script_information();
     ActiveReplay active;
-    active.header.player_file        = utility::PathProperty::GetFileName(player->GetScriptPath());
-    active.header.player_id          = player->GetID();
-    active.header.player_replay_name = player->GetReplayName();
-    if (infoSystem_->IsPackageMode()) {
-      auto package = packageController_ ? packageController_->GetPackageInformation() : nullptr;
+    active.header.player_file        = utility::PathProperty::get_file_name(player->get_script_path());
+    active.header.player_id          = player->id_value();
+    active.header.player_replay_name = player->get_replay_name();
+    if (info_system_->is_package_mode()) {
+      auto package = package_controller_ ? package_controller_->get_package_information() : nullptr;
       if (!package) {
-        infoSystem_->SetError(L"missing replay package");
+        info_system_->record_error(L"missing replay package");
         return {};
       }
       auto read =
         [&](auto const& start) -> std::optional<std::pair<int, std::shared_ptr<ReplayInformation::StageData>>> {
         if (start == nullptr) {
-          infoSystem_->SetError(L"missing replay stage");
+          info_system_->record_error(L"missing replay stage");
           return {};
         }
-        auto stage = start->GetStageInformation();
-        if (stage == nullptr || stage->GetReplayData() == nullptr) {
-          infoSystem_->SetError(L"incomplete replay stage");
+        auto stage = start->get_stage_information();
+        if (stage == nullptr || stage->get_replay_data() == nullptr) {
+          info_system_->record_error(L"incomplete replay stage");
           return {};
         }
-        return std::pair{stage->GetStageIndex(), stage->GetReplayData()};
+        return std::pair{stage->get_stage_index(), stage->get_replay_data()};
       };
-      if (!active.collect(package->GetStageDataList(), read, [&](int id, auto data) { res->SetStageData(id, data); }))
+      if (!active.collect(package->get_stage_data_list(), read, [&](int id, auto data) { res->set_stage_data(id, data); }))
         return {};
     } else {
-      res->SetStageData(0, infoLastStage->GetReplayData());
-      active.append(*infoLastStage->GetReplayData());
+      res->set_stage_data(0, info_last_stage->get_replay_data());
+      active.append(*info_last_stage->get_replay_data());
     }
 
-    static_cast<ReplayHeader&>(*res) = active.finish(infoLastStage->GetScore(), now());
+    static_cast<ReplayHeader&>(*res) = active.finish(info_last_stage->get_score(), now());
     return res;
   }
 
-  void TerminateScriptAll() {
+  void terminate_script_all() {
     terminate_all([&](ScriptGroup group, std::wstring const& reason) {
       auto stop = [&](auto manager) {
-        if (manager != nullptr) manager->TerminateScriptAll(reason);
+        if (manager != nullptr) manager->terminate_script_all(reason);
       };
       switch (group) {
       case ScriptGroup::package:
-        if (packageController_) stop(packageController_->GetScriptManager());
+        if (package_controller_) stop(package_controller_->get_script_manager());
         break;
       case ScriptGroup::stage:
-        if (auto current = stageController_) stop(current->GetScriptManagerP());
+        if (auto current = stage_controller_) stop(current->get_script_manager_p());
         break;
       case ScriptGroup::pause:
-        if (stageController_)
-          if (auto pause = stageController_->GetPauseManager(); pause != nullptr) stop(pause->GetScriptManager());
+        if (stage_controller_)
+          if (auto pause = stage_controller_->get_pause_manager(); pause != nullptr) stop(pause->get_script_manager());
         break;
       case ScriptGroup::end:
-        if (endScene_) stop(endScene_->GetScriptManager());
+        if (end_scene_) stop(end_scene_->get_script_manager());
         break;
       case ScriptGroup::save:
-        if (replaySaveScene_) stop(replaySaveScene_->GetScriptManager());
+        if (replay_save_scene_) stop(replay_save_scene_->get_script_manager());
         break;
       }
     });
@@ -848,41 +848,41 @@ class PackageController {
  public:
   explicit PackageController(System* system) noexcept: system_(system) {}
 
-  [[nodiscard]] auto GetSystemController() const noexcept { return system_; }
+  [[nodiscard]] auto get_system_controller() const noexcept { return system_; }
 
-  [[nodiscard]] auto GetPackageInformation() const noexcept { return info_; }
+  [[nodiscard]] auto get_package_information() const noexcept { return info_; }
 
-  [[nodiscard]] auto GetScriptManager() const noexcept { return manager_; }
+  [[nodiscard]] auto get_script_manager() const noexcept { return manager_; }
 
-  [[nodiscard]] auto GetMainObjectManager() const {
-    using Objects = decltype(manager_->GetObjectManager());
-    return manager_ ? manager_->GetObjectManager() : Objects{};
+  [[nodiscard]] auto get_main_object_manager() const {
+    using Objects = decltype(manager_->get_object_manager());
+    return manager_ ? manager_->get_object_manager() : Objects{};
   }
 
   void initialize(int role, auto log, auto clock) {
     if (!system_) return;
-    auto system = system_->GetSystemInformation();
+    auto system = system_->get_system_information();
     if (!system) return;
-    auto main = system->GetMainScriptInformation();
-    if (!main) return system->SetError(L"missing package script");
+    auto main = system->get_main_script_information();
+    if (!main) return system->record_error(L"missing package script");
     info_        = std::make_unique<Information>();
     manager_     = std::make_unique<Manager>(system_);
     auto current = manager_;
     auto state   = info_;
-    state->SetMainScriptInformation(main);
-    auto path = main->GetScriptPath();
+    state->set_main_script_information(main);
+    auto path = main->get_script_path();
     log(path);
-    if (!launch(current, {path, role})) return system->SetError(current->LoadError());
-    state->SetPackageStartTime(clock());
+    if (!launch(current, {path, role})) return system->record_error(current->load_error());
+    state->set_package_start_time(clock());
   }
 
-  void Work() {
+  void run_frame_step() {
     auto current = manager_;
     if (!current) return;
-    package_work([&] { current->Work(); }, [&] { return current == manager_ && current->IsHasCloseScriptWork(); });
+    package_work([&] { current->run_frame_step(); }, [&] { return current == manager_ && current->has_closing_scripts(); });
   }
 
-  void Render() const noexcept {}
+  void render_frame() const noexcept {}
 };
 
 template<class System, class Manager>
@@ -896,7 +896,7 @@ class ExtensionController {
   void release(Step op, auto const& stage) {
     if (op == Step::finalize) finish_extension(manager_);
     if (op == Step::leave && stage)
-      if (auto scripts = stage->GetScriptManagerR(); scripts != nullptr) scripts->RequestEventAll(pause_leave);
+      if (auto scripts = stage->get_script_manager_r(); scripts != nullptr) scripts->request_event_all(pause_leave);
   }
 
  public:
@@ -905,21 +905,21 @@ class ExtensionController {
 
   explicit ExtensionController(System* system, Extension kind) noexcept: system_(system), kind_(kind) {}
 
-  [[nodiscard]] auto GetScriptManager() const noexcept { return manager_; }
+  [[nodiscard]] auto get_script_manager() const noexcept { return manager_; }
 
   void Start() {
     if (!system_) return;
-    auto info = system_->GetSystemInformation();
+    auto info = system_->get_system_information();
     if (!info) return;
     auto       stage = system_->stage_owner();
-    auto       state = stage ? stage->GetStageInformation() : nullptr;
+    auto       state = stage ? stage->get_stage_information() : nullptr;
     auto const token = ++epoch_;
     info->start_extension(kind_, state.get(), [&](Step op) {
       if (token != epoch_) return;
       switch (op) {
       case Step::enter:
         if (stage)
-          if (auto scripts = stage->GetScriptManagerR(); scripts != nullptr) scripts->RequestEventAll(pause_enter);
+          if (auto scripts = stage->get_script_manager_r(); scripts != nullptr) scripts->request_event_all(pause_enter);
         break;
       case Step::manager: {
         manager_.reset();
@@ -927,20 +927,20 @@ class ExtensionController {
         std::shared_ptr<Manager> current = std::make_unique<Manager>(system_);
         if (token != epoch_) return;
         manager_ = current;
-        if (stage) Manager::AddRelativeScriptManagerMutual(current, stage->GetScriptManagerR());
-        if (auto package = system_->GetPackageController())
-          Manager::AddRelativeScriptManagerMutual(current, package->GetScriptManager());
+        if (stage) Manager::add_relative_script_manager_mutual(current, stage->get_script_manager_r());
+        if (auto package = system_->get_package_controller())
+          Manager::add_relative_script_manager_mutual(current, package->get_script_manager());
         break;
       }
       case Step::transition:
-        if (stage) stage->RenderToTransitionTexture();
+        if (stage) stage->render_to_transition_texture();
         break;
       case Step::script: {
         auto const& path = kind_ == Extension::pause ? info->pause_path
                          : kind_ == Extension::end   ? info->end_path
                                                      : info->save_path;
         if (auto current = manager_; current && !launch(current, {path, static_cast<int>(kind_)}))
-          info->SetError(current->LoadError());
+          info->record_error(current->load_error());
         break;
       }
       default: break;
@@ -952,33 +952,33 @@ class ExtensionController {
     auto current = manager_;
     if (!current || !system_) return;
     auto const token = epoch_;
-    current->Work();
+    current->run_frame_step();
     if (token != epoch_ || current != manager_) return;
-    auto value = current->GetResultValue();
-    if (!current->IsRealValue(value)) return;
-    auto info = system_->GetSystemInformation();
+    auto value = current->get_result_value();
+    if (!current->is_real_value(value)) return;
+    auto info = system_->get_system_information();
     if (!info) return;
     auto stage = system_->stage_owner();
-    auto state = stage ? stage->GetStageInformation() : nullptr;
-    info->resolve_extension(kind_, state.get(), info->IsPackageMode(), value.as_real(), [&](Step op) {
+    auto state = stage ? stage->get_stage_information() : nullptr;
+    info->resolve_extension(kind_, state.get(), info->is_package_mode(), value.as_real(), [&](Step op) {
       if (token != epoch_) return;
-      if (op == Step::go_end) system_->TransStgEndScene();
-      else if (op == Step::go_save) system_->TransReplaySaveScene();
+      if (op == Step::go_end) system_->trans_stg_end_scene();
+      else if (op == Step::go_save) system_->trans_replay_save_scene();
       else if (op == Step::reset_input) reset();
       else release(op, stage);
     });
   }
 
-  void Render() {
-    if (auto current = manager_) current->Render();
+  void render_frame() {
+    if (auto current = manager_) current->render_frame();
   }
 
-  void Finish() {
+  void finish_sequence() {
     if (!system_) return;
-    auto info = system_->GetSystemInformation();
+    auto info = system_->get_system_information();
     if (!info) return;
     auto       stage = system_->stage_owner();
-    auto       state = stage ? stage->GetStageInformation() : nullptr;
+    auto       state = stage ? stage->get_stage_information() : nullptr;
     auto const token = ++epoch_;
     info->finish_extension(kind_, state.get(), manager_ != nullptr, [&](Step op) {
       if (token == epoch_) release(op, stage);

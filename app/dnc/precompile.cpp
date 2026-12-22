@@ -53,7 +53,7 @@ struct Compiler {
   }
 
   Result<std::string> read(fs::path const& path) {
-    auto file = files.resolve(PathProperty::GetUnique(path.native()));
+    auto file = files.resolve(PathProperty::get_unique(path.native()));
     if (!file || !file->open() || file->size() < 0) return failure(path, "read", "cannot open input");
     std::string bytes(file->size(), '\0');
     if (!bytes.empty() && file->read(std::as_writable_bytes(std::span(bytes))) != bytes.size())
@@ -87,10 +87,10 @@ struct Compiler {
   Result<> compile(fs::path const& path) {
     api.client = client_services(files);
     Script unit(nullptr);
-    if (!unit.SetSourceFromFile(path.native()) || !unit.Compile())
-      return failure(path, "script", engine::text::to_utf8(unit.GetErrorMessage()).value_or("script error"));
-    auto  engine_data = unit.GetEngine();
-    auto* program     = engine_data ? engine_data->GetEngine() : nullptr;
+    if (!unit.set_source_from_file(path.native()) || !unit.compile_source_unit())
+      return failure(path, "script", engine::text::to_utf8(unit.error_message_text()).value_or("script error"));
+    auto  engine_data = unit.compiled_engine();
+    auto* program     = engine_data ? engine_data->compiled_engine() : nullptr;
     if (!program) return failure(path, "script", "missing compiled program");
     auto const info   = program->native_stats();
     summary.traces   += info.traces;
@@ -139,8 +139,8 @@ struct Compiler {
       ++summary.fragments;
       return {};
     }
-    auto       info = ScriptInformation::CreateScriptInformation(path.native(), L"", std::move(*bytes), true);
-    auto const type = info != nullptr ? info->GetType() : ScriptInformation::TYPE_UNKNOWN;
+    auto       info = ScriptInformation::create_script_information(path.native(), L"", std::move(*bytes), true);
+    auto const type = info != nullptr ? info->type_code() : ScriptInformation::TYPE_UNKNOWN;
     for (auto target: {Isa::sse2, Isa::avx2}) {
       if (target == Isa::avx2 && !both) break;
       runtime.options.mode   = Jit::offline;

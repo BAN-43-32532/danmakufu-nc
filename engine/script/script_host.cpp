@@ -82,7 +82,7 @@ auto ScriptHost::operator()(std::wstring const& path, std::optional<unsigned> si
 }
 
 auto ScriptHost::callbacks() & -> script::IncludeCallbacks {
-  static constexpr auto canonical = [](std::wstring path) { return utility::PathProperty::GetUnique(std::move(path)); };
+  static constexpr auto canonical = [](std::wstring path) { return utility::PathProperty::get_unique(std::move(path)); };
   return {*this, canonical, disk_name, root_};
 }
 
@@ -118,12 +118,12 @@ auto ScriptHost::expand(
 auto source_error(script::LineMap const& lines, int line, std::wstring_view message, std::wstring_view source)
   -> std::wstring {
   auto entry    = lines.lookup(line);
-  auto original = std::int64_t(entry.lineEndOriginal_) - entry.lineEnd_ + line;
+  auto original = std::int64_t(entry.line_end_original_) - entry.line_end_ + line;
   return std::format(
     L"{}\r\n{} \r\n{} line(行)={}\r\n\r\n↓\r\n{}\r\n～～～",
     message,
     entry.path_,
-    utility::PathProperty::GetFileName(entry.path_),
+    utility::PathProperty::get_file_name(entry.path_),
     original,
     source
   );
@@ -133,22 +133,22 @@ auto read_common(record::RecordBuffer const& record, script::TypeRegistry& types
   -> std::optional<CommonFields> {
   CommonFields values;
   using Entry = record::RecordEntry;
-  for (auto const& key: record.GetKeyList()) {
+  for (auto const& key: record.get_key_list()) {
     auto size_key = key + "_size";
-    if (!record.IsExists(size_key)) {
-      if (replay && (!key.ends_with("_size") || !record.IsExists(key.substr(0, key.size() - 5)))) return {};
+    if (!record.is_exists(size_key)) {
+      if (replay && (!key.ends_with("_size") || !record.is_exists(key.substr(0, key.size() - 5)))) return {};
       continue;
     }
-    auto* entry = record.GetEntry(key);
+    auto* entry = record.get_entry(key);
     if (
       !entry
-      || record.GetEntrySize(size_key) != sizeof(int)
-      || record.GetEntryType(size_key) != Entry::TYPE_INTEGER
+      || record.get_entry_size(size_key) != sizeof(int)
+      || record.get_entry_type(size_key) != Entry::TYPE_INTEGER
       || entry->type != Entry::TYPE_UNKNOWN
     )
       return {};
-    int size = record.GetRecordAsInteger(size_key);
-    if (size < 0 || size != entry->buffer.GetSize()) return {};
+    int size = record.get_record_as_integer(size_key);
+    if (size < 0 || size != entry->buffer.get_size()) return {};
     auto array_type = [&](script::Value const& cell) -> void* {
       return types.get_array_type(script::ScriptValue::from_cell(cell).get_type());
     };

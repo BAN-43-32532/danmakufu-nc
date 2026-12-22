@@ -15,7 +15,7 @@ std::shared_ptr<T> stg_make(auto&&... args) {
   }
 }
 
-bool stg_directory(File& file) { return file.CreateDirectory(); }
+bool stg_directory(File& file) { return file.ensure_directory(); }
 
 auto stg_username(ReplayInformation& replay) { return replay.user_name; }
 
@@ -38,201 +38,201 @@ auto bounded_increment(CounterUpdate update) noexcept -> std::int64_t {
 }
 
 auto StgControlScript::Func_SaveCommonDataAreaA1(std::wstring const& area) -> bool {
-  if (!systemController_) return {};
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-  if (infoSystem == nullptr) return {};
+  if (!system_controller_) return {};
+  std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
+  if (info_system == nullptr) return {};
 
-  std::string              sArea             = to_mbcs(area);
-  ScriptCommonDataManager* commonDataManager = GetCommonDataManager();
-  if (commonDataManager == nullptr) return {};
-  std::shared_ptr<ScriptCommonData> commonData = commonDataManager->GetData(sArea);
-  if (commonData == nullptr) return false;
+  std::string              s_area             = to_mbcs(area);
+  ScriptCommonDataManager* common_data_manager = get_common_data_manager();
+  if (common_data_manager == nullptr) return {};
+  std::shared_ptr<ScriptCommonData> shared_area = common_data_manager->get_data(s_area);
+  if (shared_area == nullptr) return false;
 
-  auto const main_info = infoSystem->GetMainScriptInformation();
+  auto const main_info = info_system->get_main_script_information();
   if (main_info == nullptr) return {};
-  std::wstring pathMain = main_info->GetScriptPath();
-  std::wstring pathSave = EPathProperty::GetCommonDataPath(pathMain, area);
-  std::wstring dirSave  = PathProperty::GetFileDirectory(pathSave);
+  std::wstring path_main = main_info->get_script_path();
+  std::wstring path_save = EPathProperty::get_common_data_path(path_main, area);
+  std::wstring dir_save  = PathProperty::get_file_directory(path_save);
 
-  File fDir(dirSave);
-  if (!stg_directory(fDir)) return false;
+  File f_dir(dir_save);
+  if (!stg_directory(f_dir)) return false;
 
   RecordBuffer record;
-  if (!commonData->WriteRecord(record)) return false;
-  bool res = record.WriteToFile(pathSave);
+  if (!shared_area->write_record(record)) return false;
+  bool res = record.write_to_file(path_save);
 
   return res;
 }
 
 auto StgControlScript::Func_LoadCommonDataAreaA1(std::wstring const& area) -> bool {
-  if (!systemController_) return {};
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-  if (infoSystem == nullptr) return {};
+  if (!system_controller_) return {};
+  std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
+  if (info_system == nullptr) return {};
 
-  std::string              sArea             = to_mbcs(area);
-  ScriptCommonDataManager* commonDataManager = GetCommonDataManager();
-  if (commonDataManager == nullptr) return {};
+  std::string              s_area             = to_mbcs(area);
+  ScriptCommonDataManager* common_data_manager = get_common_data_manager();
+  if (common_data_manager == nullptr) return {};
 
-  auto const main_info = infoSystem->GetMainScriptInformation();
+  auto const main_info = info_system->get_main_script_information();
   if (main_info == nullptr) return {};
-  std::wstring pathMain = main_info->GetScriptPath();
-  std::wstring pathSave = EPathProperty::GetCommonDataPath(pathMain, area);
+  std::wstring path_main = main_info->get_script_path();
+  std::wstring path_save = EPathProperty::get_common_data_path(path_main, area);
   RecordBuffer record;
-  bool         res = record.ReadFromFile(pathSave);
+  bool         res = record.read_from_file(path_save);
   if (!res) return false;
 
-  std::shared_ptr<ScriptCommonData> commonData = std::make_unique<ScriptCommonData>();
-  if (commonData == nullptr) return {};
-  if (!commonData->ReadRecord(record)) return false;
-  commonDataManager->SetData(sArea, commonData);
+  std::shared_ptr<ScriptCommonData> shared_area = std::make_unique<ScriptCommonData>();
+  if (shared_area == nullptr) return {};
+  if (!shared_area->read_record(record)) return false;
+  common_data_manager->set_data(s_area, shared_area);
 
   return true;
 }
 
 auto StgControlScript::Func_SaveCommonDataAreaA2(SaveCommonDataAreaA2Args const& params) -> bool {
-  auto& [area_name, pathSave] = params;
-  if (!systemController_) return {};
+  auto& [area_name, path_save] = params;
+  if (!system_controller_) return {};
 
   std::string              area              = to_mbcs(area_name);
-  ScriptCommonDataManager* commonDataManager = GetCommonDataManager();
-  if (commonDataManager == nullptr) return {};
-  std::shared_ptr<ScriptCommonData> commonData = commonDataManager->GetData(area);
-  if (commonData == nullptr) return false;
+  ScriptCommonDataManager* common_data_manager = get_common_data_manager();
+  if (common_data_manager == nullptr) return {};
+  std::shared_ptr<ScriptCommonData> shared_area = common_data_manager->get_data(area);
+  if (shared_area == nullptr) return false;
 
-  std::wstring dirSave = PathProperty::GetFileDirectory(pathSave);
+  std::wstring dir_save = PathProperty::get_file_directory(path_save);
 
-  File fDir(dirSave);
-  if (!stg_directory(fDir)) return false;
+  File f_dir(dir_save);
+  if (!stg_directory(f_dir)) return false;
 
   RecordBuffer record;
-  if (!commonData->WriteRecord(record)) return false;
-  bool res = record.WriteToFile(pathSave, "RecordBufferFile", false);
+  if (!shared_area->write_record(record)) return false;
+  bool res = record.write_to_file(path_save, "RecordBufferFile", false);
 
   return res;
 }
 
 auto StgControlScript::Func_LoadCommonDataAreaA2(LoadCommonDataAreaA2Args const& params) -> bool {
-  auto& [area_name, pathSave] = params;
-  if (!systemController_) return {};
+  auto& [area_name, path_save] = params;
+  if (!system_controller_) return {};
 
   std::string              area              = to_mbcs(area_name);
-  ScriptCommonDataManager* commonDataManager = GetCommonDataManager();
-  if (commonDataManager == nullptr) return {};
+  ScriptCommonDataManager* common_data_manager = get_common_data_manager();
+  if (common_data_manager == nullptr) return {};
 
   RecordBuffer record;
-  bool         res = record.ReadFromFile(pathSave);
+  bool         res = record.read_from_file(path_save);
   if (!res) return false;
 
-  std::shared_ptr<ScriptCommonData> commonData = std::make_unique<ScriptCommonData>();
-  if (commonData == nullptr) return {};
-  if (!commonData->ReadRecord(record)) return false;
-  commonDataManager->SetData(area, commonData);
+  std::shared_ptr<ScriptCommonData> shared_area = std::make_unique<ScriptCommonData>();
+  if (shared_area == nullptr) return {};
+  if (!shared_area->read_record(record)) return false;
+  common_data_manager->set_data(area, shared_area);
 
   return true;
 }
 
 auto StgControlScript::Func_AddVirtualKey(AddVirtualKeyArgs params) -> void {
-  auto& [id, key, padButton] = params;
+  auto& [id, key, gamepad_button] = params;
   if (!stg_input()) return;
   EDirectInput* input    = stg_input();
-  int           padIndex = input->GetPadIndex();
+  int           pad_index = input->GetPadIndex();
 
-  std::shared_ptr<VirtualKey> vkey = stg_make<VirtualKey>(key, padIndex, padButton);
+  std::shared_ptr<VirtualKey> vkey = stg_make<VirtualKey>(key, pad_index, gamepad_button);
   if (vkey == nullptr) return;
-  input->AddKeyMap(id, vkey);
+  input->add_key_map(id, vkey);
 }
 
 auto StgControlScript::Func_AddReplayTargetVirtualKey(int id) -> void {
-  if (!systemController_) return;
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-  if (infoSystem == nullptr) return;
-  StgStageController* stageController = systemController_->GetStageController();
+  if (!system_controller_) return;
+  std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
+  if (info_system == nullptr) return;
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
 
-  infoSystem->AddReplayTargetKey(id);
-  if (stageController != nullptr) {
-    auto keyReplayManager = stageController->GetKeyReplayManager();
-    if (keyReplayManager != nullptr) keyReplayManager->AddTarget(id);
+  info_system->add_replay_target_key(id);
+  if (stage_controller != nullptr) {
+    auto key_replay_manager = stage_controller->get_key_replay_manager();
+    if (key_replay_manager != nullptr) key_replay_manager->add_target(id);
   }
 }
 
 auto StgControlScript::Func_SetSkipModeKey(int id) -> void {
   if (!stg_fps()) return;
-  EFpsController* fpsController = stg_fps();
-  fpsController->SetFastModeKey(id);
+  EFpsController* fps_controller = stg_fps();
+  fps_controller->set_fast_mode_key(id);
 }
 
 auto StgControlScript::Func_GetScore() -> double {
-  if (!systemController_) return {};
-  StgStageController* stageController = systemController_->GetStageController();
-  if (stageController == nullptr) return 0.0;
+  if (!system_controller_) return {};
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
+  if (stage_controller == nullptr) return 0.0;
 
-  auto info = stageController->GetStageInformation();
-  return info == nullptr ? 0. : static_cast<double>(info->GetScore());
+  auto info = stage_controller->get_stage_information();
+  return info == nullptr ? 0. : static_cast<double>(info->get_score());
 }
 
 auto StgControlScript::Func_AddScore(double inc) -> void {
-  if (!systemController_) return;
-  StgStageController* stageController = systemController_->GetStageController();
-  if (stageController == nullptr) return;
+  if (!system_controller_) return;
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
+  if (stage_controller == nullptr) return;
 
-  auto info = stageController->GetStageInformation();
-  if (info != nullptr) info->AddScore(bounded_increment({info->GetScore(), inc}));
+  auto info = stage_controller->get_stage_information();
+  if (info != nullptr) info->add_score(bounded_increment({info->get_score(), inc}));
 }
 
 auto StgControlScript::Func_GetGraze() -> double {
-  if (!systemController_) return {};
-  StgStageController* stageController = systemController_->GetStageController();
-  if (stageController == nullptr) return 0.0;
+  if (!system_controller_) return {};
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
+  if (stage_controller == nullptr) return 0.0;
 
-  auto info = stageController->GetStageInformation();
-  return info == nullptr ? 0. : static_cast<double>(info->GetGraze());
+  auto info = stage_controller->get_stage_information();
+  return info == nullptr ? 0. : static_cast<double>(info->get_graze());
 }
 
 auto StgControlScript::Func_AddGraze(double inc) -> void {
-  if (!systemController_) return;
-  StgStageController* stageController = systemController_->GetStageController();
-  if (stageController == nullptr) return;
+  if (!system_controller_) return;
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
+  if (stage_controller == nullptr) return;
 
-  auto info = stageController->GetStageInformation();
-  if (info != nullptr) info->AddGraze(bounded_increment({info->GetGraze(), inc}));
+  auto info = stage_controller->get_stage_information();
+  if (info != nullptr) info->add_graze(bounded_increment({info->get_graze(), inc}));
 }
 
 auto StgControlScript::Func_GetPoint() -> double {
-  if (!systemController_) return {};
-  StgStageController* stageController = systemController_->GetStageController();
-  if (stageController == nullptr) return 0.0;
+  if (!system_controller_) return {};
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
+  if (stage_controller == nullptr) return 0.0;
 
-  auto info = stageController->GetStageInformation();
-  return info == nullptr ? 0. : static_cast<double>(info->GetPoint());
+  auto info = stage_controller->get_stage_information();
+  return info == nullptr ? 0. : static_cast<double>(info->get_point());
 }
 
 auto StgControlScript::Func_AddPoint(double inc) -> void {
-  if (!systemController_) return;
-  StgStageController* stageController = systemController_->GetStageController();
-  if (stageController == nullptr) return;
+  if (!system_controller_) return;
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
+  if (stage_controller == nullptr) return;
 
-  auto info = stageController->GetStageInformation();
-  if (info != nullptr) info->AddPoint(bounded_increment({info->GetPoint(), inc}));
+  auto info = stage_controller->get_stage_information();
+  if (info != nullptr) info->increase_points(bounded_increment({info->get_point(), inc}));
 }
 
 auto StgControlScript::Func_IsReplay() -> bool {
-  if (!systemController_) return {};
-  StgStageController* stageController = systemController_->GetStageController();
-  if (stageController == nullptr) return false;
+  if (!system_controller_) return {};
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
+  if (stage_controller == nullptr) return false;
 
-  auto const stage_info = stageController->GetStageInformation();
+  auto const stage_info = stage_controller->get_stage_information();
   if (stage_info == nullptr) return {};
-  bool res = stage_info->IsReplay();
+  bool res = stage_info->is_replay();
   return res;
 }
 
 auto StgControlScript::Func_AddArchiveFile(ScriptValue const& path) -> bool {
   if (!stg_files(*this)) return {};
   auto* files = stg_files(*this);
-  auto  epoch = files->MountEpoch();
+  auto  epoch = files->mount_epoch();
   if (archive_epoch_ == epoch && archive_key_.shares(path)) return true;
   auto raw = path.as_string();
-  if (!files->IsArchiveMounted(raw) && !files->AddArchiveFile(raw, &epoch)) return false;
+  if (!files->is_archive_mounted(raw) && !files->add_archive_file(raw, &epoch)) return false;
   archive_key_   = path;
   archive_epoch_ = epoch;
   return true;
@@ -240,169 +240,169 @@ auto StgControlScript::Func_AddArchiveFile(ScriptValue const& path) -> bool {
 
 auto StgControlScript::Func_GetCurrentFps() -> double {
   if (!stg_fps()) return {};
-  EFpsController* fpsController = stg_fps();
-  double          res           = fpsController->GetCurrentWorkFps();
+  EFpsController* fps_controller = stg_fps();
+  double          res           = fps_controller->get_current_work_fps();
   return res;
 }
 
 auto StgControlScript::Func_GetStageTime() -> double {
-  if (!systemController_) return {};
-  StgStageController* stageController = systemController_->GetStageController();
-  if (stageController == nullptr) return 0.0;
+  if (!system_controller_) return {};
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
+  if (stage_controller == nullptr) return 0.0;
 
-  std::shared_ptr<StgStageInformation> infoStage = stageController->GetStageInformation();
-  if (infoStage == nullptr) return {};
+  std::shared_ptr<StgStageInformation> info_stage = stage_controller->get_stage_information();
+  if (info_stage == nullptr) return {};
   int time = static_cast<int>(stg_ticks());
 
-  int    timeStart = infoStage->GetStageStartTime();
-  double res       = timeStart > 0 ? time - timeStart : 0;
+  int    time_start = info_stage->get_stage_start_time();
+  double res       = time_start > 0 ? time - time_start : 0;
   return res;
 }
 
 auto StgControlScript::Func_GetStageTimeF() -> double {
-  if (!systemController_) return {};
-  StgStageController* stageController = systemController_->GetStageController();
-  if (stageController == nullptr) return 0.0;
+  if (!system_controller_) return {};
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
+  if (stage_controller == nullptr) return 0.0;
 
-  std::shared_ptr<StgStageInformation> infoStage = stageController->GetStageInformation();
-  if (infoStage == nullptr) return {};
-  double res = infoStage->GetCurrentFrame();
+  std::shared_ptr<StgStageInformation> info_stage = stage_controller->get_stage_information();
+  if (info_stage == nullptr) return {};
+  double res = info_stage->get_current_frame();
   return res;
 }
 
 auto StgControlScript::Func_GetPackageTime() -> double {
-  if (!systemController_) return {};
-  StgPackageController* packageController = systemController_->GetPackageController();
-  if (packageController == nullptr) return 0.0;
+  if (!system_controller_) return {};
+  StgPackageController* package_controller = system_controller_->get_package_controller();
+  if (package_controller == nullptr) return 0.0;
 
-  std::shared_ptr<StgPackageInformation> infoPackage = packageController->GetPackageInformation();
-  if (infoPackage == nullptr) return {};
+  std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
+  if (info_package == nullptr) return {};
   int time = static_cast<int>(stg_ticks());
 
-  int    timeStart = infoPackage->GetPackageStartTime();
-  double res       = timeStart > 0 ? time - timeStart : 0;
+  int    time_start = info_package->get_package_start_time();
+  double res       = time_start > 0 ? time - time_start : 0;
   return res;
 }
 
 auto StgControlScript::Func_GetStgFrameLeft() -> double {
-  if (!systemController_) return {};
-  StgStageController* stageController = systemController_->GetStageController();
+  if (!system_controller_) return {};
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
 
   double res = 0;
-  if (stageController != nullptr) {
-    auto const stage_info = stageController->GetStageInformation();
+  if (stage_controller != nullptr) {
+    auto const stage_info = stage_controller->get_stage_information();
     if (stage_info == nullptr) return {};
-    RECT rect = stage_info->GetStgFrameRect();
+    RECT rect = stage_info->get_stg_frame_rect();
     res       = rect.left;
   }
   return res;
 }
 
 auto StgControlScript::Func_GetStgFrameTop() -> double {
-  if (!systemController_) return {};
-  StgStageController* stageController = systemController_->GetStageController();
+  if (!system_controller_) return {};
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
 
   double res = 0;
-  if (stageController != nullptr) {
-    auto const stage_info = stageController->GetStageInformation();
+  if (stage_controller != nullptr) {
+    auto const stage_info = stage_controller->get_stage_information();
     if (stage_info == nullptr) return {};
-    RECT rect = stage_info->GetStgFrameRect();
+    RECT rect = stage_info->get_stg_frame_rect();
     res       = rect.top;
   }
   return res;
 }
 
 auto StgControlScript::Func_GetStgFrameWidth() -> double {
-  if (!systemController_) return {};
-  StgStageController* stageController = systemController_->GetStageController();
+  if (!system_controller_) return {};
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
 
   double res = 0;
-  if (stageController != nullptr) {
-    auto const stage_info = stageController->GetStageInformation();
+  if (stage_controller != nullptr) {
+    auto const stage_info = stage_controller->get_stage_information();
     if (stage_info == nullptr) return {};
-    RECT rect = stage_info->GetStgFrameRect();
+    RECT rect = stage_info->get_stg_frame_rect();
     res       = rect.right - rect.left;
   }
   return res;
 }
 
 auto StgControlScript::Func_GetStgFrameHeight() -> double {
-  if (!systemController_) return {};
-  StgStageController* stageController = systemController_->GetStageController();
+  if (!system_controller_) return {};
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
 
   double res = 0;
-  if (stageController != nullptr) {
-    auto const stage_info = stageController->GetStageInformation();
+  if (stage_controller != nullptr) {
+    auto const stage_info = stage_controller->get_stage_information();
     if (stage_info == nullptr) return {};
-    RECT rect = stage_info->GetStgFrameRect();
+    RECT rect = stage_info->get_stg_frame_rect();
     res       = rect.bottom - rect.top;
   }
   return res;
 }
 
 auto StgControlScript::Func_GetMainPackageScriptPath() -> std::wstring {
-  if (!systemController_) return {};
-  StgPackageController* packageController = systemController_->GetPackageController();
+  if (!system_controller_) return {};
+  StgPackageController* package_controller = system_controller_->get_package_controller();
 
   std::wstring path;
-  if (packageController != nullptr) {
-    auto const package_info = packageController->GetPackageInformation();
+  if (package_controller != nullptr) {
+    auto const package_info = package_controller->get_package_information();
     if (package_info == nullptr) return {};
-    std::shared_ptr<ScriptInformation> infoScript = package_info->GetMainScriptInformation();
-    if (infoScript == nullptr) return {};
-    path = infoScript->GetScriptPath();
+    std::shared_ptr<ScriptInformation> info_script = package_info->get_main_script_information();
+    if (info_script == nullptr) return {};
+    path = info_script->get_script_path();
   }
 
   return path;
 }
 
 auto StgControlScript::Func_GetScriptPathList(GetScriptPathListArgs params) -> std::vector<std::wstring> {
-  auto& [dir, typeScript] = params;
-  std::vector<std::wstring> listRes;
-  dir = PathProperty::GetFileDirectory(dir);
+  auto& [dir, type_script] = params;
+  std::vector<std::wstring> list_res;
+  dir = PathProperty::get_file_directory(dir);
 
-  std::vector<std::wstring> listFile = File::GetFilePathList(dir);
-  for (int iFile = 0; std::cmp_less(iFile, listFile.size()); iFile++) {
-    std::wstring path = listFile[iFile];
+  std::vector<std::wstring> list_file = File::get_file_path_list(dir);
+  for (int i_file = 0; std::cmp_less(i_file, list_file.size()); i_file++) {
+    std::wstring path = list_file[i_file];
 
-    std::wstring ext = PathProperty::GetFileExtension(path);
-    if (ScriptInformation::IsExcludeExtension(ext)) continue;
+    std::wstring ext = PathProperty::get_file_extension(path);
+    if (ScriptInformation::is_exclude_extension(ext)) continue;
 
-    path = PathProperty::GetUnique(path);
-    std::shared_ptr<ScriptInformation> infoScript =
-      ScriptInformation::CreateScriptInformation(client_ports(), path, true);
-    if (infoScript == nullptr) continue;
-    if (typeScript != TYPE_SCRIPT_ALL && typeScript != infoScript->GetType()) continue;
+    path = PathProperty::get_unique(path);
+    std::shared_ptr<ScriptInformation> info_script =
+      ScriptInformation::create_script_information(client_ports(), path, true);
+    if (info_script == nullptr) continue;
+    if (type_script != TYPE_SCRIPT_ALL && type_script != info_script->type_code()) continue;
 
-    mapScriptInfo_[path] = infoScript;
-    listRes.push_back(path);
+    map_script_info_[path] = info_script;
+    list_res.push_back(path);
   }
 
-  return listRes;
+  return list_res;
 }
 
 auto StgControlScript::Func_GetScriptInfoA1(GetScriptInfoA1Args const& params) -> ScriptValue {
   auto& [path, type]                            = params;
-  std::shared_ptr<ScriptInformation> infoScript = nullptr;
-  if (mapScriptInfo_.find(path) != mapScriptInfo_.end()) infoScript = mapScriptInfo_[path];
+  std::shared_ptr<ScriptInformation> info_script = nullptr;
+  if (map_script_info_.find(path) != map_script_info_.end()) info_script = map_script_info_[path];
   else {
-    infoScript           = ScriptInformation::CreateScriptInformation(client_ports(), path, true);
-    mapScriptInfo_[path] = infoScript;
+    info_script           = ScriptInformation::create_script_information(client_ports(), path, true);
+    map_script_info_[path] = info_script;
   }
-  if (infoScript == nullptr) {
-    RaiseError(ErrorUtility::GetFileNotFoundErrorMessage(path));
+  if (info_script == nullptr) {
+    report_script_error(ErrorUtility::get_file_not_found_error_message(path));
     return {};
   }
 
   ScriptValue res;
   switch (type) {
-  case INFO_SCRIPT_TYPE       : res = CreateRealValue(infoScript->GetType()); break;
-  case INFO_SCRIPT_PATH       : res = CreateStringValue(infoScript->GetScriptPath()); break;
-  case INFO_SCRIPT_ID         : res = CreateStringValue(infoScript->GetID()); break;
-  case INFO_SCRIPT_TITLE      : res = CreateStringValue(infoScript->GetTitle()); break;
-  case INFO_SCRIPT_TEXT       : res = CreateStringValue(infoScript->GetText()); break;
-  case INFO_SCRIPT_IMAGE      : res = CreateStringValue(infoScript->GetImagePath()); break;
-  case INFO_SCRIPT_REPLAY_NAME: res = CreateStringValue(infoScript->GetReplayName()); break;
+  case INFO_SCRIPT_TYPE       : res = create_real_value(info_script->type_code()); break;
+  case INFO_SCRIPT_PATH       : res = create_string_value(info_script->get_script_path()); break;
+  case INFO_SCRIPT_ID         : res = create_string_value(info_script->id_value()); break;
+  case INFO_SCRIPT_TITLE      : res = create_string_value(info_script->get_title()); break;
+  case INFO_SCRIPT_TEXT       : res = create_string_value(info_script->get_text()); break;
+  case INFO_SCRIPT_IMAGE      : res = create_string_value(info_script->get_image_path()); break;
+  case INFO_SCRIPT_REPLAY_NAME: res = create_string_value(info_script->get_replay_name()); break;
   default                     : break;
   }
 
@@ -410,344 +410,344 @@ auto StgControlScript::Func_GetScriptInfoA1(GetScriptInfoA1Args const& params) -
 }
 
 auto StgControlScript::Func_ClearInvalidRenderPriority() -> void {
-  if (!systemController_) return;
-  StgSystemController* systemController = systemController_;
-  if (systemController == nullptr) return;
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
-  if (infoSystem == nullptr) return;
-  infoSystem->SetInvalidRenderPriority(-1, -1);
+  if (!system_controller_) return;
+  StgSystemController* system_controller = system_controller_;
+  if (system_controller == nullptr) return;
+  std::shared_ptr<StgSystemInformation> info_system = system_controller->get_system_information();
+  if (info_system == nullptr) return;
+  info_system->set_invalid_render_priority(-1, -1);
 }
 
 auto StgControlScript::Func_SetInvalidRenderPriorityA1(SetInvalidRenderPriorityA1Args params) -> void {
-  auto& [priMin, priMax] = params;
-  if (!systemController_) return;
-  StgSystemController* systemController = systemController_;
-  if (systemController == nullptr) return;
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController->GetSystemInformation();
-  if (infoSystem == nullptr) return;
+  auto& [pri_min, pri_max] = params;
+  if (!system_controller_) return;
+  StgSystemController* system_controller = system_controller_;
+  if (system_controller == nullptr) return;
+  std::shared_ptr<StgSystemInformation> info_system = system_controller->get_system_information();
+  if (info_system == nullptr) return;
 
-  infoSystem->SetInvalidRenderPriority(priMin, priMax);
+  info_system->set_invalid_render_priority(pri_min, pri_max);
 }
 
 auto StgControlScript::Func_GetReservedRenderTargetName(int index) -> std::wstring {
   if (!stg_textures()) return {};
-  ETextureManager* textureManager = stg_textures();
-  std::wstring     name           = textureManager->GetReservedRenderTargetName(index);
+  ETextureManager* texture_manager = stg_textures();
+  std::wstring     name           = texture_manager->get_reserved_render_target_name(index);
 
   return name;
 }
 
 auto StgControlScript::Func_RenderToTextureA1(RenderToTextureA1Args const& params) -> void {
-  auto& [name, priMin, priMax, bClear] = params;
-  if (!systemController_) return;
+  auto& [name, pri_min, pri_max, b_clear] = params;
+  if (!system_controller_) return;
   if (!ports_.services.graphics || !ports_.graphics) return;
   if (!stg_textures()) return;
   if (!ports_.graphics->rendering()) return;
-  ETextureManager*     textureManager   = stg_textures();
-  StgSystemController* systemController = systemController_;
-  if (systemController == nullptr) return;
+  ETextureManager*     texture_manager   = stg_textures();
+  StgSystemController* system_controller = system_controller_;
+  if (system_controller == nullptr) return;
 
   DirectGraphics*          graphics = static_cast<DirectGraphics*>(ports_.graphics);
   std::shared_ptr<Texture> texture  = find_texture(name);
-  if (texture == nullptr) texture = textureManager->GetTexture(name);
-  if (texture == nullptr && textureManager->IsDataExists(name)) {
+  if (texture == nullptr) texture = texture_manager->get_texture(name);
+  if (texture == nullptr && texture_manager->is_data_exists(name)) {
     texture = stg_make<Texture>();
     if (texture == nullptr) return;
-    if (!texture->CreateRenderTarget(name)) return;
+    if (!texture->create_target_texture(name)) return;
   }
   if (texture == nullptr) return;
 
-  graphics->SetRenderTarget(texture);
-  graphics->BeginScene(bClear);
+  graphics->set_render_target(texture);
+  graphics->begin_scene(b_clear);
 
-  systemController->RenderScriptObject(priMin, priMax);
+  system_controller->render_script_object(pri_min, pri_max);
 
-  graphics->EndScene();
-  graphics->SetRenderTarget(nullptr);
+  graphics->end_scene();
+  graphics->set_render_target(nullptr);
 }
 
 auto StgControlScript::Func_RenderToTextureB1(RenderToTextureB1Args const& params) -> void {
-  auto& [name, id, bClear] = params;
+  auto& [name, id, b_clear] = params;
   if (!ports_.services.graphics || !ports_.graphics) return;
   if (!stg_textures()) return;
   if (!ports_.graphics->rendering()) return;
-  ETextureManager* textureManager = stg_textures();
+  ETextureManager* texture_manager = stg_textures();
 
-  auto*                 raw = GetObjectPointer(id);
-  DxScriptRenderObject* obj = raw ? raw->RenderPart() : nullptr;
+  auto*                 raw = get_object_pointer(id);
+  DxScriptRenderObject* obj = raw ? raw->render_part() : nullptr;
   if (obj == nullptr && !Objects().Sprite(id)) return;
 
   DirectGraphics*          graphics = static_cast<DirectGraphics*>(ports_.graphics);
   std::shared_ptr<Texture> texture  = find_texture(name);
-  if (texture == nullptr) texture = textureManager->GetTexture(name);
+  if (texture == nullptr) texture = texture_manager->get_texture(name);
 
-  if (texture == nullptr && textureManager->IsDataExists(name)) {
+  if (texture == nullptr && texture_manager->is_data_exists(name)) {
     texture = stg_make<Texture>();
     if (texture == nullptr) return;
-    if (!texture->CreateRenderTarget(name)) return;
+    if (!texture->create_target_texture(name)) return;
   }
   if (texture == nullptr) return;
 
-  graphics->SetRenderTarget(texture);
-  graphics->BeginScene(bClear);
+  graphics->set_render_target(texture);
+  graphics->begin_scene(b_clear);
 
-  if (obj) obj->Render();
-  else Objects().DrawSprite(static_cast<unsigned>(id));
+  if (obj) obj->render_frame();
+  else Objects().draw_sprite(static_cast<unsigned>(id));
 
-  graphics->EndScene();
-  graphics->SetRenderTarget(nullptr);
+  graphics->end_scene();
+  graphics->set_render_target(nullptr);
 }
 
 auto StgControlScript::Func_SaveSnapShotA1(std::wstring const& path) -> void {
-  if (!systemController_) return;
+  if (!system_controller_) return;
   if (!ports_.services.graphics || !ports_.graphics) return;
   if (!stg_textures()) return;
   if (!ports_.graphics->rendering()) return;
-  ETextureManager*     textureManager   = stg_textures();
-  StgSystemController* systemController = systemController_;
-  if (systemController == nullptr) return;
+  ETextureManager*     texture_manager   = stg_textures();
+  StgSystemController* system_controller = system_controller_;
+  if (system_controller == nullptr) return;
 
   DirectGraphics*          graphics = static_cast<DirectGraphics*>(ports_.graphics);
-  std::shared_ptr<Texture> texture  = textureManager->GetTexture(TextureManager::TARGET_TRANSITION);
+  std::shared_ptr<Texture> texture  = texture_manager->get_texture(TextureManager::TARGET_TRANSITION);
   if (texture == nullptr) return;
 
-  graphics->SetRenderTarget(texture);
-  graphics->BeginScene(true);
-  systemController->RenderScriptObject(0, 100);
-  graphics->EndScene();
-  graphics->SetRenderTarget(nullptr);
+  graphics->set_render_target(texture);
+  graphics->begin_scene(true);
+  system_controller->render_script_object(0, 100);
+  graphics->end_scene();
+  graphics->set_render_target(nullptr);
 
-  std::wstring dir = PathProperty::GetFileDirectory(path);
-  File         fDir(dir);
-  if (!stg_directory(fDir)) return;
+  std::wstring dir = PathProperty::get_file_directory(path);
+  File         f_dir(dir);
+  if (!stg_directory(f_dir)) return;
 
-  RECT rect = {0, 0, graphics->GetScreenWidth(), graphics->GetScreenHeight()};
+  RECT rect = {0, 0, graphics->get_screen_width(), graphics->get_screen_height()};
   ports_.graphics->save_surface(texture.get(), path, &rect);
 }
 
 auto StgControlScript::Func_SaveSnapShotA2(SaveSnapShotA2Args const& params) -> void {
-  auto& [path, rcLeft, rcTop, rcRight, rcBottom] = params;
-  if (!systemController_) return;
+  auto& [path, rc_left, rc_top, rc_right, rc_bottom] = params;
+  if (!system_controller_) return;
   if (!ports_.services.graphics || !ports_.graphics) return;
   if (!stg_textures()) return;
   if (!ports_.graphics->rendering()) return;
-  ETextureManager*     textureManager   = stg_textures();
-  StgSystemController* systemController = systemController_;
-  if (systemController == nullptr) return;
+  ETextureManager*     texture_manager   = stg_textures();
+  StgSystemController* system_controller = system_controller_;
+  if (system_controller == nullptr) return;
 
   DirectGraphics*          graphics = static_cast<DirectGraphics*>(ports_.graphics);
-  std::shared_ptr<Texture> texture  = textureManager->GetTexture(TextureManager::TARGET_TRANSITION);
+  std::shared_ptr<Texture> texture  = texture_manager->get_texture(TextureManager::TARGET_TRANSITION);
   if (texture == nullptr) return;
 
-  graphics->SetRenderTarget(texture);
-  graphics->BeginScene(true);
-  systemController->RenderScriptObject(0, 100);
-  graphics->EndScene();
-  graphics->SetRenderTarget(nullptr);
+  graphics->set_render_target(texture);
+  graphics->begin_scene(true);
+  system_controller->render_script_object(0, 100);
+  graphics->end_scene();
+  graphics->set_render_target(nullptr);
 
-  std::wstring dir = PathProperty::GetFileDirectory(path);
-  File         fDir(dir);
-  if (!stg_directory(fDir)) return;
+  std::wstring dir = PathProperty::get_file_directory(path);
+  File         f_dir(dir);
+  if (!stg_directory(f_dir)) return;
 
-  RECT rect = {rcLeft, rcTop, rcRight, rcBottom};
+  RECT rect = {rc_left, rc_top, rc_right, rc_bottom};
   ports_.graphics->save_surface(texture.get(), path, &rect);
 }
 
 auto StgControlScript::Func_GetPlayerID() -> std::wstring {
-  if (!systemController_) return {};
-  StgStageController* stageController = systemController_->GetStageController();
-  if (stageController == nullptr) return std::wstring();
+  if (!system_controller_) return {};
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
+  if (stage_controller == nullptr) return std::wstring();
 
-  auto const stage_info = stageController->GetStageInformation();
+  auto const stage_info = stage_controller->get_stage_information();
   if (stage_info == nullptr) return {};
-  auto const player_info = stage_info->GetPlayerScriptInformation();
+  auto const player_info = stage_info->get_player_script_information();
   if (player_info == nullptr) return {};
-  std::wstring id = player_info->GetID();
+  std::wstring id = player_info->id_value();
   return id;
 }
 
 auto StgControlScript::Func_GetPlayerReplayName() -> std::wstring {
-  if (!systemController_) return {};
-  StgStageController* stageController = systemController_->GetStageController();
-  if (stageController == nullptr) return std::wstring();
+  if (!system_controller_) return {};
+  StgStageController* stage_controller = system_controller_->get_stage_controller();
+  if (stage_controller == nullptr) return std::wstring();
 
-  auto const stage_info = stageController->GetStageInformation();
+  auto const stage_info = stage_controller->get_stage_information();
   if (stage_info == nullptr) return {};
-  auto const player_info = stage_info->GetPlayerScriptInformation();
+  auto const player_info = stage_info->get_player_script_information();
   if (player_info == nullptr) return {};
-  std::wstring replayName = player_info->GetReplayName();
-  return replayName;
+  std::wstring replay_label = player_info->get_replay_name();
+  return replay_label;
 }
 
 auto StgControlScript::Func_SetPauseScriptPath(std::wstring path) -> void {
-  if (!systemController_) return;
-  std::shared_ptr<StgSystemInformation> info = systemController_->GetSystemInformation();
+  if (!system_controller_) return;
+  std::shared_ptr<StgSystemInformation> info = system_controller_->get_system_information();
 
-  info->SetPauseScriptPath(std::move(path));
+  info->set_pause_script_path(std::move(path));
 }
 
 auto StgControlScript::Func_SetEndSceneScriptPath(std::wstring path) -> void {
-  if (!systemController_) return;
-  std::shared_ptr<StgSystemInformation> info = systemController_->GetSystemInformation();
+  if (!system_controller_) return;
+  std::shared_ptr<StgSystemInformation> info = system_controller_->get_system_information();
 
-  info->SetEndSceneScriptPath(std::move(path));
+  info->set_end_scene_script_path(std::move(path));
 }
 
 auto StgControlScript::Func_SetReplaySaveSceneScriptPath(std::wstring path) -> void {
-  if (!systemController_) return;
-  std::shared_ptr<StgSystemInformation> info = systemController_->GetSystemInformation();
+  if (!system_controller_) return;
+  std::shared_ptr<StgSystemInformation> info = system_controller_->get_system_information();
 
-  info->SetReplaySaveSceneScriptPath(std::move(path));
+  info->set_replay_save_scene_script_path(std::move(path));
 }
 
 auto StgControlScript::Func_GetLoadFreePlayerScriptList() -> double {
-  if (!systemController_) return {};
-  StgControlScriptInformation* infoControlScript = systemController_->GetControlScriptInformation();
-  if (infoControlScript == nullptr) return {};
+  if (!system_controller_) return {};
+  StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
+  if (info_control_script == nullptr) return {};
 
-  infoControlScript->LoadFreePlayerList();
-  std::vector<std::shared_ptr<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
-  int                                             res            = static_cast<int>(listFreePlayer.size());
+  info_control_script->load_free_player_list();
+  std::vector<std::shared_ptr<ScriptInformation>> list_free_player = info_control_script->get_free_player_list();
+  int                                             res            = static_cast<int>(list_free_player.size());
   return res;
 }
 
 auto StgControlScript::Func_GetFreePlayerScriptCount() -> double {
-  if (!systemController_) return {};
-  StgControlScriptInformation* infoControlScript = systemController_->GetControlScriptInformation();
-  if (infoControlScript == nullptr) return {};
-  std::vector<std::shared_ptr<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
+  if (!system_controller_) return {};
+  StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
+  if (info_control_script == nullptr) return {};
+  std::vector<std::shared_ptr<ScriptInformation>> list_free_player = info_control_script->get_free_player_list();
 
-  int res = static_cast<int>(listFreePlayer.size());
+  int res = static_cast<int>(list_free_player.size());
   return res;
 }
 
 auto StgControlScript::Func_GetFreePlayerScriptInfo(GetFreePlayerScriptInfoArgs params) -> ScriptValue {
   auto& [index, type] = params;
-  if (!systemController_) return {};
-  StgControlScriptInformation* infoControlScript = systemController_->GetControlScriptInformation();
-  if (infoControlScript == nullptr) return {};
-  std::vector<std::shared_ptr<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
+  if (!system_controller_) return {};
+  StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
+  if (info_control_script == nullptr) return {};
+  std::vector<std::shared_ptr<ScriptInformation>> list_free_player = info_control_script->get_free_player_list();
 
-  if (index < 0 || std::cmp_greater_equal(index, listFreePlayer.size())) {
-    RaiseError(ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
+  if (index < 0 || std::cmp_greater_equal(index, list_free_player.size())) {
+    report_script_error(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
     return {};
   }
 
-  auto const& infoPlayer = listFreePlayer[index];
-  if (infoPlayer == nullptr) return {};
+  auto const& info_player = list_free_player[index];
+  if (info_player == nullptr) return {};
   ScriptValue res;
   switch (type) {
-  case INFO_SCRIPT_PATH       : res = CreateStringValue(infoPlayer->GetScriptPath()); break;
-  case INFO_SCRIPT_ID         : res = CreateStringValue(infoPlayer->GetID()); break;
-  case INFO_SCRIPT_TITLE      : res = CreateStringValue(infoPlayer->GetTitle()); break;
-  case INFO_SCRIPT_TEXT       : res = CreateStringValue(infoPlayer->GetText()); break;
-  case INFO_SCRIPT_IMAGE      : res = CreateStringValue(infoPlayer->GetImagePath()); break;
-  case INFO_SCRIPT_REPLAY_NAME: res = CreateStringValue(infoPlayer->GetReplayName()); break;
+  case INFO_SCRIPT_PATH       : res = create_string_value(info_player->get_script_path()); break;
+  case INFO_SCRIPT_ID         : res = create_string_value(info_player->id_value()); break;
+  case INFO_SCRIPT_TITLE      : res = create_string_value(info_player->get_title()); break;
+  case INFO_SCRIPT_TEXT       : res = create_string_value(info_player->get_text()); break;
+  case INFO_SCRIPT_IMAGE      : res = create_string_value(info_player->get_image_path()); break;
+  case INFO_SCRIPT_REPLAY_NAME: res = create_string_value(info_player->get_replay_name()); break;
   default                     : break;
   }
   return res;
 }
 
 auto StgControlScript::Func_LoadReplayList() -> void {
-  if (!systemController_) return;
-  StgControlScriptInformation* infoControlScript = systemController_->GetControlScriptInformation();
-  if (infoControlScript == nullptr) return;
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-  if (infoSystem == nullptr) return;
+  if (!system_controller_) return;
+  StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
+  if (info_control_script == nullptr) return;
+  std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
+  if (info_system == nullptr) return;
 
-  auto const main_info = infoSystem->GetMainScriptInformation();
+  auto const main_info = info_system->get_main_script_information();
   if (main_info == nullptr) return;
-  std::wstring pathMainScript = main_info->GetScriptPath();
-  infoControlScript->LoadReplayInformation(pathMainScript);
+  std::wstring path_main_script = main_info->get_script_path();
+  info_control_script->load_replay_information(path_main_script);
 }
 
 auto StgControlScript::Func_GetValidReplayIndices() -> std::vector<double> {
-  if (!systemController_) return {};
-  StgControlScriptInformation* infoControlScript = systemController_->GetControlScriptInformation();
-  if (infoControlScript == nullptr) return {};
-  ReplayInformationManager* replayInfoManager = infoControlScript->GetReplayInformationManager();
-  if (replayInfoManager == nullptr) return {};
+  if (!system_controller_) return {};
+  StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
+  if (info_control_script == nullptr) return {};
+  ReplayInformationManager* replay_info_manager = info_control_script->get_replay_information_manager();
+  if (replay_info_manager == nullptr) return {};
 
-  std::vector<int> listValidIndices = replayInfoManager->GetIndexList();
-  auto             list             = listValidIndices | std::ranges::to<std::vector<double>>();
+  std::vector<int> list_valid_indices = replay_info_manager->get_index_list();
+  auto             list             = list_valid_indices | std::ranges::to<std::vector<double>>();
   return list;
 }
 
 auto StgControlScript::Func_IsValidReplayIndex(int index) -> bool {
-  if (!systemController_) return {};
-  StgControlScriptInformation* infoControlScript = systemController_->GetControlScriptInformation();
-  if (infoControlScript == nullptr) return {};
-  ReplayInformationManager* replayInfoManager = infoControlScript->GetReplayInformationManager();
-  if (replayInfoManager == nullptr) return {};
+  if (!system_controller_) return {};
+  StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
+  if (info_control_script == nullptr) return {};
+  ReplayInformationManager* replay_info_manager = info_control_script->get_replay_information_manager();
+  if (replay_info_manager == nullptr) return {};
 
-  bool res = replayInfoManager->GetInformation(index) != nullptr;
+  bool res = replay_info_manager->get_information(index) != nullptr;
   return res;
 }
 
 auto StgControlScript::Func_GetReplayInfo(GetReplayInfoArgs params) -> ScriptValue {
   auto& [index, type] = params;
-  if (!systemController_) return {};
-  StgControlScriptInformation* infoControlScript = systemController_->GetControlScriptInformation();
-  if (infoControlScript == nullptr) return {};
-  ReplayInformationManager* replayInfoManager = infoControlScript->GetReplayInformationManager();
-  if (replayInfoManager == nullptr) return {};
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-  if (infoSystem == nullptr) return {};
+  if (!system_controller_) return {};
+  StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
+  if (info_control_script == nullptr) return {};
+  ReplayInformationManager* replay_info_manager = info_control_script->get_replay_information_manager();
+  if (replay_info_manager == nullptr) return {};
+  std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
+  if (info_system == nullptr) return {};
 
-  std::shared_ptr<ReplayInformation> replayInfo;
-  if (index == ReplayInformation::INDEX_ACTIVE) replayInfo = infoSystem->GetActiveReplayInformation();
-  else replayInfo = replayInfoManager->GetInformation(index);
+  std::shared_ptr<ReplayInformation> replay_info;
+  if (index == ReplayInformation::INDEX_ACTIVE) replay_info = info_system->get_active_replay_information();
+  else replay_info = replay_info_manager->get_information(index);
 
-  if (replayInfo == nullptr) {
-    RaiseError(ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
+  if (replay_info == nullptr) {
+    report_script_error(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
     return {};
   }
 
   ScriptValue res;
   switch (type) {
-  case REPLAY_FILE_PATH       : res = CreateStringValue(replayInfo->GetPath()); break;
-  case REPLAY_DATE_TIME       : res = CreateStringValue(replayInfo->GetDateAsString()); break;
-  case REPLAY_USER_NAME       : res = CreateStringValue(stg_username(*replayInfo)); break;
-  case REPLAY_TOTAL_SCORE     : res = CreateRealValue(static_cast<double>(replayInfo->GetTotalScore())); break;
-  case REPLAY_FPS_AVERAGE     : res = CreateRealValue(replayInfo->GetAverageFps()); break;
-  case REPLAY_PLAYER_NAME     : res = CreateStringValue(replayInfo->GetPlayerScriptReplayName()); break;
+  case REPLAY_FILE_PATH       : res = create_string_value(replay_info->get_path()); break;
+  case REPLAY_DATE_TIME       : res = create_string_value(replay_info->get_date_as_string()); break;
+  case REPLAY_USER_NAME       : res = create_string_value(stg_username(*replay_info)); break;
+  case REPLAY_TOTAL_SCORE     : res = create_real_value(static_cast<double>(replay_info->get_total_score())); break;
+  case REPLAY_FPS_AVERAGE     : res = create_real_value(replay_info->get_average_fps()); break;
+  case REPLAY_PLAYER_NAME     : res = create_string_value(replay_info->get_player_script_replay_name()); break;
   case REPLAY_STAGE_INDEX_LIST: {
-    std::vector<int>    listStageI = replayInfo->GetStageIndexList();
-    std::vector<double> listStageD;
-    for (int iStage = 0; std::cmp_less(iStage, listStageI.size()); iStage++) {
-      double stage = listStageI[iStage];
-      listStageD.push_back(stage);
+    std::vector<int>    list_stage_i = replay_info->get_stage_index_list();
+    std::vector<double> list_stage_d;
+    for (int i_stage = 0; std::cmp_less(i_stage, list_stage_i.size()); i_stage++) {
+      double stage = list_stage_i[i_stage];
+      list_stage_d.push_back(stage);
     }
-    res = CreateRealArrayValue(listStageD);
+    res = create_real_array_value(list_stage_d);
     break;
   }
   case REPLAY_STAGE_START_SCORE_LIST: {
-    std::vector<int>    listStage = replayInfo->GetStageIndexList();
-    std::vector<double> listScoreD;
-    for (int iStage = 0; std::cmp_less(iStage, listStage.size()); iStage++) {
-      int                                           stage = listStage[iStage];
-      std::shared_ptr<ReplayInformation::StageData> data  = replayInfo->GetStageData(stage);
+    std::vector<int>    list_stage = replay_info->get_stage_index_list();
+    std::vector<double> list_score_d;
+    for (int i_stage = 0; std::cmp_less(i_stage, list_stage.size()); i_stage++) {
+      int                                           stage = list_stage[i_stage];
+      std::shared_ptr<ReplayInformation::StageData> data  = replay_info->get_stage_data(stage);
 
-      double score = static_cast<double>(data->GetStartScore());
-      listScoreD.push_back(score);
+      double score = static_cast<double>(data->get_start_score());
+      list_score_d.push_back(score);
     }
-    res = CreateRealArrayValue(listScoreD);
+    res = create_real_array_value(list_score_d);
     break;
   }
   case REPLAY_STAGE_LAST_SCORE_LIST: {
-    std::vector<int>    listStage = replayInfo->GetStageIndexList();
-    std::vector<double> listScoreD;
-    for (int iStage = 0; std::cmp_less(iStage, listStage.size()); iStage++) {
-      int                                           stage = listStage[iStage];
-      std::shared_ptr<ReplayInformation::StageData> data  = replayInfo->GetStageData(stage);
+    std::vector<int>    list_stage = replay_info->get_stage_index_list();
+    std::vector<double> list_score_d;
+    for (int i_stage = 0; std::cmp_less(i_stage, list_stage.size()); i_stage++) {
+      int                                           stage = list_stage[i_stage];
+      std::shared_ptr<ReplayInformation::StageData> data  = replay_info->get_stage_data(stage);
 
-      double score = static_cast<double>(data->GetLastScore());
-      listScoreD.push_back(score);
+      double score = static_cast<double>(data->get_last_score());
+      list_score_d.push_back(score);
     }
-    res = CreateRealArrayValue(listScoreD);
+    res = create_real_array_value(list_score_d);
     break;
   }
-  case REPLAY_COMMENT: res = CreateStringValue(replayInfo->GetComment()); break;
+  case REPLAY_COMMENT: res = create_string_value(replay_info->get_comment()); break;
   default            : break;
   }
   return res;
@@ -755,111 +755,111 @@ auto StgControlScript::Func_GetReplayInfo(GetReplayInfoArgs params) -> ScriptVal
 
 auto StgControlScript::Func_SetReplayInfo(SetReplayInfoArgs params) -> void {
   auto& [type, data] = params;
-  if (!systemController_) return;
-  StgControlScriptInformation* infoControlScript = systemController_->GetControlScriptInformation();
-  if (infoControlScript == nullptr) return;
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-  if (infoSystem == nullptr) return;
-  std::shared_ptr<ReplayInformation> replayInfo = infoSystem->GetActiveReplayInformation();
-  if (replayInfo == nullptr) return RaiseError(L"save target replay not found");
+  if (!system_controller_) return;
+  StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
+  if (info_control_script == nullptr) return;
+  std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
+  if (info_system == nullptr) return;
+  std::shared_ptr<ReplayInformation> replay_info = info_system->get_active_replay_information();
+  if (replay_info == nullptr) return report_script_error(L"save target replay not found");
 
   switch (type) {
-  case REPLAY_COMMENT: replayInfo->SetComment(data.as_string()); break;
+  case REPLAY_COMMENT: replay_info->set_comment(data.as_string()); break;
   default            : break;
   }
 }
 
 auto StgControlScript::Func_GetReplayUserData(GetReplayUserDataArgs const& params) -> ScriptValue {
   auto& [index, field] = params;
-  if (!systemController_) return {};
-  StgControlScriptInformation* infoControlScript = systemController_->GetControlScriptInformation();
-  if (infoControlScript == nullptr) return {};
-  ReplayInformationManager* replayInfoManager = infoControlScript->GetReplayInformationManager();
-  if (replayInfoManager == nullptr) return {};
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-  if (infoSystem == nullptr) return {};
+  if (!system_controller_) return {};
+  StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
+  if (info_control_script == nullptr) return {};
+  ReplayInformationManager* replay_info_manager = info_control_script->get_replay_information_manager();
+  if (replay_info_manager == nullptr) return {};
+  std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
+  if (info_system == nullptr) return {};
 
   std::string key = to_mbcs(field);
 
-  std::shared_ptr<ReplayInformation> replayInfo;
-  if (index == ReplayInformation::INDEX_ACTIVE) replayInfo = infoSystem->GetActiveReplayInformation();
-  else replayInfo = replayInfoManager->GetInformation(index);
+  std::shared_ptr<ReplayInformation> replay_info;
+  if (index == ReplayInformation::INDEX_ACTIVE) replay_info = info_system->get_active_replay_information();
+  else replay_info = replay_info_manager->get_information(index);
 
-  if (replayInfo == nullptr) {
-    RaiseError(ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
+  if (replay_info == nullptr) {
+    report_script_error(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
     return {};
   }
 
-  ScriptValue res = replayInfo->GetUserData(key);
+  ScriptValue res = replay_info->get_user_data(key);
   return res;
 }
 
 auto StgControlScript::Func_SetReplayUserData(SetReplayUserDataArgs const& params) -> void {
   auto& [key_arg, data] = params;
-  if (!systemController_) return;
-  StgControlScriptInformation* infoControlScript = systemController_->GetControlScriptInformation();
-  if (infoControlScript == nullptr) return;
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-  if (infoSystem == nullptr) return;
-  std::shared_ptr<ReplayInformation> replayInfo = infoSystem->GetActiveReplayInformation();
-  if (replayInfo == nullptr) return RaiseError(L"save target replay not found");
+  if (!system_controller_) return;
+  StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
+  if (info_control_script == nullptr) return;
+  std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
+  if (info_system == nullptr) return;
+  std::shared_ptr<ReplayInformation> replay_info = info_system->get_active_replay_information();
+  if (replay_info == nullptr) return report_script_error(L"save target replay not found");
 
   std::string key = to_mbcs(key_arg);
   auto const& val = data;
-  replayInfo->SetUserData(key, val);
+  replay_info->set_user_data(key, val);
 }
 
 auto StgControlScript::Func_IsReplayUserDataExists(IsReplayUserDataExistsArgs const& params) -> bool {
   auto& [index, field] = params;
-  if (!systemController_) return {};
-  StgControlScriptInformation* infoControlScript = systemController_->GetControlScriptInformation();
-  if (infoControlScript == nullptr) return {};
-  ReplayInformationManager* replayInfoManager = infoControlScript->GetReplayInformationManager();
-  if (replayInfoManager == nullptr) return {};
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-  if (infoSystem == nullptr) return {};
+  if (!system_controller_) return {};
+  StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
+  if (info_control_script == nullptr) return {};
+  ReplayInformationManager* replay_info_manager = info_control_script->get_replay_information_manager();
+  if (replay_info_manager == nullptr) return {};
+  std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
+  if (info_system == nullptr) return {};
 
   std::string key = to_mbcs(field);
 
-  std::shared_ptr<ReplayInformation> replayInfo;
-  if (index == ReplayInformation::INDEX_ACTIVE) replayInfo = infoSystem->GetActiveReplayInformation();
-  else replayInfo = replayInfoManager->GetInformation(index);
+  std::shared_ptr<ReplayInformation> replay_info;
+  if (index == ReplayInformation::INDEX_ACTIVE) replay_info = info_system->get_active_replay_information();
+  else replay_info = replay_info_manager->get_information(index);
 
-  if (replayInfo == nullptr) {
-    RaiseError(ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
+  if (replay_info == nullptr) {
+    report_script_error(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
     return {};
   }
 
-  bool res = replayInfo->IsUserDataExists(key);
+  bool res = replay_info->is_user_data_exists(key);
   return res;
 }
 
 auto StgControlScript::Func_SaveReplay(SaveReplayArgs const& params) -> bool {
-  auto& [index, userName] = params;
-  if (!systemController_) return {};
-  std::shared_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-  if (infoSystem == nullptr) return {};
-  std::shared_ptr<ScriptInformation> infoMain = infoSystem->GetMainScriptInformation();
-  if (infoMain == nullptr) return false;
+  auto& [index, replay_user] = params;
+  if (!system_controller_) return {};
+  std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
+  if (info_system == nullptr) return {};
+  std::shared_ptr<ScriptInformation> info_main = info_system->get_main_script_information();
+  if (info_main == nullptr) return false;
 
-  std::shared_ptr<ReplayInformation> replayInfoActive = infoSystem->GetActiveReplayInformation();
-  if (replayInfoActive == nullptr) {
-    RaiseError(L"replay information not found");
+  std::shared_ptr<ReplayInformation> replay_info_active = info_system->get_active_replay_information();
+  if (replay_info_active == nullptr) {
+    report_script_error(L"replay information not found");
     return {};
   }
 
   if (index <= 0) {
-    RaiseError(L"replay index error");
+    report_script_error(L"replay index error");
     return {};
   }
 
-  replayInfoActive->SetUserName(userName);
+  replay_info_active->set_user_name(replay_user);
 
-  bool res = replayInfoActive->SaveToFile(infoMain->GetScriptPath(), index);
+  bool res = replay_info_active->save_to_file(info_main->get_script_path(), index);
   if (!res)
-    ELogger::WriteError(
+    ELogger::write_error(
       L"SaveReplay failed: "
-      + PathProperty::ReduceModuleDirectory(infoMain->GetScriptPath())
+      + PathProperty::reduce_module_directory(info_main->get_script_path())
       + L" slot "
       + std::to_wstring(index)
     );

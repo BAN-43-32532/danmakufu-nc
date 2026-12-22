@@ -50,7 +50,7 @@ struct TargetPosition {
 [[nodiscard]] auto target_distance(TargetPosition point, TargetPosition origin) noexcept -> std::int64_t;
 
 [[nodiscard]] auto read_player_source(auto& reader, std::string& source) -> bool {
-  int const size = reader.GetFileSize();
+  int const size = reader.get_file_size();
   if (size < 0) return false;
   source.resize(static_cast<std::size_t>(size));
   return size == 0 || reader.Read(source.data(), static_cast<std::size_t>(size)) == static_cast<std::size_t>(size);
@@ -239,16 +239,16 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
   auto* script = static_cast<Base*>(owner);
   if (binding == shot_a1) {
     if (guard) guard->reset();
-    return Stage::CreateNormalShot(static_cast<Stage*>(owner), args);
+    return Stage::create_normal_shot(static_cast<Stage*>(owner), args);
   }
   if (binding == player_x || binding == player_y) {
-    auto player = static_cast<Stage*>(owner)->PlayerForLeaf();
-    return player == nullptr ? 0. : (binding == player_x ? player->GetX() : player->GetY());
+    auto player = static_cast<Stage*>(owner)->player_for_leaf();
+    return player == nullptr ? 0. : (binding == player_x ? player->x_value() : player->y_value());
   }
   if (!args || !DxAdapter::has_objects(*script)) return 0.;
   auto       id      = number<int>(args[0]);
   auto&      manager = script->Objects();
-  auto const slot    = manager.Resolve(id);
+  auto const slot    = manager.resolve_slot(id);
   if (guard && !guard->accept(id, slot, (tag >> 8u) != 0)) return 0.;
   if (binding == deleted) return slot.kind() == engine::world::Kind::vacant;
   if (slot.kind() == engine::world::Kind::sprite) {
@@ -259,7 +259,7 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
     case render_x_set: cols.position[i].x = number<float>(args[1]); break;
     case render_y_set: cols.position[i].y = number<float>(args[1]); break;
     case render_z    : return cols.position[i].z;
-    case alpha       : view.SetAlpha(number<int>(args[1])); break;
+    case alpha       : view.set_opacity(number<int>(args[1])); break;
     case scale:
       cols.scale[i] = math::Vec3(number<float>(args[1]), number<float>(args[2]), number<float>(args[3]));
       break;
@@ -268,11 +268,11 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
       break;
     case priority:
       cols.priority[i] = std::clamp(
-        static_cast<double>(number<int>(args[1] + .5)) / (std::max(2, manager.GetRenderBucketCapacity()) - 1), 0., 1.
+        static_cast<double>(number<int>(args[1] + .5)) / (std::max(2, manager.get_render_bucket_capacity()) - 1), 0., 1.
       );
       break;
     case vertex:
-      view.SetVertexPosition(
+      view.set_vertex_coordinates(
         number<int>(args[1]), number<float>(args[2]), number<float>(args[3]), number<float>(args[4])
       );
       break;
@@ -284,75 +284,75 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
     auto& items = manager.DrawData(slot);
     auto  i     = slot.row;
     auto& world = static_cast<World&>(manager);
-    auto* move  = world.Movement(id, slot);
+    auto* move  = world.movement_at(id, slot);
     if (!move) return 0.;
     switch (binding) {
-    case get_x       : return move->GetPositionX();
-    case get_y       : return move->GetPositionY();
-    case get_speed   : return move->GetSpeed();
-    case get_angle   : return move->GetDirectionAngle();
-    case set_speed   : move->SetSpeed(args[1]); break;
-    case set_angle   : move->SetDirectionAngle(args[1]); break;
+    case get_x       : return move->get_position_x();
+    case get_y       : return move->get_position_y();
+    case get_speed   : return move->speed_value();
+    case get_angle   : return move->get_direction_angle();
+    case set_speed   : move->set_speed_value(args[1]); break;
+    case set_angle   : move->set_direction_angle(args[1]); break;
     case set_x       :
-    case render_x_set: world.SetAxis(*move, slot, false, args[1]); break;
+    case render_x_set: world.set_axis(*move, slot, false, args[1]); break;
     case set_y       :
-    case render_y_set: world.SetAxis(*move, slot, true, args[1]); break;
+    case render_y_set: world.set_axis(*move, slot, true, args[1]); break;
     case render_z    : return items.z[i];
-    case alpha       : manager.BodyAlpha(slot, number<int>(args[1])); break;
+    case alpha       : manager.body_alpha(slot, number<int>(args[1])); break;
     case scale:
       items.scale[i] = math::Vec3(number<float>(args[1]), number<float>(args[2]), number<float>(args[3]));
       break;
     case position:
-      world.SetAxis(*move, slot, false, args[1]);
-      world.SetAxis(*move, slot, true, args[2]);
+      world.set_axis(*move, slot, false, args[1]);
+      world.set_axis(*move, slot, true, args[2]);
       items.z[i] = number<float>(args[3]);
       break;
     case priority:
       items.priority[i] = std::clamp(
-        static_cast<double>(number<int>(args[1] + .5)) / (std::max(2, manager.GetRenderBucketCapacity()) - 1), 0., 1.
+        static_cast<double>(number<int>(args[1] + .5)) / (std::max(2, manager.get_render_bucket_capacity()) - 1), 0., 1.
       );
       break;
     default: break;
     }
     return 0.;
   }
-  auto* base = manager.Legacy(id, slot);
+  auto* base = manager.slot_object(id, slot);
   if (!base) return 0.;
-  auto* render = base->RenderPart();
+  auto* render = base->render_part();
   switch (binding) {
   case render_x_set:
-    if (render) render->SetX(args[1]);
+    if (render) render->set_x_value(args[1]);
     break;
   case render_y_set:
-    if (render) render->SetY(args[1]);
+    if (render) render->set_y_value(args[1]);
     break;
-  case render_z: return render ? render->RawZ() : 0.;
+  case render_z: return render ? render->raw_z() : 0.;
   case alpha:
-    if (render) render->SetAlpha(number<int>(args[1]));
+    if (render) render->set_opacity(number<int>(args[1]));
     break;
   case scale:
     if (render) {
-      render->SetScaleX(args[1]);
-      render->SetScaleY(args[2]);
-      render->SetScaleZ(args[3]);
+      render->set_scale_x(args[1]);
+      render->set_scale_y(args[2]);
+      render->set_scale_z(args[3]);
     }
     break;
   case position:
     if (render) {
-      render->SetX(args[1]);
-      render->SetY(args[2]);
-      render->SetZ(args[3]);
+      render->set_x_value(args[1]);
+      render->set_y_value(args[2]);
+      render->set_z(args[3]);
     }
     break;
   case priority: {
     int const    pos   = number<int>(args[1] + .5);
-    double const level = static_cast<double>(pos) / (std::max(2, manager.GetRenderBucketCapacity()) - 1);
-    base->SetRenderPriority(std::clamp(level, 0., 1.));
+    double const level = static_cast<double>(pos) / (std::max(2, manager.get_render_bucket_capacity()) - 1);
+    base->set_render_priority(std::clamp(level, 0., 1.));
     break;
   }
   case vertex:
-    if (auto* obj = base->PrimPart())
-      obj->SetVertexPosition(
+    if (auto* obj = base->prim_part())
+      obj->set_vertex_coordinates(
         number<int>(args[1]), number<float>(args[2]), number<float>(args[3]), number<float>(args[4])
       );
     break;
@@ -360,19 +360,19 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
     auto* move = Stage::cast_motion(base);
     if (!move) return 0.;
     switch (binding) {
-    case get_x    : return move->GetPositionX();
-    case get_y    : return move->GetPositionY();
-    case get_speed: return move->GetSpeed();
-    case get_angle: return move->GetDirectionAngle();
-    case set_speed: move->SetSpeed(args[1]); break;
-    case set_angle: move->SetDirectionAngle(args[1]); break;
+    case get_x    : return move->get_position_x();
+    case get_y    : return move->get_position_y();
+    case get_speed: return move->speed_value();
+    case get_angle: return move->get_direction_angle();
+    case set_speed: move->set_speed_value(args[1]); break;
+    case set_angle: move->set_direction_angle(args[1]); break;
     case set_x:
-      move->SetPositionX(args[1]);
-      if (render) render->SetX(args[1]);
+      move->set_position_x(args[1]);
+      if (render) render->set_x_value(args[1]);
       break;
     case set_y:
-      move->SetPositionY(args[1]);
-      if (render) render->SetY(args[1]);
+      move->set_position_y(args[1]);
+      if (render) render->set_y_value(args[1]);
       break;
     default: break;
     }
@@ -393,8 +393,8 @@ void register_end_marker(class StgEndSceneScript&);
 void register_save_marker(class StgReplaySaveScript&);
 
 struct Counters {
-  std::uint64_t                  candidates{}, batches{}, moved{}, parallel{}, deferred{}, motionFallback{}, passive{};
-  std::array<std::uint64_t, 128> slowTypes{};
+  std::uint64_t                  candidates{}, batches{}, moved{}, parallel{}, deferred{}, motion_fallback{}, passive{};
+  std::array<std::uint64_t, 128> slow_types{};
 };
 
 void fail(std::wstring const&);
@@ -431,16 +431,16 @@ using engine::script::number;
 struct FileReader {
   runtime::ResourceReader file;
 
-  bool Open() { return file.open(); }
+  bool open_stream() { return file.open(); }
 
-  int GetFileSize() const { return file.size(); }
+  int get_file_size() const { return file.size(); }
 
   std::size_t Read(char* output, std::size_t count) {
     return file.read(std::as_writable_bytes(std::span(output, count)));
   }
 
-  std::string ReadAllString() {
-    int n = GetFileSize();
+  std::string read_all_string() {
+    int n = get_file_size();
     if (n <= 0) return {};
     std::string result(static_cast<std::size_t>(n), '\0');
     if (Read(result.data(), result.size()) != result.size()) return {};
@@ -451,53 +451,53 @@ struct FileReader {
 struct File {
   std::wstring path;
 
-  bool CreateDirectory() const { return path.empty() || vfs::create_directories(path); }
+  bool ensure_directory() const { return path.empty() || vfs::create_directories(path); }
 
-  static std::vector<std::wstring> GetFilePathList(std::wstring const&);
+  static std::vector<std::wstring> get_file_path_list(std::wstring const&);
 };
 
 struct ErrorUtility {
   static constexpr int ERROR_OUTOFRANGE_INDEX = 4;
 
-  static std::wstring GetErrorMessage(int) { return L"Invalid index"; }
+  static std::wstring error_message_text(int) { return L"Invalid index"; }
 
-  static std::wstring GetFileNotFoundErrorMessage(std::wstring const& path) {
-    return L"Cannot open file \"" + PathProperty::ReduceModuleDirectory(path) + L"\"";
+  static std::wstring get_file_not_found_error_message(std::wstring const& path) {
+    return L"Cannot open file \"" + PathProperty::reduce_module_directory(path) + L"\"";
   }
 };
 
 struct DxCircle {
   double x{}, y{}, radius{};
 
-  auto GetX() const { return x; }
+  auto x_value() const { return x; }
 
-  auto GetY() const { return y; }
+  auto y_value() const { return y; }
 
-  auto GetR() const { return radius; }
+  auto get_r() const { return radius; }
 
-  void SetX(float v) { x = v; }
+  void set_x_value(float v) { x = v; }
 
-  void SetY(float v) { y = v; }
+  void set_y_value(float v) { y = v; }
 
-  void SetR(float v) { radius = v; }
+  void set_r(float v) { radius = v; }
 };
 
 struct DxWidthLine {
   double x{}, y{}, u{}, v{}, width{};
 
-  auto GetX1() const { return x; }
+  auto get_x1() const { return x; }
 
-  auto GetY1() const { return y; }
+  auto get_y1() const { return y; }
 
-  auto GetX2() const { return u; }
+  auto get_x2() const { return u; }
 
-  auto GetY2() const { return v; }
+  auto get_y2() const { return v; }
 
-  auto GetWidth() const { return width; }
+  auto get_width() const { return width; }
 };
 
 struct DxMath {
-  static bool IsIntersected(DxCircle c, DxWidthLine l) {
+  static bool has_intersection(DxCircle c, DxWidthLine l) {
     return collision::intersect(
       collision::Circle{
         c.x, c.y, c.radius
@@ -508,11 +508,11 @@ struct DxMath {
 };
 
 struct ColorAccess {
-  static int GetColorR(D3DCOLOR value) { return static_cast<int>((value >> 16U) & 255U); }
+  static int red_component(D3DCOLOR value) { return static_cast<int>((value >> 16U) & 255U); }
 
-  static int GetColorG(D3DCOLOR value) { return static_cast<int>((value >> 8U) & 255U); }
+  static int green_component(D3DCOLOR value) { return static_cast<int>((value >> 8U) & 255U); }
 
-  static int GetColorB(D3DCOLOR value) { return static_cast<int>(value & 255U); }
+  static int blue_component(D3DCOLOR value) { return static_cast<int>(value & 255U); }
 };
 enum class Action : std::uint8_t {
   reset_fpu,
@@ -592,19 +592,19 @@ struct Services: dx::Device {
 
   auto& plane() { return services.camera2d ? *services.camera2d : backup2; }
 
-  void reset_plane() { plane().reset({GetScreenWidth(), GetScreenHeight()}, focus); }
+  void reset_plane() { plane().reset({get_screen_width(), get_screen_height()}, focus); }
 
-  void ClearRenderTarget(RECT r) {
+  void clear_render_target(RECT r) {
     if (services.graphics) services.graphics->clear_area({r.left, r.top, r.right, r.bottom});
   }
 
-  using Device::ClearRenderTarget;
+  using Device::clear_render_target;
 
-  void SetVertexFog(bool enabled, D3DCOLOR color, float start, float end) {
+  void set_vertex_fog(bool enabled, D3DCOLOR color, float start, float end) {
     if (services.graphics) services.graphics->set_fog(enabled, color, {start, end});
   }
 
-  void SetViewPort(int x, int y, int width, int height) {
+  void set_view_port(int x, int y, int width, int height) {
     if (services.graphics) services.graphics->set_viewport({x, y, width, height});
   }
 
@@ -628,74 +628,74 @@ struct Services: dx::Device {
 
   auto ticks(bool seed = false) const -> std::uint32_t { return clock ? (*clock)(seed) : 0u; }
 
-  void ResetVirtualKeyMap() { perform(Action::reset_keys); }
+  void reset_virtual_key_map() { perform(Action::reset_keys); }
 
-  void ResetInputState() { perform(Action::reset_input); }
+  void reset_input_state() { perform(Action::reset_input); }
 
-  void ClearKeyState() { perform(Action::clear_keys); }
+  void clear_key_state() { perform(Action::clear_keys); }
 
-  bool IsTargetKeyCode(int code) const { return target_key && (*target_key)(code); }
+  bool is_target_key_code(int code) const { return target_key && (*target_key)(code); }
 
-  int GetKeyState(int code) const { return services.input ? services.input->key(code) : 0; }
+  int get_key_state(int code) const { return services.input ? services.input->key(code) : 0; }
 
   int GetPadIndex() const { return pad; }
 
-  void AddKeyMap(int id, std::shared_ptr<VirtualKey> const& binding) {
+  void add_key_map(int id, std::shared_ptr<VirtualKey> const& binding) {
     if (map_key && binding) (*map_key)(id, *binding);
   }
 
-  void SetFastModeKey(int code) {
+  void set_fast_mode_key(int code) {
     if (fast) (*fast)(code);
   }
 
-  float GetCurrentWorkFps() const { return fps ? (*fps)(true) : 0.f; }
+  float get_current_work_fps() const { return fps ? (*fps)(true) : 0.f; }
 
-  float GetCurrentFps() const { return fps ? (*fps)(false) : 0.f; }
+  float get_current_fps() const { return fps ? (*fps)(false) : 0.f; }
 
-  std::uint64_t MountEpoch() const { return client.files ? client.files->epoch() : 0u; }
+  std::uint64_t mount_epoch() const { return client.files ? client.files->epoch() : 0u; }
 
-  bool IsArchiveMounted(std::wstring_view path) const { return client.files && client.files->mounted(path); }
+  bool is_archive_mounted(std::wstring_view path) const { return client.files && client.files->mounted(path); }
 
-  bool                        AddArchiveFile(std::wstring const& path, std::uint64_t* epoch = nullptr);
-  std::shared_ptr<FileReader> GetFileReader(std::wstring const& path);
+  bool                        add_archive_file(std::wstring const& path, std::uint64_t* epoch = nullptr);
+  std::shared_ptr<FileReader> get_file_reader(std::wstring const& path);
 
-  bool IsDataExists(std::wstring const& path) const { return GetTextureData(path) != nullptr; }
+  bool is_data_exists(std::wstring const& path) const { return get_texture_data(path) != nullptr; }
 
-  std::wstring GetReservedRenderTargetName(int index) const {
+  std::wstring get_reserved_render_target_name(int index) const {
     return L"__RESERVED_RENDER_TARGET__" + std::to_wstring(index);
   }
 
-  void SetZBufferEnable(bool enabled) {
+  void set_z_buffer_enable(bool enabled) {
     if (services.graphics) services.graphics->depth = enabled;
   }
 
-  void SetZWriteEnable(bool enabled) {
+  void set_z_write_enable(bool enabled) {
     if (services.graphics) services.graphics->write_depth = enabled;
   }
 
-  void SetCullingMode(unsigned mode) {
+  void set_culling_mode(unsigned mode) {
     if (services.graphics) services.graphics->cull = mode;
   }
 
-  void SetLightingEnable(bool enabled) {
+  void set_lighting_enable(bool enabled) {
     if (services.graphics) services.graphics->lighting = enabled;
   }
 
-  void SetBlendMode(unsigned mode) {
+  void set_blend_mode(unsigned mode) {
     if (services.graphics) services.graphics->set_blend(mode);
   }
 
-  void SetFogEnable(bool enabled) {
+  void set_fog_enable(bool enabled) {
     if (services.graphics) services.graphics->fog.enabled = enabled;
   }
 
-  bool IsFogEnable() const { return services.graphics && services.graphics->fog.enabled; }
+  bool is_fog_enable() const { return services.graphics && services.graphics->fog.enabled; }
 
-  void ResetViewPort() { perform(Action::reset_view); }
+  void reset_view_port() { perform(Action::reset_view); }
 
-  void BeginScene(bool clear) { perform(clear ? Action::begin_clear : Action::begin); }
+  void begin_scene(bool clear) { perform(clear ? Action::begin_clear : Action::begin); }
 
-  void EndScene() { perform(Action::end); }
+  void end_scene() { perform(Action::end); }
 };
 
 using DirectGraphics          = Services;
@@ -708,8 +708,8 @@ using FileManager             = Services;
 inline constexpr int KEY_PUSH = 1, KEY_HOLD = 3, DIK_BACK = 14, DIK_LCONTROL = 29, D3DCULL_NONE = 1, STANDARD_FPS = 60;
 
 struct Logger {
-  static void WriteTop(std::wstring const& message);
-  static void WriteError(std::wstring const& message);
+  static void write_top(std::wstring const& message);
+  static void write_error(std::wstring const& message);
 };
 
 using ELogger = Logger;
@@ -718,21 +718,21 @@ using ManagedScript = runtime::ManagedClient<DxScript, ScriptManager>;
 
 class ScriptManager: public runtime::ScriptManagerCore<ManagedScript, ScriptManager> {
  public:
-  using ScriptManagerCore::Work;
+  using ScriptManagerCore::run_frame_step;
   ScriptManager();
   std::optional<Callback<std::shared_ptr<ManagedScript>(int)>> make;
   std::optional<Callback<void(std::wstring const&)>>           on_error;
 
-  void run_all() { Work(ManagedScript::TYPE_ALL); }
+  void run_all() { run_frame_step(ManagedScript::TYPE_ALL); }
 
-  void SetError(std::wstring message) {
+  void record_error(std::wstring message) {
     if (on_error) (*on_error)(message);
     registry_.set_error(std::move(message));
   }
 
   std::optional<Callback<bool()>> stage_error;
 
-  [[nodiscard]] bool IsError() { return registry_.failed() || (stage_error && (*stage_error)()); }
+  [[nodiscard]] bool is_error() { return registry_.failed() || (stage_error && (*stage_error)()); }
 
   std::shared_ptr<ManagedScript> Create(int type) { return make ? (*make)(type) : nullptr; }
 };
@@ -754,7 +754,7 @@ using Entry = dx::Entry;
 struct RenderBatch {
   std::array<dx::Image, 1> texture_{};
 
-  void SetTexture(dx::Image const& tex) { texture_[0] = tex; }
+  void set_texture(dx::Image const& tex) { texture_[0] = tex; }
 };
 
 class StgSystemController;
@@ -777,7 +777,7 @@ class MotionState: public engine::stg::MotionBody {
  public:
   explicit MotionState(StgStageController* stage): stage_(stage) {}
 
-  void stage_Move(bool selected = false);
+  void stage_move(bool selected = false);
 };
 
 class StgMoveObject: public MotionState {
@@ -840,13 +840,13 @@ class StgControlScript: public ManagedScript {
   };
 
  public:
-  StgControlScript(StgSystemController* systemController);
+  StgControlScript(StgSystemController* system_controller);
 
  protected:
   value                                                      archive_key_;
   std::uint64_t                                              archive_epoch_{~std::uint64_t{}};
-  StgSystemController*                                       systemController_{};
-  std::map<std::wstring, std::shared_ptr<ScriptInformation>> mapScriptInfo_;
+  StgSystemController*                                       system_controller_{};
+  std::map<std::wstring, std::shared_ptr<ScriptInformation>> map_script_info_;
 
  public:
   auto Func_SaveCommonDataAreaA1(std::wstring const& area) -> bool;
@@ -856,7 +856,7 @@ class StgControlScript: public ManagedScript {
   struct SaveCommonDataAreaA2Args {
     using Signature = Parameters<std::wstring, std::wstring>;
     std::wstring area_name{};
-    std::wstring pathSave{};
+    std::wstring path_save{};
   };
 
   auto Func_SaveCommonDataAreaA2(SaveCommonDataAreaA2Args const& params) -> bool;
@@ -864,7 +864,7 @@ class StgControlScript: public ManagedScript {
   struct LoadCommonDataAreaA2Args {
     using Signature = Parameters<std::wstring, std::wstring>;
     std::wstring area_name{};
-    std::wstring pathSave{};
+    std::wstring path_save{};
   };
 
   auto Func_LoadCommonDataAreaA2(LoadCommonDataAreaA2Args const& params) -> bool;
@@ -873,7 +873,7 @@ class StgControlScript: public ManagedScript {
     using Signature = Parameters<int, int, int>;
     int id{};
     int key{};
-    int padButton{};
+    int gamepad_button{};
   };
 
   auto Func_AddVirtualKey(AddVirtualKeyArgs params) -> void;
@@ -919,7 +919,7 @@ class StgControlScript: public ManagedScript {
   struct GetScriptPathListArgs {
     using Signature = Parameters<std::wstring, int>;
     std::wstring dir{};
-    int          typeScript{};
+    int          type_script{};
   };
 
   auto Func_GetScriptPathList(GetScriptPathListArgs params) -> std::vector<std::wstring>;
@@ -936,8 +936,8 @@ class StgControlScript: public ManagedScript {
 
   struct SetInvalidRenderPriorityA1Args {
     using Signature = Parameters<int, int>;
-    int priMin{};
-    int priMax{};
+    int pri_min{};
+    int pri_max{};
   };
 
   auto Func_SetInvalidRenderPriorityA1(SetInvalidRenderPriorityA1Args params) -> void;
@@ -947,9 +947,9 @@ class StgControlScript: public ManagedScript {
   struct RenderToTextureA1Args {
     using Signature = Parameters<std::wstring, int, int, bool>;
     std::wstring name{};
-    int          priMin{};
-    int          priMax{};
-    bool         bClear{};
+    int          pri_min{};
+    int          pri_max{};
+    bool         b_clear{};
   };
 
   auto Func_RenderToTextureA1(RenderToTextureA1Args const& params) -> void;
@@ -958,7 +958,7 @@ class StgControlScript: public ManagedScript {
     using Signature = Parameters<std::wstring, int, bool>;
     std::wstring name{};
     int          id{};
-    bool         bClear{};
+    bool         b_clear{};
   };
 
   auto Func_RenderToTextureB1(RenderToTextureB1Args const& params) -> void;
@@ -968,10 +968,10 @@ class StgControlScript: public ManagedScript {
   struct SaveSnapShotA2Args {
     using Signature = Parameters<std::wstring, int, int, int, int>;
     std::wstring path{};
-    int          rcLeft{};
-    int          rcTop{};
-    int          rcRight{};
-    int          rcBottom{};
+    int          rc_left{};
+    int          rc_top{};
+    int          rc_right{};
+    int          rc_bottom{};
   };
 
   auto Func_SaveSnapShotA2(SaveSnapShotA2Args const& params) -> void;
@@ -1047,7 +1047,7 @@ class StgControlScript: public ManagedScript {
   struct SaveReplayArgs {
     using Signature = Parameters<int, std::wstring>;
     int          index{};
-    std::wstring userName{};
+    std::wstring replay_user{};
   };
 
   auto Func_SaveReplay(SaveReplayArgs const& params) -> bool;
@@ -1062,15 +1062,15 @@ class StgPackageScriptManager: public StgControlScriptManager {
   StgPackageScriptManager(StgPackageScriptManager&&)                       = delete;
   StgPackageScriptManager&       operator=(StgPackageScriptManager const&) = delete;
   StgPackageScriptManager&       operator=(StgPackageScriptManager&&)      = delete;
-  void                           Work();
-  void                           Render();
+  void                           run_frame_step();
+  void                           render_frame();
   std::shared_ptr<ManagedScript> create_script(int type);
 
-  std::shared_ptr<DxScriptObjectManager> GetObjectManager() { return objectManager_; }
+  std::shared_ptr<DxScriptObjectManager> get_object_manager() { return object_manager_; }
 
  protected:
-  StgSystemController*                   systemController_{};
-  std::shared_ptr<DxScriptObjectManager> objectManager_;
+  StgSystemController*                   system_controller_{};
+  std::shared_ptr<DxScriptObjectManager> object_manager_;
 };
 
 class StgPackageScript: public StgControlScript {
@@ -1083,7 +1083,7 @@ class StgPackageScript: public StgControlScript {
   };
 
  public:
-  StgPackageScript(StgPackageController* packageController);
+  StgPackageScript(StgPackageController* package_controller);
 
  public:
   [[nodiscard]] bool next_stage_ready();
@@ -1096,24 +1096,24 @@ class StgPackageScript: public StgControlScript {
 
   auto Func_StartStageScene() -> void;
 
-  auto Func_SetStageIndex(int stageIndex) -> void;
+  auto Func_SetStageIndex(int stage_index) -> void;
 
   auto Func_SetStageMainScript(std::wstring const& path) -> void;
 
   auto Func_SetStagePlayerScript(std::wstring const& path) -> bool;
 
-  auto Func_SetStageReplayFile(std::wstring const& pathReplay) -> void;
+  auto Func_SetStageReplayFile(std::wstring const& path_replay) -> void;
 
   auto Func_GetStageSceneState() -> double;
 
   auto Func_GetStageSceneResult() -> double;
 
-  auto Func_PauseStageScene(bool bPause) -> void;
+  auto Func_PauseStageScene(bool b_pause) -> void;
 
   auto Func_TerminateStageScene() -> void;
 
  private:
-  StgPackageController* packageController_{};
+  StgPackageController* package_controller_{};
 };
 class StgIntersectionObject;
 struct ShotExtras;
@@ -1123,108 +1123,108 @@ class StgStageScript;
 
 class StgStageScriptManager: public StgControlScriptManager {
  public:
-  StgStageScriptManager(StgStageController* stageController);
+  StgStageScriptManager(StgStageController* stage_controller);
   ~StgStageScriptManager();
   StgStageScriptManager(StgStageScriptManager const&)            = delete;
   StgStageScriptManager(StgStageScriptManager&&)                 = delete;
   StgStageScriptManager& operator=(StgStageScriptManager const&) = delete;
   StgStageScriptManager& operator=(StgStageScriptManager&&)      = delete;
 
-  std::shared_ptr<StgStageScriptObjectManager> GetObjectManager() { return objManager_; }
+  std::shared_ptr<StgStageScriptObjectManager> get_object_manager() { return obj_manager_; }
 
   std::shared_ptr<ManagedScript> create_script(int type);
 
-  std::int64_t GetPlayerScriptID() { return idPlayerScript_; }
+  std::int64_t get_player_script_id() { return id_player_script_; }
 
-  void SetPlayerScriptID(std::int64_t id) { idPlayerScript_ = id; }
+  void set_player_script_id(std::int64_t id) { id_player_script_ = id; }
 
-  std::int64_t GetItemScriptID() { return idItemScript_; }
+  std::int64_t get_item_script_id() { return id_item_script_; }
 
-  void SetItemScriptID(std::int64_t id) { idItemScript_ = id; }
+  void set_item_script_id(std::int64_t id) { id_item_script_ = id; }
 
-  std::shared_ptr<ManagedScript> GetItemScript();
+  std::shared_ptr<ManagedScript> get_item_script();
 
-  std::int64_t GetShotScriptID() { return idShotScript_; }
+  std::int64_t get_shot_script_id() { return id_shot_script_; }
 
-  void SetShotScriptID(std::int64_t id) { idShotScript_ = id; }
+  void set_shot_script_id(std::int64_t id) { id_shot_script_ = id; }
 
-  std::shared_ptr<ManagedScript> GetShotScript();
+  std::shared_ptr<ManagedScript> get_shot_script();
 
  protected:
-  StgStageController*                          stageController_{};
-  std::shared_ptr<StgStageScriptObjectManager> objManager_;
-  std::int64_t                                 idPlayerScript_{};
-  std::int64_t                                 idItemScript_{};
-  std::int64_t                                 idShotScript_{};
+  StgStageController*                          stage_controller_{};
+  std::shared_ptr<StgStageScriptObjectManager> obj_manager_;
+  std::int64_t                                 id_player_script_{};
+  std::int64_t                                 id_item_script_{};
+  std::int64_t                                 id_shot_script_{};
 };
 
 class StgStageScriptObjectManager: public DxScriptObjectManager {
  public:
-  StgStageScriptObjectManager(StgStageController* stageController);
+  StgStageScriptObjectManager(StgStageController* stage_controller);
   ~StgStageScriptObjectManager();
   StgStageScriptObjectManager(StgStageScriptObjectManager const&)            = delete;
   StgStageScriptObjectManager(StgStageScriptObjectManager&&)                 = delete;
   StgStageScriptObjectManager& operator=(StgStageScriptObjectManager const&) = delete;
   StgStageScriptObjectManager& operator=(StgStageScriptObjectManager&&)      = delete;
 
-  using DxScriptObjectManager::AddObject;
+  using DxScriptObjectManager::add_object;
 
-  void         stageWorkActive();
-  MotionState* Movement(int id, Slot slot);
+  void         stage_work_active();
+  MotionState* movement_at(int id, Slot slot);
 
-  MotionState* Movement(int id) { return Movement(id, Resolve(id)); }
+  MotionState* movement_at(int id) { return movement_at(id, resolve_slot(id)); }
 
-  void SetAxis(MotionState& motion, Slot slot, bool y, double v) {
-    if (y) motion.SetPositionY(v);
-    else motion.SetPositionX(v);
+  void set_axis(MotionState& motion, Slot slot, bool y, double v) {
+    if (y) motion.set_position_y(v);
+    else motion.set_position_x(v);
     if (slot.kind() != engine::world::Kind::shot) return;
     auto const row = slot.row;
     if (shots_.form(row) == engine::world::Beam::loose)
       (y ? shots_.lasers.tail_y : shots_.lasers.tail_x)[shots_.laser_row[row]] = v;
   }
 
-  int AddItem(int type, std::int64_t owner);
-  int AddNormal(std::int64_t owner, bool active = true, engine::world::Beam form = engine::world::Beam::normal);
+  int add_item(int type, std::int64_t owner);
+  int add_normal(std::int64_t owner, bool active = true, engine::world::Beam form = engine::world::Beam::normal);
   int
   insert_shot(std::int64_t owner, bool active, double priority, engine::world::Beam form = engine::world::Beam::normal);
 
-  auto Stage() const { return stageController_; }
+  auto Stage() const { return stage_controller_; }
 
-  void        stageReleaseShot(unsigned id);
-  void        TickShot(int id);
-  ShotExtras& Extras();
+  void        stage_release_shot(unsigned id);
+  void        tick_shot(int id);
+  ShotExtras& shot_extras();
   auto        Hit(int id, bool create) -> std::shared_ptr<StgIntersectionObject>;
 
   auto collision_revision() const { return world_.revision(); }
 
   auto Ticket(unsigned id) const { return world_.current(id); }
 
-  bool Same(unsigned id, engine::world::Handle ticket) const { return Shot(id) && world_.valid(id, ticket); }
+  bool matches_generation(unsigned id, engine::world::Handle ticket) const { return is_shot_slot(id) && world_.valid(id, ticket); }
 
-  void   stageReleaseItem(unsigned row);
-  void   stageCompactBodies(bool clear = false);
-  double stageBodyAxis(int id, bool y, std::optional<double> set = {});
-  void   TickItem(int id);
+  void   stage_release_item(unsigned row);
+  void   stage_compact_bodies(bool clear = false);
+  double stage_body_axis(int id, bool y, std::optional<double> set = {});
+  void   advance_item_slot(int id);
 
-  auto RetainItem(int id) { return world_.retain(id); }
+  auto retain_item(int id) { return world_.retain(id); }
 
-  void DropItem(int id, engine::world::Handle h) { world_.drop(id, h); }
+  void drop_item(int id, engine::world::Handle h) { world_.drop(id, h); }
 
-  void SweepShots(engine::world::RetiredShots& retired) {
-    retired.collect(world_, [&](auto id) { DeleteObject(id); });
+  void sweep_deleted_shots(engine::world::RetiredShots& retired) {
+    retired.collect(world_, [&](auto id) { delete_object(id); });
   }
 
-  bool CurrentItem(int id, engine::world::Handle h) { return Item(id) && world_.valid(id, h); }
+  bool current_item(int id, engine::world::Handle h) { return Item(id) && world_.valid(id, h); }
   struct Batch;
   std::unique_ptr<Batch> batch_;
 
-  int GetPlayerObjectID() { return idObjPlayer_; }
+  int get_player_object_id() { return id_obj_player_; }
 
-  int CreatePlayerObject();
+  int create_player_object();
 
  private:
-  StgStageController* stageController_{};
-  int                 idObjPlayer_{};
+  StgStageController* stage_controller_{};
+  int                 id_obj_player_{};
 };
 class StgPlayerObject;
 
@@ -1307,9 +1307,9 @@ class StgStageScript: public StgControlScript {
   };
 
  public:
-  StgStageScript(StgStageController* stageController);
-  std::shared_ptr<StgStageScriptObjectManager> GetStgObjectManager();
-  std::shared_ptr<StgPlayerObject>             PlayerForLeaf();
+  StgStageScript(StgStageController* stage_controller);
+  std::shared_ptr<StgStageScriptObjectManager> get_stg_object_manager();
+  std::shared_ptr<StgPlayerObject>             player_for_leaf();
 
  protected:
   int& delay_blend();
@@ -1323,20 +1323,20 @@ class StgStageScript: public StgControlScript {
 
   template<bool X, bool Y>
   void move_write(int id, std::array<double, 2> coords) {
-    if (objManager_ == nullptr) return;
+    if (obj_manager_ == nullptr) return;
     auto [x, y]       = coords;
     auto&      world  = stage_objects();
-    auto const slot   = world.Resolve(id);
-    auto*      motion = world.Movement(id, slot);
+    auto const slot   = world.resolve_slot(id);
+    auto*      motion = world.movement_at(id, slot);
     if (!motion) return;
-    auto* render = slot.body() ? nullptr : world.RenderAt(id);
+    auto* render = slot.body() ? nullptr : world.render_at(id);
     if constexpr (X) {
-      world.SetAxis(*motion, slot, false, x);
-      if (render) render->SetX(x);
+      world.set_axis(*motion, slot, false, x);
+      if (render) render->set_x_value(x);
     }
     if constexpr (Y) {
-      world.SetAxis(*motion, slot, true, y);
-      if (render) render->SetY(y);
+      world.set_axis(*motion, slot, true, y);
+      if (render) render->set_y_value(y);
     }
   }
 
@@ -1348,50 +1348,50 @@ class StgStageScript: public StgControlScript {
 
   template<bool xy, int form>
   void plan_motion(Pattern input) {
-    if (objManager_ == nullptr) return;
+    if (obj_manager_ == nullptr) return;
     auto [id, delay, first, second, a, b, limit, extra, shot] = input;
-    auto* motion                                              = stage_objects().Movement(id);
+    auto* motion                                              = stage_objects().movement_at(id);
     if (!motion) return;
     stg::MovePattern pattern(motion, xy ? stg::MovePattern::TYPE_XY : stg::MovePattern::TYPE_ANGLE);
     if constexpr (xy) {
-      pattern.SetSpeedX(first);
-      pattern.SetSpeedY(second);
+      pattern.set_speed_x(first);
+      pattern.set_speed_y(second);
       if constexpr (form >= 2) {
-        pattern.SetAccelerationX(a);
-        pattern.SetAccelerationY(b);
-        pattern.SetMaxSpeedX(limit);
-        pattern.SetMaxSpeedY(extra);
+        pattern.set_acceleration_x(a);
+        pattern.set_acceleration_y(b);
+        pattern.set_max_speed_x(limit);
+        pattern.set_max_speed_y(extra);
       }
     } else {
-      pattern.SetSpeed(first);
-      pattern.SetDirectionAngle(second);
+      pattern.set_speed_value(first);
+      pattern.set_direction_angle(second);
       if constexpr (form >= 2) {
-        pattern.SetAcceleration(a);
-        pattern.SetAngularVelocity(b);
-        pattern.SetMaxSpeed(limit);
+        pattern.set_acceleration(a);
+        pattern.set_angular_velocity(b);
+        pattern.set_max_speed(limit);
       }
-      if constexpr (form == 4) pattern.SetRelativeObjectID(number<int>(extra));
+      if constexpr (form == 4) pattern.set_relative_object_id(number<int>(extra));
     }
-    if constexpr (form >= 3) pattern.SetShotDataID(shot);
-    motion->AddPattern(delay, pattern);
+    if constexpr (form >= 3) pattern.set_shot_data_id(shot);
+    motion->queue_pattern(delay, pattern);
   }
 
   template<class Action, class View = ShotViewType>
   void shot_call(int id, Action action) {
-    if (objManager_ == nullptr) return;
+    if (obj_manager_ == nullptr) return;
     View shot(stage_objects(), id);
     if (shot.valid()) action(shot);
   }
 
   template<class Getter, class View = ShotViewType>
   auto shot_read(VirtualMachine& vm, int id, Getter get) -> ScriptValue {
-    if (objManager_ == nullptr) return {};
+    if (obj_manager_ == nullptr) return {};
     View shot(stage_objects(), id);
     if (!shot.valid()) return {};
     return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(number<int>(get(shot))));
   }
 
-  static double CreateNormalShot(StgStageScript* script, double const* args);
+  static double create_normal_shot(StgStageScript* script, double const* args);
 
   struct ItemRequest {
     bool                              custom{};
@@ -1449,8 +1449,8 @@ class StgStageScript: public StgControlScript {
 
   struct SetPlayerSpeedArgs {
     using Signature = Parameters<double, double>;
-    double speedFast{};
-    double speedSlow{};
+    double speed_fast{};
+    double speed_slow{};
   };
 
   auto Func_SetPlayerSpeed(SetPlayerSpeedArgs params) -> void;
@@ -1479,11 +1479,11 @@ class StgStageScript: public StgControlScript {
 
   auto Func_SetPlayerRebirthLossFrame(int frame) -> void;
 
-  auto Func_SetPlayerAutoItemCollectLine(int posY) -> void;
+  auto Func_SetPlayerAutoItemCollectLine(int pos_y) -> void;
 
-  auto Func_SetForbidPlayerShot(bool bForbid) -> void;
+  auto Func_SetForbidPlayerShot(bool b_forbid) -> void;
 
-  auto Func_SetForbidPlayerSpell(bool bForbid) -> void;
+  auto Func_SetForbidPlayerSpell(bool b_forbid) -> void;
 
   auto Func_GetPlayerX() -> double;
 
@@ -1533,7 +1533,7 @@ class StgStageScript: public StgControlScript {
     using Signature = Parameters<double, double, int>;
     double x{};
     double y{};
-    int    countRes{};
+    int    count_res{};
   };
 
   auto Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPositionArgs params) -> std::vector<ScriptValue>;
@@ -1543,8 +1543,8 @@ class StgStageScript: public StgControlScript {
   struct GetEnemyIntersectionPositionByIdA2Args {
     using Signature = Parameters<int, int, int>;
     int id{};
-    int tX{};
-    int tY{};
+    int t_x{};
+    int t_y{};
   };
 
   auto Func_GetEnemyIntersectionPositionByIdA2(GetEnemyIntersectionPositionByIdA2Args params)
@@ -1556,18 +1556,18 @@ class StgStageScript: public StgControlScript {
 
   struct DeleteShotAllArgs {
     using Signature = Parameters<int, int>;
-    int typeDel{};
-    int typeTo{};
+    int type_del{};
+    int type_to{};
   };
 
   auto Func_DeleteShotAll(DeleteShotAllArgs params) -> void;
 
   struct DeleteShotInCircleArgs {
     using Signature = Parameters<int, int, int, int, double>;
-    int    typeDel{};
-    int    typeTo{};
-    int    posX{};
-    int    posY{};
+    int    type_del{};
+    int    type_to{};
+    int    pos_x{};
+    int    pos_y{};
     double radius{};
   };
 
@@ -1587,13 +1587,13 @@ class StgStageScript: public StgControlScript {
 
   struct CreateShotA2Args {
     using Signature = Parameters<double, double, double, double, double, double, int, int>;
-    double posX{};
-    double posY{};
+    double pos_x{};
+    double pos_y{};
     double speed{};
     double angle{};
     double accele{};
-    double maxSpeed{};
-    int    idShot{};
+    double speed_limit_value{};
+    int    id_shot{};
     int    delay{};
   };
 
@@ -1601,10 +1601,10 @@ class StgStageScript: public StgControlScript {
 
   struct CreateShotOA1Args {
     using Signature = Parameters<int, double, double, int, int>;
-    int    tId{};
+    int    t_id{};
     double speed{};
     double angle{};
-    int    idShot{};
+    int    id_shot{};
     int    delay{};
   };
 
@@ -1612,11 +1612,11 @@ class StgStageScript: public StgControlScript {
 
   struct CreateShotB1Args {
     using Signature = Parameters<double, double, double, double, int, int>;
-    double posX{};
-    double posY{};
-    double speedX{};
-    double speedY{};
-    int    idShot{};
+    double pos_x{};
+    double pos_y{};
+    double speed_x{};
+    double speed_y{};
+    int    id_shot{};
     int    delay{};
   };
 
@@ -1624,15 +1624,15 @@ class StgStageScript: public StgControlScript {
 
   struct CreateShotB2Args {
     using Signature = Parameters<double, double, double, double, double, double, double, double, int, int>;
-    double posX{};
-    double posY{};
-    double speedX{};
-    double speedY{};
-    double accelX{};
-    double accelY{};
-    double maxSpeedX{};
-    double maxSpeedY{};
-    int    idShot{};
+    double pos_x{};
+    double pos_y{};
+    double speed_x{};
+    double speed_y{};
+    double accel_x{};
+    double accel_y{};
+    double max_speed_x{};
+    double max_speed_y{};
+    int    id_shot{};
     int    delay{};
   };
 
@@ -1640,10 +1640,10 @@ class StgStageScript: public StgControlScript {
 
   struct CreateShotOB1Args {
     using Signature = Parameters<int, double, double, int, int>;
-    int    tId{};
-    double speedX{};
-    double speedY{};
-    int    idShot{};
+    int    t_id{};
+    double speed_x{};
+    double speed_y{};
+    int    id_shot{};
     int    delay{};
   };
 
@@ -1651,13 +1651,13 @@ class StgStageScript: public StgControlScript {
 
   struct CreateLooseLaserA1Args {
     using Signature = Parameters<double, double, double, double, int, int, int, int>;
-    double posX{};
-    double posY{};
+    double pos_x{};
+    double pos_y{};
     double speed{};
     double angle{};
     int    length{};
     int    width{};
-    int    idShot{};
+    int    id_shot{};
     int    delay{};
   };
 
@@ -1665,13 +1665,13 @@ class StgStageScript: public StgControlScript {
 
   struct CreateStraightLaserA1Args {
     using Signature = Parameters<double, double, double, int, int, int, int, int>;
-    double posX{};
-    double posY{};
+    double pos_x{};
+    double pos_y{};
     double angle{};
     int    length{};
     int    width{};
-    int    deleteFrame{};
-    int    idShot{};
+    int    delete_frame{};
+    int    id_shot{};
     int    delay{};
   };
 
@@ -1679,13 +1679,13 @@ class StgStageScript: public StgControlScript {
 
   struct CreateCurveLaserA1Args {
     using Signature = Parameters<double, double, double, double, int, int, int, int>;
-    double posX{};
-    double posY{};
+    double pos_x{};
+    double pos_y{};
     double speed{};
     double angle{};
     int    length{};
     int    width{};
-    int    idShot{};
+    int    id_shot{};
     int    delay{};
   };
 
@@ -1693,13 +1693,13 @@ class StgStageScript: public StgControlScript {
 
   struct StgStraightLaserA1Args {
     using Signature = Parameters<double, double, double, int, int, int, int, int>;
-    double posX{};
-    double posY{};
+    double pos_x{};
+    double pos_y{};
     double angle{};
     int    length{};
     int    width{};
-    int    deleteFrame{};
-    int    idShot{};
+    int    delete_frame{};
+    int    id_shot{};
     int    delay{};
   };
 
@@ -1771,7 +1771,7 @@ class StgStageScript: public StgControlScript {
   struct GetShotDataInfoA1Args {
     using Signature = Parameters<VirtualMachine&, int, int, int>;
     VirtualMachine& vm;
-    int             idShot{};
+    int             id_shot{};
     int             target{};
     int             type{};
   };
@@ -1850,7 +1850,7 @@ class StgStageScript: public StgControlScript {
 
   auto Func_StartItemScript(std::wstring path) -> void;
 
-  auto Func_SetDefaultBonusItemEnable(bool bEnable) -> void;
+  auto Func_SetDefaultBonusItemEnable(bool b_enable) -> void;
 
   auto Func_LoadItemData(std::wstring path) -> bool;
 
@@ -1979,7 +1979,7 @@ class StgStageScript: public StgControlScript {
     double tx{};
     double ty{};
     double weight{};
-    double maxSpeed{};
+    double speed_limit_value{};
   };
 
   auto Func_ObjMove_SetDestAtWeight(ObjMove_SetDestAtWeightArgs params) -> void;
@@ -2115,8 +2115,8 @@ class StgStageScript: public StgControlScript {
   struct ObjEnemy_SetDamageRateArgs {
     using Signature = Parameters<int, double, double>;
     int    id{};
-    double rateShot{};
-    double rateSpell{};
+    double rate_shot{};
+    double rate_spell{};
   };
 
   auto Func_ObjEnemy_SetDamageRate(ObjEnemy_SetDamageRateArgs params) -> void;
@@ -2218,7 +2218,7 @@ class StgStageScript: public StgControlScript {
   struct ObjShot_SetSpellResistArgs {
     using Signature = Parameters<int, bool>;
     int  id{};
-    bool bRegist{};
+    bool b_regist{};
   };
 
   auto Func_ObjShot_SetSpellResist(ObjShot_SetSpellResistArgs params) -> void;
@@ -2276,7 +2276,7 @@ class StgStageScript: public StgControlScript {
   struct ObjShot_AddShotA1Args {
     using Signature = Parameters<int, int, int>;
     int id{};
-    int idShot{};
+    int id_shot{};
     int frame{};
   };
 
@@ -2285,7 +2285,7 @@ class StgStageScript: public StgControlScript {
   struct ObjShot_AddShotA2Args {
     using Signature = Parameters<int, int, int, double, double>;
     int    id{};
-    int    idShot{};
+    int    id_shot{};
     int    frame{};
     double radius{};
     double angle{};
@@ -2417,7 +2417,7 @@ class StgStageScript: public StgControlScript {
   struct ObjStLaser_SetSourceArgs {
     using Signature = Parameters<int, bool>;
     int  id{};
-    bool bEnable{};
+    bool b_enable{};
   };
 
   auto Func_ObjStLaser_SetSource(ObjStLaser_SetSourceArgs params) -> void;
@@ -2480,8 +2480,8 @@ class StgStageScript: public StgControlScript {
     int    id{};
     int    px{};
     int    py{};
-    double rHit{};
-    double rGraze{};
+    double r_hit{};
+    double r_graze{};
   };
 
   auto Func_ObjPlayer_AddIntersectionCircleA1(ObjPlayer_AddIntersectionCircleA1Args params) -> void;
@@ -2491,7 +2491,7 @@ class StgStageScript: public StgControlScript {
     int    id{};
     int    px{};
     int    py{};
-    double rGraze{};
+    double r_graze{};
   };
 
   auto Func_ObjPlayer_AddIntersectionCircleA2(ObjPlayer_AddIntersectionCircleA2Args params) -> void;
@@ -2505,14 +2505,14 @@ class StgStageScript: public StgControlScript {
   auto Func_ObjCol_GetIntersectedCount(int id) -> double;
 
  protected:
-  StgStageController* stageController_{};
+  StgStageController* stage_controller_{};
 };
 
 class StgStageSystemScript: public StgStageScript {
   friend void register_stg_stagesystem_constants(StgStageSystemScript&);
 
  public:
-  StgStageSystemScript(StgStageController* stageController);
+  StgStageSystemScript(StgStageController* stage_controller);
 };
 
 class StgStageItemScript: public StgStageScript {
@@ -2524,7 +2524,7 @@ class StgStageItemScript: public StgStageScript {
   };
 
  public:
-  StgStageItemScript(StgStageController* stageController);
+  StgStageItemScript(StgStageController* stage_controller);
 };
 
 class StgStageShotScript: public StgStageScript {
@@ -2532,12 +2532,12 @@ class StgStageShotScript: public StgStageScript {
 
  public:
  public:
-  StgStageShotScript(StgStageController* stageController);
+  StgStageShotScript(StgStageController* stage_controller);
 
   struct SetShotDeleteEventEnableArgs {
     using Signature = Parameters<int, bool>;
     int  type{};
-    bool bEnable{};
+    bool b_enable{};
   };
 
   auto Func_SetShotDeleteEventEnable(SetShotDeleteEventEnableArgs params) -> void;
@@ -2554,18 +2554,18 @@ class StgStagePlayerScript: public StgStageScript {
   };
 
  public:
-  StgStagePlayerScript(StgStageController* stageController);
+  StgStagePlayerScript(StgStageController* stage_controller);
 
   struct CreatePlayerShotA1Args {
     using Signature = Parameters<VirtualMachine&, double, double, double, double, double, double, int>;
     VirtualMachine& vm;
-    double          posX{};
-    double          posY{};
+    double          pos_x{};
+    double          pos_y{};
     double          speed{};
     double          angle{};
     double          damage{};
     double          life{};
-    int             idShot{};
+    int             id_shot{};
   };
 
   auto Func_CreatePlayerShotA1(CreatePlayerShotA1Args params) -> ScriptValue;
@@ -2601,7 +2601,7 @@ class StgStagePlayerScript: public StgStageScript {
   struct ObjSpell_SetEraseShotArgs {
     using Signature = Parameters<int, bool>;
     int  id{};
-    bool bEraseShot{};
+    bool b_erase_shot{};
   };
 
   auto Func_ObjSpell_SetEraseShot(ObjSpell_SetEraseShotArgs params) -> void;
@@ -2667,22 +2667,22 @@ class StgIntersectionObject: public IntersectionState {
   StgIntersectionObject& operator=(StgIntersectionObject const&) = delete;
   StgIntersectionObject& operator=(StgIntersectionObject&&)      = delete;
   void                   dispatch_hit(
-    std::shared_ptr<StgIntersectionTarget> const& ownTarget,
-    std::shared_ptr<StgIntersectionTarget> const& otherTarget
+    std::shared_ptr<StgIntersectionTarget> const& own_target,
+    std::shared_ptr<StgIntersectionTarget> const& other_target
   );
-  void ClearIntersectionRelativeTarget();
-  void AddIntersectionRelativeTarget(std::shared_ptr<StgIntersectionTarget> const& target);
+  void clear_intersection_relative_target();
+  void add_intersection_relative_target(std::shared_ptr<StgIntersectionTarget> const& target);
 
-  std::shared_ptr<StgIntersectionTarget> GetIntersectionRelativeTarget(int index) {
-    auto* data = boxes_.Find();
+  std::shared_ptr<StgIntersectionTarget> get_intersection_relative_target(int index) {
+    auto* data = boxes_.find_state();
     return data && index >= 0 && std::cmp_less(index, data->targets.size()) ? data->targets[index] : nullptr;
   }
 
-  void UpdateIntersectionRelativeTarget(int posX, int posY, double angle);
-  void RegistIntersectionRelativeTarget(StgIntersectionManager* manager);
+  void update_intersection_relative_target(int pos_x, int pos_y, double angle);
+  void regist_intersection_relative_target(StgIntersectionManager* manager);
 
-  int GetIntersectionRelativeTargetCount() {
-    auto* data = boxes_.Find();
+  int get_intersection_relative_target_count() {
+    auto* data = boxes_.find_state();
     return data ? int(data->targets.size()) : 0;
   }
 
@@ -2694,7 +2694,7 @@ class StgIntersectionObject: public IntersectionState {
 
   [[nodiscard]] auto as_player_spell() noexcept -> StgPlayerSpellObject*;
 
-  int GetDxScriptObjectID();
+  int get_dx_script_object_id();
 
  protected:
   StgComponent<StgHitboxes> boxes_;
@@ -2737,18 +2737,18 @@ class StgIntersectionTarget {
 
   [[nodiscard]] auto as_player_target() noexcept -> StgIntersectionTarget_Player*;
 
-  int GetTargetType() { return typeTarget_; }
+  int get_target_type() { return type_target_; }
 
-  void SetTargetType(int type) { typeTarget_ = type; }
+  void set_target_type(int type) { type_target_ = type; }
 
-  int GetShape() { return shape_; }
+  int get_shape() { return shape_; }
 
-  std::shared_ptr<StgIntersectionObject> GetObject();
+  std::shared_ptr<StgIntersectionObject> get_object();
   StgStageScriptObjectManager*           world{};
   int                                    normal{-1};
   engine::world::Handle                  generation{};
 
-  void SetObject(std::weak_ptr<StgIntersectionObject> obj) {
+  void set_object(std::weak_ptr<StgIntersectionObject> obj) {
     world      = nullptr;
     normal     = -1;
     generation = {};
@@ -2757,7 +2757,7 @@ class StgIntersectionTarget {
   }
 
  protected:
-  int                                  typeTarget_{};
+  int                                  type_target_{};
   int                                  shape_{};
   std::weak_ptr<StgIntersectionObject> obj_;
 };
@@ -2768,9 +2768,9 @@ class StgIntersectionTarget_Circle: public StgIntersectionTarget {
  public:
   StgIntersectionTarget_Circle() { shape_ = SHAPE_CIRCLE; }
 
-  DxCircle& GetCircle() { return circle_; }
+  DxCircle& get_circle() { return circle_; }
 
-  void SetCircle(DxCircle& circle) {
+  void set_circle(DxCircle& circle) {
     circle_ = circle;
     ++revision;
   }
@@ -2786,9 +2786,9 @@ class StgIntersectionTarget_Line: public StgIntersectionTarget {
   StgIntersectionTarget_Line() { shape_ = SHAPE_LINE; }
 
  public:
-  DxWidthLine& GetLine() { return line_; }
+  DxWidthLine& get_line() { return line_; }
 
-  void SetLine(DxWidthLine& line) {
+  void set_line(DxWidthLine& line) {
     line_ = line;
     ++revision;
   }
@@ -2823,7 +2823,7 @@ class StgIntersectionManager {
     auto  pin      = obj.lock();
     auto* shell    = pin ? pin->as_dx_object() : nullptr;
     return {
-      shell ? unsigned(shell->GetObjectID()) : ~0u,
+      shell ? unsigned(shell->get_object_id()) : ~0u,
       shell ? shell->trace_generation : 0,
       collision::OwnerKind::legacy_slot,
       static_cast<collision::TargetType>(type),
@@ -2845,108 +2845,108 @@ class StgIntersectionManager {
   bool                         observing{};
   std::size_t                  registrations{};
   explicit StgIntersectionManager(int width = 0, int height = 0);
-  void Work();
-  void AddTarget(Target const& target);
+  void run_frame_step();
+  void add_target(Target const& target);
 
-  void AddTarget(collision::Circle c, Owner owner) { submit(c, owner); }
+  void add_target(collision::Circle c, Owner owner) { submit(c, owner); }
 
-  void AddTarget(collision::Segment const& l, Owner owner) { submit(l, owner); }
+  void add_target(collision::Segment const& l, Owner owner) { submit(l, owner); }
 
-  void AddTarget(auto const& shape, Weak const& obj, int type, unsigned flags) {
-    AddTarget(shape, slot(obj, type, flags));
+  void add_target(auto const& shape, Weak const& obj, int type, unsigned flags) {
+    add_target(shape, slot(obj, type, flags));
   }
 
-  void AddEnemyTargetToShot(collision::Circle c, Weak const& obj);
-  void AddEnemyTargetToPlayer(collision::Circle c, Weak const& obj);
+  void add_enemy_target_to_shot(collision::Circle c, Weak const& obj);
+  void add_enemy_target_to_player(collision::Circle c, Weak const& obj);
 
-  auto GetAllEnemyTargetPoint() { return &space_.points(); }
+  auto get_all_enemy_target_point() { return &space_.points(); }
 
   auto visible(collision::Circle c) const { return space_.visible(c); }
 
-  static bool IsIntersected(StgShapes const& a, StgShapes const& b);
+  static bool has_intersection(StgShapes const& a, StgShapes const& b);
 };
 class StgEnemyObject;
 class StgEnemyBossSceneObject;
 
 class StgEnemyManager {
  public:
-  StgEnemyManager(StgStageController* stageController);
+  StgEnemyManager(StgStageController* stage_controller);
   ~StgEnemyManager();
   StgEnemyManager(StgEnemyManager const&)            = delete;
   StgEnemyManager(StgEnemyManager&&)                 = delete;
   StgEnemyManager& operator=(StgEnemyManager const&) = delete;
   StgEnemyManager& operator=(StgEnemyManager&&)      = delete;
-  void             Work();
-  void             RegistIntersectionTarget();
+  void             run_frame_step();
+  void             regist_intersection_target();
 
-  void AddEnemy(std::shared_ptr<StgEnemyObject> obj) { roster_.entries.push_back(std::move(obj)); }
+  void add_enemy(std::shared_ptr<StgEnemyObject> obj) { roster_.entries.push_back(std::move(obj)); }
 
-  int GetEnemyCount() { return static_cast<int>(roster_.entries.size()); }
+  int get_enemy_count() { return static_cast<int>(roster_.entries.size()); }
 
-  bool                                     SetBossSceneObject(std::shared_ptr<StgEnemyBossSceneObject> obj);
-  std::shared_ptr<StgEnemyBossSceneObject> GetBossSceneObject();
+  bool                                     set_boss_scene_object(std::shared_ptr<StgEnemyBossSceneObject> obj);
+  std::shared_ptr<StgEnemyBossSceneObject> get_boss_scene_object();
 
-  auto& GetEnemyList() { return roster_.entries; }
+  auto& get_enemy_list() { return roster_.entries; }
 
  private:
-  StgStageController*                                       stageController_{};
+  StgStageController*                                       stage_controller_{};
   engine::stg::EnemyRoster<std::shared_ptr<StgEnemyObject>> roster_;
-  std::shared_ptr<StgEnemyBossSceneObject>                  objBossScene_;
+  std::shared_ptr<StgEnemyBossSceneObject>                  obj_boss_scene_;
 };
 
 class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, public StgIntersectionObject {
  public:
-  explicit StgEnemyObject(StgStageController* stageController);
+  explicit StgEnemyObject(StgStageController* stage_controller);
   ~StgEnemyObject();
   StgEnemyObject(StgEnemyObject const&)            = delete;
   StgEnemyObject(StgEnemyObject&&)                 = delete;
   StgEnemyObject& operator=(StgEnemyObject const&) = delete;
   StgEnemyObject& operator=(StgEnemyObject&&)      = delete;
   void            simulate();
-  void            Activate();
-  void            Intersect(
-    std::shared_ptr<StgIntersectionTarget> const& ownTarget,
-    std::shared_ptr<StgIntersectionTarget> const& otherTarget
+  void            activate_now();
+  void            handle_intersection(
+    std::shared_ptr<StgIntersectionTarget> const& own_target,
+    std::shared_ptr<StgIntersectionTarget> const& other_target
   );
 
-  void ClearEnemyObject() { ClearIntersectionRelativeTarget(); }
+  void clear_enemy_object() { clear_intersection_relative_target(); }
 
-  void RegistIntersectionTarget();
+  void regist_intersection_target();
 
-  std::shared_ptr<StgEnemyObject> GetOwnObject();
+  std::shared_ptr<StgEnemyObject> get_own_object();
 
-  double GetLife() { return core_.life; }
+  double get_life() { return core_.life; }
 
-  void SetLife(double life) { core_.life = life; }
+  void set_life(double life) { core_.life = life; }
 
-  void AddLife(double inc) { core_.add_life(inc); }
+  void increase_life(double inc) { core_.add_life(inc); }
 
   struct DamageRates {
     double shot{}, spell{};
   };
 
-  void SetDamageRate(DamageRates rates) {
-    auto [rateShot, rateSpell] = rates;
-    core_.rate_damage_shot     = rateShot;
-    core_.rate_damage_spell    = rateSpell;
+  void set_damage_rate(DamageRates rates) {
+    auto [rate_shot, rate_spell] = rates;
+    core_.rate_damage_shot     = rate_shot;
+    core_.rate_damage_spell    = rate_spell;
   }
 
-  double GetShotDamageRate() { return core_.rate_damage_shot; }
+  double get_shot_damage_rate() { return core_.rate_damage_shot; }
 
-  double GetSpellDamageRate() { return core_.rate_damage_spell; }
+  double get_spell_damage_rate() { return core_.rate_damage_spell; }
 
-  int GetIntersectedPlayerShotCount() { return core_.intersected_player_shot_count; }
+  int get_intersected_player_shot_count() { return core_.intersected_player_shot_count; }
 
  protected:
-  void                   stage_Move();
-  void                   stage_AddRelativeIntersection();
-  StgStageController*    stageController_{};
+  void                   stage_move();
+  void                   stage_add_relative_intersection();
+  StgStageController*    stage_controller_{};
   engine::stg::EnemyCore core_;
 };
 
 class StgEnemyBossObject: public StgEnemyObject {
  public:
-  explicit StgEnemyBossObject(StgStageController* stageController);
+  explicit StgEnemyBossObject(StgStageController* stage_controller);
   ~StgEnemyBossObject();
   StgEnemyBossObject(StgEnemyBossObject const&)            = delete;
   StgEnemyBossObject(StgEnemyBossObject&&)                 = delete;
@@ -2954,124 +2954,124 @@ class StgEnemyBossObject: public StgEnemyObject {
   StgEnemyBossObject& operator=(StgEnemyBossObject&&)      = delete;
 
  private:
-  int timeSpellCard_{};
+  int time_spell_card_{};
 };
 
 class StgEnemyBossSceneData: public engine::stg::BossStepData {
  public:
   StgEnemyBossSceneData() = default;
 
-  std::wstring GetPath() { return path; }
+  std::wstring get_path() { return path; }
 
-  void SetPath(std::wstring next) { path = std::move(next); }
+  void set_path(std::wstring next) { path = std::move(next); }
 
-  std::int64_t GetScriptID() { return script_id; }
+  std::int64_t get_script_id() { return script_id; }
 
-  void SetScriptID(std::int64_t id) { script_id = id; }
+  void set_script_id(std::int64_t id) { script_id = id; }
 
-  std::vector<double>& GetLifeList() { return max_life; }
+  std::vector<double>& get_life_list() { return max_life; }
 
-  void SetLifeList(std::vector<double>& list) { max_life = list; }
+  void set_life_list(std::vector<double>& list) { max_life = list; }
 
-  std::vector<std::shared_ptr<StgEnemyBossObject>>& GetEnemyObjectList() { return listEnemyObject_; }
+  std::vector<std::shared_ptr<StgEnemyBossObject>>& get_enemy_object_list() { return list_enemy_object_; }
 
-  void SetEnemyObjectList(std::vector<std::shared_ptr<StgEnemyBossObject>>& list) { listEnemyObject_ = list; }
+  void set_enemy_object_list(std::vector<std::shared_ptr<StgEnemyBossObject>>& list) { list_enemy_object_ = list; }
 
-  int GetEnemyBossIdInCreate();
+  int get_enemy_boss_id_in_create();
 
-  bool IsReadyNext() { return ready; }
+  bool is_ready_next() { return ready; }
 
-  void SetReadyNext() { ready = true; }
+  void set_ready_next() { ready = true; }
 
-  std::int64_t GetCurrentSpellScore() { return current_score(); }
+  std::int64_t get_current_spell_score() { return current_score(); }
 
-  std::int64_t GetSpellScore() { return score; }
+  std::int64_t get_spell_score() { return score; }
 
-  void SetSpellScore(std::int64_t next) { score = next; }
+  void set_spell_score(std::int64_t next) { score = next; }
 
-  int GetSpellTimer() { return timer; }
+  int get_spell_timer() { return timer; }
 
-  void SetSpellTimer(int next) { timer = next; }
+  void set_spell_timer(int next) { timer = next; }
 
-  int GetOriginalSpellTimer() { return original_timer; }
+  int get_original_spell_timer() { return original_timer; }
 
-  void SetOriginalSpellTimer(int frames) { set_timer(frames); }
+  void set_original_spell_timer(int frames) { set_timer(frames); }
 
-  bool IsSpellCard() { return is_spell; }
+  bool is_spell_card() { return is_spell; }
 
-  void SetSpellCard(bool b) { is_spell = b; }
+  void set_spell_card(bool b) { is_spell = b; }
 
-  bool IsLastSpell() { return is_last_spell; }
+  bool is_final_spell() { return is_last_spell; }
 
-  void SetLastSpell(bool b) { is_last_spell = b; }
+  void set_last_spell(bool b) { is_last_spell = b; }
 
-  bool IsDurable() { return is_durable_spell; }
+  bool is_durable() { return is_durable_spell; }
 
-  void SetDurable(bool b) { is_durable_spell = b; }
+  void set_durable(bool b) { is_durable_spell = b; }
 
-  void AddPlayerShootDownCount() { misses++; }
+  void add_player_shoot_down_count() { misses++; }
 
-  int GetPlayerShootDownCount() { return misses; }
+  int get_player_shoot_down_count() { return misses; }
 
-  void AddPlayerSpellCount() { spells++; }
+  void add_player_spell_count() { spells++; }
 
-  int GetPlayerSpellCount() { return spells; }
+  int get_player_spell_count() { return spells; }
 
  private:
-  std::vector<std::shared_ptr<StgEnemyBossObject>> listEnemyObject_;
-  std::size_t                                      countCreate_{};
+  std::vector<std::shared_ptr<StgEnemyBossObject>> list_enemy_object_;
+  std::size_t                                      count_create_{};
 };
 
 class StgEnemyBossSceneObject: public DxScriptObjectBase {
  public:
-  StgEnemyBossSceneObject(StgStageController* stageController);
+  StgEnemyBossSceneObject(StgStageController* stage_controller);
   void simulate();
-  void Activate();
+  void activate_now();
 
-  void AddData(int step, std::shared_ptr<StgEnemyBossSceneData> data);
+  void add_data(int step, std::shared_ptr<StgEnemyBossSceneData> data);
 
-  std::shared_ptr<StgEnemyBossSceneData> GetActiveData() { return scene_.active; }
+  std::shared_ptr<StgEnemyBossSceneData> get_active_data() { return scene_.active; }
 
-  void LoadAllScriptInThread();
+  void load_all_script_in_thread();
 
-  int GetRemainStepCount() { return scene_.remaining(); }
+  int get_remain_step_count() { return scene_.remaining(); }
 
-  int GetActiveStepLifeCount() { return scene_.count(); }
+  int get_active_step_life_count() { return scene_.count(); }
 
-  double GetActiveStepTotalMaxLife() { return scene_.maximum(); }
+  double get_active_step_total_max_life() { return scene_.maximum(); }
 
-  double GetActiveStepTotalLife() {
+  double get_active_step_total_life() {
     return scene_.total([&] { return active_life(); });
   }
 
-  double GetActiveStepLife(int index) {
+  double get_active_step_life(int index) {
     return scene_.life(index, [&] { return active_life(); });
   }
 
-  std::vector<double> GetActiveStepLifeRateList() { return scene_.rates(); }
+  std::vector<double> get_active_step_life_rate_list() { return scene_.rates(); }
 
-  int GetDataStep() { return scene_.step; }
+  int get_data_step() { return scene_.step; }
 
-  int GetDataIndex() { return scene_.index; }
+  int get_data_index() { return scene_.index; }
 
-  void AddPlayerShootDownCount() {
-    if (scene_.active != nullptr) scene_.active->AddPlayerShootDownCount();
+  void add_player_shoot_down_count() {
+    if (scene_.active != nullptr) scene_.active->add_player_shoot_down_count();
   }
 
-  void AddPlayerSpellCount() {
-    if (scene_.active != nullptr) scene_.active->AddPlayerSpellCount();
+  void add_player_spell_count() {
+    if (scene_.active != nullptr) scene_.active->add_player_spell_count();
   }
 
  private:
-  bool                                                                stage_NextStep();
-  StgStageController*                                                 stageController_{};
+  bool                                                                stage_next_step();
+  StgStageController*                                                 stage_controller_{};
   engine::stg::BossSceneState<std::shared_ptr<StgEnemyBossSceneData>> scene_;
 
   double active_life() {
     double sum    = 0;
-    auto   active = GetActiveData();
+    auto   active = get_active_data();
     if (active != nullptr)
-      for (auto& enemy: active->GetEnemyObjectList()) sum += enemy->GetLife();
+      for (auto& enemy: active->get_enemy_object_list()) sum += enemy->get_life();
     return sum;
   }
 };
@@ -3097,33 +3097,33 @@ struct ShotExtras {
 };
 
 struct ShotContact: StgIntersectionObject {
-  static auto GrazePayload(ScriptClientBase& script, auto const& contacts) {
+  static auto graze_payload(ScriptClientBase& script, auto const& contacts) {
     std::vector<double> ids;
     std::vector<value>  positions;
     for (auto const& contact: contacts) {
-      double xy[]{contact->GetPositionX(), contact->GetPositionY()};
-      ids.push_back(contact->GetObjectID());
-      positions.push_back(script.CreateRealArrayValue(xy));
+      double xy[]{contact->get_position_x(), contact->get_position_y()};
+      ids.push_back(contact->get_object_id());
+      positions.push_back(script.create_real_array_value(xy));
     }
     return std::array{
-      script.CreateRealValue(double(ids.size())),
-      script.CreateRealArrayValue(ids),
-      script.CreateValueArrayValue(positions)
+      script.create_real_value(double(ids.size())),
+      script.create_real_array_value(ids),
+      script.create_value_array_value(positions)
     };
   }
 
   ShotContact(StgStageScriptObjectManager& owner, int key);
   bool   live() const;
   void   retire();
-  int    GetObjectID();
-  bool   IsValidGraze();
-  double GetPositionX();
-  double GetPositionY();
-  double GetDamage();
-  bool   IsSpellFactor();
-  bool   IsEraseShot();
+  int    get_object_id();
+  bool   is_valid_graze();
+  double get_position_x();
+  double get_position_y();
+  double get_damage();
+  bool   is_spell_factor();
+  bool   is_erase_shot();
   void
-  Intersect(std::shared_ptr<StgIntersectionTarget> const& own, std::shared_ptr<StgIntersectionTarget> const& other);
+  handle_intersection(std::shared_ptr<StgIntersectionTarget> const& own, std::shared_ptr<StgIntersectionTarget> const& other);
 
  private:
   StgStageScriptObjectManager* world{};
@@ -3138,14 +3138,13 @@ using StgShotObject = ShotContact;
 // SceneBuckets uses the inclusive 0..100 priority interval by default.
 // Each render (including re-entrant snapshots) owns its independent mask.
 class RenderPriorities {
-  static constexpr unsigned   standard_count = 101;
+  static constexpr unsigned standard_count = 101;
   std::bitset<standard_count> standard_{};
-  std::vector<bool>           extra_;
-  unsigned                    count_{};
+  std::vector<bool> extra_;
+  unsigned count_{};
 
  public:
   RenderPriorities() = default;
-
   explicit RenderPriorities(int capacity):
     extra_(std::cmp_greater(capacity, standard_count) ? static_cast<unsigned>(capacity) - standard_count : 0u),
     count_(capacity > 0 ? static_cast<unsigned>(capacity) : 0u) {}
@@ -3183,50 +3182,50 @@ class StgShotManager {
   };
 
  public:
-  StgShotManager(StgStageController* stageController);
-  void Work();
-  void Render(int targetPriority);
-  void RegistIntersectionTarget();
-  void AddShot(ShotView obj);
+  StgShotManager(StgStageController* stage_controller);
+  void run_frame_step();
+  void render_frame(int target_priority);
+  void regist_intersection_target();
+  void add_shot(ShotView obj);
 
-  StgShotDataList* GetPlayerShotDataList() { return listPlayerShotData_.get(); }
+  StgShotDataList* get_player_shot_data_list() { return list_player_shot_data_.get(); }
 
-  StgShotDataList* GetEnemyShotDataList() { return listEnemyShotData_.get(); }
+  StgShotDataList* get_enemy_shot_data_list() { return list_enemy_shot_data_.get(); }
 
-  bool LoadPlayerShotData(std::wstring const& path, bool bReload = false);
-  bool LoadEnemyShotData(std::wstring const& path, bool bReload = false);
-  RECT GetShotAutoDeleteClipRect();
+  bool load_player_shot_data(std::wstring const& path, bool b_reload = false);
+  bool load_enemy_shot_data(std::wstring const& path, bool b_reload = false);
+  RECT get_shot_auto_delete_clip_rect();
 
   struct AreaRequest {
     int    type{}, action{}, owner{}, cx{}, cy{};
     double radius{};
   };
 
-  void             DeleteInCircle(AreaRequest request);
-  std::vector<int> GetShotIdInCircle(int typeOnwer, int cx, int cy, int radius);
-  int              GetShotCount(int typeOnwer);
+  void             delete_in_circle(AreaRequest request);
+  std::vector<int> get_shot_id_in_circle(int owner_filter, int cx, int cy, int radius);
+  int              get_shot_count(int owner_filter);
 
-  int GetShotCountAll() { return static_cast<int>(listObj_.size()); }
+  int get_shot_count_all() { return static_cast<int>(list_obj_.size()); }
 
-  int                delay_blend = DirectGraphics::MODE_BLEND_NONE;
+  int               delay_blend = DirectGraphics::MODE_BLEND_NONE;
   [[nodiscard]] auto visible_priorities() const -> RenderPriorities;
-  void               SetDeleteEventEnableByType(int type, bool bEnable);
-  bool               IsDeleteEventEnable(int bit);
+  void              set_delete_event_enable_by_type(int type, bool b_enable);
+  bool              is_delete_event_enable(int bit);
 
-  bool EventsEnabled() const { return listDeleteEventEnable_.any(); }
+  bool events_enabled() const { return list_delete_event_enable_.any(); }
 
  protected:
-  StgStageController*              stageController_{};
-  std::unique_ptr<StgShotDataList> listPlayerShotData_;
-  std::unique_ptr<StgShotDataList> listEnemyShotData_;
+  StgStageController*              stage_controller_{};
+  std::unique_ptr<StgShotDataList> list_player_shot_data_;
+  std::unique_ptr<StgShotDataList> list_enemy_shot_data_;
 
   struct Registration {
     int                   id{};
     engine::world::Handle ticket{};
   };
 
-  std::vector<Registration>        listObj_;
-  std::bitset<BIT_EV_DELETE_COUNT> listDeleteEventEnable_;
+  std::vector<Registration>        list_obj_;
+  std::bitset<BIT_EV_DELETE_COUNT> list_delete_event_enable_;
 };
 
 class StgShotDataList {
@@ -3244,35 +3243,35 @@ class StgShotDataList {
  public:
   StgShotDataList();
 
-  int GetTextureCount() { return static_cast<int>(listTexture_.size()); }
+  int get_texture_count() { return static_cast<int>(list_texture_.size()); }
 
-  std::shared_ptr<Texture> const& GetTexture(int index) {
+  std::shared_ptr<Texture> const& get_texture(int index) {
     static std::shared_ptr<Texture> const empty;
-    return index >= 0 && std::cmp_less(index, listTexture_.size()) ? listTexture_[index] : empty;
+    return index >= 0 && std::cmp_less(index, list_texture_.size()) ? list_texture_[index] : empty;
   }
 
-  StgShotRenderer* GetRenderer(RendererKey key) {
+  StgShotRenderer* get_renderer(RendererKey key) {
     auto const index = key.texture;
-    auto*      list  = GetRendererList(key.blend);
+    auto*      list  = get_renderer_list(key.blend);
     return list && index >= 0 && std::cmp_less(index, list->size()) ? (*list)[index].get() : nullptr;
   }
 
-  std::vector<std::unique_ptr<StgShotRenderer>>* GetRendererList(int typeRender) {
-    return typeRender >= 0 && typeRender < RENDER_TYPE_COUNT ? &listRenderer_[typeRender] : nullptr;
+  std::vector<std::unique_ptr<StgShotRenderer>>* get_renderer_list(int type_render) {
+    return type_render >= 0 && type_render < RENDER_TYPE_COUNT ? &list_renderer_[type_render] : nullptr;
   }
 
-  std::shared_ptr<StgShotData> GetData(int id) {
-    return (id >= 0 && std::cmp_less(id, listData_.size())) ? listData_[id] : nullptr;
+  std::shared_ptr<StgShotData> get_data(int id) {
+    return (id >= 0 && std::cmp_less(id, list_data_.size())) ? list_data_[id] : nullptr;
   }
 
-  bool AddShotDataList(std::wstring const& path, bool bReload);
+  bool add_shot_data_list(std::wstring const& path, bool b_reload);
 
  private:
   engine::stg::ShotDataTable                                 table_;
-  std::set<std::wstring>                                     listReadPath_;
-  std::vector<std::shared_ptr<Texture>>                      listTexture_;
-  std::vector<std::vector<std::unique_ptr<StgShotRenderer>>> listRenderer_;
-  std::vector<std::shared_ptr<StgShotData>>                  listData_;
+  std::set<std::wstring>                                     list_read_path_;
+  std::vector<std::shared_ptr<Texture>>                      list_texture_;
+  std::vector<std::vector<std::unique_ptr<StgShotRenderer>>> list_renderer_;
+  std::vector<std::shared_ptr<StgShotData>>                  list_data_;
 };
 
 class StgShotData {
@@ -3280,43 +3279,43 @@ class StgShotData {
   auto const& entry() const { return *entry_; }
 
   StgShotData(StgShotDataList* owner, std::shared_ptr<engine::stg::ShotDataEntry const> entry):
-    listShotData_(owner), entry_(std::move(entry)) {}
+    list_shot_data_(owner), entry_(std::move(entry)) {}
 
-  int GetTextureIndex() { return entry_->texture_index; }
+  int get_texture_index() { return entry_->texture_index; }
 
-  int GetRenderType() { return entry_->render_blend; }
+  int get_render_type() { return entry_->render_blend; }
 
-  int GetDelayRenderType() { return entry_->delay_render_blend; }
+  int get_delay_render_type() { return entry_->delay_render_blend; }
 
-  RECT GetRect(int frame) {
+  RECT get_rect(int frame) {
     auto r = entry_->rect_at(frame);
     return {r.left, r.top, r.right, r.bottom};
   }
 
-  RECT GetDelayRect() {
+  RECT get_delay_rect() {
     auto r = entry_->delay_rect;
     return {r.left, r.top, r.right, r.bottom};
   }
 
-  int GetAlpha() { return entry_->alpha; }
+  int get_alpha() { return entry_->alpha; }
 
-  D3DCOLOR GetDelayColor() { return entry_->delay_color; }
+  D3DCOLOR get_delay_color() { return entry_->delay_color; }
 
-  auto GetIntersectionCircleList() { return &entry_->collisions; }
+  auto get_intersection_circle_list() { return &entry_->collisions; }
 
-  double GetAngularVelocityMin() { return entry_->angular_velocity_rand_min; }
+  double get_angular_velocity_min() { return entry_->angular_velocity_rand_min; }
 
-  double GetAngularVelocityMax() { return entry_->angular_velocity_rand_max; }
+  double get_angular_velocity_max() { return entry_->angular_velocity_rand_max; }
 
-  bool IsFixedAngle() { return entry_->fixed_angle; }
+  bool is_fixed_angle() { return entry_->fixed_angle; }
 
-  std::shared_ptr<Texture> const& GetTexture();
-  StgShotRenderer*                GetRenderer();
-  StgShotRenderer*                GetRenderer(int type);
-  StgShotRenderer*                GetRendererFromGraphicsBlendType(int blendType);
+  std::shared_ptr<Texture> const& get_texture();
+  StgShotRenderer*                get_renderer();
+  StgShotRenderer*                get_renderer(int type);
+  StgShotRenderer*                get_renderer_from_graphics_blend_type(int blend_type);
 
  private:
-  StgShotDataList*                                  listShotData_{};
+  StgShotDataList*                                  list_shot_data_{};
   std::shared_ptr<engine::stg::ShotDataEntry const> entry_;
 };
 
@@ -3324,9 +3323,9 @@ class StgShotRenderer: public RenderBatch {
  public:
   engine::stg::QuadBatchBuilder batch;
 
-  int GetVertexCount() { return int(batch.vertices.size()); }
+  int get_vertex_count() { return int(batch.vertices.size()); }
 
-  void Render();
+  void render_frame();
 };
 
 struct ShotView {
@@ -3349,8 +3348,8 @@ struct ShotView {
   void                         convert_beam();
   using Columns = engine::world::ShotColumns<math::Vec3, std::shared_ptr<Shader>>;
   StgStageScriptObjectManager* objects{};
-  StgStageController*          stageController_{};
-  int                          idObject_{};
+  StgStageController*          stage_controller_{};
+  int                          id_object_{};
   unsigned                     row;
   Columns&                     data;
   ShotView(StgStageScriptObjectManager& manager, int id);
@@ -3358,95 +3357,95 @@ struct ShotView {
   auto operator->() { return this; }
 
   bool valid() const;
-  bool IsDeleted() const;
-  bool IsActive() const;
+  bool is_deleted() const;
+  bool is_active() const;
 
-  int GetObjectID() const { return idObject_; }
+  int get_object_id() const { return id_object_; }
 
-  int          GetRenderPriorityI();
+  int          get_render_priority_i();
   MotionState* motion();
 
-  double GetPositionX() { return motion()->GetPositionX(); }
+  double get_position_x() { return motion()->get_position_x(); }
 
-  double GetPositionY() { return motion()->GetPositionY(); }
+  double get_position_y() { return motion()->get_position_y(); }
 
-  double GetDirectionAngle() { return motion()->GetDirectionAngle(); }
+  double get_direction_angle() { return motion()->get_direction_angle(); }
 
-  void SetX(double x) {
-    motion()->SetPositionX(x);
+  void set_x_value(double x) {
+    motion()->set_position_x(x);
     if (form() == Beam::loose) data.lasers.tail_x[slot()] = x;
   }
 
-  void SetY(double y) {
-    motion()->SetPositionY(y);
+  void set_y_value(double y) {
+    motion()->set_position_y(y);
     if (form() == Beam::loose) data.lasers.tail_y[slot()] = y;
   }
 
-  auto RegisterTarget() -> collision::OwnerRef;
-  void RegistIntersectionTarget();
-  void RenderOnShotManager(engine::math::Mat4& mat);
-  void Intersect(
-    std::shared_ptr<StgIntersectionTarget> const& ownTarget,
-    std::shared_ptr<StgIntersectionTarget> const& otherTarget
+  auto register_target() -> collision::OwnerRef;
+  void regist_intersection_target();
+  void render_on_shot_manager(engine::math::Mat4& mat);
+  void handle_intersection(
+    std::shared_ptr<StgIntersectionTarget> const& own_target,
+    std::shared_ptr<StgIntersectionTarget> const& other_target
   );
-  void GetIntersectionTargetList(StgShapes& out);
-  void SetShotDataID(int id);
-  void AddShot(int frame, int id, int radius, int angle);
+  void get_intersection_target_list(StgShapes& out);
+  void set_shot_data_id(int id);
+  void add_shot(int frame, int id, int radius, int angle);
 
-  void SetFadeDelete() {
+  void start_fade_delete() {
     if (data.fade[row] < 0) data.fade[row] = ShotView::FRAME_FADEDELETE;
   }
 
-  void         ConvertToItem();
-  void         DeleteImmediate();
+  void         convert_to_item();
+  void         delete_immediate();
   void         check_end(bool clock);
-  void         Work();
-  void         stage_SendDeleteEvent(int bit, std::optional<POINT> snapshot = {});
-  StgShotData* stage_GetShotData();
-  void         stage_AddIntersectionRelativeTarget();
-  void         stage_AddReservedShotWork();
+  void         run_frame_step();
+  void         stage_send_delete_event(int bit, std::optional<POINT> snapshot = {});
+  StgShotData* stage_get_shot_data();
+  void         stage_add_intersection_relative_target();
+  void         stage_add_reserved_shot_work();
 
-  int GetOwnerType() const { return data.side[row]; }
+  int get_owner_type() const { return data.side[row]; }
 
-  void SetOwnerType(int v) { data.side[row] = v; }
+  void set_owner_type(int v) { data.side[row] = v; }
 
-  int GetDelay() const { return data.delay[row]; }
+  int get_delay() const { return data.delay[row]; }
 
-  void SetDelay(int v) { data.delay[row] = v; }
+  void set_delay(int v) { data.delay[row] = v; }
 
-  int GetSourceBlendType() const { return data.source_blend[row]; }
+  int get_source_blend_type() const { return data.source_blend[row]; }
 
-  void SetSourceBlendType(int v) { data.source_blend[row] = v; }
+  void set_source_blend_type(int v) { data.source_blend[row] = v; }
 
-  double GetLife() const { return data.life[row]; }
+  double get_life() const { return data.life[row]; }
 
-  void SetLife(double v) { data.life[row] = v; }
+  void set_life(double v) { data.life[row] = v; }
 
-  double GetDamage() const { return data.damage[row]; }
+  double get_damage() const { return data.damage[row]; }
 
-  void SetDamage(double v) { data.damage[row] = v; }
+  void set_damage(double v) { data.damage[row] = v; }
 
-  int GetShotDataID() const { return data.image[row]; }
+  int get_shot_data_id() const { return data.image[row]; }
 
-  bool IsEraseShot() const { return data.rules[row].erase; }
+  bool is_erase_shot() const { return data.rules[row].erase; }
 
-  void SetEraseShot(bool v) { data.rules[row].erase = v; }
+  void set_erase_shot(bool v) { data.rules[row].erase = v; }
 
-  bool IsSpellFactor() const { return data.rules[row].spell; }
+  bool is_spell_factor() const { return data.rules[row].spell; }
 
-  void SetSpellFactor(bool v) { data.rules[row].spell = v; }
+  void set_spell_factor(bool v) { data.rules[row].spell = v; }
 
-  bool IsAutoDelete() const { return data.rules[row].clip; }
+  bool is_auto_delete() const { return data.rules[row].clip; }
 
-  void SetAutoDelete(bool v) { data.rules[row].clip = v; }
+  void set_automatic_deletion(bool v) { data.rules[row].clip = v; }
 
-  void SetUserIntersectionMode(bool v) { data.rules[row].custom = v; }
+  void set_user_intersection_mode(bool v) { data.rules[row].custom = v; }
 
-  void SetIntersectionEnable(bool v) { data.rules[row].collision = v; }
+  void set_intersection_enable(bool v) { data.rules[row].collision = v; }
 
-  void SetItemChangeEnable(bool v) { data.rules[row].convert = v; }
+  void set_item_change_enable(bool v) { data.rules[row].convert = v; }
 
-  void SetAutoDeleteFrame(int n) { data.expiry[row] = n; }
+  void set_auto_delete_frame(int n) { data.expiry[row] = n; }
 };
 class StgItemDataList;
 class StgStageScriptObjectManager;
@@ -3469,64 +3468,64 @@ class StgItemManager {
     ITEM_USER = 0,
   };
 
-  StgItemManager(StgStageController* stageController);
-  void Work();
-  void Render(int targetPriority);
-  int  CreateItem(int type, std::int64_t owner = -1, bool active = true);
-  void AddItem(int id);
-  void Bonus(Position point);
+  StgItemManager(StgStageController* stage_controller);
+  void run_frame_step();
+  void render_frame(int target_priority);
+  int  spawn_item(int type, std::int64_t owner = -1, bool active = true);
+  void add_item(int id);
+  void grant_bonus(Position point);
 
   StgStageScriptObjectManager& Objects() { return *objects_; }
 
-  void Tick(int id);
-  void Clip(int id);
+  void advance_single_item(int id);
+  void apply_clip(int id);
 
   struct ImageSelection {
     int id{}, image{};
   };
 
-  void SetImage(ImageSelection selection);
+  void set_image_ref(ImageSelection selection);
 
-  int GetItemCount() { return static_cast<int>(listObj_.size()); }
+  int get_item_count() { return static_cast<int>(list_obj_.size()); }
 
-  SpriteList2D* GetItemRenderer() { return listSpriteItem_.get(); }
+  SpriteList2D* get_item_renderer() { return list_sprite_item_.get(); }
 
-  SpriteList2D* GetDigitRenderer() { return listSpriteDigit_.get(); }
+  SpriteList2D* get_digit_renderer() { return list_sprite_digit_.get(); }
 
   [[nodiscard]] auto visible_priorities() const -> RenderPriorities;
 
-  StgItemDataList* GetItemDataList() { return listItemData_.get(); }
+  StgItemDataList* get_item_data_list() { return list_item_data_.get(); }
 
-  bool LoadItemData(std::wstring const& path, bool bReload = false);
-  void CollectItemsAll();
-  void CollectItemsByType(int type);
-  void CollectItemsInCircle(DxCircle circle);
-  void CancelCollectItems();
+  bool load_item_data(std::wstring const& path, bool b_reload = false);
+  void collect_items_all();
+  void collect_items_by_type(int type);
+  void collect_items_in_circle(DxCircle circle);
+  void cancel_collect_items();
 
-  bool IsDefaultBonusItemEnable() { return bDefaultBonusItemEnable_; }
+  bool is_default_bonus_item_enable() { return b_default_bonus_item_enable_; }
 
-  void SetDefaultBonusItemEnable(bool bEnable) { bDefaultBonusItemEnable_ = bEnable; }
+  void set_default_bonus_item_enable(bool b_enable) { b_default_bonus_item_enable_ = b_enable; }
 
  private:
-  StgStageController*              stageController_{};
-  std::unique_ptr<SpriteList2D>    listSpriteItem_;
-  std::unique_ptr<SpriteList2D>    listSpriteDigit_;
-  std::unique_ptr<StgItemDataList> listItemData_;
+  StgStageController*              stage_controller_{};
+  std::unique_ptr<SpriteList2D>    list_sprite_item_;
+  std::unique_ptr<SpriteList2D>    list_sprite_digit_;
+  std::unique_ptr<StgItemDataList> list_item_data_;
 
   struct Registration {
     int                   id{};
     engine::world::Handle ticket{};
   };
 
-  std::vector<Registration>    listObj_;
+  std::vector<Registration>    list_obj_;
   StgStageScriptObjectManager* objects_{};
-  void                         Collect(int id);
+  void                         collect_pickup(int id);
   void                         Draw(int id, engine::math::Mat4 mat);
-  void                         DrawUser(int id, engine::math::Mat4 mat);
-  void                         stage_NotifyEventToPlayerScript(std::span<value const> args);
-  void                         stage_NotifyEventToItemScript(std::span<value const> args);
+  void                         draw_user(int id, engine::math::Mat4 mat);
+  void                         stage_notify_event_to_player_script(std::span<value const> args);
+  void                         stage_notify_event_to_item_script(std::span<value const> args);
   engine::stg::Collection      collection_;
-  bool                         bDefaultBonusItemEnable_{};
+  bool                         b_default_bonus_item_enable_{};
 };
 
 class StgItemDataList {
@@ -3541,35 +3540,35 @@ class StgItemDataList {
  public:
   StgItemDataList();
 
-  int GetTextureCount() { return static_cast<int>(listTexture_.size()); }
+  int get_texture_count() { return static_cast<int>(list_texture_.size()); }
 
-  std::shared_ptr<Texture> const& GetTexture(int index) {
+  std::shared_ptr<Texture> const& get_texture(int index) {
     static std::shared_ptr<Texture> const empty;
-    return index >= 0 && std::cmp_less(index, listTexture_.size()) ? listTexture_[index] : empty;
+    return index >= 0 && std::cmp_less(index, list_texture_.size()) ? list_texture_[index] : empty;
   }
 
-  StgItemRenderer* GetRenderer(RendererKey key) {
+  StgItemRenderer* get_renderer(RendererKey key) {
     auto const index = key.texture;
-    auto*      list  = GetRendererList(key.blend);
+    auto*      list  = get_renderer_list(key.blend);
     return list && index >= 0 && std::cmp_less(index, list->size()) ? (*list)[index].get() : nullptr;
   }
 
-  std::vector<std::unique_ptr<StgItemRenderer>>* GetRendererList(int typeRender) {
-    return typeRender >= 0 && typeRender < RENDER_TYPE_COUNT ? &listRenderer_[typeRender] : nullptr;
+  std::vector<std::unique_ptr<StgItemRenderer>>* get_renderer_list(int type_render) {
+    return type_render >= 0 && type_render < RENDER_TYPE_COUNT ? &list_renderer_[type_render] : nullptr;
   }
 
-  std::shared_ptr<StgItemData> GetData(int id) {
-    return (id >= 0 && std::cmp_less(id, listData_.size())) ? listData_[id] : nullptr;
+  std::shared_ptr<StgItemData> get_data(int id) {
+    return (id >= 0 && std::cmp_less(id, list_data_.size())) ? list_data_[id] : nullptr;
   }
 
-  bool AddItemDataList(std::wstring const& path, bool bReload);
+  bool add_item_data_list(std::wstring const& path, bool b_reload);
 
  private:
   engine::stg::ItemDataTable                                 table_;
-  std::set<std::wstring>                                     listReadPath_;
-  std::vector<std::shared_ptr<Texture>>                      listTexture_;
-  std::vector<std::vector<std::unique_ptr<StgItemRenderer>>> listRenderer_;
-  std::vector<std::shared_ptr<StgItemData>>                  listData_;
+  std::set<std::wstring>                                     list_read_path_;
+  std::vector<std::shared_ptr<Texture>>                      list_texture_;
+  std::vector<std::vector<std::unique_ptr<StgItemRenderer>>> list_renderer_;
+  std::vector<std::shared_ptr<StgItemData>>                  list_data_;
 };
 
 class StgItemData {
@@ -3577,32 +3576,32 @@ class StgItemData {
   auto const& entry() const { return *entry_; }
 
   StgItemData(StgItemDataList* owner, std::shared_ptr<engine::stg::ItemDataEntry const> entry):
-    listItemData_(owner), entry_(std::move(entry)) {}
+    list_item_data_(owner), entry_(std::move(entry)) {}
 
-  int GetTextureIndex() { return entry_->texture_index; }
+  int get_texture_index() { return entry_->texture_index; }
 
-  int GetItemType() { return entry_->type_item; }
+  int get_item_type() { return entry_->type_item; }
 
-  int GetRenderType() { return entry_->render_blend; }
+  int get_render_type() { return entry_->render_blend; }
 
-  RECT GetRect(int frame) {
+  RECT get_rect(int frame) {
     auto r = entry_->rect_at(frame);
     return {r.left, r.top, r.right, r.bottom};
   }
 
-  RECT GetOut() {
+  RECT get_out() {
     auto r = entry_->out_rect;
     return {r.left, r.top, r.right, r.bottom};
   }
 
-  int GetAlpha() { return entry_->alpha; }
+  int get_alpha() { return entry_->alpha; }
 
-  std::shared_ptr<Texture> const& GetTexture();
-  StgItemRenderer*                GetRenderer();
-  StgItemRenderer*                GetRenderer(int type);
+  std::shared_ptr<Texture> const& get_texture();
+  StgItemRenderer*                get_renderer();
+  StgItemRenderer*                get_renderer(int type);
 
  private:
-  StgItemDataList*                                  listItemData_{};
+  StgItemDataList*                                  list_item_data_{};
   std::shared_ptr<engine::stg::ItemDataEntry const> entry_;
 };
 
@@ -3610,9 +3609,9 @@ class StgItemRenderer: public RenderBatch {
  public:
   engine::stg::QuadBatchBuilder batch;
 
-  int GetVertexCount() { return int(batch.vertices.size()); }
+  int get_vertex_count() { return int(batch.vertices.size()); }
 
-  void Render();
+  void render_frame();
 };
 struct ShotContact;
 class StgPlayerObject;
@@ -3629,159 +3628,159 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
   };
 
  public:
-  explicit StgPlayerObject(StgStageController* stageController);
+  explicit StgPlayerObject(StgStageController* stage_controller);
   ~StgPlayerObject();
   StgPlayerObject(StgPlayerObject const&)            = delete;
   StgPlayerObject(StgPlayerObject&&)                 = delete;
   StgPlayerObject& operator=(StgPlayerObject const&) = delete;
   StgPlayerObject& operator=(StgPlayerObject&&)      = delete;
 
-  void Clear() { ClearIntersectionRelativeTarget(); }
+  void clear_contents() { clear_intersection_relative_target(); }
 
-  void SetScript(StgStagePlayerScript* script) { script_ = script; }
+  void set_script(StgStagePlayerScript* script) { script_ = script; }
 
   void simulate();
-  void Move();
-  void Intersect(
-    std::shared_ptr<StgIntersectionTarget> const& ownTarget,
-    std::shared_ptr<StgIntersectionTarget> const& otherTarget
+  void apply_movement();
+  void handle_intersection(
+    std::shared_ptr<StgIntersectionTarget> const& own_target,
+    std::shared_ptr<StgIntersectionTarget> const& other_target
   );
-  void CallSpell();
+  void call_spell();
 
-  std::shared_ptr<StgPlayerInformation> GetPlayerInformation() { return infoPlayer_; }
+  std::shared_ptr<StgPlayerInformation> get_player_information() { return info_player_; }
 
-  void SetPlayerInformation(std::shared_ptr<StgPlayerInformation> info) { infoPlayer_ = std::move(info); }
+  void set_player_information(std::shared_ptr<StgPlayerInformation> info) { info_player_ = std::move(info); }
 
-  std::shared_ptr<StgPlayerSpellManageObject> GetSpellManageObject() { return objSpell_; }
+  std::shared_ptr<StgPlayerSpellManageObject> get_spell_manage_object() { return obj_spell_; }
 
-  StgStagePlayerScript* GetPlayerScript() { return script_; }
+  StgStagePlayerScript* get_player_script() { return script_; }
 
-  std::shared_ptr<StgPlayerObject> GetOwnObject();
+  std::shared_ptr<StgPlayerObject> get_own_object();
 
-  double GetX() { return posX_; }
+  double x_value() { return pos_x_; }
 
-  double GetY() { return posY_; }
+  double y_value() { return pos_y_; }
 
-  double GetFastSpeed() { return core_.fast_speed; }
+  double get_fast_speed() { return core_.fast_speed; }
 
-  void SetFastSpeed(double speed) { core_.fast_speed = speed; }
+  void set_fast_speed(double speed) { core_.fast_speed = speed; }
 
-  double GetSlowSpeed() { return core_.slow_speed; }
+  double get_slow_speed() { return core_.slow_speed; }
 
-  void SetSlowSpeed(double speed) { core_.slow_speed = speed; }
+  void set_slow_speed(double speed) { core_.slow_speed = speed; }
 
-  RECT GetClip() {
+  RECT get_clip() {
     auto c = core_.clip;
     return {c.left, c.top, c.right, c.bottom};
   }
 
-  void SetClip(RECT r) { core_.clip = {int(r.left), int(r.top), int(r.right), int(r.bottom)}; }
+  void set_clip(RECT r) { core_.clip = {int(r.left), int(r.top), int(r.right), int(r.bottom)}; }
 
-  int GetState() { return int(core_.state); }
+  int get_state() { return int(core_.state); }
 
-  int GetDownStateFrame() { return core_.down_state_frame; }
+  int get_down_state_frame() { return core_.down_state_frame; }
 
-  void SetDownStateFrame(int frame) { core_.down_state_frame = frame; }
+  void set_down_state_frame(int frame) { core_.down_state_frame = frame; }
 
-  int GetRebirthFrame() { return infoPlayer_->GetRebirthFrame(); }
+  int get_rebirth_frame() { return info_player_->get_rebirth_frame(); }
 
-  void SetRebirthFrameMax(int frame) { core_.rebirth_max = frame; }
+  void set_rebirth_frame_max(int frame) { core_.rebirth_max = frame; }
 
-  void SetRebirthFrame(int frame) { infoPlayer_->SetRebirthFrame(frame); }
+  void set_rebirth_frame(int frame) { info_player_->set_rebirth_frame(frame); }
 
-  void SetRebirthLossFrame(int frame) { core_.rebirth_loss_frame = frame; }
+  void set_rebirth_loss_frame(int frame) { core_.rebirth_loss_frame = frame; }
 
-  double GetItemIntersectionRadius() { return core_.item_radius; }
+  double get_item_intersection_radius() { return core_.item_radius; }
 
-  void SetItemIntersectionRadius(double r) { core_.item_radius = r; }
+  void set_item_intersection_radius(double r) { core_.item_radius = r; }
 
-  double GetLife() { return infoPlayer_->GetLife(); }
+  double get_life() { return info_player_->get_life(); }
 
-  void SetLife(double life) { infoPlayer_->SetLife(life); }
+  void set_life(double life) { info_player_->set_life(life); }
 
-  double GetSpell() { return infoPlayer_->GetSpell(); }
+  double get_spell() { return info_player_->get_spell(); }
 
-  void SetSpell(double spell) { infoPlayer_->SetSpell(spell); }
+  void set_spell(double spell) { info_player_->set_spell(spell); }
 
-  double GetPower() { return infoPlayer_->GetPower(); }
+  double get_power() { return info_player_->get_power(); }
 
-  void SetPower(double power) { infoPlayer_->SetPower(power); }
+  void set_power(double power) { info_player_->set_power(power); }
 
-  int GetInvincibilityFrame() { return core_.invincibility_frame; }
+  int get_invincibility_frame() { return core_.invincibility_frame; }
 
-  void SetInvincibilityFrame(int frame) { core_.invincibility_frame = frame; }
+  void set_invincibility_frame(int frame) { core_.invincibility_frame = frame; }
 
-  int GetAutoItemCollectY() { return core_.auto_collect_line; }
+  int get_auto_item_collect_y() { return core_.auto_collect_line; }
 
-  void SetAutoItemCollectY(int y) { core_.auto_collect_line = y; }
+  void set_auto_item_collect_y(int y) { core_.auto_collect_line = y; }
 
-  bool IsPermitShot();
+  bool is_permit_shot();
 
-  void SetForbidShot(bool bForbid) { core_.forbid_shot = bForbid; }
+  void set_forbid_shot(bool b_forbid) { core_.forbid_shot = b_forbid; }
 
-  bool IsPermitSpell();
+  bool is_permit_spell();
 
-  void SetForbidSpell(bool bForbid) { core_.forbid_spell = bForbid; }
+  void set_forbid_spell(bool b_forbid) { core_.forbid_spell = b_forbid; }
 
-  bool IsWaitLastSpell();
+  bool is_wait_last_spell();
 
  protected:
-  void                                        stage_InitializeRebirth();
-  void                                        stage_Move();
-  void                                        stage_AddIntersection();
-  bool                                        stage_IsValidSpell();
-  StgStageController*                         stageController_{};
+  void                                        stage_initialize_rebirth();
+  void                                        stage_move();
+  void                                        stage_add_intersection();
+  bool                                        stage_is_valid_spell();
+  StgStageController*                         stage_controller_{};
   StgStagePlayerScript*                       script_{};
-  std::shared_ptr<StgPlayerInformation>       infoPlayer_;
-  std::shared_ptr<StgPlayerSpellManageObject> objSpell_;
+  std::shared_ptr<StgPlayerInformation>       info_player_;
+  std::shared_ptr<StgPlayerSpellManageObject> obj_spell_;
   engine::stg::PlayerCore                     core_;
-  std::vector<std::shared_ptr<ShotContact>>   listGrazedShot_;
+  std::vector<std::shared_ptr<ShotContact>>   list_grazed_shot_;
 };
 
 class StgIntersectionTarget_Player: public StgIntersectionTarget_Circle {
  public:
-  explicit StgIntersectionTarget_Player(bool bGraze) {
+  explicit StgIntersectionTarget_Player(bool b_graze) {
     player_target_ = true;
-    typeTarget_    = TYPE_PLAYER;
-    bGraze_        = bGraze;
+    type_target_    = TYPE_PLAYER;
+    b_graze_        = b_graze;
   }
 
-  bool IsGraze() { return bGraze_; }
+  bool is_graze_hit() { return b_graze_; }
 
  private:
-  bool bGraze_{};
+  bool b_graze_{};
 };
 
 class StgPlayerSpellManageObject: public DxScriptObjectBase {
  public:
-  StgPlayerSpellManageObject() { bVisible_ = false; }
+  StgPlayerSpellManageObject() { b_visible_ = false; }
 };
 
 class StgPlayerSpellObject: public DxScriptPrimitiveObject2D, public StgIntersectionObject {
  public:
-  StgPlayerSpellObject(StgStageController* stageController);
+  StgPlayerSpellObject(StgStageController* stage_controller);
   void simulate();
-  void Intersect(
-    std::shared_ptr<StgIntersectionTarget> const& ownTarget,
-    std::shared_ptr<StgIntersectionTarget> const& otherTarget
+  void handle_intersection(
+    std::shared_ptr<StgIntersectionTarget> const& own_target,
+    std::shared_ptr<StgIntersectionTarget> const& other_target
   );
 
-  double GetDamage() { return damage_; }
+  double get_damage() { return damage_; }
 
-  void SetDamage(double damage) { damage_ = damage; }
+  void set_damage(double damage) { damage_ = damage; }
 
-  bool IsEraseShot() { return bEraseShot_; }
+  bool is_erase_shot() { return b_erase_shot_; }
 
-  void SetEraseShot(bool b) { bEraseShot_ = b; }
+  void set_erase_shot(bool b) { b_erase_shot_ = b; }
 
-  double GetLife() { return life_; }
+  double get_life() { return life_; }
 
-  void SetLife(double life) { life_ = life; }
+  void set_life(double life) { life_ = life; }
 
  protected:
-  StgStageController* stageController_{};
+  StgStageController* stage_controller_{};
   double              damage_{};
-  bool                bEraseShot_{};
+  bool                b_erase_shot_{};
   double              life_{};
 };
 class StgUserExtendSceneScriptManager;
@@ -3790,7 +3789,7 @@ class StgUserExtendScene:
   public engine::stg::ExtensionController<StgSystemController, StgUserExtendSceneScriptManager> {
  public:
   using ExtensionController::ExtensionController;
-  void Work();
+  void run_frame_step();
 };
 class StgUserExtendSceneScript;
 
@@ -3802,16 +3801,16 @@ class StgUserExtendSceneScriptManager: public StgControlScriptManager {
   StgUserExtendSceneScriptManager(StgUserExtendSceneScriptManager&&)                 = delete;
   StgUserExtendSceneScriptManager& operator=(StgUserExtendSceneScriptManager const&) = delete;
   StgUserExtendSceneScriptManager& operator=(StgUserExtendSceneScriptManager&&)      = delete;
-  void                             Work();
-  void                             Render();
+  void                             run_frame_step();
+  void                             render_frame();
   std::shared_ptr<ManagedScript>   create_script(int type);
-  void                             CallScriptFinalizeAll();
-  value                            GetResultValue();
-  bool                             IsRealValue(value val);
+  void                             call_script_finalize_all();
+  value                            get_result_value();
+  bool                             is_real_value(value val);
 
  protected:
-  StgSystemController*                   systemController_{};
-  std::shared_ptr<DxScriptObjectManager> objectManager_;
+  StgSystemController*                   system_controller_{};
+  std::shared_ptr<DxScriptObjectManager> object_manager_;
 };
 
 class StgUserExtendSceneScript: public StgControlScript {
@@ -3870,67 +3869,67 @@ class PseudoSlowInformation;
 
 class StgStageController {
  public:
-  StgStageController(StgSystemController* systemController);
+  StgStageController(StgSystemController* system_controller);
   ~StgStageController();
   StgStageController(StgStageController const&)            = delete;
   StgStageController(StgStageController&&)                 = delete;
   StgStageController& operator=(StgStageController const&) = delete;
   StgStageController& operator=(StgStageController&&)      = delete;
-  void                Initialize(std::shared_ptr<StgStageStartData> const& startData);
-  void                CloseScene();
-  void                Work();
-  void                Render();
-  void                RenderToTransitionTexture();
+  void                initialize_state(std::shared_ptr<StgStageStartData> const& start_data);
+  void                close_scene();
+  void                run_frame_step();
+  void                render_frame();
+  void                render_to_transition_texture();
 
-  std::shared_ptr<StgStageScriptObjectManager> GetMainObjectManager() { return objectManagerMain_; }
+  std::shared_ptr<StgStageScriptObjectManager> get_main_object_manager() { return object_manager_main_; }
 
-  StgStageScriptManager* GetScriptManagerP() { return scriptManager_.get(); }
+  StgStageScriptManager* get_script_manager_p() { return script_manager_.get(); }
 
-  std::shared_ptr<StgStageScriptManager> GetScriptManagerR() { return scriptManager_; }
+  std::shared_ptr<StgStageScriptManager> get_script_manager_r() { return script_manager_; }
 
-  StgEnemyManager* GetEnemyManager() { return enemyManager_.get(); }
+  StgEnemyManager* get_enemy_manager() { return enemy_manager_.get(); }
 
-  StgShotManager* GetShotManager() { return shotManager_.get(); }
+  StgShotManager* get_shot_manager() { return shot_manager_.get(); }
 
-  StgItemManager* GetItemManager() { return itemManager_.get(); }
+  StgItemManager* get_item_manager() { return item_manager_.get(); }
 
-  StgIntersectionManager* GetIntersectionManager() { return intersectionManager_.get(); }
+  StgIntersectionManager* get_intersection_manager() { return intersection_manager_.get(); }
 
-  StgPauseScene* GetPauseManager() const noexcept { return pauseManager_.get(); }
+  StgPauseScene* get_pause_manager() const noexcept { return pause_manager_.get(); }
 
-  std::shared_ptr<DxScriptObjectBase> GetMainRenderObject(int idObject);
-  std::shared_ptr<StgPlayerObject>    GetPlayerObject();
+  std::shared_ptr<DxScriptObjectBase> get_main_render_object(int id_object);
+  std::shared_ptr<StgPlayerObject>    get_player_object();
 
-  StgSystemController* GetSystemController() { return systemController_; }
+  StgSystemController* get_system_controller() { return system_controller_; }
 
-  std::shared_ptr<StgSystemInformation> GetSystemInformation() { return infoSystem_; }
+  std::shared_ptr<StgSystemInformation> get_system_information() { return info_system_; }
 
-  std::shared_ptr<StgStageInformation> GetStageInformation() { return infoStage_; }
+  std::shared_ptr<StgStageInformation> get_stage_information() { return info_stage_; }
 
-  KeyReplayManager* GetKeyReplayManager() const noexcept { return keyReplayManager_.get(); }
+  KeyReplayManager* get_key_replay_manager() const noexcept { return key_replay_manager_.get(); }
 
-  std::shared_ptr<PseudoSlowInformation> GetSlowInformation() { return infoSlow_; }
+  std::shared_ptr<PseudoSlowInformation> get_slow_information() { return info_slow_; }
 
  private:
-  void                                         stage_SetupReplayTargetCommonDataArea(std::int64_t idScript);
-  StgSystemController*                         systemController_{};
-  std::shared_ptr<StgSystemInformation>        infoSystem_;
-  std::shared_ptr<StgStageInformation>         infoStage_;
-  std::shared_ptr<PseudoSlowInformation>       infoSlow_;
-  std::unique_ptr<StgPauseScene>               pauseManager_;
-  std::unique_ptr<KeyReplayManager>            keyReplayManager_;
-  std::shared_ptr<StgStageScriptObjectManager> objectManagerMain_;
-  std::shared_ptr<StgStageScriptManager>       scriptManager_;
-  std::unique_ptr<StgEnemyManager>             enemyManager_;
-  std::unique_ptr<StgShotManager>              shotManager_;
-  std::unique_ptr<StgItemManager>              itemManager_;
-  std::unique_ptr<StgIntersectionManager>      intersectionManager_;
+  void                                         stage_setup_replay_target_common_data_area(std::int64_t id_script);
+  StgSystemController*                         system_controller_{};
+  std::shared_ptr<StgSystemInformation>        info_system_;
+  std::shared_ptr<StgStageInformation>         info_stage_;
+  std::shared_ptr<PseudoSlowInformation>       info_slow_;
+  std::unique_ptr<StgPauseScene>               pause_manager_;
+  std::unique_ptr<KeyReplayManager>            key_replay_manager_;
+  std::shared_ptr<StgStageScriptObjectManager> object_manager_main_;
+  std::shared_ptr<StgStageScriptManager>       script_manager_;
+  std::unique_ptr<StgEnemyManager>             enemy_manager_;
+  std::unique_ptr<StgShotManager>              shot_manager_;
+  std::unique_ptr<StgItemManager>              item_manager_;
+  std::unique_ptr<StgIntersectionManager>      intersection_manager_;
 };
 
 class StgStageInformation: public engine::stg::StageInformation<RECT> {
  public:
   StgStageInformation();
-  void SetStgFrameRect(RECT value, bool reset = true);
+  void set_stg_frame_rect(RECT value, bool reset = true);
 };
 
 class PseudoSlowInformation {
@@ -3943,11 +3942,11 @@ class PseudoSlowInformation {
 
  public:
   PseudoSlowInformation() = default;
-  int  GetFps();
-  bool IsValidFrame(int target);
-  void Next();
-  void AddSlow(int fps, int owner, int target);
-  void RemoveSlow(int owner, int target);
+  int  get_fps();
+  bool is_valid_frame(int target);
+  void advance_to_next();
+  void add_slow(int fps, int owner, int target);
+  void remove_slow(int owner, int target);
 
  private:
   engine::stg::PseudoSlowInformation slow_;
@@ -3957,8 +3956,8 @@ class StgPackageController:
   public engine::stg::PackageController<StgSystemController, StgPackageScriptManager, StgPackageInformation> {
  public:
   using PackageController::PackageController;
-  void Initialize();
-  void RenderToTransitionTexture();
+  void initialize_state();
+  void render_to_transition_texture();
 };
 class StgSystemController;
 using StgSystemRuntime = engine::stg::SystemController<
@@ -3975,23 +3974,23 @@ class StgSystemController: public StgSystemRuntime {
 
   enum : std::uint8_t { TASK_PRI_WORK = 4, TASK_PRI_RENDER = 4 };
 
-  using StgSystemRuntime::StartStgScene;
-  void Start(std::shared_ptr<ScriptInformation> infoPlayer, std::shared_ptr<ReplayInformation> const& infoReplay);
-  void Work();
-  void Render();
-  void RenderScriptObject();
-  void RenderScriptObject(int priMin, int priMax);
-  void StartStgScene(std::shared_ptr<StgStageStartData> const& startData);
-  std::shared_ptr<ReplayInformation> CreateReplayInformation();
+  using StgSystemRuntime::start_stg_scene;
+  void Start(std::shared_ptr<ScriptInformation> info_player, std::shared_ptr<ReplayInformation> const& info_replay);
+  void run_frame_step();
+  void render_frame();
+  void render_script_object();
+  void render_script_object(int pri_min, int pri_max);
+  void start_stg_scene(std::shared_ptr<StgStageStartData> const& start_data);
+  std::shared_ptr<ReplayInformation> create_replay_information();
 
  public:
   std::optional<Callback<void()>> ended, retry_handler;
 
-  void DoEnd() {
+  void do_end() {
     if (ended) (*ended)();
   }
 
-  void DoRetry() {
+  void do_retry() {
     if (retry_handler) (*retry_handler)();
   }
 };

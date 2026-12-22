@@ -12,7 +12,7 @@ int units(std::wstring_view text) {
 }
 
 struct ReleaseFace {
-  void operator()(HFONT h) const noexcept { DeleteObject(h); }
+  void operator()(HFONT h) const noexcept { delete_object(h); }
 };
 
 struct ReleaseDCHandle {
@@ -139,11 +139,11 @@ rt::ImageBytes Application::read(std::wstring const& path, bool dimensions) {
 
 bool Application::install(std::wstring const& name) {
   if (name.empty()) return false;
-  auto path = PathProperty::GetUnique(name);
+  auto path = PathProperty::get_unique(name);
   if (fonts.contains(path)) return true;
   auto source = files.resolve(path);
   if (!source || !source->open() || source->size() <= 0 || source->size() > 128 * 1024 * 1024) {
-    warn(game::ErrorUtility::GetFileNotFoundErrorMessage(path));
+    warn(game::ErrorUtility::get_file_not_found_error_message(path));
     return false;
   }
   std::vector<std::byte> bytes(static_cast<std::size_t>(source->size()));
@@ -159,7 +159,7 @@ bool Application::install(std::wstring const& name) {
   fonts.emplace(path, std::move(handle));
   ++graphics.fonts;
   glyphs.clear();
-  journal.write(L"AddFontFromFile: Font loaded. [" + PathProperty::ReduceModuleDirectory(path) + L"]");
+  journal.write(L"AddFontFromFile: Font loaded. [" + PathProperty::reduce_module_directory(path) + L"]");
   return true;
 }
 
@@ -168,7 +168,7 @@ rt::TextureRef Application::image(std::wstring const& path, Request request) {
   if (request == Request::target) {
     auto [data, fresh] = textures.target(path, {graphics.width, graphics.height});
     if (fresh)
-      journal.write(L"TextureManager: Render target created. [" + PathProperty::ReduceModuleDirectory(path) + L"]");
+      journal.write(L"TextureManager: Render target created. [" + PathProperty::reduce_module_directory(path) + L"]");
     return data;
   }
   if (path.empty()) return {};
@@ -178,7 +178,7 @@ rt::TextureRef Application::image(std::wstring const& path, Request request) {
     auto result = textures.complete(data, graphics.active() ? &graphics : nullptr, [&](bool probe) {
       return read(data->name, probe);
     });
-    auto name   = PathProperty::ReduceModuleDirectory(data->name);
+    auto name   = PathProperty::reduce_module_directory(data->name);
     if (!result) {
       warn(L"TextureManager: Failed to load texture [" + name + L"]\n\t" + std::wstring(result.error()));
       return false;
@@ -199,14 +199,14 @@ rt::TextureRef Application::image(std::wstring const& path, Request request) {
 }
 
 std::shared_ptr<engine::preload::GpuEffect> Application::shader(std::wstring const& name, std::string const* text) {
-  auto id = text ? name : PathProperty::GetUnique(name);
+  auto id = text ? name : PathProperty::get_unique(name);
   {
     std::scoped_lock lock(shader_gate);
     if (auto it = effects.find(id); it != effects.end()) return it->second;
   }
   auto result = programs.load(id, [&] {
     auto label =
-      text ? engine::text::from_utf8(text->substr(0, 128)).value_or(L"") : PathProperty::ReduceModuleDirectory(id);
+      text ? engine::text::from_utf8(text->substr(0, 128)).value_or(L"") : PathProperty::reduce_module_directory(id);
     auto compiled = rt::compile_shader(graphics, &files, {id, label, text});
     if (compiled)
       journal.write(
@@ -229,11 +229,11 @@ void Application::connect_assets() {
   api.image.emplace([this](auto const& path, Request request) { return image(path, request); });
   api.sound.emplace([this](auto const& name, bool create) -> rt::Player {
     if (name.empty()) return {};
-    auto path   = PathProperty::GetUnique(name);
+    auto path   = PathProperty::get_unique(name);
     auto result = sounds->acquire(path, create, [&] { return files.open(path); });
     if (result) return *result;
-    if (result.error() == engine::error::read_failed) warn(game::ErrorUtility::GetFileNotFoundErrorMessage(path));
-    else journal.write(L"Audio decode failed: " + PathProperty::ReduceModuleDirectory(path), Level::error);
+    if (result.error() == engine::error::read_failed) warn(game::ErrorUtility::get_file_not_found_error_message(path));
+    else journal.write(L"Audio decode failed: " + PathProperty::reduce_module_directory(path), Level::error);
     return {};
   });
   api.program.emplace([this](auto& dest, auto const& path) {
@@ -241,12 +241,12 @@ void Application::connect_assets() {
     return bool(dest.effect);
   });
   api.model.emplace([this](auto& mesh, auto const& path) {
-    auto id     = PathProperty::GetUnique(path);
+    auto id     = PathProperty::get_unique(path);
     auto parsed = meshes.acquire(id, [&]() -> rt::MeshResult {
       auto data = read(id);
       if (!data) return std::unexpected(engine::mesh::ParseError{0, L"Cannot read mesh"});
       return rt::parse_mesh(
-        {*data, PathProperty::GetFileDirectory(id), mesh.skinned ? rt::MeshKind::skinned : rt::MeshKind::plain},
+        {*data, PathProperty::get_file_directory(id), mesh.skinned ? rt::MeshKind::skinned : rt::MeshKind::plain},
         [this](auto const& name) { return image(name, Request::file); }
       );
     });
@@ -254,7 +254,7 @@ void Application::connect_assets() {
       journal.write(
         std::format(
           L"DxMesh: Failed to load mesh [{}] {} [Line={}]",
-          PathProperty::ReduceModuleDirectory(id),
+          PathProperty::reduce_module_directory(id),
           parsed.error().message,
           parsed.error().line
         ),

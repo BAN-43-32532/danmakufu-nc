@@ -49,11 +49,11 @@ struct Session {
 };
 
 auto configure(Configuration& config) -> engine::platform::WindowConfig {
-  auto title = config.GetWindowTitle();
+  auto title = config.get_window_title();
   if (title.empty())
     title = std::wstring(L"東方弾幕風 ph3 ") + engine::text::from_utf8(DNC_ENGINE_VERSION).value_or(L"");
   auto const extent = engine::presentation::resolve_window_extent(
-    {config.GetScreenWidth(), config.GetScreenHeight(), config.GetWindowSize()}
+    {config.get_screen_width(), config.get_screen_height(), config.GetWindowSize()}
   );
   return {engine::text::to_utf8(title).value_or(""), extent.width, extent.height, config.GetScreenMode() == 0};
 }
@@ -246,8 +246,8 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     core.context.log,
     version,
     {wc.fullscreen,
-     config->GetScreenWidth(),
-     config->GetScreenHeight(),
+     config->get_screen_width(),
+     config->get_screen_height(),
      wc.width,
      wc.height,
      config->GetFpsType(),
@@ -255,7 +255,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
      config->IsLogFile(),
      config->IsMouseVisible(),
      config->GetPadIndex(),
-     config->GetPackageScriptPath(),
+     config->get_package_script_path(),
      root,
      core.config.mute,
      headless,
@@ -316,8 +316,8 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
         info.height,
         info.pixel_width,
         info.pixel_height,
-        config->GetScreenWidth(),
-        config->GetScreenHeight(),
+        config->get_screen_width(),
+        config->get_screen_height(),
         info.rate.hz,
         info.rate.ticks_ratio
       )

@@ -14,33 +14,33 @@ auto LineMap::add(std::wstring path, int line_add, int line_count) -> bool {
     entries_.push_back(std::move(replacement));
     return true;
   }
-  auto it = std::ranges::lower_bound(entries_, line_add, {}, &Entry::lineEnd_);
-  if (it == entries_.end() || it->lineStart_ > line_add || entries_.back().lineEnd_ > limit - (line_count - 1))
+  auto it = std::ranges::lower_bound(entries_, line_add, {}, &Entry::line_end_);
+  if (it == entries_.end() || it->line_start_ > line_add || entries_.back().line_end_ > limit - (line_count - 1))
     return false;
   auto const old      = *it;
-  auto const original = old.lineStartOriginal_ + (line_add - old.lineStart_);
+  auto const original = old.line_start_original_ + (line_add - old.line_start_);
   *it                 = std::move(replacement);
   for (auto& row: std::span(it + 1, entries_.end())) {
-    row.lineStart_ += line_count - 1;
-    row.lineEnd_   += line_count - 1;
+    row.line_start_ += line_count - 1;
+    row.line_end_   += line_count - 1;
   }
-  if (line_add < old.lineEnd_) {
+  if (line_add < old.line_end_) {
     auto const index = it - entries_.begin();
     entries_.insert(
       it + 1,
-      Entry{line_add + line_count, old.lineEnd_ + (line_count - 1), original + 1, old.lineEndOriginal_, old.path_}
+      Entry{line_add + line_count, old.line_end_ + (line_count - 1), original + 1, old.line_end_original_, old.path_}
     );
     it = entries_.begin() + index;
   }
-  if (old.lineStart_ < line_add)
-    entries_.insert(it, Entry{old.lineStart_, line_add - 1, old.lineStartOriginal_, original - 1, old.path_});
+  if (old.line_start_ < line_add)
+    entries_.insert(it, Entry{old.line_start_, line_add - 1, old.line_start_original_, original - 1, old.path_});
   return true;
 }
 
 auto LineMap::find(int line) const noexcept -> Entry const* {
   if (entries_.empty()) return nullptr;
-  auto const it = std::ranges::lower_bound(entries_, line, {}, &Entry::lineEnd_);
-  return it == entries_.end() || it->lineStart_ > line ? &entries_.back() : &*it;
+  auto const it = std::ranges::lower_bound(entries_, line, {}, &Entry::line_end_);
+  return it == entries_.end() || it->line_start_ > line ? &entries_.back() : &*it;
 }
 
 auto LineMap::lookup(int line) const -> Entry {

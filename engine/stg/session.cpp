@@ -78,12 +78,12 @@ auto package_work(std::function_ref<void()> work, std::function_ref<bool()> clos
   if (closed()) work();
 }
 
-auto PseudoSlowInformation::add(int rate, SlowOwner owner, int target) -> void {
+auto PseudoSlowInformation::add(int rate, slow_owner owner, int target) -> void {
   auto index = std::to_underlying(owner);
   if (index < sources_.size()) sources_[index][target] = std::clamp(rate, 1, standard);
 }
 
-auto PseudoSlowInformation::remove(SlowOwner owner, int target) -> void {
+auto PseudoSlowInformation::remove(slow_owner owner, int target) -> void {
   auto index = std::to_underlying(owner);
   if (index < sources_.size()) sources_[index].erase(target);
 }

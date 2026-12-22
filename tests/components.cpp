@@ -53,7 +53,7 @@ using namespace engine::session;
 struct ShaderProbe {
   int depth{};
 
-  void Begin() { ++depth; }
+  void begin_effect() { ++depth; }
 
   void End() { --depth; }
 };
@@ -63,15 +63,15 @@ using Effect = std::shared_ptr<ShaderProbe>;
 struct Object: DxObjectState, DxRenderState {
   std::uint32_t color{};
 
-  void SetX(double x) { position_.x = number<float>(x); }
+  void set_x_value(double x) { position_.x = number<float>(x); }
 
-  void SetY(double y) { position_.y = number<float>(y); }
+  void set_y_value(double y) { position_.y = number<float>(y); }
 
-  void SetZ(double z) { position_.z = number<float>(z); }
+  void set_z(double z) { position_.z = number<float>(z); }
 
-  void SetColor(int r, int g, int b) { color = replace_rgb(color, r, g, b); }
+  void set_rgb_components(int r, int g, int b) { color = replace_rgb(color, r, g, b); }
 
-  void SetAlpha(int a) { color = replace_alpha(color, a); }
+  void set_opacity(int a) { color = replace_alpha(color, a); }
 };
 
 using Ref = std::shared_ptr<Object>;
@@ -79,19 +79,19 @@ using Ref = std::shared_ptr<Object>;
 struct Table: DxObjectTable<Ref, TextureRef, Effect> {
   Table(): DxObjectTable(8) {}
 
-  auto BodyColor(world::Slot slot) -> auto& { return draw_data(slot).color[slot.row]; }
+  auto body_color(world::Slot slot) -> auto& { return draw_data(slot).color[slot.row]; }
 
-  void BodyAlpha(world::Slot slot, int a) { BodyColor(slot) = set_color_a(BodyColor(slot), a); }
+  void body_alpha(world::Slot slot, int a) { body_color(slot) = set_color_a(body_color(slot), a); }
 
-  bool Body(unsigned id) { return Resolve(id).body(); }
+  bool Body(unsigned id) { return resolve_slot(id).body(); }
 
-  unsigned Index(unsigned id) { return Resolve(id).row; }
+  unsigned Index(unsigned id) { return resolve_slot(id).row; }
 
-  auto& DrawData(unsigned id) { return draw_data(Resolve(id)); }
+  auto& DrawData(unsigned id) { return draw_data(resolve_slot(id)); }
 
-  void BodyAxis(int, bool, double) { check(false); }
+  void body_axis_ref(int, bool, double) { check(false); }
 
-  Object* RenderAt(unsigned id) { return acquire(id).get(); }
+  Object* render_at(unsigned id) { return acquire(id).get(); }
 
   void Primitive(unsigned id, auto apply) {
     if (Sprite(id)) {
@@ -105,26 +105,26 @@ struct Label {
   int           size{}, layout_count{};
   std::uint32_t color{0xffffffffu};
 
-  void SetFontSize(int s) { size = s; }
+  void set_font_size(int s) { size = s; }
 
-  void SetVertexColor(std::uint32_t c) { color = c; }
+  void set_vertex_tint(std::uint32_t c) { color = c; }
 
-  auto GetVertexColor() { return color; }
+  auto get_vertex_color() { return color; }
 
-  auto GetTextInfo() -> std::shared_ptr<int> {
+  auto get_text_info() -> std::shared_ptr<int> {
     ++layout_count;
     return std::make_unique<int>(size);
   }
 
-  auto CreateRenderObject(std::shared_ptr<int> const& info) { return info; }
+  auto create_render_object(std::shared_ptr<int> const& info) { return info; }
 };
 
 void objects() {
   Table table;
   auto  add = [&](double priority) {
     Ref obj = std::make_unique<Object>();
-    obj->SetRenderPriority(priority);
-    return table.insert_object(obj, true, [](auto const& ref, int id) { ref->idObject_ = id; });
+    obj->set_render_priority(priority);
+    return table.insert_object(obj, true, [](auto const& ref, int id) { ref->id_object_ = id; });
   };
   int a = add(.25), b = add(.75);
   check(table.acquire(a)->priority_index(101) == 25 && table.acquire(b)->priority_index(101) == 75);
@@ -138,14 +138,14 @@ void objects() {
       check(id == unsigned(a) && effect->depth == 1);
       del(id);
       del(b);
-      check(keep && keep->IsDeleted() && !table.acquire(id));
+      check(keep && keep->is_deleted() && !table.acquire(id));
       table.world_.compact([&](unsigned dead) {
         table.legacy_[dead].reset();
         table.world_.recycle(dead);
       });
       check(table.world_.assign(b));
       table.legacy_[b]            = std::make_unique<Object>();
-      table.legacy_[b]->idObject_ = b;
+      table.legacy_[b]->id_object_ = b;
       table.activate_object(b, true);
       ++visited;
     });
@@ -155,7 +155,7 @@ void objects() {
     ++visited;
     check(id == unsigned(b));
     del(id);
-    check(obj->IsDeleted());
+    check(obj->is_deleted());
   });
   check(visited == 2 && table.valid_ids().empty());
   Camera3D     camera;
@@ -165,12 +165,12 @@ void objects() {
       .services = {.camera = &camera, .camera2d = &flat}
   }
   );
-  host.Objects().SetMaxObject(32);
+  host.Objects().set_max_object(32);
   host.Func_SetCameraFocusXYZ({1, 2, 3});
   host.Func_Set2DCameraRatio(2.5);
-  check(host.Func_GetCameraFocusY() == 2 && host.Func_Get2DCameraRatioX() == 2.5 && flat.ratioY_ == 2.5);
+  check(host.Func_GetCameraFocusY() == 2 && host.Func_Get2DCameraRatioX() == 2.5 && flat.ratio_y_ == 2.5);
   auto& t  = host.Objects();
-  int   id = t.AddSprite(82);
+  int   id = t.insert_sprite(82);
   host.Func_ObjRender_SetPosition(id, 3.5, 4, 1);
   host.Func_ObjRender_SetColorHSV({id, 120, 255, 255});
   host.Func_ObjRender_SetAlpha({id, 73});
@@ -178,15 +178,15 @@ void objects() {
   auto row = t.Row(id);
   check(row.vertices().front().diffuse_color == 0x4900ff00u);
   host.Func_ObjPrimitive_SetVertexCount({id, -3});
-  check(row.GetVertexCount() == 4);
+  check(row.get_vertex_count() == 4);
   host.Func_ObjPrimitive_SetVertexPosition({id, 0, 8, 9, 1});
   host.Func_ObjPrimitive_SetVertexPosition({id, -1, 100, 200, 0});
   host.Func_ObjPrimitive_SetVertexPosition({id, 4, 100, 200, 0});
-  row.SetTextureData(std::make_unique<TextureEntry>());
+  row.set_texture_data(std::make_unique<TextureEntry>());
   host.Func_ObjPrimitive_SetVertexUVT({id, 0, 16, 8});
   check(
     row.vertices()[0].position.x == 7.5f
-    && row.GetVertexPosition(0).y == 9
+    && row.get_vertex_position(0).y == 9
     && std::isfinite(row.vertices()[0].texcoord.x)
   );
   check(number<int>(std::numeric_limits<double>::infinity()) == 0);
@@ -204,14 +204,14 @@ void objects() {
   list.close_vertex();
   check(list.closed && list.vertex_count() == 6);
   DxTextState<Label, std::shared_ptr<int>, std::shared_ptr<int>> label;
-  label.SetFontSize(16);
+  label.set_font_size(16);
   label.update_text(1, 1);
   label.update_text(1, 1);
-  check(*label.objRender_ == 16 && label.text_.layout_count == 1);
-  label.SetFontSize(32);
+  check(*label.obj_render_ == 16 && label.text_.layout_count == 1);
+  label.set_font_size(32);
   label.tint({255, 0, 0});
   label.update_text(1, 1);
-  check(*label.objRender_ == 32 && label.text_.color == 0xffff0000u);
+  check(*label.obj_render_ == 32 && label.text_.color == 0xffff0000u);
   label.update_text(2, 1);
   check(label.text_.layout_count == 3);
   Table                 shader_table;
@@ -224,14 +224,14 @@ void files(std::filesystem::path const& root) {
   DxTextFileState text;
   auto            path = (root / "dx.txt").wstring();
   check(text.file_.open_write(path, root.wstring()));
-  text.AddLine("AB");
-  text.AddLine("CD");
+  text.append_text_line("AB");
+  text.append_text_line("CD");
   check(text.file_.store());
   text.file_.close();
-  check(text.file_.open_read(path) && text.GetLineCount() == 2 && text.GetLine(-1).empty() && text.GetLine(2) == "CD");
+  check(text.file_.open_read(path) && text.get_line_count() == 2 && text.get_line(-1).empty() && text.get_line(2) == "CD");
   text.file_.close();
   DxBinaryFileState binary;
-  check(binary.file.open_read(path) && !binary.IsReadableSize(-1) && !binary.IsReadableSize(7));
+  check(binary.file.open_read(path) && !binary.is_readable_size(-1) && !binary.is_readable_size(7));
   check(binary.file.read_u16() == 0x4241);
   binary.file.seek(4);
   check(binary.file.read_u16() == 0x4443 && binary.file.read_u8() == 0);
@@ -286,16 +286,16 @@ void catalogs() {
     auto player = sounds.acquire(L"sfx", false, open);
     auto reused = sounds.acquire(L"sfx", false, open);
     check(player && reused && *player == *reused);
-    check(sounds.volume(audio::division::se, 60) && (*player)->SetSoundDivision(1) && !(*player)->SetSoundDivision(-1));
-    check((*player)->SetVolumeRate(70) && (*player)->SetPanRate(-10) && (*player)->Play() && (*player)->SetFade(10));
-    check((*player)->GetFadeVolumeRate() == 10 && sounds.update(true) && (*player)->GetVolumeRate() > 70);
-    check((*player)->SetAutoDelete() && (*player)->Stop() && sounds.update(false));
+    check(sounds.volume(audio::division::se, 60) && (*player)->set_sound_division(1) && !(*player)->set_sound_division(-1));
+    check((*player)->set_volume_rate(70) && (*player)->set_pan_rate(-10) && (*player)->start_voice_playback() && (*player)->set_fade_state(10));
+    check((*player)->get_fade_volume_rate() == 10 && sounds.update(true) && (*player)->get_volume_rate() > 70);
+    check((*player)->set_automatic_deletion() && (*player)->stop_voice_playback() && sounds.update(false));
     auto newer = sounds.acquire(L"sfx", false, open);
     check(newer && *newer != *player);
     escaped = *newer;
     check(sounds.clear());
   }
-  check(!escaped->Play());
+  check(!escaped->start_voice_playback());
   std::vector<audio::VoiceActivity> voices;
   audio.read_activity(voices);
   check(std::ranges::none_of(voices, [](auto const& v) { return v.generation != 0; }));
@@ -306,32 +306,32 @@ void records(std::filesystem::path const& root) {
   using namespace engine::record;
   ByteBuffer buffer;
   char       storage[4]{};
-  buffer.Attach(storage, 4);
-  check(buffer.WriteInteger(73) && buffer.GetSize() == 4 && buffer.GetPointer() == storage);
-  check(buffer.Write(storage, 4) == 4 && buffer.GetSize() == 8);
-  buffer.Seek(0);
-  check(buffer.ReadInteger() == 73 && buffer.ReadInteger() == 73 && buffer.ReadInteger() == 0);
-  check(!buffer.SetSize(-1) && !buffer.GetPointer(9) && !buffer.GetPointer(-1));
+  buffer.attach_buffer(storage, 4);
+  check(buffer.write_integer(73) && buffer.get_size() == 4 && buffer.get_pointer() == storage);
+  check(buffer.write_buffer_bytes(storage, 4) == 4 && buffer.get_size() == 8);
+  buffer.seek_position(0);
+  check(buffer.read_integer() == 73 && buffer.read_integer() == 73 && buffer.read_integer() == 0);
+  check(!buffer.set_size(-1) && !buffer.get_pointer(9) && !buffer.get_pointer(-1));
   RecordBuffer data, copy;
-  check(data.SetRecordAsInteger("i", -19) && data.SetRecordAsFloat("f", 2.5f) && data.SetRecordAsDouble("d", .125));
+  check(data.set_record_as_integer("i", -19) && data.set_record_as_float("f", 2.5f) && data.set_record_as_double("d", .125));
   check(
-    data.SetRecordAsBoolean("b", true) && data.SetRecordAsStringW("w", L"白") && data.SetRecordAsStringA("a", "abc")
+    data.set_record_as_boolean("b", true) && data.set_record_as_string_w("w", L"白") && data.set_record_as_string_a("a", "abc")
   );
-  check(data.SetRecord("raw", storage, 4) && copy.SetRecordAsRecordBuffer("nested", data));
+  check(data.set_record("raw", storage, 4) && copy.set_record_as_record_buffer("nested", data));
   auto bytes = copy.encode();
   check(bytes.has_value());
   RecordBuffer unpacked, inner;
   check(
-    unpacked.decode(*bytes) && unpacked.GetRecordAsRecordBuffer("nested", inner) && inner.encode() == data.encode()
+    unpacked.decode(*bytes) && unpacked.get_record_as_record_buffer("nested", inner) && inner.encode() == data.encode()
   );
   check(
-    inner.GetRecordAsInteger("i") == -19
-    && inner.GetRecordAsBoolean("b")
-    && inner.GetRecordAsFloat("f") == 2.5f
-    && inner.GetRecordAsDouble("d") == .125
+    inner.get_record_as_integer("i") == -19
+    && inner.get_record_as_boolean("b")
+    && inner.get_record_as_float("f") == 2.5f
+    && inner.get_record_as_double("d") == .125
   );
   check(
-    inner.GetRecordAsStringA("a") == "abc" && inner.GetRecordAsStringW("w") == L"白" && inner.GetEntrySize("raw") == 4
+    inner.get_record_as_string_a("a") == "abc" && inner.get_record_as_string_w("w") == L"白" && inner.get_entry_size("raw") == 4
   );
   for (std::size_t i = 0; i < bytes->size(); ++i) check(!unpacked.decode(std::span(*bytes).first(i)));
   auto damaged = *bytes;
@@ -345,7 +345,7 @@ void records(std::filesystem::path const& root) {
   check(!unpacked.decode(*bytes));
   // Independent byte fixture: one UTF-16 field stored in little endian order.
   std::vector<char> fixture{1, 0, 0, 0, 7, 1, 0, 0, 0, 'x', 2, 0, 0, 0, 'A', 0};
-  check(unpacked.decode(fixture) && unpacked.GetRecordAsStringW("x") == L"A" && unpacked.encode() == fixture);
+  check(unpacked.decode(fixture) && unpacked.get_record_as_string_w("x") == L"A" && unpacked.encode() == fixture);
   auto duplicate = fixture;
   duplicate[0]   = 2;
   duplicate.append_range(fixture | std::views::drop(4));
@@ -356,10 +356,10 @@ void records(std::filesystem::path const& root) {
   fixture[10] = static_cast<char>(-1);
   check(!unpacked.decode(fixture));
   auto name = (root / "record.dat").wstring();
-  check(data.WriteToFile(name));
-  auto deny = [](RecordBuffer const& candidate) { return !candidate.IsExists("nested"); };
-  check(!copy.WriteToFile(name, header, true, RecordBuffer::Verify(deny)));
-  check(inner.ReadFromFile(name) && inner.encode() == data.encode());
+  check(data.write_to_file(name));
+  auto deny = [](RecordBuffer const& candidate) { return !candidate.is_exists("nested"); };
+  check(!copy.write_to_file(name, header, true, RecordBuffer::Verify(deny)));
+  check(inner.read_from_file(name) && inner.encode() == data.encode());
   check(std::ranges::distance(std::filesystem::directory_iterator(root)) == 1);
 }
 
@@ -370,14 +370,14 @@ void utility_cases() {
   check(
     ascii_case(L"abc123語", true) == L"ABC123語" && number<int>(" +72tail") == 72 && number<double>(L" -2.25s") == -2.25
   );
-  check(PathProperty::GetUnique(L"C:\\demo\\a\\..\\b.dnh") == L"C:/demo/b.dnh");
-  check(PathProperty::GetRelativeDirectory(L"C:\\demo", L"C:\\demo\\sub\\test.dnh") == L".\\sub\\");
+  check(PathProperty::get_unique(L"C:\\demo\\a\\..\\b.dnh") == L"C:/demo/b.dnh");
+  check(PathProperty::get_relative_directory(L"C:\\demo", L"C:\\demo\\sub\\test.dnh") == L".\\sub\\");
   PropertyFile prop;
   check(prop.parse(std::string_view("// comment\r\n  x.y =  47  \n/* comment */ window.title = Example \r\n")));
   check(
-    prop.GetInteger(L"x.y") == 47
-    && prop.GetString(L"window.title") == L"Example"
-    && prop.GetString(L"absent", L"default") == L"default"
+    prop.get_integer(L"x.y") == 47
+    && prop.get_string(L"window.title") == L"Example"
+    && prop.get_string(L"absent", L"default") == L"default"
   );
   check(!prop.parse(std::string_view("a = \"unclosed")));
   engine::input::KeyReplayManager events, play;
@@ -396,16 +396,16 @@ void utility_cases() {
   state = 3;
   events.update(false, get, set);
   engine::record::RecordBuffer record;
-  check(events.write(record) && record.GetRecordAsInteger("count") == 2 && play.read(record));
+  check(events.write(record) && record.get_record_as_integer("count") == 2 && play.read(record));
   play.add(99);
   play.update(true, get, set);
   check(state == 1);
   play.update(true, get, set);
   check(state == 3);
-  check(record.SetRecordAsInteger("count", 3) && !play.read(record));
-  auto& raw = record.GetEntry("data")->buffer;
-  raw.Seek(20);
-  check(raw.WriteInteger(4) && record.SetRecordAsInteger("count", 2) && !play.read(record));
+  check(record.set_record_as_integer("count", 3) && !play.read(record));
+  auto& raw = record.get_entry("data")->buffer;
+  raw.seek_position(20);
+  check(raw.write_integer(4) && record.set_record_as_integer("count", 2) && !play.read(record));
 }
 
 void configs(std::filesystem::path const& root) {
@@ -418,19 +418,19 @@ void configs(std::filesystem::path const& root) {
   auto dir = root.wstring(), primary = (root / "dnc_config.dat").wstring(), native = (root / "config.dat").wstring();
   Configuration original(dir);
   check(
-    original.GetScreenWidth() == 1920
-    && original.GetScreenHeight() == 480
-    && original.GetWindowTitle() == L"My Game"
-    && original.GetPackageScriptPath() == dir + L"/script/game.dnh"
+    original.get_screen_width() == 1920
+    && original.get_screen_height() == 480
+    && original.get_window_title() == L"My Game"
+    && original.get_package_script_path() == dir + L"/script/game.dnh"
   );
   check(original.key(0)->GetKeyCode() == 203 && original.key(11)->GetPadButton() == 10 && !original.key(12));
   original.SetWindowSize(3);
   original.SetPadIndex(2);
   check(original.SaveConfigFile());
   RecordBuffer old, complete;
-  check(old.ReadFromFile(native) && old.GetEntryCount() == 10 && old.GetEntrySize("mapKey") == 196);
+  check(old.read_from_file(native) && old.get_entry_count() == 10 && old.get_entry_size("mapKey") == 196);
   check(
-    complete.ReadFromFile(primary) && complete.SetRecordAsStringA("future", "retained") && complete.WriteToFile(primary)
+    complete.read_from_file(primary) && complete.set_record_as_string_a("future", "retained") && complete.write_to_file(primary)
   );
   Configuration edit(dir);
   check(edit.GetWindowSize() == 3 && edit.key(3)->GetPadIndex() == 2);
@@ -446,22 +446,22 @@ void configs(std::filesystem::path const& root) {
   );
   RecordBuffer readback;
   check(
-    readback.ReadFromFile(native)
+    readback.read_from_file(native)
     && readback.encode() == old.encode()
-    && readback.ReadFromFile(primary)
-    && readback.GetRecordAsStringA("future") == "retained"
+    && readback.read_from_file(primary)
+    && readback.get_record_as_string_a("future") == "retained"
   );
   for (auto field: {"version", "modeScreen", "sizeWindow", "fpsType", "padIndex", "mapKey_size", "mapKey"}) {
     auto bad = complete;
     if (std::string_view(field) == "mapKey") {
-      auto& raw = bad.GetEntry(field)->buffer;
-      raw.Seek(4);
-      check(raw.WriteInteger(1));
-    } else check(bad.SetRecordAsInteger(field, 5000));
-    check(bad.WriteToFile(primary));
+      auto& raw = bad.get_entry(field)->buffer;
+      raw.seek_position(4);
+      check(raw.write_integer(1));
+    } else check(bad.set_record_as_integer(field, 5000));
+    check(bad.write_to_file(primary));
     Configuration rejected(dir);
     check(
-      !rejected.LoadConfigFile()
+      !rejected.load_config_file()
       && rejected.GetWindowSize() == 0
       && rejected.GetPadIndex() == 0
       && !rejected.SaveConfigFile(true)
@@ -592,7 +592,7 @@ void native_hosts(std::filesystem::path const& root) {
     int         size{};
     std::size_t length{}, calls{};
 
-    int GetFileSize() const { return size; }
+    int get_file_size() const { return size; }
 
     std::size_t Read(char* target, std::size_t n) {
       ++calls;
@@ -709,9 +709,9 @@ void native_hosts(std::filesystem::path const& root) {
   check(write_common(records, values));
   auto restored = read_common(records, types, true);
   check(restored && restored->at("value").as_real() == 4.25);
-  check(records.SetRecordAsInteger("value_size", -1) && !read_common(records, types, true));
+  check(records.set_record_as_integer("value_size", -1) && !read_common(records, types, true));
   record::RecordBuffer bad;
-  check(bad.SetRecordAsInteger("missing_size", 1) && !read_common(bad, types, true));
+  check(bad.set_record_as_integer("missing_size", 1) && !read_common(bad, types, true));
 
   GraphicsHost graphics(session::RenderHooks{});
   RenderHost   host_draw{graphics};
@@ -976,31 +976,31 @@ struct SceneScript {
   std::vector<int> events;
   bool             finalized{}, started{};
 
-  int LoadScript(std::wstring const&, int role) { return role; }
+  int load_script_file(std::wstring const&, int role) { return role; }
 
-  void StartScript(int) { started = true; }
+  void start_loaded_script(int) { started = true; }
 
-  bool IsError() const { return false; }
+  bool is_error() const { return false; }
 
-  std::wstring LoadError() const { return {}; }
+  std::wstring load_error() const { return {}; }
 
-  void Work() {}
+  void run_frame_step() {}
 
-  void RequestEventAll(int code) { events.push_back(code); }
+  void request_event_all(int code) { events.push_back(code); }
 
-  static void AddRelativeScriptManagerMutual(auto const&, auto const&) {}
+  static void add_relative_script_manager_mutual(auto const&, auto const&) {}
 
-  void CallScriptFinalizeAll() { finalized = true; }
+  void call_script_finalize_all() { finalized = true; }
 
-  bool IsRealValue(auto const&) { return true; }
+  bool is_real_value(auto const&) { return true; }
 
   struct Result {
     double as_real() const noexcept { return -1.0; }
   };
 
-  Result GetResultValue() const { return {}; }
+  Result get_result_value() const { return {}; }
 
-  bool IsHasCloseScriptWork() const { return false; }
+  bool has_closing_scripts() const { return false; }
 };
 
 struct StagePort {
@@ -1008,33 +1008,33 @@ struct StagePort {
 
   std::shared_ptr<SceneScript> script;
 
-  auto GetScriptManagerR() { return script; }
+  auto get_script_manager_r() { return script; }
 
   int captures{};
 
-  void RenderToTransitionTexture() { ++captures; }
+  void render_to_transition_texture() { ++captures; }
 
   System*                    owner{};
   std::shared_ptr<StageInfo> info;
 
-  auto GetStageInformation() { return info; }
+  auto get_stage_information() { return info; }
 
-  void Initialize(std::shared_ptr<Start> const& stage) { info = stage->GetStageInformation(); }
+  void initialize_state(std::shared_ptr<Start> const& stage) { info = stage->get_stage_information(); }
 };
 
 struct PackagePort {
   explicit PackagePort(System* parent): owner(parent) {}
 
-  std::shared_ptr<SceneScript> GetScriptManager() { return {}; }
+  std::shared_ptr<SceneScript> get_script_manager() { return {}; }
 
   System*                                             owner{};
   std::shared_ptr<stg::PackageInformation<StageInfo>> info;
 
-  auto GetPackageInformation() { return info; }
+  auto get_package_information() { return info; }
 
-  void Initialize() {
+  void initialize_state() {
     info = std::make_unique<stg::PackageInformation<StageInfo>>();
-    info->InitializeStageData();
+    info->initialize_stage_data();
   }
 };
 
@@ -1046,28 +1046,28 @@ struct ScenePort {
 };
 
 struct System: stg::SystemController<System, StagePort, PackagePort, ScenePort, ScenePort, StageInfo> {
-  using SystemController::StartStgScene;
+  using SystemController::start_stg_scene;
 
-  void StartStgScene(std::shared_ptr<Start> const& stage) { enter(stage); }
+  void start_stg_scene(std::shared_ptr<Start> const& stage) { enter(stage); }
 
-  auto CreateReplayInformation() {
+  auto create_replay_information() {
     return record_replay([] { return stg::ReplayDate{}; });
   }
 
   std::vector<stg::Scene> transitions;
 };
 
-void ScenePort::Start() { owner->transitions.push_back(owner->GetSystemInformation()->scene); }
+void ScenePort::Start() { owner->transitions.push_back(owner->get_system_information()->scene); }
 
 void scenes() {
   System host;
-  host.Initialize(std::make_unique<stg::SystemInformation>());
-  auto                system = host.GetSystemInformation();
+  host.initialize_state(std::make_unique<stg::SystemInformation>());
+  auto                system = host.get_system_information();
   stg::ScriptMetadata data{};
   data.path    = L"test/main.dnh";
   data.archive = L"main.dat";
   data.type    = stg::ScriptType::stage;
-  system->SetMainScriptInformation(std::make_unique<stg::ScriptInformation>(data));
+  system->set_main_script_information(std::make_unique<stg::ScriptInformation>(data));
   data.path                                      = L"test/player.dnh";
   data.id                                        = L"ship";
   data.type                                      = stg::ScriptType::player;
@@ -1076,36 +1076,36 @@ void scenes() {
   std::vector<std::wstring>               mounts;
   auto                                    mount = [&](auto const& name) { mounts.emplace_back(name); };
   host.launch_scene(player, std::make_unique<stg::ReplayInformation>(), mount);
-  check(system->IsError() && !host.GetStageController());
-  system->ResetRetry();
+  check(system->is_error() && !host.get_stage_controller());
+  system->clear_retry_flag();
   mounts.clear();
   host.launch_scene(player, {}, mount);
   check(mounts == std::vector<std::wstring>{L"main.dat", L"player.dat"});
-  check(host.GetStageController() && system->scene == stg::Scene::stage);
-  auto                                          info = host.GetStageController()->GetStageInformation();
+  check(host.get_stage_controller() && system->scene == stg::Scene::stage);
+  auto                                          info = host.get_stage_controller()->get_stage_information();
   stg::ExtensionController<System, SceneScript> pause(&host, stg::Extension::pause);
   pause.Start();
-  auto current = pause.GetScriptManager();
+  auto current = pause.get_script_manager();
   auto stage   = host.stage_owner();
   check(info->paused && current && current->started && stage->captures == 1);
   bool reset{};
   pause.tick([&] { reset = true; });
-  check(reset && !info->paused && current->finalized && !pause.GetScriptManager());
+  check(reset && !info->paused && current->finalized && !pause.get_script_manager());
   check(stage->script->events == std::vector<int>{16, 17});
   stg::PackageController<System, SceneScript, stg::PackageInformation<StageInfo>> package(&host);
   package.initialize(0, [](auto const& path) { check(path == L"test/main.dnh"); }, [] { return 123; });
-  check(package.GetScriptManager()->started && package.GetPackageInformation()->GetPackageStartTime() == 123);
-  info->SetScore(234);
-  info->SetReplayData(std::make_unique<stg::ReplayInformation::StageData>());
-  host.TransStgEndScene();
-  auto replay = system->GetActiveReplayInformation();
+  check(package.get_script_manager()->started && package.get_package_information()->get_package_start_time() == 123);
+  info->set_score(234);
+  info->set_replay_data(std::make_unique<stg::ReplayInformation::StageData>());
+  host.trans_stg_end_scene();
+  auto replay = system->get_active_replay_information();
   check(
     system->scene == stg::Scene::end
     && replay
-    && replay->GetTotalScore() == 234
-    && replay->GetStageData(0) == info->GetReplayData()
+    && replay->get_total_score() == 234
+    && replay->get_stage_data(0) == info->get_replay_data()
   );
-  host.TransReplaySaveScene();
+  host.trans_replay_save_scene();
   check(system->scene == stg::Scene::save && (host.transitions == std::vector{stg::Scene::stage, stg::Scene::end}));
 }
 struct Manager;
@@ -1113,7 +1113,7 @@ struct Manager;
 struct Sprite: script::DxObjectState {
   void* host{};
 
-  void SetObjectManager(void* owner) { host = owner; }
+  void set_object_manager(void* owner) { host = owner; }
 };
 
 using Pool = runtime::DxObjectManager<std::shared_ptr<Sprite>, runtime::TextureRef, fixture_dx::Effect>;
@@ -1124,10 +1124,10 @@ struct Base: runtime::ScriptClientBase {
   using ScriptClientBase::report_machine_error;
 
   struct World {
-    void DeleteObjectByScriptID(std::int64_t) {}
+    void delete_object_by_script_id(std::int64_t) {}
   };
 
-  World* GetObjectManager() { return nullptr; }
+  World* get_object_manager() { return nullptr; }
 };
 
 using Client = runtime::ManagedClient<Base, Manager>;
@@ -1136,21 +1136,21 @@ struct Manager: runtime::ScriptManagerCore<Client, Manager> {
   explicit Manager(runtime::VfsHost* files = nullptr): ScriptManagerCore({.files = files}) {}
 
   void competing_claim(std::shared_ptr<Client> const& script) {
-    auto id     = script->GetScriptID();
+    auto id     = script->get_script_id();
     auto ticket = registry_.enqueue(script, L"worker");
     check(registry_.claim(id) == L"worker");
     registry_.cancel_pending(script, ticket);
-    check(!script->IsLoad() && GetScript(id) == script);
+    check(!script->is_load() && get_script(id) == script);
     registry_.publish(script, false);
   }
 
-  void SetError(std::wstring error) { registry_.set_error(std::move(error)); }
+  void record_error(std::wstring error) { registry_.set_error(std::move(error)); }
 
-  bool IsError() { return registry_.failed(); }
+  bool is_error() { return registry_.failed(); }
 
   std::shared_ptr<Client> Create(int) {
     auto client = std::make_unique<Client>();
-    client->SetScriptManager(this);
+    client->set_script_manager(this);
     return client;
   }
 };
@@ -1159,28 +1159,28 @@ void review() {
   Base client;
   client.report_compile_error();
   client.report_machine_error();
-  check(!client.IsError() && client.extend_path(L"./a") == L"./a");
-  auto flag    = client.CreateBooleanValue(true);
-  auto text    = client.CreateStringValue(std::string("abc"));
-  auto wide    = client.CreateStringValue(std::wstring(L"xyz"));
-  auto real    = client.CreateRealValue(3.25);
-  auto numbers = client.CreateRealArrayValue(std::array{3.0, 4.0});
+  check(!client.is_error() && client.extend_path(L"./a") == L"./a");
+  auto flag    = client.create_boolean_value(true);
+  auto text    = client.create_string_value(std::string("abc"));
+  auto wide    = client.create_string_value(std::wstring(L"xyz"));
+  auto real    = client.create_real_value(3.25);
+  auto numbers = client.create_real_array_value(std::array{3.0, 4.0});
   check(
-    client.IsBooleanValue(flag)
-    && client.IsStringValue(text)
-    && client.IsStringValue(wide)
-    && client.IsRealValue(real)
-    && client.IsRealArrayValue(numbers)
+    client.is_boolean_value(flag)
+    && client.is_string_value(text)
+    && client.is_string_value(wide)
+    && client.is_real_value(real)
+    && client.is_real_array_value(numbers)
   );
   std::vector<std::string>         names{"A", "B"};
   std::vector<std::wstring>        unicode{L"a"};
   std::vector<script::ScriptValue> values{real};
-  check(client.CreateStringArrayValue(names).length_as_array() == 2);
-  check(client.CreateStringArrayValue(unicode).length_as_array() == 1);
-  check(client.CreateValueArrayValue(values).length_as_array() == 1);
-  client.AddArgumentValue(real);
+  check(client.create_string_array_value(names).length_as_array() == 2);
+  check(client.create_string_array_value(unicode).length_as_array() == 1);
+  check(client.create_value_array_value(values).length_as_array() == 1);
+  client.add_argument_value(real);
   check(client.Func_GetScriptArgument(0).as_real() == 3.25);
-  check(!client.Func_GetScriptArgument(std::numeric_limits<double>::infinity()).has_data() && client.IsError());
+  check(!client.Func_GetScriptArgument(std::numeric_limits<double>::infinity()).has_data() && client.is_error());
   check(client.Func_GetScriptArgumentCount() == 1);
 
   struct Rect {
@@ -1188,15 +1188,15 @@ void review() {
   };
 
   stg::StageInformation<Rect> stage;
-  stage.SetShotAutoDeleteClip({-1, 2, 3, 4});
-  auto area = stage.GetShotAutoDeleteClip();
-  check(area.left == -1 && area.bottom == 4 && stage.GetStgFrameRect().padding == 77);
+  stage.set_shot_auto_delete_clip({-1, 2, 3, 4});
+  auto area = stage.get_shot_auto_delete_clip();
+  check(area.left == -1 && area.bottom == 4 && stage.get_stg_frame_rect().padding == 77);
   stg::ReplayInformationManager records;
-  check(!records.GetInformation(-1) && records.GetIndexList().empty());
+  check(!records.get_information(-1) && records.get_index_list().empty());
   check(!platform::path_before(L"Boss", L"boss") && !platform::path_before(L"boss", L"Boss"));
   runtime::VfsHost files;
   Manager          owner(&files);
-  static_assert(std::same_as<decltype(owner.GetMainThreadID()), std::uint64_t>);
+  static_assert(std::same_as<decltype(owner.get_main_thread_id()), std::uint64_t>);
   owner.competing_claim(owner.Create(0));
   std::atomic<bool> started{}, release{};
   int               key{};
@@ -1208,16 +1208,16 @@ void review() {
   })));
   started.wait(false);
   auto pending = owner.Create(0);
-  auto id      = owner.LoadScriptInThread(L"cancel", pending);
-  check(id >= 0 && !pending->IsLoad());
+  auto id      = owner.load_script_in_thread(L"cancel", pending);
+  check(id >= 0 && !pending->is_load());
   files.unsubscribe(&owner);
   std::jthread wake([&] {
     release.store(true);
     release.notify_all();
   });
-  owner.StartScript(id);
+  owner.start_loaded_script(id);
   files.wait();
-  check(pending->IsLoad() && !owner.GetScript(id));
+  check(pending->is_load() && !owner.get_script(id));
   files.shutdown();
   jobs::JobSystem pool;
   check(pool.start({1}).has_value());
@@ -1251,67 +1251,67 @@ void run() {
 
     int GetKeyCode() const { return 55; }
 
-    void SetKeyState(int input) { state = input; }
+    void set_key_state(int input) { state = input; }
   };
 
   struct Input {
     Key key;
 
-    int GetVirtualKeyState(int) { return key.state; }
+    int get_virtual_key_state(int) { return key.state; }
 
-    Key* GetVirtualKey(int id) { return id == 3 ? &key : nullptr; }
+    Key* get_virtual_key(int id) { return id == 3 ? &key : nullptr; }
   } input;
 
   stg::ReplayKeys<Input> keys(&input);
-  keys.AddTarget(3);
-  check(keys.IsTargetKeyCode(55) && !keys.IsTargetKeyCode(11));
+  keys.add_target(3);
+  check(keys.is_target_key_code(55) && !keys.is_target_key_code(11));
   input.key.state = 1;
-  keys.Update();
+  keys.update_state_for_frame();
   record::RecordBuffer buffer;
-  keys.WriteRecord(buffer);
+  keys.write_record(buffer);
   stg::ReplayKeys<Input> playback(&input);
-  playback.AddTarget(3);
-  check(playback.ReadRecord(buffer));
-  playback.SetManageState(playback.STATE_REPLAY);
+  playback.add_target(3);
+  check(playback.read_record(buffer));
+  playback.set_manage_state(playback.STATE_REPLAY);
   input.key.state = 0;
-  playback.Update();
+  playback.update_state_for_frame();
   check(input.key.state == 1);
   Pool objects(8);
-  check(objects.shot_type(-1) == -1 && !objects.GetObject(-1));
+  check(objects.shot_type(-1) == -1 && !objects.get_object(-1));
   check(objects.insert(&objects, {}, false) == -1);
   Sprite negative;
   objects.recycle(&negative);
 
   std::shared_ptr<Sprite> old   = std::make_unique<Sprite>();
   auto                    first = objects.insert(&objects, old, true);
-  check(first >= 0 && objects.GetObject(first) == old && old->host == &objects);
+  check(first >= 0 && objects.get_object(first) == old && old->host == &objects);
   objects.erase_object(first, [](auto, auto&) {});
-  check(!objects.Exists(first) && !objects.GetObject(-1));
+  check(!objects.is_existing_object(first) && !objects.get_object(-1));
   objects.recycle(old.get());
   std::shared_ptr<Sprite> replacement = std::make_unique<Sprite>();
   auto                    second      = objects.insert(&objects, replacement, false);
   objects.recycle(old.get());
-  check(objects.GetObject(second) == replacement);
+  check(objects.get_object(second) == replacement);
   objects.disconnect();
   check(!replacement->host);
   using Stage = stg::StageInformation<stg::Bounds>;
   stg::PackageInformation<Stage> package;
-  package.InitializeStageData();
-  auto stage  = package.GetNextStageData()->GetStageInformation();
+  package.initialize_stage_data();
+  auto stage  = package.get_next_stage_data()->get_stage_information();
   auto player = std::make_unique<stg::PlayerInformation>();
-  player->SetLife(7);
-  stage->SetPlayerObjectInformation(std::move(player));
-  stage->SetScore(std::numeric_limits<std::int64_t>::max());
-  stage->AddScore(1);
-  check(stage->GetScore() == std::numeric_limits<std::int64_t>::min());
-  package.FinishCurrentStage();
-  check(package.GetStageDataList().size() == 1 && package.GetNextStageData()->GetPrevStageInformation() == stage);
-  check(package.GetNextStageData()->GetPrevPlayerInformation()->GetLife() == 7);
+  player->set_life(7);
+  stage->set_player_object_information(std::move(player));
+  stage->set_score(std::numeric_limits<std::int64_t>::max());
+  stage->add_score(1);
+  check(stage->get_score() == std::numeric_limits<std::int64_t>::min());
+  package.finish_current_stage();
+  check(package.get_stage_data_list().size() == 1 && package.get_next_stage_data()->get_prev_stage_information() == stage);
+  check(package.get_next_stage_data()->get_prev_player_information()->get_life() == 7);
   stg::SystemInformation system;
-  check(!system.IsPackageMode());
-  system.SetRetry();
-  system.ResetRetry();
-  check(!system.IsRetry());
+  check(!system.is_package_mode());
+  system.set_retry();
+  system.clear_retry_flag();
+  check(!system.is_retry());
   script::TypeRegistry types;
   auto*                type = types.get_array_type(types.get_real_type());
   script::ScriptValue  other;
@@ -1325,10 +1325,10 @@ void run() {
   Manager manager;
   static_assert(Client::bindings.size() == 13);
   auto client = manager.Create(1);
-  check(!client->RequestEvent(1).has_data());
-  check(client->SetSource(std::string("@Initialize{SetScriptResult(GetOwnScriptID());}")) && client->Compile());
-  check(client->Run("Initialize") && client->GetResultValue().as_real() == static_cast<double>(client->GetScriptID()));
-  check(manager.LoadScriptInThread(L"", client) == -1 && manager.IsError());
+  check(!client->request_event(1).has_data());
+  check(client->set_source(std::string("@Initialize{SetScriptResult(GetOwnScriptID());}")) && client->compile_source_unit());
+  check(client->Run("Initialize") && client->get_result_value().as_real() == static_cast<double>(client->get_script_id()));
+  check(manager.load_script_in_thread(L"", client) == -1 && manager.is_error());
 }
 }  // namespace native
 
@@ -1464,7 +1464,7 @@ void runtimes() {
 void rendering() {
   using namespace engine::session;
   Matrices m;
-  m.SetSize(1);
+  m.set_size(1);
   check(m.palette(engine::math::identity()).size() == 1);
   auto skin = []<std::size_t N>() {
     SkinBuffer<N> b;
@@ -1522,23 +1522,23 @@ using namespace engine;
 struct Stage: stg::StageState {
   int seed{};
 
-  Stage* GetMersenneTwister() { return this; }
+  Stage* get_mersenne_twister() { return this; }
 
-  void Initialize(int value) { seed = value; }
+  void initialize_state(int value) { seed = value; }
 
-  void SetMersenneTwisterSeed(int value) { seed = value; }
+  void set_mersenne_twister_seed(int value) { seed = value; }
 
-  int SeedRNG() { return seed = 111; }
+  int seed_rng() { return seed = 111; }
 
-  bool IsReplay() const { return replay; }
+  bool is_replay() const { return replay; }
 
-  void SetItemObjectPriority(int value) { items = value; }
+  void set_item_object_priority(int value) { items = value; }
 
-  void SetShotObjectPriority(int value) { shots = value; }
+  void set_shot_object_priority(int value) { shots = value; }
 
-  std::int64_t GetScore() const { return score; }
+  std::int64_t get_score() const { return score; }
 
-  void AddScore(std::int64_t n) { score += n; }
+  void add_score(std::int64_t n) { score += n; }
 
   void record(auto& data) { data.score = score; }
 
@@ -1549,11 +1549,11 @@ struct Data {
   int          seed{}, *payload{};
   std::int64_t score{};
 
-  void SetRandSeed(int n) { seed = n; }
+  void set_rand_seed(int n) { seed = n; }
 
-  int GetRandSeed() const { return seed; }
+  int get_rand_seed() const { return seed; }
 
-  int* GetReplayKeyRecord() const { return payload; }
+  int* get_replay_key_record() const { return payload; }
 };
 
 struct Keys {
@@ -1562,22 +1562,22 @@ struct Keys {
   int              mode{};
   std::vector<int> targets;
 
-  void SetManageState(int value) { mode = value; }
+  void set_manage_state(int value) { mode = value; }
 
-  void AddTarget(int key) { targets.emplace_back(key); }
+  void add_target(int key) { targets.emplace_back(key); }
 
-  bool ReadRecord(int v) const { return v == 1; }
+  bool read_record(int v) const { return v == 1; }
 };
 
 struct Package {
   bool ended{};
   int  finished{};
 
-  void SetEnd() { ended = true; }
+  void set_end() { ended = true; }
 
-  bool IsEnd() const { return ended; }
+  bool is_end() const { return ended; }
 
-  void FinishCurrentStage() { ++finished; }
+  void finish_current_stage() { ++finished; }
 };
 
 struct Controller {
@@ -1585,32 +1585,32 @@ struct Controller {
   Package* package{};
   int      calls{};
 
-  auto GetStageInformation() { return stage; }
+  auto get_stage_information() { return stage; }
 
-  auto GetPackageInformation() { return package; }
+  auto get_package_information() { return package; }
 
-  auto GetStageController() { return this; }
+  auto get_stage_controller() { return this; }
 
-  auto GetPlayerObject() { return this; }
+  auto get_player_object() { return this; }
 
-  void Work() { ++calls; }
+  void run_frame_step() { ++calls; }
 
-  void CloseScene() { ++calls; }
+  void close_scene() { ++calls; }
 
-  void RenderToTransitionTexture() { ++calls; }
+  void render_to_transition_texture() { ++calls; }
 };
 
 struct System: stg::SystemState {
-  bool IsPackageMode() const { return true; }
+  bool is_package_mode() const { return true; }
 
-  void SetStgEnd() { ended = true; }
+  void set_stg_end() { ended = true; }
 };
 
 struct Script {
   std::vector<Script*>* running{};
   int                   calls{};
 
-  bool IsEventExists(std::string_view) const { return true; }
+  bool is_event_exists(std::string_view) const { return true; }
 
   bool Run(std::string_view) {
     ++calls;
@@ -1618,7 +1618,7 @@ struct Script {
     return true;
   }
 
-  auto GetErrorMessage() const { return L"unexpected failure"; }
+  auto error_message_text() const { return L"unexpected failure"; }
 };
 
 void run() {
@@ -1692,7 +1692,7 @@ void concrete_objects() {
   model::Device   context;
   model::DxScript client(context);
   auto&           pool = client.Objects();
-  pool.SetMaxObject(32);
+  pool.set_max_object(32);
   check(model::dx_functions().size() == 222);
   auto primitive = client.Func_ObjPrimitive_Create(client.OBJ_PRIMITIVE_2D);
   check(primitive >= 0);
@@ -1701,21 +1701,21 @@ void concrete_objects() {
   auto v = client.Func_ObjPrimitive_GetVertexPosition({primitive, 0});
   check(v.size() == 3 && v[0] == 12 && v[1] == 18);
   auto label = client.Func_ObjText_Create();
-  check(label >= 0 && static_cast<model::Text&>(*pool.GetObject(label)).GetTotalWidth() == 0);
+  check(label >= 0 && static_cast<model::Text&>(*pool.get_object(label)).get_total_width() == 0);
   auto sound = client.Func_ObjSound_Create();
-  check(sound >= 0 && !static_cast<model::Sound&>(*pool.GetObject(sound)).GetPlayer());
-  client.DeleteObject(sound);
+  check(sound >= 0 && !static_cast<model::Sound&>(*pool.get_object(sound)).get_player());
+  client.delete_object(sound);
   auto obj = std::shared_ptr<model::Object>(std::make_unique<model::Object>());
-  int  id  = pool.AddObject(obj);
+  int  id  = pool.add_object(obj);
   auto old = pool.world_.current(id);
-  obj->tick.emplace([&] { pool.DeleteObject(id); });
-  pool.WorkObject();
-  check(obj->IsDeleted() && !pool.Exists(id));
+  obj->tick.emplace([&] { pool.delete_object(id); });
+  pool.work_object();
+  check(obj->is_deleted() && !pool.is_existing_object(id));
   obj.reset();
-  pool.WorkObject();
+  pool.work_object();
   check(!pool.world_.valid(id, old));
-  client.ClearObject();
-  check(!pool.Exists(primitive) && !pool.Exists(label));
+  client.clear_object();
+  check(!pool.is_existing_object(primitive) && !pool.is_existing_object(label));
 }
 
 void concrete_scene() {
@@ -1726,50 +1726,50 @@ void concrete_scene() {
     game::SessionScope session(services);
     check(&game::context() == &services);
     game::StgSystemController controller;
-    controller.Work();
-    controller.Render();
-    controller.Initialize(std::make_unique<game::StgSystemInformation>());
-    check(controller.GetCommonDataManager() && !controller.GetStageController());
+    controller.run_frame_step();
+    controller.render_frame();
+    controller.initialize_state(std::make_unique<game::StgSystemInformation>());
+    check(controller.get_common_data_manager() && !controller.get_stage_controller());
     controller.launch_scene(nullptr, nullptr, [](auto const&) { check(false); });
-    check(controller.GetSystemInformation()->IsError() && !controller.GetPackageController());
+    check(controller.get_system_information()->is_error() && !controller.get_package_controller());
     static_assert(!std::is_polymorphic_v<game::StgMoveObject>);
     static_assert(!std::is_polymorphic_v<game::StgIntersectionObject>);
     static_assert(!std::is_polymorphic_v<game::ShotContact>);
     game::StgUserExtendSceneScript detached(nullptr);
     game::StgUserExtendSceneScript unstaged(&controller);
     game::StgShotManager           events(nullptr);
-    events.SetDeleteEventEnableByType(-1, true);
-    check(!events.EventsEnabled() && !events.IsDeleteEventEnable(-1) && !events.IsDeleteEventEnable(9999));
-    events.SetDeleteEventEnableByType(game::StgStageShotScript::EV_DELETE_SHOT_FADE, true);
-    check(events.EventsEnabled());
-    events.SetDeleteEventEnableByType(game::StgStageShotScript::EV_DELETE_SHOT_FADE, false);
-    check(!events.EventsEnabled());
+    events.set_delete_event_enable_by_type(-1, true);
+    check(!events.events_enabled() && !events.is_delete_event_enable(-1) && !events.is_delete_event_enable(9999));
+    events.set_delete_event_enable_by_type(game::StgStageShotScript::EV_DELETE_SHOT_FADE, true);
+    check(events.events_enabled());
+    events.set_delete_event_enable_by_type(game::StgStageShotScript::EV_DELETE_SHOT_FADE, false);
+    check(!events.events_enabled());
     game::StgStageController stage(&controller);
-    stage.Initialize(nullptr);
-    check(!stage.GetStageInformation());
+    stage.initialize_state(nullptr);
+    check(!stage.get_stage_information());
     game::StgStageScript                               script(nullptr);
     std::shared_ptr<game::StgStageScriptObjectManager> objects =
       std::make_unique<game::StgStageScriptObjectManager>(nullptr);
-    objects->SetMaxObject(16);
-    script.SetObjectManager(objects);
+    objects->set_max_object(16);
+    script.set_object_manager(objects);
     auto id = objects->insert_shot(1, true, .5);
-    check(id >= 0 && objects->Shot(id));
+    check(id >= 0 && objects->is_shot_slot(id));
     game::ShotView shot(*objects, id);
-    shot.SetDamage(11.25);
-    check(shot.GetDamage() == 11.25);
+    shot.set_damage(11.25);
+    check(shot.get_damage() == 11.25);
     auto old = objects->Ticket(id);
-    objects->DeleteObject(id);
-    objects->WorkObject();
-    check(!objects->Same(id, old));
+    objects->delete_object(id);
+    objects->work_object();
+    check(!objects->matches_generation(id, old));
     game::StgIntersectionManager hits(640, 480);
-    hits.AddTarget(nullptr);
-    hits.Work();
-    check(hits.GetAllEnemyTargetPoint()->empty());
+    hits.add_target(nullptr);
+    hits.run_frame_step();
+    check(hits.get_all_enemy_target_point()->empty());
     game::StgItemManager items(&stage);
-    check(items.GetDigitRenderer()->GetBlendType() == game::DirectGraphics::MODE_BLEND_ADD_ARGB);
-    check(items.GetItemRenderer()->GetBlendType() == game::DirectGraphics::MODE_BLEND_ALPHA);
+    check(items.get_digit_renderer()->get_blend_type() == game::DirectGraphics::MODE_BLEND_ADD_ARGB);
+    check(items.get_item_renderer()->get_blend_type() == game::DirectGraphics::MODE_BLEND_ALPHA);
     game::StgShotDataList data;
-    check(!data.GetTexture(-1) && !data.GetRenderer({.texture = 0, .blend = -1}) && !data.GetRendererList(100));
+    check(!data.get_texture(-1) && !data.get_renderer({.texture = 0, .blend = -1}) && !data.get_renderer_list(100));
   }
   check(&game::context() == original);
 }
@@ -1784,8 +1784,8 @@ void common_data() {
     double result{};
 
     Client() {
-      check(!GetCommonDataManager()->ExclusiveMainThread());
-      commonDataManager_ = std::make_unique<Manager>(engine::runtime::client_thread_id());
+      check(!get_common_data_manager()->exclusive_main_thread());
+      common_data_manager_ = std::make_unique<Manager>(engine::runtime::client_thread_id());
       add_function("ProbeRead", [](engine::script::VirtualMachine* vm, int n, engine::script::ScriptValue const* args) {
         auto& self  = *static_cast<Client*>(vm->data);
         self.read   = &vm->data_field_site();
@@ -1795,44 +1795,44 @@ void common_data() {
     }
   } script;
 
-  script.SetSource(std::string(R"(
+  script.set_source(std::string(R"(
     @Read { ProbeRead("a", "k", -1); }
     @Write { SetAreaCommonData("a", "k", 7); }
     @Default { SetCommonData("k", 13); SetScriptResult(GetCommonData("k", -1)); }
   )"));
-  script.Compile();
-  auto& manager = *script.GetCommonDataManager();
-  check(manager.ExclusiveMainThread());
-  manager.CreateArea("a");
-  auto area    = manager.GetData("a");
+  script.compile_source_unit();
+  auto& manager = *script.get_common_data_manager();
+  check(manager.exclusive_main_thread());
+  manager.create_area("a");
+  auto area    = manager.get_data("a");
   auto read    = [&](double expected) { check(script.Run("Read") && script.result == expected); };
-  auto invalid = [&] { check(script.read->slot && script.read->epoch != manager.StructureEpoch()); };
-  auto epoch   = manager.StructureEpoch();
+  auto invalid = [&] { check(script.read->slot && script.read->epoch != manager.structure_epoch()); };
+  auto epoch   = manager.structure_epoch();
   read(-1);
   check(!script.read->slot);
   check(script.Run("Write"));
   read(7);
   auto* slot = script.read->slot;
-  check(slot && script.read->matches(&script.read->area_held, script.read->key_held, epoch, &manager.GetLock()));
+  check(slot && script.read->matches(&script.read->area_held, script.read->key_held, epoch, &manager.get_lock()));
   check(!script.read->matches(&script.read->area_held, script.read->key_held, epoch, nullptr));
-  area->SetValue("k", script.CreateRealValue(8));
-  area->SetValue("other", script.CreateRealValue(9));
+  area->set_value("k", script.create_real_value(8));
+  area->set_value("other", script.create_real_value(9));
   read(8);
-  check(manager.StructureEpoch() == epoch && script.read->slot == slot);
-  area->DeleteValue("k");
+  check(manager.structure_epoch() == epoch && script.read->slot == slot);
+  area->delete_value("k");
   invalid();
   read(-1);
   check(!script.read->slot);
   check(script.Run("Write"));
   read(7);
   engine::record::RecordBuffer record;
-  area->WriteRecord(record);
-  area->Clear();
+  area->write_record(record);
+  area->clear_contents();
   invalid();
   read(-1);
-  area->SetValue("k", script.CreateRealValue(3));
+  area->set_value("k", script.create_real_value(3));
   read(3);
-  check(area->ReadRecord(record));
+  check(area->read_record(record));
   invalid();
   read(7);
   manager.CopyArea("a", "");
@@ -1840,43 +1840,43 @@ void common_data() {
   read(-1);
   check(script.Run("Write"));
   read(7);
-  manager.SetData("a", area);
+  manager.set_data("a", area);
   invalid();
   read(7);
-  manager.SetDefaultAreaName("a");
+  manager.set_default_area_name("a");
   invalid();
-  check(script.Run("Default") && script.GetResultValue().as_real() == 13);
+  check(script.Run("Default") && script.get_result_value().as_real() == 13);
   read(13);
   {
     Manager::SharedAccessScope shared(manager);
-    check(!manager.ExclusiveMainThread());
+    check(!manager.exclusive_main_thread());
     {
       Manager::SharedAccessScope nested(manager);
-      check(!manager.ExclusiveMainThread());
+      check(!manager.exclusive_main_thread());
     }
     std::jthread worker([&] {
-      check(!manager.ExclusiveMainThread());
-      for (int i = 0; i < 1000; ++i) area->SetValue("k", engine::script::ScriptValue(nullptr, 13.));
+      check(!manager.exclusive_main_thread());
+      for (int i = 0; i < 1000; ++i) area->set_value("k", engine::script::ScriptValue(nullptr, 13.));
     });
     for (int i = 0; i < 100; ++i) read(13);
   }
-  check(manager.ExclusiveMainThread());
+  check(manager.exclusive_main_thread());
   std::shared_ptr<engine::runtime::ScriptCommonData> imported = std::make_unique<engine::runtime::ScriptCommonData>();
   imported->Copy(area);
-  manager.SetData("a", imported);
+  manager.set_data("a", imported);
   invalid();
   read(13);
   check(!script.read->slot);
-  imported->DeleteValue("k");
+  imported->delete_value("k");
   read(-1);
-  manager.SetData("a", area);
+  manager.set_data("a", area);
   read(13);
   area->Copy(imported);
   invalid();
   read(-1);
   check(script.Run("Write"));
   read(7);
-  manager.Clear();
+  manager.clear_contents();
   invalid();
   read(-1);
 }

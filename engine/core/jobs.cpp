@@ -16,15 +16,15 @@ struct Topology {
 [[nodiscard]] auto topology() -> Topology {
   Topology result;
 #ifdef _WIN32
-  DWORD_PTR  procMask{}, sysMask{};
-  bool const hasAffinity = GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask) != 0 && procMask != 0;
+  DWORD_PTR  proc_mask{}, sys_mask{};
+  bool const has_affinity = GetProcessAffinityMask(GetCurrentProcess(), &proc_mask, &sys_mask) != 0 && proc_mask != 0;
   std::vector<USHORT> groups;
-  if (hasAffinity) {
-    USHORT groupCount{};
-    GetProcessGroupAffinity(GetCurrentProcess(), &groupCount, nullptr);
-    if (groupCount > 0) {
-      groups.resize(groupCount);
-      if (!GetProcessGroupAffinity(GetCurrentProcess(), &groupCount, groups.data())) groups.clear();
+  if (has_affinity) {
+    USHORT group_count{};
+    GetProcessGroupAffinity(GetCurrentProcess(), &group_count, nullptr);
+    if (group_count > 0) {
+      groups.resize(group_count);
+      if (!GetProcessGroupAffinity(GetCurrentProcess(), &group_count, groups.data())) groups.clear();
     }
   }
   ULONG bytes{};
@@ -45,10 +45,10 @@ struct Topology {
       if (info->Type != CpuSetInformation) continue;
       auto const& cpu = info->CpuSet;
       if (cpu.Allocated && !cpu.AllocatedToTargetProcess) continue;
-      if (hasAffinity) {
-        bool const inGroup = groups.empty() ? (cpu.Group == 0) : std::ranges::contains(groups, cpu.Group);
-        if (!inGroup || cpu.LogicalProcessorIndex >= sizeof(DWORD_PTR) * 8) continue;
-        if ((procMask & (DWORD_PTR{1} << cpu.LogicalProcessorIndex)) == 0) continue;
+      if (has_affinity) {
+        bool const in_group = groups.empty() ? (cpu.Group == 0) : std::ranges::contains(groups, cpu.Group);
+        if (!in_group || cpu.LogicalProcessorIndex >= sizeof(DWORD_PTR) * 8) continue;
+        if ((proc_mask & (DWORD_PTR{1} << cpu.LogicalProcessorIndex)) == 0) continue;
       }
       ++result.logical;
       if (classes.empty() || cpu.EfficiencyClass > *classes.rbegin()) {
@@ -69,7 +69,7 @@ struct Topology {
   }
   if (!result.logical) {
     auto const active =
-      hasAffinity ? static_cast<DWORD>(std::popcount(procMask)) : GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+      has_affinity ? static_cast<DWORD>(std::popcount(proc_mask)) : GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     result.logical     = std::max(1u, static_cast<std::uint32_t>(active));
     result.performance = result.logical;
     result.classes     = 1;

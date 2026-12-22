@@ -97,9 +97,7 @@ auto ScriptBinaryFile::read_string(std::size_t bytes, text::CodePage page) -> st
   auto input = read_bytes(bytes);
   if (input.empty()) return {};
   if (page != text::CodePage::utf16_le && page != text::CodePage::utf16_be)
-    return text::from_codepage(
-      {static_cast<char const*>(static_cast<void const*>(input.data())), input.size()}, std::to_underlying(page)
-    );
+    return text::from_codepage({static_cast<char const*>(static_cast<void const*>(input.data())), input.size()}, std::to_underlying(page));
   std::wstring result;
   result.reserve(bytes / 2);
   for (std::size_t i = 0; i + 1 < input.size(); i += 2) {

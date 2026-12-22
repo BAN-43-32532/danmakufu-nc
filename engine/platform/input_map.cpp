@@ -25,13 +25,13 @@ KeyReplayManager::update(bool playing, std::function_ref<int(int)> sample, std::
 bool KeyReplayManager::valid(record::RecordBuffer const& data) {
   using E = record::RecordEntry;
   if (
-    data.GetEntryType("count") != E::TYPE_INTEGER
-    || data.GetEntrySize("count") != 4
-    || data.GetEntryType("data") != E::TYPE_UNKNOWN
+    data.get_entry_type("count") != E::TYPE_INTEGER
+    || data.get_entry_size("count") != 4
+    || data.get_entry_type("data") != E::TYPE_UNKNOWN
   )
     return false;
-  auto count = data.GetRecordAsInteger("count");
-  auto bytes = data.GetEntry("data")->buffer.bytes();
+  auto count = data.get_record_as_integer("count");
+  auto bytes = data.get_entry("data")->buffer.bytes();
   if (bytes.size() % sizeof(Event) || !std::cmp_equal(count, bytes.size() / sizeof(Event))) return false;
   int previous{};
   while (!bytes.empty()) {
@@ -46,17 +46,17 @@ bool KeyReplayManager::valid(record::RecordBuffer const& data) {
 
 bool KeyReplayManager::read(record::RecordBuffer const& data) {
   if (!valid(data)) return false;
-  events_.resize(static_cast<std::size_t>(data.GetRecordAsInteger("count")));
+  events_.resize(static_cast<std::size_t>(data.get_record_as_integer("count")));
   cursor_ = 0;
   frame_  = 0;
   for (auto& value: states_ | std::views::values) value = 0;
-  return data.GetRecord("data", events_.data(), events_.size() * sizeof(Event));
+  return data.get_record("data", events_.data(), events_.size() * sizeof(Event));
 }
 
 bool KeyReplayManager::write(record::RecordBuffer& data) const {
   auto events = std::span(events_).subspan(cursor_);
   return events.size() <= std::numeric_limits<int>::max() / sizeof(Event)
-      && data.SetRecordAsInteger("count", static_cast<int>(events.size()))
-      && data.SetRecord("data", events.data(), events.size_bytes());
+      && data.set_record_as_integer("count", static_cast<int>(events.size()))
+      && data.set_record("data", events.data(), events.size_bytes());
 }
 }  // namespace engine::input

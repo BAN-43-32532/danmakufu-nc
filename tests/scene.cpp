@@ -187,7 +187,7 @@ void geometry_boundaries() {
   SpriteList2DBuffer list;
   Camera3D           projection;
   projection.set_projection(640, 480, 1, 2000);
-  auto expected = projection.matProjection_;
+  auto expected = projection.mat_projection_;
   for (Extent size: {
          Extent{ 0,  1},
          { 1,  0},
@@ -198,7 +198,7 @@ void geometry_boundaries() {
     Transform3D::coordinate_matrices(session);
     check(screen() == fallback && session.projection == m::identity());
     projection.set_projection(float(size.width), float(size.height), 1, 2000);
-    check(projection.matProjection_ == expected);
+    check(projection.mat_projection_ == expected);
     quad.set_source_rect({1, 2, 3, 4}, size);
     check(quad.vertex(0)->texcoord == m::Vec2{1, 2});
     list.add_vertex(size);
@@ -216,8 +216,8 @@ void geometry_boundaries() {
 void geometry() {
   geometry_boundaries();
   Camera3D camera;
-  camera.angleElevation_ = 0;
-  camera.angleAzimuth_   = 0;
+  camera.angle_elevation_ = 0;
+  camera.angle_azimuth_   = 0;
   check(camera.position() == m::Vec3{500, 0, 0});
   camera.set_projection(640, 480, 1, 2000);
   check(camera.view() == m::look_at_lh({500, 0, 0}, {0, 0, 0}, {0, 1, 0}));
@@ -225,20 +225,20 @@ void geometry() {
   auto p = camera.project({0, 10, 0});
   check(std::abs(p.y - (240. - 240. * 10. / 500. / std::tan(std::numbers::pi / 8))) < 0.00005);
   camera.reset();
-  check(camera.radius_ == 500 && camera.clipNear_ == 10);
+  check(camera.radius_ == 500 && camera.clip_near_ == 10);
   Camera2D flat;
   flat.reset({641, 481});
   check(flat.matrix() == m::identity());
   flat.pos_    = {330, 235};
-  flat.ratioX_ = 2;
-  flat.ratioY_ = .5;
+  flat.ratio_x_ = 2;
+  flat.ratio_y_ = .5;
   check(flat.origin() == m::Vec2{-340, 122.5f});
   check(flat.matrix() == m::mul(m::scale(2, .5, 1), m::translation(-340, 122.5f, 0)));
   Transform3D t;
   t.position_    = {4, 6, 1};
   t.scale_       = {2, 3, 4};
-  t.matRelative_ = m::translation(7, 9, 11);
-  check(t.calculate_world_matrix() == m::mul(m::mul(m::scale(2, 3, 4), m::translation(4, 6, 1)), t.matRelative_));
+  t.mat_relative_ = m::translation(7, 9, 11);
+  check(t.calculate_world_matrix() == m::mul(m::mul(m::scale(2, 3, 4), m::translation(4, 6, 1)), t.mat_relative_));
   Primitive2DBuffer buffer;
   buffer.set_vertex_count(4);
   buffer.set_source_rect({0, 0, 8, 16}, {32, 32});

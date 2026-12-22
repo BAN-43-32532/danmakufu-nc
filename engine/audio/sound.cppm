@@ -19,7 +19,7 @@ struct SoundEvents {
 
 struct SoundInfo {
   std::wstring name_, title_;
-  double       timeLoopStart_{}, timeLoopEnd_{};
+  double       time_loop_start_{}, time_loop_end_{};
 };
 
 struct SoundBus {
@@ -53,32 +53,32 @@ class SoundPlayerState {
    public:
     PlayStyle() = default;
 
-    void SetLoopEnable(bool bLoop) { bLoop_ = bLoop; }
+    void set_loop_enable(bool b_loop) { b_loop_ = b_loop; }
 
-    bool IsLoopEnable() const { return bLoop_; }
+    bool is_loop_enable() const { return b_loop_; }
 
-    void SetLoopStartTime(double time) { timeLoopStart_ = time; }
+    void set_loop_start_time(double time) { time_loop_start_ = time; }
 
-    double GetLoopStartTime() const { return timeLoopStart_; }
+    double get_loop_start_time() const { return time_loop_start_; }
 
-    void SetLoopEndTime(double time) { timeLoopEnd_ = time; }
+    void set_loop_end_time(double time) { time_loop_end_ = time; }
 
-    double GetLoopEndTime() const { return timeLoopEnd_; }
+    double get_loop_end_time() const { return time_loop_end_; }
 
-    void SetStartTime(double time) { timeStart_ = time; }
+    void set_start_time(double time) { time_start_ = time; }
 
-    double GetStartTime() const { return timeStart_; }
+    double get_start_time() const { return time_start_; }
 
-    bool IsRestart() const { return bRestart_; }
+    bool is_restart() const { return b_restart_; }
 
-    void SetRestart(bool b) { bRestart_ = b; }
+    void set_restart(bool b) { b_restart_ = b; }
 
    private:
-    bool   bLoop_{};
-    double timeLoopStart_{};
-    double timeLoopEnd_{};
-    double timeStart_{};
-    bool   bRestart_{};
+    bool   b_loop_{};
+    double time_loop_start_{};
+    double time_loop_end_{};
+    double time_start_{};
+    bool   b_restart_{};
   };
 
   SoundPlayerState(std::shared_ptr<SoundBus> const& owner, VoiceHandle handle, std::wstring path, std::uint64_t bytes):
@@ -90,28 +90,28 @@ class SoundPlayerState {
   auto operator=(SoundPlayerState&&) -> SoundPlayerState&      = delete;
   ~SoundPlayerState();
 
-  [[nodiscard]] auto GetPath() const noexcept -> std::wstring const& { return path_; }
+  [[nodiscard]] auto get_path() const noexcept -> std::wstring const& { return path_; }
 
   [[nodiscard]] auto sample_rate() const -> std::uint32_t;
-  bool               Play(PlayStyle const&);
+  bool               start_voice_playback(PlayStyle const&);
 
-  bool Play() { return Play(PlayStyle{}); }
+  bool start_voice_playback() { return start_voice_playback(PlayStyle{}); }
 
-  bool   Stop();
-  bool   IsPlaying() const;
-  bool   Seek(double time);
-  bool   SetVolumeRate(double rate);
-  bool   SetPanRate(double rate);
-  bool   SetSoundDivision(int index);
-  bool   SetFade(double rate);
-  bool   SetFadeDelete(double rate);
-  bool   SetAutoDelete(bool enabled = true);
-  double GetVolumeRate() const;
-  double GetFadeVolumeRate() const;
+  bool   stop_voice_playback();
+  bool   is_voice_playing() const;
+  bool   seek_position(double time);
+  bool   set_volume_rate(double rate);
+  bool   set_pan_rate(double rate);
+  bool   set_sound_division(int index);
+  bool   set_fade_state(double rate);
+  bool   start_fade_delete(double rate);
+  bool   set_automatic_deletion(bool enabled = true);
+  double get_volume_rate() const;
+  double get_fade_volume_rate() const;
 
-  bool Delete() {
+  bool mark_for_deletion() {
     deleted_.store(true);
-    return Stop();
+    return stop_voice_playback();
   }
 };
 

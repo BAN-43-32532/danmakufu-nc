@@ -141,7 +141,7 @@ struct PackageState {
 
 auto package_work(std::function_ref<void()> work, std::function_ref<bool()> closed) -> void;
 
-enum class SlowOwner : std::uint8_t { player, enemy };
+enum class slow_owner : std::uint8_t { player, enemy };
 
 class PseudoSlowInformation {
   static constexpr int              standard = 60;
@@ -151,8 +151,8 @@ class PseudoSlowInformation {
 
  public:
   static constexpr int all = 2;
-  auto                 add(int fps, SlowOwner owner, int target) -> void;
-  auto                 remove(SlowOwner owner, int target) -> void;
+  auto                 add(int fps, slow_owner owner, int target) -> void;
+  auto                 remove(slow_owner owner, int target) -> void;
   auto                 next() noexcept -> void;
 
   [[nodiscard]] auto valid(int target) const noexcept -> bool { return target != all || valid_; }
@@ -255,7 +255,7 @@ class Component {
 
     ~Store() {
       for (auto* entry: bound)
-        if (entry) entry->Detach();
+        if (entry) entry->unbind_store();
     }
   };
 
@@ -272,7 +272,7 @@ class Component {
     }
   }
 
-  void Detach() {
+  void unbind_store() {
     if (!table_) return;
     auto& store      = *std::exchange(table_, nullptr);
     store.bound[id_] = nullptr;
@@ -282,11 +282,11 @@ class Component {
     }
   }
 
-  void Bind(Store& store, unsigned id) {
+  void bind_store(Store& store, unsigned id) {
     if ((table_ == &store && id_ == id) || id == std::numeric_limits<unsigned>::max()) return;
-    Detach();
+    unbind_store();
     if (id >= store.bound.size()) store.bound.resize(static_cast<std::size_t>(id) + 1);
-    if (auto* prior = store.bound[id]) prior->Detach();
+    if (auto* prior = store.bound[id]) prior->unbind_store();
     store.bound[id] = this;
     table_          = &store;
     id_             = id;
@@ -296,9 +296,9 @@ class Component {
     }
   }
 
-  [[nodiscard]] auto Find() const -> T* { return table_ ? table_->entries.find(id_) : local_.get(); }
+  [[nodiscard]] auto find_state() const -> T* { return table_ ? table_->entries.find(id_) : local_.get(); }
 
-  [[nodiscard]] auto Get() -> T& {
+  [[nodiscard]] auto require_state() -> T& {
     if (table_) return table_->entries.get(id_);
     if (!local_) local_ = std::make_unique<T>();
     return *local_;
@@ -314,33 +314,33 @@ inline constexpr std::array replay_keys{0, 1, 2, 3, 6, 7, 8, 9, 10, 4, 5};
 
 template<class Keys>
 void configure_keys(Keys& keys, bool replay, auto const& extra) {
-  keys.SetManageState(replay ? Keys::STATE_REPLAY : Keys::STATE_RECORD);
-  for (int key: replay_keys) keys.AddTarget(key);
-  for (int key: extra) keys.AddTarget(key);
+  keys.set_manage_state(replay ? Keys::STATE_REPLAY : Keys::STATE_RECORD);
+  for (int key: replay_keys) keys.add_target(key);
+  for (int key: extra) keys.add_target(key);
 }
 
 [[nodiscard]] auto requested_areas(script::ScriptValue const& result) -> std::set<std::string>;
 
 void synchronize_areas(auto& common, auto& record, bool replay, auto const& areas) {
   for (auto const& area: areas) {
-    if (replay) common.SetData(area, record.GetCommonData(area));
-    else record.SetCommonData(area, common.GetData(area));
+    if (replay) common.set_data(area, record.get_common_data(area));
+    else record.set_common_data(area, common.get_data(area));
   }
 }
 
 [[nodiscard]] bool prepare_replay(auto& stage, auto& record, auto& keys, int seed, auto metadata, auto restore) {
-  auto random = stage.GetMersenneTwister();
+  auto random = stage.get_mersenne_twister();
   if (random == nullptr) return false;
-  if (!stage.IsReplay()) {
-    if (seed != 0) stage.SetMersenneTwisterSeed(seed);
-    else seed = random->SeedRNG();
-    record.SetRandSeed(seed);
+  if (!stage.is_replay()) {
+    if (seed != 0) stage.set_mersenne_twister_seed(seed);
+    else seed = random->seed_rng();
+    record.set_rand_seed(seed);
     metadata();
     stage.record(record);
   } else {
-    random->Initialize(record.GetRandSeed());
-    auto data = record.GetReplayKeyRecord();
-    if (data == nullptr || !keys.ReadRecord(*data)) return false;
+    random->initialize_state(record.get_rand_seed());
+    auto data = record.get_replay_key_record();
+    if (data == nullptr || !keys.read_record(*data)) return false;
     restore(stage.restore(record));
   }
   return true;
@@ -353,10 +353,10 @@ struct ScriptLaunch {
 
 [[nodiscard]] bool launch(auto manager, ScriptLaunch launch_spec, auto prepare) {
   if (manager == nullptr) return false;
-  auto id = manager->LoadScript(launch_spec.path, launch_spec.role);
-  if (manager->IsError() || !prepare(id)) return false;
-  manager->StartScript(id);
-  return !manager->IsError();
+  auto id = manager->load_script_file(launch_spec.path, launch_spec.role);
+  if (manager->is_error() || !prepare(id)) return false;
+  manager->start_loaded_script(id);
+  return !manager->is_error();
 }
 
 [[nodiscard]] bool launch(auto manager, ScriptLaunch launch_spec) {
@@ -367,9 +367,9 @@ void finish_package_stage(auto& package, auto create) {
   package.finish([&](auto start) {
     auto fresh = create();
     if (fresh != nullptr && start != nullptr) {
-      auto info = start->GetStageInformation();
-      fresh->SetPrevStageInformation(info);
-      if (info != nullptr) fresh->SetPrevPlayerInformation(info->GetPlayerObjectInformation());
+      auto info = start->get_stage_information();
+      fresh->set_prev_stage_information(info);
+      if (info != nullptr) fresh->set_prev_player_information(info->get_player_object_information());
     }
     return fresh;
   });
@@ -378,63 +378,63 @@ void finish_package_stage(auto& package, auto create) {
 [[nodiscard]] bool retry_package(auto& package, auto start) {
   auto source = package.retry_source();
   if (start == nullptr || source == nullptr) return false;
-  auto old   = source->GetStageInformation();
-  auto stage = start->GetStageInformation();
+  auto old   = source->get_stage_information();
+  auto stage = start->get_stage_information();
   if (old == nullptr || stage == nullptr) return false;
-  stage->SetMainScriptInformation(old->GetMainScriptInformation());
-  stage->SetPlayerScriptInformation(old->GetPlayerScriptInformation());
-  stage->SetStageIndex(old->GetStageIndex());
-  package.SetNextStageData(start);
+  stage->set_main_script_information(old->get_main_script_information());
+  stage->set_player_script_information(old->get_player_script_information());
+  stage->set_stage_index(old->get_stage_index());
+  package.set_next_stage_data(start);
   return true;
 }
 
 // Pin each recipient across script calls, and resolve the next phase from the live scene.
 void control_scene(auto& system, auto& package, auto& stage, auto& end, auto& save, auto go_end, auto player_ended) {
   using Op = SystemStep;
-  decltype(stage->GetStageInformation()) info{};
-  system.control(system.IsPackageMode(), [&](Op op) {
+  decltype(stage->get_stage_information()) info{};
+  system.control(system.is_package_mode(), [&](Op op) {
     switch (op) {
     case Op::package:
     case Op::package_again:
       if (auto current = package; current != nullptr) {
-        current->Work();
+        current->run_frame_step();
         if (op == Op::package && package == current) {
-          auto data = current->GetPackageInformation();
-          if (data != nullptr && data->IsEnd()) system.SetStgEnd();
+          auto data = current->get_package_information();
+          if (data != nullptr && data->is_end()) system.set_stg_end();
         }
       }
       break;
     case Op::stage:
-      if (auto current = stage; current != nullptr) current->Work();
+      if (auto current = stage; current != nullptr) current->run_frame_step();
       break;
     case Op::close:
-      if (auto current = stage; current != nullptr) current->CloseScene();
+      if (auto current = stage; current != nullptr) current->close_scene();
       break;
     case Op::transition:
-      if (auto current = stage; current != nullptr) current->RenderToTransitionTexture();
+      if (auto current = stage; current != nullptr) current->render_to_transition_texture();
       break;
     case Op::finish:
       if (package != nullptr) {
-        auto data = package->GetPackageInformation();
-        if (data != nullptr) data->FinishCurrentStage();
+        auto data = package->get_package_information();
+        if (data != nullptr) data->finish_current_stage();
       }
       break;
     case Op::go_end: go_end(); break;
     case Op::end:
-      if (auto current = end; current != nullptr) current->Work();
+      if (auto current = end; current != nullptr) current->run_frame_step();
       break;
     case Op::save:
-      if (auto current = save; current != nullptr) current->Work();
+      if (auto current = save; current != nullptr) current->run_frame_step();
       break;
     default: break;
     }
   }, [&]() -> StageState* {
     if (stage == nullptr) return nullptr;
-    info = stage->GetStageInformation();
+    info = stage->get_stage_information();
     return info == nullptr ? nullptr : std::addressof(*info);
   }, [&] {
     if (stage == nullptr) return false;
-    auto player = stage->GetPlayerObject();
+    auto player = stage->get_player_object();
     return player != nullptr && player_ended(*player);
   });
 }
@@ -443,8 +443,8 @@ void finalize_scripts(auto& running, auto report) {
   auto snapshot = running | std::ranges::to<std::vector>();
   for (auto& entry: snapshot) {
     if (entry == nullptr || std::ranges::find(running, entry) == running.end()) continue;
-    if (entry->IsEventExists("Finalize") && !entry->Run("Finalize")) {
-      report(entry->GetErrorMessage());
+    if (entry->is_event_exists("Finalize") && !entry->Run("Finalize")) {
+      report(entry->error_message_text());
       return;
     }
   }
@@ -453,7 +453,7 @@ void finalize_scripts(auto& running, auto report) {
 [[nodiscard]] auto first_result(auto& running) -> script::ScriptValue {
   for (auto& entry: running) {
     if (entry == nullptr) continue;
-    auto result = entry->GetResultValue();
+    auto result = entry->get_result_value();
     if (result.has_data()) return result;
   }
   return {};
@@ -461,42 +461,42 @@ void finalize_scripts(auto& running, auto report) {
 
 void finish_extension(auto& current) {
   if (auto previous = current; previous != nullptr) {
-    previous->CallScriptFinalizeAll();
+    previous->call_script_finalize_all();
     if (previous == current) current = nullptr;
   }
 }
 
 void sweep_shots(auto& entries, auto& world) {
   compact_shots(entries, [&](auto e) {
-    if (!world.Same(e.id, e.ticket)) return false;
+    if (!world.matches_generation(e.id, e.ticket)) return false;
     auto row = world.Index(e.id);
     if (world.shots_.flags[row].active) return true;
     world.shots_.rules[row].registered = false;
     return false;
-  }, [&](auto e) { world.DropItem(e.id, e.ticket); });
-  world.SweepShots(world.Extras().retired);
+  }, [&](auto e) { world.drop_item(e.id, e.ticket); });
+  world.sweep_deleted_shots(world.shot_extras().retired);
 }
 
 void update_items(auto& collection, auto& entries, auto& player, auto& objects, auto normal, auto collect) {
   collection.work(
     entries,
     {
-      {player.GetX(), player.GetY()},
-      player.GetItemIntersectionRadius(), player.GetAutoItemCollectY()
+      {player.x_value(), player.y_value()},
+      player.get_item_intersection_radius(), player.get_auto_item_collect_y()
   },
     objects.items_,
     [&](auto entry) -> std::optional<unsigned> {
-    if (!objects.CurrentItem(entry.id, entry.ticket)) return {};
+    if (!objects.current_item(entry.id, entry.ticket)) return {};
     return objects.Index(entry.id);
   },
-    [&](auto e) { objects.DropItem(e.id, e.ticket); },
-    [&](int id) { return objects.Movement(id); },
-    [&] { return player.GetState() == normal; },
+    [&](auto e) { objects.drop_item(e.id, e.ticket); },
+    [&](int id) { return objects.movement_at(id); },
+    [&] { return player.get_state() == normal; },
     collect
   );
 }
 
-[[nodiscard]] bool active_boss(auto& current) { return current != nullptr && !current->IsDeleted(); }
+[[nodiscard]] bool active_boss(auto& current) { return current != nullptr && !current->is_deleted(); }
 
 [[nodiscard]] bool assign_boss(auto& current, auto& replacement) {
   if (active_boss(current)) return false;
@@ -506,21 +506,21 @@ void update_items(auto& collection, auto& entries, auto& player, auto& objects, 
 
 [[nodiscard]] bool permit_spell(auto boss, bool forbidden) {
   if (boss == nullptr) return !forbidden;
-  auto data = boss->GetActiveData();
-  return !forbidden && (data == nullptr || !data->IsLastSpell());
+  auto data = boss->get_active_data();
+  return !forbidden && (data == nullptr || !data->is_final_spell());
 }
 
 [[nodiscard]] bool live_endpoint(collision::OwnerRef owner, auto* world, auto slots, auto attached, auto resolve) {
   using enum collision::OwnerKind;
   if (owner.kind == detached) return true;
-  if (owner.kind == world_shot) return world != nullptr && world->Same(owner.id, {owner.generation});
+  if (owner.kind == world_shot) return world != nullptr && world->matches_generation(owner.id, {owner.generation});
   if (owner.kind != legacy_slot || owner.slot >= slots.size()) return false;
   auto& slot = slots[owner.slot];
   auto  pin  = slot.object.lock();
   if (!pin) return slot.detached;
   if (slot.relative != nullptr && !attached(slot.relative)) return false;
   auto* shell = resolve(pin);
-  return !shell || (!shell->IsDeleted() && shell->trace_generation == owner.generation);
+  return !shell || (!shell->is_deleted() && shell->trace_generation == owner.generation);
 }
 
 struct ObjectKinds {
@@ -566,10 +566,10 @@ void advance_objects(
     }
     auto  ticket = world.current(id);
     int   key    = static_cast<int>(id);
-    bool  item = objects.Item(id), shot = objects.Shot(id);
-    auto* obj = item || shot ? nullptr : objects.GetObjectPointer(key);
-    if (!item && !shot && (!obj || obj->IsDeleted())) continue;
-    int type = item ? kinds.item : shot ? objects.shot_type(key) : obj->GetObjectType();
+    bool  item = objects.Item(id), shot = objects.is_shot_slot(id);
+    auto* obj = item || shot ? nullptr : objects.get_object_pointer(key);
+    if (!item && !shot && (!obj || obj->is_deleted())) continue;
+    int type = item ? kinds.item : shot ? objects.shot_type(key) : obj->get_object_type();
     if constexpr (Observe) mark(id, type, item || shot);
     auto* pool = item ? &items : &shots;
     if (pending && pending != pool) {
@@ -577,7 +577,7 @@ void advance_objects(
       if (!world.valid(id, ticket)) continue;
     }
     if (!events() && (item || type == kinds.shot)) {
-      auto* moving = objects.Movement(key);
+      auto* moving = objects.movement_at(key);
       if (moving) {
         if constexpr (Observe) position(*moving);
         if (moving->batchable()) {
@@ -590,7 +590,7 @@ void advance_objects(
                   i,
                   *moving,
                   [&] { return pool->select({address.id, address.generation}, index); },
-                  [&] { moving->stage_Move(true); }
+                  [&] { moving->stage_move(true); }
                 )
               : batch_shot(objects.shots_, i, *moving, batch.extras.pending.find(id), [&](bool delayed, bool terminal) {
             return pool->select({address.id, address.generation}, index, {delayed, terminal});
@@ -605,8 +605,8 @@ void advance_objects(
     flush();
     if (!world.valid(id, ticket) || index >= world.size() || world.ordered(index) != id) continue;
     fallback(index, type, item || type == kinds.shot, item || shot);
-    if (shot) objects.TickShot(key);
-    else if (item) objects.TickItem(key);
+    if (shot) objects.tick_shot(key);
+    else if (item) objects.advance_item_slot(key);
   }
   flush();
   shots.reset_selection();

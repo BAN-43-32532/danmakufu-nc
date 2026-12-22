@@ -60,13 +60,13 @@ std::wstring ascii_case(std::wstring_view value, bool upper) {
   return result;
 }
 
-std::wstring PathProperty::Canonicalize(std::wstring const& path) {
+std::wstring PathProperty::canonicalize(std::wstring const& path) {
   wchar_t result[MAX_PATH]{};
   if (path.size() < MAX_PATH && PathCanonicalizeW(result, path.c_str())) return result;
   return vfs::canonicalize_path(path);
 }
 
-std::wstring PathProperty::GetRelativeDirectory(std::wstring const& from, std::wstring_view to) {
+std::wstring PathProperty::get_relative_directory(std::wstring const& from, std::wstring_view to) {
   wchar_t result[MAX_PATH]{};
   if (
     from.size() >= MAX_PATH
@@ -76,7 +76,7 @@ std::wstring PathProperty::GetRelativeDirectory(std::wstring const& from, std::w
     )
   )
     return {};
-  return GetFileDirectory(result);
+  return get_file_directory(result);
 }
 
 std::wstring error(int code) {
@@ -98,7 +98,7 @@ Scanner::Scanner(std::span<char const> bytes) {
   token_.error_ = std::make_unique<std::wstring>();
   auto decoded  = text::decode_text(std::as_bytes(bytes), text::script_codepage());
   if (!decoded || decoded->text.size() > static_cast<std::size_t>(INT_MAX / 2 - 2)) {
-    Fail(L"Invalid text encoding");
+    fail_scan(L"Invalid text encoding");
     return;
   }
   source_ = std::move(decoded->text);
@@ -106,179 +106,179 @@ Scanner::Scanner(std::span<char const> bytes) {
 
 Scanner::Scanner(std::wstring const& text) {
   token_.error_ = std::make_unique<std::wstring>();
-  if (text.size() > static_cast<std::size_t>(INT_MAX / 2 - 2)) Fail(L"Invalid text encoding");
+  if (text.size() > static_cast<std::size_t>(INT_MAX / 2 - 2)) fail_scan(L"Invalid text encoding");
   else source_ = text;
 }
 
-wchar_t Scanner::currentChar() const noexcept {
+wchar_t Scanner::current_unit() const noexcept {
   auto pos = static_cast<std::size_t>(pointer_ / 2 - 1);
   return pos < source_.size() ? source_[pos] : 0;
 }
 
-wchar_t Scanner::nextChar() {
-  if (!HasNext()) {
-    Fail(L"Scanner: End-of-file already reached.");
+wchar_t Scanner::next_unit() {
+  if (!has_next()) {
+    fail_scan(L"Scanner: End-of-file already reached.");
     return 0;
   }
   pointer_ += 2;
-  return currentChar();
+  return current_unit();
 }
 
-void Scanner::skipComment() {
+void Scanner::skip_comment_text() {
   while (true) {
-    int posStart = pointer_;
-    skipSpace();
+    int pos_start = pointer_;
+    skip_space();
 
-    wchar_t ch = currentChar();
+    wchar_t ch = current_unit();
 
     if (ch == L'/') {
-      int tPos = pointer_;
-      ch       = nextChar();
+      int t_pos = pointer_;
+      ch       = next_unit();
       if (ch == L'/') {
-        while (ch != L'\r' && ch != L'\n' && HasNext()) ch = nextChar();
+        while (ch != L'\r' && ch != L'\n' && has_next()) ch = next_unit();
       } else if (ch == L'*') {
         while (true) {
-          ch = nextChar();
-          if (HasError()) return;
+          ch = next_unit();
+          if (has_error()) return;
           if (ch == L'*') {
-            ch = nextChar();
+            ch = next_unit();
             if (ch == L'/') break;
           }
         }
-        nextChar();
+        next_unit();
       } else {
-        pointer_ = tPos;
+        pointer_ = t_pos;
       }
     }
 
-    if (posStart == pointer_) break;
+    if (pos_start == pointer_) break;
   }
 }
 
-void Scanner::skipSpace() {
-  wchar_t ch = currentChar();
+void Scanner::skip_space() {
+  wchar_t ch = current_unit();
   while (true) {
     if (ch != L' ' && ch != L'\t') break;
-    ch = nextChar();
+    ch = next_unit();
   }
 }
 
-Token& Scanner::Next(bool materialize) {
-  if (!HasNext()) {
-    raiseError(L"Scanner::Next: End-of-file already reached.");
+Token& Scanner::advance_to_next(bool materialize) {
+  if (!has_next()) {
+    signal_scan_failure(L"Scanner::Next: End-of-file already reached.");
     token_.type_ = Token::TK_EOF;
     return token_;
   }
 
-  skipComment();
-  if (HasError()) {
+  skip_comment_text();
+  if (has_error()) {
     token_.type_ = Token::TK_EOF;
     return token_;
   }
 
-  wchar_t ch = currentChar();
+  wchar_t ch = current_unit();
 
   Token::Type type     = Token::TK_UNKNOWN;
-  int         posStart = pointer_;
+  int         pos_start = pointer_;
 
   switch (ch) {
   case L'\0': type = Token::TK_EOF; break;
   case L',':
-    nextChar();
+    next_unit();
     type = Token::TK_COMMA;
     break;
   case L'.':
-    nextChar();
+    next_unit();
     type = Token::TK_PERIOD;
     break;
   case L'=':
-    nextChar();
+    next_unit();
     type = Token::TK_EQUAL;
     break;
   case L'(':
-    nextChar();
+    next_unit();
     type = Token::TK_OPENP;
     break;
   case L')':
-    nextChar();
+    next_unit();
     type = Token::TK_CLOSEP;
     break;
   case L'[':
-    nextChar();
+    next_unit();
     type = Token::TK_OPENB;
     break;
   case L']':
-    nextChar();
+    next_unit();
     type = Token::TK_CLOSEB;
     break;
   case L'{':
-    nextChar();
+    next_unit();
     type = Token::TK_OPENC;
     break;
   case L'}':
-    nextChar();
+    next_unit();
     type = Token::TK_CLOSEC;
     break;
   case L'*':
-    nextChar();
+    next_unit();
     type = Token::TK_ASTERISK;
     break;
   case L'/':
-    nextChar();
+    next_unit();
     type = Token::TK_SLASH;
     break;
   case L':':
-    nextChar();
+    next_unit();
     type = Token::TK_COLON;
     break;
   case L';':
-    nextChar();
+    next_unit();
     type = Token::TK_SEMICOLON;
     break;
   case L'~':
-    nextChar();
+    next_unit();
     type = Token::TK_TILDE;
     break;
   case L'!':
-    nextChar();
+    next_unit();
     type = Token::TK_EXCLAMATION;
     break;
   case L'#':
-    nextChar();
+    next_unit();
     type = Token::TK_SHARP;
     break;
   case L'|':
-    nextChar();
+    next_unit();
     type = Token::TK_PIPE;
     break;
   case L'&':
-    nextChar();
+    next_unit();
     type = Token::TK_AMPERSAND;
     break;
   case L'<':
-    nextChar();
+    next_unit();
     type = Token::TK_LESS;
     break;
   case L'>':
-    nextChar();
+    next_unit();
     type = Token::TK_GREATER;
     break;
 
   case L'"': {
-    ch = nextChar();
+    ch = next_unit();
 
     wchar_t pre = ch;
     while (ch) {
       if (ch == L'"' && pre != L'\\') break;
       pre = ch;
-      ch  = nextChar();
+      ch  = next_unit();
     }
-    if (ch == L'"') nextChar();
+    if (ch == L'"') next_unit();
     else {
-      std::wstring error = GetString(posStart, pointer_);
+      std::wstring error = get_string(pos_start, pointer_);
       std::wstring log   = L"Scanner::Next: End-of-file already reached. -> " + error;
-      pointer_           = posStart;
-      raiseError(log);
+      pointer_           = pos_start;
+      signal_scan_failure(log);
       token_.type_ = Token::TK_EOF;
       return token_;
     }
@@ -289,38 +289,38 @@ Token& Scanner::Next(bool materialize) {
   case L'\r':
   case L'\n':
 
-    while (ch == L'\r' || ch == L'\n') ch = nextChar();
+    while (ch == L'\r' || ch == L'\n') ch = next_unit();
     type = Token::TK_NEWLINE;
     break;
 
   case L'+':
   case L'-': {
     if (ch == L'+') {
-      ch   = nextChar();
+      ch   = next_unit();
       type = Token::TK_PLUS;
 
     } else if (ch == L'-') {
-      ch   = nextChar();
+      ch   = next_unit();
       type = Token::TK_MINUS;
     }
 
-    if (!bPermitSignNumber_ || !(ch >= L'0' && ch <= L'9')) break;
+    if (!b_permit_sign_number_ || !(ch >= L'0' && ch <= L'9')) break;
   }
 
     [[fallthrough]];
   default: {
     if (ch >= L'0' && ch <= L'9') {
-      while (ch >= L'0' && ch <= L'9') ch = nextChar();
+      while (ch >= L'0' && ch <= L'9') ch = next_unit();
       type = Token::TK_INT;
       if (ch == L'.') {
-        ch = nextChar();
-        while (ch >= L'0' && ch <= L'9') ch = nextChar();
+        ch = next_unit();
+        while (ch >= L'0' && ch <= L'9') ch = next_unit();
         type = Token::TK_REAL;
       }
 
       if (ch == L'E' || ch == L'e') {
-        ch = nextChar();
-        while ((ch >= L'0' && ch <= L'9') || ch == L'-') ch = nextChar();
+        ch = next_unit();
+        while ((ch >= L'0' && ch <= L'9') || ch == L'-') ch = next_unit();
         type = Token::TK_REAL;
       }
 
@@ -329,10 +329,10 @@ Token& Scanner::Next(bool materialize) {
              || (ch >= L'0' && ch <= L'9')
              || ch == L'_'
              || ch >= 0x80)
-        ch = nextChar();
+        ch = next_unit();
       type = Token::TK_ID;
     } else {
-      nextChar();
+      next_unit();
       type = Token::TK_UNKNOWN;
     }
 
@@ -341,28 +341,28 @@ Token& Scanner::Next(bool materialize) {
   }
 
   token_.type_     = type;
-  token_.posStart_ = posStart;
-  token_.posEnd_   = pointer_;
+  token_.pos_start_ = pos_start;
+  token_.pos_end_   = pointer_;
   auto& text       = token_.element_;
   if (!materialize) {
     text.clear();
     return token_;
   }
 
-  text = GetString(posStart, pointer_);
+  text = get_string(pos_start, pointer_);
   if (type == Token::TK_STRING) text = engine::text::replace_all({text, L"\\\"", L"\""});
 
   return token_;
 }
 
-bool Scanner::HasNext() { return !HasError() && currentChar() != 0 && token_.GetType() != Token::TK_EOF; }
+bool Scanner::has_next() { return !has_error() && current_unit() != 0 && token_.type_code() != Token::TK_EOF; }
 
-std::wstring& Token::GetIdentifier() {
+std::wstring& Token::get_identifier() {
   if (type_ != TK_ID) { fail(L"Token::GetIdentifier: Incorrect token type"); }
   return element_;
 }
 
-std::wstring Token::GetString() {
+std::wstring Token::get_string() {
   if (type_ != TK_STRING || element_.size() < 2) {
     fail(L"Token::GetString: Incorrect token type");
     return {};
@@ -370,7 +370,7 @@ std::wstring Token::GetString() {
   return element_.substr(1, element_.size() - 2);
 }
 
-int Token::GetInteger() {
+int Token::get_integer() {
   if (type_ != TK_INT) {
     fail(L"Token::GetInterger: Incorrect token type");
     return {};
@@ -378,7 +378,7 @@ int Token::GetInteger() {
   return number<int>(element_);
 }
 
-double Token::GetReal() {
+double Token::get_real() {
   if (type_ != TK_REAL && type_ != TK_INT) {
     fail(L"Token::GetReal: Incorrect token type");
     return {};
@@ -386,40 +386,40 @@ double Token::GetReal() {
   return number<double>(element_);
 }
 
-bool Token::GetBoolean() { return element_ == L"true"; }
+bool Token::get_boolean() { return element_ == L"true"; }
 
-std::string Token::GetStringA() { return text::to_codepage(GetString(), 932); }
+std::string Token::get_string_a() { return text::to_codepage(get_string(), 932); }
 
-std::string Token::GetIdentifierA() { return text::to_codepage(GetIdentifier(), 932); }
+std::string Token::get_identifier_a() { return text::to_codepage(get_identifier(), 932); }
 
-std::string Token::GetElementA() { return text::to_codepage(element_, 932); }
+std::string Token::get_element_a() { return text::to_codepage(element_, 932); }
 
-void Scanner::CheckType(Token& tok, Token::Type type) {
-  if (tok.type_ != type) Fail(L"CheckType error[" + tok.element_ + L"]:");
+void Scanner::check_type(Token& tok, Token::Type type) {
+  if (tok.type_ != type) fail_scan(L"CheckType error[" + tok.element_ + L"]:");
 }
 
-void Scanner::CheckIdentifer(Token& tok, std::wstring_view id) {
-  if (tok.type_ != Token::TK_ID || tok.element_ != id) Fail(L"CheckID error[" + tok.element_ + L"]:");
+void Scanner::check_identifier(Token& tok, std::wstring_view id) {
+  if (tok.type_ != Token::TK_ID || tok.element_ != id) fail_scan(L"CheckID error[" + tok.element_ + L"]:");
 }
 
-int Scanner::GetCurrentLine() const {
+int Scanner::line_index_now() const {
   return 1
        + static_cast<int>(
            std::ranges::count(std::wstring_view(source_).substr(0, static_cast<std::size_t>(pointer_ / 2 - 1)), L'\n')
        );
 }
 
-void Scanner::SetCurrentPointer(int pos) {
+void Scanner::set_current_pointer(int pos) {
   if (pos < 2 || pos % 2 || std::cmp_greater(pos / 2 - 1, source_.size())) {
-    Fail(L"Invalid text range");
+    fail_scan(L"Invalid text range");
     return;
   }
   pointer_ = pos;
 }
 
-std::wstring Scanner::GetString(int start, int end) {
+std::wstring Scanner::get_string(int start, int end) {
   if (start < 2 || end < start || start % 2 || end % 2 || std::cmp_greater(end / 2 - 1, source_.size())) {
-    Fail(L"Invalid text range");
+    fail_scan(L"Invalid text range");
     return {};
   }
   return source_.substr(static_cast<std::size_t>(start / 2 - 1), static_cast<std::size_t>((end - start) / 2));
@@ -440,37 +440,37 @@ bool PropertyFile::parse(std::span<char const> data) {
   issue_.clear();
   line_ = 1;
   Scanner scanner(data);
-  while (scanner.HasNext()) {
-    line_       = scanner.GetCurrentLine();
-    auto& token = scanner.Next();
-    if (token.GetType() != Token::TK_ID) continue;
-    auto key = token.GetElement();
+  while (scanner.has_next()) {
+    line_       = scanner.line_index_now();
+    auto& token = scanner.advance_to_next();
+    if (token.type_code() != Token::TK_ID) continue;
+    auto key = token.element_at_index();
     while (true) {
-      auto& part = scanner.Next();
-      if (scanner.HasError() || part.GetType() == Token::TK_EQUAL) break;
-      key += part.GetElement();
+      auto& part = scanner.advance_to_next();
+      if (scanner.has_error() || part.type_code() == Token::TK_EQUAL) break;
+      key += part.element_at_index();
     }
-    auto begin = scanner.GetCurrentPointer();
-    while (scanner.HasNext() && scanner.Next().GetType() != Token::TK_NEWLINE) {}
-    values_[std::move(key)] = text::trim_legacy_wide(scanner.GetString(begin, scanner.GetCurrentPointer()));
+    auto begin = scanner.get_current_pointer();
+    while (scanner.has_next() && scanner.advance_to_next().type_code() != Token::TK_NEWLINE) {}
+    values_[std::move(key)] = text::trim_legacy_wide(scanner.get_string(begin, scanner.get_current_pointer()));
   }
-  if (!scanner.HasError()) return true;
-  issue_ = scanner.GetErrorMessage();
+  if (!scanner.has_error()) return true;
+  issue_ = scanner.error_message_text();
   values_.clear();
   return false;
 }
 
-std::wstring PropertyFile::GetString(std::wstring_view key, std::wstring const& fallback) const {
+std::wstring PropertyFile::get_string(std::wstring_view key, std::wstring const& fallback) const {
   auto it = values_.find(key);
   return it == values_.end() ? fallback : it->second;
 }
 
-int PropertyFile::GetInteger(std::wstring_view key, int fallback) const {
+int PropertyFile::get_integer(std::wstring_view key, int fallback) const {
   auto it = values_.find(key);
   return it == values_.end() ? fallback : number<int>(it->second);
 }
 
-double PropertyFile::GetReal(std::wstring_view key, double fallback) const {
+double PropertyFile::get_real(std::wstring_view key, double fallback) const {
   auto it = values_.find(key);
   return it == values_.end() ? fallback : number<double>(it->second);
 }

@@ -336,7 +336,7 @@ auto FileLog::current() -> std::shared_ptr<Impl> {
 
 auto FileLog::open(io::Path path, std::uint64_t limit) -> status {
   if (consumer == this) return std::unexpected(error::invalid_handle);
-  std::scoped_lock      lifecycle(lifecycle_);
+  std::scoped_lock       lifecycle(lifecycle_);
   std::shared_ptr<Impl> old;
   {
     std::scoped_lock lock(mutex_);
@@ -398,7 +398,7 @@ auto FileLog::register_sink(Sink sink, std::optional<Level> minimum) -> SinkId {
 
 auto FileLog::remove_sink(SinkId id) -> void {
   decltype(sinks_)::node_type removed;
-  std::scoped_lock            lock(sinks_mutex_);
+  std::scoped_lock             lock(sinks_mutex_);
   removed    = sinks_.extract(id);
   auto floor = Level::error;
   for (auto const& [key, observer]: sinks_)
@@ -427,7 +427,7 @@ auto FileLog::flush() -> status {
 
 auto FileLog::close() -> void {
   if (consumer == this) return;
-  std::scoped_lock      lifecycle(lifecycle_);
+  std::scoped_lock       lifecycle(lifecycle_);
   std::shared_ptr<Impl> old;
   {
     std::scoped_lock lock(mutex_);

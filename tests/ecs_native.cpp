@@ -127,7 +127,7 @@ struct Ball: StgIntersectionTarget_Circle {
 
   void place(double x, double y, double r) {
     game::DxCircle c(x, y, r);
-    SetCircle(c);
+    set_circle(c);
   }
 };
 
@@ -155,35 +155,35 @@ void callbacks() {
   StgIntersectionManager manager(640,480);
   std::shared_ptr<Observer> observer=std::make_unique<Observer>();
   auto* q=new Ball(-1);
-  q->SetObject(std::weak_ptr<Observer>(observer));
-  q->SetTargetType(StgIntersectionTarget::TYPE_PLAYER);
+  q->set_object(std::weak_ptr<Observer>(observer));
+  q->set_target_type(StgIntersectionTarget::TYPE_PLAYER);
   q->place(10,10,2);
-  manager.AddTarget(Target(q));
+  manager.add_target(Target(q));
   for(int i=0;i<300;++i){
     auto* ball=new Ball(i);
     ball->place(i%2?30:10,10,1);
-    ball->SetTargetType(StgIntersectionTarget::TYPE_ENEMY_SHOT);
+    ball->set_target_type(StgIntersectionTarget::TYPE_ENEMY_SHOT);
     if(i==1)observer->change=ball;
-    ball->SetObject(std::weak_ptr<Silent>(silent));
-    manager.AddTarget(Target(ball));
+    ball->set_object(std::weak_ptr<Silent>(silent));
+    manager.add_target(Target(ball));
   }
-  manager.Work();
+  manager.run_frame_step();
   check(observer->seen.size()==151 && observer->seen[1]==1 && observer->seen.back()==298);
   auto* line=new Beam();
   game::DxWidthLine segment(0,10,20,10,1);
-  line->SetLine(segment);
-  line->SetObject(std::weak_ptr<Observer>(observer));
-  line->SetTargetType(StgIntersectionTarget::TYPE_ENEMY_SHOT);
-  manager.AddTarget(Target(line));
+  line->set_line(segment);
+  line->set_object(std::weak_ptr<Observer>(observer));
+  line->set_target_type(StgIntersectionTarget::TYPE_ENEMY_SHOT);
+  manager.add_target(Target(line));
   observer->seen.clear();
   for(int i=0;i<300;++i){
     auto* ball=new Ball(i);
     ball->place(i%2&&i!=1?90:10,10,1);
-    ball->SetTargetType(StgIntersectionTarget::TYPE_PLAYER);
-    ball->SetObject(std::weak_ptr<Silent>(silent));
-    manager.AddTarget(Target(ball));
+    ball->set_target_type(StgIntersectionTarget::TYPE_PLAYER);
+    ball->set_object(std::weak_ptr<Silent>(silent));
+    manager.add_target(Target(ball));
   }
-  manager.Work();
+  manager.run_frame_step();
   check(observer->seen.size()==151 && observer->seen.front()==0 && observer->seen.back()==298);
 }
 
@@ -205,14 +205,14 @@ struct ComparisonSpace {
   Targets parents_a, parents_b;
 
   void insert(Target const& t,bool player){
-    auto& c=static_cast<Ball*>(t.get())->GetCircle();
+    auto& c=static_cast<Ball*>(t.get())->get_circle();
     double x=-100.,y=-100.,size=840.;
     unsigned node=0;
     for(int level=0;level<4;++level){
       size*=.5;
-      bool east=int(c.GetX()-c.GetR())>=x+size;
-      bool south=int(c.GetY()-c.GetR())>=y+size;
-      if(east!=(int(c.GetX()+c.GetR())>=x+size)||south!=(int(c.GetY()+c.GetR())>=y+size))break;
+      bool east=int(c.x_value()-c.get_r())>=x+size;
+      bool south=int(c.y_value()-c.get_r())>=y+size;
+      if(east!=(int(c.x_value()+c.get_r())>=x+size)||south!=(int(c.y_value()+c.get_r())>=y+size))break;
       node=node*4+1+unsigned(east)+2*unsigned(south);
       if(east)x+=size;
       if(south)y+=size;
@@ -263,18 +263,18 @@ struct ComparisonSpace {
       Target a = left[i], b = right[i];
       left[i]  = NULL;
       right[i] = NULL;
-      auto const ca=static_cast<Ball*>(a.get())->GetCircle(),cb=static_cast<Ball*>(b.get())->GetCircle();
+      auto const ca=static_cast<Ball*>(a.get())->get_circle(),cb=static_cast<Ball*>(b.get())->get_circle();
       if (!collision::intersect(collision::Circle{ca.x,ca.y,ca.radius},collision::Circle{cb.x,cb.y,cb.radius})) continue;
-      auto x = a->GetObject(), y = b->GetObject();
+      auto x = a->get_object(), y = b->get_object();
       if (x != NULL) {
         x->dispatch_hit(a, b);
-        x->SetIntersected();
-        if (y != NULL) x->AddIntersectedId(y->GetDxScriptObjectID());
+        x->set_intersected();
+        if (y != NULL) x->add_intersected_id(y->get_dx_script_object_id());
       }
       if (y != NULL) {
         y->dispatch_hit(b, a);
-        y->SetIntersected();
-        if (x != NULL) y->AddIntersectedId(x->GetDxScriptObjectID());
+        y->set_intersected();
+        if (x != NULL) y->add_intersected_id(x->get_dx_script_object_id());
       }
     }
   }
@@ -308,7 +308,7 @@ struct Scene {
     for (int i = 0; i < 17; ++i) {
       auto* b = new Ball(-1);
       b->place(32 + 20 * i, 224, 18);
-      b->SetObject(std::weak_ptr<Observer>(observer));
+      b->set_object(std::weak_ptr<Observer>(observer));
       probes.emplace_back(b);
     }
   }
@@ -341,8 +341,8 @@ struct Scene {
     for (auto& q:probes){
       if(old)space.insert(q,true);
       else{
-        auto& c=static_cast<Ball*>(q.get())->GetCircle();
-        check(frame.push_circle(player_enemy,collision::Side::a,{c.GetX(),c.GetY(),c.GetR()},{}).valid());
+        auto& c=static_cast<Ball*>(q.get())->get_circle();
+        check(frame.push_circle(player_enemy,collision::Side::a,{c.x_value(),c.y_value(),c.get_r()},{}).valid());
       }
     }
     for(Id i=0;i<shots.size();++i){
@@ -534,34 +534,34 @@ void directions() {
 void laser_motion(engine::world::Beam form) {
   using enum engine::world::Beam;
   StgStageScriptObjectManager world(nullptr);
-  world.SetMaxObject(1);
+  world.set_max_object(1);
   ShotView beam(world,world.insert_shot(0,false,.5,form));
-  beam.SetAutoDelete(false);
-  beam.SetX(4.);
-  beam.SetY(7.);
-  beam.SetDelay(2);
-  beam.motion()->SetSpeed(1.);
-  beam.motion()->SetDirectionAngle(0.);
+  beam.set_automatic_deletion(false);
+  beam.set_x_value(4.);
+  beam.set_y_value(7.);
+  beam.set_delay(2);
+  beam.motion()->set_speed_value(1.);
+  beam.motion()->set_direction_angle(0.);
   auto& columns=beam.data.lasers;
   columns.set_length(beam.slot(),2);
-  beam.Work();
-  check(beam.GetPositionX()==(form==curve?5.:4.));
-  beam.Work();
-  beam.Work();
-  check(beam.GetPositionX()==(form==curve?7.:5.) && beam.GetPositionY()==7.);
+  beam.run_frame_step();
+  check(beam.get_position_x()==(form==curve?5.:4.));
+  beam.run_frame_step();
+  beam.run_frame_step();
+  check(beam.get_position_x()==(form==curve?7.:5.) && beam.get_position_y()==7.);
   if(form==curve)check(beam.history().size()==2 && beam.history()[1].x==6.);
   if(form==straight){
     check(columns.growth[beam.slot()]==.05+.1+.1);
-    beam.SetAutoDeleteFrame(0);
-    beam.Work();
+    beam.set_auto_delete_frame(0);
+    beam.run_frame_step();
     check(beam.data.fade[beam.row]==ShotView::FRAME_FADEDELETE);
   }
   if(form==loose){
     check(columns.tail_x[beam.slot()]==4.);
-    beam.Work();
-    beam.Work();
+    beam.run_frame_step();
+    beam.run_frame_step();
     check(columns.tail_x[beam.slot()]==5.);
-    world.BodyAxis(beam.idObject_,false,100.);
+    world.body_axis_ref(beam.id_object_,false,100.);
     check(columns.tail_x[beam.slot()]==100.);
   }
 }
@@ -576,45 +576,45 @@ void enemy_points() {
     }
   }
   struct Enemy final : StgEnemyObject {
-    Enemy() : StgEnemyObject(nullptr) { idObject_ = 37; }
+    Enemy() : StgEnemyObject(nullptr) { id_object_ = 37; }
   };
   StgIntersectionManager manager(640, 480);
   std::shared_ptr<Enemy> enemy = std::make_unique<Enemy>();
   std::weak_ptr<Enemy> weak(enemy);
   auto* ball = new Ball(0);
   ball->place(13, 17, 3);
-  ball->SetObject(weak);
-  ball->SetTargetType(StgIntersectionTarget::TYPE_ENEMY);
-  manager.AddTarget(Target(ball));
-  manager.AddEnemyTargetToPlayer({24, 25, 2}, weak);
-  manager.AddEnemyTargetToShot({31, 32, 2}, weak);
-  manager.AddTarget(collision::Segment({6, 7}, {8, 9}, 1), weak,
+  ball->set_object(weak);
+  ball->set_target_type(StgIntersectionTarget::TYPE_ENEMY);
+  manager.add_target(Target(ball));
+  manager.add_enemy_target_to_player({24, 25, 2}, weak);
+  manager.add_enemy_target_to_shot({31, 32, 2}, weak);
+  manager.add_target(collision::Segment({6, 7}, {8, 9}, 1), weak,
                     StgIntersectionTarget::TYPE_ENEMY, collision::enemy_to_shot);
-  auto const& points = *manager.GetAllEnemyTargetPoint();
+  auto const& points = *manager.get_all_enemy_target_point();
   check(points.empty());
-  manager.Work();
-  auto& visible = *manager.GetAllEnemyTargetPoint();
-  check(visible.size() == 2 && visible[0].GetObjectID() == 37 && visible[1].GetObjectID() == 37);
-  check(visible[0].GetPoint().x == 13 && visible[1].GetPoint().y == 32);
-  manager.AddEnemyTargetToPlayer({1, 1, 2}, weak);
+  manager.run_frame_step();
+  auto& visible = *manager.get_all_enemy_target_point();
+  check(visible.size() == 2 && visible[0].get_object_id() == 37 && visible[1].get_object_id() == 37);
+  check(visible[0].get_point().x == 13 && visible[1].get_point().y == 32);
+  manager.add_enemy_target_to_player({1, 1, 2}, weak);
   check(visible.size() == 2);
-  manager.Work();
+  manager.run_frame_step();
   check(visible.empty());
 
   // thDLW closes the enemy after registering its last absolute circle.
   StgStageScriptObjectManager world(nullptr);
-  world.SetMaxObject(1);
+  world.set_max_object(1);
   const int id = world.insert_shot(0, true, .5, engine::world::Beam::normal);
   check(id >= 0);
   ShotView player_shot(world, id);
   player_shot.data.life[player_shot.row] = 1;
   manager.world = &world;
-  manager.AddTarget(collision::Circle{10, 20, 1},
+  manager.add_target(collision::Circle{10, 20, 1},
                     {static_cast<unsigned>(id), world.Ticket(id).generation,
                      collision::OwnerKind::world_shot, collision::TargetType::player_shot});
-  manager.AddEnemyTargetToShot({10, 20, 2}, weak);
-  enemy->bDeleted_ = true;
-  manager.Work();
+  manager.add_enemy_target_to_shot({10, 20, 2}, weak);
+  enemy->b_deleted_ = true;
+  manager.run_frame_step();
   check(player_shot.data.life[player_shot.row] == 0);
 }
 
@@ -622,49 +622,49 @@ void retained_contact(engine::world::Beam form) {
   std::shared_ptr<ShotContact> retained;
   {
     StgStageScriptObjectManager world(nullptr);
-    world.SetMaxObject(1);
+    world.set_max_object(1);
     const int id = world.insert_shot(0, false, .5, form);
     const auto ticket = world.Ticket(id);
     StgIntersectionManager manager(640,480);
     manager.world=&world;
-    manager.AddTarget(collision::Circle{10,20,1},{unsigned(id),ticket.generation,collision::OwnerKind::world_shot,collision::TargetType::enemy_shot});
-    manager.Work();
-    check(!world.Extras().contacts.find(id));
+    manager.add_target(collision::Circle{10,20,1},{unsigned(id),ticket.generation,collision::OwnerKind::world_shot,collision::TargetType::enemy_shot});
+    manager.run_frame_step();
+    check(!world.shot_extras().contacts.find(id));
     world.Hit(id, true);
-    retained = *world.Extras().contacts.find(id);
+    retained = *world.shot_extras().contacts.find(id);
     ShotView old(world, id);
-    old.SetX(12.5);
-    old.SetY(31.);
-    old.SetDamage(7.);
-    old.SetSpellFactor(true);
-    old.SetEraseShot(true);
-    check(retained->IsValidGraze() && retained->GetPositionX() == 12.5);
-    world.DeleteObject(id);
-    world.CompactBodies();
-    check(world.insert_shot(0, false, .5, form) == id && !world.Same(id, ticket));
+    old.set_x_value(12.5);
+    old.set_y_value(31.);
+    old.set_damage(7.);
+    old.set_spell_factor(true);
+    old.set_erase_shot(true);
+    check(retained->is_valid_graze() && retained->get_position_x() == 12.5);
+    world.delete_object(id);
+    world.compact_motion_bodies();
+    check(world.insert_shot(0, false, .5, form) == id && !world.matches_generation(id, ticket));
     ShotView current(world, id);
-    current.SetX(-1.);
-    current.SetY(-2.);
-    current.SetDamage(9.);
-    current.SetSpellFactor(false);
-    current.SetEraseShot(false);
+    current.set_x_value(-1.);
+    current.set_y_value(-2.);
+    current.set_damage(9.);
+    current.set_spell_factor(false);
+    current.set_erase_shot(false);
     engine::runtime::ScriptClientBase client(engine::runtime::ClientServices{});
-    client.SetSource(std::string("let a=0;"));
-    client.Compile();
-    check(!client.IsError());
-    auto payload=ShotContact::GrazePayload(client,std::array{retained});
+    client.set_source(std::string("let a=0;"));
+    client.compile_source_unit();
+    check(!client.is_error());
+    auto payload=ShotContact::graze_payload(client,std::array{retained});
     check(payload[0].as_real()==1 && payload[1].length_as_array()==1 && payload[2].length_as_array()==1);
     auto xy=payload[2].index_as_array(0);
     check(payload[1].index_as_array(0).as_real()==id && xy.index_as_array(0).as_real()==12.5 && xy.index_as_array(1).as_real()==31.);
-    retained->Intersect({}, {});
-    check(!retained->IsValidGraze() && retained->GetDamage() == 7.);
-    check(retained->GetPositionX() == 12.5 && retained->GetPositionY() == 31.);
-    check(retained->IsSpellFactor() && retained->IsEraseShot());
-    check(current.GetDamage() == 9.);
+    retained->handle_intersection({}, {});
+    check(!retained->is_valid_graze() && retained->get_damage() == 7.);
+    check(retained->get_position_x() == 12.5 && retained->get_position_y() == 31.);
+    check(retained->is_spell_factor() && retained->is_erase_shot());
+    check(current.get_damage() == 9.);
     world.Hit(id, true);
-    retained = *world.Extras().contacts.find(id);
+    retained = *world.shot_extras().contacts.find(id);
   }
-  check(!retained->IsValidGraze() && retained->GetDamage() == 9.);
+  check(!retained->is_valid_graze() && retained->get_damage() == 9.);
 }
 
 template<class T>
@@ -687,7 +687,7 @@ struct RegistryProbe : T {
 };
 
 void stage_bindings() {
-  engine::runtime::VfsHost files(engine::utility::PathProperty::GetUnique(engine::utility::PathProperty::GetModuleDirectory()));
+  engine::runtime::VfsHost files(engine::utility::PathProperty::get_unique(engine::utility::PathProperty::GetModuleDirectory()));
   check(!files.closed() && files.idle());
   game::Services device;
   device.client.files = &files;
@@ -734,10 +734,10 @@ void stage_bindings() {
   check(numeric == 11 && patterns == 7);
   auto const path = std::filesystem::absolute("stage_bindings.dat");
   std::ofstream(path, std::ios::binary) << "ArchiveFile" << std::string(9, '\0');
-  stage.SetSource(std::string("let a = 0;"));
-  stage.Compile();
-  check(!stage.IsError());
-  auto key = stage.CreateStringValue(path.wstring());
+  stage.set_source(std::string("let a = 0;"));
+  stage.compile_source_unit();
+  check(!stage.is_error());
+  auto key = stage.create_string_value(path.wstring());
   check(stage.Func_AddArchiveFile(key));
   auto version = files.epoch();
   check(stage.Func_AddArchiveFile(key) && files.epoch() == version);
@@ -748,60 +748,60 @@ void stage_bindings() {
   check(!files.mounted(path.wstring()) && std::filesystem::remove(path));
   check(!stage.Func_AddArchiveFile(key));
   std::shared_ptr<StgStageScriptObjectManager> world = std::make_unique<StgStageScriptObjectManager>(nullptr);
-  world->SetMaxObject(4);
-  stage.SetObjectManager(world);
+  world->set_max_object(4);
+  stage.set_object_manager(world);
   auto id = world->insert_shot(0, true, .5);
   stage.Func_ObjMove_SetPosition({id, 1.25, -4.5});
   check(stage.Func_ObjMove_GetX(id) == 1.25 && stage.Func_ObjMove_GetY(id) == -4.5);
   stage.Func_ObjShot_SetDamage({id, 2.75});
-  check(ShotView(*world.get(), id).GetDamage() == 2.75);
+  check(ShotView(*world.get(), id).get_damage() == 2.75);
 }
 
 void reservation_lifetime(){
   StgStageScriptObjectManager world(nullptr);
-  world.SetMaxObject(3);
+  world.set_max_object(3);
   auto parent=world.insert_shot(0,true,.5);
   auto child=world.insert_shot(0,false,.5);
-  auto pin=world.RetainItem(parent);
-  ShotView(world,parent).AddShot(5,child,0,0);
-  world.DeleteObject(parent);
-  check(world.Shot(child));
-  world.DropItem(parent,pin);
-  world.CompactBodies();
-  check(world.Shot(child)); // active-list pin still owns the parent
-  world.ClearObject();
+  auto pin=world.retain_item(parent);
+  ShotView(world,parent).add_shot(5,child,0,0);
+  world.delete_object(parent);
+  check(world.is_shot_slot(child));
+  world.drop_item(parent,pin);
+  world.compact_motion_bodies();
+  check(world.is_shot_slot(child)); // active-list pin still owns the parent
+  world.clear_object();
   parent=world.insert_shot(0,false,.5);
   child=world.insert_shot(0,false,.5);
-  pin=world.RetainItem(parent);
-  ShotView(world,parent).AddShot(0,child,0,0);
-  world.DeleteObject(parent);
-  check(world.Shot(child));
-  world.DropItem(parent,pin);
-  world.CompactBodies();
-  check(!world.Shot(child));
-  world.ClearObject();
+  pin=world.retain_item(parent);
+  ShotView(world,parent).add_shot(0,child,0,0);
+  world.delete_object(parent);
+  check(world.is_shot_slot(child));
+  world.drop_item(parent,pin);
+  world.compact_motion_bodies();
+  check(!world.is_shot_slot(child));
+  world.clear_object();
   parent=world.insert_shot(0,false,.5);
   child=world.insert_shot(0,false,.5);
   ShotView p(world,parent);
-  p.AddShot(0,child,0,0);
-  world.DeleteObject(child);
+  p.add_shot(0,child,0,0);
+  world.delete_object(child);
   auto skip=world.insert_shot(0,false,.5);
-  world.DeleteObject(skip);
+  world.delete_object(skip);
   check(world.insert_shot(0,false,.5)==child);
-  p.SetAutoDelete(false);
-  p.Work();
-  check(!ShotView(world,child).IsActive());
-  p.AddShot(2,child,0,0);
-  world.DeleteObject(child);
-  skip=world.insert_shot(0,false,.5);world.DeleteObject(skip);
+  p.set_automatic_deletion(false);
+  p.run_frame_step();
+  check(!ShotView(world,child).is_active());
+  p.add_shot(2,child,0,0);
+  world.delete_object(child);
+  skip=world.insert_shot(0,false,.5);world.delete_object(skip);
   check(world.insert_shot(0,false,.5)==child);
-  world.DeleteObject(parent);
-  check(world.Shot(child));
+  world.delete_object(parent);
+  check(world.is_shot_slot(child));
 }
 
 struct LoadTest final:game::ManagedScript{
-  explicit LoadTest(engine::runtime::ClientServices api=game::context().client):game::ManagedScript(api){typeScript_=0;}
-  void enable_main_thread() { commonDataManager_ = std::make_unique<engine::runtime::ScriptCommonDataManager>(engine::runtime::client_thread_id()); }
+  explicit LoadTest(engine::runtime::ClientServices api=game::context().client):game::ManagedScript(api){type_script_=0;}
+  void enable_main_thread() { common_data_manager_ = std::make_unique<engine::runtime::ScriptCommonDataManager>(engine::runtime::client_thread_id()); }
   void extra(){add_function("TestRand",Func_Rand,2);}
   auto* vm(){return machine_;}
   bool starting() const{return starting_.load(std::memory_order_acquire);}
@@ -811,7 +811,7 @@ struct LoadManager final:game::ScriptManager{
   LoadManager(){make.emplace([this](int type){return Create(type);});}
   std::shared_ptr<game::ManagedScript> Create(int){
     auto child=std::make_unique<LoadTest>(api);
-    child->SetScriptManager(this);
+    child->set_script_manager(this);
     return child;
   }
 };
@@ -819,7 +819,7 @@ void loading_contract(){
   namespace fs=std::filesystem;
   auto root=fs::path(engine::utility::PathProperty::GetModuleDirectory())/("load-contract-"+std::to_string(Clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
-  engine::runtime::VfsHost files(engine::utility::PathProperty::GetUnique(engine::utility::PathProperty::GetModuleDirectory()));
+  engine::runtime::VfsHost files(engine::utility::PathProperty::get_unique(engine::utility::PathProperty::GetModuleDirectory()));
   check(!files.closed() && files.idle());
   game::Services device;
   device.client.files = &files;
@@ -831,57 +831,57 @@ void loading_contract(){
   std::ofstream(b)<<"@Initialize {SetScriptResult(42);}\n";
   std::ofstream(a)<<"@Loading {SetCommonData(\"bg\",1);let id=LoadScriptInThread(\""<<b.generic_string()<<"\" );StartScript(id);SetScriptResult(GetScriptResult(id));}\n";
   auto first=manager.Create(0);
-  check(!first->RequestEvent(1).has_data());
+  check(!first->request_event(1).has_data());
   static_cast<LoadTest*>(first.get())->enable_main_thread();
-  auto* common = first->GetCommonDataManager();
-  check(common->ExclusiveMainThread());
+  auto* common = first->get_common_data_manager();
+  check(common->exclusive_main_thread());
   {
     // The queued script cannot complete its SetCommonData while we hold this lock.
-    std::scoped_lock guard(common->GetLock());
-    manager.LoadScriptInThread(a.wstring(), first);
-    check(!common->ExclusiveMainThread());
+    std::scoped_lock guard(common->get_lock());
+    manager.load_script_in_thread(a.wstring(), first);
+    check(!common->exclusive_main_thread());
   }
   files.wait();
-  check(common->ExclusiveMainThread());
-  if(manager.IsError())std::fwprintf(stderr,L"%ls\n",manager.LoadError().c_str());
-  check(common->GetData("")->GetValue("bg").as_real() == 1);
-  check(!manager.IsError()&&first->IsLoad()&&first->GetResultValue().as_real()==42);
+  check(common->exclusive_main_thread());
+  if(manager.is_error())std::fwprintf(stderr,L"%ls\n",manager.load_error().c_str());
+  check(common->get_data("")->get_value("bg").as_real() == 1);
+  check(!manager.is_error()&&first->is_load()&&first->get_result_value().as_real()==42);
   std::ofstream(b)<<"@Initialize {RaiseError(\"init failure\");}\n";
   auto failing=manager.Create(0);
-  auto bad_id=manager.LoadScript(b.wstring(),failing);
-  std::thread init([&]{ manager.StartScript(bad_id); });
+  auto bad_id=manager.load_script_file(b.wstring(),failing);
+  std::thread init([&]{ manager.start_loaded_script(bad_id); });
   init.join();
-  check(failing->IsError() && failing->GetErrorMessage().contains(L"init failure"));
-  check(manager.IsError() && !static_cast<LoadTest*>(failing.get())->starting());
+  check(failing->is_error() && failing->error_message_text().contains(L"init failure"));
+  check(manager.is_error() && !static_cast<LoadTest*>(failing.get())->starting());
   for(int bad:{-1,INT_MAX}){
-    check(!first->SetArgumentValue({}, bad));
+    check(!first->set_argument_value({}, bad));
   }
-  auto data=common->GetData(common->GetDefaultAreaName());
+  auto data=common->get_data(common->get_default_area_name());
   double pair[]{1.,2.};
-  auto values=first->CreateRealArrayValue(pair);
-  data->SetValue("key",values);
+  auto values=first->create_real_array_value(pair);
+  data->set_value("key",values);
   pair[1]=9.;
-  auto next=first->CreateRealArrayValue(pair);
+  auto next=first->create_real_array_value(pair);
   check(next.index_as_array(1).as_real()==9.&&values.index_as_array(1).as_real()==2.);
-  auto* types=engine::runtime::ScriptClientBase::GetDefaultScriptTypeManager();
+  auto* types=engine::runtime::ScriptClientBase::get_default_script_type_manager();
   check(types->get_array_type(types->get_char_type())==types->get_string_type());
   for(auto* element:{types->get_real_type(),types->get_boolean_type(),types->get_string_type()}){
     auto* cached=types->get_array_type(element);
     check(cached&&types->get_array_type(element)==cached&&types->get_array_type(cached)!=cached);
   }
   std::thread reader([&]{for(int i=0;i<1000;++i){
-    auto value=data->GetValue("key");
+    auto value=data->get_value("key");
     check(value.index_as_array(1).as_real()==2.);
     value.unique();
   }});
-  for(int i=0;i<1000;++i)data->SetValue("key",values);
+  for(int i=0;i<1000;++i)data->set_value("key",values);
   reader.join();
   auto worker=manager.Create(0);
-  worker->SetSource(std::string("@Loading {SetScriptResult(rand(0,1));}"));
-  worker->Compile();
-  std::thread denied([&]{ check(!worker->Run("Loading") && worker->IsError()); });
+  worker->set_source(std::string("@Loading {SetScriptResult(rand(0,1));}"));
+  worker->compile_source_unit();
+  std::thread denied([&]{ check(!worker->Run("Loading") && worker->is_error()); });
   denied.join();
-  check(!worker->GetResultValue().has_data()&&static_cast<LoadTest*>(worker.get())->vm()->get_error());
+  check(!worker->get_result_value().has_data()&&static_cast<LoadTest*>(worker.get())->vm()->get_error());
   auto write=[&](fs::path const& p,char16_t digit){
     std::u16string content=u"\ufefflet x=";
     content+=digit;content+=u";\n";
@@ -894,12 +894,12 @@ void loading_contract(){
   auto compile=[&](bool extra,double expected,bool hit=false){
     LoadTest script;
     if(extra)script.extra();
-    script.SetScriptEngineCache(cache);
-    script.SetSourceFromFile(a.wstring());
-    check((script.GetEngine()->GetEngine()!=NULL)==hit);
-    script.Compile();script.Run("Initialize");
-    check(script.GetResultValue().as_real()==expected);
-    return script.GetEngine();
+    script.set_script_engine_cache(cache);
+    script.set_source_from_file(a.wstring());
+    check((script.compiled_engine()->compiled_engine()!=NULL)==hit);
+    script.compile_source_unit();script.Run("Initialize");
+    check(script.get_result_value().as_real()==expected);
+    return script.compiled_engine();
   };
   auto old=compile(false,1.);
   check(compile(false,1.,true)==old);
@@ -907,7 +907,7 @@ void loading_contract(){
   auto temp=root/"replacement";
   write(temp,u'2');fs::last_write_time(temp,stamp);
   auto length=unsigned(fs::file_size(inc));
-  auto key=engine::utility::PathProperty::GetUnique(inc.wstring());
+  auto key=engine::utility::PathProperty::get_unique(inc.wstring());
   engine::runtime::IncludeBatch inspect;
   check(files.cached(key,length,inspect).has_value());
   check(engine::io::replace(temp.native(),inc.native()).has_value());
@@ -926,59 +926,59 @@ void loading_contract(){
 
 void lifetime() {
   StgMoveObject escaped(nullptr);
-  escaped.SetPositionX(15.);
-  escaped.SetSpeed(3.);
+  escaped.set_position_x(15.);
+  escaped.set_speed_value(3.);
   StgComponent<StgHitboxes> extra;
   {
     StgComponent<StgHitboxes>::Store table;
-    extra.Bind(table, 37);
-    extra.Get().circles.resize(1);
+    extra.bind_store(table, 37);
+    extra.require_state().circles.resize(1);
     MotionDomain domain;
-    escaped.BindMotion(domain, 3, true);
-    check(escaped.Bound());
-    escaped.SetDirectionAngle(0.);
-    escaped.GetPattern()->Move();
-    check(escaped.GetPositionX() == 18.);
+    escaped.bind_motion(domain, 3, true);
+    check(escaped.is_bound_to_slot());
+    escaped.set_direction_angle(0.);
+    escaped.get_pattern()->apply_movement();
+    check(escaped.get_position_x() == 18.);
     StgMovePattern xy(&escaped, StgMovePattern::TYPE_XY);
-    xy.SetSpeedX(2.);
-    xy.SetSpeedY(1.);
-    escaped.AddPattern(0, xy);
-    escaped.GetPattern()->SetAccelerationX(1.);
-    escaped.stage_Move();
-    check(escaped.GetPositionX() == 21. && escaped.GetPositionY() == 1. && escaped.GetSpeed() == std::sqrt(10.));
+    xy.set_speed_x(2.);
+    xy.set_speed_y(1.);
+    escaped.queue_pattern(0, xy);
+    escaped.get_pattern()->set_acceleration_x(1.);
+    escaped.stage_move();
+    check(escaped.get_position_x() == 21. && escaped.get_position_y() == 1. && escaped.speed_value() == std::sqrt(10.));
     {
       StgMoveObject short_lived(nullptr);
-      short_lived.BindMotion(domain, 6, true);
-      short_lived.SetSpeed(17.);
-      check(short_lived.GetSpeed() == 17.);
-      short_lived.AddPattern(4, xy);
+      short_lived.bind_motion(domain, 6, true);
+      short_lived.set_speed_value(17.);
+      check(short_lived.speed_value() == 17.);
+      short_lived.queue_pattern(4, xy);
       check(domain.plans.pending(6));
-      short_lived.SetSpeed(19.);
-      check(short_lived.GetSpeed() == 19.);
+      short_lived.set_speed_value(19.);
+      check(short_lived.speed_value() == 19.);
     }
     check(!domain.plans.pending(6));
     StgMoveObject reused(nullptr);
-    reused.BindMotion(domain, 6, true);
-    reused.SetSpeed(9.);
-    check(reused.GetSpeed() == 9.);
+    reused.bind_motion(domain, 6, true);
+    reused.set_speed_value(9.);
+    check(reused.speed_value() == 9.);
     StgMoveObject replacement(nullptr);
-    replacement.BindMotion(domain, 6, true);
-    check(!reused.Bound() && reused.GetSpeed() == 9.);
-    reused.BindMotion(domain, 7, true);
-    reused.BindMotion(domain, 8, true);
-    check(reused.Bound() && reused.GetSpeed() == 9.);
+    replacement.bind_motion(domain, 6, true);
+    check(!reused.is_bound_to_slot() && reused.speed_value() == 9.);
+    reused.bind_motion(domain, 7, true);
+    reused.bind_motion(domain, 8, true);
+    check(reused.is_bound_to_slot() && reused.speed_value() == 9.);
     StgMovePattern polar(&reused, StgMovePattern::TYPE_ANGLE);
-    polar.SetSpeed(1.);
-    reused.AddPattern(1, polar);
-    reused.AddPattern(1, xy);
-    reused.stage_Move();
-    check(reused.GetPositionX() == 9.);
-    reused.stage_Move();
-    check(reused.GetPositionX() == 11. && reused.GetPositionY() == 1. && !domain.plans.pending(8));
+    polar.set_speed_value(1.);
+    reused.queue_pattern(1, polar);
+    reused.queue_pattern(1, xy);
+    reused.stage_move();
+    check(reused.get_position_x() == 9.);
+    reused.stage_move();
+    check(reused.get_position_x() == 11. && reused.get_position_y() == 1. && !domain.plans.pending(8));
   }
-  check(!escaped.Bound() && escaped.GetPositionX() == 21. && extra.Get().circles.size() == 1);
-  escaped.GetPattern()->Move();
-  check(escaped.GetPositionX() == 25.);
+  check(!escaped.is_bound_to_slot() && escaped.get_position_x() == 21. && extra.require_state().circles.size() == 1);
+  escaped.get_pattern()->apply_movement();
+  check(escaped.get_position_x() == 25.);
 }
 
 void feedback() {
@@ -1044,8 +1044,8 @@ void queries(engine::jobs::JobSystem& jobs, bool bench) {
     for(auto pitch:{0.,21.,32.}){
       collision::Frame frame({640,480},pitch);
       for(unsigned i=0;i<rows;++i){
-        auto& c=static_cast<Ball*>(scene.probes[i%scene.probes.size()].get())->GetCircle();
-        check(frame.push_circle(player_enemy,collision::Side::a,{c.GetX(),c.GetY(),c.GetR()},{i}).valid());
+        auto& c=static_cast<Ball*>(scene.probes[i%scene.probes.size()].get())->get_circle();
+        check(frame.push_circle(player_enemy,collision::Side::a,{c.x_value(),c.y_value(),c.get_r()},{i}).valid());
       }
       for(Id i=0;i<scene.state.size();++i){
         auto const& b=scene.state[i];

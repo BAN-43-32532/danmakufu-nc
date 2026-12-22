@@ -120,8 +120,8 @@ struct ShotCore {
 
   auto geometry(MotionBody& body, world::CurveHistory const* curve) const -> ShotGeometry {
     return {
-      {body.GetPositionX(), body.GetPositionY()},
-      body.GetDirectionAngle(),
+      {body.get_position_x(), body.get_position_y()},
+      body.get_direction_angle(),
       data.form(row),
       data.lasers,
       data.laser_row[row],
@@ -135,21 +135,21 @@ struct ShotCore {
     auto& beams = data.lasers;
     auto  i     = data.laser_row[row];
     if (form == Beam::loose && !data.age[row]) {
-      beams.tail_x[i] = body.GetPositionX();
-      beams.tail_y[i] = body.GetPositionY();
+      beams.tail_x[i] = body.get_position_x();
+      beams.tail_y[i] = body.get_position_y();
     }
     if (!data.delay[row] || form == Beam::curve) cb.move();
-    if (form == Beam::curve) curve->push({body.GetPositionX(), body.GetPositionY()}, beams.length[i]);
+    if (form == Beam::curve) curve->push({body.get_position_x(), body.get_position_y()}, beams.length[i]);
     else if (form == Beam::normal || form == Beam::straight) {
-      auto* p = body.GetPattern();
-      if (p && p->GetShotDataID() != no_change && p->GetShotDataID() != data.image[row]) cb.image(p->GetShotDataID());
+      auto* p = body.get_pattern();
+      if (p && p->get_shot_data_id() != no_change && p->get_shot_data_id() != data.image[row]) cb.image(p->get_shot_data_id());
     } else if (data.delay[row] <= 0) {
       auto& x  = beams.tail_x[i];
       auto& y  = beams.tail_y[i];
-      auto  dx = x - body.GetPositionX(), dy = y - body.GetPositionY();
+      auto  dx = x - body.get_position_x(), dy = y - body.get_position_y();
       if (std::sqrt(dx * dx + dy * dy) > beams.length[i]) {
-        auto d     = simd::sincos(body.GetDirectionAngle() * std::numbers::pi / 180);
-        auto speed = body.GetSpeed();
+        auto d     = simd::sincos(body.get_direction_angle() * std::numbers::pi / 180);
+        auto speed = body.speed_value();
         x         += speed * d.cosine;
         y         += speed * d.sine;
       }
@@ -205,13 +205,13 @@ struct ShotCore {
 };
 
 bool batch_shot(auto& data, unsigned r, MotionBody& body, world::ShotReservations* schedule, auto&& select) {
-  auto*      p       = body.GetPattern();
+  auto*      p       = body.get_pattern();
   bool const delayed = data.delay[r] > 0, terminal = data.terminal(r);
   if (
     p->relative_pending()
     || data.delay[r] < 0
     || (!delayed && schedule && !schedule->empty())
-    || (p->GetShotDataID() != no_change && p->GetShotDataID() != data.image[r])
+    || (p->get_shot_data_id() != no_change && p->get_shot_data_id() != data.image[r])
     || !select(delayed, terminal)
   )
     return false;
@@ -293,7 +293,7 @@ struct Collection {
       }
       entries[dst++] = entry;
       auto*    mover = movement(entry.id);
-      Position p{mover->GetPositionX(), mover->GetPositionY()};
+      Position p{mover->get_position_x(), mover->get_position_y()};
       bool     active = normal();
       auto     dx = c.player.x - p.x, dy = c.player.y - p.y;
       if (active && std::sqrt(dx * dx + dy * dy) <= c.radius) {
@@ -332,7 +332,7 @@ bool batch_item(auto& items, unsigned r, MotionBody& body, auto&& select, auto&&
   auto  kind  = items.type[r];
   bool  score = !flags.user && kind == score_popup;
   if (
-    body.GetPattern()->GetType() != MovePattern::TYPE_OTHER
+    body.get_pattern()->type_code() != MovePattern::TYPE_OTHER
     || (!flags.user && kind == bonus)
     || (score && items.fade[r] > 30)
     || !select()
@@ -355,11 +355,11 @@ void tick_item(
   auto&&      erase,
   auto&&      clip
 ) {
-  if (mover.GetPattern()->GetType() != MovePattern::TYPE_OTHER && items.flags[row].attract) {
+  if (mover.get_pattern()->type_code() != MovePattern::TYPE_OTHER && items.flags[row].attract) {
     auto target = player();
-    auto angle  = math::atan2(target.y - mover.GetPositionY(), target.x - mover.GetPositionX());
-    mover.SetSpeed(8);
-    mover.SetDirectionAngle(angle * 180 / std::numbers::pi);
+    auto angle  = math::atan2(target.y - mover.get_position_y(), target.x - mover.get_position_x());
+    mover.set_speed_value(8);
+    mover.set_direction_angle(angle * 180 / std::numbers::pi);
   }
   move();
   if (items.flags[row].user) ++items.age[row];

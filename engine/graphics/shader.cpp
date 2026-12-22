@@ -22,8 +22,8 @@ template<class object_type>
 struct Com {
   object_type* ptr{};
   Com()                              = default;
-  Com(Com&&)                         = delete;
-  auto operator=(Com&&) -> Com&      = delete;
+  Com(Com&&) = delete;
+  auto operator=(Com&&) -> Com& = delete;
   Com(Com const&)                    = delete;
   auto operator=(Com const&) -> Com& = delete;
 
@@ -567,7 +567,7 @@ bool dnh_passes(float alpha) {
 
   auto reflect(bytecode const& code, Pass& pass) -> status {
     Com<ID3D12ShaderReflection> reflection;
-    void*                       result_ptr{};
+    void* result_ptr{};
     if (FAILED(D3DReflect(code.data(), code.size(), IID_ID3D12ShaderReflection, &result_ptr)) || !result_ptr)
       return std::unexpected("D3DReflect failed");
     reflection.ptr = static_cast<ID3D12ShaderReflection*>(result_ptr);

@@ -655,7 +655,7 @@ void CompiledScript::lower() {
     r.level       = b.level;
     r.arguments   = b.arguments;
     r.name        = b.name;
-    r.kind        = b.func ? (b.externalBinding ? Routine::binding : Routine::builtin) : static_cast<Routine>(b.kind);
+    r.kind        = b.func ? (b.external_binding ? Routine::binding : Routine::builtin) : static_cast<Routine>(b.kind);
     r.leaf        = b.leaf;
     r.effects     = b.effects;
     r.return_kind = b.return_kind;
@@ -1313,7 +1313,7 @@ VirtualMachine::VirtualMachine(CompiledScript* the_engine) {
   if (auto it = engine->events.find("Event"); it != engine->events.end()) listener_ = it->second;
 
   error      = false;
-  bTerminate = false;
+  b_terminate = false;
 }
 
 VirtualMachine::~VirtualMachine() {
@@ -1335,7 +1335,7 @@ VirtualMachine::environment* VirtualMachine::new_environment(environment* parent
 void VirtualMachine::run() {
   if (first_using_environment) return;
   PhaseScope timer(engine->hooks_.observer, VmPhase::bytecode);
-  if (bTerminate) return;
+  if (b_terminate) return;
 
   assert(!error);
   if (first_using_environment == nullptr) {
@@ -1348,20 +1348,20 @@ void VirtualMachine::run() {
     stopped              = false;
     resuming             = false;
 
-    while (!finished && !bTerminate) { advance(timer.enabled); }
+    while (!finished && !b_terminate) { advance(timer.enabled); }
   }
 }
 
 void VirtualMachine::resume() {
   PhaseScope timer(engine->hooks_.observer, VmPhase::bytecode);
-  if (bTerminate) return;
+  if (b_terminate) return;
 
   assert(!error);
   assert(stopped);
   stopped  = false;
   finished = false;
   resuming = true;
-  while (!finished && !bTerminate) { advance(timer.enabled); }
+  while (!finished && !b_terminate) { advance(timer.enabled); }
 }
 
 void VirtualMachine::call(std::string_view event_name, CompiledScript::block* event) {
@@ -1374,12 +1374,12 @@ void VirtualMachine::call(std::string_view event_name, CompiledScript::block* ev
     event = it->second;
   }
   PhaseScope timer(engine->hooks_.observer, VmPhase::bytecode);
-  if (bTerminate || !event) return;
+  if (b_terminate || !event) return;
   assert(!error && !stopped);
   if (!first_using_environment) run();
-  if (error || bTerminate) return;
+  if (error || b_terminate) return;
   {
-    auto const threadIndex = current_thread_index;
+    auto const thread_index = current_thread_index;
     current_thread_index   = 0;
 
     if (!event->borrowed) ++threads[0]->ref_count;
@@ -1388,10 +1388,10 @@ void VirtualMachine::call(std::string_view event_name, CompiledScript::block* ev
     finished         = false;
     environment* epp = threads[0]->parent->parent;
     call_start_parent_environment_list.push_back(epp);
-    while (!finished && !bTerminate) { advance(timer.enabled); }
+    while (!finished && !b_terminate) { advance(timer.enabled); }
     call_start_parent_environment_list.pop_back();
     finished             = false;
-    current_thread_index = threadIndex;
+    current_thread_index = thread_index;
   }
 }
 
@@ -1444,11 +1444,11 @@ void VirtualMachine::advance(bool profiling) {
         environment* removing = current;
         current               = current->parent;
 
-        bool const bFinish =
+        bool const b_finish =
           !current
           || (call_start_parent_environment_list.size() > 1 && current == call_start_parent_environment_list.back());
 
-        if (bFinish) {
+        if (b_finish) {
           finished = true;
         } else {
           threads[current_thread_index] = current;
@@ -1977,7 +1977,7 @@ slow:
             auto* target = engine->targets[c->operand];
             if (target->func != nullptr) {
               ScriptValue* argv     = c->arg ? current_stack->at + current_stack->length - c->arg : nullptr;
-              bool const   timed    = traced && target->externalBinding;
+              bool const   timed    = traced && target->external_binding;
               auto const   previous = timed && profile->begin_binding ? profile->begin_binding() : std::uint8_t{};
               // Only explicitly registered leaf bindings may bypass the VM ABI.
               // These cannot yield, resize the operand stack or reenter a script.
@@ -2022,8 +2022,8 @@ slow:
                 } else if (push) current_stack->push_back(std::move(ret));
               }
               // A callback can replace threads[0] without setting stopped/finished.
-              if (target->externalBinding && !direct &&
-                (stopped || bTerminate || current_thread_index >= threads.size() ||
+              if (target->external_binding && !direct &&
+                (stopped || b_terminate || current_thread_index >= threads.size() ||
                  threads[current_thread_index] != current || current->ip != ip))
                 goto switch_frame;
             } else {
@@ -2375,7 +2375,7 @@ next_instruction:;
         current->ip = ip;
       }
 switch_frame:;
-    } while (!finished && !bTerminate);
+    } while (!finished && !b_terminate);
   };
   if (observer.ordered()) [[unlikely]] {
     if (profiling) step.template operator()<true, true>();

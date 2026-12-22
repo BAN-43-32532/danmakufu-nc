@@ -6,7 +6,7 @@ import dnc.engine.session.preload;
 import dnc.engine.sim.ecs;
 import dnc.engine.stg.game;
 import dnc.engine.core.math;
-#undef GetObject
+#undef get_object
 namespace game      = engine::stg::game;
 namespace collision = engine::collision;
 using DxSoundObject = engine::dx::Sound;
@@ -28,7 +28,7 @@ void sound_bridge(Application& app) {
   auto  player_for = [&](auto const& name) { return (*device.sound)(name, false); };
 
   struct Manager final: DxScriptObjectManager {
-    auto pending() const { return mapReservedSound_.size(); }
+    auto pending() const { return map_reserved_sound_.size(); }
   };
 
   struct Script final: DxScript {
@@ -36,9 +36,9 @@ void sound_bridge(Application& app) {
 
     auto& vm() { return *machine_; }
 
-    auto paths() const { return texturePaths_.size(); }
+    auto paths() const { return texture_paths_.size(); }
 
-    auto raw() const { return texturePaths_.at(U"").raw; }
+    auto raw() const { return texture_paths_.at(U"").raw; }
 
     auto clear() { clear_resources(); }
   };
@@ -70,13 +70,13 @@ void sound_bridge(Application& app) {
       first.device = &device;
       check(first.Load(a));
       check(first.play());
-      check(survivor.Load(a) && first.GetPlayer() == survivor.GetPlayer() && survivor.GetPlayer()->IsPlaying());
+      check(survivor.Load(a) && first.get_player() == survivor.get_player() && survivor.get_player()->is_voice_playing());
     }
-    auto old = survivor.GetPlayer();
-    check(!old->IsPlaying() && !old->Play());
+    auto old = survivor.get_player();
+    check(!old->is_voice_playing() && !old->start_voice_playback());
     auto fresh = player_for(a);
-    check(fresh != NULL && fresh != old && fresh->Play());
-    fresh->Delete();
+    check(fresh != NULL && fresh != old && fresh->start_voice_playback());
+    fresh->mark_for_deletion();
   }
   {
     auto first = player_for(a), second = player_for(b);
@@ -85,38 +85,38 @@ void sound_bridge(Application& app) {
       obj.device = &device;
       check(obj.Load(a));
       check(obj.play());
-      check(obj.Load(b) && first->IsPlaying());
+      check(obj.Load(b) && first->is_voice_playing());
       check(obj.play());
-      check(second->IsPlaying());
+      check(second->is_voice_playing());
     }
-    check(first->IsPlaying() && !second->IsPlaying());
+    check(first->is_voice_playing() && !second->is_voice_playing());
     DxSoundObject other;
     other.device = &device;
-    check(other.Load(a) && !other.Load(L"") && other.GetPlayer() == NULL && first->IsPlaying());
-    first->Delete();
+    check(other.Load(a) && !other.Load(L"") && other.get_player() == NULL && first->is_voice_playing());
+    first->mark_for_deletion();
   }
   std::shared_ptr<Manager> manager = std::make_unique<Manager>();
   Script                   script;
   manager->device = &device;
   script.connect(device);
-  script.SetObjectManager(manager);
-  check(script.SetSource(std::string("let a=0;")));
-  check(script.Compile());
+  script.set_object_manager(manager);
+  check(script.set_source(std::string("let a=0;")));
+  check(script.compile_source_unit());
   auto&      vm = script.vm();
   auto const id = script.Func_ObjSound_Create();
   check(script.Func_ObjSound_Load(vm, id, a).as_boolean());
-  auto retained = script.GetObject(id);
+  auto retained = script.get_object(id);
   auto player   = player_for(a);
   script.Func_ObjSound_Play(id);
   check(manager->pending() == 1);
-  script.DeleteObject(id);
+  script.delete_object(id);
   check(!manager->pending());
-  script.WorkObject();
-  check(!player->IsPlaying() && !player->Play());
+  script.work_object();
+  check(!player->is_voice_playing() && !player->start_voice_playback());
   for (int mode: {0, 1, 2}) {
     auto owner = std::make_unique<Script>();
     owner->connect(device);
-    owner->SetObjectManager(manager);
+    owner->set_object_manager(manager);
     check(owner->Func_LoadSound(a));
     auto cached = player_for(a);
     owner->Func_PlayBGM({a, 0, 1});
@@ -125,36 +125,36 @@ void sound_bridge(Application& app) {
     else if (mode == 1) owner->clear();
     else owner.reset();
     check(!manager->pending());
-    script.WorkObject();
-    check(!cached->IsPlaying() && !cached->Play());
+    script.work_object();
+    check(!cached->is_voice_playing() && !cached->start_voice_playback());
   }
   auto const live = script.Func_ObjSound_Create();
   check(script.Func_ObjSound_Load(vm, live, a).as_boolean());
-  auto hold    = script.GetObject(live);
+  auto hold    = script.get_object(live);
   auto current = player_for(a);
   script.Func_ObjSound_Play(live);
-  manager->DeleteReservedSound(NULL);
-  manager->DeleteReservedSound(player);
+  manager->delete_reserved_sound(NULL);
+  manager->delete_reserved_sound(player);
   check(manager->pending() == 1);
-  script.WorkObject();
-  check(current->IsPlaying());
+  script.work_object();
+  check(current->is_voice_playing());
   auto                            independent = player_for(b);
   rt::SoundPlayerState::PlayStyle style;
-  manager->ReserveSound(independent, style);
-  script.ClearObject();
-  check(!manager->pending() && !current->IsPlaying() && !current->Play());
-  script.WorkObject();
-  check(!independent->IsPlaying());
+  manager->reserve_sound(independent, style);
+  script.clear_object();
+  check(!manager->pending() && !current->is_voice_playing() && !current->start_voice_playback());
+  script.work_object();
+  check(!independent->is_voice_playing());
   auto const sprite = script.Func_ObjPrimitive_Create(DxScript::OBJ_SPRITE_2D);
   auto const prim   = script.Func_ObjPrimitive_Create(DxScript::OBJ_PRIMITIVE_2D);
-  auto const empty  = script.CreateStringValue(L"");
+  auto const empty  = script.create_string_value(L"");
   script.Func_ObjPrimitive_SetTexture(sprite, empty);
   script.Func_ObjPrimitive_SetTexture(prim, empty);
-  check(manager->Row(sprite).GetTexture() == textures.missing);
-  auto texture = script.GetObjectPointer(prim)->PrimPart()->GetTexture();
-  check(texture != NULL && !texture->SharedData() && !script.paths());
-  script.Func_ObjPrimitive_SetTexture(prim, script.CreateRealValue(0));
-  check(script.paths() == 1 && script.raw() == script.CreateRealValue(0).as_string() && !script.raw().empty());
+  check(manager->Row(sprite).get_texture() == textures.missing);
+  auto texture = script.get_object_pointer(prim)->prim_part()->get_texture();
+  check(texture != NULL && !texture->shared_data() && !script.paths());
+  script.Func_ObjPrimitive_SetTexture(prim, script.create_real_value(0));
+  check(script.paths() == 1 && script.raw() == script.create_real_value(0).as_string() && !script.raw().empty());
   script.Func_ObjPrimitive_SetTexture(sprite, empty);
   check(script.paths() == 1 && player_for(L"") == NULL);
   check(!script.Func_LoadTexture(L"") && !script.Func_LoadTextureInLoadThread(L""));
@@ -165,9 +165,9 @@ void sound_bridge(Application& app) {
   script.Func_PlaySE(L"");
   script.Func_StopSound(L"");
   script.Func_RemoveSound(L"");
-  check(!manager->pending() && !log.roots && PathProperty::GetUnique(L"").empty());
-  script.ClearObject();
-  independent->Delete();
+  check(!manager->pending() && !log.roots && PathProperty::get_unique(L"").empty());
+  script.clear_object();
+  independent->mark_for_deletion();
   independent = NULL;
   app.update_audio();
   check(bool(sink.flush()));
@@ -185,7 +185,7 @@ void check_texture_bindings(Application& app) {
 
     auto vm() { return machine_; }
 
-    auto paths() const { return texturePaths_.size(); }
+    auto paths() const { return texture_paths_.size(); }
   };
 
   auto&  device   = app.api;
@@ -193,15 +193,15 @@ void check_texture_bindings(Application& app) {
   auto&  files    = app.files;
   Script script;
   script.connect(device);
-  check(script.SetSource(std::string("let a=0;")));
-  check(script.Compile());
+  check(script.set_source(std::string("let a=0;")));
+  check(script.compile_source_unit());
   auto& objects = script.Objects();
-  auto  first   = objects.AddSprite(1);
-  auto  second  = objects.AddSprite(1);
+  auto  first   = objects.insert_sprite(1);
+  auto  second  = objects.insert_sprite(1);
   auto  bind    = [&](int id, engine::script::ScriptValue const& key) {
-    std::array args{script.CreateRealValue(id), key};
+    std::array args{script.create_real_value(id), key};
     script.Func_ObjPrimitive_SetTexture(id, args[1]);
-    return objects.Row(id).GetTexture();
+    return objects.Row(id).get_texture();
   };
 
   auto path  = std::filesystem::temp_directory_path() / ("texture_" + std::to_string(GetCurrentProcessId()) + ".bmp");
@@ -235,12 +235,12 @@ void check_texture_bindings(Application& app) {
   wait();
   core.content.close();
   check(queue.take_ready(16).empty());
-  auto                            key  = script.CreateStringValue(name);
+  auto                            key  = script.create_string_value(name);
   std::weak_ptr<rt::TextureEntry> weak = bind(first, key);
   check(bind(second, key) == weak.lock() && script.paths() == 1);
-  check(bind(first, script.CreateStringValue(name)) == weak.lock() && script.paths() == 1);
+  check(bind(first, script.create_string_value(name)) == weak.lock() && script.paths() == 1);
   check(bind(first, key) == weak.lock());
-  check(weak.lock()->GetWidth() == 4 && weak.lock()->GetHeight() == 2);
+  check(weak.lock()->get_width() == 4 && weak.lock()->get_height() == 2);
   check(script.Func_LoadTexture(key.as_string()));
   auto target = app.image(L"override", engine::dx::ImageRequest::target);
   textures.add(name, target);
@@ -250,18 +250,18 @@ void check_texture_bindings(Application& app) {
   textures.release(name);
   check(bind(first, key) == weak.lock());
   auto version = textures.version();
-  objects.DeleteObject(first);
+  objects.delete_object(first);
   check(textures.version() == version && textures.find(name));
-  objects.DeleteObject(second);
+  objects.delete_object(second);
   check(weak.expired() && textures.version() > version && !textures.find(name));
 
-  auto id = objects.AddSprite(1);
-  check(bind(id, key)->GetWidth() == 4);
-  objects.Row(id).SetTextureData({});
+  auto id = objects.insert_sprite(1);
+  check(bind(id, key)->get_width() == 4);
+  objects.Row(id).set_texture_data({});
   for (int i = 0; i < 260; ++i) {
     auto alias = L"alias_" + std::to_wstring(i);
     textures.add(alias, target);
-    check(bind(id, script.CreateStringValue(alias)) == target && script.paths() <= 256);
+    check(bind(id, script.create_string_value(alias)) == target && script.paths() <= 256);
     textures.release(alias);
   }
 
@@ -284,7 +284,7 @@ void check_texture_bindings(Application& app) {
   block([&] {
     auto [data, fresh] = textures.request(name);
     check(fresh && textures.probe(data, app.read(data->name, true)));
-    check(data->GetWidth() == 4 && !data->loaded());
+    check(data->get_width() == 4 && !data->loaded());
     pending = data;
     check(files.post(&textures, engine::Callback<void()>{[&] {
       if (!pending->loaded()) std::abort();
@@ -299,15 +299,15 @@ void check_texture_bindings(Application& app) {
     textures.release(name);
     auto revived = app.image(name, background);
     check(revived == held);
-    objects.Row(id).SetTextureData(revived);
+    objects.Row(id).set_texture_data(revived);
   });
-  auto data = objects.Row(id).GetTexture();
-  check(data && data->loaded() && data->asset() && data->GetHeight() == 2);
-  objects.DeleteObject(id);
+  auto data = objects.Row(id).get_texture();
+  check(data && data->loaded() && data->asset() && data->get_height() == 2);
+  objects.delete_object(id);
   data.reset();
   auto wrapper = app.image(name, background);
   files.wait();
-  check(wrapper && wrapper->loaded() && wrapper->asset() && wrapper->GetWidth() == 4);
+  check(wrapper && wrapper->loaded() && wrapper->asset() && wrapper->get_width() == 4);
   std::filesystem::remove(path);
 }
 
@@ -419,8 +419,8 @@ void shader_file_cache(Application& app) {
   auto verify = [&](auto pathName) {
     engine::dx::Shader shader;
     shader.device = &app.api;
-    check(shader.CreateFromFile(pathName));
-    shader.SetTechnique("red");
+    check(shader.create_from_file(pathName));
+    shader.set_technique("red");
     check(
       shader.effect
       && shader.effect->program.techniques.size() == 1
@@ -429,7 +429,7 @@ void shader_file_cache(Application& app) {
     check(registry.size() == 1);
   };
   verify(key);
-  auto id       = PathProperty::GetUnique(key);
+  auto id       = PathProperty::get_unique(key);
   auto original = registry.at(id);
   check(original && std::filesystem::remove(path));
   app.effects.clear();
@@ -498,7 +498,7 @@ void check_async_and_render_object() {
     while (graphics.drain_retired_step()) {}
     app.files.shutdown();
   }
-  check(survivor->GetWidth() == 128 && survivor->asset());
+  check(survivor->get_width() == 128 && survivor->asset());
 }
 
 void session_test_script_and_fps() {
@@ -522,7 +522,7 @@ void session_test_script_and_fps() {
     Gate& gate;
 
     ProbeScript(Gate& g, int type): game::ManagedScript(game::context().client), gate(g) {
-      typeScript_ = type;
+      type_script_ = type;
       add_function("ProbeEnter", [](engine::script::VirtualMachine* m, int, engine::script::ScriptValue const*) {
         auto& target = static_cast<ProbeScript*>(m->data)->gate;
         target.entered.store(true, std::memory_order_release);
@@ -566,24 +566,24 @@ void session_test_script_and_fps() {
     ::CloseHandle(h);
     Gate                         gate;
     std::shared_ptr<ProbeScript> script = std::make_unique<ProbeScript>(gate, type);
-    script->SetScriptManager(&mgr);
-    auto id = mgr.LoadScript(path.wstring(), script);
-    check(id >= 0 && !script->IsError());
-    std::jthread worker([&] { mgr.StartScript(id); });
+    script->set_script_manager(&mgr);
+    auto id = mgr.load_script_file(path.wstring(), script);
+    check(id >= 0 && !script->is_error());
+    std::jthread worker([&] { mgr.start_loaded_script(id); });
     gate.entered.wait(false, std::memory_order_acquire);
     check(on_pause(id, script));
     mgr.run_all();
     gate.release.store(true, std::memory_order_release);
     gate.release.notify_all();
     worker.join();
-    check(mgr.IsCloseScript(id) && mgr.GetScriptResult(id).as_real() == expected);
+    check(mgr.is_close_script(id) && mgr.get_script_result(id).as_real() == expected);
     mgr.run_all();
     check(
       !gate.main_ran
       && gate.final_ran
-      && mgr.GetScript(id) == NULL
-      && mgr.IsCloseScript(id)
-      && mgr.GetScriptResult(id).as_real() == expected
+      && mgr.get_script(id) == NULL
+      && mgr.is_close_script(id)
+      && mgr.get_script_result(id).as_real() == expected
     );
   };
   run_case(
@@ -591,7 +591,7 @@ void session_test_script_and_fps() {
     "@MainLoop{ProbeMain();SetScriptResult(99);yield;}@Finalize{ProbeFinal();}",
     7,
     [&](auto id, auto const& script) {
-    return mgr.GetScript(id) == script && mgr.IsCloseScript(id) && mgr.GetScriptResult(id).as_real() == 42.0;
+    return mgr.get_script(id) == script && mgr.is_close_script(id) && mgr.get_script_result(id).as_real() == 42.0;
   },
     42.0
   );
@@ -599,8 +599,8 @@ void session_test_script_and_fps() {
     "@Initialize{SetScriptResult(77);ProbeEnter();}@MainLoop{ProbeMain();yield;}@Finalize{ProbeFinal();}",
     9,
     [&](auto id, auto const&) {
-    mgr.CloseScriptOnType(9);
-    return mgr.IsCloseScript(id) && mgr.GetScriptResult(id).as_real() == 77.0;
+    mgr.close_script_on_type(9);
+    return mgr.is_close_script(id) && mgr.get_script_result(id).as_real() == 77.0;
   },
     77.0
   );

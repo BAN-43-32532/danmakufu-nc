@@ -76,7 +76,7 @@ bool Application::iterate() {
   if (!headless) {
     if (!sampling) update_input();
     auto limit = clocks.limit(timing.fps, [](auto& s) -> std::optional<int> {
-      if (auto slow = s.lock()) return slow->GetFps();
+      if (auto slow = s.lock()) return slow->get_fps();
       return {};
     });
     if (!timing.begin(limit)) warn(L"Failed to configure frame pacing");
@@ -84,7 +84,7 @@ bool Application::iterate() {
   if (headless || sampling) {
     clear_keys();
     auto inject = [this](int id, int state) {
-      if (auto key_it = bindings.find(id); key_it != bindings.end()) key_it->second.SetKeyState(state);
+      if (auto key_it = bindings.find(id); key_it != bindings.end()) key_it->second.set_key_state(state);
     };
     if (pulse && sampled_frame + 1 == pulse) inject(game::Services::KEY_USER1, KEY_PUSH);
     if (pulse && sampled_frame == pulse) inject(game::Services::KEY_USER1, KEY_PULL);
@@ -115,35 +115,35 @@ bool Application::iterate() {
   if (!core.advance(Phase::draw)) return false;
 
   if (graphics.active()) {
-    auto info = system ? system->GetSystemInformation() : std::shared_ptr<game::StgSystemInformation>();
-    if (info != nullptr && info->GetScene() == game::StgSystemInformation::SCENE_STG) initial_screen = false;
+    auto info = system ? system->get_system_information() : std::shared_ptr<game::StgSystemInformation>();
+    if (info != nullptr && info->get_scene() == game::StgSystemInformation::SCENE_STG) initial_screen = false;
     auto& session = graphics;
-    session.scene(info != nullptr ? info->GetScene() : -1);
-    auto* stage      = system ? system->GetStageController() : nullptr;
-    auto* collisions = stage ? stage->GetIntersectionManager() : nullptr;
+    session.scene(info != nullptr ? info->get_scene() : -1);
+    auto* stage      = system ? system->get_stage_controller() : nullptr;
+    auto* collisions = stage ? stage->get_intersection_manager() : nullptr;
     if (collisions) collisions->observing = core.overlay.wants_info();
     if (core.overlay.wants_info()) {
       auto& view = core.overlay.snapshot;
       view       = {fps(), session.atlas.rasterizations(), task_count()};
       view.retirements(session.retirement.pending, session.pacer.telemetry());
-      if (auto* package = system ? system->GetPackageController() : nullptr)
-        if (auto objects = package->GetMainObjectManager()) view.objects = objects->GetAliveObjectCount();
+      if (auto* package = system ? system->get_package_controller() : nullptr)
+        if (auto objects = package->get_main_object_manager()) view.objects = objects->get_alive_object_count();
       if (stage && collisions) {
-        if (auto objects = stage->GetMainObjectManager()) view.objects += objects->GetAliveObjectCount();
-        if (auto shots = stage->GetShotManager()) view.shots = shots->GetShotCountAll();
-        if (auto enemies = stage->GetEnemyManager()) view.enemies = enemies->GetEnemyCount();
-        if (auto items = stage->GetItemManager()) view.items = items->GetItemCount();
+        if (auto objects = stage->get_main_object_manager()) view.objects += objects->get_alive_object_count();
+        if (auto shots = stage->get_shot_manager()) view.shots = shots->get_shot_count_all();
+        if (auto enemies = stage->get_enemy_manager()) view.enemies = enemies->get_enemy_count();
+        if (auto items = stage->get_item_manager()) view.items = items->get_item_count();
         view.intersections = collisions->registrations;
-        if (auto data = stage->GetStageInformation())
-          if (auto rng = data->GetMersenneTwister()) view.seed = rng->GetSeed();
+        if (auto data = stage->get_stage_information())
+          if (auto rng = data->get_mersenne_twister()) view.seed = rng->get_seed();
       }
     }
   }
   int stage_tick = sampled_frame + 1;
   if (warp && (sample_only || !stage_captures.empty())) {
-    auto* stage = system ? system->GetStageController() : nullptr;
-    auto  data  = stage ? stage->GetStageInformation() : std::shared_ptr<game::StgStageInformation>();
-    stage_tick  = data != nullptr && data->IsReplay() != live_stage ? data->GetCurrentFrame() : 0;
+    auto* stage = system ? system->get_stage_controller() : nullptr;
+    auto  data  = stage ? stage->get_stage_information() : std::shared_ptr<game::StgStageInformation>();
+    stage_tick  = data != nullptr && data->is_replay() != live_stage ? data->get_current_frame() : 0;
   }
   bool const capture_frame = warp && captures.contains(frames + 1);
   bool const capture_stage = warp && stage_captures.contains(stage_tick);
@@ -189,30 +189,30 @@ bool Application::iterate() {
     ++frames;
     if (!stage_limit && frames < frame_limit && running) return true;
     auto* stg     = package_only ? system.get() : nullptr;
-    auto* package = stg ? stg->GetPackageController() : nullptr;
-    auto  info    = stg ? stg->GetSystemInformation() : std::shared_ptr<game::StgSystemInformation>();
-    auto* stage   = stg ? stg->GetStageController() : nullptr;
-    auto  data    = stage ? stage->GetStageInformation() : std::shared_ptr<game::StgStageInformation>();
-    bool  replay  = data != nullptr && data->IsReplay();
+    auto* package = stg ? stg->get_package_controller() : nullptr;
+    auto  info    = stg ? stg->get_system_information() : std::shared_ptr<game::StgSystemInformation>();
+    auto* stage   = stg ? stg->get_stage_controller() : nullptr;
+    auto  data    = stage ? stage->get_stage_information() : std::shared_ptr<game::StgStageInformation>();
+    bool  replay  = data != nullptr && data->is_replay();
     if (telemetry::Order::active() && info != nullptr)
-      telemetry::Order::mark(telemetry::Order::scene, info->GetScene(), data != nullptr ? data->GetCurrentFrame() : 0);
+      telemetry::Order::mark(telemetry::Order::scene, info->get_scene(), data != nullptr ? data->get_current_frame() : 0);
     bool const tracking     = live_stage ? data != nullptr && !replay : replay;
-    int        stage_frames = tracking ? data->GetCurrentFrame() : 0;
+    int        stage_frames = tracking ? data->get_current_frame() : 0;
     // Package scripts may start temporary stages before activating a replay.
     if (stage) keys.clear();
-    auto*      shots      = stage ? stage->GetShotManager() : nullptr;
-    auto const shot_count = shots ? shots->GetShotCountAll() : 0;
-    if (tracking && info && !info->IsError() && stage_frames > sampled_frame) {
+    auto*      shots      = stage ? stage->get_shot_manager() : nullptr;
+    auto const shot_count = shots ? shots->get_shot_count_all() : 0;
+    if (tracking && info && !info->is_error() && stage_frames > sampled_frame) {
       sampled_frame = stage_frames;
       max_shots     = std::max(max_shots, shot_count);
       // FNV-1a over the live virtual keys (left through user2), once per stage frame.
       for (int key = game::Services::KEY_LEFT; key <= game::Services::KEY_USER2; ++key)
         input_hash = (input_hash ^ this->key(key)) * 1099511628211ULL;
     }
-    bool ended  = !running || (tracking && data->IsEnd());
-    bool failed = info == nullptr || info->IsError();
+    bool ended  = !running || (tracking && data->is_end());
+    bool failed = info == nullptr || info->is_error();
     if (failed && info != nullptr) {
-      auto problem = info->GetErrorMessage();
+      auto problem = info->error_message_text();
       journal.write(problem, Level::error);
       engine::io::diagnostic(
         std::format("script failure: {}\n", engine::text::to_utf8(problem).value_or("Script failure").c_str())
@@ -294,31 +294,31 @@ bool Application::iterate() {
     if (warp && !capture(graphics.output, dump, {}, true)) exit_code = 1;
     double life = 0;
     if (stage && !failed) {
-      auto player = stage->GetPlayerObject();
-      if (player != nullptr) life = player->GetLife();
+      auto player = stage->get_player_object();
+      if (player != nullptr) life = player->get_life();
     }
     auto [created, played] = voices();
-    auto  objects          = package ? package->GetMainObjectManager() : nullptr;
-    auto* stage_scripts    = stage && !failed ? stage->GetScriptManagerP() : nullptr;
-    auto  package_scripts  = package ? package->GetScriptManager() : nullptr;
+    auto  objects          = package ? package->get_main_object_manager() : nullptr;
+    auto* stage_scripts    = stage && !failed ? stage->get_script_manager_p() : nullptr;
+    auto  package_scripts  = package ? package->get_script_manager() : nullptr;
     auto  summary          = std::format(
       L"{} frames={} scene={} package_objects={} script_threads={} state={} replay={:d} stage={} stage_frames={} "
       L"score={} graze={} life={:.6g} max_shots={} audio_voices_created={} audio_voices_played={} elapsed_ms={}",
       headless ? L"headless" : L"window",
       frames,
-      info != nullptr ? info->GetScene() : -1,
-      objects ? objects->GetAliveObjectCount() : 0,
-      stage_scripts     ? stage_scripts->GetAllScriptThreadCount()
-      : package_scripts ? package_scripts->GetAllScriptThreadCount()
+      info != nullptr ? info->get_scene() : -1,
+      objects ? objects->get_alive_object_count() : 0,
+      stage_scripts     ? stage_scripts->get_all_script_thread_count()
+      : package_scripts ? package_scripts->get_all_script_thread_count()
                         : 0,
       exit_code ? L"error"
       : ended   ? L"ended"
                 : L"running",
       replay,
-      data != nullptr ? data->GetStageIndex() : -1,
+      data != nullptr ? data->get_stage_index() : -1,
       stage_frames,
-      data != nullptr ? data->GetScore() : 0,
-      data != nullptr ? data->GetGraze() : 0,
+      data != nullptr ? data->get_score() : 0,
+      data != nullptr ? data->get_graze() : 0,
       life,
       max_shots,
       created,
@@ -326,14 +326,14 @@ bool Application::iterate() {
       timeGetTime() - started
     );
     if (replay && package) {
-      auto pack      = package->GetPackageInformation();
-      auto recording = pack ? pack->GetReplayInformation() : nullptr;
-      if (recording != nullptr) summary += L" replay_file=" + PathProperty::GetFileName(recording->GetPath());
+      auto pack      = package->get_package_information();
+      auto recording = pack ? pack->get_replay_information() : nullptr;
+      if (recording != nullptr) summary += L" replay_file=" + PathProperty::get_file_name(recording->get_path());
     }
     if (tracking && data) {
-      auto rng = data->GetMersenneTwister();
+      auto rng = data->get_mersenne_twister();
       summary +=
-        std::format(L" seed={} input_hash={:016x} paused={:d}", rng ? rng->GetSeed() : 0, input_hash, data->IsPause());
+        std::format(L" seed={} input_hash={:016x} paused={:d}", rng ? rng->get_seed() : 0, input_hash, data->is_pause());
     }
     journal.write(summary);
     output(engine::text::to_utf8(summary).value_or("") + "\n");

@@ -25,10 +25,10 @@ class Configuration {
   std::wstring                                          root_;
   std::array<input::VirtualKey, input::defaults.size()> keys_ = input::defaults;
   record::RecordBuffer                                  persisted_;
-  int                                                   modeScreen_{1}, sizeWindow_{}, fpsType_{}, padIndex_{};
-  bool         bLogWindow_{}, bLogFile_{}, bMouseVisible_{true}, invalidConfig_{};
-  std::wstring pathPackageScript_, windowTitle_;
-  int          screenWidth_{640}, screenHeight_{480};
+  int                                                   mode_screen_{1}, size_window_{}, fps_type_{}, pad_index_{};
+  bool         b_log_window_{}, b_log_file_{}, b_mouse_visible_{true}, invalid_config_{};
+  std::wstring path_package_script_, window_title_;
+  int          screen_width_{640}, screen_height_{480};
 
  public:
   enum : std::uint8_t {
@@ -46,47 +46,47 @@ class Configuration {
 
   Options graphics;
   explicit Configuration(std::wstring root, std::string_view override_page = {});
-  [[nodiscard]] bool LoadConfigFile();
-  [[nodiscard]] bool SaveConfigFile(bool graphicsOnly = false);
+  [[nodiscard]] bool load_config_file();
+  [[nodiscard]] bool SaveConfigFile(bool graphics_only = false);
 
   [[nodiscard]] auto key(int id) noexcept -> input::VirtualKey* {
     return id >= 0 && std::cmp_less(id, keys_.size()) ? &keys_[static_cast<unsigned>(id)] : nullptr;
   }
 
-  [[nodiscard]] int GetScreenMode() const { return modeScreen_; }
+  [[nodiscard]] int GetScreenMode() const { return mode_screen_; }
 
-  void SetScreenMode(int mode) { modeScreen_ = mode; }
+  void SetScreenMode(int mode) { mode_screen_ = mode; }
 
-  [[nodiscard]] int GetWindowSize() const { return sizeWindow_; }
+  [[nodiscard]] int GetWindowSize() const { return size_window_; }
 
-  void SetWindowSize(int size) { sizeWindow_ = size; }
+  void SetWindowSize(int size) { size_window_ = size; }
 
-  [[nodiscard]] int GetFpsType() const { return fpsType_; }
+  [[nodiscard]] int GetFpsType() const { return fps_type_; }
 
-  void SetFpsType(int type) { fpsType_ = type; }
+  void SetFpsType(int type) { fps_type_ = type; }
 
-  [[nodiscard]] int GetPadIndex() const { return padIndex_; }
+  [[nodiscard]] int GetPadIndex() const { return pad_index_; }
 
-  void SetPadIndex(int index) { padIndex_ = index; }
+  void SetPadIndex(int index) { pad_index_ = index; }
 
-  [[nodiscard]] bool IsLogWindow() const { return bLogWindow_; }
+  [[nodiscard]] bool IsLogWindow() const { return b_log_window_; }
 
-  void SetLogWindow(bool b) { bLogWindow_ = b; }
+  void SetLogWindow(bool b) { b_log_window_ = b; }
 
-  [[nodiscard]] bool IsLogFile() const { return bLogFile_; }
+  [[nodiscard]] bool IsLogFile() const { return b_log_file_; }
 
-  void SetLogFile(bool b) { bLogFile_ = b; }
+  void SetLogFile(bool b) { b_log_file_ = b; }
 
-  [[nodiscard]] bool IsMouseVisible() const { return bMouseVisible_; }
+  [[nodiscard]] bool IsMouseVisible() const { return b_mouse_visible_; }
 
-  void SetMouseVisible(bool b) { bMouseVisible_ = b; }
+  void SetMouseVisible(bool b) { b_mouse_visible_ = b; }
 
-  [[nodiscard]] std::wstring GetPackageScriptPath() const { return pathPackageScript_; }
+  [[nodiscard]] std::wstring get_package_script_path() const { return path_package_script_; }
 
-  [[nodiscard]] std::wstring GetWindowTitle() const { return windowTitle_; }
+  [[nodiscard]] std::wstring get_window_title() const { return window_title_; }
 
-  [[nodiscard]] int GetScreenWidth() const { return screenWidth_; }
+  [[nodiscard]] int get_screen_width() const { return screen_width_; }
 
-  [[nodiscard]] int GetScreenHeight() const { return screenHeight_; }
+  [[nodiscard]] int get_screen_height() const { return screen_height_; }
 };
 }  // namespace engine::config

@@ -45,7 +45,7 @@ auto dx_create(Ports const& ports) -> std::shared_ptr<T> {
 template<class T>
 T* dx_cast(Ports const&, Object* obj) {
   if (!obj) return nullptr;
-  if constexpr (std::same_as<T, Object>) return obj->RenderPart();
+  if constexpr (std::same_as<T, Object>) return obj->render_part();
   else if constexpr (std::same_as<T, FileObject>) {
     if (obj->kind != Class::lines && obj->kind != Class::binary) return nullptr;
   } else if constexpr (std::same_as<T, Plane>) {
@@ -297,46 +297,46 @@ class DxScript: public runtime::ScriptClientBase {
   DxScript& operator=(DxScript&&)      = delete;
   void      connect(Device&);
 
-  void SetObjectManager(std::shared_ptr<dx::Objects> manager) {
-    if (manager) objManager_ = std::move(manager);
+  void set_object_manager(std::shared_ptr<dx::Objects> manager) {
+    if (manager) obj_manager_ = std::move(manager);
   }
 
-  [[nodiscard]] auto GetObjectManager() const { return objManager_; }
+  [[nodiscard]] auto get_object_manager() const { return obj_manager_; }
 
-  [[nodiscard]] auto& Objects() { return *objManager_; }
+  [[nodiscard]] auto& Objects() { return *obj_manager_; }
 
-  void SetMaxObject(int max) { Objects().SetMaxObject(max); }
+  void set_max_object(int max) { Objects().set_max_object(max); }
 
-  void SetRenderBucketCapacity(int n) { Objects().SetRenderBucketCapacity(n); }
+  void set_render_bucket_capacity(int n) { Objects().set_render_bucket_capacity(n); }
 
-  int AddObject(Entry const&, bool active = true);
+  int add_object(Entry const&, bool active = true);
 
-  void ActivateObject(int id, bool active) {
-    if (id >= 0) Objects().ActivateObject(id, active);
+  void set_object_active(int id, bool active) {
+    if (id >= 0) Objects().set_object_active(id, active);
   }
 
-  [[nodiscard]] Entry GetObject(int id) { return Objects().GetObject(id); }
+  [[nodiscard]] Entry get_object(int id) { return Objects().get_object(id); }
 
-  [[nodiscard]] Object* GetObjectPointer(int id) {
-    return id < 0 ? nullptr : Objects().GetObjectPointer(static_cast<unsigned>(id));
+  [[nodiscard]] Object* get_object_pointer(int id) {
+    return id < 0 ? nullptr : Objects().get_object_pointer(static_cast<unsigned>(id));
   }
 
-  void DeleteObject(int id) { Objects().DeleteObject(id); }
+  void delete_object(int id) { Objects().delete_object(id); }
 
-  void ClearObject() { Objects().ClearObject(); }
+  void clear_object() { Objects().clear_object(); }
 
-  void WorkObject() { Objects().WorkObject(); }
+  void work_object() { Objects().work_object(); }
 
-  void RenderObject() { Objects().RenderObject(); }
+  void render_object() { Objects().render_object(); }
 
-  void AddMeshResource(std::wstring name, std::shared_ptr<Mesh> mesh) {
-    mapMesh_.insert_or_assign(std::move(name), std::move(mesh));
+  void add_mesh_resource(std::wstring name, std::shared_ptr<Mesh> mesh) {
+    map_mesh_.insert_or_assign(std::move(name), std::move(mesh));
   }
 
   Ports ports_{};
 
  protected:
-  static constexpr std::size_t kMaxTexturePathCache = 256;
+  static constexpr std::size_t k_max_texture_path_cache = 256;
 
   struct TexturePathEntry {
     std::wstring               raw;
@@ -346,15 +346,15 @@ class DxScript: public runtime::ScriptClientBase {
     std::weak_ptr<TextureData> cached;
   };
 
-  std::shared_ptr<dx::Objects>                            objManager_ = std::make_unique<dx::Objects>();
-  std::map<std::wstring, Image>                           mapTexture_;
+  std::shared_ptr<dx::Objects>                            obj_manager_ = std::make_unique<dx::Objects>();
+  std::map<std::wstring, Image>                           map_texture_;
   std::uint64_t                                           sound_failures_{};
   ScriptValue                                             last_texture_key_;
   TexturePathEntry*                                       last_texture_path_{};
-  std::uint64_t                                           mapTextureVersion_{1};
-  std::map<std::u32string, TexturePathEntry, std::less<>> texturePaths_;
-  std::map<std::wstring, runtime::Player>                 mapSoundPlayer_;
-  std::map<std::wstring, std::shared_ptr<Mesh>>           mapMesh_;
+  std::uint64_t                                           map_texture_version_{1};
+  std::map<std::u32string, TexturePathEntry, std::less<>> texture_paths_;
+  std::map<std::wstring, runtime::Player>                 map_sound_player_;
+  std::map<std::wstring, std::shared_ptr<Mesh>>           map_mesh_;
 
  public:
   enum class Transform : std::uint8_t { position, angle, scale };
@@ -374,14 +374,14 @@ class DxScript: public runtime::ScriptClientBase {
       auto&      columns = manager.DrawData(id);
       if constexpr (part == Transform::position) {
         if constexpr (axis == &math::Vec3::z) result = columns.z[row];
-        else result = float(manager.BodyAxis(id, axis == &math::Vec3::y));
+        else result = float(manager.body_axis_ref(id, axis == &math::Vec3::y));
       }
       if constexpr (part == Transform::angle) result = columns.angle[row].*axis;
       if constexpr (part == Transform::scale) result = columns.scale[row].*axis;
-    } else if (auto* obj = manager.RenderAt(id)) {
-      if constexpr (part == Transform::position) result = obj->GetPosition().*axis;
-      if constexpr (part == Transform::angle) result = obj->GetAngle().*axis;
-      if constexpr (part == Transform::scale) result = obj->GetScale().*axis;
+    } else if (auto* obj = manager.render_at(id)) {
+      if constexpr (part == Transform::position) result = obj->get_position().*axis;
+      if constexpr (part == Transform::angle) result = obj->angle_value().*axis;
+      if constexpr (part == Transform::scale) result = obj->get_scale().*axis;
     }
     return result;
   }
@@ -417,8 +417,8 @@ class DxScript: public runtime::ScriptClientBase {
   struct PlayBGMArgs {
     using Signature = Parameters<std::wstring, double, double>;
     std::wstring path{};
-    double       loopStart{};
-    double       loopEnd{};
+    double       loop_begin_frame{};
+    double       loop_end_frame{};
   };
 
   void Func_PlayBGM(PlayBGMArgs params);
@@ -455,7 +455,7 @@ class DxScript: public runtime::ScriptClientBase {
 
   double Func_GetTextureHeight(std::wstring path);
 
-  void Func_SetFogEnable(bool bEnable);
+  void Func_SetFogEnable(bool b_enable);
 
   void Func_SetFogParam(double start, double end, int r, int g, int b);
 
@@ -467,7 +467,7 @@ class DxScript: public runtime::ScriptClientBase {
 
   struct SaveRenderedTextureA1Args {
     using Signature = Parameters<std::wstring, std::wstring>;
-    std::wstring nameTexture{};
+    std::wstring name_texture{};
     std::wstring path{};
   };
 
@@ -475,12 +475,12 @@ class DxScript: public runtime::ScriptClientBase {
 
   struct SaveRenderedTextureA2Args {
     using Signature = Parameters<std::wstring, std::wstring, int, int, int, int>;
-    std::wstring nameTexture{};
+    std::wstring name_texture{};
     std::wstring path{};
-    int          rcLeft{};
-    int          rcTop{};
-    int          rcRight{};
-    int          rcBottom{};
+    int          rc_left{};
+    int          rc_top{};
+    int          rc_right{};
+    int          rc_bottom{};
   };
 
   void Func_SaveRenderedTextureA2(SaveRenderedTextureA2Args params);
@@ -559,7 +559,7 @@ class DxScript: public runtime::ScriptClientBase {
 
   double Func_GetCameraRoll();
 
-  void Func_SetCameraPerspectiveClip(double clipNear, double clipFar);
+  void Func_SetCameraPerspectiveClip(double clip_near, double clip_far);
 
   void Func_Set2DCameraFocusX(double setting);
 
@@ -706,13 +706,13 @@ class DxScript: public runtime::ScriptClientBase {
   struct ObjRender_SetRalativeObjectArgs {
     using Signature = Parameters<int, int, std::wstring>;
     int          id{};
-    int          idRelative{};
-    std::wstring nameBone{};
+    int          id_relative{};
+    std::wstring name_bone{};
   };
 
   void Func_ObjRender_SetRalativeObject(ObjRender_SetRalativeObjectArgs const& params);
 
-  void Func_ObjRender_SetPermitCamera(int id, bool bEnable);
+  void Func_ObjRender_SetPermitCamera(int id, bool b_enable);
 
   double Func_ObjRender_GetBlendType(int id);
 
@@ -742,7 +742,7 @@ class DxScript: public runtime::ScriptClientBase {
 
   void Func_ObjShader_SetVector(ObjShader_SetVectorArgs const& params);
 
-  void Func_ObjShader_SetFloat(int id, std::wstring const& parameter, float vValue);
+  void Func_ObjShader_SetFloat(int id, std::wstring const& parameter, float v_value);
 
   void Func_ObjShader_SetFloatArray(int id, std::wstring const& parameter, ScriptValue const& values);
 
@@ -923,7 +923,7 @@ class DxScript: public runtime::ScriptClientBase {
 
   void Func_ObjSprite3D_SetSourceDestRect(ObjSprite3D_SetSourceDestRectArgs params);
 
-  void Func_ObjSprite3D_SetBillboard(int id, bool bEnable);
+  void Func_ObjSprite3D_SetBillboard(int id, bool b_enable);
 
   struct ObjTrajectory3D_SetInitialPointArgs {
     using Signature = Parameters<int, double, double, double, double, double, double>;
@@ -978,7 +978,7 @@ class DxScript: public runtime::ScriptClientBase {
 
   void Func_ObjMesh_SetAnimation(int id, std::wstring anime, double frame);
 
-  void Func_ObjMesh_SetCoordinate2D(int id, bool bEnable);
+  void Func_ObjMesh_SetCoordinate2D(int id, bool b_enable);
 
   std::wstring Func_ObjMesh_GetPath(int id);
 
@@ -996,7 +996,7 @@ class DxScript: public runtime::ScriptClientBase {
 
   void Func_ObjText_SetFontSize(ObjText_SetFontSizeArgs params);
 
-  void Func_ObjText_SetFontBold(int id, bool bBold);
+  void Func_ObjText_SetFontBold(int id, bool b_bold);
 
   struct ObjText_SetFontColorTopArgs {
     using Signature = Parameters<int, int, int, int>;
@@ -1090,13 +1090,13 @@ class DxScript: public runtime::ScriptClientBase {
   struct ObjText_SetTransCenterArgs {
     using Signature = Parameters<int, double, double>;
     int    id{};
-    double centerX{};
-    double centerY{};
+    double center_x{};
+    double center_y{};
   };
 
   void Func_ObjText_SetTransCenter(ObjText_SetTransCenterArgs params);
 
-  void Func_ObjText_SetAutoTransCenter(int id, bool bAutoCenter);
+  void Func_ObjText_SetAutoTransCenter(int id, bool b_auto_center);
 
   struct ObjText_SetHorizontalAlignmentArgs {
     using Signature = Parameters<int, int>;
@@ -1106,7 +1106,7 @@ class DxScript: public runtime::ScriptClientBase {
 
   void Func_ObjText_SetHorizontalAlignment(ObjText_SetHorizontalAlignmentArgs params);
 
-  void Func_ObjText_SetSyntacticAnalysis(int id, bool bEnable);
+  void Func_ObjText_SetSyntacticAnalysis(int id, bool b_enable);
 
   ScriptValue Func_ObjText_GetTextLength(VirtualMachine& vm, int id);
 
@@ -1150,13 +1150,13 @@ class DxScript: public runtime::ScriptClientBase {
 
   void Func_ObjSound_SetFade(ObjSound_SetFadeArgs params);
 
-  void Func_ObjSound_SetLoopEnable(int id, bool bLoop);
+  void Func_ObjSound_SetLoopEnable(int id, bool b_loop);
 
   struct ObjSound_SetLoopTimeArgs {
     using Signature = Parameters<int, double, double>;
     int    id{};
-    double startTime{};
-    double endTime{};
+    double starting_time{};
+    double ending_time{};
   };
 
   void Func_ObjSound_SetLoopTime(ObjSound_SetLoopTimeArgs params);
@@ -1164,13 +1164,13 @@ class DxScript: public runtime::ScriptClientBase {
   struct ObjSound_SetLoopSampleCountArgs {
     using Signature = Parameters<int, double, double>;
     int    id{};
-    double startSample{};
-    double endSample{};
+    double start_sample{};
+    double end_sample{};
   };
 
   void Func_ObjSound_SetLoopSampleCount(ObjSound_SetLoopSampleCountArgs params);
 
-  void Func_ObjSound_SetRestartEnable(int id, bool bRestart);
+  void Func_ObjSound_SetRestartEnable(int id, bool b_restart);
 
   struct ObjSound_SetSoundDivisionArgs {
     using Signature = Parameters<int, int>;
@@ -1261,7 +1261,7 @@ class DxScript: public runtime::ScriptClientBase {
   struct ObjFileB_ReadStringArgs {
     using Signature = Parameters<int, int>;
     int id{};
-    int readSize{};
+    int read_size{};
   };
 
   std::wstring Func_ObjFileB_ReadString(ObjFileB_ReadStringArgs params);

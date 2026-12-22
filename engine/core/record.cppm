@@ -30,23 +30,23 @@ class ByteBuffer {
   ByteBuffer& operator=(ByteBuffer&& other) noexcept;
   ~ByteBuffer() = default;
   void Copy(ByteBuffer const& other);
-  void Clear() noexcept;
-  void Attach(char* buffer, int count) noexcept;
-  void Seek(int offset) noexcept;
-  bool SetSize(int size);
+  void clear_contents() noexcept;
+  void attach_buffer(char* buffer, int count) noexcept;
+  void seek_position(int offset) noexcept;
+  bool set_size(int size);
 
-  [[nodiscard]] int GetOffset() const noexcept { return static_cast<int>(cursor_); }
+  [[nodiscard]] int get_offset() const noexcept { return static_cast<int>(cursor_); }
 
-  [[nodiscard]] int GetSize() const noexcept { return static_cast<int>(size_); }
+  [[nodiscard]] int get_size() const noexcept { return static_cast<int>(size_); }
 
-  [[nodiscard]] char* GetPointer(int offset = 0) noexcept;
+  [[nodiscard]] char* get_pointer(int offset = 0) noexcept;
   [[nodiscard]] Bytes bytes() const noexcept;
-  std::size_t         Write(void const* data, std::size_t length);
+  std::size_t         write_buffer_bytes(void const* data, std::size_t length);
   std::size_t         Read(void* data, std::size_t length) noexcept;
 
-  bool WriteInteger(int value) { return Write(&value, sizeof(value)) == sizeof(value); }
+  bool write_integer(int value) { return write_buffer_bytes(&value, sizeof(value)) == sizeof(value); }
 
-  [[nodiscard]] int ReadInteger() noexcept {
+  [[nodiscard]] int read_integer() noexcept {
     int value{};
     return Read(&value, sizeof(value)) == sizeof(value) ? value : 0;
   }
@@ -104,92 +104,92 @@ struct RecordEntry {
   int        type{TYPE_UNKNOWN};
   ByteBuffer buffer;
 
-  [[nodiscard]] ByteBuffer& GetBufferRef() noexcept { return buffer; }
+  [[nodiscard]] ByteBuffer& get_buffer_ref() noexcept { return buffer; }
 };
 
 class RecordBuffer {
   std::map<std::string, RecordEntry, std::less<>> entries_;
 
  public:
-  void Clear() { entries_.clear(); }
+  void clear_contents() { entries_.clear(); }
 
-  [[nodiscard]] int GetEntryCount() const noexcept { return static_cast<int>(entries_.size()); }
+  [[nodiscard]] int get_entry_count() const noexcept { return static_cast<int>(entries_.size()); }
 
-  [[nodiscard]] bool IsExists(std::string_view key) const { return entries_.contains(key); }
+  [[nodiscard]] bool is_exists(std::string_view key) const { return entries_.contains(key); }
 
-  [[nodiscard]] auto               GetKeyList() const -> std::vector<std::string>;
-  [[nodiscard]] RecordEntry*       GetEntry(std::string_view key);
-  [[nodiscard]] RecordEntry const* GetEntry(std::string_view key) const;
-  [[nodiscard]] int                GetEntryType(std::string_view key) const;
-  [[nodiscard]] int                GetEntrySize(std::string_view key) const;
-  [[nodiscard]] bool               GetRecord(std::string_view key, void* output, std::size_t size) const;
+  [[nodiscard]] auto               get_key_list() const -> std::vector<std::string>;
+  [[nodiscard]] RecordEntry*       get_entry(std::string_view key);
+  [[nodiscard]] RecordEntry const* get_entry(std::string_view key) const;
+  [[nodiscard]] int                get_entry_type(std::string_view key) const;
+  [[nodiscard]] int                get_entry_size(std::string_view key) const;
+  [[nodiscard]] bool               get_record(std::string_view key, void* output, std::size_t size) const;
 
   template<class T>
-  requires std::is_trivially_copyable_v<T> [[nodiscard]] bool GetRecord(std::string_view key, T& value) const {
-    return GetRecord(key, &value, sizeof(value));
+  requires std::is_trivially_copyable_v<T> [[nodiscard]] bool get_record(std::string_view key, T& value) const {
+    return get_record(key, &value, sizeof(value));
   }
 
-  bool SetRecord(int type, std::string key, void const* data, std::size_t size);
+  bool set_record(int type, std::string key, void const* data, std::size_t size);
 
-  bool SetRecord(std::string key, void const* data, std::size_t size) {
-    return SetRecord(RecordEntry::TYPE_UNKNOWN, std::move(key), data, size);
+  bool set_record(std::string key, void const* data, std::size_t size) {
+    return set_record(RecordEntry::TYPE_UNKNOWN, std::move(key), data, size);
   }
 
-  [[nodiscard]] std::string  GetRecordAsStringA(std::string_view key) const;
-  [[nodiscard]] std::wstring GetRecordAsStringW(std::string_view key) const;
+  [[nodiscard]] std::string  get_record_as_string_a(std::string_view key) const;
+  [[nodiscard]] std::wstring get_record_as_string_w(std::string_view key) const;
 
-  bool SetRecordAsStringA(std::string key, std::string_view text) {
-    return SetRecord(RecordEntry::TYPE_STRING_A, std::move(key), text.data(), text.size());
+  bool set_record_as_string_a(std::string key, std::string_view text) {
+    return set_record(RecordEntry::TYPE_STRING_A, std::move(key), text.data(), text.size());
   }
 
-  bool SetRecordAsStringW(std::string key, std::wstring_view text) {
-    return SetRecord(RecordEntry::TYPE_STRING_W, std::move(key), text.data(), text.size() * sizeof(wchar_t));
+  bool set_record_as_string_w(std::string key, std::wstring_view text) {
+    return set_record(RecordEntry::TYPE_STRING_W, std::move(key), text.data(), text.size() * sizeof(wchar_t));
   }
 
-  bool               SetRecordAsRecordBuffer(std::string key, RecordBuffer const& value);
-  [[nodiscard]] bool GetRecordAsRecordBuffer(std::string_view key, RecordBuffer& value) const;
+  bool               set_record_as_record_buffer(std::string key, RecordBuffer const& value);
+  [[nodiscard]] bool get_record_as_record_buffer(std::string_view key, RecordBuffer& value) const;
 
-  bool SetRecordAsBoolean(std::string key, bool value) {
-    return SetRecord(RecordEntry::TYPE_BOOLEAN, std::move(key), &value, sizeof(value));
+  bool set_record_as_boolean(std::string key, bool value) {
+    return set_record(RecordEntry::TYPE_BOOLEAN, std::move(key), &value, sizeof(value));
   }
 
-  [[nodiscard]] bool GetRecordAsBoolean(std::string_view key) const {
+  [[nodiscard]] bool get_record_as_boolean(std::string_view key) const {
     bool value{};
-    return GetEntryType(key) == RecordEntry::TYPE_BOOLEAN && GetRecord(key, value) ? value : bool{};
+    return get_entry_type(key) == RecordEntry::TYPE_BOOLEAN && get_record(key, value) ? value : bool{};
   }
 
-  bool SetRecordAsInteger(std::string key, int value) {
-    return SetRecord(RecordEntry::TYPE_INTEGER, std::move(key), &value, sizeof(value));
+  bool set_record_as_integer(std::string key, int value) {
+    return set_record(RecordEntry::TYPE_INTEGER, std::move(key), &value, sizeof(value));
   }
 
-  [[nodiscard]] int GetRecordAsInteger(std::string_view key) const {
+  [[nodiscard]] int get_record_as_integer(std::string_view key) const {
     int value{};
-    return GetEntryType(key) == RecordEntry::TYPE_INTEGER && GetRecord(key, value) ? value : int{};
+    return get_entry_type(key) == RecordEntry::TYPE_INTEGER && get_record(key, value) ? value : int{};
   }
 
-  bool SetRecordAsFloat(std::string key, float value) {
-    return SetRecord(RecordEntry::TYPE_FLOAT, std::move(key), &value, sizeof(value));
+  bool set_record_as_float(std::string key, float value) {
+    return set_record(RecordEntry::TYPE_FLOAT, std::move(key), &value, sizeof(value));
   }
 
-  [[nodiscard]] float GetRecordAsFloat(std::string_view key) const {
+  [[nodiscard]] float get_record_as_float(std::string_view key) const {
     float value{};
-    return GetEntryType(key) == RecordEntry::TYPE_FLOAT && GetRecord(key, value) ? value : float{};
+    return get_entry_type(key) == RecordEntry::TYPE_FLOAT && get_record(key, value) ? value : float{};
   }
 
-  bool SetRecordAsDouble(std::string key, double value) {
-    return SetRecord(RecordEntry::TYPE_DOUBLE, std::move(key), &value, sizeof(value));
+  bool set_record_as_double(std::string key, double value) {
+    return set_record(RecordEntry::TYPE_DOUBLE, std::move(key), &value, sizeof(value));
   }
 
-  [[nodiscard]] double GetRecordAsDouble(std::string_view key) const {
+  [[nodiscard]] double get_record_as_double(std::string_view key) const {
     double value{};
-    return GetEntryType(key) == RecordEntry::TYPE_DOUBLE && GetRecord(key, value) ? value : double{};
+    return get_entry_type(key) == RecordEntry::TYPE_DOUBLE && get_record(key, value) ? value : double{};
   }
 
   [[nodiscard]] auto encode(std::string_view prefix = {}) const -> std::optional<std::vector<char>>;
   [[nodiscard]] bool decode(Bytes bytes, std::string_view prefix = {});
-  [[nodiscard]] bool ReadFromFile(std::wstring const& path, std::string_view prefix = header);
+  [[nodiscard]] bool read_from_file(std::wstring const& path, std::string_view prefix = header);
   using Verify = std::function_ref<bool(RecordBuffer const&)>;
-  [[nodiscard]] bool WriteToFile(
+  [[nodiscard]] bool write_to_file(
     std::wstring const&   path,
     std::string_view      prefix  = header,
     bool                  durable = true,

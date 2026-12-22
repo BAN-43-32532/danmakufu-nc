@@ -351,7 +351,7 @@ struct Http {
     return dll ? std::bit_cast<T>(GetProcAddress(dll, name)) : nullptr;
   }
 
-  decltype(&WinHttpOpen)              Open        = function<decltype(&WinHttpOpen)>("WinHttpOpen");
+  decltype(&WinHttpOpen)              open_stream        = function<decltype(&WinHttpOpen)>("WinHttpOpen");
   decltype(&WinHttpConnect)           Connect     = function<decltype(&WinHttpConnect)>("WinHttpConnect");
   decltype(&WinHttpOpenRequest)       OpenRequest = function<decltype(&WinHttpOpenRequest)>("WinHttpOpenRequest");
   decltype(&WinHttpSetTimeouts)       SetTimeouts = function<decltype(&WinHttpSetTimeouts)>("WinHttpSetTimeouts");
@@ -366,7 +366,7 @@ struct Http {
   decltype(&WinHttpCloseHandle)  CloseHandle  = function<decltype(&WinHttpCloseHandle)>("WinHttpCloseHandle");
 
   bool ready() const {
-    return Open
+    return open_stream
         && Connect
         && OpenRequest
         && SetTimeouts
@@ -432,7 +432,7 @@ Http const& winhttp() {
 // but keep timeouts, callbacks, cancellation and file buffers local to each request.
 HINTERNET session(bool secure) {
   auto open = [](DWORD policy) {
-    return winhttp().Open(L"Danmakufu-NC/" DNC_ENGINE_VERSION, policy, nullptr, nullptr, WINHTTP_FLAG_ASYNC);
+    return winhttp().open_stream(L"Danmakufu-NC/" DNC_ENGINE_VERSION, policy, nullptr, nullptr, WINHTTP_FLAG_ASYNC);
   };
   if (secure) {
     static Connection online{winhttp(), open(WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY)};

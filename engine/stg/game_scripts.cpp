@@ -19,30 +19,30 @@ ScriptManager::ScriptManager(): ScriptManagerCore(context().client) {}
 
 void fail(std::wstring const& message) {
   if (auto& service = context().failure; service) (*service)(message);
-  else Logger::WriteError(message);
+  else Logger::write_error(message);
 }
 
-void Logger::WriteTop(std::wstring const& message) {
+void Logger::write_top(std::wstring const& message) {
   if (auto& service = context().info; service) (*service)(message);
 }
 
-void Logger::WriteError(std::wstring const& message) {
+void Logger::write_error(std::wstring const& message) {
   if (context().client.error) context().client.error(message);
 }
 
-std::vector<std::wstring> File::GetFilePathList(std::wstring const& directory) {
+std::vector<std::wstring> File::get_file_path_list(std::wstring const& directory) {
   if (auto& service = context().list; service) return (*service)(directory);
   return {};
 }
 
-bool Services::AddArchiveFile(std::wstring const& path, std::uint64_t* epoch) {
+bool Services::add_archive_file(std::wstring const& path, std::uint64_t* epoch) {
   if (mount) return (*mount)(path, epoch);
   if (!client.files) return false;
   std::wstring conflict;
   return client.files->mount(path, conflict, epoch).has_value();
 }
 
-std::shared_ptr<FileReader> Services::GetFileReader(std::wstring const& path) {
+std::shared_ptr<FileReader> Services::get_file_reader(std::wstring const& path) {
   if (!client.files) return {};
   auto result = client.files->resolve(path);
   if (!result) return {};
@@ -61,70 +61,70 @@ void watch(dx::Objects& objects) {
 
 FileManager* stg_files(StgControlScript&) { return &context(); }
 
-StgControlScript::StgControlScript(StgSystemController* systemController): ManagedScript(context().client) {
+StgControlScript::StgControlScript(StgSystemController* system_controller): ManagedScript(context().client) {
   connect(context());
-  systemController_ = systemController;
-  scriptManager_    = nullptr;
+  system_controller_ = system_controller;
+  script_manager_    = nullptr;
   register_stg_control_bindings(*this);
-  bLoad_             = false;
-  bEndScript_        = false;
-  bAutoDeleteObject_ = false;
-  if (!systemController) return;  // Offline compilation only builds the binding registry.
-  SetScriptEngineCache(systemController->GetScriptEngineCache());
-  commonDataManager_ = systemController->GetCommonDataManager();
+  b_load_             = false;
+  b_end_script_        = false;
+  b_auto_delete_object_ = false;
+  if (!system_controller) return;  // Offline compilation only builds the binding registry.
+  set_script_engine_cache(system_controller->get_script_engine_cache());
+  common_data_manager_ = system_controller->get_common_data_manager();
 }
 
 StgPackageScriptManager::StgPackageScriptManager(StgSystemController* controller) {
-  systemController_ = controller;
+  system_controller_ = controller;
   make.emplace([this](int type) { return create_script(type); });
-  objectManager_ = std::make_unique<DxScriptObjectManager>(&context());
-  watch(*objectManager_);
+  object_manager_ = std::make_unique<DxScriptObjectManager>(&context());
+  watch(*object_manager_);
 }
 
 StgPackageScriptManager::~StgPackageScriptManager() { group_.stop_loading(); }
 
-void StgPackageScriptManager::Work() {
-  if (!IsError()) StgControlScriptManager::run_all();
-  if (IsError()) return systemController_->GetSystemInformation()->SetError(LoadError());
-  objectManager_->WorkObject();
+void StgPackageScriptManager::run_frame_step() {
+  if (!is_error()) StgControlScriptManager::run_all();
+  if (is_error()) return system_controller_->get_system_information()->record_error(load_error());
+  object_manager_->work_object();
 }
 
-void StgPackageScriptManager::Render() { objectManager_->RenderObject(); }
+void StgPackageScriptManager::render_frame() { object_manager_->render_object(); }
 
 std::shared_ptr<ManagedScript> StgPackageScriptManager::create_script(int type) {
   std::shared_ptr<ManagedScript> res;
   switch (type) {
   case StgPackageScript::TYPE_PACKAGE_MAIN:
-    res = std::make_unique<StgPackageScript>(systemController_->GetPackageController());
+    res = std::make_unique<StgPackageScript>(system_controller_->get_package_controller());
     break;
   default: break;
   }
   if (res != nullptr) {
-    res->SetObjectManager(objectManager_);
-    res->SetScriptManager(this);
+    res->set_object_manager(object_manager_);
+    res->set_script_manager(this);
   }
   return res;
 }
 
-StgPackageScript::StgPackageScript(StgPackageController* packageController):
-  StgControlScript(packageController ? packageController->GetSystemController() : nullptr) {
+StgPackageScript::StgPackageScript(StgPackageController* package_controller):
+  StgControlScript(package_controller ? package_controller->get_system_controller() : nullptr) {
   register_stg_package_bindings(*this);
-  typeScript_        = TYPE_PACKAGE_MAIN;
-  packageController_ = packageController;
+  type_script_        = TYPE_PACKAGE_MAIN;
+  package_controller_ = package_controller;
 }
 
-StgStageScriptManager::StgStageScriptManager(StgStageController* stageController) {
-  stage_error.emplace([stageController] {
-    auto info = stageController->GetSystemInformation();
-    return info && info->IsError();
+StgStageScriptManager::StgStageScriptManager(StgStageController* stage_controller) {
+  stage_error.emplace([stage_controller] {
+    auto info = stage_controller->get_system_information();
+    return info && info->is_error();
   });
-  stageController_ = stageController;
-  objManager_      = stageController_->GetMainObjectManager();
+  stage_controller_ = stage_controller;
+  obj_manager_      = stage_controller_->get_main_object_manager();
   make.emplace([this](int type) { return create_script(type); });
-  on_error.emplace([this](auto const& error) { stageController_->GetSystemInformation()->SetError(error); });
-  idPlayerScript_ = ID_INVALID;
-  idItemScript_   = ID_INVALID;
-  idShotScript_   = ID_INVALID;
+  on_error.emplace([this](auto const& error) { stage_controller_->get_system_information()->record_error(error); });
+  id_player_script_ = ID_INVALID;
+  id_item_script_   = ID_INVALID;
+  id_shot_script_   = ID_INVALID;
 }
 
 StgStageScriptManager::~StgStageScriptManager() { group_.stop_loading(); }
@@ -132,43 +132,43 @@ StgStageScriptManager::~StgStageScriptManager() { group_.stop_loading(); }
 std::shared_ptr<ManagedScript> StgStageScriptManager::create_script(int type) {
   std::shared_ptr<ManagedScript> res = nullptr;
   switch (type) {
-  case StgStageScript::TYPE_STAGE : res = std::make_unique<StgStageScript>(stageController_); break;
-  case StgStageScript::TYPE_SYSTEM: res = std::make_unique<StgStageSystemScript>(stageController_); break;
-  case StgStageScript::TYPE_ITEM  : res = std::make_unique<StgStageItemScript>(stageController_); break;
-  case StgStageScript::TYPE_SHOT  : res = std::make_unique<StgStageShotScript>(stageController_); break;
-  case StgStageScript::TYPE_PLAYER: res = std::make_unique<StgStagePlayerScript>(stageController_); break;
+  case StgStageScript::TYPE_STAGE : res = std::make_unique<StgStageScript>(stage_controller_); break;
+  case StgStageScript::TYPE_SYSTEM: res = std::make_unique<StgStageSystemScript>(stage_controller_); break;
+  case StgStageScript::TYPE_ITEM  : res = std::make_unique<StgStageItemScript>(stage_controller_); break;
+  case StgStageScript::TYPE_SHOT  : res = std::make_unique<StgStageShotScript>(stage_controller_); break;
+  case StgStageScript::TYPE_PLAYER: res = std::make_unique<StgStagePlayerScript>(stage_controller_); break;
   default                         : break;
   }
-  if (res != nullptr) { res->SetScriptManager(stageController_->GetScriptManagerP()); }
+  if (res != nullptr) { res->set_script_manager(stage_controller_->get_script_manager_p()); }
   return res;
 }
 
-std::shared_ptr<ManagedScript> StgStageScriptManager::GetItemScript() {
-  if (idItemScript_ == StgControlScriptManager::ID_INVALID) return {};
-  auto res = GetScript(idItemScript_);
-  return res != nullptr && res->IsLoad() ? res : std::shared_ptr<ManagedScript>{};
+std::shared_ptr<ManagedScript> StgStageScriptManager::get_item_script() {
+  if (id_item_script_ == StgControlScriptManager::ID_INVALID) return {};
+  auto res = get_script(id_item_script_);
+  return res != nullptr && res->is_load() ? res : std::shared_ptr<ManagedScript>{};
 }
 
-std::shared_ptr<ManagedScript> StgStageScriptManager::GetShotScript() {
-  if (idShotScript_ == StgControlScriptManager::ID_INVALID) return {};
-  auto res = GetScript(idShotScript_);
-  return res != nullptr && res->IsLoad() ? res : std::shared_ptr<ManagedScript>{};
+std::shared_ptr<ManagedScript> StgStageScriptManager::get_shot_script() {
+  if (id_shot_script_ == StgControlScriptManager::ID_INVALID) return {};
+  auto res = get_script(id_shot_script_);
+  return res != nullptr && res->is_load() ? res : std::shared_ptr<ManagedScript>{};
 }
 
-void MotionState::stage_Move(bool selected) {
+void MotionState::stage_move(bool selected) {
   using Context = engine::stg::MotionContext;
   auto resolve  = [this](int id) -> Context::Point {
-    auto* obj = stage_->GetMainObjectManager()->Movement(id);
+    auto* obj = stage_->get_main_object_manager()->movement_at(id);
     if (!obj) return {};
-    return engine::stg::Position{obj->GetPositionX(), obj->GetPositionY()};
+    return engine::stg::Position{obj->get_position_x(), obj->get_position_y()};
   };
   auto player = [this]() -> Context::Point {
-    auto p = stage_->GetPlayerObject();
+    auto p = stage_->get_player_object();
     if (p == nullptr) return {};
-    return engine::stg::Position{p->GetX(), p->GetY()};
+    return engine::stg::Position{p->x_value(), p->y_value()};
   };
   auto attract = [this](unsigned id) {
-    auto& objects = stage_->GetItemManager()->Objects();
+    auto& objects = stage_->get_item_manager()->Objects();
     return bool(objects.items_.flags[objects.Index(id)].attract);
   };
   Context context{resolve, player, +[] { return true; }, attract};
@@ -184,37 +184,37 @@ struct StgStageScriptObjectManager::Batch {
   bool                                  active{};
 };
 
-auto StgStageScriptObjectManager::Extras() -> ShotExtras& { return batch_->extras; }
+auto StgStageScriptObjectManager::shot_extras() -> ShotExtras& { return batch_->extras; }
 
 static_assert(StgStageScript::OBJ_LOOSE_LASER == StgStageScript::OBJ_SHOT + int(ShotView::Beam::loose));
 static_assert(StgStageScript::OBJ_STRAIGHT_LASER == StgStageScript::OBJ_SHOT + int(ShotView::Beam::straight));
 static_assert(StgStageScript::OBJ_CURVE_LASER == StgStageScript::OBJ_SHOT + int(ShotView::Beam::curve));
 
-int StgStageScriptObjectManager::AddNormal(std::int64_t owner, bool active, ShotView::Beam form) {
+int StgStageScriptObjectManager::add_normal(std::int64_t owner, bool active, ShotView::Beam form) {
   auto pri = engine::stg::normalized_layer(
-    stageController_->GetStageInformation()->GetShotObjectPriority(), GetRenderBucketCapacity()
+    stage_controller_->get_stage_information()->get_shot_object_priority(), get_render_bucket_capacity()
   );
   return insert_shot(owner, active, pri, form);
 }
 
 int StgStageScriptObjectManager::insert_shot(std::int64_t owner, bool active, double pri, ShotView::Beam form) {
-  EnsureSpace();
+  ensure_slot_capacity();
   auto id = world_.insert(engine::world::Kind::shot);
   detach(id);
   legacy_[id] = nullptr;
   auto i      = shots_.append({id, owner, ShotView::OWNER_ENEMY, DirectGraphics::MODE_BLEND_NONE, pri, false}, form);
   world_.relocate(id, i);
-  ++totalObjectCreateCount_;
-  batch_->shot_motion.emplace_back(stageController_).BindMotion(batch_->plans, id, form == ShotView::Beam::normal);
-  if (active) ActivateObject(static_cast<int>(id), true);
+  ++total_object_create_count_;
+  batch_->shot_motion.emplace_back(stage_controller_).bind_motion(batch_->plans, id, form == ShotView::Beam::normal);
+  if (active) set_object_active(static_cast<int>(id), true);
   return int(id);
 }
 
-void StgStageScriptObjectManager::stageReleaseShot(unsigned id) {
+void StgStageScriptObjectManager::stage_release_shot(unsigned id) {
   auto  i      = Index(id);
   auto& extras = batch_->extras;
   if (auto* ref = extras.contacts.find(id)) (*ref)->retire();
-  batch_->shot_motion[i].DetachMotion(true);
+  batch_->shot_motion[i].detach_motion(true);
   shots_.erase(i);
   extras.contacts.erase(id);
   extras.records.erase(id);
@@ -224,84 +224,84 @@ void StgStageScriptObjectManager::stageReleaseShot(unsigned id) {
     extras.pending.erase(id);
     if (!world_.pinned(id, Ticket(id)))
       remaining.remaining([&](auto const& v) {
-        if (id != v.id && Same(v.id, v.ticket)) DeleteObject(v.id);
+        if (id != v.id && matches_generation(v.id, v.ticket)) delete_object(v.id);
       });
     else extras.retired.owners.push_back({id, Ticket(id), std::move(remaining)});
   }
 }
 
-void StgStageScriptObjectManager::TickShot(int id) { ShotView(*this, id).Work(); }
+void StgStageScriptObjectManager::tick_shot(int id) { ShotView(*this, id).run_frame_step(); }
 
-MotionState* StgStageScriptObjectManager::Movement(int id, Slot slot) {
+MotionState* StgStageScriptObjectManager::movement_at(int id, Slot slot) {
   if (slot.kind() == engine::world::Kind::shot) return &batch_->shot_motion[slot.row];
   if (slot.kind() == engine::world::Kind::item) return &batch_->item_motion[slot.row];
-  auto* base = Legacy(id, slot);
+  auto* base = slot_object(id, slot);
   return as_stg<MotionState>(base);
 }
 
-double StgStageScriptObjectManager::stageBodyAxis(int id, bool y, std::optional<double> set) {
-  auto const slot     = Resolve(id);
-  auto*      movement = Movement(id, slot);
+double StgStageScriptObjectManager::stage_body_axis(int id, bool y, std::optional<double> set) {
+  auto const slot     = resolve_slot(id);
+  auto*      movement = movement_at(id, slot);
   if (!movement) return 0.;
   auto& mover = *movement;
-  if (set) SetAxis(mover, slot, y, *set);
-  return y ? mover.GetPositionY() : mover.GetPositionX();
+  if (set) set_axis(mover, slot, y, *set);
+  return y ? mover.get_position_y() : mover.get_position_x();
 }
 
-void StgStageScriptObjectManager::stageCompactBodies(bool clear) {
+void StgStageScriptObjectManager::stage_compact_bodies(bool clear) {
   if (clear) {
     batch_->shot_motion.clear();
     batch_->item_motion.clear();
     batch_->extras = {};
     return;
   }
-  SweepShots(Extras().retired);
+  sweep_deleted_shots(shot_extras().retired);
   items_.compact(world_, batch_->item_motion);
   shots_.compact(world_, batch_->shot_motion);
 }
 
-int StgStageScriptObjectManager::AddItem(int type, std::int64_t owner) {
-  EnsureSpace();
+int StgStageScriptObjectManager::add_item(int type, std::int64_t owner) {
+  ensure_slot_capacity();
   auto id = world_.insert(engine::world::Kind::item);
   detach(id);
   legacy_[id]  = nullptr;
-  auto&  mover = batch_->item_motion.emplace_back(stageController_);
-  auto   info  = stageController_->GetStageInformation();
-  double pri   = engine::stg::normalized_layer(info->GetItemObjectPriority(), GetRenderBucketCapacity());
+  auto&  mover = batch_->item_motion.emplace_back(stage_controller_);
+  auto   info  = stage_controller_->get_stage_information();
+  double pri   = engine::stg::normalized_layer(info->get_item_object_priority(), get_render_bucket_capacity());
   auto   i = items_.append({id, owner, type, DirectGraphics::MODE_BLEND_ALPHA, pri, type == StgItemManager::ITEM_USER});
   world_.relocate(id, i);
-  ++totalObjectCreateCount_;
+  ++total_object_create_count_;
   auto pattern = StgMovePattern(&mover, StgMovePattern::TYPE_OTHER);
   if (type == StgItemManager::ITEM_BONUS) {
-    pattern.SetItemMoveType(StgMovePattern::MOVE_TOPLAYER);
-    items_.score[i] = info->GetGraze() / 40 * 10 + 300;
+    pattern.set_item_move_type(StgMovePattern::MOVE_TOPLAYER);
+    items_.score[i] = info->get_graze() / 40 * 10 + 300;
   } else if (type == StgItemManager::ITEM_SCORE) {
-    pattern.SetItemMoveType(StgMovePattern::MOVE_SCORE);
+    pattern.set_item_move_type(StgMovePattern::MOVE_SCORE);
     items_.flags[i].permit = false;
   } else if (type != StgItemManager::ITEM_USER) {
-    pattern.SetItemMoveType(StgMovePattern::MOVE_TOPOSITION_A);
+    pattern.set_item_move_type(StgMovePattern::MOVE_TOPOSITION_A);
     if (type == StgItemManager::ITEM_POWER || type == StgItemManager::ITEM_POWER_S) items_.score[i] = 10;
   }
-  mover.SetPattern(pattern);
-  mover.BindMotion(batch_->items, id, true);
+  mover.set_pattern(pattern);
+  mover.bind_motion(batch_->items, id, true);
   return int(id);
 }
 
-void StgStageScriptObjectManager::stageReleaseItem(unsigned row) {
-  batch_->item_motion[row].DetachMotion(true);
+void StgStageScriptObjectManager::stage_release_item(unsigned row) {
+  batch_->item_motion[row].detach_motion(true);
   items_.erase(row);
 }
 
-void StgStageScriptObjectManager::TickItem(int id) {
-  if (auto* items = stageController_ ? stageController_->GetItemManager() : nullptr) items->Tick(id);
+void StgStageScriptObjectManager::advance_item_slot(int id) {
+  if (auto* items = stage_controller_ ? stage_controller_->get_item_manager() : nullptr) items->advance_single_item(id);
 }
 
-void StgStageScriptObjectManager::stageWorkActive() {
+void StgStageScriptObjectManager::stage_work_active() {
   using namespace engine::ecs;
   auto* ctx     = context().jobs ? &context() : nullptr;
-  auto* manager = stageController_ ? stageController_->GetShotManager() : nullptr;
+  auto* manager = stage_controller_ ? stage_controller_->get_shot_manager() : nullptr;
   auto* tap     = context().trace;
-  if (!ctx || !manager || batch_->active || manager->EventsEnabled() || (tap && tap->scalar)) {
+  if (!ctx || !manager || batch_->active || manager->events_enabled() || (tap && tap->scalar)) {
     {
       bool const trace = context().trace != nullptr;
       work_active(trace, [&](unsigned id, engine::world::Handle ticket, engine::world::Kind kind, Entry& obj) {
@@ -311,18 +311,18 @@ void StgStageScriptObjectManager::stageWorkActive() {
             context().trace->body(
               id,
               ticket.generation,
-              {stageBodyAxis(static_cast<int>(id), false), stageBodyAxis(static_cast<int>(id), true)}
+              {stage_body_axis(static_cast<int>(id), false), stage_body_axis(static_cast<int>(id), true)}
             );
           int code = kind == K::sprite ? DxScript::OBJ_SPRITE_2D
                    : kind == K::shot   ? shot_type(static_cast<int>(id))
                    : kind == K::item   ? item_code
-                   : obj               ? obj->GetObjectType()
+                   : obj               ? obj->get_object_type()
                                        : -1;
           context().trace->mark(Trace::work, id, code);
         }
-        if (kind == K::shot) TickShot(static_cast<int>(id));
-        else if (kind == K::item) TickItem(static_cast<int>(id));
-        else if (obj != nullptr) obj->Work();
+        if (kind == K::shot) tick_shot(static_cast<int>(id));
+        else if (kind == K::item) advance_item_slot(static_cast<int>(id));
+        else if (obj != nullptr) obj->run_frame_step();
       });
     }
 
@@ -332,15 +332,15 @@ void StgStageScriptObjectManager::stageWorkActive() {
   auto  submit  = [&](Motion& pool, bool item) {
     auto*                pending = &pool;
     auto                 n       = pending->selected();
-    auto                 r       = manager->GetShotAutoDeleteClipRect();
+    auto                 r       = manager->get_shot_auto_delete_clip_rect();
     engine::simd::Bounds bounds{double(r.left), double(r.top), double(r.right), double(r.bottom)};
     if (item) {
       auto* graphics = &context();
       bounds         = {
         -64.,
         -std::numeric_limits<double>::infinity(),
-        graphics->GetScreenWidth() + 64.,
-        graphics->GetScreenHeight() + 64.
+        graphics->get_screen_width() + 64.,
+        graphics->get_screen_height() + 64.
       };
     }
     auto parallel = pending->run_selected(ctx->plan, bounds, ctx->jobs);
@@ -351,36 +351,36 @@ void StgStageScriptObjectManager::stageWorkActive() {
     for (auto const& ev: pending->exceptions()) {
       if (item) {
         if (Item(ev.handle.id) && pending->slot(ev.handle))
-          stageController_->GetItemManager()->Clip(static_cast<int>(ev.handle.id));
+          stage_controller_->get_item_manager()->apply_clip(static_cast<int>(ev.handle.id));
         continue;
       }
-      if (Shot(ev.handle.id) && pending->slot(ev.handle))
+      if (is_shot_slot(ev.handle.id) && pending->slot(ev.handle))
         ShotView(*this, static_cast<int>(ev.handle.id)).check_end(ev.notified);
     }
   };
   auto fallback = [&](auto index, int type, bool motion, bool body) {
     if (profile) {
       ++profile->deferred;
-      if (unsigned(type) < profile->slowTypes.size()) ++profile->slowTypes[type];
-      if (motion) ++profile->motionFallback;
+      if (unsigned(type) < profile->slow_types.size()) ++profile->slow_types[type];
+      if (motion) ++profile->motion_fallback;
     }
     if (!body) {
-      auto keep = GetObject(static_cast<int>(world_.ordered(index)));
-      if (keep != nullptr && !keep->IsDeleted()) keep->Work();
+      auto keep = get_object(static_cast<int>(world_.ordered(index)));
+      if (keep != nullptr && !keep->is_deleted()) keep->run_frame_step();
     }
   };
   auto mark = [&](auto id, int type, bool body) {
     context().trace->mark(Trace::work, id, type);
-    if (body) tap->body(id, Ticket(id).generation, {stageBodyAxis(id, false), stageBodyAxis(id, true)});
+    if (body) tap->body(id, Ticket(id).generation, {stage_body_axis(id, false), stage_body_axis(id, true)});
   };
   auto position = [](auto& moving) {
     context().trace->mark(
       Trace::position,
-      std::bit_cast<std::uint64_t>(moving.GetPositionX()),
-      std::bit_cast<std::uint64_t>(moving.GetPositionY())
+      std::bit_cast<std::uint64_t>(moving.get_position_x()),
+      std::bit_cast<std::uint64_t>(moving.get_position_y())
     );
   };
-  auto events = [&] { return manager->EventsEnabled(); };
+  auto events = [&] { return manager->events_enabled(); };
   if (profile) profile->passive += world_.size() - world_.count(false);
   engine::stg::ObjectKinds kinds{DxScript::OBJ_SPRITE_2D, item_code, StgStageScript::OBJ_SHOT};
   auto                     walk = [&]<bool trace>() {
@@ -390,86 +390,86 @@ void StgStageScriptObjectManager::stageWorkActive() {
   else walk.operator()<false>();
 }
 
-StgStageScriptObjectManager::StgStageScriptObjectManager(StgStageController* stageController) {
+StgStageScriptObjectManager::StgStageScriptObjectManager(StgStageController* stage_controller) {
   batch_ = std::make_unique<Batch>();
   device = &context();
   watch(*this);
-  retire_shot.emplace([this](unsigned id) { stageReleaseShot(id); });
-  retire_item.emplace([this](unsigned row) { stageReleaseItem(row); });
-  compact_bodies.emplace([this](bool all) { stageCompactBodies(all); });
-  active_step.emplace([this] { stageWorkActive(); });
-  body_axis.emplace([this](int id, bool y, std::optional<double> v) { return stageBodyAxis(id, y, v); });
+  retire_shot.emplace([this](unsigned id) { stage_release_shot(id); });
+  retire_item.emplace([this](unsigned row) { stage_release_item(row); });
+  compact_bodies.emplace([this](bool all) { stage_compact_bodies(all); });
+  active_step.emplace([this] { stage_work_active(); });
+  body_axis.emplace([this](int id, bool y, std::optional<double> v) { return stage_body_axis(id, y, v); });
   attached.emplace([this](Entry const& obj) {
-    if (auto* move = as_stg<MotionState>(obj.get())) move->BindMotion(batch_->plans, obj->GetObjectID(), false);
+    if (auto* move = as_stg<MotionState>(obj.get())) move->bind_motion(batch_->plans, obj->get_object_id(), false);
   });
 
   shot_code        = StgStageScript::OBJ_SHOT;
   item_code        = StgStageScript::OBJ_ITEM;
-  stageController_ = stageController;
-  SetMaxObject(256 * 256);
-  idObjPlayer_ = DxScript::ID_INVALID;
+  stage_controller_ = stage_controller;
+  set_max_object(256 * 256);
+  id_obj_player_ = DxScript::ID_INVALID;
 }
 
 StgStageScriptObjectManager::~StgStageScriptObjectManager() {
   for (unsigned id = 0; id < batch_->plans.movers.size(); ++id)
-    if (auto* ref = Extras().contacts.find(id)) (*ref)->retire();
-  if (idObjPlayer_ != DxScript::ID_INVALID) {
-    auto obj = as_stg_shared<StgPlayerObject>(GetObject(idObjPlayer_));
-    if (obj != nullptr) obj->Clear();
+    if (auto* ref = shot_extras().contacts.find(id)) (*ref)->retire();
+  if (id_obj_player_ != DxScript::ID_INVALID) {
+    auto obj = as_stg_shared<StgPlayerObject>(get_object(id_obj_player_));
+    if (obj != nullptr) obj->clear_contents();
   }
 }
 
-int StgStageScriptObjectManager::CreatePlayerObject() {
-  std::shared_ptr<StgPlayerObject> objPlayer = std::make_unique<StgPlayerObject>(stageController_);
-  idObjPlayer_                               = AddObject(objPlayer);
-  return idObjPlayer_;
+int StgStageScriptObjectManager::create_player_object() {
+  std::shared_ptr<StgPlayerObject> obj_player = std::make_unique<StgPlayerObject>(stage_controller_);
+  id_obj_player_                               = add_object(obj_player);
+  return id_obj_player_;
 }
 
-StgStageScript::StgStageScript(StgStageController* stageController):
-  StgControlScript(stageController ? stageController->GetSystemController() : nullptr) {
-  stageController_ = stageController;
-  typeScript_      = TYPE_STAGE;
+StgStageScript::StgStageScript(StgStageController* stage_controller):
+  StgControlScript(stage_controller ? stage_controller->get_system_controller() : nullptr) {
+  stage_controller_ = stage_controller;
+  type_script_      = TYPE_STAGE;
   register_stg_stage_bindings(*this);
-  if (!stageController) return;
-  std::shared_ptr<StgStageInformation> info = stageController_->GetStageInformation();
+  if (!stage_controller) return;
+  std::shared_ptr<StgStageInformation> info = stage_controller_->get_stage_information();
   if (!info) return;
-  mt_                                  = info->GetMersenneTwister();
-  scriptManager_                       = stageController_->GetScriptManagerP();
-  StgStageScriptManager* scriptManager = static_cast<StgStageScriptManager*>(scriptManager_);
-  if (scriptManager) SetObjectManager(scriptManager->GetObjectManager());
+  mt_                                  = info->get_mersenne_twister();
+  script_manager_                       = stage_controller_->get_script_manager_p();
+  StgStageScriptManager* script_manager = static_cast<StgStageScriptManager*>(script_manager_);
+  if (script_manager) set_object_manager(script_manager->get_object_manager());
 }
 
-int& StgStageScript::delay_blend() { return stageController_->GetShotManager()->delay_blend; }
+int& StgStageScript::delay_blend() { return stage_controller_->get_shot_manager()->delay_blend; }
 
-std::shared_ptr<StgStageScriptObjectManager> StgStageScript::GetStgObjectManager() {
-  if (!scriptManager_) return {};
-  StgStageScriptManager*                       scriptManager = static_cast<StgStageScriptManager*>(scriptManager_);
-  std::shared_ptr<StgStageScriptObjectManager> objectManager = scriptManager->GetObjectManager();
-  return objectManager;
+std::shared_ptr<StgStageScriptObjectManager> StgStageScript::get_stg_object_manager() {
+  if (!script_manager_) return {};
+  StgStageScriptManager*                       script_manager = static_cast<StgStageScriptManager*>(script_manager_);
+  std::shared_ptr<StgStageScriptObjectManager> object_manager = script_manager->get_object_manager();
+  return object_manager;
 }
 
-StgStageSystemScript::StgStageSystemScript(StgStageController* stageController): StgStageScript(stageController) {
-  typeScript_ = TYPE_SYSTEM;
+StgStageSystemScript::StgStageSystemScript(StgStageController* stage_controller): StgStageScript(stage_controller) {
+  type_script_ = TYPE_SYSTEM;
   register_stg_stagesystem_constants(*this);
 }
 
-StgStageItemScript::StgStageItemScript(StgStageController* stageController): StgStageScript(stageController) {
-  typeScript_ = TYPE_ITEM;
+StgStageItemScript::StgStageItemScript(StgStageController* stage_controller): StgStageScript(stage_controller) {
+  type_script_ = TYPE_ITEM;
   register_stg_stageitem_constants(*this);
 }
 
-StgStageShotScript::StgStageShotScript(StgStageController* stageController): StgStageScript(stageController) {
-  typeScript_ = TYPE_SHOT;
+StgStageShotScript::StgStageShotScript(StgStageController* stage_controller): StgStageScript(stage_controller) {
+  type_script_ = TYPE_SHOT;
   register_stg_stageshot_bindings(*this);
 }
 
-StgStagePlayerScript::StgStagePlayerScript(StgStageController* stageController): StgStageScript(stageController) {
-  typeScript_ = TYPE_PLAYER;
+StgStagePlayerScript::StgStagePlayerScript(StgStageController* stage_controller): StgStageScript(stage_controller) {
+  type_script_ = TYPE_PLAYER;
   register_stg_stageplayer_bindings(*this);
 }
 
-std::shared_ptr<StgPlayerObject> StgStageScript::PlayerForLeaf() {
-  return stageController_ ? stageController_->GetPlayerObject() : nullptr;
+std::shared_ptr<StgPlayerObject> StgStageScript::player_for_leaf() {
+  return stage_controller_ ? stage_controller_->get_player_object() : nullptr;
 }
 
 MotionState* StgStageScript::cast_motion(dx::Object* obj) noexcept { return as_stg<MotionState>(obj); }

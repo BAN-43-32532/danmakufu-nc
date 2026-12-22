@@ -218,16 +218,16 @@ auto mount_key(std::wstring const& path) -> std::wstring {
   else key = path;
   std::ranges::replace(key, L'/', L'\\');
   if (!key.empty() && key.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-    auto const srcLen = static_cast<int>(key.size());
-    auto const dstLen =
-      LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, key.data(), srcLen, nullptr, 0, nullptr, nullptr, 0);
-    if (dstLen > 0) {
-      std::wstring upper(static_cast<std::size_t>(dstLen), L'\0');
+    auto const src_len = static_cast<int>(key.size());
+    auto const dst_len =
+      LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, key.data(), src_len, nullptr, 0, nullptr, nullptr, 0);
+    if (dst_len > 0) {
+      std::wstring upper(static_cast<std::size_t>(dst_len), L'\0');
       if (
         LCMapStringEx(
-          LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, key.data(), srcLen, upper.data(), dstLen, nullptr, nullptr, 0
+          LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, key.data(), src_len, upper.data(), dst_len, nullptr, nullptr, 0
         )
-        == dstLen
+        == dst_len
       )
         return upper;
     }

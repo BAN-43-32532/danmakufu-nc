@@ -115,9 +115,9 @@ MeshInstance::draw(MeshDraw draw, std::function_ref<void(session::VertexStream, 
     if (!draw.shader) return;
     auto values = snapshot->model->matrices(draw.pose);
     if (!values || !std::in_range<int>(values->size())) return;
-    matrices.SetSize(static_cast<int>(values->size()));
+    matrices.set_size(static_cast<int>(values->size()));
     int index{};
-    for (auto const& value: *values) matrices.SetMatrix(index++, value);
+    for (auto const& value: *values) matrices.set_matrix(index++, value);
   }
   auto& device = draw.host.graphics;
   for (auto const& part: snapshot->parts) {

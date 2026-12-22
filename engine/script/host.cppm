@@ -9,7 +9,7 @@ export namespace engine::script {
 class LineMap {
  public:
   struct Entry {
-    int          lineStart_{}, lineEnd_{}, lineStartOriginal_{}, lineEndOriginal_{};
+    int          line_start_{}, line_end_{}, line_start_original_{}, line_end_original_{};
     std::wstring path_;
   };
 
@@ -288,7 +288,7 @@ class BasicCommonDataStore {
     return names_.intern(text, hint, encode);
   }
 
-  template<bool Named, bool Write>
+  template<bool Named, bool write_buffer_bytes>
   auto access(
     bool                         owner_thread,
     world::FieldSlotCache<Cell>& fc,
@@ -309,9 +309,9 @@ class BasicCommonDataStore {
       };
       auto* data = Named ? borrow(areas_.locate(cached(0, *area), false)) : current();
       fc.slot    = nullptr;
-      if (!data) return Write ? Cell{} : input;
+      if (!data) return write_buffer_bytes ? Cell{} : input;
       if (data->gate_ != gate_) other.emplace(*data->gate_);
-      slot = data->fields_.locate(cached(Named ? 1 : 0, key), Write);
+      slot = data->fields_.locate(cached(Named ? 1 : 0, key), write_buffer_bytes);
       if (!slot) return input;
       if (!other) {
         if constexpr (Named) fc.area_held = *area;
@@ -322,7 +322,7 @@ class BasicCommonDataStore {
         fc.slot       = slot;
       }
     }
-    if constexpr (Write) {
+    if constexpr (write_buffer_bytes) {
       if (!slot->shares(input)) {
         input.publish();
         *slot = input;

@@ -53,69 +53,69 @@ template<class T>
 
 class PathProperty {
  public:
-  [[nodiscard]] static std::wstring GetFileDirectory(std::wstring const& path) {
+  [[nodiscard]] static std::wstring get_file_directory(std::wstring const& path) {
     auto p = vfs::split_path(path);
     return std::wstring(p.drive) + std::wstring(p.dir);
   }
 
-  [[nodiscard]] static std::wstring GetDirectoryName(std::wstring const& path) {
-    std::wstring              dir  = ReplaceYenToSlash(GetFileDirectory(path));
+  [[nodiscard]] static std::wstring get_directory_name(std::wstring const& path) {
+    std::wstring              dir  = replace_yen_to_slash(get_file_directory(path));
     std::vector<std::wstring> strs = split(dir, L"/");
     return strs.empty() ? std::wstring{} : strs.back();
   }
 
-  [[nodiscard]] static std::wstring GetFileName(std::wstring const& path) {
+  [[nodiscard]] static std::wstring get_file_name(std::wstring const& path) {
     auto p = vfs::split_path(path);
     return std::wstring(p.name) + std::wstring(p.ext);
   }
 
-  [[nodiscard]] static std::wstring GetDriveName(std::wstring const& path) {
+  [[nodiscard]] static std::wstring get_drive_name(std::wstring const& path) {
     return std::wstring(vfs::split_path(path).drive);
   }
 
-  [[nodiscard]] static std::wstring GetFileNameWithoutExtension(std::wstring const& path) {
+  [[nodiscard]] static std::wstring get_file_name_without_extension(std::wstring const& path) {
     return std::wstring(vfs::split_path(path).name);
   }
 
-  [[nodiscard]] static std::wstring GetFileExtension(std::wstring const& path) {
+  [[nodiscard]] static std::wstring get_file_extension(std::wstring const& path) {
     return std::wstring(vfs::split_path(path).ext);
   }
 
-  [[nodiscard]] static std::wstring GetModuleName() { return GetFileNameWithoutExtension(vfs::module_path()); }
+  [[nodiscard]] static std::wstring GetModuleName() { return get_file_name_without_extension(vfs::module_path()); }
 
-  [[nodiscard]] static std::wstring ReduceModuleDirectory(std::wstring_view path) {
+  [[nodiscard]] static std::wstring reduce_module_directory(std::wstring_view path) {
     return engine::log::sanitize_path(path, GetModuleDirectory());
   }
 
-  [[nodiscard]] static std::wstring GetModuleDirectory() { return GetFileDirectory(vfs::module_path()); }
+  [[nodiscard]] static std::wstring GetModuleDirectory() { return get_file_directory(vfs::module_path()); }
 
-  [[nodiscard]] static std::wstring GetDirectoryWithoutModuleDirectory(std::wstring const& path) {
-    std::wstring res       = GetFileDirectory(path);
-    std::wstring dirModule = GetModuleDirectory();
-    if (res.starts_with(dirModule)) { res = res.substr(dirModule.size()); }
+  [[nodiscard]] static std::wstring get_directory_without_module_directory(std::wstring const& path) {
+    std::wstring res       = get_file_directory(path);
+    std::wstring dir_module = GetModuleDirectory();
+    if (res.starts_with(dir_module)) { res = res.substr(dir_module.size()); }
     return res;
   }
 
-  [[nodiscard]] static std::wstring GetPathWithoutModuleDirectory(std::wstring const& path) {
-    std::wstring dirModule = ReplaceYenToSlash(GetModuleDirectory());
-    std::wstring res       = ReplaceYenToSlash(Canonicalize(path));
-    if (res.starts_with(dirModule)) { res = res.substr(dirModule.size()); }
+  [[nodiscard]] static std::wstring get_path_without_module_directory(std::wstring const& path) {
+    std::wstring dir_module = replace_yen_to_slash(GetModuleDirectory());
+    std::wstring res       = replace_yen_to_slash(canonicalize(path));
+    if (res.starts_with(dir_module)) { res = res.substr(dir_module.size()); }
     return res;
   }
 
-  [[nodiscard]] static std::wstring GetRelativeDirectory(std::wstring const& from, std::wstring_view to);
+  [[nodiscard]] static std::wstring get_relative_directory(std::wstring const& from, std::wstring_view to);
 
-  [[nodiscard]] static std::wstring ReplaceYenToSlash(std::wstring path) {
+  [[nodiscard]] static std::wstring replace_yen_to_slash(std::wstring path) {
     std::ranges::replace(path, L'\\', L'/');
     return path;
   }
 
-  [[nodiscard]] static std::wstring Canonicalize(std::wstring const& path);
+  [[nodiscard]] static std::wstring canonicalize(std::wstring const& path);
 
-  [[nodiscard]] static std::wstring GetUnique(std::wstring srcPath) {
-    if (srcPath.empty()) return {};
-    std::ranges::replace(srcPath, L'/', L'\\');
-    return ReplaceYenToSlash(Canonicalize(srcPath));
+  [[nodiscard]] static std::wstring get_unique(std::wstring src_path) {
+    if (src_path.empty()) return {};
+    std::ranges::replace(src_path, L'/', L'\\');
+    return replace_yen_to_slash(canonicalize(src_path));
   }
 };
 class Scanner;
@@ -158,26 +158,26 @@ class Token {
     TK_GREATER,
   };
 
-  bool HasError() const { return error_ && !error_->empty(); }
+  bool has_error() const { return error_ && !error_->empty(); }
 
-  Type GetType() { return type_; }
+  Type type_code() { return type_; }
 
-  std::wstring& GetElement() { return element_; }
+  std::wstring& element_at_index() { return element_; }
 
-  std::string GetElementA();
+  std::string get_element_a();
 
-  int GetStartPointer() { return posStart_; }
+  int get_start_pointer() { return pos_start_; }
 
-  int GetEndPointer() { return posEnd_; }
+  int get_end_pointer() { return pos_end_; }
 
-  int           GetInteger();
-  double        GetReal();
-  bool          GetBoolean();
-  std::wstring  GetString();
-  std::wstring& GetIdentifier();
+  int           get_integer();
+  double        get_real();
+  bool          get_boolean();
+  std::wstring  get_string();
+  std::wstring& get_identifier();
 
-  std::string GetStringA();
-  std::string GetIdentifierA();
+  std::string get_string_a();
+  std::string get_identifier_a();
 
  protected:
   std::shared_ptr<std::wstring> error_;
@@ -189,22 +189,22 @@ class Token {
 
   Type         type_{TK_UNKNOWN};
   std::wstring element_;
-  int          posStart_{};
-  int          posEnd_{};
+  int          pos_start_{};
+  int          pos_end_{};
 };
 
 class Scanner {
   std::wstring source_;
   int          pointer_{2};
   Token        token_;
-  bool         bPermitSignNumber_{true};
-  void         skipComment();
-  void         skipSpace();
+  bool         b_permit_sign_number_{true};
+  void         skip_comment_text();
+  void         skip_space();
 
-  void raiseError(std::wstring_view text) { token_.fail(text); }
+  void signal_scan_failure(std::wstring_view text) { token_.fail(text); }
 
-  [[nodiscard]] wchar_t currentChar() const noexcept;
-  wchar_t               nextChar();
+  [[nodiscard]] wchar_t current_unit() const noexcept;
+  wchar_t               next_unit();
 
  public:
   explicit Scanner(std::span<char const> bytes);
@@ -218,32 +218,32 @@ class Scanner {
   Scanner(char const* str, int length):
     Scanner(str && length > 0 ? std::span(str, static_cast<std::size_t>(length)) : std::span<char const>{}) {}
 
-  void SetPermitSignNumber(bool enabled) { bPermitSignNumber_ = enabled; }
+  void set_permit_sign_number(bool enabled) { b_permit_sign_number_ = enabled; }
 
-  [[nodiscard]] int GetEncoding() const noexcept { return 2; }
+  [[nodiscard]] int get_encoding() const noexcept { return 2; }
 
-  Token& GetToken() { return token_; }
+  Token& current_token_view() { return token_; }
 
-  Token&             Next(bool materialize = true);
-  [[nodiscard]] bool HasNext();
+  Token&             advance_to_next(bool materialize = true);
+  [[nodiscard]] bool has_next();
 
-  void Fail(std::wstring_view text) { raiseError(text); }
+  void fail_scan(std::wstring_view text) { signal_scan_failure(text); }
 
-  [[nodiscard]] bool HasError() const { return token_.HasError(); }
+  [[nodiscard]] bool has_error() const { return token_.has_error(); }
 
-  [[nodiscard]] std::wstring const& GetErrorMessage() const { return *token_.error_; }
+  [[nodiscard]] std::wstring const& error_message_text() const { return *token_.error_; }
 
-  void              CheckType(Token& tok, Token::Type type);
-  void              CheckIdentifer(Token& tok, std::wstring_view id);
-  [[nodiscard]] int GetCurrentLine() const;
+  void              check_type(Token& tok, Token::Type type);
+  void              check_identifier(Token& tok, std::wstring_view id);
+  [[nodiscard]] int line_index_now() const;
 
-  [[nodiscard]] int GetCurrentPointer() const noexcept { return pointer_; }
+  [[nodiscard]] int get_current_pointer() const noexcept { return pointer_; }
 
-  void SetCurrentPointer(int pos);
+  void set_current_pointer(int pos);
 
-  void SetPointerBegin() { pointer_ = 2; }
+  void set_pointer_begin() { pointer_ = 2; }
 
-  [[nodiscard]] std::wstring GetString(int start, int end);
+  [[nodiscard]] std::wstring get_string(int start, int end);
 };
 
 class PropertyFile {
@@ -259,10 +259,10 @@ class PropertyFile {
 
   [[nodiscard]] auto const& issue() const noexcept { return issue_; }
 
-  [[nodiscard]] bool HasProperty(std::wstring_view key) const { return values_.contains(key); }
+  [[nodiscard]] bool has_property(std::wstring_view key) const { return values_.contains(key); }
 
-  [[nodiscard]] std::wstring GetString(std::wstring_view key, std::wstring const& fallback = {}) const;
-  [[nodiscard]] int          GetInteger(std::wstring_view key, int fallback = 0) const;
-  [[nodiscard]] double       GetReal(std::wstring_view key, double fallback = 0) const;
+  [[nodiscard]] std::wstring get_string(std::wstring_view key, std::wstring const& fallback = {}) const;
+  [[nodiscard]] int          get_integer(std::wstring_view key, int fallback = 0) const;
+  [[nodiscard]] double       get_real(std::wstring_view key, double fallback = 0) const;
 };
 }  // namespace engine::utility

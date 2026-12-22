@@ -53,26 +53,26 @@ enum token_kind : std::uint8_t {
   tk_remainder_assign,
   tk_power_assign,
   tk_range,
-  tk_ALTERNATIVE,
-  tk_ASCENT,
-  tk_BREAK,
-  tk_CASE,
-  tk_DESCENT,
-  tk_ELSE,
-  tk_FUNCTION,
-  tk_IF,
-  tk_IN,
-  tk_LET,
-  tk_LOCAL,
-  tk_LOOP,
-  tk_OTHERS,
-  tk_REAL,
-  tk_RETURN,
-  tk_SUB,
-  tk_TASK,
-  tk_TIMES,
-  tk_WHILE,
-  tk_YIELD,
+  tk_alternative,
+  tk_ascent,
+  tk_break,
+  tk_case,
+  tk_descent,
+  tk_else,
+  tk_function,
+  tk_if,
+  tk_in,
+  tk_let,
+  tk_local,
+  tk_loop,
+  tk_others,
+  tk_real_keyword,
+  tk_return,
+  tk_sub,
+  tk_task,
+  tk_times,
+  tk_while,
+  tk_yield,
 };
 
 namespace {
@@ -189,7 +189,7 @@ class Scanner {
   int          line;
 
   Scanner(char const* source, char const* end, SyntaxFeatures features): line(1), syntax(features), current(source) {
-    endPoint = end;
+    end_point = end;
     encoding = false;
     if (source != end && end - source >= 2 && source[0] == char(0xff) && source[1] == char(0xfe)) {
       encoding = true;
@@ -205,7 +205,7 @@ class Scanner {
     syntax(source.syntax),
     encoding(source.encoding),
     current(source.current),
-    endPoint(source.endPoint) {}
+    end_point(source.end_point) {}
 
   void skip();
   void advance();
@@ -215,7 +215,7 @@ class Scanner {
   SyntaxFeatures syntax;
   bool           encoding;
   char const*    current;
-  char const*    endPoint;
+  char const*    end_point;
 
   inline wchar_t current_char();
   inline wchar_t index_from_current_char(int index);
@@ -226,7 +226,7 @@ wchar_t Scanner::current_char() { return index_from_current_char(0); }
 
 wchar_t Scanner::index_from_current_char(int index) {
   auto const units = encoding ? 2 : 1;
-  if (current == endPoint || index >= (endPoint - current) / units) return 0;
+  if (current == end_point || index >= (end_point - current) / units) return 0;
   if (units == 1) return current[index];
   std::uint16_t result;
   std::memcpy(&result, current + static_cast<std::ptrdiff_t>(index) * 2, sizeof result);
@@ -235,7 +235,7 @@ wchar_t Scanner::index_from_current_char(int index) {
 }
 
 wchar_t Scanner::next_char() {
-  if (current != endPoint) current += std::min<std::ptrdiff_t>(endPoint - current, encoding ? 2 : 1);
+  if (current != end_point) current += std::min<std::ptrdiff_t>(end_point - current, encoding ? 2 : 1);
   return current_char();
 }
 
@@ -286,7 +286,7 @@ void Scanner::skip() {
 
 void Scanner::nested_token() {
   if (encoding) {
-    while (endPoint - current >= 2) {
+    while (end_point - current >= 2) {
       wchar_t ch;
       std::memcpy(&ch, current, sizeof ch);
       switch (ch) {
@@ -311,7 +311,7 @@ void Scanner::advance() {
   if (!error_message.empty()) return;
 
   wchar_t ch = current_char();
-  if (ch == L'\0' || current >= endPoint) {
+  if (ch == L'\0' || current >= end_point) {
     next = tk_end;
     return;
   }
@@ -587,109 +587,109 @@ void Scanner::advance() {
           ch    = next_char();
         } while (identifier_part(ch));
       } else {
-        auto const* pStart = current;
+        auto const* p_start = current;
         do { ch = next_char(); } while (identifier_part(ch));
-        word.assign(pStart, current);
+        word.assign(p_start, current);
       }
 
       switch (word.size()) {
       case 2:
         if (word == "if") {
-          next = tk_IF;
+          next = tk_if;
           break;
         }
         if (word == "in") {
-          next = tk_IN;
+          next = tk_in;
           break;
         }
         break;
       case 3:
         if (word == "let") {
-          next = tk_LET;
+          next = tk_let;
           break;
         }
         if (word == "sub") {
-          next = tk_SUB;
+          next = tk_sub;
           break;
         }
         if (word == "var") {
-          next = tk_LET;
+          next = tk_let;
           break;
         }
         break;
       case 4:
         if (word == "case") {
-          next = tk_CASE;
+          next = tk_case;
           break;
         }
         if (word == "else") {
-          next = tk_ELSE;
+          next = tk_else;
           break;
         }
         if (word == "loop") {
-          next = tk_LOOP;
+          next = tk_loop;
           break;
         }
         if (word == "real") {
-          next = tk_REAL;
+          next = tk_real_keyword;
           break;
         }
         if (word == "task") {
-          next = tk_TASK;
+          next = tk_task;
           break;
         }
         break;
       case 5:
         if (word == "break") {
-          next = tk_BREAK;
+          next = tk_break;
           break;
         }
         if (word == "local") {
-          next = tk_LOCAL;
+          next = tk_local;
           break;
         }
         if (word == "times") {
-          next = tk_TIMES;
+          next = tk_times;
           break;
         }
         if (word == "while") {
-          next = tk_WHILE;
+          next = tk_while;
           break;
         }
         if (word == "yield") {
-          next = tk_YIELD;
+          next = tk_yield;
           break;
         }
         break;
       case 6:
         if (word == "ascent") {
-          next = tk_ASCENT;
+          next = tk_ascent;
           break;
         }
         if (word == "others") {
-          next = tk_OTHERS;
+          next = tk_others;
           break;
         }
         if (word == "return") {
-          next = tk_RETURN;
+          next = tk_return;
           break;
         }
         break;
       case 7:
         if (word == "descent") {
-          next = tk_DESCENT;
+          next = tk_descent;
           break;
         }
         break;
       case 8:
         if (word == "function") {
-          next = tk_FUNCTION;
+          next = tk_function;
           break;
         }
         break;
       case 11:
         if (word == "alternative") {
-          next = tk_ALTERNATIVE;
+          next = tk_alternative;
           break;
         }
         break;
@@ -807,7 +807,7 @@ void Parser::register_function(NativeFunction const& func, bool external, bool c
   s.sub->arguments = static_cast<int>(func.arguments);
   if (!cached || engine->hooks_.observer.detail()) s.sub->name = func.name;
   s.sub->func            = func.func;
-  s.sub->externalBinding = external;
+  s.sub->external_binding = external;
   s.sub->numeric         = func.numeric;
   s.sub->leaf            = func.leaf;
   if (external) s.sub->effects = func.effects;
@@ -895,9 +895,9 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
       if (failed(lex2)) return;
       break;
     case tk_at      :
-    case tk_SUB     :
-    case tk_FUNCTION:
-    case tk_TASK    : {
+    case tk_sub     :
+    case tk_function:
+    case tk_task    : {
       token_kind type = lex2.next;
       lex2.advance();
       if (failed(lex2)) return;
@@ -908,8 +908,8 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
           diagnostic += L"(同じスコープで同名のルーチンが複数宣言されています)";
           return fail(diagnostic, lex2.line);
         }
-        CompiledScript::block_kind kind = (type == tk_SUB || type == tk_at) ? CompiledScript::bk_sub
-                                        : (type == tk_FUNCTION)             ? CompiledScript::bk_function
+        CompiledScript::block_kind kind = (type == tk_sub || type == tk_at) ? CompiledScript::bk_sub
+                                        : (type == tk_function)             ? CompiledScript::bk_function
                                                                             : CompiledScript::bk_microthread;
 
         symbol s;
@@ -924,9 +924,9 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
         if (kind != CompiledScript::bk_sub && lex2.next == tk_open_par) {
           lex2.advance();
           if (failed(lex2)) return;
-          while (lex2.next == tk_word || lex2.next == tk_LET || lex2.next == tk_REAL) {
+          while (lex2.next == tk_word || lex2.next == tk_let || lex2.next == tk_real_keyword) {
             ++(s.sub->arguments);
-            if (lex2.next == tk_LET || lex2.next == tk_REAL) {
+            if (lex2.next == tk_let || lex2.next == tk_real_keyword) {
               lex2.advance();
               if (failed(lex2)) return;
             }
@@ -941,8 +941,8 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
         }
       }
     } break;
-    case tk_REAL:
-    case tk_LET:
+    case tk_real_keyword:
+    case tk_let:
       lex2.advance();
       if (failed(lex2)) return;
       if (cur == 0) {
@@ -1406,7 +1406,7 @@ void Parser::parse_statements(CompiledScript::block* block) {
 
         block->codes.push_back(code(lex->line, CompiledScript::pc_call, s->sub, argc));
       }
-    } else if (lex->next == tk_LET || lex->next == tk_REAL) {
+    } else if (lex->next == tk_let || lex->next == tk_real_keyword) {
       if (!advance()) return;
 
       if (lex->next != tk_word) {
@@ -1427,12 +1427,12 @@ void Parser::parse_statements(CompiledScript::block* block) {
           lex->line, CompiledScript::pc_assign, code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
         ));
       }
-    } else if (lex->next == tk_LOCAL) {
+    } else if (lex->next == tk_local) {
       if (!advance()) return;
       parse_inline_block(block, CompiledScript::bk_normal);
       if (error) return;
       need_semicolon = false;
-    } else if (lex->next == tk_LOOP) {
+    } else if (lex->next == tk_loop) {
       if (!advance()) return;
       if (lex->next == tk_open_par) {
         parse_parentheses(block);
@@ -1450,12 +1450,12 @@ void Parser::parse_statements(CompiledScript::block* block) {
         block->codes.push_back(code(lex->line, CompiledScript::pc_loop_back, ip));
       }
       need_semicolon = false;
-    } else if (lex->next == tk_TIMES) {
+    } else if (lex->next == tk_times) {
       if (!advance()) return;
       parse_parentheses(block);
       if (error) return;
       int ip = static_cast<int>(block->codes.size());
-      if (lex->next == tk_LOOP) {
+      if (lex->next == tk_loop) {
         if (!advance()) return;
       }
       block->codes.push_back(code(lex->line, CompiledScript::pc_loop_count));
@@ -1464,12 +1464,12 @@ void Parser::parse_statements(CompiledScript::block* block) {
       block->codes.push_back(code(lex->line, CompiledScript::pc_loop_back, ip));
       block->codes.push_back(code(lex->line, CompiledScript::pc_pop));
       need_semicolon = false;
-    } else if (lex->next == tk_WHILE) {
+    } else if (lex->next == tk_while) {
       if (!advance()) return;
       int ip = static_cast<int>(block->codes.size());
       parse_parentheses(block);
       if (error) return;
-      if (lex->next == tk_LOOP) {
+      if (lex->next == tk_loop) {
         if (!advance()) return;
       }
       block->codes.push_back(code(lex->line, CompiledScript::pc_loop_if));
@@ -1477,8 +1477,8 @@ void Parser::parse_statements(CompiledScript::block* block) {
       if (error) return;
       block->codes.push_back(code(lex->line, CompiledScript::pc_loop_back, ip));
       need_semicolon = false;
-    } else if (lex->next == tk_ASCENT || lex->next == tk_DESCENT) {
-      bool back = lex->next == tk_DESCENT;
+    } else if (lex->next == tk_ascent || lex->next == tk_descent) {
+      bool back = lex->next == tk_descent;
       if (!advance()) return;
 
       if (lex->next != tk_open_par) {
@@ -1489,7 +1489,7 @@ void Parser::parse_statements(CompiledScript::block* block) {
       }
       if (!advance()) return;
 
-      if (lex->next == tk_LET || lex->next == tk_REAL) {
+      if (lex->next == tk_let || lex->next == tk_real_keyword) {
         if (!advance()) return;
       }
 
@@ -1504,7 +1504,7 @@ void Parser::parse_statements(CompiledScript::block* block) {
 
       if (!advance()) return;
 
-      if (lex->next != tk_IN) {
+      if (lex->next != tk_in) {
         std::wstring diagnostic;
         diagnostic += L"\"in\" is nessasary.\r\n";
         diagnostic += L"(inが必要です)";
@@ -1534,7 +1534,7 @@ void Parser::parse_statements(CompiledScript::block* block) {
       }
       if (!advance()) return;
 
-      if (lex->next == tk_LOOP) {
+      if (lex->next == tk_loop) {
         if (!advance()) return;
       }
 
@@ -1571,7 +1571,7 @@ void Parser::parse_statements(CompiledScript::block* block) {
       block->codes.push_back(code(lex->line, CompiledScript::pc_pop));
 
       need_semicolon = false;
-    } else if (lex->next == tk_IF) {
+    } else if (lex->next == tk_if) {
       if (!advance()) return;
       block->codes.push_back(code(lex->line, CompiledScript::pc_case_begin));
 
@@ -1580,10 +1580,10 @@ void Parser::parse_statements(CompiledScript::block* block) {
       block->codes.push_back(code(lex->line, CompiledScript::pc_case_if_not));
       parse_inline_block(block, CompiledScript::bk_normal);
       if (error) return;
-      while (lex->next == tk_ELSE) {
+      while (lex->next == tk_else) {
         if (!advance()) return;
         block->codes.push_back(code(lex->line, CompiledScript::pc_case_next));
-        if (lex->next == tk_IF) {
+        if (lex->next == tk_if) {
           if (!advance()) return;
           parse_parentheses(block);
           if (error) return;
@@ -1599,12 +1599,12 @@ void Parser::parse_statements(CompiledScript::block* block) {
 
       block->codes.push_back(code(lex->line, CompiledScript::pc_case_end));
       need_semicolon = false;
-    } else if (lex->next == tk_ALTERNATIVE) {
+    } else if (lex->next == tk_alternative) {
       if (!advance()) return;
       parse_parentheses(block);
       if (error) return;
       block->codes.push_back(code(lex->line, CompiledScript::pc_case_begin));
-      while (lex->next == tk_CASE) {
+      while (lex->next == tk_case) {
         if (!advance()) return;
 
         if (lex->next != tk_open_par) {
@@ -1646,7 +1646,7 @@ void Parser::parse_statements(CompiledScript::block* block) {
         if (error) return;
         block->codes.push_back(code(lex->line, CompiledScript::pc_case_next));
       }
-      if (lex->next == tk_OTHERS) {
+      if (lex->next == tk_others) {
         if (!advance()) return;
         block->codes.push_back(code(lex->line, CompiledScript::pc_pop));
         parse_inline_block(block, CompiledScript::bk_normal);
@@ -1656,10 +1656,10 @@ void Parser::parse_statements(CompiledScript::block* block) {
       }
       block->codes.push_back(code(lex->line, CompiledScript::pc_case_end));
       need_semicolon = false;
-    } else if (lex->next == tk_BREAK) {
+    } else if (lex->next == tk_break) {
       if (!advance()) return;
       block->codes.push_back(code(lex->line, CompiledScript::pc_break_loop));
-    } else if (lex->next == tk_RETURN) {
+    } else if (lex->next == tk_return) {
       if (!advance()) return;
       switch (lex->next) {
       case tk_end      :
@@ -1682,10 +1682,10 @@ void Parser::parse_statements(CompiledScript::block* block) {
         ));
       }
       block->codes.push_back(code(lex->line, CompiledScript::pc_break_routine));
-    } else if (lex->next == tk_YIELD) {
+    } else if (lex->next == tk_yield) {
       if (!advance()) return;
       block->codes.push_back(code(lex->line, CompiledScript::pc_yield));
-    } else if (lex->next == tk_at || lex->next == tk_SUB || lex->next == tk_FUNCTION || lex->next == tk_TASK) {
+    } else if (lex->next == tk_at || lex->next == tk_sub || lex->next == tk_function || lex->next == tk_task) {
       bool is_event = lex->next == tk_at;
 
       if (!advance()) return;
@@ -1714,8 +1714,8 @@ void Parser::parse_statements(CompiledScript::block* block) {
       if (s->sub->kind != CompiledScript::bk_sub) {
         if (lex->next == tk_open_par) {
           if (!advance()) return;
-          while (lex->next == tk_word || lex->next == tk_LET || lex->next == tk_REAL) {
-            if (lex->next == tk_LET || lex->next == tk_REAL) {
+          while (lex->next == tk_word || lex->next == tk_let || lex->next == tk_real_keyword) {
+            if (lex->next == tk_let || lex->next == tk_real_keyword) {
               if (!advance()) return;
               if (lex->next != tk_word) {
                 std::wstring diagnostic;

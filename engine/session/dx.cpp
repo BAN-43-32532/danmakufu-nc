@@ -35,7 +35,7 @@ std::shared_ptr<Mesh> dx_mesh(Ports const& ports, bool skinned) {
 }
 
 bool dx_directory(Ports const&, std::wstring const& path) {
-  auto dir = utility::PathProperty::GetFileDirectory(path);
+  auto dir = utility::PathProperty::get_file_directory(path);
   return dir.empty() || vfs::create_directories(dir);
 }
 
@@ -59,14 +59,14 @@ DxScript::DxScript(Ports const& adapters): ScriptClientBase(runtime::ClientServi
 
 void DxScript::connect(Device& context) {
   ports_              = {&context, &context, &context, &context, &context, &context, context.services};
-  objManager_->device = &context;
+  obj_manager_->device = &context;
 }
 
 DxScript::~DxScript() { clear_resources(); }
 
-int DxScript::AddObject(Entry const& obj, bool active) {
+int DxScript::add_object(Entry const& obj, bool active) {
   if (!obj) return ID_INVALID;
-  obj->idScript_ = idScript_;
-  return Objects().AddObject(obj, active);
+  obj->id_script_ = id_script_;
+  return Objects().add_object(obj, active);
 }
 }  // namespace engine::dx

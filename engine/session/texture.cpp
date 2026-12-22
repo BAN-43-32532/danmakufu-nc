@@ -3,19 +3,19 @@ import std;
 import dnc.engine.core.utility;
 
 namespace engine::runtime {
-auto TextureEntry::GetImageInfo() const -> Size {
+auto TextureEntry::get_image_info() const -> Size {
   if (loaded()) return info;
   std::scoped_lock lock(mutex);
   return info;
 }
 
-auto TextureEntry::GetWidth() const -> int {
-  auto n = GetImageInfo().Width;
+auto TextureEntry::get_width() const -> int {
+  auto n = get_image_info().Width;
   return std::in_range<int>(n) ? static_cast<int>(n) : 0;
 }
 
-auto TextureEntry::GetHeight() const -> int {
-  auto n = GetImageInfo().Height;
+auto TextureEntry::get_height() const -> int {
+  auto n = get_image_info().Height;
   return std::in_range<int>(n) ? static_cast<int>(n) : 0;
 }
 
@@ -55,7 +55,7 @@ void TextureCatalog::release(std::wstring const& name) {
 
 auto TextureCatalog::request(std::wstring path) -> Ticket {
   if (path.empty()) return {};
-  return reserve(utility::PathProperty::GetUnique(std::move(path)));
+  return reserve(utility::PathProperty::get_unique(std::move(path)));
 }
 
 auto TextureCatalog::reserve(std::wstring const& key) -> Ticket {

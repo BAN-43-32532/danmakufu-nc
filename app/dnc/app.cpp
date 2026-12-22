@@ -75,11 +75,11 @@ bool mount(rt::VfsHost& files, std::wstring const& path, std::uint64_t* confirme
     case engine::error::platform_unavailable: reason = L"platform_unavailable"; break;
     case engine::error::seek_failed         : reason = L"seek_failed"; break;
     }
-    warn(L"Archive mount failed [" + PathProperty::ReduceModuleDirectory(path) + L"] " + reason);
+    warn(L"Archive mount failed [" + PathProperty::reduce_module_directory(path) + L"] " + reason);
     return false;
   }
   auto log =
-    std::format(L"archive file entry already exists[{}]", PathProperty::ReduceModuleDirectory(conflict).c_str());
+    std::format(L"archive file entry already exists[{}]", PathProperty::reduce_module_directory(conflict).c_str());
   warn(log);
   return false;
 }
@@ -135,7 +135,7 @@ Application::Application(engine::session::EngineCore& owner, Configuration& sett
      telemetry::enabled(L"DNH_PROFILE_PROBE")}
   ),
   textures(engine::Callback<void(std::wstring const&)>([](auto const& name) {
-    journal.write(L"TextureManager: Texture released. [" + PathProperty::ReduceModuleDirectory(name) + L"]");
+    journal.write(L"TextureManager: Texture released. [" + PathProperty::reduce_module_directory(name) + L"]");
   })) {}
 
 using engine::session::Step;
@@ -186,7 +186,7 @@ bool Application::start(HWND window) {
   graphics.device.enable_debug_layer = warp;
   graphics.sprite_filter             = sprite_filter;
   graphics.present                   = present;
-  engine::session::Extent logical{config.GetScreenWidth(), config.GetScreenHeight()};
+  engine::session::Extent logical{config.get_screen_width(), config.get_screen_height()};
   RECT                    client{0, 0, logical.width, logical.height};
   if (window && !GetClientRect(window, &client)) return false;
   {
@@ -217,7 +217,7 @@ bool Application::start(HWND window) {
   if (!claim(core, Step::textures)) return false;
   files.subscribe(&textures);
   for (int i = -1; i < 3; ++i) {
-    std::wstring name = i < 0 ? game::Services::TARGET_TRANSITION : api.GetReservedRenderTargetName(i);
+    std::wstring name = i < 0 ? game::Services::TARGET_TRANSITION : api.get_reserved_render_target_name(i);
     auto         tex  = image(name, engine::dx::ImageRequest::target);
     if (!tex) return false;
     textures.add(name, tex);
@@ -276,11 +276,11 @@ void Application::connect() {
       p->deferred       += v.deferred;
       p->parallel       += v.parallel;
       p->passive        += v.passive;
-      p->motionFallback += v.motionFallback;
+      p->motion_fallback += v.motion_fallback;
       p->candidates     += v.candidates;
       p->batches        += v.batches;
-      for (std::size_t i = 0; i < std::min(v.slowTypes.size(), p->slowTypes.size()); ++i)
-        p->slowTypes[i] += v.slowTypes[i];
+      for (std::size_t i = 0; i < std::min(v.slow_types.size(), p->slow_types.size()); ++i)
+        p->slow_types[i] += v.slow_types[i];
     }
   });
 
@@ -342,7 +342,7 @@ void Application::connect() {
     if (add) clocks.add(slow);
     else clocks.remove([&](auto& s) { return s.lock() == slow; });
   });
-  api.list.emplace([](auto const& path) { return game::File::GetFilePathList(path); });
+  api.list.emplace([](auto const& path) { return game::File::get_file_path_list(path); });
   connect_assets();
 }
 

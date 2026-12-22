@@ -14,32 +14,32 @@ constexpr auto degrees(double a) noexcept -> double { return a * 180 / std::numb
 constexpr auto square(double x) noexcept -> double { return x * x; }
 }  // namespace
 
-MotionBody::~MotionBody() { DetachMotion(true); }
+MotionBody::~MotionBody() { detach_motion(true); }
 
 void MotionBody::attach_reserved_pattern(MovePattern pattern) {
-  if (!pattern_) AnglePattern();
+  if (!pattern_) angle_pattern();
   if (pattern.type_move_ == MovePattern::TYPE_ANGLE) {
-    if (pattern.speed_ == double(MovePattern::NO_CHANGE)) pattern.speed_ = GetSpeed();
-    if (pattern.ang_direction_ == double(MovePattern::NO_CHANGE)) pattern.ang_direction_ = GetDirectionAngle();
+    if (pattern.speed_ == double(MovePattern::NO_CHANGE)) pattern.speed_ = speed_value();
+    if (pattern.ang_direction_ == double(MovePattern::NO_CHANGE)) pattern.ang_direction_ = get_direction_angle();
   } else if (pattern.type_move_ == MovePattern::TYPE_XY) {
-    auto speed  = GetSpeed();
-    auto [s, c] = engine::simd::sincos(radians(GetDirectionAngle()));
+    auto speed  = speed_value();
+    auto [s, c] = engine::simd::sincos(radians(get_direction_angle()));
     if (pattern.speed_ == double(MovePattern::NO_CHANGE)) pattern.speed_ = speed * c;
     if (pattern.ang_direction_ == double(MovePattern::NO_CHANGE)) pattern.ang_direction_ = speed * s;
   }
-  SetPattern(pattern);
+  set_pattern(pattern);
 }
 
 auto MovePattern::parameter(Column col, double& fallback) -> double& {
   return resident_ ? target_->write_field(col, fallback) : fallback;
 }
 
-void MovePattern::Move(MotionContext const& context) {
+void MovePattern::apply_movement(MotionContext const& context) {
   switch (type_move_) {
-  case TYPE_XY   : MoveXY(); break;
-  case TYPE_ANGLE: MoveAngle(context); break;
-  case TYPE_LINE : MoveLine(); break;
-  default        : MoveItem(true, context); break;
+  case TYPE_XY   : move_xy(); break;
+  case TYPE_ANGLE: move_angle(context); break;
+  case TYPE_LINE : move_line(); break;
+  default        : move_item(true, context); break;
   }
 }
 
@@ -47,10 +47,10 @@ void MovePattern::activate(MotionContext const& context) {
   if (relative_id_ == -1) return;
   if (auto p = context.resolve_position(relative_id_))
     parameter(Column::angle, ang_direction_) +=
-      degrees(math::atan2(p->y - target_->GetPositionY(), p->x - target_->GetPositionX()));
+      degrees(math::atan2(p->y - target_->get_position_y(), p->x - target_->get_position_x()));
 }
 
-void MovePattern::MoveAngle(MotionContext const& context) {
+void MovePattern::move_angle(MotionContext const& context) {
   auto& local_speed            = parameter(Column::speed, speed_);
   auto& local_ang_direction    = parameter(Column::angle, ang_direction_);
   auto& local_acceleration     = parameter(Column::accel, acceleration_);
@@ -69,27 +69,27 @@ void MovePattern::MoveAngle(MotionContext const& context) {
   auto const [s, c] = engine::simd::sincos(ang);
   double sx         = local_speed * c;
   double sy         = local_speed * s;
-  double px         = target_->GetPositionX() + sx;
-  double py         = target_->GetPositionY() + sy;
+  double px         = target_->get_position_x() + sx;
+  double py         = target_->get_position_y() + sy;
 
-  target_->SetPositionX(px);
-  target_->SetPositionY(py);
+  target_->set_position_x(px);
+  target_->set_position_y(py);
 
   frame_work_++;
 }
 
-void MovePattern::MoveXY() {
+void MovePattern::move_xy() {
   auto& local_speed_x        = parameter(Column::speed, speed_);
   auto& local_speed_y        = parameter(Column::angle, ang_direction_);
   auto& local_acceleration_x = parameter(Column::accel, acceleration_);
   auto& local_acceleration_y = parameter(Column::turn, angular_velocity_);
-  auto& local_max_speedX     = parameter(Column::limit, max_speed_);
+  auto& local_max_speed_x     = parameter(Column::limit, max_speed_);
   auto& local_max_speed_y    = parameter(Column::limit_y, max_speed_y_);
 
   if (local_acceleration_x != 0) {
     local_speed_x += local_acceleration_x;
-    if (local_acceleration_x > 0) local_speed_x = std::min(local_speed_x, local_max_speedX);
-    if (local_acceleration_x < 0) local_speed_x = std::max(local_speed_x, local_max_speedX);
+    if (local_acceleration_x > 0) local_speed_x = std::min(local_speed_x, local_max_speed_x);
+    if (local_acceleration_x < 0) local_speed_x = std::max(local_speed_x, local_max_speed_x);
   }
   if (local_acceleration_y != 0) {
     local_speed_y += local_acceleration_y;
@@ -97,16 +97,16 @@ void MovePattern::MoveXY() {
     if (local_acceleration_y < 0) local_speed_y = std::max(local_speed_y, local_max_speed_y);
   }
 
-  double px = target_->GetPositionX() + local_speed_x;
-  double py = target_->GetPositionY() + local_speed_y;
+  double px = target_->get_position_x() + local_speed_x;
+  double py = target_->get_position_y() + local_speed_y;
 
-  target_->SetPositionX(px);
-  target_->SetPositionY(py);
+  target_->set_position_x(px);
+  target_->set_position_y(py);
 
   frame_work_++;
 }
 
-auto MovePattern::GetSpeed() const -> double {
+auto MovePattern::speed_value() const -> double {
   if (type_move_ == TYPE_OTHER) return 0.;
   auto x = resident_ ? target_->read_field(Column::speed, speed_) : speed_;
   if (type_move_ != TYPE_XY) return x;
@@ -114,7 +114,7 @@ auto MovePattern::GetSpeed() const -> double {
   return std::sqrt(x * x + y * y);
 }
 
-auto MovePattern::GetDirectionAngle() const -> double {
+auto MovePattern::get_direction_angle() const -> double {
   if (type_move_ == TYPE_OTHER) return 0.;
   auto y = resident_ ? target_->read_field(Column::angle, ang_direction_) : ang_direction_;
   if (type_move_ != TYPE_XY) return y;
@@ -122,25 +122,25 @@ auto MovePattern::GetDirectionAngle() const -> double {
   return degrees(::engine::math::atan2(y, x));
 }
 
-void MovePattern::MoveLine() {
+void MovePattern::move_line() {
   if (type_line_ == LineKind::speed || type_line_ == LineKind::frame) {
     double ang        = radians(ang_direction_);
     auto const [s, c] = engine::simd::sincos(ang);
     double sx         = speed_ * c;
     double sy         = speed_ * s;
-    double px         = target_->GetPositionX() + sx;
-    double py         = target_->GetPositionY() + sy;
+    double px         = target_->get_position_x() + sx;
+    double py         = target_->get_position_y() + sy;
 
-    target_->SetPositionX(px);
-    target_->SetPositionY(py);
+    target_->set_position_x(px);
+    target_->set_position_y(py);
     frame_stop_--;
     if (frame_stop_ <= 0) {
       type_line_ = LineKind::none;
       speed_     = 0;
     }
   } else if (type_line_ == LineKind::weight) {
-    double nx   = target_->GetPositionX();
-    double ny   = target_->GetPositionY();
+    double nx   = target_->get_position_x();
+    double ny   = target_->get_position_y();
     double dist = std::sqrt(square(to_x_ - nx) + square(to_y_ - ny));
     if (dist < 1 || !std::isfinite(dist) || weight_ <= 0 || !std::isfinite(weight_)) {
       type_line_ = LineKind::none;
@@ -152,22 +152,22 @@ void MovePattern::MoveLine() {
       auto const [s, c] = engine::simd::sincos(ang);
       double sx         = speed_ * c;
       double sy         = speed_ * s;
-      double px         = target_->GetPositionX() + sx;
-      double py         = target_->GetPositionY() + sy;
-      target_->SetPositionX(px);
-      target_->SetPositionY(py);
+      double px         = target_->get_position_x() + sx;
+      double py         = target_->get_position_y() + sy;
+      target_->set_position_x(px);
+      target_->set_position_y(py);
     }
   }
 }
 
 // Keep the positional script ABI for line commands.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void MovePattern::SetAtSpeed(double tx, double ty, double speed) {
+void MovePattern::set_at_speed(double tx, double ty, double speed) {
   type_line_    = LineKind::speed;
   to_x_         = tx;
   to_y_         = ty;
-  double nx     = target_->GetPositionX();
-  double ny     = target_->GetPositionY();
+  double nx     = target_->get_position_x();
+  double ny     = target_->get_position_y();
   double dist   = std::sqrt(square(tx - nx) + square(ty - ny));
   double frames = speed > 0 && std::isfinite(speed) ? dist / speed : -1.;
   if (!(frames >= 0 && frames < double(std::numeric_limits<int>::max()) + 1)) {
@@ -182,12 +182,12 @@ void MovePattern::SetAtSpeed(double tx, double ty, double speed) {
 
 // Keep the positional script ABI for line commands.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void MovePattern::SetAtFrame(double tx, double ty, double frame) {
+void MovePattern::set_at_frame(double tx, double ty, double frame) {
   type_line_  = LineKind::frame;
   to_x_       = tx;
   to_y_       = ty;
-  double nx   = target_->GetPositionX();
-  double ny   = target_->GetPositionY();
+  double nx   = target_->get_position_x();
+  double ny   = target_->get_position_y();
   double dist = std::sqrt(square(tx - nx) + square(ty - ny));
   speed_      = frame > 0 && frame < double(std::numeric_limits<int>::max()) + 1 ? dist / frame : -1.;
   if (!(speed_ >= 0) || !std::isfinite(speed_)) {
@@ -201,7 +201,7 @@ void MovePattern::SetAtFrame(double tx, double ty, double frame) {
 
 // Keep the positional script ABI for line commands.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void MovePattern::SetAtWait(double tx, double ty, double weight, double max_speed) {
+void MovePattern::set_at_wait(double tx, double ty, double weight, double max_speed) {
   type_line_ = LineKind::weight;
   to_x_      = tx;
   to_y_      = ty;
@@ -214,8 +214,8 @@ void MovePattern::SetAtWait(double tx, double ty, double weight, double max_spee
   }
   weight_        = weight;
   max_speed_     = max_speed;
-  double nx      = target_->GetPositionX();
-  double ny      = target_->GetPositionY();
+  double nx      = target_->get_position_x();
+  double ny      = target_->get_position_y();
   speed_         = max_speed_;
   ang_direction_ = degrees(::engine::math::atan2(ty - ny, tx - nx));
 }
@@ -224,10 +224,10 @@ MotionBody::MotionBody(MotionBody&& other) noexcept: MotionBody() { *this = std:
 
 auto MotionBody::operator=(MotionBody&& other) noexcept -> MotionBody& {
   if (this == &other) return *this;
-  DetachMotion(true);
+  detach_motion(true);
   slot_             = std::exchange(other.slot_, Address{});
-  posX_             = other.posX_;
-  posY_             = other.posY_;
+  pos_x_             = other.pos_x_;
+  pos_y_             = other.pos_y_;
   frame_pattern_    = other.frame_pattern_;
   current_          = other.current_;
   current_.target_  = this;
@@ -243,14 +243,14 @@ auto MotionBody::operator=(MotionBody&& other) noexcept -> MotionBody& {
 }
 
 void MotionBody::bind(MotionWorld& store, unsigned id, bool integrate) {
-  DetachMotion();
+  detach_motion();
   if (id >= store.movers.size()) store.movers.resize(std::size_t{id} + 1);
-  if (auto* prior = store.movers[id]) prior->DetachMotion();
+  if (auto* prior = store.movers[id]) prior->detach_motion();
   store.movers[id]  = this;
   motion_id_        = id;
   domain_           = &store;
   resident_allowed_ = integrate;
-  RefreshMotion();
+  refresh_motion();
 }
 
 auto MotionBody::plan_due() const -> bool { return pending_ && domain_->plans.due(motion_id_, frame_pattern_); }
@@ -272,12 +272,12 @@ void MotionBody::step(MotionContext const& context) {
     pending_  = domain_->plans.pending(motion_id_);
     if (next) attach_reserved_pattern(*next);
   }
-  pattern_->Move(context);
+  pattern_->apply_movement(context);
   ++frame_pattern_;
 }
 
 auto MotionBody::read_field(Column column, double fallback) const noexcept -> double {
-  if (Bound()) {
+  if (is_bound_to_slot()) {
     auto const& pool = domain_->motion;
     if (auto const* s = pool.slot({slot_.id, slot_.generation})) return pool.read(*s, static_cast<ecs::Field>(column));
   }
@@ -285,7 +285,7 @@ auto MotionBody::read_field(Column column, double fallback) const noexcept -> do
 }
 
 auto MotionBody::write_field(Column column, double& fallback) -> double& {
-  if (Bound()) {
+  if (is_bound_to_slot()) {
     auto& pool = domain_->motion;
     if (auto const* s = pool.slot({slot_.id, slot_.generation})) return pool.field(*s, static_cast<ecs::Field>(column));
   }
@@ -293,13 +293,13 @@ auto MotionBody::write_field(Column column, double& fallback) -> double& {
 }
 
 void MotionBody::release_slot() {
-  if (!Bound()) return;
+  if (!is_bound_to_slot()) return;
   auto&               pool = domain_->motion;
   engine::ecs::Handle h{slot_.id, slot_.generation};
   if (auto* s = pool.slot(h)) {
     using engine::ecs::Field;
-    posX_                = pool.read(*s, Field::x);
-    posY_                = pool.read(*s, Field::y);
+    pos_x_                = pool.read(*s, Field::x);
+    pos_y_                = pool.read(*s, Field::y);
     // Preserve exact lane values when changing the resident mode.
     auto* p              = &current_;
     p->speed_            = pool.read(*s, Field::speed);
@@ -319,7 +319,7 @@ void MotionBody::detach(bool dying) {
   if (pending_) domain_->plans.erase(motion_id_);
   pending_                    = false;
   domain_->movers[motion_id_] = nullptr;
-  if (dying && Bound()) {
+  if (dying && is_bound_to_slot()) {
     domain_->motion.erase({slot_.id, slot_.generation});
     slot_              = {};
     current_.resident_ = false;
@@ -327,13 +327,13 @@ void MotionBody::detach(bool dying) {
   domain_ = nullptr;
 }
 
-void MotionBody::SetPattern(MovePattern pattern) {
+void MotionBody::set_pattern(MovePattern pattern) {
   release_slot();
   current_           = pattern;
   current_.target_   = this;
   current_.resident_ = false;
   pattern_           = &current_;
-  RefreshMotion();
+  refresh_motion();
 }
 
 void MotionBody::refresh() {
@@ -349,24 +349,24 @@ void MotionBody::refresh() {
   auto h = domain_->motion.append(
     motion_id_,
     kind,
-    {posX_, posY_, p->speed_, p->ang_direction_, p->acceleration_, p->angular_velocity_, p->max_speed_, p->max_speed_y_}
+    {pos_x_, pos_y_, p->speed_, p->ang_direction_, p->acceleration_, p->angular_velocity_, p->max_speed_, p->max_speed_y_}
   );
   slot_        = {h.id, h.generation};
   p->resident_ = true;
 }
 
-void MovePattern::SetItemMoveType(int type) {
+void MovePattern::set_item_move_type(int type) {
   if (type == item_mode_) return;
   item_mode_ = type;
-  if (target_ && target_->GetPattern() == this) target_->RefreshMotion();
+  if (target_ && target_->get_pattern() == this) target_->refresh_motion();
 }
 
-void MovePattern::MoveItem(bool integrate, MotionContext const& context) {
+void MovePattern::move_item(bool integrate, MotionContext const& context) {
   auto&  velocity          = parameter(Column::speed, speed_);
   auto&  direction_degrees = parameter(Column::angle, ang_direction_);
   bool   attract           = context.attracted(target_->motion_id_);
-  double px                = target_->GetPositionX();
-  double py                = target_->GetPositionY();
+  double px                = target_->get_position_x();
+  double py                = target_->get_position_y();
   if (item_mode_ == MOVE_TOPLAYER || attract) {
     velocity    = 8;
     auto player = context.player_position();
@@ -374,14 +374,14 @@ void MovePattern::MoveItem(bool integrate, MotionContext const& context) {
     double angle      = math::atan2(player->y - py, player->x - px);
     direction_degrees = degrees(angle);
   } else if (item_mode_ == MOVE_TOPOSITION_A) {
-    double tarX = px;
-    double tarY = py;
+    double tar_x = px;
+    double tar_y = py;
 
     double to_x = pos_to_.x;
     double to_y = pos_to_.y;
-    velocity    = std::sqrt(square(to_x - tarX) + square(to_y - tarY)) / 16;
+    velocity    = std::sqrt(square(to_x - tar_x) + square(to_y - tar_y)) / 16;
 
-    double angle      = ::engine::math::atan2(to_y - tarY, to_x - tarX);
+    double angle      = ::engine::math::atan2(to_y - tar_y, to_x - tar_x);
     direction_degrees = degrees(angle);
     if (frame_ == 60) {
       velocity          = 0;
@@ -402,13 +402,13 @@ void MovePattern::MoveItem(bool integrate, MotionContext const& context) {
     auto const direction = engine::simd::sincos(radians(direction_degrees));
     double     sx        = velocity * direction.cosine;
     double     sy        = velocity * direction.sine;
-    px                   = target_->GetPositionX() + sx;
-    py                   = target_->GetPositionY() + sy;
-    target_->SetPositionX(px);
-    target_->SetPositionY(py);
+    px                   = target_->get_position_x() + sx;
+    py                   = target_->get_position_y() + sy;
+    target_->set_position_x(px);
+    target_->set_position_y(py);
   }
 
   frame_++;
-  if (item_mode_ == MOVE_DOWN && !target_->Bound()) target_->RefreshMotion();
+  if (item_mode_ == MOVE_DOWN && !target_->is_bound_to_slot()) target_->refresh_motion();
 }
 }  // namespace engine::stg

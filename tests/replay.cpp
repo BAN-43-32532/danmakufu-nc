@@ -2,7 +2,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <windows.h>
-#undef GetUserName
+#undef get_user_name
 import dnc.engine.core.types;
 import dnc.engine.core.record;
 import dnc.engine.core.utility;
@@ -48,7 +48,7 @@ void write_bytes(fs::path const& path, std::string_view raw) {
 }
 void reject(fs::path const& path, std::string_view raw) {
   write_bytes(path, raw);
-  check(ReplayInformation::CreateFromFile(path.wstring()) == NULL);
+  check(ReplayInformation::create_from_file(path.wstring()) == NULL);
 }
 
 void malformed(fs::path const& valid, fs::path const& bad) {
@@ -106,13 +106,13 @@ void nonfinite_floats(fs::path const& valid, fs::path const& bad) {
 }
 
 void replay_name_truncation() {
-  auto info1 = ScriptInformation::CreateScriptInformation(
+  auto info1 = ScriptInformation::create_script_information(
     L"test.dnh", L"", "#TouhouDanmakufu[Single]\n#ID[\"1234567\xf0\x9f\x8c\x9f" "9\"]\n", true);
-  check(info1 != NULL && info1->GetID() == L"1234567\U0001f31f9");
-  check(info1->GetReplayName() == L"1234567\U0001f31f");
-  auto info2 = ScriptInformation::CreateScriptInformation(
+  check(info1 != NULL && info1->id_value() == L"1234567\U0001f31f9");
+  check(info1->get_replay_name() == L"1234567\U0001f31f");
+  auto info2 = ScriptInformation::create_script_information(
     L"test.dnh", L"", "#TouhouDanmakufu[Single]\n#ID[\"12345678\xf0\x9f\x8c\x9f\"]\n", true);
-  check(info2 != NULL && info2->GetReplayName() == L"12345678");
+  check(info2 != NULL && info2->get_replay_name() == L"12345678");
 }
 
 void config_recovery() {
@@ -131,7 +131,7 @@ void config_recovery() {
   } main_guard(cfgPath), native_guard(native);
 
   DnhConfiguration cfg(PathProperty::GetModuleDirectory());
-  check(!cfg.LoadConfigFile() && !fs::exists(cfgPath) && !fs::exists(native));
+  check(!cfg.load_config_file() && !fs::exists(cfgPath) && !fs::exists(native));
   cfg.SetWindowSize(2);
   cfg.graphics["sprite_filter"] = "point";
   cfg.graphics["cas_sharpness"] = "32";
@@ -140,50 +140,50 @@ void config_recovery() {
   check(cfg.SaveConfigFile(false));
   auto const graphics = cfg.graphics;
   RecordBuffer legacy;
-  check(legacy.ReadFromFile(native.wstring()) && legacy.GetEntryCount() == 10);
+  check(legacy.read_from_file(native.wstring()) && legacy.get_entry_count() == 10);
   for (auto name : {"version", "modeScreen", "sizeWindow", "fpsType", "padIndex", "mapKey_size",
-                    "mapKey", "bLogWindow", "bLogFile", "bMouseVisible"}) check(legacy.IsExists(name));
+                    "mapKey", "bLogWindow", "bLogFile", "bMouseVisible"}) check(legacy.is_exists(name));
   RecordBuffer full;
-  check(full.ReadFromFile(cfgPath.wstring()) && full.GetEntryCount() == 10 + std::ssize(graphics));
-  check(full.GetEntryCount() == 25 && full.IsExists("sprite_filter") && !full.IsExists("preset"));
-  for (auto const& [name, setting] : graphics) check(full.IsExists(name));
+  check(full.read_from_file(cfgPath.wstring()) && full.get_entry_count() == 10 + std::ssize(graphics));
+  check(full.get_entry_count() == 25 && full.is_exists("sprite_filter") && !full.is_exists("preset"));
+  for (auto const& [name, setting] : graphics) check(full.is_exists(name));
   check(fs::last_write_time(cfgPath) >= fs::last_write_time(native));
 
   fs::remove(native);
   fs::rename(cfgPath, native);
   auto const prior = bytes(native);
   DnhConfiguration migrated(PathProperty::GetModuleDirectory());
-  check(migrated.LoadConfigFile() && migrated.GetWindowSize() == 2 && migrated.graphics == graphics);
+  check(migrated.load_config_file() && migrated.GetWindowSize() == 2 && migrated.graphics == graphics);
   check(!fs::exists(cfgPath) && migrated.SaveConfigFile(true) && bytes(native) == prior);
   auto newer = [&] { fs::last_write_time(native, fs::last_write_time(cfgPath) + std::chrono::seconds(5)); };
-  legacy.SetRecordAsInteger("sizeWindow", 4);
-  legacy.SetRecordAsInteger("fpsType", 1);
-  legacy.SetRecordAsInteger("modeScreen", fullscreen);
-  legacy.SetRecordAsInteger("padIndex", 2);
-  legacy.SetRecordAsBoolean("bLogWindow", true);
-  legacy.SetRecordAsBoolean("bLogFile", true);
-  legacy.SetRecordAsBoolean("bMouseVisible", false);
-  legacy.SetRecordAsStringA("cas_sharpness", "99");
-  auto& keys = legacy.GetEntry("mapKey")->GetBufferRef();
-  keys.Seek(2 * sizeof(int));
-  keys.WriteInteger(33);
-  check(legacy.WriteToFile(native.wstring()));
+  legacy.set_record_as_integer("sizeWindow", 4);
+  legacy.set_record_as_integer("fpsType", 1);
+  legacy.set_record_as_integer("modeScreen", fullscreen);
+  legacy.set_record_as_integer("padIndex", 2);
+  legacy.set_record_as_boolean("bLogWindow", true);
+  legacy.set_record_as_boolean("bLogFile", true);
+  legacy.set_record_as_boolean("bMouseVisible", false);
+  legacy.set_record_as_string_a("cas_sharpness", "99");
+  auto& keys = legacy.get_entry("mapKey")->get_buffer_ref();
+  keys.seek_position(2 * sizeof(int));
+  keys.write_integer(33);
+  check(legacy.write_to_file(native.wstring()));
   fs::last_write_time(native, fs::last_write_time(cfgPath));
-  check(migrated.LoadConfigFile() && migrated.GetWindowSize() == 2);
+  check(migrated.load_config_file() && migrated.GetWindowSize() == 2);
   newer();
-  check(migrated.LoadConfigFile() && migrated.GetWindowSize() == 4 && migrated.GetFpsType() == 1);
+  check(migrated.load_config_file() && migrated.GetWindowSize() == 4 && migrated.GetFpsType() == 1);
   check(migrated.GetScreenMode() == fullscreen && migrated.GetPadIndex() == 2);
   check(migrated.IsLogWindow() && migrated.IsLogFile() && !migrated.IsMouseVisible());
   check(migrated.key(0)->GetKeyCode() == 33 && migrated.graphics == graphics);
   check(migrated.SaveConfigFile(true));
   write_bytes(native, "broken legacy");
   newer();
-  check(migrated.LoadConfigFile() && migrated.GetWindowSize() == 4 && migrated.graphics == graphics);
+  check(migrated.load_config_file() && migrated.GetWindowSize() == 4 && migrated.graphics == graphics);
   check(migrated.SaveConfigFile(false));
   write_bytes(cfgPath, "corrupt-config");
   DnhConfiguration damaged(PathProperty::GetModuleDirectory());
-  check(!damaged.LoadConfigFile() && !damaged.SaveConfigFile(true) && bytes(cfgPath) == "corrupt-config");
-  check(damaged.SaveConfigFile(false) && damaged.LoadConfigFile() && damaged.SaveConfigFile(true));
+  check(!damaged.load_config_file() && !damaged.SaveConfigFile(true) && bytes(cfgPath) == "corrupt-config");
+  check(damaged.SaveConfigFile(false) && damaged.load_config_file() && damaged.SaveConfigFile(true));
   // A failed first replacement must leave the primary untouched. A failed
   // second replacement must report failure even if the native file was saved.
   damaged.SetWindowSize(3);
@@ -192,8 +192,8 @@ void config_recovery() {
     auto lock = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     check(lock != INVALID_HANDLE_VALUE && !damaged.SaveConfigFile(false));
     check(CloseHandle(lock) && bytes(cfgPath) == before);
-    check(legacy.ReadFromFile(native.wstring()) && legacy.GetEntryCount() == 10);
-    check(legacy.GetRecordAsInteger("sizeWindow") == (target == native ? 0 : 3));
+    check(legacy.read_from_file(native.wstring()) && legacy.get_entry_count() == 10);
+    check(legacy.get_record_as_integer("sizeWindow") == (target == native ? 0 : 3));
   }
   check(damaged.SaveConfigFile(false));
   for (auto [key, badVal]:
@@ -203,11 +203,11 @@ void config_recovery() {
         std::pair{"fpsType", 4},
         std::pair{"padIndex", 4}}) {
     RecordBuffer rec;
-    check(rec.ReadFromFile(cfgPath.wstring()));
-    rec.SetRecordAsInteger(key, badVal);
-    check(rec.WriteToFile(cfgPath.wstring()));
+    check(rec.read_from_file(cfgPath.wstring()));
+    rec.set_record_as_integer(key, badVal);
+    check(rec.write_to_file(cfgPath.wstring()));
     DnhConfiguration probe(PathProperty::GetModuleDirectory());
-    check(!probe.LoadConfigFile());
+    check(!probe.load_config_file());
     check(probe.SaveConfigFile(false));
   }
 }
@@ -217,55 +217,55 @@ void keys(RecordBuffer& rec) {
   auto* key = &storage;
   std::map<int,VirtualKey*> mapped{{7,key}};
   KeyReplayManager writer, player;
-  auto sample = [&](int id){return mapped.contains(id)?mapped.at(id)->GetKeyState():KEY_FREE;};
-  auto apply = [&](int id,int state){if(mapped.contains(id))mapped.at(id)->SetKeyState(state);};
+  auto sample = [&](int id){return mapped.contains(id)?mapped.at(id)->get_key_state():KEY_FREE;};
+  auto apply = [&](int id,int state){if(mapped.contains(id))mapped.at(id)->set_key_state(state);};
   auto target = [&](int code){return std::ranges::any_of(player.targets(),[&](int id){return mapped.contains(id)&&mapped.at(id)->GetKeyCode()==code;});};
   writer.add(7);
   writer.add(7);
-  key->SetKeyState(KEY_PUSH);
+  key->set_key_state(KEY_PUSH);
   writer.update(false,sample,apply);
-  key->SetKeyState(KEY_HOLD);
+  key->set_key_state(KEY_HOLD);
   writer.update(false,sample,apply);
   writer.add(7);
   writer.update(false,sample,apply);
   check(writer.write(rec));
-  check(rec.GetRecordAsInteger("count") == 2 && rec.GetEntrySize("data") == 24);
+  check(rec.get_record_as_integer("count") == 2 && rec.get_entry_size("data") == 24);
   player.add(7);
   player.add(88);
   check(player.read(rec));
   check(!target(99));
   player.update(true,sample,apply);
-  check(key->GetKeyState() == KEY_PUSH);
+  check(key->get_key_state() == KEY_PUSH);
   // Paused stage does not advance keys. The next logical tick consumes HOLD.
   player.add(7);
   player.update(true,sample,apply);
-  check(key->GetKeyState() == KEY_HOLD);
+  check(key->get_key_state() == KEY_HOLD);
   mapped.erase(7);
   check(!target(55));
   player.update(true,sample,apply);
   mapped.emplace(7,key);
-  key->SetKeyState(KEY_FREE);
+  key->set_key_state(KEY_FREE);
   player.update(true,sample,apply);
-  check(key->GetKeyState() == KEY_HOLD);  // no synthetic release at EOF
+  check(key->get_key_state() == KEY_HOLD);  // no synthetic release at EOF
   RecordBuffer bad;
   int          raw[] = {7, 0, KEY_PUSH, 7, 0, KEY_HOLD};
-  bad.SetRecord("data", raw, sizeof(raw));
+  bad.set_record("data", raw, sizeof(raw));
   for (int count: {-1, INT_MAX, 0, 1, 3}) {
-    bad.SetRecordAsInteger("count", count);
+    bad.set_record_as_integer("count", count);
     check(!player.read(bad));
   }
-  bad.SetRecordAsInteger("count", 2);
+  bad.set_record_as_integer("count", 2);
   check(player.read(bad));  // old duplicate targets, last state wins
   player.update(true,sample,apply);
-  check(key->GetKeyState() == KEY_HOLD);
+  check(key->get_key_state() == KEY_HOLD);
   raw[5] = 5;
-  bad.SetRecord("data", raw, sizeof(raw));
+  bad.set_record("data", raw, sizeof(raw));
   check(!player.read(bad));
   raw[5] = 0;
   raw[1] = 1;
-  bad.SetRecord("data", raw, sizeof(raw));
+  bad.set_record("data", raw, sizeof(raw));
   check(!player.read(bad));
-  bad.SetRecord("data", raw, sizeof(raw) - 1);
+  bad.set_record("data", raw, sizeof(raw) - 1);
   check(!player.read(bad));
 }
 
@@ -274,52 +274,52 @@ void roundtrip(fs::path const& root) {
   auto                     dir    = root / "replay";
   auto                     path   = dir / "Game_replay01.dat";
   ReplayInformationManager list;
-  list.UpdateInformationList(script);
-  check(list.GetIndexList().empty());
+  list.update_information_list(script);
+  check(list.get_index_list().empty());
   ReplayInformation source;
-  check(source.GetStageData(42) == NULL && source.GetStageIndexList().empty());
-  check(source.SaveToFile(script, 1));
+  check(source.get_stage_data(42) == NULL && source.get_stage_index_list().empty());
+  check(source.save_to_file(script, 1));
   auto read = [&] {
-    auto r = ReplayInformation::CreateFromFile(path.wstring());
+    auto r = ReplayInformation::create_from_file(path.wstring());
     check(r != NULL);
     return r;
   };
-  check(read()->GetStageIndexList().empty());
+  check(read()->get_stage_index_list().empty());
   std::shared_ptr<Stage> stage = std::make_unique<Stage>();
-  source.SetStageData(4, stage);
-  check(source.SaveToFile(script, 1));
-  auto zero = read()->GetStageData(4);
-  check(zero != NULL && zero->GetEndFrame() == 0 && zero->GetFramePerSecond(0) == 0);
-  keys(*stage->GetReplayKeyRecord());
-  stage->SetRandSeed(-17);
-  stage->SetEndFrame(3);
-  stage->AddFramePerSecond(59.94f);
-  stage->SetStartScore(12345678901LL);
-  stage->SetLastScore(12345678902LL);
-  stage->SetPlayerLife(3.5);
-  stage->SetGraze(112);
-  auto*                           types      = ScriptClientBase::GetDefaultScriptTypeManager();
+  source.set_stage_data(4, stage);
+  check(source.save_to_file(script, 1));
+  auto zero = read()->get_stage_data(4);
+  check(zero != NULL && zero->get_end_frame() == 0 && zero->get_frame_per_second(0) == 0);
+  keys(*stage->get_replay_key_record());
+  stage->set_rand_seed(-17);
+  stage->set_end_frame(3);
+  stage->add_frame_per_second(59.94f);
+  stage->set_start_score(12345678901LL);
+  stage->set_last_score(12345678902LL);
+  stage->set_player_life(3.5);
+  stage->set_graze(112);
+  auto*                           types      = ScriptClientBase::get_default_script_type_manager();
   std::shared_ptr<ScriptCommonData> area       = std::make_unique<ScriptCommonData>();
   auto                            stringType = types->get_array_type(types->get_char_type());
-  area->SetValue("note", value(stringType, std::wstring(L"保存\U0001f31f")));
-  area->SetValue("empty", value(stringType, std::wstring{}));
-  area->SetValue("flag", value(types->get_boolean_type(), true));
-  stage->SetCommonData("level", area);
-  source.SetUserData("total", value(types->get_real_type(), 123.5));
-  source.SetUserName(L"canonical");
-  source.SetComment(L"text");
-  source.SetStageData(9, std::make_unique<Stage>());
-  check(source.SaveToFile(script, 1));
+  area->set_value("note", value(stringType, std::wstring(L"保存\U0001f31f")));
+  area->set_value("empty", value(stringType, std::wstring{}));
+  area->set_value("flag", value(types->get_boolean_type(), true));
+  stage->set_common_data("level", area);
+  source.set_user_data("total", value(types->get_real_type(), 123.5));
+  source.set_user_name(L"canonical");
+  source.set_comment(L"text");
+  source.set_stage_data(9, std::make_unique<Stage>());
+  check(source.save_to_file(script, 1));
   auto r = read();
-  check(r->GetStageIndexList() == std::vector<int>({4, 9}));
-  auto out = r->GetStageData(4);
-  check(out->GetRandSeed() == -17 && out->GetEndFrame() == 3 && out->GetFramePerSecond(0) == 59);
-  check(out->GetStartScore() == 12345678901LL && out->GetLastScore() == 12345678902LL && out->GetGraze() == 112);
-  check(out->GetPlayerLife() == 3.5 && r->GetUserData("total").as_real() == 123.5);
-  auto snapshot = out->GetCommonData("level");
-  check(snapshot->GetValue("note").as_string() == L"保存\U0001f31f" && snapshot->GetValue("flag").as_boolean());
-  check(snapshot->GetValue("empty").length_as_array() == 0);
-  check(r->SaveToFile(script, 2) && bytes(dir / "Game_replay02.dat") == bytes(path));
+  check(r->get_stage_index_list() == std::vector<int>({4, 9}));
+  auto out = r->get_stage_data(4);
+  check(out->get_rand_seed() == -17 && out->get_end_frame() == 3 && out->get_frame_per_second(0) == 59);
+  check(out->get_start_score() == 12345678901LL && out->get_last_score() == 12345678902LL && out->get_graze() == 112);
+  check(out->get_player_life() == 3.5 && r->get_user_data("total").as_real() == 123.5);
+  auto snapshot = out->get_common_data("level");
+  check(snapshot->get_value("note").as_string() == L"保存\U0001f31f" && snapshot->get_value("flag").as_boolean());
+  check(snapshot->get_value("empty").length_as_array() == 0);
+  check(r->save_to_file(script, 2) && bytes(dir / "Game_replay02.dat") == bytes(path));
   malformed(path, root / "broken.dat");
   nonfinite_floats(path, root / "broken.dat");
   replay_name_truncation();
@@ -327,18 +327,18 @@ void roundtrip(fs::path const& root) {
   auto original = bytes(path);
   auto lock     = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
   check(lock != INVALID_HANDLE_VALUE);
-  source.SetUserName(L"alias");
-  check(!source.SaveToFile(script, 1));
+  source.set_user_name(L"alias");
+  check(!source.save_to_file(script, 1));
   check(CloseHandle(lock) && bytes(path) == original);
   ReplayInformation invalid;
-  invalid.SetUserData("absent", value());
-  check(!invalid.SaveToFile(script, 1) && bytes(path) == original);
+  invalid.set_user_data("absent", value());
+  check(!invalid.save_to_file(script, 1) && bytes(path) == original);
   ReplayInformation conflict;
-  conflict.SetUserData("a", value(types->get_boolean_type(), true));
-  conflict.SetUserData("a_size", value(types->get_boolean_type(), false));
-  check(!conflict.SaveToFile(script, 1) && bytes(path) == original);
+  conflict.set_user_data("a", value(types->get_boolean_type(), true));
+  conflict.set_user_data("a_size", value(types->get_boolean_type(), false));
+  check(!conflict.save_to_file(script, 1) && bytes(path) == original);
   for (auto const& item: fs::directory_iterator(dir)) check(item.path().extension() == ".dat");
-  check(source.SaveToFile(script, 100));
+  check(source.save_to_file(script, 100));
   for (auto name:
        {"OtherGame_replay01.dat",
         "Game_replay1.dat",
@@ -348,10 +348,10 @@ void roundtrip(fs::path const& root) {
         "Game_replayuser.dat",
         "Game_replay3abc.dat"})
     fs::copy_file(dir / "Game_replay100.dat", dir / name);
-  list.UpdateInformationList(script);
-  check(list.GetIndexList() == std::vector<int>({1, 2, 100, 101, 102}));
-  check(list.GetInformation(1)->GetUserName() == L"canonical");
-  check(list.GetInformation(100)->GetUserName() == L"alias");
+  list.update_information_list(script);
+  check(list.get_index_list() == std::vector<int>({1, 2, 100, 101, 102}));
+  check(list.get_information(1)->get_user_name() == L"canonical");
+  check(list.get_information(100)->get_user_name() == L"alias");
   std::puts("replay: empty, single, multi, keys, CommonData, malformed, slots and failed replacement passed");
 }
 }  // namespace
@@ -368,9 +368,9 @@ int main(int argc, char** argv) {
   roundtrip(root);
   auto dlw = fs::path(__FILE__).parent_path().parent_path() / "playtest/dlw/replay/DLW_replay1.dat";
   if (fs::exists(dlw)) {
-    auto r = ReplayInformation::CreateFromFile(dlw.wstring());
-    check(r != NULL && r->GetStageIndexList() == std::vector<int>({4, 9, 14, 19, 24, 29}));
-    check(r->SaveToFile((root / "DLW.txt").wstring(), 1));
+    auto r = ReplayInformation::create_from_file(dlw.wstring());
+    check(r != NULL && r->get_stage_index_list() == std::vector<int>({4, 9, 14, 19, 24, 29}));
+    check(r->save_to_file((root / "DLW.txt").wstring(), 1));
     check(bytes(dlw) == bytes(root / "replay/DLW_replay01.dat"));
     std::printf("DLW: 6 stages, %llu bytes identical\n", static_cast<unsigned long long>(fs::file_size(dlw)));
   }
