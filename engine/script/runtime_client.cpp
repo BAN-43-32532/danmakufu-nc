@@ -668,9 +668,22 @@ auto ScriptClientBase::Func_RtoS(std::wstring const& format, double num) -> std:
     if (ch == L'.' && std::exchange(decimal, true)) return L"error format";
     if (ch == L'0') ++(decimal ? fraction : zero);
   }
-  if (zero > 0) return std::format(L"{:0{}.{}f}", num, zero, fraction);
-  if (space > 0) return std::format(L"{:{}.{}f}", num, space, fraction);
-  return {};
+  if (!zero && !space) return {};
+  auto result =
+    zero ? std::format(L"{:0{}.{}f}", num, zero, fraction) : std::format(L"{:{}.{}f}", num, space, fraction);
+
+  // Woo's CRT rounds exact decimal ties away from zero. If |num| * 2^(p+1)
+  // is an odd integer m, the scaled decimal is m * 5^p / 2. Since 5^p is
+  // 1 modulo 4, only m = 1 (mod 4) rounded down to an even last digit.
+  // A tie cannot require more than the binary significand's precision.
+  if (num != 0 && std::isfinite(num)) {
+    int        exponent{};
+    auto const mantissa = std::frexp(std::abs(num), &exponent);
+    auto const bits     = exponent + fraction + 1;
+    if (bits > 0 && bits <= std::numeric_limits<double>::digits && std::fmod(std::ldexp(mantissa, bits), 4.0) == 1.0)
+      ++result.back();
+  }
+  return result;
 }
 
 auto ScriptClientBase::Func_VtoS(std::wstring const& format, value const& input) -> std::wstring {

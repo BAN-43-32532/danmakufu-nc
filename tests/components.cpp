@@ -1157,6 +1157,16 @@ struct Manager: runtime::ScriptManagerCore<Client, Manager> {
 
 void review() {
   Base client;
+  check(client.Func_RtoS(L"0", 4.5) == L"5");
+  check(client.Func_RtoS(L"0", -0.5) == L"-1");
+  check(client.Func_RtoS(L"0.00", 1.125) == L"1.13");
+  check(client.Func_RtoS(L"0.00", 1.375) == L"1.38");
+  check(client.Func_RtoS(L"000.0", -1.25) == L"-1.3");
+  check(client.Func_RtoS(L"0.000", 0.0625) == L"0.063");
+  check(client.Func_RtoS(L"0.00", std::nextafter(0.125, 0.0)) == L"0.12");
+  check(client.Func_RtoS(L"0.00", std::nextafter(0.125, 1.0)) == L"0.13");
+  check(client.Func_RtoS(L"0.00", 0.0) == L"0.00");
+  check(client.Func_RtoS(L"0..00", 1.0) == L"error format");
   client.report_compile_error();
   client.report_machine_error();
   check(!client.is_error() && client.extend_path(L"./a") == L"./a");
