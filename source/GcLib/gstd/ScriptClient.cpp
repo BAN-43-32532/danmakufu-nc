@@ -123,86 +123,6 @@ std::wstring ScriptClientBase::_GetErrorLineSource(int line)
     return engine::script::error_source(engine_->GetSource(),line);
 }
 
-struct FileManager::IncludeBatch {
-    using Identity=FILE_STAT_BASIC_INFORMATION;
-    std::map<std::wstring,Identity> archives;
-    std::vector<char>* root_bytes{};
-    static auto inspect(std::wstring const& path,HANDLE h=INVALID_HANDLE_VALUE) -> Identity {
-        Identity info{};
-        bool open=!h||h==INVALID_HANDLE_VALUE;
-        if(open){
-            // Win11 exposes identity, size and ChangeTime together. Follow links via a real handle.
-            static auto const query=std::bit_cast<decltype(&GetFileInformationByName)>(
-                GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"GetFileInformationByName"));
-            if(query && query(path.c_str(),FileStatBasicByNameInfo,&info,sizeof info) &&
-               !(info.FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT) && info.FileId.QuadPart && info.ChangeTime.QuadPart)return info;
-            h=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
-            if(h==INVALID_HANDLE_VALUE)return {};
-        }
-        FILE_BASIC_INFO basic{};
-        BY_HANDLE_FILE_INFORMATION file{};
-        bool ok=GetFileInformationByHandle(h,&file)&&GetFileInformationByHandleEx(h,FileBasicInfo,&basic,sizeof basic);
-        if(open)CloseHandle(h);
-        if(!ok)return {};
-        info.FileId.QuadPart=std::bit_cast<LONGLONG>((std::uint64_t(file.nFileIndexHigh)<<32)|file.nFileIndexLow);
-        info.EndOfFile.QuadPart=std::bit_cast<LONGLONG>((std::uint64_t(file.nFileSizeHigh)<<32)|file.nFileSizeLow);
-        info.VolumeSerialNumber.QuadPart=file.dwVolumeSerialNumber;
-        info.LastWriteTime=basic.LastWriteTime;
-        info.ChangeTime=basic.ChangeTime;
-        return info;
-    }
-    auto archive(std::wstring const& path) -> Identity const& {
-        auto [it,added]=archives.try_emplace(path);
-        if(added)it->second=inspect(path);
-        return it->second;
-    }
-};
-bool FileManager::CachedInclude(std::wstring const& path,unsigned length,std::uint64_t& hash,IncludeBatch* batch) {
-    return EngineServices::dependencies(*this).lookup(path,[&](auto const& old){
-        if(old.length!=length || (old.archived && GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES))return false;
-        auto const id=batch&&old.archived?batch->archive(old.backing):IncludeBatch::inspect(old.backing);
-        if(DWORD(id.VolumeSerialNumber.QuadPart)!=old.volume || std::uint64_t(id.ChangeTime.QuadPart)!=old.change ||
-           std::uint64_t(id.LastWriteTime.QuadPart)!=old.write || std::uint64_t(id.FileId.QuadPart)!=old.index ||
-           (!old.archived && id.EndOfFile.QuadPart!=length))return false;
-        hash=old.hash;
-        return true;
-    });
-}
-
-bool FileManager::IncludeDigest(FileReader& reader, std::wstring const& path, unsigned length, std::uint64_t& hash,std::vector<char>* normalized,IncludeBatch* batch) {
-  auto* managed=dynamic_cast<ManagedFileReader*>(&reader);
-  auto const archive=managed && managed->IsArchived();
-  IncludeBatch::Identity info{};
-  if(managed)info=archive&&batch?batch->archive(managed->BackingPath()):IncludeBatch::inspect(managed->BackingPath(),managed->BackingFile());
-  bool const valid=info.ChangeTime.QuadPart && info.FileId.QuadPart;
-  engine::content::Fingerprint stamp{std::uint64_t(info.FileId.QuadPart),std::uint64_t(info.ChangeTime.QuadPart),
-    std::uint64_t(info.LastWriteTime.QuadPart),0,DWORD(info.VolumeSerialNumber.QuadPart),length};
-  bool const raw=batch && batch->root_bytes;
-  if(valid){
-    stamp.backing=managed->BackingPath();
-    stamp.archived=archive;
-    if(!raw && EngineServices::dependencies(*this).lookup(path,[&](auto const& old){
-      if(old.index==stamp.index && old.change==stamp.change && old.write==stamp.write &&
-          old.volume==stamp.volume && old.length==length && (!normalized||!old.normalized.empty())){
-        hash=old.hash;
-        if(normalized)*normalized=old.normalized;
-        return true;
-      }
-      return false;
-    }))return true;
-  }
-  std::vector<char> bytes(length);
-  if(length && reader.Read(bytes.data(),length)!=length) return false;
-  hash=engine::script::fingerprint(std::as_bytes(std::span(bytes)));
-  if (raw) *batch->root_bytes = std::move(bytes);
-  else if (normalized && (*normalized = engine::script::IncludeExpander::normalize(bytes)).empty()) return false;
-  if(valid){
-    stamp.hash=hash;
-    if(normalized)stamp.normalized=*normalized;
-    EngineServices::dependencies(*this).publish(managed->generation,path,std::move(stamp));
-  }
-  return true;
-}
 namespace {
 using namespace engine::script;
 auto disk_name(std::wstring keyPath) -> std::wstring {
@@ -220,22 +140,16 @@ auto disk_name(std::wstring keyPath) -> std::wstring {
 }
 struct IncludeBridge {
   FileManager* files;
-  FileManager::IncludeBatch batch{};
+  engine::runtime::IncludeBatch batch{};
   std::wstring root=PathProperty::GetModuleDirectory();
   auto operator()(std::wstring const& path,std::optional<unsigned> size) -> std::expected<IncludeInput,ReadError> {
-    IncludeInput file;
     if(!files)return std::unexpected(ReadError::missing);
-    if(size&&files->CachedInclude(path,*size,file.digest,&batch)){
-      file.size=*size;
-      return file;
-    }
-    auto reader=files->GetFileReader(path);
-    if(reader==NULL||!reader->Open()||reader->GetFileSize()<0)return std::unexpected(ReadError::missing);
-    file.size=reader->GetFileSize();
-    if(size&&*size!=file.size)return std::unexpected(ReadError::missing);
-    if(!files->IncludeDigest(*reader.GetPointer(),path,file.size,file.digest,size?nullptr:&file.normalized,&batch))
-      return std::unexpected(ReadError::encoding);
-    return file;
+    auto& host=files->host();
+    if(size)if(auto hit=host.cached(path,*size,batch))return IncludeInput{{},*hit,*size};
+    using Mode=engine::runtime::ReadMode;
+    auto file=host.include(path,size?Mode::digest:Mode::normalized,batch);
+    if(!file|| (size&&file->size!=*size))return std::unexpected(!file&&file.error()==engine::error::invalid_stream?ReadError::encoding:ReadError::missing);
+    return IncludeInput{std::move(file->bytes),file->hash,file->size};
   }
   auto callbacks() & -> IncludeCallbacks {
     static constexpr auto canonical=[](std::wstring path){return PathProperty::GetUnique(path);};
@@ -303,7 +217,7 @@ bool ScriptClientBase::SetSourceFromFile(std::wstring path)
         auto cached=cache_->GetCache(path,registry_);
         IncludeBridge bridge{&files};
         std::uint64_t hash{};
-        if(cached!=NULL && files.CachedInclude(path,cached->root_size,hash,&bridge.batch) &&
+        if(cached!=NULL && files.CachedInclude(path,cached->root_size,hash) &&
            compilation_.verify(*cached.GetPointer(),bridge.callbacks(),hash)){
             engine_=cached;
             return true;
@@ -311,22 +225,13 @@ bool ScriptClientBase::SetSourceFromFile(std::wstring path)
     }
     engine_=new ScriptEngineData();
     engine_->SetPath(path);
-    auto reader=files.GetFileReader(path);
-    if(reader==NULL || !reader->Open() || reader->GetFileSize()<0)
-        return fail(ErrorUtility::GetFileNotFoundErrorMessage(path));
-    unsigned size=reader->GetFileSize();
-    if(cache_!=NULL){
-        FileManager::IncludeBatch root;
-        root.root_bytes=&engine_->GetSource();
-        if(!files.IncludeDigest(*reader.GetPointer(),path,size,dependency_hash_,nullptr,&root))
-            return fail(ErrorUtility::GetFileNotFoundErrorMessage(path));
-        dependency_hash_^=size;
-        engine_->root_size=size;
-    }else{
-        std::vector<char> source(size);
-        if (size && reader->Read(source.data(), size) != size) return fail(L"Read failed: " + path);
-        return SetSource(source);
-    }
+    engine::runtime::IncludeBatch batch;
+    auto file=files.host().include(path,engine::runtime::ReadMode::raw,batch);
+    if(!file)return fail(ErrorUtility::GetFileNotFoundErrorMessage(path));
+    if(cache_==NULL)return SetSource(file->bytes);
+    dependency_hash_=file->hash^file->size;
+    engine_->root_size=file->size;
+    engine_->GetSource()=std::move(file->bytes);
     return true;
 }
 bool ScriptClientBase::SetSource(std::string source)

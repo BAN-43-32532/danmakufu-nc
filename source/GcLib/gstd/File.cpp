@@ -3,6 +3,7 @@
 #include <cstring>
 #include "File.hpp"
 import std;
+import dnc.engine.callback;
 #include "GstdUtility.hpp"
 #include "Logger.hpp"
 #include "EngineServices.hpp"
@@ -490,32 +491,7 @@ ref_count_ptr<ByteBuffer> ArchiveFile::CreateEntryBuffer(ref_count_ptr<ArchiveFi
 //FileManager
 **********************************************************/
 FileManager* FileManager::thisBase_ = NULL;
-struct FileManager::Loading {
- engine::vfs::FileSystem standalone;
- engine::vfs::FileSystem* files{&standalone};
- engine::content::Catalog privateCatalog;
- engine::content::Catalog* catalog{&privateCatalog};
- std::wstring module = PathProperty::GetUnique(PathProperty::GetModuleDirectory());
-	// A queued event keeps just its registration alive. Reusing a listener address
-	// after removal cannot redirect old events to the new object.
-	struct Registration {
-		std::recursive_mutex callback;
-		LoadThreadListener* listener{};
-	};
-	std::mutex gate;
-	std::map<LoadThreadListener*, std::shared_ptr<Registration>> listeners;
-	std::unique_ptr<engine::jobs::JobSystem> fallback;
-	engine::jobs::JobSystem* jobs{};
-	bool closed{};
-};
-
-namespace gstd {
-bool archive_mounted(FileManager const& manager, std::wstring_view path) {
-  return manager.loading_->files->is_mounted(path);
-}
-}
-
-FileManager::FileManager() : loading_(std::make_unique<Loading>()) {}
+FileManager::FileManager():loading_(PathProperty::GetUnique(PathProperty::GetModuleDirectory())){}
 FileManager::~FileManager()
 {
 	EndLoadThread();
@@ -523,15 +499,12 @@ FileManager::~FileManager()
 }
 
 auto EngineServices::dependencies(FileManager& manager) -> engine::content::Catalog& {
-  return *manager.loading_->catalog;
+  return manager.loading_.catalog();
 }
 
 void FileManager::BindJobs(EngineServices& services)
 {
-	loading_->jobs = &services.jobs;
-	loading_->files = &services.files;
-  mount_epoch_.fetch_add(1, std::memory_order_release);
-  if(services.catalog) loading_->catalog=services.catalog;
+	loading_.bind(services.jobs,services.files,services.catalog);
 }
 
 bool FileManager::Initialize()
@@ -541,29 +514,11 @@ bool FileManager::Initialize()
 	return true;
 }
 
-void FileManager::EndLoadThread()
-{
-	auto& state = *loading_;
-	engine::jobs::JobSystem* jobs;
-	{
-		std::lock_guard lock(state.gate);
-		state.closed = true;
-		jobs = state.jobs;
-	}
-	if (!jobs || jobs->is_loading_thread()) return;
-	jobs->wait_loading_idle();
-	if (state.fallback) jobs->stop();
-}
-
+void FileManager::EndLoadThread(){loading_.shutdown();}
 bool FileManager::AddArchiveFile(std::wstring path, std::uint64_t* confirmed)
 {
-  auto const epoch = MountEpoch();
-  if (IsArchiveMounted(path)) {
-    if (confirmed) *confirmed = epoch;
-    return true;
-  }
   std::wstring conflict;
- auto mounted=engine::record::mount(*loading_->catalog,*loading_->files,mount_epoch_,path,conflict,confirmed);
+  auto mounted=loading_.mount(path,conflict,confirmed);
   if (mounted) return true;
   if (conflict.empty()) {
     auto reason = L"unknown";
@@ -583,234 +538,45 @@ bool FileManager::AddArchiveFile(std::wstring path, std::uint64_t* confirmed)
   Logger::WriteWarn(log);
   return false;
 }
-bool FileManager::RemoveArchiveFile(std::wstring path)
-{
-  loading_->catalog->change([&] {
-    auto removed = loading_->files->unmount(path);
-    mount_epoch_.fetch_add(1, std::memory_order_release);
-    return removed;
-  });
-  return true;
+bool FileManager::RemoveArchiveFile(std::wstring path){loading_.unmount(path);return true;}
+void FileManager::ClearArchives(){loading_.clear();}
+engine::result<engine::ByteSource> EngineServices::OpenSource(FileManager& manager,std::wstring const& path){
+ if(path.empty())return std::unexpected(engine::error::invalid_argument);
+ return manager.loading_.open(PathProperty::GetUnique(path));
 }
-void FileManager::ClearArchives()
-{
-  loading_->catalog->change([&] {
-    auto changed = loading_->files->clear();
-    mount_epoch_.fetch_add(1, std::memory_order_release);
-    return changed;
-  });
+ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path){
+ if(path.empty())return NULL;
+ auto reader=loading_.resolve(PathProperty::GetUnique(path));
+ if(!reader)return NULL;
+ ref_count_ptr<FileReader> result=new ManagedFileReader(std::move(*reader));
+ result->_SetOriginalPath(path);
+ return result;
 }
-engine::result<engine::ByteSource> EngineServices::OpenSource(FileManager& manager, std::wstring const& path)
-{
- if (path.empty()) return std::unexpected(engine::error::invalid_argument);
- auto& loading = *manager.loading_;
- return loading.files->open(PathProperty::GetUnique(path), loading.module);
+bool FileManager::CachedInclude(std::wstring const& path,unsigned length,std::uint64_t& hash){
+ engine::runtime::IncludeBatch batch;
+ auto digest=loading_.cached(path,length,batch);
+ if(digest)hash=*digest;
+ return digest.has_value();
 }
-ref_count_ptr<FileReader> FileManager::GetFileReader(std::wstring path)
-{
- if (path.empty()) return NULL;
- std::uint64_t ticket{};
- auto const source = loading_->catalog->resolve(*loading_->files,PathProperty::GetUnique(path), loading_->module,ticket);
- if (!source) return NULL;
- ref_count_ptr<ArchiveFileEntry> entry;
- if (!source->name.empty() || !source->directory.empty() || source->offset > 0 || source->compressed) {
-  entry = new ArchiveFileEntry();
-  entry->_SetArchivePath(source->path);
-  entry->SetDirectory(source->directory);
-  entry->SetName(source->name);
-  entry->SetCompressType(source->compressed ? ArchiveFileEntry::CT_COMPRESS : ArchiveFileEntry::CT_NON);
-  entry->_SetDataSize(static_cast<int>(source->size));
-  entry->_SetCompressedDataSize(static_cast<int>(source->packed));
-  entry->_SetOffset(static_cast<int>(source->offset));
- }
- auto* managed=new ManagedFileReader(new File(source->path), entry);
- managed->generation=ticket;
- ref_count_ptr<FileReader> reader=managed;
- reader->_SetOriginalPath(path);
- return reader;
+bool FileManager::AddLoadThreadEvent(ref_count_ptr<LoadThreadEvent> event){
+ if(event==NULL)return false;
+ auto* listener=event->GetListener();
+ return loading_.post(listener,engine::Callback<void()>([listener,event]{listener->CallFromLoadThread(event);}));
+}
+void FileManager::AddLoadThreadListener(LoadThreadListener* listener){loading_.subscribe(listener);}
+void FileManager::RemoveLoadThreadListener(LoadThreadListener* listener){loading_.unsubscribe(listener);}
+bool FileManager::IsThreadLoadComplete(){return loading_.idle();}
+void FileManager::WaitForThreadLoadComplete(){loading_.wait();}
+
+ManagedFileReader::ManagedFileReader(ref_count_ptr<File> file,ref_count_ptr<ArchiveFileEntry> entry):
+ reader_(entry==NULL?engine::vfs::Entry{file->GetPath(),{},{},0,static_cast<unsigned>(file->GetSize())}:
+ engine::vfs::Entry{file->GetPath(),entry->GetDirectory(),entry->GetName(),static_cast<unsigned>(entry->GetOffset()),
+ static_cast<unsigned>(entry->GetDataSize()),static_cast<unsigned>(entry->GetCompressedDataSize()),
+ entry->GetCompressType()!=ArchiveFileEntry::CT_NON}){}
+DWORD ManagedFileReader::Read(LPVOID buf,DWORD size){
+ return buf?static_cast<DWORD>(reader_.read({static_cast<std::byte*>(buf),size})):0;
 }
 
-ref_count_ptr<ByteBuffer> FileManager::_GetByteBuffer(ref_count_ptr<ArchiveFileEntry> entry)
-{
-	ref_count_ptr<ByteBuffer> res = NULL;
-	Lock lock(lock_);
-	std::wstring key = entry->GetDirectory() + entry->GetName();
-	if (mapByteBuffer_.find(key) != mapByteBuffer_.end()) {
-		res = mapByteBuffer_[key];
-	} else {
-		res = ArchiveFile::CreateEntryBuffer(entry);
-		if (res != NULL)
-			mapByteBuffer_[key] = res;
-	}
-	return res;
-}
-void FileManager::_ReleaseByteBuffer(ref_count_ptr<ArchiveFileEntry> entry)
-{
-	{
-		Lock lock(lock_);
-		std::wstring key = entry->GetDirectory() + entry->GetName();
-		if (mapByteBuffer_.find(key) == mapByteBuffer_.end())
-			return;
-		ref_count_ptr<ByteBuffer> buffer = mapByteBuffer_[key];
-		if (buffer.GetReferenceCount() == 2) {
-			mapByteBuffer_.erase(key);
-		}
-	}
-}
-bool FileManager::AddLoadThreadEvent(ref_count_ptr<LoadThreadEvent> event)
-{
-	auto& state = *loading_;
-	std::lock_guard lock(state.gate);
-	if (state.closed && (!state.jobs || !state.jobs->is_loading_thread())) return false;
-	auto it = state.listeners.find(event->GetListener());
-	if (it == state.listeners.end()) return false;
-	if (!state.jobs) {
-		// Standalone tools that only read files never launch a pool.
-		auto jobs = std::make_unique<engine::jobs::JobSystem>();
-		if (!jobs->start({1})) return false;
-		state.fallback = std::move(jobs);
-		state.jobs = state.fallback.get();
-	}
-	return static_cast<bool>(state.jobs->post_loading([registration = it->second, event] {
-		std::lock_guard guard(registration->callback);
-		if (registration->listener) registration->listener->CallFromLoadThread(event);
-	}));
-}
-
-void FileManager::AddLoadThreadListener(LoadThreadListener* listener)
-{
-	auto& state = *loading_;
-	std::lock_guard lock(state.gate);
-	if (state.closed || !listener || state.listeners.contains(listener)) return;
-	std::shared_ptr<Loading::Registration> registration = std::make_unique<Loading::Registration>();
-	registration->listener = listener;
-	state.listeners.emplace(listener, std::move(registration));
-}
-
-void FileManager::RemoveLoadThreadListener(LoadThreadListener* listener)
-{
-	std::shared_ptr<Loading::Registration> registration;
-	{
-		std::lock_guard lock(loading_->gate);
-		auto node = loading_->listeners.extract(listener);
-		if (node.empty()) return;
-		registration = std::move(node.mapped());
-	}
-	// Never wait for a callback under the file, queue or listener-map lock.
-	std::lock_guard guard(registration->callback);
-	registration->listener = nullptr;
-}
-
-bool FileManager::IsThreadLoadComplete()
-{
-	std::lock_guard lock(loading_->gate);
-	return !loading_->jobs || loading_->jobs->is_loading_idle();
-}
-
-void FileManager::WaitForThreadLoadComplete()
-{
-	engine::jobs::JobSystem* jobs;
-	{
-		std::lock_guard lock(loading_->gate);
-		jobs = loading_->jobs;
-	}
-	// The single consumer cannot wait for its own callback to finish.
-	if (jobs && !jobs->is_loading_thread()) jobs->wait_loading_idle();
-}
-
-/**********************************************************
-//ManagedFileReader
-**********************************************************/
-ManagedFileReader::ManagedFileReader(ref_count_ptr<File> file, ref_count_ptr<ArchiveFileEntry> entry)
-{
-	file_ = file;
-	entry_ = entry;
-
-	if (entry_ == NULL) {
-		type_ = TYPE_NORMAL;
-	} else if (entry_->GetCompressType() == ArchiveFileEntry::CT_NON && entry_ != NULL) {
-		type_ = TYPE_ARCHIVED;
-	} else if (entry_->GetCompressType() != ArchiveFileEntry::CT_NON && entry_ != NULL) {
-		type_ = TYPE_ARCHIVED_COMPRESSED;
-	}
-}
-ManagedFileReader::~ManagedFileReader()
-{
-	Close();
-}
-bool ManagedFileReader::Open()
-{
-	bool res = false;
- cursor_.reset();
-	if (type_ == TYPE_NORMAL) {
-		res = file_->Open();
-	} else if (type_ == TYPE_ARCHIVED) {
-		res = entry_ != NULL && file_->Open();
-		if (res && !file_->Seek(entry_->GetOffset())) {
-			file_->Close();
-			res = false;
-		}
-	} else if (type_ == TYPE_ARCHIVED_COMPRESSED) {
-		buffer_ = FileManager::GetBase()->_GetByteBuffer(entry_);
-		res = buffer_ != NULL;
-	}
-	return res;
-}
-void ManagedFileReader::Close()
-{
-	if (file_ != NULL)
-		file_->Close();
-	if (buffer_ != NULL) {
-		buffer_ = NULL;
-		FileManager::GetBase()->_ReleaseByteBuffer(entry_);
-	}
-}
-int ManagedFileReader::GetFileSize()
-{
-	int res = 0;
-	if (type_ == TYPE_NORMAL)
-		res = file_->GetSize();
-	else if (type_ == TYPE_ARCHIVED)
-		res = entry_->GetDataSize();
-	else if (type_ == TYPE_ARCHIVED_COMPRESSED && buffer_ != NULL)
-		res = buffer_->GetSize();
-	return res;
-}
-DWORD ManagedFileReader::Read(LPVOID buf, DWORD size)
-{
-	if (!buf || !size) return 0;
-	if (type_ == TYPE_NORMAL) return file_->Read(buf, size);
-	auto read = [&](std::span<char> target) -> std::size_t {
-		if (type_ == TYPE_ARCHIVED) return file_->Read(target.data(), static_cast<DWORD>(target.size()));
-		if (buffer_ == NULL) return 0;
-		std::memcpy(target.data(), buffer_->GetPointer(cursor_.position()), target.size());
-		return target.size();
-	};
-	return static_cast<DWORD>(cursor_.read({static_cast<char*>(buf), size}, GetFileSize(), read));
-}
-BOOL ManagedFileReader::SetFilePointerBegin() { return Seek(0); }
-BOOL ManagedFileReader::SetFilePointerEnd() { return Seek(GetFileSize()); }
-BOOL ManagedFileReader::Seek(LONG offset)
-{
-	return cursor_.seek(offset, {GetFileSize(), BackingOffset()}, [&](int pos) -> bool {
-		return type_ == TYPE_ARCHIVED_COMPRESSED ? buffer_ != NULL : file_->Seek(pos) != FALSE;
-	});
-}
-LONG ManagedFileReader::GetFilePointer()
-{
-	if (type_ == TYPE_NORMAL) return file_->GetFilePointer();
-	if (type_ == TYPE_ARCHIVED)
-		return (entry_ != NULL && file_->GetHandle() != NULL) ? (file_->GetFilePointer() - entry_->GetOffset()) : -1;
-	return buffer_ != NULL ? cursor_.position() : 0;
-}
-bool ManagedFileReader::IsArchived()
-{
-	return type_ != TYPE_NORMAL;
-}
-bool ManagedFileReader::IsCompressed()
-{
-	return type_ == TYPE_ARCHIVED_COMPRESSED;
-}
 
 bool PropertyFile::Load(std::wstring path)
 {

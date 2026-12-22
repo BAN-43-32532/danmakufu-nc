@@ -1,0 +1,105 @@
+export module dnc.engine.runtime.vfs_host;
+import std;
+import dnc.engine.jobs;
+import dnc.engine.callback;
+export import dnc.engine.content;
+
+export namespace engine::runtime {
+struct FileIdentity {
+  std::uint64_t index{}, change{}, write{}, length{};
+  std::uint32_t volume{};
+
+  [[nodiscard]] auto valid() const noexcept -> bool { return index && change; }
+
+  auto operator==(FileIdentity const&) const -> bool = default;
+};
+
+struct IncludeBatch {
+  std::map<std::wstring, FileIdentity> archives;
+  [[nodiscard]] auto                   inspect(std::wstring const& path, bool archived) -> FileIdentity;
+};
+
+class ResourceReader {
+  vfs::Entry    entry_;
+  ByteSource    bytes_;
+  std::uint64_t ticket_{};
+
+ public:
+  explicit ResourceReader(vfs::Entry entry, std::uint64_t ticket = 0): entry_(std::move(entry)), ticket_(ticket) {}
+
+  [[nodiscard]] auto open() -> bool;
+
+  void close() { bytes_ = {}; }
+
+  [[nodiscard]] auto size() const noexcept -> int;
+
+  [[nodiscard]] auto read(std::span<std::byte> target) -> std::size_t { return bytes_.read(target); }
+
+  [[nodiscard]] auto seek(int offset) -> bool { return offset >= 0 && bytes_.seek(static_cast<std::uint64_t>(offset)); }
+
+  [[nodiscard]] auto position() const noexcept -> int { return static_cast<int>(bytes_.tell()); }
+
+  [[nodiscard]] auto archived() const noexcept -> bool {
+    return entry_.offset || entry_.compressed || !entry_.name.empty() || !entry_.directory.empty();
+  }
+
+  [[nodiscard]] auto compressed() const noexcept -> bool { return entry_.compressed; }
+
+  [[nodiscard]] auto backing() const noexcept -> std::wstring const& { return entry_.path; }
+
+  [[nodiscard]] auto ticket() const noexcept -> std::uint64_t { return ticket_; }
+};
+
+struct IncludeFile {
+  unsigned          size{};
+  std::uint64_t     hash{};
+  std::vector<char> bytes;
+};
+enum class ReadMode : std::uint8_t { digest, raw, normalized };
+
+class VfsHost {
+  struct Registration {
+    std::atomic<bool> live{true};
+    std::atomic<bool> running{};
+  };
+
+  std::mutex                                           gate_;
+  std::map<void const*, std::shared_ptr<Registration>> listeners_;
+  std::unique_ptr<jobs::JobSystem>                     fallback_;
+  jobs::JobSystem*                                     jobs_{};
+  bool                                                 closed_{};
+  vfs::FileSystem                                      standalone_;
+  vfs::FileSystem*                                     files_{&standalone_};
+  content::Catalog                                     local_;
+  content::Catalog*                                    catalog_{&local_};
+  std::atomic<std::uint64_t>                           epoch_{};
+  std::wstring                                         root_;
+
+ public:
+  explicit VfsHost(std::wstring root = {}): root_(std::move(root)) {}
+
+  void bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catalog* catalog);
+
+  [[nodiscard]] auto catalog() const noexcept -> content::Catalog& { return *catalog_; }
+
+  [[nodiscard]] auto epoch() const noexcept -> std::uint64_t { return epoch_.load(); }
+
+  [[nodiscard]] auto mounted(std::wstring_view path) const -> bool { return files_->is_mounted(path); }
+
+  [[nodiscard]] auto mount(std::wstring const& path, std::wstring& conflict, std::uint64_t* confirmed = nullptr)
+    -> result<bool>;
+  void               unmount(std::wstring const& path);
+  void               clear();
+  [[nodiscard]] auto resolve(std::wstring const& path) const -> result<ResourceReader>;
+  [[nodiscard]] auto open(std::wstring const& path) const -> result<ByteSource>;
+  [[nodiscard]] auto cached(std::wstring const& path, unsigned length, IncludeBatch& batch) const
+    -> std::optional<std::uint64_t>;
+  [[nodiscard]] auto include(std::wstring const& path, ReadMode mode, IncludeBatch& batch) const -> result<IncludeFile>;
+  void               subscribe(void const* key);
+  void               unsubscribe(void const* key);
+  [[nodiscard]] auto post(void const* key, Callback<void()> action) -> bool;
+  [[nodiscard]] auto idle() -> bool;
+  void               wait();
+  void               shutdown();
+};
+}  // namespace engine::runtime

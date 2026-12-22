@@ -6,6 +6,7 @@
 #include "Thread.hpp"
 
 import dnc.engine.core.record;
+import dnc.engine.runtime.vfs_host;
 namespace gstd {
 struct EngineServices;
 
@@ -299,32 +300,22 @@ public:
 	void BindJobs(EngineServices& services);
 	bool IsThreadLoadComplete();
 	void EndLoadThread();
-	[[nodiscard]] auto MountEpoch() const noexcept -> std::uint64_t { return mount_epoch_.load(std::memory_order_acquire); }
-  [[nodiscard]] bool IsArchiveMounted(std::wstring_view path) const { return archive_mounted(*this, path); }
+	[[nodiscard]] auto MountEpoch() const noexcept -> std::uint64_t { return loading_.epoch(); }
+  [[nodiscard]] bool IsArchiveMounted(std::wstring_view path) const { return loading_.mounted(path); }
   bool AddArchiveFile(std::wstring path, std::uint64_t* confirmed = nullptr);
 	bool RemoveArchiveFile(std::wstring path);
 	ref_count_ptr<FileReader> GetFileReader(std::wstring path);
 
-    struct IncludeBatch;
-    bool IncludeDigest(FileReader& reader,std::wstring const& path,unsigned length,std::uint64_t& hash,std::vector<char>* normalized=nullptr,IncludeBatch* batch=nullptr);
-    bool CachedInclude(std::wstring const& path,unsigned length,std::uint64_t& hash,IncludeBatch* batch=nullptr);
+    engine::runtime::VfsHost& host() { return loading_; }
+    bool CachedInclude(std::wstring const& path,unsigned length,std::uint64_t& hash);
     bool AddLoadThreadEvent(ref_count_ptr<LoadThreadEvent> event);
 	void AddLoadThreadListener(FileManager::LoadThreadListener* listener);
 	void RemoveLoadThreadListener(FileManager::LoadThreadListener* listener);
 	void WaitForThreadLoadComplete();
 
 protected:
-	gstd::CriticalSection lock_;
-	struct Loading;
-	std::unique_ptr<Loading> loading_;
-  friend bool archive_mounted(FileManager const&, std::wstring_view);
-  std::atomic<std::uint64_t> mount_epoch_{};
-	void ClearArchives();
-	std::map<std::wstring, ref_count_ptr<ByteBuffer>> mapByteBuffer_;
-
-	ref_count_ptr<ByteBuffer> _GetByteBuffer(ref_count_ptr<ArchiveFileEntry> entry);
-	void _ReleaseByteBuffer(ref_count_ptr<ArchiveFileEntry> entry);
-
+ engine::runtime::VfsHost loading_;
+ void ClearArchives();
 private:
 	static FileManager* thisBase_;
 };
@@ -363,40 +354,21 @@ public:
 /**********************************************************
 //ManagedFileReader
 **********************************************************/
-class ManagedFileReader : public FileReader {
+class ManagedFileReader final : public FileReader {
+ engine::runtime::ResourceReader reader_;
 public:
-	ManagedFileReader(ref_count_ptr<File> file, ref_count_ptr<ArchiveFileEntry> entry);
-	~ManagedFileReader();
-
-	virtual bool Open();
-	virtual void Close();
-	virtual int GetFileSize();
-	virtual DWORD Read(LPVOID buf, DWORD size);
-	virtual BOOL SetFilePointerBegin();
-	virtual BOOL SetFilePointerEnd();
-	virtual BOOL Seek(LONG offset);
-	virtual LONG GetFilePointer();
-
-	virtual bool IsArchived();
-	virtual bool IsCompressed();
-
-  std::uint64_t generation{};
-  HANDLE BackingFile() { return file_->GetHandle(); }
-  std::wstring const& BackingPath() { return file_->GetPath(); }
-  int BackingOffset() { return type_ == TYPE_ARCHIVED ? entry_->GetOffset() : 0; }
-
-private:
-	enum FILETYPE {
-		TYPE_NORMAL,
-		TYPE_ARCHIVED,
-		TYPE_ARCHIVED_COMPRESSED,
-	};
-
-	FILETYPE type_;
-	ref_count_ptr<File> file_;
-	ref_count_ptr<ArchiveFileEntry> entry_;
-	ref_count_ptr<ByteBuffer> buffer_;
- engine::record::FileCursor cursor_;
+ ManagedFileReader(ref_count_ptr<File> file, ref_count_ptr<ArchiveFileEntry> entry);
+ explicit ManagedFileReader(engine::runtime::ResourceReader reader):reader_(std::move(reader)){}
+ bool Open() override {return reader_.open();}
+ void Close() override {reader_.close();}
+ int GetFileSize() override {return reader_.size();}
+ DWORD Read(LPVOID buf,DWORD size) override;
+ BOOL SetFilePointerBegin() override {return Seek(0);}
+ BOOL SetFilePointerEnd() override {return Seek(GetFileSize());}
+ BOOL Seek(LONG offset) override {return reader_.seek(offset);}
+ LONG GetFilePointer() override {return reader_.position();}
+ bool IsArchived() override {return reader_.archived();}
+ bool IsCompressed() override {return reader_.compressed();}
 };
 
 /**********************************************************
