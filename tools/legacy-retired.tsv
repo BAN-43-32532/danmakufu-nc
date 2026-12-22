@@ -108,3 +108,79 @@ active	source/TouhouDanmakufu/Common/StgStageScript.hpp	Concrete native runtime 
 active	source/TouhouDanmakufu/Common/StgSystem.cpp	Concrete native runtime in stg.game
 active	source/TouhouDanmakufu/Common/StgUserExtendScene.cpp	Concrete native runtime in stg.game
 active	source/TouhouDanmakufu/Common/StgUserExtendScene.hpp	Concrete native runtime in stg.game
+active	source/GcLib/Compatibility.hpp	engine/session/render_session.cppm
+active	source/GcLib/GcLib.hpp	Native module imports and standard ownership in app/dnc
+active	source/GcLib/directx/DirectGraphics.cpp	engine/runtime/graphics.cppm
+active	source/GcLib/directx/DirectGraphics.hpp	engine/runtime/graphics.cppm
+active	source/GcLib/directx/DirectInput.cpp	engine/runtime/input.cppm
+active	source/GcLib/directx/DirectInput.hpp	engine/runtime/input.cppm
+active	source/GcLib/directx/DirectSound.cpp	engine/runtime/sound.cppm
+active	source/GcLib/directx/DirectSound.hpp	engine/runtime/sound.cppm
+active	source/GcLib/directx/DxConstant.hpp	Native module imports and standard ownership in app/dnc
+active	source/GcLib/directx/DxLib.hpp	Native module imports and standard ownership in app/dnc
+active	source/GcLib/directx/DxText.cpp	engine/runtime/text_host.cppm
+active	source/GcLib/directx/DxText.hpp	engine/runtime/text_host.cppm
+active	source/GcLib/directx/DxUtility.cpp	engine/session/render_objects.cppm
+active	source/GcLib/directx/DxUtility.hpp	engine/session/render_objects.cppm
+active	source/GcLib/directx/GraphicsSession.cpp	engine/session/render_session.cppm
+active	source/GcLib/directx/GraphicsSession.hpp	engine/session/render_session.cppm
+active	source/GcLib/directx/RenderObject.cpp	engine/runtime/render_host.cppm
+active	source/GcLib/directx/RenderObject.hpp	engine/runtime/render_host.cppm
+active	source/GcLib/directx/Shader.cpp	engine/runtime/render_host.cppm
+active	source/GcLib/directx/Shader.hpp	engine/runtime/render_host.cppm
+active	source/GcLib/directx/Texture.cpp	engine/runtime/texture.cppm
+active	source/GcLib/directx/Texture.hpp	engine/runtime/texture.cppm
+active	source/GcLib/directx/TransitionEffect.cpp	engine/session/render_objects.cppm
+active	source/GcLib/directx/TransitionEffect.hpp	engine/session/render_objects.cppm
+active	source/GcLib/gstd/Application.cpp	engine/session/session.cppm
+active	source/GcLib/gstd/Application.hpp	engine/session/session.cppm
+active	source/GcLib/gstd/BatchContext.hpp	engine/script/client.cppm
+active	source/GcLib/gstd/EngineServices.hpp	engine/core/context.cppm
+active	source/GcLib/gstd/File.cpp	engine/runtime/vfs_host.cppm
+active	source/GcLib/gstd/File.hpp	engine/runtime/vfs_host.cppm
+active	source/GcLib/gstd/FpsController.cpp	engine/core/runtime.cppm
+active	source/GcLib/gstd/FpsController.hpp	engine/core/runtime.cppm
+active	source/GcLib/gstd/FrameProfile.hpp	app/dnc/diagnostics.hpp
+active	source/GcLib/gstd/GstdConstant.hpp	Native module imports and standard ownership in app/dnc
+active	source/GcLib/gstd/GstdLib.hpp	Native module imports and standard ownership in app/dnc
+active	source/GcLib/gstd/GstdUtility.cpp	engine/core/utility.cppm
+active	source/GcLib/gstd/GstdUtility.hpp	engine/core/utility.cppm
+active	source/GcLib/gstd/Logger.cpp	engine/core/log.cppm
+active	source/GcLib/gstd/Logger.hpp	engine/core/log.cppm
+active	source/GcLib/gstd/Order.hpp	app/dnc/diagnostics.hpp
+active	source/GcLib/gstd/Script.cpp	engine/script/vm.cppm
+active	source/GcLib/gstd/Script.hpp	engine/script/vm.cppm
+active	source/GcLib/gstd/ScriptClient.cpp	engine/runtime/client.cppm
+active	source/GcLib/gstd/ScriptClient.hpp	engine/runtime/client.cppm
+active	source/GcLib/gstd/SmartPointer.hpp	Native module imports and standard ownership in app/dnc
+active	source/GcLib/gstd/Task.cpp	engine/core/runtime.cppm
+active	source/GcLib/gstd/Task.hpp	engine/core/runtime.cppm
+active	source/GcLib/gstd/Thread.cpp	engine/jobs/jobs.cppm
+active	source/GcLib/gstd/Thread.hpp	engine/jobs/jobs.cppm
+active	source/TouhouDanmakufu/Common/DnhCommon.cpp	engine/stg/game.cppm and app/dnc/app.cpp
+active	source/TouhouDanmakufu/Common/DnhCommon.hpp	engine/stg/game.cppm and app/dnc/app.cpp
+active	source/TouhouDanmakufu/Common/DnhConfiguration.cpp	engine/config/config.cppm
+active	source/TouhouDanmakufu/Common/DnhConstant.hpp	engine/config/config.cppm
+active	source/TouhouDanmakufu/Common/DnhGcLibImpl.cpp	engine/stg/game.cppm and app/dnc/app.cpp
+active	source/TouhouDanmakufu/Common/DnhGcLibImpl.hpp	engine/stg/game.cppm and app/dnc/app.cpp
+active	source/TouhouDanmakufu/Common/StgCommon.hpp	engine/stg/game.cppm and app/dnc/app.cpp
+active	source/TouhouDanmakufu/Common/StgSystem.hpp	engine/stg/game.cppm and app/dnc/app.cpp
+active	source/TouhouDanmakufu/DnhExecutor/Common.cpp	app/dnc/app.cpp
+active	source/TouhouDanmakufu/DnhExecutor/Common.hpp	app/dnc/app.cpp
+active	source/TouhouDanmakufu/DnhExecutor/Constant.hpp	app/dnc/app.hpp
+dead	source/TouhouDanmakufu/DnhExecutor/DnhExecuter.aps	Uncompiled Visual Studio resource editor cache
+active	source/TouhouDanmakufu/DnhExecutor/DnhExecuter.rc	app/dnc/dnc.rc
+active	source/TouhouDanmakufu/DnhExecutor/GcLibImpl.cpp	app/dnc/app.cpp
+active	source/TouhouDanmakufu/DnhExecutor/GcLibImpl.hpp	app/dnc/app.cpp
+active	source/TouhouDanmakufu/DnhExecutor/Precompile.cpp	app/dnc/precompile.cpp
+active	source/TouhouDanmakufu/DnhExecutor/ScriptSelectScene.cpp	app/dnc/menu.cpp
+active	source/TouhouDanmakufu/DnhExecutor/ScriptSelectScene.hpp	app/dnc/menu.cpp
+active	source/TouhouDanmakufu/DnhExecutor/StgScene.cpp	app/dnc/menu.cpp
+active	source/TouhouDanmakufu/DnhExecutor/StgScene.hpp	app/dnc/menu.cpp
+active	source/TouhouDanmakufu/DnhExecutor/System.cpp	app/dnc/menu.cpp
+active	source/TouhouDanmakufu/DnhExecutor/System.hpp	app/dnc/menu.cpp
+active	source/TouhouDanmakufu/DnhExecutor/TitleScene.cpp	app/dnc/menu.cpp
+active	source/TouhouDanmakufu/DnhExecutor/TitleScene.hpp	app/dnc/menu.cpp
+active	source/TouhouDanmakufu/DnhExecutor/WinMain.cpp	app/dnc/main.cpp
+active	source/TouhouDanmakufu/DnhExecutor/resource.h	app/dnc/resource.h
+active	source/TouhouDanmakufu/DnhExecutor/th_dnh.ico	app/dnc/th_dnh.ico
