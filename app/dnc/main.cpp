@@ -86,7 +86,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   bool               live_stage = false;
   std::vector<int>   checkpoints;
   int                limit = 0, stage_limit = 0;
-  std::map<int, int> keys;
+  std::map<int, int> keys, stage_keys;
   auto               parse_pos_int = [](char const* text, long& out) {
     auto last = text + std::char_traits<char>::length(text);
     while (text != last && (*text == ' ' || (*text >= 9 && *text <= 13))) ++text;
@@ -155,7 +155,8 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
         continue;
       }
       (arg == "--warp-from" ? warp_from : arg == "--frames" ? limit : stage_limit) = n;
-    } else if (arg == "--keys") {
+    } else if (arg == "--keys" || arg == "--stage-keys") {
+      auto& route = arg == "--keys" ? keys : stage_keys;
       if (++i >= argc) return SDL_APP_FAILURE;
       std::map<std::string, int> const ids{
         { "SHOT",  game::Services::KEY_SHOT},
@@ -175,13 +176,14 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       );
       if (!tokens || tokens->empty()) return SDL_APP_FAILURE;
       for (auto const& [frame, key]: *tokens) {
-        if (frame <= 0 || !ids.contains(key) || !keys.emplace(frame, ids.at(key)).second) return SDL_APP_FAILURE;
+        if (frame <= 0 || !ids.contains(key) || !route.emplace(frame, ids.at(key)).second) return SDL_APP_FAILURE;
       }
     }
   }
   if ((!warp && !dump.empty()) || (!headless && (warp || (!sampling && (!keys.empty() || stage_limit)))))
     return SDL_APP_FAILURE;
   if ((sampling && keys.empty()) || (pulse && !sampling)) return SDL_APP_FAILURE;
+  if (!stage_keys.empty() && !live_stage) return SDL_APP_FAILURE;
   if (live_stage && ((!headless && !sampling) || !stage_limit)) return SDL_APP_FAILURE;
   if (!keys.empty() && !stage_limit) stage_limit = 2000;
   if ((warp_from || dump_layers) && (!warp || !stage_limit || warp_from > stage_limit || (dump_layers && dump.empty())))
@@ -300,6 +302,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   app->stage_limit     = stage_limit;
   app->frame_limit     = limit ? limit : stage_limit ? 3000 : 300;
   app->keys            = std::move(keys);
+  app->stage_keys = std::move(stage_keys);
   app->started         = timeGetTime();
   auto window          = static_cast<HWND>(session->core.window.native_handle());
   if (window) {

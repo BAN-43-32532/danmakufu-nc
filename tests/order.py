@@ -41,31 +41,39 @@ def run(out, name, game, flags):
         return compare(trace)
 
 def compare(trace):
-    name=trace.stem
-    lines=trace.read_bytes().splitlines()
-    assert lines[-1].endswith(b' 1') and len(lines)>2
-    print(name,len(lines)-2,flush=True)
-    if len(sys.argv)>3:
-        old=(Path(sys.argv[3])/trace.name).read_bytes().splitlines()
-        if old!=lines:
-            diff=next((i for i,(a,b) in enumerate(zip(old,lines)) if a!=b),min(len(old),len(lines)))
-            print('first difference',diff,old[diff:diff+1],lines[diff:diff+1])
+    name = trace.stem
+    payload = trace.read_bytes()
+    lines = payload.splitlines()
+    if len(lines) <= 2 or not lines[-1].endswith(b' 1'):
+        raise SystemExit(f"Incomplete frame trace: {name}")
+    print(name, len(lines) - 2, flush=True)
+    if len(sys.argv) > 3:
+        old = (Path(sys.argv[3]) / trace.name).read_bytes().splitlines()
+        if old != lines:
+            diff = next((i for i, (a, b) in enumerate(zip(old, lines)) if a != b),
+                        min(len(old), len(lines)))
+            print('first difference', diff, old[diff:diff+1], lines[diff:diff+1])
             return False
-    ids=trace.with_suffix('.ids')
-    assert len(ids.read_bytes().splitlines())==len(lines)-1
-    if hashlib.sha256(ids.read_bytes()).hexdigest() != IDENTITIES[name]:
+    ids = trace.with_suffix('.ids')
+    identities = ids.read_bytes()
+    current = identities.splitlines()
+    if len(current) != len(lines) - 1:
+        raise SystemExit(f"Incomplete identity trace: {name}")
+    if hashlib.sha256(identities).hexdigest() != IDENTITIES[name]:
         raise SystemExit(f"Identity digest mismatch: {name}")
-    if reference:=os.environ.get("DNH_ORDER_COMPARE"):
-        previous=(Path(reference)/ids.name).read_bytes().splitlines()
-        current=ids.read_bytes().splitlines()
-        assert previous==current, (name, next((i for i,(x,y) in enumerate(zip(previous,current)) if x!=y),len(current)))
-        return True
-    return hashlib.sha256(trace.read_bytes()).hexdigest()==GOLD[name]
+    if reference := os.environ.get("DNH_ORDER_COMPARE"):
+        previous = (Path(reference) / ids.name).read_bytes().splitlines()
+        if previous != current:
+            diff = next((i for i, (x, y) in enumerate(zip(previous, current)) if x != y),
+                        min(len(previous), len(current)))
+            raise SystemExit(f"Identity difference in {name} at line {diff + 1}")
+    return hashlib.sha256(payload).hexdigest() == GOLD[name]
 
 
 if __name__=='__main__':
     folder=Path(sys.argv[2]).resolve()
-    assert folder.is_relative_to(ROOT/'build')
+    if not folder.is_relative_to(ROOT / 'build'):
+        raise SystemExit('Trace output must be inside build')
     folder.mkdir(parents=True,exist_ok=False)
     passed=[run(folder,k,'dlw','--stage-frames 2000') for k in ['dlw-replay1','dlw-stage4']]
     passed.append(run(folder,'hsob-scenes','hsob','--warp-render --backend=d3d11 --gpu=high_performance '

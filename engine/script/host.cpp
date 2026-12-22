@@ -216,6 +216,16 @@ auto IncludeExpander::expand(
       scan.skip_comment();
       continue;
     }
+    // A quote in a character literal cannot start a string. Only skip
+    // complete literals. The language scanner diagnoses malformed ones.
+    if (scan.peek() == L'\'') {
+      auto const ch    = scan.peek(1);
+      auto const width = ch == L'\\' || (ch >= 0xd800 && ch <= 0xdbff) ? 2u : 1u;
+      if (ch && ch != L'\n' && ch != L'\r' && scan.peek(width + 1) == L'\'') {
+        for (unsigned i = 0; i < width + 2; ++i) scan.advance();
+        continue;
+      }
+    }
     if (scan.peek() == L'"') {
       if (!scan.quoted()) return error(line, L"Scanner::Next: End-of-file already reached. -> " + body.substr(start));
       continue;
@@ -246,18 +256,41 @@ auto IncludeExpander::expand(
       return error(line, L"New line is not found after #include.\r\n(#include後に改行がありません)");
     auto name = body.substr(first + 1, end - first - 2);
     for (auto pos = name.find(L"\\\""); pos != name.npos; pos = name.find(L"\\\"", pos + 1)) name.erase(pos, 1);
-    if (name.starts_with(L"../") || name.starts_with(L"..\\")) name.insert(0, L"./");
     auto const module_dir = callbacks.module_directory;
-    if (name.contains(L"./") || name.contains(L".\\")) {
-      auto const owner = lines.path_at(line);
-      auto const dir   = owner.substr(0, owner.find_last_of(L"/\\") + 1);
-      name             = std::wstring(dir.substr(std::min(module_dir.size(), dir.size()))) + name.substr(2);
-    }
-    name.insert(0, module_dir);
-    name = callbacks.canonical(std::move(name));
+    auto const parent     = name.starts_with(L"../") || name.starts_with(L"..\\");
+    auto const owner      = lines.path_at(line);
+    auto const sep        = owner.find_last_of(L"/\\");
+    auto const dir        = owner.substr(0, sep == owner.npos ? 0 : sep + 1);
+    auto const relative   = dir.substr(std::min(module_dir.size(), dir.size()));
+    auto       resolve    = [&](std::wstring_view suffix) {
+      return callbacks.canonical(std::wstring(module_dir).append(relative).append(suffix));
+    };
+    auto const   local    = name.contains(L"./") || name.contains(L".\\");
+    auto         resolved = local ? resolve(std::wstring_view(name).substr(parent ? 0 : 2))
+                                  : callbacks.canonical(std::wstring(module_dir).append(name));
     std::wstring replacement;
-    if (seen.insert(name).second) {
-      auto file = callbacks.read(name, std::nullopt);
+    if (!seen.contains(resolved)) {
+      auto file = callbacks.read(resolved, std::nullopt);
+      // Older ph3 treated the first parent prefix like "./". Try that
+      // spelling only on a missing file, never on an encoding or I/O error.
+      if (parent && !file && file.error() == ReadError::missing) {
+        auto legacy = resolve(std::wstring_view(name).substr(3));
+        // A later install may supply the preferred file. A manifest with
+        // only positive dependencies cannot record that it was missing.
+        cache.directory.clear();
+        if (seen.contains(legacy)) {
+          body.erase(start, end - start);
+          scan = {body, restart, restart_line};
+          continue;
+        }
+        auto alternate = callbacks.read(legacy, std::nullopt);
+        if (alternate || alternate.error() != ReadError::missing) {
+          resolved = std::move(legacy);
+          file     = std::move(alternate);
+        }
+      }
+      name = std::move(resolved);
+      seen.insert(name);
       if (!file && file.error() == ReadError::missing)
         return error(
           line,
@@ -289,8 +322,7 @@ auto IncludeExpander::expand(
 namespace {
 // The on-disk tags predate Kind. In particular, character precedes boolean.
 // Wire tags occupy exactly four bytes in replay and save records.
-// NOLINTNEXTLINE(performance-enum-size)
-enum class Tag : std::int32_t { real, character, boolean, array };
+enum class Tag : std::uint8_t { real, character, boolean, array };
 
 struct Decoder {
   std::span<std::byte const> bytes;
@@ -304,8 +336,10 @@ struct Decoder {
   }
 
   auto read(unsigned depth, RecordTypes const& types) -> Value {
-    if (depth > 128 || bytes.size() < sizeof(Tag)) return {};
-    auto const tag = take<Tag>();
+    if (depth > 128 || bytes.size() < sizeof(std::int32_t)) return {};
+    auto const raw = take<std::int32_t>();
+    if (raw < 0 || raw > std::to_underlying(Tag::array)) return {};
+    auto const tag = static_cast<Tag>(raw);
     if (tag == Tag::real && bytes.size() >= sizeof(double)) return Value(take<double>());
     if (tag == Tag::boolean && !bytes.empty()) {
       auto const bit = take<std::uint8_t>();
@@ -352,28 +386,28 @@ struct Encoder {
     switch (item.kind()) {
     case Kind::empty: return false;
     case Kind::real:
-      put(Tag::real);
+      put(static_cast<std::int32_t>(Tag::real));
       put(item.real());
       break;
     case Kind::boolean:
-      put(Tag::boolean);
+      put(static_cast<std::int32_t>(Tag::boolean));
       put(std::uint8_t(item.scalar()));
       break;
     case Kind::character: {
-      put(Tag::character);
+      put(static_cast<std::int32_t>(Tag::character));
       std::wstring units;
       text::append_point(units, char32_t(item.scalar()));
       for (auto unit: units) put(unit);
       break;
     }
     case Kind::array:
-      put(Tag::array);
+      put(static_cast<std::int32_t>(Tag::array));
       if (item.element_kind() == Kind::character) {
         std::wstring units;
         for (auto cp: item.points()) text::append_point(units, cp);
         put(std::uint32_t(units.size()));
         for (auto unit: units) {
-          put(Tag::character);
+          put(static_cast<std::int32_t>(Tag::character));
           put(unit);
         }
       } else {

@@ -197,6 +197,26 @@ def run_case(game: str, case: str, folder: Path, exe: Path, out: Path, timeout: 
             fields.get("elapsed_ms", ""), " / ".join(issues)]
 
 
+def routes(selection: str):
+    for game in GAMES if selection == "all" else (selection,):
+        yield game, game
+        if game == "th_ad":
+            yield game, "retry"
+            yield game, "title"
+
+
+def read_summary(path: Path, selection: str) -> list[list[str]]:
+    with path.open(encoding="utf8", newline="") as stream:
+        reader = csv.reader(stream)
+        if next(reader, None) != HEAD:
+            raise ValueError("Unexpected supported-game summary header")
+        rows = list(reader)
+    if (any(len(row) != len(HEAD) for row in rows)
+            or [row[0] for row in rows] != [case for _, case in routes(selection)]):
+        raise ValueError("Missing, duplicate or out-of-order game results")
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", choices=(*GAMES, "all"), default="all", nargs="?")
@@ -213,25 +233,22 @@ def main() -> int:
         args = [sys.executable, "-B", str(Path(__file__).resolve()), opts.game, "--exe",
                 str(opts.exe.resolve()), "--timeout", str(opts.timeout), "--worker", str(out)]
         run_private(args, ROOT, out / "worker.txt", 9*(opts.timeout+90)+60)
-        with (out / "summary.csv").open(encoding="utf8") as stream:
-            results = list(csv.reader(stream))[1:]
+        results = read_summary(out / "summary.csv", opts.game)
         for row in results:
             print(*row)
         return int(any(row[1] != "PASS" for row in results))
     verify_worker()
-    games = GAMES if opts.game == "all" else (opts.game,)
     with (opts.worker / "summary.csv").open("w", encoding="utf8", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(HEAD)
-        for game in games:
-            for case in ((game, "retry", "title") if game == "th_ad" else (game,)):
-                try:
-                    with tempfile.TemporaryDirectory(dir=opts.worker) as tmp:
-                        row = run_case(game, case, Path(tmp), opts.exe, opts.worker, opts.timeout)
-                except (OSError, ValueError) as error:
-                    row = [case, "FAIL", *([""] * (len(HEAD)-3)), str(error)]
-                writer.writerow(row)
-                stream.flush()
+        for game, case in routes(opts.game):
+            try:
+                with tempfile.TemporaryDirectory(dir=opts.worker) as tmp:
+                    row = run_case(game, case, Path(tmp), opts.exe, opts.worker, opts.timeout)
+            except (OSError, ValueError) as error:
+                row = [case, "FAIL", *([""] * (len(HEAD)-3)), str(error)]
+            writer.writerow(row)
+            stream.flush()
     return 0
 
 

@@ -91,6 +91,12 @@ bool Application::iterate() {
     if (hold_shot && sampled_frame) inject(game::Services::KEY_SHOT, sampled_frame == 1 ? KEY_PUSH : KEY_HOLD);
     if (auto it = keys.find(frames); it != keys.end()) inject(it->second, KEY_PULL);
     if (auto it = keys.find(frames + 1); it != keys.end()) inject(it->second, KEY_PUSH);
+    // Menu routes end when the stage opens. Only a live stage may consume
+    // the second timeline, indexed by the stage's own logical frame.
+    if (!stage_keys.empty() && sampled_frame > 0) {
+      if (auto it = stage_keys.find(sampled_frame - 1); it != stage_keys.end()) inject(it->second, KEY_PULL);
+      if (auto it = stage_keys.find(sampled_frame); it != stage_keys.end()) inject(it->second, KEY_PUSH);
+    }
   }
   if (input.key(DIK_LCONTROL) == KEY_HOLD && input.key(DIK_LSHIFT) == KEY_HOLD && input.key(DIK_R) == KEY_PUSH) {
     // リセット

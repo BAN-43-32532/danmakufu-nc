@@ -163,5 +163,5 @@ struct Application {
   int                                  stage_seed{}, stage_limit = 0, max_shots = 0, sampled_frame = 0;
   std::uint64_t                        input_hash = 14695981039346656037ULL;
   DWORD                                started    = 0;
-  std::map<int, int>                   keys;
+  std::map<int, int>                   keys, stage_keys;
 };

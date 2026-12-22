@@ -168,6 +168,33 @@ void lexical(TypeRegistry& types) {
   static_assert(std::is_empty_v<IncludeExpander>);
   auto expanded = IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", trailing, lines, {}, {});
   check(!expanded && expanded.error().line == 1 && expanded.error().message.contains(L"End-of-file"));
+  constexpr std::string_view quoted = R"(let a='\"'; let b='\''; let c='"'; let path="Screenshots/" ~ "x";)";
+  auto literals = IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", quoted, lines, {}, {});
+  check(literals && literals->dependencies.inputs.empty());
+  CompiledScript verified;
+  check(verified.compile(types, quoted, functions));
+  constexpr std::string_view missing = "let c='\\\"';\n#include \"./missing\"\n";
+  auto failure = IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", missing, lines, {}, {});
+  check(!failure && failure.error().line == 2 && failure.error().message.contains(L"missing"));
+  constexpr std::string_view legacy = "#include \"../../system/file\"\n#include \"./../system/file\"\n";
+  constexpr std::string_view child = "let child = 1;\n";
+  auto const primary = L"/game/menu/../../system/file";
+  auto const secondary = L"/game/menu/../system/file";
+  int attempts{};
+  auto load = [&](std::wstring const& name, std::optional<unsigned>) -> std::expected<IncludeInput, ReadError> {
+    ++attempts;
+    if (name != secondary) return std::unexpected(ReadError::missing);
+    return IncludeInput{IncludeExpander::normalize(child), 1, unsigned(child.size())};
+  };
+  auto result = IncludeExpander::expand({load, identity, identity, L"/"}, L"/game/menu/main", legacy, lines, {}, {});
+  check(result && attempts == 2 && result->dependencies.inputs.size() == 1);
+  check(result->dependencies.inputs.front().path == secondary);
+  auto present = [&](std::wstring const& name, std::optional<unsigned>) -> std::expected<IncludeInput, ReadError> {
+    if (name == primary) return std::unexpected(ReadError::encoding);
+    return load(name, {});
+  };
+  check(!IncludeExpander::expand({present, identity, identity, L"/"}, L"/game/menu/main", legacy, lines, {}, {}));
+  check(attempts == 2);
 }
 
 void errors(TypeRegistry& types) {
