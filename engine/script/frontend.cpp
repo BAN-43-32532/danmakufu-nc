@@ -583,7 +583,7 @@ void Scanner::advance() {
       if (encoding) {
         word = "";
         do {
-          word += (char) ch;
+          word += static_cast<char>(ch);
           ch    = next_char();
         } while (identifier_part(ch));
       } else {
