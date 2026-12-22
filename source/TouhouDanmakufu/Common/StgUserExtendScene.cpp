@@ -199,7 +199,7 @@ StgPauseSceneScript::StgPauseSceneScript(StgSystemController* controller)
 	: StgUserExtendSceneScript(controller)
 {
 	typeScript_ = TYPE_PAUSE_SCENE;
-	_AddFunction<engine::script::pause_marker>();
+	add_function<engine::script::pause_marker>();
 }
 StgPauseSceneScript::~StgPauseSceneScript()
 {
@@ -220,7 +220,7 @@ StgEndSceneScript::StgEndSceneScript(StgSystemController* controller)
 	: StgUserExtendSceneScript(controller)
 {
 	typeScript_ = TYPE_END_SCENE;
-	_AddFunction<engine::script::end_marker>();
+	add_function<engine::script::end_marker>();
 }
 StgEndSceneScript::~StgEndSceneScript()
 {
@@ -239,7 +239,7 @@ StgReplaySaveScript::StgReplaySaveScript(StgSystemController* controller)
 	: StgUserExtendSceneScript(controller)
 {
 	typeScript_ = TYPE_REPLAY_SCENE;
-	_AddFunction<engine::script::save_marker>();
+	add_function<engine::script::save_marker>();
 }
 StgReplaySaveScript::~StgReplaySaveScript()
 {

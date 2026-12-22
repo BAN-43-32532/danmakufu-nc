@@ -292,11 +292,11 @@ class StgStageBindings {
       return {};
     }
 
-    std::string           area        = to_mbcs(name);
-    Ref<ScriptCommonData> commonDataO = commonDataManager->GetData(area);
+    std::string                       area        = to_mbcs(name);
+    std::shared_ptr<ScriptCommonData> commonDataO = commonDataManager->GetData(area);
     if (commonDataO == nullptr) return false;
 
-    Ref<ScriptCommonData> commonDataS = Ports::template make<ScriptCommonData>();
+    std::shared_ptr<ScriptCommonData> commonDataS = std::make_unique<ScriptCommonData>();
     if (commonDataS == nullptr) return {};
     commonDataS->Copy(commonDataO);
     replayStageData->SetCommonData(area, commonDataS);
@@ -321,11 +321,11 @@ class StgStageBindings {
       return {};
     }
 
-    std::string           area        = to_mbcs(name);
-    Ref<ScriptCommonData> commonDataS = replayStageData->GetCommonData(area);
+    std::string                       area        = to_mbcs(name);
+    std::shared_ptr<ScriptCommonData> commonDataS = replayStageData->GetCommonData(area);
     if (commonDataS == nullptr) return false;
 
-    Ref<ScriptCommonData> commonDataO = Ports::template make<ScriptCommonData>();
+    std::shared_ptr<ScriptCommonData> commonDataO = std::make_unique<ScriptCommonData>();
     if (commonDataO == nullptr) return {};
     commonDataO->Copy(commonDataS);
     commonDataManager->SetData(area, commonDataO);

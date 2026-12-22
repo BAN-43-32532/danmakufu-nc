@@ -49,7 +49,7 @@ void reflected_bindings() {
   using Digits = gstd::BindingAdapter::Thunk<ProbeHost, &ProbeHost::digits, double,
                                              int, int, int, int, int, int, int, int, int>;
   static_assert(table[4].arguments == 9 && table[4].direct == Digits::direct);
-  constexpr auto common = collect_bindings<gstd::ScriptClientBase, gstd::BindingAdapter>();
+  auto common = gstd::ScriptClientBase::bindings();
   unsigned math = 0;
   for (auto const& fn: common) {
     if (fn.numeric != NumericBinding::none) {
@@ -1185,7 +1185,7 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
   }) == std::ptrdiff_t(fingerprints.size()));
   auto root_mode                                      = profile;
   root_mode.semantics.current_dir                     = CurrentDirMode::root_script;
-  gstd::ref_count_ptr<gstd::ScriptEngineCache> memory = new gstd::ScriptEngineCache();
+  std::shared_ptr<gstd::ScriptEngineCache> memory = std::make_unique<gstd::ScriptEngineCache>();
   for (auto mode: {profile, root_mode}) {
     for (bool warm: {false, true}) {
       HostProbe host(mode);

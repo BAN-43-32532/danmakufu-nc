@@ -78,10 +78,10 @@ StgControlScript::StgControlScript(StgSystemController* systemController)
 {
 	systemController_ = systemController;
 	scriptManager_ = NULL;
-  _AddFunction<engine::script::stg_control_constants>();
+  add_function<engine::script::stg_control_constants>();
   static constexpr auto stgControlFunctions=StgControlScript::control_functions();
-  _AddFunction<stgControlFunctions>();
-  _AddFunction<engine::script::stg_control_constants_tail>();
+  add_function<stgControlFunctions>();
+  add_function<engine::script::stg_control_constants_tail>();
 
 	bLoad_ = false;
 	bEndScript_ = false;

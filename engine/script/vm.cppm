@@ -53,6 +53,22 @@ class ScriptValue {
  public:
   ScriptValue() = default;
 
+  ScriptValue(ScriptValue const& other) noexcept: cell_(other.cell_) {}
+
+  ScriptValue(ScriptValue&& other) noexcept: cell_(std::move(other.cell_)) {}
+
+  ~ScriptValue() = default;
+
+  auto operator=(ScriptValue const& other) noexcept -> ScriptValue& {
+    cell_ = other.cell_;
+    return *this;
+  }
+
+  auto operator=(ScriptValue&& other) noexcept -> ScriptValue& {
+    cell_ = std::move(other.cell_);
+    return *this;
+  }
+
   static auto from_cell(Cell data) { return ScriptValue(std::move(data)); }
 
   auto const& cell() const noexcept { return cell_; }
@@ -339,10 +355,13 @@ class CompiledScript {
 
     code(int the_line, command_kind the_command): command(the_command), line(the_line) {}
 
-    // Lexical depth and slot follow the instruction operand order.
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-    code(int the_line, command_kind the_command, int the_level, unsigned the_variable):
-      command(the_command), line(the_line), level(the_level), variable(the_variable) {}
+    struct VariableAddress {
+      int      depth{};
+      unsigned slot{};
+    };
+
+    code(int the_line, command_kind the_command, VariableAddress address):
+      command(the_command), line(the_line), level(address.depth), variable(address.slot) {}
 
     code(int the_line, command_kind the_command, block* the_sub, unsigned the_arguments):
       command(the_command), line(the_line), sub(the_sub), arguments(the_arguments) {}

@@ -282,7 +282,7 @@ void roundtrip(fs::path const& root) {
   stage->SetPlayerLife(3.5);
   stage->SetGraze(112);
   auto*                           types      = ScriptClientBase::GetDefaultScriptTypeManager();
-  ref_count_ptr<ScriptCommonData> area       = new ScriptCommonData();
+  std::shared_ptr<ScriptCommonData> area = std::make_unique<ScriptCommonData>();
   auto                            stringType = types->get_array_type(types->get_char_type());
   area->SetValue("note", value(stringType, std::wstring(L"保存\U0001f31f")));
   area->SetValue("empty", value(stringType, std::wstring{}));

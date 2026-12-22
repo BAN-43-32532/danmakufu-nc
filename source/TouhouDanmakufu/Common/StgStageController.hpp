@@ -114,7 +114,7 @@ public:
 	RECT GetShotAutoDeleteClip() { return std::bit_cast<RECT>(this->clip); }
 	void SetShotAutoDeleteClip(RECT rect) { this->clip = std::bit_cast<engine::stg::Bounds>(rect); }
 
-	ref_count_ptr<MersenneTwister> GetMersenneTwister() { return rand_; }
+	std::shared_ptr<MersenneTwister> GetMersenneTwister() { return rand_; }
 	void SetMersenneTwisterSeed(int seed) { rand_->Initialize(seed); }
 	_int64 GetScore() { return this->score; }
 	void SetScore(_int64 score) { this->score = score; }
@@ -139,7 +139,7 @@ private:
 	ref_count_ptr<ReplayInformation::StageData> replayStageData_;
 
 	//STG設定
-	ref_count_ptr<MersenneTwister> rand_;
+	std::shared_ptr<MersenneTwister> rand_;
 };
 
 /**********************************************************

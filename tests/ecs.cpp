@@ -721,8 +721,8 @@ void reservation_lifetime(){
 
 struct LoadTest final:directx::ManagedScript{
   LoadTest(){typeScript_=0;}
-  void enable_main_thread() { commonDataManager_ = new gstd::ScriptCommonDataManager(GetCurrentThreadId()); }
-  void extra(){_AddFunction("TestRand",Func_Rand,2);}
+  void enable_main_thread() { commonDataManager_ = std::make_unique<gstd::ScriptCommonDataManager>(GetCurrentThreadId()); }
+  void extra(){add_function("TestRand",Func_Rand,2);}
   auto* vm(){return machine_;}
   bool starting() const{return starting_.load(std::memory_order_acquire);}
 };
@@ -750,7 +750,7 @@ void loading_contract(){
   check(common->ExclusiveMainThread());
   {
     // The queued script cannot complete its SetCommonData while we hold this lock.
-    gstd::Lock guard(common->GetLock());
+    std::scoped_lock guard(common->GetLock());
     manager.LoadScriptInThread(a.wstring(), first);
     check(!common->ExclusiveMainThread());
   }
@@ -803,7 +803,7 @@ void loading_contract(){
   write(inc,u'1');
   auto stamp=fs::last_write_time(inc);
   std::ofstream(a)<<"#include \"./inc.txt\"\n@Initialize {SetScriptResult(x);}\n";
-  gstd::ref_count_ptr<gstd::ScriptEngineCache> cache=new gstd::ScriptEngineCache;
+  std::shared_ptr<gstd::ScriptEngineCache> cache=std::make_unique<gstd::ScriptEngineCache>();
   auto compile=[&](bool extra,double expected,bool hit=false){
     LoadTest script;
     if(extra)script.extra();
@@ -1532,18 +1532,18 @@ void session_test_script_and_fps() {
     Gate& gate;
     ProbeScript(Gate& g, int type) : gate(g) {
       typeScript_ = type;
-      _AddFunction("ProbeEnter", [](gstd::script_machine* m, int, gstd::value const*) {
+      add_function("ProbeEnter", [](gstd::script_machine* m, int, gstd::value const*) {
         auto& target = static_cast<ProbeScript*>(m->data)->gate;
         target.entered.store(true, std::memory_order_release);
         target.entered.notify_all();
         target.release.wait(false, std::memory_order_acquire);
         return gstd::value{};
       }, 0);
-      _AddFunction("ProbeMain", [](gstd::script_machine* m, int, gstd::value const*) {
+      add_function("ProbeMain", [](gstd::script_machine* m, int, gstd::value const*) {
         static_cast<ProbeScript*>(m->data)->gate.main_ran = true;
         return gstd::value{};
       }, 0);
-      _AddFunction("ProbeFinal", [](gstd::script_machine* m, int, gstd::value const*) {
+      add_function("ProbeFinal", [](gstd::script_machine* m, int, gstd::value const*) {
         static_cast<ProbeScript*>(m->data)->gate.final_ran = true;
         return gstd::value{};
       }, 0);

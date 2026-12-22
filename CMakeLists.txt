@@ -155,7 +155,7 @@ target_link_libraries(dnc_engine PRIVATE imgui)
 set(native_signature "${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNH_ENABLE_UBSAN}")
 foreach(unit IN ITEMS engine/script/native.cpp engine/script/native.cppm engine/script/script.cppm
         engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/value.cpp engine/script/cache.cpp
-        source/GcLib/gstd/Script.cpp source/GcLib/gstd/Script.hpp source/GcLib/gstd/ScriptClient.cpp)
+        source/GcLib/gstd/Script.cpp source/GcLib/gstd/Script.hpp engine/runtime/client.cpp engine/runtime/client.cppm engine/script/adapter.cppm)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${unit}")
     file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${unit}" unit_hash)
     string(APPEND native_signature "${unit_hash}")
@@ -178,8 +178,9 @@ target_sources(dnc_engine
         engine/runtime/mesh_host.cppm
         engine/runtime/render_host.cppm
         engine/runtime/script_host.cppm
+        engine/runtime/client.cppm
         engine/runtime/vfs_host.cppm
-        engine/script/dx_objects.cppm engine/script/dx_bindings.cppm
+        engine/script/dx_objects.cppm engine/script/adapter.cppm engine/script/dx_bindings.cppm
         engine/script/stg_control_bindings.cppm engine/script/stg_stage_bindings.cppm engine/script/stg_package_bindings.cppm
         engine/config/config.cppm engine/platform/input_map.cppm engine/core/utility.cppm engine/core/record.cppm
         engine/session/render_objects.cppm engine/script/client.cppm engine/core/runtime.cppm engine/text/layout.cppm engine/shader/state.cppm engine/mesh/elfreina.cppm engine/stg/session.cppm engine/script/file.cppm engine/session/scene.cppm engine/session/geometry.cppm engine/session/render_session.cppm engine/session/preload.cppm engine/session/presentation.cppm
@@ -194,6 +195,7 @@ target_sources(dnc_engine
         engine/runtime/mesh_host.cpp
         engine/runtime/render_host.cpp
         engine/runtime/script_host.cpp
+        engine/runtime/client.cpp
         engine/runtime/vfs_host.cpp
         engine/script/dx_objects.cpp engine/script/dx_bindings.cpp
         engine/script/stg_control_bindings.cpp engine/script/stg_stage_bindings.cpp engine/script/stg_package_bindings.cpp

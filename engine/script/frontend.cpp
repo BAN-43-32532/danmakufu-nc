@@ -1058,7 +1058,9 @@ void Parser::parse_clause(CompiledScript::block* block) {
 
       block->codes.push_back(code(lex->line, CompiledScript::pc_call_and_push_result, s->sub, argc));
     } else {
-      block->codes.push_back(code(lex->line, CompiledScript::pc_push_variable, s->level, s->variable));
+      block->codes.push_back(code(
+        lex->line, CompiledScript::pc_push_variable, code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
+      ));
     }
   } else if (lex->next == tk_open_bra) {
     if (!advance()) return;
@@ -1294,11 +1296,17 @@ void Parser::parse_statements(CompiledScript::block* block) {
         if (!advance()) return;
         parse_expression(block);
         if (error) return;
-        block->codes.push_back(code(lex->line, CompiledScript::pc_assign, s->level, s->variable));
+        block->codes.push_back(code(
+          lex->line, CompiledScript::pc_assign, code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
+        ));
         break;
 
       case tk_open_bra:
-        block->codes.push_back(code(lex->line, CompiledScript::pc_push_variable_writable, s->level, s->variable));
+        block->codes.push_back(code(
+          lex->line,
+          CompiledScript::pc_push_variable_writable,
+          code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
+        ));
         if (!advance()) return;
         parse_expression(block);
         if (error) return;
@@ -1319,7 +1327,11 @@ void Parser::parse_statements(CompiledScript::block* block) {
         if (!advance()) return;
         parse_expression(block);
         if (error) return;
-        block->codes.push_back(code(lex->line, CompiledScript::pc_assign_writable, s->level, s->variable));
+        block->codes.push_back(code(
+          lex->line,
+          CompiledScript::pc_assign_writable,
+          code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
+        ));
         break;
 
       case tk_add_assign      :
@@ -1340,14 +1352,20 @@ void Parser::parse_statements(CompiledScript::block* block) {
         }
         if (!advance()) return;
 
-        block->codes.push_back(code(lex->line, CompiledScript::pc_push_variable, s->level, s->variable));
+        block->codes.push_back(code(
+          lex->line,
+          CompiledScript::pc_push_variable,
+          code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
+        ));
 
         parse_expression(block);
         if (error) return;
         write_operation(block, f, 2);
         if (error) return;
 
-        block->codes.push_back(code(lex->line, CompiledScript::pc_assign, s->level, s->variable));
+        block->codes.push_back(code(
+          lex->line, CompiledScript::pc_assign, code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
+        ));
       } break;
 
       case tk_inc:
@@ -1355,10 +1373,16 @@ void Parser::parse_statements(CompiledScript::block* block) {
         char const* f = (lex->next == tk_inc) ? "successor" : "predecessor";
         if (!advance()) return;
 
-        block->codes.push_back(code(lex->line, CompiledScript::pc_push_variable, s->level, s->variable));
+        block->codes.push_back(code(
+          lex->line,
+          CompiledScript::pc_push_variable,
+          code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
+        ));
         write_operation(block, f, 1);
         if (error) return;
-        block->codes.push_back(code(lex->line, CompiledScript::pc_assign, s->level, s->variable));
+        block->codes.push_back(code(
+          lex->line, CompiledScript::pc_assign, code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
+        ));
       } break;
       default:
         if (s->sub == nullptr) {
@@ -1399,7 +1423,9 @@ void Parser::parse_statements(CompiledScript::block* block) {
         if (!advance()) return;
         parse_expression(block);
         if (error) return;
-        block->codes.push_back(code(lex->line, CompiledScript::pc_assign, s->level, s->variable));
+        block->codes.push_back(code(
+          lex->line, CompiledScript::pc_assign, code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
+        ));
       }
     } else if (lex->next == tk_LOCAL) {
       if (!advance()) return;
@@ -1651,7 +1677,9 @@ void Parser::parse_statements(CompiledScript::block* block) {
           return fail(diagnostic, lex->line);
         }
 
-        block->codes.push_back(code(lex->line, CompiledScript::pc_assign, s->level, s->variable));
+        block->codes.push_back(code(
+          lex->line, CompiledScript::pc_assign, code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
+        ));
       }
       block->codes.push_back(code(lex->line, CompiledScript::pc_break_routine));
     } else if (lex->next == tk_YIELD) {
@@ -1760,7 +1788,9 @@ void Parser::parse_block(CompiledScript::block* block, std::vector<std::string> 
   if (args != nullptr) {
     for (unsigned i = 0; i < args->size(); ++i) {
       symbol* s = search((*args)[i]);
-      block->codes.push_back(code(lex->line, CompiledScript::pc_assign, s->level, s->variable));
+      block->codes.push_back(
+        code(lex->line, CompiledScript::pc_assign, code::VariableAddress{s->level, static_cast<unsigned>(s->variable)})
+      );
     }
   }
   parse_statements(block);

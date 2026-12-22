@@ -77,3 +77,5 @@ active	source/GcLib/directx/ElfreinaMesh.cpp	Native MeshCatalog and MeshInstance
 active	source/GcLib/directx/ElfreinaMesh.hpp	Native MeshCatalog and MeshInstance in runtime.mesh_host
 active	source/GcLib/directx/MetasequoiaMesh.cpp	Native MeshCatalog and MeshInstance in runtime.mesh_host
 active	source/GcLib/directx/MetasequoiaMesh.hpp	Native MeshCatalog and MeshInstance in runtime.mesh_host
+active	source/GcLib/gstd/MersenneTwister.cpp	Native ScriptRandom and injected RNG observer in runtime.client
+active	source/GcLib/gstd/MersenneTwister.hpp	Native ScriptRandom and injected RNG observer in runtime.client

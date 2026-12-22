@@ -11,6 +11,10 @@ import dnc.engine.world;
 import dnc.engine.runtime.vfs_host;
 
 export namespace engine::runtime {
+[[nodiscard]] auto client_thread_id() noexcept -> unsigned long;
+[[nodiscard]] auto local_datetime() -> std::wstring;
+[[nodiscard]] auto script_listing(std::wstring const& dir, bool directories) -> std::vector<std::wstring>;
+
 struct ScriptBuild {
   script::TypeRegistry&                   types;
   std::span<script::NativeFunction const> functions;

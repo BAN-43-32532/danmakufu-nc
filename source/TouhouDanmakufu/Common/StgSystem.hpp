@@ -40,8 +40,8 @@ public:
 	StgPackageController* GetPackageController() { return packageController_.GetPointer(); }
 	ref_count_ptr<StgControlScriptInformation>& GetControlScriptInformation() { return infoControlScript_; }
 
-	gstd::ref_count_ptr<ScriptEngineCache> GetScriptEngineCache() { return scriptEngineCache_; }
-	gstd::ref_count_ptr<ScriptCommonDataManager> GetCommonDataManager() { return commonDataManager_; }
+	std::shared_ptr<ScriptEngineCache> GetScriptEngineCache() { return scriptEngineCache_; }
+	std::shared_ptr<ScriptCommonDataManager> GetCommonDataManager() { return commonDataManager_; }
 
 	void StartStgScene(ref_count_ptr<StgStageInformation> infoStage, ref_count_ptr<ReplayInformation::StageData> replayStageData);
 	void StartStgScene(ref_count_ptr<StgStageStartData> startData);
@@ -58,8 +58,8 @@ protected:
 	void _ControlScene();
 
 	ref_count_ptr<StgSystemInformation> infoSystem_;
-	ref_count_ptr<ScriptEngineCache> scriptEngineCache_;
-	gstd::ref_count_ptr<ScriptCommonDataManager> commonDataManager_;
+	std::shared_ptr<ScriptEngineCache> scriptEngineCache_;
+	std::shared_ptr<ScriptCommonDataManager> commonDataManager_;
 
 	ref_count_ptr<StgEndScene> endScene_;
 	ref_count_ptr<StgReplaySaveScene> replaySaveScene_;

@@ -18,8 +18,8 @@ StgSystemController::~StgSystemController()
 void StgSystemController::Initialize(ref_count_ptr<StgSystemInformation> infoSystem)
 {
 	infoSystem_ = infoSystem;
-	commonDataManager_ = new ScriptCommonDataManager(GetCurrentThreadId());
-	scriptEngineCache_ = new ScriptEngineCache();
+	commonDataManager_ = std::make_unique<ScriptCommonDataManager>(GetCurrentThreadId());
+	scriptEngineCache_ = std::make_unique<ScriptEngineCache>();
 	infoControlScript_ = new StgControlScriptInformation();
 }
 void StgSystemController::Start(ref_count_ptr<ScriptInformation> infoPlayer, ref_count_ptr<ReplayInformation> infoReplay)

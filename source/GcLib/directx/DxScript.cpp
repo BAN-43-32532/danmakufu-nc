@@ -702,8 +702,8 @@ DxScript::DxScript()
  if(ports.textures)ports.services.textures=&ports.textures->catalog;
  if(ports.sounds)ports.services.sounds=ports.sounds->catalog();
  if(ports.input)ports.services.input=ports.input->impl_.get();
-	_AddFunction<dxFunctions>();
-	_AddFunction<dxConstants>();
+	add_function<dxFunctions>();
+	add_function<dxConstants>();
 	objManager_ = new DxScriptObjectManager();
 }
 DxScript::~DxScript()

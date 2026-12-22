@@ -221,7 +221,7 @@ class BasicCommonDataStore {
 
   auto create(std::string const& name) -> void {
     std::lock_guard guard(*gate_);
-    if (!areas_.find(name)) areas_[name] = Ref(new Area(gate_));
+    if (!areas_.find(name)) areas_[name] = Ref(std::make_unique<Area>(gate_));
   }
 
   auto erase(std::string const& name) -> void {
@@ -252,7 +252,7 @@ class BasicCommonDataStore {
     auto const& [dest, source] = request;
     std::lock_guard guard(*gate_);
     if (auto* src = borrow(areas_.find(source))) {
-      Ref target(new Area(gate_));
+      Ref target(std::make_unique<Area>(gate_));
       target->copy(*src);
       areas_[dest] = std::move(target);
       gate_->invalidate();

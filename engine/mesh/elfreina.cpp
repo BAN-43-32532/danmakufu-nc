@@ -516,8 +516,12 @@ auto sample(Track const& track, SampleTime tick) -> Mat4 {
 
 auto parse_elfreina(std::span<std::byte const> source) -> std::expected<Elfreina, ParseError> {
   if (source.empty()) return parse_elfreina(std::string_view{});
-  auto chars = static_cast<char const*>(static_cast<void const*>(source.data()));
-  return parse_elfreina(std::string_view(chars, source.size()));
+  std::string chars;
+  chars.resize_and_overwrite(source.size(), [&](char* out, std::size_t) {
+    std::ranges::transform(source, out, [](std::byte byte) { return std::bit_cast<char>(byte); });
+    return source.size();
+  });
+  return parse_elfreina(std::string_view(chars));
 }
 
 auto parse_elfreina(std::string_view source) -> std::expected<Elfreina, ParseError> {

@@ -7,6 +7,32 @@ import std;
 import dnc.engine.core.utility;
 
 namespace engine::runtime {
+auto client_thread_id() noexcept -> unsigned long { return GetCurrentThreadId(); }
+
+auto local_datetime() -> std::wstring {
+  SYSTEMTIME date{};
+  GetLocalTime(&date);
+  return std::format(
+    L"{:04}{:02}{:02}{:02}{:02}{:02}", date.wYear, date.wMonth, date.wDay, date.wHour, date.wMinute, date.wSecond
+  );
+}
+
+auto script_listing(std::wstring const& dir, bool directories) -> std::vector<std::wstring> {
+  std::vector<std::wstring> result;
+  WIN32_FIND_DATAW          data{};
+  auto                      handle = FindFirstFileW((dir + L"*.*").c_str(), &data);
+  if (handle == INVALID_HANDLE_VALUE) return result;
+  do {
+    std::wstring_view name = data.cFileName;
+    if (name == L"." || name == L".." || bool(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != directories)
+      continue;
+    result.emplace_back(dir + data.cFileName);
+    if (directories) result.back() += L'\\';
+  } while (FindNextFileW(handle, &data));
+  if (!FindClose(handle)) return {};
+  return result;
+}
+
 namespace {
 auto disk_name(std::wstring path) -> std::wstring {
   if (script::CompiledScript::directory().empty() || path.empty() || path.find_first_of(L"*?") != path.npos)

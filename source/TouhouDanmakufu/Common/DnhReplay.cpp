@@ -23,7 +23,7 @@ bool restore(stg::ReplayValues& values, ScriptCommonData& area)
     return area.ReadRecord(record, true);
 }
 }
-ReplayInformation::ReplayInformation() : userData_(new ScriptCommonData()) {}
+ReplayInformation::ReplayInformation() : userData_(std::make_unique<ScriptCommonData>()) {}
 std::vector<int> ReplayInformation::GetStageIndexList()
 {
     return mapStageData_ | std::views::keys | std::ranges::to<std::vector<int>>();
@@ -80,14 +80,14 @@ std::set<std::string> ReplayInformation::StageData::GetCommonDataAreaList()
 {
     return common_data | std::views::keys | std::ranges::to<std::set<std::string>>();
 }
-ref_count_ptr<ScriptCommonData> ReplayInformation::StageData::GetCommonData(std::string area)
+std::shared_ptr<ScriptCommonData> ReplayInformation::StageData::GetCommonData(std::string area)
 {
-    ref_count_ptr<ScriptCommonData> result = new ScriptCommonData();
+    std::shared_ptr<ScriptCommonData> result = std::make_unique<ScriptCommonData>();
     auto it = common_data.find(area);
     if (it != common_data.end() && !restore(it->second, *result)) return NULL;
     return result;
 }
-void ReplayInformation::StageData::SetCommonData(std::string area, ref_count_ptr<ScriptCommonData> data)
+void ReplayInformation::StageData::SetCommonData(std::string area, std::shared_ptr<ScriptCommonData> data)
 {
     auto& values = common_data[area];
     values.clear();

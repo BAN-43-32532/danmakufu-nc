@@ -19,7 +19,7 @@ public:
 	class StageData;
 
 private:
-	ref_count_ptr<ScriptCommonData> userData_;
+	std::shared_ptr<ScriptCommonData> userData_;
 	std::map<int, ref_count_ptr<StageData>> mapStageData_;
 
 public:
@@ -95,8 +95,8 @@ public:
 	ref_count_ptr<gstd::RecordBuffer> GetReplayKeyRecord() { return recordKey_; }
 	void SetReplayKeyRecord(ref_count_ptr<gstd::RecordBuffer> rec) { recordKey_ = rec; }
 	std::set<std::string> GetCommonDataAreaList();
-	ref_count_ptr<ScriptCommonData> GetCommonData(std::string area);
-	void SetCommonData(std::string area, ref_count_ptr<ScriptCommonData> commonData);
+	std::shared_ptr<ScriptCommonData> GetCommonData(std::string area);
+	void SetCommonData(std::string area, std::shared_ptr<ScriptCommonData> commonData);
 
 	std::wstring GetPlayerScriptID() { return this->player_id; }
 	void SetPlayerScriptID(std::wstring id) { this->player_id = id; }

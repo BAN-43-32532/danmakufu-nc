@@ -104,7 +104,7 @@ class StgControlBindings {
     std::string              sArea             = to_mbcs(area);
     ScriptCommonDataManager* commonDataManager = self_control().GetCommonDataManager();
     if (commonDataManager == nullptr) return {};
-    Ref<ScriptCommonData> commonData = commonDataManager->GetData(sArea);
+    std::shared_ptr<ScriptCommonData> commonData = commonDataManager->GetData(sArea);
     if (commonData == nullptr) return false;
 
     auto const main_info = infoSystem->GetMainScriptInformation();
@@ -145,7 +145,7 @@ class StgControlBindings {
     bool         res = record.ReadFromFile(pathSave);
     if (!res) return false;
 
-    Ref<ScriptCommonData> commonData = Ports::template make<ScriptCommonData>();
+    std::shared_ptr<ScriptCommonData> commonData = std::make_unique<ScriptCommonData>();
     if (commonData == nullptr) return {};
     if (!commonData->ReadRecord(record)) return false;
     commonDataManager->SetData(sArea, commonData);
@@ -172,7 +172,7 @@ class StgControlBindings {
     std::string              area              = to_mbcs(area_name);
     ScriptCommonDataManager* commonDataManager = self_control().GetCommonDataManager();
     if (commonDataManager == nullptr) return {};
-    Ref<ScriptCommonData> commonData = commonDataManager->GetData(area);
+    std::shared_ptr<ScriptCommonData> commonData = commonDataManager->GetData(area);
     if (commonData == nullptr) return false;
 
     std::wstring dirSave = PathProperty::GetFileDirectory(pathSave);
@@ -209,7 +209,7 @@ class StgControlBindings {
     bool         res = record.ReadFromFile(pathSave);
     if (!res) return false;
 
-    Ref<ScriptCommonData> commonData = Ports::template make<ScriptCommonData>();
+    std::shared_ptr<ScriptCommonData> commonData = std::make_unique<ScriptCommonData>();
     if (commonData == nullptr) return {};
     if (!commonData->ReadRecord(record)) return false;
     commonDataManager->SetData(area, commonData);

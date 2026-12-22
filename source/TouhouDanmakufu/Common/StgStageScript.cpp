@@ -405,8 +405,8 @@ StgStageScript::StgStageScript(StgStageController* stageController)
 
 	typeScript_ = TYPE_STAGE;
   static constexpr auto stgFunctions=StgStageScript::stage_functions();
-  _AddFunction<stgFunctions>();
-  _AddFunction<engine::script::stg_stage_constants>();
+  add_function<stgFunctions>();
+  add_function<engine::script::stg_stage_constants>();
 	if (!stageController) return;
 
 	ref_count_ptr<StgStageInformation> info = stageController_->GetStageInformation();
@@ -433,7 +433,7 @@ StgStageSystemScript::StgStageSystemScript(StgStageController* stageController)
 	: StgStageScript(stageController)
 {
 	typeScript_ = TYPE_SYSTEM;
-  _AddFunction<engine::script::stg_stagesystem_constants>();
+  add_function<engine::script::stg_stagesystem_constants>();
 }
 StgStageSystemScript::~StgStageSystemScript()
 {
@@ -443,7 +443,7 @@ StgStageItemScript::StgStageItemScript(StgStageController* stageController)
 	: StgStageScript(stageController)
 {
 	typeScript_ = TYPE_ITEM;
-  _AddFunction<engine::script::stg_stageitem_constants>();
+  add_function<engine::script::stg_stageitem_constants>();
 }
 StgStageItemScript::~StgStageItemScript()
 {
@@ -453,9 +453,9 @@ StgStageShotScript::StgStageShotScript(StgStageController* stageController)
 	: StgStageScript(stageController)
 {
 	typeScript_ = TYPE_SHOT;
-  _AddFunction<engine::script::stg_stageshot_constants>();
+  add_function<engine::script::stg_stageshot_constants>();
   static constexpr auto stgShotFunctions=StgStageShotScript::stageshot_functions();
-  _AddFunction<stgShotFunctions>();
+  add_function<stgShotFunctions>();
 }
 StgStageShotScript::~StgStageShotScript()
 {
@@ -465,8 +465,8 @@ StgStagePlayerScript::StgStagePlayerScript(StgStageController* stageController)
 {
 	typeScript_ = TYPE_PLAYER;
   static constexpr auto stgPlayerFunctions=StgStagePlayerScript::stageplayer_functions();
-  _AddFunction<stgPlayerFunctions>();
-  _AddFunction<engine::script::stg_stageplayer_constants>();
+  add_function<stgPlayerFunctions>();
+  add_function<engine::script::stg_stageplayer_constants>();
 }
 StgStagePlayerScript::~StgStagePlayerScript()
 {

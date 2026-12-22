@@ -16,8 +16,8 @@ void common_data() {
     double result{};
     Client() {
       require(!GetCommonDataManager()->ExclusiveMainThread());
-      commonDataManager_ = new Manager(GetCurrentThreadId());
-      _AddFunction("ProbeRead", [](gstd::script_machine* vm, int n, gstd::value const* args) {
+      commonDataManager_ = std::make_unique<Manager>(GetCurrentThreadId());
+      add_function("ProbeRead", [](gstd::script_machine* vm, int n, gstd::value const* args) {
         auto& self = *static_cast<Client*>(vm->data);
         self.read = &vm->data_field_site();
         self.result = Func_GetAreaCommonData(vm, n, args).as_real();
@@ -91,7 +91,7 @@ void common_data() {
     for (int i = 0; i < 100; ++i) read(13);
   }
   require(manager.ExclusiveMainThread());
-  gstd::ref_count_ptr<gstd::ScriptCommonData> imported = new gstd::ScriptCommonData();
+  std::shared_ptr<gstd::ScriptCommonData> imported = std::make_unique<gstd::ScriptCommonData>();
   imported->Copy(area);
   manager.SetData("a", imported);
   invalid();

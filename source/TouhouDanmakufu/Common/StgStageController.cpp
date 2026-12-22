@@ -322,7 +322,7 @@ ref_count_ptr<StgPlayerObject>::unsync StgStageController::GetPlayerObject()
 StgStageInformation::StgStageInformation()
 {
     SetStgFrameRect(GetStgFrameRect());
-    rand_ = new MersenneTwister();
+    rand_ = std::make_unique<MersenneTwister>(0,client_services().observe);
     rand_->Initialize(woo::Order::clock_seed(timeGetTime()));
 }
 StgStageInformation::~StgStageInformation() = default;

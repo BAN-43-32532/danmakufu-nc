@@ -71,8 +71,8 @@ StgPackageScript::StgPackageScript(StgPackageController* packageController)
 	: StgControlScript(packageController ? packageController->GetSystemController() : nullptr)
 {
   static constexpr auto stgPackageFunctions=StgPackageScript::package_functions();
-  _AddFunction<stgPackageFunctions>();
-  _AddFunction<engine::script::stg_package_constants>();
+  add_function<stgPackageFunctions>();
+  add_function<engine::script::stg_package_constants>();
 
 	typeScript_ = TYPE_PACKAGE_MAIN;
 	packageController_ = packageController;

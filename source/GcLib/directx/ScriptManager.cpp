@@ -147,7 +147,7 @@ static_assert(commonFunctions.size() == 13);
 ManagedScript::ManagedScript()
 {
 	scriptManager_ = NULL;
-  _AddFunction<commonFunctions>();
+  add_function<commonFunctions>();
 
 	bLoad_ = false;
 }
@@ -164,7 +164,7 @@ gstd::value ManagedScript::RequestEvent(int type, std::span<gstd::value const> l
     if(bError_ || !machine_->listens())return {};
     return event_.send(type,listValue,valueRes_,[&]{
         machine_->notify();
-        if (machine_->get_error()) { _RaiseErrorFromMachine(); scriptManager_->SetError(GetErrorMessage()); }
+        if (machine_->get_error()) { report_machine_error(); scriptManager_->SetError(GetErrorMessage()); }
     });
 
 }
