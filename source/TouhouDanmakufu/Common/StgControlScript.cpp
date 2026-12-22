@@ -12,7 +12,6 @@ struct StgControlPorts {
  using ETextureManager=::ETextureManager;
  using ErrorUtility=::ErrorUtility;
  using File=::File;
- using KeyReplayManager=::KeyReplayManager;
  using PathProperty=::PathProperty;
  using RECT=::RECT;
  using RecordBuffer=::RecordBuffer;

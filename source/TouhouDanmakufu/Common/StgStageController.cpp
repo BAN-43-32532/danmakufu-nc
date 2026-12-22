@@ -55,7 +55,7 @@ void StgStageController::Initialize(std::shared_ptr<StgStageStartData> startData
         EDirectInput::KEY_RIGHT, EDirectInput::KEY_UP, EDirectInput::KEY_DOWN, EDirectInput::KEY_SHOT,
         EDirectInput::KEY_BOMB, EDirectInput::KEY_SLOWMOVE, EDirectInput::KEY_USER1,
         EDirectInput::KEY_USER2, EDirectInput::KEY_OK, EDirectInput::KEY_CANCEL});
-    keyReplayManager_ = new KeyReplayManager(EDirectInput::GetInstance());
+    keyReplayManager_ = std::make_unique<KeyReplayManager>(EDirectInput::GetInstance());
     engine::stg::configure_keys(*keyReplayManager_, infoStage_->IsReplay(), infoSystem_->GetReplayTargetKeyList());
 	if (replayStageData == NULL)
 		replayStageData = std::make_unique<ReplayInformation::StageData>();

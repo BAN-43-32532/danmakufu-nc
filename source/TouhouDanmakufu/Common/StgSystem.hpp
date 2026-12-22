@@ -16,57 +16,22 @@ import dnc.engine.stg.session;
 /**********************************************************
 //StgSystemController
 **********************************************************/
-class StgSystemController : public TaskBase {
+import dnc.engine.stg.system;
+class StgSystemController;
+using StgSystemRuntime = engine::stg::SystemController<StgSystemController,StgStageController,StgPackageController,StgEndScene,StgReplaySaveScene,StgStageInformation>;
+class StgSystemController : public TaskBase, public StgSystemRuntime {
 public:
-	enum {
-		TASK_PRI_WORK = 4,
-		TASK_PRI_RENDER = 4,
-	};
-
-public:
-	int liveStageSeed{};
-	StgSystemController();
-	~StgSystemController();
-	void Initialize(std::shared_ptr<StgSystemInformation> infoSystem);
-	void Start(std::shared_ptr<ScriptInformation> infoPlayer, std::shared_ptr<ReplayInformation> infoReplay);
-	void Work();
-	void Render();
-	void RenderScriptObject();
-	void RenderScriptObject(int priMin, int priMax);
-
-	std::shared_ptr<StgSystemInformation>& GetSystemInformation() { return infoSystem_; }
-	StgStageController* GetStageController() { return stageController_.GetPointer(); }
-	StgPackageController* GetPackageController() { return packageController_.GetPointer(); }
-	std::shared_ptr<StgControlScriptInformation>& GetControlScriptInformation() { return infoControlScript_; }
-
-	std::shared_ptr<ScriptEngineCache> GetScriptEngineCache() { return scriptEngineCache_; }
-	std::shared_ptr<ScriptCommonDataManager> GetCommonDataManager() { return commonDataManager_; }
-
-	void StartStgScene(std::shared_ptr<StgStageInformation> infoStage, std::shared_ptr<ReplayInformation::StageData> replayStageData);
-	void StartStgScene(std::shared_ptr<StgStageStartData> startData);
-
-	void TransStgEndScene();
-	void TransReplaySaveScene();
-
-	std::shared_ptr<ReplayInformation> CreateReplayInformation();
-	void TerminateScriptAll();
-
+ enum { TASK_PRI_WORK=4,TASK_PRI_RENDER=4 };
+ using StgSystemRuntime::StartStgScene;
+ void Start(std::shared_ptr<ScriptInformation> infoPlayer,std::shared_ptr<ReplayInformation> infoReplay);
+ void Work();
+ void Render();
+ void RenderScriptObject();
+ void RenderScriptObject(int priMin,int priMax);
+ void StartStgScene(std::shared_ptr<StgStageStartData> startData);
+ std::shared_ptr<ReplayInformation> CreateReplayInformation();
 protected:
-	virtual void DoEnd() = 0;
-	virtual void DoRetry() = 0;
-	void _ControlScene();
-
-	std::shared_ptr<StgSystemInformation> infoSystem_;
-	std::shared_ptr<ScriptEngineCache> scriptEngineCache_;
-	std::shared_ptr<ScriptCommonDataManager> commonDataManager_;
-
-	ref_count_ptr<StgEndScene> endScene_;
-	ref_count_ptr<StgReplaySaveScene> replaySaveScene_;
-
-	ref_count_ptr<StgStageController> stageController_;
-
-	ref_count_ptr<StgPackageController> packageController_;
-	std::shared_ptr<StgControlScriptInformation> infoControlScript_;
+ virtual void DoEnd()=0;
+ virtual void DoRetry()=0;
 };
-
 #endif

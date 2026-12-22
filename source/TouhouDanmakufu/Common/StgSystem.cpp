@@ -9,19 +9,6 @@ namespace flow = engine::stg;
 
 /**********************************************************
 **********************************************************/
-StgSystemController::StgSystemController()
-{
-}
-StgSystemController::~StgSystemController()
-{
-}
-void StgSystemController::Initialize(std::shared_ptr<StgSystemInformation> infoSystem)
-{
-	infoSystem_ = infoSystem;
-	commonDataManager_ = std::make_unique<ScriptCommonDataManager>(GetCurrentThreadId());
-	scriptEngineCache_ = std::make_unique<ScriptEngineCache>();
-	infoControlScript_ = std::make_unique<StgControlScriptInformation>();
-}
 void StgSystemController::Start(std::shared_ptr<ScriptInformation> infoPlayer, std::shared_ptr<ReplayInformation> infoReplay)
 {
 	DirectGraphics* graphics = DirectGraphics::GetBase();
@@ -36,40 +23,14 @@ void StgSystemController::Start(std::shared_ptr<ScriptInformation> infoPlayer, s
 	EDirectInput* input = EDirectInput::GetInstance();
 	input->ResetVirtualKeyMap();
 
-	std::shared_ptr<ScriptInformation> infoMain = infoSystem_->GetMainScriptInformation();
-
-	EFileManager* fileManager = EFileManager::GetInstance();
-	std::wstring archiveMain = infoMain->GetArchivePath();
-	if (archiveMain.size() > 0)
-		fileManager->AddArchiveFile(archiveMain);
-
-	if (infoPlayer != NULL) {
-		std::wstring archivePlayer = infoPlayer->GetArchivePath();
-		if (archivePlayer.size() > 0) {
-			fileManager->AddArchiveFile(archivePlayer);
-		}
-	}
-
-    infoSystem_->start(infoSystem_->IsPackageMode(), [&](flow::Scene target) {
-        if (target == flow::Scene::package) {
-            packageController_ = new StgPackageController(this);
-            packageController_->Initialize();
-            return;
-        }
-        std::shared_ptr<ReplayInformation::StageData> record;
-        if (infoReplay != NULL) {
-            record = infoReplay->GetStageData(0);
-            if (record == NULL) return infoSystem_->SetError(L"invalid replay stage index");
-        }
-        std::shared_ptr<StgStageInformation> stage = std::make_unique<StgStageInformation>();
-        stage->SetMainScriptInformation(infoMain);
-        stage->SetPlayerScriptInformation(infoPlayer);
-        StartStgScene(stage, record);
+    launch_scene(std::move(infoPlayer),std::move(infoReplay),[](auto const& path) {
+        EFileManager::GetInstance()->AddArchiveFile(path);
     });
 }
 void StgSystemController::Work()
 {
-	if (!infoSystem_->IsError()) _ControlScene();
+	if (!infoSystem_)return;
+    if (!infoSystem_->IsError()) control([](auto& player) { return player.GetState() == StgPlayerObject::STATE_END; });
 	if (auto error = gstd::RuntimeFailure::take(); !error.empty()) {
 	    Logger::WriteError(error);
 	    infoSystem_->SetError(error);
@@ -82,15 +43,7 @@ void StgSystemController::Work()
         case Op::retry: {
             ShaderManager::GetBase()->Clear();
             if (!infoSystem_->IsPackageMode()) return DoRetry();
-            auto package = packageController_->GetPackageInformation();
-            std::shared_ptr<StgStageStartData> start = std::make_unique<StgStageStartData>();
-            start->SetStageInformation(std::make_unique<StgStageInformation>());
-            if (package == nullptr || !flow::retry_package(*package, start)) {
-                infoSystem_->ResetRetry();
-                return infoSystem_->SetError(L"missing retry stage");
-            }
-            infoSystem_->ResetRetry();
-            StartStgScene(start);
+            retry();
             break;
         }
         case Op::reset: EFileManager::GetInstance()->ResetArchiveFile(); break;
@@ -107,13 +60,8 @@ void StgSystemController::Work()
 }
 void StgSystemController::Render()
 {
-    if (infoSystem_->IsError()) return;
-    using Op = flow::SystemStep;
-    infoSystem_->render([&](Op op) {
-        if (op == Op::objects) RenderScriptObject();
-        if (op == Op::render_end && endScene_ != NULL) endScene_->Render();
-        if (op == Op::render_save && replaySaveScene_ != NULL) replaySaveScene_->Render();
-    });
+    if (!infoSystem_ || infoSystem_->IsError()) return;
+    render_scenes([&]{RenderScriptObject();});
 	if (auto error = gstd::RuntimeFailure::take(); !error.empty()) {
 		DirectGraphics* graphics = DirectGraphics::GetBase();
 		gstd::ref_count_ptr<DxCamera2D> camera2D = graphics->GetCamera2D();
@@ -317,91 +265,16 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 	if (objectManagerPackage != NULL)
 		objectManagerPackage->ClearRenderObject();
 }
-void StgSystemController::_ControlScene()
-{
-    flow::control_scene(*infoSystem_, packageController_, stageController_, endScene_, replaySaveScene_,
-        [&] { TransStgEndScene(); }, [](auto& player) { return player.GetState() == StgPlayerObject::STATE_END; });
-}
-void StgSystemController::StartStgScene(std::shared_ptr<StgStageInformation> infoStage, std::shared_ptr<ReplayInformation::StageData> replayStageData)
-{
-	std::shared_ptr<StgStageStartData> startData = std::make_unique<StgStageStartData>();
-	startData->SetStageInformation(infoStage);
-	startData->SetStageReplayData(replayStageData);
-	StartStgScene(startData);
-}
 void StgSystemController::StartStgScene(std::shared_ptr<StgStageStartData> startData)
 {
-	EDirectInput* input = EDirectInput::GetInstance();
-	input->ClearKeyState();
-
-    infoSystem_->enter_stage([&] {
-        stageController_ = new StgStageController(this);
-        stageController_->Initialize(startData);
-    });
-}
-void StgSystemController::TransStgEndScene()
-{
-    infoSystem_->enter_end(stageController_ != NULL && stageController_->GetStageInformation()->IsReplay(), [&] {
-        auto replay = CreateReplayInformation();
-        if (replay == NULL) return false;
-        infoSystem_->SetActiveReplayInformation(replay);
-        endScene_ = new StgEndScene(this);
-        endScene_->Start();
-        return true;
-    });
-}
-void StgSystemController::TransReplaySaveScene()
-{
-    infoSystem_->enter_save([&] {
-        replaySaveScene_ = new StgReplaySaveScene(this);
-        replaySaveScene_->Start();
-    });
+ EDirectInput::GetInstance()->ClearKeyState();
+ enter(startData);
 }
 std::shared_ptr<ReplayInformation> StgSystemController::CreateReplayInformation()
 {
-	std::shared_ptr<ReplayInformation> res = std::make_unique<ReplayInformation>();
-
-	if (stageController_ == NULL) { infoSystem_->SetError(L"no stage to record"); return {}; }
-	std::shared_ptr<StgStageInformation> infoLastStage = stageController_->GetStageInformation();
-	if (infoLastStage == NULL || infoLastStage->GetPlayerScriptInformation() == NULL || infoLastStage->GetReplayData() == NULL)
-		{ infoSystem_->SetError(L"incomplete replay stage"); return {}; }
-    auto player = infoLastStage->GetPlayerScriptInformation();
-    flow::ActiveReplay active;
-    active.header.player_file = PathProperty::GetFileName(player->GetScriptPath());
-    active.header.player_id = player->GetID();
-    active.header.player_replay_name = player->GetReplayName();
-    if (infoSystem_->IsPackageMode()) {
-        auto package = packageController_->GetPackageInformation();
-        auto read = [&](auto const& start) -> std::optional<std::pair<int, std::shared_ptr<ReplayInformation::StageData>>> {
-            if (start == NULL) { infoSystem_->SetError(L"missing replay stage"); return {}; }
-            auto stage = start->GetStageInformation();
-            if (stage == NULL || stage->GetReplayData() == NULL)
-                { infoSystem_->SetError(L"incomplete replay stage"); return {}; }
-            return std::pair{stage->GetStageIndex(), stage->GetReplayData()};
-        };
-        if (!active.collect(package->GetStageDataList(), read, [&](int id, auto data) { res->SetStageData(id, data); })) return {};
-    } else {
-        res->SetStageData(0, infoLastStage->GetReplayData());
-        active.append(*infoLastStage->GetReplayData());
-    }
+ return record_replay([]{
     SYSTEMTIME now{};
     GetLocalTime(&now);
-    static_cast<flow::ReplayHeader&>(*res) = active.finish(infoLastStage->GetScore(), std::bit_cast<flow::ReplayDate>(now));
-    return res;
-}
-void StgSystemController::TerminateScriptAll()
-{
-    using G = flow::ScriptGroup;
-    using flow::terminate_all;
-    terminate_all([&](G group, std::wstring const& reason) {
-        auto stop = [&](auto* manager) { if (manager) manager->TerminateScriptAll(reason); };
-        if (group == G::package && packageController_ != NULL) stop(packageController_->GetScriptManager().GetPointer());
-        if (group == G::stage && stageController_ != NULL) stop(stageController_->GetScriptManagerP());
-        if (group == G::pause && stageController_ != NULL) {
-            auto pause = stageController_->GetPauseManager();
-            if (pause != NULL) stop(pause->GetScriptManager().GetPointer());
-        }
-        if (group == G::end && endScene_ != NULL) stop(endScene_->GetScriptManager().GetPointer());
-        if (group == G::save && replaySaveScene_ != NULL) stop(replaySaveScene_->GetScriptManager().GetPointer());
-    });
+    return std::bit_cast<flow::ReplayDate>(now);
+ });
 }

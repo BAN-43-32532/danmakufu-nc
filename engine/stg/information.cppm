@@ -50,13 +50,11 @@ class PlayerInformation: public Information, public PlayerStats {
 
 class SystemInformation: public Information, public SystemState {
  public:
-  enum {
-    SCENE_NULL,
-    SCENE_PACKAGE_CONTROL,
-    SCENE_STG,
-    SCENE_REPLAY_SAVE,
-    SCENE_END,
-  };
+  static constexpr int SCENE_NULL            = std::to_underlying(Scene::idle);
+  static constexpr int SCENE_PACKAGE_CONTROL = std::to_underlying(Scene::package);
+  static constexpr int SCENE_STG             = std::to_underlying(Scene::stage);
+  static constexpr int SCENE_REPLAY_SAVE     = std::to_underlying(Scene::save);
+  static constexpr int SCENE_END             = std::to_underlying(Scene::end);
 
  public:
   SystemInformation(): SystemState(Paths::GetStgDefaultScriptDirectory()) {}
@@ -128,12 +126,10 @@ class StageInformation: public Information, public StageState {
     total = std::bit_cast<std::int64_t>(static_cast<std::uint64_t>(total) + static_cast<std::uint64_t>(increment));
   }
 
-  enum {
-    RESULT_UNKNOWN,
-    RESULT_BREAK_OFF,
-    RESULT_PLAYER_DOWN,
-    RESULT_CLEARED,
-  };
+  static constexpr int RESULT_UNKNOWN     = std::to_underlying(Result::unknown);
+  static constexpr int RESULT_BREAK_OFF   = std::to_underlying(Result::aborted);
+  static constexpr int RESULT_PLAYER_DOWN = std::to_underlying(Result::down);
+  static constexpr int RESULT_CLEARED     = std::to_underlying(Result::cleared);
 
   [[nodiscard]] bool IsEnd() { return this->ended; }
 

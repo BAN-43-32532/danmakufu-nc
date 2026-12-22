@@ -110,24 +110,3 @@ bool VirtualKeyManager::IsTargetKeyCode(int key)
 	}
 	return res;
 }
-
-/**********************************************************
-//KeyReplayManager
-**********************************************************/
-KeyReplayManager::KeyReplayManager(VirtualKeyManager* input):input_(input){}
-KeyReplayManager::~KeyReplayManager() = default;
-void KeyReplayManager::AddTarget(int key){replay_.add(key);}
-void KeyReplayManager::Update(){
- replay_.update(state_==STATE_REPLAY,[&](int id){return input_->GetVirtualKeyState(id);},
-  [&](int id,int state){auto key=input_->GetVirtualKey(id);if(key!=NULL)key->SetKeyState(state);});
-}
-bool KeyReplayManager::IsTargetKeyCode(int key){
- for(auto id:replay_.targets()){
-  auto vk=input_->GetVirtualKey(id);
-  if(vk!=NULL&&vk->GetKeyCode()==key)return true;
- }
- return false;
-}
-bool KeyReplayManager::ValidateRecord(gstd::RecordBuffer& record){return engine::input::KeyReplayManager::valid(record);}
-bool KeyReplayManager::ReadRecord(gstd::RecordBuffer& record){return replay_.read(record);}
-void KeyReplayManager::WriteRecord(gstd::RecordBuffer& record){if(!replay_.write(record))record.Clear();}

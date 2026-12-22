@@ -246,34 +246,5 @@ protected:
 	int _GetVirtualKeyState(int id);
 };
 
-/**********************************************************
-//KeyReplayManager
-**********************************************************/
-class KeyReplayManager {
-public:
-	enum {
-		STATE_RECORD,
-		STATE_REPLAY,
-	};
-
-public:
-	KeyReplayManager(VirtualKeyManager* input);
-	virtual ~KeyReplayManager();
-	void SetManageState(int state) { state_ = state; }
-	void AddTarget(int key);
-	bool IsTargetKeyCode(int key);
-
-	void Update();
-	bool ReadRecord(gstd::RecordBuffer& record);
-	static bool ValidateRecord(gstd::RecordBuffer& record);
-	void WriteRecord(gstd::RecordBuffer& record);
-
-protected:
- engine::input::KeyReplayManager replay_;
- int state_{STATE_RECORD};
-	VirtualKeyManager* input_;
-};
-
 } // namespace directx
-
 #endif

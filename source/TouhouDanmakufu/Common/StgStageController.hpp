@@ -3,6 +3,8 @@
 
 #include "StgCommon.hpp"
 import dnc.engine.stg.session;
+import dnc.engine.stg.system;
+using KeyReplayManager=engine::stg::ReplayKeys<VirtualKeyManager>;
 #include "StgEnemy.hpp"
 #include "StgIntersection.hpp"
 #include "StgItem.hpp"
@@ -40,7 +42,7 @@ public:
 	StgSystemController* GetSystemController() { return systemController_; }
 	std::shared_ptr<StgSystemInformation> GetSystemInformation() { return infoSystem_; }
 	std::shared_ptr<StgStageInformation> GetStageInformation() { return infoStage_; }
-	ref_count_ptr<KeyReplayManager> GetKeyReplayManager() { return keyReplayManager_; }
+	std::shared_ptr<KeyReplayManager> GetKeyReplayManager() { return keyReplayManager_; }
 
 	ref_count_ptr<PseudoSlowInformation> GetSlowInformation() { return infoSlow_; }
 
@@ -53,7 +55,7 @@ private:
 	ref_count_ptr<PseudoSlowInformation> infoSlow_;
 
 	ref_count_ptr<StgPauseScene> pauseManager_;
-	ref_count_ptr<KeyReplayManager> keyReplayManager_;
+	std::shared_ptr<KeyReplayManager> keyReplayManager_;
 	ref_count_ptr<StgStageScriptObjectManager> objectManagerMain_;
 	ref_count_ptr<StgStageScriptManager> scriptManager_;
 	ref_count_ptr<StgEnemyManager> enemyManager_;

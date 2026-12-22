@@ -238,7 +238,6 @@ class StgControlBindings {
   }
 
   auto Func_AddReplayTargetVirtualKey(int id) -> void {
-    using KeyReplayManager     = typename Ports::KeyReplayManager;
     using StgStageController   = typename Ports::StgStageController;
     using StgSystemInformation = typename Ports::StgSystemInformation;
     if (!self_control().systemController_) return;
@@ -248,7 +247,7 @@ class StgControlBindings {
 
     infoSystem->AddReplayTargetKey(id);
     if (stageController != nullptr) {
-      Ref<KeyReplayManager> keyReplayManager = stageController->GetKeyReplayManager();
+      auto keyReplayManager = stageController->GetKeyReplayManager();
       if (keyReplayManager != nullptr) keyReplayManager->AddTarget(id);
     }
   }

@@ -106,7 +106,7 @@ int StgStageScriptObjectManager::AddNormal(_int64 owner,bool active,ShotView::Be
 int StgStageScriptObjectManager::insert_shot(_int64 owner,bool active,double pri,ShotView::Beam form){
     EnsureSpace();
     auto id=world_.insert(engine::world::Kind::shot);
-    if(id<shells_.size() && shells_[id]){shells_[id]->SetObjectManager(nullptr);shells_[id]=nullptr;}
+    detach(id);
     legacy_[id]=nullptr;
     auto i=shots_.append({id,owner,ShotView::OWNER_ENEMY,DirectGraphics::MODE_BLEND_NONE,pri,false},form);
     world_.relocate(id,i);
@@ -155,7 +155,7 @@ void StgStageScriptObjectManager::CompactBodies(bool clear){
 int StgStageScriptObjectManager::AddItem(int type,_int64 owner){
     EnsureSpace();
     auto id=world_.insert(engine::world::Kind::item);
-    if(id<shells_.size() && shells_[id]){shells_[id]->SetObjectManager(nullptr);shells_[id]=nullptr;}
+    detach(id);
     legacy_[id]=NULL;
     auto& mover=batch_->item_motion.emplace_back(stageController_);
     auto info = stageController_->GetStageInformation();
