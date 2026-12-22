@@ -84,7 +84,7 @@ struct DxAdapter {
     else return static_cast<Host*>(vm.data)->CreateStringArrayValue(result);
   }
 
-  template<class Host, auto fn, class R, class... Args>
+  template<class Host, auto fn, class Owner, class R, class... Args>
   struct Thunk {
     template<class T>
     static constexpr bool     context  = std::is_same_v<T, Host&> || std::is_same_v<T, VirtualMachine&>;
@@ -104,9 +104,11 @@ struct DxAdapter {
 
     template<class Input, std::size_t... I>
     static auto invoke(void* owner, VirtualMachine* vm, Input const* args, std::index_sequence<I...>) -> R {
-      if constexpr (requires { (static_cast<Host*>(owner)->*fn)(argument<Args, I>(owner, vm, args)...); })
-        return (static_cast<Host*>(owner)->*fn)(argument<Args, I>(owner, vm, args)...);
-      else return (static_cast<Host*>(owner)->*fn)({argument<Args, I>(owner, vm, args)...});
+      if constexpr (requires {
+                      (static_cast<Owner*>(static_cast<Host*>(owner))->*fn)(argument<Args, I>(owner, vm, args)...);
+                    })
+        return (static_cast<Owner*>(static_cast<Host*>(owner))->*fn)(argument<Args, I>(owner, vm, args)...);
+      else return (static_cast<Owner*>(static_cast<Host*>(owner))->*fn)({argument<Args, I>(owner, vm, args)...});
     }
 
     static auto boxed(VirtualMachine* vm, int, ScriptValue const* args) -> ScriptValue {
@@ -136,14 +138,14 @@ struct DxAdapter {
   bind(std::string_view name, R (Owner::*)(Inputs...), bool leaf = false, NumericBinding numeric = NumericBinding::none)
     -> Entry {
     if constexpr (sizeof...(Inputs) == 1 && (requires { typename Inputs::Signature; } && ...))
-      return describe<Host, fn, R>(name, leaf, numeric, typename Inputs::Signature{}...);
-    else return describe<Host, fn, R>(name, leaf, numeric, Parameters<Inputs...>{});
+      return describe<Host, fn, Owner, R>(name, leaf, numeric, typename Inputs::Signature{}...);
+    else return describe<Host, fn, Owner, R>(name, leaf, numeric, Parameters<Inputs...>{});
   }
 
-  template<class Host, auto fn, class R, class... Args>
+  template<class Host, auto fn, class Owner, class R, class... Args>
   static consteval auto describe(std::string_view name, bool leaf, NumericBinding numeric, Parameters<Args...>)
     -> Entry {
-    using Call = Thunk<Host, fn, R, Args...>;
+    using Call = Thunk<Host, fn, Owner, R, Args...>;
     Entry entry(name, Call::boxed, Call::arity, numeric);
     entry.leaf        = leaf;
     entry.effects     = api_effects(name, leaf, numeric);

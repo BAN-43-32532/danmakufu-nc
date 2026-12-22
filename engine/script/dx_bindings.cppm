@@ -436,7 +436,7 @@ class DxBindings {
 
   double Func_GetMouseMoveZ() {
     auto* input = ports.services.input;
-    return input && input->state ? input->motion(input->state->mouse_motion().wheel) : 0;
+    return input && input->state ? input->motion(static_cast<double>(input->state->mouse_motion().wheel)) : 0;
   }
 
   double Func_GetMouseState(double button) {
@@ -613,7 +613,7 @@ class DxBindings {
       if (!dx_directory(ports, dir)) return;
 
       RECT rect = {rcLeft, rcTop, rcRight, rcBottom};
-      ports.graphics->save_surface(dx_pointer(ports, texture), path, &rect);
+      graphics->save_surface(dx_pointer(ports, texture), path, &rect);
     }
   }
 

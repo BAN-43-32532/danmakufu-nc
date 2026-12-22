@@ -151,7 +151,7 @@ class ScriptManagerCore {
     if (
       !files_
       || !files_->post(this, Callback<void()>{[this, script, scope = std::move(scope), load = std::move(pending)] {
-      auto source = load->table->claim(script->GetScriptID(), std::exchange(load->ticket, 0));
+      auto source = load->table->claim(script->GetScriptID(), {std::exchange(load->ticket, 0)});
       if (!source.empty()) LoadScript(source, script);
     }})
     ) {
@@ -191,6 +191,8 @@ class ManagedClient: public Base {
   static constexpr int TYPE_ALL = -1;
 
   ManagedClient() { this->template add_function<bindings>(); }
+
+  explicit ManagedClient(runtime::ClientServices services): Base(services) { this->template add_function<bindings>(); }
 
   void SetScriptManager(Manager* manager) {
     scriptManager_ = manager;

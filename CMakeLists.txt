@@ -181,7 +181,7 @@ target_sources(dnc_engine
         engine/runtime/mesh_host.cppm
         engine/runtime/render_host.cppm
         engine/runtime/script_host.cppm
-        engine/runtime/objects.cppm engine/runtime/manager.cppm engine/runtime/client.cppm engine/stg/information.cppm engine/stg/system.cppm engine/stg/records.cppm engine/stg/library.cppm
+        engine/runtime/drawables.cppm engine/runtime/entities.cppm engine/runtime/dx.cppm engine/runtime/objects.cppm engine/runtime/manager.cppm engine/runtime/client.cppm engine/stg/information.cppm engine/stg/system.cppm engine/stg/records.cppm engine/stg/library.cppm
         engine/runtime/vfs_host.cppm
         engine/script/dx_objects.cppm engine/script/adapter.cppm engine/script/dx_bindings.cppm
         engine/script/stg_control_bindings.cppm engine/script/stg_stage_bindings.cppm engine/script/stg_package_bindings.cppm
@@ -198,6 +198,9 @@ target_sources(dnc_engine
         engine/runtime/mesh_host.cpp
         engine/runtime/render_host.cpp
         engine/runtime/script_host.cpp
+        engine/runtime/drawables.cpp
+        engine/runtime/entities.cpp
+        engine/runtime/dx.cpp
         engine/runtime/client.cpp engine/stg/records.cpp engine/stg/library.cpp
         engine/runtime/vfs_host.cpp
         engine/script/dx_objects.cpp engine/script/dx_bindings.cpp

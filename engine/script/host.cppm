@@ -440,7 +440,12 @@ class ScriptRegistry {
     return generation_;
   }
 
-  auto claim(Id id, std::uint64_t ticket = 0) -> std::wstring {
+  struct Ticket {
+    std::uint64_t value{};
+  };
+
+  auto claim(Id id, Ticket token = {}) -> std::wstring {
+    auto             ticket = token.value;
     std::scoped_lock lock(mutex_);
     auto             it = loads_.find(id);
     if (it == loads_.end() || it->second.path.empty() || (ticket && it->second.ticket != ticket)) return {};

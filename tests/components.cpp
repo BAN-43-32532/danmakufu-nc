@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.runtime.dx;
 import dnc.engine.jobs;
 import dnc.engine.callback;
 import dnc.engine.runtime.vfs_host;
@@ -62,7 +63,7 @@ void check(bool ok, std::source_location at = std::source_location::current()) {
   }
 }
 
-namespace dx {
+namespace fixture_dx {
 using namespace engine;
 using namespace engine::script;
 using namespace engine::runtime;
@@ -351,7 +352,7 @@ void catalogs() {
   audio.read_activity(voices);
   check(std::ranges::none_of(voices, [](auto const& v) { return v.generation != 0; }));
 }
-}  // namespace dx
+}  // namespace fixture_dx
 
 void records(std::filesystem::path const& root) {
   using namespace engine::record;
@@ -1145,7 +1146,7 @@ struct Sprite: script::DxObjectState {
   void SetObjectManager(void* owner) { host = owner; }
 };
 
-using Pool = runtime::DxObjectManager<std::shared_ptr<Sprite>, runtime::TextureRef, dx::Effect>;
+using Pool = runtime::DxObjectManager<std::shared_ptr<Sprite>, runtime::TextureRef, fixture_dx::Effect>;
 
 struct Base: runtime::ScriptClientBase {
   using ScriptClientBase::extend_path;
@@ -1759,7 +1760,39 @@ void run() {
 }  // namespace coordination
 }  // namespace
 
+void concrete_objects() {
+  namespace model = engine::dx;
+  model::Device   context;
+  model::DxScript client(context);
+  auto&           pool = client.Objects();
+  pool.SetMaxObject(32);
+  check(model::dx_functions().size() == 222);
+  auto primitive = client.Func_ObjPrimitive_Create(client.OBJ_PRIMITIVE_2D);
+  check(primitive >= 0);
+  client.Func_ObjPrimitive_SetVertexCount({primitive, 4});
+  client.Func_ObjPrimitive_SetVertexPosition({primitive, 0, 12, 18, 1});
+  auto v = client.Func_ObjPrimitive_GetVertexPosition({primitive, 0});
+  check(v.size() == 3 && v[0] == 12 && v[1] == 18);
+  auto label = client.Func_ObjText_Create();
+  check(label >= 0 && static_cast<model::Text&>(*pool.GetObject(label)).GetTotalWidth() == 0);
+  auto sound = client.Func_ObjSound_Create();
+  check(sound >= 0 && !static_cast<model::Sound&>(*pool.GetObject(sound)).GetPlayer());
+  client.DeleteObject(sound);
+  auto obj = std::shared_ptr<model::Object>(std::make_unique<model::Object>());
+  int  id  = pool.AddObject(obj);
+  auto old = pool.world_.current(id);
+  obj->tick.emplace([&] { pool.DeleteObject(id); });
+  pool.WorkObject();
+  check(obj->IsDeleted() && !pool.Exists(id));
+  obj.reset();
+  pool.WorkObject();
+  check(!pool.world_.valid(id, old));
+  client.ClearObject();
+  check(!pool.Exists(primitive) && !pool.Exists(label));
+}
+
 int main() {
+  concrete_objects();
   native::run();
   native::review();
   native::scenes();
@@ -1770,9 +1803,9 @@ int main() {
                / ("dnc-components-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
   native_hosts(root);
-  dx::files(root);
-  dx::objects();
-  dx::catalogs();
+  fixture_dx::files(root);
+  fixture_dx::objects();
+  fixture_dx::catalogs();
   std::println("Native catalogs, object callbacks, bindings and file operations passed");
   records(root);
   utility_cases();
