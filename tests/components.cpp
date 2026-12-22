@@ -1,4 +1,9 @@
 import std;
+import dnc.engine.callback;
+import dnc.engine.runtime.vfs_host;
+import dnc.engine.runtime.script_host;
+import dnc.engine.runtime.mesh_host;
+import dnc.engine.runtime.text_host;
 import dnc.engine.core.types;
 import dnc.engine.runtime.graphics;
 import dnc.engine.render_session;
@@ -621,6 +626,150 @@ AnimationList { AnimationCount=1 AnimationData {
  } } } })";
 }
 
+void native_hosts(std::filesystem::path const& root) {
+  using namespace engine;
+  using namespace engine::runtime;
+
+  struct Reader {
+    int         size{};
+    std::size_t length{}, calls{};
+
+    int GetFileSize() const { return size; }
+
+    std::size_t Read(char* target, std::size_t n) {
+      ++calls;
+      std::fill_n(target, n, 'x');
+      return length;
+    }
+  } reader{-1};
+
+  std::string script_text;
+  check(!script::read_player_source(reader, script_text) && reader.calls == 0);
+  reader.size = 0;
+  check(script::read_player_source(reader, script_text) && reader.calls == 0);
+  reader.size   = 2;
+  reader.length = 1;
+  check(!script::read_player_source(reader, script_text));
+  reader.length = 2;
+  check(script::read_player_source(reader, script_text) && script_text == "xx");
+
+  VfsHost files(root.wstring() + L"/");
+  auto    path = (root / "include.dnh").wstring();
+  auto    save = [](auto const& file, std::string_view content) {
+    check(io::atomic_write(file, std::as_bytes(std::span(content))).has_value());
+  };
+  save(path, "one");
+  IncludeBatch batch;
+  auto         digest = files.include(path, ReadMode::digest, batch);
+  check(digest && digest->size == 3 && files.cached(path, 3, batch) == digest->hash && !files.cached(path, 4, batch));
+  save(path, "two");
+  check(!files.cached(path, 3, batch));
+  auto current = files.include(path, ReadMode::normalized, batch);
+  check(current && current->hash != digest->hash && !current->bytes.empty());
+  ScriptHost host(&files);
+  auto       input = host(path, 3);
+  check(input && input->digest == current->hash && !host(path, 1));
+  auto pack  = (root / "pack.dat").wstring();
+  auto word  = [](unsigned value) { return std::string(reinterpret_cast<char const*>(&value), sizeof(value)); };
+  auto table = word(25) + word(0) + word(1) + "A" + word(0) + word(3) + word(0) + word(49);
+  save(pack, "ArchiveFile" + word(1) + std::string(1, '\0') + word(0) + table + "abc");
+  std::wstring conflict;
+  auto         before  = files.epoch();
+  auto         mounted = files.mount(pack, conflict);
+  check(mounted && *mounted && files.epoch() != before && !files.cached(path, 3, batch));
+  auto member = (root / "A").wstring();
+  auto first  = files.resolve(member);
+  check(first && first->archived() && first->open() && first->size() == 3);
+  files.unmount(pack);
+  check(!files.catalog().valid(first->ticket()) && !files.resolve(member));
+  save(member, "longer");
+  auto next = files.resolve(member);
+  check(next && !next->archived() && next->size() == 6 && next->ticket() != first->ticket());
+  first->close();
+  int key{}, calls{};
+  files.subscribe(&key);
+  check(files.post(&key, Callback<void()>([&] {
+    ++calls;
+    files.unsubscribe(&key);
+  })));
+  files.wait();
+  check(calls == 1 && !files.post(&key, Callback<void()>([&] { ++calls; })));
+  files.shutdown();
+  check(std::filesystem::remove(path) && std::filesystem::remove(pack) && std::filesystem::remove(member));
+
+  script::TypeRegistry types;
+  CommonFields         values;
+  values["value"] = script::ScriptValue(types.get_real_type(), 4.25);
+  record::RecordBuffer records;
+  check(write_common(records, values));
+  auto restored = read_common(records, types, true);
+  check(restored && restored->at("value").as_real() == 4.25);
+  check(records.SetRecordAsInteger("value_size", -1) && !read_common(records, types, true));
+  record::RecordBuffer bad;
+  check(bad.SetRecordAsInteger("missing_size", 1) && !read_common(bad, types, true));
+
+  GraphicsHost graphics(session::RenderHooks{});
+  RenderHost   host_draw{graphics};
+  ShaderHost   shader;
+  check(!shader.bind(graphics, {}, -1));
+  TextureRef page = std::make_unique<TextureEntry>();
+  shader.texture("g", page);
+  check(shader.texture_at("g") == page);
+  shader.set("g", 1.f);
+  check(!shader.texture_at("g"));
+  shader.texture("other", page);
+  check(shader.texture_at("other") == page);
+  session::SpriteList2DBuffer sprites;
+  check(host_draw.expand(sprites, {}, {}).count == 0);
+  sprites.source      = {0, 0, 8, 8};
+  sprites.destination = {0, 0, 8, 8};
+  sprites.add_vertex({16, 16});
+  auto stream = host_draw.expand(sprites, {}, {session::Primitive::triangles, true, true});
+  check(stream.count == 2 && stream.sprite);
+  TextBatch text_batch;
+  text_batch.sprites.emplace_back();
+  text_batch.sprites.push_back({
+    {1, 2, 9, 10},
+    {0, 0, 8,  8},
+    page, 0xff112233u, 0xffffffffu, 16
+  });
+  int count{};
+  text_batch.draw(host_draw, {3, 4}, [&](session::VertexStream v, TextureEntry const* texture) {
+    check(v.count == 2 && texture == page.get());
+    auto const* a = static_cast<session::TransformedVertex const*>(v.vertices);
+    check(a->position.x == 3.5f && a->position.y == 5.5f && a->diffuse_color == 0xff112233u);
+    ++count;
+  });
+  check(count == 1);
+  MeshInstance mesh;
+  mesh.draw({host_draw, {}}, [](auto, auto) { check(false); });
+  auto missing = [](std::wstring const&) -> TextureRef { return {}; };
+  check(!parse_mesh({}, missing));
+  auto        source = fixture();
+  MeshCatalog models;
+  auto        loaded = models.acquire(L"model", [&] {
+    return parse_mesh({std::as_bytes(std::span(source)), L"", MeshKind::skinned}, missing);
+  });
+  check(loaded && *loaded && (*loaded)->parts.size() == 1);
+  mesh.asset  = *loaded;
+  auto reused = models.acquire(L"model", []() -> MeshResult {
+    check(false);
+    return {};
+  });
+  check(reused && *reused == mesh.asset);
+  mesh.draw(
+    {
+      host_draw, {L"walk", 15},
+       &shader
+  },
+    [&](session::VertexStream v, TextureEntry const* texture) {
+    check(v.count == 1 && v.format == 3 && !texture);
+    ++count;
+  }
+  );
+  check(count == 2);
+}
+
 void mesh_cases() {
   using namespace engine::mesh;
   auto raw    = fixture();
@@ -1209,6 +1358,7 @@ int main() {
   auto root    = fs::temp_directory_path()
                / ("dnc-components-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
+  native_hosts(root);
   dx::files(root);
   dx::objects();
   dx::catalogs();
