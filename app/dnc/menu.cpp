@@ -357,6 +357,7 @@ struct Menu {
 };
 
 void Application::reset() {
+  scene_pending = true;
   files.clear();
   auto path = config.GetPackageScriptPath();
   if (path.empty()) {
@@ -417,8 +418,9 @@ void Application::launch(Info const& main, Info const& player, Replay const& rec
     return;
   }
   transition();
-  system       = std::move(next);
-  package_only = only;
+  scene_pending = true;
+  system        = std::move(next);
+  package_only  = only;
 }
 
 void Application::transition() {
@@ -437,9 +439,12 @@ void Application::transition() {
 unsigned Application::task_count() const { return 1u + unsigned{system || menu} + unsigned{!fade.ended()}; }
 
 void Application::work() {
+  // Work starts one tick after registration. Rendering is available immediately.
+  if (std::exchange(scene_pending, false)) return;
   if (auto current = system) current->Work();
   else if (menu) menu->tick(*this);
-  if (!fade.ended()) (void) fade.step();
+  // A replacement queued during Work consumes its delay at the end of this same tick.
+  if (!std::exchange(scene_pending, false) && !fade.ended()) (void) fade.step();
 }
 
 void Application::render() {

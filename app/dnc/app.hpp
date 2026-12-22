@@ -101,6 +101,7 @@ struct Application {
     std::shared_ptr<ReplayInformation> const&,
     bool
   );
+  bool scene_pending{};
   void transition();
   Application(engine::session::EngineCore&, Configuration&);
   void  reset();
