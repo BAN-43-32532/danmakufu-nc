@@ -17,7 +17,7 @@ using game::DxScriptObjectManager;
 namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::print("ecs failed at {}\n", loc.line());
+    output(std::format("ecs failed at {}\n", loc.line()));
     std::exit(1);
   }
 }
