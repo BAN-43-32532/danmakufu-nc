@@ -26,5 +26,11 @@ int main() {
     || single.front().name != L"repeat.dnh"
   )
     return 9;
+  Selection batch;
+  Path      paths[]{"resources/empty", "missing-file", "resources/empty", "resources/test.png"};
+  if (add_many(batch, paths) || batch.size() != 2 || batch[1].name != L"test.png") return 10;
+  Selection trailing;
+  if (!add(trailing, L"resources/") || trailing.size() != files.size() || trailing.front().directory != L"resources/")
+    return 11;
   return 0;
 }

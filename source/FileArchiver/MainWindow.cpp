@@ -66,9 +66,12 @@ void MainWindow::refresh() {
 }
 
 void MainWindow::remove_selected() {
-  for (auto i = ListView_GetItemCount(list_); i > 0; --i)
-    if (std::cmp_less(i - 1, files_.size()) && ListView_GetItemState(list_, i - 1, LVIS_SELECTED))
-      files_.erase(files_.begin() + (i - 1));
+  auto const  count = ListView_GetItemCount(list_);
+  std::size_t index{};
+  std::erase_if(files_, [&](Entry const&) {
+    auto const row = index++;
+    return std::cmp_less(row, count) && ListView_GetItemState(list_, static_cast<int>(row), LVIS_SELECTED) != 0;
+  });
   refresh();
 }
 
@@ -76,7 +79,8 @@ void MainWindow::drop(WPARAM param) {
   auto drop_handle = std::bit_cast<HDROP>(param);
   bool failed{};
   if (job_ == Job::idle) {
-    auto const count = DragQueryFileW(drop_handle, 0xffffffffu, nullptr, 0);
+    std::vector<Path> paths;
+    auto const        count = DragQueryFileW(drop_handle, 0xffffffffu, nullptr, 0);
     for (UINT i = 0; i < count; ++i) {
       auto const n = DragQueryFileW(drop_handle, i, nullptr, 0);
       if (!n || n == 0xffffffffu) {
@@ -89,8 +93,9 @@ void MainWindow::drop(WPARAM param) {
         continue;
       }
       path.resize(n);
-      if (!add(files_, path)) failed = true;
+      paths.emplace_back(path);
     }
+    if (!add_many(files_, paths)) failed = true;
     refresh();
   }
   DragFinish(drop_handle);
@@ -106,16 +111,17 @@ void MainWindow::pick() {
     if (CommDlgExtendedError()) warn(window_, L"Cannot read the selection. Try selecting fewer files.");
     return;
   }
-  Path const root(buffer.data());
-  auto       next = buffer.data() + root.native().size() + 1;
-  bool       failed{};
-  if (!*next) failed = !add(files_, root);
+  Path const        root(buffer.data());
+  auto              next = buffer.data() + root.native().size() + 1;
+  std::vector<Path> paths;
+  if (!*next) paths.push_back(root);
   else
     while (next < buffer.data() + buffer.size() && *next) {
       std::wstring_view name(next);
-      if (!add(files_, root / name)) failed = true;
+      paths.emplace_back(root / name);
       next += name.size() + 1;
     }
+  auto const failed = !add_many(files_, paths);
   refresh();
   if (failed) warn(window_, L"Some files were unreadable or already listed.");
 }

@@ -70,7 +70,6 @@ auto payload(HANDLE out, Entry const& entry, Location& row, libdeflate_compresso
   if (!view) return false;
   // Storing plain bytes is valid if compression would expand the payload.
   if (compressible(entry.path)) {
-    ;
     auto                                     release = [](void* p) { VirtualFree(p, 0, MEM_RELEASE); };
     std::unique_ptr<void, decltype(release)> compressed{
       VirtualAlloc(nullptr, row.size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
@@ -144,22 +143,16 @@ auto acceptable(Entry const& entry) -> bool {
   if (dir.front() == L'/' || dir.back() != L'/' || dir.contains(L"//")) return false;
   return std::ranges::none_of(Path(dir), [](Path const& part) { return part == "." || part == ".."; });
 }
-}  // namespace
 
-auto add(Selection& files, Path const& path) -> bool {
-  std::set<std::wstring> names;
-  for (auto const& e: files) names.emplace(e.directory + e.name);
-  auto const        base = path.parent_path();
-  auto const        size = files.size();
-  std::vector<Path> work{path};
+auto collect(Selection& files, Path const& path, std::set<std::wstring>& names) -> bool {
+  auto const        input = !path.has_filename() && path.has_relative_path() ? path.parent_path() : path;
+  auto const        base  = input.parent_path();
+  std::vector<Path> work{input};
   while (!work.empty()) {
     auto current = std::move(work.back());
     work.pop_back();
     DWORD const attrs = GetFileAttributesW(current.c_str());
-    if (attrs == INVALID_FILE_ATTRIBUTES) {
-      files.resize(size);
-      return false;
-    }
+    if (attrs == INVALID_FILE_ATTRIBUTES) { return false; }
     if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) continue;
     if (attrs & FILE_ATTRIBUTE_DIRECTORY) {
       std::error_code                     ec;
@@ -169,24 +162,37 @@ auto add(Selection& files, Path const& path) -> bool {
         work.push_back(it->path());
         it.increment(ec);
       }
-      if (ec) {
-        files.resize(size);
-        return false;
-      }
+      if (ec) { return false; }
       std::ranges::sort(std::span(work).subspan(first), std::greater{});
       continue;
     }
     auto const key = current.lexically_relative(base).generic_wstring();
     if (!names.insert(key).second) continue;
     auto name = current.filename().wstring();
-    if (name.empty() || key.size() < name.size()) {
-      files.resize(size);
-      return false;
-    }
+    if (name.empty() || key.size() < name.size()) { return false; }
     files.emplace_back(current, key.substr(0, key.size() - name.size()), std::move(name));
   }
-  return files.size() != size;
+  return true;
 }
+}  // namespace
+
+auto add_many(Selection& files, std::span<Path const> paths) -> bool {
+  std::set<std::wstring> names;
+  for (auto const& entry: files) names.emplace(entry.directory + entry.name);
+  auto const initial  = files.size();
+  bool       complete = true;
+  for (auto const& path: paths) {
+    auto const first = files.size();
+    if (!collect(files, path, names)) {
+      for (auto const& entry: std::span(files).subspan(first)) names.erase(entry.directory + entry.name);
+      files.resize(first);
+    }
+    if (first == files.size()) complete = false;
+  }
+  return complete && files.size() != initial;
+}
+
+auto add(Selection& files, Path const& path) -> bool { return add_many(files, std::span(&path, 1)); }
 
 auto write(Path const& output, std::span<Entry const> entries, std::stop_token stop) -> bool {
   if (entries.empty() || entries.size() > limit / 28 || stop.stop_requested()) return false;

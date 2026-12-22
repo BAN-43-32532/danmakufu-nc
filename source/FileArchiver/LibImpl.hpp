@@ -17,5 +17,6 @@ struct Entry {
 using Selection = std::vector<Entry>;
 
 [[nodiscard]] auto add(Selection& files, Path const& path) -> bool;
+[[nodiscard]] auto add_many(Selection& files, std::span<Path const> paths) -> bool;
 [[nodiscard]] auto write(Path const& output, std::span<Entry const> entries, std::stop_token stop) -> bool;
 }  // namespace archive
