@@ -179,7 +179,7 @@ void StgShotManager::SetDeleteEventEnableByType(int type, bool bEnable) {
   case StgStageShotScript::EV_DELETE_SHOT_IMMEDIATE: bit = StgShotManager::BIT_EV_DELETE_IMMEDIATE; break;
   case StgStageShotScript::EV_DELETE_SHOT_TO_ITEM  : bit = StgShotManager::BIT_EV_DELETE_TO_ITEM; break;
   case StgStageShotScript::EV_DELETE_SHOT_FADE     : bit = StgShotManager::BIT_EV_DELETE_FADE; break;
-  default                                          : break;
+  default                                          : return;
   }
   if (bEnable) {
     listDeleteEventEnable_.set(bit);
@@ -189,8 +189,7 @@ void StgShotManager::SetDeleteEventEnableByType(int type, bool bEnable) {
 }
 
 bool StgShotManager::IsDeleteEventEnable(int bit) {
-  bool res = listDeleteEventEnable_[bit];
-  return res;
+  return bit >= 0 && bit < BIT_EV_DELETE_COUNT && listDeleteEventEnable_[static_cast<std::size_t>(bit)];
 }
 
 StgShotDataList::StgShotDataList() { listRenderer_.resize(RENDER_TYPE_COUNT); }
@@ -336,7 +335,7 @@ struct ColumnHit final: ShotContact {
 
   bool live() const { return world && world->Same(id, ticket); }
 
-  void retire() {
+  void retire() override {
     if (live()) {
       x      = GetPositionX();
       y      = GetPositionY();
@@ -347,21 +346,21 @@ struct ColumnHit final: ShotContact {
     world = nullptr;
   }
 
-  int GetObjectID() { return id; }
+  int GetObjectID() override { return id; }
 
-  bool IsValidGraze() { return live() && world->shots_.graze[world->Index(id)] <= 0; }
+  bool IsValidGraze() override { return live() && world->shots_.graze[world->Index(id)] <= 0; }
 
-  double GetPositionX() { return live() ? world->Movement(id)->GetPositionX() : x; }
+  double GetPositionX() override { return live() ? world->Movement(id)->GetPositionX() : x; }
 
-  double GetPositionY() { return live() ? world->Movement(id)->GetPositionY() : y; }
+  double GetPositionY() override { return live() ? world->Movement(id)->GetPositionY() : y; }
 
-  double GetDamage() { return live() ? world->shots_.damage[world->Index(id)] : damage; }
+  double GetDamage() override { return live() ? world->shots_.damage[world->Index(id)] : damage; }
 
-  bool IsSpellFactor() { return live() ? world->shots_.rules[world->Index(id)].spell : spell; }
+  bool IsSpellFactor() override { return live() ? world->shots_.rules[world->Index(id)].spell : spell; }
 
-  bool IsEraseShot() { return live() ? world->shots_.rules[world->Index(id)].erase : erase; }
+  bool IsEraseShot() override { return live() ? world->shots_.rules[world->Index(id)].erase : erase; }
 
-  void Intersect(std::shared_ptr<StgIntersectionTarget> own, std::shared_ptr<StgIntersectionTarget> other) {
+  void Intersect(std::shared_ptr<StgIntersectionTarget> own, std::shared_ptr<StgIntersectionTarget> other) override {
     if (live()) ShotView(*world, id).Intersect(own, other);
   }
 };
@@ -551,9 +550,11 @@ void ShotView::Intersect(
   auto type  = static_cast<collision::TargetType>(other->GetTargetType());
   bool erase = false;
   if (type == collision::TargetType::player_shot) {
-    if (auto* shot = static_cast<ShotContact*>(other->GetObject().get())) erase = shot->IsEraseShot();
+    auto target = other->GetObject();
+    if (auto* shot = dynamic_cast<ShotContact*>(target.get())) erase = shot->IsEraseShot();
   } else if (type == collision::TargetType::player_spell) {
-    if (auto* spell = static_cast<StgPlayerSpellObject*>(other->GetObject().get())) erase = spell->IsEraseShot();
+    auto target = other->GetObject();
+    if (auto* spell = dynamic_cast<StgPlayerSpellObject*>(target.get())) erase = spell->IsEraseShot();
   }
   engine::stg::ShotCore{data, row}.hit(type, erase, [&] { ConvertToItem(); }, [&] { return IsDeleted(); });
 }
@@ -674,7 +675,7 @@ void StgItemManager::Render(int targetPriority) {
     DirectGraphics::MODE_BLEND_ADD_ARGB, DirectGraphics::MODE_BLEND_ADD_RGB, DirectGraphics::MODE_BLEND_ALPHA
   };
   int typeRender[] = {StgShotDataList::RENDER_ADD_ARGB, StgShotDataList::RENDER_ADD_RGB, StgShotDataList::RENDER_ALPHA};
-  std::shared_ptr<SpriteList2D> listSprite[] = {listSpriteDigit_, listSpriteItem_};
+
   for (int iBlend = 0; iBlend < countBlendType; iBlend++) {
     graphics->SetBlendMode(blendMode[iBlend]);
     if (blendMode[iBlend] == DirectGraphics::MODE_BLEND_ADD_ARGB) {
@@ -810,6 +811,7 @@ void StgItemRenderer::Render() {
 
 void StgItemManager::Clip(int id) {
   auto* m = Objects().Movement(id);
+  if (!m) return;
   auto* g = &context();
   if (
     engine::stg::ItemFrame{
@@ -822,11 +824,14 @@ void StgItemManager::Clip(int id) {
 void StgItemManager::Tick(int id) {
   auto& objects = Objects();
   auto* m       = objects.Movement(id);
+  if (!m || !stageController_) return;
   engine::stg::tick_item(objects.items_, objects.Index(id), *m, [&] {
     auto p = stageController_->GetPlayerObject();
+    if (!p) return engine::stg::Position{};
     return engine::stg::Position{p->GetX(), p->GetY()};
   }, [&] { m->stage_Move(); }, [&] {
-    return stageController_->GetPlayerObject()->GetState() == StgPlayerObject::STATE_NORMAL;
+    auto player = stageController_->GetPlayerObject();
+    return player && player->GetState() == StgPlayerObject::STATE_NORMAL;
   }, [&] { Collect(id); }, [&] { objects.DeleteObject(id); }, [&] { Clip(id); });
 }
 
@@ -847,9 +852,12 @@ void StgItemManager::Collect(int id) {
   auto  flags   = items.flags[row];
   engine::stg::Pickup{items.type[row], flags.user, flags.show_score, items.score[row]}.collect({[&](auto value) {
     auto* source = objects.Movement(id);
-    auto  x = source->GetPositionX(), y = source->GetPositionY();
-    auto  popup = CreateItem(ITEM_SCORE);
-    auto* m     = objects.Movement(popup);
+    if (!source) return;
+    auto x = source->GetPositionX(), y = source->GetPositionY();
+    auto popup = CreateItem(ITEM_SCORE);
+    if (popup < 0) return;
+    auto* m = objects.Movement(popup);
+    if (!m) return;
     m->SetPositionX(x);
     m->SetPositionY(y);
     items.score[objects.Index(popup)] = value;
@@ -861,14 +869,17 @@ void StgItemManager::Collect(int id) {
 }
 
 void StgItemManager::stage_NotifyEventToPlayerScript(std::span<value const> args) {
-  std::shared_ptr<StgPlayerObject> player       = stageController_->GetPlayerObject();
-  StgStagePlayerScript*            scriptPlayer = player->GetPlayerScript();
+  std::shared_ptr<StgPlayerObject> player = stageController_->GetPlayerObject();
+  if (!player) return;
+  auto* scriptPlayer = player->GetPlayerScript();
+  if (!scriptPlayer) return;
   scriptPlayer->RequestEvent(StgStageItemScript::EV_GET_ITEM, args);
 }
 
 void StgItemManager::stage_NotifyEventToItemScript(std::span<value const> args) {
   StgStageScriptManager* stageScriptManager = stageController_->GetScriptManagerP();
-  std::int64_t           idItemScript       = stageScriptManager->GetItemScriptID();
+  if (!stageScriptManager) return;
+  std::int64_t idItemScript = stageScriptManager->GetItemScriptID();
   if (idItemScript != StgControlScriptManager::ID_INVALID) {
     std::shared_ptr<ManagedScript> scriptItem = stageScriptManager->GetScript(idItemScript);
     if (scriptItem != nullptr) { scriptItem->RequestEvent(StgStageItemScript::EV_GET_ITEM, args); }

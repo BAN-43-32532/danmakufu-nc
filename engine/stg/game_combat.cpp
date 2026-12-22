@@ -293,14 +293,14 @@ StgEnemyObject::Intersect(std::shared_ptr<StgIntersectionTarget>, std::shared_pt
   if (otherTarget->GetTargetType() == StgIntersectionTarget::TYPE_PLAYER_SHOT) {
     auto* w  = otherTarget->world;
     int   id = otherTarget->normal;
-    bool  spell;
+    bool  spell{};
     if (w) {
       if (!w->Same(id, otherTarget->generation) || !w->Shot(id)) return;
       auto row = w->Index(id);
       damage   = w->shots_.damage[row];
       spell    = w->shots_.rules[row].spell;
     } else {
-      auto* shot = dynamic_cast<ShotContact*>(otherTarget->GetObject().get());
+      auto shot = std::dynamic_pointer_cast<ShotContact>(otherTarget->GetObject());
       if (!shot) return;
       damage = shot->GetDamage();
       spell  = shot->IsSpellFactor();
@@ -308,7 +308,7 @@ StgEnemyObject::Intersect(std::shared_ptr<StgIntersectionTarget>, std::shared_pt
     using Hit = engine::stg::EnemyCore::Hit;
     core_.apply_hit(spell ? Hit::spell_shot : Hit::shot, damage);
   } else if (otherTarget->GetTargetType() == StgIntersectionTarget::TYPE_PLAYER_SPELL) {
-    auto* spell = static_cast<StgPlayerSpellObject*>(otherTarget->GetObject().get());
+    auto spell = std::dynamic_pointer_cast<StgPlayerSpellObject>(otherTarget->GetObject());
     core_.apply_hit(engine::stg::EnemyCore::Hit::spell, spell ? spell->GetDamage() : 0);
   } else core_.apply_hit(engine::stg::EnemyCore::Hit::other, 0);
 }
@@ -500,7 +500,8 @@ void StgPlayerObject::simulate() {
     auto boss = stageController_->GetEnemyManager()->GetBossSceneObject();
     if (boss == nullptr) return false;
     boss->AddPlayerShootDownCount();
-    return boss->GetActiveData()->IsLastSpell();
+    auto active = boss->GetActiveData();
+    return active && active->IsLastSpell();
   }, [&] { scripts->RequestEventAll(StgStagePlayerScript::EV_PLAYER_SHOOTDOWN); }, [&](bool visible) {
     bVisible_ = visible;
   }, [&] { stage_InitializeRebirth(); }, [&] { scripts->RequestEventAll(StgStageScript::EV_PLAYER_REBIRTH); }});
@@ -577,11 +578,14 @@ void StgPlayerObject::Intersect(
   core_.contact(static_cast<collision::TargetType>(otherTarget->GetTargetType()), own->IsGraze(), [&] {
     return object_id.operator()<StgShotObject>();
   }, [&] { return object_id.operator()<StgEnemyObject>(); }, [&] {
-    auto* shot  = static_cast<StgShotObject*>(otherTarget->GetObject().get());
+    auto  shot  = std::dynamic_pointer_cast<StgShotObject>(otherTarget->GetObject());
     auto* world = otherTarget->world;
     if (!shot || !shot->IsValidGraze() || !world || !world->Same(otherTarget->normal, otherTarget->generation)) return;
-    listGrazedShot_.push_back(*world->Extras().contacts.find(otherTarget->normal));
-    stageController_->GetStageInformation()->AddGraze(1);
+    auto contact = world->Extras().contacts.find(otherTarget->normal);
+    auto info    = stageController_ ? stageController_->GetStageInformation() : nullptr;
+    if (!contact || !info) return;
+    listGrazedShot_.push_back(*contact);
+    info->AddGraze(1);
   });
 }
 

@@ -417,7 +417,8 @@ void StgStageScriptObjectManager::stageWorkActive() {
           int code = kind == K::sprite ? DxScript::OBJ_SPRITE_2D
                    : kind == K::shot   ? shot_type(static_cast<int>(id))
                    : kind == K::item   ? item_code
-                                       : obj->GetObjectType();
+                   : obj               ? obj->GetObjectType()
+                                       : -1;
           context().trace->mark(Trace::work, id, code);
         }
         if (kind == K::shot) TickShot(static_cast<int>(id));

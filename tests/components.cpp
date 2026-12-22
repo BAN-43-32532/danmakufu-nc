@@ -1806,6 +1806,16 @@ void concrete_scene() {
     check(controller.GetCommonDataManager() && !controller.GetStageController());
     controller.launch_scene(nullptr, nullptr, [](auto const&) { check(false); });
     check(controller.GetSystemInformation()->IsError() && !controller.GetPackageController());
+    static_assert(std::has_virtual_destructor_v<game::StgMoveObject>);
+    game::StgUserExtendSceneScript detached(nullptr);
+    game::StgUserExtendSceneScript unstaged(&controller);
+    game::StgShotManager           events(nullptr);
+    events.SetDeleteEventEnableByType(-1, true);
+    check(!events.EventsEnabled() && !events.IsDeleteEventEnable(-1) && !events.IsDeleteEventEnable(9999));
+    events.SetDeleteEventEnableByType(game::StgStageShotScript::EV_DELETE_SHOT_FADE, true);
+    check(events.EventsEnabled());
+    events.SetDeleteEventEnableByType(game::StgStageShotScript::EV_DELETE_SHOT_FADE, false);
+    check(!events.EventsEnabled());
     game::StgStageController stage(&controller);
     stage.Initialize(nullptr);
     check(!stage.GetStageInformation());

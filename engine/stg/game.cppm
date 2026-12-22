@@ -432,6 +432,12 @@ class StgMoveObject: public MotionState {
  public:
   using MotionState::MotionState;
 
+  StgMoveObject(StgMoveObject const&)            = delete;
+  StgMoveObject(StgMoveObject&&)                 = delete;
+  StgMoveObject& operator=(StgMoveObject const&) = delete;
+  StgMoveObject& operator=(StgMoveObject&&)      = delete;
+  virtual ~StgMoveObject()                       = default;
+
   virtual void stage_Move() { MotionState::stage_Move(); }
 };
 
@@ -504,7 +510,7 @@ class StgPackageScriptManager: public StgControlScriptManager {
   StgPackageScriptManager(StgPackageScriptManager&&)                       = delete;
   StgPackageScriptManager&       operator=(StgPackageScriptManager const&) = delete;
   StgPackageScriptManager&       operator=(StgPackageScriptManager&&)      = delete;
-  virtual void                   Work();
+  void                           Work() override;
   virtual void                   Render();
   std::shared_ptr<ManagedScript> create_script(int type);
 
@@ -548,7 +554,7 @@ class StgStageScriptManager: public StgControlScriptManager {
   StgStageScriptManager& operator=(StgStageScriptManager const&) = delete;
   StgStageScriptManager& operator=(StgStageScriptManager&&)      = delete;
 
-  virtual bool IsError();
+  bool IsError() override;
 
   std::shared_ptr<StgStageScriptObjectManager> GetObjectManager() { return objManager_; }
 
@@ -1017,8 +1023,10 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
   StgEnemyObject(StgStageController* stageController);
   virtual void simulate();
   virtual void Activate();
-  virtual void
-  Intersect(std::shared_ptr<StgIntersectionTarget> ownTarget, std::shared_ptr<StgIntersectionTarget> otherTarget);
+  void         Intersect(
+    std::shared_ptr<StgIntersectionTarget> ownTarget,
+    std::shared_ptr<StgIntersectionTarget> otherTarget
+  ) override;
 
   virtual void ClearEnemyObject() { ClearIntersectionRelativeTarget(); }
 
@@ -1049,7 +1057,7 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
   int GetIntersectedPlayerShotCount() { return core_.intersected_player_shot_count; }
 
  protected:
-  virtual void           stage_Move();
+  void                   stage_Move() override;
   virtual void           stage_AddRelativeIntersection();
   StgStageController*    stageController_{};
   engine::stg::EnemyCore core_;
@@ -1704,8 +1712,10 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
   virtual void simulate();
   void         Move();
-  virtual void
-       Intersect(std::shared_ptr<StgIntersectionTarget> ownTarget, std::shared_ptr<StgIntersectionTarget> otherTarget);
+  void         Intersect(
+    std::shared_ptr<StgIntersectionTarget> ownTarget,
+    std::shared_ptr<StgIntersectionTarget> otherTarget
+  ) override;
   void CallSpell();
 
   std::shared_ptr<StgPlayerInformation> GetPlayerInformation() { return infoPlayer_; }
@@ -1787,7 +1797,7 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
  protected:
   void                                        stage_InitializeRebirth();
-  void                                        stage_Move();
+  void                                        stage_Move() override;
   void                                        stage_AddIntersection();
   bool                                        stage_IsValidSpell();
   StgStageController*                         stageController_{};
@@ -1820,8 +1830,10 @@ class StgPlayerSpellObject: public DxScriptPrimitiveObject2D, public StgIntersec
  public:
   StgPlayerSpellObject(StgStageController* stageController);
   virtual void simulate();
-  virtual void
-  Intersect(std::shared_ptr<StgIntersectionTarget> ownTarget, std::shared_ptr<StgIntersectionTarget> otherTarget);
+  void         Intersect(
+    std::shared_ptr<StgIntersectionTarget> ownTarget,
+    std::shared_ptr<StgIntersectionTarget> otherTarget
+  ) override;
 
   double GetDamage() { return damage_; }
 
@@ -1859,7 +1871,7 @@ class StgUserExtendSceneScriptManager: public StgControlScriptManager {
   StgUserExtendSceneScriptManager(StgUserExtendSceneScriptManager&&)                 = delete;
   StgUserExtendSceneScriptManager& operator=(StgUserExtendSceneScriptManager const&) = delete;
   StgUserExtendSceneScriptManager& operator=(StgUserExtendSceneScriptManager&&)      = delete;
-  virtual void                     Work();
+  void                             Work() override;
   virtual void                     Render();
   std::shared_ptr<ManagedScript>   create_script(int type);
   void                             CallScriptFinalizeAll();
@@ -1994,11 +2006,11 @@ class PseudoSlowInformation {
 
  public:
   PseudoSlowInformation() = default;
-  virtual int GetFps();
-  bool        IsValidFrame(int target);
-  void        Next();
-  void        AddSlow(int fps, int owner, int target);
-  void        RemoveSlow(int owner, int target);
+  int  GetFps();
+  bool IsValidFrame(int target);
+  void Next();
+  void AddSlow(int fps, int owner, int target);
+  void RemoveSlow(int owner, int target);
 
  private:
   engine::stg::PseudoSlowInformation slow_;

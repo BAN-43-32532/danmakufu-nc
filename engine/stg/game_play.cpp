@@ -273,10 +273,10 @@ void StgStageController::Render() {
 
 void StgStageController::RenderToTransitionTexture() {
   if (!context().rendering()) return;
-  DirectGraphics*                              graphics       = &context();
-  TextureManager*                              textureManager = &context();
-  std::shared_ptr<Texture>                     texture = textureManager->GetTexture(TextureManager::TARGET_TRANSITION);
-  std::shared_ptr<StgStageScriptObjectManager> objectManager = GetMainObjectManager();
+  DirectGraphics*          graphics       = &context();
+  TextureManager*          textureManager = &context();
+  std::shared_ptr<Texture> texture        = textureManager->GetTexture(TextureManager::TARGET_TRANSITION);
+
   graphics->SetRenderTarget(texture);
   graphics->BeginScene(true);
   systemController_->RenderScriptObject();
@@ -407,9 +407,9 @@ bool StgUserExtendSceneScriptManager::IsRealValue(value val) {
 
 StgUserExtendSceneScript::StgUserExtendSceneScript(StgSystemController* systemController):
   StgControlScript(systemController) {
-  StgStageController*    stageController = systemController_->GetStageController();
-  StgStageScriptManager* scriptManager   = stageController->GetScriptManagerP();
-  mainThreadID_                          = scriptManager->GetMainThreadID();
+  auto* stageController = systemController_ ? systemController_->GetStageController() : nullptr;
+  auto* scriptManager   = stageController ? stageController->GetScriptManagerP() : nullptr;
+  if (scriptManager) mainThreadID_ = scriptManager->GetMainThreadID();
 }
 
 StgPauseScene::StgPauseScene(StgSystemController* controller): StgUserExtendScene(controller, Extension::pause) {}
@@ -445,7 +445,7 @@ void StgSystemController::Start(
 
   camera3D->set_projection(384, 448, 10, 2000);
   context().reset_plane();
-  scriptEngineCache_->Clear();
+  if (scriptEngineCache_) scriptEngineCache_->Clear();
   EDirectInput* input = &context();
   input->ResetVirtualKeyMap();
   launch_scene(std::move(infoPlayer), infoReplay, [](auto const& path) { context().AddArchiveFile(path); });
@@ -615,10 +615,10 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax) {
     if (layer == Layer::stage && objectManagerStage != nullptr && !bPause) {
       std::shared_ptr<Shader> shader = objectManagerStage->GetShader(iPri);
       if (shader != nullptr) { shader->Begin(); }
-      if (std::cmp_less(iPri, listShotValidPriority.size()) && listShotValidPriority[iPri]) {
+      if (iPri >= 0 && std::cmp_less(iPri, listShotValidPriority.size()) && listShotValidPriority[iPri]) {
         stageController_->GetShotManager()->Render(iPri);
       }
-      if (std::cmp_less(iPri, listItemValidPriority.size()) && listItemValidPriority[iPri]) {
+      if (iPri >= 0 && std::cmp_less(iPri, listItemValidPriority.size()) && listItemValidPriority[iPri]) {
         stageController_->GetItemManager()->Render(iPri);
       }
       if (objectManagerStage != nullptr) objectManagerStage->DrawBucket(iPri, &bClearZBufferFor2DCoordinate);
