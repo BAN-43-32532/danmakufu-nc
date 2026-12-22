@@ -353,6 +353,7 @@ class ScriptRegistry {
     Owner           owner;
     std::wstring    path;
     std::thread::id loader{};
+    std::uint64_t   ticket{};
   };
 
   std::atomic<Id>*   sequence_;
@@ -360,6 +361,7 @@ class ScriptRegistry {
   mutable std::mutex mutex_;
   std::wstring       error_;
   std::map<Id, Load> loads_;
+  std::uint64_t      generation_{};
   std::vector<Owner> starting_, ready_;
   Run                running_;
   std::map<Id, Cell> results_;
@@ -430,23 +432,41 @@ class ScriptRegistry {
     return lookup(id);
   }
 
-  auto enqueue(Owner const& owner, std::wstring path) -> void {
-    std::lock_guard guard(mutex_);
-    loads_[Hooks::id(owner)] = {owner, std::move(path)};
+  auto enqueue(Owner const& owner, std::wstring path) -> std::uint64_t {
+    auto const       id = Hooks::id(owner);
+    std::scoped_lock lock(mutex_);
+    if (++generation_ == 0) ++generation_;
+    loads_[id] = {owner, std::move(path), {}, generation_};
+    return generation_;
   }
 
-  auto claim(Id id) -> std::wstring {
-    std::lock_guard guard(mutex_);
-    auto            it = loads_.find(id);
-    if (it == loads_.end() || it->second.path.empty()) return {};
+  auto claim(Id id, std::uint64_t ticket = 0) -> std::wstring {
+    std::scoped_lock lock(mutex_);
+    auto             it = loads_.find(id);
+    if (it == loads_.end() || it->second.path.empty() || (ticket && it->second.ticket != ticket)) return {};
     it->second.loader = std::this_thread::get_id();
     return std::exchange(it->second.path, {});
   }
 
+  // A synchronous worker can already have taken the path. Only its owner can publish after that.
+  void cancel_pending(Owner const& owner, std::uint64_t ticket) {
+    auto const id = Hooks::id(owner);
+    {
+      std::scoped_lock lock(mutex_);
+      auto             it = loads_.find(id);
+      if (it == loads_.end() || it->second.ticket != ticket || it->second.path.empty()) return;
+      loads_.erase(it);
+    }
+    Hooks::publish(owner);
+  }
+
   auto publish(Owner const& owner, bool success) -> void {
-    std::lock_guard guard(mutex_);
-    if (success) loads_[Hooks::id(owner)] = {owner, {}};
-    else loads_.erase(Hooks::id(owner));
+    auto const id = Hooks::id(owner);
+    {
+      std::scoped_lock lock(mutex_);
+      if (success) loads_[id] = {owner, {}};
+      else loads_.erase(id);
+    }
     Hooks::publish(owner);
   }
 

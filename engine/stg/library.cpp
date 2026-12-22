@@ -1,8 +1,5 @@
-module;
-#include <cstdint>
-#include <cstdlib>
-#include <windows.h>
 module dnc.engine.stg.library;
+import dnc.engine.platform.order;
 import std;
 import dnc.engine.core.utility;
 import dnc.engine.runtime.vfs_host;
@@ -100,9 +97,7 @@ auto ScriptInformation::FindPlayerScriptInformationList(std::wstring const& root
 void ScriptInformation::SortPlayerList(List& list) {
   sort_players(list, std::identity{}, [](Info const& a, Info const& b) {
     if (!a || !b) return !a && b;
-    auto order =
-      CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, a->data_.path.c_str(), -1, b->data_.path.c_str(), -1);
-    return order ? order == CSTR_LESS_THAN : a->data_.path < b->data_.path;
+    return platform::path_before(a->data_.path, b->data_.path);
   });
 }
 

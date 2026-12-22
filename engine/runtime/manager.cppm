@@ -45,9 +45,27 @@ class ScriptManagerCore {
   decltype(group_.table())                                        registry_ = group_.table();
 
  private:
+  struct PendingLoad {
+    std::shared_ptr<std::remove_reference_t<decltype(registry_)>> table;
+    Owner                                                         owner;
+    std::uint64_t                                                 ticket{};
+
+    PendingLoad(ScriptManagerCore& manager, Owner const& script, std::wstring const& path):
+      table(manager.group_.pin_registry()), owner(script), ticket(table->enqueue(owner, path)) {}
+
+    PendingLoad(PendingLoad const&)            = delete;
+    PendingLoad(PendingLoad&&)                 = delete;
+    PendingLoad& operator=(PendingLoad const&) = delete;
+    PendingLoad& operator=(PendingLoad&&)      = delete;
+
+    ~PendingLoad() {
+      if (ticket) table->cancel_pending(owner, ticket);
+    }
+  };
+
   VfsHost*      files_{};
   void          (*error_)(std::wstring const&){};
-  unsigned long thread_ = client_thread_id();
+  std::uint64_t thread_ = client_thread_id();
 
   auto host() noexcept -> Host& { return static_cast<Host&>(*this); }
 
@@ -74,7 +92,7 @@ class ScriptManagerCore {
   ScriptManagerCore& operator=(ScriptManagerCore const&) = delete;
   ScriptManagerCore& operator=(ScriptManagerCore&&)      = delete;
 
-  [[nodiscard]] int GetMainThreadID() const noexcept { return std::bit_cast<int>(thread_); }
+  [[nodiscard]] std::uint64_t GetMainThreadID() const noexcept { return thread_; }
 
   [[nodiscard]] auto IssueScriptID() { return registry_.issue(); }
 
@@ -127,15 +145,17 @@ class ScriptManagerCore {
       host().SetError(L"Empty script path");
       return -1;
     }
-    auto id = script->GetScriptID();
-    registry_.enqueue(script, path);
-    auto scope = std::make_unique<ScriptCommonDataManager::SharedAccessScope>(*script->GetCommonDataManager());
-    if (!files_ || !files_->post(this, Callback<void()>{[this, script, scope = std::move(scope)] {
-      auto source = registry_.claim(script->GetScriptID());
+    auto id      = script->GetScriptID();
+    auto pending = std::make_unique<PendingLoad>(*this, script, path);
+    auto scope   = std::make_unique<ScriptCommonDataManager::SharedAccessScope>(*script->GetCommonDataManager());
+    if (
+      !files_
+      || !files_->post(this, Callback<void()>{[this, script, scope = std::move(scope), load = std::move(pending)] {
+      auto source = load->table->claim(script->GetScriptID(), std::exchange(load->ticket, 0));
       if (!source.empty()) LoadScript(source, script);
-    }})) {
+    }})
+    ) {
       host().SetError(L"File loader unavailable");
-      registry_.publish(script, false);
       return -1;
     }
     return id;
@@ -200,7 +220,7 @@ class ManagedClient: public Base {
       !IsLoad()
       || starting_.load(std::memory_order_acquire)
       || !this->machine_
-      || (this->mainThreadID_ != -1 && static_cast<unsigned long>(this->mainThreadID_) != client_thread_id())
+      || (this->mainThreadID_ != 0 && this->mainThreadID_ != client_thread_id())
     )
       return {};
     if (auto mark = this->client_ports().event) mark(type, args.size());

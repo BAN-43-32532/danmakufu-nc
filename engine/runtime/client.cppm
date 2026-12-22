@@ -290,7 +290,7 @@ class ScriptClientBase {
 
   std::shared_ptr<ScriptRandom>            mt_;
   std::shared_ptr<ScriptCommonDataManager> commonDataManager_;
-  int                                      mainThreadID_{-1};
+  std::uint64_t                            mainThreadID_{};
   std::int64_t                             idScript_{ID_SCRIPT_FREE};
 
   std::mutex           argument_lock_;
@@ -354,10 +354,10 @@ class ScriptCommonData: public engine::script::CommonArea<value, CommonMutex> {
 
 class ScriptCommonDataManager:
   public engine::script::BasicCommonDataStore<value, ScriptCommonData, std::shared_ptr<ScriptCommonData>> {
-  unsigned long main_thread_id_;
+  std::uint64_t main_thread_id_;
 
  public:
-  explicit ScriptCommonDataManager(unsigned long main_thread_id = 0);
+  explicit ScriptCommonDataManager(std::uint64_t main_thread_id = 0);
 
   auto StructureEpoch() const noexcept { return epoch(); }
 

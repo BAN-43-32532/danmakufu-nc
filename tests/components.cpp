@@ -3,6 +3,7 @@ import dnc.engine.jobs;
 import dnc.engine.callback;
 import dnc.engine.runtime.vfs_host;
 import dnc.engine.runtime.script_host;
+import dnc.engine.platform.order;
 import dnc.engine.runtime.manager;
 import dnc.engine.runtime.objects;
 import dnc.engine.stg.information;
@@ -1147,6 +1148,10 @@ struct Sprite: script::DxObjectState {
 using Pool = runtime::DxObjectManager<std::shared_ptr<Sprite>, runtime::TextureRef, dx::Effect>;
 
 struct Base: runtime::ScriptClientBase {
+  using ScriptClientBase::extend_path;
+  using ScriptClientBase::report_compile_error;
+  using ScriptClientBase::report_machine_error;
+
   struct World {
     void DeleteObjectByScriptID(std::int64_t) {}
   };
@@ -1157,7 +1162,16 @@ struct Base: runtime::ScriptClientBase {
 using Client = runtime::ManagedClient<Base, Manager>;
 
 struct Manager: runtime::ScriptManagerCore<Client, Manager> {
-  Manager(): ScriptManagerCore({}) {}
+  explicit Manager(runtime::VfsHost* files = nullptr): ScriptManagerCore({.files = files}) {}
+
+  void competing_claim(std::shared_ptr<Client> const& script) {
+    auto id     = script->GetScriptID();
+    auto ticket = registry_.enqueue(script, L"worker");
+    check(registry_.claim(id) == L"worker");
+    registry_.cancel_pending(script, ticket);
+    check(!script->IsLoad() && GetScript(id) == script);
+    registry_.publish(script, false);
+  }
 
   void SetError(std::wstring error) { registry_.set_error(std::move(error)); }
 
@@ -1169,6 +1183,96 @@ struct Manager: runtime::ScriptManagerCore<Client, Manager> {
     return client;
   }
 };
+
+void review() {
+  Base client;
+  client.report_compile_error();
+  client.report_machine_error();
+  check(!client.IsError() && client.extend_path(L"./a") == L"./a");
+  auto flag    = client.CreateBooleanValue(true);
+  auto text    = client.CreateStringValue(std::string("abc"));
+  auto wide    = client.CreateStringValue(std::wstring(L"xyz"));
+  auto real    = client.CreateRealValue(3.25);
+  auto numbers = client.CreateRealArrayValue(std::array{3.0, 4.0});
+  check(
+    client.IsBooleanValue(flag)
+    && client.IsStringValue(text)
+    && client.IsStringValue(wide)
+    && client.IsRealValue(real)
+    && client.IsRealArrayValue(numbers)
+  );
+  std::vector<std::string>         names{"A", "B"};
+  std::vector<std::wstring>        unicode{L"a"};
+  std::vector<script::ScriptValue> values{real};
+  check(client.CreateStringArrayValue(names).length_as_array() == 2);
+  check(client.CreateStringArrayValue(unicode).length_as_array() == 1);
+  check(client.CreateValueArrayValue(values).length_as_array() == 1);
+  client.AddArgumentValue(real);
+  check(client.Func_GetScriptArgument(0).as_real() == 3.25);
+  check(!client.Func_GetScriptArgument(std::numeric_limits<double>::infinity()).has_data() && client.IsError());
+  check(client.Func_GetScriptArgumentCount() == 1);
+
+  struct Rect {
+    int left{}, top{}, right{}, bottom{}, padding{77};
+  };
+
+  stg::StageInformation<Rect> stage;
+  stage.SetShotAutoDeleteClip({-1, 2, 3, 4});
+  auto area = stage.GetShotAutoDeleteClip();
+  check(area.left == -1 && area.bottom == 4 && stage.GetStgFrameRect().padding == 77);
+  stg::ReplayInformationManager records;
+  check(!records.GetInformation(-1) && records.GetIndexList().empty());
+  check(!platform::path_before(L"Boss", L"boss") && !platform::path_before(L"boss", L"Boss"));
+  runtime::VfsHost files;
+  Manager          owner(&files);
+  static_assert(std::same_as<decltype(owner.GetMainThreadID()), std::uint64_t>);
+  owner.competing_claim(owner.Create(0));
+  std::atomic<bool> started{}, release{};
+  int               key{};
+  files.subscribe(&key);
+  check(files.post(&key, Callback<void()>([&] {
+    started.store(true);
+    started.notify_one();
+    release.wait(false);
+  })));
+  started.wait(false);
+  auto pending = owner.Create(0);
+  auto id      = owner.LoadScriptInThread(L"cancel", pending);
+  check(id >= 0 && !pending->IsLoad());
+  files.unsubscribe(&owner);
+  std::jthread wake([&] {
+    release.store(true);
+    release.notify_all();
+  });
+  owner.StartScript(id);
+  files.wait();
+  check(pending->IsLoad() && !owner.GetScript(id));
+  files.shutdown();
+  jobs::JobSystem pool;
+  check(pool.start({1}).has_value());
+  vfs::FileSystem  fs;
+  content::Catalog catalog;
+  for (int i = 0; i != 8; ++i) {
+    runtime::VfsHost vfs;
+    vfs.subscribe(&key);
+    std::atomic<bool> entered{}, go{};
+    check(vfs.post(&key, Callback<void()>([&] {
+      entered.store(true);
+      entered.notify_all();
+      go.wait(false);
+    })));
+    entered.wait(false);
+    std::jthread bind([&] { vfs.bind(pool, fs, &catalog); });
+    std::jthread close([&] { vfs.shutdown(); });
+    while (!vfs.closed()) std::this_thread::yield();
+    go.store(true);
+    go.notify_one();
+    bind.join();
+    close.join();
+    check(vfs.idle() && !vfs.post(&key, Callback<void()>([] {})));
+  }
+  pool.stop();
+}
 
 void run() {
   struct Key {
@@ -1201,7 +1305,12 @@ void run() {
   input.key.state = 0;
   playback.Update();
   check(input.key.state == 1);
-  Pool                    objects(8);
+  Pool objects(8);
+  check(objects.shot_type(-1) == -1 && !objects.GetObject(-1));
+  check(objects.insert(&objects, {}, false) == -1);
+  Sprite negative;
+  objects.recycle(&negative);
+
   std::shared_ptr<Sprite> old   = std::make_unique<Sprite>();
   auto                    first = objects.insert(&objects, old, true);
   check(first >= 0 && objects.GetObject(first) == old && old->host == &objects);
@@ -1652,6 +1761,7 @@ void run() {
 
 int main() {
   native::run();
+  native::review();
   native::scenes();
   coordination::run();
   std::println("Native STG bindings, replay boundaries and reentrant scene coordination passed");

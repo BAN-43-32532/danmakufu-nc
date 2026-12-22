@@ -167,7 +167,10 @@ class StageInformation: public Information, public StageState {
 
   void SetReplayData(std::shared_ptr<ReplayInformation::StageData> data) { replayStageData_ = std::move(data); }
 
-  [[nodiscard]] Rectangle GetStgFrameRect() { return std::bit_cast<Rectangle>(this->rect); }
+  [[nodiscard]] Rectangle GetStgFrameRect() {
+    auto const& area = this->rect;
+    return {area.left, area.top, area.right, area.bottom};
+  }
 
   [[nodiscard]] int GetStgFrameMinPriority() { return this->lower; }
 
@@ -189,9 +192,19 @@ class StageInformation: public Information, public StageState {
 
   void SetCameraFocusPermitPriority(int pri) { this->camera = pri; }
 
-  [[nodiscard]] Rectangle GetShotAutoDeleteClip() { return std::bit_cast<Rectangle>(this->clip); }
+  [[nodiscard]] Rectangle GetShotAutoDeleteClip() {
+    auto const& area = this->clip;
+    return {area.left, area.top, area.right, area.bottom};
+  }
 
-  void SetShotAutoDeleteClip(Rectangle input) { this->clip = std::bit_cast<Bounds>(input); }
+  void SetShotAutoDeleteClip(Rectangle input) {
+    this->clip = {
+      static_cast<int>(input.left),
+      static_cast<int>(input.top),
+      static_cast<int>(input.right),
+      static_cast<int>(input.bottom)
+    };
+  }
 
   [[nodiscard]] std::shared_ptr<runtime::ScriptRandom> GetMersenneTwister() { return rand_; }
 

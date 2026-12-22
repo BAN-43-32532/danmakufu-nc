@@ -71,8 +71,17 @@ void VfsHost::bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catal
   {
     std::scoped_lock lock(gate_);
     if (closed_ || switching_ || (fallback_ && fallback_->is_loading_thread())) return;
+    if (!fallback_) {
+      jobs_    = &jobs;
+      files_   = &files;
+      catalog_ = catalog ? catalog : &local_;
+      ++epoch_;
+      return;
+    }
     switching_ = true;
-    previous   = fallback_;
+    previous   = std::move(fallback_);
+    draining_  = previous.get();
+    if (previous) jobs_ = nullptr;
   }
   if (previous) {
     previous->wait_loading_idle();
@@ -80,9 +89,10 @@ void VfsHost::bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catal
   }
   {
     std::scoped_lock lock(gate_);
+    draining_  = nullptr;
     switching_ = false;
+    switching_.notify_all();
     if (closed_) return;
-    fallback_.reset();
     jobs_    = &jobs;
     files_   = &files;
     catalog_ = catalog ? catalog : &local_;
@@ -209,7 +219,7 @@ void VfsHost::unsubscribe(void const* key) {
     if (node.empty()) return;
     token       = std::move(node.mapped());
     token->live = false;
-    self        = jobs_ && jobs_->is_loading_thread();
+    self        = (jobs_ && jobs_->is_loading_thread()) || (draining_ && draining_->is_loading_thread());
   }
   if (!self) {
     for (auto n = token->running.load(); n; n = token->running.load()) token->running.wait(n);
@@ -242,10 +252,17 @@ auto VfsHost::idle() -> bool {
 void VfsHost::wait() {
   jobs::JobSystem*                 pool{};
   std::shared_ptr<jobs::JobSystem> keep;
-  {
-    std::scoped_lock lock(gate_);
-    keep = fallback_;
-    pool = jobs_;
+  for (;;) {
+    {
+      std::scoped_lock lock(gate_);
+      if (!switching_) {
+        keep = fallback_;
+        pool = jobs_;
+        break;
+      }
+      if (draining_ && draining_->is_loading_thread()) return;
+    }
+    switching_.wait(true);
   }
   if (pool && !pool->is_loading_thread()) pool->wait_loading_idle();
 }
@@ -257,12 +274,27 @@ void VfsHost::shutdown() {
     std::scoped_lock lock(gate_);
     closed_ = true;
     for (auto const& listener: listeners_) listener.second->live = false;
-    pool             = jobs_;
-    bool const owned = pool == fallback_.get();
-    if (owned && !switching_) keep = fallback_;
+    if (draining_ && draining_->is_loading_thread()) return;
+    if (!switching_) {
+      pool = jobs_;
+      if (!pool || pool->is_loading_thread()) return;
+      switching_ = true;
+      draining_  = pool;
+      keep       = std::move(fallback_);
+      jobs_      = nullptr;
+    }
   }
-  if (!pool || pool->is_loading_thread()) return;
+  if (!pool) {
+    switching_.wait(true);
+    return;
+  }
   pool->wait_loading_idle();
   if (keep) keep->stop();
+  {
+    std::scoped_lock lock(gate_);
+    draining_  = nullptr;
+    switching_ = false;
+    switching_.notify_all();
+  }
 }
 }  // namespace engine::runtime

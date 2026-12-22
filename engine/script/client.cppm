@@ -103,6 +103,8 @@ class ScriptGroup {
 
   void detach() noexcept { node_->attached = false; }
 
+  [[nodiscard]] auto pin_registry() const noexcept -> std::shared_ptr<Registry> { return {node_, &node_->table}; }
+
   [[nodiscard]] Registry& table() noexcept { return node_->table; }
 
   void link(ScriptGroup& other) { links_.emplace_back(other.node_); }

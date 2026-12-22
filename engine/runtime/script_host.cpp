@@ -7,7 +7,7 @@ import std;
 import dnc.engine.core.utility;
 
 namespace engine::runtime {
-auto client_thread_id() noexcept -> unsigned long { return GetCurrentThreadId(); }
+auto client_thread_id() noexcept -> std::uint64_t { return GetCurrentThreadId(); }
 
 auto local_datetime() -> std::wstring {
   SYSTEMTIME date{};

@@ -38,7 +38,9 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
 
   [[nodiscard]] auto GetValidObjectIdentifier() { return this->valid_ids(); }
 
-  [[nodiscard]] auto GetObject(int id) const -> Entry { return this->acquire(static_cast<unsigned>(id)); }
+  [[nodiscard]] auto GetObject(int id) const -> Entry {
+    return id < 0 ? Entry{} : this->acquire(static_cast<unsigned>(id));
+  }
 
   [[nodiscard]] auto Legacy(unsigned id, Slot slot) const -> Pointer {
     if (slot.kind() != world::Kind::legacy || id >= legacy_.size()) return nullptr;
@@ -55,7 +57,10 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
 
   [[nodiscard]] unsigned Index(unsigned id) const { return world_.row(id); }
 
-  [[nodiscard]] int shot_type(int id) const { return shot_code + static_cast<int>(this->shots_.form(Index(id))); }
+  [[nodiscard]] int shot_type(int id) const {
+    if (id < 0 || !Shot(static_cast<unsigned>(id))) return -1;
+    return shot_code + static_cast<int>(this->shots_.form(Index(static_cast<unsigned>(id))));
+  }
 
   auto& DrawData(Slot slot) { return this->draw_data(slot); }
 
@@ -68,17 +73,20 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
   unsigned& Props(unsigned id) { return props_[id]; }
 
   auto* RenderAt(int id) {
-    auto* obj = GetObjectPointer(id);
+    if (id < 0) return static_cast<decltype(std::declval<Pointer>()->RenderPart())>(nullptr);
+    auto* obj = GetObjectPointer(static_cast<unsigned>(id));
     return obj ? obj->RenderPart() : nullptr;
   }
 
   bool Renderable(int id) {
-    auto s = Resolve(id);
+    if (id < 0) return false;
+    auto s = Resolve(static_cast<unsigned>(id));
     return s.body() || s.kind() == world::Kind::sprite || RenderAt(id);
   }
 
   auto ShaderAt(int id) -> Shader {
-    auto s = Resolve(id);
+    if (id < 0) return {};
+    auto s = Resolve(static_cast<unsigned>(id));
     if (s.body()) return DrawData(s).shader[s.row];
     if (s.kind() == world::Kind::sprite) return sprites_.shader[s.row];
     auto* render = RenderAt(id);
@@ -86,17 +94,19 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
   }
 
   void SetObjectShader(int id, Shader shader) {
-    auto s = Resolve(id);
+    if (id < 0) return;
+    auto s = Resolve(static_cast<unsigned>(id));
     if (s.body()) DrawData(s).shader[s.row] = shader;
     else if (s.kind() == world::Kind::sprite) sprites_.shader[s.row] = shader;
     else if (auto* render = RenderAt(id)) render->SetShader(shader);
   }
 
   void Primitive(int id, auto&& apply) {
-    if (Sprite(id)) {
-      auto sprite = this->Row(id);
+    if (id < 0) return;
+    if (Sprite(static_cast<unsigned>(id))) {
+      auto sprite = this->Row(static_cast<unsigned>(id));
       apply(&sprite);
-    } else if (auto* obj = GetObjectPointer(id))
+    } else if (auto* obj = GetObjectPointer(static_cast<unsigned>(id)))
       if (auto* prim = obj->PrimPart()) apply(prim);
   }
 
@@ -112,7 +122,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
   }
 
   void recycle(Pointer object) {
-    if (!object) return;
+    if (!object || object->idObject_ < 0) return;
     auto id = static_cast<unsigned>(object->idObject_);
     if (id < shells_.size() && shells_[id] == object) {
       shells_[id] = nullptr;
@@ -131,7 +141,9 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
   }
 
   auto insert(auto* host, Entry const& entry, bool active) -> int {
-    return this->insert_object(entry, active, [&](Entry const& obj, int id) { attach(host, obj.operator->(), id); });
+    return this->insert_object(entry, active, [&](Entry const& obj, int id) {
+      if (id >= 0) attach(host, obj.operator->(), static_cast<unsigned>(id));
+    });
   }
 
   void assign(auto& host, unsigned id, Entry const& obj, bool active) {

@@ -73,7 +73,8 @@ bool ReplayInformation::SaveToFile(std::wstring const& scriptPath, int index) {
   return save_replay(ReplayCatalog(scriptPath).path(index), data);
 }
 
-static std::shared_ptr<ReplayInformation> adapt(ReplayData data) {
+namespace {
+std::shared_ptr<ReplayInformation> adapt(ReplayData data) {
   std::shared_ptr<ReplayInformation> result = std::make_unique<ReplayInformation>();
   static_cast<ReplayHeader&>(*result)       = std::move(static_cast<ReplayHeader&>(data));
   ScriptCommonData values;
@@ -95,6 +96,7 @@ static std::shared_ptr<ReplayInformation> adapt(ReplayData data) {
   }
   return result;
 }
+}  // namespace
 
 std::shared_ptr<ReplayInformation>
 ReplayInformation::CreateFromFile(std::wstring const& scriptPath, std::wstring const& fileName) {
@@ -141,6 +143,7 @@ std::vector<int> ReplayInformationManager::GetIndexList() {
 }
 
 std::shared_ptr<ReplayInformation> ReplayInformationManager::GetInformation(int index) {
-  return mapInfo_.contains(index) ? mapInfo_.at(index) : nullptr;
+  auto const found = mapInfo_.find(index);
+  return found == mapInfo_.end() ? nullptr : found->second;
 }
 }  // namespace engine::stg

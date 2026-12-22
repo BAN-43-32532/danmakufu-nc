@@ -67,7 +67,9 @@ class VfsHost {
   std::map<void const*, std::shared_ptr<Registration>> listeners_;
   std::shared_ptr<jobs::JobSystem>                     fallback_;
   jobs::JobSystem*                                     jobs_{};
-  bool                                                 closed_{}, switching_{};
+  bool                                                 closed_{};
+  std::atomic<bool>                                    switching_{};
+  jobs::JobSystem*                                     draining_{};
   vfs::FileSystem                                      standalone_;
   vfs::FileSystem*                                     files_{&standalone_};
   content::Catalog                                     local_;
