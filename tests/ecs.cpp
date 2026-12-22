@@ -463,7 +463,7 @@ void check_async_and_render_object() {
     sound_bridge(app);
     check_texture_bindings(app);
     constexpr auto background = engine::dx::ImageRequest::background;
-    auto old   = app.image(L"reuse", target);
+    auto old   = app.image(L"reuse", engine::dx::ImageRequest::target);
     auto image = old->asset();
     check(graphics.resolve(image).generation);
     textures.invalidate();
@@ -472,7 +472,7 @@ void check_async_and_render_object() {
     check(image->handle.generation && image->rt.generation);
     textures.clear();
     check(!textures.find(L"reuse"));
-    survivor = app.image(L"reuse", target);
+    survivor = app.image(L"reuse", engine::dx::ImageRequest::target);
     old.reset();
     check(survivor == textures.find(L"reuse"));
     auto missing = app.image(L"__missing_async_texture__.png", background);
