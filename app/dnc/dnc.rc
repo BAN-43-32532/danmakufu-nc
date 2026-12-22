@@ -1,6 +1,6 @@
 #include <windows.h>
 #include "resource.h"
 LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
-IDI_ICON ICON "th_dnh.ico"
+IDI_ICON ICON "dnc.ico"
 LANGUAGE 0, 0
 1 24 "dnc.manifest"

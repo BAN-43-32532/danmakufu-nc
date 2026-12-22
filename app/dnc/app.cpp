@@ -203,11 +203,16 @@ bool Application::start(HWND window) {
     if (graphics.failed) return false;
   }
   if (window) {
-    auto icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_ICON));
-    if (icon) {
-      SendMessageW(window, WM_SETICON, ICON_BIG, std::bit_cast<LPARAM>(icon));
-      SendMessageW(window, WM_SETICON, ICON_SMALL, std::bit_cast<LPARAM>(icon));
-    }
+    auto instance = GetModuleHandleW(nullptr);
+    auto load     = [&](int cx, int cy) {
+      return static_cast<HICON>(
+        LoadImageW(instance, MAKEINTRESOURCEW(IDI_ICON), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR | LR_SHARED)
+      );
+    };
+    if (auto big = load(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)))
+      SendMessageW(window, WM_SETICON, ICON_BIG, std::bit_cast<LPARAM>(big));
+    if (auto small = load(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)))
+      SendMessageW(window, WM_SETICON, ICON_SMALL, std::bit_cast<LPARAM>(small));
   }
   if (!claim(core, Step::textures)) return false;
   files.subscribe(&textures);

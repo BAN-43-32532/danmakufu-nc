@@ -27,19 +27,36 @@ struct Entry {
   Info         info;
 };
 
-void blit(Application& app, rt::TextureRef const& tex, Rect dest, int alpha = 255, bool background = false) {
+void blit(Application& app, rt::TextureRef const& tex, Rect dest, int alpha = 255, std::optional<Rect> src = {}) {
   if (!tex || !tex->loaded()) return;
   int w = tex->GetWidth(), h = tex->GetHeight();
   if (w <= 0 || h <= 0) return;
   engine::session::Primitive2DBuffer q;
   q.set_vertex_count(4);
-  q.set_source_rect(
-    {0, 0, background ? 640. : static_cast<double>(w), background ? 480. : static_cast<double>(h)}, {w, h}
-  );
+  q.set_source_rect(src.value_or(Rect{0, 0, static_cast<double>(w), static_cast<double>(h)}), {w, h});
   q.set_dest_rect(dest);
   q.set_alpha(alpha);
+  app.graphics.depth       = false;
+  app.graphics.write_depth = false;
+  app.graphics.fog.enabled = false;
+  app.graphics.lighting    = false;
   app.graphics.set_blend(1);
   app.api.draw(q.stream(engine::session::Primitive::triangle_strip, q.vertices(), true), tex.get(), {});
+}
+
+void fill_black(Application& app, Rect dest) {
+  engine::session::Primitive2DBuffer q;
+  q.set_vertex_count(4);
+  q.set_dest_rect(dest);
+  q.set_rgb(0u);
+  q.set_alpha(255);
+  app.graphics.depth       = false;
+  app.graphics.write_depth = false;
+  app.graphics.fog.enabled = false;
+  app.graphics.lighting    = false;
+  app.graphics.set_blend(0);
+  app.api.draw(q.stream(engine::session::Primitive::triangle_strip, q.vertices(), true), nullptr, {});
+  app.graphics.set_blend(1);
 }
 
 Rect full(Application& app) {
@@ -106,7 +123,7 @@ struct Menu {
     pending.clear();
     done    = false;
     loading = true;
-    change(app, Screen::files);
+    change(app, Screen::files, mode != Screen::files);
     scan = std::jthread([this](std::stop_token stop) {
       std::error_code ec;
       auto            add = [this](Entry item) {
@@ -157,8 +174,9 @@ struct Menu {
       file = static_cast<std::size_t>(it - entries.begin());
   }
 
-  void change(Application& app, Screen next) {
-    if (next != mode) app.transition();
+  void change(Application& app, Screen next, bool animate) {
+    if (animate) app.transition();
+    if (animate && (next == Screen::title || next == Screen::files)) app.clear_keys();
     mode  = next;
     ready = false;
     pulse = 0;
@@ -176,10 +194,7 @@ struct Menu {
   void tick(Application& app) {
     if (mode == Screen::files) refresh();
     pulse = (pulse + 1) % 60;
-    if (!ready) {
-      ready = !app.key(4) && !app.key(5);
-      return;
-    }
+    if (!ready) ready = !app.key(4) && !app.key(5);
     auto&       index  = mode == Screen::title ? category
                        : mode == Screen::files ? file
                        : mode == Screen::play  ? play
@@ -204,17 +219,22 @@ struct Menu {
     }
     hold = repeat ? std::min(hold, 100) + 1 : 0;
     if (hold == 101) hold = 16;
+    if (!ready) return;
     if (app.key(5) == 1) {
-      if (mode == Screen::title) category = 6;
-      else if (mode == Screen::files) {
+      if (mode == Screen::title) {
+        if (category != 6) {
+          category = 6;
+          pulse    = 0;
+        }
+      } else if (mode == Screen::files) {
         if (
           category == 5
           && directory / "" != fs::path(Paths::GetStgScriptRootDirectory()).lexically_normal() / ""
           && directory.has_filename()
         )
           browse(app, directory.parent_path());
-        else change(app, Screen::title);
-      } else change(app, mode == Screen::player ? Screen::play : Screen::files);
+        else change(app, Screen::title, true);
+      } else change(app, mode == Screen::player ? Screen::play : Screen::files, false);
       return;
     }
     if (app.key(4) != 1 || !count) return;
@@ -242,14 +262,14 @@ struct Menu {
         for (auto id: replay.GetIndexList())
           if (auto slot = replay.GetInformation(id)) slots.emplace_back(id, slot);
       }
-      change(app, Screen::play);
+      change(app, Screen::play, false);
     } else if (mode == Screen::player) {
       if (player < players.size()) app.launch(info, players[player], {}, false);
     } else if (info->GetType() == ScriptInformation::TYPE_PACKAGE) app.launch(info, {}, {}, false);
     else {
       players = info->GetPlayerList().empty() ? free_players : info->CreatePlayerScriptInformationList(app.api.client);
       if (player >= players.size()) player = 0;
-      if (!play) change(app, Screen::player);
+      if (!play) change(app, Screen::player, true);
       else {
         auto replay = slots[play - 1].second;
         for (auto const& p: players)
@@ -269,7 +289,7 @@ struct Menu {
   }
 
   void paint(Application& app) {
-    blit(app, background, full(app), 255, true);
+    blit(app, background, full(app), 255, Rect{0, 0, 640., 480.});
     if (mode == Screen::title) {
       for (int i = 0; i < 7; ++i)
         draw(
@@ -361,12 +381,13 @@ void Application::reset() {
   files.clear();
   auto path = config.GetPackageScriptPath();
   if (path.empty()) {
+    transition();
     menu.reset(new Menu());
     menu->free_players = ScriptInformation::FindPlayerScriptInformationList(Paths::GetPlayerScriptRootDirectory());
     ScriptInformation::SortPlayerList(menu->free_players);
     for (auto const& p: menu->free_players)
       if (p) journal.write(L"Player script: [" + PathProperty::ReduceModuleDirectory(p->GetScriptPath()) + L"]");
-    menu->change(*this, Screen::title);
+    menu->change(*this, Screen::title, false);
     return;
   }
   std::wstring error;
@@ -391,7 +412,7 @@ void Application::launch(Info const& main, Info const& player, Replay const& rec
       if (main_window) ShowWindow(main_window, SW_HIDE);
       running = false;
     } else if (menu) {
-      menu->change(*this, Screen::files);
+      menu->change(*this, Screen::files, true);
       system.reset();
     }
   });
@@ -412,7 +433,7 @@ void Application::launch(Info const& main, Info const& player, Replay const& rec
     if (headless) journal.report(error);
     else {
       journal.dialog(error);
-      if (!only && menu) menu->change(*this, Screen::files);
+      if (!only && menu) menu->change(*this, Screen::files, true);
     }
     if (only) running = false;
     return;
@@ -427,13 +448,16 @@ void Application::transition() {
   if (headless) return;
   auto target = api.GetTexture(game::Services::TARGET_TRANSITION);
   if (!target || !target->data) return;
+  fade = {};
   api.SetRenderTarget(target);
-  api.ClearRenderTarget();
   begin();
-  render();
+  fill_black(*this, full(*this));
+  paint_scene();
   end();
   api.SetRenderTarget({});
   fade.start(10);
+  fade_pending    = true;
+  timing.critical = true;
 }
 
 unsigned Application::task_count() const { return 1u + unsigned{system || menu} + unsigned{!fade.ended()}; }
@@ -444,21 +468,27 @@ void Application::work() {
   if (auto current = system) current->Work();
   else if (menu) menu->tick(*this);
   // A replacement queued during Work consumes its delay at the end of this same tick.
-  if (!std::exchange(scene_pending, false) && !fade.ended()) (void) fade.step();
+  bool const skip_fade = std::exchange(scene_pending, false) | std::exchange(fade_pending, false);
+  if (!skip_fade && !fade.ended()) (void) fade.step();
 }
 
-void Application::render() {
+void Application::paint_scene() {
   if (auto current = system) current->Render();
-  else {
-    if (menu) menu->paint(*this);
+  else if (menu) {
+    menu->paint(*this);
     draw(
       *this,
       std::format(L"{:.2f}fps", timing.stats.work_fps),
       {0, graphics.height - 20, 14, blue, 0xffa0a0ff, white, graphics.width - 8, true}
     );
   }
+}
+
+void Application::render() {
+  paint_scene();
   if (!fade.ended())
-    if (auto tex = api.GetTexture(game::Services::TARGET_TRANSITION)) blit(*this, tex->data, full(*this), fade.alpha());
+    if (auto tex = api.GetTexture(game::Services::TARGET_TRANSITION))
+      blit(*this, tex->data, full(*this), fade.alpha(), full(*this));
 }
 
 void Application::MenuDeleter::operator()(Menu* p) const noexcept { delete p; }

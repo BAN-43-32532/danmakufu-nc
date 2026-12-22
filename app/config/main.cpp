@@ -614,6 +614,16 @@ struct Dialog {
   bool initialize() {
     tab = GetDlgItem(main, IDC_TAB_MAIN);
     if (!tab) return false;
+    auto instance  = GetModuleHandleW(nullptr);
+    auto load_icon = [&](int cx, int cy) {
+      return static_cast<HICON>(
+        LoadImageW(instance, MAKEINTRESOURCEW(IDI_ICON), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR | LR_SHARED)
+      );
+    };
+    if (auto big = load_icon(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)))
+      SendMessageW(main, WM_SETICON, ICON_BIG, std::bit_cast<LPARAM>(big));
+    if (auto small = load_icon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)))
+      SendMessageW(main, WM_SETICON, ICON_SMALL, std::bit_cast<LPARAM>(small));
     constexpr std::array ids{IDD_PANEL_DEVICE, IDD_PANEL_GRAPHICS, IDD_PANEL_KEY, IDD_PANEL_OPTION};
     std::array           fields{&device, &graphics.hWnd_, &keys, &options};
     for (int i = 0; i < std::ssize(ids); ++i) {

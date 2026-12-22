@@ -104,6 +104,7 @@ struct Application {
     bool
   );
   bool scene_pending{};
+  bool fade_pending{};
   void transition();
   Application(engine::session::EngineCore&, Configuration&);
   ~Application();
@@ -113,6 +114,7 @@ struct Application {
   Application& operator=(Application&&)      = delete;
   void         reset();
   void         work();
+  void         paint_scene();
   void         render();
   bool         start(HWND);
   bool         iterate();

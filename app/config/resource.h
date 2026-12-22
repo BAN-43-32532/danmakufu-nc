@@ -3,6 +3,7 @@
 // Used by DnhConfig.rc
 //
 #define ID_BUTTON_EXECUTE     3
+#define IDI_ICON              100
 #define IDR_MENU_MAIN         101
 #define IDD_DIALOG_MAIN       102
 #define IDD_PANEL_DEVICE      103
