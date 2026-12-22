@@ -606,8 +606,11 @@ StgItemManager::StgItemManager(StgStageController* stageController) {
   textureItem->device                  = &context();
   textureItem->CreateFromFile(pathItem);
   listSpriteItem_->SetTexture(textureItem);
-  listSpriteDigit_            = std::make_unique<SpriteList2D>();
-  listSpriteDigit_->device    = &context();
+  listSpriteDigit_             = std::make_unique<SpriteList2D>();
+  listSpriteDigit_->device     = &context();
+  // A native list reapplies its own blend when drawn, including the score pass.
+  listSpriteDigit_->typeBlend_ = DirectGraphics::MODE_BLEND_ADD_ARGB;
+  listSpriteItem_->typeBlend_  = DirectGraphics::MODE_BLEND_ALPHA;
   listSpriteItem_->item_quads = listSpriteDigit_->item_quads = true;
   std::wstring             pathDigit                         = dir + L"System_Stg_Digit.png";
   std::shared_ptr<Texture> textureDigit                      = std::make_unique<Texture>();

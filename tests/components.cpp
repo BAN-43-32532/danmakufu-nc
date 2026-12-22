@@ -1827,6 +1827,9 @@ void concrete_scene() {
     hits.AddTarget(nullptr);
     hits.Work();
     check(hits.GetAllEnemyTargetPoint()->empty());
+    game::StgItemManager items(&stage);
+    check(items.GetDigitRenderer()->GetBlendType() == game::DirectGraphics::MODE_BLEND_ADD_ARGB);
+    check(items.GetItemRenderer()->GetBlendType() == game::DirectGraphics::MODE_BLEND_ALPHA);
     game::StgShotDataList data;
     check(!data.GetTexture(-1) && !data.GetRenderer({.texture = 0, .blend = -1}) && !data.GetRendererList(100));
   }
