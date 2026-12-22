@@ -13,8 +13,8 @@ public:
  using ScriptManagerCore::Work;
  virtual void Work();
  virtual void Render();
- virtual void SetError(std::wstring error);
- virtual bool IsError();
+ virtual void SetError(std::wstring error) { registry_.set_error(std::move(error)); }
+ virtual bool IsError() { return registry_.failed(); }
  virtual std::shared_ptr<ManagedScript> Create(int type) = 0;
 };
 }

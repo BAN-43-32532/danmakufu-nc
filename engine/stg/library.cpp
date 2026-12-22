@@ -27,10 +27,10 @@ std::wstring Paths::GetReplaySaveDirectory(std::wstring const& scriptPath) {
   return dir;
 }
 
-std::wstring Paths::GetCommonDataPath(std::wstring const& scriptPath, std::wstring const& area) {
+std::wstring Paths::GetCommonDataPath(std::wstring const& scriptPath, std::wstring_view area) {
   std::wstring dirSave  = PathProperty::GetFileDirectory(scriptPath) + L"data/";
   std::wstring nameMain = PathProperty::GetFileNameWithoutExtension(scriptPath);
-  return dirSave + nameMain + L"_common_" + area + L".dat";
+  return dirSave + nameMain + L"_common_" + std::wstring(area) + L".dat";
 }
 
 std::wstring Paths::ExtendRelativeToFull(std::wstring_view dir, std::wstring path) {

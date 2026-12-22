@@ -17,7 +17,7 @@ class Paths: public utility::PathProperty {
   [[nodiscard]] static std::wstring GetPlayerScriptRootDirectory();
 
   [[nodiscard]] static std::wstring GetReplaySaveDirectory(std::wstring const& scriptPath);
-  [[nodiscard]] static std::wstring GetCommonDataPath(std::wstring const& scriptPath, std::wstring const& area);
+  [[nodiscard]] static std::wstring GetCommonDataPath(std::wstring const& scriptPath, std::wstring_view area);
 
   [[nodiscard]] static std::wstring ExtendRelativeToFull(std::wstring_view dir, std::wstring path);
 };

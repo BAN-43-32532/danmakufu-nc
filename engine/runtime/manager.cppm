@@ -255,7 +255,15 @@ class ManagedClient: public Base {
     return event_.args[static_cast<std::size_t>(index)];
   }
 
-  void Func_SetScriptArgument(std::int64_t id, double index, value const& argument) {
+  struct SetScriptArgumentArgs {
+    using Signature = script::Parameters<std::int64_t, double, value const&>;
+    std::int64_t id{};
+    double       index{};
+    value const& argument;
+  };
+
+  void Func_SetScriptArgument(SetScriptArgumentArgs params) {
+    auto const& [id, index, argument] = params;
     if (!scriptManager_) return;
     auto target = scriptManager_->GetScript(id);
     if (!target) return;
@@ -268,7 +276,15 @@ class ManagedClient: public Base {
 
   void Func_SetAutoDeleteObject(bool enable) { SetAutoDeleteObject(enable); }
 
-  value Func_NotifyEvent(std::int64_t id, int type, value const& argument) {
+  struct NotifyEventArgs {
+    using Signature = script::Parameters<std::int64_t, int, value const&>;
+    std::int64_t id{};
+    int          type{};
+    value const& argument;
+  };
+
+  value Func_NotifyEvent(NotifyEventArgs params) {
+    auto const& [id, type, argument] = params;
     if (!scriptManager_ || !this->CheckRunInMainThread()) return {};
     auto target = scriptManager_->GetScript(id);
     if (!target) return {};
