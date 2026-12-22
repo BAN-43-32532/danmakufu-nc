@@ -998,8 +998,49 @@ using StageInfo = stg::StageInformation<stg::Bounds>;
 using Start     = stg::StageStartData<StageInfo>;
 struct System;
 
+struct SceneScript {
+  explicit SceneScript(System*) {}
+
+  std::vector<int> events;
+  bool             finalized{}, started{};
+
+  int LoadScript(std::wstring const&, int role) { return role; }
+
+  void StartScript(int) { started = true; }
+
+  bool IsError() const { return false; }
+
+  std::wstring LoadError() const { return {}; }
+
+  void Work() {}
+
+  void RequestEventAll(int code) { events.push_back(code); }
+
+  static void AddRelativeScriptManagerMutual(auto const&, auto const&) {}
+
+  void CallScriptFinalizeAll() { finalized = true; }
+
+  bool IsRealValue(auto const&) { return true; }
+
+  struct Result {
+    double as_real() const noexcept { return -1.0; }
+  };
+
+  Result GetResultValue() const { return {}; }
+
+  bool IsHasCloseScliptWork() const { return false; }
+};
+
 struct StagePort {
-  explicit StagePort(System* parent): owner(parent) {}
+  explicit StagePort(System* parent): script(std::make_unique<SceneScript>(parent)), owner(parent) {}
+
+  std::shared_ptr<SceneScript> script;
+
+  auto GetScriptManagerR() { return script; }
+
+  int captures{};
+
+  void RenderToTransitionTexture() { ++captures; }
 
   System*                    owner{};
   std::shared_ptr<StageInfo> info;
@@ -1011,6 +1052,8 @@ struct StagePort {
 
 struct PackagePort {
   explicit PackagePort(System* parent): owner(parent) {}
+
+  std::shared_ptr<SceneScript> GetScriptManager() { return {}; }
 
   System*                                             owner{};
   std::shared_ptr<stg::PackageInformation<StageInfo>> info;
@@ -1067,7 +1110,19 @@ void scenes() {
   host.launch_scene(player, {}, mount);
   check(mounts == std::vector<std::wstring>{L"main.dat", L"player.dat"});
   check(host.GetStageController() && system->scene == stg::Scene::stage);
-  auto info = host.GetStageController()->GetStageInformation();
+  auto                                          info = host.GetStageController()->GetStageInformation();
+  stg::ExtensionController<System, SceneScript> pause(&host, stg::Extension::pause);
+  pause.Start();
+  auto current = pause.GetScriptManager();
+  auto stage   = host.stage_owner();
+  check(info->paused && current && current->started && stage->captures == 1);
+  bool reset{};
+  pause.tick([&] { reset = true; });
+  check(reset && !info->paused && current->finalized && !pause.GetScriptManager());
+  check(stage->script->events == std::vector<int>{16, 17});
+  stg::PackageController<System, SceneScript, stg::PackageInformation<StageInfo>> package(&host);
+  package.initialize(0, [](auto const& path) { check(path == L"test/main.dnh"); }, [] { return 123; });
+  check(package.GetScriptManager()->started && package.GetPackageInformation()->GetPackageStartTime() == 123);
   info->SetScore(234);
   info->SetReplayData(std::make_unique<stg::ReplayInformation::StageData>());
   host.TransStgEndScene();

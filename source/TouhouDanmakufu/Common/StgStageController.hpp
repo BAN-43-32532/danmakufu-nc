@@ -34,7 +34,7 @@ public:
 	StgShotManager* GetShotManager() { return shotManager_.GetPointer(); }
 	StgItemManager* GetItemManager() { return itemManager_.GetPointer(); }
 	StgIntersectionManager* GetIntersectionManager() { return intersectionManager_.GetPointer(); }
-	ref_count_ptr<StgPauseScene> GetPauseManager() { return pauseManager_; }
+	std::shared_ptr<StgPauseScene> GetPauseManager() { return pauseManager_; }
 
 	ref_count_ptr<DxScriptObjectBase>::unsync GetMainRenderObject(int idObject);
 	ref_count_ptr<StgPlayerObject>::unsync GetPlayerObject();
@@ -54,7 +54,7 @@ private:
 	std::shared_ptr<StgStageInformation> infoStage_;
 	ref_count_ptr<PseudoSlowInformation> infoSlow_;
 
-	ref_count_ptr<StgPauseScene> pauseManager_;
+	std::shared_ptr<StgPauseScene> pauseManager_;
 	std::shared_ptr<KeyReplayManager> keyReplayManager_;
 	ref_count_ptr<StgStageScriptObjectManager> objectManagerMain_;
 	ref_count_ptr<StgStageScriptManager> scriptManager_;

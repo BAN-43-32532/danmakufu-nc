@@ -93,12 +93,12 @@ void StgStageController::Initialize(std::shared_ptr<StgStageStartData> startData
 	shotManager_ = new StgShotManager(this);
 	itemManager_ = new StgItemManager(this);
 	intersectionManager_ = new StgIntersectionManager();
-	pauseManager_ = new StgPauseScene(systemController_);
+	pauseManager_ = std::make_unique<StgPauseScene>(systemController_);
 
 	//パッケージスクリプトの場合は、ステージスクリプトと関連付ける
 	StgPackageController* packageController = systemController_->GetPackageController();
 	if (packageController != NULL) {
-		ref_count_ptr<ScriptManager> packageScriptManager = packageController->GetScriptManager();
+		auto packageScriptManager = packageController->GetScriptManager();
 		ref_count_ptr<ScriptManager> stageScriptManager = scriptManager_;
 		ScriptManager::AddRelativeScriptManagerMutual(packageScriptManager, stageScriptManager);
 	}

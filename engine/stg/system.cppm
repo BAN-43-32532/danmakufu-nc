@@ -79,6 +79,8 @@ class SystemController {
 
   [[nodiscard]] auto& GetSystemInformation() noexcept { return infoSystem_; }
 
+  [[nodiscard]] auto stage_owner() const noexcept { return stageController_; }
+
   [[nodiscard]] Stage* GetStageController() const noexcept { return stageController_.get(); }
 
   [[nodiscard]] Package* GetPackageController() const noexcept { return packageController_.get(); }
@@ -89,7 +91,7 @@ class SystemController {
 
   [[nodiscard]] auto GetCommonDataManager() const { return commonDataManager_; }
 
-  void launch_scene(std::shared_ptr<ScriptInformation> player, Record replay, auto mount) {
+  void launch_scene(std::shared_ptr<ScriptInformation> player, Record const& replay, auto mount) {
     auto system = infoSystem_;
     if (!system) return;
     auto main = system->GetMainScriptInformation();
@@ -259,6 +261,153 @@ class SystemController {
         if (replaySaveScene_) stop(replaySaveScene_->GetScriptManager());
         break;
       }
+    });
+  }
+};
+
+template<class System, class Manager, class Information>
+class PackageController {
+  System*                      system_{};
+  std::shared_ptr<Information> info_;
+  std::shared_ptr<Manager>     manager_;
+
+ public:
+  explicit PackageController(System* system) noexcept: system_(system) {}
+
+  [[nodiscard]] auto GetSystemController() const noexcept { return system_; }
+
+  [[nodiscard]] auto GetPackageInformation() const noexcept { return info_; }
+
+  [[nodiscard]] auto GetScriptManager() const noexcept { return manager_; }
+
+  [[nodiscard]] auto GetMainObjectManager() const {
+    using Objects = decltype(manager_->GetObjectManager());
+    return manager_ ? manager_->GetObjectManager() : Objects{};
+  }
+
+  void initialize(int role, auto log, auto clock) {
+    if (!system_) return;
+    auto system = system_->GetSystemInformation();
+    if (!system) return;
+    auto main = system->GetMainScriptInformation();
+    if (!main) return system->SetError(L"missing package script");
+    info_        = std::make_unique<Information>();
+    manager_     = std::make_unique<Manager>(system_);
+    auto current = manager_;
+    auto state   = info_;
+    state->SetMainScriptInformation(main);
+    auto path = main->GetScriptPath();
+    log(path);
+    if (!launch(current, {path, role})) return system->SetError(current->LoadError());
+    state->SetPackageStartTime(clock());
+  }
+
+  void Work() {
+    auto current = manager_;
+    if (!current) return;
+    package_work([&] { current->Work(); }, [&] { return current == manager_ && current->IsHasCloseScliptWork(); });
+  }
+
+  void Render() const noexcept {}
+};
+
+template<class System, class Manager>
+class ExtensionController {
+  using Step = ExtensionStep;
+  System*                  system_{};
+  Extension                kind_{};
+  std::shared_ptr<Manager> manager_;
+  std::uint64_t            epoch_{};
+
+  void release(Step op, auto const& stage) {
+    if (op == Step::finalize) finish_extension(manager_);
+    if (op == Step::leave && stage)
+      if (auto scripts = stage->GetScriptManagerR(); scripts != nullptr) scripts->RequestEventAll(pause_leave);
+  }
+
+ public:
+  static constexpr int pause_enter = 16;
+  static constexpr int pause_leave = 17;
+
+  explicit ExtensionController(System* system, Extension kind) noexcept: system_(system), kind_(kind) {}
+
+  [[nodiscard]] auto GetScriptManager() const noexcept { return manager_; }
+
+  void Start() {
+    if (!system_) return;
+    auto info = system_->GetSystemInformation();
+    if (!info) return;
+    auto       stage = system_->stage_owner();
+    auto       state = stage ? stage->GetStageInformation() : nullptr;
+    auto const token = ++epoch_;
+    info->start_extension(kind_, state.get(), [&](Step op) {
+      if (token != epoch_) return;
+      switch (op) {
+      case Step::enter:
+        if (stage)
+          if (auto scripts = stage->GetScriptManagerR(); scripts != nullptr) scripts->RequestEventAll(pause_enter);
+        break;
+      case Step::manager: {
+        manager_.reset();
+        if (token != epoch_) return;
+        std::shared_ptr<Manager> current = std::make_unique<Manager>(system_);
+        if (token != epoch_) return;
+        manager_ = current;
+        if (stage) Manager::AddRelativeScriptManagerMutual(current, stage->GetScriptManagerR());
+        if (auto package = system_->GetPackageController())
+          Manager::AddRelativeScriptManagerMutual(current, package->GetScriptManager());
+        break;
+      }
+      case Step::transition:
+        if (stage) stage->RenderToTransitionTexture();
+        break;
+      case Step::script: {
+        auto const& path = kind_ == Extension::pause ? info->pause_path
+                         : kind_ == Extension::end   ? info->end_path
+                                                     : info->save_path;
+        if (auto current = manager_; current && !launch(current, {path, static_cast<int>(kind_)}))
+          info->SetError(current->LoadError());
+        break;
+      }
+      default: break;
+      }
+    });
+  }
+
+  void tick(auto reset) {
+    auto current = manager_;
+    if (!current || !system_) return;
+    auto const token = epoch_;
+    current->Work();
+    if (token != epoch_ || current != manager_) return;
+    auto value = current->GetResultValue();
+    if (!current->IsRealValue(value)) return;
+    auto info = system_->GetSystemInformation();
+    if (!info) return;
+    auto stage = system_->stage_owner();
+    auto state = stage ? stage->GetStageInformation() : nullptr;
+    info->resolve_extension(kind_, state.get(), info->IsPackageMode(), value.as_real(), [&](Step op) {
+      if (token != epoch_) return;
+      if (op == Step::go_end) system_->TransStgEndScene();
+      else if (op == Step::go_save) system_->TransReplaySaveScene();
+      else if (op == Step::reset_input) reset();
+      else release(op, stage);
+    });
+  }
+
+  void Render() {
+    if (auto current = manager_) current->Render();
+  }
+
+  void Finish() {
+    if (!system_) return;
+    auto info = system_->GetSystemInformation();
+    if (!info) return;
+    auto       stage = system_->stage_owner();
+    auto       state = stage ? stage->GetStageInformation() : nullptr;
+    auto const token = ++epoch_;
+    info->finish_extension(kind_, state.get(), manager_ != nullptr, [&](Step op) {
+      if (token == epoch_) release(op, stage);
     });
   }
 };

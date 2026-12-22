@@ -3,43 +3,16 @@ import std;
 import dnc.engine.stg.controller;
 #include "StgSystem.hpp"
 
-/**********************************************************
-//StgPackageController
-**********************************************************/
-StgPackageController::StgPackageController(StgSystemController* systemController)
-{
-	systemController_ = systemController;
-}
-StgPackageController::~StgPackageController()
-{
-}
 void StgPackageController::Initialize()
 {
-	infoPackage_ = std::make_unique<StgPackageInformation>();
-	scriptManager_ = new StgPackageScriptManager(systemController_);
-
-	std::shared_ptr<StgSystemInformation> infoSystem = systemController_->GetSystemInformation();
-	std::shared_ptr<ScriptInformation> infoScript = infoSystem->GetMainScriptInformation();
-	infoPackage_->SetMainScriptInformation(infoScript);
-
-	//メインスクリプト
-	std::wstring pathMainScript = infoScript->GetScriptPath();
-	ELogger::WriteTop(StringUtility::Format(L"Package script: [%s]", PathProperty::ReduceModuleDirectory(pathMainScript).c_str()));
-    if (!engine::stg::launch(scriptManager_, {pathMainScript, StgPackageScript::TYPE_PACKAGE_MAIN}))
-        return infoSystem->SetError(scriptManager_->LoadError());
-
-	infoPackage_->SetPackageStartTime(timeGetTime());
-}
-void StgPackageController::Work()
-{
-    engine::stg::package_work([&] { scriptManager_->Work(); }, [&] { return scriptManager_->IsHasCloseScliptWork(); });
-}
-void StgPackageController::Render()
-{
-	// scriptManager_->Render();
+    initialize(StgPackageScript::TYPE_PACKAGE_MAIN, [](auto const& path) {
+        ELogger::WriteTop(StringUtility::Format(L"Package script: [%s]", PathProperty::ReduceModuleDirectory(path).c_str()));
+    }, [] { return std::bit_cast<int>(timeGetTime()); });
 }
 void StgPackageController::RenderToTransitionTexture()
 {
+    auto manager = GetScriptManager();
+    if (!manager) return;
 	DirectGraphics* graphics = DirectGraphics::GetBase();
 	TextureManager* textureManager = ETextureManager::GetInstance();
 	ref_count_ptr<Texture> texture = textureManager->GetTexture(TextureManager::TARGET_TRANSITION);
@@ -47,7 +20,7 @@ void StgPackageController::RenderToTransitionTexture()
 	graphics->SetRenderTarget(texture);
 	graphics->BeginScene(true);
 
-	scriptManager_->Render();
+	manager->Render();
 
 	graphics->EndScene();
 	graphics->SetRenderTarget(NULL);

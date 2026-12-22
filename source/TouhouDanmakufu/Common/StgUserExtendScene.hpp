@@ -5,36 +5,14 @@
 import dnc.engine.stg.session;
 #include "StgControlScript.hpp"
 
-/**********************************************************
-//StgUserExtendScene
-**********************************************************/
+import dnc.engine.stg.system;
 class StgUserExtendSceneScriptManager;
-class StgUserExtendScene {
+class StgUserExtendScene : public engine::stg::ExtensionController<StgSystemController,StgUserExtendSceneScriptManager> {
 public:
-	StgUserExtendScene(StgSystemController* controller, engine::stg::Extension kind);
-	virtual ~StgUserExtendScene();
-	ref_count_ptr<StgUserExtendSceneScriptManager> GetScriptManager() { return scriptManager_; }
-
-	virtual void Work();
-	virtual void Render();
-
-	virtual void Start();
-	virtual void Finish();
-
-protected:
-    engine::stg::Extension kind_;
-	void _InitializeTransitionTexture();
-	void _InitializeScript(std::wstring path, int type);
-	void _CallScriptMainLoop();
-	void _AddRelativeManager();
-
-	StgSystemController* systemController_;
-	ref_count_ptr<StgUserExtendSceneScriptManager> scriptManager_;
+    using ExtensionController::ExtensionController;
+    void Work();
 };
 
-/**********************************************************
-//StgUserExtendSceneScriptManager
-**********************************************************/
 class StgUserExtendSceneScript;
 class StgUserExtendSceneScriptManager : public StgControlScriptManager {
 public:
@@ -76,17 +54,11 @@ class StgPauseSceneScript;
 class StgPauseScene : public StgUserExtendScene {
 public:
 	StgPauseScene(StgSystemController* controller);
-	virtual ~StgPauseScene();
 
 
 };
 
 class StgPauseSceneScript : public StgUserExtendSceneScript {
-public:
-	enum {
-
-	};
-
 public:
 	StgPauseSceneScript(StgSystemController* controller);
 	virtual ~StgPauseSceneScript();
@@ -99,7 +71,6 @@ class StgEndScript;
 class StgEndScene : public StgUserExtendScene {
 public:
 	StgEndScene(StgSystemController* controller);
-	virtual ~StgEndScene();
 
 
 };
@@ -108,11 +79,6 @@ public:
 //StgEndSceneScript
 **********************************************************/
 class StgEndSceneScript : public StgUserExtendSceneScript {
-public:
-	enum {
-
-	};
-
 public:
 	StgEndSceneScript(StgSystemController* controller);
 	virtual ~StgEndSceneScript();
@@ -125,7 +91,6 @@ class StgReplaySaveScript;
 class StgReplaySaveScene : public StgUserExtendScene {
 public:
 	StgReplaySaveScene(StgSystemController* controller);
-	virtual ~StgReplaySaveScene();
 
 
 };
@@ -134,11 +99,6 @@ public:
 //StgReplaySaveScript
 **********************************************************/
 class StgReplaySaveScript : public StgUserExtendSceneScript {
-public:
-	enum {
-
-	};
-
 public:
 	StgReplaySaveScript(StgSystemController* controller);
 	virtual ~StgReplaySaveScript();
