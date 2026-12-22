@@ -74,26 +74,30 @@ try {
     $modules = @{}
     foreach ($file in $filesWithModules) {
         $text = Get-Content -LiteralPath $file.FullName -Raw
-        if ($text -notmatch '(?m)^export module ([\w.]+);') { continue }
-        $module = $Matches[1]
-        if ($text -notmatch '\bstd::meta::') {
-            $modules.Add($module, $file)
+        $isModule = $text -match '(?m)^export module ([\w.]+);'
+        $module = if ($isModule) { $Matches[1] } else { $null }
+        if ($text -notmatch '\bstd::meta::' -and $text -notmatch '\bcollect_prefixed_bindings\b|\bcollect_enum_constants\b') {
+            if ($isModule) { $modules.Add($module, $file) }
             continue
         }
-        Write-Host "GCC -fanalyzer $module (C++26 reflection)"
+        $label = if ($module) { $module } else { [IO.Path]::GetRelativePath($root, $file.FullName) }
+        Write-Host "GCC -fanalyzer $label (C++26 reflection)"
         $rel = [IO.Path]::GetRelativePath($root, $file.FullName)
         $mapFile = "$root/build/CMakeFiles/dnc_engine.dir/$rel.obj.modmap"
         $map = [IO.File]::ReadAllText($mapFile).Replace("`r","")
-        $rule = '(?m)^' + [regex]::Escape($module) + ' .+$'
-        if ($map -notmatch $rule) { throw "Missing module mapping for $module" }
-        $map = $map -replace $rule, "$module llvm-bmi/$module.analysis.gcm"
-        [IO.File]::WriteAllText("$bmi/$module.modmap", $map)
+        $stem = if ($module) { $module } else { $file.BaseName }
+        if ($module) {
+            $rule = '(?m)^' + [regex]::Escape($module) + ' .+$'
+            if ($map -notmatch $rule) { throw "Missing module mapping for $module" }
+            $map = $map -replace $rule, "$module llvm-bmi/$module.analysis.gcm"
+        }
+        [IO.File]::WriteAllText("$bmi/$stem.modmap", $map)
         Push-Location "$root/build"
         try {
-            & "$winlibs/bin/g++.exe" -std=c++26 -freflection -fno-exceptions -fmodules-ts "-fmodule-mapper=llvm-bmi/$module.modmap" `
+            & "$winlibs/bin/g++.exe" -std=c++26 -freflection -fno-exceptions -fmodules-ts "-fmodule-mapper=llvm-bmi/$stem.modmap" `
                 -march=x86-64 -mno-fma -ffp-contract=off -Wall -Wextra -Wshadow -Wconversion -Werror -fanalyzer `
-                -x c++ -c $file.FullName -o "$bmi/$module.analysis.obj"
-            if ($LASTEXITCODE) { throw "GCC analysis failed: $module" }
+                -x c++ -c $file.FullName -o "$bmi/$stem.analysis.obj"
+            if ($LASTEXITCODE) { throw "GCC analysis failed: $label" }
         } finally { Pop-Location }
         $gccChecked[$file.FullName] = $true
     }

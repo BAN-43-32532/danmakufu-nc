@@ -417,14 +417,14 @@ StgPauseScene::StgPauseScene(StgSystemController* controller): StgUserExtendScen
 
 StgPauseSceneScript::StgPauseSceneScript(StgSystemController* controller): StgUserExtendSceneScript(controller) {
   typeScript_ = TYPE_PAUSE_SCENE;
-  add_function<engine::script::pause_marker>();
+  register_pause_marker(*this);
 }
 
 StgEndScene::StgEndScene(StgSystemController* controller): StgUserExtendScene(controller, Extension::end) {}
 
 StgEndSceneScript::StgEndSceneScript(StgSystemController* controller): StgUserExtendSceneScript(controller) {
   typeScript_ = TYPE_END_SCENE;
-  add_function<engine::script::end_marker>();
+  register_end_marker(*this);
 }
 
 StgReplaySaveScene::StgReplaySaveScene(StgSystemController* controller):
@@ -432,7 +432,7 @@ StgReplaySaveScene::StgReplaySaveScene(StgSystemController* controller):
 
 StgReplaySaveScript::StgReplaySaveScript(StgSystemController* controller): StgUserExtendSceneScript(controller) {
   typeScript_ = TYPE_REPLAY_SCENE;
-  add_function<engine::script::save_marker>();
+  register_save_marker(*this);
 }
 
 namespace flow = engine::stg;

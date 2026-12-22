@@ -13,9 +13,6 @@ export import dnc.engine.stg.items;
 export import dnc.engine.stg.data;
 export import dnc.engine.stg.controller;
 export import dnc.engine.stg.session;
-export import dnc.engine.script.stg_control_bindings;
-export import dnc.engine.script.stg_stage_bindings;
-export import dnc.engine.script.stg_package_bindings;
 import dnc.engine.runtime.sound;
 import dnc.engine.runtime.vfs_host;
 import dnc.engine.core.record;
@@ -38,9 +35,370 @@ using ScriptCommonData        = runtime::ScriptCommonData;
 using ScriptCommonDataManager = runtime::ScriptCommonDataManager;
 using runtime::ScriptClientBase;
 using runtime::value;
+using script::dx_constant;
+using script::DxAdapter;
+using script::number;
 using script::NumericBinding;
+using script::Parameters;
 using script::real_descriptor;
+using script::ScriptValue;
+using script::VirtualMachine;
 double object_leaf(NumericBinding, void*, double const*, world::SlotGuard*, unsigned);
+
+struct CounterUpdate {
+  std::int64_t current{};
+  double       amount{};
+};
+
+struct TargetPosition {
+  int x{}, y{};
+};
+
+[[nodiscard]] auto bounded_increment(CounterUpdate update) noexcept -> std::int64_t;
+[[nodiscard]] auto target_distance(TargetPosition point, TargetPosition origin) noexcept -> std::int64_t;
+
+[[nodiscard]] auto read_player_source(auto& reader, std::string& source) -> bool {
+  int const size = reader.GetFileSize();
+  if (size < 0) return false;
+  source.resize(static_cast<std::size_t>(size));
+  return size == 0 || reader.Read(source.data(), static_cast<std::size_t>(size)) == static_cast<std::size_t>(size);
+}
+
+enum class StgControlConstant : std::int16_t {
+  KEY_INVALID       = -1,
+  VK_LEFT           = 0,
+  VK_RIGHT          = 1,
+  VK_UP             = 2,
+  VK_DOWN           = 3,
+  VK_SHOT           = 6,
+  VK_BOMB           = 7,
+  VK_SPELL          = 7,
+  VK_SLOWMOVE       = 8,
+  VK_USER1          = 9,
+  VK_USER2          = 10,
+  VK_OK             = 4,
+  VK_CANCEL         = 5,
+  VK_PAUSE          = 11,
+  VK_USER_ID_STAGE  = 256,
+  VK_USER_ID_PLAYER = 512,
+};
+
+enum class StgControlConstantTail : int {
+  EV_USER_COUNT                 = 100000,
+  EV_USER                       = 1000000,
+  EV_USER_SYSTEM                = 2000000,
+  EV_USER_STAGE                 = 3000000,
+  EV_USER_PLAYER                = 4000000,
+  EV_USER_PACKAGE               = 5000000,
+  TYPE_SCRIPT_ALL               = -1,
+  TYPE_SCRIPT_PLAYER            = 1,
+  TYPE_SCRIPT_SINGLE            = 2,
+  TYPE_SCRIPT_PLURAL            = 3,
+  TYPE_SCRIPT_STAGE             = 4,
+  TYPE_SCRIPT_PACKAGE           = 5,
+  INFO_SCRIPT_TYPE              = 6,
+  INFO_SCRIPT_PATH              = 7,
+  INFO_SCRIPT_ID                = 8,
+  INFO_SCRIPT_TITLE             = 9,
+  INFO_SCRIPT_TEXT              = 10,
+  INFO_SCRIPT_IMAGE             = 11,
+  INFO_SCRIPT_REPLAY_NAME       = 12,
+  REPLAY_FILE_PATH              = 13,
+  REPLAY_DATE_TIME              = 14,
+  REPLAY_USER_NAME              = 15,
+  REPLAY_TOTAL_SCORE            = 16,
+  REPLAY_FPS_AVERAGE            = 17,
+  REPLAY_PLAYER_NAME            = 18,
+  REPLAY_STAGE_INDEX_LIST       = 19,
+  REPLAY_STAGE_START_SCORE_LIST = 20,
+  REPLAY_STAGE_LAST_SCORE_LIST  = 21,
+  REPLAY_COMMENT                = 22,
+  REPLAY_INDEX_ACTIVE           = 0,
+  REPLAY_INDEX_DIGIT_MIN        = 1,
+  REPLAY_INDEX_DIGIT_MAX        = 99,
+  REPLAY_INDEX_USER             = 100,
+  RESULT_CANCEL                 = 23,
+  RESULT_END                    = 24,
+  RESULT_RETRY                  = 25,
+  RESULT_SAVE_REPLAY            = 26,
+};
+
+enum class StgPackageConstant : std::uint8_t {
+  STAGE_STATE_FINISHED     = 1,
+  STAGE_RESULT_BREAK_OFF   = 1,
+  STAGE_RESULT_PLAYER_DOWN = 2,
+  STAGE_RESULT_CLEARED     = 3,
+};
+
+enum class StgStageConstant : int {
+  SCREEN_WIDTH                         = 640,
+  SCREEN_HEIGHT                        = 480,
+  TYPE_ALL                             = 4,
+  TYPE_SHOT                            = 5,
+  TYPE_CHILD                           = 6,
+  TYPE_IMMEDIATE                       = 7,
+  TYPE_FADE                            = 8,
+  TYPE_ITEM                            = 3,
+  STATE_NORMAL                         = 0,
+  STATE_HIT                            = 1,
+  STATE_DOWN                           = 2,
+  STATE_END                            = 3,
+  ITEM_1UP                             = -65536,
+  ITEM_1UP_S                           = -65535,
+  ITEM_SPELL                           = -65534,
+  ITEM_SPELL_S                         = -65533,
+  ITEM_POWER                           = -65532,
+  ITEM_POWER_S                         = -65531,
+  ITEM_POINT                           = -65530,
+  ITEM_POINT_S                         = -65529,
+  ITEM_USER                            = 0,
+  ITEM_MOVE_DOWN                       = 2,
+  ITEM_MOVE_TOPLAYER                   = 3,
+  OBJ_PLAYER                           = 100,
+  OBJ_SPELL_MANAGE                     = 101,
+  OBJ_SPELL                            = 102,
+  OBJ_ENEMY                            = 103,
+  OBJ_ENEMY_BOSS                       = 104,
+  OBJ_ENEMY_BOSS_SCENE                 = 105,
+  OBJ_SHOT                             = 106,
+  OBJ_LOOSE_LASER                      = 107,
+  OBJ_STRAIGHT_LASER                   = 108,
+  OBJ_CURVE_LASER                      = 109,
+  OBJ_ITEM                             = 110,
+  INFO_LIFE                            = 111,
+  INFO_DAMAGE_RATE_SHOT                = 112,
+  INFO_DAMAGE_RATE_SPELL               = 113,
+  INFO_SHOT_HIT_COUNT                  = 114,
+  INFO_TIMER                           = 115,
+  INFO_TIMERF                          = 116,
+  INFO_ORGTIMERF                       = 117,
+  INFO_IS_SPELL                        = 118,
+  INFO_IS_LAST_SPELL                   = 119,
+  INFO_IS_DURABLE_SPELL                = 120,
+  INFO_SPELL_SCORE                     = 121,
+  INFO_REMAIN_STEP_COUNT               = 122,
+  INFO_ACTIVE_STEP_LIFE_COUNT          = 123,
+  INFO_ACTIVE_STEP_TOTAL_MAX_LIFE      = 124,
+  INFO_ACTIVE_STEP_TOTAL_LIFE          = 125,
+  INFO_ACTIVE_STEP_LIFE_RATE_LIST      = 126,
+  INFO_IS_LAST_STEP                    = 127,
+  INFO_PLAYER_SHOOTDOWN_COUNT          = 128,
+  INFO_PLAYER_SPELL_COUNT              = 129,
+  INFO_CURRENT_LIFE                    = 130,
+  INFO_CURRENT_LIFE_MAX                = 131,
+  INFO_ITEM_SCORE                      = 132,
+  INFO_RECT                            = 133,
+  INFO_DELAY_COLOR                     = 134,
+  INFO_BLEND                           = 135,
+  INFO_COLLISION                       = 136,
+  INFO_COLLISION_LIST                  = 137,
+  EV_REQUEST_LIFE                      = 1,
+  EV_REQUEST_TIMER                     = 2,
+  EV_REQUEST_IS_SPELL                  = 3,
+  EV_REQUEST_IS_LAST_SPELL             = 4,
+  EV_REQUEST_IS_DURABLE_SPELL          = 5,
+  EV_REQUEST_SPELL_SCORE               = 6,
+  EV_REQUEST_REPLAY_TARGET_COMMON_AREA = 7,
+  EV_TIMEOUT                           = 8,
+  EV_START_BOSS_SPELL                  = 9,
+  EV_GAIN_SPELL                        = 10,
+  EV_START_BOSS_STEP                   = 11,
+  EV_END_BOSS_STEP                     = 12,
+  EV_PLAYER_SHOOTDOWN                  = 13,
+  EV_PLAYER_SPELL                      = 14,
+  EV_PLAYER_REBIRTH                    = 15,
+  EV_PAUSE_ENTER                       = 16,
+  EV_PAUSE_LEAVE                       = 17,
+  TARGET_ALL                           = 21,
+  TARGET_ENEMY                         = 22,
+  TARGET_PLAYER                        = 23,
+  NO_CHANGE                            = -16777216,
+};
+
+enum class StgStageSystemConstant : std::uint8_t {
+  stg_system_function_marker = 0,
+};
+
+enum class StgStageItemConstant : std::uint16_t {
+  EV_GET_ITEM            = 1100,
+  EV_DELETE_SHOT_TO_ITEM = 19,
+  EV_GRAZE               = 1001,
+};
+
+enum class StgStageShotConstant : std::uint8_t {
+  EV_DELETE_SHOT_IMMEDIATE = 18,
+  EV_DELETE_SHOT_TO_ITEM   = 19,
+  EV_DELETE_SHOT_FADE      = 20,
+};
+
+enum class StgStagePlayerConstant : std::uint16_t {
+  EV_REQUEST_SPELL = 1000,
+  EV_GRAZE         = 1001,
+  EV_HIT           = 1002,
+  EV_GET_ITEM      = 1100,
+};
+
+template<class Base, class Stage, class World>
+auto
+object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, world::SlotGuard* guard, unsigned tag)
+  -> double {
+  if (!owner) return 0.;
+  using enum NumericBinding;
+  auto* script = static_cast<Base*>(owner);
+  if (binding == shot_a1) {
+    if (guard) guard->reset();
+    return Stage::CreateNormalShot(static_cast<Stage*>(owner), args);
+  }
+  if (binding == player_x || binding == player_y) {
+    auto player = static_cast<Stage*>(owner)->PlayerForLeaf();
+    return player == nullptr ? 0. : (binding == player_x ? player->GetX() : player->GetY());
+  }
+  if (!args || !DxAdapter::has_objects(*script)) return 0.;
+  auto       id      = number<int>(args[0]);
+  auto&      manager = script->Objects();
+  auto const slot    = manager.Resolve(id);
+  if (guard && !guard->accept(id, slot, (tag >> 8u) != 0)) return 0.;
+  if (binding == deleted) return slot.kind() == engine::world::Kind::vacant;
+  if (slot.kind() == engine::world::Kind::sprite) {
+    auto  view = manager.Row(slot);
+    auto& cols = view.cols;
+    auto  i    = view.row;
+    switch (binding) {
+    case render_x_set: cols.position[i].x = number<float>(args[1]); break;
+    case render_y_set: cols.position[i].y = number<float>(args[1]); break;
+    case render_z    : return cols.position[i].z;
+    case alpha       : view.SetAlpha(number<int>(args[1])); break;
+    case scale:
+      cols.scale[i] = math::Vec3(number<float>(args[1]), number<float>(args[2]), number<float>(args[3]));
+      break;
+    case position:
+      cols.position[i] = math::Vec3(number<float>(args[1]), number<float>(args[2]), number<float>(args[3]));
+      break;
+    case priority:
+      cols.priority[i] = std::clamp(
+        static_cast<double>(number<int>(args[1] + .5)) / (std::max(2, manager.GetRenderBucketCapacity()) - 1), 0., 1.
+      );
+      break;
+    case vertex:
+      view.SetVertexPosition(
+        number<int>(args[1]), number<float>(args[2]), number<float>(args[3]), number<float>(args[4])
+      );
+      break;
+    default: break;
+    }
+    return 0.;
+  }
+  if (slot.body()) {
+    auto& items = manager.DrawData(slot);
+    auto  i     = slot.row;
+    auto& world = static_cast<World&>(manager);
+    auto* move  = world.Movement(id, slot);
+    if (!move) return 0.;
+    switch (binding) {
+    case get_x       : return move->GetPositionX();
+    case get_y       : return move->GetPositionY();
+    case get_speed   : return move->GetSpeed();
+    case get_angle   : return move->GetDirectionAngle();
+    case set_speed   : move->SetSpeed(args[1]); break;
+    case set_angle   : move->SetDirectionAngle(args[1]); break;
+    case set_x       :
+    case render_x_set: world.SetAxis(*move, slot, false, args[1]); break;
+    case set_y       :
+    case render_y_set: world.SetAxis(*move, slot, true, args[1]); break;
+    case render_z    : return items.z[i];
+    case alpha       : manager.BodyAlpha(slot, number<int>(args[1])); break;
+    case scale:
+      items.scale[i] = math::Vec3(number<float>(args[1]), number<float>(args[2]), number<float>(args[3]));
+      break;
+    case position:
+      world.SetAxis(*move, slot, false, args[1]);
+      world.SetAxis(*move, slot, true, args[2]);
+      items.z[i] = number<float>(args[3]);
+      break;
+    case priority:
+      items.priority[i] = std::clamp(
+        static_cast<double>(number<int>(args[1] + .5)) / (std::max(2, manager.GetRenderBucketCapacity()) - 1), 0., 1.
+      );
+      break;
+    default: break;
+    }
+    return 0.;
+  }
+  auto* base = manager.Legacy(id, slot);
+  if (!base) return 0.;
+  auto* render = base->RenderPart();
+  switch (binding) {
+  case render_x_set:
+    if (render) render->SetX(args[1]);
+    break;
+  case render_y_set:
+    if (render) render->SetY(args[1]);
+    break;
+  case render_z: return render ? render->RawZ() : 0.;
+  case alpha:
+    if (render) render->SetAlpha(number<int>(args[1]));
+    break;
+  case scale:
+    if (render) {
+      render->SetScaleX(args[1]);
+      render->SetScaleY(args[2]);
+      render->SetScaleZ(args[3]);
+    }
+    break;
+  case position:
+    if (render) {
+      render->SetX(args[1]);
+      render->SetY(args[2]);
+      render->SetZ(args[3]);
+    }
+    break;
+  case priority: {
+    int const    pos   = number<int>(args[1] + .5);
+    double const level = static_cast<double>(pos) / (std::max(2, manager.GetRenderBucketCapacity()) - 1);
+    base->SetRenderPriority(std::clamp(level, 0., 1.));
+    break;
+  }
+  case vertex:
+    if (auto* obj = base->PrimPart())
+      obj->SetVertexPosition(
+        number<int>(args[1]), number<float>(args[2]), number<float>(args[3]), number<float>(args[4])
+      );
+    break;
+  default: {
+    auto* move = Stage::cast_motion(base);
+    if (!move) return 0.;
+    switch (binding) {
+    case get_x    : return move->GetPositionX();
+    case get_y    : return move->GetPositionY();
+    case get_speed: return move->GetSpeed();
+    case get_angle: return move->GetDirectionAngle();
+    case set_speed: move->SetSpeed(args[1]); break;
+    case set_angle: move->SetDirectionAngle(args[1]); break;
+    case set_x:
+      move->SetPositionX(args[1]);
+      if (render) render->SetX(args[1]);
+      break;
+    case set_y:
+      move->SetPositionY(args[1]);
+      if (render) render->SetY(args[1]);
+      break;
+    default: break;
+    }
+  }
+  }
+  return 0.;
+}
+
+void register_stg_control_bindings(class StgControlScript&);
+void register_stg_package_bindings(class StgPackageScript&);
+void register_stg_stage_bindings(class StgStageScript&);
+void register_stg_stagesystem_constants(class StgStageSystemScript&);
+void register_stg_stageitem_constants(class StgStageItemScript&);
+void register_stg_stageshot_bindings(class StgStageShotScript&);
+void register_stg_stageplayer_bindings(class StgStagePlayerScript&);
+void register_pause_marker(class StgPauseSceneScript&);
+void register_end_marker(class StgEndSceneScript&);
+void register_save_marker(class StgReplaySaveScript&);
 
 struct Counters {
   std::uint64_t                  candidates{}, batches{}, moved{}, parallel{}, deferred{}, motionFallback{}, passive{};
@@ -445,14 +803,12 @@ static_assert(!std::is_polymorphic_v<MotionState>);
 class StgControlScript;
 
 class StgControlScriptManager: public ScriptManager {};
-struct StgControlPorts;
+
 FileManager* stg_files(StgControlScript&);
 
-class StgControlScript:
-  public ManagedScript,
-  public engine::script::StgControlBindings<StgControlScript, StgControlPorts> {
-  friend engine::script::StgControlBindings<StgControlScript, StgControlPorts>;
+class StgControlScript: public ManagedScript {
   friend StgControlScriptManager;
+  friend void register_stg_control_bindings(StgControlScript&);
 
  public:
   enum {
@@ -499,6 +855,210 @@ class StgControlScript:
   std::uint64_t                                              archive_epoch_{~std::uint64_t{}};
   StgSystemController*                                       systemController_{};
   std::map<std::wstring, std::shared_ptr<ScriptInformation>> mapScriptInfo_;
+
+ public:
+  auto Func_SaveCommonDataAreaA1(std::wstring const& area) -> bool;
+
+  auto Func_LoadCommonDataAreaA1(std::wstring const& area) -> bool;
+
+  struct SaveCommonDataAreaA2Args {
+    using Signature = Parameters<std::wstring, std::wstring>;
+    std::wstring area_name{};
+    std::wstring pathSave{};
+  };
+
+  auto Func_SaveCommonDataAreaA2(SaveCommonDataAreaA2Args const& params) -> bool;
+
+  struct LoadCommonDataAreaA2Args {
+    using Signature = Parameters<std::wstring, std::wstring>;
+    std::wstring area_name{};
+    std::wstring pathSave{};
+  };
+
+  auto Func_LoadCommonDataAreaA2(LoadCommonDataAreaA2Args const& params) -> bool;
+
+  struct AddVirtualKeyArgs {
+    using Signature = Parameters<int, int, int>;
+    int id{};
+    int key{};
+    int padButton{};
+  };
+
+  auto Func_AddVirtualKey(AddVirtualKeyArgs params) -> void;
+
+  auto Func_AddReplayTargetVirtualKey(int id) -> void;
+
+  auto Func_SetSkipModeKey(int id) -> void;
+
+  auto Func_GetScore() -> double;
+
+  auto Func_AddScore(double inc) -> void;
+
+  auto Func_GetGraze() -> double;
+
+  auto Func_AddGraze(double inc) -> void;
+
+  auto Func_GetPoint() -> double;
+
+  auto Func_AddPoint(double inc) -> void;
+
+  auto Func_IsReplay() -> bool;
+
+  auto Func_AddArchiveFile(ScriptValue const& path) -> bool;
+
+  auto Func_GetCurrentFps() -> double;
+
+  auto Func_GetStageTime() -> double;
+
+  auto Func_GetStageTimeF() -> double;
+
+  auto Func_GetPackageTime() -> double;
+
+  auto Func_GetStgFrameLeft() -> double;
+
+  auto Func_GetStgFrameTop() -> double;
+
+  auto Func_GetStgFrameWidth() -> double;
+
+  auto Func_GetStgFrameHeight() -> double;
+
+  auto Func_GetMainPackageScriptPath() -> std::wstring;
+
+  struct GetScriptPathListArgs {
+    using Signature = Parameters<std::wstring, int>;
+    std::wstring dir{};
+    int          typeScript{};
+  };
+
+  auto Func_GetScriptPathList(GetScriptPathListArgs params) -> std::vector<std::wstring>;
+
+  struct GetScriptInfoA1Args {
+    using Signature = Parameters<std::wstring, int>;
+    std::wstring path{};
+    int          type{};
+  };
+
+  auto Func_GetScriptInfoA1(GetScriptInfoA1Args const& params) -> ScriptValue;
+
+  auto Func_ClearInvalidRenderPriority() -> void;
+
+  struct SetInvalidRenderPriorityA1Args {
+    using Signature = Parameters<int, int>;
+    int priMin{};
+    int priMax{};
+  };
+
+  auto Func_SetInvalidRenderPriorityA1(SetInvalidRenderPriorityA1Args params) -> void;
+
+  auto Func_GetReservedRenderTargetName(int index) -> std::wstring;
+
+  struct RenderToTextureA1Args {
+    using Signature = Parameters<std::wstring, int, int, bool>;
+    std::wstring name{};
+    int          priMin{};
+    int          priMax{};
+    bool         bClear{};
+  };
+
+  auto Func_RenderToTextureA1(RenderToTextureA1Args const& params) -> void;
+
+  struct RenderToTextureB1Args {
+    using Signature = Parameters<std::wstring, int, bool>;
+    std::wstring name{};
+    int          id{};
+    bool         bClear{};
+  };
+
+  auto Func_RenderToTextureB1(RenderToTextureB1Args const& params) -> void;
+
+  auto Func_SaveSnapShotA1(std::wstring const& path) -> void;
+
+  struct SaveSnapShotA2Args {
+    using Signature = Parameters<std::wstring, int, int, int, int>;
+    std::wstring path{};
+    int          rcLeft{};
+    int          rcTop{};
+    int          rcRight{};
+    int          rcBottom{};
+  };
+
+  auto Func_SaveSnapShotA2(SaveSnapShotA2Args const& params) -> void;
+
+  auto Func_GetPlayerID() -> std::wstring;
+
+  auto Func_GetPlayerReplayName() -> std::wstring;
+
+  auto Func_SetPauseScriptPath(std::wstring path) -> void;
+
+  auto Func_SetEndSceneScriptPath(std::wstring path) -> void;
+
+  auto Func_SetReplaySaveSceneScriptPath(std::wstring path) -> void;
+
+  auto Func_GetLoadFreePlayerScriptList() -> double;
+
+  auto Func_GetFreePlayerScriptCount() -> double;
+
+  struct GetFreePlayerScriptInfoArgs {
+    using Signature = Parameters<int, int>;
+    int index{};
+    int type{};
+  };
+
+  auto Func_GetFreePlayerScriptInfo(GetFreePlayerScriptInfoArgs params) -> ScriptValue;
+
+  auto Func_LoadReplayList() -> void;
+
+  auto Func_GetValidReplayIndices() -> std::vector<double>;
+
+  auto Func_IsValidReplayIndex(int index) -> bool;
+
+  struct GetReplayInfoArgs {
+    using Signature = Parameters<int, int>;
+    int index{};
+    int type{};
+  };
+
+  auto Func_GetReplayInfo(GetReplayInfoArgs params) -> ScriptValue;
+
+  struct SetReplayInfoArgs {
+    using Signature = Parameters<int, ScriptValue const&>;
+    int                type{};
+    ScriptValue const& data;
+  };
+
+  auto Func_SetReplayInfo(SetReplayInfoArgs params) -> void;
+
+  struct GetReplayUserDataArgs {
+    using Signature = Parameters<int, std::wstring>;
+    int          index{};
+    std::wstring field{};
+  };
+
+  auto Func_GetReplayUserData(GetReplayUserDataArgs const& params) -> ScriptValue;
+
+  struct SetReplayUserDataArgs {
+    using Signature = Parameters<std::wstring, ScriptValue const&>;
+    std::wstring       key_arg{};
+    ScriptValue const& data;
+  };
+
+  auto Func_SetReplayUserData(SetReplayUserDataArgs const& params) -> void;
+
+  struct IsReplayUserDataExistsArgs {
+    using Signature = Parameters<int, std::wstring>;
+    int          index{};
+    std::wstring field{};
+  };
+
+  auto Func_IsReplayUserDataExists(IsReplayUserDataExistsArgs const& params) -> bool;
+
+  struct SaveReplayArgs {
+    using Signature = Parameters<int, std::wstring>;
+    int          index{};
+    std::wstring userName{};
+  };
+
+  auto Func_SaveReplay(SaveReplayArgs const& params) -> bool;
 };
 class StgPackageScript;
 
@@ -520,12 +1080,9 @@ class StgPackageScriptManager: public StgControlScriptManager {
   StgSystemController*                   systemController_{};
   std::shared_ptr<DxScriptObjectManager> objectManager_;
 };
-struct StgPackagePorts;
 
-class StgPackageScript:
-  public StgControlScript,
-  public engine::script::StgPackageBindings<StgPackageScript, StgPackagePorts> {
-  friend engine::script::StgPackageBindings<StgPackageScript, StgPackagePorts>;
+class StgPackageScript: public StgControlScript {
+  friend void register_stg_package_bindings(StgPackageScript&);
 
  public:
   enum : std::uint8_t {
@@ -535,6 +1092,33 @@ class StgPackageScript:
 
  public:
   StgPackageScript(StgPackageController* packageController);
+
+ public:
+  [[nodiscard]] bool next_stage_ready();
+
+  auto Func_ClosePackage() -> void;
+
+  auto Func_InitializeStageScene() -> void;
+
+  auto Func_FinalizeStageScene() -> void;
+
+  auto Func_StartStageScene() -> void;
+
+  auto Func_SetStageIndex(int stageIndex) -> void;
+
+  auto Func_SetStageMainScript(std::wstring const& path) -> void;
+
+  auto Func_SetStagePlayerScript(std::wstring const& path) -> bool;
+
+  auto Func_SetStageReplayFile(std::wstring const& pathReplay) -> void;
+
+  auto Func_GetStageSceneState() -> double;
+
+  auto Func_GetStageSceneResult() -> double;
+
+  auto Func_PauseStageScene(bool bPause) -> void;
+
+  auto Func_TerminateStageScene() -> void;
 
  private:
   StgPackageController* packageController_{};
@@ -653,11 +1237,10 @@ class StgStageScriptObjectManager: public DxScriptObjectManager {
   int                 idObjPlayer_{};
 };
 class StgPlayerObject;
-struct StgStagePorts;
 
-class StgStageScript: public StgControlScript, public engine::script::StgStageBindings<StgStageScript, StgStagePorts> {
-  friend engine::script::StgStageBindings<StgStageScript, StgStagePorts>;
+class StgStageScript: public StgControlScript {
   friend StgStageScriptManager;
+  friend void register_stg_stage_bindings(StgStageScript&);
 
  public:
   enum : std::uint8_t {
@@ -748,16 +1331,1203 @@ class StgStageScript: public StgControlScript, public engine::script::StgStageBi
   using MotionStateType = MotionState;
   static auto cast_motion(dx::Object* obj) noexcept -> MotionState*;
 
+  template<bool X, bool Y>
+  void move_write(int id, std::array<double, 2> coords) {
+    if (objManager_ == nullptr) return;
+    auto [x, y]       = coords;
+    auto&      world  = stage_objects();
+    auto const slot   = world.Resolve(id);
+    auto*      motion = world.Movement(id, slot);
+    if (!motion) return;
+    auto* render = slot.body() ? nullptr : world.RenderAt(id);
+    if constexpr (X) {
+      world.SetAxis(*motion, slot, false, x);
+      if (render) render->SetX(x);
+    }
+    if constexpr (Y) {
+      world.SetAxis(*motion, slot, true, y);
+      if (render) render->SetY(y);
+    }
+  }
+
+  struct Pattern {
+    int    id{}, delay{};
+    double first{}, second{}, a{}, b{}, limit{}, extra{};
+    int    shot{};
+  };
+
+  template<bool xy, int form>
+  void plan_motion(Pattern input) {
+    if (objManager_ == nullptr) return;
+    auto [id, delay, first, second, a, b, limit, extra, shot] = input;
+    auto* motion                                              = stage_objects().Movement(id);
+    if (!motion) return;
+    stg::MovePattern pattern(motion, xy ? stg::MovePattern::TYPE_XY : stg::MovePattern::TYPE_ANGLE);
+    if constexpr (xy) {
+      pattern.SetSpeedX(first);
+      pattern.SetSpeedY(second);
+      if constexpr (form >= 2) {
+        pattern.SetAccelerationX(a);
+        pattern.SetAccelerationY(b);
+        pattern.SetMaxSpeedX(limit);
+        pattern.SetMaxSpeedY(extra);
+      }
+    } else {
+      pattern.SetSpeed(first);
+      pattern.SetDirectionAngle(second);
+      if constexpr (form >= 2) {
+        pattern.SetAcceleration(a);
+        pattern.SetAngularVelocity(b);
+        pattern.SetMaxSpeed(limit);
+      }
+      if constexpr (form == 4) pattern.SetRelativeObjectID(number<int>(extra));
+    }
+    if constexpr (form >= 3) pattern.SetShotDataID(shot);
+    motion->AddPattern(delay, pattern);
+  }
+
+  template<class Action, class View = ShotViewType>
+  void shot_call(int id, Action action) {
+    if (objManager_ == nullptr) return;
+    View shot(stage_objects(), id);
+    if (shot.valid()) action(shot);
+  }
+
+  template<class Getter, class View = ShotViewType>
+  auto shot_read(VirtualMachine& vm, int id, Getter get) -> ScriptValue {
+    if (objManager_ == nullptr) return {};
+    View shot(stage_objects(), id);
+    if (!shot.valid()) return {};
+    return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(number<int>(get(shot))));
+  }
+
+  static double CreateNormalShot(StgStageScript* script, double const* args);
+
+  struct ItemRequest {
+    bool                              custom{};
+    int                               type{}, x{}, y{}, score{};
+    std::optional<std::array<int, 2>> target{};
+  };
+
+  int create_item(ItemRequest request);
+
+  auto collision_state(int id) -> stg::IntersectionState*;
+
+  auto Func_SaveCommonDataAreaToReplayFile(std::wstring const& name) -> bool;
+
+  auto Func_LoadCommonDataAreaFromReplayFile(std::wstring const& name) -> bool;
+
+  auto Func_GetMainStgScriptPath() -> std::wstring;
+
+  auto Func_GetMainStgScriptDirectory() -> std::wstring;
+
+  struct SetStgFrameArgs {
+    using Signature = Parameters<double, double, double, double, int, int>;
+    double left{};
+    double top{};
+    double right{};
+    double bottom{};
+    int    min{};
+    int    max{};
+  };
+
+  auto Func_SetStgFrame(SetStgFrameArgs params) -> void;
+
+  [[nodiscard]] bool valid_priority(int priority);
+
+  auto Func_SetItemRenderPriorityI(int pri) -> void;
+
+  auto Func_SetShotRenderPriorityI(int pri) -> void;
+
+  auto Func_GetStgFrameRenderPriorityMinI() -> double;
+
+  auto Func_GetStgFrameRenderPriorityMaxI() -> double;
+
+  auto Func_GetItemRenderPriorityI() -> double;
+
+  auto Func_GetShotRenderPriorityI() -> double;
+
+  auto Func_GetPlayerRenderPriorityI() -> double;
+
+  auto Func_GetCameraFocusPermitPriorityI() -> double;
+
+  auto Func_CloseStgScene() -> void;
+
+  auto Func_GetReplayFps() -> double;
+
+  auto Func_GetPlayerObjectID() -> double;
+
+  struct SetPlayerSpeedArgs {
+    using Signature = Parameters<double, double>;
+    double speedFast{};
+    double speedSlow{};
+  };
+
+  auto Func_SetPlayerSpeed(SetPlayerSpeedArgs params) -> void;
+
+  struct SetPlayerClipArgs {
+    using Signature = Parameters<double, double, double, double>;
+    double left{};
+    double top{};
+    double right{};
+    double bottom{};
+  };
+
+  auto Func_SetPlayerClip(SetPlayerClipArgs params) -> void;
+
+  auto Func_SetPlayerLife(double life) -> void;
+
+  auto Func_SetPlayerSpell(double spell) -> void;
+
+  auto Func_SetPlayerPower(double power) -> void;
+
+  auto Func_SetPlayerInvincibilityFrame(int invi) -> void;
+
+  auto Func_SetPlayerDownStateFrame(int frame) -> void;
+
+  auto Func_SetPlayerRebirthFrame(int frame) -> void;
+
+  auto Func_SetPlayerRebirthLossFrame(int frame) -> void;
+
+  auto Func_SetPlayerAutoItemCollectLine(int posY) -> void;
+
+  auto Func_SetForbidPlayerShot(bool bForbid) -> void;
+
+  auto Func_SetForbidPlayerSpell(bool bForbid) -> void;
+
+  auto Func_GetPlayerX() -> double;
+
+  auto Func_GetPlayerY() -> double;
+
+  auto Func_GetPlayerState() -> double;
+
+  auto Func_GetPlayerSpeed() -> std::vector<double>;
+
+  auto Func_GetPlayerClip() -> std::vector<double>;
+
+  auto Func_GetPlayerLife() -> double;
+
+  auto Func_GetPlayerSpell() -> double;
+
+  auto Func_GetPlayerPower() -> double;
+
+  auto Func_GetPlayerInvincibilityFrame() -> double;
+
+  auto Func_GetPlayerDownStateFrame() -> double;
+
+  auto Func_GetPlayerRebirthFrame() -> double;
+
+  auto Func_GetAngleToPlayer(int id) -> double;
+
+  auto Func_IsPermitPlayerShot() -> bool;
+
+  auto Func_IsPermitPlayerSpell() -> bool;
+
+  auto Func_IsPlayerLastSpellWait() -> bool;
+
+  auto Func_IsPlayerSpellActive() -> bool;
+
+  auto Func_GetPlayerScriptID() -> double;
+
+  auto Func_GetEnemyBossSceneObjectID() -> double;
+
+  auto Func_GetEnemyBossObjectID() -> std::vector<double>;
+
+  auto Func_GetAllEnemyID() -> std::vector<double>;
+
+  auto Func_GetIntersectionRegistedEnemyID() -> std::vector<double>;
+
+  auto Func_GetAllEnemyIntersectionPosition() -> std::vector<ScriptValue>;
+
+  struct GetEnemyIntersectionPositionArgs {
+    using Signature = Parameters<double, double, int>;
+    double x{};
+    double y{};
+    int    countRes{};
+  };
+
+  auto Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPositionArgs params) -> std::vector<ScriptValue>;
+
+  auto Func_GetEnemyIntersectionPositionByIdA1(int id) -> std::vector<ScriptValue>;
+
+  struct GetEnemyIntersectionPositionByIdA2Args {
+    using Signature = Parameters<int, int, int>;
+    int id{};
+    int tX{};
+    int tY{};
+  };
+
+  auto Func_GetEnemyIntersectionPositionByIdA2(GetEnemyIntersectionPositionByIdA2Args params)
+    -> std::vector<ScriptValue>;
+
+  auto Func_LoadEnemyShotData(std::wstring path) -> bool;
+
+  auto Func_ReloadEnemyShotData(std::wstring path) -> bool;
+
+  struct DeleteShotAllArgs {
+    using Signature = Parameters<int, int>;
+    int typeDel{};
+    int typeTo{};
+  };
+
+  auto Func_DeleteShotAll(DeleteShotAllArgs params) -> void;
+
+  struct DeleteShotInCircleArgs {
+    using Signature = Parameters<int, int, int, int, double>;
+    int    typeDel{};
+    int    typeTo{};
+    int    posX{};
+    int    posY{};
+    double radius{};
+  };
+
+  auto Func_DeleteShotInCircle(DeleteShotInCircleArgs params) -> void;
+
+  struct CreateShotA1Args {
+    using Signature = Parameters<double, double, double, double, double, double>;
+    double x{};
+    double y{};
+    double speed{};
+    double angle{};
+    double shot{};
+    double delay{};
+  };
+
+  auto Func_CreateShotA1(CreateShotA1Args params) -> double;
+
+  struct CreateShotA2Args {
+    using Signature = Parameters<double, double, double, double, double, double, int, int>;
+    double posX{};
+    double posY{};
+    double speed{};
+    double angle{};
+    double accele{};
+    double maxSpeed{};
+    int    idShot{};
+    int    delay{};
+  };
+
+  auto Func_CreateShotA2(CreateShotA2Args params) -> double;
+
+  struct CreateShotOA1Args {
+    using Signature = Parameters<int, double, double, int, int>;
+    int    tId{};
+    double speed{};
+    double angle{};
+    int    idShot{};
+    int    delay{};
+  };
+
+  auto Func_CreateShotOA1(CreateShotOA1Args params) -> double;
+
+  struct CreateShotB1Args {
+    using Signature = Parameters<double, double, double, double, int, int>;
+    double posX{};
+    double posY{};
+    double speedX{};
+    double speedY{};
+    int    idShot{};
+    int    delay{};
+  };
+
+  auto Func_CreateShotB1(CreateShotB1Args params) -> double;
+
+  struct CreateShotB2Args {
+    using Signature = Parameters<double, double, double, double, double, double, double, double, int, int>;
+    double posX{};
+    double posY{};
+    double speedX{};
+    double speedY{};
+    double accelX{};
+    double accelY{};
+    double maxSpeedX{};
+    double maxSpeedY{};
+    int    idShot{};
+    int    delay{};
+  };
+
+  auto Func_CreateShotB2(CreateShotB2Args params) -> double;
+
+  struct CreateShotOB1Args {
+    using Signature = Parameters<int, double, double, int, int>;
+    int    tId{};
+    double speedX{};
+    double speedY{};
+    int    idShot{};
+    int    delay{};
+  };
+
+  auto Func_CreateShotOB1(CreateShotOB1Args params) -> double;
+
+  struct CreateLooseLaserA1Args {
+    using Signature = Parameters<double, double, double, double, int, int, int, int>;
+    double posX{};
+    double posY{};
+    double speed{};
+    double angle{};
+    int    length{};
+    int    width{};
+    int    idShot{};
+    int    delay{};
+  };
+
+  auto Func_CreateLooseLaserA1(CreateLooseLaserA1Args params) -> double;
+
+  struct CreateStraightLaserA1Args {
+    using Signature = Parameters<double, double, double, int, int, int, int, int>;
+    double posX{};
+    double posY{};
+    double angle{};
+    int    length{};
+    int    width{};
+    int    deleteFrame{};
+    int    idShot{};
+    int    delay{};
+  };
+
+  auto Func_CreateStraightLaserA1(CreateStraightLaserA1Args params) -> double;
+
+  struct CreateCurveLaserA1Args {
+    using Signature = Parameters<double, double, double, double, int, int, int, int>;
+    double posX{};
+    double posY{};
+    double speed{};
+    double angle{};
+    int    length{};
+    int    width{};
+    int    idShot{};
+    int    delay{};
+  };
+
+  auto Func_CreateCurveLaserA1(CreateCurveLaserA1Args params) -> double;
+
+  struct StgStraightLaserA1Args {
+    using Signature = Parameters<double, double, double, int, int, int, int, int>;
+    double posX{};
+    double posY{};
+    double angle{};
+    int    length{};
+    int    width{};
+    int    deleteFrame{};
+    int    idShot{};
+    int    delay{};
+  };
+
+  auto Func_StgStraightLaserA1(StgStraightLaserA1Args params) -> double;
+
+  struct SetShotIntersectionCircleArgs {
+    using Signature = Parameters<int, int, int>;
+    int px{};
+    int py{};
+    int radius{};
+  };
+
+  auto Func_SetShotIntersectionCircle(SetShotIntersectionCircleArgs params) -> void;
+
+  struct SetShotIntersectionLineArgs {
+    using Signature = Parameters<int, int, int, int, int>;
+    int px1{};
+    int py1{};
+    int px2{};
+    int py2{};
+    int width{};
+  };
+
+  auto Func_SetShotIntersectionLine(SetShotIntersectionLineArgs params) -> void;
+
+  struct GetShotIdInCircleA1Args {
+    using Signature = Parameters<int, int, int>;
+    int px{};
+    int py{};
+    int radius{};
+  };
+
+  auto Func_GetShotIdInCircleA1(GetShotIdInCircleA1Args params) -> std::vector<double>;
+
+  struct GetShotIdInCircleA2Args {
+    using Signature = Parameters<int, int, int, int>;
+    int px{};
+    int py{};
+    int radius{};
+    int target{};
+  };
+
+  auto Func_GetShotIdInCircleA2(GetShotIdInCircleA2Args params) -> std::vector<double>;
+
+  auto Func_GetShotDelayRenderBlendType() -> int;
+
+  auto Func_SetShotDelayRenderBlendType(int blend) -> void;
+
+  struct ObjShot_SetGrazeInvalidFrameArgs {
+    using Signature = Parameters<int, int>;
+    int id{};
+    int frames{};
+  };
+
+  auto Func_ObjShot_SetGrazeInvalidFrame(ObjShot_SetGrazeInvalidFrameArgs params) -> void;
+
+  auto Func_GetShotCount(int target) -> double;
+
+  struct SetShotAutoDeleteClipArgs {
+    using Signature = Parameters<double, double, double, double>;
+    double left{};
+    double top{};
+    double right{};
+    double bottom{};
+  };
+
+  auto Func_SetShotAutoDeleteClip(SetShotAutoDeleteClipArgs params) -> void;
+
+  struct GetShotDataInfoA1Args {
+    using Signature = Parameters<VirtualMachine&, int, int, int>;
+    VirtualMachine& vm;
+    int             idShot{};
+    int             target{};
+    int             type{};
+  };
+
+  auto Func_GetShotDataInfoA1(GetShotDataInfoA1Args params) -> ScriptValue;
+
+  auto Func_StartShotScript(std::wstring path) -> void;
+
+  struct CreateItemA1Args {
+    using Signature = Parameters<int, int, int, int>;
+    int type{};
+    int x{};
+    int y{};
+    int score{};
+  };
+
+  auto Func_CreateItemA1(CreateItemA1Args params) -> int;
+
+  struct CreateItemA2Args {
+    using Signature = Parameters<int, int, int, int, int, int>;
+    int type{};
+    int x{};
+    int y{};
+    int tx{};
+    int ty{};
+    int score{};
+  };
+
+  auto Func_CreateItemA2(CreateItemA2Args params) -> int;
+
+  struct CreateItemU1Args {
+    using Signature = Parameters<int, int, int, int>;
+    int type{};
+    int x{};
+    int y{};
+    int score{};
+  };
+
+  auto Func_CreateItemU1(CreateItemU1Args params) -> int;
+
+  struct CreateItemU2Args {
+    using Signature = Parameters<int, int, int, int, int, int>;
+    int type{};
+    int x{};
+    int y{};
+    int tx{};
+    int ty{};
+    int score{};
+  };
+
+  auto Func_CreateItemU2(CreateItemU2Args params) -> int;
+
+  struct CreateItemScoreArgs {
+    using Signature = Parameters<double, int, int>;
+    double input_score{};
+    int    x{};
+    int    y{};
+  };
+
+  auto Func_CreateItemScore(CreateItemScoreArgs params) -> double;
+
+  auto Func_CollectAllItems() -> void;
+
+  auto Func_CollectItemsByType(int type) -> void;
+
+  struct CollectItemsInCircleArgs {
+    using Signature = Parameters<int, int, int>;
+    int cx{};
+    int cy{};
+    int cr{};
+  };
+
+  auto Func_CollectItemsInCircle(CollectItemsInCircleArgs params) -> void;
+
+  auto Func_CancelCollectItems() -> void;
+
+  auto Func_StartItemScript(std::wstring path) -> void;
+
+  auto Func_SetDefaultBonusItemEnable(bool bEnable) -> void;
+
+  auto Func_LoadItemData(std::wstring path) -> bool;
+
+  auto Func_ReloadItemData(std::wstring path) -> bool;
+
+  struct StartSlowArgs {
+    using Signature = Parameters<double, int>;
+    double selector{};
+    int    fps{};
+  };
+
+  auto Func_StartSlow(StartSlowArgs params) -> void;
+
+  auto Func_StopSlow(double selector) -> void;
+
+  struct IsIntersected_Line_CircleArgs {
+    using Signature = Parameters<double, double, double, double, double, double, double, double>;
+    double x1{};
+    double y1{};
+    double x2{};
+    double y2{};
+    double width{};
+    double x{};
+    double y{};
+    double radius{};
+  };
+
+  auto Func_IsIntersected_Line_Circle(IsIntersected_Line_CircleArgs params) -> bool;
+
+  struct IsIntersected_Obj_ObjArgs {
+    using Signature = Parameters<int, int>;
+    int id1{};
+    int id2{};
+  };
+
+  auto Func_IsIntersected_Obj_Obj(IsIntersected_Obj_ObjArgs params) -> bool;
+
+  struct ObjMove_SetXArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double x{};
+  };
+
+  auto Func_ObjMove_SetX(ObjMove_SetXArgs params) -> void;
+
+  struct ObjMove_SetYArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double y{};
+  };
+
+  auto Func_ObjMove_SetY(ObjMove_SetYArgs params) -> void;
+
+  struct ObjMove_SetPositionArgs {
+    using Signature = Parameters<int, double, double>;
+    int    id{};
+    double x{};
+    double y{};
+  };
+
+  auto Func_ObjMove_SetPosition(ObjMove_SetPositionArgs params) -> void;
+
+  struct ObjMove_SetSpeedArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double speed{};
+  };
+
+  auto Func_ObjMove_SetSpeed(ObjMove_SetSpeedArgs params) -> void;
+
+  struct ObjMove_SetAngleArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double angle{};
+  };
+
+  auto Func_ObjMove_SetAngle(ObjMove_SetAngleArgs params) -> void;
+
+  struct ObjMove_SetAccelerationArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double param{};
+  };
+
+  auto Func_ObjMove_SetAcceleration(ObjMove_SetAccelerationArgs params) -> void;
+
+  struct ObjMove_SetMaxSpeedArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double param{};
+  };
+
+  auto Func_ObjMove_SetMaxSpeed(ObjMove_SetMaxSpeedArgs params) -> void;
+
+  struct ObjMove_SetAngularVelocityArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double param{};
+  };
+
+  auto Func_ObjMove_SetAngularVelocity(ObjMove_SetAngularVelocityArgs params) -> void;
+
+  struct ObjMove_SetDestAtSpeedArgs {
+    using Signature = Parameters<int, double, double, double>;
+    int    id{};
+    double tx{};
+    double ty{};
+    double speed{};
+  };
+
+  auto Func_ObjMove_SetDestAtSpeed(ObjMove_SetDestAtSpeedArgs params) -> void;
+
+  struct ObjMove_SetDestAtFrameArgs {
+    using Signature = Parameters<int, double, double, int>;
+    int    id{};
+    double tx{};
+    double ty{};
+    int    frame{};
+  };
+
+  auto Func_ObjMove_SetDestAtFrame(ObjMove_SetDestAtFrameArgs params) -> void;
+
+  struct ObjMove_SetDestAtWeightArgs {
+    using Signature = Parameters<int, double, double, double, double>;
+    int    id{};
+    double tx{};
+    double ty{};
+    double weight{};
+    double maxSpeed{};
+  };
+
+  auto Func_ObjMove_SetDestAtWeight(ObjMove_SetDestAtWeightArgs params) -> void;
+
+  struct ObjMove_AddPatternA1Args {
+    using Signature = Parameters<int, int, double, double>;
+    int    id{};
+    int    delay{};
+    double speed{};
+    double angle{};
+  };
+
+  auto Func_ObjMove_AddPatternA1(ObjMove_AddPatternA1Args params) -> void;
+
+  struct ObjMove_AddPatternA2Args {
+    using Signature = Parameters<int, int, double, double, double, double, double>;
+    int    id{};
+    int    delay{};
+    double speed{};
+    double angle{};
+    double acceleration{};
+    double angular{};
+    double limit{};
+  };
+
+  auto Func_ObjMove_AddPatternA2(ObjMove_AddPatternA2Args params) -> void;
+
+  struct ObjMove_AddPatternA3Args {
+    using Signature = Parameters<int, int, double, double, double, double, double, int>;
+    int    id{};
+    int    delay{};
+    double speed{};
+    double angle{};
+    double acceleration{};
+    double angular{};
+    double limit{};
+    int    shot{};
+  };
+
+  auto Func_ObjMove_AddPatternA3(ObjMove_AddPatternA3Args params) -> void;
+
+  struct ObjMove_AddPatternA4Args {
+    using Signature = Parameters<int, int, double, double, double, double, double, int, int>;
+    int    id{};
+    int    delay{};
+    double speed{};
+    double angle{};
+    double acceleration{};
+    double angular{};
+    double limit{};
+    int    relative{};
+    int    shot{};
+  };
+
+  auto Func_ObjMove_AddPatternA4(ObjMove_AddPatternA4Args params) -> void;
+
+  struct ObjMove_AddPatternB1Args {
+    using Signature = Parameters<int, int, double, double>;
+    int    id{};
+    int    delay{};
+    double vx{};
+    double vy{};
+  };
+
+  auto Func_ObjMove_AddPatternB1(ObjMove_AddPatternB1Args params) -> void;
+
+  struct ObjMove_AddPatternB2Args {
+    using Signature = Parameters<int, int, double, double, double, double, double, double>;
+    int    id{};
+    int    delay{};
+    double vx{};
+    double vy{};
+    double ax{};
+    double ay{};
+    double max_x{};
+    double max_y{};
+  };
+
+  auto Func_ObjMove_AddPatternB2(ObjMove_AddPatternB2Args params) -> void;
+
+  struct ObjMove_AddPatternB3Args {
+    using Signature = Parameters<int, int, double, double, double, double, double, double, int>;
+    int    id{};
+    int    delay{};
+    double vx{};
+    double vy{};
+    double ax{};
+    double ay{};
+    double max_x{};
+    double max_y{};
+    int    shot{};
+  };
+
+  auto Func_ObjMove_AddPatternB3(ObjMove_AddPatternB3Args params) -> void;
+
+  auto Func_ObjMove_GetX(int id) -> double;
+
+  auto Func_ObjMove_GetY(int id) -> double;
+
+  auto Func_ObjMove_GetSpeed(int id) -> double;
+
+  auto Func_ObjMove_GetAngle(int id) -> double;
+
+  auto Func_ObjEnemy_Create(int type) -> double;
+
+  auto Func_ObjEnemy_Regist(int id) -> void;
+
+  struct ObjEnemy_GetInfoArgs {
+    using Signature = Parameters<VirtualMachine&, int, int>;
+    VirtualMachine& vm;
+    int             id{};
+    int             type{};
+  };
+
+  auto Func_ObjEnemy_GetInfo(ObjEnemy_GetInfoArgs params) -> ScriptValue;
+
+  struct ObjEnemy_SetLifeArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double param{};
+  };
+
+  auto Func_ObjEnemy_SetLife(ObjEnemy_SetLifeArgs params) -> void;
+
+  struct ObjEnemy_AddLifeArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double inc{};
+  };
+
+  auto Func_ObjEnemy_AddLife(ObjEnemy_AddLifeArgs params) -> void;
+
+  struct ObjEnemy_SetDamageRateArgs {
+    using Signature = Parameters<int, double, double>;
+    int    id{};
+    double rateShot{};
+    double rateSpell{};
+  };
+
+  auto Func_ObjEnemy_SetDamageRate(ObjEnemy_SetDamageRateArgs params) -> void;
+
+  struct ObjEnemy_AddIntersectionCircleAArgs {
+    using Signature = Parameters<int, int, int, double>;
+    int    id{};
+    int    px{};
+    int    py{};
+    double radius{};
+  };
+
+  auto Func_ObjEnemy_AddIntersectionCircleA(ObjEnemy_AddIntersectionCircleAArgs params) -> void;
+
+  struct ObjEnemy_SetIntersectionCircleToShotArgs {
+    using Signature = Parameters<int, int, int, double>;
+    int    id{};
+    int    px{};
+    int    py{};
+    double radius{};
+  };
+
+  auto Func_ObjEnemy_SetIntersectionCircleToShot(ObjEnemy_SetIntersectionCircleToShotArgs params) -> void;
+
+  struct ObjEnemy_SetIntersectionCircleToPlayerArgs {
+    using Signature = Parameters<int, int, int, double>;
+    int    id{};
+    int    px{};
+    int    py{};
+    double radius{};
+  };
+
+  auto Func_ObjEnemy_SetIntersectionCircleToPlayer(ObjEnemy_SetIntersectionCircleToPlayerArgs params) -> void;
+
+  auto Func_ObjEnemyBossScene_Create() -> double;
+
+  auto Func_ObjEnemyBossScene_Regist(int id) -> void;
+
+  struct ObjEnemyBossScene_AddArgs {
+    using Signature = Parameters<int, int, std::wstring>;
+    int          id{};
+    int          step{};
+    std::wstring path{};
+  };
+
+  auto Func_ObjEnemyBossScene_Add(ObjEnemyBossScene_AddArgs params) -> void;
+
+  auto Func_ObjEnemyBossScene_LoadInThread(int id) -> void;
+
+  struct ObjEnemyBossScene_GetInfoArgs {
+    using Signature = Parameters<VirtualMachine&, int, int>;
+    VirtualMachine& vm;
+    int             id{};
+    int             type{};
+  };
+
+  auto Func_ObjEnemyBossScene_GetInfo(ObjEnemyBossScene_GetInfoArgs params) -> ScriptValue;
+
+  struct ObjEnemyBossScene_SetSpellTimerArgs {
+    using Signature = Parameters<int, int>;
+    int id{};
+    int timer{};
+  };
+
+  auto Func_ObjEnemyBossScene_SetSpellTimer(ObjEnemyBossScene_SetSpellTimerArgs params) -> void;
+
+  auto Func_ObjEnemyBossScene_StartSpell(int id) -> void;
+
+  auto Func_ObjShot_Create(int type) -> double;
+
+  auto Func_ObjShot_Regist(int id) -> void;
+
+  struct ObjShot_SetAutoDeleteArgs {
+    using Signature = Parameters<int, bool>;
+    int  id{};
+    bool setting{};
+  };
+
+  auto Func_ObjShot_SetAutoDelete(ObjShot_SetAutoDeleteArgs params) -> void;
+
+  auto Func_ObjShot_FadeDelete(int id) -> void;
+
+  struct ObjShot_SetDeleteFrameArgs {
+    using Signature = Parameters<int, int>;
+    int id{};
+    int setting{};
+  };
+
+  auto Func_ObjShot_SetDeleteFrame(ObjShot_SetDeleteFrameArgs params) -> void;
+
+  struct ObjShot_SetDelayArgs {
+    using Signature = Parameters<int, int>;
+    int id{};
+    int setting{};
+  };
+
+  auto Func_ObjShot_SetDelay(ObjShot_SetDelayArgs params) -> void;
+
+  struct ObjShot_SetSpellResistArgs {
+    using Signature = Parameters<int, bool>;
+    int  id{};
+    bool bRegist{};
+  };
+
+  auto Func_ObjShot_SetSpellResist(ObjShot_SetSpellResistArgs params) -> void;
+
+  struct ObjShot_SetGraphicArgs {
+    using Signature = Parameters<int, int>;
+    int id{};
+    int setting{};
+  };
+
+  auto Func_ObjShot_SetGraphic(ObjShot_SetGraphicArgs params) -> void;
+
+  struct ObjShot_SetSourceBlendTypeArgs {
+    using Signature = Parameters<int, int>;
+    int id{};
+    int setting{};
+  };
+
+  auto Func_ObjShot_SetSourceBlendType(ObjShot_SetSourceBlendTypeArgs params) -> void;
+
+  struct ObjShot_SetDamageArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double setting{};
+  };
+
+  auto Func_ObjShot_SetDamage(ObjShot_SetDamageArgs params) -> void;
+
+  struct ObjShot_SetPenetrationArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double setting{};
+  };
+
+  auto Func_ObjShot_SetPenetration(ObjShot_SetPenetrationArgs params) -> void;
+
+  struct ObjShot_SetEraseShotArgs {
+    using Signature = Parameters<int, bool>;
+    int  id{};
+    bool setting{};
+  };
+
+  auto Func_ObjShot_SetEraseShot(ObjShot_SetEraseShotArgs params) -> void;
+
+  struct ObjShot_SetSpellFactorArgs {
+    using Signature = Parameters<int, bool>;
+    int  id{};
+    bool setting{};
+  };
+
+  auto Func_ObjShot_SetSpellFactor(ObjShot_SetSpellFactorArgs params) -> void;
+
+  auto Func_ObjShot_ToItem(int id) -> void;
+
+  struct ObjShot_AddShotA1Args {
+    using Signature = Parameters<int, int, int>;
+    int id{};
+    int idShot{};
+    int frame{};
+  };
+
+  auto Func_ObjShot_AddShotA1(ObjShot_AddShotA1Args params) -> void;
+
+  struct ObjShot_AddShotA2Args {
+    using Signature = Parameters<int, int, int, double, double>;
+    int    id{};
+    int    idShot{};
+    int    frame{};
+    double radius{};
+    double angle{};
+  };
+
+  auto Func_ObjShot_AddShotA2(ObjShot_AddShotA2Args params) -> void;
+
+  struct ObjShot_SetIntersectionCircleA1Args {
+    using Signature = Parameters<int, int>;
+    int id{};
+    int radius{};
+  };
+
+  auto Func_ObjShot_SetIntersectionCircleA1(ObjShot_SetIntersectionCircleA1Args params) -> void;
+
+  struct ObjShot_SetIntersectionCircleA2Args {
+    using Signature = Parameters<int, int, int, int>;
+    int id{};
+    int px{};
+    int py{};
+    int radius{};
+  };
+
+  auto Func_ObjShot_SetIntersectionCircleA2(ObjShot_SetIntersectionCircleA2Args params) -> void;
+
+  struct ObjShot_SetIntersectionLineArgs {
+    using Signature = Parameters<int, int, int, int, int, int>;
+    int id{};
+    int px1{};
+    int py1{};
+    int px2{};
+    int py2{};
+    int width{};
+  };
+
+  auto Func_ObjShot_SetIntersectionLine(ObjShot_SetIntersectionLineArgs params) -> void;
+
+  struct ObjShot_SetIntersectionEnableArgs {
+    using Signature = Parameters<int, bool>;
+    int  id{};
+    bool setting{};
+  };
+
+  auto Func_ObjShot_SetIntersectionEnable(ObjShot_SetIntersectionEnableArgs params) -> void;
+
+  struct ObjShot_SetItemChangeArgs {
+    using Signature = Parameters<int, bool>;
+    int  id{};
+    bool setting{};
+  };
+
+  auto Func_ObjShot_SetItemChange(ObjShot_SetItemChangeArgs params) -> void;
+
+  auto Func_ObjShot_GetDelay(VirtualMachine& vm, int id) -> ScriptValue;
+
+  auto Func_ObjShot_GetDamage(VirtualMachine& vm, int id) -> ScriptValue;
+
+  auto Func_ObjShot_GetPenetration(VirtualMachine& vm, int id) -> ScriptValue;
+
+  auto Func_ObjShot_IsSpellResist(VirtualMachine& vm, int id) -> ScriptValue;
+
+  auto Func_ObjShot_GetImageID(VirtualMachine& vm, int id) -> ScriptValue;
+
+  struct ObjLaser_SetLengthArgs {
+    using Signature = Parameters<int, int>;
+    int id{};
+    int length{};
+  };
+
+  auto Func_ObjLaser_SetLength(ObjLaser_SetLengthArgs params) -> void;
+
+  struct ObjLaser_SetRenderWidthArgs {
+    using Signature = Parameters<int, int>;
+    int id{};
+    int width{};
+  };
+
+  auto Func_ObjLaser_SetRenderWidth(ObjLaser_SetRenderWidthArgs params) -> void;
+
+  struct ObjLaser_SetIntersectionWidthArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double diameter{};
+  };
+
+  auto Func_ObjLaser_SetIntersectionWidth(ObjLaser_SetIntersectionWidthArgs params) -> void;
+
+  struct ObjLaser_SetInvalidLengthArgs {
+    using Signature = Parameters<int, int, int>;
+    int id{};
+    int start{};
+    int end{};
+  };
+
+  auto Func_ObjLaser_SetInvalidLength(ObjLaser_SetInvalidLengthArgs params) -> void;
+
+  struct ObjLaser_SetGrazeInvalidFrameArgs {
+    using Signature = Parameters<int, int>;
+    int id{};
+    int frame{};
+  };
+
+  auto Func_ObjLaser_SetGrazeInvalidFrame(ObjLaser_SetGrazeInvalidFrameArgs params) -> void;
+
+  struct ObjLaser_SetItemDistanceArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double dist{};
+  };
+
+  auto Func_ObjLaser_SetItemDistance(ObjLaser_SetItemDistanceArgs params) -> void;
+
+  auto Func_ObjLaser_GetLength(int id) -> double;
+
+  auto Func_ObjLaser_GetRenderWidth(int id) -> double;
+
+  auto Func_ObjLaser_GetIntersectionWidth(int id) -> double;
+
+  struct ObjStLaser_SetAngleArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double angle{};
+  };
+
+  auto Func_ObjStLaser_SetAngle(ObjStLaser_SetAngleArgs params) -> void;
+
+  auto Func_ObjStLaser_GetAngle(int id) -> double;
+
+  struct ObjStLaser_SetSourceArgs {
+    using Signature = Parameters<int, bool>;
+    int  id{};
+    bool bEnable{};
+  };
+
+  auto Func_ObjStLaser_SetSource(ObjStLaser_SetSourceArgs params) -> void;
+
+  struct ObjCrLaser_SetTipDecrementArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double dec{};
+  };
+
+  auto Func_ObjCrLaser_SetTipDecrement(ObjCrLaser_SetTipDecrementArgs params) -> void;
+
+  auto Func_ObjItem_Create(int kind) -> double;
+
+  auto Func_ObjItem_Regist(int id) -> void;
+
+  struct ObjItem_SetItemIDArgs {
+    using Signature = Parameters<int, int>;
+    int id{};
+    int image{};
+  };
+
+  auto Func_ObjItem_SetItemID(ObjItem_SetItemIDArgs params) -> void;
+
+  struct ObjItem_SetRenderScoreEnableArgs {
+    using Signature = Parameters<int, bool>;
+    int  id{};
+    bool enabled{};
+  };
+
+  auto Func_ObjItem_SetRenderScoreEnable(ObjItem_SetRenderScoreEnableArgs params) -> void;
+
+  struct ObjItem_SetAutoCollectEnableArgs {
+    using Signature = Parameters<int, bool>;
+    int  id{};
+    bool enabled{};
+  };
+
+  auto Func_ObjItem_SetAutoCollectEnable(ObjItem_SetAutoCollectEnableArgs params) -> void;
+
+  struct ObjItem_SetDefinedMovePatternA1Args {
+    using Signature = Parameters<int, int>;
+    int id{};
+    int pattern{};
+  };
+
+  auto Func_ObjItem_SetDefinedMovePatternA1(ObjItem_SetDefinedMovePatternA1Args params) -> void;
+
+  struct ObjItem_GetInfoArgs {
+    using Signature = Parameters<VirtualMachine&, int, int>;
+    VirtualMachine& vm;
+    int             id{};
+    int             selector{};
+  };
+
+  auto Func_ObjItem_GetInfo(ObjItem_GetInfoArgs params) -> ScriptValue;
+
+  struct ObjPlayer_AddIntersectionCircleA1Args {
+    using Signature = Parameters<int, int, int, double, double>;
+    int    id{};
+    int    px{};
+    int    py{};
+    double rHit{};
+    double rGraze{};
+  };
+
+  auto Func_ObjPlayer_AddIntersectionCircleA1(ObjPlayer_AddIntersectionCircleA1Args params) -> void;
+
+  struct ObjPlayer_AddIntersectionCircleA2Args {
+    using Signature = Parameters<int, int, int, double>;
+    int    id{};
+    int    px{};
+    int    py{};
+    double rGraze{};
+  };
+
+  auto Func_ObjPlayer_AddIntersectionCircleA2(ObjPlayer_AddIntersectionCircleA2Args params) -> void;
+
+  auto Func_ObjPlayer_ClearIntersection(int id) -> void;
+
+  auto Func_ObjCol_IsIntersected(VirtualMachine& vm, int id) -> ScriptValue;
+
+  auto Func_ObjCol_GetListOfIntersectedEnemyID(int id) -> ScriptValue;
+
+  auto Func_ObjCol_GetIntersectedCount(int id) -> double;
+
  protected:
   StgStageController* stageController_{};
 };
 
 class StgStageSystemScript: public StgStageScript {
+  friend void register_stg_stagesystem_constants(StgStageSystemScript&);
+
  public:
   StgStageSystemScript(StgStageController* stageController);
 };
 
 class StgStageItemScript: public StgStageScript {
+  friend void register_stg_stageitem_constants(StgStageItemScript&);
+
  public:
   enum : std::uint16_t {
     EV_GET_ITEM = 1100,
@@ -767,20 +2537,24 @@ class StgStageItemScript: public StgStageScript {
   StgStageItemScript(StgStageController* stageController);
 };
 
-class StgStageShotScript:
-  public StgStageScript,
-  public engine::script::StgStageShotBindings<StgStageShotScript, StgStagePorts> {
-  friend engine::script::StgStageShotBindings<StgStageShotScript, StgStagePorts>;
+class StgStageShotScript: public StgStageScript {
+  friend void register_stg_stageshot_bindings(StgStageShotScript&);
 
  public:
  public:
   StgStageShotScript(StgStageController* stageController);
+
+  struct SetShotDeleteEventEnableArgs {
+    using Signature = Parameters<int, bool>;
+    int  type{};
+    bool bEnable{};
+  };
+
+  auto Func_SetShotDeleteEventEnable(SetShotDeleteEventEnableArgs params) -> void;
 };
 
-class StgStagePlayerScript:
-  public StgStageScript,
-  public engine::script::StgStagePlayerBindings<StgStagePlayerScript, StgStagePorts> {
-  friend engine::script::StgStagePlayerBindings<StgStagePlayerScript, StgStagePorts>;
+class StgStagePlayerScript: public StgStageScript {
+  friend void register_stg_stageplayer_bindings(StgStagePlayerScript&);
 
  public:
   enum : std::uint16_t {
@@ -791,6 +2565,78 @@ class StgStagePlayerScript:
 
  public:
   StgStagePlayerScript(StgStageController* stageController);
+
+  struct CreatePlayerShotA1Args {
+    using Signature = Parameters<VirtualMachine&, double, double, double, double, double, double, int>;
+    VirtualMachine& vm;
+    double          posX{};
+    double          posY{};
+    double          speed{};
+    double          angle{};
+    double          damage{};
+    double          life{};
+    int             idShot{};
+  };
+
+  auto Func_CreatePlayerShotA1(CreatePlayerShotA1Args params) -> ScriptValue;
+
+  auto Func_CallSpell() -> void;
+
+  auto Func_LoadPlayerShotData(std::wstring path) -> bool;
+
+  auto Func_ReloadPlayerShotData(std::wstring path) -> bool;
+
+  auto Func_GetSpellManageObject() -> double;
+
+  auto Func_ObjSpell_Create() -> double;
+
+  auto Func_ObjSpell_Regist(int id) -> void;
+
+  struct ObjSpell_SetDamageArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double damage{};
+  };
+
+  auto Func_ObjSpell_SetDamage(ObjSpell_SetDamageArgs params) -> void;
+
+  struct ObjSpell_SetPenetrationArgs {
+    using Signature = Parameters<int, double>;
+    int    id{};
+    double life{};
+  };
+
+  auto Func_ObjSpell_SetPenetration(ObjSpell_SetPenetrationArgs params) -> void;
+
+  struct ObjSpell_SetEraseShotArgs {
+    using Signature = Parameters<int, bool>;
+    int  id{};
+    bool bEraseShot{};
+  };
+
+  auto Func_ObjSpell_SetEraseShot(ObjSpell_SetEraseShotArgs params) -> void;
+
+  struct ObjSpell_SetIntersectionCircleArgs {
+    using Signature = Parameters<int, int, int, int>;
+    int id{};
+    int px{};
+    int py{};
+    int radius{};
+  };
+
+  auto Func_ObjSpell_SetIntersectionCircle(ObjSpell_SetIntersectionCircleArgs params) -> void;
+
+  struct ObjSpell_SetIntersectionLineArgs {
+    using Signature = Parameters<int, int, int, int, int, int>;
+    int id{};
+    int px1{};
+    int py1{};
+    int px2{};
+    int py2{};
+    int width{};
+  };
+
+  auto Func_ObjSpell_SetIntersectionLine(ObjSpell_SetIntersectionLineArgs params) -> void;
 };
 class StgEnemyObject;
 class StgEnemyBossSceneObject;
@@ -1948,6 +3794,8 @@ class StgPauseScene: public StgUserExtendScene {
 };
 
 class StgPauseSceneScript: public StgUserExtendSceneScript {
+  friend void register_pause_marker(StgPauseSceneScript&);
+
  public:
   StgPauseSceneScript(StgSystemController* controller);
 };
@@ -1959,6 +3807,8 @@ class StgEndScene: public StgUserExtendScene {
 };
 
 class StgEndSceneScript: public StgUserExtendSceneScript {
+  friend void register_end_marker(StgEndSceneScript&);
+
  public:
   StgEndSceneScript(StgSystemController* controller);
 };
@@ -1970,6 +3820,8 @@ class StgReplaySaveScene: public StgUserExtendScene {
 };
 
 class StgReplaySaveScript: public StgUserExtendSceneScript {
+  friend void register_save_marker(StgReplaySaveScript&);
+
  public:
   StgReplaySaveScript(StgSystemController* controller);
 };

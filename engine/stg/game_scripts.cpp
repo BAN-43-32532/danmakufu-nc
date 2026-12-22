@@ -59,86 +59,13 @@ void watch(dx::Objects& objects) {
   });
 }
 
-struct StgControlPorts {
-  using DirectGraphics              = game::DirectGraphics;
-  using DxScriptRenderObject        = game::DxScriptRenderObject;
-  using EDirectInput                = game::EDirectInput;
-  using EFpsController              = game::EFpsController;
-  using ELogger                     = game::ELogger;
-  using EPathProperty               = game::EPathProperty;
-  using ETextureManager             = game::ETextureManager;
-  using ErrorUtility                = game::ErrorUtility;
-  using File                        = game::File;
-  using PathProperty                = game::PathProperty;
-  using RECT                        = game::RECT;
-  using RecordBuffer                = game::RecordBuffer;
-  using ReplayInformation           = game::ReplayInformation;
-  using ReplayInformationManager    = game::ReplayInformationManager;
-  using ScriptCommonData            = game::ScriptCommonData;
-  using ScriptCommonDataManager     = game::ScriptCommonDataManager;
-  using ScriptInformation           = game::ScriptInformation;
-  using StgControlScriptInformation = game::StgControlScriptInformation;
-  using StgPackageController        = game::StgPackageController;
-  using StgPackageInformation       = game::StgPackageInformation;
-  using StgStageController          = game::StgStageController;
-  using StgStageInformation         = game::StgStageInformation;
-  using StgSystemController         = game::StgSystemController;
-  using StgSystemInformation        = game::StgSystemInformation;
-  using Texture                     = game::Texture;
-  using TextureManager              = game::TextureManager;
-  using VirtualKey                  = game::VirtualKey;
-  template<class T>
-  using Ref = std::shared_ptr<T>;
-  template<class T>
-  using Local = std::shared_ptr<T>;
-  template<class T>
-  using Weak = std::weak_ptr<T>;
-
-  template<class T>
-  static auto cast(dx::Object* obj) noexcept -> T* {
-    return as_stg<T>(obj);
-  }
-
-  template<class T>
-  static auto cast_shared(std::shared_ptr<dx::Object> const& obj) noexcept -> std::shared_ptr<T> {
-    return as_stg_shared<T>(obj);
-  }
-
-  template<class T>
-  static std::shared_ptr<T> make(auto&&... args) {
-    return [](auto&&... params) -> std::shared_ptr<T> {
-      if constexpr (std::same_as<T, VirtualKey>) return std::make_unique<T>(input::Binding{params...});
-      else {
-        auto obj = std::make_unique<T>(std::forward<decltype(params)>(params)...);
-        if constexpr (std::same_as<T, Texture>) obj->device = &context();
-        return obj;
-      }
-    }(std::forward<decltype(args)>(args)...);
-  }
-
-  static bool directory(File& file) { return file.CreateDirectory(); }
-
-  static auto username(ReplayInformation& replay) { return replay.user_name; }
-
-  static auto fps() { return &context(); }
-
-  static auto textures() { return &context(); }
-
-  static auto input() { return &context(); }
-
-  static auto ticks() { return context().ticks(); }
-};
-
 FileManager* stg_files(StgControlScript&) { return &context(); }
 
 StgControlScript::StgControlScript(StgSystemController* systemController): ManagedScript(context().client) {
   connect(context());
   systemController_ = systemController;
   scriptManager_    = nullptr;
-  add_function<engine::script::stg_control_constants>();
-  static constexpr auto stgControlFunctions = StgControlScript::control_functions();
-  add_function<stgControlFunctions>();
-  add_function<engine::script::stg_control_constants_tail>();
+  register_stg_control_bindings(*this);
   bLoad_             = false;
   bEndScript_        = false;
   bAutoDeleteObject_ = false;
@@ -179,57 +106,9 @@ std::shared_ptr<ManagedScript> StgPackageScriptManager::create_script(int type) 
   return res;
 }
 
-struct StgPackagePorts {
-  using EPathProperty         = game::EPathProperty;
-  using ErrorUtility          = game::ErrorUtility;
-  using FileReader            = game::FileReader;
-  using PathProperty          = game::PathProperty;
-  using ReplayInformation     = game::ReplayInformation;
-  using ScriptInformation     = game::ScriptInformation;
-  using StgPackageController  = game::StgPackageController;
-  using StgPackageInformation = game::StgPackageInformation;
-  using StgStageController    = game::StgStageController;
-  using StgStageInformation   = game::StgStageInformation;
-  using StgStageScript        = game::StgStageScript;
-  using StgStageScriptManager = game::StgStageScriptManager;
-  using StgStageStartData     = game::StgStageStartData;
-  using StgSystemController   = game::StgSystemController;
-  using StgSystemInformation  = game::StgSystemInformation;
-  template<class T>
-  using Ref = std::shared_ptr<T>;
-  template<class T>
-  using Local = std::shared_ptr<T>;
-  template<class T>
-  using Weak = std::weak_ptr<T>;
-
-  template<class T>
-  static auto cast(dx::Object* obj) noexcept -> T* {
-    return as_stg<T>(obj);
-  }
-
-  template<class T>
-  static auto cast_shared(std::shared_ptr<dx::Object> const& obj) noexcept -> std::shared_ptr<T> {
-    return as_stg_shared<T>(obj);
-  }
-
-  template<class T>
-  static std::shared_ptr<T> make(auto&&... args) {
-    return [](auto&&... params) -> std::shared_ptr<T> {
-      if constexpr (std::same_as<T, VirtualKey>) return std::make_unique<T>(input::Binding{params...});
-      else {
-        auto obj = std::make_unique<T>(std::forward<decltype(params)>(params)...);
-        if constexpr (std::same_as<T, Texture>) obj->device = &context();
-        return obj;
-      }
-    }(std::forward<decltype(args)>(args)...);
-  }
-};
-
 StgPackageScript::StgPackageScript(StgPackageController* packageController):
   StgControlScript(packageController ? packageController->GetSystemController() : nullptr) {
-  static constexpr auto stgPackageFunctions = StgPackageScript::package_functions();
-  add_function<stgPackageFunctions>();
-  add_function<engine::script::stg_package_constants>();
+  register_stg_package_bindings(*this);
   typeScript_        = TYPE_PACKAGE_MAIN;
   packageController_ = packageController;
 }
@@ -546,94 +425,11 @@ int StgStageScriptObjectManager::CreatePlayerObject() {
   return idObjPlayer_;
 }
 
-struct StgStagePorts {
-  using IntersectionState            = game::IntersectionState;
-  using ColorAccess                  = game::ColorAccess;
-  using D3DCOLOR                     = game::D3DCOLOR;
-  using DxCircle                     = game::DxCircle;
-  using DxMath                       = game::DxMath;
-  using DxScriptObjectBase           = game::DxScriptObjectBase;
-  using DxWidthLine                  = game::DxWidthLine;
-  using ErrorUtility                 = game::ErrorUtility;
-  using POINT                        = game::POINT;
-  using PathProperty                 = game::PathProperty;
-  using PseudoSlowInformation        = game::PseudoSlowInformation;
-  using RECT                         = game::RECT;
-  using ReplayInformation            = game::ReplayInformation;
-  using ScriptCommonData             = game::ScriptCommonData;
-  using ScriptCommonDataManager      = game::ScriptCommonDataManager;
-  using ScriptInformation            = game::ScriptInformation;
-  using ScriptManager                = game::ScriptManager;
-  using StgControlScriptManager      = game::StgControlScriptManager;
-  using StgEnemyBossObject           = game::StgEnemyBossObject;
-  using StgEnemyBossSceneData        = game::StgEnemyBossSceneData;
-  using StgEnemyBossSceneObject      = game::StgEnemyBossSceneObject;
-  using StgEnemyManager              = game::StgEnemyManager;
-  using StgEnemyObject               = game::StgEnemyObject;
-  using StgIntersectionManager       = game::StgIntersectionManager;
-  using StgIntersectionObject        = game::StgIntersectionObject;
-  using StgIntersectionTarget        = game::StgIntersectionTarget;
-  using StgIntersectionTarget_Circle = game::StgIntersectionTarget_Circle;
-  using StgIntersectionTarget_Player = game::StgIntersectionTarget_Player;
-  using StgItemManager               = game::StgItemManager;
-  using StgPlayerObject              = game::StgPlayerObject;
-  using StgPlayerSpellManageObject   = game::StgPlayerSpellManageObject;
-  using StgPlayerSpellObject         = game::StgPlayerSpellObject;
-  using StgShapes                    = game::StgShapes;
-  using StgShotData                  = game::StgShotData;
-  using StgShotDataList              = game::StgShotDataList;
-  using StgShotManager               = game::StgShotManager;
-  using StgStageController           = game::StgStageController;
-  using StgStageInformation          = game::StgStageInformation;
-  using StgStageScriptManager        = game::StgStageScriptManager;
-  using StgStageScriptObjectManager  = game::StgStageScriptObjectManager;
-  using StgSystemController          = game::StgSystemController;
-  template<class T>
-  using Ref = std::shared_ptr<T>;
-  template<class T>
-  using Local = std::shared_ptr<T>;
-  template<class T>
-  using Weak = std::weak_ptr<T>;
-
-  template<class T>
-  static auto cast(dx::Object* obj) noexcept -> T* {
-    return as_stg<T>(obj);
-  }
-
-  template<class T>
-  static auto cast_shared(std::shared_ptr<dx::Object> const& obj) noexcept -> std::shared_ptr<T> {
-    return as_stg_shared<T>(obj);
-  }
-
-  template<class T>
-  static std::shared_ptr<T> make(auto&&... args) {
-    return [](auto&&... params) -> std::shared_ptr<T> {
-      if constexpr (std::same_as<T, VirtualKey>) return std::make_unique<T>(input::Binding{params...});
-      else {
-        auto obj = std::make_unique<T>(std::forward<decltype(params)>(params)...);
-        if constexpr (std::same_as<T, Texture>) obj->device = &context();
-        return obj;
-      }
-    }(std::forward<decltype(args)>(args)...);
-  }
-};
-
 StgStageScript::StgStageScript(StgStageController* stageController):
   StgControlScript(stageController ? stageController->GetSystemController() : nullptr) {
-  stageController_                   = stageController;
-  typeScript_                        = TYPE_STAGE;
-  static constexpr auto stgFunctions = [] {
-    static constexpr auto first  = StgStageScript::stage_first();
-    static constexpr auto second = StgStageScript::stage_second();
-    static constexpr auto last   = StgStageScript::stage_last();
-    std::array<script::NativeFunction, first.size() + second.size() + last.size()> table{};
-    auto next = std::ranges::copy(first, table.begin()).out;
-    next      = std::ranges::copy(second, next).out;
-    std::ranges::copy(last, next);
-    return table;
-  }();
-  add_function<stgFunctions>();
-  add_function<engine::script::stg_stage_constants>();
+  stageController_ = stageController;
+  typeScript_      = TYPE_STAGE;
+  register_stg_stage_bindings(*this);
   if (!stageController) return;
   std::shared_ptr<StgStageInformation> info = stageController_->GetStageInformation();
   if (!info) return;
@@ -654,26 +450,22 @@ std::shared_ptr<StgStageScriptObjectManager> StgStageScript::GetStgObjectManager
 
 StgStageSystemScript::StgStageSystemScript(StgStageController* stageController): StgStageScript(stageController) {
   typeScript_ = TYPE_SYSTEM;
-  add_function<engine::script::stg_stagesystem_constants>();
+  register_stg_stagesystem_constants(*this);
 }
 
 StgStageItemScript::StgStageItemScript(StgStageController* stageController): StgStageScript(stageController) {
   typeScript_ = TYPE_ITEM;
-  add_function<engine::script::stg_stageitem_constants>();
+  register_stg_stageitem_constants(*this);
 }
 
 StgStageShotScript::StgStageShotScript(StgStageController* stageController): StgStageScript(stageController) {
   typeScript_ = TYPE_SHOT;
-  add_function<engine::script::stg_stageshot_constants>();
-  static constexpr auto stgShotFunctions = StgStageShotScript::stageshot_functions();
-  add_function<stgShotFunctions>();
+  register_stg_stageshot_bindings(*this);
 }
 
 StgStagePlayerScript::StgStagePlayerScript(StgStageController* stageController): StgStageScript(stageController) {
-  typeScript_                              = TYPE_PLAYER;
-  static constexpr auto stgPlayerFunctions = StgStagePlayerScript::stageplayer_functions();
-  add_function<stgPlayerFunctions>();
-  add_function<engine::script::stg_stageplayer_constants>();
+  typeScript_ = TYPE_PLAYER;
+  register_stg_stageplayer_bindings(*this);
 }
 
 std::shared_ptr<StgPlayerObject> StgStageScript::PlayerForLeaf() {
@@ -684,8 +476,6 @@ MotionState* StgStageScript::cast_motion(dx::Object* obj) noexcept { return as_s
 
 double
 object_leaf(NumericBinding binding, void* owner, double const* args, engine::world::SlotGuard* guard, unsigned tag) {
-  return engine::script::object_leaf_dispatch<DxScript, StgStageScript, StgStageScriptObjectManager>(
-    binding, owner, args, guard, tag
-  );
+  return object_leaf_dispatch<DxScript, StgStageScript, StgStageScriptObjectManager>(binding, owner, args, guard, tag);
 }
 }  // namespace engine::stg::game

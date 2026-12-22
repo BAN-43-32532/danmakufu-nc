@@ -137,8 +137,8 @@ struct DxAdapter {
   static consteval auto
   bind(std::string_view name, R (Owner::*)(Inputs...), bool leaf = false, NumericBinding numeric = NumericBinding::none)
     -> Entry {
-    if constexpr (sizeof...(Inputs) == 1 && (requires { typename Inputs::Signature; } && ...))
-      return describe<Host, fn, Owner, R>(name, leaf, numeric, typename Inputs::Signature{}...);
+    if constexpr (sizeof...(Inputs) == 1 && (requires { typename std::remove_cvref_t<Inputs>::Signature; } && ...))
+      return describe<Host, fn, Owner, R>(name, leaf, numeric, typename std::remove_cvref_t<Inputs>::Signature{}...);
     else return describe<Host, fn, Owner, R>(name, leaf, numeric, Parameters<Inputs...>{});
   }
 

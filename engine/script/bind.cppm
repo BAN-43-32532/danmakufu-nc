@@ -24,6 +24,9 @@ struct NameBuffer {
     std::ranges::copy(sv, chars.begin());
   }
 
+  template<std::size_t K>
+  constexpr NameBuffer(char const (&s)[K]) noexcept: NameBuffer(std::string_view(s, K - 1)) {}
+
   [[nodiscard]] constexpr auto view() const noexcept -> std::string_view { return {chars.data(), size}; }
 
   [[nodiscard]] constexpr auto empty() const noexcept -> bool { return size == 0; }
@@ -57,6 +60,19 @@ struct ScriptConst {
 
   constexpr ScriptConst(std::string_view alias, DialectMask mask = std::to_underlying(Dialect::core)) noexcept:
     dialects(mask), name(alias) {}
+};
+
+struct BindingTrait {
+  NameBuffer     member{};
+  NameBuffer     alias{};
+  bool           leaf{};
+  NumericBinding numeric{NumericBinding::none};
+  DialectMask    dialects{std::to_underlying(Dialect::core)};
+};
+
+struct EnumAlias {
+  NameBuffer member{};
+  NameBuffer alias{};
 };
 }  // namespace engine::script
 
@@ -144,6 +160,69 @@ consteval auto collect_bindings(DialectMask enabled) {
     if (enabled & attr.dialects)
       result.storage[result.count++] = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
   }
+  return result;
+}
+
+template<class Host, NameBuffer Prefix>
+consteval auto prefixed_functions() {
+  std::vector<std::meta::info> functions;
+  constexpr auto               prefix = Prefix.view();
+  for (auto fn: std::meta::members_of(^^Host, std::meta::access_context::unchecked())) {
+    if (!std::meta::is_function(fn) || !std::meta::has_identifier(fn)) continue;
+    if (std::meta::identifier_of(fn).starts_with(prefix)) functions.push_back(fn);
+  }
+  return std::define_static_array(functions);
+}
+
+[[noreturn]] auto binding_trait_error() -> void;
+
+export template<class Host, class Adapter, NameBuffer Prefix, auto Traits>
+consteval auto collect_prefixed_bindings() {
+  static constexpr auto                                 functions = prefixed_functions<Host, Prefix>();
+  std::array<typename Adapter::Entry, functions.size()> result{};
+  std::size_t                                           matched_traits{};
+  std::size_t                                           index{};
+  template for (constexpr auto fn: functions) {
+    constexpr auto member_sv = std::meta::identifier_of(fn);
+    constexpr auto trait     = [] consteval {
+      for (auto const& t: Traits)
+        if (t.member.view() == member_sv) return t;
+      return BindingTrait{};
+    }();
+    if constexpr (!trait.member.empty()) ++matched_traits;
+    constexpr auto exported_buf = trait.alias.empty() ? NameBuffer(member_sv.substr(Prefix.size)) : trait.alias;
+    constexpr std::string_view exported{std::define_static_string(exported_buf.view()), exported_buf.size};
+    result[index] = Adapter::template bind<Host, &[:fn:]>(exported, & [:fn:], trait.leaf, trait.numeric);
+    if constexpr (requires(typename Adapter::Entry e) { e.dialects; }) result[index].dialects = trait.dialects;
+    ++index;
+  }
+  if (matched_traits != Traits.size()) binding_trait_error();
+  for (std::size_t i = 0; i < result.size(); ++i)
+    for (std::size_t j = i + 1; j < result.size(); ++j)
+      if (result[i].name == result[j].name) binding_trait_error();
+  std::ranges::sort(result, {}, &Adapter::Entry::name);
+  return result;
+}
+
+export template<class Enum, class Entry, auto MakeFn, auto Aliases = std::array<EnumAlias, 0>{}>
+consteval auto collect_enum_constants() {
+  static constexpr auto           items = std::define_static_array(std::meta::enumerators_of(^^Enum));
+  std::array<Entry, items.size()> result{};
+  std::size_t                     matched{};
+  std::size_t                     index{};
+  template for (constexpr auto item: items) {
+    constexpr auto member_sv = std::meta::identifier_of(item);
+    constexpr auto alias     = [] consteval {
+      for (auto const& a: Aliases)
+        if (a.member.view() == member_sv) return a.alias;
+      return NameBuffer{};
+    }();
+    if constexpr (!alias.empty()) ++matched;
+    constexpr auto             exported_buf = alias.empty() ? NameBuffer(member_sv) : alias;
+    constexpr std::string_view exported{std::define_static_string(exported_buf.view()), exported_buf.size};
+    result[index++] = MakeFn(exported, std::integral_constant<int, static_cast<int>([:item:])>{});
+  }
+  if (matched != Aliases.size()) binding_trait_error();
   return result;
 }
 }  // namespace engine::script

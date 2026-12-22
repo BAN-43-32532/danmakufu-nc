@@ -5,6 +5,15 @@ import dnc.engine.core.utility;
 import dnc.engine.script.vm;
 
 namespace engine::dx {
+auto argb(int alpha, int red, int green, int blue) noexcept -> std::uint32_t {
+  return (static_cast<unsigned>(alpha) << 24U)
+       | ((static_cast<unsigned>(red) & 255U) << 16U)
+       | ((static_cast<unsigned>(green) & 255U) << 8U)
+       | (static_cast<unsigned>(blue) & 255U);
+}
+
+auto square(int n) noexcept -> double { return static_cast<double>(n) * n; }
+
 Image dx_texture(Ports const& ports, runtime::TextureRef data) {
   auto result    = std::make_unique<Texture>();
   result->device = ports.textures;
@@ -40,22 +49,16 @@ int dx_text_width(Ports const& ports, std::wstring const& text) {
   return count;
 }
 
-namespace {
-constexpr auto entries = DxScript::functions();
-static_assert(entries.size() == 222 && script::dx_constants.size() == 175);
-}  // namespace
-
-auto dx_functions() noexcept -> std::span<script::NativeFunction const> { return entries; }
-
-DxScript::DxScript(runtime::ClientServices services): ScriptClientBase(services) {
-  add_function<entries>();
-  add_function<script::dx_constants>();
-}
+DxScript::DxScript(runtime::ClientServices services): ScriptClientBase(services) { register_dx_bindings(*this); }
 
 DxScript::DxScript(Device& context): DxScript(context.client) { connect(context); }
 
+DxScript::DxScript(Ports const& adapters): ScriptClientBase(runtime::ClientServices{}), ports_(adapters) {
+  register_dx_bindings(*this);
+}
+
 void DxScript::connect(Device& context) {
-  ports               = {&context, &context, &context, &context, &context, &context, context.services};
+  ports_              = {&context, &context, &context, &context, &context, &context, context.services};
   objManager_->device = &context;
 }
 

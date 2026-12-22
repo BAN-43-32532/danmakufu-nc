@@ -1,0 +1,261 @@
+module dnc.engine.stg.game;
+import std;
+import dnc.engine.script.bind;
+
+namespace engine::stg::game {
+namespace {
+auto make_const = [](std::string_view name, auto n) { return script::dx_constant<decltype(n)::value>(name); };
+
+constexpr std::array<script::BindingTrait, 20> stg_control_traits{
+  {
+   {"Func_GetScore", "", true},
+   {"Func_AddScore", "", true},
+   {"Func_GetGraze", "", true},
+   {"Func_AddGraze", "", true},
+   {"Func_GetPoint", "", true},
+   {"Func_AddPoint", "", true},
+   {"Func_IsReplay", "", true},
+   {"Func_GetCurrentFps", "", true},
+   {"Func_GetStageTime", "", true},
+   {"Func_GetStageTimeF", "", true},
+   {"Func_GetPackageTime", "", true},
+   {"Func_GetStgFrameLeft", "", true},
+   {"Func_GetStgFrameTop", "", true},
+   {"Func_GetStgFrameWidth", "", true},
+   {"Func_GetStgFrameHeight", "", true},
+   {"Func_GetMainPackageScriptPath", "", true},
+   {"Func_GetPlayerID", "", true},
+   {"Func_GetPlayerReplayName", "", true},
+   {"Func_GetFreePlayerScriptCount", "", true},
+   {"Func_IsValidReplayIndex", "", true},
+   }
+};
+
+constexpr std::array<script::BindingTrait, 1> stg_package_traits{
+  {
+   {"Func_GetStageSceneState", "", true},
+   }
+};
+
+constexpr std::array<script::BindingTrait, 132> stg_stage_traits{
+  {
+   {"Func_GetStgFrameRenderPriorityMinI", "", true},
+   {"Func_GetStgFrameRenderPriorityMaxI", "", true},
+   {"Func_GetItemRenderPriorityI", "", true},
+   {"Func_GetShotRenderPriorityI", "", true},
+   {"Func_GetPlayerRenderPriorityI", "", true},
+   {"Func_GetCameraFocusPermitPriorityI", "", true},
+   {"Func_GetReplayFps", "", true},
+   {"Func_GetPlayerObjectID", "", true},
+   {"Func_SetPlayerSpeed", "", true},
+   {"Func_SetPlayerClip", "", true},
+   {"Func_SetPlayerLife", "", true},
+   {"Func_SetPlayerSpell", "", true},
+   {"Func_SetPlayerPower", "", true},
+   {"Func_SetPlayerInvincibilityFrame", "", true},
+   {"Func_SetPlayerDownStateFrame", "", true},
+   {"Func_SetPlayerRebirthFrame", "", true},
+   {"Func_SetPlayerRebirthLossFrame", "", true},
+   {"Func_SetPlayerAutoItemCollectLine", "", true},
+   {"Func_SetForbidPlayerShot", "", true},
+   {"Func_SetForbidPlayerSpell", "", true},
+   {"Func_GetPlayerX", "", true, script::NumericBinding::player_x},
+   {"Func_GetPlayerY", "", true, script::NumericBinding::player_y},
+   {"Func_GetPlayerState", "", true},
+   {"Func_GetPlayerSpeed", "", true},
+   {"Func_GetPlayerClip", "", true},
+   {"Func_GetPlayerLife", "", true},
+   {"Func_GetPlayerSpell", "", true},
+   {"Func_GetPlayerPower", "", true},
+   {"Func_GetPlayerInvincibilityFrame", "", true},
+   {"Func_GetPlayerDownStateFrame", "", true},
+   {"Func_GetPlayerRebirthFrame", "", true},
+   {"Func_GetAngleToPlayer", "", true},
+   {"Func_IsPermitPlayerShot", "", true},
+   {"Func_IsPermitPlayerSpell", "", true},
+   {"Func_IsPlayerLastSpellWait", "", true},
+   {"Func_IsPlayerSpellActive", "", true},
+   {"Func_GetPlayerScriptID", "", true},
+   {"Func_GetEnemyBossSceneObjectID", "", true},
+   {"Func_CreateShotA1", "", true, script::NumericBinding::shot_a1},
+   {"Func_GetShotDelayRenderBlendType", "", true},
+   {"Func_SetShotDelayRenderBlendType", "", true},
+   {"Func_ObjShot_SetGrazeInvalidFrame", "", true},
+   {"Func_GetShotCount", "", true},
+   {"Func_SetShotAutoDeleteClip", "", true},
+   {"Func_GetShotDataInfoA1", "", true},
+   {"Func_CreateItemA1", "", true},
+   {"Func_CreateItemA2", "", true},
+   {"Func_CreateItemU1", "", true},
+   {"Func_CreateItemU2", "", true},
+   {"Func_CreateItemScore", "", true},
+   {"Func_IsIntersected_Line_Circle", "", true},
+   {"Func_IsIntersected_Obj_Obj", "", true},
+   {"Func_ObjMove_SetX", "", true, script::NumericBinding::set_x},
+   {"Func_ObjMove_SetY", "", true, script::NumericBinding::set_y},
+   {"Func_ObjMove_SetPosition", "", true},
+   {"Func_ObjMove_SetSpeed", "", true, script::NumericBinding::set_speed},
+   {"Func_ObjMove_SetAngle", "", true, script::NumericBinding::set_angle},
+   {"Func_ObjMove_SetAcceleration", "", true},
+   {"Func_ObjMove_SetMaxSpeed", "", true},
+   {"Func_ObjMove_SetAngularVelocity", "", true},
+   {"Func_ObjMove_SetDestAtSpeed", "", true},
+   {"Func_ObjMove_SetDestAtFrame", "", true},
+   {"Func_ObjMove_SetDestAtWeight", "", true},
+   {"Func_ObjMove_AddPatternA1", "", true},
+   {"Func_ObjMove_AddPatternA2", "", true},
+   {"Func_ObjMove_AddPatternA3", "", true},
+   {"Func_ObjMove_AddPatternA4", "", true},
+   {"Func_ObjMove_AddPatternB1", "", true},
+   {"Func_ObjMove_AddPatternB2", "", true},
+   {"Func_ObjMove_AddPatternB3", "", true},
+   {"Func_ObjMove_GetX", "", true, script::NumericBinding::get_x},
+   {"Func_ObjMove_GetY", "", true, script::NumericBinding::get_y},
+   {"Func_ObjMove_GetSpeed", "", true, script::NumericBinding::get_speed},
+   {"Func_ObjMove_GetAngle", "", true, script::NumericBinding::get_angle},
+   {"Func_ObjEnemy_GetInfo", "", true},
+   {"Func_ObjEnemy_SetLife", "", true},
+   {"Func_ObjEnemy_AddLife", "", true},
+   {"Func_ObjEnemy_SetDamageRate", "", true},
+   {"Func_ObjEnemy_AddIntersectionCircleA", "", true},
+   {"Func_ObjEnemy_SetIntersectionCircleToShot", "", true},
+   {"Func_ObjEnemy_SetIntersectionCircleToPlayer", "", true},
+   {"Func_ObjEnemyBossScene_GetInfo", "", true},
+   {"Func_ObjEnemyBossScene_SetSpellTimer", "", true},
+   {"Func_ObjShot_SetAutoDelete", "", true},
+   {"Func_ObjShot_FadeDelete", "", true},
+   {"Func_ObjShot_SetDeleteFrame", "", true},
+   {"Func_ObjShot_SetDelay", "", true},
+   {"Func_ObjShot_SetSpellResist", "", true},
+   {"Func_ObjShot_SetGraphic", "", true},
+   {"Func_ObjShot_SetSourceBlendType", "", true},
+   {"Func_ObjShot_SetDamage", "", true},
+   {"Func_ObjShot_SetPenetration", "", true},
+   {"Func_ObjShot_SetEraseShot", "", true},
+   {"Func_ObjShot_SetSpellFactor", "", true},
+   {"Func_ObjShot_AddShotA1", "", true},
+   {"Func_ObjShot_AddShotA2", "", true},
+   {"Func_ObjShot_SetIntersectionCircleA1", "", true},
+   {"Func_ObjShot_SetIntersectionCircleA2", "", true},
+   {"Func_ObjShot_SetIntersectionLine", "", true},
+   {"Func_ObjShot_SetIntersectionEnable", "", true},
+   {"Func_ObjShot_SetItemChange", "", true},
+   {"Func_ObjShot_GetDelay", "", true},
+   {"Func_ObjShot_GetDamage", "", true},
+   {"Func_ObjShot_GetPenetration", "", true},
+   {"Func_ObjShot_IsSpellResist", "", true},
+   {"Func_ObjShot_GetImageID", "", true},
+   {"Func_ObjLaser_SetLength", "", true},
+   {"Func_ObjLaser_SetRenderWidth", "", true},
+   {"Func_ObjLaser_SetIntersectionWidth", "", true},
+   {"Func_ObjLaser_SetInvalidLength", "", true},
+   {"Func_ObjLaser_SetGrazeInvalidFrame", "", true},
+   {"Func_ObjLaser_SetItemDistance", "", true},
+   {"Func_ObjLaser_GetLength", "", true},
+   {"Func_ObjLaser_GetRenderWidth", "", true},
+   {"Func_ObjLaser_GetIntersectionWidth", "", true},
+   {"Func_ObjStLaser_SetAngle", "", true},
+   {"Func_ObjStLaser_GetAngle", "", true},
+   {"Func_ObjStLaser_SetSource", "", true},
+   {"Func_ObjCrLaser_SetTipDecrement", "", true},
+   {"Func_ObjItem_Create", "", true},
+   {"Func_ObjItem_Regist", "", true},
+   {"Func_ObjItem_SetItemID", "", true},
+   {"Func_ObjItem_SetRenderScoreEnable", "", true},
+   {"Func_ObjItem_SetAutoCollectEnable", "", true},
+   {"Func_ObjItem_SetDefinedMovePatternA1", "", true},
+   {"Func_ObjItem_GetInfo", "", true},
+   {"Func_ObjPlayer_AddIntersectionCircleA1", "", true},
+   {"Func_ObjPlayer_AddIntersectionCircleA2", "", true},
+   {"Func_ObjPlayer_ClearIntersection", "", true},
+   {"Func_ObjCol_IsIntersected", "", true},
+   {"Func_ObjCol_GetListOfIntersectedEnemyID", "", true},
+   {"Func_ObjCol_GetIntersectedCount", "", true},
+   }
+};
+
+constexpr std::array<script::BindingTrait, 0> stg_stageshot_traits{{}};
+
+constexpr std::array<script::BindingTrait, 5> stg_stageplayer_traits{
+  {
+   {"Func_ObjSpell_SetDamage", "", true},
+   {"Func_ObjSpell_SetPenetration", "", true},
+   {"Func_ObjSpell_SetEraseShot", "", true},
+   {"Func_ObjSpell_SetIntersectionCircle", "", true},
+   {"Func_ObjSpell_SetIntersectionLine", "", true},
+   }
+};
+
+constexpr auto ctrl_fns =
+  script::collect_prefixed_bindings<StgControlScript, script::DxAdapter, "Func_", stg_control_traits>();
+constexpr auto pkg_fns =
+  script::collect_prefixed_bindings<StgPackageScript, script::DxAdapter, "Func_", stg_package_traits>();
+constexpr auto stage_fns =
+  script::collect_prefixed_bindings<StgStageScript, script::DxAdapter, "Func_", stg_stage_traits>();
+constexpr auto shot_fns =
+  script::collect_prefixed_bindings<StgStageShotScript, script::DxAdapter, "Func_", stg_stageshot_traits>();
+constexpr auto player_fns =
+  script::collect_prefixed_bindings<StgStagePlayerScript, script::DxAdapter, "Func_", stg_stageplayer_traits>();
+
+constexpr auto ctrl_consts = script::collect_enum_constants<StgControlConstant, script::NativeFunction, make_const>();
+constexpr auto ctrl_consts_tail =
+  script::collect_enum_constants<StgControlConstantTail, script::NativeFunction, make_const>();
+constexpr auto pkg_consts   = script::collect_enum_constants<StgPackageConstant, script::NativeFunction, make_const>();
+constexpr auto stage_consts = script::collect_enum_constants<StgStageConstant, script::NativeFunction, make_const>();
+constexpr std::array<script::EnumAlias, 1> sys_aliases{{{"stg_system_function_marker", "__stgSystemFunction__"}}};
+constexpr auto                             sys_consts =
+  script::collect_enum_constants<StgStageSystemConstant, script::NativeFunction, make_const, sys_aliases>();
+constexpr auto item_consts = script::collect_enum_constants<StgStageItemConstant, script::NativeFunction, make_const>();
+constexpr auto shot_consts = script::collect_enum_constants<StgStageShotConstant, script::NativeFunction, make_const>();
+constexpr auto player_consts =
+  script::collect_enum_constants<StgStagePlayerConstant, script::NativeFunction, make_const>();
+
+constexpr std::array pause_marker{dx_constant<0>("__stgPauseFunction__")};
+constexpr std::array end_marker{dx_constant<0>("__stgEndFunction__")};
+constexpr std::array save_marker{dx_constant<0>("__stgReplaySaveFunction__")};
+
+static_assert(ctrl_fns.size() == 50);
+static_assert(ctrl_consts.size() == 16 && ctrl_consts_tail.size() == 37);
+static_assert(pkg_fns.size() == 12 && pkg_consts.size() == 4);
+static_assert(stage_fns.size() == 185 && stage_consts.size() == 82);
+static_assert(sys_consts.size() == 1 && item_consts.size() == 3);
+static_assert(shot_fns.size() == 1 && shot_consts.size() == 3);
+static_assert(player_fns.size() == 12 && player_consts.size() == 4);
+}  // namespace
+
+void register_stg_control_bindings(StgControlScript& s) {
+  s.add_function<ctrl_consts>();
+  s.add_function<ctrl_fns>();
+  s.add_function<ctrl_consts_tail>();
+}
+
+void register_stg_package_bindings(StgPackageScript& s) {
+  s.add_function<pkg_fns>();
+  s.add_function<pkg_consts>();
+}
+
+void register_stg_stage_bindings(StgStageScript& s) {
+  s.add_function<stage_fns>();
+  s.add_function<stage_consts>();
+}
+
+void register_stg_stagesystem_constants(StgStageSystemScript& s) { s.add_function<sys_consts>(); }
+
+void register_stg_stageitem_constants(StgStageItemScript& s) { s.add_function<item_consts>(); }
+
+void register_stg_stageshot_bindings(StgStageShotScript& s) {
+  s.add_function<shot_consts>();
+  s.add_function<shot_fns>();
+}
+
+void register_stg_stageplayer_bindings(StgStagePlayerScript& s) {
+  s.add_function<player_fns>();
+  s.add_function<player_consts>();
+}
+
+void register_pause_marker(StgPauseSceneScript& s) { s.add_function<pause_marker>(); }
+
+void register_end_marker(StgEndSceneScript& s) { s.add_function<end_marker>(); }
+
+void register_save_marker(StgReplaySaveScript& s) { s.add_function<save_marker>(); }
+}  // namespace engine::stg::game

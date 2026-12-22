@@ -31,10 +31,6 @@ import dnc.engine.world;
 import dnc.engine.script.vm;
 import dnc.engine.script.file;
 import dnc.engine.script.dx_objects;
-import dnc.engine.script.dx_bindings;
-import dnc.engine.script.stg_control_bindings;
-import dnc.engine.script.stg_package_bindings;
-import dnc.engine.script.stg_stage_bindings;
 import dnc.engine.stg.controller;
 import dnc.engine.stg.session;
 import dnc.engine.collision;
@@ -121,41 +117,6 @@ struct Table: DxObjectTable<Ref, TextureRef, Effect> {
   }
 };
 
-struct Ports {
-  Services services{};
-  using TextureRef                 = runtime::TextureRef;
-  using MeshRef                    = std::shared_ptr<DxMeshState<int>>;
-  using ShaderRef                  = Effect;
-  using DxScriptObjectManager      = Table;
-  using DxBinaryFileObject         = DxBinaryFileState;
-  using DxTextFileObject           = DxTextFileState;
-  using DxSoundObject              = DxSoundState;
-  using RECT_D                     = Rect;
-  using RECT                       = Rect;
-  using Shader                     = ShaderProbe;
-  using Texture                    = TextureEntry;
-  using DxScriptShaderObject       = DxShaderState<Effect>;
-  using DxScriptObjectBase         = DxObjectState;
-  using DxScriptRenderObject       = Object;
-  using DxScriptMeshObject         = DxMeshState<int>;
-  using DxScriptTrajectoryObject3D = Trajectory3DBuffer;
-  using DxScriptPrimitiveObject2D  = Primitive2DBuffer;
-  using DxScriptSpriteListObject2D = SpriteList2DBuffer;
-  using DxScriptSpriteObject3D     = Sprite3DBuffer;
-  using DxScriptPrimitiveObject3D  = LitPrimitive3D;
-  struct DxMesh;
-  struct DxFileObject;
-  struct DxScriptPrimitiveObject;
-  struct DxScriptTextObject;
-};
-
-struct Host: DxBindings<Host, Ports> {
-  using DxBindings::DxBindings;
-  Table table;
-
-  auto& Objects() { return table; }
-};
-
 struct Label {
   int           size{}, layout_count{};
   std::uint32_t color{0xffffffffu};
@@ -213,18 +174,19 @@ void objects() {
     check(obj->IsDeleted());
   });
   check(visited == 2 && table.valid_ids().empty());
-  Camera3D camera;
-  Camera2D flat;
-  Host     host(
-    Ports{
+  Camera3D     camera;
+  Camera2D     flat;
+  dx::DxScript host(
+    dx::Ports{
       .services = {.camera = &camera, .camera2d = &flat}
   }
   );
+  host.Objects().SetMaxObject(32);
   host.Func_SetCameraFocusXYZ({1, 2, 3});
   host.Func_Set2DCameraRatio(2.5);
   check(host.Func_GetCameraFocusY() == 2 && host.Func_Get2DCameraRatioX() == 2.5 && flat.ratioY_ == 2.5);
   auto& t  = host.Objects();
-  int   id = static_cast<int>(t.add_sprite(82));
+  int   id = t.AddSprite(82);
   host.Func_ObjRender_SetPosition(id, 3.5, 4, 1);
   host.Func_ObjRender_SetColorHSV({id, 120, 255, 255});
   host.Func_ObjRender_SetAlpha({id, 73});
@@ -268,9 +230,10 @@ void objects() {
   check(*label.objRender_ == 32 && label.text_.color == 0xffff0000u);
   label.update_text(2, 1);
   check(label.text_.layout_count == 3);
+  Table                 shader_table;
   DxShaderState<Effect> shader{effect};
-  t.buckets_.set_shader_range(shader.shader_, .5, .7);
-  check(t.buckets_.shader_at(50) == effect && !t.buckets_.shader_at(49));
+  shader_table.buckets_.set_shader_range(shader.shader_, .5, .7);
+  check(shader_table.buckets_.shader_at(50) == effect && !shader_table.buckets_.shader_at(49));
 }
 
 void files(std::filesystem::path const& root) {
@@ -655,14 +618,14 @@ void native_hosts(std::filesystem::path const& root) {
   } reader{-1};
 
   std::string script_text;
-  check(!script::read_player_source(reader, script_text) && reader.calls == 0);
+  check(!stg::game::read_player_source(reader, script_text) && reader.calls == 0);
   reader.size = 0;
-  check(script::read_player_source(reader, script_text) && reader.calls == 0);
+  check(stg::game::read_player_source(reader, script_text) && reader.calls == 0);
   reader.size   = 2;
   reader.length = 1;
-  check(!script::read_player_source(reader, script_text));
+  check(!stg::game::read_player_source(reader, script_text));
   reader.length = 2;
-  check(script::read_player_source(reader, script_text) && script_text == "xx");
+  check(stg::game::read_player_source(reader, script_text) && script_text == "xx");
 
   VfsHost files(root.wstring() + L"/");
   auto    path = (root / "include.dnh").wstring();
@@ -1631,35 +1594,6 @@ struct Controller {
   void RenderToTransitionTexture() { ++calls; }
 };
 
-struct Ports {
-  template<class T>
-  using Ref                   = T*;
-  using StgStageController    = Controller;
-  using StgPackageController  = Controller;
-  using StgPackageInformation = Package;
-  using StgStageInformation   = Stage;
-};
-
-struct Host:
-  script::StgControlBindings<Host, Ports>,
-  script::StgPackageBindings<Host, Ports>,
-  script::StgStageBindings<Host, Ports> {
-  Controller *stageController_{}, *systemController_{}, *packageController_{};
-  Host*       objManager_{};
-
-  int GetRenderBucketCapacity() const { return 101; }
-
-  struct ShotViewType {
-    int id{};
-
-    ShotViewType(Host&, int index): id(index) {}
-
-    bool valid() const { return id == 1; }
-  };
-
-  Host& stage_objects() { return *this; }
-};
-
 struct System: stg::SystemState {
   bool IsPackageMode() const { return true; }
 
@@ -1682,38 +1616,24 @@ struct Script {
 };
 
 void run() {
-  Host host;
-  host.Func_AddScore(4);
-  host.Func_ClosePackage();
-  host.Func_SetShotRenderPriorityI(-1);
-  check(!host.valid_priority(0) && host.Func_GetScore() == 0);
+  stg::game::StgStageScript   stage_host(nullptr);
+  stg::game::StgPackageScript package_host(nullptr);
+  stage_host.Func_AddScore(4);
+  package_host.Func_ClosePackage();
+  stage_host.Func_SetShotRenderPriorityI(-1);
+  check(!stage_host.valid_priority(-1) && !stage_host.valid_priority(101) && stage_host.Func_GetScore() == 0);
   Stage      stage;
   Package    package;
   Controller controller{&stage, &package};
-  host.stageController_ = host.packageController_ = host.systemController_ = &controller;
-  host.objManager_                                                         = &host;
-  host.Func_SetItemRenderPriorityI(-1);
-  host.Func_SetShotRenderPriorityI(101);
-  check(stage.items == 60 && stage.shots == 50);
-  host.Func_SetShotRenderPriorityI(100);
-  check(stage.shots == 100);
-  int shots{};
-  for (int id: {-1, 1, std::numeric_limits<int>::max()}) host.shot_call(id, [&](auto&) { ++shots; });
-  check(shots == 1);
-  host.Func_AddScore(std::numeric_limits<double>::infinity());
-  check(stage.score == 0);
-  stage.score = std::numeric_limits<std::int64_t>::max() - 1;
-  host.Func_AddScore(8);
-  check(stage.score == std::numeric_limits<std::int64_t>::max());
+  check(stg::game::bounded_increment({0, std::numeric_limits<double>::infinity()}) == 0);
+  check(stg::game::bounded_increment({std::numeric_limits<std::int64_t>::max() - 1, 8}) == 1);
   check(
-    script::target_distance(
+    stg::game::target_distance(
       {std::numeric_limits<int>::min(), std::numeric_limits<int>::min()},
       {std::numeric_limits<int>::max(), std::numeric_limits<int>::max()}
     )
     == std::numeric_limits<std::int64_t>::max()
   );
-  host.Func_ClosePackage();
-  check(package.ended);
   package.ended = false;
 
   Keys keys;

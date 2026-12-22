@@ -145,7 +145,7 @@ set(space_guard "${PROJECT_SOURCE_DIR}/tools/check-space.py")
 add_custom_target(dnc_space_check
     COMMAND python "${space_guard}" "${PROJECT_BINARY_DIR}"
     VERBATIM)
-# GCC 16 may read the shared script data destructor before its module dependencies.
+# GCC 16.2 hits Bad file data on dnc.engine.runtime.client.gcm without -fno-module-lazy.
 set_property(SOURCE tests/replay.cpp tests/components.cpp engine/stg/information.cppm engine/stg/system.cppm engine/runtime/manager.cppm engine/stg/records.cppm engine/stg/records.cpp engine/stg/library.cppm engine/stg/library.cpp
     APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")
 add_library(dnc_engine STATIC)
@@ -155,7 +155,7 @@ target_link_libraries(dnc_engine PRIVATE imgui)
 set(native_signature "${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNH_ENABLE_UBSAN}")
 foreach(unit IN ITEMS engine/script/native.cpp engine/script/native.cppm engine/script/script.cppm
         engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/value.cpp engine/script/cache.cpp
-        engine/runtime/manager.cppm engine/runtime/dx.cppm engine/runtime/client.cpp engine/runtime/client.cppm engine/script/adapter.cppm)
+        engine/runtime/manager.cppm engine/runtime/dx.cppm engine/runtime/dx_bindings.cpp engine/runtime/dx_registry.cpp engine/runtime/client.cpp engine/runtime/client.cppm engine/script/adapter.cppm)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${unit}")
     file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${unit}" unit_hash)
     string(APPEND native_signature "${unit_hash}")
@@ -180,8 +180,7 @@ target_sources(dnc_engine
         engine/runtime/script_host.cppm
         engine/runtime/drawables.cppm engine/runtime/entities.cppm engine/runtime/dx.cppm engine/runtime/objects.cppm engine/runtime/manager.cppm engine/runtime/client.cppm engine/stg/information.cppm engine/stg/system.cppm engine/stg/records.cppm engine/stg/library.cppm engine/stg/game.cppm
         engine/runtime/vfs_host.cppm
-        engine/script/dx_objects.cppm engine/script/adapter.cppm engine/script/dx_bindings.cppm
-        engine/script/stg_control_bindings.cppm engine/script/stg_stage_bindings.cppm engine/script/stg_package_bindings.cppm
+        engine/script/dx_objects.cppm engine/script/adapter.cppm
         engine/config/config.cppm engine/platform/input_map.cppm engine/core/utility.cppm engine/core/record.cppm
         engine/session/render_objects.cppm engine/script/client.cppm engine/core/runtime.cppm engine/text/layout.cppm engine/shader/state.cppm engine/mesh/elfreina.cppm engine/stg/session.cppm engine/script/file.cppm engine/session/scene.cppm engine/session/geometry.cppm engine/session/render_session.cppm engine/session/preload.cppm engine/session/presentation.cppm
         engine/script/native.cppm engine/script/script.cppm engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/ecs/ecs.cppm engine/collision/collision.cppm engine/simd/simd.cppm engine/core/pacing.cppm engine/core/callback.cppm engine/core/file.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/core/diag.cppm engine/text/unicode.cppm engine/audio/limiter.cppm engine/audio/audio.cppm engine/core/context.cppm
@@ -197,12 +196,13 @@ target_sources(dnc_engine
         engine/runtime/script_host.cpp
         engine/runtime/drawables.cpp
         engine/runtime/entities.cpp
-        engine/runtime/dx.cpp
+        engine/runtime/dx.cpp engine/runtime/dx_bindings.cpp engine/runtime/dx_registry.cpp
         engine/runtime/client.cpp engine/stg/records.cpp engine/stg/library.cpp
         engine/stg/game_scripts.cpp engine/stg/game_combat.cpp engine/stg/game_bullets.cpp engine/stg/game_play.cpp
+        engine/stg/stg_control_bindings.cpp engine/stg/stg_stage_bindings.cpp engine/stg/stg_package_bindings.cpp
+        engine/stg/stg_registry.cpp
         engine/runtime/vfs_host.cpp
-        engine/script/dx_objects.cpp engine/script/dx_bindings.cpp
-        engine/script/stg_control_bindings.cpp engine/script/stg_stage_bindings.cpp engine/script/stg_package_bindings.cpp
+        engine/script/dx_objects.cpp
         engine/config/config.cpp engine/platform/input_map.cpp engine/core/utility.cpp engine/core/record.cpp
         engine/session/render_objects.cpp engine/script/client.cpp engine/core/runtime.cpp engine/text/layout.cpp engine/shader/state.cpp engine/mesh/elfreina.cpp engine/stg/session.cpp engine/script/file.cpp engine/session/scene.cpp engine/session/geometry.cpp engine/session/render_session.cpp engine/session/preload.cpp engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/overlay.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
         engine/shader/spirv.cpp engine/shader/cache.cpp engine/shader/validate.cpp)
