@@ -485,6 +485,9 @@ void check_async_and_render_object() {
     check(missing->loaded() && !missing->asset());
     auto [missing_info, fresh] = textures.request(L"__missing_async_info__.png");
     check(fresh && !textures.probe(missing_info, app.read(missing_info->name, true)));
+    // A failed header probe leaves its reservation with the caller.
+    check(!missing_info->loaded());
+    textures.cancel(missing_info);
     check(missing_info->loaded() && !missing_info->asset());
     std::array<engine::session::TransformedVertex, 4> quad{};
     for (auto* tex: {missing.get(), missing_info.get()})
