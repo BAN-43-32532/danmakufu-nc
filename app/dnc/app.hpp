@@ -10,19 +10,17 @@
 #include "resource.h"
 import std;
 import dnc.engine.session;
-import dnc.engine.config;
-import dnc.engine.unicode;
+import dnc.engine.core.config;
+import dnc.engine.assets.unicode;
 import dnc.engine.core.runtime;
 import dnc.engine.core.utility;
-import dnc.engine.runtime.mesh_host;
-import dnc.engine.runtime.text_host;
-import dnc.engine.runtime.vfs_host;
-import dnc.engine.runtime.input;
-import dnc.engine.runtime.sound;
-import dnc.engine.runtime.host;
-import dnc.engine.math;
-import dnc.engine.image;
-import dnc.engine.vfs;
+import dnc.engine.session.render_session;
+import dnc.engine.session.vfs_host;
+import dnc.engine.session.input;
+import dnc.engine.audio.sound;
+import dnc.engine.core.math;
+import dnc.engine.assets.image;
+import dnc.engine.core.vfs;
 import dnc.engine.simd;
 
 namespace game     = engine::stg::game;

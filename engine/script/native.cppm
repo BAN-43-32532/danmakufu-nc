@@ -1,7 +1,7 @@
-export module dnc.engine.native;
+export module dnc.engine.script.native;
 import std;
 import dnc.engine.script;
-import dnc.engine.jobs;
+import dnc.engine.core.jobs;
 
 export namespace engine::script {
 enum class Jit : std::uint8_t { off, sync, async, offline };

@@ -4,9 +4,9 @@ module;
 #include <windows.h>
 module dnc.engine.core.utility;
 import std;
-import dnc.engine.file;
-import dnc.engine.unicode;
-import dnc.engine.vfs;
+import dnc.engine.core.types;
+import dnc.engine.assets.unicode;
+import dnc.engine.core.vfs;
 
 namespace engine::utility {
 auto split(std::wstring_view source, std::wstring_view separators) -> std::vector<std::wstring> {

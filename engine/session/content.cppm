@@ -1,6 +1,6 @@
-export module dnc.engine.content;
+export module dnc.engine.session.content;
 import std;
-export import dnc.engine.vfs;
+export import dnc.engine.core.vfs;
 
 export namespace engine::content {
 struct Fingerprint {

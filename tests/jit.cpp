@@ -1,10 +1,10 @@
 #include <cstdio>
 #include <cstdlib>
 import std;
-import dnc.engine.jobs;
-import dnc.engine.world;
+import dnc.engine.core.jobs;
+import dnc.engine.sim.world;
 import dnc.engine.script;
-import dnc.engine.native;
+import dnc.engine.script.native;
 import dnc.engine.simd;
 
 namespace {

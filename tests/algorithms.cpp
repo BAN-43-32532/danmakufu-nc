@@ -3,7 +3,7 @@
 #include <cstdlib>
 #include <cstring>
 import std;
-import dnc.engine.jobs;
+import dnc.engine.core.jobs;
 import dnc.engine.simd;
 
 namespace {

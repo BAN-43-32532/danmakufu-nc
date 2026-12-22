@@ -1,14 +1,12 @@
 import std;
-import dnc.engine.file;
-import dnc.engine.unicode;
+import dnc.engine.core.types;
+import dnc.engine.assets.unicode;
 import dnc.engine.stg.replay;
 import dnc.engine.stg.metadata;
-import dnc.engine.stg.session;
-import dnc.engine.stg.items;
+import dnc.engine.stg.controller;
+import dnc.engine.stg.shots;
 import dnc.engine.stg.actors;
-import dnc.engine.math;
-import dnc.engine.stg.motion;
-import dnc.engine.stg.collision;
+import dnc.engine.core.math;
 import dnc.engine.stg.data;
 
 namespace {

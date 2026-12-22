@@ -1,7 +1,7 @@
 export module dnc.engine.script.host;
 import std;
-import dnc.engine.unicode;
-import dnc.engine.world;
+import dnc.engine.assets.unicode;
+import dnc.engine.sim.world;
 import dnc.engine.script;
 import dnc.engine.script.dialect;
 

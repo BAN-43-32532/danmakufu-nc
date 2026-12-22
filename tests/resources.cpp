@@ -6,11 +6,11 @@
 #include <windows.h>
 import std;
 import dnc.engine.core;
-import dnc.engine.runtime.vfs_host;
-import dnc.engine.callback;
-import dnc.engine.image;
-import dnc.engine.mesh;
-import dnc.engine.vfs;
+import dnc.engine.session.vfs_host;
+import dnc.engine.core.callback;
+import dnc.engine.assets.image;
+import dnc.engine.assets.mesh;
+import dnc.engine.core.vfs;
 
 namespace {
 std::string contents(engine::runtime::ResourceReader& reader) {

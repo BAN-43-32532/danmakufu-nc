@@ -1,6 +1,6 @@
-module dnc.engine.stg.items;
+module dnc.engine.stg.shots;
 import std;
-import dnc.engine.math;
+import dnc.engine.core.math;
 
 namespace engine::stg {
 void Pickup::collect(ItemCallbacks cb) const {

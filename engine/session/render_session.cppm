@@ -1,15 +1,27 @@
-export module dnc.engine.render_session;
+export module dnc.engine.session.render_session;
 import std;
-export import dnc.engine.math;
-export import dnc.engine.render_types;
+export import dnc.engine.core.math;
+export import dnc.engine.session.render_types;
 export import dnc.engine.core.types;
-export import dnc.engine.image;
-export import dnc.engine.shader;
+export import dnc.engine.assets.image;
+export import dnc.engine.graphics.shader;
 export import dnc.engine.graphics;
-export import dnc.engine.presentation;
-export import dnc.engine.overlay;
-export import dnc.engine.text;
-export import dnc.engine.preload;
+export import dnc.engine.session.presentation;
+export import dnc.engine.graphics.overlay;
+export import dnc.engine.assets.text;
+export import dnc.engine.session.preload;
+import dnc.engine.sim.world;
+import dnc.engine.script.vm;
+import dnc.engine.assets.mesh;
+export import dnc.engine.sim.ecs;
+import dnc.engine.core.callback;
+import dnc.engine.session.input;
+import dnc.engine.audio.sound;
+export import dnc.engine.graphics.shader_state;
+import dnc.engine.session.vfs_host;
+export import dnc.engine.assets.elfreina;
+
+// --- merged from engine/session/render_session.cppm ---
 
 export namespace engine::session {
 namespace gfx = engine::graphics;
@@ -223,3 +235,1088 @@ struct RenderSession: engine::preload::Residency {
   auto        report_capture(image::Image const& image, std::string& report) -> bool;
 };
 }  // namespace engine::session
+
+// --- merged from engine/session/scene.cppm ---
+
+export namespace engine::session {
+[[nodiscard]] constexpr auto set_color_a(PackedColor color, int value) noexcept -> PackedColor {
+  return (color & ~(PackedColor{255} << 24u)) | (static_cast<PackedColor>(std::clamp(value, 0, 255)) << 24u);
+}
+
+[[nodiscard]] constexpr auto get_color_a(PackedColor color) noexcept -> std::uint8_t {
+  return static_cast<std::uint8_t>(color >> 24u);
+}
+
+[[nodiscard]] constexpr auto set_color_r(PackedColor color, int value) noexcept -> PackedColor {
+  return (color & ~(PackedColor{255} << 16u)) | (static_cast<PackedColor>(std::clamp(value, 0, 255)) << 16u);
+}
+
+[[nodiscard]] constexpr auto get_color_r(PackedColor color) noexcept -> std::uint8_t {
+  return static_cast<std::uint8_t>(color >> 16u);
+}
+
+[[nodiscard]] constexpr auto set_color_g(PackedColor color, int value) noexcept -> PackedColor {
+  return (color & ~(PackedColor{255} << 8u)) | (static_cast<PackedColor>(std::clamp(value, 0, 255)) << 8u);
+}
+
+[[nodiscard]] constexpr auto get_color_g(PackedColor color) noexcept -> std::uint8_t {
+  return static_cast<std::uint8_t>(color >> 8u);
+}
+
+[[nodiscard]] constexpr auto set_color_b(PackedColor color, int value) noexcept -> PackedColor {
+  return (color & ~(PackedColor{255} << 0u)) | (static_cast<PackedColor>(std::clamp(value, 0, 255)) << 0u);
+}
+
+[[nodiscard]] constexpr auto get_color_b(PackedColor color) noexcept -> std::uint8_t {
+  return static_cast<std::uint8_t>(color >> 0u);
+}
+
+[[nodiscard]] auto white_vertex() noexcept -> TransformedVertex;
+void               set_rgb(std::span<TransformedVertex> vertices, int r, int g, int b);
+void set_uv_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b, float w, float h);
+void set_xy_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b);
+void center_rect(std::span<TransformedVertex> vertices, int width, int height);
+
+template<class TextureRef, class ShaderRef>
+struct SpriteRowView {
+  using Columns = world::SpriteColumns<math::Vec3, TransformedVertex, TextureRef, ShaderRef>;
+  Columns& cols;
+  unsigned row;
+
+  static auto white_vertex() noexcept -> TransformedVertex { return session::white_vertex(); }
+
+  auto vertices() const { return cols.vertices(row); }
+
+  auto vertex_count() const -> int { return cols.vertex_count[row]; }
+
+  void set_vertex_count(int count) {
+    if (count < 0) return;
+    cols.vertex_count[row] = count;
+    cols.extra[row].resize(count > 4 ? static_cast<unsigned>(count) : 0u);
+    std::ranges::fill(vertices(), white_vertex());
+  }
+
+  void set_primitive_type(int type) { cols.primitive[row] = type; }
+
+  void set_vertex_position(int i, float x, float y, float z = 1.f) {
+    if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) span[i].position = {x - .5f, y - .5f, z, 1};
+  }
+
+  auto vertex_position(int i) const -> math::Vec3 {
+    if (static_cast<unsigned>(i) >= vertices().size()) return {0, 0, 0};
+    auto p = vertices()[i].position;
+    return {p.x + .5f, p.y + .5f, 0};
+  }
+
+  void set_vertex_uv(int i, float u, float v) {
+    if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) span[i].texcoord = {u, v};
+  }
+
+  void set_vertex_color(int i, int r, int g, int b) {
+    if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) set_rgb(span.subspan(i, 1), r, g, b);
+  }
+
+  // Match the positional script interface.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  void set_vertex_alpha(int index, int alpha) {
+    if (auto span = vertices(); static_cast<unsigned>(index) < span.size()) {
+      auto& v = span[index].diffuse_color;
+      v       = set_color_a(v, alpha);
+    }
+  }
+
+  void set_alpha(int a) {
+    for (auto& v: vertices()) v.diffuse_color = set_color_a(v.diffuse_color, a);
+  }
+
+  void set_color(int r, int g, int b) { set_rgb(vertices(), r, g, b); }
+
+  void set_source_rect(double l, double t, double r, double b, float w, float h) {
+    set_uv_rect(vertices(), l, t, r, b, w, h);
+  }
+
+  void set_dest_rect(double l, double t, double r, double b) { set_xy_rect(vertices(), l, t, r, b); }
+
+  void set_dest_center(int width, int height) { center_rect(vertices(), width, height); }
+};
+
+template<class ShaderRef>
+class SceneBuckets {
+  std::vector<std::vector<unsigned>> buckets_;
+  std::vector<ShaderRef>             shaders_;
+
+ public:
+  bool        fog_enabled_{};
+  PackedColor fog_color_{0xffffffffu};
+  float       fog_start_{}, fog_end_{};
+
+  explicit SceneBuckets(std::size_t n = 101): buckets_(n), shaders_(n) {}
+
+  void resize(std::size_t n) {
+    buckets_.resize(n);
+    shaders_.resize(n);
+  }
+
+  auto size() const noexcept -> std::size_t { return buckets_.size(); }
+
+  void clear_buckets() {
+    for (auto& ids: buckets_) ids.clear();
+  }
+
+  void push(int priority, unsigned id) {
+    if (static_cast<unsigned>(priority) < size()) buckets_[priority].push_back(id);
+  }
+
+  auto& bucket(std::size_t i) { return buckets_[i]; }
+
+  auto const& buckets() const { return buckets_; }
+
+  void set_shader_range(ShaderRef shader, double min_p, double max_p) {
+    if (!size() || !std::isfinite(min_p) || !std::isfinite(max_p)) return;
+    auto const last = static_cast<double>(size() - 1);
+    auto const lo = std::trunc(min_p * last + .5), hi = std::trunc(max_p * last + .5);
+    if (lo < 0 || lo > last || hi < lo) return;
+    std::ranges::fill(
+      shaders_.begin() + static_cast<std::ptrdiff_t>(lo),
+      shaders_.begin() + static_cast<std::ptrdiff_t>(std::min(hi, last)) + 1,
+      shader
+    );
+  }
+
+  void reset_shader_range(double min_p, double max_p) { set_shader_range({}, min_p, max_p); }
+
+  void reset_all_shaders() { std::ranges::fill(shaders_, ShaderRef{}); }
+
+  auto shader_at(int priority) const -> ShaderRef {
+    return static_cast<unsigned>(priority) < size() ? shaders_[priority] : ShaderRef{};
+  }
+
+  // Match the positional script interface.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  void set_fog(bool enabled, PackedColor color, float start, float end) {
+    fog_enabled_ = enabled;
+    fog_color_   = color;
+    fog_start_   = start;
+    fog_end_     = end;
+  }
+};
+
+template<class LegacyRef, class TextureRef, class ShaderRef>
+class ScenePool {
+ public:
+  using View    = SpriteRowView<TextureRef, ShaderRef>;
+  using Columns = typename View::Columns;
+  using Draw    = world::DrawColumns<math::Vec3, ShaderRef>;
+  world::SlotTable                          world_;
+  std::vector<LegacyRef>                    legacy_;
+  world::ObjPropStore<script::ScriptValue>  properties_;
+  std::vector<unsigned>                     props_;
+  Columns                                   sprites_;
+  world::ItemColumns<math::Vec3, ShaderRef> items_;
+  world::ShotColumns<math::Vec3, ShaderRef> shots_;
+  SceneBuckets<ShaderRef>                   buckets_;
+  std::int64_t                              totalObjectCreateCount_{};
+  int                                       limit_;
+  using Expansion = void                    (*)(int, int);
+  Expansion                                 expanded{};
+
+  explicit ScenePool(int initial = 65536): limit_(std::max(initial, 1)) {}
+
+  void grow(std::size_t n) {
+    world_.grow(n);
+    legacy_.resize(world_.capacity());
+    props_.resize(world_.capacity());
+  }
+
+  void set_limit(int n) {
+    if (n > 0) {
+      limit_ = n;
+      if (world_.capacity()) grow(n);
+    }
+  }
+
+  void ensure_space() {
+    if (!world_.capacity()) grow(limit_);
+    if (world_.unused() <= world_.capacity() / 2) {
+      int old = limit_;
+      set_limit(old + std::max(1, old / 2));
+      if (expanded) expanded(old, limit_);
+    }
+  }
+
+  auto add_sprite(std::int64_t owner, int blend = 1, int primitive = 5) -> unsigned {
+    return add_sprite(owner, blend, primitive, [](unsigned) {});
+  }
+
+  auto add_sprite(std::int64_t owner, int blend, int primitive, auto detach) -> unsigned {
+    ensure_space();
+    auto id = world_.insert(world::Kind::sprite);
+    detach(id);
+    legacy_[id] = LegacyRef{};
+    world_.relocate(id, sprites_.append({id, owner, blend, primitive, white_vertex()}));
+    world_.activate(id, false);
+    ++totalObjectCreateCount_;
+    return id;
+  }
+
+  auto add_legacy(LegacyRef const& object) -> unsigned {
+    ensure_space();
+    auto id     = world_.insert();
+    legacy_[id] = object;
+    ++totalObjectCreateCount_;
+    return id;
+  }
+
+  auto view(unsigned id) -> View { return {sprites_, world_.row(id)}; }
+
+  auto exists(unsigned id) const -> bool { return world_.kind(id) != world::Kind::vacant; }
+
+  auto draw_data(world::Slot slot) -> Draw& {
+    return slot.kind() == world::Kind::shot ? static_cast<Draw&>(shots_) : static_cast<Draw&>(items_);
+  }
+
+  void activate(unsigned id, bool active, bool ticks = true) {
+    auto slot = world_.resolve(id);
+    if (slot.kind() == world::Kind::vacant) return;
+    if (slot.body()) {
+      if (std::exchange(draw_data(slot).flags[slot.row].active, active) == active) return;
+    } else if (slot.kind() == world::Kind::sprite) {
+      if (static_cast<bool>(std::exchange(sprites_.active[slot.row], active)) == active) return;
+      ticks = false;
+    }
+    if (active) world_.activate(id, ticks);
+    else world_.suspend(id);
+  }
+
+  auto valid_ids() const -> std::vector<int> {
+    std::vector<int> ids;
+    for (unsigned i = 0; i < world_.capacity(); ++i)
+      if (exists(i)) ids.push_back(static_cast<int>(i));
+    return ids;
+  }
+
+  void delete_by_script_id(std::int64_t owner, auto legacy_owner, auto remove) {
+    for (unsigned id = 0; id < world_.capacity(); ++id) {
+      auto slot = world_.resolve(id);
+      if (slot.kind() == world::Kind::vacant) continue;
+      auto script_id = slot.kind() == world::Kind::sprite ? sprites_.owner[slot.row]
+                     : slot.body()                        ? draw_data(slot).owner[slot.row]
+                                                          : legacy_owner(legacy_[id]);
+      if (script_id == owner) remove(id);
+    }
+  }
+
+  void erase_columns(unsigned id) {
+    if (world_.kind(id) == world::Kind::sprite) sprites_.erase(world_.row(id));
+    properties_.release(props_[id]);
+    if (world_.erase(id)) world_.recycle(id);
+  }
+
+  void compact(auto release) {
+    world_.compact([&](unsigned id) {
+      if (!release(legacy_[id])) world_.recycle(id);
+    });
+    sprites_.compact(world_);
+  }
+
+  void reset_columns() {
+    shots_      = {};
+    items_      = {};
+    sprites_    = {};
+    properties_ = {};
+    props_.assign(world_.capacity(), 0);
+    buckets_.clear_buckets();
+    world_.clear();
+    legacy_.resize(world_.capacity());
+  }
+
+  auto prepare(auto visible, auto priority) -> std::optional<double> {
+    buckets_.clear_buckets();
+    for (std::size_t i = 0; i < world_.size(); ++i) {
+      auto id   = world_.ordered(i);
+      auto slot = world_.resolve(id);
+      if (slot.kind() == world::Kind::vacant) continue;
+      auto row    = slot.row;
+      bool sprite = slot.kind() == world::Kind::sprite;
+      if (!(sprite ? sprites_.visible[row] : slot.body() ? draw_data(slot).flags[row].visible : visible(legacy_[id])))
+        continue;
+      double pri = sprite      ? sprites_.priority[row]
+                 : slot.body() ? draw_data(slot).priority[row]
+                               : priority(legacy_[id]);
+      if (!(pri >= 0 && pri <= 1)) return pri;
+      if (!slot.body() && buckets_.size())
+        buckets_.push(static_cast<int>(std::trunc(pri * static_cast<double>(buckets_.size() - 1) + .5)), id);
+    }
+    return {};
+  }
+};
+}  // namespace engine::session
+
+// --- merged from engine/session/render_objects.cppm ---
+
+export namespace engine::session {
+class Matrices {
+  std::vector<math::Mat4> bones_;
+
+ public:
+  void SetSize(int size);
+
+  [[nodiscard]] int GetSize() const noexcept { return static_cast<int>(bones_.size()); }
+
+  void                     SetMatrix(int index, math::Mat4 const& value) noexcept;
+  [[nodiscard]] math::Mat4 GetMatrix(int index) const noexcept;
+  [[nodiscard]] auto       palette(math::Mat4 const& world) const -> std::vector<math::Mat4>;
+};
+
+struct Blend {
+  int          slot{};
+  std::uint8_t bone{};
+  float        weight{};
+};
+
+template<std::size_t N>
+struct BlendVertex {
+  static_assert(N == 2 || N == 4);
+  math::Vec3               position{};
+  std::array<float, N - 1> weights{};
+  std::uint32_t            indices{};
+  math::Vec3               normal{};
+  math::Vec2               texcoord{};
+};
+
+struct SkinBatch {
+  std::vector<graphics::SkinVertex> vertices;
+  std::vector<short>                indices;
+  [[nodiscard]] bool                valid() const noexcept;
+};
+
+template<std::size_t N>
+class SkinBuffer {
+  std::vector<BlendVertex<N>> source_;
+
+ public:
+  void resize(int size) { source_.assign(size > 0 ? static_cast<std::size_t>(size) : 0, BlendVertex<N>{}); }
+
+  [[nodiscard]] int size() const noexcept { return static_cast<int>(source_.size()); }
+
+  [[nodiscard]] auto vertex(int i) noexcept -> BlendVertex<N>* { return i >= 0 && i < size() ? &source_[i] : nullptr; }
+
+  void set(int i, BlendVertex<N> const& value) {
+    if (auto* v = vertex(i)) *v = value;
+  }
+
+  void position(int i, math::Vec3 p) {
+    if (auto* v = vertex(i)) v->position = {p.x - 0.5f, p.y - 0.5f, p.z};
+  }
+
+  void normal(int i, math::Vec3 n) {
+    if (auto* v = vertex(i)) v->normal = n;
+  }
+
+  void uv(int i, math::Vec2 p) {
+    if (auto* v = vertex(i)) v->texcoord = p;
+  }
+
+  void blend(int i, Blend b) {
+    auto* v = vertex(i);
+    if (!v || b.slot < 0 || std::cmp_greater_equal(b.slot, N)) return;
+    auto shift = 8u * static_cast<unsigned>(b.slot);
+    v->indices = (v->indices & ~(255u << shift)) | (std::uint32_t{b.bone} << shift);
+    if (std::cmp_less(b.slot, N - 1)) v->weights[b.slot] = b.weight;
+  }
+
+  [[nodiscard]] math::Vec3 center() const noexcept {
+    if (source_.empty()) return {};
+    double x{}, y{}, z{};
+    for (auto const& v: source_) {
+      x += v.position.x;
+      y += v.position.y;
+      z += v.position.z;
+    }
+    auto count = static_cast<double>(source_.size());
+    return {static_cast<float>(x / count), static_cast<float>(y / count), static_cast<float>(z / count)};
+  }
+
+  void expand(SkinBatch& batch) const {
+    batch.vertices.clear();
+    batch.vertices.reserve(source_.size());
+    for (auto const& v: source_) {
+      std::array<float, 4> weights{}, bones{};
+      float                rest = 1;
+      for (std::size_t j = 0; j < N; ++j) {
+        bones[j] = static_cast<float>((v.indices >> (8 * j)) & 255);
+        if (j < N - 1) {
+          weights[j] = v.weights[j];
+          rest      -= weights[j];
+        }
+      }
+      weights[N - 1] = rest;
+      batch.vertices.emplace_back(
+        v.position, std::bit_cast<math::Vec4>(weights), std::bit_cast<math::Vec4>(bones), v.normal, v.texcoord
+      );
+    }
+  }
+};
+
+template<class Block>
+class RenderQueue {
+  std::vector<Block> opaque_, translucent_;
+
+ public:
+  void add(Block const& block, bool translucent) { (translucent ? translucent_ : opaque_).push_back(block); }
+
+  void render(auto depth_write, auto calculate, auto depth, auto draw) {
+    depth_write(true);
+    for (auto& item: opaque_) draw(item);
+    depth_write(false);
+    for (auto& item: translucent_) calculate(item);
+    // Preserve the original comb gaps, including ties after non-adjacent swaps.
+    auto& items = translucent_;
+    auto  gap   = items.size();
+    bool  swapped{};
+    do {
+      gap = std::max(1uz, (gap / 13) * 10 + ((gap % 13) * 10 + 3) / 13);
+      if (gap == 9 || gap == 10) gap = 11;
+      swapped = false;
+      for (auto j = gap; j < items.size(); ++j)
+        if (depth(items[j]) > depth(items[j - gap])) {
+          std::swap(items[j - gap], items[j]);
+          swapped = true;
+        }
+    } while (gap > 1 || swapped);
+    for (auto& item: items) draw(item);
+    opaque_.clear();
+    items.clear();
+  }
+};
+enum class FadeDirection : std::uint8_t { out, in };
+
+class Fade {
+  double alpha_{}, delta_{};
+
+ public:
+  void start(int frames, FadeDirection direction = FadeDirection::out) noexcept;
+
+  [[nodiscard]] bool ended() const noexcept { return delta_ > 0 ? alpha_ >= 255 : alpha_ <= 0; }
+
+  [[nodiscard]] int alpha() const noexcept { return static_cast<int>(alpha_); }
+
+  [[nodiscard]] int step() noexcept;
+};
+
+struct Opacity {
+  double scale{};
+};
+
+struct Hsv {
+  int hue{}, saturation{}, value{};
+};
+
+[[nodiscard]] PackedColor hsv(PackedColor color, Hsv value) noexcept;
+[[nodiscard]] PackedColor fade_color(PackedColor color, Opacity opacity) noexcept;
+[[nodiscard]] ColorValue  tint(ColorValue base, PackedColor color) noexcept;
+[[nodiscard]] Material    tint(Material base, PackedColor color) noexcept;
+[[nodiscard]] ColorValue  lit_color(ColorValue base, ColorValue light, PackedColor tint) noexcept;
+[[nodiscard]] math::Vec4  transform_point(math::Vec4 p, math::Mat4 const& transform) noexcept;
+[[nodiscard]] bool        inside(math::Vec2 point, std::span<math::Vec2 const> polygon) noexcept;
+
+struct Ray {
+  math::Vec3 start{}, end{};
+};
+
+using Triangle = std::array<math::Vec3, 3>;
+[[nodiscard]] std::optional<math::Vec3> crossing(Ray line, Triangle const& vertices) noexcept;
+
+struct MeshPart {
+  int                       material{-1};
+  std::vector<NormalVertex> vertices;
+};
+
+struct MeshSurface {
+  std::wstring name, path;
+  Material     material{};
+};
+
+struct MeshObjects {
+  std::vector<MeshPart>    parts;
+  std::vector<MeshSurface> materials;
+};
+
+[[nodiscard]] std::optional<MeshObjects> metasequoia(std::span<std::byte const> bytes, std::wstring_view directory);
+void
+triangles(int count, std::function_ref<NormalVertex const*(int)> vertex, std::function_ref<void(Triangle const&)> add);
+}  // namespace engine::session
+
+// --- merged from engine/session/geometry.cppm ---
+
+export namespace engine::session {
+struct Rect {
+  double left{}, top{}, right{}, bottom{};
+};
+
+struct Extent {
+  int width{}, height{};
+};
+
+struct Camera3D {
+  math::Vec3         pos_{};
+  float              radius_{500}, angleAzimuth_{15}, angleElevation_{45};
+  math::Mat4         matProjection_{};
+  float              yaw_{}, pitch_{}, roll_{};
+  double             clipNear_{10}, clipFar_{2000};
+  Extent             screen{};
+  void               reset() noexcept;
+  [[nodiscard]] auto position() const -> math::Vec3;
+  [[nodiscard]] auto view() const -> math::Mat4;
+  void               set_projection(float width, float height, float near_z, float far_z);
+  [[nodiscard]] auto project(math::Vec3 pos) const -> math::Vec2;
+  [[nodiscard]] static auto
+  world_to_screen(math::Vec3 pos, Extent screen, math::Mat4 const& view, math::Mat4 const& projection) -> math::Vec2;
+};
+
+struct Camera2D {
+  bool                      bEnable_{};
+  math::Vec2                pos_{400, 300};
+  double                    ratioX_{1}, ratioY_{1}, angleZ_{};
+  Viewport                  clip{};
+  void                      reset(Extent size, std::optional<math::Vec2> focus = {});
+  [[nodiscard]] static auto left_top(math::Vec2 focus, double ratio_x, double ratio_y, Viewport clip) -> math::Vec2;
+
+  [[nodiscard]] auto origin() const -> math::Vec2 { return left_top(pos_, ratioX_, ratioY_, clip); }
+
+  [[nodiscard]] auto matrix() const -> math::Mat4;
+};
+
+struct Transform3D {
+  math::Vec3         position_{}, angle_{}, scale_{1, 1, 1};
+  math::Mat4         matRelative_{math::identity()};
+  [[nodiscard]] auto changed() const noexcept -> bool;
+  [[nodiscard]] auto local(math::Mat4 const* billboard = nullptr) const -> math::Mat4;
+  [[nodiscard]] auto calculate_world_matrix(math::Vec2 camera_origin = {}, bool permit_camera = false) const
+    -> math::Mat4;
+  [[nodiscard]] auto screen_matrix(RenderSession const& session, math::Mat4 const* camera) const -> math::Mat4;
+  static void        coordinate_matrices(RenderSession& session);
+};
+
+[[nodiscard]] auto primitive_count(Primitive type, int vertices) noexcept -> int;
+void               submit(RenderSession& session, VertexStream stream, std::shared_ptr<GpuImage> const& image);
+[[nodiscard]] auto pack_argb(int a, int r, int g, int b) noexcept -> PackedColor;
+[[nodiscard]] auto replace_rgb(PackedColor color, int r, int g, int b) noexcept -> PackedColor;
+[[nodiscard]] auto replace_alpha(PackedColor color, int alpha) noexcept -> PackedColor;
+[[nodiscard]] auto centered(Rect src) noexcept -> Rect;
+
+template<class V>
+struct VertexStorage {
+  std::array<V, 4> quad;
+  std::vector<V>   extra;
+  std::size_t      count{};
+
+  auto resize(std::size_t n) -> std::span<V> {
+    count = n;
+    if (n > 4) extra.resize(n);
+    return vertices();
+  }
+
+  auto vertices() -> std::span<V> { return count > 4 ? std::span(extra).first(count) : std::span(quad).first(count); }
+};
+
+template<class V>
+struct PrimitiveBuffer: VertexStorage<V> {
+  std::vector<short> indices;
+
+  void set_vertex_count(int n) {
+    if (n < 0) return;
+    auto dest = this->resize(static_cast<std::size_t>(n));
+    for (auto& v: dest) {
+      v.position = {};
+      v.texcoord = {};
+      if constexpr (std::same_as<V, NormalVertex>) v.normal = {};
+      else v.diffuse_color = 0xffffffffu;
+    }
+  }
+
+  auto vertex_count() const noexcept -> int { return static_cast<int>(this->count); }
+
+  auto vertex(int i) -> V* { return static_cast<unsigned>(i) < this->count ? &this->vertices()[i] : nullptr; }
+
+  void set_vertex(int i, V const& v) {
+    if (auto* p = vertex(i)) *p = v;
+  }
+
+  // Vertex setters keep the index first, as required by the script interface.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  void set_vertex_position(int i, float x, float y, float z = 1.f, float w = 1.f) {
+    if (auto* p = vertex(i)) {
+      if constexpr (std::same_as<V, TransformedVertex>) p->position = {x - .5f, y - .5f, z, w};
+      else p->position = {x - .5f, y - .5f, z};
+    }
+  }
+
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  void set_vertex_uv(int i, float u, float v) {
+    if (auto* p = vertex(i)) p->texcoord = {u, v};
+  }
+
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  void set_vertex_color(int i, PackedColor value) {
+    if (auto* p = vertex(i)) p->diffuse_color = value;
+  }
+
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  void set_vertex_alpha(int index, int alpha) {
+    if (auto* p = vertex(index)) p->diffuse_color = replace_alpha(p->diffuse_color, alpha);
+  }
+
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  void set_vertex_rgb(int i, int r, int g, int b) {
+    if (auto* p = vertex(i)) p->diffuse_color = replace_rgb(p->diffuse_color, r, g, b);
+  }
+
+  void set_rgb(PackedColor value) {
+    for (auto& v: this->vertices()) v.diffuse_color = (v.diffuse_color & 0xff000000u) | (value & 0xffffffu);
+  }
+
+  void set_alpha(int a) {
+    for (auto& v: this->vertices()) v.diffuse_color = replace_alpha(v.diffuse_color, a);
+  }
+
+  // TLX traverses rows, LX traverses columns. Position and UV must use the same corner.
+  static auto corner(Rect rect, int i) -> math::Vec2 {
+    constexpr bool flat = std::same_as<V, TransformedVertex>;
+    return {
+      static_cast<float>((flat ? i % 2 != 0 : i >= 2) ? rect.right : rect.left),
+      static_cast<float>((flat ? i >= 2 : i % 2 != 0) ? rect.bottom : rect.top)
+    };
+  }
+
+  void set_source_rect(Rect rect, Extent size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    for (int i = 0; i < 4; ++i) {
+      auto p = corner(rect, i);
+      set_vertex_uv(i, p.x / static_cast<float>(size.width), p.y / static_cast<float>(size.height));
+    }
+  }
+
+  void set_dest_rect(Rect rect) {
+    for (int i = 0; i < 4; ++i) {
+      auto p = corner(rect, i);
+      set_vertex_position(i, p.x, p.y, std::same_as<V, TransformedVertex> ? 1.f : 0.f);
+    }
+  }
+
+  static constexpr int format = std::same_as<V, TransformedVertex> ? 0 : std::same_as<V, LitVertex> ? 1 : 2;
+
+  auto stream(Primitive type, std::span<V const> data, bool sprite = false, bool linear = false) const -> VertexStream {
+    return {
+      type,
+      primitive_count(type, static_cast<int>(indices.empty() ? data.size() : indices.size())),
+      data.data(),
+      indices,
+      format,
+      sprite,
+      linear
+    };
+  }
+
+  void submit_to(RenderSession& session, Primitive type, std::shared_ptr<GpuImage> const& image, bool linear = false) {
+    submit(session, stream(type, this->vertices(), false, linear), image);
+  }
+};
+
+struct Primitive2DBuffer: PrimitiveBuffer<TransformedVertex> {
+  VertexStorage<TransformedVertex> transformed;
+  void                             set_dest_center(Extent size);
+  [[nodiscard]] auto               dest_rect() -> Rect;
+  [[nodiscard]] static auto        expand(
+    std::span<TransformedVertex const> input,
+    VertexStorage<TransformedVertex>&  scratch,
+    Transform3D const&                 transform,
+    math::Mat4 const*                  camera,
+    bool                               apply_local = true
+  ) -> std::span<TransformedVertex const>;
+
+  auto expand(Transform3D const& transform, math::Mat4 const* camera = nullptr) -> std::span<TransformedVertex const> {
+    return expand(vertices(), transformed, transform, camera);
+  }
+};
+
+struct SpriteList2DBuffer: Primitive2DBuffer {
+  Rect        source{}, destination{};
+  PackedColor color{0xffffffffu};
+  bool        closed{};
+  void        add_vertex(Extent size, Transform3D const& transform = {});
+  void        close_vertex(Transform3D& transform);
+
+  void close_vertex() { closed = true; }
+
+  void clear_vertex_count() {
+    count  = 0;
+    closed = false;
+  }
+
+  auto expanded_list(Transform3D const& transform, math::Mat4 const* camera) -> std::span<TransformedVertex const> {
+    return Primitive2DBuffer::expand(vertices(), transformed, transform, camera, closed);
+  }
+};
+
+using LitPrimitive3D    = PrimitiveBuffer<LitVertex>;
+using Primitive3DBuffer = LitPrimitive3D;
+
+struct NormalPrimitive3D: PrimitiveBuffer<NormalVertex> {
+  void set_normal(int i, math::Vec3 normal) {
+    if (auto* v = vertex(i)) v->normal = normal;
+  }
+};
+
+struct Sprite3DBuffer: LitPrimitive3D {
+  [[nodiscard]] static auto world(Transform3D const& transform, math::Mat4 const* view) -> math::Mat4;
+};
+
+struct Trajectory3DBuffer {
+  struct Segment {
+    int        alpha{255};
+    math::Vec3 first{}, second{};
+  };
+
+  Segment              initial{}, last{}, previous{};
+  int                  decay{20}, subdivisions{8};
+  PackedColor          color{0xffffffffu};
+  std::vector<Segment> segments;
+
+  void set_initial_line(math::Vec3 first, math::Vec3 second) { initial = {255, first, second}; }
+
+  void add_point(math::Mat4 const& matrix);
+  void advance();
+  void generate(LitPrimitive3D& out, int texture_width) const;
+};
+}  // namespace engine::session
+
+// --- merged from engine/runtime/texture.cppm ---
+
+export namespace engine::runtime {
+using ImageBytes = std::expected<std::vector<std::byte>, std::wstring_view>;
+using LoadResult = std::expected<void, std::wstring_view>;
+
+struct TextureEntry {
+  struct Size {
+    unsigned Width{}, Height{};
+  };
+
+  std::wstring                       name;
+  std::shared_ptr<preload::GpuImage> image = std::make_unique<preload::GpuImage>();
+  Size                               info{};
+  mutable std::mutex                 mutex;
+  mutable std::condition_variable    ready;
+
+  std::atomic_bool published{true};
+
+  [[nodiscard]] auto loaded() const noexcept -> bool { return published.load(std::memory_order_acquire); }
+
+  [[nodiscard]] auto GetName() const noexcept -> std::wstring const& { return name; }
+
+  [[nodiscard]] auto GetImageInfo() const -> Size;
+  [[nodiscard]] auto GetWidth() const -> int;
+  [[nodiscard]] auto GetHeight() const -> int;
+  [[nodiscard]] auto asset() const -> std::shared_ptr<preload::GpuImage>;
+};
+
+using TextureRef = std::shared_ptr<TextureEntry>;
+
+struct Ticket {
+  TextureRef entry;
+  bool       fresh{};
+};
+
+class TextureCatalog {
+  struct Index {
+    std::mutex                                                    gate;
+    std::unordered_map<std::wstring, std::weak_ptr<TextureEntry>> entries;
+    std::map<std::wstring, TextureRef>                            named;
+    std::atomic_uint64_t                                          version{1};
+    std::optional<Callback<void(std::wstring const&)>>            released;
+  };
+
+  std::shared_ptr<Index> index_ = std::make_unique<Index>();
+  [[nodiscard]] auto     snapshot(bool clear) -> std::vector<TextureRef>;
+  auto                   publish(TextureRef const&, std::shared_ptr<preload::GpuImage>, TextureEntry::Size) -> bool;
+
+ public:
+  TextureRef const missing = []() -> TextureRef {
+    auto entry = std::make_unique<TextureEntry>();
+    entry->image.reset();
+    return entry;
+  }();
+  TextureCatalog() = default;
+
+  explicit TextureCatalog(Callback<void(std::wstring const&)> log) { index_->released.emplace(std::move(log)); }
+
+  [[nodiscard]] auto version() const noexcept -> std::uint64_t { return index_->version.load(); }
+
+  [[nodiscard]] auto find(std::wstring const&) const -> TextureRef;
+  [[nodiscard]] auto named(std::wstring const&) const -> TextureRef;
+  void               add(std::wstring const&, TextureRef const&);
+  void               release(std::wstring const&);
+  [[nodiscard]] auto reserve(std::wstring const& key) -> Ticket;
+  [[nodiscard]] auto request(std::wstring path) -> Ticket;
+  [[nodiscard]] auto target(std::wstring const&, session::Extent) -> Ticket;
+  [[nodiscard]] auto complete(TextureRef const&, session::RenderSession*, std::function_ref<ImageBytes(bool)> read)
+    -> LoadResult;
+  [[nodiscard]] auto probe(TextureRef const&, ImageBytes) -> LoadResult;
+  void               cancel(TextureRef const&);
+  void               clear();
+  void               invalidate();
+  [[nodiscard]] auto restore(session::RenderSession&) -> bool;
+};
+}  // namespace engine::runtime
+
+// --- merged from engine/runtime/graphics.cppm ---
+
+export namespace engine::runtime {
+struct GraphicsHost: session::RenderSession {
+  using RenderSession::RenderSession;
+  enum class CapturePhase : std::uint8_t { read, write };
+
+  struct Capture {
+    graphics::RenderTargetHandle    handle{};
+    std::wstring_view               path;
+    std::optional<graphics::Region> rect;
+    std::string*                    report{};
+  };
+
+  [[nodiscard]] auto capture_frame(Capture capture, auto timed) -> bool {
+    flush();
+    image::Image pixels;
+    if (!timed(CapturePhase::read, [&] { return readback(capture.handle, pixels, capture.rect); })) return false;
+    if (!capture.path.empty() && !timed(CapturePhase::write, [&] {
+      return save_bitmap(std::wstring(capture.path), pixels);
+    }))
+      return false;
+    return !capture.report || report_capture(pixels, *capture.report);
+  }
+
+  void submit_draw(session::VertexStream stream, TextureEntry const* texture, auto observe) {
+    if (!active() || stream.count <= 0 || !stream.vertices) return;
+    auto        delayed = texture && !texture->loaded() ? texture->asset() : nullptr;
+    auto const& owner   = !texture || delayed || !texture->loaded() ? delayed : texture->image;
+    observe(stream);
+    session::submit(*this, stream, owner);
+  }
+
+  std::vector<std::shared_ptr<preload::GpuImage>> stack;
+  std::shared_ptr<preload::GpuImage>              target;
+  [[nodiscard]] auto open(void* window, session::Extent logical, session::Extent client) -> bool;
+  [[nodiscard]] auto finish(bool display) -> bool;
+  void               reset_state(math::Mat4 const& camera);
+  void               clear_area(graphics::Region rect);
+  [[nodiscard]] auto select_target(std::shared_ptr<preload::GpuImage> const& image) -> bool;
+  [[nodiscard]] auto push_target(std::shared_ptr<preload::GpuImage> const& image) -> bool;
+  [[nodiscard]] auto pop_target() -> bool;
+  void               reset_targets();
+  void               set_blend(unsigned mode) noexcept;
+  void               set_filter(unsigned mode) noexcept;
+  void               set_fog(bool enabled, std::uint32_t color, math::Vec2 range);
+  void               set_viewport(session::Viewport value) noexcept;
+  [[nodiscard]] auto presentation_rect(session::Extent client) const noexcept -> graphics::Region;
+  [[nodiscard]] auto screen_point(graphics::Region rect, math::Vec2 pos) const noexcept -> std::array<int, 2>;
+};
+}  // namespace engine::runtime
+
+// --- merged from engine/runtime/host.cppm ---
+
+export namespace engine::runtime {
+struct Services {
+  TextureCatalog*    textures{};
+  SoundCatalog*      sounds{};
+  GraphicsHost*      graphics{};
+  InputHost*         input{};
+  session::Camera3D* camera{};
+  session::Camera2D* camera2d{};
+  [[nodiscard]] auto ready() const noexcept -> bool;
+};
+}  // namespace engine::runtime
+
+// --- merged from engine/runtime/render_host.cppm ---
+
+export namespace engine::runtime {
+[[nodiscard]] auto skin_source() noexcept -> std::string_view;
+
+struct ShaderSource {
+  std::wstring const& key;
+  std::wstring const& label;
+  std::string const*  text{};
+};
+
+[[nodiscard]] auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> shader::BuildResult;
+
+class ShaderHost {
+  shader::ShaderInstanceState state_;
+  std::vector<TextureRef>     textures_;
+  std::vector<std::size_t>    available_;
+
+ public:
+  void technique(std::string name) { state_.technique(std::move(name)); }
+
+  void               set(std::string name, shader::ShaderParameterValue value);
+  void               texture(std::string name, TextureRef value);
+  [[nodiscard]] auto texture_at(std::string_view name) const -> TextureRef;
+  [[nodiscard]] auto bind(GraphicsHost& host, std::shared_ptr<preload::GpuEffect> const& effect, int pass) const
+    -> bool;
+  static void unbind(GraphicsHost& host);
+};
+
+struct ObjectDraw {
+  session::Primitive primitive{session::Primitive::triangles};
+  bool               list{}, sprite{};
+};
+
+struct RenderHost {
+  GraphicsHost&      graphics;
+  math::Mat4 const*  camera{};
+  bool               linear{};
+  [[nodiscard]] auto world(session::Transform3D const& transform, bool screen) const -> math::Mat4;
+  [[nodiscard]] auto
+  expand(session::SpriteList2DBuffer& buffer, session::Transform3D const& transform, ObjectDraw draw) const
+    -> session::VertexStream;
+
+  void normal(session::Transform3D const& transform, bool screen, auto submit) const {
+    auto const view = graphics.view, projection = graphics.projection;
+    auto const fog = graphics.fog.enabled;
+    if (screen) {
+      graphics.fog.enabled = false;
+      session::Transform3D::coordinate_matrices(graphics);
+    }
+    graphics.world = world(transform, screen);
+    submit();
+    if (screen) {
+      graphics.view        = view;
+      graphics.projection  = projection;
+      graphics.fog.enabled = fog;
+    }
+  }
+
+  void submit(session::VertexStream stream, TextureEntry const* texture, auto observe) const {
+    stream.linear = linear;
+    graphics.submit_draw(stream, texture, observe);
+  }
+};
+}  // namespace engine::runtime
+
+// --- merged from engine/runtime/text_host.cppm ---
+
+export namespace engine::runtime {
+struct GlyphMetrics {
+  int height{}, advance{};
+};
+
+struct GlyphSprite {
+  session::Rect        destination{}, source{};
+  TextureRef           page;
+  session::PackedColor top{}, bottom{};
+  int                  side{};
+};
+
+struct TextPlacement {
+  int                  x{}, y{};
+  math::Vec3           angle{}, scale{1, 1, 1};
+  math::Vec2           center{};
+  session::PackedColor color{0xffffffffu};
+  bool                 automatic{true};
+};
+
+struct TextBatch {
+  std::vector<GlyphSprite> sprites;
+  void                     draw(
+    RenderHost                                                          host,
+    TextPlacement const&                                                placement,
+    std::function_ref<void(session::VertexStream, TextureEntry const*)> submit
+  ) const;
+};
+
+class TextHost {
+  struct Glyph {
+    text::TextQuads         quads;
+    std::vector<TextureRef> pages;
+    int                     width{};
+  };
+
+  using Entry = std::shared_ptr<Glyph const>;
+  text::GlyphCache<Entry> cache_;
+  float                   scale_{};
+  std::uint64_t           epoch_{};
+  void                    sync(GraphicsHost& graphics);
+  [[nodiscard]] auto      glyph(
+    GraphicsHost&                                                              graphics,
+    text::GlyphCacheKey                                                        key,
+    std::function_ref<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure
+  ) -> Entry;
+
+ public:
+  void clear() { cache_.clear(); }
+
+  [[nodiscard]] auto size() const noexcept -> std::size_t { return cache_.size(); }
+
+  [[nodiscard]] auto build(
+    GraphicsHost&                                                              graphics,
+    text::TextInfo const&                                                      info,
+    text::LayoutOptions const&                                                 options,
+    std::function_ref<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure,
+    std::function_ref<void(text::Placement, TextBatch&)>                       ruby
+  ) -> TextBatch;
+};
+}  // namespace engine::runtime
+
+// --- merged from engine/runtime/mesh_host.cppm ---
+
+export namespace engine::runtime {
+enum class MeshKind : std::uint8_t { plain, skinned };
+
+struct MeshSource {
+  std::span<std::byte const> bytes;
+  std::wstring_view          directory;
+  MeshKind                   kind{};
+};
+
+struct MeshDraw {
+  RenderHost  host;
+  mesh::Pose  pose;
+  ShaderHost* shader{};
+};
+
+struct MeshAsset {
+  struct Surface {
+    session::Material material{};
+    TextureRef        texture;
+  };
+
+  struct Part {
+    int                                material{-1};
+    std::vector<session::NormalVertex> vertices;
+    session::SkinBatch                 skin;
+  };
+
+  std::vector<Surface>          surfaces;
+  std::vector<Part>             parts;
+  std::optional<mesh::Elfreina> model;
+};
+
+using MeshRef    = std::shared_ptr<MeshAsset const>;
+using MeshResult = std::expected<MeshRef, mesh::ParseError>;
+[[nodiscard]] auto parse_mesh(MeshSource source, std::function_ref<TextureRef(std::wstring const&)> texture)
+  -> MeshResult;
+
+class MeshCatalog {
+  std::map<std::wstring, std::weak_ptr<MeshAsset const>> assets_;
+  std::mutex                                             mutex_;
+
+ public:
+  [[nodiscard]] auto acquire(std::wstring const& path, std::function_ref<MeshResult()> load) -> MeshResult;
+};
+
+struct MeshInstance: session::Transform3D {
+  MeshRef              asset;
+  session::PackedColor color{0xffffffffu};
+  bool                 screen{};
+  [[nodiscard]] auto   bone(mesh::Pose pose, std::wstring_view name) const -> math::Mat4;
+  void draw(MeshDraw draw, std::function_ref<void(session::VertexStream, TextureEntry const*)> submit) const;
+};
+}  // namespace engine::runtime

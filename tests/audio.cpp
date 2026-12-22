@@ -13,7 +13,7 @@
 
 import std;
 import dnc.engine.core;
-import dnc.engine.vfs;
+import dnc.engine.core.vfs;
 
 extern "C" auto dnc_create_peak_limiter() noexcept -> IXAPO*;
 

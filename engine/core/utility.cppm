@@ -1,8 +1,8 @@
 export module dnc.engine.core.utility;
 import std;
-import dnc.engine.unicode;
-import dnc.engine.log;
-import dnc.engine.vfs;
+import dnc.engine.assets.unicode;
+import dnc.engine.core.log;
+import dnc.engine.core.vfs;
 
 export namespace engine::utility {
 [[nodiscard]] auto split(std::wstring_view source, std::wstring_view separators) -> std::vector<std::wstring>;

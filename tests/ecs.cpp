@@ -1,12 +1,11 @@
 #include "app.hpp"
 import std;
 import dnc.engine.session;
-import dnc.engine.image;
-import dnc.engine.preload;
-import dnc.engine.ecs;
-import dnc.engine.collision;
+import dnc.engine.assets.image;
+import dnc.engine.session.preload;
+import dnc.engine.sim.ecs;
 import dnc.engine.stg.game;
-import dnc.engine.math;
+import dnc.engine.core.math;
 #undef GetObject
 namespace game      = engine::stg::game;
 namespace collision = engine::collision;

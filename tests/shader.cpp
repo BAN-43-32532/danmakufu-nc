@@ -5,11 +5,11 @@
 #include <cstdio>
 
 import std;
-import dnc.engine.runtime.render_host;
+import dnc.engine.session.render_session;
 import dnc.tests.dxbc;
 import dnc.tests.pixel;
-import dnc.engine.shader;
-import dnc.engine.math;
+import dnc.engine.graphics.shader;
+import dnc.engine.core.math;
 import dnc.engine.graphics;
 import dnc.engine.core.types;
 

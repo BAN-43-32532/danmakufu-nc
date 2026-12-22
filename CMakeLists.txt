@@ -118,7 +118,7 @@ set_source_files_properties(third_party/wrappers/spdlog_bridge.cpp PROPERTIES
     CXX_SCAN_FOR_MODULES ON COMPILE_DEFINITIONS SPDLOG_NO_EXCEPTIONS)
 
 set(DNC_UPDATE_PUBLIC_KEY "981efb027b07ddb36fc80ba3913f3308f16c6ac7d409a4d15cd6c18544df98026cf49fee4f5dda133518b912a71d3fc121f9bb29f743bcfb1f9c98ad2a9616ea" CACHE STRING "ECDSA P-256 public X and Y coordinates in hex")
-set_source_files_properties(engine/update/update.cpp PROPERTIES COMPILE_DEFINITIONS
+set_source_files_properties(engine/platform/update.cpp PROPERTIES COMPILE_DEFINITIONS
     "_WIN32_WINNT=0x0A00;DNC_ENGINE_VERSION=\"${PROJECT_VERSION}\";DNC_UPDATE_PUBLIC_KEY=\"${DNC_UPDATE_PUBLIC_KEY}\"")
 # The MinGW build uses Win32 views for mapped archives. LLFIO's optional
 # mapped-file signal guard requires MSVC structured exception handling.
@@ -146,19 +146,19 @@ add_custom_target(dnc_space_check
     COMMAND python "${space_guard}" "${PROJECT_BINARY_DIR}"
     VERBATIM)
 # GCC 16.2 hits Bad file data on dnc.engine.runtime.client.gcm without -fno-module-lazy.
-set_property(SOURCE tests/replay.cpp tests/components.cpp engine/stg/information.cppm engine/stg/system.cppm engine/runtime/manager.cppm engine/stg/records.cppm engine/stg/records.cpp engine/stg/library.cppm engine/stg/library.cpp
-    APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")
+set_property(SOURCE tests/replay.cpp tests/components.cpp engine/stg/system.cppm engine/script/client.cppm engine/stg/records.cpp engine/stg/library.cpp
+ APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")
 add_library(dnc_engine STATIC)
 add_dependencies(dnc_engine dnc_space_check)
 target_link_libraries(dnc_engine PRIVATE imgui)
 # Bind native cache records to the compiler, IR, host ABI and code generator.
 set(native_signature "${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNH_ENABLE_UBSAN}")
 foreach(unit IN ITEMS engine/script/native.cpp engine/script/native.cppm engine/script/script.cppm
-        engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/value.cpp engine/script/cache.cpp
-        engine/runtime/manager.cppm engine/runtime/dx.cppm engine/runtime/dx_bindings.cpp engine/runtime/dx_registry.cpp engine/runtime/client.cpp engine/runtime/client.cppm engine/script/adapter.cppm)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${unit}")
-    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${unit}" unit_hash)
-    string(APPEND native_signature "${unit_hash}")
+ engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/value.cpp engine/script/cache.cpp
+ engine/script/client.cppm engine/session/dx.cppm engine/session/dx_bindings.cpp engine/session/dx_registry.cpp engine/script/runtime_client.cpp )
+ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${unit}")
+ file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${unit}" unit_hash)
+ string(APPEND native_signature "${unit_hash}")
 endforeach()
 string(SHA256 native_signature "${native_signature}")
 string(SUBSTRING "${native_signature}" 0 16 native_signature)
@@ -168,44 +168,44 @@ set_source_files_properties(engine/platform/dialog.cpp PROPERTIES COMPILE_DEFINI
 target_link_libraries(dnc_engine PRIVATE bcrypt shell32 spdlog llfio "$<$<PLATFORM_ID:Windows>:pathcch>")
 target_sources(dnc_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrappers FILES
-        third_party/wrappers/llfio.cppm third_party/wrappers/spdlog.cppm third_party/wrappers/sdl.cppm
-        third_party/wrappers/deflate.cppm third_party/wrappers/codecs.cppm
-        engine/platform/config_text.cppm engine/platform/config_controls.cppm
-        engine/graphics/com.cppm engine/graphics/builtin.cppm engine/graphics/vk_instance.cppm engine/shader/spirv.cppm
-        engine/update/update.cppm engine/world/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/render_types.cppm engine/stg/motion.cppm engine/stg/collision.cppm engine/stg/data.cppm engine/stg/shots.cppm engine/stg/items.cppm engine/stg/actors.cppm engine/stg/replay.cppm engine/stg/metadata.cppm engine/stg/controller.cppm
-        engine/runtime/sound.cppm engine/runtime/texture.cppm engine/runtime/input.cppm engine/runtime/graphics.cppm engine/runtime/host.cppm
-        engine/runtime/text_host.cppm
-        engine/runtime/mesh_host.cppm
-        engine/runtime/render_host.cppm
-        engine/runtime/script_host.cppm
-        engine/runtime/drawables.cppm engine/runtime/entities.cppm engine/runtime/dx.cppm engine/runtime/objects.cppm engine/runtime/manager.cppm engine/runtime/client.cppm engine/stg/information.cppm engine/stg/system.cppm engine/stg/records.cppm engine/stg/library.cppm engine/stg/game.cppm
-        engine/runtime/vfs_host.cppm
-        engine/script/dx_objects.cppm engine/script/adapter.cppm
-        engine/config/config.cppm engine/platform/input_map.cppm engine/core/utility.cppm engine/core/record.cppm
-        engine/session/render_objects.cppm engine/script/client.cppm engine/core/runtime.cppm engine/text/layout.cppm engine/shader/state.cppm engine/mesh/elfreina.cppm engine/stg/session.cppm engine/script/file.cppm engine/session/scene.cppm engine/session/geometry.cppm engine/session/render_session.cppm engine/session/preload.cppm engine/session/presentation.cppm
-        engine/script/native.cppm engine/script/script.cppm engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/ecs/ecs.cppm engine/collision/collision.cppm engine/simd/simd.cppm engine/core/pacing.cppm engine/core/callback.cppm engine/core/file.cppm engine/core/type.cppm engine/vfs/vfs.cppm engine/jobs/jobs.cppm engine/core/log.cppm engine/core/diag.cppm engine/text/unicode.cppm engine/audio/limiter.cppm engine/audio/audio.cppm engine/core/context.cppm
-        engine/platform/order.cppm engine/platform/platform.cppm engine/math/math.cppm engine/mesh/mesh.cppm engine/image/image.cppm engine/graphics/graphics.cppm engine/graphics/overlay.cppm
-        engine/text/text.cppm engine/shader/shader.cppm
-    PRIVATE third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/update/update.cpp engine/script/native.cpp engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/math/elementary.cpp engine/ecs/ecs.cpp engine/collision/collision.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
+ third_party/wrappers/llfio.cppm third_party/wrappers/spdlog.cppm third_party/wrappers/sdl.cppm
+ third_party/wrappers/deflate.cppm third_party/wrappers/codecs.cppm
+ engine/platform/config_text.cppm engine/platform/config_controls.cppm
+ engine/graphics/com.cppm engine/graphics/builtin.cppm engine/graphics/vk_instance.cppm engine/graphics/spirv.cppm
+ engine/platform/update.cppm engine/sim/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/render_types.cppm engine/stg/actors.cppm engine/stg/data.cppm engine/stg/shots.cppm engine/stg/replay.cppm engine/stg/metadata.cppm engine/stg/controller.cppm
+ engine/audio/sound.cppm engine/session/render_session.cppm engine/session/input.cppm 
+ 
+ 
+ 
+ engine/script/client.cppm
+ engine/session/entities.cppm engine/session/dx.cppm engine/stg/system.cppm engine/stg/game.cppm
+ engine/session/vfs_host.cppm
+ 
+ engine/core/config.cppm engine/platform/input_map.cppm engine/core/utility.cppm engine/core/record.cppm
+ engine/core/runtime.cppm engine/assets/text.cppm engine/graphics/shader_state.cppm engine/assets/elfreina.cppm engine/script/file.cppm engine/session/preload.cppm engine/session/presentation.cppm
+ engine/script/native.cppm engine/script/script.cppm engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/sim/ecs.cppm engine/simd/simd.cppm engine/core/pacing.cppm engine/core/callback.cppm engine/core/types.cppm engine/core/vfs.cppm engine/core/jobs.cppm engine/core/log.cppm engine/core/diag.cppm engine/assets/unicode.cppm engine/audio/limiter.cppm engine/audio/audio.cppm engine/core/core.cppm
+ engine/platform/order.cppm engine/platform/platform.cppm engine/core/math.cppm engine/assets/mesh.cppm engine/assets/image.cppm engine/graphics/graphics.cppm engine/graphics/overlay.cppm
+ engine/graphics/shader.cppm
+ PRIVATE third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/platform/update.cpp engine/script/native.cpp engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/core/elementary.cpp engine/sim/ecs.cpp engine/sim/collision.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/assets/mesh.cpp engine/core/vfs.cpp engine/core/jobs.cpp engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp engine/assets/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/order.cpp engine/platform/dialog.cpp engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/stg/motion.cpp engine/stg/collision.cpp engine/stg/data.cpp engine/stg/shots.cpp engine/stg/items.cpp engine/stg/actors.cpp engine/stg/replay.cpp engine/stg/metadata.cpp engine/stg/controller.cpp
-        engine/runtime/sound.cpp engine/runtime/texture.cpp engine/runtime/input.cpp engine/runtime/graphics.cpp engine/runtime/host.cpp
-        engine/runtime/text_host.cpp
-        engine/runtime/mesh_host.cpp
-        engine/runtime/render_host.cpp
-        engine/runtime/script_host.cpp
-        engine/runtime/drawables.cpp
-        engine/runtime/entities.cpp
-        engine/runtime/dx.cpp engine/runtime/dx_bindings.cpp engine/runtime/dx_registry.cpp
-        engine/runtime/client.cpp engine/stg/records.cpp engine/stg/library.cpp
+        engine/audio/sound.cpp engine/session/texture.cpp engine/session/input.cpp engine/session/graphics_host.cpp engine/session/host.cpp
+        engine/session/text_host.cpp
+        engine/session/mesh_host.cpp
+        engine/session/render_host.cpp
+        engine/script/script_host.cpp
+        engine/session/drawables.cpp
+        engine/session/entities.cpp
+        engine/session/dx.cpp engine/session/dx_bindings.cpp engine/session/dx_registry.cpp
+        engine/script/runtime_client.cpp engine/stg/records.cpp engine/stg/library.cpp
         engine/stg/game_scripts.cpp engine/stg/game_combat.cpp engine/stg/game_bullets.cpp engine/stg/game_play.cpp
         engine/stg/stg_control_bindings.cpp engine/stg/stg_stage_bindings.cpp engine/stg/stg_package_bindings.cpp
         engine/stg/stg_registry.cpp
-        engine/runtime/vfs_host.cpp
-        engine/script/dx_objects.cpp
-        engine/config/config.cpp engine/platform/input_map.cpp engine/core/utility.cpp engine/core/record.cpp
-        engine/session/render_objects.cpp engine/script/client.cpp engine/core/runtime.cpp engine/text/layout.cpp engine/shader/state.cpp engine/mesh/elfreina.cpp engine/stg/session.cpp engine/script/file.cpp engine/session/scene.cpp engine/session/geometry.cpp engine/session/render_session.cpp engine/session/preload.cpp engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/overlay.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
-        engine/shader/spirv.cpp engine/shader/cache.cpp engine/shader/validate.cpp)
+        engine/session/vfs_host.cpp
+        engine/session/dx_objects.cpp
+        engine/core/config.cpp engine/platform/input_map.cpp engine/core/utility.cpp engine/core/record.cpp
+        engine/session/render_objects.cpp engine/script/client.cpp engine/core/runtime.cpp engine/assets/layout.cpp engine/graphics/shader_state.cpp engine/assets/elfreina.cpp engine/stg/session.cpp engine/script/file.cpp engine/session/scene.cpp engine/session/geometry.cpp engine/session/render_session.cpp engine/session/preload.cpp engine/assets/image.cpp engine/graphics/probe.cpp engine/graphics/overlay.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/assets/text.cpp engine/graphics/shader.cpp
+        engine/graphics/spirv.cpp engine/graphics/shader_cache.cpp engine/graphics/shader_validate.cpp)
 target_include_directories(dnc_engine SYSTEM PRIVATE third_party/xsimd/include)
 set(isa_scalar -fno-tree-vectorize)
 set(isa_sse2 -msse2)
@@ -243,11 +243,11 @@ foreach(isa IN ITEMS scalar sse2 sse41 avx2 avx512)
             COMPILE_OPTIONS "-fno-lto;-ffp-contract=off;${isa_${isa}};${${kind}_${isa}}")
     endforeach()
 endforeach()
-set_source_files_properties(engine/image/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/text/text.cpp engine/shader/shader.cpp
+set_source_files_properties(engine/assets/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/assets/text.cpp engine/graphics/shader.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/graphics/vk_instance.cppm engine/graphics/probe.cpp engine/graphics/vulkan.cpp
     PROPERTIES COMPILE_OPTIONS "-isystem${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/src/video/khronos")
-set_source_files_properties(engine/jobs/jobs.cpp PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00")
+set_source_files_properties(engine/core/jobs.cpp PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnc_engine
     PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:NOMINMAX;WIN32_LEAN_AND_MEAN>"

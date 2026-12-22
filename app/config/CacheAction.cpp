@@ -3,8 +3,8 @@
 #include <windows.h>
 import std;
 #include "CacheAction.hpp"
-import dnc.engine.unicode;
-import dnc.engine.diag;
+import dnc.engine.assets.unicode;
+import dnc.engine.core.diag;
 
 namespace {
 bool recognized(std::wstring_view name, bool shader) {

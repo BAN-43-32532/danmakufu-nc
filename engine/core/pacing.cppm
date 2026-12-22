@@ -1,4 +1,4 @@
-export module dnc.engine.pacing;
+export module dnc.engine.core.pacing;
 import std;
 import dnc.engine.core.types;
 

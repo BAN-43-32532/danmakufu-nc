@@ -1,4 +1,4 @@
-export module dnc.engine.callback;
+export module dnc.engine.core.callback;
 import std;
 
 export namespace engine {

@@ -1,0 +1,329 @@
+module dnc.engine.sim.ecs;
+import std;
+
+namespace engine::collision {
+auto intersect(Circle const& a, Circle const& b) noexcept -> bool {
+  auto const x = a.x - b.x, y = a.y - b.y, r = a.r + b.r;
+  return x * x + y * y <= r * r;
+}
+
+auto intersect(Circle const& c, Segment const& s) noexcept -> bool {
+  auto const x = c.x - s.x, y = c.y - s.y, u = c.x - s.u, v = c.y - s.v;
+  if (c.r >= std::sqrt(x * x + y * y) || c.r >= std::sqrt(u * u + v * v)) return true;
+  if (s.dx * x + s.dy * y < 0. || (-s.dx) * u + (-s.dy) * v < 0. || s.length <= 0.) return false;
+  auto const d  = x * s.unit_x + y * s.unit_y;
+  auto const rx = x - d * s.unit_x, ry = y - d * s.unit_y;
+  return std::sqrt(rx * rx + ry * ry) < s.width + c.r;
+}
+
+auto bounds(Circle const& c) noexcept -> Box { return {c.x - c.r, c.y - c.r, c.x + c.r, c.y + c.r}; }
+
+auto bounds(Segment const& s) noexcept -> Box {
+  return {
+    std::min(s.x, s.u) - s.width,
+    std::min(s.y, s.v) - s.width,
+    std::max(s.x, s.u) + s.width,
+    std::max(s.y, s.v) + s.width
+  };
+}
+
+auto clipped(Box b, double width) noexcept -> Box {
+  auto const pixel = [&](double v) {
+    auto const p = std::clamp(v, 0., width);
+    return p <= std::numeric_limits<int>::max() ? static_cast<double>(static_cast<int>(p)) : std::trunc(p);
+  };
+  return {pixel(b.left), pixel(b.top), pixel(b.right), pixel(b.bottom)};
+}
+
+auto accepts(Box b, Box domain) noexcept -> bool {
+  return std::isfinite(b.left)
+      && std::isfinite(b.top)
+      && std::isfinite(b.right)
+      && std::isfinite(b.bottom)
+      && b.left <= b.right
+      && b.top <= b.bottom
+      && b.right >= domain.left
+      && b.bottom >= domain.top
+      && b.left <= domain.right
+      && b.top <= domain.bottom;
+}
+
+namespace {
+constexpr auto capacity = simd::capacity;
+constexpr auto margin   = 100.;
+constexpr auto invalid  = std::numeric_limits<Id>::max();
+
+auto overlap(Box a, Box b) noexcept -> bool {
+  return a.right >= b.left && a.left <= b.right && a.top <= b.bottom && a.bottom >= b.top;
+}
+
+// A pixel of slack protects tangencies at the truncated Woo registration boundary.
+auto padded(Box b) noexcept -> Box { return {b.left - 1., b.top - 1., b.right + 1., b.bottom + 1.}; }
+}  // namespace
+
+Frame::Frame(Extent size, double pitch):
+  scratch_(std::make_unique<Scratch>()),
+  width_(size.width),
+  pitch_(pitch),
+  field_{-margin, -margin, size.width + margin, size.height + margin} {}
+
+auto Frame::Columns::clear() noexcept -> void {
+  entries.clear();
+  registration.clear();
+  circle_ids.clear();
+  line_ids.clear();
+  lines.clear();
+}
+
+auto Frame::clear() noexcept -> void {
+  for (auto& space: spaces_) {
+    space.a.clear();
+    space.b.clear();
+  }
+  ++changes_;
+}
+
+auto Frame::columns(Channel channel, Side side) noexcept -> Columns& {
+  auto& space = spaces_[std::to_underlying(channel)];
+  return side == Side::a ? space.a : space.b;
+}
+
+auto Frame::Columns::circle(Id i) const noexcept -> Circle {
+  auto const& block = circles[i / capacity];
+  return {block.x[i % capacity], block.y[i % capacity], block.r[i % capacity]};
+}
+
+auto Frame::Columns::write(Id i, Circle c) noexcept -> void {
+  auto& block           = circles[i / capacity];
+  block.x[i % capacity] = c.x;
+  block.y[i % capacity] = c.y;
+  block.r[i % capacity] = c.r;
+}
+
+auto Frame::Columns::box(Id i) const noexcept -> Box {
+  auto const& e = entries[i];
+  return padded(e.shape == ShapeKind::circle ? bounds(circle(e.index)) : bounds(lines[e.index]));
+}
+
+auto Frame::register_box(Channel channel, Side side, Box box, RectDomainCheck check) -> TargetIndex {
+  auto&      lane   = columns(channel, side);
+  auto const square = Box{-margin, -margin, width_ + margin, width_ + margin};
+  if (!(width_ > 0.) || !std::isfinite(width_) || lane.entries.size() >= invalid || !accepts(box, box))
+    return {channel, side, invalid};
+  // Finite ordered boxes clipped to the Woo square always fit its margin.
+  // Keep raw registration bounds immutable and defer pixel conversion to hits.
+  if (check == RectDomainCheck::raw) {
+    if (!accepts(box, square)) return {channel, side, invalid};
+  }
+  lane.registration.push_back(box);
+  ++changes_;
+  return {channel, side, static_cast<Id>(lane.entries.size())};
+}
+
+auto Frame::push_circle(Channel channel, Side side, Circle c, OwnerRef owner, RectDomainCheck check) -> TargetIndex {
+  auto const target = register_box(channel, side, bounds(c), check);
+  if (!target.valid()) return target;
+  auto&      lane = columns(channel, side);
+  auto const i    = static_cast<Id>(lane.circle_ids.size());
+  if (i / capacity == lane.circles.size()) lane.circles.emplace_back();
+  lane.write(i, c);
+  lane.circle_ids.push_back(target.order_index);
+  lane.entries.push_back({owner, i, ShapeKind::circle});
+  if (
+    channel == Channel::player_shot_enemy
+    && side == Side::b
+    && owner.target_type == TargetType::enemy
+    && owner.kind == OwnerKind::legacy_slot
+  )
+    next_.push_back({owner.id, c.x, c.y});
+  return target;
+}
+
+auto Frame::push_line(Channel channel, Side side, Segment const& line, OwnerRef owner, RectDomainCheck check)
+  -> TargetIndex {
+  if (!std::isfinite(line.length) || !std::isfinite(line.u) || !std::isfinite(line.v) || line.width < 0.)
+    return {channel, side, invalid};
+  auto const target = register_box(channel, side, bounds(line), check);
+  if (!target.valid()) return target;
+  auto& lane = columns(channel, side);
+  lane.entries.push_back({owner, static_cast<Id>(lane.lines.size()), ShapeKind::line});
+  lane.line_ids.push_back(target.order_index);
+  lane.lines.push_back(line);
+  return target;
+}
+
+auto Frame::update(TargetIndex target, Circle c) -> std::expected<void, Error> {
+  auto& lane = columns(target.channel, target.side);
+  if (target.order_index >= lane.entries.size()) return std::unexpected(Error::invalid_target);
+  auto const& e = lane.entries[target.order_index];
+  if (e.shape != ShapeKind::circle || !accepts(bounds(c), bounds(c))) return std::unexpected(Error::invalid_shape);
+  lane.write(e.index, c);
+  ++changes_;
+  return {};
+}
+
+auto Frame::update(TargetIndex target, Segment const& line) -> std::expected<void, Error> {
+  auto& lane = columns(target.channel, target.side);
+  if (target.order_index >= lane.entries.size()) return std::unexpected(Error::invalid_target);
+  auto const& e = lane.entries[target.order_index];
+  if (
+    e.shape != ShapeKind::line || !std::isfinite(line.length) || line.width < 0. || !accepts(bounds(line), bounds(line))
+  )
+    return std::unexpected(Error::invalid_shape);
+  // Segment has immutable derived fields. Replace the whole value together.
+  auto const copy = line;
+  auto*      dest = &lane.lines[e.index];
+  std::destroy_at(dest);
+  std::construct_at(dest, copy);
+  ++changes_;
+  return {};
+}
+
+auto Frame::build(Space const& space) -> bool {
+  auto const rows = space.a.entries.size(), cols = space.b.entries.size();
+  if (rows <= 4 || cols <= 4) return false;
+  auto const pairs     = rows * cols;
+  // Up to four links per typical footprint plus a 64-bit deduplication mask.
+  auto const estimated = 4 * cols + rows * (4 + (cols + 63) / 64);
+  // Contiguous circle tests need no gather. Budget two four-lane batches
+  // per scattered grid operation. Mixed shapes also pay for projections.
+  auto const batch     = space.a.lines.empty() && space.b.lines.empty() ? 8u : 1u;
+  if (estimated >= pairs / batch) return false;
+  auto&      grid  = scratch_->grid;
+  auto const heads = cols * (sizeof(Box) / sizeof(Id));
+  auto const links = std::min(pairs, 4 * (rows + cols));
+  if (!grid.configure(pitch_, field_, std::min(heads, pairs - estimated))) {
+    stats_.budget_exceeded = true;
+    return false;
+  }
+  grid.reset();
+  for (Id i = 0; i < cols; ++i) {
+    if (!grid.append(space.b.box(i), links)) {
+      stats_.budget_exceeded = true;
+      return false;
+    }
+  }
+  return true;
+}
+
+// Compute the old depth-first visit rank only for hits. At four levels
+// the successive child subtrees contain 85, 21, 5 and 1 visits.
+auto Frame::key(Space const& space, Id a, Id b) const noexcept -> Key {
+  struct Rank {
+    Id visit{}, depth{};
+  };
+
+  auto const rank = [&](Box box) {
+    box              = clipped(box, width_);
+    auto const coord = [&](double p) {
+      auto const shifted = static_cast<float>(static_cast<float>(p) + margin);
+      return static_cast<Id>(std::clamp(shifted / ((width_ + 2 * margin) / 16.), 0., 15.));
+    };
+    auto const x = coord(box.left), y = coord(box.top);
+    auto const diff = (x ^ coord(box.right)) | (y ^ coord(box.bottom));
+    Rank       r;
+    for (Id mask = 8, step = 85; mask > diff; mask >>= 1u, step >>= 2u) {
+      auto const child = ((x & mask) ? 1u : 0u) + ((y & mask) ? 2u : 0u);
+      r.visit         += 1 + child * step;
+      ++r.depth;
+    }
+    return r;
+  };
+  auto const x = rank(space.a.registration[a]), y = rank(space.b.registration[b]);
+  if (x.depth < y.depth) return {y.visit, 1, x.depth, a, b};
+  if (y.depth < x.depth) return {x.visit, 2, y.depth, b, a};
+  return {x.visit, 0, 0, a, b};
+}
+
+auto Frame::gather(Channel channel, simd::Plan const& plan, std::optional<Key> cursor) -> void {
+  auto& s = *scratch_;
+  s.pairs.clear();
+  auto const& space = spaces_[std::to_underlying(channel)];
+  auto const& a     = space.a;
+  auto const& b     = space.b;
+  if (a.entries.empty() || b.entries.empty()) return;
+  auto const emit = [&](Id i, Id j) {
+    auto const order = key(space, i, j);
+    if (!cursor || order > *cursor) s.pairs.push_back({order, i, j});
+  };
+  auto const batch = [&](Columns const& rows, Id row, simd::Circles const& circles, std::size_t count, auto send) {
+    auto const& e      = rows.entries[row];
+    stats_.candidates += count;
+    ++stats_.batches;
+    if (e.shape == ShapeKind::circle) plan.circles(circles, rows.circle(e.index), s.hits, count);
+    else plan.chain(circles, std::span(&rows.lines[e.index], 1), s.hits, count);
+    for (std::size_t k = 0; k < s.hits.count; ++k) send(s.hits.ids[k]);
+  };
+  auto const direct = [&](bool reverse) {
+    auto const& rows = reverse ? b : a;
+    auto const& cols = reverse ? a : b;
+    for (auto row: rows.line_ids) {
+      auto const  query = rows.box(row);
+      std::size_t n     = 0;
+      auto const  flush = [&] {
+        if (n)
+          batch(rows, row, s.batch, n, [&](Id k) {
+            auto const col = s.indices[k];
+            if (reverse) emit(col, row);
+            else emit(row, col);
+          });
+        n = 0;
+      };
+      for (Id j = 0; j < cols.circle_ids.size(); ++j) {
+        auto const c = cols.circle(j);
+        if (!overlap(query, padded(bounds(c)))) continue;
+        s.indices[n] = cols.circle_ids[j];
+        s.batch.x[n] = c.x;
+        s.batch.y[n] = c.y;
+        s.batch.r[n] = c.r;
+        if (++n == capacity) flush();
+      }
+      flush();
+    }
+  };
+  stats_.indexed = build(space);
+  if (!stats_.indexed) {
+    auto const  reverse = b.circle_ids.size() < a.circle_ids.size();
+    auto const& rows    = reverse ? b : a;
+    auto const& cols    = reverse ? a : b;
+    for (auto row: rows.circle_ids) {
+      for (std::size_t base = 0; base < cols.circle_ids.size(); base += capacity) {
+        auto const count = std::min(capacity, cols.circle_ids.size() - base);
+        batch(rows, row, cols.circles[base / capacity], count, [&](Id k) {
+          auto const col = cols.circle_ids[base + k];
+          if (reverse) emit(col, row);
+          else emit(row, col);
+        });
+      }
+    }
+    direct(false);
+    direct(true);
+  } else {
+    for (Id i = 0; i < a.entries.size(); ++i) {
+      auto const& row        = a.entries[i];
+      auto const  candidates = s.grid.query(a.box(i));
+      std::size_t n          = 0;
+      auto const  flush      = [&] {
+        if (n) batch(a, i, s.batch, n, [&](Id k) { emit(i, s.indices[k]); });
+        n = 0;
+      };
+      for (auto j: candidates) {
+        auto const& e = b.entries[j];
+        if (e.shape == ShapeKind::line) {
+          ++stats_.candidates;
+          if (row.shape == ShapeKind::circle && intersect(a.circle(row.index), b.lines[e.index])) emit(i, j);
+          continue;
+        }
+        auto const c = b.circle(e.index);
+        s.indices[n] = j;
+        s.batch.x[n] = c.x;
+        s.batch.y[n] = c.y;
+        s.batch.r[n] = c.r;
+        if (++n == capacity) flush();
+      }
+      flush();
+    }
+  }
+  std::ranges::sort(s.pairs, {}, &Pair::key);
+}
+}  // namespace engine::collision

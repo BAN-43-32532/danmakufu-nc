@@ -1,14 +1,13 @@
 #include <cstdio>
 #include <cstdlib>
-import dnc.engine.runtime.graphics;
-import dnc.engine.render_session;
+import dnc.engine.session.render_session;
 import std;
 import dnc.engine.graphics;
-import dnc.engine.image;
+import dnc.engine.assets.image;
 import dnc.engine.platform;
-import dnc.engine.preload;
-import dnc.engine.content;
-import dnc.engine.jobs;
+import dnc.engine.session.preload;
+import dnc.engine.session.content;
+import dnc.engine.core.jobs;
 
 namespace {
 auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {

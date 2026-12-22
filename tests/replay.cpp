@@ -3,13 +3,12 @@
 #include <cstring>
 #include <windows.h>
 #undef GetUserName
-import dnc.engine.file;
+import dnc.engine.core.types;
 import dnc.engine.core.record;
 import dnc.engine.core.utility;
-import dnc.engine.runtime.client;
-import dnc.engine.stg.library;
-import dnc.engine.stg.records;
-import dnc.engine.config;
+import dnc.engine.script.client;
+import dnc.engine.stg.system;
+import dnc.engine.core.config;
 using engine::stg::ReplayInformation;
 using engine::stg::ReplayInformationManager;
 using engine::stg::ScriptInformation;

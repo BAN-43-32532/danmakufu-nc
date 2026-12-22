@@ -6,9 +6,9 @@ module;
 // CNG declarations require the Windows base types.
 #include <bcrypt.h>
 
-module dnc.engine.native;
+module dnc.engine.script.native;
 import std;
-import dnc.engine.jobs;
+import dnc.engine.core.jobs;
 import dnc.engine.script;
 
 namespace engine::script {

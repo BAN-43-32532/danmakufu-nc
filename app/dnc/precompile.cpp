@@ -1,8 +1,8 @@
 #include "app.hpp"
-import dnc.engine.unicode;
-import dnc.engine.vfs;
-import dnc.engine.shader;
-import dnc.engine.diag;
+import dnc.engine.assets.unicode;
+import dnc.engine.core.vfs;
+import dnc.engine.graphics.shader;
+import dnc.engine.core.diag;
 
 namespace {
 namespace fs = std::filesystem;

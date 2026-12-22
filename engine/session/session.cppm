@@ -1,12 +1,12 @@
 export module dnc.engine.session;
 import std;
 export import dnc.engine.core;
-export import dnc.engine.content;
-export import dnc.engine.native;
+export import dnc.engine.session.content;
+export import dnc.engine.script.native;
 export import dnc.engine.platform;
-export import dnc.engine.presentation;
-export import dnc.engine.overlay;
-export import dnc.engine.world;
+export import dnc.engine.session.presentation;
+export import dnc.engine.graphics.overlay;
+export import dnc.engine.sim.world;
 
 export namespace engine::session {
 static_assert(

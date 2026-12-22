@@ -1,4 +1,4 @@
-module dnc.engine.stg.session;
+module dnc.engine.stg.controller;
 import std;
 import dnc.engine.stg.replay;
 import dnc.engine.stg.metadata;

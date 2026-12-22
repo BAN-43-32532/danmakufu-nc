@@ -1,6 +1,6 @@
-module dnc.engine.render_session;
-import dnc.engine.file;
-import dnc.engine.vfs;
+module dnc.engine.session.render_session;
+import dnc.engine.core.types;
+import dnc.engine.core.vfs;
 
 namespace engine::session {
 namespace {

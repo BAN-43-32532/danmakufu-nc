@@ -1,8 +1,7 @@
-module dnc.engine.geometry;
+module dnc.engine.session.render_session;
 import std;
-import dnc.engine.math;
-import dnc.engine.render_types;
-import dnc.engine.render_session;
+import dnc.engine.core.math;
+import dnc.engine.session.render_types;
 
 namespace engine::session {
 namespace {

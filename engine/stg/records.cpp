@@ -1,4 +1,4 @@
-module dnc.engine.stg.records;
+module dnc.engine.stg.system;
 import dnc.engine.platform.input_map;
 
 namespace engine::stg {

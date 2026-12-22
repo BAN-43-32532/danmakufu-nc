@@ -2,9 +2,9 @@ module;
 #ifdef _WIN32
 #  include <cstdlib>
 #endif
-module dnc.engine.preload;
+module dnc.engine.session.preload;
 import std;
-import dnc.engine.unicode;
+import dnc.engine.assets.unicode;
 
 namespace engine::preload {
 auto Queue::start(

@@ -6,7 +6,7 @@
 #include <SDL3/SDL_main.h>
 
 import dnc.engine.platform;
-import dnc.engine.update;
+import dnc.engine.platform.update;
 
 extern "C" {
 __declspec(dllexport) DWORD NvOptimusEnablement                  = 1;

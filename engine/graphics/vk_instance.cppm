@@ -5,9 +5,9 @@ module;
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
 #include <vulkan/vulkan_win32.h>
-export module dnc.engine.vk_instance;
+export module dnc.engine.graphics.vk_instance;
 import std;
-import dnc.engine.file;
+import dnc.engine.core.types;
 
 export namespace engine::graphics::vk {
 enum class Preference : std::uint8_t { automatic, high_performance, integrated };

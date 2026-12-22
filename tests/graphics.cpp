@@ -7,13 +7,13 @@
 import std;
 import dnc.tests.pixel;
 import dnc.engine.core.types;
-import dnc.engine.math;
-import dnc.engine.image;
+import dnc.engine.core.math;
+import dnc.engine.assets.image;
 import dnc.engine.graphics;
-import dnc.engine.presentation;
+import dnc.engine.session.presentation;
 import dnc.engine.platform;
-import dnc.engine.shader;
-import dnc.engine.text;
+import dnc.engine.graphics.shader;
+import dnc.engine.assets.text;
 
 namespace {
 using namespace engine;

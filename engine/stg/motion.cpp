@@ -1,9 +1,9 @@
-module dnc.engine.stg.motion;
+module dnc.engine.stg.actors;
 import std;
-import dnc.engine.math;
+import dnc.engine.core.math;
 import dnc.engine.simd;
-import dnc.engine.ecs;
-import dnc.engine.world;
+import dnc.engine.sim.ecs;
+import dnc.engine.sim.world;
 
 namespace engine::stg {
 namespace {

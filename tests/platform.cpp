@@ -7,7 +7,7 @@
 #include <windows.h>
 
 import std;
-import dnc.engine.render_session;
+import dnc.engine.session.render_session;
 import dnc.engine.platform;
 
 namespace {

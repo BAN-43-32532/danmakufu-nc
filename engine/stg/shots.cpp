@@ -1,6 +1,6 @@
 module dnc.engine.stg.shots;
 import std;
-import dnc.engine.math;
+import dnc.engine.core.math;
 import dnc.engine.simd;
 
 namespace engine::stg {

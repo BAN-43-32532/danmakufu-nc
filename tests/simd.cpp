@@ -5,8 +5,8 @@
 #include <quadmath.h>
 import std;
 import dnc.engine.simd;
-import dnc.engine.jobs;
-import dnc.engine.math;
+import dnc.engine.core.jobs;
+import dnc.engine.core.math;
 
 extern "C" double cr_pow(double, double);
 

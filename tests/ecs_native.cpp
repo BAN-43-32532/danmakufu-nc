@@ -8,22 +8,20 @@
 
 import std;
 import dnc.engine.session;
-import dnc.engine.image;
-import dnc.engine.preload;
-import dnc.engine.ecs;
-import dnc.engine.collision;
+import dnc.engine.assets.image;
+import dnc.engine.session.preload;
+import dnc.engine.sim.ecs;
 import dnc.engine.stg.game;
-import dnc.engine.math;
-import dnc.engine.world;
-import dnc.engine.jobs;
+import dnc.engine.core.math;
+import dnc.engine.sim.world;
+import dnc.engine.core.jobs;
 import dnc.engine.simd;
-import dnc.engine.file;
+import dnc.engine.core.types;
 import dnc.engine.core.utility;
-import dnc.engine.runtime.client;
-import dnc.engine.runtime.vfs_host;
+import dnc.engine.script.client;
+import dnc.engine.session.vfs_host;
 import dnc.engine.script;
 import dnc.engine.script.vm;
-import dnc.engine.script.adapter;
 
 namespace game=engine::stg::game;
 namespace collision=engine::collision;
@@ -684,7 +682,11 @@ void stage_bindings() {
   check(RegistryProbe<StgStagePlayerScript>{}.functions(16)==12);
   auto const& entries = stage.entries();
   auto const first = entries.size() - 267;
-  check(entries[first].name == "SaveCommonDataAreaToReplayFile");
+  auto const stage_fns = std::span(entries).subspan(first, 185);
+  check(
+    std::ranges::is_sorted(stage_fns, {}, &engine::script::NativeFunction::name)
+    && std::ranges::any_of(stage_fns, [](auto const& fn) { return fn.name == "SaveCommonDataAreaToReplayFile"; })
+  );
   check(entries[first + 185].name == "SCREEN_WIDTH" && entries[first + 185].number == 640);
   unsigned numeric = 0, patterns = 0;
   for (auto const& fn : std::span(entries).subspan(first, 185)) {

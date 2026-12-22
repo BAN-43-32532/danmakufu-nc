@@ -10,8 +10,8 @@ module;
 
 module dnc.engine.platform;
 import std;
-import dnc.engine.file;
-import dnc.engine.unicode;
+import dnc.engine.core.types;
+import dnc.engine.assets.unicode;
 
 namespace engine::platform {
 namespace {

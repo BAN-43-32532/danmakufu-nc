@@ -6,14 +6,14 @@ import std;
 #include "../app/dnc/diagnostics.hpp"
 import dnc.engine.script;
 import dnc.engine.script.host;
-import dnc.engine.jobs;
+import dnc.engine.core.jobs;
 import dnc.engine.script.bind;
-import dnc.engine.math;
-import dnc.engine.runtime.dx;
+import dnc.engine.core.math;
+import dnc.engine.session.dx;
 import dnc.engine.script.vm;
-import dnc.engine.runtime.vfs_host;
+import dnc.engine.session.vfs_host;
 import dnc.engine.core.utility;
-import dnc.engine.native;
+import dnc.engine.script.native;
 
 namespace fixture {
 using namespace engine::script;

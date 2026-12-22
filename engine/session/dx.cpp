@@ -1,0 +1,72 @@
+module dnc.engine.session.dx;
+import std;
+import dnc.engine.core.vfs;
+import dnc.engine.core.utility;
+import dnc.engine.script.vm;
+
+namespace engine::dx {
+auto argb(int alpha, int red, int green, int blue) noexcept -> std::uint32_t {
+  return (static_cast<unsigned>(alpha) << 24U)
+       | ((static_cast<unsigned>(red) & 255U) << 16U)
+       | ((static_cast<unsigned>(green) & 255U) << 8U)
+       | (static_cast<unsigned>(blue) & 255U);
+}
+
+auto square(int n) noexcept -> double { return static_cast<double>(n) * n; }
+
+Image dx_texture(Ports const& ports, runtime::TextureRef data) {
+  auto result    = std::make_unique<Texture>();
+  result->device = ports.textures;
+  result->data   = std::move(data);
+  return result;
+}
+
+Effect dx_shader(Ports const& ports) {
+  auto result    = std::make_unique<Shader>();
+  result->device = ports.shaders;
+  return result;
+}
+
+std::shared_ptr<Mesh> dx_mesh(Ports const& ports, bool skinned) {
+  auto result     = std::make_unique<Mesh>();
+  result->device  = ports.graphics;
+  result->skinned = skinned;
+  return result;
+}
+
+bool dx_directory(Ports const&, std::wstring const& path) {
+  auto dir = utility::PathProperty::GetFileDirectory(path);
+  return dir.empty() || vfs::create_directories(dir);
+}
+
+int dx_text_width(Ports const& ports, std::wstring const& text) {
+  if (ports.fonts && ports.fonts->units) return (*ports.fonts->units)(text);
+  int count{};
+  for (auto c: text) {
+    if (count > std::numeric_limits<int>::max() - 2) break;
+    count += c < 128 || (c >= 0xff61 && c <= 0xff9f) ? 1 : 2;
+  }
+  return count;
+}
+
+DxScript::DxScript(runtime::ClientServices services): ScriptClientBase(services) { register_dx_bindings(*this); }
+
+DxScript::DxScript(Device& context): DxScript(context.client) { connect(context); }
+
+DxScript::DxScript(Ports const& adapters): ScriptClientBase(runtime::ClientServices{}), ports_(adapters) {
+  register_dx_bindings(*this);
+}
+
+void DxScript::connect(Device& context) {
+  ports_              = {&context, &context, &context, &context, &context, &context, context.services};
+  objManager_->device = &context;
+}
+
+DxScript::~DxScript() { clear_resources(); }
+
+int DxScript::AddObject(Entry const& obj, bool active) {
+  if (!obj) return ID_INVALID;
+  obj->idScript_ = idScript_;
+  return Objects().AddObject(obj, active);
+}
+}  // namespace engine::dx

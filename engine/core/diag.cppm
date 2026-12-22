@@ -1,4 +1,4 @@
-export module dnc.engine.diag;
+export module dnc.engine.core.diag;
 import std;
 import dnc.engine.core.types;
 

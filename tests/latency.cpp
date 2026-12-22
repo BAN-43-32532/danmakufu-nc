@@ -7,7 +7,7 @@
 import std;
 import dnc.engine.platform;
 import dnc.engine.graphics;
-import dnc.engine.math;
+import dnc.engine.core.math;
 
 namespace {
 using namespace engine::platform;

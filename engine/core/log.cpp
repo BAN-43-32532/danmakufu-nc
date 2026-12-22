@@ -4,11 +4,11 @@ module;
 #  include <windows.h>
 #endif
 
-module dnc.engine.log;
+module dnc.engine.core.log;
 import std;
 import dnc.vendor.spdlog;
-import dnc.engine.file;
-import dnc.engine.unicode;
+import dnc.engine.core.types;
+import dnc.engine.assets.unicode;
 
 namespace engine::log {
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)

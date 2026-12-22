@@ -3,9 +3,9 @@ module;
 #include <imgui.h>
 #include <SDL3/SDL.h>
 
-module dnc.engine.overlay;
+module dnc.engine.graphics.overlay;
 import std;
-import dnc.engine.unicode;
+import dnc.engine.assets.unicode;
 
 namespace engine::overlay {
 namespace gfx = graphics;

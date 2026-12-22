@@ -1,6 +1,6 @@
 #include <cstdlib>
 import std;
-import dnc.engine.world;
+import dnc.engine.sim.world;
 namespace {
 void require(bool ok) {
   if (!ok) std::abort();

@@ -1,6 +1,6 @@
 module dnc.engine.stg.data;
 import std;
-import dnc.engine.unicode;
+import dnc.engine.assets.unicode;
 
 namespace engine::stg {
 auto AnimatedEntry::rect_at(int frame) const noexcept -> RectI {

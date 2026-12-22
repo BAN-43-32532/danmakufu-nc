@@ -1,7 +1,7 @@
 #include <cstdlib>
 import std;
 import dnc.engine.core.types;
-import dnc.engine.unicode;
+import dnc.engine.assets.unicode;
 
 namespace {
 using namespace engine::text;

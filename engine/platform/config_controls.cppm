@@ -5,9 +5,9 @@ module;
 // Common controls depend on the declarations in windows.h.
 #include <commctrl.h>
 #include <shellapi.h>
-export module dnc.engine.config_controls;
+export module dnc.engine.platform.config_controls;
 import std;
-import dnc.engine.config_text;
+import dnc.engine.platform.config_text;
 
 export namespace engine::config_text {
 inline bool open_download_link(HWND owner, LPARAM lparam) {

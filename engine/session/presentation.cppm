@@ -1,8 +1,8 @@
-export module dnc.engine.presentation;
+export module dnc.engine.session.presentation;
 import std;
 import dnc.engine.core.types;
-import dnc.engine.unicode;
-import dnc.engine.update;
+import dnc.engine.assets.unicode;
+import dnc.engine.platform.update;
 export import dnc.engine.graphics;
 
 export namespace engine::presentation {

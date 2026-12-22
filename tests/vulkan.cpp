@@ -4,9 +4,9 @@
 #include <vulkan/vulkan_core.h>
 
 import std;
-import dnc.engine.runtime.render_host;
+import dnc.engine.session.render_session;
 import dnc.tests.dxbc;
-import dnc.engine.shader;
+import dnc.engine.graphics.shader;
 import dnc.engine.platform;
 import dnc.engine.graphics;
 import dnc.engine.core.types;

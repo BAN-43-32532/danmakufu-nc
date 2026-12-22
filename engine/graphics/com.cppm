@@ -1,4 +1,4 @@
-export module dnc.engine.com;
+export module dnc.engine.graphics.com;
 import std;
 
 export namespace engine::graphics::detail {

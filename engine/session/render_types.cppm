@@ -1,6 +1,6 @@
-export module dnc.engine.render_types;
+export module dnc.engine.session.render_types;
 import std;
-import dnc.engine.math;
+import dnc.engine.core.math;
 
 export namespace engine::session {
 // On LLP64 the host exposes these fields by unsigned long reference.

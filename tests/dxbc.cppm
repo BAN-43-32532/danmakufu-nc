@@ -4,8 +4,8 @@ module;
 
 export module dnc.tests.dxbc;
 import std;
-import dnc.engine.builtin;
-import dnc.engine.shader;
+import dnc.engine.graphics.builtin;
+import dnc.engine.graphics.shader;
 
 export namespace fixtures {
 inline constexpr std::string_view

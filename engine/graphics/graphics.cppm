@@ -3,8 +3,8 @@ module;
 export module dnc.engine.graphics;
 import std;
 import dnc.engine.core.types;
-import dnc.engine.math;
-import dnc.engine.shader;
+import dnc.engine.core.math;
+import dnc.engine.graphics.shader;
 
 export namespace engine::graphics {
 struct TextureHandle {

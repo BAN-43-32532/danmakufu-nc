@@ -1,6 +1,6 @@
 #pragma once
 
-import dnc.engine.config_text;
+import dnc.engine.platform.config_text;
 namespace ui = engine::config_text;
 using ui::CacheResult;
 

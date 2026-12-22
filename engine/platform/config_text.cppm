@@ -1,4 +1,4 @@
-export module dnc.engine.config_text;
+export module dnc.engine.platform.config_text;
 import std;
 
 export namespace engine::config_text {

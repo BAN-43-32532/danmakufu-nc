@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 import std;
-import dnc.engine.jobs;
+import dnc.engine.core.jobs;
 
 namespace {
 using namespace engine::jobs;

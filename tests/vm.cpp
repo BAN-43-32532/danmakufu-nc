@@ -1,7 +1,7 @@
 import std;
 import dnc.engine.script.vm;
 import dnc.engine.script.host;
-import dnc.engine.math;
+import dnc.engine.core.math;
 
 namespace {
 using namespace engine::script;

@@ -15,9 +15,9 @@ module;
 
 module dnc.engine.graphics;
 import std;
-import dnc.engine.com;
-import dnc.engine.vk_instance;
-import dnc.engine.file;
+import dnc.engine.graphics.com;
+import dnc.engine.graphics.vk_instance;
+import dnc.engine.core.types;
 
 namespace engine::graphics {
 using detail::Com;

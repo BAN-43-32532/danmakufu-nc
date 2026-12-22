@@ -2,7 +2,7 @@ module dnc.engine.script.client;
 import std;
 import dnc.engine.script.host;
 import dnc.engine.script.vm;
-import dnc.engine.unicode;
+import dnc.engine.assets.unicode;
 
 namespace engine::script {
 bool Compilation::verify(SourceStamp const& saved, IncludeCallbacks callbacks, std::uint64_t hash) const {

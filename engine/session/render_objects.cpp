@@ -1,7 +1,7 @@
-module dnc.engine.session.render_objects;
+module dnc.engine.session.render_session;
 import std;
-import dnc.engine.math;
-import dnc.engine.mesh;
+import dnc.engine.core.math;
+import dnc.engine.assets.mesh;
 
 namespace engine::session {
 void Matrices::SetSize(int size) { bones_.assign(size > 0 ? static_cast<std::size_t>(size) : 0, math::identity()); }

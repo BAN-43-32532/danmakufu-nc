@@ -1,5 +1,5 @@
 import std;
-import dnc.engine.collision;
+import dnc.engine.sim.ecs;
 
 namespace {
 using namespace engine::collision;

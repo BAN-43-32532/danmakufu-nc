@@ -3,11 +3,11 @@
 #include <windows.h>
 import std;
 import dnc.engine.core.types;
-import dnc.engine.log;
-import dnc.engine.overlay;
-import dnc.engine.presentation;
-import dnc.engine.diag;
-import dnc.engine.unicode;
+import dnc.engine.core.log;
+import dnc.engine.graphics.overlay;
+import dnc.engine.session.presentation;
+import dnc.engine.core.diag;
+import dnc.engine.assets.unicode;
 
 namespace {
 void check(bool ok, std::source_location location = std::source_location::current()) {

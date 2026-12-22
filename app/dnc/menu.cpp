@@ -1,6 +1,6 @@
 #include "app.hpp"
 #undef GetUserName
-import dnc.engine.session.render_objects;
+import dnc.engine.session.render_session;
 
 namespace fs  = std::filesystem;
 using Paths   = engine::stg::Paths;

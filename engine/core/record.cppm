@@ -1,6 +1,6 @@
 export module dnc.engine.core.record;
 import std;
-import dnc.engine.content;
+import dnc.engine.session.content;
 
 export namespace engine::record {
 inline constexpr std::string_view header = "RecordBufferFile";

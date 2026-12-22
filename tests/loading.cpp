@@ -4,8 +4,8 @@
 #include <windows.h>
 import std;
 import dnc.engine.core;
-import dnc.engine.runtime.vfs_host;
-import dnc.engine.callback;
+import dnc.engine.session.vfs_host;
+import dnc.engine.core.callback;
 
 namespace {
 std::string contents(engine::runtime::ResourceReader& reader) {

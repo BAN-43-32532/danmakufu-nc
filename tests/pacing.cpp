@@ -1,6 +1,6 @@
 #include <cstdio>
 import std;
-import dnc.engine.pacing;
+import dnc.engine.core.pacing;
 
 namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {

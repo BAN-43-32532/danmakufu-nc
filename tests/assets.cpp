@@ -8,15 +8,15 @@
 
 import std;
 import dnc.engine.core;
-import dnc.engine.runtime.vfs_host;
-import dnc.engine.callback;
+import dnc.engine.session.vfs_host;
+import dnc.engine.core.callback;
 
-import dnc.engine.mesh;
+import dnc.engine.assets.mesh;
 import dnc.engine.core.types;
-import dnc.engine.image;
+import dnc.engine.assets.image;
 import dnc.engine.audio;
-import dnc.engine.shader;
-import dnc.engine.unicode;
+import dnc.engine.graphics.shader;
+import dnc.engine.assets.unicode;
 
 namespace fs = std::filesystem;
 

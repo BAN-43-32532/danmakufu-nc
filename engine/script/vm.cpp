@@ -2,9 +2,9 @@ module;
 #include <cassert>
 module dnc.engine.script.vm;
 import std;
-import dnc.engine.math;
-import dnc.engine.unicode;
-import dnc.engine.world;
+import dnc.engine.core.math;
+import dnc.engine.assets.unicode;
+import dnc.engine.sim.world;
 
 namespace engine::script {
 namespace {

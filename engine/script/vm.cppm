@@ -20,8 +20,8 @@ export module dnc.engine.script.vm;
 import std;
 export import dnc.engine.script;
 export import dnc.engine.script.dialect;
-export import dnc.engine.native;
-import dnc.engine.world;
+export import dnc.engine.script.native;
+import dnc.engine.sim.world;
 
 export namespace engine::script {
 class TypeData {

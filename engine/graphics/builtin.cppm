@@ -1,4 +1,4 @@
-export module dnc.engine.builtin;
+export module dnc.engine.graphics.builtin;
 
 export namespace engine::graphics::builtin {
 inline constexpr char source[] = R"(

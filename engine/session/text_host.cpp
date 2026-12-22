@@ -1,0 +1,169 @@
+module dnc.engine.session.render_session;
+import std;
+import dnc.engine.core.math;
+import dnc.engine.assets.text;
+import dnc.engine.graphics;
+
+namespace engine::runtime {
+namespace {
+auto tint(session::PackedColor base, session::PackedColor color) noexcept -> session::PackedColor {
+  session::PackedColor result{};
+  for (unsigned shift = 0; shift < 32; shift += 8)
+    result |= (((base >> shift) & 255u) * ((color >> shift) & 255u) / 255u) << shift;
+  return result;
+}
+
+auto center_of(std::span<GlyphSprite const> sprites) -> math::Vec2 {
+  session::Primitive2DBuffer buffer;
+  buffer.set_vertex_count(4);
+  auto pixel = [](double v) {
+    if (!std::isfinite(v) || v < std::numeric_limits<int>::min() || v > std::numeric_limits<int>::max()) return 0;
+    return static_cast<int>(v);
+  };
+  int left{}, top{}, right{}, bottom{};
+  for (auto const& sprite: sprites) {
+    buffer.set_dest_rect(sprite.destination);
+    auto rect = buffer.dest_rect();
+    left      = std::min(left, pixel(rect.left));
+    top       = std::min(top, pixel(rect.top));
+    right     = std::max(right, pixel(rect.right));
+    bottom    = std::max(bottom, pixel(rect.bottom));
+  }
+  auto const x = (std::int64_t{right} + left) / 2;
+  auto const y = (std::int64_t{bottom} + top) / 2;
+  return {static_cast<float>(x), static_cast<float>(y)};
+}
+}  // namespace
+
+void TextBatch::draw(
+  RenderHost                                                          host,
+  TextPlacement const&                                                placement,
+  std::function_ref<void(session::VertexStream, TextureEntry const*)> submit
+) const {
+  session::Transform3D transform;
+  transform.angle_                    = placement.angle;
+  transform.scale_                    = placement.scale;
+  bool const                  changed = transform.changed();
+  auto const                  center  = changed && placement.automatic ? center_of(sprites) : placement.center;
+  auto const                  matrix  = transform.local();
+  session::SpriteList2DBuffer buffer;
+  buffer.set_vertex_count(4);
+  for (auto const& sprite: sprites) {
+    if (!sprite.page || sprite.side <= 0) continue;
+    buffer.set_source_rect(sprite.source, {sprite.side, sprite.side});
+    buffer.set_dest_rect(sprite.destination);
+    for (int i = 0; i < 4; ++i) buffer.set_vertex_color(i, tint(i < 2 ? sprite.top : sprite.bottom, placement.color));
+    if (changed) {
+      for (auto& vertex: buffer.vertices()) {
+        auto& point = vertex.position;
+        auto  v     = math::mul(math::Vec4{point.x - center.x, point.y - center.y, point.z, 1}, matrix);
+        if (!std::isfinite(v.w) || v.w == 0) continue;
+        point.x = v.x / v.w + (center.x + static_cast<float>(placement.x));
+        point.y = v.y / v.w + (center.y + static_cast<float>(placement.y));
+        point.z = v.z / v.w;
+      }
+    } else {
+      auto rect    = buffer.dest_rect();
+      rect.left   += placement.x;
+      rect.right  += placement.x;
+      rect.top    += placement.y;
+      rect.bottom += placement.y;
+      buffer.set_dest_rect(rect);
+    }
+    submit(host.expand(buffer, {}, {session::Primitive::triangle_strip}), sprite.page.get());
+  }
+}
+
+void TextHost::sync(GraphicsHost& graphics) {
+  auto scale = graphics.raster_scale();
+  if (scale_ != scale) {
+    if (scale_ != 0) graphics.atlas.reset();
+    scale_ = scale;
+  }
+  if (epoch_ != graphics.atlas.epoch()) {
+    clear();
+    epoch_ = graphics.atlas.epoch();
+  }
+}
+
+auto TextHost::glyph(
+  GraphicsHost&                                                              graphics,
+  text::GlyphCacheKey                                                        key,
+  std::function_ref<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure
+) -> Entry {
+  sync(graphics);
+  if (auto entry = cache_.find(key)) return entry;
+  auto metrics = measure(key);
+  if (!metrics) return {};
+  auto result = text::rasterize(graphics.atlas, key, {metrics->height, scale_});
+  if (!result || result->instances.size() != result->pages.size()) return {};
+  auto width = std::ceil(static_cast<double>(result->width));
+  if (!std::isfinite(width) || width < 0 || width > std::numeric_limits<int>::max()) return {};
+  std::shared_ptr<Glyph> entry = std::make_unique<Glyph>();
+  entry->width =
+    text::clamp_pixel((key.code > 0xffff ? static_cast<int>(width) : metrics->advance) + 2LL * key.font.inset());
+  entry->quads    = std::move(*result);
+  auto const side = graphics.atlas.side();
+  if (side <= 0 || !std::in_range<int>(side)) return {};
+  for (auto const& page: entry->quads.pages) {
+    if (!page) return {};
+    if (!entry->pages.empty() && entry->pages.back()->image->page == page) entry->pages.push_back(entry->pages.back());
+    else {
+      TextureRef texture    = std::make_unique<TextureEntry>();
+      texture->image->glyph = true;
+      texture->image->page  = page;
+      texture->info         = {side, side};
+      entry->pages.emplace_back(std::move(texture));
+    }
+  }
+  sync(graphics);
+  cache_.add(std::move(key), entry);
+  return entry;
+}
+
+auto TextHost::build(
+  GraphicsHost&                                                              graphics,
+  text::TextInfo const&                                                      info,
+  text::LayoutOptions const&                                                 options,
+  std::function_ref<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure,
+  std::function_ref<void(text::Placement, TextBatch&)>                       ruby
+) -> TextBatch {
+  TextBatch batch;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    batch.sprites.clear();
+    sync(graphics);
+    auto start = epoch_;
+    auto page  = graphics.atlas.page();
+    auto style = options.font;
+    text::place_text(info, options, [&](text::Placement placement) -> std::optional<int> {
+      if (!placement.ruby.empty()) {
+        ruby(placement, batch);
+        return 0;
+      }
+      style.height = placement.size;
+      auto entry   = glyph(graphics, {placement.code, style}, measure);
+      if (!entry) return 0;
+      auto side = graphics.atlas.side();
+      if (side <= 0 || !std::in_range<int>(side)) return 0;
+      auto        size   = static_cast<float>(side);
+      auto        border = style.inset();
+      std::size_t index{};
+      for (auto const& q: entry->quads.instances) {
+        double x = static_cast<float>(text::clamp_pixel(std::int64_t{placement.x} + border)) + q.x;
+        double y = static_cast<float>(text::clamp_pixel(std::int64_t{placement.y} + border)) + q.y;
+        batch.sprites.push_back({
+          {          x,           y,     x + q.w,     y + q.h},
+          {q.u0 * size, q.v0 * size, q.u1 * size, q.v1 * size},
+          entry->pages[index++],
+          q.color,
+          q.mode == graphics::sprite_mode::gradient_glyph ? q.bottom_color : q.color,
+          static_cast<int>(side)
+        });
+      }
+      return text::clamp_pixel(std::int64_t{entry->width} - style.thickness + options.spacing);
+    });
+    if (graphics.atlas.epoch() == start && graphics.atlas.page() == page) break;
+  }
+  return batch;
+}
+}  // namespace engine::runtime

@@ -1,9 +1,9 @@
 #include <cstdio>
 #include <SDL3/SDL_events.h>
 import std;
-import dnc.engine.overlay;
-import dnc.engine.presentation;
-import dnc.engine.log;
+import dnc.engine.graphics.overlay;
+import dnc.engine.session.presentation;
+import dnc.engine.core.log;
 import dnc.engine.core.types;
 
 namespace {

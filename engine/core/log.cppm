@@ -1,6 +1,6 @@
-export module dnc.engine.log;
+export module dnc.engine.core.log;
 import std;
-import dnc.engine.callback;
+import dnc.engine.core.callback;
 import dnc.engine.core.types;
 
 export namespace engine::log {

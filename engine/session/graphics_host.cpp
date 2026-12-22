@@ -1,0 +1,151 @@
+module dnc.engine.session.render_session;
+import std;
+
+namespace engine::runtime {
+auto GraphicsHost::open(void* window, session::Extent logical, session::Extent client) -> bool {
+  if (logical.width <= 0 || logical.height <= 0 || client.width < 0 || client.height < 0) return false;
+  width                = logical.width;
+  height               = logical.height;
+  device.native_window = window;
+  device.width         = static_cast<unsigned>(client.width);
+  device.height        = static_cast<unsigned>(client.height);
+  return (!window && !request.offscreen && !device.prefer_warp) || start();
+}
+
+void GraphicsHost::reset_state(math::Mat4 const& camera) {
+  view = camera;
+  if (width > 0 && height > 0)
+    projection = math::perspective_from_scale_lh(
+      1.f / std::tan(static_cast<float>(math::to_radians(45)) * .5f),
+      static_cast<float>(width) / static_cast<float>(height),
+      10,
+      2000
+    );
+  cull        = 1;
+  lighting    = true;
+  light       = session::Light{};
+  blend       = 1;
+  threshold   = 0;
+  comparison  = graphics::alpha_compare::greater;
+  depth       = false;
+  write_depth = false;
+  filter      = 10;
+  viewport    = {0, 0, width, height};
+}
+
+auto GraphicsHost::finish(bool display) -> bool {
+  auto&      session    = *this;
+  auto const slot_begin = std::chrono::steady_clock::now();
+  if (display) {
+    session.wait_for_slot();
+    session.frame.presents.push_back({session.canvas, session.output, session.present});
+  }
+  auto const waited = std::chrono::steady_clock::now() - slot_begin;
+  if (session.drill) session.times.slot += std::chrono::duration<double, std::milli>(waited).count();
+  session.flush();
+  auto const begin = std::chrono::steady_clock::now();
+  auto const ok    = !session.failed && (!display || session.present_frame());
+  session.present_ns =
+    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin + waited).count();
+  auto cleanup = session.drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  if (session.drill) session.times.present = std::chrono::duration<double, std::milli>(cleanup - begin).count();
+  if (display && ok && session.device.native_window) session.slot.submitted();
+  if (!ok) return false;
+  else {
+    session.collect();
+    // Headless replay has no pacing callback. Only retire already completed work.
+    if (!session.device.native_window)
+      while (session.drain_retired_step()) {}
+    ++session.frames;
+  }
+  if (session.drill)
+    session.times.cleanup =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cleanup).count();
+  return true;
+}
+
+void GraphicsHost::clear_area(graphics::Region rect) {
+  if (rect.left >= rect.right || rect.top >= rect.bottom) return;
+  auto& p = pass();
+  p.clear = {
+    {0, 0, 0, target ? 0.f : 1.f},
+    true
+  };
+  p.clear_depth.enabled = true;
+  p.clear_rect          = area(rect);
+}
+
+void GraphicsHost::reset_targets() {
+  stack.clear();
+  target.reset();
+  current = canvas;
+}
+
+auto GraphicsHost::select_target(std::shared_ptr<preload::GpuImage> const& image) -> bool {
+  if (image) {
+    if (!image->target) return false;
+    auto handle = resolve(image);
+    if (failed || (!handle.generation && active())) return false;
+    current = image->rt;
+    ++targets;
+  } else current = canvas;
+  target = image;
+  return true;
+}
+
+auto GraphicsHost::push_target(std::shared_ptr<preload::GpuImage> const& image) -> bool {
+  auto saved = target;
+  if (!select_target(image)) return false;
+  stack.emplace_back(std::move(saved));
+  return true;
+}
+
+auto GraphicsHost::pop_target() -> bool {
+  if (stack.empty() || !select_target(stack.back())) return false;
+  stack.pop_back();
+  return true;
+}
+
+void GraphicsHost::set_blend(unsigned mode) noexcept {
+  if (mode <= 7) blend = mode;
+}
+
+void GraphicsHost::set_filter(unsigned mode) noexcept {
+  if (mode >= 8 && mode <= 10) filter = mode;
+}
+
+void GraphicsHost::set_fog(bool enabled, std::uint32_t color, math::Vec2 range) {
+  fog = {enabled, range.x, range.y, math::Color::from_argb_u32(color)};
+}
+
+void GraphicsHost::set_viewport(session::Viewport value) noexcept {
+  if (
+    value.Width < 0
+    || value.Height < 0
+    || value.X > std::numeric_limits<int>::max() - value.Width
+    || value.Y > std::numeric_limits<int>::max() - value.Height
+  )
+    return;
+  viewport = value;
+}
+
+auto GraphicsHost::presentation_rect(session::Extent client) const noexcept -> graphics::Region {
+  if (width <= 0 || height <= 0 || client.width <= 0 || client.height <= 0) return {};
+  auto ratio = std::min(double(client.width) / width, double(client.height) / height);
+  auto w     = static_cast<int>(std::min(width * ratio + .5, double(client.width)));
+  auto h     = static_cast<int>(std::min(height * ratio + .5, double(client.height)));
+  int  x = (client.width - w) / 2, y = (client.height - h) / 2;
+  return {x, y, x + w, y + h};
+}
+
+auto GraphicsHost::screen_point(graphics::Region rect, math::Vec2 pos) const noexcept -> std::array<int, 2> {
+  if (rect.right <= rect.left || rect.bottom <= rect.top) return {};
+  auto pixel = [](double v) {
+    return v >= std::numeric_limits<int>::min() && v <= std::numeric_limits<int>::max() ? static_cast<int>(v) : 0;
+  };
+  return {
+    pixel((double(pos.x) - rect.left) * width / (double(rect.right) - rect.left)),
+    pixel((double(pos.y) - rect.top) * height / (double(rect.bottom) - rect.top))
+  };
+}
+}  // namespace engine::runtime

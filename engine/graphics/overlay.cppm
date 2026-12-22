@@ -1,10 +1,10 @@
-export module dnc.engine.overlay;
+export module dnc.engine.graphics.overlay;
 import std;
-import dnc.engine.pacing;
+import dnc.engine.core.pacing;
 import dnc.vendor.sdl;
 import dnc.engine.core.types;
-import dnc.engine.log;
-import dnc.engine.presentation;
+import dnc.engine.core.log;
+import dnc.engine.session.presentation;
 
 export namespace engine::overlay {
 struct Startup {

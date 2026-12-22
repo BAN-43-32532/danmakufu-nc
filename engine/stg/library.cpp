@@ -1,8 +1,8 @@
-module dnc.engine.stg.library;
+module dnc.engine.stg.system;
 import dnc.engine.platform.order;
 import std;
 import dnc.engine.core.utility;
-import dnc.engine.runtime.vfs_host;
+import dnc.engine.session.vfs_host;
 
 namespace engine::stg {
 std::wstring Paths::GetSystemResourceDirectory() { return GetModuleDirectory() + L"resource/"; }

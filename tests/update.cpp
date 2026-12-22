@@ -4,8 +4,8 @@
 #include <commctrl.h>
 #include <tlhelp32.h>
 import std;
-import dnc.engine.update;
-import dnc.engine.presentation;
+import dnc.engine.platform.update;
+import dnc.engine.session.presentation;
 
 namespace {
 using namespace engine::update;

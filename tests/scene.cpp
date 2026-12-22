@@ -1,11 +1,9 @@
 import std;
-import dnc.engine.file;
+import dnc.engine.core.types;
 import dnc.engine.script.file;
-import dnc.engine.scene;
-import dnc.engine.geometry;
-import dnc.engine.render_session;
-import dnc.engine.render_types;
-import dnc.engine.math;
+import dnc.engine.session.render_session;
+import dnc.engine.session.render_types;
+import dnc.engine.core.math;
 
 namespace {
 using namespace engine::session;

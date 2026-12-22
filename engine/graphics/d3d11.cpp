@@ -13,13 +13,12 @@ module;
 
 module dnc.engine.graphics;
 import std;
-import dnc.engine.com;
-import dnc.engine.builtin;
-import dnc.engine.file;
-import dnc.engine.math;
-import dnc.engine.shader;
+import dnc.engine.graphics.com;
+import dnc.engine.graphics.builtin;
 import dnc.engine.core.types;
-import dnc.engine.unicode;
+import dnc.engine.core.math;
+import dnc.engine.graphics.shader;
+import dnc.engine.assets.unicode;
 
 namespace engine::graphics {
 using namespace detail;

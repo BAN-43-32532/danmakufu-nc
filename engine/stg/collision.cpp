@@ -1,4 +1,4 @@
-module dnc.engine.stg.collision;
+module dnc.engine.stg.actors;
 import std;
 
 namespace engine::stg {

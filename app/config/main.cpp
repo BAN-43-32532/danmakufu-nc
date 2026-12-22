@@ -8,12 +8,12 @@
 #include "resource.h"
 import std;
 #include "CacheAction.hpp"
-import dnc.engine.unicode;
+import dnc.engine.assets.unicode;
 import dnc.engine.core.utility;
-import dnc.engine.config;
-import dnc.engine.log;
+import dnc.engine.core.config;
+import dnc.engine.core.log;
 import dnc.engine.platform;
-import dnc.engine.config_controls;
+import dnc.engine.platform.config_controls;
 
 namespace {
 using engine::config::Configuration;

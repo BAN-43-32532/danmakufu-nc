@@ -1,7 +1,7 @@
 #pragma once
 #include <windows.h>
 import std;
-import dnc.engine.file;
+import dnc.engine.core.types;
 import dnc.engine.script.vm;
 import dnc.engine.stg.game;
 
