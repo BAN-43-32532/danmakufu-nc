@@ -1,35 +1,11 @@
-#include "LibImpl.hpp"
+#include <windows.h>
+// The Win32 scalar types must precede common controls.
+#include <commctrl.h>
+
 #include "MainWindow.hpp"
 
-/**********************************************************
-WinMain
-**********************************************************/
-int APIENTRY wWinMain(HINSTANCE hInstance,
-	                  HINSTANCE hPrevInstance,
-	                  LPWSTR lpCmdLine,
-	                  int nCmdShow)
-{
-	DebugUtility::DumpMemoryLeaksOnExit();
-	try {
-		ELogger::CreateInstance();
-
-		MainWindow* wndMain = MainWindow::CreateInstance();
-		wndMain->Initialize();
-		wndMain->SetWindowVisible(true);
-
-		EApplication* app = EApplication::CreateInstance();
-		app->Initialize();
-		app->Run();
-	} catch (std::exception& e) {
-		std::wstring error = StringUtility::ConvertMultiToWide(e.what());
-		Logger::WriteError(error);
-	} catch (gstd::wexception& e) {
-		Logger::WriteError(e.what());
-	}
-
-	EApplication::DeleteInstance();
-	MainWindow::DeleteInstance();
-	ELogger::DeleteInstance();
-
-	return 0;
+auto WINAPI wWinMain(HINSTANCE app, HINSTANCE, PWSTR, int) -> int {
+  INITCOMMONCONTROLSEX controls{sizeof(INITCOMMONCONTROLSEX), ICC_LISTVIEW_CLASSES};
+  if (!InitCommonControlsEx(&controls)) return 1;
+  return archive::MainWindow{}.run(app);
 }

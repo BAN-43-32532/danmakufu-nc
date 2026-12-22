@@ -1,7 +1,0 @@
-access	source/FileArchiver/WinMain.cpp	EApplication::CreateInstance	1
-access	source/FileArchiver/WinMain.cpp	EApplication::DeleteInstance	1
-access	source/FileArchiver/WinMain.cpp	ELogger::CreateInstance	1
-access	source/FileArchiver/WinMain.cpp	ELogger::DeleteInstance	1
-access	source/FileArchiver/WinMain.cpp	MainWindow::CreateInstance	1
-access	source/FileArchiver/WinMain.cpp	MainWindow::DeleteInstance	1
-include	source/FileArchiver/Constant.hpp	../GcLib/gstd/GstdLib.hpp	1

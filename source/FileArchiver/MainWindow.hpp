@@ -1,55 +1,29 @@
-#ifndef __MAIN_WINDOW__
-#define __MAIN_WINDOW__
+#pragma once
+#include <atomic>
+#include <thread>
+#include <windows.h>
 
-#include"Constant.hpp"
+#include "LibImpl.hpp"
 
-/**********************************************************
-//MainWindow
-**********************************************************/
-class MainWindow : public WindowBase , public Singleton<MainWindow>, Thread
-{
-	private:
+namespace archive {
+class MainWindow {
+  enum class Job { idle, running, success, failed };
+  HWND             window_{};
+  HWND             list_{};
+  Selection        files_;
+  std::atomic<Job> job_{};
+  std::jthread     worker_;
 
-	protected:
-		virtual LRESULT _WindowProcedure(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam);
+  void                 refresh();
+  void                 pick();
+  void                 drop(WPARAM);
+  void                 remove_selected();
+  void                 start();
+  void                 complete();
+  auto                 message(UINT code, WPARAM arg) -> INT_PTR;
+  static auto CALLBACK route(HWND window, UINT code, WPARAM arg, LPARAM data) -> INT_PTR;
 
-	private:
-		enum
-		{
-			COL_FILENAME = 0,
-			COL_DIRECTORY,
-			COL_FULLPATH,
-		};
-
-		WButton buttonDecompile_;
-		WListView wndListFile_;
-		WStatusBar wndStatus_;
-
-		std::wstring pathArchive_;
-		std::set<std::wstring> listFile_;//d•¡“o˜^‚ð–h‚®
-
-		BOOL _DropFiles(WPARAM wParam,LPARAM lParam);
-		void _AddFileFromDialog();
-
-		void _AddFile(std::wstring dirBase, std::wstring path);
-		void _RemoveFile();
-		bool _IsValidFilePath(std::wstring dirBase, std::wstring path);
-		std::wstring _CreateKey(std::wstring dirBase, std::wstring path);
-		std::wstring _CreateRelativeDirectory(std::wstring dirBase, std::wstring path);
-		void _StartArchive();
-
-		virtual void _Run();
-		void _Archive();
-
-		void _LoadEnvironment();
-		void _SaveEnvironment();
-	public:
-		MainWindow();
-		~MainWindow();
-		bool Initialize();
-
-
+ public:
+  [[nodiscard]] auto run(HINSTANCE app) -> int;
 };
-
-
-#endif
+}  // namespace archive

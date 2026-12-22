@@ -1,15 +1,7 @@
-#ifndef __CONSTANT__
-#define __CONSTANT__
+#pragma once
+#include <string_view>
 
-#include "../GcLib/gstd/GstdLib.hpp"
-
-#include "resource.h"
-
-#include <set>
-
-using namespace gstd;
-
-const std::wstring WINDOW_TITLE = L"File Archiver ph3";
-const std::wstring PATH_ENVIRONMENT = L"env.dat";
-
-#endif
+namespace archive {
+inline constexpr std::wstring_view title     = L"File Archiver ph3";
+inline constexpr std::string_view  signature = "ArchiveFile";
+}  // namespace archive

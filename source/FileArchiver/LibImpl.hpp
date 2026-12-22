@@ -1,36 +1,21 @@
-#ifndef __LIBIMPL__
-#define __LIBIMPL__
+#pragma once
+#include <filesystem>
+#include <span>
+#include <stop_token>
+#include <string>
+#include <vector>
 
-#include "Constant.hpp"
+namespace archive {
+using Path = std::filesystem::path;
 
-class EApplication : public Singleton<EApplication>, public Application {
-	friend Singleton<EApplication>;
-
-public:
-	~EApplication(){}
-
-protected:
-	virtual bool _Loop()
-	{
-		Sleep(10);
-		return true;
-	}
-
-private:
-	EApplication(){}
+struct Entry {
+  Path         path;
+  std::wstring directory;
+  std::wstring name;
 };
 
-class ELogger : public Singleton<ELogger>, public FileLogger {
-	friend Singleton<ELogger>;
+using Selection = std::vector<Entry>;
 
-private:
-	ELogger()
-	{
-		Logger::SetTop(this);
-
-		Clear();
-		Initialize(true);
-	}
-};
-
-#endif
+[[nodiscard]] auto add(Selection& files, Path const& path) -> bool;
+[[nodiscard]] auto write(Path const& output, std::span<Entry const> entries, std::stop_token stop) -> bool;
+}  // namespace archive
