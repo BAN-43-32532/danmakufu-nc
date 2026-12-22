@@ -9,15 +9,48 @@ struct TextureSlot {
   auto        operator==(TextureSlot const&) const -> bool = default;
 };
 
-using ShaderParameterValue =
-  std::variant<std::monostate, float, math::Vec4, math::Mat4, std::vector<float>, std::vector<math::Mat4>, TextureSlot>;
+// Numeric constants fit in one matrix. Arrays own their typed storage and
+// texture slots refer to the host's separate, recyclable handle table.
+class ShaderParameterValue {
+  friend class ShaderInstanceState;
+  enum class Kind : std::uint8_t { empty, scalar, vector, matrix, scalars, matrices, texture };
+  Kind                    kind_{};
+  math::Mat4              numeric_{};
+  std::vector<float>      scalars_;
+  std::vector<math::Mat4> matrices_;
+  TextureSlot             slot_{};
+
+ public:
+  ShaderParameterValue() = default;
+
+  ShaderParameterValue(float scalar): kind_(Kind::scalar) { numeric_.m[0][0] = scalar; }
+
+  ShaderParameterValue(math::Vec4 vector): kind_(Kind::vector), numeric_{{{vector.x, vector.y, vector.z, vector.w}}} {}
+
+  ShaderParameterValue(math::Mat4 const& matrix): kind_(Kind::matrix), numeric_(matrix) {}
+
+  ShaderParameterValue(std::vector<float> values): kind_(Kind::scalars), scalars_(std::move(values)) {}
+
+  ShaderParameterValue(std::vector<math::Mat4> values): kind_(Kind::matrices), matrices_(std::move(values)) {}
+
+  ShaderParameterValue(TextureSlot slot): kind_(Kind::texture), slot_(slot) {}
+
+  [[nodiscard]] auto texture() const noexcept -> TextureSlot const* {
+    return kind_ == Kind::texture ? &slot_ : nullptr;
+  }
+
+  auto operator==(ShaderParameterValue const&) const -> bool = default;
+};
 
 class ShaderInstanceState {
   std::string                                              technique_;
   std::map<std::string, ShaderParameterValue, std::less<>> params_;
 
  public:
-  auto parameter(std::string const& name) -> ShaderParameterValue& { return params_[name]; }
+  [[nodiscard]] auto texture(std::string_view name) const -> TextureSlot const* {
+    auto const* value = get(name);
+    return value ? value->texture() : nullptr;
+  }
 
   auto               technique(std::string name) -> void;
   auto               set(std::string name, ShaderParameterValue value) -> void;

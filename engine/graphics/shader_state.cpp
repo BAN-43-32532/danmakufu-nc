@@ -28,29 +28,33 @@ auto ShaderInstanceState::constants(Pass const& pass, bytecode& bytes) const -> 
   for (auto const& c: pass.constants) {
     auto value = get(c.name);
     if (!value) continue;
-    auto put    = [&](std::size_t offset, float v) { c.set_float(offset, bytes, v); };
-    auto matrix = [&](math::Mat4 const& m, std::size_t i) {
+    auto put          = [&](std::size_t offset, float v) { c.set_float(offset, bytes, v); };
+    auto write_matrix = [&](math::Mat4 const& m, std::size_t i) {
       if (c.rows > 4 || c.columns > 4 || i > bytes.size() / 16) return;
       for (std::size_t r = 0; r < c.rows; ++r)
         for (std::size_t k = 0; k < c.columns; ++k)
           put(c.row_major ? (i * c.rows + r) * 16 + k * 4 : (i * c.columns + k) * 16 + r * 4, m.m[r][k]);
     };
-    std::visit([&]<class T>(T const& p) {
-      if constexpr (std::same_as<T, float>) put(0, p);
-      else if constexpr (std::same_as<T, math::Vec4>) {
-        put(0, p.x);
-        put(4, p.y);
-        put(8, p.z);
-        put(12, p.w);
-      } else if constexpr (std::same_as<T, math::Mat4>) matrix(p, 0);
-      else if constexpr (std::same_as<T, std::vector<math::Mat4>>) {
-        for (std::size_t i = 0; i < p.size(); ++i) matrix(p[i], i);
-      } else if constexpr (std::same_as<T, std::vector<float>>) {
-        auto columns = std::max(1u, c.columns);
-        for (std::size_t i = 0; i < p.size() && i < bytes.size() / 4; ++i)
-          put(c.elements ? (i / columns) * 16 + (i % columns) * 4 : i * 4, p[i]);
-      }
-    }, *value);
+    using enum ShaderParameterValue::Kind;
+    switch (value->kind_) {
+    case scalar: put(0, value->numeric_.m[0][0]); break;
+    case vector:
+      for (std::size_t i = 0; i < 4; ++i) put(i * 4, value->numeric_.m[0][i]);
+      break;
+    case matrix: write_matrix(value->numeric_, 0); break;
+    case matrices:
+      for (std::size_t i = 0; i < value->matrices_.size() && i <= bytes.size() / 16; ++i)
+        write_matrix(value->matrices_[i], i);
+      break;
+    case scalars: {
+      auto const columns = std::max(1u, c.columns);
+      for (std::size_t i = 0; i < value->scalars_.size() && i < bytes.size() / 4; ++i)
+        put(c.elements ? (i / columns) * 16 + (i % columns) * 4 : i * 4, value->scalars_[i]);
+      break;
+    }
+    case texture:
+    case empty  : break;
+    }
   }
 }
 

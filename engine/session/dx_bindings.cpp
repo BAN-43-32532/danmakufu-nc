@@ -1058,6 +1058,7 @@ void DxScript::Func_ObjShader_SetMatrixArray(int id, std::wstring const& paramet
 
   auto                    dataLength = array.length_as_array();
   std::vector<math::Mat4> listMatrix;
+  listMatrix.reserve(dataLength);
   for (unsigned iArray = 0; iArray < dataLength; iArray++) {
     ScriptValue sMatrix = array.index_as_array(iArray);
     if (!sMatrix.get_type() || sMatrix.get_type()->get_kind() != TypeData::tk_array) return;
@@ -1075,7 +1076,7 @@ void DxScript::Func_ObjShader_SetMatrixArray(int id, std::wstring const& paramet
     }
     listMatrix.push_back(matrix);
   }
-  shader->SetMatrixArray(name, listMatrix);
+  shader->SetMatrixArray(std::move(name), std::move(listMatrix));
 }
 
 void DxScript::Func_ObjShader_SetVector(ObjShader_SetVectorArgs const& params) {
@@ -1111,12 +1112,13 @@ void DxScript::Func_ObjShader_SetFloatArray(int id, std::wstring const& paramete
 
   auto               dataLength = array.length_as_array();
   std::vector<float> listFloat;
+  listFloat.reserve(dataLength);
   for (unsigned iArray = 0; iArray < dataLength; iArray++) {
     ScriptValue aValue = array.index_as_array(iArray);
     float       fValue = number<float>(aValue.as_real());
     listFloat.push_back(fValue);
   }
-  shader->SetFloatArray(name, listFloat);
+  shader->SetFloatArray(std::move(name), std::move(listFloat));
 }
 
 void DxScript::Func_ObjShader_SetTexture(ObjShader_SetTextureArgs params) {

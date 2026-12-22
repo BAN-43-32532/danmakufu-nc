@@ -110,8 +110,8 @@ auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> s
 }
 
 void ShaderHost::set(std::string name, shader::ShaderParameterValue value) {
-  if (std::holds_alternative<shader::TextureSlot>(value)) return;
-  if (auto slot = std::get_if<shader::TextureSlot>(state_.get(name)); slot && slot->index < textures_.size()) {
+  if (value.texture()) return;
+  if (auto slot = state_.texture(name); slot && slot->index < textures_.size()) {
     textures_[slot->index].reset();
     available_.push_back(slot->index);
   }
@@ -119,7 +119,7 @@ void ShaderHost::set(std::string name, shader::ShaderParameterValue value) {
 }
 
 void ShaderHost::texture(std::string name, TextureRef value) {
-  if (auto slot = std::get_if<shader::TextureSlot>(state_.get(name)); slot && slot->index < textures_.size()) {
+  if (auto slot = state_.texture(name); slot && slot->index < textures_.size()) {
     textures_[slot->index] = std::move(value);
     return;
   }
@@ -134,7 +134,7 @@ void ShaderHost::texture(std::string name, TextureRef value) {
 }
 
 auto ShaderHost::texture_at(std::string_view name) const -> TextureRef {
-  auto slot = std::get_if<shader::TextureSlot>(state_.get(name));
+  auto slot = state_.texture(name);
   return slot && slot->index < textures_.size() ? textures_[slot->index] : nullptr;
 }
 
