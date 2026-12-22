@@ -227,7 +227,10 @@ struct Logic {
     [[gnu::always_inline]] inline auto read(Column const& a) const -> D {
       if constexpr (!Tail) return D::read(a.data() + i);
       alignas(64) std::array<double, width> tmp{};
-      std::ranges::copy_n(a.data() + i, count, tmp.data());
+      // batches() only emits a tail for 0 < count < width. Copy exactly
+      // those lanes. A signed copy_n count also generates an empty-tail
+      // scalar subtraction path on GCC, even though it cannot be reached.
+      std::memcpy(tmp.data(), a.data() + i, count * sizeof(double));
       return D::read(tmp.data());
     }
 
