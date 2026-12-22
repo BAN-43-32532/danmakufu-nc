@@ -314,7 +314,7 @@ void Object::Render() {
       auto&               plane = static_cast<Plane&>(*this);
       runtime::RenderHost host{graphics, plane.camera ? matrix : nullptr};
       device->draw(
-        host.expand(plane.buffer, transform(), {prim->topology, kind == Class::list, false}), texture, shader
+        host.expand(plane.buffer, transform(), {prim->topology, kind == Class::list, plane.item_quads}), texture, shader
       );
     } else {
       auto& space = static_cast<Space&>(*this);

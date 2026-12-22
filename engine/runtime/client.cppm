@@ -331,6 +331,11 @@ using CommonMutex = std::recursive_mutex;
 class ScriptCommonData: public engine::script::CommonArea<value, CommonMutex> {
  public:
   using CommonArea::CommonArea;
+  ~ScriptCommonData();
+  ScriptCommonData(ScriptCommonData const&)            = delete;
+  ScriptCommonData(ScriptCommonData&&)                 = delete;
+  ScriptCommonData& operator=(ScriptCommonData const&) = delete;
+  ScriptCommonData& operator=(ScriptCommonData&&)      = delete;
 
   void Clear() { clear(); }
 
@@ -358,6 +363,11 @@ class ScriptCommonDataManager:
 
  public:
   explicit ScriptCommonDataManager(std::uint64_t main_thread_id = 0);
+  ~ScriptCommonDataManager();
+  ScriptCommonDataManager(ScriptCommonDataManager const&)            = delete;
+  ScriptCommonDataManager(ScriptCommonDataManager&&)                 = delete;
+  ScriptCommonDataManager& operator=(ScriptCommonDataManager const&) = delete;
+  ScriptCommonDataManager& operator=(ScriptCommonDataManager&&)      = delete;
 
   auto StructureEpoch() const noexcept { return epoch(); }
 

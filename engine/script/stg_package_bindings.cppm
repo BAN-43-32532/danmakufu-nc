@@ -172,7 +172,7 @@ class StgPackageBindings {
       listPlayer = infoMain->CreatePlayerScriptInformationList(self_package().client_ports());
     }
 
-    for (int iPlayer = 0; iPlayer < listPlayer.size(); iPlayer++) {
+    for (int iPlayer = 0; std::cmp_less(iPlayer, listPlayer.size()); iPlayer++) {
       std::shared_ptr<ScriptInformation> tInfo = listPlayer[iPlayer];
       if (tInfo == nullptr) continue;
       if (tInfo->GetID() != replayPlayerID) continue;
@@ -271,7 +271,7 @@ class StgPackageBindings {
     }
 
     std::string source;
-    if (!read_player_source(*reader.GetPointer(), source)) {
+    if (!read_player_source(*reader, source)) {
       self_package().RaiseError(ErrorUtility::GetFileNotFoundErrorMessage(path));
       return false;
     }

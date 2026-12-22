@@ -284,9 +284,10 @@ void update_items(auto& collection, auto& entries, auto& player, auto& objects, 
   if (owner.kind == world_shot) return world != nullptr && world->Same(owner.id, {owner.generation});
   if (owner.kind != legacy_slot || owner.slot >= slots.size()) return false;
   auto& slot = slots[owner.slot];
-  if (slot.object == nullptr) return slot.detached;
+  auto  pin  = slot.object.lock();
+  if (!pin) return slot.detached;
   if (slot.relative != nullptr && !attached(slot.relative)) return false;
-  auto* shell = resolve(slot.object);
+  auto* shell = resolve(pin);
   return !shell || (!shell->IsDeleted() && shell->trace_generation == owner.generation);
 }
 
@@ -357,7 +358,7 @@ void advance_objects(
                   i,
                   *moving,
                   [&] { return pool->select({address.id, address.generation}, index); },
-                  [&] { moving->_Move(true); }
+                  [&] { moving->stage_Move(true); }
                 )
               : batch_shot(objects.shots_, i, *moving, batch.extras.pending.find(id), [&](bool delayed, bool terminal) {
             return pool->select({address.id, address.generation}, index, {delayed, terminal});

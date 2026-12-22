@@ -494,7 +494,7 @@ class StgControlBindings {
     dir = PathProperty::GetFileDirectory(dir);
 
     std::vector<std::wstring> listFile = File::GetFilePathList(dir);
-    for (int iFile = 0; iFile < listFile.size(); iFile++) {
+    for (int iFile = 0; std::cmp_less(iFile, listFile.size()); iFile++) {
       std::wstring path = listFile[iFile];
 
       std::wstring ext = PathProperty::GetFileExtension(path);
@@ -611,7 +611,7 @@ class StgControlBindings {
     StgSystemController* systemController = self_control().systemController_;
     if (systemController == nullptr) return;
 
-    DirectGraphics* graphics = self_control().ports.graphics;
+    DirectGraphics* graphics = static_cast<DirectGraphics*>(self_control().ports.graphics);
     Ref<Texture>    texture  = self_control().find_texture(name);
     if (texture == nullptr) texture = textureManager->GetTexture(name);
     if (texture == nullptr && textureManager->IsDataExists(name)) {
@@ -651,7 +651,7 @@ class StgControlBindings {
     DxScriptRenderObject* obj = dynamic_cast<DxScriptRenderObject*>(self_control().GetObjectPointer(id));
     if (obj == nullptr && !self_control().Objects().Sprite(id)) return;
 
-    DirectGraphics* graphics = self_control().ports.graphics;
+    DirectGraphics* graphics = static_cast<DirectGraphics*>(self_control().ports.graphics);
     Ref<Texture>    texture  = self_control().find_texture(name);
     if (texture == nullptr) texture = textureManager->GetTexture(name);
 
@@ -666,7 +666,7 @@ class StgControlBindings {
     graphics->BeginScene(bClear);
 
     if (obj) obj->Render();
-    else self_control().Objects().DrawSprite(graphics, id);
+    else self_control().Objects().DrawSprite(static_cast<unsigned>(id));
 
     graphics->EndScene();
     graphics->SetRenderTarget(nullptr);
@@ -689,7 +689,7 @@ class StgControlBindings {
     StgSystemController* systemController = self_control().systemController_;
     if (systemController == nullptr) return;
 
-    DirectGraphics* graphics = self_control().ports.graphics;
+    DirectGraphics* graphics = static_cast<DirectGraphics*>(self_control().ports.graphics);
     Ref<Texture>    texture  = textureManager->GetTexture(TextureManager::TARGET_TRANSITION);
     if (texture == nullptr) return;
 
@@ -704,7 +704,7 @@ class StgControlBindings {
     if (!Ports::directory(fDir)) return;
 
     RECT rect = {0, 0, graphics->GetScreenWidth(), graphics->GetScreenHeight()};
-    self_control().ports.graphics->save_surface(texture.GetPointer(), path, &rect);
+    self_control().ports.graphics->save_surface(texture.get(), path, &rect);
   }
 
   struct SaveSnapShotA2Args {
@@ -734,7 +734,7 @@ class StgControlBindings {
     StgSystemController* systemController = self_control().systemController_;
     if (systemController == nullptr) return;
 
-    DirectGraphics* graphics = self_control().ports.graphics;
+    DirectGraphics* graphics = static_cast<DirectGraphics*>(self_control().ports.graphics);
     Ref<Texture>    texture  = textureManager->GetTexture(TextureManager::TARGET_TRANSITION);
     if (texture == nullptr) return;
 
@@ -749,7 +749,7 @@ class StgControlBindings {
     if (!Ports::directory(fDir)) return;
 
     RECT rect = {rcLeft, rcTop, rcRight, rcBottom};
-    self_control().ports.graphics->save_surface(texture.GetPointer(), path, &rect);
+    self_control().ports.graphics->save_surface(texture.get(), path, &rect);
   }
 
   auto Func_GetPlayerID() -> std::wstring {
@@ -814,7 +814,7 @@ class StgControlBindings {
 
     infoControlScript->LoadFreePlayerList();
     std::vector<std::shared_ptr<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
-    int                                             res            = listFreePlayer.size();
+    int                                             res            = static_cast<int>(listFreePlayer.size());
     return res;
   }
 
@@ -827,7 +827,7 @@ class StgControlBindings {
     if (infoControlScript == nullptr) return {};
     std::vector<std::shared_ptr<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
 
-    int res = listFreePlayer.size();
+    int res = static_cast<int>(listFreePlayer.size());
     return res;
   }
 
@@ -848,7 +848,7 @@ class StgControlBindings {
     if (infoControlScript == nullptr) return {};
     std::vector<std::shared_ptr<ScriptInformation>> listFreePlayer = infoControlScript->GetFreePlayerList();
 
-    if (index < 0 || index >= listFreePlayer.size()) {
+    if (index < 0 || std::cmp_greater_equal(index, listFreePlayer.size())) {
       self_control().RaiseError(ErrorUtility::GetErrorMessage(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
       return {};
     }
@@ -945,10 +945,12 @@ class StgControlBindings {
 
     ScriptValue res;
     switch (type) {
-    case Host::REPLAY_FILE_PATH  : res = self_control().CreateStringValue(replayInfo->GetPath()); break;
-    case Host::REPLAY_DATE_TIME  : res = self_control().CreateStringValue(replayInfo->GetDateAsString()); break;
-    case Host::REPLAY_USER_NAME  : res = self_control().CreateStringValue(Ports::username(*replayInfo)); break;
-    case Host::REPLAY_TOTAL_SCORE: res = self_control().CreateRealValue(replayInfo->GetTotalScore()); break;
+    case Host::REPLAY_FILE_PATH: res = self_control().CreateStringValue(replayInfo->GetPath()); break;
+    case Host::REPLAY_DATE_TIME: res = self_control().CreateStringValue(replayInfo->GetDateAsString()); break;
+    case Host::REPLAY_USER_NAME: res = self_control().CreateStringValue(Ports::username(*replayInfo)); break;
+    case Host::REPLAY_TOTAL_SCORE:
+      res = self_control().CreateRealValue(static_cast<double>(replayInfo->GetTotalScore()));
+      break;
     case Host::REPLAY_FPS_AVERAGE: res = self_control().CreateRealValue(replayInfo->GetAvarageFps()); break;
     case Host::REPLAY_PLAYER_NAME:
       res = self_control().CreateStringValue(replayInfo->GetPlayerScriptReplayName());
@@ -956,7 +958,7 @@ class StgControlBindings {
     case Host::REPLAY_STAGE_INDEX_LIST: {
       std::vector<int>    listStageI = replayInfo->GetStageIndexList();
       std::vector<double> listStageD;
-      for (int iStage = 0; iStage < listStageI.size(); iStage++) {
+      for (int iStage = 0; std::cmp_less(iStage, listStageI.size()); iStage++) {
         double stage = listStageI[iStage];
         listStageD.push_back(stage);
       }
@@ -966,11 +968,11 @@ class StgControlBindings {
     case Host::REPLAY_STAGE_START_SCORE_LIST: {
       std::vector<int>    listStage = replayInfo->GetStageIndexList();
       std::vector<double> listScoreD;
-      for (int iStage = 0; iStage < listStage.size(); iStage++) {
+      for (int iStage = 0; std::cmp_less(iStage, listStage.size()); iStage++) {
         int                                                    stage = listStage[iStage];
         std::shared_ptr<typename ReplayInformation::StageData> data  = replayInfo->GetStageData(stage);
 
-        double score = data->GetStartScore();
+        double score = static_cast<double>(data->GetStartScore());
         listScoreD.push_back(score);
       }
       res = self_control().CreateRealArrayValue(listScoreD);
@@ -979,11 +981,11 @@ class StgControlBindings {
     case Host::REPLAY_STAGE_LAST_SCORE_LIST: {
       std::vector<int>    listStage = replayInfo->GetStageIndexList();
       std::vector<double> listScoreD;
-      for (int iStage = 0; iStage < listStage.size(); iStage++) {
+      for (int iStage = 0; std::cmp_less(iStage, listStage.size()); iStage++) {
         int                                                    stage = listStage[iStage];
         std::shared_ptr<typename ReplayInformation::StageData> data  = replayInfo->GetStageData(stage);
 
-        double score = data->GetLastScore();
+        double score = static_cast<double>(data->GetLastScore());
         listScoreD.push_back(score);
       }
       res = self_control().CreateRealArrayValue(listScoreD);

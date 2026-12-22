@@ -70,6 +70,8 @@ void Device::draw(session::VertexStream stream, runtime::TextureEntry const* ent
   auto* graphics = services.graphics;
   if (!graphics) return;
   if (effect) effect->Begin();
+  constexpr unsigned linear_filter = 10;
+  stream.linear                    = graphics->filter == linear_filter;
   graphics->submit_draw(stream, entry, [this](session::VertexStream vertices) {
     if (observe) (*observe)(vertices);
   });

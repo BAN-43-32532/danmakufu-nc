@@ -28,7 +28,7 @@ enum class Class : std::uint8_t {
 class Object: public script::DxObjectState, public script::DxRenderState {
  public:
   explicit Object(Class type = Class::basic);
-  ~Object();
+  virtual ~Object();
   Object(Object const&)                                                = delete;
   Object(Object&&)                                                     = delete;
   Object&                                     operator=(Object const&) = delete;
@@ -102,7 +102,7 @@ struct Plane: Primitive {
   enum class Shape : std::uint8_t { primitive, sprite, list };
   explicit Plane(Shape shape = Shape::primitive);
   session::SpriteList2DBuffer buffer{};
-  bool                        camera{true}, actor{};
+  bool                        camera{true}, actor{}, item_quads{};
 
   [[nodiscard]] Plane* ActorSprite() { return actor ? this : nullptr; }
 

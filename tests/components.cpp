@@ -9,6 +9,7 @@ import dnc.engine.runtime.manager;
 import dnc.engine.runtime.objects;
 import dnc.engine.stg.information;
 import dnc.engine.stg.system;
+import dnc.engine.stg.game;
 import dnc.engine.stg.metadata;
 import dnc.engine.stg.records;
 import dnc.engine.stg.library;
@@ -1791,7 +1792,49 @@ void concrete_objects() {
   check(!pool.Exists(primitive) && !pool.Exists(label));
 }
 
+void concrete_scene() {
+  namespace game = engine::stg::game;
+  game::Services services;
+  auto*          original = &game::context();
+  {
+    game::SessionScope session(services);
+    check(&game::context() == &services);
+    game::StgSystemController controller;
+    controller.Work();
+    controller.Render();
+    controller.Initialize(std::make_unique<game::StgSystemInformation>());
+    check(controller.GetCommonDataManager() && !controller.GetStageController());
+    controller.launch_scene(nullptr, nullptr, [](auto const&) { check(false); });
+    check(controller.GetSystemInformation()->IsError() && !controller.GetPackageController());
+    game::StgStageController stage(&controller);
+    stage.Initialize(nullptr);
+    check(!stage.GetStageInformation());
+    game::StgStageScript                               script(nullptr);
+    std::shared_ptr<game::StgStageScriptObjectManager> objects =
+      std::make_unique<game::StgStageScriptObjectManager>(nullptr);
+    objects->SetMaxObject(16);
+    script.SetObjectManager(objects);
+    auto id = objects->insert_shot(1, true, .5);
+    check(id >= 0 && objects->Shot(id));
+    game::ShotView shot(*objects, id);
+    shot.SetDamage(11.25);
+    check(shot.GetDamage() == 11.25);
+    auto old = objects->Ticket(id);
+    objects->DeleteObject(id);
+    objects->WorkObject();
+    check(!objects->Same(id, old));
+    game::StgIntersectionManager hits(640, 480);
+    hits.AddTarget(nullptr);
+    hits.Work();
+    check(hits.GetAllEnemyTargetPoint()->empty());
+    game::StgShotDataList data;
+    check(!data.GetTexture(-1) && !data.GetRenderer(0, -1) && !data.GetRendererList(100));
+  }
+  check(&game::context() == original);
+}
+
 int main() {
+  concrete_scene();
   concrete_objects();
   native::run();
   native::review();

@@ -865,6 +865,10 @@ InternedKey const& ScriptCommonDataManager::Key(value const& key) {
   return cached;
 }
 
+ScriptCommonData::~ScriptCommonData() = default;
+
+ScriptCommonDataManager::~ScriptCommonDataManager() = default;
+
 bool ScriptCommonData::ReadRecord(RecordBuffer& record, bool replay) {
   auto values = engine::runtime::read_common(record, *ScriptClientBase::GetDefaultScriptTypeManager(), replay);
   if (!values) return false;

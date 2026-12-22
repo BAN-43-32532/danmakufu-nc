@@ -134,11 +134,10 @@ class StgStageBindings {
     }
   }
 
-  template<auto getter>
-  double move_read(int id) {
+  double move_read(int id, auto getter) {
     if (self_stage().objManager_ == nullptr) return {};
     auto* motion = self_stage().stage_objects().Movement(id);
-    return motion ? (motion->*getter)() : 0.;
+    return motion ? getter(*motion) : 0.;
   }
 
   struct Pattern {
@@ -254,7 +253,7 @@ class StgStageBindings {
       auto dest = target ? POINT{(*target)[0], (*target)[1]} : POINT{x, number<int>(double(y) - 128)};
       mover->GetPattern()->SetToPosition({double(dest.x), double(dest.y)});
       if (custom) {
-        items->SetImage(id, type);
+        items->SetImage({id, type});
         mover = objects->Movement(id);
         if (!mover || !mover->GetPattern()) return Host::ID_INVALID;
         mover->GetPattern()->SetItemMoveType(StgMovePattern::MOVE_TOPOSITION_A);
@@ -271,7 +270,7 @@ class StgStageBindings {
 
     auto& world = static_cast<StgStageScriptObjectManager&>(self_stage().Objects());
     if (!world.Shot(id)) return dynamic_cast<StgIntersectionObject*>(world.GetObjectPointer(id));
-    if (auto* hit = world.Hit(id, false).GetPointer()) return hit;
+    if (auto* hit = world.Hit(id, false).get()) return hit;
     return world.Extras().records.find(id);
   }
 
@@ -477,9 +476,8 @@ class StgStageBindings {
 
   auto Func_CloseStgScene() -> void {
     using StgStageInformation = typename Ports::StgStageInformation;
-    using StgSystemController = typename Ports::StgSystemController;
+
     if (!self_stage().stageController_) return;
-    StgSystemController* systemController = self_stage().stageController_->GetSystemController();
 
     Ref<StgStageInformation> info = self_stage().stageController_->GetStageInformation();
     if (info == nullptr) return;
@@ -497,7 +495,7 @@ class StgStageBindings {
     if (infoStage->IsReplay()) {
       std::shared_ptr<typename ReplayInformation::StageData> replayStageData = infoStage->GetReplayData();
       int                                                    frame           = infoStage->GetCurrentFrame();
-      fps = replayStageData->GetFramePerSecond(frame);
+      fps = number<int>(replayStageData->GetFramePerSecond(frame));
     }
 
     return number<double>(fps);
@@ -841,7 +839,7 @@ class StgStageBindings {
       Local<StgEnemyBossSceneData> data = scene->GetActiveData();
       if (data != nullptr) {
         std::vector<Local<StgEnemyBossObject>> listEnemy = data->GetEnemyObjectList();
-        for (int iEnemy = 0; iEnemy < listEnemy.size(); iEnemy++) {
+        for (int iEnemy = 0; std::cmp_less(iEnemy, listEnemy.size()); iEnemy++) {
           Local<StgEnemyBossObject> obj = listEnemy[iEnemy];
           if (obj->IsDeleted()) continue;
           int id = obj->GetObjectID();
@@ -882,7 +880,7 @@ class StgStageBindings {
     std::vector<double> listLD;
     auto const*         listPoint = interSectionManager->GetAllEnemyTargetPoint();
     listLD.reserve(listPoint->size());
-    for (std::size_t iPoint = 0; iPoint < listPoint->size(); iPoint++) {
+    for (std::size_t iPoint = 0; std::cmp_less(iPoint, listPoint->size()); iPoint++) {
       auto const& target = listPoint->at(iPoint);
       int         id     = target.GetObjectID();
       listLD.push_back(id);
@@ -900,7 +898,7 @@ class StgStageBindings {
 
     std::vector<ScriptValue> listV;
     auto const*              listPoint = interSectionManager->GetAllEnemyTargetPoint();
-    for (std::size_t iPoint = 0; iPoint < listPoint->size(); iPoint++) {
+    for (std::size_t iPoint = 0; std::cmp_less(iPoint, listPoint->size()); iPoint++) {
       auto const&         target = listPoint->at(iPoint);
       POINT               pos{target.x, target.y};
       std::vector<double> listLD;
@@ -935,10 +933,10 @@ class StgStageBindings {
         std::vector<POINT>        listResCopy  = listRes;
         std::vector<std::int64_t> listDistCopy = listDist;
 
-        for (int iRes = 0; iRes < listResCopy.size(); iRes++) {
+        for (int iRes = 0; std::cmp_less(iRes, listResCopy.size()); iRes++) {
           POINT&       pos  = listResCopy[iRes];
           std::int64_t dist = target_distance({pos.x, pos.y}, {posX, posY});
-          for (int iDist = 0; iDist < listDistCopy.size(); iDist++) {
+          for (int iDist = 0; std::cmp_less(iDist, listDistCopy.size()); iDist++) {
             if (dist == listDistCopy[iDist]) {
               listRes[iDist]      = pos;
               listDistCopy[iDist] = -1;
@@ -963,20 +961,22 @@ class StgStageBindings {
       listDist.reserve(cap + 1);
     }
     std::size_t iPoint = 0;
-    for (iPoint = 0; iPoint < listPoint->size() && countRes > 0; iPoint++) {
+    for (iPoint = 0; std::cmp_less(iPoint, listPoint->size()) && countRes > 0; iPoint++) {
       auto const& target = listPoint->at(iPoint);
       POINT       pos{target.x, target.y};
-      if (listRes.size() < countRes) {
+      if (std::cmp_less(listRes.size(), countRes)) {
         listRes.push_back(pos);
         listDist.push_back(target_distance({pos.x, pos.y}, {posX, posY}));
 
-        if (listRes.size() == countRes && countRes > 1) { listRes = SortDistance::Sort(posX, posY, listDist, listRes); }
+        if (std::cmp_equal(listRes.size(), countRes) && countRes > 1) {
+          listRes = SortDistance::Sort(posX, posY, listDist, listRes);
+        }
       } else {
         std::int64_t dist  = target_distance({pos.x, pos.y}, {posX, posY});
         std::int64_t worst = listDist.back();
         if (dist >= worst) continue;
 
-        for (int iDist = 0; iDist < listDist.size(); iDist++) {
+        for (int iDist = 0; std::cmp_less(iDist, listDist.size()); iDist++) {
           if (dist < listDist[iDist]) {
             listRes.insert(listRes.begin() + iDist, pos);
             listRes.pop_back();
@@ -990,7 +990,7 @@ class StgStageBindings {
     std::vector<ScriptValue> listV;
     if (listRes.size() > 1) listRes = SortDistance::Sort(posX, posY, listDist, listRes);
     listV.reserve(listRes.size());
-    for (iPoint = 0; iPoint < listRes.size(); iPoint++) {
+    for (iPoint = 0; std::cmp_less(iPoint, listRes.size()); iPoint++) {
       auto const& pos = listRes[iPoint];
       listV.push_back(self_stage().CreateRealArrayValue(std::array{double(pos.x), double(pos.y)}));
     }
@@ -1015,7 +1015,7 @@ class StgStageBindings {
       StgIntersectionManager* interSectionManager = self_stage().stageController_->GetIntersectionManager();
       if (interSectionManager == nullptr) return {};
       auto const* listPoint = interSectionManager->GetAllEnemyTargetPoint();
-      for (std::size_t iPoint = 0; iPoint < listPoint->size(); iPoint++) {
+      for (std::size_t iPoint = 0; std::cmp_less(iPoint, listPoint->size()); iPoint++) {
         auto const& target = listPoint->at(iPoint);
         if (target.GetObjectID() != id) continue;
 
@@ -1060,7 +1060,7 @@ class StgStageBindings {
       StgIntersectionManager* interSectionManager = self_stage().stageController_->GetIntersectionManager();
       if (interSectionManager == nullptr) return {};
       auto const* listPoint = interSectionManager->GetAllEnemyTargetPoint();
-      for (std::size_t iPoint = 0; iPoint < listPoint->size(); iPoint++) {
+      for (std::size_t iPoint = 0; std::cmp_less(iPoint, listPoint->size()); iPoint++) {
         auto const& target = listPoint->at(iPoint);
         if (target.GetObjectID() != id) continue;
 
@@ -1134,7 +1134,7 @@ class StgStageBindings {
 
     auto* const manager = self_stage().stageController_->GetShotManager();
     if (!manager) return;
-    manager->DeleteInCircle(typeDel, typeTo, ShotView::OWNER_ENEMY, 0, 0, 256 * 256);
+    manager->DeleteInCircle({typeDel, typeTo, ShotView::OWNER_ENEMY, 0, 0, 256 * 256});
   }
 
   struct DeleteShotInCircleArgs {
@@ -1165,7 +1165,7 @@ class StgStageBindings {
 
     auto* const manager = self_stage().stageController_->GetShotManager();
     if (!manager) return;
-    manager->DeleteInCircle(typeDel, typeTo, ShotView::OWNER_ENEMY, posX, posY, radius);
+    manager->DeleteInCircle({typeDel, typeTo, ShotView::OWNER_ENEMY, posX, posY, radius});
   }
 
   struct CreateShotA1Args {
@@ -1785,7 +1785,7 @@ class StgStageBindings {
     case Host::INFO_COLLISION_LIST: {
       auto const*              listCircle = shotData->GetIntersectionCircleList();
       std::vector<ScriptValue> listValue;
-      for (int iCircle = 0; iCircle < listCircle->size(); iCircle++) {
+      for (int iCircle = 0; std::cmp_less(iCircle, listCircle->size()); iCircle++) {
         auto const&         circle = listCircle->at(iCircle);
         std::vector<double> list;
         list.push_back(circle.radius);
@@ -1814,7 +1814,6 @@ class StgStageBindings {
 
     path = PathProperty::GetUnique(path);
 
-    int          type     = self_stage().GetScriptType();
     std::int64_t idScript = scriptManager->LoadScript(path, Host::TYPE_SHOT);
     scriptManager->StartScript(idScript);
     if (scriptManager->IsError()) return self_stage().RaiseError(scriptManager->LoadError());
@@ -1966,7 +1965,6 @@ class StgStageBindings {
 
     path = PathProperty::GetUnique(path);
 
-    int          type     = self_stage().GetScriptType();
     std::int64_t idScript = scriptManager->LoadScript(path, Host::TYPE_ITEM);
     scriptManager->StartScript(idScript);
     if (scriptManager->IsError()) return self_stage().RaiseError(scriptManager->LoadError());
@@ -2018,7 +2016,7 @@ class StgStageBindings {
     auto& [selector, fps]       = params;
     using PseudoSlowInformation = typename Ports::PseudoSlowInformation;
     if (!self_stage().stageController_) return;
-    int target = number<int>(selector);
+    (void) selector;
 
     int slowTarget = PseudoSlowInformation::TARGET_ALL;
     int typeOwner  = self_stage().GetScriptType() == Host::TYPE_PLAYER ? PseudoSlowInformation::OWNER_PLAYER
@@ -2031,7 +2029,7 @@ class StgStageBindings {
   auto Func_StopSlow(double selector) -> void {
     using PseudoSlowInformation = typename Ports::PseudoSlowInformation;
     if (!self_stage().stageController_) return;
-    int target = number<int>(selector);
+    (void) selector;
 
     int slowTarget = PseudoSlowInformation::TARGET_ALL;
     int typeOwner  = self_stage().GetScriptType() == Host::TYPE_PLAYER ? PseudoSlowInformation::OWNER_PLAYER
@@ -2374,22 +2372,22 @@ class StgStageBindings {
 
   auto Func_ObjMove_GetX(int id) -> double {
     using MotionState = typename Host::MotionStateType;
-    return move_read<&MotionState::GetPositionX>(id);
+    return move_read(id, [](MotionState& body) { return body.GetPositionX(); });
   }
 
   auto Func_ObjMove_GetY(int id) -> double {
     using MotionState = typename Host::MotionStateType;
-    return move_read<&MotionState::GetPositionY>(id);
+    return move_read(id, [](MotionState& body) { return body.GetPositionY(); });
   }
 
   auto Func_ObjMove_GetSpeed(int id) -> double {
     using MotionState = typename Host::MotionStateType;
-    return move_read<&MotionState::GetSpeed>(id);
+    return move_read(id, [](MotionState& body) { return body.GetSpeed(); });
   }
 
   auto Func_ObjMove_GetAngle(int id) -> double {
     using MotionState = typename Host::MotionStateType;
-    return move_read<&MotionState::GetDirectionAngle>(id);
+    return move_read(id, [](MotionState& body) { return body.GetDirectionAngle(); });
   }
 
   auto Func_ObjEnemy_Create(int type) -> double {
@@ -2421,7 +2419,7 @@ class StgStageBindings {
 
     int id = Host::ID_INVALID;
     if (obj != nullptr) {
-      obj->SetObjectManager(self_stage().objManager_.GetPointer());
+      obj->SetObjectManager(self_stage().objManager_.get());
       id = self_stage().AddObject(obj, false);
     }
     return id;
@@ -2432,7 +2430,7 @@ class StgStageBindings {
     using StgEnemyObject  = typename Ports::StgEnemyObject;
     if (!self_stage().stageController_) return;
     Local<StgEnemyObject> objEnemy =
-      Local<StgEnemyObject>::DownCast(self_stage().stageController_->GetMainRenderObject(id));
+      std::dynamic_pointer_cast<StgEnemyObject>(self_stage().stageController_->GetMainRenderObject(id));
     if (objEnemy != nullptr) {
       StgEnemyManager* enemyManager = self_stage().stageController_->GetEnemyManager();
       enemyManager->AddEnemy(objEnemy);
@@ -2527,7 +2525,7 @@ class StgStageBindings {
     StgEnemyObject* obj = dynamic_cast<StgEnemyObject*>(self_stage().GetObjectPointer(id));
     if (obj == nullptr) return;
 
-    obj->SetDamageRate(rateShot, rateSpell);
+    obj->SetDamageRate({rateShot, rateSpell});
   }
 
   struct ObjEnemy_AddIntersectionCircleAArgs {
@@ -2546,7 +2544,7 @@ class StgStageBindings {
     using StgIntersectionTarget        = typename Ports::StgIntersectionTarget;
     using StgIntersectionTarget_Circle = typename Ports::StgIntersectionTarget_Circle;
 
-    Local<StgEnemyObject> obj = Local<StgEnemyObject>::DownCast(self_stage().Objects().acquire(id));
+    Local<StgEnemyObject> obj = std::dynamic_pointer_cast<StgEnemyObject>(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
 
     DxCircle circle(px, py, radius);
@@ -2577,7 +2575,7 @@ class StgStageBindings {
     StgIntersectionManager* intersectionManager = self_stage().stageController_->GetIntersectionManager();
     if (intersectionManager == nullptr) return;
 
-    Local<StgEnemyObject> obj = Local<StgEnemyObject>::DownCast(self_stage().Objects().acquire(id));
+    Local<StgEnemyObject> obj = std::dynamic_pointer_cast<StgEnemyObject>(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
 
     Weak<StgEnemyObject> weak = obj;
@@ -2601,7 +2599,7 @@ class StgStageBindings {
     StgIntersectionManager* intersectionManager = self_stage().stageController_->GetIntersectionManager();
     if (intersectionManager == nullptr) return;
 
-    Local<StgEnemyObject> obj = Local<StgEnemyObject>::DownCast(self_stage().Objects().acquire(id));
+    Local<StgEnemyObject> obj = std::dynamic_pointer_cast<StgEnemyObject>(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
 
     Weak<StgEnemyObject> weak = obj;
@@ -2611,19 +2609,17 @@ class StgStageBindings {
   auto Func_ObjEnemyBossScene_Create() -> double {
     using DxScriptObjectBase      = typename Ports::DxScriptObjectBase;
     using StgEnemyBossSceneObject = typename Ports::StgEnemyBossSceneObject;
-    using StgEnemyManager         = typename Ports::StgEnemyManager;
+
     if (!self_stage().stageController_) return {};
     if (self_stage().objManager_ == nullptr) return {};
     if (!self_stage().CheckRunInMainThread()) return {};
-
-    StgEnemyManager* enemyManager = self_stage().stageController_->GetEnemyManager();
 
     Local<DxScriptObjectBase> obj = Ports::template make<StgEnemyBossSceneObject>(self_stage().stageController_);
     if (obj == nullptr) return {};
 
     int id = Host::ID_INVALID;
     if (obj != nullptr) {
-      obj->SetObjectManager(self_stage().objManager_.GetPointer());
+      obj->SetObjectManager(self_stage().objManager_.get());
       id = self_stage().AddObject(obj, false);
     }
     return id;
@@ -2636,7 +2632,7 @@ class StgStageBindings {
     StgEnemyManager* enemyManager = self_stage().stageController_->GetEnemyManager();
 
     Local<StgEnemyBossSceneObject> objScene =
-      Local<StgEnemyBossSceneObject>::DownCast(self_stage().stageController_->GetMainRenderObject(id));
+      std::dynamic_pointer_cast<StgEnemyBossSceneObject>(self_stage().stageController_->GetMainRenderObject(id));
     if (objScene != nullptr) {
       if (!enemyManager->SetBossSceneObject(objScene))
         return self_stage().RaiseError(L"ObjEnemyBossScene already exists.");
@@ -2761,7 +2757,7 @@ class StgStageBindings {
     }
     case Host::INFO_SPELL_SCORE: {
       double res = 0;
-      if (sceneData != nullptr) { res = sceneData->GetCurrentSpellScore(); }
+      if (sceneData != nullptr) { res = static_cast<double>(sceneData->GetCurrentSpellScore()); }
       return self_stage().CreateRealValue(res);
     }
     case Host::INFO_REMAIN_STEP_COUNT         : return self_stage().CreateRealValue(obj->GetRemainStepCount());
@@ -2798,9 +2794,8 @@ class StgStageBindings {
     case Host::INFO_CURRENT_LIFE_MAX: {
       double res = 0;
       if (sceneData != nullptr) {
-        int                  dataIndex = obj->GetDataIndex();
-        std::vector<double>& listLife  = sceneData->GetLifeList();
-        for (int iLife = 0; iLife < listLife.size(); iLife++) { res += listLife[iLife]; }
+        std::vector<double>& listLife = sceneData->GetLifeList();
+        for (int iLife = 0; std::cmp_less(iLife, listLife.size()); iLife++) { res += listLife[iLife]; }
       }
       return self_stage().CreateRealValue(res);
     }
@@ -3050,7 +3045,7 @@ class StgStageBindings {
     ShotView obj(self_stage().stage_objects(), id);
     if (!obj.valid()) return;
 
-    obj->AddShot(frame, idShot, radius, angle);
+    obj->AddShot(frame, idShot, number<int>(radius), number<int>(angle));
   }
 
   struct ObjShot_SetIntersectionCircleA1Args {
@@ -3408,7 +3403,7 @@ class StgStageBindings {
     if (!self_stage().stageController_) return;
     auto* const manager = self_stage().stageController_->GetItemManager();
     if (!manager) return;
-    if (self_stage().Objects().Item(id)) manager->SetImage(id, image);
+    if (self_stage().Objects().Item(id)) manager->SetImage({id, image});
   }
 
   struct ObjItem_SetRenderScoreEnableArgs {
@@ -3493,7 +3488,7 @@ class StgStageBindings {
     using StgIntersectionTarget_Player = typename Ports::StgIntersectionTarget_Player;
     using StgPlayerObject              = typename Ports::StgPlayerObject;
 
-    Local<StgPlayerObject> obj = Local<StgPlayerObject>::DownCast(self_stage().Objects().acquire(id));
+    Local<StgPlayerObject> obj = std::dynamic_pointer_cast<StgPlayerObject>(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
 
     engine::stg::PlayerCore::circles({double(px), double(py)}, rHit, rGraze, [&](auto shape, bool graze) {
@@ -3522,7 +3517,7 @@ class StgStageBindings {
     using StgIntersectionTarget_Player = typename Ports::StgIntersectionTarget_Player;
     using StgPlayerObject              = typename Ports::StgPlayerObject;
 
-    Local<StgPlayerObject> obj = Local<StgPlayerObject>::DownCast(self_stage().Objects().acquire(id));
+    Local<StgPlayerObject> obj = std::dynamic_pointer_cast<StgPlayerObject>(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
 
     engine::stg::PlayerCore::circles({double(px), double(py)}, std::nullopt, rGraze, [&](auto shape, bool graze) {
@@ -3540,7 +3535,7 @@ class StgStageBindings {
     if (self_stage().objManager_ == nullptr) return;
     using StgPlayerObject = typename Ports::StgPlayerObject;
 
-    Local<StgPlayerObject> obj = Local<StgPlayerObject>::DownCast(self_stage().Objects().acquire(id));
+    Local<StgPlayerObject> obj = std::dynamic_pointer_cast<StgPlayerObject>(self_stage().Objects().acquire(id));
     if (obj == nullptr) return;
     obj->ClearIntersectionRelativeTarget();
   }
@@ -3570,7 +3565,7 @@ class StgStageBindings {
     return state ? double(state->GetIntersectedIdList().size()) : 0.;
   }
 
-  static consteval auto stage_functions() {
+  static consteval auto stage_first() {
     return std::array{
       DxAdapter::bind<Host, &StgStageBindings::Func_SaveCommonDataAreaToReplayFile>(
         "SaveCommonDataAreaToReplayFile", &StgStageBindings::Func_SaveCommonDataAreaToReplayFile
@@ -3846,6 +3841,11 @@ class StgStageBindings {
       DxAdapter::bind<Host, &StgStageBindings::Func_ObjMove_SetX>(
         "ObjMove_SetX", &StgStageBindings::Func_ObjMove_SetX, true, NumericBinding::set_x
       ),
+    };
+  }
+
+  static consteval auto stage_second() {
+    return std::array{
       DxAdapter::bind<Host, &StgStageBindings::Func_ObjMove_SetY>(
         "ObjMove_SetY", &StgStageBindings::Func_ObjMove_SetY, true, NumericBinding::set_y
       ),
@@ -3981,6 +3981,11 @@ class StgStageBindings {
       DxAdapter::bind<Host, &StgStageBindings::Func_ObjShot_SetGraphic>(
         "ObjShot_SetGraphic", &StgStageBindings::Func_ObjShot_SetGraphic, true
       ),
+    };
+  }
+
+  static consteval auto stage_last() {
+    return std::array{
       DxAdapter::bind<Host, &StgStageBindings::Func_ObjShot_SetSourceBlendType>(
         "ObjShot_SetSourceBlendType", &StgStageBindings::Func_ObjShot_SetSourceBlendType, true
       ),
@@ -4283,7 +4288,7 @@ class StgStagePlayerBindings {
 
     int id = Host::ID_INVALID;
     if (obj != nullptr) {
-      obj->SetObjectManager(self_stageplayer().objManager_.GetPointer());
+      obj->SetObjectManager(self_stageplayer().objManager_.get());
       id = self_stageplayer().AddObject(obj, false);
     }
     return id;
@@ -4293,7 +4298,7 @@ class StgStagePlayerBindings {
     using StgPlayerSpellObject = typename Ports::StgPlayerSpellObject;
     if (!self_stageplayer().stageController_) return;
     Local<StgPlayerSpellObject> objSpell =
-      Local<StgPlayerSpellObject>::DownCast(self_stageplayer().stageController_->GetMainRenderObject(id));
+      std::dynamic_pointer_cast<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell != nullptr) { self_stageplayer().ActivateObject(objSpell->GetObjectID(), true); }
   }
 
@@ -4308,7 +4313,7 @@ class StgStagePlayerBindings {
     using StgPlayerSpellObject = typename Ports::StgPlayerSpellObject;
     if (!self_stageplayer().stageController_) return;
     Local<StgPlayerSpellObject> objSpell =
-      Local<StgPlayerSpellObject>::DownCast(self_stageplayer().stageController_->GetMainRenderObject(id));
+      std::dynamic_pointer_cast<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell == nullptr) return;
 
     objSpell->SetDamage(damage);
@@ -4325,7 +4330,7 @@ class StgStagePlayerBindings {
     using StgPlayerSpellObject = typename Ports::StgPlayerSpellObject;
     if (!self_stageplayer().stageController_) return;
     Local<StgPlayerSpellObject> objSpell =
-      Local<StgPlayerSpellObject>::DownCast(self_stageplayer().stageController_->GetMainRenderObject(id));
+      std::dynamic_pointer_cast<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell == nullptr) return;
 
     objSpell->SetLife(life);
@@ -4342,7 +4347,7 @@ class StgStagePlayerBindings {
     using StgPlayerSpellObject = typename Ports::StgPlayerSpellObject;
     if (!self_stageplayer().stageController_) return;
     Local<StgPlayerSpellObject> objSpell =
-      Local<StgPlayerSpellObject>::DownCast(self_stageplayer().stageController_->GetMainRenderObject(id));
+      std::dynamic_pointer_cast<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell == nullptr) return;
 
     objSpell->SetEraseShot(bEraseShot);
@@ -4362,7 +4367,7 @@ class StgStagePlayerBindings {
     using StgPlayerSpellObject  = typename Ports::StgPlayerSpellObject;
     if (!self_stageplayer().stageController_) return;
     Local<StgPlayerSpellObject> objSpell =
-      Local<StgPlayerSpellObject>::DownCast(self_stageplayer().stageController_->GetMainRenderObject(id));
+      std::dynamic_pointer_cast<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell == nullptr) return;
 
     Weak<StgPlayerSpellObject> weak    = objSpell;
@@ -4392,7 +4397,7 @@ class StgStagePlayerBindings {
     using StgPlayerSpellObject            = typename Ports::StgPlayerSpellObject;
     if (!self_stageplayer().stageController_) return;
     Local<StgPlayerSpellObject> objSpell =
-      Local<StgPlayerSpellObject>::DownCast(self_stageplayer().stageController_->GetMainRenderObject(id));
+      std::dynamic_pointer_cast<StgPlayerSpellObject>(self_stageplayer().stageController_->GetMainRenderObject(id));
     if (objSpell == nullptr) return;
 
     Weak<StgPlayerSpellObject> weak    = objSpell;
@@ -4474,8 +4479,8 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
     auto& cols = view.cols;
     auto  i    = view.row;
     switch (binding) {
-    case render_x_set: cols.position[i].x = args[1]; break;
-    case render_y_set: cols.position[i].y = args[1]; break;
+    case render_x_set: cols.position[i].x = number<float>(args[1]); break;
+    case render_y_set: cols.position[i].y = number<float>(args[1]); break;
     case render_z    : return cols.position[i].z;
     case alpha       : view.SetAlpha(number<int>(args[1])); break;
     case scale:
@@ -4489,8 +4494,12 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
         static_cast<double>(number<int>(args[1] + .5)) / (std::max(2, manager.GetRenderBucketCapacity()) - 1), 0., 1.
       );
       break;
-    case vertex: view.SetVertexPosition(number<int>(args[1]), args[2], args[3], args[4]); break;
-    default    : break;
+    case vertex:
+      view.SetVertexPosition(
+        number<int>(args[1]), number<float>(args[2]), number<float>(args[3]), number<float>(args[4])
+      );
+      break;
+    default: break;
     }
     return 0.;
   }
@@ -4519,7 +4528,7 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
     case position:
       world.SetAxis(*move, slot, false, args[1]);
       world.SetAxis(*move, slot, true, args[2]);
-      items.z[i] = args[3];
+      items.z[i] = number<float>(args[3]);
       break;
     case priority:
       items.priority[i] = std::clamp(
@@ -4565,10 +4574,13 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
     break;
   }
   case vertex:
-    if (auto* obj = base->PrimPart()) obj->SetVertexPosition(number<int>(args[1]), args[2], args[3], args[4]);
+    if (auto* obj = base->PrimPart())
+      obj->SetVertexPosition(
+        number<int>(args[1]), number<float>(args[2]), number<float>(args[3]), number<float>(args[4])
+      );
     break;
   default: {
-    auto* move = base->MovePart();
+    auto* move = dynamic_cast<typename Stage::MotionStateType*>(base);
     if (!move) return 0.;
     switch (binding) {
     case get_x    : return move->GetPositionX();
