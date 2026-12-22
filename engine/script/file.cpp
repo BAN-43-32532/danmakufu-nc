@@ -96,10 +96,10 @@ auto ScriptBinaryFile::open_read(std::wstring_view path) -> bool {
 auto ScriptBinaryFile::read_string(std::size_t bytes, text::CodePage page) -> std::wstring {
   auto input = read_bytes(bytes);
   if (input.empty()) return {};
-  if (page != text::CodePage::utf16_le && page != text::CodePage::utf16_be)
-    return text::from_codepage(
-      {static_cast<char const*>(static_cast<void const*>(input.data())), input.size()}, std::to_underlying(page)
-    );
+  if (page != text::CodePage::utf16_le && page != text::CodePage::utf16_be) {
+    auto const chars = input | std::views::transform([](std::byte value) { return std::bit_cast<char>(value); });
+    return text::from_codepage(std::string(std::from_range, chars), std::to_underlying(page));
+  }
   std::wstring result;
   result.reserve(bytes / 2);
   for (std::size_t i = 0; i + 1 < input.size(); i += 2) {
