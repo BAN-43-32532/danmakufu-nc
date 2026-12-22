@@ -25,7 +25,6 @@ public:
 	bool CreateFromFileInLoadThread(std::wstring path, bool bLoadImageInfo = false);
 
   auto asset() -> std::shared_ptr<GpuImage>;
-  void use_atlas(engine::text::glyph_page page);
 
   int GetWidth();
 	int GetHeight();

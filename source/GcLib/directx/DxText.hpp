@@ -5,10 +5,9 @@
 #include "RenderObject.hpp"
 #include "Texture.hpp"
 
-import dnc.engine.text.layout;
+import dnc.engine.runtime.text_host;
 namespace directx {
 
-class DxChar;
 class DxTextRenderer;
 class DxText;
 
@@ -49,36 +48,6 @@ protected:
 	D3DCOLOR colorBorder_; //縁取り色
 };
 
-/**********************************************************
-//DxChar
-//文字1文字のテクスチャ
-**********************************************************/
-class DxChar {
-public:
-	DxChar();
-	virtual ~DxChar();
-  bool Create(int code, gstd::Font& winFont, DxFont& dxFont);
-
-  gstd::ref_count_ptr<Texture> GetTexture(size_t i) { return textures_.at(i); }
-
-  int GetWidth() { return width_; }
-
-  int GetHeight() { return height_; }
-
-  LOGFONT GetInfo() { return font_.GetLogFont(); }
-
-  engine::text::TextQuads quads;
-
- private:
-  std::vector<gstd::ref_count_ptr<Texture>> textures_;
-  int code_;
-	DxFont font_;
-
-	int width_;
-	int height_;
-};
-
-
 class DxTextLine {
  public:
   int count{};
@@ -101,21 +70,10 @@ public:
   gstd::ref_count_ptr<DxTextLine> GetTextLine(int pos){return textLine_[pos];}
 };
 class DxTextRenderObject {
-private:
-	struct ObjectData {
-		POINT bias;
-		gstd::ref_count_ptr<Sprite2D> sprite;
-D3DCOLOR top,bottom;
-	};
-
+    friend DxTextRenderer;
+    engine::runtime::TextBatch batch_;
 public:
-	DxTextRenderObject();
-	virtual ~DxTextRenderObject() {}
-
-	void Render();
-void AddRenderObject(gstd::ref_count_ptr<Sprite2D> obj,D3DCOLOR top,D3DCOLOR bottom);
-	void AddRenderObject(gstd::ref_count_ptr<DxTextRenderObject> obj, POINT bias);
-
+    void Render();
 	POINT GetPosition() { return position_; }
 	void SetPosition(POINT pos)
 	{
@@ -139,14 +97,13 @@ void AddRenderObject(gstd::ref_count_ptr<Sprite2D> obj,D3DCOLOR top,D3DCOLOR bot
 	void SetShader(gstd::ref_count_ptr<Shader> shader) { shader_ = shader; }
 
 protected:
-	POINT position_; //移動先座標
-	woo::Vec3 angle_; //回転角度
-	woo::Vec3 scale_; //拡大率
-	D3DCOLOR color_;
-	std::list<ObjectData> listData_;
-	woo::Vec2 center_; //座標変換の中心
-	bool bAutoCenter_;
-	bool bPermitCamera_;
+	POINT position_{}; //移動先座標
+	woo::Vec3 angle_{}; //回転角度
+	woo::Vec3 scale_{1,1,1}; //拡大率
+	D3DCOLOR color_{0xffffffffu};
+	woo::Vec2 center_{}; //座標変換の中心
+	bool bAutoCenter_{true};
+	bool bPermitCamera_{true};
 	gstd::ref_count_ptr<Shader> shader_;
 };
 
@@ -168,11 +125,8 @@ public:
 	virtual ~DxTextRenderer();
 	static DxTextRenderer* GetBase() { return thisBase_; }
 	bool Initialize();
-	gstd::CriticalSection& GetLock() { return lock_; }
 
 	void ClearCache() { cache_.clear(); }
-	void SetFont(const LOGFONT& logFont) { winFont_.CreateFontIndirect(logFont); }
-	void SetVertexColor(D3DCOLOR color) { colorVertex_ = color; }
 	gstd::ref_count_ptr<DxTextInfo> GetTextInfo(DxText* dxText);
 
 	gstd::ref_count_ptr<DxTextRenderObject> CreateRenderObject(DxText* dxText, gstd::ref_count_ptr<DxTextInfo> textInfo);
@@ -185,18 +139,13 @@ public:
 	bool AddFontFromFile(std::wstring path);
 
 protected:
- engine::text::GlyphCache<gstd::ref_count_ptr<DxChar>> cache_;
+ engine::runtime::TextHost cache_;
 
  struct FontRelease {
    auto operator()(void* h) const -> void { RemoveFontMemResourceEx(h); }
  };
 
  std::map<std::wstring, std::unique_ptr<void, FontRelease>> fonts;
- float                                                      raster_scale{};
- std::uint64_t                                              atlas_epoch{};
- directx::GraphicsSession&                                  sync_atlas();
- gstd::Font                                                 winFont_;
- D3DCOLOR                                                   colorVertex_;
  gstd::CriticalSection                                      lock_;
 
 };
@@ -310,32 +259,12 @@ protected:
 	int alignmentHorizontal_;
 	int alignmentVertical_;
 	D3DCOLOR colorVertex_;
-	bool bPermitCamera_;
+	bool bPermitCamera_{true};
 	bool bSyntacticAnalysis_;
 
 	gstd::ref_count_ptr<Shader> shader_;
 	std::wstring text_;
 };
 
-/**********************************************************
-//DxTextStepper
-**********************************************************/
-class DxTextStepper {
-public:
-	DxTextStepper();
-	virtual ~DxTextStepper();
-	void Clear();
-
-	std::wstring GetText() { return stepper_.text(); }
-	void Next();
-	void NextSkip();
-	bool HasNext();
-	void SetSource(std::wstring text);
-
-private:
- engine::text::TextStepper stepper_;
-};
-
 } // namespace directx
-
 #endif

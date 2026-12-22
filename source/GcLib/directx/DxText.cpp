@@ -24,16 +24,6 @@ DxFont::~DxFont()
 {
 }
 
-/**********************************************************
-//DxChar
-**********************************************************/
-DxChar::DxChar()
-{
-}
-DxChar::~DxChar()
-{
-}
-
 namespace {
 namespace layout=engine::text;
 auto style_of(DxFont font)->layout::FontStyle {
@@ -49,172 +39,22 @@ auto options_of(DxText& text)->layout::LayoutOptions {
     static_cast<layout::Align>(text.GetHorizontalAlignment()),static_cast<layout::Align>(text.GetVerticalAlignment()),text.IsSyntacticAnalysis()};
 }
 }
-bool DxChar::Create(int code, Font& winFont, DxFont& dxFont) {
-  code_ = code;
-  font_ = dxFont;
-
-  int      widthBorder = font_.GetBorderType() != DxFont::BORDER_NONE ? font_.GetBorderWidth() : 0;
-
-  HDC   hDC     = ::GetDC(NULL);
-  if(!hDC)return false;
-  HFONT oldFont = (HFONT) SelectObject(hDC, winFont.GetHandle());
-
-  // フォントビットマップ取得
-  TEXTMETRIC   tm{};
-  bool         have_metrics = GetTextMetricsW(hDC, &tm);
-  GLYPHMETRICS gm{};
-  MAT2         mat{
-    {0, 1},
-    {0, 0},
-    {0, 0},
-    {0, 1}
-  };
-  auto size = code > 0xffff ? GDI_ERROR : GetGlyphOutlineW(hDC, code, GGO_METRICS, &gm, 0, nullptr, &mat);
-  if (size == GDI_ERROR) size = GetGlyphOutlineW(hDC, 0, GGO_METRICS | GGO_GLYPH_INDEX, &gm, 0, nullptr, &mat);
-  SelectObject(hDC, oldFont);
-  ReleaseDC(nullptr, hDC);
-  if (!have_metrics || size == GDI_ERROR) return false;
-  auto&                   session = DirectGraphics::GetBase()->session;
-  auto result=layout::rasterize(session.atlas,{static_cast<char32_t>(code),style_of(font_)},
-    {layout::clamp_pixel(int64_t(tm.tmHeight)-tm.tmInternalLeading),session.raster_scale()});
-  if(!result){RuntimeFailure::report(StringUtility::Format(L"DirectWrite glyph layout failed U+%04X",code));return false;}
-  quads = std::move(*result);
-  textures_.clear();
-  for (auto const& page: quads.pages) {
-    if (!textures_.empty() && page == quads.pages[textures_.size() - 1]) {
-      auto previous = textures_.back();
-      textures_.push_back(previous);
-    } else {
-      ref_count_ptr<Texture> texture = new Texture();
-      texture->use_atlas(page);
-      textures_.push_back(texture);
-    }
-  }
-
-  auto width=std::ceil(static_cast<double>(quads.width));
-  if(!std::isfinite(width)||width<0||width>INT_MAX)return false;
-  width_=layout::clamp_pixel((code>0xffff?static_cast<int>(width):gm.gmCellIncX)+2LL*widthBorder);
-  height_=layout::clamp_pixel(tm.tmHeight+2LL*widthBorder);
-  return true;
-}
-//DxTextRenderObject
-DxTextRenderObject::DxTextRenderObject()
-{
-	position_.x = 0;
-	position_.y = 0;
-
-	angle_ = woo::Vec3(0.0f, 0.0f, 0.0f);
-	scale_ = woo::Vec3(1.0f, 1.0f, 1.0f);
-	color_ = D3DCOLOR_ARGB(255, 255, 255, 255);
-	center_ = woo::Vec2(0.0f, 0.0f);
-	bAutoCenter_ = true;
-	bPermitCamera_ = true;
-}
-void DxTextRenderObject::Render()
-{
-	POINT pos = position_;
-
-	bool bAngle = angle_.x != 0.0f || angle_.y != 0.0f || angle_.z != 0.0f;
-	bool bScale = scale_.x != 1.0f || scale_.y != 1.0f || scale_.z != 1.0f;
-	bool bMatrix = bAngle || bScale;
-	woo::Mat4 mat;
-	woo::identity(&mat);
-	if (bScale) {
-		woo::Mat4 matScale;
-		woo::scale(&matScale, scale_.x, scale_.y, scale_.z);
-		mat = mat * matScale;
-	}
-	if (bAngle) {
-    woo::Mat4 matRot;
-    woo::rotate(
-      &matRot, woo::degrees_to_radians(angle_.y), woo::degrees_to_radians(angle_.x), woo::degrees_to_radians(angle_.z)
-    );
-    mat = mat * matRot;
-	}
-
-	woo::Vec2 center = center_;
-	if (bMatrix && bAutoCenter_) {
-		RECT rect;
-		ZeroMemory(&rect, sizeof(RECT));
-		std::list<ObjectData>::iterator itr = listData_.begin();
-		for (; itr != listData_.end(); itr++) {
-			ObjectData obj = *itr;
-			gstd::ref_count_ptr<Sprite2D> sprite = obj.sprite;
-			RECT_D rcDest = sprite->GetDestinationRect();
-			rect.left = min(rect.left, rcDest.left);
-			rect.top = min(rect.top, rcDest.top);
-			rect.right = max(rect.right, rcDest.right);
-			rect.bottom = max(rect.bottom, rcDest.bottom);
-		}
-		center.x = (rect.right + rect.left) / 2;
-		center.y = (rect.bottom + rect.top) / 2;
-	}
-
-	std::list<ObjectData>::iterator itr = listData_.begin();
-	for (; itr != listData_.end(); itr++) {
-		ObjectData obj = *itr;
-		POINT bias = obj.bias;
-		gstd::ref_count_ptr<Sprite2D> sprite = obj.sprite;
-    auto                          tint   = [&](D3DCOLOR base) {
-      unsigned color = 0;
-      for (int shift = 0; shift < 32; shift += 8)
-        color |= (((base >> shift) & 255) * ((color_ >> shift) & 255) / 255) << shift;
-      return color;
-    };
-    for (int i = 0; i < 4; ++i) sprite->SetVertexColor(i, tint(i < 2 ? obj.top : obj.bottom));
-    RECT_D rcDestCopy = sprite->GetDestinationRect();
-
-		//座標変換
-		if (bMatrix) {
-			int countVertex = sprite->GetVertexCount();
-			for (int iVert = 0; iVert < countVertex; iVert++) {
-				VERTEX_TLX* vert = sprite->GetVertex(iVert);
-                // VERTEX_TLX carries a Vec4. Accessing it through a Vec3*
-                // violates strict aliasing and loses scale/rotation under LTO.
-                auto& point = vert->position;
-                woo::Vec3 local{point.x - center.x, point.y - center.y, point.z};
-                woo::coord(&local, &local, &mat);
-                point.x = local.x + (center.x + pos.x + bias.x);
-                point.y = local.y + (center.y + pos.y + bias.y);
-                point.z = local.z;
-			}
-		} else {
-			RECT_D tRect = sprite->GetDestinationRect();
-			tRect.left += pos.x + bias.x;
-			tRect.right += pos.x + bias.x;
-			tRect.top += pos.y + bias.y;
-			tRect.bottom += pos.y + bias.y;
-			sprite->SetDestinationRect(tRect);
-		}
-
-		sprite->SetPermitCamera(bPermitCamera_);
-		sprite->SetShader(shader_);
-		sprite->Render();
-		sprite->SetDestinationRect(rcDestCopy);
-	}
-}
-void DxTextRenderObject::AddRenderObject(gstd::ref_count_ptr<Sprite2D> obj,D3DCOLOR top,D3DCOLOR bottom)
-{
-	ObjectData data;
-	ZeroMemory(&data.bias, sizeof(POINT));
-data.sprite=obj;data.top=top;data.bottom=bottom;
-	listData_.push_back(data);
-}
-void DxTextRenderObject::AddRenderObject(gstd::ref_count_ptr<DxTextRenderObject> obj, POINT bias)
-{
-	std::list<ObjectData>::iterator itr = obj->listData_.begin();
-	for (; itr != obj->listData_.end(); itr++) {
-		(*itr).bias = bias;
-		listData_.push_back(*itr);
-	}
+void DxTextRenderObject::Render(){
+  auto* graph=DirectGraphics::GetBase();
+  if(!graph)return;
+  auto camera=graph->GetCamera2D();
+  auto view=camera->GetMatrix();
+  batch_.draw({graph->session,bPermitCamera_&&camera->IsEnable()?&view:nullptr},
+    {position_.x,position_.y,angle_,scale_,center_,color_,bAutoCenter_},
+    [&](engine::session::VertexStream v,TextureData const* texture){
+      if(shader_!=NULL)shader_->Begin();
+      graph->session.draw_data(int(v.primitive),v.count,v.vertices,v.indices,texture,v.format,v.sprite);
+      if(shader_!=NULL)shader_->End();
+    });
 }
 
-//DxTextRenderer
-DxTextRenderer* DxTextRenderer::thisBase_ = NULL;
-DxTextRenderer::DxTextRenderer()
-{
-	colorVertex_ = D3DCOLOR_ARGB(255, 255, 255, 255);
-}
+DxTextRenderer* DxTextRenderer::thisBase_ = nullptr;
+DxTextRenderer::DxTextRenderer()=default;
 DxTextRenderer::~DxTextRenderer()
 {
 	if (thisBase_ == this) thisBase_ = nullptr;
@@ -224,7 +64,7 @@ bool DxTextRenderer::Initialize()
 	if (thisBase_ != NULL)
 		return false;
 
-	winFont_.CreateFont(Font::GOTHIC, 20, true);
+
 
 	thisBase_ = this;
 	return true;
@@ -233,7 +73,8 @@ ref_count_ptr<DxTextInfo> DxTextRenderer::GetTextInfo(DxText* text){
   ref_count_ptr<DxTextInfo> result=new DxTextInfo();
   if(!text)return result;
   auto font=text->GetFont().GetLogFont();
-  SetFont(font);
+  Font winFont_;
+  winFont_.CreateFontIndirect(font);
   auto dc=::GetDC(nullptr);
   if(!dc)return result;
   auto old=SelectObject(dc,winFont_.GetHandle());
@@ -269,43 +110,38 @@ ref_count_ptr<DxTextInfo> DxTextRenderer::GetTextInfo(DxText* text){
   if(!result->info_.diagnostic.empty())RuntimeFailure::report(result->info_.diagnostic);
   return result;
 }
-directx::GraphicsSession& DxTextRenderer::sync_atlas() {
-  auto& session = DirectGraphics::GetBase()->session;
-  auto  scale   = session.raster_scale();
-  if (raster_scale != scale) {
-    if (raster_scale != 0) session.atlas.reset();
-    raster_scale = scale;
-  }
-  if (atlas_epoch != session.atlas.epoch()) {
-    cache_.clear();
-    atlas_epoch = session.atlas.epoch();
-  }
-  return session;
-}
-
-gstd::ref_count_ptr<DxTextRenderObject> DxTextRenderer::CreateRenderObject(DxText* dxText, ref_count_ptr<DxTextInfo> textInfo)
-{
-	{
-		Lock lock(lock_);
-		gstd::ref_count_ptr<DxTextRenderObject> objRender;
-		for (int attempt = 0; attempt < 2; ++attempt) {
-			auto& session = sync_atlas();
-			auto const start_epoch = session.atlas.epoch();
-			auto const start_page  = session.atlas.page();
-			objRender = new DxTextRenderObject();
-			objRender->SetPosition(dxText->GetPosition());
-			objRender->SetVertexColor(dxText->GetVertexColor());
-			objRender->SetPermitCamera(dxText->IsPermitCamera());
-			objRender->SetShader(dxText->GetShader());
-
-			DxFont dxFont = dxText->GetFont();
-    auto options=options_of(*dxText);
-    auto selected=dxFont.GetLogFont();
-    SetFont(selected);
-    auto style=options.font;
-    using layout::place_text;
-    place_text(textInfo->info_,options,[&](layout::Placement glyph)->std::optional<int>{
-      if(!glyph.ruby.empty()){
+gstd::ref_count_ptr<DxTextRenderObject> DxTextRenderer::CreateRenderObject(DxText* dxText, ref_count_ptr<DxTextInfo> textInfo){
+  ref_count_ptr<DxTextRenderObject> objRender=new DxTextRenderObject();
+  auto* graph=DirectGraphics::GetBase();
+  if(!dxText||textInfo==NULL||!graph)return objRender;
+  objRender->SetPosition(dxText->GetPosition());
+  objRender->SetVertexColor(dxText->GetVertexColor());
+  objRender->SetPermitCamera(dxText->IsPermitCamera());
+  objRender->SetShader(dxText->GetShader());
+  auto options=options_of(*dxText);
+  auto selected=dxText->GetFont().GetLogFont();
+  Font font;
+  font.CreateFontIndirect(selected);
+  auto measure=[&](layout::GlyphCacheKey const& key)->std::optional<engine::runtime::GlyphMetrics>{
+    if(selected.lfHeight!=key.font.height){
+       selected.lfHeight=key.font.height;
+       font.CreateFontIndirect(selected);
+    }
+    auto dc=::GetDC(nullptr);
+    if(!dc)return {};
+    auto old=SelectObject(dc,font.GetHandle());
+    TEXTMETRIC tm{};
+    GLYPHMETRICS gm{};
+    MAT2 mat{{0,1},{0,0},{0,0},{0,1}};
+    auto valid=GetTextMetricsW(dc,&tm);
+    auto size=key.code>0xffff?GDI_ERROR:GetGlyphOutlineW(dc,key.code,GGO_METRICS,&gm,0,nullptr,&mat);
+    if(size==GDI_ERROR)size=GetGlyphOutlineW(dc,0,GGO_METRICS|GGO_GLYPH_INDEX,&gm,0,nullptr,&mat);
+    SelectObject(dc,old);
+    ReleaseDC(nullptr,dc);
+    if(!valid||size==GDI_ERROR)return {};
+    return engine::runtime::GlyphMetrics{layout::clamp_pixel(int64_t(tm.tmHeight)-tm.tmInternalLeading),gm.gmCellIncX};
+  };
+  auto annotate=[&](layout::Placement glyph,engine::runtime::TextBatch& batch){
         DxText ruby;
         ruby.SetText(std::wstring(glyph.ruby));
         ruby.SetFont(dxText->GetFont());
@@ -320,73 +156,22 @@ gstd::ref_count_ptr<DxTextRenderObject> DxTextRenderer::CreateRenderObject(DxTex
         ruby.SetFontBorderWidth(options.font.thickness/2);
         RECT margin{glyph.x,glyph.y,0,0};
         ruby.SetMargin(margin);
-        objRender->AddRenderObject(ruby.CreateRenderObject(),POINT{});
-        SetFont(selected);
-        return 0;
-      }
-      if(selected.lfHeight!=glyph.size){
-        selected.lfHeight=glyph.size;
-        style.height=glyph.size;
-        dxFont.SetLogFont(selected);
-        SetFont(selected);
-      }
-      layout::GlyphCacheKey key{glyph.code,style};
-      sync_atlas();
-      auto dxChar=cache_.find(key);
-      if(dxChar==NULL){
-        dxChar=new DxChar();
-        if(!dxChar->Create(static_cast<int>(glyph.code),winFont_,dxFont))return 0;
-        sync_atlas();
-        cache_.add(std::move(key),dxChar);
-      }
-      int xRender=glyph.x;
-    int const border = dxFont.GetBorderType() != DxFont::BORDER_NONE ? dxFont.GetBorderWidth() : 0;
-    size_t    index  = 0;
-    for (auto const& q: dxChar->quads.instances) {
-      ref_count_ptr<Sprite2D> spriteText = new Sprite2D();
-      auto                    texture    = dxChar->GetTexture(index++);
-      spriteText->SetTexture(texture);
-      auto   side = session.atlas.side();
-      double x = layout::clamp_pixel(int64_t(xRender)+border) + q.x, y = layout::clamp_pixel(int64_t(glyph.y)+border) + q.y;
-      RECT_D rcDest{x, y, x + q.w, y + q.h};
-      RECT_D rcSrc{q.u0 * side, q.v0 * side, q.u1 * side, q.v1 * side};
-      spriteText->SetVertex(rcSrc, rcDest, colorVertex_);
-      objRender->AddRenderObject(
-        spriteText, q.color, q.mode == gfx::sprite_mode::gradient_glyph ? q.bottom_color : q.color
-      );
-    }
-      return layout::clamp_pixel(int64_t(dxChar->GetWidth())-style.thickness+options.spacing);
-    });
-			if (session.atlas.epoch() == start_epoch && session.atlas.page() == start_page)
-				break;
-		}
-		return objRender;
-	}
+        auto item=ruby.CreateRenderObject();
+        if(item!=NULL)batch.sprites.append_range(std::move(item->batch_.sprites)|std::views::as_rvalue);
+  };
+  Lock lock(lock_);
+  objRender->batch_=cache_.build(graph->session,textInfo->info_,options,measure,annotate);
+  return objRender;
 }
 
-void DxTextRenderer::Render(DxText* dxText)
-{
-	{
-		Lock lock(lock_);
-		ref_count_ptr<DxTextInfo> textInfo = GetTextInfo(dxText);
-		Render(dxText, textInfo);
-	}
-}
-void DxTextRenderer::Render(DxText* dxText, gstd::ref_count_ptr<DxTextInfo> textInfo)
-{
-	{
-		Lock lock(lock_);
-		ref_count_ptr<DxTextRenderObject> objRender = CreateRenderObject(dxText, textInfo);
-		objRender->Render();
-	}
-}
+void DxTextRenderer::Render(DxText* text){Render(text,GetTextInfo(text));}
+void DxTextRenderer::Render(DxText* text, ref_count_ptr<DxTextInfo> info){CreateRenderObject(text,info)->Render();}
 
 bool DxTextRenderer::AddFontFromFile(std::wstring path) {
   if (path.empty()) return false;
-  Lock guard(lock_);
   path = PathProperty::GetUnique(path);
   auto fail = [](std::wstring message) { Logger::WriteWarn(message); return false; };
-  if (fonts.contains(path)) return true;
+  {Lock guard(lock_); if (fonts.contains(path)) return true;}
   ref_count_ptr<FileReader> reader = FileManager::GetBase()->GetFileReader(path);
   if (reader == NULL)
     return fail(StringUtility::Format(L"AddFontFromFile: Cannot open file \"%s\"", PathProperty::ReduceModuleDirectory(path).c_str()));
@@ -397,16 +182,18 @@ bool DxTextRenderer::AddFontFromFile(std::wstring path) {
   if (size <= 0 || size > 128 * 1024 * 1024) return fail(L"Invalid font size");
   auto buf = std::make_unique_for_overwrite<char[]>(size);
   if (reader->Read(buf.get(), size) != DWORD(size))
-    return fail((L"Font read failed " + path));
+    return fail((L"Font read failed " + PathProperty::ReduceModuleDirectory(path)));
 
   DWORD                              count = 0;
   std::unique_ptr<void, FontRelease> handle(AddFontMemResourceEx(buf.get(), size, nullptr, &count));
   auto&                              session = DirectGraphics::GetBase()->session;
+  {Lock guard(lock_);
+  if(fonts.contains(path))return true;
   if (!handle || !session.atlas.install_font(std::as_bytes(std::span(buf.get(), size))))
-    return fail((L"Cannot register font " + path));
+    return fail((L"Cannot register font " + PathProperty::ReduceModuleDirectory(path)));
   fonts.emplace(path, std::move(handle));
   ++session.fonts;
-  cache_.clear();
+  cache_.clear();}
   Logger::WriteTop(L"AddFontFromFile: Font loaded. [" + PathProperty::ReduceModuleDirectory(path) + L"]");
   return true;
 }
@@ -481,62 +268,10 @@ void DxText::SetFontType(const wchar_t* type)
 	}
 	SetFont(info);
 }
-void DxText::Render()
-{
-	DxTextRenderer* renderer = DxTextRenderer::GetBase();
-	{
-		Lock lock(renderer->GetLock());
-		renderer->SetVertexColor(colorVertex_);
-		renderer->Render(this);
-	}
+void DxText::Render(){DxTextRenderer::GetBase()->Render(this);}
+void DxText::Render(ref_count_ptr<DxTextInfo> info){DxTextRenderer::GetBase()->Render(this,info);}
+ref_count_ptr<DxTextInfo> DxText::GetTextInfo(){return DxTextRenderer::GetBase()->GetTextInfo(this);}
+ref_count_ptr<DxTextRenderObject> DxText::CreateRenderObject(){return CreateRenderObject(GetTextInfo());}
+ref_count_ptr<DxTextRenderObject> DxText::CreateRenderObject(ref_count_ptr<DxTextInfo> info){
+  return DxTextRenderer::GetBase()->CreateRenderObject(this,info);
 }
-void DxText::Render(gstd::ref_count_ptr<DxTextInfo> textInfo)
-{
-	DxTextRenderer* renderer = DxTextRenderer::GetBase();
-	{
-		Lock lock(renderer->GetLock());
-		renderer->SetVertexColor(colorVertex_);
-		renderer->Render(this, textInfo);
-	}
-}
-gstd::ref_count_ptr<DxTextInfo> DxText::GetTextInfo()
-{
-	DxTextRenderer* renderer = DxTextRenderer::GetBase();
-	{
-		Lock lock(renderer->GetLock());
-		renderer->SetVertexColor(colorVertex_);
-		return renderer->GetTextInfo(this);
-	}
-}
-gstd::ref_count_ptr<DxTextRenderObject> DxText::CreateRenderObject()
-{
-	DxTextRenderer* renderer = DxTextRenderer::GetBase();
-	{
-		Lock lock(renderer->GetLock());
-		renderer->SetVertexColor(colorVertex_);
-		gstd::ref_count_ptr<DxTextInfo> textInfo = renderer->GetTextInfo(this);
-		gstd::ref_count_ptr<DxTextRenderObject> res = renderer->CreateRenderObject(this, textInfo);
-		return res;
-	}
-}
-gstd::ref_count_ptr<DxTextRenderObject> DxText::CreateRenderObject(gstd::ref_count_ptr<DxTextInfo> textInfo)
-{
-	DxTextRenderer* renderer = DxTextRenderer::GetBase();
-	{
-		Lock lock(renderer->GetLock());
-		renderer->SetVertexColor(colorVertex_);
-		gstd::ref_count_ptr<DxTextRenderObject> res = renderer->CreateRenderObject(this, textInfo);
-		return res;
-	}
-}
-
-/**********************************************************
-//DxTextStepper
-**********************************************************/
-DxTextStepper::DxTextStepper()=default;
-DxTextStepper::~DxTextStepper()=default;
-void DxTextStepper::Clear(){stepper_.clear();}
-void DxTextStepper::Next(){stepper_.advance();}
-void DxTextStepper::NextSkip(){while(HasNext())Next();}
-bool DxTextStepper::HasNext(){return stepper_.pending();}
-void DxTextStepper::SetSource(std::wstring text){stepper_.source(std::move(text));}

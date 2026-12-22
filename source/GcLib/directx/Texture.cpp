@@ -59,14 +59,6 @@ bool Texture::CreateFromFileInLoadThread(std::wstring path,bool probe){
  if(tex!=NULL)data_=tex->data_;
  return bool(data_);
 }
-void Texture::use_atlas(engine::text::glyph_page page) {
-  data_               = std::make_unique<TextureData>();
-  data_->image->glyph = true;
-  data_->image->page  = std::move(page);
-  auto side           = DirectGraphics::GetBase()->session.atlas.side();
-  data_->info   = {side, side};
-}
-
 auto Texture::asset() -> std::shared_ptr<GpuImage> { return data_ ? data_->asset() : nullptr; }
 int Texture::GetWidth() { return data_ ? data_->GetWidth() : 0; }
 int Texture::GetHeight() { return data_ ? data_->GetHeight() : 0; }
