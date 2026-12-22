@@ -16,6 +16,12 @@ import dnc.engine.script.vm;
 import dnc.engine.script.file;
 import dnc.engine.script.dx_objects;
 import dnc.engine.script.dx_bindings;
+import dnc.engine.script.stg_control_bindings;
+import dnc.engine.script.stg_package_bindings;
+import dnc.engine.script.stg_stage_bindings;
+import dnc.engine.stg.controller;
+import dnc.engine.stg.session;
+import dnc.engine.collision;
 import dnc.engine.file;
 import dnc.engine.core.record;
 import dnc.engine.core.utility;
@@ -982,9 +988,223 @@ void rendering() {
           .has_value());
   check(transform_point({1, 2, 3, 1}, engine::math::identity()).z == 3);
 }
+namespace coordination {
+using namespace engine;
+
+struct Stage: stg::StageState {
+  int seed{};
+
+  Stage* GetMersenneTwister() { return this; }
+
+  void Initialize(int value) { seed = value; }
+
+  void SetMersenneTwisterSeed(int value) { seed = value; }
+
+  int SeedRNG() { return seed = 111; }
+
+  bool IsReplay() const { return replay; }
+
+  void SetItemObjectPriority(int value) { items = value; }
+
+  void SetShotObjectPriority(int value) { shots = value; }
+
+  std::int64_t GetScore() const { return score; }
+
+  void AddScore(std::int64_t n) { score += n; }
+
+  void record(auto& data) { data.score = score; }
+
+  auto restore(auto& data) { return score = data.score; }
+};
+
+struct Data {
+  int          seed{}, *payload{};
+  std::int64_t score{};
+
+  void SetRandSeed(int n) { seed = n; }
+
+  int GetRandSeed() const { return seed; }
+
+  int* GetReplayKeyRecord() const { return payload; }
+};
+
+struct Keys {
+  enum { STATE_REPLAY = 1, STATE_RECORD = 2 };
+
+  int              mode{};
+  std::vector<int> targets;
+
+  void SetManageState(int value) { mode = value; }
+
+  void AddTarget(int key) { targets.emplace_back(key); }
+
+  bool ReadRecord(int v) const { return v == 1; }
+};
+
+struct Package {
+  bool ended{};
+  int  finished{};
+
+  void SetEnd() { ended = true; }
+
+  bool IsEnd() const { return ended; }
+
+  void FinishCurrentStage() { ++finished; }
+};
+
+struct Controller {
+  Stage*   stage{};
+  Package* package{};
+  int      calls{};
+
+  auto GetStageInformation() { return stage; }
+
+  auto GetPackageInformation() { return package; }
+
+  auto GetStageController() { return this; }
+
+  auto GetPlayerObject() { return this; }
+
+  void Work() { ++calls; }
+
+  void CloseScene() { ++calls; }
+
+  void RenderToTransitionTexture() { ++calls; }
+};
+
+struct Ports {
+  template<class T>
+  using Ref                   = T*;
+  using StgStageController    = Controller;
+  using StgPackageController  = Controller;
+  using StgPackageInformation = Package;
+  using StgStageInformation   = Stage;
+};
+
+struct Host:
+  script::StgControlBindings<Host, Ports>,
+  script::StgPackageBindings<Host, Ports>,
+  script::StgStageBindings<Host, Ports> {
+  Controller *stageController_{}, *systemController_{}, *packageController_{};
+  Host*       objManager_{};
+
+  int GetRenderBucketCapacity() const { return 101; }
+
+  struct ShotViewType {
+    int id{};
+
+    ShotViewType(Host&, int index): id(index) {}
+
+    bool valid() const { return id == 1; }
+  };
+
+  Host& stage_objects() { return *this; }
+};
+
+struct System: stg::SystemState {
+  bool IsPackageMode() const { return true; }
+
+  void SetStgEnd() { ended = true; }
+};
+
+struct Script {
+  std::vector<Script*>* running{};
+  int                   calls{};
+
+  bool IsEventExists(std::string_view) const { return true; }
+
+  bool Run(std::string_view) {
+    ++calls;
+    if (running) running->clear();
+    return true;
+  }
+
+  auto GetErrorMessage() const { return L"unexpected failure"; }
+};
+
+void run() {
+  Host host;
+  host.Func_AddScore(4);
+  host.Func_ClosePackage();
+  host.Func_SetShotRenderPriorityI(-1);
+  check(!host.valid_priority(0) && host.Func_GetScore() == 0);
+  Stage      stage;
+  Package    package;
+  Controller controller{&stage, &package};
+  host.stageController_ = host.packageController_ = host.systemController_ = &controller;
+  host.objManager_                                                         = &host;
+  host.Func_SetItemRenderPriorityI(-1);
+  host.Func_SetShotRenderPriorityI(101);
+  check(stage.items == 60 && stage.shots == 50);
+  host.Func_SetShotRenderPriorityI(100);
+  check(stage.shots == 100);
+  int shots{};
+  for (int id: {-1, 1, std::numeric_limits<int>::max()}) host.shot_call(id, [&](auto&) { ++shots; });
+  check(shots == 1);
+  host.Func_AddScore(std::numeric_limits<double>::infinity());
+  check(stage.score == 0);
+  stage.score = std::numeric_limits<std::int64_t>::max() - 1;
+  host.Func_AddScore(8);
+  check(stage.score == std::numeric_limits<std::int64_t>::max());
+  check(
+    script::target_distance(
+      {std::numeric_limits<int>::min(), std::numeric_limits<int>::min()},
+      {std::numeric_limits<int>::max(), std::numeric_limits<int>::max()}
+    )
+    == std::numeric_limits<std::int64_t>::max()
+  );
+  host.Func_ClosePackage();
+  check(package.ended);
+  package.ended = false;
+
+  Keys keys;
+  stg::configure_keys(keys, true, std::array{256, 512});
+  check(
+    keys.mode == Keys::STATE_REPLAY && keys.targets == std::vector<int>{0, 1, 2, 3, 6, 7, 8, 9, 10, 4, 5, 256, 512}
+  );
+  Data record;
+  int  saved{}, restored{};
+  auto prepare = [&] {
+    return stg::prepare_replay(stage, record, keys, 12345, [&] { ++saved; }, [&](auto) { ++restored; });
+  };
+  stage.score = 42;
+  check(prepare() && record.seed == 12345 && saved == 1);
+  stage.replay = true;
+  stage.score  = 0;
+  check(!prepare() && restored == 0);
+  int payload{};
+  record.payload = &payload;
+  check(!prepare() && restored == 0);
+  payload = 1;
+  check(prepare() && saved == 1 && restored == 1 && stage.score == 42);
+  check(stg::requested_areas({}).empty());
+
+  System system;
+  system.enter_stage([] {});
+  stage.ended         = true;
+  auto*       current = &controller;
+  Controller* none{};
+  auto        dispatch = [&] {
+    stg::control_scene(system, current, current, none, none, [] { check(false); }, [](auto&) { return false; });
+  };
+  dispatch();
+  check(system.scene == stg::Scene::package && stage.result == stg::Result::cleared && package.finished == 1);
+  system.enter_save([] {});
+  dispatch();
+  check(system.scene == stg::Scene::save);
+
+  std::vector<Script*> running;
+  Script               first{&running}, removed;
+  running = {&first, &removed};
+  stg::finalize_scripts(running, [](auto) { check(false); });
+  check(running.empty() && first.calls == 1 && removed.calls == 0);
+}
+}  // namespace coordination
 }  // namespace
 
 int main() {
+  coordination::run();
+  std::println("Native STG bindings, replay boundaries and reentrant scene coordination passed");
   namespace fs = std::filesystem;
   auto root    = fs::temp_directory_path()
                / ("dnc-components-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
