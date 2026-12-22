@@ -12,7 +12,7 @@ int units(std::wstring_view text) {
 }
 
 struct ReleaseFace {
-  void operator()(HFONT h) const noexcept { delete_object(h); }
+  void operator()(HFONT h) const noexcept { DeleteObject(h); }
 };
 
 struct ReleaseDCHandle {
