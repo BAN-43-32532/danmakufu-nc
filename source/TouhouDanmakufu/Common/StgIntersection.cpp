@@ -1,5 +1,6 @@
 #include "StgIntersection.hpp"
 import std;
+import dnc.engine.stg.controller;
 #include "../../GcLib/gstd/Order.hpp"
 #include "StgEnemy.hpp"
 #include "StgPlayer.hpp"
@@ -88,13 +89,9 @@ void StgIntersectionManager::Work(){
     for(unsigned i=0;i<used_;++i)slots_[i].detached=slots_[i].object==NULL;
     using enum collision::OwnerKind;
     auto valid=[&](Owner owner){
-        if(owner.kind==detached)return true;
-        if(owner.kind==world_shot)return world && world->Same(owner.id,{owner.generation});
-        auto& slot=slots_[owner.slot];
-        if(slot.object==NULL)return slot.detached;
-        if(slot.relative!=NULL && slot.relative->GetObject()==NULL)return false;
-        auto* shell=dynamic_cast<DxScriptObjectBase*>(slot.object.GetPointer());
-        return !shell||(!shell->IsDeleted() && shell->trace_generation==owner.generation);
+        auto attached=[](auto& target){return target->GetObject()!=nullptr;};
+        auto resolve=[](auto& object){return dynamic_cast<DxScriptObjectBase*>(object.GetPointer());};
+        return engine::stg::live_endpoint(owner,world,std::span(slots_).first(used_),attached,resolve);
     };
     auto view=[&](Owner owner,unsigned side)->Target{
         if(owner.kind==legacy_slot && slots_[owner.slot].relative!=NULL)return slots_[owner.slot].relative;

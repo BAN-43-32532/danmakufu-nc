@@ -1,5 +1,6 @@
 #include "StgPackageController.hpp"
 import std;
+import dnc.engine.stg.controller;
 #include "StgSystem.hpp"
 
 /**********************************************************
@@ -24,9 +25,8 @@ void StgPackageController::Initialize()
 	//メインスクリプト
 	std::wstring pathMainScript = infoScript->GetScriptPath();
 	ELogger::WriteTop(StringUtility::Format(L"Package script: [%s]", PathProperty::ReduceModuleDirectory(pathMainScript).c_str()));
-	_int64 idScript = scriptManager_->LoadScript(pathMainScript, StgPackageScript::TYPE_PACKAGE_MAIN);
-	scriptManager_->StartScript(idScript);
-	if (scriptManager_->IsError()) return infoSystem->SetError(scriptManager_->LoadError());
+    if (!engine::stg::launch(scriptManager_, {pathMainScript, StgPackageScript::TYPE_PACKAGE_MAIN}))
+        return infoSystem->SetError(scriptManager_->LoadError());
 
 	infoPackage_->SetPackageStartTime(timeGetTime());
 }
@@ -69,13 +69,5 @@ auto fresh_stage() -> ref_count_ptr<StgStageStartData>
 void StgPackageInformation::InitializeStageData() { initialize(fresh_stage()); }
 void StgPackageInformation::FinishCurrentStage()
 {
-    finish([](auto const& start) {
-        auto fresh = fresh_stage();
-        if (start != NULL) {
-            auto info = start->GetStageInformation();
-            fresh->SetPrevStageInformation(info);
-            if (info != NULL) fresh->SetPrevPlayerInformation(info->GetPlayerObjectInformation());
-        }
-        return fresh;
-    });
+    engine::stg::finish_package_stage(*this, fresh_stage);
 }

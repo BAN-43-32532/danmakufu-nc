@@ -1,5 +1,6 @@
 #include "StgUserExtendScene.hpp"
 import std;
+import dnc.engine.stg.controller;
 import dnc.engine.script.stg_control_bindings;
 
 #include "StgStageScript.hpp"
@@ -13,10 +14,7 @@ using Choice = engine::stg::Choice;
 static_assert(int(Choice::cancel)==StgControlScript::RESULT_CANCEL && int(Choice::save)==StgControlScript::RESULT_SAVE_REPLAY);
 void release_scene(Step op, StgStageController* stage, ref_count_ptr<StgUserExtendSceneScriptManager>& manager)
 {
-    if (op == Step::finalize && manager != NULL) {
-        manager->CallScriptFinalizeAll();
-        manager = NULL;
-    }
+    if (op == Step::finalize) engine::stg::finish_extension(manager);
     if (op == Step::leave && stage) stage->GetScriptManagerP()->RequestEventAll(StgStageScript::EV_PAUSE_LEAVE);
 }
 }
@@ -34,10 +32,8 @@ void StgUserExtendScene::_InitializeTransitionTexture()
 }
 void StgUserExtendScene::_InitializeScript(std::wstring path, int type)
 {
-	if (scriptManager_ == NULL)
-		return;
-	_int64 idScript = scriptManager_->LoadScript(path, type);
-	scriptManager_->StartScript(idScript);
+    if (scriptManager_ != NULL && !engine::stg::launch(scriptManager_, {path, type}))
+        systemController_->GetSystemInformation()->SetError(scriptManager_->LoadError());
 }
 void StgUserExtendScene::_CallScriptMainLoop()
 {
@@ -69,8 +65,9 @@ void StgUserExtendScene::_AddRelativeManager()
 void StgUserExtendScene::Work()
 {
     if (scriptManager_ == NULL) return;
+    auto active = scriptManager_;
     _CallScriptMainLoop();
-    if (scriptManager_ == NULL) return;
+    if (active != scriptManager_) return;
     auto value = scriptManager_->GetResultValue();
     if (!scriptManager_->IsRealValue(value)) return;
     auto info = systemController_->GetSystemInformation();
@@ -161,25 +158,12 @@ ref_count_ptr<ManagedScript> StgUserExtendSceneScriptManager::Create(int type)
 }
 void StgUserExtendSceneScriptManager::CallScriptFinalizeAll()
 {
-	std::list<ref_count_ptr<ManagedScript>>::iterator itr = listScriptRun_.begin();
-	for (; itr != listScriptRun_.end(); itr++) {
-		ref_count_ptr<ManagedScript> script = (*itr);
-		if (script->IsEventExists("Finalize") && !script->Run("Finalize")) return systemController_->GetSystemInformation()->SetError(script->GetErrorMessage());
-	}
+    auto report = [&](auto const& error) { systemController_->GetSystemInformation()->SetError(error); };
+    engine::stg::finalize_scripts(listScriptRun_, report);
 }
 gstd::value StgUserExtendSceneScriptManager::GetResultValue()
 {
-	gstd::value res;
-	std::list<ref_count_ptr<ManagedScript>>::iterator itr = listScriptRun_.begin();
-	for (; itr != listScriptRun_.end(); itr++) {
-		ref_count_ptr<ManagedScript> script = (*itr);
-		gstd::value v = script->GetResultValue();
-		if (v.has_data()) {
-			res = v;
-			break;
-		}
-	}
-	return res;
+    return engine::stg::first_result(listScriptRun_);
 }
 bool StgUserExtendSceneScriptManager::IsRealValue(gstd::value val)
 {

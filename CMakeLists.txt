@@ -166,7 +166,7 @@ target_sources(dnc_engine
         third_party/wrappers/deflate.cppm third_party/wrappers/codecs.cppm
         engine/platform/config_text.cppm engine/platform/config_controls.cppm
         engine/graphics/com.cppm engine/graphics/builtin.cppm engine/graphics/vk_instance.cppm engine/shader/spirv.cppm
-        engine/update/update.cppm engine/world/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/render_types.cppm engine/stg/motion.cppm engine/stg/collision.cppm engine/stg/data.cppm engine/stg/shots.cppm engine/stg/items.cppm engine/stg/actors.cppm engine/stg/replay.cppm engine/stg/metadata.cppm
+        engine/update/update.cppm engine/world/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/render_types.cppm engine/stg/motion.cppm engine/stg/collision.cppm engine/stg/data.cppm engine/stg/shots.cppm engine/stg/items.cppm engine/stg/actors.cppm engine/stg/replay.cppm engine/stg/metadata.cppm engine/stg/controller.cppm
         engine/runtime/sound.cppm engine/runtime/texture.cppm engine/runtime/input.cppm engine/runtime/graphics.cppm engine/runtime/host.cppm
         engine/script/dx_objects.cppm engine/script/dx_bindings.cppm
         engine/script/stg_control_bindings.cppm engine/script/stg_stage_bindings.cppm engine/script/stg_package_bindings.cppm
@@ -177,7 +177,7 @@ target_sources(dnc_engine
         engine/text/text.cppm engine/shader/shader.cppm
     PRIVATE third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/update/update.cpp engine/script/native.cpp engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/math/elementary.cpp engine/ecs/ecs.cpp engine/collision/collision.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/mesh/mesh.cpp engine/vfs/vfs.cpp engine/jobs/jobs.cpp engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp engine/text/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/dialog.cpp engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
-        engine/stg/motion.cpp engine/stg/collision.cpp engine/stg/data.cpp engine/stg/shots.cpp engine/stg/items.cpp engine/stg/actors.cpp engine/stg/replay.cpp engine/stg/metadata.cpp
+        engine/stg/motion.cpp engine/stg/collision.cpp engine/stg/data.cpp engine/stg/shots.cpp engine/stg/items.cpp engine/stg/actors.cpp engine/stg/replay.cpp engine/stg/metadata.cpp engine/stg/controller.cpp
         engine/runtime/sound.cpp engine/runtime/texture.cpp engine/runtime/input.cpp engine/runtime/graphics.cpp engine/runtime/host.cpp
         engine/script/dx_objects.cpp engine/script/dx_bindings.cpp
         engine/script/stg_control_bindings.cpp engine/script/stg_stage_bindings.cpp engine/script/stg_package_bindings.cpp

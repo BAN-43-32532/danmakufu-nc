@@ -3,7 +3,6 @@
 
 #include "StgCommon.hpp"
 #include "StgIntersection.hpp"
-#include "WooMath.hpp"
 
 import dnc.engine.stg.shots;
 

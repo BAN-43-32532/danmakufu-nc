@@ -1,5 +1,6 @@
 #include "StgPlayer.hpp"
 import std;
+import dnc.engine.stg.controller;
 #include "StgSystem.hpp"
 
 /**********************************************************
@@ -146,19 +147,7 @@ bool StgPlayerObject::IsPermitShot()
 }
 bool StgPlayerObject::IsPermitSpell()
 {
-	//以下のとき不可
-	//・会話中
-	//・ラストスペル中
-	StgEnemyManager* enemyManager = stageController_->GetEnemyManager();
-	bool bEnemyLastSpell = false;
-	ref_count_ptr<StgEnemyBossSceneObject>::unsync objBossScene = enemyManager->GetBossSceneObject();
-	if (objBossScene != NULL) {
-		ref_count_ptr<StgEnemyBossSceneData>::unsync data = objBossScene->GetActiveData();
-		if (data != NULL && data->IsLastSpell())
-			bEnemyLastSpell = true;
-	}
-
-	return !bEnemyLastSpell && !core_.forbid_spell;
+    return engine::stg::permit_spell(stageController_->GetEnemyManager()->GetBossSceneObject(),core_.forbid_spell);
 }
 bool StgPlayerObject::IsWaitLastSpell()
 {

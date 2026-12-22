@@ -69,3 +69,6 @@ active	source/TouhouDanmakufu/DnhConfig/MainWindow.cpp	Replaced by native app/co
 active	source/TouhouDanmakufu/DnhConfig/MainWindow.hpp	Replaced by native app/config and engine.config
 active	source/TouhouDanmakufu/DnhConfig/WinMain.cpp	Replaced by native app/config and engine.config
 active	source/TouhouDanmakufu/DnhConfig/resource.h	Replaced by native app/config and engine.config
+active	source/TouhouDanmakufu/Common/WooMath.hpp	Use engine math camera values directly
+active	source/TouhouDanmakufu/Common/StgCommon.cpp	Defaulted the sole virtual destructor at declaration
+active	source/TouhouDanmakufu/Common/BackendSettings.hpp	Import engine config directly in executor

@@ -2,7 +2,8 @@
 #include "GcLibImpl.hpp"
 import std;
 #include "../../GcLib/gstd/Order.hpp"
-#include "../Common/BackendSettings.hpp"
+import dnc.engine.config;
+import dnc.engine.unicode;
 #include <SDL3/SDL.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL_main.h>
@@ -73,7 +74,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   std::map<int,int> captures, stage_captures;
   std::wstring                       dump;
   engine::simd::Plan plan;
-  backend_settings::Options options;
+  engine::config::Options options;
   bool strict = false;
   if (auto env = std::getenv("DNH_BACKEND"); env && *env) {
     options["backend"] = env;
@@ -127,9 +128,9 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       auto key   = arg.substr(2, split - 2);
       auto val   = arg.substr(split + 1);
       if (key == "backend") strict = true;
-      else if (backend_settings::is_flag(key)) {
+      else if (engine::config::is_flag(key)) {
         if (!engine::text::parse_bool_flag(val)) return SDL_APP_FAILURE;
-      } else if ((key == "gpu" || key == "filter" || key == "sprite_filter" || key == "cas_sharpness" || key == "fxaa_strength") && !backend_settings::valid(key, val)) {
+      } else if ((key == "gpu" || key == "filter" || key == "sprite_filter" || key == "cas_sharpness" || key == "fxaa_strength") && !engine::config::valid(key, val)) {
         return SDL_APP_FAILURE;
       }
       options[std::string(key)] = val;
@@ -301,7 +302,7 @@ SDL_AppResult SDLCALL SDL_AppInit(void** state, int argc, char** argv) {
     std::string_view arg = argv[i];
     if (arg == "--codepage") return SDL_APP_FAILURE;
     if (!arg.starts_with("--codepage=")) args.push_back(argv[i]);
-    else if (backend_settings::valid("script_codepage", arg.substr(11))) DnhConfiguration::codepageOverride = arg.substr(11);
+    else if (engine::config::valid("script_codepage", arg.substr(11))) DnhConfiguration::codepageOverride = arg.substr(11);
     else return SDL_APP_FAILURE;
   }
   ErrorDialog::headless = (args.size() > 1 && std::string_view(args[1]) == "--precompile")

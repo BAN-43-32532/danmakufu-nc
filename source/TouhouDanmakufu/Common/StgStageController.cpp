@@ -1,5 +1,6 @@
 #include "StgStageController.hpp"
 import std;
+import dnc.engine.stg.controller;
 import dnc.engine.stg.metadata;
 #include "../../GcLib/gstd/Order.hpp"
 #include "../../GcLib/gstd/FrameProfile.hpp"
@@ -50,14 +51,12 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	infoStage_->SetReplay(replayStageData != NULL);
 
 	//リプレイキー設定
-	int replayState = infoStage_->IsReplay() ? KeyReplayManager::STATE_REPLAY : KeyReplayManager::STATE_RECORD;
-	keyReplayManager_ = new KeyReplayManager(EDirectInput::GetInstance());
-	keyReplayManager_->SetManageState(replayState);
-    for (int key : {EDirectInput::KEY_LEFT, EDirectInput::KEY_RIGHT, EDirectInput::KEY_UP,
-        EDirectInput::KEY_DOWN, EDirectInput::KEY_SHOT, EDirectInput::KEY_BOMB, EDirectInput::KEY_SLOWMOVE,
-        EDirectInput::KEY_USER1, EDirectInput::KEY_USER2, EDirectInput::KEY_OK, EDirectInput::KEY_CANCEL})
-        keyReplayManager_->AddTarget(key);
-    for (int key : infoSystem_->GetReplayTargetKeyList()) keyReplayManager_->AddTarget(key);
+    static_assert(engine::stg::replay_keys == std::array<int,11>{EDirectInput::KEY_LEFT,
+        EDirectInput::KEY_RIGHT, EDirectInput::KEY_UP, EDirectInput::KEY_DOWN, EDirectInput::KEY_SHOT,
+        EDirectInput::KEY_BOMB, EDirectInput::KEY_SLOWMOVE, EDirectInput::KEY_USER1,
+        EDirectInput::KEY_USER2, EDirectInput::KEY_OK, EDirectInput::KEY_CANCEL});
+    keyReplayManager_ = new KeyReplayManager(EDirectInput::GetInstance());
+    engine::stg::configure_keys(*keyReplayManager_, infoStage_->IsReplay(), infoSystem_->GetReplayTargetKeyList());
 	if (replayStageData == NULL)
 		replayStageData = new ReplayInformation::StageData();
 	infoStage_->SetReplayData(replayStageData);
@@ -71,14 +70,8 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	if (prevStageData != NULL) infoStage_->inherit(*prevStageData);
 
 	//リプレイ関連(スクリプト初期化前)
-	if (!infoStage_->IsReplay()) {
-		//乱数
-		int randSeed = systemController_->liveStageSeed;
-		if (randSeed) infoStage_->SetMersenneTwisterSeed(randSeed);
-		else randSeed = infoStage_->GetMersenneTwister()->SeedRNG();
-		replayStageData->SetRandSeed(randSeed);
-
-		//ステージ情報
+    if (!engine::stg::prepare_replay(*infoStage_, *replayStageData, *keyReplayManager_,
+        systemController_->liveStageSeed, [&] {
 		ref_count_ptr<ScriptInformation> infoParent = systemController_->GetSystemInformation()->GetMainScriptInformation();
 		ref_count_ptr<ScriptInformation> infoMain = infoStage_->GetMainScriptInformation();
 		std::wstring pathParentScript = infoParent->GetScriptPath();
@@ -89,21 +82,10 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		replayStageData->SetMainScriptID(infoMain->GetID());
 		replayStageData->SetMainScriptName(filenameMainScript);
 		replayStageData->SetMainScriptRelativePath(pathMainScriptRelative);
-		infoStage_->record(*replayStageData);
-	} else {
-		//乱数
-		int randSeed = replayStageData->GetRandSeed();
-		infoStage_->GetMersenneTwister()->Initialize(randSeed);
-
-		//リプレイキー
-		if (replayStageData->GetReplayKeyRecord() == NULL ||
-			!keyReplayManager_->ReadRecord(*replayStageData->GetReplayKeyRecord()))
-			return infoSystem_->SetError(L"invalid replay key record");
-
-		//ステージ情報
-		prevPlayerInfo = new StgPlayerInformation();
-        static_cast<engine::stg::PlayerStats&>(*prevPlayerInfo) = infoStage_->restore(*replayStageData);
-	}
+    }, [&](engine::stg::PlayerStats stats) {
+        prevPlayerInfo = new StgPlayerInformation();
+        static_cast<engine::stg::PlayerStats&>(*prevPlayerInfo) = stats;
+    })) return infoSystem_->SetError(L"invalid replay key record");
 
 	objectManagerMain_ = new StgStageScriptObjectManager(this);
 	scriptManager_ = new StgStageScriptManager(this);
@@ -136,9 +118,7 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	if (pathSystemScript.size() > 0) {
 		pathSystemScript = EPathProperty::ExtendRelativeToFull(dirInfo, pathSystemScript);
 		ELogger::WriteTop(StringUtility::Format(L"System script: [%s]", PathProperty::ReduceModuleDirectory(pathSystemScript).c_str()));
-		_int64 idScript = scriptManager_->LoadScript(pathSystemScript, StgStageScript::TYPE_SYSTEM);
-		scriptManager_->StartScript(idScript);
-		if (scriptManager_->IsError()) return;
+        if (!engine::stg::launch(scriptManager_, {pathSystemScript, StgStageScript::TYPE_SYSTEM})) return;
 	}
 
 	//自機スクリプト
@@ -152,15 +132,15 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 		int idPlayer = objectManager->CreatePlayerObject();
 		objPlayer = ref_count_ptr<StgPlayerObject>::unsync::DownCast(GetMainRenderObject(idPlayer));
 
-		_int64 idScript = scriptManager_->LoadScript(pathPlayerScript, StgStageScript::TYPE_PLAYER);
-		if (scriptManager_->IsError()) return;
-		_SetupReplayTargetCommonDataArea(idScript);
-
-		ref_count_ptr<StgStagePlayerScript> script = ref_count_ptr<StgStagePlayerScript>::DownCast(scriptManager_->GetScript(idScript));
-		objPlayer->SetScript(script.GetPointer());
-		scriptManager_->SetPlayerScriptID(idScript);
-		scriptManager_->StartScript(idScript);
-		if (scriptManager_->IsError()) return;
+        if (objPlayer == nullptr || !engine::stg::launch(scriptManager_,
+            {pathPlayerScript, StgStageScript::TYPE_PLAYER}, [&](auto id) {
+                _SetupReplayTargetCommonDataArea(id);
+                auto script = ref_count_ptr<StgStagePlayerScript>::DownCast(scriptManager_->GetScript(id));
+                if (script == nullptr) return false;
+                objPlayer->SetScript(script.GetPointer());
+                scriptManager_->SetPlayerScriptID(id);
+                return true;
+            })) return;
 
 		//前ステージ情報反映
 		if (prevPlayerInfo != NULL)
@@ -172,24 +152,18 @@ void StgStageController::Initialize(ref_count_ptr<StgStageStartData> startData)
 	//メインスクリプト
     auto main = engine::stg::stage_script({engine::stg::ScriptType(infoMain->GetType()),
         infoMain->GetScriptPath(), EPathProperty::GetSystemResourceDirectory()});
-    if (!main.path.empty()) {
-        auto id = scriptManager_->LoadScript(main.path, StgStageScript::TYPE_STAGE);
-        if (main.load_common) {
-            if (scriptManager_->IsError()) return;
-            _SetupReplayTargetCommonDataArea(id);
-        }
-        scriptManager_->StartScript(id);
-        if (scriptManager_->IsError()) return;
-    }
+    if (!main.path.empty() && !engine::stg::launch(scriptManager_, {main.path, StgStageScript::TYPE_STAGE},
+        [&](auto id) {
+            if (main.load_common) _SetupReplayTargetCommonDataArea(id);
+            return true;
+        })) return;
 	std::wstring pathBack = infoMain->GetBackgroundPath();
 	if (pathBack == ScriptInformation::DEFAULT)
 		pathBack = L"";
 	if (pathBack.size() > 0) {
 		pathBack = EPathProperty::ExtendRelativeToFull(dirInfo, pathBack);
 		ELogger::WriteTop(StringUtility::Format(L"Background script: [%s]", PathProperty::ReduceModuleDirectory(pathBack).c_str()));
-		_int64 idScript = scriptManager_->LoadScript(pathBack, StgStageScript::TYPE_STAGE);
-		scriptManager_->StartScript(idScript);
-		if (scriptManager_->IsError()) return;
+        if (!engine::stg::launch(scriptManager_, {pathBack, StgStageScript::TYPE_STAGE})) return;
 	}
 
 	//音声再生
@@ -252,37 +226,12 @@ void StgStageController::_SetupReplayTargetCommonDataArea(_int64 idScript)
 		return;
 
 	gstd::value res = script->RequestEvent(StgStageScript::EV_REQUEST_REPLAY_TARGET_COMMON_AREA);
-	if (!res.has_data())
-		return;
-	type_data::type_kind kindRes = res.get_type()->get_kind();
-	if (kindRes != type_data::tk_array)
-		return;
-
-	ref_count_ptr<ReplayInformation::StageData> replayStageData = infoStage_->GetReplayData();
-	std::set<std::string> listArea;
-	int arrayLength = res.length_as_array();
-	for (int iArray = 0; iArray < arrayLength; iArray++) {
-		value arrayValue = res.index_as_array(iArray);
-		std::string area = to_mbcs(arrayValue.as_string());
-		listArea.insert(area);
-	}
-
-	gstd::ref_count_ptr<ScriptCommonDataManager> scriptCommonDataManager = systemController_->GetCommonDataManager();
-	if (!infoStage_->IsReplay()) {
-		std::set<std::string>::iterator itrArea = listArea.begin();
-		for (; itrArea != listArea.end(); itrArea++) {
-			std::string area = (*itrArea);
-			ref_count_ptr<ScriptCommonData> commonData = scriptCommonDataManager->GetData(area);
-			replayStageData->SetCommonData(area, commonData);
-		}
-	} else {
-		std::set<std::string>::iterator itrArea = listArea.begin();
-		for (; itrArea != listArea.end(); itrArea++) {
-			std::string area = (*itrArea);
-			ref_count_ptr<ScriptCommonData> commonData = replayStageData->GetCommonData(area);
-			scriptCommonDataManager->SetData(area, commonData);
-		}
-	}
+    auto areas = engine::stg::requested_areas(res);
+    if (areas.empty()) return;
+    auto record = infoStage_->GetReplayData();
+    auto common = systemController_->GetCommonDataManager();
+    if (record != nullptr && common != nullptr)
+        engine::stg::synchronize_areas(*common, *record, infoStage_->IsReplay(), areas);
 }
 
 void StgStageController::Work()

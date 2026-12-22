@@ -1,5 +1,6 @@
 #include "StgEnemy.hpp"
 import std;
+import dnc.engine.stg.controller;
 #include "StgSystem.hpp"
 
 /**********************************************************
@@ -24,18 +25,12 @@ void StgEnemyManager::RegistIntersectionTarget(){
 }
 bool StgEnemyManager::SetBossSceneObject(ref_count_ptr<StgEnemyBossSceneObject>::unsync obj)
 {
-	if (objBossScene_ != NULL && !objBossScene_->IsDeleted())
-		return false;
-
-	objBossScene_ = obj;
-	return true;
+    return engine::stg::assign_boss(objBossScene_,obj);
 }
 ref_count_ptr<StgEnemyBossSceneObject>::unsync StgEnemyManager::GetBossSceneObject()
 {
-	ref_count_ptr<StgEnemyBossSceneObject>::unsync res = NULL;
-	if (objBossScene_ != NULL && !objBossScene_->IsDeleted())
-		res = objBossScene_;
-	return res;
+    if (engine::stg::active_boss(objBossScene_)) return objBossScene_;
+    return nullptr;
 }
 
 /**********************************************************

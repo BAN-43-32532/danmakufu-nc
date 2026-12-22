@@ -1,0 +1,220 @@
+export module dnc.engine.stg.controller;
+import std;
+import dnc.engine.script.vm;
+import dnc.engine.stg.session;
+import dnc.engine.stg.shots;
+import dnc.engine.collision;
+
+export namespace engine::stg {
+inline constexpr std::array replay_keys{0, 1, 2, 3, 6, 7, 8, 9, 10, 4, 5};
+
+template<class Keys>
+void configure_keys(Keys& keys, bool replay, auto const& extra) {
+  keys.SetManageState(replay ? Keys::STATE_REPLAY : Keys::STATE_RECORD);
+  for (int key: replay_keys) keys.AddTarget(key);
+  for (int key: extra) keys.AddTarget(key);
+}
+
+[[nodiscard]] auto requested_areas(script::ScriptValue const& result) -> std::set<std::string>;
+
+void synchronize_areas(auto& common, auto& record, bool replay, auto const& areas) {
+  for (auto const& area: areas) {
+    if (replay) common.SetData(area, record.GetCommonData(area));
+    else record.SetCommonData(area, common.GetData(area));
+  }
+}
+
+[[nodiscard]] bool prepare_replay(auto& stage, auto& record, auto& keys, int seed, auto metadata, auto restore) {
+  auto random = stage.GetMersenneTwister();
+  if (random == nullptr) return false;
+  if (!stage.IsReplay()) {
+    if (seed != 0) stage.SetMersenneTwisterSeed(seed);
+    else seed = random->SeedRNG();
+    record.SetRandSeed(seed);
+    metadata();
+    stage.record(record);
+  } else {
+    random->Initialize(record.GetRandSeed());
+    auto data = record.GetReplayKeyRecord();
+    if (data == nullptr || !keys.ReadRecord(*data)) return false;
+    restore(stage.restore(record));
+  }
+  return true;
+}
+
+struct ScriptLaunch {
+  std::wstring const& path;
+  int                 role{};
+};
+
+[[nodiscard]] bool launch(auto manager, ScriptLaunch launch_spec, auto prepare) {
+  if (manager == nullptr) return false;
+  auto id = manager->LoadScript(launch_spec.path, launch_spec.role);
+  if (manager->IsError() || !prepare(id)) return false;
+  manager->StartScript(id);
+  return !manager->IsError();
+}
+
+[[nodiscard]] bool launch(auto manager, ScriptLaunch launch_spec) {
+  return launch(manager, launch_spec, [](auto) { return true; });
+}
+
+void finish_package_stage(auto& package, auto create) {
+  package.finish([&](auto start) {
+    auto fresh = create();
+    if (fresh != nullptr && start != nullptr) {
+      auto info = start->GetStageInformation();
+      fresh->SetPrevStageInformation(info);
+      if (info != nullptr) fresh->SetPrevPlayerInformation(info->GetPlayerObjectInformation());
+    }
+    return fresh;
+  });
+}
+
+[[nodiscard]] bool retry_package(auto& package, auto start) {
+  auto source = package.retry_source();
+  if (start == nullptr || source == nullptr) return false;
+  auto old   = source->GetStageInformation();
+  auto stage = start->GetStageInformation();
+  if (old == nullptr || stage == nullptr) return false;
+  stage->SetMainScriptInformation(old->GetMainScriptInformation());
+  stage->SetPlayerScriptInformation(old->GetPlayerScriptInformation());
+  stage->SetStageIndex(old->GetStageIndex());
+  package.SetNextStageData(start);
+  return true;
+}
+
+// Pin each recipient across script calls, and resolve the next phase from the live scene.
+void control_scene(auto& system, auto& package, auto& stage, auto& end, auto& save, auto go_end, auto player_ended) {
+  using Op = SystemStep;
+  decltype(stage->GetStageInformation()) info{};
+  system.control(system.IsPackageMode(), [&](Op op) {
+    switch (op) {
+    case Op::package:
+    case Op::package_again:
+      if (auto current = package; current != nullptr) {
+        current->Work();
+        if (op == Op::package && package == current) {
+          auto data = current->GetPackageInformation();
+          if (data != nullptr && data->IsEnd()) system.SetStgEnd();
+        }
+      }
+      break;
+    case Op::stage:
+      if (auto current = stage; current != nullptr) current->Work();
+      break;
+    case Op::close:
+      if (auto current = stage; current != nullptr) current->CloseScene();
+      break;
+    case Op::transition:
+      if (auto current = stage; current != nullptr) current->RenderToTransitionTexture();
+      break;
+    case Op::finish:
+      if (package != nullptr) {
+        auto data = package->GetPackageInformation();
+        if (data != nullptr) data->FinishCurrentStage();
+      }
+      break;
+    case Op::go_end: go_end(); break;
+    case Op::end:
+      if (auto current = end; current != nullptr) current->Work();
+      break;
+    case Op::save:
+      if (auto current = save; current != nullptr) current->Work();
+      break;
+    default: break;
+    }
+  }, [&]() -> StageState* {
+    if (stage == nullptr) return nullptr;
+    info = stage->GetStageInformation();
+    return info == nullptr ? nullptr : std::addressof(*info);
+  }, [&] {
+    if (stage == nullptr) return false;
+    auto player = stage->GetPlayerObject();
+    return player != nullptr && player_ended(*player);
+  });
+}
+
+void finalize_scripts(auto& running, auto report) {
+  auto snapshot = running | std::ranges::to<std::vector>();
+  for (auto& entry: snapshot) {
+    if (entry == nullptr || std::ranges::find(running, entry) == running.end()) continue;
+    if (entry->IsEventExists("Finalize") && !entry->Run("Finalize")) {
+      report(entry->GetErrorMessage());
+      return;
+    }
+  }
+}
+
+[[nodiscard]] auto first_result(auto& running) -> script::ScriptValue {
+  for (auto& entry: running) {
+    if (entry == nullptr) continue;
+    auto result = entry->GetResultValue();
+    if (result.has_data()) return result;
+  }
+  return {};
+}
+
+void finish_extension(auto& current) {
+  if (auto previous = current; previous != nullptr) {
+    previous->CallScriptFinalizeAll();
+    if (previous == current) current = nullptr;
+  }
+}
+
+void sweep_shots(auto& entries, auto& world) {
+  compact_shots(entries, [&](auto e) {
+    if (!world.Same(e.id, e.ticket)) return false;
+    auto row = world.Index(e.id);
+    if (world.shots_.flags[row].active) return true;
+    world.shots_.rules[row].registered = false;
+    return false;
+  }, [&](auto e) { world.DropItem(e.id, e.ticket); });
+  world.SweepShots(world.Extras().retired);
+}
+
+void update_items(auto& collection, auto& entries, auto& player, auto& objects, auto normal, auto collect) {
+  collection.work(
+    entries,
+    {
+      {player.GetX(), player.GetY()},
+      player.GetItemIntersectionRadius(), player.GetAutoItemCollectY()
+  },
+    objects.items_,
+    [&](auto entry) -> std::optional<unsigned> {
+    if (!objects.CurrentItem(entry.id, entry.ticket)) return {};
+    return objects.Index(entry.id);
+  },
+    [&](auto e) { objects.DropItem(e.id, e.ticket); },
+    [&](int id) { return objects.Movement(id); },
+    [&] { return player.GetState() == normal; },
+    collect
+  );
+}
+
+[[nodiscard]] bool active_boss(auto& current) { return current != nullptr && !current->IsDeleted(); }
+
+[[nodiscard]] bool assign_boss(auto& current, auto& replacement) {
+  if (active_boss(current)) return false;
+  current = replacement;
+  return true;
+}
+
+[[nodiscard]] bool permit_spell(auto boss, bool forbidden) {
+  if (boss == nullptr) return !forbidden;
+  auto data = boss->GetActiveData();
+  return !forbidden && (data == nullptr || !data->IsLastSpell());
+}
+
+[[nodiscard]] bool live_endpoint(collision::OwnerRef owner, auto* world, auto slots, auto attached, auto resolve) {
+  using enum collision::OwnerKind;
+  if (owner.kind == detached) return true;
+  if (owner.kind == world_shot) return world != nullptr && world->Same(owner.id, {owner.generation});
+  if (owner.kind != legacy_slot || owner.slot >= slots.size()) return false;
+  auto& slot = slots[owner.slot];
+  if (slot.object == nullptr) return slot.detached;
+  if (slot.relative != nullptr && !attached(slot.relative)) return false;
+  auto* shell = resolve(slot.object);
+  return !shell || (!shell->IsDeleted() && shell->trace_generation == owner.generation);
+}
+}  // namespace engine::stg

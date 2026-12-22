@@ -1,7 +1,6 @@
 #include "StgStageScript.hpp"
 import std;
 #include "../../GcLib/gstd/Order.hpp"
-#include "WooMath.hpp"
 #include "StgItem.hpp"
 #include "StgPlayer.hpp"
 #include "StgShot.hpp"

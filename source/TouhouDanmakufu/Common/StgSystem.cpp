@@ -1,7 +1,7 @@
 #include "StgSystem.hpp"
 import std;
+import dnc.engine.stg.controller;
 namespace flow = engine::stg;
-#include "WooMath.hpp"
 
 #include "StgPackageController.hpp"
 #include "StgPlayer.hpp"
@@ -83,19 +83,12 @@ void StgSystemController::Work()
             ShaderManager::GetBase()->Clear();
             if (!infoSystem_->IsPackageMode()) return DoRetry();
             auto package = packageController_->GetPackageInformation();
-            auto source = package->retry_source();
-            if (source == NULL || source->GetStageInformation() == NULL) {
+            ref_count_ptr<StgStageStartData> start = new StgStageStartData();
+            start->SetStageInformation(new StgStageInformation());
+            if (package == nullptr || !flow::retry_package(*package, start)) {
                 infoSystem_->ResetRetry();
                 return infoSystem_->SetError(L"missing retry stage");
             }
-            auto old = source->GetStageInformation();
-            ref_count_ptr<StgStageStartData> start = new StgStageStartData();
-            ref_count_ptr<StgStageInformation> stage = new StgStageInformation();
-            stage->SetMainScriptInformation(old->GetMainScriptInformation());
-            stage->SetPlayerScriptInformation(old->GetPlayerScriptInformation());
-            stage->SetStageIndex(old->GetStageIndex());
-            start->SetStageInformation(stage);
-            package->SetNextStageData(start);
             infoSystem_->ResetRetry();
             StartStgScene(start);
             break;
@@ -171,7 +164,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 	double focusRatioX = camera2D->GetRatioX();
 	double focusRatioY = camera2D->GetRatioY();
 	double focusAngleZ = camera2D->GetAngleZ();
-	auto orgFocusPos = woo::focus(camera2D->GetFocusPosition());
+	auto orgFocusPos = camera2D->GetFocusPosition();
 	auto focusPos = orgFocusPos;
 
 	ref_count_ptr<StgStageInformation> stageInfo = NULL;
@@ -185,7 +178,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 		pos->y = (rcStgFrame.bottom - rcStgFrame.top) / 2;
 		camera2D->SetResetFocus(pos);
 
-		orgFocusPos = woo::focus(camera2D->GetFocusPosition());
+		orgFocusPos = camera2D->GetFocusPosition();
 		focusPos = orgFocusPos;
 	} else {
 		stageInfo = new StgStageInformation();
@@ -197,7 +190,7 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 
 		stageInfo->SetStgFrameRect(rect);
 		if (scene != StgSystemInformation::SCENE_STG) {
-			orgFocusPos = woo::focus(camera2D->GetFocusPosition());
+			orgFocusPos = camera2D->GetFocusPosition();
 			focusPos = orgFocusPos;
 		}
 	}
@@ -326,31 +319,8 @@ void StgSystemController::RenderScriptObject(int priMin, int priMax)
 }
 void StgSystemController::_ControlScene()
 {
-    using Op = flow::SystemStep;
-    ref_count_ptr<StgStageInformation> stage;
-    infoSystem_->control(infoSystem_->IsPackageMode(), [&](Op op) {
-        switch (op) {
-        case Op::package:
-            packageController_->Work();
-            if (packageController_->GetPackageInformation()->IsEnd()) infoSystem_->SetStgEnd();
-            break;
-        case Op::package_again: packageController_->Work(); break;
-        case Op::stage: stageController_->Work(); break;
-        case Op::close: stageController_->CloseScene(); break;
-        case Op::transition: stageController_->RenderToTransitionTexture(); break;
-        case Op::finish: packageController_->GetPackageInformation()->FinishCurrentStage(); break;
-        case Op::go_end: TransStgEndScene(); break;
-        case Op::end: if (endScene_ != NULL) endScene_->Work(); break;
-        case Op::save: if (replaySaveScene_ != NULL) replaySaveScene_->Work(); break;
-        default: break;
-        }
-    }, [&]() -> flow::StageState* {
-        if (stageController_ != NULL) stage = stageController_->GetStageInformation();
-        return stage.GetPointer();
-    }, [&] {
-        auto player = stageController_->GetPlayerObject();
-        return player != NULL && player->GetState() == StgPlayerObject::STATE_END;
-    });
+    flow::control_scene(*infoSystem_, packageController_, stageController_, endScene_, replaySaveScene_,
+        [&] { TransStgEndScene(); }, [](auto& player) { return player.GetState() == StgPlayerObject::STATE_END; });
 }
 void StgSystemController::StartStgScene(ref_count_ptr<StgStageInformation> infoStage, ref_count_ptr<ReplayInformation::StageData> replayStageData)
 {

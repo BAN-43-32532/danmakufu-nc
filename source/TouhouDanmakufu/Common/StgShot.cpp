@@ -1,5 +1,6 @@
 #include "StgShot.hpp"
 import std;
+import dnc.engine.stg.controller;
 #include "StgIntersection.hpp"
 #include "StgItem.hpp"
 #include "StgSystem.hpp"
@@ -22,16 +23,7 @@ void StgShotManager::AddShot(ShotView obj){
 }
 void StgShotManager::Work(){
     auto& world=*stageController_->GetMainObjectManager();
-    auto retain=[&](auto e){
-        if(!world.Same(e.id,e.ticket))return false;
-        auto row=world.Index(e.id);
-        if(world.shots_.flags[row].active)return true;
-        world.shots_.rules[row].registered=false;
-        return false;
-    };
-    auto release=[&](auto e){world.DropItem(e.id,e.ticket);};
-    engine::stg::compact_shots(listObj_,retain,release);
-    world.SweepShots(world.Extras().retired);
+    engine::stg::sweep_shots(listObj_,world);
 }
 void StgShotManager::Render(int targetPriority)
 {
@@ -50,7 +42,7 @@ void StgShotManager::Render(int targetPriority)
 		graphics->SetFogEnable(false);
 
 	DxCamera2D* camera = graphics->GetCamera2D().GetPointer();
-	engine::math::Mat4 matCamera = woo::matrix(camera->GetMatrix());
+	engine::math::Mat4 matCamera = camera->GetMatrix();
 
 	auto& world=*stageController_->GetMainObjectManager();
     for(std::size_t i=0;i<listObj_.size();++i){

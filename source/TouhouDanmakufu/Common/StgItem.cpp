@@ -1,5 +1,6 @@
 #include "StgItem.hpp"
 import std;
+import dnc.engine.stg.controller;
 #include "StgPlayer.hpp"
 #include "StgStageScript.hpp"
 #include "StgSystem.hpp"
@@ -55,15 +56,8 @@ void StgItemManager::Bonus(double x,double y){
 }
 void StgItemManager::Work(){
     auto player=stageController_->GetPlayerObject();
-    double px=player->GetX(),py=player->GetY(),radius=player->GetItemIntersectionRadius();
-    int line=player->GetAutoItemCollectY();
-    auto& objects=Objects();
-    collection_.work(listObj_,{{px,py},radius,line},objects.items_,
-        [&](auto entry)->std::optional<unsigned>{
-            if(!objects.CurrentItem(entry.id,entry.ticket))return {};
-            return objects.Index(entry.id);
-        },[&](auto e){objects.DropItem(e.id,e.ticket);},[&](int id){return objects.Movement(id);},
-        [&]{return player->GetState()==StgPlayerObject::STATE_NORMAL;},[&](int id){Collect(id);});
+    if (player != nullptr) engine::stg::update_items(collection_,listObj_,*player,Objects(),
+        StgPlayerObject::STATE_NORMAL,[&](int id){Collect(id);});
 }
 void StgItemManager::Render(int targetPriority)
 {
@@ -81,7 +75,7 @@ void StgItemManager::Render(int targetPriority)
 
 	//拡大率など計算
 	DxCamera2D* camera = graphics->GetCamera2D().GetPointer();
-	engine::math::Mat4 matCamera = woo::matrix(camera->GetMatrix());
+	engine::math::Mat4 matCamera = camera->GetMatrix();
 
     auto& objects=Objects();
     for(auto [id,ticket]:listObj_){

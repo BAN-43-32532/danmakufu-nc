@@ -57,7 +57,7 @@ public:
 class StgMoveObject : public MotionState {
 public:
     using MotionState::MotionState;
-    virtual ~StgMoveObject();
+    virtual ~StgMoveObject() = default;
     virtual void _Move(){MotionState::_Move();}
 };
 static_assert(!std::is_polymorphic_v<MotionState>);
