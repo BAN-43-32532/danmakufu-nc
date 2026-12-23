@@ -591,7 +591,6 @@ inline auto script_hooks() noexcept -> ::engine::script::VmRuntimeHooks {
     };
     return hooks;
   }();
-  auto hooks           = VmRuntimeHooks::observing<events>(engine::stg::game::object_leaf);
-  return hooks;
+  return VmRuntimeHooks::observing<events>(engine::stg::game::object_leaf);
 }
 }  // namespace telemetry

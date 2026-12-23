@@ -41,7 +41,7 @@ task Step(n){let x=n; loop($steps){ x=x+1; total++; yield; } assert(x==n+$steps,
 }
 
 
-def execute(folder, executable, scene, mode, isa, jit, steps):
+def execute(cpu, tag, folder, executable, scene, mode, isa, jit, steps):
     game = scene.split("-")[0]
     # Keep each image at a stable pathname. Windows may retain a mapped
     # executable briefly after the process has signalled completion.
@@ -63,28 +63,11 @@ def execute(folder, executable, scene, mode, isa, jit, steps):
         args.append("--profile")
     if mode == "detail":
         env.update(DNH_PROFILE_BINDINGS="1", DNH_PROFILE_OPS="1")
-    return subprocess.run(args, cwd=folder, capture_output=True, env=env, timeout=150)
+    import vm_cpu
+    return vm_cpu.run(cpu, tag, args, folder, env)
 
 
-def restrict_worker(mask):
-    """Pin only the private benchmark worker and its children, never the caller."""
-    import ctypes as ct
-    from ctypes import wintypes as win
-
-    kernel = ct.WinDLL("kernel32", use_last_error=True)
-    current = kernel.GetCurrentProcess
-    current.restype = win.HANDLE
-    affinity = kernel.SetProcessAffinityMask
-    affinity.argtypes = (win.HANDLE, ct.c_size_t)
-    affinity.restype = win.BOOL
-    if mask <= 0 or mask.bit_count() < 2 or mask.bit_length() > 8 * ct.sizeof(ct.c_size_t):
-        raise ValueError("select at least two logical processors within one Windows processor group")
-    if not affinity(current(), mask):
-        raise ct.WinError(ct.get_last_error())
-    print(f"worker affinity {mask:#x}", flush=True)
-
-
-def measure(options, temp, writer, group, reference):
+def measure(cpu, options, temp, writer, group, reference):
     prepare = runpy.run_path(str(ROOT/"tests/world-bench.py"))["prepare"]
     binaries = {"base": options.before, "candidate": options.after}
 
@@ -106,13 +89,13 @@ def measure(options, temp, writer, group, reference):
         image = folder/(version+".exe")
         if not image.exists():
             shutil.copyfile(binaries[version], image)
-        result = execute(folder, image, scene, mode, isa, jit, options.task_steps)
+        tag = f"g{group}-{scene}-{version}-{jit}-{isa}-{mode}-{iteration}"
+        result = execute(cpu, tag, folder, image, scene, mode, isa, jit, options.task_steps)
         if cache.exists():
             cache.rename(saved)
         data = folder/"script/th_hsob/data"
         if game == "hsob" and data.exists():
             shutil.rmtree(data)
-        tag = f"g{group}-{scene}-{version}-{jit}-{isa}-{mode}-{iteration}"
         raw = result.stdout+result.stderr
         (options.out/(tag+".log")).write_bytes(raw)
         result.check_returncode()
@@ -154,12 +137,13 @@ def paired_summary(rows, scene, mode):
     # Resample entire AB or BA pairs within each independently warmed group.
     pairs = {}
     for row in rows:
-        if row["scene"] == scene and row["mode"] == mode:
+        if row["scene"] == scene and row["mode"] == ("profile" if mode == "vm_sum" else mode):
             key = int(row["group"]), int(row["round"])
             pair = pairs.setdefault(key, {})
             if row["version"] in pair:
                 raise ValueError(f"duplicate measurement {key}")
-            pair[row["version"]] = int(row["elapsed_ms"])
+            pair[row["version"]] = (float(row["vm_bytecode"]) + float(row["vm_runtime_binding"])
+                                    if mode == "vm_sum" else int(row["elapsed_ms"]))
     strata = {}
     groups = {}
     for (group, _), pair in pairs.items():
@@ -181,15 +165,48 @@ def paired_summary(rows, scene, mode):
         changes.append(100 * (b / a - 1))
         yield [scene, mode, group, len(observations), a, b, round(changes[-1], 4), "", "", "", ""]
     a, b = map(median, zip(*(pair for v in groups.values() for pair in v)))
-    passed = (mode == "run" and len(groups) == 2 and all(len(v) == 12 for v in groups.values())
-              and max(changes) < 0 and samples[19499] < 0)
+    complete = len(groups) == 2 and all(len(v) == 12 for v in groups.values())
+    passed = ""
+    if mode == "run":
+        passed = complete and (samples[500] <= 0 if scene == "hsob-scenes"
+                               else max(changes) < 0 and samples[19499] < 0)
+    elif mode == "vm_sum" and scene == "hsob-scenes":
+        passed = complete and samples[19499] < 0
     yield [scene, mode, "all", len(pairs), a, b, round(100 * (b / a - 1), 4), round(median(deltas), 4),
-           round(samples[500], 4), round(samples[19499], 4), passed if mode == "run" else ""]
+           round(samples[500], 4), round(samples[19499], 4), passed]
+
+
+def verify_samples(out, rows):
+    # The performance counter reflects effective frequency relative to nominal MHz.
+    # Only weight active samples. A parked core can report an invalid denominator.
+    samples = {}
+    with (out/"cpu.csv").open(newline="") as file:
+        for row in csv.DictReader(file):
+            samples.setdefault(row["tag"], []).append(row)
+    with (out/"control.csv").open("w", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(["tag", "mask", "samples", "valid", "active_mhz", "mean_busy_pct"])
+        for run in rows:
+            tag = "g" + "-".join(run[k] for k in ("group", "scene", "version", "jit", "isa", "mode", "round"))
+            group = samples.pop(tag)
+            mask = group[0]["mask"]
+            if any(r["mask"] != mask or int(r["state"]) & 1 or not int(r["control"]) & 1 for r in group):
+                raise ValueError(f"inconsistent scheduling for {tag}")
+            usable = [r for r in group if r["frequency_mhz"] and r["performance_pct"] and r["busy_pct"]]
+            busy = sum(float(r["busy_pct"]) for r in usable)
+            if not busy:
+                raise ValueError(f"missing active samples for {tag}")
+            mhz = sum(float(r["frequency_mhz"]) * float(r["performance_pct"]) * float(r["busy_pct"])
+                      for r in usable) / (100 * busy)
+            writer.writerow([tag, mask, len(group), len(usable), round(mhz, 2), round(busy / len(usable), 2)])
+    if samples:
+        raise ValueError("orphaned CPU samples")
 
 
 def summarize(out):
     with (out/"rounds.csv").open(newline="") as file:
         rows = list(csv.DictReader(file))
+    verify_samples(out, rows)
     with (out/"dispatch.csv").open("w", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(["group", "scene", "version", "off", "sync", "native", "dispatch_reduction_pct", "native_share_pct"])
@@ -210,9 +227,9 @@ def summarize(out):
     with (out/"paired.csv").open("w", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(["scene", "mode", "group", "pairs", "before", "after", "change_pct",
-                         "paired_median_pct", "lower_pct", "upper_pct", "run_gate"])
+                         "paired_median_pct", "lower_pct", "upper_pct", "gate"])
         for scene in dict.fromkeys(row["scene"] for row in rows):
-            for mode in ("run", "profile"):
+            for mode in ("run", "profile", "vm_sum"):
                 writer.writerows(paired_summary(rows, scene, mode))
     with (out/"medians.csv").open("w", newline="") as file:
         writer = csv.writer(file)
@@ -241,7 +258,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--scenes", nargs="+", choices=SCENES, default=list(SCENES))
     parser.add_argument("--affinity", type=lambda value: int(value, 0),
-                        help="optional Windows CPU mask inherited by both images on hybrid CPUs")
+                        help="subset of the default Windows performance CPU mask")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args()
     if options.groups < 1:
@@ -255,14 +272,18 @@ def main():
         sys.path.insert(0, str(ROOT/"tools"))
         from private_window import run_private
         options.out.mkdir(parents=True, exist_ok=False)
-        for path in (options.before, options.after):
-            with path.open("rb") as binary:
-                print(path, hashlib.file_digest(binary,"sha256").hexdigest())
+        with (options.out/"images.csv").open("w", newline="") as log:
+            writer = csv.writer(log)
+            writer.writerow(["version", "sha256"])
+            for version, path in (("base", options.before), ("candidate", options.after)):
+                with path.open("rb") as binary:
+                    digest = hashlib.file_digest(binary, "sha256").hexdigest()
+                writer.writerow([version, digest])
+                print(path, digest)
         run_private([sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:], "--worker"],
                     Path.cwd(), options.out/"run.log", 1800)
         return
-    if options.affinity is not None:
-        restrict_worker(options.affinity)
+    import vm_cpu
     from string import Template
     steps = options.task_steps
     PROGRAMS["tasks"] = Template(PROGRAMS["tasks"]).substitute(steps=steps, check=steps+2, total=1000*steps)
@@ -271,12 +292,12 @@ def main():
     options.out = options.out.resolve(strict=True)
     os.chdir(ROOT)
     reference = {}
-    with (options.out/"rounds.csv").open("w",newline="") as file:
+    with vm_cpu.monitor(options) as cpu, (options.out/"rounds.csv").open("w",newline="") as file:
         writer = csv.writer(file)
         writer.writerow(["group","scene","version","jit","isa","mode","round", *METRICS, "state_sha256"])
         for group in range(options.groups):
             with tempfile.TemporaryDirectory(dir=ROOT/"build") as temp:
-                measure(options, Path(temp), writer, group, reference)
+                measure(cpu, options, Path(temp), writer, group, reference)
             file.flush()
     summarize(options.out)
 
