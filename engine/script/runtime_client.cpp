@@ -798,7 +798,7 @@ auto ScriptClientBase::Func_WriteLog(std::wstring const& message) -> void {
 auto ScriptClientBase::Func_RaiseError(std::wstring const& message) -> void { report_script_error(message); }
 
 auto ScriptClientBase::Func_SetDefaultCommonDataArea(std::wstring const& area) -> void {
-  common_data_manager_->set_default_area_name(to_mbcs(area));
+  common_data_manager_->set_default_area_name(script::common_key(area));
 }
 
 auto ScriptClientBase::Func_SetCommonData(script_machine& vm, value const& key, value const& input) -> void {
@@ -834,34 +834,37 @@ ScriptClientBase::api_get_area_common_data(script_machine& vm, value const& area
 }
 
 auto ScriptClientBase::Func_ClearAreaCommonData(std::wstring const& area) -> void {
-  auto data = common_data_manager_->get_data(to_mbcs(area));
+  auto data = common_data_manager_->get_data(script::common_key(area));
   if (data != nullptr) data->clear_contents();
 }
 
 auto ScriptClientBase::Func_DeleteAreaCommonData(std::wstring const& area, value const& key) -> void {
-  auto data = common_data_manager_->get_data(to_mbcs(area));
-  if (data != nullptr) data->delete_value(to_mbcs(key.as_string()));
+  auto data = common_data_manager_->get_data(script::common_key(area));
+  if (data != nullptr) data->delete_value(script::common_key(key.as_string()));
 }
 
 auto ScriptClientBase::Func_CreateCommonDataArea(std::wstring const& area) -> void {
-  common_data_manager_->create_area(to_mbcs(area));
+  common_data_manager_->create_area(script::common_key(area));
 }
 
 auto ScriptClientBase::Func_CopyCommonDataArea(std::wstring const& dst, std::wstring const& src) -> void {
-  common_data_manager_->copy_area(to_mbcs(dst), to_mbcs(src));
+  common_data_manager_->copy_area(script::common_key(dst), script::common_key(src));
 }
 
 auto ScriptClientBase::Func_IsCommonDataAreaExists(std::wstring const& area) -> bool {
-  return common_data_manager_->is_exists(to_mbcs(area));
+  return common_data_manager_->is_exists(script::common_key(area));
 }
 
-auto ScriptClientBase::Func_GetCommonDataAreaKeyList() -> std::vector<std::string> {
-  return common_data_manager_->get_key_list();
+auto ScriptClientBase::Func_GetCommonDataAreaKeyList() -> std::vector<std::wstring> {
+  return common_data_manager_->get_key_list()
+       | std::views::transform(script::common_name)
+       | std::ranges::to<std::vector>();
 }
 
-auto ScriptClientBase::Func_GetCommonDataValueKeyList(std::wstring const& area) -> std::vector<std::string> {
-  auto data = common_data_manager_->get_data(to_mbcs(area));
-  return data != nullptr ? data->get_key_list() : std::vector<std::string>{};
+auto ScriptClientBase::Func_GetCommonDataValueKeyList(std::wstring const& area) -> std::vector<std::wstring> {
+  auto data = common_data_manager_->get_data(script::common_key(area));
+  if (!data) return {};
+  return data->get_key_list() | std::views::transform(script::common_name) | std::ranges::to<std::vector>();
 }
 
 InternedKey const& ScriptCommonDataManager::intern_key(value const& key) {
@@ -874,7 +877,7 @@ InternedKey const& ScriptCommonDataManager::intern_key(value const& key) {
     text = converted;
   }
   auto        hint   = key.hint();
-  auto const& cached = intern(text, hint, [&] { return to_mbcs(key.as_string()); });
+  auto const& cached = intern(text, hint, [&] { return script::common_key(key.as_string()); });
   if (hint != cached.slot) key.remember(static_cast<std::uint32_t>(cached.slot));
   return cached;
 }

@@ -93,6 +93,46 @@ auto evaluate_numeric(NumericBinding id, double x, double y) noexcept -> double 
   std::abort();
 }
 
+namespace {
+// A CP932 lead byte followed by a digit cannot begin a legacy key.
+// Hex UTF-8 keeps the extension free of NUL and the reserved "_size" suffix.
+constexpr std::string_view unicode_key_prefix = "\x81\x30U1:";
+constexpr std::string_view key_digits         = "0123456789abcdef";
+}  // namespace
+
+auto common_key(std::wstring_view name) -> std::string {
+  auto legacy = text::to_codepage(name, 932);
+  if (!legacy.contains('\0') && text::from_codepage(legacy, 932) == name) return legacy;
+  auto utf8 = text::to_utf8(name);
+  if (!utf8) return {};
+  std::string key(unicode_key_prefix);
+  for (char ch: *utf8) {
+    auto const byte = static_cast<unsigned char>(ch);
+    key.push_back(key_digits[byte / 16u]);
+    key.push_back(key_digits[byte % 16u]);
+  }
+  return key;
+}
+
+auto common_name(std::string_view key) -> std::wstring {
+  auto legacy = [&] { return text::from_codepage(key, 932); };
+  if (!key.starts_with(unicode_key_prefix)) return legacy();
+  auto encoded = key.substr(unicode_key_prefix.size());
+  if (encoded.empty() || encoded.size() % 2 != 0) return legacy();
+  std::string bytes;
+  bytes.reserve(encoded.size() / 2);
+  while (!encoded.empty()) {
+    auto const high = key_digits.find(encoded[0]);
+    auto const low  = key_digits.find(encoded[1]);
+    if (high == key_digits.npos || low == key_digits.npos) return legacy();
+    bytes.push_back(std::bit_cast<char>(static_cast<unsigned char>(high * 16 + low)));
+    encoded.remove_prefix(2);
+  }
+  auto name = text::from_utf8(bytes);
+  if (!name || common_key(*name) != key) return legacy();
+  return *std::move(name);
+}
+
 auto to_mbcs(std::wstring const& text) -> std::string { return engine::text::to_codepage(text, 932); }
 
 auto to_wide(std::string const& text) -> std::wstring { return engine::text::from_codepage(text, 932); }

@@ -1847,7 +1847,7 @@ void concrete_scene() {
 }
 
 namespace {
-void common_data() {
+void common_data(std::filesystem::path const& root) {
   using Manager = engine::runtime::ScriptCommonDataManager;
   using Field   = engine::world::FieldSlotCache<engine::script::ScriptValue>;
 
@@ -1867,14 +1867,62 @@ void common_data() {
     }
   } script;
 
-  script.set_source(std::string(R"(
+  script.set_source(
+    std::string(
+      "\xef\xbb\xbf"
+      R"(
+    @Enums { SetScriptResult(GetCommonDataAreaKeyList()); }
+    @Fields { SetScriptResult(GetCommonDataValueKeyList("汉")); }
+    @UseKeys { SetAreaCommonData("汉", "龙", 12); SetScriptResult(GetAreaCommonData("汉", "龙", -1)); }
     @Read { ProbeRead("a", "k", -1); }
     @Write { SetAreaCommonData("a", "k", 7); }
     @Default { SetCommonData("k", 13); SetScriptResult(GetCommonData("k", -1)); }
-  )"));
+  )"
+    )
+  );
   script.compile_source_unit();
   auto& manager = *script.get_common_data_manager();
   check(manager.exclusive_main_thread());
+  using engine::script::common_key;
+  using engine::script::common_name;
+  check(common_key(L"東") == "\x93\x8c" && common_key(L"?") == "?" && common_key(L"").empty());
+  for (std::wstring const& name:
+       {std::wstring(L"汉"), std::wstring(L"龙"), std::wstring(L"🌟"), std::wstring(L"a\0b", 3)}) {
+    auto const encoded = common_key(name);
+    check(encoded != "?" && common_name(encoded) == name);
+    check(manager.intern_name(script.create_string_value(name)) == encoded);
+    manager.create_area(encoded);
+  }
+  auto chinese = manager.get_data(common_key(L"汉"));
+  check(chinese && manager.get_data(common_key(L"龙")) != chinese);
+  chinese->set_value(common_key(L"龙"), script.create_real_value(1));
+  chinese->set_value(common_key(L"汉"), script.create_real_value(2));
+  chinese->set_value("?", script.create_real_value(3));
+  engine::record::RecordBuffer saved;
+  check(chinese->write_record(saved));
+  auto main_path = (root / L"Package.dnh").wstring();
+  auto save_path = engine::stg::Paths::get_common_data_path(main_path, L"汉");
+  check(save_path != engine::stg::Paths::get_common_data_path(main_path, L"龙"));
+  check(std::filesystem::create_directory(root / "data") && saved.write_to_file(save_path));
+  engine::record::RecordBuffer disk;
+  check(disk.read_from_file(save_path) && disk.encode() == saved.encode());
+  check(std::filesystem::remove(save_path) && std::filesystem::remove(root / "data"));
+  chinese->clear_contents();
+  check(
+    chinese->read_record(disk)
+    && chinese->get_value(common_key(L"龙")).as_real() == 1
+    && chinese->get_value(common_key(L"汉")).as_real() == 2
+    && chinese->get_value("?").as_real() == 3
+  );
+  auto contains_key = [&](std::wstring_view query) {
+    auto keys = script.get_result_value();
+    for (unsigned i = 0; i < keys.length_as_array(); ++i)
+      if (keys.index_as_array(i).as_string() == query) return true;
+    return false;
+  };
+  check(script.run_script("Enums") && contains_key(L"汉") && contains_key(L"龙"));
+  check(script.run_script("Fields") && contains_key(L"汉") && contains_key(L"龙") && contains_key(L"?"));
+  check(script.run_script("UseKeys") && script.get_result_value().as_real() == 12);
   manager.create_area("a");
   auto area    = manager.get_data("a");
   auto read    = [&](double expected) { check(script.run_script("Read") && script.result == expected); };
@@ -1955,7 +2003,6 @@ void common_data() {
 }  // namespace
 
 int main() {
-  common_data();
   concrete_scene();
   concrete_objects();
   native::run();
@@ -1967,6 +2014,7 @@ int main() {
   auto root    = fs::temp_directory_path()
                / ("dnc-components-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
+  common_data(root);
   native_hosts(root);
   fixture_dx::files(root);
   fixture_dx::objects();

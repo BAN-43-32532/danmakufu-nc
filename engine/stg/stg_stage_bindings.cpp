@@ -2,7 +2,7 @@ module dnc.engine.stg.game;
 import std;
 
 namespace engine::stg::game {
-using script::to_mbcs;
+using script::common_key;
 
 namespace {
 template<class T>
@@ -110,7 +110,7 @@ auto StgStageScript::Func_SaveCommonDataAreaToReplayFile(std::wstring const& nam
     return {};
   }
 
-  std::string                       area          = to_mbcs(name);
+  std::string                       area          = common_key(name);
   std::shared_ptr<ScriptCommonData> common_data_o = common_data_manager->get_data(area);
   if (common_data_o == nullptr) return false;
 
@@ -135,7 +135,7 @@ auto StgStageScript::Func_LoadCommonDataAreaFromReplayFile(std::wstring const& n
     return {};
   }
 
-  std::string                       area          = to_mbcs(name);
+  std::string                       area          = common_key(name);
   std::shared_ptr<ScriptCommonData> common_data_s = replay_stage_data->get_common_data(area);
   if (common_data_s == nullptr) return false;
 

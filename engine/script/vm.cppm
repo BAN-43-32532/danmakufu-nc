@@ -163,6 +163,8 @@ using callback = ScriptValue (*)(VirtualMachine* machine, int argc, ScriptValue 
 
 [[nodiscard]] auto evaluate_numeric(NumericBinding id, double x, double y = 0.) noexcept -> double;
 auto               to_wide(std::string const& text) -> std::wstring;
+[[nodiscard]] auto common_key(std::wstring_view name) -> std::string;
+[[nodiscard]] auto common_name(std::string_view key) -> std::wstring;
 auto               to_mbcs(std::wstring const& text) -> std::string;
 
 using ObjectLeafFn = double (*)(NumericBinding, void*, double const*, world::SlotGuard*, unsigned);

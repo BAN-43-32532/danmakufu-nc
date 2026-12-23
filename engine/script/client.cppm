@@ -678,8 +678,8 @@ class ScriptClientBase {
   auto Func_CreateCommonDataArea(std::wstring const& area) -> void;
   auto Func_CopyCommonDataArea(std::wstring const& dst, std::wstring const& src) -> void;
   auto Func_IsCommonDataAreaExists(std::wstring const& area) -> bool;
-  auto Func_GetCommonDataAreaKeyList() -> std::vector<std::string>;
-  auto Func_GetCommonDataValueKeyList(std::wstring const& area) -> std::vector<std::string>;
+  auto Func_GetCommonDataAreaKeyList() -> std::vector<std::wstring>;
+  auto Func_GetCommonDataValueKeyList(std::wstring const& area) -> std::vector<std::wstring>;
 
   // Compatibility callbacks for callers registering these bindings separately.
   static value Func_Rand(script_machine* vm, int, value const* args) {

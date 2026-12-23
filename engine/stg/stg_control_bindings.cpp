@@ -2,7 +2,7 @@ module dnc.engine.stg.game;
 import std;
 
 namespace engine::stg::game {
-using script::to_mbcs;
+using script::common_key;
 
 namespace {
 template<class T>
@@ -42,7 +42,7 @@ auto StgControlScript::Func_SaveCommonDataAreaA1(std::wstring const& area) -> bo
   std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
   if (info_system == nullptr) return {};
 
-  std::string              s_area              = to_mbcs(area);
+  std::string              s_area              = common_key(area);
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
   if (common_data_manager == nullptr) return {};
   std::shared_ptr<ScriptCommonData> shared_area = common_data_manager->get_data(s_area);
@@ -69,7 +69,7 @@ auto StgControlScript::Func_LoadCommonDataAreaA1(std::wstring const& area) -> bo
   std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
   if (info_system == nullptr) return {};
 
-  std::string              s_area              = to_mbcs(area);
+  std::string              s_area              = common_key(area);
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
   if (common_data_manager == nullptr) return {};
 
@@ -93,7 +93,7 @@ auto StgControlScript::Func_SaveCommonDataAreaA2(SaveCommonDataAreaA2Args const&
   auto& [area_name, path_save] = params;
   if (!system_controller_) return {};
 
-  std::string              area                = to_mbcs(area_name);
+  std::string              area                = common_key(area_name);
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
   if (common_data_manager == nullptr) return {};
   std::shared_ptr<ScriptCommonData> shared_area = common_data_manager->get_data(area);
@@ -115,7 +115,7 @@ auto StgControlScript::Func_LoadCommonDataAreaA2(LoadCommonDataAreaA2Args const&
   auto& [area_name, path_save] = params;
   if (!system_controller_) return {};
 
-  std::string              area                = to_mbcs(area_name);
+  std::string              area                = common_key(area_name);
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
   if (common_data_manager == nullptr) return {};
 
@@ -779,7 +779,7 @@ auto StgControlScript::Func_GetReplayUserData(GetReplayUserDataArgs const& param
   std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
   if (info_system == nullptr) return {};
 
-  std::string key = to_mbcs(field);
+  std::string key = common_key(field);
 
   std::shared_ptr<ReplayInformation> replay_info;
   if (index == ReplayInformation::INDEX_ACTIVE) replay_info = info_system->get_active_replay_information();
@@ -804,7 +804,7 @@ auto StgControlScript::Func_SetReplayUserData(SetReplayUserDataArgs const& param
   std::shared_ptr<ReplayInformation> replay_info = info_system->get_active_replay_information();
   if (replay_info == nullptr) return report_script_error(L"save target replay not found");
 
-  std::string key = to_mbcs(key_arg);
+  std::string key = common_key(key_arg);
   auto const& val = data;
   replay_info->set_user_data(key, val);
 }
@@ -819,7 +819,7 @@ auto StgControlScript::Func_IsReplayUserDataExists(IsReplayUserDataExistsArgs co
   std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
   if (info_system == nullptr) return {};
 
-  std::string key = to_mbcs(field);
+  std::string key = common_key(field);
 
   std::shared_ptr<ReplayInformation> replay_info;
   if (index == ReplayInformation::INDEX_ACTIVE) replay_info = info_system->get_active_replay_information();
