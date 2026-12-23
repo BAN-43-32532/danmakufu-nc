@@ -123,7 +123,21 @@ void test_records(std::filesystem::path const& root) {
   auto                path = root / "日志.log";
   std::vector<Record> records;
   auto const          caller = std::this_thread::get_id();
-  FileLog             log;
+  {
+    FileLog  first, second;
+    unsigned visits{};
+    first.add_sink([&](Record const&) {
+      if (++visits <= 2) second.write("forwarded");
+    });
+    second.add_sink([&](Record const&) {
+      ++visits;
+      first.write("recursive");
+      check(!first.open(path));
+    });
+    first.write("initial");
+    check(visits == 2 && !std::filesystem::exists(path));
+  }
+  FileLog log;
   check(log.open(path).has_value());
   SinkId   once{};
   unsigned calls{};

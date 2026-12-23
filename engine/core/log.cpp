@@ -147,7 +147,21 @@ void append_clock(std::string& line, std::tm const& local, std::chrono::millisec
 }
 
 constexpr std::string_view labels[]{"DEBUG", "INFO", "WARN", "ERROR"};
-thread_local FileLog*      consumer{};
+
+// A sink can forward to another log synchronously. Check the full chain
+// before entering a log or waiting for its own asynchronous worker.
+struct Dispatch {
+  FileLog const*  log{};
+  Dispatch const* caller{};
+};
+
+thread_local Dispatch const* consumer{};
+
+[[nodiscard]] auto dispatching(FileLog const* log) noexcept -> bool {
+  for (auto frame = consumer; frame; frame = frame->caller)
+    if (frame->log == log) return true;
+  return false;
+}
 }  // namespace
 
 auto local_timestamp(std::chrono::system_clock::time_point timestamp) -> std::string {
@@ -315,14 +329,15 @@ struct FileLog::Impl {
   // The argument types and order are fixed by the callback ABI.
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static auto receive(void* context, void* data) noexcept -> void {
-    auto& self = *static_cast<Impl*>(context);
-    consumer   = &self.owner;
+    auto&          self = *static_cast<Impl*>(context);
+    Dispatch const frame{&self.owner, consumer};
+    consumer = &frame;
     std::unique_ptr<Event> event(static_cast<Event*>(data));
     if (!event) {
       if (!self.drain()) self.failed = true;
     } else if (event->flush) event->flush->signal(self.drain());
     else self.consume(std::move(event->record));
-    consumer = nullptr;
+    consumer = frame.caller;
   }
 };
 
@@ -336,7 +351,7 @@ auto FileLog::current() -> std::shared_ptr<Impl> {
 }
 
 auto FileLog::open(io::Path path, std::uint64_t limit) -> status {
-  if (consumer == this) return std::unexpected(error::invalid_handle);
+  if (dispatching(this)) return std::unexpected(error::invalid_handle);
   std::scoped_lock      lifecycle(lifecycle_);
   std::shared_ptr<Impl> old;
   {
@@ -363,16 +378,17 @@ auto FileLog::set_min_level(Level level) noexcept -> void { minimum_.store(level
 
 auto FileLog::write(std::string_view message, Level level, std::string_view channel) -> void {
   auto const disk = level >= minimum_.load(std::memory_order_relaxed);
-  if (consumer == this || (!disk && level < sink_floor_.load()) || level > Level::error) return;
+  if (dispatching(this) || (!disk && level < sink_floor_.load()) || level > Level::error) return;
   if (auto impl = current())
     impl->post({
       Record{std::chrono::system_clock::now(), level, clean(channel), clean(message), disk},
       {}
     });
   else {
-    auto* previous = std::exchange(consumer, this);
+    Dispatch const frame{this, consumer};
+    consumer = &frame;
     dispatch({std::chrono::system_clock::now(), level, clean(channel), clean(message), disk});
-    consumer = previous;
+    consumer = frame.caller;
   }
 }
 
@@ -420,14 +436,14 @@ auto FileLog::dispatch(Record const& record) -> void {
 
 auto FileLog::flush() -> status {
   auto impl = current();
-  if (!impl || consumer == this) return std::unexpected(error::invalid_handle);
+  if (!impl || dispatching(this)) return std::unexpected(error::invalid_handle);
   std::shared_ptr<Impl::FlushState> request = std::make_unique<Impl::FlushState>();
   if (!impl->post({{}, request})) return std::unexpected(error::invalid_handle);
   return request->wait();
 }
 
 auto FileLog::close() -> void {
-  if (consumer == this) return;
+  if (dispatching(this)) return;
   std::scoped_lock      lifecycle(lifecycle_);
   std::shared_ptr<Impl> old;
   {
