@@ -2,6 +2,7 @@
 param([switch]$ChangedOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
+& "$PSScriptRoot/check-policy.ps1"
 $engine = Join-Path $root 'engine'
 $files = @(
     if (Test-Path -LiteralPath $engine -PathType Container) {
@@ -96,7 +97,10 @@ try {
         [IO.File]::WriteAllText("$bmi/$stem.modmap", $map)
         Push-Location "$root/build"
         try {
-            & "$winlibs/bin/g++.exe" -std=c++26 -freflection -fno-exceptions -fmodules-ts "-fmodule-mapper=llvm-bmi/$stem.modmap" `
+            $defines = @('-D_WIN32_WINNT=0x0A00')
+            if ($file.Name -eq 'native.cpp') { $defines += '-DDNC_NATIVE_BUILD=1ULL' }
+            if ($file.Name -eq 'system.cpp') { $defines += '-DCINTERFACE', '-DCOBJMACROS' }
+            & "$winlibs/bin/g++.exe" @defines -std=c++26 -freflection -fno-exceptions -fmodules-ts "-fmodule-mapper=llvm-bmi/$stem.modmap" `
                 -march=x86-64 -mno-fma -ffp-contract=off -Wall -Wextra -Wshadow -Wconversion -Werror -fanalyzer `
                 -x c++ -c $file.FullName -o "$bmi/$stem.analysis.obj"
             if ($LASTEXITCODE) { throw "GCC analysis failed: $label" }
@@ -191,7 +195,7 @@ try {
             }
             if ($file.Name -eq 'native.cpp') { $lang += '-DDNC_NATIVE_BUILD=1ULL' }
             if ($file.Name -eq 'update.cpp') { $lang += $using:updateFlags }
-            if ($file.Name -in 'jobs.cpp','native.cpp','dialog.cpp','update.cpp') { $lang += '-D_WIN32_WINNT=0x0A00' }
+            if ($file.Name -in 'jobs.cpp','native.cpp','dialog.cpp','update.cpp','log.cpp') { $lang += '-D_WIN32_WINNT=0x0A00' }
             if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
             $diagnostics = & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `
                 --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @gnu @lang @flags 2>&1

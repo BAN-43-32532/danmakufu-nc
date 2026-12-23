@@ -16,5 +16,5 @@ def check_space(directory: Path, free: int) -> None:
 
 
 if __name__ == "__main__":
-    root = Path(sys.argv[1]).resolve(strict=True)
+    root = Path(sys.argv[1]).resolve(strict=True) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
     check_space(root, shutil.disk_usage(root).free)
