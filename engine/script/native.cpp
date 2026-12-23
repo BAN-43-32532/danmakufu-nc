@@ -163,7 +163,10 @@ struct Step {
 // variable's entry guard or the scalar check on a successful index read.
 enum class SlotRepr : std::uint8_t { f64, raw64, bool_flag };
 
+enum class Scalar : unsigned char { none, remainder, modc, truncate, round, floor, ceil, absolute };
+
 struct FlowOp: Instruction {
+  Scalar   scalar{};
   SlotRepr repr{SlotRepr::f64};
   bool     owned{}, generic{}, direct{}, box{}, guard_slot{};
 
@@ -302,8 +305,40 @@ auto expressions(Program const& p) -> std::vector<Expression> {
   return result;
 }
 
-constexpr auto bridge_symbol = std::numeric_limits<unsigned>::max();
-constexpr auto first_symbol  = bridge_symbol - NativeRuntimeSymbols::update_id;
+constexpr auto     bridge_symbol = std::numeric_limits<unsigned>::max();
+constexpr unsigned scalar_base   = NativeRuntimeSymbols::update_id;
+constexpr auto     first_symbol  = bridge_symbol - scalar_base - static_cast<unsigned>(Scalar::absolute);
+
+// Only builtin calls on guarded numbers use the scalar ABI. A failed guard restarts the
+// statement before effects. Borrowed length keeps the VM's checked call and source line.
+// Round 3 P-core screening vs d38801c: DLW4 -861,239 dispatches, -3.01% paired elapsed.
+constexpr auto scalar_op(std::string_view name, unsigned arity) noexcept -> Scalar {
+  if (arity == 2) {
+    if (name == "remainder") return Scalar::remainder;
+    if (name == "modc") return Scalar::modc;
+  } else if (arity == 1) {
+    if (name == "trunc" || name == "truncate") return Scalar::truncate;
+    if (name == "round") return Scalar::round;
+    if (name == "floor") return Scalar::floor;
+    if (name == "ceil") return Scalar::ceil;
+    if (name == "absolute") return Scalar::absolute;
+  }
+  return Scalar::none;
+}
+
+auto scalar_address(unsigned ordinal) noexcept -> std::uintptr_t {
+  auto address = [](auto fn) { return std::bit_cast<std::uintptr_t>(fn); };
+  switch (static_cast<Scalar>(ordinal - scalar_base)) {
+  case Scalar::remainder: return address(&scalar::remainder);
+  case Scalar::modc     : return address(&scalar::modc);
+  case Scalar::truncate : return address(&scalar::truncate);
+  case Scalar::round    : return address(&scalar::round);
+  case Scalar::floor    : return address(&scalar::floor);
+  case Scalar::ceil     : return address(&scalar::ceil);
+  case Scalar::absolute : return address(&scalar::absolute);
+  default               : return 0;
+  }
+}
 
 auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSymbols const& runtime) -> void {
   auto const     expressions_end = result.size();
@@ -447,7 +482,22 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
           line.effects.merge(callee.effects);
           unsigned const start   = depth - i.arg;
           bool const     numeric = i.numeric >= leaf_first && i.numeric < not_code;
-          if (numeric) {
+          if (op == pc_call_and_push_result && callee.kind == Routine::builtin)
+            i.scalar = scalar_op(callee.name, i.arg);
+          if (i.scalar != Scalar::none) {
+            if (!std::ranges::all_of(std::span(stack).subspan(start), number)) break;
+          } else if (
+            op == pc_call_and_push_result
+            && callee.kind == Routine::builtin
+            && i.primitive == Primitive::length
+            && i.arg == 1
+            && runtime.generic_leaf
+            && i.operand <= 0xffffffu
+            && !effect
+            && ops[stack[start]].repr == raw64
+          ) {
+            i.generic = true;
+          } else if (numeric) {
             if (i.arg > 6 || !runtime.numeric_bridge || !std::ranges::all_of(std::span(stack).subspan(start), number))
               break;
             if (op != pc_call && i.inferred != Kind::real && i.inferred != Kind::boolean) break;
@@ -1289,6 +1339,17 @@ void Image::flow(Flow const& plan) {
           restore_prefix();
           stack(false, {0, depth});
           ++depth;
+        } else if (i.scalar != Scalar::none) {
+          depth -= i.arg;
+          // Windows x64: only the live prefix needs spilling. Arguments stay in xmm0/1.
+          for (unsigned k = 0; k < std::min(depth, kept); ++k) stack(true, {k + 2, k});
+          if (i.arg == 2) {
+            emit({0x66, 0x0f, 0x28, 0xc8});
+            prefix(false, 0, depth);
+          }
+          call(scalar_base + static_cast<unsigned>(i.scalar), false);
+          restore_prefix();
+          ++depth;
         } else if (i.generic || i.direct || i.numeric >= leaf_first) {
           bool const by_target = i.generic || i.direct;
           save_args();
@@ -1389,7 +1450,8 @@ struct Page {
     for (auto const r: image.fixups) {
       unsigned dest;
       if (r.pool >= first_symbol) {
-        auto const target = options.symbol(bridge_symbol - r.pool);
+        auto const ordinal = bridge_symbol - r.pool;
+        auto const target  = ordinal > scalar_base ? scalar_address(ordinal) : options.symbol(ordinal);
         if (!target) return false;
         std::memcpy(address + linked, &target, sizeof target);
         dest    = static_cast<unsigned>(linked);

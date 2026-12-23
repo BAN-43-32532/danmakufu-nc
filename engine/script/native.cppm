@@ -14,6 +14,27 @@ struct SigningKey {
   ~SigningKey();
 };
 
+// The interpreter and native calls share the exact operations, including signed zero,
+// negative multiples and Woo's asymmetric half rounding.
+namespace scalar {
+inline auto remainder(double x, double y) noexcept -> double {
+  if (y < 0) return x < 0 ? -std::fmod(-x, -y) : std::fmod(x, -y) + y;
+  return x < 0 ? -std::fmod(-x, y) + y : std::fmod(x, y);
+}
+
+inline auto modc(double x, double y) noexcept -> double { return std::fmod(x, y); }
+
+inline auto truncate(double x) noexcept -> double { return x > 0 ? std::floor(x) : std::ceil(x); }
+
+inline auto round(double x) noexcept -> double { return std::floor(x + 0.5); }
+
+inline auto floor(double x) noexcept -> double { return std::floor(x); }
+
+inline auto ceil(double x) noexcept -> double { return std::ceil(x); }
+
+inline auto absolute(double x) noexcept -> double { return std::fabs(x); }
+}  // namespace scalar
+
 class ReadAhead;
 
 struct Batch;

@@ -138,6 +138,92 @@ auto task_order(TypeRegistry& types) -> std::vector<double> {
   return values;
 }
 
+unsigned             native_steps{};
+constexpr VmObserver scalar_probe{.profiling_active = []() noexcept { return true; }, .detail_enabled = []() noexcept {
+  return true;
+}, .native_step = [](unsigned) noexcept { ++native_steps; }};
+
+void scalar_regions(TypeRegistry& types, Jit mode) {
+  Runtime runtime;
+  runtime.options.mode = mode;
+  CompiledScript::Installation install(runtime, VmRuntimeHooks::observing<scalar_probe>(nullptr));
+  NativeFunction               reenter{"Reenter", [](VirtualMachine* machine, int, ScriptValue const*) -> ScriptValue {
+    machine->call("Nested");
+    return {};
+  }, 0};
+  constexpr std::string_view   source = R"(
+    let x=-1.5;let y=2;let changed=0;
+    let a=[1,2,3];let copy=a;
+    let n=length(a);
+    let z=x+(y+(x+(y+(x%y))));
+    let t=truncate(x)+trunc(x)+round(x)+floor(x)+ceil(x)+absolute(x);
+    let m=modc(x,y);
+    let neg=(-4)%y;
+    let negDiv=y%(-2);
+    assert(z==1.5 && n==3 && t==-4.5 && m==-1.5 && neg==2 && negDiv==-2,"scalar ABI");
+    @Calc {
+      n=length(a);
+      z=x+(y+(x+(y+(x%y))));
+      t=truncate(x)+trunc(x)+round(x)+floor(x)+ceil(x)+absolute(x);
+      m=modc(x,y);
+      assert(z==1.5 && n==3 && t==-4.5 && m==-1.5,"native results");
+    }
+    @Reset { n=0; z=0; t=0; m=0; }
+    @Nested { changed+=1;copy[0]=7; }
+    task Child(k){
+      let first=trunc(k);
+      yield;
+      let next=ceil(k);
+      assert(first==-1 && next==-1 && a[0]==1 && copy[0]==7,"suspension");
+      changed+=1;
+    }
+    @Initialize { Child(x); Reenter(); }
+    @MainLoop { yield; }
+    @Check { assert(changed==2,"reentry"); }
+  )";
+  CompiledScript               code;
+  check(code.compile(types, source, std::span(&reenter, 1), {}));
+  VirtualMachine vm(&code);
+  vm.run();
+  check(!vm.get_error());
+  vm.call("Reset");
+  check(!vm.get_error());
+  native_steps = 0;
+  vm.call("Calc");
+  check(!vm.get_error());
+  check((native_steps != 0) == (mode == Jit::sync));
+  for (auto event: {"Initialize", "MainLoop", "Check"}) {
+    vm.call(event);
+    check(!vm.get_error());
+  }
+  // Check a failing length after a committed scalar write in the same region.
+  constexpr std::string_view invalid = "let x=1.5; let n=2;\n@Try {\n x=ceil(x);\n n=length(x);\n Capture(n);}";
+  CompiledScript             guarded;
+  check(guarded.compile(types, invalid, functions, {}));
+  VirtualMachine fault(&guarded);
+  ScriptValue    captured;
+  fault.data = &captured;
+  fault.run();
+  check(!fault.get_error());
+  fault.call("Try");
+  check(fault.get_error() && fault.get_error_line() == 4 && !captured.has_data());
+  check(fault.get_error_message() == L"length requires an array");
+
+  // The checked length call must report the original PC and stop before Capture.
+  for (auto bad:
+       {"let a=2;\nlet n=length(a);\nCapture(n);",
+        "let a=[1];\nlet n=ceil(a[1]);\nCapture(n);",
+        "let v=1;let n=trunc(v);\nn=\"bad\";\nCapture(n);"}) {
+    CompiledScript reject;
+    check(reject.compile(types, std::string_view(bad), functions, {}));
+    ScriptValue    result;
+    VirtualMachine machine(&reject);
+    machine.data = &result;
+    machine.run();
+    check(machine.get_error() && machine.get_error_line() == 2 && !result.has_data());
+  }
+}
+
 void checked_operands(TypeRegistry& types, Jit mode) {
   VmRuntimeHooks hooks;
   hooks.object_leaf = [](NumericBinding id, void* owner, double const* args, engine::world::SlotGuard*, unsigned) {
@@ -393,6 +479,8 @@ int main() {
   CompiledScript::Installation install(runtime);
   TypeRegistry                 types;
   ordered_writes(types);
+  scalar_regions(types, Jit::off);
+  scalar_regions(types, Jit::sync);
   checked_operands(types, Jit::off);
   checked_operands(types, Jit::sync);
   vertex_writes(types, false);

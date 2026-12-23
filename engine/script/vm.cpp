@@ -136,16 +136,6 @@ auto to_mbcs(std::wstring const& text) -> std::string { return engine::text::to_
 
 auto to_wide(std::string const& text) -> std::wstring { return engine::text::from_codepage(text, 932); }
 
-namespace {
-double fmod2(double i, double j) {
-  if (j < 0) {
-    return (i < 0) ? -std::fmod(-i, -j) : std::fmod(i, -j) + j;
-  } else {
-    return (i < 0) ? -std::fmod(-i, j) + j : std::fmod(i, j);
-  }
-}
-}  // namespace
-
 ScriptValue::ScriptValue(TypeData* t, std::wstring const& v): cell_(Cell::string(t, v)) {}
 
 double ScriptValue::array_number() const {
@@ -274,13 +264,13 @@ ScriptValue divide(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_u
 ScriptValue remainder(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
   double x = argv[0].as_real();
   double y = argv[1].as_real();
-  return ScriptValue(machine->get_engine()->get_real_type(), fmod2(x, y));
+  return ScriptValue(machine->get_engine()->get_real_type(), scalar::remainder(x, y));
 }
 
 ScriptValue modc(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
   double x = argv[0].as_real();
   double y = argv[1].as_real();
-  return ScriptValue(machine->get_engine()->get_real_type(), std::fmod(x, y));
+  return ScriptValue(machine->get_engine()->get_real_type(), scalar::modc(x, y));
 }
 
 ScriptValue negative(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
@@ -604,26 +594,25 @@ ScriptValue concatenate(VirtualMachine* machine, [[maybe_unused]] int argc, [[ma
 }
 
 ScriptValue round(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  double r = std::floor(argv[0].as_real() + 0.5);
+  double r = scalar::round(argv[0].as_real());
   return ScriptValue(machine->get_engine()->get_real_type(), r);
 }
 
 ScriptValue truncate(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  double r = argv[0].as_real();
-  r        = (r > 0) ? std::floor(r) : std::ceil(r);
+  double const r = scalar::truncate(argv[0].as_real());
   return ScriptValue(machine->get_engine()->get_real_type(), r);
 }
 
 ScriptValue ceil(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  return ScriptValue(machine->get_engine()->get_real_type(), std::ceil(argv[0].as_real()));
+  return ScriptValue(machine->get_engine()->get_real_type(), scalar::ceil(argv[0].as_real()));
 }
 
 ScriptValue floor(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  return ScriptValue(machine->get_engine()->get_real_type(), std::floor(argv[0].as_real()));
+  return ScriptValue(machine->get_engine()->get_real_type(), scalar::floor(argv[0].as_real()));
 }
 
 ScriptValue absolute(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  double r = std::fabs(argv[0].as_real());
+  double r = scalar::absolute(argv[0].as_real());
   return ScriptValue(machine->get_engine()->get_real_type(), r);
 }
 
@@ -970,7 +959,7 @@ struct NativeCalls {
     auto& site       = *static_cast<RegionCall*>(batch->context);
     auto& vm         = *site.machine;
     auto* target     = site.targets[meta & 0xffffffu];
-    auto* profile    = site.profile;
+    auto* profile    = target->external_binding ? site.profile : nullptr;
     batch->active_pc = pc;
     vm.error_line    = vm.engine->program.code[pc].line;
     vm.native_pc_    = pc + 1;
