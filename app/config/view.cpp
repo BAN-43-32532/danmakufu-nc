@@ -16,6 +16,12 @@ static_assert(std::size(labels::actions) == engine::input::defaults.size());
 
 using engine::imgui::color;
 
+auto rect() -> View::Rect {
+  auto const min = gui::GetItemRectMin();
+  auto const max = gui::GetItemRectMax();
+  return {min.x, min.y, max.x, max.y};
+}
+
 auto select(
   char const*           id,
   std::size_t           current,
@@ -232,7 +238,9 @@ void View::keys() {
     if (next != index) draft.pad_index = static_cast<int>(next);
   }
   gui::EndDisabled();
-  gui::TextColored(color(palette.muted_text), "%s", label(labels::bind_hint));
+  gui::PushStyleColor(ImGuiCol_Text, color(palette.muted_text));
+  gui::TextWrapped("%s", label(labels::bind_hint));
+  gui::PopStyleColor();
   if (
     gui::BeginTable(
       "bindings", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchSame
@@ -270,8 +278,6 @@ auto View::options() -> Action {
   if (gui::Checkbox(label(labels::options[2]), &hide)) draft.mouse_visible = !hide;
   flag(labels::options[3], "auto_update");
   flag(labels::options[4], "disable_ime");
-  field(label(labels::theme));
-  choice("ui_theme", labels::themes, labels::theme_values);
   field(label(labels::maintenance[0]));
   choice("script_codepage", labels::pages, labels::encodings);
   end_group();
@@ -294,40 +300,91 @@ auto View::options() -> Action {
   return action;
 }
 
-auto View::footer() -> Action {
+auto View::measure_footer(float width) const -> FooterMetrics {
+  auto const& style      = gui::GetStyle();
+  auto const  gap        = style.ItemSpacing.x;
+  auto const  padding    = 2 * style.FramePadding.x;
+  auto        text_width = [](char const* text) { return gui::CalcTextSize(text).x; };
+  auto const  button     = 114 * scale;
+  auto const  left       = text_width(label(labels::main[0])) + text_width(label(labels::reset)) + 2 * padding + gap;
+  auto const  right      = 2 * button + gap;
+  auto const  combo      = padding + gui::GetFrameHeight();
+  auto const  lang_w     = combo + std::ranges::max(languages | std::views::transform(text_width));
+  float       theme_w{};
+  for (auto const& option: labels::themes)
+    for (auto word: option) theme_w = std::max(theme_w, combo + text_width(word.data()));
+  auto const middle  = text_width(label(labels::main[3]))
+                     + text_width(label(labels::theme))
+                     + lang_w
+                     + theme_w
+                     + 2 * style.ItemInnerSpacing.x
+                     + gap;
+  auto const min_gap = std::ceil(4 * scale);
+  auto const room    = width - left - right;
+  int const  rows    = room >= middle + 2 * min_gap ? 1 : room >= min_gap ? 2 : 3;
+  auto const start   = gui::GetCursorPosX();
+  return {rows, lang_w, theme_w, start + left + (room - middle) * .5f, start + width - right, button};
+}
+
+auto View::footer(FooterMetrics const& layout) -> Action {
   Action action{};
-  auto   width   = gui::GetContentRegionAvail().x;
-  auto   gap     = gui::GetStyle().ItemSpacing.x;
-  bool   compact = width < 830 * scale;
-  gui::BeginDisabled(busy);
-  if (gui::Button(label(labels::main[0]))) action = Action::start;
-  gui::SameLine();
-  if (gui::Button(label(labels::reset))) gui::OpenPopup("defaults");
-  if (gui::BeginPopup("defaults")) {
-    if (gui::MenuItem(label(labels::reset_tab))) {
-      draft.reset_tab(tab);
-      capture.reset();
+  auto   lang = language();
+  auto   left = [&] {
+    gui::BeginDisabled(busy);
+    if (gui::Button(label(labels::main[0]))) action = Action::start;
+    footer_layout.controls[0] = rect();
+    gui::SameLine();
+    if (gui::Button(label(labels::reset))) gui::OpenPopup("defaults");
+    footer_layout.controls[1] = rect();
+    if (gui::BeginPopup("defaults")) {
+      if (gui::MenuItem(label(labels::reset_tab))) {
+        draft.reset_tab(tab);
+        capture.reset();
+      }
+      if (gui::MenuItem(label(labels::reset_all))) {
+        draft.reset_all();
+        capture.reset();
+      }
+      gui::EndPopup();
     }
-    if (gui::MenuItem(label(labels::reset_all))) {
-      draft.reset_all();
-      capture.reset();
-    }
-    gui::EndPopup();
+    gui::EndDisabled();
+  };
+  auto middle = [&] {
+    gui::AlignTextToFramePadding();
+    gui::TextUnformatted(label(labels::main[3]));
+    gui::SameLine(0, gui::GetStyle().ItemInnerSpacing.x);
+    gui::SetNextItemWidth(layout.language_width);
+    lang                      = select("##language", language(), languages.size(), [](auto i) { return languages[i]; });
+    footer_layout.controls[2] = rect();
+    gui::SameLine();
+    gui::AlignTextToFramePadding();
+    gui::TextUnformatted(label(labels::theme));
+    gui::SameLine(0, gui::GetStyle().ItemInnerSpacing.x);
+    gui::SetNextItemWidth(layout.theme_width);
+    auto theme = static_cast<std::size_t>(labels::index(labels::theme_values, draft.graphics.at("ui_theme")));
+    auto next_theme =
+      select("##theme", theme, std::size(labels::themes), [&](auto i) { return label(labels::themes[i]); });
+    footer_layout.controls[3] = rect();
+    if (next_theme != theme) draft.graphics.at("ui_theme") = labels::theme_values[next_theme];
+  };
+
+  if (layout.rows == 1) {
+    left();
+    gui::SameLine(layout.middle_x);
+    middle();
+  } else {
+    middle();
+    left();
   }
-  gui::EndDisabled();
-  if (!compact) gui::SameLine(gui::GetStyle().WindowPadding.x + width * .40f);
-  gui::AlignTextToFramePadding();
-  gui::TextUnformatted(label(labels::main[3]));
-  gui::SameLine();
-  gui::SetNextItemWidth(142 * scale);
-  auto lang = select("##language", language(), languages.size(), [](auto i) { return languages[i]; });
-  if (lang != language()) draft.graphics.at("ui_language") = labels::languages[lang];
-  float button = 114 * scale;
-  gui::SameLine(gui::GetStyle().WindowPadding.x + width - 2 * button - gap);
+  if (layout.rows == 3) gui::SetCursorPosX(layout.right_x);
+  else gui::SameLine(layout.right_x);
   gui::BeginDisabled(busy);
-  if (primary_button(label(labels::main[1]), {button, 0}, palette)) action = Action::save;
+  if (primary_button(label(labels::main[1]), {layout.button, 0}, palette)) action = Action::save;
+  footer_layout.controls[4] = rect();
   gui::SameLine();
-  if (gui::Button(label(labels::main[2]), {button, 0})) action = Action::cancel;
+  if (gui::Button(label(labels::main[2]), {layout.button, 0})) action = Action::cancel;
+  footer_layout.controls[5] = rect();
+  if (lang != language()) draft.graphics.at("ui_language") = labels::languages[lang];
   gui::EndDisabled();
   return action;
 }
@@ -351,10 +408,12 @@ auto View::draw() -> Action {
       capture.reset();
     }
   }
+  auto const layout  = measure_footer(width);
+  footer_layout.rows = layout.rows;
   auto footer_height =
     gui::GetStyle().ItemSpacing.y
     + 1
-    + gui::GetFrameHeightWithSpacing() * (width < 830 * scale ? 2 : 1)
+    + gui::GetFrameHeightWithSpacing() * float(layout.rows)
     + (error ? gui::CalcTextSize(label(*error), nullptr, false, width).y + gui::GetStyle().ItemSpacing.y : 0);
   Action action{};
   gui::PushStyleColor(ImGuiCol_ChildBg, color(palette.window_bg));
@@ -373,7 +432,7 @@ auto View::draw() -> Action {
   gui::EndChild();
   if (error) gui::TextWrapped("%s", label(*error));
   gui::Separator();
-  auto command = footer();
+  auto command = footer(layout);
   popup_open   = gui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
   gui::End();
   return command == Action::none ? action : command;

@@ -11,6 +11,15 @@ using model::ConfigTab;
 enum class Action { none, save, cancel, start, compile, clear, download, releases };
 
 struct View {
+  struct Rect {
+    float min_x{}, min_y{}, max_x{}, max_y{};
+  };
+
+  struct FooterLayout {
+    std::array<Rect, 6> controls{};
+    int                 rows{};
+  };
+
   model::ConfigModel                  draft;
   std::vector<engine::config::Choice> backends;
   std::vector<std::string>            pads;
@@ -21,6 +30,7 @@ struct View {
   bool                                busy{}, popup_open{};
   float                               scale{1};
   model::ThemePalette                 palette{};
+  FooterLayout                        footer_layout{};
   std::string                         backend_preview{}, gpu_preview{};
   [[nodiscard]] auto                  language() const -> std::size_t;
   [[nodiscard]] auto                  title() const -> char const*;
@@ -40,6 +50,13 @@ struct View {
   void graphics();
   void keys();
   auto options() -> Action;
-  auto footer() -> Action;
+
+  struct FooterMetrics {
+    int   rows;
+    float language_width, theme_width, middle_x, right_x, button;
+  };
+
+  auto measure_footer(float width) const -> FooterMetrics;
+  auto footer(FooterMetrics const& layout) -> Action;
 };
 }  // namespace desktop

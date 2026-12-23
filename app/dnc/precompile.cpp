@@ -179,11 +179,9 @@ bool precompile(std::string_view input, bool both) {
   if (!target.empty() && !ec) {
     auto const norm_mod  = PathProperty::replace_yen_to_slash(root);
     auto const candidate = PathProperty::replace_yen_to_slash(target.wstring());
-    auto const fold      = [](std::wstring s) {
-      return engine::utility::ascii_case(s, false);
-    };
-    auto const mod_key  = fold(norm_mod);
-    auto const targ_key = fold(candidate);
+    auto const fold      = [](std::wstring s) { return engine::utility::ascii_case(s, false); };
+    auto const mod_key   = fold(norm_mod);
+    auto const targ_key  = fold(candidate);
     if (!targ_key.starts_with(mod_key)) {
       root = (single ? target.parent_path() : target).wstring();
       if (!root.empty() && !root.ends_with(L'/') && !root.ends_with(L'\\')) root += L'\\';

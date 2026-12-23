@@ -4,10 +4,18 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 & "$PSScriptRoot/check-policy.ps1"
 $engine = Join-Path $root 'engine'
+$app = Join-Path $root 'app'
 $files = @(
     if (Test-Path -LiteralPath $engine -PathType Container) {
         Get-ChildItem -LiteralPath $engine -File -Recurse | Where-Object {
             $_.Extension -in '.c', '.cc', '.cpp', '.cxx', '.cppm', '.ccm', '.cxxm', '.ixx', '.h', '.hh', '.hpp', '.hxx', '.inl', '.ipp', '.tpp'
+        }
+    }
+)
+$appFormatFiles = @(
+    if (Test-Path -LiteralPath $app -PathType Container) {
+        Get-ChildItem -LiteralPath $app -File -Recurse | Where-Object {
+            $_.Extension -in '.cpp', '.cppm', '.hpp'
         }
     }
 )
@@ -152,7 +160,8 @@ try {
         $passed[$id]=Get-Key "$config $headers $deps $($hash[$id])"
         if(!$ChangedOnly -or $previous[$id] -ne $passed[$id]) { $file }
     })
-    foreach($file in $files) {
+    Write-Host "clang-format engine=$($files.Count) app=$($appFormatFiles.Count)"
+    foreach($file in ($files + $appFormatFiles)) {
         & "$llvm\clang-format.exe" --dry-run --Werror $file.FullName
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }

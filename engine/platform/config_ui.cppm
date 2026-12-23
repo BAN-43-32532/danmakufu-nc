@@ -247,7 +247,6 @@ struct ConfigModel {
       pad_index = 0;
       break;
     case ConfigTab::option:
-      graphics["ui_theme"]        = "auto";
       log_window                  = false;
       log_file                    = false;
       mouse_visible               = true;
@@ -260,6 +259,7 @@ struct ConfigModel {
 
   auto reset_all() -> void {
     for (auto tab: {ConfigTab::device, ConfigTab::graphics, ConfigTab::key, ConfigTab::option}) reset_tab(tab);
+    graphics["ui_theme"] = "auto";
   }
 
   [[nodiscard]] auto capture_key(std::size_t row, int dik_code) noexcept -> bool {

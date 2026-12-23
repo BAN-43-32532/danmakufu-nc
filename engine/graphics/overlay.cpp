@@ -334,7 +334,8 @@ auto Overlay::render(presentation::Output& output, int width, int height, float 
   gui::SetNextWindowSize(
     {std::min(float(width - 16), 800 * dpi), std::min(float(height - 16), 540 * dpi)}, ImGuiCond_FirstUseEver
   );
-  gui::SetNextWindowSizeConstraints({220, 170}, gui::GetIO().DisplaySize);
+  auto const display = gui::GetIO().DisplaySize;
+  gui::SetNextWindowSizeConstraints({std::min(220 * dpi, display.x), std::min(170 * dpi, display.y)}, display);
   bool open = true;
   info_     = false;
   if (gui::Begin("Logger", &open) && gui::BeginTabBar("Panels")) {

@@ -159,12 +159,15 @@ function Test-BackendSettings {
     $legacy = 'bLogFile','bLogWindow','bMouseVisible','fpsType','mapKey','mapKey_size','modeScreen','padIndex','sizeWindow','version'
     if ($first.version.value -ne 1 -or $first.mapKey_size.value -ne 196) { throw 'Woo layout' }
     $fields = Read-Settings $native
-    if ($fields.Count -ne 10 -or (Compare-Object $legacy @($fields.Keys)) -or $first.Count -ne 26 -or
+    if ($fields.Count -ne 10 -or (Compare-Object $legacy @($fields.Keys))) {
+        throw 'Native configuration must contain exactly the ten original keys'
+    }
+    if ($first.Count -ne 27 -or $first.ui_theme.value -cne 'auto' -or
         $first.disable_ime.value -ne 1 -or
         $first.auto_update.value -ne 1 -or $first.ignored_update_version.value -ne '' -or
         $first.ui_language.value -cne 'en' -or $first.script_codepage.value -cne 'auto' -or
         $first.sprite_filter.value -ne 'linear' -or $first.ContainsKey('preset')) {
-        throw 'Native configuration must contain exactly the ten original keys'
+        throw 'Unexpected dnc_config.dat fields or defaults'
     }
     $nativeHash = (Get-FileHash $native).Hash
     if ((Invoke-Config '--get-ime') -cne 'disable_ime=1') { throw 'IME default' }

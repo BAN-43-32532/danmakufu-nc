@@ -58,7 +58,7 @@ void theme_options(char const* program) {
   draft.reset_tab(config_ui::ConfigTab::graphics);
   check(draft.graphics.at("ui_theme") == "dark");
   draft.reset_tab(config_ui::ConfigTab::option);
-  check(draft.graphics.at("ui_theme") == "auto");
+  check(draft.graphics.at("ui_theme") == "dark");
   draft.graphics["ui_theme"] = "light";
   draft.reset_all();
   check(draft.graphics.at("ui_theme") == "auto");
@@ -87,6 +87,76 @@ void overlay_themes(engine::presentation::Output& output, engine::graphics::Rend
     matches(ImGuiCol_WindowBg, palette.window_bg);
     matches(ImGuiCol_Text, palette.text);
     matches(ImGuiCol_CheckMark, palette.accent);
+  }
+}
+
+void footer_geometry(engine::imgui::Host& host, desktop::View& view, float dpi) {
+  using namespace engine;
+
+  struct Viewport {
+    int width, height, rows;
+  };
+
+  constexpr Viewport sizes[]{
+    {920, 688, 1},
+    {880, 640, 1},
+    {700, 520, 2},
+    {440, 520, 3}
+  };
+  for (auto theme: config_text::theme_values) {
+    view.draft.graphics.at("ui_theme") = theme;
+    view.style(config_ui::resolve_theme(config_ui::system_dark, false, theme), dpi);
+    for (auto lang: config_text::languages) {
+      view.draft.graphics.at("ui_language") = lang;
+      for (auto [width, height, rows]: sizes) {
+        auto w = static_cast<int>(float(width) * dpi);
+        auto h = static_cast<int>(float(height) * dpi);
+        host.begin({w, h, 1});
+        check(view.draw() == desktop::Action::none);
+        auto const& controls = view.footer_layout.controls;
+        auto        verify   = [&](bool ok, std::source_location loc = std::source_location::current()) {
+          if (ok) return;
+          std::println(stderr, "Footer {}x{} dpi={} {} {} rows={}", w, h, dpi, lang, theme, view.footer_layout.rows);
+          for (auto r: controls) std::println(stderr, "({}, {}) to ({}, {})", r.min_x, r.min_y, r.max_x, r.max_y);
+          check(false, loc);
+        };
+        verify(view.footer_layout.rows == rows);
+        auto const& style       = gui::GetStyle();
+        auto const  label_width = [&](config_text::Text const& text) {
+          return gui::CalcTextSize(text[view.language()].data()).x + style.ItemInnerSpacing.x;
+        };
+        auto bounds      = controls;
+        bounds[2].min_x -= label_width(config_text::main[3]);
+        bounds[3].min_x -= label_width(config_text::theme);
+        for (std::size_t i = 0; i < bounds.size(); ++i) {
+          auto a = bounds[i];
+          verify(a.min_x >= 0 && a.max_x <= float(w) && a.min_y >= 0 && a.max_y <= float(h));
+          verify(a.min_x < a.max_x && a.min_y < a.max_y);
+          if (i % 2) verify(a.min_y == bounds[i - 1].min_y);
+          for (auto b: std::span(bounds).first(i)) {
+            if (a.min_y == b.min_y) verify(a.min_x >= b.max_x + 4 * dpi || b.min_x >= a.max_x + 4 * dpi);
+            else verify(a.min_y >= b.max_y || b.min_y >= a.max_y);
+          }
+        }
+        auto const left = bounds[0], middle = bounds[2], right = bounds[4];
+        verify(left.min_x == style.WindowPadding.x);
+        verify(std::abs(bounds[5].max_x + style.WindowPadding.x - float(w)) <= 1);
+        if (rows == 1) {
+          verify(left.min_y == middle.min_y && middle.min_y == right.min_y);
+          verify(std::abs((middle.min_x - bounds[1].max_x) - (right.min_x - bounds[3].max_x)) <= 2);
+        } else {
+          verify(middle.min_x == left.min_x && middle.max_y < left.min_y);
+          verify(rows == 2 ? left.min_y == right.min_y : left.max_y < right.min_y);
+        }
+        auto const combo_padding = 2 * style.FramePadding.x + gui::GetFrameHeight();
+        for (auto text: {"English", "简体中文", "日本語"})
+          verify(controls[2].max_x - controls[2].min_x >= gui::CalcTextSize(text).x + combo_padding);
+        for (auto const& items: config_text::themes)
+          for (auto text: items)
+            verify(controls[3].max_x - controls[3].min_x >= gui::CalcTextSize(text.data()).x + combo_padding);
+        gui::EndFrame();
+      }
+    }
   }
 }
 
@@ -351,8 +421,10 @@ auto main(int argc, char** argv) -> int {
       backend = preference  = "auto";
       view.backends.front() = {L"auto", true, true, true};
     }
+    footer_geometry(host, view, dpi);
     check(bool(gpu.destroy_render_target(*target)));
   }
   check(bool(gpu.wait_idle()) && !gpu.telemetry().debug_error_count);
+  std::println("108 footer layouts, including 27 extreme narrow viewports");
   std::println("108 UI renders, three palettes, three DPI levels, three languages, four tabs. WARP debug errors 0");
 }

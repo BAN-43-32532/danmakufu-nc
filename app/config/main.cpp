@@ -33,6 +33,29 @@ auto open_link(Action action) -> bool {
   return false;
 }
 
+auto window_scale(SDL_Window* window) -> float { return std::max(1.f, SDL_GetWindowDisplayScale(window)); }
+
+auto size_window(SDL_Window* window, float dpi, bool initial) -> bool {
+  auto const density = SDL_GetWindowPixelDensity(window);
+  auto const ratio   = dpi / (density > 0 ? density : 1.f);
+  int        max_w = std::numeric_limits<int>::max(), max_h = std::numeric_limits<int>::max();
+  SDL_Rect   usable{};
+  if (auto display = SDL_GetDisplayForWindow(window); display && SDL_GetDisplayUsableBounds(display, &usable)) {
+    int top{}, left{}, bottom{}, right{};
+    SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
+    max_w = std::max(1, usable.w - left - right);
+    max_h = std::max(1, usable.h - top - bottom);
+  }
+  auto const min_w = std::clamp(static_cast<int>(880 * ratio), 1, max_w);
+  auto const min_h = std::clamp(static_cast<int>(640 * ratio), 1, max_h);
+  if (!SDL_SetWindowMinimumSize(window, min_w, min_h)) return false;
+  int w{}, h{};
+  if (!SDL_GetWindowSize(window, &w, &h)) return false;
+  auto const target_w = std::clamp(initial ? static_cast<int>(920 * ratio) : w, min_w, max_w);
+  auto const target_h = std::clamp(initial ? static_cast<int>(688 * ratio) : h, min_h, max_h);
+  return (w == target_w && h == target_h) || SDL_SetWindowSize(window, target_w, target_h);
+}
+
 struct Session {
   engine::config::Configuration& cfg;
   View                           view;
@@ -117,10 +140,9 @@ struct Session {
   void update_style() {
     mode = theme();
     engine::platform::title_bar(handle, mode != model::ThemeMode::light);
-    float dpi = std::max(1.f, SDL_GetWindowDisplayScale(window));
+    auto const dpi = window_scale(window);
     view.style(mode, dpi);
-    auto ratio = dpi / std::max(1.f, SDL_GetWindowPixelDensity(window));
-    SDL_SetWindowMinimumSize(window, static_cast<int>(620 * ratio), static_cast<int>(410 * ratio));
+    size_window(window, dpi, false);
   }
 
   void command(Action action) {
@@ -182,9 +204,11 @@ struct Session {
       focused = false;
       input.reset_live_state();
       break;
-    case SDL_EVENT_WINDOW_FOCUS_GAINED         : focused = true; break;
-    case SDL_EVENT_SYSTEM_THEME_CHANGED        :
-    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED: update_style(); break;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED          : focused = true; break;
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED       :
+    case SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED:
+    case SDL_EVENT_SYSTEM_THEME_CHANGED         :
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED : update_style(); break;
     case SDL_EVENT_KEY_DOWN:
       if (view.capture && !view.popup_open) {
         if (
@@ -273,18 +297,11 @@ struct Application {
       engine::io::diagnostic("Config log unavailable\n");
     log.write("Initializing application.");
     if (!SDL_Init(SDL_INIT_VIDEO)) return false;
-    SDL_Rect bounds{};
-    auto     display = SDL_GetPrimaryDisplay();
-    auto     dpi     = std::max(1.f, SDL_GetDisplayContentScale(display));
-    int      w = static_cast<int>(920 * dpi), h = static_cast<int>(688 * dpi);
-    if (SDL_GetDisplayUsableBounds(display, &bounds)) {
-      w = std::min(w, bounds.w - 32);
-      h = std::min(h, bounds.h - 72);
-    }
     window.reset(SDL_CreateWindow(
-      "Danmakufu: New Classic", w, h, SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE
+      "Danmakufu: New Classic", 920, 688, SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE
     ));
-    if (!window) return false;
+    if (!window || !size_window(window.get(), window_scale(window.get()), true)) return false;
+    SDL_SetWindowPosition(window.get(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     auto& ui = session.emplace(config, window.get());
     if (!ui.initialize() || !ui.draw() || !SDL_ShowWindow(window.get())) return false;
     ui.wake();
