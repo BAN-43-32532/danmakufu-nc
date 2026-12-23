@@ -1730,7 +1730,7 @@ void host_registry() {
   Registry registry(&runtime.script_id), other(&runtime.script_id);
   check(other.issue() == 1);
   for (int i = 2; i <= 102; ++i) {
-    RegistryHooks::Ref ref(new RegistryHooks::State{registry.issue()});
+    RegistryHooks::Ref ref = std::make_unique<RegistryHooks::State>(registry.issue());
     check(ref->id == i);
     registry.enqueue(ref, L"child");
     check(!registry.closed(i) && registry.result(i).kind() == Kind::empty);

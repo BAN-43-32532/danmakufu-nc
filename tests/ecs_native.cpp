@@ -158,34 +158,34 @@ void callbacks() {
   std::shared_ptr<Silent>   silent = std::make_unique<Silent>();
   StgIntersectionManager    manager(640, 480);
   std::shared_ptr<Observer> observer = std::make_unique<Observer>();
-  auto*                     q        = new Ball(-1);
+  auto                      q        = std::make_unique<Ball>(-1);
   q->set_object(std::weak_ptr<Observer>(observer));
   q->set_target_type(StgIntersectionTarget::TYPE_PLAYER);
   q->place(10, 10, 2);
-  manager.add_target(Target(q));
+  manager.add_target(std::move(q));
   for (int i = 0; i < 300; ++i) {
-    auto* ball = new Ball(i);
+    auto ball = std::make_unique<Ball>(i);
     ball->place(i % 2 ? 30 : 10, 10, 1);
     ball->set_target_type(StgIntersectionTarget::TYPE_ENEMY_SHOT);
-    if (i == 1) observer->change = ball;
+    if (i == 1) observer->change = ball.get();
     ball->set_object(std::weak_ptr<Silent>(silent));
-    manager.add_target(Target(ball));
+    manager.add_target(std::move(ball));
   }
   manager.run_frame_step();
   check(observer->seen.size() == 151 && observer->seen[1] == 1 && observer->seen.back() == 298);
-  auto*             line = new Beam();
+  auto              line = std::make_unique<Beam>();
   game::DxWidthLine segment(0, 10, 20, 10, 1);
   line->set_line(segment);
   line->set_object(std::weak_ptr<Observer>(observer));
   line->set_target_type(StgIntersectionTarget::TYPE_ENEMY_SHOT);
-  manager.add_target(Target(line));
+  manager.add_target(std::move(line));
   observer->seen.clear();
   for (int i = 0; i < 300; ++i) {
-    auto* ball = new Ball(i);
+    auto ball = std::make_unique<Ball>(i);
     ball->place(i % 2 && i != 1 ? 90 : 10, 10, 1);
     ball->set_target_type(StgIntersectionTarget::TYPE_PLAYER);
     ball->set_object(std::weak_ptr<Silent>(silent));
-    manager.add_target(Target(ball));
+    manager.add_target(std::move(ball));
   }
   manager.run_frame_step();
   check(observer->seen.size() == 151 && observer->seen.front() == 0 && observer->seen.back() == 298);
@@ -318,13 +318,13 @@ struct Scene {
       handles.push_back(moves.append(
         i, i % 2 ? Kind::polar : Kind::linear, {b.x, b.y, b.speed, i % 2 ? b.angle : .01, 0., i % 2 ? .125 : 0., 2., 2.}
       ));
-      shots.emplace_back(new Ball(int(i)));
+      shots.emplace_back(std::make_unique<Ball>(static_cast<int>(i)));
     }
     for (int i = 0; i < 17; ++i) {
-      auto* b = new Ball(-1);
+      auto b = std::make_unique<Ball>(-1);
       b->place(32 + 20 * i, 224, 18);
       b->set_object(std::weak_ptr<Observer>(observer));
-      probes.emplace_back(b);
+      probes.emplace_back(std::move(b));
     }
   }
 
@@ -606,11 +606,11 @@ void enemy_points() {
   StgIntersectionManager manager(640, 480);
   std::shared_ptr<Enemy> enemy = std::make_unique<Enemy>();
   std::weak_ptr<Enemy>   weak(enemy);
-  auto*                  ball = new Ball(0);
+  auto                   ball = std::make_unique<Ball>(0);
   ball->place(13, 17, 3);
   ball->set_object(weak);
   ball->set_target_type(StgIntersectionTarget::TYPE_ENEMY);
-  manager.add_target(Target(ball));
+  manager.add_target(std::move(ball));
   manager.add_enemy_target_to_player({24, 25, 2}, weak);
   manager.add_enemy_target_to_shot({31, 32, 2}, weak);
   manager.add_target(

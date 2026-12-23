@@ -418,7 +418,7 @@ class ObjPropStore {
   }
 
  public:
-  Identity epoch = Identity{new Epoch};
+  Identity epoch = std::make_unique<Epoch>();
 
   auto intern(std::u32string_view key) -> KeyId {
     auto it = names_.lower_bound(key);
@@ -1020,7 +1020,7 @@ class CallSites {
 };
 
 class Names {
-  Identity                                         identity_ = Identity{new Epoch};
+  Identity                                         identity_ = std::make_unique<Epoch>();
   std::map<std::u32string, Key, std::less<>>       names_;
   std::vector<decltype(names_)::value_type const*> index_;
 
@@ -1036,7 +1036,7 @@ class Names {
   }
 
   void clear() {
-    identity_ = Identity{new Epoch};
+    identity_ = std::make_unique<Epoch>();
     index_.clear();
     names_.clear();
   }

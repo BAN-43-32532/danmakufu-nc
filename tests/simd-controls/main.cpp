@@ -1,5 +1,4 @@
 #include <cstdint>
-#include <cstdio>
 
 import std;
 import dnc.tests.control;
@@ -36,5 +35,5 @@ int main() {
     if (((b.mask[i / 4] >> (i % 4)) & 1) != (x * x + y * y <= r * r)) return 1;
   }
   for (auto m: b.mask) sum = sum * 31 + m;
-  std::printf("move=%.4f filter=%.4f checksum=%llu\n", move, filter, sum);
+  std::println("move={:.4f} filter={:.4f} checksum={}", move, filter, sum);
 }

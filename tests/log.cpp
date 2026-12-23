@@ -306,7 +306,7 @@ int main() {
     FileLog file;
     auto    startup_path = temp_dir / "startup.log";
     check(bool(file.open(startup_path)));
-    auto ring = std::shared_ptr<Ring>(new Ring);
+    std::shared_ptr<Ring> ring = std::make_unique<Ring>();
     file.add_sink([ring](Record const& r) { ring->push(r); });
     engine::overlay::startup(
       file,

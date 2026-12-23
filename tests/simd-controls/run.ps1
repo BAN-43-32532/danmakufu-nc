@@ -31,7 +31,7 @@ foreach ($name in 'auto','intrinsics','xsimd') {
     $ms = $watch.ElapsedMilliseconds
     $objects = @("$out/control.o")
     if ($name -eq 'xsimd') { $objects += "$out/vendor.o" }
-    g++ @objects -s '-Wl,--gc-sections' "$out/main.o" "$out/$name.o" "$out/std.o" -o "$out/$name.exe"
+    g++ @objects -s '-Wl,--gc-sections' "$out/main.o" "$out/$name.o" "$out/std.o" -lstdc++exp -o "$out/$name.exe"
     if ($LASTEXITCODE) { throw $name }
     Write-Output "$name compile_ms=$ms exe=$((Get-Item "$out/$name.exe").Length)"
 }

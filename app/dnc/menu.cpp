@@ -383,7 +383,7 @@ void Application::reset() {
   auto path = config.get_package_script_path();
   if (path.empty()) {
     transition();
-    menu.reset(new Menu());
+    menu.reset(std::make_unique<Menu>().release());
     menu->free_players =
       ScriptInformation::find_player_script_information_list(Paths::get_player_script_root_directory());
     ScriptInformation::sort_player_list(menu->free_players);
@@ -493,6 +493,6 @@ void Application::render() {
       blit(*this, tex->data, full(*this), fade.alpha(), full(*this));
 }
 
-void Application::MenuDeleter::operator()(Menu* p) const noexcept { delete p; }
+void Application::MenuDeleter::operator()(Menu* p) const noexcept { std::default_delete<Menu>{}(p); }
 
 Application::~Application() = default;
