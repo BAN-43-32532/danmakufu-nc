@@ -375,7 +375,7 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
 
     void set_vertex_tint(int i, int r, int g, int b) { set_vertex_color(i, r, g, b); }
 
-    void set_vertex_opacity(int i, int a) { set_vertex_alpha(i, a); }
+    void set_vertex_opacity(int i, int a) { set_vertex_alpha({.index = i, .alpha = a}); }
 
     void set_opacity(int a) { set_alpha(a); }
 
@@ -405,15 +405,15 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
 
   Slot resolve_slot(unsigned id) { return world_.resolve(id); }
 
-  SpriteRow Row(Slot slot) {
+  SpriteRow sprite_row(Slot slot) {
     return {
       View{sprites_, slot.row}
     };
   }
 
-  bool Sprite(unsigned id) const { return world_.kind(id) == engine::world::Kind::sprite; }
+  bool is_sprite_slot(unsigned id) const { return world_.kind(id) == engine::world::Kind::sprite; }
 
-  SpriteRow Row(unsigned id) { return Row(resolve_slot(id)); }
+  SpriteRow sprite_row(unsigned id) { return sprite_row(resolve_slot(id)); }
 
   bool is_existing_object(unsigned id) const { return this->exists(id); }
 
@@ -502,7 +502,7 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
       auto shader   = buckets_.shader_at(priority);
       if (shader != nullptr) shader->begin_effect();
       draw(priority);
-      if (shader != nullptr) shader->End();
+      if (shader != nullptr) shader->end_effect();
     }
   }
 
@@ -528,10 +528,10 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
 
  public:
   using Table::buckets_;
+  using Table::is_sprite_slot;
   using Table::legacy_;
   using Table::props_;
   using Table::resolve_slot;
-  using Table::Sprite;
   using Table::sprites_;
   using Table::Table;
   using Table::world_;
@@ -563,22 +563,22 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
 
   [[nodiscard]] bool is_shot_slot(unsigned id) const { return world_.kind(id) == world::Kind::shot; }
 
-  [[nodiscard]] bool Item(unsigned id) const { return world_.kind(id) == world::Kind::item; }
+  [[nodiscard]] bool is_item_slot(unsigned id) const { return world_.kind(id) == world::Kind::item; }
 
-  [[nodiscard]] bool Body(unsigned id) const { return Item(id) || is_shot_slot(id); }
+  [[nodiscard]] bool is_body_slot(unsigned id) const { return is_item_slot(id) || is_shot_slot(id); }
 
-  [[nodiscard]] unsigned Index(unsigned id) const { return world_.row(id); }
+  [[nodiscard]] unsigned row_index(unsigned id) const { return world_.row(id); }
 
   [[nodiscard]] int shot_type(int id) const {
     if (id < 0 || !is_shot_slot(static_cast<unsigned>(id))) return -1;
-    return shot_code + static_cast<int>(this->shots_.form(Index(static_cast<unsigned>(id))));
+    return shot_code + static_cast<int>(this->shots_.form(row_index(static_cast<unsigned>(id))));
   }
 
-  auto& DrawData(Slot slot) { return this->draw_data(slot); }
+  auto& body_columns(Slot slot) { return this->draw_data(slot); }
 
-  auto& DrawData(unsigned id) { return DrawData(resolve_slot(id)); }
+  auto& body_columns(unsigned id) { return body_columns(resolve_slot(id)); }
 
-  auto& body_color(Slot slot) { return DrawData(slot).color[slot.row]; }
+  auto& body_color(Slot slot) { return body_columns(slot).color[slot.row]; }
 
   void body_alpha(Slot slot, int a) { body_color(slot) = session::set_color_a(body_color(slot), a); }
 
@@ -599,7 +599,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
   auto shader_slot_at(int id) -> Shader {
     if (id < 0) return {};
     auto s = resolve_slot(static_cast<unsigned>(id));
-    if (s.body()) return DrawData(s).shader[s.row];
+    if (s.body()) return body_columns(s).shader[s.row];
     if (s.kind() == world::Kind::sprite) return sprites_.shader[s.row];
     auto* render = render_at(id);
     return render ? render->get_shader() : Shader{};
@@ -608,15 +608,15 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
   void set_object_shader(int id, Shader shader) {
     if (id < 0) return;
     auto s = resolve_slot(static_cast<unsigned>(id));
-    if (s.body()) DrawData(s).shader[s.row] = shader;
+    if (s.body()) body_columns(s).shader[s.row] = shader;
     else if (s.kind() == world::Kind::sprite) sprites_.shader[s.row] = shader;
     else if (auto* render = render_at(id)) render->set_shader(shader);
   }
 
-  void Primitive(int id, auto&& apply) {
+  void apply_primitive(int id, auto&& apply) {
     if (id < 0) return;
-    if (Sprite(static_cast<unsigned>(id))) {
-      auto sprite = this->Row(static_cast<unsigned>(id));
+    if (is_sprite_slot(static_cast<unsigned>(id))) {
+      auto sprite = this->sprite_row(static_cast<unsigned>(id));
       apply(&sprite);
     } else if (auto* obj = get_object_pointer(static_cast<unsigned>(id)))
       if (auto* prim = obj->prim_part()) apply(prim);
@@ -663,9 +663,9 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     if (!world_.capacity()) this->grow(this->limit_);
     if (id >= world_.capacity()) return;
     this->properties_.release(property_set_index(id));
-    if (Sprite(id)) sprites_.erase(Index(id));
+    if (is_sprite_slot(id)) sprites_.erase(row_index(id));
     if (is_shot_slot(id)) host.release_shot(id);
-    else if (Item(id)) host.release_item(Index(id));
+    else if (is_item_slot(id)) host.release_item(row_index(id));
     if (world_.assign(id)) ++this->total_object_create_count_;
     legacy_[id] = obj;
     attach(&host, obj.operator->(), id);
@@ -686,7 +686,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     disconnect();
     for (unsigned id = 0; id < world_.capacity(); ++id) {
       if (is_shot_slot(id)) host.release_shot(id);
-      else if (Item(id)) host.release_item(Index(id));
+      else if (is_item_slot(id)) host.release_item(row_index(id));
     }
     this->map_reserved_sound_.clear();
     for (auto const& obj: legacy_)
@@ -727,7 +727,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
   void delete_reserved_sound(Player const& player) { this->cancel(player); }
 
   void set_fog_param(bool enabled, std::uint32_t color, float start, float end) {
-    buckets_.set_fog(enabled, color, start, end);
+    buckets_.set_fog(enabled, color, {start, end});
   }
 
   [[nodiscard]] std::int64_t get_total_object_create_count() const noexcept { return this->total_object_create_count_; }
@@ -780,7 +780,7 @@ struct Shader: runtime::ShaderHost {
   std::shared_ptr<preload::GpuEffect> effect;
   bool                                create_from_file(std::wstring const&);
   void                                begin_effect(int pass = 0);
-  void                                End();
+  void                                end_effect();
 
   void set_technique(std::string name) { technique(std::move(name)); }
 
@@ -815,7 +815,7 @@ struct Camera {
     return projection ? projection->project(p) : math::Vec2{};
   }
 
-  void Reset() {
+  void reset() {
     if (plane && projection) plane->reset(projection->screen);
   }
 };
@@ -850,7 +850,7 @@ struct Device {
     return image ? (*image)(path, ImageRequest::canonical) : nullptr;
   }
 
-  [[nodiscard]] auto Version() const noexcept -> std::uint64_t {
+  [[nodiscard]] auto version() const noexcept -> std::uint64_t {
     return services.textures ? services.textures->version() : 0;
   }
 
@@ -864,7 +864,7 @@ struct Device {
     return sound ? (*sound)(path, create) : nullptr;
   }
 
-  [[nodiscard]] auto GetLastError() const -> std::wstring { return last_error ? (*last_error)() : std::wstring{}; }
+  [[nodiscard]] auto shader_error() const -> std::wstring { return last_error ? (*last_error)() : std::wstring{}; }
 
   [[nodiscard]] bool add_font_from_file(std::wstring const& path) const { return font && (*font)(path); }
 
@@ -1148,7 +1148,7 @@ struct Sound: Object, script::DxSoundState {
   Sound(Sound&&)                 = delete;
   Sound& operator=(Sound const&) = delete;
   Sound& operator=(Sound&&)      = delete;
-  bool   Load(std::wstring path);
+  bool   load(std::wstring path);
 };
 
 struct EffectObject: Object {
@@ -1160,7 +1160,7 @@ struct FileObject: Object {
 
   bool               open_r(std::wstring const& path);
   bool               open_w(std::wstring const& path);
-  bool               Store();
+  bool               store();
   [[nodiscard]] auto size() const -> std::uint64_t;
 };
 
@@ -1210,7 +1210,7 @@ struct Objects: Table {
     return body_axis ? (*body_axis)(id, y, set) : 0;
   }
 
-  [[nodiscard]] bool Position(int id, math::Vec3& pos);
+  [[nodiscard]] bool object_position(int id, math::Vec3& pos);
   int                insert_sprite(std::int64_t owner);
   int                add_object(Entry const&, bool active = true);
   void               add_object(int, Entry const&, bool active = true);

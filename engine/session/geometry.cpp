@@ -116,9 +116,10 @@ void Camera2D::reset(Extent size, std::optional<Vec2> focus) {
 auto Camera2D::left_top(Vec2 focus, double ratio_x, double ratio_y, Viewport clip) -> Vec2 {
   auto axis = [](float point, std::array<int, 2> bounds, double ratio) {
     auto [start, extent] = bounds;
-    int  center          = start + half(extent);
-    int  delta           = static_cast<int>(point - static_cast<float>(center));
-    auto result          = static_cast<float>(center - delta * ratio);
+    auto const center    = static_cast<double>(start) + half(extent);
+    auto const delta     = std::trunc(static_cast<double>(point - static_cast<float>(center)));
+    if (!std::isfinite(delta) || !std::isfinite(ratio)) return 0.f;
+    auto result = static_cast<float>(center - delta * ratio);
     return static_cast<float>(result - (half(extent)) * ratio);
   };
   return {axis(focus.x, {clip.X, clip.Width}, ratio_x), axis(focus.y, {clip.Y, clip.Height}, ratio_y)};
@@ -220,17 +221,12 @@ auto replace_alpha(PackedColor color, int alpha) noexcept -> PackedColor {
 }
 
 auto centered(Rect src) noexcept -> Rect {
-  auto x = static_cast<int>(src.right - src.left) / 2., y = static_cast<int>(src.bottom - src.top) / 2.;
+  auto const x = std::trunc(src.right - src.left) / 2., y = std::trunc(src.bottom - src.top) / 2.;
+  if (!std::isfinite(x) || !std::isfinite(y)) return {};
   return {-x, -y, x, y};
 }
 
-void Primitive2DBuffer::set_dest_center(Extent size) {
-  if (count < 4) return;
-  auto   a = vertex(0)->texcoord, b = vertex(3)->texcoord;
-  float  w = static_cast<float>(size.width), h = static_cast<float>(size.height);
-  double x = static_cast<int>(b.x * w - a.x * w) / 2., y = static_cast<int>(b.y * h - a.y * h) / 2.;
-  set_dest_rect({-x, -y, x, y});
-}
+void Primitive2DBuffer::set_dest_center(Extent size) { center_rect(vertices(), size); }
 
 auto Primitive2DBuffer::dest_rect() -> Rect {
   if (count < 4) return {};
@@ -260,7 +256,10 @@ auto Primitive2DBuffer::expand(
 }
 
 void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform) {
-  if (closed || size.width <= 0 || size.height <= 0) return;
+  if (closed || size.width <= 0 || size.height <= 0 || count > std::numeric_limits<int>::max() - 6u) return;
+  for (auto coordinate: {destination.left, destination.right, destination.top, destination.bottom}) {
+    if (!(coordinate >= std::numeric_limits<int>::min() && coordinate <= std::numeric_limits<int>::max())) return;
+  }
   auto                             mat = transform.local();
   std::array<TransformedVertex, 4> corners;
   for (unsigned i = 0; i < 4; ++i) {
@@ -297,15 +296,24 @@ auto Sprite3DBuffer::world(Transform3D const& transform, Mat4 const* view) -> Ma
   return mul(mat, math::translation(p.x, p.y, p.z));
 }
 
+namespace {
+constexpr auto max_segments = static_cast<std::size_t>(std::numeric_limits<int>::max()) / 2;
+
+constexpr auto trajectory_alpha(double value) noexcept -> int {
+  // Only the integer envelope can overflow. Keep the original byte wrapping in pack_argb.
+  return static_cast<int>(std::clamp<double>(value, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+}
+}  // namespace
+
 void Trajectory3DBuffer::advance() {
-  for (auto& s: segments) s.alpha -= decay;
+  for (auto& s: segments) s.alpha = trajectory_alpha(static_cast<double>(s.alpha) - decay);
   std::erase_if(segments, [](auto const& s) { return s.alpha < 0; });
 }
 
 void Trajectory3DBuffer::add_point(Mat4 const& matrix) {
   Segment data{255, project_point(initial.first, matrix), project_point(initial.second, matrix)};
   if (segments.size() <= 1) segments.push_back(data);
-  else if (subdivisions > 1) {
+  else if (subdivisions > 1 && static_cast<std::size_t>(subdivisions - 1) <= max_segments - segments.size()) {
     float     step       = static_cast<float>(1. / subdivisions);
     int const alpha_step = decay / subdivisions;  // Truncate before interpolation.
     float     drop       = static_cast<float>(alpha_step);
@@ -315,7 +323,7 @@ void Trajectory3DBuffer::add_point(Mat4 const& matrix) {
         auto v = b - a;
         return hermite(b, v, c, a - c + v, step * static_cast<float>(i));
       };
-      int alpha = static_cast<int>(255 - drop * static_cast<float>(subdivisions - i));
+      int alpha = trajectory_alpha(255 - drop * static_cast<float>(subdivisions - i));
       segments.push_back(
         {alpha,
          interpolate(previous.first, last.first, data.first),
@@ -328,19 +336,24 @@ void Trajectory3DBuffer::add_point(Mat4 const& matrix) {
 }
 
 void Trajectory3DBuffer::generate(LitPrimitive3D& out, int texture_width) const {
-  out.set_vertex_count(texture_width > 0 ? static_cast<int>(segments.size() * 2) : 0);
-  if (texture_width <= 0 || segments.empty()) return;
+  if (texture_width <= 0 || segments.empty() || segments.size() > max_segments) {
+    out.set_vertex_count(0);
+    return;
+  }
+  out.set_vertex_count(static_cast<int>(segments.size() * 2));
   float step = static_cast<float>(1. / texture_width / static_cast<double>(segments.size()));
   for (std::size_t i = 0; i < segments.size(); ++i) {
     auto const& s       = segments[i];
-    auto        channel = [&](unsigned shift) { return static_cast<int>((color >> shift) & 255u) * s.alpha / 255; };
-    auto        rgba    = pack_argb(s.alpha, channel(16), channel(8), channel(0));
+    auto        channel = [&](unsigned shift) {
+      return static_cast<int>(static_cast<std::int64_t>((color >> shift) & 255u) * s.alpha / 255);
+    };
+    auto rgba = pack_argb(s.alpha, channel(16), channel(8), channel(0));
     for (int j = 0; j < 2; ++j) {
       int  index = static_cast<int>(i * 2) + j;
       auto p     = j ? s.second : s.first;
-      out.set_vertex_position(index, p.x, p.y, p.z);
-      out.set_vertex_uv(index, step * static_cast<float>(i), static_cast<float>(j));
-      out.set_vertex_color(index, rgba);
+      out.set_vertex_position(index, {p.x, p.y, p.z, 1.f});
+      out.set_vertex_uv(index, {step * static_cast<float>(i), static_cast<float>(j)});
+      out.set_vertex_color({.index = index, .color = rgba});
     }
   }
 }

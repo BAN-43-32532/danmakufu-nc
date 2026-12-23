@@ -10,6 +10,10 @@ enum class CodePage : std::uint16_t { system = 0, shift_jis = 932, utf8 = 65001,
 export namespace engine::script {
 enum class ByteOrder : std::uint8_t { little, big };
 
+struct WriteTarget {
+  std::wstring_view path, allowed_root;
+};
+
 class ScriptTextFile {
   std::vector<std::string> lines_;
   io::File                 output_;
@@ -17,7 +21,7 @@ class ScriptTextFile {
 
  public:
   [[nodiscard]] auto open_read(std::wstring_view path) -> bool;
-  [[nodiscard]] auto open_write(std::wstring_view path, std::wstring_view allowed_root) -> bool;
+  [[nodiscard]] auto open_write(WriteTarget target) -> bool;
   [[nodiscard]] auto store() -> bool;
 
   void close() { output_ = {}; }

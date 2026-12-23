@@ -47,39 +47,39 @@ class Configuration {
   Options graphics;
   explicit Configuration(std::wstring root, std::string_view override_page = {});
   [[nodiscard]] bool load_config_file();
-  [[nodiscard]] bool SaveConfigFile(bool graphics_only = false);
+  [[nodiscard]] bool save_config_file(bool graphics_only = false);
 
   [[nodiscard]] auto key(int id) noexcept -> input::VirtualKey* {
     return id >= 0 && std::cmp_less(id, keys_.size()) ? &keys_[static_cast<unsigned>(id)] : nullptr;
   }
 
-  [[nodiscard]] int GetScreenMode() const { return mode_screen_; }
+  [[nodiscard]] int get_screen_mode() const { return mode_screen_; }
 
-  void SetScreenMode(int mode) { mode_screen_ = mode; }
+  void set_screen_mode(int mode) { mode_screen_ = mode; }
 
-  [[nodiscard]] int GetWindowSize() const { return size_window_; }
+  [[nodiscard]] int get_window_size() const { return size_window_; }
 
-  void SetWindowSize(int size) { size_window_ = size; }
+  void set_window_size(int size) { size_window_ = size; }
 
-  [[nodiscard]] int GetFpsType() const { return fps_type_; }
+  [[nodiscard]] int get_fps_type() const { return fps_type_; }
 
-  void SetFpsType(int type) { fps_type_ = type; }
+  void set_fps_type(int type) { fps_type_ = type; }
 
-  [[nodiscard]] int GetPadIndex() const { return pad_index_; }
+  [[nodiscard]] int get_pad_index() const { return pad_index_; }
 
-  void SetPadIndex(int index) { pad_index_ = index; }
+  void set_pad_index(int index) { pad_index_ = index; }
 
-  [[nodiscard]] bool IsLogWindow() const { return b_log_window_; }
+  [[nodiscard]] bool is_log_window() const { return b_log_window_; }
 
-  void SetLogWindow(bool b) { b_log_window_ = b; }
+  void set_log_window(bool b) { b_log_window_ = b; }
 
-  [[nodiscard]] bool IsLogFile() const { return b_log_file_; }
+  [[nodiscard]] bool is_log_file() const { return b_log_file_; }
 
-  void SetLogFile(bool b) { b_log_file_ = b; }
+  void set_log_file(bool b) { b_log_file_ = b; }
 
-  [[nodiscard]] bool IsMouseVisible() const { return b_mouse_visible_; }
+  [[nodiscard]] bool is_mouse_visible() const { return b_mouse_visible_; }
 
-  void SetMouseVisible(bool b) { b_mouse_visible_ = b; }
+  void set_mouse_visible(bool b) { b_mouse_visible_ = b; }
 
   [[nodiscard]] std::wstring get_package_script_path() const { return path_package_script_; }
 

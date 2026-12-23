@@ -287,7 +287,7 @@ class DxScript: public runtime::ScriptClientBase {
   using RECT                       = Rectangle;
   using RECT_D                     = session::Rect;
 
-  explicit DxScript(runtime::ClientServices services = {});
+  explicit DxScript(runtime::ClientServices const& services = {});
   explicit DxScript(Device& context);
   DxScript(Ports const& adapters);
   ~DxScript();
@@ -303,31 +303,31 @@ class DxScript: public runtime::ScriptClientBase {
 
   [[nodiscard]] auto get_object_manager() const { return obj_manager_; }
 
-  [[nodiscard]] auto& Objects() { return *obj_manager_; }
+  [[nodiscard]] auto& object_table() { return *obj_manager_; }
 
-  void set_max_object(int max) { Objects().set_max_object(max); }
+  void set_max_object(int max) { object_table().set_max_object(max); }
 
-  void set_render_bucket_capacity(int n) { Objects().set_render_bucket_capacity(n); }
+  void set_render_bucket_capacity(int n) { object_table().set_render_bucket_capacity(n); }
 
   int add_object(Entry const&, bool active = true);
 
   void set_object_active(int id, bool active) {
-    if (id >= 0) Objects().set_object_active(id, active);
+    if (id >= 0) object_table().set_object_active(id, active);
   }
 
-  [[nodiscard]] Entry get_object(int id) { return Objects().get_object(id); }
+  [[nodiscard]] Entry get_object(int id) { return object_table().get_object(id); }
 
   [[nodiscard]] Object* get_object_pointer(int id) {
-    return id < 0 ? nullptr : Objects().get_object_pointer(static_cast<unsigned>(id));
+    return id < 0 ? nullptr : object_table().get_object_pointer(static_cast<unsigned>(id));
   }
 
-  void delete_object(int id) { Objects().delete_object(id); }
+  void delete_object(int id) { object_table().delete_object(id); }
 
-  void clear_object() { Objects().clear_object(); }
+  void clear_object() { object_table().clear_object(); }
 
-  void work_object() { Objects().work_object(); }
+  void work_object() { object_table().work_object(); }
 
-  void render_object() { Objects().render_object(); }
+  void render_object() { object_table().render_object(); }
 
   void add_mesh_resource(std::wstring name, std::shared_ptr<Mesh> mesh) {
     map_mesh_.insert_or_assign(std::move(name), std::move(mesh));
@@ -361,17 +361,17 @@ class DxScript: public runtime::ScriptClientBase {
 
   template<Transform part, auto axis>
   float render_component(int id) {
-    auto& manager = Objects();
+    auto& manager = object_table();
     float result  = 0;
-    if (manager.Sprite(id)) {
-      auto const row     = manager.Index(id);
+    if (manager.is_sprite_slot(id)) {
+      auto const row     = manager.row_index(id);
       auto&      columns = manager.sprites_;
       if constexpr (part == Transform::position) result = columns.position[row].*axis;
       if constexpr (part == Transform::angle) result = columns.angle[row].*axis;
       if constexpr (part == Transform::scale) result = columns.scale[row].*axis;
-    } else if (manager.Body(id)) {
-      auto const row     = manager.Index(id);
-      auto&      columns = manager.DrawData(id);
+    } else if (manager.is_body_slot(id)) {
+      auto const row     = manager.row_index(id);
+      auto&      columns = manager.body_columns(id);
       if constexpr (part == Transform::position) {
         if constexpr (axis == &math::Vec3::z) result = columns.z[row];
         else result = float(manager.body_axis_ref(id, axis == &math::Vec3::y));

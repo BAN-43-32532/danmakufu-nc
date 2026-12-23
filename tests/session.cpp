@@ -13,7 +13,7 @@ unsigned fault{}, depth{};
 
 void check(bool ok) {
   if (!ok) {
-    std::fprintf(stderr, "lifecycle failure at fault=%u depth=%u\n", fault, depth);
+    std::print(stderr, "lifecycle failure at fault={:d} depth={:d}\n", fault, depth);
     std::abort();
   }
 }

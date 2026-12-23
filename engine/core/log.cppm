@@ -16,7 +16,11 @@ struct Record {
 
 [[nodiscard]] auto local_timestamp(std::chrono::system_clock::time_point timestamp) -> std::string;
 
-[[nodiscard]] auto sanitize_path(std::wstring_view path, std::wstring_view root) -> std::wstring;
+struct LogPath {
+  std::wstring_view path, root;
+};
+
+[[nodiscard]] auto sanitize_path(LogPath target) -> std::wstring;
 [[nodiscard]] auto sanitize_message(std::wstring_view message, std::wstring_view root) -> std::wstring;
 
 [[nodiscard]] inline auto fingerprint(std::string_view version, std::string_view commit, std::string_view config)

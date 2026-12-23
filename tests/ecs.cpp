@@ -1,5 +1,6 @@
 #include "app.hpp"
 import std;
+import dnc.tests.fixture;
 import dnc.engine.session;
 import dnc.engine.assets.image;
 import dnc.engine.session.preload;
@@ -47,10 +48,11 @@ void sound_bridge(Application& app) {
     std::atomic<unsigned> roots{}, archive_errors{};
   } log;
 
-  auto& sink          = app.core.context.log;
-  auto log_file = std::filesystem::temp_directory_path() / ("dnc_adapters_" + std::to_string(GetCurrentProcessId()) + ".log");
+  auto& sink = app.core.context.log;
+  auto  log_file =
+    std::filesystem::temp_directory_path() / ("dnc_adapters_" + std::to_string(GetCurrentProcessId()) + ".log");
   check(sink.open(log_file).has_value());
-  journal.sink = &sink;
+  journal.sink        = &sink;
   auto       listener = sink.add_sink([&](engine::log::Record const& event) {
     auto const& text = event.message;
     if (text.contains("[/]")) ++log.roots;
@@ -68,9 +70,11 @@ void sound_bridge(Application& app) {
     {
       DxSoundObject first;
       first.device = &device;
-      check(first.Load(a));
+      check(first.load(a));
       check(first.play());
-      check(survivor.Load(a) && first.get_player() == survivor.get_player() && survivor.get_player()->is_voice_playing());
+      check(
+        survivor.load(a) && first.get_player() == survivor.get_player() && survivor.get_player()->is_voice_playing()
+      );
     }
     auto old = survivor.get_player();
     check(!old->is_voice_playing() && !old->start_voice_playback());
@@ -83,16 +87,16 @@ void sound_bridge(Application& app) {
     {
       DxSoundObject obj;
       obj.device = &device;
-      check(obj.Load(a));
+      check(obj.load(a));
       check(obj.play());
-      check(obj.Load(b) && first->is_voice_playing());
+      check(obj.load(b) && first->is_voice_playing());
       check(obj.play());
       check(second->is_voice_playing());
     }
     check(first->is_voice_playing() && !second->is_voice_playing());
     DxSoundObject other;
     other.device = &device;
-    check(other.Load(a) && !other.Load(L"") && other.get_player() == NULL && first->is_voice_playing());
+    check(other.load(a) && !other.load(L"") && other.get_player() == NULL && first->is_voice_playing());
     first->mark_for_deletion();
   }
   std::shared_ptr<Manager> manager = std::make_unique<Manager>();
@@ -150,7 +154,7 @@ void sound_bridge(Application& app) {
   auto const empty  = script.create_string_value(L"");
   script.Func_ObjPrimitive_SetTexture(sprite, empty);
   script.Func_ObjPrimitive_SetTexture(prim, empty);
-  check(manager->Row(sprite).get_texture() == textures.missing);
+  check(manager->sprite_row(sprite).get_texture() == textures.missing);
   auto texture = script.get_object_pointer(prim)->prim_part()->get_texture();
   check(texture != NULL && !texture->shared_data() && !script.paths());
   script.Func_ObjPrimitive_SetTexture(prim, script.create_real_value(0));
@@ -195,19 +199,19 @@ void check_texture_bindings(Application& app) {
   script.connect(device);
   check(script.set_source(std::string("let a=0;")));
   check(script.compile_source_unit());
-  auto& objects = script.Objects();
+  auto& objects = script.object_table();
   auto  first   = objects.insert_sprite(1);
   auto  second  = objects.insert_sprite(1);
   auto  bind    = [&](int id, engine::script::ScriptValue const& key) {
     std::array args{script.create_real_value(id), key};
     script.Func_ObjPrimitive_SetTexture(id, args[1]);
-    return objects.Row(id).get_texture();
+    return objects.sprite_row(id).get_texture();
   };
 
   auto path  = std::filesystem::temp_directory_path() / ("texture_" + std::to_string(GetCurrentProcessId()) + ".bmp");
   auto bytes = engine::image::encode_bmp({4, 2, std::vector<std::uint8_t>(32, 255)});
   check(bool(bytes));
-  std::ofstream(path, std::ios::binary).write(reinterpret_cast<char const*>(bytes->data()), bytes->size());
+  test_files::write(path, std::as_bytes(std::span(*bytes)));
   auto                    name = path.generic_wstring();
   engine::session::Config config{};
   config.headless = true;
@@ -257,7 +261,7 @@ void check_texture_bindings(Application& app) {
 
   auto id = objects.insert_sprite(1);
   check(bind(id, key)->get_width() == 4);
-  objects.Row(id).set_texture_data({});
+  objects.sprite_row(id).set_texture_data({});
   for (int i = 0; i < 260; ++i) {
     auto alias = L"alias_" + std::to_wstring(i);
     textures.add(alias, target);
@@ -299,9 +303,9 @@ void check_texture_bindings(Application& app) {
     textures.release(name);
     auto revived = app.image(name, background);
     check(revived == held);
-    objects.Row(id).set_texture_data(revived);
+    objects.sprite_row(id).set_texture_data(revived);
   });
-  auto data = objects.Row(id).get_texture();
+  auto data = objects.sprite_row(id).get_texture();
   check(data && data->loaded() && data->asset() && data->get_height() == 2);
   objects.delete_object(id);
   data.reset();
@@ -412,14 +416,14 @@ void shader_file_cache(Application& app) {
   check(std::filesystem::create_directory(dir));
   auto const path = dir / "cached.fx";
   auto const key  = path.generic_wstring();
-  std::ofstream(path) << R"(
+  test_files::write(path, R"(
     float4 shade() : COLOR0 { return float4(1,0,0,1); }
     technique red { pass p0 { PixelShader = compile ps_2_0 shade(); } }
-  )";
-  auto verify = [&](auto pathName) {
+  )");
+  auto verify = [&](auto path_name) {
     engine::dx::Shader shader;
     shader.device = &app.api;
-    check(shader.create_from_file(pathName));
+    check(shader.create_from_file(path_name));
     shader.set_technique("red");
     check(
       shader.effect
@@ -447,7 +451,7 @@ void check_async_and_render_object() {
   engine::session::EngineCore core(cfg, {});
   check(bool(core.context.jobs.start({1})));
   engine::script::CompiledScript::Installation install{core.runtime};
-  Configuration                                config(PathProperty::GetModuleDirectory());
+  Configuration                                config(PathProperty::get_module_directory());
   rt::TextureRef                               survivor;
   {
     Application app(core, config);
@@ -466,8 +470,8 @@ void check_async_and_render_object() {
     sound_bridge(app);
     check_texture_bindings(app);
     constexpr auto background = engine::dx::ImageRequest::background;
-    auto old   = app.image(L"reuse", engine::dx::ImageRequest::target);
-    auto image = old->asset();
+    auto           old        = app.image(L"reuse", engine::dx::ImageRequest::target);
+    auto           image      = old->asset();
     check(graphics.resolve(image).generation);
     textures.invalidate();
     check(!image->handle.generation && !image->rt.generation);
@@ -542,7 +546,7 @@ void session_test_script_and_fps() {
   };
 
   struct ProbeMgr final: game::ScriptManager {
-    std::shared_ptr<game::ManagedScript> Create(int) { return {}; }
+    std::shared_ptr<game::ManagedScript> make_script(int) { return {}; }
   } mgr;
 
   auto path =

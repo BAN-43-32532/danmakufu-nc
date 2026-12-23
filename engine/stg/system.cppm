@@ -386,7 +386,7 @@ class SystemInformation: public Information, public SystemState {
 template<class Rectangle>
 class StageInformation: public Information, public StageState {
  public:
-  explicit StageInformation(runtime::ClientServices services = {}):
+  explicit StageInformation(runtime::ClientServices const& services = {}):
     rand_(std::make_unique<runtime::ScriptRandom>(services.seed, services.observe)) {}
 
   static void accumulate(std::int64_t& total, std::int64_t increment) noexcept {
@@ -612,7 +612,7 @@ class ReplayKeys {
   [[nodiscard]] bool is_target_key_code(int code) const {
     return input_ && std::ranges::any_of(replay_.targets(), [&](int id) {
       auto key = input_->get_virtual_key(id);
-      return key != nullptr && key->GetKeyCode() == code;
+      return key != nullptr && key->get_key_code() == code;
     });
   }
 
@@ -748,7 +748,7 @@ class SystemController {
       info_system_->set_active_replay_information(replay);
       std::shared_ptr<End> next = std::make_unique<End>(&host());
       end_scene_                = next;
-      next->Start();
+      next->start_scene();
       return true;
     });
   }
@@ -758,7 +758,7 @@ class SystemController {
     info_system_->enter_save([&] {
       std::shared_ptr<Save> next = std::make_unique<Save>(&host());
       replay_save_scene_         = next;
-      next->Start();
+      next->start_scene();
     });
   }
 
@@ -913,7 +913,7 @@ class ExtensionController {
 
   [[nodiscard]] auto get_script_manager() const noexcept { return manager_; }
 
-  void Start() {
+  void start_scene() {
     if (!system_) return;
     auto info = system_->get_system_information();
     if (!info) return;

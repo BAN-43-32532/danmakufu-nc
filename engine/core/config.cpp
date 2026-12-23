@@ -35,7 +35,7 @@ Configuration::Configuration(std::wstring root, std::string_view override_page):
   if (!load_config_file()) graphics = defaults();
   text::set_script_codepage(override_page.empty() ? graphics.at("script_codepage") : override_page);
   utility::PropertyFile prop;
-  if (!prop.Load(root_ + L"th_dnh.def")) return;
+  if (!prop.load(root_ + L"th_dnh.def")) return;
   path_package_script_ = prop.get_string(L"package.script.main");
   if (!path_package_script_.empty()) path_package_script_ = root_ + path_package_script_;
 
@@ -119,16 +119,16 @@ auto query_mtime(std::wstring const& path) -> FileTime {
 bool apply_native_fields(RecordBuffer const& record, Configuration& cfg, auto& keys) {
   KeyBlock data{};
   if (!record.get_record("mapKey", data)) return false;
-  cfg.SetScreenMode(record.get_record_as_integer("modeScreen"));
-  cfg.SetWindowSize(record.get_record_as_integer("sizeWindow"));
-  cfg.SetFpsType(record.get_record_as_integer("fpsType"));
-  if (record.is_exists("padIndex")) cfg.SetPadIndex(record.get_record_as_integer("padIndex"));
+  cfg.set_screen_mode(record.get_record_as_integer("modeScreen"));
+  cfg.set_window_size(record.get_record_as_integer("sizeWindow"));
+  cfg.set_fps_type(record.get_record_as_integer("fpsType"));
+  if (record.is_exists("padIndex")) cfg.set_pad_index(record.get_record_as_integer("padIndex"));
 
   for (std::size_t i = 1; i < data.size(); i += 4)
     keys[static_cast<unsigned>(data[i])] = input::VirtualKey(input::Binding{data[i + 1], data[i + 2], data[i + 3]});
-  cfg.SetLogWindow(record.get_record_as_boolean("bLogWindow"));
-  cfg.SetLogFile(record.get_record_as_boolean("bLogFile"));
-  if (record.is_exists("bMouseVisible")) cfg.SetMouseVisible(record.get_record_as_boolean("bMouseVisible"));
+  cfg.set_log_window(record.get_record_as_boolean("bLogWindow"));
+  cfg.set_log_file(record.get_record_as_boolean("bLogFile"));
+  if (record.is_exists("bMouseVisible")) cfg.set_mouse_visible(record.get_record_as_boolean("bMouseVisible"));
 
   return true;
 }
@@ -147,21 +147,21 @@ bool write_native_fields(
     for (auto [id, vk]: keys | std::views::enumerate) {
       auto i      = 1 + 4 * static_cast<std::size_t>(id);
       data[i]     = static_cast<int>(id);
-      data[i + 1] = vk.GetKeyCode();
-      data[i + 2] = cfg.GetPadIndex();
-      data[i + 3] = vk.GetPadButton();
+      data[i + 1] = vk.get_key_code();
+      data[i + 2] = cfg.get_pad_index();
+      data[i + 3] = vk.get_pad_button();
     }
   }
   return record.set_record_as_integer("version", 1)
-      && record.set_record_as_integer("modeScreen", cfg.GetScreenMode())
-      && record.set_record_as_integer("sizeWindow", cfg.GetWindowSize())
-      && record.set_record_as_integer("fpsType", cfg.GetFpsType())
-      && record.set_record_as_integer("padIndex", cfg.GetPadIndex())
+      && record.set_record_as_integer("modeScreen", cfg.get_screen_mode())
+      && record.set_record_as_integer("sizeWindow", cfg.get_window_size())
+      && record.set_record_as_integer("fpsType", cfg.get_fps_type())
+      && record.set_record_as_integer("padIndex", cfg.get_pad_index())
       && record.set_record_as_integer("mapKey_size", sizeof(data))
       && record.set_record("mapKey", data.data(), sizeof(data))
-      && record.set_record_as_boolean("bLogWindow", cfg.IsLogWindow())
-      && record.set_record_as_boolean("bLogFile", cfg.IsLogFile())
-      && record.set_record_as_boolean("bMouseVisible", cfg.IsMouseVisible());
+      && record.set_record_as_boolean("bLogWindow", cfg.is_log_window())
+      && record.set_record_as_boolean("bLogFile", cfg.is_log_file())
+      && record.set_record_as_boolean("bMouseVisible", cfg.is_mouse_visible());
 }
 
 void apply_graphics_fields(RecordBuffer& record, Options& graphics) {
@@ -224,7 +224,7 @@ bool Configuration::load_config_file() {
   return true;
 }
 
-bool Configuration::SaveConfigFile(bool graphics_only) {
+bool Configuration::save_config_file(bool graphics_only) {
   if (graphics_only && invalid_config_) return false;
   auto data = persisted_;
   if (!graphics_only || !data.is_exists("version")) {

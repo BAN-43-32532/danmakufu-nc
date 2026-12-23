@@ -160,9 +160,13 @@ void MovePattern::move_line() {
   }
 }
 
-// Keep the positional script ABI for line commands.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void MovePattern::set_at_speed(double tx, double ty, double speed) {
+void MovePattern::set_at_speed(Position destination, double speed) {
+  auto const [tx, ty] = destination;
+  if (!target_ || !std::isfinite(tx) || !std::isfinite(ty)) {
+    type_line_ = LineKind::none;
+    speed_     = 0;
+    return;
+  }
   type_line_    = LineKind::speed;
   to_x_         = tx;
   to_y_         = ty;
@@ -170,7 +174,7 @@ void MovePattern::set_at_speed(double tx, double ty, double speed) {
   double ny     = target_->get_position_y();
   double dist   = std::sqrt(square(tx - nx) + square(ty - ny));
   double frames = speed > 0 && std::isfinite(speed) ? dist / speed : -1.;
-  if (!(frames >= 0 && frames < double(std::numeric_limits<int>::max()) + 1)) {
+  if (!(frames >= 0 && frames < static_cast<double>(std::numeric_limits<int>::max()) + 1)) {
     type_line_ = LineKind::none;
     speed_     = 0;
     return;
@@ -180,16 +184,20 @@ void MovePattern::set_at_speed(double tx, double ty, double speed) {
   frame_stop_    = static_cast<int>(frames);
 }
 
-// Keep the positional script ABI for line commands.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void MovePattern::set_at_frame(double tx, double ty, double frame) {
+void MovePattern::set_at_frame(Position destination, double frame) {
+  auto const [tx, ty] = destination;
+  if (!target_ || !std::isfinite(tx) || !std::isfinite(ty)) {
+    type_line_ = LineKind::none;
+    speed_     = 0;
+    return;
+  }
   type_line_  = LineKind::frame;
   to_x_       = tx;
   to_y_       = ty;
   double nx   = target_->get_position_x();
   double ny   = target_->get_position_y();
   double dist = std::sqrt(square(tx - nx) + square(ty - ny));
-  speed_      = frame > 0 && frame < double(std::numeric_limits<int>::max()) + 1 ? dist / frame : -1.;
+  speed_      = frame > 0 && frame < static_cast<double>(std::numeric_limits<int>::max()) + 1 ? dist / frame : -1.;
   if (!(speed_ >= 0) || !std::isfinite(speed_)) {
     type_line_ = LineKind::none;
     speed_     = 0;
@@ -199,15 +207,18 @@ void MovePattern::set_at_frame(double tx, double ty, double frame) {
   frame_stop_    = static_cast<int>(frame);
 }
 
-// Keep the positional script ABI for line commands.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void MovePattern::set_at_wait(double tx, double ty, double weight, double max_speed) {
+void MovePattern::set_at_wait(Position destination, Approach approach) {
+  auto const [tx, ty]            = destination;
+  auto const [weight, max_speed] = approach;
+  if (!target_ || !std::isfinite(tx) || !std::isfinite(ty)) {
+    type_line_ = LineKind::none;
+    speed_     = 0;
+    return;
+  }
   type_line_ = LineKind::weight;
   to_x_      = tx;
   to_y_      = ty;
-  if (
-    !(weight > 0) || !std::isfinite(weight) || !std::isfinite(max_speed) || !std::isfinite(tx) || !std::isfinite(ty)
-  ) {
+  if (!(weight > 0) || !std::isfinite(weight) || !std::isfinite(max_speed)) {
     type_line_ = LineKind::none;
     speed_     = 0;
     return;

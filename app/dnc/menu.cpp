@@ -428,7 +428,7 @@ void Application::launch(Info const& main, Info const& player, Replay const& rec
       launch(data->get_main_script_information(), data->get_player_script_information(), {}, false);
   });
   next->initialize_state(info);
-  next->Start(player, record);
+  next->start_scene(player, record);
   if (info->is_error()) {
     auto error = info->error_message_text();
     journal.write(error, Level::error);

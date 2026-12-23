@@ -34,10 +34,12 @@ void text_files(fs::path const& root) {
   );
   for (auto i: {0, -1, std::numeric_limits<int>::min(), 6}) check(text.line(i).empty());
   auto out = root / "sub" / "out";
-  check(!text.open_write((root / ".." / "other" / "x").wstring(), root.wstring()));
+  check(!text.open_write({.path = (root / ".." / "other" / "x").wstring(), .allowed_root = root.wstring()}));
   auto sibling = root.parent_path() / (root.filename().wstring() + L"-suffix");
-  check(!text.open_write((sibling / "file").wstring(), root.wstring()) && !fs::exists(sibling));
-  check(text.open_write(out.wstring(), root.wstring()));
+  check(
+    !text.open_write({.path = (sibling / "file").wstring(), .allowed_root = root.wstring()}) && !fs::exists(sibling)
+  );
+  check(text.open_write({.path = out.wstring(), .allowed_root = root.wstring()}));
   text.clear_lines();
   text.add_line("one");
   text.add_line("");
@@ -48,7 +50,7 @@ void text_files(fs::path const& root) {
   check(raw.open_read(out.wstring()) && raw.size() == 10);
   check(raw.read_string(10, engine::text::CodePage::utf8) == L"one\r\n\r\ntwo");
   raw.close();
-  check(text.open_write(out.wstring(), root.wstring()));
+  check(text.open_write({.path = out.wstring(), .allowed_root = root.wstring()}));
   text.close();
   check(text.open_read(out.wstring()) && !text.line_count() && !text.size());
   check(!text.open_read((root / "missing").wstring()));
@@ -117,11 +119,17 @@ void scene() {
   row.set_source_rect(8, 16, 24, 48, 64, 64);
   row.set_dest_center(64, 64);
   check(row.vertices()[0].texcoord == m::Vec2{.125f, .25f} && row.vertex_position(3) == m::Vec3{8, 16, 0});
+  row.set_source_rect(0, 0, 0, 0, 0, 64);
+  row.set_source_rect(0, 0, 0, 0, 64, 0);
+  check(row.vertices()[0].texcoord == m::Vec2{.125f, .25f});
+  row.set_vertex_uv(0, std::numeric_limits<float>::infinity(), 1);
+  row.set_dest_center(64, 64);
+  check(row.vertex_position(3) == m::Vec3{8, 16, 0});
   row.set_vertex_count(6);
   row.set_primitive_type(4);
   row.set_alpha(-5);
   row.set_color(270, -1, 7);
-  row.set_vertex_alpha(5, 260);
+  row.set_vertex_alpha({.index = 5, .alpha = 260});
   row.set_vertex_color(5, 7, 15, 22);
   check(row.vertices()[0].diffuse_color == 0x00ff0007 && row.vertices()[5].diffuse_color == 0xff070f16);
   auto packed = row.vertices()[5].diffuse_color;
@@ -151,7 +159,7 @@ void scene() {
   );
   buckets.reset_all_shaders();
   check(buckets.shader_at(50) == 0);
-  buckets.set_fog(true, 0xffff0000u, 1, 5);
+  buckets.set_fog(true, 0xffff0000u, {1, 5});
   check(buckets.fog_enabled_ && buckets.fog_end_ == 5 && buckets.fog_color_ == 0xffff0000u);
   pool.delete_by_script_id(11, [](int v) { return v; }, [&](unsigned id) { pool.erase_columns(id); });
   pool.compact([](int) { return false; });
@@ -181,9 +189,27 @@ void geometry_boundaries() {
   check(screen() == fallback);
   session.view = m::identity();
   check(screen() != fallback);
+  session.viewport           = {32, 16, 384, 448};
+  session.projection.m[2][3] = 2.f;
+  session.submit_vertices({Primitive::points, 1, &lit, {}, 1, false, false}, {});
+  auto const& clip = session.frame.passes.back().draws.back().camera.projection;
+  check(clip.m[3][0] == 1.f / 384 && clip.m[3][1] == -1.f / 448);
+  check(clip.m[2][0] == 2.f / 384 && clip.m[2][1] == -2.f / 448 && clip.m[2][3] == 2.f);
+  session.projection = m::identity();
+  session.submit_vertices({Primitive::points, 1, &flat, {}, 0, false, false}, {});
+  auto const& raw = session.frame.passes.back().draws.back();
+  check(!raw.projected && raw.scratch[0].x == -31.5f && raw.scratch[0].y == -15.5f);
+  session.submit_vertices(
+    {
+      Primitive::triangles, 1, &lit, std::array<short, 2>{0, 0},
+          1, false, false
+  },
+    {}
+  );
+  check(session.failed && session.frame.passes.back().draws.size() == 2);
   Primitive2DBuffer quad;
   quad.set_vertex_count(4);
-  quad.set_vertex_uv(0, 1, 2);
+  quad.set_vertex_uv(0, {1, 2});
   SpriteList2DBuffer list;
   Camera3D           projection;
   projection.set_projection(640, 480, 1, 2000);
@@ -229,14 +255,14 @@ void geometry() {
   Camera2D flat;
   flat.reset({641, 481});
   check(flat.matrix() == m::identity());
-  flat.pos_    = {330, 235};
+  flat.pos_     = {330, 235};
   flat.ratio_x_ = 2;
   flat.ratio_y_ = .5;
   check(flat.origin() == m::Vec2{-340, 122.5f});
   check(flat.matrix() == m::mul(m::scale(2, .5, 1), m::translation(-340, 122.5f, 0)));
   Transform3D t;
-  t.position_    = {4, 6, 1};
-  t.scale_       = {2, 3, 4};
+  t.position_     = {4, 6, 1};
+  t.scale_        = {2, 3, 4};
   t.mat_relative_ = m::translation(7, 9, 11);
   check(t.calculate_world_matrix() == m::mul(m::mul(m::scale(2, 3, 4), m::translation(4, 6, 1)), t.mat_relative_));
   Primitive2DBuffer buffer;
@@ -299,6 +325,16 @@ void geometry() {
   for (int i = 0; i < 13; ++i) trail.advance();
   trail.generate(lit, 2);
   check(lit.vertex_count() == 0);
+  trail.decay = std::numeric_limits<int>::min();
+  for (int i = 0; i < 3; ++i) trail.add_point(m::identity());
+  trail.advance();
+  check(trail.segments.front().alpha == std::numeric_limits<int>::max());
+  trail.generate(lit, 1);
+  check(lit.vertex(0)->diffuse_color == 0xffffffffu);
+  trail.decay = std::numeric_limits<int>::max();
+  trail.advance();
+  trail.advance();
+  check(trail.segments.empty());
 }
 }  // namespace
 

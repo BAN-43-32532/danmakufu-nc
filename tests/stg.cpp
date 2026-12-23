@@ -84,6 +84,11 @@ void movement() {
   check(near(moved.get_position_y(), 8));
   auto const& fixed = std::as_const(moved);
   check(near(fixed.get_position_y(), 8) && near(fixed.speed_value(), moved.speed_value()));
+  MovePattern detached;
+  detached.set_at_speed({12, 0}, 4);
+  detached.set_at_frame({12, 0}, 3);
+  detached.set_at_wait({12, 0}, {.weight = 2, .max_speed = 4});
+  check(detached.speed_value() == 0);
   for (double invalid:
        {0.,
         -1.,
@@ -94,9 +99,9 @@ void movement() {
     for (auto kind: {LineKind::speed, LineKind::frame, LineKind::weight}) {
       MotionBody  target;
       MovePattern invalid_line(&target, MoveKind::line);
-      if (kind == LineKind::speed) invalid_line.set_at_speed(12, 0, invalid);
-      if (kind == LineKind::frame) invalid_line.set_at_frame(12, 0, invalid);
-      if (kind == LineKind::weight) invalid_line.set_at_wait(12, 0, invalid, 3);
+      if (kind == LineKind::speed) invalid_line.set_at_speed({12, 0}, invalid);
+      if (kind == LineKind::frame) invalid_line.set_at_frame({12, 0}, invalid);
+      if (kind == LineKind::weight) invalid_line.set_at_wait({12, 0}, {.weight = invalid, .max_speed = 3});
       target.set_pattern(invalid_line);
       target.step();
       check(std::isfinite(target.get_position_x()) && std::isfinite(target.speed_value()));
@@ -106,9 +111,9 @@ void movement() {
   for (auto type: {LineKind::speed, LineKind::frame, LineKind::weight}) {
     MotionBody  line;
     MovePattern p(&line, MoveKind::line);
-    if (type == LineKind::speed) p.set_at_speed(12, 0, 4);
-    if (type == LineKind::frame) p.set_at_frame(12, 0, 3);
-    if (type == LineKind::weight) p.set_at_wait(12, 0, 2, 4);
+    if (type == LineKind::speed) p.set_at_speed({12, 0}, 4);
+    if (type == LineKind::frame) p.set_at_frame({12, 0}, 3);
+    if (type == LineKind::weight) p.set_at_wait({12, 0}, {.weight = 2, .max_speed = 4});
     line.set_pattern(p);
     line.step();
     check(line.get_position_x() == 4);

@@ -7,6 +7,7 @@
 #include <bcrypt.h>
 
 import std;
+import dnc.tests.fixture;
 import dnc.engine.core;
 import dnc.engine.session.vfs_host;
 import dnc.engine.core.callback;
@@ -26,12 +27,15 @@ auto replay_shots(fs::path const& log, std::string const& name, std::span<std::b
   -> bool {
   using namespace engine::audio;
   using namespace std::chrono_literals;
-  std::ifstream         trace(log);
-  std::string           line;
+  auto const trace = test_files::try_read(log);
+  if (!trace || !expected) return false;
   std::vector<unsigned> frames;
-  while (std::getline(trace, line)) {
+  auto const            suffix = " file=" + name;
+  for (auto row: *trace | std::views::split('\n')) {
+    std::string_view line(row);
+    if (line.ends_with('\r')) line.remove_suffix(1);
     constexpr std::string_view prefix{"audio_event frame="};
-    if (!line.starts_with(prefix) || !line.ends_with(" file=" + name)) continue;
+    if (!line.starts_with(prefix) || !line.ends_with(suffix)) continue;
     unsigned   frame{};
     auto const parsed = std::from_chars(line.data() + prefix.size(), line.data() + line.size(), frame);
     if (
@@ -47,7 +51,9 @@ auto replay_shots(fs::path const& log, std::string const& name, std::span<std::b
   AudioSystem audio(audio_output_mode::auto_xaudio2, {}, true);
   auto const  h = audio.create_voice(engine::ByteSource::memory(bytes));
   if (!h || !audio.set_volume(*h, 0)) return false;
-  auto const info = audio.voice_snapshot(*h)->stream;
+  auto const snapshot = audio.voice_snapshot(*h);
+  if (!snapshot) return false;
+  auto const info = snapshot->stream;
   PlayParams params{.retrigger_if_playing = info.uses_static_buffer(bytes.size())};
   if (!params.retrigger_if_playing) return false;
   for (int i = 0; i < 500 && !audio.output_status().ready; ++i) std::this_thread::sleep_for(2ms);
@@ -67,27 +73,25 @@ auto replay_shots(fs::path const& log, std::string const& name, std::span<std::b
   }
   audio.quiesce();
   auto const status = audio.output_status();
-  std::cout
-    << "XAudio2 "
-    << log.filename()
-    << " "
-    << name
-    << " starts="
-    << status.source_starts
-    << "/"
-    << expected
-    << " created="
-    << status.source_voices_created
-    << " destroyed="
-    << status.source_voices_destroyed
-    << " submix=" << status.submix_voices_created << "/" << status.submix_voices_destroyed
-    << " limiter=" << status.limiter_active << " commits=" << status.commits
-    << " HRESULT="
-    << status.hresult
-    << std::endl;
+  std::println(
+    "XAudio2 {:?} {} starts={}/{} created={} destroyed={} submix={}/{} limiter={} commits={} HRESULT={}",
+    log.filename().string(),
+    name,
+    status.source_starts,
+    expected,
+    status.source_voices_created,
+    status.source_voices_destroyed,
+    status.submix_voices_created,
+    status.submix_voices_destroyed,
+    static_cast<int>(status.limiter_active),
+    status.commits,
+    status.hresult
+  );
   return status.mode == audio_output_mode::auto_xaudio2
       && !status.hresult
-      && status.limiter_active && status.commits && status.submix_voices_created == 4
+      && status.limiter_active
+      && status.commits
+      && status.submix_voices_created == 4
       && status.submix_voices_created == status.submix_voices_destroyed
       && status.source_starts == expected
       && status.source_voices_created == 2
@@ -121,17 +125,26 @@ auto digest(void const* data, size_t size) -> std::string {
   return result;
 }
 
+auto extension(fs::path const& path) -> std::wstring {
+  auto ext = path.extension().wstring();
+  for (auto& c: ext)
+    if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c + (L'a' - L'A'));
+  return ext;
+}
+
 struct Audit {
+  explicit Audit(fs::path const& output): translated(output) {}
+
   fs::path                        traces;
   unsigned                        experiments{};
   std::map<std::string, size_t>   counts;
   std::map<std::uint32_t, size_t> opcodes;
-  std::ofstream                   translated;
+  test_files::Writer              translated;
   size_t                          errors{};
 
   void fail(fs::path const& name, std::string const& reason) {
     ++errors;
-    std::cerr << name << " " << reason << '\n';
+    std::println(stderr, "{:?} {}", name.string(), reason);
   }
 
   bool     text_only{};
@@ -139,12 +152,11 @@ struct Audit {
   unsigned shader_id{};
 
   void benchmark_entry(fs::path const& path, engine::vfs::Entry const& entry) {
-    std::ifstream input(path, std::ios::binary);
-    input.seekg(entry.offset);
     std::vector<unsigned char> data(entry.packed), a(entry.size), b(a.size());
-    if (!input.read(reinterpret_cast<char*>(data.data()), data.size())) return fail(path, "compressed input");
+    if (!test_files::read_at(path, entry.offset, std::as_writable_bytes(std::span(data))))
+      return fail(path, "compressed input");
     for (unsigned i = 0; i < 20; ++i) {
-      auto const begin = Clock::now();
+      auto const begin   = Clock::now();
       auto*      decoder = libdeflate_alloc_decompressor();
       if (!decoder) return fail(path, "decoder");
       std::size_t actual{};
@@ -160,7 +172,6 @@ struct Audit {
   }
 
   void inspect(fs::path const& name, engine::runtime::ResourceReader& file, bool archived) {
-
     ++counts[archived ? "entries" : "loose"];
     auto const read_begin = Clock::now();
     if (!file.open() || file.size() < 0) return fail(name, "open");
@@ -174,10 +185,9 @@ struct Audit {
         ++counts["compressed"];
         counts["compressed_ns"] += read_ns;
       }
-      std::cout << "member_sha " << digest(bytes.data(), bytes.size()) << '\n';
+      std::println("member_sha {}", digest(bytes.data(), bytes.size()));
     }
-    auto ext = name.extension().wstring();
-    std::ranges::transform(ext, ext.begin(), [](wchar_t c) { return wchar_t(towlower(c)); });
+    auto const       ext = extension(name);
     std::string_view text(reinterpret_cast<char const*>(bytes.data()), bytes.size());
     std::string      normalized;
     if (
@@ -208,17 +218,11 @@ struct Audit {
       ++counts[label];
       if (text_only) {
         // Length-prefixed source and output allow an independent codec to check archive members too.
-        translated
-          << label
-          << ' '
-          << bytes.size()
-          << ' '
-          << text.size()
-          << ' '
-          << *engine::text::to_utf8(name.generic_wstring())
-          << '\n';
-        translated.write(reinterpret_cast<char const*>(bytes.data()), bytes.size());
-        translated.write(text.data(), text.size());
+        auto const filename = engine::text::to_utf8(name.generic_wstring());
+        if (!filename) return fail(name, "file name encoding");
+        translated.append(std::format("{} {} {} {}\n", label, bytes.size(), text.size(), *filename));
+        translated.append(bytes);
+        translated.append(text);
       }
     }
     if (text_only || bytes.empty()) return;
@@ -240,14 +244,7 @@ struct Audit {
       counts["image_ns"] += ns;
       if (text.starts_with("\x89PNG")) counts["png_ns"] += ns;
       if (!image) return fail(name, "image " + std::to_string(int(image.error())));
-      std::cout
-        << "image_sha "
-        << image->width
-        << " "
-        << image->height
-        << " "
-        << digest(image->rgba.data(), image->rgba.size())
-        << '\n';
+      std::println("image_sha {} {} {}", image->width, image->height, digest(image->rgba.data(), image->rgba.size()));
       ++counts["image" + name.extension().string()];
     } else if (
       ext == L".ogg"
@@ -279,20 +276,15 @@ struct Audit {
                         : text.starts_with("RIFF") ? "tag85"
                                                    : "mp3";
       ++counts[std::string(format) + (local ? "_resident" : "_stream")];
-      std::cout
-        << "audio "
-        << name.filename()
-        << " format="
-        << format
-        << " rate="
-        << info.sample_rate
-        << " frames="
-        << info.frames
-        << " seconds="
-        << info.duration()
-        << " resident="
-        << local
-        << '\n';
+      std::println(
+        "audio {:?} format={} rate={} frames={} seconds={:.6g} resident={}",
+        name.filename().string(),
+        format,
+        info.sample_rate,
+        info.frames,
+        info.duration(),
+        static_cast<int>(local)
+      );
       std::vector<float> samples(8192 * info.channels);
       while (decoder->tell() < info.frames) {
         auto n = decoder->read(samples);
@@ -330,8 +322,8 @@ struct Audit {
         append(&n, 4);
         if (n) append(o.vertices.data(), sizeof(engine::mesh::Vertex) * n);
       }
-      std::cout << "mesh_vertices " << total << '\n';
-      std::cout << "mesh_sha " << digest(audit_vertices.data(), audit_vertices.size()) << '\n';
+      std::println("mesh_vertices {}", total);
+      std::println("mesh_sha {}", digest(audit_vertices.data(), audit_vertices.size()));
     } else if (ext == L".fx" || ext == L".txt") {
       ++counts["fx_txt"];
       std::string lower(text);
@@ -349,7 +341,7 @@ struct Audit {
         return;
       engine::shader::Diagnostics diag;
       auto                        program = engine::shader::compile(text, &diag);
-      translated << "// " << name << "\n" << diag.translated << '\n';
+      translated.append(std::format("// {:?}\n{}\n", name.string(), diag.translated));
       if (!program) return fail(name, program.error());
       engine::shader::Cache cache{(cache_root / std::to_string(shader_id++)).wstring()};
       auto                  verify_cache = [&](auto const& reference, auto load) {
@@ -392,7 +384,7 @@ struct Audit {
       ++counts["spirv_files"];
       if (!diag.warnings.empty()) {
         ++counts["warnings"];
-        std::cerr << name << " " << diag.warnings;
+        std::print(stderr, "{:?} {}", name.string(), diag.warnings);
       }
       ++counts[ext == L".fx" ? "fx" : "txt_shader"];
       if (lower.contains("vpos")) ++counts["vpos"];
@@ -405,32 +397,35 @@ struct Audit {
       if (!f.is_regular_file()) continue;
       auto path = f.path();
       // The running game owns its log exclusively. Neither logs nor executables are game assets.
-      if (_wcsicmp(path.extension().c_str(), L".log") == 0 || _wcsicmp(path.extension().c_str(), L".exe") == 0)
-        continue;
+      if (auto const ext = extension(path); ext == L".log" || ext == L".exe") continue;
       auto reader = files.resolve(path.wstring());
       if (!reader) {
         fail(path, "missing");
         continue;
       }
       inspect(path, *reader, false);
-      if (_wcsicmp(path.extension().c_str(), L".dat") != 0) continue;
+      if (extension(path) != L".dat") continue;
       ++counts["dat"];
       std::string header(11, ' ');
- if(!reader->seek(0)||reader->read(std::as_writable_bytes(std::span(header)))!=11||header!="ArchiveFile")continue;
- auto entries=engine::vfs::index_archive(path.wstring());
- if(!entries){fail(path,"archive");continue;}
- ++counts["archives"];
- std::cout<<path<<" entries="<<entries->size()<<std::endl;
- std::ranges::stable_sort(*entries,{},&engine::vfs::Entry::name);
- for(auto const& entry:*entries){
- if(!text_only&&entry.compressed)benchmark_entry(path,entry);
- engine::runtime::ResourceReader member(entry);
- inspect(path/entry.directory/entry.name,member,true);
- }
+      if (!reader->seek(0) || reader->read(std::as_writable_bytes(std::span(header))) != 11 || header != "ArchiveFile")
+        continue;
+      auto entries = engine::vfs::index_archive(path.wstring());
+      if (!entries) {
+        fail(path, "archive");
+        continue;
+      }
+      ++counts["archives"];
+      std::println("{:?} entries={}", path.string(), entries->size());
+      std::ranges::stable_sort(*entries, {}, &engine::vfs::Entry::name);
+      for (auto const& entry: *entries) {
+        if (!text_only && entry.compressed) benchmark_entry(path, entry);
+        engine::runtime::ResourceReader member(entry);
+        inspect(path / entry.directory / entry.name, member, true);
+      }
     }
-    std::cout << root;
-    for (auto const& [key, n]: counts) std::cout << " " << key << "=" << n;
-    std::cout << " cumulative_errors=" << errors << std::endl;
+    std::print("{:?}", root.string());
+    for (auto const& [key, n]: counts) std::print(" {}={}", key, n);
+    std::println(" cumulative_errors={}", errors);
   }
 };
 }  // namespace
@@ -439,7 +434,7 @@ int main(int argc, char** argv) {
   if (argc < 3) return 2;
   engine::runtime::VfsHost files;
 
-  Audit audit;
+  Audit audit(argv[1]);
   audit.text_only = std::string_view(argv[2]) == "--text";
   if (!audit.text_only) {
     audit.cache_root = fs::absolute(argv[1]).parent_path()
@@ -449,7 +444,6 @@ int main(int argc, char** argv) {
                         + std::to_string(Clock::now().time_since_epoch().count()));
     if (!fs::create_directory(audit.cache_root)) return 2;
   }
-  audit.translated.open(argv[1], std::ios::binary);
   if (!audit.translated) return 2;
   int first = audit.text_only ? 3 : 2;
   if (first >= argc) return 2;
@@ -460,9 +454,9 @@ int main(int argc, char** argv) {
   }
   for (int i = first; i < argc; ++i) audit.scan(fs::absolute(argv[i]), files);
   if (!audit.traces.empty() && audit.experiments != 3) return 1;
-  std::cout << "DXBC opcodes=" << audit.opcodes.size();
-  for (auto const& [op, count]: audit.opcodes) std::cout << " " << op << "=" << count;
-  std::cout << '\n';
+  std::print("DXBC opcodes={}", audit.opcodes.size());
+  for (auto const& [op, count]: audit.opcodes) std::print(" {}={}", op, count);
+  std::println();
   if (!audit.text_only) fs::remove_all(audit.cache_root);
   return audit.errors ? 1 : 0;
 }

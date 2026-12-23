@@ -16,7 +16,7 @@ thread_local Word volatile allocations{};
 
 void check(bool ok, std::source_location where = std::source_location::current()) {
   if (!ok) {
-    std::fprintf(stderr, "algorithm check failed at %u\n", where.line());
+    std::print(stderr, "algorithm check failed at {:d}\n", where.line());
     std::exit(1);
   }
 }
@@ -366,8 +366,8 @@ spatial(char const* label, int w, int h, int kind, unsigned n, int rounds, engin
       totals.push_back(us(begin, end));
     }
   }
-  std::printf(
-    "space %d %d %u %s %.3f %.3f %.3f %.3f %zu %zu\n",
+  std::print(
+    "space {:d} {:d} {:d} {} {:.3f} {:.3f} {:.3f} {:.3f} {:d} {:d}\n",
     w,
     kind,
     n,
@@ -427,7 +427,7 @@ void narrow(int rounds) {
       if (expected.empty()) expected = result;
       check(result == expected);
     }
-    std::printf("narrow %s %.3f %.3f %zu\n", label, percentile(times), percentile(times, 99), result.size());
+    std::print("narrow {} {:.3f} {:.3f} {:d}\n", label, percentile(times), percentile(times, 99), result.size());
   };
   Segment beam{
     { 60,  40},
@@ -495,7 +495,7 @@ void narrow(int rounds) {
         {{dx * .5 - distance * dy / len, dy * .5 + distance * dx / len}, 4}
       );
   }
-  std::printf("boundary %u %u\n", tested, disagree);
+  std::print("boundary {:d} {:d}\n", tested, disagree);
 }
 
 struct Item {
@@ -529,7 +529,9 @@ void sorting(unsigned n, int rounds) {
       check(std::ranges::equal(items, expected));
       if (f) times.push_back(us(begin, end));
     }
-    std::printf("sort %u %s %.3f %.3f %llu %llu\n", n, label, percentile(times), percentile(times, 99), init, alloc);
+    std::print(
+      "sort {:d} {} {:.3f} {:.3f} {:d} {:d}\n", n, label, percentile(times), percentile(times, 99), init, alloc
+    );
   };
   auto vec = [&] { return copy_input(input); };
   run("list", [&] { return std::list<Item>(input.begin(), input.end()); }, [&](auto& a) { a.sort(less); });
@@ -603,7 +605,7 @@ void hot(int rounds) {
       auto end   = Clock::now();
       if (f) times.push_back(us(start, end));
     }
-    std::printf("hot %s %.3f %.3f %llu\n", name, percentile(times), percentile(times, 99), checksum);
+    std::print("hot {} {:.3f} {:.3f} {:d}\n", name, percentile(times), percentile(times, 99), checksum);
     return checksum;
   };
   auto access = [&](int frame, auto lookup) {
@@ -681,7 +683,7 @@ void churn(unsigned n, int rounds) {
       }
       if (f) times.push_back(us(begin, end));
     }
-    std::printf("churn %u %d %.3f %.3f\n", n, mode, percentile(times), percentile(times, 99));
+    std::print("churn {:d} {:d} {:.3f} {:.3f}\n", n, mode, percentile(times), percentile(times, 99));
   }
 }
 
@@ -802,8 +804,8 @@ void motion(engine::jobs::JobSystem& jobs, unsigned n, int rounds, engine::simd:
       team.push_back(b);
     }
   }
-  std::printf(
-    "motion %u %.3f %.3f %.3f %.3f %llu\n",
+  std::print(
+    "motion {:d} {:.3f} {:.3f} {:.3f} {:.3f} {:d}\n",
     n,
     percentile(solo),
     percentile(solo, 99),
@@ -857,8 +859,8 @@ int main(int argc, char** argv) {
   engine::jobs::JobSystem jobs;
   check(bool(jobs.start()));
   auto t = jobs.telemetry();
-  std::printf(
-    "cpu %u %u %u %u %d %d %d %d\n",
+  std::print(
+    "cpu {:d} {:d} {:d} {:d} {:d} {:d} {:d} {:d}\n",
     t.logical_cores,
     t.performance_cores,
     t.efficiency_classes,

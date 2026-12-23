@@ -9,27 +9,28 @@ import dnc.engine.core.utility;
 import dnc.engine.script.client;
 import dnc.engine.stg.system;
 import dnc.engine.core.config;
+using engine::input::KeyReplayManager;
+using engine::input::VirtualKey;
+using engine::record::RecordBuffer;
+using engine::runtime::ScriptClientBase;
+using engine::runtime::ScriptCommonData;
+using engine::runtime::value;
 using engine::stg::ReplayInformation;
 using engine::stg::ReplayInformationManager;
 using engine::stg::ScriptInformation;
-using engine::runtime::ScriptCommonData;
-using engine::runtime::ScriptClientBase;
-using engine::runtime::value;
-using engine::record::RecordBuffer;
 using engine::utility::PathProperty;
-using engine::input::KeyReplayManager;
-using engine::input::VirtualKey;
 using DnhConfiguration = engine::config::Configuration;
-constexpr int KEY_FREE=0,KEY_PUSH=1,KEY_HOLD=3,fullscreen=0;
+constexpr int KEY_FREE = 0, KEY_PUSH = 1, KEY_HOLD = 3, fullscreen = 0;
 
 import std;
+
 namespace {
 namespace fs = std::filesystem;
 using Stage  = ReplayInformation::StageData;
 
 void check(bool ok, std::source_location here = std::source_location::current()) {
   if (!ok) {
-    std::fprintf(stderr, "replay failed at line %u\n", here.line());
+    std::print(stderr, "replay failed at line {:d}\n", here.line());
     std::exit(1);
   }
 }
@@ -43,9 +44,11 @@ auto bytes(fs::path const& path) -> std::string {
   check(file->read_exact(0, std::as_writable_bytes(std::span(result))).has_value());
   return result;
 }
+
 void write_bytes(fs::path const& path, std::string_view raw) {
-  check(engine::io::atomic_write(path.native(),std::as_bytes(std::span(raw))).has_value());
+  check(engine::io::atomic_write(path.native(), std::as_bytes(std::span(raw))).has_value());
 }
+
 void reject(fs::path const& path, std::string_view raw) {
   write_bytes(path, raw);
   check(ReplayInformation::create_from_file(path.wstring()) == NULL);
@@ -107,55 +110,74 @@ void nonfinite_floats(fs::path const& valid, fs::path const& bad) {
 
 void replay_name_truncation() {
   auto info1 = ScriptInformation::create_script_information(
-    L"test.dnh", L"", "#TouhouDanmakufu[Single]\n#ID[\"1234567\xf0\x9f\x8c\x9f" "9\"]\n", true);
+    L"test.dnh",
+    L"",
+    "#TouhouDanmakufu[Single]\n#ID[\"1234567\xf0\x9f\x8c\x9f"
+    "9\"]\n",
+    true
+  );
   check(info1 != NULL && info1->id_value() == L"1234567\U0001f31f9");
   check(info1->get_replay_name() == L"1234567\U0001f31f");
   auto info2 = ScriptInformation::create_script_information(
-    L"test.dnh", L"", "#TouhouDanmakufu[Single]\n#ID[\"12345678\xf0\x9f\x8c\x9f\"]\n", true);
+    L"test.dnh", L"", "#TouhouDanmakufu[Single]\n#ID[\"12345678\xf0\x9f\x8c\x9f\"]\n", true
+  );
   check(info2 != NULL && info2->get_replay_name() == L"12345678");
 }
 
 void config_recovery() {
-  auto const dir = fs::path(PathProperty::GetModuleDirectory());
-  auto const cfgPath = dir / "dnc_config.dat", native = dir / "config.dat";
+  auto const dir      = fs::path(PathProperty::get_module_directory());
+  auto const cfg_path = dir / "dnc_config.dat", native = dir / "config.dat";
+
   struct Guard {
     fs::path path, backup;
-    explicit Guard(fs::path p) : path(p), backup(p.native() + L".test_backup") {
+
+    explicit Guard(fs::path p): path(p), backup(p.native() + L".test_backup") {
       check(!fs::exists(backup));
       if (fs::exists(path)) fs::rename(path, backup);
     }
+
     ~Guard() {
       fs::remove(path);
       if (fs::exists(backup)) fs::rename(backup, path);
     }
-  } main_guard(cfgPath), native_guard(native);
+  } main_guard(cfg_path), native_guard(native);
 
-  DnhConfiguration cfg(PathProperty::GetModuleDirectory());
-  check(!cfg.load_config_file() && !fs::exists(cfgPath) && !fs::exists(native));
-  cfg.SetWindowSize(2);
+  DnhConfiguration cfg(PathProperty::get_module_directory());
+  check(!cfg.load_config_file() && !fs::exists(cfg_path) && !fs::exists(native));
+  cfg.set_window_size(2);
   cfg.graphics["sprite_filter"] = "point";
   cfg.graphics["cas_sharpness"] = "32";
   cfg.graphics["fxaa_strength"] = "78";
-  cfg.graphics["filter"] = "integer_nearest";
-  check(cfg.SaveConfigFile(false));
-  auto const graphics = cfg.graphics;
+  cfg.graphics["filter"]        = "integer_nearest";
+  check(cfg.save_config_file(false));
+  auto const   graphics = cfg.graphics;
   RecordBuffer legacy;
   check(legacy.read_from_file(native.wstring()) && legacy.get_entry_count() == 10);
-  for (auto name : {"version", "modeScreen", "sizeWindow", "fpsType", "padIndex", "mapKey_size",
-                    "mapKey", "bLogWindow", "bLogFile", "bMouseVisible"}) check(legacy.is_exists(name));
+  for (auto name:
+       {"version",
+        "modeScreen",
+        "sizeWindow",
+        "fpsType",
+        "padIndex",
+        "mapKey_size",
+        "mapKey",
+        "bLogWindow",
+        "bLogFile",
+        "bMouseVisible"})
+    check(legacy.is_exists(name));
   RecordBuffer full;
-  check(full.read_from_file(cfgPath.wstring()) && full.get_entry_count() == 10 + std::ssize(graphics));
+  check(full.read_from_file(cfg_path.wstring()) && full.get_entry_count() == 10 + std::ssize(graphics));
   check(full.get_entry_count() == 25 && full.is_exists("sprite_filter") && !full.is_exists("preset"));
-  for (auto const& [name, setting] : graphics) check(full.is_exists(name));
-  check(fs::last_write_time(cfgPath) >= fs::last_write_time(native));
+  for (auto const& [name, setting]: graphics) check(full.is_exists(name));
+  check(fs::last_write_time(cfg_path) >= fs::last_write_time(native));
 
   fs::remove(native);
-  fs::rename(cfgPath, native);
-  auto const prior = bytes(native);
-  DnhConfiguration migrated(PathProperty::GetModuleDirectory());
-  check(migrated.load_config_file() && migrated.GetWindowSize() == 2 && migrated.graphics == graphics);
-  check(!fs::exists(cfgPath) && migrated.SaveConfigFile(true) && bytes(native) == prior);
-  auto newer = [&] { fs::last_write_time(native, fs::last_write_time(cfgPath) + std::chrono::seconds(5)); };
+  fs::rename(cfg_path, native);
+  auto const       prior = bytes(native);
+  DnhConfiguration migrated(PathProperty::get_module_directory());
+  check(migrated.load_config_file() && migrated.get_window_size() == 2 && migrated.graphics == graphics);
+  check(!fs::exists(cfg_path) && migrated.save_config_file(true) && bytes(native) == prior);
+  auto newer = [&] { fs::last_write_time(native, fs::last_write_time(cfg_path) + std::chrono::seconds(5)); };
   legacy.set_record_as_integer("sizeWindow", 4);
   legacy.set_record_as_integer("fpsType", 1);
   legacy.set_record_as_integer("modeScreen", fullscreen);
@@ -168,84 +190,93 @@ void config_recovery() {
   keys.seek_position(2 * sizeof(int));
   keys.write_integer(33);
   check(legacy.write_to_file(native.wstring()));
-  fs::last_write_time(native, fs::last_write_time(cfgPath));
-  check(migrated.load_config_file() && migrated.GetWindowSize() == 2);
+  fs::last_write_time(native, fs::last_write_time(cfg_path));
+  check(migrated.load_config_file() && migrated.get_window_size() == 2);
   newer();
-  check(migrated.load_config_file() && migrated.GetWindowSize() == 4 && migrated.GetFpsType() == 1);
-  check(migrated.GetScreenMode() == fullscreen && migrated.GetPadIndex() == 2);
-  check(migrated.IsLogWindow() && migrated.IsLogFile() && !migrated.IsMouseVisible());
-  check(migrated.key(0)->GetKeyCode() == 33 && migrated.graphics == graphics);
-  check(migrated.SaveConfigFile(true));
+  check(migrated.load_config_file() && migrated.get_window_size() == 4 && migrated.get_fps_type() == 1);
+  check(migrated.get_screen_mode() == fullscreen && migrated.get_pad_index() == 2);
+  check(migrated.is_log_window() && migrated.is_log_file() && !migrated.is_mouse_visible());
+  check(migrated.key(0)->get_key_code() == 33 && migrated.graphics == graphics);
+  check(migrated.save_config_file(true));
   write_bytes(native, "broken legacy");
   newer();
-  check(migrated.load_config_file() && migrated.GetWindowSize() == 4 && migrated.graphics == graphics);
-  check(migrated.SaveConfigFile(false));
-  write_bytes(cfgPath, "corrupt-config");
-  DnhConfiguration damaged(PathProperty::GetModuleDirectory());
-  check(!damaged.load_config_file() && !damaged.SaveConfigFile(true) && bytes(cfgPath) == "corrupt-config");
-  check(damaged.SaveConfigFile(false) && damaged.load_config_file() && damaged.SaveConfigFile(true));
+  check(migrated.load_config_file() && migrated.get_window_size() == 4 && migrated.graphics == graphics);
+  check(migrated.save_config_file(false));
+  write_bytes(cfg_path, "corrupt-config");
+  DnhConfiguration damaged(PathProperty::get_module_directory());
+  check(!damaged.load_config_file() && !damaged.save_config_file(true) && bytes(cfg_path) == "corrupt-config");
+  check(damaged.save_config_file(false) && damaged.load_config_file() && damaged.save_config_file(true));
   // A failed first replacement must leave the primary untouched. A failed
   // second replacement must report failure even if the native file was saved.
-  damaged.SetWindowSize(3);
-  for (auto const& target : {native, cfgPath}) {
-    auto const before = bytes(cfgPath);
-    auto lock = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    check(lock != INVALID_HANDLE_VALUE && !damaged.SaveConfigFile(false));
-    check(CloseHandle(lock) && bytes(cfgPath) == before);
+  damaged.set_window_size(3);
+  for (auto const& target: {native, cfg_path}) {
+    auto const before = bytes(cfg_path);
+    auto       lock   = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    check(lock != INVALID_HANDLE_VALUE && !damaged.save_config_file(false));
+    check(CloseHandle(lock) && bytes(cfg_path) == before);
     check(legacy.read_from_file(native.wstring()) && legacy.get_entry_count() == 10);
     check(legacy.get_record_as_integer("sizeWindow") == (target == native ? 0 : 3));
   }
-  check(damaged.SaveConfigFile(false));
-  for (auto [key, badVal]:
-       {std::pair{"version", 2},
-        std::pair{"modeScreen", 99},
-        std::pair{"sizeWindow", 6},
-        std::pair{"fpsType", 4},
-        std::pair{"padIndex", 4}}) {
+  check(damaged.save_config_file(false));
+  for (auto [key, bad_val]: {
+         std::pair{   "version",  2},
+         std::pair{"modeScreen", 99},
+         std::pair{"sizeWindow",  6},
+         std::pair{   "fpsType",  4},
+         std::pair{  "padIndex",  4}
+  }) {
     RecordBuffer rec;
-    check(rec.read_from_file(cfgPath.wstring()));
-    rec.set_record_as_integer(key, badVal);
-    check(rec.write_to_file(cfgPath.wstring()));
-    DnhConfiguration probe(PathProperty::GetModuleDirectory());
+    check(rec.read_from_file(cfg_path.wstring()));
+    rec.set_record_as_integer(key, bad_val);
+    check(rec.write_to_file(cfg_path.wstring()));
+    DnhConfiguration probe(PathProperty::get_module_directory());
     check(!probe.load_config_file());
-    check(probe.SaveConfigFile(false));
+    check(probe.save_config_file(false));
   }
 }
 
 void keys(RecordBuffer& rec) {
-  VirtualKey storage(engine::input::Binding{55,0,0});
-  auto* key = &storage;
-  std::map<int,VirtualKey*> mapped{{7,key}};
+  VirtualKey                 storage(engine::input::Binding{55, 0, 0});
+  auto*                      key = &storage;
+  std::map<int, VirtualKey*> mapped{
+    {7, key}
+  };
   KeyReplayManager writer, player;
-  auto sample = [&](int id){return mapped.contains(id)?mapped.at(id)->get_key_state():KEY_FREE;};
-  auto apply = [&](int id,int state){if(mapped.contains(id))mapped.at(id)->set_key_state(state);};
-  auto target = [&](int code){return std::ranges::any_of(player.targets(),[&](int id){return mapped.contains(id)&&mapped.at(id)->GetKeyCode()==code;});};
+  auto             sample = [&](int id) { return mapped.contains(id) ? mapped.at(id)->get_key_state() : KEY_FREE; };
+  auto             apply  = [&](int id, int state) {
+    if (mapped.contains(id)) mapped.at(id)->set_key_state(state);
+  };
+  auto target = [&](int code) {
+    return std::ranges::any_of(player.targets(), [&](int id) {
+      return mapped.contains(id) && mapped.at(id)->get_key_code() == code;
+    });
+  };
   writer.add(7);
   writer.add(7);
   key->set_key_state(KEY_PUSH);
-  writer.update(false,sample,apply);
+  writer.update(false, sample, apply);
   key->set_key_state(KEY_HOLD);
-  writer.update(false,sample,apply);
+  writer.update(false, sample, apply);
   writer.add(7);
-  writer.update(false,sample,apply);
+  writer.update(false, sample, apply);
   check(writer.write(rec));
   check(rec.get_record_as_integer("count") == 2 && rec.get_entry_size("data") == 24);
   player.add(7);
   player.add(88);
   check(player.read(rec));
   check(!target(99));
-  player.update(true,sample,apply);
+  player.update(true, sample, apply);
   check(key->get_key_state() == KEY_PUSH);
   // Paused stage does not advance keys. The next logical tick consumes HOLD.
   player.add(7);
-  player.update(true,sample,apply);
+  player.update(true, sample, apply);
   check(key->get_key_state() == KEY_HOLD);
   mapped.erase(7);
   check(!target(55));
-  player.update(true,sample,apply);
-  mapped.emplace(7,key);
+  player.update(true, sample, apply);
+  mapped.emplace(7, key);
   key->set_key_state(KEY_FREE);
-  player.update(true,sample,apply);
+  player.update(true, sample, apply);
   check(key->get_key_state() == KEY_HOLD);  // no synthetic release at EOF
   RecordBuffer bad;
   int          raw[] = {7, 0, KEY_PUSH, 7, 0, KEY_HOLD};
@@ -256,7 +287,7 @@ void keys(RecordBuffer& rec) {
   }
   bad.set_record_as_integer("count", 2);
   check(player.read(bad));  // old duplicate targets, last state wins
-  player.update(true,sample,apply);
+  player.update(true, sample, apply);
   check(key->get_key_state() == KEY_HOLD);
   raw[5] = 5;
   bad.set_record("data", raw, sizeof(raw));
@@ -298,11 +329,11 @@ void roundtrip(fs::path const& root) {
   stage->set_last_score(12345678902LL);
   stage->set_player_life(3.5);
   stage->set_graze(112);
-  auto*                           types      = ScriptClientBase::get_default_script_type_manager();
-  std::shared_ptr<ScriptCommonData> area       = std::make_unique<ScriptCommonData>();
-  auto                            stringType = types->get_array_type(types->get_char_type());
-  area->set_value("note", value(stringType, std::wstring(L"保存\U0001f31f")));
-  area->set_value("empty", value(stringType, std::wstring{}));
+  auto*                             types       = ScriptClientBase::get_default_script_type_manager();
+  std::shared_ptr<ScriptCommonData> area        = std::make_unique<ScriptCommonData>();
+  auto                              string_type = types->get_array_type(types->get_char_type());
+  area->set_value("note", value(string_type, std::wstring(L"保存\U0001f31f")));
+  area->set_value("empty", value(string_type, std::wstring{}));
   area->set_value("flag", value(types->get_boolean_type(), true));
   stage->set_common_data("level", area);
   source.set_user_data("total", value(types->get_real_type(), 123.5));
@@ -358,9 +389,9 @@ void roundtrip(fs::path const& root) {
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--config-fixture") {
-    auto const dir = fs::path(PathProperty::GetModuleDirectory());
+    auto const dir = fs::path(PathProperty::get_module_directory());
     check(!fs::exists(dir / "config.dat") && !fs::exists(dir / "dnc_config.dat"));
-    return DnhConfiguration{PathProperty::GetModuleDirectory()}.SaveConfigFile(false) ? 0 : 1;
+    return DnhConfiguration{PathProperty::get_module_directory()}.save_config_file(false) ? 0 : 1;
   }
   auto root = fs::current_path()
             / ("replay-test-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
@@ -372,7 +403,7 @@ int main(int argc, char** argv) {
     check(r != NULL && r->get_stage_index_list() == std::vector<int>({4, 9, 14, 19, 24, 29}));
     check(r->save_to_file((root / "DLW.txt").wstring(), 1));
     check(bytes(dlw) == bytes(root / "replay/DLW_replay01.dat"));
-    std::printf("DLW: 6 stages, %llu bytes identical\n", static_cast<unsigned long long>(fs::file_size(dlw)));
+    std::print("DLW: 6 stages, {:d} bytes identical\n", static_cast<unsigned long long>(fs::file_size(dlw)));
   }
   fs::remove_all(root);
 }

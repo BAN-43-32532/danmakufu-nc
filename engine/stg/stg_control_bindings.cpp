@@ -135,7 +135,7 @@ auto StgControlScript::Func_AddVirtualKey(AddVirtualKeyArgs params) -> void {
   auto& [id, key, gamepad_button] = params;
   if (!stg_input()) return;
   EDirectInput* input     = stg_input();
-  int           pad_index = input->GetPadIndex();
+  int           pad_index = input->get_pad_index();
 
   std::shared_ptr<VirtualKey> vkey = stg_make<VirtualKey>(key, pad_index, gamepad_button);
   if (vkey == nullptr) return;
@@ -475,7 +475,7 @@ auto StgControlScript::Func_RenderToTextureB1(RenderToTextureB1Args const& param
 
   auto*                 raw = get_object_pointer(id);
   DxScriptRenderObject* obj = raw ? raw->render_part() : nullptr;
-  if (obj == nullptr && !Objects().Sprite(id)) return;
+  if (obj == nullptr && !object_table().is_sprite_slot(id)) return;
 
   DirectGraphics*          graphics = static_cast<DirectGraphics*>(ports_.graphics);
   std::shared_ptr<Texture> texture  = find_texture(name);
@@ -492,7 +492,7 @@ auto StgControlScript::Func_RenderToTextureB1(RenderToTextureB1Args const& param
   graphics->begin_scene(b_clear);
 
   if (obj) obj->render_frame();
-  else Objects().draw_sprite(static_cast<unsigned>(id));
+  else object_table().draw_sprite(static_cast<unsigned>(id));
 
   graphics->end_scene();
   graphics->set_render_target(nullptr);

@@ -234,7 +234,7 @@ void StgStageController::run_frame_step() {
         context().trace->mark(Trace::pause, info_stage_->is_pause());
       }
       break;
-    case P::pause     : pause_manager_->Start(); break;
+    case P::pause     : pause_manager_->start_scene(); break;
     case P::resume    : pause_manager_->finish_sequence(); break;
     case P::pause_work: pause_manager_->run_frame_step(); break;
     case P::keys:
@@ -443,7 +443,7 @@ StgReplaySaveScript::StgReplaySaveScript(StgSystemController* controller): StgUs
 
 namespace flow = engine::stg;
 
-void StgSystemController::Start(
+void StgSystemController::start_scene(
   std::shared_ptr<ScriptInformation>        info_player,
   std::shared_ptr<ReplayInformation> const& info_replay
 ) {
@@ -644,14 +644,14 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
       if (items && item_layers.contains(i_pri)) items->render_frame(i_pri);
       if (object_manager_stage != nullptr)
         object_manager_stage->draw_priority_bucket(i_pri, &b_clear_z_buffer_for_2d_coordinate);
-      if (shader != nullptr) { shader->End(); }
+      if (shader != nullptr) { shader->end_effect(); }
     }
     if (layer == Layer::package && object_manager_package != nullptr) {
       std::shared_ptr<Shader> shader = object_manager_package->get_shader(i_pri);
       if (shader != nullptr) { shader->begin_effect(); }
       if (object_manager_package != nullptr)
         object_manager_package->draw_priority_bucket(i_pri, &b_clear_z_buffer_for_2d_coordinate);
-      if (shader != nullptr) { shader->End(); }
+      if (shader != nullptr) { shader->end_effect(); }
     }
     if (layer == Layer::center) {
       camera_2d->pos_     = {static_cast<float>(stg_center.x), static_cast<float>(stg_center.y)};

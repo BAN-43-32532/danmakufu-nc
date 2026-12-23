@@ -1,12 +1,14 @@
+#include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <climits>
 #include <cwchar>
-#include <cstddef>
 
 import std;
+import dnc.engine.assets.unicode;
+import dnc.tests.fixture;
 import dnc.engine.core.callback;
 import dnc.engine.session;
 import dnc.engine.assets.image;
@@ -24,8 +26,8 @@ import dnc.engine.session.vfs_host;
 import dnc.engine.script;
 import dnc.engine.script.vm;
 
-namespace game=engine::stg::game;
-namespace collision=engine::collision;
+namespace game      = engine::stg::game;
+namespace collision = engine::collision;
 using game::DxScript;
 using game::DxScriptObjectManager;
 using game::MotionDomain;
@@ -53,13 +55,13 @@ using game::StgStageSystemScript;
 namespace {
 using namespace engine::ecs;
 using Clock   = std::chrono::steady_clock;
-using Target = std::shared_ptr<StgIntersectionTarget>;
+using Target  = std::shared_ptr<StgIntersectionTarget>;
 using Targets = std::vector<Target>;
 using enum collision::Channel;
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::fprintf(stderr, "ecs failed at %u\n", loc.line());
+    std::print(stderr, "ecs failed at {:d}\n", loc.line());
     std::exit(1);
   }
 }
@@ -134,9 +136,11 @@ struct Ball: StgIntersectionTarget_Circle {
 struct Beam: StgIntersectionTarget_Line {};
 
 struct Observer: game::ContactObserver {
-  Observer(): game::ContactObserver(engine::Callback<void(Target,Target)>{[this](Target own, Target other) {
-    observe(std::move(own), std::move(other));
-  }}) {}
+  Observer():
+    game::ContactObserver(engine::Callback<void(Target, Target)>{[this](Target own, Target other) {
+      observe(std::move(own), std::move(other));
+    }}) {}
+
   std::vector<int> seen;
   Ball*            change{};
 
@@ -150,41 +154,41 @@ struct Observer: game::ContactObserver {
 };
 
 void callbacks() {
-  using Silent = StgIntersectionObject;
-  std::shared_ptr<Silent> silent=std::make_unique<Silent>();
-  StgIntersectionManager manager(640,480);
-  std::shared_ptr<Observer> observer=std::make_unique<Observer>();
-  auto* q=new Ball(-1);
+  using Silent                     = StgIntersectionObject;
+  std::shared_ptr<Silent>   silent = std::make_unique<Silent>();
+  StgIntersectionManager    manager(640, 480);
+  std::shared_ptr<Observer> observer = std::make_unique<Observer>();
+  auto*                     q        = new Ball(-1);
   q->set_object(std::weak_ptr<Observer>(observer));
   q->set_target_type(StgIntersectionTarget::TYPE_PLAYER);
-  q->place(10,10,2);
+  q->place(10, 10, 2);
   manager.add_target(Target(q));
-  for(int i=0;i<300;++i){
-    auto* ball=new Ball(i);
-    ball->place(i%2?30:10,10,1);
+  for (int i = 0; i < 300; ++i) {
+    auto* ball = new Ball(i);
+    ball->place(i % 2 ? 30 : 10, 10, 1);
     ball->set_target_type(StgIntersectionTarget::TYPE_ENEMY_SHOT);
-    if(i==1)observer->change=ball;
+    if (i == 1) observer->change = ball;
     ball->set_object(std::weak_ptr<Silent>(silent));
     manager.add_target(Target(ball));
   }
   manager.run_frame_step();
-  check(observer->seen.size()==151 && observer->seen[1]==1 && observer->seen.back()==298);
-  auto* line=new Beam();
-  game::DxWidthLine segment(0,10,20,10,1);
+  check(observer->seen.size() == 151 && observer->seen[1] == 1 && observer->seen.back() == 298);
+  auto*             line = new Beam();
+  game::DxWidthLine segment(0, 10, 20, 10, 1);
   line->set_line(segment);
   line->set_object(std::weak_ptr<Observer>(observer));
   line->set_target_type(StgIntersectionTarget::TYPE_ENEMY_SHOT);
   manager.add_target(Target(line));
   observer->seen.clear();
-  for(int i=0;i<300;++i){
-    auto* ball=new Ball(i);
-    ball->place(i%2&&i!=1?90:10,10,1);
+  for (int i = 0; i < 300; ++i) {
+    auto* ball = new Ball(i);
+    ball->place(i % 2 && i != 1 ? 90 : 10, 10, 1);
     ball->set_target_type(StgIntersectionTarget::TYPE_PLAYER);
     ball->set_object(std::weak_ptr<Silent>(silent));
     manager.add_target(Target(ball));
   }
   manager.run_frame_step();
-  check(observer->seen.size()==151 && observer->seen.front()==0 && observer->seen.back()==298);
+  check(observer->seen.size() == 151 && observer->seen.front() == 0 && observer->seen.back() == 298);
 }
 
 struct Body {
@@ -198,27 +202,33 @@ struct Time {
 // Independent 248a50a pair enumeration. Keep the two reusable reference arrays
 // and clear each consumed pair before delivering its callbacks.
 struct ComparisonSpace {
-  Targets left, right;
+  Targets     left, right;
   std::size_t count{};
-  struct Cell {Targets players, shots;};
-  std::vector<Cell> cells{341};
-  Targets parents_a, parents_b;
 
-  void insert(Target const& t,bool player){
-    auto& c=static_cast<Ball*>(t.get())->get_circle();
-    double x=-100.,y=-100.,size=840.;
-    unsigned node=0;
-    for(int level=0;level<4;++level){
-      size*=.5;
-      bool east=int(c.x_value()-c.get_r())>=x+size;
-      bool south=int(c.y_value()-c.get_r())>=y+size;
-      if(east!=(int(c.x_value()+c.get_r())>=x+size)||south!=(int(c.y_value()+c.get_r())>=y+size))break;
-      node=node*4+1+unsigned(east)+2*unsigned(south);
-      if(east)x+=size;
-      if(south)y+=size;
+  struct Cell {
+    Targets players, shots;
+  };
+
+  std::vector<Cell> cells{341};
+  Targets           parents_a, parents_b;
+
+  void insert(Target const& t, bool player) {
+    auto&    c = static_cast<Ball*>(t.get())->get_circle();
+    double   x = -100., y = -100., size = 840.;
+    unsigned node = 0;
+    for (int level = 0; level < 4; ++level) {
+      size      *= .5;
+      bool east  = int(c.x_value() - c.get_r()) >= x + size;
+      bool south = int(c.y_value() - c.get_r()) >= y + size;
+      if (east != (int(c.x_value() + c.get_r()) >= x + size) || south != (int(c.y_value() + c.get_r()) >= y + size))
+        break;
+      node = node * 4 + 1 + unsigned(east) + 2 * unsigned(south);
+      if (east) x += size;
+      if (south) y += size;
     }
-    (player?cells[node].players:cells[node].shots).push_back(t);
+    (player ? cells[node].players : cells[node].shots).push_back(t);
   }
+
   void pair(Target& a, Target& b) {
     if (count == left.size()) {
       left.push_back(a);
@@ -258,13 +268,17 @@ struct ComparisonSpace {
   void original() {
     count = 0;
     walk(0);
-    for(auto& cell:cells){cell.players.clear();cell.shots.clear();}
+    for (auto& cell: cells) {
+      cell.players.clear();
+      cell.shots.clear();
+    }
     for (std::size_t i = 0; i < count; ++i) {
       Target a = left[i], b = right[i];
-      left[i]  = NULL;
-      right[i] = NULL;
-      auto const ca=static_cast<Ball*>(a.get())->get_circle(),cb=static_cast<Ball*>(b.get())->get_circle();
-      if (!collision::intersect(collision::Circle{ca.x,ca.y,ca.radius},collision::Circle{cb.x,cb.y,cb.radius})) continue;
+      left[i]       = NULL;
+      right[i]      = NULL;
+      auto const ca = static_cast<Ball*>(a.get())->get_circle(), cb = static_cast<Ball*>(b.get())->get_circle();
+      if (!collision::intersect(collision::Circle{ca.x, ca.y, ca.radius}, collision::Circle{cb.x, cb.y, cb.radius}))
+        continue;
       auto x = a->get_object(), y = b->get_object();
       if (x != NULL) {
         x->dispatch_hit(a, b);
@@ -286,15 +300,16 @@ struct Scene {
   std::vector<Handle>              handles;
   std::array<std::vector<Id>, 101> bins;
   ComparisonSpace                  space;
-  collision::Frame frame{{640,480}};
-  Targets                          shots, probes;
+  collision::Frame                 frame{
+    {640, 480}
+  };
+  Targets                    shots, probes;
   std::shared_ptr<Observer>  observer = std::make_unique<Observer>();
-  std::vector<Body>                state;
-  std::vector<Id>                  priorities, draw;
-  std::vector<std::list<Id>>       buckets{101};
+  std::vector<Body>          state;
+  std::vector<Id>            priorities, draw;
+  std::vector<std::list<Id>> buckets{101};
 
   explicit Scene(Id n): state(n), priorities(n), draw(n) {
-
     std::mt19937 rng(737);
     for (Id i = 0; i < n; ++i) {
       state[i]      = {32. + double(rng() % 320), 32. + double(rng() % 384), .025, double(rng() % 360)};
@@ -338,26 +353,27 @@ struct Scene {
     }
     auto t1 = Clock::now();
     observer->seen.clear();
-    for (auto& q:probes){
-      if(old)space.insert(q,true);
-      else{
-        auto& c=static_cast<Ball*>(q.get())->get_circle();
-        check(frame.push_circle(player_enemy,collision::Side::a,{c.x_value(),c.y_value(),c.get_r()},{}).valid());
+    for (auto& q: probes) {
+      if (old) space.insert(q, true);
+      else {
+        auto& c = static_cast<Ball*>(q.get())->get_circle();
+        check(frame.push_circle(player_enemy, collision::Side::a, {c.x_value(), c.y_value(), c.get_r()}, {}).valid());
       }
     }
-    for(Id i=0;i<shots.size();++i){
-      if(old){
-        static_cast<Ball*>(shots[i].get())->place(state[i].x,state[i].y,3.);
-        space.insert(shots[i],false);
-      }else{
-        auto b=moves.result(*moves.slot(handles[i]));
-        check(frame.push_circle(player_enemy,collision::Side::b,{b.x,b.y,3.},{i}).valid());
+    for (Id i = 0; i < shots.size(); ++i) {
+      if (old) {
+        static_cast<Ball*>(shots[i].get())->place(state[i].x, state[i].y, 3.);
+        space.insert(shots[i], false);
+      } else {
+        auto b = moves.result(*moves.slot(handles[i]));
+        check(frame.push_circle(player_enemy, collision::Side::b, {b.x, b.y, 3.}, {i}).valid());
       }
     }
-    if(old)space.original();
-    else{
-      frame.run(player_enemy,plan,[&](auto,auto shot){observer->seen.push_back(int(shot.id));},
-          [](auto){return true;},[]{return 0;});
+    if (old) space.original();
+    else {
+      frame.run(player_enemy, plan, [&](auto, auto shot) { observer->seen.push_back(int(shot.id)); }, [](auto) {
+        return true;
+      }, [] { return 0; });
       frame.clear();
     }
     auto t2 = Clock::now();
@@ -397,9 +413,12 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
   std::vector<std::vector<Time>> stats(plans.size());
   for (int f = 0; f < rounds + 4; ++f) {
     for (std::size_t k = 0; k < plans.size(); ++k) {
-      auto              j = (k + static_cast<unsigned>(f)) % plans.size();
-      game::Services api; api.plan=plans[j]; api.jobs=&jobs; game::SessionScope scope(api);
-      auto              t = scenes[j]->step(plans[j], jobs, j == 0, labels[j] == "ordered");
+      auto           j = (k + static_cast<unsigned>(f)) % plans.size();
+      game::Services api;
+      api.plan = plans[j];
+      api.jobs = &jobs;
+      game::SessionScope scope(api);
+      auto               t = scenes[j]->step(plans[j], jobs, j == 0, labels[j] == "ordered");
       if (f >= 4) stats[j].push_back(t);
     }
     for (std::size_t j = 1; j < plans.size(); ++j) {
@@ -418,8 +437,8 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
     auto& s = stats[i];
     std::ranges::sort(s, [](auto a, auto b) { return a.total < b.total; });
     auto t = s[s.size() / 2];
-    std::printf(
-      "density %u %s %.6f %.6f %.6f %.6f %.6f\n",
+    std::print(
+      "density {:d} {} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f}\n",
       n,
       labels[i].data(),
       t.movement,
@@ -428,10 +447,14 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
       t.total,
       s[(s.size() * 95 - 1) / 100].total
     );
-    std::printf("parallel %u %s %d\n", n, labels[i].data(), scenes[i]->dispatches);
+    std::print("parallel {:d} {} {:d}\n", n, labels[i].data(), scenes[i]->dispatches);
     std::ranges::sort(s, [](auto a, auto b) { return a.movement < b.movement; });
-    std::printf(
-      "motion %u %s %.6f %.6f\n", n, labels[i].data(), s[s.size() / 2].movement, s[(s.size() * 95 - 1) / 100].movement
+    std::print(
+      "motion {:d} {} {:.6f} {:.6f}\n",
+      n,
+      labels[i].data(),
+      s[s.size() / 2].movement,
+      s[(s.size() * 95 - 1) / 100].movement
     );
   }
 }
@@ -535,61 +558,64 @@ void laser_motion(engine::world::Beam form) {
   using enum engine::world::Beam;
   StgStageScriptObjectManager world(nullptr);
   world.set_max_object(1);
-  ShotView beam(world,world.insert_shot(0,false,.5,form));
+  ShotView beam(world, world.insert_shot(0, false, .5, form));
   beam.set_automatic_deletion(false);
   beam.set_x_value(4.);
   beam.set_y_value(7.);
   beam.set_delay(2);
   beam.motion()->set_speed_value(1.);
   beam.motion()->set_direction_angle(0.);
-  auto& columns=beam.data.lasers;
-  columns.set_length(beam.slot(),2);
+  auto& columns = beam.data.lasers;
+  columns.set_length(beam.slot(), 2);
   beam.run_frame_step();
-  check(beam.get_position_x()==(form==curve?5.:4.));
+  check(beam.get_position_x() == (form == curve ? 5. : 4.));
   beam.run_frame_step();
   beam.run_frame_step();
-  check(beam.get_position_x()==(form==curve?7.:5.) && beam.get_position_y()==7.);
-  if(form==curve)check(beam.history().size()==2 && beam.history()[1].x==6.);
-  if(form==straight){
-    check(columns.growth[beam.slot()]==.05+.1+.1);
+  check(beam.get_position_x() == (form == curve ? 7. : 5.) && beam.get_position_y() == 7.);
+  if (form == curve) check(beam.history().size() == 2 && beam.history()[1].x == 6.);
+  if (form == straight) {
+    check(columns.growth[beam.slot()] == .05 + .1 + .1);
     beam.set_auto_delete_frame(0);
     beam.run_frame_step();
-    check(beam.data.fade[beam.row]==ShotView::FRAME_FADEDELETE);
+    check(beam.data.fade[beam.row] == ShotView::FRAME_FADEDELETE);
   }
-  if(form==loose){
-    check(columns.tail_x[beam.slot()]==4.);
+  if (form == loose) {
+    check(columns.tail_x[beam.slot()] == 4.);
     beam.run_frame_step();
     beam.run_frame_step();
-    check(columns.tail_x[beam.slot()]==5.);
-    world.body_axis_ref(beam.id_object_,false,100.);
-    check(columns.tail_x[beam.slot()]==100.);
+    check(columns.tail_x[beam.slot()] == 5.);
+    world.body_axis_ref(beam.id_object_, false, 100.);
+    check(columns.tail_x[beam.slot()] == 100.);
   }
 }
 
 void enemy_points() {
-  for (int capacity : {-1, 0, 1, 101, 102, 512}) {
+  for (int capacity: {-1, 0, 1, 101, 102, 512}) {
     game::RenderPriorities layers(capacity);
-    for (int i : {-1, 0, 100, 101, 511, 512}) {
+    for (int i: {-1, 0, 100, 101, 511, 512}) {
       check(!layers.contains(i));
       layers.mark(i);
       check(layers.contains(i) == (i >= 0 && i < capacity));
     }
   }
-  struct Enemy final : StgEnemyObject {
-    Enemy() : StgEnemyObject(nullptr) { id_object_ = 37; }
+
+  struct Enemy final: StgEnemyObject {
+    Enemy(): StgEnemyObject(nullptr) { id_object_ = 37; }
   };
+
   StgIntersectionManager manager(640, 480);
   std::shared_ptr<Enemy> enemy = std::make_unique<Enemy>();
-  std::weak_ptr<Enemy> weak(enemy);
-  auto* ball = new Ball(0);
+  std::weak_ptr<Enemy>   weak(enemy);
+  auto*                  ball = new Ball(0);
   ball->place(13, 17, 3);
   ball->set_object(weak);
   ball->set_target_type(StgIntersectionTarget::TYPE_ENEMY);
   manager.add_target(Target(ball));
   manager.add_enemy_target_to_player({24, 25, 2}, weak);
   manager.add_enemy_target_to_shot({31, 32, 2}, weak);
-  manager.add_target(collision::Segment({6, 7}, {8, 9}, 1), weak,
-                    StgIntersectionTarget::TYPE_ENEMY, collision::enemy_to_shot);
+  manager.add_target(
+    collision::Segment({6, 7}, {8, 9}, 1), weak, StgIntersectionTarget::TYPE_ENEMY, collision::enemy_to_shot
+  );
   auto const& points = *manager.get_all_enemy_target_point();
   check(points.empty());
   manager.run_frame_step();
@@ -604,14 +630,18 @@ void enemy_points() {
   // thDLW closes the enemy after registering its last absolute circle.
   StgStageScriptObjectManager world(nullptr);
   world.set_max_object(1);
-  const int id = world.insert_shot(0, true, .5, engine::world::Beam::normal);
+  int const id = world.insert_shot(0, true, .5, engine::world::Beam::normal);
   check(id >= 0);
   ShotView player_shot(world, id);
   player_shot.data.life[player_shot.row] = 1;
-  manager.world = &world;
-  manager.add_target(collision::Circle{10, 20, 1},
-                    {static_cast<unsigned>(id), world.Ticket(id).generation,
-                     collision::OwnerKind::world_shot, collision::TargetType::player_shot});
+  manager.world                          = &world;
+  manager.add_target(
+    collision::Circle{10, 20, 1},
+    {static_cast<unsigned>(id),
+     world.slot_ticket(id).generation,
+     collision::OwnerKind::world_shot,
+     collision::TargetType::player_shot}
+  );
   manager.add_enemy_target_to_shot({10, 20, 2}, weak);
   enemy->b_deleted_ = true;
   manager.run_frame_step();
@@ -623,14 +653,17 @@ void retained_contact(engine::world::Beam form) {
   {
     StgStageScriptObjectManager world(nullptr);
     world.set_max_object(1);
-    const int id = world.insert_shot(0, false, .5, form);
-    const auto ticket = world.Ticket(id);
-    StgIntersectionManager manager(640,480);
-    manager.world=&world;
-    manager.add_target(collision::Circle{10,20,1},{unsigned(id),ticket.generation,collision::OwnerKind::world_shot,collision::TargetType::enemy_shot});
+    int const              id     = world.insert_shot(0, false, .5, form);
+    auto const             ticket = world.slot_ticket(id);
+    StgIntersectionManager manager(640, 480);
+    manager.world = &world;
+    manager.add_target(
+      collision::Circle{10, 20, 1},
+      {unsigned(id), ticket.generation, collision::OwnerKind::world_shot, collision::TargetType::enemy_shot}
+    );
     manager.run_frame_step();
     check(!world.shot_extras().contacts.find(id));
-    world.Hit(id, true);
+    world.hit_target(id, true);
     retained = *world.shot_extras().contacts.find(id);
     ShotView old(world, id);
     old.set_x_value(12.5);
@@ -652,72 +685,96 @@ void retained_contact(engine::world::Beam form) {
     client.set_source(std::string("let a=0;"));
     client.compile_source_unit();
     check(!client.is_error());
-    auto payload=ShotContact::graze_payload(client,std::array{retained});
-    check(payload[0].as_real()==1 && payload[1].length_as_array()==1 && payload[2].length_as_array()==1);
-    auto xy=payload[2].index_as_array(0);
-    check(payload[1].index_as_array(0).as_real()==id && xy.index_as_array(0).as_real()==12.5 && xy.index_as_array(1).as_real()==31.);
+    auto payload = ShotContact::graze_payload(client, std::array{retained});
+    check(payload[0].as_real() == 1 && payload[1].length_as_array() == 1 && payload[2].length_as_array() == 1);
+    auto xy = payload[2].index_as_array(0);
+    check(
+      payload[1].index_as_array(0).as_real() == id
+      && xy.index_as_array(0).as_real() == 12.5
+      && xy.index_as_array(1).as_real() == 31.
+    );
     retained->handle_intersection({}, {});
     check(!retained->is_valid_graze() && retained->get_damage() == 7.);
     check(retained->get_position_x() == 12.5 && retained->get_position_y() == 31.);
     check(retained->is_spell_factor() && retained->is_erase_shot());
     check(current.get_damage() == 9.);
-    world.Hit(id, true);
+    world.hit_target(id, true);
     retained = *world.shot_extras().contacts.find(id);
   }
   check(!retained->is_valid_graze() && retained->get_damage() == 9.);
 }
 
 template<class T>
-struct RegistryProbe : T {
-  RegistryProbe() : T(nullptr) {}
+struct RegistryProbe: T {
+  RegistryProbe(): T(nullptr) {}
+
   auto functions(std::size_t count) const {
     check(this->func_.size() >= count);
-    return std::ranges::count_if(std::span(this->func_).last(count), [](auto const& fn){return !fn.literal;});
+    return std::ranges::count_if(std::span(this->func_).last(count), [](auto const& fn) { return !fn.literal; });
   }
+
   void dump(char const* surface, unsigned count) const {
     check(this->func_.size() >= count);
     auto start = this->func_.size() - count;
-    for (unsigned i=0; i<count; ++i) {
-      auto const& fn=this->func_[start+i];
-      std::printf("%s,%u,%.*s,%u,%d,%u,%d,%d,%d,%u,%u\n", surface, i, int(fn.name.size()), fn.name.data(),
-        fn.arguments, int(fn.leaf), unsigned(fn.numeric), int(fn.direct != nullptr), int(fn.literal), fn.number,
-        unsigned(fn.return_kind), unsigned(fn.dialects));
+    for (unsigned i = 0; i < count; ++i) {
+      auto const& fn = this->func_[start + i];
+      std::print(
+        "{},{:d},{},{:d},{:d},{:d},{:d},{:d},{:d},{:d},{:d}\n",
+        surface,
+        i,
+        std::string_view(fn.name),
+        fn.arguments,
+        int(fn.leaf),
+        unsigned(fn.numeric),
+        int(fn.direct != nullptr),
+        int(fn.literal),
+        fn.number,
+        unsigned(fn.return_kind),
+        unsigned(fn.dialects)
+      );
     }
   }
 };
 
 void stage_bindings() {
-  engine::runtime::VfsHost files(engine::utility::PathProperty::get_unique(engine::utility::PathProperty::GetModuleDirectory()));
+  engine::runtime::VfsHost files(
+    engine::utility::PathProperty::get_unique(engine::utility::PathProperty::get_module_directory())
+  );
   check(!files.closed() && files.idle());
   game::Services device;
-  device.client.files = &files;
+  device.client.files             = &files;
   device.client.hooks.object_leaf = game::object_leaf;
-  device.client.error = [](std::wstring const& text) { std::fwprintf(stderr, L"%ls\n",text.c_str()); };
+  device.client.error.emplace([](std::wstring const& text) {
+    std::print(stderr, "{}\n", engine::text::to_utf8(text).value_or("<invalid UTF-16>"));
+  });
   game::SessionScope scope(device);
   using namespace engine::script;
-  struct Stage : StgStageScript {
-    Stage() : StgStageScript(nullptr) {}
+
+  struct Stage: StgStageScript {
+    Stage(): StgStageScript(nullptr) {}
+
     auto const& entries() const { return func_; }
   } stage;
+
   constexpr auto managed = game::ManagedScript::bindings;
-  static_assert(managed.size()==13);
-  auto has_direct=[](auto const& entry){return entry.direct!=nullptr;};
+  static_assert(managed.size() == 13);
+  auto has_direct = [](auto const& entry) { return entry.direct != nullptr; };
   check(has_direct(managed[6]) && !has_direct(managed[7]) && managed[7].return_kind == engine::script::Kind::empty);
   check(!managed[0].leaf && !managed[11].leaf && !managed[12].leaf);
-  check(RegistryProbe<StgControlScript>{}.functions(103)==50);
-  check(RegistryProbe<StgPackageScript>{}.functions(16)==12);
-  check(RegistryProbe<StgStageShotScript>{}.functions(4)==1);
-  check(RegistryProbe<StgStagePlayerScript>{}.functions(16)==12);
-  auto const& entries = stage.entries();
-  auto const first = entries.size() - 267;
-  auto const stage_fns = std::span(entries).subspan(first, 185);
+  check(RegistryProbe<StgControlScript>{}.functions(103) == 50);
+  check(RegistryProbe<StgPackageScript>{}.functions(16) == 12);
+  check(RegistryProbe<StgStageShotScript>{}.functions(4) == 1);
+  check(RegistryProbe<StgStagePlayerScript>{}.functions(16) == 12);
+  auto const& entries   = stage.entries();
+  auto const  first     = entries.size() - 267;
+  auto const  stage_fns = std::span(entries).subspan(first, 185);
   check(
     std::ranges::is_sorted(stage_fns, {}, &engine::script::NativeFunction::name)
     && std::ranges::any_of(stage_fns, [](auto const& fn) { return fn.name == "SaveCommonDataAreaToReplayFile"; })
   );
   check(entries[first + 185].name == "SCREEN_WIDTH" && entries[first + 185].number == 640);
   unsigned numeric = 0, patterns = 0;
-  for (auto const& fn : std::span(entries).subspan(first, 185)) {
+  for (auto const& fn: std::span(entries).subspan(first, 185)) {
     if (fn.numeric != NumericBinding::none) {
       ++numeric;
       check(fn.leaf && !fn.direct);
@@ -728,12 +785,17 @@ void stage_bindings() {
     }
     if (fn.name == "ObjEnemyBossScene_GetInfo" || fn.name == "ObjCol_IsIntersected")
       check(fn.leaf && !fn.direct && fn.return_kind == engine::script::Kind::empty);
-    if (fn.name == "ObjEnemy_SetIntersectionCircleToShot" || fn.name == "ObjShot_SetIntersectionCircleA1" ||
-        fn.name == "ObjMove_SetPosition" || fn.name == "IsPermitPlayerShot") check(fn.direct);
+    if (
+      fn.name == "ObjEnemy_SetIntersectionCircleToShot"
+      || fn.name == "ObjShot_SetIntersectionCircleA1"
+      || fn.name == "ObjMove_SetPosition"
+      || fn.name == "IsPermitPlayerShot"
+    )
+      check(fn.direct);
   }
   check(numeric == 11 && patterns == 7);
   auto const path = std::filesystem::absolute("stage_bindings.dat");
-  std::ofstream(path, std::ios::binary) << "ArchiveFile" << std::string(9, '\0');
+  test_files::write(path, "ArchiveFile" + std::string(9, '\0'));
   stage.set_source(std::string("let a = 0;"));
   stage.compile_source_unit();
   check(!stage.is_error());
@@ -757,80 +819,106 @@ void stage_bindings() {
   check(ShotView(*world.get(), id).get_damage() == 2.75);
 }
 
-void reservation_lifetime(){
+void reservation_lifetime() {
   StgStageScriptObjectManager world(nullptr);
   world.set_max_object(3);
-  auto parent=world.insert_shot(0,true,.5);
-  auto child=world.insert_shot(0,false,.5);
-  auto pin=world.retain_item(parent);
-  ShotView(world,parent).add_shot(5,child,0,0);
+  auto parent = world.insert_shot(0, true, .5);
+  auto child  = world.insert_shot(0, false, .5);
+  auto pin    = world.retain_item(parent);
+  ShotView(world, parent).add_shot(5, child, 0, 0);
   world.delete_object(parent);
   check(world.is_shot_slot(child));
-  world.drop_item(parent,pin);
+  world.drop_item(parent, pin);
   world.compact_motion_bodies();
-  check(world.is_shot_slot(child)); // active-list pin still owns the parent
+  check(world.is_shot_slot(child));  // active-list pin still owns the parent
   world.clear_object();
-  parent=world.insert_shot(0,false,.5);
-  child=world.insert_shot(0,false,.5);
-  pin=world.retain_item(parent);
-  ShotView(world,parent).add_shot(0,child,0,0);
+  parent = world.insert_shot(0, false, .5);
+  child  = world.insert_shot(0, false, .5);
+  pin    = world.retain_item(parent);
+  ShotView(world, parent).add_shot(0, child, 0, 0);
   world.delete_object(parent);
   check(world.is_shot_slot(child));
-  world.drop_item(parent,pin);
+  world.drop_item(parent, pin);
   world.compact_motion_bodies();
   check(!world.is_shot_slot(child));
   world.clear_object();
-  parent=world.insert_shot(0,false,.5);
-  child=world.insert_shot(0,false,.5);
-  ShotView p(world,parent);
-  p.add_shot(0,child,0,0);
+  parent = world.insert_shot(0, false, .5);
+  child  = world.insert_shot(0, false, .5);
+  ShotView p(world, parent);
+  p.add_shot(0, child, 0, 0);
   world.delete_object(child);
-  auto skip=world.insert_shot(0,false,.5);
+  auto skip = world.insert_shot(0, false, .5);
   world.delete_object(skip);
-  check(world.insert_shot(0,false,.5)==child);
+  check(world.insert_shot(0, false, .5) == child);
   p.set_automatic_deletion(false);
   p.run_frame_step();
-  check(!ShotView(world,child).is_active());
-  p.add_shot(2,child,0,0);
+  check(!ShotView(world, child).is_active());
+  p.add_shot(2, child, 0, 0);
   world.delete_object(child);
-  skip=world.insert_shot(0,false,.5);world.delete_object(skip);
-  check(world.insert_shot(0,false,.5)==child);
+  skip = world.insert_shot(0, false, .5);
+  world.delete_object(skip);
+  check(world.insert_shot(0, false, .5) == child);
   world.delete_object(parent);
   check(world.is_shot_slot(child));
 }
 
-struct LoadTest final:game::ManagedScript{
-  explicit LoadTest(engine::runtime::ClientServices api=game::context().client):game::ManagedScript(api){type_script_=0;}
-  void enable_main_thread() { common_data_manager_ = std::make_unique<engine::runtime::ScriptCommonDataManager>(engine::runtime::client_thread_id()); }
-  void extra(){add_function("TestRand",Func_Rand,2);}
-  auto* vm(){return machine_;}
-  bool starting() const{return starting_.load(std::memory_order_acquire);}
+struct LoadTest final: game::ManagedScript {
+  explicit LoadTest(engine::runtime::ClientServices api = game::context().client): game::ManagedScript(api) {
+    type_script_ = 0;
+  }
+
+  void enable_main_thread() {
+    common_data_manager_ =
+      std::make_unique<engine::runtime::ScriptCommonDataManager>(engine::runtime::client_thread_id());
+  }
+
+  void extra() { add_function("TestRand", Func_Rand, 2); }
+
+  auto* vm() { return machine_; }
+
+  bool starting() const { return starting_.load(std::memory_order_acquire); }
 };
-struct LoadManager final:game::ScriptManager{
+
+struct LoadManager final: game::ScriptManager {
   engine::runtime::ClientServices api = game::context().client;
-  LoadManager(){make.emplace([this](int type){return Create(type);});}
-  std::shared_ptr<game::ManagedScript> Create(int){
-    auto child=std::make_unique<LoadTest>(api);
+
+  LoadManager() {
+    make.emplace([this](int type) { return make_script(type); });
+  }
+
+  std::shared_ptr<game::ManagedScript> make_script(int) {
+    auto child = std::make_unique<LoadTest>(api);
     child->set_script_manager(this);
     return child;
   }
 };
-void loading_contract(){
-  namespace fs=std::filesystem;
-  auto root=fs::path(engine::utility::PathProperty::GetModuleDirectory())/("load-contract-"+std::to_string(Clock::now().time_since_epoch().count()));
+
+void loading_contract() {
+  namespace fs = std::filesystem;
+  auto root    = fs::path(engine::utility::PathProperty::get_module_directory())
+               / ("load-contract-" + std::to_string(Clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
-  engine::runtime::VfsHost files(engine::utility::PathProperty::get_unique(engine::utility::PathProperty::GetModuleDirectory()));
+  engine::runtime::VfsHost files(
+    engine::utility::PathProperty::get_unique(engine::utility::PathProperty::get_module_directory())
+  );
   check(!files.closed() && files.idle());
   game::Services device;
-  device.client.files = &files;
+  device.client.files             = &files;
   device.client.hooks.object_leaf = game::object_leaf;
-  device.client.error = [](std::wstring const& text) { std::fwprintf(stderr, L"%ls\n",text.c_str()); };
+  device.client.error.emplace([](std::wstring const& text) {
+    std::print(stderr, "{}\n", engine::text::to_utf8(text).value_or("<invalid UTF-16>"));
+  });
   game::SessionScope scope(device);
-  LoadManager manager;
-  auto a=root/"a.dnh",b=root/"b.dnh",inc=root/"inc.txt";
-  std::ofstream(b)<<"@Initialize {SetScriptResult(42);}\n";
-  std::ofstream(a)<<"@Loading {SetCommonData(\"bg\",1);let id=LoadScriptInThread(\""<<b.generic_string()<<"\" );StartScript(id);SetScriptResult(GetScriptResult(id));}\n";
-  auto first=manager.Create(0);
+  LoadManager        manager;
+  auto               a = root / "a.dnh", b = root / "b.dnh", inc = root / "inc.txt";
+  test_files::write(b, "@Initialize {SetScriptResult(42);}\n");
+  test_files::write(
+    a,
+    "@Loading {SetCommonData(\"bg\",1);let id=LoadScriptInThread(\""
+      + b.generic_string()
+      + "\" );StartScript(id);SetScriptResult(GetScriptResult(id));}\n"
+  );
+  auto first = manager.make_script(0);
   check(!first->request_event(1).has_data());
   static_cast<LoadTest*>(first.get())->enable_main_thread();
   auto* common = first->get_common_data_manager();
@@ -843,83 +931,87 @@ void loading_contract(){
   }
   files.wait();
   check(common->exclusive_main_thread());
-  if(manager.is_error())std::fwprintf(stderr,L"%ls\n",manager.load_error().c_str());
+  if (manager.is_error())
+    std::print(stderr, "{}\n", engine::text::to_utf8(manager.load_error()).value_or("<invalid UTF-16>"));
   check(common->get_data("")->get_value("bg").as_real() == 1);
-  check(!manager.is_error()&&first->is_load()&&first->get_result_value().as_real()==42);
-  std::ofstream(b)<<"@Initialize {RaiseError(\"init failure\");}\n";
-  auto failing=manager.Create(0);
-  auto bad_id=manager.load_script_file(b.wstring(),failing);
-  std::thread init([&]{ manager.start_loaded_script(bad_id); });
+  check(!manager.is_error() && first->is_load() && first->get_result_value().as_real() == 42);
+  test_files::write(b, "@Initialize {RaiseError(\"init failure\");}\n");
+  auto        failing = manager.make_script(0);
+  auto        bad_id  = manager.load_script_file(b.wstring(), failing);
+  std::thread init([&] { manager.start_loaded_script(bad_id); });
   init.join();
   check(failing->is_error() && failing->error_message_text().contains(L"init failure"));
   check(manager.is_error() && !static_cast<LoadTest*>(failing.get())->starting());
-  for(int bad:{-1,INT_MAX}){
-    check(!first->set_argument_value({}, bad));
+  for (int bad: {-1, INT_MAX}) { check(!first->set_argument_value({}, bad)); }
+  auto   data = common->get_data(common->get_default_area_name());
+  double pair[]{1., 2.};
+  auto   values = first->create_real_array_value(pair);
+  data->set_value("key", values);
+  pair[1]   = 9.;
+  auto next = first->create_real_array_value(pair);
+  check(next.index_as_array(1).as_real() == 9. && values.index_as_array(1).as_real() == 2.);
+  auto* types = engine::runtime::ScriptClientBase::get_default_script_type_manager();
+  check(types->get_array_type(types->get_char_type()) == types->get_string_type());
+  for (auto* element: {types->get_real_type(), types->get_boolean_type(), types->get_string_type()}) {
+    auto* cached = types->get_array_type(element);
+    check(cached && types->get_array_type(element) == cached && types->get_array_type(cached) != cached);
   }
-  auto data=common->get_data(common->get_default_area_name());
-  double pair[]{1.,2.};
-  auto values=first->create_real_array_value(pair);
-  data->set_value("key",values);
-  pair[1]=9.;
-  auto next=first->create_real_array_value(pair);
-  check(next.index_as_array(1).as_real()==9.&&values.index_as_array(1).as_real()==2.);
-  auto* types=engine::runtime::ScriptClientBase::get_default_script_type_manager();
-  check(types->get_array_type(types->get_char_type())==types->get_string_type());
-  for(auto* element:{types->get_real_type(),types->get_boolean_type(),types->get_string_type()}){
-    auto* cached=types->get_array_type(element);
-    check(cached&&types->get_array_type(element)==cached&&types->get_array_type(cached)!=cached);
-  }
-  std::thread reader([&]{for(int i=0;i<1000;++i){
-    auto value=data->get_value("key");
-    check(value.index_as_array(1).as_real()==2.);
-    value.unique();
-  }});
-  for(int i=0;i<1000;++i)data->set_value("key",values);
+  std::thread reader([&] {
+    for (int i = 0; i < 1000; ++i) {
+      auto value = data->get_value("key");
+      check(value.index_as_array(1).as_real() == 2.);
+      value.unique();
+    }
+  });
+  for (int i = 0; i < 1000; ++i) data->set_value("key", values);
   reader.join();
-  auto worker=manager.Create(0);
+  auto worker = manager.make_script(0);
   worker->set_source(std::string("@Loading {SetScriptResult(rand(0,1));}"));
   worker->compile_source_unit();
-  std::thread denied([&]{ check(!worker->Run("Loading") && worker->is_error()); });
+  std::thread denied([&] { check(!worker->run_script("Loading") && worker->is_error()); });
   denied.join();
-  check(!worker->get_result_value().has_data()&&static_cast<LoadTest*>(worker.get())->vm()->get_error());
-  auto write=[&](fs::path const& p,char16_t digit){
-    std::u16string content=u"\ufefflet x=";
-    content+=digit;content+=u";\n";
-    std::ofstream(p,std::ios::binary).write(reinterpret_cast<char const*>(content.data()),content.size()*2);
+  check(!worker->get_result_value().has_data() && static_cast<LoadTest*>(worker.get())->vm()->get_error());
+  auto write = [&](fs::path const& p, char16_t digit) {
+    std::u16string content = u"\ufefflet x=";
+    content               += digit;
+    content               += u";\n";
+    test_files::write(p, std::as_bytes(std::span(content)));
   };
-  write(inc,u'1');
-  auto stamp=fs::last_write_time(inc);
-  std::ofstream(a)<<"#include \"./inc.txt\"\n@Initialize {SetScriptResult(x);}\n";
-  std::shared_ptr<engine::runtime::ScriptEngineCache> cache=std::make_unique<engine::runtime::ScriptEngineCache>();
-  auto compile=[&](bool extra,double expected,bool hit=false){
+  write(inc, u'1');
+  auto stamp = fs::last_write_time(inc);
+  test_files::write(a, "#include \"./inc.txt\"\n@Initialize {SetScriptResult(x);}\n");
+  std::shared_ptr<engine::runtime::ScriptEngineCache> cache   = std::make_unique<engine::runtime::ScriptEngineCache>();
+  auto                                                compile = [&](bool extra, double expected, bool hit = false) {
     LoadTest script;
-    if(extra)script.extra();
+    if (extra) script.extra();
     script.set_script_engine_cache(cache);
     script.set_source_from_file(a.wstring());
-    check((script.compiled_engine()->compiled_engine()!=NULL)==hit);
-    script.compile_source_unit();script.Run("Initialize");
-    check(script.get_result_value().as_real()==expected);
+    check((script.compiled_engine()->compiled_engine() != NULL) == hit);
+    script.compile_source_unit();
+    script.run_script("Initialize");
+    check(script.get_result_value().as_real() == expected);
     return script.compiled_engine();
   };
-  auto old=compile(false,1.);
-  check(compile(false,1.,true)==old);
-  check(compile(true,1.)!=old);
-  auto temp=root/"replacement";
-  write(temp,u'2');fs::last_write_time(temp,stamp);
-  auto length=unsigned(fs::file_size(inc));
-  auto key=engine::utility::PathProperty::get_unique(inc.wstring());
+  auto old = compile(false, 1.);
+  check(compile(false, 1., true) == old);
+  check(compile(true, 1.) != old);
+  auto temp = root / "replacement";
+  write(temp, u'2');
+  fs::last_write_time(temp, stamp);
+  auto                          length = unsigned(fs::file_size(inc));
+  auto                          key    = engine::utility::PathProperty::get_unique(inc.wstring());
   engine::runtime::IncludeBatch inspect;
-  check(files.cached(key,length,inspect).has_value());
-  check(engine::io::replace(temp.native(),inc.native()).has_value());
-  check(!files.cached(key,length,inspect));
-  auto changed=compile(true,2.);
-  check(compile(true,2.,true)==changed);
-  auto original_time=fs::last_write_time(a);
-  std::ofstream(temp)<<"#include \"./inc.txt\"\n@Initialize {SetScriptResult(3);}\n";
-  fs::last_write_time(temp,original_time);
-  check(fs::file_size(temp)==fs::file_size(a));
-  check(engine::io::replace(temp.native(),a.native()).has_value());
-  compile(true,3.);
+  check(files.cached(key, length, inspect).has_value());
+  check(engine::io::replace(temp.native(), inc.native()).has_value());
+  check(!files.cached(key, length, inspect));
+  auto changed = compile(true, 2.);
+  check(compile(true, 2., true) == changed);
+  auto original_time = fs::last_write_time(a);
+  test_files::write(temp, "#include \"./inc.txt\"\n@Initialize {SetScriptResult(3);}\n");
+  fs::last_write_time(temp, original_time);
+  check(fs::file_size(temp) == fs::file_size(a));
+  check(engine::io::replace(temp.native(), a.native()).has_value());
+  compile(true, 3.);
   files.shutdown();
   fs::remove_all(root);
 }
@@ -1033,36 +1125,41 @@ void schedule(engine::jobs::JobSystem& jobs) {
 void queries(engine::jobs::JobSystem& jobs, bool bench) {
   engine::simd::Plan plan;
   check(plan.select("auto"));
-  game::Services api; api.plan=plan; api.jobs=&jobs; game::SessionScope scope(api);
-  Scene             scene(4096);
+  game::Services api;
+  api.plan = plan;
+  api.jobs = &jobs;
+  game::SessionScope scope(api);
+  Scene              scene(4096);
   for (std::size_t i = 0; i < scene.shots.size(); ++i) {
     auto& b = scene.state[i];
     static_cast<Ball*>(scene.shots[i].get())->place(b.x, b.y, 3.);
   }
-  for(unsigned rows:{1u,2u,8u,16u,32u,64u,128u}){
+  for (unsigned rows: {1u, 2u, 8u, 16u, 32u, 64u, 128u}) {
     std::vector<int> expected;
-    for(auto pitch:{0.,21.,32.}){
-      collision::Frame frame({640,480},pitch);
-      for(unsigned i=0;i<rows;++i){
-        auto& c=static_cast<Ball*>(scene.probes[i%scene.probes.size()].get())->get_circle();
-        check(frame.push_circle(player_enemy,collision::Side::a,{c.x_value(),c.y_value(),c.get_r()},{i}).valid());
+    for (auto pitch: {0., 21., 32.}) {
+      collision::Frame frame({640, 480}, pitch);
+      for (unsigned i = 0; i < rows; ++i) {
+        auto& c = static_cast<Ball*>(scene.probes[i % scene.probes.size()].get())->get_circle();
+        check(frame.push_circle(player_enemy, collision::Side::a, {c.x_value(), c.y_value(), c.get_r()}, {i}).valid());
       }
-      for(Id i=0;i<scene.state.size();++i){
-        auto const& b=scene.state[i];
-        check(frame.push_circle(player_enemy,collision::Side::b,{b.x,b.y,3.},{i}).valid());
+      for (Id i = 0; i < scene.state.size(); ++i) {
+        auto const& b = scene.state[i];
+        check(frame.push_circle(player_enemy, collision::Side::b, {b.x, b.y, 3.}, {i}).valid());
       }
       std::vector<double> times;
-      for(int r=0;r<(bench?33:2);++r){
-        auto& seen=scene.observer->seen;
+      for (int r = 0; r < (bench ? 33 : 2); ++r) {
+        auto& seen = scene.observer->seen;
         seen.clear();
-        auto t=Clock::now();
-        frame.run(player_enemy,plan,[&](auto,auto shot){seen.push_back(int(shot.id));},[](auto){return true;},[]{return 0;});
-        if(r)times.push_back(std::chrono::duration<double,std::micro>(Clock::now()-t).count());
-        if(expected.empty())expected=seen;
-        check(!expected.empty()&&expected==seen);
+        auto t = Clock::now();
+        frame.run(player_enemy, plan, [&](auto, auto shot) { seen.push_back(int(shot.id)); }, [](auto) {
+          return true;
+        }, [] { return 0; });
+        if (r) times.push_back(std::chrono::duration<double, std::micro>(Clock::now() - t).count());
+        if (expected.empty()) expected = seen;
+        check(!expected.empty() && expected == seen);
       }
       std::ranges::sort(times);
-      std::printf("query %u %.0f %.3f\n",rows,pitch,times[times.size()/2]);
+      std::print("query {:d} {:.0f} {:.3f}\n", rows, pitch, times[times.size() / 2]);
     }
   }
 }
@@ -1130,10 +1227,10 @@ void semantic(Id n, unsigned samples) {
     }
   }
   for (auto& t: trials) {
-    std::printf("semantic_us %u %s", n, engine::simd::name(t.plan.level()).data());
+    std::print("semantic_us {:d} {}", n, engine::simd::name(t.plan.level()).data());
     for (auto& times: t.times) {
       std::ranges::sort(times);
-      std::printf(" %.3f", times[samples / 2]);
+      std::print(" {:.3f}", times[samples / 2]);
     }
     std::puts("");
   }
@@ -1224,10 +1321,12 @@ void kernels(Id n, bool shared) {
     }
   }
   for (auto& t: trials) {
-    std::printf("kernels_us %u %s %s", n, shared ? "shared" : "continuous", engine::simd::name(t->plan.level()).data());
+    std::print(
+      "kernels_us {:d} {} {}", n, shared ? "shared" : "continuous", engine::simd::name(t->plan.level()).data()
+    );
     for (auto& series: t->samples) {
       std::ranges::sort(series);
-      std::printf(" %.3f", series[series.size() / 2]);
+      std::print(" {:.3f}", series[series.size() / 2]);
     }
     std::puts("");
   }
@@ -1235,7 +1334,7 @@ void kernels(Id n, bool shared) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc>1 && std::string_view(argv[1])=="--stg-registry") {
+  if (argc > 1 && std::string_view(argv[1]) == "--stg-registry") {
     std::puts("surface,index,name,arity,leaf,numeric,direct,literal,value,kind,dialects");
     RegistryProbe<StgControlScript>{}.dump("Control", 103);
     RegistryProbe<StgPackageScript>{}.dump("Package", 16);
@@ -1265,12 +1364,15 @@ int main(int argc, char** argv) {
   lifetime();
   using enum engine::world::Beam;
   enemy_points();
-  for(auto form:{normal, loose, straight, curve}) retained_contact(form);
-  for(auto form:{loose, straight, curve}) laser_motion(form);
+  for (auto form: {normal, loose, straight, curve}) retained_contact(form);
+  for (auto form: {loose, straight, curve}) laser_motion(form);
   engine::jobs::JobSystem jobs;
   check(bool(jobs.start()));
   {
-    game::Services api; api.plan={}; api.jobs=&jobs; game::SessionScope scope(api);
+    game::Services api;
+    api.plan = {};
+    api.jobs = &jobs;
+    game::SessionScope scope(api);
     callbacks();
   }
   schedule(jobs);

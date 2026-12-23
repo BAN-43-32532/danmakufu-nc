@@ -67,7 +67,7 @@ auto ScriptUnit::build(ScriptBuild request) -> bool {
   return true;
 }
 
-ScriptHost::ScriptHost(VfsHost* files): files_(files), root_(utility::PathProperty::GetModuleDirectory()) {}
+ScriptHost::ScriptHost(VfsHost* files): files_(files), root_(utility::PathProperty::get_module_directory()) {}
 
 auto ScriptHost::operator()(std::wstring const& path, std::optional<unsigned> size)
   -> std::expected<script::IncludeInput, script::ReadError> {

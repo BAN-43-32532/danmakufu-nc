@@ -475,21 +475,23 @@ class ScriptRegistry {
     Hooks::publish(owner);
   }
 
-  auto start(Id id, bool worker, auto&& load, auto&& initialize) -> void {
+  // Boss data is queried before Initialize. A loader may need to claim its own
+  // queued dependency, but must never block on its own Loading event.
+  [[nodiscard]] auto await_load(Id id, bool worker, auto&& load) -> Owner {
     Owner        owner;
     std::wstring path;
     {
-      std::lock_guard guard(mutex_);
-      auto            it = loads_.find(id);
-      if (it == loads_.end()) return;
+      std::scoped_lock guard(mutex_);
+      auto             it = loads_.find(id);
+      if (it == loads_.end()) return lookup(id);
       auto& slot = it->second;
       owner      = slot.owner;
-      if (worker && !Hooks::loaded(owner)) {
+      if (!Hooks::loaded(owner)) {
         if (slot.loader == std::this_thread::get_id()) {
           error_ = L"Circular script load";
-          return;
+          return {};
         }
-        if (!slot.path.empty()) {
+        if (worker && !slot.path.empty()) {
           slot.loader = std::this_thread::get_id();
           path.swap(slot.path);
         }
@@ -497,9 +499,18 @@ class ScriptRegistry {
     }
     if (!path.empty()) load(std::move(path), owner);
     Hooks::wait(owner);
+    std::scoped_lock guard(mutex_);
+    return lookup(id) == owner ? owner : Owner{};
+  }
+
+  auto start(Id id, bool worker, auto&& load, auto&& initialize) -> void {
+    auto owner = await_load(id, worker, load);
+    if (!owner) return;
     {
       std::lock_guard guard(mutex_);
-      if (!loads_.erase(id)) return;
+      auto            it = loads_.find(id);
+      if (it == loads_.end() || it->second.owner != owner) return;
+      loads_.erase(it);
       Hooks::starting(owner, worker);
       if (worker) starting_.push_back(owner);
       else running_.push_back(owner);

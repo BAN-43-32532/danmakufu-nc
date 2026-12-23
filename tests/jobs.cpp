@@ -9,7 +9,7 @@ using namespace engine::jobs;
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::fprintf(stderr, "jobs test failed at %u\n", loc.line());
+    std::print(stderr, "jobs test failed at {:d}\n", loc.line());
     std::abort();
   }
 }
@@ -180,9 +180,9 @@ int main() {
   check(!pool.post_loading([] {}) && pool.is_loading_idle());
   check(pool.start().has_value() && !pool.start());
   auto const t = pool.telemetry();
-  std::printf(
-    "logical_cores=%u performance_cores=%u efficiency_classes=%u compute_workers=%u qos_applied=%d "
-    "pcore_bias_applied=%d\n",
+  std::print(
+    "logical_cores={:d} performance_cores={:d} efficiency_classes={:d} compute_workers={:d} qos_applied={:d} "
+    "pcore_bias_applied={:d}\n",
     t.logical_cores,
     t.performance_cores,
     t.efficiency_classes,
@@ -200,8 +200,8 @@ int main() {
   }
   pool.wait_loading_idle();
   auto const stats = pool.telemetry();
-  std::printf(
-    "loading_completed=%llu compute_completed=%llu loading_pending=%llu\n",
+  std::print(
+    "loading_completed={:d} compute_completed={:d} loading_pending={:d}\n",
     stats.loading_completed,
     stats.compute_completed,
     stats.loading_pending

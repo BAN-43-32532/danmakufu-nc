@@ -29,6 +29,10 @@ struct PacingTelemetry {
   double ewma_step_ns{}, production{};
 };
 
+struct RetirementLoad {
+  std::size_t produced{}, ready_pending{}, waiting_fence{}, cooling{};
+};
+
 class BacklogPacer {
   PacingPolicy    policy_;
   PacingTelemetry stats_;
@@ -63,14 +67,8 @@ class BacklogPacer {
     return {};
   }
 
-  // The counts follow the public per-frame contract. Keep their units explicit at call sites.
-  auto on_frame_begin(
-    std::size_t produced,
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-    std::size_t ready_pending,
-    std::size_t waiting_fence,
-    std::size_t cooling = 0
-  ) noexcept -> void {
+  auto on_frame_begin(RetirementLoad load) noexcept -> void {
+    auto const [produced, ready_pending, waiting_fence, cooling] = load;
     ++frame_;
     auto& s = stats_;
     if (ready_pending < s.pending) discard(s.pending - ready_pending);

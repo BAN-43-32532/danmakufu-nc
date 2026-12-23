@@ -2,6 +2,7 @@ module;
 #include <cassert>
 module dnc.engine.script.vm;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.math;
 import dnc.engine.assets.unicode;
 import dnc.engine.sim.world;
@@ -14,24 +15,36 @@ struct PhaseScope {
   std::uint8_t      previous{};
 
   PhaseScope(VmObserver const& hooks, VmPhase phase): observer(hooks), enabled(hooks.profiling()) {
-    if (enabled && observer.enter_phase) previous = observer.enter_phase(phase);
+    if (enabled && observer.enter_phase) previous = (*observer.enter_phase)(phase);
   }
 
+  PhaseScope(PhaseScope const&)                    = delete;
+  PhaseScope(PhaseScope&&)                         = delete;
+  auto operator=(PhaseScope const&) -> PhaseScope& = delete;
+  auto operator=(PhaseScope&&) -> PhaseScope&      = delete;
+
   ~PhaseScope() {
-    if (enabled && observer.leave_phase) observer.leave_phase(previous);
+    if (enabled && observer.leave_phase) (*observer.leave_phase)(previous);
   }
 };
 
 struct StartupScope {
-  VmObserver const* observer;
+  Callback<void(bool)> const* notify{};
 
-  StartupScope(VmObserver const& hooks, bool requested):
-    observer(requested && hooks.startup && hooks.profiling() ? &hooks : nullptr) {
-    if (observer) observer->startup(true);
+  StartupScope(VmObserver const& hooks, bool requested) {
+    if (requested && hooks.startup && hooks.profiling()) {
+      notify = std::addressof(*hooks.startup);
+      (*notify)(true);
+    }
   }
 
+  StartupScope(StartupScope const&)                    = delete;
+  StartupScope(StartupScope&&)                         = delete;
+  auto operator=(StartupScope const&) -> StartupScope& = delete;
+  auto operator=(StartupScope&&) -> StartupScope&      = delete;
+
   ~StartupScope() {
-    if (observer) observer->startup(false);
+    if (notify) (*notify)(false);
   }
 };
 
@@ -43,12 +56,17 @@ struct Dispatch {
 
   Dispatch(VmObserver const& hooks, unsigned opcode): observer(hooks), op(opcode) {
     if constexpr (Enabled)
-      if (observer.begin_dispatch) start = observer.begin_dispatch();
+      if (observer.begin_dispatch) start = (*observer.begin_dispatch)();
   }
+
+  Dispatch(Dispatch const&)                    = delete;
+  Dispatch(Dispatch&&)                         = delete;
+  auto operator=(Dispatch const&) -> Dispatch& = delete;
+  auto operator=(Dispatch&&) -> Dispatch&      = delete;
 
   ~Dispatch() {
     if constexpr (Enabled)
-      if (observer.end_dispatch) observer.end_dispatch(op, start);
+      if (observer.end_dispatch) (*observer.end_dispatch)(op, start);
   }
 };
 }  // namespace
@@ -860,7 +878,7 @@ double region_leaf(Batch* packet, unsigned ordinal, double const* args, int line
   auto const id       = static_cast<NumericBinding>(ordinal & 255u);
   auto*      profile  = site.profile;
   *site.line          = line;
-  auto const previous = profile && profile->begin_binding ? profile->begin_binding() : std::uint8_t{};
+  auto const previous = profile && profile->begin_binding ? (*profile->begin_binding)() : std::uint8_t{};
   bool const binary   = id == NumericBinding::min
                      || id == NumericBinding::max
                      || id == NumericBinding::atan2
@@ -870,7 +888,7 @@ double region_leaf(Batch* packet, unsigned ordinal, double const* args, int line
   packet->failed      = site.machine->get_error() || site.machine->get_stopped();
   if (profile) {
     if (profile->end_binding)
-      profile->end_binding(
+      (*profile->end_binding)(
         !site.guard.rejected() && profile->detail() ? &site.leaf_name(ordinal & 255u) : nullptr, previous
       );
   }
@@ -918,11 +936,11 @@ struct NativeCalls {
     vm.error_line    = vm.engine->program.code[pc].line;
     vm.native_pc_    = pc + 1;
     Result     result{};
-    auto const previous = profile && profile->begin_binding ? profile->begin_binding() : std::uint8_t{};
+    auto const previous = profile && profile->begin_binding ? (*profile->begin_binding)() : std::uint8_t{};
     if (target->effects.barrier()) site.guard.reset();
     result = call(site, *target);
     if (profile) [[unlikely]] {
-      if (profile->end_binding) profile->end_binding(&target->name, previous);
+      if (profile->end_binding) (*profile->end_binding)(&target->name, previous);
     }
     vm.native_pc_ = ~0u;
     if (!vm.get_stopped()) vm.resuming = false;
@@ -1090,8 +1108,8 @@ void CompiledScript::link(bool cached) {
     default: break;
     }
   }
-  auto const& observer = hooks_.observer;
-  if (observer.profiling() && observer.record_compile_stats) observer.record_compile_stats(program, cached);
+  auto const& observer = hooks_.observer();
+  if (observer.profiling() && observer.record_compile_stats) (*observer.record_compile_stats)(program, cached);
 }
 
 static auto resolve_symbols(Options mode, VmObserver const& observer) {
@@ -1114,7 +1132,7 @@ static auto resolve_symbols(Options mode, VmObserver const& observer) {
 
 void CompiledScript::prime_cache() {
   if (!Installation::active_) return;
-  auto const& observer  = Installation::active_->hooks_.observer;
+  auto const& observer  = Installation::active_->hooks_.observer();
   auto&       options   = Installation::active_->runtime_.options;
   auto const& directory = Installation::active_->runtime_.directory;
   options               = resolve_symbols(options, observer);
@@ -1154,7 +1172,7 @@ auto CompiledScript::compile(
 auto CompiledScript::build(std::span<char const> source, std::span<NativeFunction const> functions, Cache cache)
   -> void {
   auto const  count    = functions.size();
-  auto const& observer = hooks_.observer;
+  auto const& observer = hooks_.observer();
   main_block           = nullptr;
   auto mode            = Installation::active_ ? Installation::active_->runtime_.options : Options{};
   if (!mode.symbols.numeric_bridge) mode = resolve_symbols(std::move(mode), observer);
@@ -1287,7 +1305,7 @@ auto CompiledScript::build(std::span<char const> source, std::span<NativeFunctio
       cache.write(program);
     }
     if (jit != Jit::off) native.mark(program);
-    if (observer.profiling() && observer.record_native) observer.record_native(native.stats());
+    if (observer.profiling() && observer.record_native) (*observer.record_native)(native.stats());
   };
   if (cached) {
     PhaseScope timer(observer, VmPhase::cache);
@@ -1324,7 +1342,7 @@ VirtualMachine::environment* VirtualMachine::new_environment(environment* parent
   auto* result = arena.acquire();
   if (!parent) first_using_environment = result;
   result->inherit(parent, b->level, first_using_environment);
-  if (!engine->hooks_.observer.ordered()) result->reserve_locals(b->local_slots);
+  if (!engine->hooks_.observer().ordered()) result->reserve_locals(b->local_slots);
   result->ref_count  = 1;
   result->sub        = b;
   result->ip         = 0;
@@ -1334,12 +1352,12 @@ VirtualMachine::environment* VirtualMachine::new_environment(environment* parent
 
 void VirtualMachine::run() {
   if (first_using_environment) return;
-  PhaseScope timer(engine->hooks_.observer, VmPhase::bytecode);
+  PhaseScope timer(engine->hooks_.observer(), VmPhase::bytecode);
   if (b_terminate) return;
 
   assert(!error);
   if (first_using_environment == nullptr) {
-    StartupScope startup(engine->hooks_.observer, true);
+    StartupScope startup(engine->hooks_.observer(), true);
     error_line = -1;
     threads.clear();
     threads.insert(0, new_environment(nullptr, engine->main_block));
@@ -1353,7 +1371,7 @@ void VirtualMachine::run() {
 }
 
 void VirtualMachine::resume() {
-  PhaseScope timer(engine->hooks_.observer, VmPhase::bytecode);
+  PhaseScope timer(engine->hooks_.observer(), VmPhase::bytecode);
   if (b_terminate) return;
 
   assert(!error);
@@ -1366,14 +1384,14 @@ void VirtualMachine::resume() {
 
 void VirtualMachine::call(std::string_view event_name, CompiledScript::block* event) {
   StartupScope startup(
-    engine->hooks_.observer, !event_name.empty() && (event_name == "Initialize" || event_name == "Loading")
+    engine->hooks_.observer(), !event_name.empty() && (event_name == "Initialize" || event_name == "Loading")
   );
   if (!event) {
     auto it = engine->events.find(event_name);
     if (it == engine->events.end()) return;
     event = it->second;
   }
-  PhaseScope timer(engine->hooks_.observer, VmPhase::bytecode);
+  PhaseScope timer(engine->hooks_.observer(), VmPhase::bytecode);
   if (b_terminate || !event) return;
   assert(!error && !stopped);
   if (!first_using_environment) run();
@@ -1416,7 +1434,7 @@ void VirtualMachine::advance(bool profiling) {
   assert(first_using_environment);
   auto const& globals     = first_using_environment->variables;
   auto        native_view = engine->native.snapshot();
-  auto const& observer    = engine->hooks_.observer;
+  auto const& observer    = engine->hooks_.observer();
   auto        step        = [&]<bool observe, bool traced>() {
     // Elided scheduler positions exist only until the caller returns. A queued
     // child resumes later with its physical index, even if it captured the caller.
@@ -1437,7 +1455,7 @@ void VirtualMachine::advance(bool profiling) {
             if (op.command == pc_push_value)
               pc += static_cast<unsigned>(2 * engine->program.literals[op.operand].numbers.size());
         }
-        observer.order_mark_task(current_thread_index + elided, pc);
+        (*observer.order_mark_task)(current_thread_index + elided, pc);
         entering_function = false;
       }
       if (current->ip >= body.size()) {
@@ -1541,7 +1559,7 @@ void VirtualMachine::advance(bool profiling) {
               }
             }
             if constexpr (traced)
-              if (profile->native_step && (span.resume != ~0u || span.consumed)) profile->native_step(dispatch.op);
+              if (profile->native_step && (span.resume != ~0u || span.consumed)) (*profile->native_step)(dispatch.op);
             if (packet.local_count > locals.length) locals.length = packet.local_count;
             if (packet.failed) {
               auto const begin = static_cast<unsigned>(body.data() - engine->program.code.data());
@@ -1551,13 +1569,13 @@ void VirtualMachine::advance(bool profiling) {
             if (span.resume != ~0u) {
               ip = span.resume;
               if constexpr (traced)
-                if (profile->native_hit) profile->native_hit(1);
+                if (profile->native_hit) (*profile->native_hit)(1);
               continue;
             }
             if (span.consumed) {
               ip += span.consumed;
               if constexpr (traced)
-                if (profile->native_hit) profile->native_hit(1);
+                if (profile->native_hit) (*profile->native_hit)(1);
               if (
                 ip < body.size()
                 && body[ip].arg == span.produced
@@ -1570,12 +1588,12 @@ void VirtualMachine::advance(bool profiling) {
                 auto const& call    = body[ip++];
                 auto const  id      = static_cast<NumericBinding>(call.numeric - first_leaf);
                 error_line          = call.line;
-                auto const previous = profile && profile->begin_binding ? profile->begin_binding() : std::uint8_t{};
+                auto const previous = profile && profile->begin_binding ? (*profile->begin_binding)() : std::uint8_t{};
                 auto const out = id <= NumericBinding::atan2
                                  ? evaluate_numeric(id, packet.results[0], span.produced == 2 ? packet.results[1] : 0.)
                                  : callsite.object_leaf(id, data, packet.results.data(), nullptr, 0);
                 if (profile) {
-                  if (profile->end_binding) profile->end_binding(&engine->targets[call.operand]->name, previous);
+                  if (profile->end_binding) (*profile->end_binding)(&engine->targets[call.operand]->name, previous);
                 }
                 if (call.command == pc_call_and_push_result) {
                   if (id == NumericBinding::deleted) current->stack.push_back(ScriptValue(&bool_descriptor, out != 0.));
@@ -1670,11 +1688,11 @@ void VirtualMachine::advance(bool profiling) {
               auto const   id     = static_cast<NumericBinding>(body[ip].numeric - first_leaf);
               double const input  = lhs->number();
               error_line          = body[ip].line;
-              auto const previous = profile && profile->begin_binding ? profile->begin_binding() : std::uint8_t{};
+              auto const previous = profile && profile->begin_binding ? (*profile->begin_binding)() : std::uint8_t{};
               auto const out      = id <= NumericBinding::atan2 ? evaluate_numeric(id, input, 0.)
                                                                 : callsite.object_leaf(id, data, &input, nullptr, 0);
               if (profile) {
-                if (profile->end_binding) profile->end_binding(&engine->targets[body[ip].operand]->name, previous);
+                if (profile->end_binding) (*profile->end_binding)(&engine->targets[body[ip].operand]->name, previous);
               }
               ++ip;
               if (id == NumericBinding::deleted) {
@@ -1847,12 +1865,12 @@ slow_operand:
                 ++n;
               }
               if (n == c->arg) {
-                auto const previous = profile && profile->begin_binding ? profile->begin_binding() : std::uint8_t{};
+                auto const previous = profile && profile->begin_binding ? (*profile->begin_binding)() : std::uint8_t{};
                 auto const out      = id <= NumericBinding::atan2
                                       ? evaluate_numeric(id, n ? cells[0] : 0., n == 2 ? cells[1] : 0.)
                                       : callsite.object_leaf(id, data, cells, nullptr, 0);
                 if (profile) {
-                  if (profile->end_binding) profile->end_binding(&engine->targets[c->operand]->name, previous);
+                  if (profile->end_binding) (*profile->end_binding)(&engine->targets[c->operand]->name, previous);
                 }
                 current_stack->length -= n;
                 if (c->command == pc_call_and_push_result) {
@@ -1978,7 +1996,7 @@ slow:
             if (target->func != nullptr) {
               ScriptValue* argv     = c->arg ? current_stack->at + current_stack->length - c->arg : nullptr;
               bool const   timed    = traced && target->external_binding;
-              auto const   previous = timed && profile->begin_binding ? profile->begin_binding() : std::uint8_t{};
+              auto const   previous = timed && profile->begin_binding ? (*profile->begin_binding)() : std::uint8_t{};
               // Only explicitly registered leaf bindings may bypass the VM ABI.
               // These cannot yield, resize the operand stack or reenter a script.
               auto const   id       = target->numeric;
@@ -2004,7 +2022,7 @@ slow:
               }
               if (!direct) ret = target->func(this, static_cast<int>(c->arg), argv);
               if (timed) [[unlikely]] {
-                if (profile->end_binding) profile->end_binding(&target->name, previous);
+                if (profile->end_binding) (*profile->end_binding)(&target->name, previous);
               }
               if (stopped) {
                 ip = --current->ip;
@@ -2259,7 +2277,7 @@ slow:
                     else sources[j]->write_index(dest.index, ScriptValue(&real_descriptor, cells[j]));
                   }
                   if constexpr (traced)
-                    if (profile->native_hit) profile->native_hit(static_cast<unsigned>(run));
+                    if (profile->native_hit) (*profile->native_hit)(static_cast<unsigned>(run));
                   if (trace->suspend) {
                     error_line            = body[c->operand - 2].line;
                     current_thread_index -= run - 1;

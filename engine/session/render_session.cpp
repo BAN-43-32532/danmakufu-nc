@@ -46,7 +46,7 @@ auto RenderSession::start() -> bool {
   output                      = {};
   current                     = {};
   device_owner_->reset();
-  auto const profile = hooks_.profiling();
+  auto const profile = hooks_.profiling && (*hooks_.profiling)();
   auto       begin   = profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   auto       record  = [&](char const* phase) {
     if (!profile) return;
@@ -64,13 +64,14 @@ auto RenderSession::start() -> bool {
     if (!ok) {
       auto message = std::string("Backend initialization failed: ") + backend_type::backend_name.data();
       io::diagnostic(std::format("{} (hr=0x{:08x})\n", message.c_str(), unsigned(candidate->telemetry().last_hresult)));
-      hooks_.message(message, true);
+      if (hooks_.message) (*hooks_.message)(message, true);
       return ok;
     }
-    hooks_.message(
-      std::format("backend_actual={} adapter=[{}]", backend_type::backend_name, candidate->telemetry().adapter_name),
-      false
-    );
+    if (hooks_.message)
+      (*hooks_.message)(
+        std::format("backend_actual={} adapter=[{}]", backend_type::backend_name, candidate->telemetry().adapter_name),
+        false
+      );
     device_owner_->install(std::move(candidate));
     return {};
   };
@@ -80,18 +81,18 @@ auto RenderSession::start() -> bool {
   auto       result = graphics_backends::select_and_run(request.name, device, attempt, direct);
   if (!result && !request.strict && request.name != "auto" && !request.name.empty()) {
     io::diagnostic(std::format("Configured backend {} unavailable, falling back to auto\n", request.name.c_str()));
-    hooks_.message("Configured backend unavailable, falling back to auto", true);
+    if (hooks_.message) (*hooks_.message)("Configured backend unavailable, falling back to auto", true);
     request.name = "auto";
     result       = graphics_backends::select_and_run(request.name, device, attempt, direct);
   }
   if (!result) {
     io::diagnostic(std::format("Unavailable backend: {}\n", request.name.c_str()));
-    hooks_.failure(L"Unavailable graphics backend");
+    if (hooks_.failure) (*hooks_.failure)(L"Unavailable graphics backend");
     return false;
   }
   if (device.native_window && !device.prefer_warp && request.gpu_boost) {
     auto stats = with_renderer([](auto& r) { return r.telemetry(); });
-    if (!stats.is_warp && stats.adapter_name.contains("NVIDIA")) hooks_.probe();
+    if (!stats.is_warp && stats.adapter_name.contains("NVIDIA") && hooks_.probe) (*hooks_.probe)();
   }
   auto const info = with_renderer([](auto& gpu) { return gpu.telemetry(); });
   if (profile)
@@ -211,7 +212,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     // A later mip request or device restore must reproduce the first upload.
     auto decoded = engine::image::decode(image->encoded);
     if (!decoded) {
-      hooks_.failure(L"Texture restore failed");
+      if (hooks_.failure) (*hooks_.failure)(L"Texture restore failed");
       return {};
     }
     engine::image::apply_color_key(*decoded, image->keyed);
@@ -304,7 +305,7 @@ auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTa
   } else if (target != output) {
     auto const it = std::ranges::find_if(images, [&](auto const& image) { return image->rt == target; });
     if (it == images.end()) {
-      hooks_.failure(L"Unknown snapshot target");
+      if (hooks_.failure) (*hooks_.failure)(L"Unknown snapshot target");
       return {};
     }
     w = (*it)->pixels.width;
@@ -346,11 +347,11 @@ auto RenderSession::prepare_frame() -> void {
   };
   for (auto& batch: batches_) {
     snapshot_feedback(batch);
-    hooks_.submitted(batch.passes.size());
+    if (hooks_.submitted) (*hooks_.submitted)(batch.passes.size());
     if (!with_renderer([&](auto& gpu) { return gpu.submit(batch); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
-        hooks_.failure(L"Graphics batch submission failed");
+        if (hooks_.failure) (*hooks_.failure)(L"Graphics batch submission failed");
       break;
     }
     passes += batch.passes.size();
@@ -363,11 +364,11 @@ auto RenderSession::prepare_frame() -> void {
 auto RenderSession::flush() -> void {
   prepare_frame();
   if (!frame.passes.empty() || !frame.presents.empty()) {
-    hooks_.submitted(frame.passes.size());
+    if (hooks_.submitted) (*hooks_.submitted)(frame.passes.size());
     if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
-        hooks_.failure(L"Graphics frame submission failed");
+        if (hooks_.failure) (*hooks_.failure)(L"Graphics frame submission failed");
     }
     passes += frame.passes.size();
     recycle(frame);
@@ -492,11 +493,21 @@ auto RenderSession::report_capture(image::Image const& pixels, std::string& repo
 
 void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImage> const& owner) {
   auto const [type, count, vertices, indices, format, sprite, linear] = stream;
-  auto*      image                                                    = owner.get();
-  auto const size = std::size_t(count) * (type == Primitive::points ? 1 : type <= Primitive::line_strip ? 2 : 3);
+  if (count == 0) return;
+  if (
+    count < 0 || !vertices || format < 0 || format > 3 || type < Primitive::points || type > Primitive::triangle_fan
+  ) {
+    failed = true;
+    return;
+  }
+  auto*      image = owner.get();
+  auto const size  = std::size_t(count) * (type == Primitive::points ? 1 : type <= Primitive::line_strip ? 2 : 3);
   auto const bytes =
     size * (format == 3 ? sizeof(gfx::SkinVertex) : sizeof(gfx::Vertex2d)) + binding.cbuffer_bytes.size() + 512;
-  if (bytes > std::numeric_limits<unsigned>::max()) {
+  auto const required = type == Primitive::line_strip     ? static_cast<std::size_t>(count) + 1
+                      : type >= Primitive::triangle_strip ? static_cast<std::size_t>(count) + 2
+                                                          : size;
+  if (bytes > std::numeric_limits<unsigned>::max() || (!indices.empty() && indices.size() < required)) {
     failed = true;
     return;
   }
@@ -637,6 +648,17 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       fog.enabled && std::isfinite(fog.start) && std::isfinite(fog.end) && fog.end > fog.start ? fog : gfx::FogParams{};
     draw.camera.view       = math::mul(world, view);
     draw.camera.projection = math::mul(draw.camera.view, projection);
+    // D3D9 projected vertices have integer sample centers. The fixed-function
+    // path needs half a logical pixel in clip space, scaled by each vertex's w.
+    // Pre-transformed vertices already go through pixel_edge. Effects own their projection.
+    if (!draw.shader.shader.generation && viewport.Width > 0 && viewport.Height > 0) {
+      auto const dx = 1.f / static_cast<float>(viewport.Width);
+      auto const dy = 1.f / static_cast<float>(viewport.Height);
+      for (auto& row: draw.camera.projection.m) {
+        row[0] += row[3] * dx;
+        row[1] -= row[3] * dy;
+      }
+    }
   }
   draw.primitive = type == Primitive::points     ? gfx::topology::points
                  : type <= Primitive::line_strip ? gfx::topology::lines

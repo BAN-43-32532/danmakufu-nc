@@ -158,12 +158,12 @@ bool Application::iterate() {
     telemetry::Measure timer(telemetry::Profile::rendering);
     telemetry::Part    submit(telemetry::Profile::submit);
     auto&              meter = graphics.times;
-    auto const startDraw = graphics.drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    meter                = {};
+    auto const start_draw = graphics.drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    meter                 = {};
     begin();
     this->render();
     if (graphics.drill)
-      meter.build = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startDraw).count();
+      meter.build = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_draw).count();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(dump);
     end(screenshot, display);
     auto save = [&](wchar_t const* suffix, int n) {

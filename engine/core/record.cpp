@@ -83,7 +83,7 @@ ByteBuffer& ByteBuffer::operator=(ByteBuffer&& other) noexcept {
   return *this;
 }
 
-void ByteBuffer::Copy(ByteBuffer const& other) {
+void ByteBuffer::copy_from(ByteBuffer const& other) {
   if (this == &other) return;
   owned_.assign_range(other.bytes());
   size_   = other.size_;
@@ -143,7 +143,7 @@ std::size_t ByteBuffer::write_buffer_bytes(void const* data, std::size_t length)
   return length;
 }
 
-std::size_t ByteBuffer::Read(void* data, std::size_t length) noexcept {
+std::size_t ByteBuffer::read_into(void* data, std::size_t length) noexcept {
   if (!data) return 0;
   auto n = std::min(length, size_ - cursor_);
   if (n) std::memmove(data, get_pointer() + cursor_, n);

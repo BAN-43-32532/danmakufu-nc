@@ -228,7 +228,7 @@ struct Timing {
   std::uint8_t          previous{};
 
   explicit Timing(ClientServices const& source, bool compile = false):
-    ports(source), previous(source.enter ? source.enter(compile) : 0) {}
+    ports(source), previous(source.enter ? (*source.enter)(compile) : 0) {}
 
   Timing(Timing const&)                    = delete;
   Timing(Timing&&)                         = delete;
@@ -236,7 +236,7 @@ struct Timing {
   auto operator=(Timing&&) -> Timing&      = delete;
 
   ~Timing() {
-    if (ports.enter && ports.leave) ports.leave(previous);
+    if (ports.enter && ports.leave) (*ports.leave)(previous);
   }
 };
 
@@ -247,7 +247,7 @@ auto missing(std::wstring const& path) -> std::wstring {
 
 auto ScriptClientBase::bindings() -> std::span<function const> { return common_function; }
 
-ScriptClientBase::ScriptClientBase(ClientServices services, script::DialectProfile profile):
+ScriptClientBase::ScriptClientBase(ClientServices const& services, script::DialectProfile profile):
   services_(services), profile_(profile), registry_(profile.fingerprint()) {
   b_error_          = false;
   engine_           = std::make_unique<ScriptEngineData>();
@@ -314,7 +314,7 @@ std::vector<char> ScriptClientBase::expand_source(std::vector<char>& source) {
   auto*                       files = services_.files;
   engine::runtime::ScriptHost bridge(files);
   ::engine::script::Cache     cache{std::wstring(script::CompiledScript::directory()), dependency_hash_ ^ overlay_key_};
-  if (auto times = services_.hooks.observer.cache_times) cache.times = times(false);
+  cache.times    = services_.hooks.observer().times();
   engine_->lines = std::make_unique<engine::script::LineMap>();
   auto result    = bridge.expand(
     *engine_.get(),
@@ -338,7 +338,6 @@ bool ScriptClientBase::create_engine() {
   execution_.reset();
   machine_ = nullptr;
 
-  auto times = services_.hooks.observer.cache_times;
   return engine_->build(
     {*get_default_script_type_manager(),
      func_,
@@ -346,7 +345,7 @@ bool ScriptClientBase::create_engine() {
      profile_,
      dependency_hash_,
      compilation_.hit,
-     times ? times(false) : nullptr}
+     services_.hooks.observer().times()}
   );
 }
 
@@ -440,14 +439,14 @@ bool ScriptClientBase::compile_source_unit() {
   return ok;
 }
 
-bool ScriptClientBase::Run() {
+bool ScriptClientBase::run_script() {
   if (b_error_ || !machine_) return false;
   if (execution_.run()) return true;
   report_machine_error();
   return false;
 }
 
-bool ScriptClientBase::Run(std::string target) {
+bool ScriptClientBase::run_script(std::string target) {
   if (b_error_ || !machine_) return false;
   if (!machine_->has_event(target)) {
     std::wstring error;
@@ -753,7 +752,7 @@ auto ScriptClientBase::Func_SplitString(std::wstring const& text, std::wstring c
   return utility::split(text, delimiter);
 }
 
-auto ScriptClientBase::Func_GetModuleDirectory() -> std::wstring { return PathProperty::GetModuleDirectory(); }
+auto ScriptClientBase::Func_GetModuleDirectory() -> std::wstring { return PathProperty::get_module_directory(); }
 
 auto ScriptClientBase::Func_GetMainScriptDirectory() -> std::wstring {
   return PathProperty::get_file_directory(compiled_engine()->get_path());
@@ -793,7 +792,7 @@ auto ScriptClientBase::Func_GetDirectoryList(std::wstring const& path) -> std::v
 auto ScriptClientBase::Func_GetCurrentDateTimeS() -> std::wstring { return local_datetime(); }
 
 auto ScriptClientBase::Func_WriteLog(std::wstring const& message) -> void {
-  if (services_.log) services_.log(message);
+  if (services_.log) (*services_.log)(message);
 }
 
 auto ScriptClientBase::Func_RaiseError(std::wstring const& message) -> void { report_script_error(message); }
@@ -849,7 +848,7 @@ auto ScriptClientBase::Func_CreateCommonDataArea(std::wstring const& area) -> vo
 }
 
 auto ScriptClientBase::Func_CopyCommonDataArea(std::wstring const& dst, std::wstring const& src) -> void {
-  common_data_manager_->CopyArea(to_mbcs(dst), to_mbcs(src));
+  common_data_manager_->copy_area(to_mbcs(dst), to_mbcs(src));
 }
 
 auto ScriptClientBase::Func_IsCommonDataAreaExists(std::wstring const& area) -> bool {
@@ -865,7 +864,7 @@ auto ScriptClientBase::Func_GetCommonDataValueKeyList(std::wstring const& area) 
   return data != nullptr ? data->get_key_list() : std::vector<std::string>{};
 }
 
-InternedKey const& ScriptCommonDataManager::Key(value const& key) {
+InternedKey const& ScriptCommonDataManager::intern_key(value const& key) {
   auto           text = key.points();
   std::u32string converted;
   if (text.empty()) {
@@ -906,6 +905,6 @@ void engine::runtime::ScriptCommonDataManager::clear_contents() { clear(); }
 
 void engine::runtime::ScriptCommonDataManager::create_area(std::string const& name) { create(name); }
 
-void engine::runtime::ScriptCommonDataManager::CopyArea(std::string const& dest, std::string const& src) {
+void engine::runtime::ScriptCommonDataManager::copy_area(std::string const& dest, std::string const& src) {
   copy({dest, src});
 }

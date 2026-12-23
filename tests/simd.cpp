@@ -19,7 +19,7 @@ using Word  = std::uint64_t;
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::fprintf(stderr, "failed at %u\n", loc.line());
+    std::print(stderr, "failed at {:d}\n", loc.line());
     std::exit(1);
   }
 }
@@ -32,19 +32,35 @@ auto same_columns(auto const& lhs, auto const& rhs) -> bool {
 }
 
 void power_bits() {
-  using Limits = std::numeric_limits<double>;
+  using Limits        = std::numeric_limits<double>;
   unsigned mismatches = 0;
-  auto compare = [&](double x) {
+  auto     compare    = [&](double x) {
     for (double y: {0., -0., 1., -1., 2., 0.5}) {
-      auto actual = bits(engine::math::pow(x, y));
+      auto actual   = bits(engine::math::pow(x, y));
       auto expected = bits(cr_pow(x, y));
       if (actual != expected && ++mismatches <= 12)
-        std::fprintf(stderr, "pow(%a, %a) got %016llx expected %016llx\n", x, y,
-                     static_cast<unsigned long long>(actual), static_cast<unsigned long long>(expected));
+        std::print(
+          stderr,
+          "pow(0x{:a}, 0x{:a}) got {:016x} expected {:016x}\n",
+          x,
+          y,
+          static_cast<unsigned long long>(actual),
+          static_cast<unsigned long long>(expected)
+        );
     }
   };
-  for (double x: {0., Limits::infinity(), Limits::quiet_NaN(), Limits::denorm_min(),
-                  std::nextafter(Limits::min(), 0.), Limits::min(), Limits::max(), 1., 2., 0.5, std::numbers::pi}) {
+  for (double x:
+       {0.,
+        Limits::infinity(),
+        Limits::quiet_NaN(),
+        Limits::denorm_min(),
+        std::nextafter(Limits::min(), 0.),
+        Limits::min(),
+        Limits::max(),
+        1.,
+        2.,
+        0.5,
+        std::numbers::pi}) {
     compare(x);
     compare(-x);
   }
@@ -63,7 +79,7 @@ auto plans() {
     if (p.select(label)) {
       check(name(p.level()) == label);
       result.push_back(p);
-    } else std::printf("unsupported %s\n", label);
+    } else std::print("unsupported {}\n", label);
   }
   return result;
 }
@@ -105,15 +121,15 @@ auto accuracy(std::vector<Plan> const& paths, bool full, char const* fixture) ->
   char line[256]{};
   while (std::fgets(line, sizeof(line), file)) {
     std::string_view text(line);
-    auto const first = text.find_first_not_of(" \t\r\n");
+    auto const       first = text.find_first_not_of(" \t\r\n");
     if (first == text.npos || text[first] == '#') continue;
     text.remove_prefix(first);
     auto const negative = text.front() == '-';
     if (negative || text.front() == '+') text.remove_prefix(1);
     check(text.starts_with("0x") || text.starts_with("0X"));
     text.remove_prefix(2);
-    double value{};
-    auto const end = text.data() + text.size();
+    double     value{};
+    auto const end    = text.data() + text.size();
     auto const parsed = std::from_chars(text.data(), end, value, std::chars_format::hex);
     check(parsed.ec == std::errc{} && std::isfinite(value));
     auto const rest = std::string_view(parsed.ptr, end).find_first_not_of(" \t\r\n");
@@ -143,11 +159,12 @@ auto accuracy(std::vector<Plan> const& paths, bool full, char const* fixture) ->
     }
     if (std::isfinite(x) && (expected.size() <= hard_start || expected.size() > special)) {
       auto r = golden(x);
-      if (!same(r, g)) std::fprintf(stderr, "ref x=%a s=%a/%a c=%a/%a\n", x, r.sine, g.sine, r.cosine, g.cosine);
+      if (!same(r, g))
+        std::print(stderr, "ref x=0x{:a} s=0x{:a}/0x{:a} c=0x{:a}/0x{:a}\n", x, r.sine, g.sine, r.cosine, g.cosine);
       check(same(r, g));
     }
   }
-  std::printf("oracle %zu legacy=%u pow2=%u pow_half=%u\n", input.size(), legacy, squares, roots);
+  std::print("oracle {:d} legacy={:d} pow2={:d} pow_half={:d}\n", input.size(), legacy, squares, roots);
   for (auto plan: paths) {
     Column a{};
     Waves  w{};
@@ -170,7 +187,9 @@ auto accuracy(std::vector<Plan> const& paths, bool full, char const* fixture) ->
           auto g = expected[first + j];
           Pair got{w.sine[j], w.cosine[j]};
           if (!same(got, g))
-            std::fprintf(stderr, "x=%a s=%a/%a c=%a/%a\n", a[j], got.sine, g.sine, got.cosine, g.cosine);
+            std::print(
+              stderr, "x=0x{:a} s=0x{:a}/0x{:a} c=0x{:a}/0x{:a}\n", a[j], got.sine, g.sine, got.cosine, g.cosine
+            );
           check(same(got, g));
         }
         first += n;
@@ -178,8 +197,8 @@ auto accuracy(std::vector<Plan> const& paths, bool full, char const* fixture) ->
       return fallback;
     };
     auto special_fallback = test(0, hard_start), hard = test(hard_start, special), normal = test(special, input.size());
-    std::printf(
-      "trig %s special=%zu/%zu hard=%zu/%zu fallback=%zu/%zu\n",
+    std::print(
+      "trig {} special={:d}/{:d} hard={:d}/{:d} fallback={:d}/{:d}\n",
       name(plan.level()).data(),
       special_fallback,
       hard_start,
@@ -282,10 +301,7 @@ void logic(Plan p, Plan scalar) {
     }
     Hits h{}, g{};
     auto compare = [&] {
-      check(
-        g.count == h.count
-        && std::ranges::equal(std::span(g.ids).first(g.count), std::span(h.ids).first(h.count))
-      );
+      check(g.count == h.count && std::ranges::equal(std::span(g.ids).first(g.count), std::span(h.ids).first(h.count)));
     };
     scalar.circles(circles, {5, 0, 3}, g, n);
     p.circles(circles, {5, 0, 3}, h, n);
@@ -361,8 +377,8 @@ void media(Plan p) {
     for (unsigned i = 0; i < n; ++i) visual.add(u[i], double(x[i]) * .625 + double(y[i]) * .375);
   }
   for (auto const& e: {&audio, &visual}) {
-    std::printf(
-      "fp32 %s %s abs=%.9g relative=%.9g ulp=%u\n",
+    std::print(
+      "fp32 {} {} abs={:.9g} relative={:.9g} ulp={:d}\n",
       name(p.level()).data(),
       e == &audio ? "audio" : "visual",
       e->absolute,
@@ -391,7 +407,7 @@ auto throughput(std::vector<Plan> const& paths) -> void {
         for (unsigned i = 0; i < capacity; ++i) checksum = checksum * 31 + bits(w.sine[i]) + bits(w.cosine[i]);
     }
     std::ranges::sort(times);
-    std::printf("speed %s ns=%.3f p99=%.3f checksum=%llu\n", label, times[50], times[99], checksum);
+    std::print("speed {} ns={:.3f} p99={:.3f} checksum={:d}\n", label, times[50], times[99], checksum);
   };
   measure("ucrt", [](Column const& a, Waves& w) {
     for (unsigned j = 0; j < capacity; ++j) {

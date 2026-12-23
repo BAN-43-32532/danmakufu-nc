@@ -5,6 +5,7 @@
 #include <libdeflate.h>
 
 import std;
+import dnc.tests.fixture;
 import dnc.tests.pixel;
 import dnc.engine.core.types;
 import dnc.engine.core.math;
@@ -41,7 +42,7 @@ using byte_buffer = std::vector<std::uint8_t>;
 
 auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {
   if (!ok) {
-    std::fprintf(stderr, "FAILED line %u\n", loc.line());
+    std::print(stderr, "FAILED line {:d}\n", loc.line());
     std::exit(1);
   }
 }
@@ -72,55 +73,67 @@ static_assert(D3d12Backend::sdl_window_flags == 0 && D3d11Backend::sdl_window_fl
 auto visual_presets() -> void {
   using namespace engine::presentation;
   using enum VisualPreset;
-  static_assert(uses_logical_canvas(present_filter::easu) && uses_logical_canvas(present_filter::compat_bilinear)
-             && uses_logical_canvas(present_filter::integer_nearest) && !uses_logical_canvas(present_filter::sharp_bilinear)
-             && !uses_logical_canvas(present_filter::bicubic_lanczos));
-  static_assert(resolve_sprite_sampler(sprite_filter::linear, true) == sampler_mode::linear_wrap
-             && resolve_sprite_sampler(sprite_filter::linear, false) == sampler_mode::point_wrap
-             && resolve_sprite_sampler(sprite_filter::sharp, false) == sampler_mode::sharp_wrap
-             && resolve_sprite_sampler(sprite_filter::point, true) == sampler_mode::point_wrap);
+  static_assert(
+    uses_logical_canvas(present_filter::easu)
+    && uses_logical_canvas(present_filter::compat_bilinear)
+    && uses_logical_canvas(present_filter::integer_nearest)
+    && !uses_logical_canvas(present_filter::sharp_bilinear)
+    && !uses_logical_canvas(present_filter::bicubic_lanczos)
+  );
+  static_assert(
+    resolve_sprite_sampler(sprite_filter::linear, true) == sampler_mode::linear_wrap
+    && resolve_sprite_sampler(sprite_filter::linear, false) == sampler_mode::point_wrap
+    && resolve_sprite_sampler(sprite_filter::sharp, false) == sampler_mode::sharp_wrap
+    && resolve_sprite_sampler(sprite_filter::point, true) == sampler_mode::point_wrap
+  );
   auto options = default_options();
   check(match_visual_preset(options) == balanced && options.size() == 15);
   check(options.at("auto_update") == "1" && options.at("ignored_update_version").empty());
-  options["auto_update"] = "0";
+  options["auto_update"]            = "0";
   options["ignored_update_version"] = "1.2.3";
   check(options.at("ui_language") == "en" && options.at("script_codepage") == "auto");
-  options["ui_language"] = "ja";
+  options["ui_language"]     = "ja";
   options["script_codepage"] = "cp936";
-  options["backend"] = "d3d11";
-  options["gpu"] = "integrated";
-  options["gpu_boost"] = "0";
+  options["backend"]         = "d3d11";
+  options["gpu"]             = "integrated";
+  options["gpu_boost"]       = "0";
   options["mute"] = options["vsync"] = "1";
-  auto const initial = options;
+  auto const initial                 = options;
+
   struct Expected {
-    VisualPreset preset;
-    sprite_filter sprite;
+    VisualPreset   preset;
+    sprite_filter  sprite;
     present_filter scaling;
-    bool fxaa, cas;
-    int aa_strength, sharpness;
+    bool           fxaa, cas;
+    int            aa_strength, sharpness;
   };
+
   constexpr Expected cases[]{
-    {crisp, sprite_filter::sharp, present_filter::sharp_bilinear, false, true, 100, 45},
-    {hd_smooth, sprite_filter::linear, present_filter::easu, true, true, 30, 50},
-    {pixel_art, sprite_filter::point, present_filter::integer_nearest, false, false, 100, 50},
-    {classic, sprite_filter::linear, present_filter::compat_bilinear, false, false, 100, 50},
-    {balanced, sprite_filter::linear, present_filter::sharp_bilinear, false, false, 100, 50}
+    {    crisp,  sprite_filter::sharp,  present_filter::sharp_bilinear, false,  true, 100, 45},
+    {hd_smooth, sprite_filter::linear,            present_filter::easu,  true,  true,  30, 50},
+    {pixel_art,  sprite_filter::point, present_filter::integer_nearest, false, false, 100, 50},
+    {  classic, sprite_filter::linear, present_filter::compat_bilinear, false, false, 100, 50},
+    { balanced, sprite_filter::linear,  present_filter::sharp_bilinear, false, false, 100, 50}
   };
-  for (auto const& expected : cases) {
+  for (auto const& expected: cases) {
     apply_visual_preset(options, expected.preset);
     auto const cfg = make_present_config(options);
     check(match_visual_preset(options) == expected.preset && make_sprite_filter(options) == expected.sprite);
-    check(cfg.filter == expected.scaling && (cfg.aa == present_aa::fxaa) == expected.fxaa
-          && cfg.enable_cas == expected.cas && cfg.fxaa_strength == static_cast<float>(expected.aa_strength) / 100.f
-          && cfg.cas_sharpness == static_cast<float>(expected.sharpness) / 100.f);
+    check(
+      cfg.filter == expected.scaling
+      && (cfg.aa == present_aa::fxaa) == expected.fxaa
+      && cfg.enable_cas == expected.cas
+      && cfg.fxaa_strength == static_cast<float>(expected.aa_strength) / 100.f
+      && cfg.cas_sharpness == static_cast<float>(expected.sharpness) / 100.f
+    );
     check(options.at("auto_update") == "0" && options.at("ignored_update_version") == "1.2.3");
     check(options.at("ui_language") == "ja" && options.at("script_codepage") == "cp936");
     check(options.size() == initial.size() && !options.contains("preset"));
-    for (auto key : {"backend", "gpu", "vsync", "gpu_boost", "mute"}) check(options.at(key) == initial.at(key));
-    auto changed = options;
+    for (auto key: {"backend", "gpu", "vsync", "gpu_boost", "mute"}) check(options.at(key) == initial.at(key));
+    auto changed             = options;
     changed["fxaa_strength"] = "7";
     check(match_visual_preset(changed) == (expected.fxaa ? custom : expected.preset));
-    changed = options;
+    changed                  = options;
     changed["cas_sharpness"] = "7";
     check(match_visual_preset(changed) == (expected.cas ? custom : expected.preset));
   }
@@ -276,13 +289,13 @@ auto blending(auto& r, PixelComparison& comparison_log) -> void {
             mode == blend_mode::premultiplied_alpha && c < 3 ? (src[c] / 255.) * (src[3] / 255.) : src[c] / 255.;
           auto const expected = reference(mode, channel, dst[c] / 255., src[3] / 255., dst[3] / 255., c == 3);
           auto const error    = std::abs(std::lround(std::clamp(expected, 0., 1.) * 255) - out.at(x, y)[c]);
-          if (error > 1) std::fprintf(stderr, "blend %u channel %u delta=%ld\n", i, c, error);
+          if (error > 1) std::print(stderr, "blend {:d} channel {:d} delta={:d}\n", i, c, error);
           check(error <= 1);
           worst = std::max(worst, static_cast<unsigned>(error));
         }
   }
   check(r.destroy_render_target(*target).has_value());
-  std::printf("blend=18/18 channels=4608 max_error=%u LSB\n", worst);
+  std::print("blend=18/18 channels=4608 max_error={:d} LSB\n", worst);
 }
 
 auto instancing(auto& r, PixelComparison& comparison_log) -> void {
@@ -314,7 +327,7 @@ auto instancing(auto& r, PixelComparison& comparison_log) -> void {
     for (float x: {0.f, 32.f})
       sequence.push_back({x, 0, x + 32, 0, x, 32, x + 32, 32, 0, 0, 1, 1, tint, sprite_mode::transformed_quad});
     run.instances = sequence;
-    auto ordered = render(r, comparison_log, plain);
+    auto ordered  = render(r, comparison_log, plain);
     for (unsigned y = 0; y < 32; ++y)
       for (unsigned x = 0; x < 64; ++x) check(expected.at(x, y) == ordered.at(x, y));
   }
@@ -502,8 +515,9 @@ auto geometry(auto& r, PixelComparison& comparison_log) -> void {
   check(r.telemetry().mesh_uploads == before.mesh_uploads + 1 && r.telemetry().mesh_draws == before.mesh_draws + 7);
   check(r.destroy_mesh(*mesh) && !r.destroy_mesh(*mesh) && !r.submit({{pass}}));
   check(r.destroy_texture(*texture) && r.destroy_render_target(*target) && r.destroy_render_target(*single));
-  std::printf(
-    "mesh uploads=1 draws=7 depth=near fog=%u,%u,%u mip=%u base=%u MSAA4x partial=%u resolve=readback+sample\n",
+  std::print(
+    "mesh uploads=1 draws=7 depth=near fog={:d},{:d},{:d} mip={:d} base={:d} MSAA4x partial={:d} "
+    "resolve=readback+sample\n",
     fog[0],
     fog[1],
     fog[2],
@@ -515,9 +529,10 @@ auto geometry(auto& r, PixelComparison& comparison_log) -> void {
 
 auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   comparison_log.label = "lettering";
-  text::GlyphAtlas  atlas;
-  std::ifstream     file(std::string(std::getenv("WINDIR")) + "/Fonts/segoeui.ttf", std::ios::binary);
-  std::vector<char> font{std::istreambuf_iterator<char>(file), {}};
+  text::GlyphAtlas atlas;
+  auto const*      directory = std::getenv("WINDIR");
+  check(directory != nullptr);
+  auto const font = test_files::read(std::filesystem::path(directory) / "Fonts/segoeui.ttf");
   check(!font.empty() && atlas.install_font(std::as_bytes(std::span(font))) && atlas.has_family("Segoe UI"));
   check(!atlas.install_font({}));
   text::TextStyle style;
@@ -556,19 +571,19 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   check(
     one && !one->instances.empty() && one->instances.front().u0 == 2.f / 128 && one->instances.front().v0 == 2.f / 128
   );
-  std::printf(
-    "DirectWrite 128x128 epochs=%llu retained page, install, missing U+10FFFF, reset passed\n",
+  std::print(
+    "DirectWrite 128x128 epochs={:d} retained page, install, missing U+10FFFF, reset passed\n",
     static_cast<unsigned long long>(small.epoch())
   );
   text::GlyphAtlas hot;
-  check(hot.install_font(std::as_bytes(std::span(font))) && hot.prewarm(label,style));
-  auto const count=hot.rasterizations();
+  check(hot.install_font(std::as_bytes(std::span(font))) && hot.prewarm(label, style));
+  auto const count = hot.rasterizations();
   hot.mark_uploaded();
-  auto warm=hot.layout(label,style);
-  check(count && warm && !hot.dirty() && count==hot.rasterizations());
+  auto warm = hot.layout(label, style);
+  check(count && warm && !hot.dirty() && count == hot.rasterizations());
   auto low = atlas.layout(label, style);
-  check(low && low->instances.size()==warm->instances.size() && std::ranges::equal(hot.pixels(),atlas.pixels()));
-  check(!hot.prewarm("\xff",style));
+  check(low && low->instances.size() == warm->instances.size() && std::ranges::equal(hot.pixels(), atlas.pixels()));
+  check(!hot.prewarm("\xff", style));
   check(low && low->instances.size() == 36 && atlas.dirty());
   atlas.mark_uploaded();
   style.raster_scale = 2;
@@ -635,8 +650,9 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
     }
   check(ink > 1500 && ink < 20000 && gray > 100 && gradient > 100);
   check(r.destroy_texture(*texture) && r.destroy_render_target(*target));
-  std::printf(
-    "DirectWrite glyphs=12 quads=36 scale=1x/2x height=%d/%d gutter=2 ink=%u partial=%u gradient=%u cache=hit\n",
+  std::print(
+    "DirectWrite glyphs=12 quads=36 scale=1x/2x height={:d}/{:d} gutter=2 ink={:d} partial={:d} gradient={:d} "
+    "cache=hit\n",
     h1,
     h2,
     ink,
@@ -647,17 +663,18 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
 
 auto sprite_sampling(auto& r, PixelComparison& log) -> void {
   log.label = "sprite sampling";
-  constexpr rgba8 dark{16, 32, 48, 255}, light{240, 224, 208, 255};
+  constexpr rgba8      dark{16, 32, 48, 255}, light{240, 224, 208, 255};
   constexpr std::array checker{dark, light, light, dark};
-  auto texture = r.create_texture(2, 2, pixel_format::rgba8_unorm, std::as_bytes(std::span(checker)));
+  auto                 texture = r.create_texture(2, 2, pixel_format::rgba8_unorm, std::as_bytes(std::span(checker)));
   check(texture.has_value());
-  for (unsigned side : {16u, 2u, 1u}) {
+  for (unsigned side: {16u, 2u, 1u}) {
     auto target = r.create_render_target(side, side);
     check(target.has_value());
     RenderPass pass{*target};
-    auto& draw = pass.draws.emplace_back(rectangle(0, 0, float(side), float(side), 0xffffffff, *texture));
+    auto&      draw = pass.draws.emplace_back(rectangle(0, 0, float(side), float(side), 0xffffffff, *texture));
     // A quarter-pixel shift places one sample inside the transition, away from a nearest tie.
-    if (side == 16) for (auto& v : draw.vertices) v.u += 0.25f / static_cast<float>(side);
+    if (side == 16)
+      for (auto& v: draw.vertices) v.u += 0.25f / static_cast<float>(side);
     auto sample = [&](sampler_mode mode) {
       draw.sampler = mode;
       return render(r, log, pass);
@@ -732,22 +749,21 @@ auto presentation(auto& r, PixelComparison& comparison_log) -> void {
   comparison_log.label = "CAS";
   auto cas             = display({.enable_cas = true});
   comparison_log.label = "FXAA";
-  auto       fxaa      = display({.aa = present_aa::fxaa});
-  for (auto bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+  auto fxaa            = display({.aa = present_aa::fxaa});
+  for (auto bad: {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
     RenderFrame invalid;
     invalid.presents.push_back({*source, *out, {.fxaa_strength = bad}});
     check(!r.submit(invalid));
   }
-  for (int i = 0; i <= 100; ++i)
-    check(engine::presentation::parse_percent(std::to_string(i)) == i);
-  for (auto bad : {"", "101", "1.0", "-1", "+1", " 1", "1 ", "42x", "９", "9999999999999"})
+  for (int i = 0; i <= 100; ++i) check(engine::presentation::parse_percent(std::to_string(i)) == i);
+  for (auto bad: {"", "101", "1.0", "-1", "+1", " 1", "1 ", "42x", "９", "9999999999999"})
     check(!engine::presentation::parse_percent(bad));
   auto options = engine::presentation::default_options();
   check(options.at("cas_sharpness") == "50" && options.at("fxaa_strength") == "100");
   options["cas_sharpness"] = "37";
   options["fxaa_strength"] = "50";
-  options["fxaa"] = "1";
-  auto const mixed = engine::presentation::make_present_config(options);
+  options["fxaa"]          = "1";
+  auto const mixed         = engine::presentation::make_present_config(options);
   check(mixed.fxaa_strength == 0.5f && mixed.cas_sharpness == 0.37f);
   comparison_log.label = "FXAA zero";
   check(!delta(sharp, display({.aa = present_aa::fxaa, .fxaa_strength = 0.f})));
@@ -760,35 +776,38 @@ auto presentation(auto& r, PixelComparison& comparison_log) -> void {
       for (unsigned channel = 0; channel < 3; ++channel)
         check(std::abs(2 * half.at(x, y)[channel] - sharp.at(x, y)[channel] - fxaa.at(x, y)[channel]) <= 2);
   auto const ds = delta(base, sharp), dc = delta(base, cubic), dca = delta(sharp, cas), df = delta(sharp, fxaa);
-  std::printf(
-    "present nearest=6x centered black_bars=exact sharp=%u cubic=%u CAS=%u FXAA=%u changed_pixels\n", ds, dc, dca, df
+  std::print(
+    "present nearest=6x centered black_bars=exact sharp={:d} cubic={:d} CAS={:d} FXAA={:d} changed_pixels\n",
+    ds,
+    dc,
+    dca,
+    df
   );
   check(ds > 100 && dc > 100 && dca > 100 && df > 100);
 
   comparison_log.label = "EASU";
   for (unsigned y = 0; y < 8; ++y)
     for (unsigned x = 0; x < 8; ++x)
-      for (auto& v : pattern.draws[y * 8 + x].vertices)
-        v.color = 2 * x > y + 3 ? 0xc0e8d028u : 0x401828c0u;
+      for (auto& v: pattern.draws[y * 8 + x].vertices) v.color = 2 * x > y + 3 ? 0xc0e8d028u : 0x401828c0u;
   auto const diagonal = render(r, comparison_log, pattern);
-  auto const linear = display({present_filter::compat_bilinear}, false);
-  auto const edge = display({present_filter::easu}, false);
-  auto const changed = delta(linear, edge);
+  auto const linear   = display({present_filter::compat_bilinear}, false);
+  auto const edge     = display({present_filter::easu}, false);
+  auto const changed  = delta(linear, edge);
   check(changed > 100);
   for (int y = 0; y < 52; ++y)
     for (int x = 0; x < 52; ++x) {
       check(edge.at(x + 14, y)[3] == linear.at(x + 14, y)[3]);
       auto const base_index = [](int n) { return int(std::floor((static_cast<float>(n) + 0.5f) * 8 / 52 - 0.5f)); };
-      auto const texel = [&](int dx, int dy) {
+      auto const texel      = [&](int dx, int dy) {
         return diagonal.at(std::clamp(base_index(x) + dx, 0, 7), std::clamp(base_index(y) + dy, 0, 7));
       };
       for (int c = 0; c < 3; ++c) {
         auto const [lo, hi] = std::minmax({texel(0, 0)[c], texel(1, 0)[c], texel(0, 1)[c], texel(1, 1)[c]});
-        int const value = edge.at(x + 14, y)[c];
+        int const value     = edge.at(x + 14, y)[c];
         check(lo <= value && value <= hi);
       }
     }
-  std::printf("sharp_wrap checker 8x/1x/0.5x passed, EASU diagonal changed=%u local bounds exact\n", changed);
+  std::print("sharp_wrap checker 8x/1x/0.5x passed, EASU diagonal changed={:d} local bounds exact\n", changed);
   check(r.destroy_render_target(*source) && r.destroy_render_target(*out));
 }
 
@@ -890,9 +909,9 @@ auto regression_checks(auto& r, PixelComparison& comparison_log) -> void {
     filler.vertices.assign(2742, Vertex2d{0, 0, 0, 0, 0, 0xffff0000});
     Draw2d tri;
     tri.vertices = {
-      {0,  0,  0, 0, 0, 0xffffffff},
-      {32, 0,  0, 1, 0, 0xffffffff},
-      {0,  32, 0, 0, 1, 0xffffffff}
+      { 0,  0, 0, 0, 0, 0xffffffff},
+      {32,  0, 0, 1, 0, 0xffffffff},
+      { 0, 32, 0, 0, 1, 0xffffffff}
     };
     tri.shader.shader        = *cbv_shader;
     tri.shader.cbuffer_bytes = cbv_program->techniques.front().passes.front().defaults;
@@ -906,7 +925,7 @@ auto regression_checks(auto& r, PixelComparison& comparison_log) -> void {
   comparison_log.label = "draw2d premultiplied alpha";
   {
     RenderPass pma{*rt, {{0, 0, 0, 1}}};
-    auto       pass_quad   = rectangle(0, 0, 8, 16, 0x80ff8040u, {}, blend_mode::premultiplied_alpha);
+    auto       pass_quad      = rectangle(0, 0, 8, 16, 0x80ff8040u, {}, blend_mode::premultiplied_alpha);
     pass_quad.alpha_threshold = 0.2f;
     pass_quad.comparison      = alpha_compare::greater;
     auto drop_quad            = rectangle(8, 0, 16, 16, 0x20ff8040u, {}, blend_mode::premultiplied_alpha);
@@ -915,7 +934,9 @@ auto regression_checks(auto& r, PixelComparison& comparison_log) -> void {
     pma.draws                 = {std::move(pass_quad), std::move(drop_quad)};
     auto out                  = render(r, comparison_log, pma);
     auto p                    = out.at(4, 8);
-    check(std::abs(int(p[0]) - 128) <= 1 && std::abs(int(p[1]) - 64) <= 1 && std::abs(int(p[2]) - 32) <= 1 && p[3] == 255);
+    check(
+      std::abs(int(p[0]) - 128) <= 1 && std::abs(int(p[1]) - 64) <= 1 && std::abs(int(p[2]) - 32) <= 1 && p[3] == 255
+    );
     check(out.at(12, 8) == rgba8{0, 0, 0, 255});
   }
 
@@ -927,9 +948,7 @@ auto regression_checks(auto& r, PixelComparison& comparison_log) -> void {
   auto scratch_tex = r.render_target_texture(*scratch_rt);
   check(rt_tex && scratch_tex);
   {
-    RenderPass sp_pass{
-      *rt, {Color::from_rgba8({20, 40, 60, 255})}
-    };
+    RenderPass    sp_pass{*rt, {Color::from_rgba8({20, 40, 60, 255})}};
     DrawSprites2d s0;
     s0.instances = {
       {.w = 8, .h = 16, .color = 0xffff0000}
@@ -942,11 +961,9 @@ auto regression_checks(auto& r, PixelComparison& comparison_log) -> void {
     sp_pass.sprites = {std::move(s0), std::move(s1)};
     check(!r.submit({{sp_pass}}));
     RenderFrame sp_frame{{std::move(sp_pass)}};
-    auto const  copies = snapshot_feedback(
-      sp_frame,
-      [&](auto target_handle) { return r.render_target_texture(target_handle).value(); },
-      [&](auto) { return *scratch_rt; }
-    );
+    auto const  copies = snapshot_feedback(sp_frame, [&](auto target_handle) {
+      return r.render_target_texture(target_handle).value();
+    }, [&](auto) { return *scratch_rt; });
     check(
       copies == 1
       && sp_frame.passes.size() == 3
@@ -965,21 +982,21 @@ auto regression_checks(auto& r, PixelComparison& comparison_log) -> void {
        {-1, -3, 0.5f, 0, 0, -1, 0, 2, 0xffffffff}}
     };
     constexpr std::array<std::uint32_t, 3> idx{0, 1, 2};
-    auto mesh = r.create_mesh(verts, idx);
+    auto                                   mesh = r.create_mesh(verts, idx);
     check(mesh.has_value());
-    RenderPass mesh_pass{
-      *rt, {Color::from_rgba8({0, 255, 0, 255})}
-    };
+    RenderPass mesh_pass{*rt, {Color::from_rgba8({0, 255, 0, 255})}};
     mesh_pass.meshes.push_back(
-      {.mesh = *mesh, .texture = *rt_tex, .sampler = sampler_mode::point_clamp, .depth_test = false, .depth_write = false}
+      {.mesh        = *mesh,
+       .texture     = *rt_tex,
+       .sampler     = sampler_mode::point_clamp,
+       .depth_test  = false,
+       .depth_write = false}
     );
     mesh_pass.draws.push_back(rectangle(8, 8, 16, 16, 0xff0000ff));
     RenderFrame mesh_frame{{std::move(mesh_pass)}};
-    auto const  copies = snapshot_feedback(
-      mesh_frame,
-      [&](auto target_handle) { return r.render_target_texture(target_handle).value(); },
-      [&](auto) { return *scratch_rt; }
-    );
+    auto const  copies = snapshot_feedback(mesh_frame, [&](auto target_handle) {
+      return r.render_target_texture(target_handle).value();
+    }, [&](auto) { return *scratch_rt; });
     check(
       copies == 1
       && mesh_frame.passes.size() == 3
@@ -994,23 +1011,21 @@ auto regression_checks(auto& r, PixelComparison& comparison_log) -> void {
   }
   {
     Draw2d                        bad_mode;
-    std::array<SpriteInstance, 1> bad_inst{
-      {{.w = 4, .h = 4, .mode = static_cast<sprite_mode>(9)}}
-    };
+    std::array<SpriteInstance, 1> bad_inst{{{.w = 4, .h = 4, .mode = static_cast<sprite_mode>(9)}}};
     bad_mode.instances = bad_inst;
     auto s             = r.submit({{{*rt, {}, {bad_mode}}}});
     check(!s && s.error() == error::invalid_argument);
 
-    auto bad_fog    = rectangle(0, 0, 4, 4, 0xffffffff);
-    bad_fog.fog     = {true, 5.f, 5.f, {}};
-    s               = r.submit({{{*rt, {}, {bad_fog}}}});
+    auto bad_fog = rectangle(0, 0, 4, 4, 0xffffffff);
+    bad_fog.fog  = {true, 5.f, 5.f, {}};
+    s            = r.submit({{{*rt, {}, {bad_fog}}}});
     check(!s && s.error() == error::invalid_argument);
-    bad_fog.fog     = {true, 0.f, std::numeric_limits<float>::infinity(), {}};
-    s               = r.submit({{{*rt, {}, {bad_fog}}}});
+    bad_fog.fog = {true, 0.f, std::numeric_limits<float>::infinity(), {}};
+    s           = r.submit({{{*rt, {}, {bad_fog}}}});
     check(!s && s.error() == error::invalid_argument);
 
-    auto bad_blend  = rectangle(0, 0, 4, 4, 0xffffffff, {}, static_cast<blend_mode>(99));
-    s               = r.submit({{{*rt, {}, {bad_blend}}}});
+    auto bad_blend = rectangle(0, 0, 4, 4, 0xffffffff, {}, static_cast<blend_mode>(99));
+    s              = r.submit({{{*rt, {}, {bad_blend}}}});
     check(!s && s.error() == error::invalid_argument);
   }
 
@@ -1018,9 +1033,7 @@ auto regression_checks(auto& r, PixelComparison& comparison_log) -> void {
   comparison_log.label = "clear_rect+viewport clamp";
   {
     check(r.submit({{{*rt, {{0, 0, 0, 1}}}}}).has_value());
-    RenderPass partial_clear{
-      *rt, {Color::from_rgba8({255, 0, 0, 255})}
-    };
+    RenderPass partial_clear{*rt, {Color::from_rgba8({255, 0, 0, 255})}};
     partial_clear.clear_rect = {-4, -4, 8, 8};
     check(r.submit({{partial_clear}}).has_value());
     partial_clear.clear.color = Color::from_rgba8({0, 0, 255, 255});
@@ -1051,16 +1064,16 @@ auto d3d11_query_failure_destruction() -> void {
   D3d11Backend d3d11;
   check(d3d11.initialize({.prefer_warp = true, .enable_debug_layer = true}).has_value());
   std::array<std::byte, 16> const px{};
-  auto tex = d3d11.create_texture(2, 2, pixel_format::rgba8_unorm, px);
-  auto rt  = d3d11.create_render_target(4, 4);
-  std::array<Vertex3d, 3> const verts{
+  auto                            tex = d3d11.create_texture(2, 2, pixel_format::rgba8_unorm, px);
+  auto                            rt  = d3d11.create_render_target(4, 4);
+  std::array<Vertex3d, 3> const   verts{
     {{0, 0, 0, 0, 0, -1, 0, 0, 0xffffffff},
      {1, 0, 0, 0, 0, -1, 1, 0, 0xffffffff},
      {0, 1, 0, 0, 0, -1, 0, 1, 0xffffffff}}
   };
   constexpr std::array<std::uint32_t, 3> idx{0, 1, 2};
-  auto mesh    = d3d11.create_mesh(verts, idx);
-  auto program = shader::compile(R"fx(
+  auto                                   mesh    = d3d11.create_mesh(verts, idx);
+  auto                                   program = shader::compile(R"fx(
     float4 tint = float4(1, 0, 0, 1);
     float4 shade():COLOR0 { return tint; }
     technique main { pass p0 { PixelShader = compile ps_3_0 shade(); } }
@@ -1089,7 +1102,7 @@ auto d3d11_query_failure_destruction() -> void {
 template<render_backend backend_type>
 auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   comparison_log.label = "targets";
-  std::printf("backend=%s\n", backend_type::backend_name.data());
+  std::print("backend={}\n", backend_type::backend_name.data());
   Renderer<backend_type> r;
   auto const             init = r.initialize(
     {.prefer_warp        = !integrated,
@@ -1097,8 +1110,8 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
      .gpu                = integrated ? gpu_preference::integrated : gpu_preference::automatic}
   );
   auto info = r.telemetry();
-  std::printf(
-    "adapter=%s is_warp=%d debug_layer=%d hr=0x%08x\n",
+  std::print(
+    "adapter={} is_warp={:d} debug_layer={:d} hr=0x{:08x}\n",
     info.adapter_name.c_str(),
     info.is_warp,
     info.debug_layer_active,
@@ -1122,9 +1135,9 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
         auto const  p = expected(x, y);
         auto const* v = out.data() + 4 * (y * w + x);
         if (!std::ranges::equal(p, std::span(v, p.size()))) {
-          std::fprintf(
+          std::print(
             stderr,
-            "(%u,%u) got %u %u %u %u expected %u %u %u %u\n",
+            "({:d},{:d}) got {:d} {:d} {:d} {:d} expected {:d} {:d} {:d} {:d}\n",
             x,
             y,
             v[0],
@@ -1298,8 +1311,8 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   check(r.wait_for_frame().has_value());
   while (r.drain_retired_step()) {}
   info = r.telemetry();
-  std::printf(
-    "frames=%llu retired_resources=%llu pending_retirements=%llu debug_error_count=%llu removed=%d hr=0x%08x\n",
+  std::print(
+    "frames={:d} retired_resources={:d} pending_retirements={:d} debug_error_count={:d} removed={:d} hr=0x{:08x}\n",
     info.frames_presented,
     info.retired_resources,
     info.pending_retirements,
@@ -1317,32 +1330,32 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   );
   regression_checks(r, comparison_log);
 
-  auto const packet=TextureUpload{4,4,pixel_format::rgba8_unorm,std::as_bytes(std::span(board))};
-  auto bad=packet;
-  bad.width=0;
-  check(!r.create_textures(std::array{packet,bad}));
-  auto const before=r.telemetry().copy_batches;
-  auto uploaded=r.create_textures(std::array{packet,packet,packet});
-  check(uploaded && uploaded->size()==3);
-  if constexpr(std::same_as<backend_type,D3d12Backend>)check(r.telemetry().copy_batches==before+1);
-  auto dest=r.create_render_target(16,16);
+  auto const packet = TextureUpload{4, 4, pixel_format::rgba8_unorm, std::as_bytes(std::span(board))};
+  auto       bad    = packet;
+  bad.width         = 0;
+  check(!r.create_textures(std::array{packet, bad}));
+  auto const before   = r.telemetry().copy_batches;
+  auto       uploaded = r.create_textures(std::array{packet, packet, packet});
+  check(uploaded && uploaded->size() == 3);
+  if constexpr (std::same_as<backend_type, D3d12Backend>) check(r.telemetry().copy_batches == before + 1);
+  auto dest = r.create_render_target(16, 16);
   check(dest.has_value());
-  for(auto t:*uploaded){
-    RenderPass sample{*dest, {}, {rectangle(0,0,16,16,0xffffffff,t)}};
+  for (auto t: *uploaded) {
+    RenderPass sample{*dest, {}, {rectangle(0, 0, 16, 16, 0xffffffff, t)}};
     check(r.submit({{sample}}).has_value());
-    verify(*dest,[&](unsigned x,unsigned y){return board[(y/4)*4+x/4];});
+    verify(*dest, [&](unsigned x, unsigned y) { return board[(y / 4) * 4 + x / 4]; });
     check(r.destroy_texture(t).has_value());
   }
   check(r.destroy_render_target(*dest) && r.wait_idle());
-  while(r.drain_retired_step()){}
-  check(!r.pending_retirements()&&!r.telemetry().debug_error_count);
+  while (r.drain_retired_step()) {}
+  check(!r.pending_retirements() && !r.telemetry().debug_error_count);
   if constexpr (std::same_as<backend_type, D3d12Backend>) {
     // Each texture needs more than half a 16 MiB page.
     std::vector<std::byte> pixels(1536 * 1536 * 4);
-    TextureUpload const big{1536, 1536, pixel_format::rgba8_unorm, pixels};
-    auto batch = r.create_textures(std::array{big, big, big});
+    TextureUpload const    big{1536, 1536, pixel_format::rgba8_unorm, pixels};
+    auto                   batch = r.create_textures(std::array{big, big, big});
     check(batch && batch->size() == 3);
-    for (auto t : *batch) check(bool(r.destroy_texture(t)));
+    for (auto t: *batch) check(bool(r.destroy_texture(t)));
     check(bool(r.wait_idle()));
     auto const start = r.telemetry().retired_resources;
     for (int i = 0; i < 3; ++i) check(r.drain_retired_step());
@@ -1351,27 +1364,29 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
       check(r.drain_retired_step() && r.pending_retirements() == left - 1);
       check(r.telemetry().retired_resources == start + 3);
     }
-    auto stats=r.telemetry();
-    check(stats.spare_textures==1 && stats.spare_targets==1);
+    auto stats = r.telemetry();
+    check(stats.spare_textures == 1 && stats.spare_targets == 1);
     // A fresh arena guarantees first-fit page order, independent of earlier MSAA holes.
     Renderer<D3d12Backend> fresh;
-    check(bool(fresh.initialize({.prefer_warp=true,.enable_debug_layer=true})));
-    auto rt=fresh.create_render_target({64,64,false});
+    check(bool(fresh.initialize({.prefer_warp = true, .enable_debug_layer = true})));
+    auto rt = fresh.create_render_target({64, 64, false});
     check(rt && fresh.destroy_render_target(*rt) && fresh.wait_idle() && fresh.drain_retired_step());
-    auto pair=fresh.create_textures(std::array{big,big});
+    auto pair = fresh.create_textures(std::array{big, big});
     check(pair.has_value());
-    for(auto t:*pair)check(bool(fresh.destroy_texture(t)));
+    for (auto t: *pair) check(bool(fresh.destroy_texture(t)));
     check(fresh.wait_idle() && fresh.drain_retired_step() && fresh.drain_retired_step());
-    check(fresh.pending_retirements()==1 && fresh.telemetry().spare_textures==2);
+    check(fresh.pending_retirements() == 1 && fresh.telemetry().spare_textures == 2);
     // First fit occupies the unmarked spare. Reactivate the cooldown before the scheduled trim.
-    auto reuse=fresh.create_textures(std::array{big});
-    check(reuse && fresh.retirement_backlog().cooling==1 && !fresh.drain_retired_step());
+    auto reuse = fresh.create_textures(std::array{big});
+    check(reuse && fresh.retirement_backlog().cooling == 1 && !fresh.drain_retired_step());
     check(fresh.wait_idle() && fresh.drain_retired_step() && !fresh.pending_retirements());
-    stats=fresh.telemetry();
-    check(stats.spare_textures==1 && stats.spare_targets==1);
+    stats = fresh.telemetry();
+    check(stats.spare_textures == 1 && stats.spare_targets == 1);
     check(fresh.destroy_texture(reuse->front()) && fresh.wait_idle());
-    while(fresh.drain_retired_step()){}
-    check(!fresh.pending_retirements() && !fresh.telemetry().debug_error_count && fresh.telemetry().spare_textures==1);
+    while (fresh.drain_retired_step()) {}
+    check(
+      !fresh.pending_retirements() && !fresh.telemetry().debug_error_count && fresh.telemetry().spare_textures == 1
+    );
   }
 }
 
@@ -1449,11 +1464,11 @@ auto images() -> void {
   expect(data, image_format::png, expected);
   // A four-pixel Sub prefix, carry into another block and a partial tail.
   // Check Average and Paeth against the scalar PNG definitions on the same bytes.
-  for (unsigned channels : {3u, 4u}) {
-    byte_buffer encoded, pixels;
+  for (unsigned channels: {3u, 4u}) {
+    byte_buffer    encoded, pixels;
     unsigned const width = 19, pitch = width * channels;
-    byte_buffer prior(pitch), current(pitch);
-    unsigned seed = 137;
+    byte_buffer    prior(pitch), current(pitch);
+    unsigned       seed = 137;
     for (unsigned y = 0; y < 64; ++y) {
       unsigned const filter = y % 3 == 0 ? 1 : y % 3 == 1 ? 3 : 4;
       encoded.push_back(static_cast<unsigned char>(filter));
@@ -1461,10 +1476,9 @@ auto images() -> void {
         int const a = i < channels ? 0 : current[i - channels];
         int const b = prior[i], c = i < channels ? 0 : prior[i - channels];
         int const pa = std::abs(b - c), pb = std::abs(a - c), pc = std::abs(a + b - 2 * c);
-        int const pred = filter == 1 ? a : filter == 3 ? (a + b) / 2
-                          : pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-        seed = seed * 1664525u + 1013904223u;
-        current[i] = static_cast<unsigned char>(seed >> 24);
+        int const pred = filter == 1 ? a : filter == 3 ? (a + b) / 2 : pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+        seed           = seed * 1664525u + 1013904223u;
+        current[i]     = static_cast<unsigned char>(seed >> 24);
         encoded.push_back(static_cast<unsigned char>(current[i] - pred));
         pixels.push_back(current[i]);
         if (channels == 3 && i % 3 == 2) pixels.push_back(255);
@@ -1602,9 +1616,8 @@ auto images() -> void {
 
 // Read the exact bottom-up BMPs written by the headless renderer via the engine decoder.
 auto scene_image(char const* path, unsigned scale_factor) -> image::Image {
-  std::ifstream file(path, std::ios::binary);
-  byte_buffer   data(std::istreambuf_iterator<char>(file), {});
-  auto          decoded = image::decode(bytes(data));
+  auto const data    = test_files::read(path);
+  auto       decoded = image::decode(std::as_bytes(std::span(data)));
   check(decoded && decoded->width == 640 * scale_factor && decoded->height == 480 * scale_factor);
   if (scale_factor == 1) return std::move(*decoded);
   image::Image small{640, 480, {}};
@@ -1640,22 +1653,22 @@ auto scene_checks(image::Image const& frame, std::string_view label) -> bool {
       auto const k = h < 15 || h >= 335 ? 0 : h < 45 ? 1 : h < 85 ? 2 : h < 155 ? 3 : h < 200 ? 4 : h < 260 ? 5 : 6;
       ++colors[k];
     }
-  std::printf(" ink=%u", ink);
+  std::print(" ink={:d}", ink);
   if (label == "balls") {
-    std::printf(" hues=");
-    for (auto n: colors) std::printf("%u,", n);
+    std::print(" hues=");
+    for (auto n: colors) std::print("{:d},", n);
     return std::ranges::min(colors) > 400;
   }
   if (label == "mono") {
-    std::printf(" white=%u dark=%u", white, dark);
+    std::print(" white={:d} dark={:d}", white, dark);
     return white > 2100 && dark > 650;
   }
   if (label == "flip") {
-    std::printf(" text=%u/%u", left, right);
+    std::print(" text={:d}/{:d}", left, right);
     return left > 1550 && right > 1550;
   }
   if (label == "mask") {
-    std::printf(" blue_edge=%u", edge);
+    std::print(" blue_edge={:d}", edge);
     return edge > 8400;
   }
   if (label == "rotate") return std::ranges::count_if(colors, [](auto n) { return n > 70; }) >= 5;
@@ -1665,9 +1678,8 @@ auto scene_checks(image::Image const& frame, std::string_view label) -> bool {
 // Compare the native resolution before any downsampling for cross-scale checks.
 auto compare_pixels(char const* first, char const* second) -> int {
   auto const decode = [](char const* path) {
-    std::ifstream file(path, std::ios::binary);
-    byte_buffer   data(std::istreambuf_iterator<char>(file), {});
-    return image::decode(bytes(data));
+    auto const data = test_files::read(path);
+    return image::decode(std::as_bytes(std::span(data)));
   };
   auto const a = decode(first), b = decode(second);
   if (!a || !b || a->width != b->width || a->height != b->height || !a->width || !a->height) return 1;
@@ -1693,8 +1705,8 @@ auto compare_pixels(char const* first, char const* second) -> int {
     }
   auto const pixels = a->rgba.size() / 4;
   auto const mae = double(sum) / (double(pixels) * 3), edge_mae = double(edge) / double(border);
-  std::printf(
-    "%s vs %s max_diff=%d LSB pixels=%llu/%zu beyond_one=%llu MAE=%.5f edge=%.5f\n",
+  std::print(
+    "{} vs {} max_diff={:d} LSB pixels={:d}/{:d} beyond_one={:d} MAE={:.5f} edge={:.5f}\n",
     first,
     second,
     peak,
@@ -1719,7 +1731,7 @@ auto compare_scene(char const* first, char const* second, std::string_view label
         if (x < 4 || x >= 636 || y < 4 || y >= 476) edge += delta;
       }
   auto const mae = double(sum) / (640 * 480 * 3), edge_mae = double(edge) / ((640 * 480 - 632 * 472) * 3);
-  std::printf("%s MAE=%.3f edge=%.3f", first, mae, edge_mae);
+  std::print("{} MAE={:.3f} edge={:.3f}", first, mae, edge_mae);
   auto const one = scene_checks(a, label), two = scene_checks(b, label);
   std::puts("");
   return one && two && mae < (label == "mask" ? 3 : 10) && (label != "mask" || edge_mae < 9) ? 0 : 1;
@@ -1748,8 +1760,8 @@ auto check_present() -> void {
     check(stats.frames_presented == 6 && !stats.device_removed && !stats.debug_error_count);
     engine::platform::FrameClock clock;
     auto const                   sample = clock.vblank();
-    std::printf(
-      "hidden %s %s vsync=%d frames=6 refresh_ns=%lld\n",
+    std::print(
+      "hidden {} {} vsync={:d} frames=6 refresh_ns={:d}\n",
       Backend::backend_name.data(),
       stats.adapter_name.c_str(),
       sync,

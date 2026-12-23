@@ -18,9 +18,9 @@ std::shared_ptr<T> stg_make(auto&&... args) {
 
 auto StgStageScript::collision_state(int id) -> stg::IntersectionState* {
   if (obj_manager_ == nullptr) return nullptr;
-  auto& world = static_cast<StgStageScriptObjectManager&>(Objects());
+  auto& world = static_cast<StgStageScriptObjectManager&>(object_table());
   if (!world.is_shot_slot(id)) return as_stg<StgIntersectionObject>(world.get_object_pointer(id));
-  if (auto* hit = world.Hit(id, false).get()) return hit;
+  if (auto* hit = world.hit_target(id, false).get()) return hit;
   return world.shot_extras().records.find(id);
 }
 
@@ -43,7 +43,7 @@ double StgStageScript::create_normal_shot(StgStageScript* script, double const* 
 
   auto* shots = stage_controller->get_shot_manager();
   if (!shots) return ID_INVALID;
-  auto&    world = static_cast<StgStageScriptObjectManager&>(script->Objects());
+  auto&    world = static_cast<StgStageScriptObjectManager&>(script->object_table());
   int      id    = world.add_normal(script->get_script_id());
   ShotView obj(world, id);
   if (id != ID_INVALID) {
@@ -84,7 +84,7 @@ int StgStageScript::create_item(ItemRequest request) {
     if (!mover->get_pattern()) return ID_INVALID;
     mover->set_position_x(x);
     mover->set_position_y(y);
-    objects->items_.score[objects->Index(id)] = score;
+    objects->items_.score[objects->row_index(id)] = score;
     auto dest = target ? POINT{(*target)[0], (*target)[1]} : POINT{x, number<int>(double(y) - 128)};
     mover->get_pattern()->set_to_position({double(dest.x), double(dest.y)});
     if (custom) {
@@ -116,7 +116,7 @@ auto StgStageScript::Func_SaveCommonDataAreaToReplayFile(std::wstring const& nam
 
   std::shared_ptr<ScriptCommonData> common_data_s = std::make_unique<ScriptCommonData>();
   if (common_data_s == nullptr) return {};
-  common_data_s->Copy(common_data_o);
+  common_data_s->copy_from(common_data_o);
   replay_stage_data->set_common_data(area, common_data_s);
 
   return true;
@@ -141,7 +141,7 @@ auto StgStageScript::Func_LoadCommonDataAreaFromReplayFile(std::wstring const& n
 
   std::shared_ptr<ScriptCommonData> common_data_o = std::make_unique<ScriptCommonData>();
   if (common_data_o == nullptr) return {};
-  common_data_o->Copy(common_data_s);
+  common_data_o->copy_from(common_data_s);
   common_data_manager->set_data(area, common_data_o);
 
   return true;
@@ -504,7 +504,7 @@ auto StgStageScript::Func_GetAngleToPlayer(int id) -> double {
   double py = obj_player->get_position_y();
 
   math::Vec3 pos;
-  if (!Objects().Position(id, pos)) return -1.0;
+  if (!object_table().object_position(id, pos)) return -1.0;
   double tx = pos.x;
   double ty = pos.y;
 
@@ -905,7 +905,7 @@ auto StgStageScript::Func_CreateShotOA1(CreateShotOA1Args params) -> double {
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
   math::Vec3 target;
-  if (!Objects().Position(t_id, target)) return number<double>(ID_INVALID);
+  if (!object_table().object_position(t_id, target)) return number<double>(ID_INVALID);
 
   double pos_x = target.x;
   double pos_y = target.y;
@@ -1002,7 +1002,7 @@ auto StgStageScript::Func_CreateShotOB1(CreateShotOB1Args params) -> double {
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
   math::Vec3 target;
-  if (!Objects().Position(t_id, target)) return number<double>(ID_INVALID);
+  if (!object_table().object_position(t_id, target)) return number<double>(ID_INVALID);
 
   double pos_x = target.x;
   double pos_y = target.y;
@@ -1187,9 +1187,9 @@ auto StgStageScript::Func_ObjShot_SetGrazeInvalidFrame(ObjShot_SetGrazeInvalidFr
   auto& [id, frames] = params;
   using ShotView     = ShotViewType;
 
-  auto& world = Objects();
-  if (world.is_shot_slot(id) && world.shots_.form(world.Index(id)) == ShotView::Beam::normal)
-    world.shots_.interval[world.Index(id)] = std::max(1, frames);
+  auto& world = object_table();
+  if (world.is_shot_slot(id) && world.shots_.form(world.row_index(id)) == ShotView::Beam::normal)
+    world.shots_.interval[world.row_index(id)] = std::max(1, frames);
 }
 
 auto StgStageScript::Func_GetShotCount(int target) -> double {
@@ -1360,7 +1360,7 @@ auto StgStageScript::Func_CreateItemScore(CreateItemScoreArgs params) -> double 
   if (!move) return ID_INVALID;
   move->set_position_x(x);
   move->set_position_y(y);
-  objects->items_.score[objects->Index(id)] = number<std::int64_t>(input_score);
+  objects->items_.score[objects->row_index(id)] = number<std::int64_t>(input_score);
   return double(id);
 }
 
@@ -1557,7 +1557,7 @@ auto StgStageScript::Func_ObjMove_SetDestAtSpeed(ObjMove_SetDestAtSpeedArgs para
   if (obj == nullptr) return;
 
   StgMovePattern pattern(obj, StgMovePattern::TYPE_LINE);
-  pattern.set_at_speed(tx, ty, speed);
+  pattern.set_at_speed({tx, ty}, speed);
   obj->set_pattern(pattern);
 }
 
@@ -1570,7 +1570,7 @@ auto StgStageScript::Func_ObjMove_SetDestAtFrame(ObjMove_SetDestAtFrameArgs para
   if (obj == nullptr) return;
 
   StgMovePattern pattern(obj, StgMovePattern::TYPE_LINE);
-  pattern.set_at_frame(tx, ty, frame);
+  pattern.set_at_frame({tx, ty}, frame);
   obj->set_pattern(pattern);
 }
 
@@ -1583,7 +1583,7 @@ auto StgStageScript::Func_ObjMove_SetDestAtWeight(ObjMove_SetDestAtWeightArgs pa
   if (obj == nullptr) return;
 
   StgMovePattern pattern(obj, StgMovePattern::TYPE_LINE);
-  pattern.set_at_wait(tx, ty, weight, speed_limit_value);
+  pattern.set_at_wait({tx, ty}, {.weight = weight, .max_speed = speed_limit_value});
   obj->set_pattern(pattern);
 }
 
@@ -1625,7 +1625,7 @@ auto StgStageScript::Func_ObjMove_AddPatternB3(ObjMove_AddPatternB3Args params) 
 namespace {
 auto move_read(StgStageScript& self, int id, auto getter) -> double {
   if (self.get_object_manager() == nullptr) return {};
-  auto* motion = static_cast<StgStageScriptObjectManager&>(self.Objects()).movement_at(id);
+  auto* motion = static_cast<StgStageScriptObjectManager&>(self.object_table()).movement_at(id);
   return motion ? getter(*motion) : 0.;
 }
 }  // namespace
@@ -1752,7 +1752,7 @@ auto StgStageScript::Func_ObjEnemy_SetDamageRate(ObjEnemy_SetDamageRateArgs para
 auto StgStageScript::Func_ObjEnemy_AddIntersectionCircleA(ObjEnemy_AddIntersectionCircleAArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, px, py, radius] = params;
-  auto const& obj            = as_stg_shared<StgEnemyObject>(Objects().acquire(id));
+  auto const& obj            = as_stg_shared<StgEnemyObject>(object_table().acquire(id));
   if (obj == nullptr) return;
 
   DxCircle circle(px, py, radius);
@@ -1774,7 +1774,7 @@ auto StgStageScript::Func_ObjEnemy_SetIntersectionCircleToShot(ObjEnemy_SetInter
   StgIntersectionManager* intersection_manager_ref = stage_controller_->get_intersection_manager();
   if (intersection_manager_ref == nullptr) return;
 
-  auto const& obj = as_stg_shared<StgEnemyObject>(Objects().acquire(id));
+  auto const& obj = as_stg_shared<StgEnemyObject>(object_table().acquire(id));
   if (obj == nullptr) return;
 
   std::weak_ptr<StgEnemyObject> weak = obj;
@@ -1789,7 +1789,7 @@ auto StgStageScript::Func_ObjEnemy_SetIntersectionCircleToPlayer(ObjEnemy_SetInt
   StgIntersectionManager* intersection_manager_ref = stage_controller_->get_intersection_manager();
   if (intersection_manager_ref == nullptr) return;
 
-  auto const& obj = as_stg_shared<StgEnemyObject>(Objects().acquire(id));
+  auto const& obj = as_stg_shared<StgEnemyObject>(object_table().acquire(id));
   if (obj == nullptr) return;
 
   std::weak_ptr<StgEnemyObject> weak = obj;
@@ -2377,23 +2377,23 @@ auto StgStageScript::Func_ObjItem_SetItemID(ObjItem_SetItemIDArgs params) -> voi
   if (!stage_controller_) return;
   auto* const manager = stage_controller_->get_item_manager();
   if (!manager) return;
-  if (Objects().Item(id)) manager->set_image_ref({id, image});
+  if (object_table().is_item_slot(id)) manager->set_image_ref({id, image});
 }
 
 auto StgStageScript::Func_ObjItem_SetRenderScoreEnable(ObjItem_SetRenderScoreEnableArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, enabled] = params;
 
-  auto& manager = Objects();
-  if (manager.Item(id)) manager.items_.flags[manager.Index(id)].show_score = enabled;
+  auto& manager = object_table();
+  if (manager.is_item_slot(id)) manager.items_.flags[manager.row_index(id)].show_score = enabled;
 }
 
 auto StgStageScript::Func_ObjItem_SetAutoCollectEnable(ObjItem_SetAutoCollectEnableArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, enabled] = params;
 
-  auto& manager = Objects();
-  if (manager.Item(id)) manager.items_.flags[manager.Index(id)].permit = enabled;
+  auto& manager = object_table();
+  if (manager.is_item_slot(id)) manager.items_.flags[manager.row_index(id)].permit = enabled;
 }
 
 auto StgStageScript::Func_ObjItem_SetDefinedMovePatternA1(ObjItem_SetDefinedMovePatternA1Args params) -> void {
@@ -2402,7 +2402,7 @@ auto StgStageScript::Func_ObjItem_SetDefinedMovePatternA1(ObjItem_SetDefinedMove
   using StgMovePattern = stg::MovePattern;
 
   auto& manager = stage_objects();
-  if (manager.Item(id)) {
+  if (manager.is_item_slot(id)) {
     auto*          mover = manager.movement_at(id);
     StgMovePattern move(mover, StgMovePattern::TYPE_OTHER);
     move.set_item_move_type(pattern);
@@ -2414,17 +2414,18 @@ auto StgStageScript::Func_ObjItem_GetInfo(ObjItem_GetInfoArgs params) -> ScriptV
   if (obj_manager_ == nullptr) return {};
   auto& [vm, id, selector] = params;
 
-  auto& manager = Objects();
+  auto& manager = object_table();
   if (selector != INFO_ITEM_SCORE) return {};
   return ScriptValue(
-    vm.get_engine()->get_real_type(), manager.Item(id) ? double(manager.items_.score[manager.Index(id)]) : 0.
+    vm.get_engine()->get_real_type(),
+    manager.is_item_slot(id) ? double(manager.items_.score[manager.row_index(id)]) : 0.
   );
 }
 
 auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA1(ObjPlayer_AddIntersectionCircleA1Args params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, px, py, r_hit, r_graze]   = params;
-  std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(Objects().acquire(id));
+  std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(object_table().acquire(id));
   if (obj == nullptr) return;
 
   engine::stg::PlayerCore::circles({double(px), double(py)}, r_hit, r_graze, [&](auto shape, bool graze) {
@@ -2441,7 +2442,7 @@ auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA1(ObjPlayer_AddInterse
 auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA2(ObjPlayer_AddIntersectionCircleA2Args params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, px, py, r_graze]          = params;
-  std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(Objects().acquire(id));
+  std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(object_table().acquire(id));
   if (obj == nullptr) return;
 
   engine::stg::PlayerCore::circles({double(px), double(py)}, std::nullopt, r_graze, [&](auto shape, bool graze) {
@@ -2457,7 +2458,7 @@ auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA2(ObjPlayer_AddInterse
 
 auto StgStageScript::Func_ObjPlayer_ClearIntersection(int id) -> void {
   if (obj_manager_ == nullptr) return;
-  std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(Objects().acquire(id));
+  std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(object_table().acquire(id));
   if (obj == nullptr) return;
   obj->clear_intersection_relative_target();
 }
@@ -2465,18 +2466,18 @@ auto StgStageScript::Func_ObjPlayer_ClearIntersection(int id) -> void {
 auto StgStageScript::Func_ObjCol_IsIntersected(VirtualMachine& vm, int id) -> ScriptValue {
   if (obj_manager_ == nullptr) return {};
   auto* state = collision_state(id);
-  if (!state && !Objects().is_shot_slot(id)) return {};
+  if (!state && !object_table().is_shot_slot(id)) return {};
   return ScriptValue(vm.get_engine()->get_boolean_type(), state && state->has_intersection());
 }
 
 auto StgStageScript::Func_ObjCol_GetListOfIntersectedEnemyID(int id) -> ScriptValue {
   if (obj_manager_ == nullptr) return {};
   auto* state = collision_state(id);
-  if (!state && !Objects().is_shot_slot(id)) return {};
+  if (!state && !object_table().is_shot_slot(id)) return {};
   std::vector<double> ids;
   if (state)
     for (auto other: state->get_intersected_id_list())
-      if (as_stg<StgEnemyObject>(Objects().get_object_pointer(other))) ids.push_back(other);
+      if (as_stg<StgEnemyObject>(object_table().get_object_pointer(other))) ids.push_back(other);
   return create_real_array_value(ids);
 }
 

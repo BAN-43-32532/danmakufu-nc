@@ -49,7 +49,7 @@ int dx_text_width(Ports const& ports, std::wstring const& text) {
   return count;
 }
 
-DxScript::DxScript(runtime::ClientServices services): ScriptClientBase(services) { register_dx_bindings(*this); }
+DxScript::DxScript(runtime::ClientServices const& services): ScriptClientBase(services) { register_dx_bindings(*this); }
 
 DxScript::DxScript(Device& context): DxScript(context.client) { connect(context); }
 
@@ -67,6 +67,6 @@ DxScript::~DxScript() { clear_resources(); }
 int DxScript::add_object(Entry const& obj, bool active) {
   if (!obj) return ID_INVALID;
   obj->id_script_ = id_script_;
-  return Objects().add_object(obj, active);
+  return object_table().add_object(obj, active);
 }
 }  // namespace engine::dx

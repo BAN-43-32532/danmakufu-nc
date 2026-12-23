@@ -38,7 +38,7 @@ void Shader::begin_effect(int pass) {
     });
 }
 
-void Shader::End() {
+void Shader::end_effect() {
   if (device && !device->passes.end(this, [this](Shader*) { device->activate(nullptr, 0); }, [this](Shader* s, int p) {
     device->activate(s, p);
   }) && device->failure)
@@ -77,7 +77,7 @@ void Device::draw(session::VertexStream stream, runtime::TextureEntry const* ent
   graphics->submit_draw(stream, entry, [this](session::VertexStream vertices) {
     if (observe) (*observe)(vertices);
   });
-  if (effect) effect->End();
+  if (effect) effect->end_effect();
 }
 
 Label::Label() {

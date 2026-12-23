@@ -425,7 +425,7 @@ std::wstring Scanner::get_string(int start, int end) {
   return source_.substr(static_cast<std::size_t>(start / 2 - 1), static_cast<std::size_t>((end - start) / 2));
 }
 
-bool PropertyFile::Load(std::wstring const& path) {
+bool PropertyFile::load(std::wstring const& path) {
   values_.clear();
   auto f = io::File::reader(path);
   if (!f) return false;

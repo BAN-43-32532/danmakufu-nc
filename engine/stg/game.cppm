@@ -53,7 +53,7 @@ struct TargetPosition {
   int const size = reader.get_file_size();
   if (size < 0) return false;
   source.resize(static_cast<std::size_t>(size));
-  return size == 0 || reader.Read(source.data(), static_cast<std::size_t>(size)) == static_cast<std::size_t>(size);
+  return size == 0 || reader.read_into(source.data(), static_cast<std::size_t>(size)) == static_cast<std::size_t>(size);
 }
 
 enum class StgControlConstant : std::int16_t {
@@ -247,12 +247,12 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
   }
   if (!args || !DxAdapter::has_objects(*script)) return 0.;
   auto       id      = number<int>(args[0]);
-  auto&      manager = script->Objects();
+  auto&      manager = script->object_table();
   auto const slot    = manager.resolve_slot(id);
   if (guard && !guard->accept(id, slot, (tag >> 8u) != 0)) return 0.;
   if (binding == deleted) return slot.kind() == engine::world::Kind::vacant;
   if (slot.kind() == engine::world::Kind::sprite) {
-    auto  view = manager.Row(slot);
+    auto  view = manager.sprite_row(slot);
     auto& cols = view.cols;
     auto  i    = view.row;
     switch (binding) {
@@ -281,7 +281,7 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
     return 0.;
   }
   if (slot.body()) {
-    auto& items = manager.DrawData(slot);
+    auto& items = manager.body_columns(slot);
     auto  i     = slot.row;
     auto& world = static_cast<World&>(manager);
     auto* move  = world.movement_at(id, slot);
@@ -435,7 +435,7 @@ struct FileReader {
 
   int get_file_size() const { return file.size(); }
 
-  std::size_t Read(char* output, std::size_t count) {
+  std::size_t read_into(char* output, std::size_t count) {
     return file.read(std::as_writable_bytes(std::span(output, count)));
   }
 
@@ -443,7 +443,7 @@ struct FileReader {
     int n = get_file_size();
     if (n <= 0) return {};
     std::string result(static_cast<std::size_t>(n), '\0');
-    if (Read(result.data(), result.size()) != result.size()) return {};
+    if (read_into(result.data(), result.size()) != result.size()) return {};
     return result;
   }
 };
@@ -638,7 +638,7 @@ struct Services: dx::Device {
 
   int get_key_state(int code) const { return services.input ? services.input->key(code) : 0; }
 
-  int GetPadIndex() const { return pad; }
+  int get_pad_index() const { return pad; }
 
   void add_key_map(int id, std::shared_ptr<VirtualKey> const& binding) {
     if (map_key && binding) (*map_key)(id, *binding);
@@ -734,7 +734,7 @@ class ScriptManager: public runtime::ScriptManagerCore<ManagedScript, ScriptMana
 
   [[nodiscard]] bool is_error() { return registry_.failed() || (stage_error && (*stage_error)()); }
 
-  std::shared_ptr<ManagedScript> Create(int type) { return make ? (*make)(type) : nullptr; }
+  std::shared_ptr<ManagedScript> make_script(int type) { return make ? (*make)(type) : nullptr; }
 };
 
 Services& context();
@@ -1188,16 +1188,16 @@ class StgStageScriptObjectManager: public DxScriptObjectManager {
   int
   insert_shot(std::int64_t owner, bool active, double priority, engine::world::Beam form = engine::world::Beam::normal);
 
-  auto Stage() const { return stage_controller_; }
+  auto stage_owner() const { return stage_controller_; }
 
   void        stage_release_shot(unsigned id);
   void        tick_shot(int id);
   ShotExtras& shot_extras();
-  auto        Hit(int id, bool create) -> std::shared_ptr<StgIntersectionObject>;
+  auto        hit_target(int id, bool create) -> std::shared_ptr<StgIntersectionObject>;
 
   auto collision_revision() const { return world_.revision(); }
 
-  auto Ticket(unsigned id) const { return world_.current(id); }
+  auto slot_ticket(unsigned id) const { return world_.current(id); }
 
   bool matches_generation(unsigned id, engine::world::Handle ticket) const {
     return is_shot_slot(id) && world_.valid(id, ticket);
@@ -1216,7 +1216,7 @@ class StgStageScriptObjectManager: public DxScriptObjectManager {
     retired.collect(world_, [&](auto id) { delete_object(id); });
   }
 
-  bool current_item(int id, engine::world::Handle h) { return Item(id) && world_.valid(id, h); }
+  bool current_item(int id, engine::world::Handle h) { return is_item_slot(id) && world_.valid(id, h); }
   struct Batch;
   std::unique_ptr<Batch> batch_;
 
@@ -1316,7 +1316,9 @@ class StgStageScript: public StgControlScript {
  protected:
   int& delay_blend();
 
-  auto stage_objects() -> StgStageScriptObjectManager& { return static_cast<StgStageScriptObjectManager&>(Objects()); }
+  auto stage_objects() -> StgStageScriptObjectManager& {
+    return static_cast<StgStageScriptObjectManager&>(object_table());
+  }
 
  public:
   using ShotViewType    = ShotView;
@@ -3480,7 +3482,7 @@ class StgItemManager {
   void add_item(int id);
   void grant_bonus(Position point);
 
-  StgStageScriptObjectManager& Objects() { return *objects_; }
+  StgStageScriptObjectManager& object_table() { return *objects_; }
 
   void advance_single_item(int id);
   void apply_clip(int id);
@@ -3525,7 +3527,7 @@ class StgItemManager {
   std::vector<Registration>    list_obj_;
   StgStageScriptObjectManager* objects_{};
   void                         collect_pickup(int id);
-  void                         Draw(int id, engine::math::Mat4 mat);
+  void                         draw_item(int id, engine::math::Mat4 mat);
   void                         draw_user(int id, engine::math::Mat4 mat);
   void                         stage_notify_event_to_player_script(std::span<value const> args);
   void                         stage_notify_event_to_item_script(std::span<value const> args);
@@ -3980,12 +3982,13 @@ class StgSystemController: public StgSystemRuntime {
   enum : std::uint8_t { TASK_PRI_WORK = 4, TASK_PRI_RENDER = 4 };
 
   using StgSystemRuntime::start_stg_scene;
-  void Start(std::shared_ptr<ScriptInformation> info_player, std::shared_ptr<ReplayInformation> const& info_replay);
-  void run_frame_step();
-  void render_frame();
-  void render_script_object();
-  void render_script_object(int pri_min, int pri_max);
-  void start_stg_scene(std::shared_ptr<StgStageStartData> const& start_data);
+  void
+  start_scene(std::shared_ptr<ScriptInformation> info_player, std::shared_ptr<ReplayInformation> const& info_replay);
+  void                               run_frame_step();
+  void                               render_frame();
+  void                               render_script_object();
+  void                               render_script_object(int pri_min, int pri_max);
+  void                               start_stg_scene(std::shared_ptr<StgStageStartData> const& start_data);
   std::shared_ptr<ReplayInformation> create_replay_information();
 
  public:

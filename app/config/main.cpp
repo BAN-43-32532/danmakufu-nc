@@ -43,18 +43,18 @@ class GraphicsPanel {
   std::vector<engine::config::Choice> backends_ = engine::config::choices();
 
   void refresh(Effect const& effect) {
-    bool const enabled = IsDlgButtonChecked(hWnd_, effect.check) == BST_CHECKED;
-    auto const pos     = SendDlgItemMessageW(hWnd_, effect.slider, TBM_GETPOS, 0, 0);
-    SetDlgItemTextW(hWnd_, effect.label, (std::to_wstring(pos) + L"%").c_str());
-    for (int id: {effect.slider, effect.label}) EnableWindow(GetDlgItem(hWnd_, id), enabled);
+    bool const enabled = IsDlgButtonChecked(window_handle_, effect.check) == BST_CHECKED;
+    auto const pos     = SendDlgItemMessageW(window_handle_, effect.slider, TBM_GETPOS, 0, 0);
+    SetDlgItemTextW(window_handle_, effect.label, (std::to_wstring(pos) + L"%").c_str());
+    for (int id: {effect.slider, effect.label}) EnableWindow(GetDlgItem(window_handle_, id), enabled);
   }
 
   void select(int id, auto const& items, std::string_view value) {
-    SendDlgItemMessageW(hWnd_, id, CB_SETCURSEL, std::ranges::find(items, value) - items, 0);
+    SendDlgItemMessageW(window_handle_, id, CB_SETCURSEL, std::ranges::find(items, value) - items, 0);
   }
 
   auto selected(int id, auto const& items) const -> std::string_view {
-    auto index = SendDlgItemMessageW(hWnd_, id, CB_GETCURSEL, 0, 0);
+    auto index = SendDlgItemMessageW(window_handle_, id, CB_GETCURSEL, 0, 0);
     return items[index < 0 || index >= std::ssize(items) ? 0 : index];
   }
 
@@ -63,9 +63,9 @@ class GraphicsPanel {
     select(IDC_SPRITE_FILTER, sampling, options.at("sprite_filter"));
     select(IDC_FILTER, filters, options.at("filter"));
     for (auto const& effect: effects) {
-      CheckDlgButton(hWnd_, effect.check, options.at(std::string(effect.flag)) == "1");
+      CheckDlgButton(window_handle_, effect.check, options.at(std::string(effect.flag)) == "1");
       auto pos = visual::parse_percent(options.at(std::string(effect.strength)));
-      SendDlgItemMessageW(hWnd_, effect.slider, TBM_SETPOS, TRUE, pos.value_or(0));
+      SendDlgItemMessageW(window_handle_, effect.slider, TBM_SETPOS, TRUE, pos.value_or(0));
       refresh(effect);
     }
     syncing_ = false;
@@ -75,16 +75,18 @@ class GraphicsPanel {
     options["sprite_filter"] = selected(IDC_SPRITE_FILTER, sampling);
     options["filter"]        = selected(IDC_FILTER, filters);
     for (auto const& effect: effects) {
-      options[std::string(effect.flag)] = IsDlgButtonChecked(hWnd_, effect.check) ? "1" : "0";
+      options[std::string(effect.flag)] = IsDlgButtonChecked(window_handle_, effect.check) ? "1" : "0";
       options[std::string(effect.strength)] =
-        std::to_string(SendDlgItemMessageW(hWnd_, effect.slider, TBM_GETPOS, 0, 0));
+        std::to_string(SendDlgItemMessageW(window_handle_, effect.slider, TBM_GETPOS, 0, 0));
     }
   }
 
   void sync_preset() {
     visual::Options options;
     read_quality(options);
-    SendDlgItemMessageW(hWnd_, IDC_PRESET, CB_SETCURSEL, static_cast<int>(visual::match_visual_preset(options)), 0);
+    SendDlgItemMessageW(
+      window_handle_, IDC_PRESET, CB_SETCURSEL, static_cast<int>(visual::match_visual_preset(options)), 0
+    );
   }
 
  public:
@@ -111,13 +113,13 @@ class GraphicsPanel {
     return FALSE;
   }
 
-  HWND hWnd_{};
+  HWND window_handle_{};
 
   bool initialize() {
     for (int i = 0; i < std::ssize(backends_); ++i) {
       auto label = engine::utility::ascii_case(backends_[i].name, true);
       RECT rect{20 + 82 * i, 21, 93 + 82 * i, 34};
-      MapDialogRect(hWnd_, &rect);
+      MapDialogRect(window_handle_, &rect);
       auto const style  = WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | (i ? 0 : WS_GROUP | WS_TABSTOP);
       auto       button = CreateWindowExW(
         0,
@@ -128,43 +130,43 @@ class GraphicsPanel {
         rect.top,
         rect.right - rect.left,
         rect.bottom - rect.top,
-        hWnd_,
+        window_handle_,
         reinterpret_cast<HMENU>(INT_PTR(first_backend + i)),
         GetModuleHandleW(nullptr),
         nullptr
       );
       if (!button) return false;
-      SendMessageW(button, WM_SETFONT, SendMessageW(hWnd_, WM_GETFONT, 0, 0), FALSE);
+      SendMessageW(button, WM_SETFONT, SendMessageW(window_handle_, WM_GETFONT, 0, 0), FALSE);
       EnableWindow(button, backends_[i].available);
     }
     for (auto const& effect: effects) {
-      SendDlgItemMessageW(hWnd_, effect.slider, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
-      SendDlgItemMessageW(hWnd_, effect.slider, TBM_SETTICFREQ, 10, 0);
+      SendDlgItemMessageW(window_handle_, effect.slider, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
+      SendDlgItemMessageW(window_handle_, effect.slider, TBM_SETTICFREQ, 10, 0);
     }
     return true;
   }
 
-  void ReadConfiguration(Configuration& config) {
+  void read_configuration(Configuration& config) {
     auto const& options = config.graphics;
     int         checked = first_backend;
     for (int i = 0; i < std::ssize(backends_); ++i)
       if (backends_[i].available && std::ranges::equal(backends_[i].name, options.at("backend"))) checked += i;
-    CheckRadioButton(hWnd_, first_backend, first_backend + int(backends_.size()) - 1, checked);
+    CheckRadioButton(window_handle_, first_backend, first_backend + int(backends_.size()) - 1, checked);
     select(IDC_GPU, gpus, options.at("gpu"));
-    CheckDlgButton(hWnd_, IDC_VSYNC, options.at("vsync") == "1");
-    CheckDlgButton(hWnd_, IDC_GPU_BOOST, options.at("gpu_boost") == "1");
+    CheckDlgButton(window_handle_, IDC_VSYNC, options.at("vsync") == "1");
+    CheckDlgButton(window_handle_, IDC_GPU_BOOST, options.at("gpu_boost") == "1");
     show_quality(options);
     sync_preset();
   }
 
-  void WriteConfiguration(Configuration& config) {
+  void write_configuration(Configuration& config) {
     auto& options = config.graphics;
     for (int i = 0; i < std::ssize(backends_); ++i)
-      if (backends_[i].available && IsDlgButtonChecked(hWnd_, first_backend + i))
+      if (backends_[i].available && IsDlgButtonChecked(window_handle_, first_backend + i))
         options["backend"].assign_range(backends_[i].name);
     options["gpu"]       = selected(IDC_GPU, gpus);
-    options["vsync"]     = IsDlgButtonChecked(hWnd_, IDC_VSYNC) ? "1" : "0";
-    options["gpu_boost"] = IsDlgButtonChecked(hWnd_, IDC_GPU_BOOST) ? "1" : "0";
+    options["vsync"]     = IsDlgButtonChecked(window_handle_, IDC_VSYNC) ? "1" : "0";
+    options["gpu_boost"] = IsDlgButtonChecked(window_handle_, IDC_GPU_BOOST) ? "1" : "0";
     read_quality(options);
   }
 };
@@ -341,25 +343,25 @@ struct Dialog {
 
   void display() { SetDlgItemTextW(options, IDC_CACHE_STATUS, result.status[language].c_str()); }
 
-  INT_PTR cache_event(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+  INT_PTR cache_event(HWND window_handle, UINT message_id, WPARAM word_param, LPARAM long_param) {
     constexpr UINT_PTR cache_timer = IDC_CACHE_STATUS;
     auto               status      = [&](ui::Text text) {
       result = CacheResult::message(text);
       display();
     };
     auto enable = [&](BOOL on) {
-      for (int id: {IDC_PRECOMPILE, IDC_CLEAR_CACHE}) EnableWindow(GetDlgItem(hWnd, id), on);
+      for (int id: {IDC_PRECOMPILE, IDC_CLEAR_CACHE}) EnableWindow(GetDlgItem(window_handle, id), on);
     };
-    if (uMsg == WM_COMMAND && (LOWORD(wParam) == IDC_PRECOMPILE || LOWORD(wParam) == IDC_CLEAR_CACHE)) {
+    if (message_id == WM_COMMAND && (LOWORD(word_param) == IDC_PRECOMPILE || LOWORD(word_param) == IDC_CLEAR_CACHE)) {
       if (cache.busy()) return TRUE;
-      bool compile = LOWORD(wParam) == IDC_PRECOMPILE;
+      bool compile = LOWORD(word_param) == IDC_PRECOMPILE;
       // Human-visible status polling only. Compilation and disk I/O run off the GUI thread.
-      if (!SetTimer(hWnd, cache_timer, 100, nullptr)) {
+      if (!SetTimer(window_handle, cache_timer, 100, nullptr)) {
         status({L"Could not start the timer.", L"无法创建状态计时器。", L"タイマーを開始できません。"});
         return TRUE;
       }
       if (!cache.start(compile, page())) {
-        KillTimer(hWnd, cache_timer);
+        KillTimer(window_handle, cache_timer);
         status({L"Could not start the cache task.", L"无法启动缓存任务。", L"処理を開始できません。"});
         return TRUE;
       }
@@ -370,16 +372,16 @@ struct Dialog {
       );
       return TRUE;
     }
-    if (uMsg == WM_TIMER && wParam == cache_timer) {
+    if (message_id == WM_TIMER && word_param == cache_timer) {
       if (!cache.poll(result)) return TRUE;
-      KillTimer(hWnd, cache_timer);
+      KillTimer(window_handle, cache_timer);
       enable(TRUE);
       display();
       return TRUE;
     }
-    auto* nm = uMsg == WM_NOTIFY ? reinterpret_cast<NMHDR*>(lParam) : nullptr;
+    auto* nm = message_id == WM_NOTIFY ? reinterpret_cast<NMHDR*>(long_param) : nullptr;
     if (nm && nm->idFrom == IDC_DOWNLOAD_LINKS && (nm->code == NM_CLICK || nm->code == NM_RETURN))
-      return ui::open_download_link(hWnd, lParam) ? 0 : 1;
+      return ui::open_download_link(window_handle, long_param) ? 0 : 1;
 
     return FALSE;
   }
@@ -387,10 +389,10 @@ struct Dialog {
   void update(int row) {
     auto key = config.key(row);
     if (!key) return;
-    auto         code = key->GetKeyCode();
+    auto         code = key->get_key_code();
     auto         name = code >= 0 && code < std::ssize(names) ? names[static_cast<unsigned>(code)] : nullptr;
     std::wstring label(name ? name : L"");
-    auto         number = std::to_wstring(key->GetPadButton());
+    auto         number = std::to_wstring(key->get_pad_button());
     if (number.size() == 1) number.insert(0, 1, L'0');
     ListView_SetItemText(bindings, row, 1, label.data());
     ListView_SetItemText(bindings, row, 2, number.data());
@@ -402,7 +404,7 @@ struct Dialog {
     if (!key) return;
     if (code >= 0) {
       if (code >= std::ssize(names) || !names[static_cast<unsigned>(code)]) return;
-      key->SetKeyCode(code);
+      key->set_key_code(code);
     } else {
       auto index = SendMessageW(pad, CB_GETCURSEL, 0, 0);
       if (index < 0 || index >= engine::input::max_pads) return;
@@ -412,8 +414,8 @@ struct Dialog {
                   != platform::key_state::push)
         ++i;
       if (i == 20) return;
-      key->SetPadIndex(static_cast<int>(index));
-      key->SetPadButton(i);
+      key->set_pad_index(static_cast<int>(index));
+      key->set_pad_button(i);
     }
     update(row);
     int next = (row + 1) % static_cast<int>(std::size(ui::actions));
@@ -438,12 +440,12 @@ struct Dialog {
   }
 
   void localize() {
-    auto          hWnd = main;
-    auto          dev = device, gfx = graphics.hWnd_, key = keys, opt = options;
+    auto          window_handle = main;
+    auto          dev = device, gfx = graphics.window_handle_, key = keys, opt = options;
     ui::Localizer local{language};
-    local.menu(hWnd, ID_MENUITEM_MAIN_EXIT);
+    local.menu(window_handle, ID_MENUITEM_MAIN_EXIT);
     local.tab_titles(tab);
-    local.captions(hWnd, ui::main, {ID_BUTTON_EXECUTE, IDOK, IDCANCEL, IDC_LANGUAGE_LABEL});
+    local.captions(window_handle, ui::main, {ID_BUTTON_EXECUTE, IDOK, IDCANCEL, IDC_LANGUAGE_LABEL});
     local.captions(
       dev,
       ui::device,
@@ -482,13 +484,15 @@ struct Dialog {
     );
     local.combo(opt, IDC_CODEPAGE, ui::pages);
     display();
-    if (::IsWindowVisible(hWnd))
-      RedrawWindow(hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    if (::IsWindowVisible(window_handle))
+      RedrawWindow(
+        window_handle, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW
+      );
   }
 
   void align() {
-    auto hWnd = main, gfx = graphics.hWnd_, opt = options;
-    ui::center_choice(GetDlgItem(hWnd, IDC_LANGUAGE), GetDlgItem(hWnd, IDOK));
+    auto window_handle = main, gfx = graphics.window_handle_, opt = options;
+    ui::center_choice(GetDlgItem(window_handle, IDC_LANGUAGE), GetDlgItem(window_handle, IDOK));
     ui::center_choice(GetDlgItem(opt, IDC_CODEPAGE), GetDlgItem(opt, IDC_CODEPAGE_LABEL));
     for (auto [box, row]: {
            std::pair{          IDC_GPU,      IDC_GPU_LABEL},
@@ -500,53 +504,53 @@ struct Dialog {
   }
 
   void load() {
-    auto hWnd_ = device;
+    auto window_handle_ = device;
     for (auto size: {L"640x480", L"800x600", L"960x720", L"1280x960", L"1600x1200", L"1920x1440"})
       SendDlgItemMessageW(device, IDC_COMBO_WINDOWSIZE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(size));
     CheckRadioButton(
-      hWnd_,
+      window_handle_,
       IDC_RADIO_FULLSCREEN,
       IDC_RADIO_WINDOW,
-      config.GetScreenMode() == 0 ? IDC_RADIO_FULLSCREEN : IDC_RADIO_WINDOW
+      config.get_screen_mode() == 0 ? IDC_RADIO_FULLSCREEN : IDC_RADIO_WINDOW
     );
-    CheckRadioButton(hWnd_, IDC_RADIO_FPS_1, IDC_RADIO_FPS_AUTO, IDC_RADIO_FPS_1 + config.GetFpsType());
-    SendDlgItemMessageW(device, IDC_COMBO_WINDOWSIZE, CB_SETCURSEL, config.GetWindowSize(), 0);
-    CheckDlgButton(hWnd_, IDC_MUTE, config.graphics.at("mute") == "1");
+    CheckRadioButton(window_handle_, IDC_RADIO_FPS_1, IDC_RADIO_FPS_AUTO, IDC_RADIO_FPS_1 + config.get_fps_type());
+    SendDlgItemMessageW(device, IDC_COMBO_WINDOWSIZE, CB_SETCURSEL, config.get_window_size(), 0);
+    CheckDlgButton(window_handle_, IDC_MUTE, config.graphics.at("mute") == "1");
 
-    graphics.ReadConfiguration(config);
+    graphics.read_configuration(config);
     for (int i = 0; i < std::ssize(ui::actions); ++i) update(i);
-    hWnd_     = options;
-    auto list = checks;
+    window_handle_ = options;
+    auto list      = checks;
     SendDlgItemMessageW(
-      hWnd_, IDC_CODEPAGE, CB_SETCURSEL, ui::index(ui::encodings, config.graphics.at("script_codepage")), 0
+      window_handle_, IDC_CODEPAGE, CB_SETCURSEL, ui::index(ui::encodings, config.graphics.at("script_codepage")), 0
     );
-    ListView_SetCheckState(list, 0, config.IsLogWindow());
-    ListView_SetCheckState(list, 1, config.IsLogFile());
-    ListView_SetCheckState(list, 2, !config.IsMouseVisible());
+    ListView_SetCheckState(list, 0, config.is_log_window());
+    ListView_SetCheckState(list, 1, config.is_log_file());
+    ListView_SetCheckState(list, 2, !config.is_mouse_visible());
     ListView_SetCheckState(list, 3, config.graphics.at("auto_update") == "1");
   }
 
   bool save() {
-    auto hWnd_ = device;
-    config.SetScreenMode(IsDlgButtonChecked(hWnd_, IDC_RADIO_FULLSCREEN) ? 0 : 1);
+    auto window_handle_ = device;
+    config.set_screen_mode(IsDlgButtonChecked(window_handle_, IDC_RADIO_FULLSCREEN) ? 0 : 1);
     if (int size = static_cast<int>(SendDlgItemMessageW(device, IDC_COMBO_WINDOWSIZE, CB_GETCURSEL, 0, 0)); size >= 0)
-      config.SetWindowSize(size);
+      config.set_window_size(size);
     for (int id = IDC_RADIO_FPS_1; id <= IDC_RADIO_FPS_AUTO; ++id)
-      if (IsDlgButtonChecked(hWnd_, id)) config.SetFpsType(id - IDC_RADIO_FPS_1);
-    config.graphics["mute"] = IsDlgButtonChecked(hWnd_, IDC_MUTE) ? "1" : "0";
+      if (IsDlgButtonChecked(window_handle_, id)) config.set_fps_type(id - IDC_RADIO_FPS_1);
+    config.graphics["mute"] = IsDlgButtonChecked(window_handle_, IDC_MUTE) ? "1" : "0";
 
     auto idx = SendMessageW(pad, CB_GETCURSEL, 0, 0);
-    if (IsWindowEnabled(pad) && idx >= 0 && idx < engine::input::max_pads) config.SetPadIndex(static_cast<int>(idx));
+    if (IsWindowEnabled(pad) && idx >= 0 && idx < engine::input::max_pads) config.set_pad_index(static_cast<int>(idx));
     config.graphics["ui_language"] = ui::languages[language];
-    graphics.WriteConfiguration(config);
+    graphics.write_configuration(config);
     auto list                          = checks;
     config.graphics["script_codepage"] = ui::encodings[page()];
-    config.SetLogWindow(ListView_GetCheckState(list, 0));
-    config.SetLogFile(ListView_GetCheckState(list, 1));
-    config.SetMouseVisible(!ListView_GetCheckState(list, 2));
+    config.set_log_window(ListView_GetCheckState(list, 0));
+    config.set_log_file(ListView_GetCheckState(list, 1));
+    config.set_mouse_visible(!ListView_GetCheckState(list, 2));
     config.graphics["auto_update"] = ListView_GetCheckState(list, 3) ? "1" : "0";
 
-    if (config.SaveConfigFile()) return true;
+    if (config.save_config_file()) return true;
     constexpr std::array heading{"Could not save settings", "无法保存设置", "設定を保存できません"};
     constexpr std::array message{
       "Check write access to config.dat and dnc_config.dat.",
@@ -567,21 +571,21 @@ struct Dialog {
   }
 
   void launch() {
-    PROCESS_INFORMATION infoProcess{};
+    PROCESS_INFORMATION info_process{};
     STARTUPINFO         si{};
     si.cb                = sizeof(si);
-    auto const directory = PathProperty::GetModuleDirectory();
+    auto const directory = PathProperty::get_module_directory();
     auto       path      = directory + L"dnc.exe";
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) path = directory + L"th_dnh.exe";
     auto const res =
-      CreateProcessW(path.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, directory.c_str(), &si, &infoProcess);
+      CreateProcessW(path.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, directory.c_str(), &si, &info_process);
     if (res == 0) {
       log.write("Execution failed.", engine::log::Level::error);
       return;
     }
 
-    ::CloseHandle(infoProcess.hProcess);
-    ::CloseHandle(infoProcess.hThread);
+    ::CloseHandle(info_process.hProcess);
+    ::CloseHandle(info_process.hThread);
   }
 
   static INT_PTR CALLBACK route(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -600,7 +604,7 @@ struct Dialog {
       return TRUE;
     }
     if (!self) return FALSE;
-    if (wnd == self->graphics.hWnd_) return self->graphics.message(wnd, msg, wp, lp);
+    if (wnd == self->graphics.window_handle_) return self->graphics.message(wnd, msg, wp, lp);
     if (wnd == self->options) return self->cache_event(wnd, msg, wp, lp);
     return wnd == self->main ? self->event(msg, wp, lp) : FALSE;
   }
@@ -608,7 +612,8 @@ struct Dialog {
   void show_page() {
     auto page_id = TabCtrl_GetCurSel(tab);
     int  index   = 0;
-    for (auto panel: {device, graphics.hWnd_, keys, options}) ShowWindow(panel, page_id == index++ ? SW_SHOW : SW_HIDE);
+    for (auto panel: {device, graphics.window_handle_, keys, options})
+      ShowWindow(panel, page_id == index++ ? SW_SHOW : SW_HIDE);
   }
 
   bool initialize() {
@@ -625,7 +630,7 @@ struct Dialog {
     if (auto small = load_icon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)))
       SendMessageW(main, WM_SETICON, ICON_SMALL, std::bit_cast<LPARAM>(small));
     constexpr std::array ids{IDD_PANEL_DEVICE, IDD_PANEL_GRAPHICS, IDD_PANEL_KEY, IDD_PANEL_OPTION};
-    std::array           fields{&device, &graphics.hWnd_, &keys, &options};
+    std::array           fields{&device, &graphics.window_handle_, &keys, &options};
     for (int i = 0; i < std::ssize(ids); ++i) {
       TCITEMW item{};
       item.mask = TCIF_TEXT;
@@ -672,7 +677,7 @@ struct Dialog {
     }
     if (!count) EnableWindow(pad, FALSE);
     localize();
-    SendMessageW(pad, CB_SETCURSEL, std::clamp(config.GetPadIndex(), 0, std::max(0, count - 1)), 0);
+    SendMessageW(pad, CB_SETCURSEL, std::clamp(config.get_pad_index(), 0, std::max(0, count - 1)), 0);
     load();
     show_page();
     align();
@@ -785,14 +790,14 @@ int cli(Configuration& config, std::span<std::wstring const> tokens) {
       return 2;
     options.at(key) = setting;
   }
-  return config.SaveConfigFile(true) ? 0 : 1;
+  return config.save_config_file(true) ? 0 : 1;
 }
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR args, int) {
   auto tokens = engine::text::split_command_line(args ? args : L"");
   if (!tokens) return 2;
-  auto root = PathProperty::GetModuleDirectory();
+  auto root = PathProperty::get_module_directory();
   if (root.empty()) return 1;
   Configuration config(root);
   if (!tokens->empty()) return cli(config, *tokens);
@@ -801,7 +806,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR args, int) {
   };
   if (!InitCommonControlsEx(&controls)) return 1;
   engine::log::FileLog log;
-  if (config.IsLogFile() && !log.open(root + PathProperty::GetModuleName() + L".log"))
+  if (config.is_log_file() && !log.open(root + PathProperty::get_module_name() + L".log"))
     OutputDebugStringW(L"Config log unavailable");
   log.write("Initializing application.");
   Dialog dialog(config, log);

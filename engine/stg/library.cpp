@@ -5,7 +5,7 @@ import dnc.engine.core.utility;
 import dnc.engine.session.vfs_host;
 
 namespace engine::stg {
-std::wstring Paths::get_system_resource_directory() { return GetModuleDirectory() + L"resource/"; }
+std::wstring Paths::get_system_resource_directory() { return get_module_directory() + L"resource/"; }
 
 std::wstring Paths::get_system_image_directory() { return get_system_resource_directory() + L"img/"; }
 
@@ -13,11 +13,11 @@ std::wstring Paths::get_system_bgm_directory() { return get_system_resource_dire
 
 std::wstring Paths::get_system_se_directory() { return get_system_resource_directory() + L"se/"; }
 
-std::wstring Paths::get_stg_script_root_directory() { return GetModuleDirectory() + L"script/"; }
+std::wstring Paths::get_stg_script_root_directory() { return get_module_directory() + L"script/"; }
 
 std::wstring Paths::get_stg_default_script_directory() { return get_stg_script_root_directory() + L"default_system/"; }
 
-std::wstring Paths::get_player_script_root_directory() { return GetModuleDirectory() + L"script/player/"; }
+std::wstring Paths::get_player_script_root_directory() { return get_module_directory() + L"script/player/"; }
 
 std::wstring Paths::get_replay_save_directory(std::wstring const& script_path) {
   std::wstring dir = PathProperty::get_file_directory(script_path) + L"replay/";
@@ -33,7 +33,7 @@ std::wstring Paths::get_common_data_path(std::wstring const& script_path, std::w
 std::wstring Paths::extend_relative_to_full(std::wstring_view dir, std::wstring path) {
   std::ranges::replace(path, L'\\', L'/');
   if (path.starts_with(L"./")) path = std::wstring(dir) + path.substr(2);
-  if (get_drive_name(path).empty()) path = GetModuleDirectory() + path;
+  if (get_drive_name(path).empty()) path = get_module_directory() + path;
   return path;
 }
 
@@ -46,7 +46,7 @@ auto ScriptInformation::create_script_information(
   if (!host.files) return {};
   auto reader = host.files->resolve(path);
   if (!reader || !reader->open()) {
-    if (host.warn) host.warn(L"Cannot open file \"" + utility::PathProperty::reduce_module_directory(path) + L"\"");
+    if (host.warn) (*host.warn)(L"Cannot open file \"" + utility::PathProperty::reduce_module_directory(path) + L"\"");
     return {};
   }
   int const size = reader->size();
@@ -72,7 +72,7 @@ auto ScriptInformation::create_script_information(
 
 auto ScriptInformation::create_player_script_information_list(runtime::ClientServices const& host) const -> List {
   List result;
-  for (auto const& path: player_paths({data_.path, utility::PathProperty::GetModuleDirectory(), data_.players})) {
+  for (auto const& path: player_paths({data_.path, utility::PathProperty::get_module_directory(), data_.players})) {
     auto info = create_script_information(host, path);
     if (info && info->type_code() == TYPE_PLAYER) result.emplace_back(std::move(info));
   }

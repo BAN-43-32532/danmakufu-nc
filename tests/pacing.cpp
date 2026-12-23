@@ -5,7 +5,7 @@ import dnc.engine.core.pacing;
 namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::fprintf(stderr, "pacing failure line %u\n", loc.line());
+    std::print(stderr, "pacing failure line {:d}\n", loc.line());
     std::abort();
   }
 }
@@ -28,7 +28,7 @@ int main() {
   std::size_t pending{}, done{};
   auto        drive = [&](std::size_t produced, std::uint64_t slack) {
     pending += produced;
-    pacer.on_frame_begin(produced, pending, 77, 9);
+    pacer.on_frame_begin({.produced = produced, .ready_pending = pending, .waiting_fence = 77, .cooling = 9});
     auto before = pacer.telemetry();
     auto plan   = pacer.plan_budget(slack);
     check(pacer.telemetry().debt == before.debt && plan.min_steps <= plan.target_steps);
@@ -57,7 +57,7 @@ int main() {
     ++recovery;
   }
   check(recovery == 16);
-  std::printf("steady=2000/2000 debt=20 burst=80 recovery_frames=%u\n", recovery);
+  std::print("steady=2000/2000 debt=20 burst=80 recovery_frames={:d}\n", recovery);
   check(drive(128, 0).hard_drain && pending < 128);
   while (pending) drive(0, 50000);
   check(!drive(1, 0).hard_drain);

@@ -26,12 +26,12 @@ auto failure(fs::path const& path, std::string code, std::string message) {
 }
 
 struct Compiler {
-  Runtime                                      runtime{{}, PathProperty::GetModuleDirectory() + L"dnc_script_cache"};
+  Runtime                                      runtime{{}, PathProperty::get_module_directory() + L"dnc_script_cache"};
   engine::script::CompiledScript::Installation install{runtime};
-  rt::VfsHost                                  files{PathProperty::GetModuleDirectory()};
+  rt::VfsHost                                  files{PathProperty::get_module_directory()};
   engine::stg::game::Services                  api;
   engine::stg::game::SessionScope              scope{api};
-  engine::shader::Cache                        cache{PathProperty::GetModuleDirectory() + L"dnc_shader_cache"};
+  engine::shader::Cache                        cache{PathProperty::get_module_directory() + L"dnc_shader_cache"};
   std::set<fs::path>                           paths;
   PrecompileSummary                            summary;
   bool                                         both{};

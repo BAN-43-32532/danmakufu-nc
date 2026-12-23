@@ -14,10 +14,10 @@ class ByteBuffer {
  public:
   ByteBuffer() = default;
 
-  ByteBuffer(ByteBuffer const& other) { Copy(other); }
+  ByteBuffer(ByteBuffer const& other) { copy_from(other); }
 
   ByteBuffer& operator=(ByteBuffer const& other) {
-    Copy(other);
+    copy_from(other);
     return *this;
   }
 
@@ -29,7 +29,7 @@ class ByteBuffer {
 
   ByteBuffer& operator=(ByteBuffer&& other) noexcept;
   ~ByteBuffer() = default;
-  void Copy(ByteBuffer const& other);
+  void copy_from(ByteBuffer const& other);
   void clear_contents() noexcept;
   void attach_buffer(char* buffer, int count) noexcept;
   void seek_position(int offset) noexcept;
@@ -42,13 +42,13 @@ class ByteBuffer {
   [[nodiscard]] char* get_pointer(int offset = 0) noexcept;
   [[nodiscard]] Bytes bytes() const noexcept;
   std::size_t         write_buffer_bytes(void const* data, std::size_t length);
-  std::size_t         Read(void* data, std::size_t length) noexcept;
+  std::size_t         read_into(void* data, std::size_t length) noexcept;
 
   bool write_integer(int value) { return write_buffer_bytes(&value, sizeof(value)) == sizeof(value); }
 
   [[nodiscard]] int read_integer() noexcept {
     int value{};
-    return Read(&value, sizeof(value)) == sizeof(value) ? value : 0;
+    return read_into(&value, sizeof(value)) == sizeof(value) ? value : 0;
   }
 };
 

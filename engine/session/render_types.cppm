@@ -7,12 +7,12 @@ export namespace engine::session {
 using PackedColor = std::conditional_t<sizeof(unsigned long) == 4, unsigned long, std::uint32_t>;
 
 struct ColorValue {
-  float r, g, b, a;
+  float r{}, g{}, b{}, a{};
 };
 
 struct Material {
   ColorValue Diffuse, Ambient, Specular, Emissive;
-  float      Power;
+  float      Power{};
 };
 
 struct Light {
@@ -25,34 +25,18 @@ struct Viewport {
 };
 
 struct TransformedVertex {
-  TransformedVertex() = default;
-
-  TransformedVertex(math::Vec4 pos, PackedColor diffcol, math::Vec2 tex):
-    position(pos), diffuse_color(diffcol), texcoord(tex) {}
-
   math::Vec4  position{};
   PackedColor diffuse_color{};
   math::Vec2  texcoord{};
 };
 
 struct LitVertex {
-  LitVertex() = default;
-
-  LitVertex(math::Vec3 pos, PackedColor diffcol, math::Vec2 tex):
-    position(pos), diffuse_color(diffcol), texcoord(tex) {}
-
   math::Vec3  position{};
   PackedColor diffuse_color{};
   math::Vec2  texcoord{};
 };
 
 struct NormalVertex {
-  NormalVertex() = default;
-
-  // Preserve the position, normal, UV constructor used by mesh producers.
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  NormalVertex(math::Vec3 pos, math::Vec3 n, math::Vec2 tc): position(pos), normal(n), texcoord(tc) {}
-
   math::Vec3 position{};
   math::Vec3 normal{};
   math::Vec2 texcoord{};

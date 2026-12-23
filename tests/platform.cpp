@@ -17,20 +17,15 @@ constexpr auto next_key(bool down, int previous) noexcept -> int {
   return previous == 1 || previous == 3 ? 2 : 0;
 }
 
-constexpr auto timed(bool timer, int skip_rate) noexcept -> bool {
-  return timer || skip_rate != 0;
-}
+constexpr auto timed(bool timer, int skip_rate) noexcept -> bool { return timer || skip_rate != 0; }
 
-constexpr auto wait_for_sample(int auto_skip_count) noexcept -> bool {
-  return auto_skip_count <= 0;
-}
-
+constexpr auto wait_for_sample(int auto_skip_count) noexcept -> bool { return auto_skip_count <= 0; }
 
 using namespace engine::platform;
 
 auto check(bool condition, std::source_location where = std::source_location::current()) -> void {
   if (condition) return;
-  std::fprintf(stderr, "platform check failed at %s:%u\n", where.file_name(), where.line());
+  std::print(stderr, "platform check failed at {}:{:d}\n", where.file_name(), where.line());
   std::exit(1);
 }
 
@@ -82,7 +77,7 @@ auto timing() -> void {
     check(error >= 0);
   }
   std::ranges::sort(errors);
-  std::printf("sleep median=%lld ns max=%lld ns\n", errors[4], errors.back());
+  std::print("sleep median={:d} ns max={:d} ns\n", errors[4], errors.back());
   check(errors[4] < 1'000'000);
   FramePacer cadence;
   cadence.begin_frame();
@@ -128,12 +123,12 @@ auto timing() -> void {
   for (std::int64_t refresh: {33'366'700, 33'333'333, 20'000'000, 41'666'667}) {
     FramePacer low;
     check(bool(low.configure({})));
-    auto const       base     = tick * 100;
-    auto             target   = base;
-    auto const       half     = refresh == 33'366'700 || refresh == 33'333'333;
-    int              presents = 0, slots = 0;
+    auto const                                  base     = tick * 100;
+    auto                                        target   = base;
+    auto const                                  half     = refresh == 33'366'700 || refresh == 33'333'333;
+    int                                         presents = 0, slots = 0;
     engine::session::RenderSession::PresentSlot slot;
-    FramePacer       simulated;
+    FramePacer                                  simulated;
     check(bool(simulated.configure({.frame_delay = false})));
     auto now = base;
     check(simulated.correction(base, {base, refresh}, base) == 0);
@@ -164,8 +159,8 @@ auto timing() -> void {
     check(std::abs(now - target) < 100'000);
     if (slot.consume()) ++slots;
     check(slots == presents && presents == (half ? 1800 : refresh == 20'000'000 ? 3000 : 1440));
-    std::printf(
-      "refresh=%lld ns ticks=3600 duration=%lld ns presents=%d slots=%d\n", refresh, target - base, presents, slots
+    std::print(
+      "refresh={:d} ns ticks=3600 duration={:d} ns presents={:d} slots={:d}\n", refresh, target - base, presents, slots
     );
     low.reset_deadline();
     check(!low.present_due(30, true) && !low.present_due(30, false) && low.present_due(30, true));
@@ -226,7 +221,7 @@ auto timing() -> void {
     return true;
   });
   check(steps > 0 && pacer.now_ns() >= deadline);
-  std::printf("maintenance steps=%d remaining=%lld ns\n", steps, deadline - last);
+  std::print("maintenance steps={:d} remaining={:d} ns\n", steps, deadline - last);
 
   auto const reserved_deadline = pacer.now_ns() + reserve;
   pacer.run_slack_maintenance(reserved_deadline, reserve, [] {
@@ -238,14 +233,14 @@ auto timing() -> void {
     check(false);
     return true;
   });
-  steps = 0;
+  steps                     = 0;
   auto const abort_deadline = pacer.now_ns() + 200'000'000;
   pacer.run_slack_maintenance(abort_deadline, reserve, [&] {
     ++steps;
     return false;
   });
   check(steps == 1 && pacer.now_ns() < abort_deadline - 100'000'000);
-  steps = 0;
+  steps                     = 0;
   auto const reset_deadline = pacer.now_ns() + 200'000'000;
   pacer.run_slack_maintenance(reset_deadline, reserve, [&] {
     ++steps;
@@ -349,12 +344,12 @@ auto input() -> void {
     ev.gbutton.button = SDL_GAMEPAD_BUTTON_DPAD_DOWN;
     ev.gbutton.down   = true;
     slot.apply(0, ev, pad_input);
-    ev.type         = SDL_EVENT_GAMEPAD_AXIS_MOTION;
-    ev.gaxis.axis   = SDL_GAMEPAD_AXIS_LEFTY;
-    ev.gaxis.value  = 500;
+    ev.type        = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    ev.gaxis.axis  = SDL_GAMEPAD_AXIS_LEFTY;
+    ev.gaxis.value = 500;
     slot.apply(0, ev, pad_input);
-    ev.gaxis.axis   = SDL_GAMEPAD_AXIS_LEFTX;
-    ev.gaxis.value  = -400;
+    ev.gaxis.axis  = SDL_GAMEPAD_AXIS_LEFTX;
+    ev.gaxis.value = -400;
     slot.apply(0, ev, pad_input);
     pad_input.commit_frame();
     check(pad_input.pad_button(0, 3) == key_state::push);
@@ -370,7 +365,7 @@ auto input() -> void {
     pad_input.commit_frame();
     check(pad_input.pad_button(0, 0) == key_state::pull && pad_input.pad_button(0, 3) == key_state::pull);
   }
-  std::printf("DIK round trips=%u, sub-frame taps and focus reset passed\n", mapped);
+  std::print("DIK round trips={:d}, sub-frame taps and focus reset passed\n", mapped);
 }
 
 // Run explicitly on an isolated desktop. The default test never opens an input device.
@@ -417,11 +412,18 @@ auto gamepad() -> void {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
-  ErrorDialogSpec spec{.heading = "Load failed", .summary = "Missing file", .details = "路径",
-                       .log_path = "C:\\日志\\game.log", .headless = true};
+  ErrorDialogSpec spec{
+    .heading  = "Load failed",
+    .summary  = "Missing file",
+    .details  = "路径",
+    .log_path = "C:\\日志\\game.log",
+    .headless = true
+  };
   check(show_error_dialog(spec) == DialogAction::suppressed);
-  check(format_error_clipboard(spec) ==
-        "Danmakufu: New Classic\r\n\r\nLoad failed\r\n\r\nMissing file\r\n\r\n路径\r\n\r\nLog: C:\\日志\\game.log");
+  check(
+    format_error_clipboard(spec)
+    == "Danmakufu: New Classic\r\n\r\nLoad failed\r\n\r\nMissing file\r\n\r\n路径\r\n\r\nLog: C:\\日志\\game.log"
+  );
   check(format_error_clipboard({.title = "Config", .summary = "Busy"}) == "Config\r\n\r\nBusy");
   if (argc == 2 && std::string_view{argv[1]} == "--window") {
     Window window;
@@ -433,8 +435,8 @@ auto main(int argc, char** argv) -> int {
     std::puts("Per-Monitor V2 and SDL raw keyboard hint verified");
     auto const info = window.metrics();
     check(info.width > 0 && info.height > 0 && info.pixel_width > 0 && info.pixel_height > 0 && info.rate.hz > 0);
-    std::printf(
-      "SDL hidden HWND %dx%d pixels=%dx%d %.2f Hz\n",
+    std::print(
+      "SDL hidden HWND {:d}x{:d} pixels={:d}x{:d} {:.2f} Hz\n",
       info.width,
       info.height,
       info.pixel_width,

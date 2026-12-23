@@ -129,18 +129,22 @@ bool FileObject::open_r(std::wstring const& path) {
 
 bool FileObject::open_w(std::wstring const& path) {
   return kind == Class::lines
-      && static_cast<Lines&>(*this).file_.open_write(path, utility::PathProperty::GetModuleDirectory());
+      && static_cast<Lines&>(*this).file_.open_write(
+        {.path = path, .allowed_root = utility::PathProperty::get_module_directory()}
+      );
 }
 
-bool FileObject::Store() { return kind == Class::lines && static_cast<Lines&>(*this).file_.store(); }
+bool FileObject::store() { return kind == Class::lines && static_cast<Lines&>(*this).file_.store(); }
 
 auto FileObject::size() const -> std::uint64_t {
   return kind == Class::lines ? static_cast<Lines const&>(*this).file_.size()
                               : static_cast<Binary const&>(*this).file.size();
 }
 
-bool Sound::Load(std::wstring path) {
-  return load(std::move(path), [this](auto const& key) { return device ? device->get_player(key) : nullptr; });
+bool Sound::load(std::wstring path) {
+  return script::DxSoundState::load(std::move(path), [this](auto const& key) {
+    return device ? device->get_player(key) : nullptr;
+  });
 }
 
 namespace {
@@ -359,12 +363,14 @@ void Object::render_frame() {
   if (fog) graphics.fog.enabled = true;
 }
 
-bool Objects::Position(int id, math::Vec3& pos) {
+bool Objects::object_position(int id, math::Vec3& pos) {
   if (id < 0) return false;
   auto index = static_cast<unsigned>(id);
-  if (Sprite(index)) pos = sprites_.position[Index(index)];
-  else if (Body(index))
-    pos = {coordinate(body_axis_ref(id, false)), coordinate(body_axis_ref(id, true)), DrawData(index).z[Index(index)]};
+  if (is_sprite_slot(index)) pos = sprites_.position[row_index(index)];
+  else if (is_body_slot(index))
+    pos = {
+      coordinate(body_axis_ref(id, false)), coordinate(body_axis_ref(id, true)), body_columns(index).z[row_index(index)]
+    };
   else {
     auto* obj = render_at(id);
     if (!obj) return false;
@@ -397,7 +403,7 @@ void Objects::delete_object(int id) {
   if (!world_.valid(index, handle)) return;
   erase_object(index, [&](Slot slot, Entry const& obj) {
     if (is_shot_slot(index)) release_shot(index);
-    else if (Item(index)) release_item(slot.row);
+    else if (is_item_slot(index)) release_item(slot.row);
     else stop_sound(obj, *this);
   });
 }
@@ -429,7 +435,7 @@ void Objects::work_object() {
     && device
     && device->client.warn
   )
-    device->client.warn(L"Sound reservation could not be started.");
+    (*device->client.warn)(L"Sound reservation could not be started.");
 }
 
 void Objects::prepare_render_object() {
@@ -438,8 +444,8 @@ void Objects::prepare_render_object() {
 }
 
 void Objects::draw_sprite(unsigned id) {
-  if (!device || !device->services.graphics || !Sprite(id)) return;
-  auto sprite = Row(id);
+  if (!device || !device->services.graphics || !is_sprite_slot(id)) return;
+  auto sprite = sprite_row(id);
   auto row    = sprite.row;
   auto type   = sprites_.primitive[row];
   if (type < 1 || type > 6) return;

@@ -27,7 +27,7 @@ void Logger::write_top(std::wstring const& message) {
 }
 
 void Logger::write_error(std::wstring const& message) {
-  if (context().client.error) context().client.error(message);
+  if (auto const& error = context().client.error) (*error)(message);
 }
 
 std::vector<std::wstring> File::get_file_path_list(std::wstring const& directory) {
@@ -168,8 +168,8 @@ void MotionState::stage_move(bool selected) {
     return engine::stg::Position{p->x_value(), p->y_value()};
   };
   auto attract = [this](unsigned id) {
-    auto& objects = stage_->get_item_manager()->Objects();
-    return bool(objects.items_.flags[objects.Index(id)].attract);
+    auto& objects = stage_->get_item_manager()->object_table();
+    return bool(objects.items_.flags[objects.row_index(id)].attract);
   };
   Context context{resolve, player, +[] { return true; }, attract};
   if (selected) prepare_item(context);
@@ -211,7 +211,7 @@ int StgStageScriptObjectManager::insert_shot(std::int64_t owner, bool active, do
 }
 
 void StgStageScriptObjectManager::stage_release_shot(unsigned id) {
-  auto  i      = Index(id);
+  auto  i      = row_index(id);
   auto& extras = batch_->extras;
   if (auto* ref = extras.contacts.find(id)) (*ref)->retire();
   batch_->shot_motion[i].detach_motion(true);
@@ -222,11 +222,11 @@ void StgStageScriptObjectManager::stage_release_shot(unsigned id) {
   if (auto* children = extras.pending.find(id)) {
     auto remaining = std::move(*children);
     extras.pending.erase(id);
-    if (!world_.pinned(id, Ticket(id)))
+    if (!world_.pinned(id, slot_ticket(id)))
       remaining.remaining([&](auto const& v) {
         if (id != v.id && matches_generation(v.id, v.ticket)) delete_object(v.id);
       });
-    else extras.retired.owners.push_back({id, Ticket(id), std::move(remaining)});
+    else extras.retired.owners.push_back({id, slot_ticket(id), std::move(remaining)});
   }
 }
 
@@ -307,7 +307,7 @@ void StgStageScriptObjectManager::stage_work_active() {
       work_active(trace, [&](unsigned id, engine::world::Handle ticket, engine::world::Kind kind, Entry& obj) {
         using K = engine::world::Kind;
         if (trace) {
-          if (Body(id))
+          if (is_body_slot(id))
             context().trace->body(
               id,
               ticket.generation,
@@ -350,7 +350,7 @@ void StgStageScriptObjectManager::stage_work_active() {
     }
     for (auto const& ev: pending->exceptions()) {
       if (item) {
-        if (Item(ev.handle.id) && pending->slot(ev.handle))
+        if (is_item_slot(ev.handle.id) && pending->slot(ev.handle))
           stage_controller_->get_item_manager()->apply_clip(static_cast<int>(ev.handle.id));
         continue;
       }
@@ -371,7 +371,7 @@ void StgStageScriptObjectManager::stage_work_active() {
   };
   auto mark = [&](auto id, int type, bool body) {
     context().trace->mark(Trace::work, id, type);
-    if (body) tap->body(id, Ticket(id).generation, {stage_body_axis(id, false), stage_body_axis(id, true)});
+    if (body) tap->body(id, slot_ticket(id).generation, {stage_body_axis(id, false), stage_body_axis(id, true)});
   };
   auto position = [](auto& moving) {
     context().trace->mark(

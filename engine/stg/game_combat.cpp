@@ -273,7 +273,7 @@ int StgIntersectionObject::get_dx_script_object_id() {
 std::shared_ptr<StgIntersectionObject> StgIntersectionTarget::get_object() {
   if (!world) return obj_.lock();
   if (!world->matches_generation(normal, generation)) return {};
-  return world->Hit(normal, true);
+  return world->hit_target(normal, true);
 }
 
 StgEnemyManager::StgEnemyManager(StgStageController* stage_controller) { stage_controller_ = stage_controller; }
@@ -347,7 +347,7 @@ void StgEnemyObject::handle_intersection(
     bool  spell{};
     if (w) {
       if (!w->matches_generation(id, other_target->generation) || !w->is_shot_slot(id)) return;
-      auto row = w->Index(id);
+      auto row = w->row_index(id);
       damage   = w->shots_.damage[row];
       spell    = w->shots_.rules[row].spell;
     } else {
@@ -434,25 +434,9 @@ void StgEnemyBossSceneObject::activate_now() {
     for (int i_data = 0; std::cmp_less(i_data, scene_.steps[i_step].size()); i_data++) {
       std::shared_ptr<StgEnemyBossSceneData> data      = scene_.steps[i_step][i_data];
       std::int64_t                           id_script = data->get_script_id();
-      std::shared_ptr<ManagedScript>         script    = script_manager->get_script(id_script);
+      std::shared_ptr<ManagedScript>         script    = script_manager->await_script(id_script);
       if (script == nullptr)
         return script_manager->record_error(std::format(L"Script not loaded: {}", data->get_path().c_str()));
-      if (!script->is_load()) {
-        int count = 0;
-        while (!script->is_load()) {
-          if (count % 1000 == 999) {
-            std::wstring log = std::format(
-              L"StgEnemyBossSceneObject: Waiting for load. [{}, {}] {}",
-              i_step,
-              i_data,
-              PathProperty::reduce_module_directory(data->get_path()).c_str()
-            );
-            Logger::write_top(log);
-          }
-          std::this_thread::sleep_for(std::chrono::milliseconds(1));
-          count++;
-        }
-      }
       if (stage_controller_->get_system_information()->is_error()) continue;
       std::vector<double> list_life;
       value               v_life = script->request_event(StgStageScript::EV_REQUEST_LIFE);

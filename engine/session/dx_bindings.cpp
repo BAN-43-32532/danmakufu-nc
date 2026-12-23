@@ -56,7 +56,7 @@ ScriptValue property(
 void edit_sprite(Ports const& ports, dx::Objects& manager, int id, auto apply) {
   auto const slot = manager.resolve_slot(id);
   if (slot.kind() == engine::world::Kind::sprite) {
-    auto sprite = manager.Row(slot);
+    auto sprite = manager.sprite_row(slot);
     apply(sprite);
   } else if (auto* obj = dx_cast<Plane>(ports, manager.slot_object(id, slot)); obj && obj->actor_sprite()) {
     apply(*obj->actor_sprite());
@@ -91,7 +91,7 @@ void DxScript::clear_resources() {
   map_mesh_.clear();
 
   for (auto& [path, player]: map_sound_player_) {
-    if (get_object_manager() != nullptr) Objects().delete_reserved_sound(player);
+    if (get_object_manager() != nullptr) object_table().delete_reserved_sound(player);
     if (!player->mark_for_deletion()) ++sound_failures_;
   }
   map_sound_player_.clear();
@@ -122,7 +122,7 @@ void DxScript::Func_RemoveSound(std::wstring path) {
   if (path.empty()) return;
   auto it = map_sound_player_.find(PathProperty::get_unique(std::move(path)));
   if (it == map_sound_player_.end()) return;
-  if (get_object_manager() != nullptr) Objects().delete_reserved_sound(it->second);
+  if (get_object_manager() != nullptr) object_table().delete_reserved_sound(it->second);
   if (!it->second->mark_for_deletion()) ++sound_failures_;
   map_sound_player_.erase(it);
 }
@@ -139,7 +139,7 @@ void DxScript::Func_PlayBGM(PlayBGMArgs params) {
   style.set_loop_enable(true);
   style.set_loop_start_time(loop_begin_frame);
   style.set_loop_end_time(loop_end_frame);
-  Objects().reserve_sound(player, style);
+  object_table().reserve_sound(player, style);
 }
 
 void DxScript::Func_PlaySE(std::wstring path) {
@@ -151,7 +151,7 @@ void DxScript::Func_PlaySE(std::wstring path) {
 
   SoundPlayer::PlayStyle style;
   style.set_loop_enable(false);
-  Objects().reserve_sound(player, style);
+  object_table().reserve_sound(player, style);
 }
 
 void DxScript::Func_StopSound(std::wstring path) {
@@ -159,7 +159,7 @@ void DxScript::Func_StopSound(std::wstring path) {
   auto it = map_sound_player_.find(PathProperty::get_unique(std::move(path)));
   if (it == map_sound_player_.end()) return;
   auto player = it->second;
-  Objects().delete_reserved_sound(player);
+  object_table().delete_reserved_sound(player);
   if (!player->stop_voice_playback()) ++sound_failures_;
 }
 
@@ -263,11 +263,11 @@ double DxScript::Func_GetTextureHeight(std::wstring path) {
   return data != nullptr ? data->get_image_info().Height : 0;
 }
 
-void DxScript::Func_SetFogEnable(bool b_enable) { Objects().set_fog_param(b_enable, 0, 0, 0); }
+void DxScript::Func_SetFogEnable(bool b_enable) { object_table().set_fog_param(b_enable, 0, 0, 0); }
 
 void DxScript::Func_SetFogParam(double start, double end, int r, int g, int b) {
   std::uint32_t color = argb(255, r, g, b);
-  Objects().set_fog_param(true, color, number<float>(start), number<float>(end));
+  object_table().set_fog_param(true, color, number<float>(start), number<float>(end));
 }
 
 bool DxScript::Func_CreateRenderTarget(std::wstring const& name) {
@@ -359,20 +359,20 @@ bool DxScript::Func_IsPixelShaderSupported(IsPixelShaderSupportedArgs params) {
 
 void DxScript::Func_SetShader(SetShaderArgs params) {
   auto& [id, min, max] = params;
-  if (!Objects().renderable(id)) return;
+  if (!object_table().renderable(id)) return;
 
-  ShaderRef shader = Objects().shader_slot_at(id);
+  ShaderRef shader = object_table().shader_slot_at(id);
 
   auto object_manager = get_object_manager();
   object_manager->set_shader(shader, min, max);
 }
 
 void DxScript::Func_SetShaderI(int id, double first, double last) {
-  if (!Objects().renderable(id)) return;
+  if (!object_table().renderable(id)) return;
 
-  ShaderRef shader = Objects().shader_slot_at(id);
+  ShaderRef shader = object_table().shader_slot_at(id);
 
-  int size = Objects().get_render_bucket_capacity();
+  int size = object_table().get_render_bucket_capacity();
   int min  = number<int>(first + 0.5);
   int max  = number<int>(last + 0.5);
 
@@ -393,7 +393,7 @@ void DxScript::Func_ResetShader(double min, double max) {
 void DxScript::Func_ResetShaderI(double first, double last) {
   ShaderRef shader = nullptr;
 
-  int size = Objects().get_render_bucket_capacity();
+  int size = object_table().get_render_bucket_capacity();
   int min  = number<int>(first + 0.5);
   int max  = number<int>(last + 0.5);
 
@@ -586,7 +586,7 @@ void DxScript::Func_Set2DCameraRatioY(double setting) {
 }
 
 void DxScript::Func_Reset2DCamera() {
-  if (ports_.graphics) ports_.graphics->get_camera_2d()->Reset();
+  if (ports_.graphics) ports_.graphics->get_camera_2d()->reset();
 }
 
 double DxScript::Func_Get2DCameraX() {
@@ -627,10 +627,10 @@ double DxScript::Func_Get2DCameraRatioY() {
 
 double DxScript::Func_GetObjectDistance(int id1, int id2) {
   math::Vec3 p1{};
-  if (!Objects().Position(id1, p1)) return -1.0;
+  if (!object_table().object_position(id1, p1)) return -1.0;
 
   math::Vec3 p2{};
-  if (!Objects().Position(id2, p2)) return -1.0;
+  if (!object_table().object_position(id2, p2)) return -1.0;
 
   int tx = number<int>(p1.x - p2.x);
   int ty = number<int>(p1.y - p2.y);
@@ -642,7 +642,7 @@ double DxScript::Func_GetObjectDistance(int id1, int id2) {
 
 std::vector<double> DxScript::Func_GetObject2dPosition(int id) {
   math::Vec3 pos{};
-  if (!Objects().Position(id, pos)) {
+  if (!object_table().object_position(id, pos)) {
     report_script_error(L"error invalid object");
     return {};
   }
@@ -681,124 +681,124 @@ void DxScript::Func_Obj_Delete(int id) {
 }
 
 bool DxScript::Func_Obj_IsDeleted(int id) {
-  auto& manager = Objects();
+  auto& manager = object_table();
   return bool(!manager.is_existing_object(id));
 }
 
 void DxScript::Func_Obj_SetVisible(int id, bool visible) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.visible[manager.Index(id)] = visible;
-  else if (manager.Body(id)) manager.DrawData(id).flags[manager.Index(id)].visible = visible;
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.visible[manager.row_index(id)] = visible;
+  else if (manager.is_body_slot(id)) manager.body_columns(id).flags[manager.row_index(id)].visible = visible;
   else if (auto* obj = manager.get_object_pointer(id)) obj->b_visible_ = visible;
 }
 
 bool DxScript::Func_Obj_IsVisible(int id) {
-  auto& manager = Objects();
+  auto& manager = object_table();
   return bool(
-    manager.Sprite(id) ? manager.sprites_.visible[manager.Index(id)]
-    : manager.Body(id) ? manager.DrawData(id).flags[manager.Index(id)].visible
-                       : manager.is_existing_object(id) && manager.get_object_pointer(id)->is_visible()
+    manager.is_sprite_slot(id) ? manager.sprites_.visible[manager.row_index(id)]
+    : manager.is_body_slot(id) ? manager.body_columns(id).flags[manager.row_index(id)].visible
+                               : manager.is_existing_object(id) && manager.get_object_pointer(id)->is_visible()
   );
 }
 
 void DxScript::Func_Obj_SetRenderPriority(Obj_SetRenderPriorityArgs params) {
   auto& [id, priority] = params;
-  auto& manager        = Objects();
+  auto& manager        = object_table();
   auto  pri            = std::clamp(priority, 0., 1.);
-  if (manager.Sprite(id)) manager.sprites_.priority[manager.Index(id)] = pri;
-  else if (manager.Body(id)) manager.DrawData(id).priority[manager.Index(id)] = pri;
+  if (manager.is_sprite_slot(id)) manager.sprites_.priority[manager.row_index(id)] = pri;
+  else if (manager.is_body_slot(id)) manager.body_columns(id).priority[manager.row_index(id)] = pri;
   else if (auto* obj = manager.get_object_pointer(id)) obj->set_render_priority(pri);
 }
 
 void DxScript::Func_Obj_SetRenderPriorityI(Obj_SetRenderPriorityIArgs params) {
   auto& [id, priority] = params;
-  auto& manager        = Objects();
+  auto& manager        = object_table();
   auto  pri =
     std::clamp(double(number<int>(priority + .5)) / std::max(1, manager.get_render_bucket_capacity() - 1), 0., 1.);
-  if (manager.Sprite(id)) manager.sprites_.priority[manager.Index(id)] = pri;
-  else if (manager.Body(id)) manager.DrawData(id).priority[manager.Index(id)] = pri;
+  if (manager.is_sprite_slot(id)) manager.sprites_.priority[manager.row_index(id)] = pri;
+  else if (manager.is_body_slot(id)) manager.body_columns(id).priority[manager.row_index(id)] = pri;
   else if (auto* obj = manager.get_object_pointer(id)) obj->set_render_priority(pri);
 }
 
 double DxScript::Func_Obj_GetRenderPriority(int id) {
-  auto& manager = Objects();
-  auto  pri     = manager.Sprite(id)             ? manager.sprites_.priority[manager.Index(id)]
-                : manager.Body(id)               ? manager.DrawData(id).priority[manager.Index(id)]
+  auto& manager = object_table();
+  auto  pri     = manager.is_sprite_slot(id)     ? manager.sprites_.priority[manager.row_index(id)]
+                : manager.is_body_slot(id)       ? manager.body_columns(id).priority[manager.row_index(id)]
                 : manager.is_existing_object(id) ? manager.get_object_pointer(id)->get_render_priority()
                                                  : 0.;
   return double(pri);
 }
 
 double DxScript::Func_Obj_GetRenderPriorityI(int id) {
-  auto& manager = Objects();
-  auto  pri     = manager.Sprite(id)             ? manager.sprites_.priority[manager.Index(id)]
-                : manager.Body(id)               ? manager.DrawData(id).priority[manager.Index(id)]
+  auto& manager = object_table();
+  auto  pri     = manager.is_sprite_slot(id)     ? manager.sprites_.priority[manager.row_index(id)]
+                : manager.is_body_slot(id)       ? manager.body_columns(id).priority[manager.row_index(id)]
                 : manager.is_existing_object(id) ? manager.get_object_pointer(id)->get_render_priority()
                                                  : 0.;
   return double(number<int>(pri * (manager.get_render_bucket_capacity() - 1) + .5));
 }
 
 ScriptValue DxScript::Func_Obj_GetValue(VirtualMachine& vm, int id, ScriptValue const& key) {
-  return property(vm, Objects(), id, key, PropertyOp::read);
+  return property(vm, object_table(), id, key, PropertyOp::read);
 }
 
 ScriptValue DxScript::Func_Obj_GetValueD(VirtualMachine& vm, int id, ScriptValue const& key, ScriptValue const& data) {
-  return property(vm, Objects(), id, key, PropertyOp::fallback, &data);
+  return property(vm, object_table(), id, key, PropertyOp::fallback, &data);
 }
 
 void DxScript::Func_Obj_SetValue(VirtualMachine& vm, int id, ScriptValue const& key, ScriptValue const& data) {
-  property(vm, Objects(), id, key, PropertyOp::write, &data);
+  property(vm, object_table(), id, key, PropertyOp::write, &data);
 }
 
 void DxScript::Func_Obj_DeleteValue(VirtualMachine& vm, int id, ScriptValue const& key) {
-  property(vm, Objects(), id, key, PropertyOp::erase);
+  property(vm, object_table(), id, key, PropertyOp::erase);
 }
 
 ScriptValue DxScript::Func_Obj_IsValueExists(VirtualMachine& vm, int id, ScriptValue const& key) {
-  return property(vm, Objects(), id, key, PropertyOp::exists);
+  return property(vm, object_table(), id, key, PropertyOp::exists);
 }
 
 double DxScript::Func_Obj_GetType(int id) {
-  auto& manager = Objects();
+  auto& manager = object_table();
   return double(
-    manager.Sprite(id)               ? OBJ_SPRITE_2D
+    manager.is_sprite_slot(id)       ? OBJ_SPRITE_2D
     : manager.is_shot_slot(id)       ? manager.shot_type(id)
-    : manager.Body(id)               ? manager.item_code
+    : manager.is_body_slot(id)       ? manager.item_code
     : manager.is_existing_object(id) ? manager.get_object_pointer(id)->get_object_type()
                                      : OBJ_INVALID
   );
 }
 
 void DxScript::Func_ObjRender_SetX(int id, double setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.position[manager.Index(id)].x = number<float>(setting);
-  else if (manager.Body(id)) manager.body_axis_ref(id, false, setting);
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.position[manager.row_index(id)].x = number<float>(setting);
+  else if (manager.is_body_slot(id)) manager.body_axis_ref(id, false, setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_x_value(setting); }
 }
 
 void DxScript::Func_ObjRender_SetY(int id, double setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.position[manager.Index(id)].y = number<float>(setting);
-  else if (manager.Body(id)) manager.body_axis_ref(id, true, setting);
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.position[manager.row_index(id)].y = number<float>(setting);
+  else if (manager.is_body_slot(id)) manager.body_axis_ref(id, true, setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_y_value(setting); }
 }
 
 void DxScript::Func_ObjRender_SetZ(int id, double setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.position[manager.Index(id)].z = number<float>(setting);
-  else if (manager.Body(id)) manager.DrawData(id).z[manager.Index(id)] = number<float>(setting);
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.position[manager.row_index(id)].z = number<float>(setting);
+  else if (manager.is_body_slot(id)) manager.body_columns(id).z[manager.row_index(id)] = number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_z(setting); }
 }
 
 void DxScript::Func_ObjRender_SetPosition(int id, double x, double y, double z) {
-  auto& manager = Objects();
-  if (manager.Sprite(id))
-    manager.sprites_.position[manager.Index(id)] = math::Vec3(number<float>(x), number<float>(y), number<float>(z));
-  else if (manager.Body(id)) {
-    auto i = manager.Index(id);
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id))
+    manager.sprites_.position[manager.row_index(id)] = math::Vec3(number<float>(x), number<float>(y), number<float>(z));
+  else if (manager.is_body_slot(id)) {
+    auto i = manager.row_index(id);
     manager.body_axis_ref(id, false, x);
     manager.body_axis_ref(id, true, y);
-    manager.DrawData(id).z[i] = number<float>(z);
+    manager.body_columns(id).z[i] = number<float>(z);
   } else if (auto* obj = manager.render_at(id)) {
     obj->set_x_value(x);
     obj->set_y_value(y);
@@ -807,32 +807,33 @@ void DxScript::Func_ObjRender_SetPosition(int id, double x, double y, double z) 
 }
 
 void DxScript::Func_ObjRender_SetAngleX(int id, double setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.angle[manager.Index(id)].x = number<float>(setting);
-  else if (manager.Body(id)) manager.DrawData(id).angle[manager.Index(id)].x = number<float>(setting);
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.angle[manager.row_index(id)].x = number<float>(setting);
+  else if (manager.is_body_slot(id)) manager.body_columns(id).angle[manager.row_index(id)].x = number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_angle_x(setting); }
 }
 
 void DxScript::Func_ObjRender_SetAngleY(int id, double setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.angle[manager.Index(id)].y = number<float>(setting);
-  else if (manager.Body(id)) manager.DrawData(id).angle[manager.Index(id)].y = number<float>(setting);
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.angle[manager.row_index(id)].y = number<float>(setting);
+  else if (manager.is_body_slot(id)) manager.body_columns(id).angle[manager.row_index(id)].y = number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_angle_y(setting); }
 }
 
 void DxScript::Func_ObjRender_SetAngleZ(int id, double setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.angle[manager.Index(id)].z = number<float>(setting);
-  else if (manager.Body(id)) manager.DrawData(id).angle[manager.Index(id)].z = number<float>(setting);
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.angle[manager.row_index(id)].z = number<float>(setting);
+  else if (manager.is_body_slot(id)) manager.body_columns(id).angle[manager.row_index(id)].z = number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_angle_z(setting); }
 }
 
 void DxScript::Func_ObjRender_SetAngleXYZ(int id, double x, double y, double z) {
-  auto& manager = Objects();
-  if (manager.Sprite(id))
-    manager.sprites_.angle[manager.Index(id)] = math::Vec3(number<float>(x), number<float>(y), number<float>(z));
-  else if (manager.Body(id))
-    manager.DrawData(id).angle[manager.Index(id)] = math::Vec3(number<float>(x), number<float>(y), number<float>(z));
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id))
+    manager.sprites_.angle[manager.row_index(id)] = math::Vec3(number<float>(x), number<float>(y), number<float>(z));
+  else if (manager.is_body_slot(id))
+    manager.body_columns(id).angle[manager.row_index(id)] =
+      math::Vec3(number<float>(x), number<float>(y), number<float>(z));
   else if (auto* obj = manager.render_at(id)) {
     obj->set_angle_x(x);
     obj->set_angle_y(y);
@@ -841,32 +842,33 @@ void DxScript::Func_ObjRender_SetAngleXYZ(int id, double x, double y, double z) 
 }
 
 void DxScript::Func_ObjRender_SetScaleX(int id, double setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.scale[manager.Index(id)].x = number<float>(setting);
-  else if (manager.Body(id)) manager.DrawData(id).scale[manager.Index(id)].x = number<float>(setting);
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.scale[manager.row_index(id)].x = number<float>(setting);
+  else if (manager.is_body_slot(id)) manager.body_columns(id).scale[manager.row_index(id)].x = number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_scale_x(setting); }
 }
 
 void DxScript::Func_ObjRender_SetScaleY(int id, double setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.scale[manager.Index(id)].y = number<float>(setting);
-  else if (manager.Body(id)) manager.DrawData(id).scale[manager.Index(id)].y = number<float>(setting);
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.scale[manager.row_index(id)].y = number<float>(setting);
+  else if (manager.is_body_slot(id)) manager.body_columns(id).scale[manager.row_index(id)].y = number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_scale_y(setting); }
 }
 
 void DxScript::Func_ObjRender_SetScaleZ(int id, double setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.scale[manager.Index(id)].z = number<float>(setting);
-  else if (manager.Body(id)) manager.DrawData(id).scale[manager.Index(id)].z = number<float>(setting);
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.scale[manager.row_index(id)].z = number<float>(setting);
+  else if (manager.is_body_slot(id)) manager.body_columns(id).scale[manager.row_index(id)].z = number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_scale_z(setting); }
 }
 
 void DxScript::Func_ObjRender_SetScaleXYZ(int id, double x, double y, double z) {
-  auto& manager = Objects();
-  if (manager.Sprite(id))
-    manager.sprites_.scale[manager.Index(id)] = math::Vec3(number<float>(x), number<float>(y), number<float>(z));
-  else if (manager.Body(id))
-    manager.DrawData(id).scale[manager.Index(id)] = math::Vec3(number<float>(x), number<float>(y), number<float>(z));
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id))
+    manager.sprites_.scale[manager.row_index(id)] = math::Vec3(number<float>(x), number<float>(y), number<float>(z));
+  else if (manager.is_body_slot(id))
+    manager.body_columns(id).scale[manager.row_index(id)] =
+      math::Vec3(number<float>(x), number<float>(y), number<float>(z));
   else if (auto* obj = manager.render_at(id)) {
     obj->set_scale_x(x);
     obj->set_scale_y(y);
@@ -876,9 +878,9 @@ void DxScript::Func_ObjRender_SetScaleXYZ(int id, double x, double y, double z) 
 
 void DxScript::Func_ObjRender_SetColor(ObjRender_SetColorArgs params) {
   auto& [id, red, green, blue] = params;
-  auto&      manager           = Objects();
+  auto&      manager           = object_table();
   auto const slot              = manager.resolve_slot(id);
-  if (slot.kind() == engine::world::Kind::sprite) manager.Row(slot).set_rgb_components(red, green, blue);
+  if (slot.kind() == engine::world::Kind::sprite) manager.sprite_row(slot).set_rgb_components(red, green, blue);
   else if (slot.body()) {
     std::uint32_t v          = manager.body_color(slot);
     manager.body_color(slot) = session::set_color_b(session::set_color_g(session::set_color_r(v, red), green), blue);
@@ -894,47 +896,47 @@ void DxScript::Func_ObjRender_SetColorHSV(ObjRender_SetColorHSVArgs params) {
 
 void DxScript::Func_ObjRender_SetAlpha(ObjRender_SetAlphaArgs params) {
   auto& [id, alpha]  = params;
-  auto&      manager = Objects();
+  auto&      manager = object_table();
   auto const slot    = manager.resolve_slot(id);
-  if (slot.kind() == engine::world::Kind::sprite) manager.Row(slot).set_opacity(alpha);
+  if (slot.kind() == engine::world::Kind::sprite) manager.sprite_row(slot).set_opacity(alpha);
   else if (slot.body()) manager.body_alpha(slot, alpha);
   else if (auto* render = manager.render_at(id)) render->set_opacity(alpha);
 }
 
 void DxScript::Func_ObjRender_SetBlendType(ObjRender_SetBlendTypeArgs params) {
   auto& [id, blend]  = params;
-  auto&      manager = Objects();
+  auto&      manager = object_table();
   auto const slot    = manager.resolve_slot(id);
   if (slot.kind() == engine::world::Kind::sprite) manager.sprites_.blend[slot.row] = blend;
-  else if (slot.body()) manager.DrawData(slot).blend[slot.row] = blend;
+  else if (slot.body()) manager.body_columns(slot).blend[slot.row] = blend;
   else if (auto* render = manager.render_at(id)) render->type_blend_ = blend;
 }
 
 void DxScript::Func_ObjRender_SetZWrite(int id, bool setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.flags[manager.Index(id)].z_write = setting;
-  else if (manager.Body(id)) manager.DrawData(id).flags[manager.Index(id)].z_write = setting;
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.flags[manager.row_index(id)].z_write = setting;
+  else if (manager.is_body_slot(id)) manager.body_columns(id).flags[manager.row_index(id)].z_write = setting;
   else if (auto* render = manager.render_at(id)) render->b_z_write_ = setting;
 }
 
 void DxScript::Func_ObjRender_SetZTest(int id, bool setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.flags[manager.Index(id)].z_test = setting;
-  else if (manager.Body(id)) manager.DrawData(id).flags[manager.Index(id)].z_test = setting;
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.flags[manager.row_index(id)].z_test = setting;
+  else if (manager.is_body_slot(id)) manager.body_columns(id).flags[manager.row_index(id)].z_test = setting;
   else if (auto* render = manager.render_at(id)) render->b_z_test_ = setting;
 }
 
 void DxScript::Func_ObjRender_SetFogEnable(int id, bool setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.flags[manager.Index(id)].fog = setting;
-  else if (manager.Body(id)) manager.DrawData(id).flags[manager.Index(id)].fog = setting;
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.flags[manager.row_index(id)].fog = setting;
+  else if (manager.is_body_slot(id)) manager.body_columns(id).flags[manager.row_index(id)].fog = setting;
   else if (auto* render = manager.render_at(id)) render->b_fog_enable_ = setting;
 }
 
 void DxScript::Func_ObjRender_SetCullingMode(int id, bool setting) {
-  auto& manager = Objects();
-  if (manager.Sprite(id)) manager.sprites_.flags[manager.Index(id)].cull = number<int>(setting);
-  else if (manager.Body(id)) manager.DrawData(id).flags[manager.Index(id)].cull = number<int>(setting);
+  auto& manager = object_table();
+  if (manager.is_sprite_slot(id)) manager.sprites_.flags[manager.row_index(id)].cull = number<int>(setting);
+  else if (manager.is_body_slot(id)) manager.body_columns(id).flags[manager.row_index(id)].cull = number<int>(setting);
   else if (auto* render = manager.render_at(id)) render->mode_culling_ = number<int>(setting);
 }
 
@@ -949,17 +951,17 @@ void DxScript::Func_ObjRender_SetRalativeObject(ObjRender_SetRalativeObjectArgs 
 void DxScript::Func_ObjRender_SetPermitCamera(int id, bool b_enable) {
   auto* obj_2d   = dx_cast<DxScriptPrimitiveObject2D>(ports_, get_object_pointer(id));
   auto* obj_text = dx_cast<DxScriptTextObject>(ports_, get_object_pointer(id));
-  if (Objects().Sprite(id)) Objects().sprites_.camera[Objects().Row(id).row] = b_enable;
+  if (object_table().is_sprite_slot(id)) object_table().sprites_.camera[object_table().sprite_row(id).row] = b_enable;
   else if (obj_2d != nullptr) obj_2d->set_permit_camera(b_enable);
   else if (obj_text != nullptr) obj_text->set_permit_camera(b_enable);
 }
 
 double DxScript::Func_ObjRender_GetBlendType(int id) {
-  auto& manager = Objects();
-  auto* obj     = manager.Sprite(id) ? nullptr : manager.get_object_pointer(id);
+  auto& manager = object_table();
+  auto* obj     = manager.is_sprite_slot(id) ? nullptr : manager.get_object_pointer(id);
   return double(
-    manager.Sprite(id)          ? manager.sprites_.blend[manager.Index(id)]
-    : manager.Body(id)          ? manager.DrawData(id).blend[manager.Index(id)]
+    manager.is_sprite_slot(id)  ? manager.sprites_.blend[manager.row_index(id)]
+    : manager.is_body_slot(id)  ? manager.body_columns(id).blend[manager.row_index(id)]
     : obj && obj->render_part() ? obj->render_part()->get_blend_type()
                                 : 0
   );
@@ -973,7 +975,7 @@ int DxScript::Func_ObjShader_Create() {
   if (obj != nullptr) {
     obj->requires_tick_ = false;
     obj->initialize_state();
-    obj->manager_ = std::addressof(Objects());
+    obj->manager_ = std::addressof(object_table());
     id            = add_object(obj);
   }
   return id;
@@ -981,7 +983,7 @@ int DxScript::Func_ObjShader_Create() {
 
 bool DxScript::Func_ObjShader_SetShaderF(int id, std::wstring path) {
   if (path.empty()) return false;
-  if (!ports_.shaders || !Objects().renderable(id)) return false;
+  if (!ports_.shaders || !object_table().renderable(id)) return false;
 
   bool res = false;
   path     = PathProperty::get_unique(path);
@@ -989,10 +991,10 @@ bool DxScript::Func_ObjShader_SetShaderF(int id, std::wstring path) {
     ShaderRef shader = dx_shader(ports_);
     if (shader == nullptr) return false;
     res = shader->create_from_file(path);
-    Objects().set_object_shader(id, shader);
+    object_table().set_object_shader(id, shader);
 
     if (!res) {
-      std::wstring error = ports_.shaders->GetLastError();
+      std::wstring error = ports_.shaders->shader_error();
       {
         report_script_error(error);
         return {};
@@ -1003,21 +1005,21 @@ bool DxScript::Func_ObjShader_SetShaderF(int id, std::wstring path) {
 }
 
 bool DxScript::Func_ObjShader_SetShaderO(int id1, int id2) {
-  if (!Objects().renderable(id1)) return false;
+  if (!object_table().renderable(id1)) return false;
 
-  ShaderRef shader = Objects().shader_slot_at(id2);
+  ShaderRef shader = object_table().shader_slot_at(id2);
   if (shader == nullptr) return false;
-  Objects().set_object_shader(id1, shader);
+  object_table().set_object_shader(id1, shader);
   return true;
 }
 
 void DxScript::Func_ObjShader_ResetShader(int id) {
-  if (!Objects().renderable(id)) return;
-  Objects().set_object_shader(id, nullptr);
+  if (!object_table().renderable(id)) return;
+  object_table().set_object_shader(id, nullptr);
 }
 
 void DxScript::Func_ObjShader_SetTechnique(int id, std::wstring const& technique) {
-  ShaderRef shader = Objects().shader_slot_at(id);
+  ShaderRef shader = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
   std::string a_path = to_mbcs(technique);
@@ -1025,7 +1027,7 @@ void DxScript::Func_ObjShader_SetTechnique(int id, std::wstring const& technique
 }
 
 void DxScript::Func_ObjShader_SetMatrix(int id, std::wstring const& parameter, ScriptValue const& matrix_arg) {
-  ShaderRef shader = Objects().shader_slot_at(id);
+  ShaderRef shader = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
   std::string         name     = to_mbcs(parameter);
@@ -1048,7 +1050,7 @@ void DxScript::Func_ObjShader_SetMatrix(int id, std::wstring const& parameter, S
 }
 
 void DxScript::Func_ObjShader_SetMatrixArray(int id, std::wstring const& parameter, ScriptValue const& matrices) {
-  ShaderRef shader = Objects().shader_slot_at(id);
+  ShaderRef shader = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
   std::string         name  = to_mbcs(parameter);
@@ -1081,7 +1083,7 @@ void DxScript::Func_ObjShader_SetMatrixArray(int id, std::wstring const& paramet
 
 void DxScript::Func_ObjShader_SetVector(ObjShader_SetVectorArgs const& params) {
   auto& [id, parameter, x, y, z, w] = params;
-  ShaderRef shader                  = Objects().shader_slot_at(id);
+  ShaderRef shader                  = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
   std::string name = to_mbcs(parameter);
@@ -1094,7 +1096,7 @@ void DxScript::Func_ObjShader_SetVector(ObjShader_SetVectorArgs const& params) {
 }
 
 void DxScript::Func_ObjShader_SetFloat(int id, std::wstring const& parameter, float v_value) {
-  ShaderRef shader = Objects().shader_slot_at(id);
+  ShaderRef shader = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
   std::string name = to_mbcs(parameter);
@@ -1102,7 +1104,7 @@ void DxScript::Func_ObjShader_SetFloat(int id, std::wstring const& parameter, fl
 }
 
 void DxScript::Func_ObjShader_SetFloatArray(int id, std::wstring const& parameter, ScriptValue const& values) {
-  ShaderRef shader = Objects().shader_slot_at(id);
+  ShaderRef shader = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
   std::string         name  = to_mbcs(parameter);
@@ -1123,7 +1125,7 @@ void DxScript::Func_ObjShader_SetFloatArray(int id, std::wstring const& paramete
 
 void DxScript::Func_ObjShader_SetTexture(ObjShader_SetTextureArgs params) {
   auto& [id, parameter, path] = params;
-  ShaderRef shader            = Objects().shader_slot_at(id);
+  ShaderRef shader            = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
   std::string name = to_mbcs(parameter);
@@ -1149,7 +1151,7 @@ int DxScript::Func_ObjPrimitive_Create(int type) {
   if (type == OBJ_PRIMITIVE_2D) {
     create.template operator()<DxScriptPrimitiveObject2D>();
   } else if (type == OBJ_SPRITE_2D) {
-    return Objects().insert_sprite(get_script_id());
+    return object_table().insert_sprite(get_script_id());
   } else if (type == OBJ_SPRITE_LIST_2D) {
     create.template operator()<DxScriptSpriteListObject2D>();
   } else if (type == OBJ_PRIMITIVE_3D) {
@@ -1164,7 +1166,7 @@ int DxScript::Func_ObjPrimitive_Create(int type) {
   if (obj != nullptr) {
     obj->requires_tick_ = type == OBJ_TRAJECTORY_3D;
     obj->initialize_state();
-    obj->manager_ = std::addressof(Objects());
+    obj->manager_ = std::addressof(object_table());
     id            = add_object(obj);
   }
   return id;
@@ -1172,20 +1174,20 @@ int DxScript::Func_ObjPrimitive_Create(int type) {
 
 void DxScript::Func_ObjPrimitive_SetPrimitiveType(ObjPrimitive_SetPrimitiveTypeArgs params) {
   auto& [id, primitive] = params;
-  auto& manager         = Objects();
-  manager.Primitive(id, [&](auto* obj) { obj->set_primitive_kind(primitive); });
+  auto& manager         = object_table();
+  manager.apply_primitive(id, [&](auto* obj) { obj->set_primitive_kind(primitive); });
 }
 
 void DxScript::Func_ObjPrimitive_SetVertexCount(ObjPrimitive_SetVertexCountArgs params) {
   auto& [id, count] = params;
   if (count < 0 || count > std::numeric_limits<int>::max() / static_cast<int>(sizeof(session::TransformedVertex)))
     return;
-  auto& manager = Objects();
-  manager.Primitive(id, [&](auto* obj) { obj->resize_vertices(count); });
+  auto& manager = object_table();
+  manager.apply_primitive(id, [&](auto* obj) { obj->resize_vertices(count); });
 }
 
 void DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) {
-  auto&      manager = Objects();
+  auto&      manager = object_table();
   auto const slot    = manager.resolve_slot(id);
   if (slot.kind() == world::Kind::vacant || !ports_.services.textures || !ports_.textures) return;
   auto const token  = manager.world_.current(id);
@@ -1195,7 +1197,7 @@ void DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) {
   if (!sprite && !prim) return;
   auto assign = [&](std::shared_ptr<TextureData> data) {
     if (!manager.world_.valid(id, token)) return;
-    if (sprite) manager.Row(manager.resolve_slot(id)).set_texture_data(std::move(data));
+    if (sprite) manager.sprite_row(manager.resolve_slot(id)).set_texture_data(std::move(data));
     else prim->set_texture(dx_texture(ports_, std::move(data)));
   };
   auto const   text = path.points();
@@ -1208,7 +1210,7 @@ void DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) {
     }
   }
   auto&      mgr     = *ports_.textures;
-  auto const version = mgr.Version();
+  auto const version = mgr.version();
   auto       cached  = [&](TexturePathEntry const& entry) -> bool {
     if (entry.script_version != map_texture_version_ || entry.manager_version != version) return false;
     auto data = entry.cached.lock();
@@ -1254,30 +1256,30 @@ void DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) {
 }
 
 int DxScript::Func_ObjPrimitive_GetVertexCount(int id) {
-  auto& manager = Objects();
+  auto& manager = object_table();
   int   count{};
-  manager.Primitive(id, [&](auto* obj) { count = obj->get_vertex_count(); });
+  manager.apply_primitive(id, [&](auto* obj) { count = obj->get_vertex_count(); });
   return count;
 }
 
 void DxScript::Func_ObjPrimitive_SetVertexPosition(ObjPrimitive_SetVertexPositionArgs params) {
   auto& [id, index, x, y, z] = params;
-  auto& manager              = Objects();
-  manager.Primitive(id, [&](auto* obj) {
+  auto& manager              = object_table();
+  manager.apply_primitive(id, [&](auto* obj) {
     obj->set_vertex_coordinates(index, number<float>(x), number<float>(y), number<float>(z));
   });
 }
 
 void DxScript::Func_ObjPrimitive_SetVertexUV(ObjPrimitive_SetVertexUVArgs params) {
   auto& [id, index, u, v] = params;
-  auto& manager           = Objects();
-  manager.Primitive(id, [&](auto* obj) { obj->set_vertex_texcoord(index, number<float>(u), number<float>(v)); });
+  auto& manager           = object_table();
+  manager.apply_primitive(id, [&](auto* obj) { obj->set_vertex_texcoord(index, number<float>(u), number<float>(v)); });
 }
 
 void DxScript::Func_ObjPrimitive_SetVertexUVT(ObjPrimitive_SetVertexUVTArgs params) {
   auto& [id, index, u, v] = params;
-  auto& manager           = Objects();
-  manager.Primitive(id, [&](auto* obj) {
+  auto& manager           = object_table();
+  manager.apply_primitive(id, [&](auto* obj) {
     auto t = obj->get_texture();
     if (t != nullptr && t->get_width() > 0 && t->get_height() > 0)
       obj->set_vertex_texcoord(index, number<float>(u / t->get_width()), number<float>(v / t->get_height()));
@@ -1286,28 +1288,28 @@ void DxScript::Func_ObjPrimitive_SetVertexUVT(ObjPrimitive_SetVertexUVTArgs para
 
 void DxScript::Func_ObjPrimitive_SetVertexColor(ObjPrimitive_SetVertexColorArgs params) {
   auto& [id, index, red, green, blue] = params;
-  auto& manager                       = Objects();
-  manager.Primitive(id, [&](auto* obj) { obj->set_vertex_tint(index, red, green, blue); });
+  auto& manager                       = object_table();
+  manager.apply_primitive(id, [&](auto* obj) { obj->set_vertex_tint(index, red, green, blue); });
 }
 
 void DxScript::Func_ObjPrimitive_SetVertexAlpha(ObjPrimitive_SetVertexAlphaArgs params) {
   auto& [id, index, alpha] = params;
-  auto& manager            = Objects();
-  manager.Primitive(id, [&](auto* obj) { obj->set_vertex_opacity(index, alpha); });
+  auto& manager            = object_table();
+  manager.apply_primitive(id, [&](auto* obj) { obj->set_vertex_opacity(index, alpha); });
 }
 
 std::vector<double> DxScript::Func_ObjPrimitive_GetVertexPosition(ObjPrimitive_GetVertexPositionArgs params) {
   auto& [id, index]  = params;
-  auto&      manager = Objects();
+  auto&      manager = object_table();
   math::Vec3 pos{0, 0, 0};
-  manager.Primitive(id, [&](auto* obj) { pos = obj->get_vertex_position(index); });
+  manager.apply_primitive(id, [&](auto* obj) { pos = obj->get_vertex_position(index); });
   std::vector<double> result{pos.x, pos.y, pos.z};
   return result;
 }
 
 void DxScript::Func_ObjSprite2D_SetSourceRect(ObjSprite2D_SetSourceRectArgs params) {
   auto& [id, left, top, right, bottom] = params;
-  edit_sprite(ports_, Objects(), id, [&](auto& sprite) {
+  edit_sprite(ports_, object_table(), id, [&](auto& sprite) {
     RECT_D rect{left, top, right, bottom};
     sprite.set_source_rectangle(rect);
   });
@@ -1315,14 +1317,14 @@ void DxScript::Func_ObjSprite2D_SetSourceRect(ObjSprite2D_SetSourceRectArgs para
 
 void DxScript::Func_ObjSprite2D_SetDestRect(ObjSprite2D_SetDestRectArgs params) {
   auto& [id, left, top, right, bottom] = params;
-  edit_sprite(ports_, Objects(), id, [&](auto& sprite) {
+  edit_sprite(ports_, object_table(), id, [&](auto& sprite) {
     RECT_D rect{left, top, right, bottom};
     sprite.set_destination_rect(rect);
   });
 }
 
 void DxScript::Func_ObjSprite2D_SetDestCenter(int id) {
-  edit_sprite(ports_, Objects(), id, [](auto& sprite) { sprite.set_destination_center(); });
+  edit_sprite(ports_, object_table(), id, [](auto& sprite) { sprite.set_destination_center(); });
 }
 
 void DxScript::Func_ObjSpriteList2D_SetSourceRect(ObjSpriteList2D_SetSourceRectArgs params) {
@@ -1703,7 +1705,7 @@ ScriptValue DxScript::Func_ObjSound_Load(VirtualMachine& vm, int id, std::wstrin
   auto* obj = dx_cast<DxSoundObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return ScriptValue();
 
-  bool b_load = obj->Load(std::move(path));
+  bool b_load = obj->load(std::move(path));
 
   return ScriptValue(vm.get_engine()->get_boolean_type(), b_load);
 }
@@ -1714,7 +1716,7 @@ void DxScript::Func_ObjSound_Play(int id) {
   runtime::Player player = obj->get_player();
   if (player == nullptr) return;
 
-  Objects().reserve_sound(player, obj->play_style_ref());
+  object_table().reserve_sound(player, obj->play_style_ref());
 }
 
 void DxScript::Func_ObjSound_Stop(int id) {
@@ -1723,7 +1725,7 @@ void DxScript::Func_ObjSound_Stop(int id) {
   runtime::Player player = obj->get_player();
   if (player == nullptr) return;
 
-  Objects().delete_reserved_sound(player);
+  object_table().delete_reserved_sound(player);
   if (!player->stop_voice_playback()) ++sound_failures_;
 }
 
@@ -1848,7 +1850,7 @@ int DxScript::Func_ObjFile_Create(int type) {
   int id = ID_INVALID;
   if (obj != nullptr) {
     obj->initialize_state();
-    obj->manager_ = std::addressof(Objects());
+    obj->manager_ = std::addressof(object_table());
     id            = add_object(obj);
   }
   return id;
@@ -1874,7 +1876,7 @@ ScriptValue DxScript::Func_ObjFile_Store(VirtualMachine& vm, int id) {
   auto* obj = dx_cast<DxFileObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return ScriptValue(vm.get_engine()->get_boolean_type(), false);
 
-  bool res = obj->Store();
+  bool res = obj->store();
   return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(res));
 }
 

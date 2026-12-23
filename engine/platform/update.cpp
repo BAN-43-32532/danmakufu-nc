@@ -401,8 +401,8 @@ struct Completion {
     if (!opaque) return;
     // Win32 passes the original pointer through a pointer-sized integer.
     // NOLINTNEXTLINE(performance-no-int-to-ptr)
-    auto&           self = *reinterpret_cast<Completion*>(opaque);
-    std::lock_guard guard(self.mutex);
+    auto&            self = *reinterpret_cast<Completion*>(opaque);
+    std::scoped_lock guard(self.mutex);
     if (status == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) self.closed = true;
     else {
       self.event  = status;
@@ -413,7 +413,7 @@ struct Completion {
 
   bool wait(DWORD expected, std::stop_token const& stop, int ms) {
     std::stop_callback interrupt(stop, [&] {
-      std::lock_guard guard(mutex);
+      std::scoped_lock guard(mutex);
       changed.notify_one();
     });
     std::unique_lock   guard(mutex);
@@ -526,10 +526,12 @@ bool request(std::string_view address, std::uint64_t limit, std::stop_token cons
   return false;
 }
 
-// The endpoint and pinned key are both non-owning views.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-auto fetch_manifest(std::string_view endpoint, std::string_view key, std::stop_token const& stop)
-  -> std::optional<Manifest> {
+struct ManifestSource {
+  std::string_view endpoint, key;
+};
+
+auto fetch_manifest(ManifestSource source, std::stop_token const& stop) -> std::optional<Manifest> {
+  auto const [endpoint, key] = source;
   if (!endpoint.ends_with("/manifest.json")) return {};
   auto        signature_url = std::string(endpoint.substr(0, endpoint.size() - 4)) + "sig";
   std::string body, signature;
@@ -553,11 +555,9 @@ auto probe(std::string_view endpoints, std::string_view key, std::stop_token sto
   std::stop_callback      on_stop(stop, [&] { cancel.request_stop(); });
   auto                    race = [&](std::string_view endpoint, std::string_view alternate) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-    auto candidate = fetch_manifest(endpoint, key, cancel.get_token());
+    auto candidate = fetch_manifest({.endpoint = endpoint, .key = key}, cancel.get_token());
     if (!candidate) return;
-    std::lock_guard guard(lock);
-    if (result || stop.stop_requested()) return;
-    cancel.request_stop();
+    if (stop.stop_requested()) return;
     // The alternate supplies bytes only. Never change the approved version, size or digest.
     if (candidate->has_target() && alternate.ends_with("/manifest.json") && url(alternate) && alternate != endpoint) {
       auto base   = endpoint.substr(0, endpoint.rfind('/') + 1);
@@ -568,7 +568,12 @@ auto probe(std::string_view endpoints, std::string_view key, std::stop_token sto
         asset->mirror = std::string(mirror) + std::string(path);
       }
     }
-    result = std::move(candidate);
+    {
+      std::scoped_lock guard(lock);
+      if (result || stop.stop_requested()) return;
+      result = std::move(candidate);
+    }
+    cancel.request_stop();
   };
   auto         split = endpoints.find(';');
   std::jthread other;
@@ -1029,7 +1034,7 @@ struct Check::State {
     if (stop.stop_requested()) return;
     if (!release) OutputDebugStringW(L"DNC: no verified update manifest available.\n");
     else if (release->tag == current_version()) repair(root, *release, stop);
-    else if (newer(release->tag, current_version())) found = std::move(release);
+    else if (newer({.candidate = release->tag, .current = current_version()})) found = std::move(release);
     ready.store(true);
   }
 };

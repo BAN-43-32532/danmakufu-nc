@@ -49,8 +49,8 @@ auto ScriptTextFile::open_read(std::wstring_view path) -> bool {
   return true;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-auto ScriptTextFile::open_write(std::wstring_view path, std::wstring_view allowed_root) -> bool {
+auto ScriptTextFile::open_write(WriteTarget target) -> bool {
+  auto const [path, allowed_root] = target;
   close();
   size_ = 0;
   if (path.empty() || allowed_root.empty() || path.contains(L'\0') || allowed_root.contains(L'\0')) return false;

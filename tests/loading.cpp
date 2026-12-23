@@ -3,6 +3,7 @@
 #include <cstring>
 #include <windows.h>
 import std;
+import dnc.tests.fixture;
 import dnc.engine.core;
 import dnc.engine.session.vfs_host;
 import dnc.engine.core.callback;
@@ -42,11 +43,7 @@ auto zlib_stored(std::string_view s) -> std::string {
   return z;
 }
 
-void write_bytes(std::filesystem::path const& path, std::string_view data) {
-  std::ofstream out(path, std::ios::binary);
-  out.write(data.data(), static_cast<std::streamsize>(data.size()));
-  if (!out) std::abort();
-}
+void write_bytes(std::filesystem::path const& path, std::string_view data) { test_files::write(path, data); }
 
 void check_reader_bounds(engine::result<engine::runtime::ResourceReader> reader, std::string_view expected) {
   if (!reader || !reader->open()) std::abort();
@@ -76,76 +73,80 @@ void check_vfs_and_reader_bounds() {
   // ByteSource::file() missing vs existing 0-byte file (scoped so handles close before fs::remove_all).
   {
     auto const missing = root / "missing_zero.bin";
-    auto       badSrc  = engine::ByteSource::file(missing.c_str(), {0, 0});
-    if (badSrc.valid() || static_cast<bool>(badSrc) || badSrc.size() != 0 || badSrc.seek(0)) std::abort();
-    engine::vfs::Entry missingEntry{missing.wstring(), {}, L"missing_zero.bin", 0, 0, 0, false};
-    auto const         missingOpen = missingEntry.open();
-    auto const         missingRead = missingEntry.read({});
-    if (missingOpen || missingOpen.error() != engine::error::read_failed) std::abort();
-    if (missingRead || missingRead.error() != engine::error::read_failed) std::abort();
+    auto       bad_src = engine::ByteSource::file(missing.c_str(), {0, 0});
+    if (bad_src.valid() || static_cast<bool>(bad_src) || bad_src.size() != 0 || bad_src.seek(0)) std::abort();
+    engine::vfs::Entry missing_entry{missing.wstring(), {}, L"missing_zero.bin", 0, 0, 0, false};
+    auto const         missing_open = missing_entry.open();
+    auto const         missing_read = missing_entry.read({});
+    if (missing_open || missing_open.error() != engine::error::read_failed) std::abort();
+    if (missing_read || missing_read.error() != engine::error::read_failed) std::abort();
 
-    auto const emptyFile = root / "empty_zero.bin";
-    write_bytes(emptyFile, "");
-    auto emptySrc = engine::ByteSource::file(emptyFile.c_str(), {0, 0});
+    auto const empty_file = root / "empty_zero.bin";
+    write_bytes(empty_file, "");
+    auto empty_src = engine::ByteSource::file(empty_file.c_str(), {0, 0});
     if (
-      !emptySrc.valid() || !static_cast<bool>(emptySrc) || emptySrc.size() != 0 || !emptySrc.seek(0) || emptySrc.seek(1)
+      !empty_src.valid()
+      || !static_cast<bool>(empty_src)
+      || empty_src.size() != 0
+      || !empty_src.seek(0)
+      || empty_src.seek(1)
     )
       std::abort();
-    engine::vfs::Entry emptyEntry{emptyFile.wstring(), {}, L"empty_zero.bin", 0, 0, 0, false};
-    auto const         emptyOpen = emptyEntry.open();
-    if (!emptyOpen || !emptyOpen->valid() || emptyOpen->size() != 0 || !emptyEntry.read({})) std::abort();
+    engine::vfs::Entry empty_entry{empty_file.wstring(), {}, L"empty_zero.bin", 0, 0, 0, false};
+    auto const         empty_open = empty_entry.open();
+    if (!empty_open || !empty_open->valid() || empty_open->size() != 0 || !empty_entry.read({})) std::abort();
   }
 
   // Build plain-table archive with uncompressed, compressed, and "H\r" verbatim CT_COMPRESS entries.
-  auto const rawMeta  = wide_field(L"dir/") + wide_field(L"raw.txt");
-  auto const packMeta = wide_field(L"dir/") + wide_field(L"packed.txt");
-  auto const verbMeta = wide_field(L"dir/") + wide_field(L"verbatim.txt");
-  auto const zData    = zlib_stored("packed");
-  auto const hdrSize  = 11u + 4u + 1u + 4u;
-  auto const tblSize =
-    static_cast<std::uint32_t>((rawMeta.size() + 20u) + (packMeta.size() + 20u) + (verbMeta.size() + 20u));
-  auto const baseOff = hdrSize + tblSize;
-  auto const offRaw  = baseOff;
-  auto const offPack = offRaw + 5u;
-  auto const offVerb = offPack + static_cast<std::uint32_t>(zData.size());
+  auto const raw_meta  = wide_field(L"dir/") + wide_field(L"raw.txt");
+  auto const pack_meta = wide_field(L"dir/") + wide_field(L"packed.txt");
+  auto const verb_meta = wide_field(L"dir/") + wide_field(L"verbatim.txt");
+  auto const z_data    = zlib_stored("packed");
+  auto const hdr_size  = 11u + 4u + 1u + 4u;
+  auto const tbl_size =
+    static_cast<std::uint32_t>((raw_meta.size() + 20u) + (pack_meta.size() + 20u) + (verb_meta.size() + 20u));
+  auto const base_off = hdr_size + tbl_size;
+  auto const off_raw  = base_off;
+  auto const off_pack = off_raw + 5u;
+  auto const off_verb = off_pack + static_cast<std::uint32_t>(z_data.size());
 
   std::string table;
-  table += word32(static_cast<std::uint32_t>(rawMeta.size() + 16u))
-         + rawMeta
+  table += word32(static_cast<std::uint32_t>(raw_meta.size() + 16u))
+         + raw_meta
          + word32(0)
          + word32(5)
          + word32(0)
-         + word32(offRaw);
-  table += word32(static_cast<std::uint32_t>(packMeta.size() + 16u))
-         + packMeta
+         + word32(off_raw);
+  table += word32(static_cast<std::uint32_t>(pack_meta.size() + 16u))
+         + pack_meta
          + word32(1)
          + word32(6)
-         + word32(static_cast<std::uint32_t>(zData.size()))
-         + word32(offPack);
-  table += word32(static_cast<std::uint32_t>(verbMeta.size() + 16u))
-         + verbMeta
+         + word32(static_cast<std::uint32_t>(z_data.size()))
+         + word32(off_pack);
+  table += word32(static_cast<std::uint32_t>(verb_meta.size() + 16u))
+         + verb_meta
          + word32(1)
          + word32(2)
          + word32(2)
-         + word32(offVerb);
+         + word32(off_verb);
 
-  auto const archivePath = root / "test.dat";
-  write_bytes(archivePath, "ArchiveFile" + word32(3) + '\0' + word32(0) + table + "hello" + zData + "H\r");
+  auto const archive_path = root / "test.dat";
+  write_bytes(archive_path, "ArchiveFile" + word32(3) + '\0' + word32(0) + table + "hello" + z_data + "H\r");
 
   // Also test corrupt CT_COMPRESS entry with "H\r" where size != packed (must fail, not fall back).
-  auto const badMeta = wide_field(L"dir/") + wide_field(L"bad_verbatim.txt");
-  auto const badOff  = static_cast<std::uint32_t>(hdrSize + badMeta.size() + 20u);
-  auto const badTbl  = word32(static_cast<std::uint32_t>(badMeta.size() + 16u))
-                     + badMeta
-                     + word32(1)
-                     + word32(3)
-                     + word32(2)
-                     + word32(badOff);
-  auto const badPath = root / "bad.dat";
-  write_bytes(badPath, "ArchiveFile" + word32(1) + '\0' + word32(0) + badTbl + "H\r");
+  auto const bad_meta = wide_field(L"dir/") + wide_field(L"bad_verbatim.txt");
+  auto const bad_off  = static_cast<std::uint32_t>(hdr_size + bad_meta.size() + 20u);
+  auto const bad_tbl  = word32(static_cast<std::uint32_t>(bad_meta.size() + 16u))
+                      + bad_meta
+                      + word32(1)
+                      + word32(3)
+                      + word32(2)
+                      + word32(bad_off);
+  auto const bad_path = root / "bad.dat";
+  write_bytes(bad_path, "ArchiveFile" + word32(1) + '\0' + word32(0) + bad_tbl + "H\r");
 
-  auto const loosePath = root / "dir/loose.txt";
-  write_bytes(loosePath, "hello");
+  auto const loose_path = root / "dir/loose.txt";
+  write_bytes(loose_path, "hello");
 
   {
     engine::EngineContext context;
@@ -153,10 +154,10 @@ void check_vfs_and_reader_bounds() {
     files.bind(context.jobs, context.files, nullptr);
 
     std::wstring conflict;
-    if (!files.mount(archivePath.wstring(), conflict)) std::abort();
-    if (!files.mount(badPath.wstring(), conflict)) std::abort();
+    if (!files.mount(archive_path.wstring(), conflict)) std::abort();
+    if (!files.mount(bad_path.wstring(), conflict)) std::abort();
 
-    check_reader_bounds(files.resolve(loosePath.wstring()), "hello");
+    check_reader_bounds(files.resolve(loose_path.wstring()), "hello");
     check_reader_bounds(files.resolve((root / "dir/raw.txt").wstring()), "hello");
     check_reader_bounds(files.resolve((root / "dir/packed.txt").wstring()), "packed");
 
@@ -165,33 +166,32 @@ void check_vfs_and_reader_bounds() {
     std::array<std::byte, 2> vb{};
     if (verbatim->read(vb) != 2 || vb[0] != std::byte{'H'} || vb[1] != std::byte{'\r'}) std::abort();
 
-    auto verbReader = files.resolve((root / "dir/verbatim.txt").wstring());
-    if (!verbReader || !verbReader->open() || !verbReader->compressed() || contents(*verbReader) != "H\r") std::abort();
-    verbReader->close();
+    auto verb_reader = files.resolve((root / "dir/verbatim.txt").wstring());
+    if (!verb_reader || !verb_reader->open() || !verb_reader->compressed() || contents(*verb_reader) != "H\r")
+      std::abort();
+    verb_reader->close();
 
-    auto const badOpen = context.files.open((root / "dir/bad_verbatim.txt").wstring());
-    if (badOpen || badOpen.error() != engine::error::invalid_stream) std::abort();
+    auto const bad_open = context.files.open((root / "dir/bad_verbatim.txt").wstring());
+    if (bad_open || bad_open.error() != engine::error::invalid_stream) std::abort();
 
     // Extracted engine::vfs path, atomic write, and zlib inflate helpers.
     auto const parts = engine::vfs::split_path(LR"(C:\a\b\file.txt)");
     if (parts.drive != L"C:" || parts.dir != LR"(\a\b\)" || parts.name != L"file" || parts.ext != L".txt") std::abort();
     if (engine::vfs::module_path().empty()) std::abort();
     if (engine::vfs::canonicalize_path(LR"(C:\a\b\..\c\.\d)") != LR"(C:\a\c\d)") std::abort();
-    auto const       atomicPath = root / "atomic.bin";
+    auto const       atomic_path = root / "atomic.bin";
     std::string_view payload("atomic-data");
-    if (!engine::vfs::write_file_atomic(atomicPath.wstring(), std::as_bytes(std::span(payload)))) std::abort();
-    std::ifstream checkAtomic(atomicPath, std::ios::binary);
-    std::string   gotAtomic(std::istreambuf_iterator<char>(checkAtomic), {});
-    checkAtomic.close();
-    if (gotAtomic != payload) std::abort();
-    auto const packedBytes = std::as_bytes(std::span(zData));
-    auto const infAuto     = engine::vfs::inflate_zlib(packedBytes);
-    auto const infExact    = engine::vfs::inflate_zlib(packedBytes, 6);
-    if (!infAuto || !infExact || infAuto->size() != 6 || *infAuto != *infExact) std::abort();
-    if (engine::vfs::inflate_zlib(packedBytes, 5)) std::abort();
-    auto const readBack = engine::vfs::read_file_bytes(atomicPath.wstring(), payload.size());
-    if (!readBack || readBack->size() != payload.size()) std::abort();
-    if (engine::vfs::read_file_bytes(atomicPath.wstring(), payload.size() + 1)) std::abort();
+    if (!engine::vfs::write_file_atomic(atomic_path.wstring(), std::as_bytes(std::span(payload)))) std::abort();
+    auto const got_atomic = test_files::read(atomic_path);
+    if (got_atomic != payload) std::abort();
+    auto const packed_bytes = std::as_bytes(std::span(z_data));
+    auto const inf_auto     = engine::vfs::inflate_zlib(packed_bytes);
+    auto const inf_exact    = engine::vfs::inflate_zlib(packed_bytes, 6);
+    if (!inf_auto || !inf_exact || inf_auto->size() != 6 || *inf_auto != *inf_exact) std::abort();
+    if (engine::vfs::inflate_zlib(packed_bytes, 5)) std::abort();
+    auto const read_back = engine::vfs::read_file_bytes(atomic_path.wstring(), payload.size());
+    if (!read_back || read_back->size() != payload.size()) std::abort();
+    if (engine::vfs::read_file_bytes(atomic_path.wstring(), payload.size() + 1)) std::abort();
   }
 
   fs::remove_all(root);

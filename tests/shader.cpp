@@ -1,10 +1,11 @@
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <cstdio>
 
 import std;
+import dnc.tests.fixture;
 import dnc.engine.session.render_session;
 import dnc.tests.dxbc;
 import dnc.tests.pixel;
@@ -18,7 +19,7 @@ namespace fx = engine::shader;
 
 auto require(bool value, std::source_location loc = std::source_location::current()) -> void {
   if (!value) {
-    std::cerr << "Shader test failed at line " << loc.line() << '\n';
+    std::println(stderr, "Shader test failed at line {}", loc.line());
     std::exit(1);
   }
 }
@@ -49,9 +50,9 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
  pass pair { VertexShader=compile vs_3_0 transform(0.25); PixelShader=compile ps_2_0 paired(); }
  }
  )fx");
-  if (!program) std::cerr << program.error();
+  if (!program) std::print(stderr, "{}", program.error());
   require(program.has_value());
-  std::cout << "backend=" << backend_type::backend_name << "\n";
+  std::println("backend={}", backend_type::backend_name);
   Renderer<backend_type> r;
   require(
     r.initialize({.prefer_warp        = !integrated,
@@ -60,7 +61,7 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
       .has_value()
     && (integrated ? !r.telemetry().is_warp : r.telemetry().is_warp || std::same_as<backend_type, VulkanBackend>)
   );
-  std::cout << "adapter=" << r.telemetry().adapter_name << "\n";
+  std::println("adapter={}", r.telemetry().adapter_name);
   auto handle  = r.create_shader(*program);
   auto rt      = r.create_render_target(8, 8);
   auto texture = [&](std::array<std::uint8_t, 4> rgba) {
@@ -187,7 +188,7 @@ float4 shade(float2 uv:TEXCOORD0):COLOR0{
 }
 technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
 )fx");
-  if (!typed) std::cerr << typed.error();
+  if (!typed) std::print(stderr, "{}", typed.error());
   require(typed.has_value());
   auto typed_handle = r.create_shader(*typed);
   require(typed_handle.has_value());
@@ -208,7 +209,7 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   set_float("live", fx::scalar_type::bool_type, 0.f);
   verify({0, 0, 255, 255});
   require(r.destroy_shader(*typed_handle).has_value());
-  std::cout << "typed FX int/bool/uint/int2[] pixels=2x64 exact, RTV feedback rejected\n";
+  std::print("typed FX int/bool/uint/int2[] pixels=2x64 exact, RTV feedback rejected\n");
   diff.label   = "skin";
   auto skinned = r.create_shader(skin);
   require(skinned.has_value());
@@ -251,20 +252,17 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   verify({255, 0, 0, 255});
   require(r.destroy_texture(*stripe).has_value());
   require(r.destroy_shader(*skinned).has_value());
-  std::cout << "skin pixels=64 exact, FX defaults verified\n";
+  std::print("skin pixels=64 exact, FX defaults verified\n");
   require(r.destroy_texture(*red) && r.destroy_texture(*green) && r.destroy_render_target(*rt) && r.wait_for_frame());
   while (r.drain_retired_step()) {}
   auto const stats = r.telemetry();
-  std::cout
-    << "FX pixels=4x64 exact b1=32 t0+t7 debug_layer="
-    << stats.debug_layer_active
-    << " debug_error_count="
-    << stats.debug_error_count
-    << " retired="
-    << stats.retired_resources
-    << " pending="
-    << stats.pending_retirements
-    << '\n';
+  std::println(
+    "FX pixels=4x64 exact b1=32 t0+t7 debug_layer={} debug_error_count={} retired={} pending={}",
+    int(stats.debug_layer_active),
+    stats.debug_error_count,
+    stats.retired_resources,
+    stats.pending_retirements
+  );
   require(stats.pending_retirements == 0 && stats.retired_resources == 8 && stats.debug_error_count == 0);
   auto next = r.create_shader(*program);
   require(
@@ -309,7 +307,7 @@ auto translation() -> void {
     }
   }
   auto const custom = fx::compile(fixtures::effect);
-  if (!custom) std::cerr << custom.error();
+  if (!custom) std::print(stderr, "{}", custom.error());
   require(custom.has_value());
   auto const& pass = custom->techniques.front().passes.front();
   {
@@ -335,13 +333,10 @@ auto translation() -> void {
         ++n;
         if (offset < 0) fs::resize_file(file.path(), 7);
         else {
-          std::fstream data(file.path(), std::ios::binary | std::ios::in | std::ios::out);
-          data.seekg(offset);
-          auto const byte = data.get();
-          require(byte >= 0);
-          data.seekp(offset);
-          data.put(static_cast<char>(byte ^ 1));
-          require(bool(data));
+          auto data = test_files::read(file.path());
+          require(std::cmp_less(offset, data.size()));
+          data[static_cast<std::size_t>(offset)] ^= 1;
+          test_files::write(file.path(), data);
         }
       }
       require(n == 2);
@@ -355,36 +350,36 @@ auto translation() -> void {
     compare(false);
     compare(true);
     require(fs::is_directory(nested));
-    auto bad_prog = *custom;
+    auto bad_prog          = *custom;
     bad_prog.samplers[0].u = static_cast<fx::address_mode>(9);
     require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));
-    bad_prog = *custom;
+    bad_prog                                           = *custom;
     bad_prog.techniques[0].passes[0].constants[0].type = static_cast<fx::scalar_type>(9);
     require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));
-    bad_prog = *custom;
+    bad_prog                                          = *custom;
     bad_prog.techniques[0].passes[0].textures[0].slot = 8;
     require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));
-    bad_prog = *custom;
+    bad_prog                                      = *custom;
     bad_prog.techniques[0].passes[0].cbuffer_size = 12;
     bad_prog.techniques[0].passes[0].defaults.resize(12);
     require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));
-    bad_prog = *custom;
+    bad_prog                                      = *custom;
     bad_prog.techniques[0].passes[0].cbuffer_size = 65552;
     bad_prog.techniques[0].passes[0].defaults.resize(65552);
     require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));
     bad_prog = *custom;
     bad_prog.techniques[0].passes[0].defaults.pop_back();
     require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));
-    auto bad_spv = reference;
+    auto bad_spv  = reference;
     bad_spv.stage = static_cast<fx::ShaderStage>(9);
     require(!fx::detail::decode_spirv(fx::detail::encode_spirv(bad_spv)));
-    bad_spv = reference;
+    bad_spv                  = reference;
     bad_spv.bindings[0].kind = static_cast<fx::DescriptorKind>(9);
     require(!fx::detail::decode_spirv(fx::detail::encode_spirv(bad_spv)));
     bad_spv = reference;
     bad_spv.bindings.push_back({fx::DescriptorKind::sampled_image, 8, 0, 2, 0});
     require(!fx::detail::decode_spirv(fx::detail::encode_spirv(bad_spv)));
-    bad_spv = reference;
+    bad_spv          = reference;
     bad_spv.words[0] = 0;
     require(!fx::detail::decode_spirv(fx::detail::encode_spirv(bad_spv)));
     cache.directory = (fs::directory_iterator(dir)->path() / "no-directory").wstring();
@@ -409,7 +404,7 @@ auto translation() -> void {
       )fx",
       &diag
     );
-    if (!ext) std::cerr << ext.error();
+    if (!ext) std::print(stderr, "{}", ext.error());
     require(ext.has_value());
     auto const& ext_pass = ext->techniques.front().passes.front();
     require(ext_pass.textures.size() == 1 && ext_pass.textures[0].name == "tex0" && ext_pass.textures[0].slot == 0);
@@ -581,21 +576,20 @@ auto translation() -> void {
   reject(find(253), 0x10038);
   reject(find(71), (words[find(71)] & 0xffff0000) | 17);
   require(!fx::validate_spirv(std::span(words).first(words.size() - 1)));
-  std::cout << "SPIR-V builtins=7 typed FX, VPOS, discard, loop, sampler slots and invalid modules verified\n";
+  std::print("SPIR-V builtins=7 typed FX, VPOS, discard, loop, sampler slots and invalid modules verified\n");
 }
 
 auto corpus(std::filesystem::path const& root) -> int {
   int total = 0, passed = 0;
   for (auto const& item: std::filesystem::recursive_directory_iterator(root)) {
     if (!item.is_regular_file() || item.path().extension() != ".fx") continue;
-    std::ifstream file(item.path(), std::ios::binary);
-    std::string   source(std::istreambuf_iterator<char>(file), {});
-    auto          program = fx::compile(source);
+    auto const source  = test_files::read(item.path());
+    auto       program = fx::compile(source);
     ++total;
     if (program) ++passed;
-    std::cout << item.path().lexically_relative(root) << ' ' << (program ? "OK" : program.error()) << '\n';
+    std::println("{:?} {}", item.path().lexically_relative(root).string(), program ? "OK" : program.error());
   }
-  std::cout << "Shader corpus " << passed << '/' << total << '\n';
+  std::println("Shader corpus {}/{}", passed, total);
   return passed == total && total > 0 ? 0 : 1;
 }
 }  // namespace
@@ -617,13 +611,13 @@ auto main(int argc, char** argv) -> int {
   translation();
   auto skin = fx::compile(engine::runtime::skin_source());
   if (!skin) {
-    std::cerr << skin.error();
+    std::print(stderr, "{}", skin.error());
     return 1;
   }
   auto const& vs = skin->techniques.at(0).passes.at(0);
   if (vs.vertex.empty() || vs.constants.empty()) return 1;
   require(fixtures::translate(vs.vertex).stage == fx::ShaderStage::vertex);
-  std::cout << "Shader skin VS bytes=" << vs.vertex.size() << " constants=" << vs.constants.size() << '\n';
+  std::println("Shader skin VS bytes={} constants={}", vs.vertex.size(), vs.constants.size());
   PixelComparison diff;
   warp<engine::graphics::D3d12Backend>(*skin, diff, integrated);
   diff.comparing = true;

@@ -805,7 +805,7 @@ void Parser::register_function(NativeFunction const& func, bool external, bool c
   s.level          = 0;
   s.sub            = engine->new_block(0, CompiledScript::bk_function);
   s.sub->arguments = static_cast<int>(func.arguments);
-  if (!cached || engine->hooks_.observer.detail()) s.sub->name = func.name;
+  if (!cached || engine->hooks_.observer().detail()) s.sub->name = func.name;
   s.sub->func             = func.func;
   s.sub->external_binding = external;
   s.sub->numeric          = func.numeric;

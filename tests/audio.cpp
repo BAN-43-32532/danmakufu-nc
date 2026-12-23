@@ -4,14 +4,15 @@
 #include <windows.h>
 // The Windows SDK packs XAPO records at one byte. WinLibs omits that
 // pragma, but XAudio2 passes 12-byte lock records on x64.
-#include <pshpack1.h>
-#include <xapo.h>
-#include <poppack.h>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <poppack.h>
+#include <pshpack1.h>
+#include <xapo.h>
 
 import std;
+import dnc.tests.fixture;
 import dnc.engine.core;
 import dnc.engine.core.vfs;
 
@@ -26,7 +27,7 @@ constexpr auto keep_player(bool valid, bool auto_delete, bool playing) noexcept 
 constexpr auto apply_sound_info(auto& params, double start, double end) noexcept -> void {
   if (params.retrigger_if_playing) return;
   params.loop_start = start;
-  params.loop_end = end;
+  params.loop_end   = end;
 }
 
 using namespace engine;
@@ -35,17 +36,15 @@ using byte_buffer = std::vector<std::byte>;
 
 auto check(bool condition, std::source_location loc = std::source_location::current()) -> void {
   if (!condition) {
-    std::fprintf(stderr, "Failed at audio.cpp:%u\n", loc.line());
+    std::print(stderr, "Failed at audio.cpp:{:d}\n", loc.line());
     std::exit(1);
   }
 }
 
 auto tone(char const* name) -> byte_buffer {
-  std::ifstream in(std::filesystem::path(__FILE__).parent_path() / name, std::ios::binary | std::ios::ate);
-  check(in.good());
-  byte_buffer bytes(static_cast<std::size_t>(in.tellg()));
-  in.seekg(0).read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-  check(in.good());
+  auto const  path = std::filesystem::path(__FILE__).parent_path() / name;
+  byte_buffer bytes(std::filesystem::file_size(path));
+  check(test_files::read_at(path, 0, bytes));
   return bytes;
 }
 
@@ -121,10 +120,10 @@ auto short_reads(byte_buffer const& bytes) -> void {
     std::filesystem::current_path()
     / ("dnh_audio_slice_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
   {
-    std::ofstream out(path, std::ios::binary);
-    out << "skip";
-    out.write(reinterpret_cast<char const*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    out << "tail";
+    test_files::Writer out(path);
+    out.append("skip");
+    out.append(bytes);
+    out.append("tail");
   }
   check(!ByteSource::file(path.c_str(), {5, bytes.size() + 4}).size());
   auto file = ByteSource::file(path.c_str(), {4, bytes.size()});
@@ -247,8 +246,8 @@ auto onsets(byte_buffer const& bytes, bool resident) -> void {
       longest = std::max(longest, quiet);
       if (level > 0.5F && (peaks.empty() || i - peaks.back() > 240)) peaks.push_back(i);
     }
-    std::printf(
-      "PCM %s %s interval=%u frames (%u samples) peaks=%zu quiet_max=%u\n",
+    std::print(
+      "PCM {} {} interval={:d} frames ({:d} samples) peaks={:d} quiet_max={:d}\n",
       stream.codec == codec::wav ? "wav" : "ogg",
       resident ? "static" : "stream",
       interval,
@@ -334,11 +333,11 @@ auto stress(byte_buffer const& bytes) -> void {
   check(audio.set_division_volume(division::se, 0).has_value());
   auto const valid = [](auto result) { check(result || result.error() == error::invalid_handle); };
   for (unsigned round = 0; round < 32; ++round) {
-    auto drained = audio.output_status().source_starts;
-    auto const h = audio.create_voice(ByteSource::memory(bytes)).value();
+    auto       drained = audio.output_status().source_starts;
+    auto const h       = audio.create_voice(ByteSource::memory(bytes)).value();
     check(audio.set_volume(h, 0) && audio.play(h, {.loop_enable = true}));
     std::barrier sync(3);
-    auto const race_at = 32u + round * 2;
+    auto const   race_at = 32u + round * 2;
     std::jthread transport([&] {
       sync.arrive_and_wait();
       for (unsigned n = 0; n < 96; ++n) {
@@ -380,8 +379,8 @@ auto stress(byte_buffer const& bytes) -> void {
   }
   audio.quiesce();
   auto const s = audio.output_status();
-  std::printf(
-    "stress rounds=32 sources=%llu released=%llu HRESULT=0x%08X\n",
+  std::print(
+    "stress rounds=32 sources={:d} released={:d} HRESULT=0x{:08X}\n",
     s.source_voices_created,
     s.source_voices_destroyed,
     unsigned(s.hresult)
@@ -434,10 +433,10 @@ void peak_limiter() {
   check(IXAPO_LockForProcess(limiter, 1, &params, 1, &params) == S_OK);
   check(IXAPO_CalcOutputFrames(limiter, count) == count && IXAPO_CalcInputFrames(limiter, count) == count);
   engine::audio::PeakLimiterDsp dsp(wave.nSamplesPerSec);
-  auto const process = [&](std::span<float> samples, bool enabled = true) {
+  auto const                    process = [&](std::span<float> samples, bool enabled = true) {
     auto                           n = static_cast<UINT32>(samples.size() / 2);
     XAPO_PROCESS_BUFFER_PARAMETERS in{samples.data(), XAPO_BUFFER_VALID, n}, out{samples.data(), XAPO_BUFFER_SILENT, 0};
-    std::vector<float> direct(samples.begin(), samples.end());
+    std::vector<float>             direct(samples.begin(), samples.end());
     if (enabled) {
       auto const split = samples.size() / 6 * 2;
       dsp.process(std::span(direct).first(split));
@@ -459,13 +458,13 @@ void peak_limiter() {
       for (std::size_t i = 0; i < block.size(); ++i) max_error = std::max(max_error, std::abs(block[i] - original[i]));
       check(block == original);
     }
-    std::printf("peak_test,tone,%.6f,%.6f,%.9g,0\n", amplitude, amplitude, max_error);
+    std::print("peak_test,tone,{:.6f},{:.6f},{:.9g},0\n", amplitude, amplitude, max_error);
   }
-  std::array<float,16> impulse{};
-  impulse[0]=.5f;
-  auto const exact=impulse;
+  std::array<float, 16> impulse{};
+  impulse[0]       = .5f;
+  auto const exact = impulse;
   process(impulse);
-  check(impulse==exact);
+  check(impulse == exact);
   std::puts("peak_test,impulse,0.5,0.5,0,0");
   float before{}, after{};
   for (unsigned j = 0; j < 60; ++j) {
@@ -482,13 +481,13 @@ void peak_limiter() {
     }
   }
   check(before > 2.19f && after > .99999f);
-  std::printf("peak_test,overload,%.9g,%.9g,,0\n", before, after);
+  std::print("peak_test,overload,{:.9g},{:.9g},,0\n", before, after);
   dsp.reset();
   IXAPO_Reset(limiter);
   std::array stereo{2.f, .5f};
   process(stereo);
   check(stereo[0] == 1 && std::abs(stereo[1] / stereo[0] - .25f) < 1e-5f);
-  std::printf("peak_test,stereo,2,%.9g,%.9g,0\n", stereo[0], stereo[1] / stereo[0]);
+  std::print("peak_test,stereo,2,{:.9g},{:.9g},0\n", stereo[0], stereo[1] / stereo[0]);
   // A low constant pilot in R makes gain observable at L's zero crossings.
   float    previous = .5f, largest{};
   unsigned crossing{};
@@ -507,7 +506,7 @@ void peak_limiter() {
     }
   }
   check(crossing > 0 && crossing <= 14400 && previous >= .99f && largest < .0002f);
-  std::printf("peak_test,recover,0.5,%.9g,%.9g,%.6f\n", previous, largest, double(crossing) / 48);
+  std::print("peak_test,recover,0.5,{:.9g},{:.9g},{:.6f}\n", previous, largest, double(crossing) / 48);
   stereo = {2, .5f};
   process(stereo);
   for (unsigned i = 0; i < 30; ++i) {
@@ -519,7 +518,7 @@ void peak_limiter() {
   stereo = {.5f, .5f};
   process(stereo);
   check(stereo[0] >= .495f && stereo[0] <= .5f);
-  std::printf("peak_test,silence,0.5,%.9g,,300\n", 2 * stereo[0]);
+  std::print("peak_test,silence,0.5,{:.9g},,300\n", 2 * stereo[0]);
   stereo = {2, .5f};
   process(stereo, false);
   check(stereo[0] == 2);
@@ -545,8 +544,8 @@ auto hardware(byte_buffer const& bytes) -> void {
   check(h && a.set_volume(*h, 0) && a.set_pan(*h, -25) && a.play(*h, {.loop_enable = true}));
   check(playback_progressed(a, *h));
   auto status = a.output_status();
-  std::printf(
-    "output=%s HRESULT=0x%08X submitted=%llu played=%llu\n",
+  std::print(
+    "output={} HRESULT=0x{:08X} submitted={:d} played={:d}\n",
     status.mode == audio_output_mode::auto_xaudio2 ? "XAudio2" : "silent_virtual_clock",
     static_cast<unsigned>(status.hresult),
     status.buffers_submitted,
@@ -576,8 +575,8 @@ auto hardware(byte_buffer const& bytes) -> void {
       check(playback_progressed(a, *h));
     }
     auto const current = a.output_status();
-    std::printf(
-      "%llu/%u retriggers started, %llu voices\n",
+    std::print(
+      "{:d}/{:d} retriggers started, {:d} voices\n",
       current.source_starts - status.source_starts,
       count,
       current.source_voices_created
@@ -604,10 +603,21 @@ auto hardware(byte_buffer const& bytes) -> void {
   a.quiesce();
   if (status.mode == audio_output_mode::auto_xaudio2) {
     auto const done = a.output_status();
-    check(done.submix_voices_created==done.submix_voices_destroyed && done.commits>status.commits);
-    std::printf("submix=%llu/%llu limiter=%d commits=%llu routes=%llu\n",done.submix_voices_created,done.submix_voices_destroyed,done.limiter_active,done.commits,done.reroutes);
-    std::printf("shutdown created=%llu released=%llu HRESULT=0x%08X\n",
-                done.source_voices_created, done.source_voices_destroyed, unsigned(done.hresult));
+    check(done.submix_voices_created == done.submix_voices_destroyed && done.commits > status.commits);
+    std::print(
+      "submix={:d}/{:d} limiter={:d} commits={:d} routes={:d}\n",
+      done.submix_voices_created,
+      done.submix_voices_destroyed,
+      done.limiter_active,
+      done.commits,
+      done.reroutes
+    );
+    std::print(
+      "shutdown created={:d} released={:d} HRESULT=0x{:08X}\n",
+      done.source_voices_created,
+      done.source_voices_destroyed,
+      unsigned(done.hresult)
+    );
     check(
       done.source_voices_created == 2 && done.source_voices_created == done.source_voices_destroyed && !done.hresult
     );
@@ -619,8 +629,7 @@ auto patch_ogg_crc(std::span<std::byte> page) -> void {
   std::uint32_t crc{};
   for (auto const b: page) {
     crc ^= static_cast<std::uint32_t>(std::to_integer<unsigned char>(b)) << 24U;
-    for (int bit = 0; bit < 8; ++bit)
-      crc = (crc & 0x80000000U) ? ((crc << 1U) ^ 0x04c11db7U) : (crc << 1U);
+    for (int bit = 0; bit < 8; ++bit) crc = (crc & 0x80000000U) ? ((crc << 1U) ^ 0x04c11db7U) : (crc << 1U);
   }
   for (std::size_t i = 0; i < 4; ++i) page[22 + i] = static_cast<std::byte>((crc >> (i * 8)) & 0xFFU);
 }
@@ -671,61 +680,60 @@ auto invalid_rate_isolation(byte_buffer const& valid_wav) -> void {
 
 auto granule_regression(byte_buffer const& original) -> void {
   std::vector<std::size_t> pages;
-  for(std::size_t i=0;i<original.size();i+=ogg_page_size(std::span(original).subspan(i)))pages.push_back(i);
-  check(pages.size()==4);
-  auto patch=[&](byte_buffer& copy,unsigned page,unsigned value){
-    auto part=std::span(copy).subspan(pages[page]);
-    for(unsigned i=0;i<8;++i)part[i+6]=static_cast<std::byte>(std::uint64_t{value}>>(8*i));
+  for (std::size_t i = 0; i < original.size(); i += ogg_page_size(std::span(original).subspan(i))) pages.push_back(i);
+  check(pages.size() == 4);
+  auto patch = [&](byte_buffer& copy, unsigned page, unsigned value) {
+    auto part = std::span(copy).subspan(pages[page]);
+    for (unsigned i = 0; i < 8; ++i) part[i + 6] = static_cast<std::byte>(std::uint64_t{value} >> (8 * i));
     patch_ogg_crc(part.first(ogg_page_size(part)));
   };
-  for(unsigned granule:{48830U,48834U}){
-    auto copy=original;
-    patch(copy,2,granule);
-    auto d=Decoder::open(ByteSource::memory(copy),false);
+  for (unsigned granule: {48830U, 48834U}) {
+    auto copy = original;
+    patch(copy, 2, granule);
+    auto d = Decoder::open(ByteSource::memory(copy), false);
     check(d.has_value());
-    std::vector<float> pcm(96000*d->info().channels);
-    auto n=d->read(pcm);
-    check(n && *n>=95990 && d->tell()==*n);
-    check(d->seek(95990) && d->tell()==95990);
+    std::vector<float> pcm(96000 * d->info().channels);
+    auto               n = d->read(pcm);
+    check(n && *n >= 95990 && d->tell() == *n);
+    check(d->seek(95990) && d->tell() == 95990);
   }
-  auto copy=original;
-  patch(copy,3,98000);
-  auto d=Decoder::open(ByteSource::memory(copy),false);
-  check(d && d->info().frames==98000);
-  std::vector<float> pcm(98000*d->info().channels);
-  auto got=d->read(pcm);
-  check(got && *got>95000 && *got<98000);
-  check(d->read(pcm,{0,98000})==98000);
-  auto stuck=d->read(pcm,{97999,98000});
-  check(!stuck && stuck.error()==error::invalid_stream);
-  patch(copy,2,46000);
-  patch(copy,3,96000);
-  auto cached=Decoder::open(ByteSource::memory(copy));
-  check(cached && cached->info().frames<96000);
+  auto copy = original;
+  patch(copy, 3, 98000);
+  auto d = Decoder::open(ByteSource::memory(copy), false);
+  check(d && d->info().frames == 98000);
+  std::vector<float> pcm(98000 * d->info().channels);
+  auto               got = d->read(pcm);
+  check(got && *got > 95000 && *got < 98000);
+  check(d->read(pcm, {0, 98000}) == 98000);
+  auto stuck = d->read(pcm, {97999, 98000});
+  check(!stuck && stuck.error() == error::invalid_stream);
+  patch(copy, 2, 46000);
+  patch(copy, 3, 96000);
+  auto cached = Decoder::open(ByteSource::memory(copy));
+  check(cached && cached->info().frames < 96000);
   // Consecutive discontinuities with no PCM between them exhaust the hole retry budget.
-  copy=original;
+  copy = original;
   copy.resize(pages.back());
-  for(unsigned i=0;i<7;++i){
-    auto offset=copy.size();
-    copy.insert_range(copy.end(),std::span(original).subspan(pages.back(),27));
-    auto empty=std::span(copy).subspan(offset);
-    empty[5]=empty[26]=std::byte{};
-    empty[18]=std::byte(5+2*i);
+  for (unsigned i = 0; i < 7; ++i) {
+    auto offset = copy.size();
+    copy.insert_range(copy.end(), std::span(original).subspan(pages.back(), 27));
+    auto empty = std::span(copy).subspan(offset);
+    empty[5] = empty[26] = std::byte{};
+    empty[18]            = std::byte(5 + 2 * i);
     patch_ogg_crc(empty);
   }
-  copy.insert_range(copy.end(),std::span(original).subspan(pages.back()));
-  auto broken=Decoder::open(ByteSource::memory(copy),false);
+  copy.insert_range(copy.end(), std::span(original).subspan(pages.back()));
+  auto broken = Decoder::open(ByteSource::memory(copy), false);
   check(broken.has_value());
-  auto result=broken->read(pcm);
-  check(!result && result.error()==error::invalid_stream);
+  auto result = broken->read(pcm);
+  check(!result && result.error() == error::invalid_stream);
   check(!Decoder::open(ByteSource::memory(copy)));
-
 }
 
 auto crafted_ogg_static_buffer_cap(byte_buffer const& ogg) -> void {
-  auto const  page0_len = ogg_page_size(ogg);
-  auto const  seg0      = std::to_integer<std::size_t>(ogg[26]);
-  auto const  body0     = 27 + seg0;
+  auto const page0_len = ogg_page_size(ogg);
+  auto const seg0      = std::to_integer<std::size_t>(ogg[26]);
+  auto const body0     = 27 + seg0;
   check(body0 + 30 <= page0_len && ogg[body0] == std::byte{1} && ogg[body0 + 1] == std::byte{'v'});
 
   std::size_t offset{}, last_offset{};
@@ -747,7 +755,7 @@ auto crafted_ogg_static_buffer_cap(byte_buffer const& ogg) -> void {
 
   // Reject out-of-range channels (> 64) cleanly.
   {
-    auto buf       = ogg;
+    auto buf        = ogg;
     buf[body0 + 11] = std::byte{65};
     patch_ogg_crc(std::span(buf).first(page0_len));
     auto const d = Decoder::open(ByteSource::memory(buf));
@@ -761,8 +769,7 @@ auto crafted_ogg_static_buffer_cap(byte_buffer const& ogg) -> void {
     for (std::size_t i = 0; i < 4; ++i) buf[body0 + 12 + i] = static_cast<std::byte>((rate >> (i * 8)) & 0xFFU);
     patch_ogg_crc(std::span(buf).first(page0_len));
     std::uint64_t frames{3000000ULL};
-    for (std::size_t i = 0; i < 8; ++i)
-      buf[last_offset + 6 + i] = static_cast<std::byte>((frames >> (i * 8)) & 0xFFU);
+    for (std::size_t i = 0; i < 8; ++i) buf[last_offset + 6 + i] = static_cast<std::byte>((frames >> (i * 8)) & 0xFFU);
     patch_ogg_crc(std::span(buf).subspan(last_offset, last_len));
     auto d = Decoder::open(ByteSource::memory(buf));
     check(d && d->info().sample_rate == 384000 && d->info().frames == 3000000);
@@ -805,16 +812,11 @@ auto subsample_loop_and_resume(byte_buffer const& wav) -> void {
 }
 
 auto midi_rejection() -> void {
-  byte_buffer midi{
-    std::byte{'M'}, std::byte{'T'}, std::byte{'h'}, std::byte{'d'},
-    std::byte{0},   std::byte{0},   std::byte{0},   std::byte{6},
-    std::byte{0},   std::byte{0},   std::byte{0},   std::byte{1},
-    std::byte{0x01}, std::byte{0xe0},
-    std::byte{'M'}, std::byte{'T'}, std::byte{'r'}, std::byte{'k'},
-    std::byte{0},   std::byte{0},   std::byte{0},   std::byte{8},
-    std::byte{0xFF}, std::byte{0xFB}, std::byte{0x90}, std::byte{0x00},
-    std::byte{0x00}, std::byte{0x2F}, std::byte{0x00}
-  };
+  byte_buffer midi{std::byte{'M'},  std::byte{'T'},  std::byte{'h'},  std::byte{'d'},  std::byte{0},    std::byte{0},
+                   std::byte{0},    std::byte{6},    std::byte{0},    std::byte{0},    std::byte{0},    std::byte{1},
+                   std::byte{0x01}, std::byte{0xe0}, std::byte{'M'},  std::byte{'T'},  std::byte{'r'},  std::byte{'k'},
+                   std::byte{0},    std::byte{0},    std::byte{0},    std::byte{8},    std::byte{0xFF}, std::byte{0xFB},
+                   std::byte{0x90}, std::byte{0x00}, std::byte{0x00}, std::byte{0x2F}, std::byte{0x00}};
   midi.resize(128, std::byte{0});
   auto const d = Decoder::open(ByteSource::memory(midi));
   check(!d && d.error() == error::unsupported_format);
@@ -848,14 +850,14 @@ auto odd_sized_final_wav_chunk() -> void {
   std::vector<float> out(3);
   check(d->read(out) == 3 && out[0] == -1.0F && out[1] == 0.0F && out[2] == 0.5F);
 
-  bytes[4] = std::byte{42};
-  auto overstated=Decoder::open(ByteSource::memory(bytes));
-  check(overstated && overstated->read(out)==3 && out[2]==0.5F);
+  bytes[4]        = std::byte{42};
+  auto overstated = Decoder::open(ByteSource::memory(bytes));
+  check(overstated && overstated->read(out) == 3 && out[2] == 0.5F);
   auto truncated = bytes;
   truncated.pop_back();
   check(!Decoder::open(ByteSource::memory(truncated)));
 
-  byte_buffer with_tail = wave(1, 8, {std::byte{0}, std::byte{128}, std::byte{192}, std::byte{128}});
+  byte_buffer with_tail  = wave(1, 8, {std::byte{0}, std::byte{128}, std::byte{192}, std::byte{128}});
   auto const  append_tag = [&](unsigned tag, unsigned sz) {
     for (unsigned i = 0; i < 4; ++i) with_tail.push_back(static_cast<std::byte>(tag >> (i * 8)));
     for (unsigned i = 0; i < 4; ++i) with_tail.push_back(static_cast<std::byte>(sz >> (i * 8)));
@@ -872,52 +874,69 @@ auto odd_sized_final_wav_chunk() -> void {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
-  if(argc>1){
+  if (argc > 1) {
     vfs::FileSystem mounts;
-    for(int i=1;i<argc;++i){
-      if(std::string_view(argv[i]).ends_with(".dat")){
-        auto path=std::filesystem::path(argv[i]).wstring();
-        auto entries=vfs::index_archive(path);
+    for (int i = 1; i < argc; ++i) {
+      if (std::string_view(argv[i]).ends_with(".dat")) {
+        auto path    = std::filesystem::path(argv[i]).wstring();
+        auto entries = vfs::index_archive(path);
         check(entries && mounts.mount(path).value_or(false));
-        std::printf("%s,mounted,%zu\n",argv[i],entries->size());
-        for(auto const& entry:*entries){
-          if(!entry.name.ends_with(L".ogg")&&!entry.name.ends_with(L".wav")&&!entry.name.ends_with(L".mp3"))continue;
-          auto input=entry.open();check(input.has_value());
-          auto track=Decoder::open(std::move(*input));check(track.has_value());
-          std::vector<float> chunk(4096*track->info().channels);
-          std::size_t frames{};
-          for(;;){
-            auto n=track->read(chunk);check(n.has_value());
-            if(!*n)break;
-            frames+=*n;
+        std::print("{},mounted,{:d}\n", argv[i], entries->size());
+        for (auto const& entry: *entries) {
+          if (!entry.name.ends_with(L".ogg") && !entry.name.ends_with(L".wav") && !entry.name.ends_with(L".mp3"))
+            continue;
+          auto input = entry.open();
+          check(input.has_value());
+          auto track = Decoder::open(std::move(*input));
+          check(track.has_value());
+          std::vector<float> chunk(4096 * track->info().channels);
+          std::size_t        frames{};
+          for (;;) {
+            auto n = track->read(chunk);
+            check(n.has_value());
+            if (!*n) break;
+            frames += *n;
           }
-          check(frames>0);
-          auto name=std::filesystem::path(entry.name).u8string();
-          std::printf("%s,%s,%zu\n",argv[i],reinterpret_cast<char const*>(name.c_str()),frames);
+          check(frames > 0);
+          auto name = std::filesystem::path(entry.name).u8string();
+          std::print("{},{},{:d}\n", argv[i], reinterpret_cast<char const*>(name.c_str()), frames);
         }
         continue;
       }
-      auto bytes=tone(argv[i]);
-      auto stream=Decoder::open(ByteSource::memory(bytes),false);
+      auto bytes  = tone(argv[i]);
+      auto stream = Decoder::open(ByteSource::memory(bytes), false);
       check(stream.has_value());
-      auto info=stream->info();
-      std::vector<float> block(info.sample_rate*info.channels);
-      std::size_t total{},active{},last{};
-      for(;;){
-        auto count=stream->read(block);
+      auto               info = stream->info();
+      std::vector<float> block(info.sample_rate * info.channels);
+      std::size_t        total{}, active{}, last{};
+      for (;;) {
+        auto count = stream->read(block);
         check(count.has_value());
-        if(!*count)break;
-        auto peak=std::ranges::max(std::span(block).first(*count*info.channels),{},[](float x){return std::abs(x);});
-        total+=*count;
-        if(std::abs(peak)>1e-6F){++active;last=total;}
+        if (!*count) break;
+        auto peak =
+          std::ranges::max(std::span(block).first(*count * info.channels), {}, [](float x) { return std::abs(x); });
+        total += *count;
+        if (std::abs(peak) > 1e-6F) {
+          ++active;
+          last = total;
+        }
       }
-      check(total>0 && (info.frames<=info.sample_rate*2ULL || last>info.sample_rate*2ULL));
-      auto local=Decoder::open(ByteSource::memory(bytes));
-      check(local && local->read(block).value_or(0)>0);
-      auto near_end=info.frames>16?info.frames-16:0;
-      check(stream->seek(near_end) && stream->tell()==near_end);
-      check(stream->read(block,{0,info.frames})==info.sample_rate);
-      std::printf("%s,%u,%llu,%zu,%llu,%zu,%zu,ok,ok\n",argv[i],info.sample_rate,info.frames,total,local->info().frames,active,last);
+      check(total > 0 && (info.frames <= info.sample_rate * 2ULL || last > info.sample_rate * 2ULL));
+      auto local = Decoder::open(ByteSource::memory(bytes));
+      check(local && local->read(block).value_or(0) > 0);
+      auto near_end = info.frames > 16 ? info.frames - 16 : 0;
+      check(stream->seek(near_end) && stream->tell() == near_end);
+      check(stream->read(block, {0, info.frames}) == info.sample_rate);
+      std::print(
+        "{},{:d},{:d},{:d},{:d},{:d},{:d},ok,ok\n",
+        argv[i],
+        info.sample_rate,
+        info.frames,
+        total,
+        local->info().frames,
+        active,
+        last
+      );
     }
     return 0;
   }
@@ -957,8 +976,8 @@ auto main(int argc, char** argv) -> int {
     auto               d    = Decoder::open(ByteSource::memory(file));
     std::vector<float> out(3);
     check(d && d->read(out) == 3 && out[0] == -1 && out[1] == 0 && out[2] == 0.5F);
-    if(data.size()%2){
-      file.pop_back(); // Missing final alignment byte, all samples intact.
+    if (data.size() % 2) {
+      file.pop_back();  // Missing final alignment byte, all samples intact.
       check(Decoder::open(ByteSource::memory(file)).has_value());
     }
     file.pop_back();

@@ -344,7 +344,7 @@ struct ScriptBuild {
 
 class ScriptUnit: public script::SourceStamp {
   struct Code final: script::CompiledScript {
-    explicit Code(script::VmRuntimeHooks hooks): CompiledScript(hooks) {}
+    explicit Code(script::VmRuntimeHooks const& hooks): CompiledScript(hooks) {}
   };
 
   std::unique_ptr<Code> program_;
@@ -432,7 +432,7 @@ class ScriptManagerHost: public script::ScriptGroup<Owner, script::ScriptValue, 
   void dispatch(int type, auto&& fail) {
     this->work(type, [&](Owner const& item, bool ending, char const* event) {
       if (ending && item->take_object_delete()) cleanup(item);
-      if (!item->is_event_exists(event) || item->Run(event)) return true;
+      if (!item->is_event_exists(event) || item->run_script(event)) return true;
       fail(item->error_message_text());
       return false;
     });
@@ -445,7 +445,7 @@ class ScriptManagerHost: public script::ScriptGroup<Owner, script::ScriptValue, 
 
   void start_script(std::int64_t id, bool worker, auto&& load, auto&& fail) {
     this->table().start(id, worker, load, [&](Owner const& item) {
-      if (item->is_event_exists("Initialize") && !item->Run("Initialize")) fail(item->error_message_text());
+      if (item->is_event_exists("Initialize") && !item->run_script("Initialize")) fail(item->error_message_text());
       return !item->is_error();
     });
   }
@@ -455,7 +455,7 @@ class ScriptManagerHost: public script::ScriptGroup<Owner, script::ScriptValue, 
     auto const id = item->get_script_id();
     bool const ok = item->set_source_from_file(path)
                  && item->compile_source_unit()
-                 && (!item->is_event_exists("Loading") || item->Run("Loading"));
+                 && (!item->is_event_exists("Loading") || item->run_script("Loading"));
     if (!ok) fail(item->error_message_text());
     this->table().publish(item, ok);
     return ok ? id : -1;
@@ -483,16 +483,16 @@ using script::NumericBinding;
 using script::ScriptString;
 
 struct ClientServices {
-  void                   (*event)(int, std::size_t){};
-  void                   (*error)(std::wstring const&){};
-  VfsHost*               files{};
-  script::VmRuntimeHooks hooks{};
-  std::uint32_t          seed{};
-  Random::Observe        observe{};
-  void                   (*log)(std::wstring const&){};
-  std::uint8_t           (*enter)(bool){};
-  void                   (*leave)(std::uint8_t){};
-  void                   (*warn)(std::wstring const&){};
+  std::optional<Callback<void(int, std::size_t)>>    event{};
+  std::optional<Callback<void(std::wstring const&)>> error{};
+  VfsHost*                                           files{};
+  script::VmRuntimeHooks                             hooks{};
+  std::uint32_t                                      seed{};
+  Random::Observe                                    observe{};
+  std::optional<Callback<void(std::wstring const&)>> log{};
+  std::optional<Callback<std::uint8_t(bool)>>        enter{};
+  std::optional<Callback<void(std::uint8_t)>>        leave{};
+  std::optional<Callback<void(std::wstring const&)>> warn{};
 };
 
 class ScriptRandom {
@@ -540,7 +540,7 @@ class ScriptClientBase {
   }
 
  public:
-  explicit ScriptClientBase(ClientServices services = {}, script::DialectProfile profile = {});
+  explicit ScriptClientBase(ClientServices const& services = {}, script::DialectProfile profile = {});
   ScriptClientBase(ScriptClientBase const&)                    = delete;
   ScriptClientBase(ScriptClientBase&&)                         = delete;
   auto operator=(ScriptClientBase const&) -> ScriptClientBase& = delete;
@@ -581,8 +581,8 @@ class ScriptClientBase {
   void set_path(std::wstring path) { engine_->set_path(std::move(path)); }
 
   bool compile_source_unit();
-  bool Run();
-  bool Run(std::string target);
+  bool run_script();
+  bool run_script(std::string target);
   bool is_event_exists(std::string const& name);
 
   bool is_error() const noexcept { return b_error_; }
@@ -805,7 +805,7 @@ class ScriptCommonData: public engine::script::CommonArea<value, CommonMutex> {
 
   void delete_value(std::string const& name) { erase(name); }
 
-  void Copy(std::shared_ptr<ScriptCommonData> const& src) {
+  void copy_from(std::shared_ptr<ScriptCommonData> const& src) {
     if (src != nullptr) copy(*src.get());
   }
 
@@ -833,9 +833,9 @@ class ScriptCommonDataManager:
     return main_thread_id_ && client_thread_id() == main_thread_id_ && exclusive();
   }
 
-  InternedKey const& Key(value const& key);
+  InternedKey const& intern_key(value const& key);
 
-  std::string const& intern_name(value const& key) { return Key(key).name; }
+  std::string const& intern_name(value const& key) { return intern_key(key).name; }
 
   struct Access {
     value const* area;
@@ -852,7 +852,7 @@ class ScriptCommonDataManager:
       vm.data_sites(),
       area,
       key,
-      [&](value const& k) -> auto& { return Key(k); },
+      [&](value const& k) -> auto& { return intern_key(k); },
       input
     );
   }
@@ -869,7 +869,7 @@ class ScriptCommonDataManager:
 
   void create_area(std::string const& name);
 
-  void CopyArea(std::string const& dest, std::string const& src);
+  void copy_area(std::string const& dest, std::string const& src);
 
   auto get_data(std::string const& name) { return get(name); }
 
@@ -939,16 +939,16 @@ class ScriptManagerCore {
     }
   };
 
-  VfsHost*      files_{};
-  void          (*error_)(std::wstring const&){};
-  std::uint64_t thread_ = client_thread_id();
+  VfsHost*                                           files_{};
+  std::optional<Callback<void(std::wstring const&)>> error_{};
+  std::uint64_t                                      thread_ = client_thread_id();
 
   auto host() noexcept -> Host& { return static_cast<Host&>(*this); }
 
  public:
   static constexpr int ID_INVALID = -1;
 
-  explicit ScriptManagerCore(ClientServices services): files_(services.files), error_(services.error) {
+  explicit ScriptManagerCore(ClientServices const& services): files_(services.files), error_(services.error) {
     if (files_) {
       files_->subscribe(this);
       group_.cancel.emplace([this] {
@@ -976,6 +976,12 @@ class ScriptManagerCore {
 
   void run_frame_step(int type) {
     group_.dispatch(type, [&](std::wstring message) { host().record_error(std::move(message)); });
+  }
+
+  [[nodiscard]] auto await_script(std::int64_t id) {
+    return registry_.await_load(id, client_thread_id() != thread_, [&](std::wstring const& path, Owner const& script) {
+      load_script_file(path, script);
+    });
   }
 
   void start_loaded_script(std::int64_t id) {
@@ -1008,12 +1014,12 @@ class ScriptManagerCore {
 
   auto load_script_file(std::wstring const& path, Owner const& script) {
     return group_.load_script(path, script, [&](std::wstring error) {
-      if (error_) error_(error);
+      if (error_) (*error_)(error);
       host().record_error(std::move(error));
     });
   }
 
-  auto load_script_file(std::wstring const& path, int type) { return load_script_file(path, host().Create(type)); }
+  auto load_script_file(std::wstring const& path, int type) { return load_script_file(path, host().make_script(type)); }
 
   auto load_script_in_thread(std::wstring const& path, Owner const& script) -> std::int64_t {
     if (!script || !script->get_common_data_manager()) return -1;
@@ -1038,7 +1044,7 @@ class ScriptManagerCore {
   }
 
   auto load_script_in_thread(std::wstring const& path, int type) {
-    return load_script_in_thread(path, host().Create(type));
+    return load_script_in_thread(path, host().make_script(type));
   }
 
   void request_event_all(int type, std::span<value const> args = {}) { group_.notify(type, args); }
@@ -1070,7 +1076,9 @@ class ManagedClient: public Base {
 
   ManagedClient() { this->template add_function<bindings>(); }
 
-  explicit ManagedClient(runtime::ClientServices services): Base(services) { this->template add_function<bindings>(); }
+  explicit ManagedClient(runtime::ClientServices const& services): Base(services) {
+    this->template add_function<bindings>();
+  }
 
   void set_script_manager(Manager* manager) {
     script_manager_ = manager;
@@ -1103,7 +1111,7 @@ class ManagedClient: public Base {
       || (this->client_thread_id_ != 0 && this->client_thread_id_ != client_thread_id())
     )
       return {};
-    if (auto mark = this->client_ports().event) mark(type, args.size());
+    if (auto const& mark = this->client_ports().event) (*mark)(type, args.size());
     if (this->b_error_ || !this->machine_->listens()) return {};
     return event_.send(type, args, this->value_res_, [&] {
       this->machine_->notify();
@@ -1117,7 +1125,7 @@ class ManagedClient: public Base {
  private:
   double load(std::wstring const& path, bool worker) {
     if (!script_manager_) return -1.;
-    auto target = script_manager_->Create(get_script_type());
+    auto target = script_manager_->make_script(get_script_type());
     if (!target) return -1.;
     auto const id =
       worker ? script_manager_->load_script_in_thread(path, target) : script_manager_->load_script_file(path, target);

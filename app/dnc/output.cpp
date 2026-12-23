@@ -75,8 +75,8 @@ void Application::clear_keys() {
 void Application::update_input() {
   input.update();
   for (auto& [id, v]: bindings) {
-    auto state = input.key(v.GetKeyCode());
-    v.set_key_state(state ? state : input.pad({v.GetPadIndex(), v.GetPadButton()}));
+    auto state = input.key(v.get_key_code());
+    v.set_key_state(state ? state : input.pad({v.get_pad_index(), v.get_pad_button()}));
   }
 }
 
@@ -109,7 +109,7 @@ void Application::end(bool snapshot, bool display) {
       n.wSecond,
       n.wMilliseconds
     );
-    if (!capture(graphics.canvas, PathProperty::GetModuleDirectory() + name)) warn(L"Screenshot failed");
+    if (!capture(graphics.canvas, PathProperty::get_module_directory() + name)) warn(L"Screenshot failed");
   }
   if (!graphics.finish(display)) recover();
 }

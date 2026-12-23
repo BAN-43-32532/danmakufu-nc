@@ -23,10 +23,12 @@ using Version = std::array<std::string_view, 3>;
   return parts;
 }
 
-// Both arguments are dotted versions, in candidate then current order.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-[[nodiscard]] constexpr bool newer(std::string_view candidate, std::string_view current) noexcept {
-  auto a = version(candidate), b = version(current);
+struct VersionComparison {
+  std::string_view candidate, current;
+};
+
+[[nodiscard]] constexpr auto newer(VersionComparison versions) noexcept -> bool {
+  auto const a = version(versions.candidate), b = version(versions.current);
   if (!a || !b) return false;
   for (unsigned i = 0; i < 3; ++i) {
     auto x = (*a)[i], y = (*b)[i];

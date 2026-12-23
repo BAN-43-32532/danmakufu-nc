@@ -159,7 +159,9 @@ struct Residency {
     retirement.pending     = ready + gpu.waiting_fence + gpu.cooling;
     auto const outstanding = prev.pending + prev.waiting_fence + prev.cooling;
     auto const produced    = retirement.pending - std::min<std::size_t>(outstanding, retirement.pending);
-    pacer.on_frame_begin(produced, ready, gpu.waiting_fence, gpu.cooling);
+    pacer.on_frame_begin(
+      {.produced = produced, .ready_pending = ready, .waiting_fence = gpu.waiting_fence, .cooling = gpu.cooling}
+    );
   }
 
   auto begin_sweep() -> void {

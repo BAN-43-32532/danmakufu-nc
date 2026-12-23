@@ -176,11 +176,11 @@ void lexical(TypeRegistry& types) {
   constexpr std::string_view missing = "let c='\\\"';\n#include \"./missing\"\n";
   auto failure = IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", missing, lines, {}, {});
   check(!failure && failure.error().line == 2 && failure.error().message.contains(L"missing"));
-  constexpr std::string_view legacy = "#include \"../../system/file\"\n#include \"./../system/file\"\n";
-  constexpr std::string_view child = "let child = 1;\n";
-  auto const primary = L"/game/menu/../../system/file";
-  auto const secondary = L"/game/menu/../system/file";
-  int attempts{};
+  constexpr std::string_view legacy    = "#include \"../../system/file\"\n#include \"./../system/file\"\n";
+  constexpr std::string_view child     = "let child = 1;\n";
+  auto const                 primary   = L"/game/menu/../../system/file";
+  auto const                 secondary = L"/game/menu/../system/file";
+  int                        attempts{};
   auto load = [&](std::wstring const& name, std::optional<unsigned>) -> std::expected<IncludeInput, ReadError> {
     ++attempts;
     if (name != secondary) return std::unexpected(ReadError::missing);
@@ -212,6 +212,20 @@ void errors(TypeRegistry& types) {
 }  // namespace
 
 int main() {
+  Value cell(12.);
+  check(!cell.descriptor() && cell.size() == 0 && cell.at(0).kind() == Kind::empty);
+  cell.replace(0, cell);
+  check(cell.real() == 12.);
+  cell = Value::sequence(nullptr);
+  cell.append(nullptr, Value(4.));
+  cell.append(nullptr, cell);
+  check(cell.size() == 2 && cell.at(1).size() == 1 && cell.at(1).at(0).real() == 4.);
+  cell.replace(0, cell);
+  cell.publish();
+  check(cell.at(0).size() == 2 && cell.at(0).at(0).real() == 4.);
+  cell.replace(std::numeric_limits<std::size_t>::max(), cell);
+  check(cell.published() && cell.at(2).kind() == Kind::empty);
+
   numeric();
   Runtime                      runtime;
   CompiledScript::Installation install(runtime);

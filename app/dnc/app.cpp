@@ -4,7 +4,7 @@ Journal journal;
 void Journal::write(std::wstring const& text, Level level, bool script) const {
   if (sink)
     sink->write_wide(
-      script ? text : engine::log::sanitize_message(text, PathProperty::GetModuleDirectory()),
+      script ? text : engine::log::sanitize_message(text, PathProperty::get_module_directory()),
       level,
       script ? "script" : "app"
     );
@@ -36,7 +36,7 @@ void output(std::string_view text) {
 bool Journal::dialog(std::wstring const& msg) {
   if (headless) return false;
   auto const       text = engine::text::to_utf8(msg).value_or("Unknown error");
-  auto const       log  = PathProperty::GetModuleDirectory() + PathProperty::GetModuleName() + L".log";
+  auto const       log  = PathProperty::get_module_directory() + PathProperty::get_module_name() + L".log";
   auto const       path = GetFileAttributesW(log.c_str()) == INVALID_FILE_ATTRIBUTES
                           ? std::string{}
                           : engine::text::to_utf8(log).value_or("");
@@ -86,21 +86,27 @@ bool mount(rt::VfsHost& files, std::wstring const& path, std::uint64_t* confirme
 
 rt::ClientServices client_services(rt::VfsHost& files) {
   using Profile = telemetry::Profile;
-  return {[](int type, std::size_t count) {
+  rt::ClientServices ports{
+    .files = &files, .hooks = telemetry::script_hooks(), .seed = telemetry::Order::clock_seed(timeGetTime())
+  };
+  ports.event.emplace([](int type, std::size_t count) {
     telemetry::Order::mark(telemetry::Order::event, type, count);
-  }, [](std::wstring const& message) {
-    journal.write(message, Level::error);
-  }, &files, telemetry::script_hooks(), telemetry::Order::clock_seed(timeGetTime()), [](std::uint32_t word) {
-    telemetry::Order::mark(telemetry::Order::random, word);
-  }, [](std::wstring const& text) { journal.write(text, Level::info, true); }, [](bool compile) -> std::uint8_t {
+  });
+  ports.error.emplace([](std::wstring const& message) { journal.write(message, Level::error); });
+  ports.observe = [](std::uint32_t word) { telemetry::Order::mark(telemetry::Order::random, word); };
+  ports.log.emplace([](std::wstring const& text) { journal.write(text, Level::info, true); });
+  ports.enter.emplace([](bool compile) -> std::uint8_t {
     auto* p = Profile::get();
     if (!p) return 0;
     auto previous = static_cast<std::uint8_t>(p->active);
     p->enter(compile ? Profile::compile : Profile::preprocess);
     return previous;
-  }, [](std::uint8_t previous) {
+  });
+  ports.leave.emplace([](std::uint8_t previous) {
     if (auto* p = Profile::get()) p->enter(static_cast<Profile::Phase>(previous));
-  }, [](std::wstring const& message) { warn(message); }};
+  });
+  ports.warn.emplace([](std::wstring const& message) { warn(message); });
+  return ports;
 }
 
 // Only inspect driver availability. Power policy remains under driver control.
@@ -121,19 +127,21 @@ auto probe_nvapi() -> void {
 Application::Application(engine::session::EngineCore& owner, Configuration& settings):
   core(owner),
   config(settings),
-  graphics(
-    {[](std::wstring const& message) { journal.report(message); },
-     [](std::string const& message, bool warning) {
-       journal.write(
-         engine::text::from_utf8(message).value_or(L"Invalid diagnostic"), warning ? Level::warn : Level::info
-       );
-     },
-     [](std::size_t passes) { telemetry::Order::mark(telemetry::Order::submit, passes); },
-     [] { return telemetry::Profile::get() != nullptr; },
-     probe_nvapi,
-     telemetry::enabled(L"DNH_RENDER_DRILL"),
-     telemetry::enabled(L"DNH_PROFILE_PROBE")}
-  ),
+  graphics([] {
+    engine::session::RenderHooks hooks;
+    hooks.failure.emplace([](std::wstring const& message) { journal.report(message); });
+    hooks.message.emplace([](std::string const& message, bool warning) {
+      journal.write(
+        engine::text::from_utf8(message).value_or(L"Invalid diagnostic"), warning ? Level::warn : Level::info
+      );
+    });
+    hooks.submitted.emplace([](std::size_t passes) { telemetry::Order::mark(telemetry::Order::submit, passes); });
+    hooks.profiling.emplace([] { return telemetry::Profile::get() != nullptr; });
+    hooks.probe.emplace([] { probe_nvapi(); });
+    hooks.render_drill  = telemetry::enabled(L"DNH_RENDER_DRILL");
+    hooks.profile_probe = telemetry::enabled(L"DNH_PROFILE_PROBE");
+    return hooks;
+  }()),
   textures(engine::Callback<void(std::wstring const&)>([](auto const& name) {
     journal.write(L"TextureManager: Texture released. [" + PathProperty::reduce_module_directory(name) + L"]");
   })) {}
@@ -169,13 +177,15 @@ bool Application::start(HWND window) {
   if (!core.config.scripts.empty()) engine::script::CompiledScript::prime_cache();
   if (!claim(core, Step::timing)) return false;
   timing.bind(&core.pacer);
-  automatic = config.GetFpsType() == Configuration::FPS_AUTO;
-  if (!automatic) timing.rate = config.GetFpsType();
+  automatic = config.get_fps_type() == Configuration::FPS_AUTO;
+  if (!automatic) timing.rate = config.get_fps_type();
   if (!claim(core, Step::graphics)) return false;
   graphics.bind(core.output);
   if (!headless) graphics.overlay = &core.overlay;
   if (!headless || warp)
-    graphics.warmup.configure(core.context.jobs, core.content, core.context.files, PathProperty::GetModuleDirectory());
+    graphics.warmup.configure(
+      core.context.jobs, core.content, core.context.files, PathProperty::get_module_directory()
+    );
   graphics.request                   = backend_request;
   graphics.dpi                       = initial_dpi;
   graphics.shader_cache.directory    = core.config.shaders;
@@ -254,7 +264,7 @@ void Application::connect() {
   api.client   = client_services(files);
   api.jobs     = &core.context.jobs;
   api.plan     = core.config.plan;
-  api.pad      = config.GetPadIndex();
+  api.pad      = config.get_pad_index();
   if (auto* observer = telemetry::Order::active()) {
     api.trace         = &trace;
     api.trace->scalar = observer->scalar;
@@ -315,7 +325,7 @@ void Application::connect() {
   api.mount.emplace([this](auto const& path, auto* epoch) { return mount(files, path, epoch); });
   api.map_key.emplace([this](int id, engine::input::VirtualKey value) { bindings.insert_or_assign(id, value); });
   api.target_key.emplace([this](int code) {
-    return std::ranges::any_of(bindings, [&](auto& v) { return v.second.GetKeyCode() == code; });
+    return std::ranges::any_of(bindings, [&](auto& v) { return v.second.get_key_code() == code; });
   });
   api.key.emplace([this](int id) {
     auto it = bindings.find(id);

@@ -29,6 +29,8 @@ struct ArrayStorage {
     else if (mode == Kind::array) std::construct_at(&values, from.values);
   }
 
+  ArrayStorage(ArrayStorage&&)                         = delete;
+  auto operator=(ArrayStorage&&) -> ArrayStorage&      = delete;
   auto operator=(ArrayStorage const&) -> ArrayStorage& = delete;
 
   void clear() noexcept {
@@ -89,7 +91,7 @@ Value::Value(ArrayStorage* data) noexcept {
 
 auto Value::sequence(void* descriptor) -> Value {
   auto const addr = std::bit_cast<std::uintptr_t>(descriptor);
-  if (addr > (payload >> 1U)) return Value(new ArrayStorage(descriptor));
+  if (addr > (payload >> 1U)) return Value(std::make_unique<ArrayStorage>(descriptor).release());
   Value result;
   result.bits_ = array | (addr << 1U) | 1U;
   return result;
@@ -101,7 +103,7 @@ auto Value::numbers(void* descriptor, std::span<double const> data) -> Value {
     result.detach();
     auto* p = result.storage();
     p->prepare(Kind::real);
-    p->numbers.assign(data.begin(), data.end());
+    p->numbers.assign_range(data);
   }
   return result;
 }
@@ -143,6 +145,7 @@ auto Value::string(void* descriptor, std::wstring_view text) -> Value {
 }
 
 auto Value::descriptor() const noexcept -> void* {
+  if (!is_array()) return nullptr;
   return inline_empty() ? std::bit_cast<void*>((bits_ & payload) >> 1U) : storage()->descriptor;
 }
 
@@ -168,14 +171,16 @@ void Value::retain() const noexcept {
 void Value::release() const noexcept {
   auto* p = storage();
   if (p->shared ? std::atomic_ref(p->references).fetch_sub(1, std::memory_order_acq_rel) == 1 : --p->references == 0)
-    delete p;
+    std::default_delete<ArrayStorage>{}(p);
 }
 
-auto Value::size() const noexcept -> std::size_t { return inline_empty() ? 0 : storage()->size(); }
+auto Value::size() const noexcept -> std::size_t { return !is_array() || inline_empty() ? 0 : storage()->size(); }
 
-auto Value::element_kind() const noexcept -> Kind { return inline_empty() ? Kind::empty : storage()->mode; }
+auto Value::element_kind() const noexcept -> Kind {
+  return !is_array() || inline_empty() ? Kind::empty : storage()->mode;
+}
 
-auto Value::at(std::size_t i) const noexcept -> Value { return storage()->at(i); }
+auto Value::at(std::size_t i) const noexcept -> Value { return i < size() ? storage()->at(i) : Value{}; }
 
 auto Value::points() const noexcept -> std::u32string_view {
   if (!is_array() || inline_empty() || storage()->mode != Kind::character) return {};
@@ -195,16 +200,17 @@ void Value::remember_name(std::uint32_t id) const noexcept {
 void Value::detach() {
   if (!is_array()) return;
   if (inline_empty()) {
-    *this = Value(new ArrayStorage(descriptor()));
+    *this = Value(std::make_unique<ArrayStorage>(descriptor()).release());
     return;
   }
   if (storage()->unique()) return;
-  auto* p       = new ArrayStorage(*storage());
-  p->references = 1;
-  *this         = Value(p);
+  *this = Value(std::make_unique<ArrayStorage>(*storage()).release());
 }
 
 void Value::append(void* descriptor, Value const& x) {
+  // Detach from the previous value before inserting it. Retaining the same
+  // storage inside itself would create a cycle during publication.
+  if (this == &x) return append(descriptor, Value(x));
   if (!is_array()) *this = sequence(descriptor);
   detach();
   storage()->hint.store(0, std::memory_order_relaxed);
@@ -230,7 +236,7 @@ void Value::concat(Value const& other) {
     return;
   }
   if (dst != src && dst->mode == Kind::real && src->mode == Kind::real) {
-    dst->numbers.insert(dst->numbers.end(), src->numbers.begin(), src->numbers.end());
+    dst->numbers.append_range(src->numbers);
     return;
   }
   auto const n = other.size();
@@ -238,6 +244,8 @@ void Value::concat(Value const& other) {
 }
 
 void Value::replace(std::size_t index, Value const& x) {
+  if (index >= size()) return;
+  if (this == &x) return replace(index, Value(x));
   detach();
   storage()->hint.store(0, std::memory_order_relaxed);
   auto* p = storage();

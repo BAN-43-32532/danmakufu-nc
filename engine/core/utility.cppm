@@ -81,23 +81,23 @@ class PathProperty {
     return std::wstring(vfs::split_path(path).ext);
   }
 
-  [[nodiscard]] static std::wstring GetModuleName() { return get_file_name_without_extension(vfs::module_path()); }
+  [[nodiscard]] static std::wstring get_module_name() { return get_file_name_without_extension(vfs::module_path()); }
 
   [[nodiscard]] static std::wstring reduce_module_directory(std::wstring_view path) {
-    return engine::log::sanitize_path(path, GetModuleDirectory());
+    return engine::log::sanitize_path({.path = path, .root = get_module_directory()});
   }
 
-  [[nodiscard]] static std::wstring GetModuleDirectory() { return get_file_directory(vfs::module_path()); }
+  [[nodiscard]] static std::wstring get_module_directory() { return get_file_directory(vfs::module_path()); }
 
   [[nodiscard]] static std::wstring get_directory_without_module_directory(std::wstring const& path) {
     std::wstring res        = get_file_directory(path);
-    std::wstring dir_module = GetModuleDirectory();
+    std::wstring dir_module = get_module_directory();
     if (res.starts_with(dir_module)) { res = res.substr(dir_module.size()); }
     return res;
   }
 
   [[nodiscard]] static std::wstring get_path_without_module_directory(std::wstring const& path) {
-    std::wstring dir_module = replace_yen_to_slash(GetModuleDirectory());
+    std::wstring dir_module = replace_yen_to_slash(get_module_directory());
     std::wstring res        = replace_yen_to_slash(canonicalize(path));
     if (res.starts_with(dir_module)) { res = res.substr(dir_module.size()); }
     return res;
@@ -253,7 +253,7 @@ class PropertyFile {
 
  public:
   [[nodiscard]] bool parse(std::span<char const> data);
-  [[nodiscard]] bool Load(std::wstring const& path);
+  [[nodiscard]] bool load(std::wstring const& path);
 
   [[nodiscard]] int line() const noexcept { return line_; }
 

@@ -53,9 +53,9 @@ auto configure(Configuration& config) -> engine::platform::WindowConfig {
   if (title.empty())
     title = std::wstring(L"東方弾幕風 ph3 ") + engine::text::from_utf8(DNC_ENGINE_VERSION).value_or(L"");
   auto const extent = engine::presentation::resolve_window_extent(
-    {config.get_screen_width(), config.get_screen_height(), config.GetWindowSize()}
+    {config.get_screen_width(), config.get_screen_height(), config.get_window_size()}
   );
-  return {engine::text::to_utf8(title).value_or(""), extent.width, extent.height, config.GetScreenMode() == 0};
+  return {engine::text::to_utf8(title).value_or(""), extent.width, extent.height, config.get_screen_mode() == 0};
 }
 
 auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
@@ -66,7 +66,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   if (argc > 1 && std::string_view(argv[1]) == "--precompile") {
     auto const target = argc == 4 ? std::string_view(argv[3]) : std::string_view{};
     if (argc != 3 && !(argc == 4 && (target == "--simd=avx2" || target == "--simd=auto"))) return SDL_APP_FAILURE;
-    Configuration config(PathProperty::GetModuleDirectory(), codepage);
+    Configuration config(PathProperty::get_module_directory(), codepage);
     auto const    ok =
       precompile(argv[2], target == "--simd=avx2" || (target == "--simd=auto" && engine::simd::capabilities().avx2));
     return ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
@@ -196,7 +196,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   )
     return SDL_APP_FAILURE;
   if (!headless) (void) engine::jobs::apply_performance_qos();
-  auto  settings = std::make_unique<Configuration>(PathProperty::GetModuleDirectory(), codepage);
+  auto  settings = std::make_unique<Configuration>(PathProperty::get_module_directory(), codepage);
   auto* config   = settings.get();
   for (auto const& [key, setting]: config->graphics) options.try_emplace(key, setting);
 
@@ -213,7 +213,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     headless, sampling || engine::presentation::option_flag(options, "mute"), plan, jit, {}, {}, {}, {}
   };
   snapshot.window = wc;
-  auto root       = PathProperty::GetModuleDirectory();
+  auto root       = PathProperty::get_module_directory();
   if (disk_cache) snapshot.scripts = root + L"dnc_script_cache";
   if (auto dir = telemetry::environment(L"DNH_SHADER_CACHE"); !dir.empty()) {
     if (std::wstring_view(dir) != L"off") snapshot.shaders = dir;
@@ -233,15 +233,15 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
 
   if (!claim(core, Step::logger)) return SDL_APP_FAILURE;
   journal.sink = &core.context.log;
-  if (headless || sampling || config->IsLogFile()) {
-    auto            path = root + PathProperty::GetModuleName() + L".log";
+  if (headless || sampling || config->is_log_file()) {
+    auto            path = root + PathProperty::get_module_name() + L".log";
     std::error_code ec;
     std::filesystem::remove(path, ec);
     std::filesystem::remove(path + L"_", ec);
     if (!journal.sink->open(path, 10 * 1024 * 1024)) engine::io::diagnostic("Cannot open log file\n");
   }
   auto version = engine::log::fingerprint(DNC_ENGINE_VERSION, DNC_GIT_COMMIT, DNC_BUILD_CONFIG);
-  if (!headless) core.overlay.attach(core.context.log, version, config->IsLogWindow(), !config->IsMouseVisible());
+  if (!headless) core.overlay.attach(core.context.log, version, config->is_log_window(), !config->is_mouse_visible());
   engine::overlay::startup(
     core.context.log,
     version,
@@ -250,11 +250,11 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
      config->get_screen_height(),
      wc.width,
      wc.height,
-     config->GetFpsType(),
-     config->IsLogWindow(),
-     config->IsLogFile(),
-     config->IsMouseVisible(),
-     config->GetPadIndex(),
+     config->get_fps_type(),
+     config->is_log_window(),
+     config->is_log_file(),
+     config->is_mouse_visible(),
+     config->get_pad_index(),
      config->get_package_script_path(),
      root,
      core.config.mute,
@@ -306,7 +306,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   app->started         = timeGetTime();
   auto window          = static_cast<HWND>(session->core.window.native_handle());
   if (window) {
-    if (!config->IsMouseVisible() && !core.overlay.visible()) SDL_HideCursor();
+    if (!config->is_mouse_visible() && !core.overlay.visible()) SDL_HideCursor();
     session->core.metrics = session->core.window.metrics();
     auto const& info      = session->core.metrics;
     journal.write(
@@ -334,7 +334,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   }
   if (window)
     session->updates.begin({argv, static_cast<std::size_t>(argc)}, config->graphics, [config] {
-      return config->SaveConfigFile(true);
+      return config->save_config_file(true);
     });
   return SDL_APP_CONTINUE;
 }
@@ -343,7 +343,7 @@ auto report_failure(std::string_view message) -> SDL_AppResult {
   engine::io::diagnostic(std::format("executor: {}\n", message));
   auto const wide = engine::text::from_utf8(message).value_or(L"Executor failure");
   journal.write(wide, Level::error);
-  auto const log  = PathProperty::GetModuleDirectory() + PathProperty::GetModuleName() + L".log";
+  auto const log  = PathProperty::get_module_directory() + PathProperty::get_module_name() + L".log";
   auto const path = GetFileAttributesW(log.c_str()) == INVALID_FILE_ATTRIBUTES
                     ? std::string{}
                     : engine::text::to_utf8(log).value_or("");

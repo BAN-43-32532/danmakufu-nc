@@ -3,6 +3,8 @@
 #include <quadmath.h>
 #include <windows.h>
 import std;
+import dnc.engine.assets.unicode;
+import dnc.tests.fixture;
 #include "../app/dnc/diagnostics.hpp"
 import dnc.engine.script;
 import dnc.engine.script.host;
@@ -18,32 +20,51 @@ import dnc.engine.script.native;
 namespace fixture {
 using namespace engine::script;
 using engine::runtime::function;
-using engine::runtime::value;
 using engine::runtime::script_machine;
 using engine::runtime::script_type_manager;
 using engine::runtime::ScriptEngineCache;
+using engine::runtime::value;
 using engine::utility::PathProperty;
 using telemetry::script_hooks;
-engine::runtime::VfsHost files(PathProperty::GetModuleDirectory());
-class ScriptClientBase:public engine::runtime::ScriptClientBase {
+engine::runtime::VfsHost files(PathProperty::get_module_directory());
+
+class ScriptClientBase: public engine::runtime::ScriptClientBase {
  public:
- explicit ScriptClientBase(DialectProfile mode={}):engine::runtime::ScriptClientBase({.files=&files,.hooks=script_hooks()},mode){}
+  explicit ScriptClientBase(DialectProfile mode = {}):
+    engine::runtime::ScriptClientBase({.files = &files, .hooks = script_hooks()}, mode) {}
 };
-class script_engine : public ::engine::script::CompiledScript {
-public:
-  class Installation : public CompiledScript::Installation {
-  public:
-    explicit Installation(::engine::script::Runtime& runtime): CompiledScript::Installation(runtime,script_hooks()) {}
+
+class script_engine: public ::engine::script::CompiledScript {
+ public:
+  class Installation: public CompiledScript::Installation {
+   public:
+    explicit Installation(::engine::script::Runtime& runtime): CompiledScript::Installation(runtime, script_hooks()) {}
   };
-  script_engine(script_type_manager* types,std::string const& source,int count,function const* functions,
-                ::engine::script::DialectProfile profile={}):CompiledScript(script_hooks()){
-    (void)compile(*types,source,{functions,static_cast<std::size_t>(count)},{},profile);
+
+  script_engine(
+    script_type_manager*             types,
+    std::string const&               source,
+    int                              count,
+    function const*                  functions,
+    ::engine::script::DialectProfile profile = {}
+  ):
+    CompiledScript(script_hooks()) {
+    (void) compile(*types, source, {functions, static_cast<std::size_t>(count)}, {}, profile);
   }
-  script_engine(script_type_manager* types,std::vector<char> const& source,int count,function const* functions,
-                ::engine::script::Cache cache={},::engine::script::DialectProfile profile={}):CompiledScript(script_hooks()){
-    (void)compile(*types,source,{functions,static_cast<std::size_t>(count)},std::move(cache),profile);
-    need_source=CompiledScript::need_source();
+
+  script_engine(
+    script_type_manager*             types,
+    std::vector<char> const&         source,
+    int                              count,
+    function const*                  functions,
+    ::engine::script::Cache          cache   = {},
+    ::engine::script::DialectProfile profile = {}
+  ):
+    CompiledScript(script_hooks()) {
+    (void) compile(*types, source, {functions, static_cast<std::size_t>(count)}, std::move(cache), profile);
+    need_source = CompiledScript::need_source();
   }
+
   bool need_source{};
 };
 
@@ -53,13 +74,16 @@ struct ScriptString {
 
 struct BindingAdapter {
   static constexpr unsigned max_direct_args = ::engine::script::max_direct_args;
-  using Entry = function;
-  using Kind = ::engine::script::Kind;
+  using Entry                               = function;
+  using Kind                                = ::engine::script::Kind;
 
   template<class T>
-  static constexpr bool scalar = std::is_same_v<T, double> || std::is_same_v<T, float> ||
-    std::is_same_v<T, int> || std::is_same_v<T, unsigned> || std::is_same_v<T, std::int64_t> ||
-    std::is_same_v<T, bool>;
+  static constexpr bool scalar = std::is_same_v<T, double>
+                              || std::is_same_v<T, float>
+                              || std::is_same_v<T, int>
+                              || std::is_same_v<T, unsigned>
+                              || std::is_same_v<T, std::int64_t>
+                              || std::is_same_v<T, bool>;
 
   template<class T>
   static consteval auto kind() -> Kind {
@@ -98,9 +122,9 @@ struct BindingAdapter {
   template<class Host, auto fn, class R, class... Args>
   struct Thunk {
     template<class T>
-    static constexpr bool context = std::is_same_v<T, Host&> || std::is_same_v<T, script_machine&>;
+    static constexpr bool     context  = std::is_same_v<T, Host&> || std::is_same_v<T, script_machine&>;
     static constexpr unsigned contexts = (0u + ... + unsigned(context<Args>));
-    static constexpr unsigned arity = sizeof...(Args) - contexts;
+    static constexpr unsigned arity    = sizeof...(Args) - contexts;
 
     template<class T, std::size_t I, class Input>
     static decltype(auto) argument(void* owner, script_machine* vm, Input const* args) {
@@ -145,28 +169,29 @@ struct BindingAdapter {
   static consteval auto make(std::string_view name, ::engine::script::ScriptFn attr) -> Entry {
     using Call = Thunk<Host, fn, R, Args...>;
     Entry entry(name, Call::boxed, Call::arity, attr.numeric);
-    entry.leaf = attr.leaf;
-        entry.effects = attr.effects(name);
+    entry.leaf        = attr.leaf;
+    entry.effects     = attr.effects(name);
     entry.return_kind = kind<R>();
-    if constexpr (Call::arity <= max_direct_args && ((Call::template context<Args> || scalar<Args>) && ...) &&
-                  (std::is_void_v<R> || scalar<R>))
+    if constexpr (
+      Call::arity <= max_direct_args
+      && ((Call::template context<Args> || scalar<Args>) && ...)
+      && (std::is_void_v<R> || scalar<R>)
+    )
       if (attr.leaf && attr.numeric == NumericBinding::none) entry.direct = Call::direct;
     return entry;
   }
 };
 
-template <int num>
+template<int num>
 class constant {
-public:
-	static value invoke(script_machine* machine, int, value const*)
-	{
-		return value(machine->get_engine()->get_real_type(), (double)num);
-	}
- static constexpr LiteralBinding func{invoke,num};
+ public:
+  static value invoke(script_machine* machine, int, value const*) {
+    return value(machine->get_engine()->get_real_type(), (double) num);
+  }
+
+  static constexpr LiteralBinding func{invoke, num};
 };
-
-}
-
+}  // namespace fixture
 
 extern "C" double dnh_round_product_sum(double, double, double);
 
@@ -175,27 +200,33 @@ using namespace engine::script;
 
 void check(bool ok, std::source_location where = std::source_location::current()) {
   if (!ok) {
-    std::fprintf(stderr, "script test line %u\n", where.line());
+    std::print(stderr, "script test line {:d}\n", where.line());
     std::exit(1);
   }
 }
 
-enum class ProbeConstant { first = 41, null_value [[=ScriptConst{"NULL"}]] = 0 };
+enum class ProbeConstant { first = 41, null_value[[= ScriptConst{"NULL"}]] = 0 };
 
 struct ProbeHost {
   int base{10};
-  [[=ScriptFn{"Add", true}]] auto add(int a, double b) const -> double { return base + a + b; }
-  [[=ScriptFn{"", true}]] static auto test(ProbeHost& host, unsigned n) -> bool { return n == unsigned(host.base); }
-  [[=ScriptFn{}]] static auto text(fixture::script_machine&, std::wstring s) -> std::wstring { return s; }
-  [[=ScriptFn{"Set", true}]] auto set(bool x) -> void { base = x ? 1 : 0; }
-  [[=ScriptFn{"Digits", true}]] static double digits(int a, int b, int c, int d, int e, int f, int g, int h, int i) {
-    return a*100000000 + b*10000000 + c*1000000 + d*100000 + e*10000 + f*1000 + g*100 + h*10 + i;
+
+  [[= ScriptFn{"Add", true}]] auto add(int a, double b) const -> double { return base + a + b; }
+
+  [[= ScriptFn{"", true}]] static auto test(ProbeHost& host, unsigned n) -> bool { return n == unsigned(host.base); }
+
+  [[= ScriptFn{}]] static auto text(fixture::script_machine&, std::wstring s) -> std::wstring { return s; }
+
+  [[= ScriptFn{"Set", true}]] auto set(bool x) -> void { base = x ? 1 : 0; }
+
+  [[= ScriptFn{"Digits", true}]] static double digits(int a, int b, int c, int d, int e, int f, int g, int h, int i) {
+    return a * 100000000 + b * 10000000 + c * 1000000 + d * 100000 + e * 10000 + f * 1000 + g * 100 + h * 10 + i;
   }
 };
 
 void reflected_bindings() {
-  constexpr auto constants = collect_constants<ProbeConstant, fixture::function,
-    [](std::string_view name, auto n) { return fixture::function{name, fixture::constant<n.value>::func, 0}; }>();
+  constexpr auto constants = collect_constants<ProbeConstant, fixture::function, [](std::string_view name, auto n) {
+    return fixture::function{name, fixture::constant<n.value>::func, 0};
+  }>();
   static_assert(constants.size() == 2 && constants[0].name == "first" && constants[0].number == 41);
   static_assert(constants[1].name == "NULL" && constants[1].number == 0);
   constexpr auto table = collect_bindings<ProbeHost, fixture::BindingAdapter>();
@@ -204,11 +235,11 @@ void reflected_bindings() {
   static_assert(table[1].name == "test" && table[1].arguments == 1);
   static_assert(table[2].return_kind == Kind::array && table[2].arguments == 1 && !table[2].direct);
   static_assert(table[3].return_kind == Kind::empty);
-  using Digits = fixture::BindingAdapter::Thunk<ProbeHost, &ProbeHost::digits, double,
-                                             int, int, int, int, int, int, int, int, int>;
+  using Digits =
+    fixture::BindingAdapter::Thunk<ProbeHost, &ProbeHost::digits, double, int, int, int, int, int, int, int, int, int>;
   static_assert(table[4].arguments == 9 && table[4].direct == Digits::direct);
-  auto common = fixture::ScriptClientBase::bindings();
-  unsigned math = 0;
+  auto     common = fixture::ScriptClientBase::bindings();
+  unsigned math   = 0;
   for (auto const& fn: common) {
     if (fn.numeric != NumericBinding::none) {
       ++math;
@@ -232,8 +263,13 @@ void reflected_bindings() {
       ++direct;
       check(fn.leaf && fn.arguments <= 6);
     }
-    if (fn.name == "ObjPrim_SetVertexUVT" || fn.name == "ObjPrim_SetVertexColor" ||
-        fn.name == "ObjPrim_SetVertexAlpha" || fn.name == "ObjPrim_Create" || fn.name == "GetObjectDistance")
+    if (
+      fn.name == "ObjPrim_SetVertexUVT"
+      || fn.name == "ObjPrim_SetVertexColor"
+      || fn.name == "ObjPrim_SetVertexAlpha"
+      || fn.name == "ObjPrim_Create"
+      || fn.name == "GetObjectDistance"
+    )
       check(fn.direct);
     if (fn.name == "Obj_GetValue" || fn.name == "Obj_GetValueD")
       check(fn.leaf && !fn.direct && fn.return_kind == Kind::empty);
@@ -242,7 +278,7 @@ void reflected_bindings() {
   }
   check(numeric == 9 && direct == 58);
   ProbeHost host;
-  double args[]{10.75, 1.5};
+  double    args[]{10.75, 1.5};
   check(table[0].direct(&host, args) == 21.5 && table[1].direct(&host, args) == 1.);
   check(table[3].direct(&host, args) == 0. && host.base == 1);
 
@@ -250,17 +286,18 @@ void reflected_bindings() {
     Runtime runtime;
     runtime.options.mode = mode;
     fixture::script_engine::Installation install(runtime);
-    fixture::script_type_manager types;
-    auto bindings = table;
+    fixture::script_type_manager         types;
+    auto                                 bindings = table;
     // Test-only callbacks are outside the production API registry.
-    for (auto& fn : bindings)
+    for (auto& fn: bindings)
       if (fn.direct) fn.effects = {Domain::state, Domain::state};
     // Numeric calls must not enter the boxed callbacks.
     for (auto& fn: bindings)
-      if (fn.direct) fn.func = [](fixture::script_machine*, int, fixture::value const*) -> fixture::value {
-        std::abort();
-      };
-    fixture::script_engine code(&types, R"(
+      if (fn.direct)
+        fn.func = [](fixture::script_machine*, int, fixture::value const*) -> fixture::value { std::abort(); };
+    fixture::script_engine code(
+      &types,
+      R"(
       @Event {
         let result = Digits(1, 2, 3, 4, 5, 6, 7, 8, 9);
         let a = Add(10.75, 1.5);
@@ -268,7 +305,10 @@ void reflected_bindings() {
         Set(0);
         assert(result == 123456789 && a == 21.5 && b && Add(1, 2) == 3, "direct");
       }
-    )", int(bindings.size()), bindings.data());
+    )",
+      int(bindings.size()),
+      bindings.data()
+    );
     check(!code.get_error());
     host.base = 10;
     telemetry::Profile profile;
@@ -290,11 +330,11 @@ void first_turn() {
   using Frame = FlatTask<Value, int>;
   FramePool<Frame> arena;
   TaskQueue<Frame> queue;
-  auto* main = arena.acquire();
+  auto*            main = arena.acquire();
   queue.insert(0, main);
   auto const reserved = queue.capacity();
-  auto const pages = arena.pages();
-  auto* child = arena.acquire();
+  auto const pages    = arena.pages();
+  auto*      child    = arena.acquire();
   queue.insert(1, child);
   auto* address = child->variables.at;
   queue.erase(1);
@@ -312,21 +352,21 @@ void first_turn() {
 }
 
 void pages() {
-  TaskQueue<unsigned> queue;
-  std::vector<unsigned*> ordered;
-  std::array<unsigned,1024> tasks{};
-  for (unsigned i=0; i<tasks.size(); ++i) {
-    unsigned pos=(i*i+13)%(i+1);
-    queue.insert(pos,&tasks[i]);
-    ordered.insert(ordered.begin()+pos,&tasks[i]);
-    for (unsigned j=0;j<=i;++j) check(queue[j]==ordered[j]);
+  TaskQueue<unsigned>        queue;
+  std::vector<unsigned*>     ordered;
+  std::array<unsigned, 1024> tasks{};
+  for (unsigned i = 0; i < tasks.size(); ++i) {
+    unsigned pos = (i * i + 13) % (i + 1);
+    queue.insert(pos, &tasks[i]);
+    ordered.insert(ordered.begin() + pos, &tasks[i]);
+    for (unsigned j = 0; j <= i; ++j) check(queue[j] == ordered[j]);
   }
-  while(!ordered.empty()){
-    auto pos=ordered.size()/3;
+  while (!ordered.empty()) {
+    auto pos = ordered.size() / 3;
     queue.erase(pos);
-    ordered.erase(ordered.begin()+pos);
-    check(queue.size()==ordered.size());
-    for(unsigned j=0;j<ordered.size();++j)check(queue[j]==ordered[j]);
+    ordered.erase(ordered.begin() + pos);
+    check(queue.size() == ordered.size());
+    for (unsigned j = 0; j < ordered.size(); ++j) check(queue[j] == ordered[j]);
   }
   using Frame = FlatTask<Value, int>;
   FramePool<Frame>          pool;
@@ -340,16 +380,16 @@ void pages() {
     check(child->parent->variables[0].real() == 42.);
   }
   std::vector<Frame*> burst;
-  for(unsigned cycle=0;cycle<2;++cycle){
-    auto before=pool.pages();
-    for(unsigned i=0;i<4096;++i){
-      auto* f=pool.acquire();
-      check(f->variables.length==0 && f->stack.length==0);
-      for(unsigned n=0;n<32;++n)f->variables.push_back(Value(double(n)));
+  for (unsigned cycle = 0; cycle < 2; ++cycle) {
+    auto before = pool.pages();
+    for (unsigned i = 0; i < 4096; ++i) {
+      auto* f = pool.acquire();
+      check(f->variables.length == 0 && f->stack.length == 0);
+      for (unsigned n = 0; n < 32; ++n) f->variables.push_back(Value(double(n)));
       burst.push_back(f);
     }
-    if(cycle)check(pool.pages()==before);
-    for(auto* f:burst)pool.recycle(f);
+    if (cycle) check(pool.pages() == before);
+    for (auto* f: burst) pool.recycle(f);
     burst.clear();
   }
   pool.recycle(root);
@@ -362,56 +402,56 @@ void pages() {
 }
 
 void cells() {
-  unsigned descriptor=0;
-  auto empty=Value::sequence(&descriptor);
-  auto alias=empty;
-  alias.append(&descriptor,Value(1.));
-  check(!empty.size()&&empty.descriptor()==&descriptor&&alias.at(0).real()==1.);
-  std::array<double,3> data{-0.,1.,2.};
-  Value scratch;
-  auto escaped = scratch.pair(&descriptor, 1., 2.);
-  auto nested = scratch.pair(&descriptor, 3., 4.);
-  check(escaped.at(0).real()==1. && nested.at(1).real()==4.);
-  nested.replace(0,Value(6.));
-  check(scratch.at(0).real()==3. && nested.at(0).real()==6.);
-  check(scratch.pair(&descriptor,-0.,7.).at(1).real()==7.);
+  unsigned descriptor = 0;
+  auto     empty      = Value::sequence(&descriptor);
+  auto     alias      = empty;
+  alias.append(&descriptor, Value(1.));
+  check(!empty.size() && empty.descriptor() == &descriptor && alias.at(0).real() == 1.);
+  std::array<double, 3> data{-0., 1., 2.};
+  Value                 scratch;
+  auto                  escaped = scratch.pair(&descriptor, 1., 2.);
+  auto                  nested  = scratch.pair(&descriptor, 3., 4.);
+  check(escaped.at(0).real() == 1. && nested.at(1).real() == 4.);
+  nested.replace(0, Value(6.));
+  check(scratch.at(0).real() == 3. && nested.at(0).real() == 6.);
+  check(scratch.pair(&descriptor, -0., 7.).at(1).real() == 7.);
   {
     auto key = Value::sequence(&descriptor);
-    key.append(&descriptor,Value(U'a'));
+    key.append(&descriptor, Value(U'a'));
     key.remember_name(17);
-    key.replace(0,Value(U'b'));
-    check(!key.name_hint() && key.points()==U"b");
+    key.replace(0, Value(U'b'));
+    check(!key.name_hint() && key.points() == U"b");
     key.remember_name(18);
-    key.append(&descriptor,Value(U'c'));
-    check(!key.name_hint() && key.points()==U"bc");
+    key.append(&descriptor, Value(U'c'));
+    check(!key.name_hint() && key.points() == U"bc");
     key.remember_name(19);
     key.concat(key);
-    check(!key.name_hint() && key.points()==U"bcbc");
+    check(!key.name_hint() && key.points() == U"bcbc");
   }
-  auto packed=Value::numbers(&descriptor,data);
+  auto packed = Value::numbers(&descriptor, data);
   check(packed.writable() && !packed.published());
   {
     auto local = packed;
     check(!packed.writable() && !local.published());
     local.replace(1, Value(9.));
-    check(local.writable() && packed.writable() && packed.at(1).real()==1.);
+    check(local.writable() && packed.writable() && packed.at(1).real() == 1.);
     auto tree = Value::sequence(&descriptor);
     tree.append(&descriptor, local);
     tree.publish();
     check(tree.published() && local.published() && !tree.writable() && !local.writable());
     auto copy = [tree] {
-      for (unsigned i=0; i<2000; ++i) {
+      for (unsigned i = 0; i < 2000; ++i) {
         auto take = tree.at(0);
-        check(take.published() && take.at(1).real()==9.);
+        check(take.published() && take.at(1).real() == 9.);
         take.replace(1, Value(double(i)));
-        check(take.writable() && !take.published() && take.at(1).real()==double(i));
+        check(take.writable() && !take.published() && take.at(1).real() == double(i));
       }
     };
     std::jthread consumer(copy);
     copy();
-    check(local.at(1).real()==9.);
+    check(local.at(1).real() == 9.);
   }
-  check(packed.size()==3&&std::signbit(packed.at(0).real()));
+  check(packed.size() == 3 && std::signbit(packed.at(0).real()));
   auto v = Value::sequence(nullptr);
   check(v.element_kind() == Kind::empty);
   v.append(nullptr, Value(-0.));
@@ -453,9 +493,13 @@ void analysis() {
   };
   check(analyze(p).has_value() && p.folded == 1 && p.invariants == 1 && p.literals.back().number == 3.);
   check(p.inferred == 3 && !p.blocks[0].effect);
-  auto  path = std::filesystem::current_path() / "script-test-cache";
-  Cache cache{path.wstring(), 42};
-  Expansion source{{{L"nested.dnh", 2, 3, 4}}, {'a', 0, 'b', 0}, 19};
+  auto      path = std::filesystem::current_path() / "script-test-cache";
+  Cache     cache{path.wstring(), 42};
+  Expansion source{
+    {{L"nested.dnh", 2, 3, 4}},
+    {'a', 0, 'b', 0},
+    19
+  };
   cache.write(source);
   Expansion saved;
   check(cache.read(saved) && saved.digest == 19 && saved.source == source.source && saved.inputs.size() == 1);
@@ -478,10 +522,10 @@ void analysis() {
   check(!cache.read(out));
   cache.write(p);
   check(cache.read(out));
-  std::fstream stream(file, std::ios::binary | std::ios::in | std::ios::out);
-  stream.seekp(-1, std::ios::end);
-  stream.put('X');
-  stream.close();
+  auto corrupted = test_files::read(file);
+  check(!corrupted.empty());
+  corrupted.back() ^= 1;
+  test_files::write(file, corrupted);
   check(!cache.read(out));
   std::filesystem::remove(file);
   std::filesystem::remove(path);
@@ -514,7 +558,9 @@ void analysis() {
       {.begin = 6, .kind = Routine::binding, .name = "callback"},
       {.begin = 6, .arguments = 2, .kind = Routine::builtin, .name = "add"}
     };
-    suspended.literals = {{Kind::real, 1., {}}};
+    suspended.literals = {
+      {Kind::real, 1., {}}
+    };
     suspended.code = {
       {.command = pc_push_value},
       {.command = pc_assign},
@@ -540,49 +586,80 @@ void analysis() {
     {.command = pc_assign}
   };
   Program leaves;
-  leaves.blocks={{.length=1,.kind=Routine::task,.name="parent"},{.begin=1,.kind=Routine::task,.name="child"}};
-  leaves.code={{.command=pc_call,.operand=1}};
-  check(analyze(leaves).has_value() && !leaves.blocks[0].escapes && leaves.blocks[0].synchronous() && leaves.blocks[1].synchronous());
-  leaves.blocks[1].kind=Routine::binding;
+  leaves.blocks = {
+    {.length = 1, .kind = Routine::task, .name = "parent"},
+    { .begin = 1, .kind = Routine::task,  .name = "child"}
+  };
+  leaves.code = {
+    {.command = pc_call, .operand = 1}
+  };
+  check(
+    analyze(leaves).has_value()
+    && !leaves.blocks[0].escapes
+    && leaves.blocks[0].synchronous()
+    && leaves.blocks[1].synchronous()
+  );
+  leaves.blocks[1].kind = Routine::binding;
   check(analyze(leaves).has_value() && !leaves.blocks[0].synchronous());
   check(analyze(graph).has_value() && graph.blocks[0].escapes && !graph.blocks[0].may_yield && graph.blocks[0].effect);
   check(graph.blocks[1].may_yield);
   Program spawn;
-  spawn.blocks={{.length=2,.kind=Routine::task,.name="parent"},{.begin=2,.length=1,.kind=Routine::task,.name="child"},
-                {.begin=3,.kind=Routine::binding,.leaf=true,.name="read"}};
-  spawn.code={{.command=pc_call,.operand=2},{.command=pc_call,.operand=1},{.command=pc_yield}};
-  check(analyze(spawn).has_value() && spawn.blocks[0].escapes && spawn.blocks[0].synchronous() && !spawn.blocks[1].synchronous());
+  spawn.blocks = {
+    {.length = 2, .kind = Routine::task, .name = "parent"},
+    {.begin = 2, .length = 1, .kind = Routine::task, .name = "child"},
+    {.begin = 3, .kind = Routine::binding, .leaf = true, .name = "read"}
+  };
+  spawn.code = {
+    {.command = pc_call, .operand = 2},
+    {.command = pc_call, .operand = 1},
+    {.command = pc_yield}
+  };
+  check(
+    analyze(spawn).has_value()
+    && spawn.blocks[0].escapes
+    && spawn.blocks[0].synchronous()
+    && !spawn.blocks[1].synchronous()
+  );
   check(!spawn.blocks[0].effects.suspends && spawn.blocks[1].effects.suspends);
-  constexpr auto unknown = api_effects("ObjMove_GetFutureField",true,{});
+  constexpr auto unknown = api_effects("ObjMove_GetFutureField", true, {});
   static_assert(unknown.reenters && unknown.suspends && unknown.structural);
   static_assert(Effects::decode(unknown.bits()).bits() == Effects::unknown().bits());
-  auto indirect = spawn;
-  indirect.blocks[1].kind=Routine::sub;
+  auto indirect           = spawn;
+  indirect.blocks[1].kind = Routine::sub;
   check(analyze(indirect).has_value() && indirect.blocks[0].may_yield);
-  spawn.blocks[1].length=2;
-  spawn.blocks[2].begin=4;
-  spawn.blocks.push_back({.begin=4,.kind=Routine::binding,.name="notify"});
-  spawn.code.push_back({.command=pc_call,.operand=3});
+  spawn.blocks[1].length = 2;
+  spawn.blocks[2].begin  = 4;
+  spawn.blocks.push_back({.begin = 4, .kind = Routine::binding, .name = "notify"});
+  spawn.code.push_back({.command = pc_call, .operand = 3});
   check(analyze(spawn).has_value() && spawn.blocks[0].may_reenter && !spawn.blocks[0].synchronous());
-  static_assert(api_effects("NotifyEventAll",true,{}).reenters);
+  static_assert(api_effects("NotifyEventAll", true, {}).reenters);
   static_assert(api_effects("Obj_Delete", true, {}).barrier());
   static_assert(api_effects("GetScore", true, {}).reads == Domain::state);
   static_assert(api_effects("ObjRender_GetBlendType", true, {}).reads == Domain::blend);
   static_assert(!api_effects("Obj_GetValueD", true, {}).observable());
   static_assert(api_effects("ObjPrim_SetVertexCount", true, {}).allocates);
   static_assert(!api_effects("ObjPrim_SetVertexPosition", true, {}).barrier());
-  static_assert(api_effects("ObjMove_GetX",true,{}).reads == Domain::motion);
-  static_assert(api_effects("ObjPrim_SetTexture",true,{}).writes == Domain::texture);
-  static_assert(!api_effects("sin",true,NumericBinding::sin).observable());
+  static_assert(api_effects("ObjMove_GetX", true, {}).reads == Domain::motion);
+  static_assert(api_effects("ObjPrim_SetTexture", true, {}).writes == Domain::texture);
+  static_assert(!api_effects("sin", true, NumericBinding::sin).observable());
   Program events;
-  events.blocks = {{.length=1,.kind=Routine::task,.name="caller"},
-                   {.begin=1,.length=1,.kind=Routine::sub,.name="nested"},
-                   {.begin=2,.length=1,.kind=Routine::task,.name="worker"},
-                   {.begin=3,.kind=Routine::binding,.leaf=true,.name="NotifyEvent",
-                    .effects=api_effects("NotifyEvent",true,{})}};
-  events.code = {{.command=pc_call,.operand=1},{.command=pc_call,.operand=2},{.command=pc_call,.operand=3}};
+  events.blocks = {
+    {.length = 1, .kind = Routine::task, .name = "caller"},
+    {.begin = 1, .length = 1, .kind = Routine::sub, .name = "nested"},
+    {.begin = 2, .length = 1, .kind = Routine::task, .name = "worker"},
+    {.begin   = 3,
+     .kind    = Routine::binding,
+     .leaf    = true,
+     .name    = "NotifyEvent",
+     .effects = api_effects("NotifyEvent", true, {})}
+  };
+  events.code = {
+    {.command = pc_call, .operand = 1},
+    {.command = pc_call, .operand = 2},
+    {.command = pc_call, .operand = 3}
+  };
   check(analyze(events).has_value());
-  for (auto const& region : events.blocks)
+  for (auto const& region: events.blocks)
     check(region.effects.barrier() && region.may_reenter && !region.synchronous());
   graph.code[0].arg = 1;
   check(!analyze(graph));
@@ -593,35 +670,72 @@ void analysis() {
 void flow_graphs() {
   using enum Op;
   Program branches;
-  branches.literals={{Kind::real,-0.,{}},{Kind::boolean,1.,{}},{Kind::real,0.,{}}};
-  branches.blocks={{.length=10,.name="join"}};
-  branches.code={{.command=pc_case_begin},{.command=pc_push_value,.operand=1},{.command=pc_case_if_not},
-    {.command=pc_push_value},{.command=pc_assign},{.command=pc_case_next},{.command=pc_push_value,.operand=2},
-    {.command=pc_assign},{.command=pc_case_end},{.command=pc_push_variable}};
-  auto conflict=branches;
-  conflict.code[6].operand=1;
-  check(analyze(branches,true).has_value()&&branches.code.back().inferred==Kind::real);
-  check(branches.literals.size()==3&&std::signbit(branches.literals[1].number)&&!std::signbit(branches.literals[2].number));
-  check(analyze(conflict,true).has_value()&&conflict.code.back().inferred==Kind::empty);
+  branches.literals = {
+    {   Kind::real, -0., {}},
+    {Kind::boolean,  1., {}},
+    {   Kind::real,  0., {}}
+  };
+  branches.blocks = {
+    {.length = 10, .name = "join"}
+  };
+  branches.code = {
+    {.command = pc_case_begin},
+    {.command = pc_push_value, .operand = 1},
+    {.command = pc_case_if_not},
+    {.command = pc_push_value},
+    {.command = pc_assign},
+    {.command = pc_case_next},
+    {.command = pc_push_value, .operand = 2},
+    {.command = pc_assign},
+    {.command = pc_case_end},
+    {.command = pc_push_variable}
+  };
+  auto conflict            = branches;
+  conflict.code[6].operand = 1;
+  check(analyze(branches, true).has_value() && branches.code.back().inferred == Kind::real);
+  check(
+    branches.literals.size() == 3
+    && std::signbit(branches.literals[1].number)
+    && !std::signbit(branches.literals[2].number)
+  );
+  check(analyze(conflict, true).has_value() && conflict.code.back().inferred == Kind::empty);
   Program loop;
-  loop.blocks={{.length=10,.name="main"},{.begin=10,.length=5,.level=1,.arguments=1,.kind=Routine::loop,.name="body"},
-    {.begin=15,.arguments=2,.kind=Routine::builtin,.name="compare"}};
-  loop.literals={{Kind::real,5.,{}},{Kind::real,0.,{}}};
-  loop.code={{.command=pc_push_value},{.command=pc_assign},{.command=pc_push_value},{.command=pc_push_value,.operand=1},
-    {.command=pc_dup2},{.command=pc_call_and_push_result,.operand=2,.arg=2},{.command=pc_loop_ascent},
-    {.command=pc_dup},{.command=pc_call,.operand=1,.arg=1},{.command=pc_loop_back,.operand=4},
-    {.command=pc_assign,.operand=1},{.command=pc_push_variable,.operand=1},{.command=pc_pop},
-    {.command=pc_push_variable},{.command=pc_pop}};
-  check(analyze(loop,true).has_value());
-  check(loop.code[11].inferred==Kind::real&&loop.code[13].inferred==Kind::real);
+  loop.blocks = {
+    {.length = 10, .name = "main"},
+    {.begin = 10, .length = 5, .level = 1, .arguments = 1, .kind = Routine::loop, .name = "body"},
+    {.begin = 15, .arguments = 2, .kind = Routine::builtin, .name = "compare"}
+  };
+  loop.literals = {
+    {Kind::real, 5., {}},
+    {Kind::real, 0., {}}
+  };
+  loop.code = {
+    {.command = pc_push_value},
+    {.command = pc_assign},
+    {.command = pc_push_value},
+    {.command = pc_push_value, .operand = 1},
+    {.command = pc_dup2},
+    {.command = pc_call_and_push_result, .operand = 2, .arg = 2},
+    {.command = pc_loop_ascent},
+    {.command = pc_dup},
+    {.command = pc_call, .operand = 1, .arg = 1},
+    {.command = pc_loop_back, .operand = 4},
+    {.command = pc_assign, .operand = 1},
+    {.command = pc_push_variable, .operand = 1},
+    {.command = pc_pop},
+    {.command = pc_push_variable},
+    {.command = pc_pop}
+  };
+  check(analyze(loop, true).has_value());
+  check(loop.code[11].inferred == Kind::real && loop.code[13].inferred == Kind::real);
 }
 
 void global_constants() {
   using enum Op;
-  auto dir = std::filesystem::current_path() / "script_global_test";
-  Cache cache{dir.wstring(), 91};
+  auto                         dir = std::filesystem::current_path() / "script_global_test";
+  Cache                        cache{dir.wstring(), 91};
   fixture::script_type_manager types;
-  std::string const source = R"(
+  std::string const            source = R"(
     let ev_a = 1000 + 1;
     let ev_b = ev_a + 1;
     let changed = 10;
@@ -639,7 +753,7 @@ void global_constants() {
       assert(result == 2 && changed == conditional, "propagation");
     }
   )";
-  std::vector<char> bytes(source.begin(), source.end());
+  std::vector<char>            bytes(source.begin(), source.end());
   for (bool warm: {false, true}) {
     cache.manifest = warm;
     fixture::script_engine code(&types, bytes, 0, nullptr, cache);
@@ -650,7 +764,7 @@ void global_constants() {
     check(!vm.get_error());
   }
   Program p;
-  cache.key=::engine::script::DialectProfile{}.fingerprint(cache.key);
+  cache.key = ::engine::script::DialectProfile{}.fingerprint(cache.key);
   check(cache.read(p) && p.switches.size() == 1);
   auto const& sw = p.switches.front();
   check(sw.dense_base == 1001 && sw.dense_count == 4);
@@ -663,28 +777,38 @@ void global_constants() {
     }
   }
   check(global_reads == 3);
-  std::filesystem::remove(dir / (std::to_string(cache.key)+".ir"));
+  std::filesystem::remove(dir / (std::to_string(cache.key) + ".ir"));
   std::filesystem::remove(dir);
 }
 
 void portable_literals_and_switches() {
   using Form = Literal::Form;
   Program zeros;
-  zeros.literals = {{Kind::array, 0., {}}, {Kind::real, -0., {}}, {Kind::real, 0., {}}};
-  zeros.blocks = {{.length = 6, .name = "zeros"}, {.begin = 6, .arguments = 2, .kind = Routine::builtin, .name = "append"}};
+  zeros.literals = {
+    {Kind::array,  0., {}},
+    { Kind::real, -0., {}},
+    { Kind::real,  0., {}}
+  };
+  zeros.blocks = {
+    {.length = 6, .name = "zeros"},
+    {.begin = 6, .arguments = 2, .kind = Routine::builtin, .name = "append"}
+  };
   for (unsigned id: {1u, 2u}) {
     zeros.code.push_back({.command = Op::pc_push_value});
     zeros.code.push_back({.command = Op::pc_push_value, .operand = id});
     zeros.code.push_back({.command = Op::pc_call_and_push_result, .operand = 1, .arg = 2});
   }
   check(analyze(zeros).has_value() && zeros.code.size() == 2 && zeros.folded == 2);
-  check(zeros.literals.size() == 2 && std::signbit(zeros.literals[0].numbers[0])
-        && !std::signbit(zeros.literals[1].numbers[0]));
+  check(
+    zeros.literals.size() == 2
+    && std::signbit(zeros.literals[0].numbers[0])
+    && !std::signbit(zeros.literals[1].numbers[0])
+  );
 
-  auto dir = std::filesystem::current_path() / "script_ir_test";
-  Cache cache{dir.wstring(), 21};
+  auto                         dir = std::filesystem::current_path() / "script_ir_test";
+  Cache                        cache{dir.wstring(), 21};
   fixture::script_type_manager types;
-  std::string const source = R"(
+  std::string const            source = R"(
     let calls = 0;
     let dynamicHits = 0;
     function Label() { dynamicHits = dynamicHits + 1; return 9; }
@@ -733,11 +857,12 @@ void portable_literals_and_switches() {
     }
     @Mismatch { Dense("1"); }
   )";
-  std::vector<char> bytes(source.begin(), source.end());
+  std::vector<char>            bytes(source.begin(), source.end());
   for (bool cached: {false, true}) {
     cache.manifest = cached;
     fixture::script_engine code(&types, bytes, 0, nullptr, cache);
-    if (code.get_error()) std::fwprintf(stderr, L"%ls\n", code.get_error_message().c_str());
+    if (code.get_error())
+      std::print(stderr, "{}\n", engine::text::to_utf8(code.get_error_message()).value_or("<invalid UTF-16>"));
     check(!code.need_source && !code.get_error());
     fixture::script_machine vm(&code);
     vm.run();
@@ -746,19 +871,17 @@ void portable_literals_and_switches() {
       check(!vm.get_error() && vm.get_thread_count() == 1);
     }
     vm.call("Verify");
-    if (vm.get_error()) std::fwprintf(stderr, L"%ls\n", vm.get_error_message().c_str());
+    if (vm.get_error())
+      std::print(stderr, "{}\n", engine::text::to_utf8(vm.get_error_message()).value_or("<invalid UTF-16>"));
     check(!vm.get_error());
     vm.call("Mismatch");
     check(vm.get_error() && vm.get_error_message().find(L"different types") != std::wstring::npos);
   }
-  cache.key=::engine::script::DialectProfile{}.fingerprint(cache.key);
-  auto const file = dir / (std::to_string(cache.key)+".ir");
+  cache.key       = ::engine::script::DialectProfile{}.fingerprint(cache.key);
+  auto const file = dir / (std::to_string(cache.key) + ".ir");
   {
-    std::ifstream stream(file, std::ios::binary);
     std::uint64_t version{};
-    stream.seekg(sizeof version);
-    stream.read(reinterpret_cast<char*>(&version), sizeof version);
-    check(stream && version == 24);
+    check(test_files::read_at(file, sizeof version, std::as_writable_bytes(std::span(&version, 1))) && version == 24);
   }
   Program p;
   check(cache.read(p));
@@ -769,7 +892,7 @@ void portable_literals_and_switches() {
       check(lit.numbers.size() == 2 && lit.numbers[0] == 1 && (lit.numbers[1] == 2 || lit.numbers[1] == 3));
     }
     booleans += lit.form == Form::bool_array;
-    chars += lit.form == Form::char_array;
+    chars    += lit.form == Form::char_array;
   }
   check(reals == 2 && booleans == 1 && chars == 1);
   bool wide{};
@@ -780,7 +903,9 @@ void portable_literals_and_switches() {
     auto const& sw = p.switches[i];
     check(p.code[sw.site_pc].command == Op::pc_dup && p.code[sw.site_pc].arg == i + 1);
     if (sw.dense_count)
-      check(sw.dense_base == -1 && sw.dense_count == 6 && sw.arms_count == 5 && p.switch_dense[sw.dense_begin + 3] == ~0u);
+      check(
+        sw.dense_base == -1 && sw.dense_count == 6 && sw.arms_count == 5 && p.switch_dense[sw.dense_begin + 3] == ~0u
+      );
     else check(sw.arms_count == 4 && p.switch_arms[sw.arms_begin].key == 0.25);
   }
   check(p.switch_dense.size() == 6 && p.switch_arms.size() == 9);
@@ -798,7 +923,9 @@ void portable_literals_and_switches() {
   reject([](Program& bad) { bad.switch_dense.front() = ~0u; });
   reject([](Program& bad) { bad.code[bad.switches.front().site_pc].arg = ~0u; });
   reject([](Program& bad) { bad.literals.front().form = static_cast<Form>(255); });
-  reject([](Program& bad) { bad.literals.emplace_back(Kind::real, Form::scalar, 1., std::wstring{}, std::vector<double>{1.}); });
+  reject([](Program& bad) {
+    bad.literals.emplace_back(Kind::real, Form::scalar, 1., std::wstring{}, std::vector<double>{1.});
+  });
   std::filesystem::remove(file);
   std::filesystem::remove(dir);
 
@@ -808,17 +935,18 @@ void portable_literals_and_switches() {
 
 void local_frames() {
   struct Block {
-    unsigned level{};
+    unsigned                 level{};
     std::vector<Instruction> body;
   } main, nested{3, {}}, routine{1, {}};
+
   using Frame = FlatTask<Value, Block>;
   FramePool<Frame> pool;
-  auto* root = pool.acquire();
-  root->sub = &main;
-  auto* caller = pool.acquire();
-  caller->sub = &nested;
-  auto* frame = pool.acquire();
-  frame->sub = &routine;
+  auto*            root = pool.acquire();
+  root->sub             = &main;
+  auto* caller          = pool.acquire();
+  caller->sub           = &nested;
+  auto* frame           = pool.acquire();
+  frame->sub            = &routine;
   frame->inherit(caller, 1, root);
   check(frame->parent == caller && frame->display.length == 1 && frame->owner(0) == root);
   for (unsigned i = 1; i <= 12; ++i) {
@@ -833,31 +961,44 @@ void local_frames() {
 
 void syntax() {
   fixture::script_type_manager types;
-  auto compile = [&](std::string source) { return std::make_unique<fixture::script_engine>(&types, source, 0, nullptr); };
-  auto direct=compile(
+  auto                         compile = [&](std::string source) {
+    return std::make_unique<fixture::script_engine>(&types, source, 0, nullptr);
+  };
+  auto direct = compile(
     "let trace=0; task Inner(){trace=trace*10+2;} task Outer(){trace=1;Inner();trace=trace*10+3;}"
-    "@Initialize{Outer();assert(trace==123,\"nested synchronous tasks\");}");
+    "@Initialize{Outer();assert(trace==123,\"nested synchronous tasks\");}"
+  );
   check(!direct->get_error());
   fixture::script_machine fast(direct.get());
-  fast.run();fast.call("Initialize");
-  check(!fast.get_error() && fast.get_thread_count()==1);
-  for(unsigned n=2;n<=8;++n){
-    auto list=std::string("[1,2,3,4,5,6,7,8").substr(0,2*n)+"]";
-    auto suspended=compile(
+  fast.run();
+  fast.call("Initialize");
+  check(!fast.get_error() && fast.get_thread_count() == 1);
+  for (unsigned n = 2; n <= 8; ++n) {
+    auto list      = std::string("[1,2,3,4,5,6,7,8").substr(0, 2 * n) + "]";
+    auto suspended = compile(
       "let saved=[];let ok=0;task Child(a){saved=a;a[0]=9;yield;ok=a[0]+saved[0]+length(a);}"
-      "task Parent(){Child("+list+");} @Initialize{Parent();} @MainLoop{yield;}"
-      "@Check{assert(ok=="+std::to_string(10+n)+",\"packet escape\");}");
+      "task Parent(){Child("
+      + list
+      + ");} @Initialize{Parent();} @MainLoop{yield;}"
+        "@Check{assert(ok=="
+      + std::to_string(10 + n)
+      + ",\"packet escape\");}"
+    );
     check(!suspended->get_error());
     fixture::script_machine task(suspended.get());
-    task.run();task.call("Initialize");
-    check(task.get_thread_count()==2);
-    task.call("MainLoop");task.call("Check");check(!task.get_error());
+    task.run();
+    task.call("Initialize");
+    check(task.get_thread_count() == 2);
+    task.call("MainLoop");
+    task.call("Check");
+    check(!task.get_error());
   }
-  auto script  = compile(
+  auto script = compile(
     "let x=0; task Step(){x=1; yield; x=2;} @Verify {assert(x==2,\"resumed\");} @Initialize { Step(); } @MainLoop "
     "{assert(x==1,\"task\");yield;}"
   );
-  if (script->get_error()) std::fwprintf(stderr, L"%ls\n", script->get_error_message().c_str());
+  if (script->get_error())
+    std::print(stderr, "{}\n", engine::text::to_utf8(script->get_error_message()).value_or("<invalid UTF-16>"));
   check(!script->get_error());
   fixture::script_machine m(script.get());
   m.run();
@@ -898,75 +1039,86 @@ void syntax() {
 
 void native_bindings() {
   using namespace fixture;
-  struct Client : engine::dx::DxScript {
+
+  struct Client: engine::dx::DxScript {
     std::vector<std::size_t> pcs;
-    std::array<void*, 3> sites{};
-    std::array<void*, 3> fields{};
-    int id = Objects().insert_sprite(0);
-    value held;
-    unsigned calls{};
+    std::array<void*, 3>     sites{};
+    std::array<void*, 3>     fields{};
+    int                      id = object_table().insert_sprite(0);
+    value                    held;
+    unsigned                 calls{};
+
     void record(script_machine& vm, unsigned i) {
-      auto* site = &vm.data_sites();
+      auto* site  = &vm.data_sites();
       auto* field = &vm.data_field_site();
       if (sites[i]) check(sites[i] == site && fields[i] == field);
-      sites[i] = site;
+      sites[i]  = site;
       fields[i] = field;
       pcs.push_back(vm.data_pc());
     }
   };
+
   function bindings[]{
-    {"SetAreaCommonData", [](script_machine* vm, int n, value const* a) {
-      static_cast<Client*>(vm->data)->record(*vm, 0);
-      auto result = Client::Func_SetAreaCommonData(vm, n, a);
-      check(vm->data_field_site().slot);
-      return result;
-    }, 3, Leaf{}},
-    {"GetAreaCommonData", [](script_machine* vm, int n, value const* a) {
-      static_cast<Client*>(vm->data)->record(*vm, 1);
-      auto result = Client::Func_GetAreaCommonData(vm, n, a);
-      check(vm->data_field_site().slot);
-      return result;
-    }, 3, Leaf{}},
-    {"Obj_SetValue", [](script_machine* vm, int n, value const* a) {
-      auto& client = *static_cast<Client*>(vm->data);
-      client.record(*vm, 2);
-      check(a[0].number() == client.id && a[1].points() == U"key" && a[2].as_boolean());
-      check(n == 3);
-      client.Func_Obj_SetValue(*vm, int(a[0].number()), a[1], a[2]);
-      return value{};
-    }, 3, Leaf{}},
-    {"Packet", [](script_machine* vm, int, value const*) {
-      auto& client = *static_cast<Client*>(vm->data);
-      ++client.calls;
-      return client.held;
-    }, 0, Leaf{}},
-    {"Fail", [](script_machine* vm, int, value const* a) -> value {
-      check(a[0].points() == U"abc");
-      vm->raise_error(L"failed binding");
-      return {};
-    }, 1, Leaf{}},
+    {"SetAreaCommonData",
+     [](script_machine* vm, int n, value const* a) {
+ static_cast<Client*>(vm->data)->record(*vm, 0);
+ auto result = Client::Func_SetAreaCommonData(vm, n, a);
+ check(vm->data_field_site().slot);
+ return result;
+ }, 3,
+     Leaf{}                                                         },
+    {"GetAreaCommonData",
+     [](script_machine* vm, int n, value const* a) {
+ static_cast<Client*>(vm->data)->record(*vm, 1);
+ auto result = Client::Func_GetAreaCommonData(vm, n, a);
+ check(vm->data_field_site().slot);
+ return result;
+ }, 3,
+     Leaf{}                                                         },
+    {     "Obj_SetValue",
+     [](script_machine* vm, int n, value const* a) {
+ auto& client = *static_cast<Client*>(vm->data);
+ client.record(*vm, 2);
+ check(a[0].number() == client.id && a[1].points() == U"key" && a[2].as_boolean());
+ check(n == 3);
+ client.Func_Obj_SetValue(*vm, int(a[0].number()), a[1], a[2]);
+ return value{};
+ }, 3,
+     Leaf{}                                                         },
+    {           "Packet",
+     [](script_machine* vm,   int, value const*) {
+ auto& client = *static_cast<Client*>(vm->data);
+ ++client.calls;
+ return client.held;
+ }, 0,
+     Leaf{}                                                         },
+    {             "Fail", [](script_machine* vm,   int, value const* a) -> value {
+ check(a[0].points() == U"abc");
+ vm->raise_error(L"failed binding");
+ return {};
+ }, 1, Leaf{}},
   };
   bindings[3].effects = {Domain::state, Domain::state};
   bindings[4].effects = {Domain::state, Domain::state};
   std::vector<std::size_t> expected;
   for (auto mode: {Jit::off, Jit::offline}) {
     script_type_manager types;
-    Runtime runtime;
+    Runtime             runtime;
     runtime.options.mode = mode;
     script_engine::Installation install(runtime);
-    telemetry::Profile profile;
+    telemetry::Profile          profile;
     profile.detail = true;
     profile.start();
     Client client;
     client.get_common_data_manager()->create_area("area");
-    auto* type = types.get_array_type(types.get_real_type());
-    client.held = value::numbers(type, std::array{5., 6.});
+    auto* type   = types.get_array_type(types.get_real_type());
+    client.held  = value::numbers(type, std::array{5., 6.});
     auto address = [&] {
       std::uint64_t bits{};
       std::memcpy(&bits, &client.held, sizeof bits);
       return bits;
     };
-    auto const before = address();
+    auto const  before = address();
     std::string source = "let id=" + std::to_string(client.id) + R"(;
       @Event {
         let i=1;
@@ -982,20 +1134,22 @@ void native_bindings() {
         assert(n==10 && s=='b' && !b && packet[0]==5,"native values");
       }
     )";
-    auto make = [&](std::string const& text) {
+    auto        make   = [&](std::string const& text) {
       auto code = std::make_unique<script_engine>(&types, text, int(std::size(bindings)), bindings);
-      if (code->get_error()) std::fwprintf(stderr, L"%ls\n", code->get_error_message().c_str());
+      if (code->get_error())
+        std::print(stderr, "{}\n", engine::text::to_utf8(code->get_error_message()).value_or("<invalid UTF-16>"));
       check(!code->get_error());
       if (mode != Jit::off) check(code->native_stats().compiled == 1);
       return code;
     };
     {
-      auto code = make(source);
+      auto           code = make(source);
       script_machine vm(code.get());
       vm.data = &client;
       vm.run();
       for (int i = 0; i < 3; ++i) vm.notify();
-      if (vm.get_error()) std::fwprintf(stderr, L"%ls\n", vm.get_error_message().c_str());
+      if (vm.get_error())
+        std::print(stderr, "{}\n", engine::text::to_utf8(vm.get_error_message()).value_or("<invalid UTF-16>"));
       check(!vm.get_error() && client.calls == 9 && client.pcs.size() == 9);
       check(client.sites[0] != client.sites[1] && client.sites[1] != client.sites[2]);
       check((profile.native_hits != 0) == (mode != Jit::off));
@@ -1004,13 +1158,18 @@ void native_bindings() {
       else check(expected == client.pcs);
     }
     auto failure = [&](std::string const& text, std::wstring_view message) {
-      auto code = make("@Event {" + text + "}");
+      auto           code = make("@Event {" + text + "}");
       script_machine vm(code.get());
       vm.data = &client;
       vm.run();
       vm.notify();
       if (!vm.get_error() || vm.get_error_line() != 3 || !vm.get_error_message().starts_with(message))
-        std::fwprintf(stderr, L"error line %d %ls\n", vm.get_error_line(), vm.get_error_message().c_str());
+        std::print(
+          stderr,
+          "error line {:d} {}\n",
+          vm.get_error_line(),
+          engine::text::to_utf8(vm.get_error_message()).value_or("<invalid UTF-16>")
+        );
       check(vm.get_error() && vm.get_error_line() == 3 && vm.get_error_message().starts_with(message));
     };
     failure("let i=4;\nlet a=[1,2];\nlet n=a[i];", L"Array index out of bounds");
@@ -1027,8 +1186,8 @@ void native_bindings() {
 
     // Force deferred lowering from IR without a native image. The only
     // possible region entry is a zero-argument generic call.
-    auto directory = std::filesystem::current_path() / "script_leaf_test";
-    Cache cache{directory.wstring(), 347};
+    auto              directory = std::filesystem::current_path() / "script_leaf_test";
+    Cache             cache{directory.wstring(), 347};
     std::string const body = "@Event {Packet();Packet();}";
     std::vector<char> bytes(body.begin(), body.end());
     runtime.options.mode = Jit::sync;
@@ -1039,7 +1198,7 @@ void native_bindings() {
       if (!cached) continue;
       script_machine machine(&restored);
       machine.data = &client;
-      auto count = client.calls;
+      auto count   = client.calls;
       machine.run();
       machine.notify();
       machine.notify();
@@ -1052,8 +1211,8 @@ void native_bindings() {
 }
 
 void guarded_paths() {
-    using namespace fixture;
-    std::string_view text = R"(
+  using namespace fixture;
+  std::string_view text = R"(
         let a=[1,2];
         @Event {
             let snapshot=a;
@@ -1064,145 +1223,178 @@ void guarded_paths() {
             Observe(snapshot[0],a[0]);
         }
     )";
-    using Log = std::vector<std::uint64_t>;
-    function callbacks[] = {
-        {"Commit", [](script_machine* vm, int, value const*) {
-            static_cast<Log*>(vm->data)->push_back(0);
-            return value{};
-        }, 0, Leaf{}},
-        {"Observe", [](script_machine* vm, int, value const* args) {
-            auto& log = *static_cast<Log*>(vm->data);
-            for (int i : {0, 1}) log.push_back(std::bit_cast<std::uint64_t>(args[i].number()));
-            return value{};
-        }, 2, Leaf{}}
-    };
-  for (auto& callback : callbacks) callback.effects = {Domain::state, Domain::state};
-    auto const path = std::filesystem::current_path() /
-        std::format("guard_{}", std::chrono::steady_clock::now().time_since_epoch().count());
-    check(std::filesystem::create_directory(path));
-    Log reference;
-    unsigned pass{};
-    for (auto mode : {Jit::off, Jit::sync, Jit::async, Jit::sync}) {
-        engine::jobs::JobSystem jobs;
-        Runtime runtime;
-        runtime.options.mode = mode;
-        if (mode == Jit::async) {
-            check(jobs.start().has_value());
-            runtime.options.jobs = &jobs;
-        }
-        script_engine::Installation install(runtime);
-        script_type_manager types;
-        Cache cache{};
-        if (pass >= 2) cache = Cache{path.wstring(), 1287};
-        cache.manifest = pass == 3;
-        std::vector<char> source(text.begin(), text.end());
-        script_engine code(&types, source, 2, callbacks, cache);
-        check(!code.need_source && !code.get_error());
-        Log log;
-        script_machine machine(&code);
-        machine.data = &log;
-        machine.run();
-        for (unsigned i = 0; i < 32; ++i) {
-            machine.notify();
-            if (i == 7 && mode == Jit::async) jobs.stop();
-        }
-        check(!machine.get_error() && log.size() == 96 && log.back() == std::bit_cast<std::uint64_t>(65.));
-        if (!pass) reference = log;
-        else check(reference == log);
-        auto const stats = code.native_stats();
-        check(stats.compiled == unsigned(pass == 1 || pass == 2) && stats.loaded == unsigned(pass == 3));
-        ++pass;
+  using Log             = std::vector<std::uint64_t>;
+  function callbacks[]  = {
+    { "Commit",
+     [](script_machine* vm, int, value const*) {
+ static_cast<Log*>(vm->data)->push_back(0);
+ return value{};
+ }, 0,
+     Leaf{}                                             },
+    {"Observe", [](script_machine* vm, int, value const* args) {
+ auto& log = *static_cast<Log*>(vm->data);
+ for (int i: {0, 1}) log.push_back(std::bit_cast<std::uint64_t>(args[i].number()));
+ return value{};
+ }, 2, Leaf{}}
+  };
+  for (auto& callback: callbacks) callback.effects = {Domain::state, Domain::state};
+  auto const path = std::filesystem::current_path()
+                  / std::format("guard_{}", std::chrono::steady_clock::now().time_since_epoch().count());
+  check(std::filesystem::create_directory(path));
+  Log      reference;
+  unsigned pass{};
+  for (auto mode: {Jit::off, Jit::sync, Jit::async, Jit::sync}) {
+    engine::jobs::JobSystem jobs;
+    Runtime                 runtime;
+    runtime.options.mode = mode;
+    if (mode == Jit::async) {
+      check(jobs.start().has_value());
+      runtime.options.jobs = &jobs;
     }
-    std::error_code ec;
-    std::filesystem::remove_all(path, ec);
-    check(!ec);
+    script_engine::Installation install(runtime);
+    script_type_manager         types;
+    Cache                       cache{};
+    if (pass >= 2) cache = Cache{path.wstring(), 1287};
+    cache.manifest = pass == 3;
+    std::vector<char> source(text.begin(), text.end());
+    script_engine     code(&types, source, 2, callbacks, cache);
+    check(!code.need_source && !code.get_error());
+    Log            log;
+    script_machine machine(&code);
+    machine.data = &log;
+    machine.run();
+    for (unsigned i = 0; i < 32; ++i) {
+      machine.notify();
+      if (i == 7 && mode == Jit::async) jobs.stop();
+    }
+    check(!machine.get_error() && log.size() == 96 && log.back() == std::bit_cast<std::uint64_t>(65.));
+    if (!pass) reference = log;
+    else check(reference == log);
+    auto const stats = code.native_stats();
+    check(stats.compiled == unsigned(pass == 1 || pass == 2) && stats.loaded == unsigned(pass == 3));
+    ++pass;
+  }
+  std::error_code ec;
+  std::filesystem::remove_all(path, ec);
+  check(!ec);
 }
 
 void scheduler() {
   fixture::script_type_manager types;
-  for(auto mode:{Jit::off,Jit::sync,Jit::async}){
+  for (auto mode: {Jit::off, Jit::sync, Jit::async}) {
     engine::script::Runtime runtime;
-    runtime.options.mode=mode;
+    runtime.options.mode = mode;
     fixture::script_engine::Installation installation(runtime);
-    fixture::function state{"Record", [](fixture::script_machine* vm,int,fixture::value const* argv){
-      auto& log=*static_cast<int*>(vm->data);
-      log=10*log+static_cast<int>(argv[0].number());
-      check(vm->get_thread_count()==static_cast<int>(argv[1].number()));
+    fixture::function state{"Record", [](fixture::script_machine* vm, int, fixture::value const* argv) {
+      auto& log = *static_cast<int*>(vm->data);
+      log       = 10 * log + static_cast<int>(argv[0].number());
+      check(vm->get_thread_count() == static_cast<int>(argv[1].number()));
       return fixture::value{};
-    },2,fixture::Leaf{}};
+    }, 2, fixture::Leaf{}};
     state.effects = {Domain::state, Domain::state};
-    fixture::script_engine spawned(&types,
+    fixture::script_engine spawned(
+      &types,
       "task Parent(){let captured=[4,5];task Child(){Record(2,2);yield;Record(captured[0],2);}"
-      "Record(1,1);Child();Record(3,2);} @Initialize{Parent();} @MainLoop{yield;}",1,&state);
+      "Record(1,1);Child();Record(3,2);} @Initialize{Parent();} @MainLoop{yield;}",
+      1,
+      &state
+    );
     check(!spawned.get_error());
-    int log=0;
+    int                     log = 0;
     fixture::script_machine child(&spawned);
-    child.data=&log;
-    child.run();child.call("Initialize");
-    check(!child.get_error() && log==123);
+    child.data = &log;
+    child.run();
+    child.call("Initialize");
+    check(!child.get_error() && log == 123);
     child.call("MainLoop");
-    check(!child.get_error() && log==1234 && child.get_thread_count()==1);
+    check(!child.get_error() && log == 1234 && child.get_thread_count() == 1);
 
-        fixture::script_engine updates(&types,
-            "let x=7; task Sum(n){x+=n;} task Scale(n){x*=n;} task Drop(n){x-=n;} task Divide(n){x/=n;}"
-            "@Initialize{Sum(2); Scale(3); Drop(1); Divide(4); assert(x==6.5,\"outer\");"
-            "let y=11; task Inner(n){y=y-n;} Inner(3); assert(y==8,\"capture\");}",0,nullptr);
-        check(!updates.get_error());
-        fixture::script_machine calc(&updates);
-        calc.run(); calc.call("Initialize");
-        check(!calc.get_error() && calc.get_thread_count()==1);
+    fixture::script_engine updates(
+      &types,
+      "let x=7; task Sum(n){x+=n;} task Scale(n){x*=n;} task Drop(n){x-=n;} task Divide(n){x/=n;}"
+      "@Initialize{Sum(2); Scale(3); Drop(1); Divide(4); assert(x==6.5,\"outer\");"
+      "let y=11; task Inner(n){y=y-n;} Inner(3); assert(y==8,\"capture\");}",
+      0,
+      nullptr
+    );
+    check(!updates.get_error());
+    fixture::script_machine calc(&updates);
+    calc.run();
+    calc.call("Initialize");
+    check(!calc.get_error() && calc.get_thread_count() == 1);
 
-        fixture::script_engine alias(&types,
-            "let a=[1,2]; let b=a; @Initialize{Record(5,1);a[0]=a[0]+1;a[0]=a[0]+1;"
-            "assert(b[0]==1 && a[0]==3,\"alias\");}",1,&state);
-        check(!alias.get_error());
-        log=0;
-        fixture::script_machine mutation(&alias);
-        mutation.data=&log;
-        mutation.run();mutation.call("Initialize");
-        check(!mutation.get_error() && log==5);
-    fixture::script_engine code(&types,
+    fixture::script_engine alias(
+      &types,
+      "let a=[1,2]; let b=a; @Initialize{Record(5,1);a[0]=a[0]+1;a[0]=a[0]+1;"
+      "assert(b[0]==1 && a[0]==3,\"alias\");}",
+      1,
+      &state
+    );
+    check(!alias.get_error());
+    log = 0;
+    fixture::script_machine mutation(&alias);
+    mutation.data = &log;
+    mutation.run();
+    mutation.call("Initialize");
+    check(!mutation.get_error() && log == 5);
+    fixture::script_engine code(
+      &types,
       "let log=0; let seen=0; function Pause(n){loop(n){yield;}} "
       "task A(){loop(2.5){log=log+1;yield;}seen=log;} "
       "task B(){Pause(1.5);log=log*10;yield;} "
       "@Initialize{A();B();A();} @MainLoop{yield;} "
       "@First{assert(log==2,\"first\");} @Second{assert(log==4,\"second\");} "
-      "@Third{assert(log==51,\"third\");} @End{assert(seen==51,\"resume\");}",0,nullptr);
+      "@Third{assert(log==51,\"third\");} @End{assert(seen==51,\"resume\");}",
+      0,
+      nullptr
+    );
     check(!code.get_error());
     fixture::script_machine vm(&code);
-    vm.run();vm.call("Initialize");vm.call("First");
-    for(auto event:{"Second","Third","End"}){vm.call("MainLoop");vm.call(event);}
+    vm.run();
+    vm.call("Initialize");
+    vm.call("First");
+    for (auto event: {"Second", "Third", "End"}) {
+      vm.call("MainLoop");
+      vm.call(event);
+    }
     check(!vm.get_error());
 
-    fixture::script_engine waits(&types,
+    fixture::script_engine waits(
+      &types,
       "let value=0; function Pause(n){ loop(n){ yield; } } "
       "task Wait(n){Pause(n); value=value*10+n;} "
       "@Initialize{Wait(2); Wait(1); Wait(2);} @MainLoop{yield;} "
       "@One{assert(value==1, \"ready task skipped\");} "
-      "@Two{assert(value==122, \"combined too many turns\");}",0,nullptr);
+      "@Two{assert(value==122, \"combined too many turns\");}",
+      0,
+      nullptr
+    );
     check(!waits.get_error());
     fixture::script_machine ready(&waits);
-    ready.run(); ready.call("Initialize");
-    ready.call("MainLoop"); ready.call("One");
-    ready.call("MainLoop"); ready.call("Two");
+    ready.run();
+    ready.call("Initialize");
+    ready.call("MainLoop");
+    ready.call("One");
+    ready.call("MainLoop");
+    ready.call("Two");
     check(!ready.get_error());
   }
-
 }
 
-void failed_start(){
+void failed_start() {
   fixture::script_type_manager types;
-  int entries{};
-  fixture::function entry{"Enter", [](fixture::script_machine* vm,int,fixture::value const*){
-    ++*static_cast<int*>(vm->data);return fixture::value{};
-  },0};
-  fixture::script_engine code(&types,"assert(false,\"startup failure\"); @Event {Enter();}",1,&entry);
+  int                          entries{};
+  fixture::function            entry{"Enter", [](fixture::script_machine* vm, int, fixture::value const*) {
+    ++*static_cast<int*>(vm->data);
+    return fixture::value{};
+  }, 0};
+  fixture::script_engine       code(&types, "assert(false,\"startup failure\"); @Event {Enter();}", 1, &entry);
   check(!code.get_error());
   fixture::script_machine vm(&code);
-  vm.data=&entries;
+  vm.data = &entries;
   check(!vm.get_stopped());
   vm.notify();
-  check(vm.get_error()&&entries==0);
+  check(vm.get_error() && entries == 0);
 }
 
 void reentrant() {
@@ -1302,9 +1494,9 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
   auto dir             = root / "host-cache";
   runtime.directory    = dir.wstring();
   fixture::script_engine::Installation install(runtime);
-  auto                              profile = DialectProfile::ph3_woo_default();
-  std::set<std::uint64_t>           fingerprints;
-  std::vector<DialectProfile>       alternatives{profile};
+  auto                                 profile = DialectProfile::ph3_woo_default();
+  std::set<std::uint64_t>              fingerprints;
+  std::vector<DialectProfile>          alternatives{profile};
   for (auto field:
        {&SyntaxFeatures::script_version_2,
         &SyntaxFeatures::slash_comments,
@@ -1324,9 +1516,9 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
   alternatives.emplace_back().active                            = Dialect::overlay;
   alternatives.emplace_back().enabled                           = profile.enabled | Dialect::overlay;
   fixture::script_type_manager types;
-  std::string               code = "@Test { let x = 1; }";
-  std::vector<char>         bytes(code.begin(), code.end());
-  Cache                     ir{runtime.directory, 19};
+  std::string                  code = "@Test { let x = 1; }";
+  std::vector<char>            bytes(code.begin(), code.end());
+  Cache                        ir{runtime.directory, 19};
   for (auto const& variant: alternatives) {
     check(fingerprints.insert(variant.fingerprint()).second);
     fixture::script_engine miss(&types, bytes, 0, nullptr, ir, variant);
@@ -1341,8 +1533,8 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
   check(std::ranges::count_if(fs::directory_iterator(dir), [](auto const& e) {
     return e.path().extension() == ".ir";
   }) == std::ptrdiff_t(fingerprints.size()));
-  auto root_mode                                      = profile;
-  root_mode.semantics.current_dir                     = CurrentDirMode::root_script;
+  auto root_mode                                     = profile;
+  root_mode.semantics.current_dir                    = CurrentDirMode::root_script;
   std::shared_ptr<fixture::ScriptEngineCache> memory = std::make_unique<fixture::ScriptEngineCache>();
   for (auto mode: {profile, root_mode}) {
     for (bool warm: {false, true}) {
@@ -1350,7 +1542,7 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
       if (!warm) host.set_script_engine_cache(memory);
       check(host.set_source_from_file(main.wstring()) && host.compile_source_unit());
       check(host.compiled_engine()->manifest == warm);
-      check(host.Run("Child"));
+      check(host.run_script("Child"));
       auto expected = mode.semantics.current_dir == CurrentDirMode::root_script ? main : root / "sub" / "child.txt";
       check(
         host.get_result_value().as_string()
@@ -1391,7 +1583,7 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
   check(
     host.set_source("@Test { SetScriptResult(GetScriptArgumentCount()+Answer()); }")
     && host.compile_source_unit()
-    && host.Run("Test")
+    && host.run_script("Test")
   );
   check(host.get_result_value().as_real() == 84 && !host.register_overlay(specs));
   std::set<std::uint64_t> keys, registries;
@@ -1401,7 +1593,9 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
     if (i == 2) spec.dialects = profile.enabled;
     if (i == 3) spec.entry.name = "Other";
     if (i == 4)
-      spec.entry.func = [](fixture::script_machine*, int, fixture::value const*) { return fixture::value(nullptr, 43.); };
+      spec.entry.func = [](fixture::script_machine*, int, fixture::value const*) {
+        return fixture::value(nullptr, 43.);
+      };
     HostProbe test;
     check(test.register_overlay({&spec, 1}).has_value());
     check(test.set_source_from_file(main.wstring()) && test.compile_source_unit() && !test.compiled_engine()->manifest);
@@ -1569,21 +1763,26 @@ void host_registry() {
 void script_directories() {
   namespace fs = std::filesystem;
 
-  auto const root = fs::path(fixture::PathProperty::GetModuleDirectory()) / "script_directory_test";
+  auto const root = fs::path(fixture::PathProperty::get_module_directory()) / "script_directory_test";
   auto const main = root / "main.txt", included = root / "sub" / "child.txt";
   fs::create_directories(included.parent_path());
-  std::ofstream(included) << "@Child { SetScriptResult(GetCurrentScriptDirectory()); }\n";
-  std::ofstream(main) << "/* #include ignored */ // test\n@First { SetScriptResult(GetCurrentScriptDirectory()); }\n"
-                         "#include \"./sub/child.txt\"\n"
-                         "@Last { SetScriptResult(GetCurrentScriptDirectory()); }\n";
-  host_profiles(root,main);
+  test_files::write(included, "@Child { SetScriptResult(GetCurrentScriptDirectory()); }\n");
+  test_files::write(
+    main,
+    "/* #include ignored */ // test\n@First { SetScriptResult(GetCurrentScriptDirectory()); }\n"
+    "#include \"./sub/child.txt\"\n"
+    "@Last { SetScriptResult(GetCurrentScriptDirectory()); }\n"
+  );
+  host_profiles(root, main);
   fixture::ScriptClientBase client;
   check(client.set_source_from_file(main.wstring()));
   check(client.compile_source_unit());
   auto directory = [&](std::string event, fs::path const& file) {
-    check(client.Run(event));
+    check(client.run_script(event));
     auto result = client.get_result_value();
-    check(result.as_string() == fixture::PathProperty::get_file_directory(fixture::PathProperty::get_unique(file.wstring())));
+    check(
+      result.as_string() == fixture::PathProperty::get_file_directory(fixture::PathProperty::get_unique(file.wstring()))
+    );
     return result;
   };
   auto first = directory("First", main);
@@ -1600,20 +1799,22 @@ void script_directories() {
   auto const diagnostic = bad.error_message_text();
   check(diagnostic.contains(L"main.txt") && diagnostic.contains(L"line(行)=2"));
   check(diagnostic.contains(L"MissingName();") && !diagnostic.contains(L"AlsoMissing"));
-  check(!bad.Run() && bad.error_message_text() == diagnostic);
+  check(!bad.run_script() && bad.error_message_text() == diagnostic);
   check(bad.set_source(std::string("@First {\n  let value = \"unfinished")));
   check(!bad.compile_source_unit() && bad.error_message_text().contains(L"line(行)=2"));
   check(bad.set_source(std::string("@First {\n  let a = (1 + );\n}")));
   check(!bad.compile_source_unit() && bad.error_message_text().contains(L"line(行)=2"));
   check(bad.set_source(std::string("@First {\n  RaiseError(\"explicit failure\");\n}")));
-  check(bad.compile_source_unit() && !bad.Run("First") && bad.is_error());
+  check(bad.compile_source_unit() && !bad.run_script("First") && bad.is_error());
   check(bad.error_message_text().contains(L"explicit failure") && bad.error_message_text().contains(L"line(行)=2"));
   std::vector<char> invalid{char(0xff), char(0xfe), 'a'};
-  check(!bad.set_source(invalid) && !bad.compile_source_unit() && bad.error_message_text().contains(L"Invalid text encoding"));
+  check(
+    !bad.set_source(invalid)
+    && !bad.compile_source_unit()
+    && bad.error_message_text().contains(L"Invalid text encoding")
+  );
   check(fs::remove(included) && fs::remove(main) && fs::remove(included.parent_path()) && fs::remove(root));
 }
-
-
 }  // namespace
 
 int main() {

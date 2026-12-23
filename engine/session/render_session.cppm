@@ -30,12 +30,12 @@ using preload::GpuImage;
 using BackendRequest = presentation::BackendRequest;
 
 struct RenderHooks {
-  void (*failure)(std::wstring const&);
-  void (*message)(std::string const&, bool);
-  void (*submitted)(std::size_t);
-  bool (*profiling)();
-  void (*probe)();
-  bool render_drill{}, profile_probe{};
+  std::optional<Callback<void(std::wstring const&)>>      failure{};
+  std::optional<Callback<void(std::string const&, bool)>> message{};
+  std::optional<Callback<void(std::size_t)>>              submitted{};
+  std::optional<Callback<bool()>>                         profiling{};
+  std::optional<Callback<void()>>                         probe{};
+  bool                                                    render_drill{}, profile_probe{};
 };
 
 struct RenderSession: engine::preload::Residency {
@@ -43,12 +43,12 @@ struct RenderSession: engine::preload::Residency {
   RenderHooks hooks_;
 
   void release_resource(engine::status result) {
-    if (!result) hooks_.failure(L"Invalid GPU resource retirement");
+    if (!result && hooks_.failure) (*hooks_.failure)(L"Invalid GPU resource retirement");
   }
 
   auto checked(auto r) -> typename decltype(r)::value_type {
     if (!r) {
-      hooks_.failure(L"GPU resource allocation failed");
+      if (hooks_.failure) (*hooks_.failure)(L"GPU resource allocation failed");
       return {};
     }
     return *r;
@@ -93,7 +93,7 @@ struct RenderSession: engine::preload::Residency {
   auto with_renderer(auto&& fn) -> decltype(auto) { return device_owner_->visit(std::forward<decltype(fn)>(fn)); }
 
  public:
-  explicit RenderSession(RenderHooks hooks): hooks_(hooks) {}
+  explicit RenderSession(RenderHooks const& hooks): hooks_(hooks) {}
 
   RenderSession(RenderSession const&)                    = delete;
   auto operator=(RenderSession const&) -> RenderSession& = delete;
@@ -157,7 +157,7 @@ struct RenderSession: engine::preload::Residency {
     while (drain_retired_step()) {}  // D3D11 enqueues a query per retirement before the final flush.
     if (!with_renderer([](auto& gpu) { return gpu.wait_idle(); })) return false;
     while (drain_retired_step()) {}
-    if (!retirement.pending) pacer.on_frame_begin(0, 0, 0);
+    if (!retirement.pending) pacer.on_frame_begin({});
     return !retirement.pending && !failed;
   }
 
@@ -271,11 +271,24 @@ export namespace engine::session {
   return static_cast<std::uint8_t>(color >> 0u);
 }
 
+struct Extent {
+  int width{}, height{};
+};
+
+struct VertexAlpha {
+  int index{}, alpha{};
+};
+
+struct VertexColor {
+  int         index{};
+  PackedColor color{};
+};
+
 [[nodiscard]] auto white_vertex() noexcept -> TransformedVertex;
 void               set_rgb(std::span<TransformedVertex> vertices, int r, int g, int b);
 void set_uv_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b, float w, float h);
 void set_xy_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b);
-void center_rect(std::span<TransformedVertex> vertices, int width, int height);
+void center_rect(std::span<TransformedVertex> vertices, Extent size);
 
 template<class TextureRef, class ShaderRef>
 struct SpriteRowView {
@@ -316,9 +329,8 @@ struct SpriteRowView {
     if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) set_rgb(span.subspan(i, 1), r, g, b);
   }
 
-  // Match the positional script interface.
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  void set_vertex_alpha(int index, int alpha) {
+  void set_vertex_alpha(VertexAlpha input) {
+    auto const [index, alpha] = input;
     if (auto span = vertices(); static_cast<unsigned>(index) < span.size()) {
       auto& v = span[index].diffuse_color;
       v       = set_color_a(v, alpha);
@@ -337,7 +349,7 @@ struct SpriteRowView {
 
   void set_dest_rect(double l, double t, double r, double b) { set_xy_rect(vertices(), l, t, r, b); }
 
-  void set_dest_center(int width, int height) { center_rect(vertices(), width, height); }
+  void set_dest_center(int width, int height) { center_rect(vertices(), {width, height}); }
 };
 
 template<class ShaderRef>
@@ -391,13 +403,11 @@ class SceneBuckets {
     return static_cast<unsigned>(priority) < size() ? shaders_[priority] : ShaderRef{};
   }
 
-  // Match the positional script interface.
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  void set_fog(bool enabled, PackedColor color, float start, float end) {
+  void set_fog(bool enabled, PackedColor color, math::Vec2 range) {
     fog_enabled_ = enabled;
     fog_color_   = color;
-    fog_start_   = start;
-    fog_end_     = end;
+    fog_start_   = range.x;
+    fog_end_     = range.y;
   }
 };
 
@@ -754,10 +764,6 @@ struct Rect {
   double left{}, top{}, right{}, bottom{};
 };
 
-struct Extent {
-  int width{}, height{};
-};
-
 struct Camera3D {
   math::Vec3         pos_{};
   float              radius_{500}, angle_azimuth_{15}, angle_elevation_{45};
@@ -843,33 +849,25 @@ struct PrimitiveBuffer: VertexStorage<V> {
     if (auto* p = vertex(i)) *p = v;
   }
 
-  // Vertex setters keep the index first, as required by the script interface.
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  void set_vertex_position(int i, float x, float y, float z = 1.f, float w = 1.f) {
+  void set_vertex_position(int i, math::Vec4 coordinates) {
+    auto const [x, y, z, w] = coordinates;
     if (auto* p = vertex(i)) {
       if constexpr (std::same_as<V, TransformedVertex>) p->position = {x - .5f, y - .5f, z, w};
       else p->position = {x - .5f, y - .5f, z};
     }
   }
 
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  void set_vertex_uv(int i, float u, float v) {
-    if (auto* p = vertex(i)) p->texcoord = {u, v};
+  void set_vertex_uv(int i, math::Vec2 uv) {
+    if (auto* p = vertex(i)) p->texcoord = uv;
   }
 
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  void set_vertex_color(int i, PackedColor value) {
-    if (auto* p = vertex(i)) p->diffuse_color = value;
+  void set_vertex_color(VertexColor input) {
+    if (auto* p = vertex(input.index)) p->diffuse_color = input.color;
   }
 
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  void set_vertex_alpha(int index, int alpha) {
+  void set_vertex_alpha(VertexAlpha input) {
+    auto const [index, alpha] = input;
     if (auto* p = vertex(index)) p->diffuse_color = replace_alpha(p->diffuse_color, alpha);
-  }
-
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  void set_vertex_rgb(int i, int r, int g, int b) {
-    if (auto* p = vertex(i)) p->diffuse_color = replace_rgb(p->diffuse_color, r, g, b);
   }
 
   void set_rgb(PackedColor value) {
@@ -893,14 +891,14 @@ struct PrimitiveBuffer: VertexStorage<V> {
     if (size.width <= 0 || size.height <= 0) return;
     for (int i = 0; i < 4; ++i) {
       auto p = corner(rect, i);
-      set_vertex_uv(i, p.x / static_cast<float>(size.width), p.y / static_cast<float>(size.height));
+      set_vertex_uv(i, {p.x / static_cast<float>(size.width), p.y / static_cast<float>(size.height)});
     }
   }
 
   void set_dest_rect(Rect rect) {
     for (int i = 0; i < 4; ++i) {
       auto p = corner(rect, i);
-      set_vertex_position(i, p.x, p.y, std::same_as<V, TransformedVertex> ? 1.f : 0.f);
+      set_vertex_position(i, {p.x, p.y, std::same_as<V, TransformedVertex> ? 1.f : 0.f, 1.f});
     }
   }
 

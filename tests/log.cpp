@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <windows.h>
 import std;
+import dnc.tests.fixture;
 import dnc.engine.core.types;
 import dnc.engine.core.log;
 import dnc.engine.graphics.overlay;
@@ -12,14 +13,13 @@ import dnc.engine.assets.unicode;
 namespace {
 void check(bool ok, std::source_location location = std::source_location::current()) {
   if (!ok) {
-    std::fprintf(stderr, "log check failed on line %u\n", location.line());
+    std::print(stderr, "log check failed on line {:d}\n", location.line());
     std::abort();
   }
 }
 
 auto read(std::filesystem::path const& path) -> std::string {
-  std::ifstream file(path, std::ios::binary);
-  std::string   bytes{std::istreambuf_iterator<char>(file), {}};
+  auto const bytes = test_files::read(path);
   check(bytes.starts_with("\xef\xbb\xbf"));
   return bytes.substr(3);
 }
@@ -99,7 +99,7 @@ void test_concurrent_flush_close(std::filesystem::path const& root) {
       start.arrive_and_wait();
       for (int i = 0; !stop.load(std::memory_order_acquire) && i < 200; ++i) log.write("line");
     });
-    auto flusher = [&] {
+    auto              flusher = [&] {
       start.arrive_and_wait();
       while (!stop.load(std::memory_order_acquire)) {
         auto const r = log.flush();
@@ -120,29 +120,29 @@ void test_concurrent_flush_close(std::filesystem::path const& root) {
 
 void test_records(std::filesystem::path const& root) {
   using namespace engine::log;
-  auto path = root / "日志.log";
+  auto                path = root / "日志.log";
   std::vector<Record> records;
-  auto const caller = std::this_thread::get_id();
-  FileLog log;
+  auto const          caller = std::this_thread::get_id();
+  FileLog             log;
   check(log.open(path).has_value());
-  SinkId once{};
+  SinkId   once{};
   unsigned calls{};
-  once = log.add_sink([&](Record const&) {
+  once              = log.add_sink([&](Record const&) {
     ++calls;
     log.remove_sink(once);
   });
-  auto observer = log.add_sink([&](Record const& record) {
+  auto     observer = log.add_sink([&](Record const& record) {
     check(caller != std::this_thread::get_id());
     records.push_back(record);
   });
   unsigned debug{};
-  auto id = log.add_sink([&](Record const&) {++debug;},Level::debug);
+  auto     id = log.add_sink([&](Record const&) { ++debug; }, Level::debug);
   log.write("filtered", Level::debug);
-  log.write_wide(L"filtered wide",Level::debug);
-  check(log.flush().has_value() && debug==2 && records.empty() && !read(path).contains("filtered"));
+  log.write_wide(L"filtered wide", Level::debug);
+  check(log.flush().has_value() && debug == 2 && records.empty() && !read(path).contains("filtered"));
   log.remove_sink(id);
-  auto ts=local_timestamp(std::chrono::system_clock::time_point{}+std::chrono::milliseconds(42));
-  check(ts.size()==12 && ts[2]==':' && ts[5]==':' && ts.ends_with(".042"));
+  auto ts = local_timestamp(std::chrono::system_clock::time_point{} + std::chrono::milliseconds(42));
+  check(ts.size() == 12 && ts[2] == ':' && ts[5] == ':' && ts.ends_with(".042"));
   log.set_min_level(Level::debug);
   log.write("trace", Level::debug);
   log.set_min_level(Level::warn);
@@ -156,7 +156,12 @@ void test_records(std::filesystem::path const& root) {
   log.write("重复", Level::warn, "缓存");
   log.write("重复", Level::warn, "io");
   log.write("重复", Level::error, "io");
-  log.write("a\xff" "b\xc0\x80\xed\xa0\x80\xf4\x90\x80\x80尾\xe2\x82", Level::error, "bad\x80");
+  log.write(
+    "a\xff"
+    "b\xc0\x80\xed\xa0\x80\xf4\x90\x80\x80尾\xe2\x82",
+    Level::error,
+    "bad\x80"
+  );
   check(log.flush().has_value());
   check(records.size() == 7 && records[6].channel == "bad�");
   log.remove_sink(observer);
@@ -175,9 +180,9 @@ void test_records(std::filesystem::path const& root) {
 }
 
 void test_default_rotation(std::filesystem::path const& root) {
-  auto path = root / "rotate.log";
+  auto path   = root / "rotate.log";
   auto backup = root / "rotate.log_";
-  std::ofstream(path, std::ios::binary).write("\xff\xfeX\0", 4);
+  test_files::write(path, std::string_view("\xff\xfeX\0", 4));
   engine::log::FileLog log;
   check(log.open(path).has_value());
   log.write("fresh");
@@ -198,20 +203,22 @@ void test_default_rotation(std::filesystem::path const& root) {
 void test_diagnostics() {
   using namespace engine::diag;
   PrecompileSummary input{1, 2, 3, 4, 5, 6, 7, 8, {}};
-  auto summary = format_summary_line(input);
+  auto              summary = format_summary_line(input);
   check(summary == "precompile scripts=1 shaders=2 fragments=3 warnings=4 traces=6 compiled=7 loaded=8 failures=5");
   auto parsed = parse_summary_line(summary + "\r");
   check(parsed && format_summary_line(*parsed) == summary && parsed->errors == 5);
   auto prefix = summary.substr(0, summary.size() - 1);
-  for (std::string_view suffix : {"", "-1", "+1", "4294967296", "1 x", "2\n"})
+  for (std::string_view suffix: {"", "-1", "+1", "4294967296", "1 x", "2\n"})
     check(!parse_summary_line(prefix + std::string(suffix)));
   check(!parse_summary_line("") && !parse_summary_line(summary.substr(1)));
-  for (auto severity : {Severity::info, Severity::warning, Severity::error}) {
+  for (auto severity: {Severity::info, Severity::warning, Severity::error}) {
     Diagnostic d{severity, R"(C:\测试\file name.dnh)", 42, "script", "line1\r\nline2 | text"};
-    auto line = format_diagnostic_line(d);
-    auto result = parse_diagnostic_line(line + "\r");
+    auto       line   = format_diagnostic_line(d);
+    auto       result = parse_diagnostic_line(line + "\r");
     check(result && result->severity == severity && result->code == d.code && result->line == 42);
-    check(result->path == d.path && result->message == "line1  line2 | text" && format_diagnostic_line(*result) == line);
+    check(
+      result->path == d.path && result->message == "line1  line2 | text" && format_diagnostic_line(*result) == line
+    );
   }
   check(!parse_diagnostic_line("precompile error: a | x") && !parse_diagnostic_line("precompile error: a |  | x"));
   check(!parse_diagnostic_line("precompile warning: a | x | a\nb") && !parse_diagnostic_line("bad: a | x | y"));
@@ -263,8 +270,8 @@ int main() {
       seen[id] = true;
     }
     check(std::ranges::all_of(seen, [](bool b) { return b; }));
-    std::printf(
-      "writers=4 lines=%d enqueue_ms=%.3f\n", total, std::chrono::duration<double, std::milli>(elapsed).count()
+    std::print(
+      "writers=4 lines={:d} enqueue_ms={:.3f}\n", total, std::chrono::duration<double, std::milli>(elapsed).count()
     );
     log.set_limit(bytes.size() + 3);
     log.write("rotate");
@@ -280,20 +287,21 @@ int main() {
   std::filesystem::remove(path);
   std::filesystem::remove(backup);
 
-  auto const temp_dir = std::filesystem::current_path()
-                      / ("log_reg_" + std::to_string(GetCurrentProcessId()));
+  auto const temp_dir = std::filesystem::current_path() / ("log_reg_" + std::to_string(GetCurrentProcessId()));
   std::filesystem::create_directories(temp_dir);
   {
     using namespace engine::log;
     constexpr auto root = LR"(C:\Games\Dnc\)";
-    check(sanitize_path(LR"(c:\GAMES\dnc\assets\..\script\Package.dnh)", root) == L"script/Package.dnh");
-    check(sanitize_path(LR"(script\old\..\main.dnh)", root) == L"script/main.dnh");
-    check(sanitize_path(L"C:/Games/dnc2/secret/font.ttf", root) == L"<external>/font.ttf");
-    check(sanitize_path(L"C:/Games/dnc/../user/foo", root) == L"<external>/foo");
-    check(sanitize_path(LR"(\\server\share\User\音.wav)", root) == L"<external>/音.wav");
-    check(sanitize_path(L"D:/Users/name/", root) == L"<external>");
-    check(sanitize_path(LR"(\\server\share)", root) == L"<external>");
-    check(sanitize_path(L"c:/é/音.wav", L"C:/É") == L"音.wav");
+    check(
+      sanitize_path({.path = LR"(c:\GAMES\dnc\assets\..\script\Package.dnh)", .root = root}) == L"script/Package.dnh"
+    );
+    check(sanitize_path({.path = LR"(script\old\..\main.dnh)", .root = root}) == L"script/main.dnh");
+    check(sanitize_path({.path = L"C:/Games/dnc2/secret/font.ttf", .root = root}) == L"<external>/font.ttf");
+    check(sanitize_path({.path = L"C:/Games/dnc/../user/foo", .root = root}) == L"<external>/foo");
+    check(sanitize_path({.path = LR"(\\server\share\User\音.wav)", .root = root}) == L"<external>/音.wav");
+    check(sanitize_path({.path = L"D:/Users/name/", .root = root}) == L"<external>");
+    check(sanitize_path({.path = LR"(\\server\share)", .root = root}) == L"<external>");
+    check(sanitize_path({.path = L"c:/é/音.wav", .root = L"C:/É"}) == L"音.wav");
     check(sanitize_message(LR"(File [D:\Users\a b\file] [C:\Games\dnc\s\p])", root) == L"File [<external>/file] [s/p]");
     FileLog file;
     auto    startup_path = temp_dir / "startup.log";

@@ -17,7 +17,7 @@ using Device         = Renderer<D3d12Backend>;
 
 auto check(bool ok, std::source_location here = std::source_location::current()) -> void {
   if (!ok) {
-    std::fprintf(stderr, "latency test failed at %u\n", here.line());
+    std::print(stderr, "latency test failed at {:d}\n", here.line());
     std::abort();
   }
 }
@@ -127,9 +127,10 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
   std::ranges::sort(latencies);
   auto const mean  = std::accumulate(latencies.begin(), latencies.end(), 0.) / pulses;
   auto const width = std::minmax_element(widths.begin(), widths.end());
-  std::printf(
-    "frame_delay=%d 60Hz %s ms min=%.3f median=%.3f mean=%.3f p90=%.3f max=%.3f pulses=%zu/20 releases=%u "
-    "pulse_ms=%.3f..%.3f retired=%u slack_steps=",
+  std::print(
+    "frame_delay={:d} 60Hz {} ms min={:.3f} median={:.3f} mean={:.3f} p90={:.3f} max={:.3f} pulses={:d}/20 "
+    "releases={:d} "
+    "pulse_ms={:.3f}..{:.3f} retired={:d} slack_steps=",
     delayed,
     fixed ? "VBlank model" : "GPU completion",
     latencies.front(),
@@ -143,7 +144,7 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
     *width.second,
     retired
   );
-  for (auto n: steps) std::printf("%u,", n);
+  for (auto n: steps) std::print("{:d},", n);
   std::puts("");
   return {(latencies[9] + latencies[10]) * .5, mean};
 }
@@ -157,7 +158,7 @@ auto main() -> int {
     config.prefer_warp = true;
     check(bool(renderer.initialize(config)));
   }
-  std::printf("offscreen D3D12 %s\n", renderer.telemetry().adapter_name.c_str());
+  std::print("offscreen D3D12 {}\n", renderer.telemetry().adapter_name.c_str());
   auto const target = renderer.create_render_target(64, 64), out = renderer.create_render_target(64, 64);
   check(target && out);
   RenderFrame frame;
@@ -174,8 +175,10 @@ auto main() -> int {
       auto const sample = measure(renderer, frame, delayed, fixed);
       if (!delayed) early = sample;
       else if (fixed) {
-        std::printf(
-          "VBlank model improvement median=%.3f mean=%.3f ms\n", early.median - sample.median, early.mean - sample.mean
+        std::print(
+          "VBlank model improvement median={:.3f} mean={:.3f} ms\n",
+          early.median - sample.median,
+          early.mean - sample.mean
         );
         check(sample.median < early.median && sample.mean < early.mean);
       }

@@ -52,7 +52,8 @@ void TextBatch::draw(
     if (!sprite.page || sprite.side <= 0) continue;
     buffer.set_source_rect(sprite.source, {sprite.side, sprite.side});
     buffer.set_dest_rect(sprite.destination);
-    for (int i = 0; i < 4; ++i) buffer.set_vertex_color(i, tint(i < 2 ? sprite.top : sprite.bottom, placement.color));
+    for (int i = 0; i < 4; ++i)
+      buffer.set_vertex_color({.index = i, .color = tint(i < 2 ? sprite.top : sprite.bottom, placement.color)});
     if (changed) {
       for (auto& vertex: buffer.vertices()) {
         auto& point = vertex.position;

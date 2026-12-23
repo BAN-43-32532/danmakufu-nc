@@ -8,29 +8,29 @@ struct Binding {
 };
 
 class VirtualKey {
-  int keyboard_{}, pad_index_{}, padButton_{}, state_{};
+  int keyboard_{}, pad_index_{}, pad_button_{}, state_{};
 
  public:
   VirtualKey() = default;
 
   explicit constexpr VirtualKey(Binding key) noexcept:
-    keyboard_(key.code), pad_index_(key.device), padButton_(key.button) {}
+    keyboard_(key.code), pad_index_(key.device), pad_button_(key.button) {}
 
   [[nodiscard]] int get_key_state() const noexcept { return state_; }
 
   void set_key_state(int state) { state_ = state; }
 
-  [[nodiscard]] int GetKeyCode() const noexcept { return keyboard_; }
+  [[nodiscard]] int get_key_code() const noexcept { return keyboard_; }
 
-  void SetKeyCode(int code) { keyboard_ = code; }
+  void set_key_code(int code) { keyboard_ = code; }
 
-  [[nodiscard]] int GetPadIndex() const noexcept { return pad_index_; }
+  [[nodiscard]] int get_pad_index() const noexcept { return pad_index_; }
 
-  void SetPadIndex(int index) { pad_index_ = index; }
+  void set_pad_index(int index) { pad_index_ = index; }
 
-  [[nodiscard]] int GetPadButton() const noexcept { return padButton_; }
+  [[nodiscard]] int get_pad_button() const noexcept { return pad_button_; }
 
-  void SetPadButton(int button) { padButton_ = button; }
+  void set_pad_button(int button) { pad_button_ = button; }
 };
 
 inline constexpr auto defaults = [] {

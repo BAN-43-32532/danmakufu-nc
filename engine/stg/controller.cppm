@@ -443,7 +443,7 @@ void finalize_scripts(auto& running, auto report) {
   auto snapshot = running | std::ranges::to<std::vector>();
   for (auto& entry: snapshot) {
     if (entry == nullptr || std::ranges::find(running, entry) == running.end()) continue;
-    if (entry->is_event_exists("Finalize") && !entry->Run("Finalize")) {
+    if (entry->is_event_exists("Finalize") && !entry->run_script("Finalize")) {
       report(entry->error_message_text());
       return;
     }
@@ -469,7 +469,7 @@ void finish_extension(auto& current) {
 void sweep_shots(auto& entries, auto& world) {
   compact_shots(entries, [&](auto e) {
     if (!world.matches_generation(e.id, e.ticket)) return false;
-    auto row = world.Index(e.id);
+    auto row = world.row_index(e.id);
     if (world.shots_.flags[row].active) return true;
     world.shots_.rules[row].registered = false;
     return false;
@@ -487,7 +487,7 @@ void update_items(auto& collection, auto& entries, auto& player, auto& objects, 
     objects.items_,
     [&](auto entry) -> std::optional<unsigned> {
     if (!objects.current_item(entry.id, entry.ticket)) return {};
-    return objects.Index(entry.id);
+    return objects.row_index(entry.id);
   },
     [&](auto e) { objects.drop_item(e.id, e.ticket); },
     [&](int id) { return objects.movement_at(id); },
@@ -558,7 +558,7 @@ void advance_objects(
     auto id = world.ordered(index);
     if (id > static_cast<unsigned>(std::numeric_limits<int>::max())) continue;
     if constexpr (Observe) {
-      if (objects.Sprite(id)) {
+      if (objects.is_sprite_slot(id)) {
         mark(id, kinds.passive, false);
         flush();
         continue;
@@ -566,7 +566,7 @@ void advance_objects(
     }
     auto  ticket = world.current(id);
     int   key    = static_cast<int>(id);
-    bool  item = objects.Item(id), shot = objects.is_shot_slot(id);
+    bool  item = objects.is_item_slot(id), shot = objects.is_shot_slot(id);
     auto* obj = item || shot ? nullptr : objects.get_object_pointer(key);
     if (!item && !shot && (!obj || obj->is_deleted())) continue;
     int type = item ? kinds.item : shot ? objects.shot_type(key) : obj->get_object_type();
@@ -582,7 +582,7 @@ void advance_objects(
         if constexpr (Observe) position(*moving);
         if (moving->batchable()) {
           auto address = moving->address();
-          auto i       = objects.Index(id);
+          auto i       = objects.row_index(id);
           auto selected =
             item
               ? batch_item(

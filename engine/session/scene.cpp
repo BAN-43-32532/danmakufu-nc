@@ -16,6 +16,7 @@ void set_rgb(std::span<TransformedVertex> vertices, int r, int g, int b) {
 }
 
 void set_uv_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b, float w, float h) {
+  if (!(w > 0 && h > 0) || !std::isfinite(w) || !std::isfinite(h)) return;
   for (unsigned i = 0; i < 4 && i < vertices.size(); ++i)
     vertices[i].texcoord = {static_cast<float>((i & 1u) ? r : l) / w, static_cast<float>((i & 2u) ? b : t) / h};
 }
@@ -27,13 +28,12 @@ void set_xy_rect(std::span<TransformedVertex> vertices, double l, double t, doub
     };
 }
 
-// Width precedes height throughout the rendering API.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void center_rect(std::span<TransformedVertex> vertices, int width, int height) {
-  if (vertices.size() < 4) return;
-  auto   a = vertices[0].texcoord, b = vertices[3].texcoord;
-  double x = static_cast<int>(b.x * static_cast<float>(width) - a.x * static_cast<float>(width)) / 2.,
-         y = static_cast<int>(b.y * static_cast<float>(height) - a.y * static_cast<float>(height)) / 2.;
-  set_xy_rect(vertices, -x, -y, x, y);
+void center_rect(std::span<TransformedVertex> vertices, Extent size) {
+  if (vertices.size() < 4 || size.width <= 0 || size.height <= 0) return;
+  auto const a = vertices.front().texcoord, b = vertices[3].texcoord;
+  auto const w = static_cast<float>(size.width), h = static_cast<float>(size.height);
+  auto const x = std::trunc(static_cast<double>(b.x * w - a.x * w)) / 2.;
+  auto const y = std::trunc(static_cast<double>(b.y * h - a.y * h)) / 2.;
+  if (std::isfinite(x) && std::isfinite(y)) set_xy_rect(vertices, -x, -y, x, y);
 }
 }  // namespace engine::session

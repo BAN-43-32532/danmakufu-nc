@@ -4,6 +4,7 @@
 #include <vulkan/vulkan_core.h>
 
 import std;
+import dnc.tests.fixture;
 import dnc.engine.session.render_session;
 import dnc.tests.dxbc;
 import dnc.engine.graphics.shader;
@@ -179,7 +180,7 @@ struct Device {
       handle, VK_NULL_HANDLE, 1, &pipeline, nullptr, &result
     );
     if (rc != VK_SUCCESS) {
-      std::fprintf(stderr, "graphics pipeline %zu/%zu failed: %d\n", vertex, fragment, rc);
+      std::print(stderr, "graphics pipeline {:d}/{:d} failed: {:d}\n", vertex, fragment, static_cast<int>(rc));
       return false;
     }
     surface.load<PFN_vkDestroyPipeline>("vkDestroyPipeline")(handle, result, nullptr);
@@ -210,7 +211,7 @@ struct Device {
       return false;
     for (std::size_t n = 8; n < modules.size(); ++n)
       if (!compile(modules, 0, n)) return false;
-    std::printf("vkCreateShaderModule=%zu vkCreateGraphicsPipelines=%u\n", shaders.size(), pipelines);
+    std::print("vkCreateShaderModule={:d} vkCreateGraphicsPipelines={:d}\n", shaders.size(), pipelines);
     return true;
   }
 };
@@ -246,9 +247,9 @@ auto check_queues(Surface const& surface, VkPhysicalDevice device, Modules const
     if (!present) continue;
     std::uint32_t format_count{};
     if (formats(device, surface.handle, &format_count, nullptr) != VK_SUCCESS || !format_count) return 1;
-    std::printf("Vulkan SDL surface graphics_present_queue=%u formats=%u swapchain_extension=1\n", i, format_count);
-    std::printf(
-      "Vulkan %s API %u.%u driver=%u\n",
+    std::print("Vulkan SDL surface graphics_present_queue={:d} formats={:d} swapchain_extension=1\n", i, format_count);
+    std::print(
+      "Vulkan {} API {:d}.{:d} driver={:d}\n",
       properties.deviceName,
       VK_VERSION_MAJOR(properties.apiVersion),
       VK_VERSION_MINOR(properties.apiVersion),
@@ -312,9 +313,7 @@ auto transformed_quad_without_depth_clamp() -> bool {
   };
   Draw2d draw;
   draw.instances = quads;
-  RenderPass pass{
-    *rt, {{0, 0, 0, 1}}, {draw}
-  };
+  RenderPass pass{*rt, {{0, 0, 0, 1}}, {draw}};
   if (!backend.submit({{pass}})) return false;
   std::uint32_t             w{}, h{};
   std::vector<std::uint8_t> pixels;
@@ -329,18 +328,28 @@ auto transformed_quad_without_depth_clamp() -> bool {
   )
     return false;
   auto texture = backend.render_target_texture(*rt);
-  auto scene = backend.create_render_target(128, 64);
-  auto output = backend.create_render_target(256, 128);
+  auto scene   = backend.create_render_target(128, 64);
+  auto output  = backend.create_render_target(256, 128);
   if (!texture || !scene || !output) return false;
   RenderFrame quality;
-  auto& sample = quality.passes.emplace_back(*scene).sprites.emplace_back();
-  sample.texture = *texture;
-  sample.sampler = sampler_mode::sharp_wrap;
-  sample.instances = {{.w = 128, .h = 64, .mode = sprite_mode::texture}};
+  auto&       sample = quality.passes.emplace_back(*scene).sprites.emplace_back();
+  sample.texture     = *texture;
+  sample.sampler     = sampler_mode::sharp_wrap;
+  sample.instances   = {
+    {.w = 128, .h = 64, .mode = sprite_mode::texture}
+  };
   quality.presents.push_back({*scene, *output, {present_filter::easu}});
-  if (!backend.submit(quality) || !backend.readback_rgba(*output, w, h, pixels) || w != 256 || h != 128
-      || at(125, 64)[0] != 0x10 || at(130, 64)[0] != 0x40
-      || at(127, 64)[0] <= 0x10 || at(128, 64)[0] >= 0x40) return false;
+  if (
+    !backend.submit(quality)
+    || !backend.readback_rgba(*output, w, h, pixels)
+    || w != 256
+    || h != 128
+    || at(125, 64)[0] != 0x10
+    || at(130, 64)[0] != 0x40
+    || at(127, 64)[0] <= 0x10
+    || at(128, 64)[0] >= 0x40
+  )
+    return false;
   if (!backend.destroy_render_target(*output) || !backend.destroy_render_target(*scene)) return false;
   std::puts("Vulkan sharp_wrap -> EASU readback passed");
   RenderPass sprite_pass{*rt, {{0, 0, 0, 1}}};
@@ -366,12 +375,12 @@ auto transformed_quad_without_depth_clamp() -> bool {
 auto main(int argc, char** argv) -> int {
   Modules modules;
   for (auto const entry: fixtures::entries) modules.push_back(fixtures::translate(fixtures::compile(entry)));
-  for (auto const& module : modules)
+  for (auto const& module: modules)
     if (!fx::validate_spirv(module.words)) return 1;
-  auto const& sprite = modules.at(3);
+  auto const& sprite  = modules.at(3);
   auto const& present = modules.at(6);
   // SM5 coarse partial derivatives, texture dimensions and explicit LOD.
-  for (auto op : {122u, 124u, 61u, 72u})
+  for (auto op: {122u, 124u, 61u, 72u})
     if (!std::ranges::contains(sprite.opcodes, op)) return 1;
   if (std::ranges::count(present.opcodes, 72u) < 12) return 1;
   auto missing_control = sprite.words;
@@ -388,7 +397,7 @@ auto main(int argc, char** argv) -> int {
   auto const add_effect = [&](std::string_view source) {
     auto const program = fx::compile(source);
     if (!program) {
-      std::fprintf(stderr, "%s\n", program.error().c_str());
+      std::print(stderr, "{}\n", program.error().c_str());
       return false;
     }
     for (auto const& technique: program->techniques)
@@ -400,13 +409,12 @@ auto main(int argc, char** argv) -> int {
   };
   if (!add_effect(fixtures::effect)) return 1;
   for (int n = 1; n < argc; ++n) {
-    std::ifstream     file(argv[n], std::ios::binary);
-    std::string const source(std::istreambuf_iterator<char>(file), {});
-    if (!file || !add_effect(source)) return 1;
+    auto const source = test_files::try_read(argv[n]);
+    if (!source || !add_effect(*source)) return 1;
   }
   engine::platform::Window window;
   if (!window.open({"Vulkan surface test", 320, 240, false, SDL_WINDOW_VULKAN})) {
-    std::fprintf(stderr, "SDL Vulkan window unavailable: %s\n", SDL_GetError());
+    std::print(stderr, "SDL Vulkan window unavailable: {}\n", SDL_GetError());
     return unavailable;
   }
   int    count{};
@@ -441,8 +449,8 @@ auto main(int argc, char** argv) -> int {
       auto const info = renderer.telemetry();
       if (info.frames_presented != 6 || info.present_p99_ns <= 0 || info.device_removed || info.debug_error_count)
         return 1;
-      std::printf(
-        "Vulkan HWND %s tearing=%d frames=6 p99=%lld ns\n",
+      std::print(
+        "Vulkan HWND {} tearing={:d} frames=6 p99={:d} ns\n",
         info.adapter_name.c_str(),
         tearing,
         static_cast<long long>(info.present_p99_ns)

@@ -61,7 +61,7 @@ struct Application {
   unsigned                                                            task_count() const;
   engine::session::EngineCore&                                        core;
   Configuration&                                                      config;
-  rt::VfsHost                                                         files{PathProperty::GetModuleDirectory()};
+  rt::VfsHost                                                         files{PathProperty::get_module_directory()};
   rt::FrameControl                                                    timing;
   rt::SlowObservers<std::weak_ptr<game::PseudoSlowInformation>>       clocks;
   int                                                                 fast_key = 29;

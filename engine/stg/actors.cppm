@@ -234,9 +234,14 @@ class MovePattern {
 
   void set_max_speed_y(double n) { parameter(Column::limit_y, max_speed_y_) = n; }
 
-  void set_at_speed(double tx, double ty, double speed);
-  void set_at_frame(double tx, double ty, double frame);
-  void set_at_wait(double tx, double ty, double weight, double max_speed);
+  void set_at_speed(Position destination, double speed);
+  void set_at_frame(Position destination, double frame);
+
+  struct Approach {
+    double weight{}, max_speed{};
+  };
+
+  void set_at_wait(Position destination, Approach approach);
 
   void set_to_position(Position pos) { pos_to_ = pos; }
 

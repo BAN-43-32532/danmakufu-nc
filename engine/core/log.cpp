@@ -11,11 +11,11 @@ import dnc.engine.core.types;
 import dnc.engine.assets.unicode;
 
 namespace engine::log {
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-auto sanitize_path(std::wstring_view path, std::wstring_view root) -> std::wstring {
+auto sanitize_path(LogPath target) -> std::wstring {
+  auto const [path, root] = target;
   // Only lexical reduction is needed. Do not consult the process working directory
   // or pull the filesystem and locale backends into the configuration utility.
-  auto normalize = [](std::wstring_view input) {
+  auto normalize          = [](std::wstring_view input) {
     std::wstring text(input);
     std::ranges::replace(text, L'\\', L'/');
     std::wstring_view rest(text);
@@ -88,7 +88,8 @@ auto sanitize_message(std::wstring_view message, std::wstring_view root) -> std:
       continue;
     auto end = message.find_first_of(L"\r\n]\"'<>|", i);
     if (end == std::wstring_view::npos) end = message.size();
-    result.append(message.substr(start, i - start)).append(sanitize_path(message.substr(i, end - i), root));
+    result.append(message.substr(start, i - start))
+      .append(sanitize_path({.path = message.substr(i, end - i), .root = root}));
     start = end;
     i     = end - 1;
   }
