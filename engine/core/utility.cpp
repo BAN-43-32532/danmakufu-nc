@@ -76,8 +76,7 @@ std::wstring PathProperty::get_directory_without_module_directory(std::wstring c
     && norm_res.size() >= norm_mod.size()
     && CompareStringOrdinal(
          norm_res.c_str(), static_cast<int>(norm_mod.size()), norm_mod.c_str(), static_cast<int>(norm_mod.size()), TRUE
-       )
-         == CSTR_EQUAL
+       ) == CSTR_EQUAL
   ) {
     res = res.substr(dir_module.size());
   }
@@ -92,8 +91,7 @@ std::wstring PathProperty::get_path_without_module_directory(std::wstring const&
     && res.size() >= dir_module.size()
     && CompareStringOrdinal(
          res.c_str(), static_cast<int>(dir_module.size()), dir_module.c_str(), static_cast<int>(dir_module.size()), TRUE
-       )
-         == CSTR_EQUAL
+       ) == CSTR_EQUAL
   ) {
     res = res.substr(dir_module.size());
   }
@@ -141,8 +139,12 @@ std::wstring PathProperty::get_relative_directory(std::wstring const& from, std:
     }
     return segs;
   };
-  auto const  from_segs = split_segments(from_parts.dir.size() < canon_from.size() - from_parts.drive.size() ? std::wstring_view(canon_from).substr(from_parts.drive.size()) : from_parts.dir);
-  auto const  to_segs   = split_segments(to_parts.dir);
+  auto const from_segs = split_segments(
+    from_parts.dir.size() < canon_from.size() - from_parts.drive.size()
+      ? std::wstring_view(canon_from).substr(from_parts.drive.size())
+      : from_parts.dir
+  );
+  auto const  to_segs = split_segments(to_parts.dir);
   std::size_t common{};
   while (common < from_segs.size() && common < to_segs.size()) {
     auto const a = from_segs[common];

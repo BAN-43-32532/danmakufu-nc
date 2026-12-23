@@ -12,13 +12,13 @@ struct TextureSlot {
 // Numeric constants and texture slots are stored in separate typed tables so
 // small scalars never carry matrix or vector-array storage overhead.
 class ShaderInstanceState {
-  std::string                                           technique_;
-  std::map<std::string, float, std::less<>>             scalars_;
-  std::map<std::string, math::Vec4, std::less<>>        vectors_;
-  std::map<std::string, math::Mat4, std::less<>>        matrices_;
-  std::map<std::string, std::vector<float>, std::less<>> scalar_arrays_;
+  std::string                                                 technique_;
+  std::map<std::string, float, std::less<>>                   scalars_;
+  std::map<std::string, math::Vec4, std::less<>>              vectors_;
+  std::map<std::string, math::Mat4, std::less<>>              matrices_;
+  std::map<std::string, std::vector<float>, std::less<>>      scalar_arrays_;
   std::map<std::string, std::vector<math::Mat4>, std::less<>> matrix_arrays_;
-  std::map<std::string, TextureSlot, std::less<>>       textures_;
+  std::map<std::string, TextureSlot, std::less<>>             textures_;
 
   auto erase_parameter(std::string_view name) -> void;
 

@@ -874,7 +874,7 @@ void mesh_cases() {
     gbk.replace(gbk.find("a.png"), 5, "\xd6\xd0\xce\xc4.png");
     auto const decoded = parse_elfreina(gbk);
     engine::text::set_script_codepage(
-      previous == engine::text::CodepagePreference::cp936 ? "cp936"
+      previous == engine::text::CodepagePreference::cp936   ? "cp936"
       : previous == engine::text::CodepagePreference::cp932 ? "cp932"
                                                             : "auto"
     );

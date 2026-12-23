@@ -263,12 +263,8 @@ auto IncludeExpander::expand(
     auto const owner      = lines.path_at(line);
     auto const sep        = owner.find_last_of(L"/\\");
     auto const dir        = owner.substr(0, sep == owner.npos ? 0 : sep + 1);
-    auto const has_root   = (dir.size() >= 2 && dir[1] == L':')
-                         || dir.starts_with(L"\\\\")
-                         || dir.starts_with(L"//")
-                         || dir.starts_with(L"/")
-                         || dir.starts_with(L"\\");
-    auto resolve = [&](std::wstring_view suffix) {
+    auto const has_root   = (dir.size() >= 2 && dir[1] == L':') || dir.starts_with(L'/') || dir.starts_with(L'\\');
+    auto       resolve    = [&](std::wstring_view suffix) {
       std::wstring base = dir.empty() ? std::wstring(module_dir)
                         : has_root    ? std::wstring(dir)
                                       : std::wstring(module_dir).append(dir);
