@@ -21,6 +21,7 @@ struct View {
   bool                                busy{}, popup_open{};
   float                               scale{1};
   model::ThemePalette                 palette{};
+  std::string                         backend_preview{}, gpu_preview{};
   [[nodiscard]] auto                  language() const -> std::size_t;
   [[nodiscard]] auto                  title() const -> char const*;
   void                                style(model::ThemeMode mode, float dpi);
@@ -31,7 +32,7 @@ struct View {
   auto label(labels::Text const& text) const -> char const*;
   void group(labels::Text const& heading) const;
   void end_group() const;
-  void field(char const* text) const;
+  void field(char const* text, char const* preview = nullptr) const;
   void choice(char const* id, std::span<labels::Text const> items, std::span<std::string_view const> values);
   void flag(labels::Text const& text, char const* key);
   void effect(labels::Text const& text, char const* key, char const* strength);

@@ -23,6 +23,29 @@ auto const hooks = [] {
   return result;
 }();
 
+auto gpu_fallback() -> void {
+  using enum engine::graphics::gpu_preference;
+  std::vector<std::string> warnings;
+  auto                     capture = hooks;
+  capture.message.emplace([&](std::string const& message, bool warning) {
+    if (warning) warnings.push_back(message);
+  });
+  engine::runtime::GraphicsHost session(capture);
+  session.width = session.height = 64;
+  session.device                 = {.width = 64, .height = 64, .prefer_warp = true};
+  session.request.name           = "d3d11";
+  for (auto gpu: {automatic, high_performance, integrated}) {
+    warnings.clear();
+    session.device.gpu = session.request.gpu = gpu;
+    check(session.start() && session.request.gpu == gpu);
+    if (gpu == automatic) check(warnings.empty());
+    else {
+      auto requested = gpu == integrated ? "integrated" : "high_performance";
+      check(warnings.size() == 1 && warnings.front() == std::format("GPU {} unavailable, using CPU", requested));
+    }
+  }
+}
+
 auto make_image(std::uint8_t channel) {
   std::shared_ptr<engine::preload::GpuImage> image = std::make_unique<engine::preload::GpuImage>();
   image->pixels                                    = {64, 64, std::vector<std::uint8_t>(64 * 64 * 4, channel)};
@@ -103,6 +126,7 @@ auto restore_batch(std::string const& backend) -> void {
 }  // namespace
 
 int main() {
+  gpu_fallback();
   for (auto name: {"d3d12", "d3d11", "vulkan"}) restore_batch(name);
   {
     engine::runtime::GraphicsHost session(hooks);

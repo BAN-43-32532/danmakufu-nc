@@ -84,6 +84,30 @@ def caption(hwnd: int) -> str:
     return text.value
 
 
+def drag_window(hwnd: int, process: int, title: str) -> None:
+    """Exercise SDL's real Win32 modal timer without touching the system pointer."""
+    rect = win.RECT()
+    bounds = api(U, "GetWindowRect", win.BOOL, win.HWND, ct.POINTER(win.RECT))
+    move = api(U, "MoveWindow", win.BOOL, win.HWND, win.INT, win.INT, win.INT, win.INT, win.BOOL)
+    assert bounds(hwnd, ct.byref(rect))
+    width, height = rect.right - rect.left, rect.bottom - rect.top
+    assert post(hwnd, 0x0231, 0, 0)  # WM_ENTERSIZEMOVE
+    # An unmoving drag is the critical case. No input wakes a nested event wait.
+    if wait(process, 20000) == 0:
+        code = win.DWORD()
+        assert exit_code(process, ct.byref(code))
+        raise RuntimeError(f"exit while dragging: {code.value:#x}")
+    assert caption(hwnd) == title
+    for delta in (4, 12, 24, 0):
+        assert move(hwnd, rect.left + delta, rect.top, width + delta, height + delta, True)
+        time.sleep(0.12)
+        assert caption(hwnd) == title
+    assert post(hwnd, 0x0232, 0, 0)  # WM_EXITSIZEMOVE
+    assert bounds(hwnd, ct.byref(rect))
+    assert (rect.right - rect.left, rect.bottom - rect.top) == (width, height)
+    print("modal drag, move and resize passed", flush=True)
+
+
 def exercise(exe: Path, theme: str, lang: str) -> None:
     os.environ["DNC_CONFIG_THEME"] = theme
     cli(exe, "--ui_language=" + lang, "--mute=0", "--auto_update=1")
@@ -120,6 +144,8 @@ def exercise(exe: Path, theme: str, lang: str) -> None:
         else:
             raise TimeoutError((lang, theme))
         time.sleep(0.5)
+        if theme == "light" and lang == "en":
+            drag_window(hwnd, info.proc, titles[lang])
         start_time = time.monotonic()
         start_cpu = cpu_seconds(info.proc)
         time.sleep(1.25)

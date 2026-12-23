@@ -311,11 +311,16 @@ struct D3d11Backend::Impl {
       // Node zero owns this device. Only on unsupported drivers infer shared memory
       // from the absence of a non-local segment. Unknown budgets use the smaller cache.
       D3D11_FEATURE_DATA_D3D11_OPTIONS2 options{};
-      stats.uma          = SUCCEEDED(ID3D11Device_CheckFeatureSupport(
-                             device.get(), D3D11_FEATURE_D3D11_OPTIONS2, &options, sizeof(options)
-                           ))
-                           ? options.UnifiedMemoryArchitecture != 0
-                           : memory_budget(stats.luid, false).shared == 0;
+      stats.uma = SUCCEEDED(ID3D11Device_CheckFeatureSupport(
+                    device.get(), D3D11_FEATURE_D3D11_OPTIONS2, &options, sizeof(options)
+                  ))
+                  ? options.UnifiedMemoryArchitecture != 0
+                  : memory_budget(stats.luid, false).shared == 0;
+      if (!config.accepts(stats.uma)) {
+        context.reset();
+        device.reset();
+        return false;
+      }
       stats.adapter_name = text::to_utf8(desc.Description).value_or(std::string{});
 
       return true;
@@ -329,9 +334,8 @@ struct D3d11Backend::Impl {
                         ? IDXGIFactory6_EnumAdapterByGpuPreference(
                             preferred.get(),
                             i,
-                            config.gpu == gpu_preference::integrated         ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
-                            : config.gpu == gpu_preference::high_performance ? DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE
-                                                                             : DXGI_GPU_PREFERENCE_UNSPECIFIED,
+                            config.gpu == gpu_preference::integrated ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
+                                                                     : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
                             IID_IDXGIAdapter1,
                             adapter.address()
                           )
@@ -339,6 +343,7 @@ struct D3d11Backend::Impl {
         if (FAILED(hr) || create(adapter.get())) break;
       }
     }
+    if (!device.get() && config.require_gpu) return false;
     if (!device.get() && !create(nullptr)) return false;
     if (!check(ID3D11DeviceContext_QueryInterface(context.get(), IID_ID3D11DeviceContext1, extended.address())))
       return false;
@@ -1081,6 +1086,10 @@ D3d11Backend::D3d11Backend()                                           = default
 D3d11Backend::~D3d11Backend()                                          = default;
 D3d11Backend::D3d11Backend(D3d11Backend&&) noexcept                    = default;
 auto D3d11Backend::operator=(D3d11Backend&&) noexcept -> D3d11Backend& = default;
+
+auto D3d11Backend::supports_gpu(gpu_preference gpu) -> bool {
+  return std::make_unique<Impl>()->select({.gpu = gpu, .require_gpu = true});
+}
 
 auto D3d11Backend::initialize(DeviceConfig const& config) -> status {
   if (config.native_window && (!config.width || !config.height)) return bad_argument;

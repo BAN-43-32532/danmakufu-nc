@@ -16,9 +16,10 @@ using presentation::known_gpu;
 struct Choice {
   std::wstring name;
   bool         available{};
+  bool         high_performance{}, integrated{};
 };
 
-[[nodiscard]] auto choices() -> std::vector<Choice>;
+[[nodiscard]] auto choices(bool inspect_gpus = false) -> std::vector<Choice>;
 
 class Configuration {
   static constexpr int                                  VERSION = 1;

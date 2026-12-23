@@ -45,6 +45,14 @@ auto memory_budget(std::uint64_t luid, bool uma) noexcept -> MemoryBudget {
   return result;
 }
 
+auto VulkanBackend::supports_gpu(gpu_preference gpu) -> bool {
+  vk::Instance runtime;
+  bool const   integrated = gpu == gpu_preference::integrated;
+  return runtime.start(nullptr, false, integrated ? vk::Preference::integrated : vk::Preference::high_performance)
+      && runtime.properties.deviceType
+           == (integrated ? VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU : VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
+}
+
 auto VulkanBackend::probe(DeviceConfig const& config) -> bool {
   vk::Instance runtime;
   auto const   preference = config.gpu == gpu_preference::integrated       ? vk::Preference::integrated

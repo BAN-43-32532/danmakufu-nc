@@ -48,10 +48,29 @@ struct Session {
   int                            width{}, height{};
   bool                           quit{}, focused{};
   int                            dirty = 2;
+  bool                           iterating{};
+  SDL_TimerID                    theme_timer{}, job_timer{};
+
+  ~Session() {
+    if (job_timer) SDL_RemoveTimer(job_timer);
+    if (theme_timer) SDL_RemoveTimer(theme_timer);
+  }
+
+  static void wake() noexcept {
+    SDL_Event event{};
+    event.type = SDL_EVENT_USER;
+    SDL_PushEvent(&event);
+  }
+
+  // Timer threads only wake SDL. They never borrow the window or ImGui state.
+  static auto SDLCALL tick(void*, SDL_TimerID, Uint32 interval) noexcept -> Uint32 {
+    wake();
+    return interval;
+  }
 
   Session(engine::config::Configuration& config, SDL_Window* target):
     cfg(config),
-    view{model::ConfigModel::from_configuration(cfg), engine::config::choices(), {}},
+    view{model::ConfigModel::from_configuration(cfg), engine::config::choices(true), {}},
     window(target),
     handle(SDL_GetPointerProperty(SDL_GetWindowProperties(target), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)) {}
 
@@ -66,20 +85,23 @@ struct Session {
     gfx::DeviceConfig device{
       .native_window = handle, .width = static_cast<unsigned>(width), .height = static_cast<unsigned>(height)
     };
-    auto attempt = [&]<class Backend>(std::type_identity<Backend>) -> engine::status {
+    device.gpu = engine::presentation::make_backend_request(view.draft.graphics, {}).gpu;
+    auto attempt =
+      [&]<class Backend>(std::type_identity<Backend>, gfx::DeviceConfig const& selected) -> engine::status {
       auto renderer = std::make_unique<gfx::Renderer<Backend>>();
-      auto status   = renderer->initialize(device);
+      auto status   = renderer->initialize(selected);
       if (status) output.install(std::move(renderer));
       return status;
     };
-    auto backend = view.draft.graphics.at("backend");
-    if (
-      !Backends::select_and_run(backend, device, attempt, true)
-      && (backend == "auto" || !Backends::select_and_run("auto", device, attempt, true))
-    ) {
-      device.prefer_warp = true;
-      if (!Backends::select_and_run("d3d11", device, attempt, true)) return false;
-    }
+    auto const& backend = view.draft.graphics.at("backend");
+    if (!Backends::start(backend, device, attempt) && (backend == "auto" || !Backends::start("auto", device, attempt)))
+      return false;
+
+    // SDL drives live resize from a Win32 modal timer. Waiting inside AppIterate
+    // pumps that same timer recursively until the thread runs out of stack.
+    if (!SDL_SetHintWithPriority(SDL_HINT_MAIN_CALLBACK_RATE, "waitevent", SDL_HINT_OVERRIDE)) return false;
+    theme_timer = SDL_AddTimer(1000, tick, nullptr);
+    if (!theme_timer) return false;
     gui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     if (hub.initialize()) refresh_pads();
     update_style();
@@ -118,7 +140,8 @@ struct Session {
       view.busy = job.start(
         action == Action::compile, labels::index(labels::encodings, view.draft.graphics.at("script_codepage"))
       );
-      if (!view.busy) view.error = &labels::cache_error;
+      if (view.busy) job_timer = SDL_AddTimer(60, tick, nullptr);
+      else view.error = &labels::cache_error;
       break;
     case Action::download:
     case Action::releases:
@@ -129,8 +152,28 @@ struct Session {
     dirty = 2;
   }
 
+  auto iterate() -> SDL_AppResult {
+    if (job.poll(view.result)) {
+      if (job_timer) SDL_RemoveTimer(std::exchange(job_timer, 0));
+      view.busy = false;
+      dirty     = 2;
+    }
+    if (dirty) {
+      --dirty;
+      if (!draw()) return SDL_APP_FAILURE;
+      if (dirty && !quit) wake();
+    }
+    return quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
+  }
+
   void consume(SDL_Event const& event) {
     switch (event.type) {
+    case SDL_EVENT_USER:
+      if (!dirty && !job.busy() && theme() != mode) {
+        update_style();
+        dirty = 2;
+      }
+      return;
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
       if (!job.busy()) quit = true;
@@ -243,7 +286,9 @@ struct Application {
     ));
     if (!window) return false;
     auto& ui = session.emplace(config, window.get());
-    return ui.initialize() && ui.draw() && SDL_ShowWindow(window.get());
+    if (!ui.initialize() || !ui.draw() || !SDL_ShowWindow(window.get())) return false;
+    ui.wake();
+    return true;
   }
 };
 
@@ -278,28 +323,12 @@ SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) {
 }
 
 SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
+  if (!state) return SDL_APP_CONTINUE;
   auto& ui = *static_cast<desktop::Session*>(state);
-  if (!ui.dirty) {
-    SDL_Event event{};
-    if (SDL_WaitEventTimeout(&event, ui.job.busy() ? 60 : 1000)) {
-      do {
-        auto result = SDL_AppEvent(state, &event);
-        if (result != SDL_APP_CONTINUE) return result;
-      } while (SDL_PollEvent(&event));
-    } else if (!ui.job.busy() && ui.theme() != ui.mode) {
-      ui.update_style();
-      ui.dirty = 2;
-    }
-  }
-  if (ui.job.poll(ui.view.result)) {
-    ui.view.busy = false;
-    ui.dirty     = 2;
-  }
-  if (ui.dirty) {
-    --ui.dirty;
-    if (!ui.draw()) return SDL_APP_FAILURE;
-  }
-  return ui.quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
+  if (std::exchange(ui.iterating, true)) return SDL_APP_CONTINUE;
+  auto result  = ui.iterate();
+  ui.iterating = false;
+  return result;
 }
 
 void SDLCALL SDL_AppQuit(void*, SDL_AppResult) {

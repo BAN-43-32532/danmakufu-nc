@@ -560,6 +560,11 @@ struct DeviceConfig {
   bool                 prefer_warp{}, enable_debug_layer{}, enable_gbv{}, allow_tearing{true};
   shader::Cache const* shader_cache{};
   gpu_preference       gpu{};
+  bool                 require_gpu{};  // One hardware class only, without software fallback.
+
+  [[nodiscard]] constexpr auto accepts(bool integrated) const noexcept -> bool {
+    return !require_gpu || gpu == (integrated ? gpu_preference::integrated : gpu_preference::high_performance);
+  }
 };
 
 struct RetirementBacklog {
@@ -629,6 +634,7 @@ concept render_backend = requires(
 struct BackendStatus {
   std::string_view name;
   bool             available{};
+  bool             high_performance{}, integrated{};
 };
 
 template<render_backend... backends>
@@ -641,11 +647,34 @@ struct BackendList {
     return flags;
   }
 
-  static auto enumerate(DeviceConfig const& config) -> std::array<BackendStatus, sizeof...(backends)> {
-    return {
-      BackendStatus{backends::backend_name, backends::probe(config)}
-      ...
+  static auto enumerate(DeviceConfig const& config, bool inspect_gpus = false)
+    -> std::array<BackendStatus, sizeof...(backends)> {
+    auto inspect = [&]<class Backend>(std::type_identity<Backend>) {
+      BackendStatus item{Backend::backend_name, Backend::probe(config)};
+      if (inspect_gpus && item.available) {
+        item.high_performance = Backend::supports_gpu(gpu_preference::high_performance);
+        item.integrated       = Backend::supports_gpu(gpu_preference::integrated);
+      }
+      return item;
     };
+    return {inspect(std::type_identity<backends>{})...};
+  }
+
+  // Exhaust the preferred class across eligible backends before falling back.
+  static auto start(std::string_view requested, DeviceConfig config, auto&& initialize, bool direct = true) -> status {
+    auto attempt = [&](auto tag) { return initialize(tag, config); };
+    if (config.prefer_warp) return select_and_run(requested, config, attempt, direct);
+    using enum gpu_preference;
+    bool const low_power = config.gpu == integrated;
+    config.require_gpu   = true;
+    for (auto gpu: {low_power ? integrated : high_performance, low_power ? high_performance : integrated}) {
+      config.gpu = gpu;
+      if (select_and_run(requested, config, attempt, direct)) return {};
+    }
+    config.require_gpu = false;
+    config.prefer_warp = true;
+    config.gpu         = automatic;
+    return select_and_run(requested, config, attempt, direct);
   }
 
   static auto select_and_run(
@@ -694,6 +723,7 @@ class D3d12Backend {
   static constexpr std::string_view backend_name     = "d3d12";
   static constexpr std::uint64_t    sdl_window_flags = 0;
   static auto                       probe(DeviceConfig const& config) -> bool;
+  [[nodiscard]] static auto         supports_gpu(gpu_preference gpu) -> bool;
   D3d12Backend();
   ~D3d12Backend();
   D3d12Backend(D3d12Backend&&) noexcept;
@@ -742,6 +772,7 @@ class D3d11Backend {
   static constexpr std::string_view backend_name     = "d3d11";
   static constexpr std::uint64_t    sdl_window_flags = 0;
   static auto                       probe(DeviceConfig const& config) -> bool;
+  [[nodiscard]] static auto         supports_gpu(gpu_preference gpu) -> bool;
   D3d11Backend();
   ~D3d11Backend();
   D3d11Backend(D3d11Backend&&) noexcept;
@@ -806,6 +837,7 @@ class VulkanBackend {
   static constexpr std::string_view backend_name     = "vulkan";
   static constexpr std::uint64_t    sdl_window_flags = 0x10000000ULL;
   static auto                       probe(DeviceConfig const& config) -> bool;
+  [[nodiscard]] static auto         supports_gpu(gpu_preference gpu) -> bool;
   VulkanBackend();
   ~VulkanBackend();
   VulkanBackend(VulkanBackend&&) noexcept;

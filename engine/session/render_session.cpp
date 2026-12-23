@@ -56,12 +56,14 @@ auto RenderSession::start() -> bool {
     );
     begin = end;
   };
-  auto attempt = [&]<class backend_type>(std::type_identity<backend_type>) -> engine::status {
+  auto attempt =
+    [&]<class backend_type>(std::type_identity<backend_type>, gfx::DeviceConfig const& selected) -> engine::status {
     auto candidate = std::make_unique<gfx::Renderer<backend_type>>();
     record("probe");
-    auto ok = candidate->initialize(device);
+    auto ok = candidate->initialize(selected);
     record("initialize");
     if (!ok) {
+      if (selected.require_gpu && candidate->telemetry().adapter_name.empty()) return ok;
       auto message = std::string("Backend initialization failed: ") + backend_type::backend_name.data();
       io::diagnostic(std::format("{} (hr=0x{:08x})\n", message.c_str(), unsigned(candidate->telemetry().last_hresult)));
       if (hooks_.message) (*hooks_.message)(message, true);
@@ -78,23 +80,29 @@ auto RenderSession::start() -> bool {
   // Initialization already tests the actual adapter and falls back on failure.
   // An independent capability probe can create a second device on a different GPU.
   bool const direct = !profile || !hooks_.profile_probe;
-  auto       result = graphics_backends::select_and_run(request.name, device, attempt, direct);
+  auto       result = graphics_backends::start(request.name, device, attempt, direct);
   if (!result && !request.strict && request.name != "auto" && !request.name.empty()) {
     io::diagnostic(std::format("Configured backend {} unavailable, falling back to auto\n", request.name.c_str()));
     if (hooks_.message) (*hooks_.message)("Configured backend unavailable, falling back to auto", true);
     request.name = "auto";
-    result       = graphics_backends::select_and_run(request.name, device, attempt, direct);
+    result       = graphics_backends::start(request.name, device, attempt, direct);
   }
   if (!result) {
     io::diagnostic(std::format("Unavailable backend: {}\n", request.name.c_str()));
     if (hooks_.failure) (*hooks_.failure)(L"Unavailable graphics backend");
     return false;
   }
-  if (device.native_window && !device.prefer_warp && request.gpu_boost) {
-    auto stats = with_renderer([](auto& r) { return r.telemetry(); });
-    if (!stats.is_warp && stats.adapter_name.contains("NVIDIA") && hooks_.probe) (*hooks_.probe)();
-  }
   auto const info = with_renderer([](auto& gpu) { return gpu.telemetry(); });
+  if (request.gpu != gfx::gpu_preference::automatic) {
+    bool const high = request.gpu == gfx::gpu_preference::high_performance;
+    if (info.is_warp || high == info.uma) {
+      auto const requested = high ? "high_performance" : "integrated";
+      auto const actual    = info.is_warp ? "CPU" : info.uma ? "integrated" : "high_performance";
+      auto       message   = std::format("GPU {} unavailable, using {}", requested, actual);
+      io::diagnostic(message + "\n");
+      if (hooks_.message) (*hooks_.message)(message, true);
+    }
+  }
   if (profile)
     io::diagnostic(
       std::format(

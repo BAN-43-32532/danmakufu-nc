@@ -506,7 +506,6 @@ Application::Application(engine::session::EngineCore& owner, Configuration& sett
     });
     hooks.submitted.emplace([](std::size_t passes) { telemetry::Order::mark(telemetry::Order::submit, passes); });
     hooks.profiling.emplace([] { return telemetry::Profile::get() != nullptr; });
-    hooks.probe.emplace([] { probe_nvapi(); });
     hooks.render_drill  = telemetry::enabled(L"DNH_RENDER_DRILL");
     hooks.profile_probe = telemetry::enabled(L"DNH_PROFILE_PROBE");
     return hooks;

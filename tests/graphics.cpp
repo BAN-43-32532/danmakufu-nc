@@ -174,6 +174,32 @@ auto visual_presets() -> void {
 }
 
 auto selection() -> void {
+  using enum gpu_preference;
+  auto exercise = [](gpu_preference preference, bool high, bool low, gpu_preference expected) {
+    std::vector<gpu_preference> attempts;
+    auto start = [&]<class Backend>(std::type_identity<Backend>, DeviceConfig const& choice) -> status {
+      attempts.push_back(choice.gpu);
+      if (choice.prefer_warp) {
+        check(!choice.require_gpu && !high && !low);
+        return {};
+      }
+      check(choice.require_gpu && choice.accepts(true) != choice.accepts(false));
+      // Only D3D11 has a discrete adapter, while D3D12 has the integrated one.
+      if (choice.accepts(false) && high && Backend::backend_name == "d3d11") return {};
+      if (choice.accepts(true) && low && Backend::backend_name == "d3d12") return {};
+      return std::unexpected(error::platform_unavailable);
+    };
+    check(bool(backend_list::start("auto", {.gpu = preference}, start)));
+    check(attempts.front() == (preference == integrated ? integrated : high_performance));
+    check(attempts.back() == expected);
+    if (!high && !low) check(attempts.size() == 7 && attempts[3] == integrated);
+  };
+  exercise(automatic, true, true, high_performance);
+  exercise(automatic, false, true, integrated);
+  exercise(automatic, true, false, high_performance);
+  exercise(automatic, false, false, automatic);
+  exercise(integrated, true, true, integrated);
+  exercise(integrated, true, false, high_performance);
   DeviceConfig config{.prefer_warp = true};
   auto         list = backend_list::enumerate(config);
   check(

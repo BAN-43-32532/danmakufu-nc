@@ -55,7 +55,6 @@ inline void warn(std::wstring const& s) { journal.write(s, Level::warn); }
 
 bool               mount(rt::VfsHost&, std::wstring const&, std::uint64_t* epoch = nullptr);
 rt::ClientServices client_services(rt::VfsHost&);
-void               probe_nvapi();
 
 struct Menu;
 

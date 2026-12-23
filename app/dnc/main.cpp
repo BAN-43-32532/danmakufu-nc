@@ -38,7 +38,7 @@ struct Session {
   engine::script::VirtualMachine::RetiredFrames retired;
   std::unique_ptr<Configuration>                settings;
   std::unique_ptr<Application>                  app;
-  bool                                          in_slack{}, pending_fullscreen{}, pending_resize{};
+  bool                                          in_slack{}, pending_fullscreen{}, pending_resize{}, iterating{};
 
   Session(engine::session::Config snapshot, bool profiling):
     core(std::move(snapshot), {}, profiling ? &profile.native_compiled : nullptr) {
@@ -458,6 +458,16 @@ SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) {
 
 SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
   if (!state || !static_cast<Session*>(state)->app) return SDL_APP_FAILURE;
+  auto& active = static_cast<Session*>(state)->iterating;
+  // The SDL live-resize timer can interrupt a frame during event pumping.
+  if (std::exchange(active, true)) return SDL_APP_CONTINUE;
+
+  struct FrameGuard {
+    bool& running;
+
+    ~FrameGuard() { running = false; }
+  } guard{active};
+
   auto* app = static_cast<Session*>(state)->app.get();
   return guarded([&] {
     if (!app->headless) {
@@ -468,7 +478,7 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
       };
       if (!focused()) {
         fps->reset();
-        SDL_WaitEventTimeout(nullptr, 10);
+        SDL_Delay(10);
         return SDL_APP_CONTINUE;
       }
       if (static_cast<Session*>(state)->updates.poll(app->main_window, app->initial_screen)) return SDL_APP_SUCCESS;
@@ -496,11 +506,11 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
           bool progress = session.slack_step(remaining) || frames.drain_one();
           maintenance  += stamp() - start;
           if (progress) return true;
-          if (SDL_WaitEventTimeout(&event, 1)) {
+          if (SDL_PollEvent(&event)) {
             start        = stamp();
             result       = SDL_AppEvent(state, &event);
             maintenance += stamp() - start;
-          }
+          } else SDL_DelayNS(std::min<std::uint64_t>(remaining, 1'000'000));
           return result == SDL_APP_CONTINUE;
         });
       }

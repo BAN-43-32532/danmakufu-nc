@@ -458,6 +458,10 @@ struct D3d12Backend::Impl {
       )
         stats.uma = legacy.UMA != 0;
       else stats.uma = memory_budget(stats.luid, false).shared == 0;
+      if (!config.accepts(stats.uma)) {
+        device.reset();
+        return false;
+      }
       stats.adapter_name = text::to_utf8(desc.Description).value_or(std::string{});
       stats.is_warp      = warp;
       return true;
@@ -471,9 +475,8 @@ struct D3d12Backend::Impl {
                         ? IDXGIFactory6_EnumAdapterByGpuPreference(
                             preferred.get(),
                             i,
-                            config.gpu == gpu_preference::integrated         ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
-                            : config.gpu == gpu_preference::high_performance ? DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE
-                                                                             : DXGI_GPU_PREFERENCE_UNSPECIFIED,
+                            config.gpu == gpu_preference::integrated ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
+                                                                     : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
                             IID_IDXGIAdapter1,
                             adapter.address()
                           )
@@ -481,6 +484,7 @@ struct D3d12Backend::Impl {
         if (FAILED(hr) || create(adapter.get(), false)) break;
       }
     }
+    if (!device.get() && config.require_gpu) return false;
     if (
       !device.get()
       && (!check(IDXGIFactory4_EnumWarpAdapter(factory.get(), IID_IDXGIAdapter1, adapter.address())) || !create(adapter.get(), true))
@@ -1313,6 +1317,10 @@ D3d12Backend::D3d12Backend()                                           = default
 D3d12Backend::~D3d12Backend()                                          = default;
 D3d12Backend::D3d12Backend(D3d12Backend&&) noexcept                    = default;
 auto D3d12Backend::operator=(D3d12Backend&&) noexcept -> D3d12Backend& = default;
+
+auto D3d12Backend::supports_gpu(gpu_preference gpu) -> bool {
+  return std::make_unique<Impl>()->select({.gpu = gpu, .require_gpu = true});
+}
 
 auto D3d12Backend::initialize(DeviceConfig const& config) -> status {
   if (config.native_window && (!config.width || !config.height)) return bad_argument;

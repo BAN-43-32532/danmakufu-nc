@@ -16,9 +16,15 @@ static_assert(std::size(labels::actions) == engine::input::defaults.size());
 
 using engine::imgui::color;
 
-auto select(char const* id, std::size_t current, std::size_t count, auto name, std::span<bool const> enabled = {})
-  -> std::size_t {
-  if (gui::BeginCombo(id, current < count ? name(current) : "-")) {
+auto select(
+  char const*           id,
+  std::size_t           current,
+  std::size_t           count,
+  auto                  name,
+  std::span<bool const> enabled = {},
+  char const*           preview = nullptr
+) -> std::size_t {
+  if (gui::BeginCombo(id, preview ? preview : current < count ? name(current) : "-")) {
     for (std::size_t i = 0; i < count; ++i) {
       gui::PushID(static_cast<int>(i));
       gui::BeginDisabled(!enabled.empty() && !enabled[i]);
@@ -70,8 +76,15 @@ void View::group(labels::Text const& heading) const {
 
 void View::end_group() const { gui::EndChild(); }
 
-void View::field(char const* text) const {
-  auto offset = gui::GetCursorPosX() + gui::GetContentRegionAvail().x * .43f;
+void View::field(char const* text, char const* preview) const {
+  auto const width  = gui::GetContentRegionAvail().x;
+  auto       column = width * .43f;
+  if (preview) {
+    auto const& style  = gui::GetStyle();
+    auto const  needed = gui::CalcTextSize(preview).x + 2 * style.FramePadding.x + gui::GetFrameHeight() + 1;
+    column             = std::max(gui::CalcTextSize(text).x + style.ItemSpacing.x, std::min(column, width - needed));
+  }
+  auto const offset = gui::GetCursorPosX() + column;
   gui::AlignTextToFramePadding();
   gui::TextUnformatted(text);
   gui::SameLine(offset);
@@ -134,37 +147,69 @@ void View::effect(labels::Text const& text, char const* key, char const* strengt
 
 void View::graphics() {
   group(labels::graphics[0]);
-  field(label(labels::graphics[1]));
   constexpr std::string_view ids[]{"auto", "d3d12", "d3d11", "vulkan"};
   std::array                 names{label(labels::automatic), "D3D12", "D3D11", "Vulkan"};
-  std::array<bool, 4>        enabled{};
-  for (std::size_t i = 0; i < names.size(); ++i)
-    enabled[i] = std::ranges::any_of(backends, [&](auto const& item) {
-      return item.available && std::ranges::equal(item.name, ids[i]);
-    });
-  auto& backend = draft.graphics.at("backend");
-  auto  current = static_cast<unsigned>(labels::index(ids, backend));
-  auto  next    = select("##backend", current, names.size(), [&](auto i) { return names[i]; }, enabled);
-  if (next != current) backend = ids[next];
-  field(label(labels::gpu_label));
-  choice("gpu", labels::gpu, gpus);
-  auto offset = gui::GetCursorPosX() + gui::GetContentRegionAvail().x * .43f;
+  auto                       fallback = [&](char const* saved, char const* target) {
+    return std::vformat(label(labels::unavailable_fallback), std::make_format_args(saved, target));
+  };
+  std::array<bool, 4>                          enabled{true};
+  std::array<engine::config::Choice const*, 4> devices{};
+  for (auto const& item: backends) {
+    if (!item.available) continue;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      if (!std::ranges::equal(item.name, ids[i])) continue;
+      enabled[i] = true;
+      devices[i] = &item;
+    }
+  }
+  auto&      backend   = draft.graphics.at("backend");
+  auto const current   = static_cast<std::size_t>(labels::index(ids, backend));
+  auto       effective = current;
+  if (!enabled[current]) {
+    auto first      = std::ranges::find(enabled.begin() + 1, enabled.end(), true);
+    effective       = first == enabled.end() ? 0 : static_cast<std::size_t>(first - enabled.begin());
+    backend_preview = fallback(names[current], names[effective]);
+  } else backend_preview = names[current];
+  field(label(labels::graphics[1]), backend_preview.c_str());
+  auto next =
+    select("##backend", current, names.size(), [&](auto i) { return names[i]; }, enabled, backend_preview.c_str());
+  if (next != current) {
+    backend   = ids[next];
+    effective = next;
+  }
+
+  auto const* device = devices[effective];
+  std::array  available{true, device && device->high_performance, device && device->integrated};
+  auto&       gpu      = draft.graphics.at("gpu");
+  auto const  index    = static_cast<std::size_t>(labels::index(gpus, gpu));
+  auto        gpu_name = [&](auto i) {
+    return label(i == 0 && !available[1] && !available[2] ? labels::cpu_rendering : labels::gpu[i]);
+  };
+  if (available[index]) gpu_preview = gpu_name(index);
+  else {
+    auto const target = available[1]                                             ? gpu_name(1)
+                      : available[2]                                             ? gpu_name(2)
+                      : language() == std::to_underlying(model::Language::zh_cn) ? " CPU"
+                                                                                 : "CPU";
+    gpu_preview       = fallback(gpu_name(index), target);
+  }
+  field(label(labels::gpu_label), gpu_preview.c_str());
+  auto selected_gpu = select("##gpu", index, std::size(gpus), gpu_name, available, gpu_preview.c_str());
+  if (selected_gpu != index) gpu = gpus[selected_gpu];
   flag(labels::graphics[2], "vsync");
-  gui::SameLine(offset);
-  flag(labels::graphics[3], "gpu_boost");
   end_group();
-  group(labels::graphics[4]);
-  field(label(labels::graphics[5]));
+  group(labels::graphics[3]);
+  field(label(labels::graphics[4]));
   auto preset = std::to_underlying(visual::match_visual_preset(draft.graphics));
   auto selected =
     select("##preset", preset, std::size(labels::presets), [&](auto i) { return label(labels::presets[i]); });
   if (selected != preset) visual::apply_visual_preset(draft.graphics, static_cast<visual::VisualPreset>(selected));
-  field(label(labels::graphics[6]));
+  field(label(labels::graphics[5]));
   choice("sprite_filter", labels::sampling, sampling);
-  field(label(labels::graphics[7]));
+  field(label(labels::graphics[6]));
   choice("filter", labels::filters, filters);
   effect(labels::fxaa, "fxaa", "fxaa_strength");
-  effect(labels::graphics[8], "cas", "cas_sharpness");
+  effect(labels::graphics[7], "cas", "cas_sharpness");
   end_group();
 }
 

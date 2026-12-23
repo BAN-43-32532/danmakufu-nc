@@ -110,21 +110,6 @@ rt::ClientServices client_services(rt::VfsHost& files) {
   return ports;
 }
 
-// Only inspect driver availability. Power policy remains under driver control.
-auto probe_nvapi() -> void {
-  auto module = LoadLibraryExW(L"nvapi64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-  if (!module) return;
-  using query_type               = void* (*)(unsigned);
-  using call_type                = int    (*)();
-  auto                     query = std::bit_cast<query_type>(GetProcAddress(module, "nvapi_QueryInterface"));
-  if (query) {
-    auto init   = std::bit_cast<call_type>(query(0x0150e828u));
-    auto unload = std::bit_cast<call_type>(query(0xd22bdd7eu));
-    if (init && unload && init() == 0) unload();
-  }
-  FreeLibrary(module);
-}
-
 using engine::session::Step;
 
 Step release_step(engine::session::EngineCore& owner) {

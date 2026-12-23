@@ -15,7 +15,7 @@ import dnc.engine.session.presentation;
 namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::println("UI check failed at line {}", loc.line());
+    std::println(stderr, "UI check failed at line {}", loc.line());
     std::terminate();
   }
 }
@@ -106,9 +106,32 @@ void translations() {
     }
   };
   for (auto const& row:
-       {theme,       title,      automatic,   no_pad,    gpu_label, fxaa,        display,         general,
-        pad,         bind_hint,  reset,       reset_tab, reset_all, downloads,   github,          save_error,
-        start_error, link_error, cache_error, complete,  partial,   empty_cache, cli_empty_cache, cli_cache_error})
+       {unavailable_fallback,
+        cpu_rendering,
+        theme,
+        title,
+        automatic,
+        no_pad,
+        gpu_label,
+        fxaa,
+        display,
+        general,
+        pad,
+        bind_hint,
+        reset,
+        reset_tab,
+        reset_all,
+        downloads,
+        github,
+        save_error,
+        start_error,
+        link_error,
+        cache_error,
+        complete,
+        partial,
+        empty_cache,
+        cli_empty_cache,
+        cli_cache_error})
     validate(row);
   for (auto rows: std::initializer_list<std::span<Text const>>{
          themes,
@@ -147,10 +170,10 @@ auto main(int argc, char** argv) -> int {
   imgui::Stats  stats;
   desktop::View view{};
   view.backends = {
-    {  L"auto",  true},
-    { L"d3d12", false},
-    { L"d3d11",  true},
-    {L"vulkan",  true}
+    {L"auto", true, true, true},
+    {L"d3d12", false},
+    {L"d3d11", true},
+    {L"vulkan", true}
   };
   for (float dpi: {1.f, 1.25f, 1.5f}) {
     int  w = static_cast<int>(920 * dpi), h = static_cast<int>(688 * dpi);
@@ -247,6 +270,87 @@ auto main(int argc, char** argv) -> int {
     view.advance();
     check(view.capture == 1);
     check(click(120, 34) == none && !view.capture);
+    if (dpi == 1.f) {
+      view.draft.graphics.at("ui_language") = "zh-CN";
+      view.tab                              = ConfigTab::graphics;
+      view.style(ThemeMode::light, dpi);
+      auto real = config::choices(true);
+      for (auto const& item: real)
+        std::println(
+          "{}: high_performance={} integrated={}",
+          text::to_utf8(item.name).value_or(""),
+          item.high_performance,
+          item.integrated
+        );
+      auto& preference = view.draft.graphics.at("gpu");
+      auto& backend    = view.draft.graphics.at("backend");
+      backend          = "auto";
+      auto menu =
+        [&](std::string_view name, bool high, bool integrated, std::string_view saved, std::string_view preview) {
+        view.backends.front() = {L"auto", true, high, integrated};
+        preference            = saved;
+        check(draw() == none && draw() == none && preference == saved);
+        check(view.gpu_preview == preview);
+        check(click(550, 175) == none && draw() == none && draw() == none && view.popup_open);
+        check(preference == saved);
+        if (capture) {
+          unsigned                  width{}, height{};
+          std::vector<std::uint8_t> pixels;
+          check(bool(gpu.readback_rgba(*target, width, height, pixels)));
+          auto file = std::format("build/config4/gpu-{}.rgba", name);
+          check(io::atomic_write(std::wstring(std::from_range, file), std::as_bytes(std::span(pixels))).has_value());
+        }
+      };
+      auto const& local = real.front();
+      menu(
+        "local",
+        local.high_performance,
+        local.integrated,
+        "auto",
+        local.high_performance || local.integrated ? "自动" : "自动（GPU 不可用，使用 CPU 渲染）"
+      );
+      check(click(20, 14) == none && draw() == none && !view.popup_open);
+      menu("integrated", false, true, "high_performance", "高性能（不可用，回退为集成显卡）");
+      check(click(500, 240) == none && preference == "high_performance" && view.popup_open);
+      check(click(500, 266) == none && preference == "integrated" && !view.popup_open);
+      menu("discrete", true, false, "integrated", "集成显卡（不可用，回退为高性能）");
+      check(click(500, 266) == none && preference == "integrated" && view.popup_open);
+      check(click(500, 240) == none && preference == "high_performance");
+      menu("cpu", false, false, "high_performance", "高性能（不可用，回退为 CPU）");
+      for (float y: {240.f, 266.f}) check(click(500, y) == none && preference == "high_performance" && view.popup_open);
+      check(click(500, 212) == none && preference == "auto" && !view.popup_open);
+      check(draw() == none && view.gpu_preview == "自动（GPU 不可用，使用 CPU 渲染）");
+      preference = "integrated";
+      check(draw() == none && preference == "integrated" && view.gpu_preview == "集成显卡（不可用，回退为 CPU）");
+
+      backend                           = "d3d12";
+      view.backends[2].high_performance = true;
+      check(draw() == none && backend == "d3d12" && view.backend_preview == "D3D12（不可用，回退为D3D11）");
+      check(preference == "integrated" && view.gpu_preview == "集成显卡（不可用，回退为高性能）");
+      view.draft.graphics.at("ui_language") = "en";
+      check(draw() == none && view.backend_preview == "D3D12 (unavailable, falling back to D3D11)");
+      check(view.gpu_preview == "Integrated (unavailable, falling back to High Performance)");
+      view.draft.graphics.at("ui_language") = "ja";
+      check(draw() == none && view.gpu_preview == "内蔵 GPU（利用不可、高性能にフォールバック）");
+      check(view.backend_preview == "D3D12（利用不可、D3D11にフォールバック）");
+      view.draft.graphics.at("ui_language") = "zh-CN";
+      auto open_backend                     = [&] {
+        check(draw() == none && click(550, 134) == none && draw() == none && draw() == none && view.popup_open);
+        check(backend == "d3d12" && preference == "integrated");
+      };
+      open_backend();
+      check(click(500, 199) == none && view.popup_open && backend == "d3d12");
+      check(click(500, 225) == none && backend == "d3d11" && preference == "integrated");
+      backend = "d3d12";
+      open_backend();
+      check(click(500, 171) == none && backend == "auto" && preference == "integrated");
+      backend                    = "d3d12";
+      view.backends[2].available = view.backends[3].available = false;
+      check(draw() == none && backend == "d3d12" && view.backend_preview == "D3D12（不可用，回退为自动）");
+      view.backends[2].available = view.backends[3].available = true;
+      backend = preference  = "auto";
+      view.backends.front() = {L"auto", true, true, true};
+    }
     check(bool(gpu.destroy_render_target(*target)));
   }
   check(bool(gpu.wait_idle()) && !gpu.telemetry().debug_error_count);

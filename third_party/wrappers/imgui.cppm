@@ -156,6 +156,7 @@ using ::ImGui::GetContentRegionAvail;
 using ::ImGui::GetCursorPosX;
 using ::ImGui::GetDrawData;
 using ::ImGui::GetFont;
+using ::ImGui::GetFrameHeight;
 using ::ImGui::GetFrameHeightWithSpacing;
 using ::ImGui::GetIO;
 using ::ImGui::GetItemRectMax;

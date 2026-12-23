@@ -262,6 +262,9 @@ auto Host::event(SDL_Event const& e) -> bool {
     if (k != ImGuiKey_None) io.AddKeyEvent(k, e.type == SDL_EVENT_KEY_DOWN);
     return io.WantCaptureKeyboard && e.type == SDL_EVENT_KEY_DOWN;
   }
+  case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+    io.AddMousePosEvent(-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max());
+    return false;
   case SDL_EVENT_MOUSE_MOTION:
     io.AddMousePosEvent(e.motion.x * state_->mouse_scale, e.motion.y * state_->mouse_scale);
     return io.WantCaptureMouse;

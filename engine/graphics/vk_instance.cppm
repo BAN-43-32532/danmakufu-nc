@@ -164,19 +164,9 @@ struct Instance {
       VkPhysicalDeviceProperties props{};
       describe(gpu, &props);
       if (props.apiVersion < VK_API_VERSION_1_1) continue;
-      auto const score = preference == Preference::integrated
-                         ? (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 4
-                            : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3
-                                                                                       : 1)
-                       : preference == Preference::high_performance
-                         ? (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? 4
-                            : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 3
-                                                                                         : 1)
-                         : (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
-                                || props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
-                                || props.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU
-                              ? 2
-                              : 1);
+      bool const integrated = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+      bool const discrete   = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+      auto const score = integrated || discrete ? (integrated == (preference == Preference::integrated) ? 3 : 2) : 1;
       if (score <= best) continue;
       if (surface) {
         if (extensions(gpu, nullptr, &count, nullptr) != VK_SUCCESS) continue;

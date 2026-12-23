@@ -156,6 +156,12 @@ struct Device: vk::Instance {
                           : config.gpu == gpu_preference::high_performance ? vk::Preference::high_performance
                                                                            : vk::Preference::automatic;
     if (!start(static_cast<HWND>(config.native_window), config.enable_debug_layer, preference)) return false;
+    if (
+      config.require_gpu
+      && properties.deviceType
+           != (config.gpu == gpu_preference::integrated ? VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU : VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+    )
+      return false;
     if (!(load(create_device, "vkCreateDevice")
           && load(get_device_proc_addr, "vkGetDeviceProcAddr")
           && load(get_physical_device_memory_properties, "vkGetPhysicalDeviceMemoryProperties")

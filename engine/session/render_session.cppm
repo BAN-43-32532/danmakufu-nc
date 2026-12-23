@@ -34,7 +34,6 @@ struct RenderHooks {
   std::optional<Callback<void(std::string const&, bool)>> message{};
   std::optional<Callback<void(std::size_t)>>              submitted{};
   std::optional<Callback<bool()>>                         profiling{};
-  std::optional<Callback<void()>>                         probe{};
   bool                                                    render_drill{}, profile_probe{};
 };
 

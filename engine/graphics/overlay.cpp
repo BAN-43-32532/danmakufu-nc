@@ -47,7 +47,6 @@ void startup(log::FileLog& file, std::string_view version, Startup const& s, pre
   for (auto key:
        {"backend",
         "gpu",
-        "gpu_boost",
         "vsync",
         "sprite_filter",
         "filter",

@@ -46,12 +46,21 @@ inline constexpr Text             graphics[]{
   {        "Backend & Device", "渲染后端与设备", "描画方式とデバイス"},
   {                "Renderer",       "渲染后端",         "レンダラー"},
   {                   "VSync",       "垂直同步",           "垂直同期"},
-  {               "GPU Boost",       "GPU 加速",       "GPU ブースト"},
   {"Visual Quality & Scaling",     "画质与缩放",     "画質と拡大縮小"},
   {                  "Preset",       "画质预设",     "画質プリセット"},
   {         "Sprite Sampling",       "贴图采样",     "スプライト補間"},
   {          "Scaling Filter",       "画面缩放", "拡大縮小フィルター"},
   {             "CAS Sharpen",       "CAS 锐化",         "CAS 鮮鋭化"}
+};
+inline constexpr Text cpu_rendering{
+  "Auto (GPU unavailable, using CPU rendering)",
+  "自动（GPU 不可用，使用 CPU 渲染）",
+  "自動（GPU が使用できないため CPU で描画）"
+};
+inline constexpr Text unavailable_fallback{
+  "{} (unavailable, falling back to {})",
+  "{}（不可用，回退为{}）",
+  "{}（利用不可、{}にフォールバック）"
 };
 inline constexpr Text gpu[]{
   automatic,

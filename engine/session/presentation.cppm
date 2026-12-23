@@ -10,7 +10,7 @@ enum class Backend : std::uint8_t { d3d12, d3d11, vulkan };
 
 struct BackendRequest {
   std::string              name{"auto"};
-  bool                     strict{}, gpu_boost{true};
+  bool                     strict{};
   bool                     vsync{}, offscreen{};
   graphics::gpu_preference gpu{};
 };
@@ -108,6 +108,7 @@ using Options = std::map<std::string, std::string>;
     {                  "fxaa",              "0"},
     {         "cas_sharpness",             "50"},
     {         "fxaa_strength",            "100"},
+    // Retained solely for the legacy CLI and settings round trip.
     {             "gpu_boost",              "1"}
   };
 }
@@ -151,14 +152,7 @@ struct LaunchMode {
   auto const gpu      = gpu_name == "integrated"       ? graphics::gpu_preference::integrated
                       : gpu_name == "high_performance" ? graphics::gpu_preference::high_performance
                                                        : graphics::gpu_preference::automatic;
-  return {
-    std::move(name),
-    mode.strict,
-    option_flag(options, "gpu_boost", true),
-    option_flag(options, "vsync", false),
-    mode.offscreen,
-    gpu
-  };
+  return {std::move(name), mode.strict, option_flag(options, "vsync", false), mode.offscreen, gpu};
 }
 
 [[nodiscard]] inline auto make_present_config(Options const& options) -> graphics::PresentConfig {

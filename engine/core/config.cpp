@@ -16,13 +16,16 @@ using Backends = graphics::BackendList<graphics::D3d12Backend, graphics::D3d11Ba
 
 bool enabled(std::string_view value) { return text::parse_bool_flag(value).value_or(false); }
 
-[[nodiscard]] auto choices() -> std::vector<Choice> {
+[[nodiscard]] auto choices(bool inspect_gpus) -> std::vector<Choice> {
   using namespace std::string_literals;
   std::vector<Choice> list{
     {L"auto"s, true}
   };
-  for (auto const& item: Backends::enumerate({}))
-    list.emplace_back(std::wstring(std::from_range, item.name), item.available);
+  for (auto const& item: Backends::enumerate({}, inspect_gpus)) {
+    list.emplace_back(std::wstring(std::from_range, item.name), item.available, item.high_performance, item.integrated);
+    list.front().high_performance |= item.high_performance;
+    list.front().integrated       |= item.integrated;
+  }
   return list;
 }
 
