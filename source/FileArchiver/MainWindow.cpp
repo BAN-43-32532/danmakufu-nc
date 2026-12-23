@@ -111,6 +111,8 @@ void MainWindow::pick() {
     if (CommDlgExtendedError()) warn(window_, L"Cannot read the selection. Try selecting fewer files.");
     return;
   }
+  // The common dialog pumps messages. A nested command may have started a writer.
+  if (job_ != Job::idle || !IsWindow(window_)) return;
   Path const        root(buffer.data());
   auto              next = buffer.data() + root.native().size() + 1;
   std::vector<Path> paths;
@@ -138,7 +140,7 @@ void MainWindow::start() {
     if (CommDlgExtendedError()) warn(window_, L"Cannot select a destination.");
     return;
   }
-  if (job_ != Job::idle || files_.empty()) return;
+  if (job_ != Job::idle || files_.empty() || !IsWindow(window_)) return;
   if (!SetTimer(window_, completion_timer, 100, nullptr)) {
     warn(window_, L"Cannot monitor archive creation.");
     return;

@@ -3,7 +3,7 @@
 int main() {
   using namespace archive;
   Selection files;
-  if (!add(files, L"resources") || files.size() != 4 || add(files, L"resources") || files.size() != 4) return 1;
+  if (!add(files, L"resources") || files.size() != 5 || add(files, L"resources") || files.size() != 5) return 1;
   if (write(files.front().path, files, {})) return 2;
   std::stop_source stop;
   stop.request_stop();

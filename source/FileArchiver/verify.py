@@ -12,6 +12,7 @@ def check(folder: Path, exe: Path) -> None:
         "resources/empty": b"",
         "resources/repeat.dnh": b"Hello world\n" * 1000,
         "resources/test.png": b"x" * 1024,
+        "resources/track.OgG": b"x" * 4096,
         "resources/背景/title.txt": "日本語".encode("cp932"),
     }
     for key, payload in items.items():

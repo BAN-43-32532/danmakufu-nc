@@ -53,7 +53,10 @@ struct Location {
 
 auto compressible(Path const& path) -> bool {
   static constexpr std::wstring_view media[]{L".jpg", L".png", L".wav", L".ogg", L".mp3"};
-  return !std::ranges::contains(media, path.extension().native());
+  auto ext = path.extension().wstring();
+  for (auto& c: ext)
+    if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c + (L'a' - L'A'));
+  return !std::ranges::contains(media, ext);
 }
 
 auto payload(HANDLE out, Entry const& entry, Location& row, libdeflate_compressor* codec) -> bool {
@@ -76,7 +79,7 @@ auto payload(HANDLE out, Entry const& entry, Location& row, libdeflate_compresso
     };
     if (compressed) {
       auto const count = libdeflate_zlib_compress(codec, view.get(), row.size, compressed.get(), row.size);
-      if (count > 0 && count < row.size && count * 1032uz >= row.size) {
+      if (count > 0 && count < row.size && count * 1032ULL >= row.size) {
         row.packed = static_cast<Word>(count);
         return count <= limit - row.offset && send(out, {static_cast<std::byte const*>(compressed.get()), count});
       }
