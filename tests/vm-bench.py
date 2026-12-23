@@ -33,20 +33,20 @@ PROGRAMS = {
 """,
     "tasks": """
 let total=0; let ticks=0;
-task Step(n){let x=n; loop(1000){ x=x+1; total++; yield; } assert(x==n+1000,"counter");}
+task Step(n){let x=n; loop($steps){ x=x+1; total++; yield; } assert(x==n+$steps,"counter");}
 @Initialize {ascent(i in 0..1000){ Step(i); }}
-@MainLoop {ticks++; if(ticks==1002){assert(total==1000000,"tasks");} yield;}
+@MainLoop {ticks++; if(ticks==$check){assert(total==$total,"tasks");} yield;}
 """,
 }
 
 
-def execute(folder, executable, scene, mode, isa, jit):
+def execute(folder, executable, scene, mode, isa, jit, steps):
     game = scene.split("-")[0]
     # Keep each image at a stable pathname. Windows may retain a mapped
     # executable briefly after the process has signalled completion.
     args = [executable, "--headless", "--mute=1", "--simd="+isa, "--jit="+jit]
     if game in PROGRAMS:
-        args.extend(["--frames", "1010" if game == "tasks" else "3"])
+        args.extend(["--frames", str(steps+10) if game == "tasks" else "3"])
     else:
         key = scene+".keys"
         shutil.copyfile(ROOT/"tools"/key, folder/key)
@@ -88,7 +88,7 @@ def measure(options, temp, writer):
         image = folder/(version+".exe")
         if not image.exists():
             shutil.copyfile(binaries[version], image)
-        result = execute(folder, image, scene, mode, isa, jit)
+        result = execute(folder, image, scene, mode, isa, jit, options.task_steps)
         if cache.exists():
             cache.rename(saved)
         data = folder/"script/th_hsob/data"
@@ -173,12 +173,15 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--task-steps", type=int, default=1000)
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--scenes", nargs="+", choices=SCENES, default=list(SCENES))
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args()
     if options.rounds <= 0 or options.rounds % 2:
         parser.error("choose an even number of rounds to balance AB and BA")
+    if not 1 <= options.task_steps <= 100000:
+        parser.error("task steps must be in 1..100000")
     if not options.worker:
         subprocess.run([sys.executable, str(ROOT/"tools/check-space.py"), str(ROOT)], check=True)
         sys.path.insert(0, str(ROOT/"tools"))
@@ -190,6 +193,9 @@ def main():
         run_private([sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:], "--worker"],
                     Path.cwd(), options.out/"run.log", 1800)
         return
+    from string import Template
+    steps = options.task_steps
+    PROGRAMS["tasks"] = Template(PROGRAMS["tasks"]).substitute(steps=steps, check=steps+2, total=1000*steps)
     options.before = options.before.resolve(strict=True)
     options.after = options.after.resolve(strict=True)
     options.out = options.out.resolve(strict=True)

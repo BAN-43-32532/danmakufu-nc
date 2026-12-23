@@ -2355,49 +2355,57 @@ slow:
               if (auto const* trace = engine->native.lookup({pc, trips}, &engine->program)) {
                 std::array<ScriptValue*, Trace::registers> sources;
                 std::array<double, Trace::registers>       cells;
-                unsigned                                   k = 0;
-                for (; k < trace->size; ++k) {
-                  auto const& input = trace->inputs[k];
-                  auto*       owner = input.level ? current : first_using_environment;
-                  owner             = current->owner(input.level);
-                  if (!owner || input.slot >= owner->variables.length) break;
-                  auto* v    = &owner->variables.at[input.slot];
-                  sources[k] = v;
-                  if (input.index == Operand::scalar) {
-                    if (!v->numeric()) break;
-                    cells[k] = v->number();
-                  } else {
-                    if (!v->numbers() || input.index >= v->length_as_array()) break;
-                    cells[k] = v->index_as_array(input.index).number();
-                  }
-                }
-                if (k == trace->size) {
-                  // No side effects before all guards pass. Only identical
-                  // ready continuations operating entirely on globals may
-                  // share a register file, in descending scheduler order.
-                  unsigned run = trips;
-                  if (trace->suspend) {
-                    i->set(&real_descriptor, r - 1.);
-                    current->ip = index;
-                    run         = 1;
-                    if (trace->shared) {
-                      while (run < current_thread_index) {
-                        auto* next = threads[current_thread_index - run];
-                        if (next->sub != current->sub || next->ip != index || !next->stack.length) break;
-                        auto& count = next->stack.back();
-                        if (!count.numeric() || !(count.number() > 0.)) break;
-                        count.set(&real_descriptor, count.number() - 1.);
-                        ++run;
-                      }
+                // Each turn must validate its own captured cells before decrementing
+                // its counter. A previous task can change shared inputs.
+                auto                                       load = [&](environment* frame) {
+                  for (unsigned k = 0; k < trace->size; ++k) {
+                    auto const& input = trace->inputs[k];
+                    auto*       owner = frame->owner(input.level);
+                    if (!owner || input.slot >= owner->variables.length) return false;
+                    auto* v    = &owner->variables.at[input.slot];
+                    sources[k] = v;
+                    if (input.index == Operand::scalar) {
+                      if (!v->numeric()) return false;
+                      cells[k] = v->number();
+                    } else {
+                      if (!v->numbers() || input.index >= v->length_as_array()) return false;
+                      cells[k] = v->index_as_array(input.index).number();
                     }
                   }
-                  engine->native.execute(*trace, cells, run);
+                  return true;
+                };
+                auto execute = [&](unsigned turns) {
+                  engine->native.execute(*trace, cells, turns);
                   for (unsigned j = 0; j < trace->size; ++j) {
                     auto const& dest = trace->inputs[j];
                     if (!dest.written) continue;
                     if (dest.index == Operand::scalar) sources[j]->set(&real_descriptor, cells[j]);
                     else sources[j]->write_index(dest.index, ScriptValue(&real_descriptor, cells[j]));
                   }
+                };
+                if (load(current)) {
+                  unsigned run = trips;
+                  if (trace->suspend) {
+                    i->set(&real_descriptor, r - 1.);
+                    current->ip = index;
+                    run         = 1;
+                    // Only globals can share registers. Local traces share the entry
+                    // but commit each turn before reading the next task's inputs.
+                    if (!trace->shared) execute(1);
+                    if (trace->shared || (!observe && !traced)) {
+                      while (run < current_thread_index) {
+                        auto* next = threads[current_thread_index - run];
+                        if (next->sub != current->sub || next->ip != index || !next->stack.length) break;
+                        auto& count = next->stack.back();
+                        if (!count.numeric() || !(count.number() > 0.)) break;
+                        if (!trace->shared && (count.number() > static_cast<double>(UINT_MAX) || !load(next))) break;
+                        count.set(&real_descriptor, count.number() - 1.);
+                        if (!trace->shared) execute(1);
+                        ++run;
+                      }
+                    }
+                  }
+                  if (!trace->suspend || trace->shared) execute(run);
                   if constexpr (traced)
                     if (profile->native_hit) (*profile->native_hit)(static_cast<unsigned>(run));
                   if (trace->suspend) {

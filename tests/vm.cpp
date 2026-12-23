@@ -111,6 +111,33 @@ void execution(TypeRegistry& types, Cache cache) {
   check(!vm.get_error() && result.has_data() && result.as_real() == 16.);
 }
 
+auto task_order(TypeRegistry& types) -> std::vector<double> {
+  constexpr std::string_view source = R"(
+    let trace=0;
+    task Step(x,n){loop(n){trace=trace*10;trace+=x;x++;yield;}trace+=100;}
+    task Fence(){yield;trace=trace+7;yield;trace=trace*2;}
+    @Initialize{Step(1,2.5);Step(3,1);Step(2,3);Fence();Step(4,2);Step(5,3);}
+    @MainLoop{yield;}
+    @View{Capture(trace);}
+  )";
+  CompiledScript             code;
+  check(code.compile(types, source, functions, {}));
+  VirtualMachine vm(&code);
+  ScriptValue    result;
+  vm.data = &result;
+  vm.run();
+  vm.call("Initialize");
+  std::vector<double> values;
+  for (int frame = 0; frame < 5; ++frame) {
+    vm.call("MainLoop");
+    vm.call("View");
+    check(!vm.get_error() && result.has_data());
+    values.push_back(result.as_real());
+  }
+  check(values[0] != values[1] && values[3] == values[4]);
+  return values;
+}
+
 void vertex_writes(TypeRegistry& types, bool native) {
   struct State {
     unsigned            batches{};
@@ -334,6 +361,7 @@ int main() {
   TypeRegistry                 types;
   ordered_writes(types);
   vertex_writes(types, false);
+  auto const expected_tasks = task_order(types);
   conversions(types);
   lexical(types);
   errors(types);
@@ -350,6 +378,7 @@ int main() {
   runtime.options.mode = Jit::sync;
   ordered_writes(types);
   vertex_writes(types, true);
+  check(task_order(types) == expected_tasks);
   execution(types, {});
   DialectProfile changed;
   changed.syntax.slash_comments = false;
