@@ -9,6 +9,20 @@ import dnc.engine.core.utility;
 using engine::utility::PathProperty;
 
 namespace {
+struct Handle {
+  explicit Handle(HANDLE value = nullptr) noexcept: h(value) {}
+
+  Handle(Handle const&)            = delete;
+  Handle(Handle&&)                 = delete;
+  Handle& operator=(Handle const&) = delete;
+  Handle& operator=(Handle&&)      = delete;
+  HANDLE  h{};
+
+  ~Handle() {
+    if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h);
+  }
+};
+
 bool write_bytes(DWORD stream, std::string_view s) {
   auto h = GetStdHandle(stream);
   if (!h || h == INVALID_HANDLE_VALUE) return true;
@@ -58,5 +72,111 @@ auto launch() -> bool {
   CloseHandle(process.hThread);
   CloseHandle(process.hProcess);
   return true;
+}
+
+auto module_directory() -> std::wstring {
+  std::wstring dir(32768, L'\0');
+  auto const   length = GetModuleFileNameW(nullptr, dir.data(), DWORD(dir.size()));
+  if (!length || length >= dir.size()) return {};
+  dir.resize(dir.find_last_of(L"\\/", length) + 1);
+  return dir;
+}
+
+auto remove_files(std::wstring const& path, std::function_ref<bool(std::wstring_view)> matches, Removal& result)
+  -> void {
+  auto dir   = engine::io::extended_path(path);
+  auto attrs = GetFileAttributesW(dir.c_str());
+  if (attrs == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND) return;
+  if (
+    attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) || !(attrs & FILE_ATTRIBUTE_DIRECTORY)
+  ) {
+    ++result.failures;
+    return;
+  }
+  // Pin the directory against renames. Never traverse subdirectories or links.
+  HANDLE pin = CreateFileW(
+    dir.c_str(),
+    FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ | FILE_SHARE_WRITE,
+    nullptr,
+    OPEN_EXISTING,
+    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+    nullptr
+  );
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (
+    pin == INVALID_HANDLE_VALUE
+    || !GetFileInformationByHandle(pin, &info)
+    || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+  ) {
+    if (pin != INVALID_HANDLE_VALUE) CloseHandle(pin);
+    ++result.failures;
+    return;
+  }
+  WIN32_FIND_DATAW item{};
+  auto             find = FindFirstFileW(engine::io::extended_path(dir + L"\\*").c_str(), &item);
+  bool             keep = false;
+  if (find != INVALID_HANDLE_VALUE) {
+    do {
+      std::wstring_view name = item.cFileName;
+      if (name == L"." || name == L"..") continue;
+      if ((item.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !matches(name)) {
+        keep = true;
+        continue;
+      }
+      if (DeleteFileW(engine::io::extended_path(dir + L"\\" + item.cFileName).c_str())) {
+        ++result.files;
+        result.bytes += (static_cast<unsigned long long>(item.nFileSizeHigh) << 32) + item.nFileSizeLow;
+      } else ++result.failures;
+    } while (FindNextFileW(find, &item));
+    if (GetLastError() != ERROR_NO_MORE_FILES) ++result.failures;
+    FindClose(find);
+  } else if (GetLastError() != ERROR_FILE_NOT_FOUND) ++result.failures;
+  CloseHandle(pin);
+  if (!keep && !RemoveDirectoryW(dir.c_str()) && GetLastError() != ERROR_DIR_NOT_EMPTY) ++result.failures;
+}
+
+auto run(std::wstring const& dir, std::wstring const& exe, std::wstring args) -> std::optional<ProcessResult> {
+  SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+  Handle              input, output;
+  if (!CreatePipe(&input.h, &output.h, &sa, 0) || !SetHandleInformation(input.h, HANDLE_FLAG_INHERIT, 0)) return {};
+  Handle null{CreateFileW(
+    L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr
+  )};
+  if (null.h == INVALID_HANDLE_VALUE) return {};
+  STARTUPINFOW startup{};
+  startup.cb         = sizeof(startup);
+  startup.dwFlags    = STARTF_USESTDHANDLES;
+  startup.hStdOutput = startup.hStdError = output.h;
+  startup.hStdInput                      = null.h;
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(
+        engine::io::extended_path(exe).c_str(),
+        args.data(),
+        nullptr,
+        nullptr,
+        TRUE,
+        CREATE_NO_WINDOW,
+        nullptr,
+        dir.c_str(),
+        &startup,
+        &pi
+      ))
+    return {};
+  Handle process{pi.hProcess}, thread{pi.hThread};
+  if (!CloseHandle(std::exchange(output.h, nullptr))) return {};
+  std::string text;
+  char        buffer[1024]{};
+  DWORD       n = 0, code = 1;
+  for (;;) {
+    if (!ReadFile(input.h, buffer, sizeof buffer, &n, nullptr)) {
+      if (GetLastError() != ERROR_BROKEN_PIPE) return {};
+      break;
+    }
+    if (!n) break;
+    text.append(buffer, n);
+  }
+  if (WaitForSingleObject(process.h, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process.h, &code)) return {};
+  return ProcessResult{std::move(text), code};
 }
 }  // namespace desktop

@@ -1,10 +1,6 @@
-module;
-#include <SDL3/SDL_events.h>
-#include <SDL3/SDL_gamepad.h>
-#include <SDL3/SDL_init.h>
-
 module dnc.engine.platform;
 import std;
+import dnc.vendor.sdl;
 
 namespace engine::platform {
 auto InputState::on_key_down(std::size_t scan) -> void {
@@ -142,7 +138,7 @@ struct GamepadHub::Impl {
   ~Impl() {
     for (auto* pad: devices)
       if (pad) SDL_CloseGamepad(pad);
-    if (active) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    if (active) SDL_QuitSubSystem(sdl::init_gamepad);
   }
 
   auto refresh(InputState* input = nullptr, SDL_JoystickID removed_id = 0) -> void {
@@ -197,7 +193,7 @@ GamepadHub::~GamepadHub() = default;
 
 auto GamepadHub::initialize() -> status {
   if (impl_->active) return {};
-  if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) return std::unexpected(error::platform_unavailable);
+  if (!SDL_InitSubSystem(sdl::init_gamepad)) return std::unexpected(error::platform_unavailable);
   impl_->active = true;
   impl_->refresh();
   return {};
@@ -226,10 +222,10 @@ auto InputState::consume(SDL_Event const& event, GamepadHub& hub) -> void {
   case SDL_EVENT_MOUSE_BUTTON_DOWN:
   case SDL_EVENT_MOUSE_BUTTON_UP  : {
     auto const button = event.button.button;
-    if (button == SDL_BUTTON_LEFT) on_mouse_button(0, event.button.down);
-    else if (button == SDL_BUTTON_RIGHT) on_mouse_button(1, event.button.down);
-    else if (button == SDL_BUTTON_MIDDLE) on_mouse_button(2, event.button.down);
-    else if (button == SDL_BUTTON_X1 || button == SDL_BUTTON_X2) on_mouse_button(button - 1U, event.button.down);
+    if (button == sdl::button_left) on_mouse_button(0, event.button.down);
+    else if (button == sdl::button_right) on_mouse_button(1, event.button.down);
+    else if (button == sdl::button_middle) on_mouse_button(2, event.button.down);
+    else if (button == sdl::button_x1 || button == sdl::button_x2) on_mouse_button(button - 1U, event.button.down);
     break;
   }
   case SDL_EVENT_MOUSE_MOTION:

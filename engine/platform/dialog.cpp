@@ -4,12 +4,11 @@ module;
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
-#include <SDL3/SDL_clipboard.h>
-#include <SDL3/SDL_messagebox.h>
 // clang-format on
 
 module dnc.engine.platform;
 import std;
+import dnc.vendor.sdl;
 import dnc.engine.core.types;
 import dnc.engine.assets.unicode;
 
@@ -133,11 +132,11 @@ auto show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction {
     std::string const              copy(spec.copy_label.empty() ? "Copy Error" : spec.copy_label);
     std::string const              close(spec.close_label.empty() ? "Close" : spec.close_label);
     SDL_MessageBoxButtonData const buttons[]{
-      {                                                                                0, copy_error,  copy.c_str()},
-      {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,    IDCLOSE, close.c_str()}
+      {                                                                                  0, copy_error,  copy.c_str()},
+      {sdl::messagebox_button_returnkey_default | sdl::messagebox_button_escapekey_default,    IDCLOSE, close.c_str()}
     };
     std::string const        title(content.title);
-    SDL_MessageBoxData const box{SDL_MESSAGEBOX_ERROR, nullptr, title.c_str(), report.c_str(), 2, buttons, nullptr};
+    SDL_MessageBoxData const box{sdl::messagebox_error, nullptr, title.c_str(), report.c_str(), 2, buttons, nullptr};
     int                      selected{};
     if (SDL_ShowMessageBox(&box, &selected) && selected == copy_error)
       copy_report(static_cast<HWND>(spec.owner_hwnd), report);

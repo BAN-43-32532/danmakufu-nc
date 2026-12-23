@@ -1,8 +1,7 @@
-#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDL intrin.h extern C before import std;
 #define SDL_MAIN_USE_CALLBACKS 1
-#include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 import std;
+import dnc.vendor.sdl;
 import dnc.vendor.imgui;
 import dnc.engine.core.types;
 import dnc.engine.core.utility;
@@ -95,7 +94,7 @@ struct Session {
     cfg(config),
     view{model::ConfigModel::from_configuration(cfg), engine::config::choices(true), {}},
     window(target),
-    handle(SDL_GetPointerProperty(SDL_GetWindowProperties(target), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)) {}
+    handle(SDL_GetPointerProperty(SDL_GetWindowProperties(target), sdl::prop_window_win32_hwnd_pointer, nullptr)) {}
 
   auto theme() const -> model::ThemeMode {
     std::string_view preference = view.draft.graphics.at("ui_theme");
@@ -122,7 +121,7 @@ struct Session {
 
     // SDL drives live resize from a Win32 modal timer. Waiting inside AppIterate
     // pumps that same timer recursively until the thread runs out of stack.
-    if (!SDL_SetHintWithPriority(SDL_HINT_MAIN_CALLBACK_RATE, "waitevent", SDL_HINT_OVERRIDE)) return false;
+    if (!SDL_SetHintWithPriority(sdl::hint_main_callback_rate, "waitevent", SDL_HINT_OVERRIDE)) return false;
     theme_timer = SDL_AddTimer(1000, tick, nullptr);
     if (!theme_timer) return false;
     gui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -256,7 +255,7 @@ struct Session {
   auto draw() -> bool {
     int w{}, h{};
     if (!SDL_GetWindowSizeInPixels(window, &w, &h)) return false;
-    if (w <= 0 || h <= 0 || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) return true;
+    if (w <= 0 || h <= 0 || (SDL_GetWindowFlags(window) & sdl::window_minimized)) return true;
     if (w != width || h != height) {
       if (!output.visit([&](auto& renderer) {
         return renderer.resize(static_cast<unsigned>(w), static_cast<unsigned>(h));
@@ -296,12 +295,12 @@ struct Application {
     )
       engine::io::diagnostic("Config log unavailable\n");
     log.write("Initializing application.");
-    if (!SDL_Init(SDL_INIT_VIDEO)) return false;
+    if (!SDL_Init(sdl::init_video)) return false;
     window.reset(SDL_CreateWindow(
-      "Danmakufu: New Classic", 920, 688, SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE
+      "Danmakufu: New Classic", 920, 688, sdl::window_hidden | sdl::window_high_pixel_density | sdl::window_resizable
     ));
     if (!window || !size_window(window.get(), window_scale(window.get()), true)) return false;
-    SDL_SetWindowPosition(window.get(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    SDL_SetWindowPosition(window.get(), sdl::windowpos_centered, sdl::windowpos_centered);
     auto& ui = session.emplace(config, window.get());
     if (!ui.initialize() || !ui.draw() || !SDL_ShowWindow(window.get())) return false;
     ui.wake();

@@ -1,11 +1,6 @@
-module;
-#include <SDL3/SDL_clipboard.h>
-#include <SDL3/SDL_events.h>
-#include <SDL3/SDL_keyboard.h>
-#include <SDL3/SDL_mouse.h>
-
 module dnc.engine.graphics.overlay;
 import std;
+import dnc.vendor.sdl;
 import dnc.vendor.imgui;
 import dnc.engine.assets.unicode;
 

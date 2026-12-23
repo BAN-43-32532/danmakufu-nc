@@ -1,7 +1,6 @@
-module;
-#include <SDL3/SDL_stdinc.h>
 module dnc.engine.session.preload;
 import std;
+import dnc.vendor.sdl;
 import dnc.engine.assets.unicode;
 
 namespace engine::preload {

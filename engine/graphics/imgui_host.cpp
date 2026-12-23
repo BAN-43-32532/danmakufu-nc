@@ -1,10 +1,6 @@
-module;
-#include <SDL3/SDL_clipboard.h>
-#include <SDL3/SDL_events.h>
-#include <SDL3/SDL_filesystem.h>
-
 module dnc.engine.graphics.imgui_host;
 import std;
+import dnc.vendor.sdl;
 import dnc.vendor.imgui;
 
 namespace engine::imgui {
@@ -255,10 +251,10 @@ auto Host::event(SDL_Event const& e) -> bool {
   case SDL_EVENT_KEY_UP             :
   case SDL_EVENT_KEY_DOWN           : {
     auto k = key(e.key.scancode);
-    io.AddKeyEvent(ImGuiMod_Ctrl, (e.key.mod & SDL_KMOD_CTRL) != 0);
-    io.AddKeyEvent(ImGuiMod_Shift, (e.key.mod & SDL_KMOD_SHIFT) != 0);
-    io.AddKeyEvent(ImGuiMod_Alt, (e.key.mod & SDL_KMOD_ALT) != 0);
-    io.AddKeyEvent(ImGuiMod_Super, (e.key.mod & SDL_KMOD_GUI) != 0);
+    io.AddKeyEvent(ImGuiMod_Ctrl, (e.key.mod & sdl::kmod_ctrl) != 0);
+    io.AddKeyEvent(ImGuiMod_Shift, (e.key.mod & sdl::kmod_shift) != 0);
+    io.AddKeyEvent(ImGuiMod_Alt, (e.key.mod & sdl::kmod_alt) != 0);
+    io.AddKeyEvent(ImGuiMod_Super, (e.key.mod & sdl::kmod_gui) != 0);
     if (k != ImGuiKey_None) io.AddKeyEvent(k, e.type == SDL_EVENT_KEY_DOWN);
     return io.WantCaptureKeyboard && e.type == SDL_EVENT_KEY_DOWN;
   }
@@ -271,10 +267,10 @@ auto Host::event(SDL_Event const& e) -> bool {
   case SDL_EVENT_MOUSE_BUTTON_DOWN:
   case SDL_EVENT_MOUSE_BUTTON_UP  : {
     auto button = e.button.button;
-    int  n      = button == SDL_BUTTON_LEFT   ? 0
-                : button == SDL_BUTTON_RIGHT  ? 1
-                : button == SDL_BUTTON_MIDDLE ? 2
-                                              : int(button) - 1;
+    int  n      = button == sdl::button_left   ? 0
+                : button == sdl::button_right  ? 1
+                : button == sdl::button_middle ? 2
+                                               : int(button) - 1;
     io.AddMousePosEvent(e.button.x * state_->mouse_scale, e.button.y * state_->mouse_scale);
     if (n >= 0 && n < 5) io.AddMouseButtonEvent(n, e.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
     return io.WantCaptureMouse && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;

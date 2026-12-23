@@ -1,10 +1,5 @@
 module;
 #include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
-#include <SDL3/SDL_events.h>
-#include <SDL3/SDL_hints.h>
-#include <SDL3/SDL_init.h>
-#include <SDL3/SDL_keyboard.h>
-#include <SDL3/SDL_video.h>
 #ifdef _WIN32
 #  include <windows.h>
 // The IMM and TSF headers require Win32 handle declarations.
@@ -14,6 +9,7 @@ module;
 
 module dnc.engine.platform;
 import std;
+import dnc.vendor.sdl;
 
 namespace engine::platform {
 auto high_contrast() noexcept -> bool {
@@ -92,7 +88,7 @@ struct Window::Impl {
     if (initialized) CoUninitialize();
 #endif
     if (window) SDL_DestroyWindow(window);
-    if (video) SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    if (video) SDL_QuitSubSystem(sdl::init_video);
   }
 };
 
@@ -104,9 +100,9 @@ auto Window::operator=(Window&&) noexcept -> Window& = default;
 auto Window::open(WindowConfig const& config) -> status {
   if (impl_ || config.width <= 0 || config.height <= 0) return std::unexpected(error::invalid_argument);
   SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
-  SDL_SetHint(SDL_HINT_WINDOWS_RAW_KEYBOARD, "1");
+  SDL_SetHint(sdl::hint_windows_raw_keyboard, "1");
   impl_        = std::make_unique<Impl>();
-  impl_->video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+  impl_->video = SDL_InitSubSystem(sdl::init_video);
   if (!impl_->video) {
     impl_.reset();
     return std::unexpected(error::platform_unavailable);
@@ -125,7 +121,7 @@ auto Window::open(WindowConfig const& config) -> status {
   auto const width  = std::max(1, static_cast<int>(std::round(config.width * scale)));
   auto const height = std::max(1, static_cast<int>(std::round(config.height * scale)));
   impl_->window     = SDL_CreateWindow(
-    config.title.c_str(), width, height, SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN | config.flags
+    config.title.c_str(), width, height, sdl::window_high_pixel_density | sdl::window_hidden | config.flags
   );
   if (!impl_->window || !native_handle() || (config.fullscreen && !SDL_SetWindowFullscreen(impl_->window, true))) {
     impl_.reset();
@@ -159,7 +155,7 @@ auto Window::show() -> status {
 auto Window::toggle_fullscreen() -> status {
   if (!impl_) return std::unexpected(error::invalid_handle);
   auto* window = impl_->window;
-  if (!SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)))
+  if (!SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & sdl::window_fullscreen)))
     return std::unexpected(error::platform_unavailable);
   return {};
 }
@@ -167,7 +163,7 @@ auto Window::toggle_fullscreen() -> status {
 auto Window::native_handle() const -> void* {
   if (!impl_) return nullptr;
   auto const props = SDL_GetWindowProperties(impl_->window);
-  return props ? SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr) : nullptr;
+  return props ? SDL_GetPointerProperty(props, sdl::prop_window_win32_hwnd_pointer, nullptr) : nullptr;
 }
 
 auto Window::display_id() const -> std::uint32_t { return impl_ ? SDL_GetDisplayForWindow(impl_->window) : 0; }

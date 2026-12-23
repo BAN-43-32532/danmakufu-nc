@@ -2,8 +2,6 @@ module;
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 #  include <immintrin.h>
 #endif
-#include <SDL3/SDL_init.h>
-#include <SDL3/SDL_video.h>
 #ifdef _WIN32
 #  include <dwmapi.h>
 #  include <windows.h>
@@ -11,6 +9,7 @@ module;
 
 module dnc.engine.platform;
 import std;
+import dnc.vendor.sdl;
 
 namespace engine::platform {
 namespace {
@@ -312,7 +311,7 @@ auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSamp
 auto display_rate(DisplayQuery query) -> DisplayRate {
   auto const [tick_hz, display_id] = query;
   double hz                        = 60;
-  if (SDL_WasInit(SDL_INIT_VIDEO)) {
+  if (SDL_WasInit(sdl::init_video)) {
     auto const id = display_id ? display_id : SDL_GetPrimaryDisplay();
     if (auto const* mode = id ? SDL_GetCurrentDisplayMode(id) : nullptr; mode && mode->refresh_rate > 0)
       hz = mode->refresh_rate;

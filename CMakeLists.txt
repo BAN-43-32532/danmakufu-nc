@@ -171,7 +171,7 @@ target_link_libraries(dnc_engine PRIVATE bcrypt shell32 spdlog llfio "$<$<PLATFO
 target_sources(dnc_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrappers FILES
  third_party/wrappers/llfio.cppm third_party/wrappers/spdlog.cppm third_party/wrappers/sdl.cppm
- third_party/wrappers/imgui.cppm third_party/wrappers/deflate.cppm third_party/wrappers/codecs.cppm
+ third_party/wrappers/imgui.cppm third_party/wrappers/deflate.cppm third_party/wrappers/codecs.cppm third_party/wrappers/vulkan.cppm
  engine/platform/config_text.cppm engine/platform/config_ui.cppm
  engine/graphics/com.cppm engine/graphics/builtin.cppm engine/graphics/vk_instance.cppm engine/graphics/spirv.cppm
  engine/platform/update.cppm engine/sim/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/render_types.cppm engine/stg/actors.cppm engine/stg/data.cppm engine/stg/shots.cppm engine/stg/replay.cppm engine/stg/metadata.cppm engine/stg/controller.cppm
@@ -207,8 +207,11 @@ target_sources(dnc_engine
         engine/session/dx_objects.cpp
         engine/core/config.cpp engine/platform/input_map.cpp engine/core/utility.cpp engine/core/record.cpp
         engine/session/render_objects.cpp engine/script/client.cpp engine/core/runtime.cpp engine/assets/layout.cpp engine/graphics/shader_state.cpp engine/assets/elfreina.cpp engine/stg/session.cpp engine/script/file.cpp engine/session/scene.cpp engine/session/geometry.cpp engine/session/render_session.cpp engine/session/preload.cpp engine/assets/image.cpp engine/graphics/probe.cpp engine/graphics/layout.cpp engine/graphics/overlay.cpp engine/graphics/imgui_host.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/assets/text.cpp engine/graphics/shader.cpp
-        engine/graphics/spirv.cpp engine/graphics/shader_cache.cpp engine/graphics/shader_validate.cpp)
+        engine/graphics/vk_instance.cpp engine/graphics/spirv.cpp engine/graphics/shader_cache.cpp engine/graphics/shader_validate.cpp)
 target_include_directories(dnc_engine SYSTEM PRIVATE third_party/xsimd/include)
+set_property(SOURCE third_party/wrappers/sdl.cppm app/config/main.cpp app/dnc/main.cpp
+    tests/config_ui.cpp tests/session.cpp
+    APPEND PROPERTY COMPILE_OPTIONS "-isystem${PROJECT_SOURCE_DIR}/third_party/sdl3/include")
 set(isa_scalar -fno-tree-vectorize)
 set(isa_sse2 -msse2)
 set(isa_sse41 -msse4.1)
@@ -247,14 +250,14 @@ foreach(isa IN ITEMS scalar sse2 sse41 avx2 avx512)
 endforeach()
 set_source_files_properties(engine/assets/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/assets/text.cpp engine/graphics/shader.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
-set_source_files_properties(engine/graphics/vk_instance.cppm engine/graphics/probe.cpp engine/graphics/vulkan.cpp
+set_source_files_properties(third_party/wrappers/vulkan.cppm engine/graphics/vk_instance.cpp engine/graphics/probe.cpp engine/graphics/vulkan.cpp
     PROPERTIES COMPILE_OPTIONS "-isystem${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/src/video/khronos")
 set_source_files_properties(engine/core/jobs.cpp PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 target_compile_definitions(dnc_engine
     PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:NOMINMAX;WIN32_LEAN_AND_MEAN>"
     PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
-target_link_libraries(dnc_engine PRIVATE core_math deflate d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi SDL3::SDL3-static
+target_link_libraries(dnc_engine PRIVATE core_math deflate d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi "$<LINK_ONLY:SDL3::SDL3-static>"
     # Resolve GCC TLS and unwind helpers before the implicit dynamic pthread import.
     -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnc_apply_engine_checks(dnc_engine)
@@ -282,7 +285,7 @@ endforeach()
 target_link_libraries(dnc_overlay_test PRIVATE SDL3::SDL3-static)
 add_executable(dnc_config_ui_test tests/config_ui.cpp app/config/view.cpp)
 target_sources(dnc_config_ui_test PRIVATE FILE_SET CXX_MODULES FILES app/config/view.cppm)
-target_link_libraries(dnc_config_ui_test PRIVATE dnc_engine SDL3::SDL3-static imgui)
+target_link_libraries(dnc_config_ui_test PRIVATE dnc_engine imgui)
 target_link_options(dnc_config_ui_test PRIVATE -static-libgcc -static-libstdc++)
 dnc_test_link(dnc_config_ui_test)
 dnc_apply_engine_checks(dnc_config_ui_test)
@@ -367,7 +370,7 @@ file(CONFIGURE OUTPUT dnc.specs CONTENT "@end_files@\n\n" @ONLY)
 target_link_options(dnc_config PRIVATE "$<$<CONFIG:Release>:-Os>")
 target_sources(dnc_config PRIVATE FILE_SET CXX_MODULES FILES
     app/config/platform.cppm app/config/cache.cppm app/config/view.cppm app/config/cli.cppm)
-target_link_libraries(dnc_config PRIVATE dnc_engine SDL3::SDL3-static imgui)
+target_link_libraries(dnc_config PRIVATE dnc_engine imgui)
 target_compile_definitions(dnc_config PRIVATE WIN32 _WINDOWS UNICODE _UNICODE NOMINMAX)
 target_compile_options(dnc_config PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wshadow;-Wconversion;-Werror>")
 function(dnc_version_resource target description)
