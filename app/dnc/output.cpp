@@ -1,4 +1,11 @@
-#include "app.hpp"
+module dnc.app;
+import std;
+import dnc.app.platform;
+import dnc.app.diagnostics;
+import dnc.engine.stg.game;
+import dnc.engine.session;
+import dnc.engine.session.render_session;
+import dnc.engine.core.utility;
 
 bool Application::start_audio() {
   rt::SoundEvents events;
@@ -97,17 +104,16 @@ void Application::begin(bool clear) {
 void Application::end(bool snapshot, bool display) {
   if (graphics.target) return;
   if (snapshot) {
-    SYSTEMTIME n{};
-    GetLocalTime(&n);
-    auto name = std::format(
+    auto const n    = desktop::local_time();
+    auto       name = std::format(
       L"screenshot-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}.bmp",
-      n.wYear,
-      n.wMonth,
-      n.wDay,
-      n.wHour,
-      n.wMinute,
-      n.wSecond,
-      n.wMilliseconds
+      n.year,
+      n.month,
+      n.day,
+      n.hour,
+      n.minute,
+      n.second,
+      n.millisecond
     );
     if (!capture(graphics.canvas, PathProperty::get_module_directory() + name)) warn(L"Screenshot failed");
   }

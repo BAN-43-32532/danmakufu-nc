@@ -1,13 +1,8 @@
-#pragma once
-#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
-#include <windows.h>
-
-// The common controls require the Win32 type declarations above.
-#include <commctrl.h>
-#include <mmsystem.h>
-
-#include "diagnostics.hpp"
-#include "resource.h"
+export module dnc.app;
+import dnc.app.diagnostics;
+import dnc.app.platform;
+import dnc.vendor.sdl;
+import dnc.engine.stg.game;
 import std;
 import dnc.engine.session;
 import dnc.engine.core.config;
@@ -34,31 +29,32 @@ using engine::stg::ScriptInformation;
 using System = game::StgSystemController;
 Step release_step(engine::session::EngineCore&);
 bool claim(engine::session::EngineCore&, Step);
-void output(std::string_view);
+using desktop::output;
+bool precompile(std::string_view input, bool both);
 using Level = engine::log::Level;
 
-struct Journal {
+export struct Journal {
   engine::log::FileLog* sink{};
   std::mutex            gate;
   std::wstring          problem;
   bool                  headless{};
-  HWND                  window{};
+  void*                 window{};
   void                  write(std::wstring const&, Level = Level::info, bool script = false) const;
   void                  report(std::wstring const&);
   std::wstring          take();
   bool                  dialog(std::wstring const&);
 };
 
-extern Journal journal;
+export extern Journal journal;
 
 inline void warn(std::wstring const& s) { journal.write(s, Level::warn); }
 
-bool               mount(rt::VfsHost&, std::wstring const&, std::uint64_t* epoch = nullptr);
-rt::ClientServices client_services(rt::VfsHost&);
+export bool               mount(rt::VfsHost&, std::wstring const&, std::uint64_t* epoch = nullptr);
+export rt::ClientServices client_services(rt::VfsHost&);
 
 struct Menu;
 
-struct Application {
+export struct Application {
   void                                                                dump_projected_layers(std::wstring const&);
   unsigned                                                            task_count() const;
   engine::session::EngineCore&                                        core;
@@ -78,20 +74,16 @@ struct Application {
   rt::MeshCatalog                                                     meshes;
   rt::TextHost                                                        glyphs;
 
-  struct RemoveFont {
-    void operator()(void* h) const noexcept { RemoveFontMemResourceEx(h); }
-  };
-
-  std::map<std::wstring, std::unique_ptr<void, RemoveFont>> fonts;
-  std::unique_ptr<rt::SoundCatalog>                         sounds;
-  long                                                      last_error{};
-  bool                                                      lifetime = telemetry::enabled(L"DNH_AUDIO_LIFETIME");
-  game::Services                                            api;
-  game::SessionScope                                        scope{api};
-  game::Counters                                            counters;
-  game::Trace                                               trace;
-  std::optional<telemetry::Measure>                         measure;
-  std::shared_ptr<System>                                   system;
+  std::map<std::wstring, desktop::Font> fonts;
+  std::unique_ptr<rt::SoundCatalog>     sounds;
+  long                                  last_error{};
+  bool                                  lifetime = telemetry::enabled(L"DNH_AUDIO_LIFETIME");
+  game::Services                        api;
+  game::SessionScope                    scope{api};
+  game::Counters                        counters;
+  game::Trace                           trace;
+  std::optional<telemetry::Measure>     measure;
+  std::shared_ptr<System>               system;
 
   std::unique_ptr<Menu> menu;
   void                  clear_menu() noexcept;
@@ -116,7 +108,7 @@ struct Application {
   void         work();
   void         paint_scene();
   void         render();
-  bool         start(HWND);
+  bool         start(void*);
   bool         iterate();
   void         finish();
   void         reset_input();
@@ -141,7 +133,7 @@ struct Application {
   std::shared_ptr<engine::preload::GpuEffect> shader(std::wstring const&, std::string const* text = nullptr);
   engine::dx::TextGeometry layout(std::wstring const&, engine::text::LayoutOptions const&, unsigned depth = 0);
   bool                     install(std::wstring const&);
-  HWND                     main_window{};
+  void*                    main_window{};
   bool                     screenshot{}, initial_screen{true};
 
   bool                                 sampling{};
@@ -162,6 +154,13 @@ struct Application {
   std::vector<int>                     checkpoints;
   int                                  stage_seed{}, stage_limit = 0, max_shots = 0, sampled_frame = 0;
   std::uint64_t                        input_hash = 14695981039346656037ULL;
-  DWORD                                started    = 0;
+  std::uint32_t                        started    = 0;
   std::map<int, int>                   keys, stage_keys;
 };
+
+export namespace executor {
+auto init(void** state, int argc, char** argv) -> SDL_AppResult;
+auto event(void* state, SDL_Event* input) -> SDL_AppResult;
+auto iterate(void* state) -> SDL_AppResult;
+auto quit(void* state) -> void;
+}  // namespace executor

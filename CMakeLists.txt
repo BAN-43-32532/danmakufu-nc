@@ -323,8 +323,8 @@ set(executor app/dnc)
 set(fingerprint "${PROJECT_BINARY_DIR}/dnc_version.h")
 add_custom_target(dnc_version COMMAND python "${PROJECT_SOURCE_DIR}/tools/version.py" "${fingerprint}"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" BYPRODUCTS "${fingerprint}" VERBATIM)
-set_property(SOURCE ${executor}/main.cpp APPEND PROPERTY COMPILE_OPTIONS "-include${fingerprint}")
-set_property(SOURCE ${executor}/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+set_property(SOURCE ${executor}/session.cpp APPEND PROPERTY COMPILE_OPTIONS "-include${fingerprint}")
+set_property(SOURCE ${executor}/session.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     "DNC_ENGINE_VERSION=\"${DNC_VERSION_TAG}\""
     "DNC_BUILD_CONFIG=\"$<IF:$<BOOL:${DNH_ENABLE_UBSAN}>,UBSan,$<CONFIG>> LTO=$<IF:$<OR:$<CONFIG:Release>,$<BOOL:${DNH_ENABLE_LTO}>>,ON,OFF> UBSan=${DNH_ENABLE_UBSAN}\"")
 set(config app/config)
@@ -335,10 +335,21 @@ add_executable(dnc_asset_audit EXCLUDE_FROM_ALL tests/assets.cpp)
 target_link_libraries(dnc_asset_audit PRIVATE dnc_engine bcrypt deflate)
 target_link_options(dnc_asset_audit PRIVATE -static-libgcc -static-libstdc++)
 
-add_executable(dnc_adapters_test tests/ecs.cpp
-    ${executor}/app.cpp ${executor}/assets.cpp ${executor}/menu.cpp ${executor}/frame.cpp ${executor}/output.cpp)
-target_include_directories(dnc_adapters_test PRIVATE ${executor})
-target_link_libraries(dnc_adapters_test PRIVATE dnc_engine SDL3::SDL3-static winmm comctl32 gdi32 shlwapi psapi)
+add_library(dnc_app STATIC)
+add_dependencies(dnc_app dnc_version)
+target_sources(dnc_app
+    PUBLIC FILE_SET CXX_MODULES BASE_DIRS ${executor} FILES
+        ${executor}/platform.cppm ${executor}/diagnostics.cppm ${executor}/app.cppm
+    PRIVATE ${executor}/platform.cpp ${executor}/app.cpp ${executor}/assets.cpp ${executor}/menu.cpp
+        ${executor}/frame.cpp ${executor}/output.cpp ${executor}/precompile.cpp ${executor}/session.cpp)
+target_link_libraries(dnc_app PUBLIC dnc_engine PRIVATE winmm gdi32 shlwapi psapi)
+target_compile_definitions(dnc_app PRIVATE WIN32 _WINDOWS UNICODE _UNICODE _WIN32_WINNT=0x0A00)
+target_compile_options(dnc_app PRIVATE -Werror)
+dnc_apply_engine_checks(dnc_app)
+
+# Only the lifecycle checkpoints vary for the fault-injection test.
+add_executable(dnc_adapters_test tests/ecs.cpp ${executor}/lifecycle.cpp)
+target_link_libraries(dnc_adapters_test PRIVATE dnc_app)
 target_link_options(dnc_adapters_test PRIVATE -static-libgcc -static-libstdc++)
 dnc_test_link(dnc_adapters_test)
 dnc_apply_engine_checks(dnc_adapters_test)
@@ -351,9 +362,9 @@ target_link_libraries(dnc_asset_audit PRIVATE dnc_test_files)
 foreach(name IN ITEMS adapters audio ecs graphics jobs log resources script shader update vulkan)
     target_link_libraries(dnc_${name}_test PRIVATE dnc_test_files)
 endforeach()
-target_link_libraries(dnc_script_test PRIVATE dnc_engine winmm quadmath)
+target_link_libraries(dnc_script_test PRIVATE dnc_app quadmath)
 
-file(GLOB executor_sources CONFIGURE_DEPENDS ${executor}/*.cpp)
+set(executor_sources ${executor}/main.cpp ${executor}/lifecycle.cpp)
 file(GLOB config_sources CONFIGURE_DEPENDS ${config}/*.cpp)
 add_executable(dnc WIN32 ${executor_sources} ${executor}/dnc.rc)
 add_executable(dnc_config WIN32 ${config_sources} ${config}/DnhConfig.rc
@@ -385,14 +396,11 @@ add_dependencies(dnc_config_ui_test dnc_config)
 
 # Use the same SDL callbacks in-process, without SDL's generated main.
 add_executable(dnc_session_test tests/session.cpp ${executor_sources})
-add_dependencies(dnc dnc_version)
-add_dependencies(dnc_session_test dnc_version)
-target_include_directories(dnc_session_test PRIVATE ${executor})
 target_compile_definitions(dnc_session_test PRIVATE DNH_SESSION_TEST SDL_MAIN_NOIMPL)
 foreach(target IN ITEMS dnc dnc_session_test)
     target_compile_definitions(${target} PRIVATE WIN32 _WINDOWS UNICODE _UNICODE _WIN32_WINNT=0x0A00)
     target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wshadow;-Wconversion;-Werror>")
-    target_link_libraries(${target} PRIVATE dnc_engine SDL3::SDL3-static winmm comctl32 gdi32 shlwapi psapi)
+    target_link_libraries(${target} PRIVATE dnc_app)
 endforeach()
 target_link_options(dnc_session_test PRIVATE -static-libgcc -static-libstdc++)
 
@@ -400,7 +408,7 @@ dnc_test_link(dnc_asset_audit)
 dnc_test_link(dnc_session_test)
 
 # Production links consume GIMPLE, while tests can link the ordinary object code.
-foreach(target IN ITEMS SDL3-static ogg vorbis dr_mp3 deflate core_math spdlog llfio dnc_engine)
+foreach(target IN ITEMS SDL3-static ogg vorbis dr_mp3 deflate core_math spdlog llfio dnc_engine dnc_app)
     set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
     target_compile_options(${target} PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffat-lto-objects>")
 endforeach()

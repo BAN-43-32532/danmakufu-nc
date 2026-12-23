@@ -1,105 +1,18 @@
-#include "app.hpp"
+module dnc.app;
+import std;
+import dnc.app.platform;
+import dnc.app.diagnostics;
+import dnc.engine.stg.game;
+import dnc.engine.session;
+import dnc.engine.session.render_session;
+import dnc.engine.core.utility;
 
-namespace {
-using Request = engine::dx::ImageRequest;
-
-int units(std::wstring_view text) {
-  if (text.empty() || text.size() > INT_MAX / 2) return 0;
-  std::vector<WORD> flags(text.size());
-  if (!GetStringTypeExW(0, CT_CTYPE3, text.data(), static_cast<int>(text.size()), flags.data())) return 0;
-  return static_cast<int>(text.size() * 2)
-       - static_cast<int>(std::ranges::count_if(flags, [](WORD w) { return (w & C3_HALFWIDTH) != 0; }));
-}
-
-struct ReleaseFace {
-  void operator()(HFONT h) const noexcept { DeleteObject(h); }
-};
-
-struct ReleaseDCHandle {
-  void operator()(HDC dc) const noexcept { ReleaseDC(nullptr, dc); }
-};
-
-struct Metrics {
-  LOGFONTW                                                     spec{};
-  std::unique_ptr<std::remove_pointer_t<HDC>, ReleaseDCHandle> dc{GetDC(nullptr)};
-  std::unique_ptr<std::remove_pointer_t<HFONT>, ReleaseFace>   face;
-
-  explicit Metrics(engine::text::FontStyle const& f):
-    spec{
-      f.height,
-      f.width,
-      f.escapement,
-      f.orientation,
-      f.weight,
-      f.italic,
-      f.underline,
-      f.strike,
-      f.charset,
-      f.output,
-      f.clip,
-      f.quality,
-      f.pitch,
-      {}
-    } {
-    std::ranges::copy(f.family | std::views::take(LF_FACESIZE - 1), spec.lfFaceName);
-  }
-
-  HGDIOBJ select(int height) {
-    if (!dc) return nullptr;
-    if (!face || height != spec.lfHeight) {
-      spec.lfHeight = height;
-      face.reset(CreateFontIndirectW(&spec));
-    }
-    return face ? SelectObject(dc.get(), face.get()) : nullptr;
-  }
-
-  engine::text::Extent run(std::wstring_view s, int height) {
-    SIZE extent{};
-    if (auto old = select(height)) {
-      if (
-        s.size() <= INT_MAX
-        && !s.empty()
-        && !GetTextExtentPoint32W(dc.get(), s.data(), static_cast<int>(s.size()), &extent)
-      )
-        extent = {};
-      SelectObject(dc.get(), old);
-    }
-    return {static_cast<int>(extent.cx), static_cast<int>(extent.cy)};
-  }
-
-  std::optional<rt::GlyphMetrics> glyph(engine::text::GlyphCacheKey const& k) {
-    auto old = select(k.font.height);
-    if (!old) return {};
-    TEXTMETRICW  tm{};
-    GLYPHMETRICS gm{};
-    MAT2         mat{
-      {0, 1},
-      {0, 0},
-      {0, 0},
-      {0, 1}
-    };
-    auto ok = GetTextMetricsW(dc.get(), &tm);
-    auto n  = k.code > 0xffff ? GDI_ERROR : GetGlyphOutlineW(dc.get(), k.code, GGO_METRICS, &gm, 0, nullptr, &mat);
-    if (n == GDI_ERROR) n = GetGlyphOutlineW(dc.get(), 0, GGO_METRICS | GGO_GLYPH_INDEX, &gm, 0, nullptr, &mat);
-    SelectObject(dc.get(), old);
-    if (!ok || n == GDI_ERROR) return {};
-    return rt::GlyphMetrics{
-      engine::text::clamp_pixel(static_cast<std::int64_t>(tm.tmHeight) - tm.tmInternalLeading), gm.gmCellIncX
-    };
-  }
-};
-}  // namespace
+namespace { using Request = engine::dx::ImageRequest; }  // namespace
 
 engine::dx::TextGeometry
 Application::layout(std::wstring const& text, engine::text::LayoutOptions const& spec, unsigned depth) {
   engine::dx::TextGeometry result;
-  Metrics                  metrics(spec.font);
-  result.info =
-    engine::text::layout_text(text, spec, [&](auto run, int height) { return metrics.run(run, height); }, units);
-  if (!result.info.diagnostic.empty()) journal.report(result.info.diagnostic);
-  result.batch = glyphs.build(graphics, result.info, spec, [&](auto const& k) {
-    return metrics.glyph(k);
-  }, [&](engine::text::Placement glyph, rt::TextBatch& batch) {
+  auto                     append_ruby = [&](engine::text::Placement glyph, rt::TextBatch& batch) {
     if (depth >= 32) {
       journal.report(L"Ruby nesting limit exceeded");
       return;
@@ -109,7 +22,7 @@ Application::layout(std::wstring const& text, engine::text::LayoutOptions const&
     opt.width       = spec.width;
     opt.spacing     = glyph.pitch;
     opt.leading     = glyph.leading;
-    opt.font.weight = FW_BOLD;
+    opt.font.weight = desktop::bold;
     opt.font.italic = opt.font.underline = 0;
     opt.font.height                      = glyph.size;
     opt.font.thickness                  /= 2;
@@ -117,6 +30,11 @@ Application::layout(std::wstring const& text, engine::text::LayoutOptions const&
     opt.top                              = glyph.y;
     auto ruby                            = layout(std::wstring(glyph.ruby), opt, depth + 1);
     batch.sprites.append_range(ruby.batch.sprites | std::views::as_rvalue);
+  };
+  desktop::with_metrics(spec.font, [&](engine::text::Measure run, desktop::MeasureGlyph glyph) {
+    result.info = engine::text::layout_text(text, spec, run, desktop::units);
+    if (!result.info.diagnostic.empty()) journal.report(result.info.diagnostic);
+    result.batch = glyphs.build(graphics, result.info, spec, glyph, append_ruby);
   });
   return result;
 }
@@ -148,10 +66,7 @@ bool Application::install(std::wstring const& name) {
   }
   std::vector<std::byte> bytes(static_cast<std::size_t>(source->size()));
   if (source->read(bytes) != bytes.size()) return false;
-  DWORD                             count{};
-  std::unique_ptr<void, RemoveFont> handle(
-    AddFontMemResourceEx(bytes.data(), static_cast<DWORD>(bytes.size()), nullptr, &count)
-  );
+  auto handle = desktop::install_font(bytes);
   if (!handle || !graphics.atlas.install_font(bytes)) {
     warn(L"Cannot register font " + path);
     return false;
@@ -225,7 +140,7 @@ std::shared_ptr<engine::preload::GpuEffect> Application::shader(std::wstring con
 }
 
 void Application::connect_assets() {
-  api.units.emplace(units);
+  api.units.emplace(desktop::units);
   api.image.emplace([this](auto const& path, Request request) { return image(path, request); });
   api.sound.emplace([this](auto const& name, bool create) -> rt::Player {
     if (name.empty()) return {};

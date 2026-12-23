@@ -1,4 +1,12 @@
-#include "app.hpp"
+import dnc.app;
+import dnc.app.platform;
+import dnc.engine.core.utility;
+import dnc.engine.core.config;
+import dnc.engine.core.runtime;
+import dnc.engine.session.vfs_host;
+import dnc.engine.session.render_session;
+import dnc.engine.session.input;
+import dnc.engine.audio.sound;
 import std;
 import dnc.tests.fixture;
 import dnc.engine.session;
@@ -6,8 +14,14 @@ import dnc.engine.assets.image;
 import dnc.engine.session.preload;
 import dnc.engine.sim.ecs;
 import dnc.engine.stg.game;
+import dnc.engine.script.vm;
+import dnc.engine.assets.unicode;
 import dnc.engine.core.math;
-#undef get_object
+using desktop::output;
+using engine::utility::PathProperty;
+using engine::config::Configuration;
+namespace rt = engine::runtime;
+namespace gfx = engine::graphics;
 namespace game      = engine::stg::game;
 namespace collision = engine::collision;
 using DxSoundObject = engine::dx::Sound;
@@ -50,7 +64,7 @@ void sound_bridge(Application& app) {
 
   auto& sink = app.core.context.log;
   auto  log_file =
-    std::filesystem::temp_directory_path() / ("dnc_adapters_" + std::to_string(GetCurrentProcessId()) + ".log");
+    std::filesystem::temp_directory_path() / ("dnc_adapters_" + std::to_string(test_files::process_id()) + ".log");
   check(sink.open(log_file).has_value());
   journal.sink        = &sink;
   auto       listener = sink.add_sink([&](engine::log::Record const& event) {
@@ -61,7 +75,7 @@ void sound_bridge(Application& app) {
   auto const file     = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
   check(!mount(files, file.wstring()) && sink.flush() && log.archive_errors == 1);
   auto const copy =
-    std::filesystem::temp_directory_path() / ("bridge_" + std::to_string(GetCurrentProcessId()) + ".wav");
+    std::filesystem::temp_directory_path() / ("bridge_" + std::to_string(test_files::process_id()) + ".wav");
   check(std::filesystem::copy_file(file, copy, std::filesystem::copy_options::overwrite_existing));
   auto const a = file.generic_wstring(), b = copy.generic_wstring();
   {
@@ -79,7 +93,7 @@ void sound_bridge(Application& app) {
     auto old = survivor.get_player();
     check(!old->is_voice_playing() && !old->start_voice_playback());
     auto fresh = player_for(a);
-    check(fresh != NULL && fresh != old && fresh->start_voice_playback());
+    check(fresh != nullptr && fresh != old && fresh->start_voice_playback());
     fresh->mark_for_deletion();
   }
   {
@@ -96,7 +110,7 @@ void sound_bridge(Application& app) {
     check(first->is_voice_playing() && !second->is_voice_playing());
     DxSoundObject other;
     other.device = &device;
-    check(other.load(a) && !other.load(L"") && other.get_player() == NULL && first->is_voice_playing());
+    check(other.load(a) && !other.load(L"") && other.get_player() == nullptr && first->is_voice_playing());
     first->mark_for_deletion();
   }
   std::shared_ptr<Manager> manager = std::make_unique<Manager>();
@@ -137,7 +151,7 @@ void sound_bridge(Application& app) {
   auto hold    = script.get_object(live);
   auto current = player_for(a);
   script.Func_ObjSound_Play(live);
-  manager->delete_reserved_sound(NULL);
+  manager->delete_reserved_sound(nullptr);
   manager->delete_reserved_sound(player);
   check(manager->pending() == 1);
   script.work_object();
@@ -156,11 +170,11 @@ void sound_bridge(Application& app) {
   script.Func_ObjPrimitive_SetTexture(prim, empty);
   check(manager->sprite_row(sprite).get_texture() == textures.missing);
   auto texture = script.get_object_pointer(prim)->prim_part()->get_texture();
-  check(texture != NULL && !texture->shared_data() && !script.paths());
+  check(texture != nullptr && !texture->shared_data() && !script.paths());
   script.Func_ObjPrimitive_SetTexture(prim, script.create_real_value(0));
   check(script.paths() == 1 && script.raw() == script.create_real_value(0).as_string() && !script.raw().empty());
   script.Func_ObjPrimitive_SetTexture(sprite, empty);
-  check(script.paths() == 1 && player_for(L"") == NULL);
+  check(script.paths() == 1 && player_for(L"") == nullptr);
   check(!script.Func_LoadTexture(L"") && !script.Func_LoadTextureInLoadThread(L""));
   check(!script.Func_LoadSound(L"") && !script.Func_InstallFont(L""));
   check(!script.Func_ObjSound_Load(vm, script.Func_ObjSound_Create(), L"").as_boolean());
@@ -172,7 +186,7 @@ void sound_bridge(Application& app) {
   check(!manager->pending() && !log.roots && PathProperty::get_unique(L"").empty());
   script.clear_object();
   independent->mark_for_deletion();
-  independent = NULL;
+  independent = nullptr;
   app.update_audio();
   check(bool(sink.flush()));
   sink.remove_sink(listener);
@@ -208,7 +222,7 @@ void check_texture_bindings(Application& app) {
     return objects.sprite_row(id).get_texture();
   };
 
-  auto path  = std::filesystem::temp_directory_path() / ("texture_" + std::to_string(GetCurrentProcessId()) + ".bmp");
+  auto path  = std::filesystem::temp_directory_path() / ("texture_" + std::to_string(test_files::process_id()) + ".bmp");
   auto bytes = engine::image::encode_bmp({4, 2, std::vector<std::uint8_t>(32, 255)});
   check(bool(bytes));
   test_files::write(path, std::as_bytes(std::span(*bytes)));
@@ -550,7 +564,7 @@ void session_test_script_and_fps() {
   } mgr;
 
   auto path =
-    std::filesystem::temp_directory_path() / (L"dnh_bg_close_" + std::to_wstring(GetCurrentProcessId()) + L".dnh");
+    std::filesystem::temp_directory_path() / (L"dnh_bg_close_" + std::to_wstring(test_files::process_id()) + L".dnh");
 
   struct Cleanup {
     std::filesystem::path p;
@@ -562,12 +576,7 @@ void session_test_script_and_fps() {
   } rm{path};
 
   auto run_case = [&](char const* src, int type, auto&& on_pause, double expected) {
-    HANDLE h = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    check(h != INVALID_HANDLE_VALUE);
-    DWORD            written = 0;
-    std::string_view sv(src);
-    check(::WriteFile(h, sv.data(), static_cast<DWORD>(sv.size()), &written, nullptr) != 0 && written == sv.size());
-    ::CloseHandle(h);
+    test_files::write(path, std::string_view(src));
     Gate                         gate;
     std::shared_ptr<ProbeScript> script = std::make_unique<ProbeScript>(gate, type);
     script->set_script_manager(&mgr);
@@ -585,7 +594,7 @@ void session_test_script_and_fps() {
     check(
       !gate.main_ran
       && gate.final_ran
-      && mgr.get_script(id) == NULL
+      && mgr.get_script(id) == nullptr
       && mgr.is_close_script(id)
       && mgr.get_script_result(id).as_real() == expected
     );

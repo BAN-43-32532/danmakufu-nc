@@ -5,7 +5,9 @@
 import std;
 import dnc.engine.assets.unicode;
 import dnc.tests.fixture;
-#include "../app/dnc/diagnostics.hpp"
+import dnc.app.diagnostics;
+import dnc.engine.core.types;
+import dnc.engine.stg.game;
 import dnc.engine.script;
 import dnc.engine.script.host;
 import dnc.engine.core.jobs;

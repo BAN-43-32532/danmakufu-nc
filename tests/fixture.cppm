@@ -6,6 +6,8 @@ import std;
 
 // Keep the fixture reader independent of the VFS and atomic writer under test.
 namespace test_files {
+export auto process_id() noexcept -> unsigned long { return GetCurrentProcessId(); }
+
 struct Close {
   void operator()(void* handle) const noexcept {
     if (!CloseHandle(handle)) std::abort();

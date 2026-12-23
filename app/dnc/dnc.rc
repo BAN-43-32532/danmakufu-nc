@@ -1,5 +1,5 @@
 #include <windows.h>
-#include "resource.h"
+#define IDI_ICON 103
 LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
 IDI_ICON ICON "dnc.ico"
 LANGUAGE 0, 0

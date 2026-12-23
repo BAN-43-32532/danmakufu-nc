@@ -1,20 +1,12 @@
-#pragma once
-#include <windows.h>
+export module dnc.app.diagnostics;
+import dnc.app.platform;
 import std;
 import dnc.engine.core.types;
 import dnc.engine.script.vm;
 import dnc.engine.stg.game;
 
-namespace telemetry {
-inline std::wstring environment(wchar_t const* key) {
-  auto n = GetEnvironmentVariableW(key, nullptr, 0);
-  if (!n) return {};
-  std::wstring value(n, L'\0');
-  auto         size = GetEnvironmentVariableW(key, value.data(), n);
-  if (!size || size >= n) return {};
-  value.resize(size);
-  return value;
-}
+export namespace telemetry {
+using desktop::environment;
 
 inline bool enabled(wchar_t const* key) { return !environment(key).empty(); }
 
@@ -178,9 +170,7 @@ struct Profile {
 
   std::int64_t sample() const {
     if (legacy) return Clock::now().time_since_epoch().count();
-    LARGE_INTEGER q{};
-    QueryPerformanceCounter(&q);
-    return q.QuadPart;
+    return desktop::counter();
   }
 
   std::array<std::uint64_t, 256> slow_types{};
@@ -339,11 +329,10 @@ struct Profile {
   }
 
   void start() {
-    LARGE_INTEGER frequency{};
-    QueryPerformanceFrequency(&frequency);
-    tick_ms = legacy || frequency.QuadPart <= 0 ? 1000. * Clock::period::num / Clock::period::den
-                                                : 1000. / static_cast<double>(frequency.QuadPart);
-    last    = sample();
+    auto const frequency = desktop::frequency();
+    tick_ms              = legacy || frequency <= 0 ? 1000. * Clock::period::num / Clock::period::den
+                                                    : 1000. / static_cast<double>(frequency);
+    last                 = sample();
     if (!current) observers.fetch_add(1, std::memory_order_relaxed);
     detail_enabled.store(detail, std::memory_order_relaxed);
     current = this;

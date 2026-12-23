@@ -1,4 +1,11 @@
-#include "app.hpp"
+module dnc.app;
+import std;
+import dnc.app.platform;
+import dnc.app.diagnostics;
+import dnc.engine.stg.game;
+import dnc.engine.session;
+import dnc.engine.session.render_session;
+import dnc.engine.core.utility;
 
 namespace {
 constexpr int KEY_FREE = 0, KEY_PUSH = 1, KEY_PULL = 2, KEY_HOLD = 3, DIK_LCONTROL = 29, DIK_LSHIFT = 42, DIK_R = 19;
@@ -62,7 +69,7 @@ void Application::dump_projected_layers(std::wstring const& path) {
 }
 
 bool Application::iterate() {
-  if (frames == INT_MAX || sampled_frame == INT_MAX) return false;
+  if (frames == std::numeric_limits<int>::max() || sampled_frame == std::numeric_limits<int>::max()) return false;
   if (!running || !core.begin_frame()) return false;
   auto*                                               probe = sampling ? telemetry::Profile::get() : nullptr;
   std::int64_t                                        start{};
@@ -325,7 +332,7 @@ bool Application::iterate() {
       max_shots,
       created,
       played,
-      timeGetTime() - started
+      desktop::ticks() - started
     );
     if (replay && package) {
       auto pack      = package->get_package_information();

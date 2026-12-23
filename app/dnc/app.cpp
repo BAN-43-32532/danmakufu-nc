@@ -1,4 +1,12 @@
-#include "app.hpp"
+module dnc.app;
+import std;
+import dnc.app.platform;
+import dnc.app.diagnostics;
+import dnc.engine.stg.game;
+import dnc.engine.script.vm;
+import dnc.engine.session;
+import dnc.engine.session.render_session;
+import dnc.engine.core.utility;
 import dnc.engine.core.types;
 Journal journal;
 
@@ -21,26 +29,11 @@ std::wstring Journal::take() {
   return std::exchange(problem, {});
 }
 
-void output(std::string_view text) {
-  auto handle = GetStdHandle(STD_OUTPUT_HANDLE);
-  while (!text.empty()) {
-    DWORD n{};
-    if (
-      !WriteFile(handle, text.data(), static_cast<DWORD>(std::min<std::size_t>(text.size(), MAXDWORD)), &n, nullptr)
-      || !n
-    )
-      break;
-    text.remove_prefix(n);
-  }
-}
-
 bool Journal::dialog(std::wstring const& msg) {
   if (headless) return false;
   auto const       text = engine::text::to_utf8(msg).value_or("Unknown error");
   auto const       log  = PathProperty::get_module_directory() + PathProperty::get_module_name() + L".log";
-  auto const       path = GetFileAttributesW(engine::io::extended_path(log).c_str()) == INVALID_FILE_ATTRIBUTES
-                          ? std::string{}
-                          : engine::text::to_utf8(log).value_or("");
+  auto const       path = !desktop::exists(log) ? std::string{} : engine::text::to_utf8(log).value_or("");
   std::string_view body(text);
   auto             take_line = [&] {
     auto line = body.substr(0, body.find_first_of("\r\n"));
@@ -88,7 +81,7 @@ bool mount(rt::VfsHost& files, std::wstring const& path, std::uint64_t* confirme
 rt::ClientServices client_services(rt::VfsHost& files) {
   using Profile = telemetry::Profile;
   rt::ClientServices ports{
-    .files = &files, .hooks = telemetry::script_hooks(), .seed = telemetry::Order::clock_seed(timeGetTime())
+    .files = &files, .hooks = telemetry::script_hooks(), .seed = telemetry::Order::clock_seed(desktop::ticks())
   };
   ports.event.emplace([](int type, std::size_t count) {
     telemetry::Order::mark(telemetry::Order::event, type, count);
@@ -110,28 +103,7 @@ rt::ClientServices client_services(rt::VfsHost& files) {
   return ports;
 }
 
-using engine::session::Step;
-
-Step release_step(engine::session::EngineCore& owner) {
-  auto step = owner.pop();
-#ifdef DNH_SESSION_TEST
-  extern void session_release(unsigned);
-  session_release(static_cast<unsigned>(step));
-#endif
-  return step;
-}
-
-bool claim(engine::session::EngineCore& owner, Step step) {
-  if (!owner.acquired(step)) return false;
-#ifdef DNH_SESSION_TEST
-  extern bool session_checkpoint(unsigned);
-  return session_checkpoint(static_cast<unsigned>(step));
-#else
-  return true;
-#endif
-}
-
-bool Application::start(HWND window) {
+bool Application::start(void* window) {
   main_window    = window;
   journal.window = window;
   running        = true;
@@ -161,12 +133,11 @@ bool Application::start(HWND window) {
   graphics.sprite_filter             = sprite_filter;
   graphics.present                   = present;
   engine::session::Extent logical{config.get_screen_width(), config.get_screen_height()};
-  RECT                    client{0, 0, logical.width, logical.height};
-  if (window && !GetClientRect(window, &client)) return false;
+  auto                    client = logical;
+  if (window && !desktop::client_size(window, client)) return false;
   {
     telemetry::Part init(telemetry::Profile::device);
-    if (!graphics.open(window, logical, {static_cast<int>(client.right), static_cast<int>(client.bottom)}))
-      return false;
+    if (!graphics.open(window, logical, client)) return false;
   }
   api.backup2.reset(logical, std::nullopt);
   if (graphics.active()) graphics.reset_state(api.backup3.view());
@@ -176,18 +147,7 @@ bool Application::start(HWND window) {
     );
     if (graphics.failed) return false;
   }
-  if (window) {
-    auto instance = GetModuleHandleW(nullptr);
-    auto load     = [&](int cx, int cy) {
-      return static_cast<HICON>(
-        LoadImageW(instance, MAKEINTRESOURCEW(IDI_ICON), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR | LR_SHARED)
-      );
-    };
-    if (auto big = load(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)))
-      SendMessageW(window, WM_SETICON, ICON_BIG, std::bit_cast<LPARAM>(big));
-    if (auto small = load(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)))
-      SendMessageW(window, WM_SETICON, ICON_SMALL, std::bit_cast<LPARAM>(small));
-  }
+  if (window) desktop::set_icons(window);
   if (!claim(core, Step::textures)) return false;
   files.subscribe(&textures);
   for (int i = -1; i < 3; ++i) {
@@ -295,22 +255,11 @@ void Application::connect() {
     auto it = bindings.find(id);
     return it == bindings.end() ? nullptr : &it->second;
   });
-  api.mouse.emplace([this] {
-    POINT pt{};
-    if (main_window && GetCursorPos(&pt) && ScreenToClient(main_window, &pt))
-      return engine::math::Vec2{static_cast<float>(pt.x), static_cast<float>(pt.y)};
-    return engine::math::Vec2{};
-  });
+  api.mouse.emplace([this] { return desktop::cursor(main_window); });
   api.fps.emplace([this](bool work_fps) { return work_fps ? timing.stats.work_fps : fps(); });
   api.fast.emplace([this](int code) { fast_key = code; });
-  api.clock.emplace([](bool seed) { return seed ? telemetry::Order::clock_seed(timeGetTime()) : timeGetTime(); });
-  api.date.emplace([] {
-    SYSTEMTIME n{};
-    GetLocalTime(&n);
-    return engine::stg::ReplayDate{
-      n.wYear, n.wMonth, n.wDayOfWeek, n.wDay, n.wHour, n.wMinute, n.wSecond, n.wMilliseconds
-    };
-  });
+  api.clock.emplace([](bool seed) { return seed ? telemetry::Order::clock_seed(desktop::ticks()) : desktop::ticks(); });
+  api.date.emplace([] { return desktop::local_time(); });
 
   api.slow.emplace([this](bool add, auto slow) {
     if (add) clocks.add(slow);

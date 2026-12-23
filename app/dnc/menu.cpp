@@ -1,6 +1,11 @@
-#include "app.hpp"
-#undef get_user_name
+module dnc.app;
+import std;
+import dnc.app.platform;
+import dnc.app.diagnostics;
+import dnc.engine.stg.game;
+import dnc.engine.session;
 import dnc.engine.session.render_session;
+import dnc.engine.core.utility;
 
 namespace fs  = std::filesystem;
 using Paths   = engine::stg::Paths;
@@ -75,8 +80,8 @@ void draw(Application& app, std::wstring const& text, Label pos, int selected = 
   auto&                       f = o.font;
   f.family                      = L"ＭＳ ゴシック";
   f.height                      = pos.size;
-  f.weight                      = FW_BOLD;
-  f.charset                     = DEFAULT_CHARSET;
+  f.weight                      = desktop::bold;
+  f.charset                     = desktop::default_charset;
   f.top                         = pos.top;
   f.bottom                      = pos.bottom;
   f.edge                        = pos.edge;
@@ -167,8 +172,7 @@ struct Menu {
     entries.append_range(update);
     std::ranges::stable_sort(entries, [](Entry const& a, Entry const& b) {
       if (bool(a.info) != bool(b.info)) return !a.info;
-      return CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, a.path.c_str(), -1, b.path.c_str(), -1)
-          == CSTR_LESS_THAN;
+      return desktop::path_less(a.path, b.path);
     });
     if (auto it = std::ranges::find(entries, path, &Entry::path); it != entries.end())
       file = static_cast<std::size_t>(it - entries.begin());
@@ -411,7 +415,7 @@ void Application::launch(Info const& main, Info const& player, Replay const& rec
   if (only || main->type_code() == ScriptInformation::TYPE_PACKAGE) next->live_stage_seed = stage_seed;
   next->ended.emplace([this, only] {
     if (only) {
-      if (main_window) ShowWindow(main_window, SW_HIDE);
+      if (main_window) desktop::hide(main_window);
       running = false;
     } else if (menu) {
       menu->change(*this, Screen::files, true);

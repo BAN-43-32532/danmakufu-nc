@@ -1,0 +1,560 @@
+module dnc.app;
+import std;
+import dnc.app.platform;
+import dnc.app.diagnostics;
+import dnc.engine.stg.game;
+import dnc.engine.script.vm;
+import dnc.engine.session;
+import dnc.engine.session.render_session;
+import dnc.engine.core.utility;
+import dnc.vendor.sdl;
+import dnc.engine.core.types;
+import dnc.engine.platform;
+import dnc.engine.platform.config_ui;
+import dnc.engine.platform.update;
+
+namespace {
+using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
+std::string codepage;
+using engine::session::Step;
+
+void apply_window_theme(auto& core, std::string_view preference) {
+  auto mode = engine::config_ui::resolve_theme(SDL_GetSystemTheme(), engine::platform::high_contrast(), preference);
+  engine::platform::title_bar(core.window.native_handle(), mode != engine::config_ui::ThemeMode::light);
+  core.overlay.set_theme(mode);
+}
+
+struct Session {
+  std::string                                   theme_preference;
+  engine::update::Check                         updates;
+  telemetry::Order                              order;
+  telemetry::Profile                            profile;
+  engine::session::EngineCore                   core;
+  engine::script::CompiledScript::Installation  install{core.runtime};
+  engine::script::VirtualMachine::RetiredFrames retired;
+  std::unique_ptr<Configuration>                settings;
+  std::unique_ptr<Application>                  app;
+  bool                                          in_slack{}, pending_fullscreen{}, pending_resize{}, iterating{};
+
+  Session(engine::session::Config snapshot, bool profiling):
+    core(std::move(snapshot), {}, profiling ? &profile.native_compiled : nullptr) {
+    if (profiling) {
+      if (telemetry::enabled(L"DNH_PROFILE_NO_READAHEAD")) core.runtime.options.queue = nullptr;
+      profile.start();
+    }
+    if (!core.config.headless) engine::script::VirtualMachine::retirement = &retired;
+  }
+
+  Session(Session const&)            = delete;
+  Session(Session&&)                 = delete;
+  Session& operator=(Session const&) = delete;
+  Session& operator=(Session&&)      = delete;
+
+  ~Session() { engine::script::VirtualMachine::retirement = nullptr; }
+};
+
+auto configure(Configuration& config) -> engine::platform::WindowConfig {
+  auto title = config.get_window_title();
+  if (title.empty())
+    title = std::wstring(L"東方弾幕風 ph3 ") + engine::text::from_utf8(DNC_ENGINE_VERSION).value_or(L"");
+  auto const extent = engine::presentation::resolve_window_extent(
+    {config.get_screen_width(), config.get_screen_height(), config.get_window_size()}
+  );
+  return {engine::text::to_utf8(title).value_or(""), extent.width, extent.height, config.get_screen_mode() == 0};
+}
+
+std::unique_ptr<Session> active_session;
+
+auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
+  bool profile = false, sampling = false;
+  int  pulse      = 0;
+  auto jit        = engine::script::Jit::async;
+  bool disk_cache = true;
+  if (argc > 1 && std::string_view(argv[1]) == "--precompile") {
+    auto const target = argc == 4 ? std::string_view(argv[3]) : std::string_view{};
+    if (argc != 3 && !(argc == 4 && (target == "--simd=avx2" || target == "--simd=auto"))) return SDL_APP_FAILURE;
+    Configuration config(PathProperty::get_module_directory(), codepage);
+    auto const    ok =
+      precompile(argv[2], target == "--simd=avx2" || (target == "--simd=auto" && engine::simd::capabilities().avx2));
+    return ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+  }
+  bool                    headless = false, warp = false, dump_layers = false;
+  int                     warp_from{}, warp_scale{1}, stage_seed{};
+  bool                    sample_only{}, hold_shot{};
+  std::map<int, int>      captures, stage_captures;
+  std::wstring            dump;
+  engine::simd::Plan      plan;
+  engine::config::Options options;
+  bool                    strict = false;
+  if (auto env = telemetry::environment(L"DNH_BACKEND"); !env.empty()) {
+    options["backend"] = engine::text::to_utf8(env).value_or("");
+    strict             = true;
+  }
+  bool               live_stage = false;
+  std::vector<int>   checkpoints;
+  int                limit = 0, stage_limit = 0;
+  std::map<int, int> keys, stage_keys;
+  auto               parse_pos_int = [](char const* text, long& out) {
+    auto last = text + std::char_traits<char>::length(text);
+    while (text != last && (*text == ' ' || (*text >= 9 && *text <= 13))) ++text;
+    if (text != last && *text == '+') ++text;
+    auto [end, ec] = std::from_chars(text, last, out);
+    if (ec != std::errc{}) return false;
+    return *end == '\0' && out > 0 && out < std::numeric_limits<int>::max();
+  };
+  for (int i = 1; i < argc; ++i) {
+    std::string_view arg = argv[i];
+    if (arg == "--headless") headless = true;
+    else if (arg == "--no-script-cache") disk_cache = false;
+    else if (arg == "--jit=off") jit = engine::script::Jit::off;
+    else if (arg == "--jit=sync") jit = engine::script::Jit::sync;
+    else if (arg == "--jit=async") jit = engine::script::Jit::async;
+    else if (arg.starts_with("--jit=")) return SDL_APP_FAILURE;
+    else if (arg == "--profile") profile = true;
+    else if (arg == "--frame-samples") sampling = profile = true;
+    else if (arg.starts_with("--simd=")) {
+      if (!plan.select(arg.substr(7))) {
+        engine::io::diagnostic(std::format("Unsupported SIMD tier: {}\n", argv[i] + 7));
+        return SDL_APP_FAILURE;
+      }
+    } else if (arg == "--live-stage") live_stage = true;
+    else if (arg == "--warp-render") warp = true;
+    else if (arg == "--sample-only") sample_only = true;
+    else if (arg == "--hold-shot") hold_shot = true;
+    else if (
+      arg == "--pulse-frame"
+      || arg == "--stage-seed"
+      || arg == "--capture-frame"
+      || arg == "--capture-stage"
+      || arg == "--warp-scale"
+    ) {
+      long n = 0;
+      if (++i >= argc || !parse_pos_int(argv[i], n)) return SDL_APP_FAILURE;
+      if (arg == "--pulse-frame") pulse = n;
+      else if (arg == "--stage-seed") stage_seed = n;
+      else if (arg == "--warp-scale") {
+        if (n > 2) return SDL_APP_FAILURE;
+        warp_scale = n;
+      } else (arg == "--capture-frame" ? captures : stage_captures).emplace(n, n);
+    } else if (arg == "--dump-layers") dump_layers = true;
+    else if (arg == "--dump-frame") {
+      if (++i >= argc) return SDL_APP_FAILURE;
+      auto const parsed = engine::text::from_utf8(argv[i]);
+      if (!parsed) return SDL_APP_FAILURE;
+      dump = *parsed;
+    } else if (arg.starts_with("--") && arg.contains('=')) {
+      auto split = arg.find('=');
+      auto key   = arg.substr(2, split - 2);
+      auto val   = arg.substr(split + 1);
+      if (key == "disable-ime") key = "disable_ime";
+      if (key == "stage-clear" && val != "priority" && val != "enter") return SDL_APP_FAILURE;
+      if (key == "backend") strict = true;
+      else if (engine::config::is_flag(key)) {
+        if (!engine::text::parse_bool_flag(val)) return SDL_APP_FAILURE;
+      } else if (
+        (key == "gpu" || key == "filter" || key == "sprite_filter" || key == "cas_sharpness" || key == "fxaa_strength")
+        && !engine::config::valid(key, val)
+      ) {
+        return SDL_APP_FAILURE;
+      }
+      options[std::string(key)] = val;
+    } else if (arg == "--frames" || arg == "--stage-frames" || arg == "--checkpoint" || arg == "--warp-from") {
+      long n = 0;
+      if (++i >= argc || !parse_pos_int(argv[i], n)) return SDL_APP_FAILURE;
+      if (arg == "--checkpoint") {
+        checkpoints.push_back(n);
+        continue;
+      }
+      (arg == "--warp-from" ? warp_from : arg == "--frames" ? limit : stage_limit) = n;
+    } else if (arg == "--keys" || arg == "--stage-keys") {
+      auto& route = arg == "--keys" ? keys : stage_keys;
+      if (++i >= argc) return SDL_APP_FAILURE;
+      std::map<std::string, int> const ids{
+        { "SHOT",  game::Services::KEY_SHOT},
+        { "BOMB",  game::Services::KEY_BOMB},
+        {   "UP",    game::Services::KEY_UP},
+        { "DOWN",  game::Services::KEY_DOWN},
+        { "LEFT",  game::Services::KEY_LEFT},
+        {"RIGHT", game::Services::KEY_RIGHT},
+        {   "OK",    game::Services::KEY_OK}
+      };
+      auto const path = engine::text::from_utf8(argv[i]);
+      if (!path) return SDL_APP_FAILURE;
+      auto const bytes = engine::vfs::read_file_bytes(*path);
+      if (!bytes) return SDL_APP_FAILURE;
+      auto const tokens = engine::text::parse_timed_tokens(
+        std::string(std::from_range, *bytes | std::views::transform([](auto x) { return static_cast<char>(x); }))
+      );
+      if (!tokens || tokens->empty()) return SDL_APP_FAILURE;
+      for (auto const& [frame, key]: *tokens) {
+        if (frame <= 0 || !ids.contains(key) || !route.emplace(frame, ids.at(key)).second) return SDL_APP_FAILURE;
+      }
+    }
+  }
+  if ((!warp && !dump.empty()) || (!headless && (warp || (!sampling && (!keys.empty() || stage_limit)))))
+    return SDL_APP_FAILURE;
+  if ((sampling && keys.empty()) || (pulse && !sampling)) return SDL_APP_FAILURE;
+  if (!stage_keys.empty() && !live_stage) return SDL_APP_FAILURE;
+  if (live_stage && ((!headless && !sampling) || !stage_limit)) return SDL_APP_FAILURE;
+  if (!keys.empty() && !stage_limit) stage_limit = 2000;
+  if ((warp_from || dump_layers) && (!warp || !stage_limit || warp_from > stage_limit || (dump_layers && dump.empty())))
+    return SDL_APP_FAILURE;
+  if ((sample_only || !captures.empty() || !stage_captures.empty()) && (!warp || dump.empty())) return SDL_APP_FAILURE;
+  if (
+    ((hold_shot || stage_seed) && !live_stage)
+    || (warp_scale != 1 && !warp)
+    || (!stage_captures.empty() && !stage_limit)
+  )
+    return SDL_APP_FAILURE;
+  if (!headless) (void) engine::jobs::apply_performance_qos();
+  auto  settings = std::make_unique<Configuration>(PathProperty::get_module_directory(), codepage);
+  auto* config   = settings.get();
+  for (auto const& [key, setting]: config->graphics) options.try_emplace(key, setting);
+
+  auto request     = engine::presentation::make_backend_request(options, {strict, warp});
+  auto wc          = configure(*config);
+  wc.disable_ime   = engine::presentation::option_flag(options, "disable_ime", true);
+  auto const flags = graphics_backends::window_flags(request.name);
+  bool const known = flags.has_value();
+  wc.flags         = flags.value_or(0);
+  if (!known && strict) {
+    engine::io::diagnostic(std::format("Unknown backend: {}\n", request.name.c_str()));
+    return SDL_APP_FAILURE;
+  }
+  engine::session::Config snapshot{
+    headless, sampling || engine::presentation::option_flag(options, "mute"), plan, jit, {}, {}, {}, {}
+  };
+  snapshot.window = wc;
+  auto root       = PathProperty::get_module_directory();
+  if (disk_cache) snapshot.scripts = root + L"dnc_script_cache";
+  if (auto dir = telemetry::environment(L"DNH_SHADER_CACHE"); !dir.empty()) {
+    if (std::wstring_view(dir) != L"off") snapshot.shaders = dir;
+  } else if (!headless) snapshot.shaders = root + L"dnc_shader_cache";
+  snapshot.backend       = std::move(request);
+  snapshot.sprite_filter = engine::presentation::make_sprite_filter(options);
+  snapshot.present       = engine::presentation::make_present_config(options);
+  active_session         = std::make_unique<Session>(std::move(snapshot), profile);
+  auto* session          = active_session.get();
+  *state                 = session;
+  session->settings      = std::move(settings);
+  auto& core             = session->core;
+  auto  opened           = core.open_window(strict);
+  if (!opened) return SDL_APP_FAILURE;
+  bool const window_fallback = *opened;
+  if (!claim(core, Step::window)) return SDL_APP_FAILURE;
+
+  if (!claim(core, Step::logger)) return SDL_APP_FAILURE;
+  journal.sink = &core.context.log;
+  if (headless || sampling || config->is_log_file()) {
+    auto            path = root + PathProperty::get_module_name() + L".log";
+    std::error_code ec;
+    std::filesystem::remove(engine::io::extended_path(path), ec);
+    std::filesystem::remove(engine::io::extended_path(path + L"_"), ec);
+    if (!journal.sink->open(path, 10 * 1024 * 1024)) engine::io::diagnostic("Cannot open log file\n");
+  }
+  auto version = engine::log::fingerprint(DNC_ENGINE_VERSION, DNC_GIT_COMMIT, DNC_BUILD_CONFIG);
+  if (!headless) {
+    session->theme_preference = config->graphics.at("ui_theme");
+    apply_window_theme(core, session->theme_preference);
+  }
+  if (!headless) core.overlay.attach(core.context.log, version, config->is_log_window(), !config->is_mouse_visible());
+  engine::overlay::startup(
+    core.context.log,
+    version,
+    {wc.fullscreen,
+     config->get_screen_width(),
+     config->get_screen_height(),
+     wc.width,
+     wc.height,
+     config->get_fps_type(),
+     config->is_log_window(),
+     config->is_log_file(),
+     config->is_mouse_visible(),
+     config->get_pad_index(),
+     config->get_package_script_path(),
+     root,
+     core.config.mute,
+     headless,
+     warp,
+     codepage},
+    options
+  );
+  session->app = std::make_unique<Application>(core, *config);
+  auto* app    = session->app.get();
+
+  if (!claim(core, Step::application)) return SDL_APP_FAILURE;
+  auto effective = core.config.backend;
+  if (window_fallback || !known) {
+    engine::io::diagnostic(
+      window_fallback ? std::format("Configured backend {} window unavailable, falling back to auto\n", effective.name)
+                      : std::format("Unknown configured backend: {}, falling back to auto\n", effective.name)
+    );
+    journal.write(
+      window_fallback ? L"Configured backend window unavailable, falling back to auto"
+                      : L"Unknown configured backend, falling back to auto",
+      Level::warn
+    );
+    effective.name = "auto";
+  }
+
+  if (auto clear = options.find("stage-clear"); clear != options.end() && clear->second == "enter") {
+    app->api.stage_clear = game::StageClear::enter;
+    journal.write(L"Stage clear on entry enabled.");
+  }
+  app->backend_request = std::move(effective);
+  app->headless        = headless;
+  app->sampling        = sampling;
+  app->pulse           = pulse;
+  app->warp            = warp;
+  app->dump            = std::move(dump);
+  app->warp_from       = warp_from;
+  app->warp_scale      = warp_scale;
+  app->sample_only     = sample_only;
+  app->hold_shot       = hold_shot;
+  app->stage_seed      = stage_seed;
+  app->captures        = std::move(captures);
+  app->stage_captures  = std::move(stage_captures);
+  app->dump_layers     = dump_layers;
+  app->sprite_filter   = core.config.sprite_filter;
+  app->present         = core.config.present;
+  app->live_stage      = live_stage;
+  app->checkpoints     = std::move(checkpoints);
+  app->stage_limit     = stage_limit;
+  app->frame_limit     = limit ? limit : stage_limit ? 3000 : 300;
+  app->keys            = std::move(keys);
+  app->stage_keys      = std::move(stage_keys);
+  app->started         = desktop::ticks();
+  auto window          = session->core.window.native_handle();
+  if (window) {
+    if (!config->is_mouse_visible() && !core.overlay.visible()) SDL_HideCursor();
+    session->core.metrics = session->core.window.metrics();
+    auto const& info      = session->core.metrics;
+    journal.write(
+      std::format(
+        L"SDL window={}x{} pixels={}x{} logical={}x{} refresh={:.3f} Hz ratio={:.3f}",
+        info.width,
+        info.height,
+        info.pixel_width,
+        info.pixel_height,
+        config->get_screen_width(),
+        config->get_screen_height(),
+        info.rate.hz,
+        info.rate.ticks_ratio
+      )
+    );
+  }
+  if (window) app->initial_dpi = session->core.metrics.display_scale;
+  if (!app->start(window)) {
+    journal.report(L"Application initialization failed");
+    return SDL_APP_FAILURE;
+  }
+  if (window && !session->core.window.show()) {
+    journal.report(L"Cannot show the game window");
+    return SDL_APP_FAILURE;
+  }
+  if (window)
+    session->updates.begin({argv, static_cast<std::size_t>(argc)}, config->graphics, [config] {
+      return config->save_config_file(true);
+    });
+  return SDL_APP_CONTINUE;
+}
+
+auto report_failure(std::string_view message) -> SDL_AppResult {
+  engine::io::diagnostic(std::format("executor: {}\n", message));
+  auto const wide = engine::text::from_utf8(message).value_or(L"Executor failure");
+  journal.write(wide, Level::error);
+  auto const log  = PathProperty::get_module_directory() + PathProperty::get_module_name() + L".log";
+  auto const path = !desktop::exists(log) ? std::string{} : engine::text::to_utf8(log).value_or("");
+  engine::platform::show_error_dialog(
+    {.heading = "The game stopped unexpectedly", .summary = message, .log_path = path, .headless = journal.headless}
+  );
+  return SDL_APP_FAILURE;
+}
+
+template<class action>
+auto guarded(action fn) -> SDL_AppResult {
+  auto result  = fn();
+  auto message = journal.take();
+  if (!message.empty()) return report_failure(engine::text::to_utf8(message).value_or("Executor failure"));
+  return result;
+}
+}  // namespace
+
+auto executor::init(void** state, int argc, char** argv) -> SDL_AppResult {
+  std::vector<char*> args{argv[0]};
+  codepage = {};
+  for (int i = 1; i < argc; ++i) {
+    std::string_view arg = argv[i];
+    if (arg == "--codepage") return SDL_APP_FAILURE;
+    if (!arg.starts_with("--codepage=")) args.push_back(argv[i]);
+    else if (engine::config::valid("script_codepage", arg.substr(11))) codepage = arg.substr(11);
+    else return SDL_APP_FAILURE;
+  }
+  journal.headless = (args.size() > 1 && std::string_view(args[1]) == "--precompile")
+                  || std::ranges::contains(args, std::string_view("--headless"));
+  return guarded([&] { return initialize(state, static_cast<int>(args.size()), args.data()); });
+}
+
+auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {
+  return guarded([&] {
+    if (!state || !event) return SDL_APP_CONTINUE;
+    auto& session = *static_cast<Session*>(state);
+    auto* app     = session.app.get();
+    if (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return SDL_APP_SUCCESS;
+    if (!app || app->headless) return SDL_APP_CONTINUE;
+    auto* fps = &app->timing;
+    if (
+      event->type == SDL_EVENT_KEY_DOWN
+      || event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
+      || event->type == SDL_EVENT_MOUSE_BUTTON_DOWN
+      || event->type == SDL_EVENT_JOYSTICK_BUTTON_DOWN
+    )
+      app->initial_screen = false;
+    if (event->type == SDL_EVENT_KEY_DOWN) {
+      auto const key = event->key.scancode;
+      if (key == SDL_SCANCODE_F12) return event->key.repeat ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;
+      if (key == SDL_SCANCODE_PRINTSCREEN) {
+        if (!event->key.repeat) app->screenshot = true;
+        return SDL_APP_CONTINUE;
+      }
+      if ((key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER) && (event->key.mod & sdl::kmod_alt)) {
+        if (!event->key.repeat) {
+          session.core.input.clear_key(SDL_SCANCODE_LALT);
+          session.core.input.clear_key(SDL_SCANCODE_RALT);
+          if (session.in_slack) session.pending_fullscreen = true;
+          else if (!session.core.window.toggle_fullscreen()) SDL_Log("Fullscreen change failed: %s", SDL_GetError());
+          fps->reset();
+        }
+        return SDL_APP_CONTINUE;
+      }
+    }
+    if (
+      event->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED
+      && event->display.displayID == session.core.window.display_id()
+    ) {
+      session.core.metrics = session.core.window.metrics();
+      fps->reset();
+    }
+    if (session.core.window.refresh_metrics(*event, session.core.metrics)) {
+      if (session.in_slack) session.pending_resize = true;
+      else {
+        auto& m = session.core.metrics;
+        app->resize(m.pixel_width, m.pixel_height, m.display_scale);
+      }
+      fps->reset();
+    }
+    if (event->type == SDL_EVENT_SYSTEM_THEME_CHANGED) apply_window_theme(session.core, session.theme_preference);
+    if (!session.core.overlay.event(*event)) session.core.input.consume(*event, session.core.pads);
+    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SDL_EVENT_WINDOW_FOCUS_GAINED) fps->reset();
+    return SDL_APP_CONTINUE;
+  });
+}
+
+auto executor::iterate(void* state) -> SDL_AppResult {
+  if (!state || !static_cast<Session*>(state)->app) return SDL_APP_FAILURE;
+  auto& active = static_cast<Session*>(state)->iterating;
+  // The SDL live-resize timer can interrupt a frame during event pumping.
+  if (std::exchange(active, true)) return SDL_APP_CONTINUE;
+
+  struct FrameGuard {
+    bool& running;
+
+    ~FrameGuard() { running = false; }
+  } guard{active};
+
+  auto* app = static_cast<Session*>(state)->app.get();
+  return guarded([&] {
+    if (!app->headless) {
+      auto* fps     = &app->timing;
+      auto  focused = [&] {
+        auto w = desktop::foreground();
+        return app->sampling || (w && w == app->main_window);
+      };
+      if (!focused()) {
+        fps->reset();
+        SDL_Delay(10);
+        return SDL_APP_CONTINUE;
+      }
+      if (static_cast<Session*>(state)->updates.poll(app->main_window, app->initial_screen)) return SDL_APP_SUCCESS;
+      SDL_AppResult result = SDL_APP_CONTINUE;
+      SDL_Event     event{};
+      auto*         meter   = app->sampling ? telemetry::Profile::get() : nullptr;
+      auto          stamp   = [&] { return meter ? meter->sample() : std::int64_t{}; };
+      auto          slot    = stamp();
+      auto&         host    = *static_cast<Session*>(state);
+      auto&         core    = host.core;
+      auto*         gfx     = app;
+      auto&         session = gfx->graphics;
+      app->sync_display_hz  = app->backend_request.vsync ? core.metrics.rate.hz : 0;
+      if (!core.pacer.present_throttled({app->sync_display_hz, static_cast<double>(fps->fps), fps->fast}))
+        session.wait_for_slot();
+      auto         drain  = stamp();
+      auto&        frames = host.retired;
+      auto         wait   = stamp();
+      std::int64_t maintenance{};
+      {
+        host.in_slack = true;
+        session.begin_slack();
+        fps->wait([&](std::uint64_t remaining) {
+          auto start    = stamp();
+          bool progress = session.slack_step(remaining) || frames.drain_one();
+          maintenance  += stamp() - start;
+          if (progress) return true;
+          if (SDL_PollEvent(&event)) {
+            start        = stamp();
+            result       = executor::event(state, &event);
+            maintenance += stamp() - start;
+          } else SDL_DelayNS(std::min<std::uint64_t>(remaining, 1'000'000));
+          return result == SDL_APP_CONTINUE;
+        });
+      }
+      auto events = stamp();
+      while (result == SDL_APP_CONTINUE && SDL_PollEvent(&event)) result = executor::event(state, &event);
+      host.in_slack = false;
+      if (meter) {
+        meter->slot_ticks  = drain - slot;
+        meter->wait_ticks  = events - wait - maintenance;
+        meter->drain_ticks = wait - drain + stamp() - events + maintenance;
+      }
+      if (result != SDL_APP_CONTINUE) return result;
+      if (std::exchange(host.pending_fullscreen, false)) {
+        if (!core.window.toggle_fullscreen()) SDL_Log("Fullscreen change failed: %s", SDL_GetError());
+        fps->reset();
+      }
+      if (std::exchange(host.pending_resize, false)) {
+        auto& m = core.metrics;
+        gfx->resize(m.pixel_width, m.pixel_height, m.display_scale);
+        fps->reset();
+      }
+      if (!focused()) return SDL_APP_CONTINUE;
+    }
+    if (app->iterate()) return SDL_APP_CONTINUE;
+    return (app->headless || app->sampling) && app->exit_code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
+  });
+}
+
+auto executor::quit(void* state) -> void {
+  if (!state) return;
+  auto session = std::move(active_session);
+  if (!session) return;
+  session->profile.report();
+  if (auto* app = session->app.get()) {
+    if (app->headless && !app->frames)
+      output("headless frames=0 scene=-1 package_objects=0 script_threads=0 state=startup_failed\n");
+    guarded([&] {
+      app->finish();
+      return SDL_APP_SUCCESS;
+    });
+  }
+  auto& core = session->core;
+  core.quiesce();
+  while (core.step() != Step::empty) {
+    switch (release_step(core)) {
+    case Step::application: session->app.reset(); break;
+    case Step::logger     : journal.sink = nullptr; break;
+    case Step::window     : break;  // RAII, after all consumers and before context.log
+    default               : std::terminate();
+    }
+  }
+  journal.sink = nullptr;
+}
