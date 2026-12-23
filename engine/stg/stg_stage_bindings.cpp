@@ -37,6 +37,8 @@ constexpr auto squared_distance(TargetPosition point, TargetPosition origin) noe
   return static_cast<std::int64_t>(x + y);
 }
 
+// A single requested target needs one scan and no scratch list. Larger requests use the general path.
+// The combined d38801c vs d04fb82 DLW P-core run CIs include zero (round 3).
 // Never reorder the intersection list. A tie, including saturated distances,
 // keeps the first registered enemy as in the general insertion path.
 constexpr auto nearest_target(std::span<IntersectionPoint const> points, TargetPosition origin) noexcept

@@ -468,6 +468,8 @@ StgStagePlayerScript::StgStagePlayerScript(StgStageController* stage_controller)
   register_stg_stageplayer_bindings(*this);
 }
 
+// Synchronous leaf reads only. No player yields null; calls that can reenter must retain the player.
+// Saves one retain/release per lookup. DLW P-core run CIs include zero for d38801c vs d04fb82.
 auto StgStageScript::player_for_leaf() const -> StgPlayerObject* {
   return stage_controller_ ? stage_controller_->borrow_player() : nullptr;
 }

@@ -169,6 +169,9 @@ auto               to_mbcs(std::wstring const& text) -> std::string;
 using ObjectLeafFn = double (*)(NumericBinding, void*, double const*, world::SlotGuard*, unsigned);
 enum class VmPhase : std::uint8_t { bytecode, cache };
 
+// Process-lifetime, noncapturing hooks. Absent hooks leave the unobserved specialization intact.
+// Sixteen function pointers replace sixteen optional owning wrappers (no allocation claimed).
+// Round 3 P-core baseline, d38801c vs d04fb82 including this change: DLW run CIs cross zero.
 struct VmObserver {
   bool                    (*order_active)() noexcept {};
   void                    (*order_mark_task)(std::size_t, std::size_t) noexcept {};

@@ -1588,7 +1588,8 @@ void VirtualMachine::advance(bool profiling) {
                 if (result.consumed || result.resume != ~0u) native_view = engine->native.snapshot();
                 return result;
               }
-              // Resolve the exact lexical owner once, without speculating on the caller.
+              // Resolve only the recorded lexical owner; a missing frame falls through to bytecode.
+              // DLW4 saves 321,291 retries. The d38801c bundle vs d04fb82 has no resolved P-core run gain.
               auto const* m = native_view.find(site);
               if (!m || (m->capture && !capture(m->capture)) || !m->accepts(packet)) return {};
               packet.constants = pool;
@@ -2242,7 +2243,8 @@ slow:
               ip                = exit ? c[2].operand : ip + 2;
               // An ascending loop passes a copy of its counter to slot zero.
               // Keep the physical frame (it may escape), but skip dup, the
-              // caller stack round trip and dispatch of the loop prologue.
+              // caller stack round trip and dispatch of the loop prologue. Traces retain both PCs.
+              // One fewer dup/call pair per hit. DLW4 P-core run CI includes zero for d38801c vs d04fb82.
               if constexpr (!observe) {
                 if (
                   !exit
