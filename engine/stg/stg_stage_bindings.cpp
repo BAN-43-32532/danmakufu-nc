@@ -198,23 +198,23 @@ bool StgStageScript::valid_priority(int priority) {
 
 auto StgStageScript::Func_SetItemRenderPriorityI(int pri) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgStageInformation> info = stage_controller_->get_stage_information();
+  auto const& info = stage_controller_->get_stage_information();
   if (info == nullptr) return;
 
-  if (info != nullptr && valid_priority(pri)) info->set_item_object_priority(pri);
+  if (valid_priority(pri)) info->set_item_object_priority(pri);
 }
 
 auto StgStageScript::Func_SetShotRenderPriorityI(int pri) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgStageInformation> info = stage_controller_->get_stage_information();
+  auto const& info = stage_controller_->get_stage_information();
   if (info == nullptr) return;
 
-  if (info != nullptr && valid_priority(pri)) info->set_shot_object_priority(pri);
+  if (valid_priority(pri)) info->set_shot_object_priority(pri);
 }
 
 auto StgStageScript::Func_GetStgFrameRenderPriorityMinI() -> double {
   if (!stage_controller_) return {};
-  auto const stage_info = stage_controller_->get_stage_information();
+  auto const& stage_info = stage_controller_->get_stage_information();
   if (stage_info == nullptr) return {};
   double res = stage_info->get_stg_frame_min_priority();
   return res;
@@ -222,7 +222,7 @@ auto StgStageScript::Func_GetStgFrameRenderPriorityMinI() -> double {
 
 auto StgStageScript::Func_GetStgFrameRenderPriorityMaxI() -> double {
   if (!stage_controller_) return {};
-  auto const stage_info = stage_controller_->get_stage_information();
+  auto const& stage_info = stage_controller_->get_stage_information();
   if (stage_info == nullptr) return {};
   double res = stage_info->get_stg_frame_max_priority();
   return res;
@@ -230,7 +230,7 @@ auto StgStageScript::Func_GetStgFrameRenderPriorityMaxI() -> double {
 
 auto StgStageScript::Func_GetItemRenderPriorityI() -> double {
   if (!stage_controller_) return {};
-  auto const stage_info = stage_controller_->get_stage_information();
+  auto const& stage_info = stage_controller_->get_stage_information();
   if (stage_info == nullptr) return {};
   double res = stage_info->get_item_object_priority();
   return res;
@@ -238,7 +238,7 @@ auto StgStageScript::Func_GetItemRenderPriorityI() -> double {
 
 auto StgStageScript::Func_GetShotRenderPriorityI() -> double {
   if (!stage_controller_) return {};
-  auto const stage_info = stage_controller_->get_stage_information();
+  auto const& stage_info = stage_controller_->get_stage_information();
   if (stage_info == nullptr) return {};
   double res = stage_info->get_shot_object_priority();
   return res;
@@ -262,7 +262,7 @@ auto StgStageScript::Func_GetPlayerRenderPriorityI() -> double {
 
 auto StgStageScript::Func_GetCameraFocusPermitPriorityI() -> double {
   if (!stage_controller_) return {};
-  auto const stage_info = stage_controller_->get_stage_information();
+  auto const& stage_info = stage_controller_->get_stage_information();
   if (stage_info == nullptr) return {};
   double res = stage_info->get_camera_focus_permit_priority();
   return res;
@@ -271,7 +271,7 @@ auto StgStageScript::Func_GetCameraFocusPermitPriorityI() -> double {
 auto StgStageScript::Func_CloseStgScene() -> void {
   if (!stage_controller_) return;
 
-  std::shared_ptr<StgStageInformation> info = stage_controller_->get_stage_information();
+  auto const& info = stage_controller_->get_stage_information();
   if (info == nullptr) return;
   info->set_end();
 }
@@ -285,7 +285,7 @@ auto StgStageScript::Func_GetReplayFps() -> double {
   if (info_stage->is_replay()) {
     std::shared_ptr<ReplayInformation::StageData> replay_stage_data = info_stage->get_replay_data();
     int                                           frame             = info_stage->get_current_frame();
-    fps = number<int>(replay_stage_data->get_frame_per_second(frame));
+    if (replay_stage_data) fps = number<int>(replay_stage_data->get_frame_per_second(frame));
   }
 
   return number<double>(fps);
@@ -301,7 +301,7 @@ auto StgStageScript::Func_GetPlayerObjectID() -> double {
 auto StgStageScript::Func_SetPlayerSpeed(SetPlayerSpeedArgs params) -> void {
   auto& [speed_fast, speed_slow] = params;
   if (!stage_controller_) return;
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
   obj->set_fast_speed(speed_fast);
@@ -328,7 +328,7 @@ auto StgStageScript::Func_SetPlayerClip(SetPlayerClipArgs params) -> void {
 
 auto StgStageScript::Func_SetPlayerLife(double life) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
   obj->set_life(life);
@@ -336,7 +336,7 @@ auto StgStageScript::Func_SetPlayerLife(double life) -> void {
 
 auto StgStageScript::Func_SetPlayerSpell(double spell) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
   obj->set_spell(spell);
@@ -344,7 +344,7 @@ auto StgStageScript::Func_SetPlayerSpell(double spell) -> void {
 
 auto StgStageScript::Func_SetPlayerPower(double power) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
   obj->set_power(power);
@@ -352,7 +352,7 @@ auto StgStageScript::Func_SetPlayerPower(double power) -> void {
 
 auto StgStageScript::Func_SetPlayerInvincibilityFrame(int invi) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
   obj->set_invincibility_frame(invi);
@@ -360,7 +360,7 @@ auto StgStageScript::Func_SetPlayerInvincibilityFrame(int invi) -> void {
 
 auto StgStageScript::Func_SetPlayerDownStateFrame(int frame) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
   obj->set_down_state_frame(frame);
@@ -368,7 +368,7 @@ auto StgStageScript::Func_SetPlayerDownStateFrame(int frame) -> void {
 
 auto StgStageScript::Func_SetPlayerRebirthFrame(int frame) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
   obj->set_rebirth_frame(frame);
@@ -377,7 +377,7 @@ auto StgStageScript::Func_SetPlayerRebirthFrame(int frame) -> void {
 
 auto StgStageScript::Func_SetPlayerRebirthLossFrame(int frame) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
   obj->set_rebirth_loss_frame(frame);
@@ -385,7 +385,7 @@ auto StgStageScript::Func_SetPlayerRebirthLossFrame(int frame) -> void {
 
 auto StgStageScript::Func_SetPlayerAutoItemCollectLine(int pos_y) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
   obj->set_auto_item_collect_y(pos_y);
@@ -393,7 +393,7 @@ auto StgStageScript::Func_SetPlayerAutoItemCollectLine(int pos_y) -> void {
 
 auto StgStageScript::Func_SetForbidPlayerShot(bool b_forbid) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
   obj->set_forbid_shot(b_forbid);
@@ -401,7 +401,7 @@ auto StgStageScript::Func_SetForbidPlayerShot(bool b_forbid) -> void {
 
 auto StgStageScript::Func_SetForbidPlayerSpell(bool b_forbid) -> void {
   if (!stage_controller_) return;
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
   obj->set_forbid_spell(b_forbid);
@@ -409,28 +409,28 @@ auto StgStageScript::Func_SetForbidPlayerSpell(bool b_forbid) -> void {
 
 auto StgStageScript::Func_GetPlayerX() -> double {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
-  double                           res = obj != nullptr ? obj->x_value() : 0;
+  auto*  obj = stage_controller_->borrow_player();
+  double res = obj != nullptr ? obj->x_value() : 0;
   return res;
 }
 
 auto StgStageScript::Func_GetPlayerY() -> double {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
-  double                           res = obj != nullptr ? obj->y_value() : 0;
+  auto*  obj = stage_controller_->borrow_player();
+  double res = obj != nullptr ? obj->y_value() : 0;
   return res;
 }
 
 auto StgStageScript::Func_GetPlayerState() -> double {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
-  double                           res = obj != nullptr ? obj->get_state() : StgPlayerObject::STATE_END;
+  auto*  obj = stage_controller_->borrow_player();
+  double res = obj != nullptr ? obj->get_state() : StgPlayerObject::STATE_END;
   return res;
 }
 
 auto StgStageScript::Func_GetPlayerSpeed() -> std::vector<double> {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
 
   std::vector<double> list_value;
   list_value.push_back(obj->get_fast_speed());
@@ -441,7 +441,7 @@ auto StgStageScript::Func_GetPlayerSpeed() -> std::vector<double> {
 
 auto StgStageScript::Func_GetPlayerClip() -> std::vector<double> {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
+  auto* obj = stage_controller_->borrow_player();
 
   RECT                clip = obj->get_clip();
   std::vector<double> list_value;
@@ -455,50 +455,50 @@ auto StgStageScript::Func_GetPlayerClip() -> std::vector<double> {
 
 auto StgStageScript::Func_GetPlayerLife() -> double {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
-  double                           res = obj != nullptr ? obj->get_life() : 0;
+  auto*  obj = stage_controller_->borrow_player();
+  double res = obj != nullptr ? obj->get_life() : 0;
   return res;
 }
 
 auto StgStageScript::Func_GetPlayerSpell() -> double {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
-  double                           res = obj != nullptr ? obj->get_spell() : 0;
+  auto*  obj = stage_controller_->borrow_player();
+  double res = obj != nullptr ? obj->get_spell() : 0;
   return res;
 }
 
 auto StgStageScript::Func_GetPlayerPower() -> double {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
-  double                           res = obj != nullptr ? obj->get_power() : 0;
+  auto*  obj = stage_controller_->borrow_player();
+  double res = obj != nullptr ? obj->get_power() : 0;
   return res;
 }
 
 auto StgStageScript::Func_GetPlayerInvincibilityFrame() -> double {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
-  double                           res = obj != nullptr ? obj->get_invincibility_frame() : 0;
+  auto*  obj = stage_controller_->borrow_player();
+  double res = obj != nullptr ? obj->get_invincibility_frame() : 0;
   return res;
 }
 
 auto StgStageScript::Func_GetPlayerDownStateFrame() -> double {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
-  double                           res = obj != nullptr ? obj->get_down_state_frame() : 0;
+  auto*  obj = stage_controller_->borrow_player();
+  double res = obj != nullptr ? obj->get_down_state_frame() : 0;
   return res;
 }
 
 auto StgStageScript::Func_GetPlayerRebirthFrame() -> double {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
-  double                           res = obj != nullptr ? obj->get_rebirth_frame() : 0;
+  auto*  obj = stage_controller_->borrow_player();
+  double res = obj != nullptr ? obj->get_rebirth_frame() : 0;
   return res;
 }
 
 auto StgStageScript::Func_GetAngleToPlayer(int id) -> double {
   if (obj_manager_ == nullptr) return {};
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj_player = stage_controller_->get_player_object();
+  auto* obj_player = stage_controller_->borrow_player();
   if (obj_player == nullptr) return -1.0;
   double px = obj_player->get_position_x();
   double py = obj_player->get_position_y();
@@ -514,22 +514,22 @@ auto StgStageScript::Func_GetAngleToPlayer(int id) -> double {
 
 auto StgStageScript::Func_IsPermitPlayerShot() -> bool {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
-  bool                             res = obj != nullptr ? obj->is_permit_shot() : false;
+  auto* obj = stage_controller_->borrow_player();
+  bool  res = obj != nullptr ? obj->is_permit_shot() : false;
   return res;
 }
 
 auto StgStageScript::Func_IsPermitPlayerSpell() -> bool {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
-  bool                             res = obj != nullptr ? obj->is_permit_spell() : false;
+  auto* obj = stage_controller_->borrow_player();
+  bool  res = obj != nullptr ? obj->is_permit_spell() : false;
   return res;
 }
 
 auto StgStageScript::Func_IsPlayerLastSpellWait() -> bool {
   if (!stage_controller_) return {};
-  std::shared_ptr<StgPlayerObject> obj = stage_controller_->get_player_object();
-  bool                             res = obj != nullptr ? obj->is_wait_last_spell() : false;
+  auto* obj = stage_controller_->borrow_player();
+  bool  res = obj != nullptr ? obj->is_wait_last_spell() : false;
   return res;
 }
 

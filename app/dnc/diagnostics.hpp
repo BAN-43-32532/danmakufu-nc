@@ -516,78 +516,81 @@ struct Measure {
 inline auto script_hooks() noexcept -> ::engine::script::VmRuntimeHooks {
   using namespace ::engine::script;
 
-  auto events = std::make_unique<VmObserver>();
-  events->order_active.emplace([]() noexcept { return telemetry::Order::active() != nullptr; });
-  events->order_mark_task.emplace([](std::size_t thread, std::size_t pc) noexcept {
-    telemetry::Order::mark(telemetry::Order::task, thread, pc);
-  });
-  events->profiling_active.emplace([]() noexcept { return Profile::get() != nullptr; });
-  events->detail_enabled.emplace([]() noexcept { return Profile::detail_enabled.load(std::memory_order_relaxed); });
-  events->enter_phase.emplace([](VmPhase phase) noexcept {
-    auto* p        = Profile::get();
-    auto  previous = static_cast<std::uint8_t>(p->active);
-    p->enter(phase == VmPhase::cache ? Profile::cache : Profile::vm_bytecode);
-    return previous;
-  });
-  events->leave_phase.emplace([](std::uint8_t previous) noexcept {
-    Profile::get()->enter(static_cast<Profile::Phase>(previous));
-  });
-  events->startup.emplace([](bool enter) noexcept {
-    auto* p = Profile::get();
-    if (enter) ++p->startup_depth;
-    else --p->startup_depth;
-  });
-  events->cache_times.emplace([](bool workers) noexcept -> std::array<double, 16>* {
-    auto* p = Profile::get();
-    return p && p->detail ? (workers ? &p->workers : &p->cache_times) : nullptr;
-  });
-  events->record_compile_stats.emplace([](Program const& program, bool cached) noexcept {
-    auto* p         = Profile::get();
-    p->typed       += program.inferred;
-    p->expressions += program.expressions;
-    p->folded      += program.folded;
-    p->cache_hits  += cached;
-    ++p->programs;
-  });
-  events->record_native.emplace([](Counters info) noexcept {
-    auto* p           = Profile::get();
-    p->native_traces += info.traces;
-    p->native_loaded += info.loaded;
-  });
-  events->begin_binding.emplace([]() noexcept {
-    auto* p        = Profile::get();
-    auto  previous = static_cast<std::uint8_t>(p->active);
-    p->begin_binding();
-    return previous;
-  });
-  events->end_binding.emplace([](std::string const* name, std::uint8_t previous) noexcept {
-    auto* p = Profile::get();
-    if (p->detail) {
-      if (name) p->charge(*name);
-      else p->nesting.pop_back();
-    }
-    p->enter(static_cast<Profile::Phase>(previous));
-  });
-  events->begin_dispatch.emplace([]() noexcept -> std::int64_t {
-    auto* p = Profile::get();
-    return p->op_detail ? p->vm_clock() : 0;
-  });
-  events->end_dispatch.emplace([](unsigned op, std::int64_t start) noexcept {
-    auto* p = Profile::get();
-    if (!p->op_detail) return;
-    auto elapsed = p->vm_clock() - start;
-    ++p->visits[op];
-    p->elapsed[op] += elapsed;
-    p->accounted   += elapsed;
-  });
-  events->native_step.emplace([](unsigned op) noexcept {
-    if (auto* p = Profile::get(); p->op_detail) ++p->native_steps[op];
-  });
-  events->native_hit.emplace([](unsigned count) noexcept {
-    auto* p = Profile::get();
-    ++p->native_hits;
-    p->native_turns += count;
-  });
-  return {.object_leaf = engine::stg::game::object_leaf, .telemetry = std::move(events)};
+  static VmObserver const events = [] {
+    VmObserver hooks;
+    hooks.order_active.emplace([]() noexcept { return telemetry::Order::active() != nullptr; });
+    hooks.order_mark_task.emplace([](std::size_t thread, std::size_t pc) noexcept {
+      telemetry::Order::mark(telemetry::Order::task, thread, pc);
+    });
+    hooks.profiling_active.emplace([]() noexcept { return Profile::get() != nullptr; });
+    hooks.detail_enabled.emplace([]() noexcept { return Profile::detail_enabled.load(std::memory_order_relaxed); });
+    hooks.enter_phase.emplace([](VmPhase phase) noexcept {
+      auto* p        = Profile::get();
+      auto  previous = static_cast<std::uint8_t>(p->active);
+      p->enter(phase == VmPhase::cache ? Profile::cache : Profile::vm_bytecode);
+      return previous;
+    });
+    hooks.leave_phase.emplace([](std::uint8_t previous) noexcept {
+      Profile::get()->enter(static_cast<Profile::Phase>(previous));
+    });
+    hooks.startup.emplace([](bool enter) noexcept {
+      auto* p = Profile::get();
+      if (enter) ++p->startup_depth;
+      else --p->startup_depth;
+    });
+    hooks.cache_times.emplace([](bool workers) noexcept -> std::array<double, 16>* {
+      auto* p = Profile::get();
+      return p && p->detail ? (workers ? &p->workers : &p->cache_times) : nullptr;
+    });
+    hooks.record_compile_stats.emplace([](Program const& program, bool cached) noexcept {
+      auto* p         = Profile::get();
+      p->typed       += program.inferred;
+      p->expressions += program.expressions;
+      p->folded      += program.folded;
+      p->cache_hits  += cached;
+      ++p->programs;
+    });
+    hooks.record_native.emplace([](Counters info) noexcept {
+      auto* p           = Profile::get();
+      p->native_traces += info.traces;
+      p->native_loaded += info.loaded;
+    });
+    hooks.begin_binding.emplace([]() noexcept {
+      auto* p        = Profile::get();
+      auto  previous = static_cast<std::uint8_t>(p->active);
+      p->begin_binding();
+      return previous;
+    });
+    hooks.end_binding.emplace([](std::string const* name, std::uint8_t previous) noexcept {
+      auto* p = Profile::get();
+      if (p->detail) {
+        if (name) p->charge(*name);
+        else p->nesting.pop_back();
+      }
+      p->enter(static_cast<Profile::Phase>(previous));
+    });
+    hooks.begin_dispatch.emplace([]() noexcept -> std::int64_t {
+      auto* p = Profile::get();
+      return p->op_detail ? p->vm_clock() : 0;
+    });
+    hooks.end_dispatch.emplace([](unsigned op, std::int64_t start) noexcept {
+      auto* p = Profile::get();
+      if (!p->op_detail) return;
+      auto elapsed = p->vm_clock() - start;
+      ++p->visits[op];
+      p->elapsed[op] += elapsed;
+      p->accounted   += elapsed;
+    });
+    hooks.native_step.emplace([](unsigned op) noexcept {
+      if (auto* p = Profile::get(); p->op_detail) ++p->native_steps[op];
+    });
+    hooks.native_hit.emplace([](unsigned count) noexcept {
+      auto* p = Profile::get();
+      ++p->native_hits;
+      p->native_turns += count;
+    });
+    return hooks;
+  }();
+  return VmRuntimeHooks::observing<events>(engine::stg::game::object_leaf);
 }
 }  // namespace telemetry

@@ -53,8 +53,8 @@ auto StgPackageScript::Func_FinalizeStageScene() -> void {
   )
     return report_script_error(L"not finished stage");
 
-  std::vector<std::shared_ptr<StgStageStartData>> list_stage = info_package->get_stage_data_list();
-  if (list_stage.size() > 0) {
+  auto const& list_stage = info_package->get_stage_data_list();
+  if (!list_stage.empty()) {
     auto const& stage_data = list_stage.back();
     if (stage_data == nullptr) return;
     std::shared_ptr<StgStageInformation> info_stage = stage_data->get_stage_information();
@@ -144,8 +144,8 @@ auto StgPackageScript::Func_SetStageIndex(int stage_index) -> void {
   std::shared_ptr<StgStageInformation> info_stage = next_stage_data->get_stage_information();
   if (info_stage == nullptr) return;
 
-  std::vector<std::shared_ptr<StgStageStartData>> list_stage = info_package->get_stage_data_list();
-  for (auto& stage_data: list_stage) {
+  auto const& list_stage = info_package->get_stage_data_list();
+  for (auto const& stage_data: list_stage) {
     if (stage_data == nullptr || stage_data->get_stage_information() == nullptr) continue;
     if (stage_index == stage_data->get_stage_information()->get_stage_index())
       return report_script_error(L"stage index already used");
@@ -247,8 +247,8 @@ auto StgPackageScript::Func_GetStageSceneResult() -> double {
   int                                    res          = StgStageInformation::RESULT_UNKNOWN;
   std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
   if (info_package == nullptr) return {};
-  std::vector<std::shared_ptr<StgStageStartData>> list_stage = info_package->get_stage_data_list();
-  if (list_stage.size() > 0) {
+  auto const& list_stage = info_package->get_stage_data_list();
+  if (!list_stage.empty()) {
     auto const& stage_data = list_stage.back();
     if (stage_data == nullptr) return res;
     std::shared_ptr<StgStageInformation> info_stage = stage_data->get_stage_information();

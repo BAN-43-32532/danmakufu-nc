@@ -83,15 +83,16 @@ struct ArrayStorage {
 
 static_assert(sizeof(ArrayStorage) <= 64 && alignof(ArrayStorage) >= 2);
 
-Value::Value(ArrayStorage* data) noexcept {
-  auto const address = std::bit_cast<std::uintptr_t>(data);
+Value::Value(std::unique_ptr<ArrayStorage> data) noexcept {
+  // Ownership passes into the tagged word. Further copies use the intrusive count.
+  auto const address = std::bit_cast<std::uintptr_t>(data.release());
   if (address > payload) std::abort();
   bits_ = array | address;
 }
 
 auto Value::sequence(void* descriptor) -> Value {
   auto const addr = std::bit_cast<std::uintptr_t>(descriptor);
-  if (addr > (payload >> 1U)) return Value(std::make_unique<ArrayStorage>(descriptor).release());
+  if (addr > (payload >> 1U)) return Value(std::make_unique<ArrayStorage>(descriptor));
   Value result;
   result.bits_ = array | (addr << 1U) | 1U;
   return result;
@@ -169,9 +170,11 @@ void Value::retain() const noexcept {
 }
 
 void Value::release() const noexcept {
-  auto* p = storage();
-  if (p->shared ? std::atomic_ref(p->references).fetch_sub(1, std::memory_order_acq_rel) == 1 : --p->references == 0)
-    std::default_delete<ArrayStorage>{}(p);
+  auto*      p = storage();
+  auto const last =
+    p->shared ? std::atomic_ref(p->references).fetch_sub(1, std::memory_order_acq_rel) == 1 : --p->references == 0;
+  if (!last) return;
+  std::unique_ptr<ArrayStorage> retired(p);
 }
 
 auto Value::size() const noexcept -> std::size_t { return !is_array() || inline_empty() ? 0 : storage()->size(); }
@@ -200,11 +203,11 @@ void Value::remember_name(std::uint32_t id) const noexcept {
 void Value::detach() {
   if (!is_array()) return;
   if (inline_empty()) {
-    *this = Value(std::make_unique<ArrayStorage>(descriptor()).release());
+    *this = Value(std::make_unique<ArrayStorage>(descriptor()));
     return;
   }
   if (storage()->unique()) return;
-  *this = Value(std::make_unique<ArrayStorage>(*storage()).release());
+  *this = Value(std::make_unique<ArrayStorage>(*storage()));
 }
 
 void Value::append(void* descriptor, Value const& x) {

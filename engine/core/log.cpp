@@ -193,11 +193,10 @@ struct FileLog::Impl {
     }
   };
 
-  using FlushRequest = std::shared_ptr<FlushState>;
-
   struct Event {
-    Record       record{};
-    FlushRequest flush;
+    Record      record{};
+    // flush() waits synchronously until signal() releases the request mutex.
+    FlushState* flush{};
   };
 
   FileLog&                   owner;
@@ -215,10 +214,12 @@ struct FileLog::Impl {
 
   ~Impl() { shutdown(); }
 
-  auto post(Event event) -> bool {
+  auto post(std::unique_ptr<Event> event) -> bool {
     std::scoped_lock lock(mutex);
     if (!queue) return false;
-    bridge::post(queue, std::make_unique<Event>(std::move(event)).release());
+    // A closed queue leaves ownership here. A live queue drains every opaque
+    // event exactly once in receive(), including during shutdown.
+    bridge::post(queue, event.release());
     return true;
   }
 
@@ -380,10 +381,11 @@ auto FileLog::write(std::string_view message, Level level, std::string_view chan
   auto const disk = level >= minimum_.load(std::memory_order_relaxed);
   if (dispatching(this) || (!disk && level < sink_floor_.load()) || level > Level::error) return;
   if (auto impl = current())
-    impl->post({
-      Record{std::chrono::system_clock::now(), level, clean(channel), clean(message), disk},
-      {}
-    });
+    impl->post(
+      std::make_unique<Impl::Event>(
+        Record{std::chrono::system_clock::now(), level, clean(channel), clean(message), disk}
+      )
+    );
   else {
     Dispatch const frame{this, consumer};
     consumer = &frame;
@@ -437,9 +439,9 @@ auto FileLog::dispatch(Record const& record) -> void {
 auto FileLog::flush() -> status {
   auto impl = current();
   if (!impl || dispatching(this)) return std::unexpected(error::invalid_handle);
-  std::shared_ptr<Impl::FlushState> request = std::make_unique<Impl::FlushState>();
-  if (!impl->post({{}, request})) return std::unexpected(error::invalid_handle);
-  return request->wait();
+  Impl::FlushState request;
+  if (!impl->post(std::make_unique<Impl::Event>(Record{}, &request))) return std::unexpected(error::invalid_handle);
+  return request.wait();
 }
 
 auto FileLog::close() -> void {

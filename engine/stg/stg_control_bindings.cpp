@@ -250,7 +250,7 @@ auto StgControlScript::Func_GetStageTime() -> double {
   StgStageController* stage_controller = system_controller_->get_stage_controller();
   if (stage_controller == nullptr) return 0.0;
 
-  std::shared_ptr<StgStageInformation> info_stage = stage_controller->get_stage_information();
+  auto const& info_stage = stage_controller->get_stage_information();
   if (info_stage == nullptr) return {};
   int time = static_cast<int>(stg_ticks());
 
@@ -264,7 +264,7 @@ auto StgControlScript::Func_GetStageTimeF() -> double {
   StgStageController* stage_controller = system_controller_->get_stage_controller();
   if (stage_controller == nullptr) return 0.0;
 
-  std::shared_ptr<StgStageInformation> info_stage = stage_controller->get_stage_information();
+  auto const& info_stage = stage_controller->get_stage_information();
   if (info_stage == nullptr) return {};
   double res = info_stage->get_current_frame();
   return res;
@@ -581,23 +581,18 @@ auto StgControlScript::Func_GetPlayerReplayName() -> std::wstring {
 
 auto StgControlScript::Func_SetPauseScriptPath(std::wstring path) -> void {
   if (!system_controller_) return;
-  std::shared_ptr<StgSystemInformation> info = system_controller_->get_system_information();
-
-  info->set_pause_script_path(std::move(path));
+  if (auto const& info = system_controller_->get_system_information()) info->set_pause_script_path(std::move(path));
 }
 
 auto StgControlScript::Func_SetEndSceneScriptPath(std::wstring path) -> void {
   if (!system_controller_) return;
-  std::shared_ptr<StgSystemInformation> info = system_controller_->get_system_information();
-
-  info->set_end_scene_script_path(std::move(path));
+  if (auto const& info = system_controller_->get_system_information()) info->set_end_scene_script_path(std::move(path));
 }
 
 auto StgControlScript::Func_SetReplaySaveSceneScriptPath(std::wstring path) -> void {
   if (!system_controller_) return;
-  std::shared_ptr<StgSystemInformation> info = system_controller_->get_system_information();
-
-  info->set_replay_save_scene_script_path(std::move(path));
+  if (auto const& info = system_controller_->get_system_information())
+    info->set_replay_save_scene_script_path(std::move(path));
 }
 
 auto StgControlScript::Func_GetLoadFreePlayerScriptList() -> double {
@@ -606,19 +601,14 @@ auto StgControlScript::Func_GetLoadFreePlayerScriptList() -> double {
   if (info_control_script == nullptr) return {};
 
   info_control_script->load_free_player_list();
-  std::vector<std::shared_ptr<ScriptInformation>> list_free_player = info_control_script->get_free_player_list();
-  int                                             res              = static_cast<int>(list_free_player.size());
-  return res;
+  return static_cast<double>(info_control_script->get_free_player_list().size());
 }
 
 auto StgControlScript::Func_GetFreePlayerScriptCount() -> double {
   if (!system_controller_) return {};
   StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
   if (info_control_script == nullptr) return {};
-  std::vector<std::shared_ptr<ScriptInformation>> list_free_player = info_control_script->get_free_player_list();
-
-  int res = static_cast<int>(list_free_player.size());
-  return res;
+  return static_cast<double>(info_control_script->get_free_player_list().size());
 }
 
 auto StgControlScript::Func_GetFreePlayerScriptInfo(GetFreePlayerScriptInfoArgs params) -> ScriptValue {
@@ -626,7 +616,7 @@ auto StgControlScript::Func_GetFreePlayerScriptInfo(GetFreePlayerScriptInfoArgs 
   if (!system_controller_) return {};
   StgControlScriptInformation* info_control_script = system_controller_->get_control_script_information();
   if (info_control_script == nullptr) return {};
-  std::vector<std::shared_ptr<ScriptInformation>> list_free_player = info_control_script->get_free_player_list();
+  auto const& list_free_player = info_control_script->get_free_player_list();
 
   if (index < 0 || std::cmp_greater_equal(index, list_free_player.size())) {
     report_script_error(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX));

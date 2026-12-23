@@ -303,7 +303,7 @@ class Value {
 
   void retain() const noexcept;
   void release() const noexcept;
-  explicit Value(ArrayStorage* data) noexcept;
+  explicit Value(std::unique_ptr<ArrayStorage> data) noexcept;
 
  public:
   Value() noexcept = default;

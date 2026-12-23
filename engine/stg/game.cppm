@@ -3914,12 +3914,15 @@ class StgStageController {
 
   std::shared_ptr<DxScriptObjectBase> get_main_render_object(int id_object);
   std::shared_ptr<StgPlayerObject>    get_player_object();
+  [[nodiscard]] auto                  borrow_player() const -> StgPlayerObject*;
 
   StgSystemController* get_system_controller() { return system_controller_; }
 
   std::shared_ptr<StgSystemInformation> get_system_information() { return info_system_; }
 
-  std::shared_ptr<StgStageInformation> get_stage_information() { return info_stage_; }
+  [[nodiscard]] auto get_stage_information() const noexcept -> std::shared_ptr<StgStageInformation> const& {
+    return info_stage_;
+  }
 
   KeyReplayManager* get_key_replay_manager() const noexcept { return key_replay_manager_.get(); }
 

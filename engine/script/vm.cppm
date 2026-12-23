@@ -200,8 +200,20 @@ struct VmObserver {
 };
 
 struct VmRuntimeHooks {
-  ObjectLeafFn                      object_leaf{};
-  std::shared_ptr<VmObserver const> telemetry{};
+  ObjectLeafFn object_leaf{};
+
+ private:
+  VmObserver const* telemetry{};
+
+ public:
+  // Only static observers can be installed. Each hook reads the caller's thread-local state.
+  template<VmObserver const& Events>
+  [[nodiscard]] static constexpr auto observing(ObjectLeafFn leaf) noexcept -> VmRuntimeHooks {
+    VmRuntimeHooks hooks;
+    hooks.object_leaf = leaf;
+    hooks.telemetry   = &Events;
+    return hooks;
+  }
 
   [[nodiscard]] auto observer() const noexcept -> VmObserver const& {
     static VmObserver const disabled{};

@@ -295,7 +295,16 @@ std::shared_ptr<DxScriptObjectBase> StgStageController::get_main_render_object(i
   return object_manager_main_->get_object(id_object);
 }
 
+// Synchronous field access only. Keep get_player_object() across script callbacks.
+auto StgStageController::borrow_player() const -> StgPlayerObject* {
+  if (!object_manager_main_) return nullptr;
+  int const id = object_manager_main_->get_player_object_id();
+  if (id < 0) return nullptr;
+  return as_stg<StgPlayerObject>(object_manager_main_->get_object_pointer(static_cast<unsigned>(id)));
+}
+
 std::shared_ptr<StgPlayerObject> StgStageController::get_player_object() {
+  if (!object_manager_main_) return nullptr;
   int id_player = object_manager_main_->get_player_object_id();
   if (id_player == DxScript::ID_INVALID) return nullptr;
   return as_stg_shared<StgPlayerObject>(get_main_render_object(id_player));

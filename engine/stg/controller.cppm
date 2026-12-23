@@ -391,7 +391,7 @@ void finish_package_stage(auto& package, auto create) {
 // Pin each recipient across script calls, and resolve the next phase from the live scene.
 void control_scene(auto& system, auto& package, auto& stage, auto& end, auto& save, auto go_end, auto player_ended) {
   using Op = SystemStep;
-  decltype(stage->get_stage_information()) info{};
+  std::remove_cvref_t<decltype(stage->get_stage_information())> info{};
   system.control(system.is_package_mode(), [&](Op op) {
     switch (op) {
     case Op::package:

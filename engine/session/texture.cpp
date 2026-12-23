@@ -60,25 +60,37 @@ auto TextureCatalog::request(std::wstring path) -> Ticket {
 
 auto TextureCatalog::reserve(std::wstring const& key) -> Ticket {
   if (key.empty()) return {};
-  auto evict = [index = std::weak_ptr{index_}](TextureEntry* raw) {
-    std::unique_ptr<TextureEntry> entry(raw);
-    if (auto state = index.lock()) {
-      {
-        std::scoped_lock lock(state->gate);
-        auto             it = state->entries.find(entry->name);
-        if (it == state->entries.end() || !it->second.expired()) return;
-        state->entries.erase(it);
-        ++state->version;
+
+  struct Resident final: TextureEntry {
+    std::weak_ptr<Index> owner;
+
+    explicit Resident(std::weak_ptr<Index> catalog): owner(std::move(catalog)) {}
+
+    Resident(Resident const&)                    = delete;
+    Resident(Resident&&)                         = delete;
+    auto operator=(Resident const&) -> Resident& = delete;
+    auto operator=(Resident&&) -> Resident&      = delete;
+
+    ~Resident() {
+      if (auto state = owner.lock()) {
+        {
+          std::scoped_lock lock(state->gate);
+          auto             it = state->entries.find(name);
+          if (it == state->entries.end() || !it->second.expired()) return;
+          state->entries.erase(it);
+          ++state->version;
+        }
+        if (state->released) (*state->released)(name);
       }
-      if (state->released) (*state->released)(entry->name);
     }
   };
+
   std::scoped_lock lock(index_->gate);
   if (auto it = index_->named.find(key); it != index_->named.end()) return {it->second, false};
   auto& slot = index_->entries[key];
   if (auto existing = slot.lock()) return {std::move(existing), false};
-  TextureRef item(std::make_unique<TextureEntry>().release(), evict);
-  item->name = key;
+  TextureRef item = std::make_unique<Resident>(index_);
+  item->name      = key;
   item->published.store(false);
   slot = item;
   return {std::move(item), true};

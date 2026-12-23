@@ -115,7 +115,7 @@ bool Application::iterate() {
   if (!core.advance(Phase::draw)) return false;
 
   if (graphics.active()) {
-    auto info = system ? system->get_system_information() : std::shared_ptr<game::StgSystemInformation>();
+    auto* info = system ? system->get_system_information().get() : nullptr;
     if (info != nullptr && info->get_scene() == game::StgSystemInformation::SCENE_STG) initial_screen = false;
     auto& session = graphics;
     session.scene(info != nullptr ? info->get_scene() : -1);
@@ -134,7 +134,7 @@ bool Application::iterate() {
         if (auto enemies = stage->get_enemy_manager()) view.enemies = enemies->get_enemy_count();
         if (auto items = stage->get_item_manager()) view.items = items->get_item_count();
         view.intersections = collisions->registrations;
-        if (auto data = stage->get_stage_information())
+        if (auto const& data = stage->get_stage_information())
           if (auto rng = data->get_mersenne_twister()) view.seed = rng->get_seed();
       }
     }
@@ -142,7 +142,7 @@ bool Application::iterate() {
   int stage_tick = sampled_frame + 1;
   if (warp && (sample_only || !stage_captures.empty())) {
     auto* stage = system ? system->get_stage_controller() : nullptr;
-    auto  data  = stage ? stage->get_stage_information() : std::shared_ptr<game::StgStageInformation>();
+    auto* data  = stage ? stage->get_stage_information().get() : nullptr;
     stage_tick  = data != nullptr && data->is_replay() != live_stage ? data->get_current_frame() : 0;
   }
   bool const capture_frame = warp && captures.contains(frames + 1);
@@ -190,9 +190,9 @@ bool Application::iterate() {
     if (!stage_limit && frames < frame_limit && running) return true;
     auto* stg     = package_only ? system.get() : nullptr;
     auto* package = stg ? stg->get_package_controller() : nullptr;
-    auto  info    = stg ? stg->get_system_information() : std::shared_ptr<game::StgSystemInformation>();
+    auto* info    = stg ? stg->get_system_information().get() : nullptr;
     auto* stage   = stg ? stg->get_stage_controller() : nullptr;
-    auto  data    = stage ? stage->get_stage_information() : std::shared_ptr<game::StgStageInformation>();
+    auto* data    = stage ? stage->get_stage_information().get() : nullptr;
     bool  replay  = data != nullptr && data->is_replay();
     if (telemetry::Order::active() && info != nullptr)
       telemetry::Order::mark(
