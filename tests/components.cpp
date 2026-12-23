@@ -387,6 +387,19 @@ void utility_cases() {
   );
   check(PathProperty::get_unique(L"C:\\demo\\a\\..\\b.dnh") == L"C:/demo/b.dnh");
   check(PathProperty::get_relative_directory(L"C:\\demo", L"C:\\demo\\sub\\test.dnh") == L".\\sub\\");
+  {
+    std::wstring const long_base = L"C:\\" + std::wstring(130, L'中') + L"\\" + std::wstring(135, L'文');
+    std::wstring const long_file = long_base + L"\\子目录\\脚本.dnh";
+    check(PathProperty::get_relative_directory(long_base, long_file) == L".\\子目录\\");
+    std::wstring const mod      = PathProperty::get_module_directory();
+    auto               mod_flip = mod;
+    if (mod_flip.size() >= 2 && mod_flip[1] == L':') {
+      mod_flip[0] = (mod_flip[0] >= L'a' && mod_flip[0] <= L'z') ? static_cast<wchar_t>(mod_flip[0] - 32)
+                                                                 : static_cast<wchar_t>(mod_flip[0] + 32);
+      check(PathProperty::get_path_without_module_directory(mod_flip + L"子目录\\test.dnh") == L"子目录/test.dnh");
+      check(PathProperty::get_directory_without_module_directory(mod_flip + L"子目录\\test.dnh") == L"子目录\\");
+    }
+  }
   PropertyFile prop;
   check(prop.parse(std::string_view("// comment\r\n  x.y =  47  \n/* comment */ window.title = Example \r\n")));
   check(
@@ -854,6 +867,19 @@ void mesh_cases() {
   check(!parse_elfreina(raw.substr(0, raw.size() - 1)));
   auto bad = parse_elfreina("MeshContainer {\nBoneCount=-1\n}");
   check(!bad && bad.error().line == 2);
+  {
+    auto const previous = engine::text::script_codepage();
+    engine::text::set_script_codepage("cp936");
+    auto gbk = raw;
+    gbk.replace(gbk.find("a.png"), 5, "\xd6\xd0\xce\xc4.png");
+    auto const decoded = parse_elfreina(gbk);
+    engine::text::set_script_codepage(
+      previous == engine::text::CodepagePreference::cp936 ? "cp936"
+      : previous == engine::text::CodepagePreference::cp932 ? "cp932"
+                                                            : "auto"
+    );
+    check(decoded && decoded->materials[1].texture == L"中文.png");
+  }
 }
 
 void shader_cases() {
@@ -861,19 +887,25 @@ void shader_cases() {
   using engine::math::Mat4;
   using engine::math::Vec4;
   ShaderInstanceState state;
-  check(!state.get("missing"));
-  auto                              id = engine::math::identity();
-  std::vector<ShaderParameterValue> examples{
-    ShaderParameterValue{},
-    0.25f, Vec4{1, 2, 3, 4},
-    id, std::vector<float>{1, 2},
-    std::vector<Mat4>{id},
-    TextureSlot{7}
-  };
-  for (auto const& v: examples) {
-    state.set("x", v);
-    check(*state.get("x") == v);
-  }
+  check(!state.scalar("missing") && !state.vector("missing") && !state.matrix("missing"));
+  check(!state.scalar_array("missing") && !state.matrix_array("missing") && !state.texture("missing"));
+  auto id = engine::math::identity();
+  state.set("x", 0.25f);
+  check(state.scalar("x") && *state.scalar("x") == 0.25f);
+  state.set("x", Vec4{1, 2, 3, 4});
+  check(!state.scalar("x") && state.vector("x") && *state.vector("x") == Vec4{1, 2, 3, 4});
+  state.set("x", id);
+  check(!state.vector("x") && state.matrix("x") && *state.matrix("x") == id);
+  state.set("x", std::vector<float>{1, 2});
+  check(!state.matrix("x") && state.scalar_array("x") && *state.scalar_array("x") == std::vector<float>{1, 2});
+  state.set("x", std::vector<Mat4>{id});
+  check(!state.scalar_array("x") && state.matrix_array("x") && state.matrix_array("x")->front() == id);
+  state.set("x", TextureSlot{7});
+  check(!state.matrix_array("x") && state.texture("x") && state.texture("x")->index == 7);
+  state.set("x", 0.5f);
+  check(!state.texture("x") && state.scalar("x") && *state.scalar("x") == 0.5f);
+  state.clear_parameter("x");
+  check(!state.scalar("x"));
   Program program;
   program.techniques.resize(2);
   program.techniques[1].name = "main";

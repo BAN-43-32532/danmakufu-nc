@@ -109,12 +109,35 @@ auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> s
   return std::move(*result);
 }
 
-void ShaderHost::set(std::string name, shader::ShaderParameterValue value) {
-  if (value.texture()) return;
+void ShaderHost::release_texture_slot(std::string_view name) {
   if (auto slot = state_.texture(name); slot && slot->index < textures_.size()) {
     textures_[slot->index].reset();
     available_.push_back(slot->index);
   }
+}
+
+void ShaderHost::set(std::string name, float value) {
+  release_texture_slot(name);
+  state_.set(std::move(name), value);
+}
+
+void ShaderHost::set(std::string name, math::Vec4 value) {
+  release_texture_slot(name);
+  state_.set(std::move(name), value);
+}
+
+void ShaderHost::set(std::string name, math::Mat4 const& value) {
+  release_texture_slot(name);
+  state_.set(std::move(name), value);
+}
+
+void ShaderHost::set(std::string name, std::vector<float> value) {
+  release_texture_slot(name);
+  state_.set(std::move(name), std::move(value));
+}
+
+void ShaderHost::set(std::string name, std::vector<math::Mat4> value) {
+  release_texture_slot(name);
   state_.set(std::move(name), std::move(value));
 }
 

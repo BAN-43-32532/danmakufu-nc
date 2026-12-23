@@ -129,12 +129,13 @@ struct Parser {
       return {};
     }
     auto v       = take();
-    auto decoded = text::from_utf8(v.substr(1, v.size() - 2));
+    auto inner   = v.substr(1, v.size() - 2);
+    auto decoded = text::decode_text(std::as_bytes(std::span(inner)), text::script_codepage());
     if (!decoded) {
-      fail(L"Invalid UTF-8");
+      fail(L"Invalid text encoding");
       return {};
     }
-    return std::move(*decoded);
+    return std::move(decoded->text);
   }
 
   auto vec() -> Vec3 {
@@ -317,10 +318,11 @@ struct Parser {
         expect("{");
         for (auto& bone: model.bones) {
           if (!token.starts_with('"')) return fail();
-          auto v = take();
-          auto w = text::from_utf8(v.substr(1, v.size() - 2));
+          auto v     = take();
+          auto inner = v.substr(1, v.size() - 2);
+          auto w     = text::decode_text(std::as_bytes(std::span(inner)), text::script_codepage());
           if (!w) return fail();
-          bone.name = std::move(*w);
+          bone.name = std::move(w->text);
           if (token == ",") next();
         }
         expect("}");

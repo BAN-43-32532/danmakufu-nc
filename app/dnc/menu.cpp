@@ -383,7 +383,7 @@ void Application::reset() {
   auto path = config.get_package_script_path();
   if (path.empty()) {
     transition();
-    menu.reset(std::make_unique<Menu>().release());
+    menu = std::make_unique<Menu>();
     menu->free_players =
       ScriptInformation::find_player_script_information_list(Paths::get_player_script_root_directory());
     ScriptInformation::sort_player_list(menu->free_players);
@@ -493,6 +493,28 @@ void Application::render() {
       blit(*this, tex->data, full(*this), fade.alpha(), full(*this));
 }
 
-void Application::MenuDeleter::operator()(Menu* p) const noexcept { std::default_delete<Menu>{}(p); }
+Application::Application(engine::session::EngineCore& owner, Configuration& settings):
+  core(owner),
+  config(settings),
+  graphics([] {
+    engine::session::RenderHooks hooks;
+    hooks.failure.emplace([](std::wstring const& message) { journal.report(message); });
+    hooks.message.emplace([](std::string const& message, bool warning) {
+      journal.write(
+        engine::text::from_utf8(message).value_or(L"Invalid diagnostic"), warning ? Level::warn : Level::info
+      );
+    });
+    hooks.submitted.emplace([](std::size_t passes) { telemetry::Order::mark(telemetry::Order::submit, passes); });
+    hooks.profiling.emplace([] { return telemetry::Profile::get() != nullptr; });
+    hooks.probe.emplace([] { probe_nvapi(); });
+    hooks.render_drill  = telemetry::enabled(L"DNH_RENDER_DRILL");
+    hooks.profile_probe = telemetry::enabled(L"DNH_PROFILE_PROBE");
+    return hooks;
+  }()),
+  textures(engine::Callback<void(std::wstring const&)>([](auto const& name) {
+    journal.write(L"TextureManager: Texture released. [" + PathProperty::reduce_module_directory(name) + L"]");
+  })) {}
+
+void Application::clear_menu() noexcept { menu.reset(); }
 
 Application::~Application() = default;

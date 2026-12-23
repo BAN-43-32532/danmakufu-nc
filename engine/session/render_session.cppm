@@ -1151,10 +1151,16 @@ class ShaderHost {
   std::vector<TextureRef>     textures_;
   std::vector<std::size_t>    available_;
 
+  void release_texture_slot(std::string_view name);
+
  public:
   void technique(std::string name) { state_.technique(std::move(name)); }
 
-  void               set(std::string name, shader::ShaderParameterValue value);
+  void               set(std::string name, float value);
+  void               set(std::string name, math::Vec4 value);
+  void               set(std::string name, math::Mat4 const& value);
+  void               set(std::string name, std::vector<float> value);
+  void               set(std::string name, std::vector<math::Mat4> value);
   void               texture(std::string name, TextureRef value);
   [[nodiscard]] auto texture_at(std::string_view name) const -> TextureRef;
   [[nodiscard]] auto bind(GraphicsHost& host, std::shared_ptr<preload::GpuEffect> const& effect, int pass) const

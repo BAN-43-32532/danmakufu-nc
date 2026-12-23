@@ -11,6 +11,7 @@ import dnc.engine.session.vfs_host;
 import dnc.engine.core.callback;
 import dnc.engine.assets.image;
 import dnc.engine.assets.mesh;
+import dnc.engine.assets.unicode;
 import dnc.engine.core.vfs;
 
 namespace {
@@ -196,6 +197,35 @@ auto archives(fs::path const& root) -> void {
     put(pack, data.substr(0, 26));
     check(!vfs.mount(pack.wstring()));
   }
+  auto const unc = vfs::split_path(L"\\\\server\\share\\目录\\test.png");
+  check(unc.drive == L"\\\\server\\share" && unc.dir == L"\\目录\\" && unc.name == L"test" && unc.ext == L".png");
+  check(vfs::canonicalize_path(L"C:/中文/a/../b/./c.dnh") == L"C:\\中文\\b\\c.dnh");
+  {
+    auto const prev = text::script_codepage();
+    text::set_script_codepage("cp936");
+    auto const gbk_pack  = root / "gbk_pack.dat";
+    auto const gbk_entry = word(3) + "\xd6\xd0/" + word(6) + "\xce\xc4.txt";
+    auto const gbk_off   = static_cast<unsigned>(40 + gbk_entry.size());
+    auto const gbk_tbl   = word(static_cast<unsigned>(gbk_entry.size()) + 16) + gbk_entry + word(0) + word(3) + word(0)
+                         + word(gbk_off);
+    put(gbk_pack, "ArchiveFile" + word(1) + '\0' + word(0) + gbk_tbl + "ok!");
+    auto const gbk_entries = vfs::index_archive(gbk_pack.wstring());
+    check(
+      gbk_entries && gbk_entries->size() == 1 && (*gbk_entries)[0].directory == L"中/"
+      && (*gbk_entries)[0].name == L"文.txt"
+    );
+    text::set_script_codepage(
+      prev == text::CodepagePreference::cp936 ? "cp936" : prev == text::CodepagePreference::cp932 ? "cp932" : "auto"
+    );
+  }
+  {
+    auto const dup = root / "dup_slash.dat";
+    put(dup, archive(false));
+    check(mount(dup.wstring()));
+    auto const mixed_root = L"C:\\MOD\\";
+    verify(vfs.open(L"c:/mod/alt/A.txt", mixed_root), "packed");
+    vfs.clear();
+  }
   auto const file = root / "woo.txt", pack = root / "writer.dat";
   put(file, "writer");
   for (bool compressed: {true, false}) {
@@ -278,6 +308,17 @@ Object "hidden" {
     copy.replace(copy.find("a.png"), 5, path);
     auto const decoded = mesh::parse_mqo(bytes(copy));
     check(decoded && decoded->materials[0].texture == L"東.png");
+  }
+  {
+    auto const prev = text::script_codepage();
+    text::set_script_codepage("cp936");
+    auto copy = src;
+    copy.replace(copy.find("a.png"), 5, "\xd6\xd0\xce\xc4.png");
+    auto const decoded = mesh::parse_mqo(bytes(copy));
+    text::set_script_codepage(
+      prev == text::CodepagePreference::cp936 ? "cp936" : prev == text::CodepagePreference::cp932 ? "cp932" : "auto"
+    );
+    check(decoded && decoded->materials[0].texture == L"中文.png");
   }
   auto bad = src;
   bad.replace(bad.find("0 1 2)"), 5, "0 1 9");

@@ -89,19 +89,8 @@ class PathProperty {
 
   [[nodiscard]] static std::wstring get_module_directory() { return get_file_directory(vfs::module_path()); }
 
-  [[nodiscard]] static std::wstring get_directory_without_module_directory(std::wstring const& path) {
-    std::wstring res        = get_file_directory(path);
-    std::wstring dir_module = get_module_directory();
-    if (res.starts_with(dir_module)) { res = res.substr(dir_module.size()); }
-    return res;
-  }
-
-  [[nodiscard]] static std::wstring get_path_without_module_directory(std::wstring const& path) {
-    std::wstring dir_module = replace_yen_to_slash(get_module_directory());
-    std::wstring res        = replace_yen_to_slash(canonicalize(path));
-    if (res.starts_with(dir_module)) { res = res.substr(dir_module.size()); }
-    return res;
-  }
+  [[nodiscard]] static std::wstring get_directory_without_module_directory(std::wstring const& path);
+  [[nodiscard]] static std::wstring get_path_without_module_directory(std::wstring const& path);
 
   [[nodiscard]] static std::wstring get_relative_directory(std::wstring const& from, std::wstring_view to);
 
@@ -158,7 +147,7 @@ class Token {
     TK_GREATER,
   };
 
-  bool has_error() const { return error_ && !error_->empty(); }
+  bool has_error() const noexcept { return !error_.empty(); }
 
   Type type_code() { return type_; }
 
@@ -180,11 +169,10 @@ class Token {
   std::string get_identifier_a();
 
  protected:
-  std::shared_ptr<std::wstring> error_;
+  std::wstring error_;
 
   void fail(std::wstring_view text) {
-    if (!error_) error_ = std::make_unique<std::wstring>();
-    if (error_->empty()) *error_ = text;
+    if (error_.empty()) error_ = text;
   }
 
   Type         type_{TK_UNKNOWN};
@@ -231,7 +219,7 @@ class Scanner {
 
   [[nodiscard]] bool has_error() const { return token_.has_error(); }
 
-  [[nodiscard]] std::wstring const& error_message_text() const { return *token_.error_; }
+  [[nodiscard]] std::wstring const& error_message_text() const noexcept { return token_.error_; }
 
   void              check_type(Token& tok, Token::Type type);
   void              check_identifier(Token& tok, std::wstring_view id);

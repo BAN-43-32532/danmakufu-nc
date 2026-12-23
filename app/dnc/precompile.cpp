@@ -28,13 +28,15 @@ auto failure(fs::path const& path, std::string code, std::string message) {
 struct Compiler {
   Runtime                                      runtime{{}, PathProperty::get_module_directory() + L"dnc_script_cache"};
   engine::script::CompiledScript::Installation install{runtime};
-  rt::VfsHost                                  files{PathProperty::get_module_directory()};
+  rt::VfsHost                                  files;
   engine::stg::game::Services                  api;
   engine::stg::game::SessionScope              scope{api};
   engine::shader::Cache                        cache{PathProperty::get_module_directory() + L"dnc_shader_cache"};
   std::set<fs::path>                           paths;
   PrecompileSummary                            summary;
   bool                                         both{};
+
+  explicit Compiler(std::wstring root): files(std::move(root)) {}
 
   void add(fs::path const& root, fs::path const& path, bool strict = false) {
     auto const ext = path.extension();
@@ -169,12 +171,26 @@ struct Compiler {
 }  // namespace
 
 bool precompile(std::string_view input, bool both) {
-  Compiler batch;
-  batch.both           = both;
   auto            wide = engine::text::from_utf8(input);
   std::error_code ec;
   auto            target = wide && !wide->empty() ? fs::absolute(*wide, ec).lexically_normal() : fs::path{};
-  bool const      single = fs::is_regular_file(target, ec);
+  bool const      single = !target.empty() && !ec && fs::is_regular_file(target, ec);
+  auto            root   = PathProperty::get_module_directory();
+  if (!target.empty() && !ec) {
+    auto const norm_mod  = PathProperty::replace_yen_to_slash(root);
+    auto const candidate = PathProperty::replace_yen_to_slash(target.wstring());
+    auto const fold      = [](std::wstring s) {
+      return engine::utility::ascii_case(s, false);
+    };
+    auto const mod_key  = fold(norm_mod);
+    auto const targ_key = fold(candidate);
+    if (!targ_key.starts_with(mod_key)) {
+      root = (single ? target.parent_path() : target).wstring();
+      if (!root.empty() && !root.ends_with(L'/') && !root.ends_with(L'\\')) root += L'\\';
+    }
+  }
+  Compiler batch(std::move(root));
+  batch.both = both;
   if (target.empty() || ec)
     batch.report({Severity::error, input.empty() ? "?" : std::string(input), 0, "input", "cannot open input"});
   else if (single) batch.add(target.parent_path(), target, true);

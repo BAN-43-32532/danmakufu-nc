@@ -132,7 +132,9 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     } else if (arg == "--dump-layers") dump_layers = true;
     else if (arg == "--dump-frame") {
       if (++i >= argc) return SDL_APP_FAILURE;
-      dump = engine::text::from_utf8(argv[i]).value_or(L"");
+      auto const parsed = engine::text::from_utf8(argv[i]);
+      if (!parsed) return SDL_APP_FAILURE;
+      dump = *parsed;
     } else if (arg.starts_with("--") && arg.contains('=')) {
       auto split = arg.find('=');
       auto key   = arg.substr(2, split - 2);

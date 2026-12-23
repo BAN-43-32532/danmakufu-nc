@@ -67,7 +67,8 @@ struct Cursor {
     if (unit == 1) {
       std::string input(part.size(), '\0');
       std::memcpy(input.data(), part.data(), part.size());
-      auto decoded = text::from_codepage(input, 932);
+      auto const page = text::script_codepage() == text::CodepagePreference::cp936 ? 936u : 932u;
+      auto decoded    = text::from_codepage(input, page);
       if (decoded.empty()) ok = false;
       return decoded;
     }
@@ -313,10 +314,33 @@ auto FileSystem::resolve(std::wstring const& path, std::wstring_view module) -> 
   if (it == by_name_.end()) return std::unexpected(error::read_failed);
   if (it->second.size() == 1) return it->second.front();
   auto target = path;
-  if (!module.empty())
-    for (auto pos = target.find(module); pos != target.npos; pos = target.find(module, pos))
-      target.erase(pos, module.size());
   std::ranges::replace(target, L'\\', L'/');
+  if (!module.empty()) {
+    std::wstring prefix(module);
+    std::ranges::replace(prefix, L'\\', L'/');
+    auto const fold = [](std::wstring const& text) {
+      if (!text.empty() && text.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        auto const src_len = static_cast<int>(text.size());
+        auto const dst_len =
+          LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, text.data(), src_len, nullptr, 0, nullptr, nullptr, 0);
+        if (dst_len > 0) {
+          std::wstring upper(static_cast<std::size_t>(dst_len), L'\0');
+          if (
+            LCMapStringEx(
+              LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, text.data(), src_len, upper.data(), dst_len, nullptr, nullptr, 0
+            )
+            == dst_len
+          )
+            return upper;
+        }
+      }
+      return text;
+    };
+    auto const folded_target = fold(target);
+    auto const folded_prefix = fold(prefix);
+    if (folded_target.starts_with(folded_prefix) && target.size() >= prefix.size())
+      target.erase(0, prefix.size());
+  }
   for (auto const& e: it->second) {
     auto dir = e.directory;
     std::ranges::replace(dir, L'\\', L'/');
@@ -332,16 +356,26 @@ auto FileSystem::open(std::wstring const& path, std::wstring_view module) -> res
 }
 
 auto split_path(std::wstring_view path) noexcept -> PathParts {
-  std::size_t const off   = (path.size() >= 2 && path[1] == L':') ? 2 : 0;
-  auto const        drive = path.substr(0, off);
-  auto const        tail  = path.substr(off);
-  auto const        slash = tail.find_last_of(L"/\\");
-  auto const        start = slash == tail.npos ? 0 : slash + 1;
-  auto const        dir   = tail.substr(0, start);
-  auto const        file  = tail.substr(start);
-  auto const        dot   = file.rfind(L'.');
-  auto const        name  = dot == file.npos ? file : file.substr(0, dot);
-  auto const        ext   = dot == file.npos ? std::wstring_view{} : file.substr(dot);
+  std::size_t off{};
+  if (path.size() >= 2 && path[1] == L':') {
+    off = 2;
+  } else if (path.starts_with(L"\\\\") || path.starts_with(L"//")) {
+    auto const server_end = path.find_first_of(L"/\\", 2);
+    if (server_end == path.npos) off = path.size();
+    else {
+      auto const share_end = path.find_first_of(L"/\\", server_end + 1);
+      off                  = share_end == path.npos ? path.size() : share_end;
+    }
+  }
+  auto const drive = path.substr(0, off);
+  auto const tail  = path.substr(off);
+  auto const slash = tail.find_last_of(L"/\\");
+  auto const start = slash == tail.npos ? 0 : slash + 1;
+  auto const dir   = tail.substr(0, start);
+  auto const file  = tail.substr(start);
+  auto const dot   = file.rfind(L'.');
+  auto const name  = dot == file.npos ? file : file.substr(0, dot);
+  auto const ext   = dot == file.npos ? std::wstring_view{} : file.substr(dot);
   return {drive, dir, name, ext};
 }
 
@@ -359,9 +393,12 @@ auto module_path() -> std::wstring {
   }
 }
 
-auto canonicalize_path(std::wstring_view path) -> std::wstring {
-  std::wstring prefix;
-  std::size_t  pos = 0;
+auto canonicalize_path(std::wstring_view input) -> std::wstring {
+  std::wstring normalized(input);
+  std::ranges::replace(normalized, L'/', L'\\');
+  std::wstring_view path = normalized;
+  std::wstring      prefix;
+  std::size_t       pos = 0;
   if (path.starts_with(L"\\\\")) {
     pos = 2;
     for (int n = 0; n < 2 && pos < path.size(); ++n) {

@@ -195,6 +195,26 @@ void lexical(TypeRegistry& types) {
   };
   check(!IncludeExpander::expand({present, identity, identity, L"/"}, L"/game/menu/main", legacy, lines, {}, {}));
   check(attempts == 2);
+  // A non-leading "./" must not strip the first two characters, external owners
+  // keep their own root for relative includes, and non-relative paths remain
+  // anchored to module_directory rather than allowing absolute paths.
+  constexpr std::string_view edge_includes = "#include \"目录./file.dnh\"\n#include \"./local.dnh\"\n";
+  std::vector<std::wstring>  seen_paths;
+  auto record_load = [&](std::wstring const& name, std::optional<unsigned>) -> std::expected<IncludeInput, ReadError> {
+    seen_paths.push_back(name);
+    return IncludeInput{IncludeExpander::normalize(child), 1, unsigned(child.size())};
+  };
+  auto edge_ok = IncludeExpander::expand(
+    {record_load, identity, identity, L"C:/mod/"}, L"D:/外部/main.dnh", edge_includes, lines, {}, {}
+  );
+  check(edge_ok && seen_paths.size() == 2);
+  check(seen_paths[0] == L"C:/mod/目录./file.dnh");
+  check(seen_paths[1] == L"D:/外部/local.dnh");
+  seen_paths.clear();
+  auto abs_blocked = IncludeExpander::expand(
+    {record_load, identity, identity, L"C:/mod/"}, L"C:/mod/main.dnh", "#include \"D:/绝/a.dnh\"\n", lines, {}, {}
+  );
+  check(abs_blocked && seen_paths.size() == 1 && seen_paths[0] == L"C:/mod/D:/绝/a.dnh");
 }
 
 void errors(TypeRegistry& types) {

@@ -9,52 +9,34 @@ struct TextureSlot {
   auto        operator==(TextureSlot const&) const -> bool = default;
 };
 
-// Numeric constants fit in one matrix. Arrays own their typed storage and
-// texture slots refer to the host's separate, recyclable handle table.
-class ShaderParameterValue {
-  friend class ShaderInstanceState;
-  enum class Kind : std::uint8_t { empty, scalar, vector, matrix, scalars, matrices, texture };
-  Kind                    kind_{};
-  math::Mat4              numeric_{};
-  std::vector<float>      scalars_;
-  std::vector<math::Mat4> matrices_;
-  TextureSlot             slot_{};
-
- public:
-  ShaderParameterValue() = default;
-
-  ShaderParameterValue(float scalar): kind_(Kind::scalar) { numeric_.m[0][0] = scalar; }
-
-  ShaderParameterValue(math::Vec4 vector): kind_(Kind::vector), numeric_{{{vector.x, vector.y, vector.z, vector.w}}} {}
-
-  ShaderParameterValue(math::Mat4 const& matrix): kind_(Kind::matrix), numeric_(matrix) {}
-
-  ShaderParameterValue(std::vector<float> values): kind_(Kind::scalars), scalars_(std::move(values)) {}
-
-  ShaderParameterValue(std::vector<math::Mat4> values): kind_(Kind::matrices), matrices_(std::move(values)) {}
-
-  ShaderParameterValue(TextureSlot slot): kind_(Kind::texture), slot_(slot) {}
-
-  [[nodiscard]] auto texture() const noexcept -> TextureSlot const* {
-    return kind_ == Kind::texture ? &slot_ : nullptr;
-  }
-
-  auto operator==(ShaderParameterValue const&) const -> bool = default;
-};
-
+// Numeric constants and texture slots are stored in separate typed tables so
+// small scalars never carry matrix or vector-array storage overhead.
 class ShaderInstanceState {
-  std::string                                              technique_;
-  std::map<std::string, ShaderParameterValue, std::less<>> params_;
+  std::string                                           technique_;
+  std::map<std::string, float, std::less<>>             scalars_;
+  std::map<std::string, math::Vec4, std::less<>>        vectors_;
+  std::map<std::string, math::Mat4, std::less<>>        matrices_;
+  std::map<std::string, std::vector<float>, std::less<>> scalar_arrays_;
+  std::map<std::string, std::vector<math::Mat4>, std::less<>> matrix_arrays_;
+  std::map<std::string, TextureSlot, std::less<>>       textures_;
+
+  auto erase_parameter(std::string_view name) -> void;
 
  public:
-  [[nodiscard]] auto texture(std::string_view name) const -> TextureSlot const* {
-    auto const* value = get(name);
-    return value ? value->texture() : nullptr;
-  }
-
   auto               technique(std::string name) -> void;
-  auto               set(std::string name, ShaderParameterValue value) -> void;
-  [[nodiscard]] auto get(std::string_view name) const -> ShaderParameterValue const*;
+  auto               clear_parameter(std::string_view name) -> void;
+  auto               set(std::string name, float value) -> void;
+  auto               set(std::string name, math::Vec4 value) -> void;
+  auto               set(std::string name, math::Mat4 const& value) -> void;
+  auto               set(std::string name, std::vector<float> value) -> void;
+  auto               set(std::string name, std::vector<math::Mat4> value) -> void;
+  auto               set(std::string name, TextureSlot slot) -> void;
+  [[nodiscard]] auto scalar(std::string_view name) const -> float const*;
+  [[nodiscard]] auto vector(std::string_view name) const -> math::Vec4 const*;
+  [[nodiscard]] auto matrix(std::string_view name) const -> math::Mat4 const*;
+  [[nodiscard]] auto scalar_array(std::string_view name) const -> std::vector<float> const*;
+  [[nodiscard]] auto matrix_array(std::string_view name) const -> std::vector<math::Mat4> const*;
+  [[nodiscard]] auto texture(std::string_view name) const -> TextureSlot const*;
   [[nodiscard]] auto select(Program const& program) const -> std::optional<unsigned>;
   auto               constants(Pass const& pass, bytecode& bytes) const -> void;
 };

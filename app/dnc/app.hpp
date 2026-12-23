@@ -55,6 +55,9 @@ inline void warn(std::wstring const& s) { journal.write(s, Level::warn); }
 
 bool               mount(rt::VfsHost&, std::wstring const&, std::uint64_t* epoch = nullptr);
 rt::ClientServices client_services(rt::VfsHost&);
+void               probe_nvapi();
+
+struct Menu;
 
 struct Application {
   void                                                                dump_projected_layers(std::wstring const&);
@@ -91,10 +94,8 @@ struct Application {
   std::optional<telemetry::Measure>                         measure;
   std::shared_ptr<System>                                   system;
 
-  struct MenuDeleter {
-    void operator()(struct Menu*) const noexcept;
-  };
-  std::unique_ptr<struct Menu, MenuDeleter> menu;
+  std::unique_ptr<Menu> menu;
+  void                  clear_menu() noexcept;
   bool                                      package_only{};
   engine::session::Fade                     fade;
   void                                      launch(

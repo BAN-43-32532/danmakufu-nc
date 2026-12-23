@@ -34,7 +34,7 @@ struct Tokens {
     if (!take('"')) return false;
     auto const n = rest.find('"');
     if (n == View::npos) return false;
-    auto const name = text::decode_text(std::as_bytes(std::span(rest).first(n)));
+    auto const name = text::decode_text(std::as_bytes(std::span(rest).first(n)), text::script_codepage());
     if (!name) return false;
     dest = name->text;
     rest.remove_prefix(n + 1);
@@ -236,7 +236,7 @@ auto parse_mqo(std::span<std::byte const> bytes) -> result<Model> {
   // Numeric syntax is ASCII in UTF-8 and CP932. Transcode only persisted
   // names on these paths. UTF-16 needs a single normalized backing store.
   if (source.starts_with("\xff\xfe") || source.starts_with("\xfe\xff") || source.contains('\0')) {
-    auto const decoded = text::decode_text(bytes);
+    auto const decoded = text::decode_text(bytes, text::script_codepage());
     if (!decoded) return invalid;
     auto encoded = text::to_utf8(decoded->text);
     if (!encoded) return invalid;

@@ -4,15 +4,82 @@ import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
 
 namespace engine::shader {
-auto ShaderInstanceState::technique(std::string name) -> void { technique_ = std::move(name); }
-
-auto ShaderInstanceState::set(std::string name, ShaderParameterValue value) -> void {
-  params_.insert_or_assign(std::move(name), std::move(value));
+namespace {
+template<class Map>
+auto find_value(Map const& map, std::string_view name) -> typename Map::mapped_type const* {
+  auto const it = map.find(name);
+  return it == map.end() ? nullptr : &it->second;
 }
 
-auto ShaderInstanceState::get(std::string_view name) const -> ShaderParameterValue const* {
-  auto it = params_.find(name);
-  return it == params_.end() ? nullptr : &it->second;
+template<class Map>
+auto erase_key(Map& map, std::string_view name) -> void {
+  if (auto const it = map.find(name); it != map.end()) map.erase(it);
+}
+}  // namespace
+
+auto ShaderInstanceState::erase_parameter(std::string_view name) -> void {
+  erase_key(scalars_, name);
+  erase_key(vectors_, name);
+  erase_key(matrices_, name);
+  erase_key(scalar_arrays_, name);
+  erase_key(matrix_arrays_, name);
+  erase_key(textures_, name);
+}
+
+auto ShaderInstanceState::technique(std::string name) -> void { technique_ = std::move(name); }
+
+auto ShaderInstanceState::clear_parameter(std::string_view name) -> void { erase_parameter(name); }
+
+auto ShaderInstanceState::set(std::string name, float value) -> void {
+  erase_parameter(name);
+  scalars_.insert_or_assign(std::move(name), value);
+}
+
+auto ShaderInstanceState::set(std::string name, math::Vec4 value) -> void {
+  erase_parameter(name);
+  vectors_.insert_or_assign(std::move(name), value);
+}
+
+auto ShaderInstanceState::set(std::string name, math::Mat4 const& value) -> void {
+  erase_parameter(name);
+  matrices_.insert_or_assign(std::move(name), value);
+}
+
+auto ShaderInstanceState::set(std::string name, std::vector<float> value) -> void {
+  erase_parameter(name);
+  scalar_arrays_.insert_or_assign(std::move(name), std::move(value));
+}
+
+auto ShaderInstanceState::set(std::string name, std::vector<math::Mat4> value) -> void {
+  erase_parameter(name);
+  matrix_arrays_.insert_or_assign(std::move(name), std::move(value));
+}
+
+auto ShaderInstanceState::set(std::string name, TextureSlot slot) -> void {
+  erase_parameter(name);
+  textures_.insert_or_assign(std::move(name), slot);
+}
+
+auto ShaderInstanceState::scalar(std::string_view name) const -> float const* { return find_value(scalars_, name); }
+
+auto ShaderInstanceState::vector(std::string_view name) const -> math::Vec4 const* {
+  return find_value(vectors_, name);
+}
+
+auto ShaderInstanceState::matrix(std::string_view name) const -> math::Mat4 const* {
+  return find_value(matrices_, name);
+}
+
+auto ShaderInstanceState::scalar_array(std::string_view name) const -> std::vector<float> const* {
+  return find_value(scalar_arrays_, name);
+}
+
+auto ShaderInstanceState::matrix_array(std::string_view name) const -> std::vector<math::Mat4> const* {
+  return find_value(matrix_arrays_, name);
+}
+
+auto ShaderInstanceState::texture(std::string_view name) const -> TextureSlot const* {
+  return find_value(textures_, name);
 }
 
 auto ShaderInstanceState::select(Program const& program) const -> std::optional<unsigned> {
@@ -26,8 +93,6 @@ auto ShaderInstanceState::constants(Pass const& pass, bytecode& bytes) const -> 
   bytes = pass.defaults;
   bytes.resize(pass.cbuffer_size);
   for (auto const& c: pass.constants) {
-    auto value = get(c.name);
-    if (!value) continue;
     auto put          = [&](std::size_t offset, float v) { c.set_float(offset, bytes, v); };
     auto write_matrix = [&](math::Mat4 const& m, std::size_t i) {
       if (c.rows > 4 || c.columns > 4 || i > bytes.size() / 16) return;
@@ -35,25 +100,21 @@ auto ShaderInstanceState::constants(Pass const& pass, bytecode& bytes) const -> 
         for (std::size_t k = 0; k < c.columns; ++k)
           put(c.row_major ? (i * c.rows + r) * 16 + k * 4 : (i * c.columns + k) * 16 + r * 4, m.m[r][k]);
     };
-    using enum ShaderParameterValue::Kind;
-    switch (value->kind_) {
-    case scalar: put(0, value->numeric_.m[0][0]); break;
-    case vector:
-      for (std::size_t i = 0; i < 4; ++i) put(i * 4, value->numeric_.m[0][i]);
-      break;
-    case matrix: write_matrix(value->numeric_, 0); break;
-    case matrices:
-      for (std::size_t i = 0; i < value->matrices_.size() && i <= bytes.size() / 16; ++i)
-        write_matrix(value->matrices_[i], i);
-      break;
-    case scalars: {
+    if (auto const* v = scalar(c.name)) {
+      put(0, *v);
+    } else if (auto const* vec = vector(c.name)) {
+      put(0, vec->x);
+      put(4, vec->y);
+      put(8, vec->z);
+      put(12, vec->w);
+    } else if (auto const* mat = matrix(c.name)) {
+      write_matrix(*mat, 0);
+    } else if (auto const* mats = matrix_array(c.name)) {
+      for (std::size_t i = 0; i < mats->size() && i <= bytes.size() / 16; ++i) write_matrix((*mats)[i], i);
+    } else if (auto const* arr = scalar_array(c.name)) {
       auto const columns = std::max(1u, c.columns);
-      for (std::size_t i = 0; i < value->scalars_.size() && i < bytes.size() / 4; ++i)
-        put(c.elements ? (i / columns) * 16 + (i % columns) * 4 : i * 4, value->scalars_[i]);
-      break;
-    }
-    case texture:
-    case empty  : break;
+      for (std::size_t i = 0; i < arr->size() && i < bytes.size() / 4; ++i)
+        put(c.elements ? (i / columns) * 16 + (i % columns) * 4 : i * 4, (*arr)[i]);
     }
   }
 }

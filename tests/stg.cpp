@@ -315,6 +315,14 @@ ItemData {id=7}
     && items.entries[7]->type_item == 7
   );
   check(!parse_item_data(text, L"defs.txt", items, [](auto const&) { return -1; }));
+  check(parse_item_data("item_image=\".\\a.png\"\nItemData {id=1}", L"root/sub/defs.txt", items, [](auto const& path) {
+    check(path == L"root/sub/a.png");
+    return 0;
+  }).has_value());
+  check(parse_item_data("item_image=\"dir./a.png\"\nItemData {id=1}", L"root/sub/defs.txt", items, [](auto const& path) {
+    check(path == L"dir./a.png");
+    return 0;
+  }).has_value());
 }
 
 void projectiles() {

@@ -258,15 +258,23 @@ auto IncludeExpander::expand(
     for (auto pos = name.find(L"\\\""); pos != name.npos; pos = name.find(L"\\\"", pos + 1)) name.erase(pos, 1);
     auto const module_dir = callbacks.module_directory;
     auto const parent     = name.starts_with(L"../") || name.starts_with(L"..\\");
+    auto const dot_rel    = name.starts_with(L"./") || name.starts_with(L".\\");
+    auto const local      = dot_rel || parent;
     auto const owner      = lines.path_at(line);
     auto const sep        = owner.find_last_of(L"/\\");
     auto const dir        = owner.substr(0, sep == owner.npos ? 0 : sep + 1);
-    auto const relative   = dir.substr(std::min(module_dir.size(), dir.size()));
-    auto       resolve    = [&](std::wstring_view suffix) {
-      return callbacks.canonical(std::wstring(module_dir).append(relative).append(suffix));
+    auto const has_root   = (dir.size() >= 2 && dir[1] == L':')
+                         || dir.starts_with(L"\\\\")
+                         || dir.starts_with(L"//")
+                         || dir.starts_with(L"/")
+                         || dir.starts_with(L"\\");
+    auto resolve = [&](std::wstring_view suffix) {
+      std::wstring base = dir.empty() ? std::wstring(module_dir)
+                        : has_root    ? std::wstring(dir)
+                                      : std::wstring(module_dir).append(dir);
+      return callbacks.canonical(base.append(suffix));
     };
-    auto const   local    = name.contains(L"./") || name.contains(L".\\");
-    auto         resolved = local ? resolve(std::wstring_view(name).substr(parent ? 0 : 2))
+    auto         resolved = local ? resolve(std::wstring_view(name).substr(dot_rel ? 2 : 0))
                                   : callbacks.canonical(std::wstring(module_dir).append(name));
     std::wstring replacement;
     if (!seen.contains(resolved)) {

@@ -124,28 +124,6 @@ auto probe_nvapi() -> void {
   FreeLibrary(module);
 }
 
-Application::Application(engine::session::EngineCore& owner, Configuration& settings):
-  core(owner),
-  config(settings),
-  graphics([] {
-    engine::session::RenderHooks hooks;
-    hooks.failure.emplace([](std::wstring const& message) { journal.report(message); });
-    hooks.message.emplace([](std::string const& message, bool warning) {
-      journal.write(
-        engine::text::from_utf8(message).value_or(L"Invalid diagnostic"), warning ? Level::warn : Level::info
-      );
-    });
-    hooks.submitted.emplace([](std::size_t passes) { telemetry::Order::mark(telemetry::Order::submit, passes); });
-    hooks.profiling.emplace([] { return telemetry::Profile::get() != nullptr; });
-    hooks.probe.emplace([] { probe_nvapi(); });
-    hooks.render_drill  = telemetry::enabled(L"DNH_RENDER_DRILL");
-    hooks.profile_probe = telemetry::enabled(L"DNH_PROFILE_PROBE");
-    return hooks;
-  }()),
-  textures(engine::Callback<void(std::wstring const&)>([](auto const& name) {
-    journal.write(L"TextureManager: Texture released. [" + PathProperty::reduce_module_directory(name) + L"]");
-  })) {}
-
 using engine::session::Step;
 
 Step release_step(engine::session::EngineCore& owner) {
@@ -366,7 +344,7 @@ void Application::finish() {
     switch (release_step(core)) {
     case Step::system:
       system.reset();
-      menu.reset();
+      clear_menu();
       break;
     case Step::tasks: break;
     case Step::input: bindings.clear(); break;

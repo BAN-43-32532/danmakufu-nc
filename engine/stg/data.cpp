@@ -349,8 +349,10 @@ auto parse(std::span<char const> bytes, Word source_path, DataTable<Entry>& out,
   if (!scan.error.empty()) return std::unexpected(std::move(scan.error));
   if (image.empty()) return std::unexpected(shot ? L"Shot texture must be set." : L"Item texture must be set.");
   auto const directory = source_path.substr(0, source_path.find_last_of(L"/\\") + 1);
-  // Only expand the first marker. Replacing all would also split parent segments in ./../../.
-  auto       path      = text::replace_all({image, L"./", directory, 1});
+  // Only expand a leading relative marker. Replacing all would corrupt nested segments.
+  auto       path      = (image.starts_with(L"./") || image.starts_with(L".\\"))
+                           ? std::wstring(directory).append(image.substr(2))
+                           : image;
   int const  index     = resolve(path);
   if (index < 0)
     return std::unexpected(

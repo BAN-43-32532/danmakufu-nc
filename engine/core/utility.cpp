@@ -66,17 +66,104 @@ std::wstring PathProperty::canonicalize(std::wstring const& path) {
   return vfs::canonicalize_path(path);
 }
 
+std::wstring PathProperty::get_directory_without_module_directory(std::wstring const& path) {
+  std::wstring res        = get_file_directory(path);
+  std::wstring dir_module = get_module_directory();
+  auto         norm_res   = replace_yen_to_slash(res);
+  auto         norm_mod   = replace_yen_to_slash(dir_module);
+  if (
+    !norm_mod.empty()
+    && norm_res.size() >= norm_mod.size()
+    && CompareStringOrdinal(
+         norm_res.c_str(), static_cast<int>(norm_mod.size()), norm_mod.c_str(), static_cast<int>(norm_mod.size()), TRUE
+       )
+         == CSTR_EQUAL
+  ) {
+    res = res.substr(dir_module.size());
+  }
+  return res;
+}
+
+std::wstring PathProperty::get_path_without_module_directory(std::wstring const& path) {
+  std::wstring dir_module = replace_yen_to_slash(get_module_directory());
+  std::wstring res        = replace_yen_to_slash(canonicalize(path));
+  if (
+    !dir_module.empty()
+    && res.size() >= dir_module.size()
+    && CompareStringOrdinal(
+         res.c_str(), static_cast<int>(dir_module.size()), dir_module.c_str(), static_cast<int>(dir_module.size()), TRUE
+       )
+         == CSTR_EQUAL
+  ) {
+    res = res.substr(dir_module.size());
+  }
+  return res;
+}
+
 std::wstring PathProperty::get_relative_directory(std::wstring const& from, std::wstring_view to) {
   wchar_t result[MAX_PATH]{};
   if (
-    from.size() >= MAX_PATH
-    || to.size() >= MAX_PATH
-    || !PathRelativePathToW(
+    from.size() < MAX_PATH
+    && to.size() < MAX_PATH
+    && PathRelativePathToW(
       result, from.c_str(), FILE_ATTRIBUTE_DIRECTORY, std::wstring(to).c_str(), FILE_ATTRIBUTE_DIRECTORY
     )
   )
+    return get_file_directory(result);
+
+  auto const canon_from = vfs::canonicalize_path(from);
+  auto const canon_to   = vfs::canonicalize_path(to);
+  auto const from_parts = vfs::split_path(canon_from);
+  auto const to_parts   = vfs::split_path(canon_to);
+  if (
+    from_parts.drive.size() != to_parts.drive.size()
+    || (!from_parts.drive.empty()
+        && CompareStringOrdinal(
+             from_parts.drive.data(),
+             static_cast<int>(from_parts.drive.size()),
+             to_parts.drive.data(),
+             static_cast<int>(to_parts.drive.size()),
+             TRUE
+           )
+             != CSTR_EQUAL)
+  )
     return {};
-  return get_file_directory(result);
+
+  auto const split_segments = [](std::wstring_view value) {
+    std::vector<std::wstring_view> segs;
+    std::size_t                    pos{};
+    while (pos < value.size()) {
+      auto const next = value.find_first_of(L"\\/", pos);
+      auto const end  = next == value.npos ? value.size() : next;
+      if (end > pos) segs.push_back(value.substr(pos, end - pos));
+      if (next == value.npos) break;
+      pos = next + 1;
+    }
+    return segs;
+  };
+  auto const  from_segs = split_segments(from_parts.dir.size() < canon_from.size() - from_parts.drive.size() ? std::wstring_view(canon_from).substr(from_parts.drive.size()) : from_parts.dir);
+  auto const  to_segs   = split_segments(to_parts.dir);
+  std::size_t common{};
+  while (common < from_segs.size() && common < to_segs.size()) {
+    auto const a = from_segs[common];
+    auto const b = to_segs[common];
+    if (
+      a.size() != b.size()
+      || CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE)
+           != CSTR_EQUAL
+    )
+      break;
+    ++common;
+  }
+  std::wstring rel;
+  if (common == from_segs.size()) rel = L".\\";
+  else
+    for (std::size_t i = common; i < from_segs.size(); ++i) rel += L"..\\";
+  for (std::size_t i = common; i < to_segs.size(); ++i) {
+    rel += to_segs[i];
+    rel += L'\\';
+  }
+  return rel;
 }
 
 std::wstring error(int code) {
@@ -95,8 +182,7 @@ std::wstring parse_error(std::wstring_view path, int line, std::wstring_view det
 }
 
 Scanner::Scanner(std::span<char const> bytes) {
-  token_.error_ = std::make_unique<std::wstring>();
-  auto decoded  = text::decode_text(std::as_bytes(bytes), text::script_codepage());
+  auto decoded = text::decode_text(std::as_bytes(bytes), text::script_codepage());
   if (!decoded || decoded->text.size() > static_cast<std::size_t>(INT_MAX / 2 - 2)) {
     fail_scan(L"Invalid text encoding");
     return;
@@ -105,7 +191,6 @@ Scanner::Scanner(std::span<char const> bytes) {
 }
 
 Scanner::Scanner(std::wstring const& text) {
-  token_.error_ = std::make_unique<std::wstring>();
   if (text.size() > static_cast<std::size_t>(INT_MAX / 2 - 2)) fail_scan(L"Invalid text encoding");
   else source_ = text;
 }
