@@ -74,3 +74,4 @@ if ($run.ExitCode -or $out -notmatch 'replay=1 stage=2 stage_frames=8 ' -or
 }
 Write-Output $out
 Write-Output "Two stages recorded and replayed, pause/resume and early termination passed"
+& "$PSScriptRoot/finish-fixture.ps1" -Root (Split-Path (Split-Path $Exe)) -Directory $work

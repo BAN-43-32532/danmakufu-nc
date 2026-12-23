@@ -154,3 +154,4 @@ foreach ($page in 'auto','cp936','cp932') {
     } elseif ($p.ExitCode -or (Get-Content "$work/out" -Raw) -notmatch 'shaders=1') { throw 'GBK shader compile failed' }
 }
 'CP936 definition path, package, include, warm cache, CLI precedence and offline script and shader compile passed'
+& "$PSScriptRoot/finish-fixture.ps1" -Root (Get-Location).Path -Directory $work

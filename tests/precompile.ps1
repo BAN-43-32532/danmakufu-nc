@@ -182,3 +182,4 @@ let other;
 $sound=Invoke-Engine sound_lifetime '--headless --frames 14'
 if($sound -notmatch 'state=running' -or $sound -notmatch 'audio_voices_created=3 audio_voices_played=2\b'){throw $sound}
 'same-frame replacement, shared deletion and fresh preload passed'
+& "$PSScriptRoot/finish-fixture.ps1" -Root (Get-Location).Path -Directory $dir
