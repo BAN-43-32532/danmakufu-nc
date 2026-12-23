@@ -1698,6 +1698,8 @@ void run() {
   stg::game::StgPackageScript package_host(nullptr);
   stage_host.Func_AddScore(4);
   package_host.Func_ClosePackage();
+  check(!stage_host.player_for_leaf());
+  check(stage_host.Func_GetEnemyIntersectionPosition({0., 0., 1}).empty());
   stage_host.Func_SetShotRenderPriorityI(-1);
   check(!stage_host.valid_priority(-1) && !stage_host.valid_priority(101) && stage_host.Func_GetScore() == 0);
   Stage      stage;

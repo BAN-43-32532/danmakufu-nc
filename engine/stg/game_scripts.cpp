@@ -468,8 +468,8 @@ StgStagePlayerScript::StgStagePlayerScript(StgStageController* stage_controller)
   register_stg_stageplayer_bindings(*this);
 }
 
-std::shared_ptr<StgPlayerObject> StgStageScript::player_for_leaf() {
-  return stage_controller_ ? stage_controller_->get_player_object() : nullptr;
+auto StgStageScript::player_for_leaf() const -> StgPlayerObject* {
+  return stage_controller_ ? stage_controller_->borrow_player() : nullptr;
 }
 
 MotionState* StgStageScript::cast_motion(dx::Object* obj) noexcept { return as_stg<MotionState>(obj); }

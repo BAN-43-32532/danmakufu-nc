@@ -24,7 +24,8 @@ auto StgStageScript::collision_state(int id) -> stg::IntersectionState* {
   return world.shot_extras().records.find(id);
 }
 
-auto target_distance(TargetPosition point, TargetPosition origin) noexcept -> std::int64_t {
+namespace {
+constexpr auto squared_distance(TargetPosition point, TargetPosition origin) noexcept -> std::int64_t {
   auto square = [](std::int64_t delta) noexcept {
     auto value = static_cast<std::uint64_t>(delta < 0 ? -delta : delta);
     return value * value;
@@ -34,6 +35,37 @@ auto target_distance(TargetPosition point, TargetPosition origin) noexcept -> st
   constexpr auto limit = std::numeric_limits<std::int64_t>::max();
   if (x > limit || y > static_cast<std::uint64_t>(limit) - x) return limit;
   return static_cast<std::int64_t>(x + y);
+}
+
+// Never reorder the intersection list. A tie, including saturated distances,
+// keeps the first registered enemy as in the general insertion path.
+constexpr auto nearest_target(std::span<IntersectionPoint const> points, TargetPosition origin) noexcept
+  -> IntersectionPoint const* {
+  IntersectionPoint const* best{};
+  std::int64_t             distance{};
+  for (auto const& point: points) {
+    auto const next = squared_distance({point.x, point.y}, origin);
+    if (!best || next < distance) {
+      best     = &point;
+      distance = next;
+    }
+  }
+  return best;
+}
+
+static_assert([] {
+  constexpr auto                             far = std::numeric_limits<int>::max();
+  constexpr std::array<IntersectionPoint, 3> targets{
+    {{0, far, far}, {1, 4, 3}, {2, 3, 4}}
+  };
+  return !nearest_target({}, {})
+      && nearest_target(targets, {})->id == 1
+      && nearest_target(targets, {-far, -far})->id == 0;
+}());
+}  // namespace
+
+auto target_distance(TargetPosition point, TargetPosition origin) noexcept -> std::int64_t {
+  return squared_distance(point, origin);
 }
 
 double StgStageScript::create_normal_shot(StgStageScript* script, double const* args) {
@@ -645,6 +677,13 @@ auto StgStageScript::Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPosit
   if (!stage_controller_) return {};
   StgIntersectionManager* intersection_manager_ref = stage_controller_->get_intersection_manager();
   if (intersection_manager_ref == nullptr) return {};
+
+  if (count_res == 1) {
+    auto const* nearest =
+      nearest_target(*intersection_manager_ref->get_all_enemy_target_point(), {number<int>(x), number<int>(y)});
+    if (!nearest) return {};
+    return {create_real_array_value(std::array{static_cast<double>(nearest->x), static_cast<double>(nearest->y)})};
+  }
 
   struct SortDistance {
     static std::vector<POINT>

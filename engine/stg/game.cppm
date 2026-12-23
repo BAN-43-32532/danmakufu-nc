@@ -1319,7 +1319,7 @@ class StgStageScript: public StgControlScript {
  public:
   StgStageScript(StgStageController* stage_controller);
   std::shared_ptr<StgStageScriptObjectManager> get_stg_object_manager();
-  std::shared_ptr<StgPlayerObject>             player_for_leaf();
+  [[nodiscard]] auto                           player_for_leaf() const -> StgPlayerObject*;
 
  protected:
   int& delay_blend();
