@@ -171,22 +171,22 @@ using ObjectLeafFn = double (*)(NumericBinding, void*, double const*, world::Slo
 enum class VmPhase : std::uint8_t { bytecode, cache };
 
 struct VmObserver {
-  std::optional<Callback<bool()>>                                 order_active{};
-  std::optional<Callback<void(std::size_t, std::size_t)>>         order_mark_task{};
-  std::optional<Callback<bool()>>                                 profiling_active{};
-  std::optional<Callback<bool()>>                                 detail_enabled{};
-  std::optional<Callback<std::uint8_t(VmPhase)>>                  enter_phase{};
-  std::optional<Callback<void(std::uint8_t)>>                     leave_phase{};
-  std::optional<Callback<void(bool)>>                             startup{};
-  std::optional<Callback<std::array<double, 16>*(bool)>>          cache_times{};
-  std::optional<Callback<void(Program const&, bool)>>             record_compile_stats{};
-  std::optional<Callback<void(Counters)>>                         record_native{};
-  std::optional<Callback<std::uint8_t()>>                         begin_binding{};
-  std::optional<Callback<void(std::string const*, std::uint8_t)>> end_binding{};
-  std::optional<Callback<std::int64_t()>>                         begin_dispatch{};
-  std::optional<Callback<void(unsigned, std::int64_t)>>           end_dispatch{};
-  std::optional<Callback<void(unsigned)>>                         native_step{};
-  std::optional<Callback<void(unsigned)>>                         native_hit{};
+  bool                    (*order_active)() noexcept {};
+  void                    (*order_mark_task)(std::size_t, std::size_t) noexcept {};
+  bool                    (*profiling_active)() noexcept {};
+  bool                    (*detail_enabled)() noexcept {};
+  std::uint8_t            (*enter_phase)(VmPhase) noexcept {};
+  void                    (*leave_phase)(std::uint8_t) noexcept {};
+  void                    (*startup)(bool) noexcept {};
+  std::array<double, 16>* (*cache_times)(bool) noexcept {};
+  void                    (*record_compile_stats)(Program const&, bool) noexcept {};
+  void                    (*record_native)(Counters) noexcept {};
+  std::uint8_t            (*begin_binding)() noexcept {};
+  void                    (*end_binding)(std::string const*, std::uint8_t) noexcept {};
+  std::int64_t            (*begin_dispatch)() noexcept {};
+  void                    (*end_dispatch)(unsigned, std::int64_t) noexcept {};
+  void                    (*native_step)(unsigned) noexcept {};
+  void                    (*native_hit)(unsigned) noexcept {};
 
   [[nodiscard]] auto ordered() const noexcept -> bool { return order_active && (*order_active)() && order_mark_task; }
 
@@ -201,6 +201,8 @@ struct VmObserver {
 
 struct VmRuntimeHooks {
   ObjectLeafFn object_leaf{};
+  // Non-reentrant, same-object vertex writes. A rejected slot commits no writes.
+  void         (*write_vertices)(void*, std::span<double const>, world::SlotGuard&) noexcept {};
 
  private:
   VmObserver const* telemetry{};

@@ -2,7 +2,6 @@ module;
 #include <cassert>
 module dnc.engine.script.vm;
 import std;
-import dnc.engine.core.callback;
 import dnc.engine.core.math;
 import dnc.engine.assets.unicode;
 import dnc.engine.sim.world;
@@ -29,11 +28,11 @@ struct PhaseScope {
 };
 
 struct StartupScope {
-  Callback<void(bool)> const* notify{};
+  decltype(VmObserver::startup) notify{};
 
   StartupScope(VmObserver const& hooks, bool requested) {
     if (requested && hooks.startup && hooks.profiling()) {
-      notify = std::addressof(*hooks.startup);
+      notify = hooks.startup;
       (*notify)(true);
     }
   }
@@ -1000,6 +999,50 @@ struct NativeCalls {
     return true;
   }
 
+  // One native transition for an ordered packet. The mask addresses original
+  // call PCs, so abort and slot rejection never replay a committed prefix.
+  template<bool profile_numeric>
+  static void run(Batch* batch, std::uint32_t mask, double const* args, std::uint32_t base) noexcept {
+    auto&       site    = *static_cast<RegionCall*>(batch->context);
+    auto&       vm      = *site.machine;
+    auto const& program = vm.engine->program;
+    auto const  begin   = program.blocks[vm.threads[vm.current_thread_index]->sub->id].begin;
+    if (mask & vertex_run) {
+      mask &= ~vertex_run;
+      if constexpr (!profile_numeric) {
+        if (auto write = vm.engine->hooks_.write_vertices; write && base >= begin && base - begin < 0xffffffu) {
+          auto const last  = base + static_cast<unsigned>(std::bit_width(mask)) - 1;
+          *site.line       = program.code[last].line;
+          batch->active_pc = last;
+          write(site.owner, {args, static_cast<std::size_t>(std::popcount(mask)) * 5u}, site.guard);
+          if (site.guard.rejected()) batch->reject_slot(binding_tag(0, base - begin, true));
+          return;
+        }
+      }
+    }
+    while (mask) {
+      auto const  pc      = base + static_cast<unsigned>(std::countr_zero(mask));
+      auto const& op      = program.code[pc];
+      auto const  numeric = op.numeric & (expression_head - 1);
+      if (numeric >= leaf_first && numeric < not_code) {
+        batch->active_pc = pc;
+        auto const tag   = binding_tag(numeric - leaf_first, pc - begin - op.arg, true);
+        if constexpr (profile_numeric) region_leaf(batch, tag, args, op.line);
+        else {
+          *site.line = op.line;
+          site.object_leaf(static_cast<NumericBinding>(numeric - leaf_first), site.owner, args, &site.guard, tag);
+          if (site.guard.rejected()) batch->reject_slot(tag);
+          else batch->failed = vm.get_error() || vm.get_stopped();
+        }
+      } else {
+        direct_leaf(batch, op.operand | (op.arg << 24u) | (1u << 31u), args, pc);
+      }
+      if (batch->failed) return;
+      args += op.arg;
+      mask &= mask - 1;
+    }
+  }
+
   static double direct_leaf(Batch* batch, std::uint32_t meta, double const* args, std::uint32_t pc) noexcept {
     return invoke<double>(batch, meta, pc, [args](RegionCall& site, auto& target) {
       return target.direct(site.owner, args);
@@ -1157,12 +1200,14 @@ static auto resolve_symbols(Options mode, VmObserver const& observer) {
   symbols.numeric_bridge = region_leaf;
   symbols.generic_leaf   = NativeCalls::leaf;
   symbols.direct_leaf    = NativeCalls::direct_leaf;
+  symbols.run            = NativeCalls::run<true>;
   symbols.value_assign   = NativeCalls::assign;
   symbols.array_index    = NativeCalls::index;
   symbols.array_update   = NativeCalls::update_array;
   symbols.value_to_bool  = NativeCalls::boolean;
   // Profiled runs retain per-binding QPC accounting through the bridge.
   if (!observer.profiling() && !observer.detail()) {
+    symbols.run = NativeCalls::run<false>;
     [&]<std::size_t... I>(std::index_sequence<I...>) {
       ((symbols.numeric_direct[I + 1] = direct_leaf<static_cast<NumericBinding>(I + 1)>), ...);
     }(std::make_index_sequence<static_cast<unsigned>(NumericBinding::player_y)>{});
@@ -1382,7 +1427,6 @@ VirtualMachine::environment* VirtualMachine::new_environment(environment* parent
   auto* result = arena.acquire();
   if (!parent) first_using_environment = result;
   result->inherit(parent, b->level, first_using_environment);
-  if (!engine->hooks_.observer().ordered()) result->reserve_locals(b->local_slots);
   result->ref_count  = 1;
   result->sub        = b;
   result->ip         = 0;
@@ -1401,6 +1445,7 @@ void VirtualMachine::run() {
     error_line = -1;
     threads.clear();
     threads.insert(0, new_environment(nullptr, engine->main_block));
+    if (!engine->hooks_.observer().ordered()) threads[0]->reserve_locals(engine->main_block->local_slots);
     current_thread_index = 0;
     finished             = false;
     stopped              = false;
@@ -1442,6 +1487,7 @@ void VirtualMachine::call(std::string_view event_name, CompiledScript::block* ev
 
     if (!event->borrowed) ++threads[0]->ref_count;
     threads[0] = new_environment(threads[0], event);
+    if (!engine->hooks_.observer().ordered()) threads[0]->reserve_locals(event->local_slots);
 
     finished         = false;
     environment* epp = threads[0]->parent->parent;
@@ -1567,37 +1613,35 @@ void VirtualMachine::advance(bool profiling) {
             packet.globals      = globals.at;
             packet.local_count  = locals.length;
             packet.global_count = globals.length;
-            if (auto* outer = current->parent) {
-              packet.outer       = outer->variables.at;
-              packet.outer_count = outer->variables.length;
-              packet.outer_level = outer->sub->level;
-            }
             unsigned const site = static_cast<unsigned>(c - engine->program.code.data());
             callsite.guard.reset();
             packet.context        = &callsite;
             packet.local_capacity = locals.capacity;
-            auto invoke           = [&]() -> Output {
+            auto capture          = [&](unsigned level) {
+              auto* frame = current->owner(level);
+              if (!frame) return false;
+              packet.outer_level = level;
+              packet.outer       = frame->variables.at;
+              packet.outer_count = frame->variables.length;
+              return true;
+            };
+            auto invoke = [&]() -> Output {
               auto* pool = engine->constants.data();
               if (!native_view.site_index) {
                 auto result = engine->native.evaluate(site, packet, pool, &engine->program);
+                if (packet.missing_level && capture(packet.missing_level))
+                  result = engine->native.evaluate(site, packet, pool, &engine->program);
                 if (result.consumed || result.resume != ~0u) native_view = engine->native.snapshot();
                 return result;
               }
+              // Resolve the exact lexical owner once, without speculating on the caller.
               auto const* m = native_view.find(site);
-              if (!m || !m->accepts(packet)) return {};
+              if (!m || (m->capture && !capture(m->capture)) || !m->accepts(packet)) return {};
               packet.constants = pool;
               auto entry       = std::bit_cast<NativeEntry>(m->entry);
               return m->finish(packet, entry(packet.locals, packet.globals, &packet, pool));
             };
             auto span = invoke();
-            if (packet.missing_level) {
-              if (auto* frame = current->owner(packet.missing_level)) {
-                packet.outer_level = packet.missing_level;
-                packet.outer       = frame->variables.at;
-                packet.outer_count = frame->variables.length;
-                span               = invoke();
-              }
-            }
             if constexpr (traced)
               if (profile->native_step && (span.resume != ~0u || span.consumed)) (*profile->native_step)(dispatch.op);
             if (packet.local_count > locals.length) locals.length = packet.local_count;
@@ -1610,6 +1654,13 @@ void VirtualMachine::advance(bool profiling) {
               ip = span.resume;
               if constexpr (traced)
                 if (profile->native_hit) (*profile->native_hit)(1);
+              if constexpr (!traced) {
+                if (ip < body.size() && body[ip].command == pc_yield) {
+                  current->ip = body[ip].operand;
+                  yield();
+                  goto switch_frame;
+                }
+              }
               continue;
             }
             if (span.consumed) {
@@ -2103,6 +2154,7 @@ slow:
               }
               if (!target->borrowed) ++current->ref_count;
               auto* e = new_environment(current, target);
+              if constexpr (!observe) e->reserve_locals(target->local_slots);
               if (target->kind == CompiledScript::bk_microthread && !target->fast)
                 threads.insert(++current_thread_index, e);
               else {
@@ -2234,6 +2286,36 @@ slow:
               // Woo orders unordered operands after equal/less.
               bool const   exit = c[2].command == pc_loop_ascent ? a <= b : !(a < b);
               ip                = exit ? c[2].operand : ip + 2;
+              // An ascending loop passes a copy of its counter to slot zero.
+              // Keep the physical frame (it may escape), but skip dup, the
+              // caller stack round trip and dispatch of the loop prologue.
+              if constexpr (!observe) {
+                if (
+                  !exit
+                  && ip + 1 < body.size()
+                  && body[ip].command == pc_dup
+                  && !body[ip].arg
+                  && body[ip + 1].command == pc_call
+                  && body[ip + 1].arg == 1
+                ) {
+                  auto const& enter = body[ip + 1];
+                  auto*       loop  = engine->targets[enter.operand];
+                  if (loop->kind == CompiledScript::bk_loop && !loop->body.empty()) {
+                    auto const& param = loop->body.front();
+                    if (param.command == pc_assign && param.operand == loop->level && param.arg == 0) {
+                      error_line  = enter.line;
+                      current->ip = ip + 2;
+                      if (!loop->borrowed) ++current->ref_count;
+                      auto* child = new_environment(current, loop);
+                      child->reserve_locals(loop->local_slots);
+                      child->variables.push_back(ScriptValue(&real_descriptor, b));
+                      child->ip                     = 1;
+                      threads[current_thread_index] = child;
+                      goto switch_frame;
+                    }
+                  }
+                }
+              }
               break;
             }
             auto const len = stack->length;

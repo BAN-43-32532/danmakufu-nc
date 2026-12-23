@@ -379,7 +379,69 @@ void slot_side_exit(Isa target) {
   check(site.guard.rejected() && site.table.resolve(id).kind() == engine::world::Kind::vacant);
 }
 
+void binding_run(Isa target) {
+  using enum Op;
+  Program p;
+  p.blocks = {
+    {.length = 12, .level = 1, .name = "body"},
+    {.arguments      = 2,
+     .kind           = Routine::binding,
+     .leaf           = true,
+     .name           = "Write",
+     .direct_numeric = true,
+     .effects        = {Domain::geometry, Domain::geometry}}
+  };
+  p.literals = {
+    {Kind::real, 3., {}}
+  };
+  for (unsigned k = 0; k < 4; ++k) {
+    p.code.push_back({.command = pc_push_value});
+    p.code.push_back({.command = pc_push_variable, .operand = 1, .arg = k});
+    p.code.push_back({.command = pc_call, .operand = 1, .arg = 2});
+  }
+
+  struct State {
+    unsigned batches{}, singles{};
+    bool     reject{};
+  } state;
+
+  Options options{Jit::offline, target};
+  options.symbols.direct_leaf = [](Batch* b, unsigned, double const*, unsigned) noexcept {
+    ++static_cast<State*>(b->context)->singles;
+    return 0.;
+  };
+  options.symbols.run = [](Batch* b, unsigned mask, double const* data, unsigned pc) noexcept {
+    auto& s = *static_cast<State*>(b->context);
+    ++s.batches;
+    check(pc == 0 && mask == 0x924u);
+    for (unsigned i = 0; i < 4; ++i) check(data[2 * i] == 3. && data[2 * i + 1] == i + 1.);
+    if (s.reject) b->reject_slot(binding_tag(1, 6, true));
+  };
+  Native code;
+  code.prepare(p, {}, options);
+  std::array locals{Value(1.), Value(2.), Value(3.), Value(4.)};
+  Value      pool(3.);
+  Batch      packet{locals.data(), nullptr, 4, 0, {}};
+  packet.context = &state;
+  check(code.evaluate(0, packet, &pool).resume == 12 && state.batches == 1 && !state.singles);
+  state.reject = true;
+  check(code.evaluate(0, packet, &pool).resume == 6 && state.batches == 2 && !packet.failed);
+  locals.back() = Value{};
+  check(code.evaluate(0, packet, &pool).resume == ~0u && state.batches == 2 && !state.singles);
+  locals.back()                  = Value(4.);
+  p.blocks[1].effects.structural = true;
+  Native barrier;
+  barrier.prepare(p, {}, options);
+  check(barrier.evaluate(0, packet, &pool).resume == 12 && state.batches == 2 && state.singles == 4);
+  p.blocks[1].effects.structural = false;
+  p.blocks[1].may_reenter = true;
+  Native callback;
+  callback.prepare(p, {}, options);
+  check(callback.evaluate(0, packet, &pool).resume == ~0u && state.batches == 2 && state.singles == 4);
+}
+
 void tier(Isa target) {
+  binding_run(target);
   slot_side_exit(target);
   direct_flow(target);
   mixed_flow(target);

@@ -1,6 +1,7 @@
 import std;
 import dnc.engine.script.vm;
 import dnc.engine.script.host;
+import dnc.engine.sim.world;
 import dnc.engine.core.math;
 
 namespace {
@@ -108,6 +109,87 @@ void execution(TypeRegistry& types, Cache cache) {
   vm.call("Verify");
   if (vm.get_error()) std::println("execution line {}", vm.get_error_line());
   check(!vm.get_error() && result.has_data() && result.as_real() == 16.);
+}
+
+void vertex_writes(TypeRegistry& types, bool native) {
+  struct State {
+    unsigned            batches{};
+    std::vector<double> writes;
+
+    void record(double const* args) { writes.push_back(args[0] * 10 + args[1]); }
+  };
+
+  VmRuntimeHooks hooks;
+  hooks.object_leaf = [](NumericBinding id, void* owner, double const* args, engine::world::SlotGuard*, unsigned) {
+    check(id == NumericBinding::vertex);
+    static_cast<State*>(owner)->record(args);
+    return 0.;
+  };
+  hooks.write_vertices = [](void* owner, std::span<double const> values, engine::world::SlotGuard&) noexcept {
+    auto& state = *static_cast<State*>(owner);
+    ++state.batches;
+    check(values.size() == 10 && values[0] == values[5]);
+    state.record(values.data());
+    state.record(values.data() + 5);
+  };
+  NativeFunction write{
+    "ObjPrim_SetVertexPosition", [](VirtualMachine* vm, int, ScriptValue const* args) -> ScriptValue {
+    static_cast<State*>(vm->data)->writes.push_back(10 * args[0].as_real() + args[1].as_real());
+    return {};
+  }, 5, NumericBinding::vertex
+  };
+  Runtime runtime;
+  runtime.options.mode = native ? Jit::sync : Jit::off;
+  CompiledScript::Installation install(runtime, hooks);
+  for (bool same: {true, false}) {
+    auto           source = std::string("let p=2;let q=3;ascent(i in 0..8){ObjPrim_SetVertexPosition(p,0,i,0,0);")
+                          + "ObjPrim_SetVertexPosition("
+                          + (same ? "p" : "q")
+                          + ",1,i,0,0);}";
+    CompiledScript code;
+    check(code.compile(types, source, std::span(&write, 1), {}));
+    State          state;
+    VirtualMachine vm(&code);
+    vm.data = &state;
+    vm.run();
+    check(!vm.get_error() && state.writes.size() == 16);
+    check(state.batches == (native && same ? 8u : 0u));
+    for (unsigned i = 0; i < 16; i += 2) check(state.writes[i] == 20 && state.writes[i + 1] == (same ? 21 : 31));
+  }
+}
+
+void ordered_writes(TypeRegistry& types) {
+  struct Writer {
+    VirtualMachine*     vm{};
+    std::vector<double> writes;
+
+    void write(double n) {
+      writes.push_back(n);
+      if (n < 0) vm->raise_error(L"write failed");
+    }
+  };
+
+  NativeFunction write{"Write", [](VirtualMachine* vm, int, ScriptValue const* values) -> ScriptValue {
+    static_cast<Writer*>(vm->data)->write(values[0].as_real());
+    return {};
+  }, 1, Leaf{}};
+  write.effects = {Domain::geometry, Domain::geometry};
+  write.direct  = [](void* data, double const* values) {
+    static_cast<Writer*>(data)->write(values[0]);
+    return 0.;
+  };
+  constexpr std::string_view src = R"(ascent(i in 0 .. 4){ Write(i); Write(i); }
+Write(4);
+Write(-1);
+Write(6);)";
+  CompiledScript             code;
+  check(code.compile(types, src, std::span(&write, 1), {}));
+  VirtualMachine vm(&code);
+  Writer         state{&vm, {}};
+  vm.data = &state;
+  vm.run();
+  check(vm.get_error() && vm.get_error_line() == 3);
+  check(state.writes == std::vector<double>{0., 0., 1., 1., 2., 2., 3., 3., 4., -1.});
 }
 
 void conversions(TypeRegistry& types) {
@@ -250,6 +332,8 @@ int main() {
   Runtime                      runtime;
   CompiledScript::Installation install(runtime);
   TypeRegistry                 types;
+  ordered_writes(types);
+  vertex_writes(types, false);
   conversions(types);
   lexical(types);
   errors(types);
@@ -264,6 +348,8 @@ int main() {
   cache.manifest = true;
   execution(types, cache);
   runtime.options.mode = Jit::sync;
+  ordered_writes(types);
+  vertex_writes(types, true);
   execution(types, {});
   DialectProfile changed;
   changed.syntax.slash_comments = false;

@@ -17,7 +17,11 @@ struct SigningKey {
 class ReadAhead;
 
 struct Batch;
-using NumericLeafFn = double        (*)(Batch*, unsigned, double const*, int) noexcept;
+using NumericLeafFn                            = double        (*)(Batch*, unsigned, double const*, int) noexcept;
+// A bit per instruction identifies each call. Each call takes at least one
+// argument, so bit zero is available to indicate same-object vertex writes.
+inline constexpr std::uint32_t      vertex_run = 1;
+using BindingRunFn  = void           (*)(Batch*, std::uint32_t, double const*, std::uint32_t) noexcept;
 using DirectLeafFn  = double         (*)(Batch*, std::uint32_t, double const*, std::uint32_t) noexcept;
 using GenericLeafFn = std::uint64_t (*)(Batch*, std::uint32_t, void const*, std::uint32_t) noexcept;
 using ValueAssignFn = bool          (*)(Batch*, void*, std::uint64_t, std::uint32_t) noexcept;
@@ -27,7 +31,7 @@ using ValueToBoolFn = std::uint32_t (*)(std::uint64_t, std::uint32_t) noexcept;
 struct NativeRuntimeSymbols {
   static constexpr unsigned             generic_id = static_cast<unsigned>(NumericBinding::player_y) + 1;
   static constexpr unsigned             assign_id = generic_id + 1, index_id = generic_id + 2, bool_id = generic_id + 3;
-  static constexpr unsigned             direct_id = bool_id + 1, update_id = direct_id + 1;
+  static constexpr unsigned             direct_id = bool_id + 1, update_id = direct_id + 1, run_id = update_id + 1;
   bool                                  (*array_update)(Batch*, void*, unsigned) noexcept {};
   DirectLeafFn                          direct_leaf{};
   NumericLeafFn                         numeric_bridge{};
@@ -36,6 +40,7 @@ struct NativeRuntimeSymbols {
   ValueAssignFn                         value_assign{};
   ArrayIndexFn                          array_index{};
   ValueToBoolFn                         value_to_bool{};
+  BindingRunFn                          run{};
 };
 
 struct Options {
@@ -54,6 +59,7 @@ struct Options {
       return reinterpret_cast<std::uintptr_t>(fn ? fn : symbols.numeric_bridge);
     }
     switch (ordinal) {
+    case NativeRuntimeSymbols::run_id    : return std::bit_cast<std::uintptr_t>(symbols.run);
     case NativeRuntimeSymbols::update_id : return reinterpret_cast<std::uintptr_t>(symbols.array_update);
     case NativeRuntimeSymbols::direct_id : return reinterpret_cast<std::uintptr_t>(symbols.direct_leaf);
     case NativeRuntimeSymbols::generic_id: return reinterpret_cast<std::uintptr_t>(symbols.generic_leaf);

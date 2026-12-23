@@ -474,6 +474,29 @@ std::shared_ptr<StgPlayerObject> StgStageScript::player_for_leaf() {
 
 MotionState* StgStageScript::cast_motion(dx::Object* obj) noexcept { return as_stg<MotionState>(obj); }
 
+void write_vertices(void* owner, std::span<double const> values, world::SlotGuard& guard) noexcept {
+  auto* script = static_cast<DxScript*>(owner);
+  if (!script || !DxAdapter::has_objects(*script) || values.empty() || values.size() % 5) return;
+  auto&      manager = script->object_table();
+  auto const id      = number<int>(values.front());
+  auto const slot    = manager.resolve_slot(id);
+  if (!guard.accept(id, slot, true)) return;
+  // Vertex stores never call script or change the object table.
+  auto write = [&](auto& target) {
+    for (auto row: values | std::views::chunk(5))
+      target.set_vertex_coordinates(
+        number<int>(row[1]), number<float>(row[2]), number<float>(row[3]), number<float>(row[4])
+      );
+  };
+  if (slot.kind() == world::Kind::sprite) {
+    auto view = manager.sprite_row(slot);
+    write(view);
+  } else if (!slot.body()) {
+    if (auto* base = manager.slot_object(id, slot))
+      if (auto* primitive = base->prim_part()) write(*primitive);
+  }
+}
+
 double
 object_leaf(NumericBinding binding, void* owner, double const* args, engine::world::SlotGuard* guard, unsigned tag) {
   return object_leaf_dispatch<DxScript, StgStageScript, StgStageScriptObjectManager>(binding, owner, args, guard, tag);

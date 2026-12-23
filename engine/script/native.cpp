@@ -174,6 +174,30 @@ struct Statement {
   unsigned            pc{}, next{};
   std::vector<FlowOp> code;
   Effects             effects{};
+  std::uint32_t       calls{};
+  bool                vertices{};
+
+  // Only plain loads can move before a preceding leaf. All type checks
+  // bail to the start of the run before the first observable write.
+  void identify_call() noexcept {
+    auto const& last = code.back();
+    if (
+      last.command != pc_call
+      || !last.arg
+      || last.arg > 9
+      || code.size() != last.arg + 1
+      || (!last.direct && (last.numeric < leaf_first || last.numeric >= not_code))
+      || effects.barrier()
+      || !effects.objects()
+      || (std::to_underlying(effects.writes) & std::to_underlying(Domain::state))
+    )
+      return;
+    if (std::ranges::all_of(std::span(code).first(last.arg), [](FlowOp const& op) {
+      return op.command == pc_push_variable || op.command == pc_push_value;
+    }))
+      calls = 1u << last.arg;
+    vertices = last.arg == 5 && last.numeric == leaf_first + std::to_underlying(NumericBinding::vertex);
+  }
 };
 
 struct Flow {
@@ -303,7 +327,7 @@ auto expressions(Program const& p) -> std::vector<Expression> {
 }
 
 constexpr auto bridge_symbol = std::numeric_limits<unsigned>::max();
-constexpr auto first_symbol  = bridge_symbol - NativeRuntimeSymbols::update_id;
+constexpr auto first_symbol  = bridge_symbol - NativeRuntimeSymbols::run_id;
 
 auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSymbols const& runtime) -> void {
   auto const     expressions_end = result.size();
@@ -315,7 +339,10 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
     Expression block;
     auto       flush = [&] {
       auto const& lines = block.flow.lines;
-      if (!lines.empty() && (lines.size() > 1 || lines.front().code.size() > Trace::registers))
+      if (
+        !lines.empty()
+        && (lines.size() > 1 || lines.front().code.size() > Trace::registers || std::popcount(lines.front().calls) > 1)
+      )
         result.push_back(std::move(block));
       block = {};
     };
@@ -534,6 +561,30 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
       block.capture    = capture;
       block.flow.depth = std::max(block.flow.depth, high);
       line.next        = pc;
+      if (runtime.run) line.identify_call();
+      if (line.calls && !block.flow.lines.empty()) {
+        auto& previous = block.flow.lines.back();
+        // One PC mask, no additional heap-resident call descriptors.
+        // A branch entering the interior side-exits to its exact bytecode PC.
+        if (previous.calls && previous.code.size() + line.code.size() <= std::numeric_limits<std::uint32_t>::digits) {
+          auto const& object = previous.code.front();
+          auto const& next   = line.code.front();
+          previous.vertices  = previous.vertices
+                            && line.vertices
+                            && object.command == next.command
+                            && object.operand == next.operand
+                            && object.arg == next.arg;
+          previous.calls    |= line.calls << previous.code.size();
+          previous.code.append_range(line.code);
+          previous.next = pc;
+          previous.effects.merge(line.effects);
+          block.flow.depth = std::max(
+            block.flow.depth,
+            static_cast<unsigned>(previous.code.size()) - static_cast<unsigned>(std::popcount(previous.calls))
+          );
+          continue;
+        }
+      }
       block.flow.lines.push_back(std::move(line));
     }
     flush();
@@ -1290,6 +1341,18 @@ void Image::flow(Flow const& plan) {
           stack(false, {0, depth});
           ++depth;
         } else if (i.generic || i.direct || i.numeric >= leaf_first) {
+          if (std::popcount(line.calls) > 1) {
+            // Leave arguments live across call boundaries and materialize
+            // the entire ordered packet only at the final call.
+            if (&i != &line.code.back()) continue;
+            save_args();
+            emit({0x4c, 0x89, 0xd1, 0xba});
+            word(line.calls | (line.vertices ? vertex_run : 0u));
+            emit({0x4c, 0x8d, 0x44, 0x24, shadow, 0x41, 0xb9});
+            word(plan.begin + line.pc);
+            call(Symbols::run_id, true);
+            continue;
+          }
           bool const by_target = i.generic || i.direct;
           save_args();
           depth -= i.arg;

@@ -35,6 +35,7 @@ using script::Parameters;
 using script::real_descriptor;
 using script::ScriptValue;
 using script::VirtualMachine;
+void   write_vertices(void*, std::span<double const>, world::SlotGuard&) noexcept;
 double object_leaf(NumericBinding, void*, double const*, world::SlotGuard*, unsigned);
 
 struct CounterUpdate {
