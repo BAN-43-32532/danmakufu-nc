@@ -36,27 +36,57 @@ $count = $legacy.Count
 $calls = [regex]'\b(memcpy|memmove|memset|memcmp|strlen|strcmp|strncmp|strcpy|strncpy|wcslen|wcscmp|wcsncmp|wcscpy|wcsncpy|sprintf|snprintf|swprintf|printf|fprintf|sscanf|malloc|calloc|realloc|free|atoi|atof|atol|strtol|strtod|wcstol|wcstod|qsort|bsearch|exit|abort|getenv|fopen|fclose|fread|fwrite|puts|fputs|vprintf|vfprintf|vsprintf|vsnprintf|strcat|strncat|strchr|strstr|strtoul|strtof|strtoll|strtoull|wcstoul|wcstof|wmemcpy|wmemmove|wmemset|wmemcmp)\s*\('
 $forbidden = '\b(?:offsetof|assert)\s*\(|#\s*include\s*[<"](?:c?assert(?:\.h)?|(?:[^>"]*/)?imgui\.h)[>"]'
 $headers = 'assert|complex|ctype|errno|fenv|float|inttypes|iso646|limits|locale|math|setjmp|signal|stdalign|stdarg|stdatomic|stdbit|stdbool|stdckdint|stddef|stdint|stdio|stdlib|stdnoreturn|string|tgmath|threads|time|uchar|wchar|wctype'
-$cInclude = [regex]("(?m)^[ \t]*#\s*include\s*[<""](?:c(?:$headers)|(?:$headers)\.h)[>""][^\r\n]*")
-$sdk = '(?m)^[ \t]*#\s*include\s*[<"](?:windows|d3dcompiler|SDL3/SDL(?:_main)?)\.h[>"]'
+$cHeader = "^(?:c(?:$headers)|(?:$headers)\.h)$"
+$include = [regex]'(?m)^[ \t]*#[ \t]*include(?:_next)?\b[ \t]*(?<arg>[^\r\n]*)'
+$sdk = '(?m)^[ \t]*#[ \t]*include[ \t]*[<"](?:windows|d3dcompiler)\.h[>"]'
+$entries = 'app/config/main.cpp','app/dnc/main.cpp'
+$precursors = 0
+$callbacks = 0
 foreach ($tree in 'app','engine') {
     $sources = @(Get-ChildItem -LiteralPath (Join-Path $Root $tree) -Recurse -File -Force |
         Where-Object { $_.Extension -in '.c','.cc','.cpp','.cxx','.cppm','.ccm','.cxxm','.ixx','.h','.hh','.hpp','.hxx','.inl','.ipp','.tpp','.inc','.rc','.in' })
     if (!$sources.Count) { throw "No sources under $tree" }
     foreach ($file in $sources) {
         $path = [IO.Path]::GetRelativePath($Root, $file.FullName).Replace('\','/')
-        if ($tree -eq 'app' -and $file.Extension -eq '.hpp' -and
-            $path -cnotin 'app/dnc/app.hpp','app/dnc/diagnostics.hpp') { throw "Unexpected business header $path" }
+        if ($file.Extension -in '.h','.hh','.hpp','.hxx') { throw "Unexpected business header $path" }
         $code = [IO.File]::ReadAllText($file.FullName)
         if ($code -cmatch $forbidden) { throw "$path forbidden construct $($Matches[0])" }
-        foreach ($header in $cInclude.Matches($code)) {
-            $boundary = [regex]::Match($code, '(?m)^(?:(?:export )?module \w|import )')
-            $end = if ($boundary.Success) { $boundary.Index } else { $code.Length }
-            if ($header.Value -cnotmatch '<cstdlib>\s*// GCC 16 GMF: keep libstdc\+\+ outside (?:SDK|SDL intrin\.h) extern C before import std;$' -or
-                $header.Index -ge $end -or $code.Substring($header.Index, $end - $header.Index) -cnotmatch $sdk -or
-                $code.Substring(0, $header.Index) -cmatch $sdk) {
-                throw "$path unexpected C header or undocumented GCC 16 precursor $($header.Value)"
-            }
+
+        # Normalize continued directives and comments before checking include paths.
+        $directives = ($code -replace '\\\r?\n','') -replace '(?s)/\*.*?\*/',' '
+        if ($directives -match '(?m)^[ \t]*(?:export\s+)?import\s*[<"]') {
+            throw "$path header unit import outside vendor wrapper"
         }
+        $entry = $path -cin $entries
+        $main = $false
+        $precursor = $false
+        foreach ($header in $include.Matches($directives)) {
+            if ($file.Extension -eq '.cppm') { throw "$path module interface must use imports" }
+            $arg = $header.Groups['arg'].Value
+            if ($arg -notmatch '^[<"]([^>"]+)[>"]') { throw "$path nonliteral include $arg" }
+            $name = $Matches[1].Replace('\','/')
+            if ($name -match '(?:^|/)SDL3/|(?:^|/)SDL(?:_\w+)?\.h$') {
+                $prefix = $directives.Substring(0, $header.Index)
+                if (!$entry -or $main -or $header.Value.Trim() -cne '#include <SDL3/SDL_main.h>' -or
+                    $prefix -cnotmatch '(?m)^[ \t]*#\s*define\s+SDL_MAIN_USE_CALLBACKS\s+1\s*\z') {
+                    throw "$path use dnc.vendor.sdl instead of $arg"
+                }
+                $main = $true
+                ++$callbacks
+            }
+            if (($name -replace '^(?:\./)+','') -notmatch $cHeader) { continue }
+            $boundary = [regex]::Match($directives, '(?m)^[ \t]*(?:(?:export\s+)?module\s+\w|import\s+)')
+            $end = if ($boundary.Success) { $boundary.Index } else { $directives.Length }
+            if ($file.Extension -ne '.cpp' -or $precursor -or
+                $arg -cne '<cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;' -or
+                $header.Index -ge $end -or $directives.Substring($header.Index, $end - $header.Index) -cnotmatch $sdk -or
+                $directives.Substring(0, $header.Index) -cmatch $sdk) {
+                throw "$path unexpected C header or undocumented GCC 16 precursor $arg"
+            }
+            $precursor = $true
+            ++$precursors
+        }
+        if ($entry -and !$main) { throw "$path missing SDL callback entry" }
         foreach ($match in $calls.Matches($code)) {
             $start = $code.LastIndexOf("`n", $match.Index) + 1
             $end = $code.IndexOf("`n", $match.Index)
@@ -67,5 +97,7 @@ foreach ($tree in 'app','engine') {
     }
     Write-Host "Static policy $tree ($($sources.Count) files) passed"
 }
+if ($callbacks -ne $entries.Count) { throw "Missing SDL callback entry" }
+Write-Host "Business headers=0, interface includes=0, SDL_main.h=$callbacks, SDL elsewhere=0, GCC SDK precursors=$precursors"
 if ($legacy.Count) { throw "Remove obsolete C allowances: $legacy" }
 Write-Host "Static policy: 0 violations, $count exact legacy engine calls"
