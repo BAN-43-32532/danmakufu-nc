@@ -379,7 +379,7 @@ void slot_side_exit(Isa target) {
   check(site.guard.rejected() && site.table.resolve(id).kind() == engine::world::Kind::vacant);
 }
 
-void binding_run(Isa target) {
+void ordered_leaves(Isa target) {
   using enum Op;
   Program p;
   p.blocks = {
@@ -401,21 +401,18 @@ void binding_run(Isa target) {
   }
 
   struct State {
-    unsigned batches{}, singles{};
+    unsigned writes{};
     bool     reject{};
   } state;
-
+  static_assert(binding_tag(7, 0xfffffeu, true) == 0xffffff07u);
+  static_assert(binding_tag(7, 0xffffffu, true) == 7);
   Options options{Jit::offline, target};
-  options.symbols.direct_leaf = [](Batch* b, unsigned, double const*, unsigned) noexcept {
-    ++static_cast<State*>(b->context)->singles;
-    return 0.;
-  };
-  options.symbols.run = [](Batch* b, unsigned mask, double const* data, unsigned pc) noexcept {
+  options.symbols.direct_leaf = [](Batch* b, unsigned, double const* data, unsigned pc) noexcept {
     auto& s = *static_cast<State*>(b->context);
-    ++s.batches;
-    check(pc == 0 && mask == 0x924u);
-    for (unsigned i = 0; i < 4; ++i) check(data[2 * i] == 3. && data[2 * i + 1] == i + 1.);
-    if (s.reject) b->reject_slot(binding_tag(1, 6, true));
+    check(pc == 3 * s.writes + 2 && data[0] == 3. && data[1] == s.writes + 1.);
+    if (s.reject && pc == 8) b->reject_slot(binding_tag(1, 6, true));
+    else ++s.writes;
+    return 0.;
   };
   Native code;
   code.prepare(p, {}, options);
@@ -423,25 +420,30 @@ void binding_run(Isa target) {
   Value      pool(3.);
   Batch      packet{locals.data(), nullptr, 4, 0, {}};
   packet.context = &state;
-  check(code.evaluate(0, packet, &pool).resume == 12 && state.batches == 1 && !state.singles);
-  state.reject = true;
-  check(code.evaluate(0, packet, &pool).resume == 6 && state.batches == 2 && !packet.failed);
-  locals.back() = Value{};
-  check(code.evaluate(0, packet, &pool).resume == ~0u && state.batches == 2 && !state.singles);
+  check(code.evaluate(0, packet, &pool).resume == 12 && state.writes == 4);
+  state = {.reject = true};
+  check(code.evaluate(0, packet, &pool).resume == 6 && state.writes == 2 && !packet.failed);
+  // A later boolean argument must not deopt the numeric prefix (DLW4 loose laser).
+  for (auto const& last: {Value(false), Value{}}) {
+    state         = {};
+    locals.back() = last;
+    check(code.evaluate(0, packet, &pool).resume == 9 && state.writes == 3);
+  }
+  state                          = {};
   locals.back()                  = Value(4.);
   p.blocks[1].effects.structural = true;
   Native barrier;
   barrier.prepare(p, {}, options);
-  check(barrier.evaluate(0, packet, &pool).resume == 12 && state.batches == 2 && state.singles == 4);
+  check(barrier.evaluate(0, packet, &pool).resume == 12 && state.writes == 4);
   p.blocks[1].effects.structural = false;
   p.blocks[1].may_reenter = true;
   Native callback;
   callback.prepare(p, {}, options);
-  check(callback.evaluate(0, packet, &pool).resume == ~0u && state.batches == 2 && state.singles == 4);
+  check(callback.evaluate(0, packet, &pool).resume == ~0u && state.writes == 4);
 }
 
 void tier(Isa target) {
-  binding_run(target);
+  ordered_leaves(target);
   slot_side_exit(target);
   direct_flow(target);
   mixed_flow(target);

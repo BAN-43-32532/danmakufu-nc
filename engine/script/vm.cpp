@@ -999,50 +999,6 @@ struct NativeCalls {
     return true;
   }
 
-  // One native transition for an ordered packet. The mask addresses original
-  // call PCs, so abort and slot rejection never replay a committed prefix.
-  template<bool profile_numeric>
-  static void run(Batch* batch, std::uint32_t mask, double const* args, std::uint32_t base) noexcept {
-    auto&       site    = *static_cast<RegionCall*>(batch->context);
-    auto&       vm      = *site.machine;
-    auto const& program = vm.engine->program;
-    auto const  begin   = program.blocks[vm.threads[vm.current_thread_index]->sub->id].begin;
-    if (mask & vertex_run) {
-      mask &= ~vertex_run;
-      if constexpr (!profile_numeric) {
-        if (auto write = vm.engine->hooks_.write_vertices; write && base >= begin && base - begin < 0xffffffu) {
-          auto const last  = base + static_cast<unsigned>(std::bit_width(mask)) - 1;
-          *site.line       = program.code[last].line;
-          batch->active_pc = last;
-          write(site.owner, {args, static_cast<std::size_t>(std::popcount(mask)) * 5u}, site.guard);
-          if (site.guard.rejected()) batch->reject_slot(binding_tag(0, base - begin, true));
-          return;
-        }
-      }
-    }
-    while (mask) {
-      auto const  pc      = base + static_cast<unsigned>(std::countr_zero(mask));
-      auto const& op      = program.code[pc];
-      auto const  numeric = op.numeric & (expression_head - 1);
-      if (numeric >= leaf_first && numeric < not_code) {
-        batch->active_pc = pc;
-        auto const tag   = binding_tag(numeric - leaf_first, pc - begin - op.arg, true);
-        if constexpr (profile_numeric) region_leaf(batch, tag, args, op.line);
-        else {
-          *site.line = op.line;
-          site.object_leaf(static_cast<NumericBinding>(numeric - leaf_first), site.owner, args, &site.guard, tag);
-          if (site.guard.rejected()) batch->reject_slot(tag);
-          else batch->failed = vm.get_error() || vm.get_stopped();
-        }
-      } else {
-        direct_leaf(batch, op.operand | (op.arg << 24u) | (1u << 31u), args, pc);
-      }
-      if (batch->failed) return;
-      args += op.arg;
-      mask &= mask - 1;
-    }
-  }
-
   static double direct_leaf(Batch* batch, std::uint32_t meta, double const* args, std::uint32_t pc) noexcept {
     return invoke<double>(batch, meta, pc, [args](RegionCall& site, auto& target) {
       return target.direct(site.owner, args);
@@ -1200,14 +1156,12 @@ static auto resolve_symbols(Options mode, VmObserver const& observer) {
   symbols.numeric_bridge = region_leaf;
   symbols.generic_leaf   = NativeCalls::leaf;
   symbols.direct_leaf    = NativeCalls::direct_leaf;
-  symbols.run            = NativeCalls::run<true>;
   symbols.value_assign   = NativeCalls::assign;
   symbols.array_index    = NativeCalls::index;
   symbols.array_update   = NativeCalls::update_array;
   symbols.value_to_bool  = NativeCalls::boolean;
   // Profiled runs retain per-binding QPC accounting through the bridge.
   if (!observer.profiling() && !observer.detail()) {
-    symbols.run = NativeCalls::run<false>;
     [&]<std::size_t... I>(std::index_sequence<I...>) {
       ((symbols.numeric_direct[I + 1] = direct_leaf<static_cast<NumericBinding>(I + 1)>), ...);
     }(std::make_index_sequence<static_cast<unsigned>(NumericBinding::player_y)>{});
@@ -2355,57 +2309,49 @@ slow:
               if (auto const* trace = engine->native.lookup({pc, trips}, &engine->program)) {
                 std::array<ScriptValue*, Trace::registers> sources;
                 std::array<double, Trace::registers>       cells;
-                // Each turn must validate its own captured cells before decrementing
-                // its counter. A previous task can change shared inputs.
-                auto                                       load = [&](environment* frame) {
-                  for (unsigned k = 0; k < trace->size; ++k) {
-                    auto const& input = trace->inputs[k];
-                    auto*       owner = frame->owner(input.level);
-                    if (!owner || input.slot >= owner->variables.length) return false;
-                    auto* v    = &owner->variables.at[input.slot];
-                    sources[k] = v;
-                    if (input.index == Operand::scalar) {
-                      if (!v->numeric()) return false;
-                      cells[k] = v->number();
-                    } else {
-                      if (!v->numbers() || input.index >= v->length_as_array()) return false;
-                      cells[k] = v->index_as_array(input.index).number();
+                unsigned                                   k = 0;
+                for (; k < trace->size; ++k) {
+                  auto const& input = trace->inputs[k];
+                  auto*       owner = input.level ? current : first_using_environment;
+                  owner             = current->owner(input.level);
+                  if (!owner || input.slot >= owner->variables.length) break;
+                  auto* v    = &owner->variables.at[input.slot];
+                  sources[k] = v;
+                  if (input.index == Operand::scalar) {
+                    if (!v->numeric()) break;
+                    cells[k] = v->number();
+                  } else {
+                    if (!v->numbers() || input.index >= v->length_as_array()) break;
+                    cells[k] = v->index_as_array(input.index).number();
+                  }
+                }
+                if (k == trace->size) {
+                  // No side effects before all guards pass. Only identical
+                  // ready continuations operating entirely on globals may
+                  // share a register file, in descending scheduler order.
+                  unsigned run = trips;
+                  if (trace->suspend) {
+                    i->set(&real_descriptor, r - 1.);
+                    current->ip = index;
+                    run         = 1;
+                    if (trace->shared) {
+                      while (run < current_thread_index) {
+                        auto* next = threads[current_thread_index - run];
+                        if (next->sub != current->sub || next->ip != index || !next->stack.length) break;
+                        auto& count = next->stack.back();
+                        if (!count.numeric() || !(count.number() > 0.)) break;
+                        count.set(&real_descriptor, count.number() - 1.);
+                        ++run;
+                      }
                     }
                   }
-                  return true;
-                };
-                auto execute = [&](unsigned turns) {
-                  engine->native.execute(*trace, cells, turns);
+                  engine->native.execute(*trace, cells, run);
                   for (unsigned j = 0; j < trace->size; ++j) {
                     auto const& dest = trace->inputs[j];
                     if (!dest.written) continue;
                     if (dest.index == Operand::scalar) sources[j]->set(&real_descriptor, cells[j]);
                     else sources[j]->write_index(dest.index, ScriptValue(&real_descriptor, cells[j]));
                   }
-                };
-                if (load(current)) {
-                  unsigned run = trips;
-                  if (trace->suspend) {
-                    i->set(&real_descriptor, r - 1.);
-                    current->ip = index;
-                    run         = 1;
-                    // Only globals can share registers. Local traces share the entry
-                    // but commit each turn before reading the next task's inputs.
-                    if (!trace->shared) execute(1);
-                    if (trace->shared || (!observe && !traced)) {
-                      while (run < current_thread_index) {
-                        auto* next = threads[current_thread_index - run];
-                        if (next->sub != current->sub || next->ip != index || !next->stack.length) break;
-                        auto& count = next->stack.back();
-                        if (!count.numeric() || !(count.number() > 0.)) break;
-                        if (!trace->shared && (count.number() > static_cast<double>(UINT_MAX) || !load(next))) break;
-                        count.set(&real_descriptor, count.number() - 1.);
-                        if (!trace->shared) execute(1);
-                        ++run;
-                      }
-                    }
-                  }
-                  if (!trace->suspend || trace->shared) execute(run);
                   if constexpr (traced)
                     if (profile->native_hit) (*profile->native_hit)(static_cast<unsigned>(run));
                   if (trace->suspend) {

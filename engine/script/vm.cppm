@@ -18,7 +18,6 @@
 /* ---------------------------------- */
 export module dnc.engine.script.vm;
 import std;
-import dnc.engine.core.callback;
 export import dnc.engine.script;
 export import dnc.engine.script.dialect;
 export import dnc.engine.script.native;
@@ -201,8 +200,6 @@ struct VmObserver {
 
 struct VmRuntimeHooks {
   ObjectLeafFn object_leaf{};
-  // Non-reentrant, same-object vertex writes. A rejected slot commits no writes.
-  void         (*write_vertices)(void*, std::span<double const>, world::SlotGuard&) noexcept {};
 
  private:
   VmObserver const* telemetry{};

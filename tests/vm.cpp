@@ -140,7 +140,6 @@ auto task_order(TypeRegistry& types) -> std::vector<double> {
 
 void vertex_writes(TypeRegistry& types, bool native) {
   struct State {
-    unsigned            batches{};
     std::vector<double> writes;
 
     void record(double const* args) { writes.push_back(args[0] * 10 + args[1]); }
@@ -151,13 +150,6 @@ void vertex_writes(TypeRegistry& types, bool native) {
     check(id == NumericBinding::vertex);
     static_cast<State*>(owner)->record(args);
     return 0.;
-  };
-  hooks.write_vertices = [](void* owner, std::span<double const> values, engine::world::SlotGuard&) noexcept {
-    auto& state = *static_cast<State*>(owner);
-    ++state.batches;
-    check(values.size() == 10 && values[0] == values[5]);
-    state.record(values.data());
-    state.record(values.data() + 5);
   };
   NativeFunction write{
     "ObjPrim_SetVertexPosition", [](VirtualMachine* vm, int, ScriptValue const* args) -> ScriptValue {
@@ -180,7 +172,6 @@ void vertex_writes(TypeRegistry& types, bool native) {
     vm.data = &state;
     vm.run();
     check(!vm.get_error() && state.writes.size() == 16);
-    check(state.batches == (native && same ? 8u : 0u));
     for (unsigned i = 0; i < 16; i += 2) check(state.writes[i] == 20 && state.writes[i + 1] == (same ? 21 : 31));
   }
 }
