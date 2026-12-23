@@ -166,4 +166,3 @@ def run(cpu, tag, args, folder, env):
             win.CloseHandle(proc)
         output.seek(0)
         return subprocess.CompletedProcess(args, result, output.read(), b"")
-
