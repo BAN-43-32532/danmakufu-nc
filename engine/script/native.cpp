@@ -8,6 +8,7 @@ module;
 
 module dnc.engine.script.native;
 import std;
+import dnc.engine.core.types;
 import dnc.engine.core.jobs;
 import dnc.engine.script;
 
@@ -642,15 +643,17 @@ struct Image {
     auto const   n = GetEnvironmentVariableW(L"LOCALAPPDATA", path.data(), static_cast<DWORD>(path.size()));
     if (!n || n >= path.size()) return false;
     path.resize(n);
-    auto const legacy = path + L"\\dnh-woo2";
-    path             += L"\\danmakufu-nc";
-    if (!CreateDirectoryW(path.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
-    if (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return false;
+    auto const legacy    = path + L"\\dnh-woo2";
+    path                += L"\\danmakufu-nc";
+    auto const directory = io::extended_path(path);
+    if (!CreateDirectoryW(directory.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
+    if (GetFileAttributesW(directory.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return false;
     path += L"\\native-v1.key";
     DWORD bytes{};
     auto  read_key = [&](std::wstring const& name) -> DWORD {
-      auto file = CreateFileW(
-        name.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr
+      auto const physical = io::extended_path(name);
+      auto       file     = CreateFileW(
+        physical.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr
       );
       if (file == INVALID_HANDLE_VALUE) return GetLastError();
       BY_HANDLE_FILE_INFORMATION info{};
@@ -666,7 +669,7 @@ struct Image {
     auto const current = read_key(path);
     if (current != ERROR_FILE_NOT_FOUND) return current == ERROR_SUCCESS;
     // Never rename or update the previous installation's key.
-    auto const attributes = GetFileAttributesW(legacy.c_str());
+    auto const attributes = GetFileAttributesW(io::extended_path(legacy).c_str());
     bool const migrate    = attributes != INVALID_FILE_ATTRIBUTES
                          && (attributes & FILE_ATTRIBUTE_DIRECTORY)
                          && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)
@@ -674,12 +677,14 @@ struct Image {
     if (!migrate && BCryptGenRandom(nullptr, key.data(), sizeof key, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return false;
     // Exclusive creation protects concurrent compilers. A race loser runs
     // without publishing this image and retries on the next script.
-    auto const out = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    auto const out = CreateFileW(
+      io::extended_path(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr
+    );
     if (out == INVALID_HANDLE_VALUE) return false;
     bool const ok =
       WriteFile(out, key.data(), sizeof key, &bytes, nullptr) && bytes == sizeof key && FlushFileBuffers(out);
     CloseHandle(out);
-    if (!ok) DeleteFileW(path.c_str());
+    if (!ok) DeleteFileW(io::extended_path(path).c_str());
     return ok;
   }
 

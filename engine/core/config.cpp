@@ -3,6 +3,7 @@ module;
 #include <windows.h>
 module dnc.engine.core.config;
 import std;
+import dnc.engine.core.types;
 import dnc.engine.core.utility;
 import dnc.engine.core.record;
 import dnc.engine.graphics;
@@ -110,7 +111,8 @@ struct FileTime {
 
 auto query_mtime(std::wstring const& path) -> FileTime {
   WIN32_FILE_ATTRIBUTE_DATA data{};
-  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data))
+  auto const                physical = io::extended_path(path);
+  if (!GetFileAttributesExW(physical.c_str(), GetFileExInfoStandard, &data))
     return {GetLastError() != ERROR_FILE_NOT_FOUND, {}};
   auto const time = data.ftLastWriteTime;
   return {true, (std::uint64_t(time.dwHighDateTime) << 32U) | time.dwLowDateTime};

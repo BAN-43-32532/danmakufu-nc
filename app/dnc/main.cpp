@@ -2,6 +2,7 @@
 #include <SDL3/SDL.h>
 
 #include "app.hpp"
+import dnc.engine.core.types;
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL_main.h>
 
@@ -239,8 +240,8 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   if (headless || sampling || config->is_log_file()) {
     auto            path = root + PathProperty::get_module_name() + L".log";
     std::error_code ec;
-    std::filesystem::remove(path, ec);
-    std::filesystem::remove(path + L"_", ec);
+    std::filesystem::remove(engine::io::extended_path(path), ec);
+    std::filesystem::remove(engine::io::extended_path(path + L"_"), ec);
     if (!journal.sink->open(path, 10 * 1024 * 1024)) engine::io::diagnostic("Cannot open log file\n");
   }
   auto version = engine::log::fingerprint(DNC_ENGINE_VERSION, DNC_GIT_COMMIT, DNC_BUILD_CONFIG);
@@ -351,7 +352,7 @@ auto report_failure(std::string_view message) -> SDL_AppResult {
   auto const wide = engine::text::from_utf8(message).value_or(L"Executor failure");
   journal.write(wide, Level::error);
   auto const log  = PathProperty::get_module_directory() + PathProperty::get_module_name() + L".log";
-  auto const path = GetFileAttributesW(log.c_str()) == INVALID_FILE_ATTRIBUTES
+  auto const path = GetFileAttributesW(engine::io::extended_path(log).c_str()) == INVALID_FILE_ATTRIBUTES
                     ? std::string{}
                     : engine::text::to_utf8(log).value_or("");
   engine::platform::show_error_dialog(

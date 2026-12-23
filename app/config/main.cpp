@@ -7,6 +7,7 @@
 
 #include "resource.h"
 import std;
+import dnc.engine.core.types;
 #include "CacheAction.hpp"
 import dnc.engine.assets.unicode;
 import dnc.engine.core.utility;
@@ -576,9 +577,9 @@ struct Dialog {
     si.cb                = sizeof(si);
     auto const directory = PathProperty::get_module_directory();
     auto       path      = directory + L"dnc.exe";
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) path = directory + L"th_dnh.exe";
+    if (GetFileAttributesW(engine::io::extended_path(path).c_str()) == INVALID_FILE_ATTRIBUTES) path = directory + L"th_dnh.exe";
     auto const res =
-      CreateProcessW(path.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, directory.c_str(), &si, &info_process);
+      CreateProcessW(engine::io::extended_path(path).c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, directory.c_str(), &si, &info_process);
     if (res == 0) {
       log.write("Execution failed.", engine::log::Level::error);
       return;

@@ -45,11 +45,44 @@ auto diagnostic(std::string_view text) noexcept -> void {
 #endif
 }
 
+auto extended_path(Path const& path) -> Path {
+#ifdef _WIN32
+  if (path.empty()) return {};
+  auto const special = [](std::wstring_view name) noexcept {
+    return name.starts_with(L"\\\\?\\") || name.starts_with(L"\\\\.\\");
+  };
+  if (special(path)) return path;
+  Path full;
+  auto size = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
+  while (size) {
+    full.resize(size);
+    auto const used = GetFullPathNameW(path.c_str(), size, full.data(), nullptr);
+    if (used < size) {
+      full.resize(used);
+      break;
+    }
+    size = used;
+  }
+  if (full.empty()) {
+    full = path;
+    std::ranges::replace(full, L'/', L'\\');
+  }
+  // Keep short names (including DOS devices) in the caller's namespace.
+  if (full.size() < 240) return path;
+  if (special(full)) return full;
+  if (full.starts_with(L"\\\\")) return L"\\\\?\\UNC\\" + full.substr(2);
+  if (full[1] == L':' && full[2] == L'\\') return L"\\\\?\\" + full;
+  return full;
+#else
+  return path;
+#endif
+}
+
 auto file_size(Path const& path) noexcept -> std::expected<std::uint64_t, Error> {
 #ifdef _WIN32
   WIN32_FILE_ATTRIBUTE_DATA info{};
   if (
-    !GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info)
+    !GetFileAttributesExW(extended_path(path).c_str(), GetFileExInfoStandard, &info)
     || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
   )
     return std::unexpected(Error::size);
@@ -64,9 +97,12 @@ auto file_size(Path const& path) noexcept -> std::expected<std::uint64_t, Error>
 
 auto directories(Path const& path) -> bool {
   if (path.empty()) return false;
+#ifdef _WIN32
+  auto const physical = extended_path(path);
+#endif
   auto const is_dir = [&] {
 #ifdef _WIN32
-    auto const attr = GetFileAttributesW(path.c_str());
+    auto const attr = GetFileAttributesW(physical.c_str());
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
 #else
     struct stat info{};
@@ -84,7 +120,7 @@ auto directories(Path const& path) -> bool {
 #endif
   if (parent == path || (!parent.empty() && !directories(parent))) return false;
 #ifdef _WIN32
-  return CreateDirectoryW(path.c_str(), nullptr) || (GetLastError() == ERROR_ALREADY_EXISTS && is_dir());
+  return CreateDirectoryW(physical.c_str(), nullptr) || (GetLastError() == ERROR_ALREADY_EXISTS && is_dir());
 #else
   return ::mkdir(path.c_str(), 0777) == 0 || (errno == EEXIST && is_dir());
 #endif
@@ -93,7 +129,8 @@ auto directories(Path const& path) -> bool {
 auto replace(Path const& from, Path const& to, bool durable) noexcept -> Status {
 #ifdef _WIN32
   auto const flags = MOVEFILE_REPLACE_EXISTING | (durable ? MOVEFILE_WRITE_THROUGH : 0);
-  if (!MoveFileExW(from.c_str(), to.c_str(), flags)) return std::unexpected(Error::replace);
+  if (!MoveFileExW(extended_path(from).c_str(), extended_path(to).c_str(), flags))
+    return std::unexpected(Error::replace);
 #else
   if (::renameat(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str()) != 0) return std::unexpected(Error::replace);
   if (durable) {
@@ -146,7 +183,7 @@ auto atomic_write(
       if (result || result.error() == Error::flush) return result;
     }
 #ifdef _WIN32
-    DeleteFileW(temp.c_str());
+    DeleteFileW(extended_path(temp).c_str());
 #else
     ::unlink(temp.c_str());
 #endif

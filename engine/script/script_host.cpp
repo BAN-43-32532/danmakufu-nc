@@ -4,6 +4,7 @@ module;
 #include <windows.h>
 module dnc.engine.script.client;
 import std;
+import dnc.engine.core.types;
 import dnc.engine.core.utility;
 
 namespace engine::runtime {
@@ -20,7 +21,7 @@ auto local_datetime() -> std::wstring {
 auto script_listing(std::wstring const& dir, bool directories) -> std::vector<std::wstring> {
   std::vector<std::wstring> result;
   WIN32_FIND_DATAW          data{};
-  auto                      handle = FindFirstFileW((dir + L"*.*").c_str(), &data);
+  auto                      handle = FindFirstFileW(io::extended_path(dir + L"*.*").c_str(), &data);
   if (handle == INVALID_HANDLE_VALUE) return result;
   do {
     std::wstring_view name = data.cFileName;
@@ -38,7 +39,7 @@ auto disk_name(std::wstring path) -> std::wstring {
   if (script::CompiledScript::directory().empty() || path.empty() || path.find_first_of(L"*?") != path.npos)
     return path;
   WIN32_FIND_DATAW info{};
-  auto             h = FindFirstFileW(path.c_str(), &info);
+  auto             h = FindFirstFileW(io::extended_path(path).c_str(), &info);
   if (h == INVALID_HANDLE_VALUE) return path;
   if (!FindClose(h)) return path;
   auto const sep   = path.find_last_of(L"/\\");

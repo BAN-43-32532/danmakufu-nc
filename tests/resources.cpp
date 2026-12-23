@@ -7,6 +7,8 @@
 import std;
 import dnc.tests.fixture;
 import dnc.engine.core;
+import dnc.engine.core.types;
+import dnc.engine.script.client;
 import dnc.engine.session.vfs_host;
 import dnc.engine.core.callback;
 import dnc.engine.assets.image;
@@ -92,6 +94,68 @@ auto verify(result<ByteSource> source, std::string const& expected) -> void {
     n == expected.size() && std::ranges::equal(std::span(output).first(n), bytes(expected)) && !source->read(output)
   );
   check(source->seek(1) && source->read(output) == n - 1 && !source->seek(n + 1));
+}
+
+auto extended_paths(fs::path const& root) -> void {
+  using io::extended_path;
+  check(extended_path({}).empty());
+  for (auto const* name: {LR"(\\?\C:\a/../b)", LR"(\\.\NUL)", L"NUL", L"short/../file.txt"})
+    check(extended_path(name) == name);
+  auto const part = std::wstring(118, L'x');
+  auto const short_name = L"C:/" + part + L"/" + part.substr(1);
+  check(short_name.size() == 239 && extended_path(short_name) == short_name);
+  auto const tail = part + L"\\" + part;
+  check(extended_path(L"C:/tmp/../" + part + L"/" + part) == LR"(\\?\C:\)" + tail);
+  check(extended_path(L"//server/share/" + part + L"/" + part) == LR"(\\?\UNC\server\share\)" + tail);
+  check(extended_path(L"C:/" + part + L"/" + part + L"/../../a") == L"C:/" + part + L"/" + part + L"/../../a");
+
+  auto dir = root;
+  while (dir.native().size() <= 270) dir /= L"deep-folder-0123456789";
+  check(io::directories(dir.native()));
+  auto const loose = (dir / "test.dnh").wstring();
+  auto const pack = (dir / "test.dat").wstring();
+  auto const entry = (dir / "alt/A.txt").wstring();
+  auto const logical = [](std::wstring_view name) { return !name.contains(LR"(\\?\)"); };
+  check(io::atomic_write(loose, bytes(std::string_view("abc"))).has_value());
+  check(!io::atomic_write(loose, {}, false, {}, [&](io::Path const& temp) {
+    check(logical(temp));
+    return false;
+  }));
+  {
+    auto out = io::File::append(loose);
+    check(out && out->write(3, bytes(std::string_view("def"))) && out->close());
+    check(io::file_size(loose) == 6);
+    auto in = io::File::reader(loose);
+    std::array<char, 6> buffer{};
+    check(in && in->read_exact(0, std::as_writable_bytes(std::span(buffer))) && in->close());
+    check(std::string_view(buffer) == "abcdef");
+  }
+  check(io::atomic_write(pack, bytes(archive(true))).has_value());
+  {
+    EngineContext core;
+    runtime::VfsHost files(dir.wstring() + L"\\");
+    files.bind(core.jobs, core.files, nullptr);
+    std::wstring conflict;
+    check(files.mount(pack, conflict).has_value() && files.mounted(pack));
+    verify(core.files.open(entry), "packed");
+    auto const resolved = core.files.resolve(entry);
+    check(resolved && logical(resolved->path));
+    runtime::IncludeBatch batch;
+    for (auto const& name: {loose, entry}) {
+      auto reader = files.resolve(name);
+      check(reader && logical(reader->backing()));
+      auto const input = files.include(name, runtime::ReadMode::raw, batch);
+      check(input && std::string_view(input->bytes) == (name == loose ? "abcdef" : "packed"));
+    }
+    check(!batch.archives.empty());
+    for (auto const& [name, id]: batch.archives) check(logical(name) && id.valid());
+    auto const listing = runtime::script_listing(dir.wstring() + L"\\", false);
+    check(listing.size() == 2 && std::ranges::contains(listing, loose) && std::ranges::contains(listing, pack));
+    check(std::ranges::all_of(listing, logical));
+    files.clear();
+  }
+  check(DeleteFileW(extended_path(loose).c_str()) && DeleteFileW(extended_path(pack).c_str()));
+  for (; dir != root; dir = dir.parent_path()) check(RemoveDirectoryW(extended_path(dir.native()).c_str()));
 }
 
 auto native_files(fs::path const& root) -> void {
@@ -584,6 +648,7 @@ auto main() -> int {
   auto const file = root / "not-a-directory";
   put(file, "file");
   check(!vfs::create_directories(file.wstring()));
+  extended_paths(root);
   native_files(root);
   archives(root);
   models();

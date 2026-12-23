@@ -1,4 +1,5 @@
 #include "app.hpp"
+import dnc.engine.core.types;
 Journal journal;
 
 void Journal::write(std::wstring const& text, Level level, bool script) const {
@@ -37,7 +38,7 @@ bool Journal::dialog(std::wstring const& msg) {
   if (headless) return false;
   auto const       text = engine::text::to_utf8(msg).value_or("Unknown error");
   auto const       log  = PathProperty::get_module_directory() + PathProperty::get_module_name() + L".log";
-  auto const       path = GetFileAttributesW(log.c_str()) == INVALID_FILE_ATTRIBUTES
+  auto const       path = GetFileAttributesW(engine::io::extended_path(log).c_str()) == INVALID_FILE_ATTRIBUTES
                           ? std::string{}
                           : engine::text::to_utf8(log).value_or("");
   std::string_view body(text);

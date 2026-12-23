@@ -245,10 +245,15 @@ void Application::connect_assets() {
     auto parsed = meshes.acquire(id, [&]() -> rt::MeshResult {
       auto data = read(id);
       if (!data) return std::unexpected(engine::mesh::ParseError{0, L"Cannot read mesh"});
-      return rt::parse_mesh(
+      auto result = rt::parse_mesh(
         {*data, PathProperty::get_file_directory(id), mesh.skinned ? rt::MeshKind::skinned : rt::MeshKind::plain},
         [this](auto const& name) { return image(name, Request::file); }
       );
+      if (result) {
+        auto const kind = mesh.skinned ? L"ElfreinaMesh" : L"MetasequoiaMesh";
+        journal.write(std::format(L"{}: Mesh loaded. [{}]", kind, PathProperty::reduce_module_directory(id)));
+      }
+      return result;
     });
     if (!parsed) {
       journal.write(

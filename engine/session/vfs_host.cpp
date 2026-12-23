@@ -12,7 +12,7 @@ namespace engine::runtime {
 namespace {
 auto identity(std::wstring const& path) -> FileIdentity {
   auto h = CreateFileW(
-    path.c_str(),
+    io::extended_path(path).c_str(),
     FILE_READ_ATTRIBUTES,
     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
     nullptr,

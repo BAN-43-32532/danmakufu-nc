@@ -2,6 +2,7 @@
 #include <process.h>
 #include <windows.h>
 import std;
+import dnc.engine.core.types;
 #include "CacheAction.hpp"
 import dnc.engine.assets.unicode;
 import dnc.engine.core.diag;
@@ -27,7 +28,7 @@ auto clear(std::wstring const& base) -> CacheResult {
   unsigned           removed = 0, failures = 0;
   unsigned long long bytes = 0;
   for (bool shader: {false, true}) {
-    auto dir   = base + (shader ? L"dnc_shader_cache" : L"dnc_script_cache");
+    auto dir   = engine::io::extended_path(base + (shader ? L"dnc_shader_cache" : L"dnc_script_cache"));
     auto attrs = GetFileAttributesW(dir.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND) continue;
     if (
@@ -57,7 +58,7 @@ auto clear(std::wstring const& base) -> CacheResult {
       continue;
     }
     WIN32_FIND_DATAW item{};
-    auto             find = FindFirstFileW((dir + L"\\*").c_str(), &item);
+    auto             find = FindFirstFileW(engine::io::extended_path(dir + L"\\*").c_str(), &item);
     bool             keep = false;
     if (find != INVALID_HANDLE_VALUE) {
       do {
@@ -70,7 +71,7 @@ auto clear(std::wstring const& base) -> CacheResult {
           keep = true;
           continue;
         }
-        if (DeleteFileW((dir + L"\\" + item.cFileName).c_str())) {
+        if (DeleteFileW(engine::io::extended_path(dir + L"\\" + item.cFileName).c_str())) {
           ++removed;
           bytes += (static_cast<unsigned long long>(item.nFileSizeHigh) << 32) + item.nFileSizeLow;
         } else ++failures;
@@ -148,7 +149,7 @@ static CacheResult cache_action(bool compile, int page) {
   startup.hStdInput                      = null.h;
   PROCESS_INFORMATION pi{};
   if (!CreateProcessW(
-        exe.c_str(), args.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &startup, &pi
+        engine::io::extended_path(exe).c_str(), args.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &startup, &pi
       ))
     return error;
   Handle process{pi.hProcess}, thread{pi.hThread};

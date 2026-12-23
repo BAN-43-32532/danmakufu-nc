@@ -9,6 +9,7 @@ module;
 // clang-format on
 module dnc.engine.platform.update;
 import std;
+import dnc.engine.core.types;
 import dnc.engine.assets.unicode;
 
 namespace engine::update {
@@ -594,9 +595,11 @@ struct File {
   }
 };
 
+auto physical(Path const& path) -> io::Path { return io::extended_path(path.native()); }
+
 bool transfer(Path const& dest, Asset const& asset, std::stop_token const& stop, Progress* progress) {
   if (stop.stop_requested()) return false;
-  File file{CreateFileW(dest.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
+  File file{CreateFileW(physical(dest).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
   if (file.handle == INVALID_HANDLE_VALUE) return false;
   auto start   = progress ? progress->bytes.load() : 0;
   auto attempt = [&](std::string_view address) {
@@ -629,7 +632,8 @@ bool transfer(Path const& dest, Asset const& asset, std::stop_token const& stop,
 }
 
 bool absent(Path const& file) {
-  return GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND;
+  auto const name = physical(file);
+  return GetFileAttributesW(name.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND;
 }
 
 constexpr auto game_name   = L"dnc.exe";
@@ -643,20 +647,20 @@ struct Stage {
     if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&nonce), sizeof(nonce), BCRYPT_USE_SYSTEM_PREFERRED_RNG))
       return;
     auto candidate = root / std::format(L"dnc_update_{:016x}", nonce);
-    if (CreateDirectoryW(candidate.c_str(), nullptr)) folder = std::move(candidate);
+    if (CreateDirectoryW(physical(candidate).c_str(), nullptr)) folder = std::move(candidate);
   }
 
   ~Stage() {
     if (folder.empty()) return;
-    DeleteFileW((folder / game_name).c_str());
-    DeleteFileW((folder / config_name).c_str());
-    RemoveDirectoryW(folder.c_str());
+    DeleteFileW(physical(folder / game_name).c_str());
+    DeleteFileW(physical(folder / config_name).c_str());
+    RemoveDirectoryW(physical(folder).c_str());
   }
 };
 }  // namespace
 
 void cleanup(Path const& root) {
-  for (auto name: {L"dnc.exe.old", L"dnc_config.exe.old"}) DeleteFileW((root / name).c_str());
+  for (auto name: {L"dnc.exe.old", L"dnc_config.exe.old"}) DeleteFileW(physical(root / name).c_str());
 }
 
 bool repair(Path const& root, Manifest const& release, std::stop_token const& stop) {
@@ -667,7 +671,7 @@ bool repair(Path const& root, Manifest const& release, std::stop_token const& st
   return !stage.folder.empty()
       && transfer(file, release.config, stop, nullptr)
       && !stop.stop_requested()
-      && MoveFileExW(file.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH);
+      && MoveFileExW(physical(file).c_str(), physical(target).c_str(), MOVEFILE_WRITE_THROUGH);
 }
 
 bool download(Path const& folder, Manifest const& release, Progress& progress) {
@@ -690,6 +694,9 @@ struct Replacement {
       saved     = root / (base + L".exe");
       for (int i = 2; i <= 100 && !absent(saved); ++i) saved = root / (base + std::format(L" ({}).exe", i));
     }
+    live     = physical(live);
+    saved    = physical(saved);
+    incoming = physical(incoming);
   }
 
   bool apply() {
@@ -973,7 +980,16 @@ bool restart(Path const& root) {
   PROCESS_INFORMATION process{};
   std::wstring        command = GetCommandLineW();
   if (!CreateProcessW(
-        (root / game_name).c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &start, &process
+        physical(root / game_name).c_str(),
+        command.data(),
+        nullptr,
+        nullptr,
+        FALSE,
+        0,
+        nullptr,
+        nullptr,
+        &start,
+        &process
       ))
     return false;
   CloseHandle(process.hThread);

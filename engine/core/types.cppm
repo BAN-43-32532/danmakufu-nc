@@ -10,6 +10,8 @@ using Bytes = std::span<std::byte const>;
 enum class Error : std::uint8_t { open, read, write, size, close, flush, replace };
 using Status = std::expected<void, Error>;
 
+[[nodiscard]] auto extended_path(Path const& path) -> Path;
+
 class File {
   struct Close {
     auto operator()(bridge::Handle* handle) const noexcept -> void { bridge::destroy(handle); }
@@ -19,7 +21,7 @@ class File {
 
   [[nodiscard]] static auto open(Path const& path, bridge::Access mode) noexcept -> std::expected<File, Error> {
     File file;
-    file.handle_.reset(bridge::open(path.c_str(), mode));
+    file.handle_.reset(bridge::open(extended_path(path).c_str(), mode));
     if (!file) return std::unexpected(Error::open);
     return file;
   }
