@@ -168,7 +168,8 @@ void config_recovery() {
     check(legacy.is_exists(name));
   RecordBuffer full;
   check(full.read_from_file(cfg_path.wstring()) && full.get_entry_count() == 10 + std::ssize(graphics));
-  check(full.get_entry_count() == 25 && full.is_exists("sprite_filter") && !full.is_exists("preset"));
+  check(!legacy.is_exists("disable_ime") && full.get_record_as_boolean("disable_ime"));
+  check(full.get_entry_count() == 26 && full.is_exists("sprite_filter") && !full.is_exists("preset"));
   for (auto const& [name, setting]: graphics) check(full.is_exists(name));
   check(fs::last_write_time(cfg_path) >= fs::last_write_time(native));
 

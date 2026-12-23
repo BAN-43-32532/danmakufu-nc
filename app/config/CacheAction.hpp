@@ -4,6 +4,7 @@ import dnc.engine.platform.config_text;
 namespace ui = engine::config_text;
 using ui::CacheResult;
 
+[[nodiscard]] bool emit_bytes(DWORD stream, std::string_view s);
 [[nodiscard]] bool emit_line(DWORD stream, std::string_view s);
 
 class CacheJob {

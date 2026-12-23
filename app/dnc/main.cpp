@@ -140,6 +140,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       auto split = arg.find('=');
       auto key   = arg.substr(2, split - 2);
       auto val   = arg.substr(split + 1);
+      if (key == "disable-ime") key = "disable_ime";
       if (key == "stage-clear" && val != "priority" && val != "enter") return SDL_APP_FAILURE;
       if (key == "backend") strict = true;
       else if (engine::config::is_flag(key)) {
@@ -206,6 +207,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
 
   auto       request = engine::presentation::make_backend_request(options, {strict, warp});
   auto       wc      = configure(*config);
+  wc.disable_ime = engine::presentation::option_flag(options, "disable_ime", true);
   auto const flags   = graphics_backends::window_flags(request.name);
   bool const known   = flags.has_value();
   wc.flags           = flags.value_or(0);

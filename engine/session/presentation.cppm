@@ -70,7 +70,13 @@ using Options = std::map<std::string, std::string>;
 }
 
 [[nodiscard]] inline auto is_flag(std::string_view key) noexcept -> bool {
-  return key == "auto_update" || key == "mute" || key == "vsync" || key == "cas" || key == "fxaa" || key == "gpu_boost";
+  return key == "disable_ime"
+      || key == "auto_update"
+      || key == "mute"
+      || key == "vsync"
+      || key == "cas"
+      || key == "fxaa"
+      || key == "gpu_boost";
 }
 
 [[nodiscard]] inline auto parse_percent(std::string_view value) noexcept -> std::optional<int> {
@@ -88,6 +94,7 @@ using Options = std::map<std::string, std::string>;
   return {
     {               "backend",           "auto"},
     {                   "gpu",           "auto"},
+    {           "disable_ime",              "1"},
     {           "auto_update",              "1"},
     {"ignored_update_version",               ""},
     {           "ui_language",             "en"},

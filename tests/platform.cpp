@@ -5,6 +5,7 @@
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_hints.h>
 #include <windows.h>
+#include <imm.h>
 
 import std;
 import dnc.engine.session.render_session;
@@ -427,9 +428,20 @@ auto main(int argc, char** argv) -> int {
   check(format_error_clipboard({.title = "Config", .summary = "Busy"}) == "Config\r\n\r\nBusy");
   if (argc == 2 && std::string_view{argv[1]} == "--window") {
     Window window;
-    check(window.open({"dnh platform", 854, 480}).has_value());
+    window.set_ime_enabled(false);
+    check(window.ime_enabled());
+    check(window.open({.title = "dnh platform", .width = 854, .height = 480, .disable_ime = true}).has_value());
     auto hwnd = static_cast<HWND>(window.native_handle());
     check(hwnd && IsWindow(hwnd) && !IsWindowVisible(hwnd));
+    check(!window.ime_enabled() && !ImmGetContext(hwnd));
+    for (int i = 0; i < 2; ++i) {
+      window.set_ime_enabled(true);
+      auto context = ImmGetContext(hwnd);
+      check(window.ime_enabled() && context && ImmReleaseContext(hwnd, context));
+      window.set_ime_enabled(false);
+      window.set_ime_enabled(false);
+      check(!window.ime_enabled() && !ImmGetContext(hwnd));
+    }
     check(SDL_GetHintBoolean(SDL_HINT_WINDOWS_RAW_KEYBOARD, false));
     check(AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(hwnd), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
     std::puts("Per-Monitor V2 and SDL raw keyboard hint verified");

@@ -101,14 +101,17 @@ struct Handle {
 }  // namespace
 
 bool emit_line(DWORD stream, std::string_view s) {
-  auto h = GetStdHandle(stream);
-  if (!h || h == INVALID_HANDLE_VALUE) return true;
   std::string lines;
   for (char ch: s) {
     if (ch == '\n') lines += '\r';
     lines += ch;
   }
-  s = lines;
+  return emit_bytes(stream, lines);
+}
+
+bool emit_bytes(DWORD stream, std::string_view s) {
+  auto h = GetStdHandle(stream);
+  if (!h || h == INVALID_HANDLE_VALUE) return true;
   while (!s.empty()) {
     DWORD wrote{};
     if (

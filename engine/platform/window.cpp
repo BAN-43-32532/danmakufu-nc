@@ -2,7 +2,15 @@ module;
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_video.h>
+#ifdef _WIN32
+#  include <cstdlib>
+#  include <windows.h>
+// The IMM and TSF headers require Win32 handle declarations.
+#  include <imm.h>
+#  include <msctf.h>
+#endif
 
 module dnc.engine.platform;
 import std;
@@ -11,8 +19,52 @@ namespace engine::platform {
 struct Window::Impl {
   SDL_Window* window{};
   bool        video{};
+  bool        ime_enabled{true};
+#ifdef _WIN32
+  HWND            hwnd{};
+  HMODULE         tsf{};
+  ITfThreadMgr*   manager{};
+  ITfDocumentMgr* previous{};
+  bool            initialized{}, detached{};
+
+  void detach_focus() noexcept {
+    if (!initialized) {
+      if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return;
+      initialized = true;
+      tsf         = LoadLibraryExW(L"msctf.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+      if (!tsf) return;
+      auto const entry = GetProcAddress(tsf, "TF_CreateThreadMgr");
+      if (!entry) return;
+      // The system export uses the SDK signature, not FARPROC's parameter list.
+      auto const address = std::bit_cast<std::uintptr_t>(entry);
+      auto const create  = std::bit_cast<decltype(&TF_CreateThreadMgr)>(address);
+      if (FAILED(create(&manager))) return;
+    }
+    // A null previous document can also be a successful association.
+    if (manager && !detached) detached = SUCCEEDED(manager->AssociateFocus(hwnd, nullptr, &previous));
+  }
+
+  void restore_focus() noexcept {
+    if (!detached) return;
+    ITfDocumentMgr* unused{};
+    auto const      result = manager->AssociateFocus(hwnd, previous, &unused);
+    if (unused) unused->Release();
+    if (FAILED(result)) return;
+    if (previous) previous->Release();
+    previous = nullptr;
+    detached = false;
+  }
+#endif
 
   ~Impl() {
+#ifdef _WIN32
+    if (!ime_enabled) ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
+    restore_focus();
+    if (previous) previous->Release();
+    if (manager) manager->Release();
+    if (tsf) FreeLibrary(tsf);
+    if (initialized) CoUninitialize();
+#endif
     if (window) SDL_DestroyWindow(window);
     if (video) SDL_QuitSubSystem(SDL_INIT_VIDEO);
   }
@@ -53,8 +105,25 @@ auto Window::open(WindowConfig const& config) -> status {
     impl_.reset();
     return std::unexpected(error::platform_unavailable);
   }
+#ifdef _WIN32
+  impl_->hwnd = static_cast<HWND>(native_handle());
+#endif
+  if (config.disable_ime) set_ime_enabled(false);
   return {};
 }
+
+auto Window::set_ime_enabled(bool enabled) noexcept -> void {
+  if (!impl_ || impl_->ime_enabled == enabled) return;
+  if (!enabled) SDL_StopTextInput(impl_->window);
+#ifdef _WIN32
+  ImmAssociateContextEx(impl_->hwnd, nullptr, enabled ? IACE_DEFAULT : 0);
+  if (enabled) impl_->restore_focus();
+  else impl_->detach_focus();
+#endif
+  impl_->ime_enabled = enabled;
+}
+
+auto Window::ime_enabled() const noexcept -> bool { return !impl_ || impl_->ime_enabled; }
 
 auto Window::show() -> status {
   if (!impl_ || !SDL_ShowWindow(impl_->window)) return std::unexpected(error::platform_unavailable);

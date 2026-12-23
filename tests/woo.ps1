@@ -159,13 +159,24 @@ function Test-BackendSettings {
     $legacy = 'bLogFile','bLogWindow','bMouseVisible','fpsType','mapKey','mapKey_size','modeScreen','padIndex','sizeWindow','version'
     if ($first.version.value -ne 1 -or $first.mapKey_size.value -ne 196) { throw 'Woo layout' }
     $fields = Read-Settings $native
-    if ($fields.Count -ne 10 -or (Compare-Object $legacy @($fields.Keys)) -or $first.Count -ne 25 -or
+    if ($fields.Count -ne 10 -or (Compare-Object $legacy @($fields.Keys)) -or $first.Count -ne 26 -or
+        $first.disable_ime.value -ne 1 -or
         $first.auto_update.value -ne 1 -or $first.ignored_update_version.value -ne '' -or
         $first.ui_language.value -cne 'en' -or $first.script_codepage.value -cne 'auto' -or
         $first.sprite_filter.value -ne 'linear' -or $first.ContainsKey('preset')) {
         throw 'Native configuration must contain exactly the ten original keys'
     }
     $nativeHash = (Get-FileHash $native).Hash
+    if ((Invoke-Config '--get-ime') -cne 'disable_ime=1') { throw 'IME default' }
+    Invoke-Config '--disable-ime=0' | Out-Null
+    if ((Invoke-Config '--get-ime') -cne 'disable_ime=0') { throw 'IME opt-out' }
+    foreach ($bad in '--disable-ime=2','--disable_ime=true','--disable-ime=') {
+        Invoke-Config $bad 2 | Out-Null
+    }
+    Invoke-Config '--disable_ime=1' | Out-Null
+    if ((Invoke-Config '--get-ime') -cne 'disable_ime=1' -or
+        (Invoke-Config '--get-options') -cne 'ui_language=en script_codepage=auto' -or
+        (Get-FileHash $native).Hash -ne $nativeHash) { throw 'IME config isolation' }
     Invoke-Config '--auto_update=0 --ignored_update_version=1.2.3' | Out-Null
     $changed = Read-Settings $path
     if ($changed.auto_update.value -ne 0 -or $changed.ignored_update_version.value -cne '1.2.3' -or

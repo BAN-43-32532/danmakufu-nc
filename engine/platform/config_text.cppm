@@ -92,10 +92,11 @@ inline constexpr Text actions[]{
 };
 inline constexpr Text no_pad{L"(none)", L"（无）", L"（なし）"};
 inline constexpr Text options[]{
-  {             L"Show Log Window",   L"显示日志窗口", L"ログウィンドウを表示"},
-  {               L"Save Log File",   L"保存日志文件",   L"ログファイルを保存"},
-  {           L"Hide Mouse Cursor",   L"隐藏鼠标指针", L"マウスカーソルを隠す"},
-  {L"Check for updates on startup", L"启动时检查更新",   L"起動時に更新を確認"}
+  {             L"Show Log Window",       L"显示日志窗口",            L"ログウィンドウを表示"},
+  {               L"Save Log File",       L"保存日志文件",              L"ログファイルを保存"},
+  {           L"Hide Mouse Cursor",       L"隐藏鼠标指针",            L"マウスカーソルを隠す"},
+  {L"Check for updates on startup",     L"启动时检查更新",              L"起動時に更新を確認"},
+  {  L"Disable IME in Game Window", L"屏蔽游戏窗口输入法", L"ゲームウィンドウで IME を無効化"}
 };
 inline constexpr Text maintenance[]{
   {                                                                                L"Script Encoding",                                                                                       L"脚本编码",                                                                           L"スクリプト文字コード"},

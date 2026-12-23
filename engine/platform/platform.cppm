@@ -186,6 +186,7 @@ struct WindowConfig {
   int           width{}, height{};
   bool          fullscreen{};
   std::uint64_t flags{};
+  bool          disable_ime{};
 };
 
 struct WindowMetrics {
@@ -201,13 +202,15 @@ class Window {
   Window(Window&&) noexcept;
   auto operator=(Window&&) noexcept -> Window&;
   ~Window();
-  auto open(WindowConfig const& config) -> status;
-  auto show() -> status;
-  auto toggle_fullscreen() -> status;
-  auto native_handle() const -> void*;
-  auto display_id() const -> std::uint32_t;
-  auto metrics() const -> WindowMetrics;
-  auto refresh_metrics(SDL_Event const& event, WindowMetrics& current) const -> bool;
+  auto               open(WindowConfig const& config) -> status;
+  auto               set_ime_enabled(bool enabled) noexcept -> void;
+  [[nodiscard]] auto ime_enabled() const noexcept -> bool;
+  auto               show() -> status;
+  auto               toggle_fullscreen() -> status;
+  auto               native_handle() const -> void*;
+  auto               display_id() const -> std::uint32_t;
+  auto               metrics() const -> WindowMetrics;
+  auto               refresh_metrics(SDL_Event const& event, WindowMetrics& current) const -> bool;
 
  private:
   struct Impl;

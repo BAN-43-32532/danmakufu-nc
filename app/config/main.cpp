@@ -529,6 +529,7 @@ struct Dialog {
     ListView_SetCheckState(list, 1, config.is_log_file());
     ListView_SetCheckState(list, 2, !config.is_mouse_visible());
     ListView_SetCheckState(list, 3, config.graphics.at("auto_update") == "1");
+    ListView_SetCheckState(list, 4, config.graphics.at("disable_ime") == "1");
   }
 
   bool save() {
@@ -550,6 +551,7 @@ struct Dialog {
     config.set_log_file(ListView_GetCheckState(list, 1));
     config.set_mouse_visible(!ListView_GetCheckState(list, 2));
     config.graphics["auto_update"] = ListView_GetCheckState(list, 3) ? "1" : "0";
+    config.graphics["disable_ime"] = ListView_GetCheckState(list, 4) ? "1" : "0";
 
     if (config.save_config_file()) return true;
     constexpr std::array heading{"Could not save settings", "无法保存设置", "設定を保存できません"};
@@ -765,9 +767,11 @@ int cli(Configuration& config, std::span<std::wstring const> tokens) {
         line += '=';
         line += options.at(field);
       }
-      return emit_line(STD_OUTPUT_HANDLE, line + "\n") ? 0 : 1;
+      auto const emit = token == L"--get-options" || token == L"--get-ime" ? emit_bytes : emit_line;
+      return emit(STD_OUTPUT_HANDLE, line + "\n") ? 0 : 1;
     };
     if (token == L"--get-options") return print({"ui_language", "script_codepage"});
+    if (token == L"--get-ime") return print({"disable_ime"});
     if (token == L"--get-mute") return print({"mute"});
     if (token == L"--get-display") return print({"vsync", "gpu"});
     if (token == L"--get-graphics")
@@ -784,6 +788,7 @@ int cli(Configuration& config, std::span<std::wstring const> tokens) {
     )
       return 2;
     std::string key(std::from_range, arg.substr(2, pos - 2)), setting(std::from_range, arg.substr(pos + 1));
+    if (key == "disable-ime") key = "disable_ime";
     if (!options.contains(key) || !engine::config::valid(key, setting)) return 2;
     if (key == "backend" && !std::ranges::any_of(engine::config::choices(), [&](auto const& choice) {
       return choice.available && choice.name == arg.substr(pos + 1);

@@ -167,7 +167,7 @@ string(SUBSTRING "${native_signature}" 0 16 native_signature)
 set_property(SOURCE engine/script/native.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     _WIN32_WINNT=0x0A00 DNC_NATIVE_BUILD=0x${native_signature}ULL)
 set_source_files_properties(engine/platform/dialog.cpp PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00")
-target_link_libraries(dnc_engine PRIVATE bcrypt shell32 spdlog llfio "$<$<PLATFORM_ID:Windows>:pathcch>")
+target_link_libraries(dnc_engine PRIVATE bcrypt shell32 spdlog llfio "$<$<PLATFORM_ID:Windows>:pathcch;imm32>")
 target_sources(dnc_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrappers FILES
  third_party/wrappers/llfio.cppm third_party/wrappers/spdlog.cppm third_party/wrappers/sdl.cppm

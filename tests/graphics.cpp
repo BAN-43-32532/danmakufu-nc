@@ -8,6 +8,8 @@ import std;
 import dnc.tests.fixture;
 import dnc.tests.pixel;
 import dnc.engine.core.types;
+import dnc.engine.core.config;
+import dnc.engine.core.record;
 import dnc.engine.core.math;
 import dnc.engine.assets.image;
 import dnc.engine.graphics;
@@ -70,6 +72,29 @@ static_assert(render_backend<D3d11Backend> && valid_blends() && blend_count == 1
 static_assert(sizeof(MeshHandle) == 8 && sizeof(Vertex3d) == 36 && sizeof(SpriteInstance) == 60);
 static_assert(D3d12Backend::sdl_window_flags == 0 && D3d11Backend::sdl_window_flags == 0);
 
+auto ime_settings() -> void {
+  namespace fs = std::filesystem;
+  auto const id = std::chrono::steady_clock::now().time_since_epoch().count();
+  auto const dir = fs::current_path() / std::format("ime-{}", id);
+  check(fs::create_directory(dir));
+  auto const native = (dir / "config.dat").wstring();
+  auto const custom = (dir / "dnc_config.dat").wstring();
+  config::Configuration settings(dir.wstring());
+  check(settings.graphics.at("disable_ime") == "1");
+  settings.graphics.at("disable_ime") = "0";
+  check(settings.save_config_file());
+  record::RecordBuffer legacy, dnc;
+  check(legacy.read_from_file(native) && !legacy.is_exists("disable_ime"));
+  check(dnc.read_from_file(custom) && dnc.is_exists("disable_ime") && !dnc.get_record_as_boolean("disable_ime"));
+  config::Configuration restored(dir.wstring());
+  check(restored.graphics.at("disable_ime") == "0");
+  restored.graphics.at("disable_ime") = "1";
+  check(restored.save_config_file(true));
+  check(settings.load_config_file() && settings.graphics.at("disable_ime") == "1");
+  check(legacy.read_from_file(native) && !legacy.is_exists("disable_ime"));
+  check(fs::remove(custom) && fs::remove(native) && fs::remove(dir));
+}
+
 auto visual_presets() -> void {
   using namespace engine::presentation;
   using enum VisualPreset;
@@ -87,7 +112,10 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::point, true) == sampler_mode::point_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == balanced && options.size() == 15);
+  check(match_visual_preset(options) == balanced && options.size() == 16);
+  check(options.at("disable_ime") == "1" && is_flag("disable_ime"));
+  check(valid_option("disable_ime", "0") && valid_option("disable_ime", "1"));
+  check(!valid_option("disable_ime", "true") && !valid_option("disable_ime", "2"));
   check(options.at("auto_update") == "1" && options.at("ignored_update_version").empty());
   options["auto_update"]            = "0";
   options["ignored_update_version"] = "1.2.3";
@@ -1810,6 +1838,7 @@ auto main(int argc, char** argv) -> int {
     check_present<D3d11Backend>();
     check_present<VulkanBackend>();
   }
+  ime_settings();
   visual_presets();
   selection();
   image::Image key{
