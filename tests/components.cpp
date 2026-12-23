@@ -1793,7 +1793,11 @@ void concrete_objects() {
 void concrete_scene() {
   namespace game = engine::stg::game;
   game::Services services;
-  auto*          original = &game::context();
+  check(!services.clear_at_entry(20, -1) && !services.clear_at_entry(20, 20) && services.clear_at_entry(20, 21));
+  services.stage_clear = game::StageClear::enter;
+  check(services.clear_at_entry(20, -1) && services.clear_at_entry(20, 20));
+  services.stage_clear = game::StageClear::priority;
+  auto* original       = &game::context();
   {
     game::SessionScope session(services);
     check(&game::context() == &services);

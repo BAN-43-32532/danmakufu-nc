@@ -139,6 +139,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       auto split = arg.find('=');
       auto key   = arg.substr(2, split - 2);
       auto val   = arg.substr(split + 1);
+      if (key == "stage-clear" && val != "priority" && val != "enter") return SDL_APP_FAILURE;
       if (key == "backend") strict = true;
       else if (engine::config::is_flag(key)) {
         if (!engine::text::parse_bool_flag(val)) return SDL_APP_FAILURE;
@@ -283,6 +284,10 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     effective.name = "auto";
   }
 
+  if (auto clear = options.find("stage-clear"); clear != options.end() && clear->second == "enter") {
+    app->api.stage_clear = game::StageClear::enter;
+    journal.write(L"Stage clear on entry enabled.");
+  }
   app->backend_request = std::move(effective);
   app->headless        = headless;
   app->sampling        = sampling;

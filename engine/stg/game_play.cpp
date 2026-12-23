@@ -603,23 +603,10 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
   using Layer                             = flow::Layer;
   flow::render_layers(*stage_details, {pri_min, pri_max}, [&](Layer layer, int i_pri) {
     if (layer == Layer::enter) {
-      // The older ANSI player clears over the frame art. Archive width is
-      // a compatibility hint, not a version stamp. Keep Woo compositing for
-      // wide, mixed and loose packages, and for explicit partial renders.
-      // Snapshots replay the whole scene on the transition target.
-      if (b_valid_stage) {
-        auto* files = graphics->client.files;
-        bool const
-          early_frame = invalid_pri_min < 0
-                     && pri_min == 0
-                     && i_pri == stage_details->lower
-                     && graphics->services.graphics
-                     && (!graphics->services.graphics->target
-                         || (graphics->target && graphics->target->data && graphics->target->data->name == Services::TARGET_TRANSITION))
-                     && files
-                     && files->narrow_archives_only();
-        if (early_frame || i_pri < invalid_pri_min) graphics->clear_render_target(rc_stg_frame);
-      }
+      // The early ph3 renderer clears on entry, including partial renders
+      // and transition targets. Later players also test the priority cut.
+      if (b_valid_stage && context().clear_at_entry(i_pri, invalid_pri_min))
+        graphics->clear_render_target(rc_stg_frame);
       double clip_near     = camera_3d->clip_near_;
       double clip_far      = camera_3d->clip_far_;
       camera_2d->b_enable_ = true;

@@ -550,7 +550,15 @@ struct Trace {
 };
 class PseudoSlowInformation;
 
+enum class StageClear : std::uint8_t { priority, enter };
+
 struct Services: dx::Device {
+  StageClear stage_clear{StageClear::priority};
+
+  [[nodiscard]] bool clear_at_entry(int priority, int invalid_min) const noexcept {
+    return stage_clear == StageClear::enter || priority < invalid_min;
+  }
+
   enum : std::uint8_t {
     KEY_LEFT,
     KEY_RIGHT,
