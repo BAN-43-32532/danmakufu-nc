@@ -1,11 +1,11 @@
 module;
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_video.h>
 #ifdef _WIN32
-#  include <cstdlib>
 #  include <windows.h>
 // The IMM and TSF headers require Win32 handle declarations.
 #  include <imm.h>
@@ -16,6 +16,32 @@ module dnc.engine.platform;
 import std;
 
 namespace engine::platform {
+auto high_contrast() noexcept -> bool {
+#ifdef _WIN32
+  HIGHCONTRASTW value{};
+  value.cbSize = sizeof(value);
+  return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(value), &value, 0)
+      && (value.dwFlags & HCF_HIGHCONTRASTON) != 0;
+#else
+  return false;
+#endif
+}
+
+void title_bar(void* owner, bool dark) noexcept {
+#ifdef _WIN32
+  if (!owner) return;
+  auto module = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!module) return;
+  using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+  auto const address = std::bit_cast<std::uintptr_t>(GetProcAddress(module, "DwmSetWindowAttribute"));
+  auto const set     = std::bit_cast<SetAttribute>(address);
+  BOOL       value   = dark;
+  auto       hwnd    = static_cast<HWND>(owner);
+  if (set && FAILED(set(hwnd, 20, &value, sizeof(value)))) set(hwnd, 19, &value, sizeof(value));
+  FreeLibrary(module);
+#endif
+}
+
 struct Window::Impl {
   SDL_Window* window{};
   bool        video{};

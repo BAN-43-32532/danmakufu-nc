@@ -1,5 +1,5 @@
 module;
-#include <cstdlib>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <guiddef.h>
 #include <windows.h>
 #define VK_NO_PROTOTYPES

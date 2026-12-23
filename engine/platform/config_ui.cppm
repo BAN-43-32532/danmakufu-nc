@@ -247,6 +247,7 @@ struct ConfigModel {
       pad_index = 0;
       break;
     case ConfigTab::option:
+      graphics["ui_theme"]        = "auto";
       log_window                  = false;
       log_file                    = false;
       mouse_visible               = true;

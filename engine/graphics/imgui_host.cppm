@@ -1,10 +1,15 @@
 export module dnc.engine.graphics.imgui_host;
 import std;
+import dnc.vendor.imgui;
 import dnc.vendor.sdl;
+export import dnc.engine.platform.config_ui;
 import dnc.engine.core.types;
 import dnc.engine.session.presentation;
 
 export namespace engine::imgui {
+[[nodiscard]] auto color(std::uint32_t rgb) noexcept -> ImVec4;
+void               apply_theme(config_ui::ThemeMode mode, float dpi);
+
 struct Stats {
   std::uint64_t frames{}, uploads{};
   std::size_t   draws{}, filtered{};

@@ -1,8 +1,3 @@
-module;
-#include <cerrno>
-#include <climits>
-#include <cstdint>
-
 module dnc.engine.audio;
 import std;
 import dnc.vendor.codecs;
@@ -69,7 +64,9 @@ struct WavDecoder {
       for (auto i = count * channels; i != 0;) {
         --i;
         std::int16_t sample{};
-        std::memcpy(&sample, bytes.data() + i * sizeof(sample), sizeof(sample));
+        std::ranges::copy(
+          bytes.subspan(i * sizeof(sample), sizeof(sample)), std::as_writable_bytes(std::span(&sample, 1)).begin()
+        );
         out[i] = static_cast<float>(sample) / 32768.F;
       }
       return count;
@@ -81,7 +78,7 @@ struct WavDecoder {
         out[i] = static_cast<float>(std::to_integer<int>(sample[0]) - 128) / 128.0F;
       } else {
         std::uint32_t raw{};
-        std::memcpy(&raw, sample.data(), width);
+        std::ranges::copy(sample, std::as_writable_bytes(std::span(&raw, 1)).begin());
         auto const value = std::bit_cast<std::int32_t>(raw << (32U - bits));
         out[i]           = static_cast<float>(value) / 2147483648.0F;
       }
@@ -166,7 +163,7 @@ struct OggDecoder {
     if (!width || !n) return 0;
     auto const items = std::min(n, (input.length - input.tell()) / width);
     auto const read  = input.read({static_cast<std::byte*>(dest), width * items});
-    if (input.failed) errno = EIO;
+    if (input.failed) vorbis_read_error();
     return read / width;
   }
 
@@ -273,7 +270,7 @@ struct Decoder::Impl {
             || ext.length < 22
             || ext.length > size - 18
             || ext.valid_bits > wav.bits
-            || ext.subtype > UINT16_MAX
+            || ext.subtype > std::numeric_limits<std::uint16_t>::max()
             || ext.guid_a != 0x00100000
             || ext.guid_b != 0xaa000080
             || ext.guid_c != 0x719b3800
@@ -318,7 +315,7 @@ struct Decoder::Impl {
     if (!input.seek(0)) return std::unexpected(error::seek_failed);
     if (tag == 0x5367674f) {  // OggS
       // This vorbisfile ABI has a signed 32-bit tell callback on Windows.
-      if (input.length > LONG_MAX) return std::unexpected(error::unsupported_format);
+      if (input.length > std::numeric_limits<long>::max()) return std::unexpected(error::unsupported_format);
       info = (ogg = std::make_unique<OggDecoder>())->open(input);
     } else info = (mp3 = std::make_unique<Mp3Decoder>())->open(input);
     return {};

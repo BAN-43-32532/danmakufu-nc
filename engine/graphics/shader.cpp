@@ -1,5 +1,5 @@
 module;
-#include <cstddef>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <initguid.h>
 
 // Use the SDK's C wrappers for reflection and blob ownership.
@@ -613,7 +613,10 @@ bool dnh_passes(float alpha) {
           || var.Size > info.Size - var.StartOffset
         )
           return std::unexpected("Invalid parameter layout");
-        if (var.DefaultValue) std::memcpy(pass.defaults.data() + var.StartOffset, var.DefaultValue, var.Size);
+        if (var.DefaultValue)
+          std::ranges::copy_n(
+            static_cast<std::byte const*>(var.DefaultValue), var.Size, pass.defaults.data() + var.StartOffset
+          );
         pass.constants.push_back(
           {var.Name,
            var.StartOffset,

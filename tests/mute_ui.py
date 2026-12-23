@@ -163,6 +163,15 @@ def main() -> None:
         records(exe.parent / "dnc_config.dat", native)
         snapshot = native.read_bytes()
         assert set(records(native)) == native_keys
+        assert cli(exe, "--get-ui-theme") == b"ui_theme=auto\n"
+        os.environ.pop("DNC_CONFIG_THEME", None)
+        for theme in ("light", "dark", "auto"):
+            assert cli(exe, "--ui-theme=" + theme) == b""
+            assert cli(exe, "--get-ui-theme") == f"ui_theme={theme}\n".encode()
+            assert records(exe.parent / "dnc_config.dat")["ui_theme"] == theme.encode()
+            assert native.read_bytes() == snapshot
+        cli(exe, "--ui-theme=bogus", code=2)
+        assert cli(exe, "--get-ui-theme") == b"ui_theme=auto\n"
         assert cli(exe, "--get-backend") == b"backend=auto\r\n"
         available = dict(row.split(b"=") for row in cli(exe, "--list-backends").splitlines())
         assert available.keys() == {b"auto", b"d3d11", b"d3d12", b"vulkan"}

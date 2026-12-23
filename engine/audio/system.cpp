@@ -1,6 +1,5 @@
 module;
-#include <cstddef>
-#include <cstdlib>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <objbase.h>
 #include <windows.h>
 // The Windows SDK packs XAPO records at one byte. WinLibs omits that
@@ -115,7 +114,9 @@ struct PeakLimiter {
       3, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71}
     };
     GUID subtype{};
-    std::memcpy(&subtype, &ex.SubFormat, sizeof(subtype));
+    std::ranges::copy(
+      std::as_bytes(std::span(&ex.SubFormat, 1)), std::as_writable_bytes(std::span(&subtype, 1)).begin()
+    );
     return subtype == ieee_float && ex.Samples.wValidBitsPerSample == 32;
   }
 
@@ -191,7 +192,7 @@ struct PeakLimiter {
   }
 };
 
-static_assert(std::is_standard_layout_v<PeakLimiter> && offsetof(PeakLimiter, interface_) == 0);
+static_assert(std::is_standard_layout_v<PeakLimiter> && std::meta::offset_of(^^PeakLimiter::interface_).bytes == 0);
 }  // namespace
 
 // Expose only the native COM factory to the ABI test. The portable audio

@@ -1,7 +1,5 @@
 module;
-#ifdef _WIN32
-#  include <cstdlib>
-#endif
+#include <SDL3/SDL_stdinc.h>
 module dnc.engine.session.preload;
 import std;
 import dnc.engine.assets.unicode;
@@ -88,22 +86,17 @@ auto Queue::warm_fonts(text::GlyphAtlas& atlas) -> status {
 auto
 Queue::configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::FileSystem& files, std::wstring const& root)
   -> void {
-#ifdef _WIN32
-  char*       name{};
-  std::size_t length{};
-  if (_dupenv_s(&name, &length, "DNC_PRELOAD") != 0 || !name) return;
-  auto file = text::from_utf8(name);
-  std::free(name);
-#else
-  auto const* name = std::getenv("DNC_PRELOAD");
+  auto const* name = SDL_getenv("DNC_PRELOAD");
   if (!name) return;
   auto file = text::from_utf8(name);
-#endif
   if (!file) return;
   auto bytes = vfs::read_file_bytes(*file);
   if (!bytes || bytes->empty()) return;
-  PreloadManifest  manifest;
-  std::string_view input(reinterpret_cast<char const*>(bytes->data()), bytes->size());
+  PreloadManifest   manifest;
+  std::string const content(std::from_range, *bytes | std::views::transform([](std::byte b) {
+    return std::bit_cast<char>(b);
+  }));
+  std::string_view  input(content);
   while (!input.empty()) {
     auto const end  = input.find('\n');
     auto       line = input.substr(0, end);

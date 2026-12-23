@@ -3,6 +3,12 @@ import std;
 import dnc.engine.core.types;
 
 export namespace engine::diag {
+// GCC reflection builds and the Clang analysis pipeline share the same failure semantics.
+inline void invariant(bool condition) noexcept {
+  if (!condition) [[unlikely]]
+    std::terminate();
+}
+
 enum class Severity : std::uint8_t { info, warning, error };
 
 enum class Entry : std::uint8_t { fragment, draft, declared };

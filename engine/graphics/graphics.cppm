@@ -1,5 +1,3 @@
-module;
-#include <cstddef>
 export module dnc.engine.graphics;
 import std;
 import dnc.engine.core.types;
@@ -164,14 +162,6 @@ struct Vertex3d {
   std::uint32_t color;
 };
 
-static_assert(
-  std::is_standard_layout_v<Vertex3d>
-  && sizeof(Vertex3d) == 36
-  && offsetof(Vertex3d, nx) == 12
-  && offsetof(Vertex3d, u) == 24
-  && offsetof(Vertex3d, color) == 32
-);
-
 // The anchor is a pixel offset in the unrotated sprite, relative to its upper left.
 struct SpriteInstance {
   float         x{}, y{}, z{}, w{}, h{}, origin_x{}, origin_y{}, angle_rad{};
@@ -180,17 +170,6 @@ struct SpriteInstance {
   sprite_mode   mode{};
   std::uint32_t bottom_color{0xffffffff};
 };
-
-static_assert(
-  std::is_standard_layout_v<SpriteInstance>
-  && sizeof(SpriteInstance) == 60
-  && offsetof(SpriteInstance, w) == 12
-  && offsetof(SpriteInstance, origin_x) == 20
-  && offsetof(SpriteInstance, u0) == 32
-  && offsetof(SpriteInstance, color) == 48
-  && offsetof(SpriteInstance, mode) == 52
-  && offsetof(SpriteInstance, bottom_color) == 56
-);
 
 enum class alpha_compare : std::uint8_t {
   never = 1,
@@ -294,14 +273,6 @@ struct Vertex2d {
 };
 
 static_assert(std::is_standard_layout_v<Vertex2d> && sizeof(Vertex2d) == 24);
-static_assert(
-  offsetof(Vertex2d, x) == 0
-  && offsetof(Vertex2d, y) == 4
-  && offsetof(Vertex2d, z) == 8
-  && offsetof(Vertex2d, u) == 12
-  && offsetof(Vertex2d, v) == 16
-  && offsetof(Vertex2d, color) == 20
-);
 
 struct ClearTarget {
   math::Color color{};

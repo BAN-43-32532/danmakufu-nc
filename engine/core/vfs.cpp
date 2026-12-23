@@ -1,6 +1,5 @@
 module;
-#include <cstdint>
-#include <cstdlib>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <windows.h>
 module dnc.engine.core.vfs;
 import std;
@@ -58,7 +57,7 @@ struct Cursor {
   auto number() -> std::uint32_t {
     auto const    part = take(4);
     std::uint32_t n{};
-    if (ok) std::memcpy(&n, part.data(), 4);
+    if (ok) std::ranges::copy(part, std::as_writable_bytes(std::span(&n, 1)).begin());
     return n;
   }
 
@@ -68,7 +67,7 @@ struct Cursor {
     if (!ok || part.empty()) return {};
     if (page) {
       std::string input(part.size(), '\0');
-      std::memcpy(input.data(), part.data(), part.size());
+      std::ranges::copy(part, std::as_writable_bytes(std::span(input)).begin());
       auto decoded = text::decode_ansi(input, page);
       if (!decoded || (page == 936 && text::to_codepage(*decoded, page) != input)) {
         ok = false;
@@ -78,7 +77,7 @@ struct Cursor {
     }
     static_assert(sizeof(wchar_t) == 2);
     std::wstring value(part.size() / sizeof(wchar_t), L'\0');
-    if (!part.empty()) std::memcpy(value.data(), part.data(), part.size());
+    std::ranges::copy(part, std::as_writable_bytes(std::span(value)).begin());
     return value;
   }
 };

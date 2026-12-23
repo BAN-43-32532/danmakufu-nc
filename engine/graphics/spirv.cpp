@@ -1,7 +1,3 @@
-module;
-
-#include <cstdint>
-
 module dnc.engine.graphics.shader;
 import std;
 import dnc.engine.graphics.spirv;
@@ -1154,7 +1150,7 @@ auto translate_dxbc(std::span<std::byte const> bytes) -> std::expected<SpirvModu
   if (bytes.empty() || bytes.size() % 4 || bytes.size() > std::size_t{16} * 1024 * 1024)
     return std::unexpected(ShaderError{TranslationError::malformed_dxbc, 0, 0, "invalid DXBC size"});
   auto data = Words(bytes.size() / 4);
-  std::memcpy(data.data(), bytes.data(), bytes.size());
+  std::ranges::copy(bytes, std::as_writable_bytes(std::span(data)).begin());
   Translator translator;
   translator.translate(data);
   if (!translator.error.message.empty()) return std::unexpected(std::move(translator.error));

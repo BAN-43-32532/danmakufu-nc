@@ -1,5 +1,5 @@
 #pragma once
-#include <cstddef>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <windows.h>
 
 // The common controls require the Win32 type declarations above.
@@ -96,9 +96,9 @@ struct Application {
 
   std::unique_ptr<Menu> menu;
   void                  clear_menu() noexcept;
-  bool                                      package_only{};
-  engine::session::Fade                     fade;
-  void                                      launch(
+  bool                  package_only{};
+  engine::session::Fade fade;
+  void                  launch(
     std::shared_ptr<ScriptInformation> const&,
     std::shared_ptr<ScriptInformation> const&,
     std::shared_ptr<ReplayInformation> const&,

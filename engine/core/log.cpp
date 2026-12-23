@@ -1,6 +1,6 @@
 module;
-#include <ctime>
 #ifdef _WIN32
+#  include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #  include <windows.h>
 #endif
 
@@ -98,12 +98,43 @@ auto sanitize_message(std::wstring_view message, std::wstring_view root) -> std:
 }
 
 namespace {
-[[nodiscard]] auto to_local_time(std::time_t time, std::tm& out) noexcept -> bool {
+[[nodiscard]] auto to_local_time(std::chrono::sys_seconds time, std::tm& out) noexcept -> bool {
+  using namespace std::chrono;
 #ifdef _WIN32
-  return localtime_s(&out, &time) == 0;
+  auto const     date = floor<days>(time);
+  year_month_day day{date};
+  hh_mm_ss       clock{time - date};
+  SYSTEMTIME     utc{
+    static_cast<WORD>(int(day.year())),
+    static_cast<WORD>(unsigned(day.month())),
+    0,
+    static_cast<WORD>(unsigned(day.day())),
+    static_cast<WORD>(clock.hours().count()),
+    static_cast<WORD>(clock.minutes().count()),
+    static_cast<WORD>(clock.seconds().count()),
+    0
+  };
+  SYSTEMTIME local{};
+  if (!SystemTimeToTzSpecificLocalTimeEx(nullptr, &utc, &local)) return false;
+  out.tm_year = local.wYear - 1900;
+  out.tm_mon  = local.wMonth - 1;
+  out.tm_mday = local.wDay;
+  out.tm_hour = local.wHour;
+  out.tm_min  = local.wMinute;
+  out.tm_sec  = local.wSecond;
 #else
-  return localtime_r(&time, &out) != nullptr;
+  auto           local = current_zone()->to_local(time);
+  auto           date  = floor<days>(local);
+  year_month_day day{date};
+  hh_mm_ss       clock{local - date};
+  out.tm_year = int(day.year()) - 1900;
+  out.tm_mon  = int(unsigned(day.month())) - 1;
+  out.tm_mday = int(unsigned(day.day()));
+  out.tm_hour = int(clock.hours().count());
+  out.tm_min  = int(clock.minutes().count());
+  out.tm_sec  = int(clock.seconds().count());
 #endif
+  return true;
 }
 
 // Keep well-formed subsequences byte-for-byte. Reject overlong sequences,
@@ -168,7 +199,7 @@ auto local_timestamp(std::chrono::system_clock::time_point timestamp) -> std::st
   using namespace std::chrono;
   auto const secs = floor<seconds>(timestamp);
   std::tm    local{};
-  if (!to_local_time(system_clock::to_time_t(secs), local)) return "--:--:--.---";
+  if (!to_local_time(secs, local)) return "--:--:--.---";
   std::string result;
   append_clock(result, local, duration_cast<milliseconds>(timestamp - secs));
   return result;
@@ -272,9 +303,8 @@ struct FileLog::Impl {
     if (!file && !reopen_append()) failed = true;
     auto const seconds = std::chrono::floor<std::chrono::seconds>(record.timestamp);
     auto const millis  = std::chrono::duration_cast<std::chrono::milliseconds>(record.timestamp - seconds);
-    auto const time    = std::chrono::system_clock::to_time_t(seconds);
     std::tm    local{};
-    if (!file || !to_local_time(time, local)) failed = true;
+    if (!file || !to_local_time(seconds, local)) failed = true;
     else {
       auto line = std::string{};
       line.reserve(32 + record.channel.size() + record.message.size());

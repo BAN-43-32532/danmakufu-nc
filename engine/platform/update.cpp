@@ -1,6 +1,6 @@
 module;
 // clang-format off
-#include <cstdlib>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <windows.h>
 #include <bcrypt.h>
 #include <commctrl.h>
@@ -25,12 +25,13 @@ constexpr std::string_view  digits               = "0123456789abcdef";
 using Digest                                     = std::array<UCHAR, 32>;
 
 auto environment(char const* name) -> std::optional<std::string> {
-  char*       value{};
-  std::size_t count{};
-  if (_dupenv_s(&value, &count, name) != 0 || !value) return {};
-  std::string copy(value);
-  std::free(value);
-  return copy;
+  auto size = GetEnvironmentVariableA(name, nullptr, 0);
+  if (!size) return {};
+  std::string value(size, '\0');
+  auto        n = GetEnvironmentVariableA(name, value.data(), size);
+  if (!n || n >= size) return {};
+  value.resize(n);
+  return value;
 }
 
 struct Hash {
@@ -335,7 +336,7 @@ bool verify(std::string_view bytes, std::string_view signature, std::string_view
   )
     return false;
   std::array<UCHAR, 64> sig;
-  std::memcpy(sig.data(), signature.data(), sig.size());
+  std::ranges::copy(std::as_bytes(std::span(signature)), std::as_writable_bytes(std::span(sig)).begin());
   auto status = BCryptVerifySignature(key, nullptr, digest.data(), 32, sig.data(), 64, 0);
   BCryptDestroyKey(key);
   return status == 0;

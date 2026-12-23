@@ -1,5 +1,3 @@
-module;
-#include <cstdint>
 export module dnc.engine.graphics.shader;
 import std;
 
@@ -70,7 +68,7 @@ struct Constant {
       break;
     case scalar_type::bool_type: word = value != 0.f ? 1u : 0u; break;
     }
-    std::memcpy(bytes.data() + offset + relative, &word, sizeof(word));
+    std::ranges::copy(std::as_bytes(std::span(&word, 1)), bytes.data() + offset + relative);
   }
 
   auto operator==(Constant const&) const -> bool = default;

@@ -47,6 +47,7 @@ class Overlay {
   std::string                version_;
   bool                       visible_{}, info_{}, hide_cursor_{};
   Stats                      stats_;
+  config_ui::ThemeMode       theme_{config_ui::ThemeMode::light};
 
  public:
   Overlay();
@@ -54,6 +55,7 @@ class Overlay {
   Info snapshot;
   void attach(log::FileLog& file, std::string version, bool show, bool hide_cursor);
   void show(bool open);
+  void set_theme(config_ui::ThemeMode mode) noexcept;
 
   auto visible() const noexcept -> bool { return visible_; }
 

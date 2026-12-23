@@ -1,9 +1,8 @@
 module;
-#include <cstdlib>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <initguid.h>
 
 // Instantiate the SDK interface identifiers in this translation unit only.
-#include <cassert>
 #include <d3d11_1.h>
 #include <d3d11sdklayers.h>
 #include <d3dcompiler.h>
@@ -748,7 +747,7 @@ struct D3d11Backend::Impl {
       if (!has_pipeline || state.vs != cached_pipeline.vs) ID3D11DeviceContext_VSSetShader(list, state.vs, nullptr, 0);
       if (!has_pipeline || state.ps != cached_pipeline.ps) ID3D11DeviceContext_PSSetShader(list, state.ps, nullptr, 0);
       if (!has_pipeline || state.blend != cached_pipeline.blend)
-        ID3D11DeviceContext_OMSetBlendState(list, state.blend, nullptr, UINT_MAX);
+        ID3D11DeviceContext_OMSetBlendState(list, state.blend, nullptr, std::numeric_limits<unsigned>::max());
       if (!has_pipeline || state.raster != cached_pipeline.raster) ID3D11DeviceContext_RSSetState(list, state.raster);
       if (!has_pipeline || state.depth != cached_pipeline.depth)
         ID3D11DeviceContext_OMSetDepthStencilState(list, state.depth, 0);
@@ -803,7 +802,7 @@ struct D3d11Backend::Impl {
   // Pack dynamic geometry once per submission. Static meshes stay in immutable buffers.
   auto upload(RenderFrame const& frame, std::size_t bytes) -> bool {
     if (!bytes) return true;
-    if (bytes > UINT_MAX) return false;
+    if (bytes > std::numeric_limits<unsigned>::max()) return false;
     if (bytes > vertex_capacity) {
       D3D11_BUFFER_DESC desc{};
       desc.BindFlags      = D3D11_BIND_VERTEX_BUFFER;
@@ -821,7 +820,7 @@ struct D3d11Backend::Impl {
     auto* dst    = static_cast<std::byte*>(mapped.pData);
     auto  append = [&](auto const& items) {
       auto const n = items.size() * sizeof(items.front());
-      std::memcpy(dst, items.data(), n);
+      std::ranges::copy(std::as_bytes(std::span(items)), dst);
       dst += n;
     };
     for (auto const& pass: frame.passes) {
@@ -1230,8 +1229,8 @@ auto D3d11Backend::create_mesh(std::span<Vertex3d const> vertices, std::span<std
     vertices.empty()
     || indices.empty()
     || indices.size() % 3
-    || vertices.size_bytes() > UINT_MAX
-    || indices.size_bytes() > UINT_MAX
+    || vertices.size_bytes() > std::numeric_limits<unsigned>::max()
+    || indices.size_bytes() > std::numeric_limits<unsigned>::max()
     || std::ranges::any_of(indices, [&](unsigned index) { return index >= vertices.size(); })
   )
     return bad_argument;
@@ -1438,8 +1437,10 @@ auto D3d11Backend::readback_rgba(
   out.resize(stride * s->height);
   if (!d.check(ID3D11DeviceContext_Map(list, dst, 0, D3D11_MAP_READ, 0, &mapped))) return unavailable;
   for (unsigned y = 0; y < s->height; ++y)
-    std::memcpy(
-      out.data() + stride * y, static_cast<std::byte*>(mapped.pData) + std::size_t{mapped.RowPitch} * y, stride
+    std::ranges::copy_n(
+      static_cast<std::uint8_t const*>(mapped.pData) + std::size_t{mapped.RowPitch} * y,
+      static_cast<std::ptrdiff_t>(stride),
+      out.data() + stride * y
     );
   ID3D11DeviceContext_Unmap(list, dst, 0);
   std::pair<std::uint32_t&, std::uint32_t&>{width, height} = std::pair{s->width, s->height};

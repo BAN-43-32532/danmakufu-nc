@@ -1,13 +1,52 @@
 module;
-#include <cstddef>
-#include <imgui.h>
-#include <SDL3/SDL.h>
+#include <SDL3/SDL_clipboard.h>
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_filesystem.h>
 
 module dnc.engine.graphics.imgui_host;
 import std;
+import dnc.vendor.imgui;
 
 namespace engine::imgui {
 namespace gfx = graphics;
+
+auto color(std::uint32_t rgb) noexcept -> ImVec4 {
+  return {float(rgb >> 16U) / 255.f, float((rgb >> 8U) & 255U) / 255.f, float(rgb & 255U) / 255.f, 1};
+}
+
+void apply_theme(config_ui::ThemeMode mode, float scale) {
+  auto const palette = config_ui::palette_for(mode);
+  ImGuiStyle s;
+  if (mode == config_ui::ThemeMode::light) gui::StyleColorsLight(&s);
+  else gui::StyleColorsDark(&s);
+  s.WindowPadding = {20, 16};
+  s.FramePadding  = {12, 7};
+  s.ItemSpacing   = {10, 10};
+  s.CellPadding   = {10, 5};
+  s.ChildRounding = s.FrameRounding = s.PopupRounding = s.GrabRounding = 2;
+  s.WindowBorderSize                                                   = 0;
+  s.ChildBorderSize = s.PopupBorderSize = s.FrameBorderSize = 1;
+  s.ScaleAllSizes(scale);
+  s.FontSizeBase       = 17;
+  s.FontScaleDpi       = scale;
+  auto& c              = s.Colors;
+  c[ImGuiCol_WindowBg] = color(palette.window_bg);
+  c[ImGuiCol_ChildBg] = c[ImGuiCol_PopupBg] = color(palette.panel_bg);
+  c[ImGuiCol_Text]                          = color(palette.text);
+  c[ImGuiCol_TextDisabled]                  = color(palette.muted_text);
+  c[ImGuiCol_Border] = c[ImGuiCol_TableBorderLight] = c[ImGuiCol_TableBorderStrong] = c[ImGuiCol_Separator] =
+    color(palette.border);
+  c[ImGuiCol_TableHeaderBg] = c[ImGuiCol_Button] = c[ImGuiCol_FrameBg] = color(palette.control_bg);
+  c[ImGuiCol_HeaderHovered] = c[ImGuiCol_ButtonHovered] = c[ImGuiCol_FrameBgHovered] = color(palette.control_hover);
+  c[ImGuiCol_Header] = c[ImGuiCol_HeaderActive] = c[ImGuiCol_ButtonActive] = c[ImGuiCol_FrameBgActive] =
+    color(palette.control_active);
+  c[ImGuiCol_TextLink] = c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrab] = c[ImGuiCol_SliderGrabActive] =
+    c[ImGuiCol_NavCursor]                                               = color(palette.accent);
+  c[ImGuiCol_TabSelected]                                               = color(palette.control_active);
+  c[ImGuiCol_Tab]                                                       = color(palette.control_bg);
+  c[ImGuiCol_TabHovered]                                                = color(palette.control_hover);
+  gui::GetStyle()                                                       = s;
+}
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -81,11 +120,11 @@ auto upload(ImDrawData& data, auto& gpu, bool rebuilt, Stats& stats) -> status {
   for (auto* t: *data.Textures) {
     if (t->Status == ImTextureStatus_Destroyed) continue;
     if (!rebuilt && t->Status == ImTextureStatus_OK) continue;
-    if (!rebuilt && t->TexID != ImTextureID_Invalid) {
+    if (!rebuilt && t->TexID != invalid_texture_id) {
       auto expired = gpu.destroy_texture(std::bit_cast<gfx::TextureHandle>(t->TexID));
       if (!expired) return expired;
     }
-    t->SetTexID(ImTextureID_Invalid);
+    t->SetTexID(invalid_texture_id);
     if (t->Status == ImTextureStatus_WantDestroy) {
       t->SetStatus(ImTextureStatus_Destroyed);
       continue;
@@ -144,7 +183,7 @@ auto convert(ImDrawData const& data, int width, int height, gfx::RenderTargetHan
 }  // namespace
 
 struct Host::State {
-  ImGuiContext*     context = ImGui::CreateContext();
+  ImGuiContext*     context = gui::CreateContext();
   Clock::time_point last    = Clock::now();
   std::uint64_t     generation{};
   std::string       clipboard;
@@ -152,8 +191,8 @@ struct Host::State {
   float             mouse_scale{1};
 
   State() {
-    ImGui::SetCurrentContext(context);
-    auto& io        = ImGui::GetIO();
+    gui::SetCurrentContext(context);
+    auto& io        = gui::GetIO();
     io.IniFilename  = nullptr;
     io.LogFilename  = nullptr;
     io.BackendFlags = int(
@@ -161,11 +200,11 @@ struct Host::State {
       | unsigned(ImGuiBackendFlags_RendererHasTextures)
       | unsigned(ImGuiBackendFlags_RendererHasVtxOffset)
     );
-    auto& platform                       = ImGui::GetPlatformIO();
+    auto& platform                       = gui::GetPlatformIO();
     platform.Platform_ClipboardUserData  = this;
     platform.Platform_SetClipboardTextFn = [](ImGuiContext*, char const* text) { SDL_SetClipboardText(text); };
     platform.Platform_GetClipboardTextFn = [](ImGuiContext*) -> char const* {
-      auto& self     = *static_cast<State*>(ImGui::GetPlatformIO().Platform_ClipboardUserData);
+      auto& self     = *static_cast<State*>(gui::GetPlatformIO().Platform_ClipboardUserData);
       auto* text     = SDL_GetClipboardText();
       self.clipboard = text ? text : "";
       SDL_free(text);
@@ -197,18 +236,18 @@ struct Host::State {
     if (!font.MergeMode) io.Fonts->AddFontDefault();
   }
 
-  ~State() { ImGui::DestroyContext(context); }
+  ~State() { gui::DestroyContext(context); }
 };
 
 Host::Host(): state_(std::make_unique<State>()) {}
 
 Host::~Host() = default;
 
-void Host::activate() const noexcept { ImGui::SetCurrentContext(state_->context); }
+void Host::activate() const noexcept { gui::SetCurrentContext(state_->context); }
 
 auto Host::event(SDL_Event const& e) -> bool {
   activate();
-  auto& io = ImGui::GetIO();
+  auto& io = gui::GetIO();
   switch (e.type) {
   case SDL_EVENT_WINDOW_FOCUS_LOST  :
   case SDL_EVENT_WINDOW_FOCUS_GAINED: io.AddFocusEvent(e.type == SDL_EVENT_WINDOW_FOCUS_GAINED); return false;
@@ -253,19 +292,19 @@ void Host::begin(Display display) {
   s.width        = width;
   s.height       = height;
   s.mouse_scale  = density;
-  auto& io       = ImGui::GetIO();
+  auto& io       = gui::GetIO();
   io.DisplaySize = {float(width), float(height)};
   auto now       = Clock::now();
   io.DeltaTime   = std::clamp(std::chrono::duration<float>(now - s.last).count(), .001f, .25f);
   s.last         = now;
-  ImGui::NewFrame();
+  gui::NewFrame();
 }
 
 auto Host::submit(presentation::Output& output, Stats& stats, gfx::RenderTargetHandle target) -> status {
   activate();
-  ImGui::Render();
+  gui::Render();
   auto& s    = *state_;
-  auto& data = *ImGui::GetDrawData();
+  auto& data = *gui::GetDrawData();
   return output.visit([&](auto& gpu) -> status {
     auto updated = upload(data, gpu, s.generation != output.generation(), stats);
     if (!updated) return updated;

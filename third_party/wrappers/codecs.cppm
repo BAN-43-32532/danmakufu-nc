@@ -1,8 +1,11 @@
 module;
+#include <cerrno>
 #include <cstdio>
 #include <dr_mp3.h>
 #include <vorbis/vorbisfile.h>
 export module dnc.vendor.codecs;
+// libvorbisfile checks errno after a short read from its C callback.
+export inline void vorbis_read_error() noexcept { errno = EIO; }
 export using ::drmp3;
 export using ::drmp3_bind_seek_table;
 export using ::drmp3_bool32;

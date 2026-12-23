@@ -1,6 +1,6 @@
 module;
-#include <cstdlib>
 #ifdef _WIN32
+#  include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #  include <d3dcompiler.h>
 #endif
 
@@ -45,7 +45,7 @@ auto murmur64(Bytes data, std::uint64_t seed) noexcept -> std::uint64_t {
   auto           h          = seed ^ (data.size() * multiplier);
   while (data.size() >= sizeof h) {
     std::uint64_t word{};
-    std::memcpy(&word, data.data(), sizeof word);
+    std::ranges::copy(data.first(sizeof word), std::as_writable_bytes(std::span(&word, 1)).begin());
     word *= multiplier;
     word ^= word >> 47u;
     h     = (h ^ (word * multiplier)) * multiplier;
@@ -53,7 +53,7 @@ auto murmur64(Bytes data, std::uint64_t seed) noexcept -> std::uint64_t {
   }
   if (!data.empty()) {
     std::uint64_t tail{};
-    std::memcpy(&tail, data.data(), data.size());
+    std::ranges::copy(data, std::as_writable_bytes(std::span(&tail, 1)).begin());
     h = (h ^ tail) * multiplier;
   }
   h = (h ^ (h >> 47u)) * multiplier;
@@ -129,7 +129,7 @@ struct Codec {
         valid = false;
         return;
       }
-      std::memcpy(data, rest.data(), n);
+      std::ranges::copy(rest.first(n), static_cast<std::byte*>(data));
       rest = rest.subspan(n);
     }
   }

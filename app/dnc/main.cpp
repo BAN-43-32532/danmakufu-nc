@@ -1,4 +1,4 @@
-#include <cstddef>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <SDL3/SDL.h>
 
 #include "app.hpp"
@@ -7,6 +7,7 @@ import dnc.engine.core.types;
 #include <SDL3/SDL_main.h>
 
 import dnc.engine.platform;
+import dnc.engine.platform.config_ui;
 import dnc.engine.platform.update;
 
 extern "C" {
@@ -21,7 +22,14 @@ using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend,
 std::string codepage;
 using engine::session::Step;
 
+void apply_window_theme(auto& core, std::string_view preference) {
+  auto mode = engine::config_ui::resolve_theme(SDL_GetSystemTheme(), engine::platform::high_contrast(), preference);
+  engine::platform::title_bar(core.window.native_handle(), mode != engine::config_ui::ThemeMode::light);
+  core.overlay.set_theme(mode);
+}
+
 struct Session {
+  std::string                                   theme_preference;
   engine::update::Check                         updates;
   telemetry::Order                              order;
   telemetry::Profile                            profile;
@@ -58,6 +66,8 @@ auto configure(Configuration& config) -> engine::platform::WindowConfig {
   );
   return {engine::text::to_utf8(title).value_or(""), extent.width, extent.height, config.get_screen_mode() == 0};
 }
+
+std::unique_ptr<Session> active_session;
 
 auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   bool profile = false, sampling = false;
@@ -205,12 +215,12 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   auto* config   = settings.get();
   for (auto const& [key, setting]: config->graphics) options.try_emplace(key, setting);
 
-  auto       request = engine::presentation::make_backend_request(options, {strict, warp});
-  auto       wc      = configure(*config);
-  wc.disable_ime = engine::presentation::option_flag(options, "disable_ime", true);
-  auto const flags   = graphics_backends::window_flags(request.name);
-  bool const known   = flags.has_value();
-  wc.flags           = flags.value_or(0);
+  auto request     = engine::presentation::make_backend_request(options, {strict, warp});
+  auto wc          = configure(*config);
+  wc.disable_ime   = engine::presentation::option_flag(options, "disable_ime", true);
+  auto const flags = graphics_backends::window_flags(request.name);
+  bool const known = flags.has_value();
+  wc.flags         = flags.value_or(0);
   if (!known && strict) {
     engine::io::diagnostic(std::format("Unknown backend: {}\n", request.name.c_str()));
     return SDL_APP_FAILURE;
@@ -227,8 +237,8 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   snapshot.backend       = std::move(request);
   snapshot.sprite_filter = engine::presentation::make_sprite_filter(options);
   snapshot.present       = engine::presentation::make_present_config(options);
-  auto  stored           = std::make_unique<Session>(std::move(snapshot), profile);
-  auto* session          = stored.release();
+  active_session         = std::make_unique<Session>(std::move(snapshot), profile);
+  auto* session          = active_session.get();
   *state                 = session;
   session->settings      = std::move(settings);
   auto& core             = session->core;
@@ -247,6 +257,10 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     if (!journal.sink->open(path, 10 * 1024 * 1024)) engine::io::diagnostic("Cannot open log file\n");
   }
   auto version = engine::log::fingerprint(DNC_ENGINE_VERSION, DNC_GIT_COMMIT, DNC_BUILD_CONFIG);
+  if (!headless) {
+    session->theme_preference = config->graphics.at("ui_theme");
+    apply_window_theme(core, session->theme_preference);
+  }
   if (!headless) core.overlay.attach(core.context.log, version, config->is_log_window(), !config->is_mouse_visible());
   engine::overlay::startup(
     core.context.log,
@@ -435,6 +449,7 @@ SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) {
       }
       fps->reset();
     }
+    if (event->type == SDL_EVENT_SYSTEM_THEME_CHANGED) apply_window_theme(session.core, session.theme_preference);
     if (!session.core.overlay.event(*event)) session.core.input.consume(*event, session.core.pads);
     if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SDL_EVENT_WINDOW_FOCUS_GAINED) fps->reset();
     return SDL_APP_CONTINUE;
@@ -515,7 +530,8 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
 }
 
 void SDLCALL SDL_AppQuit(void* state, SDL_AppResult) {
-  std::unique_ptr<Session> session(static_cast<Session*>(state));
+  if (!state) return;
+  auto session = std::move(active_session);
   if (!session) return;
   session->profile.report();
   if (auto* app = session->app.get()) {

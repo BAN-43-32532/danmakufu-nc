@@ -1,6 +1,5 @@
 module;
 // clang-format off
-#include <cstdlib>
 #ifdef __SSE2__
 #include <emmintrin.h>
 #endif
@@ -85,9 +84,14 @@ auto be32(byte const* p) -> unsigned { return (be16(p) << 16u) | be16(p + 2); }
 
 auto header(bytes_view data) -> result<ImageInfo> {
   auto const* p = data.data();
-  if (data.size() >= 4 && std::memcmp(p, "DDS ", 4) == 0) {
+  if (data.size() >= 4 && std::ranges::equal(data.first(4), std::string_view("DDS "))) {
     if (data.size() < 128 || le32(p + 4) != 124 || le32(p + 76) != 32) return invalid;
-    if (!(le32(p + 80) & 4u) || std::memcmp(p + 84, "DXT5", 4) != 0 || le32(p + 112) || le32(p + 24) > 1)
+    if (
+      !(le32(p + 80) & 4u)
+      || !std::ranges::equal(data.subspan(84, 4), std::string_view("DXT5"))
+      || le32(p + 112)
+      || le32(p + 24) > 1
+    )
       return std::unexpected(error::unsupported_format);
     auto const w = le32(p + 16), h = le32(p + 12);
     // Only the top 2D surface is consumed. Some writers store a row pitch in dwLinearSize.
@@ -186,7 +190,8 @@ auto paeth(int a, int b, int c) -> int {
 template<unsigned Count = 4>
 auto load_pixel(byte const* src) -> __m128i {
   int bits{};
-  std::memcpy(&bits, src, Count);
+  static_assert(Count <= sizeof bits);
+  std::ranges::copy(std::as_bytes(std::span(src, Count)), std::as_writable_bytes(std::span(&bits, 1)).begin());
   return _mm_cvtsi32_si128(bits);
 }
 
@@ -194,7 +199,10 @@ template<unsigned Stride>
 auto store_pixel(byte* dst, __m128i x) -> void {
   // A four-byte RGB store would overwrite the next residual for in-place rows.
   int const bits = _mm_cvtsi128_si32(x);
-  std::memcpy(dst, &bits, Stride);
+  static_assert(Stride <= sizeof bits);
+  std::ranges::copy(
+    std::as_bytes(std::span(&bits, 1)).first(Stride), std::as_writable_bytes(std::span(dst, Stride)).begin()
+  );
 }
 
 auto unfilter_up_sse2(byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {

@@ -1,5 +1,5 @@
 module;
-#include <cstddef>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <windows.h>
 module dnc.engine.core.config;
 import std;

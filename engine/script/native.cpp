@@ -1,7 +1,5 @@
 module;
-#include <cstddef>
-#include <cstdint>
-#include <cstdlib>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <windows.h>
 // CNG declarations require the Windows base types.
 #include <bcrypt.h>
@@ -448,7 +446,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             || !runtime.array_update
             || body.size() - pc < 9
             || (i.operand && i.operand != b.level)
-            || i.arg > INT32_MAX / 8
+            || i.arg > std::numeric_limits<std::int32_t>::max() / 8
           )
             break;
           auto& count = i.operand ? locals : globals;
@@ -457,10 +455,10 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
           complete    = true;
         } else if (op == pc_push_variable || op == pc_push_value || op == pc_assign) {
           if (op == pc_push_value) {
-            if (i.operand > INT32_MAX / 8) break;
+            if (i.operand > std::numeric_limits<std::int32_t>::max() / 8) break;
             if (p.literals[i.operand].kind != Kind::real) i.repr = raw64;
           } else {
-            if (i.arg > INT32_MAX / 8) break;
+            if (i.arg > std::numeric_limits<std::int32_t>::max() / 8) break;
             bool const parent = i.operand && i.operand != b.level;
             if (parent && capture && capture != i.operand) break;
             if (parent) capture = i.operand;
@@ -470,7 +468,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
               i.repr = raw64;
           }
           if (op == pc_assign) {
-            if (depth != 1 || b.begin + pc > INT32_MAX) break;
+            if (depth != 1 || b.begin + pc > std::numeric_limits<std::int32_t>::max()) break;
             consume(i);
             if (i.repr != f64 && !runtime.value_assign) break;
             complete = true;
@@ -691,7 +689,8 @@ struct Image {
   SigningKey* signing{};
 
   auto seal(std::span<std::byte> content, Bytes& token, bool reading) const -> bool {
-    if (content.size() > INT32_MAX || (reading && token.size() != sizeof(Digest))) return false;
+    if (content.size() > std::numeric_limits<std::int32_t>::max() || (reading && token.size() != sizeof(Digest)))
+      return false;
     Digest key{}, digest{};
     {
       if (!signing) return false;
@@ -738,15 +737,15 @@ struct Image {
   ) -> bool {
     if (stream.size() < sizeof(Header)) return false;
     Header h{};
-    std::memcpy(h.data(), stream.data(), sizeof h);
+    std::ranges::copy(stream.first(sizeof h), std::as_writable_bytes(std::span(h)).begin());
     baseline = (h[1] & 2u) != 0;
     if (
       h[0] != abi
       || h[1] != flags()
       || !h[2]
-      || h[2] > INT32_MAX
+      || h[2] > std::numeric_limits<std::int32_t>::max()
       || h[3] > h[2] / 4
-      || h[4] > (INT32_MAX - h[2]) / 8
+      || h[4] > (std::numeric_limits<std::int32_t>::max() - h[2]) / 8
       || h[5] > p.code.size()
       || h[6] > p.code.size() * 2
       || h[7] != key
@@ -772,7 +771,7 @@ struct Image {
     auto       read = [&](auto& array, std::size_t count) {
       array.resize(count);
       auto bytes = std::as_writable_bytes(std::span(array));
-      if (!bytes.empty()) std::memcpy(bytes.data(), part.data(), bytes.size());
+      std::ranges::copy(part.first(bytes.size()), bytes.begin());
       part = part.subspan(bytes.size());
     };
     read(fixups, h[3]);
@@ -794,7 +793,7 @@ struct Image {
       )
         return false;
       unsigned v;
-      std::memcpy(&v, part.data() + fix.field, sizeof v);
+      std::ranges::copy(part.subspan(fix.field, sizeof v), std::as_writable_bytes(std::span(&v, 1)).begin());
       if (v || fix.field < 2) return false;
       auto const next = std::ranges::upper_bound(starts, fix.field);
       if (next == starts.begin() || fix.field < *(next - 1) + 2 || (next != starts.end() && fix.field + 4 > *next))
@@ -806,7 +805,7 @@ struct Image {
       end = fix.field + 4;
     }
     auto pop = [&](auto& record) {
-      std::memcpy(record.data(), metadata.data(), sizeof record);
+      std::ranges::copy(metadata.first(sizeof record), std::as_writable_bytes(std::span(record)).begin());
       metadata = metadata.subspan(sizeof record);
     };
     std::vector<Loop> saved(h[5]);
@@ -868,7 +867,7 @@ struct Image {
   }
 
   void word(unsigned v) {
-    for (auto b: std::as_bytes(std::span(&v, 1))) append(b);
+    for (auto b: std::bit_cast<std::array<std::byte, sizeof(v)>>(v)) append(b);
   }
 
   void constant(double v) {
@@ -965,8 +964,10 @@ struct Image {
     // A failing NaN-box guard returns false without changing VM state.
     // Batch is passed by address. Capture one lexical parent only after
     // checking its actual level and extent. Nested dynamic callers deopt.
-    static_assert(offsetof(Batch, results) == 24 && offsetof(Batch, outer) == 72);
-    if (e.capture) emit({0x49, 0x8b, 0x40, offsetof(Batch, outer)});  // mov rax,[r8+outer]
+    static_assert(
+      std::meta::offset_of(^^Batch::results).bytes == 24 && std::meta::offset_of(^^Batch::outer).bytes == 72
+    );
+    if (e.capture) emit({0x49, 0x8b, 0x40, std::meta::offset_of(^^Batch::outer).bytes});  // mov rax,[r8+outer]
     std::array<Step const*, 6> live{};
     for (auto const& s: e.steps) {
       auto const r = s.reg;
@@ -1003,7 +1004,14 @@ struct Image {
       live[r] = &s;
     }
     for (unsigned r = 0; r < e.result.produced; ++r)
-      emit({0xf2, 0x41, 0x0f, 0x11, 0x40 + r * 8, static_cast<unsigned>(offsetof(Batch, results)) + r * 8});
+      emit(
+        {0xf2,
+         0x41,
+         0x0f,
+         0x11,
+         0x40 + r * 8,
+         static_cast<unsigned>(std::meta::offset_of(^^Batch::results).bytes) + r * 8}
+      );
     emit({0xb8, 1, 0, 0, 0, 0xc3});
   }
 
@@ -1077,9 +1085,11 @@ void Image::flow(Flow const& plan) {
     }
   };
   auto base = [&](Instruction const& i) {
-    if (i.command == pc_push_value) return unsigned(offsetof(Batch, constants));
-    if (!i.operand) return unsigned(offsetof(Batch, globals));
-    return unsigned(i.operand == plan.level ? offsetof(Batch, locals) : offsetof(Batch, outer));
+    if (i.command == pc_push_value) return unsigned(std::meta::offset_of(^^Batch::constants).bytes);
+    if (!i.operand) return unsigned(std::meta::offset_of(^^Batch::globals).bytes);
+    return unsigned(
+      i.operand == plan.level ? std::meta::offset_of(^^Batch::locals).bytes : std::meta::offset_of(^^Batch::outer).bytes
+    );
   };
 
   struct Spill {
@@ -1104,7 +1114,7 @@ void Image::flow(Flow const& plan) {
   };
   auto patch = [&](unsigned at, unsigned to) {
     unsigned const d = to - at - 4;
-    std::memcpy(text.data() + at, &d, 4);
+    std::ranges::copy(std::as_bytes(std::span(&d, 1)), text.data() + at);
   };
   // Each branch target starts with a canonical VM frame. Between targets
   // retain proven slot guards and the most recently assigned double in XMM5.
@@ -1138,7 +1148,7 @@ void Image::flow(Flow const& plan) {
     emit({0x4c, 0x8b, 0x94, 0x24});
     word(frame - 8);
     if (check) {
-      emit({0x41, 0x80, 0x7a, offsetof(Batch, failed), 0, 0x0f, 0x85});
+      emit({0x41, 0x80, 0x7a, std::meta::offset_of(^^Batch::failed).bytes, 0, 0x0f, 0x85});
       exits.push_back(pos());
       word(0);
     }
@@ -1449,8 +1459,8 @@ struct Page {
     if (!size || size > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) return false;
     address = static_cast<std::byte*>(VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!address) return false;
-    std::memcpy(address, code.data(), code.size());
-    if (!data.empty()) std::memcpy(address + code.size(), data.data(), data.size());
+    std::ranges::copy(code, address);
+    std::ranges::copy(data, address + code.size());
     auto linked = symbol;
     for (auto const r: image.fixups) {
       unsigned dest;
@@ -1458,12 +1468,12 @@ struct Page {
         auto const ordinal = bridge_symbol - r.pool;
         auto const target  = ordinal > scalar_base ? scalar_address(ordinal) : options.symbol(ordinal);
         if (!target) return false;
-        std::memcpy(address + linked, &target, sizeof target);
+        std::ranges::copy(std::as_bytes(std::span(&target, 1)), address + linked);
         dest    = static_cast<unsigned>(linked);
         linked += sizeof target;
       } else dest = static_cast<unsigned>(code.size()) + r.pool * 8;
       auto const displacement = dest - r.field - 4;
-      std::memcpy(address + r.field, &displacement, 4);
+      std::ranges::copy(std::as_bytes(std::span(&displacement, 1)), address + r.field);
     }
     for (std::size_t i = 0; i < plans.size(); ++i) {
       auto const& flow = plans[i].flow;
@@ -1474,7 +1484,7 @@ struct Page {
         1, 7, 2, 0, 7, 1, static_cast<unsigned char>(slots), static_cast<unsigned char>(slots >> 8u)
       };
       auto const at = static_cast<DWORD>(info + unwind.size() * 8);
-      std::memcpy(address + at, rec.data(), rec.size());
+      std::ranges::copy(std::as_bytes(std::span(rec)), address + at);
       auto const       end = i + 1 < plans.size() ? image.offsets[i + 1] : static_cast<unsigned>(code.size());
       RUNTIME_FUNCTION item{};
       item.BeginAddress = image.offsets[i];

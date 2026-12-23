@@ -97,6 +97,7 @@ using Options = std::map<std::string, std::string>;
     {           "disable_ime",              "1"},
     {           "auto_update",              "1"},
     {"ignored_update_version",               ""},
+    {              "ui_theme",           "auto"},
     {           "ui_language",             "en"},
     {       "script_codepage",           "auto"},
     {         "sprite_filter",         "linear"},
@@ -115,6 +116,7 @@ using Options = std::map<std::string, std::string>;
   if (key == "cas_sharpness" || key == "fxaa_strength") return parse_percent(value).has_value();
   if (key == "gpu") return known_gpu(value);
   if (key == "ignored_update_version") return value.empty() || update::version(value).has_value();
+  if (key == "ui_theme") return value == "auto" || value == "light" || value == "dark";
   if (key == "ui_language") return value == "en" || value == "zh-CN" || value == "ja";
   if (key == "script_codepage") return value == "auto" || value == "cp932" || value == "cp936";
   if (key == "sprite_filter") return value == "linear" || value == "sharp" || value == "point";

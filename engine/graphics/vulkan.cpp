@@ -1,6 +1,5 @@
 module;
-#include <cstddef>
-#include <cstdint>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <guiddef.h>
 
 // Declare GUID helpers with C++ linkage before the SDK headers.
@@ -181,7 +180,7 @@ struct Device: vk::Instance {
       auto props  = info<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
       props.pNext = &id;
       query(physical, &props);
-      if (id.deviceLUIDValid) std::memcpy(&stats.luid, id.deviceLUID, sizeof(stats.luid));
+      if (id.deviceLUIDValid) stats.luid = std::bit_cast<decltype(stats.luid)>(id.deviceLUID);
     }
     stats.is_warp            = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
     stats.debug_layer_active = validation;
@@ -659,7 +658,7 @@ struct VulkanBackend::Impl: Device {
   }
 
   auto update_retired_serial() -> void {
-    std::uint64_t min_pending = UINT64_MAX;
+    std::uint64_t min_pending = std::numeric_limits<std::uint64_t>::max();
     for (auto& frame: frames) {
       if (!frame.pending) continue;
       auto const fence_status = get_fence_status(device, frame.fence);
@@ -670,13 +669,14 @@ struct VulkanBackend::Impl: Device {
       if (fence_status != VK_NOT_READY) static_cast<void>(check(fence_status));
       min_pending = std::min(min_pending, frame.serial);
     }
-    auto const water_mark = min_pending == UINT64_MAX ? submitted : min_pending - 1;
+    auto const water_mark = min_pending == std::numeric_limits<std::uint64_t>::max() ? submitted : min_pending - 1;
     retired_serial        = std::max(retired_serial, water_mark);
   }
 
   [[nodiscard]] auto wait(Frame& frame) -> bool {
     if (!frame.pending) return true;
-    if (!check(wait_for_fences(device, 1, &frame.fence, VK_TRUE, UINT64_MAX))) return false;
+    if (!check(wait_for_fences(device, 1, &frame.fence, VK_TRUE, std::numeric_limits<std::uint64_t>::max())))
+      return false;
     frame.pending = false;
     update_retired_serial();
     return true;
@@ -802,7 +802,7 @@ struct VulkanBackend::Impl: Device {
     Size                   offset{};
     for (unsigned i = 0; i < img.levels; ++i) {
       auto const copy = region(size.width, size.height, i, offset);
-      std::memcpy(current->stream.mapped + offset, bytes.data(), bytes.size());
+      std::ranges::copy(bytes, current->stream.mapped + offset);
       cmd_copy_buffer_to_image(cmd, current->stream.handle, img.handle, transfer_dst, 1, &copy);
       if (i + 1 < img.levels) {
         offset    = align_up(offset + bytes.size(), 4);
@@ -1226,29 +1226,29 @@ struct VulkanBackend::Impl: Device {
   }
 
   [[nodiscard]] auto append(Size align, void const* data, Size size) -> Size {
-    auto&      f      = *current;
-    auto const offset = align_up(f.cursor, align);
-    std::memcpy(f.stream.mapped + offset, data, size);
-    f.cursor = offset + size;
+    auto const offset = align_up(current->cursor, align);
+    std::ranges::copy(std::span(static_cast<std::byte const*>(data), size), current->stream.mapped + offset);
+    current->cursor = offset + size;
     return offset;
   }
 
   auto stream(auto const& data, bool screen = false) -> void {
-    auto const offset = append(4, data.data(), data.size() * sizeof(data.front()));
+    auto       bytes  = std::as_bytes(std::span(data.data(), data.size()));
+    auto const offset = align_up(current->cursor, Size{4});
+    current->cursor   = offset + bytes.size();
+    auto* dest        = current->stream.mapped + offset;
     if constexpr (requires { data.front().z; }) {
-      // The screen projection maps Z directly to [0,1]. Clamp the upload
-      // copy on Vulkan 1.1 devices without depthClamp, never the caller's data.
+      // Without depthClamp the screen projection requires Z in [0,1].
+      // Write each vertex once and leave transformed quads and source data intact.
       if (screen && !features.depthClamp) {
-        using Element = std::remove_cvref_t<decltype(data.front())>;
-        for (std::size_t i = 0; i < data.size(); ++i) {
-          if constexpr (requires { data.front().mode; }) {
-            if (data[i].mode == sprite_mode::transformed_quad) continue;
-          }
-          auto const z = std::clamp(data[i].z, 0.f, 1.f);
-          std::memcpy(current->stream.mapped + offset + i * sizeof(Element) + offsetof(Element, z), &z, sizeof(z));
+        for (auto vertex: data) {
+          bool clamp = true;
+          if constexpr (requires { vertex.mode; }) clamp = vertex.mode != sprite_mode::transformed_quad;
+          if (clamp) vertex.z = std::clamp(vertex.z, 0.f, 1.f);
+          dest = std::ranges::copy(std::as_bytes(std::span(&vertex, 1)), dest).out;
         }
-      }
-    }
+      } else std::ranges::copy(bytes, dest);
+    } else std::ranges::copy(bytes, dest);
     cmd_bind_vertex_buffers(cmd, 0, 1, &current->stream.handle, &offset);
   }
 
@@ -1357,9 +1357,11 @@ struct VulkanBackend::Impl: Device {
     cmd_begin_render_pass(cmd, &start_info, VK_SUBPASS_CONTENTS_INLINE);
     unsigned count{};
     if (clear.enabled) {
-      auto& c      = clears[count++];
-      c.aspectMask = color;
-      std::memcpy(c.clearValue.color.float32, &clear.color, sizeof(clear.color));
+      auto& c            = clears[count++];
+      c.aspectMask       = color;
+      c.clearValue.color = {
+        {clear.color.r, clear.color.g, clear.color.b, clear.color.a}
+      };
     }
     if (s.depth && clear_depth.enabled) {
       auto& z                   = clears[count++];
@@ -1628,7 +1630,8 @@ struct VulkanBackend::Impl: Device {
     if (rebuild) return true;
     if (!begin()) return false;
     unsigned   i{};
-    auto const acquired = acquire_next_image_khr(device, swap.chain, UINT64_MAX, current->acquired, {}, &i);
+    auto const acquired =
+      acquire_next_image_khr(device, swap.chain, std::numeric_limits<std::uint64_t>::max(), current->acquired, {}, &i);
     if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
       static_cast<void>(check(end_command_buffer(cmd)));
       rebuild = true;
@@ -1787,8 +1790,8 @@ auto VulkanBackend::create_mesh(std::span<Vertex3d const> vertices, std::span<un
         VkBufferUsageFlags{VK_BUFFER_USAGE_VERTEX_BUFFER_BIT} | VK_BUFFER_USAGE_INDEX_BUFFER_BIT
       ))
     return unavailable;
-  std::memcpy(item.data.mapped, vertices.data(), vertices.size_bytes());
-  std::memcpy(item.data.mapped + item.offset, indices.data(), indices.size_bytes());
+  std::ranges::copy(std::as_bytes(vertices), item.data.mapped);
+  std::ranges::copy(std::as_bytes(indices), item.data.mapped + item.offset);
   auto const i = insert(d.meshes, item, [](auto const& s) { return !s.data.handle; });
   ++d.stats.mesh_uploads;
   return MeshHandle{i, d.meshes[i].generation};
@@ -1950,7 +1953,7 @@ VulkanBackend::readback_rgba(RenderTargetHandle h, unsigned& width, unsigned& he
   if (!d.wait(*d.current)) return unavailable;
   std::pair<unsigned&, unsigned&>{width, height} = std::pair{s->width, s->height};
   out.resize(bytes);
-  std::memcpy(out.data(), d.readback.mapped, bytes);
+  std::ranges::copy(std::span(d.readback.mapped, bytes), std::as_writable_bytes(std::span(out)).begin());
   return {};
 }
 

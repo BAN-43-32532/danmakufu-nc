@@ -73,25 +73,26 @@ static_assert(sizeof(MeshHandle) == 8 && sizeof(Vertex3d) == 36 && sizeof(Sprite
 static_assert(D3d12Backend::sdl_window_flags == 0 && D3d11Backend::sdl_window_flags == 0);
 
 auto ime_settings() -> void {
-  namespace fs = std::filesystem;
-  auto const id = std::chrono::steady_clock::now().time_since_epoch().count();
+  namespace fs   = std::filesystem;
+  auto const id  = std::chrono::steady_clock::now().time_since_epoch().count();
   auto const dir = fs::current_path() / std::format("ime-{}", id);
   check(fs::create_directory(dir));
-  auto const native = (dir / "config.dat").wstring();
-  auto const custom = (dir / "dnc_config.dat").wstring();
+  auto const            native = (dir / "config.dat").wstring();
+  auto const            custom = (dir / "dnc_config.dat").wstring();
   config::Configuration settings(dir.wstring());
   check(settings.graphics.at("disable_ime") == "1");
   settings.graphics.at("disable_ime") = "0";
+  settings.graphics.at("ui_theme") = "dark";
   check(settings.save_config_file());
   record::RecordBuffer legacy, dnc;
-  check(legacy.read_from_file(native) && !legacy.is_exists("disable_ime"));
+  check(legacy.read_from_file(native) && !legacy.is_exists("disable_ime") && !legacy.is_exists("ui_theme"));
   check(dnc.read_from_file(custom) && dnc.is_exists("disable_ime") && !dnc.get_record_as_boolean("disable_ime"));
   config::Configuration restored(dir.wstring());
-  check(restored.graphics.at("disable_ime") == "0");
+  check(restored.graphics.at("disable_ime") == "0" && restored.graphics.at("ui_theme") == "dark");
   restored.graphics.at("disable_ime") = "1";
   check(restored.save_config_file(true));
   check(settings.load_config_file() && settings.graphics.at("disable_ime") == "1");
-  check(legacy.read_from_file(native) && !legacy.is_exists("disable_ime"));
+  check(legacy.read_from_file(native) && !legacy.is_exists("disable_ime") && !legacy.is_exists("ui_theme"));
   check(fs::remove(custom) && fs::remove(native) && fs::remove(dir));
 }
 
@@ -112,7 +113,7 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::point, true) == sampler_mode::point_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == balanced && options.size() == 16);
+  check(match_visual_preset(options) == balanced && options.size() == 17);
   check(options.at("disable_ime") == "1" && is_flag("disable_ime"));
   check(valid_option("disable_ime", "0") && valid_option("disable_ime", "1"));
   check(!valid_option("disable_ime", "true") && !valid_option("disable_ime", "2"));

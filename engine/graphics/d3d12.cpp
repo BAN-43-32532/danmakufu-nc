@@ -1,10 +1,8 @@
 module;
-#include <cstdint>
-#include <cstdlib>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <initguid.h>
 
 // Instantiate the SDK interface identifiers in this translation unit only.
-#include <cassert>
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
 #include <d3dcompiler.h>
@@ -14,6 +12,7 @@ module;
 
 module dnc.engine.graphics;
 import std;
+import dnc.engine.core.diag;
 import dnc.engine.graphics.com;
 import dnc.engine.graphics.builtin;
 import dnc.engine.core.types;
@@ -140,7 +139,9 @@ struct Queue {
       if (FAILED(hr)) return hr;
       if (WaitForSingleObject(event, INFINITE) != WAIT_OBJECT_0) return E_FAIL;
     }
-    return ID3D12Fence_GetCompletedValue(fence.get()) == UINT64_MAX ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
+    return ID3D12Fence_GetCompletedValue(fence.get()) == std::numeric_limits<std::uint64_t>::max()
+           ? DXGI_ERROR_DEVICE_REMOVED
+           : S_OK;
   }
 
   auto current() -> Slice& { return ring[serial % ring_size]; }
@@ -641,7 +642,7 @@ struct D3d12Backend::Impl {
       .GS             = {},
       .StreamOutput   = {},
       .BlendState     = {false, false, {off, off, off, off, off, off, off, off}},
-      .SampleMask     = UINT_MAX,
+      .SampleMask     = std::numeric_limits<unsigned>::max(),
       .RasterizerState =
         {D3D12_FILL_MODE_SOLID,
                          D3D12_CULL_MODE_NONE, false,
@@ -820,7 +821,7 @@ struct D3d12Backend::Impl {
         return false;
     }
     auto const alloc = ID3D12Device_GetResourceAllocationInfo(device.get(), 0, 1, &desc);
-    if (alloc.SizeInBytes == UINT64_MAX || !alloc.Alignment) return check(E_INVALIDARG);
+    if (alloc.SizeInBytes == std::numeric_limits<std::uint64_t>::max() || !alloc.Alignment) return check(E_INVALIDARG);
     auto const fallback  = s.samples > 1 ? std::uint64_t{D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT} : tile;
     auto const alignment = std::max(fallback, alloc.Alignment);
     s.tiles              = (alloc.SizeInBytes + alignment - 1) / alignment;
@@ -1027,7 +1028,7 @@ struct D3d12Backend::Impl {
     bool const update = changed || effect || cursor.texture != first;
     for (unsigned i = 0; i < (effect ? shader_slots : 1u); ++i) {
       auto const t = sampled_texture(binding, texture, i);
-      assert(!t.generation || &surfaces[t.index] != cursor.active);
+      ::engine::diag::invariant(!t.generation || &surfaces[t.index] != cursor.active);
       if (t.generation)
         surfaces[t.index].transition(
           list, effect ? D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
@@ -1046,7 +1047,7 @@ struct D3d12Backend::Impl {
       key.pass      = binding.pass;
       if (!binding.cbuffer_bytes.empty()) {
         cursor.offset = (cursor.offset + 255) & ~std::size_t{255};
-        std::memcpy(slot.mapped + cursor.offset, binding.cbuffer_bytes.data(), binding.cbuffer_bytes.size());
+        std::ranges::copy(binding.cbuffer_bytes, slot.mapped + cursor.offset);
         ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(
           list, 2, ID3D12Resource_GetGPUVirtualAddress(slot.upload.get()) + cursor.offset
         );
@@ -1079,7 +1080,7 @@ struct D3d12Backend::Impl {
     auto&          slot   = graphics.current();
     constexpr auto stride = sizeof(items.front());
     auto const     bytes  = items.size() * stride;
-    std::memcpy(slot.mapped + cursor.offset, items.data(), bytes);
+    std::ranges::copy(std::as_bytes(std::span(items)), slot.mapped + cursor.offset);
     D3D12_VERTEX_BUFFER_VIEW vertices{
       ID3D12Resource_GetGPUVirtualAddress(slot.upload.get()) + cursor.offset, static_cast<unsigned>(bytes), stride
     };
@@ -1426,7 +1427,7 @@ auto D3d12Backend::create_textures(std::span<TextureUpload const> uploads) -> re
         }
         auto const row = std::size_t{fp.Width} * channels;
         for (unsigned y = 0; y < fp.Height; ++y)
-          std::memcpy(slot.mapped + layout.Offset + std::size_t{y} * fp.RowPitch, rgba.data() + row * y, row);
+          std::ranges::copy(rgba.subspan(row * y, row), slot.mapped + layout.Offset + std::size_t{y} * fp.RowPitch);
         D3D12_TEXTURE_COPY_LOCATION src{};
         src.pResource        = slot.upload.get();
         src.Type             = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
@@ -1481,8 +1482,8 @@ auto D3d12Backend::create_mesh(std::span<Vertex3d const> vertices, std::span<std
     vertices.empty()
     || indices.empty()
     || indices.size() % 3
-    || vertices.size_bytes() > UINT_MAX
-    || indices.size_bytes() > UINT_MAX
+    || vertices.size_bytes() > std::numeric_limits<unsigned>::max()
+    || indices.size_bytes() > std::numeric_limits<unsigned>::max()
     || std::ranges::any_of(indices, [&](unsigned index) { return index >= vertices.size(); })
   )
     return bad_argument;
@@ -1499,8 +1500,8 @@ auto D3d12Backend::create_mesh(std::span<Vertex3d const> vertices, std::span<std
   )
     return unavailable;
   auto& slot = d.copy.current();
-  std::memcpy(slot.mapped, vertices.data(), vertices.size_bytes());
-  std::memcpy(slot.mapped + vertices.size_bytes(), indices.data(), indices.size_bytes());
+  std::ranges::copy(std::as_bytes(vertices), slot.mapped);
+  std::ranges::copy(std::as_bytes(indices), slot.mapped + vertices.size_bytes());
   ID3D12GraphicsCommandList_CopyBufferRegion(slot.commands.get(), resource.get(), 0, slot.upload.get(), 0, total);
   if (!d.check(d.copy.execute(d.device.get()))) return unavailable;
   auto const address = ID3D12Resource_GetGPUVirtualAddress(resource.get());
@@ -1721,7 +1722,11 @@ auto D3d12Backend::readback_rgba(
   void* data{};
   if (!d.check(ID3D12Resource_Map(readback.get(), 0, nullptr, &data))) return unavailable;
   for (unsigned y = 0; y < s->height; ++y)
-    std::memcpy(out.data() + y * row, static_cast<std::byte const*>(data) + std::size_t{y} * pitch, row);
+    std::ranges::copy_n(
+      static_cast<std::uint8_t const*>(data) + std::size_t{y} * pitch,
+      static_cast<std::ptrdiff_t>(row),
+      out.data() + y * row
+    );
   D3D12_RANGE empty{};
   ID3D12Resource_Unmap(readback.get(), 0, &empty);
   std::pair<std::uint32_t&, std::uint32_t&>{width, height} = std::pair{s->width, s->height};

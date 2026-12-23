@@ -1,6 +1,6 @@
 module;
 // clang-format off
-#include <cstdlib>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
@@ -26,7 +26,7 @@ auto copy_report(HWND owner, std::string const& report) -> bool {
   auto       memory = GlobalAlloc(GMEM_MOVEABLE, size);
   if (!memory) return false;
   if (auto data = GlobalLock(memory)) {
-    std::memcpy(data, text->c_str(), size);
+    *std::ranges::copy(*text, static_cast<wchar_t*>(data)).out = L'\0';
     GlobalUnlock(memory);
     // EmptyClipboard needs a real owner even when SDL has no video subsystem.
     auto window =

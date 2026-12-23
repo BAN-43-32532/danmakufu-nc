@@ -1,15 +1,21 @@
-#include <cstddef>
-#include <imgui.h>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDL intrin.h extern C before import std;
+#define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 import std;
+import dnc.vendor.imgui;
 import dnc.engine.core.types;
 import dnc.engine.core.utility;
 import dnc.engine.core.log;
 import dnc.engine.platform;
 import dnc.engine.graphics.imgui_host;
-#include "CacheAction.hpp"
-#include "platform.hpp"
-#include "view.hpp"
+import dnc.engine.core.config;
+import dnc.config.cache;
+import dnc.config.platform;
+import dnc.config.view;
+import dnc.engine.platform.config_text;
+import dnc.engine.session.presentation;
+import dnc.config.cli;
 
 static_assert(sizeof(void*) == 8);
 static_assert(SDL_SYSTEM_THEME_DARK == engine::config_ui::system_dark);
@@ -18,19 +24,6 @@ namespace desktop {
 namespace {
 namespace gfx  = engine::graphics;
 using Backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
-
-struct Video {
-  bool active = SDL_Init(SDL_INIT_VIDEO);
-
-  ~Video() {
-    if (active) SDL_Quit();
-  }
-};
-
-auto theme() -> model::ThemeMode {
-  auto const* setting = SDL_getenv("DNC_CONFIG_THEME");
-  return model::resolve_theme(SDL_GetSystemTheme(), high_contrast(), setting ? setting : "auto");
-}
 
 auto open_link(Action action) -> bool {
   constexpr std::string_view project  = "https://lenen.vip/dnc";
@@ -60,7 +53,13 @@ struct Session {
     cfg(config),
     view{model::ConfigModel::from_configuration(cfg), engine::config::choices(), {}},
     window(target),
-    handle(native_handle(target)) {}
+    handle(SDL_GetPointerProperty(SDL_GetWindowProperties(target), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)) {}
+
+  auto theme() const -> model::ThemeMode {
+    std::string_view preference = view.draft.graphics.at("ui_theme");
+    if (auto const* setting = SDL_getenv("DNC_CONFIG_THEME"); setting && *setting) preference = setting;
+    return model::resolve_theme(SDL_GetSystemTheme(), engine::platform::high_contrast(), preference);
+  }
 
   auto initialize() -> bool {
     if (!handle || !SDL_GetWindowSizeInPixels(window, &width, &height) || width <= 0 || height <= 0) return false;
@@ -81,7 +80,7 @@ struct Session {
       device.prefer_warp = true;
       if (!Backends::select_and_run("d3d11", device, attempt, true)) return false;
     }
-    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    gui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     if (hub.initialize()) refresh_pads();
     update_style();
     return SDL_SetWindowTitle(window, view.title());
@@ -95,7 +94,7 @@ struct Session {
 
   void update_style() {
     mode = theme();
-    title_bar(handle, mode != model::ThemeMode::light);
+    engine::platform::title_bar(handle, mode != model::ThemeMode::light);
     float dpi = std::max(1.f, SDL_GetWindowDisplayScale(window));
     view.style(mode, dpi);
     auto ratio = dpi / std::max(1.f, SDL_GetWindowPixelDensity(window));
@@ -200,78 +199,110 @@ struct Session {
       height = h;
     }
     host.begin({w, h, SDL_GetWindowPixelDensity(window)});
-    auto lang   = view.language();
-    auto action = view.draw();
+    auto lang      = view.language();
+    auto old_theme = view.draft.graphics.at("ui_theme");
+    auto action    = view.draw();
     if (!host.submit(output, stats) || !output.present()) return false;
     if (view.language() != lang && !SDL_SetWindowTitle(window, view.title())) return false;
+    if (view.draft.graphics.at("ui_theme") != old_theme) {
+      update_style();
+      dirty = 2;
+    }
     command(action);
     return true;
   }
+};
 
-  auto loop() -> bool {
-    if (!initialize() || !draw() || !SDL_ShowWindow(window)) return false;
-    while (!quit) {
-      SDL_Event event{};
-      if (SDL_WaitEventTimeout(&event, dirty ? 0 : job.busy() ? 60 : 1000)) {
-        do {
-          consume(event);
-          // Preserve separate down/up frames when multiple clicks arrive during a slow present.
-          if (
-            event.type == SDL_EVENT_MOUSE_BUTTON_DOWN
-            || event.type == SDL_EVENT_MOUSE_BUTTON_UP
-            || event.type == SDL_EVENT_KEY_DOWN
-            || event.type == SDL_EVENT_KEY_UP
-          )
-            break;
-        } while (!quit && SDL_PollEvent(&event));
-      } else if (!dirty && !job.busy() && theme() != mode) {
-        update_style();
-        dirty = 2;
-      }
-      if (job.poll(view.result)) {
-        view.busy = false;
-        dirty     = 2;
-      }
-      if (!quit && dirty) {
-        --dirty;
-        if (!draw()) return false;
-      }
+struct Application {
+  explicit Application(std::wstring const& root): config(root) {}
+
+  engine::config::Configuration                             config;
+  engine::log::FileLog                                      log;
+  std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{nullptr, SDL_DestroyWindow};
+  std::optional<Session>                                    session;
+
+  auto start() -> bool {
+    using engine::utility::PathProperty;
+    if (
+      config.is_log_file()
+      && !log.open(PathProperty::get_module_directory() + PathProperty::get_module_name() + L".log")
+    )
+      engine::io::diagnostic("Config log unavailable\n");
+    log.write("Initializing application.");
+    if (!SDL_Init(SDL_INIT_VIDEO)) return false;
+    SDL_Rect bounds{};
+    auto     display = SDL_GetPrimaryDisplay();
+    auto     dpi     = std::max(1.f, SDL_GetDisplayContentScale(display));
+    int      w = static_cast<int>(920 * dpi), h = static_cast<int>(688 * dpi);
+    if (SDL_GetDisplayUsableBounds(display, &bounds)) {
+      w = std::min(w, bounds.w - 32);
+      h = std::min(h, bounds.h - 72);
     }
-    return true;
+    window.reset(SDL_CreateWindow(
+      "Danmakufu: New Classic", w, h, SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE
+    ));
+    if (!window) return false;
+    auto& ui = session.emplace(config, window.get());
+    return ui.initialize() && ui.draw() && SDL_ShowWindow(window.get());
   }
 };
-}  // namespace
 
-auto run(engine::config::Configuration& config) -> int {
-  engine::log::FileLog log;
-  using engine::utility::PathProperty;
-  if (
-    config.is_log_file() && !log.open(PathProperty::get_module_directory() + PathProperty::get_module_name() + L".log")
-  )
-    engine::io::diagnostic("Config log unavailable\n");
-  log.write("Initializing application.");
-  Video video;
-  if (!video.active) return 1;
-  SDL_Rect bounds{};
-  auto     display = SDL_GetPrimaryDisplay();
-  auto     dpi     = std::max(1.f, SDL_GetDisplayContentScale(display));
-  int      w = static_cast<int>(920 * dpi), h = static_cast<int>(688 * dpi);
-  if (SDL_GetDisplayUsableBounds(display, &bounds)) {
-    w = std::min(w, bounds.w - 32);
-    h = std::min(h, bounds.h - 72);
-  }
-  using Window = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>;
-  Window window(
-    SDL_CreateWindow(
-      "Danmakufu: New Classic", w, h, SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE
-    ),
-    SDL_DestroyWindow
-  );
-  if (!window || !Session(config, window.get()).loop()) {
-    log.write("Configuration window failed", engine::log::Level::error);
-    return 1;
-  }
-  log.write("Application finalized.");
-  return 0;
-}
+// SDL borrows the session until AppQuit, including partial initialization failures.
+std::optional<Application> application;
+}  // namespace
 }  // namespace desktop
+
+SDL_AppResult SDLCALL SDL_AppInit(void** state, int argc, char** argv) {
+  auto root = engine::utility::PathProperty::get_module_directory();
+  if (root.empty()) return SDL_APP_FAILURE;
+  auto& app = desktop::application.emplace(root);
+  if (argc > 1) {
+    auto args = std::vector<std::string_view>(std::from_range, std::span(argv + 1, static_cast<std::size_t>(argc - 1)));
+    int  code = desktop::cli(app.config, args);
+    if (code == 2) {
+      desktop::application.reset();
+      desktop::invalid_arguments();
+    }
+    return code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
+  }
+  if (!app.start()) return SDL_APP_FAILURE;
+  *state = &*app.session;
+  return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) {
+  if (!state) return SDL_APP_CONTINUE;
+  auto& ui = *static_cast<desktop::Session*>(state);
+  ui.consume(*event);
+  return ui.quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
+}
+
+SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
+  auto& ui = *static_cast<desktop::Session*>(state);
+  if (!ui.dirty) {
+    SDL_Event event{};
+    if (SDL_WaitEventTimeout(&event, ui.job.busy() ? 60 : 1000)) {
+      do {
+        auto result = SDL_AppEvent(state, &event);
+        if (result != SDL_APP_CONTINUE) return result;
+      } while (SDL_PollEvent(&event));
+    } else if (!ui.job.busy() && ui.theme() != ui.mode) {
+      ui.update_style();
+      ui.dirty = 2;
+    }
+  }
+  if (ui.job.poll(ui.view.result)) {
+    ui.view.busy = false;
+    ui.dirty     = 2;
+  }
+  if (ui.dirty) {
+    --ui.dirty;
+    if (!ui.draw()) return SDL_APP_FAILURE;
+  }
+  return ui.quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
+}
+
+void SDLCALL SDL_AppQuit(void*, SDL_AppResult) {
+  if (desktop::application && desktop::application->session) desktop::application->log.write("Application finalized.");
+  desktop::application.reset();
+}

@@ -1,6 +1,5 @@
 module;
-#include <cstdint>
-#include <cstdlib>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <windows.h>
 module dnc.engine.session.vfs_host;
 import std;

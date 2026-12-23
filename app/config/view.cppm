@@ -1,9 +1,10 @@
-#pragma once
+export module dnc.config.view;
+import std;
 import dnc.engine.platform.config_ui;
 import dnc.engine.platform.config_text;
 import dnc.engine.core.config;
 
-namespace desktop {
+export namespace desktop {
 namespace model  = engine::config_ui;
 namespace labels = engine::config_text;
 using model::ConfigTab;

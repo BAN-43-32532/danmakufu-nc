@@ -1,22 +1,25 @@
+export module dnc.config.cli;
 import std;
 import dnc.engine.core.types;
 import dnc.engine.assets.unicode;
-#include "CacheAction.hpp"
-#include "console.hpp"
-#include "platform.hpp"
+import dnc.config.cache;
+import dnc.config.platform;
+import dnc.engine.core.config;
+import dnc.engine.platform.config_text;
 
 namespace desktop {
+namespace ui = engine::config_text;
 using engine::config::Configuration;
 
-int cli(Configuration& config, std::span<std::wstring const> tokens) {
+export auto cli(Configuration& config, std::span<std::string_view const> tokens) -> int {
   auto& options = config.graphics;
   if (tokens.size() == 1) {
     auto const& token = tokens.front();
-    if (token == L"--precompile-cache" || token == L"--clear-cache") {
+    if (token == "--precompile-cache" || token == "--clear-cache") {
       CacheJob        job;
       ui::CacheResult result{};
       if (!job.start(
-            token == L"--precompile-cache", ui::index(ui::encodings, options.at("script_codepage")), ui::Report::cli
+            token == "--precompile-cache", ui::index(ui::encodings, options.at("script_codepage")), ui::Report::cli
           ))
         return 1;
       while (!job.poll(result)) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -25,7 +28,7 @@ int cli(Configuration& config, std::span<std::wstring const> tokens) {
              ? 0
              : 1;
     }
-    if (token == L"--list-backends") {
+    if (token == "--list-backends") {
       for (auto const& choice: engine::config::choices()) {
         auto name = engine::text::to_utf8(choice.name);
         if (!name || !emit_line(*name + (choice.available ? "=1\n" : "=0\n"))) return 1;
@@ -40,31 +43,34 @@ int cli(Configuration& config, std::span<std::wstring const> tokens) {
         line += '=';
         line += options.at(field);
       }
-      auto const emit = token == L"--get-options" || token == L"--get-ime" ? emit_bytes : emit_line;
+      auto const emit =
+        token == "--get-options" || token == "--get-ime" || token == "--get-ui-theme" ? emit_bytes : emit_line;
       return emit(line + "\n") ? 0 : 1;
     };
-    if (token == L"--get-options") return print({"ui_language", "script_codepage"});
-    if (token == L"--get-ime") return print({"disable_ime"});
-    if (token == L"--get-mute") return print({"mute"});
-    if (token == L"--get-display") return print({"vsync", "gpu"});
-    if (token == L"--get-graphics")
+    if (token == "--get-options") return print({"ui_language", "script_codepage"});
+    if (token == "--get-ui-theme") return print({"ui_theme"});
+    if (token == "--get-ime") return print({"disable_ime"});
+    if (token == "--get-mute") return print({"mute"});
+    if (token == "--get-display") return print({"vsync", "gpu"});
+    if (token == "--get-graphics")
       return print({"sprite_filter", "filter", "cas", "cas_sharpness", "fxaa", "fxaa_strength", "gpu_boost"});
-    if (token == L"--get-backend") return print({"backend"});
+    if (token == "--get-backend") return print({"backend"});
   }
-  for (std::wstring_view arg: tokens) {
-    auto pos = arg.find(L'=');
+  for (std::string_view arg: tokens) {
+    auto pos = arg.find('=');
     if (
-      !arg.starts_with(L"--")
+      !arg.starts_with("--")
       || pos == arg.npos
       || pos < 3
-      || arg.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.=") != arg.npos
+      || arg.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.=") != arg.npos
     )
       return 2;
     std::string key(std::from_range, arg.substr(2, pos - 2)), setting(std::from_range, arg.substr(pos + 1));
+    if (key == "ui-theme") key = "ui_theme";
     if (key == "disable-ime") key = "disable_ime";
     if (!options.contains(key) || !engine::config::valid(key, setting)) return 2;
     if (key == "backend" && !std::ranges::any_of(engine::config::choices(), [&](auto const& choice) {
-      return choice.available && choice.name == arg.substr(pos + 1);
+      return choice.available && std::ranges::equal(choice.name, setting);
     }))
       return 2;
     options.at(key) = setting;

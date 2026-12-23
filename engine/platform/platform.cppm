@@ -4,6 +4,9 @@ import dnc.vendor.sdl;
 export import dnc.engine.core.types;
 
 export namespace engine::platform {
+[[nodiscard]] auto high_contrast() noexcept -> bool;
+void               title_bar(void* owner, bool dark) noexcept;
+
 enum class DialogAction : std::uint8_t { closed, suppressed };
 
 struct ErrorDialogSpec {

@@ -1,7 +1,6 @@
-module;
-#include <cassert>
 module dnc.engine.script.vm;
 import std;
+import dnc.engine.core.diag;
 import dnc.engine.core.math;
 import dnc.engine.assets.unicode;
 import dnc.engine.sim.world;
@@ -89,7 +88,7 @@ auto evaluate_numeric(NumericBinding id, double x, double y) noexcept -> double 
   case NumericBinding::atan2: return degrees(::engine::math::atan2(x, y));
   default                   : break;
   }
-  std::abort();
+  std::terminate();
 }
 
 namespace {
@@ -198,7 +197,7 @@ std::wstring ScriptValue::as_string() const {
 
 namespace builtin {
 ScriptValue add(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  assert(argc == 2);
+  ::engine::diag::invariant(argc == 2);
   if (argv[0].get_type()->get_kind() == TypeData::tk_array) {
     if (argv[0].get_type() != argv[1].get_type()) {
       std::wstring diagnostic;
@@ -226,7 +225,7 @@ ScriptValue add(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unus
 }
 
 ScriptValue subtract(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  assert(argc == 2);
+  ::engine::diag::invariant(argc == 2);
   if (argv[0].get_type()->get_kind() == TypeData::tk_array) {
     if (argv[0].get_type() != argv[1].get_type()) {
       std::wstring diagnostic;
@@ -327,7 +326,7 @@ ScriptValue compare(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_
       }
     } break;
 
-    default: assert(false);
+    default: std::unreachable();
     }
     return ScriptValue(machine->get_engine()->get_real_type(), static_cast<double>(r));
   } else {
@@ -340,8 +339,8 @@ ScriptValue compare(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_
 }
 
 ScriptValue predecessor(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  assert(argc == 1);
-  assert(argv[0].has_data());
+  ::engine::diag::invariant(argc == 1);
+  ::engine::diag::invariant(argv[0].has_data());
   switch (argv[0].get_type()->get_kind()) {
   case TypeData::tk_real: return ScriptValue(argv[0].get_type(), argv[0].as_real() - 1);
   case TypeData::tk_char: {
@@ -360,8 +359,8 @@ ScriptValue predecessor(VirtualMachine* machine, [[maybe_unused]] int argc, [[ma
 }
 
 ScriptValue successor(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  assert(argc == 1);
-  assert(argv[0].has_data());
+  ::engine::diag::invariant(argc == 1);
+  ::engine::diag::invariant(argv[0].has_data());
   switch (argv[0].get_type()->get_kind()) {
   case TypeData::tk_real: return ScriptValue(argv[0].get_type(), argv[0].as_real() + 1);
 
@@ -394,7 +393,7 @@ ScriptValue not_(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unu
 }
 
 ScriptValue length(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  assert(argc == 1);
+  ::engine::diag::invariant(argc == 1);
   if (!argv[0].has_data() || argv[0].get_type()->get_kind() != TypeData::tk_array) {
     machine->raise_error(L"length requires an array");
     return ScriptValue();
@@ -403,7 +402,7 @@ ScriptValue length(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_u
 }
 
 ScriptValue index(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  assert(argc == 2);
+  ::engine::diag::invariant(argc == 2);
 
   if (argv[0].get_type()->get_kind() != TypeData::tk_array) {
     std::wstring diagnostic;
@@ -437,7 +436,7 @@ ScriptValue index(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_un
 
 ScriptValue
 index_writable(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  assert(argc == 2);
+  ::engine::diag::invariant(argc == 2);
 
   if (argv[0].get_type()->get_kind() != TypeData::tk_array) {
     std::wstring diagnostic;
@@ -469,7 +468,7 @@ index_writable(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unuse
 }
 
 ScriptValue slice(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  assert(argc == 3);
+  ::engine::diag::invariant(argc == 3);
 
   if (argv[0].get_type()->get_kind() != TypeData::tk_array) {
     std::wstring diagnostic;
@@ -517,7 +516,7 @@ ScriptValue slice(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_un
 }
 
 ScriptValue erase(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  assert(argc == 2);
+  ::engine::diag::invariant(argc == 2);
 
   if (argv[0].get_type()->get_kind() != TypeData::tk_array) {
     std::wstring diagnostic;
@@ -554,7 +553,7 @@ ScriptValue erase(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_un
 }
 
 ScriptValue append(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  assert(argc == 2);
+  ::engine::diag::invariant(argc == 2);
 
   if (!argv[0].owns_array()) {
     machine->raise_error(L"This variables does not allow to array append operation.\r\n(配列以外にappendを使いました)");
@@ -570,7 +569,7 @@ ScriptValue append(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_u
 }
 
 ScriptValue concatenate(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  assert(argc == 2);
+  ::engine::diag::invariant(argc == 2);
 
   if (argv[0].get_type()->get_kind() != TypeData::tk_array || argv[1].get_type()->get_kind() != TypeData::tk_array) {
     std::wstring diagnostic;
@@ -621,7 +620,7 @@ ScriptValue pi(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unuse
 }
 
 ScriptValue assert_(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  assert(argc == 2);
+  ::engine::diag::invariant(argc == 2);
   if (!argv[0].as_boolean()) { machine->raise_error(argv[1].as_string()); }
   return ScriptValue();
 }
@@ -687,7 +686,7 @@ TypeData* TypeRegistry::get_array_type(TypeData* element) {
 // crosses the boundary to the flat program.
 void CompiledScript::lower() {
   std::uint32_t id   = 0;
-  size_t        size = 0;
+  std::size_t   size = 0;
   for (auto& b: blocks) {
     b.id  = id++;
     size += static_cast<unsigned>(b.codes.size());
@@ -787,7 +786,7 @@ static void specialize(std::span<Instruction> body, Program const& program) {
   auto binary = [](auto const& op) {
     return op.command == pc_call_and_push_result && op.primitive >= add && op.primitive <= div && op.arg == 2;
   };
-  for (size_t i = 0; i < body.size(); ++i) {
+  for (std::size_t i = 0; i < body.size(); ++i) {
     auto* p = body.data() + i;
     auto  n = body.size() - i;
     // Thread the yield continuation through a plain back edge. Keep the
@@ -1354,7 +1353,7 @@ auto CompiledScript::build(std::span<char const> source, std::span<NativeFunctio
 CompiledScript::~CompiledScript() { blocks.clear(); }
 
 VirtualMachine::VirtualMachine(CompiledScript* the_engine) {
-  assert(!the_engine->get_error());
+  ::engine::diag::invariant(!the_engine->get_error());
   engine = the_engine;
   if (auto it = engine->events.find("Event"); it != engine->events.end()) listener_ = it->second;
 
@@ -1382,7 +1381,7 @@ void VirtualMachine::run() {
   PhaseScope timer(engine->hooks_.observer(), VmPhase::bytecode);
   if (b_terminate) return;
 
-  assert(!error);
+  ::engine::diag::invariant(!error);
   if (first_using_environment == nullptr) {
     StartupScope startup(engine->hooks_.observer(), true);
     error_line = -1;
@@ -1402,8 +1401,8 @@ void VirtualMachine::resume() {
   PhaseScope timer(engine->hooks_.observer(), VmPhase::bytecode);
   if (b_terminate) return;
 
-  assert(!error);
-  assert(stopped);
+  ::engine::diag::invariant(!error);
+  ::engine::diag::invariant(stopped);
   stopped  = false;
   finished = false;
   resuming = true;
@@ -1421,7 +1420,7 @@ void VirtualMachine::call(std::string_view event_name, CompiledScript::block* ev
   }
   PhaseScope timer(engine->hooks_.observer(), VmPhase::bytecode);
   if (b_terminate || !event) return;
-  assert(!error && !stopped);
+  ::engine::diag::invariant(!error && !stopped);
   if (!first_using_environment) run();
   if (error || b_terminate) return;
   {
@@ -1443,7 +1442,7 @@ void VirtualMachine::call(std::string_view event_name, CompiledScript::block* ev
 }
 
 bool VirtualMachine::has_event(std::string_view event_name) {
-  assert(!error);
+  ::engine::diag::invariant(!error);
   return event_name == "Event" ? listener_ != nullptr : engine->events.contains(event_name);
 }
 
@@ -1460,7 +1459,7 @@ int VirtualMachine::get_current_line() {
 }
 
 void VirtualMachine::advance(bool profiling) {
-  assert(first_using_environment);
+  ::engine::diag::invariant(first_using_environment);
   auto const& globals     = first_using_environment->variables;
   auto        native_view = engine->native.snapshot();
   auto const& observer    = engine->hooks_.observer();
@@ -1473,7 +1472,7 @@ void VirtualMachine::advance(bool profiling) {
     auto const* profile = traced ? &observer : nullptr;
     RegionCall  callsite{data, profile, engine->hooks_.object_leaf, &error_line, this, engine->targets.data()};
     do {
-      assert(current_thread_index < threads.size());
+      ::engine::diag::invariant(current_thread_index < threads.size());
       environment* current = threads[current_thread_index];
       auto const   body    = current->sub->body;
       if constexpr (observe) {
@@ -1503,14 +1502,14 @@ void VirtualMachine::advance(bool profiling) {
           if constexpr (observe)
             if (removing->sub->kind == CompiledScript::bk_microthread && removing->sub->fast) --elided;
           if (removing->has_result) {
-            assert(current != nullptr && removing->variables.length > 0);
+            ::engine::diag::invariant(current != nullptr && removing->variables.length > 0);
             current->stack.push_back(removing->variables.at[0]);
           } else if (removing->sub->kind == CompiledScript::bk_microthread && !removing->sub->fast) {
             threads.erase(current_thread_index);
             yield();
           }
 
-          assert(removing->stack.length == 0);
+          ::engine::diag::invariant(removing->stack.length == 0);
 
           if (removing->sub->borrowed && removing->ref_count == 1) {
             arena.recycle(removing);
@@ -1773,7 +1772,7 @@ slow_operand:
           switch (c->command) {
           case CompiledScript::pc_assign: {
             stack_t* stack = &current->stack;
-            assert(stack->length > 0);
+            ::engine::diag::invariant(stack->length > 0);
             for (environment* i = c->operand ? current->owner(c->operand) : first_using_environment; i; i = nullptr) {
               if (i->sub->level == c->operand) {
                 variables_t* vars = &i->variables;
@@ -1859,7 +1858,7 @@ slow_operand:
               if (c->command == CompiledScript::pc_break_loop) {
                 if (i->sub->kind == CompiledScript::bk_loop) {
                   environment* e = i->parent;
-                  assert(e != nullptr);
+                  ::engine::diag::invariant(e != nullptr);
                   do ++(e->ip);
                   while (e->sub->body[e->ip - 1].command != CompiledScript::pc_loop_back);
                   break;
@@ -1880,7 +1879,7 @@ slow_operand:
           case CompiledScript::pc_call_and_push_result: {
             error_line             = c->line;
             stack_t* current_stack = &current->stack;
-            assert(current_stack->length >= c->arg);
+            ::engine::diag::invariant(current_stack->length >= c->arg);
             using enum Primitive;
 
             auto const numeric = c->numeric & (expression_head - 1);
@@ -2212,7 +2211,7 @@ slow:
               ip = stack->back().number() == engine->constants[c[1].operand].number() ? ip + 8 : c[8].operand;
               break;
             }
-            assert(stack->length > 0);
+            ::engine::diag::invariant(stack->length > 0);
             stack->push_back(stack->at[stack->length - 1]);
           } break;
 
@@ -2264,7 +2263,7 @@ slow:
               break;
             }
             auto const len = stack->length;
-            assert(len >= 2);
+            ::engine::diag::invariant(len >= 2);
             stack->push_back(stack->at[len - 2]);
             stack->push_back(stack->at[len - 1]);
           } break;
@@ -2291,9 +2290,14 @@ slow:
             error_line         = c->line;
             stack_t*     stack = &current->stack;
             ScriptValue* i     = &stack->at[stack->length - 1];
-            assert(i->get_type()->get_kind() == TypeData::tk_real);
+            ::engine::diag::invariant(i->get_type()->get_kind() == TypeData::tk_real);
             double r = i->as_real();
-            if (!c->arg && r > 0. && r <= static_cast<double>(UINT_MAX) && engine->jit != Jit::off) {
+            if (
+              !c->arg
+              && r > 0.
+              && r <= static_cast<double>(std::numeric_limits<unsigned>::max())
+              && engine->jit != Jit::off
+            ) {
               unsigned const index = ip - 1;
               auto const     trips = static_cast<unsigned>(std::ceil(r));
               auto const     pc    = engine->program.blocks[current->sub->id].begin + index;
@@ -2381,7 +2385,7 @@ slow:
           } break;
 
           case CompiledScript::pc_pop:
-            assert(current->stack.length > 0);
+            ::engine::diag::invariant(current->stack.length > 0);
             current->stack.pop_back();
             break;
 
@@ -2444,7 +2448,7 @@ slow:
 
           case CompiledScript::pc_swap: {
             auto const len = current->stack.length;
-            assert(len >= 2);
+            ::engine::diag::invariant(len >= 2);
             std::swap(current->stack[len - 1], current->stack[len - 2]);
           } break;
 
@@ -2453,7 +2457,7 @@ slow:
             yield();
             goto switch_frame;
 
-          default: assert(false);
+          default: std::unreachable();
           }
 next_instruction:;
         } while (!finished && ip < body.size());

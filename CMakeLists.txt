@@ -141,7 +141,7 @@ add_library(imgui STATIC third_party/imgui/imgui.cpp third_party/imgui/imgui_dra
 set_target_properties(imgui PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 target_compile_options(imgui PRIVATE -fno-exceptions "$<$<CONFIG:Release>:-Os>")
 target_compile_definitions(imgui PRIVATE IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS)
-set_property(SOURCE engine/graphics/overlay.cpp engine/graphics/imgui_host.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${PROJECT_SOURCE_DIR}/third_party/imgui")
+set_property(SOURCE third_party/wrappers/imgui.cppm APPEND PROPERTY COMPILE_OPTIONS "-isystem${PROJECT_SOURCE_DIR}/third_party/imgui")
 # Refuse new build and test runs below the project volume reserve.
 set(space_guard "${PROJECT_SOURCE_DIR}/tools/check-space.py")
 add_custom_target(dnc_space_check
@@ -171,7 +171,7 @@ target_link_libraries(dnc_engine PRIVATE bcrypt shell32 spdlog llfio "$<$<PLATFO
 target_sources(dnc_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrappers FILES
  third_party/wrappers/llfio.cppm third_party/wrappers/spdlog.cppm third_party/wrappers/sdl.cppm
- third_party/wrappers/deflate.cppm third_party/wrappers/codecs.cppm
+ third_party/wrappers/imgui.cppm third_party/wrappers/deflate.cppm third_party/wrappers/codecs.cppm
  engine/platform/config_text.cppm engine/platform/config_ui.cppm
  engine/graphics/com.cppm engine/graphics/builtin.cppm engine/graphics/vk_instance.cppm engine/graphics/spirv.cppm
  engine/platform/update.cppm engine/sim/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/render_types.cppm engine/stg/actors.cppm engine/stg/data.cppm engine/stg/shots.cppm engine/stg/replay.cppm engine/stg/metadata.cppm engine/stg/controller.cppm
@@ -206,7 +206,7 @@ target_sources(dnc_engine
         engine/session/vfs_host.cpp
         engine/session/dx_objects.cpp
         engine/core/config.cpp engine/platform/input_map.cpp engine/core/utility.cpp engine/core/record.cpp
-        engine/session/render_objects.cpp engine/script/client.cpp engine/core/runtime.cpp engine/assets/layout.cpp engine/graphics/shader_state.cpp engine/assets/elfreina.cpp engine/stg/session.cpp engine/script/file.cpp engine/session/scene.cpp engine/session/geometry.cpp engine/session/render_session.cpp engine/session/preload.cpp engine/assets/image.cpp engine/graphics/probe.cpp engine/graphics/overlay.cpp engine/graphics/imgui_host.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/assets/text.cpp engine/graphics/shader.cpp
+        engine/session/render_objects.cpp engine/script/client.cpp engine/core/runtime.cpp engine/assets/layout.cpp engine/graphics/shader_state.cpp engine/assets/elfreina.cpp engine/stg/session.cpp engine/script/file.cpp engine/session/scene.cpp engine/session/geometry.cpp engine/session/render_session.cpp engine/session/preload.cpp engine/assets/image.cpp engine/graphics/probe.cpp engine/graphics/layout.cpp engine/graphics/overlay.cpp engine/graphics/imgui_host.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/assets/text.cpp engine/graphics/shader.cpp
         engine/graphics/spirv.cpp engine/graphics/shader_cache.cpp engine/graphics/shader_validate.cpp)
 target_include_directories(dnc_engine SYSTEM PRIVATE third_party/xsimd/include)
 set(isa_scalar -fno-tree-vectorize)
@@ -281,7 +281,7 @@ foreach(name IN ITEMS audio pacing platform overlay graphics shader vulkan log u
 endforeach()
 target_link_libraries(dnc_overlay_test PRIVATE SDL3::SDL3-static)
 add_executable(dnc_config_ui_test tests/config_ui.cpp app/config/view.cpp)
-target_include_directories(dnc_config_ui_test SYSTEM PRIVATE third_party/imgui)
+target_sources(dnc_config_ui_test PRIVATE FILE_SET CXX_MODULES FILES app/config/view.cppm)
 target_link_libraries(dnc_config_ui_test PRIVATE dnc_engine SDL3::SDL3-static imgui)
 target_link_options(dnc_config_ui_test PRIVATE -static-libgcc -static-libstdc++)
 dnc_test_link(dnc_config_ui_test)
@@ -365,7 +365,8 @@ string(REGEX MATCH "\\*endfile:\n[^\n]+" end_files "${gcc_specs}")
 string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${end_files}")
 file(CONFIGURE OUTPUT dnc.specs CONTENT "@end_files@\n\n" @ONLY)
 target_link_options(dnc_config PRIVATE "$<$<CONFIG:Release>:-Os>")
-target_include_directories(dnc_config SYSTEM PRIVATE third_party/imgui)
+target_sources(dnc_config PRIVATE FILE_SET CXX_MODULES FILES
+    app/config/platform.cppm app/config/cache.cppm app/config/view.cppm app/config/cli.cppm)
 target_link_libraries(dnc_config PRIVATE dnc_engine SDL3::SDL3-static imgui)
 target_compile_definitions(dnc_config PRIVATE WIN32 _WINDOWS UNICODE _UNICODE NOMINMAX)
 target_compile_options(dnc_config PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wshadow;-Wconversion;-Werror>")
@@ -376,6 +377,7 @@ function(dnc_version_resource target description)
 endfunction()
 dnc_version_resource(dnc "Danmakufu: New Classic")
 dnc_version_resource(dnc_config "Danmakufu: New Classic Config")
+add_dependencies(dnc_config_ui_test dnc_config)
 
 
 # Use the same SDL callbacks in-process, without SDL's generated main.

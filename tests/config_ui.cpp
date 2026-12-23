@@ -1,19 +1,92 @@
-#include <cstddef>
-#include <cstdio>
-#include <cstdlib>
-#include <imgui.h>
-#include <SDL3/SDL.h>
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_process.h>
 import std;
+import dnc.engine.core.config;
+import dnc.engine.core.log;
+import dnc.engine.graphics.overlay;
+import dnc.vendor.imgui;
 import dnc.engine.core.types;
 import dnc.engine.assets.unicode;
 import dnc.engine.graphics.imgui_host;
-#include "../app/config/view.hpp"
+import dnc.config.view;
+import dnc.engine.platform.config_text;
+import dnc.engine.session.presentation;
 
 namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::println(stderr, "UI check failed at line {}", loc.line());
-    std::abort();
+    std::println("UI check failed at line {}", loc.line());
+    std::terminate();
+  }
+}
+
+void theme_options(char const* program) {
+  using namespace engine;
+  namespace fs = std::filesystem;
+  check(config::defaults().at("ui_theme") == "auto");
+  for (auto value: {"", "bogus", "Dark", "1"}) check(!config::valid("ui_theme", value));
+
+  auto dir = fs::path(std::format("theme-test-{}", std::chrono::steady_clock::now().time_since_epoch().count()));
+  check(fs::create_directory(dir));
+  auto exe = dir / "dnc_config.exe";
+  check(fs::copy_file(fs::path(program).parent_path() / "dnc_config.exe", exe));
+  auto command = [&](char const* option, int expected, std::string_view output) {
+    auto                                                        path = exe.string();
+    char const*                                                 args[]{path.c_str(), option, nullptr};
+    std::unique_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> child(
+      SDL_CreateProcess(args, true), SDL_DestroyProcess
+    );
+    check(bool(child));
+    int                                        code = -1;
+    std::size_t                                size{};
+    std::unique_ptr<void, decltype(&SDL_free)> bytes(SDL_ReadProcess(child.get(), &size, &code), SDL_free);
+    check(code == expected && size == output.size());
+    if (size) check(bytes && std::string_view(static_cast<char const*>(bytes.get()), size) == output);
+  };
+  command("--get-ui-theme", 0, "ui_theme=auto\n");
+  for (auto value: {"light", "auto", "dark"}) {
+    check(config::valid("ui_theme", value));
+    command(std::format("--ui-theme={}", value).c_str(), 0, "");
+    command("--get-ui-theme", 0, std::format("ui_theme={}\n", value));
+    check(config::Configuration(dir.wstring()).graphics.at("ui_theme") == value);
+  }
+  command("--ui-theme=bogus", 2, "");
+  command("--get-ui-theme", 0, "ui_theme=dark\n");
+  check(!fs::exists(dir / "config.dat"));
+  config::Configuration cfg(dir.wstring());
+  auto                  draft = config_ui::ConfigModel::from_configuration(cfg);
+  draft.reset_tab(config_ui::ConfigTab::graphics);
+  check(draft.graphics.at("ui_theme") == "dark");
+  draft.reset_tab(config_ui::ConfigTab::option);
+  check(draft.graphics.at("ui_theme") == "auto");
+  draft.graphics["ui_theme"] = "light";
+  draft.reset_all();
+  check(draft.graphics.at("ui_theme") == "auto");
+  draft.apply_to(cfg);
+  check(cfg.save_config_file(true));
+  command("--get-ui-theme", 0, "ui_theme=auto\n");
+  check(fs::remove(dir / "dnc_config.dat") && !fs::exists(dir / "config.dat"));
+  check(fs::remove(exe) && fs::remove(dir));
+}
+
+void overlay_themes(engine::presentation::Output& output, engine::graphics::RenderTargetHandle target) {
+  using namespace engine;
+  using enum config_ui::ThemeMode;
+  log::FileLog     file;
+  overlay::Overlay overlay;
+  overlay.attach(file, "Theme test", true, false);
+  for (auto mode: {light, dark, high_contrast, light}) {
+    overlay.set_theme(mode);
+    check(bool(overlay.render(output, 920, 688, 1.f, target)) && overlay.stats().draws);
+    auto const  palette = config_ui::palette_for(mode);
+    auto const& colors  = gui::GetStyle().Colors;
+    auto        matches = [&](int index, std::uint32_t rgb) {
+      auto a = colors[index], b = imgui::color(rgb);
+      check(a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w);
+    };
+    matches(ImGuiCol_WindowBg, palette.window_bg);
+    matches(ImGuiCol_Text, palette.text);
+    matches(ImGuiCol_CheckMark, palette.accent);
   }
 }
 
@@ -25,19 +98,20 @@ void translations() {
       auto wide = engine::text::from_utf8(word);
       check(wide.has_value());
       for (auto c: *wide) {
-        if (!ImGui::GetFont()->IsGlyphInFont(static_cast<ImWchar>(c))) {
-          std::println(stderr, "Missing glyph {} U+{:04x}", word, static_cast<unsigned>(c));
+        if (!gui::GetFont()->IsGlyphInFont(static_cast<ImWchar>(c))) {
+          std::println("Missing glyph {} U+{:04x}", word, static_cast<unsigned>(c));
           check(false);
         }
       }
     }
   };
   for (auto const& row:
-       {title,      automatic,   no_pad,    gpu_label, fxaa,        display,         general,        pad,
-        bind_hint,  reset,       reset_tab, reset_all, downloads,   github,          save_error,     start_error,
-        link_error, cache_error, complete,  partial,   empty_cache, cli_empty_cache, cli_cache_error})
+       {theme,       title,      automatic,   no_pad,    gpu_label, fxaa,        display,         general,
+        pad,         bind_hint,  reset,       reset_tab, reset_all, downloads,   github,          save_error,
+        start_error, link_error, cache_error, complete,  partial,   empty_cache, cli_empty_cache, cli_cache_error})
     validate(row);
   for (auto rows: std::initializer_list<std::span<Text const>>{
+         themes,
          tabs,
          engine::config_text::main,
          device,
@@ -61,6 +135,7 @@ void translations() {
 auto main(int argc, char** argv) -> int {
   using namespace engine;
   using namespace engine::config_ui;
+  theme_options(argv[0]);
   bool                 capture = argc == 2 && std::string_view(argv[1]) == "--capture";
   presentation::Output output;
   auto                 renderer = std::make_unique<graphics::Renderer<graphics::D3d11Backend>>();
@@ -81,6 +156,10 @@ auto main(int argc, char** argv) -> int {
     int  w = static_cast<int>(920 * dpi), h = static_cast<int>(688 * dpi);
     auto target = gpu.create_render_target(static_cast<unsigned>(w), static_cast<unsigned>(h));
     check(bool(target));
+    if (dpi == 1.f) {
+      overlay_themes(output, *target);
+      host.activate();
+    }
     for (auto mode: {ThemeMode::light, ThemeMode::dark, ThemeMode::high_contrast}) {
       view.style(mode, dpi);
       for (auto lang: config_text::languages) {

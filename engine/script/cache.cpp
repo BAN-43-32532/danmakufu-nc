@@ -1,7 +1,3 @@
-module;
-#include <cstddef>
-#include <cstdint>
-#include <cstdlib>
 module dnc.engine.script;
 import std;
 import dnc.engine.core.types;
@@ -9,12 +5,12 @@ import dnc.engine.core.types;
 namespace engine::script {
 auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept -> std::uint64_t {
   // MurmurHash64A (Austin Appleby, public domain). The Win64 cache
-  // format is little endian. memcpy accepts unaligned packed fields.
+  // format is little endian. Byte spans allow unaligned packed fields.
   constexpr auto multiplier = 0xc6a4a7935bd1e995ULL;
   auto           h          = seed ^ (bytes.size() * multiplier);
   while (bytes.size() >= sizeof h) {
     std::uint64_t word;
-    std::memcpy(&word, bytes.data(), sizeof word);
+    std::ranges::copy(bytes.first(sizeof word), std::as_writable_bytes(std::span(&word, 1)).begin());
     word *= multiplier;
     word ^= word >> 47u;
     h     = (h ^ (word * multiplier)) * multiplier;
@@ -22,7 +18,7 @@ auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept 
   }
   if (!bytes.empty()) {
     std::uint64_t tail{};
-    std::memcpy(&tail, bytes.data(), bytes.size());
+    std::ranges::copy(bytes, std::as_writable_bytes(std::span(&tail, 1)).begin());
     h = (h ^ tail) * multiplier;
   }
   h = (h ^ (h >> 47u)) * multiplier;
@@ -67,7 +63,7 @@ struct Reader {
       valid = false;
       return;
     }
-    std::memcpy(&x, rest.data(), sizeof x);
+    std::ranges::copy(rest.first(sizeof x), std::as_writable_bytes(std::span(&x, 1)).begin());
     rest = rest.subspan(sizeof x);
   }
 
@@ -80,7 +76,7 @@ struct Reader {
     }
     seq.resize(n);
     auto const bytes = n * sizeof(seq[0]);
-    if (bytes) std::memcpy(seq.data(), rest.data(), bytes);
+    std::ranges::copy(rest.first(bytes), std::as_writable_bytes(std::span(seq)).begin());
     rest = rest.subspan(bytes);
   }
 };
@@ -386,8 +382,9 @@ void Cache::write(Program const& p) const {
   e.scalar(p.invariants);
   e.sequence(p.code);
   for (auto pc: p.leaves) {
-    auto const offset = e.data.size() - (p.code.size() - pc) * sizeof(Instruction) + offsetof(Instruction, numeric);
-    e.data[offset]    = std::byte{};
+    auto const offset =
+      e.data.size() - (p.code.size() - pc) * sizeof(Instruction) + std::meta::offset_of(^^Instruction::numeric).bytes;
+    e.data[offset] = std::byte{};
   }
   e.sequence(p.leaves);
   e.sequence(p.heads);
@@ -429,7 +426,7 @@ auto Cache::forecast() const -> std::vector<std::uint64_t> {
   Input data;
   if (!read_file(*this, L".seq", data) || data.payload.size() % sizeof(std::uint64_t)) return {};
   std::vector<std::uint64_t> keys(data.payload.size() / sizeof(std::uint64_t));
-  if (!keys.empty()) std::memcpy(keys.data(), data.payload.data(), data.payload.size());
+  std::ranges::copy(data.payload, std::as_writable_bytes(std::span(keys)).begin());
   return keys;
 }
 

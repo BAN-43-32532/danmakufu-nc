@@ -1,5 +1,3 @@
-module;
-#include <cassert>
 module dnc.engine.script.vm;
 import std;
 import dnc.engine.core.math;
@@ -229,7 +227,10 @@ wchar_t Scanner::index_from_current_char(int index) {
   if (current == end_point || index >= (end_point - current) / units) return 0;
   if (units == 1) return current[index];
   std::uint16_t result;
-  std::memcpy(&result, current + static_cast<std::ptrdiff_t>(index) * 2, sizeof result);
+  std::ranges::copy(
+    std::as_bytes(std::span(current + static_cast<std::ptrdiff_t>(index) * 2, 2)),
+    std::as_writable_bytes(std::span(&result, 1)).begin()
+  );
   if constexpr (std::endian::native == std::endian::big) result = std::byteswap(result);
   return static_cast<wchar_t>(result);
 }
@@ -288,7 +289,9 @@ void Scanner::nested_token() {
   if (encoding) {
     while (end_point - current >= 2) {
       wchar_t ch;
-      std::memcpy(&ch, current, sizeof ch);
+      std::ranges::copy(
+        std::as_bytes(std::span(current, sizeof ch)), std::as_writable_bytes(std::span(&ch, 1)).begin()
+      );
       switch (ch) {
       case 0    :
       case L'{' :
@@ -973,7 +976,7 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
 
 void Parser::write_operation(CompiledScript::block* block, char const* name, int clauses) {
   symbol* s = search(name);
-  assert(s != nullptr);
+  if (!s || !s->sub) return fail(to_wide(name) + L" is not defined as an operator.", lex->line);
   if (s->sub->arguments != clauses) {
     std::wstring diagnostic;
     diagnostic += L"Overwriting function does not allow to different argument count.\r\n";

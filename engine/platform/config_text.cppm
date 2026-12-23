@@ -35,7 +35,14 @@ inline constexpr Text device[]{
   {        "Mute",     "静音",         "ミュート"}
 };
 inline constexpr Text automatic{"Auto", "自动", "自動"};
-inline constexpr Text graphics[]{
+inline constexpr Text theme{"Theme", "主题", "テーマ"};
+inline constexpr Text themes[]{
+  automatic,
+  {"Light", "浅色", "ライト"},
+  { "Dark", "深色", "ダーク"}
+};
+inline constexpr std::string_view theme_values[]{"auto", "light", "dark"};
+inline constexpr Text             graphics[]{
   {        "Backend & Device", "渲染后端与设备", "描画方式とデバイス"},
   {                "Renderer",       "渲染后端",         "レンダラー"},
   {                   "VSync",       "垂直同步",           "垂直同期"},
@@ -67,7 +74,7 @@ inline constexpr Text sampling[]{
 inline constexpr Text filters[]{
   {      "Sharp Bilinear",         "锐利双线性",       "シャープバイリニア"},
   {     "Integer Nearest",       "整数倍最近邻",             "整数倍最近傍"},
-  {"Edge-Adaptive (EASU)", "边缘自适应（EASU）",      "エッジ適応型 (EASU)"},
+  {"Edge-Adaptive (EASU)", "边缘自适应（EASU）",     "エッジ適応型（EASU）"},
   {     "Bicubic Lanczos",     "双三次 Lanczos", "バイキュービック Lanczos"},
   {     "Compat Bilinear",         "兼容双线性",           "互換バイリニア"}
 };

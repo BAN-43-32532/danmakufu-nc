@@ -1,6 +1,6 @@
 module;
-#include <cstdlib>
 #ifdef _WIN32
+#  include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #  include <windows.h>
 #endif
 module dnc.engine.assets.unicode;

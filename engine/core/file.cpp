@@ -1,13 +1,12 @@
 module;
 #ifdef _WIN32
-#  include <stdlib.h>
+#  include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #  include <windows.h>
 // MinGW needs the CRT declarations outside the SDK header linkage block.
 #  include <pathcch.h>
 #else
-#  include <cerrno>
 #  include <fcntl.h>
-#  include <stdio.h>  // POSIX renameat
+#  include <sys/errno.h>
 #  include <sys/stat.h>
 #  include <unistd.h>
 #endif
@@ -132,7 +131,9 @@ auto replace(Path const& from, Path const& to, bool durable) noexcept -> Status 
   if (!MoveFileExW(extended_path(from).c_str(), extended_path(to).c_str(), flags))
     return std::unexpected(Error::replace);
 #else
-  if (::renameat(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str()) != 0) return std::unexpected(Error::replace);
+  std::error_code ec;
+  std::filesystem::rename(from, to, ec);
+  if (ec) return std::unexpected(Error::replace);
   if (durable) {
     // The staged file is already synced. Persist its new directory entry too.
     auto const parent = std::filesystem::path(to).parent_path();

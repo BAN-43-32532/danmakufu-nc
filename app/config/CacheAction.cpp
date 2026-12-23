@@ -1,10 +1,11 @@
-#include <cstddef>
+module;
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <SDL3/SDL_thread.h>
 #include <windows.h>
+module dnc.config.cache;
 import std;
 import dnc.engine.core.types;
-#include "CacheAction.hpp"
-#include "console.hpp"
+import dnc.config.platform;
 import dnc.engine.assets.unicode;
 import dnc.engine.core.diag;
 

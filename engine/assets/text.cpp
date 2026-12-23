@@ -1,6 +1,5 @@
 module;
-#include <cstdint>
-#include <cstdlib>
+#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <initguid.h>
 
 // The DirectWrite declarations use the C interface.
