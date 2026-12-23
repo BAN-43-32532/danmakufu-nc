@@ -138,6 +138,48 @@ auto task_order(TypeRegistry& types) -> std::vector<double> {
   return values;
 }
 
+void checked_operands(TypeRegistry& types, Jit mode) {
+  VmRuntimeHooks hooks;
+  hooks.object_leaf = [](NumericBinding id, void* owner, double const* args, engine::world::SlotGuard*, unsigned) {
+    check(id == NumericBinding::deleted);
+    ++*static_cast<unsigned*>(owner);
+    return args[0] == 0. ? 1. : 0.;
+  };
+  Runtime runtime;
+  runtime.options.mode = mode;
+  CompiledScript::Installation install(runtime, hooks);
+  NativeFunction deleted{"Deleted", [](VirtualMachine* vm, int, ScriptValue const* args) -> ScriptValue {
+    ++*static_cast<unsigned*>(vm->data);
+    return {vm->get_engine()->get_boolean_type(), args->as_real() == 0.};
+  }, 1, NumericBinding::deleted};
+  constexpr std::string_view source = R"(
+    let a=[[1],[2]]; let n=1; let copy=a[n]; copy[0]=8;
+    assert(a[n][0]==2 && copy[0]==8,"nested ownership");
+    let s="xyz"; assert(s[n]==s[1],"subscript");
+    let live=1; let dead=0;
+    assert(Deleted(dead) || Deleted(live),"skip or");
+    assert(!Deleted(live) && Deleted(dead),"take and");
+    assert(!(Deleted(live) && Deleted(dead)),"skip and");
+  )";
+  CompiledScript code;
+  check(code.compile(types, source, std::span(&deleted, 1), {}));
+  unsigned calls{};
+  VirtualMachine vm(&code);
+  vm.data = &calls;
+  vm.run();
+  check(!vm.get_error() && calls == 4);
+  for (auto index: {"-1", "2"}) {
+    CompiledScript bad;
+    auto program = std::format("let a=[1,2]; let i={};\nCapture(a[i]);", index);
+    check(bad.compile(types, program, functions, {}));
+    VirtualMachine invalid(&bad);
+    ScriptValue result;
+    invalid.data = &result;
+    invalid.run();
+    check(invalid.get_error() && invalid.get_error_line() == 2 && !result.has_data());
+  }
+}
+
 void vertex_writes(TypeRegistry& types, bool native) {
   struct State {
     std::vector<double> writes;
@@ -351,6 +393,8 @@ int main() {
   CompiledScript::Installation install(runtime);
   TypeRegistry                 types;
   ordered_writes(types);
+  checked_operands(types, Jit::off);
+  checked_operands(types, Jit::sync);
   vertex_writes(types, false);
   auto const expected_tasks = task_order(types);
   conversions(types);

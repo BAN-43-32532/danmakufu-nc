@@ -66,6 +66,24 @@ def execute(folder, executable, scene, mode, isa, jit, steps):
     return subprocess.run(args, cwd=folder, capture_output=True, env=env, timeout=150)
 
 
+def restrict_worker(mask):
+    """Pin only the private benchmark worker and its children, never the caller."""
+    import ctypes as ct
+    from ctypes import wintypes as win
+
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    current = kernel.GetCurrentProcess
+    current.restype = win.HANDLE
+    affinity = kernel.SetProcessAffinityMask
+    affinity.argtypes = (win.HANDLE, ct.c_size_t)
+    affinity.restype = win.BOOL
+    if mask <= 0 or mask.bit_count() < 2 or mask.bit_length() > 8 * ct.sizeof(ct.c_size_t):
+        raise ValueError("select at least two logical processors within one Windows processor group")
+    if not affinity(current(), mask):
+        raise ct.WinError(ct.get_last_error())
+    print(f"worker affinity {mask:#x}", flush=True)
+
+
 def measure(options, temp, writer, group, reference):
     prepare = runpy.run_path(str(ROOT/"tests/world-bench.py"))["prepare"]
     binaries = {"base": options.before, "candidate": options.after}
@@ -222,6 +240,8 @@ def main():
     parser.add_argument("--groups", type=int, default=1, help="independently warmed groups with alternating first image")
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--scenes", nargs="+", choices=SCENES, default=list(SCENES))
+    parser.add_argument("--affinity", type=lambda value: int(value, 0),
+                        help="optional Windows CPU mask inherited by both images on hybrid CPUs")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args()
     if options.groups < 1:
@@ -241,6 +261,8 @@ def main():
         run_private([sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:], "--worker"],
                     Path.cwd(), options.out/"run.log", 1800)
         return
+    if options.affinity is not None:
+        restrict_worker(options.affinity)
     from string import Template
     steps = options.task_steps
     PROGRAMS["tasks"] = Template(PROGRAMS["tasks"]).substitute(steps=steps, check=steps+2, total=1000*steps)
