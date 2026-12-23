@@ -21,6 +21,23 @@ import dnc.engine.core.types;
 namespace engine::graphics {
 using namespace detail;
 
+auto select_vulkan_sdr_surface_format(
+  std::span<VulkanSurfaceFormat const>   formats,
+  std::function_ref<bool(std::uint32_t)> supports_blit_dst
+) -> std::optional<VulkanSurfaceFormat> {
+  for (auto candidate: formats) {
+    if (candidate.format == VK_FORMAT_UNDEFINED)
+      candidate = {VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+    if (
+      candidate.color_space == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR
+      && (candidate.format == VK_FORMAT_R8G8B8A8_UNORM || candidate.format == VK_FORMAT_B8G8R8A8_UNORM)
+      && supports_blit_dst(candidate.format)
+    )
+      return candidate;
+  }
+  return std::nullopt;
+}
+
 namespace {
 constexpr auto unavailable   = std::unexpected(error::platform_unavailable);
 constexpr auto bad_handle    = std::unexpected(error::invalid_handle);
@@ -1539,6 +1556,16 @@ struct VulkanBackend::Impl: Device {
     if (!check(get_physical_device_surface_formats_khr(physical, surface, &n, nullptr)) || !n) return false;
     std::vector<VkSurfaceFormatKHR> formats(n);
     if (!check(get_physical_device_surface_formats_khr(physical, surface, &n, formats.data()))) return false;
+    std::vector<VulkanSurfaceFormat> candidates;
+    candidates.reserve(n);
+    for (auto const& f: std::span(formats).first(n))
+      candidates.push_back({static_cast<std::uint32_t>(f.format), static_cast<std::uint32_t>(f.colorSpace)});
+    auto const selected = select_vulkan_sdr_surface_format(candidates, [&](std::uint32_t format) {
+      VkFormatProperties props{};
+      get_physical_device_format_properties(physical, static_cast<VkFormat>(format), &props);
+      return (props.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0;
+    });
+    if (!selected) return false;
     if (!check(get_physical_device_surface_present_modes_khr(physical, surface, &n, nullptr)) || !n) return false;
     std::vector<VkPresentModeKHR> modes(n);
     if (!check(get_physical_device_surface_present_modes_khr(physical, surface, &n, modes.data()))) return false;
@@ -1546,18 +1573,9 @@ struct VulkanBackend::Impl: Device {
     ci.surface       = surface;
     ci.minImageCount = std::max(2u, caps.minImageCount);
     if (caps.maxImageCount) ci.minImageCount = std::min(ci.minImageCount, caps.maxImageCount);
-    for (auto const& f: formats) {
-      if (f.format != rgba && f.format != VK_FORMAT_B8G8R8A8_UNORM && f.format != VK_FORMAT_UNDEFINED) continue;
-      auto const         format = f.format == VK_FORMAT_UNDEFINED ? rgba : f.format;
-      VkFormatProperties props{};
-      get_physical_device_format_properties(physical, format, &props);
-      if (!(props.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) continue;
-      ci.imageFormat     = format;
-      ci.imageColorSpace = f.colorSpace;
-      break;
-    }
-    if (!ci.imageFormat) return false;
-    ci.imageExtent = caps.currentExtent;
+    ci.imageFormat     = static_cast<VkFormat>(selected->format);
+    ci.imageColorSpace = static_cast<VkColorSpaceKHR>(selected->color_space);
+    ci.imageExtent     = caps.currentExtent;
     if (ci.imageExtent.width == std::numeric_limits<std::uint32_t>::max()) {
       ci.imageExtent.width  = std::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width);
       ci.imageExtent.height = std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);

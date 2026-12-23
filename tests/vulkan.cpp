@@ -15,6 +15,35 @@ import dnc.engine.core.types;
 namespace {
 constexpr auto unavailable = 77;
 
+auto sdr_formats() -> bool {
+  using engine::graphics::VulkanSurfaceFormat;
+  using engine::graphics::select_vulkan_sdr_surface_format;
+  constexpr auto rgba = VK_FORMAT_R8G8B8A8_UNORM;
+  constexpr auto bgra = VK_FORMAT_B8G8R8A8_UNORM;
+  constexpr auto srgb = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+  constexpr std::array mixed{
+    VulkanSurfaceFormat{rgba, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT},
+    VulkanSurfaceFormat{bgra, VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT},
+    VulkanSurfaceFormat{rgba, VK_COLOR_SPACE_HDR10_ST2084_EXT},
+    VulkanSurfaceFormat{bgra, srgb},
+    VulkanSurfaceFormat{rgba, srgb}
+  };
+  auto const supported = [](std::uint32_t) { return true; };
+  auto const first = select_vulkan_sdr_surface_format(mixed, supported);
+  if (!first || first->format != bgra || first->color_space != srgb) return false;
+  if (select_vulkan_sdr_surface_format(std::span(mixed).first<3>(), supported)) return false;
+  constexpr std::array any{VulkanSurfaceFormat{VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT}};
+  auto const fallback = select_vulkan_sdr_surface_format(any, supported);
+  if (!fallback || fallback->format != rgba || fallback->color_space != srgb) return false;
+  auto const only_rgba = [](std::uint32_t format) { return format == rgba; };
+  auto const next = select_vulkan_sdr_surface_format(mixed, only_rgba);
+  if (!next || next->format != rgba || next->color_space != srgb) return false;
+  auto const none = [](std::uint32_t) { return false; };
+  return !select_vulkan_sdr_surface_format(any, none)
+      && !select_vulkan_sdr_surface_format(mixed, none)
+      && !select_vulkan_sdr_surface_format({}, supported);
+}
+
 struct Surface {
   VkInstance                instance{};
   VkSurfaceKHR              handle{};
@@ -373,6 +402,7 @@ auto transformed_quad_without_depth_clamp() -> bool {
 }
 
 auto main(int argc, char** argv) -> int {
+  if (!sdr_formats()) return 1;
   Modules modules;
   for (auto const entry: fixtures::entries) modules.push_back(fixtures::translate(fixtures::compile(entry)));
   for (auto const& module: modules)

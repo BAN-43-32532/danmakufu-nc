@@ -820,6 +820,16 @@ auto simulate_d3d11_query_failure_for_test(D3d11Backend& backend) noexcept -> vo
 
 static_assert(render_backend<D3d11Backend>);
 
+struct VulkanSurfaceFormat {
+  std::uint32_t format{};
+  std::uint32_t color_space{};
+};
+
+[[nodiscard]] auto select_vulkan_sdr_surface_format(
+  std::span<VulkanSurfaceFormat const>   formats,
+  std::function_ref<bool(std::uint32_t)> supports_blit_dst
+) -> std::optional<VulkanSurfaceFormat>;
+
 class VulkanBackend {
  public:
   static constexpr std::string_view backend_name     = "vulkan";
