@@ -12,7 +12,8 @@ def chunk(tag, data):
 
 
 folder = Path(sys.argv[1]).resolve()
-assert folder.is_relative_to(Path(__file__).resolve().parents[1]/'build')
+if not folder.is_relative_to(Path(__file__).resolve().parents[1] / 'build'):
+    raise SystemExit('Expected a temporary build directory')
 (folder/'white.png').write_bytes(
     b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR', struct.pack('>2I5B', 2, 2, 8, 6, 0, 0, 0))
     + chunk(b'IDAT', zlib.compress((b'\0'+b'\xff'*8)*2))+chunk(b'IEND', b''))
@@ -61,8 +62,9 @@ assert folder.is_relative_to(Path(__file__).resolve().parents[1]/'build')
 """,encoding='utf-8-sig')
 for backend in ('d3d11','d3d12','vulkan'):
     path=folder/f'geometry-{backend}.bmp'
+    path.unlink(missing_ok=True)
     result=subprocess.run([str(folder/'dnc.exe'),'--headless','--warp-render','--backend='+backend,
-                           '--frames','5','--dump-frame',path.name],cwd=folder,capture_output=True)
+                           '--frames','5','--dump-frame',path.name],cwd=folder,capture_output=True,timeout=120)
     if result.returncode:
         raise RuntimeError(result.stderr.decode(errors='replace'))
     pixels=path.read_bytes()

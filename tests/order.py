@@ -86,7 +86,7 @@ if __name__=='__main__':
         shutil.copyfile(Path(sys.argv[1]),exe)
         trace=folder/'flow.trace'
         subprocess.run(['pwsh','-NoProfile','-File',ROOT/'tests/replay-flow.ps1','-Exe',exe],
-                       env=dict(os.environ,DNC_NO_UPDATE="1",DNH_ORDER_TRACE=str(trace),DNH_ORDER_IDENTITIES=str(trace.with_suffix(".ids")),DNH_ORDER_SEED='12345'),check=True)
+                       env=dict(os.environ,DNC_NO_UPDATE="1",DNH_ORDER_TRACE=str(trace),DNH_ORDER_IDENTITIES=str(trace.with_suffix(".ids")),DNH_ORDER_SEED='12345'),check=True,timeout=300)
         passed.append(compare(trace))
     if not all(passed):
         raise SystemExit('Ordered frame digest mismatch')

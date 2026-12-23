@@ -220,8 +220,8 @@ if __name__ == "__main__":
         assert b"ui_language" not in native and b"script_codepage" not in native
         assert b"auto_update" not in native and b"ignored_update_version" not in native
         for lang, status in (("zh-CN", "清除"), ("ja", "ファイルを削除"), ("en", "Removed")):
-            subprocess.run([target, "--ui_language=" + lang], cwd=tmp, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
-            result = subprocess.check_output([target, "--clear-cache"], cwd=tmp, creationflags=subprocess.CREATE_NO_WINDOW)
+            subprocess.run([target, "--ui_language=" + lang], cwd=tmp, check=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+            result = subprocess.check_output([target, "--clear-cache"], cwd=tmp, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
             assert status in result.decode("utf-8"), result
             print("localized cache status", lang)
     ct.windll.ole32.CoUninitialize()
