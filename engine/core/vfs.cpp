@@ -61,16 +61,19 @@ struct Cursor {
     return n;
   }
 
-  auto string(std::size_t unit) -> std::wstring {
-    auto part = take(number() * unit);
+  auto string(unsigned page) -> std::wstring {
+    auto const unit = page ? 1uz : 2uz;
+    auto       part = take(number() * unit);
     if (!ok || part.empty()) return {};
-    if (unit == 1) {
+    if (page) {
       std::string input(part.size(), '\0');
       std::memcpy(input.data(), part.data(), part.size());
-      auto const page = text::script_codepage() == text::CodepagePreference::cp936 ? 936u : 932u;
-      auto decoded    = text::from_codepage(input, page);
-      if (decoded.empty()) ok = false;
-      return decoded;
+      auto decoded = text::decode_ansi(input, page);
+      if (!decoded || (page == 936 && text::to_codepage(*decoded, page) != input)) {
+        ok = false;
+        return {};
+      }
+      return *std::move(decoded);
     }
     static_assert(sizeof(wchar_t) == 2);
     std::wstring value(part.size() / sizeof(wchar_t), L'\0');
@@ -130,11 +133,11 @@ auto parse_archive(std::wstring const& path, bool& narrow) -> result<std::vector
   }
   if (count > table.bytes.size() / 28) return invalid;
   if (!table.ok) return invalid;
-  auto parse = [&](Cursor rows, std::size_t unit) -> result<std::vector<Entry>> {
+  auto parse = [&](Cursor rows, unsigned page) -> result<std::vector<Entry>> {
     std::vector<Entry> entries;
     for (std::uint32_t i = 0; i < count; ++i) {
       Cursor     record{rows.take(rows.number())};
-      Entry      entry{path, record.string(unit), record.string(unit)};
+      Entry      entry{path, record.string(page), record.string(page)};
       auto const type   = record.number();
       entry.compressed  = type == 1;
       entry.size        = record.number();
@@ -161,10 +164,16 @@ auto parse_archive(std::wstring const& path, bool& narrow) -> result<std::vector
     if (compressed && !rows.bytes.empty()) return invalid;
     return entries;
   };
-  auto wide = parse(table, 2);
+  auto wide = parse(table, 0);
   if (wide) return wide;
-  narrow = true;
-  return parse(table, 1);
+  narrow                = true;
+  // One code page for the complete index. Ambiguous legacy names retain CP932 priority.
+  auto const preference = text::script_codepage();
+  if (preference != text::CodepagePreference::cp936) {
+    auto japanese = parse(table, 932);
+    if (japanese || preference == text::CodepagePreference::cp932) return japanese;
+  }
+  return parse(table, 936);
 }
 }  // namespace
 
@@ -338,8 +347,7 @@ auto FileSystem::resolve(std::wstring const& path, std::wstring_view module) -> 
     };
     auto const folded_target = fold(target);
     auto const folded_prefix = fold(prefix);
-    if (folded_target.starts_with(folded_prefix) && target.size() >= prefix.size())
-      target.erase(0, prefix.size());
+    if (folded_target.starts_with(folded_prefix) && target.size() >= prefix.size()) target.erase(0, prefix.size());
   }
   for (auto const& e: it->second) {
     auto dir = e.directory;

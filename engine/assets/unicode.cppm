@@ -21,6 +21,7 @@ struct DecodedText {
 ) -> result<DecodedText>;
 [[nodiscard]] auto from_utf8(std::string_view text) -> result<std::wstring>;
 [[nodiscard]] auto to_utf8(std::wstring_view text) -> result<std::string>;
+[[nodiscard]] auto decode_ansi(std::string_view input, unsigned page) -> result<std::wstring>;
 [[nodiscard]] auto from_codepage(std::string_view text, unsigned page) -> std::wstring;
 [[nodiscard]] auto to_codepage(std::wstring_view text, unsigned page) -> std::string;
 [[nodiscard]] auto win32_error_message(std::uint32_t code) -> std::wstring;

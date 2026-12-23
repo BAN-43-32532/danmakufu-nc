@@ -50,15 +50,21 @@ auto block(std::string const& s) -> std::string {
   return z;
 }
 
-auto archive(bool compressed, bool ansi = false, bool mixed = false) -> std::string {
+auto archive(
+  bool             compressed,
+  bool             ansi   = false,
+  bool             mixed  = false,
+  std::string_view first  = "\x93\x8c",
+  std::string_view second = "\x93\x8c"
+) -> std::string {
   auto const text = [](std::wstring_view w) {
     auto encoded = word(static_cast<unsigned>(w.size()));
     for (auto byte: std::as_bytes(std::span{w})) encoded.push_back(static_cast<char>(byte));
     return encoded;
   };
-  auto const legacy = word(3) + "\x93\x8c/" + word(6) + "\x90\xbc.txt";
-  auto const a      = ansi ? legacy : text(L"dir/") + text(L"A.txt");
-  auto const b      = ansi && !mixed ? legacy : text(L"alt/") + text(L"A.txt");
+  auto const legacy = [](std::string_view dir) { return word(3) + std::string(dir) + "/" + word(6) + "\x90\xbc.txt"; };
+  auto const a      = ansi ? legacy(first) : text(L"dir/") + text(L"A.txt");
+  auto const b      = ansi && !mixed ? legacy(second) : text(L"alt/") + text(L"A.txt");
   auto const z      = block("packed");
   auto const offset = static_cast<unsigned>(20 + a.size() + b.size() + 40 + (compressed ? 11 : 0));
   auto       table  = word(static_cast<unsigned>(a.size()) + 16) + a + word(0) + word(3) + word(0) + word(offset);
@@ -214,6 +220,21 @@ auto archives(fs::path const& root) -> void {
       gbk_entries && gbk_entries->size() == 1 && (*gbk_entries)[0].directory == L"中/"
       && (*gbk_entries)[0].name == L"文.txt"
     );
+    text::set_script_codepage("auto");
+    auto const ambiguous = vfs::index_archive(gbk_pack.wstring());
+    check(ambiguous && ambiguous->at(0).directory == L"ﾖﾐ/");
+    for (bool compressed: {false, true}) {
+      put(gbk_pack, archive(compressed, true, false, "\xd6\xd0", "\xc1\xfa"));
+      auto const detected = vfs::index_archive(gbk_pack.wstring());
+      check(
+        detected && detected->size() == 2 && (*detected)[0].directory == L"中/" && (*detected)[1].directory == L"龙/"
+      );
+      text::set_script_codepage("cp932");
+      check(!vfs::index_archive(gbk_pack.wstring()));
+      text::set_script_codepage("auto");
+      put(gbk_pack, archive(compressed, true, false, "\x81\x30", "\xc1\xfa"));
+      check(!vfs::index_archive(gbk_pack.wstring()));
+    }
     text::set_script_codepage(
       prev == text::CodepagePreference::cp936 ? "cp936" : prev == text::CodepagePreference::cp932 ? "cp932" : "auto"
     );

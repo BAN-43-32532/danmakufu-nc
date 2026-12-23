@@ -311,6 +311,15 @@ auto split_command_line(std::wstring_view cmd) -> std::optional<std::vector<std:
   return tokens;
 }
 
+auto decode_ansi(std::string_view input, unsigned page) -> result<std::wstring> {
+#ifdef _WIN32
+  return widen(input, page);
+#else
+  (void) page;
+  return from_utf8(input);
+#endif
+}
+
 auto from_codepage(std::string_view text, unsigned page) -> std::wstring {
 #ifdef _WIN32
   return widen_with_flags(text, page, 0).value_or(std::wstring{});
