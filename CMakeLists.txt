@@ -172,7 +172,7 @@ target_sources(dnc_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrappers FILES
  third_party/wrappers/llfio.cppm third_party/wrappers/spdlog.cppm third_party/wrappers/sdl.cppm
  third_party/wrappers/deflate.cppm third_party/wrappers/codecs.cppm
- engine/platform/config_text.cppm engine/platform/config_controls.cppm engine/platform/config_ui.cppm
+ engine/platform/config_text.cppm engine/platform/config_ui.cppm
  engine/graphics/com.cppm engine/graphics/builtin.cppm engine/graphics/vk_instance.cppm engine/graphics/spirv.cppm
  engine/platform/update.cppm engine/sim/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/render_types.cppm engine/stg/actors.cppm engine/stg/data.cppm engine/stg/shots.cppm engine/stg/replay.cppm engine/stg/metadata.cppm engine/stg/controller.cppm
  engine/audio/sound.cppm engine/session/render_session.cppm engine/session/input.cppm 
@@ -280,6 +280,13 @@ foreach(name IN ITEMS audio pacing platform overlay graphics shader vulkan log u
     add_test(NAME ${name} COMMAND ${target})
 endforeach()
 target_link_libraries(dnc_overlay_test PRIVATE SDL3::SDL3-static)
+add_executable(dnc_config_ui_test tests/config_ui.cpp app/config/view.cpp)
+target_include_directories(dnc_config_ui_test SYSTEM PRIVATE third_party/imgui)
+target_link_libraries(dnc_config_ui_test PRIVATE dnc_engine SDL3::SDL3-static imgui)
+target_link_options(dnc_config_ui_test PRIVATE -static-libgcc -static-libstdc++)
+dnc_test_link(dnc_config_ui_test)
+dnc_apply_engine_checks(dnc_config_ui_test)
+add_test(NAME config_ui COMMAND dnc_config_ui_test)
 foreach(name IN ITEMS graphics shader)
     target_sources(dnc_${name}_test PRIVATE FILE_SET pixels TYPE CXX_MODULES FILES tests/pixel.cppm)
 endforeach()
@@ -358,7 +365,8 @@ string(REGEX MATCH "\\*endfile:\n[^\n]+" end_files "${gcc_specs}")
 string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${end_files}")
 file(CONFIGURE OUTPUT dnc.specs CONTENT "@end_files@\n\n" @ONLY)
 target_link_options(dnc_config PRIVATE "$<$<CONFIG:Release>:-Os>")
-target_link_libraries(dnc_config PRIVATE dnc_engine SDL3::SDL3-static winmm comctl32 gdi32 shlwapi)
+target_include_directories(dnc_config SYSTEM PRIVATE third_party/imgui)
+target_link_libraries(dnc_config PRIVATE dnc_engine SDL3::SDL3-static imgui)
 target_compile_definitions(dnc_config PRIVATE WIN32 _WINDOWS UNICODE _UNICODE NOMINMAX)
 target_compile_options(dnc_config PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wshadow;-Wconversion;-Werror>")
 function(dnc_version_resource target description)

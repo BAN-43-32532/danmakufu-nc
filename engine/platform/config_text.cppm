@@ -2,7 +2,7 @@ export module dnc.engine.platform.config_text;
 import std;
 
 export namespace engine::config_text {
-using Text = std::array<std::wstring_view, 3>;
+using Text = std::array<std::string_view, 3>;
 inline constexpr std::string_view languages[]{"en", "zh-CN", "ja"};
 inline constexpr std::string_view encodings[]{"auto", "cp932", "cp936"};
 
@@ -11,192 +11,220 @@ constexpr auto index(auto const& keys, std::string_view value) noexcept -> int {
   return it == std::end(keys) ? 0 : static_cast<int>(it - keys);
 }
 
-inline constexpr Text title{L"Danmakufu: New Classic Config", L"弹幕风：新典 设置", L"Danmakufu: New Classic 設定"};
+inline constexpr Text title{"Danmakufu: New Classic Config", "弹幕风：新典 设置", "Danmakufu: New Classic 設定"};
 inline constexpr Text tabs[]{
-  {  L"Device", L"设备",       L"デバイス"},
-  {L"Graphics", L"图形", L"グラフィックス"},
-  {     L"Key", L"按键",       L"キー設定"},
-  {  L"Option", L"选项",     L"オプション"}
+  {  "Device", "设备",       "デバイス"},
+  {"Graphics", "图形", "グラフィックス"},
+  {     "Key", "按键",       "キー設定"},
+  {  "Option", "选项",     "オプション"}
 };
 inline constexpr Text main[]{
-  {L"Start Game", L"开始游戏", L"ゲーム開始"},
-  {        L"OK",     L"确定",       L"決定"},
-  {    L"Cancel",     L"取消", L"キャンセル"},
-  {  L"Language",     L"语言",       L"言語"}
+  {"Start Game", "开始游戏", "ゲーム開始"},
+  {        "OK",     "确定",       "決定"},
+  {    "Cancel",     "取消", "キャンセル"},
+  {  "Language",     "语言",       "言語"}
 };
 inline constexpr Text device[]{
-  {L"Window Style", L"显示模式",         L"画面モード"},
-  {  L"Fullscreen",     L"全屏",     L"フルスクリーン"},
-  {      L"Window",     L"窗口",         L"ウィンドウ"},
-  { L"Window Size", L"窗口大小",   L"ウィンドウサイズ"},
-  {L"Refresh Rate",   L"刷新率", L"リフレッシュレート"},
-  {    L"Flexible",     L"可变",               L"可変"},
-  {       L"Audio",     L"音频",         L"オーディオ"},
-  {        L"Mute",     L"静音",           L"ミュート"}
+  {"Display Mode", "显示模式",       "画面モード"},
+  {  "Fullscreen",     "全屏",   "フルスクリーン"},
+  {      "Window",     "窗口",       "ウィンドウ"},
+  { "Window Size", "窗口大小", "ウィンドウサイズ"},
+  {  "Frame Rate", "帧率模式",   "フレームレート"},
+  {    "Flexible",     "可变",             "可変"},
+  {       "Audio",     "音频",       "オーディオ"},
+  {        "Mute",     "静音",         "ミュート"}
 };
-inline constexpr Text automatic{L"Auto", L"自动", L"自動"};
+inline constexpr Text automatic{"Auto", "自动", "自動"};
 inline constexpr Text graphics[]{
-  {        L"Backend && Device", L"渲染后端与设备", L"描画方式とデバイス"},
-  automatic,
-  {                    L"VSync",       L"垂直同步",           L"垂直同期"},
-  {                L"GPU Boost",       L"GPU 加速",       L"GPU ブースト"},
-  {L"Visual Quality && Scaling",     L"画质与缩放",     L"画質と拡大縮小"},
-  {                   L"Preset",       L"画质预设",     L"画質プリセット"},
-  {          L"Sprite Sampling",       L"贴图采样",     L"スプライト補間"},
-  {           L"Scaling Filter",       L"画面缩放", L"拡大縮小フィルター"},
-  {              L"CAS Sharpen",       L"CAS 锐化",         L"CAS 鮮鋭化"}
+  {        "Backend & Device", "渲染后端与设备", "描画方式とデバイス"},
+  {                "Renderer",       "渲染后端",         "レンダラー"},
+  {                   "VSync",       "垂直同步",           "垂直同期"},
+  {               "GPU Boost",       "GPU 加速",       "GPU ブースト"},
+  {"Visual Quality & Scaling",     "画质与缩放",     "画質と拡大縮小"},
+  {                  "Preset",       "画质预设",     "画質プリセット"},
+  {         "Sprite Sampling",       "贴图采样",     "スプライト補間"},
+  {          "Scaling Filter",       "画面缩放", "拡大縮小フィルター"},
+  {             "CAS Sharpen",       "CAS 锐化",         "CAS 鮮鋭化"}
 };
 inline constexpr Text gpu[]{
   automatic,
-  {L"High performance",   L"高性能",   L"高性能"},
-  {      L"Integrated", L"集成显卡", L"内蔵 GPU"}
+  {"High Performance",   "高性能",   "高性能"},
+  {      "Integrated", "集成显卡", "内蔵 GPU"}
 };
 inline constexpr Text presets[]{
-  { L"Balanced",     L"平衡",       L"バランス"},
-  {    L"Crisp", L"清晰锐利",       L"くっきり"},
-  {L"HD Smooth", L"高清平滑", L"高精細スムーズ"},
-  {L"Pixel Art", L"像素风格",       L"ドット絵"},
-  {  L"Classic", L"原版兼容",     L"クラシック"},
-  {   L"Custom",   L"自定义",       L"カスタム"}
+  { "Balanced",     "平衡",       "バランス"},
+  {    "Crisp", "清晰锐利",       "くっきり"},
+  {"HD Smooth", "高清平滑", "高精細スムーズ"},
+  {"Pixel Art", "像素风格",       "ドット絵"},
+  {  "Classic", "原版兼容",     "クラシック"},
+  {   "Custom",   "自定义",       "カスタム"}
 };
 inline constexpr Text sampling[]{
-  {L"Linear",   L"线性",     L"線形"},
-  { L"Sharp",   L"锐利", L"シャープ"},
-  { L"Point", L"最近邻",   L"最近傍"}
+  {"Linear",   "线性",     "線形"},
+  { "Sharp",   "锐利", "シャープ"},
+  { "Point", "最近邻",   "最近傍"}
 };
 inline constexpr Text filters[]{
-  {      L"Sharp Bilinear",        L"锐利双线性",       L"シャープバイリニア"},
-  {     L"Integer Nearest",      L"整数倍最近邻",             L"整数倍最近傍"},
-  {L"Edge-Adaptive (EASU)", L"边缘自适应 (EASU)",      L"エッジ適応型 (EASU)"},
-  {     L"Bicubic Lanczos",    L"双三次 Lanczos", L"バイキュービック Lanczos"},
-  {     L"Compat Bilinear",        L"兼容双线性",           L"互換バイリニア"}
+  {      "Sharp Bilinear",         "锐利双线性",       "シャープバイリニア"},
+  {     "Integer Nearest",       "整数倍最近邻",             "整数倍最近傍"},
+  {"Edge-Adaptive (EASU)", "边缘自适应（EASU）",      "エッジ適応型 (EASU)"},
+  {     "Bicubic Lanczos",     "双三次 Lanczos", "バイキュービック Lanczos"},
+  {     "Compat Bilinear",         "兼容双线性",           "互換バイリニア"}
 };
 inline constexpr Text columns[]{
-  {  L"Action", L"操作",       L"操作"},
-  {L"Keyboard", L"键盘", L"キーボード"},
-  { L"Gamepad", L"手柄",     L"パッド"}
+  {  "Action", "操作",       "操作"},
+  {"Keyboard", "键盘", "キーボード"},
+  { "Gamepad", "手柄",     "パッド"}
 };
 inline constexpr Text actions[]{
-  {     L"Left",       L"左",         L"左"},
-  {    L"Right",       L"右",         L"右"},
-  {       L"Up",       L"上",         L"上"},
-  {     L"Down",       L"下",         L"下"},
-  {  L"Confirm",     L"确认",       L"決定"},
-  {   L"Cancel",     L"取消", L"キャンセル"},
-  {     L"Shot",     L"射击",   L"ショット"},
-  {    L"Spell",     L"符卡",     L"スペル"},
-  {L"Slow Move", L"低速移动",   L"低速移動"},
-  {   L"User 1", L"自定义 1", L"ユーザー 1"},
-  {   L"User 2", L"自定义 2", L"ユーザー 2"},
-  {    L"Pause",     L"暂停",     L"ポーズ"}
+  {     "Left",       "左",         "左"},
+  {    "Right",       "右",         "右"},
+  {       "Up",       "上",         "上"},
+  {     "Down",       "下",         "下"},
+  {  "Confirm",     "确认",       "決定"},
+  {   "Cancel",     "取消", "キャンセル"},
+  {     "Shot",     "射击",   "ショット"},
+  {    "Spell",     "符卡",     "スペル"},
+  {"Slow Move", "低速移动",   "低速移動"},
+  {   "User 1", "自定义 1", "ユーザー 1"},
+  {   "User 2", "自定义 2", "ユーザー 2"},
+  {    "Pause",     "暂停",     "ポーズ"}
 };
-inline constexpr Text no_pad{L"(none)", L"（无）", L"（なし）"};
+inline constexpr Text no_pad{"(none)", "（无）", "（なし）"};
 inline constexpr Text options[]{
-  {             L"Show Log Window",       L"显示日志窗口",            L"ログウィンドウを表示"},
-  {               L"Save Log File",       L"保存日志文件",              L"ログファイルを保存"},
-  {           L"Hide Mouse Cursor",       L"隐藏鼠标指针",            L"マウスカーソルを隠す"},
-  {L"Check for updates on startup",     L"启动时检查更新",              L"起動時に更新を確認"},
-  {  L"Disable IME in Game Window", L"屏蔽游戏窗口输入法", L"ゲームウィンドウで IME を無効化"}
+  {             "Show Log Window",       "显示日志窗口",            "ログウィンドウを表示"},
+  {               "Save Log File",       "保存日志文件",              "ログファイルを保存"},
+  {          "Hide Mouse Pointer",       "隐藏鼠标指针",            "マウスカーソルを隠す"},
+  {"Check for Updates on Startup",     "启动时检查更新",              "起動時に更新を確認"},
+  {  "Disable IME in Game Window", "屏蔽游戏窗口输入法", "ゲームウィンドウで IME を無効化"}
 };
-inline constexpr Text maintenance[]{
-  {                                                                                L"Script Encoding",                                                                                       L"脚本编码",                                                                           L"スクリプト文字コード"},
-  {                                                                              L"Cache Maintenance",                                                                                       L"缓存管理",                                                                                 L"キャッシュ管理"},
-  {                                                                               L"Precompile Cache",                                                                                     L"预编译缓存",                                                                                 L"事前コンパイル"},
-  {                                                                                    L"Clear Cache",                                                                                       L"清除缓存",                                                                                 L"キャッシュ削除"},
-  {L"Downloads: <a href=\"https://lenen.vip/dnc\">lenen.vip/dnc</a>  |  "
-L"<a href=\"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\">GitHub Releases</a>", L"下载：<a href=\"https://lenen.vip/dnc\">lenen.vip/dnc</a>  |  "
- L"<a href=\"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\">GitHub Releases</a>", L"ダウンロード：<a href=\"https://lenen.vip/dnc\">lenen.vip/dnc</a>  |  "
- L"<a href=\"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\">GitHub Releases</a>"       }
+inline constexpr Text gpu_label{"GPU", "图形设备", "GPU"};
+inline constexpr Text fxaa{"FXAA Anti-Aliasing", "FXAA 抗锯齿", "FXAA アンチエイリアス"};
+inline constexpr Text rates[]{
+  {"1/1 (Normal)", "1/1（正常）", "1/1（通常）"},
+  {         "1/2",         "1/2",         "1/2"},
+  {         "1/3",         "1/3",         "1/3"},
+  device[5]
 };
 inline constexpr Text pages[]{
   automatic,
-  {L"Shift-JIS (CP932)", L"Shift-JIS (CP932)", L"Shift-JIS (CP932)"},
-  {      L"GBK (CP936)",       L"GBK (CP936)",       L"GBK (CP936)"}
+  {"Shift-JIS (CP932)", "Shift-JIS（CP932）", "Shift-JIS（CP932）"},
+  {      "GBK (CP936)",       "GBK（CP936）",       "GBK（CP936）"}
+};
+inline constexpr Text display{"Display", "显示", "画面"};
+inline constexpr Text general{"General", "常规", "一般"};
+inline constexpr Text pad{"Gamepad", "手柄设备", "ゲームパッド"};
+inline constexpr Text bind_hint{
+  "Select a row, then press a key or gamepad button.",
+  "选择一行后，按下键盘或手柄按键。",
+  "行を選び、キーかゲームパッドのボタンを押してください。"
+};
+inline constexpr Text reset{"Defaults", "恢复默认", "初期設定"};
+inline constexpr Text reset_tab{"Reset This Tab", "恢复本页默认", "このタブを初期化"};
+inline constexpr Text reset_all{"Reset All", "恢复全部默认", "すべて初期化"};
+inline constexpr Text maintenance[]{
+  { "Script Encoding",   "脚本编码", "スクリプト文字コード"},
+  {"Cache Management",   "缓存管理",       "キャッシュ管理"},
+  {"Precompile Cache", "预编译缓存",       "事前コンパイル"},
+  {     "Clear Cache",   "清除缓存",       "キャッシュ削除"},
+  {        "Working…",    "处理中…",              "処理中…"}
+};
+inline constexpr Text downloads{"Downloads:", "下载：", "ダウンロード："};
+inline constexpr Text github{"GitHub Releases", "GitHub 发布页", "GitHub リリース"};
+inline constexpr Text save_error{
+  "Could not save settings. Check write access to config.dat and dnc_config.dat.",
+  "无法保存设置，请检查 config.dat 和 dnc_config.dat 的写入权限。",
+  "設定を保存できません。config.dat と dnc_config.dat の書き込み権限を確認してください。"
+};
+inline constexpr Text start_error{"Could not start the game.", "无法启动游戏。", "ゲームを起動できません。"};
+inline constexpr Text link_error{
+  "Could not open the download page.",
+  "无法打开下载页面。",
+  "ダウンロードページを開けません。"
+};
+inline constexpr Text cache_error{
+  "Cache operation failed. Check the executable and cache directories.",
+  "缓存操作失败，请检查执行程序与缓存目录。",
+  "キャッシュ処理に失敗しました。実行ファイルとキャッシュフォルダーを確認してください。"
+};
+// Keep stdout compatible with existing launchers even when window copy changes.
+inline constexpr Text cli_cache_error{
+  "Check the executable and cache directories.",
+  "缓存操作失败，请检查执行器和缓存目录。",
+  "実行ファイルとキャッシュフォルダーを確認してください。"
+};
+inline constexpr Text complete{"Precompile complete", "预编译完成", "事前コンパイル完了"};
+inline constexpr Text partial{"Precompile partially failed", "预编译部分失败", "事前コンパイルが一部失敗"};
+inline constexpr Text empty_cache{
+  "No compilable scripts or shaders found.",
+  "未找到可编译的脚本或着色器。",
+  "コンパイル可能なスクリプトやシェーダーがありません。"
 };
 
+inline constexpr Text cli_empty_cache{
+  empty_cache[0],
+  "未找到可编译的脚本或着色器",
+  "コンパイル可能なスクリプトやシェーダーがありません"
+};
+enum class Report : std::uint8_t { window, cli };
+
 struct CacheResult {
-  bool                        success{};
-  std::array<std::wstring, 3> status;
+  bool                       success{};
+  std::array<std::string, 3> status;
 
   static auto message(Text const& values) -> CacheResult {
     return {
-      false, {std::wstring(values[0]), std::wstring(values[1]), std::wstring(values[2])}
+      false, {std::string(values[0]), std::string(values[1]), std::string(values[2])}
     };
   }
 
-  static auto cleared(unsigned files, unsigned long long bytes, unsigned failures) -> CacheResult {
+  static auto cleared(unsigned files, unsigned long long bytes, unsigned failures, Report report = Report::window)
+    -> CacheResult {
+    auto zh = std::format(
+      "清除 {} 个缓存文件，释放 {} 字节，失败 {}{}", files, bytes, failures, report == Report::cli ? "" : " 项。"
+    );
     return {
       !failures,
-      {L"Removed "
-         + std::to_wstring(files)
-         + L" files, freed "
-         + std::to_wstring(bytes)
-         + L" bytes, "
-         + std::to_wstring(failures)
-         + L" failed.",
-                L"清除 "
-         + std::to_wstring(files)
-         + L" 个缓存文件，释放 "
-         + std::to_wstring(bytes)
-         + L" 字节，失败 "
-         + std::to_wstring(failures),
-                L""
-         + std::to_wstring(files)
-         + L" ファイルを削除、"
-         + std::to_wstring(bytes)
-         + L" バイト解放、失敗 "
-         + std::to_wstring(failures)
-         + L" 件"}
+      {std::format("Removed {} files, freed {} bytes, {} failed.", files, bytes, failures),
+                std::move(zh),
+                std::format("{} ファイルを削除、{} バイト解放、失敗 {} 件", files, bytes, failures)}
     };
   }
 
-  static auto compiled(bool ok, auto const& s, std::wstring_view first) -> CacheResult {
-    auto const images = s.compiled + s.loaded;
-    auto       result = message(
-      ok ? Text{L"Precompile complete", L"预编译完成", L"事前コンパイル完了"}
-         : Text{L"Precompile partially failed", L"预编译部分失败", L"事前コンパイルが一部失敗"}
-    );
+  static auto compiled(bool ok, auto const& s, std::string_view first, Report report = Report::window) -> CacheResult {
+    auto result        = message(ok ? complete : partial);
     result.success     = ok;
     auto& [en, zh, ja] = result.status;
     if (ok && s.warnings) {
-      en += L" (warnings: " + std::to_wstring(s.warnings) + L")";
-      zh += L"（含 " + std::to_wstring(s.warnings) + L" 条告警）";
-      ja += L"（警告 " + std::to_wstring(s.warnings) + L" 件）";
+      en += std::format(" (warnings: {})", s.warnings);
+      zh += std::format("（含 {} 条告警）", s.warnings);
+      ja += std::format("（警告 {} 件）", s.warnings);
     }
-    en += L"  Scripts "
-        + std::to_wstring(s.scripts)
-        + L"  Shaders "
-        + std::to_wstring(s.shaders)
-        + L"  Native images "
-        + std::to_wstring(images);
-    zh += L"  脚本 "
-        + std::to_wstring(s.scripts)
-        + L"  着色器 "
-        + std::to_wstring(s.shaders)
-        + L"  原生映像 "
-        + std::to_wstring(images);
-    ja += L"  スクリプト "
-        + std::to_wstring(s.scripts)
-        + L"  シェーダー "
-        + std::to_wstring(s.shaders)
-        + L"  ネイティブイメージ "
-        + std::to_wstring(images);
+    // Offline tools consume the historical two-space field separators.
+    bool const cli    = report == Report::cli;
+    auto const line   = cli ? "  " : "\n";
+    auto const sep    = cli ? "  " : " / ";
+    auto const images = s.compiled + s.loaded;
+    en += std::format("{}Scripts {}{}Shaders {}{}Native images {}", line, s.scripts, sep, s.shaders, sep, images);
+    zh += std::format("{}脚本 {}{}着色器 {}{}原生映像 {}", line, s.scripts, sep, s.shaders, sep, images);
+    ja += std::format(
+      "{}スクリプト {}{}シェーダー {}{}ネイティブイメージ {}", line, s.scripts, sep, s.shaders, sep, images
+    );
     if (ok) {
-      en += L"  Skipped fragments " + std::to_wstring(s.fragments);
-      zh += L"  跳过片段 " + std::to_wstring(s.fragments);
-      ja += L"  スキップした断片 " + std::to_wstring(s.fragments);
+      en += std::format("{}Skipped fragments {}", sep, s.fragments);
+      zh += std::format("{}跳过片段 {}", sep, s.fragments);
+      ja += std::format("{}スキップした断片 {}", sep, s.fragments);
     } else {
-      en += L"  Failures " + std::to_wstring(s.errors);
-      zh += L"  失败 " + std::to_wstring(s.errors);
-      ja += L"  失敗 " + std::to_wstring(s.errors);
+      en += std::format("{}Failures {}", sep, s.errors);
+      zh += std::format("{}失败 {}", sep, s.errors);
+      ja += std::format("{}失敗 {}", sep, s.errors);
       if (!first.empty()) {
-        en.append(L"  First: ").append(first);
-        zh.append(L"  首项：").append(first);
-        ja.append(L"  最初のエラー：").append(first);
+        en += std::format("{}First: {}", line, first);
+        zh += std::format("{}首项：{}", line, first);
+        ja += std::format("{}最初のエラー：{}", line, first);
       } else if (!s.scripts && !s.shaders) {
-        en += L"  No compilable scripts or shaders found.";
-        zh += L"  未找到可编译的脚本或着色器";
-        ja += L"  コンパイル可能なスクリプトやシェーダーがありません";
+        for (auto [i, msg]: result.status | std::views::enumerate)
+          msg.append(line).append((cli ? cli_empty_cache : empty_cache)[static_cast<std::size_t>(i)]);
       }
     }
     return result;

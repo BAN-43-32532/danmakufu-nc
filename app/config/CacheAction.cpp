@@ -1,9 +1,10 @@
 #include <cstddef>
-#include <process.h>
+#include <SDL3/SDL_thread.h>
 #include <windows.h>
 import std;
 import dnc.engine.core.types;
 #include "CacheAction.hpp"
+#include "console.hpp"
 import dnc.engine.assets.unicode;
 import dnc.engine.core.diag;
 
@@ -24,7 +25,7 @@ bool recognized(std::wstring_view name, bool shader) {
   return name.size() == 16 && name.find_first_not_of(L"0123456789abcdef") == name.npos;
 }
 
-auto clear(std::wstring const& base) -> CacheResult {
+auto clear(std::wstring const& base, ui::Report report) -> CacheResult {
   unsigned           removed = 0, failures = 0;
   unsigned long long bytes = 0;
   for (bool shader: {false, true}) {
@@ -82,7 +83,7 @@ auto clear(std::wstring const& base) -> CacheResult {
     CloseHandle(pin);
     if (!keep && !RemoveDirectoryW(dir.c_str()) && GetLastError() != ERROR_DIR_NOT_EMPTY) ++failures;
   }
-  return CacheResult::cleared(removed, bytes, failures);
+  return CacheResult::cleared(removed, bytes, failures, report);
 }
 
 struct Handle {
@@ -100,41 +101,14 @@ struct Handle {
 };
 }  // namespace
 
-bool emit_line(DWORD stream, std::string_view s) {
-  std::string lines;
-  for (char ch: s) {
-    if (ch == '\n') lines += '\r';
-    lines += ch;
-  }
-  return emit_bytes(stream, lines);
-}
-
-bool emit_bytes(DWORD stream, std::string_view s) {
-  auto h = GetStdHandle(stream);
-  if (!h || h == INVALID_HANDLE_VALUE) return true;
-  while (!s.empty()) {
-    DWORD wrote{};
-    if (
-      !WriteFile(h, s.data(), static_cast<DWORD>(std::min<std::size_t>(s.size(), MAXDWORD)), &wrote, nullptr) || !wrote
-    )
-      return false;
-    s.remove_prefix(wrote);
-  }
-  return true;
-}
-
-static CacheResult cache_action(bool compile, int page) {
-  auto const error = CacheResult::message(
-    {L"Check the executable and cache directories.",
-     L"缓存操作失败，请检查执行器和缓存目录。",
-     L"実行ファイルとキャッシュフォルダーを確認してください。"}
-  );
+static CacheResult cache_action(bool compile, int page, ui::Report report) {
+  auto const   error = CacheResult::message(report == ui::Report::cli ? ui::cli_cache_error : ui::cache_error);
   std::wstring dir(32768, L'\0');
   auto const   length = GetModuleFileNameW(nullptr, dir.data(), DWORD(dir.size()));
   if (!length || length >= dir.size()) return error;
   dir.resize(dir.find_last_of(L"\\/", length) + 1);
   if (dir.empty()) return error;
-  if (!compile) return clear(dir);
+  if (!compile) return clear(dir, report);
   auto         exe  = dir + L"dnc.exe";
   std::wstring args = L"\"" + exe + L"\" --precompile . --simd=auto";
   args             += std::array{L" --codepage=auto", L" --codepage=cp932", L" --codepage=cp936"}[page];
@@ -152,7 +126,16 @@ static CacheResult cache_action(bool compile, int page) {
   startup.hStdInput                      = null.h;
   PROCESS_INFORMATION pi{};
   if (!CreateProcessW(
-        engine::io::extended_path(exe).c_str(), args.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &startup, &pi
+        engine::io::extended_path(exe).c_str(),
+        args.data(),
+        nullptr,
+        nullptr,
+        TRUE,
+        CREATE_NO_WINDOW,
+        nullptr,
+        dir.c_str(),
+        &startup,
+        &pi
       ))
     return error;
   Handle process{pi.hProcess}, thread{pi.hThread};
@@ -181,59 +164,51 @@ static CacheResult cache_action(bool compile, int page) {
     }
   }
   if (!summary) return error;
-  auto const&  s       = *summary;
-  bool const   success = !code && !s.errors && !first && (s.scripts || s.shaders);
-  std::wstring detail;
+  auto const& s       = *summary;
+  bool const  success = !code && !s.errors && !first && (s.scripts || s.shaders);
+  std::string detail;
   if (first) {
-    if (!emit_line(STD_ERROR_HANDLE, format_diagnostic_line(*first) + "\n")) return error;
+    if (report == ui::Report::cli && !desktop::emit_error(format_diagnostic_line(*first) + "\n")) return error;
     auto name = first->path.substr(first->path.find_last_of("\\/") + 1);
-    detail    = engine::text::from_utf8(name + " (" + first->message + ")").value_or(L"?");
+    detail    = name + " (" + first->message + ")";
   }
-  return CacheResult::compiled(success, s, detail);
+  return CacheResult::compiled(success, s, detail, report);
 }
 
 struct CacheJob::State {
-  State(State const&)                 = delete;
-  State(State&&)                      = delete;
-  State&      operator=(State const&) = delete;
-  State&      operator=(State&&)      = delete;
-  CacheResult result;
-  HANDLE      worker{};
-  bool        compile{};
-  int         page{};
+  struct Join {
+    void operator()(SDL_Thread* thread) const noexcept { SDL_WaitThread(thread, nullptr); }
+  };
 
-  State(bool value, int index): compile(value), page(index) {
-    worker = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, run, this, 0, nullptr));
-  }
+  bool                              compile;
+  int                               page;
+  ui::Report                        report;
+  CacheResult                       result{};
+  std::unique_ptr<SDL_Thread, Join> worker{};
 
-  static unsigned __stdcall run(void* context) {
-    auto& state  = *static_cast<State*>(context);
-    state.result = cache_action(state.compile, state.page);
+  static int SDLCALL run(void* context) {
+    auto& job  = *static_cast<State*>(context);
+    job.result = cache_action(job.compile, job.page, job.report);
     return 0;
-  }
-
-  ~State() {
-    if (worker) {
-      WaitForSingleObject(worker, INFINITE);
-      CloseHandle(worker);
-    }
   }
 };
 
 CacheJob::CacheJob()  = default;
 CacheJob::~CacheJob() = default;
 
-bool CacheJob::start(bool compile, int page) {
+bool CacheJob::start(bool compile, int page, ui::Report report) {
   if (busy() || page < 0 || page >= std::ssize(ui::encodings)) return false;
-  auto job = std::make_unique<State>(compile, page);
+  auto job = std::make_unique<State>(compile, page, report);
+  job->worker.reset(SDL_CreateThread(State::run, "dnc cache", job.get()));
   if (!job->worker) return false;
   state_ = std::move(job);
   return true;
 }
 
 bool CacheJob::poll(CacheResult& out) {
-  if (!busy() || WaitForSingleObject(state_->worker, 0) != WAIT_OBJECT_0) return false;
-  auto complete = std::move(state_);
-  out           = std::move(complete->result);
+  if (!state_ || SDL_GetThreadState(state_->worker.get()) != SDL_THREAD_COMPLETE) return false;
+  state_->worker.reset();
+  out = std::move(state_->result);
+  state_.reset();
   return true;
 }
