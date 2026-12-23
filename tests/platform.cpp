@@ -8,6 +8,10 @@
 #include <imm.h>
 
 import std;
+import dnc.engine.platform.config_ui;
+import dnc.engine.core.config;
+import dnc.engine.core.record;
+import dnc.engine.assets.unicode;
 import dnc.engine.session.render_session;
 import dnc.engine.platform;
 
@@ -28,6 +32,111 @@ auto check(bool condition, std::source_location where = std::source_location::cu
   if (condition) return;
   std::print(stderr, "platform check failed at {}:{:d}\n", where.file_name(), where.line());
   std::exit(1);
+}
+
+auto configuration() -> void {
+  using namespace engine::config_ui;
+  namespace fs = std::filesystem;
+  static_assert(resolve_theme(2, true, "light") == ThemeMode::high_contrast);
+  static_assert(resolve_theme(1, false, "dark") == ThemeMode::dark);
+  static_assert(resolve_theme(2, false, "light") == ThemeMode::light);
+  static_assert(resolve_theme(2, false, "auto") == ThemeMode::dark);
+  static_assert(resolve_theme(0, false) == ThemeMode::light);
+  static_assert(resolve_theme(2, false, "unknown") == ThemeMode::dark);
+  constexpr auto light = palette_for(ThemeMode::light), dark = palette_for(ThemeMode::dark),
+                 high = palette_for(ThemeMode::high_contrast);
+  static_assert(light.text < light.window_bg && dark.text > dark.window_bg && dark.panel_bg != light.panel_bg);
+  static_assert(high.window_bg == 0 && high.text == 0xffffff && high.accent == 0xffff00);
+  check(localized_key_name(14, Language::zh_cn) == "退格" && localized_key_name(0x70, Language::en) == "Kana");
+  check(
+    localized_key_name(0x94, Language::ja) == "半角/全角" && localized_key_name(0x52, Language::ja) == "テンキー 0"
+  );
+  for (auto [id, scan]: scan_table | std::views::enumerate) {
+    if (!scan) continue;
+    for (auto language: {Language::en, Language::zh_cn, Language::ja}) {
+      auto label = localized_key_name(static_cast<int>(id), language);
+      auto wide  = engine::text::from_utf8(label);
+      check(wide && !label.empty() && !label.ends_with(' '));
+      if (language != Language::ja) {
+        check(!label.contains("変換") && !label.contains("漢字"));
+        check(std::ranges::none_of(*wide, [](wchar_t c) { return c >= 0x3040 && c <= 0x30ff; }));
+      }
+    }
+  }
+  auto dir =
+    fs::current_path() / std::format("config-ui-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+  check(fs::create_directory(dir));
+  engine::config::Configuration cfg(dir.wstring());
+  auto                          model      = ConfigModel::from_configuration(cfg);
+  model.graphics["ui_language"]            = "ja";
+  model.graphics["ignored_update_version"] = "1.0.0";
+  model.graphics["mute"]                   = "1";
+  model.mode_screen                        = 0;
+  model.size_window                        = 2;
+  model.fps_type                           = 3;
+  model.pad_index                          = 2;
+  model.log_window                         = true;
+  model.log_file                           = true;
+  model.mouse_visible                      = false;
+  model.graphics["auto_update"]            = "0";
+  model.graphics["script_codepage"]        = "cp932";
+  model.graphics["disable_ime"]            = "0";
+  model.graphics["backend"]                = "d3d11";
+  model.graphics["gpu"]                    = "integrated";
+  model.graphics["vsync"]                  = "1";
+  model.graphics["gpu_boost"]              = "0";
+  engine::presentation::apply_visual_preset(model.graphics, engine::presentation::VisualPreset::hd_smooth);
+  check(model.capture_key(1, 0x1d) && model.capture_pad(1, 2, 19));
+  check(
+    !model.capture_key(12, 1) && !model.capture_key(0, -1) && !model.capture_key(0, 256) && !model.capture_key(0, 0)
+  );
+  check(
+    !model.capture_pad(1, -1, 0)
+    && !model.capture_pad(1, 4, 0)
+    && !model.capture_pad(1, 0, 20)
+    && !model.capture_pad(12, 0, 1)
+  );
+  model.apply_to(cfg);
+  auto round = ConfigModel::from_configuration(cfg);
+  check(
+    round.graphics == model.graphics && round.keys[1].get_key_code() == 0x1d && round.keys[1].get_pad_button() == 19
+  );
+  check(round.pad_index == 2 && round.keys[1].get_pad_index() == 2 && round.size_window == 2 && round.log_file);
+  auto page = model;
+  page.reset_tab(ConfigTab::graphics);
+  check(
+    page.graphics.at("mute") == "1" && page.log_window && page.pad_index == 2 && page.graphics.at("backend") == "auto"
+  );
+  page.reset_tab(ConfigTab::device);
+  check(
+    page.graphics.at("mute") == "0"
+    && page.log_window
+    && page.pad_index == 2
+    && page.mode_screen == 1
+    && !page.fps_type
+    && !page.size_window
+  );
+  page.reset_tab(ConfigTab::key);
+  check(page.log_file && page.graphics.at("disable_ime") == "0" && !page.pad_index);
+  page.reset_tab(ConfigTab::option);
+  check(!page.log_file && !page.log_window && page.mouse_visible && !fs::exists(dir / "config.dat"));
+  round.reset_all();
+  auto expected                      = engine::config::defaults();
+  expected["ui_language"]            = "ja";
+  expected["ignored_update_version"] = "1.0.0";
+  check(round.graphics == expected && page.graphics == expected);
+  for (auto const& [a, b]: std::views::zip(round.keys, engine::input::defaults))
+    check(
+      a.get_key_code() == b.get_key_code()
+      && a.get_pad_button() == b.get_pad_button()
+      && a.get_pad_index() == b.get_pad_index()
+    );
+  check(cfg.save_config_file());
+  engine::record::RecordBuffer legacy, custom;
+  check(legacy.read_from_file((dir / "config.dat").wstring()) && legacy.get_entry_count() == 10);
+  check(custom.read_from_file((dir / "dnc_config.dat").wstring()));
+  for (auto const& key: expected | std::views::keys) check(!legacy.is_exists(key) && custom.is_exists(key));
+  check(fs::remove(dir / "config.dat") && fs::remove(dir / "dnc_config.dat") && fs::remove(dir));
 }
 
 auto timing() -> void {
@@ -461,6 +570,7 @@ auto main(int argc, char** argv) -> int {
     gamepad();
     return 0;
   }
+  configuration();
   timing();
   input();
 }

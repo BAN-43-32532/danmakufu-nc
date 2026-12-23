@@ -49,6 +49,8 @@ class Configuration {
   [[nodiscard]] bool load_config_file();
   [[nodiscard]] bool save_config_file(bool graphics_only = false);
 
+  [[nodiscard]] auto keys() const noexcept -> auto const& { return keys_; }
+
   [[nodiscard]] auto key(int id) noexcept -> input::VirtualKey* {
     return id >= 0 && std::cmp_less(id, keys_.size()) ? &keys_[static_cast<unsigned>(id)] : nullptr;
   }

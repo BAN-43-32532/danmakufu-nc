@@ -1,5 +1,6 @@
 export module dnc.engine.graphics.overlay;
 import std;
+export import dnc.engine.graphics.imgui_host;
 import dnc.engine.core.pacing;
 import dnc.vendor.sdl;
 import dnc.engine.core.types;
@@ -34,10 +35,7 @@ struct Info {
   }
 };
 
-struct Stats {
-  std::uint64_t frames{}, uploads{};
-  std::size_t   draws{}, filtered{};
-};
+using Stats = imgui::Stats;
 enum class Panel : std::uint8_t { events, info };
 
 class Overlay {

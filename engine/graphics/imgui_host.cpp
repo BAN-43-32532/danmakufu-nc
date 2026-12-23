@@ -1,0 +1,247 @@
+module;
+#include <cstddef>
+#include <imgui.h>
+#include <SDL3/SDL.h>
+
+module dnc.engine.graphics.imgui_host;
+import std;
+
+namespace engine::imgui {
+namespace gfx = graphics;
+
+namespace {
+using Clock = std::chrono::steady_clock;
+
+auto key(SDL_Scancode code) -> ImGuiKey {
+  if (code >= SDL_SCANCODE_A && code <= SDL_SCANCODE_Z)
+    return static_cast<ImGuiKey>(ImGuiKey_A + (code - SDL_SCANCODE_A));
+  if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_9)
+    return static_cast<ImGuiKey>(ImGuiKey_1 + (code - SDL_SCANCODE_1));
+  if (code >= SDL_SCANCODE_F1 && code <= SDL_SCANCODE_F12)
+    return static_cast<ImGuiKey>(ImGuiKey_F1 + (code - SDL_SCANCODE_F1));
+  switch (code) {
+  case SDL_SCANCODE_0        : return ImGuiKey_0;
+  case SDL_SCANCODE_TAB      : return ImGuiKey_Tab;
+  case SDL_SCANCODE_RETURN   : return ImGuiKey_Enter;
+  case SDL_SCANCODE_ESCAPE   : return ImGuiKey_Escape;
+  case SDL_SCANCODE_SPACE    : return ImGuiKey_Space;
+  case SDL_SCANCODE_DELETE   : return ImGuiKey_Delete;
+  case SDL_SCANCODE_BACKSPACE: return ImGuiKey_Backspace;
+  case SDL_SCANCODE_UP       : return ImGuiKey_UpArrow;
+  case SDL_SCANCODE_DOWN     : return ImGuiKey_DownArrow;
+  case SDL_SCANCODE_LEFT     : return ImGuiKey_LeftArrow;
+  case SDL_SCANCODE_RIGHT    : return ImGuiKey_RightArrow;
+  case SDL_SCANCODE_HOME     : return ImGuiKey_Home;
+  case SDL_SCANCODE_END      : return ImGuiKey_End;
+  case SDL_SCANCODE_PAGEUP   : return ImGuiKey_PageUp;
+  case SDL_SCANCODE_PAGEDOWN : return ImGuiKey_PageDown;
+  case SDL_SCANCODE_LCTRL    : return ImGuiKey_LeftCtrl;
+  case SDL_SCANCODE_RCTRL    : return ImGuiKey_RightCtrl;
+  case SDL_SCANCODE_LSHIFT   : return ImGuiKey_LeftShift;
+  case SDL_SCANCODE_RSHIFT   : return ImGuiKey_RightShift;
+  case SDL_SCANCODE_LALT     : return ImGuiKey_LeftAlt;
+  case SDL_SCANCODE_RALT     : return ImGuiKey_RightAlt;
+  case SDL_SCANCODE_LGUI     : return ImGuiKey_LeftSuper;
+  case SDL_SCANCODE_RGUI     : return ImGuiKey_RightSuper;
+  case SDL_SCANCODE_INSERT   : return ImGuiKey_Insert;
+  case SDL_SCANCODE_KP_ENTER : return ImGuiKey_KeypadEnter;
+  default                    : return ImGuiKey_None;
+  }
+}
+
+auto upload(ImDrawData& data, auto& gpu, bool rebuilt, Stats& stats) -> status {
+  for (auto* t: *data.Textures) {
+    if (t->Status == ImTextureStatus_Destroyed) continue;
+    if (!rebuilt && t->Status == ImTextureStatus_OK) continue;
+    if (!rebuilt && t->TexID != ImTextureID_Invalid) {
+      auto expired = gpu.destroy_texture(std::bit_cast<gfx::TextureHandle>(t->TexID));
+      if (!expired) return expired;
+    }
+    t->SetTexID(ImTextureID_Invalid);
+    if (t->Status == ImTextureStatus_WantDestroy) {
+      t->SetStatus(ImTextureStatus_Destroyed);
+      continue;
+    }
+    auto tex = gpu.create_texture(
+      t->Width,
+      t->Height,
+      gfx::pixel_format::rgba8_unorm,
+      std::as_bytes(std::span(t->Pixels, static_cast<std::size_t>(t->GetSizeInBytes())))
+    );
+    if (!tex) return std::unexpected(tex.error());
+    t->SetTexID(std::bit_cast<ImTextureID>(*tex));
+    t->SetStatus(ImTextureStatus_OK);
+    ++stats.uploads;
+  }
+  return {};
+}
+
+// The viewport supplies the hardware clip. Express pixel coordinates relative to its origin.
+auto convert(ImDrawData const& data, int width, int height, gfx::RenderTargetHandle target) -> gfx::RenderFrame {
+  gfx::RenderFrame frame;
+  for (auto const* list: data.CmdLists)
+    for (auto const& cmd: list->CmdBuffer) {
+      if (cmd.UserCallback || !cmd.ElemCount) continue;
+      auto const& clip = cmd.ClipRect;
+      int         x = std::max(0, int(clip.x - data.DisplayPos.x)), y = std::max(0, int(clip.y - data.DisplayPos.y));
+      int         right  = std::min(width, int(clip.z - data.DisplayPos.x)),
+                  bottom = std::min(height, int(clip.w - data.DisplayPos.y));
+      if (x >= right || y >= bottom) continue;
+      auto& pass          = frame.passes.emplace_back();
+      pass.target         = target;
+      pass.clear.enabled  = false;
+      pass.viewport       = {x, y, right, bottom};
+      pass.logical_width  = float(right - x);
+      pass.logical_height = float(bottom - y);
+      auto& draw          = pass.draws.emplace_back();
+      draw.texture        = std::bit_cast<gfx::TextureHandle>(cmd.GetTexID());
+      draw.blend          = gfx::blend_mode::alpha;
+      draw.sampler        = gfx::sampler_mode::linear_clamp;
+      draw.vertices.reserve(cmd.ElemCount);
+      for (unsigned i = 0; i < cmd.ElemCount; ++i) {
+        auto const& v = list->VtxBuffer[int(cmd.VtxOffset + list->IdxBuffer[int(cmd.IdxOffset + i)])];
+        auto        c = v.col;
+        draw.vertices.push_back(
+          {v.pos.x - data.DisplayPos.x - float(x),
+           v.pos.y - data.DisplayPos.y - float(y),
+           0,
+           v.uv.x,
+           v.uv.y,
+           (c & 0xff00ff00u) | ((c & 255u) << 16u) | ((c >> 16u) & 255u)}
+        );
+      }
+    }
+  return frame;
+}
+}  // namespace
+
+struct Host::State {
+  ImGuiContext*     context = ImGui::CreateContext();
+  Clock::time_point last    = Clock::now();
+  std::uint64_t     generation{};
+  std::string       clipboard;
+  int               width{}, height{};
+  float             mouse_scale{1};
+
+  State() {
+    ImGui::SetCurrentContext(context);
+    auto& io        = ImGui::GetIO();
+    io.IniFilename  = nullptr;
+    io.LogFilename  = nullptr;
+    io.BackendFlags = int(
+      unsigned(io.BackendFlags)
+      | unsigned(ImGuiBackendFlags_RendererHasTextures)
+      | unsigned(ImGuiBackendFlags_RendererHasVtxOffset)
+    );
+    auto& platform                       = ImGui::GetPlatformIO();
+    platform.Platform_ClipboardUserData  = this;
+    platform.Platform_SetClipboardTextFn = [](ImGuiContext*, char const* text) { SDL_SetClipboardText(text); };
+    platform.Platform_GetClipboardTextFn = [](ImGuiContext*) -> char const* {
+      auto& self     = *static_cast<State*>(ImGui::GetPlatformIO().Platform_ClipboardUserData);
+      auto* text     = SDL_GetClipboardText();
+      self.clipboard = text ? text : "";
+      SDL_free(text);
+      return self.clipboard.c_str();
+    };
+    // Dynamic glyphs come from the first font with coverage, including Japanese-only kanji.
+    ImFontConfig font;
+    auto         add = [&](std::string const& path) {
+      SDL_PathInfo info{};
+      if (!SDL_GetPathInfo(path.c_str(), &info) || !io.Fonts->AddFontFromFileTTF(path.c_str(), 16, &font)) return false;
+      font.MergeMode = true;
+      return true;
+    };
+    if (auto const* windows = SDL_getenv("WINDIR")) {
+      auto load = [&](char const* name) { return add(std::format("{}/Fonts/{}", windows, name)); };
+      if (!load("msyh.ttc")) load("simsun.ttc");
+      if (!load("YuGothR.ttc") && !load("meiryo.ttc")) load("msgothic.ttc");
+      load("segoeui.ttf");
+    } else {
+      if (!add("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"))
+        add("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc");
+      add("/System/Library/Fonts/PingFang.ttc");
+      add("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc");
+    }
+    if (!font.MergeMode) io.Fonts->AddFontDefault();
+  }
+
+  ~State() { ImGui::DestroyContext(context); }
+};
+
+Host::Host(): state_(std::make_unique<State>()) {}
+
+Host::~Host() = default;
+
+void Host::activate() const noexcept { ImGui::SetCurrentContext(state_->context); }
+
+auto Host::event(SDL_Event const& e) -> bool {
+  activate();
+  auto& io = ImGui::GetIO();
+  switch (e.type) {
+  case SDL_EVENT_WINDOW_FOCUS_LOST  :
+  case SDL_EVENT_WINDOW_FOCUS_GAINED: io.AddFocusEvent(e.type == SDL_EVENT_WINDOW_FOCUS_GAINED); return false;
+  case SDL_EVENT_TEXT_INPUT         : io.AddInputCharactersUTF8(e.text.text); return io.WantTextInput;
+  case SDL_EVENT_KEY_UP             :
+  case SDL_EVENT_KEY_DOWN           : {
+    auto k = key(e.key.scancode);
+    io.AddKeyEvent(ImGuiMod_Ctrl, (e.key.mod & SDL_KMOD_CTRL) != 0);
+    io.AddKeyEvent(ImGuiMod_Shift, (e.key.mod & SDL_KMOD_SHIFT) != 0);
+    io.AddKeyEvent(ImGuiMod_Alt, (e.key.mod & SDL_KMOD_ALT) != 0);
+    io.AddKeyEvent(ImGuiMod_Super, (e.key.mod & SDL_KMOD_GUI) != 0);
+    if (k != ImGuiKey_None) io.AddKeyEvent(k, e.type == SDL_EVENT_KEY_DOWN);
+    return io.WantCaptureKeyboard && e.type == SDL_EVENT_KEY_DOWN;
+  }
+  case SDL_EVENT_MOUSE_MOTION:
+    io.AddMousePosEvent(e.motion.x * state_->mouse_scale, e.motion.y * state_->mouse_scale);
+    return io.WantCaptureMouse;
+  case SDL_EVENT_MOUSE_BUTTON_DOWN:
+  case SDL_EVENT_MOUSE_BUTTON_UP  : {
+    auto button = e.button.button;
+    int  n      = button == SDL_BUTTON_LEFT   ? 0
+                : button == SDL_BUTTON_RIGHT  ? 1
+                : button == SDL_BUTTON_MIDDLE ? 2
+                                              : int(button) - 1;
+    io.AddMousePosEvent(e.button.x * state_->mouse_scale, e.button.y * state_->mouse_scale);
+    if (n >= 0 && n < 5) io.AddMouseButtonEvent(n, e.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+    return io.WantCaptureMouse && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+  }
+  case SDL_EVENT_MOUSE_WHEEL: {
+    float sign = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.f : 1.f;
+    io.AddMouseWheelEvent(e.wheel.x * sign, e.wheel.y * sign);
+    return io.WantCaptureMouse;
+  }
+  default: return false;
+  }
+}
+
+void Host::begin(Display display) {
+  auto const [width, height, density] = display;
+  activate();
+  auto& s        = *state_;
+  s.width        = width;
+  s.height       = height;
+  s.mouse_scale  = density;
+  auto& io       = ImGui::GetIO();
+  io.DisplaySize = {float(width), float(height)};
+  auto now       = Clock::now();
+  io.DeltaTime   = std::clamp(std::chrono::duration<float>(now - s.last).count(), .001f, .25f);
+  s.last         = now;
+  ImGui::NewFrame();
+}
+
+auto Host::submit(presentation::Output& output, Stats& stats, gfx::RenderTargetHandle target) -> status {
+  activate();
+  ImGui::Render();
+  auto& s    = *state_;
+  auto& data = *ImGui::GetDrawData();
+  return output.visit([&](auto& gpu) -> status {
+    auto updated = upload(data, gpu, s.generation != output.generation(), stats);
+    if (!updated) return updated;
+    s.generation = output.generation();
+    auto frame   = convert(data, s.width, s.height, target);
+    stats.draws  = frame.passes.size();
+    if (frame.passes.empty()) return {};
+    return gpu.submit(frame);
+  });
+}
+}  // namespace engine::imgui

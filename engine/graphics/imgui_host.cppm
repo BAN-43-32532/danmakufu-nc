@@ -1,0 +1,31 @@
+export module dnc.engine.graphics.imgui_host;
+import std;
+import dnc.vendor.sdl;
+import dnc.engine.core.types;
+import dnc.engine.session.presentation;
+
+export namespace engine::imgui {
+struct Stats {
+  std::uint64_t frames{}, uploads{};
+  std::size_t   draws{}, filtered{};
+};
+
+struct Display {
+  int   width{}, height{};
+  float density{1};
+};
+
+class Host {
+  struct State;
+  std::unique_ptr<State> state_;
+
+ public:
+  Host();
+  ~Host();
+  void               activate() const noexcept;
+  auto               event(SDL_Event const& event) -> bool;
+  void               begin(Display display);
+  [[nodiscard]] auto submit(presentation::Output& output, Stats& stats, graphics::RenderTargetHandle target = {})
+    -> status;
+};
+}  // namespace engine::imgui

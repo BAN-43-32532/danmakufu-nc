@@ -94,109 +94,18 @@ void style(float scale) {
   value.FontScaleDpi                                   = scale;
   ImGui::GetStyle()                                    = value;
 }
-
-auto key(SDL_Scancode code) -> ImGuiKey {
-  if (code >= SDL_SCANCODE_A && code <= SDL_SCANCODE_Z)
-    return static_cast<ImGuiKey>(ImGuiKey_A + (code - SDL_SCANCODE_A));
-  if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_9)
-    return static_cast<ImGuiKey>(ImGuiKey_1 + (code - SDL_SCANCODE_1));
-  switch (code) {
-  case SDL_SCANCODE_0        : return ImGuiKey_0;
-  case SDL_SCANCODE_TAB      : return ImGuiKey_Tab;
-  case SDL_SCANCODE_RETURN   : return ImGuiKey_Enter;
-  case SDL_SCANCODE_ESCAPE   : return ImGuiKey_Escape;
-  case SDL_SCANCODE_SPACE    : return ImGuiKey_Space;
-  case SDL_SCANCODE_DELETE   : return ImGuiKey_Delete;
-  case SDL_SCANCODE_BACKSPACE: return ImGuiKey_Backspace;
-  case SDL_SCANCODE_UP       : return ImGuiKey_UpArrow;
-  case SDL_SCANCODE_DOWN     : return ImGuiKey_DownArrow;
-  case SDL_SCANCODE_LEFT     : return ImGuiKey_LeftArrow;
-  case SDL_SCANCODE_RIGHT    : return ImGuiKey_RightArrow;
-  case SDL_SCANCODE_HOME     : return ImGuiKey_Home;
-  case SDL_SCANCODE_END      : return ImGuiKey_End;
-  case SDL_SCANCODE_PAGEUP   : return ImGuiKey_PageUp;
-  case SDL_SCANCODE_PAGEDOWN : return ImGuiKey_PageDown;
-  default                    : return ImGuiKey_None;
-  }
-}
-
-auto upload(ImDrawData& data, auto& gpu, bool rebuilt, Stats& stats) -> status {
-  for (auto* t: *data.Textures) {
-    if (t->Status == ImTextureStatus_Destroyed) continue;
-    if (!rebuilt && t->Status == ImTextureStatus_OK) continue;
-    if (!rebuilt && t->TexID != ImTextureID_Invalid) {
-      auto expired = gpu.destroy_texture(std::bit_cast<gfx::TextureHandle>(t->TexID));
-      if (!expired) return expired;
-    }
-    t->SetTexID(ImTextureID_Invalid);
-    if (t->Status == ImTextureStatus_WantDestroy) {
-      t->SetStatus(ImTextureStatus_Destroyed);
-      continue;
-    }
-    auto tex = gpu.create_texture(
-      t->Width,
-      t->Height,
-      gfx::pixel_format::rgba8_unorm,
-      std::as_bytes(std::span(t->Pixels, static_cast<std::size_t>(t->GetSizeInBytes())))
-    );
-    if (!tex) return std::unexpected(tex.error());
-    t->SetTexID(std::bit_cast<ImTextureID>(*tex));
-    t->SetStatus(ImTextureStatus_OK);
-    ++stats.uploads;
-  }
-  return {};
-}
-
-// The viewport supplies the hardware clip. Express pixel coordinates relative to its origin.
-auto convert(ImDrawData const& data, int width, int height, gfx::RenderTargetHandle target) -> gfx::RenderFrame {
-  gfx::RenderFrame frame;
-  for (auto const* list: data.CmdLists)
-    for (auto const& cmd: list->CmdBuffer) {
-      if (cmd.UserCallback || !cmd.ElemCount) continue;
-      auto const& clip = cmd.ClipRect;
-      int         x = std::max(0, int(clip.x - data.DisplayPos.x)), y = std::max(0, int(clip.y - data.DisplayPos.y));
-      int         right  = std::min(width, int(clip.z - data.DisplayPos.x)),
-                  bottom = std::min(height, int(clip.w - data.DisplayPos.y));
-      if (x >= right || y >= bottom) continue;
-      auto& pass          = frame.passes.emplace_back();
-      pass.target         = target;
-      pass.clear.enabled  = false;
-      pass.viewport       = {x, y, right, bottom};
-      pass.logical_width  = float(right - x);
-      pass.logical_height = float(bottom - y);
-      auto& draw          = pass.draws.emplace_back();
-      draw.texture        = std::bit_cast<gfx::TextureHandle>(cmd.GetTexID());
-      draw.blend          = gfx::blend_mode::alpha;
-      draw.sampler        = gfx::sampler_mode::linear_clamp;
-      draw.vertices.reserve(cmd.ElemCount);
-      for (unsigned i = 0; i < cmd.ElemCount; ++i) {
-        auto const& v = list->VtxBuffer[int(cmd.VtxOffset + list->IdxBuffer[int(cmd.IdxOffset + i)])];
-        auto        c = v.col;
-        draw.vertices.push_back(
-          {v.pos.x - data.DisplayPos.x - float(x),
-           v.pos.y - data.DisplayPos.y - float(y),
-           0,
-           v.uv.x,
-           v.uv.y,
-           (c & 0xff00ff00u) | ((c & 255u) << 16u) | ((c >> 16u) & 255u)}
-        );
-      }
-    }
-  return frame;
-}
 }  // namespace
 
 struct Overlay::State {
-  ImGuiContext*                                     context = ImGui::CreateContext();
-  Clock::time_point                                 start = Clock::now(), last = start;
+  imgui::Host                                       host;
+  Clock::time_point                                 start = Clock::now();
   std::array<log::Ring::Entry, log::Ring::capacity> records;
-  std::uint64_t                                     cursor{}, first{}, generation{};
+  std::uint64_t                                     cursor{}, first{};
   std::array<bool, 5>                               enabled{false, true, true, true, true};
   bool                                              scroll = true, refresh = true;
   std::optional<Panel>                              requested;
   ImGuiTextFilter                                   filter;
-  std::string                                       clipboard;
-  float                                             scale{}, mouse_scale = 1;
+  float                                             scale{};
 
   struct Line {
     std::uint64_t id;
@@ -204,37 +113,6 @@ struct Overlay::State {
   };
 
   std::vector<Line> lines;
-
-  State() {
-    ImGui::SetCurrentContext(context);
-    auto& io        = ImGui::GetIO();
-    io.IniFilename  = nullptr;
-    io.LogFilename  = nullptr;
-    io.BackendFlags = int(
-      unsigned(io.BackendFlags)
-      | unsigned(ImGuiBackendFlags_RendererHasTextures)
-      | unsigned(ImGuiBackendFlags_RendererHasVtxOffset)
-    );
-    auto& platform                       = ImGui::GetPlatformIO();
-    platform.Platform_ClipboardUserData  = this;
-    platform.Platform_SetClipboardTextFn = [](ImGuiContext*, char const* text) { SDL_SetClipboardText(text); };
-    platform.Platform_GetClipboardTextFn = [](ImGuiContext*) -> char const* {
-      auto& self     = *static_cast<State*>(ImGui::GetPlatformIO().Platform_ClipboardUserData);
-      auto* text     = SDL_GetClipboardText();
-      self.clipboard = text ? text : "";
-      SDL_free(text);
-      return self.clipboard.c_str();
-    };
-    if (auto const* windows = SDL_getenv("WINDIR")) {
-      for (auto name: {"msyh.ttc", "msgothic.ttc", "meiryo.ttc", "simsun.ttc", "segoeui.ttf"}) {
-        auto         path = std::format("{}/Fonts/{}", windows, name);
-        SDL_PathInfo info{};
-        if (SDL_GetPathInfo(path.c_str(), &info) && io.Fonts->AddFontFromFileTTF(path.c_str(), 16)) break;
-      }
-    }
-  }
-
-  ~State() { ImGui::DestroyContext(context); }
 
   void update(log::Ring const& ring) {
     auto old = cursor;
@@ -403,7 +281,7 @@ void Overlay::show(bool open) {
   if (!ring_ || visible_ == open) return;
   visible_ = open;
   if (visible_ && !state_) state_ = std::make_unique<State>();
-  ImGui::SetCurrentContext(state_->context);
+  state_->host.activate();
   if (!visible_) {
     ImGui::GetIO().ClearEventsQueue();
     ImGui::GetIO().ClearInputKeys();
@@ -421,7 +299,7 @@ void Overlay::show(bool open) {
 
 void Overlay::select(Panel panel, std::string_view filter) {
   if (!visible_) return;
-  ImGui::SetCurrentContext(state_->context);
+  state_->host.activate();
   state_->requested = panel;
   auto& buf         = state_->filter.InputBuf;
   auto  count       = std::min(filter.size(), sizeof(buf) - 1);
@@ -437,46 +315,9 @@ auto Overlay::event(SDL_Event const& e) -> bool {
     return true;
   }
   if (!visible_) return false;
-  ImGui::SetCurrentContext(state_->context);
-  auto& io = ImGui::GetIO();
-  switch (e.type) {
-  case SDL_EVENT_WINDOW_FOCUS_LOST:
-  case SDL_EVENT_WINDOW_FOCUS_GAINED:
-    io.AddFocusEvent(e.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
-    if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
-      if (auto* window = SDL_GetWindowFromID(e.window.windowID)) SDL_StartTextInput(window);
-    return false;
-  case SDL_EVENT_TEXT_INPUT: io.AddInputCharactersUTF8(e.text.text); return io.WantTextInput;
-  case SDL_EVENT_KEY_UP    :
-  case SDL_EVENT_KEY_DOWN  : {
-    auto k = key(e.key.scancode);
-    io.AddKeyEvent(ImGuiMod_Ctrl, (e.key.mod & SDL_KMOD_CTRL) != 0);
-    io.AddKeyEvent(ImGuiMod_Shift, (e.key.mod & SDL_KMOD_SHIFT) != 0);
-    io.AddKeyEvent(ImGuiMod_Alt, (e.key.mod & SDL_KMOD_ALT) != 0);
-    if (k != ImGuiKey_None) io.AddKeyEvent(k, e.type == SDL_EVENT_KEY_DOWN);
-    return io.WantCaptureKeyboard && e.type == SDL_EVENT_KEY_DOWN;
-  }
-  case SDL_EVENT_MOUSE_MOTION:
-    io.AddMousePosEvent(e.motion.x * state_->mouse_scale, e.motion.y * state_->mouse_scale);
-    return io.WantCaptureMouse;
-  case SDL_EVENT_MOUSE_BUTTON_DOWN:
-  case SDL_EVENT_MOUSE_BUTTON_UP  : {
-    auto button = e.button.button;
-    int  n      = button == SDL_BUTTON_LEFT   ? 0
-                : button == SDL_BUTTON_RIGHT  ? 1
-                : button == SDL_BUTTON_MIDDLE ? 2
-                                              : int(button) - 1;
-    io.AddMousePosEvent(e.button.x * state_->mouse_scale, e.button.y * state_->mouse_scale);
-    if (n >= 0 && n < 5) io.AddMouseButtonEvent(n, e.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
-    return io.WantCaptureMouse && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-  }
-  case SDL_EVENT_MOUSE_WHEEL: {
-    float sign = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.f : 1.f;
-    io.AddMouseWheelEvent(e.wheel.x * sign, e.wheel.y * sign);
-    return io.WantCaptureMouse;
-  }
-  default: return false;
-  }
+  if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
+    if (auto* window = SDL_GetWindowFromID(e.window.windowID)) SDL_StartTextInput(window);
+  return state_->host.event(e);
 }
 
 auto Overlay::render(presentation::Output& output, int width, int height, float dpi, gfx::RenderTargetHandle target)
@@ -484,25 +325,20 @@ auto Overlay::render(presentation::Output& output, int width, int height, float 
   stats_.draws = 0;
   if (!visible_ || !output.active() || width <= 0 || height <= 0) return {};
   auto& s = *state_;
-  ImGui::SetCurrentContext(s.context);
-  auto& io       = ImGui::GetIO();
-  io.DisplaySize = {float(width), float(height)};
-  if (auto* window = SDL_GetKeyboardFocus()) s.mouse_scale = SDL_GetWindowPixelDensity(window);
-  auto now     = Clock::now();
-  io.DeltaTime = std::clamp(std::chrono::duration<float>(now - s.last).count(), .001f, .25f);
-  s.last       = now;
+  s.host.activate();
+  auto* window = SDL_GetKeyboardFocus();
   dpi          = std::max(dpi, 1.f);
   if (s.scale != dpi) {
     style(dpi);
     s.scale = dpi;
   }
-  ImGui::NewFrame();
+  s.host.begin({width, height, window ? SDL_GetWindowPixelDensity(window) : 1.f});
   ++stats_.frames;
   ImGui::SetNextWindowPos({8, 8}, ImGuiCond_FirstUseEver);
   ImGui::SetNextWindowSize(
     {std::min(float(width - 16), 800 * dpi), std::min(float(height - 16), 540 * dpi)}, ImGuiCond_FirstUseEver
   );
-  ImGui::SetNextWindowSizeConstraints({220, 170}, io.DisplaySize);
+  ImGui::SetNextWindowSizeConstraints({220, 170}, ImGui::GetIO().DisplaySize);
   bool open = true;
   info_     = false;
   if (ImGui::Begin("Logger", &open) && ImGui::BeginTabBar("Panels")) {
@@ -522,20 +358,11 @@ auto Overlay::render(presentation::Output& output, int width, int height, float 
     ImGui::EndTabBar();
   }
   ImGui::End();
-  ImGui::Render();
   if (!open) {
+    ImGui::EndFrame();
     show(false);
     return {};
   }
-  auto& data = *ImGui::GetDrawData();
-  return output.visit([&](auto& gpu) -> status {
-    auto updated = upload(data, gpu, s.generation != output.generation(), stats_);
-    if (!updated) return updated;
-    s.generation = output.generation();
-    auto frame   = convert(data, width, height, target);
-    stats_.draws = frame.passes.size();
-    if (frame.passes.empty()) return {};
-    return gpu.submit(frame);
-  });
+  return s.host.submit(output, stats_, target);
 }
 }  // namespace engine::overlay

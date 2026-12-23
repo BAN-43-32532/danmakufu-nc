@@ -141,7 +141,7 @@ add_library(imgui STATIC third_party/imgui/imgui.cpp third_party/imgui/imgui_dra
 set_target_properties(imgui PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 target_compile_options(imgui PRIVATE -fno-exceptions "$<$<CONFIG:Release>:-Os>")
 target_compile_definitions(imgui PRIVATE IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS)
-set_property(SOURCE engine/graphics/overlay.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${PROJECT_SOURCE_DIR}/third_party/imgui")
+set_property(SOURCE engine/graphics/overlay.cpp engine/graphics/imgui_host.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${PROJECT_SOURCE_DIR}/third_party/imgui")
 # Refuse new build and test runs below the project volume reserve.
 set(space_guard "${PROJECT_SOURCE_DIR}/tools/check-space.py")
 add_custom_target(dnc_space_check
@@ -172,7 +172,7 @@ target_sources(dnc_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrappers FILES
  third_party/wrappers/llfio.cppm third_party/wrappers/spdlog.cppm third_party/wrappers/sdl.cppm
  third_party/wrappers/deflate.cppm third_party/wrappers/codecs.cppm
- engine/platform/config_text.cppm engine/platform/config_controls.cppm
+ engine/platform/config_text.cppm engine/platform/config_controls.cppm engine/platform/config_ui.cppm
  engine/graphics/com.cppm engine/graphics/builtin.cppm engine/graphics/vk_instance.cppm engine/graphics/spirv.cppm
  engine/platform/update.cppm engine/sim/world.cppm engine/session/session.cppm engine/session/content.cppm engine/session/render_types.cppm engine/stg/actors.cppm engine/stg/data.cppm engine/stg/shots.cppm engine/stg/replay.cppm engine/stg/metadata.cppm engine/stg/controller.cppm
  engine/audio/sound.cppm engine/session/render_session.cppm engine/session/input.cppm 
@@ -186,7 +186,7 @@ target_sources(dnc_engine
  engine/core/config.cppm engine/platform/input_map.cppm engine/core/utility.cppm engine/core/record.cppm
  engine/core/runtime.cppm engine/assets/text.cppm engine/graphics/shader_state.cppm engine/assets/elfreina.cppm engine/script/file.cppm engine/session/preload.cppm engine/session/presentation.cppm
  engine/script/native.cppm engine/script/script.cppm engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/sim/ecs.cppm engine/simd/simd.cppm engine/core/pacing.cppm engine/core/callback.cppm engine/core/types.cppm engine/core/vfs.cppm engine/core/jobs.cppm engine/core/log.cppm engine/core/diag.cppm engine/assets/unicode.cppm engine/audio/limiter.cppm engine/audio/audio.cppm engine/core/core.cppm
- engine/platform/order.cppm engine/platform/platform.cppm engine/core/math.cppm engine/assets/mesh.cppm engine/assets/image.cppm engine/graphics/graphics.cppm engine/graphics/overlay.cppm
+ engine/platform/order.cppm engine/platform/platform.cppm engine/core/math.cppm engine/assets/mesh.cppm engine/assets/image.cppm engine/graphics/graphics.cppm engine/graphics/overlay.cppm engine/graphics/imgui_host.cppm
  engine/graphics/shader.cppm
  PRIVATE third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/platform/update.cpp engine/script/native.cpp engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/core/elementary.cpp engine/sim/ecs.cpp engine/sim/collision.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/assets/mesh.cpp engine/core/vfs.cpp engine/core/jobs.cpp engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp engine/assets/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/order.cpp engine/platform/dialog.cpp engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
@@ -206,7 +206,7 @@ target_sources(dnc_engine
         engine/session/vfs_host.cpp
         engine/session/dx_objects.cpp
         engine/core/config.cpp engine/platform/input_map.cpp engine/core/utility.cpp engine/core/record.cpp
-        engine/session/render_objects.cpp engine/script/client.cpp engine/core/runtime.cpp engine/assets/layout.cpp engine/graphics/shader_state.cpp engine/assets/elfreina.cpp engine/stg/session.cpp engine/script/file.cpp engine/session/scene.cpp engine/session/geometry.cpp engine/session/render_session.cpp engine/session/preload.cpp engine/assets/image.cpp engine/graphics/probe.cpp engine/graphics/overlay.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/assets/text.cpp engine/graphics/shader.cpp
+        engine/session/render_objects.cpp engine/script/client.cpp engine/core/runtime.cpp engine/assets/layout.cpp engine/graphics/shader_state.cpp engine/assets/elfreina.cpp engine/stg/session.cpp engine/script/file.cpp engine/session/scene.cpp engine/session/geometry.cpp engine/session/render_session.cpp engine/session/preload.cpp engine/assets/image.cpp engine/graphics/probe.cpp engine/graphics/overlay.cpp engine/graphics/imgui_host.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/assets/text.cpp engine/graphics/shader.cpp
         engine/graphics/spirv.cpp engine/graphics/shader_cache.cpp engine/graphics/shader_validate.cpp)
 target_include_directories(dnc_engine SYSTEM PRIVATE third_party/xsimd/include)
 set(isa_scalar -fno-tree-vectorize)
