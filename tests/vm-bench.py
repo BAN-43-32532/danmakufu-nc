@@ -4,6 +4,7 @@ import csv
 import hashlib
 import os
 from pathlib import Path
+import random
 import re
 import runpy
 import shutil
@@ -65,9 +66,8 @@ def execute(folder, executable, scene, mode, isa, jit, steps):
     return subprocess.run(args, cwd=folder, capture_output=True, env=env, timeout=150)
 
 
-def measure(options, temp, writer):
+def measure(options, temp, writer, group, reference):
     prepare = runpy.run_path(str(ROOT/"tests/world-bench.py"))["prepare"]
-    reference = {}
     binaries = {"base": options.before, "candidate": options.after}
 
     def sample(scene, version, mode, iteration=0, isa="avx2", jit="sync"):
@@ -94,7 +94,7 @@ def measure(options, temp, writer):
         data = folder/"script/th_hsob/data"
         if game == "hsob" and data.exists():
             shutil.rmtree(data)
-        tag = f"{scene}-{version}-{jit}-{isa}-{mode}-{iteration}"
+        tag = f"g{group}-{scene}-{version}-{jit}-{isa}-{mode}-{iteration}"
         raw = result.stdout+result.stderr
         (options.out/(tag+".log")).write_bytes(raw)
         result.check_returncode()
@@ -106,7 +106,8 @@ def measure(options, temp, writer):
         if frames and f"stage_frames={frames} ".encode() not in state:
             raise ValueError((tag, state))
         fields = dict(re.findall(r"\b(\w+)=([\d.]+)", raw.decode("utf8", "replace")))
-        writer.writerow([scene, version, jit, isa, mode, iteration, *[fields.get(k,"") for k in METRICS]])
+        writer.writerow([group, scene, version, jit, isa, mode, iteration, *[fields.get(k,"") for k in METRICS],
+                         hashlib.sha256(state).hexdigest()])
         print(tag, fields["elapsed_ms"], flush=True)
 
     scenes = options.scenes
@@ -116,10 +117,10 @@ def measure(options, temp, writer):
             sample(scene, version, "detail")
             sample(scene, version, "detail", jit="off")
     for i in range(options.rounds):
-        start = i % len(scenes)
+        start = (i + group) % len(scenes)
         for scene in scenes[start:]+scenes[:start]:
             versions = list(binaries)
-            if (i+scenes.index(scene)) % 2:
+            if (i + group + scenes.index(scene)) % 2:
                 versions.reverse()
             for version in versions:
                 sample(scene, version, "run", i)
@@ -131,26 +132,70 @@ def measure(options, temp, writer):
                         *sorted(temp.glob("*/cache-"+version))], check=True)
 
 
+def paired_summary(rows, scene, mode):
+    # Resample entire AB or BA pairs within each independently warmed group.
+    pairs = {}
+    for row in rows:
+        if row["scene"] == scene and row["mode"] == mode:
+            key = int(row["group"]), int(row["round"])
+            pair = pairs.setdefault(key, {})
+            if row["version"] in pair:
+                raise ValueError(f"duplicate measurement {key}")
+            pair[row["version"]] = int(row["elapsed_ms"])
+    strata = {}
+    groups = {}
+    for (group, _), pair in pairs.items():
+        if set(pair) != {"base", "candidate"} or min(pair.values()) <= 0:
+            raise ValueError(f"incomplete or invalid pair {pair}")
+        a, b = pair["base"], pair["candidate"]
+        strata.setdefault((group, next(iter(pair))), []).append(100 * (b / a - 1))
+        groups.setdefault(group, []).append((a, b))
+    if len(strata) != 2 * len(groups) or len({len(v) for v in strata.values()}) != 1:
+        raise ValueError("unbalanced AB/BA groups")
+    median = statistics.median
+    rng = random.Random(12345)
+    samples = sorted(median(x for v in strata.values() for x in rng.choices(v, k=len(v)))
+                     for _ in range(20000))
+    deltas = [x for v in strata.values() for x in v]
+    changes = []
+    for group, observations in sorted(groups.items()):
+        a, b = map(median, zip(*observations))
+        changes.append(100 * (b / a - 1))
+        yield [scene, mode, group, len(observations), a, b, round(changes[-1], 4), "", "", "", ""]
+    a, b = map(median, zip(*(pair for v in groups.values() for pair in v)))
+    passed = (mode == "run" and len(groups) == 2 and all(len(v) == 12 for v in groups.values())
+              and max(changes) < 0 and samples[19499] < 0)
+    yield [scene, mode, "all", len(pairs), a, b, round(100 * (b / a - 1), 4), round(median(deltas), 4),
+           round(samples[500], 4), round(samples[19499], 4), passed if mode == "run" else ""]
+
+
 def summarize(out):
     with (out/"rounds.csv").open(newline="") as file:
         rows = list(csv.DictReader(file))
     with (out/"dispatch.csv").open("w", newline="") as file:
         writer = csv.writer(file)
-        writer.writerow(["scene", "version", "off", "sync", "native", "dispatch_reduction_pct", "native_share_pct"])
+        writer.writerow(["group", "scene", "version", "off", "sync", "native", "dispatch_reduction_pct", "native_share_pct"])
         for row in rows:
             if row["mode"] != "detail" or row["jit"] != "sync":
                 continue
             scene, version = row["scene"], row["version"]
             counts = []
             for jit in ("off", "sync"):
-                details = (out/f"{scene}-{version}-{jit}-avx2-detail-0.log").read_bytes()
+                details = (out/f"g{row['group']}-{scene}-{version}-{jit}-avx2-detail-0.log").read_bytes()
                 counts.append(sum(map(int, re.findall(rb"^op \d+ count=(\d+)", details, re.MULTILINE))))
             off, sync = counts
             entries = int(row["entries"])
             if not off or not sync:
                 raise ValueError(f"Missing dispatch counts for {scene} ({version})")
-            writer.writerow([scene, version, off, sync, entries,
+            writer.writerow([row["group"], scene, version, off, sync, entries,
                              round(100*(1-sync/off), 3), round(100*entries/sync, 3)])
+    with (out/"paired.csv").open("w", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(["scene", "mode", "group", "pairs", "before", "after", "change_pct",
+                         "paired_median_pct", "lower_pct", "upper_pct", "run_gate"])
+        for scene in dict.fromkeys(row["scene"] for row in rows):
+            for mode in ("run", "profile"):
+                writer.writerows(paired_summary(rows, scene, mode))
     with (out/"medians.csv").open("w", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(["scene", "mode", "metric", "before", "after", "change_pct"])
@@ -174,10 +219,13 @@ def main():
     parser.add_argument("after", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--task-steps", type=int, default=1000)
+    parser.add_argument("--groups", type=int, default=1, help="independently warmed groups with alternating first image")
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--scenes", nargs="+", choices=SCENES, default=list(SCENES))
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args()
+    if options.groups < 1:
+        parser.error("groups must be positive")
     if options.rounds <= 0 or options.rounds % 2:
         parser.error("choose an even number of rounds to balance AB and BA")
     if not 1 <= options.task_steps <= 100000:
@@ -200,10 +248,14 @@ def main():
     options.after = options.after.resolve(strict=True)
     options.out = options.out.resolve(strict=True)
     os.chdir(ROOT)
-    with tempfile.TemporaryDirectory(dir=ROOT/"build") as temp, (options.out/"rounds.csv").open("w",newline="") as file:
+    reference = {}
+    with (options.out/"rounds.csv").open("w",newline="") as file:
         writer = csv.writer(file)
-        writer.writerow(["scene","version","jit","isa","mode","round", *METRICS])
-        measure(options, Path(temp), writer)
+        writer.writerow(["group","scene","version","jit","isa","mode","round", *METRICS, "state_sha256"])
+        for group in range(options.groups):
+            with tempfile.TemporaryDirectory(dir=ROOT/"build") as temp:
+                measure(options, Path(temp), writer, group, reference)
+            file.flush()
     summarize(options.out)
 
 
