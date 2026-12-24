@@ -510,17 +510,19 @@ void update_items(auto& collection, auto& entries, auto& player, auto& objects, 
   return !forbidden && (data == nullptr || !data->is_final_spell());
 }
 
-[[nodiscard]] bool live_endpoint(collision::OwnerRef owner, auto* world, auto slots, auto attached, auto resolve) {
+[[nodiscard]] bool
+live_endpoint(collision::OwnerRef owner, auto* world, auto slots, auto attached, auto resolve, auto retired) {
   using enum collision::OwnerKind;
   if (owner.kind == detached) return true;
-  if (owner.kind == world_shot) return world != nullptr && world->matches_generation(owner.id, {owner.generation});
+  if (owner.kind == world_shot)
+    return world && (world->matches_generation(owner.id, {owner.generation}) || retired(owner));
   if (owner.kind != legacy_slot || owner.slot >= slots.size()) return false;
   auto& slot = slots[owner.slot];
   auto  pin  = slot.object.lock();
   if (!pin) return slot.detached;
   if (slot.relative != nullptr && !attached(slot.relative)) return false;
   auto* shell = resolve(pin);
-  return !shell || (!shell->is_deleted() && shell->trace_generation == owner.generation);
+  return !shell || (shell->trace_generation == owner.generation && (!shell->is_deleted() || slot.retained == pin));
 }
 
 struct ObjectKinds {

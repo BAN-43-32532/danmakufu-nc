@@ -213,7 +213,8 @@ int StgStageScriptObjectManager::insert_shot(std::int64_t owner, bool active, do
 void StgStageScriptObjectManager::stage_release_shot(unsigned id) {
   auto  i      = row_index(id);
   auto& extras = batch_->extras;
-  if (auto* ref = extras.contacts.find(id)) (*ref)->retire();
+  bool const retained = object_hits_ && object_hits_->retain_shot(*this, id);
+  if (auto* ref = extras.contacts.find(id)) (*ref)->retire(retained);
   batch_->shot_motion[i].detach_motion(true);
   shots_.erase(i);
   extras.contacts.erase(id);
@@ -296,7 +297,16 @@ void StgStageScriptObjectManager::advance_item_slot(int id) {
   if (auto* items = stage_controller_ ? stage_controller_->get_item_manager() : nullptr) items->advance_single_item(id);
 }
 
+void StgStageScriptObjectManager::work_stage_objects(StgIntersectionManager& hits) {
+  object_hits_ = &hits;
+  work_object();
+  hits.end_objects();
+  object_hits_ = nullptr;
+}
+
 void StgStageScriptObjectManager::stage_work_active() {
+  // Objects::update has now compacted both the old active list and the motion pools.
+  if (object_hits_) object_hits_->begin_objects();
   using namespace engine::ecs;
   auto* ctx     = context().jobs ? &context() : nullptr;
   auto* manager = stage_controller_ ? stage_controller_->get_shot_manager() : nullptr;

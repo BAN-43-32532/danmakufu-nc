@@ -67,7 +67,7 @@ auto segment(Target const& t) -> collision::Segment {
 }
 
 auto identity(Target const& t) -> std::uint64_t {
-  if (t->world) return (std::uint64_t(t->generation.generation) << 32U) | unsigned(t->normal);
+  if (t->normal >= 0) return (std::uint64_t(t->generation.generation) << 32U) | unsigned(t->normal);
   auto obj = t->get_object();
   if (auto* shell = obj ? obj->as_dx_object() : nullptr)
     return (std::uint64_t(shell->trace_generation) << 32U) | unsigned(shell->get_object_id());
@@ -136,29 +136,58 @@ void deliver(Target const& target_a, Target const& target_b) {
     obj_b->dispatch_hit(target_b, target_a);
     if (obj_b != nullptr) obj_b->set_intersected();
     if (obj_b != nullptr && obj_a != nullptr) {
-      int id_object = obj_a->get_dx_script_object_id();
+      int id_object = !target_a->world && target_a->normal >= 0 ? target_a->normal : obj_a->get_dx_script_object_id();
       obj_b->add_intersected_id(id_object);
     }
   }
 }
 }  // namespace
 
+void StgIntersectionManager::pin_live(Slot& entry) {
+  auto object = entry.object.lock();
+  if (auto* shell = object ? object->as_dx_object() : nullptr; shell && !shell->is_deleted())
+    entry.retained = std::move(object);
+}
+
+void StgIntersectionManager::begin_objects() {
+  phase_ = Phase::objects;
+  for (auto& entry: std::span(slots_).first(used_)) pin_live(entry);
+}
+
+void StgIntersectionManager::end_objects() {
+  phase_ = Phase::after_objects;
+  for (auto& entry: std::span(slots_).first(used_))
+    if (entry.retained && !entry.retained->as_dx_object()->is_deleted()) entry.retained.reset();
+}
+
+bool StgIntersectionManager::retain_shot(StgStageScriptObjectManager& objects, unsigned id) {
+  if (phase_ != Phase::objects || world != &objects) return false;
+  auto it = manual_shots_.find(key(id, objects.slot_ticket(id).generation));
+  if (it == manual_shots_.end()) return false;
+  it->second = objects.hit_target(int(id), true);
+  return true;
+}
+
 void StgIntersectionManager::run_frame_step() {
   // A script can register an absolute enemy circle, then close its boss
   // before collision work. The circle still consumes player shots this
   // frame. Detach the retired receiver, never resolve a recycled object ID.
   for (auto& entry: slots_ | std::views::take(used_)) {
-    if (!entry.relative) {
+    if (entry.detached && !entry.retained) {
       auto const pin = entry.object.lock();
       if (auto* enemy = pin ? pin->as_enemy() : nullptr; enemy && enemy->is_deleted()) entry.object.reset();
     }
-    entry.detached = entry.object.expired();
+    entry.detached = entry.detached && entry.object.expired();
   }
   using enum collision::OwnerKind;
+  auto retired = [&](Owner owner) -> std::shared_ptr<StgIntersectionObject> {
+    auto it = manual_shots_.find(key(owner.id, owner.generation));
+    return it == manual_shots_.end() ? nullptr : it->second;
+  };
   auto valid = [&](Owner owner) {
     auto attached = [](auto& target) { return target->get_object() != nullptr; };
     auto resolve  = [](auto& object) { return object ? object->as_dx_object() : nullptr; };
-    return engine::stg::live_endpoint(owner, world, std::span(slots_).first(used_), attached, resolve);
+    return engine::stg::live_endpoint(owner, world, std::span(slots_).first(used_), attached, resolve, retired);
   };
   auto view = [&](Owner owner, unsigned side) -> Target {
     if (owner.kind == legacy_slot && slots_[owner.slot].relative != nullptr) return slots_[owner.slot].relative;
@@ -170,6 +199,11 @@ void StgIntersectionManager::run_frame_step() {
     t->world      = owner.kind == world_shot ? world : nullptr;
     t->normal     = owner.kind == world_shot ? int(owner.id) : -1;
     t->generation = {owner.generation};
+    if (t->world && !world->matches_generation(owner.id, t->generation)) {
+      // Deliver through the ordinary contact path. Never construct a ShotView for a recycled row.
+      t->obj_  = retired(owner);
+      t->world = nullptr;
+    }
     return t;
   };
   auto revision = [&] { return StgIntersectionTarget::revision + (world ? world->collision_revision() : 0); };
@@ -196,11 +230,14 @@ void StgIntersectionManager::run_frame_step() {
   }
   if (observing) registrations = stats.registrations;
   for (unsigned i = 0; i < used_; ++i) {
+    slots_[i].retained.reset();
     slots_[i].relative = nullptr;
     slots_[i].object   = Weak{};
     slots_[i].indices.clear();
   }
   used_ = 0;
+  manual_shots_.clear();
+  phase_ = Phase::scripts;
 }
 
 void StgIntersectionManager::add_target(Target const& target) {
@@ -629,19 +666,11 @@ void StgPlayerObject::handle_intersection(
     return {};
   },
     [&] {
-    auto* shot  = other ? other->as_shot_contact() : nullptr;
-    auto* world = other_target->world;
-    if (
-      !shot
-      || !shot->is_valid_graze()
-      || !world
-      || !world->matches_generation(other_target->normal, other_target->generation)
-    )
-      return;
-    auto contact = world->shot_extras().contacts.find(other_target->normal);
-    auto info    = stage_controller_ ? stage_controller_->get_stage_information() : nullptr;
-    if (!contact || !info) return;
-    list_grazed_shot_.push_back(*contact);
+    auto* shot = other ? other->as_shot_contact() : nullptr;
+    if (!shot || !shot->is_valid_graze()) return;
+    auto info = stage_controller_ ? stage_controller_->get_stage_information() : nullptr;
+    if (!info) return;
+    list_grazed_shot_.push_back(std::static_pointer_cast<ShotContact>(other));
     info->add_graze(1);
   }
   );

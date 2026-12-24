@@ -329,8 +329,9 @@ ShotContact::ShotContact(StgStageScriptObjectManager& owner, int key):
 
 bool ShotContact::live() const { return world && world->matches_generation(id, ticket); }
 
-void ShotContact::retire() {
+void ShotContact::retire(bool preserve_graze) {
   if (live()) {
+    graze_valid = preserve_graze && is_valid_graze();
     x      = get_position_x();
     y      = get_position_y();
     damage = get_damage();
@@ -342,7 +343,7 @@ void ShotContact::retire() {
 
 int ShotContact::get_object_id() { return id; }
 
-bool ShotContact::is_valid_graze() { return live() && world->shots_.graze[world->row_index(id)] <= 0; }
+bool ShotContact::is_valid_graze() { return live() ? world->shots_.graze[world->row_index(id)] <= 0 : graze_valid; }
 
 double ShotContact::get_position_x() { return live() ? world->movement_at(id)->get_position_x() : x; }
 

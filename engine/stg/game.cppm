@@ -1124,6 +1124,7 @@ class StgPackageScript: public StgControlScript {
   StgPackageController* package_controller_{};
 };
 class StgIntersectionObject;
+class StgIntersectionManager;
 struct ShotExtras;
 struct ShotView;
 class StgStageScriptObjectManager;
@@ -1177,6 +1178,7 @@ class StgStageScriptObjectManager: public DxScriptObjectManager {
 
   using DxScriptObjectManager::add_object;
 
+  void         work_stage_objects(StgIntersectionManager& hits);
   void         stage_work_active();
   MotionState* movement_at(int id, Slot slot);
 
@@ -1234,6 +1236,7 @@ class StgStageScriptObjectManager: public DxScriptObjectManager {
 
  private:
   StgStageController* stage_controller_{};
+  StgIntersectionManager* object_hits_{};
   int                 id_obj_player_{};
 };
 class StgPlayerObject;
@@ -2653,7 +2656,6 @@ namespace collision              = engine::collision;
 using StgShapes                  = engine::stg::HitShapes;
 using StgIntersectionTargetPoint = engine::stg::IntersectionPoint;
 using IntersectionState          = engine::stg::IntersectionState;
-class StgIntersectionManager;
 
 struct StgHitboxes: engine::stg::Hitboxes {
   std::vector<std::shared_ptr<StgIntersectionTarget>> targets;
@@ -2815,7 +2817,8 @@ class StgIntersectionManager {
   using Owner  = collision::OwnerRef;
 
   struct Slot {
-    Weak                                object;
+    Weak                                   object;
+    std::shared_ptr<StgIntersectionObject> retained;
     bool                                detached{};
     Target                              relative;
     std::vector<collision::TargetIndex> indices;
@@ -2827,11 +2830,27 @@ class StgIntersectionManager {
   engine::stg::IntersectionSpace space_;
   Target                         views_[2];
 
+  enum class Phase { scripts, objects, after_objects };
+  Phase                                                                     phase_{Phase::scripts};
+  std::unordered_map<std::uint64_t, std::shared_ptr<StgIntersectionObject>> manual_shots_;
+
+  static auto key(unsigned id, unsigned generation) noexcept -> std::uint64_t {
+    return (std::uint64_t(generation) << 32U) | id;
+  }
+
+  void pin_live(Slot& entry);
+  friend class StgStageScriptObjectManager;
+  void begin_objects();
+  void end_objects();
+  bool retain_shot(StgStageScriptObjectManager& objects, unsigned id);
+
   Owner slot(Weak const& obj, int type, unsigned flags, Target relative = {}) {
     if (used_ == slots_.size()) slots_.emplace_back();
     auto& entry    = slots_[used_];
     entry.object   = obj;
+    entry.detached = !relative && type == StgIntersectionTarget::TYPE_ENEMY;
     entry.relative = std::move(relative);
+    if (phase_ == Phase::objects) pin_live(entry);
     auto  pin      = obj.lock();
     auto* shell    = pin ? pin->as_dx_object() : nullptr;
     return {
@@ -2845,6 +2864,9 @@ class StgIntersectionManager {
   }
 
   void submit(auto const& shape, Owner owner) {
+    // Automatic targets registered after object work never need a retirement snapshot.
+    if (owner.kind == collision::OwnerKind::world_shot && phase_ != Phase::after_objects)
+      manual_shots_.try_emplace(key(owner.id, owner.generation));
     auto* indices = owner.kind == collision::OwnerKind::legacy_slot && slots_[owner.slot].relative != nullptr
                     ? &slots_[owner.slot].indices
                     : nullptr;
@@ -3126,7 +3148,7 @@ struct ShotContact: StgIntersectionObject {
 
   ShotContact(StgStageScriptObjectManager& owner, int key);
   bool   live() const;
-  void   retire();
+  void   retire(bool preserve_graze = false);
   int    get_object_id();
   bool   is_valid_graze();
   double get_position_x();
@@ -3144,7 +3166,7 @@ struct ShotContact: StgIntersectionObject {
   int                          id{};
   engine::world::Handle        ticket{};
   double                       x{}, y{}, damage{};
-  bool                         spell{}, erase{};
+  bool                         spell{}, erase{}, graze_valid{};
 };
 
 using StgShotObject = ShotContact;

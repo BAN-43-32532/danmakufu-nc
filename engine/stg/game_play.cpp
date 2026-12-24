@@ -253,7 +253,7 @@ void StgStageController::run_frame_step() {
     case P::player: script_manager_->run_frame_step(StgStageScript::TYPE_PLAYER); break;
     case P::objects:
       phase(1);
-      object_manager_main_->work_object();
+      object_manager_main_->work_stage_objects(*intersection_manager_);
       break;
     case P::enemies: enemy_manager_->run_frame_step(); break;
     case P::shots  : shot_manager_->run_frame_step(); break;
