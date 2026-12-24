@@ -105,6 +105,7 @@ target_compile_definitions(SDL3-static PRIVATE SDL_LEAN_AND_MEAN SDL_DISABLE_STB
 set(deflate_dir third_party/libdeflate/lib)
 add_library(deflate STATIC
     ${deflate_dir}/utils.c ${deflate_dir}/adler32.c ${deflate_dir}/crc32.c
+    ${deflate_dir}/deflate_compress.c ${deflate_dir}/zlib_compress.c
     ${deflate_dir}/x86/cpu_features.c ${deflate_dir}/deflate_decompress.c ${deflate_dir}/zlib_decompress.c)
 target_include_directories(deflate SYSTEM PUBLIC third_party/libdeflate)
 
@@ -190,10 +191,10 @@ target_sources(dnc_engine
  
  engine/core/config.cppm engine/platform/input_map.cppm engine/core/utility.cppm engine/core/record.cppm
  engine/core/runtime.cppm engine/assets/text.cppm engine/graphics/shader_state.cppm engine/assets/elfreina.cppm engine/script/file.cppm engine/session/preload.cppm engine/session/presentation.cppm
- engine/script/native.cppm engine/script/script.cppm engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/sim/ecs.cppm engine/simd/simd.cppm engine/core/pacing.cppm engine/core/callback.cppm engine/core/types.cppm engine/core/vfs.cppm engine/core/jobs.cppm engine/core/log.cppm engine/core/diag.cppm engine/assets/unicode.cppm engine/audio/limiter.cppm engine/audio/audio.cppm engine/core/core.cppm
+ engine/script/native.cppm engine/script/script.cppm engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/sim/ecs.cppm engine/simd/simd.cppm engine/core/pacing.cppm engine/core/callback.cppm engine/core/types.cppm engine/core/vfs.cppm engine/core/archive.cppm engine/core/jobs.cppm engine/core/log.cppm engine/core/diag.cppm engine/assets/unicode.cppm engine/audio/limiter.cppm engine/audio/audio.cppm engine/core/core.cppm
  engine/platform/order.cppm engine/platform/platform.cppm engine/core/math.cppm engine/assets/mesh.cppm engine/assets/image.cppm engine/graphics/graphics.cppm engine/graphics/overlay.cppm engine/graphics/imgui_host.cppm
  engine/graphics/shader.cppm
- PRIVATE third_party/wrappers/dxbc.cpp third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/platform/update.cpp engine/script/native.cpp engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/core/elementary.cpp engine/sim/ecs.cpp engine/sim/collision.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/assets/mesh.cpp engine/core/vfs.cpp engine/core/jobs.cpp engine/assets/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
+ PRIVATE third_party/wrappers/dxbc.cpp third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/platform/update.cpp engine/script/native.cpp engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/core/elementary.cpp engine/sim/ecs.cpp engine/sim/collision.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/assets/mesh.cpp engine/core/vfs.cpp engine/core/archive.cpp engine/core/archive_windows.cpp engine/core/jobs.cpp engine/assets/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/order.cpp engine/platform/dialog.cpp engine/platform/log_path.cpp engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/stg/motion.cpp engine/stg/collision.cpp engine/stg/data.cpp engine/stg/shots.cpp engine/stg/items.cpp engine/stg/actors.cpp engine/stg/replay.cpp engine/stg/metadata.cpp engine/stg/controller.cpp
         engine/audio/sound.cpp engine/session/texture.cpp engine/session/input.cpp engine/session/graphics_host.cpp engine/session/host.cpp

@@ -27,6 +27,15 @@ struct Entry {
 
 [[nodiscard]] auto index_archive(std::wstring const& path) -> result<std::vector<Entry>>;
 
+// Explicit index decoding for authoring tools, independent of the game's script preference.
+enum class IndexEncoding { automatic, utf16, cp932, cp936 };
+struct ArchiveIndex {
+  IndexEncoding encoding{};
+  bool compressed_table{};
+  std::vector<Entry> entries;
+};
+[[nodiscard]] auto inspect_index(std::wstring const& path, IndexEncoding encoding) -> result<ArchiveIndex>;
+
 class FileSystem {
   std::mutex                                              mutex_;
   std::map<std::wstring, std::vector<Entry>, std::less<>> by_name_;

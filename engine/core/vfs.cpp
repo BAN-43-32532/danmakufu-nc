@@ -61,7 +61,7 @@ struct Cursor {
     return n;
   }
 
-  auto string(unsigned page) -> std::wstring {
+  auto string(unsigned page, bool strict) -> std::wstring {
     auto const unit = page ? 1uz : 2uz;
     auto       part = take(number() * unit);
     if (!ok || part.empty()) return {};
@@ -69,7 +69,7 @@ struct Cursor {
       std::string input(part.size(), '\0');
       std::ranges::copy(part, std::as_writable_bytes(std::span(input)).begin());
       auto decoded = text::decode_ansi(input, page);
-      if (!decoded || (page == 936 && text::to_codepage(*decoded, page) != input)) {
+      if (!decoded || ((strict || page == 936) && text::to_codepage(*decoded, page) != input)) {
         ok = false;
         return {};
       }
@@ -97,25 +97,37 @@ struct Decompressor {
   }
 };
 
-auto unpack(Bytes src, std::span<std::byte> out, std::size_t* written = nullptr) -> libdeflate_result {
+auto unpack(Bytes src, std::span<std::byte> out, std::size_t* written = nullptr, bool exact_input = false)
+  -> libdeflate_result {
   thread_local Decompressor d;
   if (!d.handle) return LIBDEFLATE_BAD_DATA;
-  return libdeflate_zlib_decompress(d.handle, src.data(), src.size(), out.data(), out.size(), written);
+  if (!exact_input)
+    return libdeflate_zlib_decompress(d.handle, src.data(), src.size(), out.data(), out.size(), written);
+  std::size_t consumed{};
+  auto const rc = libdeflate_zlib_decompress_ex(
+    d.handle, src.data(), src.size(), out.data(), out.size(), &consumed, written
+  );
+  return rc == LIBDEFLATE_SUCCESS && consumed != src.size() ? LIBDEFLATE_BAD_DATA : rc;
 }
 
 constexpr auto invalid = std::unexpected(error::invalid_stream);
 
-auto parse_archive(std::wstring const& path, bool& narrow) -> result<std::vector<Entry>> {
+auto parse_archive(std::wstring const& path, bool& narrow, ArchiveIndex* index = nullptr) -> result<std::vector<Entry>> {
   Mapping                    mapping;
   auto const                 file      = mapping.view(path);
   constexpr std::string_view signature = "ArchiveFile";
   if (!std::ranges::starts_with(file, std::as_bytes(std::span(signature)))) return invalid;
+  if (index && file.size() > 0x7fffffff) return invalid;
   Cursor                 table{file.subspan(signature.size())};
   auto const             count       = table.number();
   auto const             header_flag = table.take(1);
   auto const             compressed  = !header_flag.empty() && header_flag.front() != std::byte{};
   auto const             packed      = table.number();
   std::vector<std::byte> storage;
+  if (index) {
+    if (header_flag.empty() || header_flag.front() > std::byte{1} || packed > file.size() - 20) return invalid;
+    index->compressed_table = compressed;
+  }
   if (compressed) {
     auto const block = table.take(packed);
     if (!table.ok || !packed) return invalid;
@@ -123,7 +135,7 @@ auto parse_archive(std::wstring const& path, bool& narrow) -> result<std::vector
     for (auto n = std::min(limit, packed * 4uz);; n = std::min(n * 2, limit)) {
       storage.resize(n);
       std::size_t actual{};
-      auto const  rc = unpack(block, storage, &actual);
+      auto const  rc = unpack(block, storage, &actual, index != nullptr);
       if (rc == LIBDEFLATE_SUCCESS) {
         table.bytes = Bytes(storage).first(actual);
         break;
@@ -137,7 +149,7 @@ auto parse_archive(std::wstring const& path, bool& narrow) -> result<std::vector
     std::vector<Entry> entries;
     for (std::uint32_t i = 0; i < count; ++i) {
       Cursor     record{rows.take(rows.number())};
-      Entry      entry{path, record.string(page), record.string(page)};
+      Entry      entry{path, record.string(page, index != nullptr), record.string(page, index != nullptr)};
       auto const type   = record.number();
       entry.compressed  = type == 1;
       entry.size        = record.number();
@@ -162,13 +174,28 @@ auto parse_archive(std::wstring const& path, bool& narrow) -> result<std::vector
       entries.push_back(std::move(entry));
     }
     if (compressed && !rows.bytes.empty()) return invalid;
+    if (index) {
+      auto const data_start = compressed ? 20uz + packed : file.size() - rows.bytes.size();
+      for (auto const& entry: entries)
+        if (entry.offset < data_start || (!entry.compressed && entry.packed && entry.packed != entry.size))
+          return invalid;
+      index->encoding = page == 932 ? IndexEncoding::cp932 : page == 936 ? IndexEncoding::cp936 : IndexEncoding::utf16;
+    }
     return entries;
   };
+  if (index) {
+    switch (index->encoding) {
+    case IndexEncoding::utf16: return parse(table, 0);
+    case IndexEncoding::cp932: return parse(table, 932);
+    case IndexEncoding::cp936: return parse(table, 936);
+    case IndexEncoding::automatic: break;
+    }
+  }
   auto wide = parse(table, 0);
   if (wide) return wide;
   narrow                = true;
   // One code page for the complete index. Ambiguous legacy names retain CP932 priority.
-  auto const preference = text::script_codepage();
+  auto const preference = index ? text::CodepagePreference::automatic : text::script_codepage();
   if (preference != text::CodepagePreference::cp936) {
     auto japanese = parse(table, 932);
     if (japanese || preference == text::CodepagePreference::cp932) return japanese;
@@ -180,6 +207,15 @@ auto parse_archive(std::wstring const& path, bool& narrow) -> result<std::vector
 auto index_archive(std::wstring const& path) -> result<std::vector<Entry>> {
   bool narrow{};
   return parse_archive(path, narrow);
+}
+
+auto inspect_index(std::wstring const& path, IndexEncoding encoding) -> result<ArchiveIndex> {
+  ArchiveIndex index{encoding, false, {}};
+  bool narrow{};
+  auto entries = parse_archive(path, narrow, &index);
+  if (!entries) return invalid;
+  index.entries = std::move(*entries);
+  return index;
 }
 
 auto Entry::read(std::span<std::byte> target) const -> status {

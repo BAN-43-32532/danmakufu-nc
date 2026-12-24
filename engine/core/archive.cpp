@@ -1,0 +1,550 @@
+module dnc.engine.core.archive;
+import std;
+import dnc.engine.core.vfs;
+import dnc.engine.assets.unicode;
+import dnc.vendor.deflate;
+
+namespace engine::archive {
+namespace {
+namespace fs                        = std::filesystem;
+using Buffer                        = std::vector<std::byte>;
+using Callback                      = std::optional<ProgressCallback>;
+constexpr auto          invalid     = std::unexpected(error::invalid_argument);
+constexpr auto          corrupt     = std::unexpected(error::invalid_stream);
+constexpr auto          failed      = std::unexpected(error::read_failed);
+constexpr std::uint64_t limit       = std::numeric_limits<std::int32_t>::max();
+constexpr std::size_t   header_size = 20;
+static_assert(sizeof(wchar_t) == 2 && std::endian::native == std::endian::little);
+
+auto absolute_path(std::wstring const& path) -> fs::path {
+  if (path.empty() || path.contains(L'\0')) return {};
+  // Keep a normal drive or UNC root for lexical operations. Win32 I/O restores the extended prefix.
+  if (path.starts_with(L"\\\\?\\UNC\\")) return absolute_path(L"\\\\" + path.substr(8));
+  if (path.starts_with(L"\\\\?\\")) {
+    if (path.size() < 7 || path[5] != L':' || path[6] != L'\\') return {};
+    return absolute_path(path.substr(4));
+  }
+  if (path.starts_with(L"\\\\.\\")) return {};
+  std::error_code ec;
+  auto            full = fs::absolute(fs::path(path), ec).lexically_normal();
+  if (ec) return {};
+  if (!full.has_filename() && full.has_relative_path()) full = full.parent_path();
+  return full;
+}
+
+auto component(std::wstring_view s) -> bool {
+  if (
+    s.empty()
+    || s.size() > 255
+    || s.contains(L"..")
+    || s.back() == L'.'
+    || s.back() == L' '
+    || s.find_first_of(L"\\/:*?\"<>|") != s.npos
+    || std::ranges::any_of(s, [](wchar_t c) { return c < 32; })
+  )
+    return false;
+  auto stem = s.substr(0, s.find(L'.'));
+  while (stem.ends_with(L' ')) stem.remove_suffix(1);
+  auto const key = folded(std::wstring(stem));
+  if (key == L"CON" || key == L"PRN" || key == L"AUX" || key == L"NUL" || key == L"CONIN$" || key == L"CONOUT$")
+    return false;
+  return !(
+    key.size() == 4
+    && (key.starts_with(L"COM") || key.starts_with(L"LPT"))
+    && std::wstring_view(L"0123456789\u00b9\u00b2\u00b3").contains(key.back())
+  );
+}
+
+auto valid(std::wstring_view dir, std::wstring_view name) -> bool {
+  if (!component(name) || dir.size() + name.size() > 32767 || !text::to_utf8(dir) || !text::to_utf8(name)) return false;
+  while (!dir.empty()) {
+    auto const sep = dir.find(L'/');
+    if (sep == dir.npos || !component(dir.substr(0, sep))) return false;
+    dir.remove_prefix(sep + 1);
+  }
+  return true;
+}
+
+struct Paths {
+  std::unordered_set<std::wstring> files, dirs;
+
+  auto add(std::wstring const& dir, std::wstring const& name) -> bool {
+    if (!valid(dir, name)) return false;
+    auto key = folded(dir + name);
+    if (key.empty() || dirs.contains(key) || !files.insert(key).second) return false;
+    for (auto pos = key.find(L'/'); pos != key.npos; pos = key.find(L'/', pos + 1)) {
+      auto prefix = key.substr(0, pos);
+      if (files.contains(prefix)) return false;
+      dirs.insert(std::move(prefix));
+    }
+    return true;
+  }
+};
+
+auto same_file(fs::path const& a, fs::path const& b) -> bool {
+  std::error_code ec;
+  bool const      same = fs::equivalent(io::extended_path(a.native()), io::extended_path(b.native()), ec);
+  return same || ec || folded(a.native()) == folded(b.native());
+}
+
+struct Parents {
+  std::map<fs::path, std::shared_ptr<void>> pins;
+
+  auto ensure(fs::path const& path, bool create) -> bool {
+    if (path.empty()) return false;
+    fs::path current = path.root_path();
+    for (auto const& part: path.relative_path()) {
+      current /= part;
+      if (pins.contains(current)) continue;
+      if (create && kind(current.native()) == Kind::missing && !io::directories(current.native())) return false;
+      auto pin = pin_directory(current.native());
+      if (!pin) return false;
+      pins.emplace(current, std::move(pin));
+    }
+    return true;
+  }
+};
+
+struct Temporary {
+  std::wstring path;
+  io::File     file;
+
+  ~Temporary() {
+    if (path.empty()) return;
+    file = {};
+    std::error_code ec;
+    fs::remove(io::extended_path(path), ec);
+  }
+
+  auto open(fs::path const& parent) -> bool {
+    static std::atomic_uint64_t serial{};
+    for (int attempt = 0; attempt < 4; ++attempt) {
+      auto const tick    = std::chrono::steady_clock::now().time_since_epoch().count();
+      auto       name    = (parent / std::format(L".dnc-{}-{}.tmp", tick, ++serial)).native();
+      auto       created = io::File::create(name);
+      if (!created) continue;
+      path = std::move(name);
+      file = std::move(*created);
+      return true;
+    }
+    return false;
+  }
+
+  auto write(std::uint64_t pos, io::Bytes data, std::stop_token stop) -> bool {
+    while (!data.empty()) {
+      auto const n = std::min(data.size(), 4uz << 20);
+      if (stop.stop_requested() || !file.write(pos, data.first(n))) return false;
+      pos += n;
+      data = data.subspan(n);
+    }
+    return !stop.stop_requested();
+  }
+
+  auto commit(fs::path const& dest, bool overwrite, bool durable, std::stop_token stop) -> bool {
+    if (stop.stop_requested() || (durable && !file.flush()) || !file.close()) return false;
+    auto const type = kind(dest.native());
+    if (type != Kind::missing && (type != Kind::file || !overwrite)) return false;
+    if (stop.stop_requested() || !publish(path, dest.native(), overwrite, durable)) return false;
+    path.clear();
+    return true;
+  }
+};
+
+// Workers keep at most one pending block each. The ordered section makes output independent of scheduling.
+struct Batch {
+  Progress                progress;
+  std::stop_token         stop;
+  Callback                callback;
+  std::atomic_size_t      next{};
+  std::atomic_bool        aborted{};
+  std::mutex              mutex;
+  std::condition_variable ready;
+
+  Batch(std::size_t count, std::stop_token token, Callback cb): progress{0, count}, stop(token), callback(cb) {}
+
+  auto cancelled() const -> bool { return aborted || stop.stop_requested(); }
+
+  auto finish(std::uint64_t bytes) -> void {
+    ++progress.completed_items;
+    progress.completed_bytes += bytes;
+    if (callback) (*callback)(progress);
+  }
+
+  auto ordered(std::size_t i, std::uint64_t bytes, auto write) -> bool {
+    std::unique_lock lock(mutex);
+    ready.wait(lock, [&] { return cancelled() || progress.completed_items == i; });
+    if (cancelled() || !write()) return false;
+    finish(bytes);
+    ready.notify_all();
+    return true;
+  }
+
+  auto run(unsigned threads, auto make_worker) -> bool {
+    if (callback) (*callback)(progress);
+    unsigned const n = std::clamp(threads ? threads : std::min(8u, std::thread::hardware_concurrency()), 1u, 32u);
+    std::vector<std::jthread> workers;
+    for (unsigned j = 0; j < n && j < progress.total_items && !cancelled(); ++j)
+      workers.emplace_back([&] {
+        auto work = make_worker();
+        while (!cancelled()) {
+          auto const i = next.fetch_add(1);
+          if (i >= progress.total_items) break;
+          if (!work(i)) {
+            std::scoped_lock lock(mutex);
+            aborted = true;
+            break;
+          }
+        }
+        ready.notify_all();
+      });
+    workers.clear();
+    return !cancelled() && progress.completed_items == progress.total_items;
+  }
+};
+
+auto media(std::wstring const& name) -> bool {
+  static constexpr std::wstring_view types[]{
+    L".JPG", L".JPEG", L".PNG", L".WEBP", L".OGG", L".MP3", L".WAV", L".FLAC", L".ZIP", L".7Z"
+  };
+  auto const dot = name.rfind(L'.');
+  return dot != name.npos && std::ranges::contains(types, folded(name.substr(dot)));
+}
+
+auto compressor(int level) {
+  return std::unique_ptr<libdeflate_compressor, decltype(&libdeflate_free_compressor)>(
+    libdeflate_alloc_compressor(level), libdeflate_free_compressor
+  );
+}
+
+auto append(Buffer& out, io::Bytes data) -> void { out.insert(out.end(), data.begin(), data.end()); }
+
+auto number(Buffer& out, std::uint64_t value) -> void {
+  auto word = static_cast<std::uint32_t>(value);
+  append(out, std::as_bytes(std::span(&word, 1)));
+}
+
+auto patch(Buffer& out, std::size_t pos, std::uint64_t value) -> void {
+  auto word = std::bit_cast<std::array<std::byte, 4>>(static_cast<std::uint32_t>(value));
+  std::ranges::copy(word, out.begin() + static_cast<std::ptrdiff_t>(pos));
+}
+
+auto encode(Buffer& table, std::wstring const& value, Format format) -> bool {
+  if (format == Format::classic_utf16 || value.empty()) {
+    number(table, value.size());
+    append(table, std::as_bytes(std::span(value)));
+  } else {
+    unsigned const page  = format == Format::classic_cp932 ? 932u : 936u;
+    auto           bytes = text::to_codepage(value, page);
+    if (bytes.empty() || text::decode_ansi(bytes, page) != value) return false;
+    number(table, bytes.size());
+    append(table, std::as_bytes(std::span(bytes)));
+  }
+  return true;
+}
+}  // namespace
+
+auto inspect(std::wstring const& path, Format format) -> result<ArchiveSummary> {
+  if (path.empty() || path.contains(L'\0') || format > Format::classic_cp936) return invalid;
+  auto index = vfs::inspect_index(path, static_cast<vfs::IndexEncoding>(format));
+  if (!index) return corrupt;
+  ArchiveSummary summary;
+  summary.format           = static_cast<Format>(index->encoding);
+  summary.compressed_table = index->compressed_table;
+  Paths paths;
+  summary.entries.reserve(index->entries.size());
+  for (auto& e: index->entries) {
+    if (!paths.add(e.directory, e.name)) return corrupt;
+    summary.total_raw_bytes    += e.size;
+    summary.total_stored_bytes += e.compressed ? e.packed : e.size;
+    summary.entries.push_back(
+      {std::move(e.directory),
+       std::move(e.name),
+       e.size,
+       e.packed,
+       e.offset,
+       e.compressed ? Compression::zlib : Compression::none}
+    );
+  }
+  return summary;
+}
+
+auto collect_inputs(std::span<std::wstring const> paths, std::vector<PackInput>& out, std::size_t* skipped) -> status {
+  std::map<std::wstring, PackInput> items;
+  std::unordered_set<std::wstring>  names;
+  std::size_t                       ignored{};
+  for (auto const& path: paths) {
+    auto root = absolute_path(path);
+    if (root.empty()) return invalid;
+    using Node = std::pair<fs::path, std::wstring>;
+    std::vector<Node> stack;
+    stack.emplace_back(std::move(root), std::wstring{});
+    while (!stack.empty()) {
+      auto [current, dir] = std::move(stack.back());
+      stack.pop_back();
+      auto const type = kind(current.native());
+      if (type == Kind::link) {
+        ++ignored;
+        continue;
+      }
+      auto name = current.filename().native();
+      if (type == Kind::directory) {
+        if (!name.empty()) dir += name + L"/";
+        auto names_in_dir = children(current.native());
+        if (!names_in_dir) return failed;
+        for (auto const& child: *names_in_dir) stack.emplace_back(current / child, dir);
+        continue;
+      }
+      if (type != Kind::file || !valid(dir, name)) return invalid;
+      auto key = dir + name;
+      if (!names.insert(folded(key)).second) {
+        ++ignored;
+        continue;
+      }
+      auto const size = io::file_size(current.native());
+      if (!size || *size > limit) return failed;
+      items.emplace(key, PackInput{current.native(), std::move(dir), std::move(name), *size});
+    }
+  }
+  out.clear();
+  out.reserve(items.size());
+  for (auto& item: items) out.push_back(std::move(item.second));
+  if (skipped) *skipped = ignored;
+  return {};
+}
+
+auto pack(
+  std::wstring const&        output_path,
+  std::span<PackInput const> inputs,
+  PackOptions const&         options,
+  std::stop_token            stop,
+  Callback                   callback
+) -> status {
+  auto dest = absolute_path(output_path);
+  if (
+    dest.empty()
+    || inputs.empty()
+    || inputs.size() > limit / 28
+    || options.format == Format::auto_detect
+    || options.format > Format::classic_cp936
+    || options.compression_level < 1
+    || options.compression_level > 12
+    || stop.stop_requested()
+  )
+    return invalid;
+  auto const existing = kind(dest.native());
+  Parents    parents;
+  if ((existing != Kind::missing && existing != Kind::file) || !parents.ensure(dest.parent_path(), false))
+    return invalid;
+
+  Batch                    batch(inputs.size(), stop, callback);
+  Paths                    paths;
+  Buffer                   table;
+  std::vector<std::size_t> fields;
+  for (auto const& item: inputs) {
+    if (
+      stop.stop_requested()
+      || item.size > limit
+      || !paths.add(item.directory, item.name)
+      || item.source_path.empty()
+      || item.source_path.contains(L'\0')
+      || (existing == Kind::file && same_file(dest, item.source_path))
+    )
+      return invalid;
+    batch.progress.total_bytes += item.size;
+    auto const start            = table.size();
+    number(table, 0);
+    if (!encode(table, item.directory, options.format) || !encode(table, item.name, options.format)) return invalid;
+    fields.push_back(table.size());
+    number(table, 0);
+    number(table, item.size);
+    number(table, 0);
+    number(table, 0);
+    patch(table, start, table.size() - start - 4);
+    if (table.size() > limit - header_size || (options.compress_table && table.size() > (256uz << 20))) return invalid;
+  }
+
+  Temporary payload;
+  if (!payload.open(dest.parent_path())) return failed;
+  std::uint64_t              pos = options.compress_table ? 0 : header_size + table.size();
+  std::vector<std::uint64_t> offsets(inputs.size());
+  if (!batch.run(options.threads, [&] {
+    return [&, codec = compressor(options.compression_level), buffer = Buffer{}](std::size_t i) mutable {
+      auto const& item = inputs[i];
+      auto        src  = map_input(item.source_path, item.size);
+      if (!src.owner || !codec) return false;
+      auto data = src.data;
+      if (item.size && !(options.skip_media_compression && media(item.name))) {
+        buffer.resize(item.size);
+        auto n = libdeflate_zlib_compress(codec.get(), data.data(), data.size(), buffer.data(), buffer.size());
+        if (n && n < item.size && item.size <= 1032 * n) {
+          patch(table, fields[i], 1);
+          patch(table, fields[i] + 8, n);
+          data = io::Bytes(buffer).first(n);
+        }
+      }
+      return batch.ordered(i, item.size, [&] {
+        if (data.size() > limit - pos || !payload.write(pos, data, stop)) return false;
+        offsets[i] = pos;
+        pos       += data.size();
+        return true;
+      });
+    };
+  }))
+    return failed;
+
+  Buffer                     header;
+  constexpr std::string_view magic = "ArchiveFile";
+  append(header, std::as_bytes(std::span(magic)));
+  number(header, inputs.size());
+  header.push_back(std::byte(options.compress_table));
+  auto rebase = [&](std::size_t base) {
+    for (std::size_t i = 0; i < inputs.size(); ++i) patch(table, fields[i] + 12, offsets[i] + base);
+  };
+  if (!options.compress_table) {
+    rebase(0);
+    number(header, 0);
+    if (
+      !payload.write(0, header, stop)
+      || !payload.write(header_size, table, stop)
+      || !payload.commit(dest, true, true, stop)
+    )
+      return failed;
+    return {};
+  }
+
+  // Absolute offsets affect the encoded length. Grow the reserved index only when
+  // necessary, leaving a small gap before the first block if the size shrinks.
+  if (!payload.file.close()) return failed;
+  auto codec = compressor(options.compression_level);
+  if (!codec) return failed;
+  Buffer      compressed(libdeflate_zlib_compress_bound(codec.get(), table.size()));
+  std::size_t reserved{}, used{};
+  for (unsigned attempt = 0;; ++attempt) {
+    if (stop.stop_requested() || header_size + reserved > limit - pos) return failed;
+    rebase(header_size + reserved);
+    used = libdeflate_zlib_compress(codec.get(), table.data(), table.size(), compressed.data(), compressed.size());
+    if (!used || table.size() > used * 1032) return failed;
+    if (used <= reserved) break;
+    reserved = attempt == 0 ? used : attempt < 4 ? used + 64 : compressed.size();
+  }
+  number(header, used);
+  Temporary result_file;
+  auto      src = map_input(payload.path, pos);
+  if (
+    !src.owner
+    || !result_file.open(dest.parent_path())
+    || !result_file.write(0, header, stop)
+    || !result_file.write(header_size, io::Bytes(compressed).first(used), stop)
+  )
+    return failed;
+  if (reserved > used && !result_file.write(header_size + used, Buffer(reserved - used), stop)) return failed;
+  if (!result_file.write(header_size + reserved, src.data, stop) || !result_file.commit(dest, true, true, stop))
+    return failed;
+  return {};
+}
+
+namespace {
+auto process(
+  std::wstring const&          path,
+  Format                       format,
+  unsigned                     threads,
+  std::stop_token              stop,
+  Callback                     callback,
+  std::span<std::size_t const> selected,
+  fs::path const&              root,
+  bool                         overwrite
+) -> result<VerifyReport> {
+  auto length = io::file_size(path);
+  if (stop.stop_requested() || !length || *length > limit) return failed;
+  auto file = map_input(path, *length);
+  if (!file.owner) return failed;
+  auto summary = inspect(path, format);
+  if (!summary) return corrupt;
+  auto const&           entries = summary->entries;
+  Batch                 batch(selected.empty() ? entries.size() : selected.size(), stop, callback);
+  auto                  index = [&](std::size_t i) { return selected.empty() ? i : selected[i]; };
+  std::vector<bool>     seen(entries.size());
+  Parents               parents;
+  std::vector<fs::path> outputs;
+  for (std::size_t i = 0; i < batch.progress.total_items; ++i) {
+    auto const j = index(i);
+    if (j >= entries.size() || seen[j] || stop.stop_requested()) return invalid;
+    seen[j]                     = true;
+    auto const& entry           = entries[j];
+    batch.progress.total_bytes += entry.size;
+    if (root.empty()) continue;
+    auto target   = (root / (entry.directory + entry.name)).lexically_normal();
+    auto relative = target.lexically_relative(root);
+    if (
+      relative.empty()
+      || relative.is_absolute()
+      || *relative.begin() == ".."
+      || !parents.ensure(target.parent_path(), true)
+    )
+      return invalid;
+    auto const type = kind(target.native());
+    if (type != Kind::missing && (type != Kind::file || !overwrite || same_file(target, path))) return invalid;
+    outputs.push_back(std::move(target));
+  }
+  if (!batch.run(threads, [&] {
+    using Decoder = std::unique_ptr<libdeflate_decompressor, decltype(&libdeflate_free_decompressor)>;
+    Decoder decoder(libdeflate_alloc_decompressor(), libdeflate_free_decompressor);
+    return [&, codec = std::move(decoder), buffer = Buffer{}](std::size_t i) mutable {
+      auto const& entry      = entries[index(i)];
+      bool const  compressed = entry.compression == Compression::zlib;
+      auto        data       = file.data.subspan(entry.offset, compressed ? entry.packed : entry.size);
+      if (compressed) {
+        if (!codec) return false;
+        buffer.resize(entry.size);
+        std::size_t consumed{}, written{};
+        auto        rc = libdeflate_zlib_decompress_ex(
+          codec.get(), data.data(), data.size(), buffer.data(), buffer.size(), &consumed, &written
+        );
+        if (rc == LIBDEFLATE_SUCCESS) {
+          if (consumed != data.size() || written != entry.size) return false;
+          data = buffer;
+        } else if (summary->compressed_table || entry.packed != entry.size) return false;
+        // Woo labels verbatim blocks as compressed only in a plain table with equal lengths.
+      }
+      if (!root.empty()) {
+        auto const& target = outputs[i];
+        Temporary   temp;
+        if (
+          batch.cancelled()
+          || !temp.open(target.parent_path())
+          || !temp.write(0, data, stop)
+          || batch.cancelled()
+          || !temp.commit(target, overwrite, false, stop)
+        )
+          return false;
+      }
+      std::scoped_lock lock(batch.mutex);
+      batch.finish(entry.size);
+      return true;
+    };
+  }))
+    return corrupt;
+  return VerifyReport{batch.progress.completed_items, batch.progress.completed_bytes, {}};
+}
+}  // namespace
+
+auto unpack(
+  std::wstring const&          path,
+  std::wstring const&          output_dir,
+  std::span<std::size_t const> selected,
+  UnpackOptions const&         options,
+  std::stop_token              stop,
+  Callback                     callback
+) -> status {
+  auto root = absolute_path(output_dir);
+  if (root.empty()) return invalid;
+  auto report = process(path, options.format, options.threads, stop, callback, selected, root, options.overwrite);
+  if (!report) return std::unexpected(report.error());
+  return {};
+}
+
+auto verify(std::wstring const& path, Format format, unsigned threads, std::stop_token stop, Callback callback)
+  -> result<VerifyReport> {
+  return process(path, format, threads, stop, callback, {}, {}, false);
+}
+}  // namespace engine::archive
