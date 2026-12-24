@@ -33,13 +33,14 @@ $main = @'
 }
 @MainLoop {}
 '@
-foreach ($a in $encodings) {
+# The in-process IncludeExpander test covers all 36 pairs. Exercise both roles for every encoding here.
+foreach ($pair in @(@(0, 0), @(1, 2), @(2, 1), @(3, 4), @(4, 3), @(5, 5))) {
+    $a = $encodings[$pair[0]]
+    $b = $encodings[$pair[1]]
     [IO.File]::WriteAllText("$work/th_dnh.def", "package.script.main=test.dnh`r`nwindow.title=日本語`r`n", $a)
     [IO.File]::WriteAllText("$work/test.dnh", $main, $a)
-    foreach ($b in $encodings) {
-        [IO.File]::WriteAllText("$work/part.txt", 'function CheckPart() { WriteLog("確認ｶ"); }', $b)
-        Test-Package '(?s)確認ｶ.*本文ｶ'
-    }
+    [IO.File]::WriteAllText("$work/part.txt", 'function CheckPart() { WriteLog("確認ｶ"); }', $b)
+    Test-Package '(?s)確認ｶ.*本文ｶ'
 }
 $checks = @'
 function CheckPart() {
@@ -85,7 +86,7 @@ function CheckPart() { CheckNested(); }
 [IO.File]::WriteAllText("$work/part.txt", $part, $encodings[1])
 [IO.File]::WriteAllText("$work/nested.txt", 'function CheckNested() { WriteLog("#include in string"); }', $encodings[2])
 Test-Package '(?s)#include in string.*本文ｶ'
-Write-Output "36 encoding pairs, Unicode operations, save/load, nested and duplicate includes and parent diagnostics passed"
+Write-Output "6 end-to-end encoding pairs, Unicode operations, save/load, nested and duplicate includes and parent diagnostics passed"
 
 # A dependency-only change must invalidate the entry even when the file
 # size and timestamp do not change. The line map must survive a cache hit.

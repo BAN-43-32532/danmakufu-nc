@@ -58,7 +58,8 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
     r.initialize({.prefer_warp        = !integrated,
                   .enable_debug_layer = true,
                   .gpu                = integrated ? gpu_preference::integrated : gpu_preference::automatic,
-                  .hdr                = hdr_mode::automatic})
+                  .hdr                = hdr_mode::automatic,
+                  .prewarm            = false})
       .has_value()
     && (integrated ? !r.telemetry().is_warp : r.telemetry().is_warp || std::same_as<backend_type, VulkanBackend>)
   );

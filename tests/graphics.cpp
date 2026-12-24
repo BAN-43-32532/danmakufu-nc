@@ -201,7 +201,7 @@ auto selection() -> void {
   exercise(automatic, false, false, automatic);
   exercise(integrated, true, true, integrated);
   exercise(integrated, true, false, high_performance);
-  DeviceConfig config{.prefer_warp = true};
+  DeviceConfig config{.prefer_warp = true, .prewarm = false};
   auto         list = backend_list::enumerate(config);
   check(
     list.size() == 3
@@ -1380,7 +1380,7 @@ auto regression_checks(auto& r, PixelComparison& comparison_log) -> void {
 
 auto d3d11_query_failure_destruction() -> void {
   D3d11Backend d3d11;
-  check(d3d11.initialize({.prefer_warp = true, .enable_debug_layer = true}).has_value());
+  check(d3d11.initialize({.prefer_warp = true, .enable_debug_layer = true, .prewarm = false}).has_value());
   std::array<std::byte, 16> const px{};
   auto                            tex = d3d11.create_texture(2, 2, pixel_format::rgba8_unorm, px);
   auto                            rt  = d3d11.create_render_target(4, 4);
@@ -1426,7 +1426,8 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
     {.prefer_warp        = !integrated,
      .enable_debug_layer = true,
      .gpu                = integrated ? gpu_preference::integrated : gpu_preference::automatic,
-     .hdr                = hdr_mode::automatic}
+     .hdr                = hdr_mode::automatic,
+     .prewarm            = !std::same_as<backend_type, D3d11Backend>}
   );
   auto info = r.telemetry();
   std::print(
@@ -1545,8 +1546,11 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
     technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   )fx");
   check(program.has_value());
+  auto const before_effect = r.telemetry().pipelines_created;
   auto const effect = r.create_shader(*program);
   check(effect.has_value());
+  auto const after_effect = r.telemetry().pipelines_created;
+  if constexpr (!std::same_as<backend_type, D3d11Backend>) check(after_effect > before_effect);
   comparison_log.label = "FX feedback";
   auto mirror          = rectangle(0, 0, 16, 16, 0xffffffff, *view);
   for (auto& vertex: mirror.vertices) vertex.u = 1 - vertex.u;
@@ -1575,6 +1579,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   check(slots[0] == *scratch && slots[7] == *scratch && slots[3] == *texture);
   check(resumed.draws.front().texture == *texture && split(sequence) == 0);
   check(r.submit(sequence).has_value());
+  if constexpr (!std::same_as<backend_type, D3d11Backend>) check(r.telemetry().pipelines_created == after_effect);
   verify(*b, [&](unsigned x, unsigned) { return x < 8 ? blue : red; });
   verify(*a, [&](unsigned x, unsigned) { return x < 8 ? red : blue; });
   feedback.draws = {fx};
@@ -1724,7 +1729,8 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
     check(stats.spare_textures == 1 && stats.spare_targets == 1);
     // A fresh arena guarantees first-fit page order, independent of earlier MSAA holes.
     Renderer<D3d12Backend> fresh;
-    check(bool(fresh.initialize({.prefer_warp = true, .enable_debug_layer = true})));
+    check(bool(fresh.initialize({.prefer_warp = true, .enable_debug_layer = true, .prewarm = false})));
+    check(fresh.telemetry().pipelines_created == 0);
     auto rt = fresh.create_render_target({64, 64, false});
     check(rt && fresh.destroy_render_target(*rt) && fresh.wait_idle() && fresh.drain_retired_step());
     auto pair = fresh.create_textures(std::array{big, big});
@@ -2107,7 +2113,8 @@ auto check_present(hdr_mode mode = hdr_mode::off, gpu_preference adapter = gpu_p
          .height        = 240,
          .allow_tearing = !sync,
          .gpu           = adapter,
-         .hdr           = mode}
+         .hdr           = mode,
+         .prewarm       = false}
       ))
     );
     if (mode != hdr_mode::off) {

@@ -2,6 +2,9 @@
 import std;
 import dnc.engine.core.types;
 import dnc.engine.assets.unicode;
+import dnc.engine.script;
+import dnc.engine.script.host;
+import dnc.engine.script.dialect;
 
 namespace {
 using namespace engine::text;
@@ -27,9 +30,50 @@ void expect(std::string_view bytes, Encoding encoding, std::wstring_view expecte
   auto r = decode(bytes);
   check(r && r->encoding == encoding && r->text == expected);
 }
+
+auto script_encodings(std::wstring_view text) {
+  auto utf8 = to_utf8(text).value();
+  auto le   = utf16_le_bytes(text);
+  auto be   = le;
+  for (std::size_t i = 0; i < be.size(); i += 2) std::swap(be[i], be[i + 1]);
+  return std::array{to_codepage(text, 932), utf8, "\xff\xfe" + le, "\xfe\xff" + be, "\xef\xbb\xbf" + utf8, le};
+}
+
+void script_pairs() {
+  using namespace engine::script;
+  constexpr std::wstring_view root  = LR"(#東方弾幕風[Package]
+#Title["日本語"]
+#Text["ｶ漢字"]
+#include "./part.txt"
+@Initialize { CheckPart(); WriteLog("本文ｶ"); }
+@MainLoop {})";
+  constexpr std::wstring_view part  = LR"(function CheckPart() { WriteLog("確認ｶ"); })";
+  auto                        roots = script_encodings(root), parts = script_encodings(part);
+  auto                        identity = [](std::wstring path) { return path; };
+  for (auto const& main_bytes: roots) {
+    for (auto const& included: parts) {
+      check(decode(main_bytes).value().text == root && decode(included).value().text == part);
+      auto read =
+        [&](std::wstring const& path, std::optional<unsigned> size) -> std::expected<IncludeInput, ReadError> {
+        check(path == L"/part.txt" && !size);
+        return IncludeInput{
+          IncludeExpander::normalize(included),
+          fingerprint(std::as_bytes(std::span(included))),
+          unsigned(included.size())
+        };
+      };
+      LineMap lines;
+      auto    result = IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", main_bytes, lines, {}, {});
+      check(result && result->dependencies.inputs.size() == 1 && lines.path_at(4) == L"/part.txt");
+      auto const expanded = decode_text(std::as_bytes(std::span(result->source))).value().text;
+      check(expanded.contains(part) && expanded.contains(L"本文ｶ") && !expanded.contains(L"#include"));
+    }
+  }
+}
 }  // namespace
 
 int main() {
+  script_pairs();
   using namespace std::literals;
   using enum Encoding;
   auto preferred = [](std::string_view bytes, CodepagePreference page) {

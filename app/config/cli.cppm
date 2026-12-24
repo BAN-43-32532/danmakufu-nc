@@ -11,7 +11,13 @@ namespace desktop {
 namespace ui = engine::config_text;
 using engine::config::Configuration;
 
-export auto cli(Configuration& config, std::span<std::string_view const> tokens) -> int {
+export auto cli(Configuration& config, std::span<std::string_view const> tokens, std::string* captured_output = nullptr)
+  -> int {
+  auto emit = [&](std::string_view text, bool bytes = false) {
+    if (!captured_output) return bytes ? emit_bytes(text) : emit_line(text);
+    captured_output->append(text);
+    return true;
+  };
   auto& options = config.graphics;
   if (tokens.size() == 1) {
     auto const& token = tokens.front();
@@ -24,14 +30,13 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens)
         return 1;
       while (!job.poll(result)) std::this_thread::sleep_for(std::chrono::milliseconds(10));
       auto const& detail = result.status[static_cast<std::size_t>(ui::index(ui::languages, options.at("ui_language")))];
-      return emit_line(std::string(result.success ? "cache ok=1\n" : "cache ok=0\n") + detail + "\n") && result.success
-             ? 0
-             : 1;
+      auto message = std::string(result.success ? "cache ok=1\n" : "cache ok=0\n") + detail + "\n";
+      return emit(message) && result.success ? 0 : 1;
     }
     if (token == "--list-backends") {
       for (auto const& choice: engine::config::choices()) {
         auto name = engine::text::to_utf8(choice.name);
-        if (!name || !emit_line(*name + (choice.available ? "=1\n" : "=0\n"))) return 1;
+        if (!name || !emit(*name + (choice.available ? "=1\n" : "=0\n"))) return 1;
       }
       return 0;
     }
@@ -43,14 +48,12 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens)
         line += '=';
         line += options.at(field);
       }
-      auto const emit = token == "--get-window-size"
-                         || token == "--get-hdr"
-                         || token == "--get-options"
-                         || token == "--get-ime"
-                         || token == "--get-ui-theme"
-                        ? emit_bytes
-                        : emit_line;
-      return emit(line + "\n") ? 0 : 1;
+      bool const bytes = token == "--get-window-size"
+                      || token == "--get-hdr"
+                      || token == "--get-options"
+                      || token == "--get-ime"
+                      || token == "--get-ui-theme";
+      return emit(line + "\n", bytes) ? 0 : 1;
     };
     if (token == "--get-options") return print({"ui_language", "script_codepage"});
     if (token == "--get-ui-theme") return print({"ui_theme"});

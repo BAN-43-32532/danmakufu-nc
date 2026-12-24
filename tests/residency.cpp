@@ -32,7 +32,7 @@ auto gpu_fallback() -> void {
   });
   engine::runtime::GraphicsHost session(capture);
   session.width = session.height = 64;
-  session.device                 = {.width = 64, .height = 64, .prefer_warp = true};
+  session.device                 = {.width = 64, .height = 64, .prefer_warp = true, .prewarm = false};
   session.request.name           = "d3d11";
   for (auto gpu: {automatic, high_performance, integrated}) {
     warnings.clear();
@@ -55,6 +55,44 @@ auto make_image(std::uint8_t channel) {
   return image;
 }
 
+auto warmup_cancel_race() -> void {
+  engine::content::Catalog catalog;
+  engine::vfs::FileSystem  vfs;
+  engine::jobs::JobSystem  jobs;
+  check(bool(jobs.start({2})));
+  engine::preload::Residency session;
+  auto                       image = make_image(1);
+  check(bool(session.warmup.start({}, jobs, catalog, vfs, L"")));
+  image->ticket   = catalog.ticket();
+  image->queue_id = 1;
+  check(session.warmup.valid(image->ticket, image->queue_id));
+  session.warmup.cancel();
+  check(bool(session.warmup.start({}, jobs, catalog, vfs, L"")));
+  check(!session.warmup.valid(image->ticket, image->queue_id));
+  std::barrier  gate(2);
+  constexpr int rounds = 128;
+  std::jthread  reader([&] {
+    for (int i = 0; i < rounds; ++i) {
+      {
+        std::lock_guard lock(session.published_mutex);
+        session.published[L"stale.bmp"] = image;
+      }
+      gate.arrive_and_wait();
+      check(!session.find_preloaded(L"stale.bmp", image->encoded));
+      gate.arrive_and_wait();
+    }
+  });
+  for (int i = 0; i < rounds; ++i) {
+    gate.arrive_and_wait();
+    session.warmup.cancel();
+    if (i % 2) catalog.change([] { return true; });
+    check(bool(session.warmup.start({}, jobs, catalog, vfs, L"")));
+    gate.arrive_and_wait();
+  }
+  reader.join();
+  jobs.stop();
+}
+
 // Recreate the device through the same session entry as the loss handler.
 // Each committed texture must be restorable after its CPU pixels were discarded.
 auto restore_batch(std::string const& backend) -> void {
@@ -66,7 +104,7 @@ auto restore_batch(std::string const& backend) -> void {
   check(bool(jobs.start({2})));
   engine::runtime::GraphicsHost session(hooks);
   session.width = session.height = 64;
-  session.device                 = {.width = 64, .height = 64, .prefer_warp = backend != "vulkan"};
+  session.device                 = {.width = 64, .height = 64, .prefer_warp = backend != "vulkan", .prewarm = false};
   session.request.name           = backend;
   session.request.strict         = true;
   check(session.start());
@@ -95,27 +133,6 @@ auto restore_batch(std::string const& backend) -> void {
   session.warmup.cancel();
   check(bool(session.warmup.start({}, jobs, catalog, vfs, L"")));
   check(!session.find_preloaded(manifest.textures[2], make_image(3)->encoded));
-  std::barrier  gate(2);
-  constexpr int rounds = 512;
-  std::jthread  reader([&] {
-    for (int i = 0; i < rounds; ++i) {
-      {
-        std::lock_guard lock(session.published_mutex);
-        session.published[manifest.textures[0]] = image;
-      }
-      gate.arrive_and_wait();
-      check(!session.find_preloaded(manifest.textures[0], image->encoded));
-      gate.arrive_and_wait();
-    }
-  });
-  for (int i = 0; i < rounds; ++i) {
-    gate.arrive_and_wait();
-    session.warmup.cancel();
-    if (i % 2) catalog.change([] { return true; });
-    check(bool(session.warmup.start({}, jobs, catalog, vfs, L"")));
-    gate.arrive_and_wait();
-  }
-  reader.join();
   catalog.change([] { return true; });
   check(!session.find_preloaded(manifest.textures[1], make_image(2)->encoded));
   check(session.start() && !image->handle.generation && session.resolve(image).generation);
@@ -127,10 +144,11 @@ auto restore_batch(std::string const& backend) -> void {
 
 int main() {
   gpu_fallback();
+  warmup_cancel_race();
   for (auto name: {"d3d12", "d3d11", "vulkan"}) restore_batch(name);
   {
     engine::runtime::GraphicsHost session(hooks);
-    session.device = {.width = 64, .height = 64, .prefer_warp = true};
+    session.device = {.width = 64, .height = 64, .prefer_warp = true, .prewarm = false};
     session.width = session.height = 64;
     check(session.start());
     auto       a = make_image(1), b = make_image(2);

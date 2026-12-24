@@ -540,13 +540,11 @@ void View::calibration(visual::Output* output) {
                     - style.ItemSpacing.y
                     - 4;
   float image_width = std::floor(std::min(width, std::max(space, 48.f * scale) * 2.4f));
-  if (output && !preview_failed) {
-    preview_failed = !render_preview(*output);
-    if (!preview_failed) {
-      gui::SetCursorPosX(left + (width - image_width) / 2);
-      gui::Image(std::bit_cast<ImTextureID>(encoded), {image_width, image_width / 2.4f});
-      record();
-    }
+  if (output && !preview_failed) preview_failed = !render_preview(*output);
+  if (!preview_failed) {
+    gui::SetCursorPosX(left + (width - image_width) / 2);
+    gui::Image(output ? std::bit_cast<ImTextureID>(encoded) : ImTextureID{}, {image_width, image_width / 2.4f});
+    record();
   }
   if (calibration_step == 2) {
     auto h    = gfx::resolve_hdr(visual::make_present_config(draft.graphics).hdr, display);

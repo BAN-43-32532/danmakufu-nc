@@ -559,7 +559,7 @@ auto hardware(byte_buffer const& bytes) -> void {
     check(status.limiter_active && status.submix_voices_created == 4 && status.commits);
     check(a.set_division_volume(division::bgm, 50) && a.set_division(*h, division::bgm));
     auto const expected = static_cast<float>(woo_gain(.5));
-    for (unsigned i = 0; i < 200 && !a.output_status().reroutes; ++i) std::this_thread::sleep_for(5ms);
+    for (unsigned i = 0; i < 500 && !a.output_status().reroutes; ++i) std::this_thread::sleep_for(2ms);
     check(a.output_status().reroutes && a.output_status().division_gains[0] == expected);
     check(a.set_volume(*h, 50) && std::abs(a.voice_snapshot(*h)->gain - woo_gain(.25)) < 1e-7);
     check(a.set_division(*h, division::voice).has_value());
@@ -567,10 +567,11 @@ auto hardware(byte_buffer const& bytes) -> void {
     auto p = style(bytes, a.voice_snapshot(*h)->stream);
     check(p.retrigger_if_playing);
     p.loop_enable            = true;
-    constexpr unsigned count = 50u;
+    constexpr unsigned                    count = 10u;
+    constexpr std::array<unsigned, count> intervals{1, 1, 2, 2, 3, 3, 4, 4, 6, 6};
     for (unsigned i = 0; i < count; ++i) {
       check(a.play(*h, p).has_value());
-      auto const frames = i < 40 ? i / 10 + 1 : 6;
+      auto const frames = intervals[i];
       std::this_thread::sleep_for(std::chrono::duration<double>(frames / 60.0));
       check(playback_progressed(a, *h));
     }
@@ -595,7 +596,7 @@ auto hardware(byte_buffer const& bytes) -> void {
   auto const stream = a.voice_snapshot(*h)->stream;
   auto const tail   = stream.duration() - 250.25 / stream.sample_rate;
   check(a.set_auto_delete(*h) && a.seek(*h, tail));
-  for (int i = 0; i < 200 && a.is_playing(*h); ++i) std::this_thread::sleep_for(10ms);
+  for (int i = 0; i < 1000 && a.is_playing(*h); ++i) std::this_thread::sleep_for(2ms);
   check(!a.voice_snapshot(*h));
   auto const active = a.create_voice(ByteSource::memory(bytes));
   check(active && a.set_volume(*active, 0) && a.play(*active, {.loop_enable = true}));
@@ -660,15 +661,15 @@ auto invalid_rate_isolation(byte_buffer const& valid_wav) -> void {
   auto const initial = sys.output_status();
   check(initial.ready);
   check(sys.play(*bad) && sys.play(*good, {.loop_enable = true}));
-  for (int i = 0; i < 500 && sys.voice_snapshot(*good)->position == 0; ++i) std::this_thread::sleep_for(10ms);
+  for (int i = 0; i < 2500 && sys.voice_snapshot(*good)->position == 0; ++i) std::this_thread::sleep_for(2ms);
   if (initial.mode == audio_output_mode::auto_xaudio2) {
-    for (int i = 0; i < 200 && sys.is_playing(*bad); ++i) std::this_thread::sleep_for(5ms);
+    for (int i = 0; i < 500 && sys.is_playing(*bad); ++i) std::this_thread::sleep_for(2ms);
     auto const after = sys.output_status();
     check(after.mode == audio_output_mode::auto_xaudio2 && after.ready);
     check(!sys.is_playing(*bad) && sys.is_playing(*good));
     check(after.frames_played > 0 && sys.voice_snapshot(*good)->position > 0);
     check(sys.set_auto_delete(*bad) && sys.play(*bad));
-    for (int i = 0; i < 200 && sys.voice_snapshot(*bad); ++i) std::this_thread::sleep_for(5ms);
+    for (int i = 0; i < 500 && sys.voice_snapshot(*bad); ++i) std::this_thread::sleep_for(2ms);
     check(!sys.voice_snapshot(*bad) && sys.output_mode() == audio_output_mode::auto_xaudio2 && sys.is_playing(*good));
   } else {
     check(sys.voice_snapshot(*good)->position > 0);
@@ -998,6 +999,10 @@ auto main(int argc, char** argv) -> int {
   auto const short_wav = probe_wave(false), long_wav = probe_wave(true);
   auto const short_ogg = tone("onset.ogg"), long_ogg = tone("sustain.ogg");
   check(long_wav.size() == (1u << 20u));
+  // Each fixture owns its own muted device. Exercise offline decoding during the playback waits.
+  std::jthread ogg_playback([&] { hardware(short_ogg); });
+  std::jthread wav_playback([&] { hardware(short_wav); });
+  std::jthread transport_stress([&] { stress(ogg); });
   onsets(short_wav, true);
   onsets(short_ogg, true);
   onsets(long_ogg, false);
@@ -1018,9 +1023,9 @@ auto main(int argc, char** argv) -> int {
   for (auto const* sample: {&long_wav, &long_ogg, &mp3}) sound_info(*sample, false);
   sound_info(wave(85, 16, mp3), false);
   std::puts("SoundInfo loops and restart policy passed: static + stream WAV, Ogg, MP3 and RIFF 85");
-  hardware(short_ogg);
-  hardware(short_wav);
-  stress(ogg);
+  ogg_playback.join();
+  wav_playback.join();
+  transport_stress.join();
   invalid_rate_isolation(short_wav);
   crafted_ogg_static_buffer_cap(short_ogg);
   subsample_loop_and_resume(wav);

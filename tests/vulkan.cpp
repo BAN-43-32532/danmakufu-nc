@@ -350,7 +350,7 @@ auto check_surface(SDL_Window* window, Modules const& modules) -> int {
 auto transformed_quad_without_depth_clamp() -> bool {
   using namespace engine::graphics;
   VulkanBackend backend;
-  if (!backend.initialize({.enable_debug_layer = true, .hdr = hdr_mode::automatic})) return false;
+  if (!backend.initialize({.enable_debug_layer = true, .hdr = hdr_mode::automatic, .prewarm = false})) return false;
   auto fp = backend.create_render_target({8, 8, true, 1, pixel_format::rgba16_float});
   if (!fp) return false;
   auto       before = backend.telemetry().pipelines_created;
@@ -363,9 +363,12 @@ auto transformed_quad_without_depth_clamp() -> bool {
   }
   std::vector<float> hdr;
   unsigned           fw{}, fh{};
+  if (before || !backend.submit({{glow}})) return false;
+  auto ready = backend.telemetry().pipelines_created;
   if (
-    !backend.submit({{glow}})
-    || backend.telemetry().pipelines_created != before
+    !ready
+    || !backend.submit({{glow}})
+    || backend.telemetry().pipelines_created != ready
     || !backend.readback_rgba16f(*fp, fw, fh, hdr)
     || hdr.empty()
     || std::abs(hdr[0] - 254.f / 255) > .002f
@@ -505,7 +508,8 @@ auto main(int argc, char** argv) -> int {
              .width              = 320,
              .height             = 240,
              .enable_debug_layer = true,
-             .allow_tearing      = tearing}
+             .allow_tearing      = tearing,
+             .prewarm            = false}
           ))
         return 1;
       RenderFrame frame;

@@ -9,6 +9,7 @@ import dnc.engine.core.types;
 import dnc.engine.assets.unicode;
 import dnc.engine.graphics.imgui_host;
 import dnc.config.view;
+import dnc.config.cli;
 import dnc.engine.platform.config_text;
 import dnc.engine.session.presentation;
 
@@ -92,7 +93,7 @@ void theme_options(char const* program) {
   check(fs::create_directory(dir));
   auto exe = dir / "dnc_config.exe";
   check(fs::copy_file(fs::path(program).parent_path() / "dnc_config.exe", exe));
-  auto command = [&](char const* option, int expected, std::string_view output) {
+  auto process = [&](char const* option, int expected, std::string_view output) {
     auto                                                        path = exe.string();
     char const*                                                 args[]{path.c_str(), option, nullptr};
     std::unique_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> child(
@@ -105,7 +106,21 @@ void theme_options(char const* program) {
     check(code == expected && size == output.size());
     if (size) check(bytes && std::string_view(static_cast<char const*>(bytes.get()), size) == output);
   };
-  command("--get-ui-theme", 0, "ui_theme=auto\n");
+  process("--get-ui-theme", 0, "ui_theme=auto\n");
+  process("--ui-theme=dark", 0, "");
+  auto command = [&](std::string_view option, int expected, std::string_view output) {
+    config::Configuration fresh(dir.wstring());
+    std::string           out;
+    auto                  code = desktop::cli(fresh, std::span{&option, 1}, &out);
+    if (code != expected || out != output) std::println(stderr, "{} returned {} with output {:?}", option, code, out);
+    check(code == expected && out == output);
+  };
+  command("--get-ui-theme", 0, "ui_theme=dark\n");
+  command("--get-backend", 0, "backend=auto\n");
+  command("--get-options", 0, "ui_language=en script_codepage=auto\n");
+  command("--get-ime", 0, "disable_ime=1\n");
+  command("--get-mute", 0, "mute=0\n");
+  command("--get-display", 0, "vsync=0 gpu=auto\n");
   command(
     "--get-hdr",
     0,
@@ -130,6 +145,17 @@ void theme_options(char const* program) {
   command("--hdr_style=cinema_soft", 0, "");
   command("--hdr-boost=201", 2, "");
   command("--sprite-filter=bicubic", 0, "");
+  command("--sprite-filter=cubic", 2, "");
+  command("--hdr-black-nits=2.01", 2, "");
+  command("--hdr-peak-nits=10001", 2, "");
+  command("--hdr-ui-nits=0", 2, "");
+  command("--hdr-mode=bogus", 2, "");
+  command("--hdr-style=bogus", 2, "");
+  command(
+    "--get-graphics",
+    0,
+    "sprite_filter=bicubic filter=sharp_bilinear cas=0 cas_sharpness=50 fxaa=0 fxaa_strength=100 gpu_boost=1\n"
+  );
   command(
     "--get-hdr",
     0,
@@ -394,7 +420,7 @@ auto main(int argc, char** argv) -> int {
   presentation::Output output;
   auto                 renderer = std::make_unique<graphics::Renderer<graphics::D3d11Backend>>();
   auto&                gpu      = *renderer;
-  check(bool(gpu.initialize({.prefer_warp = !capture, .enable_debug_layer = true})));
+  check(bool(gpu.initialize({.prefer_warp = !capture, .enable_debug_layer = true, .prewarm = false})));
   check(gpu.telemetry().is_warp != capture);
   output.install(std::move(renderer));
   imgui::Host   host;
@@ -420,12 +446,16 @@ auto main(int argc, char** argv) -> int {
         view.draft.graphics["ui_language"] = lang;
         for (auto tab: {ConfigTab::device, ConfigTab::graphics, ConfigTab::key, ConfigTab::option}) {
           view.tab = tab;
+          bool pixels_needed =
+            capture || (dpi == 1 && lang == "en" && (tab == ConfigTab::device || tab == ConfigTab::graphics));
           for (int i = 0; i < 3; ++i) {
             host.begin({w, h, 1});
             if (i == 0 && tab == ConfigTab::device && lang == "en") translations();
             check(view.draw() == desktop::Action::none);
-            check(bool(host.submit(output, stats, *target)) && stats.draws);
+            if (pixels_needed && i == 2) check(bool(host.submit(output, stats, *target)) && stats.draws);
+            else gui::EndFrame();
           }
+          if (!pixels_needed) continue;
           unsigned                  width{}, height{};
           std::vector<std::uint8_t> pixels;
           check(bool(gpu.readback_rgba(*target, width, height, pixels)));
@@ -456,7 +486,8 @@ auto main(int argc, char** argv) -> int {
     auto draw = [&] {
       host.begin({w, h, 1});
       auto action = view.draw();
-      check(bool(host.submit(output, stats, *target)));
+      if (capture) check(bool(host.submit(output, stats, *target)));
+      else gui::EndFrame();
       return action;
     };
     auto click = [&](float x, float y) {
@@ -600,10 +631,11 @@ auto main(int argc, char** argv) -> int {
   view.display                       = {.hdr_active = false};
   view.active_hdr                    = graphics::hdr_output::scrgb;
   auto& io                           = gui::GetIO();
-  auto  render                       = [&](int w, int h, graphics::RenderTargetHandle target) {
+  auto  render                       = [&](int w, int h, graphics::RenderTargetHandle target = {}) {
     host.begin({w, h, 1});
-    check(view.draw(&output) == desktop::Action::none && !view.preview_failed);
-    check(bool(host.submit(output, stats, target, view.ui_nits(), view.encoded)));
+    check(view.draw(target.generation ? &output : nullptr) == desktop::Action::none && !view.preview_failed);
+    if (target.generation) check(bool(host.submit(output, stats, target, view.ui_nits(), view.encoded)));
+    else gui::EndFrame();
   };
   auto inspect = [&](int w, int h, graphics::RenderTargetHandle target, unsigned step) {
     if (!capture) return;
@@ -615,10 +647,13 @@ auto main(int argc, char** argv) -> int {
         .has_value()
     );
   };
-  auto target = gpu.create_render_target({1000, 940, false, 1, graphics::pixel_format::rgba16_float});
-  check(bool(target));
+  auto fp16 = [&](int w, int h) {
+    auto target = gpu.create_render_target({unsigned(w), unsigned(h), false, 1, graphics::pixel_format::rgba16_float});
+    check(bool(target));
+    return *target;
+  };
   view.style(ThemeMode::dark, 1);
-  for (int i = 0; i < 3; ++i) render(1000, 940, *target);
+  for (int i = 0; i < 3; ++i) render(1000, 940);
   check(view.hdr_preview == "开启（不可用，回退为 SDR）" && view.hdr_status == config_text::hdr_status_sdr[1]);
   view.display = {.hdr_active = true, .min_nits = .05f, .max_nits = 410, .sdr_white_nits = 240, .display_id = "beef"};
   if (capture) {
@@ -635,26 +670,28 @@ auto main(int argc, char** argv) -> int {
   }
   view.active_hdr       = graphics::hdr_output::sdr;
   view.open_calibration = true;
-  render(1000, 940, *target);
+  render(1000, 940);
   check(!view.calibrating && view.hdr_status == config_text::hdr_status_sdr[1]);
   view.active_hdr                 = graphics::hdr_output::scrgb;
   view.draft.graphics["hdr_mode"] = "auto";
-  for (int i = 0; i < 3; ++i) render(1000, 940, *target);
-  inspect(1000, 940, *target, 0);
+  for (int i = 0; i < 3; ++i) render(1000, 940);
   if (capture) {
+    auto target = fp16(1000, 940);
+    render(1000, 940, target);
+    inspect(1000, 940, target, 0);
     view.open_calibration = true;
-    render(1000, 940, *target);
+    render(1000, 940);
     for (unsigned step = 0; step < 3; ++step) {
       view.calibration_step = step;
-      render(1000, 940, *target);
-      inspect(1000, 940, *target, step + 1);
+      render(1000, 940, target);
+      inspect(1000, 940, target, step + 1);
     }
     io.AddKeyEvent(ImGuiKey_Escape, true);
-    render(1000, 940, *target);
+    render(1000, 940);
     io.AddKeyEvent(ImGuiKey_Escape, false);
-    render(1000, 940, *target);
+    render(1000, 940);
+    check(bool(gpu.destroy_render_target(target)));
   }
-  check(bool(gpu.destroy_render_target(*target)));
   view.display  = {.hdr_active = true, .min_nits = .05f, .max_nits = 410, .sdr_white_nits = 240, .display_id = "beef"};
   auto& options = view.draft.graphics;
   options["hdr_display_id"]  = "fade";
@@ -668,9 +705,8 @@ auto main(int argc, char** argv) -> int {
            std::pair{700, 520}
     }) {
       int  w = int(float(width) * dpi), h = int(float(height) * dpi);
-      auto card = gpu.create_render_target({unsigned(w), unsigned(h), false, 1, graphics::pixel_format::rgba16_float});
-      check(bool(card));
-      auto draw  = [&] { render(w, h, *card); };
+      graphics::RenderTargetHandle card{};
+      auto                         draw  = [&] { render(w, h); };
       auto click = [&](desktop::View::Rect box) {
         io.AddMousePosEvent((box.min_x + box.max_x) / 2, (box.min_y + box.max_y) / 2);
         draw();
@@ -697,6 +733,9 @@ auto main(int argc, char** argv) -> int {
       for (auto mode: {ThemeMode::light, ThemeMode::dark, ThemeMode::high_contrast}) {
         view.style(mode, dpi);
         for (auto lang: config_text::languages) {
+          bool interact   = dpi == 1 && lang == "en" && mode == ThemeMode::light && width == 920;
+          bool screenshot = capture && dpi == 1 && lang == "zh-CN" && mode == ThemeMode::dark;
+          if (interact || screenshot) card = fp16(w, h);
           options["ui_language"] = lang;
           draw();
           auto saved            = options;
@@ -706,10 +745,10 @@ auto main(int argc, char** argv) -> int {
           check(view.calibrating && options.at("hdr_peak_nits") == "auto" && options.at("hdr_display_id").empty());
           options["hdr_paper_white"] = "200";
           options["hdr_ui_nits"]     = "120";
-          bool interact              = dpi == 1 && lang == "en" && mode == ThemeMode::light && width == 920;
           for (unsigned step = 0; step < 3; ++step) {
             if (step) click(view.calibration_rects.at(step + 1));
-            draw();
+            // Input-only frames retain the same geometry. Submit each inspected step once.
+            render(w, h, card);
             check(view.calibration_step == step && view.popup_open);
             auto const& items = view.calibration_rects;
             check(items.size() >= 14);
@@ -762,7 +801,7 @@ auto main(int argc, char** argv) -> int {
               }
             }
             check(std::abs((items[5].max_x - items[5].min_x) / 2.4f - (items[5].max_y - items[5].min_y)) < 1.1f);
-            if (capture && dpi == 1 && lang == "zh-CN" && mode == ThemeMode::dark) inspect(w, h, *card, step + 1);
+            if (screenshot) inspect(w, h, card, step + 1);
             if (!interact) continue;
             std::vector<float> preview;
             unsigned           pw{}, ph{};
@@ -829,9 +868,12 @@ auto main(int argc, char** argv) -> int {
             key(ImGuiKey_Escape);
             check(!view.popup_open && options == saved);
           }
+          if (card.generation) {
+            check(bool(gpu.destroy_render_target(card)));
+            card = {};
+          }
         }
       }
-      check(bool(gpu.destroy_render_target(*card)));
     }
   check(
     gpu.destroy_render_target(view.scene)
@@ -841,5 +883,5 @@ auto main(int argc, char** argv) -> int {
   std::println("243 HDR wizard layouts, device fallback, inputs, rollback and FP16 levels verified");
   check(bool(gpu.wait_idle()) && !gpu.telemetry().debug_error_count);
   std::println("108 footer layouts, including 27 extreme narrow viewports");
-  std::println("108 UI renders, three palettes, three DPI levels, three languages, four tabs. Debug errors 0");
+  std::println("108 UI layouts, three palettes, three DPI levels, three languages, four tabs. Debug errors 0");
 }

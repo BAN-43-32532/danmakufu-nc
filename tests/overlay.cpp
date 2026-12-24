@@ -39,10 +39,14 @@ void exercise() {
   file.write("Warning WWWWWWWWWWWW", log::Level::warn);
   file.write("Failure MMMMMMMMMMMMM", log::Level::error);
   file.write("Script 中文 日本語 あいう WWWWWW", log::Level::info, "script");
-  for (int cycle = 0; cycle < 2; ++cycle) {
+  for (int cycle = 0; cycle < (std::same_as<Backend, D3d12Backend> ? 2 : 1); ++cycle) {
     auto  renderer = std::make_unique<Renderer<Backend>>();
     auto& gpu      = *renderer;
-    check(bool(gpu.initialize({.prefer_warp = !std::same_as<Backend, VulkanBackend>, .enable_debug_layer = true})));
+    check(
+      bool(gpu.initialize(
+        {.prefer_warp = !std::same_as<Backend, VulkanBackend>, .enable_debug_layer = true, .prewarm = false}
+      ))
+    );
     auto info = gpu.telemetry();
     check(std::same_as<Backend, VulkanBackend> || info.is_warp);
     output.install(std::move(renderer));

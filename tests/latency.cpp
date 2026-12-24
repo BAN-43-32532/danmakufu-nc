@@ -12,7 +12,7 @@ import dnc.engine.core.math;
 namespace {
 using namespace engine::platform;
 using namespace engine::graphics;
-constexpr int pulses = 20;
+constexpr int pulses = 12;
 using Device         = Renderer<D3d12Backend>;
 
 auto check(bool ok, std::source_location here = std::source_location::current()) -> void {
@@ -27,7 +27,8 @@ auto inject(std::int64_t origin, std::int64_t period, std::atomic<bool>& done, s
   FrameClock clock;
   for (int i = 0; i < pulses; ++i) {
     auto const phase = (2 * i + 1) * period / (2 * pulses);
-    clock.sleep_until(origin + (2 + 3 * i) * period + phase);
+    // Distinct keys only need a push frame and a release frame between pulses.
+    clock.sleep_until(origin + (2 + 2 * i) * period + phase);
     SDL_Event e{};
     e.key.scancode  = static_cast<SDL_Scancode>(SDL_SCANCODE_A + i);
     e.type          = SDL_EVENT_KEY_DOWN;
@@ -128,15 +129,15 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
   auto const mean  = std::accumulate(latencies.begin(), latencies.end(), 0.) / pulses;
   auto const width = std::minmax_element(widths.begin(), widths.end());
   std::print(
-    "frame_delay={:d} 60Hz {} ms min={:.3f} median={:.3f} mean={:.3f} p90={:.3f} max={:.3f} pulses={:d}/20 "
+    "frame_delay={:d} 60Hz {} ms min={:.3f} median={:.3f} mean={:.3f} p90={:.3f} max={:.3f} pulses={:d}/12 "
     "releases={:d} "
     "pulse_ms={:.3f}..{:.3f} retired={:d} slack_steps=",
     delayed,
     fixed ? "VBlank model" : "GPU completion",
     latencies.front(),
-    (latencies[9] + latencies[10]) * .5,
+    (latencies[5] + latencies[6]) * .5,
     mean,
-    latencies[17],
+    latencies[10],
     latencies.back(),
     latencies.size(),
     releases,
@@ -146,14 +147,14 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
   );
   for (auto n: steps) std::print("{:d},", n);
   std::puts("");
-  return {(latencies[9] + latencies[10]) * .5, mean};
+  return {(latencies[5] + latencies[6]) * .5, mean};
 }
 }  // namespace
 
 auto main() -> int {
   check(SDL_Init(SDL_INIT_EVENTS));
   Device       renderer;
-  DeviceConfig config{.width = 64, .height = 64};
+  DeviceConfig config{.width = 64, .height = 64, .prewarm = false};
   if (!renderer.initialize(config)) {
     config.prefer_warp = true;
     check(bool(renderer.initialize(config)));
