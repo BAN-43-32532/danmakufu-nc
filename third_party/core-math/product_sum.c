@@ -42,7 +42,7 @@ static wide align_term(wide m, int shift) {
   return q | ((q << -shift) != m);
 }
 
-double dnh_round_product_sum(double x, double y, double z) {
+double dnc_round_product_sum(double x, double y, double z) {
   const uint64_t sign = UINT64_C(1) << 63, inf = UINT64_C(0x7ff) << 52;
   uint64_t a = bits(x) & ~sign, b = bits(y) & ~sign, c = bits(z) & ~sign;
   if (!a || !b || a >= inf || b >= inf) return x*y + z;

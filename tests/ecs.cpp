@@ -564,7 +564,7 @@ void session_test_script_and_fps() {
   } mgr;
 
   auto path =
-    std::filesystem::temp_directory_path() / (L"dnh_bg_close_" + std::to_wstring(test_files::process_id()) + L".dnh");
+    std::filesystem::temp_directory_path() / (L"dnc_bg_close_" + std::to_wstring(test_files::process_id()) + L".dnh");
 
   struct Cleanup {
     std::filesystem::path p;

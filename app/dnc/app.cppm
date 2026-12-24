@@ -82,7 +82,7 @@ export struct Application {
   std::map<std::wstring, desktop::Font> fonts;
   std::unique_ptr<rt::SoundCatalog>     sounds;
   long                                  last_error{};
-  bool                                  lifetime = telemetry::enabled(L"DNH_AUDIO_LIFETIME");
+  bool                                  lifetime = telemetry::enabled(L"DNC_AUDIO_LIFETIME");
   game::Services                        api;
   game::SessionScope                    scope{api};
   game::Counters                        counters;

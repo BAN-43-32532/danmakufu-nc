@@ -126,8 +126,8 @@ def decode(data: bytes) -> str:
 
 def run_case(game: str, case: str, folder: Path, exe: Path, out: Path, timeout: int) -> list[str]:
     args = prepare(game, folder, exe, case)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("DNC_", "DNH_"))}
-    env.update(DNC_NO_UPDATE="1", DNH_AUDIO_TRACE="1", DNH_AUDIO_LIFETIME="1", DNH_ORDER_SEED="12345")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("DNC_", "DNC_"))}
+    env.update(DNC_NO_UPDATE="1", DNC_AUDIO_TRACE="1", DNC_AUDIO_LIFETIME="1", DNC_ORDER_SEED="12345")
     print(case, args[1:], flush=True)
     issues = []
     trace = out / (case + ".txt")

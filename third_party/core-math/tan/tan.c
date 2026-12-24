@@ -1,4 +1,4 @@
-extern double dnh_round_product_sum(double,double,double);
+extern double dnc_round_product_sum(double,double,double);
 /* Correctly-rounded tangent function for binary64 value.
 
 Copyright (c) 2022-2025 Paul Zimmermann and Tom Hubrecht
@@ -1403,7 +1403,7 @@ static const double SC[256][3] = {
 // Multiply exactly a and b, such that *hi + *lo = a * b.
 static inline void a_mul(double *hi, double *lo, double a, double b) {
   *hi = a * b;
-  *lo = dnh_round_product_sum (a, b, -*hi);
+  *lo = dnc_round_product_sum (a, b, -*hi);
 }
 
 /* Multiply a double with a double double : a * (bh + bl)
@@ -1411,7 +1411,7 @@ static inline void a_mul(double *hi, double *lo, double a, double b) {
 static inline void s_mul (double *hi, double *lo, double a, double bh,
                           double bl) {
   a_mul (hi, lo, a, bh); /* exact */
-  *lo = dnh_round_product_sum (a, bl, *lo);
+  *lo = dnc_round_product_sum (a, bl, *lo);
   /* the error is bounded by ulp(lo), where |lo| < |a*bl| + ulp(hi) */
 }
 
@@ -1422,8 +1422,8 @@ static inline void d_mul(double *hi, double *lo, double ah, double al,
   double s, t;
 
   a_mul(hi, &s, ah, bh);
-  t = dnh_round_product_sum(al, bh, s);
-  *lo = dnh_round_product_sum(ah, bl, t);
+  t = dnc_round_product_sum(al, bh, s);
+  *lo = dnc_round_product_sum(ah, bl, t);
 }
 
 static inline void
@@ -1446,8 +1446,8 @@ evalPSfast (double *h, double *l, double xh, double xl, double uh, double ul)
 {
   double t;
   *h = PSfast[4]; // degree 7
-  *h = dnh_round_product_sum (*h, uh, PSfast[3]); // degree 5
-  *h = dnh_round_product_sum (*h, uh, PSfast[2]); // degree 3
+  *h = dnc_round_product_sum (*h, uh, PSfast[3]); // degree 5
+  *h = dnc_round_product_sum (*h, uh, PSfast[2]); // degree 3
   s_mul (h, l, *h, uh, ul);
   fast_two_sum (h, &t, PSfast[0], *h);
   *l += PSfast[1] + t;
@@ -1465,8 +1465,8 @@ evalPCfast (double *h, double *l, double uh, double ul)
 {
   double t;
   *h = PCfast[4]; // degree 6
-  *h = dnh_round_product_sum (*h, uh, PCfast[3]); // degree 4
-  *h = dnh_round_product_sum (*h, uh, PCfast[2]); // degree 2
+  *h = dnc_round_product_sum (*h, uh, PCfast[3]); // degree 4
+  *h = dnc_round_product_sum (*h, uh, PCfast[2]); // degree 2
   s_mul (h, l, *h, uh, ul);
   fast_two_sum (h, &t, PCfast[0], *h);
   *l += PCfast[1] + t;
@@ -1754,7 +1754,7 @@ reduce_fast (double *h, double *l, double x)
 #define CH 0x1.45f306dc9c883p-3
 #define CL -0x1.6b01ec5417056p-57
       a_mul (h, l, CH, x);            // exact
-      *l = dnh_round_product_sum (CL, x, *l);
+      *l = dnc_round_product_sum (CL, x, *l);
       /* The error in the above fma() is at most ulp(l),
          where |l| <= CL*|x|+|l_in|.
          Let xmax = 0x1.921fb54442d17p+2.
@@ -1881,7 +1881,7 @@ reduce_fast (double *h, double *l, double x)
   2^-104.815/sin2pi(2^-37) < 2^-70.466. */
 
   double i = __builtin_floor (*h * 0x1p11);
-  *h = dnh_round_product_sum (i, -0x1p-11, *h);
+  *h = dnc_round_product_sum (i, -0x1p-11, *h);
   return i;
 }
 
@@ -1919,10 +1919,10 @@ fast_div (double *h, double *l, double bh, double bl, double ah, double al)
      We assume the same bound hold for b,a: |b/a-z'| < 2^-100.999.
   */
 
-  double eh = dnh_round_product_sum (ah, -*h, bh);
+  double eh = dnc_round_product_sum (ah, -*h, bh);
   /* from the analysis above, we have |eh| < 2^-48.999 thus the rounding error
      is bounded by ulp(2^-48.999) = 2^-101 */
-  double el = dnh_round_product_sum (al, -*h, bl);
+  double el = dnc_round_product_sum (al, -*h, bl);
   /* here |al|, |bl| < 2^-49.47 and |h| < 2, thus |el| < 3*2^-49.47 and
      the rounding error is bounded by ulp(3*2^-49.47) = 2^-100. */
   *l = y * (eh + el);
@@ -2022,7 +2022,7 @@ tan_fast (double *h, double *l, double x)
   // from comments in reduce_fast() we have |l| < 2^-52.36
   double uh, ul;
   a_mul (&uh, &ul, *h, *h);
-  ul = dnh_round_product_sum (*h + *h, *l, ul);
+  ul = dnc_round_product_sum (*h + *h, *l, ul);
   // uh+ul approximates (h+l)^2
   evalPSfast (&sh, &sl, *h, *l, uh, ul);
   /* the relative error of evalPSfast() is less than 2^-71.61 from
@@ -2288,7 +2288,7 @@ cr_tan (double x)
     if (x != 0 && __builtin_fabs (x) < 0x1p-1022)
       errno = ERANGE; // underflow
 #endif
-    return dnh_round_product_sum (x, 0x1p-54, x);
+    return dnc_round_product_sum (x, 0x1p-54, x);
   }
 
   double h, l, err;

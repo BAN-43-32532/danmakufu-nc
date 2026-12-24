@@ -34,7 +34,7 @@ def run(out, name, game, flags):
         shutil.copyfile(Path(sys.argv[1]),exe)
         trace=out/(name+'.trace')
         args=[exe,'--headless','--mute=1','--keys','route.keys','--simd=avx2',*flags.split()]
-        result=subprocess.run(args,cwd=base,env=dict(os.environ,DNC_NO_UPDATE="1",DNH_ORDER_TRACE=str(trace),DNH_ORDER_IDENTITIES=str(trace.with_suffix(".ids")),DNH_ORDER_SEED="12345"),
+        result=subprocess.run(args,cwd=base,env=dict(os.environ,DNC_NO_UPDATE="1",DNC_ORDER_TRACE=str(trace),DNC_ORDER_IDENTITIES=str(trace.with_suffix(".ids")),DNC_ORDER_SEED="12345"),
                               capture_output=True,timeout=150)
         (out/(name+'.log')).write_bytes(result.stdout+result.stderr)
         result.check_returncode()
@@ -61,7 +61,7 @@ def compare(trace):
         raise SystemExit(f"Incomplete identity trace: {name}")
     if hashlib.sha256(identities).hexdigest() != IDENTITIES[name]:
         raise SystemExit(f"Identity digest mismatch: {name}")
-    if reference := os.environ.get("DNH_ORDER_COMPARE"):
+    if reference := os.environ.get("DNC_ORDER_COMPARE"):
         previous = (Path(reference) / ids.name).read_bytes().splitlines()
         if previous != current:
             diff = next((i for i, (x, y) in enumerate(zip(previous, current)) if x != y),
@@ -86,11 +86,11 @@ if __name__=='__main__':
         shutil.copyfile(Path(sys.argv[1]),exe)
         trace=folder/'flow.trace'
         subprocess.run(['pwsh','-NoProfile','-File',ROOT/'tests/replay-flow.ps1','-Exe',exe],
-                       env=dict(os.environ,DNC_NO_UPDATE="1",DNH_ORDER_TRACE=str(trace),DNH_ORDER_IDENTITIES=str(trace.with_suffix(".ids")),DNH_ORDER_SEED='12345'),check=True,timeout=300)
+                       env=dict(os.environ,DNC_NO_UPDATE="1",DNC_ORDER_TRACE=str(trace),DNC_ORDER_IDENTITIES=str(trace.with_suffix(".ids")),DNC_ORDER_SEED='12345'),check=True,timeout=300)
         passed.append(compare(trace))
     if not all(passed):
         raise SystemExit('Ordered frame digest mismatch')
-    if os.environ.get("DNH_ORDER_COMPARE"):
+    if os.environ.get("DNC_ORDER_COMPARE"):
         print("All four identity traces agree across execution paths")
     else:
         print("All four historical traces and identity digests match")

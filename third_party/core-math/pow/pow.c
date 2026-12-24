@@ -1,4 +1,4 @@
-extern double dnh_round_product_sum(double,double,double);
+extern double dnc_round_product_sum(double,double,double);
 /* Correctly-rounded power function for two binary64 values.
 
 Copyright (c) 2022-2025 CERN and Inria
@@ -145,11 +145,11 @@ set_flag (FLAG_T flag)
 static inline void q_1 (double *qh, double *ql, double z) {
   double q, h0, h1, l1;
 
-  q = dnh_round_product_sum (Q_1[4], z, Q_1[3]);
+  q = dnc_round_product_sum (Q_1[4], z, Q_1[3]);
 
-  q = dnh_round_product_sum (q, z, Q_1[2]);
+  q = dnc_round_product_sum (q, z, Q_1[2]);
 
-  h0 = dnh_round_product_sum (q, z, Q_1[1]);
+  h0 = dnc_round_product_sum (q, z, Q_1[1]);
 
   a_mul (&h1, &l1, z, h0);
 
@@ -348,14 +348,14 @@ static inline void q_3 (qint64_t *r, qint64_t *y) {
 static inline void p_1 (double *ph, double *pl, double z) {
   double wh, wl;
   a_mul (&wh, &wl, z, z);
-  double t = dnh_round_product_sum (P_1[5], z, P_1[4]);
-  double u = dnh_round_product_sum (P_1[3], z, P_1[2]);
-  double v = dnh_round_product_sum (P_1[1], z, P_1[0]);
-  u = dnh_round_product_sum (t, wh, u);
-  v = dnh_round_product_sum (u, wh, v);
+  double t = dnc_round_product_sum (P_1[5], z, P_1[4]);
+  double u = dnc_round_product_sum (P_1[3], z, P_1[2]);
+  double v = dnc_round_product_sum (P_1[1], z, P_1[0]);
+  u = dnc_round_product_sum (t, wh, u);
+  v = dnc_round_product_sum (u, wh, v);
   u = v * wh;
   *ph = -0.5 * wh;
-  *pl = dnh_round_product_sum (u, z, -0.5 * wl);
+  *pl = dnc_round_product_sum (u, z, -0.5 * wl);
 }
 
 // Approximation for the second iteration
@@ -649,14 +649,14 @@ static inline int log_1 (double *h, double *l, double x) {
   double l1 = _LOG_INV[i-181][0];
   double l2 = _LOG_INV[i-181][1];
 
-  double z = dnh_round_product_sum (r, t, -1.0);
+  double z = dnc_round_product_sum (r, t, -1.0);
 
 #define LOG2_H 0x1.62e42fefa38p-1
 #define LOG2_L 0x1.ef35793c7673p-45
 
   double th, tl;
-  th = dnh_round_product_sum (E, LOG2_H, l1);
-  tl = dnh_round_product_sum (E, LOG2_L, l2);
+  th = dnc_round_product_sum (E, LOG2_H, l1);
+  tl = dnc_round_product_sum (E, LOG2_L, l2);
 
   fast_sum (h, l, th, z, tl);
   double ph, pl;
@@ -1047,7 +1047,7 @@ exp_1 (double *eh, double *el, double rh, double rl, double s) {
      (on an i7-8700) by replacing the computation of k by the following
      classical trick:
      const double magic = 0x1.8p+52;
-     double k = dnh_round_product_sum (rh, INVLOG2, magic) - magic;
+     double k = dnc_round_product_sum (rh, INVLOG2, magic) - magic;
   */
   double k = roundeven_finite (rh * INVLOG2);
 
@@ -1055,8 +1055,8 @@ exp_1 (double *eh, double *el, double rh, double rl, double s) {
 #define LOG2L 0x1.abc9e3b39803fp-68
 
   double zh, zl;
-  zh = dnh_round_product_sum (LOG2H, -k, rh);
-  zl = dnh_round_product_sum (LOG2L, -k, rl);
+  zh = dnc_round_product_sum (LOG2H, -k, rh);
+  zl = dnc_round_product_sum (LOG2L, -k, rl);
 
   int64_t K = k; /* Note: k is an integer, this is just a conversion. */
   int64_t M = (K >> 12) + 0x3ff;
@@ -1799,8 +1799,8 @@ double cr_pow (double x, double y) {
                                 0x1.57p-58, /* 2^-57.579 < 0x1.57p-58 */
   };
   double res_min, res_max;
-  res_min = res_h + dnh_round_product_sum (err[cancel], -res_h, res_l);
-  res_max = res_h + dnh_round_product_sum (err[cancel], res_h, res_l);
+  res_min = res_h + dnc_round_product_sum (err[cancel], -res_h, res_l);
+  res_max = res_h + dnc_round_product_sum (err[cancel], res_h, res_l);
   /* if res_h < 0, we have res_max < res_min, but since we only check
      equality between res_min and res_max, it does not matter */
 

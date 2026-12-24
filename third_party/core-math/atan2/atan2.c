@@ -1,4 +1,4 @@
-extern double dnh_round_product_sum(double,double,double);
+extern double dnc_round_product_sum(double,double,double);
 /* Correctly-rounded atan2 function for two binary64 values.
 
 Copyright (c) 2024-2025 Paul Zimmermann and Alexei Sibidanov
@@ -222,7 +222,7 @@ atan2_accurate (double y, double x)
      when |t| = 2^-1022, is exact, and rounding is toward zero. */
   int inexact = fetestexcept (FE_INEXACT);
   double u = __builtin_copysign (1.0, y);
-  double v = dnh_round_product_sum (u, -0x1p-54, u);
+  double v = dnc_round_product_sum (u, -0x1p-54, u);
   // when rounding toward zero, v != u, otherwise v = u
   underflow = x > 0 && (fetestexcept (FE_UNDERFLOW) ||
                         (!inexact &&
@@ -243,7 +243,7 @@ atan2_accurate (double y, double x)
     res = (y > 0) ? PI_H + PI_L : -PI_H - PI_L;
     goto end;
   }
-  double corr = dnh_round_product_sum (t, x, -y);
+  double corr = dnc_round_product_sum (t, x, -y);
   if (corr == 0 && x > 0) // t is exact
     if (__builtin_fabs (t) <= 0x1.d12ed0af1a27fp-27)
     {
@@ -257,13 +257,13 @@ atan2_accurate (double y, double x)
           errno = ERANGE; // underflow
 #endif
         feupdateenv(&env);
-        return dnh_round_product_sum (t, -0x1p-54, t);
+        return dnc_round_product_sum (t, -0x1p-54, t);
       }
       /* Now |y| < 2^-969, since x >= 2^-1074, then t <= 2^105, thus we can
          scale y and t by 2^105, which will ensure t*x-y does not underflow. */
-      corr = dnh_round_product_sum (t * 0x1p105, x, -y * 0x1p105);
+      corr = dnc_round_product_sum (t * 0x1p105, x, -y * 0x1p105);
       if (corr == 0) {
-        res = dnh_round_product_sum (t, -0x1p-54, t);
+        res = dnc_round_product_sum (t, -0x1p-54, t);
 #ifdef CORE_MATH_SUPPORT_ERRNO
         if (underflow)
           errno = ERANGE; // underflow
@@ -542,7 +542,7 @@ double cr_atan2 (double y0, double x0){
     }
   }
   double t0 = T2[jt];
-  double zn = dnh_round_product_sum(-t0,x,y), zd = dnh_round_product_sum(t0,y,x);
+  double zn = dnc_round_product_sum(-t0,x,y), zd = dnc_round_product_sum(t0,y,x);
   double z = zn/zd;
   static const double b[] = {-0x1.55555555554d2p-2, 0x1.999999860e1cap-3, -0x1.248ad469844a1p-3};
   double z2 = z*z;
@@ -555,7 +555,7 @@ double cr_atan2 (double y0, double x0){
   double rl = (fl + dz) + z;
   double lb = rh + (rl - eps), ub = rh + (rl + eps);
   if(lb!=ub){
-    double dh = y*t0, dl = dnh_round_product_sum(y,t0,-dh), e, rdh;
+    double dh = y*t0, dl = dnc_round_product_sum(y,t0,-dh), e, rdh;
     dh = fasttwosum(x, dh, &e);
     // avoid spurious underflow in 1/dh
     if (__builtin_expect (__builtin_fabs (dh) <= 0x1p1022, 1))
@@ -567,7 +567,7 @@ double cr_atan2 (double y0, double x0){
       fesetexceptflag (&flag, FE_UNDERFLOW);
     }
     dl += e;
-    double nh = x*t0, nl = dnh_round_product_sum(x,t0,-nh);
+    double nh = x*t0, nl = dnc_round_product_sum(x,t0,-nh);
     double dt = y-nh, y1 = dt+nh;
     if( __builtin_expect(y1 == y, 1)){
       nh = fasttwosum(dt, -nl, &nl);
@@ -576,7 +576,7 @@ double cr_atan2 (double y0, double x0){
     }
     double zh = nh * rdh;
     z2 = zh*zh;
-    double zl = rdh * (dnh_round_product_sum(dh, -zh, nh) + (nl - (nh*rdh)*dl));
+    double zl = rdh * (dnc_round_product_sum(dh, -zh, nh) + (nl - (nh*rdh)*dl));
     static const double b2[] =
       {-0x1.5555555555555p-2, 0x1.999999999755ep-3, -0x1.24924883596f8p-3, 0x1.c6f7d73531bc2p-4};
     zl += zh*z2*((b2[0] + z2*b2[1]) + (z2*z2)*(b2[2] + z2*b2[3]));

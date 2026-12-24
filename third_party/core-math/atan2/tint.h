@@ -545,7 +545,7 @@ tint_tod (const tint_t *a, uint64_t err, double y, double x)
   }
   static const double S[2] = {1.0, -1.0};
   double s = S[a->sgn];
-  h = dnh_round_product_sum (l, s, s * h);
+  h = dnc_round_product_sum (l, s, s * h);
   h *= 0x1p-52;
   // now -1021 <= ex <= 1024, thus 2^(ex-1) does not underflow/overflow
   return h * as_ldexp (1.0, ex - 1);

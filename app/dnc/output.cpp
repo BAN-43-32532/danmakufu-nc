@@ -16,7 +16,7 @@ bool Application::start_audio() {
       std::format(L"Audio play failed (error={}): {}", code, PathProperty::reduce_module_directory(path)), Level::error
     );
   });
-  bool trace_audio = headless && telemetry::enabled(L"DNH_AUDIO_TRACE");
+  bool trace_audio = headless && telemetry::enabled(L"DNC_AUDIO_TRACE");
   if (trace_audio || lifetime)
     events.trace.emplace([trace_audio](auto const& path, rt::SoundEvents::Trace v) {
       auto name = engine::text::to_utf8(PathProperty::get_file_name(path)).value_or("");

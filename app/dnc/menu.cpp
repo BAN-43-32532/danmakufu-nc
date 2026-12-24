@@ -510,8 +510,8 @@ Application::Application(engine::session::EngineCore& owner, Configuration& sett
     });
     hooks.submitted.emplace([](std::size_t passes) { telemetry::Order::mark(telemetry::Order::submit, passes); });
     hooks.profiling.emplace([] { return telemetry::Profile::get() != nullptr; });
-    hooks.render_drill  = telemetry::enabled(L"DNH_RENDER_DRILL");
-    hooks.profile_probe = telemetry::enabled(L"DNH_PROFILE_PROBE");
+    hooks.render_drill  = telemetry::enabled(L"DNC_RENDER_DRILL");
+    hooks.profile_probe = telemetry::enabled(L"DNC_PROFILE_PROBE");
     return hooks;
   }()),
   textures(engine::Callback<void(std::wstring const&)>([](auto const& name) {

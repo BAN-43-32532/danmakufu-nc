@@ -280,11 +280,11 @@ struct Compiler {
       auto const n                                 = std::to_string(s.slot);
       append(
         resources,
-        "Texture2D dnh_texture",
+        "Texture2D dnc_texture",
         n,
         " : register(t",
         n,
-        "); SamplerState dnh_sampler",
+        "); SamplerState dnc_sampler",
         n,
         " : register(s",
         n,
@@ -391,26 +391,26 @@ struct Compiler {
     std::string output   = globals + resources;
     if (!vertex)
       output += R"(
-cbuffer DnhScene:register(b0){
- uint4 dnh_control:packoffset(c8);
- float4 dnh_options:packoffset(c10);
- float2 dnh_scale:packoffset(c11);
- float4 dnh_balance:packoffset(c13);
+cbuffer DncScene:register(b0){
+ uint4 dnc_control:packoffset(c8);
+ float4 dnc_options:packoffset(c10);
+ float2 dnc_scale:packoffset(c11);
+ float4 dnc_balance:packoffset(c13);
 };
 // t0..t7 belong to the effect, including its second sampler.
-Texture2D dnh_backdrop:register(t8);
-SamplerState dnh_point:register(s8);
-float4 dnh_finish(float4 value,float2 position){
- float gain=abs(dnh_balance.x);
+Texture2D dnc_backdrop:register(t8);
+SamplerState dnc_point:register(s8);
+float4 dnc_finish(float4 value,float2 position){
+ float gain=abs(dnc_balance.x);
  if(gain>1){
-   float3 eff=dnh_balance.x<0?value.rgb*saturate(value.a):value.rgb;
+   float3 eff=dnc_balance.x<0?value.rgb*saturate(value.a):value.rgb;
    float peak=max(eff.r,max(eff.g,eff.b));
    value.rgb*=lerp(1,gain,smoothstep(0.35,0.90,peak));
  }
- if(dnh_balance.w>0){
+ if(dnc_balance.w>0){
    uint w,h;
-   dnh_backdrop.GetDimensions(w,h);
-   float4 dst=dnh_backdrop.SampleLevel(dnh_point,position/float2(w,h),0);
+   dnc_backdrop.GetDimensions(w,h);
+   float4 dst=dnc_backdrop.SampleLevel(dnc_point,position/float2(w,h),0);
    float3 src=saturate(value.rgb),base=saturate(dst.rgb),excess=max(dst.rgb-1,0);
    value.rgb=src*(1-base)+base*(1-src)+excess*(1-src);
    value.a=saturate(value.a*(1-saturate(dst.a))+saturate(dst.a)*(1-value.a));
@@ -418,9 +418,9 @@ float4 dnh_finish(float4 value,float2 position){
  value.rgb=max(value.rgb,0);
  return value;
 }
-bool dnh_passes(float alpha) {
- uint op=dnh_control.w>>1;
- float a=round(saturate(alpha)*255), ref=round(dnh_options.z*255);
+bool dnc_passes(float alpha) {
+ uint op=dnc_control.w>>1;
+ float a=round(saturate(alpha)*255), ref=round(dnc_options.z*255);
  if(op==2)return a<ref;
  if(op==3)return a==ref;
  if(op==4)return a<=ref;
@@ -453,20 +453,20 @@ bool dnh_passes(float alpha) {
       } else adjust(close + 2, vertex);
     }
     std::string wrapper, params, locals, args;
-    std::string position = standalone ? "dnh_pos" : "";
+    std::string position = standalone ? "dnc_pos" : "";
     index       uniform  = 0;
     // The stock vertex shaders share this signature. Preserve its register order even for sparse PS inputs.
     if (!vertex && standalone)
       wrapper = std::string(tokens[first])
-              + " dnh_pixel(float4 dnh_pos:SV_Position,float2 dnh_uv:TEXCOORD0,float4 dnh_color:COLOR0)"
+              + " dnc_pixel(float4 dnc_pos:SV_Position,float2 dnc_uv:TEXCOORD0,float4 dnc_color:COLOR0)"
               + (structures.contains(tokens[first]) ? "" : ":SV_Target")
               + "{\n";
     auto input = [](view name) -> std::string {
       auto const key = lower(name);
-      if (key == "texcoord0" || key == "texcoord") return "dnh_uv";
-      if (key == "color0" || key == "color") return "dnh_color";
-      if (key == "vpos") return "floor(dnh_pos.xy*dnh_scale)";
-      if (key == "position0" || key == "position" || key == "sv_position") return "dnh_pos";
+      if (key == "texcoord0" || key == "texcoord") return "dnc_uv";
+      if (key == "color0" || key == "color") return "dnc_color";
+      if (key == "vpos") return "floor(dnc_pos.xy*dnc_scale)";
+      if (key == "position0" || key == "position" || key == "sv_position") return "dnc_pos";
       return {};
     };
     for (auto arg: arguments(first + 2)) {
@@ -531,27 +531,27 @@ bool dnh_passes(float alpha) {
       auto const type = std::string(tokens[first]);
       if (position.empty()) {
         if (!params.empty()) params += ',';
-        params  += "float4 dnh_pos:SV_Position";
-        position = "dnh_pos";
+        params  += "float4 dnc_pos:SV_Position";
+        position = "dnc_pos";
       }
       if (!standalone)
-        wrapper = type + " dnh_pixel(" + params + ")" + (structures.contains(type) ? "" : ":SV_Target") + "{\n";
-      auto color = type.ends_with('4') ? std::string{"dnh_result"} : std::string{};
+        wrapper = type + " dnc_pixel(" + params + ")" + (structures.contains(type) ? "" : ":SV_Target") + "{\n";
+      auto color = type.ends_with('4') ? std::string{"dnc_result"} : std::string{};
       fields(type, [&](index i) {
-        if (words[i] == "SV_Target" && tokens[i - 3].ends_with('4')) color = "dnh_result." + std::string(tokens[i - 2]);
+        if (words[i] == "SV_Target" && tokens[i - 3].ends_with('4')) color = "dnc_result." + std::string(tokens[i - 2]);
       });
       auto alpha = color.empty() ? "1.0" : color + ".a";
-      wrapper   += type + " dnh_result=" + entry.name + "(" + args + ");if(!dnh_passes(" + alpha + ")) discard;";
-      if (!color.empty()) wrapper += color + "=dnh_finish(" + color + "," + position + ".xy);";
-      wrapper += "return dnh_result;}\n";
+      wrapper   += type + " dnc_result=" + entry.name + "(" + args + ");if(!dnc_passes(" + alpha + ")) discard;";
+      if (!color.empty()) wrapper += color + "=dnc_finish(" + color + "," + position + ".xy);";
+      wrapper += "return dnc_result;}\n";
     }
     for (auto const& s: samplers) {
       auto const n      = std::to_string(s.slot);
-      auto const tex    = "dnh_texture" + n;
-      auto const sample = "(dnh_sampler" + n + ",uv.xy";
-      append(output, "float4 dnh_tex2Dlod", n, "(float4 uv){return ", tex, ".SampleLevel", sample, ",uv.w);}\n");
-      append(output, "float4 dnh_tex2Dbias", n, "(float4 uv){return ", tex, ".SampleBias", sample, ",uv.w);}\n");
-      append(output, "float4 dnh_tex2Dproj", n, "(float4 uv){return ", tex, ".Sample", sample, "/uv.w);}\n");
+      auto const tex    = "dnc_texture" + n;
+      auto const sample = "(dnc_sampler" + n + ",uv.xy";
+      append(output, "float4 dnc_tex2Dlod", n, "(float4 uv){return ", tex, ".SampleLevel", sample, ",uv.w);}\n");
+      append(output, "float4 dnc_tex2Dbias", n, "(float4 uv){return ", tex, ".SampleBias", sample, ",uv.w);}\n");
+      append(output, "float4 dnc_tex2Dproj", n, "(float4 uv){return ", tex, ".Sample", sample, "/uv.w);}\n");
     }
     for (auto range: body) {
       if (vertex && range.begin < first && first < range.end)
@@ -579,10 +579,10 @@ bool dnh_passes(float alpha) {
           auto const n = std::to_string(it->slot);
           if (is_tex2d || op == "tex2Dgrad") {
             auto const grad = op == "tex2Dgrad" || arguments(i + 1).size() == 4;
-            words[i]        = "dnh_texture" + n + (grad ? ".SampleGrad" : ".Sample");
-            words[i + 2]    = "dnh_sampler" + n;
+            words[i]        = "dnc_texture" + n + (grad ? ".SampleGrad" : ".Sample");
+            words[i + 2]    = "dnc_sampler" + n;
           } else {
-            words[i] = "dnh_" + std::string(op) + n;
+            words[i] = "dnc_" + std::string(op) + n;
             words[i + 2].clear();
             words[i + 3].clear();
           }
@@ -611,14 +611,14 @@ bool dnh_passes(float alpha) {
       if (FAILED(ID3D12ShaderReflection_GetResourceBindingDesc(reflection.ptr, i, &resource)))
         return std::unexpected("Invalid binding");
       if (resource.Type == D3D_SIT_TEXTURE) {
-        if (resource.BindPoint == 8 && view(resource.Name) == "dnh_backdrop") continue;
+        if (resource.BindPoint == 8 && view(resource.Name) == "dnc_backdrop") continue;
         auto const it = std::ranges::find(samplers, static_cast<int>(resource.BindPoint), &Resource::slot);
         if (it == samplers.end()) return std::unexpected("Unmapped texture");
         if (std::ranges::find(pass.textures, resource.BindPoint, &Texture::slot) == pass.textures.end())
           pass.textures.push_back({it->texture, resource.BindPoint});
       }
       if (resource.Type != D3D_SIT_CBUFFER) continue;
-      if (resource.BindPoint == 0 && view(resource.Name) == "DnhScene") continue;
+      if (resource.BindPoint == 0 && view(resource.Name) == "DncScene") continue;
       if (resource.BindPoint != 1 || view(resource.Name) != "UserParams")
         return std::unexpected("Unexpected constant buffer");
       auto*                    buffer = ID3D12ShaderReflection_GetConstantBufferByName(reflection.ptr, resource.Name);
@@ -671,7 +671,7 @@ bool dnh_passes(float alpha) {
     if (!text) return std::unexpected(text.error());
     if (diagnostics) diagnostics->translated += *text;
     Com<ID3DBlob> code, errors;
-    auto const*   name = !vertex ? "dnh_pixel" : entry.name.c_str();
+    auto const*   name = !vertex ? "dnc_pixel" : entry.name.c_str();
     if (
       FAILED(D3DCompile(
         text->data(),

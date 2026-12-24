@@ -56,13 +56,13 @@ def execute(cpu, tag, folder, executable, scene, mode, isa, jit, steps):
             args.extend(["--stage-frames", "2000"])
         else:
             args.extend("--live-stage --hold-shot --stage-seed 12345 --stage-frames 180 --frames 1800".split())
-    env = dict(os.environ, DNC_NO_UPDATE="1", DNH_ORDER_SEED="12345")
-    for name in ("DNH_PROFILE_OPS", "DNH_PROFILE_BINDINGS", "DNH_ORDER_TRACE", "DNH_ORDER_IDENTITIES"):
+    env = dict(os.environ, DNC_NO_UPDATE="1", DNC_ORDER_SEED="12345")
+    for name in ("DNC_PROFILE_OPS", "DNC_PROFILE_BINDINGS", "DNC_ORDER_TRACE", "DNC_ORDER_IDENTITIES"):
         env.pop(name, None)
     if mode != "run":
         args.append("--profile")
     if mode == "detail":
-        env.update(DNH_PROFILE_BINDINGS="1", DNH_PROFILE_OPS="1")
+        env.update(DNC_PROFILE_BINDINGS="1", DNC_PROFILE_OPS="1")
     import vm_cpu
     return vm_cpu.run(cpu, tag, args, folder, env)
 

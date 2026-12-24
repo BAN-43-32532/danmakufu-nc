@@ -146,7 +146,7 @@ static inline void fast_sum(double *hi, double *lo, double a, double bh,
 // Multiply exactly a and b, such that *hi + *lo = a * b.
 static inline void a_mul(double *hi, double *lo, double a, double b) {
   *hi = a * b;
-  *lo = dnh_round_product_sum (a, b, -*hi);
+  *lo = dnc_round_product_sum (a, b, -*hi);
 }
 
 // Multiply a double with a double double : a * (bh + bl)
@@ -155,7 +155,7 @@ static inline void s_mul (double *hi, double *lo, double a, double bh,
   double s;
 
   a_mul (hi, &s, a, bh); /* exact */
-  *lo = dnh_round_product_sum (a, bl, s);
+  *lo = dnc_round_product_sum (a, bl, s);
   /* the error is bounded by ulp(lo), where |lo| < |a*bl| + ulp(hi) */
 }
 
@@ -166,15 +166,15 @@ static inline void d_mul(double *hi, double *lo, double ah, double al,
   double s, t;
 
   a_mul(hi, &s, ah, bh);
-  t = dnh_round_product_sum(al, bh, s);
-  *lo = dnh_round_product_sum(ah, bl, t);
+  t = dnc_round_product_sum(al, bh, s);
+  *lo = dnc_round_product_sum(ah, bl, t);
 }
 
 static inline void d_square(double *hi, double *lo, double ah, double al) {
   double s, b = al + al;
 
   a_mul(hi, &s, ah, ah);
-  *lo = dnh_round_product_sum(ah, b, s);
+  *lo = dnc_round_product_sum(ah, b, s);
 }
 
 static inline long dtoi(double x) { return (long)x; }

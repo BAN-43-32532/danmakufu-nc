@@ -5,7 +5,7 @@ $root = Split-Path $PSScriptRoot
 $build = Join-Path $root 'build'
 $work = (New-Item -ItemType Directory -Path (Join-Path $build ('audio-' + [guid]::NewGuid()))).FullName
 $exe = Join-Path $build 'bin/dnc.exe'
-$previous = $env:DNH_AUDIO_TRACE
+$previous = $env:DNC_AUDIO_TRACE
 function Test-GameAudio([string]$name, [string]$keys, [string]$options, [string]$state, [int]$played, [int]$shots) {
     $game = if ($name -eq 'hsob') { 'hsob' } else { 'dlw' }
     $dir = Join-Path $work $game
@@ -43,7 +43,7 @@ function Test-GameAudio([string]$name, [string]$keys, [string]$options, [string]
 }
 
 try {
-    $env:DNH_AUDIO_TRACE = '1'
+    $env:DNC_AUDIO_TRACE = '1'
     foreach ($game in 'hsob','dlw') {
         $dir = (New-Item -ItemType Directory -Path "$work/$game").FullName
         Copy-Item -LiteralPath $exe, "$root/playtest/$game/th_dnh.def", "$root/playtest/$game/config.dat" -Destination $dir
@@ -63,7 +63,7 @@ try {
     }
     Write-Output "Audio timelines passed in $work"
 } finally {
-    $env:DNH_AUDIO_TRACE = $previous
+    $env:DNC_AUDIO_TRACE = $previous
     foreach ($game in 'hsob','dlw') {
         $copy = Join-Path $work $game
         if ((Test-Path -LiteralPath $copy) -and (Resolve-Path -LiteralPath $copy).Path -eq [IO.Path]::Combine($work,$game) -and

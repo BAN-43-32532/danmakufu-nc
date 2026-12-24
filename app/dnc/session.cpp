@@ -39,7 +39,7 @@ struct Session {
   Session(engine::session::Config snapshot, bool profiling):
     core(std::move(snapshot), {}, profiling ? &profile.native_compiled : nullptr) {
     if (profiling) {
-      if (telemetry::enabled(L"DNH_PROFILE_NO_READAHEAD")) core.runtime.options.queue = nullptr;
+      if (telemetry::enabled(L"DNC_PROFILE_NO_READAHEAD")) core.runtime.options.queue = nullptr;
       profile.start();
     }
     if (!core.config.headless) engine::script::VirtualMachine::retirement = &retired;
@@ -99,7 +99,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   engine::simd::Plan      plan;
   engine::config::Options options;
   bool                    strict = false;
-  if (auto env = telemetry::environment(L"DNH_BACKEND"); !env.empty()) {
+  if (auto env = telemetry::environment(L"DNC_BACKEND"); !env.empty()) {
     options["backend"] = engine::text::to_utf8(env).value_or("");
     strict             = true;
   }
@@ -246,7 +246,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   snapshot.window = wc;
   auto root       = PathProperty::get_module_directory();
   if (disk_cache) snapshot.scripts = root + L"dnc_script_cache";
-  if (auto dir = telemetry::environment(L"DNH_SHADER_CACHE"); !dir.empty()) {
+  if (auto dir = telemetry::environment(L"DNC_SHADER_CACHE"); !dir.empty()) {
     if (std::wstring_view(dir) != L"off") snapshot.shaders = dir;
   } else if (!headless) snapshot.shaders = root + L"dnc_shader_cache";
   snapshot.backend       = std::move(request);

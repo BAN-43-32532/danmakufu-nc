@@ -118,7 +118,7 @@ auto short_reads(byte_buffer const& bytes) -> void {
 
   auto const path =
     std::filesystem::current_path()
-    / ("dnh_audio_slice_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
+    / ("dnc_audio_slice_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
   {
     test_files::Writer out(path);
     out.append("skip");

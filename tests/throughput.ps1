@@ -85,10 +85,10 @@ function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$ti
         if (Test-Path -LiteralPath $active) {Rename-Item -LiteralPath $active -NewName 'current-script-cache'}
         if (Test-Path -LiteralPath $previousCache) {Rename-Item -LiteralPath $previousCache -NewName 'dnc_script_cache'}
     }
-    $priorDetail=$env:DNH_PROFILE_BINDINGS
+    $priorDetail=$env:DNC_PROFILE_BINDINGS
     try {
         if ($profile -and $scene -eq 'hsob' -and $version -in 'fresh','prepared') {
-            $env:DNH_PROFILE_BINDINGS='1'
+            $env:DNC_PROFILE_BINDINGS='1'
         }
         # Synchronous redirection can charge console I/O to the next QPC
         # interval. Drain both streams in memory and persist only after exit.
@@ -109,7 +109,7 @@ function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$ti
             $run=[pscustomobject]@{ExitCode=$child.ExitCode}
         } finally { $child.Dispose() }
     } finally {
-        $env:DNH_PROFILE_BINDINGS=$priorDetail
+        $env:DNC_PROFILE_BINDINGS=$priorDetail
         if ($swap) {
             if (Test-Path -LiteralPath $active) {Rename-Item -LiteralPath $active -NewName 'previous-script-cache'}
             if (Test-Path -LiteralPath $currentCache) {Rename-Item -LiteralPath $currentCache -NewName 'dnc_script_cache'}

@@ -195,7 +195,7 @@ class constant {
 };
 }  // namespace fixture
 
-extern "C" double dnh_round_product_sum(double, double, double);
+extern "C" double dnc_round_product_sum(double, double, double);
 
 namespace {
 using namespace engine::script;
@@ -1429,8 +1429,8 @@ void math() {
   };
   for (int k = 27; k <= 52; ++k) {
     auto d = std::ldexp(1., -k);
-    same(dnh_round_product_sum(1. + d, 1. - d, -1.), -d * d);
-    same(dnh_round_product_sum(-1. - d, 1. - d, 1.), d * d);
+    same(dnc_round_product_sum(1. + d, 1. - d, -1.), -d * d);
+    same(dnc_round_product_sum(-1. - d, 1. - d, 1.), d * d);
   }
   same(m::atan2(-0., -1.), atan2q(-0., -1.));
   same(m::asin(-0.), asinq(-0.));
@@ -1440,9 +1440,9 @@ void math() {
   same(m::pow(-2., 3.), -8.);
   check(std::isnan(m::log(-1.)) && std::isnan(m::acos(2.)));
   auto const tiny = std::numeric_limits<double>::denorm_min();
-  same(dnh_round_product_sum(tiny, .5, tiny), 2 * tiny);
-  same(dnh_round_product_sum(tiny, -.5, tiny), 0.);
-  same(dnh_round_product_sum(-tiny, .5, -tiny), -2 * tiny);
+  same(dnc_round_product_sum(tiny, .5, tiny), 2 * tiny);
+  same(dnc_round_product_sum(tiny, -.5, tiny), 0.);
+  same(dnc_round_product_sum(-tiny, .5, -tiny), -2 * tiny);
   for (int i = -1022; i <= 1023; i += 17) {
     double const x = std::ldexp(1.125, i);
     same(m::log(x), logq(x));

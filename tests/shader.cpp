@@ -371,13 +371,13 @@ auto translation() -> void {
       }));
     }
   }
-  static_assert(fx::detail::effect_wrapper_revision == 2);
+  static_assert(fx::detail::effect_wrapper_revision == 3);
   fx::Diagnostics compiled;
   auto const      custom = fx::compile(fixtures::effect, &compiled);
   if (!custom) std::print(stderr, "{}", custom.error());
   require(custom.has_value());
   auto const& pass = custom->techniques.front().passes.front();
-  require(pass.pixel == fixtures::compile("dnh_pixel", compiled.translated, "ps_5_0", true));
+  require(pass.pixel == fixtures::compile("dnc_pixel", compiled.translated, "ps_5_0", true));
   {
     namespace fs   = std::filesystem;
     auto const dir = fs::current_path()

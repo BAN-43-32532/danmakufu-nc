@@ -1,4 +1,4 @@
-extern double dnh_round_product_sum(double,double,double);
+extern double dnc_round_product_sum(double,double,double);
 /* Correctly-rounded arc cosine of binary64 value.
 
 Copyright (c) 2024-2025 Alexei Sibidanov.
@@ -121,7 +121,7 @@ static inline double sum(double xh, double xl, double ch, double cl, double *l){
 
 static inline double muldd(double xh, double xl, double ch, double cl, double *l){
   double ahhh = xh*ch;
-  *l = (xh*cl + xl*ch) + dnh_round_product_sum(xh, ch, -ahhh);
+  *l = (xh*cl + xl*ch) + dnc_round_product_sum(xh, ch, -ahhh);
   return ahhh;
 }
 
@@ -236,7 +236,7 @@ double cr_acos (double x){
     t = 2 - 2*__builtin_fabs(x);
     jd = roundeven_finite(t*0x1p5);
     z = __builtin_copysign(__builtin_sqrt(t), x);
-    zl = dnh_round_product_sum(z,z,-t)*((-0.5/t)*z);
+    zl = dnc_round_product_sum(z,z,-t)*((-0.5/t)*z);
     t = 0.25*t - jd*0x1p-7;
     // fails with 0x1.8bp-52 for x=-0x1.3e827a2cd6d51p-1 (no FMA)
     eps = __builtin_fabs(z*t)*0x1.8cp-52 + 0x1p-105;
@@ -264,7 +264,7 @@ double cr_acos (double x){
     // tables.
     t = x*x;
     jd = roundeven_finite(t*0x1p7);
-    t = dnh_round_product_sum(x,x,-0x1p-7*jd);
+    t = dnc_round_product_sum(x,x,-0x1p-7*jd);
     z = -x;
     zl = 0;
     // eps < 0 for x > 0, but the rounding test is still correct
@@ -299,7 +299,7 @@ double as_acos_refine(double x, double phi){
   // where the asin Taylor expansion works well:
   // acos(x) = asin(sqrt(1-x^2)) for x > 0
   // acos(x) = pi+asin(-sqrt(1-x^2)) for x < 0
-  double s2 = x*x, dx2 = dnh_round_product_sum(x,x,-s2);
+  double s2 = x*x, dx2 = dnc_round_product_sum(x,x,-s2);
   // s2+dx2 = x^2
   double c2l, c2h = fasttwosum(1.0,-s2,&c2l);
   c2l -= dx2;
@@ -310,7 +310,7 @@ double as_acos_refine(double x, double phi){
   /* let eps = ch^2-c2h, then c2h + c2l = ch^2 + c2l - eps,
      thus sqrt(c2h + c2l) = sqrt(ch^2*(1+(c2l-eps)/ch^2))
      ~ ch*(1 + (c2l-eps)/ch^2/2) = ch + (c2l-eps)/ch/2 */
-  double cl = (c2l - dnh_round_product_sum(ch,ch,-c2h))*(0.5/ch);
+  double cl = (c2l - dnc_round_product_sum(ch,ch,-c2h))*(0.5/ch);
   // now ch+cl approximates sqrt(1-x^2)
 
   int jf = roundeven_finite(__builtin_fabs(phi - 0x1.921fb54442d18p+0) * 0x1.45f306dc9c883p+4);
@@ -366,12 +366,12 @@ double as_acos_refine(double x, double phi){
   /* Remark: we could reduce magic to 0x1.8p-5, then Cs - Sc below would
      still be exact, but this would add one exceptional case
      (x=-0x1.52f06359672cdp-2) and save one, thus there is no benefit. */
-  double Sc = dnh_round_product_sum(Sh, dch, MAGIC) - MAGIC;
-  double dSc = dnh_round_product_sum(Sh, dch, -Sc);
+  double Sc = dnc_round_product_sum(Sh, dch, MAGIC) - MAGIC;
+  double dSc = dnc_round_product_sum(Sh, dch, -Sc);
   // Sc + dSc approximates Sh*dch, with Sc multiple of 2^-56 and |Sc| < 2^-5
 
-  double Cs = dnh_round_product_sum(Ch, dsh, MAGIC) - MAGIC;
-  double dCs = dnh_round_product_sum(Ch, dsh, -Cs);
+  double Cs = dnc_round_product_sum(Ch, dsh, MAGIC) - MAGIC;
+  double dCs = dnc_round_product_sum(Ch, dsh, -Cs);
   // Cs+dCs approximates Ch*dsh, with Cs multiple of 2^-56 and |Cs| < 2^-5
 
   double v = Cs - Sc; // exact since |Cs - Sc| multiple of 2^-56 and < 2^-4

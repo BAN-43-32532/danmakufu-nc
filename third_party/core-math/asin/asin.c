@@ -1,4 +1,4 @@
-extern double dnh_round_product_sum(double,double,double);
+extern double dnc_round_product_sum(double,double,double);
 /* Correctly-rounded binary64 arcsine function.
 
 Copyright (c) 2022-2026 Alexei Sibidanov <sibid@uvic.ca>.
@@ -96,7 +96,7 @@ static inline double fastsum(double xh, double xl, double yh, double yl, double 
 
 static inline double muldd(double xh, double xl, double ch, double cl, double *l){
   double ahhh = ch*xh;
-  *l = (cl*xh + ch*xl) + dnh_round_product_sum(ch, xh, -ahhh);
+  *l = (cl*xh + ch*xl) + dnc_round_product_sum(ch, xh, -ahhh);
   return ahhh;
 }
 
@@ -213,7 +213,7 @@ double cr_asin(double x){
     t = 2 - 2*__builtin_fabs(x);
     jd = roundeven_finite(t*0x1p5);
     z = __builtin_copysign(__builtin_sqrt(t), -x);
-    zl = dnh_round_product_sum(z,z,-t)*((-0.5/t)*z);
+    zl = dnc_round_product_sum(z,z,-t)*((-0.5/t)*z);
     t = 0.25*t - jd*0x1p-7;
     // fails with 0x1.98p-52 and x=0x1.3f47056fc030ap-1 (rndz, no fma)
     eps = __builtin_fabs(z*t)*0x1.99p-52;
@@ -223,13 +223,13 @@ double cr_asin(double x){
 #ifdef CORE_MATH_SUPPORT_ERRNO
       if(__builtin_fabs(x) < 0x1p-1022 && x != 0.0) errno = ERANGE; // underflow
 #endif
-      return dnh_round_product_sum(0x1p-55,x,x);
+      return dnc_round_product_sum(0x1p-55,x,x);
     }
     f0h = 0;
     f0l = 0;
     t = x*x;
     jd = roundeven_finite(t*0x1p7);
-    t = dnh_round_product_sum(x,x,-0x1p-7*jd);
+    t = dnc_round_product_sum(x,x,-0x1p-7*jd);
     z = x;
     zl = 0;
     // fails for 0x1.76p-52 with x=0x1.e4bf4521f41acp-2 (rndz, no FMA)
@@ -252,7 +252,7 @@ double as_asin_refine(double x, double phi){
   // Consider x as sin(phi) then cos(phi) is ch + cl = sqrt(1-x^2)
   // Using angle rotation formula bring the argument close to zero
   // where the asin Taylor expansion works well.
-  double s2 = x*x, dx2 = dnh_round_product_sum(x,x,-s2);
+  double s2 = x*x, dx2 = dnc_round_product_sum(x,x,-s2);
   // s2+dx2 = x^2
   double c2l, c2h = fasttwosum(1.0,-s2,&c2l);
   c2l -= dx2;
@@ -263,7 +263,7 @@ double as_asin_refine(double x, double phi){
   /* let eps = ch^2-c2h, then c2h + c2l = ch^2 + c2l - eps,
      thus sqrt(c2h + c2l) = sqrt(ch^2*(1+(c2l-eps)/ch^2))
      ~ ch*(1 + (c2l-eps)/ch^2/2) = ch + (c2l-eps)/ch/2 */
-  double cl = (c2l - dnh_round_product_sum(ch,ch,-c2h))*(0.5/ch);
+  double cl = (c2l - dnc_round_product_sum(ch,ch,-c2h))*(0.5/ch);
   // now ch+cl approximates sqrt(1-x^2)
 
   double jf = roundeven_finite(__builtin_fabs(phi) * 0x1.45f306dc9c883p+4);
@@ -298,11 +298,11 @@ double as_asin_refine(double x, double phi){
   double dch = ch - Ch, dcl = cl - Cl;
 
 #define MAGIC 0x1.8p-4
-  double Sc = dnh_round_product_sum(Sh, dch, MAGIC) - MAGIC;
-  double dSc = dnh_round_product_sum(Sh, dch, -Sc);
+  double Sc = dnc_round_product_sum(Sh, dch, MAGIC) - MAGIC;
+  double dSc = dnc_round_product_sum(Sh, dch, -Sc);
 
-  double Cs = dnh_round_product_sum(Ch, dsh, MAGIC) - MAGIC;
-  double dCs = dnh_round_product_sum(Ch, dsh, -Cs);
+  double Cs = dnc_round_product_sum(Ch, dsh, MAGIC) - MAGIC;
+  double dCs = dnc_round_product_sum(Ch, dsh, -Cs);
 
   double v = Cs - Sc;
   double dv =  (Ch*dsl + Cl*dsh) - (Sh*dcl + Sl*dch) - (dSc - dCs);

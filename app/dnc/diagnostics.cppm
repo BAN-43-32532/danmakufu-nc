@@ -103,10 +103,10 @@ struct Order {
   }
 
   Order() {
-    path = environment(L"DNH_ORDER_TRACE");
+    path = environment(L"DNC_ORDER_TRACE");
     if (path.empty()) return;
-    ids        = environment(L"DNH_ORDER_IDENTITIES");
-    auto value = environment(L"DNH_ORDER_SEED");
+    ids        = environment(L"DNC_ORDER_IDENTITIES");
+    auto value = environment(L"DNC_ORDER_SEED");
     if (!value.empty()) {
       std::string digits(value.size(), '0');
       std::ranges::transform(value, digits.begin(), [](wchar_t c) {
@@ -115,7 +115,7 @@ struct Order {
       unsigned n{};
       if (std::from_chars(digits.data(), digits.data() + digits.size(), n).ec == std::errc{}) seed = n;
     }
-    scalar  = enabled(L"DNH_ORDER_FALLBACK");
+    scalar  = enabled(L"DNC_ORDER_FALLBACK");
     rows    = "row order boot frame scene stage pause input replay rng task event work xy erase hit draw submit sound "
               "tick quit\n";
     current = this;
@@ -161,7 +161,7 @@ struct Profile {
   using Clock                            = std::chrono::steady_clock;
   // Raw QPC ticks avoid re-querying the frequency and converting to ns on
   // every binding transition. A comparison run can use the old clock.
-  bool                            legacy = enabled(L"DNH_PROFILE_STEADY");
+  bool                            legacy = enabled(L"DNC_PROFILE_STEADY");
   std::int64_t                    last{};
   std::array<std::int64_t, count> ticks{};
   double                          tick_ms{};
@@ -187,7 +187,7 @@ struct Profile {
   unsigned              startup_depth{}, native_hits{}, native_turns{}, native_loaded{}, native_traces{};
   std::atomic<unsigned> native_compiled{};
   std::uint64_t         typed{}, expressions{}, folded{}, cache_hits{}, programs{};
-  bool                  detail = enabled(L"DNH_PROFILE_BINDINGS");
+  bool                  detail = enabled(L"DNC_PROFILE_BINDINGS");
 
   struct Stat {
     double             ms{};
@@ -338,8 +338,8 @@ struct Profile {
     current = this;
   }
 
-  bool const                pulse_only = enabled(L"DNH_PULSE_DRILL");
-  bool                      op_detail  = enabled(L"DNH_PROFILE_OPS");
+  bool const                pulse_only = enabled(L"DNC_PULSE_DRILL");
+  bool                      op_detail  = enabled(L"DNC_PROFILE_OPS");
   static constexpr unsigned kinds      = 32;
   std::uint64_t             visits[kinds]{}, native_steps[kinds]{};
   std::int64_t              elapsed[kinds]{}, accounted{};

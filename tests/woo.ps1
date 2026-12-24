@@ -540,26 +540,26 @@ function Test-HSoB([string]$backend,[switch]$LaunchReference) {
     }
 }
 
-$saved = $env:DNH_BACKEND
+$saved = $env:DNC_BACKEND
 try {
-    $env:DNH_BACKEND = $null
+    $env:DNC_BACKEND = $null
     $hasVulkan = (ConvertFrom-StringData (Invoke-Config '--list-backends')).vulkan -eq '1'
     if (!$HSoB1xOnly) {
         Test-BackendSettings
         if ($hasVulkan) { Test-WooBackend vk '--backend=vulkan' vulkan }
-        $env:DNH_BACKEND = 'd3d11'
+        $env:DNC_BACKEND = 'd3d11'
         Test-WooBackend environment '' d3d11
         Test-WooBackend cli '--backend=d3d12' d3d12
         Test-WooBackend invalid '--backend=unknown' ''
-        $env:DNH_BACKEND = 'unknown_env'
+        $env:DNC_BACKEND = 'unknown_env'
         Test-WooBackend invalid_env '' ''
-        $env:DNH_BACKEND = $null
+        $env:DNC_BACKEND = $null
         Test-TextTransform
         python "$PSScriptRoot/geometry.py" $work
         if($LASTEXITCODE){throw "geometry failed in $work"}
     }
     if (!$PackageOnly) {
-        $env:DNH_BACKEND = $null
+        $env:DNC_BACKEND = $null
         $base=$work
         $shared=(New-Item -ItemType Directory "$base/fixture").FullName
         $modes=@($Jit)
@@ -632,7 +632,7 @@ try {
         $script:offline.WaitForExit()
         $script:offline.Dispose()
     }
-    $env:DNH_BACKEND = $saved
+    $env:DNC_BACKEND = $saved
 }
 
 if ($Matrix -and $HSoB1xOnly) {
