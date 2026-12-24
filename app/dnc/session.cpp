@@ -256,6 +256,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   if (!claim(core, Step::window)) return SDL_APP_FAILURE;
 
   if (!claim(core, Step::logger)) return SDL_APP_FAILURE;
+  journal.active_log_path.clear();
   journal.sink = &core.context.log;
   if (headless || sampling || config->is_log_file()) {
     auto            path = root + PathProperty::get_module_name() + L".log";
@@ -263,6 +264,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     std::filesystem::remove(engine::io::extended_path(path), ec);
     std::filesystem::remove(engine::io::extended_path(path + L"_"), ec);
     if (!journal.sink->open(path, 10 * 1024 * 1024)) engine::io::diagnostic("Cannot open log file\n");
+    else journal.active_log_path = std::move(path);
   }
   auto version = engine::log::fingerprint(DNC_ENGINE_VERSION, DNC_GIT_COMMIT, DNC_BUILD_CONFIG);
   if (!headless) {
@@ -375,8 +377,7 @@ auto report_failure(std::string_view message) -> SDL_AppResult {
   engine::io::diagnostic(std::format("executor: {}\n", message));
   auto const wide = engine::text::from_utf8(message).value_or(L"Executor failure");
   journal.write(wide, Level::error);
-  auto const log  = PathProperty::get_module_directory() + PathProperty::get_module_name() + L".log";
-  auto const path = !desktop::exists(log) ? std::string{} : engine::text::to_utf8(log).value_or("");
+  auto const path = journal.dialog_log_path();
   engine::platform::show_error_dialog(
     {.heading = "The game stopped unexpectedly", .summary = message, .log_path = path, .headless = journal.headless}
   );
@@ -581,7 +582,10 @@ auto executor::quit(void* state) -> void {
   while (core.step() != Step::empty) {
     switch (release_step(core)) {
     case Step::application: session->app.reset(); break;
-    case Step::logger     : journal.sink = nullptr; break;
+    case Step::logger:
+      journal.active_log_path.clear();
+      journal.sink = nullptr;
+      break;
     case Step::window     : break;  // RAII, after all consumers and before context.log
     default               : std::terminate();
     }

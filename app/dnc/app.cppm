@@ -37,6 +37,8 @@ export struct Journal {
   engine::log::FileLog* sink{};
   std::mutex            gate;
   std::wstring          problem;
+  std::wstring          active_log_path;
+  [[nodiscard]] auto    dialog_log_path() const -> std::string;
   bool                  headless{};
   void*                 window{};
   void                  write(std::wstring const&, Level = Level::info, bool script = false) const;

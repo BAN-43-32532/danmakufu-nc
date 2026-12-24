@@ -5,7 +5,6 @@ import dnc.vendor.sdl;
 import dnc.vendor.imgui;
 import dnc.engine.core.types;
 import dnc.engine.core.utility;
-import dnc.engine.core.log;
 import dnc.engine.platform;
 import dnc.engine.graphics.imgui_host;
 import dnc.engine.core.config;
@@ -312,18 +311,10 @@ struct Application {
   explicit Application(std::wstring const& root): config(root) {}
 
   engine::config::Configuration                             config;
-  engine::log::FileLog                                      log;
   std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{nullptr, SDL_DestroyWindow};
   std::optional<Session>                                    session;
 
   auto start() -> bool {
-    using engine::utility::PathProperty;
-    if (
-      config.is_log_file()
-      && !log.open(PathProperty::get_module_directory() + PathProperty::get_module_name() + L".log")
-    )
-      engine::io::diagnostic("Config log unavailable\n");
-    log.write("Initializing application.");
     if (!SDL_Init(sdl::init_video)) return false;
     window.reset(SDL_CreateWindow(
       "Danmakufu: New Classic", 920, 688, sdl::window_hidden | sdl::window_high_pixel_density | sdl::window_resizable
@@ -377,6 +368,5 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
 }
 
 void SDLCALL SDL_AppQuit(void*, SDL_AppResult) {
-  if (desktop::application && desktop::application->session) desktop::application->log.write("Application finalized.");
   desktop::application.reset();
 }

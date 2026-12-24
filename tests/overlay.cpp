@@ -1,6 +1,9 @@
 #include <cstdio>
 #include <SDL3/SDL_events.h>
 import std;
+import dnc.vendor.imgui;
+import dnc.engine.graphics.imgui_host;
+import dnc.engine.platform.config_ui;
 import dnc.engine.graphics.overlay;
 import dnc.engine.session.presentation;
 import dnc.engine.core.log;
@@ -15,6 +18,37 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
     std::println(stderr, "Overlay check failed on line {}", loc.line());
     std::abort();
   }
+}
+
+void overlay_themes(engine::presentation::Output& output, engine::graphics::RenderTargetHandle target) {
+  using namespace engine;
+  using enum config_ui::ThemeMode;
+  log::FileLog     file;
+  overlay::Overlay overlay;
+  overlay.attach(file, "Theme test", true, false);
+  for (auto mode: {light, dark, high_contrast, light}) {
+    overlay.set_theme(mode);
+    check(bool(overlay.render(output, 920, 688, 1.f, target)) && overlay.stats().draws);
+    auto const  palette = config_ui::palette_for(mode);
+    auto const& colors  = gui::GetStyle().Colors;
+    auto        matches = [&](int index, std::uint32_t rgb) {
+      auto a = colors[index], b = imgui::color(rgb);
+      check(a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w);
+    };
+    matches(ImGuiCol_WindowBg, palette.window_bg);
+    matches(ImGuiCol_Text, palette.text);
+    matches(ImGuiCol_CheckMark, palette.accent);
+  }
+  // Focus the filter in the offscreen ImGui context, then hide the overlay with the editor still active.
+  auto& io = gui::GetIO();
+  io.AddMousePosEvent(300, 110);
+  for (bool down: {true, false}) {
+    io.AddMouseButtonEvent(0, down);
+    check(bool(overlay.render(output, 920, 688, 1.f, target)));
+  }
+  check(overlay.wants_text_input());
+  overlay.show(false);
+  check(!overlay.wants_text_input());
 }
 
 template<class Backend>
@@ -50,6 +84,14 @@ void exercise() {
     auto info = gpu.telemetry();
     check(std::same_as<Backend, VulkanBackend> || info.is_warp);
     output.install(std::move(renderer));
+    if constexpr (std::same_as<Backend, D3d12Backend>) {
+      if (cycle == 0) {
+        auto theme_target = gpu.create_render_target(920, 688);
+        check(bool(theme_target));
+        overlay_themes(output, *theme_target);
+        check(bool(gpu.destroy_render_target(*theme_target)));
+      }
+    }
     auto target = gpu.create_render_target(800, 540);
     check(bool(target));
     auto draw = [&] {
@@ -73,6 +115,7 @@ void exercise() {
     toggle.key.repeat = false;
     ui.select(overlay::Panel::events);
     for (int i = 0; i < 3; ++i) draw();
+    check(!ui.wants_text_input());
     check(ui.stats().uploads > before.uploads && ui.stats().draws && ui.stats().filtered == 4);
     ui.show_debug(true);
     draw();
@@ -119,7 +162,7 @@ void exercise() {
     draw();
     check(pixels() != first);
     check(ui.event(toggle) && !ui.visible());
-    check(!ui.wants_info());
+    check(!ui.wants_info() && !ui.wants_text_input());
     check(bool(gpu.destroy_render_target(*target)) && !gpu.telemetry().debug_error_count);
     output.reset();
   }

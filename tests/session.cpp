@@ -6,6 +6,7 @@
 #undef main
 import std;
 import dnc.vendor.sdl;
+import dnc.app;
 import dnc.engine.session;
 
 namespace {
@@ -27,6 +28,7 @@ void start(unsigned failure) {
   check(state && depth == (fault ? fault : static_cast<unsigned>(engine::session::Step::system)));
   if (fault) check(result == SDL_APP_FAILURE);
   else {
+    check(!journal.dialog_log_path().empty());
     for (int i = 0; i != 4; ++i) {
       check(result == SDL_APP_CONTINUE);
       result = SDL_AppIterate(state);
@@ -34,7 +36,7 @@ void start(unsigned failure) {
     check(result == SDL_APP_SUCCESS);
   }
   SDL_AppQuit(state, result);
-  check(depth == 0);
+  check(depth == 0 && journal.active_log_path.empty() && journal.dialog_log_path().empty());
 }
 }  // namespace
 

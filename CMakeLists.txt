@@ -172,10 +172,10 @@ string(SUBSTRING "${native_signature}" 0 16 native_signature)
 set_property(SOURCE engine/script/native.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     _WIN32_WINNT=0x0A00 DNC_NATIVE_BUILD=0x${native_signature}ULL)
 set_source_files_properties(engine/platform/dialog.cpp PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00")
-target_link_libraries(dnc_engine PRIVATE bcrypt shell32 spdlog llfio "$<$<PLATFORM_ID:Windows>:pathcch;imm32>")
+target_link_libraries(dnc_engine PRIVATE bcrypt shell32 llfio "$<$<PLATFORM_ID:Windows>:pathcch;imm32>")
 target_sources(dnc_engine
     PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrappers FILES
- third_party/wrappers/llfio.cppm third_party/wrappers/spdlog.cppm third_party/wrappers/sdl.cppm
+ third_party/wrappers/llfio.cppm third_party/wrappers/sdl.cppm
  third_party/wrappers/imgui.cppm third_party/wrappers/deflate.cppm third_party/wrappers/codecs.cppm third_party/wrappers/vulkan.cppm
  engine/platform/config_text.cppm engine/platform/config_ui.cppm
  engine/graphics/com.cppm engine/graphics/builtin.cppm engine/graphics/vk_instance.cppm engine/graphics/spirv.cppm
@@ -193,8 +193,8 @@ target_sources(dnc_engine
  engine/script/native.cppm engine/script/script.cppm engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/sim/ecs.cppm engine/simd/simd.cppm engine/core/pacing.cppm engine/core/callback.cppm engine/core/types.cppm engine/core/vfs.cppm engine/core/jobs.cppm engine/core/log.cppm engine/core/diag.cppm engine/assets/unicode.cppm engine/audio/limiter.cppm engine/audio/audio.cppm engine/core/core.cppm
  engine/platform/order.cppm engine/platform/platform.cppm engine/core/math.cppm engine/assets/mesh.cppm engine/assets/image.cppm engine/graphics/graphics.cppm engine/graphics/overlay.cppm engine/graphics/imgui_host.cppm
  engine/graphics/shader.cppm
- PRIVATE third_party/wrappers/dxbc.cpp third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/platform/update.cpp engine/script/native.cpp engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/core/elementary.cpp engine/sim/ecs.cpp engine/sim/collision.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/assets/mesh.cpp engine/core/vfs.cpp engine/core/jobs.cpp engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp engine/assets/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
-        engine/platform/order.cpp engine/platform/dialog.cpp engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
+ PRIVATE third_party/wrappers/dxbc.cpp third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/platform/update.cpp engine/script/native.cpp engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/core/elementary.cpp engine/sim/ecs.cpp engine/sim/collision.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/assets/mesh.cpp engine/core/vfs.cpp engine/core/jobs.cpp engine/assets/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
+        engine/platform/order.cpp engine/platform/dialog.cpp engine/platform/log_path.cpp engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/stg/motion.cpp engine/stg/collision.cpp engine/stg/data.cpp engine/stg/shots.cpp engine/stg/items.cpp engine/stg/actors.cpp engine/stg/replay.cpp engine/stg/metadata.cpp engine/stg/controller.cpp
         engine/audio/sound.cpp engine/session/texture.cpp engine/session/input.cpp engine/session/graphics_host.cpp engine/session/host.cpp
         engine/session/text_host.cpp
@@ -268,6 +268,12 @@ target_link_libraries(dnc_engine PRIVATE core_math deflate d3d12 d3d11 dxgi d3dc
     -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnc_apply_engine_checks(dnc_engine)
 
+add_library(dnc_log STATIC engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp)
+target_sources(dnc_log PRIVATE FILE_SET CXX_MODULES FILES third_party/wrappers/spdlog.cppm)
+target_link_libraries(dnc_log PRIVATE dnc_engine spdlog)
+target_compile_definitions(dnc_log PRIVATE _WIN32_WINNT=0x0A00)
+dnc_apply_engine_checks(dnc_log)
+
 enable_testing()
 file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/check-space.cmake" CONTENT [[
 execute_process(COMMAND python "@space_guard@" "@PROJECT_BINARY_DIR@" COMMAND_ERROR_IS_FATAL ANY)
@@ -282,13 +288,13 @@ foreach(name IN ITEMS audio pacing platform overlay graphics shader vulkan log u
     else()
         add_executable(${target} tests/${name}.cpp)
     endif()
-    target_link_libraries(${target} PRIVATE dnc_engine)
+    target_link_libraries(${target} PRIVATE dnc_engine dnc_log)
     target_link_options(${target} PRIVATE -static-libgcc -static-libstdc++)
     dnc_test_link(${target})
     dnc_apply_engine_checks(${target})
     add_test(NAME ${name} COMMAND ${target})
 endforeach()
-target_link_libraries(dnc_overlay_test PRIVATE SDL3::SDL3-static)
+target_link_libraries(dnc_overlay_test PRIVATE SDL3::SDL3-static imgui)
 add_executable(dnc_config_ui_test tests/config_ui.cpp app/config/view.cpp app/config/windows.cpp app/config/DnhConfig.rc
     app/config/CacheAction.cpp "$<$<PLATFORM_ID:Windows>:third_party/wrappers/config_file.cpp>")
 target_include_directories(dnc_config_ui_test PRIVATE "$<$<COMPILE_LANGUAGE:RC>:${PROJECT_SOURCE_DIR}/app>")
@@ -342,7 +348,7 @@ target_sources(dnc_jobs_test PRIVATE tests/loading.cpp)
 set_tests_properties(jobs PROPERTIES TIMEOUT 60)
 
 add_executable(dnc_asset_audit EXCLUDE_FROM_ALL tests/assets.cpp)
-target_link_libraries(dnc_asset_audit PRIVATE dnc_engine bcrypt deflate)
+target_link_libraries(dnc_asset_audit PRIVATE dnc_engine dnc_log bcrypt deflate)
 target_link_options(dnc_asset_audit PRIVATE -static-libgcc -static-libstdc++)
 
 add_library(dnc_app STATIC)
@@ -352,7 +358,7 @@ target_sources(dnc_app
         ${executor}/platform.cppm ${executor}/diagnostics.cppm ${executor}/app.cppm
     PRIVATE ${executor}/platform.cpp ${executor}/app.cpp ${executor}/assets.cpp ${executor}/menu.cpp
         ${executor}/frame.cpp ${executor}/output.cpp ${executor}/precompile.cpp ${executor}/session.cpp)
-target_link_libraries(dnc_app PUBLIC dnc_engine PRIVATE winmm gdi32 shlwapi psapi)
+target_link_libraries(dnc_app PUBLIC dnc_engine PRIVATE dnc_log winmm gdi32 shlwapi psapi)
 target_compile_definitions(dnc_app PRIVATE WIN32 _WINDOWS UNICODE _UNICODE _WIN32_WINNT=0x0A00)
 target_compile_options(dnc_app PRIVATE -Werror)
 dnc_apply_engine_checks(dnc_app)
@@ -417,7 +423,7 @@ dnc_test_link(dnc_asset_audit)
 dnc_test_link(dnc_session_test)
 
 # Production links consume GIMPLE, while tests can link the ordinary object code.
-foreach(target IN ITEMS SDL3-static ogg vorbis dr_mp3 deflate core_math spdlog llfio dnc_engine dnc_app)
+foreach(target IN ITEMS SDL3-static ogg vorbis dr_mp3 deflate core_math spdlog llfio dnc_engine dnc_log dnc_app)
     set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
     target_compile_options(${target} PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffat-lto-objects>")
 endforeach()
@@ -451,6 +457,9 @@ foreach(app IN ITEMS dnc dnc_config)
     target_compile_options(${app} PRIVATE
         "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<BOOL:${DNH_ENABLE_UBSAN}>>:-fsanitize=undefined;-fsanitize-undefined-trap-on-error;-fstack-protector-strong>")
     target_link_options(${app} PRIVATE "$<$<CONFIG:Release>:-Wl,-Map=${app}.map>")
+    add_custom_command(TARGET ${app} POST_BUILD
+        COMMAND "$<$<CONFIG:Release>:${CMAKE_COMMAND};-E;copy_if_different;${app}.map;bin/${app}.map>"
+        COMMAND_EXPAND_LISTS VERBATIM)
     foreach(game IN ITEMS hsob dlw thrss)
         set(playtest "${PROJECT_SOURCE_DIR}/playtest/${game}")
         add_custom_command(TARGET ${app} POST_BUILD

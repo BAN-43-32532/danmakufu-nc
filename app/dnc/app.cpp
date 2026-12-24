@@ -29,11 +29,15 @@ std::wstring Journal::take() {
   return std::exchange(problem, {});
 }
 
+auto Journal::dialog_log_path() const -> std::string {
+  if (active_log_path.empty() || !desktop::exists(active_log_path)) return {};
+  return engine::text::to_utf8(active_log_path).value_or("");
+}
+
 bool Journal::dialog(std::wstring const& msg) {
   if (headless) return false;
   auto const       text = engine::text::to_utf8(msg).value_or("Unknown error");
-  auto const       log  = PathProperty::get_module_directory() + PathProperty::get_module_name() + L".log";
-  auto const       path = !desktop::exists(log) ? std::string{} : engine::text::to_utf8(log).value_or("");
+  auto const       path = dialog_log_path();
   std::string_view body(text);
   auto             take_line = [&] {
     auto line = body.substr(0, body.find_first_of("\r\n"));

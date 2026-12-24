@@ -2,8 +2,7 @@
 #include <SDL3/SDL_process.h>
 import std;
 import dnc.engine.core.config;
-import dnc.engine.core.log;
-import dnc.engine.graphics.overlay;
+import dnc.engine.core.record;
 import dnc.vendor.imgui;
 import dnc.engine.core.types;
 import dnc.engine.assets.unicode;
@@ -199,27 +198,6 @@ void theme_options(char const* program) {
   command("--get-ui-theme", 0, "ui_theme=auto\n");
   check(fs::remove(dir / "dnc_config.dat") && !fs::exists(dir / "config.dat"));
   check(fs::remove(exe) && fs::remove(dir));
-}
-
-void overlay_themes(engine::presentation::Output& output, engine::graphics::RenderTargetHandle target) {
-  using namespace engine;
-  using enum config_ui::ThemeMode;
-  log::FileLog     file;
-  overlay::Overlay overlay;
-  overlay.attach(file, "Theme test", true, false);
-  for (auto mode: {light, dark, high_contrast, light}) {
-    overlay.set_theme(mode);
-    check(bool(overlay.render(output, 920, 688, 1.f, target)) && overlay.stats().draws);
-    auto const  palette = config_ui::palette_for(mode);
-    auto const& colors  = gui::GetStyle().Colors;
-    auto        matches = [&](int index, std::uint32_t rgb) {
-      auto a = colors[index], b = imgui::color(rgb);
-      check(a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w);
-    };
-    matches(ImGuiCol_WindowBg, palette.window_bg);
-    matches(ImGuiCol_Text, palette.text);
-    matches(ImGuiCol_CheckMark, palette.accent);
-  }
 }
 
 void footer_geometry(engine::imgui::Host& host, desktop::View& view, float dpi) {
@@ -436,10 +414,6 @@ auto main(int argc, char** argv) -> int {
     int  w = static_cast<int>(920 * dpi), h = static_cast<int>(688 * dpi);
     auto target = gpu.create_render_target(static_cast<unsigned>(w), static_cast<unsigned>(h));
     check(bool(target));
-    if (dpi == 1.f) {
-      overlay_themes(output, *target);
-      host.activate();
-    }
     for (auto mode: {ThemeMode::light, ThemeMode::dark, ThemeMode::high_contrast}) {
       view.style(mode, dpi);
       for (auto lang: config_text::languages) {
