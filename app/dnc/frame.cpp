@@ -122,6 +122,7 @@ bool Application::iterate() {
   if (!core.advance(Phase::draw)) return false;
 
   if (graphics.active()) {
+    warm_shaders();
     auto* info = system ? system->get_system_information().get() : nullptr;
     if (info != nullptr && info->get_scene() == game::StgSystemInformation::SCENE_STG) initial_screen = false;
     auto& session = graphics;

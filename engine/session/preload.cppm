@@ -48,6 +48,7 @@ struct GpuImage {
   text::glyph_page             page;
   graphics::TextureHandle      handle{}, mip{};
   graphics::RenderTargetHandle rt{};
+  graphics::pixel_format       rt_format{};
 };
 
 struct GpuEffect {

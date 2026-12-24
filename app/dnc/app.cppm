@@ -71,6 +71,9 @@ export struct Application {
   engine::shader::ShaderRegistry                                      programs;
   std::map<std::wstring, std::shared_ptr<engine::preload::GpuEffect>> effects;
   std::mutex                                                          shader_gate;
+  std::thread::id const                                               render_thread{std::this_thread::get_id()};
+  std::atomic_bool                                                    shaders_pending{};
+  void                                                                warm_shaders();
   rt::MeshCatalog                                                     meshes;
   rt::TextHost                                                        glyphs;
 

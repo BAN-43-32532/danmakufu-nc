@@ -126,6 +126,8 @@ void Application::recover() {
   textures.invalidate();
   ++graphics.recoveries;
   if (!graphics.start()) return;
+  shaders_pending = true;
+  warm_shaders();
   if (!textures.restore(graphics)) journal.report(L"Texture restore failed");
   graphics.reset_state(api.projection().view());
 }

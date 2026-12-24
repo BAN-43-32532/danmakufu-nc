@@ -183,8 +183,14 @@ struct RenderSession: engine::preload::Residency {
 
   auto present_frame() -> engine::status {
     if (overlay && overlay->visible()) {
-      auto result =
-        overlay->render(*device_owner_, int(device.width), int(device.height), dpi, output, present.hdr.ui_nits);
+      auto result = overlay->render(
+        *device_owner_,
+        int(device.width),
+        int(device.height),
+        dpi,
+        output,
+        gfx::resolve_hdr(present.hdr, with_renderer([](auto& gpu) { return gpu.telemetry().display_hdr; })).ui_nits
+      );
       if (!result) return result;
     }
     return device_owner_->present();

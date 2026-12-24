@@ -132,6 +132,7 @@ auto RenderSession::start() -> bool {
 
 auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
   if (!active() || !w || !h || width <= 0 || height <= 0) return;
+  auto       old_format      = canvas_format_;
   bool const resizing_canvas = current == canvas;
   if (canvas.generation) {
     if (!refresh && device.width == w && device.height == h) return;
@@ -164,6 +165,32 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
     );
   }));
   if (resizing_canvas) current = canvas;
+  if (!canvas.generation) return;
+  if (!scratch_for(canvas).generation) {
+    failed = true;
+    return;
+  }
+  if (old_format != canvas_format_) {
+    for (auto& image: images) {
+      if (!image->target || !image->rt.generation) continue;
+      auto previous = image->rt;
+      auto next     = checked(with_renderer([&](auto& gpu) {
+        return gpu.create_render_target({image->pixels.width, image->pixels.height, true, 1, canvas_format_});
+      }));
+      if (!next.generation) {
+        failed = true;
+        return;
+      }
+      image->handle    = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(next); }));
+      image->rt        = next;
+      image->rt_format = canvas_format_;
+      if (current == previous) current = next;
+      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(previous); }));
+      auto& clear       = initial_clears_.emplace_back();
+      clear.target      = next;
+      clear.clear.color = {0, 0, 0, 0};
+    }
+  }
   if (!device.native_window) output = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target(w, h); }));
 }
 
@@ -234,7 +261,10 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
   }
   if (!image->mip.generation && !image->handle.generation) images.push_back(image);
   if (image->target) {
-    image->rt = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target({p.width, p.height, true}); }));
+    image->rt_format = canvas_format_;
+    image->rt        = checked(with_renderer([&](auto& gpu) {
+      return gpu.create_render_target({p.width, p.height, true, 1, image->rt_format});
+    }));
     if (!image->rt.generation) return {};
     h                 = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(image->rt); }));
     // Linear filtering can reach outside the logical viewport into the power-of-two padding.
@@ -299,8 +329,7 @@ auto RenderSession::pass(bool clearing) -> gfx::RenderPass& {
   p.clear.enabled       = false;
   p.clear_depth.enabled = false;
   p.target              = current;
-  if (current == canvas && canvas_format_ == gfx::pixel_format::rgba16_float)
-    p.emissive_gain = gfx::emissive_gain(present.hdr);
+  if (canvas_format_ == gfx::pixel_format::rgba16_float) p.emissive_gain = gfx::emissive_gain(present.hdr);
   p.viewport       = rect;
   p.logical_width  = float(w);
   p.logical_height = float(h);
@@ -314,6 +343,7 @@ auto RenderSession::release_scratch() noexcept -> void {
 }
 
 auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTargetHandle {
+  auto     format = target == canvas ? canvas_format_ : gfx::pixel_format::rgba8_unorm;
   unsigned w = device.width, h = device.height;
   if (target == canvas) {
     w = unsigned(std::lround(float(width) * scale));
@@ -324,10 +354,10 @@ auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTa
       if (hooks_.failure) (*hooks_.failure)(L"Unknown snapshot target");
       return {};
     }
-    w = (*it)->pixels.width;
-    h = (*it)->pixels.height;
+    format = (*it)->rt_format;
+    w      = (*it)->pixels.width;
+    h      = (*it)->pixels.height;
   }
-  auto format = target == canvas ? canvas_format_ : gfx::pixel_format::rgba8_unorm;
   for (auto const& entry: scratch_)
     if (entry.width == w && entry.height == h && entry.format == format) return entry.target;
   auto const rt = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target({w, h, false, 1, format}); }));
@@ -360,7 +390,9 @@ auto RenderSession::prepare_frame() -> void {
         if (run.instance_count) run.instances = std::span(instances_).subspan(run.instance_offset, run.instance_count);
     snapshots_ += gfx::snapshot_feedback(batch, [&](auto target) {
       return checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(target); }));
-    }, [&](auto target) { return scratch_for(target); });
+    }, [&](auto target) { return scratch_for(target); }, [&](auto target) {
+      return canvas_format_ == gfx::pixel_format::rgba16_float && target != output;
+    });
   };
   for (auto& batch: batches_) {
     snapshot_feedback(batch);
@@ -528,7 +560,11 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     failed = true;
     return;
   }
-  if (queued_draws >= gfx::submission_capacity - 1 || queued_bytes > std::numeric_limits<unsigned>::max() - bytes) {
+  auto const     mode  = static_cast<gfx::blend_mode>(blend);
+  bool const     hdr   = canvas_format_ == gfx::pixel_format::rgba16_float;
+  // A subtraction run can require an extra MAX draw before the next draw or at batch end.
+  unsigned const slots = 1u + unsigned(hdr && gfx::subtractive(mode));
+  if (queued_draws + slots >= gfx::submission_capacity || queued_bytes > std::numeric_limits<unsigned>::max() - bytes) {
     batches_.push_back(std::move(frame));
     frame        = {};
     queued_draws = 0;
@@ -536,15 +572,16 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     break_sprites();
   }
   queued_bytes += bytes;
-  bool previous = std::exchange(adjacent_sprite, false) && last_image == image;
-  last_image    = image;
-  auto& rows    = pass(false).draws;
+  bool previous =
+    std::exchange(adjacent_sprite, false) && last_image == image && !(hdr && mode == gfx::blend_mode::inv_destrgb);
+  last_image = image;
+  auto& rows = pass(false).draws;
   if (!rows.capacity() && !spare_.empty()) {
     rows.swap(spare_.back());
     spare_.pop_back();
   }
   auto publish = [&](gfx::Draw2d& d) {
-    ++queued_draws;
+    queued_draws += slots;
     ++draws;
     adjacent_sprite = !image || !image->target;
     if (!image) return;
@@ -598,7 +635,6 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       }
     }
     if (valid) {
-      auto mode      = static_cast<gfx::blend_mode>(blend);
       auto can_merge = [&] {
         if (!previous || rows.empty()) return false;
         auto const& back = rows.back();
@@ -649,7 +685,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
   draw.shader          = binding;
   draw.glyph           = image && image->glyph;
   draw.legacy_blend    = true;
-  draw.blend           = static_cast<gfx::blend_mode>(blend);
+  draw.blend           = mode;
   draw.depth_test      = depth;
   draw.depth_write     = depth && write_depth;
   draw.alpha_threshold = threshold;

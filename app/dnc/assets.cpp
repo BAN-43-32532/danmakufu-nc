@@ -135,8 +135,25 @@ std::shared_ptr<engine::preload::GpuEffect> Application::shader(std::wstring con
   }
   auto fresh     = std::make_unique<engine::preload::GpuEffect>();
   fresh->program = *result;
-  std::scoped_lock lock(shader_gate);
-  return effects.try_emplace(id, std::move(fresh)).first->second;
+  auto effect    = [&] {
+    std::scoped_lock lock(shader_gate);
+    return effects.try_emplace(id, std::move(fresh)).first->second;
+  }();
+  if (std::this_thread::get_id() != render_thread) shaders_pending = true;
+  else if (graphics.active() && !graphics.resolve(effect).generation) return {};
+  return effect;
+}
+
+// Loader threads only publish programs. Create pipelines on the render thread outside the cache lock.
+void Application::warm_shaders() {
+  if (!shaders_pending.exchange(false)) return;
+  std::vector<decltype(effects)::mapped_type> pending;
+  {
+    std::scoped_lock lock(shader_gate);
+    for (auto const& effect: effects | std::views::values)
+      if (!effect->handle.generation) pending.push_back(effect);
+  }
+  for (auto const& effect: pending) graphics.resolve(effect);
 }
 
 void Application::connect_assets() {
