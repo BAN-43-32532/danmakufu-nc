@@ -644,13 +644,14 @@ struct SceneEpoch {
 };
 
 struct DeviceConfig {
-  void*                native_window{};
-  std::uint32_t        width{}, height{};
-  bool                 prefer_warp{}, enable_debug_layer{}, enable_gbv{}, allow_tearing{true};
-  shader::Cache const* shader_cache{};
-  gpu_preference       gpu{};
-  hdr_mode             hdr{};
-  bool                 require_gpu{};  // One hardware class only, without software fallback.
+  void*         native_window{};
+  std::uint32_t width{}, height{};
+  bool          prefer_warp{}, enable_debug_layer{}, enable_gbv{}, allow_tearing{true};
+  std::function<decltype(shader::translate_dxbc)> shader_cache{};
+  gpu_preference                                  gpu{};
+  hdr_mode                                        hdr{};
+  bool                                            require_gpu{};  // One hardware class only, without software fallback.
+  bool prewarm{true};  // Precompile the game core PSOs during initialization and HDR resize.
 
   [[nodiscard]] constexpr auto accepts(bool integrated) const noexcept -> bool {
     return !require_gpu || gpu == (integrated ? gpu_preference::integrated : gpu_preference::high_performance);
@@ -961,7 +962,8 @@ class VulkanBackend {
     TextureDesc                desc = {}
   ) -> result<TextureHandle>;
   auto create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices) -> result<MeshHandle>;
-  auto create_shader(shader::Program const& program) -> result<ShaderHandle>;
+  auto create_shader(shader::Program const& program, decltype(shader::translate_dxbc)& translate = shader::translate_dxbc)
+    -> result<ShaderHandle>;
   auto destroy_shader(ShaderHandle handle) -> status;
   auto destroy_mesh(MeshHandle mesh) -> status;
   auto create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;

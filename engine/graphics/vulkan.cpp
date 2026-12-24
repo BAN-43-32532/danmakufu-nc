@@ -1,10 +1,6 @@
 module;
 #include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
 #include <guiddef.h>
-
-// Declare GUID helpers with C++ linkage before the SDK headers.
-#include <d3dcompiler.h>
-#include <unknwn.h>
 #include <windows.h>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
@@ -12,7 +8,6 @@ module;
 
 module dnc.engine.graphics;
 import std;
-import dnc.engine.graphics.com;
 import dnc.engine.graphics.builtin;
 import dnc.engine.graphics.vk_instance;
 import dnc.engine.core.types;
@@ -497,7 +492,7 @@ constexpr auto blend_states = []() consteval {
 
 struct VulkanBackend::Impl: Device {
   static constexpr unsigned                              ring_size = 3;
-  shader::Cache                                          disk_cache;
+  std::function<decltype(shader::translate_dxbc)>        disk_cache{};
   bool                                                   initialized{}, tearing{}, rebuild{}, preparing_depth{};
   unsigned                                               width{}, height{};
   Size                                                   alignment{};
@@ -513,6 +508,7 @@ struct VulkanBackend::Impl: Device {
   std::array<Stage, 7>                                   builtin_stages{};
   void*                                                  hwnd{};
   hdr_mode                                               requested_hdr{};
+  bool                                                   prewarm_enabled{true};
   std::array<VkRenderPass, 12>                           passes{};
   Pipelines                                              pipelines;
   std::vector<Surface>                                   surfaces;
@@ -921,9 +917,10 @@ struct VulkanBackend::Impl: Device {
     return check(create_framebuffer(device, &ci, nullptr, &s.framebuffer));
   }
 
-  [[nodiscard]] auto make_stage(Stage& stage, std::span<std::byte const> bytes) -> bool {
+  [[nodiscard]] auto
+  make_stage(Stage& stage, std::span<std::byte const> bytes, decltype(shader::translate_dxbc)& translate) -> bool {
     if (bytes.empty()) return true;
-    auto result = disk_cache.translate_dxbc(bytes);
+    auto result = disk_cache ? disk_cache(bytes) : translate(bytes);
     if (!result) {
       io::diagnostic(std::format("DXBC to SPIR-V: {} (opcode {})\n", result.error().message, result.error().opcode));
       return false;
@@ -936,35 +933,14 @@ struct VulkanBackend::Impl: Device {
   }
 
   [[nodiscard]] auto builtins() -> bool {
-    static constexpr char const* names[]{
-      "vs_main", "vs_sprite", "vs_mesh", "vs_present", "ps_main", "ps_skin", "ps_present"
+    auto const& code = builtin::bytecode();
+    if (code.status < 0) return false;
+    auto stage = [&](unsigned i, std::span<std::byte const> bytes) {
+      return make_stage(builtin_stages[i], bytes, shader::detail::translate_builtin);
     };
-    for (unsigned i = 0; i < builtin_stages.size(); ++i) {
-      Com<ID3DBlob> blob;
-      if (
-        FAILED(D3DCompile(
-          builtin::source,
-          sizeof(builtin::source) - 1,
-          nullptr,
-          nullptr,
-          nullptr,
-          names[i],
-          i < 4 ? "vs_5_0" : "ps_5_0",
-          D3DCOMPILE_ENABLE_STRICTNESS,
-          0,
-          blob.put(),
-          nullptr
-        ))
-      )
-        return false;
-      if (!make_stage(
-            builtin_stages[i],
-            {static_cast<std::byte const*>(ID3D10Blob_GetBufferPointer(blob.get())),
-             ID3D10Blob_GetBufferSize(blob.get())}
-          ))
-        return false;
-    }
-    return true;
+    for (unsigned i = 0; i < code.vertices.size(); ++i)
+      if (!stage(i, code.vertices[i])) return false;
+    return stage(4, code.pixel) && stage(5, code.skin) && stage(6, code.present);
   }
 
   [[nodiscard]] auto sampler(VkSampler& out, shader::Sampler const& s, bool anisotropic = false) -> bool {
@@ -1011,7 +987,8 @@ struct VulkanBackend::Impl: Device {
   }
 
   [[nodiscard]] auto setup(DeviceConfig const& config) -> bool {
-    if (config.shader_cache) disk_cache = *config.shader_cache;
+    prewarm_enabled = config.prewarm;
+    disk_cache      = config.shader_cache;
     if (!connect(config)) return false;
     alignment             = std::max<Size>(16, properties.limits.minUniformBufferOffsetAlignment);
     auto pool             = info<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
@@ -1061,8 +1038,9 @@ struct VulkanBackend::Impl: Device {
     tearing       = config.allow_tearing;
     width         = config.width;
     height        = config.height;
-    return (!surface || resize_back({width, height}))
-        && prewarm_pipelines(pixel_format::rgba8_unorm)
+    if (surface && !resize_back({width, height})) return false;
+    if (!prewarm_enabled) return true;
+    return prewarm_pipelines(pixel_format::rgba8_unorm)
         && (requested_hdr == hdr_mode::off || prewarm_pipelines(pixel_format::rgba16_float));
   }
 
@@ -1861,7 +1839,11 @@ auto VulkanBackend::initialize(DeviceConfig const& config) -> status {
 auto VulkanBackend::resize(unsigned width, unsigned height) -> status {
   if (!impl_ || !impl_->valid() || !width || !height) return bad_argument;
   if (impl_->surface && !impl_->resize_back({width, height})) return unavailable;
-  if (impl_->stats.active_hdr != hdr_output::sdr && !impl_->prewarm_pipelines(pixel_format::rgba16_float))
+  if (
+    impl_->prewarm_enabled
+    && impl_->stats.active_hdr != hdr_output::sdr
+    && !impl_->prewarm_pipelines(pixel_format::rgba16_float)
+  )
     return unavailable;
   return {};
 }
@@ -1973,7 +1955,8 @@ auto VulkanBackend::destroy_mesh(MeshHandle h) -> status {
   return impl_->queue_retirement(Kind::mesh, h.index, impl_->meshes[h.index].retiring);
 }
 
-auto VulkanBackend::create_shader(shader::Program const& program) -> result<ShaderHandle> {
+auto VulkanBackend::create_shader(shader::Program const& program, decltype(shader::translate_dxbc)& translate)
+  -> result<ShaderHandle> {
   if (!impl_ || !impl_->valid()) return unavailable;
   if (program.techniques.empty()) return bad_argument;
   for (auto const& tech: program.techniques) {
@@ -1989,7 +1972,7 @@ auto VulkanBackend::create_shader(shader::Program const& program) -> result<Shad
     auto& slots = item.stages.emplace_back();
     for (auto const& pass: tech.passes) {
       auto& pair = slots.emplace_back();
-      if (!d.make_stage(pair.vertex, pass.vertex) || !d.make_stage(pair.pixel, pass.pixel)) {
+      if (!d.make_stage(pair.vertex, pass.vertex, translate) || !d.make_stage(pair.pixel, pass.pixel, translate)) {
         d.release(item);
         return unavailable;
       }

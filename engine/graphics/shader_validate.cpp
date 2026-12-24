@@ -403,4 +403,12 @@ auto validate_spirv(std::span<std::uint32_t const> words) -> std::expected<void,
     );
   return {};
 }
+
+auto translate_dxbc(std::span<std::byte const> bytes) -> std::expected<SpirvModule, ShaderError> {
+  auto module = detail::translate_builtin(bytes);
+  if (module) {
+    if (auto check = validate_spirv(module->words); !check) return std::unexpected(check.error());
+  }
+  return module;
+}
 }  // namespace engine::shader

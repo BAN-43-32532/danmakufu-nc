@@ -298,26 +298,6 @@ auto binary(ID3DBlob* blob) -> D3D12_SHADER_BYTECODE {
   return {ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob)};
 }
 
-auto compile(char const* entry, char const* profile, Com<ID3DBlob>& code) -> HRESULT {
-  Com<ID3DBlob> diagnostics;
-  auto const    hr = D3DCompile(
-    builtin::source,
-    sizeof(builtin::source) - 1,
-    nullptr,
-    nullptr,
-    nullptr,
-    entry,
-    profile,
-    D3DCOMPILE_ENABLE_STRICTNESS,
-    0,
-    code.put(),
-    diagnostics.put()
-  );
-  if (FAILED(hr) && diagnostics.get())
-    io::diagnostic(static_cast<LPCSTR>(ID3D10Blob_GetBufferPointer(diagnostics.get())));
-  return hr;
-}
-
 consteval auto blend_state(blend_mode mode) -> D3D12_RENDER_TARGET_BLEND_DESC {
   constexpr D3D12_BLEND factors[]{
     D3D12_BLEND_ZERO,
@@ -373,6 +353,7 @@ struct D3d12Backend::Impl {
   FrameTelemetry                                  stats;
   void*                                           hwnd{};
   hdr_mode                                        requested_hdr{};
+  bool                                            prewarm_enabled{true};
   Com<IDXGIFactory4>                              factory;
   Com<ID3D12Device>                               device;
   Com<ID3D12InfoQueue>                            info;
@@ -387,8 +368,6 @@ struct D3d12Backend::Impl {
   std::vector<Mesh>                               meshes;
   Com<ID3D12RootSignature>                        root;
   std::map<PipelineKey, Com<ID3D12PipelineState>> pipelines;
-  std::array<Com<ID3DBlob>, 4>                    vertex_code;
-  Com<ID3DBlob>                                   pixel_code, present_code;
   std::vector<Page>                               pages;
   std::size_t                                     pending_heaps{};
   bool                                            flush_heaps{};
@@ -589,8 +568,6 @@ struct D3d12Backend::Impl {
     ));
   }
 
-  Com<ID3DBlob> skin_code;
-
   auto warm_effect(ShaderHandle id, pixel_format format) -> bool {
     return prewarm_effect(id, effects[id.index].program, format, [&](PipelineKey key, ShaderBinding const& b) {
       auto const&                vertex  = effects[id.index].program.techniques[b.technique].passes[b.pass].vertex;
@@ -621,17 +598,8 @@ struct D3d12Backend::Impl {
   }
 
   auto pipeline() -> bool {
-    if (!check(compile("ps_skin", "ps_5_0", skin_code))) return false;
-    if (
-      !make_root(root)
-      || !check(compile("ps_main", "ps_5_0", pixel_code))
-      || !check(compile("ps_present", "ps_5_0", present_code))
-    )
-      return false;
-    constexpr char const* entries[]{"vs_main", "vs_sprite", "vs_mesh", "vs_present"};
-    for (unsigned i = 0; i < vertex_code.size(); ++i)
-      if (!check(compile(entries[i], "vs_5_0", vertex_code[i]))) return false;
-    return prewarm_pipelines(pixel_format::rgba8_unorm);
+    if (!check(builtin::bytecode().status) || !make_root(root)) return false;
+    return !prewarm_enabled || prewarm_pipelines(pixel_format::rgba8_unorm);
   }
 
   auto valid_shader(ShaderHandle h) const -> bool {
@@ -673,10 +641,13 @@ struct D3d12Backend::Impl {
       D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS
     };
     constexpr auto                     off = blends[0];
+    auto const&                        code          = builtin::bytecode();
+    auto const                         vertex_shader = code.vertices[static_cast<unsigned>(key.kind)];
+    auto const pixel_shader = key.skin ? code.skin : key.kind == stream_kind::present ? code.present : code.pixel;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{
       .pRootSignature = effect ? effect->root.get() : root.get(),
-      .VS             = binary(vertex_code[static_cast<unsigned>(key.kind)].get()),
-      .PS             = binary(key.kind == stream_kind::present ? present_code.get() : pixel_code.get()),
+      .VS             = {vertex_shader.data(), vertex_shader.size()},
+      .PS             = {pixel_shader.data(), pixel_shader.size()},
       .DS             = {},
       .HS             = {},
       .GS             = {},
@@ -710,10 +681,7 @@ struct D3d12Backend::Impl {
       {      "NORMAL", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0, 44, vertex, 0},
       {    "TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 56, vertex, 0}
     };
-    if (key.skin) {
-      desc.InputLayout = {skin_layout, 5};
-      desc.PS          = binary(skin_code.get());
-    }
+    if (key.skin) desc.InputLayout = {skin_layout, 5};
     if (key.primitive == topology::lines) desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
     if (key.primitive == topology::points) desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
     if (key.kind == stream_kind::mesh) desc.InputLayout = {mesh, 3};
@@ -823,6 +791,7 @@ struct D3d12Backend::Impl {
   }
 
   auto setup(DeviceConfig const& config) -> bool {
+    prewarm_enabled = config.prewarm;
     if (
       !select(config)
       || !check(graphics.create(device.get(), D3D12_COMMAND_LIST_TYPE_DIRECT))
@@ -844,7 +813,7 @@ struct D3d12Backend::Impl {
     ID3D12Device_CreateShaderResourceView(device.get(), nullptr, &null_view, srv.cpu(capacity));
     requested_hdr = config.hdr;
     if (config.native_window && !window(config)) return false;
-    return requested_hdr == hdr_mode::off || prewarm_pipelines(pixel_format::rgba16_float);
+    return !prewarm_enabled || requested_hdr == hdr_mode::off || prewarm_pipelines(pixel_format::rgba16_float);
   }
 
   auto place(Surface& s, DXGI_FORMAT format) -> bool {
@@ -1424,7 +1393,7 @@ auto D3d12Backend::resize(std::uint32_t width, std::uint32_t height) -> status {
   if (
     !configure_swap(d.swap.get(), d.requested_hdr, d.hwnd, back_count, width, height, d.swap_flags(), d.stats)
     || !d.acquire({width, height})
-    || (d.stats.active_hdr != hdr_output::sdr && !d.prewarm_pipelines(pixel_format::rgba16_float))
+    || (d.prewarm_enabled && d.stats.active_hdr != hdr_output::sdr && !d.prewarm_pipelines(pixel_format::rgba16_float))
   )
     return unavailable;
   return {};

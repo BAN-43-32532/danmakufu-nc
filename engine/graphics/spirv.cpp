@@ -1146,7 +1146,7 @@ struct Translator: Builder {
 };
 }  // namespace
 
-auto translate_dxbc(std::span<std::byte const> bytes) -> std::expected<SpirvModule, ShaderError> {
+auto detail::translate_builtin(std::span<std::byte const> bytes) -> std::expected<SpirvModule, ShaderError> {
   if (bytes.empty() || bytes.size() % 4 || bytes.size() > std::size_t{16} * 1024 * 1024)
     return std::unexpected(ShaderError{TranslationError::malformed_dxbc, 0, 0, "invalid DXBC size"});
   auto data = Words(bytes.size() / 4);
@@ -1154,7 +1154,6 @@ auto translate_dxbc(std::span<std::byte const> bytes) -> std::expected<SpirvModu
   Translator translator;
   translator.translate(data);
   if (!translator.error.message.empty()) return std::unexpected(std::move(translator.error));
-  if (auto const check = validate_spirv(translator.result.words); !check) return std::unexpected(check.error());
   return std::move(translator.result);
 }
 }  // namespace engine::shader

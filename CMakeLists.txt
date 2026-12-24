@@ -98,7 +98,9 @@ foreach(feature IN ITEMS SHARED TEST_LIBRARY TESTS EXAMPLES INSTALL AUDIO RENDER
 endforeach()
 add_subdirectory(third_party/sdl3 EXCLUDE_FROM_ALL)
 # Window and input only. SDL's generic surface functions still compile with SDL_RENDER=OFF.
-target_compile_definitions(SDL3-static PRIVATE SDL_LEAN_AND_MEAN SDL_DISABLE_STB)
+# This pinned SDL rejects a command-line override inside its dynapi switch header.
+# Supply the complete static switch here without editing the upstream submodule.
+target_compile_definitions(SDL3-static PRIVATE SDL_LEAN_AND_MEAN SDL_DISABLE_STB SDL_dynapi_h_ SDL_DYNAMIC_API=0)
 
 set(deflate_dir third_party/libdeflate/lib)
 add_library(deflate STATIC
@@ -139,8 +141,11 @@ set_property(TARGET llfio PROPERTY CXX_SCAN_FOR_MODULES OFF)
 add_library(imgui STATIC third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp
     third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp)
 set_target_properties(imgui PROPERTIES CXX_SCAN_FOR_MODULES OFF)
-target_compile_options(imgui PRIVATE -fno-exceptions "$<$<CONFIG:Release>:-Os>")
-target_compile_definitions(imgui PRIVATE IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS)
+target_compile_options(imgui PRIVATE -fno-exceptions)
+set(imgui_options IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_DISABLE_DEMO_WINDOWS IMGUI_DISABLE_DEBUG_TOOLS
+    IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS)
+target_compile_definitions(imgui PRIVATE ${imgui_options})
+set_property(SOURCE third_party/wrappers/imgui.cppm APPEND PROPERTY COMPILE_DEFINITIONS ${imgui_options})
 set_property(SOURCE third_party/wrappers/imgui.cppm APPEND PROPERTY COMPILE_OPTIONS "-isystem${PROJECT_SOURCE_DIR}/third_party/imgui")
 # Refuse new build and test runs below the project volume reserve.
 set(space_guard "${PROJECT_SOURCE_DIR}/tools/check-space.py")
@@ -188,7 +193,7 @@ target_sources(dnc_engine
  engine/script/native.cppm engine/script/script.cppm engine/script/vm.cppm engine/script/host.cppm engine/script/dialect.cppm engine/script/bind.cppm engine/sim/ecs.cppm engine/simd/simd.cppm engine/core/pacing.cppm engine/core/callback.cppm engine/core/types.cppm engine/core/vfs.cppm engine/core/jobs.cppm engine/core/log.cppm engine/core/diag.cppm engine/assets/unicode.cppm engine/audio/limiter.cppm engine/audio/audio.cppm engine/core/core.cppm
  engine/platform/order.cppm engine/platform/platform.cppm engine/core/math.cppm engine/assets/mesh.cppm engine/assets/image.cppm engine/graphics/graphics.cppm engine/graphics/overlay.cppm engine/graphics/imgui_host.cppm
  engine/graphics/shader.cppm
- PRIVATE third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/platform/update.cpp engine/script/native.cpp engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/core/elementary.cpp engine/sim/ecs.cpp engine/sim/collision.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/assets/mesh.cpp engine/core/vfs.cpp engine/core/jobs.cpp engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp engine/assets/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
+ PRIVATE third_party/wrappers/dxbc.cpp third_party/wrappers/llfio_bridge.cpp engine/core/file.cpp engine/platform/update.cpp engine/script/native.cpp engine/script/vm.cpp engine/script/frontend.cpp engine/script/host.cpp engine/script/analyze.cpp engine/script/cache.cpp engine/script/value.cpp engine/core/elementary.cpp engine/sim/ecs.cpp engine/sim/collision.cpp engine/simd/dispatch.cpp engine/simd/reference.cpp engine/assets/mesh.cpp engine/core/vfs.cpp engine/core/jobs.cpp engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp engine/assets/unicode.cpp engine/audio/decoder.cpp engine/audio/system.cpp
         engine/platform/order.cpp engine/platform/dialog.cpp engine/platform/clock.cpp engine/platform/input.cpp engine/platform/window.cpp
         engine/stg/motion.cpp engine/stg/collision.cpp engine/stg/data.cpp engine/stg/shots.cpp engine/stg/items.cpp engine/stg/actors.cpp engine/stg/replay.cpp engine/stg/metadata.cpp engine/stg/controller.cpp
         engine/audio/sound.cpp engine/session/texture.cpp engine/session/input.cpp engine/session/graphics_host.cpp engine/session/host.cpp
@@ -257,7 +262,8 @@ set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIO
 target_compile_definitions(dnc_engine
     PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:NOMINMAX;WIN32_LEAN_AND_MEAN>"
     PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
-target_link_libraries(dnc_engine PRIVATE core_math deflate d3d12 d3d11 dxgi d3dcompiler_47 dwrite vorbis dr_mp3 ole32 windowscodecs shlwapi "$<LINK_ONLY:SDL3::SDL3-static>"
+target_link_libraries(dnc_engine PRIVATE core_math deflate d3d12 d3d11 dxgi d3dcompiler_47 dwrite
+    "$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,dnc_config>>:vorbis;dr_mp3>" ole32 windowscodecs shlwapi "$<LINK_ONLY:SDL3::SDL3-static>"
     # Resolve GCC TLS and unwind helpers before the implicit dynamic pthread import.
     -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnc_apply_engine_checks(dnc_engine)
@@ -283,10 +289,12 @@ foreach(name IN ITEMS audio pacing platform overlay graphics shader vulkan log u
     add_test(NAME ${name} COMMAND ${target})
 endforeach()
 target_link_libraries(dnc_overlay_test PRIVATE SDL3::SDL3-static)
-add_executable(dnc_config_ui_test tests/config_ui.cpp app/config/view.cpp app/config/windows.cpp app/config/DnhConfig.rc)
+add_executable(dnc_config_ui_test tests/config_ui.cpp app/config/view.cpp app/config/windows.cpp app/config/DnhConfig.rc
+    app/config/CacheAction.cpp "$<$<PLATFORM_ID:Windows>:third_party/wrappers/config_file.cpp>")
 target_include_directories(dnc_config_ui_test PRIVATE "$<$<COMPILE_LANGUAGE:RC>:${PROJECT_SOURCE_DIR}/app>")
 target_link_options(dnc_config_ui_test PRIVATE -specs=${CMAKE_CURRENT_BINARY_DIR}/dnc.specs)
-target_sources(dnc_config_ui_test PRIVATE FILE_SET CXX_MODULES FILES app/config/view.cppm app/config/platform.cppm)
+target_sources(dnc_config_ui_test PRIVATE FILE_SET CXX_MODULES FILES
+    app/config/view.cppm app/config/platform.cppm app/config/cache.cppm app/config/cli.cppm)
 target_link_libraries(dnc_config_ui_test PRIVATE dnc_engine imgui)
 target_link_options(dnc_config_ui_test PRIVATE -static-libgcc -static-libstdc++)
 dnc_test_link(dnc_config_ui_test)
@@ -380,7 +388,6 @@ execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -dumpspecs OUTPUT_VARIABLE gcc_s
 string(REGEX MATCH "\\*endfile:\n[^\n]+" end_files "${gcc_specs}")
 string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${end_files}")
 file(CONFIGURE OUTPUT dnc.specs CONTENT "@end_files@\n\n" @ONLY)
-target_link_options(dnc_config PRIVATE "$<$<CONFIG:Release>:-Os>")
 target_sources(dnc_config PRIVATE FILE_SET CXX_MODULES FILES
     app/config/platform.cppm app/config/cache.cppm app/config/view.cppm app/config/cli.cppm)
 target_link_libraries(dnc_config PRIVATE dnc_engine imgui)

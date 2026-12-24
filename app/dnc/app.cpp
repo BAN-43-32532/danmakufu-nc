@@ -125,7 +125,9 @@ bool Application::start(void* window) {
   graphics.request                   = backend_request;
   graphics.dpi                       = initial_dpi;
   graphics.shader_cache.directory    = core.config.shaders;
-  graphics.device.shader_cache       = &graphics.shader_cache;
+  graphics.device.shader_cache       = [cache = graphics.shader_cache](std::span<std::byte const> bytes) {
+    return cache.translate_dxbc(bytes);
+  };
   graphics.device.prefer_warp        = warp && backend_request.gpu == gfx::gpu_preference::automatic;
   graphics.device.hdr                = present.hdr.mode;
   graphics.device.gpu                = backend_request.gpu;

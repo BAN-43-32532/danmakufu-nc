@@ -1,6 +1,16 @@
 export module dnc.engine.graphics.builtin;
+import std;
 
 export namespace engine::graphics::builtin {
+struct Bytecode {
+  std::array<std::span<std::byte const>, 4> vertices{};
+  std::span<std::byte const>                pixel{}, skin{}, present{};
+  long                                      status{};
+};
+
+// Device-independent SM5 code is immutable for the lifetime of the executable.
+[[nodiscard]] auto bytecode() -> Bytecode const&;
+
 inline constexpr char source[] = R"(
 cbuffer Scene : register(b0) {
  row_major float4x4 projection;

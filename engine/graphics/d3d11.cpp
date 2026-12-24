@@ -5,7 +5,6 @@ module;
 // Instantiate the SDK interface identifiers in this translation unit only.
 #include <d3d11_1.h>
 #include <d3d11sdklayers.h>
-#include <d3dcompiler.h>
 #include <dxgi1_6.h>
 #include <unknwn.h>
 #include <windows.h>
@@ -26,26 +25,6 @@ namespace {
 constexpr auto unavailable  = std::unexpected(error::platform_unavailable);
 constexpr auto bad_argument = std::unexpected(error::invalid_argument);
 constexpr auto bad_handle   = std::unexpected(error::invalid_handle);
-
-auto compile(char const* entry, char const* profile, Com<ID3DBlob>& code) -> HRESULT {
-  Com<ID3DBlob> diagnostics;
-  auto const    hr = D3DCompile(
-    builtin::source,
-    sizeof(builtin::source) - 1,
-    nullptr,
-    nullptr,
-    nullptr,
-    entry,
-    profile,
-    D3DCOMPILE_ENABLE_STRICTNESS,
-    0,
-    code.put(),
-    diagnostics.put()
-  );
-  if (FAILED(hr) && diagnostics.get())
-    io::diagnostic(static_cast<LPCSTR>(ID3D10Blob_GetBufferPointer(diagnostics.get())));
-  return hr;
-}
 
 consteval auto blend_state(blend_mode mode) -> D3D11_RENDER_TARGET_BLEND_DESC {
   static constexpr D3D11_BLEND factors[]{
@@ -230,8 +209,6 @@ struct D3d11Backend::Impl {
   std::vector<Effect>                              effects;
   std::deque<Retirement>                           retired;
   std::map<PipelineKey, Pipeline>                  pipelines;
-  std::array<Com<ID3DBlob>, 4>                     vertex_code;
-  Com<ID3DBlob>                                    pixel_code, present_code, skin_code;
   std::array<Com<ID3D11VertexShader>, 4>           builtin_vs;
   std::array<Com<ID3D11PixelShader>, 3>            builtin_ps;
   std::array<Com<ID3D11InputLayout>, 4>            builtin_layouts;
@@ -451,16 +428,8 @@ struct D3d11Backend::Impl {
     if (!select(config)) return false;
     stats.device_ms = duration(start) - stats.factory_ms;
     start           = Timeline::now();
-    if (
-      !buffer(scene, sizeof(Constants), D3D11_BIND_CONSTANT_BUFFER)
-      || !check(compile("ps_skin", "ps_5_0", skin_code))
-      || !check(compile("ps_main", "ps_5_0", pixel_code))
-      || !check(compile("ps_present", "ps_5_0", present_code))
-    )
+    if (!buffer(scene, sizeof(Constants), D3D11_BIND_CONSTANT_BUFFER) || !check(builtin::bytecode().status))
       return false;
-    static constexpr char const* entries[]{"vs_main", "vs_sprite", "vs_mesh", "vs_present"};
-    for (unsigned i = 0; i < vertex_code.size(); ++i)
-      if (!check(compile(entries[i], "vs_5_0", vertex_code[i]))) return false;
     stats.builtin_ms = duration(start);
     start            = Timeline::now();
     for (unsigned i = 0; i < blend_count; ++i)
@@ -526,12 +495,13 @@ struct D3d11Backend::Impl {
       {    "TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 56, vertex, 0}
     };
 
-    auto*      code     = vertex_code[static_cast<unsigned>(key.kind)].get();
+    auto const& builtins = builtin::bytecode();
+    auto const  code     = builtins.vertices[static_cast<unsigned>(key.kind)];
     auto const ps_index = key.skin ? 2u : key.kind == stream_kind::present ? 1u : 0u;
-    auto* pixel = key.skin ? skin_code.get() : key.kind == stream_kind::present ? present_code.get() : pixel_code.get();
-    void const* vs      = ID3D10Blob_GetBufferPointer(code);
-    void const* ps      = ID3D10Blob_GetBufferPointer(pixel);
-    auto        vs_size = ID3D10Blob_GetBufferSize(code), ps_size = ID3D10Blob_GetBufferSize(pixel);
+    auto const  pixel = key.skin ? builtins.skin : key.kind == stream_kind::present ? builtins.present : builtins.pixel;
+    void const* vs    = code.data();
+    void const* ps    = pixel.data();
+    auto        vs_size = code.size(), ps_size = pixel.size();
     bool        custom_vs = false, custom_ps = false;
     if (effect) {
       auto const& pass = effect->program.techniques[key.technique].passes[key.pass];
