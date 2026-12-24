@@ -229,7 +229,7 @@ inline void reset_brightness(Options& options) {
 
 inline void reset_hdr(Options& options) {
   reset_brightness(options);
-  options["hdr_mode"]  = "auto";
+  options["hdr_mode"]  = "off";
   options["hdr_style"] = "danmaku_glow";
   for (auto setting: light_settings) options[setting.key] = setting.initial;
 }

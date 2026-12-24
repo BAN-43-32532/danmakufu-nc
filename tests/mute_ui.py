@@ -199,7 +199,7 @@ def main() -> None:
         cli(exe, "--ui-theme=bogus", code=2)
         assert cli(exe, "--get-ui-theme") == b"ui_theme=auto\n"
         assert cli(exe, "--get-hdr") == (
-            b"hdr_mode=auto hdr_style=danmaku_glow hdr_black_nits=auto hdr_paper_white=auto hdr_peak_nits=auto "
+            b"hdr_mode=off hdr_style=danmaku_glow hdr_black_nits=auto hdr_paper_white=auto hdr_peak_nits=auto "
             b"hdr_boost=100 hdr_saturation=100 hdr_ui_nits=auto\n")
         cli(exe, "--window-size=2880x2160", "--hdr-paper-white=auto", "--hdr-peak-nits=auto")
         assert cli(exe, "--get-window-size") == b"window_size=2880x2160\n"

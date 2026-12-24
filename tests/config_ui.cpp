@@ -25,7 +25,8 @@ void theme_options(char const* program) {
   namespace fs = std::filesystem;
   check(config::defaults().at("ui_theme") == "auto");
   auto defaults = config::defaults();
-  for (auto key: {"hdr_mode", "hdr_black_nits", "hdr_peak_nits", "hdr_paper_white", "hdr_ui_nits"})
+  check(defaults.at("hdr_mode") == "off");
+  for (auto key: {"hdr_black_nits", "hdr_peak_nits", "hdr_paper_white", "hdr_ui_nits"})
     check(defaults.at(key) == "auto");
   check(defaults.at("hdr_display_id").empty());
   for (auto value: {"auto", "0", "0.0", "0.01", "1.99", "2.00"}) check(config::valid("hdr_black_nits", value));
@@ -132,7 +133,7 @@ void theme_options(char const* program) {
   command(
     "--get-hdr",
     0,
-    "hdr_mode=auto hdr_style=danmaku_glow hdr_black_nits=auto hdr_paper_white=auto hdr_peak_nits=auto hdr_boost=100 "
+    "hdr_mode=off hdr_style=danmaku_glow hdr_black_nits=auto hdr_paper_white=auto hdr_peak_nits=auto hdr_boost=100 "
     "hdr_saturation=100 "
     "hdr_ui_nits=auto\n"
   );
@@ -185,6 +186,7 @@ void theme_options(char const* program) {
   check(hdr.black_nits == .12f && hdr.display_id == "a012:Bb33:00000001" && hdr.peak_nits == 10000);
   check(hdr.mode == graphics::hdr_mode::on && hdr.style == graphics::hdr_style::cinema_soft);
   auto reset = [&] {
+    check(draft.graphics.at("hdr_mode") == "off");
     for (auto const& [key, value]: config::defaults())
       if (key.starts_with("hdr_") || key == "sprite_filter") check(draft.graphics.at(key) == value);
   };
