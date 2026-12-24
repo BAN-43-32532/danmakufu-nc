@@ -160,7 +160,8 @@ struct WindowExtent {
   if (saved.fits(bounds)) return saved;
   for (auto size: sizes | std::views::reverse)
     if (size.fits(bounds) && size.fits(saved)) return size;
-  auto scale = std::min(double(bounds.width) / saved.width, double(bounds.height) / saved.height);
+  double sx = double(bounds.width) / saved.width, sy = double(bounds.height) / saved.height;
+  auto   scale = sx < sy ? sx : sy;
   return {std::max(1, int(std::lround(saved.width * scale))), std::max(1, int(std::lround(saved.height * scale)))};
 }
 
@@ -190,17 +191,45 @@ struct LightSetting {
 };
 
 inline constexpr LightSetting light_settings[]{
-  {"hdr_paper_white",  80,  500, "auto"},
-  {  "hdr_peak_nits", 250, 4000, "auto"},
-  {      "hdr_boost",   0,  200,  "100"},
-  { "hdr_saturation",  50,  150,  "100"},
-  {    "hdr_ui_nits",  80,  400,  "200"}
+  {"hdr_paper_white",  80,   500, "auto"},
+  {  "hdr_peak_nits", 250, 10000, "auto"},
+  {      "hdr_boost",   0,   200,  "100"},
+  { "hdr_saturation",  50,   150,  "100"},
+  {    "hdr_ui_nits",  80,   500, "auto"}
 };
 inline constexpr std::string_view hdr_modes[]{"off", "auto", "on"};
 inline constexpr std::string_view hdr_styles[]{"accurate", "danmaku_glow", "vivid_arcade", "cinema_soft"};
 
+[[nodiscard]] inline auto parse_black_nits(std::string_view value) noexcept -> std::optional<float> {
+  if (value == "auto") return -1.f;
+  auto dot = value.find('.');
+  if (
+    value.empty()
+    || dot == 0
+    || value.find_first_not_of("0123456789.") != value.npos
+    || (dot != value.npos && (value.size() - dot < 2 || value.size() - dot > 3))
+  )
+    return {};
+  float f{};
+  auto  start  = value.data();
+  auto  end    = start + value.size();
+  auto  parsed = std::from_chars(start, end, f, std::chars_format::fixed);
+  if (parsed.ec != std::errc{} || parsed.ptr != end || f > 2) return {};
+  return f;
+}
+
+[[nodiscard]] inline auto format_black_nits(float value) -> std::string {
+  return value < 0 ? "auto" : std::format("{:.2f}", value);
+}
+
+inline void reset_brightness(Options& options) {
+  for (auto key: {"hdr_black_nits", "hdr_paper_white", "hdr_peak_nits", "hdr_ui_nits"}) options[key] = "auto";
+  options["hdr_display_id"].clear();
+}
+
 inline void reset_hdr(Options& options) {
-  options["hdr_mode"]  = "off";
+  reset_brightness(options);
+  options["hdr_mode"]  = "auto";
   options["hdr_style"] = "danmaku_glow";
   for (auto setting: light_settings) options[setting.key] = setting.initial;
 }
@@ -252,6 +281,9 @@ inline void reset_hdr(Options& options) {
   if (key == "ui_theme") return value == "auto" || value == "light" || value == "dark";
   if (key == "ui_language") return value == "en" || value == "zh-CN" || value == "ja";
   if (key == "script_codepage") return value == "auto" || value == "cp932" || value == "cp936";
+  if (key == "hdr_black_nits") return parse_black_nits(value).has_value();
+  if (key == "hdr_display_id")
+    return value.size() <= 48 && value.find_first_not_of("0123456789abcdefABCDEF:") == value.npos;
   if (key == "hdr_mode") return std::ranges::contains(hdr_modes, value);
   if (key == "hdr_style") return std::ranges::contains(hdr_styles, value);
   for (auto setting: light_settings)
@@ -307,6 +339,8 @@ struct LaunchMode {
     return float(light_value(setting, option_value(options, setting.key))
                    .value_or(light_value(setting, setting.initial).value_or(0)));
   };
+  h.black_nits       = parse_black_nits(option_value(options, "hdr_black_nits")).value_or(-1.f);
+  h.display_id       = option_value(options, "hdr_display_id");
   h.paper_white_nits = number(0);
   h.peak_nits        = number(1);
   h.boost            = number(2) / 100;

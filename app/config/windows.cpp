@@ -3,7 +3,6 @@ module;
 #include <windows.h>
 module dnc.config.platform;
 import std;
-import dnc.engine.assets.image;
 import dnc.engine.core.types;
 import dnc.engine.core.utility;
 
@@ -49,34 +48,6 @@ bool write_line(DWORD stream, std::string_view s) {
 }  // namespace
 
 namespace desktop {
-auto icon_mask() -> std::vector<std::uint8_t> {
-  auto module_handle = GetModuleHandleW(nullptr);
-  auto resource      = [&](unsigned short id, unsigned short type) -> std::span<std::byte const> {
-    auto info = FindResourceW(module_handle, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(type));
-    if (!info) return {};
-    auto data = LockResource(LoadResource(module_handle, info));
-    if (!data) return {};
-    return {static_cast<std::byte const*>(data), SizeofResource(module_handle, info)};
-  };
-  // RT_GROUP_ICON entries use zero width and height for the 256 px PNG.
-  auto group = resource(100, 14);
-  for (std::size_t pos = 6; pos + 14 <= group.size(); pos += 14) {
-    if (group[pos] != std::byte{} || group[pos + 1] != std::byte{}) continue;
-    auto id    = std::bit_cast<unsigned short>(std::array{group[pos + 12], group[pos + 13]});
-    auto image = engine::image::decode(resource(id, 3));
-    if (!image || image->width != 256 || image->height != 256) return {};
-    std::vector<std::uint8_t> mask(256 * 256);
-    // Alpha alone is a disc. Preserve the light half and eye of the two-tone logo.
-    for (std::size_t i = 0; i < mask.size(); ++i) {
-      auto const* pixel = image->rgba.data() + 4 * i;
-      int         gray  = (int(pixel[0]) + pixel[1] + pixel[2]) / 3;
-      mask[i]           = std::uint8_t(std::clamp(gray - 96, 0, 80) * pixel[3] / 80);
-    }
-    return mask;
-  }
-  return {};
-}
-
 bool emit_bytes(std::string_view text) { return write_bytes(STD_OUTPUT_HANDLE, text); }
 
 bool emit_line(std::string_view text) { return write_line(STD_OUTPUT_HANDLE, text); }

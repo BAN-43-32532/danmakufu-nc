@@ -60,7 +60,14 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens)
     if (token == "--get-display") return print({"vsync", "gpu"});
     if (token == "--get-hdr")
       return print(
-        {"hdr_mode", "hdr_style", "hdr_paper_white", "hdr_peak_nits", "hdr_boost", "hdr_saturation", "hdr_ui_nits"}
+        {"hdr_mode",
+         "hdr_style",
+         "hdr_black_nits",
+         "hdr_paper_white",
+         "hdr_peak_nits",
+         "hdr_boost",
+         "hdr_saturation",
+         "hdr_ui_nits"}
       );
     if (token == "--get-graphics")
       return print({"sprite_filter", "filter", "cas", "cas_sharpness", "fxaa", "fxaa_strength", "gpu_boost"});
@@ -73,7 +80,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens)
       !arg.starts_with("--")
       || pos == arg.npos
       || pos < 3
-      || arg.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.=") != arg.npos
+      || arg.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.=:") != arg.npos
     )
       return 2;
     std::string key(std::from_range, arg.substr(2, pos - 2)), setting(std::from_range, arg.substr(pos + 1));

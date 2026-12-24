@@ -75,65 +75,119 @@ inline constexpr Text presets[]{
   {  "Classic", "原版兼容",     "クラシック"},
   {   "Custom",   "自定义",       "カスタム"}
 };
-inline constexpr Text hdr_title{"HDR Brightness", "HDR 亮度设置", "HDR の明るさ"};
-inline constexpr Text hdr_style{"HDR Style", "HDR 风格", "HDR スタイル"};
+inline constexpr Text hdr_title{"HDR Display", "HDR 显示", "HDR 表示"};
+inline constexpr Text hdr_mode_label{"HDR Mode", "HDR 模式", "HDR モード"};
 inline constexpr Text hdr_modes[]{
   {"Off", "关闭", "オフ"},
   automatic,
   { "On", "开启", "オン"}
 };
+inline constexpr Text hdr_style{"HDR Style", "HDR 风格", "HDR スタイル"};
 inline constexpr Text hdr_styles[]{
-  {   "Reference", "标准还原",       "リファレンス"},
-  {"Danmaku Glow", "弹幕辉光",         "弾幕グロー"},
-  {"Vivid Arcade", "绚丽街机", "鮮やかなアーケード"},
-  { "Soft Cinema", "柔和护眼",       "ソフトシネマ"}
+  {    "Standard", "标准还原",       "標準"},
+  {"Danmaku Glow", "弹幕辉光", "弾幕グロー"},
+  {"Vivid Arcade", "绚丽街机",   "ビビッド"},
+  { "Soft Cinema", "柔和护眼",     "ソフト"}
 };
-inline constexpr Text light_labels[]{
-  {"Game Brightness", "游戏画面亮度", "ゲーム画面の明るさ"},
-  { "Max Brightness",     "最大亮度",           "最大輝度"},
-  {"Highlight Boost", "弹幕发光强度",     "ハイライト強度"},
-  {     "Saturation",   "色彩鲜艳度",               "彩度"},
-  {  "UI Brightness",     "界面亮度",        "UI の明るさ"}
+inline constexpr Text hdr_boost_label{"Bullet Glow", "弹幕发光强度", "弾幕の発光強度"};
+inline constexpr Text hdr_saturation_label{"Color Vibrance", "色彩鲜艳度", "色の鮮やかさ"};
+inline constexpr Text hdr_calibration_label{"Brightness Calibration", "屏幕亮度校准", "輝度キャリブレーション"};
+inline constexpr Text hdr_calibrate_btn{"Calibration Wizard…", "校准亮度向导…", "輝度調整ウィザード…"};
+inline constexpr Text hdr_reset_auto_btn{"Follow Display", "恢复自动", "自動に戻す"};
+inline constexpr Text hdr_status_auto{
+  "Auto (Black {:.2f} / Peak {} / Game {} / UI {} nit)",
+  "自动跟随屏幕（黑位 {:.2f} / 峰值 {} / 画面 {} / 界面 {} nit）",
+  "自動追従（黒 {:.2f} / 最大 {} / 画面 {} / UI {} nit）"
 };
-inline constexpr Text anchors{
-  "Windows desktop {} nit    Display maximum {} nit",
-  "Windows 桌面亮度 {} nit    屏幕最大亮度 {} nit",
-  "デスクトップの明るさ {} nit    画面の最大輝度 {} nit"
+inline constexpr Text hdr_status_custom{
+  "Calibrated (Black {:.2f} / Peak {} / Game {} / UI {} nit)",
+  "已手动校准（黑位 {:.2f} / 峰值 {} / 画面 {} / 界面 {} nit）",
+  "調整済み（黒 {:.2f} / 最大 {} / 画面 {} / UI {} nit）"
 };
-inline constexpr Text clipping{
-  "Above the display maximum of {} nit, bright details may disappear.",
-  "设定值超过了屏幕报告的最大亮度（{} nit），亮处的细节可能会看不清。",
-  "画面の最大輝度（{} nit）を超えると、明るい部分の細部が見えなくなることがあります。"
+inline constexpr Text hdr_status_switched{
+  "Display changed; following new display (Peak {} / Game {} nit). Previous calibration is preserved.",
+  "已切换显示器，当前自动跟随新屏幕（峰值 {} / 画面 {} nit），原设备校准已保留。",
+  "ディスプレイが変更されたため新しい画面に自動追従しています（最大 {} / 画面 {} nit）。元の調整値は保持されます。"
 };
-inline constexpr Text sdr_preview{
-  "SDR preview. Enable HDR to calibrate.",
-  "当前为 SDR 预览，请开启 HDR 后校准。",
-  "SDR プレビューです。調整には HDR を有効にしてください。"
+inline constexpr Text hdr_status_sdr{
+  "HDR is not enabled on the current display (outputting SDR).",
+  "当前显示器未启用 HDR（以 SDR 模式输出）。",
+  "現在のディスプレイでは HDR が無効です（SDR で出力中）。"
 };
-inline constexpr Text calibration_guide{
-  "Left    Adjust Max Brightness until the logo just disappears.\n"
-  "Center    Desktop on the left, game on the right. The logo shows UI brightness.\n"
-  "Right    Look for three shades of gray in the logo against the black background.",
-  "左图    调节“最大亮度”，直到白底上的标志刚好消失。\n"
-  "中图    左半边是桌面亮度，右半边是游戏画面亮度，标志代表界面亮度。\n"
-  "右图    看看能否分辨出标志上从暗到亮的三层灰色。",
-  "左図    白い背景にロゴが溶け込むまで最大輝度を調整します。\n"
-  "中央    左半分はデスクトップ、右半分はゲーム画面、ロゴは UI の明るさです。\n"
-  "右図    黒い背景でロゴの 3 段階の濃淡が見分けられるか確認します。"
+inline constexpr Text wizard_title{"HDR Brightness Calibration", "HDR 亮度校准", "HDR 輝度キャリブレーション"};
+inline constexpr Text wizard_steps[]{
+  {         "1. Black Floor",       "1. 暗部黑位",   "1. 暗部（黒レベル）"},
+  {     "2. Peak Brightness",   "2. 屏幕最大亮度",           "2. 最大輝度"},
+  {"3. Game & UI Brightness", "3. 画面与界面亮度", "3. 画面と UI の明るさ"}
 };
-inline constexpr Text detect{"Detect Display", "读取显示器参数", "ディスプレイを検出"};
-inline constexpr Text calibrate{"Calibrate Brightness...", "校准亮度…", "明るさを調整…"};
-inline constexpr Text close_panel{"Close", "关闭", "閉じる"};
-inline constexpr Text hdr_fallback{
-  "On (display HDR off, using SDR)",
-  "开启（显示器未启用 HDR，回退为 SDR）",
-  "オン（ディスプレイの HDR が無効のため SDR を使用）"
+inline constexpr Text wizard_sdr_notice{
+  "HDR is disabled on this display. Enable HDR in Windows Display Settings or move this window to an HDR display to "
+  "calibrate.",
+  "当前显示器未启用 HDR，无法校准。请在系统显示设置中开启 HDR，或将窗口移至 HDR 显示器。",
+  "現在のディスプレイでは HDR が無効のため調整できません。システム設定で HDR を有効にするか、HDR "
+  "対応ディスプレイへ移動してください。"
 };
-inline constexpr Text cards[]{
-  {"Max Brightness",   "屏幕最大亮度",   "画面の最大輝度"},
-  {   "Game and UI", "画面和界面亮度",  "ゲーム画面と UI"},
-  { "Shadow Detail",       "暗处细节", "暗い部分の見え方"}
+inline constexpr Text wizard_step1_guide{
+  "Lower the value until the black half of the orb blends into the pure black background. Use Left/Right keys or "
+  "scroll wheel for fine steps.",
+  "调低数值，直到阴阳玉的黑色部分刚好融入纯黑背景。支持方向键与滚轮微调。",
+  "陰陽玉の黒い部分が真っ黒な背景に溶け込むまで下げてください。左右キーやホイールで微調整できます。"
 };
+inline constexpr Text wizard_step2_guide{
+  "Raise the value until the white half of the orb blends into the pure white card. Use Left/Right keys or scroll "
+  "wheel for fine steps.",
+  "调高数值，直到阴阳玉的白色部分刚好融入纯白背景。支持方向键与滚轮微调。",
+  "陰陽玉の白い部分が真っ白な背景に溶け込むまで上げてください。左右キーやホイールで微調整できます。"
+};
+inline constexpr Text wizard_step3_guide{
+  "Compare the game area on the right against the Windows desktop reference on the left, then set comfortable game and "
+  "UI brightness.",
+  "以左侧 Windows 桌面亮度为参照，调节右侧游戏画面亮度与界面亮度至舒适观感。",
+  "左側のデスクトップ輝度を基準に、右側のゲーム画面と UI の明るさを見やすい値に調整してください。"
+};
+inline constexpr Text wizard_step3_left{
+  "Windows Desktop ({} nit)",
+  "Windows 桌面参考（{} nit）",
+  "デスクトップ基準（{} nit）"
+};
+inline constexpr Text wizard_step3_right{
+  "Game ({} nit) / UI ({} nit)",
+  "游戏画面（{} nit）/ 界面（{} nit）",
+  "ゲーム画面（{} nit）/ UI（{} nit）"
+};
+inline constexpr Text wizard_black_label{"Black Floor", "暗部黑位", "暗部（黒レベル）"};
+inline constexpr Text wizard_peak_label{"Peak Brightness", "屏幕最大亮度", "最大輝度"};
+inline constexpr Text wizard_paper_label{"Game Brightness", "游戏画面亮度", "ゲーム画面の明るさ"};
+inline constexpr Text wizard_ui_label{"UI Brightness", "界面亮度", "UI の明るさ"};
+inline constexpr Text wizard_ui_follow{"Match Game Brightness", "跟随游戏画面亮度", "ゲーム画面の明るさに合わせる"};
+inline constexpr Text wizard_use_display_peak{
+  "Use Display Value ({} nit)",
+  "使用屏幕报告值（{} nit）",
+  "画面の報告値を使用（{} nit）"
+};
+inline constexpr Text wizard_use_display_black{
+  "Use Display Value ({:.2f} nit)",
+  "使用屏幕报告值（{:.2f} nit）",
+  "画面の報告値を使用（{:.2f} nit）"
+};
+inline constexpr Text wizard_match_desktop{
+  "Match Desktop ({} nit)",
+  "跟随桌面（{} nit）",
+  "デスクトップに合わせる（{} nit）"
+};
+inline constexpr Text wizard_expand_range{
+  "Extended Range (up to 10000 nit)",
+  "扩展量程（至 10000 nit）",
+  "拡張範囲（最大 10000 nit）"
+};
+inline constexpr Text wizard_hardware_info{
+  "Display report: Black {:.2f} / Peak {} / Desktop {} nit",
+  "屏幕报告：黑位 {:.2f} / 峰值 {} / 桌面 {} nit",
+  "画面報告値：黒 {:.2f} / 最大 {} / デスクトップ {} nit"
+};
+inline constexpr Text wizard_prev{"Previous", "上一步", "戻る"};
+inline constexpr Text wizard_next{"Next", "下一步", "次へ"};
+inline constexpr Text wizard_apply{"Apply", "完成并应用", "適用"};
 inline constexpr Text sampling[]{
   { "Linear",   "线性",             "線形"},
   {  "Sharp",   "锐利",         "シャープ"},

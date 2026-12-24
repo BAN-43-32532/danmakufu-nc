@@ -24,6 +24,59 @@ void theme_options(char const* program) {
   using namespace engine;
   namespace fs = std::filesystem;
   check(config::defaults().at("ui_theme") == "auto");
+  auto defaults = config::defaults();
+  for (auto key: {"hdr_mode", "hdr_black_nits", "hdr_peak_nits", "hdr_paper_white", "hdr_ui_nits"})
+    check(defaults.at(key) == "auto");
+  check(defaults.at("hdr_display_id").empty());
+  for (auto value: {"auto", "0", "0.0", "0.01", "1.99", "2.00"}) check(config::valid("hdr_black_nits", value));
+  for (auto value: {"", "2.01", "0.001", "-0", "1e0", "1.", "nan", ".4", "0..0"})
+    check(!config::valid("hdr_black_nits", value));
+  check(presentation::format_black_nits(.1f) == "0.10");
+  check(!config::valid("hdr_display_id", std::string(49, 'a')) && !config::valid("hdr_display_id", "zzzz"));
+  graphics::HdrConfig saved{
+    .paper_white_nits = 180, .peak_nits = 750, .ui_nits = 140, .black_nits = .2f, .display_id = "ba01"
+  };
+  graphics::DisplayHdrInfo monitor{
+    .hdr_active = true, .min_nits = .01f, .max_nits = 410, .sdr_white_nits = 240, .display_id = "bc02"
+  };
+  auto effective = graphics::resolve_hdr(saved, monitor);
+  check(
+    graphics::hdr_display_mismatch(saved, monitor)
+    && effective.black_nits == .01f
+    && effective.peak_nits == 410
+    && effective.paper_white_nits == 240
+    && effective.ui_nits == 240
+  );
+  monitor.display_id = "ba01";
+  effective          = graphics::resolve_hdr(saved, monitor);
+  check(
+    !graphics::hdr_display_mismatch(saved, monitor)
+    && effective.black_nits == .2f
+    && effective.peak_nits == 750
+    && effective.paper_white_nits == 180
+    && effective.ui_nits == 140
+  );
+  for (int n = 0; n <= 10000; ++n)
+    check(std::abs(graphics::pq_to_nits(graphics::nits_to_pq(float(n))) - float(n)) < .5f);
+  check(
+    graphics::default_peak_slider_max(600) == 1000
+    && graphics::default_peak_slider_max(601) == 2000
+    && graphics::default_peak_slider_max(1200) == 2000
+    && graphics::default_peak_slider_max(1201) == 4000
+  );
+  auto mask = config_ui::build_taiji_calibration_mask();
+  check(mask.size() == 256 * 256 * 4);
+  auto sample = [&](unsigned x, unsigned y, unsigned red, unsigned green) {
+    auto i = (256 * y + x) * 4;
+    check(mask[i] == red && mask[i + 1] == green && mask[i + 2] == 0 && mask[i + 3] == 255);
+  };
+  sample(0, 0, 0, 0);
+  sample(128, 65, 255, 0);
+  sample(128, 190, 0, 255);
+  sample(50, 128, 255, 0);
+  sample(204, 128, 0, 255);
+  sample(108, 5, 0, 0);
+  sample(147, 250, 0, 0);
   for (auto setting: presentation::light_settings) {
     check(config::defaults().at(setting.key) == setting.initial);
     for (int n: {setting.min, setting.max}) check(config::valid(setting.key, std::to_string(n)));
@@ -56,8 +109,9 @@ void theme_options(char const* program) {
   command(
     "--get-hdr",
     0,
-    "hdr_mode=off hdr_style=danmaku_glow hdr_paper_white=auto hdr_peak_nits=auto hdr_boost=100 hdr_saturation=100 "
-    "hdr_ui_nits=200\n"
+    "hdr_mode=auto hdr_style=danmaku_glow hdr_black_nits=auto hdr_paper_white=auto hdr_peak_nits=auto hdr_boost=100 "
+    "hdr_saturation=100 "
+    "hdr_ui_nits=auto\n"
   );
   command("--window-size=2880x2160", 0, "");
   command("--get-window-size", 0, "window_size=2880x2160\n");
@@ -66,6 +120,11 @@ void theme_options(char const* program) {
   command("--get-window-size", 0, "window_size=\n");
   command("--hdr-paper-white=auto", 0, "");
   command("--hdr-peak-nits=auto", 0, "");
+  command("--hdr-black-nits=0.12", 0, "");
+  command("--hdr-black-nits=0.123", 2, "");
+  command("--hdr-ui-nits=auto", 0, "");
+  command("--hdr-peak-nits=10000", 0, "");
+  command("--hdr-display-id=a012:Bb33:00000001", 0, "");
   command("--hdr-boost=auto", 2, "");
   command("--hdr-mode=on", 0, "");
   command("--hdr_style=cinema_soft", 0, "");
@@ -74,8 +133,9 @@ void theme_options(char const* program) {
   command(
     "--get-hdr",
     0,
-    "hdr_mode=on hdr_style=cinema_soft hdr_paper_white=auto hdr_peak_nits=auto hdr_boost=100 hdr_saturation=100 "
-    "hdr_ui_nits=200\n"
+    "hdr_mode=on hdr_style=cinema_soft hdr_black_nits=0.12 hdr_paper_white=auto hdr_peak_nits=10000 hdr_boost=100 "
+    "hdr_saturation=100 "
+    "hdr_ui_nits=auto\n"
   );
   for (auto value: {"light", "auto", "dark"}) {
     check(config::valid("ui_theme", value));
@@ -90,6 +150,7 @@ void theme_options(char const* program) {
   auto                  draft = config_ui::ConfigModel::from_configuration(cfg);
   check(presentation::make_sprite_filter(draft.graphics) == graphics::sprite_filter::bicubic);
   auto const hdr = presentation::make_present_config(draft.graphics).hdr;
+  check(hdr.black_nits == .12f && hdr.display_id == "a012:Bb33:00000001" && hdr.peak_nits == 10000);
   check(hdr.mode == graphics::hdr_mode::on && hdr.style == graphics::hdr_style::cinema_soft);
   auto reset = [&] {
     for (auto const& [key, value]: config::defaults())
@@ -164,7 +225,7 @@ void footer_geometry(engine::imgui::Host& host, desktop::View& view, float dpi) 
           view.tab = tab;
           check(view.draw() == desktop::Action::none);
           if (tab == config_ui::ConfigTab::graphics) {
-            check(view.number_rects.size() == 21);
+            check(view.number_rects.size() == 12);
             for (std::size_t i = 0; i < view.number_rects.size(); ++i) {
               auto box = view.number_rects[i];
               check(box.min_x >= 0 && box.max_x <= float(w) && box.max_x > box.min_x && box.max_y > box.min_y);
@@ -240,15 +301,66 @@ void translations() {
       }
     }
   };
-  for (auto const& row: {hdr_title,     hdr_style,  anchors,     clipping,        sdr_preview,
-                         detect,        calibrate,  close_panel, hdr_fallback,    unavailable_fallback,
-                         cpu_rendering, theme,      title,       automatic,       no_pad,
-                         gpu_label,     fxaa,       display,     general,         pad,
-                         bind_hint,     reset,      reset_tab,   reset_all,       downloads,
-                         github,        save_error, start_error, link_error,      cache_error,
-                         complete,      partial,    empty_cache, cli_empty_cache, cli_cache_error})
+  for (auto const& row:
+       {hdr_title,
+        hdr_mode_label,
+        hdr_style,
+        hdr_boost_label,
+        hdr_saturation_label,
+        hdr_calibration_label,
+        hdr_calibrate_btn,
+        hdr_reset_auto_btn,
+        hdr_status_auto,
+        hdr_status_custom,
+        hdr_status_switched,
+        hdr_status_sdr,
+        wizard_title,
+        wizard_sdr_notice,
+        wizard_step1_guide,
+        wizard_step2_guide,
+        wizard_step3_guide,
+        wizard_step3_left,
+        wizard_step3_right,
+        wizard_black_label,
+        wizard_peak_label,
+        wizard_paper_label,
+        wizard_ui_label,
+        wizard_ui_follow,
+        wizard_use_display_peak,
+        wizard_use_display_black,
+        wizard_match_desktop,
+        wizard_expand_range,
+        wizard_hardware_info,
+        wizard_prev,
+        wizard_next,
+        wizard_apply,
+        unavailable_fallback,
+        cpu_rendering,
+        theme,
+        title,
+        automatic,
+        no_pad,
+        gpu_label,
+        fxaa,
+        display,
+        general,
+        pad,
+        bind_hint,
+        reset,
+        reset_tab,
+        reset_all,
+        downloads,
+        github,
+        save_error,
+        start_error,
+        link_error,
+        cache_error,
+        complete,
+        partial,
+        empty_cache,
+        cli_empty_cache,
+        cli_cache_error})
     validate(row);
-  for (auto help: calibration_guide) check(std::ranges::count(help, '\n') == 2);
   for (auto rows: std::initializer_list<std::span<Text const>>{
          themes,
          tabs,
@@ -259,8 +371,7 @@ void translations() {
          presets,
          hdr_modes,
          hdr_styles,
-         light_labels,
-         cards,
+         wizard_steps,
          sampling,
          filters,
          columns,
@@ -283,8 +394,8 @@ auto main(int argc, char** argv) -> int {
   presentation::Output output;
   auto                 renderer = std::make_unique<graphics::Renderer<graphics::D3d11Backend>>();
   auto&                gpu      = *renderer;
-  check(bool(gpu.initialize({.prefer_warp = true, .enable_debug_layer = true})));
-  check(gpu.telemetry().is_warp);
+  check(bool(gpu.initialize({.prefer_warp = !capture, .enable_debug_layer = true})));
+  check(gpu.telemetry().is_warp != capture);
   output.install(std::move(renderer));
   imgui::Host   host;
   imgui::Stats  stats;
@@ -482,175 +593,253 @@ auto main(int argc, char** argv) -> int {
     footer_geometry(host, view, dpi);
     check(bool(gpu.destroy_render_target(*target)));
   }
-  view.tab     = ConfigTab::graphics;
-  view.display = {.max_nits = 4500, .sdr_white_nits = 70};
-  view.detect_display();
-  check(view.draft.graphics.at("hdr_paper_white") == "80" && view.draft.graphics.at("hdr_peak_nits") == "4000");
+  view.tab = ConfigTab::graphics;
   view.draft.reset_all();
-  view.draft.graphics["hdr_mode"]        = "on";
-  view.draft.graphics["sprite_filter"]   = "bicubic";
-  view.display                           = {.hdr_active = true, .max_nits = 410, .sdr_white_nits = 240};
-  view.draft.graphics["hdr_paper_white"] = "200";
-  view.open_calibration                  = true;
-  view.active_hdr                        = graphics::hdr_output::scrgb;
-  view.draft.graphics["hdr_ui_nits"]     = "120";
+  view.draft.graphics["hdr_mode"]    = "on";
+  view.draft.graphics["ui_language"] = "zh-CN";
+  view.display                       = {.hdr_active = false};
+  view.active_hdr                    = graphics::hdr_output::scrgb;
+  auto& io                           = gui::GetIO();
+  auto  render                       = [&](int w, int h, graphics::RenderTargetHandle target) {
+    host.begin({w, h, 1});
+    check(view.draw(&output) == desktop::Action::none && !view.preview_failed);
+    check(bool(host.submit(output, stats, target, view.ui_nits(), view.encoded)));
+  };
+  auto inspect = [&](int w, int h, graphics::RenderTargetHandle target, unsigned step) {
+    if (!capture) return;
+    unsigned           tw{}, th{};
+    std::vector<float> pixels;
+    check(gpu.readback_rgba16f(target, tw, th, pixels) && int(tw) == w && int(th) == h);
+    check(
+      io::atomic_write(std::format(L"build/config4/hdr-{}-{}x{}.raw", step, w, h), std::as_bytes(std::span(pixels)))
+        .has_value()
+    );
+  };
+  auto target = gpu.create_render_target({1000, 940, false, 1, graphics::pixel_format::rgba16_float});
+  check(bool(target));
+  view.style(ThemeMode::dark, 1);
+  for (int i = 0; i < 3; ++i) render(1000, 940, *target);
+  check(view.hdr_preview == "开启（不可用，回退为 SDR）" && view.hdr_status == config_text::hdr_status_sdr[1]);
+  view.display = {.hdr_active = true, .min_nits = .05f, .max_nits = 410, .sdr_white_nits = 240, .display_id = "beef"};
+  if (capture) {
+    auto monitor = graphics::query_display_hdr();
+    if (monitor.hdr_active) view.display = monitor;
+    std::println(
+      "Capture GPU={} HDR={} peak={} desktop={} black={}",
+      gpu.telemetry().adapter_name,
+      view.display.hdr_active,
+      view.display.max_nits,
+      view.display.sdr_white_nits,
+      view.display.min_nits
+    );
+  }
+  view.active_hdr       = graphics::hdr_output::sdr;
+  view.open_calibration = true;
+  render(1000, 940, *target);
+  check(!view.calibrating && view.hdr_status == config_text::hdr_status_sdr[1]);
+  view.active_hdr                 = graphics::hdr_output::scrgb;
+  view.draft.graphics["hdr_mode"] = "auto";
+  for (int i = 0; i < 3; ++i) render(1000, 940, *target);
+  inspect(1000, 940, *target, 0);
+  if (capture) {
+    view.open_calibration = true;
+    render(1000, 940, *target);
+    for (unsigned step = 0; step < 3; ++step) {
+      view.calibration_step = step;
+      render(1000, 940, *target);
+      inspect(1000, 940, *target, step + 1);
+    }
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    render(1000, 940, *target);
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    render(1000, 940, *target);
+  }
+  check(bool(gpu.destroy_render_target(*target)));
+  view.display  = {.hdr_active = true, .min_nits = .05f, .max_nits = 410, .sdr_white_nits = 240, .display_id = "beef"};
+  auto& options = view.draft.graphics;
+  options["hdr_display_id"]  = "fade";
+  options["hdr_peak_nits"]   = "750";
+  options["hdr_paper_white"] = "200";
+  options["hdr_ui_nits"]     = "120";
   for (float dpi: {1.f, 1.25f, 1.5f})
-    for (auto size: {
+    for (auto [width, height]: {
            std::pair{920, 688},
            std::pair{880, 640},
            std::pair{700, 520}
     }) {
-      int  w = int(float(size.first) * dpi), h = int(float(size.second) * dpi);
-      auto target = gpu.create_render_target(unsigned(w), unsigned(h));
-      check(bool(target));
+      int  w = int(float(width) * dpi), h = int(float(height) * dpi);
+      auto card = gpu.create_render_target({unsigned(w), unsigned(h), false, 1, graphics::pixel_format::rgba16_float});
+      check(bool(card));
+      auto draw  = [&] { render(w, h, *card); };
+      auto click = [&](desktop::View::Rect box) {
+        io.AddMousePosEvent((box.min_x + box.max_x) / 2, (box.min_y + box.max_y) / 2);
+        draw();
+        io.AddMouseButtonEvent(0, true);
+        draw();
+        io.AddMouseButtonEvent(0, false);
+        draw();
+        draw();
+      };
+      auto key = [&](auto code) {
+        io.AddKeyEvent(code, true);
+        draw();
+        io.AddKeyEvent(code, false);
+        draw();
+      };
+      auto input = [&](unsigned index, std::string_view text) {
+        click(view.calibration_rects.at(index));
+        for (char ch: text) {
+          io.AddInputCharacter(unsigned(ch));
+          draw();
+        }
+        key(ImGuiKey_Enter);
+      };
       for (auto mode: {ThemeMode::light, ThemeMode::dark, ThemeMode::high_contrast}) {
         view.style(mode, dpi);
         for (auto lang: config_text::languages) {
-          view.draft.graphics.at("ui_language") = lang;
-          for (int i = 0; i < 2; ++i) {
-            host.begin({w, h, 1});
-            check(view.draw(&output) == desktop::Action::none && !view.preview_failed && view.popup_open);
-            check(bool(host.submit(output, stats, *target, view.ui_nits(), view.encoded)));
-          }
-          if (dpi == 1 && lang == "en" && mode == ThemeMode::light && size.first == 920) {
-            auto redraw = [&] {
-              host.begin({w, h, 1});
-              check(view.draw(&output) == desktop::Action::none && view.popup_open);
-              check(bool(host.submit(output, stats, *target, view.ui_nits(), view.encoded)));
-            };
-            auto input = [&](unsigned row, std::string_view digits, bool enter = true) {
-              auto  box = view.calibration_rects.at(7 + 3 * row);
-              auto& io  = gui::GetIO();
-              io.AddMousePosEvent((box.min_x + box.max_x) / 2, (box.min_y + box.max_y) / 2);
-              redraw();
-              io.AddMouseButtonEvent(0, true);
-              redraw();
-              io.AddMouseButtonEvent(0, false);
-              redraw();
-              for (char digit: digits) {
-                io.AddInputCharacter(unsigned(digit));
-                redraw();
+          options["ui_language"] = lang;
+          draw();
+          auto saved            = options;
+          view.open_calibration = true;
+          draw();
+          draw();
+          check(view.calibrating && options.at("hdr_peak_nits") == "auto" && options.at("hdr_display_id").empty());
+          options["hdr_paper_white"] = "200";
+          options["hdr_ui_nits"]     = "120";
+          bool interact              = dpi == 1 && lang == "en" && mode == ThemeMode::light && width == 920;
+          for (unsigned step = 0; step < 3; ++step) {
+            if (step) click(view.calibration_rects.at(step + 1));
+            draw();
+            check(view.calibration_step == step && view.popup_open);
+            auto const& items = view.calibration_rects;
+            check(items.size() >= 14);
+            for (std::size_t i = 0; i < items.size(); ++i) {
+              auto a = items[i];
+              if (
+                a.min_x < 0
+                || a.min_y < 0
+                || a.max_x > float(w)
+                || a.max_y > float(h)
+                || a.max_x <= a.min_x
+                || a.max_y <= a.min_y
+              ) {
+                std::println(
+                  stderr,
+                  "{} {} {} step={} box {} [{} {} {} {}]",
+                  w,
+                  h,
+                  lang,
+                  step,
+                  i,
+                  a.min_x,
+                  a.min_y,
+                  a.max_x,
+                  a.max_y
+                );
+                check(false);
               }
-              if (!enter) {
-                io.AddMousePosEvent(150, box.min_y + 2);
-                redraw();
-                io.AddMouseButtonEvent(0, true);
-                redraw();
-                io.AddMouseButtonEvent(0, false);
-                redraw();
-                return;
+              for (auto const& b: std::span(items).first(i)) {
+                if (a.min_x >= b.max_x || b.min_x >= a.max_x || a.min_y >= b.max_y || b.min_y >= a.max_y) continue;
+                std::println(
+                  stderr,
+                  "{} {} {} step={} box {} [{} {} {} {}] overlaps {} [{} {} {} {}]",
+                  w,
+                  h,
+                  lang,
+                  step,
+                  i,
+                  a.min_x,
+                  a.min_y,
+                  a.max_x,
+                  a.max_y,
+                  &b - items.data(),
+                  b.min_x,
+                  b.min_y,
+                  b.max_x,
+                  b.max_y
+                );
+                check(false);
               }
-              SDL_Event event{};
-              event.type         = SDL_EVENT_KEY_DOWN;
-              event.key.scancode = SDL_SCANCODE_RETURN;
-              host.event(event);
-              redraw();
-              event.type = SDL_EVENT_KEY_UP;
-              host.event(event);
-              redraw();
-            };
-            input(1, "410");
-            check(view.draft.graphics.at("hdr_peak_nits") == "410");
-            input(0, "240");
-            check(view.draft.graphics.at("hdr_paper_white") == "240");
-            input(4, "999", false);
-            check(view.draft.graphics.at("hdr_ui_nits") == "400");
-            view.draft.graphics["hdr_style"] = "accurate";
-            redraw();
-            input(2, "150");
-            check(view.draft.graphics.at("hdr_boost") == "100");
-            view.draft.graphics["hdr_style"]       = "danmaku_glow";
-            view.draft.graphics["hdr_peak_nits"]   = "auto";
-            view.draft.graphics["hdr_paper_white"] = "200";
-            view.draft.graphics["hdr_ui_nits"]     = "120";
-            redraw();
-          }
-          if (capture && dpi == 1 && lang == "zh-CN" && mode == ThemeMode::dark) {
-            std::vector<std::uint8_t> pixels;
-            unsigned                  tw{}, th{};
-            check(bool(gpu.readback_rgba(*target, tw, th, pixels)));
-            check(
-              io::atomic_write(std::format(L"build/config4/balance-{}x{}.rgba", w, h), std::as_bytes(std::span(pixels)))
-                .has_value()
-            );
-          }
-          auto const& items = view.calibration_rects;
-          check(items.size() == 24 && view.draft.graphics.at("hdr_mode") == "on");
-          auto card = items[3];
-          for (unsigned i = 0; i < 3; ++i) {
-            float center = card.min_x + (float(i) + .5f) * (card.max_x - card.min_x) / 3;
-            check(std::abs((items[i].min_x + items[i].max_x) / 2 - center) < 2);
-          }
-          check(std::abs((card.max_x - card.min_x) * 168 / 768 - (card.max_y - card.min_y)) < 1.1f);
-          for (std::size_t i = 0; i < items.size(); ++i) {
-            auto a = items[i];
-            check(
-              a.min_x >= 0
-              && a.min_y >= 0
-              && a.max_x <= float(w)
-              && a.max_y <= float(h)
-              && a.max_x > a.min_x
-              && a.max_y > a.min_y
-            );
-            for (auto const& b: std::span(items).first(i)) {
-              if (a.min_x >= b.max_x || b.min_x >= a.max_x || a.min_y >= b.max_y || b.min_y >= a.max_y) continue;
-              std::println(
-                stderr,
-                "{}x{} {} {} conflict {} [{} {} {} {}] vs {} [{} {} {} {}]",
-                w,
-                h,
-                lang,
-                dpi,
-                i,
-                a.min_x,
-                a.min_y,
-                a.max_x,
-                a.max_y,
-                &b - items.data(),
-                b.min_x,
-                b.min_y,
-                b.max_x,
-                b.max_y
-              );
-              check(false);
             }
+            check(std::abs((items[5].max_x - items[5].min_x) / 2.4f - (items[5].max_y - items[5].min_y)) < 1.1f);
+            if (capture && dpi == 1 && lang == "zh-CN" && mode == ThemeMode::dark) inspect(w, h, *card, step + 1);
+            if (!interact) continue;
+            std::vector<float> preview;
+            unsigned           pw{}, ph{};
+            check(gpu.readback_rgba16f(view.preview_target, pw, ph, preview) && pw == 768 && ph == 320);
+            auto nit = [&](unsigned x, unsigned y = 160) { return 80 * preview[4 * (pw * y + x)]; };
+            if (step == 0) {
+              check(nit(20) == 0 && std::abs(nit(330) - 12) < .02f && std::abs(nit(438) - .05f) < .001f);
+              key(ImGuiKey_RightArrow);
+              check(options.at("hdr_black_nits") == "0.06");
+              io.AddMouseWheelEvent(0, -1);
+              draw();
+              draw();
+              check(options.at("hdr_black_nits") == "0.05");
+              input(8, "0.12");
+              check(options.at("hdr_black_nits") == "0.12");
+            } else if (step == 1) {
+              check(
+                std::abs(nit(20) - .5f) < .001f
+                && nit(110) == 10000
+                && nit(330) == 410
+                && std::abs(nit(438) - 18) < .02f
+              );
+              input(8, "5010");
+              check(options.at("hdr_peak_nits") == "5010" && view.expand_peak_range);
+              input(8, "410");
+              io.AddKeyEvent(ImGuiMod_Ctrl, true);
+              draw();
+              key(ImGuiKey_LeftArrow);
+              io.AddKeyEvent(ImGuiMod_Ctrl, false);
+              draw();
+              check(options.at("hdr_peak_nits") == "409");
+            } else {
+              check(
+                nit(20) == 240 && nit(384) == 0 && nit(720) == 200 && nit(522) == 120 && std::abs(nit(630) - 16) < .02f
+              );
+              input(10, "240");
+              input(14, "999");
+              check(options.at("hdr_paper_white") == "240" && options.at("hdr_ui_nits") == "500");
+              view.display.hdr_active = false;
+              draw();
+              click(view.calibration_rects.back());
+              check(view.calibrating);
+              view.display.hdr_active = true;
+              draw();
+            }
+          }
+          click(*std::ranges::min_element(std::span(view.calibration_rects).last(4), {}, &desktop::View::Rect::min_x));
+          check(!view.popup_open && options == saved);
+          if (interact) {
+            view.open_calibration = true;
+            draw();
+            draw();
+            input(8, "0.08");
+            click(view.calibration_rects.back());
+            check(view.calibration_step == 1);
+            click(view.calibration_rects.back());
+            check(view.calibration_step == 2);
+            click(view.calibration_rects.back());
+            check(!view.popup_open && options.at("hdr_display_id") == "beef" && options.at("hdr_black_nits") == "0.08");
+            options               = saved;
+            view.open_calibration = true;
+            draw();
+            draw();
+            key(ImGuiKey_Escape);
+            check(!view.popup_open && options == saved);
           }
         }
       }
-      check(bool(gpu.destroy_render_target(*target)));
+      check(bool(gpu.destroy_render_target(*card)));
     }
-  std::vector<float> preview;
-  unsigned           pw{}, ph{};
-  check(gpu.readback_rgba16f(view.preview_target, pw, ph, preview) && pw == 768 && ph == 168);
-  auto patch = [&](unsigned x, unsigned y = 84) { return preview[4 * (pw * y + x)]; };
-  std::println(
-    "FP16 nits peak={}/{} white={}/{} UI={} black={}/{}",
-    80 * patch(10),
-    80 * patch(128),
-    80 * patch(270),
-    80 * patch(490),
-    80 * patch(384),
-    80 * patch(532),
-    80 * patch(640)
-  );
-  check(patch(10) == 125 && patch(128) == 5.125f && patch(270) == 3 && patch(490) == 2.5f && patch(384) == 1.5f);
-  check(patch(532) == 0 && patch(640) > 0 && patch(640) < .25f);
-  for (auto [y, gray]: {
-         std::pair{ 50u, .02f},
-         std::pair{ 84u, .04f},
-         std::pair{122u, .08f}
-  }) {
-    float brightest = 0;
-    for (unsigned x = 512; x < 768; ++x) brightest = std::max(brightest, patch(x, y));
-    check(std::abs(brightest - 2.5f * std::pow(gray, 2.2f)) < .0001f);
-  }
   check(
     gpu.destroy_render_target(view.scene)
     && gpu.destroy_render_target(view.preview_target)
     && gpu.destroy_texture(view.sprite)
   );
-  std::println("81 HDR calibration layouts, FP16 peak and paper white verified");
+  std::println("243 HDR wizard layouts, device fallback, inputs, rollback and FP16 levels verified");
   check(bool(gpu.wait_idle()) && !gpu.telemetry().debug_error_count);
   std::println("108 footer layouts, including 27 extreme narrow viewports");
-  std::println("108 UI renders, three palettes, three DPI levels, three languages, four tabs. WARP debug errors 0");
+  std::println("108 UI renders, three palettes, three DPI levels, three languages, four tabs. Debug errors 0");
 }

@@ -6,8 +6,13 @@ import dnc.engine.graphics.imgui_host;
 
 namespace desktop {
 namespace visual = engine::presentation;
+namespace gfx    = engine::graphics;
 
 namespace {
+auto automatic_brightness(gfx::HdrConfig const& h) -> bool {
+  return h.black_nits < 0 && h.peak_nits == 0 && h.paper_white_nits == 0 && h.ui_nits == 0;
+}
+
 constexpr std::array       languages{"English", "简体中文", "日本語"};
 constexpr std::string_view gpus[]{"auto", "high_performance", "integrated"};
 constexpr std::string_view sampling[]{"linear", "sharp", "point", "bicubic"};
@@ -162,7 +167,7 @@ void View::number(char const* key, int n, int low, int high, char const* unit) {
   gui::PushID(key);
   gui::SetNextItemWidth(-reserved);
   if (gui::SliderInt("##slider", &n, low, high, "", ImGuiSliderFlags_AlwaysClamp)) value = std::to_string(n);
-  auto& items = calibrating ? calibration_rects : number_rects;
+  auto& items = std::string_view(unit) == "nit" ? calibration_rects : number_rects;
   items.push_back(rect());
   gui::SameLine();
   gui::SetNextItemWidth(input_width);
@@ -254,86 +259,191 @@ void View::graphics() {
   effect(labels::graphics[7], "cas", "cas_sharpness");
   end_group();
   group(labels::hdr_title);
-  field("HDR");
-  choice("hdr_mode", labels::hdr_modes, visual::hdr_modes);
-  if (draft.graphics.at("hdr_mode") == "on" && !display.hdr_active) gui::TextWrapped("%s", label(labels::hdr_fallback));
-  gui::TextWrapped(
-    "HDR %s   %s",
-    label(labels::hdr_modes[display.hdr_active ? 2 : 0]),
-    active_hdr == engine::graphics::hdr_output::scrgb      ? "scRGB"
-    : active_hdr == engine::graphics::hdr_output::hdr10_pq ? "HDR10"
-                                                           : "SDR"
-  );
-  balance_controls();
-  if (gui::Button(label(labels::detect))) detect_display();
+  auto& opts  = draft.graphics;
+  auto& mode  = opts.at("hdr_mode");
+  auto  m     = static_cast<std::size_t>(labels::index(visual::hdr_modes, mode));
+  hdr_preview = label(labels::hdr_modes[m]);
+  if (mode == "on" && !can_calibrate())
+    hdr_preview = fallback(label(labels::hdr_modes[2]), language() == 1 ? " SDR" : "SDR");
+  field(label(labels::hdr_mode_label), hdr_preview.c_str());
+  auto pick = select("##hdr", m, std::size(visual::hdr_modes), [&](auto i) {
+    return label(labels::hdr_modes[i]);
+  }, {}, hdr_preview.c_str());
+  if (pick != m) mode = visual::hdr_modes[pick];
+  field(label(labels::hdr_style));
+  choice("hdr_style", labels::hdr_styles, visual::hdr_styles);
+  auto raw = visual::make_present_config(opts).hdr;
+  auto h   = gfx::resolve_hdr(raw, display);
+  for (unsigned i: {2u, 3u}) {
+    auto setting = visual::light_settings[i];
+    gui::BeginDisabled(i == 2 && (h.style == gfx::hdr_style::accurate || h.style == gfx::hdr_style::cinema_soft));
+    field(label(i == 2 ? labels::hdr_boost_label : labels::hdr_saturation_label));
+    number(
+      setting.key, visual::light_value(setting, opts.at(setting.key)).value_or(100), setting.min, setting.max, "%"
+    );
+    gui::EndDisabled();
+  }
+  bool automatic = automatic_brightness(raw);
+  auto peak = std::lround(h.peak_nits), game = std::lround(h.paper_white_nits), ui = std::lround(h.ui_nits);
+  if (!can_calibrate()) hdr_status = label(labels::hdr_status_sdr);
+  else if (gfx::hdr_display_mismatch(raw, display))
+    hdr_status = std::vformat(label(labels::hdr_status_switched), std::make_format_args(peak, game));
+  else
+    hdr_status = std::vformat(
+      label(automatic ? labels::hdr_status_auto : labels::hdr_status_custom),
+      std::make_format_args(h.black_nits, peak, game, ui)
+    );
+  gui::TextUnformatted(label(labels::hdr_calibration_label));
+  gui::TextWrapped("%s", hdr_status.c_str());
+  gui::BeginDisabled(!can_calibrate());
+  if (gui::Button(label(labels::hdr_calibrate_btn))) open_calibration = true;
+  gui::EndDisabled();
   gui::SameLine();
-  if (gui::Button(label(labels::calibrate))) open_calibration = true;
+  gui::BeginDisabled(automatic && raw.display_id.empty());
+  if (gui::Button(label(labels::hdr_reset_auto_btn))) visual::reset_brightness(opts);
+  gui::EndDisabled();
   end_group();
 }
 
-void View::detect_display() {
-  if (window_handle) display = engine::graphics::query_display_hdr(window_handle);
-  draft.graphics["hdr_paper_white"] = std::to_string(std::lround(std::clamp(display.sdr_white_nits, 80.f, 500.f)));
-  draft.graphics["hdr_peak_nits"]   = std::to_string(std::lround(std::clamp(display.max_nits, 250.f, 4000.f)));
+auto View::ui_nits() const -> float {
+  return gfx::resolve_hdr(visual::make_present_config(draft.graphics).hdr, display).ui_nits;
 }
 
-auto View::ui_nits() const -> float { return visual::make_present_config(draft.graphics).hdr.ui_nits; }
+void View::begin_calibration() {
+  calibration_display = display.display_id;
+  calibration_step    = 0;
+  auto h              = visual::make_present_config(draft.graphics).hdr;
+  if (gfx::hdr_display_mismatch(h, display)) visual::reset_brightness(draft.graphics);
+  expand_peak_range = gfx::resolve_hdr(h, display).peak_nits > float(gfx::default_peak_slider_max(display.max_nits));
+}
 
-void View::balance_controls() {
-  field(label(labels::hdr_style));
-  choice("hdr_style", labels::hdr_styles, visual::hdr_styles);
-  if (calibrating) calibration_rects.push_back(rect());
-  auto h = engine::graphics::resolve_hdr(visual::make_present_config(draft.graphics).hdr, display);
-  for (std::size_t i = 0; i < std::size(visual::light_settings); ++i) {
-    auto  setting = visual::light_settings[i];
-    auto& value   = draft.graphics.at(setting.key);
-    int   n = visual::light_value(setting, value).value_or(int(std::lround(i == 0 ? h.paper_white_nits : h.peak_nits)));
-    std::string title = label(labels::light_labels[i]);
-    if (value == "auto") title += std::format(" ({})", label(labels::automatic));
-    if (gui::CalcTextSize(title.c_str()).x + gui::GetStyle().ItemSpacing.x > gui::GetContentRegionAvail().x * .43f)
-      gui::TextUnformatted(title.c_str());
-    else field(title.c_str());
-    gui::BeginDisabled(
-      i == 2
-      && (h.style == engine::graphics::hdr_style::accurate || h.style == engine::graphics::hdr_style::cinema_soft)
+void View::pq_control(bool peak) {
+  auto& options = draft.graphics;
+  auto& value   = options.at(peak ? "hdr_peak_nits" : "hdr_black_nits");
+  auto  h       = gfx::resolve_hdr(visual::make_present_config(options).hdr, display);
+  int   limit   = gfx::default_peak_slider_max(display.max_nits);
+  if (peak && h.peak_nits > float(limit)) expand_peak_range = true;
+  float lo       = gfx::nits_to_pq(peak ? 250.f : 0.f);
+  float hi       = gfx::nits_to_pq(peak ? (expand_peak_range ? 10000.f : float(limit)) : 2.f);
+  auto  position = [&](float n) { return std::clamp((gfx::nits_to_pq(n) - lo) / (hi - lo), 0.f, 1.f); };
+  float n        = peak ? h.peak_nits : h.black_nits;
+  float t        = position(n);
+  auto  save     = [&](float f) {
+    if (!std::isfinite(f)) return;
+    if (peak) {
+      auto v = std::lround(std::clamp(f, 250.f, 10000.f));
+      if (v > limit) expand_peak_range = true;
+      value = std::to_string(v);
+    } else value = visual::format_black_nits(std::clamp(f, 0.f, 2.f));
+  };
+  field(label(peak ? labels::wizard_peak_label : labels::wizard_black_label));
+  calibration_rects.push_back(rect());
+  auto const& style       = gui::GetStyle();
+  float       input_width = std::ceil(gui::CalcTextSize("00000").x + 2 * style.FramePadding.x);
+  gui::SetNextItemWidth(-(input_width + gui::CalcTextSize("nit").x + 2 * style.ItemSpacing.x + 2));
+  if (gui::SliderFloat("##pq", &t, 0, 1, "", ImGuiSliderFlags_NoInput)) {
+    n = gfx::pq_to_nits(std::lerp(lo, hi, t));
+    save(n);
+  }
+  auto track = rect();
+  calibration_rects.push_back(track);
+  if (peak) {
+    float inset = 2 + style.GrabMinSize / 2;
+    float x     = std::lerp(track.min_x + inset, track.max_x - inset, position(display.max_nits));
+    gui::GetWindowDrawList()->AddLine(
+      {x, track.min_y + 2}, {x, track.max_y - 2}, gui::GetColorU32(ImGuiCol_Text), scale
     );
-    number(setting.key, n, setting.min, setting.max, i == 2 || i == 3 ? "%" : "nit");
-    gui::EndDisabled();
   }
-  if (gui::Button(label(labels::automatic))) {
-    draft.graphics["hdr_paper_white"] = "auto";
-    draft.graphics["hdr_peak_nits"]   = "auto";
-  }
-  if (calibrating) calibration_rects.push_back(rect());
   gui::SameLine();
-  auto paper = std::lround(display.sdr_white_nits), peak = std::lround(display.max_nits);
-  auto hint = std::vformat(label(labels::anchors), std::make_format_args(paper, peak));
-  gui::TextWrapped("%s", hint.c_str());
-  if (calibrating) calibration_rects.push_back(rect());
-  auto manual = visual::light_value(visual::light_settings[1], draft.graphics.at("hdr_peak_nits"));
-  if (manual && display.hdr_active && float(*manual) > display.max_nits) {
-    auto warning = std::vformat(label(labels::clipping), std::make_format_args(peak));
-    gui::PushStyleColor(ImGuiCol_Text, color(palette.accent));
-    gui::TextWrapped("%s", warning.c_str());
-    gui::PopStyleColor();
+  gui::SetNextItemWidth(input_width);
+  constexpr auto flags = ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue;
+  if (peak) {
+    auto typed = int(std::lround(n));
+    if (gui::InputInt("##peak", &typed, 0, 0, flags) || typed != std::lround(n)) save(float(typed));
+  } else {
+    float typed = n;
+    if (gui::InputFloat("##black", &typed, 0, 0, "%.2f", flags) || typed != n) save(typed);
   }
+  calibration_rects.push_back(rect());
+  gui::SameLine();
+  gui::TextUnformatted("nit");
+  calibration_rects.push_back(rect());
+  auto report = std::lround(display.max_nits);
+  auto follow = peak ? std::vformat(label(labels::wizard_use_display_peak), std::make_format_args(report))
+                     : std::vformat(label(labels::wizard_use_display_black), std::make_format_args(display.min_nits));
+  if (gui::Button(follow.c_str())) value = "auto";
+  calibration_rects.push_back(rect());
+  if (peak) {
+    gui::SameLine();
+    gui::BeginDisabled(value != "auto" && visual::light_value(visual::light_settings[1], value).value_or(0) > limit);
+    gui::Checkbox(label(labels::wizard_expand_range), &expand_peak_range);
+    gui::EndDisabled();
+    calibration_rects.push_back(rect());
+  }
+}
+
+void View::wizard_controls() {
+  auto&       options = draft.graphics;
+  auto const& io      = gui::GetIO();
+  if (can_calibrate() && gui::IsWindowFocused() && !gui::IsAnyItemActive() && !io.WantTextInput) {
+    int delta = int(gui::IsKeyPressed(ImGuiKey_RightArrow)) - int(gui::IsKeyPressed(ImGuiKey_LeftArrow));
+    delta    += io.MouseWheel > 0 ? 1 : io.MouseWheel < 0 ? -1 : 0;
+    if (delta) {
+      auto h = gfx::resolve_hdr(visual::make_present_config(options).hdr, display);
+      if (calibration_step == 0) {
+        auto n                    = h.black_nits + float(delta) * (io.KeyShift ? .05f : .01f);
+        options["hdr_black_nits"] = visual::format_black_nits(std::clamp(n, 0.f, 2.f));
+      } else if (calibration_step == 1) {
+        auto n = std::lround(h.peak_nits) + delta;
+        if (!io.KeyCtrl) {
+          auto step = std::lround(gfx::pq_to_nits(gfx::nits_to_pq(h.peak_nits) + float(delta) * .004f));
+          n         = delta > 0 ? std::max(n, step) : std::min(n, step);
+        }
+        options["hdr_peak_nits"] = std::to_string(std::clamp(n, 250L, 10000L));
+      } else
+        options["hdr_paper_white"] =
+          std::to_string(std::clamp(std::lround(h.paper_white_nits) + delta * (io.KeyCtrl ? 1 : 5), 80L, 500L));
+    }
+  }
+  gui::PushID(int(calibration_step));
+  if (calibration_step < 2) pq_control(calibration_step == 1);
+  else {
+    auto h = gfx::resolve_hdr(visual::make_present_config(options).hdr, display);
+    field(label(labels::wizard_paper_label));
+    calibration_rects.push_back(rect());
+    number("hdr_paper_white", int(std::lround(h.paper_white_nits)), 80, 500, "nit");
+    bool follow = options.at("hdr_ui_nits") == "auto";
+    gui::BeginDisabled(follow);
+    field(label(labels::wizard_ui_label));
+    calibration_rects.push_back(rect());
+    number("hdr_ui_nits", int(std::lround(h.ui_nits)), 80, 500, "nit");
+    gui::EndDisabled();
+    auto desktop = std::lround(display.sdr_white_nits);
+    auto match   = std::vformat(label(labels::wizard_match_desktop), std::make_format_args(desktop));
+    if (gui::Button(match.c_str())) options["hdr_paper_white"] = "auto";
+    calibration_rects.push_back(rect());
+    gui::SameLine();
+    if (gui::Checkbox(label(labels::wizard_ui_follow), &follow))
+      options["hdr_ui_nits"] = follow ? "auto" : std::to_string(std::lround(h.ui_nits));
+    calibration_rects.push_back(rect());
+  }
+  gui::PopID();
 }
 
 auto View::render_preview(visual::Output& output) -> bool {
-  namespace gfx = engine::graphics;
   return output.visit([&](auto& gpu) {
     if (!scene.generation) {
-      auto source      = gpu.create_render_target({768, 168, false, 1, gfx::pixel_format::rgba16_float});
-      auto destination = gpu.create_render_target({768, 168, false, 1, gfx::pixel_format::rgba16_float});
+      auto source      = gpu.create_render_target({768, 320, false, 1, gfx::pixel_format::rgba16_float});
+      auto destination = gpu.create_render_target({768, 320, false, 1, gfx::pixel_format::rgba16_float});
       if (!source || !destination) return false;
       scene          = *source;
       preview_target = *destination;
       auto texture   = gpu.render_target_texture(preview_target);
       if (!texture) return false;
       encoded   = *texture;
-      auto mask = icon_mask();
+      auto mask = model::build_taiji_calibration_mask();
       if (mask.empty()) return false;
-      auto image = gpu.create_texture(256, 256, gfx::pixel_format::r8_unorm, std::as_bytes(std::span(mask)));
+      auto image = gpu.create_texture(256, 256, gfx::pixel_format::rgba8_unorm, std::as_bytes(std::span(mask)));
       if (!image) return false;
       sprite = *image;
     }
@@ -344,11 +454,11 @@ auto View::render_preview(visual::Output& output) -> bool {
     logos.texture         = sprite;
     logos.blend           = gfx::blend_mode::opaque;
     logos.sampler         = gfx::sampler_mode::linear_clamp;
-    for (unsigned i = 0; i < 3; ++i)
-      logos.instances.push_back(
-        {.x = 56 + 256 * float(i), .y = 12, .w = 144, .h = 144, .mode = gfx::sprite_mode::texture}
-      );
+    logos.instances.push_back(
+      {.x = calibration_step == 2 ? 464.f : 272.f, .y = 48, .w = 224, .h = 224, .mode = gfx::sprite_mode::texture}
+    );
     gfx::PresentConfig config;
+    config.calibration_step       = std::uint8_t(calibration_step + 1);
     config.hdr                    = gfx::resolve_hdr(visual::make_present_config(draft.graphics).hdr, display);
     config.output_override        = active_hdr;
     config.calibration_white_nits = display.sdr_white_nits;
@@ -359,10 +469,19 @@ auto View::render_preview(visual::Output& output) -> bool {
 
 void View::calibration(visual::Output* output) {
   calibration_rects.clear();
-  if (std::exchange(open_calibration, false)) gui::OpenPopup("##calibration");
-  if (!gui::IsPopupOpen("##calibration")) return;
+  if (std::exchange(open_calibration, false) && can_calibrate()) {
+    calibration_backup = draft.graphics;
+    begin_calibration();
+    gui::OpenPopup("##calibration");
+  }
+  calibrating = gui::IsPopupOpen("##calibration");
+  if (!calibrating) return;
+  if (can_calibrate() && !display.display_id.empty() && display.display_id != calibration_display) {
+    draft.graphics = calibration_backup;
+    begin_calibration();
+  }
   auto   screen = gui::GetIO().DisplaySize;
-  ImVec2 size{std::min(screen.x - 16 * scale, 820 * scale), std::min(screen.y - 16 * scale, 620 * scale)};
+  ImVec2 size{std::min(screen.x - 16 * scale, 860 * scale), std::min(screen.y - 16 * scale, 648 * scale)};
   gui::SetNextWindowPos({(screen.x - size.x) / 2, (screen.y - size.y) / 2});
   gui::SetNextWindowSize(size);
   if (!gui::BeginPopupModal(
@@ -371,50 +490,115 @@ void View::calibration(visual::Output* output) {
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
       ))
     return;
-  calibrating = true;
-  gui::TextColored(color(palette.accent), "%s", label(labels::hdr_title));
-  gui::SameLine();
-  gui::TextUnformatted(
-    active_hdr == engine::graphics::hdr_output::scrgb      ? "scRGB"
-    : active_hdr == engine::graphics::hdr_output::hdr10_pq ? "HDR10"
-                                                           : "SDR"
-  );
-  auto& spacing          = gui::GetStyle().ItemSpacing.y;
-  auto  original_spacing = spacing;
-  spacing                = std::min(spacing, (size.y < 580 * scale ? 2.f : 6.f) * scale);
-  if (gui::BeginChild("##balance", {0, -gui::GetFrameHeightWithSpacing()})) {
-    auto  area = gui::GetContentRegionAvail();
-    float available =
-      area.y - gui::CalcTextSize("A").y - gui::GetStyle().ItemSpacing.y - 9 * gui::GetFrameHeightWithSpacing();
-    float image_width = std::min(area.x, std::max(96 * scale, available) * 768 / 168);
-    float left        = gui::GetCursorPosX() + (area.x - image_width) / 2;
-    for (unsigned i = 0; i < 3; ++i) {
-      auto  title_text = label(labels::cards[i]);
-      float x          = left + image_width * (float(i) + .5f) / 3 - gui::CalcTextSize(title_text).x / 2;
-      if (i) gui::SameLine(x);
-      else gui::SetCursorPosX(x);
-      gui::TextUnformatted(title_text);
-      calibration_rects.push_back(rect());
-    }
-    if (output && !preview_failed) {
-      preview_failed = !render_preview(*output);
-      if (!preview_failed) {
-        gui::SetCursorPosX(left);
-        gui::Image(std::bit_cast<ImTextureID>(encoded), {image_width, image_width * 168 / 768});
-        calibration_rects.push_back(rect());
-      }
-    }
-    gui::TextWrapped(
-      "%s", label(active_hdr == engine::graphics::hdr_output::sdr ? labels::sdr_preview : labels::calibration_guide)
-    );
-    calibration_rects.push_back(rect());
-    balance_controls();
+  auto& style       = gui::GetStyle();
+  auto  old_spacing = style.ItemSpacing;
+  style.ItemSpacing = {8 * scale, (size.y < 580 * scale ? 3 : 7) * scale};
+  float width = gui::GetContentRegionAvail().x, left = gui::GetCursorPosX();
+  float gap = style.ItemSpacing.x, row = gui::GetFrameHeightWithSpacing();
+  auto  record = [&] { calibration_rects.push_back(rect()); };
+  gui::TextColored(color(palette.accent), "%s", label(labels::wizard_title));
+  record();
+  if (!can_calibrate()) {
+    gui::TextWrapped("%s", label(labels::wizard_sdr_notice));
+    record();
   }
-  gui::EndChild();
-  spacing = original_spacing;
-  if (gui::Button(label(labels::close_panel), {114 * scale, 0})) gui::CloseCurrentPopup();
-  calibration_rects.push_back(rect());
-  calibrating = false;
+  for (unsigned i = 0; i < 3; ++i) {
+    if (i) gui::SameLine();
+    auto   text = label(labels::wizard_steps[i]);
+    ImVec2 span{std::floor((width - 2 * gap) / 3), 0};
+    if (i == calibration_step ? primary_button(text, span, palette) : gui::Button(text, span)) calibration_step = i;
+    record();
+  }
+  gui::TextWrapped(
+    "%s",
+    label(
+      calibration_step == 0   ? labels::wizard_step1_guide
+      : calibration_step == 1 ? labels::wizard_step2_guide
+                              : labels::wizard_step3_guide
+    )
+  );
+  record();
+  auto peak = std::lround(display.max_nits), white = std::lround(display.sdr_white_nits);
+  auto report = std::vformat(label(labels::wizard_hardware_info), std::make_format_args(display.min_nits, peak, white));
+  float button = std::ceil(
+    std::max(
+      {gui::CalcTextSize(label(labels::main[2])).x,
+       gui::CalcTextSize(label(labels::wizard_apply)).x,
+       gui::CalcTextSize(label(labels::wizard_prev)).x,
+       gui::CalcTextSize(label(labels::wizard_next)).x}
+    )
+    + style.FramePadding.x * 2
+    + 4
+  );
+  float text_width  = gui::CalcTextSize(report.c_str()).x;
+  bool  stacked     = text_width + 3 * button + 4 * gap > width;
+  float footer      = row + (stacked ? gui::GetTextLineHeightWithSpacing() : 0);
+  auto  end_y       = gui::GetCursorPosY() + gui::GetContentRegionAvail().y;
+  float space       = gui::GetContentRegionAvail().y
+                    - footer
+                    - (calibration_step == 2 ? 3 * row + gui::GetTextLineHeightWithSpacing() : 2 * row)
+                    - style.ItemSpacing.y
+                    - 4;
+  float image_width = std::floor(std::min(width, std::max(space, 48.f * scale) * 2.4f));
+  if (output && !preview_failed) {
+    preview_failed = !render_preview(*output);
+    if (!preview_failed) {
+      gui::SetCursorPosX(left + (width - image_width) / 2);
+      gui::Image(std::bit_cast<ImTextureID>(encoded), {image_width, image_width / 2.4f});
+      record();
+    }
+  }
+  if (calibration_step == 2) {
+    auto h    = gfx::resolve_hdr(visual::make_present_config(draft.graphics).hdr, display);
+    auto game = std::lround(h.paper_white_nits), ui = std::lround(h.ui_nits);
+    auto a = std::vformat(label(labels::wizard_step3_left), std::make_format_args(white));
+    auto b = std::vformat(label(labels::wizard_step3_right), std::make_format_args(game, ui));
+    gui::SetCursorPosX(left + width * .25f - gui::CalcTextSize(a.c_str()).x / 2);
+    gui::TextUnformatted(a.c_str());
+    record();
+    gui::SameLine(left + width * .75f - gui::CalcTextSize(b.c_str()).x / 2);
+    gui::TextUnformatted(b.c_str());
+    record();
+  }
+  gui::BeginDisabled(!can_calibrate());
+  wizard_controls();
+  gui::EndDisabled();
+  gui::SetCursorPosY(end_y - footer);
+  auto summary = [&] {
+    gui::TextColored(style.Colors[ImGuiCol_TextDisabled], "%s", report.c_str());
+    record();
+  };
+  if (stacked) {
+    gui::SetCursorPosX(left + (width - text_width) / 2);
+    summary();
+  }
+  bool cancel = gui::Button(label(labels::main[2]), {button, 0}) || gui::IsKeyPressed(ImGuiKey_Escape, false);
+  record();
+  if (!stacked) {
+    gui::SameLine(left + button + gap + (width - 3 * button - gap * 3 - text_width) / 2);
+    summary();
+  }
+  if (calibration_step) {
+    gui::SameLine(left + width - 2 * button - gap);
+    if (gui::Button(label(labels::wizard_prev), {button, 0})) --calibration_step;
+    record();
+  }
+  gui::SameLine(left + width - button);
+  gui::BeginDisabled(calibration_step == 2 && !can_calibrate());
+  bool next =
+    primary_button(label(calibration_step == 2 ? labels::wizard_apply : labels::wizard_next), {button, 0}, palette);
+  record();
+  gui::EndDisabled();
+  if (cancel || (next && calibration_step == 2 && can_calibrate())) {
+    if (cancel) draft.graphics = calibration_backup;
+    else
+      draft.graphics["hdr_display_id"] =
+        automatic_brightness(visual::make_present_config(draft.graphics).hdr) ? "" : display.display_id;
+    calibration_backup.clear();
+    gui::CloseCurrentPopup();
+    calibrating = false;
+  } else if (next) ++calibration_step;
+  style.ItemSpacing = old_spacing;
   gui::EndPopup();
 }
 

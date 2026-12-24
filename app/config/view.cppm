@@ -28,29 +28,32 @@ struct View {
   std::string                          window_preview{};
   std::array<bool, 10>                 window_enabled{};
   std::vector<Rect>                    number_rects{};
-  void*                                window_handle{};
+  std::string                          hdr_preview{}, hdr_status{}, calibration_display{};
+  engine::presentation::Options        calibration_backup{};
+  unsigned                             calibration_step{};
+  bool                                 expand_peak_range{};
   engine::graphics::DisplayHdrInfo     display{};
   engine::graphics::hdr_output         active_hdr{};
   engine::graphics::RenderTargetHandle scene{}, preview_target{};
   engine::graphics::TextureHandle      sprite{}, encoded{};
   bool                                 open_calibration{}, calibrating{}, preview_failed{};
   std::vector<Rect>                    calibration_rects{};
-  void                                 detect_display();
-  [[nodiscard]] auto                   ui_nits() const -> float;
-  ConfigTab                            tab{};
-  std::optional<std::size_t>           capture{};
-  labels::CacheResult                  result{};
-  labels::Text const*                  error{};
-  bool                                 busy{}, popup_open{};
-  float                                scale{1};
-  model::ThemePalette                  palette{};
-  FooterLayout                         footer_layout{};
-  std::string                          backend_preview{}, gpu_preview{};
-  [[nodiscard]] auto                   language() const -> std::size_t;
-  [[nodiscard]] auto                   title() const -> char const*;
-  void                                 style(model::ThemeMode mode, float dpi);
-  [[nodiscard]] auto                   draw(engine::presentation::Output* output = nullptr) -> Action;
-  void                                 advance() noexcept;
+
+  [[nodiscard]] auto         ui_nits() const -> float;
+  ConfigTab                  tab{};
+  std::optional<std::size_t> capture{};
+  labels::CacheResult        result{};
+  labels::Text const*        error{};
+  bool                       busy{}, popup_open{};
+  float                      scale{1};
+  model::ThemePalette        palette{};
+  FooterLayout               footer_layout{};
+  std::string                backend_preview{}, gpu_preview{};
+  [[nodiscard]] auto         language() const -> std::size_t;
+  [[nodiscard]] auto         title() const -> char const*;
+  void                       style(model::ThemeMode mode, float dpi);
+  [[nodiscard]] auto         draw(engine::presentation::Output* output = nullptr) -> Action;
+  void                       advance() noexcept;
 
  private:
   auto label(labels::Text const& text) const -> char const*;
@@ -63,7 +66,12 @@ struct View {
   void device();
   void graphics();
   void number(char const* key, int n, int low, int high, char const* unit);
-  void balance_controls();
+  void wizard_controls();
+  void pq_control(bool peak);
+
+  auto can_calibrate() const -> bool { return display.hdr_active && active_hdr != engine::graphics::hdr_output::sdr; }
+
+  void begin_calibration();
   void calibration(engine::presentation::Output* output);
   auto render_preview(engine::presentation::Output& output) -> bool;
   void keys();

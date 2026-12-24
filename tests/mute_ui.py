@@ -199,8 +199,8 @@ def main() -> None:
         cli(exe, "--ui-theme=bogus", code=2)
         assert cli(exe, "--get-ui-theme") == b"ui_theme=auto\n"
         assert cli(exe, "--get-hdr") == (
-            b"hdr_mode=off hdr_style=danmaku_glow hdr_paper_white=auto hdr_peak_nits=auto "
-            b"hdr_boost=100 hdr_saturation=100 hdr_ui_nits=200\n")
+            b"hdr_mode=auto hdr_style=danmaku_glow hdr_black_nits=auto hdr_paper_white=auto hdr_peak_nits=auto "
+            b"hdr_boost=100 hdr_saturation=100 hdr_ui_nits=auto\n")
         cli(exe, "--window-size=2880x2160", "--hdr-paper-white=auto", "--hdr-peak-nits=auto")
         assert cli(exe, "--get-window-size") == b"window_size=2880x2160\n"
         assert int.from_bytes(records(exe.parent / "dnc_config.dat")["sizeWindow"], "little") == 5
@@ -215,14 +215,14 @@ def main() -> None:
         assert cli(exe, "--get-window-size") == b"window_size=\n"
         assert native.read_bytes() == snapshot
         cli(exe, "--hdr-mode=auto", "--hdr-style=vivid_arcade", "--hdr-paper-white=240",
-            "--hdr-peak-nits=1600", "--hdr-boost=160", "--hdr-saturation=110",
+            "--hdr-black-nits=0.07", "--hdr-peak-nits=10000", "--hdr-boost=160", "--hdr-saturation=110",
             "--hdr-ui-nits=180", "--sprite-filter=bicubic")
         for bad in ("--hdr-mode=maybe", "--hdr-style=off", "--hdr_paper_white=79",
-                    "--hdr-peak-nits=4001", "--hdr-boost=201", "--hdr-saturation=49",
-                    "--hdr-ui-nits=401", "--sprite-filter=cubic"):
+                    "--hdr-peak-nits=10001", "--hdr-boost=201", "--hdr-saturation=49",
+                    "--hdr-ui-nits=501", "--sprite-filter=cubic"):
             cli(exe, bad, code=2)
         assert cli(exe, "--get-hdr") == (
-            b"hdr_mode=auto hdr_style=vivid_arcade hdr_paper_white=240 hdr_peak_nits=1600 "
+            b"hdr_mode=auto hdr_style=vivid_arcade hdr_black_nits=0.07 hdr_paper_white=240 hdr_peak_nits=10000 "
             b"hdr_boost=160 hdr_saturation=110 hdr_ui_nits=180\n")
         assert records(exe.parent / "dnc_config.dat")["sprite_filter"] == b"bicubic"
         assert native.read_bytes() == snapshot

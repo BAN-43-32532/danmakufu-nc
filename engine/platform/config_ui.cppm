@@ -195,6 +195,43 @@ resolve_theme(int sdl_system_theme, bool high_contrast, std::string_view overrid
   return names[static_cast<unsigned>(dik_code)][index];
 }
 
+// Work relative to the centre of the 512-unit icon, reflecting the lower tip onto the upper one.
+[[nodiscard]] inline auto build_taiji_calibration_mask(unsigned size = 256) -> std::vector<std::uint8_t> {
+  constexpr double radius = 250, r = 125, rho = 2 * radius / 256, eye = 39 * radius / 256;
+  constexpr double yf = -(radius - 3 * rho);
+  double const     xf = -std::sqrt(4 * rho * (radius - 2 * rho));
+  double const     ox = xf * radius / (radius - rho), oy = yf * radius / (radius - rho);
+  double const     ix = xf * r / (r + rho), iy = -r + (yf + r) * r / (r + rho);
+  auto             square = [](double v) { return v * v; };
+  auto             gap    = [&](double x, double y) {
+    return y < -r && (x - ox) * (iy - oy) > (y - oy) * (ix - ox) && square(x - xf) + square(y - yf) > rho * rho;
+  };
+  if (!size || size > 16384) return {};
+  std::vector<std::uint8_t> mask(std::size_t(size) * size * 4);
+  double const              step = 512. / (8 * size);
+  for (unsigned row = 0; row < size; ++row)
+    for (unsigned col = 0; col < size; ++col) {
+      unsigned white{}, black{};
+      for (unsigned j = 0; j < 8; ++j)
+        for (unsigned i = 0; i < 8; ++i) {
+          double x = (col * 8 + i + .5) * step - 256, y = (row * 8 + j + .5) * step - 256;
+          if (square(x) + square(y) > radius * radius) continue;
+          double upper = square(x) + square(y + r), lower = square(x) + square(y - r);
+          bool   light = lower <= r * r || (upper > r * r && x < 0);
+          if (light ? gap(x, y) : gap(-x, -y)) continue;
+          if (upper <= eye * eye) light = true;
+          if (lower <= eye * eye) light = false;
+          if (light) ++white;
+          else ++black;
+        }
+      auto index      = 4 * (row * size + col);
+      mask[index]     = std::uint8_t((white * 255 + 32) / 64);
+      mask[index + 1] = std::uint8_t((black * 255 + 31) / 64);
+      mask[index + 3] = 255;
+    }
+  return mask;
+}
+
 struct ConfigModel {
   int                                                   mode_screen{1}, size_window{}, fps_type{}, pad_index{};
   bool                                                  log_window{}, log_file{}, mouse_visible{true};

@@ -128,6 +128,7 @@ struct Session {
     gui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     if (!SDL_StartTextInput(window)) return false;
     if (hub.initialize()) refresh_pads();
+    view.display = gfx::query_display_hdr(handle);
     update_style();
     return SDL_SetWindowTitle(window, view.title());
   }
@@ -195,6 +196,19 @@ struct Session {
   void consume(SDL_Event const& event) {
     switch (event.type) {
     case SDL_EVENT_USER:
+      if ((focused || view.calibrating) && !dirty && !job.busy()) {
+        auto        next = gfx::query_display_hdr(handle);
+        auto const& old  = view.display;
+        if (next.hdr_active != old.hdr_active || next.display_id != old.display_id) {
+          width = 0;
+          update_style();
+          dirty = 2;
+        } else if (
+          next.sdr_white_nits != old.sdr_white_nits || next.max_nits != old.max_nits || next.min_nits != old.min_nits
+        )
+          dirty = 2;
+        view.display = std::move(next);
+      }
       if (!dirty && !job.busy() && theme() != mode) {
         update_style();
         dirty = 2;
@@ -271,13 +285,12 @@ struct Session {
         return renderer.resize(static_cast<unsigned>(w), static_cast<unsigned>(h));
       }))
         return false;
-      width  = w;
-      height = h;
+      width        = w;
+      height       = h;
+      view.display = gfx::query_display_hdr(handle);
     }
-    auto info          = output.visit([](auto& renderer) { return renderer.telemetry(); });
-    view.window_handle = handle;
-    view.display       = info.display_hdr;
-    view.active_hdr    = info.active_hdr;
+    auto info       = output.visit([](auto& renderer) { return renderer.telemetry(); });
+    view.active_hdr = info.active_hdr;
     host.begin({w, h, SDL_GetWindowPixelDensity(window)});
     auto lang      = view.language();
     auto old_theme = view.draft.graphics.at("ui_theme");
