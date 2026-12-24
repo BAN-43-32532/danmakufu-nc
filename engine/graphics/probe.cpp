@@ -1,5 +1,5 @@
 module;
-#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
+#include <version>
 #include <initguid.h>
 
 // The standalone probe must provide its own DXGI and D3D interface identifiers.

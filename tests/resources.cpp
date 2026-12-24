@@ -1,7 +1,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
+#include <version>
 #include <libdeflate.h>
 #include <windows.h>
 import std;

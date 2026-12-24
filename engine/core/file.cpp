@@ -1,6 +1,6 @@
 module;
 #ifdef _WIN32
-#  include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
+#  include <version>
 #  include <windows.h>
 // MinGW needs the CRT declarations outside the SDK header linkage block.
 #  include <pathcch.h>

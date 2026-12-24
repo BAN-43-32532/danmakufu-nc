@@ -45,10 +45,11 @@ $cpp = "$winlibs/include/c++/16.2.0"
 $gcc = "$winlibs/lib/gcc/$triple/16.2.0"
 $gnu = @('--target=x86_64-w64-windows-gnu', "--sysroot=$sysroot")
 $clean = @('-E', 'env', '--unset=CPATH', '--unset=CPLUS_INCLUDE_PATH', '--unset=C_INCLUDE_PATH', '--unset=INCLUDE')
+$deps = Get-Content -Raw -LiteralPath "$root/build/dependency-paths.txt" | ConvertFrom-StringData
 $flags = @(
     '-nostdlibinc', "-I$engine", '-D_UCRT', '-DDR_MP3_NO_STDIO', '-DOV_EXCLUDE_STATIC_CALLBACKS'
-    "-isystem$root/third_party/imgui", "-isystem$root/third_party/xsimd/include", "-isystem$root/third_party/ogg/include", "-isystem$root/third_party/vorbis/include", "-isystem$root/third_party/dr_libs"
-    "-isystem$root/third_party/sdl3/include", "-isystem$root/third_party/sdl3/src/video/khronos", "-isystem$root/third_party/libdeflate"
+    "-isystem$($deps.imgui)", "-isystem$($deps.xsimd)/include", "-isystem$($deps.ogg)/include", "-isystem$($deps.vorbis)/include", "-isystem$($deps.dr_libs)"
+    "-isystem$($deps.sdl3)/include", "-isystem$($deps.sdl3)/src/video/khronos", "-isystem$($deps.libdeflate)"
     "-isystem$sysroot/include", "-isystem$winlibs/include"
 )
 $cxx = @(

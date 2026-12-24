@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot)
 if (!$OutputDirectory) { $OutputDirectory = "$root/build/simd-controls" }
 $out = (New-Item -ItemType Directory -Force $OutputDirectory).FullName
+$deps = Get-Content -Raw -LiteralPath "$root/build/dependency-paths.txt" | ConvertFrom-StringData
 $flags = @('-std=c++26','-freflection','-fno-exceptions','-fmodules','-O3','-mno-fma','-ffp-contract=off','-fno-lto','-ffunction-sections','-fdata-sections')
 
 # Build the baseline standard library module once for all three implementations.
@@ -19,14 +20,14 @@ g++ @flags -x c++ -c "$PSScriptRoot/control.cppm" -o "$out/control.o"
 if ($LASTEXITCODE) { throw 'control module' }
 $wrapper = Get-Content -Raw -LiteralPath "$root/third_party/wrappers/xsimd_logic.cppm.in"
 [IO.File]::WriteAllText("$out/avx2.cppm", $wrapper.Replace('@isa@','avx2').Replace('@arch@','xsimd::avx2'))
-g++ @flags -mavx2 "-isystem$root/third_party/xsimd/include" -x c++ -c "$out/avx2.cppm" -o "$out/vendor.o"
+g++ @flags -mavx2 "-isystem$($deps.xsimd)/include" -x c++ -c "$out/avx2.cppm" -o "$out/vendor.o"
 if ($LASTEXITCODE) { throw 'xsimd module' }
 g++ @flags -c "$PSScriptRoot/main.cpp" -o "$out/main.o"
 if ($LASTEXITCODE) { throw 'driver' }
 $hash = $null
 foreach ($name in 'auto','intrinsics','xsimd') {
     $watch = [Diagnostics.Stopwatch]::StartNew()
-    g++ @flags -mavx2 "-isystem$root/third_party/xsimd/include" -c "$PSScriptRoot/$name.cpp" -o "$out/$name.o"
+    g++ @flags -mavx2 "-isystem$($deps.xsimd)/include" -c "$PSScriptRoot/$name.cpp" -o "$out/$name.o"
     if ($LASTEXITCODE) { throw $name }
     $ms = $watch.ElapsedMilliseconds
     $objects = @("$out/control.o")

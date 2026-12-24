@@ -1,5 +1,5 @@
 module;
-#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
+#include <version>
 #include <windows.h>
 module dnc.config.platform;
 import std;
@@ -61,7 +61,7 @@ bool emit_error(std::string_view text) { return write_line(STD_ERROR_HANDLE, tex
 
 auto set_icons(void* handle) noexcept -> void {
   auto          window   = static_cast<HWND>(handle);
-  constexpr int icon_id  = 100;  // IDI_ICON in DnhConfig.rc
+  constexpr int icon_id  = 100;  // IDI_ICON in dnc_config.rc
   auto          instance = GetModuleHandleW(nullptr);
   auto          load     = [&](int cx, int cy) {
     return static_cast<HICON>(

@@ -1,5 +1,5 @@
 module;
-#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
+#include <version>
 #ifdef _WIN32
 #  include <windows.h>
 // The IMM and TSF headers require Win32 handle declarations.

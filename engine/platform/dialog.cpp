@@ -1,6 +1,6 @@
 module;
 // clang-format off
-#include <cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;
+#include <version>
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>

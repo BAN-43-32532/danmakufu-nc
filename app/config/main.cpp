@@ -1,5 +1,3 @@
-#define SDL_MAIN_USE_CALLBACKS 1
-#include <SDL3/SDL_main.h>
 import std;
 import dnc.vendor.sdl;
 import dnc.vendor.imgui;
@@ -85,7 +83,7 @@ struct Session {
   }
 
   // Timer threads only wake SDL. They never borrow the window or ImGui state.
-  static auto SDLCALL tick(void*, SDL_TimerID, Uint32 interval) noexcept -> Uint32 {
+  static auto tick(void*, SDL_TimerID, Uint32 interval) noexcept -> Uint32 {
     wake();
     return interval;
   }
@@ -361,7 +359,7 @@ std::optional<Application> application;
 }  // namespace
 }  // namespace desktop
 
-SDL_AppResult SDLCALL SDL_AppInit(void** state, int argc, char** argv) {
+extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
   auto root = engine::utility::PathProperty::get_module_directory();
   if (root.empty()) return SDL_APP_FAILURE;
   auto& app = desktop::application.emplace(root);
@@ -379,14 +377,14 @@ SDL_AppResult SDLCALL SDL_AppInit(void** state, int argc, char** argv) {
   return SDL_APP_CONTINUE;
 }
 
-SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) {
+extern "C" SDL_AppResult SDL_AppEvent(void* state, SDL_Event* event) {
   if (!state) return SDL_APP_CONTINUE;
   auto& ui = *static_cast<desktop::Session*>(state);
   ui.consume(*event);
   return ui.quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
 
-SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
+extern "C" SDL_AppResult SDL_AppIterate(void* state) {
   if (!state) return SDL_APP_CONTINUE;
   auto& ui = *static_cast<desktop::Session*>(state);
   if (std::exchange(ui.iterating, true)) return SDL_APP_CONTINUE;
@@ -395,6 +393,6 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
   return result;
 }
 
-void SDLCALL SDL_AppQuit(void*, SDL_AppResult) {
+extern "C" void SDL_AppQuit(void*, SDL_AppResult) {
   desktop::application.reset();
 }

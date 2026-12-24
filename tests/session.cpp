@@ -1,9 +1,3 @@
-#include <cstdio>
-#include <cstdlib>
-#define SDL_MAIN_HANDLED
-#define SDL_MAIN_USE_CALLBACKS 1
-#include <SDL3/SDL_main.h>
-#undef main
 import std;
 import dnc.vendor.sdl;
 import dnc.app;
@@ -16,7 +10,7 @@ unsigned fault{}, depth{};
 
 void check(bool ok) {
   if (!ok) {
-    std::print(stderr, "lifecycle failure at fault={:d} depth={:d}\n", fault, depth);
+    std::println("lifecycle failure at fault={:d} depth={:d}", fault, depth);
     std::abort();
   }
 }
@@ -27,18 +21,18 @@ void start(unsigned failure) {
   char  name[] = "session.exe", headless[] = "--headless", limit[] = "--frames", count[] = "4";
   char  pause[] = "--pause-on-blur=1";
   char* args[]{name, headless, limit, count, pause, nullptr};
-  auto  result = SDL_AppInit(&state, 5, args);
+  auto  result = executor::init(&state, 5, args);
   check(state && depth == (fault ? fault : static_cast<unsigned>(engine::session::Step::system)));
   if (fault) check(result == SDL_APP_FAILURE);
   else {
     check(!journal.dialog_log_path().empty());
     for (int i = 0; i != 4; ++i) {
       check(result == SDL_APP_CONTINUE);
-      result = SDL_AppIterate(state);
+      result = executor::iterate(state);
     }
     check(result == SDL_APP_SUCCESS);
   }
-  SDL_AppQuit(state, result);
+  executor::quit(state);
   check(depth == 0 && journal.active_log_path.empty() && journal.dialog_log_path().empty());
 }
 }  // namespace
@@ -57,7 +51,6 @@ int main(int argc, char**) {
     empty.visit([](auto&) { std::_Exit(43); });
     return 44;
   }
-  SDL_SetMainReady();
   using namespace engine;
   session::Config cfg{};
   cfg.headless = true;
@@ -106,5 +99,5 @@ int main(int argc, char**) {
   for (unsigned i = 1; i <= static_cast<unsigned>(session::Step::system); ++i) start(i);
   start(0);
   start(0);
-  std::puts("reverse unwind, stale reads and two fresh SDL sessions passed");
+  std::println("reverse unwind, stale reads and two fresh SDL sessions passed");
 }

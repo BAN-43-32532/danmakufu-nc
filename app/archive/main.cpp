@@ -1,5 +1,3 @@
-#define SDL_MAIN_USE_CALLBACKS 1
-#include <SDL3/SDL_main.h>
 import std;
 import dnc.vendor.sdl;
 import dnc.vendor.imgui;
@@ -60,7 +58,7 @@ struct Mailbox {
 };
 
 // SDL may return dialog results on another thread, including during shutdown.
-auto SDLCALL receive(void* context, char const* const* files, int) -> void {
+auto receive(void* context, char const* const* files, int) -> void {
   std::unique_ptr<std::shared_ptr<Mailbox>> owner(static_cast<std::shared_ptr<Mailbox>*>(context));
   auto&                                     box = **owner;
   {
@@ -364,7 +362,7 @@ std::optional<Application> application;
 }  // namespace
 }  // namespace archive_app
 
-SDL_AppResult SDLCALL SDL_AppInit(void** state, int argc, char** argv) {
+extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
   if (argc > 1) {
     auto args = std::vector<std::string_view>(std::from_range, std::span(argv + 1, static_cast<std::size_t>(argc - 1)));
     int  code = archive_app::cli(args);
@@ -379,14 +377,14 @@ SDL_AppResult SDLCALL SDL_AppInit(void** state, int argc, char** argv) {
   return SDL_APP_CONTINUE;
 }
 
-SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) {
+extern "C" SDL_AppResult SDL_AppEvent(void* state, SDL_Event* event) {
   if (!state) return SDL_APP_CONTINUE;
   auto& ui = *static_cast<archive_app::Session*>(state);
   ui.consume(*event);
   return ui.quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
 
-SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
+extern "C" SDL_AppResult SDL_AppIterate(void* state) {
   if (!state) return SDL_APP_CONTINUE;
   auto& ui = *static_cast<archive_app::Session*>(state);
   if (std::exchange(ui.iterating, true)) return SDL_APP_CONTINUE;
@@ -395,4 +393,4 @@ SDL_AppResult SDLCALL SDL_AppIterate(void* state) {
   return result;
 }
 
-void SDLCALL SDL_AppQuit(void*, SDL_AppResult) { archive_app::application.reset(); }
+extern "C" void SDL_AppQuit(void*, SDL_AppResult) { archive_app::application.reset(); }

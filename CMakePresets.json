@@ -16,13 +16,7 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "gcc.exe",
         "CMAKE_CXX_COMPILER": "g++.exe",
-        "CMAKE_RC_COMPILER": "windres.exe",
-        "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG",
-        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
-        "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
-        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
-        "CMAKE_C_FLAGS_DEBUG": "-Og -g",
-        "CMAKE_CXX_FLAGS_DEBUG": "-Og -g -D_GLIBCXX_ASSERTIONS"
+        "CMAKE_RC_COMPILER": "windres.exe"
       }
     },
     {
@@ -51,14 +45,14 @@
       "name": "analyzer",
       "inherits": "debug",
       "cacheVariables": {
-        "DNH_ENABLE_ANALYZER": "ON"
+        "DNC_ENABLE_ANALYZER": "ON"
       }
     },
     {
       "name": "ubsan",
       "inherits": "debug",
       "cacheVariables": {
-        "DNH_ENABLE_UBSAN": "ON"
+        "DNC_ENABLE_UBSAN": "ON"
       }
     }
   ],

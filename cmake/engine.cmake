@@ -1,0 +1,48 @@
+file(GLOB_RECURSE engine_modules CONFIGURE_DEPENDS "engine/*.cppm")
+file(GLOB_RECURSE engine_sources CONFIGURE_DEPENDS "engine/*.cpp")
+list(FILTER engine_sources EXCLUDE REGEX "/core/log[.]cpp$|/simd/(scalar|sse2|sse41|avx2|avx512)_(logic|media)[.]cpp$|_(windows|linux|macos|web|posix)[.]cpp$")
+file(GLOB vendor_modules CONFIGURE_DEPENDS "third_party/wrappers/*.cppm")
+list(FILTER vendor_modules EXCLUDE REGEX "/spdlog[.]cppm$")
+file(GLOB bridges CONFIGURE_DEPENDS "third_party/wrappers/*.cpp")
+list(FILTER bridges EXCLUDE REGEX "/(spdlog_bridge|sdl_main|config_file)[.]cpp$")
+
+add_library(dnc_engine STATIC ${engine_sources} ${bridges} ${dnc_platform_sources})
+add_dependencies(dnc_engine dnc_space_check)
+target_sources(dnc_engine PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrappers
+    FILES ${engine_modules} ${vendor_modules})
+target_compile_definitions(dnc_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
+# Only runtime consumers need the audio archives. The vendor module still needs their headers.
+target_link_libraries(dnc_engine PUBLIC dnc_platform_defs dnc_checks
+    PRIVATE core_math deflate imgui llfio dnc::xsimd dnc::sdl3_headers dnc::vulkan_headers
+    "$<$<NOT:$<IN_LIST:$<TARGET_PROPERTY:NAME>,dnc_config;dnc_config_ui_test;dnc_archive;dnc_archive_test>>:vorbis;dr_mp3>"
+    ${dnc_engine_libraries} "$<LINK_ONLY:SDL3::SDL3-static>" ${dnc_runtime})
+set_property(SOURCE engine/platform/update.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    "DNC_ENGINE_VERSION=\"${PROJECT_VERSION}\"" "DNC_UPDATE_PUBLIC_KEY=\"${DNC_UPDATE_PUBLIC_KEY}\"")
+
+add_library(dnc_log STATIC engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp)
+target_sources(dnc_log PUBLIC FILE_SET CXX_MODULES FILES third_party/wrappers/spdlog.cppm)
+target_link_libraries(dnc_log PRIVATE dnc_engine spdlog)
+
+# GCC 16.2 hits Bad file data on dnc.engine.runtime.client.gcm without -fno-module-lazy.
+set_property(SOURCE tests/replay.cpp tests/components.cpp engine/stg/system.cppm engine/script/client.cppm engine/stg/records.cpp engine/stg/library.cpp
+ APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")
+
+file(GLOB signature_sources CONFIGURE_DEPENDS "engine/script/*.cpp" "engine/script/*.cppm"
+    "engine/session/dx*.cpp" "engine/session/dx*.cppm")
+set(native_signature "${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNC_ENABLE_UBSAN}")
+foreach(unit IN LISTS signature_sources)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${unit}")
+    file(SHA256 "${unit}" unit_hash)
+    string(APPEND native_signature "${unit_hash}")
+endforeach()
+string(SHA256 native_signature "${native_signature}")
+string(SUBSTRING "${native_signature}" 0 16 native_signature)
+set_property(SOURCE engine/script/native.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    DNC_NATIVE_BUILD=0x${native_signature}ULL)
+
+if(DNC_X86_64)
+    dnc_configure_x86(dnc_engine)
+endif()
+foreach(target IN ITEMS SDL3-static ogg vorbis dr_mp3 deflate core_math spdlog llfio imgui dnc_engine dnc_log)
+    dnc_enable_fat_lto(${target})
+endforeach()

@@ -38,10 +38,6 @@ $forbidden = '\b(?:offsetof|assert)\s*\(|#\s*include\s*[<"](?:c?assert(?:\.h)?|(
 $headers = 'assert|complex|ctype|errno|fenv|float|inttypes|iso646|limits|locale|math|setjmp|signal|stdalign|stdarg|stdatomic|stdbit|stdbool|stdckdint|stddef|stdint|stdio|stdlib|stdnoreturn|string|tgmath|threads|time|uchar|wchar|wctype'
 $cHeader = "^(?:c(?:$headers)|(?:$headers)\.h)$"
 $include = [regex]'(?m)^[ \t]*#[ \t]*include(?:_next)?\b[ \t]*(?<arg>[^\r\n]*)'
-$sdk = '(?m)^[ \t]*#[ \t]*include[ \t]*[<"](?:windows|d3dcompiler)\.h[>"]'
-$entries = 'app/archive/main.cpp','app/config/main.cpp','app/dnc/main.cpp'
-$precursors = 0
-$callbacks = 0
 foreach ($tree in 'app','engine') {
     $sources = @(Get-ChildItem -LiteralPath (Join-Path $Root $tree) -Recurse -File -Force |
         Where-Object { $_.Extension -in '.c','.cc','.cpp','.cxx','.cppm','.ccm','.cxxm','.ixx','.h','.hh','.hpp','.hxx','.inl','.ipp','.tpp','.inc','.rc','.in' })
@@ -57,36 +53,18 @@ foreach ($tree in 'app','engine') {
         if ($directives -match '(?m)^[ \t]*(?:export\s+)?import\s*[<"]') {
             throw "$path header unit import outside vendor wrapper"
         }
-        $entry = $path -cin $entries
-        $main = $false
-        $precursor = $false
         foreach ($header in $include.Matches($directives)) {
             if ($file.Extension -eq '.cppm') { throw "$path module interface must use imports" }
             $arg = $header.Groups['arg'].Value
             if ($arg -notmatch '^[<"]([^>"]+)[>"]') { throw "$path nonliteral include $arg" }
             $name = $Matches[1].Replace('\','/')
             if ($name -match '(?:^|/)SDL3/|(?:^|/)SDL(?:_\w+)?\.h$') {
-                $prefix = $directives.Substring(0, $header.Index)
-                if (!$entry -or $main -or $header.Value.Trim() -cne '#include <SDL3/SDL_main.h>' -or
-                    $prefix -cnotmatch '(?m)^[ \t]*#\s*define\s+SDL_MAIN_USE_CALLBACKS\s+1\s*\z') {
-                    throw "$path use dnc.vendor.sdl instead of $arg"
-                }
-                $main = $true
-                ++$callbacks
+                throw "$path use dnc.vendor.sdl instead of $arg"
             }
-            if (($name -replace '^(?:\./)+','') -notmatch $cHeader) { continue }
-            $boundary = [regex]::Match($directives, '(?m)^[ \t]*(?:(?:export\s+)?module\s+\w|import\s+)')
-            $end = if ($boundary.Success) { $boundary.Index } else { $directives.Length }
-            if ($file.Extension -ne '.cpp' -or $precursor -or
-                $arg -cne '<cstdlib>  // GCC 16 GMF: keep libstdc++ outside SDK extern C before import std;' -or
-                $header.Index -ge $end -or $directives.Substring($header.Index, $end - $header.Index) -cnotmatch $sdk -or
-                $directives.Substring(0, $header.Index) -cmatch $sdk) {
-                throw "$path unexpected C header or undocumented GCC 16 precursor $arg"
+            if (($name -replace '^(?:\./)+','') -match $cHeader) {
+                throw "$path unexpected C header $arg"
             }
-            $precursor = $true
-            ++$precursors
         }
-        if ($entry -and !$main) { throw "$path missing SDL callback entry" }
         foreach ($match in $calls.Matches($code)) {
             $start = $code.LastIndexOf("`n", $match.Index) + 1
             $end = $code.IndexOf("`n", $match.Index)
@@ -97,7 +75,10 @@ foreach ($tree in 'app','engine') {
     }
     Write-Host "Static policy $tree ($($sources.Count) files) passed"
 }
-if ($callbacks -ne $entries.Count) { throw "Missing SDL callback entry" }
-Write-Host "Business headers=0, interface includes=0, SDL_main.h=$callbacks, SDL elsewhere=0, GCC SDK precursors=$precursors"
+$wrapper = [IO.File]::ReadAllText((Join-Path $Root 'third_party/wrappers/sdl_main.cpp'))
+if ($wrapper -cnotmatch '\A#define SDL_MAIN_USE_CALLBACKS 1\r?\n#include <SDL3/SDL_main\.h>\s*\z') {
+    throw "Unexpected SDL callback wrapper"
+}
+Write-Host "Business headers=0, interface includes=0, SDL_main.h=0, SDL elsewhere=0"
 if ($legacy.Count) { throw "Remove obsolete C allowances: $legacy" }
 Write-Host "Static policy: 0 violations, $count exact legacy engine calls"

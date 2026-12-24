@@ -1,6 +1,6 @@
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
+#include <version>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_hints.h>
