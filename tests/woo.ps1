@@ -162,7 +162,7 @@ function Test-BackendSettings {
     if ($fields.Count -ne 10 -or (Compare-Object $legacy @($fields.Keys))) {
         throw 'Native configuration must contain exactly the ten original keys'
     }
-    if ($first.Count -ne 27 -or $first.ui_theme.value -cne 'auto' -or
+    if ($first.Count -ne 34 -or $first.hdr_mode.value -cne 'off' -or $first.ui_theme.value -cne 'auto' -or
         $first.disable_ime.value -ne 1 -or
         $first.auto_update.value -ne 1 -or $first.ignored_update_version.value -ne '' -or
         $first.ui_language.value -cne 'en' -or $first.script_codepage.value -cne 'auto' -or

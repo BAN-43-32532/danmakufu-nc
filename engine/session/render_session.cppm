@@ -82,8 +82,10 @@ struct RenderSession: engine::preload::Residency {
   struct Snapshot {
     unsigned                width, height;
     gfx::RenderTargetHandle target;
+    gfx::pixel_format       format{};
   };
 
+  gfx::pixel_format     canvas_format_{};
   std::vector<Snapshot> scratch_;
   unsigned long long    snapshots_{};
   auto                  scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTargetHandle;
@@ -181,7 +183,8 @@ struct RenderSession: engine::preload::Residency {
 
   auto present_frame() -> engine::status {
     if (overlay && overlay->visible()) {
-      auto result = overlay->render(*device_owner_, int(device.width), int(device.height), dpi, output);
+      auto result =
+        overlay->render(*device_owner_, int(device.width), int(device.height), dpi, output, present.hdr.ui_nits);
       if (!result) return result;
     }
     return device_owner_->present();
@@ -215,7 +218,7 @@ struct RenderSession: engine::preload::Residency {
   unsigned long long       draws{}, meshes{}, shaders{}, letters{}, targets{}, fonts{}, frames{}, recoveries{};
   bool                     failed{};
   auto                     start() -> bool;
-  auto                     resize(unsigned w, unsigned h) -> void;
+  auto                     resize(unsigned w, unsigned h, bool refresh = false) -> void;
   auto                     resolve(std::shared_ptr<GpuImage> const& image, bool mip = false) -> gfx::TextureHandle;
   auto                     resolve(std::shared_ptr<GpuEffect> const& effect) -> gfx::ShaderHandle;
   auto                     pass(bool clearing = true) -> gfx::RenderPass&;

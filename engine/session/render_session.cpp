@@ -130,11 +130,11 @@ auto RenderSession::start() -> bool {
   return !failed && canvas.generation;
 }
 
-auto RenderSession::resize(unsigned w, unsigned h) -> void {
+auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
   if (!active() || !w || !h || width <= 0 || height <= 0) return;
   bool const resizing_canvas = current == canvas;
   if (canvas.generation) {
-    if (device.width == w && device.height == h) return;
+    if (!refresh && device.width == w && device.height == h) return;
     flush();
     if (failed || !with_renderer([&](auto& gpu) { return gpu.resize(w, h); })) {
       failed = true;
@@ -153,8 +153,14 @@ auto RenderSession::resize(unsigned w, unsigned h) -> void {
   scale         = std::min(float(w) / float(width), float(h) / float(height));
   if (gfx::uses_logical_canvas(present.filter)) scale = 1;
   canvas = checked(with_renderer([&](auto& gpu) {
+    canvas_format_ = gpu.telemetry().active_hdr == gfx::hdr_output::sdr ? gfx::pixel_format::rgba8_unorm
+                                                                        : gfx::pixel_format::rgba16_float;
     return gpu.create_render_target(
-      {unsigned(std::lround(float(width) * scale)), unsigned(std::lround(float(height) * scale)), true}
+      {unsigned(std::lround(float(width) * scale)),
+       unsigned(std::lround(float(height) * scale)),
+       true,
+       1,
+       canvas_format_}
     );
   }));
   if (resizing_canvas) current = canvas;
@@ -319,10 +325,11 @@ auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTa
     w = (*it)->pixels.width;
     h = (*it)->pixels.height;
   }
+  auto format = target == canvas ? canvas_format_ : gfx::pixel_format::rgba8_unorm;
   for (auto const& entry: scratch_)
-    if (entry.width == w && entry.height == h) return entry.target;
-  auto const rt = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target({w, h, false}); }));
-  scratch_.push_back({w, h, rt});
+    if (entry.width == w && entry.height == h && entry.format == format) return entry.target;
+  auto const rt = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target({w, h, false, 1, format}); }));
+  scratch_.push_back({w, h, rt, format});
   return rt;
 }
 

@@ -127,6 +127,7 @@ bool Application::start(void* window) {
   graphics.shader_cache.directory    = core.config.shaders;
   graphics.device.shader_cache       = &graphics.shader_cache;
   graphics.device.prefer_warp        = warp && backend_request.gpu == gfx::gpu_preference::automatic;
+  graphics.device.hdr                = present.hdr.mode;
   graphics.device.gpu                = backend_request.gpu;
   graphics.device.allow_tearing      = !backend_request.vsync;
   graphics.device.enable_debug_layer = warp;

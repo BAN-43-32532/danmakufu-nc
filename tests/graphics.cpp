@@ -113,7 +113,7 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::point, true) == sampler_mode::point_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == balanced && options.size() == 17);
+  check(match_visual_preset(options) == balanced && options.size() == 24);
   check(options.at("disable_ime") == "1" && is_flag("disable_ime"));
   check(valid_option("disable_ime", "0") && valid_option("disable_ime", "1"));
   check(!valid_option("disable_ime", "true") && !valid_option("disable_ime", "2"));

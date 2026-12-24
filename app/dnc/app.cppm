@@ -120,7 +120,7 @@ export struct Application {
   float        fps() const;
   void         begin(bool clear = true);
   void         end(bool snapshot = false, bool display = true);
-  void         resize(unsigned, unsigned, float);
+  void         resize(unsigned, unsigned, float, bool refresh = false);
   void         recover();
   bool capture(gfx::RenderTargetHandle, std::wstring const&, std::optional<gfx::Region> rect = {}, bool report = false);
   bool start_audio();

@@ -186,6 +186,7 @@ auto Window::refresh_metrics(SDL_Event const& event, WindowMetrics& current) con
     event.type != SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED
     && event.type != SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED
     && event.type != SDL_EVENT_WINDOW_DISPLAY_CHANGED
+    && event.type != SDL_EVENT_WINDOW_HDR_STATE_CHANGED
   )
     return false;
   if (event.window.windowID != SDL_GetWindowID(impl_->window)) return false;

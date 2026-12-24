@@ -130,9 +130,9 @@ void Application::recover() {
   graphics.reset_state(api.projection().view());
 }
 
-void Application::resize(unsigned w, unsigned h, float dpi) {
+void Application::resize(unsigned w, unsigned h, float dpi, bool refresh) {
   graphics.dpi = dpi;
-  graphics.resize(w, h);
+  graphics.resize(w, h, refresh);
   if (graphics.failed) recover();
 }
 

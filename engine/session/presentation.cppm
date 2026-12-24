@@ -90,8 +90,39 @@ using Options = std::map<std::string, std::string>;
   return percent;
 }
 
+struct LightSetting {
+  char const* key;
+  int         min, max;
+  char const* initial;
+};
+
+inline constexpr LightSetting light_settings[]{
+  {"hdr_paper_white",  80,  500,  "200"},
+  {  "hdr_peak_nits", 250, 4000, "1000"},
+  {      "hdr_boost",   0,  200,  "100"},
+  { "hdr_saturation",  50,  150,  "100"},
+  {    "hdr_ui_nits",  80,  400,  "200"}
+};
+inline constexpr std::string_view hdr_modes[]{"off", "auto", "on"};
+inline constexpr std::string_view hdr_styles[]{"accurate", "danmaku_glow", "vivid_arcade", "cinema_soft"};
+
+inline void reset_hdr(Options& options) {
+  options["hdr_mode"]  = "off";
+  options["hdr_style"] = "danmaku_glow";
+  for (auto setting: light_settings) options[setting.key] = setting.initial;
+}
+
+[[nodiscard]] inline auto light_value(LightSetting setting, std::string_view value) noexcept -> std::optional<int> {
+  int n{};
+  if (value.empty() || value.front() == '-') return {};
+  auto result = std::from_chars(value.data(), value.data() + value.size(), n);
+  if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || n < setting.min || n > setting.max)
+    return {};
+  return n;
+}
+
 [[nodiscard]] inline auto default_options() -> Options {
-  return {
+  Options options{
     {               "backend",           "auto"},
     {                   "gpu",           "auto"},
     {           "disable_ime",              "1"},
@@ -111,6 +142,8 @@ using Options = std::map<std::string, std::string>;
     // Retained solely for the legacy CLI and settings round trip.
     {             "gpu_boost",              "1"}
   };
+  reset_hdr(options);
+  return options;
 }
 
 [[nodiscard]] inline auto valid_option(std::string_view key, std::string_view value) noexcept -> bool {
@@ -120,7 +153,11 @@ using Options = std::map<std::string, std::string>;
   if (key == "ui_theme") return value == "auto" || value == "light" || value == "dark";
   if (key == "ui_language") return value == "en" || value == "zh-CN" || value == "ja";
   if (key == "script_codepage") return value == "auto" || value == "cp932" || value == "cp936";
-  if (key == "sprite_filter") return value == "linear" || value == "sharp" || value == "point";
+  if (key == "hdr_mode") return std::ranges::contains(hdr_modes, value);
+  if (key == "hdr_style") return std::ranges::contains(hdr_styles, value);
+  for (auto setting: light_settings)
+    if (key == setting.key) return light_value(setting, value).has_value();
+  if (key == "sprite_filter") return value == "linear" || value == "sharp" || value == "point" || value == "bicubic";
   if (key == "filter")
     return value == "sharp_bilinear"
         || value == "integer_nearest"
@@ -155,9 +192,29 @@ struct LaunchMode {
   return {std::move(name), mode.strict, option_flag(options, "vsync", false), mode.offscreen, gpu};
 }
 
+[[nodiscard]] inline auto make_hdr_mode(Options const& options) -> graphics::hdr_mode {
+  auto v = option_value(options, "hdr_mode");
+  return v == "auto" ? graphics::hdr_mode::automatic : v == "on" ? graphics::hdr_mode::on : graphics::hdr_mode::off;
+}
+
 [[nodiscard]] inline auto make_present_config(Options const& options) -> graphics::PresentConfig {
   graphics::PresentConfig cfg{};
-  auto const              filter = option_value(options, "filter");
+  auto&                   h = cfg.hdr;
+  h.mode                    = make_hdr_mode(options);
+  auto style                = std::ranges::find(hdr_styles, option_value(options, "hdr_style"));
+  if (style != std::end(hdr_styles)) h.style = static_cast<graphics::hdr_style>(style - hdr_styles);
+  auto number = [&](unsigned i) {
+    auto setting = light_settings[i];
+    return float(
+      light_value(setting, option_value(options, setting.key)).value_or(*light_value(setting, setting.initial))
+    );
+  };
+  h.paper_white_nits = number(0);
+  h.peak_nits        = number(1);
+  h.boost            = number(2) / 100;
+  h.saturation       = number(3) / 100;
+  h.ui_nits          = number(4);
+  auto const filter  = option_value(options, "filter");
   if (filter == "integer_nearest") cfg.filter = graphics::present_filter::integer_nearest;
   else if (filter == "easu") cfg.filter = graphics::present_filter::easu;
   else if (filter == "compat_bilinear") cfg.filter = graphics::present_filter::compat_bilinear;
@@ -173,6 +230,7 @@ struct LaunchMode {
 
 [[nodiscard]] inline auto make_sprite_filter(Options const& options) -> graphics::sprite_filter {
   auto const mode = option_value(options, "sprite_filter");
+  if (mode == "bicubic") return graphics::sprite_filter::bicubic;
   if (mode == "sharp") return graphics::sprite_filter::sharp;
   if (mode == "point") return graphics::sprite_filter::point;
   return graphics::sprite_filter::linear;

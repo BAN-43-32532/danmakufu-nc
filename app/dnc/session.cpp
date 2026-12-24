@@ -34,7 +34,7 @@ struct Session {
   engine::script::VirtualMachine::RetiredFrames retired;
   std::unique_ptr<Configuration>                settings;
   std::unique_ptr<Application>                  app;
-  bool                                          in_slack{}, pending_fullscreen{}, pending_resize{}, iterating{};
+  bool in_slack{}, pending_fullscreen{}, pending_resize{}, pending_display{}, iterating{};
 
   Session(engine::session::Config snapshot, bool profiling):
     core(std::move(snapshot), {}, profiling ? &profile.native_compiled : nullptr) {
@@ -152,7 +152,12 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       else if (engine::config::is_flag(key)) {
         if (!engine::text::parse_bool_flag(val)) return SDL_APP_FAILURE;
       } else if (
-        (key == "gpu" || key == "filter" || key == "sprite_filter" || key == "cas_sharpness" || key == "fxaa_strength")
+        (key.starts_with("hdr_")
+         || key == "gpu"
+         || key == "filter"
+         || key == "sprite_filter"
+         || key == "cas_sharpness"
+         || key == "fxaa_strength")
         && !engine::config::valid(key, val)
       ) {
         return SDL_APP_FAILURE;
@@ -428,18 +433,18 @@ auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {
         return SDL_APP_CONTINUE;
       }
     }
-    if (
-      event->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED
-      && event->display.displayID == session.core.window.display_id()
-    ) {
-      session.core.metrics = session.core.window.metrics();
-      fps->reset();
-    }
-    if (session.core.window.refresh_metrics(*event, session.core.metrics)) {
+    bool const mode_change = event->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED
+                          && event->display.displayID == session.core.window.display_id();
+    if (mode_change) session.core.metrics = session.core.window.metrics();
+    if (mode_change || session.core.window.refresh_metrics(*event, session.core.metrics)) {
+      session.pending_display |= app->present.hdr.mode != gfx::hdr_mode::off
+                              && (mode_change
+                                  || event->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED
+                                  || event->type == SDL_EVENT_WINDOW_HDR_STATE_CHANGED);
       if (session.in_slack) session.pending_resize = true;
       else {
         auto& m = session.core.metrics;
-        app->resize(m.pixel_width, m.pixel_height, m.display_scale);
+        app->resize(m.pixel_width, m.pixel_height, m.display_scale, std::exchange(session.pending_display, false));
       }
       fps->reset();
     }
@@ -523,7 +528,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
       }
       if (std::exchange(host.pending_resize, false)) {
         auto& m = core.metrics;
-        gfx->resize(m.pixel_width, m.pixel_height, m.display_scale);
+        gfx->resize(m.pixel_width, m.pixel_height, m.display_scale, std::exchange(host.pending_display, false));
         fps->reset();
       }
       if (!focused()) return SDL_APP_CONTINUE;
