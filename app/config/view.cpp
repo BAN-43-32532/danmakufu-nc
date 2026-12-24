@@ -8,7 +8,6 @@ namespace visual = engine::presentation;
 
 namespace {
 constexpr std::array       languages{"English", "简体中文", "日本語"};
-constexpr std::array       sizes{"640 x 480", "800 x 600", "960 x 720", "1280 x 960", "1600 x 1200", "1920 x 1440"};
 constexpr std::string_view gpus[]{"auto", "high_performance", "integrated"};
 constexpr std::string_view sampling[]{"linear", "sharp", "point", "bicubic"};
 constexpr std::string_view filters[]{"sharp_bilinear", "integer_nearest", "easu", "bicubic_lanczos", "compat_bilinear"};
@@ -104,10 +103,30 @@ void View::device() {
   gui::SameLine(0, 26 * scale);
   gui::RadioButton(label(labels::device[1]), &draft.mode_screen, 0);
   gui::BeginDisabled(!draft.mode_screen);
-  field(label(labels::device[3]));
-  draft.size_window = static_cast<int>(
-    select("##size", static_cast<unsigned>(draft.size_window), sizes.size(), [](auto i) { return sizes[i]; })
+  auto& value = draft.graphics.at("window_size");
+  auto  saved = visual::parse_window_size(value).value_or(
+    visual::resolve_window_extent({logical.width, logical.height, draft.size_window})
   );
+  auto sizes     = visual::window_size_presets(logical.width, logical.height);
+  auto effective = visual::fit_window(saved, display_bounds, sizes);
+  if (!std::ranges::contains(sizes, saved)) sizes.push_back(saved);
+  auto current   = std::size_t(std::ranges::find(sizes, saved) - sizes.begin());
+  auto size_name = [](visual::WindowExtent extent) { return std::format("{} x {}", extent.width, extent.height); };
+  std::vector<std::string> names;
+  for (auto size: sizes) {
+    window_enabled[names.size()] = size.fits(display_bounds);
+    names.push_back(size_name(size));
+  }
+  window_preview = names[current];
+  if (saved != effective) {
+    auto fallback  = size_name(effective);
+    window_preview = std::vformat(label(labels::unavailable_fallback), std::make_format_args(names[current], fallback));
+  }
+  field(label(labels::device[3]), window_preview.c_str());
+  auto next = select("##size", current, names.size(), [&](auto i) {
+    return names[i].c_str();
+  }, window_enabled, window_preview.c_str());
+  if (next != current) visual::choose_window(logical, sizes[next], draft.size_window, value);
   gui::EndDisabled();
   field(label(labels::device[4]));
   draft.fps_type =

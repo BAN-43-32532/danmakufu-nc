@@ -57,10 +57,17 @@ auto configure(Configuration& config) -> engine::platform::WindowConfig {
   auto title = config.get_window_title();
   if (title.empty())
     title = std::wstring(L"東方弾幕風 ph3 ") + engine::text::from_utf8(DNC_ENGINE_VERSION).value_or(L"");
-  auto const extent = engine::presentation::resolve_window_extent(
-    {config.get_screen_width(), config.get_screen_height(), config.get_window_size()}
-  );
-  return {engine::text::to_utf8(title).value_or(""), extent.width, extent.height, config.get_screen_mode() == 0};
+  auto w = config.get_screen_width(), h = config.get_screen_height();
+  auto extent = engine::presentation::parse_window_size(config.graphics.at("window_size"))
+                  .value_or(engine::presentation::resolve_window_extent({w, h, config.get_window_size()}));
+  return {
+    .title          = engine::text::to_utf8(title).value_or(""),
+    .width          = extent.width,
+    .height         = extent.height,
+    .fullscreen     = config.get_screen_mode() == 0,
+    .logical_width  = w,
+    .logical_height = h
+  };
 }
 
 std::unique_ptr<Session> active_session;

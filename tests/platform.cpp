@@ -67,6 +67,28 @@ auto configuration() -> void {
     fs::current_path() / std::format("config-ui-{}", std::chrono::steady_clock::now().time_since_epoch().count());
   check(fs::create_directory(dir));
   engine::config::Configuration cfg(dir.wstring());
+  using namespace engine::presentation;
+  auto sizes = window_size_presets(640, 480);
+  check(
+    sizes
+    == std::vector<WindowExtent>{
+      { 640,  480},
+      { 800,  600},
+      { 960,  720},
+      {1280,  960},
+      {1440, 1080},
+      {1600, 1200},
+      {1920, 1440},
+      {2560, 1920},
+      {2880, 2160}
+  }
+  );
+  check(fit_window(sizes.back(), {1920, 1080}, sizes) == WindowExtent{1440, 1080});
+  for (auto size: sizes) check(parse_window_size(format_window_size(size)) == size);
+  auto wide = window_size_presets(1280, 720);
+  check(wide.front() == WindowExtent{1280, 720} && wide.back() == WindowExtent{3840, 2160});
+  check(std::ranges::is_sorted(wide, {}, &WindowExtent::height));
+  check(!parse_window_size("320x239") && !parse_window_size("320x240 ") && parse_window_size("320x240"));
   auto                          model      = ConfigModel::from_configuration(cfg);
   model.graphics["ui_language"]            = "ja";
   model.graphics["ignored_update_version"] = "1.0.0";

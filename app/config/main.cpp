@@ -143,6 +143,9 @@ struct Session {
     auto const dpi = window_scale(window);
     view.style(mode, dpi);
     size_window(window, dpi, false);
+    auto [w, h]         = engine::platform::client_bounds(SDL_GetDisplayForWindow(window));
+    view.display_bounds = {w, h};
+    view.logical        = {cfg.get_screen_width(), cfg.get_screen_height()};
   }
 
   void command(Action action) {
@@ -152,7 +155,7 @@ struct Session {
     case Action::start:
     case Action::save:
       view.draft.apply_to(cfg);
-      if (!cfg.save_config_file()) view.error = &labels::save_error;
+      if (!cfg.save_editor()) view.error = &labels::save_error;
       else if (action == Action::start && !launch()) view.error = &labels::start_error;
       else quit = true;
       break;

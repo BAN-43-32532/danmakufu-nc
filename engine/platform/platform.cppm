@@ -184,12 +184,15 @@ struct MouseMotion {
   std::int64_t x{}, y{}, wheel{}, horizontal{};
 };
 
+[[nodiscard]] auto client_bounds(std::uint32_t display) noexcept -> std::pair<int, int>;
+
 struct WindowConfig {
   std::string   title;
   int           width{}, height{};
   bool          fullscreen{};
   std::uint64_t flags{};
   bool          disable_ime{};
+  int           logical_width{}, logical_height{};
 };
 
 struct WindowMetrics {

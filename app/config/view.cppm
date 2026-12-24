@@ -24,6 +24,9 @@ struct View {
   model::ConfigModel                   draft;
   std::vector<engine::config::Choice>  backends;
   std::vector<std::string>             pads;
+  engine::presentation::WindowExtent   logical{640, 480}, display_bounds{3840, 2160};
+  std::string                          window_preview{};
+  std::array<bool, 10>                 window_enabled{};
   void*                                window_handle{};
   engine::graphics::DisplayHdrInfo     display{};
   engine::graphics::hdr_output         active_hdr{};

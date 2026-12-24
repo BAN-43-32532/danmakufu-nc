@@ -100,7 +100,7 @@ auto visual_presets() -> void {
   using namespace engine::presentation;
   using enum VisualPreset;
   static_assert(
-    uses_logical_canvas(present_filter::easu)
+    !uses_logical_canvas(present_filter::easu)
     && uses_logical_canvas(present_filter::compat_bilinear)
     && uses_logical_canvas(present_filter::integer_nearest)
     && !uses_logical_canvas(present_filter::sharp_bilinear)
@@ -111,9 +111,10 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::linear, false) == sampler_mode::point_wrap
     && resolve_sprite_sampler(sprite_filter::sharp, false) == sampler_mode::sharp_wrap
     && resolve_sprite_sampler(sprite_filter::point, true) == sampler_mode::point_wrap
+    && resolve_sprite_sampler(sprite_filter::bicubic, true) == sampler_mode::bicubic_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == balanced && options.size() == 24);
+  check(match_visual_preset(options) == custom && options.size() == 25);
   check(options.at("disable_ime") == "1" && is_flag("disable_ime"));
   check(valid_option("disable_ime", "0") && valid_option("disable_ime", "1"));
   check(!valid_option("disable_ime", "true") && !valid_option("disable_ime", "2"));
@@ -138,11 +139,11 @@ auto visual_presets() -> void {
   };
 
   constexpr Expected cases[]{
-    {    crisp,  sprite_filter::sharp,  present_filter::sharp_bilinear, false,  true, 100, 45},
-    {hd_smooth, sprite_filter::linear,            present_filter::easu,  true,  true,  30, 50},
-    {pixel_art,  sprite_filter::point, present_filter::integer_nearest, false, false, 100, 50},
-    {  classic, sprite_filter::linear, present_filter::compat_bilinear, false, false, 100, 50},
-    { balanced, sprite_filter::linear,  present_filter::sharp_bilinear, false, false, 100, 50}
+    {    crisp,   sprite_filter::sharp,  present_filter::sharp_bilinear, false,  true, 100, 45},
+    {hd_smooth, sprite_filter::bicubic,  present_filter::sharp_bilinear, false,  true, 100, 35},
+    {pixel_art,   sprite_filter::point, present_filter::integer_nearest, false, false, 100, 50},
+    {  classic,  sprite_filter::linear, present_filter::compat_bilinear, false, false, 100, 50},
+    { balanced, sprite_filter::bicubic,  present_filter::sharp_bilinear, false, false, 100, 50}
   };
   for (auto const& expected: cases) {
     apply_visual_preset(options, expected.preset);

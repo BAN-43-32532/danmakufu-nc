@@ -229,8 +229,9 @@ bool Configuration::load_config_file() {
   return true;
 }
 
-bool Configuration::save_config_file(bool graphics_only) {
-  if (graphics_only && invalid_config_) return false;
+bool Configuration::save(Save mode) {
+  bool const graphics_only = mode == Save::options;
+  if (mode != Save::legacy_and_custom && invalid_config_) return false;
   auto data = persisted_;
   if (!graphics_only || !data.is_exists("version")) {
     if (!write_native_fields(data, *this, keys_)) return false;
@@ -249,7 +250,7 @@ bool Configuration::save_config_file(bool graphics_only) {
   auto save = [&](std::wstring const& name, RecordBuffer const& value) {
     return value.write_to_file(root_ + name, record::header, true, RecordBuffer::Verify(valid_config));
   };
-  if (!graphics_only) {
+  if (mode == Save::legacy_and_custom) {
     RecordBuffer native;
     if (!write_native_fields(native, *this, keys_) || !save(L"config.dat", native)) return false;
   }

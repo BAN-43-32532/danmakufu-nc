@@ -22,6 +22,8 @@ struct Choice {
 [[nodiscard]] auto choices(bool inspect_gpus = false) -> std::vector<Choice>;
 
 class Configuration {
+  enum class Save : std::uint8_t { legacy_and_custom, editor, options };
+  [[nodiscard]] bool                                    save(Save mode);
   static constexpr int                                  VERSION = 1;
   std::wstring                                          root_;
   std::array<input::VirtualKey, input::defaults.size()> keys_ = input::defaults;
@@ -48,7 +50,12 @@ class Configuration {
   Options graphics;
   explicit Configuration(std::wstring root, std::string_view override_page = {});
   [[nodiscard]] bool load_config_file();
-  [[nodiscard]] bool save_config_file(bool graphics_only = false);
+
+  [[nodiscard]] bool save_config_file(bool graphics_only = false) {
+    return save(graphics_only ? Save::options : Save::legacy_and_custom);
+  }
+
+  [[nodiscard]] bool save_editor() { return save(Save::editor); }
 
   [[nodiscard]] auto keys() const noexcept -> auto const& { return keys_; }
 

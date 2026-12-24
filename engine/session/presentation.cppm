@@ -90,6 +90,99 @@ using Options = std::map<std::string, std::string>;
   return percent;
 }
 
+struct CanvasPreset {
+  int screen_width{};
+  int screen_height{};
+  int preset_index{};
+};
+
+struct WindowExtent {
+  int  width{};
+  int  height{};
+  auto operator==(WindowExtent const&) const -> bool = default;
+
+  [[nodiscard]] constexpr auto fits(WindowExtent bounds) const noexcept -> bool {
+    return width <= bounds.width && height <= bounds.height;
+  }
+};
+
+[[nodiscard]] constexpr auto resolve_window_extent(CanvasPreset preset) noexcept -> WindowExtent {
+  if (preset.screen_width == 640 && preset.screen_height == 480) {
+    constexpr std::array<int, 6> widths{640, 800, 960, 1280, 1600, 1920};
+    if (preset.preset_index >= 0 && preset.preset_index < std::ssize(widths)) {
+      int const w = widths[static_cast<std::size_t>(preset.preset_index)];
+      return {w, w * 3 / 4};
+    }
+  }
+  return {preset.screen_width, preset.screen_height};
+}
+
+[[nodiscard]] inline auto parse_window_size(std::string_view value) noexcept -> std::optional<WindowExtent> {
+  auto sep = value.find('x');
+  if (sep == value.npos || !sep || sep + 1 == value.size()) return {};
+  WindowExtent result;
+  auto         start = value.data();
+  auto         mid   = start + sep;
+  auto         end   = start + value.size();
+  auto         w     = std::from_chars(start, mid, result.width);
+  auto         h     = std::from_chars(mid + 1, end, result.height);
+  if (
+    w.ec != std::errc{}
+    || h.ec != std::errc{}
+    || w.ptr != mid
+    || h.ptr != end
+    || result.width < 320
+    || result.height < 240
+    || !result.fits({3840, 2160})
+  )
+    return {};
+  return result;
+}
+
+[[nodiscard]] inline auto format_window_size(WindowExtent extent) -> std::string {
+  return std::format("{}x{}", extent.width, extent.height);
+}
+
+[[nodiscard]] inline auto window_size_presets(int screen_width, int screen_height) -> std::vector<WindowExtent> {
+  std::vector<WindowExtent> sizes;
+  if (screen_width <= 0 || screen_height <= 0) return sizes;
+  sizes.push_back({screen_width, screen_height});
+  for (int h: {600, 720, 960, 1080, 1200, 1440, 1920, 2160}) {
+    if (h <= screen_height || (h == 600 && (screen_width != 640 || screen_height != 480))) continue;
+    auto w = (std::int64_t(screen_width) * h + screen_height / 2) / screen_height;
+    if (w >= 320 && w <= 3840) sizes.push_back({int(w), h});
+  }
+  return sizes;
+}
+
+[[nodiscard]] inline auto fit_window(WindowExtent saved, WindowExtent bounds, std::span<WindowExtent const> sizes)
+  -> WindowExtent {
+  if (saved.fits(bounds)) return saved;
+  for (auto size: sizes | std::views::reverse)
+    if (size.fits(bounds) && size.fits(saved)) return size;
+  auto scale = std::min(double(bounds.width) / saved.width, double(bounds.height) / saved.height);
+  return {std::max(1, int(std::lround(saved.width * scale))), std::max(1, int(std::lround(saved.height * scale)))};
+}
+
+// The original six indices only scale a 640 x 480 logical canvas.
+inline void choose_window(WindowExtent logical, WindowExtent size, int& index, std::string& value) {
+  value       = format_window_size(size);
+  index       = 0;
+  int nearest = std::numeric_limits<int>::max();
+  for (int i = 0; i < 6; ++i) {
+    auto legacy   = resolve_window_extent({logical.width, logical.height, i});
+    auto distance = std::abs(legacy.width - size.width) + std::abs(legacy.height - size.height);
+    if (distance < nearest) {
+      nearest = distance;
+      index   = i;
+    }
+    if (legacy == size) {
+      value.clear();
+      break;
+    }
+  }
+}
+
 struct LightSetting {
   char const* key;
   int         min, max;
@@ -123,6 +216,7 @@ inline void reset_hdr(Options& options) {
 
 [[nodiscard]] inline auto default_options() -> Options {
   Options options{
+    {           "window_size",               ""},
     {               "backend",           "auto"},
     {                   "gpu",           "auto"},
     {           "disable_ime",              "1"},
@@ -148,6 +242,7 @@ inline void reset_hdr(Options& options) {
 
 [[nodiscard]] inline auto valid_option(std::string_view key, std::string_view value) noexcept -> bool {
   if (key == "cas_sharpness" || key == "fxaa_strength") return parse_percent(value).has_value();
+  if (key == "window_size") return value.empty() || parse_window_size(value).has_value();
   if (key == "gpu") return known_gpu(value);
   if (key == "ignored_update_version") return value.empty() || update::version(value).has_value();
   if (key == "ui_theme") return value == "auto" || value == "light" || value == "dark";
@@ -246,11 +341,11 @@ struct Quality {
 };
 
 inline constexpr Quality presets[]{
-  {"linear",  "sharp_bilinear", {}, {}},
-  { "sharp",  "sharp_bilinear", {}, 45},
-  {"linear",            "easu", 30, 50},
-  { "point", "integer_nearest", {}, {}},
-  {"linear", "compat_bilinear", {}, {}}
+  {"bicubic",  "sharp_bilinear", {}, {}},
+  {  "sharp",  "sharp_bilinear", {}, 45},
+  {"bicubic",  "sharp_bilinear", {}, 35},
+  {  "point", "integer_nearest", {}, {}},
+  { "linear", "compat_bilinear", {}, {}}
 };
 static_assert(std::size(presets) == std::to_underlying(VisualPreset::custom));
 }  // namespace detail
@@ -282,27 +377,5 @@ inline auto apply_visual_preset(Options& options, VisualPreset preset) -> void {
   options["fxaa_strength"] = std::to_string(q.fxaa.value_or(100));
   options["cas"]           = q.cas ? "1" : "0";
   options["cas_sharpness"] = std::to_string(q.cas.value_or(50));
-}
-
-struct CanvasPreset {
-  int screen_width{};
-  int screen_height{};
-  int preset_index{};
-};
-
-struct WindowExtent {
-  int width{};
-  int height{};
-};
-
-[[nodiscard]] constexpr auto resolve_window_extent(CanvasPreset preset) noexcept -> WindowExtent {
-  if (preset.screen_width == 640 && preset.screen_height == 480) {
-    constexpr std::array<int, 6> widths{640, 800, 960, 1280, 1600, 1920};
-    if (preset.preset_index >= 0 && preset.preset_index < std::ssize(widths)) {
-      int const w = widths[static_cast<std::size_t>(preset.preset_index)];
-      return {w, w * 3 / 4};
-    }
-  }
-  return {preset.screen_width, preset.screen_height};
 }
 }  // namespace engine::presentation

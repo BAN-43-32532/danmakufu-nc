@@ -230,8 +230,9 @@ struct ConfigModel {
   auto reset_tab(ConfigTab tab) -> void {
     switch (tab) {
     case ConfigTab::device:
-      mode_screen      = 1;
-      size_window      = 0;
+      mode_screen = 1;
+      size_window = 0;
+      graphics["window_size"].clear();
       fps_type         = 0;
       graphics["mute"] = "0";
       break;
@@ -242,6 +243,7 @@ struct ConfigModel {
       graphics["gpu_boost"] = "1";
       presentation::reset_hdr(graphics);
       presentation::apply_visual_preset(graphics, presentation::VisualPreset::balanced);
+      graphics["sprite_filter"] = config::defaults().at("sprite_filter");
       break;
     case ConfigTab::key:
       keys      = input::defaults;

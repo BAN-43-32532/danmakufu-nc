@@ -265,9 +265,7 @@ enum class sprite_filter : std::uint8_t { linear, sharp, point, bicubic };
 enum class present_filter : std::uint8_t { compat_bilinear, integer_nearest, sharp_bilinear, bicubic_lanczos, easu };
 
 [[nodiscard]] constexpr auto uses_logical_canvas(present_filter filter) noexcept -> bool {
-  return filter == present_filter::compat_bilinear
-      || filter == present_filter::integer_nearest
-      || filter == present_filter::easu;
+  return filter == present_filter::compat_bilinear || filter == present_filter::integer_nearest;
 }
 
 [[nodiscard]] constexpr auto resolve_sprite_sampler(sprite_filter mode, bool linear_default) noexcept -> sampler_mode {

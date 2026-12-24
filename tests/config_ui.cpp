@@ -369,6 +369,14 @@ auto main(int argc, char** argv) -> int {
     view.draft.reset_all();
     check(click(120, 34) == none && view.tab == ConfigTab::device);
     check(draw() == none && draw() == none);
+    view.display_bounds                = {1920, 1080};
+    view.draft.graphics["window_size"] = "2880x2160";
+    check(draw() == none && view.window_preview.contains("1440 x 1080") && view.window_preview.contains("2880 x 2160"));
+    check(view.window_enabled[4] && !view.window_enabled[6] && !view.window_enabled[7] && !view.window_enabled[8]);
+    check(view.draft.graphics.at("window_size") == "2880x2160");
+    view.display_bounds = {3840, 2160};
+    check(draw() == none && view.window_enabled[8] && view.window_preview == "2880 x 2160");
+    view.draft.graphics["window_size"].clear();
     check(click(54, 326) == none && view.draft.graphics.at("mute") == "1");
     check(click(793, 32) == none && view.tab == ConfigTab::option);
     check(draw() == none && draw() == none);

@@ -9,6 +9,7 @@ module;
 
 module dnc.engine.platform;
 import std;
+import dnc.engine.session.presentation;
 import dnc.vendor.sdl;
 
 namespace engine::platform {
@@ -97,6 +98,15 @@ Window::~Window()                                    = default;
 Window::Window(Window&&) noexcept                    = default;
 auto Window::operator=(Window&&) noexcept -> Window& = default;
 
+auto client_bounds(std::uint32_t display) noexcept -> std::pair<int, int> {
+  SDL_Rect bounds{};
+  if (!display || !SDL_GetDisplayUsableBounds(display, &bounds))
+    return {std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
+  // Windows per-monitor v2 reports work area pixels. Scale only the frame allowance.
+  auto margin = int(std::lround(48.0 * std::max(1.f, SDL_GetDisplayContentScale(display))));
+  return {bounds.w, std::max(1, bounds.h - margin)};
+}
+
 auto Window::open(WindowConfig const& config) -> status {
   if (impl_ || config.width <= 0 || config.height <= 0) return std::unexpected(error::invalid_argument);
   SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
@@ -107,20 +117,10 @@ auto Window::open(WindowConfig const& config) -> status {
     impl_.reset();
     return std::unexpected(error::platform_unavailable);
   }
-  SDL_Rect bounds{};
-  double   scale = 1;
-  if (auto const primary = SDL_GetPrimaryDisplay(); primary && SDL_GetDisplayUsableBounds(primary, &bounds)) {
-    auto const dpi_scale = std::max(1.F, SDL_GetDisplayContentScale(primary));
-    auto const margin    = static_cast<int>(std::lround(48.0 * static_cast<double>(dpi_scale)));
-    scale                = std::min(
-      {1.0,
-       static_cast<double>(bounds.w) / config.width,
-       static_cast<double>(std::max(1, bounds.h - margin)) / config.height}
-    );
-  }
-  auto const width  = std::max(1, static_cast<int>(std::round(config.width * scale)));
-  auto const height = std::max(1, static_cast<int>(std::round(config.height * scale)));
-  impl_->window     = SDL_CreateWindow(
+  auto [max_w, max_h]  = client_bounds(SDL_GetPrimaryDisplay());
+  auto sizes           = presentation::window_size_presets(config.logical_width, config.logical_height);
+  auto [width, height] = presentation::fit_window({config.width, config.height}, {max_w, max_h}, sizes);
+  impl_->window        = SDL_CreateWindow(
     config.title.c_str(), width, height, sdl::window_high_pixel_density | sdl::window_hidden | config.flags
   );
   if (!impl_->window || !native_handle() || (config.fullscreen && !SDL_SetWindowFullscreen(impl_->window, true))) {

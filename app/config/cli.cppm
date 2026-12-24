@@ -43,16 +43,20 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens)
         line += '=';
         line += options.at(field);
       }
-      auto const emit =
-        token == "--get-hdr" || token == "--get-options" || token == "--get-ime" || token == "--get-ui-theme"
-          ? emit_bytes
-          : emit_line;
+      auto const emit = token == "--get-window-size"
+                         || token == "--get-hdr"
+                         || token == "--get-options"
+                         || token == "--get-ime"
+                         || token == "--get-ui-theme"
+                        ? emit_bytes
+                        : emit_line;
       return emit(line + "\n") ? 0 : 1;
     };
     if (token == "--get-options") return print({"ui_language", "script_codepage"});
     if (token == "--get-ui-theme") return print({"ui_theme"});
     if (token == "--get-ime") return print({"disable_ime"});
     if (token == "--get-mute") return print({"mute"});
+    if (token == "--get-window-size") return print({"window_size"});
     if (token == "--get-display") return print({"vsync", "gpu"});
     if (token == "--get-hdr")
       return print(
@@ -62,6 +66,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens)
       return print({"sprite_filter", "filter", "cas", "cas_sharpness", "fxaa", "fxaa_strength", "gpu_boost"});
     if (token == "--get-backend") return print({"backend"});
   }
+  bool window_changed{};
   for (std::string_view arg: tokens) {
     auto pos = arg.find('=');
     if (
@@ -73,6 +78,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens)
       return 2;
     std::string key(std::from_range, arg.substr(2, pos - 2)), setting(std::from_range, arg.substr(pos + 1));
     if (key.starts_with("hdr-") || key == "sprite-filter") std::ranges::replace(key, '-', '_');
+    if (key == "window-size") key = "window_size";
     if (key == "ui-theme") key = "ui_theme";
     if (key == "disable-ime") key = "disable_ime";
     if (!options.contains(key) || !engine::config::valid(key, setting)) return 2;
@@ -80,8 +86,19 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens)
       return choice.available && std::ranges::equal(choice.name, setting);
     }))
       return 2;
+    if (key == "window_size" && !setting.empty()) {
+      int index{};
+      engine::presentation::choose_window(
+        {config.get_screen_width(), config.get_screen_height()},
+        *engine::presentation::parse_window_size(setting),
+        index,
+        setting
+      );
+      config.set_window_size(index);
+      window_changed = true;
+    }
     options.at(key) = setting;
   }
-  return config.save_config_file(true) ? 0 : 1;
+  return (window_changed ? config.save_editor() : config.save_config_file(true)) ? 0 : 1;
 }
 }  // namespace desktop
