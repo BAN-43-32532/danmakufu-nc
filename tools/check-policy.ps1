@@ -39,7 +39,7 @@ $headers = 'assert|complex|ctype|errno|fenv|float|inttypes|iso646|limits|locale|
 $cHeader = "^(?:c(?:$headers)|(?:$headers)\.h)$"
 $include = [regex]'(?m)^[ \t]*#[ \t]*include(?:_next)?\b[ \t]*(?<arg>[^\r\n]*)'
 $sdk = '(?m)^[ \t]*#[ \t]*include[ \t]*[<"](?:windows|d3dcompiler)\.h[>"]'
-$entries = 'app/config/main.cpp','app/dnc/main.cpp'
+$entries = 'app/archive/main.cpp','app/config/main.cpp','app/dnc/main.cpp'
 $precursors = 0
 $callbacks = 0
 foreach ($tree in 'app','engine') {

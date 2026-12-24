@@ -1,0 +1,121 @@
+export module dnc.archive.model;
+import std;
+export import dnc.engine.core.archive;
+import dnc.engine.assets.unicode;
+
+export namespace archive_app {
+namespace arc = engine::archive;
+
+inline auto utf8(std::wstring_view value) -> std::string { return engine::text::to_utf8(value).value_or(""); }
+
+struct Source {
+  arc::PackInput input;
+  bool           checked{true};
+};
+
+struct Model {
+  std::vector<std::wstring>  roots;
+  std::vector<Source>        sources;
+  std::set<std::wstring>     removed;
+  std::optional<std::size_t> highlighted;
+  arc::PackOptions           options;
+  bool                       browsing{};
+  std::wstring               archive_path;
+  arc::ArchiveSummary        archive;
+  std::vector<std::string>   names;
+  std::vector<bool>          checked;
+  std::vector<std::size_t>   visible;
+
+  auto rescan() -> bool {
+    std::vector<arc::PackInput> inputs;
+    std::vector<std::wstring>   existing;
+    for (auto const& path: roots) {
+      std::error_code ec;
+      if (std::filesystem::exists(engine::io::extended_path(path), ec)) existing.push_back(path);
+      if (ec) return false;
+    }
+    if (!arc::collect_inputs(existing, inputs)) return false;
+    std::set<std::wstring> excluded;
+    for (auto const& row: sources)
+      if (!row.checked) excluded.insert(row.input.source_path);
+    highlighted.reset();
+    sources.clear();
+    for (auto& item: inputs) {
+      if (removed.contains(item.source_path)) continue;
+      bool include = !excluded.contains(item.source_path);
+      sources.push_back({std::move(item), include});
+    }
+    return true;
+  }
+
+  auto add(std::span<std::wstring const> paths) -> bool {
+    auto previous    = roots.size();
+    auto old_removed = removed;
+    for (auto const& path: paths) {
+      if (!std::ranges::contains(roots, path)) roots.push_back(path);
+      removed.erase(path);
+    }
+    if (rescan()) return true;
+    roots.resize(previous);
+    removed = std::move(old_removed);
+    return false;
+  }
+
+  auto remove() -> void {
+    if (!highlighted || *highlighted >= sources.size()) return;
+    auto const& source = sources[*highlighted].input.source_path;
+    removed.insert(source);
+    std::erase(roots, source);
+    sources.erase(sources.begin() + static_cast<std::ptrdiff_t>(*highlighted));
+    highlighted.reset();
+  }
+
+  auto clear() -> void {
+    sources.clear();
+    roots.clear();
+    removed.clear();
+    highlighted.reset();
+  }
+
+  auto selected_inputs() const -> std::vector<arc::PackInput> {
+    std::vector<arc::PackInput> result;
+    for (auto const& row: sources)
+      if (row.checked) result.push_back(row.input);
+    return result;
+  }
+
+  auto filter(std::string_view query) -> void {
+    visible.clear();
+    for (std::size_t i = 0; i < names.size(); ++i)
+      if (names[i].contains(query)) visible.push_back(i);
+  }
+
+  auto open(std::wstring const& path) -> bool {
+    auto result = arc::inspect(path);
+    if (!result) return false;
+    archive_path = path;
+    archive      = std::move(*result);
+    names.clear();
+    for (auto const& entry: archive.entries) names.push_back(utf8(entry.directory + entry.name));
+    checked.assign(names.size(), false);
+    filter({});
+    return true;
+  }
+
+  auto drop(std::span<std::wstring const> paths) -> bool {
+    if (!browsing) return add(paths);
+    return !paths.empty() && open(paths.front());
+  }
+
+  auto select(bool value) -> void {
+    for (auto i: visible) checked[i] = value;
+  }
+
+  auto selected_indices() const -> std::vector<std::size_t> {
+    std::vector<std::size_t> indices;
+    for (std::size_t i = 0; i < checked.size(); ++i)
+      if (checked[i]) indices.push_back(i);
+    return indices;
+  }
+};
+}  // namespace archive_app

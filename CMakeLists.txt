@@ -89,10 +89,10 @@ target_include_directories(dr_mp3 PUBLIC third_party/dr_libs)
 target_compile_definitions(dr_mp3 PUBLIC DR_MP3_NO_STDIO PRIVATE DR_MP3_IMPLEMENTATION DR_MP3_FLOAT_OUTPUT)
 
 # Keep Windows video and HID/XInput, without SDL's legacy DirectInput backend.
-foreach(feature IN ITEMS STATIC DISABLE_INSTALL VIDEO EVENTS JOYSTICK HIDAPI XINPUT VULKAN)
+foreach(feature IN ITEMS STATIC DISABLE_INSTALL VIDEO EVENTS JOYSTICK HIDAPI XINPUT VULKAN DIALOG)
     set(SDL_${feature} ON CACHE BOOL "" FORCE)
 endforeach()
-foreach(feature IN ITEMS SHARED TEST_LIBRARY TESTS EXAMPLES INSTALL AUDIO RENDER GPU CAMERA DIALOG DIRECTX
+foreach(feature IN ITEMS SHARED TEST_LIBRARY TESTS EXAMPLES INSTALL AUDIO RENDER GPU CAMERA DIRECTX
         HAPTIC POWER SENSOR TRAY OPENGL OPENGLES DUMMYVIDEO OFFSCREEN VIRTUAL_JOYSTICK)
     set(SDL_${feature} OFF CACHE BOOL "" FORCE)
 endforeach()
@@ -215,7 +215,7 @@ target_sources(dnc_engine
         engine/session/render_objects.cpp engine/script/client.cpp engine/core/runtime.cpp engine/assets/layout.cpp engine/graphics/shader_state.cpp engine/assets/elfreina.cpp engine/stg/session.cpp engine/script/file.cpp engine/session/scene.cpp engine/session/geometry.cpp engine/session/render_session.cpp engine/session/preload.cpp engine/assets/image.cpp engine/graphics/probe.cpp engine/graphics/layout.cpp engine/graphics/overlay.cpp engine/graphics/imgui_host.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/assets/text.cpp engine/graphics/shader.cpp
         engine/graphics/vk_instance.cpp engine/graphics/spirv.cpp engine/graphics/shader_cache.cpp engine/graphics/shader_validate.cpp)
 target_include_directories(dnc_engine SYSTEM PRIVATE third_party/xsimd/include)
-set_property(SOURCE third_party/wrappers/sdl.cppm app/config/main.cpp app/dnc/main.cpp
+set_property(SOURCE third_party/wrappers/sdl.cppm app/archive/main.cpp app/config/main.cpp app/dnc/main.cpp
     tests/config_ui.cpp tests/session.cpp
     APPEND PROPERTY COMPILE_OPTIONS "-isystem${PROJECT_SOURCE_DIR}/third_party/sdl3/include")
 set(isa_scalar -fno-tree-vectorize)
@@ -264,7 +264,7 @@ target_compile_definitions(dnc_engine
     PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:NOMINMAX;WIN32_LEAN_AND_MEAN>"
     PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 target_link_libraries(dnc_engine PRIVATE core_math deflate d3d12 d3d11 dxgi d3dcompiler_47 dwrite
-    "$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,dnc_config>>:vorbis;dr_mp3>" ole32 windowscodecs shlwapi "$<LINK_ONLY:SDL3::SDL3-static>"
+    "$<$<NOT:$<IN_LIST:$<TARGET_PROPERTY:NAME>,dnc_config;dnc_archive>>:vorbis;dr_mp3>" ole32 windowscodecs shlwapi "$<LINK_ONLY:SDL3::SDL3-static>"
     # Resolve GCC TLS and unwind helpers before the implicit dynamic pthread import.
     -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnc_apply_engine_checks(dnc_engine)
@@ -386,7 +386,11 @@ file(GLOB config_sources CONFIGURE_DEPENDS ${config}/*.cpp)
 add_executable(dnc WIN32 ${executor_sources} ${executor}/dnc.rc)
 add_executable(dnc_config WIN32 ${config_sources} ${config}/DnhConfig.rc
     "$<$<PLATFORM_ID:Windows>:third_party/wrappers/config_file.cpp>")
-set_property(SOURCE ${executor}/dnc.rc APPEND PROPERTY OBJECT_DEPENDS
+add_executable(dnc_archive WIN32 app/archive/main.cpp app/archive/cli.cpp app/archive/view.cpp
+    app/archive/windows.cpp app/archive/dnc_archive.rc)
+target_sources(dnc_archive PRIVATE FILE_SET CXX_MODULES FILES
+    app/archive/platform.cppm app/archive/cli.cppm app/archive/model.cppm app/archive/text.cppm app/archive/view.cppm)
+set_property(SOURCE ${executor}/dnc.rc app/archive/dnc_archive.rc APPEND PROPERTY OBJECT_DEPENDS
     "${PROJECT_SOURCE_DIR}/app/dnc.manifest"
     "${PROJECT_SOURCE_DIR}/app/dnc.ico")
 set_property(SOURCE ${config}/DnhConfig.rc APPEND PROPERTY OBJECT_DEPENDS
@@ -400,9 +404,11 @@ string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" end_files "${en
 file(CONFIGURE OUTPUT dnc.specs CONTENT "@end_files@\n\n" @ONLY)
 target_sources(dnc_config PRIVATE FILE_SET CXX_MODULES FILES
     app/config/platform.cppm app/config/cache.cppm app/config/view.cppm app/config/cli.cppm)
-target_link_libraries(dnc_config PRIVATE dnc_engine imgui)
-target_compile_definitions(dnc_config PRIVATE WIN32 _WINDOWS UNICODE _UNICODE NOMINMAX)
-target_compile_options(dnc_config PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wshadow;-Wconversion;-Werror>")
+foreach(tool IN ITEMS dnc_config dnc_archive)
+    target_link_libraries(${tool} PRIVATE dnc_engine imgui)
+    target_compile_definitions(${tool} PRIVATE WIN32 _WINDOWS UNICODE _UNICODE NOMINMAX)
+    target_compile_options(${tool} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wshadow;-Wconversion;-Werror>")
+endforeach()
 function(dnc_version_resource target description)
     set(resource "${PROJECT_BINARY_DIR}/${target}_version.rc")
     configure_file(app/version.rc.in "${resource}" @ONLY)
@@ -410,6 +416,7 @@ function(dnc_version_resource target description)
 endfunction()
 dnc_version_resource(dnc "Danmakufu: New Classic")
 dnc_version_resource(dnc_config "Danmakufu: New Classic Config")
+dnc_version_resource(dnc_archive "Danmakufu: New Classic Archive Tool")
 add_dependencies(dnc_config_ui_test dnc_config)
 
 
@@ -431,7 +438,7 @@ foreach(target IN ITEMS SDL3-static ogg vorbis dr_mp3 deflate core_math spdlog l
     set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
     target_compile_options(${target} PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffat-lto-objects>")
 endforeach()
-foreach(app IN ITEMS dnc dnc_config)
+foreach(app IN ITEMS dnc dnc_config dnc_archive)
     set_property(TARGET ${app} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
     # Normal partitions preserve the libdeflate dispatch symbols in dnc.map.
     target_link_options(${app} PRIVATE "$<$<CONFIG:Release>:-flto=4>")
@@ -455,7 +462,7 @@ foreach(target IN ITEMS dnc_asset_audit dnc_session_test)
         "$<$<BOOL:${DNH_ENABLE_UBSAN}>:-fsanitize=undefined;-fsanitize-undefined-trap-on-error;-fstack-protector-strong>")
 endforeach()
 
-foreach(app IN ITEMS dnc dnc_config)
+foreach(app IN ITEMS dnc dnc_config dnc_archive)
     target_include_directories(${app} PRIVATE "$<$<COMPILE_LANGUAGE:RC>:${PROJECT_SOURCE_DIR}/app>")
     target_link_options(${app} PRIVATE -specs=${CMAKE_CURRENT_BINARY_DIR}/dnc.specs -municode -static-libgcc -static-libstdc++)
     target_compile_options(${app} PRIVATE
@@ -464,7 +471,11 @@ foreach(app IN ITEMS dnc dnc_config)
     add_custom_command(TARGET ${app} POST_BUILD
         COMMAND "$<$<CONFIG:Release>:${CMAKE_COMMAND};-E;copy_if_different;${app}.map;bin/${app}.map>"
         COMMAND_EXPAND_LISTS VERBATIM)
-    foreach(game IN ITEMS hsob dlw thrss)
+endforeach()
+
+set(DNC_PLAYTEST_GAMES "hsob;dlw;thrss" CACHE STRING "Playtest directories receiving runtime binaries")
+foreach(app IN ITEMS dnc dnc_config)
+    foreach(game IN LISTS DNC_PLAYTEST_GAMES)
         set(playtest "${PROJECT_SOURCE_DIR}/playtest/${game}")
         add_custom_command(TARGET ${app} POST_BUILD
             COMMAND cmd /C if $<CONFIG:Release>==1 if exist "${playtest}/." "${CMAKE_COMMAND}" -E copy_if_different

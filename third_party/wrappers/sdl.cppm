@@ -1,5 +1,6 @@
 module;
 #include <SDL3/SDL_clipboard.h>
+#include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_filesystem.h>
@@ -11,6 +12,7 @@ module;
 #include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL_misc.h>
 #include <SDL3/SDL_mouse.h>
+#include <SDL3/SDL_process.h>
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_thread.h>
@@ -25,11 +27,22 @@ using ::SDL_APP_FAILURE;
 using ::SDL_APP_SUCCESS;
 using ::SDL_AddTimer;
 using ::SDL_AppResult;
+using ::SDL_Process;
+using ::SDL_CreateProcess;
+using ::SDL_ReadProcess;
+using ::SDL_DestroyProcess;
 using ::SDL_CloseGamepad;
 using ::SDL_CreateWindow;
 using ::SDL_Delay;
 using ::SDL_DelayNS;
 using ::SDL_DestroyWindow;
+using ::SDL_DialogFileFilter;
+using ::SDL_ShowOpenFileDialog;
+using ::SDL_ShowSaveFileDialog;
+using ::SDL_ShowOpenFolderDialog;
+using ::SDL_EVENT_DROP_BEGIN;
+using ::SDL_EVENT_DROP_FILE;
+using ::SDL_EVENT_DROP_COMPLETE;
 using ::SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED;
 using ::SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED;
 using ::SDL_EVENT_GAMEPAD_ADDED;
