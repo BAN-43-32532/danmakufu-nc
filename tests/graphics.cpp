@@ -114,7 +114,7 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::bicubic, true) == sampler_mode::bicubic_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == custom && options.size() == 27);
+  check(match_visual_preset(options) == balanced && options.size() == 27);
   check(options.at("disable_ime") == "1" && is_flag("disable_ime"));
   check(valid_option("disable_ime", "0") && valid_option("disable_ime", "1"));
   check(!valid_option("disable_ime", "true") && !valid_option("disable_ime", "2"));
@@ -126,7 +126,7 @@ auto visual_presets() -> void {
   options["script_codepage"] = "cp936";
   options["backend"]         = "d3d11";
   options["gpu"]             = "integrated";
-  options["gpu_boost"]       = "0";
+  options["pause_on_blur"]   = "0";
   options["mute"] = options["vsync"] = "1";
   auto const initial                 = options;
 
@@ -159,7 +159,7 @@ auto visual_presets() -> void {
     check(options.at("auto_update") == "0" && options.at("ignored_update_version") == "1.2.3");
     check(options.at("ui_language") == "ja" && options.at("script_codepage") == "cp936");
     check(options.size() == initial.size() && !options.contains("preset"));
-    for (auto key: {"backend", "gpu", "vsync", "gpu_boost", "mute"}) check(options.at(key) == initial.at(key));
+    for (auto key: {"backend", "gpu", "vsync", "pause_on_blur", "mute"}) check(options.at(key) == initial.at(key));
     auto changed             = options;
     changed["fxaa_strength"] = "7";
     check(match_visual_preset(changed) == (expected.fxaa ? custom : expected.preset));

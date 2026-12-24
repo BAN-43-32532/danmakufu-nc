@@ -29,7 +29,7 @@ class Configuration {
   std::array<input::VirtualKey, input::defaults.size()> keys_ = input::defaults;
   record::RecordBuffer                                  persisted_;
   int                                                   mode_screen_{1}, size_window_{}, fps_type_{}, pad_index_{};
-  bool         b_log_window_{}, b_log_file_{}, b_mouse_visible_{true}, invalid_config_{};
+  bool         b_log_window_{}, b_log_file_{true}, b_mouse_visible_{true}, invalid_config_{};
   std::wstring path_package_script_, window_title_;
   int          screen_width_{640}, screen_height_{480};
 
@@ -77,7 +77,10 @@ class Configuration {
 
   [[nodiscard]] int get_pad_index() const { return pad_index_; }
 
-  void set_pad_index(int index) { pad_index_ = index; }
+  void set_pad_index(int index) noexcept {
+    pad_index_ = std::max(0, index);
+    for (auto& key: keys_) key.set_pad_index(pad_index_);
+  }
 
   [[nodiscard]] bool is_log_window() const { return b_log_window_; }
 

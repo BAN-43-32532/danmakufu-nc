@@ -75,7 +75,7 @@ using KeyBlock = std::array<int, 1 + 4 * input::defaults.size()>;
   }
   if (record.is_exists("padIndex")) {
     int const pad = record.get_record_as_integer("padIndex");
-    if (pad < 0 || pad >= input::max_pads) return false;
+    if (pad >= input::max_pads) return false;
   }
   for (auto name: {"bLogWindow", "bLogFile", "bMouseVisible"}) {
     if (!record.is_exists(name) && std::string_view(name) == "bMouseVisible") continue;
@@ -127,10 +127,10 @@ bool apply_native_fields(RecordBuffer const& record, Configuration& cfg, auto& k
   cfg.set_screen_mode(record.get_record_as_integer("modeScreen"));
   cfg.set_window_size(record.get_record_as_integer("sizeWindow"));
   cfg.set_fps_type(record.get_record_as_integer("fpsType"));
-  if (record.is_exists("padIndex")) cfg.set_pad_index(record.get_record_as_integer("padIndex"));
 
   for (std::size_t i = 1; i < data.size(); i += 4)
     keys[static_cast<unsigned>(data[i])] = input::VirtualKey(input::Binding{data[i + 1], data[i + 2], data[i + 3]});
+  cfg.set_pad_index(record.is_exists("padIndex") ? record.get_record_as_integer("padIndex") : 0);
   cfg.set_log_window(record.get_record_as_boolean("bLogWindow"));
   cfg.set_log_file(record.get_record_as_boolean("bLogFile"));
   if (record.is_exists("bMouseVisible")) cfg.set_mouse_visible(record.get_record_as_boolean("bMouseVisible"));
@@ -147,6 +147,7 @@ bool write_native_fields(
   KeyBlock data{};
   if (original) {
     if (!original->get_record("mapKey", data)) return false;
+    for (std::size_t i = 3; i < data.size(); i += 4) data[i] = cfg.get_pad_index();
   } else {
     data[0] = static_cast<int>(keys.size());
     for (auto [id, vk]: keys | std::views::enumerate) {
@@ -194,7 +195,8 @@ bool Configuration::load_config_file() {
   auto const& root = root_;
   mode_screen_     = 1;
   size_window_ = fps_type_ = pad_index_ = 0;
-  b_log_window_ = b_log_file_ = false;
+  b_log_window_                         = false;
+  b_log_file_                           = true;
   b_mouse_visible_            = true;
   keys_                       = input::defaults;
   auto const main = root + L"dnc_config.dat", native = root + L"config.dat";
@@ -232,11 +234,19 @@ bool Configuration::load_config_file() {
 bool Configuration::save(Save mode) {
   bool const graphics_only = mode == Save::options;
   if (mode != Save::legacy_and_custom && invalid_config_) return false;
+  set_pad_index(pad_index_);
   auto data = persisted_;
+  data.erase("gpu_boost");
   if (!graphics_only || !data.is_exists("version")) {
     if (!write_native_fields(data, *this, keys_)) return false;
   } else {
-    if (!data.is_exists("padIndex") && !data.set_record_as_integer("padIndex", pad_index_)) return false;
+    // Keep unrelated saved bindings intact when only graphics options are being edited.
+    KeyBlock keys{};
+    if (!data.get_record("mapKey", keys)) return false;
+    auto const pad = std::max(0, data.get_record_as_integer("padIndex"));
+    for (std::size_t i = 3; i < keys.size(); i += 4) keys[i] = pad;
+    if (!data.set_record_as_integer("padIndex", pad) || !data.set_record("mapKey", keys.data(), sizeof(keys)))
+      return false;
     if (!data.is_exists("bMouseVisible") && !data.set_record_as_boolean("bMouseVisible", b_mouse_visible_))
       return false;
   }

@@ -608,6 +608,7 @@ void View::keys() {
   group(labels::tabs[2]);
   field(label(labels::pad));
   gui::BeginDisabled(pads.empty());
+  if (draft.pad_index < 0) draft.set_pad_index(0);
   auto index = static_cast<unsigned>(draft.pad_index);
   if (pads.empty()) gui::Button(label(labels::no_pad), {-1, 0});
   else {
@@ -616,7 +617,7 @@ void View::keys() {
     auto next = select("##pad", index, pads.size(), [&](auto i) {
       return connected[i] ? pads[i].c_str() : label(labels::no_pad);
     }, connected);
-    if (next != index) draft.pad_index = static_cast<int>(next);
+    if (next != index) draft.set_pad_index(static_cast<int>(next));
   }
   gui::EndDisabled();
   gui::PushStyleColor(ImGuiCol_Text, color(palette.muted_text));
@@ -642,7 +643,7 @@ void View::keys() {
       auto name = model::localized_key_name(key.get_key_code(), static_cast<model::Language>(language()));
       gui::TextUnformatted(name.empty() ? "-" : name.data());
       gui::TableNextColumn();
-      gui::Text("%d / %d", draft.pad_index + 1, key.get_pad_button());
+      gui::Text("%u / %d", static_cast<unsigned>(draft.pad_index) + 1u, key.get_pad_button());
       gui::PopID();
     }
     gui::EndTable();
@@ -659,6 +660,7 @@ auto View::options() -> Action {
   if (gui::Checkbox(label(labels::options[2]), &hide)) draft.mouse_visible = !hide;
   flag(labels::options[3], "auto_update");
   flag(labels::options[4], "disable_ime");
+  flag(labels::options[5], "pause_on_blur");
   field(label(labels::maintenance[0]));
   choice("script_codepage", labels::pages, labels::encodings);
   end_group();

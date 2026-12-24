@@ -150,7 +150,7 @@ function Test-BackendSettings {
         throw 'Incomplete backend list'
     }
     if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Invoke-Config '--get-display') -ne 'vsync=0 gpu=auto' -or
-        (Invoke-Config '--get-graphics') -ne 'sprite_filter=linear filter=sharp_bilinear cas=0 cas_sharpness=50 fxaa=0 fxaa_strength=100 gpu_boost=1' -or
+        (Invoke-Config '--get-graphics') -ne 'sprite_filter=bicubic filter=sharp_bilinear cas=0 cas_sharpness=50 fxaa=0 fxaa_strength=100' -or
         (Test-Path $path) -or (Test-Path $native)) { throw 'Read created a configuration or changed defaults' }
     Copy-Item -LiteralPath "$build/bin/dnc_replay_test.exe" -Destination $work
     $fixture = Start-Process -FilePath "$work/dnc_replay_test.exe" -ArgumentList '--config-fixture' -WorkingDirectory $work -WindowStyle Hidden -Wait -PassThru
@@ -166,7 +166,7 @@ function Test-BackendSettings {
         $first.disable_ime.value -ne 1 -or
         $first.auto_update.value -ne 1 -or $first.ignored_update_version.value -ne '' -or
         $first.ui_language.value -cne 'en' -or $first.script_codepage.value -cne 'auto' -or
-        $first.sprite_filter.value -ne 'linear' -or $first.ContainsKey('preset')) {
+        $first.sprite_filter.value -ne 'bicubic' -or $first.bLogFile.value -ne 1 -or $first.ContainsKey('gpu_boost') -or $first.ContainsKey('preset')) {
         throw 'Unexpected dnc_config.dat fields or defaults'
     }
     $nativeHash = (Get-FileHash $native).Hash
@@ -250,14 +250,14 @@ function Test-BackendSettings {
     foreach ($percent in 0,1,50,99,100) {
         $other = 100 - $percent
         Invoke-Config "--cas_sharpness=$percent --fxaa_strength=$other" | Out-Null
-        if ((Invoke-Config '--get-graphics') -ne "sprite_filter=linear filter=sharp_bilinear cas=0 cas_sharpness=$percent fxaa=0 fxaa_strength=$other gpu_boost=1") {
+        if ((Invoke-Config '--get-graphics') -ne "sprite_filter=bicubic filter=sharp_bilinear cas=0 cas_sharpness=$percent fxaa=0 fxaa_strength=$other") {
             throw "graphics round trip at $percent"
         }
     }
     Invoke-Config '--cas_sharpness=50 --fxaa_strength=100' | Out-Null
     foreach ($mode in 'sharp','point','linear') {
         Invoke-Config "--sprite_filter=$mode --filter=easu" | Out-Null
-        if ((Invoke-Config '--get-graphics') -ne "sprite_filter=$mode filter=easu cas=0 cas_sharpness=50 fxaa=0 fxaa_strength=100 gpu_boost=1") {
+        if ((Invoke-Config '--get-graphics') -ne "sprite_filter=$mode filter=easu cas=0 cas_sharpness=50 fxaa=0 fxaa_strength=100") {
             throw "sprite sampling round trip for $mode"
         }
     }
@@ -269,7 +269,7 @@ function Test-BackendSettings {
         Invoke-Config "--mute=$flag" | Out-Null
         if ((Invoke-Config '--get-mute') -ne "mute=$flag" -or (Read-Settings $path).mute.value -ne $flag) { throw 'mute round trip' }
     }
-    if ($defaults.cas.value -ne 0 -or $defaults.fxaa.value -ne 0 -or $defaults.gpu_boost.value -ne 1 -or
+    if ($defaults.cas.value -ne 0 -or $defaults.fxaa.value -ne 0 -or $defaults.pause_on_blur.value -ne 1 -or
         $defaults.filter.value -ne 'sharp_bilinear') { throw 'filter defaults' }
     $bad = [IO.File]::ReadAllBytes($path)
     $bad[$defaults.backend.offset] = 120
@@ -296,19 +296,24 @@ function Test-BackendSettings {
     }
     Invoke-Config '--vsync=2' 2 | Out-Null
     Invoke-Config '--gpu=unknown' 2 | Out-Null
-    foreach ($arg in '--cas=1','--fxaa=1','--gpu_boost=0','--filter=integer_nearest','--backend=d3d12') {
+    foreach ($arg in '--cas=1','--fxaa=1','--pause-on-blur=0','--filter=integer_nearest','--backend=d3d12') {
         Invoke-Config $arg | Out-Null
     }
     $result = Read-Settings $path
-    if ($result.cas.value -ne 1 -or $result.fxaa.value -ne 1 -or $result.gpu_boost.value -ne 0 -or
+    if ($result.cas.value -ne 1 -or $result.fxaa.value -ne 1 -or $result.pause_on_blur.value -ne 0 -or
         $result.filter.value -ne 'integer_nearest') { throw 'graphics options' }
+    # The editor uses a single pad index for all bindings, even for an inconsistent legacy map.
+    $map = $fields.mapKey.raw
+    for ($i = $map.Length - $fields.mapKey_size.value + 12; $i -lt $map.Length; $i += 16) {
+        [BitConverter]::GetBytes([int]$fields.padIndex.value).CopyTo($map, [int]$i)
+    }
     foreach ($key in $legacy) {
         if ([Convert]::ToHexString($fields[$key].raw) -ne [Convert]::ToHexString($result[$key].raw)) { throw "changed $key" }
     }
     $hash = (Get-FileHash $path).Hash
-    Test-WooBackend overrides '--backend=d3d11 --gpu=auto --vsync=0 --sprite_filter=sharp --filter=easu --cas=0 --fxaa=0 --cas_sharpness=0 --fxaa_strength=100 --gpu_boost=1' d3d11
+    Test-WooBackend overrides '--backend=d3d11 --gpu=auto --vsync=0 --sprite_filter=sharp --filter=easu --cas=0 --fxaa=0 --cas_sharpness=0 --fxaa_strength=100 --pause-on-blur=1' d3d11
     if ((Get-FileHash $path).Hash -ne $hash) { throw 'persistent CLI override' }
-    foreach ($arg in '--cas=0','--fxaa=0','--gpu_boost=1','--filter=sharp_bilinear') { Invoke-Config $arg | Out-Null }
+    foreach ($arg in '--cas=0','--fxaa=0','--pause-on-blur=1','--filter=sharp_bilinear') { Invoke-Config $arg | Out-Null }
     if ((Get-FileHash $native).Hash -ne $nativeHash -or (Get-Item $native).LastWriteTimeUtc -ne $nativeTime) {
         throw 'Graphics-only save modified config.dat'
     }

@@ -106,7 +106,7 @@ auto configuration() -> void {
   model.graphics["backend"]                = "d3d11";
   model.graphics["gpu"]                    = "integrated";
   model.graphics["vsync"]                  = "1";
-  model.graphics["gpu_boost"]              = "0";
+  model.graphics["pause_on_blur"]          = "0";
   engine::presentation::apply_visual_preset(model.graphics, engine::presentation::VisualPreset::hd_smooth);
   check(model.capture_key(1, 0x1d) && model.capture_pad(1, 2, 19));
   check(
@@ -141,7 +141,7 @@ auto configuration() -> void {
   page.reset_tab(ConfigTab::key);
   check(page.log_file && page.graphics.at("disable_ime") == "0" && !page.pad_index);
   page.reset_tab(ConfigTab::option);
-  check(!page.log_file && !page.log_window && page.mouse_visible && !fs::exists(dir / "config.dat"));
+  check(page.log_file && !page.log_window && page.mouse_visible && !fs::exists(dir / "config.dat"));
   round.reset_all();
   auto expected                      = engine::config::defaults();
   expected["ui_language"]            = "ja";

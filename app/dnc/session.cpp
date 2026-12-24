@@ -153,6 +153,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       auto split = arg.find('=');
       auto key   = arg.substr(2, split - 2);
       auto val   = arg.substr(split + 1);
+      if (key == "pause-on-blur") key = "pause_on_blur";
       if (key == "disable-ime") key = "disable_ime";
       if (key == "stage-clear" && val != "priority" && val != "enter") return SDL_APP_FAILURE;
       if (key == "backend") strict = true;
@@ -318,6 +319,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   app->backend_request = std::move(effective);
   app->headless        = headless;
   app->sampling        = sampling;
+  app->pause_on_blur   = engine::presentation::option_flag(options, "pause_on_blur", true);
   app->pulse           = pulse;
   app->warp            = warp;
   app->dump            = std::move(dump);
@@ -497,16 +499,23 @@ auto executor::iterate(void* state) -> SDL_AppResult {
   return guarded([&] {
     if (!app->headless) {
       auto* fps     = &app->timing;
-      auto  focused = [&] {
-        auto w = desktop::foreground();
-        return app->sampling || (w && w == app->main_window);
+      auto  pause_for_blur = [&] {
+        if (app->sampling) return false;
+        auto const foreground = desktop::foreground();
+        bool const pause      = app->pause_on_blur && (!foreground || foreground != app->main_window);
+        if (pause != app->blur_paused) {
+          core.context.audio.set_suspended(pause);
+          app->blur_paused = pause;
+          if (!pause) fps->reset();
+        }
+        if (pause) {
+          fps->reset();
+          SDL_Delay(10);
+        }
+        return pause;
       };
-      if (!focused()) {
-        fps->reset();
-        SDL_Delay(10);
-        return SDL_APP_CONTINUE;
-      }
-      if (static_cast<Session*>(state)->updates.poll(app->main_window, app->initial_screen)) return SDL_APP_SUCCESS;
+      if (pause_for_blur()) return SDL_APP_CONTINUE;
+      if (host.updates.poll(app->main_window, app->initial_screen)) return SDL_APP_SUCCESS;
       SDL_AppResult result = SDL_APP_CONTINUE;
       SDL_Event     event{};
       auto*         meter   = app->sampling ? telemetry::Profile::get() : nullptr;
@@ -555,7 +564,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
         gfx->resize(m.pixel_width, m.pixel_height, m.display_scale, std::exchange(host.pending_display, false));
         fps->reset();
       }
-      if (!focused()) return SDL_APP_CONTINUE;
+      if (pause_for_blur()) return SDL_APP_CONTINUE;
     }
     auto const running = app->iterate();
     if (!app->headless) core.window.set_ime_text_input(core.overlay.wants_text_input());

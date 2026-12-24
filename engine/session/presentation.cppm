@@ -76,7 +76,7 @@ using Options = std::map<std::string, std::string>;
       || key == "vsync"
       || key == "cas"
       || key == "fxaa"
-      || key == "gpu_boost";
+      || key == "pause_on_blur";
 }
 
 [[nodiscard]] inline auto parse_percent(std::string_view value) noexcept -> std::optional<int> {
@@ -258,7 +258,7 @@ inline void reset_hdr(Options& options) {
     {              "ui_theme",           "auto"},
     {           "ui_language",             "en"},
     {       "script_codepage",           "auto"},
-    {         "sprite_filter",         "linear"},
+    {         "sprite_filter",        "bicubic"},
     {                "filter", "sharp_bilinear"},
     {                  "mute",              "0"},
     {                 "vsync",              "0"},
@@ -266,8 +266,7 @@ inline void reset_hdr(Options& options) {
     {                  "fxaa",              "0"},
     {         "cas_sharpness",             "50"},
     {         "fxaa_strength",            "100"},
-    // Retained solely for the legacy CLI and settings round trip.
-    {             "gpu_boost",              "1"}
+    {         "pause_on_blur",              "1"}
   };
   reset_hdr(options);
   return options;

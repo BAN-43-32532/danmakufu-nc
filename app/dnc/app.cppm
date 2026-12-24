@@ -142,6 +142,7 @@ export struct Application {
   bool                     screenshot{}, initial_screen{true};
 
   bool                                 sampling{};
+  bool                                 pause_on_blur{true}, blur_paused{};
   int                                  pulse{};
   std::int64_t                         last_sample{};
   bool                                 headless = false, warp = false, dump_layers = false;

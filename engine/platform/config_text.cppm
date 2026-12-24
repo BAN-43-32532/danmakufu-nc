@@ -25,14 +25,14 @@ inline constexpr Text main[]{
   {  "Language",     "语言",       "言語"}
 };
 inline constexpr Text device[]{
-  {"Display Mode", "显示模式",       "画面モード"},
-  {  "Fullscreen",     "全屏",   "フルスクリーン"},
-  {      "Window",     "窗口",       "ウィンドウ"},
-  { "Window Size", "窗口大小", "ウィンドウサイズ"},
-  {  "Frame Rate", "帧率模式",   "フレームレート"},
-  {    "Flexible",     "可变",             "可変"},
-  {       "Audio",     "音频",       "オーディオ"},
-  {        "Mute",     "静音",         "ミュート"}
+  {   "Display Mode", "显示模式",           "画面モード"},
+  {     "Fullscreen",     "全屏",       "フルスクリーン"},
+  {         "Window",     "窗口",           "ウィンドウ"},
+  {    "Window Size", "窗口大小",     "ウィンドウサイズ"},
+  {     "Frame Rate", "帧率模式",       "フレームレート"},
+  {"Auto Frame Skip", "自动跳帧", "自動フレームスキップ"},
+  {          "Audio",     "音频",           "オーディオ"},
+  {           "Mute",     "静音",             "ミュート"}
 };
 inline constexpr Text automatic{"Auto", "自动", "自動"};
 inline constexpr Text theme{"Theme", "主题", "テーマ"};
@@ -222,11 +222,12 @@ inline constexpr Text actions[]{
 };
 inline constexpr Text no_pad{"(none)", "（无）", "（なし）"};
 inline constexpr Text options[]{
-  {             "Show Log Window",       "显示日志窗口",            "ログウィンドウを表示"},
-  {               "Save Log File",       "保存日志文件",              "ログファイルを保存"},
-  {          "Hide Mouse Pointer",       "隐藏鼠标指针",            "マウスカーソルを隠す"},
-  {"Check for Updates on Startup",     "启动时检查更新",              "起動時に更新を確認"},
-  {  "Disable IME in Game Window", "屏蔽游戏窗口输入法", "ゲームウィンドウで IME を無効化"}
+  { "Show Log Overlay on Startup (F3)", "启动时显示日志浮层（F3）",    "起動時にログオーバーレイを表示 (F3)"},
+  {                    "Save Log File",             "保存日志文件",                     "ログファイルを保存"},
+  {               "Hide Mouse Pointer",             "隐藏鼠标指针",                   "マウスカーソルを隠す"},
+  {     "Check for Updates on Startup",           "启动时检查更新",                     "起動時に更新を確認"},
+  {       "Disable IME in Game Window",       "屏蔽游戏窗口输入法",        "ゲームウィンドウで IME を無効化"},
+  {"Pause Game & Audio When Unfocused",     "失焦时暂停游戏与音频", "非フォーカス時にゲームと音声を一時停止"}
 };
 inline constexpr Text gpu_label{"GPU", "图形设备", "GPU"};
 inline constexpr Text fxaa{"FXAA Anti-Aliasing", "FXAA 抗锯齿", "FXAA アンチエイリアス"};

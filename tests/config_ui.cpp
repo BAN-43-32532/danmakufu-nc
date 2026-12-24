@@ -90,6 +90,10 @@ void theme_options(char const* program) {
 
   auto dir = fs::path(std::format("theme-test-{}", std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(dir));
+  config::Configuration initial_config(dir.wstring());
+  check(initial_config.is_log_file() && initial_config.graphics.at("pause_on_blur") == "1");
+  check(presentation::match_visual_preset(initial_config.graphics) == presentation::VisualPreset::balanced);
+  check(!initial_config.graphics.contains("gpu_boost") && !config::is_flag("gpu_boost"));
   auto exe = dir / "dnc_config.exe";
   check(fs::copy_file(fs::path(program).parent_path() / "dnc_config.exe", exe));
   auto process = [&](char const* option, int expected, std::string_view output) {
@@ -117,6 +121,11 @@ void theme_options(char const* program) {
   command("--get-ui-theme", 0, "ui_theme=dark\n");
   command("--get-backend", 0, "backend=auto\n");
   command("--get-options", 0, "ui_language=en script_codepage=auto\n");
+  command("--pause-on-blur=2", 2, "");
+  command("--pause-on-blur=0", 0, "");
+  check(config::Configuration(dir.wstring()).graphics.at("pause_on_blur") == "0");
+  command("--pause-on-blur=1", 0, "");
+  command("--gpu_boost=1", 2, "");
   command("--get-ime", 0, "disable_ime=1\n");
   command("--get-mute", 0, "mute=0\n");
   command("--get-display", 0, "vsync=0 gpu=auto\n");
@@ -151,9 +160,7 @@ void theme_options(char const* program) {
   command("--hdr-mode=bogus", 2, "");
   command("--hdr-style=bogus", 2, "");
   command(
-    "--get-graphics",
-    0,
-    "sprite_filter=bicubic filter=sharp_bilinear cas=0 cas_sharpness=50 fxaa=0 fxaa_strength=100 gpu_boost=1\n"
+    "--get-graphics", 0, "sprite_filter=bicubic filter=sharp_bilinear cas=0 cas_sharpness=50 fxaa=0 fxaa_strength=100\n"
   );
   command(
     "--get-hdr",
@@ -196,6 +203,30 @@ void theme_options(char const* program) {
   draft.apply_to(cfg);
   check(cfg.save_config_file(true));
   command("--get-ui-theme", 0, "ui_theme=auto\n");
+  auto const           file = (dir / "dnc_config.dat").wstring();
+  record::RecordBuffer legacy;
+  check(legacy.read_from_file(file) && !legacy.is_exists("gpu_boost") && legacy.get_record_as_boolean("bLogFile"));
+  check(legacy.set_record_as_boolean("gpu_boost", true) && legacy.set_record_as_integer("padIndex", -2));
+  check(legacy.set_record_as_boolean("bLogFile", false) && legacy.set_record_as_boolean("pause_on_blur", false));
+  check(legacy.write_to_file(file) && cfg.load_config_file());
+  check(!cfg.graphics.contains("gpu_boost") && !cfg.is_log_file() && cfg.graphics.at("pause_on_blur") == "0");
+  auto aligned = [](auto const& keys, int pad) {
+    return std::ranges::all_of(keys, [&](auto const& key) { return key.get_pad_index() == pad; });
+  };
+  check(!cfg.get_pad_index() && aligned(cfg.keys(), 0));
+  check(cfg.save_config_file(true) && legacy.read_from_file(file) && !legacy.is_exists("gpu_boost"));
+  check(legacy.get_record_as_integer("padIndex") == 0 && !legacy.get_record_as_boolean("bLogFile"));
+  draft = config_ui::ConfigModel::from_configuration(cfg);
+  draft.set_pad_index(2);
+  check(aligned(draft.keys, 2));
+  draft.keys[0].set_pad_index(1);
+  draft.apply_to(cfg);
+  check(aligned(cfg.keys(), 2) && cfg.save_editor() && cfg.load_config_file() && aligned(cfg.keys(), 2));
+  check(!cfg.is_log_file() && cfg.graphics.at("pause_on_blur") == "0");
+  draft.set_pad_index(-1);
+  draft.reset_tab(config_ui::ConfigTab::option);
+  check(draft.log_file && draft.graphics.at("pause_on_blur") == "1" && !draft.pad_index && aligned(draft.keys, 0));
+  check(!fs::exists(dir / "dnc_config.log"));
   check(fs::remove(dir / "dnc_config.dat") && !fs::exists(dir / "config.dat"));
   check(fs::remove(exe) && fs::remove(dir));
 }
@@ -501,11 +532,12 @@ auto main(int argc, char** argv) -> int {
     check(draw() == none && draw() == none);
     check(click(54, 254) == none && view.draft.graphics.at("auto_update") == "0");
     check(click(54, 295) == none && view.draft.graphics.at("disable_ime") == "0");
+    check(click(54, 336) == none && view.draft.graphics.at("pause_on_blur") == "0");
     view.busy = true;
     check(click(720, 654) == none && click(842, 654) == none && click(70, 654) == none);
     view.busy = false;
     check(click(720, 654) == save && click(842, 654) == cancel && click(70, 654) == start);
-    view.draft.pad_index = 2;
+    view.draft.set_pad_index(2);
     view.pads            = {"1  Gamepad"};
     check(click(575, 34) == none && view.tab == ConfigTab::key);
     check(draw() == none && draw() == none);

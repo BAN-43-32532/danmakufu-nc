@@ -113,6 +113,8 @@ class RecordBuffer {
  public:
   void clear_contents() { entries_.clear(); }
 
+  void erase(std::string_view key) { entries_.erase(key); }
+
   [[nodiscard]] int get_entry_count() const noexcept { return static_cast<int>(entries_.size()); }
 
   [[nodiscard]] bool is_exists(std::string_view key) const { return entries_.contains(key); }

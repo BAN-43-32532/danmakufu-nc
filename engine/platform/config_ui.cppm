@@ -234,12 +234,12 @@ resolve_theme(int sdl_system_theme, bool high_contrast, std::string_view overrid
 
 struct ConfigModel {
   int                                                   mode_screen{1}, size_window{}, fps_type{}, pad_index{};
-  bool                                                  log_window{}, log_file{}, mouse_visible{true};
+  bool                                                  log_window{}, log_file{true}, mouse_visible{true};
   std::array<input::VirtualKey, input::defaults.size()> keys     = input::defaults;
   config::Options                                       graphics = config::defaults();
 
   [[nodiscard]] static auto from_configuration(config::Configuration const& cfg) -> ConfigModel {
-    return {
+    ConfigModel model{
       cfg.get_screen_mode(),
       cfg.get_window_size(),
       cfg.get_fps_type(),
@@ -250,17 +250,24 @@ struct ConfigModel {
       cfg.keys(),
       cfg.graphics
     };
+    model.set_pad_index(model.pad_index);
+    return model;
+  }
+
+  void set_pad_index(int index) noexcept {
+    pad_index = std::max(0, index);
+    for (auto& key: keys) key.set_pad_index(pad_index);
   }
 
   auto apply_to(config::Configuration& cfg) const -> void {
     cfg.set_screen_mode(mode_screen);
     cfg.set_window_size(size_window);
     cfg.set_fps_type(fps_type);
-    cfg.set_pad_index(pad_index);
     cfg.set_log_window(log_window);
     cfg.set_log_file(log_file);
     cfg.set_mouse_visible(mouse_visible);
     for (auto [id, key]: keys | std::views::enumerate) *cfg.key(static_cast<int>(id)) = key;
+    cfg.set_pad_index(pad_index);
     cfg.graphics = graphics;
   }
 
@@ -277,10 +284,8 @@ struct ConfigModel {
       graphics["backend"]   = "auto";
       graphics["gpu"]       = "auto";
       graphics["vsync"]     = "0";
-      graphics["gpu_boost"] = "1";
       presentation::reset_hdr(graphics);
       presentation::apply_visual_preset(graphics, presentation::VisualPreset::balanced);
-      graphics["sprite_filter"] = config::defaults().at("sprite_filter");
       break;
     case ConfigTab::key:
       keys      = input::defaults;
@@ -288,7 +293,8 @@ struct ConfigModel {
       break;
     case ConfigTab::option:
       log_window                  = false;
-      log_file                    = false;
+      log_file                    = true;
+      graphics["pause_on_blur"]   = "1";
       mouse_visible               = true;
       graphics["auto_update"]     = "1";
       graphics["disable_ime"]     = "1";
@@ -310,7 +316,7 @@ struct ConfigModel {
 
   [[nodiscard]] auto capture_pad(std::size_t row, int pad, int button) noexcept -> bool {
     if (row >= keys.size() || pad < 0 || pad >= input::max_pads || button < 0 || button >= 20) return false;
-    keys[row].set_pad_index(pad);
+    set_pad_index(pad);
     keys[row].set_pad_button(button);
     return true;
   }

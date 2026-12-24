@@ -23,8 +23,9 @@ void start(unsigned failure) {
   fault = failure;
   void* state{};
   char  name[] = "session.exe", headless[] = "--headless", limit[] = "--frames", count[] = "4";
-  char* args[]{name, headless, limit, count, nullptr};
-  auto  result = SDL_AppInit(&state, 4, args);
+  char  pause[] = "--pause-on-blur=1";
+  char* args[]{name, headless, limit, count, pause, nullptr};
+  auto  result = SDL_AppInit(&state, 5, args);
   check(state && depth == (fault ? fault : static_cast<unsigned>(engine::session::Step::system)));
   if (fault) check(result == SDL_APP_FAILURE);
   else {
