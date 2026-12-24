@@ -38,10 +38,27 @@ void apply_theme(config_ui::ThemeMode mode, float scale) {
     color(palette.control_active);
   c[ImGuiCol_TextLink] = c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrab] = c[ImGuiCol_SliderGrabActive] =
     c[ImGuiCol_NavCursor]                                               = color(palette.accent);
-  c[ImGuiCol_TabSelected]                                               = color(palette.control_active);
-  c[ImGuiCol_Tab]                                                       = color(palette.control_bg);
-  c[ImGuiCol_TabHovered]                                                = color(palette.control_hover);
-  gui::GetStyle()                                                       = s;
+  c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgCollapsed] = c[ImGuiCol_MenuBarBg] = c[ImGuiCol_TabDimmed] =
+    color(palette.panel_bg);
+  c[ImGuiCol_ScrollbarBg]   = color(palette.window_bg);
+  c[ImGuiCol_TitleBgActive] = c[ImGuiCol_ScrollbarGrab] = c[ImGuiCol_ResizeGrip] = c[ImGuiCol_Tab] =
+    c[ImGuiCol_TabDimmedSelected]                                                = color(palette.control_bg);
+  c[ImGuiCol_ScrollbarGrabHovered] = c[ImGuiCol_ResizeGripHovered] = c[ImGuiCol_TabHovered] =
+    color(palette.control_hover);
+  c[ImGuiCol_ScrollbarGrabActive] = c[ImGuiCol_ResizeGripActive] = c[ImGuiCol_TabSelected] =
+    c[ImGuiCol_CheckboxSelectedBg]                               = color(palette.control_active);
+  c[ImGuiCol_SeparatorHovered] = c[ImGuiCol_SeparatorActive] = c[ImGuiCol_TabSelectedOverline] =
+    c[ImGuiCol_InputTextCursor] = c[ImGuiCol_PlotLinesHovered] = c[ImGuiCol_PlotHistogramHovered] =
+      c[ImGuiCol_DragDropTarget] = c[ImGuiCol_UnsavedMarker] = c[ImGuiCol_NavWindowingHighlight] =
+        color(palette.accent);
+  c[ImGuiCol_TabDimmedSelectedOverline] = c[ImGuiCol_PlotLines] = c[ImGuiCol_PlotHistogram] = color(palette.muted_text);
+  c[ImGuiCol_TreeLines]                                                                     = color(palette.border);
+  auto selection                                                                            = color(palette.accent);
+  selection.w                                                                               = .22f;
+  c[ImGuiCol_TextSelectedBg] = c[ImGuiCol_DragDropTargetBg] = selection;
+  c[ImGuiCol_NavWindowingDimBg] =
+    c[ImGuiCol_ModalWindowDimBg] = {0, 0, 0, mode == config_ui::ThemeMode::light ? .28f : .55f};
+  gui::GetStyle()                = s;
 }
 
 namespace {

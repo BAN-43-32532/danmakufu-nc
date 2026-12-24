@@ -126,14 +126,17 @@ struct Overlay::State {
     auto const light    = ui.theme_ == config_ui::ThemeMode::light;
     auto const contrast = ui.theme_ == config_ui::ThemeMode::high_contrast;
     // Preserve the logger's semantic colors independently of widget accents.
-    auto const colors   = light ? std::array{0x647890U, 0x000040U, 0xff8000U, 0xff1818U, 0x0020c0U}
-                                : std::array{
-                                    palette.muted_text,
-                                    palette.text,
-                                    contrast ? palette.accent : 0xffc664U,
-                                    contrast ? palette.accent : 0xff9494U,
-                                    palette.accent
-                                  };
+    auto const colors   = std::array{
+      palette.muted_text,
+      palette.text,
+      contrast ? palette.accent
+      : light  ? 0x9a5b00U
+               : 0xffc664U,
+      contrast ? palette.accent
+      : light  ? 0xb3261eU
+               : 0xff9494U,
+      palette.accent
+    };
 
     bool clear = gui::Button("Clear");
     gui::SameLine();

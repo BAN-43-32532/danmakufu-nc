@@ -23,6 +23,33 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 void overlay_themes(engine::presentation::Output& output, engine::graphics::RenderTargetHandle target) {
   using namespace engine;
   using enum config_ui::ThemeMode;
+  auto colors_of = [](auto mode) {
+    auto p = config_ui::palette_for(mode);
+    return std::array{
+      p.window_bg,
+      p.panel_bg,
+      p.control_bg,
+      p.control_hover,
+      p.control_active,
+      p.border,
+      p.text,
+      p.muted_text,
+      p.accent,
+      p.accent_text
+    };
+  };
+  check(
+    colors_of(dark)
+    == std::array{
+      0x111214u, 0x191a1du, 0x24262au, 0x303338u, 0x3c4047u, 0x32353bu, 0xf2f3f5u, 0x9a9ea6u, 0xeaecefu, 0x111214u
+    }
+  );
+  check(
+    colors_of(light)
+    == std::array{
+      0xf2f3f4u, 0xffffffu, 0xe9ebeeu, 0xdcdfe4u, 0xced2d9u, 0xd2d5dbu, 0x141517u, 0x5f636bu, 0x18191cu, 0xffffffu
+    }
+  );
   log::FileLog     file;
   overlay::Overlay overlay;
   overlay.attach(file, "Theme test", true, false);
@@ -40,6 +67,14 @@ void overlay_themes(engine::presentation::Output& output, engine::graphics::Rend
     matches(ImGuiCol_WindowBg, palette.window_bg);
     matches(ImGuiCol_Text, palette.text);
     matches(ImGuiCol_CheckMark, palette.accent);
+    matches(ImGuiCol_TitleBgActive, palette.control_bg);
+    matches(ImGuiCol_ScrollbarGrab, palette.control_bg);
+    matches(ImGuiCol_ResizeGripHovered, palette.control_hover);
+    matches(ImGuiCol_TabSelectedOverline, palette.accent);
+    matches(ImGuiCol_TabDimmed, palette.panel_bg);
+    matches(ImGuiCol_SeparatorActive, palette.accent);
+    check(colors[ImGuiCol_TextSelectedBg].w == .22f);
+    check(colors[ImGuiCol_ModalWindowDimBg].w == (mode == light ? .28f : .55f));
   }
   // Focus the filter in the offscreen ImGui context, then hide the overlay with the editor still active.
   auto& io = gui::GetIO();
@@ -136,10 +171,11 @@ void exercise() {
       std::array<int, 4> counts{};
       for (std::size_t i = 0; i < bytes.size(); i += 4) {
         auto r = bytes[i], g = bytes[i + 1], b = bytes[i + 2];
-        if (r > 245 && g > 115 && g < 150 && b < 40) ++counts[0];
-        if (r > 245 && g < 54 && b < 54) ++counts[1];
-        if (r < 40 && g < 72 && b > 175 && b < 215) ++counts[2];
-        if (r < 40 && g < 40 && b > 56 && b < 96) ++counts[3];
+        auto const rgb = (unsigned(r) << 16) | (unsigned(g) << 8) | b;
+        if (rgb == 0x9a5b00) ++counts[0];
+        if (rgb == 0xb3261e) ++counts[1];
+        if (rgb == 0x18191c) ++counts[2];
+        if (rgb == 0x141517) ++counts[3];
       }
       return counts;
     };
@@ -160,7 +196,7 @@ void exercise() {
     ui.select(overlay::Panel::events, "Failure");
     draw();
     auto filtered = count(pixels());
-    check(ui.stats().filtered == 1 && !filtered[0] && filtered[1] && !filtered[2]);
+    check(ui.stats().filtered == 1 && !filtered[0] && filtered[1] && filtered[2] < counts[2]);
     ui.select(overlay::Panel::info);
     for (int i = 0; i < 3; ++i) draw();
     check(ui.wants_info() && ui.stats().draws && pixels() != log_image);

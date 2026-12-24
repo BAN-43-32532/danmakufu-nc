@@ -50,9 +50,19 @@ auto select(
 }
 
 auto primary_button(char const* text, ImVec2 size, model::ThemePalette const& palette) -> bool {
-  gui::PushStyleColor(ImGuiCol_Button, color(palette.accent));
-  gui::PushStyleColor(ImGuiCol_ButtonHovered, color(palette.accent));
-  gui::PushStyleColor(ImGuiCol_ButtonActive, color(palette.accent));
+  auto const accent     = color(palette.accent);
+  auto const text_color = color(palette.accent_text);
+  auto       shade      = [&](float t) {
+    return ImVec4{
+      std::lerp(accent.x, text_color.x, t),
+      std::lerp(accent.y, text_color.y, t),
+      std::lerp(accent.z, text_color.z, t),
+      1
+    };
+  };
+  gui::PushStyleColor(ImGuiCol_Button, accent);
+  gui::PushStyleColor(ImGuiCol_ButtonHovered, shade(.09f));
+  gui::PushStyleColor(ImGuiCol_ButtonActive, shade(.18f));
   gui::PushStyleColor(ImGuiCol_Text, color(palette.accent_text));
   bool pressed = gui::Button(text, size);
   gui::PopStyleColor(4);
