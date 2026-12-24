@@ -145,8 +145,7 @@ bool passes_alpha(float alpha) {
 }
 float3 linear_light(float3 c){
  c=max(c,0);
- float3 power=pow((min(c,1)+0.055)/1.055,2.4);
- return lerp(c/12.92,power,step(0.04045,c))+max(c-1,0)*(2.4/1.055);
+ return pow(min(c,1),2.2)+max(c-1,0)*2.2;
 }
 float3 encode_light(float3 light,uint output_mode){
  if(output_mode==1)return light;
@@ -158,22 +157,25 @@ float3 encode_light(float3 light,uint output_mode){
 }
 float3 balance(float3 c){
  float paper=hdr_params.x,headroom=hdr_params.y/paper;
- float style=hdr_balance.x,boost=hdr_params.z,sat=hdr_params.w;
+ float style=hdr_balance.x,sat=hdr_params.w;
  float3 light=linear_light(c);
- float y=dot(light,float3(0.2126,0.7152,0.0722));
- if(sat!=1)light=max(0,y+(light-y)*sat);
+ float mx=max(light.r,max(light.g,light.b));
  float knee=1,limit=headroom;
- if(style==1||style==2){
-   bool vivid=style==2;
-   float lift=smoothstep(vivid?0.3:0.5,1,y);
-   if(vivid){
-     light=max(0,light+0.15*(light-y)*smoothstep(0,0.3,y));
-     light*=lerp(0.92,1,smoothstep(0,0.12,y));
-   }
-   light*=1+boost*lift*lift*(vivid?1.25:0.8);
+ if(style==2){
+   float lift=smoothstep(0.75,1.5,mx);
+   float room=(headroom-1)/headroom;
+   light*=lerp(0.97,1,smoothstep(0,0.12,mx))*(1+0.35*lift*room);
+   sat*=1+0.08*lift*room;
  }else if(style==3){
-   knee=0.65;
-   limit=1+0.45*(headroom-1);
+   knee=0.75;
+   limit=min(headroom,1+0.45*(headroom-1));
+ }
+ if(sat!=1){
+   // Scale chroma about neutral without driving the darkest channel negative.
+   float neutral=(light.r+light.g+light.b)/3;
+   float minimum=min(light.r,min(light.g,light.b));
+   float safe=min(sat,neutral/max(neutral-minimum,1e-6));
+   light=max(0,neutral+(light-neutral)*safe);
  }
  // A shared shoulder factor preserves hue even for saturated additive peaks.
  float peak=max(light.r,max(light.g,light.b));
@@ -197,6 +199,7 @@ float4 ps_main(Vertex v):SV_Target{
  result.rgb=lerp(result.rgb,fog_color.rgb,v.fog);
  if((control.w&1)!=0)result.rgb*=result.a;
  if(!passes_alpha(result.a))discard;
+ if(hdr_balance.x>0)result.rgb*=hdr_balance.x;
  if(hdr_balance.z>0)result.rgb=encode_light(linear_light(result.rgb)*hdr_balance.y,(uint)hdr_balance.z);
  return result;
 }
@@ -207,6 +210,7 @@ float4 ps_skin(SkinOutput v):SV_Target{
  if(control.x!=0)result*=sample_atlas(v.uv,0,1);
  if(!passes_alpha(result.a))discard;
  result.rgb=lerp(result.rgb,fog_color.rgb,saturate(1-v.fog)*options.w);
+ if(hdr_balance.x>0)result.rgb*=hdr_balance.x;
  return result;
 }
 struct Screen {float4 position:SV_Position;float2 uv:TEXCOORD;};
@@ -306,8 +310,7 @@ float4 resample(float2 uv,float2 size){
 float luma(float3 c){return dot(c,float3(0.299,0.587,0.114));}
 float3 perceptual(float3 c){
  if(control.w==0)return c;
- c=max(c,0);
- return c/(1+c);
+ return saturate(c);
 }
 float3 antialias(float2 uv,float2 step_uv,float3 center){
  float nw=luma(perceptual(linear_sample(uv-step_uv).rgb));
@@ -341,24 +344,25 @@ float4 ps_present(Screen v):SV_Target{
  atlas.GetDimensions(w,h);
  float2 size=float2(w,h);
  float4 color=resample(v.uv,size);
- bool compressed=control.w!=0&&(control.y!=0||control.z!=0);
- if(compressed)color.rgb=perceptual(color.rgb);
+ float3 excess=control.w!=0?max(color.rgb-1,0):0;
+ if(control.w!=0)color.rgb=saturate(color.rgb);
  if(control.y!=0)color.rgb=lerp(color.rgb,antialias(v.uv,1/size,color.rgb),saturate(options.w));
  if(control.z!=0)color.rgb=sharpen(v.uv,1/size,color.rgb);
+ if(control.w!=0)color.rgb+=excess;
  if(hdr_balance.w!=0){
-   // Reference patches bypass the creative shoulder. The right third is a normal game scene.
-   float3 nits;
-   if(v.uv.x<1.0/3)nits=color.rgb*hdr_params.y;
-   else if(v.uv.x<2.0/3){
-     bool ui_patch=v.uv.x>=432.0/768&&v.uv.x<488.0/768&&v.uv.y>=24.0/168&&v.uv.y<74.0/168;
-     nits=linear_light(color.rgb)*(ui_patch?hdr_balance.y:hdr_params.x);
+   // The mask is coverage only. Interpolate absolute light before PQ encoding.
+   float mask=saturate(color.r);
+   float level;
+   if(v.uv.x<1.0/3)level=lerp(125,hdr_balance.z,mask);
+   else if(v.uv.x<2.0/3)level=lerp(v.uv.x<0.5?hdr_balance.w:hdr_params.x,hdr_balance.y,mask);
+   else {
+     float gray=v.uv.y<0.375?0.02:(v.uv.y<0.625?0.04:0.08);
+     level=mask*pow(gray,2.2)*hdr_params.x;
    }
-   else nits=balance(color.rgb);
-   if(control.w==0)return float4(pow(saturate(nits/hdr_params.y),1.0/2.2),1);
-   return float4(encode_light(nits,control.w),1);
+   if(control.w==0)return float4(pow(saturate(level/hdr_params.y),1.0/2.2).xxx,1);
+   return float4(encode_light(level.xxx,control.w),1);
  }
  if(control.w!=0){
-   if(compressed)color.rgb/=max(1-color.rgb,1e-6);
    return float4(encode_light(balance(color.rgb),control.w),1);
  }
  return color;

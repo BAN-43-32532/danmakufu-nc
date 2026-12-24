@@ -1193,6 +1193,7 @@ struct D3d12Backend::Impl {
       auto const& mesh = meshes[draw.mesh.index];
       attach_depth(draw.depth_test || draw.depth_write);
       Constants values{pass.camera.projection, math::mul(draw.world, pass.camera.view)};
+      set_draw_light(values, pass, target.format, draw.blend);
       values.control = {
         draw.texture.generation != 0,
         static_cast<unsigned>(draw.sampler),
@@ -1233,7 +1234,7 @@ struct D3d12Backend::Impl {
         ID3D12GraphicsCommandList_RSSetViewports(list, 1, &fixed);
       }
       Constants values{draw.projected ? draw.camera.projection : projection, draw.camera.view};
-      set_ui(values, pass, target.format);
+      set_draw_light(values, pass, target.format, draw.blend);
       values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
       values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
@@ -1275,6 +1276,7 @@ struct D3d12Backend::Impl {
     attach_depth(false);
     for (auto const& draw: pass.sprites) {
       Constants values{projection};
+      set_draw_light(values, pass, target.format, draw.blend);
       values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
       values.control     = {
         0, static_cast<unsigned>(draw.sampler), sprite_alpha(draw), draw.blend == blend_mode::premultiplied_alpha
@@ -1319,7 +1321,7 @@ struct D3d12Backend::Impl {
     values.options = {
       scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), std::clamp(pass.config.fxaa_strength, 0.f, 1.f)
     };
-    set_hdr(values, pass.config, target.format);
+    set_hdr(values, pass.config, target.format, stats.display_hdr);
     bind(
       cursor,
       PipelineKey{stream_kind::present, blend_mode::opaque, target.output().samples}.for_target(target.format),

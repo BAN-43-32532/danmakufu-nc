@@ -190,8 +190,8 @@ struct LightSetting {
 };
 
 inline constexpr LightSetting light_settings[]{
-  {"hdr_paper_white",  80,  500,  "200"},
-  {  "hdr_peak_nits", 250, 4000, "1000"},
+  {"hdr_paper_white",  80,  500, "auto"},
+  {  "hdr_peak_nits", 250, 4000, "auto"},
   {      "hdr_boost",   0,  200,  "100"},
   { "hdr_saturation",  50,  150,  "100"},
   {    "hdr_ui_nits",  80,  400,  "200"}
@@ -212,6 +212,10 @@ inline void reset_hdr(Options& options) {
   if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || n < setting.min || n > setting.max)
     return {};
   return n;
+}
+
+[[nodiscard]] inline auto light_is_auto(LightSetting setting, std::string_view value) noexcept -> bool {
+  return std::string_view(setting.initial) == "auto" && value == "auto";
 }
 
 [[nodiscard]] inline auto default_options() -> Options {
@@ -251,7 +255,7 @@ inline void reset_hdr(Options& options) {
   if (key == "hdr_mode") return std::ranges::contains(hdr_modes, value);
   if (key == "hdr_style") return std::ranges::contains(hdr_styles, value);
   for (auto setting: light_settings)
-    if (key == setting.key) return light_value(setting, value).has_value();
+    if (key == setting.key) return light_is_auto(setting, value) || light_value(setting, value).has_value();
   if (key == "sprite_filter") return value == "linear" || value == "sharp" || value == "point" || value == "bicubic";
   if (key == "filter")
     return value == "sharp_bilinear"
@@ -300,9 +304,8 @@ struct LaunchMode {
   if (style != std::end(hdr_styles)) h.style = static_cast<graphics::hdr_style>(style - hdr_styles);
   auto number = [&](unsigned i) {
     auto setting = light_settings[i];
-    return float(
-      light_value(setting, option_value(options, setting.key)).value_or(*light_value(setting, setting.initial))
-    );
+    return float(light_value(setting, option_value(options, setting.key))
+                   .value_or(light_value(setting, setting.initial).value_or(0)));
   };
   h.paper_white_nits = number(0);
   h.peak_nits        = number(1);

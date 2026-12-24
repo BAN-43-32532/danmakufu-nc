@@ -95,6 +95,26 @@ inline constexpr Text light_labels[]{
   {     "Saturation", "色彩鲜艳度",             "彩度"},
   {  "UI Brightness",   "界面亮度",          "UI 輝度"}
 };
+inline constexpr Text anchors{
+  "System SDR {} nit    Display peak {} nit",
+  "系统 SDR {} nit    显示器峰值 {} nit",
+  "システム SDR {} nit    画面ピーク {} nit"
+};
+inline constexpr Text clipping{
+  "Above the reported peak of {} nit. Highlights may clip.",
+  "高于显示器报告峰值 {} nit，高光可能裁剪",
+  "報告値 {} nit を超えるため白飛びの可能性があります"
+};
+inline constexpr Text sdr_preview{
+  "SDR preview. Enable HDR to calibrate.",
+  "当前为 SDR 预览，请开启 HDR 后校准。",
+  "SDR プレビューです。調整には HDR を有効にしてください。"
+};
+inline constexpr Text calibrate_peak{
+  "Adjust peak luminance until the left logo disappears.",
+  "调整峰值亮度，直到左侧标志刚好消失。",
+  "左のロゴが消えるまでピーク輝度を調整します。"
+};
 inline constexpr Text detect{"Detect Display", "读取显示器参数", "ディスプレイを検出"};
 inline constexpr Text calibrate{"Calibrate...", "光平衡校准…", "光バランス調整…"};
 inline constexpr Text close_panel{"Close", "关闭", "閉じる"};
@@ -104,9 +124,9 @@ inline constexpr Text hdr_fallback{
   "オン（ディスプレイの HDR が無効のため SDR を使用）"
 };
 inline constexpr Text cards[]{
-  {      "Peak Clipping",   "峰值裁剪", "ピーククリップ"},
-  {"Paper White & Black", "纸白与暗部",   "白と黒の階調"},
-  {    "Danmaku Preview",   "弹幕预览", "弾幕プレビュー"}
+  {   "Peak Clipping",   "峰值裁剪", "ピーククリップ"},
+  {"Paper White / UI", "纸白与界面",        "白と UI"},
+  {     "Black Level",   "暗部黑位",       "黒レベル"}
 };
 inline constexpr Text sampling[]{
   { "Linear",   "线性",             "線形"},

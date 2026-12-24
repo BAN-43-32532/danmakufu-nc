@@ -126,6 +126,7 @@ struct Session {
     theme_timer = SDL_AddTimer(1000, tick, nullptr);
     if (!theme_timer) return false;
     gui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    if (!SDL_StartTextInput(window)) return false;
     if (hub.initialize()) refresh_pads();
     update_style();
     return SDL_SetWindowTitle(window, view.title());

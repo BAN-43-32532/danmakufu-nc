@@ -770,7 +770,80 @@ auto bicubic_samples(auto& r) -> void {
   check(bool(r.destroy_texture(*tex)));
 }
 
+auto hdr_layers(auto& r) -> void {
+  auto source = r.create_render_target({96, 8, false, 1, pixel_format::rgba16_float});
+  auto dest   = r.create_render_target({96, 8, false, 1, pixel_format::rgba16_float});
+  check(source && dest);
+  RenderFrame frame;
+  auto&       pass    = frame.passes.emplace_back(*source);
+  auto&       cfg     = frame.presents.emplace_back(*source, *dest).config;
+  auto const  display = r.telemetry().display_hdr;
+  auto const  monitor = display.max_nits > 0;
+  if (!monitor) cfg.hdr = resolve_hdr({}, {.max_nits = 410, .sdr_white_nits = 240});
+  auto               resolved = resolve_hdr(cfg.hdr, display);
+  float              paper = resolved.paper_white_nits, cap = std::max(paper, resolved.peak_nits);
+  std::vector<float> pixels;
+  unsigned           w{}, h{};
+  auto               run = [&] {
+    pass.emissive_gain = emissive_gain(cfg.hdr);
+    check(r.submit(frame) && r.readback_rgba16f(*dest, w, h, pixels));
+    check(std::ranges::all_of(pixels, [](float v) { return std::isfinite(v) && v >= 0; }));
+    check(std::ranges::max(pixels) * 80 <= cap + .05f);
+  };
+  auto nit   = [&](unsigned i, unsigned channel = 0) { return pixels[4 * (4 * 96 + i * 16 + 8) + channel] * 80; };
+  pass.draws = {
+    rectangle(0, 0, 16, 8, 0xff050505),
+    rectangle(16, 0, 32, 8, 0xffffffff, {}, blend_mode::alpha),
+    rectangle(32, 0, 48, 8, 0xffcccccc, {}, blend_mode::add_rgb),
+    rectangle(48, 0, 64, 8, 0xffcc0000, {}, blend_mode::add_rgb),
+    rectangle(64, 0, 80, 8, 0xff00cc00, {}, blend_mode::add_rgb)
+  };
+  auto& sprite = pass.sprites.emplace_back();
+  sprite.blend = blend_mode::add_argb;
+  sprite.instances.push_back({.x = 80, .y = 0, .w = 16, .h = 8, .color = 0xff0000cc});
+  for (auto style: {hdr_style::danmaku_glow, hdr_style::vivid_arcade}) {
+    cfg.hdr.style  = style;
+    float previous = 0;
+    for (float boost: {0.f, 1.f, 2.f}) {
+      cfg.hdr.boost = boost;
+      run();
+      if (style == hdr_style::danmaku_glow) {
+        check(std::abs(nit(0) - paper * std::pow(5.f / 255, 2.2f)) < .001f);
+        check(std::abs(nit(1) - paper) < .3f);
+      }
+      check(nit(2) >= previous && (cap <= paper || boost < 1 || nit(2) > paper));
+      previous = nit(2);
+      for (unsigned i = 0; i < 3; ++i) check(std::abs(nit(3 + i, i) - nit(2)) < .4f);
+      std::println(
+        "HDR monitor={} style={} boost={} dark={} alpha={} add={} RGB={}/{}/{} cap={}",
+        monitor,
+        int(style),
+        boost,
+        nit(0),
+        nit(1),
+        nit(2),
+        nit(3),
+        nit(4, 1),
+        nit(5, 2),
+        cap
+      );
+    }
+  }
+  cfg.hdr.style = hdr_style::danmaku_glow;
+  pass.draws.push_back(rectangle(0, 0, 16, 8, 0xff666666));
+  pass.draws.push_back(rectangle(8, 0, 9, 8, 0xff808080));
+  run();
+  float edge = nit(0), light = nit(2);
+  cfg.aa         = present_aa::fxaa;
+  cfg.enable_cas = true;
+  run();
+  check(nit(0) > edge && nit(2) == light);
+  std::println("HDR edge {} -> {} nit, additive {} nit", edge, nit(0), light);
+  check(r.destroy_render_target(*dest) && r.destroy_render_target(*source));
+}
+
 auto hdr_samples(auto& r) -> void {
+  hdr_layers(r);
   using enum pixel_format;
   auto source = r.create_render_target({96, 8, false, 1, rgba16_float});
   auto dest   = r.create_render_target({96, 8, false, 1, rgba16_float});
@@ -1513,7 +1586,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   check(r.wait_for_frame().has_value());
   while (r.drain_retired_step()) {}
   auto const extra = r.telemetry();
-  check(extra.retired_resources == info.retired_resources + 6 && extra.pending_retirements == 0);
+  check(extra.retired_resources == info.retired_resources + 8 && extra.pending_retirements == 0);
   check(!extra.device_removed && extra.debug_error_count == 0);
   regression_checks(r, comparison_log);
 
@@ -1944,6 +2017,7 @@ auto check_present(hdr_mode mode = hdr_mode::off, gpu_preference adapter = gpu_p
     if (mode != hdr_mode::off) {
       check(bool(gpu.resize(352, 256)));
       auto state = gpu.telemetry();
+      if (!sync) hdr_layers(gpu);
       if (!state.display_hdr.hdr_active) check(state.active_hdr == hdr_output::sdr);
       std::println(
         "{} mode={} HDR={} encoding={} peak={} paper={}",

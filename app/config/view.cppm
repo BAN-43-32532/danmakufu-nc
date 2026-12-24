@@ -27,6 +27,7 @@ struct View {
   engine::presentation::WindowExtent   logical{640, 480}, display_bounds{3840, 2160};
   std::string                          window_preview{};
   std::array<bool, 10>                 window_enabled{};
+  std::vector<Rect>                    number_rects{};
   void*                                window_handle{};
   engine::graphics::DisplayHdrInfo     display{};
   engine::graphics::hdr_output         active_hdr{};
@@ -61,6 +62,7 @@ struct View {
   void effect(labels::Text const& text, char const* key, char const* strength);
   void device();
   void graphics();
+  void number(char const* key, int n, int low, int high, char const* unit);
   void balance_controls();
   void calibration(engine::presentation::Output* output);
   auto render_preview(engine::presentation::Output& output) -> bool;

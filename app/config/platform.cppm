@@ -2,6 +2,7 @@ export module dnc.config.platform;
 import std;
 
 export namespace desktop {
+[[nodiscard]] auto icon_mask() -> std::vector<std::uint8_t>;
 [[nodiscard]] auto launch() -> bool;
 [[noreturn]] void  invalid_arguments() noexcept;
 bool               emit_bytes(std::string_view text);

@@ -52,8 +52,23 @@ struct DisplayHdrInfo {
 struct HdrConfig {
   hdr_mode  mode{};
   hdr_style style{hdr_style::danmaku_glow};
-  float     paper_white_nits{200}, peak_nits{1000}, boost{1}, saturation{1}, ui_nits{200};
+  float     paper_white_nits{}, peak_nits{}, boost{1}, saturation{1}, ui_nits{200};
 };
+
+// Zero selects the monitor value. A headless renderer has no monitor.
+[[nodiscard]] constexpr auto resolve_hdr(HdrConfig h, DisplayHdrInfo const& display) noexcept -> HdrConfig {
+  if (h.paper_white_nits == 0.f)
+    h.paper_white_nits =
+      display.max_nits > 0 && display.sdr_white_nits > 0 ? std::clamp(display.sdr_white_nits, 80.f, 500.f) : 200.f;
+  if (h.peak_nits == 0.f) h.peak_nits = display.max_nits > 0 ? std::clamp(display.max_nits, 250.f, 4000.f) : 1000.f;
+  return h;
+}
+
+[[nodiscard]] constexpr auto emissive_gain(HdrConfig const& h) noexcept -> float {
+  if (h.style == hdr_style::danmaku_glow) return 1.f + .65f * h.boost;
+  if (h.style == hdr_style::vivid_arcade) return 1.f + h.boost;
+  return 1.f;
+}
 
 [[nodiscard]] auto query_display_hdr(void* native_window = nullptr) noexcept -> DisplayHdrInfo;
 // The first eight entries follow Woo. The rest describe extended compositing operations.
@@ -285,7 +300,7 @@ struct PresentConfig {
   float                     fxaa_strength{1.0f};
   HdrConfig                 hdr{};
   std::optional<hdr_output> output_override{};
-  bool                      calibration{};
+  float                     calibration_white_nits{};
 };
 
 struct PresentPass {
@@ -451,6 +466,7 @@ struct RenderPass {
   // A copy pass replaces the entire destination color plane. No draw, clear or depth operation.
   RenderTargetHandle         copy_source{};
   float                      ui_nits{};
+  float                      emissive_gain{1.f};
 };
 
 struct SubmissionTimes {
@@ -602,7 +618,7 @@ struct RetirementBacklog {
 
 struct FrameTelemetry {
   hdr_output     active_hdr{};
-  DisplayHdrInfo display_hdr{};
+  DisplayHdrInfo display_hdr{.max_nits = 0};
   std::size_t    spare_textures{}, spare_targets{};
   std::string    adapter_name;
   double         factory_ms{}, device_ms{}, builtin_ms{}, states_ms{};
@@ -1100,6 +1116,7 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
     auto* surface = backend.destination(pass.target);
     if (!surface) return std::unexpected(error::invalid_handle);
     auto const samples = surface->output().samples;
+    if (!(pass.emissive_gain >= 0 && pass.emissive_gain <= 3)) return std::unexpected(error::invalid_argument);
     if (pass.copy_source != RenderTargetHandle{}) {
       auto const* source = backend.find(pass.copy_source);
       if (!source || !pass.target.generation) return std::unexpected(error::invalid_handle);
@@ -1243,8 +1260,9 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
       hdr.style > hdr_style::cinema_soft
       || hdr.mode > hdr_mode::on
       || pass.config.output_override > hdr_output::hdr10_pq
-      || !(hdr.paper_white_nits >= 80 && hdr.paper_white_nits <= 500)
-      || !(hdr.peak_nits >= 250 && hdr.peak_nits <= 4000)
+      || !(hdr.paper_white_nits == 0 || (hdr.paper_white_nits >= 80 && hdr.paper_white_nits <= 500))
+      || !(hdr.peak_nits == 0 || (hdr.peak_nits >= 250 && hdr.peak_nits <= 4000))
+      || !(pass.config.calibration_white_nits >= 0 && pass.config.calibration_white_nits <= 500)
       || !(hdr.boost >= 0 && hdr.boost <= 2)
       || !(hdr.saturation >= 0.5f && hdr.saturation <= 1.5f)
       || !(hdr.ui_nits >= 80 && hdr.ui_nits <= 400)
@@ -1284,18 +1302,20 @@ constexpr auto target_format(hdr_output output) noexcept -> pixel_format {
                                         : pixel_format::rgba8_unorm;
 }
 
-inline void set_hdr(Constants& values, PresentConfig const& cfg, pixel_format format) {
-  auto const& h     = cfg.hdr;
+inline void set_hdr(Constants& values, PresentConfig const& cfg, pixel_format format, DisplayHdrInfo const& display) {
+  auto const h      = resolve_hdr(cfg.hdr, display);
   values.control[3] = std::to_underlying(cfg.output_override.value_or(encoding(format)));
   values.hdr_params = {
     h.paper_white_nits / 80.f, std::max(h.peak_nits, h.paper_white_nits) / 80.f, h.boost, h.saturation
   };
-  values.hdr_balance[0] = float(std::to_underlying(h.style));
-  values.hdr_balance[1] = h.ui_nits / 80.f;
-  values.hdr_balance[3] = cfg.calibration ? 1.f : 0.f;
+  values.hdr_balance = {
+    float(std::to_underlying(h.style)), h.ui_nits / 80.f, h.peak_nits / 80.f, cfg.calibration_white_nits / 80.f
+  };
 }
 
-inline void set_ui(Constants& values, RenderPass const& pass, pixel_format format) {
+inline void set_draw_light(Constants& values, RenderPass const& pass, pixel_format format, blend_mode blend) {
+  if (format == pixel_format::rgba16_float && (blend == blend_mode::add_rgb || blend == blend_mode::add_argb))
+    values.hdr_balance[0] = pass.emissive_gain;
   if (!pass.target.generation && pass.ui_nits > 0) {
     values.hdr_balance[1] = pass.ui_nits / 80.f;
     values.hdr_balance[2] = float(std::to_underlying(encoding(format)));

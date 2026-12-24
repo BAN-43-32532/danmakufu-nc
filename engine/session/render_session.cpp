@@ -299,9 +299,11 @@ auto RenderSession::pass(bool clearing) -> gfx::RenderPass& {
   p.clear.enabled       = false;
   p.clear_depth.enabled = false;
   p.target              = current;
-  p.viewport            = rect;
-  p.logical_width       = float(w);
-  p.logical_height      = float(h);
+  if (current == canvas && canvas_format_ == gfx::pixel_format::rgba16_float)
+    p.emissive_gain = gfx::emissive_gain(present.hdr);
+  p.viewport       = rect;
+  p.logical_width  = float(w);
+  p.logical_height = float(h);
   return p;
 }
 

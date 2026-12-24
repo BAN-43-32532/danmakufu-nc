@@ -1,5 +1,6 @@
 module dnc.config.view;
 import std;
+import dnc.config.platform;
 import dnc.vendor.imgui;
 import dnc.engine.graphics.imgui_host;
 
@@ -154,20 +155,36 @@ void View::flag(labels::Text const& text, char const* key) {
   if (gui::Checkbox(label(text), &on)) value = on ? "1" : "0";
 }
 
+void View::number(char const* key, int n, int low, int high, char const* unit) {
+  auto& value       = draft.graphics.at(key);
+  float input_width = std::ceil(gui::CalcTextSize("00000").x + 2 * gui::GetStyle().FramePadding.x);
+  float reserved    = input_width + gui::CalcTextSize("nit").x + 2 * gui::GetStyle().ItemSpacing.x + 2;
+  gui::PushID(key);
+  gui::SetNextItemWidth(-reserved);
+  if (gui::SliderInt("##slider", &n, low, high, "", ImGuiSliderFlags_AlwaysClamp)) value = std::to_string(n);
+  auto& items = calibrating ? calibration_rects : number_rects;
+  items.push_back(rect());
+  gui::SameLine();
+  gui::SetNextItemWidth(input_width);
+  // InputInt commits on focus loss. Enter also pins a typed value equal to the automatic reading.
+  int  typed = n;
+  bool enter =
+    gui::InputInt("##number", &typed, 0, 0, ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
+  if (enter || typed != n) value = std::to_string(std::clamp(typed, low, high));
+  items.push_back(rect());
+  gui::SameLine();
+  gui::TextUnformatted(unit);
+  items.push_back(rect());
+  gui::PopID();
+}
+
 void View::effect(labels::Text const& text, char const* key, char const* strength) {
   auto offset = gui::GetCursorPosX() + gui::GetContentRegionAvail().x * .43f;
   flag(text, key);
   gui::SameLine(offset);
-  gui::SetNextItemWidth(-62 * scale);
   gui::BeginDisabled(draft.graphics.at(key) != "1");
-  auto& value   = draft.graphics.at(strength);
-  int   percent = visual::parse_percent(value).value_or(0);
-  gui::PushID(key);
-  if (gui::SliderInt("##strength", &percent, 0, 100, "", ImGuiSliderFlags_NoInput)) value = std::to_string(percent);
-  gui::PopID();
+  number(strength, visual::parse_percent(draft.graphics.at(strength)).value_or(0), 0, 100, "%");
   gui::EndDisabled();
-  gui::SameLine();
-  gui::Text("%d%%", percent);
 }
 
 void View::graphics() {
@@ -241,15 +258,11 @@ void View::graphics() {
   choice("hdr_mode", labels::hdr_modes, visual::hdr_modes);
   if (draft.graphics.at("hdr_mode") == "on" && !display.hdr_active) gui::TextWrapped("%s", label(labels::hdr_fallback));
   gui::TextWrapped(
-    "HDR %s   %s   %s %.0f nit   %s %.0f nit",
+    "HDR %s   %s",
     label(labels::hdr_modes[display.hdr_active ? 2 : 0]),
     active_hdr == engine::graphics::hdr_output::scrgb      ? "scRGB"
     : active_hdr == engine::graphics::hdr_output::hdr10_pq ? "HDR10"
-                                                           : "SDR",
-    label(labels::light_labels[1]),
-    double(display.max_nits),
-    label(labels::light_labels[0]),
-    double(display.sdr_white_nits)
+                                                           : "SDR"
   );
   balance_controls();
   if (gui::Button(label(labels::detect))) detect_display();
@@ -270,20 +283,39 @@ void View::balance_controls() {
   field(label(labels::hdr_style));
   choice("hdr_style", labels::hdr_styles, visual::hdr_styles);
   if (calibrating) calibration_rects.push_back(rect());
+  auto h = engine::graphics::resolve_hdr(visual::make_present_config(draft.graphics).hdr, display);
   for (std::size_t i = 0; i < std::size(visual::light_settings); ++i) {
     auto  setting = visual::light_settings[i];
     auto& value   = draft.graphics.at(setting.key);
-    int   n       = visual::light_value(setting, value).value_or(setting.min);
-    field(label(labels::light_labels[i]));
-    gui::PushID(setting.key);
-    if (
-      gui::SliderInt(
-        "##value", &n, setting.min, setting.max, i == 2 || i == 3 ? "%d%%" : "%d nit", ImGuiSliderFlags_NoInput
-      )
-    )
-      value = std::to_string(n);
-    gui::PopID();
-    if (calibrating) calibration_rects.push_back(rect());
+    int   n = visual::light_value(setting, value).value_or(int(std::lround(i == 0 ? h.paper_white_nits : h.peak_nits)));
+    std::string title = label(labels::light_labels[i]);
+    if (value == "auto") title += std::format(" ({})", label(labels::automatic));
+    if (gui::CalcTextSize(title.c_str()).x + gui::GetStyle().ItemSpacing.x > gui::GetContentRegionAvail().x * .43f)
+      gui::TextUnformatted(title.c_str());
+    else field(title.c_str());
+    gui::BeginDisabled(
+      i == 2
+      && (h.style == engine::graphics::hdr_style::accurate || h.style == engine::graphics::hdr_style::cinema_soft)
+    );
+    number(setting.key, n, setting.min, setting.max, i == 2 || i == 3 ? "%" : "nit");
+    gui::EndDisabled();
+  }
+  if (gui::Button(label(labels::automatic))) {
+    draft.graphics["hdr_paper_white"] = "auto";
+    draft.graphics["hdr_peak_nits"]   = "auto";
+  }
+  if (calibrating) calibration_rects.push_back(rect());
+  gui::SameLine();
+  auto paper = std::lround(display.sdr_white_nits), peak = std::lround(display.max_nits);
+  auto hint = std::vformat(label(labels::anchors), std::make_format_args(paper, peak));
+  gui::TextWrapped("%s", hint.c_str());
+  if (calibrating) calibration_rects.push_back(rect());
+  auto manual = visual::light_value(visual::light_settings[1], draft.graphics.at("hdr_peak_nits"));
+  if (manual && display.hdr_active && float(*manual) > display.max_nits) {
+    auto warning = std::vformat(label(labels::clipping), std::make_format_args(peak));
+    gui::PushStyleColor(ImGuiCol_Text, color(palette.accent));
+    gui::TextWrapped("%s", warning.c_str());
+    gui::PopStyleColor();
   }
 }
 
@@ -298,82 +330,28 @@ auto View::render_preview(visual::Output& output) -> bool {
       preview_target = *destination;
       auto texture   = gpu.render_target_texture(preview_target);
       if (!texture) return false;
-      encoded = *texture;
-      std::array<std::uint32_t, 16 * 16> orb{};
-      for (unsigned y = 0; y < 16; ++y)
-        for (unsigned x = 0; x < 16; ++x) {
-          float r         = std::hypot(float(x) - 7.5f, float(y) - 7.5f);
-          auto  alpha     = unsigned(std::clamp(8.f - r, 0.f, 1.f) * 255);
-          orb[y * 16 + x] = (alpha << 24) | (r < 3 ? 0xffffffu : r < 5 ? 0xffed80u : 0xff5020u);
-        }
-      auto image = gpu.create_texture(16, 16, gfx::pixel_format::rgba8_unorm, std::as_bytes(std::span(orb)));
+      encoded   = *texture;
+      auto mask = icon_mask();
+      if (mask.empty()) return false;
+      auto image = gpu.create_texture(256, 256, gfx::pixel_format::r8_unorm, std::as_bytes(std::span(mask)));
       if (!image) return false;
       sprite = *image;
     }
     gfx::RenderFrame frame;
     auto&            pass = frame.passes.emplace_back();
     pass.target           = scene;
-    pass.clear.color      = {0.015f, 0.02f, 0.04f, 1};
-    auto& patches         = pass.sprites.emplace_back();
-    patches.blend         = gfx::blend_mode::opaque;
-    auto patch            = [&](float x, float y, float w, float h, unsigned level) {
-      patches.instances.push_back({.x = x, .y = y, .w = w, .h = h, .color = 0xff000000u | level * 0x010101u});
-    };
-    patch(8, 8, 240, 152, 255);
-    for (unsigned i = 0; i < 3; ++i) {
-      auto x = 20 + float(i) * 76;
-      patch(x, 36, 60, 96, 32);
-      patch(x + 4, 40, 52, 88, 235 + 10 * i);
-      patch(x + 26, 52, 8, 64, 255);
-    }
-    patch(264, 8, 240, 82, 255);
-    patch(380, 44, 6, 6, 0);
-    // Match the UI reference patch to the same 80 nit scRGB unit used by the overlay.
-    patch(432, 24, 56, 50, 255);
-    for (unsigned i = 1; i <= 5; ++i) patch(264 + float(i - 1) * 48, 98, 46, 62, (255 * i + 10) / 20);
-    patch(284, 126, 4, 4, 255);
-    auto& normal   = pass.sprites.emplace_back();
-    normal.texture = sprite;
-    normal.sampler = gfx::resolve_sprite_sampler(visual::make_sprite_filter(draft.graphics), true);
-    for (unsigned i = 0; i < 7; ++i)
-      normal.instances.push_back(
-        {.x = 528 + float(i) * 33, .y = 12 + float(i % 2) * 9, .w = 29, .h = 29, .mode = gfx::sprite_mode::texture}
+    auto& logos           = pass.sprites.emplace_back();
+    logos.texture         = sprite;
+    logos.blend           = gfx::blend_mode::opaque;
+    logos.sampler         = gfx::sampler_mode::linear_clamp;
+    for (unsigned i = 0; i < 3; ++i)
+      logos.instances.push_back(
+        {.x = 56 + 256 * float(i), .y = 12, .w = 144, .h = 144, .mode = gfx::sprite_mode::texture}
       );
-    auto& halos   = pass.sprites.emplace_back();
-    halos.texture = sprite;
-    halos.sampler = gfx::resolve_sprite_sampler(visual::make_sprite_filter(draft.graphics), true);
-    halos.blend   = gfx::blend_mode::add_argb;
-    for (unsigned i = 0; i < 5; ++i) {
-      float x = 548 + float(i) * 45;
-      float y = 74 + float(i % 2) * 14;
-      for (unsigned layer = 0; layer < 3; ++layer) {
-        float r = 22.f - 6.f * float(layer);
-        halos.instances.push_back(
-          {.x = x - r, .y = y - r, .w = r * 2, .h = r * 2, .color = 0x75ffa0ff, .mode = gfx::sprite_mode::texture}
-        );
-      }
-    }
-    auto& glow = pass.sprites.emplace_back();
-    glow.blend = gfx::blend_mode::add_rgb;
-    for (unsigned i = 0; i < 4; ++i) {
-      float d = 12.f / float(1 + i);
-      glow.instances.push_back(
-        {.x = 522, .y = 135 - d, .w = 236, .h = d * 2, .color = i < 2 ? 0xff1854bbu : 0xffa4cdffu}
-      );
-      for (unsigned j = 0; j < 5; ++j) {
-        auto x = 548 + float(j) * 45;
-        auto y = 74 + float(j % 2) * 14;
-        glow.instances.push_back(
-          {.x = x - d, .y = y - d, .w = d * 2, .h = d * 2, .angle_rad = 0.f, .color = i < 2 ? 0xffb82870u : 0xffffdcbeu}
-        );
-      }
-    }
-    auto config            = visual::make_present_config(draft.graphics);
-    config.filter          = gfx::present_filter::compat_bilinear;
-    config.aa              = gfx::present_aa::none;
-    config.enable_cas      = false;
-    config.output_override = active_hdr;
-    config.calibration     = true;
+    gfx::PresentConfig config;
+    config.hdr                    = gfx::resolve_hdr(visual::make_present_config(draft.graphics).hdr, display);
+    config.output_override        = active_hdr;
+    config.calibration_white_nits = display.sdr_white_nits;
     frame.presents.push_back({scene, preview_target, config});
     return bool(gpu.submit(frame));
   });
@@ -384,7 +362,7 @@ void View::calibration(visual::Output* output) {
   if (std::exchange(open_calibration, false)) gui::OpenPopup("##calibration");
   if (!gui::IsPopupOpen("##calibration")) return;
   auto   screen = gui::GetIO().DisplaySize;
-  ImVec2 size{std::min(screen.x - 16 * scale, 820 * scale), std::min(screen.y - 16 * scale, 590 * scale)};
+  ImVec2 size{std::min(screen.x - 16 * scale, 820 * scale), std::min(screen.y - 16 * scale, 620 * scale)};
   gui::SetNextWindowPos({(screen.x - size.x) / 2, (screen.y - size.y) / 2});
   gui::SetNextWindowSize(size);
   if (!gui::BeginPopupModal(
@@ -401,31 +379,39 @@ void View::calibration(visual::Output* output) {
     : active_hdr == engine::graphics::hdr_output::hdr10_pq ? "HDR10"
                                                            : "SDR"
   );
+  auto& spacing          = gui::GetStyle().ItemSpacing.y;
+  auto  original_spacing = spacing;
+  if (size.y < 580 * scale) spacing = std::min(spacing, 3.f * scale);
   if (gui::BeginChild("##balance", {0, -gui::GetFrameHeightWithSpacing()})) {
-    float width = gui::GetContentRegionAvail().x;
-    float left  = gui::GetCursorPosX();
+    auto  area = gui::GetContentRegionAvail();
+    float available =
+      area.y - gui::CalcTextSize("A").y - gui::GetStyle().ItemSpacing.y - 9 * gui::GetFrameHeightWithSpacing();
+    float image_width = std::min(area.x, std::max(96 * scale, available) * 768 / 168);
+    float left        = gui::GetCursorPosX() + (area.x - image_width) / 2;
     for (unsigned i = 0; i < 3; ++i) {
-      if (i) gui::SameLine(left + width * float(i) / 3);
-      gui::TextUnformatted(label(labels::cards[i]));
+      auto  title_text = label(labels::cards[i]);
+      float x          = left + image_width * (float(i) + .5f) / 3 - gui::CalcTextSize(title_text).x / 2;
+      if (i) gui::SameLine(x);
+      else gui::SetCursorPosX(x);
+      gui::TextUnformatted(title_text);
       calibration_rects.push_back(rect());
     }
     if (output && !preview_failed) {
       preview_failed = !render_preview(*output);
       if (!preview_failed) {
-        float available = gui::GetContentRegionAvail().y - 8 * gui::GetFrameHeightWithSpacing();
-        gui::Image(
-          std::bit_cast<ImTextureID>(encoded),
-          {width, std::clamp(available, 72 * scale, std::max(72 * scale, width * 168 / 768))}
-        );
+        gui::SetCursorPosX(left);
+        gui::Image(std::bit_cast<ImTextureID>(encoded), {image_width, image_width * 168 / 768});
         calibration_rects.push_back(rect());
       }
     }
-    field(label(labels::graphics[5]));
-    choice("sprite_filter", labels::sampling, sampling);
+    gui::TextWrapped(
+      "%s", label(active_hdr == engine::graphics::hdr_output::sdr ? labels::sdr_preview : labels::calibrate_peak)
+    );
     calibration_rects.push_back(rect());
     balance_controls();
   }
   gui::EndChild();
+  spacing = original_spacing;
   if (gui::Button(label(labels::close_panel), {114 * scale, 0})) gui::CloseCurrentPopup();
   calibration_rects.push_back(rect());
   calibrating = false;
@@ -603,6 +589,7 @@ auto View::footer(FooterMetrics const& layout) -> Action {
 }
 
 auto View::draw(visual::Output* output) -> Action {
+  number_rects.clear();
   gui::SetNextWindowPos({0, 0});
   gui::SetNextWindowSize(gui::GetIO().DisplaySize);
   gui::Begin(
