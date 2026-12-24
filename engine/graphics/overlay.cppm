@@ -45,7 +45,7 @@ class Overlay {
   log::FileLog*              file_{};  // Owned by the enclosing engine context.
   log::SinkId                sink_id_{};
   std::string                version_;
-  bool                       visible_{}, info_{}, hide_cursor_{};
+  bool                       visible_{}, text_input_{}, info_{}, hide_cursor_{};
   Stats                      stats_;
   config_ui::ThemeMode       theme_{config_ui::ThemeMode::light};
 
@@ -58,6 +58,8 @@ class Overlay {
   void set_theme(config_ui::ThemeMode mode) noexcept;
 
   auto visible() const noexcept -> bool { return visible_; }
+
+  [[nodiscard]] auto wants_text_input() const noexcept -> bool { return visible_ && text_input_; }
 
   auto wants_info() const noexcept -> bool { return visible_ && info_; }
 

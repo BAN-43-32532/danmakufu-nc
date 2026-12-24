@@ -412,6 +412,17 @@ auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {
     if (!state || !event) return SDL_APP_CONTINUE;
     auto& session = *static_cast<Session*>(state);
     auto* app     = session.app.get();
+    bool const focus_change =
+      event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SDL_EVENT_WINDOW_FOCUS_GAINED;
+    if (focus_change) {
+      auto* window = SDL_GetWindowFromID(event->window.windowID);
+      if (
+        !window
+        || SDL_GetPointerProperty(SDL_GetWindowProperties(window), sdl::prop_window_win32_hwnd_pointer, nullptr)
+             != session.core.window.native_handle()
+      )
+        return SDL_APP_CONTINUE;
+    }
     if (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return SDL_APP_SUCCESS;
     if (!app || app->headless) return SDL_APP_CONTINUE;
     auto* fps = &app->timing;
@@ -457,7 +468,12 @@ auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {
     }
     if (event->type == SDL_EVENT_SYSTEM_THEME_CHANGED) apply_window_theme(session.core, session.theme_preference);
     if (!session.core.overlay.event(*event)) session.core.input.consume(*event, session.core.pads);
-    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SDL_EVENT_WINDOW_FOCUS_GAINED) fps->reset();
+    if (focus_change) {
+      session.core.window.set_ime_focus(event->type == SDL_EVENT_WINDOW_FOCUS_GAINED);
+      fps->reset();
+    }
+    if (event->type == SDL_EVENT_KEY_DOWN && event->key.scancode == SDL_SCANCODE_F3)
+      session.core.window.set_ime_text_input(session.core.overlay.wants_text_input());
     return SDL_APP_CONTINUE;
   });
 }
@@ -474,7 +490,9 @@ auto executor::iterate(void* state) -> SDL_AppResult {
     ~FrameGuard() { running = false; }
   } guard{active};
 
-  auto* app = static_cast<Session*>(state)->app.get();
+  auto& host = *static_cast<Session*>(state);
+  auto& core = host.core;
+  auto* app  = host.app.get();
   return guarded([&] {
     if (!app->headless) {
       auto* fps     = &app->timing;
@@ -493,8 +511,6 @@ auto executor::iterate(void* state) -> SDL_AppResult {
       auto*         meter   = app->sampling ? telemetry::Profile::get() : nullptr;
       auto          stamp   = [&] { return meter ? meter->sample() : std::int64_t{}; };
       auto          slot    = stamp();
-      auto&         host    = *static_cast<Session*>(state);
-      auto&         core    = host.core;
       auto*         gfx     = app;
       auto&         session = gfx->graphics;
       app->sync_display_hz  = app->backend_request.vsync ? core.metrics.rate.hz : 0;
@@ -540,7 +556,9 @@ auto executor::iterate(void* state) -> SDL_AppResult {
       }
       if (!focused()) return SDL_APP_CONTINUE;
     }
-    if (app->iterate()) return SDL_APP_CONTINUE;
+    auto const running = app->iterate();
+    if (!app->headless) core.window.set_ime_text_input(core.overlay.wants_text_input());
+    if (running) return SDL_APP_CONTINUE;
     return (app->headless || app->sampling) && app->exit_code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
   });
 }

@@ -271,16 +271,13 @@ void Overlay::set_theme(config_ui::ThemeMode mode) noexcept {
 void Overlay::show(bool open) {
   if (!ring_ || visible_ == open) return;
   visible_ = open;
+  text_input_ = false;
   if (visible_ && !state_) state_ = std::make_unique<State>();
   state_->host.activate();
   if (!visible_) {
     gui::GetIO().ClearEventsQueue();
     gui::GetIO().ClearInputKeys();
     gui::GetIO().ClearInputMouse();
-  }
-  if (auto* window = SDL_GetKeyboardFocus()) {
-    if (visible_) SDL_StartTextInput(window);
-    else SDL_StopTextInput(window);
   }
   if (hide_cursor_) {
     if (open) SDL_ShowCursor();
@@ -306,8 +303,6 @@ auto Overlay::event(SDL_Event const& e) -> bool {
     return true;
   }
   if (!visible_) return false;
-  if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
-    if (auto* window = SDL_GetWindowFromID(e.window.windowID)) SDL_StartTextInput(window);
   return state_->host.event(e);
 }
 
@@ -361,6 +356,8 @@ auto Overlay::render(
     show(false);
     return {};
   }
-  return s.host.submit(output, stats_, target, ui_nits);
+  auto result = s.host.submit(output, stats_, target, ui_nits);
+  text_input_ = gui::GetIO().WantTextInput;
+  return result;
 }
 }  // namespace engine::overlay

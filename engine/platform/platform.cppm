@@ -202,6 +202,14 @@ struct WindowMetrics {
   DisplayRate rate{60, 1};
 };
 
+struct ImePolicy {
+  bool disabled{}, focused{}, text_input{};
+
+  [[nodiscard]] constexpr auto suppress() const noexcept -> bool { return focused && disabled && !text_input; }
+
+  [[nodiscard]] constexpr auto start_text() const noexcept -> bool { return focused && text_input; }
+};
+
 class Window {
  public:
   Window();
@@ -209,6 +217,9 @@ class Window {
   auto operator=(Window&&) noexcept -> Window&;
   ~Window();
   auto               open(WindowConfig const& config) -> status;
+  auto               set_ime_policy(bool disable_ime) noexcept -> void;
+  auto               set_ime_focus(bool focused) noexcept -> void;
+  auto               set_ime_text_input(bool active) noexcept -> void;
   auto               set_ime_enabled(bool enabled) noexcept -> void;
   [[nodiscard]] auto ime_enabled() const noexcept -> bool;
   auto               show() -> status;

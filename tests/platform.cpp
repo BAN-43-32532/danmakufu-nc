@@ -564,6 +564,16 @@ auto main(int argc, char** argv) -> int {
     check(window.open({.title = "dnh platform", .width = 854, .height = 480, .disable_ime = true}).has_value());
     auto hwnd = static_cast<HWND>(window.native_handle());
     check(hwnd && IsWindow(hwnd) && !IsWindowVisible(hwnd));
+    check(window.ime_enabled());
+    window.set_ime_focus(true);
+    check(!window.ime_enabled() && !ImmGetContext(hwnd));
+    window.set_ime_focus(false);
+    auto restored = ImmGetContext(hwnd);
+    check(window.ime_enabled() && restored && ImmReleaseContext(hwnd, restored));
+    window.set_ime_focus(true);
+    window.set_ime_text_input(true);
+    check(window.ime_enabled());
+    window.set_ime_text_input(false);
     check(!window.ime_enabled() && !ImmGetContext(hwnd));
     for (int i = 0; i < 2; ++i) {
       window.set_ime_enabled(true);
@@ -591,6 +601,17 @@ auto main(int argc, char** argv) -> int {
   if (argc == 2 && std::string_view{argv[1]} == "--gamepad") {
     gamepad();
     return 0;
+  }
+  for (bool disabled: {true, false}) {
+    ImePolicy ime{.disabled = disabled};
+    for (bool focused: {true, false, true}) {
+      ime.focused = focused;
+      for (bool active: {false, true, false}) {
+        ime.text_input = active;
+        check(ime.suppress() == (disabled && focused && !active));
+        check(ime.start_text() == (focused && active));
+      }
+    }
   }
   configuration();
   timing();

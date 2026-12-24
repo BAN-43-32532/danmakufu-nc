@@ -42,26 +42,34 @@ void title_bar(void* owner, bool dark) noexcept {
 struct Window::Impl {
   SDL_Window* window{};
   bool        video{};
-  bool        ime_enabled{true};
+  ImePolicy   ime;
+  bool        text_started{};
 #ifdef _WIN32
   HWND            hwnd{};
   HMODULE         tsf{};
   ITfThreadMgr*   manager{};
   ITfDocumentMgr* previous{};
-  bool            initialized{}, detached{};
+  bool            com_initialized{}, detached{}, imm_disabled{};
 
   void detach_focus() noexcept {
-    if (!initialized) {
-      if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return;
-      initialized = true;
-      tsf         = LoadLibraryExW(L"msctf.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-      if (!tsf) return;
-      auto const entry = GetProcAddress(tsf, "TF_CreateThreadMgr");
-      if (!entry) return;
-      // The system export uses the SDK signature, not FARPROC's parameter list.
-      auto const address = std::bit_cast<std::uintptr_t>(entry);
-      auto const create  = std::bit_cast<decltype(&TF_CreateThreadMgr)>(address);
-      if (FAILED(create(&manager))) return;
+    if (!tsf) {
+      auto const result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+      com_initialized   = result == S_OK || result == S_FALSE;
+      if (!com_initialized && result != RPC_E_CHANGED_MODE) return;
+      tsf = LoadLibraryExW(L"msctf.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+      if (!tsf) {
+        if (com_initialized) CoUninitialize();
+        com_initialized = false;
+        return;
+      }
+    }
+    if (!manager) {
+      auto acquire = [&](char const* name) {
+        auto const address = std::bit_cast<std::uintptr_t>(GetProcAddress(tsf, name));
+        auto const get     = std::bit_cast<decltype(&TF_CreateThreadMgr)>(address);
+        return get && SUCCEEDED(get(&manager)) && manager;
+      };
+      if (!acquire("TF_GetThreadMgr") && !acquire("TF_CreateThreadMgr")) return;
     }
     // A null previous document can also be a successful association.
     if (manager && !detached) detached = SUCCEEDED(manager->AssociateFocus(hwnd, nullptr, &previous));
@@ -79,14 +87,48 @@ struct Window::Impl {
   }
 #endif
 
-  ~Impl() {
+  void sync_ime() noexcept {
+    if (!ime.start_text()) {
 #ifdef _WIN32
-    if (!ime_enabled) ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
-    restore_focus();
+      auto has_context = [&] {
+        auto context = ImmGetContext(hwnd);
+        if (context) ImmReleaseContext(hwnd, context);
+        return context != nullptr;
+      };
+      bool const associated = text_started && has_context();
+#endif
+      SDL_StopTextInput(window);
+#ifdef _WIN32
+      // SDL may disassociate the main HWND when this instance stops text input.
+      if (associated && !has_context()) imm_disabled = true;
+#endif
+      text_started = false;
+    }
+#ifdef _WIN32
+    if (ime.suppress()) {
+      if (!imm_disabled) {
+        if (auto context = ImmGetContext(hwnd)) {
+          ImmReleaseContext(hwnd, context);
+          imm_disabled = ImmAssociateContextEx(hwnd, nullptr, 0) != 0;
+        }
+      }
+      detach_focus();
+    } else {
+      if (imm_disabled && ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT)) imm_disabled = false;
+      restore_focus();
+    }
+#endif
+    if (ime.start_text() && !text_started) text_started = SDL_StartTextInput(window);
+  }
+
+  ~Impl() {
+    ime = {};
+    if (window) sync_ime();
+#ifdef _WIN32
     if (previous) previous->Release();
     if (manager) manager->Release();
     if (tsf) FreeLibrary(tsf);
-    if (initialized) CoUninitialize();
+    if (com_initialized) CoUninitialize();
 #endif
     if (window) SDL_DestroyWindow(window);
     if (video) SDL_QuitSubSystem(sdl::init_video);
@@ -130,25 +172,30 @@ auto Window::open(WindowConfig const& config) -> status {
 #ifdef _WIN32
   impl_->hwnd = static_cast<HWND>(native_handle());
 #endif
-  if (config.disable_ime) set_ime_enabled(false);
+  impl_->ime = {.disabled = config.disable_ime, .focused = SDL_GetKeyboardFocus() == impl_->window};
+  impl_->sync_ime();
   return {};
 }
 
-auto Window::set_ime_enabled(bool enabled) noexcept -> void {
-  if (!impl_ || impl_->ime_enabled == enabled) return;
-  if (!enabled) SDL_StopTextInput(impl_->window);
-#ifdef _WIN32
-  ImmAssociateContextEx(impl_->hwnd, nullptr, enabled ? IACE_DEFAULT : 0);
-  if (enabled) impl_->restore_focus();
-  else impl_->detach_focus();
-#endif
-  impl_->ime_enabled = enabled;
+auto Window::set_ime_policy(bool disable_ime) noexcept -> void {
+  if (impl_ && std::exchange(impl_->ime.disabled, disable_ime) != disable_ime) impl_->sync_ime();
 }
 
-auto Window::ime_enabled() const noexcept -> bool { return !impl_ || impl_->ime_enabled; }
+auto Window::set_ime_focus(bool focused) noexcept -> void {
+  if (impl_ && std::exchange(impl_->ime.focused, focused) != focused) impl_->sync_ime();
+}
+
+auto Window::set_ime_text_input(bool active) noexcept -> void {
+  if (impl_ && std::exchange(impl_->ime.text_input, active) != active) impl_->sync_ime();
+}
+
+auto Window::set_ime_enabled(bool enabled) noexcept -> void { set_ime_policy(!enabled); }
+
+auto Window::ime_enabled() const noexcept -> bool { return !impl_ || !impl_->ime.suppress(); }
 
 auto Window::show() -> status {
   if (!impl_ || !SDL_ShowWindow(impl_->window)) return std::unexpected(error::platform_unavailable);
+  set_ime_focus(SDL_GetKeyboardFocus() == impl_->window);
   return {};
 }
 
