@@ -226,13 +226,39 @@ struct Device: vk::Instance {
     q.queueFamilyIndex         = family;
     q.queueCount               = 1;
     q.pQueuePriorities         = &priority;
-    constexpr auto extension   = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    // Custom pixel effects can consume a subset of the shared vertex shader outputs.
+    std::vector<char const*> extensions;
+    if (surface) extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    auto maintenance =
+      info<VkPhysicalDeviceMaintenance4Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES);
+    PFN_vkEnumerateDeviceExtensionProperties enumerate{};
+    PFN_vkGetPhysicalDeviceFeatures2         query_features{};
+    std::uint32_t                            count{};
+    if (
+      load(enumerate, "vkEnumerateDeviceExtensionProperties")
+      && load(query_features, "vkGetPhysicalDeviceFeatures2")
+      && enumerate(physical, nullptr, &count, nullptr) == VK_SUCCESS
+    ) {
+      std::vector<VkExtensionProperties> available(count);
+      if (
+        enumerate(physical, nullptr, &count, available.data()) == VK_SUCCESS
+        && std::ranges::any_of(available, [](auto const& ext) {
+        return std::string_view{ext.extensionName} == VK_KHR_MAINTENANCE_4_EXTENSION_NAME;
+      })
+      ) {
+        auto supported  = info<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
+        supported.pNext = &maintenance;
+        query_features(physical, &supported);
+        if (maintenance.maintenance4) extensions.push_back(VK_KHR_MAINTENANCE_4_EXTENSION_NAME);
+      }
+    }
     auto           ci          = info<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO);
     ci.queueCreateInfoCount    = 1;
     ci.pQueueCreateInfos       = &q;
     ci.pEnabledFeatures        = &features;
-    ci.enabledExtensionCount   = surface ? 1u : 0u;
-    ci.ppEnabledExtensionNames = surface ? &extension : nullptr;
+    ci.enabledExtensionCount   = static_cast<unsigned>(extensions.size());
+    ci.ppEnabledExtensionNames = extensions.data();
+    if (maintenance.maintenance4) ci.pNext = &maintenance;
     if (!check(create_device(physical, &ci, nullptr, &device))) return false;
     auto const entry = [&](auto& fn, char const* name) {
       fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(get_device_proc_addr(device, name));
