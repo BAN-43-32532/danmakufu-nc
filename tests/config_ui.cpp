@@ -483,7 +483,8 @@ auto main(int argc, char** argv) -> int {
             host.begin({w, h, 1});
             if (i == 0 && tab == ConfigTab::device && lang == "en") translations();
             check(view.draw() == desktop::Action::none);
-            if (pixels_needed && i == 2) check(bool(host.submit(output, stats, *target)) && stats.draws);
+            if (pixels_needed && i == 2)
+              check(bool(host.submit(output, stats, *target)) && stats.draws && stats.passes == 1);
             else gui::EndFrame();
           }
           if (!pixels_needed) continue;
@@ -665,7 +666,8 @@ auto main(int argc, char** argv) -> int {
   auto  render                       = [&](int w, int h, graphics::RenderTargetHandle target = {}) {
     host.begin({w, h, 1});
     check(view.draw(target.generation ? &output : nullptr) == desktop::Action::none && !view.preview_failed);
-    if (target.generation) check(bool(host.submit(output, stats, target, view.ui_nits(), view.encoded)));
+    if (target.generation)
+      check(bool(host.submit(output, stats, target, view.ui_nits(), view.encoded)) && stats.passes == 1);
     else gui::EndFrame();
   };
   auto inspect = [&](int w, int h, graphics::RenderTargetHandle target, unsigned step) {

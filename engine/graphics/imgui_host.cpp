@@ -139,42 +139,50 @@ auto upload(ImDrawData& data, auto& gpu, bool rebuilt, Stats& stats) -> status {
   return {};
 }
 
-// The viewport supplies the hardware clip. Express pixel coordinates relative to its origin.
-auto convert(ImDrawData const& data, int width, int height, gfx::RenderTargetHandle target) -> gfx::RenderFrame {
-  gfx::RenderFrame frame;
-  for (auto const* list: data.CmdLists)
+static_assert(sizeof(ImDrawIdx) == sizeof(std::uint16_t));
+
+// Draw lists and their indices remain valid until the synchronous submit returns.
+void convert(
+  ImDrawData const&           data,
+  std::vector<gfx::Vertex2d>& vertices,
+  gfx::RenderPass&            pass,
+  gfx::TextureHandle          encoded
+) {
+  vertices.clear();
+  vertices.reserve(data.TotalVtxCount);
+  pass.draws.clear();
+  for (auto const* list: data.CmdLists) {
+    auto const base = vertices.size();
+    for (auto const& v: list->VtxBuffer) {
+      auto const c = v.col;
+      vertices.push_back(
+        {v.pos.x - data.DisplayPos.x,
+         v.pos.y - data.DisplayPos.y,
+         0,
+         v.uv.x,
+         v.uv.y,
+         (c & 0xff00ff00u) | ((c & 255u) << 16u) | ((c >> 16u) & 255u)}
+      );
+    }
+    auto const stream = std::span(vertices).subspan(base);
     for (auto const& cmd: list->CmdBuffer) {
       if (cmd.UserCallback || !cmd.ElemCount) continue;
       auto const& clip = cmd.ClipRect;
       int         x = std::max(0, int(clip.x - data.DisplayPos.x)), y = std::max(0, int(clip.y - data.DisplayPos.y));
-      int         right  = std::min(width, int(clip.z - data.DisplayPos.x)),
-                  bottom = std::min(height, int(clip.w - data.DisplayPos.y));
+      int         right  = std::min(pass.viewport.right, int(clip.z - data.DisplayPos.x)),
+                  bottom = std::min(pass.viewport.bottom, int(clip.w - data.DisplayPos.y));
       if (x >= right || y >= bottom) continue;
-      auto& pass          = frame.passes.emplace_back();
-      pass.target         = target;
-      pass.clear.enabled  = false;
-      pass.viewport       = {x, y, right, bottom};
-      pass.logical_width  = float(right - x);
-      pass.logical_height = float(bottom - y);
-      auto& draw          = pass.draws.emplace_back();
-      draw.texture        = std::bit_cast<gfx::TextureHandle>(cmd.GetTexID());
-      draw.blend          = gfx::blend_mode::alpha;
-      draw.sampler        = gfx::sampler_mode::linear_clamp;
-      draw.vertices.reserve(cmd.ElemCount);
-      for (unsigned i = 0; i < cmd.ElemCount; ++i) {
-        auto const& v = list->VtxBuffer[int(cmd.VtxOffset + list->IdxBuffer[int(cmd.IdxOffset + i)])];
-        auto        c = v.col;
-        draw.vertices.push_back(
-          {v.pos.x - data.DisplayPos.x - float(x),
-           v.pos.y - data.DisplayPos.y - float(y),
-           0,
-           v.uv.x,
-           v.uv.y,
-           (c & 0xff00ff00u) | ((c & 255u) << 16u) | ((c >> 16u) & 255u)}
-        );
-      }
+      auto& draw       = pass.draws.emplace_back();
+      draw.texture     = std::bit_cast<gfx::TextureHandle>(cmd.GetTexID());
+      draw.blend       = gfx::blend_mode::alpha;
+      draw.sampler     = gfx::sampler_mode::linear_clamp;
+      draw.scratch     = stream;
+      draw.indices     = {list->IdxBuffer.Data + cmd.IdxOffset, cmd.ElemCount};
+      draw.base_vertex = static_cast<std::int32_t>(cmd.VtxOffset);
+      draw.scissor     = {x, y, right, bottom};
+      draw.pre_encoded = encoded.generation && draw.texture == encoded;
     }
-  return frame;
+  }
 }
 }  // namespace
 
@@ -183,6 +191,8 @@ struct Host::State {
   Clock::time_point last    = Clock::now();
   std::uint64_t     generation{};
   std::string       clipboard;
+  std::vector<gfx::Vertex2d> vertices;
+  gfx::RenderFrame           frame;
   int               width{}, height{};
   float             mouse_scale{1};
 
@@ -314,11 +324,20 @@ auto Host::submit(
     auto updated = upload(data, gpu, s.generation != output.generation(), stats);
     if (!updated) return updated;
     s.generation = output.generation();
-    auto frame   = convert(data, s.width, s.height, target);
-    for (auto& pass: frame.passes)
-      if (pass.draws.front().texture != encoded) pass.ui_nits = ui_nits;
-    stats.draws = frame.passes.size();
-    if (frame.passes.empty()) return {};
+    auto& frame  = s.frame;
+    if (frame.passes.empty()) frame.passes.emplace_back();
+    auto& pass          = frame.passes.front();
+    pass.target         = target;
+    pass.clear.enabled  = false;
+    pass.viewport       = {0, 0, s.width, s.height};
+    pass.logical_width  = float(s.width);
+    pass.logical_height = float(s.height);
+    pass.ui_nits        = ui_nits;
+    convert(data, s.vertices, pass, encoded);
+    stats.draws = pass.draws.size();
+    if (!stats.draws) frame.passes.clear();
+    stats.passes = frame.passes.size();
+    if (!stats.passes) return {};
     return gpu.submit(frame);
   });
 }

@@ -12,7 +12,7 @@ void               apply_theme(config_ui::ThemeMode mode, float dpi);
 
 struct Stats {
   std::uint64_t frames{}, uploads{};
-  std::size_t   draws{}, filtered{};
+  std::size_t   draws{}, filtered{}, passes{};
 };
 
 struct Display {

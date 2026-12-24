@@ -6,6 +6,7 @@ export module dnc.vendor.imgui;
 export inline constexpr ImTextureID invalid_texture_id = ImTextureID_Invalid;
 
 export using ::ImDrawData;
+export using ::ImDrawIdx;
 export using ::ImFontConfig;
 export using ::ImGuiBackendFlags_RendererHasTextures;
 export using ::ImGuiBackendFlags_RendererHasVtxOffset;

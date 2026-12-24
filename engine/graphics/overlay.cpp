@@ -314,7 +314,7 @@ auto Overlay::render(
   gfx::RenderTargetHandle target,
   float                   ui_nits
 ) -> status {
-  stats_.draws = 0;
+  stats_.draws = stats_.passes = 0;
   if (!visible_ || !output.active() || width <= 0 || height <= 0) return {};
   auto& s = *state_;
   s.host.activate();

@@ -28,7 +28,9 @@ void overlay_themes(engine::presentation::Output& output, engine::graphics::Rend
   overlay.attach(file, "Theme test", true, false);
   for (auto mode: {light, dark, high_contrast, light}) {
     overlay.set_theme(mode);
-    check(bool(overlay.render(output, 920, 688, 1.f, target)) && overlay.stats().draws);
+    check(
+      bool(overlay.render(output, 920, 688, 1.f, target)) && overlay.stats().draws > 0 && overlay.stats().passes == 1
+    );
     auto const  palette = config_ui::palette_for(mode);
     auto const& colors  = gui::GetStyle().Colors;
     auto        matches = [&](int index, std::uint32_t rgb) {
@@ -108,7 +110,12 @@ void exercise() {
     };
     auto before = ui.stats();
     draw();
-    check(ui.stats().frames == before.frames && !ui.stats().draws && ui.stats().uploads == before.uploads);
+    check(
+      ui.stats().frames == before.frames
+      && !ui.stats().draws
+      && !ui.stats().passes
+      && ui.stats().uploads == before.uploads
+    );
     check(ui.event(toggle) && ui.visible());
     toggle.key.repeat = true;
     check(ui.event(toggle) && ui.visible());
