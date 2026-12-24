@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 if len(sys.argv) < 2:
-    raise SystemExit('usage: check-native.py <dnc_script_cache> ...')
+    raise SystemExit('usage: check-native.py <dnc_cache/script> ...')
 
 for root in map(Path, sys.argv[1:]):
     for isa in ('sse2', 'avx2'):

@@ -82,7 +82,8 @@ def measure(cpu, options, temp, writer, group, reference):
                 (folder/"test.dnh").write_text("#TouhouDanmakufu[Package]\n"+PROGRAMS[game], encoding="ascii")
             else:
                 prepare(folder, game)
-        cache = folder/"dnc_script_cache"
+        cache = folder/"dnc_cache/script"
+        cache.parent.mkdir(parents=True, exist_ok=True)
         saved = folder/("cache-"+version)
         if saved.exists():
             saved.rename(cache)

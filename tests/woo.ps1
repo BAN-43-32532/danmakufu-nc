@@ -428,10 +428,10 @@ function Test-HSoB([string]$backend,[switch]$LaunchReference) {
                     $prepare=Start-Process -FilePath "$game/dnc.exe" -ArgumentList '--precompile . --simd=avx2' -WorkingDirectory $game -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$game/prepare.out" -RedirectStandardError "$game/prepare.err"
                 }
                 if($prepare.ExitCode){throw (Get-Content "$game/prepare.err" -Raw)}
-                $cacheDir=Join-Path $game 'dnc_script_cache'
+                $cacheDir=Join-Path $game 'dnc_cache/script'
                 $script:manifest=@(Get-ChildItem -LiteralPath $cacheDir -File | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" })
             }
-        $cacheDir=Join-Path $game 'dnc_script_cache'
+        $cacheDir=Join-Path $game 'dnc_cache/script'
         if ($LaunchReference) {
             $Simd='avx2'
             $Jit='async'

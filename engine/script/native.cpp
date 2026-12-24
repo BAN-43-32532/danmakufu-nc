@@ -3,6 +3,7 @@ module;
 #include <windows.h>
 // CNG declarations require the Windows base types.
 #include <bcrypt.h>
+#include <dpapi.h>
 
 module dnc.engine.script.native;
 import std;
@@ -633,59 +634,93 @@ struct Image {
   using Header                       = std::array<std::uint64_t, 9>;
   using Digest                       = std::array<unsigned char, 32>;
 
-  // A checksum alone cannot authorize executable bytes from a game tree.
-  // The per-user authentication key never travels with the images. Losing
-  // access to it simply disables native persistence, not the interpreter.
-  static auto local_key(Digest& key) -> bool {
-    std::wstring path(32768, L'\0');
-    auto const   n = GetEnvironmentVariableW(L"LOCALAPPDATA", path.data(), static_cast<DWORD>(path.size()));
-    if (!n || n >= path.size()) return false;
-    path.resize(n);
-    auto const legacy    = path + L"\\dnh-woo2";
-    path                += L"\\danmakufu-nc";
-    auto const directory = io::extended_path(path);
-    if (!CreateDirectoryW(directory.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
-    if (GetFileAttributesW(directory.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return false;
-    path += L"\\native-v1.key";
-    DWORD bytes{};
-    auto  read_key = [&](std::wstring const& name) -> DWORD {
-      auto const physical = io::extended_path(name);
-      auto       file     = CreateFileW(
-        physical.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr
-      );
-      if (file == INVALID_HANDLE_VALUE) return GetLastError();
-      BY_HANDLE_FILE_INFORMATION info{};
-      bool const ok = GetFileInformationByHandle(file, &info)
-                   && !(info.dwFileAttributes & (DWORD{FILE_ATTRIBUTE_REPARSE_POINT} | DWORD{FILE_ATTRIBUTE_DIRECTORY}))
-                   && !info.nFileSizeHigh
-                   && info.nFileSizeLow == sizeof key
-                   && ReadFile(file, key.data(), sizeof key, &bytes, nullptr)
-                   && bytes == sizeof key;
-      CloseHandle(file);
-      return ok ? ERROR_SUCCESS : ERROR_INVALID_DATA;
-    };
-    auto const current = read_key(path);
-    if (current != ERROR_FILE_NOT_FOUND) return current == ERROR_SUCCESS;
-    // Never rename or update the previous installation's key.
-    auto const attributes = GetFileAttributesW(io::extended_path(legacy).c_str());
-    bool const migrate    = attributes != INVALID_FILE_ATTRIBUTES
-                         && (attributes & FILE_ATTRIBUTE_DIRECTORY)
-                         && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)
-                         && read_key(legacy + L"\\native-v1.key") == ERROR_SUCCESS;
-    if (!migrate && BCryptGenRandom(nullptr, key.data(), sizeof key, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return false;
-    // Exclusive creation protects concurrent compilers. A race loser runs
-    // without publishing this image and retries on the next script.
-    auto const out = CreateFileW(
-      io::extended_path(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr
+  struct ProtectedBlob {
+    DATA_BLOB value{};
+
+    ~ProtectedBlob() {
+      if (value.pbData) {
+        SecureZeroMemory(value.pbData, value.cbData);
+        LocalFree(value.pbData);
+      }
+    }
+  };
+
+  // Keep the user-scoped protection inside the machine envelope, including for roaming profiles.
+  static auto local_key(std::wstring const& directory, Digest& key, bool reading) -> bool {
+    if (directory.empty() || (!reading && !io::directories(directory))) return false;
+    auto const path     = (std::filesystem::path(directory) / io::native_key).native();
+    auto const physical = io::extended_path(path);
+
+    // Serialize cold starts and replacement of foreign blobs. Re-read after acquiring the lock.
+    std::unique_ptr<void, decltype(&CloseHandle)> mutex(
+      CreateMutexW(nullptr, FALSE, L"Local\\dnc-native-key-v1"), CloseHandle
     );
-    if (out == INVALID_HANDLE_VALUE) return false;
-    bool const ok =
-      WriteFile(out, key.data(), sizeof key, &bytes, nullptr) && bytes == sizeof key && FlushFileBuffers(out);
-    CloseHandle(out);
-    if (!ok) DeleteFileW(io::extended_path(path).c_str());
-    return ok;
+    if (!mutex) return false;
+    auto const wait = WaitForSingleObject(mutex.get(), 5000);
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) return false;
+    std::unique_ptr<void, decltype(&ReleaseMutex)> release(mutex.get(), ReleaseMutex);
+    auto const                                     parent = std::filesystem::path(directory).parent_path();
+    if (
+      !parent.empty() && (GetFileAttributesW(io::extended_path(parent.native()).c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
+    )
+      return false;
+    if (GetFileAttributesW(io::extended_path(directory).c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return false;
+
+    unsigned char                                 context[] = "Danmakufu: New Classic/AOT/native.key/v1";
+    DATA_BLOB                                     entropy{sizeof context - 1, context};
+    constexpr DWORD                               silent = CRYPTPROTECT_UI_FORBIDDEN;
+    std::unique_ptr<void, decltype(&CloseHandle)> file(
+      CreateFileW(
+        physical.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr
+      ),
+      CloseHandle
+    );
+    if (file.get() == INVALID_HANDLE_VALUE) {
+      auto const error_code = GetLastError();
+      file.release();
+      if (error_code != ERROR_FILE_NOT_FOUND) return false;
+    } else {
+      BY_HANDLE_FILE_INFORMATION info{};
+      if (
+        !GetFileInformationByHandle(file.get(), &info)
+        || (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
+        || info.nNumberOfLinks != 1
+      )
+        return false;
+      if (!info.nFileSizeHigh && info.nFileSizeLow && info.nFileSizeLow <= 65536) {
+        std::vector<unsigned char> bytes(info.nFileSizeLow);
+        DWORD                      count{};
+        if (!ReadFile(file.get(), bytes.data(), info.nFileSizeLow, &count, nullptr) || count != bytes.size())
+          return false;
+        DATA_BLOB     blob{count, bytes.data()};
+        ProtectedBlob user, plain;
+        if (
+          CryptUnprotectData(&blob, nullptr, &entropy, nullptr, nullptr, silent, &user.value)
+          && CryptUnprotectData(&user.value, nullptr, &entropy, nullptr, nullptr, silent, &plain.value)
+          && plain.value.cbData == key.size()
+        ) {
+          std::ranges::copy(std::span(plain.value.pbData, plain.value.cbData), key.begin());
+          return true;
+        }
+      }
+      file.reset();
+    }
+    // An invalid or absent key is always a miss. Only a fresh compilation may publish a replacement.
+    if (reading || BCryptGenRandom(nullptr, key.data(), sizeof key, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return false;
+    DATA_BLOB     plain{sizeof key, key.data()};
+    ProtectedBlob user, machine;
+    if (
+      !CryptProtectData(&plain, nullptr, &entropy, nullptr, nullptr, silent, &user.value)
+      || !CryptProtectData(
+        &user.value, nullptr, &entropy, nullptr, nullptr, silent | CRYPTPROTECT_LOCAL_MACHINE, &machine.value
+      )
+    )
+      return false;
+    return io::atomic_write(path, std::as_bytes(std::span(machine.value.pbData, machine.value.cbData)), true)
+      .has_value();
   }
 
+  std::wstring const* cache_directory{};
   SigningKey* signing{};
 
   auto seal(std::span<std::byte> content, Bytes& token, bool reading) const -> bool {
@@ -693,13 +728,16 @@ struct Image {
       return false;
     Digest key{}, digest{};
     {
-      if (!signing) return false;
+      if (!signing || !cache_directory) return false;
       std::lock_guard guard(signing->lock);
-      if (!signing->ready) {
-        if (!local_key(signing->bytes)) {
+      if (!signing->ready || signing->directory != *cache_directory) {
+        signing->ready = false;
+        SecureZeroMemory(signing->bytes.data(), sizeof key);
+        if (!local_key(*cache_directory, signing->bytes, reading)) {
           SecureZeroMemory(signing->bytes.data(), sizeof key);
           return false;
         }
+        signing->directory = *cache_directory;
         signing->ready = true;
       }
       key = signing->bytes;
@@ -1574,6 +1612,7 @@ struct Native::State {
   auto build(Program const* source = nullptr) -> bool {
     bool const read_only = source != nullptr;
     Image      image;
+    image.cache_directory   = &cache.directory;
     image.signing           = options.signing.get();
     image.wide              = options.target == Isa::avx2;
     constexpr bool optimize = true;

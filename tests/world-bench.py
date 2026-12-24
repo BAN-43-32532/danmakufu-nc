@@ -67,7 +67,8 @@ def execute(scene, version, folder, iteration, profile, log):
             args += ['--capture-frame',str(f)]
     if profile:
         args.append('--profile')
-    cache = folder/'dnc_script_cache'
+    cache = folder/'dnc_cache/script'
+    cache.parent.mkdir(parents=True, exist_ok=True)
     private = folder/('cache-'+version)
     if private.exists():
         private.rename(cache)

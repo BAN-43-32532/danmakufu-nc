@@ -70,7 +70,7 @@ function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$ti
         $prepare=Start-Process -FilePath "$dir/dnc.exe" -WorkingDirectory $dir -WindowStyle Hidden -ArgumentList '--precompile . --simd=avx2' -PassThru -Wait -RedirectStandardOutput "$stem.prepare" -RedirectStandardError "$stem.diagnostics"
         if($prepare.ExitCode){throw "Precompile failed: $stem"}
         }
-        $cacheDir=Join-Path $dir 'dnc_script_cache'
+        $cacheDir=Join-Path $dir 'dnc_cache/script'
         $manifest=@(Get-ChildItem -LiteralPath $cacheDir -File | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" })
     }
     # 5B-1 and 5B-2 share filenames for include expansions but use
@@ -79,11 +79,11 @@ function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$ti
     $swap = $Native -and $version -eq 'a2'
     if ($swap) {
         if ([IO.Path]::GetFullPath($dir) -notin @("$out\dlw", "$out\hsob")) {throw 'Unexpected fixture'}
-        $active = Join-Path $dir 'dnc_script_cache'
-        $previousCache = Join-Path $dir 'previous-script-cache'
-        $currentCache = Join-Path $dir 'current-script-cache'
+        $active = Join-Path $dir 'dnc_cache/script'
+        $previousCache = Join-Path $dir 'dnc_cache/previous-script-cache'
+        $currentCache = Join-Path $dir 'dnc_cache/current-script-cache'
         if (Test-Path -LiteralPath $active) {Rename-Item -LiteralPath $active -NewName 'current-script-cache'}
-        if (Test-Path -LiteralPath $previousCache) {Rename-Item -LiteralPath $previousCache -NewName 'dnc_script_cache'}
+        if (Test-Path -LiteralPath $previousCache) {Rename-Item -LiteralPath $previousCache -NewName 'script'}
     }
     $priorDetail=$env:DNC_PROFILE_BINDINGS
     try {
@@ -112,7 +112,7 @@ function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$ti
         $env:DNC_PROFILE_BINDINGS=$priorDetail
         if ($swap) {
             if (Test-Path -LiteralPath $active) {Rename-Item -LiteralPath $active -NewName 'previous-script-cache'}
-            if (Test-Path -LiteralPath $currentCache) {Rename-Item -LiteralPath $currentCache -NewName 'dnc_script_cache'}
+            if (Test-Path -LiteralPath $currentCache) {Rename-Item -LiteralPath $currentCache -NewName 'script'}
         }
     }
     $line=(Get-Content "$stem.out" | Where-Object {$_ -match '^headless frames='}) -join ''

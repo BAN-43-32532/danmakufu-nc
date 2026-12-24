@@ -81,9 +81,9 @@ if ($run) {
         }
     } -ThrottleLimit $parallelism
     # Keep the original disassembly entry point. Only gather after all readers exit.
-    $dir=New-Item -ItemType Directory "$game/dnc_script_cache"
+    $dir=New-Item -ItemType Directory -Force "$game/dnc_cache/script"
     foreach($w in Get-ChildItem -LiteralPath $Results -Directory -Filter 'worker-*'){
-        Move-Item -LiteralPath "$($w.FullName)/dnc_script_cache" -Destination (Join-Path $dir.FullName $w.Name)
+        Move-Item -LiteralPath "$($w.FullName)/dnc_cache/script" -Destination (Join-Path $dir.FullName $w.Name)
     }
 }
 foreach ($mode in 'off','sync','async','warm') {
@@ -113,14 +113,14 @@ foreach ($mode in 'off','sync','async','warm') {
 
 if ($run) {
     foreach ($isa in 'avx2','sse2') {
-        if (!(Get-ChildItem -LiteralPath "$game/dnc_script_cache" -Recurse -File -Filter "*.$isa")) {
+        if (!(Get-ChildItem -LiteralPath "$game/dnc_cache/script" -Recurse -File -Filter "*.$isa")) {
             throw "Missing native cache slice for $isa"
         }
     }
 }
 
 if ($run) {
-    python "$root/tools/check-native.py" "$game/dnc_script_cache"
+    python "$root/tools/check-native.py" "$game/dnc_cache/script"
     if ($LASTEXITCODE) { throw 'Native disassembly failed' }
     $parent=(Get-Item -LiteralPath "$root/build").FullName
     $target=Get-Item -LiteralPath $Results

@@ -245,10 +245,10 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   };
   snapshot.window = wc;
   auto root       = PathProperty::get_module_directory();
-  if (disk_cache) snapshot.scripts = root + L"dnc_script_cache";
+  if (disk_cache) snapshot.scripts = root + engine::io::script_cache;
   if (auto dir = telemetry::environment(L"DNC_SHADER_CACHE"); !dir.empty()) {
     if (std::wstring_view(dir) != L"off") snapshot.shaders = dir;
-  } else if (!headless) snapshot.shaders = root + L"dnc_shader_cache";
+  } else if (!headless) snapshot.shaders = root + engine::io::shader_cache;
   snapshot.backend       = std::move(request);
   snapshot.sprite_filter = engine::presentation::make_sprite_filter(options);
   snapshot.present       = engine::presentation::make_present_config(options);

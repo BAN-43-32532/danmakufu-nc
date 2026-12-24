@@ -97,11 +97,15 @@ auto module_directory() -> std::wstring {
   return dir;
 }
 
-auto remove_files(std::wstring const& path, std::function_ref<bool(std::wstring_view)> matches, Removal& result)
-  -> void {
+static auto
+with_directory(std::wstring const& path, std::function_ref<bool(std::wstring const&)> visit, Removal& result) -> void {
   auto dir   = engine::io::extended_path(path);
   auto attrs = GetFileAttributesW(dir.c_str());
-  if (attrs == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND) return;
+  if (
+    attrs == INVALID_FILE_ATTRIBUTES
+    && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)
+  )
+    return;
   if (
     attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) || !(attrs & FILE_ATTRIBUTE_DIRECTORY)
   ) {
@@ -128,27 +132,42 @@ auto remove_files(std::wstring const& path, std::function_ref<bool(std::wstring_
     ++result.failures;
     return;
   }
-  WIN32_FIND_DATAW item{};
-  auto             find = FindFirstFileW(engine::io::extended_path(dir + L"\\*").c_str(), &item);
-  bool             keep = false;
-  if (find != INVALID_HANDLE_VALUE) {
-    do {
-      std::wstring_view name = item.cFileName;
-      if (name == L"." || name == L"..") continue;
-      if ((item.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !matches(name)) {
-        keep = true;
-        continue;
-      }
-      if (DeleteFileW(engine::io::extended_path(dir + L"\\" + item.cFileName).c_str())) {
-        ++result.files;
-        result.bytes += (static_cast<unsigned long long>(item.nFileSizeHigh) << 32) + item.nFileSizeLow;
-      } else ++result.failures;
-    } while (FindNextFileW(find, &item));
-    if (GetLastError() != ERROR_NO_MORE_FILES) ++result.failures;
-    FindClose(find);
-  } else if (GetLastError() != ERROR_FILE_NOT_FOUND) ++result.failures;
+  bool const keep = visit(dir);
   CloseHandle(pin);
   if (!keep && !RemoveDirectoryW(dir.c_str()) && GetLastError() != ERROR_DIR_NOT_EMPTY) ++result.failures;
+}
+
+auto with_cache_root(std::wstring const& path, std::function_ref<void()> clear, Removal& result) -> void {
+  with_directory(path, [&](std::wstring const&) {
+    clear();
+    return false;
+  }, result);
+}
+
+auto remove_files(std::wstring const& path, std::function_ref<bool(std::wstring_view)> matches, Removal& result)
+  -> void {
+  with_directory(path, [&](std::wstring const& dir) {
+    WIN32_FIND_DATAW item{};
+    auto             find = FindFirstFileW(engine::io::extended_path(dir + L"\\*").c_str(), &item);
+    bool             keep = false;
+    if (find != INVALID_HANDLE_VALUE) {
+      do {
+        std::wstring_view name = item.cFileName;
+        if (name == L"." || name == L"..") continue;
+        if ((item.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !matches(name)) {
+          keep = true;
+          continue;
+        }
+        if (DeleteFileW(engine::io::extended_path(dir + L"\\" + item.cFileName).c_str())) {
+          ++result.files;
+          result.bytes += (static_cast<unsigned long long>(item.nFileSizeHigh) << 32) + item.nFileSizeLow;
+        } else ++result.failures;
+      } while (FindNextFileW(find, &item));
+      if (GetLastError() != ERROR_NO_MORE_FILES) ++result.failures;
+      FindClose(find);
+    } else if (GetLastError() != ERROR_FILE_NOT_FOUND) ++result.failures;
+    return keep;
+  }, result);
 }
 
 auto run(std::wstring const& dir, std::wstring const& exe, std::wstring args) -> std::optional<ProcessResult> {

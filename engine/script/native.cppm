@@ -8,6 +8,7 @@ enum class Jit : std::uint8_t { off, sync, async, offline };
 enum class Isa : std::uint8_t { sse2, avx2 };
 
 struct SigningKey {
+  std::wstring                  directory;
   std::mutex                    lock;
   std::array<unsigned char, 32> bytes{};
   bool                          ready{};

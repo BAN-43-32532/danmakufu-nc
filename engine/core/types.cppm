@@ -10,6 +10,10 @@ using Bytes = std::span<std::byte const>;
 enum class Error : std::uint8_t { open, read, write, size, close, flush, replace };
 using Status = std::expected<void, Error>;
 
+inline constexpr auto script_cache = L"dnc_cache\\script";
+inline constexpr auto shader_cache = L"dnc_cache\\shader";
+inline constexpr auto native_key   = L"native.key";
+
 [[nodiscard]] auto extended_path(Path const& path) -> Path;
 
 class File {

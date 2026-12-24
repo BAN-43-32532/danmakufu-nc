@@ -1208,7 +1208,8 @@ void native_bindings() {
     }
     for (auto const& entry: std::filesystem::directory_iterator(directory))
       if (entry.path().extension() == ".ir" || entry.path().extension() == ".sse2") std::filesystem::remove(entry);
-    std::filesystem::remove(directory);
+    check(std::filesystem::remove(directory / engine::io::native_key));
+    check(std::filesystem::remove(directory));
   }
 }
 

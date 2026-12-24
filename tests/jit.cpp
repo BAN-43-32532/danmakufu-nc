@@ -2,6 +2,7 @@
 #include <cstdlib>
 import std;
 import dnc.engine.core.jobs;
+import dnc.engine.core.types;
 import dnc.engine.sim.world;
 import dnc.engine.script;
 import dnc.engine.script.native;
@@ -234,7 +235,8 @@ void mixed_flow(Isa target) {
   rejected.prepare(p, cache, mode);
   check(rejected.stats().rejected == 1 && rejected.stats().compiled == 1);
   std::filesystem::remove(file);
-  std::filesystem::remove(path);
+  check(std::filesystem::remove(path / engine::io::native_key));
+  check(std::filesystem::remove(path));
 }
 
 void direct_flow(Isa target) {
@@ -516,7 +518,8 @@ void tier(Isa target) {
   run(async, 1024);
   check(async.stats().compiled == 1);
   std::filesystem::remove(file);
-  std::filesystem::remove(path);
+  check(std::filesystem::remove(path / engine::io::native_key));
+  check(std::filesystem::remove(path));
 }
 }  // namespace
 

@@ -20,6 +20,7 @@ struct ProcessResult {
 
 auto set_icons(void* handle) noexcept -> void;
 auto module_directory() -> std::wstring;
+auto with_cache_root(std::wstring const& path, std::function_ref<void()> clear, Removal& result) -> void;
 auto remove_files(std::wstring const& path, std::function_ref<bool(std::wstring_view)> matches, Removal& result)
   -> void;
 auto run(std::wstring const& dir, std::wstring const& exe, std::wstring args) -> std::optional<ProcessResult>;

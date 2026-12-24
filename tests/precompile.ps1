@@ -38,13 +38,18 @@ Set-Content "$dir/effect.fx" @'
 float4 ps(float2 uv:TEXCOORD0):COLOR0{return float4(uv,0,1);}
 technique Render { pass P0 { PixelShader=compile ps_3_0 ps(); } }
 '@ -Encoding ascii
+$env:LOCALAPPDATA = "$dir/profile"
+$key = "$dir/dnc_cache/script/native.key"
+$null = Invoke-Engine uncached '--headless --frames 6 --no-script-cache --jit=sync'
+if (Test-Path $key) { throw 'Cache disabled but a signing key was created' }
 $basic=Invoke-Engine portable '--precompile main.dnh'
 if($basic -notmatch 'compiled=1 loaded=0 failures=0'){throw $basic}
+if ((Get-Item -LiteralPath $key).Length -le 32) { throw 'Missing protected native key' }
 $first=Invoke-Engine auto '--headless --frames 6 --profile --jit=async'
 if($first -notmatch 'loaded=1 compiled=0'){throw $first}
 $build=Invoke-Engine prepare '--precompile . --simd=avx2'
 if($build -notmatch 'scripts=1 shaders=1 .*compiled=1 loaded=1 failures=0'){throw $build}
-if(!(Test-Path "$dir/dnc_shader_cache/spv-*.bin")){throw 'SPIR-V cache absent'}
+if(!(Test-Path "$dir/dnc_cache/shader/spv-*.bin")){throw 'SPIR-V cache absent'}
 foreach($mode in 'sync','async','off'){
     $out=Invoke-Engine $mode "--headless --frames 6 --profile --simd=sse2 --jit=$mode"
     if($out -notmatch 'cache_hits=1 programs=1' -or $out -notmatch 'state=running'){throw $out}
@@ -53,13 +58,28 @@ foreach($mode in 'sync','async','off'){
 }
 # Valid dependency manifest with a damaged IR must re-expand the original
 # UTF-16 include rather than parsing the root alone or accepting stale code.
-$ir=@(Get-ChildItem "$dir/dnc_script_cache" -File -Filter '*.ir')
+$ir=@(Get-ChildItem "$dir/dnc_cache/script" -File -Filter '*.ir')
 if(!$ir.Count){throw 'IR not found'}
 foreach($file in $ir){ [IO.File]::WriteAllBytes($file.FullName,[byte[]](1,2,3)) }
 $recovered=Invoke-Engine recover '--headless --frames 6 --profile --jit=async'
 if($recovered -notmatch 'cache_hits=0 programs=1' -or $recovered -notmatch 'state=running'){throw $recovered}
 $warm=Invoke-Engine repeat '--precompile main.dnh --simd=avx2'
 if($warm -notmatch 'compiled=0 loaded=2'){throw $warm}
+foreach ($case in 'damaged','missing') {
+    $hash = (Get-FileHash -LiteralPath $key).Hash
+    if ($case -eq 'damaged') {
+        $blob = [IO.File]::ReadAllBytes($key)
+        $blob[-1] = $blob[-1] -bxor 1
+        [IO.File]::WriteAllBytes($key, $blob)
+    } else {
+        Remove-Item -LiteralPath $key
+    }
+    $rebuild = Invoke-Engine "$case-rebuild" '--precompile main.dnh --simd=avx2'
+    if ($rebuild -notmatch 'compiled=2 loaded=0 failures=0' -or (Get-FileHash $key).Hash -eq $hash) { throw $rebuild }
+    $again = Invoke-Engine "$case-reuse" '--precompile main.dnh --simd=avx2'
+    if ($again -notmatch 'compiled=0 loaded=2 failures=0') { throw $again }
+}
+if (Test-Path "$env:LOCALAPPDATA/*/native-v1.key") { throw 'Unexpected user profile key' }
 Add-Content "$dir/helper.dnh" '// changes dependency digest' -Encoding unicode
 $changed=Invoke-Engine invalidated '--precompile main.dnh --simd=avx2'
 if($changed -notmatch 'compiled=2 loaded=0'){throw $changed}
@@ -76,10 +96,27 @@ function Invoke-Cache([string]$flag) {
 }
 foreach($name in 'config.dat','save.dat','test_replay1.dat'){Set-Content "$dir/$name" $name -Encoding ascii}
 $original=@(Get-FileHash "$dir/*.dnh","$dir/*.dat","$dir/*.fx","$dir/th_dnh.def")
+$null = New-Item -ItemType Directory -Path "$dir/dnc_script_cache","$dir/dnc_shader_cache"
+Set-Content "$dir/dnc_script_cache/123.ir" 'old'
+Set-Content "$dir/dnc_script_cache/keep.ir" 'keep'
+Set-Content "$dir/dnc_shader_cache/dxbc-0123456789abcdef.bin" 'old'
 Invoke-Cache '--clear-cache'
-if((Test-Path "$dir/dnc_script_cache") -or (Test-Path "$dir/dnc_shader_cache")){throw 'caches left behind'}
+if ((Test-Path "$dir/dnc_cache") -or (Test-Path "$dir/dnc_shader_cache") -or
+    (Test-Path "$dir/dnc_script_cache/123.ir") -or !(Test-Path "$dir/dnc_script_cache/keep.ir")) {
+    throw 'Cache cleanup did not respect the whitelist'
+}
+Invoke-Cache '--clear-cache'
+$outside = (New-Item -ItemType Directory -Path "$dir/other/script" -Force).FullName
+Set-Content "$outside/native.key" 'keep'
+$link = New-Item -ItemType Junction -Path "$dir/dnc_cache" -Target (Split-Path $outside)
+try {
+    $proc = Start-Process "$dir/dnc_config.exe" -ArgumentList '--clear-cache' -WindowStyle Hidden -Wait -PassThru
+    if (!$proc.ExitCode -or !(Test-Path "$outside/native.key")) { throw 'Unsafe cache root' }
+} finally {
+    $link.Delete()
+}
 Invoke-Cache '--precompile-cache'
-if(!(Test-Path "$dir/dnc_script_cache/*.sse2") -or !(Test-Path "$dir/dnc_shader_cache/dxbc-*.bin")){throw 'missing cache'}
+if(!(Test-Path "$dir/dnc_cache/script/*.sse2") -or !(Test-Path "$dir/dnc_cache/shader/dxbc-*.bin")){throw 'missing cache'}
 $first=Invoke-Engine 'config-first' '--headless --frames 6 --profile'
 if($first -notmatch 'loaded=1 compiled=0'){throw $first}
 $helper=Get-Content "$dir/helper.dnh" -Raw -Encoding unicode
@@ -89,9 +126,9 @@ Set-Content "$dir/helper.dnh" ($helper.Replace('changes dependency digest','chan
 $miss=Invoke-Engine 'same-size-change' '--headless --frames 6 --profile --jit=sync'
 if($miss -notmatch 'cache_hits=0 programs=1' -or $miss -notmatch 'loaded=0 compiled=[1-9]'){throw $miss}
 Set-Content "$dir/helper.dnh" $helper -Encoding unicode -NoNewline
-Set-Content "$dir/dnc_script_cache/keep.dat" 'unrelated'
+Set-Content "$dir/dnc_cache/script/keep.dat" 'unrelated'
 Invoke-Cache '--clear-cache'
-if(!(Test-Path "$dir/dnc_script_cache/keep.dat") -or (Test-Path "$dir/dnc_script_cache/*.ir")){throw 'clear filter'}
+if((Test-Path $key) -or !(Test-Path "$dir/dnc_cache/script/keep.dat") -or (Test-Path "$dir/dnc_cache/script/*.ir")){throw 'clear filter'}
 foreach($f in $original){if((Get-FileHash $f.Path).Hash -ne $f.Hash){throw "changed $($f.Path)"}}
 'config cache actions preserved assets and saves'
 
@@ -117,7 +154,7 @@ $failure=Invoke-Engine broken_batch '--precompile . --simd=auto' 1
 if($failure -notmatch 'scripts=1 shaders=1 fragments=1 warnings=0 .*compiled=[1-9]\d* loaded=0 failures=1' -or
    $failure -notmatch 'precompile error: .*broken\.dnh \| script \| MissingDeclaredFunction is not defined' -or
    $failure -notmatch 'MissingDeclaredFunctionは未定義の識別子です' -or
-   !(Test-Path "$dir/dnc_script_cache/*.sse2")){throw $failure}
+   !(Test-Path "$dir/dnc_cache/script/*.sse2")){throw $failure}
 $p=Start-Process "$dir/dnc_config.exe" -ArgumentList '--precompile-cache' -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$dir/failure.out" -RedirectStandardError "$dir/failure.err"
 $reason=Get-Content "$dir/failure.err" -Raw -Encoding utf8
 $status=Get-Content "$dir/failure.out" -Raw -Encoding utf8

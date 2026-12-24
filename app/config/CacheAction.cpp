@@ -3,9 +3,11 @@ import std;
 import dnc.vendor.sdl;
 import dnc.config.platform;
 import dnc.engine.core.diag;
+import dnc.engine.core.types;
 
 namespace {
 bool recognized(std::wstring_view name, bool shader) {
+  if (!shader && name == engine::io::native_key) return true;
   auto const dot = name.rfind(L'.');
   if (dot == name.npos || !dot) return false;
   auto const suffix = name.substr(dot);
@@ -28,10 +30,15 @@ static CacheResult cache_action(bool compile, int page, ui::Report report) {
   if (dir.empty()) return error;
   if (!compile) {
     desktop::Removal removed;
-    for (bool shader: {false, true}) {
-      auto path = dir + (shader ? L"dnc_shader_cache" : L"dnc_script_cache");
+    auto             clear = [&](std::wstring const& path, bool shader) {
       desktop::remove_files(path, [&](std::wstring_view name) { return recognized(name, shader); }, removed);
-    }
+    };
+    desktop::with_cache_root(dir + L"dnc_cache", [&] {
+      clear(dir + engine::io::script_cache, false);
+      clear(dir + engine::io::shader_cache, true);
+    }, removed);
+    clear(dir + L"dnc_script_cache", false);
+    clear(dir + L"dnc_shader_cache", true);
     return CacheResult::cleared(removed.files, removed.bytes, removed.failures, report);
   }
   auto         exe   = dir + L"dnc.exe";
