@@ -82,7 +82,7 @@ auto ime_settings() -> void {
   config::Configuration settings(dir.wstring());
   check(settings.graphics.at("disable_ime") == "1");
   settings.graphics.at("disable_ime") = "0";
-  settings.graphics.at("ui_theme") = "dark";
+  settings.graphics.at("ui_theme")    = "dark";
   check(settings.save_config_file());
   record::RecordBuffer legacy, dnc;
   check(legacy.read_from_file(native) && !legacy.is_exists("disable_ime") && !legacy.is_exists("ui_theme"));
@@ -716,6 +716,130 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   );
 }
 
+auto bicubic_samples(auto& r) -> void {
+  check(resolve_sprite_sampler(sprite_filter::bicubic, false) == sampler_mode::bicubic_wrap);
+  constexpr rgba8 red{255, 0, 0, 255}, green{0, 255, 0, 255}, white{255, 255, 255, 255}, clear{255, 255, 255, 0},
+    black{0, 0, 0, 0};
+  constexpr std::array data{
+    red, red, green, green, red, red, green, green, clear, white, black, white, clear, white, black, white
+  };
+  auto tex = r.create_texture(4, 4, pixel_format::rgba8_unorm, std::as_bytes(std::span(data)));
+  check(bool(tex));
+  for (unsigned side: {8u, 1u}) {
+    auto target = r.create_render_target(side, side);
+    check(bool(target));
+    RenderPass pass{*target};
+    auto&      draw = pass.sprites.emplace_back();
+    draw.texture    = *tex;
+    draw.sampler    = sampler_mode::bicubic_wrap;
+    draw.blend      = blend_mode::opaque;
+    auto& item      = draw.instances.emplace_back();
+    item.w = item.h = float(side);
+    item.u1 = item.v1 = 0.5f;
+    item.mode         = sprite_mode::texture;
+    Readback pixels;
+    auto     run = [&] {
+      check(r.submit({{pass}}) && r.readback_rgba(*target, pixels.width, pixels.height, pixels.pixels));
+    };
+    for (int flip = 0; flip < 2; ++flip) {
+      run();
+      for (unsigned y = 0; y < side; ++y)
+        for (unsigned x = 0; x < side; ++x) check(pixels.at(x, y) == red);
+      std::swap(item.u0, item.u1);
+    }
+    if (side == 8) {
+      for (auto scope: {alpha_scope::straight, alpha_scope::premultiplied}) {
+        draw.scope = scope;
+        item.u0    = scope == alpha_scope::straight ? 0.f : 0.5f;
+        item.u1    = item.u0 + 0.5f;
+        item.v0    = 0.5f;
+        item.v1    = 1;
+        run();
+        int last = -1;
+        for (unsigned x = 0; x < side; ++x) {
+          auto p = pixels.at(x, 4);
+          check(p[3] >= last && (!p[3] || (p[0] >= 254 && p[1] >= 254 && p[2] >= 254)));
+          last = p[3];
+        }
+        check(pixels.at(0, 4)[3] == 0 && last == 255 && pixels.at(4, 4)[3] > 0 && pixels.at(4, 4)[3] < 255);
+      }
+    }
+    check(bool(r.destroy_render_target(*target)));
+  }
+  check(bool(r.destroy_texture(*tex)));
+}
+
+auto hdr_samples(auto& r) -> void {
+  using enum pixel_format;
+  auto source = r.create_render_target({96, 8, false, 1, rgba16_float});
+  auto dest   = r.create_render_target({96, 8, false, 1, rgba16_float});
+  auto packed = r.create_render_target({96, 8, false, 1, rgb10a2_unorm});
+  check(source && dest && packed);
+  RenderPass pass{*source};
+  for (unsigned i = 1; i <= 4; ++i) {
+    auto color = 0xff000000u | (i * 255 / 4) * 0x10101u;
+    pass.draws.push_back(rectangle(float(i * 16), 0, float(i * 16 + 16), 8, color));
+  }
+  for (unsigned i = 0; i < 3; ++i) pass.draws.push_back(rectangle(80, 0, 96, 8, 0xffcccccc, {}, blend_mode::add_rgb));
+  check(bool(r.submit({{pass}})));
+  unsigned           w{}, h{};
+  std::vector<float> pixels;
+  auto               read_float = [&](RenderTargetHandle target) {
+    check(r.readback_rgba16f(target, w, h, pixels) && w == 96 && h == 8 && pixels.size() == 96 * 8 * 4);
+    check(std::ranges::all_of(pixels, [](float v) { return std::isfinite(v) && v >= 0; }));
+  };
+  auto level = [&](unsigned i) { return pixels[4 * (4 * 96 + i * 16 + 8)]; };
+  read_float(*source);
+  float additive = level(5);
+  check(additive > 2.39f && additive <= 2.41f);
+  RenderFrame frame;
+  auto&       present = frame.presents.emplace_back(*source, *dest);
+  auto&       cfg     = present.config;
+  cfg.hdr.style       = hdr_style::accurate;
+  cfg.output_override = hdr_output::scrgb;
+  auto run            = [&] {
+    check(bool(r.submit(frame)));
+    read_float(*dest);
+  };
+  run();
+  check(std::abs(level(4) - 2.5f) < 0.003f && level(5) > level(4) && level(5) <= 12.5f);
+  float paper    = level(4);
+  float peak     = level(5);
+  cfg.aa         = present_aa::fxaa;
+  cfg.enable_cas = true;
+  for (auto style: {hdr_style::accurate, hdr_style::danmaku_glow, hdr_style::vivid_arcade, hdr_style::cinema_soft}) {
+    cfg.hdr.style = style;
+    run();
+    check(level(0) == 0 && std::ranges::max(pixels) <= 12.5f);
+    for (unsigned i = 1; i < 6; ++i) check(level(i) > level(i - 1));
+  }
+  cfg                 = {};
+  cfg.hdr.style       = hdr_style::accurate;
+  cfg.output_override = hdr_output::hdr10_pq;
+  auto pq             = [](double nits) {
+    double p = std::pow(nits / 10000, 2610.0 / 16384);
+    return std::pow((3424.0 / 4096 + 2413.0 / 128 * p) / (1 + 2392.0 / 128 * p), 2523.0 / 32);
+  };
+  pass.draws = {rectangle(0, 0, 96, 8, 0xffff0000)};
+  check(bool(r.submit({{pass}})));
+  run();
+  std::array ref{pq(200 * 0.627404), pq(200 * 0.069097), pq(200 * 0.016391)};
+  for (unsigned c = 0; c < 3; ++c) check(std::abs(pixels[c] - ref[c]) < 0.001);
+  float red           = pixels[0];
+  present.destination = *packed;
+  std::vector<std::uint8_t> bytes;
+  check(r.submit(frame) && r.readback_rgba(*packed, w, h, bytes));
+  for (unsigned c = 0; c < 3; ++c) check(std::abs(bytes[c] / 255.0 - ref[c]) < 0.003);
+  std::println(
+    "Bicubic atlas, flip, minification and alpha passed. FP16 additive={} paper={} peak={} PQ red={}",
+    additive,
+    paper,
+    peak,
+    red
+  );
+  check(r.destroy_render_target(*packed) && r.destroy_render_target(*dest) && r.destroy_render_target(*source));
+}
+
 auto sprite_sampling(auto& r, PixelComparison& log) -> void {
   log.label = "sprite sampling";
   constexpr rgba8      dark{16, 32, 48, 255}, light{240, 224, 208, 255};
@@ -734,7 +858,7 @@ auto sprite_sampling(auto& r, PixelComparison& log) -> void {
       draw.sampler = mode;
       return render(r, log, pass);
     };
-    draw.sampler = static_cast<sampler_mode>(6);
+    draw.sampler = static_cast<sampler_mode>(7);
     check(!r.submit({{pass}}));
     auto const sharp = sample(sampler_mode::sharp_wrap), smooth = sample(sampler_mode::linear_wrap);
     if (side == 16) {
@@ -1383,6 +1507,13 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
     && info.frames_presented == 4
     && info.present_p99_ns > 0
   );
+  bicubic_samples(r);
+  hdr_samples(r);
+  check(r.wait_for_frame().has_value());
+  while (r.drain_retired_step()) {}
+  auto const extra = r.telemetry();
+  check(extra.retired_resources == info.retired_resources + 6 && extra.pending_retirements == 0);
+  check(!extra.device_removed && extra.debug_error_count == 0);
   regression_checks(r, comparison_log);
 
   auto const packet = TextureUpload{4, 4, pixel_format::rgba8_unorm, std::as_bytes(std::span(board))};
@@ -1794,7 +1925,7 @@ auto compare_scene(char const* first, char const* second, std::string_view label
 }  // namespace
 
 template<class Backend>
-auto check_present() -> void {
+auto check_present(hdr_mode mode = hdr_mode::off, gpu_preference adapter = gpu_preference::integrated) -> void {
   for (bool sync: {false, true}) {
     engine::platform::Window window;
     check(window.open({"hidden present", 320, 240, false, Backend::sdl_window_flags}).has_value());
@@ -1805,11 +1936,31 @@ auto check_present() -> void {
          .width         = 320,
          .height        = 240,
          .allow_tearing = !sync,
-         .gpu           = gpu_preference::integrated}
+         .gpu           = adapter,
+         .hdr           = mode}
       ))
     );
+    if (mode != hdr_mode::off) {
+      check(bool(gpu.resize(352, 256)));
+      auto state = gpu.telemetry();
+      if (!state.display_hdr.hdr_active) check(state.active_hdr == hdr_output::sdr);
+      std::println(
+        "{} mode={} HDR={} encoding={} peak={} paper={}",
+        Backend::backend_name,
+        std::to_underlying(mode),
+        state.display_hdr.hdr_active,
+        std::to_underlying(state.active_hdr),
+        state.display_hdr.max_nits,
+        state.display_hdr.sdr_white_nits
+      );
+    }
     RenderFrame frame;
-    frame.passes.emplace_back().clear.color = {.25f, .5f, 1, 1};
+    auto&       pass = frame.passes.emplace_back();
+    pass.clear.color = {.25f, .5f, 1, 1};
+    if (mode != hdr_mode::off) {
+      pass.ui_nits = 200;
+      pass.draws.push_back(rectangle(10, 10, 100, 100, 0xffffffff));
+    }
     for (int n = 0; n < 6; ++n) { check(bool(gpu.submit(frame)) && bool(gpu.present()) && bool(gpu.wait_for_frame())); }
     auto const stats = gpu.telemetry();
     check(stats.frames_presented == 6 && !stats.device_removed && !stats.debug_error_count);
@@ -1830,6 +1981,16 @@ auto main(int argc, char** argv) -> int {
   if (argc == 5 && std::string_view(argv[1]) == "--compare-scene") return compare_scene(argv[2], argv[3], argv[4]);
   if (argc == 5 && std::string_view(argv[1]) == "--compare-backends")
     return compare_scene(argv[2], argv[3], argv[4], true);
+  if (argc == 2 && std::string_view(argv[1]) == "--hdr-display") {
+    for (auto mode: {hdr_mode::automatic, hdr_mode::on}) {
+      for (auto adapter: {gpu_preference::integrated, gpu_preference::high_performance}) {
+        check_present<D3d12Backend>(mode, adapter);
+        check_present<D3d11Backend>(mode, adapter);
+        if (VulkanBackend::probe({})) check_present<VulkanBackend>(mode, adapter);
+      }
+    }
+    return 0;
+  }
   bool const integrated = argc == 2 && std::string_view(argv[1]) == "--gpu=integrated";
   if (!integrated && argc != 1) return 2;
   ScratchArena arena;
@@ -1848,8 +2009,11 @@ auto main(int argc, char** argv) -> int {
   check(!epoch.expired(stamps.front()) && epoch.expired(stamps.back()));
   check(stamps.front().use > stamps.back().use);
   MemoryBudget budget{1024ull << 20, 256ull << 20};
-  auto const   discrete = budget.soft_limit();
-  budget.uma            = true;
+  auto         display = query_display_hdr();
+  check(display.sdr_white_nits >= 80 && display.sdr_white_nits <= 480 && display.max_nits > 0);
+  std::println("Display HDR={} peak={} paper={}", display.hdr_active, display.max_nits, display.sdr_white_nits);
+  auto const discrete = budget.soft_limit();
+  budget.uma          = true;
   check(budget.soft_limit() < discrete);
   budget.used = budget.local - budget.local / 8;
   check(!budget.soft_limit());

@@ -32,7 +32,30 @@ struct PipelineHandle {
 };
 
 static_assert(sizeof(PipelineHandle) == 8);
-enum class pixel_format : std::uint8_t { rgba8_unorm, bgra8_unorm, r8_unorm, d24_unorm_s8_uint };
+enum class pixel_format : std::uint8_t {
+  rgba8_unorm,
+  bgra8_unorm,
+  r8_unorm,
+  d24_unorm_s8_uint,
+  rgba16_float,
+  rgb10a2_unorm
+};
+enum class hdr_mode : std::uint8_t { off, automatic, on };
+enum class hdr_style : std::uint8_t { accurate, danmaku_glow, vivid_arcade, cinema_soft };
+enum class hdr_output : std::uint8_t { sdr, scrgb, hdr10_pq };
+
+struct DisplayHdrInfo {
+  bool  hdr_active{}, scrgb_supported{}, hdr10_supported{};
+  float min_nits{0.05f}, max_nits{400}, max_full_frame_nits{250}, sdr_white_nits{200};
+};
+
+struct HdrConfig {
+  hdr_mode  mode{};
+  hdr_style style{hdr_style::danmaku_glow};
+  float     paper_white_nits{200}, peak_nits{1000}, boost{1}, saturation{1}, ui_nits{200};
+};
+
+[[nodiscard]] auto query_display_hdr(void* native_window = nullptr) noexcept -> DisplayHdrInfo;
 // The first eight entries follow Woo. The rest describe extended compositing operations.
 enum class blend_mode : std::uint8_t {
   opaque,
@@ -131,7 +154,8 @@ enum class sampler_mode : std::uint8_t {
   anisotropic_wrap,
   point_wrap,
   linear_wrap,
-  sharp_wrap
+  sharp_wrap,
+  bicubic_wrap
 };
 enum class sprite_mode : std::uint8_t { solid, texture, glyph, gradient_glyph, transformed_quad };
 enum class cull_mode : std::uint8_t { none, front, back };
@@ -210,6 +234,7 @@ struct RenderTargetDesc {
   std::uint32_t width{}, height{};
   bool          with_depth{};
   std::uint8_t  sample_count{1};
+  pixel_format  format{pixel_format::rgba8_unorm};
 };
 
 struct Camera3d {
@@ -236,7 +261,7 @@ struct DrawMesh3d {
   bool          depth_test{true}, depth_write{true}, fog_enable{};
   cull_mode     cull{};
 };
-enum class sprite_filter : std::uint8_t { linear, sharp, point };
+enum class sprite_filter : std::uint8_t { linear, sharp, point, bicubic };
 enum class present_filter : std::uint8_t { compat_bilinear, integer_nearest, sharp_bilinear, bicubic_lanczos, easu };
 
 [[nodiscard]] constexpr auto uses_logical_canvas(present_filter filter) noexcept -> bool {
@@ -246,6 +271,7 @@ enum class present_filter : std::uint8_t { compat_bilinear, integer_nearest, sha
 }
 
 [[nodiscard]] constexpr auto resolve_sprite_sampler(sprite_filter mode, bool linear_default) noexcept -> sampler_mode {
+  if (mode == sprite_filter::bicubic) return sampler_mode::bicubic_wrap;
   if (mode == sprite_filter::point) return sampler_mode::point_wrap;
   if (mode == sprite_filter::sharp) return sampler_mode::sharp_wrap;
   return linear_default ? sampler_mode::linear_wrap : sampler_mode::point_wrap;
@@ -254,11 +280,14 @@ enum class present_filter : std::uint8_t { compat_bilinear, integer_nearest, sha
 enum class present_aa : std::uint8_t { none, fxaa };
 
 struct PresentConfig {
-  present_filter filter{present_filter::sharp_bilinear};
-  present_aa     aa{};
-  bool           enable_cas{};
-  float          cas_sharpness{0.5f};
-  float          fxaa_strength{1.0f};
+  present_filter            filter{present_filter::sharp_bilinear};
+  present_aa                aa{};
+  bool                      enable_cas{};
+  float                     cas_sharpness{0.5f};
+  float                     fxaa_strength{1.0f};
+  HdrConfig                 hdr{};
+  std::optional<hdr_output> output_override{};
+  bool                      calibration{};
 };
 
 struct PresentPass {
@@ -423,6 +452,7 @@ struct RenderPass {
   float                      logical_width{}, logical_height{};
   // A copy pass replaces the entire destination color plane. No draw, clear or depth operation.
   RenderTargetHandle         copy_source{};
+  float                      ui_nits{};
 };
 
 struct SubmissionTimes {
@@ -560,6 +590,7 @@ struct DeviceConfig {
   bool                 prefer_warp{}, enable_debug_layer{}, enable_gbv{}, allow_tearing{true};
   shader::Cache const* shader_cache{};
   gpu_preference       gpu{};
+  hdr_mode             hdr{};
   bool                 require_gpu{};  // One hardware class only, without software fallback.
 
   [[nodiscard]] constexpr auto accepts(bool integrated) const noexcept -> bool {
@@ -572,20 +603,22 @@ struct RetirementBacklog {
 };
 
 struct FrameTelemetry {
-  std::size_t   spare_textures{}, spare_targets{};
-  std::string   adapter_name;
-  double        factory_ms{}, device_ms{}, builtin_ms{}, states_ms{};
-  std::uint64_t luid{};
-  bool          uma{};
-  bool          is_warp{};
-  std::uint64_t frames_presented{};
-  std::int64_t  present_p99_ns{};
-  std::uint64_t present_spikes_over_20_83ms{}, retired_resources{}, pending_retirements{};
-  bool          device_removed{};
-  std::int32_t  last_hresult{};
-  bool          debug_layer_active{}, gbv_active{};
-  std::uint64_t copy_batches{}, texture_uploads{};
-  std::uint64_t debug_error_count{}, sprite_draws{}, sprite_instances{}, mesh_uploads{}, mesh_draws{};
+  hdr_output     active_hdr{};
+  DisplayHdrInfo display_hdr{};
+  std::size_t    spare_textures{}, spare_targets{};
+  std::string    adapter_name;
+  double         factory_ms{}, device_ms{}, builtin_ms{}, states_ms{};
+  std::uint64_t  luid{};
+  bool           uma{};
+  bool           is_warp{};
+  std::uint64_t  frames_presented{};
+  std::int64_t   present_p99_ns{};
+  std::uint64_t  present_spikes_over_20_83ms{}, retired_resources{}, pending_retirements{};
+  bool           device_removed{};
+  std::int32_t   last_hresult{};
+  bool           debug_layer_active{}, gbv_active{};
+  std::uint64_t  copy_batches{}, texture_uploads{};
+  std::uint64_t  debug_error_count{}, sprite_draws{}, sprite_instances{}, mesh_uploads{}, mesh_draws{};
 };
 
 template<class backend_type>
@@ -600,6 +633,7 @@ concept render_backend = requires(
   TextureHandle              texture,
   RenderTargetHandle         target,
   RenderFrame const&         frame,
+  std::vector<float>&        floats,
   std::vector<std::uint8_t>& out
 ) {
   requires std::same_as<decltype(backend_type::backend_name), std::string_view const>;
@@ -627,6 +661,7 @@ concept render_backend = requires(
   { backend.present() } -> std::same_as<status>;
   { backend.wait_for_frame() } -> std::same_as<status>;
   { backend.drain_retired_step() } -> std::same_as<bool>;
+  { backend.readback_rgba16f(target, width, height, floats) } -> std::same_as<status>;
   { backend.readback_rgba(target, width, height, out) } -> std::same_as<status>;
   { view.telemetry() } -> std::same_as<FrameTelemetry>;
 };
@@ -758,9 +793,12 @@ class D3d12Backend {
   auto
   readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
     -> status;
+  auto readback_rgba16f(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<float>& out)
+    -> status;
   auto telemetry() const -> FrameTelemetry;
 
  private:
+  auto read_pixels(RenderTargetHandle, unsigned&, unsigned&, std::vector<std::uint8_t>&) -> status;
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
@@ -810,10 +848,13 @@ class D3d11Backend {
   auto
   readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
     -> status;
+  auto readback_rgba16f(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<float>& out)
+    -> status;
   auto telemetry() const -> FrameTelemetry;
 
  private:
   friend auto simulate_d3d11_query_failure_for_test(D3d11Backend& backend) noexcept -> void;
+  auto        read_pixels(RenderTargetHandle, unsigned&, unsigned&, std::vector<std::uint8_t>&) -> status;
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
@@ -827,6 +868,10 @@ struct VulkanSurfaceFormat {
   std::uint32_t color_space{};
 };
 
+[[nodiscard]] auto select_vulkan_hdr_surface_format(
+  std::span<VulkanSurfaceFormat const>   formats,
+  std::function_ref<bool(std::uint32_t)> supports_transfer_dst
+) -> std::optional<VulkanSurfaceFormat>;
 [[nodiscard]] auto select_vulkan_sdr_surface_format(
   std::span<VulkanSurfaceFormat const>   formats,
   std::function_ref<bool(std::uint32_t)> supports_blit_dst
@@ -875,10 +920,13 @@ class VulkanBackend {
   auto
   readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
     -> status;
+  auto readback_rgba16f(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<float>& out)
+    -> status;
   auto telemetry() const -> FrameTelemetry;
 
  private:
   friend auto disable_vulkan_depth_clamp_for_test(VulkanBackend& backend) noexcept -> void;
+  auto        read_pixels(RenderTargetHandle, unsigned&, unsigned&, std::vector<std::uint8_t>&) -> status;
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
@@ -954,6 +1002,11 @@ class Renderer {
     return backend_.readback_rgba(target, width, height, out);
   }
 
+  auto readback_rgba16f(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<float>& out)
+    -> status {
+    return backend_.readback_rgba16f(target, width, height, out);
+  }
+
   auto telemetry() const -> FrameTelemetry { return backend_.telemetry(); }
 
  private:
@@ -966,14 +1019,21 @@ namespace engine::graphics::detail {
 enum class stream_kind : std::uint8_t { triangles, sprites, mesh, present };
 
 struct PipelineKey {
-  stream_kind kind{};
-  blend_mode  blend{};
-  unsigned    samples{1};
-  bool        test{}, write{};
-  cull_mode   cull{};
-  unsigned    technique{}, pass{};
-  topology    primitive{};
-  bool        skin{}, legacy{}, projected{}, wireframe{};
+  stream_kind  kind{};
+  blend_mode   blend{};
+  unsigned     samples{1};
+  bool         test{}, write{};
+  cull_mode    cull{};
+  unsigned     technique{}, pass{};
+  topology     primitive{};
+  bool         skin{}, legacy{}, projected{}, wireframe{};
+  pixel_format format{};
+
+  [[nodiscard]] constexpr auto for_target(pixel_format f) const -> PipelineKey {
+    auto key   = *this;
+    key.format = f;
+    return key;
+  }
 
   [[nodiscard]] constexpr auto depth_clip() const noexcept -> bool {
     return projected || kind == stream_kind::mesh || kind == stream_kind::present;
@@ -1046,7 +1106,8 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
       auto const* source = backend.find(pass.copy_source);
       if (!source || !pass.target.generation) return std::unexpected(error::invalid_handle);
       if (
-        source == surface
+        source->format != surface->format
+        || source == surface
         || pass.clear.enabled
         || pass.clear_depth.enabled
         || samples != 1
@@ -1100,12 +1161,13 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
         ++draws > submission_capacity
         || static_cast<unsigned>(draw.blend) >= blend_count
         || draw.cull > cull_mode::back
-        || draw.sampler > sampler_mode::sharp_wrap
+        || draw.sampler > sampler_mode::bicubic_wrap
         || ((draw.depth_test || draw.depth_write) && !surface->depth)
         || (draw.fog_enable && pass.fog.enabled && (!std::isfinite(pass.fog.start) || !std::isfinite(pass.fog.end) || !(pass.fog.end > pass.fog.start)))
       )
         return std::unexpected(error::invalid_argument);
-      if (!backend.prepare(mesh_key(draw, samples))) return std::unexpected(error::platform_unavailable);
+      if (!backend.prepare(mesh_key(draw, samples).for_target(surface->format)))
+        return std::unexpected(error::platform_unavailable);
     }
     for (auto const& draw: pass.draws) {
       if (!valid_texture(draw.texture)) return std::unexpected(error::invalid_handle);
@@ -1120,7 +1182,7 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
         return std::unexpected(error::invalid_argument);
       if (
         draw.primitive > topology::points
-        || draw.sampler > sampler_mode::sharp_wrap
+        || draw.sampler > sampler_mode::bicubic_wrap
         || ((draw.depth_test || draw.depth_write) && !surface->depth)
       )
         return std::unexpected(error::invalid_argument);
@@ -1148,7 +1210,8 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
       } else if (draw.skin.size() % group || !draw.shader.shader.generation || !append(draw.skin))
         return std::unexpected(error::invalid_argument);
       if (auto ok = validate_binding(draw.shader, draw.texture); !ok) return std::unexpected(ok.error());
-      if (!backend.prepare(draw_key(draw, samples), draw.shader)) return std::unexpected(error::platform_unavailable);
+      if (!backend.prepare(draw_key(draw, samples).for_target(surface->format), draw.shader))
+        return std::unexpected(error::platform_unavailable);
     }
     for (auto const& draw: pass.sprites) {
       if (!valid_texture(draw.texture)) return std::unexpected(error::invalid_handle);
@@ -1158,7 +1221,7 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
         || draw.comparison > alpha_compare::always
         || !std::isfinite(draw.alpha_threshold)
         || !append(draw.instances)
-        || draw.sampler > sampler_mode::sharp_wrap
+        || draw.sampler > sampler_mode::bicubic_wrap
         || draw.scope > alpha_scope::premultiplied
       )
         return std::unexpected(error::invalid_argument);
@@ -1169,22 +1232,34 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
         )
           return std::unexpected(error::invalid_argument);
       if (auto ok = validate_binding(draw.shader, draw.texture); !ok) return std::unexpected(ok.error());
-      if (!backend.prepare(sprite_key(draw, samples), draw.shader)) return std::unexpected(error::platform_unavailable);
+      if (!backend.prepare(sprite_key(draw, samples).for_target(surface->format), draw.shader))
+        return std::unexpected(error::platform_unavailable);
     }
   }
   for (auto const& pass: frame.presents) {
     auto* out = backend.destination(pass.destination);
     if (!out || !backend.find(pass.source) || pass.source == pass.destination)
       return std::unexpected(error::invalid_handle);
+    auto const& hdr = pass.config.hdr;
     if (
-      ++draws > submission_capacity
+      hdr.style > hdr_style::cinema_soft
+      || hdr.mode > hdr_mode::on
+      || pass.config.output_override > hdr_output::hdr10_pq
+      || !(hdr.paper_white_nits >= 80 && hdr.paper_white_nits <= 500)
+      || !(hdr.peak_nits >= 250 && hdr.peak_nits <= 4000)
+      || !(hdr.boost >= 0 && hdr.boost <= 2)
+      || !(hdr.saturation >= 0.5f && hdr.saturation <= 1.5f)
+      || !(hdr.ui_nits >= 80 && hdr.ui_nits <= 400)
+      || ++draws > submission_capacity
       || pass.config.filter > present_filter::easu
       || pass.config.aa > present_aa::fxaa
       || !std::isfinite(pass.config.cas_sharpness)
       || !std::isfinite(pass.config.fxaa_strength)
     )
       return std::unexpected(error::invalid_argument);
-    if (!backend.prepare({stream_kind::present, blend_mode::opaque, out->output().samples}))
+    if (!backend.prepare(
+          PipelineKey{stream_kind::present, blend_mode::opaque, out->output().samples}.for_target(out->format)
+        ))
       return std::unexpected(error::platform_unavailable);
   }
   return bytes;
@@ -1196,7 +1271,79 @@ struct Constants {
   math::Color             fog{};
   std::array<float, 4>    options{};
   std::array<float, 4>    pixel_scale{1, 1, 0, 0};
+  std::array<float, 4>    hdr_params{}, hdr_balance{};
 };
+
+constexpr auto encoding(pixel_format format) noexcept -> hdr_output {
+  return format == pixel_format::rgba16_float  ? hdr_output::scrgb
+       : format == pixel_format::rgb10a2_unorm ? hdr_output::hdr10_pq
+                                               : hdr_output::sdr;
+}
+
+constexpr auto target_format(hdr_output output) noexcept -> pixel_format {
+  return output == hdr_output::scrgb    ? pixel_format::rgba16_float
+       : output == hdr_output::hdr10_pq ? pixel_format::rgb10a2_unorm
+                                        : pixel_format::rgba8_unorm;
+}
+
+inline void set_hdr(Constants& values, PresentConfig const& cfg, pixel_format format) {
+  auto const& h     = cfg.hdr;
+  values.control[3] = std::to_underlying(cfg.output_override.value_or(encoding(format)));
+  values.hdr_params = {
+    h.paper_white_nits / 80.f, std::max(h.peak_nits, h.paper_white_nits) / 80.f, h.boost, h.saturation
+  };
+  values.hdr_balance[0] = float(std::to_underlying(h.style));
+  values.hdr_balance[1] = h.ui_nits / 80.f;
+  values.hdr_balance[3] = cfg.calibration ? 1.f : 0.f;
+}
+
+inline void set_ui(Constants& values, RenderPass const& pass, pixel_format format) {
+  if (!pass.target.generation && pass.ui_nits > 0) {
+    values.hdr_balance[1] = pass.ui_nits / 80.f;
+    values.hdr_balance[2] = float(std::to_underlying(encoding(format)));
+  }
+}
+
+auto configure_swap(
+  void*           swap,
+  hdr_mode        mode,
+  void*           window,
+  unsigned        count,
+  unsigned        width,
+  unsigned        height,
+  unsigned        flags,
+  FrameTelemetry& stats
+) -> bool;
+
+inline auto unpack_float(std::vector<std::uint8_t> const& bytes, std::vector<float>& out) -> void {
+  out.resize(bytes.size() / 2);
+  for (std::size_t i = 0; i < out.size(); ++i) {
+    auto     bits = unsigned(bytes[2 * i]) | (unsigned(bytes[2 * i + 1]) << 8u);
+    unsigned exp = (bits >> 10u) & 31u, mant = bits & 1023u;
+    auto     value = exp == 0 ? float(mant) * 0x1p-24f
+                              : std::bit_cast<float>(((exp == 31 ? 255u : exp + 112u) << 23u) | (mant << 13u));
+    out[i]         = (bits & 0x8000u) ? -value : value;
+  }
+}
+
+inline void convert_readback(pixel_format format, std::vector<std::uint8_t>& bytes) {
+  if (format == pixel_format::rgba16_float) {
+    std::vector<float> values;
+    unpack_float(bytes, values);
+    bytes.resize(values.size());
+    std::ranges::transform(values, bytes.begin(), [](float v) {
+      return std::uint8_t(std::lround(std::clamp(std::isfinite(v) ? v : 0.f, 0.f, 1.f) * 255.f));
+    });
+  } else if (format == pixel_format::rgb10a2_unorm) {
+    for (std::size_t i = 0; i < bytes.size(); i += 4) {
+      std::array<std::uint8_t, 4> pixel{};
+      std::ranges::copy_n(bytes.data() + i, 4, pixel.begin());
+      auto bits = std::bit_cast<unsigned>(pixel);
+      for (unsigned c = 0; c < 3; ++c) bytes[i + c] = std::uint8_t((((bits >> (10 * c)) & 1023u) * 255 + 511) / 1023);
+      bytes[i + 3] = std::uint8_t((bits >> 30u) * 85);
+    }
+  }
+}
 
 inline constexpr unsigned scene_words = sizeof(Constants) / sizeof(float);
 
@@ -1210,7 +1357,7 @@ inline constexpr unsigned scene_words = sizeof(Constants) / sizeof(float);
   };
 }
 
-static_assert(sizeof(Constants) == 48 * sizeof(float));
+static_assert(sizeof(Constants) == 56 * sizeof(float));
 
 inline auto next_level(std::span<std::byte const> rgba, Extent parent, unsigned channels) -> std::vector<std::byte> {
   auto const [parent_width, parent_height] = parent;

@@ -37,7 +37,7 @@ struct Instance {
 
  private:
   [[nodiscard]] auto layers() const -> bool;
-  [[nodiscard]] auto debug_utils() const -> bool;
+  [[nodiscard]] auto supports_extension(std::string_view name) const -> bool;
   [[nodiscard]] auto listen() -> bool;
   [[nodiscard]] auto select_device(Preference preference) -> bool;
 };

@@ -20,6 +20,20 @@ import dnc.engine.core.types;
 namespace engine::graphics {
 using namespace detail;
 
+auto select_vulkan_hdr_surface_format(
+  std::span<VulkanSurfaceFormat const>   formats,
+  std::function_ref<bool(std::uint32_t)> supports_transfer_dst
+) -> std::optional<VulkanSurfaceFormat> {
+  constexpr VulkanSurfaceFormat preferred[] = {
+    {     VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT},
+    {VK_FORMAT_A2B10G10R10_UNORM_PACK32,         VK_COLOR_SPACE_HDR10_ST2084_EXT}
+  };
+  for (auto want: preferred)
+    for (auto f: formats)
+      if (f.format == want.format && f.color_space == want.color_space && supports_transfer_dst(f.format)) return f;
+  return std::nullopt;
+}
+
 auto select_vulkan_sdr_surface_format(
   std::span<VulkanSurfaceFormat const>   formats,
   std::function_ref<bool(std::uint32_t)> supports_blit_dst
@@ -38,10 +52,17 @@ auto select_vulkan_sdr_surface_format(
 }
 
 namespace {
-constexpr auto unavailable   = std::unexpected(error::platform_unavailable);
-constexpr auto bad_handle    = std::unexpected(error::invalid_handle);
-constexpr auto bad_argument  = std::unexpected(error::invalid_argument);
-constexpr auto rgba          = VK_FORMAT_R8G8B8A8_UNORM;
+constexpr auto unavailable  = std::unexpected(error::platform_unavailable);
+constexpr auto bad_handle   = std::unexpected(error::invalid_handle);
+constexpr auto bad_argument = std::unexpected(error::invalid_argument);
+constexpr auto rgba         = VK_FORMAT_R8G8B8A8_UNORM;
+
+constexpr auto vk_format(pixel_format format) noexcept -> VkFormat {
+  return format == pixel_format::rgba16_float  ? VK_FORMAT_R16G16B16A16_SFLOAT
+       : format == pixel_format::rgb10a2_unorm ? VK_FORMAT_A2B10G10R10_UNORM_PACK32
+                                               : rgba;
+}
+
 constexpr auto bind_graphics = VK_PIPELINE_BIND_POINT_GRAPHICS;
 constexpr auto color         = VK_IMAGE_ASPECT_COLOR_BIT;
 constexpr auto sampled       = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -324,6 +345,7 @@ struct Image {
 };
 
 struct Surface {
+  pixel_format  format{};
   unsigned      generation{1}, width{}, height{}, samples{1};
   bool          retiring{}, target{};
   Image         image, msaa, z;
@@ -489,7 +511,9 @@ struct VulkanBackend::Impl: Device {
   VkCommandBuffer                                        cmd{};
   std::array<VkSampler, 5>                               samplers{};
   std::array<Stage, 7>                                   builtin_stages{};
-  std::array<VkRenderPass, 4>                            passes{};
+  void*                                                  hwnd{};
+  hdr_mode                                               requested_hdr{};
+  std::array<VkRenderPass, 12>                           passes{};
   Pipelines                                              pipelines;
   std::vector<Surface>                                   surfaces;
   std::vector<RenderTargetHandle>                        fresh;
@@ -821,8 +845,8 @@ struct VulkanBackend::Impl: Device {
     return send();
   }
 
-  [[nodiscard]] auto render_pass(unsigned samples, bool depth) -> VkRenderPass {
-    auto& pass = passes[(samples == 1 ? 0u : 2u) + unsigned(depth)];
+  [[nodiscard]] auto render_pass(unsigned samples, bool depth, pixel_format format) -> VkRenderPass {
+    auto& pass = passes[4u * std::to_underlying(encoding(format)) + (samples == 1 ? 0u : 2u) + unsigned(depth)];
     if (pass) return pass;
     constexpr auto attachment = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     constexpr auto ds         = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -832,10 +856,12 @@ struct VulkanBackend::Impl: Device {
     constexpr auto ignore     = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     auto const     count      = static_cast<VkSampleCountFlagBits>(samples);
     unsigned       n{};
-    attachments[n++] = {0, rgba, count, load_op, save, skip, ignore, attachment, attachment};
+    attachments[n++] = {0, vk_format(format), count, load_op, save, skip, ignore, attachment, attachment};
     VkAttachmentReference const main{0, attachment}, resolve{1, attachment};
     if (samples > 1)
-      attachments[n++] = {0, rgba, VK_SAMPLE_COUNT_1_BIT, skip, save, skip, ignore, attachment, attachment};
+      attachments[n++] = {
+        0, vk_format(format), VK_SAMPLE_COUNT_1_BIT, skip, save, skip, ignore, attachment, attachment
+      };
     VkAttachmentReference const z{n, ds};
     if (depth) attachments[n++] = {0, depth_format, count, load_op, save, skip, ignore, ds, ds};
     VkSubpassDescription sub{};
@@ -859,13 +885,14 @@ struct VulkanBackend::Impl: Device {
     s.height  = desc.height;
     s.samples = desc.sample_count;
     Extent const extent{s.width, s.height};
-    s.pass = render_pass(s.samples, desc.with_depth);
+    s.format = desc.format;
+    s.pass   = render_pass(s.samples, desc.with_depth, s.format);
     if (
       !s.pass
       || !image(
         s.image,
         extent,
-        rgba,
+        vk_format(s.format),
         VkImageUsageFlags{VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT}
           | VK_IMAGE_USAGE_SAMPLED_BIT
           | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
@@ -875,7 +902,7 @@ struct VulkanBackend::Impl: Device {
       return false;
     unsigned n{};
     if (s.samples > 1) {
-      if (!image(s.msaa, extent, rgba, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, s.samples)) return false;
+      if (!image(s.msaa, extent, vk_format(s.format), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, s.samples)) return false;
       views[n++] = s.msaa.view;
     }
     views[n++] = s.image.view;
@@ -1029,9 +1056,11 @@ struct VulkanBackend::Impl: Device {
     black.width = black.height = 1;
     constexpr unsigned empty{};
     if (!builtins() || !upload_image(black, rgba, std::as_bytes(std::span{&empty, 1}), 4, false)) return false;
-    tearing = config.allow_tearing;
-    width   = config.width;
-    height  = config.height;
+    hwnd          = config.native_window;
+    requested_hdr = config.hdr;
+    tearing       = config.allow_tearing;
+    width         = config.width;
+    height        = config.height;
     return !surface || resize_back({width, height});
   }
 
@@ -1159,7 +1188,7 @@ struct VulkanBackend::Impl: Device {
     ci.pColorBlendState    = &blend;
     ci.pDynamicState       = &dynamic;
     ci.layout              = layout;
-    ci.renderPass          = render_pass(k.samples, state.depth);
+    ci.renderPass          = render_pass(k.samples, state.depth, k.format);
     VkPipeline out{};
     if (!ci.renderPass || !check(create_graphics_pipelines(device, {}, 1, &ci, nullptr, &out))) return {};
     return out;
@@ -1434,7 +1463,7 @@ struct VulkanBackend::Impl: Device {
         values.fog     = pass.fog.color;
         values.options = {pass.fog.start, 1 / (pass.fog.end - pass.fog.start), 0, 0};
       }
-      bind(mesh_key(draw, samples), draw.texture, values);
+      bind(mesh_key(draw, samples).for_target(target.format), draw.texture, values);
       Size const zero{};
       cmd_bind_vertex_buffers(cmd, 0, 1, &mesh.data.handle, &zero);
       cmd_bind_index_buffer(cmd, mesh.data.handle, mesh.offset, VK_INDEX_TYPE_UINT32);
@@ -1463,6 +1492,7 @@ struct VulkanBackend::Impl: Device {
         cmd_set_viewport(cmd, 0, 1, &fixed);
       }
       Constants values{draw.projected ? draw.camera.projection : projection, draw.camera.view};
+      set_ui(values, pass, target.format);
       values.pixel_scale = logical_pixel_scale(pass, vp.width, -vp.height);
       values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
@@ -1481,7 +1511,7 @@ struct VulkanBackend::Impl: Device {
         values.options[2]  = draw.alpha_threshold;
         values.control[3] |= static_cast<unsigned>(draw.comparison) << 1u;
       }
-      bind(draw_key(draw, samples), draw.texture, values, draw.shader);
+      bind(draw_key(draw, samples).for_target(target.format), draw.texture, values, draw.shader);
       if (!draw.instances.empty()) {
         stream(draw.instances, true);
         cmd_draw(cmd, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
@@ -1505,7 +1535,7 @@ struct VulkanBackend::Impl: Device {
         values.options[2]  = draw.alpha_threshold;
         values.control[3] |= static_cast<unsigned>(draw.comparison) << 1u;
       }
-      bind(sprite_key(draw, samples), draw.texture, values, draw.shader);
+      bind(sprite_key(draw, samples).for_target(target.format), draw.texture, values, draw.shader);
       stream(draw.instances, true);
       cmd_draw(cmd, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
       ++stats.sprite_draws;
@@ -1543,8 +1573,9 @@ struct VulkanBackend::Impl: Device {
     values.options = {
       scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), std::clamp(pass.config.fxaa_strength, 0.f, 1.f)
     };
+    set_hdr(values, pass.config, target.format);
     bind(
-      {stream_kind::present, blend_mode::opaque, target.output().samples},
+      PipelineKey{stream_kind::present, blend_mode::opaque, target.output().samples}.for_target(target.format),
       {pass.source.index, pass.source.generation},
       values
     );
@@ -1568,11 +1599,26 @@ struct VulkanBackend::Impl: Device {
     candidates.reserve(n);
     for (auto const& f: std::span(formats).first(n))
       candidates.push_back({static_cast<std::uint32_t>(f.format), static_cast<std::uint32_t>(f.colorSpace)});
-    auto const selected = select_vulkan_sdr_surface_format(candidates, [&](std::uint32_t format) {
+    auto const sdr      = select_vulkan_sdr_surface_format(candidates, [&](std::uint32_t format) {
       VkFormatProperties props{};
       get_physical_device_format_properties(physical, static_cast<VkFormat>(format), &props);
       return (props.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0;
     });
+    auto       selected = sdr;
+    if (requested_hdr != hdr_mode::off && stats.display_hdr.hdr_active) {
+      auto preferred = select_vulkan_hdr_surface_format(candidates, [&](std::uint32_t format) {
+        VkFormatProperties props{};
+        get_physical_device_format_properties(physical, static_cast<VkFormat>(format), &props);
+        constexpr VkFormatFeatureFlags required = VkFormatFeatureFlags{VK_FORMAT_FEATURE_TRANSFER_DST_BIT}
+                                                | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT
+                                                | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
+                                                | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
+                                                | VK_FORMAT_FEATURE_BLIT_SRC_BIT
+                                                | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+        return (props.optimalTilingFeatures & required) == required;
+      });
+      if (preferred) selected = preferred;
+    }
     if (!selected) return false;
     if (!check(get_physical_device_surface_present_modes_khr(physical, surface, &n, nullptr)) || !n) return false;
     std::vector<VkPresentModeKHR> modes(n);
@@ -1606,11 +1652,20 @@ struct VulkanBackend::Impl: Device {
     ci.clipped      = VK_TRUE;
     ci.oldSwapchain = swap.chain;
     Swap next;
-    next.extent        = ci.imageExtent;
-    auto const created = create_swapchain_khr(device, &ci, nullptr, &next.chain);
+    next.extent  = ci.imageExtent;
+    auto created = create_swapchain_khr(device, &ci, nullptr, &next.chain);
     release(swap);
+    if (created != VK_SUCCESS && sdr && ci.imageFormat != static_cast<VkFormat>(sdr->format)) {
+      ci.oldSwapchain    = {};
+      ci.imageFormat     = static_cast<VkFormat>(sdr->format);
+      ci.imageColorSpace = static_cast<VkColorSpaceKHR>(sdr->color_space);
+      created            = create_swapchain_khr(device, &ci, nullptr, &next.chain);
+    }
     if (!check(created)) return false;
-    swap = std::move(next);
+    stats.active_hdr = ci.imageFormat == VK_FORMAT_R16G16B16A16_SFLOAT      ? hdr_output::scrgb
+                     : ci.imageFormat == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ? hdr_output::hdr10_pq
+                                                                            : hdr_output::sdr;
+    swap             = std::move(next);
     if (!check(get_swapchain_images_khr(device, swap.chain, &n, nullptr)) || !n) return false;
     swap.images.resize(n);
     swap.ready.resize(n);
@@ -1628,11 +1683,26 @@ struct VulkanBackend::Impl: Device {
     width  = extent.width;
     height = extent.height;
     release(back);
-    return target(back, {width, height, false}) && recreate();
+    stats.display_hdr = query_display_hdr(hwnd);
+    if (!recreate()) return false;
+    if (target(back, {width, height, false, 1, target_format(stats.active_hdr)})) return true;
+    if (stats.active_hdr == hdr_output::sdr) return false;
+    release(back);
+    auto mode     = std::exchange(requested_hdr, hdr_mode::off);
+    bool ok       = recreate() && target(back, {width, height, false});
+    requested_hdr = mode;
+    return ok;
   }
 
   [[nodiscard]] auto display() -> bool {
-    if (rebuild && !recreate()) return false;
+    if (rebuild) {
+      auto prior_encoding = stats.active_hdr;
+      if (!recreate()) return false;
+      if (prior_encoding != stats.active_hdr) {
+        release(back);
+        return target(back, {width, height, false, 1, target_format(stats.active_hdr)});
+      }
+    }
     if (rebuild) return true;
     if (!begin()) return false;
     unsigned   i{};
@@ -1659,11 +1729,22 @@ struct VulkanBackend::Impl: Device {
     auto const dest = swap.images[i];
     transition(dest, range(color), {VK_IMAGE_LAYOUT_UNDEFINED, transfer_dst}, VK_PIPELINE_STAGE_TRANSFER_BIT);
     move_image(back.image, transfer_src);
-    VkImageBlit blit{};
-    blit.srcSubresource = blit.dstSubresource = {color, 0, 0, 1};
-    blit.srcOffsets[1]                        = {static_cast<int>(back.width), static_cast<int>(back.height), 1};
-    blit.dstOffsets[1] = {static_cast<int>(swap.extent.width), static_cast<int>(swap.extent.height), 1};
-    cmd_blit_image(cmd, back.image.handle, transfer_src, dest, transfer_dst, 1, &blit, VK_FILTER_NEAREST);
+    if (stats.active_hdr != hdr_output::sdr && back.width == swap.extent.width && back.height == swap.extent.height) {
+      VkImageCopy copy{
+        {color, 0, 0, 1},
+        {},
+        {color, 0, 0, 1},
+        {},
+        {back.width, back.height, 1}
+      };
+      cmd_copy_image(cmd, back.image.handle, transfer_src, dest, transfer_dst, 1, &copy);
+    } else {
+      VkImageBlit blit{};
+      blit.srcSubresource = blit.dstSubresource = {color, 0, 0, 1};
+      blit.srcOffsets[1]                        = {static_cast<int>(back.width), static_cast<int>(back.height), 1};
+      blit.dstOffsets[1] = {static_cast<int>(swap.extent.width), static_cast<int>(swap.extent.height), 1};
+      cmd_blit_image(cmd, back.image.handle, transfer_src, dest, transfer_dst, 1, &blit, VK_FILTER_NEAREST);
+    }
     transition(dest, range(color), {transfer_dst, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR});
     move_image(back.image, sampled);
     if (!send(swap.ready[i])) return false;
@@ -1735,6 +1816,7 @@ auto VulkanBackend::create_render_target(unsigned w, unsigned h) -> result<Rende
 }
 
 auto VulkanBackend::create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle> {
+  if (target_format(encoding(desc.format)) != desc.format) return bad_argument;
   if (!impl_ || !impl_->valid()) return unavailable;
   auto const limit = std::min(16384u, impl_->properties.limits.maxImageDimension2D);
   if (
@@ -1937,14 +2019,13 @@ auto VulkanBackend::present() -> status {
   return {};
 }
 
-auto
-VulkanBackend::readback_rgba(RenderTargetHandle h, unsigned& width, unsigned& height, std::vector<std::uint8_t>& out)
+auto VulkanBackend::read_pixels(RenderTargetHandle h, unsigned& width, unsigned& height, std::vector<std::uint8_t>& out)
   -> status {
   if (!impl_ || !impl_->valid()) return unavailable;
   auto& d = *impl_;
   auto* s = d.find(h);
   if (!s) return bad_handle;
-  auto const bytes = Size{s->width} * s->height * 4;
+  auto const bytes = Size{s->width} * s->height * (s->format == pixel_format::rgba16_float ? 8u : 4u);
   if (!d.buffer(bytes, d.readback, VK_BUFFER_USAGE_TRANSFER_DST_BIT) || !d.begin()) return unavailable;
   auto const prev_layout = s->image.layout;
   d.move_image(s->image, transfer_src);
@@ -1960,6 +2041,29 @@ VulkanBackend::readback_rgba(RenderTargetHandle h, unsigned& width, unsigned& he
   std::pair<unsigned&, unsigned&>{width, height} = std::pair{s->width, s->height};
   out.resize(bytes);
   std::ranges::copy(std::span(d.readback.mapped, bytes), std::as_writable_bytes(std::span(out)).begin());
+  return {};
+}
+
+auto
+VulkanBackend::readback_rgba16f(RenderTargetHandle target, unsigned& width, unsigned& height, std::vector<float>& out)
+  -> status {
+  auto* s = impl_ ? impl_->find(target) : nullptr;
+  if (!s) return bad_handle;
+  if (s->format != pixel_format::rgba16_float) return bad_argument;
+  std::vector<std::uint8_t> bytes;
+  if (auto ok = read_pixels(target, width, height, bytes); !ok) return ok;
+  unpack_float(bytes, out);
+  return {};
+}
+
+auto VulkanBackend::readback_rgba(
+  RenderTargetHandle         target,
+  unsigned&                  width,
+  unsigned&                  height,
+  std::vector<std::uint8_t>& out
+) -> status {
+  if (auto ok = read_pixels(target, width, height, out); !ok) return ok;
+  convert_readback(impl_->find(target)->format, out);
   return {};
 }
 

@@ -299,7 +299,13 @@ void Host::begin(Display display) {
   gui::NewFrame();
 }
 
-auto Host::submit(presentation::Output& output, Stats& stats, gfx::RenderTargetHandle target) -> status {
+auto Host::submit(
+  presentation::Output&   output,
+  Stats&                  stats,
+  gfx::RenderTargetHandle target,
+  float                   ui_nits,
+  gfx::TextureHandle      encoded
+) -> status {
   activate();
   gui::Render();
   auto& s    = *state_;
@@ -309,7 +315,9 @@ auto Host::submit(presentation::Output& output, Stats& stats, gfx::RenderTargetH
     if (!updated) return updated;
     s.generation = output.generation();
     auto frame   = convert(data, s.width, s.height, target);
-    stats.draws  = frame.passes.size();
+    for (auto& pass: frame.passes)
+      if (pass.draws.front().texture != encoded) pass.ui_nits = ui_nits;
+    stats.draws = frame.passes.size();
     if (frame.passes.empty()) return {};
     return gpu.submit(frame);
   });

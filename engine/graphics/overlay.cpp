@@ -311,8 +311,14 @@ auto Overlay::event(SDL_Event const& e) -> bool {
   return state_->host.event(e);
 }
 
-auto Overlay::render(presentation::Output& output, int width, int height, float dpi, gfx::RenderTargetHandle target)
-  -> status {
+auto Overlay::render(
+  presentation::Output&   output,
+  int                     width,
+  int                     height,
+  float                   dpi,
+  gfx::RenderTargetHandle target,
+  float                   ui_nits
+) -> status {
   stats_.draws = 0;
   if (!visible_ || !output.active() || width <= 0 || height <= 0) return {};
   auto& s = *state_;
@@ -355,6 +361,6 @@ auto Overlay::render(presentation::Output& output, int width, int height, float 
     show(false);
     return {};
   }
-  return s.host.submit(output, stats_, target);
+  return s.host.submit(output, stats_, target, ui_nits);
 }
 }  // namespace engine::overlay

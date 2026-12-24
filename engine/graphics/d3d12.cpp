@@ -207,7 +207,14 @@ struct Page {
   }
 };
 
+constexpr auto dx_format(pixel_format f) noexcept -> DXGI_FORMAT {
+  return f == pixel_format::rgba16_float  ? DXGI_FORMAT_R16G16B16A16_FLOAT
+       : f == pixel_format::rgb10a2_unorm ? DXGI_FORMAT_R10G10B10A2_UNORM
+                                          : DXGI_FORMAT_R8G8B8A8_UNORM;
+}
+
 struct Surface {
+  pixel_format             format{};
   std::unique_ptr<Surface> depth, multisample;
   unsigned                 samples{1}, levels{1};
 
@@ -218,7 +225,7 @@ struct Surface {
     multisample->transition(list, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
     transition(list, D3D12_RESOURCE_STATE_RESOLVE_DEST);
     ID3D12GraphicsCommandList_ResolveSubresource(
-      list, resource.get(), 0, multisample->resource.get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM
+      list, resource.get(), 0, multisample->resource.get(), 0, dx_format(format)
     );
   }
 
@@ -364,6 +371,8 @@ using clock_type                = std::chrono::steady_clock;
 struct D3d12Backend::Impl {
   bool                                            initialized{};
   FrameTelemetry                                  stats;
+  void*                                           hwnd{};
+  hdr_mode                                        requested_hdr{};
   Com<IDXGIFactory4>                              factory;
   Com<ID3D12Device>                               device;
   Com<ID3D12InfoQueue>                            info;
@@ -659,7 +668,7 @@ struct D3d12Backend::Impl {
       .IBStripCutValue   = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED,
       .PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
       .NumRenderTargets      = 1,
-      .RTVFormats            = {color_format},
+      .RTVFormats            = {dx_format(key.format)},
       .DSVFormat             = DXGI_FORMAT_UNKNOWN,
       .SampleDesc            = {1, 0},
       .NodeMask              = 0,
@@ -720,6 +729,7 @@ struct D3d12Backend::Impl {
   auto acquire(Extent size) -> bool {
     for (unsigned i = 0; i < back_count; ++i) {
       auto& b  = buffers[i];
+      b.format = target_format(stats.active_hdr);
       b.width  = size.width;
       b.height = size.height;
       b.state  = D3D12_RESOURCE_STATE_PRESENT;
@@ -771,6 +781,13 @@ struct D3d12Backend::Impl {
       !check(hr)
       || !check(IDXGISwapChain1_QueryInterface(chain.get(), IID_IDXGISwapChain3, swap.address()))
       || !check(IDXGISwapChain3_SetMaximumFrameLatency(swap.get(), 1))
+    )
+      return false;
+    hwnd          = config.native_window;
+    requested_hdr = config.hdr;
+    if (
+      requested_hdr != hdr_mode::off
+      && !configure_swap(swap.get(), requested_hdr, hwnd, back_count, config.width, config.height, swap_flags(), stats)
     )
       return false;
     latency = IDXGISwapChain3_GetFrameLatencyWaitableObject(swap.get());
@@ -1186,7 +1203,7 @@ struct D3d12Backend::Impl {
         values.fog     = pass.fog.color;
         values.options = {pass.fog.start, 1 / (pass.fog.end - pass.fog.start), 0, 0};
       }
-      bind(cursor, mesh_key(draw, samples), draw.texture, values);
+      bind(cursor, mesh_key(draw, samples).for_target(target.format), draw.texture, values);
       set_topology(cursor, list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
       ID3D12GraphicsCommandList_IASetVertexBuffers(list, 0, 1, &mesh.vertices);
       ID3D12GraphicsCommandList_IASetIndexBuffer(list, &mesh.indices);
@@ -1216,6 +1233,7 @@ struct D3d12Backend::Impl {
         ID3D12GraphicsCommandList_RSSetViewports(list, 1, &fixed);
       }
       Constants values{draw.projected ? draw.camera.projection : projection, draw.camera.view};
+      set_ui(values, pass, target.format);
       values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
       values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
@@ -1234,7 +1252,7 @@ struct D3d12Backend::Impl {
         values.options[2]  = draw.alpha_threshold;
         values.control[3] |= static_cast<unsigned>(draw.comparison) << 1u;
       }
-      bind(cursor, draw_key(draw, samples), draw.texture, values, draw.shader);
+      bind(cursor, draw_key(draw, samples).for_target(target.format), draw.texture, values, draw.shader);
       if (!draw.instances.empty()) {
         set_topology(cursor, list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         upload(cursor, draw.instances);
@@ -1265,7 +1283,7 @@ struct D3d12Backend::Impl {
         values.options[2]  = draw.alpha_threshold;
         values.control[3] |= static_cast<unsigned>(draw.comparison) << 1u;
       }
-      bind(cursor, sprite_key(draw, samples), draw.texture, values, draw.shader);
+      bind(cursor, sprite_key(draw, samples).for_target(target.format), draw.texture, values, draw.shader);
       set_topology(cursor, list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
       upload(cursor, draw.instances);
       ID3D12GraphicsCommandList_DrawInstanced(list, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
@@ -1301,9 +1319,10 @@ struct D3d12Backend::Impl {
     values.options = {
       scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), std::clamp(pass.config.fxaa_strength, 0.f, 1.f)
     };
+    set_hdr(values, pass.config, target.format);
     bind(
       cursor,
-      {stream_kind::present, blend_mode::opaque, target.output().samples},
+      PipelineKey{stream_kind::present, blend_mode::opaque, target.output().samples}.for_target(target.format),
       {pass.source.index, pass.source.generation},
       values
     );
@@ -1338,7 +1357,7 @@ auto D3d12Backend::resize(std::uint32_t width, std::uint32_t height) -> status {
   if (!d.idle()) return unavailable;
   for (auto& b: d.buffers) b.resource.reset();
   if (
-    !d.check(IDXGISwapChain3_ResizeBuffers(d.swap.get(), back_count, width, height, color_format, d.swap_flags()))
+    !configure_swap(d.swap.get(), d.requested_hdr, d.hwnd, back_count, width, height, d.swap_flags(), d.stats)
     || !d.acquire({width, height})
   )
     return unavailable;
@@ -1532,12 +1551,14 @@ auto D3d12Backend::create_render_target(std::uint32_t width, std::uint32_t heigh
 }
 
 auto D3d12Backend::create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle> {
+  if (target_format(encoding(desc.format)) != desc.format) return bad_argument;
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
   if (desc.sample_count != 1 && desc.sample_count != 4) return bad_argument;
   auto& d = *impl_;
-  auto  h = d.allocate(desc.width, desc.height, color_format, true);
+  auto  h = d.allocate(desc.width, desc.height, dx_format(desc.format), true);
   if (!h) return std::unexpected(h.error());
-  auto&      s      = d.surfaces[h->index];
+  auto& s           = d.surfaces[h->index];
+  s.format          = desc.format;
   auto const attach = [&](std::unique_ptr<Surface>& attachment, DXGI_FORMAT format) {
     attachment                   = std::make_unique<Surface>();
     attachment->width            = desc.width;
@@ -1548,7 +1569,7 @@ auto D3d12Backend::create_render_target(RenderTargetDesc desc) -> result<RenderT
     return d.place(*attachment, format);
   };
   if (
-    (desc.sample_count == 4 && !attach(s.multisample, color_format))
+    (desc.sample_count == 4 && !attach(s.multisample, dx_format(desc.format)))
     || (desc.with_depth && !attach(s.depth, depth_format))
   ) {
     d.release(h->index);
@@ -1700,7 +1721,7 @@ auto D3d12Backend::present() -> status {
   return {};
 }
 
-auto D3d12Backend::readback_rgba(
+auto D3d12Backend::read_pixels(
   RenderTargetHandle         target,
   std::uint32_t&             width,
   std::uint32_t&             height,
@@ -1710,7 +1731,7 @@ auto D3d12Backend::readback_rgba(
   auto& d = *impl_;
   auto* s = d.find(target);
   if (!s) return bad_handle;
-  auto const          row   = std::size_t{s->width} * 4;
+  auto const          row   = std::size_t{s->width} * (s->format == pixel_format::rgba16_float ? 8u : 4u);
   auto const          pitch = static_cast<unsigned>((row + 255) & ~255ull);
   Com<ID3D12Resource> readback;
   auto&               q = d.graphics;
@@ -1722,7 +1743,7 @@ auto D3d12Backend::readback_rgba(
   auto* list = q.current().commands.get();
   s->transition(list, D3D12_RESOURCE_STATE_COPY_SOURCE);
   auto const src = subresource(*s);
-  auto       dst = footprint(s->width, s->height, color_format, pitch);
+  auto       dst = footprint(s->width, s->height, dx_format(s->format), pitch);
   dst.pResource  = readback.get();
   ID3D12GraphicsCommandList_CopyTextureRegion(list, &dst, 0, 0, 0, &src, nullptr);
   if (!d.check(q.execute(d.device.get())) || !d.check(q.wait(q.serial))) return unavailable;
@@ -1738,6 +1759,29 @@ auto D3d12Backend::readback_rgba(
   D3D12_RANGE empty{};
   ID3D12Resource_Unmap(readback.get(), 0, &empty);
   std::pair<std::uint32_t&, std::uint32_t&>{width, height} = std::pair{s->width, s->height};
+  return {};
+}
+
+auto
+D3d12Backend::readback_rgba16f(RenderTargetHandle target, unsigned& width, unsigned& height, std::vector<float>& out)
+  -> status {
+  auto* s = impl_ ? impl_->find(target) : nullptr;
+  if (!s) return bad_handle;
+  if (s->format != pixel_format::rgba16_float) return bad_argument;
+  std::vector<std::uint8_t> bytes;
+  if (auto ok = read_pixels(target, width, height, bytes); !ok) return ok;
+  unpack_float(bytes, out);
+  return {};
+}
+
+auto D3d12Backend::readback_rgba(
+  RenderTargetHandle         target,
+  unsigned&                  width,
+  unsigned&                  height,
+  std::vector<std::uint8_t>& out
+) -> status {
+  if (auto ok = read_pixels(target, width, height, out); !ok) return ok;
+  convert_readback(impl_->find(target)->format, out);
   return {};
 }
 

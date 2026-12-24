@@ -27,16 +27,14 @@ auto Instance::layers() const -> bool {
   });
 }
 
-auto Instance::debug_utils() const -> bool {
+auto Instance::supports_extension(std::string_view name) const -> bool {
   PFN_vkEnumerateInstanceExtensionProperties enumerate{};
   std::uint32_t                              count{};
   if (!load(enumerate, "vkEnumerateInstanceExtensionProperties") || enumerate(nullptr, &count, nullptr) != VK_SUCCESS)
     return false;
   std::vector<VkExtensionProperties> extensions(count);
   return enumerate(nullptr, &count, extensions.data()) == VK_SUCCESS
-      && std::ranges::any_of(extensions, [](auto const& ext) {
-    return std::string_view{ext.extensionName} == VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
-  });
+      && std::ranges::any_of(extensions, [&](auto const& ext) { return std::string_view{ext.extensionName} == name; });
 }
 
 static VKAPI_ATTR auto VKAPI_CALL report(
@@ -86,17 +84,21 @@ auto Instance::start(void* window, bool debug, Preference preference) -> bool {
   app.sType            = VK_STRUCTURE_TYPE_APPLICATION_INFO;
   app.pApplicationName = "danmakufu-nc";
   app.apiVersion       = VK_API_VERSION_1_1;
-  static constexpr char const* extensions[]{
-    VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_EXTENSION_NAME
-  };
+  std::vector<char const*> extensions;
+  if (window) {
+    extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+    if (supports_extension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME))
+      extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+  }
   constexpr auto layer = "VK_LAYER_KHRONOS_validation";
   validation           = debug && layers();
   VkInstanceCreateInfo ci{};
-  ci.sType                   = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-  ci.pApplicationInfo        = &app;
-  auto const messages        = validation && debug_utils();
-  ci.enabledExtensionCount   = (window ? 2u : 0u) + unsigned(messages);
-  ci.ppEnabledExtensionNames = window ? extensions : extensions + 2;
+  ci.sType            = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+  ci.pApplicationInfo = &app;
+  auto const messages = validation && supports_extension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+  if (messages) extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+  ci.enabledExtensionCount   = static_cast<unsigned>(extensions.size());
+  ci.ppEnabledExtensionNames = extensions.data();
   ci.enabledLayerCount       = validation ? 1u : 0u;
   ci.ppEnabledLayerNames     = &layer;
   if (create(&ci, nullptr, &instance) != VK_SUCCESS || !load(destroy, "vkDestroyInstance")) return false;

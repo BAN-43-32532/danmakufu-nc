@@ -8,6 +8,9 @@ cbuffer Scene : register(b0) {
  uint4 control;
  float4 fog_color;
  float4 options;
+ float4 pixel_scale;
+ float4 hdr_params;
+ float4 hdr_balance;
 };
 Texture2D atlas : register(t0);
 SamplerState point_clamp : register(s8);
@@ -22,6 +25,7 @@ struct Vertex {
  float4 color : COLOR;
  nointerpolation uint mode : TEXCOORD1;
  float fog : TEXCOORD2;
+ nointerpolation float4 bounds : TEXCOORD3;
 };
 Vertex vs_main(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
  Vertex v;
@@ -30,6 +34,7 @@ Vertex vs_main(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
  v.color=color.bgra;
  v.mode=control.x;
  v.fog=0;
+ v.bounds=0;
  if(options.w>0){float4 eye=mul(float4(pos,1),model_view);v.fog=saturate((eye.z-options.x)*options.y);}
  return v;
 }
@@ -45,13 +50,16 @@ Vertex vs_sprite(uint id:SV_VertexID,float3 pos:POSITION,float2 size:TEXCOORD0,f
    float2 a=t.x!=0?float2(pos.z,size.x):pos.xy;
    float2 b=t.x!=0?anchor.yz:float2(size.y,anchor.x);
    float2 uv=float2(t.x!=0?rect.z:rect.x,t.y!=0?rect.w:rect.y);
-   return vs_main(float3(t.y!=0?b:a,0),uv,color);
+   Vertex v=vs_main(float3(t.y!=0?b:a,0),uv,color);
+   v.bounds=float4(min(rect.xy,rect.zw),max(rect.xy,rect.zw));
+   return v;
  }
  float2 d=t*size-anchor.xy;
  float s,c;
  sincos(anchor.z,s,c);
  pos.xy+=float2(c*d.x-s*d.y,s*d.x+c*d.y);
  Vertex v=vs_main(pos,lerp(rect.xy,rect.zw,t),mode==3?lerp(color,bottom,t.y):color);
+ v.bounds=float4(min(rect.xy,rect.zw),max(rect.xy,rect.zw));
  v.mode=mode;
  return v;
 }
@@ -62,9 +70,49 @@ Vertex vs_mesh(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
  v.fog=saturate((eye.z-options.x)*options.y);
  return v;
 }
-float4 sample_atlas(float2 uv) {
+float4 cubic(float t){
+ float t2=t*t,t3=t*t2;
+ return float4(-t+2*t2-t3,2-5*t2+3*t3,t+4*t2-3*t3,-t2+t3)*0.5;
+}
+void cubic_axis(float p,out float3 positions,out float3 weights){
+ float4 w=cubic(frac(p-0.5));
+ weights=float3(w.x,w.y+w.z,w.w);
+ positions=floor(p-0.5)+float3(-0.5,0.5+w.z/max(weights.y,1e-6),2.5);
+}
+float4 bicubic(float2 uv,float4 bounds,uint mode){
+ uint w,h;
+ atlas.GetDimensions(w,h);
+ float2 size=float2(w,h),p=uv*size;
+ float2 fw=max(abs(ddx(p)),abs(ddy(p)));
+ bool tile=all(bounds.zw>bounds.xy)&&all(uv>=bounds.xy)&&all(uv<=bounds.zw);
+ float2 mid=(bounds.xy+bounds.zw)*0.5;
+ float2 lo=min(mid,bounds.xy+0.5/size),hi=max(mid,bounds.zw-0.5/size);
+ float4 sum=0;
+ if(max(fw.x,fw.y)>=1)sum=atlas.Sample(linear_wrap,tile?clamp(uv,lo,hi):uv);
+ else {
+   float3 px,py,wx,wy;
+   cubic_axis(p.x,px,wx);
+   cubic_axis(p.y,py,wy);
+   [unroll] for(int y=0;y<3;++y)
+   [unroll] for(int x=0;x<3;++x){
+     float2 q=float2(px[x],py[y])/size;
+     float4 c=atlas.SampleLevel(linear_wrap,tile?clamp(q,lo,hi):q,0);
+     if(mode<2&&control.z==0)c.rgb*=c.a;
+     sum+=c*wx[x]*wy[y];
+   }
+   if(mode>=2||control.z==2)sum=saturate(sum);
+   else {
+     sum.a=saturate(sum.a);
+     sum.rgb=clamp(sum.rgb,0,sum.a);
+     if(control.z==0)sum.rgb=sum.a>1e-5?sum.rgb/sum.a:0;
+   }
+ }
+ return sum;
+}
+float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
  float4 color=0;
- if(control.y==0) color=atlas.Sample(point_clamp,uv);
+ if(control.y==6)color=bicubic(uv,bounds,mode);
+ else if(control.y==0) color=atlas.Sample(point_clamp,uv);
  else if(control.y==1) color=atlas.Sample(linear_clamp,uv);
  else if(control.y==3) color=atlas.Sample(point_wrap,uv);
  else if(control.y==4) color=atlas.Sample(linear_wrap,uv);
@@ -95,10 +143,50 @@ bool passes_alpha(float alpha) {
  if(op==7)return a>=ref;
  return false;
 }
+float3 linear_light(float3 c){
+ c=max(c,0);
+ float3 power=pow((min(c,1)+0.055)/1.055,2.4);
+ return lerp(c/12.92,power,step(0.04045,c))+max(c-1,0)*(2.4/1.055);
+}
+float3 encode_light(float3 light,uint output_mode){
+ if(output_mode==1)return light;
+ float3 wide=mul(float3x3(0.627404,0.329283,0.043313,
+                           0.069097,0.919540,0.011363,
+                           0.016391,0.088013,0.895596),light);
+ float3 p=pow(saturate(wide*(80.0/10000)),2610.0/16384);
+ return saturate(pow((3424.0/4096+2413.0/128*p)/(1+2392.0/128*p),2523.0/32));
+}
+float3 balance(float3 c){
+ float paper=hdr_params.x,headroom=hdr_params.y/paper;
+ float style=hdr_balance.x,boost=hdr_params.z,sat=hdr_params.w;
+ float3 light=linear_light(c);
+ float y=dot(light,float3(0.2126,0.7152,0.0722));
+ if(sat!=1)light=max(0,y+(light-y)*sat);
+ float knee=1,limit=headroom;
+ if(style==1||style==2){
+   bool vivid=style==2;
+   float lift=smoothstep(vivid?0.3:0.5,1,y);
+   if(vivid){
+     light=max(0,light+0.15*(light-y)*smoothstep(0,0.3,y));
+     light*=lerp(0.92,1,smoothstep(0,0.12,y));
+   }
+   light*=1+boost*lift*lift*(vivid?1.25:0.8);
+ }else if(style==3){
+   knee=0.65;
+   limit=1+0.45*(headroom-1);
+ }
+ // A shared shoulder factor preserves hue even for saturated additive peaks.
+ float peak=max(light.r,max(light.g,light.b));
+ if(peak>knee){
+   float over=peak-knee,room=limit-knee;
+   light*=(knee+room*over/max(room+over,1e-6))/peak;
+ }
+ return min(light*paper,hdr_params.y);
+}
 float4 ps_main(Vertex v):SV_Target{
  float4 result=v.color;
  if(v.mode!=0){
- float4 texel=sample_atlas(v.uv);
+ float4 texel=sample_atlas(v.uv,v.bounds,v.mode);
  if(v.mode>=2) result.a*=texel.r;
  else {
  if(control.z==2)result.a=1;
@@ -109,13 +197,14 @@ float4 ps_main(Vertex v):SV_Target{
  result.rgb=lerp(result.rgb,fog_color.rgb,v.fog);
  if((control.w&1)!=0)result.rgb*=result.a;
  if(!passes_alpha(result.a))discard;
+ if(hdr_balance.z>0)result.rgb=encode_light(linear_light(result.rgb)*hdr_balance.y,(uint)hdr_balance.z);
  return result;
 }
 
 struct SkinOutput {float4 position:SV_Position;float4 diffuse:COLOR;float2 uv:TEXCOORD0;float fog:FOG;};
 float4 ps_skin(SkinOutput v):SV_Target{
  float4 result=v.diffuse;
- if(control.x!=0)result*=sample_atlas(v.uv);
+ if(control.x!=0)result*=sample_atlas(v.uv,0,1);
  if(!passes_alpha(result.a))discard;
  result.rgb=lerp(result.rgb,fog_color.rgb,saturate(1-v.fog)*options.w);
  return result;
@@ -128,10 +217,6 @@ Screen vs_present(uint id:SV_VertexID){
  return v;
 }
 float4 linear_sample(float2 uv){return atlas.SampleLevel(linear_clamp,uv,0);}
-float4 cubic(float t){
- float t2=t*t,t3=t*t2;
- return float4(-t+2*t2-t3,2-5*t2+3*t3,t+4*t2-3*t3,-t2+t3)*0.5;
-}
 // Each cross contributes a gradient and its consistency along both axes.
 float3 easu_cross(float top,float left,float center,float right,float bottom){
  float2 a=float2(left,top),b=float2(right,bottom);
@@ -214,32 +299,37 @@ float4 resample(float2 uv,float2 size){
    [unroll] for(int y=0;y<4;++y)
    [unroll] for(int x=0;x<4;++x)
    sum+=wx[x]*wy[y]*linear_sample((floor(p)+float2(x,y)-0.5)/size);
-   color=saturate(sum);
+   color=control.w!=0?max(sum,0):saturate(sum);
  }
  return color;
 }
 float luma(float3 c){return dot(c,float3(0.299,0.587,0.114));}
+float3 perceptual(float3 c){
+ if(control.w==0)return c;
+ c=max(c,0);
+ return c/(1+c);
+}
 float3 antialias(float2 uv,float2 step_uv,float3 center){
- float nw=luma(linear_sample(uv-step_uv).rgb);
- float ne=luma(linear_sample(uv+step_uv*float2(1,-1)).rgb);
- float sw=luma(linear_sample(uv+step_uv*float2(-1,1)).rgb);
- float se=luma(linear_sample(uv+step_uv).rgb);
+ float nw=luma(perceptual(linear_sample(uv-step_uv).rgb));
+ float ne=luma(perceptual(linear_sample(uv+step_uv*float2(1,-1)).rgb));
+ float sw=luma(perceptual(linear_sample(uv+step_uv*float2(-1,1)).rgb));
+ float se=luma(perceptual(linear_sample(uv+step_uv).rgb));
  float lo=min(luma(center),min(min(nw,ne),min(sw,se)));
  float hi=max(luma(center),max(max(nw,ne),max(sw,se)));
  if(hi-lo<max(0.0312,hi*0.125))return center;
  float2 dir=float2(sw+se-nw-ne,nw+sw-ne-se);
  float norm=min(abs(dir.x),abs(dir.y))+max((nw+ne+sw+se)/32,1.0/128);
  dir=clamp(dir/norm,-8,8)*step_uv;
- float3 a=(linear_sample(uv-dir/6).rgb+linear_sample(uv+dir/6).rgb)*0.5;
- float3 b=a*0.5+(linear_sample(uv-dir*0.5).rgb+linear_sample(uv+dir*0.5).rgb)*0.25;
+ float3 a=(perceptual(linear_sample(uv-dir/6).rgb)+perceptual(linear_sample(uv+dir/6).rgb))*0.5;
+ float3 b=a*0.5+(perceptual(linear_sample(uv-dir*0.5).rgb)+perceptual(linear_sample(uv+dir*0.5).rgb))*0.25;
  return luma(b)<lo || luma(b)>hi?a:b;
 }
 // FidelityFX CAS cross kernel, with a per-channel contrast limit.
 float3 sharpen(float2 uv,float2 step_uv,float3 center){
- float3 n=linear_sample(uv-float2(0,step_uv.y)).rgb;
- float3 s=linear_sample(uv+float2(0,step_uv.y)).rgb;
- float3 e=linear_sample(uv+float2(step_uv.x,0)).rgb;
- float3 w=linear_sample(uv-float2(step_uv.x,0)).rgb;
+ float3 n=perceptual(linear_sample(uv-float2(0,step_uv.y)).rgb);
+ float3 s=perceptual(linear_sample(uv+float2(0,step_uv.y)).rgb);
+ float3 e=perceptual(linear_sample(uv+float2(step_uv.x,0)).rgb);
+ float3 w=perceptual(linear_sample(uv-float2(step_uv.x,0)).rgb);
  float3 lo=min(center,min(min(n,s),min(e,w)));
  float3 hi=max(center,max(max(n,s),max(e,w)));
  float3 amp=sqrt(saturate(min(lo,1-hi)/max(hi,0.00001)));
@@ -251,8 +341,26 @@ float4 ps_present(Screen v):SV_Target{
  atlas.GetDimensions(w,h);
  float2 size=float2(w,h);
  float4 color=resample(v.uv,size);
+ bool compressed=control.w!=0&&(control.y!=0||control.z!=0);
+ if(compressed)color.rgb=perceptual(color.rgb);
  if(control.y!=0)color.rgb=lerp(color.rgb,antialias(v.uv,1/size,color.rgb),saturate(options.w));
  if(control.z!=0)color.rgb=sharpen(v.uv,1/size,color.rgb);
+ if(hdr_balance.w!=0){
+   // Reference patches bypass the creative shoulder. The right third is a normal game scene.
+   float3 nits;
+   if(v.uv.x<1.0/3)nits=color.rgb*hdr_params.y;
+   else if(v.uv.x<2.0/3){
+     bool ui_patch=v.uv.x>=432.0/768&&v.uv.x<488.0/768&&v.uv.y>=24.0/168&&v.uv.y<74.0/168;
+     nits=linear_light(color.rgb)*(ui_patch?hdr_balance.y:hdr_params.x);
+   }
+   else nits=balance(color.rgb);
+   if(control.w==0)return float4(pow(saturate(nits/hdr_params.y),1.0/2.2),1);
+   return float4(encode_light(nits,control.w),1);
+ }
+ if(control.w!=0){
+   if(compressed)color.rgb/=max(1-color.rgb,1e-6);
+   return float4(encode_light(balance(color.rgb),control.w),1);
+ }
  return color;
 }
 )";

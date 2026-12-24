@@ -16,27 +16,45 @@ namespace {
 constexpr auto unavailable = 77;
 
 auto sdr_formats() -> bool {
-  using engine::graphics::VulkanSurfaceFormat;
   using engine::graphics::select_vulkan_sdr_surface_format;
-  constexpr auto rgba = VK_FORMAT_R8G8B8A8_UNORM;
-  constexpr auto bgra = VK_FORMAT_B8G8R8A8_UNORM;
-  constexpr auto srgb = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+  using engine::graphics::VulkanSurfaceFormat;
+  constexpr auto       rgba = VK_FORMAT_R8G8B8A8_UNORM;
+  constexpr auto       bgra = VK_FORMAT_B8G8R8A8_UNORM;
+  constexpr auto       srgb = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
   constexpr std::array mixed{
     VulkanSurfaceFormat{rgba, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT},
     VulkanSurfaceFormat{bgra, VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT},
-    VulkanSurfaceFormat{rgba, VK_COLOR_SPACE_HDR10_ST2084_EXT},
-    VulkanSurfaceFormat{bgra, srgb},
-    VulkanSurfaceFormat{rgba, srgb}
+    VulkanSurfaceFormat{rgba,         VK_COLOR_SPACE_HDR10_ST2084_EXT},
+    VulkanSurfaceFormat{bgra,                                    srgb},
+    VulkanSurfaceFormat{rgba,                                    srgb}
   };
   auto const supported = [](std::uint32_t) { return true; };
+  using engine::graphics::select_vulkan_hdr_surface_format;
+  constexpr VulkanSurfaceFormat hdr[] = {
+    {VK_FORMAT_A2B10G10R10_UNORM_PACK32,         VK_COLOR_SPACE_HDR10_ST2084_EXT},
+    {     VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT}
+  };
+  auto best = select_vulkan_hdr_surface_format(hdr, supported);
+  auto pq   = select_vulkan_hdr_surface_format(hdr, [](unsigned f) { return f == VK_FORMAT_A2B10G10R10_UNORM_PACK32; });
+  if (
+    !best
+    || best->format != hdr[1].format
+    || !pq
+    || pq->format != hdr[0].format
+    || select_vulkan_hdr_surface_format(mixed, supported)
+    || select_vulkan_hdr_surface_format(hdr, [](unsigned) { return false; })
+  )
+    return false;
   auto const first = select_vulkan_sdr_surface_format(mixed, supported);
   if (!first || first->format != bgra || first->color_space != srgb) return false;
   if (select_vulkan_sdr_surface_format(std::span(mixed).first<3>(), supported)) return false;
-  constexpr std::array any{VulkanSurfaceFormat{VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT}};
+  constexpr std::array any{
+    VulkanSurfaceFormat{VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT}
+  };
   auto const fallback = select_vulkan_sdr_surface_format(any, supported);
   if (!fallback || fallback->format != rgba || fallback->color_space != srgb) return false;
   auto const only_rgba = [](std::uint32_t format) { return format == rgba; };
-  auto const next = select_vulkan_sdr_surface_format(mixed, only_rgba);
+  auto const next      = select_vulkan_sdr_surface_format(mixed, only_rgba);
   if (!next || next->format != rgba || next->color_space != srgb) return false;
   auto const none = [](std::uint32_t) { return false; };
   return !select_vulkan_sdr_surface_format(any, none)

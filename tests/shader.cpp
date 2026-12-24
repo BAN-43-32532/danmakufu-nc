@@ -298,7 +298,10 @@ auto translation() -> void {
         return field.input && field.builtin == 42;
       }));
     if (entry == "ps_main") {
-      binding(module, uniform_buffer, 0, 0, 176);
+      binding(module, uniform_buffer, 0, 0, 224);
+      require(std::ranges::any_of(module.interfaces, [](auto const& field) {
+        return field.input && field.location == 3 && field.mask == 15;
+      }));
       binding(module, sampled_image, 0, 2);
       for (unsigned n = 8; n <= 12; ++n) binding(module, sampler, n, n + 10);
       require(std::ranges::any_of(module.interfaces, [](auto const& field) {

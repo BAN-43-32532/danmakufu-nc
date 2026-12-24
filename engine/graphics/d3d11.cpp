@@ -100,7 +100,14 @@ constexpr D3D11_SAMPLER_DESC default_sampler{
   D3D11_FLOAT32_MAX
 };
 
+constexpr auto dx_format(pixel_format f) noexcept -> DXGI_FORMAT {
+  return f == pixel_format::rgba16_float  ? DXGI_FORMAT_R16G16B16A16_FLOAT
+       : f == pixel_format::rgb10a2_unorm ? DXGI_FORMAT_R10G10B10A2_UNORM
+                                          : DXGI_FORMAT_R8G8B8A8_UNORM;
+}
+
 struct Surface {
+  pixel_format                  format{};
   unsigned                      width{}, height{}, generation{1}, samples{1};
   bool                          target{}, retiring{};
   Com<ID3D11Texture2D>          resource, multisample;
@@ -208,6 +215,8 @@ auto make_device(IDXGIAdapter1* adapter, bool debug, ID3D11Device** device, ID3D
 struct D3d11Backend::Impl {
   bool                                                initialized{}, vsync_off{}, tearing{}, fail_queries_for_test{};
   FrameTelemetry                                      stats;
+  void*                                               hwnd{};
+  hdr_mode                                            requested_hdr{};
   Com<IDXGIFactory4>                                  factory;
   Com<ID3D11Device>                                   device;
   Com<ID3D11DeviceContext>                            context;
@@ -364,6 +373,7 @@ struct D3d11Backend::Impl {
   }
 
   auto acquire(Extent size) -> bool {
+    back.format = target_format(stats.active_hdr);
     back.width  = size.width;
     back.height = size.height;
     return check(IDXGISwapChain3_GetBuffer(swap.get(), 0, IID_ID3D11Texture2D, back.resource.address()))
@@ -414,6 +424,13 @@ struct D3d11Backend::Impl {
       !check(hr)
       || !check(IDXGISwapChain1_QueryInterface(chain.get(), IID_IDXGISwapChain3, swap.address()))
       || !check(IDXGISwapChain3_SetMaximumFrameLatency(swap.get(), 1))
+    )
+      return false;
+    hwnd          = config.native_window;
+    requested_hdr = config.hdr;
+    if (
+      requested_hdr != hdr_mode::off
+      && !configure_swap(swap.get(), requested_hdr, hwnd, back_count, config.width, config.height, swap_flags(), stats)
     )
       return false;
     latency = IDXGISwapChain3_GetFrameLatencyWaitableObject(swap.get());
@@ -882,7 +899,7 @@ struct D3d11Backend::Impl {
         0,
         reinterpret_cast<ID3D11Resource*>(target.multisample.get()),
         0,
-        color_format
+        dx_format(target.format)
       );
   }
 
@@ -958,7 +975,7 @@ struct D3d11Backend::Impl {
         values.fog     = pass.fog.color;
         values.options = {pass.fog.start, 1 / (pass.fog.end - pass.fog.start), 0, 0};
       }
-      bind(mesh_key(draw, samples), draw.texture, values);
+      bind(mesh_key(draw, samples).for_target(target.format), draw.texture, values);
       auto*              vb     = mesh.resource.get();
       constexpr unsigned stride = sizeof(Vertex3d), offset = 0;
       ID3D11DeviceContext_IASetVertexBuffers(list, 0, 1, &vb, &stride, &offset);
@@ -988,6 +1005,7 @@ struct D3d11Backend::Impl {
         ID3D11DeviceContext_RSSetViewports(list, 1, &fixed);
       }
       Constants values{draw.projected ? draw.camera.projection : projection, draw.camera.view};
+      set_ui(values, pass, target.format);
       values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
       values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
@@ -1006,7 +1024,7 @@ struct D3d11Backend::Impl {
         values.options[2]  = draw.alpha_threshold;
         values.control[3] |= static_cast<unsigned>(draw.comparison) << 1u;
       }
-      bind(draw_key(draw, samples), draw.texture, values, draw.shader);
+      bind(draw_key(draw, samples).for_target(target.format), draw.texture, values, draw.shader);
       if (!draw.instances.empty()) {
         ID3D11DeviceContext_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         stream(cursor, draw.instances);
@@ -1037,7 +1055,7 @@ struct D3d11Backend::Impl {
         values.options[2]  = draw.alpha_threshold;
         values.control[3] |= static_cast<unsigned>(draw.comparison) << 1u;
       }
-      bind(sprite_key(draw, samples), draw.texture, values, draw.shader);
+      bind(sprite_key(draw, samples).for_target(target.format), draw.texture, values, draw.shader);
       stream(cursor, draw.instances);
       ID3D11DeviceContext_DrawInstanced(list, 6, static_cast<unsigned>(draw.instances.size()), 0, 0);
       ++stats.sprite_draws;
@@ -1072,8 +1090,9 @@ struct D3d11Backend::Impl {
     values.options = {
       scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), std::clamp(pass.config.fxaa_strength, 0.f, 1.f)
     };
+    set_hdr(values, pass.config, target.format);
     bind(
-      {stream_kind::present, blend_mode::opaque, target.output().samples},
+      PipelineKey{stream_kind::present, blend_mode::opaque, target.output().samples}.for_target(target.format),
       {pass.source.index, pass.source.generation},
       values
     );
@@ -1107,7 +1126,7 @@ auto D3d11Backend::resize(std::uint32_t width, std::uint32_t height) -> status {
   if (!d.idle()) return unavailable;
   d.back = {};
   if (
-    !d.check(IDXGISwapChain3_ResizeBuffers(d.swap.get(), back_count, width, height, color_format, d.swap_flags()))
+    !configure_swap(d.swap.get(), d.requested_hdr, d.hwnd, back_count, width, height, d.swap_flags(), d.stats)
     || !d.acquire({width, height})
   )
     return unavailable;
@@ -1267,6 +1286,7 @@ auto D3d11Backend::create_render_target(std::uint32_t width, std::uint32_t heigh
 }
 
 auto D3d11Backend::create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle> {
+  if (target_format(encoding(desc.format)) != desc.format) return bad_argument;
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
   if (desc.sample_count != 1 && desc.sample_count != 4) return bad_argument;
   auto& d = *impl_;
@@ -1275,6 +1295,7 @@ auto D3d11Backend::create_render_target(RenderTargetDesc desc) -> result<RenderT
   Surface item;
   item.width   = desc.width;
   item.height  = desc.height;
+  item.format  = desc.format;
   item.samples = desc.sample_count;
   item.target  = true;
   D3D11_TEXTURE2D_DESC info{
@@ -1282,7 +1303,7 @@ auto D3d11Backend::create_render_target(RenderTargetDesc desc) -> result<RenderT
     desc.height,
     1,
     1,
-    color_format,
+    dx_format(desc.format),
     {1, 0},
     D3D11_USAGE_DEFAULT,
     D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
@@ -1421,7 +1442,7 @@ auto D3d11Backend::present() -> status {
   return {};
 }
 
-auto D3d11Backend::readback_rgba(
+auto D3d11Backend::read_pixels(
   RenderTargetHandle         target,
   std::uint32_t&             width,
   std::uint32_t&             height,
@@ -1433,7 +1454,7 @@ auto D3d11Backend::readback_rgba(
   if (!s) return bad_handle;
 
   D3D11_TEXTURE2D_DESC info{
-    s->width, s->height, 1, 1, color_format, {1, 0},
+    s->width, s->height, 1, 1, dx_format(s->format), {1, 0},
          D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0
   };
   Com<ID3D11Texture2D> staging;
@@ -1442,7 +1463,7 @@ auto D3d11Backend::readback_rgba(
   auto* list = d.context.get();
   ID3D11DeviceContext_CopyResource(list, dst, reinterpret_cast<ID3D11Resource*>(s->resource.get()));
   D3D11_MAPPED_SUBRESOURCE mapped{};
-  auto const               stride = std::size_t{s->width} * 4;
+  auto const               stride = std::size_t{s->width} * (s->format == pixel_format::rgba16_float ? 8u : 4u);
   out.resize(stride * s->height);
   if (!d.check(ID3D11DeviceContext_Map(list, dst, 0, D3D11_MAP_READ, 0, &mapped))) return unavailable;
   for (unsigned y = 0; y < s->height; ++y)
@@ -1453,6 +1474,29 @@ auto D3d11Backend::readback_rgba(
     );
   ID3D11DeviceContext_Unmap(list, dst, 0);
   std::pair<std::uint32_t&, std::uint32_t&>{width, height} = std::pair{s->width, s->height};
+  return {};
+}
+
+auto
+D3d11Backend::readback_rgba16f(RenderTargetHandle target, unsigned& width, unsigned& height, std::vector<float>& out)
+  -> status {
+  auto* s = impl_ ? impl_->find(target) : nullptr;
+  if (!s) return bad_handle;
+  if (s->format != pixel_format::rgba16_float) return bad_argument;
+  std::vector<std::uint8_t> bytes;
+  if (auto ok = read_pixels(target, width, height, bytes); !ok) return ok;
+  unpack_float(bytes, out);
+  return {};
+}
+
+auto D3d11Backend::readback_rgba(
+  RenderTargetHandle         target,
+  unsigned&                  width,
+  unsigned&                  height,
+  std::vector<std::uint8_t>& out
+) -> status {
+  if (auto ok = read_pixels(target, width, height, out); !ok) return ok;
+  convert_readback(impl_->find(target)->format, out);
   return {};
 }
 

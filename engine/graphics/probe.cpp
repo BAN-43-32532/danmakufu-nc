@@ -21,6 +21,107 @@ import dnc.engine.core.types;
 namespace engine::graphics {
 using detail::Com;
 
+namespace {
+auto system_white(std::wstring_view device) noexcept -> float {
+  UINT32 n{}, m{};
+  if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &n, &m) != ERROR_SUCCESS) return 200;
+  std::vector<DISPLAYCONFIG_PATH_INFO> paths(n);
+  std::vector<DISPLAYCONFIG_MODE_INFO> modes(m);
+  if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &n, paths.data(), &m, modes.data(), nullptr) != ERROR_SUCCESS)
+    return 200;
+  for (auto const& path: std::span(paths).first(n)) {
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME source{
+      .header =
+        {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(source), path.sourceInfo.adapterId, path.sourceInfo.id},
+      .viewGdiDeviceName = {}
+    };
+    if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || device != source.viewGdiDeviceName) continue;
+    DISPLAYCONFIG_SDR_WHITE_LEVEL white{
+      .header =
+        {DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, sizeof(white), path.targetInfo.adapterId, path.targetInfo.id},
+      .SDRWhiteLevel = {}
+    };
+    if (DisplayConfigGetDeviceInfo(&white.header) == ERROR_SUCCESS && white.SDRWhiteLevel)
+      return std::clamp(float(white.SDRWhiteLevel) * 80.f / 1000.f, 80.f, 480.f);
+  }
+  return 200;
+}
+}  // namespace
+
+auto query_display_hdr(void* native_window) noexcept -> DisplayHdrInfo {
+  DisplayHdrInfo     info{};
+  auto               monitor = MonitorFromWindow(static_cast<HWND>(native_window), MONITOR_DEFAULTTOPRIMARY);
+  Com<IDXGIFactory4> factory;
+  if (FAILED(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))) return info;
+  Com<IDXGIAdapter1> adapter;
+  for (unsigned i = 0; SUCCEEDED(IDXGIFactory4_EnumAdapters1(factory.get(), i, adapter.put())); ++i) {
+    Com<IDXGIOutput> output;
+    for (unsigned j = 0; SUCCEEDED(IDXGIAdapter1_EnumOutputs(adapter.get(), j, output.put())); ++j) {
+      Com<IDXGIOutput6> display;
+      DXGI_OUTPUT_DESC1 d{};
+      if (
+        FAILED(IDXGIOutput_QueryInterface(output.get(), IID_IDXGIOutput6, display.address()))
+        || FAILED(IDXGIOutput6_GetDesc1(display.get(), &d))
+        || d.Monitor != monitor
+      )
+        continue;
+      info.hdr_active      = d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+      info.scrgb_supported = info.hdr10_supported = info.hdr_active;
+      info.max_nits                               = d.MaxLuminance >= 80 && d.MaxLuminance <= 10000 ? d.MaxLuminance
+                                                  : info.hdr_active                                 ? 1000.f
+                                                                                                    : 400.f;
+      if (d.MinLuminance >= 0 && d.MinLuminance < info.max_nits) info.min_nits = d.MinLuminance;
+      if (d.MaxFullFrameLuminance > 0 && d.MaxFullFrameLuminance <= info.max_nits)
+        info.max_full_frame_nits = d.MaxFullFrameLuminance;
+      info.sdr_white_nits = system_white(d.DeviceName);
+      return info;
+    }
+  }
+  return info;
+}
+
+auto detail::configure_swap(
+  void*           swap,
+  hdr_mode        mode,
+  void*           window,
+  unsigned        count,
+  unsigned        width,
+  unsigned        height,
+  unsigned        flags,
+  FrameTelemetry& stats
+) -> bool {
+  auto* chain   = static_cast<IDXGISwapChain3*>(swap);
+  auto& display = stats.display_hdr;
+  display       = query_display_hdr(window);
+  auto resize   = [&](DXGI_FORMAT format) {
+    return SUCCEEDED(IDXGISwapChain3_ResizeBuffers(chain, count, width, height, format, flags));
+  };
+  auto enable = [&](DXGI_FORMAT format, DXGI_COLOR_SPACE_TYPE space) {
+    UINT support{};
+    return resize(format)
+        && SUCCEEDED(IDXGISwapChain3_CheckColorSpaceSupport(chain, space, &support))
+        && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)
+        && SUCCEEDED(IDXGISwapChain3_SetColorSpace1(chain, space));
+  };
+  auto previous    = stats.active_hdr;
+  stats.active_hdr = hdr_output::sdr;
+  if (mode != hdr_mode::off && display.hdr_active) {
+    display.scrgb_supported = enable(DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709);
+    if (display.scrgb_supported) {
+      stats.active_hdr = hdr_output::scrgb;
+      return true;
+    }
+    display.hdr10_supported = enable(DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+    if (display.hdr10_supported) {
+      stats.active_hdr = hdr_output::hdr10_pq;
+      return true;
+    }
+  }
+  if (!resize(DXGI_FORMAT_R8G8B8A8_UNORM)) return false;
+  return previous == hdr_output::sdr
+      || SUCCEEDED(IDXGISwapChain3_SetColorSpace1(chain, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709));
+}
+
 auto memory_budget(std::uint64_t luid, bool uma) noexcept -> MemoryBudget {
   MemoryBudget       result{.uma = uma};
   Com<IDXGIFactory4> factory;

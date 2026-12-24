@@ -67,7 +67,13 @@ class Overlay {
   void               show_debug(bool enabled);
   [[nodiscard]] auto copy_text() const -> std::string;
   void               select(Panel panel, std::string_view filter = {});
-  auto render(presentation::Output& output, int width, int height, float dpi, graphics::RenderTargetHandle target = {})
-    -> status;
+  auto               render(
+    presentation::Output&        output,
+    int                          width,
+    int                          height,
+    float                        dpi,
+    graphics::RenderTargetHandle target  = {},
+    float                        ui_nits = 200
+  ) -> status;
 };
 }  // namespace engine::overlay

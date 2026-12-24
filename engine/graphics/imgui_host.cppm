@@ -30,7 +30,12 @@ class Host {
   void               activate() const noexcept;
   auto               event(SDL_Event const& event) -> bool;
   void               begin(Display display);
-  [[nodiscard]] auto submit(presentation::Output& output, Stats& stats, graphics::RenderTargetHandle target = {})
-    -> status;
+  [[nodiscard]] auto submit(
+    presentation::Output&        output,
+    Stats&                       stats,
+    graphics::RenderTargetHandle target  = {},
+    float                        ui_nits = 200,
+    graphics::TextureHandle      encoded = {}
+  ) -> status;
 };
 }  // namespace engine::imgui
