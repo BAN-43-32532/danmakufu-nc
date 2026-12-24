@@ -198,6 +198,21 @@ def main() -> None:
             assert native.read_bytes() == snapshot
         cli(exe, "--ui-theme=bogus", code=2)
         assert cli(exe, "--get-ui-theme") == b"ui_theme=auto\n"
+        assert cli(exe, "--get-hdr") == (
+            b"hdr_mode=off hdr_style=danmaku_glow hdr_paper_white=200 hdr_peak_nits=1000 "
+            b"hdr_boost=100 hdr_saturation=100 hdr_ui_nits=200\n")
+        cli(exe, "--hdr-mode=auto", "--hdr-style=vivid_arcade", "--hdr-paper-white=240",
+            "--hdr-peak-nits=1600", "--hdr-boost=160", "--hdr-saturation=110",
+            "--hdr-ui-nits=180", "--sprite-filter=bicubic")
+        for bad in ("--hdr-mode=maybe", "--hdr-style=off", "--hdr_paper_white=79",
+                    "--hdr-peak-nits=4001", "--hdr-boost=201", "--hdr-saturation=49",
+                    "--hdr-ui-nits=401", "--sprite-filter=cubic"):
+            cli(exe, bad, code=2)
+        assert cli(exe, "--get-hdr") == (
+            b"hdr_mode=auto hdr_style=vivid_arcade hdr_paper_white=240 hdr_peak_nits=1600 "
+            b"hdr_boost=160 hdr_saturation=110 hdr_ui_nits=180\n")
+        assert records(exe.parent / "dnc_config.dat")["sprite_filter"] == b"bicubic"
+        assert native.read_bytes() == snapshot
         assert cli(exe, "--get-backend") == b"backend=auto\r\n"
         available = dict(row.split(b"=") for row in cli(exe, "--list-backends").splitlines())
         assert available.keys() == {b"auto", b"d3d11", b"d3d12", b"vulkan"}

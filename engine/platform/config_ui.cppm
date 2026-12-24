@@ -240,6 +240,7 @@ struct ConfigModel {
       graphics["gpu"]       = "auto";
       graphics["vsync"]     = "0";
       graphics["gpu_boost"] = "1";
+      presentation::reset_hdr(graphics);
       presentation::apply_visual_preset(graphics, presentation::VisualPreset::balanced);
       break;
     case ConfigTab::key:

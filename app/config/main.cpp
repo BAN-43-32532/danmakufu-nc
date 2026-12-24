@@ -107,6 +107,7 @@ struct Session {
     gfx::DeviceConfig device{
       .native_window = handle, .width = static_cast<unsigned>(width), .height = static_cast<unsigned>(height)
     };
+    device.hdr = gfx::hdr_mode::automatic;
     device.gpu = engine::presentation::make_backend_request(view.draft.graphics, {}).gpu;
     auto attempt =
       [&]<class Backend>(std::type_identity<Backend>, gfx::DeviceConfig const& selected) -> engine::status {
@@ -203,8 +204,13 @@ struct Session {
       focused = false;
       input.reset_live_state();
       break;
-    case SDL_EVENT_WINDOW_FOCUS_GAINED          : focused = true; break;
-    case SDL_EVENT_WINDOW_DISPLAY_CHANGED       :
+    case SDL_EVENT_WINDOW_FOCUS_GAINED         : focused = true; break;
+    case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
+    case SDL_EVENT_WINDOW_HDR_STATE_CHANGED    :
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+      width = 0;
+      update_style();
+      break;
     case SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED:
     case SDL_EVENT_SYSTEM_THEME_CHANGED         :
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED : update_style(); break;
@@ -264,11 +270,16 @@ struct Session {
       width  = w;
       height = h;
     }
+    auto info          = output.visit([](auto& renderer) { return renderer.telemetry(); });
+    view.window_handle = handle;
+    view.display       = info.display_hdr;
+    view.active_hdr    = info.active_hdr;
     host.begin({w, h, SDL_GetWindowPixelDensity(window)});
     auto lang      = view.language();
     auto old_theme = view.draft.graphics.at("ui_theme");
-    auto action    = view.draw();
-    if (!host.submit(output, stats) || !output.present()) return false;
+    auto action    = view.draw(&output);
+    if (view.preview_failed || !host.submit(output, stats, {}, view.ui_nits(), view.encoded) || !output.present())
+      return false;
     if (view.language() != lang && !SDL_SetWindowTitle(window, view.title())) return false;
     if (view.draft.graphics.at("ui_theme") != old_theme) {
       update_style();

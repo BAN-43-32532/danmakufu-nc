@@ -10,7 +10,7 @@ namespace {
 constexpr std::array       languages{"English", "简体中文", "日本語"};
 constexpr std::array       sizes{"640 x 480", "800 x 600", "960 x 720", "1280 x 960", "1600 x 1200", "1920 x 1440"};
 constexpr std::string_view gpus[]{"auto", "high_performance", "integrated"};
-constexpr std::string_view sampling[]{"linear", "sharp", "point"};
+constexpr std::string_view sampling[]{"linear", "sharp", "point", "bicubic"};
 constexpr std::string_view filters[]{"sharp_bilinear", "integer_nearest", "easu", "bicubic_lanczos", "compat_bilinear"};
 static_assert(std::size(labels::actions) == engine::input::defaults.size());
 
@@ -217,6 +217,200 @@ void View::graphics() {
   effect(labels::fxaa, "fxaa", "fxaa_strength");
   effect(labels::graphics[7], "cas", "cas_sharpness");
   end_group();
+  group(labels::hdr_title);
+  field("HDR");
+  choice("hdr_mode", labels::hdr_modes, visual::hdr_modes);
+  if (draft.graphics.at("hdr_mode") == "on" && !display.hdr_active) gui::TextWrapped("%s", label(labels::hdr_fallback));
+  gui::TextWrapped(
+    "HDR %s   %s   %s %.0f nit   %s %.0f nit",
+    label(labels::hdr_modes[display.hdr_active ? 2 : 0]),
+    active_hdr == engine::graphics::hdr_output::scrgb      ? "scRGB"
+    : active_hdr == engine::graphics::hdr_output::hdr10_pq ? "HDR10"
+                                                           : "SDR",
+    label(labels::light_labels[1]),
+    double(display.max_nits),
+    label(labels::light_labels[0]),
+    double(display.sdr_white_nits)
+  );
+  balance_controls();
+  if (gui::Button(label(labels::detect))) detect_display();
+  gui::SameLine();
+  if (gui::Button(label(labels::calibrate))) open_calibration = true;
+  end_group();
+}
+
+void View::detect_display() {
+  if (window_handle) display = engine::graphics::query_display_hdr(window_handle);
+  draft.graphics["hdr_paper_white"] = std::to_string(std::lround(std::clamp(display.sdr_white_nits, 80.f, 500.f)));
+  draft.graphics["hdr_peak_nits"]   = std::to_string(std::lround(std::clamp(display.max_nits, 250.f, 4000.f)));
+}
+
+auto View::ui_nits() const -> float { return visual::make_present_config(draft.graphics).hdr.ui_nits; }
+
+void View::balance_controls() {
+  field(label(labels::hdr_style));
+  choice("hdr_style", labels::hdr_styles, visual::hdr_styles);
+  if (calibrating) calibration_rects.push_back(rect());
+  for (std::size_t i = 0; i < std::size(visual::light_settings); ++i) {
+    auto  setting = visual::light_settings[i];
+    auto& value   = draft.graphics.at(setting.key);
+    int   n       = visual::light_value(setting, value).value_or(setting.min);
+    field(label(labels::light_labels[i]));
+    gui::PushID(setting.key);
+    if (
+      gui::SliderInt(
+        "##value", &n, setting.min, setting.max, i == 2 || i == 3 ? "%d%%" : "%d nit", ImGuiSliderFlags_NoInput
+      )
+    )
+      value = std::to_string(n);
+    gui::PopID();
+    if (calibrating) calibration_rects.push_back(rect());
+  }
+}
+
+auto View::render_preview(visual::Output& output) -> bool {
+  namespace gfx = engine::graphics;
+  return output.visit([&](auto& gpu) {
+    if (!scene.generation) {
+      auto source      = gpu.create_render_target({768, 168, false, 1, gfx::pixel_format::rgba16_float});
+      auto destination = gpu.create_render_target({768, 168, false, 1, gfx::pixel_format::rgba16_float});
+      if (!source || !destination) return false;
+      scene          = *source;
+      preview_target = *destination;
+      auto texture   = gpu.render_target_texture(preview_target);
+      if (!texture) return false;
+      encoded = *texture;
+      std::array<std::uint32_t, 16 * 16> orb{};
+      for (unsigned y = 0; y < 16; ++y)
+        for (unsigned x = 0; x < 16; ++x) {
+          float r         = std::hypot(float(x) - 7.5f, float(y) - 7.5f);
+          auto  alpha     = unsigned(std::clamp(8.f - r, 0.f, 1.f) * 255);
+          orb[y * 16 + x] = (alpha << 24) | (r < 3 ? 0xffffffu : r < 5 ? 0xffed80u : 0xff5020u);
+        }
+      auto image = gpu.create_texture(16, 16, gfx::pixel_format::rgba8_unorm, std::as_bytes(std::span(orb)));
+      if (!image) return false;
+      sprite = *image;
+    }
+    gfx::RenderFrame frame;
+    auto&            pass = frame.passes.emplace_back();
+    pass.target           = scene;
+    pass.clear.color      = {0.015f, 0.02f, 0.04f, 1};
+    auto& patches         = pass.sprites.emplace_back();
+    patches.blend         = gfx::blend_mode::opaque;
+    auto patch            = [&](float x, float y, float w, float h, unsigned level) {
+      patches.instances.push_back({.x = x, .y = y, .w = w, .h = h, .color = 0xff000000u | level * 0x010101u});
+    };
+    patch(8, 8, 240, 152, 255);
+    for (unsigned i = 0; i < 3; ++i) {
+      auto x = 20 + float(i) * 76;
+      patch(x, 36, 60, 96, 32);
+      patch(x + 4, 40, 52, 88, 235 + 10 * i);
+      patch(x + 26, 52, 8, 64, 255);
+    }
+    patch(264, 8, 240, 82, 255);
+    patch(380, 44, 6, 6, 0);
+    // Match the UI reference patch to the same 80 nit scRGB unit used by the overlay.
+    patch(432, 24, 56, 50, 255);
+    for (unsigned i = 1; i <= 5; ++i) patch(264 + float(i - 1) * 48, 98, 46, 62, (255 * i + 10) / 20);
+    patch(284, 126, 4, 4, 255);
+    auto& normal   = pass.sprites.emplace_back();
+    normal.texture = sprite;
+    normal.sampler = gfx::resolve_sprite_sampler(visual::make_sprite_filter(draft.graphics), true);
+    for (unsigned i = 0; i < 7; ++i)
+      normal.instances.push_back(
+        {.x = 528 + float(i) * 33, .y = 12 + float(i % 2) * 9, .w = 29, .h = 29, .mode = gfx::sprite_mode::texture}
+      );
+    auto& halos   = pass.sprites.emplace_back();
+    halos.texture = sprite;
+    halos.sampler = gfx::resolve_sprite_sampler(visual::make_sprite_filter(draft.graphics), true);
+    halos.blend   = gfx::blend_mode::add_argb;
+    for (unsigned i = 0; i < 5; ++i) {
+      float x = 548 + float(i) * 45;
+      float y = 74 + float(i % 2) * 14;
+      for (unsigned layer = 0; layer < 3; ++layer) {
+        float r = 22.f - 6.f * float(layer);
+        halos.instances.push_back(
+          {.x = x - r, .y = y - r, .w = r * 2, .h = r * 2, .color = 0x75ffa0ff, .mode = gfx::sprite_mode::texture}
+        );
+      }
+    }
+    auto& glow = pass.sprites.emplace_back();
+    glow.blend = gfx::blend_mode::add_rgb;
+    for (unsigned i = 0; i < 4; ++i) {
+      float d = 12.f / float(1 + i);
+      glow.instances.push_back(
+        {.x = 522, .y = 135 - d, .w = 236, .h = d * 2, .color = i < 2 ? 0xff1854bbu : 0xffa4cdffu}
+      );
+      for (unsigned j = 0; j < 5; ++j) {
+        auto x = 548 + float(j) * 45;
+        auto y = 74 + float(j % 2) * 14;
+        glow.instances.push_back(
+          {.x = x - d, .y = y - d, .w = d * 2, .h = d * 2, .angle_rad = 0.f, .color = i < 2 ? 0xffb82870u : 0xffffdcbeu}
+        );
+      }
+    }
+    auto config            = visual::make_present_config(draft.graphics);
+    config.filter          = gfx::present_filter::compat_bilinear;
+    config.aa              = gfx::present_aa::none;
+    config.enable_cas      = false;
+    config.output_override = active_hdr;
+    config.calibration     = true;
+    frame.presents.push_back({scene, preview_target, config});
+    return bool(gpu.submit(frame));
+  });
+}
+
+void View::calibration(visual::Output* output) {
+  calibration_rects.clear();
+  if (std::exchange(open_calibration, false)) gui::OpenPopup("##calibration");
+  if (!gui::IsPopupOpen("##calibration")) return;
+  auto   screen = gui::GetIO().DisplaySize;
+  ImVec2 size{std::min(screen.x - 16 * scale, 820 * scale), std::min(screen.y - 16 * scale, 590 * scale)};
+  gui::SetNextWindowPos({(screen.x - size.x) / 2, (screen.y - size.y) / 2});
+  gui::SetNextWindowSize(size);
+  if (!gui::BeginPopupModal(
+        "##calibration",
+        nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
+      ))
+    return;
+  calibrating = true;
+  gui::TextColored(color(palette.accent), "%s", label(labels::hdr_title));
+  gui::SameLine();
+  gui::TextUnformatted(
+    active_hdr == engine::graphics::hdr_output::scrgb      ? "scRGB"
+    : active_hdr == engine::graphics::hdr_output::hdr10_pq ? "HDR10"
+                                                           : "SDR"
+  );
+  if (gui::BeginChild("##balance", {0, -gui::GetFrameHeightWithSpacing()})) {
+    float width = gui::GetContentRegionAvail().x;
+    float left  = gui::GetCursorPosX();
+    for (unsigned i = 0; i < 3; ++i) {
+      if (i) gui::SameLine(left + width * float(i) / 3);
+      gui::TextUnformatted(label(labels::cards[i]));
+      calibration_rects.push_back(rect());
+    }
+    if (output && !preview_failed) {
+      preview_failed = !render_preview(*output);
+      if (!preview_failed) {
+        float available = gui::GetContentRegionAvail().y - 8 * gui::GetFrameHeightWithSpacing();
+        gui::Image(
+          std::bit_cast<ImTextureID>(encoded),
+          {width, std::clamp(available, 72 * scale, std::max(72 * scale, width * 168 / 768))}
+        );
+        calibration_rects.push_back(rect());
+      }
+    }
+    field(label(labels::graphics[5]));
+    choice("sprite_filter", labels::sampling, sampling);
+    calibration_rects.push_back(rect());
+    balance_controls();
+  }
+  gui::EndChild();
+  if (gui::Button(label(labels::close_panel), {114 * scale, 0})) gui::CloseCurrentPopup();
+  calibration_rects.push_back(rect());
+  calibrating = false;
+  gui::EndPopup();
 }
 
 void View::advance() noexcept {
@@ -389,7 +583,7 @@ auto View::footer(FooterMetrics const& layout) -> Action {
   return action;
 }
 
-auto View::draw() -> Action {
+auto View::draw(visual::Output* output) -> Action {
   gui::SetNextWindowPos({0, 0});
   gui::SetNextWindowSize(gui::GetIO().DisplaySize);
   gui::Begin(
@@ -433,7 +627,8 @@ auto View::draw() -> Action {
   if (error) gui::TextWrapped("%s", label(*error));
   gui::Separator();
   auto command = footer(layout);
-  popup_open   = gui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+  calibration(output);
+  popup_open = gui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
   gui::End();
   return command == Action::none ? action : command;
 }

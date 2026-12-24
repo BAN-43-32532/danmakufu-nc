@@ -44,7 +44,9 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens)
         line += options.at(field);
       }
       auto const emit =
-        token == "--get-options" || token == "--get-ime" || token == "--get-ui-theme" ? emit_bytes : emit_line;
+        token == "--get-hdr" || token == "--get-options" || token == "--get-ime" || token == "--get-ui-theme"
+          ? emit_bytes
+          : emit_line;
       return emit(line + "\n") ? 0 : 1;
     };
     if (token == "--get-options") return print({"ui_language", "script_codepage"});
@@ -52,6 +54,10 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens)
     if (token == "--get-ime") return print({"disable_ime"});
     if (token == "--get-mute") return print({"mute"});
     if (token == "--get-display") return print({"vsync", "gpu"});
+    if (token == "--get-hdr")
+      return print(
+        {"hdr_mode", "hdr_style", "hdr_paper_white", "hdr_peak_nits", "hdr_boost", "hdr_saturation", "hdr_ui_nits"}
+      );
     if (token == "--get-graphics")
       return print({"sprite_filter", "filter", "cas", "cas_sharpness", "fxaa", "fxaa_strength", "gpu_boost"});
     if (token == "--get-backend") return print({"backend"});
@@ -66,6 +72,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens)
     )
       return 2;
     std::string key(std::from_range, arg.substr(2, pos - 2)), setting(std::from_range, arg.substr(pos + 1));
+    if (key.starts_with("hdr-") || key == "sprite-filter") std::ranges::replace(key, '-', '_');
     if (key == "ui-theme") key = "ui_theme";
     if (key == "disable-ime") key = "disable_ime";
     if (!options.contains(key) || !engine::config::valid(key, setting)) return 2;

@@ -75,10 +75,44 @@ inline constexpr Text presets[]{
   {  "Classic", "原版兼容",     "クラシック"},
   {   "Custom",   "自定义",       "カスタム"}
 };
+inline constexpr Text hdr_title{"HDR & Light Balance", "HDR 与光平衡", "HDR と光バランス"};
+inline constexpr Text hdr_style{"HDR Style", "HDR 风格", "HDR スタイル"};
+inline constexpr Text hdr_modes[]{
+  {"Off", "关闭", "オフ"},
+  automatic,
+  { "On", "开启", "オン"}
+};
+inline constexpr Text hdr_styles[]{
+  {   "Reference", "标准还原",       "リファレンス"},
+  {"Danmaku Glow", "弹幕辉光",         "弾幕グロー"},
+  {"Vivid Arcade", "绚丽街机", "鮮やかなアーケード"},
+  { "Soft Cinema", "柔和护眼",       "ソフトシネマ"}
+};
+inline constexpr Text light_labels[]{
+  {    "Paper White",   "纸白亮度", "ペーパーホワイト"},
+  { "Peak Luminance",   "峰值亮度",       "ピーク輝度"},
+  {"Highlight Boost",   "弹幕高光",   "ハイライト強度"},
+  {     "Saturation", "色彩鲜艳度",             "彩度"},
+  {  "UI Brightness",   "界面亮度",          "UI 輝度"}
+};
+inline constexpr Text detect{"Detect Display", "读取显示器参数", "ディスプレイを検出"};
+inline constexpr Text calibrate{"Calibrate...", "光平衡校准…", "光バランス調整…"};
+inline constexpr Text close_panel{"Close", "关闭", "閉じる"};
+inline constexpr Text hdr_fallback{
+  "On (display HDR off, using SDR)",
+  "开启（显示器未启用 HDR，回退为 SDR）",
+  "オン（ディスプレイの HDR が無効のため SDR を使用）"
+};
+inline constexpr Text cards[]{
+  {      "Peak Clipping",   "峰值裁剪", "ピーククリップ"},
+  {"Paper White & Black", "纸白与暗部",   "白と黒の階調"},
+  {    "Danmaku Preview",   "弹幕预览", "弾幕プレビュー"}
+};
 inline constexpr Text sampling[]{
-  {"Linear",   "线性",     "線形"},
-  { "Sharp",   "锐利", "シャープ"},
-  { "Point", "最近邻",   "最近傍"}
+  { "Linear",   "线性",             "線形"},
+  {  "Sharp",   "锐利",         "シャープ"},
+  {  "Point", "最近邻",           "最近傍"},
+  {"Bicubic", "双三次", "バイキュービック"}
 };
 inline constexpr Text filters[]{
   {      "Sharp Bilinear",         "锐利双线性",       "シャープバイリニア"},

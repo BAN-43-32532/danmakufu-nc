@@ -24,6 +24,15 @@ void theme_options(char const* program) {
   using namespace engine;
   namespace fs = std::filesystem;
   check(config::defaults().at("ui_theme") == "auto");
+  for (auto setting: presentation::light_settings) {
+    check(config::defaults().at(setting.key) == setting.initial);
+    for (int n: {setting.min, setting.max}) check(config::valid(setting.key, std::to_string(n)));
+    for (int n: {setting.min - 1, setting.max + 1}) check(!config::valid(setting.key, std::to_string(n)));
+    for (auto value: {"", "1.2", "-0", "100a", "999999999999"}) check(!config::valid(setting.key, value));
+  }
+  check(config::valid("sprite_filter", "bicubic") && !config::valid("sprite_filter", "cubic"));
+  for (auto mode: presentation::hdr_modes) check(config::valid("hdr_mode", mode));
+  for (auto style: presentation::hdr_styles) check(config::valid("hdr_style", style));
   for (auto value: {"", "bogus", "Dark", "1"}) check(!config::valid("ui_theme", value));
 
   auto dir = fs::path(std::format("theme-test-{}", std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -44,6 +53,22 @@ void theme_options(char const* program) {
     if (size) check(bytes && std::string_view(static_cast<char const*>(bytes.get()), size) == output);
   };
   command("--get-ui-theme", 0, "ui_theme=auto\n");
+  command(
+    "--get-hdr",
+    0,
+    "hdr_mode=off hdr_style=danmaku_glow hdr_paper_white=200 hdr_peak_nits=1000 hdr_boost=100 hdr_saturation=100 "
+    "hdr_ui_nits=200\n"
+  );
+  command("--hdr-mode=on", 0, "");
+  command("--hdr_style=cinema_soft", 0, "");
+  command("--hdr-boost=201", 2, "");
+  command("--sprite-filter=bicubic", 0, "");
+  command(
+    "--get-hdr",
+    0,
+    "hdr_mode=on hdr_style=cinema_soft hdr_paper_white=200 hdr_peak_nits=1000 hdr_boost=100 hdr_saturation=100 "
+    "hdr_ui_nits=200\n"
+  );
   for (auto value: {"light", "auto", "dark"}) {
     check(config::valid("ui_theme", value));
     command(std::format("--ui-theme={}", value).c_str(), 0, "");
@@ -55,12 +80,24 @@ void theme_options(char const* program) {
   check(!fs::exists(dir / "config.dat"));
   config::Configuration cfg(dir.wstring());
   auto                  draft = config_ui::ConfigModel::from_configuration(cfg);
+  check(presentation::make_sprite_filter(draft.graphics) == graphics::sprite_filter::bicubic);
+  auto const hdr = presentation::make_present_config(draft.graphics).hdr;
+  check(hdr.mode == graphics::hdr_mode::on && hdr.style == graphics::hdr_style::cinema_soft);
+  auto reset = [&] {
+    for (auto const& [key, value]: config::defaults())
+      if (key.starts_with("hdr_") || key == "sprite_filter") check(draft.graphics.at(key) == value);
+  };
+  for (auto setting: presentation::light_settings) draft.graphics[setting.key] = std::to_string(setting.max);
   draft.reset_tab(config_ui::ConfigTab::graphics);
+  reset();
   check(draft.graphics.at("ui_theme") == "dark");
   draft.reset_tab(config_ui::ConfigTab::option);
   check(draft.graphics.at("ui_theme") == "dark");
-  draft.graphics["ui_theme"] = "light";
+  draft.graphics["ui_theme"]       = "light";
+  draft.graphics["hdr_mode"]       = "auto";
+  draft.graphics["hdr_saturation"] = "72";
   draft.reset_all();
+  reset();
   check(draft.graphics.at("ui_theme") == "auto");
   draft.apply_to(cfg);
   check(cfg.save_config_file(true));
@@ -176,7 +213,13 @@ void translations() {
     }
   };
   for (auto const& row:
-       {unavailable_fallback,
+       {hdr_title,
+        hdr_style,
+        detect,
+        calibrate,
+        close_panel,
+        hdr_fallback,
+        unavailable_fallback,
         cpu_rendering,
         theme,
         title,
@@ -211,6 +254,10 @@ void translations() {
          engine::config_text::graphics,
          gpu,
          presets,
+         hdr_modes,
+         hdr_styles,
+         light_labels,
+         cards,
          sampling,
          filters,
          columns,
@@ -424,6 +471,79 @@ auto main(int argc, char** argv) -> int {
     footer_geometry(host, view, dpi);
     check(bool(gpu.destroy_render_target(*target)));
   }
+  view.tab     = ConfigTab::graphics;
+  view.display = {.max_nits = 4500, .sdr_white_nits = 70};
+  view.detect_display();
+  check(view.draft.graphics.at("hdr_paper_white") == "80" && view.draft.graphics.at("hdr_peak_nits") == "4000");
+  view.draft.reset_all();
+  view.draft.graphics["hdr_mode"]      = "on";
+  view.draft.graphics["sprite_filter"] = "bicubic";
+  view.open_calibration                = true;
+  view.active_hdr                      = graphics::hdr_output::scrgb;
+  view.draft.graphics["hdr_ui_nits"]   = "120";
+  for (float dpi: {1.f, 1.25f, 1.5f})
+    for (auto size: {
+           std::pair{920, 688},
+           std::pair{880, 640},
+           std::pair{700, 520}
+    }) {
+      int  w = int(float(size.first) * dpi), h = int(float(size.second) * dpi);
+      auto target = gpu.create_render_target(unsigned(w), unsigned(h));
+      check(bool(target));
+      for (auto mode: {ThemeMode::light, ThemeMode::dark, ThemeMode::high_contrast}) {
+        view.style(mode, dpi);
+        for (auto lang: config_text::languages) {
+          view.draft.graphics.at("ui_language") = lang;
+          for (int i = 0; i < 2; ++i) {
+            host.begin({w, h, 1});
+            check(view.draw(&output) == desktop::Action::none && !view.preview_failed && view.popup_open);
+            check(bool(host.submit(output, stats, *target, view.ui_nits(), view.encoded)));
+          }
+          if (capture && dpi == 1 && lang == "zh-CN" && mode == ThemeMode::dark) {
+            std::vector<std::uint8_t> pixels;
+            unsigned                  tw{}, th{};
+            check(bool(gpu.readback_rgba(*target, tw, th, pixels)));
+            check(
+              io::atomic_write(std::format(L"build/config4/balance-{}x{}.rgba", w, h), std::as_bytes(std::span(pixels)))
+                .has_value()
+            );
+          }
+          auto const& items = view.calibration_rects;
+          check(items.size() == 12 && view.draft.graphics.at("hdr_mode") == "on");
+          for (std::size_t i = 0; i < items.size(); ++i) {
+            auto a = items[i];
+            check(
+              a.min_x >= 0
+              && a.min_y >= 0
+              && a.max_x <= float(w)
+              && a.max_y <= float(h)
+              && a.max_x > a.min_x
+              && a.max_y > a.min_y
+            );
+            for (auto b: std::span(items).first(i))
+              check(a.min_x >= b.max_x || b.min_x >= a.max_x || a.min_y >= b.max_y || b.min_y >= a.max_y);
+          }
+        }
+      }
+      check(bool(gpu.destroy_render_target(*target)));
+    }
+  std::vector<float> preview;
+  unsigned           pw{}, ph{};
+  check(gpu.readback_rgba16f(view.preview_target, pw, ph, preview) && pw == 768 && ph == 168);
+  auto patch = [&](unsigned x) { return preview[4 * (pw * 64 + x)]; };
+  check(
+    patch(10) == 12.5f
+    && patch(32) < patch(108)
+    && patch(108) < patch(184)
+    && std::abs(patch(300) - 2.5f) < 0.003f
+    && std::abs(patch(450) - 1.5f) < 0.002f
+  );
+  check(
+    gpu.destroy_render_target(view.scene)
+    && gpu.destroy_render_target(view.preview_target)
+    && gpu.destroy_texture(view.sprite)
+  );
+  std::println("81 HDR calibration layouts, FP16 peak and paper white verified");
   check(bool(gpu.wait_idle()) && !gpu.telemetry().debug_error_count);
   std::println("108 footer layouts, including 27 extreme narrow viewports");
   std::println("108 UI renders, three palettes, three DPI levels, three languages, four tabs. WARP debug errors 0");
