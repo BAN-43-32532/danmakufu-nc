@@ -264,7 +264,7 @@ target_compile_definitions(dnc_engine
     PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:NOMINMAX;WIN32_LEAN_AND_MEAN>"
     PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 target_link_libraries(dnc_engine PRIVATE core_math deflate d3d12 d3d11 dxgi d3dcompiler_47 dwrite
-    "$<$<NOT:$<IN_LIST:$<TARGET_PROPERTY:NAME>,dnc_config;dnc_archive>>:vorbis;dr_mp3>" ole32 windowscodecs shlwapi "$<LINK_ONLY:SDL3::SDL3-static>"
+    "$<$<NOT:$<IN_LIST:$<TARGET_PROPERTY:NAME>,dnc_config;dnc_archive;dnc_archive_test>>:vorbis;dr_mp3>" ole32 windowscodecs shlwapi "$<LINK_ONLY:SDL3::SDL3-static>"
     # Resolve GCC TLS and unwind helpers before the implicit dynamic pthread import.
     -l:libstdc++.a -l:libgcc.a -l:libgcc_eh.a -l:libwinpthread.a)
 dnc_apply_engine_checks(dnc_engine)
@@ -390,6 +390,15 @@ add_executable(dnc_archive WIN32 app/archive/main.cpp app/archive/cli.cpp app/ar
     app/archive/windows.cpp app/archive/dnc_archive.rc)
 target_sources(dnc_archive PRIVATE FILE_SET CXX_MODULES FILES
     app/archive/platform.cppm app/archive/cli.cppm app/archive/model.cppm app/archive/text.cppm app/archive/view.cppm)
+add_executable(dnc_archive_test tests/archive.cpp app/archive/view.cpp)
+target_sources(dnc_archive_test PRIVATE FILE_SET CXX_MODULES FILES app/archive/model.cppm app/archive/text.cppm app/archive/view.cppm)
+target_link_libraries(dnc_archive_test PRIVATE dnc_engine imgui SDL3::SDL3-static)
+target_link_options(dnc_archive_test PRIVATE -static-libgcc -static-libstdc++)
+dnc_test_link(dnc_archive_test)
+dnc_apply_engine_checks(dnc_archive_test)
+add_dependencies(dnc_archive_test dnc_archive)
+add_test(NAME archive COMMAND dnc_archive_test)
+set_tests_properties(archive PROPERTIES TIMEOUT 60)
 set_property(SOURCE ${executor}/dnc.rc app/archive/dnc_archive.rc APPEND PROPERTY OBJECT_DEPENDS
     "${PROJECT_SOURCE_DIR}/app/dnc.manifest"
     "${PROJECT_SOURCE_DIR}/app/dnc.ico")
