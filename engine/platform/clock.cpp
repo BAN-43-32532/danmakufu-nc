@@ -304,7 +304,7 @@ auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSamp
   if (first) origin_ -= dynamic_delay_ns();
   origin_ += period_;
   origin_ += correction(origin_ + period_, sample, end);
-  origin_  = std::max(origin_, end - 20 * period_);
+  origin_  = std::max(origin_, end - 2 * period_);
   return origin_ + dynamic_delay_ns();
 }
 

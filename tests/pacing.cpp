@@ -1,6 +1,7 @@
 #include <cstdio>
 import std;
 import dnc.engine.core.pacing;
+import dnc.engine.platform;
 
 namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
@@ -12,6 +13,27 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 }  // namespace
 
 int main() {
+  // Synthetic nanoseconds keep the debt check independent of scheduler and vblank jitter.
+  engine::platform::FramePacer frame;
+  check(frame.configure({.frame_delay = false}).has_value());
+  auto const period = frame.period_ns();
+  auto const start  = 100 * period;
+  frame.begin_at(start);
+  check(frame.finish_at(start + period / 2, 0, {}) == start + period);
+  frame.begin_at(start + period);
+  auto const end = start + 14 * period;
+  auto deadline  = frame.finish_at(end, 0, {});
+  check(deadline == end - 2 * period);
+  for (int i = 1; i <= 6; ++i) {
+    auto const now = std::max(end, deadline);
+    frame.begin_at(now);
+    deadline = frame.finish_at(now, 0, {});
+    check(deadline == end + (i - 2) * period);
+    if (i > 2) check(deadline > now);
+  }
+  frame.begin_at(end + 40 * period);
+  check(frame.finish_at(end + 40 * period, 0, {}) == end + 41 * period);
+
   using namespace engine::pacing;
   BacklogPacer pacer;
   check(
