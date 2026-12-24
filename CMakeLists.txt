@@ -385,9 +385,12 @@ file(GLOB config_sources CONFIGURE_DEPENDS ${config}/*.cpp)
 add_executable(dnc WIN32 ${executor_sources} ${executor}/dnc.rc)
 add_executable(dnc_config WIN32 ${config_sources} ${config}/DnhConfig.rc
     "$<$<PLATFORM_ID:Windows>:third_party/wrappers/config_file.cpp>")
-set_property(SOURCE ${executor}/dnc.rc ${config}/DnhConfig.rc APPEND PROPERTY OBJECT_DEPENDS
+set_property(SOURCE ${executor}/dnc.rc APPEND PROPERTY OBJECT_DEPENDS
     "${PROJECT_SOURCE_DIR}/app/dnc.manifest"
     "${PROJECT_SOURCE_DIR}/app/dnc.ico")
+set_property(SOURCE ${config}/DnhConfig.rc APPEND PROPERTY OBJECT_DEPENDS
+    "${PROJECT_SOURCE_DIR}/app/dnc.manifest"
+    "${PROJECT_SOURCE_DIR}/app/dnc_config.ico")
 
 # Keep GCC's end files except the second RT_MANIFEST injected by WinLibs.
 execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -dumpspecs OUTPUT_VARIABLE gcc_specs)

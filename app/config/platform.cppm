@@ -18,6 +18,7 @@ struct ProcessResult {
   unsigned long code{};
 };
 
+auto set_icons(void* handle) noexcept -> void;
 auto module_directory() -> std::wstring;
 auto remove_files(std::wstring const& path, std::function_ref<bool(std::wstring_view)> matches, Removal& result)
   -> void;

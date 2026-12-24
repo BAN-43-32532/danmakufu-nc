@@ -59,6 +59,21 @@ bool emit_error(std::string_view text) { return write_line(STD_ERROR_HANDLE, tex
   ExitProcess(2);
 }
 
+auto set_icons(void* handle) noexcept -> void {
+  auto          window   = static_cast<HWND>(handle);
+  constexpr int icon_id  = 100;  // IDI_ICON in DnhConfig.rc
+  auto          instance = GetModuleHandleW(nullptr);
+  auto          load     = [&](int cx, int cy) {
+    return static_cast<HICON>(
+      LoadImageW(instance, MAKEINTRESOURCEW(icon_id), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR | LR_SHARED)
+    );
+  };
+  if (auto big = load(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)))
+    SendMessageW(window, WM_SETICON, ICON_BIG, std::bit_cast<LPARAM>(big));
+  if (auto small = load(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)))
+    SendMessageW(window, WM_SETICON, ICON_SMALL, std::bit_cast<LPARAM>(small));
+}
+
 auto launch() -> bool {
   auto dir  = PathProperty::get_module_directory();
   auto path = engine::io::extended_path(dir + L"dnc.exe");

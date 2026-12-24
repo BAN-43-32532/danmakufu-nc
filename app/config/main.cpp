@@ -104,6 +104,7 @@ struct Session {
 
   auto initialize() -> bool {
     if (!handle || !SDL_GetWindowSizeInPixels(window, &width, &height) || width <= 0 || height <= 0) return false;
+    desktop::set_icons(handle);
     gfx::DeviceConfig device{
       .native_window = handle, .width = static_cast<unsigned>(width), .height = static_cast<unsigned>(height)
     };
