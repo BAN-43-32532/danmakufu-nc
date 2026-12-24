@@ -9,7 +9,7 @@ export namespace desktop {
 namespace model  = engine::config_ui;
 namespace labels = engine::config_text;
 using model::ConfigTab;
-enum class Action { none, save, cancel, start, compile, clear, download, releases };
+enum class Action { none, save, cancel, start, compile, clear, calibrate, download, releases };
 
 struct View {
   struct Rect {
@@ -64,7 +64,7 @@ struct View {
   void flag(labels::Text const& text, char const* key);
   void effect(labels::Text const& text, char const* key, char const* strength);
   void device();
-  void graphics();
+  auto graphics() -> Action;
   void number(char const* key, int n, int low, int high, char const* unit);
   void wizard_controls();
   void pq_control(bool peak);

@@ -192,7 +192,7 @@ void View::effect(labels::Text const& text, char const* key, char const* strengt
   gui::EndDisabled();
 }
 
-void View::graphics() {
+auto View::graphics() -> Action {
   group(labels::graphics[0]);
   constexpr std::string_view ids[]{"auto", "d3d12", "d3d11", "vulkan"};
   std::array                 names{label(labels::automatic), "D3D12", "D3D11", "Vulkan"};
@@ -296,13 +296,14 @@ void View::graphics() {
   gui::TextUnformatted(label(labels::hdr_calibration_label));
   gui::TextWrapped("%s", hdr_status.c_str());
   gui::BeginDisabled(!can_calibrate());
-  if (gui::Button(label(labels::hdr_calibrate_btn))) open_calibration = true;
+  bool const calibrate = gui::Button(label(labels::hdr_calibrate_btn));
   gui::EndDisabled();
   gui::SameLine();
   gui::BeginDisabled(automatic && raw.display_id.empty());
   if (gui::Button(label(labels::hdr_reset_auto_btn))) visual::reset_brightness(opts);
   gui::EndDisabled();
   end_group();
+  return calibrate ? Action::calibrate : Action::none;
 }
 
 auto View::ui_nits() const -> float {
@@ -807,7 +808,7 @@ auto View::draw(visual::Output* output) -> Action {
     gui::PushID(static_cast<int>(tab));
     switch (tab) {
     case ConfigTab::device  : device(); break;
-    case ConfigTab::graphics: graphics(); break;
+    case ConfigTab::graphics: action = graphics(); break;
     case ConfigTab::key     : keys(); break;
     case ConfigTab::option  : action = options(); break;
     }

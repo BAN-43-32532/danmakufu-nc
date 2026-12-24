@@ -67,14 +67,15 @@ struct Session {
   CacheJob                       job;
   model::ThemeMode               mode{};
   int                            width{}, height{};
-  bool                           quit{}, focused{};
+  bool                           quit{}, focused{}, text_input_active{};
+  std::uint32_t                  current_display{};
   int                            dirty = 2;
   bool                           iterating{};
-  SDL_TimerID                    theme_timer{}, job_timer{};
+  SDL_TimerID                    job_timer{};
 
   ~Session() {
     if (job_timer) SDL_RemoveTimer(job_timer);
-    if (theme_timer) SDL_RemoveTimer(theme_timer);
+    if (text_input_active) SDL_StopTextInput(window);
   }
 
   static void wake() noexcept {
@@ -123,11 +124,9 @@ struct Session {
     // SDL drives live resize from a Win32 modal timer. Waiting inside AppIterate
     // pumps that same timer recursively until the thread runs out of stack.
     if (!SDL_SetHintWithPriority(sdl::hint_main_callback_rate, "waitevent", SDL_HINT_OVERRIDE)) return false;
-    theme_timer = SDL_AddTimer(1000, tick, nullptr);
-    if (!theme_timer) return false;
     gui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    if (!SDL_StartTextInput(window)) return false;
     if (hub.initialize()) refresh_pads();
+    current_display = SDL_GetDisplayForWindow(window);
     view.display = gfx::query_display_hdr(handle);
     update_style();
     return SDL_SetWindowTitle(window, view.title());
@@ -150,6 +149,31 @@ struct Session {
     view.logical        = {cfg.get_screen_width(), cfg.get_screen_height()};
   }
 
+  void mark_dirty(int frames) { dirty = std::max(dirty, frames); }
+
+  void sync_text_input() {
+    bool const want = focused && !view.capture && gui::GetIO().WantTextInput;
+    if (want == text_input_active) return;
+    if (want ? SDL_StartTextInput(window) : SDL_StopTextInput(window)) text_input_active = want;
+  }
+
+  void refresh_display(bool force_resize, bool layout_changed = false) {
+    auto        next    = gfx::query_display_hdr(handle);
+    auto const  display = SDL_GetDisplayForWindow(window);
+    auto const& old     = view.display;
+    bool const  changed =
+      display != current_display || next.display_id != old.display_id || next.hdr_active != old.hdr_active;
+    bool const brightness =
+      next.sdr_white_nits != old.sdr_white_nits || next.max_nits != old.max_nits || next.min_nits != old.min_nits;
+    current_display = display;
+    view.display    = std::move(next);
+    if (force_resize || changed) width = 0;
+    if (force_resize || changed || layout_changed || theme() != mode) {
+      update_style();
+      mark_dirty(2);
+    } else if (brightness) mark_dirty(2);
+  }
+
   void command(Action action) {
     if (action == Action::none) return;
     view.error = nullptr;
@@ -170,20 +194,24 @@ struct Session {
       if (view.busy) job_timer = SDL_AddTimer(60, tick, nullptr);
       else view.error = &labels::cache_error;
       break;
+    case Action::calibrate:
+      refresh_display(false);
+      view.open_calibration = true;
+      break;
     case Action::download:
     case Action::releases:
       if (!open_link(action)) view.error = &labels::link_error;
       break;
     default: break;
     }
-    dirty = 2;
+    mark_dirty(2);
   }
 
   auto iterate() -> SDL_AppResult {
     if (job.poll(view.result)) {
       if (job_timer) SDL_RemoveTimer(std::exchange(job_timer, 0));
       view.busy = false;
-      dirty     = 2;
+      mark_dirty(2);
     }
     if (dirty) {
       --dirty;
@@ -195,43 +223,44 @@ struct Session {
 
   void consume(SDL_Event const& event) {
     switch (event.type) {
-    case SDL_EVENT_USER:
-      if ((focused || view.calibrating) && !dirty && !job.busy()) {
-        auto        next = gfx::query_display_hdr(handle);
-        auto const& old  = view.display;
-        if (next.hdr_active != old.hdr_active || next.display_id != old.display_id) {
-          width = 0;
-          update_style();
-          dirty = 2;
-        } else if (
-          next.sdr_white_nits != old.sdr_white_nits || next.max_nits != old.max_nits || next.min_nits != old.min_nits
-        )
-          dirty = 2;
-        view.display = std::move(next);
-      }
-      if (!dirty && !job.busy() && theme() != mode) {
-        update_style();
-        dirty = 2;
-      }
-      return;
+    case SDL_EVENT_USER: return;
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
       if (!job.busy()) quit = true;
       return;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
-      focused = false;
-      input.reset_live_state();
-      break;
-    case SDL_EVENT_WINDOW_FOCUS_GAINED         : focused = true; break;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+      focused = event.type == SDL_EVENT_WINDOW_FOCUS_GAINED;
+      if (focused) refresh_display(false);
+      else input.reset_live_state();
+      host.event(event);
+      sync_text_input();
+      mark_dirty(1);
+      return;
+    case SDL_EVENT_WINDOW_MOVED:
+      if (SDL_GetDisplayForWindow(window) != current_display) refresh_display(false);
+      return;
     case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
+    case SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED:
+      if (event.display.displayID != current_display) return;
+      refresh_display(event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED, true);
+      return;
     case SDL_EVENT_WINDOW_HDR_STATE_CHANGED    :
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
-      width = 0;
-      update_style();
-      break;
-    case SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED:
-    case SDL_EVENT_SYSTEM_THEME_CHANGED         :
-    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED : update_style(); break;
+    case SDL_EVENT_SYSTEM_THEME_CHANGED        : refresh_display(false); return;
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED: refresh_display(false, true); return;
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED   : mark_dirty(2); return;
+    case SDL_EVENT_MOUSE_MOTION                :
+    case SDL_EVENT_MOUSE_WHEEL                 :
+    case SDL_EVENT_WINDOW_EXPOSED              :
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+      host.event(event);
+      mark_dirty(1);
+      return;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP  :
+    case SDL_EVENT_KEY_UP           :
+    case SDL_EVENT_TEXT_INPUT       : break;
     case SDL_EVENT_KEY_DOWN:
       if (view.capture && !view.popup_open) {
         if (
@@ -241,7 +270,7 @@ struct Session {
           )
         )
           view.advance();
-        dirty = 2;
+        mark_dirty(2);
         return;
       }
       break;
@@ -263,17 +292,15 @@ struct Session {
           && view.draft.capture_pad(*view.capture, pad, i)
         ) {
           view.advance();
-          dirty = 2;
+          mark_dirty(2);
           break;
         }
       }
       return;
-    default:
-      if (event.type >= SDL_EVENT_JOYSTICK_AXIS_MOTION && event.type <= SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED) return;
-      break;
+    default: return;
     }
     host.event(event);
-    dirty = 2;
+    mark_dirty(2);
   }
 
   auto draw() -> bool {
@@ -287,7 +314,6 @@ struct Session {
         return false;
       width        = w;
       height       = h;
-      view.display = gfx::query_display_hdr(handle);
     }
     auto info       = output.visit([](auto& renderer) { return renderer.telemetry(); });
     view.active_hdr = info.active_hdr;
@@ -300,8 +326,9 @@ struct Session {
     if (view.language() != lang && !SDL_SetWindowTitle(window, view.title())) return false;
     if (view.draft.graphics.at("ui_theme") != old_theme) {
       update_style();
-      dirty = 2;
+      mark_dirty(2);
     }
+    sync_text_input();
     command(action);
     return true;
   }
@@ -315,6 +342,7 @@ struct Application {
   std::optional<Session>                                    session;
 
   auto start() -> bool {
+    SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
     if (!SDL_Init(sdl::init_video)) return false;
     window.reset(SDL_CreateWindow(
       "Danmakufu: New Classic", 920, 688, sdl::window_hidden | sdl::window_high_pixel_density | sdl::window_resizable
@@ -322,9 +350,8 @@ struct Application {
     if (!window || !size_window(window.get(), window_scale(window.get()), true)) return false;
     SDL_SetWindowPosition(window.get(), sdl::windowpos_centered, sdl::windowpos_centered);
     auto& ui = session.emplace(config, window.get());
-    if (!ui.initialize() || !ui.draw() || !SDL_ShowWindow(window.get())) return false;
-    ui.wake();
-    return true;
+    // Count the hidden first frame towards the same two-frame layout budget.
+    return ui.initialize() && ui.iterate() == SDL_APP_CONTINUE && SDL_ShowWindow(window.get());
   }
 };
 
