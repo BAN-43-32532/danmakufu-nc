@@ -11,9 +11,12 @@ export namespace fixtures {
 inline constexpr std::string_view
   entries[]{"vs_main", "vs_sprite", "vs_mesh", "ps_main", "ps_skin", "vs_present", "ps_present"};
 
-inline auto
-compile(std::string_view entry, std::string_view source = engine::graphics::builtin::source, std::string_view profile = {})
-  -> engine::shader::bytecode {
+inline auto compile(
+  std::string_view entry,
+  std::string_view source       = engine::graphics::builtin::source,
+  std::string_view profile      = {},
+  bool             effect_stage = false
+) -> engine::shader::bytecode {
   ID3DBlob * code{}, *errors{};
   auto const hr = D3DCompile(
     source.data(),
@@ -23,7 +26,8 @@ compile(std::string_view entry, std::string_view source = engine::graphics::buil
     nullptr,
     std::string(entry).c_str(),
     profile.empty() ? (entry.starts_with("v") ? "vs_5_0" : "ps_5_0") : std::string(profile).c_str(),
-    D3DCOMPILE_ENABLE_STRICTNESS,
+    effect_stage ? D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY | D3DCOMPILE_OPTIMIZATION_LEVEL3
+                 : D3DCOMPILE_ENABLE_STRICTNESS,
     0,
     &code,
     &errors

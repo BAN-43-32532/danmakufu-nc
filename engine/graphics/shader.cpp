@@ -681,7 +681,7 @@ bool dnh_passes(float alpha) {
         nullptr,
         name,
         vertex ? "vs_5_0" : "ps_5_0",
-        D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY,
+        D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY | D3DCOMPILE_OPTIMIZATION_LEVEL3,
         0,
         &code.ptr,
         &errors.ptr

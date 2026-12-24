@@ -73,9 +73,7 @@ constexpr auto compiler_fingerprint(std::uint64_t kind) noexcept -> std::uint64_
                                      ^ (std::uint64_t{sizeof(ResourceBinding)} << 16u)
                                      ^ sizeof(ShaderInterface);
   std::uint64_t h = 0x9e3779b97f4a7c15ull ^ (version * 0xbf58476d1ce4e5b9ull) ^ (kind * 0x94d049bb133111ebull);
-  // Source keys omit the injected pixel wrapper. Invalidate old unsigned-gain effects.
-  constexpr std::uint64_t effect_wrapper_revision = 1;
-  if (kind == dxbc_sm5) h ^= effect_wrapper_revision;
+  if (kind == dxbc_sm5) h ^= detail::effect_wrapper_revision;
   h              ^= compiler_tag ^ (schema_tag * 0x9e3779b97f4a7c15ull);
   h               = (h ^ (h >> 30u)) * 0xbf58476d1ce4e5b9ull;
   h               = (h ^ (h >> 27u)) * 0x94d049bb133111ebull;

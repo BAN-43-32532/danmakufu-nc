@@ -371,10 +371,13 @@ auto translation() -> void {
       }));
     }
   }
-  auto const custom = fx::compile(fixtures::effect);
+  static_assert(fx::detail::effect_wrapper_revision == 2);
+  fx::Diagnostics compiled;
+  auto const      custom = fx::compile(fixtures::effect, &compiled);
   if (!custom) std::print(stderr, "{}", custom.error());
   require(custom.has_value());
   auto const& pass = custom->techniques.front().passes.front();
+  require(pass.pixel == fixtures::compile("dnh_pixel", compiled.translated, "ps_5_0", true));
   {
     namespace fs   = std::filesystem;
     auto const dir = fs::current_path()
@@ -391,7 +394,7 @@ auto translation() -> void {
     };
     compare(false);
     compare(true);
-    for (auto offset: {0, 8, 24, 48, -1}) {
+    for (auto offset: {0, 8, 24, 32, 48, -1}) {
       int n = 0;
       for (auto const& file: fs::directory_iterator(dir)) {
         require(file.path().extension() == ".bin");
