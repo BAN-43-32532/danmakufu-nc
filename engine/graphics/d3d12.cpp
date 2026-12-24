@@ -78,9 +78,11 @@ struct Slice {
   std::uint64_t                  fence_value{};
 
   auto reserve(ID3D12Device* device, std::size_t required) -> HRESULT {
+    if (required > std::numeric_limits<std::size_t>::max() - 511) return E_OUTOFMEMORY;
     auto const padded = (required + 256 + 255) & ~std::size_t{255};
     if (padded <= bytes) return S_OK;
-    auto const          size = std::max<std::size_t>(tile, padded);
+    auto const          grown = bytes <= std::numeric_limits<std::size_t>::max() / 2 ? bytes * 2 : padded;
+    auto const          size  = std::max({std::size_t{tile}, padded, grown});
     Com<ID3D12Resource> next;
     auto                hr = buffer(device, size, D3D12_HEAP_TYPE_UPLOAD, next);
     if (FAILED(hr)) return hr;

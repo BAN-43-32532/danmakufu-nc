@@ -649,9 +649,11 @@ struct VulkanBackend::Impl: Device {
 
   [[nodiscard]] auto buffer(Size bytes, Buffer& out, VkBufferUsageFlags usage) -> bool {
     if (out.size >= bytes) return true;
+    Size const grown  = out.size <= std::numeric_limits<Size>::max() / 2 ? out.size * 2 : bytes;
+    Size const target = std::max({Size{65536}, bytes, grown});
     release(out);
     auto ci  = info<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
-    ci.size  = bytes;
+    ci.size  = target;
     ci.usage = usage;
     if (!check(create_buffer(device, &ci, nullptr, &out.handle))) return false;
     VkMemoryRequirements req{};
@@ -660,13 +662,13 @@ struct VulkanBackend::Impl: Device {
     if (
       !allocate(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, out.allocation)
       || !check(bind_buffer_memory(device, out.handle, out.allocation, 0))
-      || !check(map_memory(device, out.allocation, 0, bytes, 0, &mapped))
+      || !check(map_memory(device, out.allocation, 0, target, 0, &mapped))
     ) {
       release(out);
       return false;
     }
     out.mapped = static_cast<std::byte*>(mapped);
-    out.size   = bytes;
+    out.size   = target;
     return true;
   }
 

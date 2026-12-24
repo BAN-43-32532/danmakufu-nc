@@ -770,6 +770,55 @@ auto bicubic_samples(auto& r) -> void {
   check(bool(r.destroy_texture(*tex)));
 }
 
+auto aligned_present(auto& r, PixelComparison& diff) -> void {
+  diff.label  = "1:1 centered present";
+  auto source = r.create_render_target(13, 9);
+  check(bool(source));
+  RenderPass pattern{*source};
+  for (unsigned i = 0; i < 117; ++i) {
+    float const x = float(i % 13), y = float(i / 13);
+    pattern.draws.push_back(rectangle(x, y, x + 1, y + 1, 0xff000000u | ((i * 0x615317u) & 0xffffffu)));
+  }
+  auto raw = render(r, diff, pattern);
+  for (unsigned width: {13u, 19u}) {
+    auto target = r.create_render_target(width, 9);
+    check(bool(target));
+    auto const offset = (width - 13) / 2;
+    for (auto mode: {present_filter::easu, present_filter::bicubic_lanczos, present_filter::sharp_bilinear}) {
+      RenderFrame frame;
+      frame.presents.push_back({*source, *target, {mode}});
+      check(bool(r.submit(frame)));
+      auto out = read(r, diff, *target);
+      for (unsigned y = 0; y < 9; ++y)
+        for (unsigned x = 0; x < width; ++x)
+          check(out.at(x, y) == (x >= offset && x < offset + 13 ? raw.at(x - offset, y) : rgba8{0, 0, 0, 255}));
+    }
+    check(bool(r.destroy_render_target(*target)));
+  }
+  check(bool(r.destroy_render_target(*source)));
+}
+
+auto growing_uploads(auto& r, PixelComparison& diff) -> void {
+  diff.label  = "incremental sprite uploads";
+  auto target = r.create_render_target(4, 4);
+  check(bool(target));
+  RenderFrame frame;
+  auto&       instances = frame.passes.emplace_back(*target).sprites.emplace_back().instances;
+  for (unsigned n = 1024; n <= 16384; n += 512) {
+    instances.resize(n, {.x = -2, .y = -2, .w = 1, .h = 1});
+    instances.back() = {.w = 4, .h = 4, .color = 0xff00ff00};
+    check(bool(r.submit(frame)));
+    instances.back().x = -8;
+  }
+  check(read(r, diff, *target).at(3, 3) == rgba8{0, 255, 0, 255});
+  check(
+    r.destroy_render_target(*target)
+    && r.wait_idle()
+    && !r.telemetry().debug_error_count
+    && !r.telemetry().device_removed
+  );
+}
+
 auto transformed_edges(auto& r, PixelComparison& diff) -> void {
   constexpr rgba8       dirty{255, 0, 255, 0}, green{0, 255, 0, 255}, red{255, 0, 0, 255}, blue{0, 0, 255, 255};
   std::array<rgba8, 64> data{};
@@ -844,6 +893,33 @@ auto transformed_edges(auto& r, PixelComparison& diff) -> void {
     for (auto& v: draw.vertices) v.u *= 3;
     check(render(r, diff, quad).pixels == pixels.pixels);
   }
+  // Straddle all four half-texel limits with a fractional-coverage atlas tile.
+  for (unsigned i = 0; i < data.size(); ++i)
+    data[i] = i % 8 >= 2 && i % 8 < 6 && i / 8 >= 2 && i / 8 < 6 ? rgba8{0, 255, 0, 128} : red;
+  auto tile = r.create_texture(8, 8, pixel_format::rgba8_unorm, std::as_bytes(std::span(data)));
+  check(bool(tile));
+  diff.label    = "partial alpha tile";
+  batch.texture = *tile;
+  for (auto mode: {sampler_mode::linear_wrap, sampler_mode::sharp_wrap, sampler_mode::bicubic_wrap}) {
+    batch.sampler       = mode;
+    unsigned const side = mode == sampler_mode::bicubic_wrap ? 4u : 32u;
+    item                = {
+      .w    = float(side),
+      .h    = float(side),
+      .u0   = 1.95f / 8,
+      .v0   = 1.95f / 8,
+      .u1   = 6.05f / 8,
+      .v1   = 6.05f / 8,
+      .mode = sprite_mode::texture
+    };
+    auto mixed = render(r, diff, pass);
+    for (unsigned y = 0; y < side; ++y)
+      for (unsigned x = 0; x < side; ++x) {
+        auto const p = mixed.at(x, y);
+        check(!p[0] && p[1] == 128 && !p[2]);
+      }
+  }
+  check(bool(r.destroy_texture(*tile)));
   // RGB additions use hidden color, while fog must not illuminate zero-alpha samples.
   RenderPass fog{*target};
   auto&      plane        = fog.draws.emplace_back(rectangle(0, 0, 64, 64, 0xffffffff, *cutout, blend_mode::add_rgb));
@@ -1860,6 +1936,8 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
     && extra.pending_retirements == 0
   );
   check(!extra.device_removed && extra.debug_error_count == 0);
+  aligned_present(r, comparison_log);
+  growing_uploads(r, comparison_log);
   transformed_edges(r, comparison_log);
   regression_checks(r, comparison_log);
 

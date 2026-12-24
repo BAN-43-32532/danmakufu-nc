@@ -102,14 +102,18 @@ float4 straight_color(float4 sum){
 }
 // A hardware linear tap mixes hidden RGB before alpha can be applied.
 // Reconstruct mixed coverage from point samples, leaving solid interiors cheap.
-float4 filtered(float2 uv,float2 size,bool straight){
+float4 filtered(float2 uv,float2 size,bool straight,bool tile,float2 lo,float2 hi){
  float4 color=atlas.SampleLevel(linear_wrap,uv,0);
  [branch] if(straight && color.a>0 && color.a<1){
    float2 p=uv*size-0.5,base=floor(p)+0.5,t=frac(p);
-   float4 a=covered_texel(base/size);
-   float4 b=covered_texel((base+float2(1,0))/size);
-   float4 c=covered_texel((base+float2(0,1))/size);
-   float4 d=covered_texel((base+1)/size);
+   float2 q=base/size;
+   float4 a=covered_texel(tile?clamp(q,lo,hi):q);
+   q=(base+float2(1,0))/size;
+   float4 b=covered_texel(tile?clamp(q,lo,hi):q);
+   q=(base+float2(0,1))/size;
+   float4 c=covered_texel(tile?clamp(q,lo,hi):q);
+   q=(base+1)/size;
+   float4 d=covered_texel(tile?clamp(q,lo,hi):q);
    color=straight_color(lerp(lerp(a,b,t.x),lerp(c,d,t.x),t.y));
  }
  return color;
@@ -119,7 +123,7 @@ float4 bicubic(float2 uv,float2 size,bool tile,float2 lo,float2 hi,uint mode){
  float2 fw=max(abs(ddx(p)),abs(ddy(p)));
  bool straight=mode<2 && control.z==0;
  float4 sum=0;
- if(max(fw.x,fw.y)>=1)sum=filtered(tile?clamp(uv,lo,hi):uv,size,straight);
+ if(max(fw.x,fw.y)>=1)sum=filtered(tile?clamp(uv,lo,hi):uv,size,straight,tile,lo,hi);
  else if(straight){
    // Weight each texel before combining the middle two taps on either axis.
    float2 base=floor(p-0.5)-0.5;
@@ -177,7 +181,7 @@ float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
        float2 edge=0.5-0.5*inv_scale;
        uv=(floor(p)+0.5+(delta-clamp(delta,-edge,edge))/inv_scale)/size;
      }
-     color=filtered(tile?clamp(uv,lo,hi):uv,size,mode<2 && control.z==0);
+     color=filtered(tile?clamp(uv,lo,hi):uv,size,mode<2 && control.z==0,tile,lo,hi);
    }
  }
  return color;
@@ -363,7 +367,8 @@ float4 easu(float2 uv,float2 size){
 float4 resample(float2 uv,float2 size){
  float4 color=0;
  float2 p=uv*size;
- if(control.x==0)color=linear_sample(uv);
+ [branch] if(abs(options.x-1.0)<1e-4 && abs(options.y-1.0)<1e-4)color=atlas.SampleLevel(point_clamp,uv,0);
+ else if(control.x==0)color=linear_sample(uv);
  else if(control.x==1)color=atlas.SampleLevel(point_clamp,uv,0);
  else if(control.x==2){
    float2 delta=frac(p)-0.5;

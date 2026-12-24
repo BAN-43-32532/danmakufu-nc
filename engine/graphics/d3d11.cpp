@@ -815,7 +815,9 @@ struct D3d11Backend::Impl {
     if (bytes > vertex_capacity) {
       D3D11_BUFFER_DESC desc{};
       desc.BindFlags      = D3D11_BIND_VERTEX_BUFFER;
-      desc.ByteWidth      = std::max(65536u, static_cast<unsigned>(bytes));
+      auto const grown    = vertex_capacity <= std::numeric_limits<unsigned>::max() / 2 ? vertex_capacity * 2
+                                                                                        : static_cast<unsigned>(bytes);
+      desc.ByteWidth      = std::max({65536u, static_cast<unsigned>(bytes), grown});
       desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
       desc.Usage          = D3D11_USAGE_DYNAMIC;
       Com<ID3D11Buffer> fresh;
