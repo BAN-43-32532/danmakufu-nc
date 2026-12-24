@@ -3912,6 +3912,7 @@ class StgStageController {
   StgStageController(StgStageController&&)                 = delete;
   StgStageController& operator=(StgStageController const&) = delete;
   StgStageController& operator=(StgStageController&&)      = delete;
+  void                initialize_combat(std::shared_ptr<StgStageInformation> const& info);
   void                initialize_state(std::shared_ptr<StgStageStartData> const& start_data);
   void                close_scene();
   void                run_frame_step();

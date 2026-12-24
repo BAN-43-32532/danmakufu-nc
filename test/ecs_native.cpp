@@ -648,6 +648,86 @@ void enemy_points() {
   check(player_shot.data.life[player_shot.row] == 0);
 }
 
+void retirement_frame() {
+  game::StgStageController stage{nullptr};
+  stage.initialize_combat(std::make_unique<game::StgStageInformation>());
+  auto& world = *stage.get_main_object_manager();
+  world.set_max_object(1);
+  StgIntersectionManager hits{640, 480};
+  hits.world = &world;
+  std::shared_ptr<StgEnemyObject> enemy = std::make_unique<StgEnemyObject>(&stage);
+  enemy->set_life(10.);
+  collision::Circle const circle{10, 20, 2};
+  auto target = [&] { hits.add_enemy_target_to_shot(circle, enemy); };
+  auto spawn = [&] {
+    int const id = world.insert_shot(0, true, .5, engine::world::Beam::normal);
+    ShotView shot{world, id};
+    shot.set_owner_type(ShotView::OWNER_PLAYER);
+    shot.set_automatic_deletion(false);
+    shot.set_life(1.);
+    shot.set_damage(2.);
+    return shot;
+  };
+  auto first = spawn();
+  auto const owner = first.register_target();
+  hits.add_target(circle, owner);
+  target();
+  world.work_stage_objects(hits);
+  hits.run_frame_step();
+  check(first.get_life() == 0. && enemy->get_life() == 8.);
+  first.set_damage(.5);
+  hits.add_target(collision::Segment{{9, 20}, {11, 20}, 2}, owner);
+  target();
+  world.work_stage_objects(hits);
+  check(!world.is_shot_slot(owner.id));
+  world.compact_motion_bodies();
+  auto next = spawn();
+  check(next.id_object_ == int(owner.id) && next.register_target().generation != owner.generation);
+  hits.run_frame_step();
+  check(next.get_life() == 1. && enemy->get_life() == 7.5 && enemy->get_intersected_player_shot_count() == 2);
+  hits.add_target(circle, owner);
+  hits.add_target(circle, next.register_target());
+  target();
+  world.delete_object(next.id_object_);
+  world.work_stage_objects(hits);
+  hits.run_frame_step();
+  check(enemy->get_life() == 7.5);
+  for (bool script: {true, false}) {
+    std::shared_ptr<game::StgPlayerSpellObject> spell = std::make_unique<game::StgPlayerSpellObject>(&stage);
+    spell->set_life(0.);
+    spell->set_damage(3.);
+    int const id = world.add_object(spell);
+    std::weak_ptr weak{spell};
+    hits.add_target(circle, weak, StgIntersectionTarget::TYPE_PLAYER_SPELL, 0);
+    target();
+    if (script) world.delete_object(id);
+    spell.reset();
+    world.work_stage_objects(hits);
+    check(script ? !world.get_object(id) : true);
+    hits.run_frame_step();
+    check(enemy->get_life() == (script ? 7.5 : 4.5));
+    world.work_stage_objects(hits);
+    hits.run_frame_step();
+    check(enemy->get_life() == (script ? 7.5 : 4.5));
+  }
+  auto bullet = spawn();
+  bullet.set_owner_type(ShotView::OWNER_ENEMY);
+  bullet.set_life(0.);
+  bullet.set_x_value(10.);
+  bullet.set_y_value(20.);
+  hits.add_target(circle, bullet.register_target());
+  std::shared_ptr<game::StgPlayerObject> player = std::make_unique<game::StgPlayerObject>(&stage);
+  auto graze = std::make_unique<game::StgIntersectionTarget_Player>(true);
+  game::DxCircle shape{10, 20, 2};
+  graze->set_circle(shape);
+  graze->set_object(player);
+  hits.add_target(std::move(graze));
+  world.work_stage_objects(hits);
+  check(!world.is_shot_slot(bullet.id_object_));
+  hits.run_frame_step();
+  check(stage.get_stage_information()->get_graze() == 1);
+}
+
 void retained_contact(engine::world::Beam form) {
   std::shared_ptr<ShotContact> retained;
   {
@@ -1364,6 +1444,7 @@ int main(int argc, char** argv) {
   lifetime();
   using enum engine::world::Beam;
   enemy_points();
+  retirement_frame();
   for (auto form: {normal, loose, straight, curve}) retained_contact(form);
   for (auto form: {loose, straight, curve}) laser_motion(form);
   engine::jobs::JobSystem jobs;

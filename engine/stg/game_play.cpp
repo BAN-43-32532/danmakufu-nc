@@ -18,6 +18,16 @@ StgStageController::~StgStageController() {
   script_manager_       = nullptr;
 }
 
+void StgStageController::initialize_combat(std::shared_ptr<StgStageInformation> const& info) {
+  info_stage_ = info;
+  object_manager_main_ = std::make_unique<StgStageScriptObjectManager>(this);
+  script_manager_ = std::make_unique<StgStageScriptManager>(this);
+  enemy_manager_ = std::make_unique<StgEnemyManager>(this);
+  shot_manager_ = std::make_unique<StgShotManager>(this);
+  item_manager_ = std::make_unique<StgItemManager>(this);
+  intersection_manager_ = std::make_unique<StgIntersectionManager>();
+}
+
 void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> const& start_data) {
   if (!start_data || !system_controller_ || !info_system_ || !start_data->get_stage_information()) return;
   context().perform(Action::reset_fpu);
@@ -79,12 +89,7 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   }
       ))
     return info_system_->record_error(L"invalid replay key record");
-  object_manager_main_                     = std::make_unique<StgStageScriptObjectManager>(this);
-  script_manager_                          = std::make_unique<StgStageScriptManager>(this);
-  enemy_manager_                           = std::make_unique<StgEnemyManager>(this);
-  shot_manager_                            = std::make_unique<StgShotManager>(this);
-  item_manager_                            = std::make_unique<StgItemManager>(this);
-  intersection_manager_                    = std::make_unique<StgIntersectionManager>();
+  initialize_combat(info_stage_);
   pause_manager_                           = std::make_unique<StgPauseScene>(system_controller_);
   StgPackageController* package_controller = system_controller_->get_package_controller();
   if (package_controller != nullptr) {
