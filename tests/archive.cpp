@@ -122,8 +122,9 @@ auto failures(fs::path const& root) -> void {
     write(path, fixture(dir, "escape.txt"));
     check(!arc::inspect(path) && !arc::unpack(path, (root / "unsafe").native(), {}, {}));
   }
-  for (std::string const& name:
-       std::vector<std::string>{"../escape.txt", "/x", "x:y", "a\\b", "NUL.txt", "COM1", "", std::string("a\0b", 3)}) {
+  for (std::string const& name: std::vector<std::string>{
+         ".", "..", "../escape.txt", "/x", "x:y", "a\\b", "NUL.txt", "COM1", "", std::string("a\0b", 3)
+       }) {
     write(path, fixture("", name));
     check(!arc::inspect(path));
   }
@@ -132,7 +133,7 @@ auto failures(fs::path const& root) -> void {
   write(path, fixture("", "woo.txt"));
   check(arc::verify(path).has_value() && arc::unpack(path, (root / "woo").native(), {}, {}).has_value());
   check(read(root / "woo" / "woo.txt") == std::vector{std::byte{'a'}, std::byte{'b'}, std::byte{'c'}});
-  auto source = root / "file.txt";
+  auto source = root / "stage..01.dnh";
   write(source, std::string(20000, 'Z'));
   std::vector<arc::PackInput> items;
   check(arc::collect_inputs(std::array{source.native()}, items).has_value());
@@ -145,13 +146,22 @@ auto failures(fs::path const& root) -> void {
   check(arc::pack(path, items, {}).has_value());
   auto info = arc::inspect(path);
   check(info && info->entries[0].compression == arc::Compression::zlib);
+  std::wstring entry = L"stale";
+  check(arc::verify(path, {}, 2, {}, {}, &entry).has_value() && entry.empty());
+  check(arc::unpack(path, (root / "valid").native(), {}, {}).has_value());
+  check(read(root / "valid" / source.filename()) == read(source));
+  auto blocked = arc::unpack(path, (source / "blocked").native(), {}, {});
+  check(!blocked && blocked.error() == engine::error::write_failed);
   auto saved = read(path);
   for (bool truncate: {false, true}) {
     auto data = saved;
     if (truncate) data.pop_back();
     else data.back() ^= std::byte{1};
     check(engine::io::atomic_write(path, data).has_value());
-    check(!arc::verify(path) && !arc::unpack(path, (root / "broken").native(), {}, {}));
+    auto damaged = arc::verify(path, {}, 2, {}, {}, &entry);
+    check(!damaged && damaged.error() == engine::error::invalid_stream);
+    check(truncate ? entry.empty() : entry == source.filename().native());
+    check(!arc::unpack(path, (root / "broken").native(), {}, {}));
   }
   check(arc::pack(path, items, {.compress_table = true}).has_value());
   auto bad_index = read(path);
@@ -160,9 +170,24 @@ auto failures(fs::path const& root) -> void {
   check(arc::pack(path, items, {}).has_value());
   std::stop_source cancelled;
   cancelled.request_stop();
-  check(!arc::verify(path, arc::Format::auto_detect, 1, cancelled.get_token()));
+  entry        = L"stale";
+  auto stopped = arc::verify(path, {}, 1, cancelled.get_token(), {}, &entry);
+  check(!stopped && stopped.error() == engine::error::cancelled && entry.empty());
   check(!arc::unpack(path, (root / "stopped").native(), {}, {}, cancelled.get_token()));
   check(!fs::exists(root / "stopped"));
+  auto batch = std::vector<arc::PackInput>(8, items.front());
+  for (std::size_t i = 0; i < batch.size(); ++i) {
+    batch[i].directory = L"script/";
+    batch[i].name      = std::format(L"stage..{}.dnh", i);
+  }
+  check(arc::pack(path, batch, {.threads = 4}).has_value());
+  auto indexed = arc::inspect(path);
+  check(indexed && indexed->entries.size() == batch.size());
+  auto damaged                         = read(path);
+  damaged[indexed->entries[4].offset] ^= std::byte{1};
+  check(engine::io::atomic_write(path, damaged).has_value());
+  auto result = arc::verify(path, {}, 4, {}, {}, &entry);
+  check(!result && result.error() == engine::error::invalid_stream && entry == L"script/stage..4.dnh");
   write(path, "keep");
   auto             previous = read(path);
   std::stop_source stop;
@@ -181,7 +206,7 @@ auto failures(fs::path const& root) -> void {
   items.front().name = L"good";
   items.front().size = 2147483648ull;
   check(!arc::pack(path, items, {}));
-  for (auto const& entry: fs::directory_iterator(root)) check(entry.path().extension() != ".tmp");
+  for (auto const& file: fs::directory_iterator(root)) check(file.path().extension() != ".tmp");
 }
 
 auto command_line(fs::path const& root, fs::path const& exe) -> void {
@@ -251,7 +276,10 @@ auto model_and_view(fs::path const& root) -> void {
   check(model.drop(std::array{path}) && model.sources.size() == 1 && model.archive_path.empty());
   model.browsing = true;
   check(model.drop(std::array{path}) && model.visible.size() == 2);
-  model.filter(".png");
+  check(archive_app::display_size(1023) == "1023 B");
+  check(archive_app::display_size(1536) == "1.5 KiB");
+  check(archive_app::display_size(1048576) == "1.00 MiB");
+  model.filter(".PnG");
   model.select(true);
   check(model.visible.size() == 1 && model.selected_indices() == std::vector<std::size_t>{1});
   model.filter({});

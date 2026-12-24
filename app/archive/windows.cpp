@@ -7,8 +7,21 @@ import dnc.engine.assets.unicode;
 
 namespace archive_app {
 auto emit(std::string_view text, bool failure) -> bool {
-  auto handle = GetStdHandle(failure ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE);
-  if (!handle || handle == INVALID_HANDLE_VALUE) return true;
+  // Preserve redirected streams even if attaching a parent console replaces the process handles.
+  static auto const output = GetStdHandle(STD_OUTPUT_HANDLE);
+  static auto const errors = GetStdHandle(STD_ERROR_HANDLE);
+  auto              handle = failure ? errors : output;
+  if (!handle || handle == INVALID_HANDLE_VALUE || GetFileType(handle) == FILE_TYPE_UNKNOWN) {
+    static std::unique_ptr<void, decltype(&CloseHandle)> const console([] {
+      if (!AttachConsole(ATTACH_PARENT_PROCESS) && GetLastError() != ERROR_ACCESS_DENIED) return HANDLE{};
+      auto device = CreateFileW(
+        L"CONOUT$", GENERIC_WRITE | GENERIC_READ, FILE_SHARE_WRITE | FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr
+      );
+      return device == INVALID_HANDLE_VALUE ? HANDLE{} : device;
+    }(), CloseHandle);
+    if (!console) return true;
+    handle = console.get();
+  }
   DWORD mode{}, sent{};
   if (GetConsoleMode(handle, &mode)) {
     auto line = engine::text::from_utf8(text);

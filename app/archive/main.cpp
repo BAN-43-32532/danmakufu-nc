@@ -119,7 +119,7 @@ struct Session {
       .native_window = handle, .width = static_cast<unsigned>(width), .height = static_cast<unsigned>(height)
     };
     device.prewarm = false;
-    device.hdr     = gfx::hdr_mode::automatic;
+    device.hdr     = gfx::hdr_mode::off;
     device.gpu     = engine::presentation::make_backend_request(config.graphics, {}).gpu;
     auto attempt =
       [&]<class Backend>(std::type_identity<Backend>, gfx::DeviceConfig const& selected) -> engine::status {

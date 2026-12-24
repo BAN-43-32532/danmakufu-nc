@@ -5,6 +5,8 @@ export import dnc.archive.text;
 import dnc.engine.platform.config_ui;
 
 export namespace archive_app {
+[[nodiscard]] auto display_size(std::uint64_t bytes) -> std::string;
+
 struct View {
   Model                           model;
   engine::config_ui::ThemePalette palette{};

@@ -12,6 +12,8 @@ using Callback                      = std::optional<ProgressCallback>;
 constexpr auto          invalid     = std::unexpected(error::invalid_argument);
 constexpr auto          corrupt     = std::unexpected(error::invalid_stream);
 constexpr auto          failed      = std::unexpected(error::read_failed);
+constexpr auto          cancelled   = std::unexpected(error::cancelled);
+constexpr auto          unwritable  = std::unexpected(error::write_failed);
 constexpr std::uint64_t limit       = std::numeric_limits<std::int32_t>::max();
 constexpr std::size_t   header_size = 20;
 static_assert(sizeof(wchar_t) == 2 && std::endian::native == std::endian::little);
@@ -36,7 +38,8 @@ auto component(std::wstring_view s) -> bool {
   if (
     s.empty()
     || s.size() > 255
-    || s.contains(L"..")
+    || s == L"."
+    || s == L".."
     || s.back() == L'.'
     || s.back() == L' '
     || s.find_first_of(L"\\/:*?\"<>|") != s.npos
@@ -157,6 +160,8 @@ struct Batch {
   Callback                callback;
   std::atomic_size_t      next{};
   std::atomic_bool        aborted{};
+  error                   reason{error::cancelled};
+  std::size_t             failed_index{};
   std::mutex              mutex;
   std::condition_variable ready;
 
@@ -179,7 +184,7 @@ struct Batch {
     return true;
   }
 
-  auto run(unsigned threads, auto make_worker) -> bool {
+  auto run(unsigned threads, auto make_worker) -> status {
     if (callback) (*callback)(progress);
     unsigned const n = std::clamp(threads ? threads : std::min(8u, std::thread::hardware_concurrency()), 1u, 32u);
     std::vector<std::jthread> workers;
@@ -189,16 +194,23 @@ struct Batch {
         while (!cancelled()) {
           auto const i = next.fetch_add(1);
           if (i >= progress.total_items) break;
-          if (!work(i)) {
+          if (auto outcome = work(i); !outcome) {
             std::scoped_lock lock(mutex);
-            aborted = true;
+            if (!aborted) {
+              reason       = outcome.error();
+              failed_index = i;
+              aborted      = true;
+            }
             break;
           }
         }
         ready.notify_all();
       });
     workers.clear();
-    return !cancelled() && progress.completed_items == progress.total_items;
+    if (aborted) return std::unexpected(reason);
+    if (stop.stop_requested() || progress.completed_items != progress.total_items)
+      return std::unexpected(error::cancelled);
+    return {};
   }
 };
 
@@ -319,6 +331,8 @@ auto pack(
   std::stop_token            stop,
   Callback                   callback
 ) -> status {
+  if (stop.stop_requested()) return cancelled;
+  auto write_error = [&] { return stop.stop_requested() ? cancelled : unwritable; };
   auto dest = absolute_path(output_path);
   if (
     dest.empty()
@@ -328,7 +342,6 @@ auto pack(
     || options.format > Format::classic_cp936
     || options.compression_level < 1
     || options.compression_level > 12
-    || stop.stop_requested()
   )
     return invalid;
   auto const existing = kind(dest.native());
@@ -341,9 +354,9 @@ auto pack(
   Buffer                   table;
   std::vector<std::size_t> fields;
   for (auto const& item: inputs) {
+    if (stop.stop_requested()) return cancelled;
     if (
-      stop.stop_requested()
-      || item.size > limit
+      item.size > limit
       || !paths.add(item.directory, item.name)
       || item.source_path.empty()
       || item.source_path.contains(L'\0')
@@ -364,14 +377,14 @@ auto pack(
   }
 
   Temporary payload;
-  if (!payload.open(dest.parent_path())) return failed;
+  if (!payload.open(dest.parent_path())) return write_error();
   std::uint64_t              pos = options.compress_table ? 0 : header_size + table.size();
   std::vector<std::uint64_t> offsets(inputs.size());
-  if (!batch.run(options.threads, [&] {
-    return [&, codec = compressor(options.compression_level), buffer = Buffer{}](std::size_t i) mutable {
+  auto                       outcome = batch.run(options.threads, [&] {
+    return [&, codec = compressor(options.compression_level), buffer = Buffer{}](std::size_t i) mutable -> status {
       auto const& item = inputs[i];
       auto        src  = map_input(item.source_path, item.size);
-      if (!src.owner || !codec) return false;
+      if (!src.owner || !codec) return failed;
       auto data = src.data;
       if (item.size && !(options.skip_media_compression && media(item.name))) {
         buffer.resize(item.size);
@@ -382,15 +395,17 @@ auto pack(
           data = io::Bytes(buffer).first(n);
         }
       }
-      return batch.ordered(i, item.size, [&] {
+      bool const written = batch.ordered(i, item.size, [&] {
         if (data.size() > limit - pos || !payload.write(pos, data, stop)) return false;
         offsets[i] = pos;
         pos       += data.size();
         return true;
       });
+      if (!written) return write_error();
+      return {};
     };
-  }))
-    return failed;
+  });
+  if (!outcome) return outcome;
 
   Buffer                     header;
   constexpr std::string_view magic = "ArchiveFile";
@@ -408,19 +423,20 @@ auto pack(
       || !payload.write(header_size, table, stop)
       || !payload.commit(dest, true, true, stop)
     )
-      return failed;
+      return write_error();
     return {};
   }
 
   // Absolute offsets affect the encoded length. Grow the reserved index only when
   // necessary, leaving a small gap before the first block if the size shrinks.
-  if (!payload.file.close()) return failed;
+  if (!payload.file.close()) return write_error();
   auto codec = compressor(options.compression_level);
   if (!codec) return failed;
   Buffer      compressed(libdeflate_zlib_compress_bound(codec.get(), table.size()));
   std::size_t reserved{}, used{};
   for (unsigned attempt = 0;; ++attempt) {
-    if (stop.stop_requested() || header_size + reserved > limit - pos) return failed;
+    if (stop.stop_requested()) return cancelled;
+    if (header_size + reserved > limit - pos) return invalid;
     rebase(header_size + reserved);
     used = libdeflate_zlib_compress(codec.get(), table.data(), table.size(), compressed.data(), compressed.size());
     if (!used || table.size() > used * 1032) return failed;
@@ -430,16 +446,16 @@ auto pack(
   number(header, used);
   Temporary result_file;
   auto      src = map_input(payload.path, pos);
+  if (!src.owner) return failed;
   if (
-    !src.owner
-    || !result_file.open(dest.parent_path())
+    !result_file.open(dest.parent_path())
     || !result_file.write(0, header, stop)
     || !result_file.write(header_size, io::Bytes(compressed).first(used), stop)
   )
-    return failed;
-  if (reserved > used && !result_file.write(header_size + used, Buffer(reserved - used), stop)) return failed;
+    return write_error();
+  if (reserved > used && !result_file.write(header_size + used, Buffer(reserved - used), stop)) return write_error();
   if (!result_file.write(header_size + reserved, src.data, stop) || !result_file.commit(dest, true, true, stop))
-    return failed;
+    return write_error();
   return {};
 }
 
@@ -452,10 +468,14 @@ auto process(
   Callback                     callback,
   std::span<std::size_t const> selected,
   fs::path const&              root,
-  bool                         overwrite
+  bool                         overwrite,
+  std::wstring*                failed_entry
 ) -> result<VerifyReport> {
+  if (stop.stop_requested()) return cancelled;
+  if (path.empty() || path.contains(L'\0')) return invalid;
   auto length = io::file_size(path);
-  if (stop.stop_requested() || !length || *length > limit) return failed;
+  if (!length) return failed;
+  if (*length > limit) return corrupt;
   auto file = map_input(path, *length);
   if (!file.owner) return failed;
   auto summary = inspect(path, format);
@@ -468,7 +488,8 @@ auto process(
   std::vector<fs::path> outputs;
   for (std::size_t i = 0; i < batch.progress.total_items; ++i) {
     auto const j = index(i);
-    if (j >= entries.size() || seen[j] || stop.stop_requested()) return invalid;
+    if (stop.stop_requested()) return cancelled;
+    if (j >= entries.size() || seen[j]) return invalid;
     seen[j]                     = true;
     auto const& entry           = entries[j];
     batch.progress.total_bytes += entry.size;
@@ -479,31 +500,31 @@ auto process(
       relative.empty()
       || relative.is_absolute()
       || *relative.begin() == ".."
-      || !parents.ensure(target.parent_path(), true)
     )
       return invalid;
+    if (!parents.ensure(target.parent_path(), true)) return unwritable;
     auto const type = kind(target.native());
     if (type != Kind::missing && (type != Kind::file || !overwrite || same_file(target, path))) return invalid;
     outputs.push_back(std::move(target));
   }
-  if (!batch.run(threads, [&] {
+  auto outcome = batch.run(threads, [&] {
     using Decoder = std::unique_ptr<libdeflate_decompressor, decltype(&libdeflate_free_decompressor)>;
     Decoder decoder(libdeflate_alloc_decompressor(), libdeflate_free_decompressor);
-    return [&, codec = std::move(decoder), buffer = Buffer{}](std::size_t i) mutable {
+    return [&, codec = std::move(decoder), buffer = Buffer{}](std::size_t i) mutable -> status {
       auto const& entry      = entries[index(i)];
       bool const  compressed = entry.compression == Compression::zlib;
       auto        data       = file.data.subspan(entry.offset, compressed ? entry.packed : entry.size);
       if (compressed) {
-        if (!codec) return false;
+        if (!codec) return failed;
         buffer.resize(entry.size);
         std::size_t consumed{}, written{};
         auto        rc = libdeflate_zlib_decompress_ex(
           codec.get(), data.data(), data.size(), buffer.data(), buffer.size(), &consumed, &written
         );
         if (rc == LIBDEFLATE_SUCCESS) {
-          if (consumed != data.size() || written != entry.size) return false;
+          if (consumed != data.size() || written != entry.size) return corrupt;
           data = buffer;
-        } else if (summary->compressed_table || entry.packed != entry.size) return false;
+        } else if (summary->compressed_table || entry.packed != entry.size) return corrupt;
         // Woo labels verbatim blocks as compressed only in a plain table with equal lengths.
       }
       if (!root.empty()) {
@@ -516,15 +537,21 @@ auto process(
           || batch.cancelled()
           || !temp.commit(target, overwrite, false, stop)
         )
-          return false;
+          return stop.stop_requested() ? cancelled : unwritable;
       }
       std::scoped_lock lock(batch.mutex);
       batch.finish(entry.size);
-      return true;
+      return {};
     };
-  }))
-    return corrupt;
-  return VerifyReport{batch.progress.completed_items, batch.progress.completed_bytes, {}};
+  });
+  if (!outcome) {
+    if (failed_entry && batch.aborted && outcome.error() != error::cancelled) {
+      auto const& entry = entries[index(batch.failed_index)];
+      *failed_entry     = entry.directory + entry.name;
+    }
+    return std::unexpected(outcome.error());
+  }
+  return VerifyReport{batch.progress.completed_items, batch.progress.completed_bytes};
 }
 }  // namespace
 
@@ -538,13 +565,21 @@ auto unpack(
 ) -> status {
   auto root = absolute_path(output_dir);
   if (root.empty()) return invalid;
-  auto report = process(path, options.format, options.threads, stop, callback, selected, root, options.overwrite);
+  auto report =
+    process(path, options.format, options.threads, stop, callback, selected, root, options.overwrite, nullptr);
   if (!report) return std::unexpected(report.error());
   return {};
 }
 
-auto verify(std::wstring const& path, Format format, unsigned threads, std::stop_token stop, Callback callback)
-  -> result<VerifyReport> {
-  return process(path, format, threads, stop, callback, {}, {}, false);
+auto verify(
+  std::wstring const& path,
+  Format              format,
+  unsigned            threads,
+  std::stop_token     stop,
+  Callback            callback,
+  std::wstring*       failed_entry
+) -> result<VerifyReport> {
+  if (failed_entry) failed_entry->clear();
+  return process(path, format, threads, stop, callback, {}, {}, false, failed_entry);
 }
 }  // namespace engine::archive

@@ -81,7 +81,13 @@ auto cli(std::span<std::string_view const> args) -> int {
   } else {
     if (paths.size() != 1) return usage();
     if (cmd == "verify") {
-      if (!arc::verify(paths[0], extract.format, extract.threads)) return failure();
+      std::wstring entry;
+      auto         report = arc::verify(paths[0], extract.format, extract.threads, {}, {}, &entry);
+      if (!report) {
+        if (entry.empty()) return failure();
+        emit(std::format("Verification failed: {}\n", engine::text::to_utf8(entry).value_or("")), true);
+        return 1;
+      }
     } else {
       auto archive = arc::inspect(paths[0], extract.format);
       if (!archive) return failure();

@@ -71,6 +71,8 @@ bool mount(rt::VfsHost& files, std::wstring const& path, std::uint64_t* confirme
     case engine::error::unsupported_format  : reason = L"unsupported_format"; break;
     case engine::error::read_failed         : reason = L"read_failed"; break;
     case engine::error::platform_unavailable: reason = L"platform_unavailable"; break;
+    case engine::error::cancelled           : reason = L"cancelled"; break;
+    case engine::error::write_failed        : reason = L"write_failed"; break;
     case engine::error::seek_failed         : reason = L"seek_failed"; break;
     }
     warn(L"Archive mount failed [" + PathProperty::reduce_module_directory(path) + L"] " + reason);

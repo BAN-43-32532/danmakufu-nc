@@ -112,7 +112,9 @@ enum class error : std::uint8_t {
   unsupported_format,
   read_failed,
   platform_unavailable,
-  seek_failed
+  seek_failed,
+  cancelled,
+  write_failed
 };
 template<class value_type>
 using result = std::expected<value_type, error>;

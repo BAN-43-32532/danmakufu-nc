@@ -72,7 +72,8 @@ target_sources(dnc_archive_test PRIVATE FILE_SET CXX_MODULES FILES app/archive/m
 target_link_libraries(dnc_archive_test PRIVATE dnc_engine imgui SDL3::SDL3-static)
 add_dependencies(dnc_archive_test dnc_archive)
 add_test(NAME archive COMMAND dnc_archive_test)
-set_tests_properties(archive PROPERTIES TIMEOUT 60)
+add_test(NAME archive_cli COMMAND python "${PROJECT_SOURCE_DIR}/tests/archive_cli.py" "$<TARGET_FILE:dnc_archive>")
+set_tests_properties(archive archive_cli PROPERTIES TIMEOUT 60)
 
 add_executable(dnc_session_test tests/session.cpp app/dnc/lifecycle.cpp)
 target_compile_definitions(dnc_session_test PRIVATE DNC_SESSION_TEST)

@@ -48,9 +48,10 @@ struct UnpackOptions {
 struct VerifyReport {
   std::size_t   checked_entries{};
   std::uint64_t checked_bytes{};
-  std::wstring  first_failed_entry;
 };
 
+// Invariant Windows case mapping shared by path uniqueness and archive search.
+[[nodiscard]] auto folded(std::wstring const& name) -> std::wstring;
 [[nodiscard]] auto inspect(std::wstring const& archive_path, Format format = Format::auto_detect)
   -> result<ArchiveSummary>;
 [[nodiscard]] auto
@@ -73,10 +74,11 @@ collect_inputs(std::span<std::wstring const> paths, std::vector<PackInput>& out,
 ) -> status;
 [[nodiscard]] auto verify(
   std::wstring const&             archive_path,
-  Format                          format      = Format::auto_detect,
-  unsigned                        threads     = 0,
-  std::stop_token                 stop        = {},
-  std::optional<ProgressCallback> on_progress = {}
+  Format                          format       = Format::auto_detect,
+  unsigned                        threads      = 0,
+  std::stop_token                 stop         = {},
+  std::optional<ProgressCallback> on_progress  = {},
+  std::wstring*                   failed_entry = nullptr
 ) -> result<VerifyReport>;
 }  // namespace engine::archive
 
@@ -84,7 +86,6 @@ namespace engine::archive {
 enum class Kind { missing, file, directory, link, failed };
 auto children(std::wstring const& path) -> result<std::vector<std::wstring>>;
 auto kind(std::wstring const& path) -> Kind;
-auto folded(std::wstring const& name) -> std::wstring;
 auto pin_directory(std::wstring const& path) -> std::shared_ptr<void>;
 auto publish(std::wstring const& temp, std::wstring const& to, bool overwrite, bool durable) -> bool;
 

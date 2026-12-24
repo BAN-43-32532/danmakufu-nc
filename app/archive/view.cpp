@@ -4,7 +4,18 @@ import dnc.vendor.imgui;
 import dnc.engine.graphics.imgui_host;
 
 namespace archive_app {
+auto display_size(std::uint64_t bytes) -> std::string {
+  if (bytes < 1024) return std::format("{} B", bytes);
+  if (bytes < 1024 * 1024) return std::format("{:.1f} KiB", static_cast<double>(bytes) / 1024);
+  return std::format("{:.2f} MiB", static_cast<double>(bytes) / (1024 * 1024));
+}
+
 namespace {
+auto size_cell(std::uint64_t bytes) -> void {
+  gui::TextUnformatted(display_size(bytes).c_str());
+  if (gui::IsItemHovered()) gui::SetTooltip("%s", std::format("{} B", bytes).c_str());
+}
+
 namespace l = labels;
 using engine::imgui::color;
 
@@ -75,7 +86,7 @@ auto View::table(float height) -> void {
       ))
     return;
   gui::TableSetupScrollFreeze(0, 1);
-  gui::TableSetupColumn("✓", ImGuiTableColumnFlags_WidthFixed, gui::GetFrameHeight());
+  gui::TableSetupColumn("##sel", ImGuiTableColumnFlags_WidthFixed, gui::GetFrameHeight());
   gui::TableSetupColumn(label(browse ? l::path : l::file), 0, browse ? 2.8f : 1.4f);
   gui::TableSetupColumn(label(browse ? l::raw_size : l::directory), 0, 1.2f);
   gui::TableSetupColumn(label(browse ? l::stored : l::size), 0, 1.f);
@@ -97,9 +108,9 @@ auto View::table(float height) -> void {
         gui::TableNextColumn();
         cell(model.names[j]);
         gui::TableNextColumn();
-        cell(std::to_string(entry.size));
+        size_cell(entry.size);
         gui::TableNextColumn();
-        cell(std::to_string(entry.compression == arc::Compression::none ? entry.size : entry.packed));
+        size_cell(entry.compression == arc::Compression::none ? entry.size : entry.packed);
         gui::TableNextColumn();
         gui::TextUnformatted(label(entry.compression == arc::Compression::none ? l::raw : l::zlib));
       } else {
@@ -113,7 +124,7 @@ auto View::table(float height) -> void {
         gui::TableNextColumn();
         cell(utf8(input.directory));
         gui::TableNextColumn();
-        cell(std::to_string(input.size));
+        size_cell(input.size);
         gui::TableNextColumn();
         cell(utf8(input.source_path));
       }
@@ -177,11 +188,11 @@ auto View::draw() -> labels::Id {
     auto const& archive      = model.archive;
     auto        summary      = model.archive_path.empty() ? std::string{}
                                                           : std::format(
-                                                              "{}   {}   {} / {} B   {}",
+                                                              "{}   {}   {} / {}   {}",
                                                               label(format_id(archive.format)),
                                                               archive.entries.size(),
-                                                              archive.total_raw_bytes,
-                                                              archive.total_stored_bytes,
+                                                              display_size(archive.total_raw_bytes),
+                                                              display_size(archive.total_stored_bytes),
                                                               utf8(model.archive_path)
                                                             );
     auto const  filter_width = 126 * scale;
@@ -254,7 +265,7 @@ auto View::draw() -> labels::Id {
     gui::AlignTextToFramePadding();
     cell(
       !browse && status == l::ready
-        ? std::format("{}   {} / {}   {} B", label(status), count, model.sources.size(), bytes)
+        ? std::format("{}   {} / {}   {}", label(status), count, model.sources.size(), display_size(bytes))
         : label(status)
     );
     gui::EndChild();

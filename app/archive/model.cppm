@@ -23,6 +23,7 @@ struct Model {
   std::wstring               archive_path;
   arc::ArchiveSummary        archive;
   std::vector<std::string>   names;
+  std::vector<std::wstring>  search_names;
   std::vector<bool>          checked;
   std::vector<std::size_t>   visible;
 
@@ -86,8 +87,11 @@ struct Model {
 
   auto filter(std::string_view query) -> void {
     visible.clear();
-    for (std::size_t i = 0; i < names.size(); ++i)
-      if (names[i].contains(query)) visible.push_back(i);
+    auto const text = engine::text::from_utf8(query);
+    if (!text) return;
+    auto const needle = arc::folded(*text);
+    for (std::size_t i = 0; i < search_names.size(); ++i)
+      if (search_names[i].contains(needle)) visible.push_back(i);
   }
 
   auto open(std::wstring const& path) -> bool {
@@ -96,7 +100,12 @@ struct Model {
     archive_path = path;
     archive      = std::move(*result);
     names.clear();
-    for (auto const& entry: archive.entries) names.push_back(utf8(entry.directory + entry.name));
+    search_names.clear();
+    for (auto const& entry: archive.entries) {
+      auto full = entry.directory + entry.name;
+      names.push_back(utf8(full));
+      search_names.push_back(arc::folded(full));
+    }
     checked.assign(names.size(), false);
     filter({});
     return true;
