@@ -1142,6 +1142,7 @@ struct VulkanBackend::Impl: Device {
     auto assembly =
       info<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
     assembly.topology = k.primitive == topology::triangles ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+                      : k.primitive == topology::triangle_strip ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
                       : k.primitive == topology::lines     ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST
                                                            : VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
     auto viewport     = info<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);

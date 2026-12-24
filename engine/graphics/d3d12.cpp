@@ -698,6 +698,7 @@ struct D3d12Backend::Impl {
       {    "TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 56, vertex, 0}
     };
     if (key.skin) desc.InputLayout = {skin_layout, 5};
+    if (key.primitive == topology::triangle_strip) desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     if (key.primitive == topology::lines) desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
     if (key.primitive == topology::points) desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
     if (key.kind == stream_kind::mesh) desc.InputLayout = {mesh, 3};

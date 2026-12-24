@@ -100,11 +100,11 @@ auto visual_presets() -> void {
   using namespace engine::presentation;
   using enum VisualPreset;
   static_assert(
-    !uses_logical_canvas(present_filter::easu)
+    uses_logical_canvas(present_filter::easu)
     && uses_logical_canvas(present_filter::compat_bilinear)
     && uses_logical_canvas(present_filter::integer_nearest)
     && !uses_logical_canvas(present_filter::sharp_bilinear)
-    && !uses_logical_canvas(present_filter::bicubic_lanczos)
+    && uses_logical_canvas(present_filter::bicubic_lanczos)
   );
   static_assert(
     resolve_sprite_sampler(sprite_filter::linear, true) == sampler_mode::linear_wrap

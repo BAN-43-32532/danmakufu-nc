@@ -11,7 +11,7 @@ struct Bytecode {
 // Device-independent SM5 code is immutable for the lifetime of the executable.
 [[nodiscard]] auto bytecode() -> Bytecode const&;
 
-inline constexpr char source[] = R"(
+inline constexpr std::string_view source = R"(
 cbuffer Scene : register(b0) {
  row_major float4x4 projection;
  row_major float4x4 model_view;
@@ -432,7 +432,7 @@ float4 ps_present(Screen v):SV_Target{
  float3 excess=control.w!=0?max(color.rgb-1,0):0;
  if(control.w!=0)color.rgb=saturate(color.rgb);
  if(control.y!=0)color.rgb=lerp(color.rgb,antialias(v.uv,1/size,color.rgb),saturate(options.w));
- if(control.z!=0)color.rgb=sharpen(v.uv,1/size,color.rgb);
+ if(control.z!=0)color.rgb=sharpen(v.uv,max(options.xy,1)/size,color.rgb);
  if(control.w!=0)color.rgb+=excess;
  if(pixel_scale.w>0){
    float bg=0,white=12.0/80,black=hdr_params.z;

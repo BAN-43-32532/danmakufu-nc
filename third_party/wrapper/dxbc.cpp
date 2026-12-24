@@ -19,7 +19,7 @@ struct Library {
     for (unsigned i = 0; i < storage.size(); ++i) {
       ID3DBlob *blob{}, *errors{};
       code.status = D3DCompile(
-        source, sizeof(source) - 1, nullptr, nullptr, nullptr, entries[i],
+        source.data(), source.size(), nullptr, nullptr, nullptr, entries[i],
         i < code.vertices.size() ? "vs_5_0" : "ps_5_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &blob, &errors
       );
       if (errors) {

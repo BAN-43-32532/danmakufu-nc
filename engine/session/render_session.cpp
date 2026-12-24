@@ -693,9 +693,10 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       }
     }
   }
-  draw.primitive = type == Primitive::points     ? gfx::topology::points
+  draw.primitive = type == Primitive::points ? gfx::topology::points
+                 : type == Primitive::triangle_strip && count == 2 ? gfx::topology::triangle_strip
                  : type <= Primitive::line_strip ? gfx::topology::lines
-                                                 : gfx::topology::triangles;
+                                                  : gfx::topology::triangles;
   if (draw.primitive == gfx::topology::triangles) {
     draw.wireframe = fill == fill_wireframe;
     if (fill == fill_point) draw.primitive = gfx::topology::points;

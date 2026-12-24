@@ -325,7 +325,8 @@ enum class sprite_filter : std::uint8_t { linear, sharp, point, bicubic };
 enum class present_filter : std::uint8_t { compat_bilinear, integer_nearest, sharp_bilinear, bicubic_lanczos, easu };
 
 [[nodiscard]] constexpr auto uses_logical_canvas(present_filter filter) noexcept -> bool {
-  return filter == present_filter::compat_bilinear || filter == present_filter::integer_nearest;
+  return filter == present_filter::compat_bilinear || filter == present_filter::integer_nearest
+      || filter == present_filter::bicubic_lanczos || filter == present_filter::easu;
 }
 
 [[nodiscard]] constexpr auto resolve_sprite_sampler(sprite_filter mode, bool linear_default) noexcept -> sampler_mode {
@@ -367,7 +368,7 @@ struct ClearTarget {
   bool        enabled{true};
 };
 
-enum class topology : std::uint8_t { triangles, lines, points };
+enum class topology : std::uint8_t { triangles, triangle_strip, lines, points };
 
 struct Region {
   auto operator==(Region const&) const -> bool = default;
@@ -1202,7 +1203,8 @@ inline auto vertex_bounds(Draw2d const& draw) noexcept -> std::array<float, 4> {
     bounds[2] = std::max(bounds[2], v.u);
     bounds[3] = std::max(bounds[3], v.v);
   }
-  if (vertices.size() == 6 && std::ranges::all_of(vertices, [&](auto const& v) {
+  if ((vertices.size() == 6 || (draw.primitive == topology::triangle_strip && vertices.size() == 4))
+      && std::ranges::all_of(vertices, [&](auto const& v) {
     return (v.u == bounds[0] || v.u == bounds[2]) && (v.v == bounds[1] || v.v == bounds[3]);
   }))
     return bounds;
@@ -1435,7 +1437,10 @@ auto validate_frame(auto& backend, RenderFrame const& frame, std::size_t* index_
         || ((draw.depth_test || draw.depth_write) && !surface->depth)
       )
         return std::unexpected(error::invalid_argument);
-      auto const group = draw.primitive == topology::triangles ? 3u : draw.primitive == topology::lines ? 2u : 1u;
+      auto const group = draw.primitive == topology::triangles ? 3u
+                       : draw.primitive == topology::triangle_strip ? 1u
+                       : draw.primitive == topology::lines ? 2u
+                                                           : 1u;
       bool const reuse = binding.reuse(draw);
       if (!draw.indices.empty()) {
         auto const vertices = draw.stream();

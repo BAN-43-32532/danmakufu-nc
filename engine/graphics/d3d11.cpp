@@ -1078,6 +1078,7 @@ struct D3d11Backend::Impl {
       if (!draw.skin.empty()) stream(cursor, draw.skin);
       else if (!reuse) stream(cursor, draw.stream());
       auto const type = draw.primitive == topology::triangles ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+                      : draw.primitive == topology::triangle_strip ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP
                       : draw.primitive == topology::points    ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
                                                               : D3D_PRIMITIVE_TOPOLOGY_LINELIST;
       ID3D11DeviceContext_IASetPrimitiveTopology(list, type);
