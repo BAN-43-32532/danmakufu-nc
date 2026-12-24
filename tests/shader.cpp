@@ -152,7 +152,14 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
     texture source;
     sampler2D image:register(s1)=sampler_state{Texture=<source>;};
     float4 sample_image(float2 uv:TEXCOORD0):COLOR0 {return tex2D(image,uv);}
-    technique main {pass p {PixelShader=compile ps_3_0 sample_image();}}
+    float4 emission(float2 uv:TEXCOORD0):COLOR0 {
+      if(uv.x<0.25)return float4(-0.5,0.2,-1.0,1.0);
+      return float4(1,1,1,uv.x<0.5?0.15:1.0);
+    }
+    technique main {
+      pass p {PixelShader=compile ps_3_0 sample_image();}
+      pass light {PixelShader=compile ps_3_0 emission();}
+    }
   )fx");
   require(invert.has_value());
   auto inverse = r.create_shader(*invert);
@@ -174,6 +181,19 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
     require(std::abs(fp16[i] - 2.f * (1.f - 192.f / 255.f)) < .001f);
     require(fp16[i + 1] == .25f && fp16[i + 2] == 0 && std::abs(fp16[i + 3] - (.25f + 64.f / 255.f)) < .001f);
   }
+  ring.clear.color    = {};
+  ring.emissive_gain  = 2.f;
+  fx_draw.shader.pass = 1;
+  fx_draw.blend       = blend_mode::add_argb;
+  require(r.submit({{ring}}) && r.readback_rgba16f(*hdr, w, h, fp16) && fp16.size() == 256);
+  for (std::size_t i = 0; i < fp16.size(); i += 4) {
+    auto const x = (i / 4) % w;
+    for (unsigned c = 0; c < 3; ++c) {
+      float const expected = x < 2 ? (c == 1 ? .2f : 0.f) : x < 4 ? .15f : 2.f;
+      require(fp16[i + c] >= 0 && std::abs(fp16[i + c] - expected) < .001f);
+    }
+  }
+  std::println("FX FP16 RGB={}/{}/{} low-alpha={} core={}", fp16[0], fp16[1], fp16[2], fp16[8], fp16[16]);
   require(r.destroy_shader(*inverse) && r.destroy_render_target(*hdr));
   auto const& left  = program->samplers[0];
   auto const& right = program->samplers[7];

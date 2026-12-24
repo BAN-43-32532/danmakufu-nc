@@ -94,10 +94,20 @@ inline constexpr double m1 = 2610.0 / 16384, m2 = 2523.0 / 32, c1 = 3424.0 / 409
   return h;
 }
 
-[[nodiscard]] constexpr auto emissive_gain(HdrConfig const& h) noexcept -> float {
-  if (h.style == hdr_style::danmaku_glow) return 1.f + .65f * h.boost;
-  if (h.style == hdr_style::vivid_arcade) return 1.f + h.boost;
-  return 1.f;
+[[nodiscard]] constexpr auto emissive_gain(HdrConfig const& resolved) noexcept -> float {
+  float raw = 1.f;
+  if (resolved.style == hdr_style::danmaku_glow) raw = 1.f + .65f * resolved.boost;
+  else if (resolved.style == hdr_style::vivid_arcade) raw = 1.f + resolved.boost;
+  if (raw <= 1.f) return 1.f;
+  if (resolved.paper_white_nits <= 0.f || resolved.peak_nits <= 0.f) return raw;
+
+  float const headroom = std::max(1.f, resolved.peak_nits / std::max(80.f, resolved.paper_white_nits));
+  if (headroom <= 1.01f) return 1.f;
+  // Above white, linear_light rises by 2.2 per unit of encoded gain.
+  float const max_gain = 1.f + (headroom - 1.f) / 2.2f;
+  float const over     = raw - 1.f;
+  float const room     = std::max(0.f, max_gain - 1.f);
+  return 1.f + (room > 0.f ? room * over / (room + over) : 0.f);
 }
 
 [[nodiscard]] auto query_display_hdr(void* native_window = nullptr) noexcept -> DisplayHdrInfo;
@@ -504,6 +514,12 @@ struct RenderPass {
   float                      ui_nits{};
   float                      emissive_gain{1.f};
   TextureHandle              backdrop{};
+
+  void set_canvas_light(RenderTargetHandle canvas, pixel_format format, HdrConfig const& hdr, auto&& display) {
+    emissive_gain = target == canvas && format == pixel_format::rgba16_float
+                    ? graphics::emissive_gain(resolve_hdr(hdr, display()))
+                    : 1.f;
+  }
 };
 
 struct SubmissionTimes {
@@ -1149,13 +1165,44 @@ inline auto sprite_key(DrawSprites2d const& draw, unsigned samples) -> PipelineK
   return key;
 }
 
-inline auto sprite_alpha(DrawSprites2d const& draw) -> unsigned {
+// Legacy RGB-only draws ignore vertex alpha (2). Other RGB additions keep alpha
+// for testing and output, but their texture RGB is independent of coverage (3).
+inline auto texture_alpha(blend_mode blend, bool legacy, alpha_scope scope = {}) -> unsigned {
   if (
-    draw.legacy_blend
-    && (draw.blend == blend_mode::opaque || draw.blend == blend_mode::add_rgb || draw.blend == blend_mode::multiply || draw.blend == blend_mode::shadow)
+    legacy
+    && (blend == blend_mode::opaque || blend == blend_mode::add_rgb || blend == blend_mode::multiply || blend == blend_mode::shadow)
   )
     return 2;
-  return draw.scope == alpha_scope::premultiplied;
+  if (scope == alpha_scope::premultiplied) return 1;
+  return blend == blend_mode::add_rgb ? 3u : 0u;
+}
+
+// Draw shaders reuse the present-only hdr_params register for 2D vertex UV bounds.
+// Instanced sprites supply their own rectangle. Projected and scrolling UVs wrap.
+inline auto vertex_bounds(Draw2d const& draw) noexcept -> std::array<float, 4> {
+  if (
+    draw.projected
+    || draw.glyph
+    || !draw.texture.generation
+    || draw.shader.shader.generation
+    || draw.sampler < sampler_mode::linear_wrap
+    || !draw.instances.empty()
+  )
+    return {};
+  auto                 vertices = draw.stream();
+  std::array<float, 4> bounds{1, 1, 0, 0};
+  for (auto const& v: vertices) {
+    if (v.u < -.0001f || v.u > 1.0001f || v.v < -.0001f || v.v > 1.0001f) return {};
+    bounds[0] = std::min(bounds[0], v.u);
+    bounds[1] = std::min(bounds[1], v.v);
+    bounds[2] = std::max(bounds[2], v.u);
+    bounds[3] = std::max(bounds[3], v.v);
+  }
+  if (vertices.size() == 6 && std::ranges::all_of(vertices, [&](auto const& v) {
+    return (v.u == bounds[0] || v.u == bounds[2]) && (v.v == bounds[1] || v.v == bounds[3]);
+  }))
+    return bounds;
+  return {0, 0, 1, 1};
 }
 
 inline auto mesh_key(DrawMesh3d const& draw, unsigned samples) -> PipelineKey {
@@ -1477,7 +1524,7 @@ inline void set_draw_light(Constants& values, RenderPass const& pass, pixel_form
   if (format == pixel_format::rgba16_float && blend == blend_mode::inv_destrgb && pass.backdrop.generation)
     values.hdr_balance[3] = 1.f;
   if (format == pixel_format::rgba16_float && (blend == blend_mode::add_rgb || blend == blend_mode::add_argb))
-    values.hdr_balance[0] = pass.emissive_gain;
+    values.hdr_balance[0] = blend == blend_mode::add_argb ? -pass.emissive_gain : pass.emissive_gain;
   if (pass.ui_nits > 0) {
     values.hdr_balance[1] = pass.ui_nits / 80.f;
     values.hdr_balance[2] = float(std::to_underlying(encoding(format)));

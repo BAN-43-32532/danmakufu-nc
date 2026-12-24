@@ -770,11 +770,176 @@ auto bicubic_samples(auto& r) -> void {
   check(bool(r.destroy_texture(*tex)));
 }
 
+auto transformed_edges(auto& r, PixelComparison& diff) -> void {
+  constexpr rgba8       dirty{255, 0, 255, 0}, green{0, 255, 0, 255}, red{255, 0, 0, 255}, blue{0, 0, 255, 255};
+  std::array<rgba8, 64> data{};
+  for (unsigned i = 0; i < data.size(); ++i)
+    data[i] = i % 8 >= 2 && i % 8 < 6 && i / 8 >= 2 && i / 8 < 6 ? green : dirty;
+  auto cutout = r.create_texture(8, 8, pixel_format::rgba8_unorm, std::as_bytes(std::span(data)));
+  for (unsigned i = 0; i < data.size(); ++i) data[i] = i % 8 == 7 ? red : blue;
+  auto edge   = r.create_texture(8, 8, pixel_format::rgba8_unorm, std::as_bytes(std::span(data)));
+  auto target = r.create_render_target(64, 64);
+  check(cutout && edge && target);
+  auto const angle = float(to_radians(25));
+  auto const c = std::cos(angle), s = std::sin(angle);
+  RenderPass pass{*target};
+  auto&      batch = pass.sprites.emplace_back();
+  auto&      item  = batch.instances.emplace_back();
+  for (auto mode:
+       {sampler_mode::linear_clamp, sampler_mode::linear_wrap, sampler_mode::sharp_wrap, sampler_mode::bicubic_wrap}) {
+    batch.sampler = mode;
+    batch.texture = *cutout;
+    item          = {
+      .x         = 32,
+      .y         = 32,
+      .w         = 40,
+      .h         = 40,
+      .origin_x  = 20,
+      .origin_y  = 20,
+      .angle_rad = angle,
+      .mode      = sprite_mode::texture
+    };
+    diff.label  = "rotated straight alpha";
+    auto pixels = render(r, diff, pass);
+    check(pixels.at(32, 32) == green);
+    unsigned mixed{};
+    for (unsigned y = 0; y < 64; ++y)
+      for (unsigned x = 0; x < 64; ++x) {
+        float const u = float(x) - 31.5f, v = float(y) - 31.5f;
+        auto const  p = pixels.at(x, y);
+        check(!p[0] && !p[2]);
+        if (std::max(std::abs(c * u + s * v), std::abs(c * v - s * u)) > 13) check(p == rgba8{});
+        mixed += p[3] > 0 && p[3] < 255;
+      }
+    check(mixed > 0);
+    if (mode == sampler_mode::linear_clamp) continue;
+
+    diff.label    = "opposite texture edge";
+    batch.texture = *edge;
+    pixels        = render(r, diff, pass);
+    check(pixels.at(14, 24) == blue && pixels.at(49, 39) == red);
+    // The packed transformed-quad path and triangle fallback must agree at atlas edges.
+    RenderPass quad{*target};
+    auto&      draw = quad.draws.emplace_back(rectangle(0, 0, 56, 56, 0xffffffff, *edge, blend_mode::alpha));
+    draw.sampler    = mode;
+    for (auto& v: draw.vertices) v.u *= .875f;
+    diff.label = "atlas rectangle";
+    pixels     = render(r, diff, quad);
+    check(pixels.at(0, 28) == blue && pixels.at(55, 28) == blue);
+    std::array packed{
+      SpriteInstance{0, 0, 56, 0, 0, 56, 56, 56, 0, 0, .875f, 1, 0xffffffff, sprite_mode::transformed_quad}
+    };
+    draw.vertices.clear();
+    draw.instances = packed;
+    check(render(r, diff, quad).pixels == pixels.pixels);
+
+    diff.label = "repeat three tiles";
+    item       = {.w = 48, .h = 16, .u1 = 3, .mode = sprite_mode::texture};
+    pixels     = render(r, diff, pass);
+    for (unsigned x = 0; x < 16; ++x)
+      check(pixels.at(x, 8) == pixels.at(x + 16, 8) && pixels.at(x, 8) == pixels.at(x + 32, 8));
+    check(pixels.at(14, 8)[0] > 128 && pixels.at(8, 8) == blue);
+    draw         = rectangle(0, 0, 48, 16, 0xffffffff, *edge, blend_mode::alpha);
+    draw.sampler = mode;
+    for (auto& v: draw.vertices) v.u *= 3;
+    check(render(r, diff, quad).pixels == pixels.pixels);
+  }
+  // RGB additions use hidden color, while fog must not illuminate zero-alpha samples.
+  RenderPass fog{*target};
+  auto&      plane        = fog.draws.emplace_back(rectangle(0, 0, 64, 64, 0xffffffff, *cutout, blend_mode::add_rgb));
+  plane.projected         = true;
+  plane.sampler           = sampler_mode::linear_wrap;
+  plane.camera.view       = translation(0, 0, .5f);
+  plane.camera.projection = mul(plane.camera.view, ortho_off_center_lh(0, 64, 64, 0, 0, 1));
+  plane.fog               = {
+    true, 0, .5f, {0, 1, 0, 1}
+  };
+  diff.label  = "transparent fog";
+  auto pixels = render(r, diff, fog);
+  check(pixels.at(4, 4) == dirty && pixels.at(32, 32) == green);
+
+  auto scene = r.create_render_target({64, 64, false, 1, pixel_format::rgba16_float});
+  auto out   = r.create_render_target({128, 128, false, 1, pixel_format::rgba16_float});
+  check(scene && out);
+  pass.target      = *scene;
+  pass.clear.color = {.00005f, 0, .00005f, 0};
+  batch.texture    = *cutout;
+  item             = {
+    .x = 32, .y = 32, .w = 40, .h = 40, .origin_x = 20, .origin_y = 20, .angle_rad = angle, .mode = sprite_mode::texture
+  };
+  RenderFrame frame{{pass}};
+  auto&       cfg    = frame.presents.emplace_back(*scene, *out).config;
+  cfg.hdr.black_nits = 0;
+  cfg.enable_cas     = true;
+  cfg.aa             = present_aa::fxaa;
+  for (auto filter: {present_filter::bicubic_lanczos, present_filter::easu}) {
+    cfg.filter = filter;
+    unsigned           w{}, h{};
+    std::vector<float> fp16;
+    check(r.submit(frame) && r.readback_rgba16f(*out, w, h, fp16) && w == 128 && h == 128);
+    check(fp16[4 * (64 * w + 64) + 1] > 1);
+    for (unsigned y = 0; y < h; ++y)
+      for (unsigned x = 0; x < w; ++x) {
+        float const u = (float(x) - 63.5f) * .5f, v = (float(y) - 63.5f) * .5f;
+        bool const  outside = std::max(std::abs(c * u + s * v), std::abs(c * v - s * u)) > 17;
+        for (unsigned channel = 0; channel < 3; ++channel) {
+          auto const value = fp16[4 * (y * w + x) + channel];
+          check(std::isfinite(value) && value >= 0 && (!outside || value == 0));
+        }
+      }
+  }
+  check(r.destroy_render_target(*out) && r.destroy_render_target(*scene));
+  check(r.destroy_texture(*cutout) && r.destroy_texture(*edge) && r.destroy_render_target(*target));
+}
+
+auto hdr_headroom() -> void {
+  auto gain = [](float peak, hdr_style style = hdr_style::danmaku_glow) {
+    return emissive_gain(resolve_hdr({.style = style}, {.max_nits = peak, .sdr_white_nits = 200}));
+  };
+  check(emissive_gain(resolve_hdr({.paper_white_nits = 400, .peak_nits = 400}, {})) == 1);
+  check(emissive_gain(resolve_hdr({.paper_white_nits = 500, .peak_nits = 400}, {})) == 1);
+  check(gain(400, hdr_style::accurate) == 1 && gain(1000, hdr_style::cinema_soft) == 1);
+  auto const low = gain(400), high = gain(1000), vivid = gain(1000, hdr_style::vivid_arcade);
+  check(std::abs(low - 1.26749f) < .0001f && std::abs(high - 1.47882f) < .0001f);
+  check(std::abs(vivid - 1.64516f) < .0001f && low < high && high < vivid);
+  std::println("HDR gain paper=200 glow400={} glow1000={} vivid1000={}", low, high, vivid);
+}
+
+auto hdr_composite(auto& r, RenderTargetHandle offscreen, RenderTargetHandle canvas) -> void {
+  auto const texture = r.render_target_texture(offscreen);
+  check(texture.has_value());
+  RenderFrame frame;
+  auto        display = [] { return DisplayHdrInfo{.max_nits = 400, .sdr_white_nits = 200}; };
+  auto&       layer   = frame.passes.emplace_back(offscreen);
+  layer.set_canvas_light(canvas, pixel_format::rgba16_float, {}, display);
+  check(layer.emissive_gain == 1.f);
+  auto& sprite = layer.sprites.emplace_back();
+  sprite.blend = blend_mode::add_rgb;
+  sprite.instances.push_back({.w = 96, .h = 8});
+  auto& main = frame.passes.emplace_back(canvas);
+  main.set_canvas_light(canvas, pixel_format::rgba16_float, {}, display);
+  main.draws = {
+    rectangle(0, 0, 48, 8, 0xffffffff, *texture, blend_mode::add_rgb),
+    rectangle(48, 0, 96, 8, 0xffffffff, {}, blend_mode::add_rgb)
+  };
+  check(r.submit(frame).has_value());
+  unsigned           w{}, h{};
+  std::vector<float> pixels;
+  for (auto target: {offscreen, canvas}) {
+    check(r.readback_rgba16f(target, w, h, pixels) && w == 96 && h == 8);
+    for (std::size_t i = 0; i < pixels.size(); i += 4)
+      for (unsigned c = 0; c < 3; ++c) check(std::abs(pixels[i + c] - (target == offscreen ? 1.f : 1.26749f)) < .001f);
+    check(pixels[0] == pixels[4 * 48]);
+    std::println("HDR canvas={} via RT={} direct={}", target == canvas, pixels[0], pixels[4 * 48]);
+  }
+}
+
 auto hdr_layers(auto& r) -> void {
   auto source = r.create_render_target({96, 8, false, 1, pixel_format::rgba16_float});
   auto dest   = r.create_render_target({96, 8, false, 1, pixel_format::rgba16_float});
   check(source && dest);
   RenderFrame frame;
+  hdr_composite(r, *source, *dest);
   auto&       pass    = frame.passes.emplace_back(*source);
   auto&       cfg     = frame.presents.emplace_back(*source, *dest).config;
   auto const  display = r.telemetry().display_hdr;
@@ -785,7 +950,7 @@ auto hdr_layers(auto& r) -> void {
   std::vector<float> pixels;
   unsigned           w{}, h{};
   auto               run = [&] {
-    pass.emissive_gain = emissive_gain(cfg.hdr);
+    pass.emissive_gain = emissive_gain(resolve_hdr(cfg.hdr, display));
     check(r.submit(frame) && r.readback_rgba16f(*dest, w, h, pixels));
     check(std::ranges::all_of(pixels, [](float v) { return std::isfinite(v) && v >= 0; }));
     check(std::ranges::max(pixels) * 80 <= cap + .05f);
@@ -814,7 +979,9 @@ auto hdr_layers(auto& r) -> void {
         );
         check(std::abs(nit(1) - paper) < .3f);
       }
-      check(nit(2) >= previous && (cap <= paper || boost < 1 || nit(2) > paper));
+      // A low-headroom display may keep a partially lit core below paper white.
+      check(nit(2) >= previous);
+      if (pass.emissive_gain > 1.f && cap > paper * 1.01f) check(nit(2) > previous);
       previous = nit(2);
       for (unsigned i = 0; i < 3; ++i) check(std::abs(nit(3 + i, i) - nit(2)) < .4f);
       std::println(
@@ -833,10 +1000,12 @@ auto hdr_layers(auto& r) -> void {
     }
   }
   cfg.hdr.style = hdr_style::danmaku_glow;
+  pass.draws[2] = rectangle(32, 0, 48, 8, 0xffffffff, {}, blend_mode::add_rgb);
   pass.draws.push_back(rectangle(0, 0, 16, 8, 0xff666666));
   pass.draws.push_back(rectangle(8, 0, 9, 8, 0xff808080));
   run();
   float edge = nit(0), light = nit(2);
+  if (cap > paper * 1.01f) check(light > paper);
   cfg.aa         = present_aa::fxaa;
   cfg.enable_cas = true;
   run();
@@ -871,7 +1040,8 @@ auto hdr_effects(auto& r) -> void {
       rectangle(40, 0, 48, 8, 0xffffffff, {}, subtract_rgb),
       rectangle(40, 0, 48, 8, 0xff404040, {}, blend),
       rectangle(48, 0, 56, 8, 0xffffffff, {}, blend),
-      rectangle(48, 0, 56, 8, 0xff111111, {}, source_minus_dest)
+      rectangle(48, 0, 56, 8, 0xff111111, {}, source_minus_dest),
+      rectangle(56, 0, 64, 8, 0x26ffffff, {}, blend)
     };
     auto before = r.telemetry().pipelines_created;
     read();
@@ -885,6 +1055,7 @@ auto hdr_effects(auto& r) -> void {
         r.telemetry().pipelines_created - before
       );
     check(std::abs(at(0) - 1.f / 3) < .001f && std::abs(at(1) - 2 * 238.f / 255) < .002f);
+    check(std::abs(at(7) - (blend == add_argb ? 38.f / 255 : 2.f)) < .001f);
     check(std::abs(at(2) - 2 * 127.f / 255) < .002f && std::abs(at(3) - .501f) < .002f);
     check(std::abs(at(4) - 64.f / 255) < .001f && at(4) == at(5) && at(6) == 0);
   }
@@ -1689,6 +1860,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
     && extra.pending_retirements == 0
   );
   check(!extra.device_removed && extra.debug_error_count == 0);
+  transformed_edges(r, comparison_log);
   regression_checks(r, comparison_log);
 
   auto const packet = TextureUpload{4, 4, pixel_format::rgba8_unorm, std::as_bytes(std::span(board))};
@@ -2209,6 +2381,7 @@ auto main(int argc, char** argv) -> int {
   }
   ime_settings();
   visual_presets();
+  hdr_headroom();
   selection();
   image::Image key{
     3, 1, {0, 0, 0, 255, 1, 0, 0, 255, 0, 4, 8, 255}

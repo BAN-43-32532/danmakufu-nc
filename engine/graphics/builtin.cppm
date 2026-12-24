@@ -45,7 +45,7 @@ Vertex vs_main(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
  v.color=color.bgra;
  v.mode=control.x;
  v.fog=0;
- v.bounds=0;
+ v.bounds=hdr_params;
  if(options.w>0){float4 eye=mul(float4(pos,1),model_view);v.fog=saturate((eye.z-options.x)*options.y);}
  return v;
 }
@@ -90,56 +90,96 @@ void cubic_axis(float p,out float3 positions,out float3 weights){
  weights=float3(w.x,w.y+w.z,w.w);
  positions=floor(p-0.5)+float3(-0.5,0.5+w.z/max(weights.y,1e-6),2.5);
 }
-float4 bicubic(float2 uv,float4 bounds,uint mode){
- uint w,h;
- atlas.GetDimensions(w,h);
- float2 size=float2(w,h),p=uv*size;
+float4 covered_texel(float2 uv){
+ float4 c=atlas.SampleLevel(point_wrap,uv,0);
+ c.rgb*=c.a;
+ return c;
+}
+float4 straight_color(float4 sum){
+ sum.a=saturate(sum.a);
+ sum.rgb=sum.a>1e-5?max(sum.rgb,0)/sum.a:0;
+ return sum;
+}
+// A hardware linear tap mixes hidden RGB before alpha can be applied.
+// Reconstruct mixed coverage from point samples, leaving solid interiors cheap.
+float4 filtered(float2 uv,float2 size,bool straight){
+ float4 color=atlas.SampleLevel(linear_wrap,uv,0);
+ [branch] if(straight && color.a>0 && color.a<1){
+   float2 p=uv*size-0.5,base=floor(p)+0.5,t=frac(p);
+   float4 a=covered_texel(base/size);
+   float4 b=covered_texel((base+float2(1,0))/size);
+   float4 c=covered_texel((base+float2(0,1))/size);
+   float4 d=covered_texel((base+1)/size);
+   color=straight_color(lerp(lerp(a,b,t.x),lerp(c,d,t.x),t.y));
+ }
+ return color;
+}
+float4 bicubic(float2 uv,float2 size,bool tile,float2 lo,float2 hi,uint mode){
+ float2 p=uv*size;
  float2 fw=max(abs(ddx(p)),abs(ddy(p)));
- bool tile=all(bounds.zw>bounds.xy)&&all(uv>=bounds.xy)&&all(uv<=bounds.zw);
- float2 mid=(bounds.xy+bounds.zw)*0.5;
- float2 lo=min(mid,bounds.xy+0.5/size),hi=max(mid,bounds.zw-0.5/size);
+ bool straight=mode<2 && control.z==0;
  float4 sum=0;
- if(max(fw.x,fw.y)>=1)sum=atlas.Sample(linear_wrap,tile?clamp(uv,lo,hi):uv);
- else {
+ if(max(fw.x,fw.y)>=1)sum=filtered(tile?clamp(uv,lo,hi):uv,size,straight);
+ else if(straight){
+   // Weight each texel before combining the middle two taps on either axis.
+   float2 base=floor(p-0.5)-0.5;
+   float4 wx=cubic(frac(p.x-0.5)),wy=cubic(frac(p.y-0.5));
+   float coverage=0;
+   [unroll] for(int y=0;y<4;++y)
+   [unroll] for(int x=0;x<4;++x){
+     float2 q=(base+float2(x,y))/size;
+     float4 c=covered_texel(tile?clamp(q,lo,hi):q);
+     if(x>=1 && x<=2 && y>=1 && y<=2)coverage=max(coverage,c.a);
+     sum+=c*wx[x]*wy[y];
+   }
+   // Two negative lobes must not paint a positive dot across a transparent corner.
+   sum.a=min(sum.a,coverage);
+   sum.rgb=clamp(sum.rgb,0,saturate(sum.a));
+   sum=straight_color(sum);
+ }else{
    float3 px,py,wx,wy;
    cubic_axis(p.x,px,wx);
    cubic_axis(p.y,py,wy);
    [unroll] for(int y=0;y<3;++y)
    [unroll] for(int x=0;x<3;++x){
      float2 q=float2(px[x],py[y])/size;
-     float4 c=atlas.SampleLevel(linear_wrap,tile?clamp(q,lo,hi):q,0);
-     if(mode<2&&control.z==0)c.rgb*=c.a;
-     sum+=c*wx[x]*wy[y];
+     sum+=atlas.SampleLevel(linear_wrap,tile?clamp(q,lo,hi):q,0)*wx[x]*wy[y];
    }
-   if(mode>=2||control.z==2)sum=saturate(sum);
-   else {
-     sum.a=saturate(sum.a);
-     sum.rgb=clamp(sum.rgb,0,sum.a);
-     if(control.z==0)sum.rgb=sum.a>1e-5?sum.rgb/sum.a:0;
-   }
+   sum=saturate(sum);
+   if(mode<2 && control.z==1)sum.rgb=min(sum.rgb,sum.a);
  }
  return sum;
 }
 float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
  float4 color=0;
- if(control.y==6)color=bicubic(uv,bounds,mode);
- else if(control.y==0) color=atlas.Sample(point_clamp,uv);
- else if(control.y==1) color=atlas.Sample(linear_clamp,uv);
- else if(control.y==3) color=atlas.Sample(point_wrap,uv);
- else if(control.y==4) color=atlas.Sample(linear_wrap,uv);
- else if(control.y==5){
+ if(control.y==0)color=atlas.Sample(point_clamp,uv);
+ else if(control.y==1 && (mode>=2 || control.z!=0))color=atlas.Sample(linear_clamp,uv);
+ else if(control.y==3)color=atlas.Sample(point_wrap,uv);
+ else if(control.y==2)color=atlas.Sample(anisotropic_wrap,uv);
+ else {
    uint w,h;
    atlas.GetDimensions(w,h);
-   float2 size=float2(w,h);
-   float2 p=uv*size;
-   float2 fw=abs(ddx(p))+abs(ddy(p));
-   float2 inv_scale=clamp(fw,1.0/64.0,1.0);
-   float2 delta=frac(p)-0.5;
-   float2 edge=0.5-0.5*inv_scale;
-   float2 adjusted=(floor(p)+0.5+(delta-clamp(delta,-edge,edge))/inv_scale)/size;
-   color=atlas.SampleLevel(linear_wrap,adjusted,0);
+   float2 size=float2(w,h),eps=0.25/size;
+   // Check the whole UV rectangle: a scrolling span must wrap even near its first tile.
+   bool tile=all(bounds.zw>bounds.xy)&&all(bounds.zw-bounds.xy<=1.0001)
+          &&all(bounds.xy>=-0.0001)&&all(bounds.zw<=1.0001)
+          &&all(uv>=bounds.xy-eps)&&all(uv<=bounds.zw+eps);
+   float2 mid=(bounds.xy+bounds.zw)*0.5;
+   float2 lo=min(mid,bounds.xy+0.5/size),hi=max(mid,bounds.zw-0.5/size);
+   if(control.y==6)color=bicubic(uv,size,tile,lo,hi,mode);
+   else {
+     if(control.y==1)uv=clamp(uv,0.5/size,1-0.5/size);
+     if(control.y==5){
+       float2 p=uv*size;
+       float2 fw=abs(ddx(p))+abs(ddy(p));
+       float2 inv_scale=clamp(fw,1.0/64.0,1.0);
+       float2 delta=frac(p)-0.5;
+       float2 edge=0.5-0.5*inv_scale;
+       uv=(floor(p)+0.5+(delta-clamp(delta,-edge,edge))/inv_scale)/size;
+     }
+     color=filtered(tile?clamp(uv,lo,hi):uv,size,mode<2 && control.z==0);
+   }
  }
- else color=atlas.Sample(anisotropic_wrap,uv);
  return color;
 }
 bool passes_alpha(float alpha) {
@@ -200,10 +240,12 @@ float3 balance(float3 c){
  return min(nits,cap);
 }
 float4 finish_draw(float4 result,float2 position){
- if(hdr_balance.x>1.0){
-   float peak=max(result.r,max(result.g,result.b));
+ float gain=abs(hdr_balance.x);
+ if(gain>1.0){
+   float3 eff=hdr_balance.x<0?result.rgb*saturate(result.a):result.rgb;
+   float peak=max(eff.r,max(eff.g,eff.b));
    float core=smoothstep(0.35,0.90,peak);
-   result.rgb*=lerp(1.0,hdr_balance.x,core);
+   result.rgb*=lerp(1.0,gain,core);
  }
  if(hdr_balance.w>0){
    uint w,h;
@@ -228,7 +270,7 @@ float4 ps_main(Vertex v):SV_Target{
  result*=texel;
  }
  }
- result.rgb=lerp(result.rgb,fog_color.rgb,v.fog);
+ if(control.z==2 || result.a>0)result.rgb=lerp(result.rgb,fog_color.rgb,v.fog);
  if((control.w&1)!=0)result.rgb*=result.a;
  if(!passes_alpha(result.a))discard;
  result=finish_draw(result,v.position.xy);
@@ -241,7 +283,7 @@ float4 ps_skin(SkinOutput v):SV_Target{
  float4 result=v.diffuse;
  if(control.x!=0)result*=sample_atlas(v.uv,0,1);
  if(!passes_alpha(result.a))discard;
- result.rgb=lerp(result.rgb,fog_color.rgb,saturate(1-v.fog)*options.w);
+ if(control.z==2 || result.a>0)result.rgb=lerp(result.rgb,fog_color.rgb,saturate(1-v.fog)*options.w);
  result=finish_draw(result,v.position.xy);
  return result;
 }
@@ -332,10 +374,15 @@ float4 resample(float2 uv,float2 size){
  else{
    p-=0.5;
    float4 wx=cubic(frac(p.x)),wy=cubic(frac(p.y)),sum=0;
+   float3 lo=65504,hi=0;
    [unroll] for(int y=0;y<4;++y)
-   [unroll] for(int x=0;x<4;++x)
-   sum+=wx[x]*wy[y]*linear_sample((floor(p)+float2(x,y)-0.5)/size);
-   color=control.w!=0?max(sum,0):saturate(sum);
+   [unroll] for(int x=0;x<4;++x){
+     float4 tap=linear_sample((floor(p)+float2(x,y)-0.5)/size);
+     sum+=wx[x]*wy[y]*tap;
+     if(x>=1 && x<=2 && y>=1 && y<=2){lo=min(lo,tap.rgb);hi=max(hi,tap.rgb);}
+   }
+   // As in EASU, bound HDR ringing by the central four samples, not SDR white.
+   color=control.w!=0?float4(clamp(sum.rgb,max(lo,0),hi),max(sum.a,0)):saturate(sum);
  }
  return color;
 }
@@ -399,6 +446,7 @@ float4 ps_present(Screen v):SV_Target{
    return float4(encode_light(max(level,0).xxx,control.w),1);
  }
  if(control.w!=0){
+   if(all(color.rgb<1e-4))color.rgb=0;
    return float4(encode_light(balance(color.rgb),control.w),1);
  }
  return color;

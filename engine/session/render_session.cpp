@@ -329,7 +329,9 @@ auto RenderSession::pass(bool clearing) -> gfx::RenderPass& {
   p.clear.enabled       = false;
   p.clear_depth.enabled = false;
   p.target              = current;
-  if (canvas_format_ == gfx::pixel_format::rgba16_float) p.emissive_gain = gfx::emissive_gain(present.hdr);
+  p.set_canvas_light(canvas, canvas_format_, present.hdr, [&] {
+    return with_renderer([](auto& gpu) { return gpu.telemetry().display_hdr; });
+  });
   p.viewport       = rect;
   p.logical_width  = float(w);
   p.logical_height = float(h);

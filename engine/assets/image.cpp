@@ -659,7 +659,8 @@ auto encode_bmp(Image const& image) -> result<std::vector<std::byte>> {
   return out;
 }
 
-// One texel of padding. Alpha stays zero, so new colors never propagate across atlas gaps.
+// One texel of padding for alpha-only compositing. Never apply to shared sprite
+// uploads: ADD_RGB also displays the RGB of fully transparent texels.
 auto dilate_alpha_edges(Image& image) -> void {
   if (
     !image.width

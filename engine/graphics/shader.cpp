@@ -401,9 +401,11 @@ cbuffer DnhScene:register(b0){
 Texture2D dnh_backdrop:register(t8);
 SamplerState dnh_point:register(s8);
 float4 dnh_finish(float4 value,float2 position){
- if(dnh_balance.x>1){
-   float peak=max(value.r,max(value.g,value.b));
-   value.rgb*=lerp(1,dnh_balance.x,smoothstep(0.35,0.90,peak));
+ float gain=abs(dnh_balance.x);
+ if(gain>1){
+   float3 eff=dnh_balance.x<0?value.rgb*saturate(value.a):value.rgb;
+   float peak=max(eff.r,max(eff.g,eff.b));
+   value.rgb*=lerp(1,gain,smoothstep(0.35,0.90,peak));
  }
  if(dnh_balance.w>0){
    uint w,h;
@@ -413,6 +415,7 @@ float4 dnh_finish(float4 value,float2 position){
    value.rgb=src*(1-base)+base*(1-src)+excess*(1-src);
    value.a=saturate(value.a*(1-saturate(dst.a))+saturate(dst.a)*(1-value.a));
  }
+ value.rgb=max(value.rgb,0);
  return value;
 }
 bool dnh_passes(float alpha) {

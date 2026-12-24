@@ -1510,7 +1510,7 @@ struct VulkanBackend::Impl: Device {
       values.control = {
         draw.texture.generation != 0,
         static_cast<unsigned>(draw.sampler),
-        0,
+        texture_alpha(draw.blend, false),
         draw.blend == blend_mode::premultiplied_alpha
       };
       if (draw.fog_enable && pass.fog.enabled) {
@@ -1549,13 +1549,11 @@ struct VulkanBackend::Impl: Device {
       Constants values{draw.projected ? draw.camera.projection : projection, draw.camera.view};
       set_draw_light(values, pass, target.format, draw.blend);
       values.pixel_scale = logical_pixel_scale(pass, vp.width, -vp.height);
+      values.hdr_params  = vertex_bounds(draw);
       values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
         static_cast<unsigned>(draw.sampler),
-        draw.legacy_blend
-            && (draw.blend == blend_mode::opaque || draw.blend == blend_mode::add_rgb || draw.blend == blend_mode::multiply || draw.blend == blend_mode::shadow)
-          ? 2u
-          : 0u,
+        texture_alpha(draw.blend, draw.legacy_blend),
         draw.blend == blend_mode::premultiplied_alpha ? 1u : 0u
       };
       if (draw.projected && draw.fog.enabled && draw.fog.end != draw.fog.start) {
@@ -1586,7 +1584,10 @@ struct VulkanBackend::Impl: Device {
       set_draw_light(values, pass, target.format, draw.blend);
       values.pixel_scale = logical_pixel_scale(pass, vp.width, -vp.height);
       values.control     = {
-        0, static_cast<unsigned>(draw.sampler), sprite_alpha(draw), draw.blend == blend_mode::premultiplied_alpha
+        0,
+        static_cast<unsigned>(draw.sampler),
+        texture_alpha(draw.blend, draw.legacy_blend, draw.scope),
+        draw.blend == blend_mode::premultiplied_alpha
       };
       if (draw.alpha_threshold >= 0) {
         values.options[2]  = draw.alpha_threshold;
