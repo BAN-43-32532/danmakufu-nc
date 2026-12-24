@@ -4,11 +4,6 @@
 import dnc.vendor.sdl;
 import dnc.app;
 
-extern "C" {
-__declspec(dllexport) unsigned long NvOptimusEnablement                  = 1;
-__declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
-}
-
 SDL_AppResult SDLCALL SDL_AppInit(void** state, int argc, char** argv) { return executor::init(state, argc, argv); }
 
 SDL_AppResult SDLCALL SDL_AppEvent(void* state, SDL_Event* event) { return executor::event(state, event); }

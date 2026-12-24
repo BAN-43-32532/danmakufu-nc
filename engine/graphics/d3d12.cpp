@@ -423,6 +423,7 @@ struct D3d12Backend::Impl {
       && !check(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))
     )
       return false;
+    bool       non_uma{};
     auto const create = [&](IDXGIAdapter1* adapter, bool warp) {
       DXGI_ADAPTER_DESC1 desc{};
       if (FAILED(IDXGIAdapter1_GetDesc1(adapter, &desc)) || (!warp && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)))
@@ -446,6 +447,7 @@ struct D3d12Backend::Impl {
       )
         stats.uma = legacy.UMA != 0;
       else stats.uma = memory_budget(stats.luid, false).shared == 0;
+      non_uma = !stats.uma;
       if (!config.accepts(stats.uma)) {
         device.reset();
         return false;
@@ -469,7 +471,19 @@ struct D3d12Backend::Impl {
                             adapter.address()
                           )
                         : IDXGIFactory4_EnumAdapters1(factory.get(), i, adapter.put());
-        if (FAILED(hr) || create(adapter.get(), false)) break;
+        if (FAILED(hr)) break;
+        bool const ordered = preferred.get() && config.gpu == gpu_preference::integrated;
+        // A non-local memory segment identifies a discrete adapter before device creation.
+        if (ordered && config.require_gpu) {
+          DXGI_ADAPTER_DESC1 desc{};
+          if (
+            SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter.get(), &desc))
+            && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+            && memory_budget(std::bit_cast<std::uint64_t>(desc.AdapterLuid), false).shared > 0
+          )
+            break;
+        }
+        if (create(adapter.get(), false) || (ordered && non_uma)) break;
       }
     }
     if (!device.get() && config.require_gpu) return false;
