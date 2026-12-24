@@ -8,6 +8,8 @@ import std;
 import dnc.vendor.sdl;
 import dnc.app;
 import dnc.engine.session;
+import dnc.engine.core.config;
+import dnc.engine.session.render_session;
 
 namespace {
 unsigned fault{}, depth{};
@@ -61,6 +63,18 @@ int main(int argc, char**) {
   cfg.headless = true;
   session::EngineCore core(cfg, {});
   check(!core.output.present());
+  {
+    config::Configuration settings(L"");
+    auto                  app = std::make_unique<Application>(core, settings);
+    app->resize(0, 0, 1.5f, true);
+    app->resize(0, 720, 0.f, true);
+    app->resize(1280, 0, -1.f, true);
+    check(app->graphics.dpi == 1.5f && !app->graphics.failed && !app->graphics.recoveries);
+    // A previously latched failure must not trigger device recovery while minimized.
+    app->graphics.failed = true;
+    app->resize(0, 0, 2.f, true);
+    check(app->graphics.dpi == 2.f && !app->graphics.recoveries);
+  }
   auto&         catalog = core.content;
   std::uint64_t ticket{};
   check(catalog.resolve(core.context.files, L"session.dnh", {}, ticket).has_value());

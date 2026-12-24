@@ -50,6 +50,12 @@ struct Session {
   Session& operator=(Session const&) = delete;
   Session& operator=(Session&&)      = delete;
 
+  void resize() {
+    auto const& m       = core.metrics;
+    bool const  refresh = m.pixel_width && m.pixel_height && std::exchange(pending_display, false);
+    app->resize(m.pixel_width, m.pixel_height, m.display_scale, refresh);
+  }
+
   ~Session() { engine::script::VirtualMachine::retirement = nullptr; }
 };
 
@@ -463,10 +469,7 @@ auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {
                                   || event->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED
                                   || event->type == SDL_EVENT_WINDOW_HDR_STATE_CHANGED);
       if (session.in_slack) session.pending_resize = true;
-      else {
-        auto& m = session.core.metrics;
-        app->resize(m.pixel_width, m.pixel_height, m.display_scale, std::exchange(session.pending_display, false));
-      }
+      else session.resize();
       fps->reset();
     }
     if (event->type == SDL_EVENT_SYSTEM_THEME_CHANGED) apply_window_theme(session.core, session.theme_preference);
@@ -560,8 +563,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
         fps->reset();
       }
       if (std::exchange(host.pending_resize, false)) {
-        auto& m = core.metrics;
-        gfx->resize(m.pixel_width, m.pixel_height, m.display_scale, std::exchange(host.pending_display, false));
+        host.resize();
         fps->reset();
       }
       if (pause_for_blur()) return SDL_APP_CONTINUE;

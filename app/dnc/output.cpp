@@ -133,7 +133,8 @@ void Application::recover() {
 }
 
 void Application::resize(unsigned w, unsigned h, float dpi, bool refresh) {
-  graphics.dpi = dpi;
+  if (dpi > 0) graphics.dpi = dpi;
+  if (!w || !h) return;
   graphics.resize(w, h, refresh);
   if (graphics.failed) recover();
 }
