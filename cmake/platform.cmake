@@ -1,3 +1,4 @@
+set(dnc_quadmath quadmath)
 if(WIN32)
     include(${CMAKE_CURRENT_LIST_DIR}/platform/windows.cmake)
 elseif(EMSCRIPTEN)
