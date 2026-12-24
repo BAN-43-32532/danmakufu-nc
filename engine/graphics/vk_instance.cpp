@@ -141,7 +141,7 @@ auto Instance::select_device(Preference preference) -> bool {
     bool const integrated = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     bool const discrete   = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
     auto const score      = integrated || discrete ? (integrated == (preference == Preference::integrated) ? 3 : 2) : 1;
-    if (score <= best) continue;
+    if (score <= best && surface) continue;
     if (surface) {
       if (extensions(gpu, nullptr, &count, nullptr) != VK_SUCCESS) continue;
       std::vector<VkExtensionProperties> available(count);
@@ -160,6 +160,9 @@ auto Instance::select_device(Preference preference) -> bool {
       VkBool32 supported{};
       if (!(families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) || !families[i].queueCount) continue;
       if (surface && (present(gpu, i, surface, &supported) != VK_SUCCESS || !supported)) continue;
+      has_integrated |= integrated;
+      has_discrete   |= discrete;
+      if (score <= best) break;
       family     = i;
       physical   = gpu;
       properties = props;

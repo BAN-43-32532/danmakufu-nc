@@ -1388,10 +1388,6 @@ D3d12Backend::~D3d12Backend()                                          = default
 D3d12Backend::D3d12Backend(D3d12Backend&&) noexcept                    = default;
 auto D3d12Backend::operator=(D3d12Backend&&) noexcept -> D3d12Backend& = default;
 
-auto D3d12Backend::supports_gpu(gpu_preference gpu) -> bool {
-  return std::make_unique<Impl>()->select({.gpu = gpu, .require_gpu = true});
-}
-
 auto D3d12Backend::initialize(DeviceConfig const& config) -> status {
   if (config.native_window && (!config.width || !config.height)) return bad_argument;
   if (impl_ && impl_->initialized) return bad_argument;

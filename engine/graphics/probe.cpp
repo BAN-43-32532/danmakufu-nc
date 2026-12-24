@@ -145,6 +145,22 @@ auto detail::configure_swap(
       || SUCCEEDED(IDXGISwapChain3_SetColorSpace1(chain, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709));
 }
 
+namespace {
+auto adapter_budget(IDXGIAdapter3* adapter, bool uma) noexcept -> MemoryBudget {
+  MemoryBudget                 result{.uma = uma};
+  DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+  if (SUCCEEDED(IDXGIAdapter3_QueryVideoMemoryInfo(adapter, 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
+    result.local = info.Budget;
+    result.used  = info.CurrentUsage;
+  }
+  if (SUCCEEDED(IDXGIAdapter3_QueryVideoMemoryInfo(adapter, 0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &info))) {
+    result.shared      = info.Budget;
+    result.shared_used = info.CurrentUsage;
+  }
+  return result;
+}
+}  // namespace
+
 auto memory_budget(std::uint64_t luid, bool uma) noexcept -> MemoryBudget {
   MemoryBudget       result{.uma = uma};
   Com<IDXGIFactory4> factory;
@@ -157,49 +173,64 @@ auto memory_budget(std::uint64_t luid, bool uma) noexcept -> MemoryBudget {
     )
   )
     return result;
-  DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-  if (SUCCEEDED(IDXGIAdapter3_QueryVideoMemoryInfo(adapter.get(), 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
-    result.local = info.Budget;
-    result.used  = info.CurrentUsage;
-  }
-  if (SUCCEEDED(IDXGIAdapter3_QueryVideoMemoryInfo(adapter.get(), 0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &info))) {
-    result.shared      = info.Budget;
-    result.shared_used = info.CurrentUsage;
+  return adapter_budget(adapter.get(), uma);
+}
+
+auto VulkanBackend::inspect_capabilities(DeviceConfig const&, bool inspect_gpus) -> BackendStatus {
+  vk::Instance  runtime;
+  BackendStatus result{backend_name, runtime.start(nullptr, false)};
+  if (inspect_gpus && result.available) {
+    result.high_performance = runtime.has_discrete;
+    result.integrated       = runtime.has_integrated;
   }
   return result;
 }
 
-auto VulkanBackend::supports_gpu(gpu_preference gpu) -> bool {
-  vk::Instance runtime;
-  bool const   integrated = gpu == gpu_preference::integrated;
-  return runtime.start(nullptr, false, integrated ? vk::Preference::integrated : vk::Preference::high_performance)
-      && runtime.properties.deviceType
-           == (integrated ? VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU : VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
-}
-
-auto VulkanBackend::probe(DeviceConfig const& config) -> bool {
-  vk::Instance runtime;
-  auto const   preference = config.gpu == gpu_preference::integrated       ? vk::Preference::integrated
-                          : config.gpu == gpu_preference::high_performance ? vk::Preference::high_performance
-                                                                           : vk::Preference::automatic;
-  return runtime.start(nullptr, false, preference);
-}
-
 namespace {
-[[nodiscard]] auto supports_hardware(IDXGIFactory4* factory, auto const& supported) -> bool {
-  Com<IDXGIAdapter1> adapter;
-  for (std::uint32_t i = 0; SUCCEEDED(IDXGIFactory4_EnumAdapters1(factory, i, adapter.put())); ++i) {
-    DXGI_ADAPTER_DESC1 desc{};
-    if (FAILED(IDXGIAdapter1_GetDesc1(adapter.get(), &desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
-    if (supported(adapter.get())) return true;
+auto inspect_dxgi(
+  std::string_view    name,
+  DeviceConfig const& config,
+  bool                inspect_gpus,
+  auto const&         supported,
+  auto const&         fallback
+) -> BackendStatus {
+  BackendStatus      result{name};
+  Com<IDXGIFactory4> factory;
+  if (FAILED(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))) return result;
+  if (!config.prefer_warp) {
+    Com<IDXGIAdapter1> adapter;
+    for (unsigned i = 0; SUCCEEDED(IDXGIFactory4_EnumAdapters1(factory.get(), i, adapter.put())); ++i) {
+      DXGI_ADAPTER_DESC1 desc{};
+      if (
+        FAILED(IDXGIAdapter1_GetDesc1(adapter.get(), &desc))
+        || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+        || !supported(adapter.get())
+      )
+        continue;
+      result.available = true;
+      if (!inspect_gpus) break;
+      // Query the same adapter directly, without constructing another factory for its LUID.
+      Com<IDXGIAdapter3> memory;
+      if (
+        SUCCEEDED(IDXGIAdapter1_QueryInterface(adapter.get(), IID_IDXGIAdapter3, memory.address()))
+        && adapter_budget(memory.get(), false).shared > 0
+      )
+        result.high_performance = true;
+      else result.integrated = true;
+    }
   }
-  return false;
+  if (!result.available) result.available = fallback(factory.get());
+  return result;
+}
+
+auto supports(BackendStatus const& caps, gpu_preference gpu) -> bool {
+  if (gpu == gpu_preference::integrated) return caps.integrated;
+  if (gpu == gpu_preference::high_performance) return caps.high_performance;
+  return caps.available;
 }
 }  // namespace
 
-auto D3d11Backend::probe(DeviceConfig const& config) -> bool {
-  Com<IDXGIFactory4> factory;
-  if (FAILED(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))) return false;
+auto D3d11Backend::inspect_capabilities(DeviceConfig const& config, bool inspect_gpus) -> BackendStatus {
   auto const supported = [](IDXGIAdapter1* adapter) {
     D3D_FEATURE_LEVEL level    = D3D_FEATURE_LEVEL_11_0;
     constexpr auto    required = D3D_FEATURE_LEVEL_11_0;
@@ -216,20 +247,33 @@ auto D3d11Backend::probe(DeviceConfig const& config) -> bool {
       nullptr
     ));
   };
-  return (!config.prefer_warp && supports_hardware(factory.get(), supported)) || supported(nullptr);
+  return inspect_dxgi(backend_name, config, inspect_gpus, supported, [&](IDXGIFactory4*) {
+    return supported(nullptr);
+  });
 }
 
-auto D3d12Backend::probe(DeviceConfig const& config) -> bool {
-  Com<IDXGIFactory4> factory;
-  if (FAILED(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))) return false;
+auto D3d12Backend::inspect_capabilities(DeviceConfig const& config, bool inspect_gpus) -> BackendStatus {
   auto const supported = [](IDXGIAdapter1* adapter) {
     return SUCCEEDED(
       D3D12CreateDevice(reinterpret_cast<IUnknown*>(adapter), D3D_FEATURE_LEVEL_11_0, IID_ID3D12Device, nullptr)
     );
   };
-  if (!config.prefer_warp && supports_hardware(factory.get(), supported)) return true;
-  Com<IDXGIAdapter1> warp;
-  return SUCCEEDED(IDXGIFactory4_EnumWarpAdapter(factory.get(), IID_IDXGIAdapter1, warp.address()))
-      && supported(warp.get());
+  return inspect_dxgi(backend_name, config, inspect_gpus, supported, [&](IDXGIFactory4* factory) {
+    Com<IDXGIAdapter1> warp;
+    return SUCCEEDED(IDXGIFactory4_EnumWarpAdapter(factory, IID_IDXGIAdapter1, warp.address()))
+        && supported(warp.get());
+  });
 }
+
+auto D3d11Backend::probe(DeviceConfig const& config) -> bool { return inspect_capabilities(config, false).available; }
+
+auto D3d11Backend::supports_gpu(gpu_preference gpu) -> bool { return supports(inspect_capabilities({}, true), gpu); }
+
+auto D3d12Backend::probe(DeviceConfig const& config) -> bool { return inspect_capabilities(config, false).available; }
+
+auto D3d12Backend::supports_gpu(gpu_preference gpu) -> bool { return supports(inspect_capabilities({}, true), gpu); }
+
+auto VulkanBackend::probe(DeviceConfig const& config) -> bool { return inspect_capabilities(config, false).available; }
+
+auto VulkanBackend::supports_gpu(gpu_preference gpu) -> bool { return supports(inspect_capabilities({}, true), gpu); }
 }  // namespace engine::graphics

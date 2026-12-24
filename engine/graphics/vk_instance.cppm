@@ -13,6 +13,7 @@ struct Instance {
   VkPhysicalDeviceProperties properties{};
   std::uint32_t              family{};
   bool                       validation{};
+  bool                       has_integrated{}, has_discrete{};
   PFN_vkGetInstanceProcAddr  address{};
   PFN_vkDestroyInstance      destroy{};
   PFN_vkDestroySurfaceKHR    destroy_surface{};

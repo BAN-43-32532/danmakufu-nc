@@ -697,6 +697,12 @@ struct FrameTelemetry {
   std::uint64_t  debug_error_count{}, sprite_draws{}, sprite_instances{}, mesh_uploads{}, mesh_draws{};
 };
 
+struct BackendStatus {
+  std::string_view name;
+  bool             available{};
+  bool             high_performance{}, integrated{};
+};
+
 template<class backend_type>
 concept render_backend = requires(
   backend_type&              backend,
@@ -716,6 +722,7 @@ concept render_backend = requires(
   requires std::same_as<decltype(backend_type::sdl_window_flags), std::uint64_t const>;
   requires(!backend_type::backend_name.empty());
   typename std::integral_constant<std::uint64_t, backend_type::sdl_window_flags>;
+  { backend_type::inspect_capabilities(config, true) } -> std::same_as<BackendStatus>;
   { backend_type::probe(config) } -> std::same_as<bool>;
   {
     backend.create_mesh(std::span<Vertex3d const>{}, std::span<std::uint32_t const>{})
@@ -742,12 +749,6 @@ concept render_backend = requires(
   { view.telemetry() } -> std::same_as<FrameTelemetry>;
 };
 
-struct BackendStatus {
-  std::string_view name;
-  bool             available{};
-  bool             high_performance{}, integrated{};
-};
-
 template<render_backend... backends>
 struct BackendList {
   [[nodiscard]] static constexpr auto window_flags(std::string_view requested) noexcept
@@ -760,15 +761,7 @@ struct BackendList {
 
   static auto enumerate(DeviceConfig const& config, bool inspect_gpus = false)
     -> std::array<BackendStatus, sizeof...(backends)> {
-    auto inspect = [&]<class Backend>(std::type_identity<Backend>) {
-      BackendStatus item{Backend::backend_name, Backend::probe(config)};
-      if (inspect_gpus && item.available) {
-        item.high_performance = Backend::supports_gpu(gpu_preference::high_performance);
-        item.integrated       = Backend::supports_gpu(gpu_preference::integrated);
-      }
-      return item;
-    };
-    return {inspect(std::type_identity<backends>{})...};
+    return {backends::inspect_capabilities(config, inspect_gpus)...};
   }
 
   // Exhaust the preferred class across eligible backends before falling back.
@@ -834,6 +827,7 @@ class D3d12Backend {
   static constexpr std::string_view backend_name     = "d3d12";
   static constexpr std::uint64_t    sdl_window_flags = 0;
   static auto                       probe(DeviceConfig const& config) -> bool;
+  [[nodiscard]] static auto inspect_capabilities(DeviceConfig const& config, bool inspect_gpus) -> BackendStatus;
   [[nodiscard]] static auto         supports_gpu(gpu_preference gpu) -> bool;
   D3d12Backend();
   ~D3d12Backend();
@@ -886,6 +880,7 @@ class D3d11Backend {
   static constexpr std::string_view backend_name     = "d3d11";
   static constexpr std::uint64_t    sdl_window_flags = 0;
   static auto                       probe(DeviceConfig const& config) -> bool;
+  [[nodiscard]] static auto inspect_capabilities(DeviceConfig const& config, bool inspect_gpus) -> BackendStatus;
   [[nodiscard]] static auto         supports_gpu(gpu_preference gpu) -> bool;
   D3d11Backend();
   ~D3d11Backend();
@@ -958,6 +953,7 @@ class VulkanBackend {
   static constexpr std::string_view backend_name     = "vulkan";
   static constexpr std::uint64_t    sdl_window_flags = 0x10000000ULL;
   static auto                       probe(DeviceConfig const& config) -> bool;
+  [[nodiscard]] static auto inspect_capabilities(DeviceConfig const& config, bool inspect_gpus) -> BackendStatus;
   [[nodiscard]] static auto         supports_gpu(gpu_preference gpu) -> bool;
   VulkanBackend();
   ~VulkanBackend();

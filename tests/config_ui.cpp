@@ -424,6 +424,32 @@ void translations() {
 auto main(int argc, char** argv) -> int {
   using namespace engine;
   using namespace engine::config_ui;
+  auto const probe_start = std::chrono::steady_clock::now();
+  auto const real        = config::choices(true);
+  auto const elapsed     = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - probe_start);
+  std::println("config::choices(true) {:.3f} ms", elapsed.count());
+  using namespace graphics;
+  auto const inspected = BackendList<D3d12Backend, D3d11Backend, VulkanBackend>::enumerate({}, true);
+  check(real.size() == inspected.size() + 1);
+  auto verify = [&]<class Backend>(std::size_t i) {
+    auto const& caps   = inspected[i];
+    auto const& choice = real[i + 1];
+    check(
+      caps.name == Backend::backend_name
+      && caps.available == choice.available
+      && caps.high_performance == choice.high_performance
+      && caps.integrated == choice.integrated
+    );
+    check(caps.high_performance == Backend::supports_gpu(gpu_preference::high_performance));
+    check(caps.integrated == Backend::supports_gpu(gpu_preference::integrated));
+    if constexpr (!std::same_as<Backend, VulkanBackend>) {
+      auto const warp = Backend::inspect_capabilities({.prefer_warp = true}, true);
+      check(warp.available && !warp.high_performance && !warp.integrated);
+    }
+  };
+  verify.template operator()<D3d12Backend>(0);
+  verify.template operator()<D3d11Backend>(1);
+  verify.template operator()<VulkanBackend>(2);
   theme_options(argv[0]);
   bool                 capture = argc == 2 && std::string_view(argv[1]) == "--capture";
   presentation::Output output;
@@ -550,7 +576,6 @@ auto main(int argc, char** argv) -> int {
       view.draft.graphics.at("ui_language") = "zh-CN";
       view.tab                              = ConfigTab::graphics;
       view.style(ThemeMode::light, dpi);
-      auto real = config::choices(true);
       for (auto const& item: real)
         std::println(
           "{}: high_performance={} integrated={}",
