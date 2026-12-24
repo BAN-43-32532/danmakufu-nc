@@ -57,7 +57,8 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   require(
     r.initialize({.prefer_warp        = !integrated,
                   .enable_debug_layer = true,
-                  .gpu                = integrated ? gpu_preference::integrated : gpu_preference::automatic})
+                  .gpu                = integrated ? gpu_preference::integrated : gpu_preference::automatic,
+                  .hdr                = hdr_mode::automatic})
       .has_value()
     && (integrated ? !r.telemetry().is_warp : r.telemetry().is_warp || std::same_as<backend_type, VulkanBackend>)
   );
@@ -116,9 +117,12 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   draw.shader.textures[7] = *view;
   require(!r.submit({{pass}}));
   draw.shader = binding;
+  auto warmed = r.telemetry().pipelines_created;
   diff.label  = "FX resources";
   verify({48, 80, 0, 128});
-  auto& sprites = pass.sprites.emplace_back();
+  draw.legacy_blend    = true;
+  auto& sprites        = pass.sprites.emplace_back();
+  sprites.legacy_blend = true;
   sprites.instances.push_back({.w = 8, .h = 8});
   sprites.blend = blend_mode::opaque;
   set("gain", 0, 0.25F);
@@ -128,12 +132,48 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   verify({24, 40, 0, 64});
   sprites.shader.pass = 0;
   verify({24, 160, 0, 160});
+  auto hdr = r.create_render_target({8, 8, false, 1, pixel_format::rgba16_float});
+  require(hdr.has_value());
+  auto glowing                  = pass;
+  glowing.target                = *hdr;
+  glowing.draws.front().blend   = blend_mode::add_rgb;
+  glowing.sprites.front().blend = blend_mode::add_argb;
+  require(r.submit({{glowing}}).has_value());
   pass.sprites.clear();
+  draw.legacy_blend     = false;
   draw.shader.pass      = 2;
   draw.shader.technique = 1;
   draw.shader.cbuffer_bytes.clear();
   verify({192, 0, 0, 128});
+  require(r.telemetry().pipelines_created == warmed);
   require(r.destroy_shader(*handle) && !r.destroy_shader(*handle) && !r.submit({{pass}}));
+  auto invert = fx::compile(R"fx(
+    texture source;
+    sampler2D image:register(s1)=sampler_state{Texture=<source>;};
+    float4 sample_image(float2 uv:TEXCOORD0):COLOR0 {return tex2D(image,uv);}
+    technique main {pass p {PixelShader=compile ps_3_0 sample_image();}}
+  )fx");
+  require(invert.has_value());
+  auto inverse = r.create_shader(*invert);
+  require(inverse.has_value());
+  auto ring                  = pass;
+  ring.target                = *hdr;
+  ring.clear.color           = {2, .25f, 0, .25f};
+  auto& fx_draw              = ring.draws.front();
+  fx_draw.blend              = blend_mode::inv_destrgb;
+  fx_draw.legacy_blend       = true;
+  fx_draw.shader             = {*inverse};
+  fx_draw.shader.textures[1] = *red;
+  auto               ready   = r.telemetry().pipelines_created;
+  std::vector<float> fp16;
+  unsigned           w{}, h{};
+  require(r.submit({{ring}}) && r.readback_rgba16f(*hdr, w, h, fp16) && fp16.size() == 256);
+  require(r.telemetry().pipelines_created == ready);
+  for (std::size_t i = 0; i < fp16.size(); i += 4) {
+    require(std::abs(fp16[i] - 2.f * (1.f - 192.f / 255.f)) < .001f);
+    require(fp16[i + 1] == .25f && fp16[i + 2] == 0 && std::abs(fp16[i + 3] - (.25f + 64.f / 255.f)) < .001f);
+  }
+  require(r.destroy_shader(*inverse) && r.destroy_render_target(*hdr));
   auto const& left  = program->samplers[0];
   auto const& right = program->samplers[7];
   require(!left.min_linear && !left.mag_linear && left.v == fx::address_mode::wrap);
@@ -263,7 +303,7 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
     stats.retired_resources,
     stats.pending_retirements
   );
-  require(stats.pending_retirements == 0 && stats.retired_resources == 8 && stats.debug_error_count == 0);
+  require(stats.pending_retirements == 0 && stats.retired_resources == 11 && stats.debug_error_count == 0);
   auto next = r.create_shader(*program);
   require(
     next && next->index == handle->index && *next != *handle && !r.destroy_shader(*handle) && r.destroy_shader(*next)
@@ -303,6 +343,7 @@ auto translation() -> void {
         return field.input && field.location == 3 && field.mask == 15;
       }));
       binding(module, sampled_image, 0, 2);
+      binding(module, sampled_image, 1, 3);
       for (unsigned n = 8; n <= 12; ++n) binding(module, sampler, n, n + 10);
       require(std::ranges::any_of(module.interfaces, [](auto const& field) {
         return field.input && field.reg == 1 && field.mask == 4 && field.location == 2;
@@ -430,7 +471,9 @@ auto translation() -> void {
     require(!fixtures::translate(ext_pass.pixel).words.empty());
   }
   auto const shader = fixtures::translate(pass.pixel);
-  binding(shader, uniform_buffer, 0, 0, 192);
+  binding(shader, uniform_buffer, 0, 0, 224);
+  binding(shader, sampled_image, 8, 23);
+  binding(shader, sampler, 8, 18);
   binding(shader, uniform_buffer, 1, 1, 80);
   binding(shader, sampled_image, 0, 2);
   binding(shader, sampled_image, 7, 9);
@@ -562,11 +605,16 @@ auto translation() -> void {
       ++sets;
     }
     if (op == 71 && words[k + 2] == 33) {
-      require(words[k + 3] < 23);
+      require(words[k + 3] < 24);
       slots |= 1u << words[k + 3];
     }
   }
-  require(strides == 2 && offsets == 2 && sets == 6 && slots == (7u | (1u << 9) | (1u << 10) | (1u << 17)));
+  require(
+    strides == 2
+    && offsets == 2
+    && sets == 8
+    && slots == (7u | (1u << 9) | (1u << 10) | (1u << 17) | (1u << 18) | (1u << 23))
+  );
   reject(0, 0);
   reject(1, 0x10500);
   reject(3, 2);

@@ -13,6 +13,7 @@ cbuffer Scene : register(b0) {
  float4 hdr_balance;
 };
 Texture2D atlas : register(t0);
+Texture2D backdrop : register(t1);
 SamplerState point_clamp : register(s8);
 SamplerState linear_clamp : register(s9);
 SamplerState anisotropic_wrap : register(s10);
@@ -183,11 +184,32 @@ float3 balance(float3 c){
    float over=peak-knee,room=limit-knee;
    light*=(knee+room*over/max(room+over,1e-6))/peak;
  }
- return min(light*paper,hdr_params.y);
+ float3 nits=max(light*paper,0);
+ float floor_light=hdr_params.z,cap=hdr_params.y;
+ if(floor_light>0)nits=floor_light+nits*max(cap-floor_light,0)/max(cap,1e-4);
+ return min(nits,cap);
+}
+float4 finish_draw(float4 result,float2 position){
+ if(hdr_balance.x>1.0){
+   float peak=max(result.r,max(result.g,result.b));
+   float core=smoothstep(0.35,0.90,peak);
+   result.rgb*=lerp(1.0,hdr_balance.x,core);
+ }
+ if(hdr_balance.w>0){
+   uint w,h;
+   backdrop.GetDimensions(w,h);
+   float4 dst=backdrop.SampleLevel(point_clamp,position/float2(w,h),0);
+   float3 src=saturate(result.rgb),base=saturate(dst.rgb),excess=max(dst.rgb-1,0);
+   result.rgb=src*(1-base)+base*(1-src)+excess*(1-src);
+   result.a=saturate(result.a*(1-saturate(dst.a))+saturate(dst.a)*(1-result.a));
+ }
+ result.rgb=max(result.rgb,0);
+ return result;
 }
 float4 ps_main(Vertex v):SV_Target{
  float4 result=v.color;
  if(v.mode!=0){
+ if(v.color.a<=0 && (control.z!=2 || v.mode>=2) && !passes_alpha(0))discard;
  float4 texel=sample_atlas(v.uv,v.bounds,v.mode);
  if(v.mode>=2) result.a*=texel.r;
  else {
@@ -199,7 +221,7 @@ float4 ps_main(Vertex v):SV_Target{
  result.rgb=lerp(result.rgb,fog_color.rgb,v.fog);
  if((control.w&1)!=0)result.rgb*=result.a;
  if(!passes_alpha(result.a))discard;
- if(hdr_balance.x>0)result.rgb*=hdr_balance.x;
+ result=finish_draw(result,v.position.xy);
  if(hdr_balance.z>0)result.rgb=encode_light(linear_light(result.rgb)*hdr_balance.y,(uint)hdr_balance.z);
  return result;
 }
@@ -210,7 +232,7 @@ float4 ps_skin(SkinOutput v):SV_Target{
  if(control.x!=0)result*=sample_atlas(v.uv,0,1);
  if(!passes_alpha(result.a))discard;
  result.rgb=lerp(result.rgb,fog_color.rgb,saturate(1-v.fog)*options.w);
- if(hdr_balance.x>0)result.rgb*=hdr_balance.x;
+ result=finish_draw(result,v.position.xy);
  return result;
 }
 struct Screen {float4 position:SV_Position;float2 uv:TEXCOORD;};
@@ -340,6 +362,7 @@ float3 sharpen(float2 uv,float2 step_uv,float3 center){
  return saturate((center+weight*(n+s+e+w))/(1+4*weight));
 }
 float4 ps_present(Screen v):SV_Target{
+ if(pixel_scale.w<0)return 0;
  uint w,h;
  atlas.GetDimensions(w,h);
  float2 size=float2(w,h);
@@ -349,18 +372,21 @@ float4 ps_present(Screen v):SV_Target{
  if(control.y!=0)color.rgb=lerp(color.rgb,antialias(v.uv,1/size,color.rgb),saturate(options.w));
  if(control.z!=0)color.rgb=sharpen(v.uv,1/size,color.rgb);
  if(control.w!=0)color.rgb+=excess;
- if(hdr_balance.w!=0){
-   // The mask is coverage only. Interpolate absolute light before PQ encoding.
-   float mask=saturate(color.r);
-   float level;
-   if(v.uv.x<1.0/3)level=lerp(125,hdr_balance.z,mask);
-   else if(v.uv.x<2.0/3)level=lerp(v.uv.x<0.5?hdr_balance.w:hdr_params.x,hdr_balance.y,mask);
-   else {
-     float gray=v.uv.y<0.375?0.02:(v.uv.y<0.625?0.04:0.08);
-     level=mask*pow(gray,2.2)*hdr_params.x;
+ if(pixel_scale.w>0){
+   float bg=0,white=12.0/80,black=hdr_params.z;
+   if(pixel_scale.w==2){
+     if(any(abs(v.uv-0.5)>0.38))return float4(encode_light(float3(0.5,0.5,0.5)/80,control.w),1);
+     bg=10000.0/80;
+     white=hdr_balance.z;
+     black=18.0/80;
+   }else if(pixel_scale.w==3){
+     bg=v.uv.x<0.5?hdr_balance.w:hdr_params.x;
+     if(floor(v.uv.x*size.x)==floor(size.x*0.5))bg=0;
+     white=hdr_balance.y;
+     black=0.08*hdr_params.x;
    }
-   if(control.w==0)return float4(pow(saturate(level/hdr_params.y),1.0/2.2).xxx,1);
-   return float4(encode_light(level.xxx,control.w),1);
+   float level=bg+color.r*(white-bg)+color.g*(black-bg);
+   return float4(encode_light(max(level,0).xxx,control.w),1);
  }
  if(control.w!=0){
    return float4(encode_light(balance(color.rgb),control.w),1);

@@ -12,7 +12,7 @@ import dnc.engine.core.types;
 namespace engine::shader {
 namespace {
 using Bytes                   = std::span<std::byte const>;
-constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 2, dxbc_sm5 = 1, spirv_13 = 2;
+constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 3, dxbc_sm5 = 1, spirv_13 = 2;
 constexpr auto          limit = 64uz << 20u;
 
 auto fnv1a(Bytes data, std::uint64_t seed = 14695981039346656037ull) noexcept -> std::uint64_t {
@@ -241,7 +241,7 @@ auto validate_cached(SpirvModule const& m) -> bool {
       if (b.slot >= 2u || (b.bytes % 16u) != 0u) return false;
       break;
     case DescriptorKind::sampled_image:
-      if (b.slot >= 8u) return false;
+      if (b.slot > 8u || b.binding != (b.slot == 8 ? 23u : 2 + b.slot)) return false;
       break;
     case DescriptorKind::sampler:
       if (b.slot >= 13u) return false;

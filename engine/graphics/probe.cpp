@@ -22,7 +22,7 @@ namespace engine::graphics {
 using detail::Com;
 
 namespace {
-auto system_white(std::wstring_view device) noexcept -> float {
+auto system_white(std::wstring_view device, std::string& id) noexcept -> float {
   UINT32 n{}, m{};
   if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &n, &m) != ERROR_SUCCESS) return 200;
   std::vector<DISPLAYCONFIG_PATH_INFO> paths(n);
@@ -36,13 +36,36 @@ auto system_white(std::wstring_view device) noexcept -> float {
       .viewGdiDeviceName = {}
     };
     if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || device != source.viewGdiDeviceName) continue;
+    DISPLAYCONFIG_TARGET_DEVICE_NAME target{
+      .header =
+        {DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, sizeof(target), path.targetInfo.adapterId, path.targetInfo.id},
+      .flags                     = {},
+      .outputTechnology          = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER,
+      .edidManufactureId         = {},
+      .edidProductCodeId         = {},
+      .connectorInstance         = {},
+      .monitorFriendlyDeviceName = {},
+      .monitorDevicePath         = {}
+    };
+    if (DisplayConfigGetDeviceInfo(&target.header) == ERROR_SUCCESS) {
+      id       = "0000:0000:00000000";
+      auto hex = [&](unsigned end, unsigned value) {
+        while (value) {
+          id[--end] = "0123456789abcdef"[value & 15u];
+          value   >>= 4u;
+        }
+      };
+      hex(4, target.edidManufactureId);
+      hex(9, target.edidProductCodeId);
+      hex(18, target.connectorInstance);
+    }
     DISPLAYCONFIG_SDR_WHITE_LEVEL white{
       .header =
         {DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, sizeof(white), path.targetInfo.adapterId, path.targetInfo.id},
       .SDRWhiteLevel = {}
     };
     if (DisplayConfigGetDeviceInfo(&white.header) == ERROR_SUCCESS && white.SDRWhiteLevel)
-      return std::clamp(float(white.SDRWhiteLevel) * 80.f / 1000.f, 80.f, 480.f);
+      return std::clamp(float(white.SDRWhiteLevel) * 80.f / 1000.f, 80.f, 500.f);
   }
   return 200;
 }
@@ -73,7 +96,7 @@ auto query_display_hdr(void* native_window) noexcept -> DisplayHdrInfo {
       if (d.MinLuminance >= 0 && d.MinLuminance < info.max_nits) info.min_nits = d.MinLuminance;
       if (d.MaxFullFrameLuminance > 0 && d.MaxFullFrameLuminance <= info.max_nits)
         info.max_full_frame_nits = d.MaxFullFrameLuminance;
-      info.sdr_white_nits = system_white(d.DeviceName);
+      info.sdr_white_nits = system_white(d.DeviceName, info.display_id);
       return info;
     }
   }

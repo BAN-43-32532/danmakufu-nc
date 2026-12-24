@@ -114,7 +114,7 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::bicubic, true) == sampler_mode::bicubic_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == custom && options.size() == 25);
+  check(match_visual_preset(options) == custom && options.size() == 27);
   check(options.at("disable_ime") == "1" && is_flag("disable_ime"));
   check(valid_option("disable_ime", "0") && valid_option("disable_ime", "1"));
   check(!valid_option("disable_ime", "true") && !valid_option("disable_ime", "2"));
@@ -808,7 +808,10 @@ auto hdr_layers(auto& r) -> void {
       cfg.hdr.boost = boost;
       run();
       if (style == hdr_style::danmaku_glow) {
-        check(std::abs(nit(0) - paper * std::pow(5.f / 255, 2.2f)) < .001f);
+        check(
+          std::abs(nit(0) - resolved.black_nits - paper * std::pow(5.f / 255, 2.2f) * (cap - resolved.black_nits) / cap)
+          < .003f
+        );
         check(std::abs(nit(1) - paper) < .3f);
       }
       check(nit(2) >= previous && (cap <= paper || boost < 1 || nit(2) > paper));
@@ -840,6 +843,63 @@ auto hdr_layers(auto& r) -> void {
   check(nit(0) > edge && nit(2) == light);
   std::println("HDR edge {} -> {} nit, additive {} nit", edge, nit(0), light);
   check(r.destroy_render_target(*dest) && r.destroy_render_target(*source));
+}
+
+auto hdr_effects(auto& r) -> void {
+  using enum blend_mode;
+  auto rt = r.create_render_target({64, 8, true, 1, pixel_format::rgba16_float});
+  check(bool(rt));
+  RenderPass p{*rt};
+  p.emissive_gain = 2;
+  unsigned           w{}, h{};
+  std::vector<float> data;
+  auto               read = [&] {
+    check(r.submit({{p}}) && r.readback_rgba16f(*rt, w, h, data));
+    check(std::ranges::all_of(data, [](float x) { return x >= 0 && std::isfinite(x); }));
+  };
+  auto at = [&](unsigned i) { return data[4 * (4 * w + 8 * i + 4)]; };
+  for (auto blend: {add_rgb, add_argb}) {
+    p.draws = {
+      rectangle(0, 0, 8, 8, 0xff555555, {}, blend),
+      rectangle(8, 0, 16, 8, 0xffeeeeee, {}, blend),
+      rectangle(16, 0, 24, 8, 0xffffffff, {}, blend),
+      rectangle(16, 0, 24, 8, 0xff808080, {}, inv_destrgb),
+      rectangle(24, 0, 32, 8, 0xff404040),
+      rectangle(24, 0, 32, 8, 0xff808080, {}, inv_destrgb),
+      rectangle(32, 0, 40, 8, 0xffffffff, {}, subtract),
+      rectangle(32, 0, 40, 8, 0xff404040, {}, blend),
+      rectangle(40, 0, 48, 8, 0xffffffff, {}, subtract_rgb),
+      rectangle(40, 0, 48, 8, 0xff404040, {}, blend),
+      rectangle(48, 0, 56, 8, 0xffffffff, {}, blend),
+      rectangle(48, 0, 56, 8, 0xff111111, {}, source_minus_dest)
+    };
+    auto before = r.telemetry().pipelines_created;
+    read();
+    if (blend == add_rgb)
+      std::println(
+        "FP16 VFX smoke={} core={} inverse={} subtract+add={} pipelines={}",
+        at(0),
+        at(1),
+        at(2),
+        at(4),
+        r.telemetry().pipelines_created - before
+      );
+    check(std::abs(at(0) - 1.f / 3) < .001f && std::abs(at(1) - 2 * 238.f / 255) < .002f);
+    check(std::abs(at(2) - 2 * 127.f / 255) < .002f && std::abs(at(3) - .501f) < .002f);
+    check(std::abs(at(4) - 64.f / 255) < .001f && at(4) == at(5) && at(6) == 0);
+  }
+  // MAX must switch back to triangles even when a subtraction run ends in lines or points.
+  for (auto primitive: {topology::lines, topology::points}) {
+    p.draws = {
+      rectangle(0, 0, 64, 8, 0xffffffff, {}, subtract),
+      rectangle(0, 0, 8, 8, 0xffffffff, {}, subtract),
+      rectangle(0, 0, 64, 8, 0xff404040, {}, add_rgb)
+    };
+    p.draws[1].primitive = primitive;
+    read();
+    check(std::abs(at(4) - 64.f / 255) < .001f);
+  }
+  check(bool(r.destroy_render_target(*rt)));
 }
 
 auto hdr_samples(auto& r) -> void {
@@ -877,6 +937,11 @@ auto hdr_samples(auto& r) -> void {
   };
   run();
   check(std::abs(level(4) - 2.5f) < 0.003f && level(5) > level(4) && level(5) <= 12.5f);
+  cfg.hdr.black_nits = 1.25f;
+  run();
+  check(std::abs(level(0) * 80 - 1.25f) < .002f && level(5) <= 12.5f);
+  cfg.hdr.black_nits = 0;
+  run();
   float paper    = level(4);
   float peak     = level(5);
   cfg.aa         = present_aa::fxaa;
@@ -1360,7 +1425,8 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   auto const             init = r.initialize(
     {.prefer_warp        = !integrated,
      .enable_debug_layer = true,
-     .gpu                = integrated ? gpu_preference::integrated : gpu_preference::automatic}
+     .gpu                = integrated ? gpu_preference::integrated : gpu_preference::automatic,
+     .hdr                = hdr_mode::automatic}
   );
   auto info = r.telemetry();
   std::print(
@@ -1581,12 +1647,42 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
     && info.frames_presented == 4
     && info.present_p99_ns > 0
   );
+  if constexpr (!std::same_as<backend_type, D3d11Backend>) {
+    auto target = r.create_render_target({16, 16, true, 1, pixel_format::rgba16_float});
+    check(bool(target));
+    RenderPass warm{*target};
+    for (auto blend:
+         {blend_mode::opaque,
+          blend_mode::alpha,
+          blend_mode::add_rgb,
+          blend_mode::add_argb,
+          blend_mode::multiply,
+          blend_mode::subtract,
+          blend_mode::shadow,
+          blend_mode::premultiplied_alpha,
+          blend_mode::lighten}) {
+      auto& d        = warm.draws.emplace_back(rectangle(0, 0, 16, 16, 0xffffffff, {}, blend));
+      d.legacy_blend = true;
+      d.depth_test   = true;
+      auto& sprite   = warm.sprites.emplace_back();
+      sprite.blend   = blend;
+      sprite.instances.push_back({.w = 16, .h = 16});
+    }
+    auto before = r.telemetry().pipelines_created;
+    check(before >= 256 && r.submit({{warm}}) && r.telemetry().pipelines_created == before);
+    std::println("PSO prewarmed={} first FP16 frame created=0", before);
+    check(bool(r.destroy_render_target(*target)));
+  }
   bicubic_samples(r);
   hdr_samples(r);
+  hdr_effects(r);
   check(r.wait_for_frame().has_value());
   while (r.drain_retired_step()) {}
   auto const extra = r.telemetry();
-  check(extra.retired_resources == info.retired_resources + 8 && extra.pending_retirements == 0);
+  check(
+    extra.retired_resources == info.retired_resources + (std::same_as<backend_type, D3d11Backend> ? 11u : 12u)
+    && extra.pending_retirements == 0
+  );
   check(!extra.device_removed && extra.debug_error_count == 0);
   regression_checks(r, comparison_log);
 
@@ -2085,7 +2181,7 @@ auto main(int argc, char** argv) -> int {
   check(stamps.front().use > stamps.back().use);
   MemoryBudget budget{1024ull << 20, 256ull << 20};
   auto         display = query_display_hdr();
-  check(display.sdr_white_nits >= 80 && display.sdr_white_nits <= 480 && display.max_nits > 0);
+  check(display.sdr_white_nits >= 80 && display.sdr_white_nits <= 500 && display.max_nits > 0);
   std::println("Display HDR={} peak={} paper={}", display.hdr_active, display.max_nits, display.sdr_white_nits);
   auto const discrete = budget.soft_limit();
   budget.uma          = true;

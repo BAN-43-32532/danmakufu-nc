@@ -213,46 +213,46 @@ auto make_device(IDXGIAdapter1* adapter, bool debug, ID3D11Device** device, ID3D
 }  // namespace
 
 struct D3d11Backend::Impl {
-  bool                                                initialized{}, vsync_off{}, tearing{}, fail_queries_for_test{};
-  FrameTelemetry                                      stats;
-  void*                                               hwnd{};
-  hdr_mode                                            requested_hdr{};
-  Com<IDXGIFactory4>                                  factory;
-  Com<ID3D11Device>                                   device;
-  Com<ID3D11DeviceContext>                            context;
-  Com<ID3D11DeviceContext1>                           extended;
-  Com<ID3D11InfoQueue>                                info;
-  Com<IDXGISwapChain3>                                swap;
-  HANDLE                                              latency{};
-  Surface                                             back;
-  std::vector<Surface>                                surfaces;
-  std::vector<Mesh>                                   meshes;
-  std::vector<Effect>                                 effects;
-  std::deque<Retirement>                              retired;
-  std::map<PipelineKey, Pipeline>                     pipelines;
-  std::array<Com<ID3DBlob>, 4>                        vertex_code;
-  Com<ID3DBlob>                                       pixel_code, present_code, skin_code;
-  std::array<Com<ID3D11VertexShader>, 4>              builtin_vs;
-  std::array<Com<ID3D11PixelShader>, 3>               builtin_ps;
-  std::array<Com<ID3D11InputLayout>, 4>               builtin_layouts;
-  std::map<BlendKey, Com<ID3D11BlendState>>           blend_states;
-  std::map<RasterKey, Com<ID3D11RasterizerState>>     raster_states;
-  std::map<DepthKey, Com<ID3D11DepthStencilState>>    depth_states;
-  Com<ID3D11Buffer>                                   vertices, scene;
-  unsigned                                            vertex_capacity{};
-  std::map<unsigned, ParameterBuffer>                 parameters;
-  std::array<Com<ID3D11SamplerState>, 5>              samplers;
-  std::array<ID3D11ShaderResourceView*, shader_slots> views{};
-  std::array<ID3D11SamplerState*, shader_slots>       states{};
-  bool                                                has_pipeline{}, has_scene_constants{}, has_sampler_shader{};
-  PipelineKey                                         cached_key{};
-  ShaderHandle                                        cached_shader{}, cached_sampler_shader{};
-  Pipeline                                            cached_pipeline{};
-  Constants                                           cached_constants{};
-  ID3D11Buffer*                                       cached_cb1{};
-  std::array<float, 4>                                clear_color{};
-  clock_type::time_point                              previous{};
-  std::array<std::int64_t, 120>                       intervals{}, sorted_intervals{};
+  bool                                             initialized{}, vsync_off{}, tearing{}, fail_queries_for_test{};
+  FrameTelemetry                                   stats;
+  void*                                            hwnd{};
+  hdr_mode                                         requested_hdr{};
+  Com<IDXGIFactory4>                               factory;
+  Com<ID3D11Device>                                device;
+  Com<ID3D11DeviceContext>                         context;
+  Com<ID3D11DeviceContext1>                        extended;
+  Com<ID3D11InfoQueue>                             info;
+  Com<IDXGISwapChain3>                             swap;
+  HANDLE                                           latency{};
+  Surface                                          back;
+  std::vector<Surface>                             surfaces;
+  std::vector<Mesh>                                meshes;
+  std::vector<Effect>                              effects;
+  std::deque<Retirement>                           retired;
+  std::map<PipelineKey, Pipeline>                  pipelines;
+  std::array<Com<ID3DBlob>, 4>                     vertex_code;
+  Com<ID3DBlob>                                    pixel_code, present_code, skin_code;
+  std::array<Com<ID3D11VertexShader>, 4>           builtin_vs;
+  std::array<Com<ID3D11PixelShader>, 3>            builtin_ps;
+  std::array<Com<ID3D11InputLayout>, 4>            builtin_layouts;
+  std::map<BlendKey, Com<ID3D11BlendState>>        blend_states;
+  std::map<RasterKey, Com<ID3D11RasterizerState>>  raster_states;
+  std::map<DepthKey, Com<ID3D11DepthStencilState>> depth_states;
+  Com<ID3D11Buffer>                                vertices, scene;
+  unsigned                                         vertex_capacity{};
+  std::map<unsigned, ParameterBuffer>              parameters;
+  std::array<Com<ID3D11SamplerState>, 5>           samplers;
+  std::array<ID3D11ShaderResourceView*, shader_slots + 1> views{};
+  std::array<ID3D11SamplerState*, shader_slots>           states{};
+  bool                                                    has_pipeline{}, has_scene_constants{}, has_sampler_shader{};
+  PipelineKey                                             cached_key{};
+  ShaderHandle                                            cached_shader{}, cached_sampler_shader{};
+  Pipeline                                                cached_pipeline{};
+  Constants                                               cached_constants{};
+  ID3D11Buffer*                                           cached_cb1{};
+  std::array<float, 4>                                    clear_color{};
+  clock_type::time_point                                  previous{};
+  std::array<std::int64_t, 120>                           intervals{}, sorted_intervals{};
 
   ~Impl() {
     if (context.get()) {
@@ -752,8 +752,8 @@ struct D3d11Backend::Impl {
   }
 
   auto set_resources() -> void {
-    ID3D11DeviceContext_VSSetShaderResources(context.get(), 0, shader_slots, views.data());
-    ID3D11DeviceContext_PSSetShaderResources(context.get(), 0, shader_slots, views.data());
+    ID3D11DeviceContext_VSSetShaderResources(context.get(), 0, shader_slots + 1, views.data());
+    ID3D11DeviceContext_PSSetShaderResources(context.get(), 0, shader_slots + 1, views.data());
   }
 
   auto bind(PipelineKey key, TextureHandle texture, Constants const& values, ShaderBinding const& binding = {})
@@ -778,9 +778,12 @@ struct D3d11Backend::Impl {
       cached_shader   = binding.shader;
       has_pipeline    = true;
     }
-    std::array<ID3D11ShaderResourceView*, shader_slots> next_views{};
-    for (unsigned i = 0; i < (effect ? shader_slots : 1u); ++i) {
-      auto const t  = sampled_texture(binding, texture, i);
+    std::array<ID3D11ShaderResourceView*, shader_slots + 1> next_views{};
+    bool const inverse = values.hdr_balance[3] > 0 && key.kind != stream_kind::present;
+    bool const custom  = effect && !effect->program.techniques[key.technique].passes[key.pass].pixel.empty();
+    if (inverse && custom) next_views[shader_slots] = surfaces[backdrop.index].srv.get();
+    for (unsigned i = 0; i < (effect ? shader_slots : 2u); ++i) {
+      auto const t  = i == 1 && inverse && !custom ? backdrop : sampled_texture(binding, texture, i);
       next_views[i] = t.generation ? surfaces[t.index].srv.get() : nullptr;
     }
     if (next_views != views) {
@@ -903,9 +906,12 @@ struct D3d11Backend::Impl {
       );
   }
 
+  TextureHandle backdrop{};
+
   auto record(RenderPass const& pass, unsigned& cursor) -> void {
     auto* list   = context.get();
     auto& target = *destination(pass.target);
+    backdrop     = pass.backdrop;
     if (pass.copy_source.generation) {
       auto const& source = *destination(pass.copy_source);
       ID3D11DeviceContext_CopyResource(
@@ -962,7 +968,27 @@ struct D3d11Backend::Impl {
       ID3D11DeviceContext_RSSetViewports(list, 1, &vp);
       ID3D11DeviceContext_RSSetScissorRects(list, 1, &clip);
     }
+    SubtractionRun run;
+    auto           clamp_before = [&](blend_mode next) {
+      if (target.format != pixel_format::rgba16_float || !run.finish_before(next)) return;
+      Constants zero{};
+      zero.pixel_scale[3] = -1;
+      D3D11_VIEWPORT const full{0, 0, float(target.width), float(target.height), 0, 1};
+      D3D11_RECT           clip{0, 0, LONG(target.width), LONG(target.height)};
+      ID3D11DeviceContext_RSSetViewports(list, 1, &full);
+      ID3D11DeviceContext_RSSetScissorRects(list, 1, &clip);
+      ID3D11DeviceContext_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+      bind(floor_key(samples), {}, zero);
+      ID3D11DeviceContext_DrawInstanced(list, 6, 1, 0, 0);
+      if (rect.right > rect.left && rect.bottom > rect.top) {
+        auto c = clamp_region(rect, {target.width, target.height});
+        clip   = {c.left, c.top, c.right, c.bottom};
+        ID3D11DeviceContext_RSSetViewports(list, 1, &vp);
+        ID3D11DeviceContext_RSSetScissorRects(list, 1, &clip);
+      }
+    };
     for (auto const& draw: pass.meshes) {
+      clamp_before(draw.blend);
       auto const& mesh = meshes[draw.mesh.index];
       Constants   values{pass.camera.projection, math::mul(draw.world, pass.camera.view)};
       set_draw_light(values, pass, target.format, draw.blend);
@@ -993,6 +1019,7 @@ struct D3d11Backend::Impl {
       1
     );
     for (auto const& draw: pass.draws) {
+      clamp_before(draw.blend);
       // At near = 0, z and w are identical. Force exact far depth so that
       // clipping different triangles cannot turn a tie into a failed LEQUAL.
       bool const far_plane =
@@ -1047,6 +1074,7 @@ struct D3d11Backend::Impl {
     }
     ID3D11DeviceContext_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     for (auto const& draw: pass.sprites) {
+      clamp_before(draw.blend);
       Constants values{projection};
       set_draw_light(values, pass, target.format, draw.blend);
       values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
@@ -1063,6 +1091,8 @@ struct D3d11Backend::Impl {
       ++stats.sprite_draws;
       stats.sprite_instances += draw.instances.size();
     }
+    clamp_before(blend_mode::opaque);
+    backdrop = {};
     end_target(pass.target);
   }
 
@@ -1387,6 +1417,7 @@ auto D3d11Backend::drain_retired_step() -> bool {
 
 auto D3d11Backend::submit(RenderFrame const& frame) -> status {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
+  if (auto result = submit_inverse(*this, *impl_, frame)) return *result;
   auto& d     = *impl_;
   auto  bytes = validate_frame(d, frame);
   if (!bytes) return std::unexpected(bytes.error());

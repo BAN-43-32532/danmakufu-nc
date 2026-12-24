@@ -326,7 +326,7 @@ struct Translator: Builder {
   std::size_t offset{};
   Word        token{}, opcode{};
   View        rest;
-  Words       inputs = Words(32), outputs = Words(32), temps, textures = Words(8), samplers = Words(13), interfaces;
+  Words       inputs = Words(32), outputs = Words(32), temps, textures = Words(9), samplers = Words(13), interfaces;
   std::vector<Buffer> buffers = std::vector<Buffer>(2), arrays = std::vector<Buffer>(4096);
   std::vector<Block>  blocks;
   bool                started{}, terminated{}, query{};
@@ -558,7 +558,7 @@ struct Translator: Builder {
         return;
       }
       textures[a.slot] = global(uniform_constant, image);
-      bind(textures[a.slot], {DescriptorKind::sampled_image, a.slot, 0, 2 + a.slot});
+      bind(textures[a.slot], {DescriptorKind::sampled_image, a.slot, 0, a.slot == 8 ? 23u : 2 + a.slot});
     } else if (op == dcl_sampler_op) {
       if (a.kind != 6 || a.slot >= samplers.size() || samplers[a.slot]) {
         fail("invalid sampler slot");

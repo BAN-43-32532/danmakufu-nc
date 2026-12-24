@@ -511,7 +511,7 @@ struct D3d12Backend::Impl {
   }
 
   auto make_root(Com<ID3D12RootSignature>& output, shader::Program const* program = nullptr) -> bool {
-    D3D12_DESCRIPTOR_RANGE            range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, program ? shader_slots : 1u, 0, 0, 0};
+    D3D12_DESCRIPTOR_RANGE            range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, program ? shader_slots + 1 : 2u, 0, 0, 0};
     std::vector<D3D12_ROOT_PARAMETER> params(program ? 3u : 2u);
     params[0].ParameterType                   = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     params[0].Constants                       = {0, 0, scene_words};
@@ -591,6 +591,35 @@ struct D3d12Backend::Impl {
 
   Com<ID3DBlob> skin_code;
 
+  auto warm_effect(ShaderHandle id, pixel_format format) -> bool {
+    return prewarm_effect(id, effects[id.index].program, format, [&](PipelineKey key, ShaderBinding const& b) {
+      auto const&                vertex  = effects[id.index].program.techniques[b.technique].passes[b.pass].vertex;
+      constexpr std::string_view weights = "BLENDWEIGHT";
+      bool skin = !vertex.empty() && std::ranges::contains_subrange(vertex, std::as_bytes(std::span(weights)));
+      if (skin) {
+        if (key.kind == stream_kind::sprites) return true;
+        key.skin = true;
+      }
+      return bool(prepare(key, b));
+    });
+  }
+
+  auto prewarm_pipelines(pixel_format target_fmt) -> bool {
+    if (target_fmt == pixel_format::rgba16_float) {
+      for (auto blend: {blend_mode::subtract_rgb, blend_mode::source_minus_dest})
+        for (auto kind: {stream_kind::sprites, stream_kind::triangles}) {
+          auto key = PipelineKey{kind, blend}.for_target(target_fmt);
+          if (!prepare(key)) return false;
+        }
+    }
+    if (!prewarm_core(target_fmt, [&](PipelineKey key) { return bool(prepare(key)); })) return false;
+    for (unsigned i = 0; i < effects.size(); ++i) {
+      ShaderHandle id{i, effects[i].generation};
+      if (valid_shader(id) && !warm_effect(id, target_fmt)) return false;
+    }
+    return bool(prepare(PipelineKey{stream_kind::present}.for_target(target_format(stats.active_hdr))));
+  }
+
   auto pipeline() -> bool {
     if (!check(compile("ps_skin", "ps_5_0", skin_code))) return false;
     if (
@@ -602,9 +631,7 @@ struct D3d12Backend::Impl {
     constexpr char const* entries[]{"vs_main", "vs_sprite", "vs_mesh", "vs_present"};
     for (unsigned i = 0; i < vertex_code.size(); ++i)
       if (!check(compile(entries[i], "vs_5_0", vertex_code[i]))) return false;
-    for (unsigned i = 0; i < blend_count; ++i)
-      if (!prepare({stream_kind::triangles, static_cast<blend_mode>(i)})) return false;
-    return true;
+    return prewarm_pipelines(pixel_format::rgba8_unorm);
   }
 
   auto valid_shader(ShaderHandle h) const -> bool {
@@ -718,6 +745,7 @@ struct D3d12Backend::Impl {
     if (!check(ID3D12Device_CreateGraphicsPipelineState(device.get(), &desc, IID_ID3D12PipelineState, state.address())))
       return false;
     cache.emplace(key, std::move(state));
+    ++stats.pipelines_created;
     return true;
   }
 
@@ -802,9 +830,9 @@ struct D3d12Backend::Impl {
       || !check(srv.create(device.get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, capacity + 1))
       || !check(rtv.create(device.get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, capacity + back_count))
       || !check(dsv.create(device.get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, capacity))
-      || !check(
-        visible.create(device.get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, capacity * ring_size * shader_slots, true)
-      )
+      || !check(visible.create(
+        device.get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, capacity * ring_size * (shader_slots + 1), true
+      ))
       || !pipeline()
     )
       return false;
@@ -814,7 +842,9 @@ struct D3d12Backend::Impl {
     null_view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     null_view.Texture2D.MipLevels     = 1;
     ID3D12Device_CreateShaderResourceView(device.get(), nullptr, &null_view, srv.cpu(capacity));
-    return !config.native_window || window(config);
+    requested_hdr = config.hdr;
+    if (config.native_window && !window(config)) return false;
+    return requested_hdr == hdr_mode::off || prewarm_pipelines(pixel_format::rgba16_float);
   }
 
   auto place(Surface& s, DXGI_FORMAT format) -> bool {
@@ -1014,7 +1044,7 @@ struct D3d12Backend::Impl {
     ID3D12RootSignature*     signature{};
     ID3D12PipelineState*     pipeline{};
     Effect const*            effect{};
-    TextureHandle            texture{};
+    TextureHandle            texture{}, snapshot{};
     PipelineKey              key{};
     Constants                constants{};
     D3D12_PRIMITIVE_TOPOLOGY topology{D3D_PRIMITIVE_TOPOLOGY_UNDEFINED};
@@ -1046,9 +1076,14 @@ struct D3d12Backend::Impl {
       cursor.signature = signature;
     }
     auto const first  = sampled_texture(binding, texture, 0);
-    bool const update = changed || effect || cursor.texture != first;
-    for (unsigned i = 0; i < (effect ? shader_slots : 1u); ++i) {
-      auto const t = sampled_texture(binding, texture, i);
+    auto       second = values.hdr_balance[3] > 0 && key.kind != stream_kind::present ? backdrop : TextureHandle{};
+    bool const update = changed || effect || cursor.texture != first || cursor.snapshot != second;
+    cursor.snapshot   = second;
+    bool const custom = effect && !effect->program.techniques[binding.technique].passes[binding.pass].pixel.empty();
+    for (unsigned i = 0; i < (effect ? shader_slots + 1 : 2u); ++i) {
+      auto const t = i == shader_slots                      ? second
+                   : i == 1 && !custom && second.generation ? second
+                                                            : sampled_texture(binding, texture, i);
       ::engine::diag::invariant(!t.generation || &surfaces[t.index] != cursor.active);
       if (t.generation)
         surfaces[t.index].transition(
@@ -1137,9 +1172,12 @@ struct D3d12Backend::Impl {
     else target.transition(list, D3D12_RESOURCE_STATE_PRESENT);
   }
 
+  TextureHandle backdrop{};
+
   auto record(RenderPass const& pass, Cursor& cursor) -> void {
     auto* list   = graphics.current().commands.get();
     auto& target = *destination(pass.target);
+    backdrop     = pass.backdrop;
     if (pass.copy_source.generation) {
       auto& source = *destination(pass.copy_source);
       source.transition(list, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -1189,7 +1227,28 @@ struct D3d12Backend::Impl {
       ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &view, false, enabled ? &depth : nullptr);
       has_depth = enabled;
     };
+    SubtractionRun run;
+    auto           clamp_before = [&](blend_mode next) {
+      if (target.format != pixel_format::rgba16_float || !run.finish_before(next)) return;
+      Constants zero{};
+      zero.pixel_scale[3] = -1;
+      attach_depth(false);
+      D3D12_VIEWPORT const full{0, 0, float(target.width), float(target.height), 0, 1};
+      D3D12_RECT           clip{0, 0, LONG(target.width), LONG(target.height)};
+      ID3D12GraphicsCommandList_RSSetViewports(list, 1, &full);
+      ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &clip);
+      bind(cursor, floor_key(samples), {}, zero);
+      set_topology(cursor, list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+      ID3D12GraphicsCommandList_DrawInstanced(list, 6, 1, 0, 0);
+      if (rect.right > rect.left && rect.bottom > rect.top) {
+        auto c = clamp_region(rect, {target.width, target.height});
+        clip   = {c.left, c.top, c.right, c.bottom};
+        ID3D12GraphicsCommandList_RSSetViewports(list, 1, &vp);
+        ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &clip);
+      }
+    };
     for (auto const& draw: pass.meshes) {
+      clamp_before(draw.blend);
       auto const& mesh = meshes[draw.mesh.index];
       attach_depth(draw.depth_test || draw.depth_write);
       Constants values{pass.camera.projection, math::mul(draw.world, pass.camera.view)};
@@ -1220,6 +1279,7 @@ struct D3d12Backend::Impl {
       1
     );
     for (auto const& draw: pass.draws) {
+      clamp_before(draw.blend);
       attach_depth(draw.depth_test || draw.depth_write);
       // At near = 0, z and w are identical. Force exact far depth so that
       // clipping different triangles cannot turn a tie into a failed LEQUAL.
@@ -1275,6 +1335,7 @@ struct D3d12Backend::Impl {
     }
     attach_depth(false);
     for (auto const& draw: pass.sprites) {
+      clamp_before(draw.blend);
       Constants values{projection};
       set_draw_light(values, pass, target.format, draw.blend);
       values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
@@ -1292,6 +1353,8 @@ struct D3d12Backend::Impl {
       ++stats.sprite_draws;
       stats.sprite_instances += draw.instances.size();
     }
+    clamp_before(blend_mode::opaque);
+    backdrop = {};
     end_target(pass.target);
   }
 
@@ -1361,6 +1424,7 @@ auto D3d12Backend::resize(std::uint32_t width, std::uint32_t height) -> status {
   if (
     !configure_swap(d.swap.get(), d.requested_hdr, d.hwnd, back_count, width, height, d.swap_flags(), d.stats)
     || !d.acquire({width, height})
+    || (d.stats.active_hdr != hdr_output::sdr && !d.prewarm_pipelines(pixel_format::rgba16_float))
   )
     return unavailable;
   return {};
@@ -1494,7 +1558,15 @@ auto D3d12Backend::create_shader(shader::Program const& program) -> result<Shade
   auto& effect   = slots[index];
   effect.program = program;
   effect.root    = std::move(root);
-  return ShaderHandle{index, effect.generation};
+  auto id        = ShaderHandle{index, effect.generation};
+  if (
+    !impl_->warm_effect(id, pixel_format::rgba8_unorm)
+    || (impl_->requested_hdr != hdr_mode::off && !impl_->warm_effect(id, pixel_format::rgba16_float))
+  ) {
+    if (auto cleanup = destroy_shader(id); !cleanup) return std::unexpected(cleanup.error());
+    return unavailable;
+  }
+  return id;
 }
 
 auto D3d12Backend::destroy_shader(ShaderHandle handle) -> status {
@@ -1649,6 +1721,7 @@ auto D3d12Backend::drain_retired_step() -> bool {
 
 auto D3d12Backend::submit(RenderFrame const& frame) -> status {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
+  if (auto result = submit_inverse(*this, *impl_, frame)) return *result;
   auto& d     = *impl_;
   auto* times = frame.timings;
   auto  start = times ? clock_type::now() : clock_type::time_point{};
@@ -1678,7 +1751,7 @@ auto D3d12Backend::submit(RenderFrame const& frame) -> status {
   auto* list = q.current().commands.get();
   auto* heap = d.visible.heap.get();
   ID3D12GraphicsCommandList_SetDescriptorHeaps(list, 1, &heap);
-  Impl::Cursor cursor{0, static_cast<unsigned>(q.serial % ring_size) * capacity * shader_slots};
+  Impl::Cursor cursor{0, static_cast<unsigned>(q.serial % ring_size) * capacity * (shader_slots + 1)};
   for (auto const& pass: frame.passes) d.record(pass, cursor);
   for (auto const& pass: frame.presents) d.record(pass, cursor);
   if (times) split(times->record);

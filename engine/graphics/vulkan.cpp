@@ -418,10 +418,10 @@ struct Swap {
 };
 
 struct DescriptorScratch {
-  std::array<VkDescriptorImageInfo, 21> images{};
+  std::array<VkDescriptorImageInfo, 22> images{};
   std::array<VkDescriptorBufferInfo, 2> buffers{};
-  std::array<VkWriteDescriptorSet, 3>   writes{};
-  std::array<TextureHandle, 8>          textures{};
+  std::array<VkWriteDescriptorSet, 4>   writes{};
+  std::array<TextureHandle, 9>          textures{};
   ShaderHandle                          shader{};
   std::array<std::uint32_t, 2>          offsets{};
   VkPipeline                            pipeline{};
@@ -1018,24 +1018,24 @@ struct VulkanBackend::Impl: Device {
     pool.queueFamilyIndex = family;
     pool.flags            = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     if (!check(create_command_pool(device, &pool, nullptr, &commands))) return false;
-    std::vector<VkDescriptorSetLayoutBinding> bindings(23);
+    std::vector<VkDescriptorSetLayoutBinding> bindings(24);
     for (unsigned i = 0; i < bindings.size(); ++i) {
-      auto const type = i < 2  ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC
-                      : i < 10 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
-                               : VK_DESCRIPTOR_TYPE_SAMPLER;
+      auto const type = i < 2             ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC
+                      : i < 10 || i == 23 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+                                          : VK_DESCRIPTOR_TYPE_SAMPLER;
       bindings[i]     = {i, type, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-      if (i != 0 && i != 2 && i != 10) continue;
+      if (i != 0 && i != 2 && i != 10 && i != 23) continue;
       // Consecutive bindings have identical stage flags and descriptor types.
-      auto& write           = scratch.writes[i == 0 ? 0 : i == 2 ? 1 : 2];
+      auto& write           = scratch.writes[i == 0 ? 0 : i == 2 ? 1 : i == 10 ? 2 : 3];
       write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
       write.dstBinding      = i;
       write.descriptorType  = type;
-      write.descriptorCount = i == 0 ? 2 : i == 2 ? 8 : 13;
+      write.descriptorCount = i == 0 ? 2 : i == 2 ? 8 : i == 10 ? 13 : 1;
       if (i == 0) write.pBufferInfo = scratch.buffers.data();
       else write.pImageInfo = &scratch.images[i - 2];
     }
     auto sets         = info<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
-    sets.bindingCount = 23;
+    sets.bindingCount = 24;
     sets.pBindings    = bindings.data();
     if (!check(create_descriptor_set_layout(device, &sets, nullptr, &descriptors))) return false;
     layouts.fill(descriptors);
@@ -1044,7 +1044,7 @@ struct VulkanBackend::Impl: Device {
     pipes.pSetLayouts    = &descriptors;
     if (!check(create_pipeline_layout(device, &pipes, nullptr, &layout))) return false;
     sizes[0] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, submission_capacity * 2};
-    sizes[1] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, submission_capacity * 8};
+    sizes[1] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, submission_capacity * 9};
     sizes[2] = {VK_DESCRIPTOR_TYPE_SAMPLER, submission_capacity * 13};
     for (auto& f: frames)
       if (!setup_frame(f)) return false;
@@ -1061,7 +1061,9 @@ struct VulkanBackend::Impl: Device {
     tearing       = config.allow_tearing;
     width         = config.width;
     height        = config.height;
-    return !surface || resize_back({width, height});
+    return (!surface || resize_back({width, height}))
+        && prewarm_pipelines(pixel_format::rgba8_unorm)
+        && (requested_hdr == hdr_mode::off || prewarm_pipelines(pixel_format::rgba16_float));
   }
 
   auto attribute(shader::ShaderInterface const& field, PipelineKey key, VkVertexInputAttributeDescription& a) const
@@ -1194,6 +1196,50 @@ struct VulkanBackend::Impl: Device {
     return out;
   }
 
+  auto warm_effect(ShaderHandle id, pixel_format format) -> bool {
+    return prewarm_effect(id, effects[id.index].program, format, [&](PipelineKey key, ShaderBinding const& b) {
+      auto const& vs   = effects[id.index].stages[b.technique][b.pass].vertex;
+      bool        skin = std::ranges::any_of(vs.fields, [](auto const& field) {
+        return field.input && field.semantic == "BLENDWEIGHT";
+      });
+      if (skin) {
+        if (key.kind == stream_kind::sprites) return true;
+        key.skin = true;
+      }
+      preparing_depth = true;
+      if (!prepare(key, b)) return false;
+      preparing_depth = false;
+      return bool(prepare(key, b));
+    });
+  }
+
+  auto prewarm_pipelines(pixel_format target_fmt) -> bool {
+    if (target_fmt == pixel_format::rgba16_float) {
+      for (auto blend: {blend_mode::subtract_rgb, blend_mode::source_minus_dest})
+        for (auto kind: {stream_kind::sprites, stream_kind::triangles}) {
+          auto key        = PipelineKey{kind, blend}.for_target(target_fmt);
+          preparing_depth = true;
+          if (!prepare(key)) return false;
+          preparing_depth = false;
+          if (!prepare(key)) return false;
+        }
+    }
+    if (!prewarm_core(target_fmt, [&](PipelineKey key) {
+      preparing_depth = true;
+      if (!prepare(key)) return false;
+      if (key.test || key.write) return true;
+      preparing_depth = false;
+      return bool(prepare(key));
+    }))
+      return false;
+    for (unsigned i = 0; i < effects.size(); ++i) {
+      ShaderHandle id{i, effects[i].generation};
+      if (valid_shader(id) && !warm_effect(id, target_fmt)) return false;
+    }
+    preparing_depth = false;
+    return bool(prepare(PipelineKey{stream_kind::present}.for_target(target_format(stats.active_hdr))));
+  }
+
   [[nodiscard]] auto prepare(PipelineKey key, ShaderBinding const& binding = {}) -> VkPipeline {
     auto* effect  = binding.shader.generation ? &effects[binding.shader.index] : nullptr;
     auto& cache   = effect ? effect->pipelines : pipelines;
@@ -1209,7 +1255,10 @@ struct VulkanBackend::Impl: Device {
       if (pair.pixel.handle) ps = &pair.pixel;
     }
     auto const handle = make_pipeline(state, *vs, *ps);
-    if (handle) cache.emplace(state, handle);
+    if (handle) {
+      cache.emplace(state, handle);
+      ++stats.pipelines_created;
+    }
     return handle;
   }
 
@@ -1340,9 +1389,14 @@ struct VulkanBackend::Impl: Device {
     }
 
     // Sets are immutable until this frame's fence signals. Only reuse within one command buffer.
-    bool changed = first_in_cmd || binding.shader != scratch.shader || scratch.buffers[1].range != length;
-    for (unsigned i = 0; i < 8; ++i) {
-      auto const h        = sampled_texture(binding, texture, i);
+    bool       changed = first_in_cmd || binding.shader != scratch.shader || scratch.buffers[1].range != length;
+    bool const inverse = values.hdr_balance[3] > 0 && key.kind != stream_kind::present;
+    bool const custom  = binding.shader.generation
+                      && !effects[binding.shader.index].program.techniques[key.technique].passes[key.pass].pixel.empty();
+    for (unsigned i = 0; i < scratch.textures.size(); ++i) {
+      auto const h        = i == 8                       ? (inverse && custom ? backdrop : TextureHandle{})
+                          : i == 1 && inverse && !custom ? backdrop
+                                                         : sampled_texture(binding, texture, i);
       changed            |= h != scratch.textures[i];
       scratch.textures[i] = h;
     }
@@ -1357,9 +1411,11 @@ struct VulkanBackend::Impl: Device {
           binding.shader.generation ? effects[binding.shader.index].samplers[i] : samplers[0];
       }
       for (unsigned i = 0; i < 5; ++i) scratch.images[i + 16].sampler = samplers[i];
-      auto const set = current->sets[current->used++];
+      auto const snapshot = scratch.textures[8];
+      scratch.images[21]  = {{}, snapshot.generation ? surfaces[snapshot.index].image.view : black.image.view, sampled};
+      auto const set      = current->sets[current->used++];
       for (auto& write: scratch.writes) write.dstSet = set;
-      update_descriptor_sets(device, 3, scratch.writes.data(), 0, nullptr);
+      update_descriptor_sets(device, 4, scratch.writes.data(), 0, nullptr);
     }
     if (changed || offsets_changed) {
       auto const set = current->sets[current->used - 1];
@@ -1415,8 +1471,11 @@ struct VulkanBackend::Impl: Device {
     move_image(s.image, sampled);
   }
 
+  TextureHandle backdrop{};
+
   auto record(RenderPass const& pass) -> void {
     auto& target_surface = *destination(pass.target);
+    backdrop             = pass.backdrop;
     if (pass.copy_source.generation) {
       auto& source = *find(pass.copy_source);
       move_image(source.image, transfer_src);
@@ -1450,7 +1509,23 @@ struct VulkanBackend::Impl: Device {
         1
       };
     cmd_set_viewport(cmd, 0, 1, &vp);
+    SubtractionRun run;
+    auto           clamp_before = [&](blend_mode next) {
+      if (target.format != pixel_format::rgba16_float || !run.finish_before(next)) return;
+      Constants zero{};
+      zero.pixel_scale[3] = -1;
+      VkViewport const full{0, float(target.height), float(target.width), -float(target.height), 0, 1};
+      auto             clip = rect({}, target);
+      cmd_set_viewport(cmd, 0, 1, &full);
+      cmd_set_scissor(cmd, 0, 1, &clip);
+      bind(floor_key(samples), {}, zero);
+      cmd_draw(cmd, 6, 1, 0, 0);
+      clip = rect(r, target);
+      cmd_set_viewport(cmd, 0, 1, &vp);
+      cmd_set_scissor(cmd, 0, 1, &clip);
+    };
     for (auto const& draw: pass.meshes) {
+      clamp_before(draw.blend);
       auto const& mesh = meshes[draw.mesh.index];
       Constants   values{pass.camera.projection, math::mul(draw.world, pass.camera.view)};
       set_draw_light(values, pass, target.format, draw.blend);
@@ -1480,6 +1555,7 @@ struct VulkanBackend::Impl: Device {
       1
     );
     for (auto const& draw: pass.draws) {
+      clamp_before(draw.blend);
       // At near = 0, z and w are identical. Force exact far depth so that
       // clipping different triangles cannot turn a tie into a failed LEQUAL.
       bool const far_plane =
@@ -1527,6 +1603,7 @@ struct VulkanBackend::Impl: Device {
     }
 
     for (auto const& draw: pass.sprites) {
+      clamp_before(draw.blend);
       Constants values{projection};
       set_draw_light(values, pass, target.format, draw.blend);
       values.pixel_scale = logical_pixel_scale(pass, vp.width, -vp.height);
@@ -1543,6 +1620,8 @@ struct VulkanBackend::Impl: Device {
       ++stats.sprite_draws;
       stats.sprite_instances += draw.instances.size();
     }
+    clamp_before(blend_mode::opaque);
+    backdrop = {};
     finish(target_surface);
   }
 
@@ -1782,6 +1861,8 @@ auto VulkanBackend::initialize(DeviceConfig const& config) -> status {
 auto VulkanBackend::resize(unsigned width, unsigned height) -> status {
   if (!impl_ || !impl_->valid() || !width || !height) return bad_argument;
   if (impl_->surface && !impl_->resize_back({width, height})) return unavailable;
+  if (impl_->stats.active_hdr != hdr_output::sdr && !impl_->prewarm_pipelines(pixel_format::rgba16_float))
+    return unavailable;
   return {};
 }
 
@@ -1919,8 +2000,16 @@ auto VulkanBackend::create_shader(shader::Program const& program) -> result<Shad
       d.release(item);
       return unavailable;
     }
-  auto const i = insert(d.effects, item, [](auto const& e) { return e.program.techniques.empty(); });
-  return ShaderHandle{i, d.effects[i].generation};
+  auto const i  = insert(d.effects, item, [](auto const& e) { return e.program.techniques.empty(); });
+  auto       id = ShaderHandle{i, d.effects[i].generation};
+  if (
+    !impl_->warm_effect(id, pixel_format::rgba8_unorm)
+    || (impl_->requested_hdr != hdr_mode::off && !impl_->warm_effect(id, pixel_format::rgba16_float))
+  ) {
+    if (auto cleanup = destroy_shader(id); !cleanup) return std::unexpected(cleanup.error());
+    return unavailable;
+  }
+  return id;
 }
 
 auto VulkanBackend::destroy_shader(ShaderHandle h) -> status {
@@ -1969,11 +2058,15 @@ auto VulkanBackend::drain_retired_step() -> bool {
 
 auto VulkanBackend::submit(RenderFrame const& frame) -> status {
   if (!impl_ || !impl_->valid()) return unavailable;
+  if (auto result = submit_inverse(*this, *impl_, frame)) return *result;
   auto&      d     = *impl_;
   auto const bytes = validate_frame(d, frame);
   if (!bytes) return std::unexpected(bytes.error());
   auto draws = frame.presents.size();
-  for (auto const& pass: frame.passes) draws += pass.draws.size() + pass.sprites.size() + pass.meshes.size();
+  for (auto const& pass: frame.passes) {
+    draws += pass.draws.size() + pass.sprites.size() + pass.meshes.size();
+    if (d.destination(pass.target)->format == pixel_format::rgba16_float) draws += floor_count(pass);
+  }
   if (
     *bytes + draws * (sizeof(Constants) + 2 * d.alignment) > std::numeric_limits<unsigned int>::max()
     || !d.begin(*bytes + draws * (sizeof(Constants) + 2 * d.alignment))

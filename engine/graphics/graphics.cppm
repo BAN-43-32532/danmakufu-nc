@@ -45,22 +45,52 @@ enum class hdr_style : std::uint8_t { accurate, danmaku_glow, vivid_arcade, cine
 enum class hdr_output : std::uint8_t { sdr, scrgb, hdr10_pq };
 
 struct DisplayHdrInfo {
-  bool  hdr_active{}, scrgb_supported{}, hdr10_supported{};
-  float min_nits{0.05f}, max_nits{400}, max_full_frame_nits{250}, sdr_white_nits{200};
+  bool        hdr_active{}, scrgb_supported{}, hdr10_supported{};
+  float       min_nits{0.05f}, max_nits{400}, max_full_frame_nits{250}, sdr_white_nits{200};
+  std::string display_id{};
 };
 
 struct HdrConfig {
-  hdr_mode  mode{};
-  hdr_style style{hdr_style::danmaku_glow};
-  float     paper_white_nits{}, peak_nits{}, boost{1}, saturation{1}, ui_nits{200};
+  hdr_mode    mode{};
+  hdr_style   style{hdr_style::danmaku_glow};
+  float       paper_white_nits{}, peak_nits{}, boost{1}, saturation{1}, ui_nits{}, black_nits{-1.f};
+  std::string display_id{};
 };
+
+[[nodiscard]] constexpr auto hdr_display_mismatch(HdrConfig const& h, DisplayHdrInfo const& display) noexcept -> bool {
+  return !h.display_id.empty() && !display.display_id.empty() && h.display_id != display.display_id;
+}
+
+[[nodiscard]] constexpr auto default_peak_slider_max(float peak) noexcept -> int {
+  return peak <= 600 ? 1000 : peak <= 1200 ? 2000 : 4000;
+}
+
+namespace pq {
+inline constexpr double m1 = 2610.0 / 16384, m2 = 2523.0 / 32, c1 = 3424.0 / 4096, c2 = 2413.0 / 128, c3 = 2392.0 / 128;
+}  // namespace pq
+
+[[nodiscard]] constexpr auto nits_to_pq(float nits) noexcept -> float {
+  auto p = std::pow(double(std::clamp(nits, 0.f, 10000.f)) / 10000, pq::m1);
+  return float(std::pow((pq::c1 + pq::c2 * p) / (1 + pq::c3 * p), pq::m2));
+}
+
+[[nodiscard]] constexpr auto pq_to_nits(float value) noexcept -> float {
+  auto p = std::pow(double(std::clamp(value, 0.f, 1.f)), 1 / pq::m2);
+  return float(10000 * std::pow((p > pq::c1 ? p - pq::c1 : 0.) / (pq::c2 - pq::c3 * p), 1 / pq::m1));
+}
 
 // Zero selects the monitor value. A headless renderer has no monitor.
 [[nodiscard]] constexpr auto resolve_hdr(HdrConfig h, DisplayHdrInfo const& display) noexcept -> HdrConfig {
+  if (hdr_display_mismatch(h, display)) {
+    h.black_nits       = -1.f;
+    h.paper_white_nits = h.peak_nits = h.ui_nits = 0.f;
+  }
+  if (h.black_nits < 0) h.black_nits = display.max_nits > 0 ? std::clamp(display.min_nits, 0.f, 2.f) : 0.f;
   if (h.paper_white_nits == 0.f)
     h.paper_white_nits =
       display.max_nits > 0 && display.sdr_white_nits > 0 ? std::clamp(display.sdr_white_nits, 80.f, 500.f) : 200.f;
-  if (h.peak_nits == 0.f) h.peak_nits = display.max_nits > 0 ? std::clamp(display.max_nits, 250.f, 4000.f) : 1000.f;
+  if (h.peak_nits == 0.f) h.peak_nits = display.max_nits > 0 ? std::clamp(display.max_nits, 250.f, 10000.f) : 1000.f;
+  if (h.ui_nits == 0) h.ui_nits = h.paper_white_nits;
   return h;
 }
 
@@ -92,6 +122,11 @@ enum class blend_mode : std::uint8_t {
   dest_in,
   exclusive_or
 };
+
+constexpr auto subtractive(blend_mode mode) noexcept -> bool {
+  return mode == blend_mode::subtract || mode == blend_mode::subtract_rgb || mode == blend_mode::source_minus_dest;
+}
+
 enum class blend_factor : std::uint8_t {
   zero,
   one,
@@ -300,6 +335,7 @@ struct PresentConfig {
   float                     fxaa_strength{1.0f};
   HdrConfig                 hdr{};
   std::optional<hdr_output> output_override{};
+  std::uint8_t              calibration_step{};
   float                     calibration_white_nits{};
 };
 
@@ -467,6 +503,7 @@ struct RenderPass {
   RenderTargetHandle         copy_source{};
   float                      ui_nits{};
   float                      emissive_gain{1.f};
+  TextureHandle              backdrop{};
 };
 
 struct SubmissionTimes {
@@ -482,16 +519,21 @@ struct RenderFrame {
 
 // Run after resolving texture handles. A draw reads the color produced by all preceding draws,
 // including earlier feedback draws in this pass. Leave frames without feedback in place.
-auto snapshot_feedback(RenderFrame& frame, auto&& texture_for, auto&& scratch_for) -> std::size_t {
+template<class Hdr = std::false_type>
+auto snapshot_feedback(RenderFrame& frame, auto&& texture_for, auto&& scratch_for, Hdr hdr = {}) -> std::size_t {
   std::vector<RenderPass> split;
   std::size_t             copies{};
   for (auto it = frame.passes.begin(); it != frame.passes.end(); ++it) {
-    auto&      pass       = *it;
-    bool const has_work   = !pass.meshes.empty() || !pass.draws.empty() || !pass.sprites.empty();
-    auto const active     = pass.target.generation && has_work ? texture_for(pass.target) : TextureHandle{};
-    auto const reads_mesh = [&](DrawMesh3d const& draw) { return draw.texture == active; };
+    auto&      pass     = *it;
+    bool const has_work = !pass.meshes.empty() || !pass.draws.empty() || !pass.sprites.empty();
+    auto const active   = pass.target.generation && has_work ? texture_for(pass.target) : TextureHandle{};
+    auto const inverse  = [&](auto const& draw) {
+      if constexpr (std::same_as<Hdr, std::false_type>) return false;
+      else return draw.blend == blend_mode::inv_destrgb && hdr(pass.target);
+    };
+    auto const reads_mesh = [&](DrawMesh3d const& draw) { return inverse(draw) || draw.texture == active; };
     auto const reads_draw = [&](auto const& draw) {
-      return draw.texture == active || std::ranges::contains(draw.shader.textures, active);
+      return inverse(draw) || draw.texture == active || std::ranges::contains(draw.shader.textures, active);
     };
     if (
       !active.generation
@@ -531,13 +573,15 @@ auto snapshot_feedback(RenderFrame& frame, auto&& texture_for, auto&& scratch_fo
     for (auto& mesh: meshes) {
       if (reads_mesh(mesh)) {
         emit_copy();
-        mesh.texture = snapshot;
+        if (mesh.texture == active) mesh.texture = snapshot;
+        if (inverse(mesh)) segment.backdrop = snapshot;
       }
       segment.meshes.push_back(mesh);
     }
     for (auto& draw: draws) {
       if (reads_draw(draw)) {
         emit_copy();
+        if (inverse(draw)) segment.backdrop = snapshot;
         if (draw.texture == active) draw.texture = snapshot;
         std::ranges::replace(draw.shader.textures, active, snapshot);
       }
@@ -546,6 +590,7 @@ auto snapshot_feedback(RenderFrame& frame, auto&& texture_for, auto&& scratch_fo
     for (auto& sprite: sprites) {
       if (reads_draw(sprite)) {
         emit_copy();
+        if (inverse(sprite)) segment.backdrop = snapshot;
         if (sprite.texture == active) sprite.texture = snapshot;
         std::ranges::replace(sprite.shader.textures, active, snapshot);
       }
@@ -631,7 +676,7 @@ struct FrameTelemetry {
   bool           device_removed{};
   std::int32_t   last_hresult{};
   bool           debug_layer_active{}, gbv_active{};
-  std::uint64_t  copy_batches{}, texture_uploads{};
+  std::uint64_t  copy_batches{}, texture_uploads{}, pipelines_created{};
   std::uint64_t  debug_error_count{}, sprite_draws{}, sprite_instances{}, mesh_uploads{}, mesh_draws{};
 };
 
@@ -1046,6 +1091,7 @@ struct PipelineKey {
   [[nodiscard]] constexpr auto for_target(pixel_format f) const -> PipelineKey {
     auto key   = *this;
     key.format = f;
+    if (f == pixel_format::rgba16_float && blend == blend_mode::inv_destrgb) key.blend = blend_mode::opaque;
     return key;
   }
 
@@ -1055,6 +1101,45 @@ struct PipelineKey {
 
   auto operator<=>(PipelineKey const&) const = default;
 };
+
+inline auto prewarm_core(pixel_format format, auto&& prepare) -> bool {
+  using enum blend_mode;
+  for (auto kind: {stream_kind::triangles, stream_kind::sprites})
+    for (auto blend:
+         {opaque, alpha, add_rgb, add_argb, multiply, subtract, shadow, inv_destrgb, premultiplied_alpha, lighten})
+      for (bool legacy: {false, true})
+        for (int depth: {0, 1, 2}) {
+          PipelineKey key{kind, blend, 1, depth > 0, depth == 2};
+          key.legacy = legacy;
+          key.format = format;
+          if (!prepare(key)) return false;
+        }
+  for (auto blend: {opaque, alpha, add_rgb, add_argb})
+    for (bool write: {false, true})
+      if (!prepare(PipelineKey{stream_kind::mesh, blend, 1, true, write}.for_target(format))) return false;
+  return format != pixel_format::rgba16_float || prepare(PipelineKey{stream_kind::present, lighten}.for_target(format));
+}
+
+inline auto prewarm_effect(ShaderHandle shader_id, shader::Program const& program, pixel_format format, auto&& prepare)
+  -> bool {
+  ShaderBinding b{.shader = shader_id};
+  for (auto const& technique: program.techniques) {
+    b.pass = 0;
+    for (; b.pass < technique.passes.size(); ++b.pass) {
+      for (auto kind: {stream_kind::triangles, stream_kind::sprites})
+        for (auto blend: {blend_mode::opaque, blend_mode::alpha, blend_mode::add_rgb, blend_mode::add_argb}) {
+          PipelineKey key{kind, blend};
+          key.format = format;
+          for (bool legacy: {false, true}) {
+            key.legacy = legacy;
+            if (!prepare(key, b)) return false;
+          }
+        }
+    }
+    ++b.technique;
+  }
+  return true;
+}
 
 inline auto sprite_key(DrawSprites2d const& draw, unsigned samples) -> PipelineKey {
   PipelineKey key{stream_kind::sprites, draw.blend, samples};
@@ -1109,6 +1194,69 @@ inline auto sampled_texture(ShaderBinding const& binding, TextureHandle fallback
   return slot == 0 && !t.generation ? fallback : t;
 }
 
+// Sessions resolve inverse reads in-place with their preallocated feedback surface.
+// Standalone submissions allocate a transient snapshot only for unprepared FP16 inversions.
+auto submit_inverse(auto& api, auto& backend, RenderFrame const& input) -> std::optional<status> {
+  auto hdr = [&](RenderTargetHandle target) {
+    auto* s = backend.find(target);
+    return s && s->format == pixel_format::rgba16_float;
+  };
+  auto inverse        = [](auto const& draw) { return draw.blend == blend_mode::inv_destrgb; };
+  auto needs_snapshot = [&](RenderPass const& pass) {
+    return pass.target.generation
+        && !pass.backdrop.generation
+        && hdr(pass.target)
+        && (std::ranges::any_of(pass.draws, inverse)
+            || std::ranges::any_of(pass.sprites, inverse)
+            || std::ranges::any_of(pass.meshes, inverse));
+  };
+  if (!std::ranges::any_of(input.passes, needs_snapshot)) return {};
+  auto                            frame = input;
+  std::vector<RenderTargetHandle> scratch;
+  bool                            failed{};
+  snapshot_feedback(frame, [](RenderTargetHandle h) {
+    return TextureHandle{h.index, h.generation};
+  }, [&](RenderTargetHandle target) {
+    auto* s = backend.find(target);
+    if (s) {
+      auto tmp = api.create_render_target({s->width, s->height, false, 1, s->format});
+      if (tmp) return scratch.emplace_back(*tmp);
+    }
+    failed = true;
+    return RenderTargetHandle{};
+  }, hdr);
+  status result = failed ? status{std::unexpected(error::platform_unavailable)} : api.submit(frame);
+  for (auto h: scratch)
+    if (!api.destroy_render_target(h)) return status{std::unexpected(error::platform_unavailable)};
+  return result;
+}
+
+struct SubtractionRun {
+  bool pending{};
+
+  auto finish_before(blend_mode next) noexcept -> bool {
+    bool const sub = subtractive(next);
+    return std::exchange(pending, sub) && !sub;
+  }
+};
+
+inline auto floor_key(unsigned samples) -> PipelineKey {
+  return PipelineKey{stream_kind::present, blend_mode::lighten, samples}.for_target(pixel_format::rgba16_float);
+}
+
+inline auto floor_count(RenderPass const& pass) -> unsigned {
+  SubtractionRun run;
+  unsigned       count{};
+  auto           scan = [&](auto const& stream) {
+    for (auto const& draw: stream)
+      if (run.finish_before(draw.blend)) ++count;
+  };
+  scan(pass.meshes);
+  scan(pass.draws);
+  scan(pass.sprites);
+  return count + unsigned(run.pending);
+}
+
 auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size_t> {
   std::size_t bytes{};
   unsigned    draws{};
@@ -1140,6 +1288,13 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
       auto* source = backend.find(t);
       return source && source != surface;
     };
+    if (!valid_texture(pass.backdrop)) return std::unexpected(error::invalid_handle);
+    if (surface->format == pixel_format::rgba16_float) {
+      auto count = floor_count(pass);
+      draws     += count;
+      if (draws > submission_capacity) return std::unexpected(error::invalid_argument);
+      if (count && !backend.prepare(floor_key(samples))) return std::unexpected(error::platform_unavailable);
+    }
     auto const validate_binding = [&](ShaderBinding const& binding, TextureHandle fallback) -> status {
       if (binding.shader == ShaderHandle{}) {
         if (
@@ -1261,11 +1416,13 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
       || hdr.mode > hdr_mode::on
       || pass.config.output_override > hdr_output::hdr10_pq
       || !(hdr.paper_white_nits == 0 || (hdr.paper_white_nits >= 80 && hdr.paper_white_nits <= 500))
-      || !(hdr.peak_nits == 0 || (hdr.peak_nits >= 250 && hdr.peak_nits <= 4000))
+      || !(hdr.peak_nits == 0 || (hdr.peak_nits >= 250 && hdr.peak_nits <= 10000))
+      || !(hdr.black_nits == -1.f || (hdr.black_nits >= 0 && hdr.black_nits <= 2))
+      || pass.config.calibration_step > 3
       || !(pass.config.calibration_white_nits >= 0 && pass.config.calibration_white_nits <= 500)
       || !(hdr.boost >= 0 && hdr.boost <= 2)
       || !(hdr.saturation >= 0.5f && hdr.saturation <= 1.5f)
-      || !(hdr.ui_nits >= 80 && hdr.ui_nits <= 400)
+      || !(hdr.ui_nits == 0 || (hdr.ui_nits >= 80 && hdr.ui_nits <= 500))
       || ++draws > submission_capacity
       || pass.config.filter > present_filter::easu
       || pass.config.aa > present_aa::fxaa
@@ -1306,17 +1463,20 @@ inline void set_hdr(Constants& values, PresentConfig const& cfg, pixel_format fo
   auto const h      = resolve_hdr(cfg.hdr, display);
   values.control[3] = std::to_underlying(cfg.output_override.value_or(encoding(format)));
   values.hdr_params = {
-    h.paper_white_nits / 80.f, std::max(h.peak_nits, h.paper_white_nits) / 80.f, h.boost, h.saturation
+    h.paper_white_nits / 80.f, std::max(h.peak_nits, h.paper_white_nits) / 80.f, h.black_nits / 80.f, h.saturation
   };
-  values.hdr_balance = {
+  values.pixel_scale[3] = float(cfg.calibration_step);
+  values.hdr_balance    = {
     float(std::to_underlying(h.style)), h.ui_nits / 80.f, h.peak_nits / 80.f, cfg.calibration_white_nits / 80.f
   };
 }
 
 inline void set_draw_light(Constants& values, RenderPass const& pass, pixel_format format, blend_mode blend) {
+  if (format == pixel_format::rgba16_float && blend == blend_mode::inv_destrgb && pass.backdrop.generation)
+    values.hdr_balance[3] = 1.f;
   if (format == pixel_format::rgba16_float && (blend == blend_mode::add_rgb || blend == blend_mode::add_argb))
     values.hdr_balance[0] = pass.emissive_gain;
-  if (!pass.target.generation && pass.ui_nits > 0) {
+  if (pass.ui_nits > 0) {
     values.hdr_balance[1] = pass.ui_nits / 80.f;
     values.hdr_balance[2] = float(std::to_underlying(encoding(format)));
   }
