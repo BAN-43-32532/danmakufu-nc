@@ -1,0 +1,982 @@
+import std;
+import dnc.engine.core.type;
+import dnc.engine.asset.unicode;
+import dnc.engine.stg.replay;
+import dnc.engine.stg.metadata;
+import dnc.engine.stg.controller;
+import dnc.engine.stg.shot;
+import dnc.engine.stg.actor;
+import dnc.engine.core.math;
+import dnc.engine.stg.data;
+
+namespace {
+using namespace engine::stg;
+namespace col = engine::collision;
+
+void check(bool ok, std::source_location where = std::source_location::current()) {
+  if (!ok) {
+    std::println("STG failure at line {}", where.line());
+    std::exit(1);
+  }
+}
+
+auto near(double a, double b) -> bool { return std::abs(a - b) < 1.e-10; }
+
+void movement() {
+  MotionWorld world;
+  MotionBody  body;
+  auto*       angle = body.angle_pattern();
+  angle->set_relative_object_id(12);
+  angle->set_speed_value(2);
+  angle->set_max_speed(3);
+  angle->set_acceleration(2);
+  angle->set_direction_angle(-5);
+  angle->set_angular_velocity(5);
+  body.bind(world, 10, true);
+  int  queries{};
+  auto resolve = [&](int id) -> MotionContext::Point {
+    check(id == 12);
+    ++queries;
+    return Position{0, 100};
+  };
+  MotionContext ctx{resolve};
+  body.step(ctx);
+  check(near(body.get_position_y(), 3) && near(body.get_direction_angle(), 90));
+  body.step(ctx);
+  check(body.speed_value() == 3 && near(body.get_direction_angle(), 95) && queries == 1);
+  MovePattern xy(&body, MoveKind::xy);
+  xy.set_speed_x(1);
+  xy.set_speed_y(-2);
+  xy.set_acceleration_x(3);
+  xy.set_acceleration_y(-4);
+  xy.set_max_speed_x(3);
+  xy.set_max_speed_y(-4);
+  body.set_pattern(xy);
+  auto x = body.get_position_x(), y = body.get_position_y();
+  body.step();
+  check(body.speed_value() == 5 && body.get_position_x() == x + 3 && body.get_position_y() == y - 4);
+  auto old = body.address();
+  body.detach();
+  check(!body.is_bound_to_slot() && world.movers[10] == nullptr && body.speed_value() == 5);
+  MotionBody replacement;
+  replacement.set_speed_value(4);
+  replacement.set_direction_angle(30);
+  replacement.bind(world, 10, true);
+  auto slot = replacement.address();
+  check(replacement.is_bound_to_slot() && slot.id == old.id && slot.generation != old.generation);
+  MovePattern keep(&replacement, MoveKind::angle);
+  keep.set_speed_value(no_change);
+  keep.set_direction_angle(no_change);
+  replacement.add_pattern(1, keep);
+  MovePattern linear(&replacement, MoveKind::xy);
+  linear.set_speed_x(no_change);
+  linear.set_speed_y(no_change);
+  replacement.add_pattern(2, linear);
+  replacement.step();
+  replacement.step();
+  check(replacement.speed_value() == 4 && replacement.get_direction_angle() == 30);
+  replacement.step();
+  check(replacement.get_pattern()->type_code() == MovePattern::TYPE_XY);
+  check(near(replacement.get_position_x(), 6 * std::sqrt(3.)) && near(replacement.get_position_y(), 6));
+  MotionBody moved(std::move(replacement));
+  check(world.movers[10] == &moved && !replacement.is_bound_to_slot());
+  moved.step();
+  check(near(moved.get_position_y(), 8));
+  auto const& fixed = std::as_const(moved);
+  check(near(fixed.get_position_y(), 8) && near(fixed.speed_value(), moved.speed_value()));
+  MovePattern detached;
+  detached.set_at_speed({12, 0}, 4);
+  detached.set_at_frame({12, 0}, 3);
+  detached.set_at_wait({12, 0}, {.weight = 2, .max_speed = 4});
+  check(detached.speed_value() == 0);
+  for (double invalid:
+       {0.,
+        -1.,
+        std::numeric_limits<double>::infinity(),
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::denorm_min(),
+        1.e20}) {
+    for (auto kind: {LineKind::speed, LineKind::frame, LineKind::weight}) {
+      MotionBody  target;
+      MovePattern invalid_line(&target, MoveKind::line);
+      if (kind == LineKind::speed) invalid_line.set_at_speed({12, 0}, invalid);
+      if (kind == LineKind::frame) invalid_line.set_at_frame({12, 0}, invalid);
+      if (kind == LineKind::weight) invalid_line.set_at_wait({12, 0}, {.weight = invalid, .max_speed = 3});
+      target.set_pattern(invalid_line);
+      target.step();
+      check(std::isfinite(target.get_position_x()) && std::isfinite(target.speed_value()));
+      if (!(invalid > 0) || !std::isfinite(invalid)) check(target.get_position_x() == 0 && target.speed_value() == 0);
+    }
+  }
+  for (auto type: {LineKind::speed, LineKind::frame, LineKind::weight}) {
+    MotionBody  line;
+    MovePattern p(&line, MoveKind::line);
+    if (type == LineKind::speed) p.set_at_speed({12, 0}, 4);
+    if (type == LineKind::frame) p.set_at_frame({12, 0}, 3);
+    if (type == LineKind::weight) p.set_at_wait({12, 0}, {.weight = 2, .max_speed = 4});
+    line.set_pattern(p);
+    line.step();
+    check(line.get_position_x() == 4);
+    line.step();
+    check(line.speed_value() == 4);
+    line.step();
+    if (type == LineKind::weight) {
+      check(line.get_position_x() == 10);
+      line.step();
+      line.step();
+      line.step();
+    }
+    check(line.speed_value() == 0);
+    line.step();
+    check(line.get_position_x() == (type == LineKind::weight ? 11.5 : 12));
+  }
+}
+
+void item_modes() {
+  bool          alive = true, attract = false;
+  auto          player  = []() -> MotionContext::Point { return Position{100, 0}; };
+  auto          live    = [&] { return alive; };
+  auto          collect = [&](unsigned) { return attract; };
+  MotionContext ctx{.player_position = player, .player_alive = live, .attracted = collect};
+  for (auto mode:
+       {ItemMoveKind::none,
+        ItemMoveKind::to_position_a,
+        ItemMoveKind::down,
+        ItemMoveKind::to_player,
+        ItemMoveKind::score}) {
+    MotionBody  body;
+    MovePattern p(&body, MoveKind::other);
+    p.set_item_move_type(mode);
+    p.set_to_position({32, 0});
+    body.set_pattern(p);
+    body.step(ctx);
+    switch (mode) {
+    case ItemMoveKind::none: check(body.get_position_x() == 0 && body.get_position_y() == 0); break;
+    case ItemMoveKind::to_position_a:
+      check(body.get_position_x() == 2);
+      for (int i = 1; i <= 60; ++i) body.step(ctx);
+      check(body.get_position_y() == 0);
+      body.step(ctx);
+      check(near(body.get_position_y(), 3.f / 60.f));
+      break;
+    case ItemMoveKind::down:
+      check(near(body.get_position_y(), 2.5));
+      attract = true;
+      body.step(ctx);
+      attract = false;
+      check(body.get_position_x() > 7.9);
+      break;
+    case ItemMoveKind::to_player:
+      check(body.get_position_x() == 8);
+      alive = false;
+      body.step(ctx);
+      alive = true;
+      check(body.get_position_x() == 8);
+      break;
+    case ItemMoveKind::score: check(near(body.get_position_y(), -1)); break;
+    }
+  }
+}
+
+void hits() {
+  HitShapes a, b;
+  a.circles.push_back({0, 0, 2});
+  b.circles.push_back({5, 0, 3});
+  check(IntersectionSpace::is_intersected(a, b));
+  b.clear();
+  b.lines.emplace_back(HitLine::Point{2, 0}, HitLine::Point{8, 0}, 1);
+  check(IntersectionSpace::is_intersected(b, a));
+  a.circles.front() = {5, 3, 2};
+  check(!IntersectionSpace::is_intersected(a, b) && !IntersectionSpace::is_intersected(b, b));
+  a.circles.front().y = std::nextafter(3., 0.);
+  check(IntersectionSpace::is_intersected(a, b));
+  IntersectionSpace space({640, 480});
+  auto              add = [&](unsigned id, col::TargetType type, std::uint8_t flags = 0) {
+    space.add(
+      TargetEntry{
+        HitCircle{90, 80, 5},
+        col::OwnerRef{id, 4, col::OwnerKind::legacy_slot, type, flags}
+    }
+    );
+  };
+  using enum col::TargetType;
+  add(1, player);
+  add(2, player_shot);
+  add(3, player_spell, col::erase_shot);
+  add(4, enemy, col::enemy_to_shot);
+  add(5, enemy, col::enemy_to_player);
+  add(6, enemy_shot);
+  check(space.points().empty() && space.target_count() == 8);
+  std::vector<unsigned> pairs;
+  auto                  hit = [&](auto first, auto second, TargetKind kind) {
+    check(first.generation == 4 && second.generation == 4);
+    check(kind==(second.id==6?TargetKind::enemy_shot:second.id==5?TargetKind::enemy_to_player:TargetKind::enemy_to_shot));
+    pairs.push_back(first.id * 10 + second.id);
+  };
+  auto run = [&] {
+    return space.check_target_list(engine::simd::Plan{}, hit, [](auto) { return true; }, [] { return 0; });
+  };
+  check(run().registrations == 8);
+  check(pairs == std::vector<unsigned>{15, 16, 24, 34, 36});
+  check(space.target_count() == 0 && space.points().size() == 1 && space.points()[0].id == 4);
+  check(run().registrations == 0 && space.points().empty() && pairs.size() == 5);
+}
+
+void tables() {
+  std::string_view const source = R"(#UserShotData
+// test table
+shot_image="./s.png"
+delay_color=(1,2,3)
+ShotData {
+ id=1 rect=(0,0,30,60) collision=4 collision=(2,-1,3)
+ render=MULTIPLY delay_render=ADD_ARGB alpha=98
+ angular_velocity=rand(-2.5,4) fixed_angle=true
+ AnimationData {
+ animation_data=(2,10,11,12,13)
+ animation_data=(3,20,21,22,23)
+ }
+}
+delay_rect=(2,3,4,5)
+ShotData /* two */ {id=3 rect=(0,0,30,60) angular_velocity=-1.5 delay_color=(4,5,6)}
+)";
+  ShotDataTable          shots;
+  int                    calls{};
+  auto                   resolve = [&](std::wstring const& image) {
+    ++calls;
+    check(image == L"assets/s.png");
+    return 0;
+  };
+  auto parse = [&](std::string_view bytes) { return parse_shot_data(bytes, L"assets/test.txt", shots, resolve); };
+  check(parse(source).has_value());
+  check(shots.entries.size() == 4 && !shots.entries[2] && shots.textures[0] == L"assets/s.png");
+  auto const one = shots.entries[1];
+  check(one->rect == RectI{0, 0, 30, 60} && one->delay_rect == RectI{2, 3, 4, 5} && one->delay_color == 0xff010203u);
+  check(
+    one->texture_index == 0
+    && one->render_blend == 4
+    && one->delay_render_blend == 3
+    && one->alpha == 98
+    && one->is_alpha_set
+  );
+  check(
+    one->collisions.size() == 2
+    && one->collisions[0].radius == 4
+    && one->collisions[1].dx == -1
+    && one->collisions[1].dy == 3
+  );
+  check(one->fixed_angle && one->angular_velocity_rand_min == -2.5 && one->angular_velocity_rand_max == 4);
+  check(
+    one->total_frames == 5 && one->rect_at(2).left == 10 && one->rect_at(3).left == 20 && one->rect_at(5).left == 10
+  );
+  auto const& three = *shots.entries[3];
+  check(three.collisions[0].radius == 7 && three.rect_at(100) == three.rect);
+  check(three.delay_color == 0xff040506u && three.angular_velocity == -1.5 && !three.is_alpha_set);
+  auto bad = parse("shot_image=\"./s.png\"\nShotData {id=1 rect=(1,2)}");
+  check(!bad && bad.error() == L"Invalid argument count" && shots.error_line == 2);
+  check(!parse("ShotData { id=1") && !parse("ShotData {id=3}") && calls == 1 && shots.entries[1] == one);
+  check(parse("shot_image=\"./s.png\"\nShotData {id=1 collision=6}").has_value());
+  check(
+    shots.entries[1] != one
+    && shots.entries[1]->delay_color == one->delay_color
+    && shots.entries[1]->delay_rect.left == -1
+  );
+  check(shots.entries[3].get() == &three);
+  check(parse(R"(shot_image="./s.png"
+ShotData {id=4 rect=(-3.9,+2.4,8e2,10) angular_velocity=rand(+1.25,-2.5e-1)}
+ShotData {id=5 rect=(-99999999999,0,99999999999,8) collision=2 angular_velocity=-4.5e-}
+)")
+          .has_value());
+  auto const& four = *shots.entries[4];
+  check(four.rect == RectI{-3, 2, 8, 10});
+  check(four.angular_velocity_rand_min == 1.25 && four.angular_velocity_rand_max == -.25);
+  auto const& five = *shots.entries[5];
+  check(five.rect.left == std::numeric_limits<int>::min() && five.rect.right == std::numeric_limits<int>::max());
+  check(five.angular_velocity == -4.5);
+  auto long_token =
+    std::string("shot_image=\"./s.png\"\nShotData {id=6 angular_velocity=1") + std::string(1200, '0') + "e-1200}";
+  check(parse(long_token).has_value() && shots.entries[6]->angular_velocity == 1.);
+  ItemDataTable          items;
+  std::string_view const text = R"(#UserItemData
+item_image="./../../img/file.png"
+ItemData {id=2 type=5 out=(1,2,3,4) rect=(1,1,20,20) render=ADD alpha=80
+AnimationData {animation_data=(1,1,2,3,4) animation_data=(3,5,6,7,8)}}
+ItemData {id=7}
+)";
+  check(parse_item_data(text, L"root/sub/defs.txt", items, [](auto const& path) {
+    check(path == L"root/sub/../../img/file.png");
+    return 0;
+  }).has_value());
+  auto const& item = *items.entries[2];
+  check(item.type_item == 5 && item.out_rect == RectI{1, 2, 3, 4} && item.render_blend == 2 && item.alpha == 80);
+  check(
+    item.rect_at(1).left == 1
+    && item.rect_at(2).left == 5
+    && item.rect_at(4).left == 1
+    && items.entries[7]->type_item == 7
+  );
+  check(!parse_item_data(text, L"defs.txt", items, [](auto const&) { return -1; }));
+  check(parse_item_data("item_image=\".\\a.png\"\nItemData {id=1}", L"root/sub/defs.txt", items, [](auto const& path) {
+    check(path == L"root/sub/a.png");
+    return 0;
+  }).has_value());
+  check(parse_item_data("item_image=\"dir./a.png\"\nItemData {id=1}", L"root/sub/defs.txt", items, [](auto const& path) {
+    check(path == L"dir./a.png");
+    return 0;
+  }).has_value());
+}
+
+void projectiles() {
+  using engine::math::Vec3;
+  engine::world::ShotColumns<Vec3, int> shots;
+  auto                                  r = shots.append({1, 0, 1, 0, 0, false});
+  ShotCore                              shot{shots, r};
+  MotionBody                            body;
+  body.set_speed_value(5);
+  shots.delay[r]   = 1;
+  shots.spin[r]    = 2.5;
+  shots.expiry[r]  = 10;
+  int     reserved = 0;
+  Removal result{};
+  auto    tick = [&] {
+    shot.advance(body, nullptr, {[&] { body.step(); }, [](int) { check(false); }, [&] { ++reserved; }, [&] {
+      result = shot.finish(true, [&] { return shot.geometry(body, nullptr).outside({0, 0, 5, 10}); });
+    }, [] { return false; }});
+  };
+  tick();
+  check(body.get_position_x() == 0 && shots.delay[r] == 0 && shots.angle[r].z == 2.5f && reserved == 0);
+  tick();
+  check(body.get_position_x() == 5 && shots.angle[r].z == 5 && reserved == 1 && result == Removal::none);
+  tick();
+  check(result == Removal::clip && shots.expiry[r] == 8);
+  shots.life[r] = 2;
+  shot.hit(col::TargetType::enemy, false, [] { check(false); }, [] { return false; });
+  check(shots.life[r] == 1);
+  shot.hit(col::TargetType::player, false, [] { check(false); }, [] { return false; });
+  check(shots.graze[r] == shots.interval[r]);
+  ShotDataEntry def;
+  def.collisions = {
+    {4, 2, 0},
+    {2, 0, 0}
+  };
+  HitShapes shapes;
+  shot.geometry(body, nullptr).targets(shapes, def, 0, false);
+  check(shapes.circles.size() == 2 && shapes.circles[0].y == 2 && shapes.circles[1].x == 10);
+
+  struct Entry {
+    unsigned id;
+  };
+
+  std::array<Entry, 4> list{
+    {{0}, {1}, {2}, {3}}
+  };
+  std::array<ShotLocation, 4> locations{
+    {{{3, 4}, 1, 1}, {{0, 0}, spell_resist, 1}, {{5, 1}, 1, 1}, {{0, 2}, 1, 0}}
+  };
+  std::vector<unsigned> ids;
+  auto                  resolve = [&](Entry e) { return &locations[e.id]; };
+  ShotArea{
+    1, {0, 0},
+     5, true
+  }
+    .visit(list, resolve, [&](auto id) { ids.push_back(id); });
+  check(ids == std::vector<unsigned>{0});
+  ids.clear();
+  ShotArea{
+    2, {0, 0},
+     5, false
+  }
+    .visit(list, resolve, [&](auto id) { ids.push_back(id); });
+  check(ids == std::vector<unsigned>{0, 1, 3});
+  check(
+    removal_mode(3) == Removal::immediate && removal_mode(4) == Removal::fade && removal_mode(5) == Removal::to_item
+  );
+  int rewards = 0;
+  shot.geometry(body, nullptr).convert(false, [](double x, double y) {
+    check(x == 10 && y == 0);
+  }, [&](double, double) { ++rewards; });
+  check(rewards == 1);
+  auto     line = shots.append({2, 0, 1, 0, 0, false}, Beam::straight);
+  ShotCore laser{shots, line};
+  auto     i     = shots.laser_row[line];
+  auto&    beams = shots.lasers;
+  beams.set_width(i, 16);
+  beams.set_length(i, 100);
+  beams.direction[i]  = 0;
+  beams.trim_start[i] = 7;
+  beams.trim_end[i]   = 12;
+  auto g              = laser.geometry(body, nullptr);
+  g.targets(shapes, def, 0, false);
+  check(shapes.lines.empty());
+  beams.growth[i] = 1;
+  g.targets(shapes, def, 0, false);
+  check(shapes.lines.size() == 1 && shapes.lines[0].x == 17 && shapes.lines[0].u == 98 && shapes.lines[0].width == 4);
+  shots.expiry[line] = 0;
+  check(laser.finish(true, [] { return false; }) == Removal::fade);
+  auto curve = shots.append({3, 0, 1, 0, 0, false}, Beam::curve);
+  auto index = shots.laser_row[curve];
+  beams.set_length(index, 4);
+  beams.set_width(index, 8);
+  engine::world::CurveHistory history;
+  ShotCore                    trail{shots, curve};
+  shots.delay[curve] = 2;
+  for (int j = 0; j < 10; ++j)
+    trail.advance(body, &history, {[&] { body.step(); }, [](int) {}, [] {}, [] {}, [] { return false; }});
+  check(history.size() == 4 && history[0].x == 60 && history[3].x == 45);
+  shapes.clear();
+  trail.geometry(body, &history).targets(shapes, def, 0, false);
+  check(shapes.lines.size() == 3);
+  QuadBatchBuilder batch;
+  def.rect = {0, 0, 8, 16};
+  ShotDraw draw{
+    {60, 0},
+    0, 0, {},
+    {1, 1, 1},
+    0xffffffffu, 1, 0, -1, 0, 0, 0, Beam::curve, beams, index, &history
+  };
+  draw.render(def, {64, 64}, engine::math::identity(), [&](int mode) {
+    check(mode == 3);
+    return &batch;
+  });
+  check(batch.vertices.size() == 18 && batch.vertices[1].position.x == batch.vertices[6].position.x);
+  batch.clear();
+  auto missing = trail.geometry(body, nullptr);
+  shapes.clear();
+  missing.targets(shapes, def, 0, false);
+  check(!missing.outside({}) && shapes.lines.empty());
+  auto never = [](double, double) { check(false); };
+  missing.convert(true, never, never);
+  trail.advance(body, nullptr, {[] { check(false); }, [](int) {}, [] {}, [] { check(false); }, [] { return false; }});
+  history.push(history[0], 4);
+  draw.render(def, {64, 64}, engine::math::identity(), [&](int) { return &batch; });
+  check(!batch.vertices.empty());
+  for (auto const& p: batch.vertices)
+    check(std::isfinite(p.position.x) && std::isfinite(p.position.y) && std::isfinite(p.position.z));
+  batch.clear();
+  draw.render(def, {0, 64}, engine::math::identity(), [&](int) { return &batch; });
+  batch.quad(def.rect, centered(def.rect), {16, 0}, 0, engine::math::identity());
+  check(batch.vertices.empty());
+  batch.quad(def.rect, centered(def.rect), {16, 32}, modulate(0x80402010u, .5, true), engine::math::identity());
+  auto& v = batch.vertices;
+  check(v.size() == 6 && v[0].position.x == -4.5f && v[0].position.y == -8.5f && v[0].diffuse_color == 0x40402010u);
+  check(v[1].texcoord.y == .5f && v[2].texcoord.x == .5f && modulate(0x80402010u, .5, false) == 0x40201008u);
+}
+
+void pickups() {
+  for (auto score: std::array<std::int64_t, 3>{0, -123, std::numeric_limits<std::int64_t>::min()}) {
+    int count{};
+    digits(score, {}, [&](Digit digit) {
+      ++count;
+      check(digit.src.left == 0 && digit.src.right == 35);
+    });
+    check(count == 1);
+  }
+  engine::world::ItemColumns<engine::math::Vec3, int> items;
+  auto                                                r = items.append({1, 0, point, 0, 0, false});
+  MotionBody                                          body;
+  body.set_position_x(3);
+  body.set_position_y(4);
+  Collection collection;
+
+  struct Entry {
+    int id;
+  };
+
+  std::vector<Entry> list{{1}};
+  int                taken = 0;
+  auto               work  = [&](bool normal) {
+    collection.work(
+      list,
+      {
+        {0, 0},
+        5, 0
+    },
+      items,
+      [&](Entry) { return std::optional{r}; },
+      [](Entry) { check(false); },
+      [&](int) { return &body; },
+      [&] { return normal; },
+      [&](int id) {
+      check(id == 1);
+      ++taken;
+    }
+    );
+  };
+  work(true);
+  check(taken == 1 && items.flags[r].attract);
+  work(false);
+  check(taken == 1 && !items.flags[r].attract);
+  check(
+    ItemFrame{
+      {-65, 0}
+  }
+      .outside({640, 480})
+    && !ItemFrame{{0, -100}}.outside({640, 480})
+  );
+  std::string log;
+  auto        collect = [&](Pickup p) {
+    p.collect({[&](auto) { log += 'p'; }, [&](auto value) {
+      check(value == 42);
+      log += 's';
+    }, [&](int, bool user) { log += user ? 'u' : 'e'; }, [&] { log += 'd'; }});
+  };
+  collect({bonus, false, false, 42});
+  collect({spell, false, false, 0});
+  collect({22, true, false, 42});
+  check(log == "psdedsud");
+  auto icon = item_icon(power_small, {0, -1});
+  check(icon.y == 6 && icon.scale == .75 && icon.color == 0xffd10000u);
+  ItemDataEntry def;
+  def.rect     = {1, 2, 11, 12};
+  def.out_rect = {4, 6, 10, 14};
+  def.alpha    = 128;
+  QuadBatchBuilder batch;
+  ItemDraw{
+    {20, -5},
+    {},
+    {2, 2, 1},
+    0, 0xffffffffu, 0, 1
+  }
+    .render(def, {16, 16}, engine::math::identity(), batch);
+  auto const& v = batch.vertices.front();
+  check(v.position.x == 16.5f && v.position.y == -.5f && v.texcoord.x == .25f && v.diffuse_color == 0x80ffffffu);
+}
+
+void actors() {
+  EnemyCore enemy{100, 50, 200};
+  using Hit = EnemyCore::Hit;
+  enemy.apply_hit(Hit::shot, 10);
+  enemy.apply_hit(Hit::spell_shot, 10);
+  enemy.apply_hit(Hit::spell, 10);
+  check(enemy.life == 55 && enemy.intersected_player_shot_count == 2);
+  enemy.add_life(-60);
+  check(enemy.dead() && enemy.life == 0);
+  BossSceneState<> scene;
+  auto             add = [&](unsigned group, double life) {
+    auto data      = std::make_unique<BossStepData>();
+    data->max_life = {life};
+    data->set_timer(2);
+    data->is_spell = true;
+    data->score    = 1000;
+    scene.add(group, std::move(data));
+  };
+  add(0, 20);
+  add(0, 60);
+  add(2, 50);
+  int loads = 0;
+  scene.load([&](auto const&) { return ++loads; });
+  check(loads == 3);
+  using enum BossEvent;
+  std::vector<BossEvent> events;
+  auto                   send   = [&](BossEvent e) { events.push_back(e); };
+  bool                   exists = true, done = false;
+  int                    starts = 0;
+  double                 hp{};
+  auto                   advance = [&] {
+    return scene.next(send, [&](auto const&, auto, double life) {
+      hp     = life;
+      exists = true;
+    }, [&](auto id) { check(id == ++starts); });
+  };
+  auto tick = [&] {
+    scene.work({send, [&] { hp = 0; }, [&] { return hp > 0; }, [&] { return exists; }}, advance, [&] { done = true; });
+  };
+  tick();
+  check(!done && events.empty() && !starts);
+  BossStepData invalid;
+  invalid.score = 123;
+  for (int timer: {-1, 0}) {
+    invalid.set_timer(timer);
+    check(invalid.current_score() == 0);
+  }
+  invalid.is_durable_spell = true;
+  check(invalid.current_score() == 123);
+  BossSceneState<> empty;
+  empty.add(0, std::make_unique<BossStepData>());
+  empty.steps[0][0]->max_life = {0, 0};
+  check(empty.rates() == std::vector<double>{0.});
+  check(advance() && hp == 20 && scene.maximum() == 80 && scene.remaining() == 2);
+  check(scene.rates() == std::vector<double>{.25, 1.});
+  hp = 0;
+  tick();
+  check(scene.active->current_score() == 500 && scene.active->ready && events.back() == gain);
+  check(scene.total([&] { return hp; }) == 60);
+  tick();
+  check(scene.index == 0);
+  exists = false;
+  tick();
+  check(hp == 60 && scene.index == 1);
+  tick();
+  tick();
+  check(hp == 0 && events.back() == timeout && scene.active->ready);
+  exists = false;
+  tick();
+  check(scene.is_last_step() && scene.step == 2);
+  scene.active->is_durable_spell = true;
+  tick();
+  tick();
+  check(scene.active->current_score() == 1000 && events.back() == gain);
+  exists = false;
+  tick();
+  check(done);
+  check(events == std::vector<BossEvent>{start, gain, end, start, timeout, end, start, timeout, gain, end});
+  PlayerCore player;
+  player.clip = {0, 0, 100, 100};
+  for (int dx = -1; dx <= 1; ++dx)
+    for (int dy = -1; dy <= 1; ++dy) {
+      auto   p     = player.move({50, 50}, {dx < 0, dx > 0, dy < 0, dy > 0, false});
+      double speed = dx && dy ? 4. / 1.41421356 : 4.;
+      check(p.x == 50 + dx * speed && p.y == 50 + dy * speed);
+    }
+  auto edge = player.move({0, 100}, {true, false, false, true, true});
+  check(edge.x == 0 && edge.y == 100);
+  PlayerStats stats;
+  bool        bomb     = false;
+  int         rebirths = 0, deaths = 0, hits = 0, targets = 0;
+  player.down_state_frame = 2;
+  auto frame              = [&] {
+    player.tick(stats, {[&](int) { ++hits; }, [] {}, [&] { return bomb; }, [&] {
+      if (player.can_cast()) {
+        player.accept_spell(stats);
+        player.invincibility_frame = 3;
+      }
+    }, [&] { ++targets; }, [] { return false; }, [&] { ++deaths; }, [](bool) {}, [] {}, [&] { ++rebirths; }});
+  };
+  player.hit_id = 1;
+  frame();
+  check(player.state == PlayerState::hit && player.countdown == 14);
+  bomb = true;
+  frame();
+  bomb = false;
+  check(
+    stats.rebirth_frame == 12
+    && stats.life == 2
+    && player.invincibility_frame == 2
+    && player.state == PlayerState::normal
+  );
+  frame();
+  frame();
+  check(!targets);
+  frame();
+  check(targets == 1);
+  stats.life          = 1;
+  stats.rebirth_frame = 1;
+  player.hit_id       = 3;
+  frame();
+  frame();
+  check(stats.life == 0 && player.state == PlayerState::down && player.countdown == 1);
+  frame();
+  check(player.state == PlayerState::normal && rebirths == 1);
+  player.hit_id = 4;
+  frame();
+  frame();
+  check(stats.life == -1 && player.state == PlayerState::end && deaths == 2 && hits == 3);
+  std::vector<double> radii;
+  PlayerCore::circles({0, 0}, 2., 9., [&](auto c, bool is_graze) {
+    check(is_graze == !radii.empty());
+    radii.push_back(c.r);
+  });
+  check(radii == std::vector<double>{2, 11});
+}
+
+void replay_codec() {
+  namespace fs = std::filesystem;
+  ReplayData data;
+  data.date = {2026, 3, 6, 4, 5, 6, 7, 890};
+  check(data.date.format() == L"2026/03/04 05:06");
+  data.comment        = L"字幕";
+  data.total_score    = 9876543210LL;
+  auto& stage         = data.stages[4];
+  stage.main_id       = L"Main";
+  stage.rand_seed     = -1;
+  stage.player_life   = 4.5;
+  stage.player_bombs  = 1.5;
+  stage.player_power  = 3.75;
+  stage.rebirth_frame = 9;
+  stage.start_score   = 512;
+  stage.graze         = 57;
+  stage.point         = 13;
+  stage.key_record    = {
+    {7, 0, 1},
+    {7, 1, 3}
+  };
+  check(stage.average_fps() == 0 && stage.fps_at(-1) == 0);
+  stage.fps = {59.5f, 60.f};
+  check(stage.average_fps() == 59.75 && stage.fps_at(0) == 59 && stage.fps_at(60) == 60);
+  data.stages[1].end_frame = 10;
+  auto raw                 = encode_replay(data);
+  check(raw.has_value());
+  auto result = decode_replay(*raw);
+  check(result && result->comment == data.comment && result->stages.begin()->first == 1);
+  check(result->stages.at(4).key_record.back().state == 3 && encode_replay(*result) == raw);
+  for (std::size_t n = 0; n < raw->size(); ++n) check(!decode_replay(std::span(*raw).first(n)));
+  StageState playback;
+  auto       player = playback.restore(result->stages.at(4));
+  check(player.life == 4.5 && player.spell == 1.5 && player.power == 3.75 && player.rebirth_frame == 9);
+  check(playback.score == 512 && playback.graze == 57 && playback.point == 13);
+  auto offset = [&](std::string_view key) {
+    auto found = std::ranges::search(*raw, std::as_bytes(std::span(key)));
+    check(!found.empty());
+    return std::size_t(found.end() - raw->begin());
+  };
+  auto damage = [&](std::size_t pos, int value) {
+    auto copy = *raw;
+    check(pos + 4 <= copy.size());
+    std::memcpy(copy.data() + pos, &value, 4);
+    check(!decode_replay(copy));
+  };
+  damage(6, std::numeric_limits<int>::max());
+  damage(11, -1);
+  damage(offset("comment"), 3);
+  damage(offset("version") + 4, 2);
+  damage(offset("stageIndexList") + 8, 1);
+  damage(offset("listFramePerSecond"), std::numeric_limits<int>::max());
+  damage(offset("recordKey"), -1);
+  auto copy = *raw;
+  copy.emplace_back();
+  check(!decode_replay(copy));
+  copy                       = *raw;
+  copy[offset("stage4") - 1] = std::byte{'1'};
+  check(!decode_replay(copy));
+  stage.key_record.back().state = 4;
+  check(!encode_replay(data));
+  stage.key_record.back().state = 3;
+  auto root = fs::temp_directory_path()
+            / ("dnc-stg-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  check(fs::create_directory(root));
+  ReplayCatalog catalog((root / "Example.txt").wstring());
+  check(catalog.path(0).empty() && catalog.path(1).ends_with(L"Example_replay01.dat"));
+  check(save_replay(catalog.path(1), data));
+  data.comment = L"replacement";
+  check(!save_replay(catalog.path(1), data, [](std::wstring const& path) {
+    check(load_replay(path).has_value());
+    return false;
+  }));
+  check(save_replay(catalog.path(100), data));
+  for (auto name: {L"1.dat", L"A.dat", L"z.DAT", L"0001.dat", L"3999999999.dat"})
+    check(save_replay(catalog.directory + catalog.prefix + name, data));
+  auto slots = catalog.scan();
+  check(slots.size() == 4 && slots.at(1).comment == L"字幕" && slots.at(100).comment == data.comment);
+  check(slots.at(101).path.ends_with(L"A.dat") && slots.at(102).path.ends_with(L"z.DAT"));
+  check(std::ranges::distance(fs::directory_iterator(catalog.directory)) == 7);
+  check(fs::remove_all(root) == 9);
+}
+
+void metadata() {
+  namespace fs = std::filesystem;
+  auto root    = fs::temp_directory_path()
+               / ("dnc-players-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  check(fs::create_directories(root / "nested"));
+  auto             file    = engine::io::File::create((root / "nested" / "player.dnh").wstring());
+  std::string_view fixture = "#TouhouDanmakufu[Player]";
+  check(file && file->write(0, std::as_bytes(std::span(fixture))) && file->close());
+  for (auto suffix: {L"", L"/", L"\\"}) {
+    auto players = find_players(root.wstring() + suffix);
+    check(players.size() == 1 && players.front().id == L"player");
+    check(fs::equivalent(players.front().path, root / "nested" / "player.dnh"));
+  }
+  check(fs::remove_all(root) == 3);
+  auto parse = [](std::string_view source, bool need = true) {
+    return parse_metadata({L"script/0123456789.dnh", {}, std::as_bytes(std::span(source)), need});
+  };
+  auto info = parse(R"(#ScriptVersion[2]
+#東方弾幕風[Package]
+// #Image["wrong"]
+#ID["1234567🌟9"] #Title["Game"] #Text["Body"]
+#Image["./../../a.png"] #BGM["bgm"] #System["sys"] #Background["bg"]
+#Player["a", "b"] #ScriptVersion[3])");
+  check(info && info->type == ScriptType::package && info->replay_name == L"1234567🌟");
+  check(
+    info->image == L"script/../../a.png"
+    && info->title == L"Game"
+    && info->text == L"Body"
+    && info->system == L"sys"
+    && info->background == L"bg"
+    && info->bgm == L"bgm"
+  );
+  check(info->players == std::vector<std::wstring>{L"a", L"b"});
+  auto defaults = parse("#Unknown[thing]", false);
+  check(
+    defaults
+    && defaults->id == L"0123456789"
+    && defaults->replay_name == L"01234567"
+    && defaults->type == ScriptType::unknown
+    && defaults->bgm == L"DEFAULT"
+  );
+  check(!parse("#ScriptVersion[2]"));
+  auto simple = parse(R"(#TouhouDanmakufu[Player] #Image["././test"] #ReplayName["R"])");
+  check(
+    simple && simple->type == ScriptType::player && simple->image == L"script/./test" && simple->replay_name == L"R"
+  );
+  auto broken = parse("\n\n#TouhouDanmakufu[Stage)");
+  check(!broken && broken.error().line == 3 && broken.error().message == L"Invalid script header");
+  check(!parse("#TouhouDanmakufu[???]", false));
+  auto unknown = parse("#TouhouDanmakufu[Other]");
+  check(unknown && unknown->type == ScriptType::single);
+  std::wstring script = L"#東方弾幕風[Stage] #Title[\"日本語\"]";
+  auto         sjis   = parse(engine::text::to_codepage(script, 932));
+  check(sjis && sjis->title == L"日本語" && sjis->type == ScriptType::stage);
+  script.insert(0, 1, L'\ufeff');
+  auto wide = parse_metadata({L"name.txt", {}, std::as_bytes(std::span(script))});
+  check(wide && wide->title == L"日本語");
+  check(
+    excluded_extension(L".dat")
+    && excluded_extension(L"jpg")
+    && !excluded_extension(L".jpg")
+    && !excluded_extension(L".PNG")
+  );
+  std::vector<std::wstring> names{L"./c", L"./a", L"b"};
+  auto                      paths = player_paths({L"C:/d/a.txt", L"D:/", names});
+  sort_players(paths, std::identity{});
+  check(paths == std::vector<std::wstring>{L"C:/d/a", L"C:/d/c", L"D:/b"});
+}
+
+void session_flow() {
+  using P = Phase;
+  using S = SystemStep;
+  using E = ExtensionStep;
+  PseudoSlowInformation slow;
+  for (int rate: {-1, 0, 1, 17, 30, 45, 59, 60, 100}) {
+    slow.add(rate, slow_owner::player, 2);
+    check(slow.fps() == std::clamp(rate, 1, 60));
+    int budget{};
+    for (int i = 0; i < 60; ++i) {
+      budget += slow.fps();
+      slow.next();
+      check(slow.valid(2) == (budget >= 60) && slow.valid(1));
+      budget %= 60;
+    }
+  }
+  slow.add(25, slow_owner::enemy, 2);
+  check(slow.fps() == 25);
+  slow.remove(slow_owner::enemy, 2);
+  check(slow.fps() == 60);
+  StageState state;
+  check(state.rect.half_width() == 192 && state.rect.half_height() == 224 && state.camera == 69);
+  std::vector<P> phases;
+  auto           record = [&](P p) { phases.emplace_back(p); };
+  state.work({}, record);
+  check(
+    state.frame == 1
+    && phases
+         == std::vector<P>{
+           P::observe,
+           P::keys,
+           P::system,
+           P::stage,
+           P::shot,
+           P::item,
+           P::move_player,
+           P::player,
+           P::objects,
+           P::enemies,
+           P::shots,
+           P::items,
+           P::enemy_hits,
+           P::shot_hits,
+           P::collisions,
+           P::finish_hits,
+           P::sample
+         }
+  );
+  phases.clear();
+  state.work({.retry = true}, record);
+  check(phases == std::vector<P>{P::retry});
+  state.work({.pause = true}, record);
+  check(phases.back() == P::pause);
+  state.paused = true;
+  state.work({.package = true}, record);
+  check(phases.back() == P::observe);
+  state.work({}, record);
+  check(phases.back() == P::pause_work);
+  state.render(record);
+  check(phases.back() == P::pause_render && state.frame == 1);
+  state.paused = false;
+  state.work({}, [&](P op) {
+    record(op);
+    if (op == P::player) state.ended = true;
+  });
+  check(phases.back() == P::player && state.frame == 1);
+  SystemState system;
+  system.start(true, [&](Scene s) { check(s == Scene::package && s == system.scene); });
+  system.enter_stage([&] { check(system.scene == Scene::stage); });
+  std::vector<S> order;
+  system.control(true, [&](S op) { order.emplace_back(op); }, [&] { return &state; }, [] { return true; });
+  check(
+    order == std::vector<S>{S::package, S::close, S::transition, S::finish, S::package_again}
+    && state.result == Result::down
+    && system.scene == Scene::package
+  );
+  system.enter_end(false, [] { return true; });
+  check(system.scene == Scene::end);
+  system.enter_save([&] { check(system.scene == Scene::end); });
+  check(system.scene == Scene::save);
+  std::vector<E> events;
+  auto           emit = [&](E op) { events.emplace_back(op); };
+  system.start_extension(Extension::save, nullptr, emit);
+  check(events == std::vector<E>{E::manager, E::script});
+  system.resolve_extension(Extension::save, nullptr, false, int(Choice::cancel), emit);
+  check(events[2] == E::go_end && events.back() == E::finalize);
+  events.clear();
+  system.start_extension(Extension::pause, &state, emit);
+  check(state.paused && events == std::vector<E>{E::enter, E::manager, E::transition, E::script});
+  system.resolve_extension(Extension::pause, &state, false, std::numeric_limits<double>::quiet_NaN(), emit);
+  check(state.paused && events.size() == 4);
+  system.resolve_extension(Extension::pause, &state, false, int(Choice::retry), emit);
+  check(!state.paused && system.retry && events.back() == E::leave);
+  system.reset_retry();
+  system.resolve_extension(Extension::end, &state, false, int(Choice::save), emit);
+  check(events[events.size() - 3] == E::go_save);
+  system.enter_end(true, [] {
+    check(false);
+    return true;
+  });
+  check(system.ended);
+  system.reset_retry();
+  system.invalid = {20, 79};
+  std::vector<PriorityRange> segments;
+  system.ranges(100, [&](auto range) { segments.emplace_back(range); });
+  check(segments.size() == 2 && segments.front().last == 19 && segments.back().first == 80);
+  std::vector<Layer> layers;
+  render_layers(state, {20, 80}, [&](Layer op, int) { layers.emplace_back(op); });
+  check(
+    layers.size() == 125
+    && layers.front() == Layer::enter
+    && layers[1] == Layer::stage
+    && layers[2] == Layer::package
+    && layers.back() == Layer::exit
+  );
+  int ticks{};
+  package_work([&] { ++ticks; }, [] { return true; });
+  check(ticks == 2);
+  PackageState<StageStart<int, int, int>, int, int> package;
+  package.initialize({.stage = 1});
+  package.finish([](auto const& prev) { return StageStart<int, int, int>{.stage = 2, .previous = prev.stage}; });
+  check(package.next.previous == 1 && package.retry_source().stage == 1);
+  std::vector<std::jthread> writers;
+  for (int i = 0; i < 4; ++i)
+    writers.emplace_back([&] {
+      for (int j = 0; j < 100; ++j) system.errors.push(L"x");
+    });
+  auto snapshot = system.errors.text();
+  check(snapshot.size() % 5 == 0);
+  writers.clear();
+  system.errors.push(L"Retry");
+  check(system.errors.pending() && system.errors.text().size() == 2000);
+  system.reset_retry();
+  check(!system.errors.pending() && system.errors.text().empty());
+}
+}  // namespace
+
+int main() {
+  movement();
+  item_modes();
+  hits();
+  tables();
+  projectiles();
+  pickups();
+  actors();
+  replay_codec();
+  metadata();
+  session_flow();
+  std::println("STG motion, collision, data, shots, items, actors, replay, metadata and session passed");
+}

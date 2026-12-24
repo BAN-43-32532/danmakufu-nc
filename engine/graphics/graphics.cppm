@@ -1,6 +1,6 @@
 export module dnc.engine.graphics;
 import std;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
 

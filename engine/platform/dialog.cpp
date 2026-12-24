@@ -9,8 +9,8 @@ module;
 module dnc.engine.platform;
 import std;
 import dnc.vendor.sdl;
-import dnc.engine.core.types;
-import dnc.engine.assets.unicode;
+import dnc.engine.core.type;
+import dnc.engine.asset.unicode;
 
 namespace engine::platform {
 namespace {

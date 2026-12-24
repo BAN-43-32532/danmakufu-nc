@@ -3,7 +3,7 @@ import std;
 import dnc.vendor.imgui;
 import dnc.vendor.sdl;
 export import dnc.engine.platform.config_ui;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 import dnc.engine.session.presentation;
 
 export namespace engine::imgui {

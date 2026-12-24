@@ -1,7 +1,7 @@
 module dnc.engine.session.render_session;
 import std;
 import dnc.engine.core.math;
-import dnc.engine.assets.text;
+import dnc.engine.asset.text;
 import dnc.engine.graphics;
 
 namespace engine::runtime {

@@ -1,6 +1,6 @@
 module dnc.engine.script;
 import std;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 
 namespace engine::script {
 namespace {

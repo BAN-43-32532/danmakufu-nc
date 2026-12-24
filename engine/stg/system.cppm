@@ -6,11 +6,11 @@ import dnc.engine.script.vm;
 export import dnc.engine.stg.replay;
 import dnc.engine.stg.metadata;
 import dnc.engine.core.utility;
-import dnc.engine.stg.actors;
+import dnc.engine.stg.actor;
 import dnc.engine.stg.controller;
 import dnc.engine.platform.input_map;
 
-// --- merged from engine/stg/records.cppm ---
+// --- merged from engine/stg/record.cppm ---
 
 export namespace engine::stg {
 class ReplayInformation: public ReplayHeader {

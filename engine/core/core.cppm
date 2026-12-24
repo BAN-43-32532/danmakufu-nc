@@ -1,7 +1,7 @@
 export module dnc.engine.core;
 import std;
 export import dnc.engine.audio;
-export import dnc.engine.core.jobs;
+export import dnc.engine.core.job;
 export import dnc.engine.core.vfs;
 export import dnc.engine.core.log;
 

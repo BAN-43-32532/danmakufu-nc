@@ -1,14 +1,14 @@
 file(GLOB_RECURSE engine_modules CONFIGURE_DEPENDS "engine/*.cppm")
 file(GLOB_RECURSE engine_sources CONFIGURE_DEPENDS "engine/*.cpp")
 list(FILTER engine_sources EXCLUDE REGEX "/core/log[.]cpp$|/simd/(scalar|sse2|sse41|avx2|avx512)_(logic|media)[.]cpp$|_(windows|linux|macos|web|posix)[.]cpp$")
-file(GLOB vendor_modules CONFIGURE_DEPENDS "third_party/wrappers/*.cppm")
+file(GLOB vendor_modules CONFIGURE_DEPENDS "third_party/wrapper/*.cppm")
 list(FILTER vendor_modules EXCLUDE REGEX "/spdlog[.]cppm$")
-file(GLOB bridges CONFIGURE_DEPENDS "third_party/wrappers/*.cpp")
+file(GLOB bridges CONFIGURE_DEPENDS "third_party/wrapper/*.cpp")
 list(FILTER bridges EXCLUDE REGEX "/(spdlog_bridge|sdl_main|config_file)[.]cpp$")
 
 add_library(dnc_engine STATIC ${engine_sources} ${bridges} ${dnc_platform_sources})
 add_dependencies(dnc_engine dnc_space_check)
-target_sources(dnc_engine PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrappers
+target_sources(dnc_engine PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrapper
     FILES ${engine_modules} ${vendor_modules})
 target_compile_definitions(dnc_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 # Only runtime consumers need the audio archives. The vendor module still needs their headers.
@@ -19,12 +19,12 @@ target_link_libraries(dnc_engine PUBLIC dnc_platform_defs dnc_checks
 set_property(SOURCE engine/platform/update.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     "DNC_ENGINE_VERSION=\"${PROJECT_VERSION}\"" "DNC_UPDATE_PUBLIC_KEY=\"${DNC_UPDATE_PUBLIC_KEY}\"")
 
-add_library(dnc_log STATIC engine/core/log.cpp third_party/wrappers/spdlog_bridge.cpp)
-target_sources(dnc_log PUBLIC FILE_SET CXX_MODULES FILES third_party/wrappers/spdlog.cppm)
+add_library(dnc_log STATIC engine/core/log.cpp third_party/wrapper/spdlog_bridge.cpp)
+target_sources(dnc_log PUBLIC FILE_SET CXX_MODULES FILES third_party/wrapper/spdlog.cppm)
 target_link_libraries(dnc_log PRIVATE dnc_engine spdlog)
 
 # GCC 16.2 hits Bad file data on dnc.engine.runtime.client.gcm without -fno-module-lazy.
-set_property(SOURCE tests/replay.cpp tests/components.cpp engine/stg/system.cppm engine/script/client.cppm engine/stg/records.cpp engine/stg/library.cpp
+set_property(SOURCE test/replay.cpp test/component.cpp engine/stg/system.cppm engine/script/client.cppm engine/stg/record.cpp engine/stg/library.cpp
  APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")
 
 file(GLOB signature_sources CONFIGURE_DEPENDS "engine/script/*.cpp" "engine/script/*.cppm"

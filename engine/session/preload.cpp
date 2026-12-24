@@ -1,7 +1,7 @@
 module dnc.engine.session.preload;
 import std;
 import dnc.vendor.sdl;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 
 namespace engine::preload {
 auto Queue::start(

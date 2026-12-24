@@ -2,8 +2,8 @@ export module dnc.engine.stg.game;
 import std;
 export import dnc.engine.session.dx;
 export import dnc.engine.stg.system;
-export import dnc.engine.stg.actors;
-export import dnc.engine.stg.shots;
+export import dnc.engine.stg.actor;
+export import dnc.engine.stg.shot;
 export import dnc.engine.stg.data;
 export import dnc.engine.stg.controller;
 import dnc.engine.audio.sound;
@@ -11,14 +11,14 @@ import dnc.engine.session.vfs_host;
 import dnc.engine.core.record;
 import dnc.engine.core.utility;
 import dnc.engine.sim.ecs;
-import dnc.engine.core.jobs;
+import dnc.engine.core.job;
 import dnc.engine.simd;
 import dnc.engine.script.vm;
 import dnc.engine.script.client;
 import dnc.engine.core.math;
 import dnc.engine.stg.metadata;
 import dnc.engine.session.render_session;
-import dnc.engine.session.render_types;
+import dnc.engine.session.render_type;
 import dnc.engine.core.vfs;
 
 export namespace engine::stg::game {

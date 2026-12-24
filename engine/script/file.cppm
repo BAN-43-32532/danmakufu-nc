@@ -1,7 +1,7 @@
 export module dnc.engine.script.file;
 import std;
-import dnc.engine.core.types;
-import dnc.engine.assets.unicode;
+import dnc.engine.core.type;
+import dnc.engine.asset.unicode;
 
 export namespace engine::text {
 enum class CodePage : std::uint16_t { system = 0, shift_jis = 932, utf8 = 65001, utf16_le = 1200, utf16_be = 1201 };

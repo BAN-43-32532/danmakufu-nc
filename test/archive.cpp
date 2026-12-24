@@ -1,0 +1,315 @@
+import std;
+import dnc.engine.core.archive;
+import dnc.engine.core.vfs;
+import dnc.engine.asset.unicode;
+import dnc.engine.graphics.imgui_host;
+import dnc.vendor.sdl;
+import dnc.vendor.imgui;
+import dnc.archive.view;
+
+namespace {
+namespace arc    = engine::archive;
+namespace fs     = std::filesystem;
+namespace labels = archive_app::labels;
+
+auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {
+  if (!ok) {
+    engine::io::diagnostic(std::format("Archive check failed at line {}\n", loc.line()));
+    std::terminate();
+  }
+}
+
+auto write(fs::path const& file, std::string_view data) -> void {
+  check(engine::io::directories(file.parent_path().native()));
+  check(engine::io::atomic_write(file.native(), std::as_bytes(std::span(data))).has_value());
+}
+
+auto read(fs::path const& file) -> std::vector<std::byte> {
+  auto data = engine::vfs::read_file_bytes(file.native());
+  check(data.has_value());
+  return std::move(*data);
+}
+
+auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> void {
+  auto dir  = root / std::format("tree-{}-{}", std::to_underlying(format), compressed);
+  dir      /= format == arc::Format::classic_cp936 ? L"简体龙" : L"弾幕風";
+  auto deep = dir;
+  for (int i = 0; i < 12; ++i) deep /= L"long_directory_name_012345";
+  write(dir / "empty.txt", {});
+  write(dir / "script.txt", std::string(10240, 'a'));
+  write(deep / "image.PNG", std::string(4096, 'p'));
+  std::vector<arc::PackInput> items;
+  std::size_t                 skipped{};
+  std::array                  paths{dir.native(), L"\\\\?\\" + dir.native()};
+  check(arc::collect_inputs(paths, items, &skipped).has_value() && items.size() == 3 && skipped == 3);
+  auto             path = (root / "sample.dat").native();
+  arc::PackOptions options{.format = format, .compress_table = compressed, .threads = 1};
+  arc::Progress    last;
+  auto             progress = [&](arc::Progress const& p) {
+    check(p.completed_bytes >= last.completed_bytes && p.completed_items >= last.completed_items);
+    last = p;
+  };
+  check(arc::pack(path, items, options, {}, progress).has_value());
+  check(last.completed_items == 3 && last.completed_bytes == 14336 && last.total_bytes == last.completed_bytes);
+  auto single     = read(path);
+  options.threads = 4;
+  check(arc::pack(path, items, options).has_value() && read(path) == single);
+  auto info = arc::inspect(path, format);
+  check(info && info->format == format && info->compressed_table == compressed && info->entries.size() == 3);
+  check(info->total_raw_bytes == 14336 && info->total_stored_bytes < 5000);
+  auto automatic = arc::inspect(path);
+  check(automatic && automatic->entries.size() == 3);
+  auto report = arc::verify(path, format);
+  check(report && report->checked_entries == items.size() && report->checked_bytes == 14336);
+  auto target = root / "out";
+  check(arc::unpack(path, target.native(), {}, {.format = format}).has_value());
+  auto                    vfs = engine::vfs::index_archive(path);
+  engine::vfs::FileSystem mounted;
+  auto                    result = mounted.mount(path);
+  check(result && *result && vfs && vfs->size() == items.size());
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    auto const& item  = items[i];
+    auto const& entry = info->entries[i];
+    check(entry.name == item.name && entry.directory == item.directory && entry.size == item.size);
+    check((entry.compression == arc::Compression::zlib) == (item.name == L"script.txt"));
+    auto original = read(item.source_path);
+    check(original == read(target / (item.directory + item.name)));
+    std::vector<std::byte> decoded(item.size);
+    check((*vfs)[i].read(decoded).has_value() && decoded == original);
+  }
+  check(!arc::unpack(path, target.native(), {}, {.format = format, .overwrite = false}));
+  std::array<std::size_t, 1> selected{1};
+  auto                       subset = dir.parent_path() / "selection";
+  check(arc::unpack(path, subset.native(), selected, {.format = format}).has_value());
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    auto file = subset / (items[i].directory + items[i].name);
+    check(fs::exists(engine::io::extended_path(file.native())) == (i == 1));
+  }
+  if (format != arc::Format::classic_utf16) check(!arc::inspect(path, arc::Format::classic_utf16));
+
+  // MinGW's recursive removal cannot enumerate directories past MAX_PATH.
+  // Remove the known deep leaves first, applying the extended prefix at each step.
+  auto cleanup = [](fs::path leaf, fs::path const& parent) {
+    while (leaf != parent) {
+      check(!leaf.empty() && leaf.has_relative_path());
+      check(fs::remove(engine::io::extended_path(leaf.native())));
+      leaf = leaf.parent_path();
+    }
+  };
+  auto relative = (deep / "image.PNG").lexically_relative(dir.parent_path());
+  cleanup(deep / "image.PNG", dir);
+  cleanup(target / relative, target / dir.filename());
+  cleanup(subset / relative, subset / dir.filename());
+}
+
+auto word(std::uint32_t n) -> std::string {
+  auto bytes = std::bit_cast<std::array<char, 4>>(n);
+  return {bytes.begin(), bytes.end()};
+}
+
+auto fixture(std::string const& dir, std::string const& name, bool duplicate = false) -> std::string {
+  auto field  = [](std::string const& text) { return word(static_cast<std::uint32_t>(text.size())) + text; };
+  auto body   = field(dir) + field(name) + word(1) + word(3) + word(3);
+  auto count  = duplicate ? 2u : 1u;
+  auto size   = static_cast<std::uint32_t>(body.size() + 4);
+  auto record = word(size) + body + word(20 + count * (4 + size));
+  return "ArchiveFile" + word(count) + std::string(5, '\0') + record + (duplicate ? record : "") + "abc";
+}
+
+auto failures(fs::path const& root) -> void {
+  auto path = (root / "bad.dat").native();
+  for (auto const& dir: {"../", "/", "C:/", "a\\b/", "a/../", "a//b/", "LPT1/", "bad./"}) {
+    write(path, fixture(dir, "escape.txt"));
+    check(!arc::inspect(path) && !arc::unpack(path, (root / "unsafe").native(), {}, {}));
+  }
+  for (std::string const& name: std::vector<std::string>{
+         ".", "..", "../escape.txt", "/x", "x:y", "a\\b", "NUL.txt", "COM1", "", std::string("a\0b", 3)
+       }) {
+    write(path, fixture("", name));
+    check(!arc::inspect(path));
+  }
+  write(path, fixture("", "same", true));
+  check(!arc::inspect(path));
+  write(path, fixture("", "woo.txt"));
+  check(arc::verify(path).has_value() && arc::unpack(path, (root / "woo").native(), {}, {}).has_value());
+  check(read(root / "woo" / "woo.txt") == std::vector{std::byte{'a'}, std::byte{'b'}, std::byte{'c'}});
+  auto source = root / "stage..01.dnh";
+  write(source, std::string(20000, 'Z'));
+  std::vector<arc::PackInput> items;
+  check(arc::collect_inputs(std::array{source.native()}, items).has_value());
+  check(!arc::pack(source.native(), items, {}));
+  auto alias = root / "alias.txt";
+  fs::create_hard_link(source, alias);
+  check(!arc::pack(alias.native(), items, {}) && fs::equivalent(source, alias));
+  check(!arc::pack(path, std::array{items.front(), items.front()}, {}));
+  check(!arc::pack(root.native(), items, {}));
+  check(arc::pack(path, items, {}).has_value());
+  auto info = arc::inspect(path);
+  check(info && info->entries[0].compression == arc::Compression::zlib);
+  std::wstring entry = L"stale";
+  check(arc::verify(path, {}, 2, {}, {}, &entry).has_value() && entry.empty());
+  check(arc::unpack(path, (root / "valid").native(), {}, {}).has_value());
+  check(read(root / "valid" / source.filename()) == read(source));
+  auto blocked = arc::unpack(path, (source / "blocked").native(), {}, {});
+  check(!blocked && blocked.error() == engine::error::write_failed);
+  auto saved = read(path);
+  for (bool truncate: {false, true}) {
+    auto data = saved;
+    if (truncate) data.pop_back();
+    else data.back() ^= std::byte{1};
+    check(engine::io::atomic_write(path, data).has_value());
+    auto damaged = arc::verify(path, {}, 2, {}, {}, &entry);
+    check(!damaged && damaged.error() == engine::error::invalid_stream);
+    check(truncate ? entry.empty() : entry == source.filename().native());
+    check(!arc::unpack(path, (root / "broken").native(), {}, {}));
+  }
+  check(arc::pack(path, items, {.compress_table = true}).has_value());
+  auto bad_index = read(path);
+  bad_index[20] ^= std::byte{1};
+  check(engine::io::atomic_write(path, bad_index).has_value() && !arc::inspect(path));
+  check(arc::pack(path, items, {}).has_value());
+  std::stop_source cancelled;
+  cancelled.request_stop();
+  entry        = L"stale";
+  auto stopped = arc::verify(path, {}, 1, cancelled.get_token(), {}, &entry);
+  check(!stopped && stopped.error() == engine::error::cancelled && entry.empty());
+  check(!arc::unpack(path, (root / "stopped").native(), {}, {}, cancelled.get_token()));
+  check(!fs::exists(root / "stopped"));
+  auto batch = std::vector<arc::PackInput>(8, items.front());
+  for (std::size_t i = 0; i < batch.size(); ++i) {
+    batch[i].directory = L"script/";
+    batch[i].name      = std::format(L"stage..{}.dnh", i);
+  }
+  check(arc::pack(path, batch, {.threads = 4}).has_value());
+  auto indexed = arc::inspect(path);
+  check(indexed && indexed->entries.size() == batch.size());
+  auto damaged                         = read(path);
+  damaged[indexed->entries[4].offset] ^= std::byte{1};
+  check(engine::io::atomic_write(path, damaged).has_value());
+  auto result = arc::verify(path, {}, 4, {}, {}, &entry);
+  check(!result && result.error() == engine::error::invalid_stream && entry == L"script/stage..4.dnh");
+  write(path, "keep");
+  auto             previous = read(path);
+  std::stop_source stop;
+  auto             cancel = [&](arc::Progress const& p) {
+    if (p.completed_items) stop.request_stop();
+  };
+  auto many = std::vector<arc::PackInput>(32, items.front());
+  for (std::size_t i = 0; i < many.size(); ++i) many[i].name = std::format(L"{}.txt", i);
+  check(!arc::pack(path, many, {.threads = 4}, stop.get_token(), cancel));
+  check(stop.stop_requested() && read(path) == previous);
+  items.front().size++;
+  check(!arc::pack(path, items, {}) && read(path) == previous);
+  items.front().size--;
+  items.front().name = L"NUL.bin";
+  check(!arc::pack(path, items, {}));
+  items.front().name = L"good";
+  items.front().size = 2147483648ull;
+  check(!arc::pack(path, items, {}));
+  for (auto const& file: fs::directory_iterator(root)) check(file.path().extension() != ".tmp");
+}
+
+auto command_line(fs::path const& root, fs::path const& exe) -> void {
+  auto run = [&](std::vector<std::string> args, int expected) {
+    auto                     program = archive_app::utf8(exe.native());
+    std::vector<char const*> argv{program.c_str()};
+    for (auto& arg: args) argv.push_back(arg.c_str());
+    argv.push_back(nullptr);
+    std::unique_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> child(
+      SDL_CreateProcess(argv.data(), true), SDL_DestroyProcess
+    );
+    check(bool(child));
+    int                                        code = -1;
+    std::size_t                                length{};
+    std::unique_ptr<void, decltype(&SDL_free)> data(SDL_ReadProcess(child.get(), &length, &code), SDL_free);
+    check(code == expected);
+    return length ? std::string(static_cast<char const*>(data.get()), length) : std::string{};
+  };
+  auto src  = root / "cli";
+  auto dest = root / "extracted";
+  auto dat  = (root / "cli.dat").string();
+  write(src / "empty.txt", {});
+  write(src / "sample.png", "abc");
+  check(run({"--help"}, 0).contains("--compress-table"));
+  run({"pack", dat, src.string(), "--level=13"}, 2);
+  run({"pack", dat, src.string(), "--format=auto"}, 2);
+  run({"list", dat, "--threads=2"}, 2);
+  run({"verify", dat, "--threads=-1"}, 2);
+  run({"verify", dat}, 1);
+  run({"pack", dat, src.string(), "--format=utf16", "--level=12", "--compress-table", "--threads=2"}, 0);
+  check(run({"list", dat}, 0) == "cli/empty.txt\t0\t0\traw\ncli/sample.png\t3\t0\traw\n");
+  run({"verify", dat, "--threads=1"}, 0);
+  run({"pack", dat, src.string(), "--format=cp932", "--compress-media"}, 0);
+  run({"verify", dat, "--format=cp932"}, 0);
+  run({"unpack", dat, dest.string(), "--no-overwrite"}, 0);
+  run({"unpack", dat, dest.string(), "--no-overwrite"}, 1);
+  check(read(dest / "cli" / "sample.png") == read(src / "sample.png"));
+}
+
+auto model_and_view(fs::path const& root) -> void {
+  for (auto const& text: labels::strings)
+    for (auto value: text) check(!value.empty() && engine::text::from_utf8(value).has_value());
+  archive_app::View view;
+  auto&             model = view.model;
+  auto              dir   = root / "inputs";
+  write(dir / "a.dat", "data");
+  write(dir / "b.txt", "b");
+  check(model.drop(std::array{dir.native()}) && model.sources.size() == 2);
+  model.sources[0].checked = false;
+  check(model.selected_inputs().size() == 1);
+  write(dir / "a.dat", "changed");
+  check(fs::remove(dir / "b.txt"));
+  write(dir / "c.txt", "c");
+  check(
+    model.rescan()
+    && model.sources.size() == 2
+    && model.sources[0].input.size == 7
+    && !model.sources[0].checked
+    && model.sources[1].checked
+  );
+  model.highlighted = 1;
+  model.remove();
+  check(model.rescan() && model.sources.size() == 1);
+  model.clear();
+  check(model.roots.empty() && model.sources.empty());
+  auto path = (root / "cli.dat").native();
+  check(model.drop(std::array{path}) && model.sources.size() == 1 && model.archive_path.empty());
+  model.browsing = true;
+  check(model.drop(std::array{path}) && model.visible.size() == 2);
+  check(archive_app::display_size(1023) == "1023 B");
+  check(archive_app::display_size(1536) == "1.5 KiB");
+  check(archive_app::display_size(1048576) == "1.00 MiB");
+  model.filter(".PnG");
+  model.select(true);
+  check(model.visible.size() == 1 && model.selected_indices() == std::vector<std::size_t>{1});
+  model.filter({});
+  model.select(false);
+  check(model.selected_indices().empty());
+  engine::imgui::Host host;
+  for (auto theme: {engine::config_ui::ThemeMode::light, engine::config_ui::ThemeMode::dark}) {
+    view.palette = engine::config_ui::palette_for(theme);
+    engine::imgui::apply_theme(theme, 1);
+    for (view.language = 0; view.language < 3; ++view.language)
+      for (bool browse: {false, true}) {
+        model.browsing = browse;
+        for (int frame = 0; frame < 2; ++frame) {
+          host.begin({600, 420, 1});
+          check(view.draw() == labels::ready);
+          gui::EndFrame();
+        }
+      }
+  }
+}
+}  // namespace
+
+auto main(int, char** argv) -> int {
+  auto root = fs::absolute(std::format("archive-test-{}", std::chrono::steady_clock::now().time_since_epoch().count()));
+  check(fs::create_directory(root));
+  for (auto format: {arc::Format::classic_utf16, arc::Format::classic_cp932, arc::Format::classic_cp936})
+    for (bool compressed: {false, true}) round_trip(root, format, compressed);
+  failures(root);
+  command_line(root, fs::path(argv[0]).parent_path() / "dnc_archive.exe");
+  model_and_view(root);
+  check(root.parent_path() == fs::current_path() && root.filename().string().starts_with("archive-test-"));
+  check(fs::remove_all(root) > 0);
+}

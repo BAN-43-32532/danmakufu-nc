@@ -1,12 +1,12 @@
 import std;
 import dnc.vendor.sdl;
 import dnc.vendor.imgui;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 import dnc.engine.core.utility;
 import dnc.engine.platform;
 import dnc.engine.graphics.imgui_host;
 import dnc.engine.core.config;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 import dnc.engine.session.presentation;
 import dnc.archive.cli;
 import dnc.archive.platform;

@@ -396,7 +396,7 @@ struct Logic {
     D       s0 = 1. + (k * (15. * k - 5. * 0x1p26)) * 0x1p-51;
     D       c0 = 1. + (k * (75. * k - 15. * 0x1p26)) * 0x1p-51;
     D       z2 = z * z, z3 = z * z2, z4 = z2 * z2;
-    // Estrin tails starting at r^7 and r^6. Error bounds in docs/ALGORITHMS.md.
+    // Estrin tails starting at r^7 and r^6. Error bounds in devlog/ALGORITHMS.md.
     D       st =
       ((-0x1.a01a01a01a01ap-13 + z * 0x1.71de3a556c734p-19) + z2 * (-0x1.ae64567f544e4p-26 + z * 0x1.6124613a86d09p-33))
       + z4

@@ -1,6 +1,6 @@
 module dnc.engine.session.render_session;
 import std;
-import dnc.engine.session.render_types;
+import dnc.engine.session.render_type;
 
 namespace engine::session {
 auto white_vertex() noexcept -> TransformedVertex {

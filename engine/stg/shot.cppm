@@ -1,0 +1,400 @@
+export module dnc.engine.stg.shot;
+import std;
+export import dnc.engine.stg.actor;
+export import dnc.engine.stg.data;
+export import dnc.engine.session.render_type;
+export import dnc.engine.sim.world;
+import dnc.engine.core.math;
+import dnc.engine.simd;
+
+// --- merged from engine/stg/shot.cppm ---
+
+export namespace engine::stg {
+using session::TransformedVertex;
+using world::Beam;
+using Color = session::PackedColor;
+
+struct TextureSize {
+  float width, height;
+};
+
+struct QuadBatchBuilder {
+  std::vector<TransformedVertex> vertices;
+  static constexpr std::size_t   limit = 65536;
+
+  void clear() { vertices.clear(); }
+
+  void append(std::array<TransformedVertex, 4> const&);
+  void quad(RectI src, RectI dest, TextureSize size, Color color, math::Mat4 const& matrix);
+};
+
+[[nodiscard]] auto centered(RectI src) -> RectI;
+[[nodiscard]] auto modulate(Color, double, bool alpha_only) -> Color;
+[[nodiscard]] auto sprite_rotation(math::Vec3 angles, double roll) -> math::Mat4;
+
+struct ShotDraw {
+  Position                   position;
+  double                     direction;
+  float                      z;
+  math::Vec3                 angle, scale;
+  Color                      color;
+  int                        age, delay, fade, blend, source_blend, delay_blend;
+  Beam                       form;
+  world::LaserColumns const& beams;
+  unsigned                   slot;
+  world::CurveHistory const* curve;
+  void
+  render(ShotDataEntry const&, TextureSize, math::Mat4 const&, std::function_ref<QuadBatchBuilder*(int)> batch) const;
+};
+
+inline constexpr double spell_resist = 256. * 256. * 256.;
+inline constexpr int    fade_frames  = 30;
+enum class Removal : std::uint8_t { none, clip, immediate, fade, to_item, faded };
+
+struct ShotCallbacks {
+  std::function_ref<void()>    move;
+  std::function_ref<void(int)> image;
+  std::function_ref<void()>    reserved;
+  std::function_ref<void()>    finish;
+  std::function_ref<bool()>    deleted;
+};
+
+struct ShotArea {
+  int      owner;
+  Position center;
+  double   radius;
+  bool     protect;
+
+  void visit(auto& entries, auto&& resolve, auto&& apply) const {
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+      auto shot = resolve(entries[i]);
+      if (!shot || (owner != 2 && owner != shot->owner) || (protect && shot->life == spell_resist)) continue;
+      auto dx = center.x - shot->position.x, dy = center.y - shot->position.y;
+      if (std::sqrt(dx * dx + dy * dy) <= radius) apply(entries[i].id);
+    }
+  }
+};
+
+struct ShotLocation {
+  Position position;
+  double   life;
+  int      owner;
+};
+
+void compact_shots(auto& entries, auto&& retain, auto&& release) {
+  std::size_t dst{};
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    auto e = entries[i];
+    if (!retain(e)) {
+      release(e);
+      continue;
+    }
+    if (i != dst) entries[dst] = e;
+    ++dst;
+  }
+  entries.resize(dst);
+}
+
+[[nodiscard]] auto removal_mode(int type) -> Removal;
+
+struct ShotGeometry {
+  Position                   pos;
+  double                     angle;
+  Beam                       form;
+  world::LaserColumns const& beams;
+  unsigned                   slot;
+  world::CurveHistory const* curve;
+  [[nodiscard]] auto         outside(RectI clip) const -> bool;
+  void                       targets(HitShapes&, ShotDataEntry const&, double spin, bool player_owned) const;
+  void                       convert(
+    bool                                    ready,
+    std::function_ref<void(double, double)> emit,
+    std::function_ref<void(double, double)> reward
+  ) const;
+};
+
+template<class Columns>
+struct ShotCore {
+  Columns& data;
+  unsigned row;
+
+  auto geometry(MotionBody& body, world::CurveHistory const* curve) const -> ShotGeometry {
+    return {
+      {body.get_position_x(), body.get_position_y()},
+      body.get_direction_angle(),
+      data.form(row),
+      data.lasers,
+      data.laser_row[row],
+      curve
+    };
+  }
+
+  void advance(MotionBody& body, world::CurveHistory* curve, ShotCallbacks cb) {
+    auto form = data.form(row);
+    if (form == Beam::curve && !curve) return;
+    auto& beams = data.lasers;
+    auto  i     = data.laser_row[row];
+    if (form == Beam::loose && !data.age[row]) {
+      beams.tail_x[i] = body.get_position_x();
+      beams.tail_y[i] = body.get_position_y();
+    }
+    if (!data.delay[row] || form == Beam::curve) cb.move();
+    if (form == Beam::curve) curve->push({body.get_position_x(), body.get_position_y()}, beams.length[i]);
+    else if (form == Beam::normal || form == Beam::straight) {
+      auto* p = body.get_pattern();
+      if (p && p->get_shot_data_id() != no_change && p->get_shot_data_id() != data.image[row])
+        cb.image(p->get_shot_data_id());
+    } else if (data.delay[row] <= 0) {
+      auto& x  = beams.tail_x[i];
+      auto& y  = beams.tail_y[i];
+      auto  dx = x - body.get_position_x(), dy = y - body.get_position_y();
+      if (std::sqrt(dx * dx + dy * dy) > beams.length[i]) {
+        auto d     = simd::sincos(body.get_direction_angle() * std::numbers::pi / 180);
+        auto speed = body.speed_value();
+        x         += speed * d.cosine;
+        y         += speed * d.sine;
+      }
+    }
+    if (!data.delay[row]) cb.reserved();
+    if (form == Beam::normal) data.advance(row);
+    else {
+      data.delay[row] = data.delay[row] > 0 ? data.delay[row] - 1 : 0;
+      if (form == Beam::straight && !data.delay[row]) beams.growth[i] = std::min(1., beams.growth[i] + .1);
+      ++data.age[row];
+      if (data.fade[row] >= 0) --data.fade[row];
+    }
+    cb.finish();
+    if (form != Beam::normal && !cb.deleted() && data.graze[row] > 0) --data.graze[row];
+  }
+
+  auto finish(bool clock, auto&& outside) -> Removal {
+    if (data.rules[row].clip && outside()) return Removal::clip;
+    if (data.life[row] <= 0) return Removal::immediate;
+    if (data.fade[row] == 0) return Removal::faded;
+    if (clock && !data.delay[row]) {
+      if (data.expiry[row] <= 0) return data.form(row) == Beam::straight ? Removal::fade : Removal::immediate;
+      --data.expiry[row];
+    }
+    return Removal::none;
+  }
+
+  void hit(collision::TargetType type, bool erase, auto&& convert, auto&& deleted) {
+    using enum collision::TargetType;
+    double damage = 0;
+    if (type == player && data.graze[row] <= 0) data.graze[row] = data.interval[row];
+    if ((type == player_spell || type == player_shot) && erase && data.life[row] != spell_resist) convert();
+    if ((type == enemy || type == enemy_shot) && data.form(row) == Beam::normal) damage = 1;
+    if (!deleted() && data.life[row] != spell_resist) data.life[row] = std::max(data.life[row] - damage, 0.);
+  }
+
+  void set_image(int id, auto&& lookup, auto&& random) {
+    if (data.form(row) != Beam::normal) {
+      data.image[row] = id;
+      return;
+    }
+    auto old        = lookup();
+    data.image[row] = id;
+    auto entry      = lookup();
+    if (!entry || entry == old) return;
+    if (data.spin[row] != 0) {
+      data.spin[row]    = 0;
+      data.angle[row].z = 0;
+    }
+    double low = entry->angular_velocity_rand_min, high = entry->angular_velocity_rand_max;
+    if (low != 0 || high != 0) data.spin[row] = random(low, high);
+  }
+};
+
+bool batch_shot(auto& data, unsigned r, MotionBody& body, world::ShotReservations* schedule, auto&& select) {
+  auto*      p       = body.get_pattern();
+  bool const delayed = data.delay[r] > 0, terminal = data.terminal(r);
+  if (
+    p->relative_pending()
+    || data.delay[r] < 0
+    || (!delayed && schedule && !schedule->empty())
+    || (p->get_shot_data_id() != no_change && p->get_shot_data_id() != data.image[r])
+    || !select(delayed, terminal)
+  )
+    return false;
+  if (!delayed) {
+    if (schedule) schedule->advance_empty();
+    body.advance_shot();
+  }
+  data.advance(r);
+  if (!data.delay[r] && !terminal) --data.expiry[r];
+  return true;
+}
+}  // namespace engine::stg
+
+// --- merged from engine/stg/item.cppm ---
+
+export namespace engine::stg {
+enum ItemType : int {
+  extra_life = -65536,
+  life_small,
+  spell,
+  spell_small,
+  power,
+  power_small,
+  point,
+  point_small,
+  score_popup,
+  bonus,
+  user_item = 0
+};
+
+struct ItemCallbacks {
+  std::function_ref<void(std::int64_t)> popup;
+  std::function_ref<void(std::int64_t)> score;
+  std::function_ref<void(int, bool)>    notify;
+  std::function_ref<void()>             erase;
+};
+
+struct Pickup {
+  int          type;
+  bool         user, show_score;
+  std::int64_t value;
+  void         collect(ItemCallbacks cb) const;
+};
+
+struct Collector {
+  Position player;
+  double   radius;
+  int      auto_collect_line;
+};
+
+struct Collection {
+  struct Circle {
+    Position center;
+    double   radius;
+  };
+
+  std::vector<Circle> circles;
+  std::set<int>       types;
+  bool                all{}, cancel{};
+  [[nodiscard]] auto  attracts(Collector const&, Position, int type) const -> bool;
+
+  void work(
+    auto&            entries,
+    Collector const& c,
+    auto&            items,
+    auto&&           current,
+    auto&&           release,
+    auto&&           movement,
+    auto&&           normal,
+    auto&&           collect
+  ) {
+    std::size_t dst{};
+    for (std::size_t src = 0; src < entries.size(); ++src) {
+      auto entry = entries[src];
+      auto row   = current(entry);
+      if (!row) {
+        release(entry);
+        continue;
+      }
+      entries[dst++] = entry;
+      auto*    mover = movement(entry.id);
+      Position p{mover->get_position_x(), mover->get_position_y()};
+      bool     active = normal();
+      auto     dx = c.player.x - p.x, dy = c.player.y - p.y;
+      if (active && std::sqrt(dx * dx + dy * dy) <= c.radius) {
+        collect(entry.id);
+        row = current(entry);
+        if (!row) continue;
+        mover = movement(entry.id);
+      }
+      auto& flags = items.flags[*row];
+      if (!active || cancel) {
+        if (flags.attract) mover->refresh();
+        flags.attract = false;
+      } else if (flags.permit && attracts(c, p, items.type[*row])) flags.attract = true;
+    }
+    entries.resize(dst);
+    circles.clear();
+    types.clear();
+    all = cancel = false;
+  }
+};
+
+struct ItemFrame {
+  Position           position;
+  [[nodiscard]] auto outside(TextureSize screen) const -> bool;
+};
+
+bool fade_item(auto& items, unsigned row) {
+  auto& ticks      = items.fade[row];
+  auto  alpha      = static_cast<unsigned>(255 - ticks * 8) & 255u;
+  items.color[row] = alpha * 0x01010101u;
+  return ticks++ > 30;
+}
+
+bool batch_item(auto& items, unsigned r, MotionBody& body, auto&& select, auto&& move) {
+  auto& flags = items.flags[r];
+  auto  kind  = items.type[r];
+  bool  score = !flags.user && kind == score_popup;
+  if (
+    body.get_pattern()->type_code() != MovePattern::TYPE_OTHER
+    || (!flags.user && kind == bonus)
+    || (score && items.fade[r] > 30)
+    || !select()
+  )
+    return false;
+  move();
+  if (score) fade_item(items, r);
+  if (flags.user) ++items.age[r];
+  return true;
+}
+
+void tick_item(
+  auto&       items,
+  unsigned    row,
+  MotionBody& mover,
+  auto&&      player,
+  auto&&      move,
+  auto&&      normal,
+  auto&&      collect,
+  auto&&      erase,
+  auto&&      clip
+) {
+  if (mover.get_pattern()->type_code() != MovePattern::TYPE_OTHER && items.flags[row].attract) {
+    auto target = player();
+    auto angle  = math::atan2(target.y - mover.get_position_y(), target.x - mover.get_position_x());
+    mover.set_speed_value(8);
+    mover.set_direction_angle(angle * 180 / std::numbers::pi);
+  }
+  move();
+  if (items.flags[row].user) ++items.age[row];
+  else if (items.type[row] == bonus && !normal()) {
+    collect();
+    return;
+  } else if (items.type[row] == score_popup && fade_item(items, row)) {
+    erase();
+    return;
+  }
+  clip();
+}
+
+struct ItemIcon {
+  RectI  src;
+  double scale, y;
+  Color  color;
+};
+
+[[nodiscard]] auto item_icon(int type, Position position) -> ItemIcon;
+
+struct Digit {
+  RectI  src;
+  double left, top, right, bottom;
+};
+
+void digits(std::int64_t score, Position pos, std::function_ref<void(Digit)> emit);
+
+struct ItemDraw {
+  Position   position;
+  math::Vec3 angle, scale;
+  float      z;
+  Color      color;
+  int        age, blend;
+  void       render(ItemDataEntry const&, TextureSize, math::Mat4 const&, QuadBatchBuilder&) const;
+};
+}  // namespace engine::stg

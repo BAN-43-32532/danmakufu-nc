@@ -1,7 +1,7 @@
 export module dnc.engine.sim.ecs;
 import std;
 export import dnc.engine.simd;
-export import dnc.engine.core.jobs;
+export import dnc.engine.core.job;
 
 // --- merged from engine/ecs/ecs.cppm ---
 

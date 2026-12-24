@@ -1,7 +1,7 @@
 module dnc.engine.stg.replay;
 import std;
-import dnc.engine.core.types;
-import dnc.engine.assets.unicode;
+import dnc.engine.core.type;
+import dnc.engine.asset.unicode;
 import dnc.engine.script;
 import dnc.engine.script.host;
 

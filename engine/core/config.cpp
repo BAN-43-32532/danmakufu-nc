@@ -3,11 +3,11 @@ module;
 #include <windows.h>
 module dnc.engine.core.config;
 import std;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 import dnc.engine.core.utility;
 import dnc.engine.core.record;
 import dnc.engine.graphics;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 
 namespace engine::config {
 using record::RecordBuffer;

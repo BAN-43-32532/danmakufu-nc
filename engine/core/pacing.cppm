@@ -1,6 +1,6 @@
 export module dnc.engine.core.pacing;
 import std;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 
 export namespace engine::pacing {
 struct PacingPolicy {

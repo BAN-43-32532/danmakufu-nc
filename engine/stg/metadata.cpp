@@ -1,8 +1,8 @@
 module dnc.engine.stg.metadata;
 import std;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 import dnc.engine.core.vfs;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 
 namespace engine::stg {
 namespace {

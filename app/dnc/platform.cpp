@@ -6,7 +6,7 @@ module;
 #include <mmsystem.h>
 module dnc.app.platform;
 import std;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 import dnc.engine.stg.replay;
 import dnc.engine.session.render_session;
 

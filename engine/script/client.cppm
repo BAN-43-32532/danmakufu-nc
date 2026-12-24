@@ -9,7 +9,7 @@ import dnc.engine.core.record;
 import dnc.engine.sim.world;
 import dnc.engine.session.vfs_host;
 import dnc.engine.script.native;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 import dnc.engine.core.runtime;
 
 // --- merged from engine/script/adapter.cppm ---

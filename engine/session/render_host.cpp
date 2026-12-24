@@ -1,6 +1,6 @@
 module dnc.engine.session.render_session;
 import std;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 
 namespace engine::runtime {
 auto skin_source() noexcept -> std::string_view {

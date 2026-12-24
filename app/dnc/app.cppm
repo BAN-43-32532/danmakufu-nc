@@ -1,12 +1,12 @@
 export module dnc.app;
-import dnc.app.diagnostics;
+import dnc.app.diagnostic;
 import dnc.app.platform;
 import dnc.vendor.sdl;
 import dnc.engine.stg.game;
 import std;
 import dnc.engine.session;
 import dnc.engine.core.config;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 import dnc.engine.core.runtime;
 import dnc.engine.core.utility;
 import dnc.engine.session.render_session;
@@ -14,7 +14,7 @@ import dnc.engine.session.vfs_host;
 import dnc.engine.session.input;
 import dnc.engine.audio.sound;
 import dnc.engine.core.math;
-import dnc.engine.assets.image;
+import dnc.engine.asset.image;
 import dnc.engine.core.vfs;
 import dnc.engine.simd;
 

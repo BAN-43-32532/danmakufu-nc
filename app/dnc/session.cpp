@@ -1,14 +1,14 @@
 module dnc.app;
 import std;
 import dnc.app.platform;
-import dnc.app.diagnostics;
+import dnc.app.diagnostic;
 import dnc.engine.stg.game;
 import dnc.engine.script.vm;
 import dnc.engine.session;
 import dnc.engine.session.render_session;
 import dnc.engine.core.utility;
 import dnc.vendor.sdl;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 import dnc.engine.platform;
 import dnc.engine.platform.config_ui;
 import dnc.engine.platform.update;

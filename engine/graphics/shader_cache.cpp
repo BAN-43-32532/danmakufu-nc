@@ -7,7 +7,7 @@ module;
 module dnc.engine.graphics.shader;
 import std;
 import dnc.engine.graphics.spirv;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 
 namespace engine::shader {
 namespace {

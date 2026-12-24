@@ -34,7 +34,7 @@ CPM checks out only the required nested dependencies of LLFIO, quickcpplib and O
 
 MinGW builds use the upstream option to exclude LLFIO mapped files. The archive reader keeps its Win32 read-only mapping. LLFIO headers are private to the static library and its bridge.
 
-The engine uses named modules without project headers. Third-party adapters live in `third_party/wrappers/`. The xsimd adapters generate a separate module for each instruction set and kernel type. This keeps the floating-point options of gameplay and media code independent.
+The engine uses named modules without project headers. Third-party adapters live in `third_party/wrapper/`. The xsimd adapters generate a separate module for each instruction set and kernel type. This keeps the floating-point options of gameplay and media code independent.
 
 ## License
 

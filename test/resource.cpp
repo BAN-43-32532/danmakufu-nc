@@ -1,0 +1,659 @@
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <version>
+#include <libdeflate.h>
+#include <windows.h>
+import std;
+import dnc.test.fixture;
+import dnc.engine.core;
+import dnc.engine.core.type;
+import dnc.engine.script.client;
+import dnc.engine.session.vfs_host;
+import dnc.engine.core.callback;
+import dnc.engine.asset.image;
+import dnc.engine.asset.mesh;
+import dnc.engine.asset.unicode;
+import dnc.engine.core.vfs;
+
+namespace {
+std::string contents(engine::runtime::ResourceReader& reader) {
+  std::string s(static_cast<std::size_t>(reader.size()), '\0');
+  if (reader.read(std::as_writable_bytes(std::span{s})) != s.size()) std::abort();
+  return s;
+}
+namespace fs = std::filesystem;
+using namespace engine;
+
+auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {
+  if (!ok) {
+    std::print(stderr, "resources check failed at {:d}\n", loc.line());
+    std::abort();
+  }
+}
+
+auto bytes(auto const& s) { return std::as_bytes(std::span(s.data(), s.size())); }
+
+auto put(fs::path const& path, std::string const& s) -> void { test_files::write(path, s); }
+
+auto word(std::uint32_t v) -> std::string { return {reinterpret_cast<char const*>(&v), 4}; }
+
+auto block(std::string const& s) -> std::string {
+  auto const n = static_cast<unsigned>(s.size());
+  check(n < 256);
+  auto const  sum = libdeflate_adler32(1, s.data(), n);
+  std::string z   = "\x78\x01\x01";
+  z              += static_cast<char>(n);
+  z              += '\0';
+  z              += static_cast<char>(~n);
+  z              += '\xff';
+  z              += s;
+  for (int i: {24, 16, 8, 0}) z += static_cast<char>(sum >> i);
+  return z;
+}
+
+auto archive(
+  bool             compressed,
+  bool             ansi   = false,
+  bool             mixed  = false,
+  std::string_view first  = "\x93\x8c",
+  std::string_view second = "\x93\x8c"
+) -> std::string {
+  auto const text = [](std::wstring_view w) {
+    auto encoded = word(static_cast<unsigned>(w.size()));
+    for (auto byte: std::as_bytes(std::span{w})) encoded.push_back(static_cast<char>(byte));
+    return encoded;
+  };
+  auto const legacy = [](std::string_view dir) { return word(3) + std::string(dir) + "/" + word(6) + "\x90\xbc.txt"; };
+  auto const a      = ansi ? legacy(first) : text(L"dir/") + text(L"A.txt");
+  auto const b      = ansi && !mixed ? legacy(second) : text(L"alt/") + text(L"A.txt");
+  auto const z      = block("packed");
+  auto const offset = static_cast<unsigned>(20 + a.size() + b.size() + 40 + (compressed ? 11 : 0));
+  auto       table  = word(static_cast<unsigned>(a.size()) + 16) + a + word(0) + word(3) + word(0) + word(offset);
+  table            += word(static_cast<unsigned>(b.size()) + 16)
+                    + b
+                    + word(1)
+                    + word(6)
+                    + word(static_cast<unsigned>(z.size()))
+                    + word(offset + 3);
+  if (compressed) table = block(table);
+  return "ArchiveFile"
+       + word(2)
+       + char(compressed)
+       + word(compressed ? static_cast<unsigned>(table.size()) : 0)
+       + table
+       + "raw"
+       + z;
+}
+
+auto verify(result<ByteSource> source, std::string const& expected) -> void {
+  check(source && source->size() == expected.size());
+  std::array<std::byte, 16> output{};
+  auto const                n = source->read(output);
+  check(
+    n == expected.size() && std::ranges::equal(std::span(output).first(n), bytes(expected)) && !source->read(output)
+  );
+  check(source->seek(1) && source->read(output) == n - 1 && !source->seek(n + 1));
+}
+
+auto extended_paths(fs::path const& root) -> void {
+  using io::extended_path;
+  check(extended_path({}).empty());
+  for (auto const* name: {LR"(\\?\C:\a/../b)", LR"(\\.\NUL)", L"NUL", L"short/../file.txt"})
+    check(extended_path(name) == name);
+  auto const part = std::wstring(118, L'x');
+  auto const short_name = L"C:/" + part + L"/" + part.substr(1);
+  check(short_name.size() == 239 && extended_path(short_name) == short_name);
+  auto const tail = part + L"\\" + part;
+  check(extended_path(L"C:/tmp/../" + part + L"/" + part) == LR"(\\?\C:\)" + tail);
+  check(extended_path(L"//server/share/" + part + L"/" + part) == LR"(\\?\UNC\server\share\)" + tail);
+  check(extended_path(L"C:/" + part + L"/" + part + L"/../../a") == L"C:/" + part + L"/" + part + L"/../../a");
+
+  auto dir = root;
+  while (dir.native().size() <= 270) dir /= L"deep-folder-0123456789";
+  check(io::directories(dir.native()));
+  auto const loose = (dir / "test.dnh").wstring();
+  auto const pack = (dir / "test.dat").wstring();
+  auto const entry = (dir / "alt/A.txt").wstring();
+  auto const logical = [](std::wstring_view name) { return !name.contains(LR"(\\?\)"); };
+  check(io::atomic_write(loose, bytes(std::string_view("abc"))).has_value());
+  check(!io::atomic_write(loose, {}, false, {}, [&](io::Path const& temp) {
+    check(logical(temp));
+    return false;
+  }));
+  {
+    auto out = io::File::append(loose);
+    check(out && out->write(3, bytes(std::string_view("def"))) && out->close());
+    check(io::file_size(loose) == 6);
+    auto in = io::File::reader(loose);
+    std::array<char, 6> buffer{};
+    check(in && in->read_exact(0, std::as_writable_bytes(std::span(buffer))) && in->close());
+    check(std::string_view(buffer) == "abcdef");
+  }
+  check(io::atomic_write(pack, bytes(archive(true))).has_value());
+  {
+    EngineContext core;
+    runtime::VfsHost files(dir.wstring() + L"\\");
+    files.bind(core.jobs, core.files, nullptr);
+    std::wstring conflict;
+    check(files.mount(pack, conflict).has_value() && files.mounted(pack));
+    verify(core.files.open(entry), "packed");
+    auto const resolved = core.files.resolve(entry);
+    check(resolved && logical(resolved->path));
+    runtime::IncludeBatch batch;
+    for (auto const& name: {loose, entry}) {
+      auto reader = files.resolve(name);
+      check(reader && logical(reader->backing()));
+      auto const input = files.include(name, runtime::ReadMode::raw, batch);
+      check(input && std::string_view(input->bytes) == (name == loose ? "abcdef" : "packed"));
+    }
+    check(!batch.archives.empty());
+    for (auto const& [name, id]: batch.archives) check(logical(name) && id.valid());
+    auto const listing = runtime::script_listing(dir.wstring() + L"\\", false);
+    check(listing.size() == 2 && std::ranges::contains(listing, loose) && std::ranges::contains(listing, pack));
+    check(std::ranges::all_of(listing, logical));
+    files.clear();
+  }
+  check(DeleteFileW(extended_path(loose).c_str()) && DeleteFileW(extended_path(pack).c_str()));
+  for (; dir != root; dir = dir.parent_path()) check(RemoveDirectoryW(extended_path(dir.native()).c_str()));
+}
+
+auto native_files(fs::path const& root) -> void {
+  auto const dir = root / L"資料" / L"中文";
+  check(vfs::create_directories(dir.native()));
+  auto const path  = dir / L"試験.dat";
+  auto const first = std::string("abcdef");
+  check(vfs::write_file_atomic(path.native(), bytes(first)));
+  auto slice = ByteSource::file(path.c_str(), {1, 4});
+  check(slice && !ByteSource::file(path.c_str(), {4, 3}));
+  slice.set_read_limit(1);
+  auto output = std::vector<std::byte>(6);
+  check(slice.read(output) == 4 && std::ranges::equal(std::span(output).first(4), bytes(first).subspan(1, 4)));
+  check(slice.seek(4) && !slice.read(output) && !slice.seek(5));
+  slice     = {};
+  auto lock = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  check(lock != INVALID_HANDLE_VALUE);
+  check(!vfs::write_file_atomic(path.native(), {}));
+  CloseHandle(lock);
+  auto const original = vfs::read_file_bytes(path.native(), first.size());
+  check(original && std::ranges::equal(*original, bytes(first)));
+  check(!vfs::read_file_bytes(path.native(), first.size() + 1));
+  check(vfs::write_file_atomic(path.native(), {}, false));
+  auto const empty = vfs::read_file_bytes(path.native());
+  check(empty && empty->empty());
+  check(std::ranges::distance(fs::directory_iterator(dir)) == 1);
+}
+
+auto archives(fs::path const& root) -> void {
+  EngineContext    core;
+  auto&            vfs = core.files;
+  runtime::VfsHost files;
+  files.bind(core.jobs, vfs, nullptr);
+  std::wstring conflict;
+  auto         mount = [&](std::wstring const& path, std::uint64_t* ticket = nullptr) {
+    return files.mount(path, conflict, ticket).has_value();
+  };
+  auto const  target = (root / "atomic.dat").wstring();
+  std::string first = "durable", second_write = "replaced";
+  check(engine::vfs::write_file_atomic(target, bytes(first)));
+  verify(vfs.open(target), first);
+  check(engine::vfs::write_file_atomic(target, bytes(second_write), false));
+  verify(vfs.open(target), second_write);
+  check(!engine::vfs::write_file_atomic(L"", bytes(first), false));
+  auto const raw = root / "dir/A.txt", packed = root / "alt/A.txt";
+  fs::create_directories(raw.parent_path());
+  for (bool compressed: {false, true}) {
+    auto const pack = root / "pack.dat", second = root / "second.dat";
+    put(pack, archive(compressed, true));
+    auto entries = vfs::index_archive(pack.wstring());
+    check(entries && entries->size() == 2);
+    for (auto const& entry: *entries) {
+      check(entry.directory == L"東/" && entry.name == L"西.txt");
+      auto                   expected = entry.compressed ? std::string("packed") : std::string("raw");
+      std::vector<std::byte> decoded(expected.size());
+      check(entry.read(decoded) && std::ranges::equal(decoded, bytes(expected)));
+    }
+    check(mount(pack.wstring()) && files.narrow_archives_only());
+    put(second, archive(compressed));
+    check(mount(second.wstring()) && !files.narrow_archives_only());
+    files.unmount(second.wstring());
+    check(files.narrow_archives_only());
+    files.unmount(pack.wstring());
+    check(!files.narrow_archives_only());
+    put(pack, archive(compressed, true, true));
+    check(!vfs::index_archive(pack.wstring()));
+    auto damaged = archive(compressed, true);
+    damaged[20]  = char(127);
+    put(pack, damaged);
+    check(!vfs::index_archive(pack.wstring()));
+    auto data = archive(compressed);
+    put(pack, data);
+    put(second, data);
+    auto const    path    = pack.wstring();
+    auto const    alias   = (root / "." / "pack.dat").wstring();
+    auto const    initial = files.epoch();
+    std::uint64_t version{};
+    check(!files.mounted(path) && mount(path, &version));
+    check(version > initial && files.epoch() == version && files.mounted(path));
+    check(mount(path) && mount(alias));
+    check(files.epoch() == version && files.mounted(alias));
+    check(!vfs.mount(second.wstring()));
+    check(!vfs.open((root / "alt/a.txt").wstring()));
+    auto const entry = vfs.resolve(raw.wstring());
+    check(entry && !entry->compressed && entry->offset > 0);
+    verify(vfs.open(raw.wstring()), "raw");
+    verify(vfs.open(packed.wstring()), "packed");
+    auto reader = files.resolve(packed.wstring());
+    check(reader && reader->open() && reader->compressed() && contents(*reader) == "packed");
+    reader->close();
+    put(raw, "loose");
+    verify(vfs.open(raw.wstring()), "loose");
+    fs::remove(raw);
+    auto held = vfs.open(raw.wstring());
+    files.unmount(pack.wstring());
+    check(!files.mounted(pack.wstring()));
+    verify(std::move(held), "raw");
+    check(!vfs.open(raw.wstring()));
+    check(files.epoch() > version && !files.mounted(path) && !files.mounted(alias));
+    check(mount(alias, &version) && files.mounted(alias));
+    verify(vfs.open(raw.wstring()), "raw");
+    files.clear();
+    check(files.epoch() > version && !files.mounted(alias) && !vfs.open(raw.wstring()));
+    data.back() ^= 1;
+    put(pack, data);
+    check(vfs.mount(pack.wstring()).value_or(false) && !vfs.open(packed.wstring()));
+    check(!vfs.mount((pack.parent_path() / L"." / pack.filename()).wstring()).value_or(true));
+    vfs.clear();
+    put(pack, data.substr(0, 26));
+    check(!vfs.mount(pack.wstring()));
+  }
+  auto const unc = vfs::split_path(L"\\\\server\\share\\目录\\test.png");
+  check(unc.drive == L"\\\\server\\share" && unc.dir == L"\\目录\\" && unc.name == L"test" && unc.ext == L".png");
+  check(vfs::canonicalize_path(L"C:/中文/a/../b/./c.dnh") == L"C:\\中文\\b\\c.dnh");
+  {
+    auto const prev = text::script_codepage();
+    text::set_script_codepage("cp936");
+    auto const gbk_pack  = root / "gbk_pack.dat";
+    auto const gbk_entry = word(3) + "\xd6\xd0/" + word(6) + "\xce\xc4.txt";
+    auto const gbk_off   = static_cast<unsigned>(40 + gbk_entry.size());
+    auto const gbk_tbl   = word(static_cast<unsigned>(gbk_entry.size()) + 16) + gbk_entry + word(0) + word(3) + word(0)
+                         + word(gbk_off);
+    put(gbk_pack, "ArchiveFile" + word(1) + '\0' + word(0) + gbk_tbl + "ok!");
+    auto const gbk_entries = vfs::index_archive(gbk_pack.wstring());
+    check(
+      gbk_entries && gbk_entries->size() == 1 && (*gbk_entries)[0].directory == L"中/"
+      && (*gbk_entries)[0].name == L"文.txt"
+    );
+    text::set_script_codepage("auto");
+    auto const ambiguous = vfs::index_archive(gbk_pack.wstring());
+    check(ambiguous && ambiguous->at(0).directory == L"ﾖﾐ/");
+    for (bool compressed: {false, true}) {
+      put(gbk_pack, archive(compressed, true, false, "\xd6\xd0", "\xc1\xfa"));
+      auto const detected = vfs::index_archive(gbk_pack.wstring());
+      check(
+        detected && detected->size() == 2 && (*detected)[0].directory == L"中/" && (*detected)[1].directory == L"龙/"
+      );
+      text::set_script_codepage("cp932");
+      check(!vfs::index_archive(gbk_pack.wstring()));
+      text::set_script_codepage("auto");
+      put(gbk_pack, archive(compressed, true, false, "\x81\x30", "\xc1\xfa"));
+      check(!vfs::index_archive(gbk_pack.wstring()));
+    }
+    text::set_script_codepage(
+      prev == text::CodepagePreference::cp936 ? "cp936" : prev == text::CodepagePreference::cp932 ? "cp932" : "auto"
+    );
+  }
+  {
+    auto const dup = root / "dup_slash.dat";
+    put(dup, archive(false));
+    check(mount(dup.wstring()));
+    auto const mixed_root = L"C:\\MOD\\";
+    verify(vfs.open(L"c:/mod/alt/A.txt", mixed_root), "packed");
+    vfs.clear();
+  }
+  auto const file = root / "woo.txt", pack = root / "writer.dat";
+  put(file, "writer");
+  for (bool compressed: {true, false}) {
+    auto        field = std::wstring_view(L"woo.txt");
+    std::string meta  = word(0) + word(7);
+    for (auto b: std::as_bytes(std::span(field))) meta.push_back(static_cast<char>(b));
+    auto payload = compressed ? block("writer") : std::string("writer");
+    put(
+      pack,
+      "ArchiveFile"
+        + word(1)
+        + '\0'
+        + word(0)
+        + word(static_cast<unsigned>(meta.size() + 16))
+        + meta
+        + word(compressed)
+        + word(6)
+        + word(compressed ? static_cast<unsigned>(payload.size()) : 0)
+        + word(static_cast<unsigned>(40 + meta.size()))
+        + payload
+    );
+    check(mount(pack.wstring()));
+    verify(vfs.open((root / "elsewhere/woo.txt").wstring()), "writer");
+    auto reader = files.resolve((root / "elsewhere/woo.txt").wstring());
+    check(reader && reader->open() && contents(*reader) == "writer");
+    reader->close();
+    vfs.clear();
+  }
+}
+
+auto models() -> void {
+  std::string const src   = R"(Metasequoia Document
+Material 1 {
+ "test" col(1 0.5 0 1) dif(0.5) amb(1) spc(1) emi(1) power(3) tex("a.png") bump("b.png")
+}
+Object "visible" {
+ visible 15
+ vertex 4 {
+ 0 0 2
+ 1 0 2
+ 1 1 2
+ 0 1 2
+ }
+ face 3 {
+ 6 V(0 1 2 3 0 1) M(0)
+ 4 V(0 1 2 3) M(0) UV(0 0 1 0 1 1 0 1)
+ 3 V(0 1 2) M(0)
+ }
+}
+Object "hidden" {
+ visible 0
+ vertex 1 {
+ 0 0 0
+ }
+ face 1 {
+ 3 V(0 0 0) M(0)
+ }
+}
+)";
+  auto const        model = mesh::parse_mqo(bytes(src));
+  check(model && model->batches.size() == 1 && model->materials.size() == 1);
+  auto const& m = model->materials.front();
+  check(m.texture == L"a.png" && m.name == L"b.png" && m.surface.diffuse.g == .25f && m.surface.power == 3);
+  auto const& v = model->batches.front().vertices;
+  check(
+    v.size() == 15
+    && v[0].position.z == -2
+    && v[0].normal.z == 1
+    && v[3].uv.x == 1
+    && v[4].uv.y == 1
+    && v[5].uv.x == 0
+    && v[8].position.y == 1
+  );
+  for (auto const& zero: std::span(v).subspan(9))
+    check(zero.position == math::Vec3{} && zero.normal == math::Vec3{} && zero.uv == math::Vec2{});
+  auto const wide = std::wstring(L"\ufeff") + std::wstring(src.begin(), src.end());
+  check(mesh::parse_mqo(bytes(wide)).has_value());
+  for (auto const* path: {"\x93\x8c.png", "\xe6\x9d\xb1.png"}) {
+    auto copy = src;
+    copy.replace(copy.find("a.png"), 5, path);
+    auto const decoded = mesh::parse_mqo(bytes(copy));
+    check(decoded && decoded->materials[0].texture == L"東.png");
+  }
+  {
+    auto const prev = text::script_codepage();
+    text::set_script_codepage("cp936");
+    auto copy = src;
+    copy.replace(copy.find("a.png"), 5, "\xd6\xd0\xce\xc4.png");
+    auto const decoded = mesh::parse_mqo(bytes(copy));
+    text::set_script_codepage(
+      prev == text::CodepagePreference::cp936 ? "cp936" : prev == text::CodepagePreference::cp932 ? "cp932" : "auto"
+    );
+    check(decoded && decoded->materials[0].texture == L"中文.png");
+  }
+  auto bad = src;
+  bad.replace(bad.find("0 1 2)"), 5, "0 1 9");
+  check(!mesh::parse_mqo(bytes(bad)) && !mesh::parse_mqo({}));
+
+  std::string const skipped_blocks = R"(Metasequoia Document
+BackImage {}
+Attr "quoted { brace"
+Material 1 {
+ "m" col(1 1 1 1)
+}
+Object "single_line_blocks" {
+ visible 15
+ empty {}
+ note "quoted } and {"
+ extra {
+  inline_sub { 1 2 }
+  label "ignore } brace"
+ }
+ vertex 3 {
+  0 0 0
+  1 0 0
+  0 1 0
+ }
+ face 1 {
+  3 V(0 1 2) M(0)
+ }
+}
+)";
+  auto const        skipped_model  = mesh::parse_mqo(bytes(skipped_blocks));
+  check(skipped_model && skipped_model->batches.size() == 1 && skipped_model->batches[0].vertices.size() == 3);
+}
+
+using PngBytes = std::vector<std::uint8_t>;
+
+auto png_stream(unsigned width, unsigned height, unsigned stride, PngBytes const& rows) -> PngBytes {
+  auto const append32 = [](PngBytes& out, std::uint32_t x) {
+    for (int shift: {24, 16, 8, 0}) out.push_back(static_cast<std::uint8_t>(x >> shift));
+  };
+  PngBytes   png{137, 80, 78, 71, 13, 10, 26, 10};
+  auto const chunk = [&](std::string_view tag, PngBytes const& payload) {
+    append32(png, static_cast<std::uint32_t>(payload.size()));
+    auto const start = png.size();
+    png.insert(png.end(), tag.begin(), tag.end());
+    png.insert(png.end(), payload.begin(), payload.end());
+    append32(png, libdeflate_crc32(0, png.data() + start, png.size() - start));
+  };
+  constexpr std::uint8_t types[]{0, 4, 2, 6};
+  PngBytes               header;
+  append32(header, width);
+  append32(header, height);
+  header.insert(header.end(), {8, types[stride - 1], 0, 0, 0});
+  chunk("IHDR", header);
+
+  // Emit stored DEFLATE blocks with zlib checksums.
+  PngBytes encoded{0x78, 1};
+  for (std::size_t pos = 0; pos < rows.size();) {
+    auto const n = std::min(65535uz, rows.size() - pos);
+    encoded.push_back(pos + n == rows.size());
+    for (auto len: {n, ~n}) {
+      encoded.push_back(static_cast<std::uint8_t>(len));
+      encoded.push_back(static_cast<std::uint8_t>(len >> 8));
+    }
+    encoded.insert(encoded.end(), rows.data() + pos, rows.data() + pos + n);
+    pos += n;
+  }
+  append32(encoded, libdeflate_adler32(1, rows.data(), rows.size()));
+  chunk("IDAT", encoded);
+  chunk("IEND", {});
+  return png;
+}
+
+auto check_png(unsigned width, unsigned height, unsigned stride, int filter) -> void {
+  constexpr std::uint8_t edges[]{0, 1, 127, 128, 254, 255};
+  auto const             pitch = width * stride;
+  PngBytes               pixels(pitch * height);
+  std::uint32_t          seed = 0x81462573;
+  for (std::size_t i = 0; i < pixels.size(); ++i) {
+    seed      = seed * 1664525u + 1013904223u;
+    pixels[i] = i % 13 < 6 ? edges[i % 13] : static_cast<std::uint8_t>(seed >> 24);
+  }
+
+  // Forward-filter the original samples using the scalar PNG predictor.
+  PngBytes rows, expected;
+  rows.reserve((pitch + 1uz) * height);
+  expected.reserve(4uz * width * height);
+  for (unsigned y = 0; y < height; ++y) {
+    int const mode = filter < 0 ? static_cast<int>(y % 5) : filter;
+    rows.push_back(static_cast<std::uint8_t>(mode));
+    auto const* row = pixels.data() + y * pitch;
+    auto const* up  = y ? row - pitch : nullptr;
+    for (unsigned i = 0; i < pitch; ++i) {
+      int const a = i >= stride ? row[i - stride] : 0;
+      int const b = up ? up[i] : 0;
+      int const c = up && i >= stride ? up[i - stride] : 0;
+      int       pred{};
+      if (mode == 1) pred = a;
+      if (mode == 2) pred = b;
+      if (mode == 3) pred = (a + b) >> 1;
+      if (mode == 4) {
+        int const p  = a + b - c;
+        int const da = std::abs(p - a), db = std::abs(p - b), dc = std::abs(p - c);
+        pred = da <= db && da <= dc ? a : db <= dc ? b : c;
+      }
+      rows.push_back(static_cast<std::uint8_t>(row[i] - pred));
+    }
+    for (unsigned i = 0; i < pitch; i += stride) {
+      expected.push_back(row[i]);
+      expected.push_back(stride < 3 ? row[i] : row[i + 1]);
+      expected.push_back(stride < 3 ? row[i] : row[i + 2]);
+      expected.push_back(stride % 2 ? 255 : row[i + stride - 1]);
+    }
+  }
+
+  auto const png     = png_stream(width, height, stride, rows);
+  auto const start   = std::chrono::steady_clock::now();
+  auto const decoded = image::decode(bytes(png));
+  auto const elapsed = std::chrono::steady_clock::now() - start;
+  if (!decoded || decoded->width != width || decoded->height != height || decoded->rgba != expected) {
+    std::print(stderr, "PNG {:d}x{:d} stride={:d} filter={:d} failed\n", width, height, stride, filter);
+    check(false);
+  }
+  if (filter < 0)
+    std::print(
+      "PNG {:d}x{:d} mixed RGBA8 decode {:.4f} ms\n",
+      width,
+      height,
+      std::chrono::duration<double, std::milli>(elapsed).count()
+    );
+}
+
+auto png_filters() -> void {
+  for (int filter = 0; filter <= 4; ++filter)
+    for (unsigned stride = 1; stride <= 4; ++stride)
+      for (unsigned width: {1u, 2u, 3u, 4u, 5u, 15u, 16u, 17u, 63u, 64u, 65u}) check_png(width, 17, stride, filter);
+  check_png(1024, 1024, 4, -1);
+}
+
+auto dds_bc3() -> void {
+  std::vector<std::uint8_t> data(128 + 32);
+  auto set = [&](unsigned offset, std::uint32_t value) { std::memcpy(data.data() + offset, &value, 4); };
+  std::memcpy(data.data(), "DDS ", 4);
+  set(4, 124);
+  set(8, 0x81007);
+  set(12, 4);
+  set(16, 5);
+  set(20, 32);
+  set(76, 32);
+  set(80, 4);
+  std::memcpy(data.data() + 84, "DXT5", 4);
+  set(108, 0x1000);
+  // Blue to red, indices 0..3. Six interpolated alpha levels, including the last texel.
+  data[128] = 255;
+  data[130] = 2;
+  data[135] = 0xe0;
+  set(136, 0xf800001f);
+  set(140, 0xe4);
+  // Cropped right block with the other alpha palette (indices 6 and 7).
+  data[145] = 100;
+  data[146] = 6;
+  data[147] = 0x70;
+  set(152, 0x07e0);
+  auto info = image::probe(bytes(data));
+  check(info && info->format == image::image_format::dds_bc3 && info->width == 5 && info->height == 4);
+  auto decoded = image::decode(bytes(data));
+  check(decoded && decoded->rgba.size() == 80);
+  auto const& rgba = decoded->rgba;
+  check(std::ranges::equal(std::span(rgba).first(20), std::array{0,   0,   255, 218, 255, 0,   0, 255, 85, 0,
+                                                                 170, 255, 170, 0,   85,  255, 0, 255, 0,  0}));
+  check(rgba[39] == 255 && rgba[75] == 36);
+  set(112, 0x200);
+  check(!image::probe(bytes(data)));
+  set(112, 0);
+  data[87] = '1';
+  check(!image::decode(bytes(data)));
+  data[87] = '5';
+  set(12, 0xffffffff);
+  check(!image::decode(bytes(data)));
+  set(12, 4);
+  for (auto n: {159uz, 127uz, 4uz}) check(!image::decode(bytes(data).first(n)));
+}
+
+auto images() -> void {
+  dds_bc3();
+  auto make_bmp32 = [](std::array<std::uint8_t, 4> p0, std::array<std::uint8_t, 4> p1) {
+    std::vector<std::byte> bmp(62);
+    auto                   put32 = [&](std::size_t off, std::uint32_t v) {
+      for (std::size_t i = 0; i < 4; ++i) bmp[off + i] = static_cast<std::byte>((v >> (8u * i)) & 0xffu);
+    };
+    auto put16 = [&](std::size_t off, std::uint16_t v) {
+      bmp[off]     = static_cast<std::byte>(v & 0xffu);
+      bmp[off + 1] = static_cast<std::byte>(v >> 8u);
+    };
+    bmp[0] = std::byte{'B'};
+    bmp[1] = std::byte{'M'};
+    put32(2, 62);
+    put32(10, 54);
+    put32(14, 40);
+    put32(18, 2);
+    put32(22, 1);
+    put16(26, 1);
+    put16(28, 32);
+    put32(30, 0);
+    for (std::size_t i = 0; i < 4; ++i) {
+      bmp[54 + i] = static_cast<std::byte>(p0[i]);
+      bmp[58 + i] = static_cast<std::byte>(p1[i]);
+    }
+    return bmp;
+  };
+  auto const bmp_opaque = image::decode(make_bmp32({10, 20, 30, 0}, {40, 50, 60, 0}));
+  check(bmp_opaque && bmp_opaque->rgba == std::vector<std::uint8_t>{30, 20, 10, 255, 60, 50, 40, 255});
+  auto const bmp_alpha = image::decode(make_bmp32({10, 20, 30, 0}, {40, 50, 60, 128}));
+  check(bmp_alpha && bmp_alpha->rgba == std::vector<std::uint8_t>{30, 20, 10, 0, 60, 50, 40, 128});
+
+  auto make_tga32 = [](std::uint8_t flags, std::array<std::uint8_t, 4> p0, std::array<std::uint8_t, 4> p1) {
+    std::vector<std::byte> tga(26);
+    tga[2]  = std::byte{2};
+    tga[12] = std::byte{2};
+    tga[14] = std::byte{1};
+    tga[16] = std::byte{32};
+    tga[17] = static_cast<std::byte>(flags);
+    for (std::size_t i = 0; i < 4; ++i) {
+      tga[18 + i] = static_cast<std::byte>(p0[i]);
+      tga[22 + i] = static_cast<std::byte>(p1[i]);
+    }
+    return tga;
+  };
+  auto const tga_opaque = image::decode(make_tga32(32, {10, 20, 30, 0}, {40, 50, 60, 0}));
+  check(tga_opaque && tga_opaque->rgba == std::vector<std::uint8_t>{30, 20, 10, 255, 60, 50, 40, 255});
+  auto const tga_alpha = image::decode(make_tga32(32, {10, 20, 30, 0}, {40, 50, 60, 64}));
+  check(tga_alpha && tga_alpha->rgba == std::vector<std::uint8_t>{30, 20, 10, 0, 60, 50, 40, 64});
+}
+}  // namespace
+
+auto main() -> int {
+  auto const root = fs::current_path() / ("resources-" + std::to_string(GetCurrentProcessId()));
+  check(fs::create_directory(root));
+  auto const nested = root / "created" / "nested";
+  check(vfs::create_directories(nested.wstring()));
+  check(vfs::create_directories(nested.wstring()));
+  check(fs::is_directory(nested));
+  auto const file = root / "not-a-directory";
+  put(file, "file");
+  check(!vfs::create_directories(file.wstring()));
+  extended_paths(root);
+  native_files(root);
+  archives(root);
+  models();
+  images();
+  png_filters();
+  fs::remove_all(root);
+  std::puts("VFS slices, compressed table, Woo writer, image decoders and MQO compatibility passed");
+}

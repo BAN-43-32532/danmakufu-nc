@@ -10,7 +10,7 @@ module;
 #  include <sys/stat.h>
 #  include <unistd.h>
 #endif
-module dnc.engine.core.types;
+module dnc.engine.core.type;
 import std;
 
 namespace engine::io {

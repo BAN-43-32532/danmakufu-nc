@@ -1,7 +1,7 @@
 export module dnc.config.cli;
 import std;
-import dnc.engine.core.types;
-import dnc.engine.assets.unicode;
+import dnc.engine.core.type;
+import dnc.engine.asset.unicode;
 import dnc.config.cache;
 import dnc.config.platform;
 import dnc.engine.core.config;

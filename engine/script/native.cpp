@@ -7,8 +7,8 @@ module;
 
 module dnc.engine.script.native;
 import std;
-import dnc.engine.core.types;
-import dnc.engine.core.jobs;
+import dnc.engine.core.type;
+import dnc.engine.core.job;
 import dnc.engine.script;
 
 namespace engine::script {

@@ -1,0 +1,230 @@
+export module dnc.engine.core.type;
+import std;
+import dnc.vendor.llfio;
+
+// --- merged from engine/core/file.cppm ---
+
+export namespace engine::io {
+using Path  = std::filesystem::path::string_type;
+using Bytes = std::span<std::byte const>;
+enum class Error : std::uint8_t { open, read, write, size, close, flush, replace };
+using Status = std::expected<void, Error>;
+
+inline constexpr auto script_cache = L"dnc_cache\\script";
+inline constexpr auto shader_cache = L"dnc_cache\\shader";
+inline constexpr auto native_key   = L"native.key";
+
+[[nodiscard]] auto extended_path(Path const& path) -> Path;
+
+class File {
+  struct Close {
+    auto operator()(bridge::Handle* handle) const noexcept -> void { bridge::destroy(handle); }
+  };
+
+  std::unique_ptr<bridge::Handle, Close> handle_;
+
+  [[nodiscard]] static auto open(Path const& path, bridge::Access mode) noexcept -> std::expected<File, Error> {
+    File file;
+    file.handle_.reset(bridge::open(extended_path(path).c_str(), mode));
+    if (!file) return std::unexpected(Error::open);
+    return file;
+  }
+
+ public:
+  [[nodiscard]] static auto reader(Path const& path) noexcept -> std::expected<File, Error> {
+    return open(path, bridge::Access::read);
+  }
+
+  [[nodiscard]] static auto append(Path const& path) noexcept -> std::expected<File, Error> {
+    return open(path, bridge::Access::append);
+  }
+
+  [[nodiscard]] static auto create(Path const& path) noexcept -> std::expected<File, Error> {
+    return open(path, bridge::Access::exclusive);
+  }
+
+  [[nodiscard]] explicit operator bool() const noexcept { return handle_ != nullptr; }
+
+  [[nodiscard]] auto size() const noexcept -> std::expected<std::uint64_t, Error> {
+    bridge::Size value{};
+    if (!handle_ || !bridge::extent(*handle_, value)) return std::unexpected(Error::size);
+    return value;
+  }
+
+  [[nodiscard]] auto read(std::uint64_t offset, std::span<std::byte> data) const noexcept
+    -> std::expected<std::size_t, Error> {
+    bridge::Size actual{};
+    if (!handle_ || (!data.empty() && !bridge::read(*handle_, offset, data.data(), data.size(), actual)))
+      return std::unexpected(Error::read);
+    return actual;
+  }
+
+  [[nodiscard]] auto read_exact(std::uint64_t offset, std::span<std::byte> data) const noexcept -> Status {
+    while (!data.empty()) {
+      auto const n = read(offset, data);
+      if (!n || !*n) return std::unexpected(Error::read);
+      offset += *n;
+      data    = data.subspan(*n);
+    }
+    return {};
+  }
+
+  [[nodiscard]] auto write(std::uint64_t offset, Bytes data) noexcept -> Status {
+    if (!handle_ || !bridge::write(*handle_, offset, data.data(), data.size())) return std::unexpected(Error::write);
+    return {};
+  }
+
+  [[nodiscard]] auto flush() noexcept -> Status {
+    if (!handle_ || !bridge::flush(*handle_)) return std::unexpected(Error::flush);
+    return {};
+  }
+
+  [[nodiscard]] auto close() noexcept -> Status {
+    if (!bridge::close(handle_.release())) return std::unexpected(Error::close);
+    return {};
+  }
+};
+
+auto               diagnostic(std::string_view text) noexcept -> void;
+[[nodiscard]] auto file_size(Path const& path) noexcept -> std::expected<std::uint64_t, Error>;
+[[nodiscard]] auto directories(Path const& path) -> bool;
+[[nodiscard]] auto replace(Path const& from, Path const& to, bool durable = false) noexcept -> Status;
+[[nodiscard]] auto atomic_write(
+  Path const&                                         path,
+  Bytes                                               data,
+  bool                                                durable = false,
+  Bytes                                               prefix  = {},
+  std::optional<std::function_ref<bool(Path const&)>> verify  = {}
+) -> Status;
+}  // namespace engine::io
+
+// --- merged from engine/core/type.cppm ---
+
+export namespace engine {
+struct VoiceHandle {
+  std::uint32_t index{};
+  std::uint32_t generation{};
+  auto          operator==(VoiceHandle const&) const -> bool = default;
+};
+
+static_assert(sizeof(VoiceHandle) == 8);
+
+enum class error : std::uint8_t {
+  invalid_argument,
+  invalid_handle,
+  invalid_stream,
+  unsupported_format,
+  read_failed,
+  platform_unavailable,
+  seek_failed,
+  cancelled,
+  write_failed
+};
+template<class value_type>
+using result = std::expected<value_type, error>;
+using status = result<void>;
+
+// Memory views borrow their storage. Owned buffers and file slices move with the decoder.
+class ByteSource {
+ public:
+  ByteSource()                                     = default;
+  ByteSource(ByteSource const&)                    = delete;
+  auto operator=(ByteSource const&) -> ByteSource& = delete;
+
+  ByteSource(ByteSource&& other) noexcept { *this = std::move(other); }
+
+  auto operator=(ByteSource&& other) noexcept -> ByteSource& {
+    if (this != &other) {
+      view_   = std::exchange(other.view_, {});
+      bytes_  = std::move(other.bytes_);
+      file_   = std::move(other.file_);
+      start_  = std::exchange(other.start_, 0);
+      length_ = std::exchange(other.length_, 0);
+      cursor_ = std::exchange(other.cursor_, 0);
+      limit_  = std::exchange(other.limit_, std::numeric_limits<std::size_t>::max());
+      valid_  = std::exchange(other.valid_, false);
+    }
+    return *this;
+  }
+
+  [[nodiscard]] static auto memory(std::span<std::byte const> bytes) noexcept -> ByteSource {
+    ByteSource result;
+    result.view_   = bytes;
+    result.length_ = bytes.size();
+    result.valid_  = true;
+    return result;
+  }
+
+  [[nodiscard]] static auto owned(std::vector<std::byte> bytes) noexcept -> ByteSource {
+    ByteSource result;
+    result.length_ = bytes.size();
+    result.bytes_  = std::move(bytes);
+    result.valid_  = true;
+    return result;
+  }
+
+  struct Slice {
+    std::uint64_t offset{}, length{};
+  };
+
+  [[nodiscard]] static auto file(wchar_t const* path, Slice slice) noexcept -> ByteSource {
+    if (!path) return {};
+    ByteSource result;
+    auto       file = io::File::reader(path);
+    if (!file) return {};
+    auto const end = file->size();
+    if (!end || slice.offset > *end || slice.length > *end - slice.offset) return {};
+    result.file_   = std::move(*file);
+    result.start_  = slice.offset;
+    result.length_ = slice.length;
+    result.valid_  = true;
+    if (!result.seek(0)) return {};
+    return result;
+  }
+
+  [[nodiscard]] auto valid() const noexcept -> bool { return valid_; }
+
+  [[nodiscard]] explicit operator bool() const noexcept { return valid_; }
+
+  auto set_read_limit(std::size_t bytes) noexcept -> void { limit_ = bytes; }
+
+  [[nodiscard]] auto seek(std::uint64_t offset) noexcept -> bool {
+    if (!valid_ || offset > length_) return false;
+    cursor_ = offset;
+    return true;
+  }
+
+  [[nodiscard]] auto size() const noexcept -> std::uint64_t { return length_; }
+
+  [[nodiscard]] auto tell() const noexcept -> std::uint64_t { return cursor_; }
+
+  [[nodiscard]] auto read(std::span<std::byte> out) noexcept -> std::size_t {
+    if (!valid_) return 0;
+    auto const  count = std::min(out.size(), length_ - cursor_);
+    std::size_t done{};
+    while (done < count) {
+      auto const chunk = std::min(count - done, limit_);
+      if (!chunk) break;
+      auto const part = out.subspan(done, chunk);
+      auto       n    = chunk;
+      if (file_) n = file_.read(start_ + cursor_, part).value_or(0);
+      else {
+        auto const bytes = view_.empty() ? std::span<std::byte const>{bytes_.data(), bytes_.size()} : view_;
+        std::ranges::copy(bytes.subspan(cursor_, chunk), part.begin());
+      }
+      if (!n) break;
+      done    += n;
+      cursor_ += n;
+    }
+    return done;
+  }
+
+ private:
+  std::span<std::byte const> view_;
+  std::vector<std::byte>     bytes_;
+  io::File                   file_;
+  std::uint64_t              start_{}, length_{}, cursor_{};
+  std::size_t                limit_{std::numeric_limits<std::size_t>::max()};
+  bool                       valid_{};
+};
+}  // namespace engine

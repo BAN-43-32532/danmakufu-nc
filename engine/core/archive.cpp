@@ -1,7 +1,7 @@
 module dnc.engine.core.archive;
 import std;
 import dnc.engine.core.vfs;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 import dnc.vendor.deflate;
 
 namespace engine::archive {

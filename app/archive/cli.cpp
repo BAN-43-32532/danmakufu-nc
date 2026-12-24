@@ -2,7 +2,7 @@ module dnc.archive.cli;
 import std;
 import dnc.archive.platform;
 import dnc.engine.core.archive;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 
 namespace archive_app {
 namespace {

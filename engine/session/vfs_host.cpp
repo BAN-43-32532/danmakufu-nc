@@ -3,7 +3,7 @@ module;
 #include <windows.h>
 module dnc.engine.session.vfs_host;
 import std;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 import dnc.engine.script;
 import dnc.engine.script.host;
 

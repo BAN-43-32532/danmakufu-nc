@@ -1,7 +1,7 @@
 export module dnc.engine.platform;
 import std;
 import dnc.vendor.sdl;
-export import dnc.engine.core.types;
+export import dnc.engine.core.type;
 
 export namespace engine::platform {
 [[nodiscard]] auto high_contrast() noexcept -> bool;

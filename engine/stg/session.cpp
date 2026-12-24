@@ -2,7 +2,7 @@ module dnc.engine.stg.controller;
 import std;
 import dnc.engine.stg.replay;
 import dnc.engine.stg.metadata;
-import dnc.engine.stg.actors;
+import dnc.engine.stg.actor;
 
 namespace engine::stg {
 auto Bounds::half_width() const noexcept -> int { return static_cast<int>((std::int64_t{right} - left) / 2); }

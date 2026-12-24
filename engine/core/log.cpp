@@ -7,8 +7,8 @@ module;
 module dnc.engine.core.log;
 import std;
 import dnc.vendor.spdlog;
-import dnc.engine.core.types;
-import dnc.engine.assets.unicode;
+import dnc.engine.core.type;
+import dnc.engine.asset.unicode;
 
 namespace engine::log {
 namespace {

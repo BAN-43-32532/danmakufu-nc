@@ -1,16 +1,16 @@
 export module dnc.engine.session.dx;
 import std;
-export import dnc.engine.session.entities;
+export import dnc.engine.session.entity;
 export import dnc.engine.script.client;
 import dnc.engine.script.vm;
 import dnc.engine.script.file;
 import dnc.engine.session.render_session;
-import dnc.engine.session.render_types;
+import dnc.engine.session.render_type;
 import dnc.engine.session.input;
 import dnc.engine.platform;
 import dnc.engine.audio.sound;
 import dnc.engine.core.utility;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 import dnc.engine.core.math;
 import dnc.engine.sim.world;
 

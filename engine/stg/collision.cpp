@@ -1,4 +1,4 @@
-module dnc.engine.stg.actors;
+module dnc.engine.stg.actor;
 import std;
 
 namespace engine::stg {

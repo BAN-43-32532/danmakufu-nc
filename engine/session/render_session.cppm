@@ -1,25 +1,25 @@
 export module dnc.engine.session.render_session;
 import std;
 export import dnc.engine.core.math;
-export import dnc.engine.session.render_types;
-export import dnc.engine.core.types;
-export import dnc.engine.assets.image;
+export import dnc.engine.session.render_type;
+export import dnc.engine.core.type;
+export import dnc.engine.asset.image;
 export import dnc.engine.graphics.shader;
 export import dnc.engine.graphics;
 export import dnc.engine.session.presentation;
 export import dnc.engine.graphics.overlay;
-export import dnc.engine.assets.text;
+export import dnc.engine.asset.text;
 export import dnc.engine.session.preload;
 import dnc.engine.sim.world;
 import dnc.engine.script.vm;
-import dnc.engine.assets.mesh;
+import dnc.engine.asset.mesh;
 export import dnc.engine.sim.ecs;
 import dnc.engine.core.callback;
 import dnc.engine.session.input;
 import dnc.engine.audio.sound;
 export import dnc.engine.graphics.shader_state;
 import dnc.engine.session.vfs_host;
-export import dnc.engine.assets.elfreina;
+export import dnc.engine.asset.elfreina;
 
 // --- merged from engine/session/render_session.cppm ---
 
@@ -570,7 +570,7 @@ class ScenePool {
 };
 }  // namespace engine::session
 
-// --- merged from engine/session/render_objects.cppm ---
+// --- merged from engine/session/render_object.cppm ---
 
 export namespace engine::session {
 class Matrices {

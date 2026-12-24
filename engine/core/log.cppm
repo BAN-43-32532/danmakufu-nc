@@ -1,7 +1,7 @@
 export module dnc.engine.core.log;
 import std;
 import dnc.engine.core.callback;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 
 export namespace engine::log {
 enum class Level : std::uint8_t { debug, info, warn, error };

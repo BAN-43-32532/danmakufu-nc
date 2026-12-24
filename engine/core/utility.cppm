@@ -1,6 +1,6 @@
 export module dnc.engine.core.utility;
 import std;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 import dnc.engine.core.log;
 import dnc.engine.core.vfs;
 

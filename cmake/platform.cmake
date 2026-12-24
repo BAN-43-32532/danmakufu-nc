@@ -38,10 +38,10 @@ function(dnc_configure_x86 target)
     foreach(isa IN ITEMS sse2 sse41 avx2 avx512)
         foreach(kind IN ITEMS logic media)
             set(arch ${arch_${isa}_${kind}})
-            set(wrapper "${CMAKE_CURRENT_BINARY_DIR}/wrappers/xsimd_${isa}_${kind}.cppm")
-            configure_file(third_party/wrappers/xsimd_${kind}.cppm.in "${wrapper}" @ONLY)
+            set(wrapper "${CMAKE_CURRENT_BINARY_DIR}/wrapper/xsimd_${isa}_${kind}.cppm")
+            configure_file(third_party/wrapper/xsimd_${kind}.cppm.in "${wrapper}" @ONLY)
             target_sources(${target} PUBLIC FILE_SET lanes TYPE CXX_MODULES
-                BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}/wrappers" FILES "${wrapper}")
+                BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}/wrapper" FILES "${wrapper}")
             set_source_files_properties("${wrapper}" PROPERTIES
                 COMPILE_OPTIONS "-fno-lto;-ffp-contract=off;${isa_${isa}};${${kind}_${isa}}")
         endforeach()

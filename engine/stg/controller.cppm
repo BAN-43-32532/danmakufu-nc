@@ -2,9 +2,9 @@ export module dnc.engine.stg.controller;
 import std;
 import dnc.engine.stg.replay;
 import dnc.engine.stg.metadata;
-import dnc.engine.stg.actors;
+import dnc.engine.stg.actor;
 import dnc.engine.script.vm;
-import dnc.engine.stg.shots;
+import dnc.engine.stg.shot;
 import dnc.engine.sim.ecs;
 
 // --- merged from engine/stg/session.cppm ---

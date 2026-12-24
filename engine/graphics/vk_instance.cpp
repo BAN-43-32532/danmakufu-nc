@@ -7,7 +7,7 @@ module;
 #include <vulkan/vulkan_win32.h>
 module dnc.engine.graphics.vk_instance;
 import std;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 
 namespace engine::graphics::vk {
 Instance::~Instance() {

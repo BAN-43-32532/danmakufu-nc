@@ -1,6 +1,6 @@
 export module dnc.engine.core.diag;
 import std;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 
 export namespace engine::diag {
 inline void invariant([[maybe_unused]] bool condition) noexcept {

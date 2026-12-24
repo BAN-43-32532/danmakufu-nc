@@ -1,0 +1,304 @@
+module dnc.engine.stg.shot;
+import std;
+import dnc.engine.core.math;
+import dnc.engine.simd;
+
+namespace engine::stg {
+namespace {
+constexpr auto radians(auto x) noexcept { return x * (std::numbers::pi_v<float> / 180.f); }
+
+constexpr auto direction_vector(double angle) { return angle * std::numbers::pi / 180; }
+
+constexpr auto alpha_blend(int mode) -> bool { return mode == 1 || mode == 3 || mode == 5; }
+
+struct Offset {
+  double x, y;
+};
+
+auto vertex(Offset src, TextureSize size, Offset dest, Color color) -> TransformedVertex {
+  return {
+    {float(dest.x) - .5f, float(dest.y) - .5f, 1, 1},
+    color, {float(src.x) / size.width, float(src.y) / size.height}
+  };
+}
+
+auto corners(RectI src, TextureSize size, RectI dest, Color color) {
+  std::array<TransformedVertex, 4> v;
+  for (unsigned i = 0; i < 4; ++i)
+    v[i] = vertex(
+      {double(i % 2 ? src.right : src.left), double(i < 2 ? src.top : src.bottom)},
+      size,
+      {double(i % 2 ? dest.right : dest.left), double(i < 2 ? dest.top : dest.bottom)},
+      color
+    );
+  return v;
+}
+}  // namespace
+
+auto centered(RectI src) -> RectI {
+  int w = src.right - src.left, h = src.bottom - src.top;
+  return {-w / 2, -h / 2, w / 2 + int(w % 2 == 1), h / 2 + int(h % 2 == 1)};
+}
+
+auto modulate(Color c, double alpha, bool alpha_only) -> Color {
+  auto channel = [&](unsigned shift) {
+    return static_cast<Color>(std::clamp(int(double((c >> shift) & 255u) * alpha), 0, 255)) << shift;
+  };
+  return channel(24) | (alpha_only ? c & 0xffffffu : channel(16) | channel(8) | channel(0));
+}
+
+auto sprite_rotation(math::Vec3 angles, double roll) -> math::Mat4 {
+  return math::mul(
+    math::mul(math::rotation_z(float(radians(roll))), math::rotation_x(radians(angles.x))),
+    math::rotation_y(radians(angles.y))
+  );
+}
+
+void QuadBatchBuilder::append(std::array<TransformedVertex, 4> const& v) {
+  for (auto i: {0u, 2u, 1u, 1u, 2u, 3u}) {
+    if (vertices.size() >= limit) return;
+    vertices.push_back(v[i]);
+  }
+}
+
+void QuadBatchBuilder::quad(RectI src, RectI dest, TextureSize size, Color color, math::Mat4 const& matrix) {
+  if (!(size.width > 0 && size.height > 0)) return;
+  auto v = corners(src, size, dest, color);
+  for (auto& p: v) p.position = math::mul(p.position, matrix);
+  append(v);
+}
+
+void ShotDraw::render(
+  ShotDataEntry const&                      def,
+  TextureSize                               size,
+  math::Mat4 const&                         camera,
+  std::function_ref<QuadBatchBuilder*(int)> batch
+) const {
+  if (!(size.width > 0 && size.height > 0)) return;
+  bool const regular    = form == Beam::normal;
+  bool const delayed    = delay > 0 && form != Beam::straight;
+  int        mode       = delayed ? source_blend : blend;
+  int        alpha_mode = 1;
+  if (regular) {
+    if (delayed && delay_blend) mode = alpha_mode = delay_blend;
+    else if (!mode) mode = alpha_mode = delayed ? def.delay_render_blend : def.render_blend;
+  } else {
+    if (!mode) mode = 3;
+    // Loose and curved beams use the original outer renderer index for alpha.
+    alpha_mode = form == Beam::straight ? mode : 2;
+  }
+  auto* dest = batch(mode);
+  if (!dest) return;
+  auto   src       = delayed ? def.delay_rect : def.rect_at(age);
+  auto   rect      = centered(src);
+  double alpha     = fade >= 0 ? double(fade) / fade_frames : def.alpha / 255.;
+  Color  tint      = delayed ? def.delay_color : modulate(color, alpha, alpha_blend(alpha_mode));
+  auto   expansion = std::min(regular ? 2. : 3.5, .5 + double(delay) / 30.f * 2);
+  if (form == Beam::curve) {
+    if (delayed) {
+      auto v            = corners(src, size, rect, tint);
+      auto const [s, c] = simd::sincos(direction + radians(270.f));
+      for (auto& p: v) {
+        double x = p.position.x * expansion, y = p.position.y * expansion;
+        p.position = math::mul(
+          math::Vec4{float((x * c - y * s) + float(position.x)), float((x * s + y * c) + float(position.y)), z, 1},
+          camera
+        );
+      }
+      dest->append(v);
+      return;
+    }
+    if (!curve || curve->size() < 2) return;
+    auto const                       count   = curve->size() - 1;
+    double                           rate    = double(src.bottom - src.top) / double(curve->size());
+    double                           offset  = 0;
+    double                           opacity = double(tint >> 24u);
+    double                           decay   = opacity / double(count) * 2. * beams.tip[slot];
+    std::array<TransformedVertex, 4> v;
+    for (std::size_t i = 0; i < count; ++i) {
+      auto   p = (*curve)[i], q = (*curve)[i + 1];
+      double dx = q.x - p.x, dy = q.y - p.y;
+      double radius = std::sqrt(dx * dx + dy * dy);
+      if (!std::isfinite(radius)) return;
+      double c = radius > 0 ? dx / radius : 1., s = radius > 0 ? dy / radius : 0.;
+      double top = src.top + offset, bottom = top + rate;
+      if (top == bottom) ++bottom;
+      offset += rate;
+      if (i > count / 2) opacity -= decay;
+      else if (i < count / 2) {
+        auto ramp = i * 256 / (count / 2);
+        opacity   = double(ramp) + (255 - beams.tip[slot] * 255.);
+      }
+      opacity      = std::max(0., opacity);
+      auto segment = modulate(tint, opacity / 255., false);
+      if (i) {
+        v[0] = v[2];
+        v[1] = v[3];
+      }
+      for (unsigned j = i ? 2u : 0u; j < 4; ++j) {
+        auto width = (j % 2 ? beams.width[slot] : -beams.width[slot]) / 2;
+        auto vt    = vertex(
+          {double(j % 2 ? src.right : src.left), j < 2 ? top : bottom},
+          size,
+          {j < 2 ? 0. : radius, double(width)},
+          segment
+        );
+        double x = vt.position.x, y = vt.position.y;
+        vt.position = math::mul(math::Vec4{float((x * c - y * s) + p.x), float((x * s + y * c) + p.y), z, 1}, camera);
+        v[j]        = vt;
+      }
+      dest->append(v);
+    }
+    return;
+  }
+  auto factors = delayed ? math::Vec3{float(expansion), float(expansion), 1} : scale;
+  auto roll    = def.fixed_angle ? double(angle.z) : direction + 90 + angle.z;
+  if (!regular) {
+    roll = direction + 90;
+    if (!delayed) {
+      auto w = beams.width[slot];
+      if (form == Beam::straight) {
+        factors = {float(beams.growth[slot]), 1, 1};
+        roll    = beams.direction[slot] + 270;
+        rect    = {-w / 2, beams.length[slot], w / 2, 0};
+      } else {
+        factors   = {1, 1, 1};
+        double dx = beams.tail_x[slot] - position.x, dy = beams.tail_y[slot] - position.y;
+        rect = {-w / 2, 0, w / 2, int(std::sqrt(dx * dx + dy * dy))};
+        tint = modulate(tint, alpha, false);
+      }
+    }
+  }
+  auto matrix = [&](math::Vec3 f) {
+    auto scale_matrix = math::scale(f.x, f.y, f.z);
+    auto rot          = sprite_rotation(regular ? angle : math::Vec3{}, roll);
+    auto translation  = math::translation(float(position.x), float(position.y), z);
+    return math::mul(math::mul(math::mul(scale_matrix, rot), translation), camera);
+  };
+  dest->quad(src, rect, size, tint, matrix(factors));
+  if (form == Beam::straight && beams.source[slot] && fade < 0) {
+    auto width = beams.width[slot] * 2 / 3;
+    if (auto* source = batch(source_blend ? source_blend : mode))
+      source->quad(def.delay_rect, {-width, -width, width, width}, size, def.delay_color, matrix({1, 1, 1}));
+  }
+}
+
+auto removal_mode(int type) -> Removal {
+  switch (type) {
+  case 3 : return Removal::immediate;
+  case 4 : return Removal::fade;
+  case 5 : return Removal::to_item;
+  default: return Removal::none;
+  }
+}
+
+namespace {
+auto square(double x) { return x * x; }
+}  // namespace
+
+auto ShotGeometry::outside(RectI rect) const -> bool {
+  auto out     = [&](double x, double y) { return x < rect.left || x > rect.right || y < rect.top || y > rect.bottom; };
+  auto const x = pos.x, y = pos.y;
+  if (form == Beam::normal) return out(x, y);
+  if (form == Beam::curve) {
+    if (!curve) return false;
+    auto const& points = *curve;
+    for (std::size_t n = 0; n < points.size(); ++n)
+      if (!out(points[n].x, points[n].y)) return false;
+    return points.size() != 0;
+  }
+
+  auto   i  = slot;
+  double ex = beams.tail_x[i], ey = beams.tail_y[i];
+  if (form == Beam::straight) {
+    auto dir = engine::simd::sincos(direction_vector(beams.direction[i]));
+    ex       = int(x + int(beams.length[i] * dir.cosine));
+    ey       = int(y + int(beams.length[i] * dir.sine));
+  }
+  return (x < rect.left && ex < rect.left)
+      || (x > rect.right && ex > rect.right)
+      || (y < rect.top && ey < rect.top)
+      || (y > rect.bottom && ey > rect.bottom);
+}
+
+void ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double spin, bool player_owned) const {
+  if (form == Beam::normal) {
+    for (auto const& src: entry.collisions) {
+      double x = src.dx, y = src.dy;
+      if (x != 0 || y != 0) {
+        auto       rotation = entry.fixed_angle ? spin : angle + 90 + spin;
+        auto const d        = simd::sincos(radians(rotation));
+        x                   = src.dx * d.cosine - (-src.dy) * d.sine;
+        y                   = src.dx * d.sine + (-src.dy) * d.cosine;
+      }
+      out.circles.push_back({float(x + pos.x), float(y + pos.y), src.radius});
+    }
+    return;
+  }
+
+  auto i    = slot;
+  auto line = [&](double x, double y, double ex, double ey) {
+    out.lines.emplace_back(HitLine::Point{x, y}, HitLine::Point{ex, ey}, beams.hit_width[i]);
+  };
+  auto x = pos.x, y = pos.y;
+  if (form == Beam::curve) {
+    if (!curve) return;
+    auto const& points = *curve;
+    for (std::size_t n = 1; n < points.size(); ++n) line(points[n - 1].x, points[n - 1].y, points[n].x, points[n].y);
+  } else if (form == Beam::straight) {
+    if (beams.growth[i] < 1. && !player_owned) return;
+    auto d      = engine::simd::sincos(direction_vector(beams.direction[i]));
+    int  length = std::max(beams.length[i] - beams.trim_end[i], 0);
+    line(
+      int(x + beams.trim_start[i] * d.cosine),
+      int(y + beams.trim_start[i] * d.sine),
+      int(x + int(length * d.cosine)),
+      int(y + int(length * d.sine))
+    );
+  } else {
+    auto ex = beams.tail_x[i], ey = beams.tail_y[i];
+    int  length = int(std::sqrt(square(ex - x) + square(ey - y)));
+    int  start = std::min(length, beams.trim_start[i]), end = std::min(length, beams.trim_end[i]);
+    auto d = engine::simd::sincos(direction_vector(angle));
+    line(int(x - start * d.cosine), int(y - start * d.sine), int(ex + end * d.cosine), int(ey + end * d.sine));
+  }
+}
+
+void ShotGeometry::convert(
+  bool                                    ready,
+  std::function_ref<void(double, double)> emit,
+  std::function_ref<void(double, double)> reward
+) const {
+  if (form == Beam::normal) {
+    emit(int(pos.x), int(pos.y));
+    reward(int(pos.x), int(pos.y));
+    return;
+  }
+  if (form == Beam::curve) {
+    if (!curve) return;
+    auto points = *curve;
+    for (std::size_t n = 0; n < points.size(); ++n) {
+      auto p = points[n];
+      emit(p.x, p.y);
+      if (ready) reward(p.x, p.y);
+    }
+    return;
+  }
+
+  auto   i = slot;
+  auto   x = pos.x, y = pos.y;
+  bool   loose    = form == Beam::loose;
+  double distance = loose ? int(std::sqrt(square(beams.tail_x[i] - x) + square(beams.tail_y[i] - y))) : beams.length[i];
+  auto   d        = engine::simd::sincos(direction_vector(loose ? angle : beams.direction[i]));
+  engine::world::BeamConversion{
+    int(x),
+    int(y),
+    distance,
+    double(beams.item_spacing[i]),
+    loose ? -d.cosine : d.cosine,
+    loose ? -d.sine : d.sine,
+    ready
+  }
+    .run(emit, reward);
+}
+}  // namespace engine::stg

@@ -3,7 +3,7 @@ import std;
 export import dnc.engine.graphics.imgui_host;
 import dnc.engine.core.pacing;
 import dnc.vendor.sdl;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 import dnc.engine.core.log;
 import dnc.engine.session.presentation;
 

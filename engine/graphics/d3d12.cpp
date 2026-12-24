@@ -15,10 +15,10 @@ import std;
 import dnc.engine.core.diag;
 import dnc.engine.graphics.com;
 import dnc.engine.graphics.builtin;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 
 namespace engine::graphics {
 using namespace detail;

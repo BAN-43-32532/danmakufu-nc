@@ -2,11 +2,11 @@ export module dnc.engine.session.preload;
 import std;
 export import dnc.engine.core.pacing;
 import dnc.engine.session.content;
-import dnc.engine.core.jobs;
-import dnc.engine.assets.image;
+import dnc.engine.core.job;
+import dnc.engine.asset.image;
 import dnc.engine.graphics;
 import dnc.engine.graphics.shader;
-import dnc.engine.assets.text;
+import dnc.engine.asset.text;
 
 export namespace engine::preload {
 [[nodiscard]] constexpr auto bmp_color_key(std::wstring_view path) noexcept -> bool {

@@ -1,9 +1,9 @@
 module dnc.engine.script.client;
 import std;
 import dnc.engine.script.native;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 import dnc.engine.core.math;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 import dnc.engine.core.utility;
 
 namespace engine::runtime {

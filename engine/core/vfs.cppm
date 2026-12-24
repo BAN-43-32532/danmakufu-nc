@@ -1,6 +1,6 @@
 export module dnc.engine.core.vfs;
 import std;
-export import dnc.engine.core.types;
+export import dnc.engine.core.type;
 
 export namespace engine::vfs {
 struct PathParts {

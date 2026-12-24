@@ -3,7 +3,7 @@ import std;
 import dnc.vendor.sdl;
 import dnc.config.platform;
 import dnc.engine.core.diag;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 
 namespace {
 bool recognized(std::wstring_view name, bool shader) {

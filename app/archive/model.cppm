@@ -1,7 +1,7 @@
 export module dnc.archive.model;
 import std;
 export import dnc.engine.core.archive;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 
 export namespace archive_app {
 namespace arc = engine::archive;

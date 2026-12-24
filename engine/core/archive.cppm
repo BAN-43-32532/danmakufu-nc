@@ -1,6 +1,6 @@
 export module dnc.engine.core.archive;
 import std;
-export import dnc.engine.core.types;
+export import dnc.engine.core.type;
 
 export namespace engine::archive {
 enum class Format : std::uint8_t { auto_detect, classic_utf16, classic_cp932, classic_cp936 };

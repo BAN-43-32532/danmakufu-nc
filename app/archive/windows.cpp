@@ -3,7 +3,7 @@ module;
 #include <windows.h>
 module dnc.archive.platform;
 import std;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 
 namespace archive_app {
 auto emit(std::string_view text, bool failure) -> bool {

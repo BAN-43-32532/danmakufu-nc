@@ -17,7 +17,7 @@ set_property(GLOBAL PROPERTY JOB_POOLS dnc_compile=${DNC_COMPILE_JOBS}
 set(CMAKE_JOB_POOL_COMPILE dnc_compile)
 
 # Refuse new build and test runs below the project volume reserve.
-set(space_guard "${PROJECT_SOURCE_DIR}/tools/check-space.py")
+set(space_guard "${PROJECT_SOURCE_DIR}/tool/check-space.py")
 add_custom_target(dnc_space_check
     COMMAND python "${space_guard}" "${PROJECT_BINARY_DIR}"
     VERBATIM)

@@ -6,8 +6,8 @@ set(dnc_engine_libraries d3d12 d3d11 dxgi d3dcompiler_47 dwrite ole32 windowscod
     bcrypt crypt32 shell32 pathcch imm32)
 set(dnc_app_libraries winmm gdi32 shlwapi psapi)
 set(dnc_platform_sources engine/core/archive_windows.cpp)
-set(dnc_config_bridge third_party/wrappers/config_file.cpp)
-set_source_files_properties(engine/assets/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/assets/text.cpp engine/graphics/shader.cpp
+set(dnc_config_bridge third_party/wrapper/config_file.cpp)
+set_source_files_properties(engine/asset/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/asset/text.cpp engine/graphics/shader.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 

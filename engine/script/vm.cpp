@@ -2,7 +2,7 @@ module dnc.engine.script.vm;
 import std;
 import dnc.engine.core.diag;
 import dnc.engine.core.math;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 import dnc.engine.sim.world;
 
 namespace engine::script {

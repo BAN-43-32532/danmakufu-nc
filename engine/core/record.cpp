@@ -1,7 +1,7 @@
 module dnc.engine.core.record;
 import std;
-import dnc.engine.core.types;
-import dnc.engine.assets.unicode;
+import dnc.engine.core.type;
+import dnc.engine.asset.unicode;
 
 namespace engine::record {
 namespace {

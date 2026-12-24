@@ -2,7 +2,7 @@ module dnc.engine.graphics.overlay;
 import std;
 import dnc.vendor.sdl;
 import dnc.vendor.imgui;
-import dnc.engine.assets.unicode;
+import dnc.engine.asset.unicode;
 
 namespace engine::overlay {
 namespace gfx = graphics;

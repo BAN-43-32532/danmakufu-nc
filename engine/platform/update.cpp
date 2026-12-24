@@ -9,8 +9,8 @@ module;
 // clang-format on
 module dnc.engine.platform.update;
 import std;
-import dnc.engine.core.types;
-import dnc.engine.assets.unicode;
+import dnc.engine.core.type;
+import dnc.engine.asset.unicode;
 
 namespace engine::update {
 namespace {

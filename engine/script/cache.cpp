@@ -1,6 +1,6 @@
 module dnc.engine.script;
 import std;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 
 namespace engine::script {
 auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept -> std::uint64_t {

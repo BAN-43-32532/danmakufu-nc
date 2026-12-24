@@ -13,7 +13,7 @@ module;
 
 module dnc.engine.audio;
 import std;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 
 namespace engine::audio {
 auto woo_gain(double rate) -> double {

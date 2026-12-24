@@ -3,7 +3,7 @@ module;
 #include <windows.h>
 module dnc.engine.script.client;
 import std;
-import dnc.engine.core.types;
+import dnc.engine.core.type;
 import dnc.engine.core.utility;
 
 namespace engine::runtime {

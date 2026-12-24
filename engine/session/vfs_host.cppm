@@ -1,6 +1,6 @@
 export module dnc.engine.session.vfs_host;
 import std;
-import dnc.engine.core.jobs;
+import dnc.engine.core.job;
 import dnc.engine.core.callback;
 export import dnc.engine.session.content;
 
