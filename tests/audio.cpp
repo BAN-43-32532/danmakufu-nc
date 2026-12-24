@@ -601,6 +601,13 @@ auto hardware(byte_buffer const& bytes) -> void {
   auto const active = a.create_voice(ByteSource::memory(bytes));
   check(active && a.set_volume(*active, 0) && a.play(*active, {.loop_enable = true}));
   check(playback_progressed(a, *active));  // Shut down while a voice is still queued.
+  a.set_suspended(true);
+  auto const paused_at = a.voice_snapshot(*active)->position;
+  std::this_thread::sleep_for(35ms);
+  check(a.voice_snapshot(*active)->position == paused_at);
+  a.set_suspended(false);
+  check(playback_progressed(a, *active, paused_at));
+  a.set_suspended(true);
   a.quiesce();
   if (status.mode == audio_output_mode::auto_xaudio2) {
     auto const done = a.output_status();
@@ -966,6 +973,24 @@ auto main(int argc, char** argv) -> int {
   auto               cached   = Decoder::open(ByteSource::memory(wav));
   std::vector<float> a(8000), b(8000);
   check(streamed && cached && streamed->read(a) == 8000 && cached->read(b) == 8000 && a == b);
+  for (auto mode: {audio_output_mode::silent_virtual_clock, audio_output_mode::offline_pcm}) {
+    AudioSystem audio(mode);
+    auto const  h = audio.create_voice(ByteSource::memory(wav)).value();
+    check(!audio.suspended() && audio.play(h) && audio.set_fade(h, -20) && audio.advance(0.25));
+    audio.set_suspended(true);
+    audio.set_suspended(true);
+    check(audio.suspended() && audio.advance(60));
+    if (mode == audio_output_mode::offline_pcm) {
+      std::array<float, 128> silence{};
+      silence.fill(1);
+      check(audio.render_offline(h, silence) == 0 && std::ranges::all_of(silence, [](float x) { return x == 0; }));
+    }
+    check(audio.voice_snapshot(h)->position == 0.25 && audio.volume(h) == 95 && audio.fade_rate(h) == -20);
+    audio.set_suspended(false);
+    check(
+      !audio.suspended() && audio.advance(0.25) && audio.voice_snapshot(h)->position == 0.5 && audio.volume(h) == 90
+    );
+  }
   clock_test(wav);
   for (unsigned bits: {8, 16, 24, 32}) {
     auto const  width = bits / 8;

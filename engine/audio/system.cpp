@@ -578,7 +578,7 @@ struct AudioSystem::Impl {
 
   std::mutex              mutex;
   std::condition_variable wake;
-  bool                    pending{};
+  bool                    pending{}, suspended{};
   bool                    retry_on_play{};
   OutputStatus            output{};
   std::uint64_t           revision{};
@@ -798,7 +798,19 @@ struct AudioSystem::Impl {
       auto const            dt  = std::chrono::duration<double>(now - last).count();
       last                      = now;
       {
-        std::lock_guard guard(mutex);
+        std::unique_lock guard(mutex);
+        if (suspended) {
+          guard.unlock();
+          IXAudio2_StopEngine(endpoint.device);
+          guard.lock();
+          wake.wait(guard, [&] { return !suspended || stop.stop_requested(); });
+          if (stop.stop_requested()) return S_OK;
+          guard.unlock();
+          hr = IXAudio2_StartEngine(endpoint.device);
+          if (FAILED(hr)) return hr;
+          last = std::chrono::steady_clock::now();
+          continue;
+        }
         rates = divisions;
         retired.reserve(slots.size());
         for (std::uint32_t i = 0; i < slots.size(); ++i) {
@@ -914,6 +926,11 @@ struct AudioSystem::Impl {
           if (slot->state.auto_delete) released = slot->release();
           continue;
         }
+        // A suspension can race the unlocked decoder pump. Account for its final samples on resume.
+        if (suspended) {
+          channel.played = previous;
+          continue;
+        }
         auto const frames     = channel.played - previous;
         output.frames_played += frames;
         released              = slot->tick(static_cast<double>(frames) / job.state.stream.sample_rate, channel.drained);
@@ -962,6 +979,11 @@ struct AudioSystem::Impl {
         }
         next_retry = std::chrono::steady_clock::now() + std::chrono::seconds(1);
       }
+      {
+        std::unique_lock guard(mutex);
+        wake.wait(guard, [&] { return !suspended || stop.stop_requested(); });
+        if (stop.stop_requested()) return;
+      }
       auto const before = std::chrono::steady_clock::now();
       wait(stop);
       auto const after = std::chrono::steady_clock::now();
@@ -972,6 +994,7 @@ struct AudioSystem::Impl {
   auto advance(double dt) -> void {
     std::vector<std::shared_ptr<Decoder>> released;
     std::lock_guard                       guard(mutex);
+    if (suspended) return;
     released.reserve(slots.size());
     for (auto& slot: slots)
       if (slot.decoder) {
@@ -1240,7 +1263,7 @@ auto AudioSystem::render_offline(VoiceHandle handle, std::span<float> samples) -
   auto const& s = slot->state;
   if (samples.size() % s.stream.channels) return std::unexpected(error::invalid_argument);
   std::ranges::fill(samples, 0.F);
-  if (!s.playing || samples.empty()) return 0;
+  if (impl_->suspended || !s.playing || samples.empty()) return 0;
   auto const start   = pcm_frame(s.stream, slot->playback.seconds);
   auto&      decoder = *slot->decoder;
   if (start != decoder.tell() && !decoder.seek(start)) return std::unexpected(error::seek_failed);
@@ -1250,6 +1273,18 @@ auto AudioSystem::render_offline(VoiceHandle handle, std::span<float> samples) -
     static_cast<double>(*count) / s.stream.sample_rate, !s.play.loop_enable && decoder.tell() == s.stream.frames
   );
   return *count;
+}
+
+auto AudioSystem::set_suspended(bool suspended) -> void {
+  std::lock_guard guard(impl_->mutex);
+  if (std::exchange(impl_->suspended, suspended) == suspended) return;
+  impl_->pending = true;
+  impl_->wake.notify_all();
+}
+
+auto AudioSystem::suspended() const noexcept -> bool {
+  std::lock_guard guard(impl_->mutex);
+  return impl_->suspended;
 }
 
 auto AudioSystem::advance(double dt_sec) -> status {

@@ -138,6 +138,8 @@ class AudioSystem {
   auto               fade_rate(VoiceHandle handle) const -> result<double>;
   auto               sample_rate(VoiceHandle handle) const -> result<std::uint32_t>;
   auto               voice_snapshot(VoiceHandle handle, bool compute_gain = true) const -> result<VoiceSnapshot>;
+  auto               set_suspended(bool suspended) -> void;
+  [[nodiscard]] auto suspended() const noexcept -> bool;
   auto               advance(double dt_sec) -> status;
   // Single-voice, interleaved float PCM before gain and pan, at the source sample rate.
   [[nodiscard]] auto render_offline(VoiceHandle handle, std::span<float> samples) -> result<std::size_t>;
