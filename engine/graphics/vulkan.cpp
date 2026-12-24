@@ -753,6 +753,7 @@ struct VulkanBackend::Impl: Device {
         std::bit_ceil(std::max<Size>(bytes, 65536)),
         f.stream,
         VkBufferUsageFlags{VK_BUFFER_USAGE_VERTEX_BUFFER_BIT}
+          | VK_BUFFER_USAGE_INDEX_BUFFER_BIT
           | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
           | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
       )
@@ -1515,9 +1516,18 @@ struct VulkanBackend::Impl: Device {
         1
       };
     cmd_set_viewport(cmd, 0, 1, &vp);
+    auto const pass_clip   = pass_scissor(pass.viewport, {target.width, target.height});
+    auto       active_clip = pass_clip;
+    auto       set_clip    = [&](Region desired) {
+      if (desired == active_clip) return;
+      active_clip        = desired;
+      auto const scissor = rect(desired, target);
+      cmd_set_scissor(cmd, 0, 1, &scissor);
+    };
     SubtractionRun run;
     auto           clamp_before = [&](blend_mode next) {
       if (target.format != pixel_format::rgba16_float || !run.finish_before(next)) return;
+      active_clip = pass_clip;  // The full-surface clamp restores the pass scissor.
       Constants zero{};
       zero.pixel_scale[3] = -1;
       VkViewport const full{0, float(target.height), float(target.width), -float(target.height), 0, 1};
@@ -1560,8 +1570,13 @@ struct VulkanBackend::Impl: Device {
       0,
       1
     );
+    VertexBinding binding;
     for (auto const& draw: pass.draws) {
+      auto const desired = draw_scissor(pass_clip, draw.scissor);
+      if (!nonempty(desired)) continue;
       clamp_before(draw.blend);
+      set_clip(desired);
+      bool const reuse = binding.reuse(draw);
       // At near = 0, z and w are identical. Force exact far depth so that
       // clipping different triangles cannot turn a tie into a failed LEQUAL.
       bool const far_plane =
@@ -1575,7 +1590,7 @@ struct VulkanBackend::Impl: Device {
         cmd_set_viewport(cmd, 0, 1, &fixed);
       }
       Constants values{draw.projected ? draw.camera.projection : projection, draw.camera.view};
-      set_draw_light(values, pass, target.format, draw.blend);
+      set_draw_light(values, pass, target.format, draw.blend, draw.pre_encoded);
       values.pixel_scale = logical_pixel_scale(pass, vp.width, -vp.height);
       values.hdr_params  = vertex_bounds(draw);
       values.control     = {
@@ -1600,11 +1615,16 @@ struct VulkanBackend::Impl: Device {
         stats.sprite_instances += draw.instances.size();
         continue;
       }
-      if (draw.skin.empty()) stream(draw.stream(), !draw.projected);
-      else stream(draw.skin);
-      cmd_draw(cmd, static_cast<unsigned>(draw.skin.empty() ? draw.stream().size() : draw.skin.size()), 1, 0, 0);
+      if (!draw.skin.empty()) stream(draw.skin);
+      else if (!reuse) stream(draw.stream(), !draw.projected);
+      if (!draw.indices.empty()) {
+        auto const offset = append(4, draw.indices.data(), draw.indices.size_bytes());
+        cmd_bind_index_buffer(cmd, current->stream.handle, offset, VK_INDEX_TYPE_UINT16);
+        cmd_draw_indexed(cmd, static_cast<unsigned>(draw.indices.size()), 1, 0, draw.base_vertex, 0);
+      } else cmd_draw(cmd, static_cast<unsigned>(draw.skin.empty() ? draw.stream().size() : draw.skin.size()), 1, 0, 0);
       if (far_plane) cmd_set_viewport(cmd, 0, 1, &vp);
     }
+    set_clip(pass_clip);
 
     for (auto const& draw: pass.sprites) {
       clamp_before(draw.blend);

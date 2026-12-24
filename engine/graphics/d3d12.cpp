@@ -1212,9 +1212,18 @@ struct D3d12Backend::Impl {
       ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &view, false, enabled ? &depth : nullptr);
       has_depth = enabled;
     };
+    auto const pass_clip   = pass_scissor(pass.viewport, {target.width, target.height});
+    auto       active_clip = pass_clip;
+    auto       set_clip    = [&](Region desired) {
+      if (desired == active_clip) return;
+      active_clip = desired;
+      D3D12_RECT const scissor{desired.left, desired.top, desired.right, desired.bottom};
+      ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &scissor);
+    };
     SubtractionRun run;
     auto           clamp_before = [&](blend_mode next) {
       if (target.format != pixel_format::rgba16_float || !run.finish_before(next)) return;
+      active_clip = pass_clip;  // The full-surface clamp restores the pass scissor.
       Constants zero{};
       zero.pixel_scale[3] = -1;
       attach_depth(false);
@@ -1263,8 +1272,13 @@ struct D3d12Backend::Impl {
       0,
       1
     );
+    VertexBinding binding;
     for (auto const& draw: pass.draws) {
+      auto const desired = draw_scissor(pass_clip, draw.scissor);
+      if (!nonempty(desired)) continue;
       clamp_before(draw.blend);
+      set_clip(desired);
+      bool const reuse = binding.reuse(draw);
       attach_depth(draw.depth_test || draw.depth_write);
       // At near = 0, z and w are identical. Force exact far depth so that
       // clipping different triangles cannot turn a tie into a failed LEQUAL.
@@ -1279,7 +1293,7 @@ struct D3d12Backend::Impl {
         ID3D12GraphicsCommandList_RSSetViewports(list, 1, &fixed);
       }
       Constants values{draw.projected ? draw.camera.projection : projection, draw.camera.view};
-      set_draw_light(values, pass, target.format, draw.blend);
+      set_draw_light(values, pass, target.format, draw.blend, draw.pre_encoded);
       values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
       values.hdr_params  = vertex_bounds(draw);
       values.control     = {
@@ -1305,17 +1319,33 @@ struct D3d12Backend::Impl {
         stats.sprite_instances += draw.instances.size();
         continue;
       }
-      if (draw.skin.empty()) upload(cursor, draw.stream());
-      else upload(cursor, draw.skin);
+      if (!draw.skin.empty()) upload(cursor, draw.skin);
+      else if (!reuse) upload(cursor, draw.stream());
       auto const type = draw.primitive == topology::triangles ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
                       : draw.primitive == topology::points    ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
                                                               : D3D_PRIMITIVE_TOPOLOGY_LINELIST;
       set_topology(cursor, list, type);
-      ID3D12GraphicsCommandList_DrawInstanced(
-        list, static_cast<unsigned>(draw.skin.empty() ? draw.stream().size() : draw.skin.size()), 1, 0, 0
-      );
+      if (!draw.indices.empty()) {
+        auto&      slot  = graphics.current();
+        auto const bytes = std::as_bytes(draw.indices);
+        std::ranges::copy(bytes, slot.mapped + cursor.offset);
+        D3D12_INDEX_BUFFER_VIEW const indices{
+          ID3D12Resource_GetGPUVirtualAddress(slot.upload.get()) + cursor.offset,
+          static_cast<unsigned>(bytes.size()),
+          DXGI_FORMAT_R16_UINT
+        };
+        cursor.offset += (bytes.size() + 3) & ~std::size_t{3};
+        ID3D12GraphicsCommandList_IASetIndexBuffer(list, &indices);
+        ID3D12GraphicsCommandList_DrawIndexedInstanced(
+          list, static_cast<unsigned>(draw.indices.size()), 1, 0, draw.base_vertex, 0
+        );
+      } else
+        ID3D12GraphicsCommandList_DrawInstanced(
+          list, static_cast<unsigned>(draw.skin.empty() ? draw.stream().size() : draw.skin.size()), 1, 0, 0
+        );
       if (far_plane) ID3D12GraphicsCommandList_RSSetViewports(list, 1, &vp);
     }
+    set_clip(pass_clip);
     attach_depth(false);
     for (auto const& draw: pass.sprites) {
       clamp_before(draw.blend);

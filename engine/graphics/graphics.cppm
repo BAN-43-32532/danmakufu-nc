@@ -465,6 +465,11 @@ struct Draw2d {
   std::span<SpriteInstance const> instances{};
   std::size_t                     instance_offset{}, instance_count{};
 
+  Region                         scissor{};
+  std::span<std::uint16_t const> indices{};  // Borrowed through submit, like scratch.
+  std::int32_t                   base_vertex{};
+  bool                           pre_encoded{};
+
   auto stream() const noexcept -> std::span<Vertex2d const> {
     return scratch.empty() ? std::span<Vertex2d const>{vertices} : scratch;
   }
@@ -474,6 +479,8 @@ struct Draw2d {
 [[nodiscard]] inline auto merge_triangles(ScratchArena const& arena, Draw2d& a, Draw2d const& b) noexcept -> bool {
   auto const eligible = [](Draw2d const& d) {
     return d.primitive == topology::triangles
+        && d.indices.empty()
+        && !d.pre_encoded
         && !d.instance_count
         && d.instances.empty()
         && !d.projected
@@ -484,6 +491,7 @@ struct Draw2d {
   };
   return eligible(a)
       && eligible(b)
+      && a.scissor == b.scissor
       && a.blend == b.blend
       && a.legacy_blend == b.legacy_blend
       && a.sampler == b.sampler
@@ -1233,6 +1241,31 @@ struct Extent {
   return {left, top, std::clamp(r.right, left, w), std::clamp(r.bottom, top, h)};
 }
 
+[[nodiscard]] constexpr auto nonempty(Region r) noexcept -> bool {
+  return r.right > r.left && r.bottom > r.top;
+}
+
+[[nodiscard]] constexpr auto pass_scissor(Region viewport, Extent size) noexcept -> Region {
+  return nonempty(viewport) ? clamp_region(viewport, size)
+                            : Region{0, 0, static_cast<int>(size.width), static_cast<int>(size.height)};
+}
+
+[[nodiscard]] constexpr auto draw_scissor(Region clip, Region draw) noexcept -> Region {
+  if (!nonempty(draw)) return clip;
+  return {std::max(clip.left, draw.left), std::max(clip.top, draw.top),
+          std::min(clip.right, draw.right), std::min(clip.bottom, draw.bottom)};
+}
+
+// Adjacent indexed commands may share the vertex binding, including its screen-space Z conversion.
+struct VertexBinding {
+  Draw2d const* previous{};
+  auto reuse(Draw2d const& draw) noexcept -> bool {
+    auto const* last = std::exchange(previous, draw.indices.empty() ? nullptr : &draw);
+    return previous && last && last->projected == draw.projected
+        && last->stream().data() == draw.stream().data() && last->stream().size() == draw.stream().size();
+  }
+};
+
 // Resolve t0 identically when validating and when copying SRVs.
 inline auto sampled_texture(ShaderBinding const& binding, TextureHandle fallback, unsigned slot) -> TextureHandle {
   auto t = binding.textures[slot];
@@ -1302,7 +1335,7 @@ inline auto floor_count(RenderPass const& pass) -> unsigned {
   return count + unsigned(run.pending);
 }
 
-auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size_t> {
+auto validate_frame(auto& backend, RenderFrame const& frame, std::size_t* index_bytes = nullptr) -> result<std::size_t> {
   std::size_t bytes{};
   unsigned    draws{};
   for (auto const& pass: frame.passes) {
@@ -1384,6 +1417,7 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
       if (!backend.prepare(mesh_key(draw, samples).for_target(surface->format)))
         return std::unexpected(error::platform_unavailable);
     }
+    VertexBinding binding;
     for (auto const& draw: pass.draws) {
       if (!valid_texture(draw.texture)) return std::unexpected(error::invalid_handle);
       if (
@@ -1402,7 +1436,21 @@ auto validate_frame(auto& backend, RenderFrame const& frame) -> result<std::size
       )
         return std::unexpected(error::invalid_argument);
       auto const group = draw.primitive == topology::triangles ? 3u : draw.primitive == topology::lines ? 2u : 1u;
-      if (!draw.instances.empty()) {
+      bool const reuse = binding.reuse(draw);
+      if (!draw.indices.empty()) {
+        auto const vertices = draw.stream();
+        if (vertices.empty() || !draw.skin.empty() || !draw.instances.empty() || draw.instance_count
+            || draw.indices.size() % group || draw.indices.size() > std::numeric_limits<unsigned>::max() / 2
+            || (reuse ? ++draws > submission_capacity : !append(vertices)))
+          return std::unexpected(error::invalid_argument);
+        for (auto index: draw.indices) {
+          auto const vertex = std::int64_t{draw.base_vertex} + index;
+          if (vertex < 0 || static_cast<std::size_t>(vertex) >= vertices.size())
+            return std::unexpected(error::invalid_argument);
+        }
+        if (index_bytes) *index_bytes += draw.indices.size_bytes();
+        else bytes += (draw.indices.size_bytes() + 3) & ~std::size_t{3};
+      } else if (!draw.instances.empty()) {
         if (
           !draw.stream().empty()
           || !draw.skin.empty()
@@ -1516,12 +1564,12 @@ inline void set_hdr(Constants& values, PresentConfig const& cfg, pixel_format fo
   };
 }
 
-inline void set_draw_light(Constants& values, RenderPass const& pass, pixel_format format, blend_mode blend) {
+inline void set_draw_light(Constants& values, RenderPass const& pass, pixel_format format, blend_mode blend, bool pre_encoded = false) {
   if (format == pixel_format::rgba16_float && blend == blend_mode::inv_destrgb && pass.backdrop.generation)
     values.hdr_balance[3] = 1.f;
   if (format == pixel_format::rgba16_float && (blend == blend_mode::add_rgb || blend == blend_mode::add_argb))
     values.hdr_balance[0] = blend == blend_mode::add_argb ? -pass.emissive_gain : pass.emissive_gain;
-  if (pass.ui_nits > 0) {
+  if (pass.ui_nits > 0 && !pre_encoded) {
     values.hdr_balance[1] = pass.ui_nits / 80.f;
     values.hdr_balance[2] = float(std::to_underlying(encoding(format)));
   }

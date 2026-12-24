@@ -215,8 +215,8 @@ struct D3d11Backend::Impl {
   std::map<BlendKey, Com<ID3D11BlendState>>        blend_states;
   std::map<RasterKey, Com<ID3D11RasterizerState>>  raster_states;
   std::map<DepthKey, Com<ID3D11DepthStencilState>> depth_states;
-  Com<ID3D11Buffer>                                vertices, scene;
-  unsigned                                         vertex_capacity{};
+  Com<ID3D11Buffer>                                       vertices, index_buffer, scene;
+  unsigned                                                vertex_capacity{}, index_capacity{};
   std::map<unsigned, ParameterBuffer>              parameters;
   std::array<Com<ID3D11SamplerState>, 5>           samplers;
   std::array<ID3D11ShaderResourceView*, shader_slots + 1> views{};
@@ -809,41 +809,57 @@ struct D3d11Backend::Impl {
   }
 
   // Pack dynamic geometry once per submission. Static meshes stay in immutable buffers.
-  auto upload(RenderFrame const& frame, std::size_t bytes) -> bool {
+  auto upload_buffer(Com<ID3D11Buffer>& buffer, unsigned& capacity, unsigned usage, std::size_t bytes, auto fill)
+    -> bool {
     if (!bytes) return true;
     if (bytes > std::numeric_limits<unsigned>::max()) return false;
-    if (bytes > vertex_capacity) {
+    if (bytes > capacity) {
       D3D11_BUFFER_DESC desc{};
-      desc.BindFlags      = D3D11_BIND_VERTEX_BUFFER;
-      auto const grown    = vertex_capacity <= std::numeric_limits<unsigned>::max() / 2 ? vertex_capacity * 2
-                                                                                        : static_cast<unsigned>(bytes);
+      desc.BindFlags = usage;
+      auto const grown =
+        capacity <= std::numeric_limits<unsigned>::max() / 2 ? capacity * 2 : static_cast<unsigned>(bytes);
       desc.ByteWidth      = std::max({65536u, static_cast<unsigned>(bytes), grown});
       desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
       desc.Usage          = D3D11_USAGE_DYNAMIC;
       Com<ID3D11Buffer> fresh;
       if (!check(ID3D11Device_CreateBuffer(device.get(), &desc, nullptr, fresh.put()))) return false;
-      vertices        = std::move(fresh);
-      vertex_capacity = desc.ByteWidth;
+      buffer   = std::move(fresh);
+      capacity = desc.ByteWidth;
     }
     D3D11_MAPPED_SUBRESOURCE mapped{};
-    auto*                    resource = reinterpret_cast<ID3D11Resource*>(vertices.get());
+    auto*                    resource = reinterpret_cast<ID3D11Resource*>(buffer.get());
     if (!check(ID3D11DeviceContext_Map(context.get(), resource, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
-    auto* dst    = static_cast<std::byte*>(mapped.pData);
-    auto  append = [&](auto const& items) {
-      auto const n = items.size() * sizeof(items.front());
-      std::ranges::copy(std::as_bytes(std::span(items)), dst);
-      dst += n;
-    };
-    for (auto const& pass: frame.passes) {
-      for (auto const& draw: pass.draws) {
-        if (!draw.instances.empty()) append(draw.instances);
-        else if (draw.skin.empty()) append(draw.stream());
-        else append(draw.skin);
-      }
-      for (auto const& draw: pass.sprites) append(draw.instances);
-    }
+    fill(static_cast<std::byte*>(mapped.pData));
     ID3D11DeviceContext_Unmap(context.get(), resource, 0);
     return true;
+  }
+
+  auto upload(RenderFrame const& frame, std::size_t bytes, std::size_t index_bytes) -> bool {
+    auto pack = [&](std::byte* dst, bool indices) {
+      auto append = [&](auto const& items) { dst = std::ranges::copy(std::as_bytes(std::span(items)), dst).out; };
+      for (auto const& pass: frame.passes) {
+        auto const&   target = *destination(pass.target);
+        auto const    clip   = pass_scissor(pass.viewport, {target.width, target.height});
+        VertexBinding binding;
+        for (auto const& draw: pass.draws) {
+          if (!nonempty(draw_scissor(clip, draw.scissor))) continue;
+          if (indices) {
+            if (!draw.indices.empty()) append(draw.indices);
+          } else if (!binding.reuse(draw)) {
+            if (!draw.instances.empty()) append(draw.instances);
+            else if (draw.skin.empty()) append(draw.stream());
+            else append(draw.skin);
+          }
+        }
+        if (!indices)
+          for (auto const& draw: pass.sprites) append(draw.instances);
+      }
+    };
+    return upload_buffer(vertices, vertex_capacity, D3D11_BIND_VERTEX_BUFFER, bytes, [&](auto dst) {
+      pack(dst, false);
+    }) && upload_buffer(index_buffer, index_capacity, D3D11_BIND_INDEX_BUFFER, index_bytes, [&](auto dst) {
+      pack(dst, true);
+    });
   }
 
   auto stream(unsigned& offset, auto const& items) -> void {
@@ -894,7 +910,7 @@ struct D3d11Backend::Impl {
 
   TextureHandle backdrop{};
 
-  auto record(RenderPass const& pass, unsigned& cursor) -> void {
+  auto record(RenderPass const& pass, unsigned& cursor, unsigned& index_offset) -> void {
     auto* list   = context.get();
     auto& target = *destination(pass.target);
     backdrop     = pass.backdrop;
@@ -954,9 +970,18 @@ struct D3d11Backend::Impl {
       ID3D11DeviceContext_RSSetViewports(list, 1, &vp);
       ID3D11DeviceContext_RSSetScissorRects(list, 1, &clip);
     }
+    auto const pass_clip   = pass_scissor(pass.viewport, {target.width, target.height});
+    auto       active_clip = pass_clip;
+    auto       set_clip    = [&](Region desired) {
+      if (desired == active_clip) return;
+      active_clip = desired;
+      D3D11_RECT const scissor{desired.left, desired.top, desired.right, desired.bottom};
+      ID3D11DeviceContext_RSSetScissorRects(list, 1, &scissor);
+    };
     SubtractionRun run;
     auto           clamp_before = [&](blend_mode next) {
       if (target.format != pixel_format::rgba16_float || !run.finish_before(next)) return;
+      active_clip = pass_clip;  // The full-surface clamp restores the pass scissor.
       Constants zero{};
       zero.pixel_scale[3] = -1;
       D3D11_VIEWPORT const full{0, 0, float(target.width), float(target.height), 0, 1};
@@ -1004,8 +1029,13 @@ struct D3d11Backend::Impl {
       0,
       1
     );
+    VertexBinding binding;
     for (auto const& draw: pass.draws) {
+      auto const desired = draw_scissor(pass_clip, draw.scissor);
+      if (!nonempty(desired)) continue;
       clamp_before(draw.blend);
+      set_clip(desired);
+      bool const reuse = binding.reuse(draw);
       // At near = 0, z and w are identical. Force exact far depth so that
       // clipping different triangles cannot turn a tie into a failed LEQUAL.
       bool const far_plane =
@@ -1019,7 +1049,7 @@ struct D3d11Backend::Impl {
         ID3D11DeviceContext_RSSetViewports(list, 1, &fixed);
       }
       Constants values{draw.projected ? draw.camera.projection : projection, draw.camera.view};
-      set_draw_light(values, pass, target.format, draw.blend);
+      set_draw_light(values, pass, target.format, draw.blend, draw.pre_encoded);
       values.pixel_scale = logical_pixel_scale(pass, vp.Width, vp.Height);
       values.hdr_params  = vertex_bounds(draw);
       values.control     = {
@@ -1045,17 +1075,23 @@ struct D3d11Backend::Impl {
         stats.sprite_instances += draw.instances.size();
         continue;
       }
-      if (draw.skin.empty()) stream(cursor, draw.stream());
-      else stream(cursor, draw.skin);
+      if (!draw.skin.empty()) stream(cursor, draw.skin);
+      else if (!reuse) stream(cursor, draw.stream());
       auto const type = draw.primitive == topology::triangles ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
                       : draw.primitive == topology::points    ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
                                                               : D3D_PRIMITIVE_TOPOLOGY_LINELIST;
       ID3D11DeviceContext_IASetPrimitiveTopology(list, type);
-      ID3D11DeviceContext_DrawInstanced(
-        list, static_cast<unsigned>(draw.skin.empty() ? draw.stream().size() : draw.skin.size()), 1, 0, 0
-      );
+      if (!draw.indices.empty()) {
+        ID3D11DeviceContext_IASetIndexBuffer(list, index_buffer.get(), DXGI_FORMAT_R16_UINT, index_offset);
+        ID3D11DeviceContext_DrawIndexed(list, static_cast<unsigned>(draw.indices.size()), 0, draw.base_vertex);
+        index_offset += static_cast<unsigned>(draw.indices.size_bytes());
+      } else
+        ID3D11DeviceContext_DrawInstanced(
+          list, static_cast<unsigned>(draw.skin.empty() ? draw.stream().size() : draw.skin.size()), 1, 0, 0
+        );
       if (far_plane) ID3D11DeviceContext_RSSetViewports(list, 1, &vp);
     }
+    set_clip(pass_clip);
     ID3D11DeviceContext_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     for (auto const& draw: pass.sprites) {
       clamp_before(draw.blend);
@@ -1402,7 +1438,8 @@ auto D3d11Backend::submit(RenderFrame const& frame) -> status {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
   if (auto result = submit_inverse(*this, *impl_, frame)) return *result;
   auto& d     = *impl_;
-  auto  bytes = validate_frame(d, frame);
+  std::size_t index_bytes{};
+  auto        bytes = validate_frame(d, frame, &index_bytes);
   if (!bytes) return std::unexpected(bytes.error());
   for (auto const& pass: frame.passes) {
     auto& target = *d.destination(pass.target);
@@ -1414,9 +1451,9 @@ auto D3d11Backend::submit(RenderFrame const& frame) -> status {
     )
       return unavailable;
   }
-  if (!d.upload(frame, *bytes)) return unavailable;
-  unsigned offset{};
-  for (auto const& pass: frame.passes) d.record(pass, offset);
+  if (!d.upload(frame, *bytes, index_bytes)) return unavailable;
+  unsigned offset{}, index_offset{};
+  for (auto const& pass: frame.passes) d.record(pass, offset, index_offset);
   for (auto const& pass: frame.presents) d.record(pass);
   if (!d.check(ID3D11Device_GetDeviceRemovedReason(d.device.get()))) return unavailable;
   return {};

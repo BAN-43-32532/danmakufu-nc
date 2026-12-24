@@ -798,6 +798,85 @@ auto aligned_present(auto& r, PixelComparison& diff) -> void {
   check(bool(r.destroy_render_target(*source)));
 }
 
+auto indexed_clips(auto& r, PixelComparison& diff) -> void {
+  diff.label  = "indexed UI scissors";
+  auto target = r.create_render_target(16, 8);
+  check(bool(target));
+  std::vector<Vertex2d> vertices;
+  for (auto color: {0xffff0000u, 0xff00ff00u}) {
+    auto quad = rectangle(0, 0, 12, 6, color);
+    for (unsigned i: {0u, 1u, 2u, 5u}) vertices.push_back(quad.vertices[i]);
+  }
+  constexpr std::array<std::uint16_t, 6> first{0, 1, 2, 2, 1, 3}, second{4, 5, 6, 6, 5, 7};
+  RenderPass                             pass{*target};
+  pass.viewport       = {2, 1, 14, 7};
+  pass.logical_width  = 12;
+  pass.logical_height = 6;
+  auto add            = [&](Region clip, std::span<std::uint16_t const> indices, int base) {
+    auto& draw       = pass.draws.emplace_back();
+    draw.scratch     = vertices;
+    draw.indices     = indices;
+    draw.base_vertex = base;
+    draw.scissor     = clip;
+  };
+  // Split the first rectangle so that the next index range needs two bytes of padding.
+  add({-4, -3, 6, 8}, std::span(second).first(3), -4);
+  add({-4, -3, 6, 8}, std::span(second).last(3), -4);
+  add({15, 0, 20, 8}, second, 0);
+  add({6, 1, 10, 9}, first, 4);
+  add({10, 2, 30, 5}, first, 0);
+  pass.sprites.emplace_back().instances.push_back({.x = 0, .y = 5, .w = 12, .h = 1, .color = 0xff0000ff});
+  auto indexed    = render(r, diff, pass);
+  auto reference  = pass;
+  reference.draws = {
+    rectangle(0, 0, 4, 6, 0xffff0000), rectangle(4, 0, 8, 6, 0xff00ff00), rectangle(8, 1, 12, 4, 0xffff0000)
+  };
+  check(indexed.pixels == render(r, diff, reference).pixels);
+  check(
+    indexed.at(2, 1) == rgba8{255, 0, 0, 255}
+    && indexed.at(9, 1) == rgba8{0, 255, 0, 255}
+    && indexed.at(2, 6) == rgba8{0, 0, 255, 255}
+  );
+  auto& invalid       = pass.draws.front();
+  invalid.base_vertex = -5;
+  check(!r.submit({{pass}}));
+  invalid.base_vertex = 4;
+  check(!r.submit({{pass}}));
+  invalid.base_vertex = 0;
+  invalid.indices     = std::span(first).first(5);
+  check(!r.submit({{pass}}));
+  invalid.indices = first;
+  invalid.scratch = {};
+  check(!r.submit({{pass}}));
+
+  // Exercise a new 16-bit index page and grow the dynamic index buffer past 64 KiB.
+  pass.draws.clear();
+  auto const page = vertices;
+  vertices.resize(65536);
+  vertices.append_range(page);
+  std::vector<std::uint16_t> many(36000);
+  std::ranges::copy(first, many.end() - first.size());
+  add({2, 1, 6, 7}, many, 65536);
+  add({6, 1, 10, 7}, first, 65540);
+  add({10, 2, 14, 5}, first, 65536);
+  check(indexed.pixels == render(r, diff, pass).pixels);
+  check(bool(r.destroy_render_target(*target)));
+
+  auto hdr = r.create_render_target({12, 6, false, 1, pixel_format::rgba16_float});
+  check(bool(hdr));
+  pass         = RenderPass{*hdr};
+  pass.ui_nits = 160;
+  add({0, 0, 4, 6}, first, 0);
+  add({4, 0, 8, 6}, first, 0);
+  pass.draws.back().pre_encoded = true;
+  add({8, 0, 12, 6}, first, 0);
+  unsigned           w{}, h{};
+  std::vector<float> pixels;
+  check(r.submit({{pass}}) && r.readback_rgba16f(*hdr, w, h, pixels) && w == 12 && h == 6);
+  for (unsigned i = 0; i < w * h; ++i) check(pixels[4 * i] == (i % w / 4 == 1 ? 1.f : 2.f));
+  check(r.destroy_render_target(*hdr) && r.wait_idle() && !r.telemetry().debug_error_count);
+}
+
 auto growing_uploads(auto& r, PixelComparison& diff) -> void {
   diff.label  = "incremental sprite uploads";
   auto target = r.create_render_target(4, 4);
@@ -1937,6 +2016,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   );
   check(!extra.device_removed && extra.debug_error_count == 0);
   aligned_present(r, comparison_log);
+  indexed_clips(r, comparison_log);
   growing_uploads(r, comparison_log);
   transformed_edges(r, comparison_log);
   regression_checks(r, comparison_log);
