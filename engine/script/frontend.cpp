@@ -484,6 +484,11 @@ void Scanner::advance() {
 
   case L'\'':
   case L'\"': {
+    int const start_line = line;
+    auto const fail_literal = [&](std::wstring_view message) {
+      line = start_line;
+      fail(message);
+    };
     wchar_t q   = current_char();
     next        = (q == L'\"') ? tk_string : tk_char;
     ch          = next_char();
@@ -491,7 +496,8 @@ void Scanner::advance() {
     if (encoding) {
       std::wstring s;
       while (true) {
-        if (!ch) return fail(L"Unterminated string literal");
+        if (!ch) return fail_literal(L"Unterminated string literal");
+        if (ch == L'\n') ++line;
         if (ch == q && pre != L'\\') break;
 
         if (ch == L'\\') {
@@ -508,7 +514,8 @@ void Scanner::advance() {
     } else {
       std::string s;
       while (true) {
-        if (!ch) return fail(L"Unterminated string literal");
+        if (!ch) return fail_literal(L"Unterminated string literal");
+        if (ch == L'\n') ++line;
         if (ch == q && pre != L'\\') break;
 
         if (ch == L'\\') {
@@ -521,7 +528,7 @@ void Scanner::advance() {
 
         if (lead_byte(static_cast<unsigned char>(*current))) {
           ch = next_char();
-          if (!ch) return fail(L"Unterminated string literal");
+          if (!ch) return fail_literal(L"Unterminated string literal");
           s += *current;
         }
         ch = next_char();
@@ -533,7 +540,7 @@ void Scanner::advance() {
     if (q == L'\'') {
       std::wstring_view rest(string_value);
       char_value = engine::text::take_point(rest);
-      if (!rest.empty() || !engine::text::scalar(char_value)) return fail(L"文字型の値の長さは1だけです");
+      if (!rest.empty() || !engine::text::scalar(char_value)) return fail_literal(L"文字型の値の長さは1だけです");
     }
   } break;
   case L'\\': {

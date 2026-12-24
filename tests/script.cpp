@@ -1515,6 +1515,7 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
   alternatives.emplace_back().semantics.line_break              = LineBreakMode::backslash_n;
   alternatives.emplace_back().semantics.rng                     = RngMode::ph3_mt_u32;
   alternatives.emplace_back().semantics.strict_overlay_conflict = false;
+  alternatives.emplace_back().semantics.split_line_truncates_tail = false;
   alternatives.emplace_back().active                            = Dialect::overlay;
   alternatives.emplace_back().enabled                           = profile.enabled | Dialect::overlay;
   fixture::script_type_manager types;
@@ -1762,6 +1763,94 @@ void host_registry() {
   check(registry.failed() && registry.error() == L"error");
 }
 
+void split_line_text(std::filesystem::path const& root) {
+  constexpr auto woo = DialectProfile::ph3_woo_default();
+  constexpr auto old = DialectProfile::dnh_012m_default();
+  constexpr auto sx  = DialectProfile::ph3sx_default();
+  check(woo.active == Dialect::ph3_woo && woo.enabled == (Dialect::core | Dialect::ph3_woo));
+  check(old.active == Dialect::dnh_012m && old.enabled == (Dialect::core | Dialect::dnh_012m));
+  check(sx.active == Dialect::ph3sx && sx.enabled == (Dialect::core | Dialect::ph3sx));
+  check(woo.semantics.split_line_truncates_tail && old.semantics.split_line_truncates_tail);
+  check(!sx.semantics.split_line_truncates_tail);
+  auto unpadded                                = woo;
+  unpadded.semantics.split_line_truncates_tail = false;
+  check(unpadded.fingerprint() != woo.fingerprint());
+
+  struct Client: engine::dx::DxScript {
+    auto functions() const -> std::span<fixture::function const> { return func_; }
+  };
+
+  auto const path = root / "paths.txt";
+  for (auto mode: {woo, old, sx, unpadded}) {
+    bool const truncate = mode.semantics.split_line_truncates_tail;
+    test_files::write(path, truncate ? "IMG/a.png |IMG/b.png |\nx|\n||" : "IMG/a.png|IMG/b.png\nx|\n||");
+    Client     client;
+    auto const id = client.Func_ObjFile_Create(Client::OBJ_FILE_TEXT);
+    check(client.Func_ObjFile_Open(id, path.wstring()));
+    auto const             source    = "let id = " + std::to_string(id) + R"(;
+      function FilterFileList(path) {
+        let n = length(path);
+        if (path[n-4 .. n] == ".png") { return [path]; }
+        return [];
+      }
+      let paths = ObjFileT_SplitLineText(id, 1, "|");
+      assert(length(paths) == 2, "path count");
+      let arr1 = FilterFileList(paths[0]);
+      let arr2 = FilterFileList(paths[1]);
+      let loadArray = [];
+      loadArray = arr1 ~ arr2;
+      SetScriptResult(loadArray);
+      let raw = SplitString("IMG/a.png |IMG/b.png |", "|");
+      assert(length(raw) == 2 && raw[0] == "IMG/a.png " && raw[1] == "IMG/b.png ", "raw split");
+    )";
+    auto const             functions = client.functions();
+    fixture::script_engine code(
+      Client::get_default_script_type_manager(), source, static_cast<int>(functions.size()), functions.data(), mode
+    );
+    check(!code.get_error());
+    fixture::script_machine vm(&code);
+    vm.data = &client;
+    vm.run();
+    check(!vm.get_error());
+    auto const paths = client.get_result_value();
+    check(paths.length_as_array() == 2);
+    check(paths.index_as_array(0).as_string() == L"IMG/a.png");
+    check(paths.index_as_array(1).as_string() == L"IMG/b.png");
+    auto const single = client.Func_ObjFileT_SplitLineText({vm, id, 2, L"|"});
+    check(single.length_as_array() == 1 && single.index_as_array(0).as_string() == (truncate ? L"" : L"x"));
+    check(client.Func_ObjFileT_SplitLineText({vm, id, 3, L"|"}).length_as_array() == 0);
+  }
+  check(std::filesystem::remove(path));
+}
+
+void multiline_literals() {
+  fixture::script_type_manager types;
+  for (bool wide: {false, true}) {
+    for (std::string const newline: {"\n", "\r\n"}) {
+      auto encode = [&](std::string const& source) {
+        return wide ? IncludeExpander::normalize(source) : std::vector<char>(source.begin(), source.end());
+      };
+      auto const             start   = "@Test {" + newline + "let n = 1;" + newline + "let text = ";
+      auto const             literal = start + "\"one" + newline + "two" + newline + "three";
+      auto const             source  = encode(literal + "\";" + newline + "n = text;" + newline + "}");
+      fixture::script_engine code(&types, source, 0, nullptr);
+      check(!code.get_error());
+      fixture::script_machine vm(&code);
+      vm.run();
+      vm.call("Test");
+      check(vm.get_error() && vm.get_error_message().contains(L"changing") && vm.get_error_line() == 6);
+
+      auto reject = [&](std::string const& text, std::wstring_view message) {
+        fixture::script_engine bad(&types, encode(text), 0, nullptr);
+        check(bad.get_error() && bad.get_error_line() == 3 && bad.get_error_message().contains(message));
+      };
+      reject(literal, L"Unterminated string literal");
+      reject(start + "'a" + newline + "b';}", L"文字型");
+      if (!wide) reject(literal + "\x81", L"Unterminated string literal");
+    }
+  }
+}
+
 void script_directories() {
   namespace fs = std::filesystem;
 
@@ -1775,6 +1864,7 @@ void script_directories() {
     "#include \"./sub/child.txt\"\n"
     "@Last { SetScriptResult(GetCurrentScriptDirectory()); }\n"
   );
+  split_line_text(root);
   host_profiles(root, main);
   fixture::ScriptClientBase client;
   check(client.set_source_from_file(main.wstring()));
@@ -1839,6 +1929,7 @@ int main() {
   host_expansion();
   host_values();
   host_registry();
+  multiline_literals();
   script_directories();
 
   std::puts("script passed");

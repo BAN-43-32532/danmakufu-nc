@@ -50,12 +50,15 @@ struct SemanticsConfig {
   LineBreakMode  line_break{LineBreakMode::bracket_r};
   RngMode        rng{RngMode::woo_std_uniform};
   bool           strict_overlay_conflict{true};
+  // The original 0.12m and Woo narrow string split dropped one byte per token.
+  bool           split_line_truncates_tail{true};
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
     return unsigned(current_dir)
          | (unsigned(line_break) << 8U)
          | (unsigned(rng) << 16U)
-         | (unsigned(strict_overlay_conflict) << 24U);
+         | (unsigned(strict_overlay_conflict) << 24U)
+         | (unsigned(split_line_truncates_tail) << 25U);
   }
 };
 
@@ -66,6 +69,22 @@ struct DialectProfile {
   SemanticsConfig semantics{};
 
   [[nodiscard]] static constexpr auto ph3_woo_default() noexcept -> DialectProfile { return {}; }
+
+  [[nodiscard]] static constexpr auto dnh_012m_default() noexcept -> DialectProfile {
+    DialectProfile profile{};
+    profile.active                              = Dialect::dnh_012m;
+    profile.enabled                             = Dialect::core | Dialect::dnh_012m;
+    profile.semantics.split_line_truncates_tail = true;
+    return profile;
+  }
+
+  [[nodiscard]] static constexpr auto ph3sx_default() noexcept -> DialectProfile {
+    DialectProfile profile{};
+    profile.active                              = Dialect::ph3sx;
+    profile.enabled                             = Dialect::core | Dialect::ph3sx;
+    profile.semantics.split_line_truncates_tail = false;
+    return profile;
+  }
 
   [[nodiscard]] auto fingerprint(std::uint64_t seed = 14695981039346656037ULL) const noexcept -> std::uint64_t {
     std::array<std::uint64_t, 4> fields{std::to_underlying(active), enabled, syntax.bits(), semantics.bits()};

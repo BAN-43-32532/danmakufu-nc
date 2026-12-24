@@ -1913,6 +1913,11 @@ ScriptValue DxScript::Func_ObjFileT_SplitLineText(ObjFileT_SplitLineTextArgs par
   std::string              delim = to_mbcs(delimiter);
   std::string              line  = obj->get_line(pos);
   std::vector<std::string> list  = utility::split(line, delim);
+  if (vm.get_engine()->dialect_profile().semantics.split_line_truncates_tail) {
+    for (auto& token: list) {
+      if (!token.empty()) token.pop_back();
+    }
+  }
 
   ScriptValue res = create_string_array_value(list);
   return res;
