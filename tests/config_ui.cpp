@@ -240,40 +240,15 @@ void translations() {
       }
     }
   };
-  for (auto const& row:
-       {hdr_title,
-        hdr_style,
-        detect,
-        calibrate,
-        close_panel,
-        hdr_fallback,
-        unavailable_fallback,
-        cpu_rendering,
-        theme,
-        title,
-        automatic,
-        no_pad,
-        gpu_label,
-        fxaa,
-        display,
-        general,
-        pad,
-        bind_hint,
-        reset,
-        reset_tab,
-        reset_all,
-        downloads,
-        github,
-        save_error,
-        start_error,
-        link_error,
-        cache_error,
-        complete,
-        partial,
-        empty_cache,
-        cli_empty_cache,
-        cli_cache_error})
+  for (auto const& row: {hdr_title,     hdr_style,  anchors,     clipping,        sdr_preview,
+                         detect,        calibrate,  close_panel, hdr_fallback,    unavailable_fallback,
+                         cpu_rendering, theme,      title,       automatic,       no_pad,
+                         gpu_label,     fxaa,       display,     general,         pad,
+                         bind_hint,     reset,      reset_tab,   reset_all,       downloads,
+                         github,        save_error, start_error, link_error,      cache_error,
+                         complete,      partial,    empty_cache, cli_empty_cache, cli_cache_error})
     validate(row);
+  for (auto help: calibration_guide) check(std::ranges::count(help, '\n') == 2);
   for (auto rows: std::initializer_list<std::span<Text const>>{
          themes,
          tabs,

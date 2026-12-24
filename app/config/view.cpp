@@ -381,7 +381,7 @@ void View::calibration(visual::Output* output) {
   );
   auto& spacing          = gui::GetStyle().ItemSpacing.y;
   auto  original_spacing = spacing;
-  if (size.y < 580 * scale) spacing = std::min(spacing, 3.f * scale);
+  spacing                = std::min(spacing, (size.y < 580 * scale ? 2.f : 6.f) * scale);
   if (gui::BeginChild("##balance", {0, -gui::GetFrameHeightWithSpacing()})) {
     auto  area = gui::GetContentRegionAvail();
     float available =
@@ -405,7 +405,7 @@ void View::calibration(visual::Output* output) {
       }
     }
     gui::TextWrapped(
-      "%s", label(active_hdr == engine::graphics::hdr_output::sdr ? labels::sdr_preview : labels::calibrate_peak)
+      "%s", label(active_hdr == engine::graphics::hdr_output::sdr ? labels::sdr_preview : labels::calibration_guide)
     );
     calibration_rects.push_back(rect());
     balance_controls();

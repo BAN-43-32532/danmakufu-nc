@@ -75,7 +75,7 @@ inline constexpr Text presets[]{
   {  "Classic", "原版兼容",     "クラシック"},
   {   "Custom",   "自定义",       "カスタム"}
 };
-inline constexpr Text hdr_title{"HDR & Light Balance", "HDR 与光平衡", "HDR と光バランス"};
+inline constexpr Text hdr_title{"HDR Brightness", "HDR 亮度设置", "HDR の明るさ"};
 inline constexpr Text hdr_style{"HDR Style", "HDR 风格", "HDR スタイル"};
 inline constexpr Text hdr_modes[]{
   {"Off", "关闭", "オフ"},
@@ -89,34 +89,40 @@ inline constexpr Text hdr_styles[]{
   { "Soft Cinema", "柔和护眼",       "ソフトシネマ"}
 };
 inline constexpr Text light_labels[]{
-  {    "Paper White",   "纸白亮度", "ペーパーホワイト"},
-  { "Peak Luminance",   "峰值亮度",       "ピーク輝度"},
-  {"Highlight Boost",   "弹幕高光",   "ハイライト強度"},
-  {     "Saturation", "色彩鲜艳度",             "彩度"},
-  {  "UI Brightness",   "界面亮度",          "UI 輝度"}
+  {"Game Brightness", "游戏画面亮度", "ゲーム画面の明るさ"},
+  { "Max Brightness",     "最大亮度",           "最大輝度"},
+  {"Highlight Boost", "弹幕发光强度",     "ハイライト強度"},
+  {     "Saturation",   "色彩鲜艳度",               "彩度"},
+  {  "UI Brightness",     "界面亮度",        "UI の明るさ"}
 };
 inline constexpr Text anchors{
-  "System SDR {} nit    Display peak {} nit",
-  "系统 SDR {} nit    显示器峰值 {} nit",
-  "システム SDR {} nit    画面ピーク {} nit"
+  "Windows desktop {} nit    Display maximum {} nit",
+  "Windows 桌面亮度 {} nit    屏幕最大亮度 {} nit",
+  "デスクトップの明るさ {} nit    画面の最大輝度 {} nit"
 };
 inline constexpr Text clipping{
-  "Above the reported peak of {} nit. Highlights may clip.",
-  "高于显示器报告峰值 {} nit，高光可能裁剪",
-  "報告値 {} nit を超えるため白飛びの可能性があります"
+  "Above the display maximum of {} nit, bright details may disappear.",
+  "设定值超过了屏幕报告的最大亮度（{} nit），亮处的细节可能会看不清。",
+  "画面の最大輝度（{} nit）を超えると、明るい部分の細部が見えなくなることがあります。"
 };
 inline constexpr Text sdr_preview{
   "SDR preview. Enable HDR to calibrate.",
   "当前为 SDR 预览，请开启 HDR 后校准。",
   "SDR プレビューです。調整には HDR を有効にしてください。"
 };
-inline constexpr Text calibrate_peak{
-  "Adjust peak luminance until the left logo disappears.",
-  "调整峰值亮度，直到左侧标志刚好消失。",
-  "左のロゴが消えるまでピーク輝度を調整します。"
+inline constexpr Text calibration_guide{
+  "Left    Adjust Max Brightness until the logo just disappears.\n"
+  "Center    Desktop on the left, game on the right. The logo shows UI brightness.\n"
+  "Right    Look for three shades of gray in the logo against the black background.",
+  "左图    调节“最大亮度”，直到白底上的标志刚好消失。\n"
+  "中图    左半边是桌面亮度，右半边是游戏画面亮度，标志代表界面亮度。\n"
+  "右图    看看能否分辨出标志上从暗到亮的三层灰色。",
+  "左図    白い背景にロゴが溶け込むまで最大輝度を調整します。\n"
+  "中央    左半分はデスクトップ、右半分はゲーム画面、ロゴは UI の明るさです。\n"
+  "右図    黒い背景でロゴの 3 段階の濃淡が見分けられるか確認します。"
 };
 inline constexpr Text detect{"Detect Display", "读取显示器参数", "ディスプレイを検出"};
-inline constexpr Text calibrate{"Calibrate...", "光平衡校准…", "光バランス調整…"};
+inline constexpr Text calibrate{"Calibrate Brightness...", "校准亮度…", "明るさを調整…"};
 inline constexpr Text close_panel{"Close", "关闭", "閉じる"};
 inline constexpr Text hdr_fallback{
   "On (display HDR off, using SDR)",
@@ -124,9 +130,9 @@ inline constexpr Text hdr_fallback{
   "オン（ディスプレイの HDR が無効のため SDR を使用）"
 };
 inline constexpr Text cards[]{
-  {   "Peak Clipping",   "峰值裁剪", "ピーククリップ"},
-  {"Paper White / UI", "纸白与界面",        "白と UI"},
-  {     "Black Level",   "暗部黑位",       "黒レベル"}
+  {"Max Brightness",   "屏幕最大亮度",   "画面の最大輝度"},
+  {   "Game and UI", "画面和界面亮度",  "ゲーム画面と UI"},
+  { "Shadow Detail",       "暗处细节", "暗い部分の見え方"}
 };
 inline constexpr Text sampling[]{
   { "Linear",   "线性",             "線形"},
