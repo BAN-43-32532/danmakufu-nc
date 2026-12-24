@@ -132,7 +132,6 @@ auto RenderSession::start() -> bool {
 
 auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
   if (!active() || !w || !h || width <= 0 || height <= 0) return;
-  auto       old_format      = canvas_format_;
   bool const resizing_canvas = current == canvas;
   if (canvas.generation) {
     if (!refresh && device.width == w && device.height == h) return;
@@ -169,27 +168,6 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
   if (!scratch_for(canvas).generation) {
     failed = true;
     return;
-  }
-  if (old_format != canvas_format_) {
-    for (auto& image: images) {
-      if (!image->target || !image->rt.generation) continue;
-      auto previous = image->rt;
-      auto next     = checked(with_renderer([&](auto& gpu) {
-        return gpu.create_render_target({image->pixels.width, image->pixels.height, true, 1, canvas_format_});
-      }));
-      if (!next.generation) {
-        failed = true;
-        return;
-      }
-      image->handle    = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(next); }));
-      image->rt        = next;
-      image->rt_format = canvas_format_;
-      if (current == previous) current = next;
-      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(previous); }));
-      auto& clear       = initial_clears_.emplace_back();
-      clear.target      = next;
-      clear.clear.color = {0, 0, 0, 0};
-    }
   }
   if (!device.native_window) output = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target(w, h); }));
 }
@@ -261,7 +239,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
   }
   if (!image->mip.generation && !image->handle.generation) images.push_back(image);
   if (image->target) {
-    image->rt_format = canvas_format_;
+    image->rt_format = gfx::pixel_format::rgba8_unorm;
     image->rt        = checked(with_renderer([&](auto& gpu) {
       return gpu.create_render_target({p.width, p.height, true, 1, image->rt_format});
     }));
@@ -393,7 +371,7 @@ auto RenderSession::prepare_frame() -> void {
     snapshots_ += gfx::snapshot_feedback(batch, [&](auto target) {
       return checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(target); }));
     }, [&](auto target) { return scratch_for(target); }, [&](auto target) {
-      return canvas_format_ == gfx::pixel_format::rgba16_float && target != output;
+      return canvas_format_ == gfx::pixel_format::rgba16_float && target == canvas;
     });
   };
   for (auto& batch: batches_) {
@@ -563,7 +541,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     return;
   }
   auto const     mode  = static_cast<gfx::blend_mode>(blend);
-  bool const     hdr   = canvas_format_ == gfx::pixel_format::rgba16_float;
+  bool const     hdr   = current == canvas && canvas_format_ == gfx::pixel_format::rgba16_float;
   // A subtraction run can require an extra MAX draw before the next draw or at batch end.
   unsigned const slots = 1u + unsigned(hdr && gfx::subtractive(mode));
   if (queued_draws + slots >= gfx::submission_capacity || queued_bytes > std::numeric_limits<unsigned>::max() - bytes) {
