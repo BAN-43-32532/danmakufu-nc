@@ -14,7 +14,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
-include(cmake/options.cmake)
+include(cmake/option.cmake)
 include(cmake/platform.cmake)
 include(cmake/optimization.cmake)
 include(cmake/deps.cmake)
