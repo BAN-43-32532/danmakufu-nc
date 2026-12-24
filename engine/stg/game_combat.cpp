@@ -692,6 +692,7 @@ bool StgPlayerObject::is_wait_last_spell() {
 }
 
 StgPlayerSpellObject::StgPlayerSpellObject(StgStageController* stage_controller): StgIntersectionObject(Kind::spell) {
+  requires_tick_    = true;
   stg_tag           = StgTag::player_spell;
   stage_controller_ = stage_controller;
   tick.emplace([this] { simulate(); });
