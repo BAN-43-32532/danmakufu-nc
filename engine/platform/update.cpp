@@ -867,7 +867,7 @@ auto prompt(void* owner, Manifest const& release, int language) -> Choice {
   language  = std::clamp(language, 0, 2);
   auto show = task_dialog();
   if (!show) return {};
-  auto versions = text::from_utf8(std::format("Danmakufu: New Classic  {} → {}", current_version(), release.tag));
+  auto versions = text::from_utf8(std::format("Danmakufu: New Classic  v{} → v{}", current_version(), release.tag));
   auto notes    = text::from_utf8(release.notes[language].empty() ? release.notes[0] : release.notes[language]);
   if (!versions || !notes) return {};
   TASKDIALOG_BUTTON buttons[]{
@@ -907,7 +907,7 @@ void prompt_manual(void* owner, Manifest const& release, int language) {
   language             = std::clamp(language, 0, 2);
   auto         hwnd    = static_cast<HWND>(owner);
   auto         show    = task_dialog();
-  auto         heading = text::from_utf8(std::format("Danmakufu: New Classic {}", release.tag));
+  auto         heading = text::from_utf8(std::format("Danmakufu: New Classic v{}", release.tag));
   std::wstring instruction =
     heading ? std::format(L"{} — {}", manual_heading[language], *heading) : std::wstring(manual_heading[language]);
   if (!show) {

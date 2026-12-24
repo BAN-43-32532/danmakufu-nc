@@ -26,7 +26,7 @@ void write(Path const& file, std::string_view bytes) { test_files::write(file, b
 
 void versions() {
   static_assert(newer({.candidate = "1.10.0", .current = "1.9.999"}));
-  check(current_version() == "0.1.1");
+  check(current_version() == "0.1.2");
   check(version("1.10.0").has_value());
   check(newer({.candidate = "1.10.0", .current = "1.9.999"}));
   check(!newer({.candidate = "1.0.0", .current = "1.0.0"}));
@@ -186,7 +186,7 @@ void network(std::string base, std::string key) {
   write(game, "second game");
   receive();
   check(install(root, stage, true, [] { return true; }));
-  check(read(root / "dnc v0.1.1.exe") == "second game" && read(root / "dnc_config v0.1.1.exe") == "new config");
+  check(read(root / "dnc v0.1.2.exe") == "second game" && read(root / "dnc_config v0.1.2.exe") == "new config");
   std::puts("loopback: strict sizes, hash, cancellation, exact repair, rollback, running image, backups passed");
 }
 
