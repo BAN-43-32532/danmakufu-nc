@@ -53,6 +53,14 @@ def verify_worker() -> None:
     print(name, "affinity", hex(mask.value), flush=True)
 
 
+def link_or_copy(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> str:
+    try:
+        os.link(src, dst)
+        return os.fspath(dst)
+    except OSError:
+        return shutil.copyfile(src, dst)
+
+
 def replace_once(path: Path, before: bytes, after: bytes) -> None:
     raw = path.read_bytes()
     if raw.startswith(b"\xff\xfe"):
@@ -60,7 +68,9 @@ def replace_once(path: Path, before: bytes, after: bytes) -> None:
         after = after.decode("ascii").encode("utf-16le")
     if raw.count(before) != 1:
         raise ValueError(f"unexpected script revision in {path.name}")
-    path.write_bytes(raw.replace(before, after))
+    updated = raw.replace(before, after)
+    path.unlink()
+    path.write_bytes(updated)
 
 
 def game_over(folder: Path, choice: str) -> None:
@@ -77,8 +87,9 @@ def game_over(folder: Path, choice: str) -> None:
     replace_once(end, b"TMenu();", b"TestChoice();")
     task = ("\r\ntask TestChoice { WriteLog(\"原文 X:/test/log\"); loop(60) { yield; } SetScriptResult("
             + result.decode("ascii") + "); CloseScript(GetOwnScriptID()); }\r\n")
-    with end.open("ab") as stream:
-        stream.write(task.encode("utf-16le"))
+    raw = end.read_bytes()
+    end.unlink()
+    end.write_bytes(raw + task.encode("utf-16le"))
 
 
 def prepare(game: str, folder: Path, exe: Path, case: str) -> list[str]:
@@ -87,20 +98,20 @@ def prepare(game: str, folder: Path, exe: Path, case: str) -> list[str]:
         source /= "th_ad_v.1.10a"
     for filename in ("th_dnh.def", "config.dat", "DLW.dat"):
         if (source / filename).is_file():
-            shutil.copyfile(source / filename, folder / filename)
+            link_or_copy(source / filename, folder / filename)
     for part in ("script", "resource", "languages", "data"):
         if (source / part).is_dir():
             if game == "hsob" and part == "script":
                 shutil.copytree(source / "script/th_hsob", folder / "script/th_hsob",
-                                ignore=shutil.ignore_patterns("data"))
+                                ignore=shutil.ignore_patterns("data"), copy_function=link_or_copy)
             else:
-                shutil.copytree(source / part, folder / part)
+                shutil.copytree(source / part, folder / part, copy_function=link_or_copy)
     if game == "dlw":
         (folder / "replay").mkdir()
-        shutil.copyfile(source / "replay/DLW_replay1.dat", folder / "replay/DLW_replay1.dat")
+        link_or_copy(source / "replay/DLW_replay1.dat", folder / "replay/DLW_replay1.dat")
     if game == "th_ad" and case != game:
         game_over(folder, case)
-    shutil.copyfile(exe, folder / "dnc.exe")
+    link_or_copy(exe, folder / "dnc.exe")
     args = [str(folder / "dnc.exe"), "--headless", "--mute=1"]
     if case == "title":
         # The executor clears scripted keys at stage entry. Choose Game Start
