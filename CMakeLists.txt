@@ -5,6 +5,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 set(CMAKE_CXX_MODULE_STD ON)
+
+# Compiler identification and try_compile run before the platform launchers exist.
+set(dnc_temp_dir "${CMAKE_BINARY_DIR}/.tmp")
+file(MAKE_DIRECTORY "${dnc_temp_dir}")
+foreach(name IN ITEMS TMP TEMP TMPDIR)
+    set(ENV{${name}} "${dnc_temp_dir}")
+endforeach()
+
 project(dnc VERSION 0.1.2 LANGUAGES C CXX RC)
 
 set(DNC_VERSION_TAG "v${PROJECT_VERSION}")

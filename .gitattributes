@@ -1,5 +1,8 @@
 # Treat CR as part of CRLF while retaining trailing whitespace checks.
+CMakeLists.txt whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
 engine/graphics/builtin.cppm whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
+test/audio.cpp whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
+test/ecs.cpp whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
 test/graphics.cpp whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
 test/scene.cpp whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
 test/stg.cpp whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
