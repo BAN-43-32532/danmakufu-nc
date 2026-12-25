@@ -243,8 +243,8 @@ void files(std::filesystem::path const& root) {
 
 void catalogs() {
   TextureCatalog textures;
-  auto           first = textures.request(L"dir/./sprite.png");
-  auto           alias = textures.request(L"dir\\sprite.png");
+  auto           first = textures.request("dir/./sprite.png");
+  auto           alias = textures.request("dir\\sprite.png");
   check(first.fresh && !alias.fresh && first.entry == alias.entry);
   auto key      = first.entry->name;
   auto canceled = textures.complete(first.entry, nullptr, [&](bool) -> ImageBytes {
@@ -260,8 +260,8 @@ void catalogs() {
   textures.cancel(next.entry);
   next.entry.reset();
   check(!textures.find(key));
-  auto target = textures.target(L"RT", {640, 480});
-  check(target.fresh && target.entry->asset() && !textures.target(L"invalid", {0, 480}).entry);
+  auto target = textures.target("RT", {640, 480});
+  check(target.fresh && target.entry->asset() && !textures.target("invalid", {0, 480}).entry);
   GraphicsHost graphics(RenderHooks{});
   check(!graphics.open(nullptr, {0, 1}, {1, 1}));
   graphics.width  = 640;
@@ -444,12 +444,12 @@ void configs(std::filesystem::path const& root) {
     "screen.width = 5000\nscreen.height = -50\npackage.script.main = script/game.dnh\nwindow.title = My Game\n";
   check(io::atomic_write((root / "th_dnh.def").wstring(), std::as_bytes(std::span(def))).has_value());
   auto dir = root.wstring(), primary = (root / "dnc_config.dat").wstring(), native = (root / "config.dat").wstring();
-  Configuration original(dir);
+  Configuration original(engine::io::utf8_path(dir));
   check(
     original.get_screen_width() == 1920
     && original.get_screen_height() == 480
-    && original.get_window_title() == L"My Game"
-    && original.get_package_script_path() == dir + L"/script/game.dnh"
+    && original.get_window_title() == "My Game"
+    && original.get_package_script_path() == io::utf8_path(dir) + "/script/game.dnh"
   );
   check(original.key(0)->get_key_code() == 203 && original.key(11)->get_pad_button() == 10 && !original.key(12));
   original.set_window_size(3);
@@ -462,13 +462,13 @@ void configs(std::filesystem::path const& root) {
     && complete.set_record_as_string_a("future", "retained")
     && complete.write_to_file(primary)
   );
-  Configuration edit(dir);
+  Configuration edit(engine::io::utf8_path(dir));
   check(edit.get_window_size() == 3 && edit.key(3)->get_pad_index() == 2);
   edit.set_window_size(5);
   edit.key(3)->set_key_code(61);
   presentation::apply_visual_preset(edit.graphics, presentation::VisualPreset::pixel_art);
   check(edit.save_config_file(true));
-  Configuration reload(dir);
+  Configuration reload(engine::io::utf8_path(dir));
   check(
     reload.get_window_size() == 3
     && reload.key(3)->get_key_code() == 208
@@ -489,7 +489,7 @@ void configs(std::filesystem::path const& root) {
       check(raw.write_integer(1));
     } else check(bad.set_record_as_integer(field, 5000));
     check(bad.write_to_file(primary));
-    Configuration rejected(dir);
+    Configuration rejected(engine::io::utf8_path(dir));
     check(
       !rejected.load_config_file()
       && rejected.get_window_size() == 0
@@ -1113,14 +1113,14 @@ void scenes() {
   host.initialize_state(std::make_unique<stg::SystemInformation>());
   auto                system = host.get_system_information();
   stg::ScriptMetadata data{};
-  data.path    = L"test/main.dnh";
-  data.archive = L"main.dat";
+  data.path    = "test/main.dnh";
+  data.archive = "main.dat";
   data.type    = stg::ScriptType::stage;
   system->set_main_script_information(std::make_unique<stg::ScriptInformation>(data));
-  data.path                                      = L"test/player.dnh";
-  data.id                                        = L"ship";
+  data.path                                      = "test/player.dnh";
+  data.id                                        = "ship";
   data.type                                      = stg::ScriptType::player;
-  data.archive                                   = L"player.dat";
+  data.archive                                   = "player.dat";
   std::shared_ptr<stg::ScriptInformation> player = std::make_unique<stg::ScriptInformation>(data);
   std::vector<std::wstring>               mounts;
   auto                                    mount = [&](auto const& name) { mounts.emplace_back(name); };
@@ -1509,7 +1509,7 @@ void runtimes() {
   obs.remove([](int v) { return v == 20; });
   check(obs.limit(60, fps) == 60);
   // Frozen 9178663 MinGW sequence, first and last 1000 steps of 10000.
-  auto bytes = engine::vfs::read_file_bytes((std::filesystem::path(__FILE__).parent_path() / "mt19937.bin").wstring());
+  auto bytes = engine::vfs::read_file_bytes(engine::io::utf8_path((std::filesystem::path(__FILE__).parent_path() / "mt19937.bin").native()));
   using Row  = std::array<std::uint64_t, 7>;
   check(bytes && bytes->size() == 2000 * sizeof(Row));
   Random      rng(12345);

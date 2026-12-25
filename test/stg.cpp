@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 import dnc.engine.stg.replay;
@@ -769,14 +770,14 @@ void metadata() {
   auto             file    = engine::io::File::create((root / "nested" / "player.dnh").wstring());
   std::string_view fixture = "#TouhouDanmakufu[Player]";
   check(file && file->write(0, std::as_bytes(std::span(fixture))) && file->close());
-  for (auto suffix: {L"", L"/", L"\\"}) {
-    auto players = find_players(root.wstring() + suffix);
-    check(players.size() == 1 && players.front().id == L"player");
-    check(fs::equivalent(players.front().path, root / "nested" / "player.dnh"));
+  for (auto suffix: {"", "/", "\\"}) {
+    auto players = find_players(engine::io::utf8_path(root.wstring()) + suffix);
+    check(players.size() == 1 && players.front().id == "player");
+    check(fs::equivalent(engine::io::native_path(players.front().path), root / "nested" / "player.dnh"));
   }
   check(fs::remove_all(root) == 3);
   auto parse = [](std::string_view source, bool need = true) {
-    return parse_metadata({L"script/0123456789.dnh", {}, std::as_bytes(std::span(source)), need});
+    return parse_metadata({"script/0123456789.dnh", {}, std::as_bytes(std::span(source)), need});
   };
   auto info = parse(R"(#ScriptVersion[2]
 #東方弾幕風[Package]
@@ -784,50 +785,50 @@ void metadata() {
 #ID["1234567🌟9"] #Title["Game"] #Text["Body"]
 #Image["./../../a.png"] #BGM["bgm"] #System["sys"] #Background["bg"]
 #Player["a", "b"] #ScriptVersion[3])");
-  check(info && info->type == ScriptType::package && info->replay_name == L"1234567🌟");
+  check(info && info->type == ScriptType::package && info->replay_name == "1234567🌟");
   check(
-    info->image == L"script/../../a.png"
-    && info->title == L"Game"
-    && info->text == L"Body"
-    && info->system == L"sys"
-    && info->background == L"bg"
-    && info->bgm == L"bgm"
+    info->image == "script/../../a.png"
+    && info->title == "Game"
+    && info->text == "Body"
+    && info->system == "sys"
+    && info->background == "bg"
+    && info->bgm == "bgm"
   );
-  check(info->players == std::vector<std::wstring>{L"a", L"b"});
+  check(info->players == std::vector<std::string>{"a", "b"});
   auto defaults = parse("#Unknown[thing]", false);
   check(
     defaults
-    && defaults->id == L"0123456789"
-    && defaults->replay_name == L"01234567"
+    && defaults->id == "0123456789"
+    && defaults->replay_name == "01234567"
     && defaults->type == ScriptType::unknown
-    && defaults->bgm == L"DEFAULT"
+    && defaults->bgm == "DEFAULT"
   );
   check(!parse("#ScriptVersion[2]"));
   auto simple = parse(R"(#TouhouDanmakufu[Player] #Image["././test"] #ReplayName["R"])");
   check(
-    simple && simple->type == ScriptType::player && simple->image == L"script/./test" && simple->replay_name == L"R"
+    simple && simple->type == ScriptType::player && simple->image == "script/./test" && simple->replay_name == "R"
   );
   auto broken = parse("\n\n#TouhouDanmakufu[Stage)");
-  check(!broken && broken.error().line == 3 && broken.error().message == L"Invalid script header");
+  check(!broken && broken.error().line == 3 && broken.error().message == "Invalid script header");
   check(!parse("#TouhouDanmakufu[???]", false));
   auto unknown = parse("#TouhouDanmakufu[Other]");
   check(unknown && unknown->type == ScriptType::single);
   std::wstring script = L"#東方弾幕風[Stage] #Title[\"日本語\"]";
   auto         sjis   = parse(engine::text::to_codepage(script, 932));
-  check(sjis && sjis->title == L"日本語" && sjis->type == ScriptType::stage);
+  check(sjis && sjis->title == "日本語" && sjis->type == ScriptType::stage);
   script.insert(0, 1, L'\ufeff');
-  auto wide = parse_metadata({L"name.txt", {}, std::as_bytes(std::span(script))});
-  check(wide && wide->title == L"日本語");
+  auto wide = parse_metadata({"name.txt", {}, std::as_bytes(std::span(script))});
+  check(wide && wide->title == "日本語");
   check(
-    excluded_extension(L".dat")
-    && excluded_extension(L"jpg")
-    && !excluded_extension(L".jpg")
-    && !excluded_extension(L".PNG")
+    excluded_extension(".dat")
+    && excluded_extension("jpg")
+    && !excluded_extension(".jpg")
+    && !excluded_extension(".PNG")
   );
-  std::vector<std::wstring> names{L"./c", L"./a", L"b"};
-  auto                      paths = player_paths({L"C:/d/a.txt", L"D:/", names});
+  std::vector<std::string> names{"./c", "./a", "b"};
+  auto                      paths = player_paths({"C:/d/a.txt", "D:/", names});
   sort_players(paths, std::identity{});
-  check(paths == std::vector<std::wstring>{L"C:/d/a", L"C:/d/c", L"D:/b"});
+  check(paths == std::vector<std::string>{"C:/d/a", "C:/d/c", "D:/b"});
 }
 
 void session_flow() {

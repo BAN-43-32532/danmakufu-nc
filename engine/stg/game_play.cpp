@@ -1,5 +1,6 @@
 module dnc.engine.stg.game;
 import std;
+import dnc.engine.core.directory;
 
 namespace engine::stg::game {
 static constexpr int half(int extent) noexcept { return extent / 2; }
@@ -108,7 +109,7 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     std::format(L"Main script: [{}]", PathProperty::reduce_module_directory(info_main->get_script_path()).c_str())
   );
   std::wstring path_system_script = info_main->get_system_path();
-  if (path_system_script == ScriptInformation::DEFAULT)
+  if (path_system_script == io::native_path(ScriptInformation::DEFAULT))
     path_system_script = EPathProperty::get_stg_default_script_directory() + L"Default_System.txt";
   if (path_system_script.size() > 0) {
     path_system_script = EPathProperty::extend_relative_to_full(dir_info, path_system_script);
@@ -156,7 +157,7 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   )
     return;
   std::wstring path_back = info_main->get_background_path();
-  if (path_back == ScriptInformation::DEFAULT) path_back = L"";
+  if (path_back == io::native_path(ScriptInformation::DEFAULT)) path_back = L"";
   if (path_back.size() > 0) {
     path_back = EPathProperty::extend_relative_to_full(dir_info, path_back);
     ELogger::write_top(
@@ -165,7 +166,7 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     if (!engine::stg::launch(script_manager_, {path_back, StgStageScript::TYPE_STAGE})) return;
   }
   std::wstring path_bgm = info_main->get_bgm_path();
-  if (path_bgm == ScriptInformation::DEFAULT) path_bgm = L"";
+  if (path_bgm == io::native_path(ScriptInformation::DEFAULT)) path_bgm = L"";
   if (path_bgm.size() > 0) {
     path_bgm = EPathProperty::extend_relative_to_full(dir_info, path_bgm);
     ELogger::write_top(std::format(L"BGM: [{}]", PathProperty::reduce_module_directory(path_bgm).c_str()));

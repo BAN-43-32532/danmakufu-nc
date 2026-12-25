@@ -1,6 +1,7 @@
 module dnc.engine.stg.system;
 import dnc.engine.platform.order;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.utility;
 import dnc.engine.session.vfs_host;
 
@@ -63,17 +64,17 @@ auto ScriptInformation::create_script_information(
   bool                need,
   std::wstring*       error
 ) -> Info {
-  auto data = parse_metadata({path, archive, std::as_bytes(std::span(bytes)), need});
+  auto data = parse_metadata({io::utf8_path(path), io::utf8_path(archive), std::as_bytes(std::span(bytes)), need});
   if (data) return std::make_unique<ScriptInformation>(std::move(*data));
   if (error && data.error().line && std::in_range<int>(data.error().line))
-    *error = utility::parse_error(path, static_cast<int>(data.error().line), data.error().message);
+    *error = utility::parse_error(path, static_cast<int>(data.error().line), io::native_path(data.error().message));
   return {};
 }
 
 auto ScriptInformation::create_player_script_information_list(runtime::ClientServices const& host) const -> List {
   List result;
-  for (auto const& path: player_paths({data_.path, utility::PathProperty::get_module_directory(), data_.players})) {
-    auto info = create_script_information(host, path);
+  for (auto const& path: player_paths({data_.path, io::utf8_path(utility::PathProperty::get_module_directory()), data_.players})) {
+    auto info = create_script_information(host, io::native_path(path));
     if (info && info->type_code() == TYPE_PLAYER) result.emplace_back(std::move(info));
   }
   return result;
@@ -87,19 +88,19 @@ auto ScriptInformation::adapt(std::vector<ScriptMetadata> scripts) -> List {
 }
 
 auto ScriptInformation::create_script_information_list(std::wstring const& path, bool need) -> List {
-  return adapt(scan_metadata(path, need));
+  return adapt(scan_metadata(io::utf8_path(path), need));
 }
 
 auto ScriptInformation::find_player_script_information_list(std::wstring const& root) -> List {
-  return adapt(find_players(root));
+  return adapt(find_players(io::utf8_path(root)));
 }
 
 void ScriptInformation::sort_player_list(List& list) {
   sort_players(list, std::identity{}, [](Info const& a, Info const& b) {
     if (!a || !b) return !a && b;
-    return platform::path_before(a->data_.path, b->data_.path);
+    return platform::path_before(a->get_script_path(), b->get_script_path());
   });
 }
 
-bool ScriptInformation::is_exclude_extension(std::wstring_view extension) { return excluded_extension(extension); }
+bool ScriptInformation::is_exclude_extension(std::wstring_view extension) { return excluded_extension(io::utf8_path(extension)); }
 }  // namespace engine::stg

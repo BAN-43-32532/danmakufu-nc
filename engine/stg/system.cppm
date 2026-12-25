@@ -1,5 +1,6 @@
 export module dnc.engine.stg.system;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.record;
 import dnc.engine.script.client;
 import dnc.engine.script.vm;
@@ -215,33 +216,35 @@ class ScriptInformation {
   static constexpr int     TYPE_STAGE   = std::to_underlying(ScriptType::stage);
   static constexpr int     TYPE_PACKAGE = std::to_underlying(ScriptType::package);
   static constexpr int     MAX_ID       = 8;
-  static constexpr std::wstring_view DEFAULT    = L"DEFAULT";
+  static constexpr std::string_view DEFAULT = "DEFAULT";
 
   explicit ScriptInformation(ScriptMetadata data): data_(std::move(data)) {}
 
   [[nodiscard]] int type_code() const noexcept { return std::to_underlying(data_.type); }
 
-  [[nodiscard]] auto get_script_path() const noexcept -> std::wstring const& { return data_.path; }
+  [[nodiscard]] auto get_script_path() const -> std::wstring { return io::native_path(data_.path); }
 
-  [[nodiscard]] auto get_archive_path() const noexcept -> std::wstring const& { return data_.archive; }
+  [[nodiscard]] auto get_archive_path() const -> std::wstring { return io::native_path(data_.archive); }
 
-  [[nodiscard]] auto id_value() const noexcept -> std::wstring const& { return data_.id; }
+  [[nodiscard]] auto id_value() const -> std::wstring { return io::native_path(data_.id); }
 
-  [[nodiscard]] auto get_title() const noexcept -> std::wstring const& { return data_.title; }
+  [[nodiscard]] auto get_title() const -> std::wstring { return io::native_path(data_.title); }
 
-  [[nodiscard]] auto get_text() const noexcept -> std::wstring const& { return data_.text; }
+  [[nodiscard]] auto get_text() const -> std::wstring { return io::native_path(data_.text); }
 
-  [[nodiscard]] auto get_image_path() const noexcept -> std::wstring const& { return data_.image; }
+  [[nodiscard]] auto get_image_path() const -> std::wstring { return io::native_path(data_.image); }
 
-  [[nodiscard]] auto get_system_path() const noexcept -> std::wstring const& { return data_.system; }
+  [[nodiscard]] auto get_system_path() const -> std::wstring { return io::native_path(data_.system); }
 
-  [[nodiscard]] auto get_background_path() const noexcept -> std::wstring const& { return data_.background; }
+  [[nodiscard]] auto get_background_path() const -> std::wstring { return io::native_path(data_.background); }
 
-  [[nodiscard]] auto get_bgm_path() const noexcept -> std::wstring const& { return data_.bgm; }
+  [[nodiscard]] auto get_bgm_path() const -> std::wstring { return io::native_path(data_.bgm); }
 
-  [[nodiscard]] auto get_replay_name() const noexcept -> std::wstring const& { return data_.replay_name; }
+  [[nodiscard]] auto get_replay_name() const -> std::wstring { return io::native_path(data_.replay_name); }
 
-  [[nodiscard]] auto get_player_list() const noexcept -> std::vector<std::wstring> const& { return data_.players; }
+  [[nodiscard]] auto get_player_list() const -> std::vector<std::wstring> {
+    return std::vector<std::wstring>{std::from_range, data_.players | std::views::transform(io::native_path)};
+  }
 
   [[nodiscard]] static auto create_script_information(
     runtime::ClientServices const& host,
