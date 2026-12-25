@@ -121,8 +121,8 @@ void theme_options(char const* program) {
     int                                        code = -1;
     std::size_t                                size{};
     std::unique_ptr<void, decltype(&SDL_free)> bytes(SDL_ReadProcess(child.get(), &size, &code), SDL_free);
-    check(code == 0 && size == std::string_view("ui_theme=auto\n").size());
-    check(bytes && std::string_view(static_cast<char const*>(bytes.get()), size) == "ui_theme=auto\n");
+    check(code == 0 && size == std::string_view("ui_theme=dark\n").size());
+    check(bytes && std::string_view(static_cast<char const*>(bytes.get()), size) == "ui_theme=dark\n");
   }
   auto command = [&](std::string_view option, int expected, std::string_view output) {
     config::Configuration fresh(engine::io::utf8_path(dir.wstring()));
