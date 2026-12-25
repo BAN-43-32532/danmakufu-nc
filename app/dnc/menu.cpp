@@ -427,6 +427,8 @@ void Application::launch(Info const& main, Info const& player, Replay const& rec
   info->set_main_script_information(main);
   std::shared_ptr<System> next = std::make_unique<System>();
   if (only || main->type_code() == ScriptInformation::TYPE_PACKAGE) next->live_stage_seed = stage_seed;
+  next->game_mode      = game_mode;
+  next->replay_rng_ph3 = replay_rng_ph3;
   next->ended.emplace([this, only] {
     if (only) {
       if (main_window) engine::platform::desktop::hide(main_window);

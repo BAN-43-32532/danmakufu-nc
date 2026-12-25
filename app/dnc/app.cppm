@@ -4,6 +4,7 @@ import dnc.engine.platform.desktop;
 import dnc.vendor.sdl;
 import dnc.engine.stg.game;
 import std;
+import dnc.engine.session.presentation;
 import dnc.engine.session;
 import dnc.engine.platform;
 import dnc.engine.core.config;
@@ -159,6 +160,8 @@ export struct Application {
   gfx::PresentConfig                   present;
   gfx::sprite_filter                   sprite_filter{gfx::sprite_filter::linear};
   int                                  frames = 0, frame_limit = 300, exit_code = 1;
+  engine::presentation::GameMode       game_mode{engine::presentation::GameMode::automatic};
+  std::optional<bool>                  replay_rng_ph3{};
   bool                                 live_stage{};
   std::vector<int>                     checkpoints;
   int                                  stage_seed{}, stage_limit = 0, max_shots = 0, sampled_frame = 0;

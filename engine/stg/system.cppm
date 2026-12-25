@@ -1,5 +1,6 @@
 export module dnc.engine.stg.system;
 import std;
+import dnc.engine.session.presentation;
 import dnc.engine.core.type;
 import dnc.engine.core.record;
 import dnc.engine.script.client;
@@ -645,7 +646,9 @@ class SystemController {
   std::unique_ptr<ControlScriptInformation>         info_control_script_;
 
  public:
-  int live_stage_seed{};
+  engine::presentation::GameMode game_mode{engine::presentation::GameMode::automatic};
+  std::optional<bool>            replay_rng_ph3{};
+  int                            live_stage_seed{};
 
   void initialize_state(std::shared_ptr<SystemInformation> system) {
     info_system_         = std::move(system);

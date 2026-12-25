@@ -340,7 +340,7 @@ int main() {
        .root          = "C:/Games/Dnc/",
        .headless      = true,
        .codepage      = {}},
-      {}
+      {{"game_mode", "ph3"}}
     );
     file.write("原文 C:/Users/x/sample", Level::info, "script");
     check(bool(file.flush()));
@@ -348,6 +348,7 @@ int main() {
     check(lines.contains("[INFO][app] Danmakufu: New Classic 1.2.3 (abcdef0-dirty, Release)"));
     check(lines.contains("[INFO][config] screen_mode=window logical_size=640x480 window_size=960x720 fps_mode=normal"));
     check(lines.contains("package_script=[package.dnh]") && lines.contains("[INFO][config] backend=auto gpu=auto"));
+    check(lines.contains(" game_mode=ph3 "));
     check(lines.contains("[INFO][script] 原文 C:/Users/x/sample"));
     std::uint64_t cursor = 0;
     {

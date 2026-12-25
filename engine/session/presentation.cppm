@@ -6,6 +6,15 @@ import dnc.engine.platform.update;
 export import dnc.engine.graphics;
 
 export namespace engine::presentation {
+enum class GameMode : std::uint8_t { automatic, woo, ph3 };
+inline constexpr auto game_modes = std::to_array<std::string_view>({"auto", "woo", "ph3"});
+
+[[nodiscard]] constexpr auto parse_game_mode(std::string_view value) noexcept -> GameMode {
+  if (value == "woo") return GameMode::woo;
+  if (value == "ph3") return GameMode::ph3;
+  return GameMode::automatic;
+}
+
 enum class Backend : std::uint8_t { d3d12, d3d11, vulkan };
 
 struct BackendRequest {
@@ -250,6 +259,7 @@ inline void reset_hdr(Options& options) {
 [[nodiscard]] inline auto default_options() -> Options {
   Options options{
     {           "window_size",               ""},
+    {             "game_mode",           "auto"},
     {               "backend",           "auto"},
     {                   "gpu",           "auto"},
     {           "disable_ime",              "1"},
@@ -275,6 +285,7 @@ inline void reset_hdr(Options& options) {
 [[nodiscard]] inline auto valid_option(std::string_view key, std::string_view value) noexcept -> bool {
   if (key == "cas_sharpness" || key == "fxaa_strength") return parse_percent(value).has_value();
   if (key == "window_size") return value.empty() || parse_window_size(value).has_value();
+  if (key == "game_mode") return std::ranges::contains(game_modes, value);
   if (key == "gpu") return known_gpu(value);
   if (key == "ignored_update_version") return value.empty() || update::version(value).has_value();
   if (key == "ui_theme") return value == "auto" || value == "light" || value == "dark";

@@ -118,6 +118,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     options["backend"] = env;
     strict             = true;
   }
+  std::optional<bool> replay_rng_ph3;
   bool               live_stage = false;
   std::vector<int>   checkpoints;
   int                limit = 0, stage_limit = 0;
@@ -144,6 +145,9 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
         engine::io::diagnostic(std::format("Unsupported SIMD tier: {}\n", arg.substr(7)));
         return SDL_APP_FAILURE;
       }
+    } else if (arg.starts_with("--replay-rng=")) {
+      if (arg != "--replay-rng=ph3" && arg != "--replay-rng=default") return SDL_APP_FAILURE;
+      replay_rng_ph3 = arg == "--replay-rng=ph3";
     } else if (arg == "--live-stage") live_stage = true;
     else if (arg == "--warp-render") warp = true;
     else if (arg == "--sample-only") sample_only = true;
@@ -174,6 +178,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       auto key   = arg.substr(2, split - 2);
       auto val   = arg.substr(split + 1);
       if (key == "pause-on-blur") key = "pause_on_blur";
+      if (key == "game-mode") key = "game_mode";
       if (key == "disable-ime") key = "disable_ime";
       if (key == "stage-clear" && val != "priority" && val != "enter") return SDL_APP_FAILURE;
       if (key == "backend") strict = true;
@@ -181,6 +186,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
         if (!engine::text::parse_bool_flag(val)) return SDL_APP_FAILURE;
       } else if (
         (key.starts_with("hdr_")
+         || key == "game_mode"
          || key == "gpu"
          || key == "filter"
          || key == "sprite_filter"
@@ -356,6 +362,8 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   app->sample_only     = sample_only;
   app->hold_shot       = hold_shot;
   app->stage_seed      = stage_seed;
+  app->game_mode       = engine::presentation::parse_game_mode(engine::presentation::option_value(options, "game_mode"));
+  app->replay_rng_ph3  = replay_rng_ph3;
   app->captures        = std::move(captures);
   app->stage_captures  = std::move(stage_captures);
   app->dump_layers     = dump_layers;

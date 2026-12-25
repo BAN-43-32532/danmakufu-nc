@@ -49,6 +49,7 @@ void startup(log::FileLog& file, std::string_view version, Startup const& s, pre
         "cas_sharpness",
         "fxaa",
         "fxaa_strength",
+        "game_mode",
         "script_codepage",
         "ui_language",
         "auto_update"})
