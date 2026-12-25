@@ -722,14 +722,28 @@ void retirement_frame() {
   bullet.set_x_value(10.);
   bullet.set_y_value(20.);
   hits.add_target(circle, bullet.register_target());
-  std::shared_ptr<game::StgPlayerObject> player = std::make_unique<game::StgPlayerObject>(&stage);
-  auto graze = std::make_unique<game::StgIntersectionTarget_Player>(true);
-  game::DxCircle shape{10, 20, 2};
-  graze->set_circle(shape);
-  graze->set_object(player);
-  hits.add_target(std::move(graze));
+  struct Player final: game::StgPlayerObject {
+    using StgPlayerObject::StgPlayerObject;
+    auto hit_id() const -> int { return core_.hit_id; }
+    auto grazed() const -> auto const& { return list_grazed_shot_; }
+  };
+  std::shared_ptr<Player> player = std::make_unique<Player>(&stage);
+  for (bool graze: {true, false}) {
+    auto target_player = std::make_unique<game::StgIntersectionTarget_Player>(graze);
+    game::DxCircle shape{10, 20, 2};
+    target_player->set_circle(shape);
+    target_player->set_object(player);
+    hits.add_target(std::move(target_player));
+  }
+  int const retired_id = bullet.id_object_;
   world.work_stage_objects(hits);
-  check(!world.is_shot_slot(bullet.id_object_));
+  check(!world.is_shot_slot(retired_id));
+  hits.run_frame_step();
+  check(player->hit_id() == retired_id);
+  check(stage.get_stage_information()->get_graze() == 1 && player->grazed().size() == 1);
+  auto const& contact = player->grazed().front();
+  check(contact->get_object_id() == retired_id && contact->get_position_x() == 10. && contact->get_position_y() == 20.);
+  world.work_stage_objects(hits);
   hits.run_frame_step();
   check(stage.get_stage_information()->get_graze() == 1);
 }
