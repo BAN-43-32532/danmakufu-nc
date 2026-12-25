@@ -107,8 +107,9 @@ void exercise() {
   ui.attach(file, "Test version", false, false);
   file.write("Debug only\nnext",log::Level::debug);
   file.write("Info ABCDEFGHIJK");
-  file.write("Warning WWWWWWWWWWWW", log::Level::warn);
-  file.write("Failure MMMMMMMMMMMMM", log::Level::error);
+  // Solid glyphs provide opaque pixels independent of timestamp digits and font antialiasing.
+  file.write("Warning WWWW ████", log::Level::warn);
+  file.write("Failure WWWW ████", log::Level::error);
   file.write("Script 中文 日本語 あいう WWWWWW", log::Level::info, "script");
   for (int cycle = 0; cycle < (std::same_as<Backend, D3d12Backend> ? 2 : 1); ++cycle) {
     auto  renderer = std::make_unique<Renderer<Backend>>();
