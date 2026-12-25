@@ -7,6 +7,13 @@ add_library(deflate STATIC
     ${deflate_dir}/deflate_decompress.c ${deflate_dir}/zlib_decompress.c)
 target_include_directories(deflate SYSTEM PUBLIC "${libdeflate_SOURCE_DIR}")
 
+# Static MinGW builds have no ELF visibility. Preserve stack alignment and LTO diagnostics.
+file(READ "${deflate_dir}/lib_common.h" deflate_header)
+string(REPLACE [[__attribute__((visibility("default")))]] "" deflate_header "${deflate_header}")
+string(REPLACE "../common_defs.h" "common_defs.h" deflate_header "${deflate_header}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/deflate_static.h" CONTENT "${deflate_header}" @ONLY)
+target_compile_options(deflate PRIVATE "$<$<BOOL:${MINGW}>:-include${CMAKE_CURRENT_BINARY_DIR}/deflate_static.h>")
+
 if(DNC_X86_64)
     target_sources(deflate PRIVATE "${deflate_dir}/x86/cpu_features.c")
 endif()
