@@ -20,15 +20,8 @@ struct LogPath {
   std::string_view path, root;
 };
 
-// UTF-8 batch 2: retained for wide script diagnostics.
-struct WideLogPath {
-  std::wstring_view path, root;
-};
-
 [[nodiscard]] auto sanitize_path(LogPath target) -> std::string;
-[[nodiscard]] auto sanitize_path(WideLogPath target) -> std::wstring;
 [[nodiscard]] auto sanitize_message(std::string_view message, std::string_view root) -> std::string;
-[[nodiscard]] auto sanitize_message(std::wstring_view message, std::wstring_view root) -> std::wstring;
 
 [[nodiscard]] inline auto fingerprint(std::string_view version, std::string_view commit, std::string_view config)
   -> std::string {
@@ -74,7 +67,7 @@ class FileLog {
   auto               set_limit(std::uint64_t bytes) noexcept -> void;
   auto               set_min_level(Level level) noexcept -> void;
   auto               write(std::string_view message, Level level = Level::info, std::string_view channel = {}) -> void;
-  // UTF-8 batch 2: accepts legacy UTF-16 including unpaired surrogates.
+  // Legacy script diagnostics may contain unpaired UTF-16 surrogates.
   auto write_wide(std::wstring_view message, Level level = Level::info, std::string_view channel = {}) -> void;
 
   template<std::invocable<Record const&> F>

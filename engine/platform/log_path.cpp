@@ -96,16 +96,4 @@ auto sanitize_message(std::string_view message, std::string_view root) -> std::s
   result.append(message.substr(start));
   return result;
 }
-// UTF-8 batch 2: legacy script diagnostics enter through these adapters.
-auto sanitize_path(WideLogPath target) -> std::wstring {
-  auto path = text::to_utf8(target.path), root = text::to_utf8(target.root);
-  if (!path || !root) return L"<external>";
-  return text::from_utf8(sanitize_path(LogPath{.path = *path, .root = *root})).value_or(L"<external>");
-}
-
-auto sanitize_message(std::wstring_view message, std::wstring_view root) -> std::wstring {
-  auto input = text::to_utf8(message), directory = text::to_utf8(root);
-  if (!input || !directory) return L"<invalid diagnostic>";
-  return text::from_utf8(sanitize_message(*input, *directory)).value_or(L"<invalid diagnostic>");
-}
 }  // namespace engine::log

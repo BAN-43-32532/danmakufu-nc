@@ -305,22 +305,18 @@ int main() {
   std::filesystem::create_directories(temp_dir);
   {
     using namespace engine::log;
-    constexpr auto root = LR"(C:\Games\Dnc\)";
+    constexpr auto root = R"(C:\Games\Dnc\)";
     check(
-      sanitize_path({.path = LR"(c:\GAMES\dnc\assets\..\script\Package.dnh)", .root = root}) == L"script/Package.dnh"
+      sanitize_path({.path = R"(c:\GAMES\dnc\assets\..\script\Package.dnh)", .root = root}) == "script/Package.dnh"
     );
-    check(sanitize_path({.path = LR"(script\old\..\main.dnh)", .root = root}) == L"script/main.dnh");
-    check(sanitize_path({.path = L"C:/Games/dnc2/secret/font.ttf", .root = root}) == L"<external>/font.ttf");
-    check(sanitize_path({.path = L"C:/Games/dnc/../user/foo", .root = root}) == L"<external>/foo");
-    check(sanitize_path({.path = LR"(\\server\share\User\音.wav)", .root = root}) == L"<external>/音.wav");
-    check(sanitize_path({.path = L"D:/Users/name/", .root = root}) == L"<external>");
-    check(sanitize_path({.path = LR"(\\server\share)", .root = root}) == L"<external>");
-    check(sanitize_path({.path = L"c:/é/音.wav", .root = L"C:/É"}) == L"音.wav");
-    check(sanitize_message(LR"(File [D:\Users\a b\file] [C:\Games\dnc\s\p])", root) == L"File [<external>/file] [s/p]");
-    check(
-      sanitize_path(LogPath{.path = "c:/GAMES/dnc/assets/../script/Package.dnh", .root = "C:/Games/Dnc/"})
-      == "script/Package.dnh"
-    );
+    check(sanitize_path({.path = R"(script\old\..\main.dnh)", .root = root}) == "script/main.dnh");
+    check(sanitize_path({.path = "C:/Games/dnc2/secret/font.ttf", .root = root}) == "<external>/font.ttf");
+    check(sanitize_path({.path = "C:/Games/dnc/../user/foo", .root = root}) == "<external>/foo");
+    check(sanitize_path({.path = R"(\\server\share\User\音.wav)", .root = root}) == "<external>/音.wav");
+    check(sanitize_path({.path = "D:/Users/name/", .root = root}) == "<external>");
+    check(sanitize_path({.path = R"(\\server\share)", .root = root}) == "<external>");
+    check(sanitize_path({.path = "c:/é/音.wav", .root = "C:/É"}) == "音.wav");
+    check(sanitize_message(R"(File [D:\Users\a b\file] [C:\Games\dnc\s\p])", root) == "File [<external>/file] [s/p]");
     check(sanitize_message("路径 C:/Games/Dnc/脚本.dnh", "C:/Games/Dnc") == "路径 脚本.dnh");
     FileLog file;
     auto    startup_path = temp_dir / "startup.log";
