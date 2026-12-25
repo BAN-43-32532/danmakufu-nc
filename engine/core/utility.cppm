@@ -52,70 +52,101 @@ template<class T>
 [[nodiscard]] std::wstring parse_error(std::wstring_view path, int line, std::wstring_view detail);
 
 class PathProperty {
-  struct Parts {
-    std::wstring drive, dir, name, ext;
-  };
-
-  static auto parts(std::wstring_view path) -> Parts {
-    auto const bytes = io::utf8_path(path);
-    auto const p = vfs::split_path(bytes);
-    return {.drive = io::native_path(p.drive), .dir = io::native_path(p.dir),
-            .name = io::native_path(p.name), .ext = io::native_path(p.ext)};
-  }
-
  public:
-  [[nodiscard]] static std::wstring get_file_directory(std::wstring const& path) {
-    auto p = parts(path);
-    return std::wstring(p.drive) + std::wstring(p.dir);
+  [[nodiscard]] static auto get_file_directory(std::string_view path) -> std::string {
+    auto p = vfs::split_path(path);
+    return std::string{p.drive}.append(p.dir);
   }
 
-  [[nodiscard]] static std::wstring get_directory_name(std::wstring const& path) {
-    std::wstring              dir  = replace_yen_to_slash(get_file_directory(path));
-    std::vector<std::wstring> strs = split(dir, L"/");
-    return strs.empty() ? std::wstring{} : strs.back();
+  [[nodiscard]] static auto get_directory_name(std::string_view path) -> std::string {
+    auto dir = replace_yen_to_slash(get_file_directory(path));
+    while (dir.ends_with('/')) dir.pop_back();
+    return dir.substr(dir.rfind('/') + 1);
   }
 
-  [[nodiscard]] static std::wstring get_file_name(std::wstring const& path) {
-    auto p = parts(path);
-    return std::wstring(p.name) + std::wstring(p.ext);
+  [[nodiscard]] static auto get_file_name(std::string_view path) -> std::string {
+    auto p = vfs::split_path(path);
+    return std::string{p.name}.append(p.ext);
   }
 
-  [[nodiscard]] static std::wstring get_drive_name(std::wstring const& path) {
-    return std::wstring(parts(path).drive);
+  [[nodiscard]] static auto get_drive_name(std::string_view path) -> std::string {
+    return std::string{vfs::split_path(path).drive};
   }
 
-  [[nodiscard]] static std::wstring get_file_name_without_extension(std::wstring const& path) {
-    return std::wstring(parts(path).name);
+  [[nodiscard]] static auto get_file_name_without_extension(std::string_view path) -> std::string {
+    return std::string{vfs::split_path(path).name};
   }
 
-  [[nodiscard]] static std::wstring get_file_extension(std::wstring const& path) {
-    return std::wstring(parts(path).ext);
+  [[nodiscard]] static auto get_file_extension(std::string_view path) -> std::string {
+    return std::string{vfs::split_path(path).ext};
   }
 
-  [[nodiscard]] static std::wstring get_module_name() { return get_file_name_without_extension(io::native_path(vfs::module_path())); }
+  [[nodiscard]] static auto module_directory() -> std::string { return get_file_directory(vfs::module_path()); }
+  [[nodiscard]] static auto module_name() -> std::string { return get_file_name_without_extension(vfs::module_path()); }
 
-  [[nodiscard]] static std::wstring reduce_module_directory(std::wstring_view path) {
-    return engine::log::sanitize_path({.path = path, .root = get_module_directory()});
+  [[nodiscard]] static auto reduce_module_directory(std::string_view path) -> std::string {
+    return log::sanitize_path({.path = path, .root = module_directory()});
   }
 
-  [[nodiscard]] static std::wstring get_module_directory() { return get_file_directory(io::native_path(vfs::module_path())); }
+  [[nodiscard]] static auto get_directory_without_module_directory(std::string_view path) -> std::string;
+  [[nodiscard]] static auto get_path_without_module_directory(std::string_view path) -> std::string;
+  [[nodiscard]] static auto get_relative_directory(std::string_view from, std::string_view to) -> std::string;
+  [[nodiscard]] static auto canonicalize(std::string_view path) -> std::string;
 
-  [[nodiscard]] static std::wstring get_directory_without_module_directory(std::wstring const& path);
-  [[nodiscard]] static std::wstring get_path_without_module_directory(std::wstring const& path);
-
-  [[nodiscard]] static std::wstring get_relative_directory(std::wstring const& from, std::wstring_view to);
-
-  [[nodiscard]] static std::wstring replace_yen_to_slash(std::wstring path) {
-    std::ranges::replace(path, L'\\', L'/');
-    return path;
+  [[nodiscard]] static auto replace_yen_to_slash(std::string_view path) -> std::string {
+    std::string result{path};
+    std::ranges::replace(result, '\\', '/');
+    return result;
   }
 
-  [[nodiscard]] static std::wstring canonicalize(std::wstring const& path);
+  [[nodiscard]] static auto get_unique(std::string_view path) -> std::string {
+    if (path.empty()) return {};
+    std::string normalized{path};
+    std::ranges::replace(normalized, '/', '\\');
+    return replace_yen_to_slash(canonicalize(normalized));
+  }
 
-  [[nodiscard]] static std::wstring get_unique(std::wstring src_path) {
-    if (src_path.empty()) return {};
-    std::ranges::replace(src_path, L'/', L'\\');
-    return replace_yen_to_slash(canonicalize(src_path));
+  // UTF-8 batch 2: script and stage APIs still use UTF-16.
+  [[nodiscard]] static auto get_module_directory() -> std::wstring { return io::native_path(module_directory()); }
+  [[nodiscard]] static auto get_module_name() -> std::wstring { return io::native_path(module_name()); }
+  [[nodiscard]] static auto get_relative_directory(std::wstring_view from, std::wstring_view to) -> std::wstring {
+    return io::native_path(get_relative_directory(io::utf8_path(from), io::utf8_path(to)));
+  }
+  [[nodiscard]] static auto get_file_directory(std::wstring_view path) -> std::wstring {
+    return io::native_path(get_file_directory(io::utf8_path(path)));
+  }
+  [[nodiscard]] static auto get_directory_name(std::wstring_view path) -> std::wstring {
+    return io::native_path(get_directory_name(io::utf8_path(path)));
+  }
+  [[nodiscard]] static auto get_file_name(std::wstring_view path) -> std::wstring {
+    return io::native_path(get_file_name(io::utf8_path(path)));
+  }
+  [[nodiscard]] static auto get_drive_name(std::wstring_view path) -> std::wstring {
+    return io::native_path(get_drive_name(io::utf8_path(path)));
+  }
+  [[nodiscard]] static auto get_file_name_without_extension(std::wstring_view path) -> std::wstring {
+    return io::native_path(get_file_name_without_extension(io::utf8_path(path)));
+  }
+  [[nodiscard]] static auto get_file_extension(std::wstring_view path) -> std::wstring {
+    return io::native_path(get_file_extension(io::utf8_path(path)));
+  }
+  [[nodiscard]] static auto reduce_module_directory(std::wstring_view path) -> std::wstring {
+    return io::native_path(reduce_module_directory(io::utf8_path(path)));
+  }
+  [[nodiscard]] static auto get_directory_without_module_directory(std::wstring_view path) -> std::wstring {
+    return io::native_path(get_directory_without_module_directory(io::utf8_path(path)));
+  }
+  [[nodiscard]] static auto get_path_without_module_directory(std::wstring_view path) -> std::wstring {
+    return io::native_path(get_path_without_module_directory(io::utf8_path(path)));
+  }
+  [[nodiscard]] static auto canonicalize(std::wstring_view path) -> std::wstring {
+    return io::native_path(canonicalize(io::utf8_path(path)));
+  }
+  [[nodiscard]] static auto get_unique(std::wstring_view path) -> std::wstring {
+    return io::native_path(get_unique(io::utf8_path(path)));
+  }
+  [[nodiscard]] static auto replace_yen_to_slash(std::wstring_view path) -> std::wstring {
+    return io::native_path(replace_yen_to_slash(io::utf8_path(path)));
   }
 };
 class Scanner;
@@ -246,22 +277,22 @@ class Scanner {
 };
 
 class PropertyFile {
-  std::map<std::wstring, std::wstring, std::less<>> values_;
+  std::map<std::string, std::string, std::less<>> values_;
   int                                               line_{};
-  std::wstring                                      issue_;
+  std::string                                      issue_;
 
  public:
   [[nodiscard]] bool parse(std::span<char const> data);
-  [[nodiscard]] bool load(std::wstring const& path);
+  [[nodiscard]] bool load(std::string_view path);
 
   [[nodiscard]] int line() const noexcept { return line_; }
 
   [[nodiscard]] auto const& issue() const noexcept { return issue_; }
 
-  [[nodiscard]] bool has_property(std::wstring_view key) const { return values_.contains(key); }
+  [[nodiscard]] bool has_property(std::string_view key) const { return values_.contains(key); }
 
-  [[nodiscard]] std::wstring get_string(std::wstring_view key, std::wstring const& fallback = {}) const;
-  [[nodiscard]] int          get_integer(std::wstring_view key, int fallback = 0) const;
-  [[nodiscard]] double       get_real(std::wstring_view key, double fallback = 0) const;
+  [[nodiscard]] std::string get_string(std::string_view key, std::string const& fallback = {}) const;
+  [[nodiscard]] int          get_integer(std::string_view key, int fallback = 0) const;
+  [[nodiscard]] double       get_real(std::string_view key, double fallback = 0) const;
 };
 }  // namespace engine::utility

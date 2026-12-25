@@ -60,78 +60,56 @@ std::wstring ascii_case(std::wstring_view value, bool upper) {
   return result;
 }
 
-std::wstring PathProperty::canonicalize(std::wstring const& path) {
+auto PathProperty::canonicalize(std::string_view path) -> std::string {
+  auto native = io::native_path(path);
   std::array<wchar_t, MAX_PATH> result{};
-  if (path.size() < MAX_PATH && PathCanonicalizeW(result.data(), path.c_str())) return result.data();
-  return io::native_path(vfs::canonicalize_path(io::utf8_path(path)));
+  if (native.size() < MAX_PATH && PathCanonicalizeW(result.data(), native.c_str())) return io::utf8_path(result.data());
+  return vfs::canonicalize_path(path);
 }
 
-std::wstring PathProperty::get_directory_without_module_directory(std::wstring const& path) {
-  std::wstring res        = get_file_directory(path);
-  std::wstring dir_module = get_module_directory();
-  auto         norm_res   = replace_yen_to_slash(res);
-  auto         norm_mod   = replace_yen_to_slash(dir_module);
-  if (
-    !norm_mod.empty()
-    && norm_res.size() >= norm_mod.size()
-    && CompareStringOrdinal(
-         norm_res.c_str(), static_cast<int>(norm_mod.size()), norm_mod.c_str(), static_cast<int>(norm_mod.size()), TRUE
-       ) == CSTR_EQUAL
-  ) {
-    res = res.substr(dir_module.size());
-  }
-  return res;
+namespace {
+auto equal_path(std::string_view a, std::string_view b) -> bool {
+  if (a == b) return true;
+  auto left = io::native_path(a);
+  auto right = io::native_path(b);
+  return !left.empty() && !right.empty() && CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 
-std::wstring PathProperty::get_path_without_module_directory(std::wstring const& path) {
-  std::wstring dir_module = replace_yen_to_slash(get_module_directory());
-  std::wstring res        = replace_yen_to_slash(canonicalize(path));
-  if (
-    !dir_module.empty()
-    && res.size() >= dir_module.size()
-    && CompareStringOrdinal(
-         res.c_str(), static_cast<int>(dir_module.size()), dir_module.c_str(), static_cast<int>(dir_module.size()), TRUE
-       ) == CSTR_EQUAL
-  ) {
-    res = res.substr(dir_module.size());
-  }
-  return res;
+auto strip_module(std::string path) -> std::string {
+  auto dir = PathProperty::replace_yen_to_slash(PathProperty::module_directory());
+  auto normalized = PathProperty::replace_yen_to_slash(path);
+  if (!dir.empty() && equal_path(std::string_view{normalized}.substr(0, dir.size()), dir)) path.erase(0, dir.size());
+  return path;
+}
+}  // namespace
+
+auto PathProperty::get_directory_without_module_directory(std::string_view path) -> std::string {
+  return strip_module(get_file_directory(path));
 }
 
-std::wstring PathProperty::get_relative_directory(std::wstring const& from, std::wstring_view to) {
+auto PathProperty::get_path_without_module_directory(std::string_view path) -> std::string {
+  return strip_module(replace_yen_to_slash(canonicalize(path)));
+}
+
+auto PathProperty::get_relative_directory(std::string_view from, std::string_view to) -> std::string {
+  auto start = io::native_path(from);
+  auto end_path = io::native_path(to);
   std::array<wchar_t, MAX_PATH> result{};
-  if (
-    from.size() < MAX_PATH
-    && to.size() < MAX_PATH
-    && PathRelativePathToW(
-      result.data(), from.c_str(), FILE_ATTRIBUTE_DIRECTORY, std::wstring(to).c_str(), FILE_ATTRIBUTE_DIRECTORY
-    )
-  )
-    return get_file_directory(result.data());
+  if (start.size() < MAX_PATH && end_path.size() < MAX_PATH &&
+      PathRelativePathToW(result.data(), start.c_str(), FILE_ATTRIBUTE_DIRECTORY, end_path.c_str(), FILE_ATTRIBUTE_DIRECTORY))
+    return get_file_directory(io::utf8_path(result.data()));
 
-  auto const canon_from = io::native_path(vfs::canonicalize_path(io::utf8_path(from)));
-  auto const canon_to   = io::native_path(vfs::canonicalize_path(io::utf8_path(to)));
-  auto const from_parts = parts(canon_from);
-  auto const to_parts   = parts(canon_to);
-  if (
-    from_parts.drive.size() != to_parts.drive.size()
-    || (!from_parts.drive.empty()
-        && CompareStringOrdinal(
-             from_parts.drive.data(),
-             static_cast<int>(from_parts.drive.size()),
-             to_parts.drive.data(),
-             static_cast<int>(to_parts.drive.size()),
-             TRUE
-           )
-             != CSTR_EQUAL)
-  )
-    return {};
+  auto const canon_from = vfs::canonicalize_path(from);
+  auto const canon_to = vfs::canonicalize_path(to);
+  auto const from_parts = vfs::split_path(canon_from);
+  auto const to_parts = vfs::split_path(canon_to);
+  if (!equal_path(from_parts.drive, to_parts.drive)) return {};
 
-  auto const split_segments = [](std::wstring_view value) {
-    std::vector<std::wstring_view> segs;
+  auto const split_segments = [](std::string_view value) {
+    std::vector<std::string_view> segs;
     std::size_t                    pos{};
     while (pos < value.size()) {
-      auto const next = value.find_first_of(L"\\/", pos);
+      auto const next = value.find_first_of("\\/", pos);
       auto const end  = next == value.npos ? value.size() : next;
       if (end > pos) segs.push_back(value.substr(pos, end - pos));
       if (next == value.npos) break;
@@ -141,29 +119,24 @@ std::wstring PathProperty::get_relative_directory(std::wstring const& from, std:
   };
   auto const from_segs = split_segments(
     from_parts.dir.size() < canon_from.size() - from_parts.drive.size()
-      ? std::wstring_view(canon_from).substr(from_parts.drive.size())
-      : std::wstring_view(from_parts.dir)
+      ? std::string_view(canon_from).substr(from_parts.drive.size())
+      : std::string_view(from_parts.dir)
   );
   auto const  to_segs = split_segments(to_parts.dir);
   std::size_t common{};
   while (common < from_segs.size() && common < to_segs.size()) {
     auto const a = from_segs[common];
     auto const b = to_segs[common];
-    if (
-      a.size() != b.size()
-      || CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE)
-           != CSTR_EQUAL
-    )
-      break;
+    if (!equal_path(a, b)) break;
     ++common;
   }
-  std::wstring rel;
-  if (common == from_segs.size()) rel = L".\\";
+  std::string rel;
+  if (common == from_segs.size()) rel = ".\\";
   else
-    for (std::size_t i = common; i < from_segs.size(); ++i) rel += L"..\\";
+    for (std::size_t i = common; i < from_segs.size(); ++i) rel += "..\\";
   for (std::size_t i = common; i < to_segs.size(); ++i) {
     rel += to_segs[i];
-    rel += L'\\';
+    rel += '\\';
   }
   return rel;
 }
@@ -512,9 +485,9 @@ std::wstring Scanner::get_string(int start, int end) {
   return source_.substr(static_cast<std::size_t>(start / 2 - 1), static_cast<std::size_t>((end - start) / 2));
 }
 
-bool PropertyFile::load(std::wstring const& path) {
+bool PropertyFile::load(std::string_view path) {
   values_.clear();
-  auto f = io::File::reader(path);
+  auto f = io::File::reader(io::native_path(path));
   if (!f) return false;
   auto n = f->size();
   if (!n || *n > INT_MAX) return false;
@@ -539,25 +512,26 @@ bool PropertyFile::parse(std::span<char const> data) {
     }
     auto begin = scanner.get_current_pointer();
     while (scanner.has_next() && scanner.advance_to_next().type_code() != Token::TK_NEWLINE) {}
-    values_[std::move(key)] = text::trim_legacy_wide(scanner.get_string(begin, scanner.get_current_pointer()));
+    auto value = text::trim_legacy_wide(scanner.get_string(begin, scanner.get_current_pointer()));
+    values_[io::utf8_path(key)] = io::utf8_path(value);
   }
   if (!scanner.has_error()) return true;
-  issue_ = scanner.error_message_text();
+  issue_ = io::utf8_path(scanner.error_message_text());
   values_.clear();
   return false;
 }
 
-std::wstring PropertyFile::get_string(std::wstring_view key, std::wstring const& fallback) const {
+std::string PropertyFile::get_string(std::string_view key, std::string const& fallback) const {
   auto it = values_.find(key);
   return it == values_.end() ? fallback : it->second;
 }
 
-int PropertyFile::get_integer(std::wstring_view key, int fallback) const {
+int PropertyFile::get_integer(std::string_view key, int fallback) const {
   auto it = values_.find(key);
   return it == values_.end() ? fallback : number<int>(it->second);
 }
 
-double PropertyFile::get_real(std::wstring_view key, double fallback) const {
+double PropertyFile::get_real(std::string_view key, double fallback) const {
   auto it = values_.find(key);
   return it == values_.end() ? fallback : number<double>(it->second);
 }

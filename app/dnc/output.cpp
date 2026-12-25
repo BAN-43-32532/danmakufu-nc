@@ -12,17 +12,19 @@ bool Application::start_audio() {
   events.lifetime = lifetime;
   events.order.emplace([](bool local) { telemetry::Order::mark(telemetry::Order::sound, local); });
   events.failure.emplace([](auto const& path, int code) {
+    auto wide_path = engine::text::from_utf8(path).value_or(std::wstring{});
     journal.write(
-      std::format(L"Audio play failed (error={}): {}", code, PathProperty::reduce_module_directory(path)), Level::error
+      std::format(L"Audio play failed (error={}): {}", code, PathProperty::reduce_module_directory(wide_path)),
+      Level::error
     );
   });
   bool trace_audio = headless && telemetry::enabled(L"DNC_AUDIO_TRACE");
   if (trace_audio || lifetime)
     events.trace.emplace([trace_audio](auto const& path, rt::SoundEvents::Trace v) {
-      auto name = engine::text::to_utf8(PathProperty::get_file_name(path)).value_or("");
+      auto utf8_name = PathProperty::get_file_name(path);
       if (v.stop)
         output(
-          std::format("audio_stop frame={} deleted={:d} playing={:d} file={}\n", v.frame, v.local, v.active, name)
+          std::format("audio_stop frame={} deleted={:d} playing={:d} file={}\n", v.frame, v.local, v.active, utf8_name)
         );
       else if (trace_audio)
         output(
@@ -32,7 +34,7 @@ bool Application::start_audio() {
             v.active,
             v.local,
             v.started,
-            name
+            utf8_name
           )
         );
     });

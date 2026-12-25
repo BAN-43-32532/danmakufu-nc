@@ -285,8 +285,8 @@ void catalogs() {
     Camera2D     flat;
     Services     services{&textures, &sounds, &graphics, &input, &cam, &flat};
     check(services.ready());
-    auto player = sounds.acquire(L"sfx", false, open);
-    auto reused = sounds.acquire(L"sfx", false, open);
+    auto player = sounds.acquire("sfx", false, open);
+    auto reused = sounds.acquire("sfx", false, open);
     check(player && reused && *player == *reused);
     check(
       sounds.volume(audio::division::se, 60) && (*player)->set_sound_division(1) && !(*player)->set_sound_division(-1)
@@ -299,7 +299,7 @@ void catalogs() {
     );
     check((*player)->get_fade_volume_rate() == 10 && sounds.update(true) && (*player)->get_volume_rate() > 70);
     check((*player)->set_automatic_deletion() && (*player)->stop_voice_playback() && sounds.update(false));
-    auto newer = sounds.acquire(L"sfx", false, open);
+    auto newer = sounds.acquire("sfx", false, open);
     check(newer && *newer != *player);
     escaped = *newer;
     check(sounds.clear());
@@ -400,12 +400,14 @@ void utility_cases() {
       check(PathProperty::get_directory_without_module_directory(mod_flip + L"子目录\\test.dnh") == L"子目录\\");
     }
   }
+  check(PathProperty::get_file_name("音楽/标题.ogg") == "标题.ogg");
+  check(PathProperty::get_directory_name("音楽/标题.ogg") == "音楽");
   PropertyFile prop;
   check(prop.parse(std::string_view("// comment\r\n  x.y =  47  \n/* comment */ window.title = Example \r\n")));
   check(
-    prop.get_integer(L"x.y") == 47
-    && prop.get_string(L"window.title") == L"Example"
-    && prop.get_string(L"absent", L"default") == L"default"
+    prop.has_property("x.y") && prop.get_real("x.y") == 47 && prop.get_integer("x.y") == 47
+    && prop.get_string("window.title") == "Example"
+    && prop.get_string("absent", "default") == "default"
   );
   check(!prop.parse(std::string_view("a = \"unclosed")));
   engine::input::KeyReplayManager events, play;

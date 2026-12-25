@@ -1,6 +1,7 @@
 module dnc.engine.audio.sound;
 import std;
 import dnc.engine.core.utility;
+import dnc.engine.asset.unicode;
 
 namespace engine::runtime {
 using utility::PathProperty;
@@ -9,7 +10,7 @@ SoundBus::~SoundBus() {
   for (auto handle: live | std::views::values) {
     auto result = system.destroy_voice(handle);
     if (!result && result.error() != error::invalid_handle && events.failure)
-      (*events.failure)(std::wstring{}, static_cast<int>(result.error()));
+      (*events.failure)(std::string{}, static_cast<int>(result.error()));
   }
 }
 
@@ -137,7 +138,7 @@ double SoundPlayerState::get_fade_volume_rate() const {
   return bus ? bus->system.fade_rate(handle_).value_or(0) : 0;
 }
 
-auto SoundCatalog::acquire(std::wstring const& path, bool unique, std::function_ref<result<ByteSource>()> open)
+auto SoundCatalog::acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open)
   -> result<Player> {
   if (path.empty()) return std::unexpected(error::invalid_argument);
   auto find = [&]() -> Player {
@@ -156,11 +157,11 @@ auto SoundCatalog::acquire(std::wstring const& path, bool unique, std::function_
   auto bytes  = source->size();
   auto handle = bus_->system.create_voice(std::move(*source));
   if (!handle) return std::unexpected(error::invalid_stream);
-  Player           created = std::make_unique<SoundPlayerState>(bus_, *handle, path, bytes);
+  Player           created = std::make_unique<SoundPlayerState>(bus_, *handle, std::string{path}, bytes);
   std::scoped_lock lock(bus_->gate);
   bus_->live.insert_or_assign(handle->index, *handle);
   if (auto p = find()) return p;
-  players_[path].emplace_back(created);
+  players_[created->get_path()].emplace_back(created);
   return created;
 }
 
@@ -214,7 +215,7 @@ auto SoundCatalog::volume(audio::division group, double rate) -> status {
 }
 
 auto SoundCatalog::load_info(std::vector<char>& text, std::function_ref<void(SoundInfo const&)> notify)
-  -> std::expected<void, std::pair<int, std::wstring>> {
+  -> std::expected<void, std::pair<int, std::string>> {
   using utility::Scanner;
   using utility::Token;
   Scanner scanner(text);
@@ -223,7 +224,7 @@ auto SoundCatalog::load_info(std::vector<char>& text, std::function_ref<void(Sou
     if (tok.type_code() == Token::TK_EOF) break;
 
     if (tok.type_code() == Token::TK_ID) {
-      std::wstring element = tok.element_at_index();
+      auto element = tok.element_at_index();
       if (element == L"SoundInfo") {
         tok = scanner.advance_to_next();
         if (tok.type_code() == Token::TK_NEWLINE) tok = scanner.advance_to_next();
@@ -239,12 +240,12 @@ auto SoundCatalog::load_info(std::vector<char>& text, std::function_ref<void(Sou
           if (element == L"name") {
             scanner.check_type(scanner.advance_to_next(), Token::TK_EQUAL);
             tok        = scanner.advance_to_next();
-            info.name_ = tok.get_string();
+            info.name_ = engine::text::to_utf8(tok.get_string()).value_or(std::string{});
           }
           if (element == L"title") {
             scanner.check_type(scanner.advance_to_next(), Token::TK_EQUAL);
             tok         = scanner.advance_to_next();
-            info.title_ = tok.get_string();
+            info.title_ = engine::text::to_utf8(tok.get_string()).value_or(std::string{});
           }
           if (element == L"loop_start_time") {
             scanner.check_type(scanner.advance_to_next(), Token::TK_EQUAL);
@@ -271,7 +272,9 @@ auto SoundCatalog::load_info(std::vector<char>& text, std::function_ref<void(Sou
   }
 
   if (scanner.has_error())
-    return std::unexpected(std::pair{scanner.line_index_now(), std::wstring(scanner.error_message_text())});
+    return std::unexpected(std::pair{
+      scanner.line_index_now(), engine::text::to_utf8(scanner.error_message_text()).value_or(std::string{})
+    });
   return {};
 }
 }  // namespace engine::runtime

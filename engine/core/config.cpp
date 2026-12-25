@@ -43,14 +43,14 @@ Configuration::Configuration(std::string root, std::string_view override_page): 
   }
   text::set_script_codepage(override_page.empty() ? graphics.at("script_codepage") : override_page);
   utility::PropertyFile prop;
-  if (!prop.load(io::native_path(root_ + "th_dnh.def"))) return;
-  path_package_script_ = io::utf8_path(prop.get_string(L"package.script.main"));
+  if (!prop.load(root_ + "th_dnh.def")) return;
+  path_package_script_ = prop.get_string("package.script.main");
   if (!path_package_script_.empty()) path_package_script_ = root_ + path_package_script_;
 
-  window_title_ = text::to_utf8(prop.get_string(L"window.title")).value_or("");
+  window_title_ = prop.get_string("window.title");
 
-  screen_width_  = std::clamp(prop.get_integer(L"screen.width", 640), 640, 1920);
-  screen_height_ = std::clamp(prop.get_integer(L"screen.height", 480), 480, 1200);
+  screen_width_  = std::clamp(prop.get_integer("screen.width", 640), 640, 1920);
+  screen_height_ = std::clamp(prop.get_integer("screen.height", 480), 480, 1200);
 }
 
 namespace {

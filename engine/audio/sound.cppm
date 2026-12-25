@@ -6,19 +6,19 @@ import dnc.engine.core.callback;
 export namespace engine::runtime {
 struct SoundEvents {
   std::optional<Callback<void(bool)>>                     order;
-  std::optional<Callback<void(std::wstring const&, int)>> failure;
+  std::optional<Callback<void(std::string const&, int)>> failure;
 
   struct Trace {
     std::uint64_t frame{}, started{};
     bool          active{}, local{}, stop{};
   };
 
-  std::optional<Callback<void(std::wstring const&, Trace)>> trace;
+  std::optional<Callback<void(std::string const&, Trace)>> trace;
   bool                                                      lifetime{};
 };
 
 struct SoundInfo {
-  std::wstring name_, title_;
+  std::string  name_, title_;
   double       time_loop_start_{}, time_loop_end_{};
 };
 
@@ -27,7 +27,7 @@ struct SoundBus {
   SoundEvents                       events;
   std::atomic_uint64_t              frame{1};
   std::mutex                        gate;
-  std::map<std::wstring, SoundInfo> info;
+  std::map<std::string, SoundInfo, std::less<>> info;
 
   // A script handle can outlive its catalog. Keep the device slots owned until the last bus operation exits.
   std::map<std::uint32_t, VoiceHandle> live;
@@ -44,7 +44,7 @@ class SoundPlayerState {
   friend class SoundCatalog;
   std::weak_ptr<SoundBus> bus_;
   VoiceHandle             handle_{};
-  std::wstring            path_;
+  std::string             path_;
   std::uint64_t           bytes_{};
   std::atomic_bool        deleted_{}, reported_{};
 
@@ -81,7 +81,7 @@ class SoundPlayerState {
     bool   b_restart_{};
   };
 
-  SoundPlayerState(std::shared_ptr<SoundBus> const& owner, VoiceHandle handle, std::wstring path, std::uint64_t bytes):
+  SoundPlayerState(std::shared_ptr<SoundBus> const& owner, VoiceHandle handle, std::string path, std::uint64_t bytes):
     bus_(owner), handle_(handle), path_(std::move(path)), bytes_(bytes) {}
 
   SoundPlayerState(SoundPlayerState const&)                    = delete;
@@ -90,7 +90,7 @@ class SoundPlayerState {
   auto operator=(SoundPlayerState&&) -> SoundPlayerState&      = delete;
   ~SoundPlayerState();
 
-  [[nodiscard]] auto get_path() const noexcept -> std::wstring const& { return path_; }
+  [[nodiscard]] auto get_path() const noexcept -> std::string const& { return path_; }
 
   [[nodiscard]] auto sample_rate() const -> std::uint32_t;
   bool               start_voice_playback(PlayStyle const&);
@@ -119,20 +119,20 @@ using Player = std::shared_ptr<SoundPlayerState>;
 
 class SoundCatalog {
   std::shared_ptr<SoundBus>                   bus_;
-  std::map<std::wstring, std::vector<Player>> players_;
+  std::map<std::string, std::vector<Player>, std::less<>> players_;
   std::vector<audio::VoiceActivity>           activity_;
 
  public:
   explicit SoundCatalog(audio::AudioSystem& device, SoundEvents events = {}):
     bus_(std::make_unique<SoundBus>(device, std::move(events))) {}
 
-  [[nodiscard]] auto acquire(std::wstring const& path, bool unique, std::function_ref<result<ByteSource>()> open)
+  [[nodiscard]] auto acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open)
     -> result<Player>;
   [[nodiscard]] auto update(bool advance) -> status;
   [[nodiscard]] auto clear() -> bool;
   [[nodiscard]] auto fade_all() -> bool;
   [[nodiscard]] auto volume(audio::division group, double rate) -> status;
   [[nodiscard]] auto load_info(std::vector<char>& text, std::function_ref<void(SoundInfo const&)> notify)
-    -> std::expected<void, std::pair<int, std::wstring>>;
+    -> std::expected<void, std::pair<int, std::string>>;
 };
 }  // namespace engine::runtime

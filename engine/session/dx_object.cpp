@@ -1,5 +1,8 @@
 module dnc.engine.session.entity;
 import std;
+import dnc.engine.core.directory;
+
+// UTF-8 batch 2: preserve the reservation order of UTF-16 script paths.
 
 namespace engine::script {
 auto DxObjectState::priority_index(std::size_t count) const noexcept -> int {
@@ -11,13 +14,13 @@ auto DxObjectState::priority_index(std::size_t count) const noexcept -> int {
 }
 
 void SoundReservations::reserve(runtime::Player const& player, runtime::SoundPlayerState::PlayStyle const& style) {
-  if (player) map_reserved_sound_.insert_or_assign(player->get_path(), Pending{player, style});
+  if (player) map_reserved_sound_.insert_or_assign(io::native_path(player->get_path()), Pending{.player = player, .style = style});
 }
 
 void SoundReservations::cancel(runtime::Player const& player) {
   if (!player) return;
   if (
-    auto it = map_reserved_sound_.find(player->get_path());
+    auto it = map_reserved_sound_.find(io::native_path(player->get_path()));
     it != map_reserved_sound_.end() && it->second.player == player
   )
     map_reserved_sound_.erase(it);

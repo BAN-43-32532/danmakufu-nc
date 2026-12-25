@@ -162,7 +162,7 @@ void Application::connect_assets() {
   api.sound.emplace([this](auto const& name, bool create) -> rt::Player {
     if (name.empty()) return {};
     auto path   = PathProperty::get_unique(name);
-    auto result = sounds->acquire(path, create, [&] { return files.open(path); });
+    auto result = sounds->acquire(engine::io::utf8_path(path), create, [&] { return files.open(path); });
     if (result) return *result;
     if (result.error() == engine::error::read_failed) warn(game::ErrorUtility::get_file_not_found_error_message(path));
     else journal.write(L"Audio decode failed: " + PathProperty::reduce_module_directory(path), Level::error);
