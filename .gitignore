@@ -2,3 +2,4 @@
 /build-*/
 /playtest/
 /.cpm-cache/
+__pycache__/

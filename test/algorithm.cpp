@@ -690,7 +690,7 @@ void churn(unsigned n, int rounds) {
 constexpr unsigned lanes = 256;
 
 struct alignas(64) Chunk {
-  double x[lanes], y[lanes], angle[lanes], turn[lanes], speed[lanes], accel[lanes], vx[lanes], vy[lanes];
+  std::array<double, lanes> x{}, y{}, angle{}, turn{}, speed{}, accel{}, vx{}, vy{};
 };
 
 static_assert(sizeof(Chunk) == 16384);
@@ -698,7 +698,7 @@ static_assert(sizeof(Chunk) == 16384);
 struct alignas(64) Slice {
   std::array<Word, lanes / 64> outside{};
   unsigned                     count{};
-  Id                           ids[lanes]{};
+  std::array<Id, lanes>        ids{};
 };
 
 template<class Block>

@@ -314,10 +314,10 @@ void catalogs() {
 void records(std::filesystem::path const& root) {
   using namespace engine::record;
   ByteBuffer buffer;
-  char       storage[4]{};
-  buffer.attach_buffer(storage, 4);
-  check(buffer.write_integer(73) && buffer.get_size() == 4 && buffer.get_pointer() == storage);
-  check(buffer.write_buffer_bytes(storage, 4) == 4 && buffer.get_size() == 8);
+  std::array<char, 4> storage{};
+  buffer.attach_buffer(storage.data(), 4);
+  check(buffer.write_integer(73) && buffer.get_size() == 4 && buffer.get_pointer() == storage.data());
+  check(buffer.write_buffer_bytes(storage.data(), 4) == 4 && buffer.get_size() == 8);
   buffer.seek_position(0);
   check(buffer.read_integer() == 73 && buffer.read_integer() == 73 && buffer.read_integer() == 0);
   check(!buffer.set_size(-1) && !buffer.get_pointer(9) && !buffer.get_pointer(-1));
@@ -330,7 +330,7 @@ void records(std::filesystem::path const& root) {
     && data.set_record_as_string_w("w", L"白")
     && data.set_record_as_string_a("a", "abc")
   );
-  check(data.set_record("raw", storage, 4) && copy.set_record_as_record_buffer("nested", data));
+  check(data.set_record("raw", storage.data(), 4) && copy.set_record_as_record_buffer("nested", data));
   auto bytes = copy.encode();
   check(bytes.has_value());
   RecordBuffer unpacked, inner;

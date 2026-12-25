@@ -18,6 +18,8 @@ sys.path.insert(0, str(ROOT / "tool"))
 from private_window import K, U, api, run_private
 
 GAMES = ("dlw", "hsob", "thrss", "bsm", "gml", "ibp", "th_ad")
+# Disabled until ph3sx encrypted archives and dialect support land; move into GAMES to unlock.
+PENDING_PH3SX = ("sp", "tk_ep", "tcl")
 ROUTES = {"dlw": "dlw-replay1", "hsob": "hsob-scene"}
 HEAD = ["case", "status", "frames", "stage_frames", "replay", "created", "played", "live",
         "root_errors", "script_errors", "missing_files", "elapsed_ms", "detail"]
@@ -219,7 +221,7 @@ def read_summary(path: Path, selection: str) -> list[list[str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("game", choices=(*GAMES, "all"), default="all", nargs="?")
+    parser.add_argument("game", choices=(*GAMES, *PENDING_PH3SX, "all"), default="all", nargs="?")
     parser.add_argument("--exe", type=Path, default=ROOT / "build/bin/dnc.exe")
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--worker", type=Path, help=argparse.SUPPRESS)

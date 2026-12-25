@@ -106,13 +106,13 @@ auto elapsed(Clock::time_point begin) -> size_t {
 
 auto digest(void const* data, size_t size) -> std::string {
   BCRYPT_ALG_HANDLE  alg{};
-  unsigned char      hash[32]{};
+  std::array<unsigned char, 32> hash{};
   BCRYPT_HASH_HANDLE h{};
   if (
     BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0)
     || BCryptCreateHash(alg, &h, nullptr, 0, nullptr, 0, 0)
     || BCryptHashData(h, (PUCHAR) data, static_cast<ULONG>(size), 0)
-    || BCryptFinishHash(h, hash, sizeof hash, 0)
+    || BCryptFinishHash(h, hash.data(), sizeof hash, 0)
   )
     std::abort();
   BCryptDestroyHash(h);
