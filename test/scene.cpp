@@ -260,6 +260,9 @@ void geometry() {
   flat.ratio_y_ = .5;
   check(flat.origin() == m::Vec2{-340, 122.5f});
   check(flat.matrix() == m::mul(m::scale(2, .5, 1), m::translation(-340, 122.5f, 0)));
+  flat.reset({640, 480}, m::Vec2{320.25f, 240.75f});
+  check(flat.origin(true) == m::Vec2{-.25f, -.75f});
+  check(flat.origin() == m::Vec2{});
   Transform3D t;
   t.position_     = {4, 6, 1};
   t.scale_        = {2, 3, 4};
@@ -271,6 +274,18 @@ void geometry() {
   buffer.set_dest_center({32, 32});
   auto out = buffer.expand(t);
   check(out[0].position == m::Vec4{-5, -19.5f, 5, 1} && buffer.vertex(0)->position.x == -4.5f);
+  buffer.set_dest_center({8, 16});
+  Transform3D subpixel_pose;
+  subpixel_pose.position_ = {100.3f, 100.7f, 0};
+  subpixel_pose.scale_ = {2, 3, 1};
+  subpixel_pose.angle_.z = 90;
+  auto subpixel_out = buffer.expand(subpixel_pose, nullptr, true);
+  auto center = m::Vec2{};
+  for (auto const& vertex: subpixel_out) {
+    center.x += vertex.position.x / static_cast<float>(subpixel_out.size());
+    center.y += vertex.position.y / static_cast<float>(subpixel_out.size());
+  }
+  check(std::abs(center.x - 99.8f) < 1e-4f && std::abs(center.y - 100.2f) < 1e-4f);
   buffer.indices = {0, 2, 1, 1, 2, 3};
   check(buffer.stream(Primitive::triangles, buffer.vertices()).count == 2);
   SpriteList2DBuffer list;
@@ -284,6 +299,11 @@ void geometry() {
     check(v.position == m::Vec4{(order[i] & 1) ? 8.5f : .5f, (order[i] & 2) ? 17.5f : 1.5f, 1, 1});
     check(v.texcoord == buffer.vertex(order[i])->texcoord);
   }
+  list.clear_vertex_count();
+  list.destination = {1.25, 2.75, 9.25, 18.75};
+  list.add_vertex({32, 32}, {}, true);
+  check(list.vertex(0)->position.x == .75f && list.vertex(0)->position.y == 2.25f);
+  check(list.vertex(5)->position.x == 8.75f && list.vertex(5)->position.y == 18.25f);
   list.add_vertex({32, 32}, t);
   list.close_vertex(t);
   list.add_vertex({32, 32});

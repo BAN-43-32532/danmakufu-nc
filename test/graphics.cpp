@@ -1780,18 +1780,107 @@ auto script_target() -> void {
   auto renderer = std::make_unique<Renderer<Backend>>();
   check(renderer->initialize({.prefer_warp = true, .enable_debug_layer = true, .prewarm = false}).has_value());
   auto& gpu = *renderer;
+  if constexpr (std::same_as<Backend, D3d11Backend>) {
+    std::array<rgba8, 15 * 15> texels{};
+    for (unsigned y = 3; y < 12; ++y)
+      for (unsigned x = 3; x < 12; ++x) texels[y * 15 + x] = {255, 255, 255, 255};
+    auto texture = gpu.create_texture(15, 15, pixel_format::rgba8_unorm, std::as_bytes(std::span(texels)));
+    check(bool(texture));
+    auto centroid = [](Readback const& image) {
+      double sum{}, xsum{}, ysum{};
+      for (unsigned y = 0; y < image.height; ++y)
+        for (unsigned x = 0; x < image.width; ++x) {
+          auto const weight = static_cast<double>(image.at(x, y)[3]);
+          sum += weight;
+          xsum += weight * (static_cast<double>(x) + 0.5);
+          ysum += weight * (static_cast<double>(y) + 0.5);
+        }
+      check(sum > 0);
+      return std::array{xsum / sum, ysum / sum};
+    };
+    for (float scale: {2.f, 2.25f}) {
+      unsigned const width = scale == 2.f ? 1280u : 1440u;
+      unsigned const height = scale == 2.f ? 960u : 1080u;
+      auto target = gpu.create_render_target(width, height);
+      check(bool(target));
+      for (auto sampler: {sampler_mode::bicubic_wrap, sampler_mode::sharp_wrap}) {
+        std::array<std::array<double, 2>, 10> centers{};
+        for (std::size_t frame = 0; frame < centers.size(); ++frame) {
+          RenderPass pass{*target};
+          auto& draw = pass.sprites.emplace_back();
+          draw.texture = *texture;
+          draw.sampler = sampler;
+          draw.blend = blend_mode::alpha;
+          auto& item = draw.instances.emplace_back();
+          item.x = (100.3f + static_cast<float>(frame) * 0.2f) * scale;
+          item.y = 100.7f * scale;
+          item.w = item.h = 15.f * scale;
+          item.u1 = item.v1 = 1.f;
+          item.mode = sprite_mode::texture;
+          Readback image;
+          check(gpu.submit({{pass}}) && gpu.readback_rgba(*target, image.width, image.height, image.pixels));
+          centers[frame] = centroid(image);
+        }
+        auto const expected_step = 0.2 * static_cast<double>(scale);
+        for (std::size_t frame = 1; frame < centers.size(); ++frame) {
+          auto const step = centers[frame][0] - centers[frame - 1][0];
+          check(step > 0 && std::abs(step - expected_step) < 0.2);
+        }
+        std::println("WARP subpixel scale={} sampler={} centroid_step={:.4f}", scale, static_cast<int>(sampler), expected_step);
+        double max_rotation_offset{};
+        for (float sprite_scale: {.5f, 2.f})
+          for (float degrees: {0.f, 45.f, 90.f, 135.f, 180.f, 225.f, 270.f, 315.f}) {
+            auto const angle = degrees * (std::numbers::pi_v<float> / 180.f);
+            auto const cosine = std::cos(angle), sine = std::sin(angle);
+            auto const center_x = 100.3f * scale, center_y = 100.7f * scale;
+            auto draw = rectangle(-7.5f, -7.5f, 7.5f, 7.5f, 0xffffffff, *texture);
+            draw.sampler = sampler;
+            for (auto& vertex: draw.vertices) {
+              auto const x = vertex.x, y = vertex.y;
+              vertex.x = center_x + (x * cosine - y * sine) * sprite_scale * scale;
+              vertex.y = center_y + (x * sine + y * cosine) * sprite_scale * scale;
+            }
+            RenderPass pass{*target};
+            pass.draws.push_back(std::move(draw));
+            Readback image;
+            check(gpu.submit({{pass}}) && gpu.readback_rgba(*target, image.width, image.height, image.pixels));
+            auto const actual = centroid(image);
+            auto const offset = std::hypot(actual[0] - static_cast<double>(center_x), actual[1] - static_cast<double>(center_y));
+            check(offset < 0.25);
+            max_rotation_offset = std::max(max_rotation_offset, offset);
+          }
+        std::println("WARP rotation scale={} sampler={} max_center_offset={:.4f}px", scale, static_cast<int>(sampler), max_rotation_offset);
+      }
+      check(bool(gpu.destroy_render_target(*target)));
+    }
+    check(bool(gpu.destroy_texture(*texture)));
+  }
   engine::presentation::Output owner;
   owner.install(std::move(renderer));
-  engine::session::RenderSession session{{}};
+  engine::runtime::GraphicsHost session{{}};
   session.bind(owner);
   session.width = session.height = 8;
-  session.present.filter = present_filter::easu;
+  session.present.filter = present_filter::sharp_bilinear;
   session.present.output_override = hdr_output::scrgb;
-  session.resize(16, 16);
+  session.width = 640;
+  session.height = 480;
+  session.resize(1280, 960);
+  check(session.subpixel_rendering() && session.scale == 2.f);
   std::shared_ptr<engine::session::GpuImage> image = std::make_unique<engine::session::GpuImage>();
   image->target = true;
   image->pixels.width = image->pixels.height = 8;
   auto tex = session.resolve(image);
+  check(session.push_target(image));
+  check(!session.subpixel_rendering());
+  check(session.pop_target());
+  check(session.subpixel_rendering());
+  session.resize(1440, 1080, true);
+  check(session.subpixel_rendering() && session.scale == 2.25f);
+  session.width = 8;
+  session.height = 8;
+  session.present.filter = present_filter::easu;
+  session.resize(16, 16, true);
+  check(!session.subpixel_rendering());
   check(tex.generation && image->rt_format == pixel_format::rgba8_unorm);
   auto& mask = session.frame.passes.emplace_back();
   mask.target = image->rt;

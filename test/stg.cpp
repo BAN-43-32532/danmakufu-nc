@@ -460,6 +460,74 @@ void projectiles() {
   auto& v = batch.vertices;
   check(v.size() == 6 && v[0].position.x == -4.5f && v[0].position.y == -8.5f && v[0].diffuse_color == 0x40402010u);
   check(v[1].texcoord.y == .5f && v[2].texcoord.x == .5f && modulate(0x80402010u, .5, false) == 0x40201008u);
+  def.rect = {0, 0, 15, 15};
+  ShotDraw centered_draw{
+    .position = {100.3, 100.7},
+    .direction = 0,
+    .z = 0,
+    .angle = {},
+    .scale = {1, 1, 1},
+    .color = 0xffffffffu,
+    .age = 0,
+    .delay = 10,
+    .fade = -1,
+    .blend = 0,
+    .source_blend = 0,
+    .delay_blend = 0,
+    .form = Beam::normal,
+    .beams = beams,
+    .slot = index,
+    .curve = nullptr,
+    .subpixel = true
+  };
+  for (auto [delay, scale]: {std::pair{23, 2.f}, std::pair{0, .5f}}) {
+    centered_draw.delay = delay;
+    centered_draw.scale = {scale, scale, 1};
+    for (float angle: {0.f, 45.f, 90.f, 180.f}) {
+      centered_draw.angle.z = angle;
+      batch.clear();
+      centered_draw.render(def, {64, 64}, engine::math::identity(), [&](int) { return &batch; });
+      check(batch.vertices.size() == 6);
+      engine::math::Vec2 center{};
+      for (auto const& vertex: batch.vertices) {
+        center.x += vertex.position.x / 6.f;
+        center.y += vertex.position.y / 6.f;
+      }
+      check(std::abs(center.x - 99.8f) < 1e-4f && std::abs(center.y - 100.2f) < 1e-4f);
+    }
+  }
+  batch.clear();
+  batch.quad({0, 0, 15, 15}, RectF{-7.5f, -7.5f, 7.5f, 7.5f}, {64, 64}, 0xffffffffu,
+             engine::math::identity(), true);
+  check(batch.vertices.size() == 6 && batch.vertices[0].position.x == -8.f && batch.vertices[0].position.y == -8.f);
+  beams.width[index] = 4;
+  beams.tail_x[index] = 120.65;
+  beams.tail_y[index] = 100.7;
+  ShotDraw loose_draw{
+    .position = {100.3, 100.7},
+    .direction = 0,
+    .z = 0,
+    .angle = {},
+    .scale = {1, 1, 1},
+    .color = 0xffffffffu,
+    .age = 0,
+    .delay = 0,
+    .fade = -1,
+    .blend = 0,
+    .source_blend = 0,
+    .delay_blend = 0,
+    .form = Beam::loose,
+    .beams = beams,
+    .slot = index,
+    .curve = nullptr,
+    .subpixel = true
+  };
+  batch.clear();
+  loose_draw.render(def, {64, 64}, engine::math::identity(), [&](int) { return &batch; });
+  check(batch.vertices.size() == 6);
+  auto const beam_dx = batch.vertices[0].position.x - batch.vertices[1].position.x;
+  auto const beam_dy = batch.vertices[0].position.y - batch.vertices[1].position.y;
+  check(std::abs(std::hypot(beam_dx, beam_dy) - 20.35f) < 1e-4f);
 }
 
 void pickups() {
