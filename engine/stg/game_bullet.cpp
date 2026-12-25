@@ -28,7 +28,8 @@ void StgShotManager::render_frame(int target_priority) {
   b_enable_fog = graphics->is_fog_enable();
   if (b_enable_fog) graphics->set_fog_enable(false);
   auto*              camera     = &graphics->plane();
-  engine::math::Mat4 mat_camera = camera->matrix();
+  bool const         subpixel = graphics->services.graphics && graphics->services.graphics->subpixel_rendering();
+  engine::math::Mat4 mat_camera = camera->matrix(subpixel);
   auto&              world      = *stage_controller_->get_main_object_manager();
   for (std::size_t i = 0; i < list_obj_.size(); ++i) {
     auto& entry = list_obj_[i];
@@ -37,7 +38,7 @@ void StgShotManager::render_frame(int target_priority) {
     if (obj->is_deleted()) continue;
     if (!obj->is_active()) continue;
     if (obj->get_render_priority_i() != target_priority) continue;
-    obj->render_on_shot_manager(mat_camera);
+    obj->render_on_shot_manager(mat_camera, subpixel);
   }
   int                  count_blend_type = StgShotDataList::RENDER_TYPE_COUNT;
   constexpr std::array blend_setting{
@@ -515,29 +516,30 @@ void ShotView::get_intersection_target_list(StgShapes& out) {
     .targets(out, shot_data->entry(), data.angle[row].z, get_owner_type() == OWNER_PLAYER);
 }
 
-void ShotView::render_on_shot_manager(engine::math::Mat4& camera) {
+void ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel) {
   if (!data.flags[row].visible) return;
   auto* shot = stage_get_shot_data();
   if (!shot) return;
   auto const& texture = shot->get_texture();
   if (!texture) return;
   engine::stg::ShotDraw draw{
-    {get_position_x(), get_position_y()},
-    get_direction_angle(),
-    data.z[row],
-    data.angle[row],
-    data.scale[row],
-    data.color[row],
-    data.age[row],
-    data.delay[row],
-    data.fade[row],
-    data.blend[row],
-    data.source_blend[row],
-    stage_controller_->get_shot_manager()->delay_blend,
-    form(),
-    data.lasers,
-    slot(),
-    form() == Beam::curve ? &history() : nullptr
+    .position = {get_position_x(), get_position_y()},
+    .direction = get_direction_angle(),
+    .z = data.z[row],
+    .angle = data.angle[row],
+    .scale = data.scale[row],
+    .color = data.color[row],
+    .age = data.age[row],
+    .delay = data.delay[row],
+    .fade = data.fade[row],
+    .blend = data.blend[row],
+    .source_blend = data.source_blend[row],
+    .delay_blend = stage_controller_->get_shot_manager()->delay_blend,
+    .form = form(),
+    .beams = data.lasers,
+    .slot = slot(),
+    .curve = form() == Beam::curve ? &history() : nullptr,
+    .subpixel = subpixel
   };
   draw.render(shot->entry(), {float(texture->get_width()), float(texture->get_height())}, camera, [&](int mode) {
     auto* renderer = shot->get_renderer_from_graphics_blend_type(mode);
@@ -666,13 +668,14 @@ void StgItemManager::render_frame(int target_priority) {
   b_enable_fog = graphics->is_fog_enable();
   if (b_enable_fog) graphics->set_fog_enable(false);
   auto*              camera     = &graphics->plane();
-  engine::math::Mat4 mat_camera = camera->matrix();
+  bool const         subpixel = graphics->services.graphics && graphics->services.graphics->subpixel_rendering();
+  engine::math::Mat4 mat_camera = camera->matrix(subpixel);
   auto&              objects    = object_table();
   for (auto [id, ticket]: list_obj_) {
     if (!objects.current_item(id, ticket)) continue;
     auto row      = objects.row_index(id);
     int  priority = number<int>(objects.items_.priority[row] * (objects.get_render_bucket_capacity() - 1) + .5);
-    if (priority == target_priority) draw_item(id, mat_camera);
+    if (priority == target_priority) draw_item(id, mat_camera, subpixel);
   }
   int count_blend_type = StgItemDataList::RENDER_TYPE_COUNT;
   auto blend_setting = std::to_array<int>({
@@ -896,12 +899,12 @@ void StgItemManager::stage_notify_event_to_item_script(std::span<value const> ar
   }
 }
 
-void StgItemManager::draw_item(int id, engine::math::Mat4 mat) {
+void StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel) {
   auto& objects = object_table();
   auto& items   = objects.items_;
   auto  row     = objects.row_index(id);
   if (items.flags[row].user) {
-    draw_user(id, mat);
+    draw_user(id, mat, subpixel);
     return;
   }
   auto*                 m = objects.movement_at(id);
@@ -933,7 +936,7 @@ void StgItemManager::draw_item(int id, engine::math::Mat4 mat) {
   engine::stg::digits(items.score[row], pos, emit);
 }
 
-void StgItemManager::draw_user(int id, engine::math::Mat4 mat) {
+void StgItemManager::draw_user(int id, engine::math::Mat4 mat, bool subpixel) {
   auto& items = object_table().items_;
   auto  r     = object_table().row_index(id);
   if (!items.flags[r].visible) return;
@@ -945,13 +948,14 @@ void StgItemManager::draw_user(int id, engine::math::Mat4 mat) {
   auto const& texture = def->get_texture();
   if (!texture || !m) return;
   engine::stg::ItemDraw{
-    {m->get_position_x(), m->get_position_y()},
-    items.angle[r],
-    items.scale[r],
-    items.z[r],
-    items.color[r],
-    items.age[r],
-    items.blend[r]
+    .position = {m->get_position_x(), m->get_position_y()},
+    .angle = items.angle[r],
+    .scale = items.scale[r],
+    .z = items.z[r],
+    .color = items.color[r],
+    .age = items.age[r],
+    .blend = items.blend[r],
+    .subpixel = subpixel
   }
     .render(def->entry(), {float(texture->get_width()), float(texture->get_height())}, mat, renderer->batch);
 }

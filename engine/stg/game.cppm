@@ -3423,7 +3423,7 @@ struct ShotView {
 
   auto register_target() -> collision::OwnerRef;
   void regist_intersection_target();
-  void render_on_shot_manager(engine::math::Mat4& mat);
+  void render_on_shot_manager(engine::math::Mat4& mat, bool subpixel);
   void handle_intersection(
     std::shared_ptr<StgIntersectionTarget> const& own_target,
     std::shared_ptr<StgIntersectionTarget> const& other_target
@@ -3560,8 +3560,8 @@ class StgItemManager {
   std::vector<Registration>    list_obj_;
   StgStageScriptObjectManager* objects_{};
   void                         collect_pickup(int id);
-  void                         draw_item(int id, engine::math::Mat4 mat);
-  void                         draw_user(int id, engine::math::Mat4 mat);
+  void                         draw_item(int id, engine::math::Mat4 mat, bool subpixel);
+  void                         draw_user(int id, engine::math::Mat4 mat, bool subpixel);
   void                         stage_notify_event_to_player_script(std::span<value const> args);
   void                         stage_notify_event_to_item_script(std::span<value const> args);
   engine::stg::Collection      collection_;

@@ -175,7 +175,8 @@ float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
      if(control.y==1)uv=clamp(uv,0.5/size,1-0.5/size);
      if(control.y==5){
        float2 p=uv*size;
-       float2 fw=abs(ddx(p))+abs(ddy(p));
+        float2 dpx=ddx(p),dpy=ddy(p);
+        float2 fw=sqrt(dpx*dpx+dpy*dpy);
        float2 inv_scale=clamp(fw,1.0/64.0,1.0);
        float2 delta=frac(p)-0.5;
        float2 edge=0.5-0.5*inv_scale;

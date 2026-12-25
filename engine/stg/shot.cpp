@@ -15,9 +15,9 @@ struct Offset {
   double x, y;
 };
 
-auto vertex(Offset src, TextureSize size, Offset dest, Color color) -> TransformedVertex {
+auto vertex(Offset src, TextureSize size, Offset dest, Color color, bool subpixel = false) -> TransformedVertex {
   return {
-    {float(dest.x) - .5f, float(dest.y) - .5f, 1, 1},
+    {float(dest.x) - (subpixel ? 0.f : .5f), float(dest.y) - (subpixel ? 0.f : .5f), 1, 1},
     color, {float(src.x) / size.width, float(src.y) / size.height}
   };
 }
@@ -33,11 +33,30 @@ auto corners(RectI src, TextureSize size, RectI dest, Color color) {
     );
   return v;
 }
+
+auto corners(RectI src, TextureSize size, RectF dest, Color color) {
+  std::array<TransformedVertex, 4> v;
+  for (unsigned i = 0; i < 4; ++i)
+    v[i] = vertex(
+      {double(i % 2 ? src.right : src.left), double(i < 2 ? src.top : src.bottom)},
+      size,
+      {double(i % 2 ? dest.right : dest.left), double(i < 2 ? dest.top : dest.bottom)},
+      color,
+      true
+    );
+  return v;
+}
 }  // namespace
 
 auto centered(RectI src) -> RectI {
   int w = src.right - src.left, h = src.bottom - src.top;
   return {-w / 2, -h / 2, w / 2 + int(w % 2 == 1), h / 2 + int(h % 2 == 1)};
+}
+
+auto centered_f(RectI src) -> RectF {
+  auto const w = static_cast<float>(src.right - src.left);
+  auto const h = static_cast<float>(src.bottom - src.top);
+  return {-w * .5f, -h * .5f, w * .5f, h * .5f};
 }
 
 auto modulate(Color c, double alpha, bool alpha_only) -> Color {
@@ -65,6 +84,19 @@ void QuadBatchBuilder::quad(RectI src, RectI dest, TextureSize size, Color color
   if (!(size.width > 0 && size.height > 0)) return;
   auto v = corners(src, size, dest, color);
   for (auto& p: v) p.position = math::mul(p.position, matrix);
+  append(v);
+}
+
+void QuadBatchBuilder::quad(RectI src, RectF dest, TextureSize size, Color color, math::Mat4 const& matrix, bool subpixel) {
+  if (!(size.width > 0 && size.height > 0)) return;
+  auto v = corners(src, size, dest, color);
+  for (auto& p: v) {
+    p.position = math::mul(p.position, matrix);
+    if (subpixel) {
+      p.position.x -= .5f;
+      p.position.y -= .5f;
+    }
+  }
   append(v);
 }
 
@@ -96,7 +128,7 @@ void ShotDraw::render(
   auto   expansion = std::min(regular ? 2. : 3.5, .5 + double(delay) / 30.f * 2);
   if (form == Beam::curve) {
     if (delayed) {
-      auto v            = corners(src, size, rect, tint);
+      auto v            = subpixel ? corners(src, size, centered_f(src), tint) : corners(src, size, rect, tint);
       auto const [s, c] = simd::sincos(direction + radians(270.f));
       for (auto& p: v) {
         double x = p.position.x * expansion, y = p.position.y * expansion;
@@ -104,6 +136,10 @@ void ShotDraw::render(
           math::Vec4{float((x * c - y * s) + float(position.x)), float((x * s + y * c) + float(position.y)), z, 1},
           camera
         );
+        if (subpixel) {
+          p.position.x -= .5f;
+          p.position.y -= .5f;
+        }
       }
       dest->append(v);
       return;
@@ -141,10 +177,15 @@ void ShotDraw::render(
           {double(j % 2 ? src.right : src.left), j < 2 ? top : bottom},
           size,
           {j < 2 ? 0. : radius, double(width)},
-          segment
+          segment,
+          subpixel
         );
         double x = vt.position.x, y = vt.position.y;
         vt.position = math::mul(math::Vec4{float((x * c - y * s) + p.x), float((x * s + y * c) + p.y), z, 1}, camera);
+        if (subpixel) {
+          vt.position.x -= .5f;
+          vt.position.y -= .5f;
+        }
         v[j]        = vt;
       }
       dest->append(v);
@@ -160,7 +201,7 @@ void ShotDraw::render(
       if (form == Beam::straight) {
         factors = {float(beams.growth[slot]), 1, 1};
         roll    = beams.direction[slot] + 270;
-        rect    = {-w / 2, beams.length[slot], w / 2, 0};
+        rect    = subpixel ? RectI{} : RectI{-w / 2, beams.length[slot], w / 2, 0};
       } else {
         factors   = {1, 1, 1};
         double dx = beams.tail_x[slot] - position.x, dy = beams.tail_y[slot] - position.y;
@@ -175,7 +216,15 @@ void ShotDraw::render(
     auto translation  = math::translation(float(position.x), float(position.y), z);
     return math::mul(math::mul(math::mul(scale_matrix, rot), translation), camera);
   };
-  dest->quad(src, rect, size, tint, matrix(factors));
+  if (subpixel) {
+    auto const half_width = static_cast<float>(beams.width[slot] * .5);
+    RectF       float_rect = regular || delayed ? centered_f(src)
+      : form == Beam::straight ? RectF{-half_width, static_cast<float>(beams.length[slot]), half_width, 0}
+                               : RectF{-half_width, 0, half_width,
+                                       static_cast<float>(std::hypot(beams.tail_x[slot] - position.x,
+                                                                     beams.tail_y[slot] - position.y))};
+    dest->quad(src, float_rect, size, tint, matrix(factors), true);
+  } else dest->quad(src, rect, size, tint, matrix(factors));
   if (form == Beam::straight && beams.source[slot] && fade < 0) {
     auto width = beams.width[slot] * 2 / 3;
     if (auto* source = batch(source_blend ? source_blend : mode))

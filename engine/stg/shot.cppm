@@ -18,6 +18,10 @@ struct TextureSize {
   float width, height;
 };
 
+struct RectF {
+  float left{}, top{}, right{}, bottom{};
+};
+
 struct QuadBatchBuilder {
   std::vector<TransformedVertex> vertices;
   static constexpr std::size_t   limit = 65536;
@@ -26,9 +30,11 @@ struct QuadBatchBuilder {
 
   void append(std::array<TransformedVertex, 4> const&);
   void quad(RectI src, RectI dest, TextureSize size, Color color, math::Mat4 const& matrix);
+  void quad(RectI src, RectF dest, TextureSize size, Color color, math::Mat4 const& matrix, bool subpixel);
 };
 
 [[nodiscard]] auto centered(RectI src) -> RectI;
+[[nodiscard]] auto centered_f(RectI src) -> RectF;
 [[nodiscard]] auto modulate(Color, double, bool alpha_only) -> Color;
 [[nodiscard]] auto sprite_rotation(math::Vec3 angles, double roll) -> math::Mat4;
 
@@ -43,6 +49,7 @@ struct ShotDraw {
   world::LaserColumns const& beams;
   unsigned                   slot;
   world::CurveHistory const* curve;
+  bool                       subpixel{};
   void
   render(ShotDataEntry const&, TextureSize, math::Mat4 const&, std::function_ref<QuadBatchBuilder*(int)> batch) const;
 };
@@ -395,6 +402,7 @@ struct ItemDraw {
   float      z;
   Color      color;
   int        age, blend;
+  bool       subpixel{};
   void       render(ItemDataEntry const&, TextureSize, math::Mat4 const&, QuadBatchBuilder&) const;
 };
 }  // namespace engine::stg

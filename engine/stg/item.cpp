@@ -67,14 +67,18 @@ void ItemDraw::render(
   QuadBatchBuilder&    batch
 ) const {
   auto src   = entry.rect_at(age);
-  int  half  = (src.bottom - src.top) / 2;
-  bool above = float(position.y) + float(half) <= 0;
+  float half = subpixel ? static_cast<float>(src.bottom - src.top) * .5f
+                        : static_cast<float>((src.bottom - src.top) / 2);
+  bool above = float(position.y) + half <= 0;
   if (above) src = entry.out_rect;
   auto scaling     = above ? math::identity() : math::scale(scale.x, scale.y, scale.z);
   auto rotation    = above ? math::identity() : sprite_rotation(angle, angle.z);
-  int  center      = (src.bottom - src.top) / 2;
-  auto translation = math::translation(float(position.x), above ? float(center) : float(position.y), z);
+  float center = subpixel ? static_cast<float>(src.bottom - src.top) * .5f
+                          : static_cast<float>((src.bottom - src.top) / 2);
+  auto translation = math::translation(float(position.x), above ? center : float(position.y), z);
   auto matrix      = math::mul(math::mul(math::mul(scaling, rotation), translation), camera);
-  batch.quad(src, centered(src), size, modulate(color, entry.alpha / 255., blend != 2), matrix);
+  auto const tint = modulate(color, entry.alpha / 255., blend != 2);
+  if (subpixel) batch.quad(src, centered_f(src), size, tint, matrix, true);
+  else batch.quad(src, centered(src), size, tint, matrix);
 }
 }  // namespace engine::stg
