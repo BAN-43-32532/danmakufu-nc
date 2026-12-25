@@ -533,7 +533,11 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     return;
   }
   auto*      image = owner.get();
-  auto const size  = std::size_t(count) * (type == Primitive::points ? 1 : type <= Primitive::line_strip ? 2 : 3);
+  // Preserve each textured 2D quad's UV bounds. Untextured strips can still batch as lists.
+  bool const atlas_strip = type == Primitive::triangle_strip && count == 2 && image && !format
+                        && fill == fill_solid && !image->glyph && !binding.shader.generation;
+  auto const size = atlas_strip ? 4uz
+                    : std::size_t(count) * (type == Primitive::points ? 1 : type <= Primitive::line_strip ? 2 : 3);
   auto const bytes =
     size * (format == 3 ? sizeof(gfx::SkinVertex) : sizeof(gfx::Vertex2d)) + binding.cbuffer_bytes.size() + 512;
   auto const required = type == Primitive::line_strip     ? static_cast<std::size_t>(count) + 1
@@ -697,7 +701,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     }
   }
   draw.primitive = type == Primitive::points ? gfx::topology::points
-                 : type == Primitive::triangle_strip && count == 2 ? gfx::topology::triangle_strip
+                 : atlas_strip ? gfx::topology::triangle_strip
                  : type <= Primitive::line_strip ? gfx::topology::lines
                                                   : gfx::topology::triangles;
   if (draw.primitive == gfx::topology::triangles) {
@@ -752,7 +756,9 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       math::Color{channel(d.r, a.r, e.r), channel(d.g, a.g, e.g), channel(d.b, a.b, e.b), lighting ? d.a : 1.f};
     vertices_out[next++] = {v.position.x, v.position.y, v.position.z, v.texcoord.x, v.texcoord.y, color.to_argb_u32()};
   };
-  for (int i = 0; i < count; ++i) switch (type) {
+  if (atlas_strip) {
+    for (int i{}; i < 4; ++i) emit(i);
+  } else for (int i = 0; i < count; ++i) switch (type) {
     case Primitive::triangles:
       emit(i * 3);
       emit(i * 3 + 1);

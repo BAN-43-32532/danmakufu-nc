@@ -363,6 +363,8 @@ void graphics_pipeline(rt::GraphicsHost& session) {
   draw(&first);
   draw(&second);
   check(rows.size() == 5);
+  for (auto const& row: std::span{rows}.last(2))
+    check(row.primitive == gfx::topology::triangle_strip && row.stream().size() == 4);
   session.binding.shader.generation = 1;
   draw();
   draw();
