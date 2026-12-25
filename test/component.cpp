@@ -953,10 +953,10 @@ void shader_cases() {
   };
   auto first = registry.load(key, build);
   check(first && registry.load(key, build) == first && builds == 1);
-  check(!registry.load(L"bad", []() -> BuildResult {
-    return std::unexpected(L"bad shader");
-  }) && registry.last_error() == L"bad shader");
-  check(!registry.load(L"aborted", [&]() -> BuildResult {
+  check(!registry.load("bad", []() -> BuildResult {
+    return std::unexpected("bad shader");
+  }) && registry.last_error() == "bad shader");
+  check(!registry.load("aborted", [&]() -> BuildResult {
     registry.clear();
     return program;
   }) && registry.empty());
@@ -965,19 +965,19 @@ void shader_cases() {
     pool.emplace_back([&, i] {
       for (int j = 0; j < 50; ++j) {
         auto code = registry.load(key, [&]() -> BuildResult {
-          names.set(L"effect", i);
+          names.set("effect", i);
           return program;
         });
         check(code && code == registry.at(key));
-        check(names.publish(L"other", i) > 0);
-        names.set(L"effect", i);
-        check(names.get(L"effect") > 0);
+        check(names.publish("other", i) > 0);
+        names.set("effect", i);
+        check(names.get("effect") > 0);
       }
     });
   pool.clear();
   check(registry.size() == 1);
-  names.erase(L"effect");
-  check(names.get(L"effect") == 0);
+  names.erase("effect");
+  check(names.get("effect") == 0);
 }
 
 using engine::script::Value;

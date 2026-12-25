@@ -260,7 +260,7 @@ void check_texture_bindings(Application& app) {
   check(bind(first, key) == weak.lock());
   check(weak.lock()->get_width() == 4 && weak.lock()->get_height() == 2);
   check(script.Func_LoadTexture(key.as_string()));
-  auto target = app.image(L"override", engine::dx::ImageRequest::target);
+  auto target = app.image("override", engine::dx::ImageRequest::target);
   textures.add(engine::io::utf8_path(name), target);
   check(bind(first, key) == weak.lock());
   script.Func_RemoveTexture(key.as_string());
@@ -301,7 +301,7 @@ void check_texture_bindings(Application& app) {
   rt::TextureRef pending;
   block([&] {
     auto [data, fresh] = textures.request(engine::io::utf8_path(name));
-    check(fresh && textures.probe(data, app.read(engine::io::native_path(data->name), true)));
+    check(fresh && textures.probe(data, app.read(data->name, true)));
     check(data->get_width() == 4 && !data->loaded());
     pending = data;
     check(files.post(&textures, engine::Callback<void()>{[&] {
@@ -312,10 +312,10 @@ void check_texture_bindings(Application& app) {
   check(pending->loaded() && !pending->asset() && !textures.find(engine::io::utf8_path(name)));
   pending.reset();
   block([&] {
-    auto held = app.image(name, background);
+    auto held = app.image(engine::io::utf8_path(name), background);
     textures.add(engine::io::utf8_path(name), held);
     textures.release(engine::io::utf8_path(name));
-    auto revived = app.image(name, background);
+    auto revived = app.image(engine::io::utf8_path(name), background);
     check(revived == held);
     objects.sprite_row(id).set_texture_data(revived);
   });
@@ -323,7 +323,7 @@ void check_texture_bindings(Application& app) {
   check(data && data->loaded() && data->asset() && data->get_height() == 2);
   objects.delete_object(id);
   data.reset();
-  auto wrapper = app.image(name, background);
+  auto wrapper = app.image(engine::io::utf8_path(name), background);
   files.wait();
   check(wrapper && wrapper->loaded() && wrapper->asset() && wrapper->get_width() == 4);
   std::filesystem::remove(path);
@@ -450,14 +450,14 @@ void shader_file_cache(Application& app) {
   };
   verify(key);
   auto id       = PathProperty::get_unique(key);
-  auto original = registry.at(id);
+  auto original = registry.at(engine::io::utf8_path(id));
   check(original && std::filesystem::remove(path));
   app.effects.clear();
   verify(L"script_shader_test\\unused\\..\\cached.fx");
-  check(registry.at(id) == original);
+  check(registry.at(engine::io::utf8_path(id)) == original);
   app.effects.clear();
   registry.clear();
-  check(registry.empty() && !app.shader(key));
+  check(registry.empty() && !app.shader(engine::io::utf8_path(key)));
   check(std::filesystem::remove(dir));
 }
 
@@ -486,7 +486,7 @@ void check_async_and_render_object() {
     sound_bridge(app);
     check_texture_bindings(app);
     constexpr auto background = engine::dx::ImageRequest::background;
-    auto           old        = app.image(L"reuse", engine::dx::ImageRequest::target);
+    auto           old        = app.image("reuse", engine::dx::ImageRequest::target);
     auto           image      = old->asset();
     check(graphics.resolve(image).generation);
     textures.invalidate();
@@ -495,15 +495,15 @@ void check_async_and_render_object() {
     check(image->handle.generation && image->rt.generation);
     textures.clear();
     check(!textures.find("reuse"));
-    survivor = app.image(L"reuse", engine::dx::ImageRequest::target);
+    survivor = app.image("reuse", engine::dx::ImageRequest::target);
     old.reset();
     check(survivor == textures.find("reuse"));
-    auto missing = app.image(L"__missing_async_texture__.png", background);
+    auto missing = app.image("__missing_async_texture__.png", background);
     check(bool(missing));
     app.files.wait();
     check(missing->loaded() && !missing->asset());
     auto [missing_info, fresh] = textures.request("__missing_async_info__.png");
-    check(fresh && !textures.probe(missing_info, app.read(engine::io::native_path(missing_info->name), true)));
+    check(fresh && !textures.probe(missing_info, app.read(missing_info->name, true)));
     // A failed header probe leaves its reservation with the caller.
     check(!missing_info->loaded());
     textures.cancel(missing_info);

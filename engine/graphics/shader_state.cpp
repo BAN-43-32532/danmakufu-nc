@@ -119,16 +119,16 @@ auto ShaderInstanceState::constants(Pass const& pass, bytecode& bytes) const -> 
   }
 }
 
-auto ShaderRegistry::text_key(std::string_view source) -> std::wstring {
+auto ShaderRegistry::text_key(std::string_view source) -> std::string {
   // A NUL disjoint from filesystem paths, then hash and exact collision discriminator.
-  std::wstring key(1, L'\0');
-  key += std::to_wstring(std::hash<std::string_view>{}(source));
-  key.push_back(L':');
-  for (unsigned char ch: source) key.push_back(ch);
+  std::string key(1, '\0');
+  key += std::to_string(std::hash<std::string_view>{}(source));
+  key.push_back(':');
+  key.append(source);
   return key;
 }
 
-auto ShaderRegistry::load(std::wstring const& key, std::function_ref<BuildResult()> build) -> Compiled {
+auto ShaderRegistry::load(std::string const& key, std::function_ref<BuildResult()> build) -> Compiled {
   std::uint64_t ticket{};
   {
     std::scoped_lock lock(mutex_);
@@ -151,7 +151,7 @@ auto ShaderRegistry::load(std::wstring const& key, std::function_ref<BuildResult
   return programs_.try_emplace(key, ready).first->second;
 }
 
-auto ShaderRegistry::at(std::wstring_view key) const -> Compiled {
+auto ShaderRegistry::at(std::string_view key) const -> Compiled {
   std::scoped_lock lock(mutex_);
   auto             it = programs_.find(key);
   return it == programs_.end() ? Compiled{} : it->second;
@@ -162,7 +162,7 @@ auto ShaderRegistry::size() const -> std::size_t {
   return programs_.size();
 }
 
-auto ShaderRegistry::last_error() const -> std::wstring {
+auto ShaderRegistry::last_error() const -> std::string {
   std::scoped_lock lock(mutex_);
   return error_;
 }

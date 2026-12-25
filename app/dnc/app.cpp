@@ -10,35 +10,34 @@ import dnc.engine.core.utility;
 import dnc.engine.core.type;
 Journal journal;
 
-void Journal::write(std::wstring const& text, Level level, bool script) const {
+void Journal::write(std::string const& text, Level level, bool script) const {
   if (sink)
-    sink->write_wide(
-      script ? text : engine::log::sanitize_message(text, PathProperty::get_module_directory()),
+    sink->write(
+      script ? text : engine::log::sanitize_message(text, PathProperty::module_directory()),
       level,
       script ? "script" : "app"
     );
 }
 
-void Journal::report(std::wstring const& message) {
+void Journal::report(std::string const& message) {
   std::scoped_lock lock(gate);
   if (problem.empty()) problem = message;
 }
 
-std::wstring Journal::take() {
+std::string Journal::take() {
   std::scoped_lock lock(gate);
   return std::exchange(problem, {});
 }
 
 auto Journal::dialog_log_path() const -> std::string {
   if (active_log_path.empty() || !desktop::exists(active_log_path)) return {};
-  return engine::text::to_utf8(active_log_path).value_or("");
+  return active_log_path;
 }
 
-bool Journal::dialog(std::wstring const& msg) {
+bool Journal::dialog(std::string const& msg) {
   if (headless) return false;
-  auto const       text = engine::text::to_utf8(msg).value_or("Unknown error");
   auto const       path = dialog_log_path();
-  std::string_view body(text);
+  std::string_view body(msg);
   auto             take_line = [&] {
     auto line = body.substr(0, body.find_first_of("\r\n"));
     body.remove_prefix(line.size());
@@ -63,23 +62,23 @@ bool mount(rt::VfsHost& files, std::wstring const& path, std::uint64_t* confirme
   auto         mounted = files.mount(path, conflict, confirmed);
   if (mounted) return true;
   if (conflict.empty()) {
-    auto reason = L"unknown";
+    auto reason = "unknown";
     switch (mounted.error()) {
-    case engine::error::invalid_argument    : reason = L"invalid_argument"; break;
-    case engine::error::invalid_handle      : reason = L"invalid_handle"; break;
-    case engine::error::invalid_stream      : reason = L"invalid_stream"; break;
-    case engine::error::unsupported_format  : reason = L"unsupported_format"; break;
-    case engine::error::read_failed         : reason = L"read_failed"; break;
-    case engine::error::platform_unavailable: reason = L"platform_unavailable"; break;
-    case engine::error::cancelled           : reason = L"cancelled"; break;
-    case engine::error::write_failed        : reason = L"write_failed"; break;
-    case engine::error::seek_failed         : reason = L"seek_failed"; break;
+    case engine::error::invalid_argument    : reason = "invalid_argument"; break;
+    case engine::error::invalid_handle      : reason = "invalid_handle"; break;
+    case engine::error::invalid_stream      : reason = "invalid_stream"; break;
+    case engine::error::unsupported_format  : reason = "unsupported_format"; break;
+    case engine::error::read_failed         : reason = "read_failed"; break;
+    case engine::error::platform_unavailable: reason = "platform_unavailable"; break;
+    case engine::error::cancelled           : reason = "cancelled"; break;
+    case engine::error::write_failed        : reason = "write_failed"; break;
+    case engine::error::seek_failed         : reason = "seek_failed"; break;
     }
-    warn(L"Archive mount failed [" + PathProperty::reduce_module_directory(path) + L"] " + reason);
+    warn("Archive mount failed [" + PathProperty::reduce_module_directory(engine::io::utf8_path(path)) + "] " + reason);
     return false;
   }
   auto log =
-    std::format(L"archive file entry already exists[{}]", PathProperty::reduce_module_directory(conflict).c_str());
+    std::format("archive file entry already exists[{}]", PathProperty::reduce_module_directory(engine::io::utf8_path(conflict)));
   warn(log);
   return false;
 }
@@ -92,9 +91,9 @@ rt::ClientServices client_services(rt::VfsHost& files) {
   ports.event.emplace([](int type, std::size_t count) {
     telemetry::Order::mark(telemetry::Order::event, type, count);
   });
-  ports.error.emplace([](std::wstring const& message) { journal.write(message, Level::error); });
+  ports.error.emplace([](std::wstring const& message) { journal.write(engine::text::to_utf8(message).value_or(""), Level::error); });
   ports.observe = [](std::uint32_t word) { telemetry::Order::mark(telemetry::Order::random, word); };
-  ports.log.emplace([](std::wstring const& text) { journal.write(text, Level::info, true); });
+  ports.log.emplace([](std::wstring const& text) { journal.write(engine::text::to_utf8(text).value_or(""), Level::info, true); });
   ports.enter.emplace([](bool compile) -> std::uint8_t {
     auto* p = Profile::get();
     if (!p) return 0;
@@ -105,7 +104,7 @@ rt::ClientServices client_services(rt::VfsHost& files) {
   ports.leave.emplace([](std::uint8_t previous) {
     if (auto* p = Profile::get()) p->enter(static_cast<Profile::Phase>(previous));
   });
-  ports.warn.emplace([](std::wstring const& message) { warn(message); });
+  ports.warn.emplace([](std::wstring const& message) { warn(engine::text::to_utf8(message).value_or("")); });
   return ports;
 }
 
@@ -113,7 +112,7 @@ bool Application::start(void* window) {
   main_window    = window;
   journal.window = window;
   running        = true;
-  journal.write(L"Initializing application.");
+  journal.write("Initializing application.");
   if (!claim(core, Step::files) || !core.context.jobs.start()) return false;
   files.bind(core.context.jobs, core.context.files, &core.content);
   if (!core.config.scripts.empty()) engine::script::CompiledScript::prime_cache();
@@ -130,7 +129,7 @@ bool Application::start(void* window) {
     );
   graphics.request                   = backend_request;
   graphics.dpi                       = initial_dpi;
-  graphics.shader_cache.directory    = core.config.shaders;
+  graphics.shader_cache.directory    = engine::io::utf8_path(core.config.shaders);
   graphics.device.shader_cache       = [cache = graphics.shader_cache](std::span<std::byte const> bytes) {
     return cache.translate_dxbc(bytes);
   };
@@ -160,16 +159,16 @@ bool Application::start(void* window) {
   if (!claim(core, Step::textures)) return false;
   files.subscribe(&textures);
   for (int i = -1; i < 3; ++i) {
-    std::wstring name = i < 0 ? game::Services::TARGET_TRANSITION : api.get_reserved_render_target_name(i);
+    auto name = engine::io::utf8_path(i < 0 ? game::Services::TARGET_TRANSITION : api.get_reserved_render_target_name(i));
     auto         tex  = image(name, engine::dx::ImageRequest::target);
     if (!tex) return false;
-    textures.add(engine::io::utf8_path(name), tex);
+    textures.add(name, tex);
   }
   if (!claim(core, Step::shaders)) return false;
   if (graphics.active()) {
     telemetry::Part init(telemetry::Profile::shader);
     std::string     code(rt::skin_source());
-    if (!shader(L"__NAME_DEFAULT_SKINNED_MESH__", &code)) {
+    if (!shader("__NAME_DEFAULT_SKINNED_MESH__", &code)) {
       journal.report(programs.last_error());
       return false;
     }
@@ -182,13 +181,13 @@ bool Application::start(void* window) {
   if (!claim(core, Step::input)) return false;
   input.state = &core.input;
   input.pads  = &core.pads;
-  if (!input.initialize(window != nullptr)) warn(L"SDL gamepad initialization failed");
+  if (!input.initialize(window != nullptr)) warn("SDL gamepad initialization failed");
   reset_keys();
   if (!claim(core, Step::tasks)) return false;
   connect();
   if (!claim(core, Step::system)) return false;
   reset();
-  journal.write(L"Application initialized.");
+  journal.write("Application initialized.");
   return true;
 }
 
@@ -227,10 +226,10 @@ void Application::connect() {
     }
   });
 
-  api.info.emplace([](auto const& message) { journal.write(message); });
-  api.failure.emplace([](auto const& message) { journal.report(message); });
-  api.error.emplace([] { return journal.take(); });
-  if (main_window) api.dialog.emplace([](auto const& message) { journal.dialog(message); });
+  api.info.emplace([](auto const& message) { journal.write(engine::text::to_utf8(message).value_or("")); });
+  api.failure.emplace([](auto const& message) { journal.report(engine::text::to_utf8(message).value_or("")); });
+  api.error.emplace([] { return engine::io::native_path(journal.take()); });
+  if (main_window) api.dialog.emplace([](auto const& message) { journal.dialog(engine::text::to_utf8(message).value_or("")); });
   api.action.emplace([this](game::Action op) {
     using enum game::Action;
     switch (op) {
@@ -239,7 +238,7 @@ void Application::connect() {
     case reset_input   : this->reset_input(); break;
     case reset_archives: files.clear(); break;
     case clear_sounds:
-      if (!sounds->clear()) warn(L"Audio stop failed.");
+      if (!sounds->clear()) warn("Audio stop failed.");
       break;
     case clear_shaders: {
       programs.clear();
@@ -280,7 +279,7 @@ void Application::connect() {
 
 void Application::finish() {
   running = false;
-  journal.write(L"Finalizing application.");
+  journal.write("Finalizing application.");
   files.wait();
   files.shutdown();
   core.quiesce();
@@ -293,7 +292,7 @@ void Application::finish() {
     case Step::tasks: break;
     case Step::input: bindings.clear(); break;
     case Step::sound:
-      if (sounds && !sounds->clear()) warn(L"Audio stop failed.");
+      if (sounds && !sounds->clear()) warn("Audio stop failed.");
       if (lifetime) {
         std::vector<engine::audio::VoiceActivity> activity;
         core.context.audio.read_activity(activity);
@@ -317,9 +316,9 @@ void Application::finish() {
       textures.clear();
       break;
     case Step::graphics:
-      journal.write(L"DirectGraphics: Finalizing.");
+      journal.write("DirectGraphics: Finalizing.");
       graphics.reset_targets();
-      journal.write(L"DirectGraphics: Finalized.");
+      journal.write("DirectGraphics: Finalized.");
       break;
     case Step::timing:
     case Step::files : break;
@@ -327,5 +326,5 @@ void Application::finish() {
     }
   }
   journal.window = nullptr;
-  journal.write(L"Application finalized.");
+  journal.write("Application finalized.");
 }

@@ -343,7 +343,7 @@ struct Audit {
       auto                        program = engine::shader::compile(text, &diag);
       translated.append(std::format("// {:?}\n{}\n", name.string(), diag.translated));
       if (!program) return fail(name, program.error());
-      engine::shader::Cache cache{(cache_root / std::to_string(shader_id++)).wstring()};
+      engine::shader::Cache cache{engine::io::utf8_path((cache_root / std::to_string(shader_id++)).native())};
       auto                  verify_cache = [&](auto const& reference, auto load) {
         for (bool hot: {false, true}) {
           bool       hit                      = false;

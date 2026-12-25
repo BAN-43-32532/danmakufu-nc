@@ -83,28 +83,29 @@ auto skin_source() noexcept -> std::string_view {
 }
 
 auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> shader::BuildResult {
+  auto const label = text::to_utf8(input.label).value_or("");  // UTF-8 batch 2
   std::string source;
   if (!input.text) {
-    if (!files) return std::unexpected(L"ShaderManager: Failed to load shader [" + input.label + L"]");
+    if (!files) return std::unexpected("ShaderManager: Failed to load shader [" + label + "]");
     auto reader = files->resolve(input.key);
     if (!reader || !reader->open())
-      return std::unexpected(L"ShaderManager: Failed to load shader [" + input.label + L"]");
-    if (reader->size() <= 0) return std::unexpected(L"Invalid shader size: " + input.label);
+      return std::unexpected("ShaderManager: Failed to load shader [" + label + "]");
+    if (reader->size() <= 0) return std::unexpected("Invalid shader size: " + label);
     std::vector<std::byte> bytes(static_cast<std::size_t>(reader->size()));
-    if (reader->read(bytes) != bytes.size()) return std::unexpected(L"Cannot read shader: " + input.label);
+    if (reader->read(bytes) != bytes.size()) return std::unexpected("Cannot read shader: " + label);
     auto decoded = text::decode_text(bytes, text::script_codepage());
-    if (!decoded) return std::unexpected(L"Invalid shader encoding: " + input.label);
+    if (!decoded) return std::unexpected("Invalid shader encoding: " + label);
     auto utf = text::to_utf8(decoded->text);
-    if (!utf) return std::unexpected(L"Invalid shader encoding: " + input.label);
+    if (!utf) return std::unexpected("Invalid shader encoding: " + label);
     source = std::move(*utf);
   }
   auto result = host.shader_cache.compile(input.text ? *input.text : source);
   if (!result)
     return std::unexpected(
-      L"ShaderManager: Shader compile failed ["
-      + input.label
-      + L"]\r\n\t"
-      + text::from_utf8(result.error()).value_or(L"")
+      "ShaderManager: Shader compile failed ["
+      + label
+      + "]\r\n\t"
+      + result.error()
     );
   return std::move(*result);
 }

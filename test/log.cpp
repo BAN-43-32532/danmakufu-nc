@@ -340,8 +340,8 @@ int main() {
        .height        = 480,
        .window_width  = 960,
        .window_height = 720,
-       .package       = L"C:/Games/dnc/package.dnh",
-       .root          = root,
+       .package       = "C:/Games/dnc/package.dnh",
+       .root          = "C:/Games/Dnc/",
        .headless      = true,
        .codepage      = {}},
       {}

@@ -13,7 +13,7 @@ struct Startup {
   int               width{}, height{}, window_width{}, window_height{}, fps{};
   bool              log_window{}, log_file{}, mouse{};
   int               pad{};
-  std::wstring_view package, root;
+  std::string_view package, root;
   bool              mute{}, headless{}, offscreen{};
   std::string_view  codepage;
 };

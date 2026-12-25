@@ -5,8 +5,8 @@ import dnc.engine.session.render_session;
 
 export namespace desktop {
 auto output(std::string_view text) -> void;
-auto exists(std::wstring const& path) -> bool;
-auto environment(wchar_t const* key) -> std::wstring;
+auto exists(std::string_view path) -> bool;
+auto environment(std::string_view key) -> std::string;
 auto ticks() noexcept -> std::uint32_t;
 auto counter() noexcept -> std::int64_t;
 auto frequency() noexcept -> std::int64_t;
@@ -16,7 +16,7 @@ auto hide(void* window) noexcept -> void;
 auto set_icons(void* window) noexcept -> void;
 auto client_size(void* window, engine::session::Extent& size) noexcept -> bool;
 auto cursor(void* window) noexcept -> engine::math::Vec2;
-auto path_less(std::wstring const& a, std::wstring const& b) noexcept -> bool;
+auto path_less(std::string_view a, std::string_view b) -> bool;
 
 struct RemoveFont {
   auto operator()(void* handle) const noexcept -> void;
@@ -33,5 +33,5 @@ auto with_metrics(
   engine::text::FontStyle const&                               font,
   std::function_ref<void(engine::text::Measure, MeasureGlyph)> layout
 ) -> void;
-auto units(std::wstring_view text) -> int;
+auto units(std::string_view text) -> int;
 }  // namespace desktop

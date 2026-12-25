@@ -79,26 +79,26 @@ class PassStack {
 template<class Handle>
 class NamedShaders {
   mutable std::mutex                          mutex_;
-  std::map<std::wstring, Handle, std::less<>> named_;
+  std::map<std::string, Handle, std::less<>> named_;
 
  public:
-  [[nodiscard]] auto get(std::wstring_view name) const -> Handle {
+  [[nodiscard]] auto get(std::string_view name) const -> Handle {
     std::scoped_lock lock(mutex_);
     auto             it = named_.find(name);
     return it == named_.end() ? Handle{} : it->second;
   }
 
-  [[nodiscard]] auto publish(std::wstring const& name, Handle const& value) -> Handle {
+  [[nodiscard]] auto publish(std::string const& name, Handle const& value) -> Handle {
     std::scoped_lock lock(mutex_);
     return named_.try_emplace(name, value).first->second;
   }
 
-  auto set(std::wstring const& name, Handle value) -> void {
+  auto set(std::string const& name, Handle value) -> void {
     std::scoped_lock lock(mutex_);
     std::swap(value, named_[name]);
   }
 
-  auto erase(std::wstring const& name) -> void {
+  auto erase(std::string const& name) -> void {
     typename decltype(named_)::node_type old;
     {
       std::scoped_lock lock(mutex_);
@@ -114,24 +114,24 @@ class NamedShaders {
 };
 
 using Compiled    = std::shared_ptr<Program const>;
-using BuildResult = std::expected<Program, std::wstring>;
+using BuildResult = std::expected<Program, std::string>;
 
 class ShaderRegistry {
   static constexpr std::size_t                  capacity = 128;
   mutable std::mutex                            mutex_;
-  std::map<std::wstring, Compiled, std::less<>> programs_;
-  std::wstring                                  error_;
+  std::map<std::string, Compiled, std::less<>> programs_;
+  std::string                                  error_;
   std::uint64_t                                 generation_{};
 
  public:
-  [[nodiscard]] static auto text_key(std::string_view source) -> std::wstring;
-  [[nodiscard]] auto        load(std::wstring const& key, std::function_ref<BuildResult()> build) -> Compiled;
-  [[nodiscard]] auto        at(std::wstring_view key) const -> Compiled;
+  [[nodiscard]] static auto text_key(std::string_view source) -> std::string;
+  [[nodiscard]] auto        load(std::string const& key, std::function_ref<BuildResult()> build) -> Compiled;
+  [[nodiscard]] auto        at(std::string_view key) const -> Compiled;
   [[nodiscard]] auto        size() const -> std::size_t;
 
   [[nodiscard]] auto empty() const -> bool { return size() == 0; }
 
-  [[nodiscard]] auto last_error() const -> std::wstring;
+  [[nodiscard]] auto last_error() const -> std::string;
   auto               clear() -> void;
 };
 }  // namespace engine::shader

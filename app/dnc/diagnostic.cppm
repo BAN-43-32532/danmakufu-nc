@@ -1,6 +1,7 @@
 export module dnc.app.diagnostic;
 import dnc.app.platform;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.script.vm;
 import dnc.engine.stg.game;
@@ -8,7 +9,7 @@ import dnc.engine.stg.game;
 export namespace telemetry {
 using desktop::environment;
 
-inline bool enabled(wchar_t const* key) { return !environment(key).empty(); }
+inline bool enabled(std::string_view key) { return !environment(key).empty(); }
 
 struct Order {
   static_assert(
@@ -48,7 +49,7 @@ struct Order {
     return nullptr;
   }
 
-  std::wstring            path, ids;
+  std::string            path, ids;
   std::string             rows, detail;
   std::optional<unsigned> seed;
   bool                    scalar{};
@@ -103,19 +104,19 @@ struct Order {
   }
 
   Order() {
-    path = environment(L"DNC_ORDER_TRACE");
+    path = environment("DNC_ORDER_TRACE");
     if (path.empty()) return;
-    ids        = environment(L"DNC_ORDER_IDENTITIES");
-    auto value = environment(L"DNC_ORDER_SEED");
+    ids        = environment("DNC_ORDER_IDENTITIES");
+    auto value = environment("DNC_ORDER_SEED");
     if (!value.empty()) {
       std::string digits(value.size(), '0');
-      std::ranges::transform(value, digits.begin(), [](wchar_t c) {
-        return c >= L'0' && c <= L'9' ? static_cast<char>(c) : '0';
+      std::ranges::transform(value, digits.begin(), [](char c) {
+        return c >= '0' && c <= '9' ? static_cast<char>(c) : '0';
       });
       unsigned n{};
       if (std::from_chars(digits.data(), digits.data() + digits.size(), n).ec == std::errc{}) seed = n;
     }
-    scalar  = enabled(L"DNC_ORDER_FALLBACK");
+    scalar  = enabled("DNC_ORDER_FALLBACK");
     rows    = "row order boot frame scene stage pause input replay rng task event work xy erase hit draw submit sound "
               "tick quit\n";
     current = this;
@@ -135,8 +136,8 @@ struct Order {
     observers.fetch_sub(1, std::memory_order_relaxed);
     current = nullptr;
     if (
-      !engine::io::atomic_write(path, std::as_bytes(std::span(rows)))
-      || (!ids.empty() && !engine::io::atomic_write(ids, std::as_bytes(std::span(detail))))
+      !engine::io::atomic_write(engine::io::native_path(path), std::as_bytes(std::span(rows)))
+      || (!ids.empty() && !engine::io::atomic_write(engine::io::native_path(ids), std::as_bytes(std::span(detail))))
     )
       engine::io::diagnostic("Cannot save order trace\n");
   }
@@ -161,7 +162,7 @@ struct Profile {
   using Clock                            = std::chrono::steady_clock;
   // Raw QPC ticks avoid re-querying the frequency and converting to ns on
   // every binding transition. A comparison run can use the old clock.
-  bool                            legacy = enabled(L"DNC_PROFILE_STEADY");
+  bool                            legacy = enabled("DNC_PROFILE_STEADY");
   std::int64_t                    last{};
   std::array<std::int64_t, count> ticks{};
   double                          tick_ms{};
@@ -187,7 +188,7 @@ struct Profile {
   unsigned              startup_depth{}, native_hits{}, native_turns{}, native_loaded{}, native_traces{};
   std::atomic<unsigned> native_compiled{};
   std::uint64_t         typed{}, expressions{}, folded{}, cache_hits{}, programs{};
-  bool                  detail = enabled(L"DNC_PROFILE_BINDINGS");
+  bool                  detail = enabled("DNC_PROFILE_BINDINGS");
 
   struct Stat {
     double             ms{};
@@ -338,8 +339,8 @@ struct Profile {
     current = this;
   }
 
-  bool const                pulse_only = enabled(L"DNC_PULSE_DRILL");
-  bool                      op_detail  = enabled(L"DNC_PROFILE_OPS");
+  bool const                pulse_only = enabled("DNC_PULSE_DRILL");
+  bool                      op_detail  = enabled("DNC_PROFILE_OPS");
   static constexpr unsigned kinds      = 32;
   std::array<std::uint64_t, kinds> visits{}, native_steps{};
   std::array<std::int64_t, kinds> elapsed{};

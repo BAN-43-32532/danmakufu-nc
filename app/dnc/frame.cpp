@@ -11,7 +11,7 @@ namespace {
 constexpr int KEY_FREE = 0, KEY_PUSH = 1, KEY_PULL = 2, KEY_HOLD = 3, DIK_LCONTROL = 29, DIK_LSHIFT = 42, DIK_R = 19;
 }  // namespace
 
-void Application::dump_projected_layers(std::wstring const& path) {
+void Application::dump_projected_layers(std::string const& path) {
   auto& session = graphics;
   session.prepare_frame();
   auto passes = std::move(session.frame.passes);
@@ -62,8 +62,8 @@ void Application::dump_projected_layers(std::wstring const& path) {
             )
           );
         }
-      if (!capture(session.canvas, path + L".layer-" + std::to_wstring(index++) + L".bmp", {}))
-        return journal.report(L"Layer readback failed");
+      if (!capture(session.canvas, path + ".layer-" + std::to_string(index++) + ".bmp", {}))
+        return journal.report("Layer readback failed");
     }
   }
 }
@@ -86,7 +86,7 @@ bool Application::iterate() {
       if (auto slow = s.lock()) return slow->get_fps();
       return {};
     });
-    if (!timing.begin(limit)) warn(L"Failed to configure frame pacing");
+    if (!timing.begin(limit)) warn("Failed to configure frame pacing");
   }
   if (headless || sampling) {
     clear_keys();
@@ -174,10 +174,10 @@ bool Application::iterate() {
       meter.build = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_draw).count();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(dump);
     end(screenshot, display);
-    auto save = [&](wchar_t const* suffix, int n) {
-      return capture(graphics.output, dump + suffix + std::to_wstring(n) + L".bmp", {});
+    auto save = [&](char const* suffix, int n) {
+      return capture(graphics.output, dump + suffix + std::to_string(n) + ".bmp", {});
     };
-    if ((capture_frame && !save(L".f", frames + 1)) || (capture_stage && !save(L".s", stage_tick))) {
+    if ((capture_frame && !save(".f", frames + 1)) || (capture_stage && !save(".s", stage_tick))) {
       exit_code = 1;
       return false;
     }
@@ -222,10 +222,10 @@ bool Application::iterate() {
     bool ended  = !running || (tracking && data->is_end());
     bool failed = info == nullptr || info->is_error();
     if (failed && info != nullptr) {
-      auto problem = info->error_message_text();
+      auto problem = engine::text::to_utf8(info->error_message_text()).value_or("Script failure");
       journal.write(problem, Level::error);
       engine::io::diagnostic(
-        std::format("script failure: {}\n", engine::text::to_utf8(problem).value_or("Script failure").c_str())
+        std::format("script failure: {}\n", problem)
       );
     }
     if (probe && tracking && !failed) {
@@ -312,18 +312,18 @@ bool Application::iterate() {
     auto* stage_scripts    = stage && !failed ? stage->get_script_manager_p() : nullptr;
     auto  package_scripts  = package ? package->get_script_manager() : nullptr;
     auto  summary          = std::format(
-      L"{} frames={} scene={} package_objects={} script_threads={} state={} replay={:d} stage={} stage_frames={} "
-      L"score={} graze={} life={:.6g} max_shots={} audio_voices_created={} audio_voices_played={} elapsed_ms={}",
-      headless ? L"headless" : L"window",
+      "{} frames={} scene={} package_objects={} script_threads={} state={} replay={:d} stage={} stage_frames={} "
+      "score={} graze={} life={:.6g} max_shots={} audio_voices_created={} audio_voices_played={} elapsed_ms={}",
+      headless ? "headless" : "window",
       frames,
       info != nullptr ? info->get_scene() : -1,
       objects ? objects->get_alive_object_count() : 0,
       stage_scripts     ? stage_scripts->get_all_script_thread_count()
       : package_scripts ? package_scripts->get_all_script_thread_count()
                         : 0,
-      exit_code ? L"error"
-      : ended   ? L"ended"
-                : L"running",
+      exit_code ? "error"
+      : ended   ? "ended"
+                : "running",
       replay,
       data != nullptr ? data->get_stage_index() : -1,
       stage_frames,
@@ -338,16 +338,16 @@ bool Application::iterate() {
     if (replay && package) {
       auto pack      = package->get_package_information();
       auto recording = pack ? pack->get_replay_information() : nullptr;
-      if (recording != nullptr) summary += L" replay_file=" + PathProperty::get_file_name(recording->get_path());
+      if (recording != nullptr) summary += " replay_file=" + PathProperty::get_file_name(engine::io::utf8_path(recording->get_path()));
     }
     if (tracking && data) {
       auto rng = data->get_mersenne_twister();
       summary += std::format(
-        L" seed={} input_hash={:016x} paused={:d}", rng ? rng->get_seed() : 0, input_hash, data->is_pause()
+        " seed={} input_hash={:016x} paused={:d}", rng ? rng->get_seed() : 0, input_hash, data->is_pause()
       );
     }
     journal.write(summary);
-    output(engine::text::to_utf8(summary).value_or("") + "\n");
+    output(summary + "\n");
     return more && running;
   }
   auto state = input.key(fast_key);

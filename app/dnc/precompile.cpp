@@ -39,7 +39,7 @@ struct Compiler {
   rt::VfsHost                                  files;
   engine::stg::game::Services                  api;
   engine::stg::game::SessionScope              scope{api};
-  engine::shader::Cache                        cache{PathProperty::get_module_directory() + engine::io::shader_cache};
+  engine::shader::Cache                        cache{.directory = PathProperty::module_directory() + engine::io::utf8_path(engine::io::shader_cache)};
   std::set<fs::path>                           paths;
   PrecompileSummary                            summary;
   bool                                         both{};

@@ -12,13 +12,12 @@ bool Application::start_audio() {
   events.lifetime = lifetime;
   events.order.emplace([](bool local) { telemetry::Order::mark(telemetry::Order::sound, local); });
   events.failure.emplace([](auto const& path, int code) {
-    auto wide_path = engine::text::from_utf8(path).value_or(std::wstring{});
     journal.write(
-      std::format(L"Audio play failed (error={}): {}", code, PathProperty::reduce_module_directory(wide_path)),
+      std::format("Audio play failed (error={}): {}", code, PathProperty::reduce_module_directory(path)),
       Level::error
     );
   });
-  bool trace_audio = headless && telemetry::enabled(L"DNC_AUDIO_TRACE");
+  bool trace_audio = headless && telemetry::enabled("DNC_AUDIO_TRACE");
   if (trace_audio || lifetime)
     events.trace.emplace([trace_audio](auto const& path, rt::SoundEvents::Trace v) {
       auto utf8_name = PathProperty::get_file_name(path);
@@ -43,13 +42,13 @@ bool Application::start_audio() {
 }
 
 void Application::update_audio() {
-  if (!sounds->update(headless)) journal.write(L"Audio clock error", Level::error);
+  if (!sounds->update(headless)) journal.write("Audio clock error", Level::error);
   auto status = core.context.audio.output_status();
   if (status.hresult != last_error) {
     last_error = status.hresult;
     warn(
       std::format(
-        L"XAudio2 HRESULT=0x{:08X}, silent={:d}",
+        "XAudio2 HRESULT=0x{:08X}, silent={:d}",
         static_cast<unsigned>(last_error),
         status.mode == engine::audio::audio_output_mode::silent_virtual_clock
       )
@@ -108,7 +107,7 @@ void Application::end(bool snapshot, bool display) {
   if (snapshot) {
     auto const n    = desktop::local_time();
     auto       name = std::format(
-      L"screenshot-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}.bmp",
+      "screenshot-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}.bmp",
       n.year,
       n.month,
       n.day,
@@ -117,7 +116,7 @@ void Application::end(bool snapshot, bool display) {
       n.second,
       n.millisecond
     );
-    if (!capture(graphics.canvas, PathProperty::get_module_directory() + name)) warn(L"Screenshot failed");
+    if (!capture(graphics.canvas, PathProperty::module_directory() + name)) warn("Screenshot failed");
   }
   if (!graphics.finish(display)) recover();
 }
@@ -130,7 +129,7 @@ void Application::recover() {
   if (!graphics.start()) return;
   shaders_pending = true;
   warm_shaders();
-  if (!textures.restore(graphics)) journal.report(L"Texture restore failed");
+  if (!textures.restore(graphics)) journal.report("Texture restore failed");
   graphics.reset_state(api.projection().view());
 }
 
@@ -143,13 +142,13 @@ void Application::resize(unsigned w, unsigned h, float dpi, bool refresh) {
 
 bool Application::capture(
   gfx::RenderTargetHandle    handle,
-  std::wstring const&        path,
+  std::string const&        path,
   std::optional<gfx::Region> rect,
   bool                       report
 ) {
   std::string summary;
   auto        ok = graphics.capture_frame(
-    {handle, path, rect, report ? &summary : nullptr}, [](rt::GraphicsHost::CapturePhase phase, auto action) {
+    {handle, engine::io::native_path(path), rect, report ? &summary : nullptr}, [](rt::GraphicsHost::CapturePhase phase, auto action) {
     telemetry::Part part(
       phase == rt::GraphicsHost::CapturePhase::read ? telemetry::Profile::readback : telemetry::Profile::write_bmp
     );

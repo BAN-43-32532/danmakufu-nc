@@ -6,6 +6,7 @@ module;
 
 module dnc.engine.graphics.shader;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.graphics.spirv;
 import dnc.engine.core.type;
 
@@ -269,23 +270,23 @@ auto deserialize_value(Bytes data, Value& value) -> bool {
 }
 
 struct Record {
-  std::wstring  path;
+  std::string  path;
   std::uint64_t target, fingerprint, input_length, key, input_check;
 
-  Record(std::wstring const& dir, std::uint64_t kind, Bytes data):
+  Record(std::string const& dir, std::uint64_t kind, Bytes data):
     path(dir),
     target(kind),
     fingerprint(compiler_fingerprint(kind)),
     input_length(data.size()),
     key(compute_key(kind, fingerprint, data)),
     input_check(murmur64(data, fingerprint ^ (input_length * 0x9e3779b97f4a7c15ull) ^ kind)) {
-    path += kind == dxbc_sm5 ? L"/dxbc-" : L"/spv-";
-    for (unsigned i = 0; i < 16; ++i) path += L"0123456789abcdef"[(key >> (60u - 4u * i)) & 15u];
-    path += L".bin";
+    path += kind == dxbc_sm5 ? "/dxbc-" : "/spv-";
+    for (unsigned i = 0; i < 16; ++i) path += "0123456789abcdef"[(key >> (60u - 4u * i)) & 15u];
+    path += ".bin";
   }
 
   auto load(auto& value) const -> bool {
-    auto file = io::File::reader(path);
+    auto file = io::File::reader(io::native_path(path));
     if (!file) return false;
     auto const size = file->size();
     if (!size || *size < sizeof(Header)) return false;
@@ -319,11 +320,11 @@ struct Record {
     auto const check = payload_hashes(h, data);
     h.checksum       = check.first;
     h.checksum2      = check.second;
-    if (!io::atomic_write(path, data, false, std::as_bytes(std::span(&h, 1)))) return;
+    if (!io::atomic_write(io::native_path(path), data, false, std::as_bytes(std::span(&h, 1)))) return;
   }
 };
 
-auto cached(std::wstring const& directory, std::uint64_t target, Bytes input, bool* hit, auto build) {
+auto cached(std::string const& directory, std::uint64_t target, Bytes input, bool* hit, auto build) {
   if (hit) *hit = false;
   if (directory.empty()) return build();
   Record const                           record(directory, target, input);
@@ -333,7 +334,7 @@ auto cached(std::wstring const& directory, std::uint64_t target, Bytes input, bo
     return decltype(build()){std::move(value)};
   }
   auto result = build();
-  if (result && io::directories(directory)) record.save(*result);
+  if (result && io::directories(io::native_path(directory))) record.save(*result);
   return result;
 }
 }  // namespace

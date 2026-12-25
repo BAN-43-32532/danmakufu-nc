@@ -37,20 +37,20 @@ using Level = engine::log::Level;
 export struct Journal {
   engine::log::FileLog* sink{};
   std::mutex            gate;
-  std::wstring          problem;
-  std::wstring          active_log_path;
+  std::string          problem;
+  std::string          active_log_path;
   [[nodiscard]] auto    dialog_log_path() const -> std::string;
   bool                  headless{};
   void*                 window{};
-  void                  write(std::wstring const&, Level = Level::info, bool script = false) const;
-  void                  report(std::wstring const&);
-  std::wstring          take();
-  bool                  dialog(std::wstring const&);
+  void                  write(std::string const&, Level = Level::info, bool script = false) const;
+  void                  report(std::string const&);
+  std::string          take();
+  bool                  dialog(std::string const&);
 };
 
 export extern Journal journal;
 
-inline void warn(std::wstring const& s) { journal.write(s, Level::warn); }
+inline void warn(std::string const& s) { journal.write(s, Level::warn); }
 
 export bool               mount(rt::VfsHost&, std::wstring const&, std::uint64_t* epoch = nullptr);
 export rt::ClientServices client_services(rt::VfsHost&);
@@ -58,7 +58,7 @@ export rt::ClientServices client_services(rt::VfsHost&);
 struct Menu;
 
 export struct Application {
-  void                                                                dump_projected_layers(std::wstring const&);
+  void                                                                dump_projected_layers(std::string const&);
   unsigned                                                            task_count() const;
   engine::session::EngineCore&                                        core;
   Configuration&                                                      config;
@@ -74,7 +74,7 @@ export struct Application {
   rt::GraphicsHost                                                    graphics;
   rt::TextureCatalog                                                  textures;
   engine::shader::ShaderRegistry                                      programs;
-  std::map<std::wstring, std::shared_ptr<engine::preload::GpuEffect>> effects;
+  std::map<std::string, std::shared_ptr<engine::preload::GpuEffect>> effects;
   std::mutex                                                          shader_gate;
   std::thread::id const                                               render_thread{std::this_thread::get_id()};
   std::atomic_bool                                                    shaders_pending{};
@@ -82,10 +82,10 @@ export struct Application {
   rt::MeshCatalog                                                     meshes;
   rt::TextHost                                                        glyphs;
 
-  std::map<std::wstring, desktop::Font> fonts;
+  std::map<std::string, desktop::Font> fonts;
   std::unique_ptr<rt::SoundCatalog>     sounds;
   long                                  last_error{};
-  bool                                  lifetime = telemetry::enabled(L"DNC_AUDIO_LIFETIME");
+  bool                                  lifetime = telemetry::enabled("DNC_AUDIO_LIFETIME");
   game::Services                        api;
   game::SessionScope                    scope{api};
   game::Counters                        counters;
@@ -130,17 +130,17 @@ export struct Application {
   void         end(bool snapshot = false, bool display = true);
   void         resize(unsigned, unsigned, float, bool refresh = false);
   void         recover();
-  bool capture(gfx::RenderTargetHandle, std::wstring const&, std::optional<gfx::Region> rect = {}, bool report = false);
+  bool capture(gfx::RenderTargetHandle, std::string const&, std::optional<gfx::Region> rect = {}, bool report = false);
   bool start_audio();
   void update_audio();
   auto voices() const -> std::pair<std::uint64_t, std::uint64_t>;
   void connect();
   void connect_assets();
-  rt::ImageBytes                              read(std::wstring const&, bool dimensions = false);
-  rt::TextureRef                              image(std::wstring const&, engine::dx::ImageRequest);
-  std::shared_ptr<engine::preload::GpuEffect> shader(std::wstring const&, std::string const* text = nullptr);
-  engine::dx::TextGeometry layout(std::wstring const&, engine::text::LayoutOptions const&, unsigned depth = 0);
-  bool                     install(std::wstring const&);
+  rt::ImageBytes                              read(std::string const&, bool dimensions = false);
+  rt::TextureRef                              image(std::string const&, engine::dx::ImageRequest);
+  std::shared_ptr<engine::preload::GpuEffect> shader(std::string const&, std::string const* text = nullptr);
+  engine::dx::TextGeometry layout(std::string const&, engine::text::LayoutOptions const&, unsigned depth = 0);
+  bool                     install(std::string const&);
   void*                    main_window{};
   bool                     screenshot{}, initial_screen{true};
 
@@ -155,7 +155,7 @@ export struct Application {
   double                               sync_display_hz{};
   engine::presentation::BackendRequest backend_request;
   float                                initial_dpi{1};
-  std::wstring                         dump;
+  std::string                         dump;
   gfx::PresentConfig                   present;
   gfx::sprite_filter                   sprite_filter{gfx::sprite_filter::linear};
   int                                  frames = 0, frame_limit = 300, exit_code = 1;

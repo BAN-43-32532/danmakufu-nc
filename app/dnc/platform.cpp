@@ -6,6 +6,8 @@ module;
 #include <mmsystem.h>
 module dnc.app.platform;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.asset.unicode;
 import dnc.engine.core.type;
 import dnc.engine.stg.replay;
 import dnc.engine.session.render_session;
@@ -27,18 +29,19 @@ auto output(std::string_view text) -> void {
   }
 }
 
-auto exists(std::wstring const& path) -> bool {
-  return GetFileAttributesW(engine::io::extended_path(path).c_str()) != INVALID_FILE_ATTRIBUTES;
+auto exists(std::string_view path) -> bool {
+  return GetFileAttributesW(engine::io::extended_path(engine::io::native_path(path)).c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-auto environment(wchar_t const* key) -> std::wstring {
-  auto n = GetEnvironmentVariableW(key, nullptr, 0);
+auto environment(std::string_view name) -> std::string {
+  auto const key = engine::io::native_path(name);
+  auto n = GetEnvironmentVariableW(key.c_str(), nullptr, 0);
   if (!n) return {};
   std::wstring value(n, L'\0');
-  auto         size = GetEnvironmentVariableW(key, value.data(), n);
+  auto         size = GetEnvironmentVariableW(key.c_str(), value.data(), n);
   if (!size || size >= n) return {};
   value.resize(size);
-  return value;
+  return engine::io::utf8_path(value);
 }
 
 auto ticks() noexcept -> std::uint32_t { return timeGetTime(); }
@@ -96,7 +99,8 @@ auto cursor(void* window) noexcept -> engine::math::Vec2 {
   return engine::math::Vec2{};
 }
 
-auto path_less(std::wstring const& a, std::wstring const& b) noexcept -> bool {
+auto path_less(std::string_view left, std::string_view right) -> bool {
+  auto const a = engine::io::native_path(left), b = engine::io::native_path(right);
   return CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, a.c_str(), -1, b.c_str(), -1) == CSTR_LESS_THAN;
 }
 
@@ -107,7 +111,8 @@ auto install_font(std::span<std::byte> bytes) noexcept -> Font {
   return Font{AddFontMemResourceEx(bytes.data(), static_cast<DWORD>(bytes.size()), nullptr, &count)};
 }
 
-auto units(std::wstring_view text) -> int {
+auto units(std::string_view input) -> int {
+  auto const text = engine::text::from_utf8(input).value_or(L"");
   if (text.empty() || text.size() > INT_MAX / 2) return 0;
   std::vector<WORD> flags(text.size());
   if (!GetStringTypeExW(0, CT_CTYPE3, text.data(), static_cast<int>(text.size()), flags.data())) return 0;

@@ -10,7 +10,7 @@ namespace gfx = graphics;
 void startup(log::FileLog& file, std::string_view version, Startup const& s, presentation::Options const& options) {
   file.write(version, log::Level::info, "app");
   constexpr std::array fps{"normal", "1/2", "1/3", "auto"};
-  auto                 package = text::to_utf8(log::sanitize_path({.path = s.package, .root = s.root})).value_or("");
+  auto                 package = log::sanitize_path({.path = s.package, .root = s.root});
   file.write(
     std::format(
       "screen_mode={} logical_size={}x{} window_size={}x{} fps_mode={} log_window={} log_file={} mouse_visible={} "

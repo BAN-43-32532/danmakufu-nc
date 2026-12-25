@@ -5,6 +5,7 @@
 #include <cstring>
 
 import std;
+import dnc.engine.core.directory;
 import dnc.test.fixture;
 import dnc.engine.session.render_session;
 import dnc.test.dxbc;
@@ -383,7 +384,7 @@ auto translation() -> void {
     auto const dir = fs::current_path()
                    / ("shader-check-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     require(fs::create_directory(dir));
-    fx::Cache  cache{dir.wstring()};
+    fx::Cache  cache{engine::io::utf8_path(dir.native())};
     auto const reference = fixtures::translate(pass.pixel);
     auto       compare   = [&](bool expected) {
       bool       hit     = false;
@@ -414,7 +415,7 @@ auto translation() -> void {
     bool hit = true;
     require(cache.compile(std::string(fixtures::effect) + "\n", &hit).has_value() && !hit);
     auto const nested = dir / "nested/a/b";
-    cache.directory   = nested.wstring();
+    cache.directory   = engine::io::utf8_path(nested.native());
     compare(false);
     compare(true);
     require(fs::is_directory(nested));
@@ -450,7 +451,7 @@ auto translation() -> void {
     bad_spv          = reference;
     bad_spv.words[0] = 0;
     require(!fx::detail::decode_spirv(fx::detail::encode_spirv(bad_spv)));
-    cache.directory = (fs::directory_iterator(dir)->path() / "no-directory").wstring();
+    cache.directory = engine::io::utf8_path((fs::directory_iterator(dir)->path() / "no-directory").native());
     compare(false);
     fs::remove_all(dir);
   }
