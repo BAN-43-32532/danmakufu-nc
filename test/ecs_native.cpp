@@ -633,6 +633,7 @@ void enemy_points() {
   int const id = world.insert_shot(0, true, .5, engine::world::Beam::normal);
   check(id >= 0);
   ShotView player_shot(world, id);
+  player_shot.set_automatic_deletion(false);
   player_shot.data.life[player_shot.row] = 1;
   manager.world                          = &world;
   manager.add_target(
@@ -644,6 +645,7 @@ void enemy_points() {
   );
   manager.add_enemy_target_to_shot({10, 20, 2}, weak);
   enemy->b_deleted_ = true;
+  world.work_stage_objects(manager);
   manager.run_frame_step();
   check(player_shot.data.life[player_shot.row] == 0);
 }
@@ -703,10 +705,14 @@ void retirement_frame() {
     if (script) world.delete_object(id);
     spell.reset();
     world.work_stage_objects(hits);
-    check(script ? !world.get_object(id) : true);
+    check(!world.get_object(id));
+    check(weak.expired() == script);
     hits.run_frame_step();
     check(enemy->get_life() == (script ? 7.5 : 4.5));
+    // The active list owns one pin until compact. The intersection manager must drop its own.
+    check(weak.use_count() == (script ? 0 : 1));
     world.work_stage_objects(hits);
+    check(weak.expired());
     hits.run_frame_step();
     check(enemy->get_life() == (script ? 7.5 : 4.5));
   }
