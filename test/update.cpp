@@ -187,10 +187,39 @@ void network(std::string base, std::string key) {
     check(progress.bytes.load() == release->game.size + release->config.size);
   };
   receive();
-  check(!install(root, stage, false, [] { return false; }));
+  struct RestartTest {
+    engine::platform::SingleInstance lock{};
+    std::string directory;
+    std::filesystem::path config;
+    int calls{};
+  } state{.directory = root.string(), .config = config};
+  check(state.lock.acquire("dnc_update_test", state.directory));
+  RestartHooks hooks{
+    .context = &state,
+    .before_restart = [](void* ptr) {
+      auto& test = *static_cast<RestartTest*>(ptr);
+      check(test.lock.locked());
+      test.lock.release();
+      ++test.calls;
+    },
+    .after_restart_failure = [](void* ptr) {
+      auto& test = *static_cast<RestartTest*>(ptr);
+      check(read(test.config) == "old config");
+      check(test.lock.acquire("dnc_update_test", test.directory));
+      ++test.calls;
+    }
+  };
+  auto launch = [&](bool success) {
+    engine::platform::SingleInstance replacement;
+    check(replacement.acquire("dnc_update_test", state.directory));
+    return success;
+  };
+  check(!install(root, stage, false, [&] { return launch(false); }, hooks));
+  check(state.calls == 2 && state.lock.locked());
   check(read(game) == original && read(config) == "old config");
   receive();
-  check(install(root, stage, false, [] { return true; }));
+  check(install(root, stage, false, [&] { return launch(true); }, hooks));
+  check(state.calls == 3 && !state.lock.locked());
   check(read(game) == "new game" && read(config) == "new config" && read(root / "dnc.exe.old") == original);
   check(read(root / "dnc_config.exe.old") == "old config");
   cleanup(root);

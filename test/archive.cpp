@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.platform;
 import dnc.engine.core.directory;
 import dnc.engine.core.archive;
 import dnc.engine.core.vfs;
@@ -305,6 +306,14 @@ auto model_and_view(fs::path const& root) -> void {
 }  // namespace
 
 auto main(int, char** argv) -> int {
+  {
+    std::array<std::string_view, 2> gui_args{"tool", "--allow-multiple"};
+    auto gui = engine::platform::startup_arguments(gui_args);
+    check(gui.allow_multiple && gui.options.empty());
+    std::array<std::string_view, 3> cli_args{"tool", "--help", "--allow-multiple"};
+    auto cli = engine::platform::startup_arguments(cli_args);
+    check(cli.allow_multiple && cli.options.size() == 1 && cli.options.front() == cli_args[1]);
+  }
   auto root = fs::absolute(std::format("archive-test-{}", std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
   for (auto format: {arc::Format::classic_utf16, arc::Format::classic_cp932, arc::Format::classic_cp936, arc::Format::utf8})

@@ -361,23 +361,14 @@ struct Application {
 // SDL borrows the session until AppQuit, including partial initialization failures.
 std::optional<Application> application;
 }  // namespace
-}  // namespace desktop
-
-extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
-  auto arguments = engine::platform::normalize_arguments(argc, argv);
-  std::vector<std::string_view> filtered;
-  if (!arguments.empty()) filtered.push_back(arguments.front());
-  bool allow_multiple{};
-  for (auto argument: std::span<std::string_view const>{arguments}.subspan(std::min<std::size_t>(1, arguments.size()))) {
-    if (argument == "--allow-multiple") allow_multiple = true;
-    else filtered.push_back(argument);
-  }
+auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult {
+  auto [filtered, allow_multiple] = engine::platform::startup_arguments(args);
   auto root = engine::vfs::module_path();
   root.resize(root.find_last_of("/\\") + 1);
   if (root.empty()) return SDL_APP_FAILURE;
   auto& app = desktop::application.emplace(std::move(root));
-  if (filtered.size() > 1) {
-    int code = desktop::cli(app.config, std::span<std::string_view const>{filtered}.subspan(1));
+  if (!filtered.empty()) {
+    int code = desktop::cli(app.config, filtered);
     if (code == 2) {
       desktop::application.reset();
       desktop::invalid_arguments();
@@ -392,6 +383,12 @@ extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
   if (!app.start()) return SDL_APP_FAILURE;
   *state = &*app.session;
   return SDL_APP_CONTINUE;
+}
+}  // namespace desktop
+
+extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
+  auto arguments = engine::platform::normalize_arguments(argc, argv);
+  return desktop::init(state, arguments);
 }
 
 extern "C" SDL_AppResult SDL_AppEvent(void* state, SDL_Event* event) {

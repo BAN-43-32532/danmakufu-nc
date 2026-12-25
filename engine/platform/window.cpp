@@ -21,7 +21,7 @@ struct SingleInstance::Impl {
     std::uint64_t hwnd{};
   };
   static_assert(std::is_standard_layout_v<SharedWindow>);
-  static_assert(sizeof(SharedWindow) == 16);
+  static_assert(sizeof(SharedWindow) == 16 && offsetof(SharedWindow, hwnd) == 8);
 
   HANDLE mutex{};
   HANDLE mapping{};
@@ -30,7 +30,7 @@ struct SingleInstance::Impl {
 #endif
 };
 
-SingleInstance::SingleInstance(): impl_(std::make_unique<Impl>()) {}
+SingleInstance::SingleInstance() noexcept = default;
 SingleInstance::SingleInstance(SingleInstance&&) noexcept = default;
 auto SingleInstance::operator=(SingleInstance&& other) noexcept -> SingleInstance& {
   if (this == &other) return *this;
@@ -38,11 +38,12 @@ auto SingleInstance::operator=(SingleInstance&& other) noexcept -> SingleInstanc
   impl_ = std::move(other.impl_);
   return *this;
 }
-SingleInstance::~SingleInstance() { release(); }
+SingleInstance::~SingleInstance() noexcept { release(); }
 
 auto SingleInstance::acquire(std::string_view app_id, std::string_view directory_utf8) -> bool {
   release();
   if (app_id.empty() || directory_utf8.empty()) return false;
+  if (!impl_) impl_ = std::make_unique<Impl>();
 #ifdef _WIN32
   std::string normalized;
   normalized.reserve(directory_utf8.size());
@@ -54,7 +55,7 @@ auto SingleInstance::acquire(std::string_view app_id, std::string_view directory
   while (normalized.size() > 1 && normalized.back() == '/') normalized.pop_back();
   std::uint64_t hash = 14695981039346656037ULL;
   for (unsigned char ch: normalized) hash = (hash ^ ch) * 1099511628211ULL;
-  auto const suffix = std::format("{}.{}", app_id, hash);
+  auto const suffix = std::format("{}.{:016x}", app_id, hash);
   auto const suffix_w = std::wstring(suffix.begin(), suffix.end());
   auto const mutex_name = std::format(L"Local\\dnc.single-instance.{}", suffix_w);
   impl_->mapping_name = std::format(L"Local\\dnc.single-instance-window.{}", suffix_w);
@@ -117,6 +118,8 @@ auto SingleInstance::activate_existing() const noexcept -> bool {
     Sleep(20);
   }
   if (!pid || !hwnd || !IsWindow(hwnd)) return false;
+  DWORD owner{};
+  if (!GetWindowThreadProcessId(hwnd, &owner) || owner != pid) return false;
   AllowSetForegroundWindow(pid);
   if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
   return SetForegroundWindow(hwnd) != 0;
@@ -129,7 +132,7 @@ auto SingleInstance::release() noexcept -> void {
 #ifdef _WIN32
   if (!impl_) return;
   if (impl_->shared) {
-    if (impl_->shared->pid == GetCurrentProcessId()) *impl_->shared = {};
+    if (impl_->owns_mutex && impl_->shared->pid == GetCurrentProcessId()) *impl_->shared = {};
     UnmapViewOfFile(std::exchange(impl_->shared, nullptr));
   }
   if (impl_->mapping) CloseHandle(std::exchange(impl_->mapping, nullptr));

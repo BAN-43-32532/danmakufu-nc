@@ -27,7 +27,6 @@ void apply_window_theme(auto& core, std::string_view preference) {
 struct Session {
   std::string                                   theme_preference;
   engine::update::Check                         updates;
-  bool                                           allow_multiple{};
   telemetry::Order                              order;
   telemetry::Profile                            profile;
   engine::session::EngineCore                   core;
@@ -79,8 +78,8 @@ auto configure(Configuration& config) -> engine::platform::WindowConfig {
 
 std::unique_ptr<Session> active_session;
 
-auto initialize(void** state, std::span<std::string_view const> args) -> SDL_AppResult {
-  bool profile = false, sampling = false, allow_multiple = false;
+auto initialize(void** state, std::span<std::string_view const> args, bool allow_multiple) -> SDL_AppResult {
+  bool profile = false, sampling = false;
   int  pulse      = 0;
   auto jit        = engine::script::Jit::async;
   bool disk_cache = true;
@@ -117,8 +116,7 @@ auto initialize(void** state, std::span<std::string_view const> args) -> SDL_App
   };
   for (std::size_t i = 1; i < args.size(); ++i) {
     std::string_view arg = args[i];
-    if (arg == "--allow-multiple") allow_multiple = true;
-    else if (arg == "--headless") headless = true;
+    if (arg == "--headless") headless = true;
     else if (arg == "--no-script-cache") disk_cache = false;
     else if (arg == "--jit=off") jit = engine::script::Jit::off;
     else if (arg == "--jit=sync") jit = engine::script::Jit::sync;
@@ -226,6 +224,12 @@ auto initialize(void** state, std::span<std::string_view const> args) -> SDL_App
     || (!stage_captures.empty() && !stage_limit)
   )
     return SDL_APP_FAILURE;
+  engine::platform::SingleInstance instance;
+  auto const root = PathProperty::module_directory();
+  if (!headless && !allow_multiple && !instance.acquire("dnc", root)) {
+    (void)instance.activate_existing();
+    return SDL_APP_SUCCESS;
+  }
   if (!headless) (void) engine::jobs::apply_performance_qos();
   auto  settings = std::make_unique<Configuration>(engine::io::utf8_path(PathProperty::get_module_directory()), codepage);
   auto* config   = settings.get();
@@ -245,11 +249,11 @@ auto initialize(void** state, std::span<std::string_view const> args) -> SDL_App
     headless, sampling || engine::presentation::option_flag(options, "mute"), plan, jit, {}, {}, {}, {}
   };
   snapshot.window = wc;
-  auto root       = PathProperty::get_module_directory();
-  if (disk_cache) snapshot.scripts = root + engine::io::script_cache;
+
+  if (disk_cache) snapshot.scripts = engine::io::native_path(root) + engine::io::script_cache;
   if (auto dir = telemetry::environment(L"DNC_SHADER_CACHE"); !dir.empty()) {
     if (std::wstring_view(dir) != L"off") snapshot.shaders = dir;
-  } else if (!headless) snapshot.shaders = root + engine::io::shader_cache;
+  } else if (!headless) snapshot.shaders = engine::io::native_path(root) + engine::io::shader_cache;
   snapshot.backend       = std::move(request);
   snapshot.sprite_filter = engine::presentation::make_sprite_filter(options);
   snapshot.present       = engine::presentation::make_present_config(options);
@@ -267,7 +271,7 @@ auto initialize(void** state, std::span<std::string_view const> args) -> SDL_App
   journal.active_log_path.clear();
   journal.sink = &core.context.log;
   if (headless || sampling || config->is_log_file()) {
-    auto            path = root + PathProperty::get_module_name() + L".log";
+    auto            path = engine::io::native_path(root) + PathProperty::get_module_name() + L".log";
     std::error_code ec;
     std::filesystem::remove(engine::io::extended_path(path), ec);
     std::filesystem::remove(engine::io::extended_path(path + L"_"), ec);
@@ -294,7 +298,7 @@ auto initialize(void** state, std::span<std::string_view const> args) -> SDL_App
      config->is_mouse_visible(),
      config->get_pad_index(),
      engine::io::native_path(config->get_package_script_path()),
-     root,
+     engine::io::native_path(root),
      core.config.mute,
      headless,
      warp,
@@ -303,6 +307,10 @@ auto initialize(void** state, std::span<std::string_view const> args) -> SDL_App
   );
   session->app = std::make_unique<Application>(core, *config);
   auto* app    = session->app.get();
+  if (instance.locked()) {
+    app->instance_directory = root;
+    app->instance = std::move(instance);
+  }
 
   if (!claim(core, Step::application)) return SDL_APP_FAILURE;
   auto effective = core.config.backend;
@@ -371,15 +379,6 @@ auto initialize(void** state, std::span<std::string_view const> args) -> SDL_App
     journal.report(L"Application initialization failed");
     return SDL_APP_FAILURE;
   }
-  auto const directory = engine::text::to_utf8(root);
-  if (!directory) return SDL_APP_FAILURE;
-  app->instance_directory = *directory;
-  if (window && !headless && !allow_multiple && !app->instance.acquire("dnc", app->instance_directory)) {
-    [[maybe_unused]] auto activated = app->instance.activate_existing();
-    active_session.reset();
-    *state = nullptr;
-    return SDL_APP_SUCCESS;
-  }
   if (window && !session->core.window.show()) {
     journal.report(L"Cannot show the game window");
     return SDL_APP_FAILURE;
@@ -415,9 +414,14 @@ auto guarded(action fn) -> SDL_AppResult {
 auto executor::init(void** state, std::span<std::string_view const> arguments) -> SDL_AppResult {
   std::vector<std::string_view> args;
   if (!arguments.empty()) args.push_back(arguments.front());
+  bool allow_multiple{};
   codepage = {};
   for (std::size_t i = 1; i < arguments.size(); ++i) {
     auto arg = arguments[i];
+    if (arg == "--allow-multiple") {
+      allow_multiple = true;
+      continue;
+    }
     if (arg == "--codepage") return SDL_APP_FAILURE;
     if (!arg.starts_with("--codepage=")) args.push_back(arg);
     else if (engine::config::valid("script_codepage", arg.substr(11))) codepage = arg.substr(11);
@@ -425,7 +429,7 @@ auto executor::init(void** state, std::span<std::string_view const> arguments) -
   }
   journal.headless = (args.size() > 1 && args[1] == "--precompile")
                   || std::ranges::contains(args, std::string_view("--headless"));
-  return guarded([&] { return initialize(state, args); });
+  return guarded([&] { return initialize(state, args, allow_multiple); });
 }
 
 auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {
@@ -537,7 +541,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
              .before_restart = [](void* context) { static_cast<Application*>(context)->instance.release(); },
              .after_restart_failure = [](void* context) {
                auto& application = *static_cast<Application*>(context);
-               if (application.instance.acquire("dnc", application.instance_directory))
+               if (!application.instance_directory.empty() && application.instance.acquire("dnc", application.instance_directory))
                  application.instance.publish_window(application.main_window);
              }}
           ))

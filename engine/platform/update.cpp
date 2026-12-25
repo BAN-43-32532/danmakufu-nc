@@ -728,14 +728,17 @@ struct Replacement {
 };
 }  // namespace
 
-bool install(Path const& root, Path const& folder, bool keep, std::function_ref<bool()> launch) {
+bool install(Path const& root, Path const& folder, bool keep, std::function_ref<bool()> launch, RestartHooks hooks) {
   Replacement game(root, folder, game_name, keep), config(root, folder, config_name, keep);
   if (!config.apply()) return false;
-  if (game.apply()) {
+  bool const applied = game.apply();
+  if (applied) {
+    if (hooks.before_restart) hooks.before_restart(hooks.context);
     if (launch()) return true;
     game.rollback();
   }
   config.rollback();
+  if (applied && hooks.after_restart_failure) hooks.after_restart_failure(hooks.context);
   return false;
 }
 
@@ -1088,14 +1091,7 @@ bool run_update(HWND owner, Path const& root, Manifest const& release, int langu
   if (!stage.folder.empty()) {
     if (!show_download_dialog(owner, release, language, [&](Progress& p) { return download(stage.folder, release, p); }))
       return false;
-    bool restart_attempted{};
-    auto launch = [&] {
-      restart_attempted = true;
-      if (hooks.before_restart) hooks.before_restart(hooks.context);
-      return restart(root);
-    };
-    if (install(root, stage.folder, keep, launch)) return true;
-    if (restart_attempted && hooks.after_restart_failure) hooks.after_restart_failure(hooks.context);
+    if (install(root, stage.folder, keep, [&] { return restart(root); }, hooks)) return true;
   }
   show_error_dialog(owner, language);
   return false;

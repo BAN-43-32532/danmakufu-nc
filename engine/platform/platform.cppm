@@ -9,12 +9,28 @@ export namespace engine::platform {
 [[nodiscard]] auto high_contrast() noexcept -> bool;
 void               title_bar(void* owner, bool dark) noexcept;
 
+struct StartupArguments {
+  std::vector<std::string_view> options;
+  bool allow_multiple{};
+};
+
+[[nodiscard]] inline auto startup_arguments(std::span<std::string_view const> args) -> StartupArguments {
+  StartupArguments result{};
+  if (!args.empty()) {
+    for (auto arg: args.subspan(1)) {
+      if (arg == "--allow-multiple") result.allow_multiple = true;
+      else result.options.push_back(arg);
+    }
+  }
+  return result;
+}
+
 class SingleInstance {
  public:
-  SingleInstance();
+  SingleInstance() noexcept;
   SingleInstance(SingleInstance&&) noexcept;
   auto operator=(SingleInstance&&) noexcept -> SingleInstance&;
-  ~SingleInstance();
+  ~SingleInstance() noexcept;
   SingleInstance(SingleInstance const&) = delete;
   auto operator=(SingleInstance const&) -> SingleInstance& = delete;
 

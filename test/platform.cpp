@@ -556,6 +556,7 @@ auto main(int argc, char** argv) -> int {
   auto variant = directory;
   std::ranges::replace(variant, '\\', '/');
   for (auto& ch: variant) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - ('a' - 'A'));
+  variant += "///";
   SingleInstance first;
   check(first.acquire("dnc_platform_test", directory) && first.locked());
   SingleInstance same_directory;
@@ -566,7 +567,11 @@ auto main(int argc, char** argv) -> int {
   check(other_app.acquire("dnc_platform_test_other", directory));
   SingleInstance moved(std::move(other_app));
   check(moved.locked() && !other_app.locked());
+  check(!other_app.acquire("dnc_platform_test_other", directory));
+  other_app = std::move(moved);
   moved.release();
+  check(other_app.locked() && !moved.acquire("dnc_platform_test_other", directory));
+  other_app.release();
   SingleInstance after_release;
   check(after_release.acquire("dnc_platform_test_other", directory));
   first.release();

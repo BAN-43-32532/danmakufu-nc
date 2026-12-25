@@ -20,6 +20,9 @@ def main(exe: Path) -> None:
 
         if b"dnc_archive pack" not in run("--help").stdout:
             raise RuntimeError("missing CLI help")
+        if run("--allow-multiple", "--help").stdout != run("--help").stdout:
+            raise RuntimeError("allow-multiple changed CLI help")
+        run("--invalid-option", "--allow-multiple", expected=2)
         for encoding, name in [("utf8", "弾幕龙🌟"), ("cp932", "弾幕風"), ("cp936", "简体龙")]:
             src = root / f"{name}.txt"
             src.write_bytes(b"archive")

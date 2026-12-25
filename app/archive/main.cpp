@@ -363,19 +363,10 @@ struct Application {
 // SDL borrows the session until AppQuit, including partial initialization failures.
 std::optional<Application> application;
 }  // namespace
-}  // namespace archive_app
-
-extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
-  auto arguments = engine::platform::normalize_arguments(argc, argv);
-  std::vector<std::string_view> filtered;
-  if (!arguments.empty()) filtered.push_back(arguments.front());
-  bool allow_multiple{};
-  for (auto argument: std::span<std::string_view const>{arguments}.subspan(std::min<std::size_t>(1, arguments.size()))) {
-    if (argument == "--allow-multiple") allow_multiple = true;
-    else filtered.push_back(argument);
-  }
-  if (filtered.size() > 1) {
-    int code = archive_app::cli(std::span<std::string_view const>{filtered}.subspan(1));
+auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult {
+  auto [filtered, allow_multiple] = engine::platform::startup_arguments(args);
+  if (!filtered.empty()) {
+    int code = archive_app::cli(filtered);
     if (code == 2) archive_app::invalid_arguments();
     return code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
   }
@@ -391,6 +382,12 @@ extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
   if (!app.start()) return SDL_APP_FAILURE;
   *state = &*app.session;
   return SDL_APP_CONTINUE;
+}
+}  // namespace archive_app
+
+extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
+  auto arguments = engine::platform::normalize_arguments(argc, argv);
+  return archive_app::init(state, arguments);
 }
 
 extern "C" SDL_AppResult SDL_AppEvent(void* state, SDL_Event* event) {

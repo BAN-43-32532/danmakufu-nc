@@ -100,9 +100,9 @@ void theme_options(char const* program) {
   check(fs::copy_file(fs::path(program).parent_path() / "dnc_config.exe", exe));
   auto process = [&](char const* option, int expected, std::string_view output) {
     auto                                                        path = exe.string();
-    char const*                                                 args[]{path.c_str(), option, nullptr};
+    std::array<char const*, 3> args{path.c_str(), option, nullptr};
     std::unique_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> child(
-      SDL_CreateProcess(args, true), SDL_DestroyProcess
+      SDL_CreateProcess(args.data(), true), SDL_DestroyProcess
     );
     check(bool(child));
     int                                        code = -1;
@@ -111,12 +111,13 @@ void theme_options(char const* program) {
     check(code == expected && size == output.size());
     if (size) check(bytes && std::string_view(static_cast<char const*>(bytes.get()), size) == output);
   };
+  process("--invalid-option", 2, "");
   process("--get-ui-theme", 0, "ui_theme=auto\n");
   process("--ui-theme=dark", 0, "");
   {
     auto        path = exe.string();
-    char const* args[]{path.c_str(), "--allow-multiple", "--get-ui-theme", nullptr};
-    std::unique_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> child(SDL_CreateProcess(args, true), SDL_DestroyProcess);
+    std::array<char const*, 4> args{path.c_str(), "--allow-multiple", "--get-ui-theme", nullptr};
+    std::unique_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> child(SDL_CreateProcess(args.data(), true), SDL_DestroyProcess);
     check(bool(child));
     int                                        code = -1;
     std::size_t                                size{};
@@ -436,6 +437,14 @@ void translations() {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
+  {
+    std::array<std::string_view, 2> gui_args{"tool", "--allow-multiple"};
+    auto gui = engine::platform::startup_arguments(gui_args);
+    check(gui.allow_multiple && gui.options.empty());
+    std::array<std::string_view, 3> cli_args{"tool", "--get-ui-theme", "--allow-multiple"};
+    auto cli = engine::platform::startup_arguments(cli_args);
+    check(cli.allow_multiple && cli.options.size() == 1 && cli.options.front() == cli_args[1]);
+  }
   using namespace engine;
   using namespace engine::config_ui;
   auto const probe_start = std::chrono::steady_clock::now();

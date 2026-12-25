@@ -101,18 +101,18 @@ auto probe(std::string_view endpoints, std::string_view public_key, std::stop_to
 void cleanup(Path const& root);
 bool repair(Path const& root, Manifest const& release, std::stop_token const& stop = {});
 bool download(Path const& folder, Manifest const& release, Progress& progress);
-bool install(Path const& root, Path const& folder, bool keep, std::function_ref<bool()> launch);
+struct RestartHooks {
+  void* context{};
+  void (*before_restart)(void*){};
+  void (*after_restart_failure)(void*){};
+};
+
+bool install(Path const& root, Path const& folder, bool keep, std::function_ref<bool()> launch, RestartHooks hooks = {});
 
 struct Choice {
   enum Action : std::uint8_t { later, skip, fetch } action{};
 
   bool automatic{true}, keep{true};
-};
-
-struct RestartHooks {
-  void* context{};
-  void (*before_restart)(void*){};
-  void (*after_restart_failure)(void*){};
 };
 
 auto prompt(void* owner, Manifest const& release, int language, bool keep = true) -> Choice;
