@@ -95,7 +95,7 @@ void theme_options(std::string_view program) {
   check(fs::create_directory(dir));
   config::Configuration initial_config(engine::io::utf8_path(dir.wstring()));
   check(initial_config.is_log_file() && initial_config.graphics.at("pause_on_blur") == "1");
-  check(presentation::match_visual_preset(initial_config.graphics) == presentation::VisualPreset::balanced);
+  check(presentation::match_visual_preset(initial_config.graphics) == presentation::VisualPreset::hd_smooth);
   check(!initial_config.graphics.contains("gpu_boost") && !config::is_flag("gpu_boost"));
   auto exe = dir / "dnc_config.exe";
   check(fs::copy_file(fs::path(program).parent_path() / "dnc_config.exe", exe));
@@ -187,7 +187,7 @@ void theme_options(std::string_view program) {
   command("--hdr-mode=bogus", 2, "");
   command("--hdr-style=bogus", 2, "");
   command(
-    "--get-graphics", 0, "sprite_filter=bicubic filter=sharp_bilinear cas=0 cas_sharpness=50 fxaa=0 fxaa_strength=100\n"
+    "--get-graphics", 0, "sprite_filter=bicubic filter=sharp_bilinear cas=1 cas_sharpness=35 fxaa=0 fxaa_strength=100\n"
   );
   command(
     "--get-hdr",
@@ -212,11 +212,13 @@ void theme_options(std::string_view program) {
   check(hdr.black_nits == .12f && hdr.display_id == "a012:Bb33:00000001" && hdr.peak_nits == 10000);
   check(hdr.mode == graphics::hdr_mode::on && hdr.style == graphics::hdr_style::cinema_soft);
   auto reset = [&] {
+    check(presentation::match_visual_preset(draft.graphics) == presentation::VisualPreset::hd_smooth);
     check(draft.graphics.at("hdr_mode") == "off");
     for (auto const& [key, value]: config::defaults())
       if (key.starts_with("hdr_") || key == "sprite_filter") check(draft.graphics.at(key) == value);
   };
   for (auto setting: presentation::light_settings) draft.graphics[setting.key] = std::to_string(setting.max);
+  presentation::apply_visual_preset(draft.graphics, presentation::VisualPreset::classic);
   draft.reset_tab(config_ui::ConfigTab::graphics);
   reset();
   check(draft.graphics.at("ui_theme") == "dark");
@@ -228,6 +230,7 @@ void theme_options(std::string_view program) {
   draft.graphics["ui_theme"]       = "light";
   draft.graphics["hdr_mode"]       = "auto";
   draft.graphics["hdr_saturation"] = "72";
+  presentation::apply_visual_preset(draft.graphics, presentation::VisualPreset::balanced);
   draft.reset_all();
   reset();
   check(draft.graphics.at("ui_theme") == "auto");

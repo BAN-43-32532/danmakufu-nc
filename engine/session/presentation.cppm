@@ -272,9 +272,9 @@ inline void reset_hdr(Options& options) {
     {                "filter", "sharp_bilinear"},
     {                  "mute",              "0"},
     {                 "vsync",              "0"},
-    {                   "cas",              "0"},
+    {                   "cas",              "1"},
     {                  "fxaa",              "0"},
-    {         "cas_sharpness",             "50"},
+    {         "cas_sharpness",             "35"},
     {         "fxaa_strength",            "100"},
     {         "pause_on_blur",              "1"}
   };

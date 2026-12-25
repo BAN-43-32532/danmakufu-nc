@@ -286,7 +286,7 @@ struct ConfigModel {
       graphics["gpu"]       = "auto";
       graphics["vsync"]     = "0";
       presentation::reset_hdr(graphics);
-      presentation::apply_visual_preset(graphics, presentation::VisualPreset::balanced);
+      presentation::apply_visual_preset(graphics, presentation::VisualPreset::hd_smooth);
       break;
     case ConfigTab::key:
       keys      = input::defaults;

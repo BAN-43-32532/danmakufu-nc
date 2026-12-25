@@ -122,7 +122,7 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::bicubic, true) == sampler_mode::bicubic_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == balanced && options.size() == 28);
+  check(match_visual_preset(options) == hd_smooth && options.size() == 28);
   check(options.at("disable_ime") == "1" && is_flag("disable_ime"));
   check(valid_option("disable_ime", "0") && valid_option("disable_ime", "1"));
   check(!valid_option("disable_ime", "true") && !valid_option("disable_ime", "2"));
@@ -1437,7 +1437,8 @@ auto presentation(auto& r, PixelComparison& comparison_log) -> void {
   for (auto bad: {"", "101", "1.0", "-1", "+1", " 1", "1 ", "42x", "９", "9999999999999"})
     check(!engine::presentation::parse_percent(bad));
   auto options = engine::presentation::default_options();
-  check(options.at("cas_sharpness") == "50" && options.at("fxaa_strength") == "100");
+  check(options.at("cas") == "1" && options.at("cas_sharpness") == "35" && options.at("fxaa_strength") == "100");
+  options["cas"]           = "0";
   options["cas_sharpness"] = "37";
   options["fxaa_strength"] = "50";
   options["fxaa"]          = "1";

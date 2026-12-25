@@ -150,7 +150,7 @@ function Test-BackendSettings {
         throw 'Incomplete backend list'
     }
     if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Invoke-Config '--get-display') -ne 'vsync=0 gpu=auto' -or
-        (Invoke-Config '--get-graphics') -ne 'sprite_filter=bicubic filter=sharp_bilinear cas=0 cas_sharpness=50 fxaa=0 fxaa_strength=100' -or
+        (Invoke-Config '--get-graphics') -ne 'sprite_filter=bicubic filter=sharp_bilinear cas=1 cas_sharpness=35 fxaa=0 fxaa_strength=100' -or
         (Test-Path $path) -or (Test-Path $native)) { throw 'Read created a configuration or changed defaults' }
     Copy-Item -LiteralPath "$build/bin/dnc_replay_test.exe" -Destination $work
     $fixture = Start-Process -FilePath "$work/dnc_replay_test.exe" -ArgumentList '--config-fixture' -WorkingDirectory $work -WindowStyle Hidden -Wait -PassThru
@@ -162,7 +162,7 @@ function Test-BackendSettings {
     if ($fields.Count -ne 10 -or (Compare-Object $legacy @($fields.Keys))) {
         throw 'Native configuration must contain exactly the ten original keys'
     }
-    if ($first.Count -ne 37 -or $first.window_size.value -cne '' -or $first.hdr_mode.value -cne 'off' -or $first.hdr_black_nits.value -cne 'auto' -or $first.hdr_display_id.value -cne '' -or $first.ui_theme.value -cne 'auto' -or
+    if ($first.Count -ne 38 -or $first.game_mode.value -cne 'auto' -or $first.window_size.value -cne '' -or $first.hdr_mode.value -cne 'off' -or $first.hdr_black_nits.value -cne 'auto' -or $first.hdr_display_id.value -cne '' -or $first.ui_theme.value -cne 'auto' -or
         $first.disable_ime.value -ne 1 -or
         $first.auto_update.value -ne 1 -or $first.ignored_update_version.value -ne '' -or
         $first.ui_language.value -cne 'en' -or $first.script_codepage.value -cne 'auto' -or
@@ -247,6 +247,7 @@ function Test-BackendSettings {
         if ($badRun.ExitCode -ne 1) { throw "executor accepted $arg" }
     }
     if ((Get-FileHash $path).Hash -ne $before) { throw 'invalid graphics value changed settings' }
+    Invoke-Config '--cas=0' | Out-Null
     foreach ($percent in 0,1,50,99,100) {
         $other = 100 - $percent
         Invoke-Config "--cas_sharpness=$percent --fxaa_strength=$other" | Out-Null
