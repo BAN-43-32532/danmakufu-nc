@@ -349,8 +349,11 @@ def build_r3_ibeam_paths(eye_r: float, clearance: float, is_small_px: bool) -> t
     neck_join_angle_deg = 44.0
     neck_x = 118.0
     hw = 25.0 if is_small_px else 22.0
-    butt_x = 286.0
     r_butt = 5.0
+    # Exact 8-bit 2D Gaussian corner shadow reach (stdDeviation=2.8, opacity=0.24) is 5.0 SVG units:
+    # places the unclipped shadow flush against x=0 with zero X<0 overflow and zero wasted left gap.
+    shadow_margin = 5.0
+    butt_x = (BASE_CX - shadow_margin) * math.sqrt(2.0) - hw + 0.5 * r_butt
 
     a = eye_r * math.sqrt(3.0) / 2.0
     jaw_half = a + clearance
@@ -794,7 +797,7 @@ def build_verify_sheet(
     draw.text((314, by0 + 304), "1:1 裁切 — 钳口与 +15° 六角阵眼贴合", fill=(62, 66, 74, 255), font=font_s)
 
     # 1:1 recessed I-beam groove & flat butt crop from 1024x1024 (340x252)
-    c2_box = (72, 548, 412, 800)
+    c2_box = (0, 560, 340, 812)
     crop2 = Image.new("RGBA", (340, 252), (128, 128, 128, 255))
     crop2.alpha_composite(im_1024.crop(c2_box))
     draw.rectangle([762, by0 + 44, 1102, by0 + 296], outline=(96, 100, 108, 255))
